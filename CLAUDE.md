@@ -13,6 +13,7 @@ essiun is a browser-based RP2040 / Raspberry Pi Pico emulator written in Rust, c
 - **Virtual time model**: All timing uses virtual time, not wall-clock. This ensures deterministic execution and enables deterministic replay for debugging and testing.
 - **AI Agent workflow**: The project is designed for Coding AI Agents. Small, well-specified test fixtures guide implementation. Break work into small diffs verifiable against existing tests.
 - **Phased implementation**: Follow the phase order in DESIGN.md (A→B→C→...). Phase A (test infrastructure) must be solid before Phase B (core emulation) begins.
+- **Design review with nice-friend**: When planning architecture or test design, use the nice-friend skill to get an independent review from an external AI before proceeding. Don't make major design decisions in isolation.
 
 ## Architecture
 
