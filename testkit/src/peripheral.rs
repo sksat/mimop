@@ -191,10 +191,28 @@ impl core::fmt::Display for StepError {
 pub fn run_peripheral_test<F>(
     test_case: &PeripheralTestCase,
     recorder: &mut TraceRecorder,
-    mut bus_op: F,
+    bus_op: F,
 ) -> Vec<StepError>
 where
     F: FnMut(&TestStep, Tick) -> Option<u32>,
+{
+    run_peripheral_test_with_tick(test_case, recorder, bus_op, |_| {})
+}
+
+/// Execute a peripheral test case with a DUT tick callback.
+///
+/// Like `run_peripheral_test`, but additionally calls `tick_callback` during
+/// `Advance` steps so the device under test can process elapsed virtual time.
+/// The callback receives the new tick value after advancement.
+pub fn run_peripheral_test_with_tick<F, T>(
+    test_case: &PeripheralTestCase,
+    recorder: &mut TraceRecorder,
+    mut bus_op: F,
+    mut tick_callback: T,
+) -> Vec<StepError>
+where
+    F: FnMut(&TestStep, Tick) -> Option<u32>,
+    T: FnMut(Tick),
 {
     let mut errors = Vec::new();
     let mut tick = Tick::ZERO;
@@ -204,8 +222,7 @@ where
         match step {
             TestStep::Advance { delta } => {
                 tick += TickDelta(*delta);
-                // TODO: Phase B should invoke DUT step/tick callback here
-                // so peripherals can process elapsed virtual time.
+                tick_callback(tick);
             }
             TestStep::Read8 { address, expected } => match bus_op(step, tick) {
                 Some(actual) if actual != *expected as u32 => {
@@ -398,6 +415,27 @@ mod tests {
 
         assert_eq!(errors.len(), 1);
         assert!(matches!(errors[0], StepError::ReadNotHandled { .. }));
+    }
+
+    #[test]
+    fn advance_invokes_tick_callback() {
+        let tc = PeripheralTestCaseBuilder::new("advance callback")
+            .advance(100)
+            .advance(50)
+            .build();
+
+        let mut recorder = TraceRecorder::new(TraceFilter::all());
+        let mut ticks_seen = Vec::new();
+
+        let errors = run_peripheral_test_with_tick(
+            &tc,
+            &mut recorder,
+            |_, _| None,
+            |tick| ticks_seen.push(tick),
+        );
+
+        assert!(errors.is_empty());
+        assert_eq!(ticks_seen, vec![Tick(100), Tick(150)]);
     }
 
     #[test]

@@ -16,6 +16,26 @@ pub enum SubsystemId {
     Uart1 = 7,
 }
 
+/// Find the earliest due subsystem from a list of (id, next_due) pairs.
+/// Returns `(SubsystemId, Tick)` for the winner, or `None` if all are idle.
+/// Tie-breaking: lowest `SubsystemId` wins (deterministic).
+pub fn find_earliest_due(candidates: &[(SubsystemId, Option<Tick>)]) -> Option<(SubsystemId, Tick)> {
+    let mut best: Option<(SubsystemId, Tick)> = None;
+    for &(id, due) in candidates {
+        if let Some(tick) = due {
+            match best {
+                None => best = Some((id, tick)),
+                Some((best_id, best_tick)) => {
+                    if tick < best_tick || (tick == best_tick && id < best_id) {
+                        best = Some((id, tick));
+                    }
+                }
+            }
+        }
+    }
+    best
+}
+
 /// Trait for subsystems that participate in the global scheduler.
 ///
 /// **Provisional design**: This trait will be revised in Phase C to support
@@ -71,27 +91,21 @@ impl GlobalScheduler {
     /// step it, and return the new current tick.
     /// Returns `None` if all subsystems are idle.
     pub fn step_one(&mut self) -> Option<Tick> {
-        // Find earliest (tick, id) among all subsystems
-        let mut best: Option<(Tick, usize)> = None;
-        for (i, entry) in self.subsystems.iter().enumerate() {
-            if let Some(due) = entry.subsystem.next_due() {
-                match best {
-                    None => best = Some((due, i)),
-                    Some((best_tick, best_i)) => {
-                        if due < best_tick
-                            || (due == best_tick
-                                && self.subsystems[i].id < self.subsystems[best_i].id)
-                        {
-                            best = Some((due, i));
-                        }
-                    }
-                }
-            }
-        }
+        let candidates: Vec<(SubsystemId, Option<Tick>)> = self
+            .subsystems
+            .iter()
+            .map(|e| (e.id, e.subsystem.next_due()))
+            .collect();
 
-        let (tick, idx) = best?;
+        let (winner_id, tick) = find_earliest_due(&candidates)?;
         self.current_tick = tick;
-        self.subsystems[idx].subsystem.step(tick);
+
+        let entry = self
+            .subsystems
+            .iter_mut()
+            .find(|e| e.id == winner_id)
+            .unwrap();
+        entry.subsystem.step(tick);
         Some(tick)
     }
 
@@ -160,6 +174,45 @@ mod tests {
             self.log.borrow_mut().push((self.id, tick));
             self.cursor += 1;
         }
+    }
+
+    #[test]
+    fn find_earliest_due_picks_minimum_tick() {
+        let candidates = vec![
+            (SubsystemId::Cpu0, Some(Tick(20))),
+            (SubsystemId::Timer, Some(Tick(10))),
+            (SubsystemId::Uart0, None),
+        ];
+        assert_eq!(
+            find_earliest_due(&candidates),
+            Some((SubsystemId::Timer, Tick(10)))
+        );
+    }
+
+    #[test]
+    fn find_earliest_due_tiebreak_by_id() {
+        let candidates = vec![
+            (SubsystemId::Dma, Some(Tick(10))),
+            (SubsystemId::Cpu0, Some(Tick(10))),
+        ];
+        assert_eq!(
+            find_earliest_due(&candidates),
+            Some((SubsystemId::Cpu0, Tick(10)))
+        );
+    }
+
+    #[test]
+    fn find_earliest_due_all_idle() {
+        let candidates = vec![
+            (SubsystemId::Cpu0, None),
+            (SubsystemId::Timer, None),
+        ];
+        assert_eq!(find_earliest_due(&candidates), None);
+    }
+
+    #[test]
+    fn find_earliest_due_empty() {
+        assert_eq!(find_earliest_due(&[]), None);
     }
 
     #[test]

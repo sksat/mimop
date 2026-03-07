@@ -1,0 +1,318 @@
+/// Nested Vectored Interrupt Controller for Cortex-M0+.
+///
+/// Supports 26 external IRQs (IRQ0-IRQ25) with 2-bit priority (upper 2 bits of byte).
+/// PRIMASK is stored in CpuState, not here.
+///
+/// MMIO registers (PPB region, 0xE000E100-0xE000EF00):
+/// - ISER (0xE000E100): Interrupt Set-Enable
+/// - ICER (0xE000E180): Interrupt Clear-Enable
+/// - ISPR (0xE000E200): Interrupt Set-Pending
+/// - ICPR (0xE000E280): Interrupt Clear-Pending
+/// - IPR0-7 (0xE000E400-0xE000E41C): Interrupt Priority (4 IRQs per register, byte-packed)
+/// - VTOR (0xE000ED08): Vector Table Offset Register
+/// - AIRCR (0xE000ED0C): Application Interrupt and Reset Control (stub)
+/// - SCR (0xE000ED10): System Control Register (stub)
+#[derive(Debug, Clone)]
+pub struct Nvic {
+    enabled: u32,  // bits [25:0] for IRQ0-IRQ25
+    pending: u32,  // bits [25:0]
+    active: u32,   // bits [25:0]
+    priority: [u8; 26], // 2-bit priority per IRQ (stored in upper 2 bits of byte)
+    vtor: u32,
+}
+
+const NUM_IRQS: usize = 26;
+const IRQ_MASK: u32 = (1 << NUM_IRQS) - 1;
+
+impl Default for Nvic {
+    fn default() -> Self {
+        Self {
+            enabled: 0,
+            pending: 0,
+            active: 0,
+            priority: [0; NUM_IRQS],
+            vtor: 0,
+        }
+    }
+}
+
+impl Nvic {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    // --- Programmatic API (used by peripherals) ---
+
+    /// Set an IRQ pending (called by peripherals when they want to interrupt).
+    pub fn set_pending(&mut self, irq: u8) {
+        if (irq as usize) < NUM_IRQS {
+            self.pending |= 1 << irq;
+        }
+    }
+
+    /// Clear an IRQ pending bit.
+    pub fn clear_pending(&mut self, irq: u8) {
+        if (irq as usize) < NUM_IRQS {
+            self.pending &= !(1 << irq);
+        }
+    }
+
+    /// Set an IRQ active (called during exception entry).
+    pub fn set_active(&mut self, irq: u8) {
+        if (irq as usize) < NUM_IRQS {
+            self.active |= 1 << irq;
+        }
+    }
+
+    /// Clear an IRQ active bit (called during exception return).
+    pub fn clear_active(&mut self, irq: u8) {
+        if (irq as usize) < NUM_IRQS {
+            self.active &= !(1 << irq);
+        }
+    }
+
+    /// Get the priority of an IRQ (0-3, lower = higher priority).
+    pub fn irq_priority(&self, irq: u8) -> u8 {
+        if (irq as usize) < NUM_IRQS {
+            self.priority[irq as usize] >> 6
+        } else {
+            0xFF
+        }
+    }
+
+    /// Find the highest-priority pending & enabled IRQ that can preempt.
+    /// Returns `Some((irq_number, priority))` or `None`.
+    /// `current_priority` is the priority of the currently-executing exception
+    /// (use 256 for thread mode = lowest possible).
+    pub fn highest_pending_irq(&self, primask: bool, current_priority: u16) -> Option<(u8, u8)> {
+        if primask {
+            return None;
+        }
+
+        let actionable = self.pending & self.enabled & !self.active & IRQ_MASK;
+        if actionable == 0 {
+            return None;
+        }
+
+        let mut best_irq: Option<(u8, u8)> = None;
+        for irq in 0..NUM_IRQS as u8 {
+            if actionable & (1 << irq) != 0 {
+                let prio = self.irq_priority(irq);
+                if (prio as u16) < current_priority {
+                    match best_irq {
+                        None => best_irq = Some((irq, prio)),
+                        Some((_, best_prio)) => {
+                            if prio < best_prio {
+                                best_irq = Some((irq, prio));
+                            }
+                            // Same priority: lower IRQ number wins (already iterating in order)
+                        }
+                    }
+                }
+            }
+        }
+        best_irq
+    }
+
+    /// VTOR value.
+    pub fn vtor(&self) -> u32 {
+        self.vtor
+    }
+
+    // --- MMIO register access ---
+
+    /// Read an NVIC/SCB register by PPB address.
+    /// Returns `Some(value)` if the address is handled, `None` otherwise.
+    pub fn read_reg(&self, address: u32) -> Option<u32> {
+        match address {
+            0xE000E100 => Some(self.enabled & IRQ_MASK),    // ISER
+            0xE000E180 => Some(self.enabled & IRQ_MASK),    // ICER (reads as enabled)
+            0xE000E200 => Some(self.pending & IRQ_MASK),    // ISPR
+            0xE000E280 => Some(self.pending & IRQ_MASK),    // ICPR (reads as pending)
+            // IPR0-7 (0xE000E400 - 0xE000E41C)
+            addr @ 0xE000E400..=0xE000E41C if (addr & 3) == 0 => {
+                let idx = ((addr - 0xE000E400) / 4) as usize;
+                let base = idx * 4;
+                let mut val = 0u32;
+                for i in 0..4 {
+                    if base + i < NUM_IRQS {
+                        val |= (self.priority[base + i] as u32) << (i * 8);
+                    }
+                }
+                Some(val)
+            }
+            0xE000ED08 => Some(self.vtor),                   // VTOR
+            0xE000ED0C => Some(0),                           // AIRCR (stub)
+            0xE000ED10 => Some(0),                           // SCR (stub)
+            _ => None,
+        }
+    }
+
+    /// Write an NVIC/SCB register by PPB address.
+    /// Returns `true` if the address was handled.
+    pub fn write_reg(&mut self, address: u32, value: u32) -> bool {
+        match address {
+            0xE000E100 => {
+                // ISER: bits written as 1 enable the corresponding IRQ
+                self.enabled |= value & IRQ_MASK;
+                true
+            }
+            0xE000E180 => {
+                // ICER: bits written as 1 disable the corresponding IRQ
+                self.enabled &= !(value & IRQ_MASK);
+                true
+            }
+            0xE000E200 => {
+                // ISPR: bits written as 1 set pending
+                self.pending |= value & IRQ_MASK;
+                true
+            }
+            0xE000E280 => {
+                // ICPR: bits written as 1 clear pending
+                self.pending &= !(value & IRQ_MASK);
+                true
+            }
+            addr @ 0xE000E400..=0xE000E41C if (addr & 3) == 0 => {
+                let idx = ((addr - 0xE000E400) / 4) as usize;
+                let base = idx * 4;
+                for i in 0..4 {
+                    if base + i < NUM_IRQS {
+                        // Only upper 2 bits are implemented on M0+
+                        self.priority[base + i] = ((value >> (i * 8)) & 0xC0) as u8;
+                    }
+                }
+                true
+            }
+            0xE000ED08 => {
+                // VTOR: must be 256-byte aligned
+                self.vtor = value & !0xFF;
+                true
+            }
+            0xE000ED0C => true, // AIRCR (stub, accept writes)
+            0xE000ED10 => true, // SCR (stub, accept writes)
+            _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_state() {
+        let nvic = Nvic::new();
+        assert_eq!(nvic.enabled, 0);
+        assert_eq!(nvic.pending, 0);
+        assert_eq!(nvic.vtor(), 0);
+    }
+
+    #[test]
+    fn enable_and_pending() {
+        let mut nvic = Nvic::new();
+        nvic.write_reg(0xE000E100, 1 << 5); // enable IRQ5
+        assert_eq!(nvic.read_reg(0xE000E100), Some(1 << 5));
+
+        nvic.set_pending(5);
+        assert_eq!(nvic.read_reg(0xE000E200), Some(1 << 5));
+
+        // Should be highest pending
+        let result = nvic.highest_pending_irq(false, 256);
+        assert_eq!(result, Some((5, 0)));
+    }
+
+    #[test]
+    fn disable_prevents_firing() {
+        let mut nvic = Nvic::new();
+        nvic.set_pending(5);
+        // Not enabled — should not fire
+        assert_eq!(nvic.highest_pending_irq(false, 256), None);
+    }
+
+    #[test]
+    fn primask_blocks() {
+        let mut nvic = Nvic::new();
+        nvic.write_reg(0xE000E100, 1 << 5);
+        nvic.set_pending(5);
+        assert_eq!(nvic.highest_pending_irq(true, 256), None);
+    }
+
+    #[test]
+    fn priority_ordering() {
+        let mut nvic = Nvic::new();
+        // Enable IRQ0 and IRQ1
+        nvic.write_reg(0xE000E100, 0x03);
+        // IRQ0 priority = 3 (0xC0), IRQ1 priority = 1 (0x40)
+        nvic.write_reg(0xE000E400, 0x40C0); // byte0=0xC0(IRQ0), byte1=0x40(IRQ1)
+
+        nvic.set_pending(0);
+        nvic.set_pending(1);
+
+        // IRQ1 should win (lower priority value = higher priority)
+        let result = nvic.highest_pending_irq(false, 256);
+        assert_eq!(result, Some((1, 1)));
+    }
+
+    #[test]
+    fn same_priority_lower_irq_wins() {
+        let mut nvic = Nvic::new();
+        nvic.write_reg(0xE000E100, 0x06); // enable IRQ1 and IRQ2
+        nvic.set_pending(1);
+        nvic.set_pending(2);
+        // Both have default priority 0
+        let result = nvic.highest_pending_irq(false, 256);
+        assert_eq!(result, Some((1, 0))); // IRQ1 wins (lower number)
+    }
+
+    #[test]
+    fn current_priority_blocks() {
+        let mut nvic = Nvic::new();
+        nvic.write_reg(0xE000E100, 1);
+        nvic.set_pending(0);
+        // Current priority is 0 (same as IRQ0's priority) — should not preempt
+        assert_eq!(nvic.highest_pending_irq(false, 0), None);
+    }
+
+    #[test]
+    fn icer_disables() {
+        let mut nvic = Nvic::new();
+        nvic.write_reg(0xE000E100, 0xFF); // enable IRQ0-7
+        nvic.write_reg(0xE000E180, 0x0F); // disable IRQ0-3
+        assert_eq!(nvic.read_reg(0xE000E100), Some(0xF0));
+    }
+
+    #[test]
+    fn vtor_alignment() {
+        let mut nvic = Nvic::new();
+        nvic.write_reg(0xE000ED08, 0x20000100);
+        assert_eq!(nvic.vtor(), 0x20000100);
+
+        // Unaligned value gets masked
+        nvic.write_reg(0xE000ED08, 0x20000142);
+        assert_eq!(nvic.vtor(), 0x20000100);
+    }
+
+    #[test]
+    fn priority_read_write() {
+        let mut nvic = Nvic::new();
+        // Write priority for IRQ0-3
+        nvic.write_reg(0xE000E400, 0xC0804000);
+        assert_eq!(nvic.irq_priority(0), 0); // 0x00 >> 6 = 0
+        assert_eq!(nvic.irq_priority(1), 1); // 0x40 >> 6 = 1
+        assert_eq!(nvic.irq_priority(2), 2); // 0x80 >> 6 = 2
+        assert_eq!(nvic.irq_priority(3), 3); // 0xC0 >> 6 = 3
+
+        // Read back
+        assert_eq!(nvic.read_reg(0xE000E400), Some(0xC0804000));
+    }
+
+    #[test]
+    fn active_blocks_re_entry() {
+        let mut nvic = Nvic::new();
+        nvic.write_reg(0xE000E100, 1); // enable IRQ0
+        nvic.set_pending(0);
+        nvic.set_active(0);
+        // Active IRQ should not fire again
+        assert_eq!(nvic.highest_pending_irq(false, 256), None);
+    }
+}

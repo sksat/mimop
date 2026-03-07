@@ -1,0 +1,296 @@
+use essiun_core::time::Tick;
+
+/// RP2040 TIMER peripheral (0x40054000).
+///
+/// 64-bit microsecond counter with 4 alarms.
+/// Counter maps to virtual time: 1 tick = 1 sys_clk cycle.
+/// At 125 MHz, 125 ticks = 1 us.
+///
+/// Registers:
+/// - TIMEHW/TIMELW (0x00/0x04): Write high/low (TIMELW triggers latch)
+/// - TIMEHR/TIMELR (0x08/0x0C): Read high/low (TIMELR latches high)
+/// - TIMERAWH/TIMERAWL (0x24/0x28): Raw read (no latch)
+/// - ALARM0-3 (0x10-0x1C)
+/// - ARMED (0x20)
+/// - INTE/INTF/INTS (0x38/0x3C/0x40)
+#[derive(Debug, Clone)]
+pub struct Timer {
+    /// Counter offset: actual_time = virtual_time_us + offset
+    offset: i64,
+    /// Latched high word from TIMELR read
+    latched_high: u32,
+    /// Alarm target values (microseconds)
+    alarm: [u32; 4],
+    /// Armed bitmask (bits 0-3)
+    armed: u8,
+    /// Interrupt enable
+    inte: u8,
+    /// Interrupt force
+    intf: u8,
+    /// Raw interrupt status (set when alarm fires)
+    raw_ints: u8,
+}
+
+const SYS_CLK_HZ: u64 = 125_000_000;
+
+impl Default for Timer {
+    fn default() -> Self {
+        Self {
+            offset: 0,
+            latched_high: 0,
+            alarm: [0; 4],
+            armed: 0,
+            inte: 0,
+            intf: 0,
+            raw_ints: 0,
+        }
+    }
+}
+
+impl Timer {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Convert a virtual Tick to microseconds.
+    fn tick_to_us(tick: Tick) -> u64 {
+        tick.0 / (SYS_CLK_HZ / 1_000_000)
+    }
+
+    /// Get current time in microseconds, with offset applied.
+    fn current_us(&self, tick: Tick) -> u64 {
+        (Self::tick_to_us(tick) as i64 + self.offset) as u64
+    }
+
+    /// Read a timer register. `offset` is relative to TIMER base (0x40054000).
+    pub fn read(&mut self, tick: Tick, offset: u32) -> u32 {
+        match offset {
+            0x08 => {
+                // TIMEHR: read latched high (set by TIMELR read)
+                self.latched_high
+            }
+            0x0C => {
+                // TIMELR: read low, latch high
+                let us = self.current_us(tick);
+                self.latched_high = (us >> 32) as u32;
+                us as u32
+            }
+            0x24 => {
+                // TIMERAWH
+                (self.current_us(tick) >> 32) as u32
+            }
+            0x28 => {
+                // TIMERAWL
+                self.current_us(tick) as u32
+            }
+            0x10..=0x1C if (offset & 3) == 0 => {
+                let idx = ((offset - 0x10) / 4) as usize;
+                self.alarm[idx]
+            }
+            0x20 => self.armed as u32,
+            0x38 => self.inte as u32,
+            0x3C => self.intf as u32,
+            0x40 => {
+                // INTS: (raw_ints | intf) & inte
+                ((self.raw_ints | self.intf) & self.inte) as u32
+            }
+            _ => 0,
+        }
+    }
+
+    /// Write a timer register.
+    pub fn write(&mut self, tick: Tick, offset: u32, value: u32) {
+        match offset {
+            0x00 => {
+                // TIMEHW: write high part of offset
+                // The offset is: new_time = (TIMEHW:TIMELW), so offset = new_time - tick_us
+                let current_low = self.current_us(tick) as u32;
+                let new_time = ((value as u64) << 32) | (current_low as u64);
+                self.offset = new_time as i64 - Self::tick_to_us(tick) as i64;
+            }
+            0x04 => {
+                // TIMELW: write low part, uses last TIMEHW
+                let current_high = (self.current_us(tick) >> 32) as u32;
+                let new_time = ((current_high as u64) << 32) | (value as u64);
+                self.offset = new_time as i64 - Self::tick_to_us(tick) as i64;
+            }
+            0x10..=0x1C if (offset & 3) == 0 => {
+                let idx = ((offset - 0x10) / 4) as usize;
+                self.alarm[idx] = value;
+                self.armed |= 1 << idx;
+                // Clear raw interrupt for this alarm
+                self.raw_ints &= !(1 << idx);
+            }
+            0x20 => {
+                // ARMED: writing 1 disarms
+                self.armed &= !(value as u8 & 0x0F);
+            }
+            0x38 => self.inte = value as u8 & 0x0F,
+            0x3C => self.intf = value as u8 & 0x0F,
+            0x40 => {
+                // INTS: write-1-to-clear raw_ints
+                // Actually INTR (0x34) is the W1C register
+                // INTS is read-only. Let's handle INTR at 0x34.
+            }
+            0x34 => {
+                // INTR: write-1-to-clear
+                self.raw_ints &= !(value as u8 & 0x0F);
+            }
+            _ => {}
+        }
+    }
+
+    /// Step the timer: check if any armed alarms have fired.
+    /// Returns a bitmask of IRQs to set pending (alarm 0-3 map to IRQ 0-3).
+    pub fn step(&mut self, tick: Tick) -> u8 {
+        let current_low = self.current_us(tick) as u32;
+        let mut fired = 0u8;
+        for i in 0..4 {
+            if self.armed & (1 << i) != 0 {
+                // Alarm fires when TIMERAWL matches alarm value
+                // Simple comparison (no wrapping logic for Phase B)
+                if current_low == self.alarm[i] || current_low > self.alarm[i] {
+                    self.armed &= !(1 << i);
+                    self.raw_ints |= 1 << i;
+                    if self.inte & (1 << i) != 0 {
+                        fired |= 1 << i;
+                    }
+                }
+            }
+        }
+        fired
+    }
+
+    /// Get the next tick when an alarm will fire, if any.
+    /// Returns the current tick if an alarm is already due (past or equal).
+    pub fn next_due(&self, tick: Tick) -> Option<Tick> {
+        let current_us = self.current_us(tick) as u32;
+        let mut has_armed = false;
+        let mut earliest_delta: Option<u32> = None;
+        for i in 0..4 {
+            if self.armed & (1 << i) != 0 {
+                has_armed = true;
+                let target = self.alarm[i];
+                if target <= current_us {
+                    // Alarm is already due — return current tick
+                    return Some(tick);
+                }
+                let delta = target - current_us;
+                match earliest_delta {
+                    None => earliest_delta = Some(delta),
+                    Some(e) if delta < e => earliest_delta = Some(delta),
+                    _ => {}
+                }
+            }
+        }
+        if !has_armed {
+            return None;
+        }
+        earliest_delta.map(|delta_us| {
+            let delta_ticks = (delta_us as u64) * (SYS_CLK_HZ / 1_000_000);
+            Tick(tick.0 + delta_ticks)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tick_at_us(us: u64) -> Tick {
+        Tick(us * (SYS_CLK_HZ / 1_000_000))
+    }
+
+    #[test]
+    fn initial_time_zero() {
+        let mut timer = Timer::new();
+        let tick = Tick(0);
+        assert_eq!(timer.read(tick, 0x0C), 0); // TIMELR
+        assert_eq!(timer.read(tick, 0x08), 0); // TIMEHR
+    }
+
+    #[test]
+    fn time_advances() {
+        let mut timer = Timer::new();
+        let tick = tick_at_us(1000);
+        assert_eq!(timer.read(tick, 0x0C), 1000);
+    }
+
+    #[test]
+    fn time_latch_read() {
+        let mut timer = Timer::new();
+        let tick = tick_at_us(0x1_00000042);
+        // Read TIMELR first (latches high)
+        let low = timer.read(tick, 0x0C);
+        let high = timer.read(tick, 0x08);
+        assert_eq!(low, 0x00000042);
+        assert_eq!(high, 0x00000001);
+    }
+
+    #[test]
+    fn alarm_fires() {
+        let mut timer = Timer::new();
+        // Set alarm0 to fire at 100us
+        timer.write(Tick(0), 0x10, 100);
+        assert_eq!(timer.armed & 1, 1);
+
+        // Enable interrupt
+        timer.write(Tick(0), 0x38, 1);
+
+        // At 99us, not yet
+        let fired = timer.step(tick_at_us(99));
+        assert_eq!(fired, 0);
+        assert_eq!(timer.armed & 1, 1);
+
+        // At 100us, fires
+        let fired = timer.step(tick_at_us(100));
+        assert_eq!(fired, 1);
+        assert_eq!(timer.armed & 1, 0); // disarmed
+        assert_eq!(timer.raw_ints & 1, 1); // raw interrupt set
+    }
+
+    #[test]
+    fn alarm_disarm() {
+        let mut timer = Timer::new();
+        timer.write(Tick(0), 0x10, 100);
+        assert_eq!(timer.armed & 1, 1);
+        timer.write(Tick(0), 0x20, 1); // disarm
+        assert_eq!(timer.armed & 1, 0);
+    }
+
+    #[test]
+    fn intr_write_1_to_clear() {
+        let mut timer = Timer::new();
+        timer.write(Tick(0), 0x10, 100);
+        timer.write(Tick(0), 0x38, 1);
+        timer.step(tick_at_us(100));
+        assert_eq!(timer.raw_ints & 1, 1);
+
+        // Clear via INTR
+        timer.write(Tick(0), 0x34, 1);
+        assert_eq!(timer.raw_ints & 1, 0);
+    }
+
+    #[test]
+    fn next_due_returns_alarm_tick() {
+        let mut timer = Timer::new();
+        let now = tick_at_us(50);
+        timer.write(now, 0x10, 100); // alarm0 at 100us
+        let due = timer.next_due(now);
+        assert!(due.is_some());
+        // Should be at 100us
+        let expected = tick_at_us(100);
+        assert_eq!(due.unwrap(), expected);
+    }
+
+    #[test]
+    fn ints_register() {
+        let mut timer = Timer::new();
+        timer.write(Tick(0), 0x10, 100);
+        timer.write(Tick(0), 0x38, 1); // INTE = 1
+        timer.step(tick_at_us(100));
+
+        // INTS = (raw_ints | intf) & inte
+        assert_eq!(timer.read(Tick(0), 0x40), 1);
+    }
+}
