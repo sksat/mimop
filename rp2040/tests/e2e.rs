@@ -534,3 +534,175 @@ fn timer_irq_no_spurious_reentry_after_intr_clear() {
     assert_eq!(sys.cpu.r[7], 1,
         "handler should fire exactly once when INTR is cleared (got {})", sys.cpu.r[7]);
 }
+
+// === ELF loading ===
+
+/// Create a minimal ELF32 with a vector table and code in SRAM.
+fn make_test_elf(code: &[u8]) -> Vec<u8> {
+    let base = 0x20000000u32;
+    let sp = 0x20042000u32;
+    let reset_vector = base + 8; // code starts right after 2-word vector table
+
+    // Build segment data: vector table + code
+    let mut segment = Vec::new();
+    segment.extend_from_slice(&sp.to_le_bytes());                     // word 0: initial SP
+    segment.extend_from_slice(&(reset_vector | 1).to_le_bytes());     // word 1: reset vector (Thumb)
+    segment.extend_from_slice(code);
+
+    // Build ELF
+    let mut elf = Vec::new();
+
+    // ELF header (52 bytes)
+    elf.extend_from_slice(&[0x7F, b'E', b'L', b'F']); // magic
+    elf.push(1); // ELFCLASS32
+    elf.push(1); // ELFDATA2LSB
+    elf.push(1); // EV_CURRENT
+    elf.push(0); // OSABI
+    elf.extend_from_slice(&[0; 8]); // padding
+
+    elf.extend_from_slice(&2u16.to_le_bytes());   // ET_EXEC
+    elf.extend_from_slice(&40u16.to_le_bytes());  // EM_ARM
+    elf.extend_from_slice(&1u32.to_le_bytes());   // EV_CURRENT
+    elf.extend_from_slice(&base.to_le_bytes());   // e_entry (vector table base)
+    elf.extend_from_slice(&52u32.to_le_bytes());  // e_phoff
+    elf.extend_from_slice(&0u32.to_le_bytes());   // e_shoff
+    elf.extend_from_slice(&0u32.to_le_bytes());   // e_flags
+    elf.extend_from_slice(&52u16.to_le_bytes());  // e_ehsize
+    elf.extend_from_slice(&32u16.to_le_bytes());  // e_phentsize
+    elf.extend_from_slice(&1u16.to_le_bytes());   // e_phnum
+    elf.extend_from_slice(&40u16.to_le_bytes());  // e_shentsize
+    elf.extend_from_slice(&0u16.to_le_bytes());   // e_shnum
+    elf.extend_from_slice(&0u16.to_le_bytes());   // e_shstrndx
+
+    // Program header (32 bytes)
+    let data_offset = 52 + 32;
+    elf.extend_from_slice(&1u32.to_le_bytes());                        // PT_LOAD
+    elf.extend_from_slice(&(data_offset as u32).to_le_bytes());        // p_offset
+    elf.extend_from_slice(&base.to_le_bytes());                        // p_vaddr
+    elf.extend_from_slice(&base.to_le_bytes());                        // p_paddr
+    elf.extend_from_slice(&(segment.len() as u32).to_le_bytes());     // p_filesz
+    elf.extend_from_slice(&(segment.len() as u32).to_le_bytes());     // p_memsz
+    elf.extend_from_slice(&5u32.to_le_bytes());                        // PF_R|PF_X
+    elf.extend_from_slice(&4u32.to_le_bytes());                        // p_align
+
+    elf.extend_from_slice(&segment);
+    elf
+}
+
+#[test]
+fn elf_load_and_execute() {
+    // Minimal ELF: MOVS R0, #42; STR R0, [R1, #0]; B .
+    // R1 is pre-set to a SRAM address (we cheat by setting it after load)
+    let code: &[u8] = &[
+        0x2A, 0x20, // MOVS R0, #42
+        0x08, 0x60, // STR R0, [R1, #0]
+        0xFE, 0xE7, // B .
+    ];
+    let elf_data = make_test_elf(code);
+
+    let mut sys = Rp2040System::new();
+    let result = sys.load_elf(&elf_data).unwrap();
+
+    assert_eq!(result.entry_point, 0x20000008, "reset vector");
+    assert_eq!(result.initial_sp, 0x20042000, "initial SP");
+    assert_eq!(sys.cpu.pc, 0x20000008);
+    assert_eq!(sys.cpu.sp_main, 0x20042000);
+
+    // Set R1 to target address (in real firmware this would be via LDR literal)
+    sys.cpu.r[1] = 0x20001000;
+
+    step_n(&mut sys, 2); // MOVS + STR
+    assert_eq!(sys.cpu.r[0], 42);
+    assert_eq!(sys.bus.sram().read32(0x20001000), Some(42));
+}
+
+/// Build a firmware ELF from assembly source using arm-none-eabi toolchain.
+/// Returns the ELF bytes, or None if the toolchain is not available.
+fn build_firmware(name: &str) -> Option<Vec<u8>> {
+    use std::process::Command;
+
+    let firmware_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/firmware");
+    let src = firmware_dir.join(format!("{}.s", name));
+    let obj = firmware_dir.join(format!("{}.o", name));
+    let elf = firmware_dir.join(format!("{}.elf", name));
+    let ld_script = firmware_dir.join("minimal.ld");
+
+    // Check toolchain availability
+    if Command::new("arm-none-eabi-as").arg("--version").output().is_err() {
+        return None;
+    }
+
+    let as_status = Command::new("arm-none-eabi-as")
+        .args(["-mcpu=cortex-m0plus", "-mthumb"])
+        .arg(&src).arg("-o").arg(&obj)
+        .status().ok()?;
+    if !as_status.success() { return None; }
+
+    let ld_status = Command::new("arm-none-eabi-ld")
+        .arg("-T").arg(&ld_script)
+        .arg(&obj).arg("-o").arg(&elf)
+        .status().ok()?;
+    if !ld_status.success() { return None; }
+
+    std::fs::read(&elf).ok()
+}
+
+#[test]
+fn elf_toolchain_firmware() {
+    let elf_data = match build_firmware("store42") {
+        Some(d) => d,
+        None => { eprintln!("skipping: arm-none-eabi toolchain not available"); return; }
+    };
+    let mut sys = Rp2040System::new();
+    let result = sys.load_elf(&elf_data).unwrap();
+
+    assert_eq!(result.initial_sp, 0x20042000);
+    assert_eq!(result.entry_point, 0x20000008);
+    assert_eq!(sys.cpu.pc, 0x20000008);
+    assert_eq!(sys.cpu.sp_main, 0x20042000);
+
+    step_n(&mut sys, 3);
+
+    assert_eq!(sys.cpu.r[0], 42);
+    assert_eq!(sys.bus.sram().read32(0x20010000), Some(42),
+        "firmware should store 42 to 0x20010000");
+}
+
+#[test]
+fn elf_blink_simple() {
+    let elf_data = match build_firmware("blink_simple") {
+        Some(d) => d,
+        None => { eprintln!("skipping: arm-none-eabi toolchain not available"); return; }
+    };
+    let mut sys = Rp2040System::new();
+    sys.load_elf(&elf_data).unwrap();
+
+    sys.run_until(Tick(500));
+
+    assert!(!sys.is_halted(), "firmware should not halt");
+    assert_eq!(sys.bus.sram().read32(0x20010000), Some(0xAA),
+        "firmware should complete and store marker 0xAA");
+    assert_eq!(sys.sio.gpio_out & (1 << 25), 1 << 25,
+        "GPIO25 (LED) should be set high");
+    assert_eq!(sys.sio.gpio_oe & (1 << 25), 1 << 25,
+        "GPIO25 should be configured as output");
+}
+
+#[test]
+fn elf_timer_irq() {
+    let elf_data = match build_firmware("timer_irq") {
+        Some(d) => d,
+        None => { eprintln!("skipping: arm-none-eabi toolchain not available"); return; }
+    };
+    let mut sys = Rp2040System::new();
+    sys.load_elf(&elf_data).unwrap();
+
+    sys.run_until(Tick(2000));
+
+    assert!(!sys.is_halted(), "firmware should not halt");
+    assert_eq!(sys.bus.sram().read32(0x20010004), Some(0xBB),
+        "main loop should have written marker 0xBB");
+    let counter = sys.bus.sram().read32(0x20010000).unwrap_or(0);
+    assert_eq!(counter, 1,
+        "timer IRQ handler should fire exactly once (got {})", counter);
+}

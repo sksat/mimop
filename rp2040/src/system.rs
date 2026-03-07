@@ -45,10 +45,11 @@ impl Rp2040System {
     }
 
     /// Load an ELF binary and set up the CPU for execution.
+    /// Reads initial SP and reset vector from the vector table (Cortex-M reset sequence).
     pub fn load_elf(&mut self, elf_data: &[u8]) -> Result<crate::elf::ElfLoadResult, crate::elf::ElfError> {
         let result = crate::elf::load_elf(&mut self.bus, elf_data)?;
         self.cpu.pc = result.entry_point;
-        self.cpu.sp_main = 0x20042000; // top of SRAM
+        self.cpu.sp_main = result.initial_sp;
         Ok(result)
     }
 

@@ -1,1 +1,5 @@
 /target
+
+# Firmware build artifacts (rebuilt from .s sources by tests)
+rp2040/tests/firmware/*.o
+rp2040/tests/firmware/*.elf

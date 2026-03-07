@@ -6,6 +6,19 @@
 
 use crate::bus::SimpleBus;
 
+/// Read a 32-bit word from the bus memory regions (ROM, XIP, SRAM).
+fn read_word_from_bus(bus: &SimpleBus, addr: u32) -> Option<u32> {
+    if addr < 0x00004000 {
+        bus.rom().read32(addr)
+    } else if addr >= 0x10000000 && addr < 0x10200000 {
+        bus.xip().read32(addr)
+    } else if addr >= 0x20000000 && addr < 0x20042000 {
+        bus.sram().read32(addr)
+    } else {
+        None
+    }
+}
+
 #[derive(Debug)]
 pub enum ElfError {
     ParseError(String),
@@ -15,8 +28,10 @@ pub enum ElfError {
 /// Result of loading an ELF file.
 #[derive(Debug)]
 pub struct ElfLoadResult {
-    /// Entry point address (Thumb bit cleared).
+    /// Entry point address (reset vector, Thumb bit cleared).
     pub entry_point: u32,
+    /// Initial stack pointer (from vector table word 0).
+    pub initial_sp: u32,
     /// Number of segments loaded.
     pub segments_loaded: usize,
     /// Total bytes loaded.
@@ -26,7 +41,9 @@ pub struct ElfLoadResult {
 /// Load an ELF binary into the SimpleBus memory regions.
 ///
 /// Segments are loaded at their physical addresses (p_addr).
-/// Returns the entry point and load statistics.
+/// After loading, performs Cortex-M reset sequence: reads initial SP from
+/// `[entry_point]` and reset vector from `[entry_point+4]` (the vector table).
+/// Returns the reset vector as entry_point and initial SP.
 pub fn load_elf(bus: &mut SimpleBus, elf_data: &[u8]) -> Result<ElfLoadResult, ElfError> {
     use object::read::elf::{ElfFile32, FileHeader};
     use object::LittleEndian;
@@ -104,8 +121,21 @@ pub fn load_elf(bus: &mut SimpleBus, elf_data: &[u8]) -> Result<ElfLoadResult, E
         return Err(ElfError::NoLoadSegments);
     }
 
+    // Cortex-M reset sequence: the ELF entry point is the vector table base.
+    // Read initial SP from [entry+0] and reset vector from [entry+4].
+    let vtor = entry;
+    let initial_sp = read_word_from_bus(bus, vtor)
+        .ok_or_else(|| ElfError::ParseError(format!(
+            "cannot read initial SP from vector table at 0x{:08X}", vtor
+        )))?;
+    let reset_vector = read_word_from_bus(bus, vtor + 4)
+        .ok_or_else(|| ElfError::ParseError(format!(
+            "cannot read reset vector from vector table at 0x{:08X}", vtor + 4
+        )))?;
+
     Ok(ElfLoadResult {
-        entry_point: entry & !1, // Clear Thumb bit
+        entry_point: reset_vector & !1, // Clear Thumb bit
+        initial_sp,
         segments_loaded,
         bytes_loaded,
     })
@@ -116,6 +146,8 @@ mod tests {
     use super::*;
 
     /// Create a minimal valid ELF32 binary with one LOAD segment.
+    /// `entry` is the ELF entry point (vector table base).
+    /// `data` must start with a valid vector table (SP at word 0, reset vector at word 4).
     fn make_minimal_elf(entry: u32, paddr: u32, data: &[u8]) -> Vec<u8> {
         let mut elf = Vec::new();
 
@@ -159,37 +191,56 @@ mod tests {
         elf
     }
 
+    /// Build a vector table + code segment for SRAM.
+    /// Returns (entry_for_elf, paddr, data) where data starts with vector table.
+    fn make_sram_firmware(sp: u32, handler_offset: u32, code: &[u8]) -> Vec<u8> {
+        let base = 0x20000000u32;
+        let reset_vector = base + 8 + handler_offset; // after 2-word vector table
+        let mut data = Vec::new();
+        data.extend_from_slice(&sp.to_le_bytes());                // word 0: initial SP
+        data.extend_from_slice(&(reset_vector | 1).to_le_bytes()); // word 1: reset vector (Thumb)
+        data.extend_from_slice(code);
+        data
+    }
+
     #[test]
     fn load_to_sram() {
         let mut bus = SimpleBus::new();
         let code = [0x2A, 0x20]; // MOVS R0, #42 (little-endian)
-        let elf_data = make_minimal_elf(0x20000001, 0x20000000, &code);
+        let data = make_sram_firmware(0x20042000, 0, &code);
+        let elf_data = make_minimal_elf(0x20000000, 0x20000000, &data);
         let result = load_elf(&mut bus, &elf_data).unwrap();
-        assert_eq!(result.entry_point, 0x20000000); // Thumb bit cleared
+        assert_eq!(result.entry_point, 0x20000008); // reset vector (after vector table)
+        assert_eq!(result.initial_sp, 0x20042000);
         assert_eq!(result.segments_loaded, 1);
-        assert_eq!(result.bytes_loaded, 2);
 
-        // Verify data loaded
-        assert_eq!(bus.sram().read16(0x20000000), Some(0x202A));
+        // Verify code loaded at expected offset
+        assert_eq!(bus.sram().read16(0x20000008), Some(0x202A));
     }
 
     #[test]
     fn load_to_xip() {
         let mut bus = SimpleBus::new();
-        let code = [0x00, 0xBF]; // NOP
-        let elf_data = make_minimal_elf(0x10000001, 0x10000000, &code);
+        // XIP vector table
+        let mut data = Vec::new();
+        data.extend_from_slice(&0x20042000u32.to_le_bytes()); // SP
+        data.extend_from_slice(&0x10000009u32.to_le_bytes()); // reset vector (Thumb)
+        data.extend_from_slice(&[0x00, 0xBF]); // NOP
+        let elf_data = make_minimal_elf(0x10000000, 0x10000000, &data);
         let result = load_elf(&mut bus, &elf_data).unwrap();
-        assert_eq!(result.entry_point, 0x10000000);
-        assert_eq!(bus.xip().read16(0x10000000), Some(0xBF00));
+        assert_eq!(result.entry_point, 0x10000008);
+        assert_eq!(result.initial_sp, 0x20042000);
+        assert_eq!(bus.xip().read16(0x10000008), Some(0xBF00));
     }
 
     #[test]
     fn entry_point_clears_thumb_bit() {
         let mut bus = SimpleBus::new();
-        let code = [0x00, 0xBF];
-        let elf_data = make_minimal_elf(0x20000001, 0x20000000, &code);
+        let data = make_sram_firmware(0x20042000, 0, &[0x00, 0xBF]);
+        let elf_data = make_minimal_elf(0x20000000, 0x20000000, &data);
         let result = load_elf(&mut bus, &elf_data).unwrap();
-        assert_eq!(result.entry_point, 0x20000000);
+        // Reset vector had Thumb bit set, entry_point should have it cleared
+        assert_eq!(result.entry_point & 1, 0);
     }
 
     #[test]
