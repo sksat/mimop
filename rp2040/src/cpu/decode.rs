@@ -384,8 +384,6 @@ fn decode_load_store_reg(hw: u16) -> DecodedInsn {
 }
 
 fn decode_misc(hw: u16) -> DecodedInsn {
-    let op = (hw >> 5) & 0x7F;
-
     // ADD SP, #imm7 / SUB SP, #imm7
     if hw >> 8 == 0b10110000 {
         let imm7 = (hw & 0x7F) as u8;
@@ -411,17 +409,19 @@ fn decode_misc(hw: u16) -> DecodedInsn {
     }
 
     // Sign/zero extend, byte reverse
+    // Opcode is in bits [11:6]; bits [5:3] = Rm, bits [2:0] = Rd
     {
+        let ext_op = (hw >> 6) & 0x3F;
         let rm = ((hw >> 3) & 0x07) as u8;
         let rd = (hw & 0x07) as u8;
-        match op {
-            0b0010000 => return DecodedInsn::Sxth { rd, rm },
-            0b0010010 => return DecodedInsn::Sxtb { rd, rm },
-            0b0010100 => return DecodedInsn::Uxth { rd, rm },
-            0b0010110 => return DecodedInsn::Uxtb { rd, rm },
-            0b1010000 => return DecodedInsn::Rev { rd, rm },
-            0b1010001 => return DecodedInsn::Rev16 { rd, rm },
-            0b1010011 => return DecodedInsn::Revsh { rd, rm },
+        match ext_op {
+            0b001000 => return DecodedInsn::Sxth { rd, rm },
+            0b001001 => return DecodedInsn::Sxtb { rd, rm },
+            0b001010 => return DecodedInsn::Uxth { rd, rm },
+            0b001011 => return DecodedInsn::Uxtb { rd, rm },
+            0b101000 => return DecodedInsn::Rev { rd, rm },
+            0b101001 => return DecodedInsn::Rev16 { rd, rm },
+            0b101011 => return DecodedInsn::Revsh { rd, rm },
             _ => {}
         }
     }
