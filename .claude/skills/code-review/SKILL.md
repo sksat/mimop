@@ -24,16 +24,21 @@ codex review -c model=gpt-5.4 --base main
 codex review -c model=gpt-5.4 --commit <SHA>
 ```
 
-追加の指示を渡すこともできる:
+カスタムプロンプトで追加のレビュー指示を渡すこともできる（対象指定なしの自由プロンプトモード）:
 ```bash
-codex review -c model=gpt-5.4 --uncommitted "TDD-first の方針に沿っているかも確認してください"
+codex review -c model=gpt-5.4 "TDD-first の方針に沿っているかも確認してください"
 ```
+
+**制約: `[PROMPT]` と対象指定オプション (`--uncommitted`/`--base`/`--commit`) は排他。同時に使うとエラーになる。**
 
 ## 対象の選び方
 
-- ユーザーが対象を指定しない場合: 未コミットの変更があれば `--uncommitted`、なければ直近のコミットを `--commit` で指定
+- ユーザーが対象を指定しない場合:
+  - 未コミットの変更があれば `--uncommitted`
+  - クリーンなワークツリーの場合は `--base main` でブランチ全体をレビュー（`--commit HEAD` だと直近1コミットしか見ない）
 - ブランチの差分全体をレビューしたい場合: `--base main`
-- コミットタイトルがある場合: `--title` で渡すとレビューの文脈が改善される
+- 特定コミットだけをレビューしたい場合: `--commit <SHA>`
+- `--title` はレビューサマリーの表示ラベル。レビュー指示ではない
 
 ## レビュー結果の扱い方
 

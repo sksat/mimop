@@ -18,9 +18,11 @@ Claude 単独では得られない「別の視点」を提供することが目�
 codex exec --sandbox read-only -m gpt-5.4 "<prompt>"
 ```
 
-プロンプトが長い場合は stdin から渡す:
+プロンプトが長い場合や `$` やバッククォートを含む場合は、heredoc で stdin から渡す:
 ```bash
-echo "<prompt>" | codex exec --sandbox read-only -m gpt-5.4 -
+cat <<'EOF' | codex exec --sandbox read-only -m gpt-5.4 -
+<prompt>
+EOF
 ```
 
 ## プロンプトの組み立て方
