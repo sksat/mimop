@@ -1,0 +1,101 @@
+# Shift instructions (Cortex-M0+ Thumb)
+
+# LSLS Rd, Rm, #imm5 — Encoding: 000 00iii iimm mddd
+[[test]]
+name = "LSLS R0, R1, #1"
+instruction = [0x0048]
+[test.initial]
+pc = 0x20000000
+r1 = 1
+[test.expected]
+r0 = 2
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = false
+c = false
+
+[[test]]
+name = "LSLS R0, R1, #31 (carry out)"
+instruction = [0x07C8]
+[test.initial]
+pc = 0x20000000
+r1 = 1
+[test.expected]
+r0 = 0x80000000
+pc = 0x20000002
+[test.expected.flags]
+n = true
+z = false
+c = false
+
+[[test]]
+name = "LSLS R0, R1, #0 (no shift)"
+instruction = [0x0008]
+[test.initial]
+pc = 0x20000000
+r1 = 0x42
+[test.expected]
+r0 = 0x42
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = false
+
+# LSRS Rd, Rm, #imm5 — Encoding: 000 01iii iimm mddd
+[[test]]
+name = "LSRS R0, R1, #1"
+instruction = [0x0848]
+[test.initial]
+pc = 0x20000000
+r1 = 4
+[test.expected]
+r0 = 2
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = false
+c = false
+
+[[test]]
+name = "LSRS R0, R1, #1 (carry out)"
+instruction = [0x0848]
+[test.initial]
+pc = 0x20000000
+r1 = 3
+[test.expected]
+r0 = 1
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = false
+c = true
+
+# ASRS Rd, Rm, #imm5 — Encoding: 000 10iii iimm mddd
+[[test]]
+name = "ASRS R0, R1, #1 (positive)"
+instruction = [0x1048]
+[test.initial]
+pc = 0x20000000
+r1 = 8
+[test.expected]
+r0 = 4
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = false
+c = false
+
+[[test]]
+name = "ASRS R0, R1, #1 (negative, sign extension)"
+instruction = [0x1048]
+[test.initial]
+pc = 0x20000000
+r1 = 0x80000000
+[test.expected]
+r0 = 0xC0000000
+pc = 0x20000002
+[test.expected.flags]
+n = true
+z = false
+c = false

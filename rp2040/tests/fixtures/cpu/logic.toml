@@ -1,0 +1,132 @@
+# Logic instructions (Cortex-M0+ Thumb)
+# All set N and Z flags. C unchanged (except for LSLS/RORS which are in shift.toml).
+
+# ANDS Rd, Rm — Encoding: 0100 0000 00mm mddd
+[[test]]
+name = "ANDS R0, R1"
+instruction = [0x4008]
+[test.initial]
+pc = 0x20000000
+r0 = 0xFF00FF00
+r1 = 0x0F0F0F0F
+[test.expected]
+r0 = 0x0F000F00
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = false
+
+[[test]]
+name = "ANDS result zero"
+instruction = [0x4008]
+[test.initial]
+pc = 0x20000000
+r0 = 0xAAAAAAAA
+r1 = 0x55555555
+[test.expected]
+r0 = 0
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = true
+
+# EORS Rd, Rm — Encoding: 0100 0000 01mm mddd
+[[test]]
+name = "EORS R0, R1"
+instruction = [0x4048]
+[test.initial]
+pc = 0x20000000
+r0 = 0xFF00FF00
+r1 = 0x0F0F0F0F
+[test.expected]
+r0 = 0xF00FF00F
+pc = 0x20000002
+[test.expected.flags]
+n = true
+z = false
+
+# ORRS Rd, Rm — Encoding: 0100 0011 00mm mddd
+[[test]]
+name = "ORRS R0, R1"
+instruction = [0x4308]
+[test.initial]
+pc = 0x20000000
+r0 = 0xF0000000
+r1 = 0x0000000F
+[test.expected]
+r0 = 0xF000000F
+pc = 0x20000002
+[test.expected.flags]
+n = true
+z = false
+
+# BICS Rd, Rm — Encoding: 0100 0011 10mm mddd
+[[test]]
+name = "BICS R0, R1"
+instruction = [0x4388]
+[test.initial]
+pc = 0x20000000
+r0 = 0xFFFFFFFF
+r1 = 0x000000FF
+[test.expected]
+r0 = 0xFFFFFF00
+pc = 0x20000002
+[test.expected.flags]
+n = true
+z = false
+
+# MVNS Rd, Rm — Encoding: 0100 0011 11mm mddd
+[[test]]
+name = "MVNS R0, R1"
+instruction = [0x43C8]
+[test.initial]
+pc = 0x20000000
+r1 = 0
+[test.expected]
+r0 = 0xFFFFFFFF
+pc = 0x20000002
+[test.expected.flags]
+n = true
+z = false
+
+[[test]]
+name = "MVNS R0, R1 (all ones)"
+instruction = [0x43C8]
+[test.initial]
+pc = 0x20000000
+r1 = 0xFFFFFFFF
+[test.expected]
+r0 = 0
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = true
+
+# TST Rn, Rm — Encoding: 0100 0010 00mm mnnn (AND but discards result)
+[[test]]
+name = "TST R0, R1 (non-zero)"
+instruction = [0x4208]
+[test.initial]
+pc = 0x20000000
+r0 = 0xFF
+r1 = 0x0F
+[test.expected]
+r0 = 0xFF
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = false
+
+[[test]]
+name = "TST R0, R1 (zero result)"
+instruction = [0x4208]
+[test.initial]
+pc = 0x20000000
+r0 = 0xAAAA0000
+r1 = 0x00005555
+[test.expected]
+r0 = 0xAAAA0000
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = true

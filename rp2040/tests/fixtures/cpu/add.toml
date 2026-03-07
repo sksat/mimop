@@ -1,0 +1,101 @@
+# ADD / ADDS instructions (Cortex-M0+ Thumb)
+
+# ADDS Rd, Rn, #imm3 — Encoding: 0001 110i iiNN Nddd
+[[test]]
+name = "ADDS R0, R1, #1"
+instruction = [0x1C48]
+[test.initial]
+pc = 0x20000000
+r1 = 0
+[test.expected]
+r0 = 1
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = false
+c = false
+v = false
+
+[[test]]
+name = "ADDS R0, R1, #7"
+instruction = [0x1DC8]
+[test.initial]
+pc = 0x20000000
+r1 = 10
+[test.expected]
+r0 = 17
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = false
+
+# ADDS Rd, Rn, Rm — Encoding: 0001 100m mmNN Nddd
+[[test]]
+name = "ADDS R0, R1, R2"
+instruction = [0x1888]
+[test.initial]
+pc = 0x20000000
+r1 = 100
+r2 = 200
+[test.expected]
+r0 = 300
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = false
+
+[[test]]
+name = "ADDS overflow: 0x7FFFFFFF + 1"
+instruction = [0x1C48]
+[test.initial]
+pc = 0x20000000
+r1 = 0x7FFFFFFF
+[test.expected]
+r0 = 0x80000000
+pc = 0x20000002
+[test.expected.flags]
+n = true
+z = false
+c = false
+v = true
+
+[[test]]
+name = "ADDS carry: 0xFFFFFFFF + 1"
+instruction = [0x1C48]
+[test.initial]
+pc = 0x20000000
+r1 = 0xFFFFFFFF
+[test.expected]
+r0 = 0
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = true
+c = true
+v = false
+
+# ADDS Rd, #imm8 — Encoding: 0011 0ddd iiii iiii
+[[test]]
+name = "ADDS R0, #100"
+instruction = [0x3064]
+[test.initial]
+pc = 0x20000000
+r0 = 50
+[test.expected]
+r0 = 150
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = false
+
+# ADD Rd, Rd, Rm (no flag setting, high register) — Encoding: 0100 0100 DmmmRddd
+[[test]]
+name = "ADD SP, #0x10 (adjust stack)"
+description = "ADD SP, SP, #imm7*4"
+instruction = [0xB004]
+[test.initial]
+pc = 0x20000000
+sp = 0x20040000
+[test.expected]
+sp = 0x20040010
+pc = 0x20000002

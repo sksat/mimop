@@ -1,0 +1,11 @@
+[package]
+name = "essiun-rp2040"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+essiun-core = { path = "../core" }
+
+[dev-dependencies]
+essiun-testkit = { path = "../testkit" }
+proptest = { workspace = true }

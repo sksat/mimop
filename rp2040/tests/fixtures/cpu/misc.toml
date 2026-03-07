@@ -1,0 +1,70 @@
+# Miscellaneous instructions (Cortex-M0+ Thumb)
+
+# NOP — Encoding: 1011 1111 0000 0000
+[[test]]
+name = "NOP"
+instruction = [0xBF00]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+pc = 0x20000002
+
+# SEV — Encoding: 1011 1111 0100 0000
+[[test]]
+name = "SEV"
+description = "Send Event — hint, no observable register change"
+instruction = [0xBF40]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+pc = 0x20000002
+
+# WFE — Encoding: 1011 1111 0010 0000
+[[test]]
+name = "WFE"
+description = "Wait For Event — hint, may be implemented as NOP"
+instruction = [0xBF20]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+pc = 0x20000002
+
+# WFI — Encoding: 1011 1111 0011 0000
+[[test]]
+name = "WFI"
+description = "Wait For Interrupt — hint, may be implemented as NOP"
+instruction = [0xBF30]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+pc = 0x20000002
+
+# DMB — Encoding: 1111 0011 1011 1111  1000 1111 0101 1111
+[[test]]
+name = "DMB"
+description = "Data Memory Barrier — no-op on single core"
+instruction = [0xF3BF, 0x8F5F]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+pc = 0x20000004
+
+# DSB — Encoding: 1111 0011 1011 1111  1000 1111 0100 1111
+[[test]]
+name = "DSB"
+description = "Data Synchronization Barrier — no-op on single core"
+instruction = [0xF3BF, 0x8F4F]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+pc = 0x20000004
+
+# ISB — Encoding: 1111 0011 1011 1111  1000 1111 0110 1111
+[[test]]
+name = "ISB"
+description = "Instruction Synchronization Barrier — flushes pipeline"
+instruction = [0xF3BF, 0x8F6F]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+pc = 0x20000004

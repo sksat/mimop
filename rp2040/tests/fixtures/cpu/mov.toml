@@ -1,0 +1,81 @@
+# MOV / MOVS instructions (Cortex-M0+ Thumb)
+
+# MOVS Rd, #imm8 — Encoding: 0010 0ddd iiii iiii
+# Sets N and Z flags based on result. C and V unchanged.
+
+[[test]]
+name = "MOVS R0, #0"
+instruction = [0x2000]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+r0 = 0
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = true
+
+[[test]]
+name = "MOVS R0, #42"
+instruction = [0x202A]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+r0 = 42
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = false
+
+[[test]]
+name = "MOVS R0, #255"
+instruction = [0x20FF]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+r0 = 255
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = false
+
+[[test]]
+name = "MOVS R7, #128"
+instruction = [0x2780]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+r7 = 128
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = false
+
+# MOV Rd, Rm — Encoding: 0100 0110 D<Rm><Rd>
+# Does NOT affect flags (unlike MOVS).
+
+[[test]]
+name = "MOV R0, R1 (non-flag-setting)"
+description = "MOV between low registers, no flag change"
+instruction = [0x4608]
+[test.initial]
+pc = 0x20000000
+r1 = 0xDEADBEEF
+[test.initial.flags]
+z = true
+[test.expected]
+r0 = 0xDEADBEEF
+pc = 0x20000002
+[test.expected.flags]
+z = true
+
+[[test]]
+name = "MOV R8, R3 (high register dest)"
+description = "MOV to high register"
+instruction = [0x4698]
+[test.initial]
+pc = 0x20000000
+r3 = 0x12345678
+[test.expected]
+r8 = 0x12345678
+pc = 0x20000002

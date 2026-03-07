@@ -1,0 +1,76 @@
+# CMP instructions (Cortex-M0+ Thumb)
+# CMP does not write to a destination register, only sets flags.
+
+# CMP Rn, #imm8 — Encoding: 0010 1nnn iiii iiii
+[[test]]
+name = "CMP R0, #0 (R0 == 0)"
+instruction = [0x2800]
+[test.initial]
+pc = 0x20000000
+r0 = 0
+[test.expected]
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = true
+c = true
+v = false
+
+[[test]]
+name = "CMP R0, #10 (R0 > imm)"
+instruction = [0x280A]
+[test.initial]
+pc = 0x20000000
+r0 = 20
+[test.expected]
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = false
+c = true
+v = false
+
+[[test]]
+name = "CMP R0, #10 (R0 < imm)"
+instruction = [0x280A]
+[test.initial]
+pc = 0x20000000
+r0 = 5
+[test.expected]
+pc = 0x20000002
+[test.expected.flags]
+n = true
+z = false
+c = false
+v = false
+
+# CMP Rn, Rm — Encoding: 0100 0010 10mm mnnn
+[[test]]
+name = "CMP R0, R1 (equal)"
+instruction = [0x4288]
+[test.initial]
+pc = 0x20000000
+r0 = 42
+r1 = 42
+[test.expected]
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = true
+c = true
+v = false
+
+[[test]]
+name = "CMP R0, R1 (R0 > R1)"
+instruction = [0x4288]
+[test.initial]
+pc = 0x20000000
+r0 = 100
+r1 = 50
+[test.expected]
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = false
+c = true
+v = false

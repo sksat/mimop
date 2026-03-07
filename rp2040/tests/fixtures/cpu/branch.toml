@@ -1,0 +1,93 @@
+# Branch instructions (Cortex-M0+ Thumb)
+
+# B <label> (unconditional) — Encoding: 1110 0iii iiii iiii
+# offset = sign_extend(imm11) << 1, PC = PC + 4 + offset
+[[test]]
+name = "B +0 (branch to next)"
+instruction = [0xE000]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+pc = 0x20000004
+
+[[test]]
+name = "B +10 (forward branch)"
+instruction = [0xE005]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+pc = 0x2000000E
+
+[[test]]
+name = "B -4 (backward branch)"
+instruction = [0xE7FD]
+[test.initial]
+pc = 0x20000010
+[test.expected]
+pc = 0x2000000E
+
+# B<cond> <label> — Encoding: 1101 cccc iiii iiii
+# BEQ (cond=0000): branch if Z==1
+[[test]]
+name = "BEQ taken (Z=1)"
+instruction = [0xD003]
+[test.initial]
+pc = 0x20000000
+[test.initial.flags]
+z = true
+[test.expected]
+pc = 0x2000000A
+
+[[test]]
+name = "BEQ not taken (Z=0)"
+instruction = [0xD003]
+[test.initial]
+pc = 0x20000000
+[test.initial.flags]
+z = false
+[test.expected]
+pc = 0x20000002
+
+# BNE (cond=0001): branch if Z==0
+[[test]]
+name = "BNE taken (Z=0)"
+instruction = [0xD103]
+[test.initial]
+pc = 0x20000000
+[test.initial.flags]
+z = false
+[test.expected]
+pc = 0x2000000A
+
+[[test]]
+name = "BNE not taken (Z=1)"
+instruction = [0xD103]
+[test.initial]
+pc = 0x20000000
+[test.initial.flags]
+z = true
+[test.expected]
+pc = 0x20000002
+
+# BX Rm — Encoding: 0100 0111 0mmm m000
+[[test]]
+name = "BX R1 (Thumb mode)"
+description = "Branch to address in R1, bit 0 must be 1 for Thumb"
+instruction = [0x4708]
+[test.initial]
+pc = 0x20000000
+r1 = 0x20001001
+[test.expected]
+pc = 0x20001000
+
+# BL <label> — 32-bit Thumb instruction
+# Encoding: 1111 0Sii iiii iiii  1101 Jiii iiii iiii
+[[test]]
+name = "BL +0x100"
+description = "Branch with link, sets LR to return address"
+instruction = [0xF000, 0xF880]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+pc = 0x20000104
+lr = 0x20000005

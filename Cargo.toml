@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = [
+    "core",
+    "rp2040",
+    "testkit",
+]
+
+[workspace.dependencies]
+serde = { version = "1.0.228", features = ["derive"] }
+toml = "1.0.6"
+proptest = "1.10.0"
