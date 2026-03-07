@@ -1,0 +1,445 @@
+//! End-to-end tests using Rp2040System.
+//!
+//! These test realistic scenarios: multi-instruction programs, peripheral interaction,
+//! Timer IRQ handling, SIO HW divider, UART TX, and GPIO control.
+
+use essiun_core::time::Tick;
+use essiun_rp2040::system::Rp2040System;
+
+fn load_instructions(sys: &mut Rp2040System, pc: u32, instructions: &[u16]) {
+    for (i, &hw) in instructions.iter().enumerate() {
+        sys.bus.sram_mut().load(pc + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.cpu.pc = pc;
+    sys.cpu.sp_main = 0x20042000;
+}
+
+/// Encode a BL instruction as two halfwords.
+/// `from_pc` is the address of the BL instruction, `to` is the target address.
+fn encode_bl(from_pc: u32, to: u32) -> (u16, u16) {
+    let offset = to.wrapping_sub(from_pc + 4) as i32;
+    let s = if offset < 0 { 1u32 } else { 0 };
+    let uoffset = offset as u32;
+    let imm10 = (uoffset >> 12) & 0x3FF;
+    let imm11 = (uoffset >> 1) & 0x7FF;
+    let j1 = ((uoffset >> 23) & 1) ^ s ^ 1;
+    let j2 = ((uoffset >> 22) & 1) ^ s ^ 1;
+    let hw1 = 0xF000 | (s << 10) | imm10;
+    let hw2 = 0xD000 | (j1 << 13) | (j2 << 11) | imm11;
+    (hw1 as u16, hw2 as u16)
+}
+
+fn step_n(sys: &mut Rp2040System, n: usize) {
+    for i in 0..n {
+        assert!(
+            !sys.is_halted(),
+            "system halted unexpectedly at step {}/{}",
+            i, n
+        );
+        sys.step_one();
+    }
+}
+
+// === Basic program execution ===
+
+#[test]
+fn fibonacci_loop() {
+    // Compute fib(10) = 55
+    // R0 = fib(n-2), R1 = fib(n-1), R2 = counter, R3 = temp
+    let mut sys = Rp2040System::new();
+    #[rustfmt::skip]
+    let code: &[u16] = &[
+        0x2001, // MOVS R0, #1     ; fib(0) = 1
+        0x2101, // MOVS R1, #1     ; fib(1) = 1
+        0x2208, // MOVS R2, #8     ; count = 8 (compute fib(2)..fib(9), result is fib(10-1)=fib(9)..no)
+                //                  ; actually we want 8 iterations: fib(2)=2..fib(9)=55? No, fib(10)=55
+                //                  ; fib(0)=0, fib(1)=1, fib(2)=1... Let's use fib(1)=1,fib(2)=1 convention
+                //                  ; After 8 iters: R1 = fib(10) = 55
+        // loop:
+        0x1843, // ADDS R3, R0, R1 ; temp = a + b
+        0x4608, // MOV  R0, R1     ; a = b
+        0x4619, // MOV  R1, R3     ; b = temp
+        0x3A01, // SUBS R2, #1     ; count--
+        0xD1FA, // BNE loop        ; if count != 0, branch back
+                //                  ; BNE: cond=1, imm8=0xFA => offset = sign_extend(0xFA,8)<<1 = -6<<1 = -12
+                //                  ; target = (pc+4) + (-12) = back to ADDS R3,R0,R1
+        0xE7FE, // B .             ; infinite loop (halt)
+    ];
+    load_instructions(&mut sys, 0x20000000, code);
+
+    // 3 setup + 8*5 loop body (4 insns + BNE) + BNE not-taken = 44 steps
+    step_n(&mut sys, 44);
+
+    // fib sequence with a=1,b=1: after 8 iters b = fib(10)=89
+    // (using 1-indexed: fib(1)=1,fib(2)=1,fib(3)=2,...fib(10)=55)
+    // But with a=1,b=1 and 8 iterations of (temp=a+b; a=b; b=temp):
+    // iter 1: b=2, iter 2: b=3, iter 3: b=5, iter 4: b=8
+    // iter 5: b=13, iter 6: b=21, iter 7: b=34, iter 8: b=55
+    assert_eq!(sys.cpu.r[1], 55, "fib(10) should be 55");
+}
+
+#[test]
+fn subroutine_call_and_return() {
+    // Main: BL subroutine, then store R0 to memory
+    // Subroutine: MOVS R0, #42; BX LR
+    let mut sys = Rp2040System::new();
+
+    let main_pc = 0x20000000u32;
+    let sub_pc = 0x20000100u32;
+
+    // Subroutine at 0x20000100: MOVS R0, #42; BX LR
+    sys.bus.sram_mut().load(sub_pc, &0x202Au16.to_le_bytes());     // MOVS R0, #42
+    sys.bus.sram_mut().load(sub_pc + 2, &0x4770u16.to_le_bytes()); // BX LR
+
+    let (bl_hw1, bl_hw2) = encode_bl(main_pc, sub_pc);
+
+    #[rustfmt::skip]
+    let main_code: &[u16] = &[
+        bl_hw1,  // BL 0x20000100 (first half)
+        bl_hw2,  // BL 0x20000100 (second half)
+        0x6008,  // STR R0, [R1, #0]
+        0xE7FE,  // B .
+    ];
+    load_instructions(&mut sys, main_pc, main_code);
+    sys.cpu.r[1] = 0x20000200; // store target
+
+    // Execute: BL (1 step) -> MOVS R0,#42 (1) -> BX LR (1) -> STR (1)
+    step_n(&mut sys, 4);
+
+    assert_eq!(sys.cpu.r[0], 42);
+    assert_eq!(sys.bus.sram().read32(0x20000200), Some(42));
+}
+
+// === SIO HW divider via system ===
+
+#[test]
+fn hw_divider_via_cpu() {
+    // Use CPU to write SIO divider registers and read result
+    let mut sys = Rp2040System::new();
+
+    // Plan: STR R0, [R2, #0]  (write dividend to 0xD0000060)
+    //       STR R1, [R2, #4]  (write divisor to 0xD0000064, triggers compute)
+    //       LDR R3, [R2, #16] (read quotient from 0xD0000070)
+    //       LDR R4, [R2, #20] (read remainder from 0xD0000074)
+    #[rustfmt::skip]
+    let code: &[u16] = &[
+        0x6010, // STR R0, [R2, #0]   ; dividend
+        0x6051, // STR R1, [R2, #4]   ; divisor (triggers)
+        0x6913, // LDR R3, [R2, #16]  ; quotient (offset 0x10 = 16)
+        0x6954, // LDR R4, [R2, #20]  ; remainder (offset 0x14 = 20)
+        0xE7FE, // B .
+    ];
+    load_instructions(&mut sys, 0x20000000, code);
+    sys.cpu.r[0] = 100;         // dividend
+    sys.cpu.r[1] = 7;           // divisor
+    sys.cpu.r[2] = 0xD0000060;  // SIO DIV_UDIVIDEND
+
+    step_n(&mut sys, 4);
+
+    assert_eq!(sys.cpu.r[3], 14, "100/7 quotient should be 14");
+    assert_eq!(sys.cpu.r[4], 2, "100/7 remainder should be 2");
+}
+
+// === GPIO set/clr via SIO ===
+
+#[test]
+fn gpio_set_via_sio() {
+    let mut sys = Rp2040System::new();
+
+    // Write to GPIO_OE (0xD0000020) to enable output
+    // Write to GPIO_OUT_SET (0xD0000014) to set pin 25 (LED)
+    #[rustfmt::skip]
+    let code: &[u16] = &[
+        0x6008, // STR R0, [R1, #0]  ; GPIO_OE = R0
+        0x6048, // STR R0, [R1, #4]  ; GPIO_OE_SET (but we use different base)
+        0xE7FE,
+    ];
+    load_instructions(&mut sys, 0x20000000, code);
+
+    // First: set GPIO_OE to enable pin 25
+    sys.cpu.r[0] = 1 << 25;
+    sys.cpu.r[1] = 0xD0000020; // GPIO_OE
+    step_n(&mut sys, 1); // STR -> OE
+
+    // Now set GPIO_OUT via SET register
+    sys.cpu.r[1] = 0xD0000010; // GPIO_OUT base
+    sys.cpu.pc = 0x20000000;   // reuse STR R0, [R1, #0]
+    step_n(&mut sys, 1);
+
+    assert_eq!(sys.sio.gpio_oe & (1 << 25), 1 << 25);
+    assert_eq!(sys.sio.gpio_out & (1 << 25), 1 << 25);
+}
+
+// === Timer alarm + IRQ ===
+
+#[test]
+fn timer_alarm_fires_irq() {
+    let mut sys = Rp2040System::new();
+
+    // Set up vector table in SRAM
+    let vtor = 0x20010000u32;
+    // IRQ0 = exception 16, vector at VTOR + 16*4 = VTOR + 0x40
+    let handler_addr: u32 = 0x20020001; // Thumb bit set
+    sys.bus.sram_mut().load(vtor + 0x40, &handler_addr.to_le_bytes());
+
+    // Handler code at 0x20020000: MOVS R5, #99; BX LR (EXC_RETURN)
+    sys.bus.sram_mut().load(0x20020000, &0x2563u16.to_le_bytes()); // MOVS R5, #99
+    sys.bus.sram_mut().load(0x20020002, &0x4770u16.to_le_bytes()); // BX LR
+
+    // Main code: infinite loop
+    load_instructions(&mut sys, 0x20000000, &[0xE7FE]); // B .
+
+    // Configure NVIC
+    sys.nvic.write_reg(0xE000ED08, vtor); // VTOR
+    sys.nvic.write_reg(0xE000E100, 1);     // enable IRQ0
+
+    // Configure Timer: set ALARM0 to fire very soon
+    // Writing ALARM0 (offset 0x10) auto-arms it, ARMED register is at offset 0x20
+    sys.timer.write(sys.current_tick, 0x38, 0x01); // INTE: enable alarm0 interrupt
+    sys.timer.write(sys.current_tick, 0x10, 1);     // ALARM0 target = 1us (auto-arms)
+
+    // Run for a bunch of ticks - timer should fire and handler should execute
+    sys.run_until(Tick(500));
+
+    assert_eq!(sys.cpu.r[5], 99, "IRQ handler should have set R5=99");
+}
+
+// === PUSH/POP with LR/PC ===
+
+#[test]
+fn push_lr_pop_pc() {
+    // Test PUSH {R0, LR} / POP {R0, PC} pattern
+    let mut sys = Rp2040System::new();
+
+    // Subroutine that pushes LR, does work, pops PC
+    let sub_pc = 0x20000100u32;
+    #[rustfmt::skip]
+    let sub_code: &[u16] = &[
+        0xB501, // PUSH {R0, LR}
+        0x202A, // MOVS R0, #42
+        0xBD01, // POP {R0, PC}    ; returns to caller, R0 restored
+    ];
+    for (i, &hw) in sub_code.iter().enumerate() {
+        sys.bus.sram_mut().load(sub_pc + (i as u32) * 2, &hw.to_le_bytes());
+    }
+
+    // Main: set R0, call subroutine, check R0 restored
+    // BL at pc=0x20000002
+    let (bl_hw1, bl_hw2) = encode_bl(0x20000002, sub_pc);
+
+    #[rustfmt::skip]
+    let main_code: &[u16] = &[
+        0x2005, // MOVS R0, #5     ; R0 = 5
+        bl_hw1,  // BL 0x20000100
+        bl_hw2,
+        0xE7FE, // B .
+    ];
+    load_instructions(&mut sys, 0x20000000, main_code);
+
+    // Execute: MOVS (1) + BL (1) + PUSH (1) + MOVS (1) + POP (1) + done
+    step_n(&mut sys, 5);
+
+    // After POP {R0, PC}: R0 should be restored to 5 (pushed value),
+    // PC should be back at caller (LR was 0x20000006 | 1 = 0x20000007, PC = 0x20000006)
+    assert_eq!(sys.cpu.r[0], 5, "R0 should be restored by POP");
+    assert_eq!(sys.cpu.pc, 0x20000006, "PC should return after BL");
+}
+
+// === Memory copy loop ===
+
+#[test]
+fn memcpy_loop() {
+    // Copy 4 words from src to dst using a loop
+    let mut sys = Rp2040System::new();
+
+    let src = 0x20001000u32;
+    let dst = 0x20002000u32;
+
+    // Set up source data
+    for i in 0u32..4 {
+        sys.bus.sram_mut().load(src + i * 4, &(0xDEAD0000 + i).to_le_bytes());
+    }
+
+    // R0 = src, R1 = dst, R2 = count (4)
+    #[rustfmt::skip]
+    let code: &[u16] = &[
+        // loop:
+        0x6803, // LDR R3, [R0, #0]   ; load from src
+        0x600B, // STR R3, [R1, #0]   ; store to dst
+        0x3004, // ADDS R0, #4        ; src += 4
+        0x3104, // ADDS R1, #4        ; dst += 4
+        0x3A01, // SUBS R2, #1        ; count--
+        0xD1F9, // BNE loop           ; branch back if not zero
+                //                     ; offset = sign_extend(0xF9, 8) << 1 = -7*2 = -14
+                //                     ; target = (pc+4) + (-14) = pc - 10 (back to LDR)
+        0xE7FE, // B .
+    ];
+    load_instructions(&mut sys, 0x20000000, code);
+    sys.cpu.r[0] = src;
+    sys.cpu.r[1] = dst;
+    sys.cpu.r[2] = 4;
+
+    // 4 iterations * 5 instructions + final BNE not taken = ~25 steps
+    step_n(&mut sys, 30);
+
+    for i in 0u32..4 {
+        assert_eq!(
+            sys.bus.sram().read32(dst + i * 4),
+            Some(0xDEAD0000 + i),
+            "word {} not copied correctly",
+            i
+        );
+    }
+}
+
+// === Conditional execution ===
+
+#[test]
+fn if_else_pattern() {
+    // if (R0 == 0) { R1 = 1 } else { R1 = 2 }
+    let mut sys = Rp2040System::new();
+
+    #[rustfmt::skip]
+    let code: &[u16] = &[
+        0x2800, // CMP R0, #0
+        0xD101, // BNE else         ; skip if not zero (offset = 1*2 = +2 from pc+4)
+        0x2101, // MOVS R1, #1      ; then
+        0xE000, // B end            ; skip else
+        0x2102, // MOVS R1, #2      ; else
+        0xE7FE, // B .              ; end
+    ];
+
+    // Test case 1: R0 == 0 -> R1 = 1
+    load_instructions(&mut sys, 0x20000000, code);
+    sys.cpu.r[0] = 0;
+    step_n(&mut sys, 4);
+    assert_eq!(sys.cpu.r[1], 1, "R0==0 should take then-branch");
+
+    // Test case 2: R0 != 0 -> R1 = 2
+    let mut sys2 = Rp2040System::new();
+    load_instructions(&mut sys2, 0x20000000, code);
+    sys2.cpu.r[0] = 5;
+    step_n(&mut sys2, 3); // CMP + BNE(taken) + MOVS
+    assert_eq!(sys2.cpu.r[1], 2, "R0!=0 should take else-branch");
+}
+
+// === RESETS / clock stubs don't hang ===
+
+#[test]
+fn poll_resets_done_loop() {
+    // Simulate SDK pattern: poll RESET_DONE until all bits set
+    // LDR R0, [R1, #0]     ; read RESET_DONE
+    // MVNS R0, R0           ; invert (if all-ones, becomes 0)
+    // BNE loop              ; loop if not zero
+    let mut sys = Rp2040System::new();
+
+    #[rustfmt::skip]
+    let code: &[u16] = &[
+        0x6808, // LDR R0, [R1, #0]
+        0x43C0, // MVNS R0, R0
+        0xD1FC, // BNE -4 (back to LDR)
+        0xE7FE, // B .
+    ];
+    load_instructions(&mut sys, 0x20000000, code);
+    sys.cpu.r[1] = 0x4000C008; // RESET_DONE
+
+    // Should exit loop immediately (RESET_DONE = 0xFFFFFFFF)
+    step_n(&mut sys, 4);
+
+    // If we got past the loop, PC should be at B . (0x20000006)
+    assert_eq!(sys.cpu.pc, 0x20000006, "should exit poll loop immediately");
+}
+
+// === Timer MMIO via CPU instructions ===
+
+#[test]
+fn timer_mmio_via_cpu() {
+    // CPU writes to Timer INTE and ALARM0 via MMIO, then spins.
+    // Timer fires alarm -> IRQ handler sets R5 = 77.
+    let mut sys = Rp2040System::new();
+
+    // Set up vector table and handler
+    let vtor = 0x20010000u32;
+    let handler_addr: u32 = 0x20020001; // Thumb bit set
+    sys.bus.sram_mut().load(vtor + 0x40, &handler_addr.to_le_bytes());
+
+    // Handler: MOVS R5, #77; BX LR
+    sys.bus.sram_mut().load(0x20020000, &0x254Du16.to_le_bytes()); // MOVS R5, #77
+    sys.bus.sram_mut().load(0x20020002, &0x4770u16.to_le_bytes()); // BX LR
+
+    // Configure NVIC (directly, not via CPU — only Timer config is via CPU)
+    sys.nvic.write_reg(0xE000ED08, vtor);
+    sys.nvic.write_reg(0xE000E100, 1); // enable IRQ0
+
+    // Main code: write Timer registers via CPU, then spin
+    // R0 = value to write, R1 = Timer base (0x40054000)
+    // STR R0, [R1, #offset] for INTE (0x38) and ALARM0 (0x10)
+    //
+    // Timer INTE is at base+0x38 = 14*4, but LDR/STR imm5 max offset = 31*4 = 124
+    // 0x38 = 56 = 14*4 -> imm5 = 14 -> STR R0, [R1, #56] = 0x6388 (but we need to check encoding)
+    // Actually: STR Rt, [Rn, #imm5*4] => encoding: 0110_0 imm5 Rn Rt
+    // STR R0, [R1, #56]: imm5=14=0b01110, Rn=R1=001, Rt=R0=000 -> 0110_0 01110 001 000 = 0x6388
+    // STR R2, [R1, #16]: imm5=4=0b00100, Rn=R1=001, Rt=R2=010 -> 0110_0 00100 001 010 = 0x610A
+    #[rustfmt::skip]
+    let code: &[u16] = &[
+        0x6388, // STR R0, [R1, #0x38]  ; INTE = 1 (enable alarm0 interrupt)
+        0x610A, // STR R2, [R1, #0x10]  ; ALARM0 = target_us (auto-arms)
+        0xE7FE, // B .                  ; spin
+    ];
+    load_instructions(&mut sys, 0x20000000, code);
+    sys.cpu.r[0] = 1;            // INTE value
+    sys.cpu.r[1] = 0x40054000;   // Timer base
+    sys.cpu.r[2] = 1;            // ALARM0 target = 1us
+
+    // Run enough ticks for CPU to write registers and timer to fire
+    sys.run_until(Tick(500));
+
+    assert_eq!(sys.cpu.r[5], 77, "IRQ handler should have set R5=77 after Timer MMIO write");
+}
+
+#[test]
+fn timer_same_tick_alarm() {
+    // Test that an alarm set to the current TIMERAWL fires on the same step.
+    // Pre-configure INTE and advance time so TIMERAWL = target, then CPU
+    // writes ALARM0 = current TIMERAWL. The alarm should fire immediately
+    // via step_timer() + check_pending_irqs() in the same step_one().
+    let mut sys = Rp2040System::new();
+
+    // Set up vector table and handler
+    let vtor = 0x20010000u32;
+    let handler_addr: u32 = 0x20020001;
+    sys.bus.sram_mut().load(vtor + 0x40, &handler_addr.to_le_bytes());
+
+    // Handler: MOVS R6, #88; BX LR
+    sys.bus.sram_mut().load(0x20020000, &0x2658u16.to_le_bytes()); // MOVS R6, #88
+    sys.bus.sram_mut().load(0x20020002, &0x4770u16.to_le_bytes()); // BX LR
+
+    sys.nvic.write_reg(0xE000ED08, vtor);
+    sys.nvic.write_reg(0xE000E100, 1);
+
+    // Pre-configure INTE via direct write (not CPU)
+    sys.timer.write(sys.current_tick, 0x38, 0x01);
+
+    // Advance time to 10us so TIMERAWL = 10
+    let target_us = 10u32;
+    sys.current_tick = Tick(target_us as u64 * 125);
+
+    // CPU writes ALARM0 = 10 (same as current TIMERAWL)
+    // STR R0, [R1, #16] = 0x610A... but we need offset 0x10 from Timer base
+    // Actually let's use the same encoding: STR R2, [R1, #0x10]
+    #[rustfmt::skip]
+    let code: &[u16] = &[
+        0x610A, // STR R2, [R1, #0x10]  ; ALARM0 = target_us (same as TIMERAWL)
+        0xE7FE, // B .
+    ];
+    load_instructions(&mut sys, 0x20000000, code);
+    sys.cpu.r[1] = 0x40054000;
+    sys.cpu.r[2] = target_us;
+
+    // After 1 step: CPU writes ALARM0, step_timer fires it,
+    // check_pending_irqs enters handler.
+    // After a few more steps the handler runs and returns.
+    step_n(&mut sys, 4); // STR + handler(MOVS + BX LR) + return to B.
+
+    assert_eq!(sys.cpu.r[6], 88, "same-tick alarm should fire immediately");
+}

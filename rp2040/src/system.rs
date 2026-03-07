@@ -76,11 +76,18 @@ impl Rp2040System {
             SubsystemId::Cpu0 => {
                 self.step_cpu();
             }
-            SubsystemId::Timer => {
-                self.step_timer();
-            }
             _ => {}
         }
+
+        // Step timer after CPU: CPU MMIO writes to timer registers are
+        // visible before we check for alarm fires. This matches ARM's
+        // instruction-boundary interrupt semantics.
+        self.step_timer();
+
+        // Re-check for pending IRQs after timer step: if an alarm just
+        // fired and set a pending bit, the CPU should enter the handler
+        // at this instruction boundary (not one instruction late).
+        self.check_pending_irqs();
 
         // Advance time by 1 tick (simplified cycle count)
         self.current_tick = self.current_tick + TickDelta(1);
@@ -138,7 +145,13 @@ impl Rp2040System {
             );
         }
 
-        // Check for pending IRQs
+        // NOTE: IRQ arbitration is NOT done here. It is deferred to step_one()
+        // after all peripherals (timer, etc.) have been stepped, so that all
+        // pending bits are visible before the single arbitration point.
+    }
+
+    /// Check for pending IRQs and enter exception if one is actionable.
+    fn check_pending_irqs(&mut self) {
         let current_priority = if self.cpu.mode == crate::cpu::ExecMode::Handler {
             // Simplified: use priority 0 when in handler (no nested tracking yet)
             0u16
@@ -147,8 +160,6 @@ impl Rp2040System {
         };
 
         if let Some((irq, _prio)) = self.nvic.highest_pending_irq(self.cpu.primask, current_priority) {
-            // Use SimpleBus directly for exception stacking (vector table + stack are in memory).
-            // This avoids the borrow conflict with NVIC in SystemBus.
             let _ = crate::cpu::exception::exception_entry(
                 &mut self.cpu,
                 &mut self.bus,
