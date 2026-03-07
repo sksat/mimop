@@ -647,6 +647,44 @@ fn build_firmware(name: &str) -> Option<Vec<u8>> {
     std::fs::read(&elf).ok()
 }
 
+/// Build a C firmware ELF with a separate startup assembly file.
+/// Expects `{name}_startup.s` and `{name}.c` in the firmware directory.
+fn build_firmware_c(name: &str) -> Option<Vec<u8>> {
+    use std::process::Command;
+
+    let firmware_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/firmware");
+    let c_src = firmware_dir.join(format!("{}.c", name));
+    let s_src = firmware_dir.join(format!("{}_startup.s", name));
+    let c_obj = firmware_dir.join(format!("{}.o", name));
+    let s_obj = firmware_dir.join(format!("{}_startup.o", name));
+    let elf = firmware_dir.join(format!("{}.elf", name));
+    let ld_script = firmware_dir.join("minimal.ld");
+
+    if Command::new("arm-none-eabi-gcc").arg("--version").output().is_err() {
+        return None;
+    }
+
+    let gcc = Command::new("arm-none-eabi-gcc")
+        .args(["-mcpu=cortex-m0plus", "-mthumb", "-nostdlib", "-ffreestanding", "-Os", "-c"])
+        .arg(&c_src).arg("-o").arg(&c_obj)
+        .status().ok()?;
+    if !gcc.success() { return None; }
+
+    let asm = Command::new("arm-none-eabi-as")
+        .args(["-mcpu=cortex-m0plus", "-mthumb"])
+        .arg(&s_src).arg("-o").arg(&s_obj)
+        .status().ok()?;
+    if !asm.success() { return None; }
+
+    let ld = Command::new("arm-none-eabi-ld")
+        .arg("-T").arg(&ld_script)
+        .arg(&s_obj).arg(&c_obj).arg("-o").arg(&elf)
+        .status().ok()?;
+    if !ld.success() { return None; }
+
+    std::fs::read(&elf).ok()
+}
+
 #[test]
 fn elf_toolchain_firmware() {
     let elf_data = match build_firmware("store42") {
@@ -705,4 +743,26 @@ fn elf_timer_irq() {
     let counter = sys.bus.sram().read32(0x20010000).unwrap_or(0);
     assert_eq!(counter, 1,
         "timer IRQ handler should fire exactly once (got {})", counter);
+}
+
+#[test]
+fn elf_bare_blink_c() {
+    // Bare-metal C firmware compiled with arm-none-eabi-gcc:
+    // Poll RESET_DONE, set GPIO25 function/OE/OUT, store marker 0xCAFE.
+    let elf_data = match build_firmware_c("bare_blink") {
+        Some(d) => d,
+        None => { eprintln!("skipping: arm-none-eabi-gcc not available"); return; }
+    };
+    let mut sys = Rp2040System::new();
+    sys.load_elf(&elf_data).unwrap();
+
+    sys.run_until(Tick(500));
+
+    assert!(!sys.is_halted(), "C firmware should not halt");
+    assert_eq!(sys.bus.sram().read32(0x20010000), Some(0xCAFE),
+        "C firmware should store marker 0xCAFE");
+    assert_eq!(sys.sio.gpio_out & (1 << 25), 1 << 25,
+        "GPIO25 should be set high");
+    assert_eq!(sys.sio.gpio_oe & (1 << 25), 1 << 25,
+        "GPIO25 should be output");
 }
