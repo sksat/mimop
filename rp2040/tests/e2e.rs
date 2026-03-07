@@ -901,3 +901,77 @@ fn elf_rust_hw_divider() {
     assert_eq!(sys.sio.gpio_out & (1 << 25), 1 << 25,
         "GPIO25 should be high (done)");
 }
+
+#[test]
+fn elf_rust_uart_counter() {
+    // Timer IRQ fires every 100us, increments counter, prints to UART, toggles LED.
+    // Run for 500us (62500 ticks) → expect ~5 IRQs.
+    let elf_data = match build_firmware_rs("uart_counter") {
+        Some(d) => d,
+        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+    };
+    let mut sys = Rp2040System::new();
+    sys.load_elf(&elf_data).unwrap();
+
+    sys.run_until(Tick(62500));
+
+    assert!(!sys.is_halted(), "uart_counter should not halt");
+
+    let tx_data = sys.uart0.drain_tx();
+    let output = String::from_utf8_lossy(&tx_data);
+
+    // Should start with "start\r\n"
+    assert!(output.starts_with("start\r\n"),
+        "should print startup message, got: {:?}", output);
+
+    // Should have counter lines "1\r\n", "2\r\n", etc.
+    let lines: Vec<&str> = output.trim_end().split("\r\n").collect();
+    assert!(lines.len() >= 4,
+        "expected at least startup + 3 counter lines, got {} lines: {:?}", lines.len(), lines);
+
+    // Verify counter values are sequential
+    for (i, &line) in lines[1..].iter().enumerate() {
+        let expected = format!("{}", i + 1);
+        assert_eq!(line, expected,
+            "counter line {} should be '{}', got '{}'", i, expected, line);
+    }
+}
+
+#[test]
+fn elf_rust_gpio_uart_status() {
+    // Reads GPIO[3:0] input, reports via UART, sets LED based on GPIO0.
+    let elf_data = match build_firmware_rs("gpio_uart_status") {
+        Some(d) => d,
+        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+    };
+
+    // Test case 1: GPIO0 = 1, GPIO1 = 1 → pins = 0b0011
+    let mut sys = Rp2040System::new();
+    sys.sio.gpio_in = 0b0011; // simulate external input
+    sys.load_elf(&elf_data).unwrap();
+
+    sys.run_until(Tick(2000));
+
+    assert!(!sys.is_halted(), "gpio_uart_status should not halt");
+    let tx_data = sys.uart0.drain_tx();
+    let output = String::from_utf8_lossy(&tx_data);
+    assert!(output.contains("GPIO[3:0]=0011"),
+        "should report GPIO input 0011, got: {:?}", output);
+    assert_eq!(sys.sio.gpio_out & (1 << 25), 1 << 25,
+        "LED should be ON when GPIO0=1");
+
+    // Test case 2: GPIO0 = 0 → LED off
+    let mut sys2 = Rp2040System::new();
+    sys2.sio.gpio_in = 0b1010; // GPIO0=0, GPIO1=1, GPIO2=0, GPIO3=1
+    sys2.load_elf(&elf_data).unwrap();
+
+    sys2.run_until(Tick(2000));
+
+    assert!(!sys2.is_halted());
+    let tx_data2 = sys2.uart0.drain_tx();
+    let output2 = String::from_utf8_lossy(&tx_data2);
+    assert!(output2.contains("GPIO[3:0]=1010"),
+        "should report GPIO input 1010, got: {:?}", output2);
+    assert_eq!(sys2.sio.gpio_out & (1 << 25), 0,
+        "LED should be OFF when GPIO0=0");
+}

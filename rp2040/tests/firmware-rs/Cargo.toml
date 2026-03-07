@@ -42,3 +42,11 @@ path = "src/multi_gpio.rs"
 [[bin]]
 name = "hw_divider"
 path = "src/hw_divider.rs"
+
+[[bin]]
+name = "uart_counter"
+path = "src/uart_counter.rs"
+
+[[bin]]
+name = "gpio_uart_status"
+path = "src/gpio_uart_status.rs"
