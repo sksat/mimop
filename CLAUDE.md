@@ -1,0 +1,54 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project Overview
+
+essiun is a browser-based RP2040 / Raspberry Pi Pico emulator written in Rust, compiled to WebAssembly. The design document ([DESIGN.md](DESIGN.md), written in Japanese) is the primary source of truth for architecture and specifications.
+
+## Development Principles
+
+- **TDD-first, specification-driven**: Test infrastructure and specifications are built BEFORE implementation. Tests define the expected behavior; implementation follows. This is fundamental — never implement features without tests that define correctness.
+- **Correctness over performance**: Prioritize determinism and instruction-level correctness. Cycle-perfect optimization and JIT are deferred to later phases.
+- **Virtual time model**: All timing uses virtual time, not wall-clock. This ensures deterministic execution and enables deterministic replay for debugging and testing.
+- **AI Agent workflow**: The project is designed for Coding AI Agents. Small, well-specified test fixtures guide implementation. Break work into small diffs verifiable against existing tests.
+- **Phased implementation**: Follow the phase order in DESIGN.md (A→B→C→...). Phase A (test infrastructure) must be solid before Phase B (core emulation) begins.
+
+## Architecture
+
+### System Layers
+
+1. **Emulation Core** — RP2040 SoC emulator (WebAssembly), interpreter-based initially
+2. **Board Profile** — Static Pico board definition (fixed wiring baked in at build time for performance)
+3. **External Circuit** — User-defined GPIO connections compiled to a connection table at runtime
+4. **Frontend UI** — Browser-based circuit editor, waveform display
+5. **Hardware Backend** — probe-rs integration for real hardware (future)
+
+### Key Abstractions
+
+- **`BusAccessor` trait** — Bus fabric abstraction. `SimpleBus` (single-core) → `ArbitratedBus` (dual-core). Enables mock bus injection in tests.
+- **Global Scheduler** — Virtual-time event queue across CPU, PIO, timers, DMA, UART. Each subsystem owns its `next_due_time`. Tie-breaking order: CPU → DMA.
+- **Local Scheduler** — Per-subsystem internal scheduling (e.g., PIO block's 4 state machines).
+- **JS-WASM boundary** — Minimize crossings: ring buffers (WASM→JS), command queues (JS→WASM). Keep execution loops inside WASM.
+
+### Execution Stages
+
+- Stage 1 (current target): Single-threaded, single-core
+- Stage 2: Single-threaded, dual-core
+- Stage 3: Multi-worker, dual-core with shared memory
+
+## Test Strategy
+
+Tests are layered, with fixture formats chosen per layer:
+
+| Layer | Fixture Format |
+|---|---|
+| CPU instruction tests | External data files (declarative, AI-agent-friendly for mass generation) |
+| Peripheral contract tests | Rust macros (proptest integration, type-safe, CPU-independent) |
+| PIO unit tests | Rust macros |
+| Firmware integration tests | Small ELF + expected trace data files |
+| HIL tests | Real Pico comparison |
+
+All layers share a common virtual-time-stamped event sequence format. Property-based testing (proptest) targets pure logic and small state machines — CPU instruction semantics, event queues, FIFOs, PIO, circuit graph transforms. Counterexamples are minimized and promoted to permanent fixtures.
+
+Deterministic replay: all external inputs are recorded with virtual timestamps and can be replayed to verify determinism.
