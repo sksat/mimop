@@ -766,3 +766,64 @@ fn elf_bare_blink_c() {
     assert_eq!(sys.sio.gpio_oe & (1 << 25), 1 << 25,
         "GPIO25 should be output");
 }
+
+/// Build an embedded Rust firmware ELF from the firmware-rs project.
+/// Returns the ELF bytes, or None if build fails.
+fn build_firmware_rs(bin_name: &str) -> Option<Vec<u8>> {
+    use std::process::Command;
+
+    let firmware_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/firmware-rs");
+    let output = Command::new("cargo")
+        .args(["build", "--release", "--bin", bin_name])
+        .current_dir(&firmware_dir)
+        .output().ok()?;
+    if !output.status.success() {
+        eprintln!("firmware-rs build failed:\n{}", String::from_utf8_lossy(&output.stderr));
+        return None;
+    }
+
+    let elf_path = firmware_dir.join(format!("target/thumbv6m-none-eabi/release/{}", bin_name));
+    std::fs::read(&elf_path).ok()
+}
+
+#[test]
+fn elf_rust_blink() {
+    // Embedded Rust firmware using cortex-m-rt + rp2040-pac:
+    // Standard GPIO25 init and LED on, no emulator-specific markers.
+    let elf_data = match build_firmware_rs("blink") {
+        Some(d) => d,
+        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+    };
+    let mut sys = Rp2040System::new();
+    sys.load_elf(&elf_data).unwrap();
+
+    sys.run_until(Tick(1000));
+
+    assert!(!sys.is_halted(), "Rust firmware should not halt");
+    assert_eq!(sys.sio.gpio_out & (1 << 25), 1 << 25,
+        "GPIO25 should be set high (LED on)");
+    assert_eq!(sys.sio.gpio_oe & (1 << 25), 1 << 25,
+        "GPIO25 should be configured as output");
+}
+
+#[test]
+fn elf_rust_timer_irq() {
+    // Embedded Rust firmware using rp2040-pac #[interrupt]:
+    // Sets GPIO25 high, then timer IRQ toggles it. After interrupt fires,
+    // GPIO25 should be low (toggled off by handler).
+    let elf_data = match build_firmware_rs("timer_irq") {
+        Some(d) => d,
+        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+    };
+    let mut sys = Rp2040System::new();
+    sys.load_elf(&elf_data).unwrap();
+
+    sys.run_until(Tick(2000));
+
+    assert!(!sys.is_halted(), "Rust timer_irq firmware should not halt");
+    // GPIO25 was set high in main, then toggled off by the IRQ handler
+    assert_eq!(sys.sio.gpio_out & (1 << 25), 0,
+        "GPIO25 should be toggled off by timer IRQ handler");
+    assert_eq!(sys.sio.gpio_oe & (1 << 25), 1 << 25,
+        "GPIO25 should be configured as output");
+}

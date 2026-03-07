@@ -50,6 +50,7 @@ impl Rp2040System {
         let result = crate::elf::load_elf(&mut self.bus, elf_data)?;
         self.cpu.pc = result.entry_point;
         self.cpu.sp_main = result.initial_sp;
+        self.nvic.write_reg(0xE000ED08, result.vtor); // Set VTOR
         Ok(result)
     }
 

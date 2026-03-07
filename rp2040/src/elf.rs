@@ -32,6 +32,8 @@ pub struct ElfLoadResult {
     pub entry_point: u32,
     /// Initial stack pointer (from vector table word 0).
     pub initial_sp: u32,
+    /// Vector table offset (VTOR) — lowest loaded segment address.
+    pub vtor: u32,
     /// Number of segments loaded.
     pub segments_loaded: usize,
     /// Total bytes loaded.
@@ -52,7 +54,6 @@ pub fn load_elf(bus: &mut SimpleBus, elf_data: &[u8]) -> Result<ElfLoadResult, E
         .map_err(|e| ElfError::ParseError(format!("ELF parse error: {}", e)))?;
 
     let header = elf.elf_header();
-    let entry = header.e_entry.get(LittleEndian);
 
     let endian = LittleEndian;
     let segments = header
@@ -61,6 +62,7 @@ pub fn load_elf(bus: &mut SimpleBus, elf_data: &[u8]) -> Result<ElfLoadResult, E
 
     let mut segments_loaded = 0;
     let mut bytes_loaded = 0;
+    let mut lowest_paddr: Option<u32> = None;
 
     for phdr in segments {
         // Only load PT_LOAD segments
@@ -115,15 +117,26 @@ pub fn load_elf(bus: &mut SimpleBus, elf_data: &[u8]) -> Result<ElfLoadResult, E
 
         segments_loaded += 1;
         bytes_loaded += filesz;
+        lowest_paddr = Some(match lowest_paddr {
+            None => paddr,
+            Some(prev) => prev.min(paddr),
+        });
     }
 
     if segments_loaded == 0 {
         return Err(ElfError::NoLoadSegments);
     }
 
-    // Cortex-M reset sequence: the ELF entry point is the vector table base.
-    // Read initial SP from [entry+0] and reset vector from [entry+4].
-    let vtor = entry;
+    // Cortex-M reset sequence: read SP and reset vector from the vector table.
+    //
+    // The vector table is at the lowest loaded segment address (typically 0x20000000
+    // or 0x10000000). The ELF entry point may be either:
+    // - The vector table base (our assembly firmware, linker default)
+    // - The reset handler directly (cortex-m-rt sets entry = reset handler)
+    //
+    // We always read the vector table from the lowest segment to get initial SP
+    // and reset vector, regardless of the ELF entry point.
+    let vtor = lowest_paddr.ok_or(ElfError::NoLoadSegments)?;
     let initial_sp = read_word_from_bus(bus, vtor)
         .ok_or_else(|| ElfError::ParseError(format!(
             "cannot read initial SP from vector table at 0x{:08X}", vtor
@@ -136,6 +149,7 @@ pub fn load_elf(bus: &mut SimpleBus, elf_data: &[u8]) -> Result<ElfLoadResult, E
     Ok(ElfLoadResult {
         entry_point: reset_vector & !1, // Clear Thumb bit
         initial_sp,
+        vtor,
         segments_loaded,
         bytes_loaded,
     })

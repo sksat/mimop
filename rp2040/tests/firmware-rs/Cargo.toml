@@ -1,0 +1,28 @@
+[package]
+name = "essiun-test-fw"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+cortex-m = "0.7"
+cortex-m-rt = "0.7"
+panic-halt = "1.0"
+rp2040-pac = { version = "0.6", features = ["rt"] }
+
+# Minimize binary size
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = false
+strip = "symbols"
+
+[[bin]]
+name = "blink"
+path = "src/blink.rs"
+
+[[bin]]
+name = "timer_irq"
+path = "src/timer_irq.rs"
