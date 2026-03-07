@@ -71,6 +71,15 @@ impl Nvic {
         }
     }
 
+    /// Check if an IRQ is currently active (handler is executing).
+    pub fn is_active(&self, irq: u8) -> bool {
+        if (irq as usize) < NUM_IRQS {
+            self.active & (1 << irq) != 0
+        } else {
+            false
+        }
+    }
+
     /// Get the priority of an IRQ (0-3, lower = higher priority).
     pub fn irq_priority(&self, irq: u8) -> u8 {
         if (irq as usize) < NUM_IRQS {

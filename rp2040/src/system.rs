@@ -171,9 +171,22 @@ impl Rp2040System {
     }
 
     fn step_timer(&mut self) {
-        let fired = self.timer.step(self.current_tick);
-        for i in 0..4 {
-            if fired & (1 << i) != 0 {
+        self.timer.step(self.current_tick);
+        // Sync NVIC pending from INTS register (level-triggered semantics).
+        //
+        // RP2040 timer IRQs are level-triggered: INTS asserted means the IRQ
+        // line is high. On real Cortex-M0+, a level-sensitive interrupt only
+        // becomes pending when the signal is active AND the interrupt is not
+        // currently active (i.e., not being serviced). If we set pending while
+        // the IRQ is active, the pending bit latches and persists even after
+        // the handler clears the interrupt source, causing spurious re-entry.
+        //
+        // Therefore: only set pending for non-active IRQs. After exception
+        // return clears active, the next step_timer() will re-sample INTS
+        // and re-pend if the source is still asserted.
+        let ints = self.timer.read(self.current_tick, 0x40);
+        for i in 0..4u8 {
+            if ints & (1 << i) != 0 && !self.nvic.is_active(i) {
                 self.nvic.set_pending(i);
             }
         }

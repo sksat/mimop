@@ -443,3 +443,94 @@ fn timer_same_tick_alarm() {
 
     assert_eq!(sys.cpu.r[6], 88, "same-tick alarm should fire immediately");
 }
+
+#[test]
+fn timer_irq_repends_without_intr_clear() {
+    // Handler does NOT clear INTR, so raw_ints stays set.
+    // After exception return, INTS is still asserted and step_timer()
+    // should re-pend the IRQ to NVIC, causing the handler to fire again.
+    let mut sys = Rp2040System::new();
+
+    let vtor = 0x20010000u32;
+    let handler_addr: u32 = 0x20020001; // Thumb bit set
+    sys.bus.sram_mut().load(vtor + 0x40, &handler_addr.to_le_bytes());
+
+    // Handler: ADDS R7, R7, #1; BX LR
+    // Does NOT clear INTR — raw_ints stays set, INTS remains asserted.
+    sys.bus.sram_mut().load(0x20020000, &0x3701u16.to_le_bytes()); // ADDS R7, #1
+    sys.bus.sram_mut().load(0x20020002, &0x4770u16.to_le_bytes()); // BX LR
+
+    // Main: infinite loop
+    load_instructions(&mut sys, 0x20000000, &[0xE7FE]); // B .
+
+    sys.nvic.write_reg(0xE000ED08, vtor);
+    sys.nvic.write_reg(0xE000E100, 1); // enable IRQ0
+
+    // Set up timer alarm to fire at 1us
+    sys.timer.write(sys.current_tick, 0x38, 0x01); // INTE
+    sys.timer.write(sys.current_tick, 0x10, 1);     // ALARM0 = 1us
+
+    sys.cpu.r[7] = 0;
+
+    // Run long enough for alarm to fire and handler to be called multiple times
+    // (each time handler returns without clearing INTR, IRQ should re-pend)
+    sys.run_until(Tick(1000));
+
+    assert!(sys.cpu.r[7] > 1,
+        "handler should fire more than once due to re-pending (got {})", sys.cpu.r[7]);
+}
+
+#[test]
+fn timer_irq_no_spurious_reentry_after_intr_clear() {
+    // Handler clears INTR (with a NOP before the clear to exercise the
+    // "active IRQ should not latch pending" path), then returns.
+    // The handler should fire exactly once — no spurious re-entry.
+    let mut sys = Rp2040System::new();
+
+    let vtor = 0x20010000u32;
+    let handler_addr: u32 = 0x20020001;
+    sys.bus.sram_mut().load(vtor + 0x40, &handler_addr.to_le_bytes());
+
+    // Handler code at 0x20020000:
+    //   ADDS R7, R7, #1     ; count handler invocations
+    //   NOP                  ; delay before clearing (exercises the bug path)
+    //   LDR R4, [R3, #0]    ; R3 = &INTR_CLEAR_VALUE (set below via literal pool)
+    //   STR R4, [R5, #0]    ; R5 = TIMER_BASE + 0x34 (INTR), write 1 to clear alarm0
+    //   BX LR
+    //
+    // We pre-load R3 -> pointer to a word containing 0x01
+    // We pre-load R5 -> 0x40054034 (TIMER INTR register)
+    let handler_pc = 0x20020000u32;
+    let literal_addr = 0x20020100u32;
+    sys.bus.sram_mut().load(literal_addr, &1u32.to_le_bytes()); // value to write to INTR
+
+    #[rustfmt::skip]
+    let handler_code: &[u16] = &[
+        0x3701, // ADDS R7, #1
+        0xBF00, // NOP
+        0x681C, // LDR R4, [R3, #0]
+        0x602C, // STR R4, [R5, #0]
+        0x4770, // BX LR
+    ];
+    for (i, &hw) in handler_code.iter().enumerate() {
+        sys.bus.sram_mut().load(handler_pc + (i as u32) * 2, &hw.to_le_bytes());
+    }
+
+    // Main: infinite loop
+    load_instructions(&mut sys, 0x20000000, &[0xE7FE]); // B .
+
+    sys.nvic.write_reg(0xE000ED08, vtor);
+    sys.nvic.write_reg(0xE000E100, 1);
+
+    sys.timer.write(sys.current_tick, 0x38, 0x01);
+    sys.timer.write(sys.current_tick, 0x10, 1); // ALARM0 = 1us
+
+    sys.cpu.r[3] = literal_addr;
+    sys.cpu.r[5] = 0x40054034; // TIMER INTR
+    sys.cpu.r[7] = 0;
+
+    sys.run_until(Tick(2000));
+
+    assert_eq!(sys.cpu.r[7], 1,
+        "handler should fire exactly once when INTR is cleared (got {})", sys.cpu.r[7]);
+}
