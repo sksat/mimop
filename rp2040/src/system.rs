@@ -7,7 +7,7 @@ use crate::cpu::execute::{self, CpuError};
 use crate::cpu::state::CpuState;
 use crate::nvic::Nvic;
 use crate::sio::Sio;
-use crate::stubs::StubPeripheral;
+use crate::stubs::{ClocksStub, StubPeripheral};
 use crate::timer::Timer;
 use crate::uart::Uart;
 
@@ -24,8 +24,11 @@ pub struct Rp2040System {
     pub uart0: Uart,
     pub uart1: Uart,
     pub stubs: Vec<StubPeripheral>,
+    pub clocks: ClocksStub,
     pub current_tick: Tick,
     halted: bool,
+    /// Reason for halt, if any. Useful for debugging E2E test failures.
+    halt_reason: Option<String>,
 }
 
 impl Rp2040System {
@@ -39,8 +42,10 @@ impl Rp2040System {
             uart0: Uart::new(),
             uart1: Uart::new(),
             stubs: crate::stubs::create_all_stubs(),
+            clocks: ClocksStub::new(),
             current_tick: Tick::ZERO,
             halted: false,
+            halt_reason: None,
         }
     }
 
@@ -117,6 +122,7 @@ impl Rp2040System {
                 uart0: &mut self.uart0,
                 uart1: &mut self.uart1,
                 stubs: &mut self.stubs,
+                clocks: &mut self.clocks,
                 current_tick: self.current_tick,
             };
             execute::execute_one(&mut self.cpu, &mut sys_bus, &MasterId::Cpu0)
@@ -124,13 +130,11 @@ impl Rp2040System {
 
         match result {
             Ok(()) => {}
-            Err(CpuError::Unimplemented(_)) | Err(CpuError::UndefinedInstruction { .. }) => {
-                self.halted = true;
-            }
-            Err(CpuError::BusError(_)) => {
-                self.halted = true;
-            }
-            Err(CpuError::DecodeError(_)) => {
+            Err(e) => {
+                self.halt_reason = Some(format!(
+                    "{:?} at PC={:#010x}, tick={}",
+                    e, self.cpu.pc, self.current_tick.0
+                ));
                 self.halted = true;
             }
         }
@@ -197,6 +201,28 @@ impl Rp2040System {
     pub fn is_halted(&self) -> bool {
         self.halted
     }
+
+    /// Returns the halt reason, if the system was halted due to an error.
+    pub fn halt_reason(&self) -> Option<&str> {
+        self.halt_reason.as_deref()
+    }
+
+    /// Returns a debug summary useful for test failure messages.
+    /// Includes PC, tick, halt status, and UART TX buffer contents.
+    pub fn debug_summary(&self) -> String {
+        let mut s = format!(
+            "PC={:#010x} tick={} halted={}",
+            self.cpu.pc, self.current_tick.0, self.halted
+        );
+        if let Some(reason) = &self.halt_reason {
+            s.push_str(&format!(" reason={}", reason));
+        }
+        s.push_str(&format!(
+            " gpio_out={:#010x} gpio_oe={:#010x}",
+            self.sio.gpio_out, self.sio.gpio_oe
+        ));
+        s
+    }
 }
 
 /// System bus wrapper that routes accesses to the correct peripheral.
@@ -210,6 +236,7 @@ struct SystemBus<'a> {
     uart0: &'a mut Uart,
     uart1: &'a mut Uart,
     stubs: &'a mut Vec<StubPeripheral>,
+    clocks: &'a mut ClocksStub,
     current_tick: Tick,
 }
 
@@ -253,6 +280,10 @@ impl<'a> SystemBus<'a> {
                 return Some(self.uart1.read_dr());
             }
             return Some(self.uart1.read(offset));
+        }
+        // CLOCKS (0x40008000, 4KB block)
+        if self.clocks.contains(addr) {
+            return Some(self.clocks.read(addr));
         }
         // Stubs
         for stub in self.stubs.iter() {
@@ -310,6 +341,15 @@ impl<'a> SystemBus<'a> {
                 write_kind.apply(self.uart1.read(offset), value)
             };
             self.uart1.write(offset, effective);
+            return true;
+        }
+        // CLOCKS (0x40008000, 4KB block)
+        if self.clocks.contains(addr) {
+            if write_kind == essiun_core::bus::WriteKind::Normal {
+                self.clocks.write(addr, value);
+            } else {
+                self.clocks.write(addr, write_kind.apply(self.clocks.read(addr), value));
+            }
             return true;
         }
         // Stubs

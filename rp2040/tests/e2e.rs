@@ -6,6 +6,24 @@
 use essiun_core::time::Tick;
 use essiun_rp2040::system::Rp2040System;
 
+/// Assert that the system has not halted, with debug context on failure.
+fn assert_not_halted(sys: &Rp2040System, test_name: &str) {
+    assert!(!sys.is_halted(),
+        "{}: system halted unexpectedly\n  {}",
+        test_name, sys.debug_summary());
+}
+
+/// Assert that UART0 TX output matches expected bytes, with debug context.
+fn assert_uart_tx(sys: &mut Rp2040System, expected: &[u8], test_name: &str) {
+    let tx_data = sys.uart0.drain_tx();
+    assert_eq!(tx_data, expected,
+        "{}: UART0 TX mismatch\n  expected: {:?}\n  got:      {:?}\n  {}",
+        test_name,
+        String::from_utf8_lossy(expected),
+        String::from_utf8_lossy(&tx_data),
+        sys.debug_summary());
+}
+
 fn load_instructions(sys: &mut Rp2040System, pc: u32, instructions: &[u16]) {
     for (i, &hw) in instructions.iter().enumerate() {
         sys.bus.sram_mut().load(pc + (i as u32) * 2, &hw.to_le_bytes());
@@ -974,4 +992,41 @@ fn elf_rust_gpio_uart_status() {
         "should report GPIO input 1010, got: {:?}", output2);
     assert_eq!(sys2.sio.gpio_out & (1 << 25), 0,
         "LED should be OFF when GPIO0=0");
+}
+
+// === rp2040-hal firmware tests ===
+
+#[test]
+fn elf_hal_blink() {
+    // rp2040-hal GPIO blink: uses Pins::new(), into_push_pull_output(), set_high()
+    let elf_data = match build_firmware_rs("hal_blink") {
+        Some(d) => d,
+        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+    };
+    let mut sys = Rp2040System::new();
+    sys.load_elf(&elf_data).unwrap();
+
+    sys.run_until(Tick(5000));
+
+    assert_not_halted(&sys, "hal_blink");
+    assert_eq!(sys.sio.gpio_out & (1 << 25), 1 << 25,
+        "GPIO25 should be set high (LED on) via HAL\n  {}", sys.debug_summary());
+    assert_eq!(sys.sio.gpio_oe & (1 << 25), 1 << 25,
+        "GPIO25 should be output via HAL\n  {}", sys.debug_summary());
+}
+
+#[test]
+fn elf_hal_uart_hello() {
+    // rp2040-hal UART: init_clocks_and_plls() + UartPeripheral::new() + write!()
+    let elf_data = match build_firmware_rs("hal_uart_hello") {
+        Some(d) => d,
+        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+    };
+    let mut sys = Rp2040System::new();
+    sys.load_elf(&elf_data).unwrap();
+
+    sys.run_until(Tick(50000));
+
+    assert_not_halted(&sys, "hal_uart_hello");
+    assert_uart_tx(&mut sys, b"Hello HAL\r\n", "hal_uart_hello");
 }

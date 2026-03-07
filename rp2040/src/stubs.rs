@@ -89,10 +89,57 @@ pub fn pll_usb_stub() -> StubPeripheral {
     stub
 }
 
-/// Create the CLOCKS stub (0x40008000).
-/// Accept writes, read back written values.
-pub fn clocks_stub() -> StubPeripheral {
-    StubPeripheral::new(0x40008000, 0x1000)
+/// CLOCKS peripheral stub (0x40008000).
+///
+/// Each clock has a 12-byte register group: CTRL, DIV, SELECTED.
+/// When CTRL.SRC is written, SELECTED updates to `1 << src` to indicate
+/// the new source is active (instant switching, no glitch-free mux delay).
+#[derive(Debug, Clone)]
+pub struct ClocksStub {
+    registers: HashMap<u32, u32>,
+}
+
+/// Offsets of each clock's register group within the CLOCKS block.
+const CLK_GROUP_OFFSETS: &[u32] = &[
+    0x00, // CLK_GPOUT0
+    0x0C, // CLK_GPOUT1
+    0x18, // CLK_GPOUT2
+    0x24, // CLK_GPOUT3
+    0x30, // CLK_REF
+    0x3C, // CLK_SYS
+    0x48, // CLK_PERI
+    0x54, // CLK_USB
+    0x60, // CLK_ADC
+    0x6C, // CLK_RTC
+];
+
+impl ClocksStub {
+    pub fn new() -> Self {
+        Self { registers: HashMap::new() }
+    }
+
+    pub fn contains(&self, address: u32) -> bool {
+        address >= 0x40008000 && address < 0x40009000
+    }
+
+    pub fn read(&self, address: u32) -> u32 {
+        let offset = address - 0x40008000;
+        // Check if this is a _SELECTED register (CTRL+8 within each group)
+        for &group in CLK_GROUP_OFFSETS {
+            if offset == group + 8 {
+                // Derive from CTRL.SRC (bits [1:0])
+                let ctrl = self.registers.get(&group).copied().unwrap_or(0);
+                let src = ctrl & 0x03;
+                return 1 << src;
+            }
+        }
+        self.registers.get(&offset).copied().unwrap_or(0)
+    }
+
+    pub fn write(&mut self, address: u32, value: u32) {
+        let offset = address - 0x40008000;
+        self.registers.insert(offset, value);
+    }
 }
 
 /// Create the XOSC stub (0x40024000).
@@ -115,7 +162,7 @@ pub fn watchdog_stub() -> StubPeripheral {
     StubPeripheral::new(0x40058000, 0x1000)
 }
 
-/// Create all SDK-critical stubs.
+/// Create all SDK-critical stubs (excluding CLOCKS, which needs ClocksStub).
 pub fn create_all_stubs() -> Vec<StubPeripheral> {
     vec![
         resets_stub(),
@@ -123,7 +170,6 @@ pub fn create_all_stubs() -> Vec<StubPeripheral> {
         pads_bank0_stub(),
         pll_sys_stub(),
         pll_usb_stub(),
-        clocks_stub(),
         xosc_stub(),
         rosc_stub(),
         watchdog_stub(),
@@ -184,12 +230,29 @@ mod tests {
     #[test]
     fn create_all_stubs_has_expected_count() {
         let stubs = create_all_stubs();
-        assert_eq!(stubs.len(), 9);
+        assert_eq!(stubs.len(), 8); // CLOCKS is separate (ClocksStub)
     }
 
     #[test]
-    fn unwritten_register_reads_zero() {
-        let stub = clocks_stub();
-        assert_eq!(stub.read(0x40008000), 0);
+    fn clocks_selected_default_source() {
+        let clocks = ClocksStub::new();
+        // Default: CTRL.SRC = 0, so SELECTED = 1 << 0 = 1
+        assert_eq!(clocks.read(0x40008038), 1, "CLK_REF_SELECTED default");
+        assert_eq!(clocks.read(0x40008044), 1, "CLK_SYS_SELECTED default");
+    }
+
+    #[test]
+    fn clocks_selected_tracks_ctrl_src() {
+        let mut clocks = ClocksStub::new();
+        // Write CLK_REF_CTRL (0x30) with SRC=2 (XOSC)
+        clocks.write(0x40008030, 0x02);
+        // CLK_REF_SELECTED (0x38) should be 1 << 2 = 4
+        assert_eq!(clocks.read(0x40008038), 4, "CLK_REF_SELECTED after SRC=2");
+    }
+
+    #[test]
+    fn clocks_unwritten_register_reads_zero() {
+        let clocks = ClocksStub::new();
+        assert_eq!(clocks.read(0x40008000), 0);
     }
 }

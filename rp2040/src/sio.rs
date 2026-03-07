@@ -12,6 +12,9 @@
 ///   DIV_SDIVIDEND (0x068), DIV_SDIVISOR (0x06C),
 ///   DIV_QUOTIENT (0x070), DIV_REMAINDER (0x074),
 ///   DIV_CSR (0x078)
+/// - Spinlocks: SPINLOCK0-31 (0x100-0x17C)
+///   Read: acquire (returns non-zero if acquired, 0 if already locked)
+///   Write: release (any write releases the lock)
 #[derive(Debug, Clone)]
 pub struct Sio {
     pub gpio_out: u32,
@@ -25,6 +28,8 @@ pub struct Sio {
     div_quotient: u32,
     div_remainder: u32,
     div_dirty: bool,
+    // Spinlocks: bit N = 1 means lock N is held
+    spinlocks: u32,
 }
 
 impl Default for Sio {
@@ -40,6 +45,7 @@ impl Default for Sio {
             div_quotient: 0,
             div_remainder: 0,
             div_dirty: false,
+            spinlocks: 0,
         }
     }
 }
@@ -51,7 +57,8 @@ impl Sio {
 
     /// Read a SIO register. `core_id` is 0 or 1.
     /// `offset` is relative to SIO base (0xD0000000).
-    pub fn read(&self, core_id: u32, offset: u32) -> u32 {
+    /// Takes `&mut self` because spinlock reads have side effects (acquire).
+    pub fn read(&mut self, core_id: u32, offset: u32) -> u32 {
         match offset {
             0x000 => core_id,            // CPUID
             0x004 => self.gpio_in,       // GPIO_IN
@@ -68,6 +75,19 @@ impl Sio {
                 // DIV_CSR: bit 0 = READY (always 1, single-cycle),
                 //          bit 1 = DIRTY
                 1 | if self.div_dirty { 2 } else { 0 }
+            }
+            // Spinlocks (0x100-0x17C): read = attempt acquire
+            offset @ 0x100..=0x17C if (offset & 3) == 0 => {
+                let lock_num = (offset - 0x100) / 4;
+                let mask = 1u32 << lock_num;
+                if self.spinlocks & mask == 0 {
+                    // Lock was free — acquire it, return non-zero
+                    self.spinlocks |= mask;
+                    mask
+                } else {
+                    // Already locked — return 0 (failed to acquire)
+                    0
+                }
             }
             _ => 0,
         }
@@ -109,6 +129,11 @@ impl Sio {
             0x074 => {
                 self.div_remainder = value;
                 self.div_dirty = false;
+            }
+            // Spinlocks (0x100-0x17C): any write releases the lock
+            offset @ 0x100..=0x17C if (offset & 3) == 0 => {
+                let lock_num = (offset - 0x100) / 4;
+                self.spinlocks &= !(1u32 << lock_num);
             }
             _ => {}
         }
@@ -152,7 +177,7 @@ mod tests {
 
     #[test]
     fn cpuid() {
-        let sio = Sio::new();
+        let mut sio = Sio::new();
         assert_eq!(sio.read(0, 0x000), 0);
         assert_eq!(sio.read(1, 0x000), 1);
     }
@@ -229,6 +254,34 @@ mod tests {
         assert_eq!(sio.read(0, 0x078) & 2, 2); // dirty
         sio.write(0x064, 3);  // write divisor (triggers compute, clears dirty)
         assert_eq!(sio.read(0, 0x078) & 2, 0); // not dirty
+    }
+
+    #[test]
+    fn spinlock_acquire_and_release() {
+        let mut sio = Sio::new();
+        // First read acquires the lock (returns non-zero)
+        assert_ne!(sio.read(0, 0x100), 0, "first read should acquire lock 0");
+        // Second read fails (returns 0, lock already held)
+        assert_eq!(sio.read(0, 0x100), 0, "second read should fail (lock held)");
+        // Write releases the lock
+        sio.write(0x100, 0);
+        // Now read should succeed again
+        assert_ne!(sio.read(0, 0x100), 0, "read after release should acquire");
+    }
+
+    #[test]
+    fn spinlock_independent_locks() {
+        let mut sio = Sio::new();
+        // Acquire lock 0 and lock 31
+        assert_ne!(sio.read(0, 0x100), 0); // lock 0
+        assert_ne!(sio.read(0, 0x17C), 0); // lock 31
+        // Lock 1 should still be free
+        assert_ne!(sio.read(0, 0x104), 0); // lock 1
+        // Lock 0 still held
+        assert_eq!(sio.read(0, 0x100), 0);
+        // Release lock 0
+        sio.write(0x100, 0);
+        assert_ne!(sio.read(0, 0x100), 0); // re-acquire
     }
 
     #[test]

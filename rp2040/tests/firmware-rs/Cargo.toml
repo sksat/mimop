@@ -10,6 +10,8 @@ cortex-m = "0.7"
 cortex-m-rt = "0.7"
 panic-halt = "1.0"
 rp2040-pac = { version = "0.6", features = ["rt"] }
+rp2040-hal = { version = "0.12", features = ["rt", "critical-section-impl"] }
+embedded-hal = "1.0"
 
 # Minimize binary size
 [profile.release]
@@ -50,3 +52,11 @@ path = "src/uart_counter.rs"
 [[bin]]
 name = "gpio_uart_status"
 path = "src/gpio_uart_status.rs"
+
+[[bin]]
+name = "hal_blink"
+path = "src/hal_blink.rs"
+
+[[bin]]
+name = "hal_uart_hello"
+path = "src/hal_uart_hello.rs"
