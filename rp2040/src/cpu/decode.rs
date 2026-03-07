@@ -415,10 +415,10 @@ fn decode_misc(hw: u16) -> DecodedInsn {
         let rm = ((hw >> 3) & 0x07) as u8;
         let rd = (hw & 0x07) as u8;
         match op {
-            0b0001000 => return DecodedInsn::Sxth { rd, rm },
-            0b0001001 => return DecodedInsn::Sxtb { rd, rm },
-            0b0001010 => return DecodedInsn::Uxth { rd, rm },
-            0b0001011 => return DecodedInsn::Uxtb { rd, rm },
+            0b0010000 => return DecodedInsn::Sxth { rd, rm },
+            0b0010010 => return DecodedInsn::Sxtb { rd, rm },
+            0b0010100 => return DecodedInsn::Uxth { rd, rm },
+            0b0010110 => return DecodedInsn::Uxtb { rd, rm },
             0b1010000 => return DecodedInsn::Rev { rd, rm },
             0b1010001 => return DecodedInsn::Rev16 { rd, rm },
             0b1010011 => return DecodedInsn::Revsh { rd, rm },
