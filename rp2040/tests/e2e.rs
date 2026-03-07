@@ -827,3 +827,77 @@ fn elf_rust_timer_irq() {
     assert_eq!(sys.sio.gpio_oe & (1 << 25), 1 << 25,
         "GPIO25 should be configured as output");
 }
+
+#[test]
+fn elf_rust_uart_hello() {
+    let elf_data = match build_firmware_rs("uart_hello") {
+        Some(d) => d,
+        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+    };
+    let mut sys = Rp2040System::new();
+    sys.load_elf(&elf_data).unwrap();
+
+    sys.run_until(Tick(2000));
+
+    assert!(!sys.is_halted(), "uart_hello should not halt");
+    let tx_data = sys.uart0.drain_tx();
+    assert_eq!(tx_data, b"Hello\n", "UART0 should have transmitted 'Hello\\n'");
+}
+
+#[test]
+fn elf_rust_timer_periodic() {
+    let elf_data = match build_firmware_rs("timer_periodic") {
+        Some(d) => d,
+        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+    };
+    let mut sys = Rp2040System::new();
+    sys.load_elf(&elf_data).unwrap();
+
+    // Run 50us = 6250 ticks. First alarm at 10us, then re-armed periodically.
+    sys.run_until(Tick(6250));
+
+    assert!(!sys.is_halted(), "timer_periodic should not halt");
+    assert_eq!(sys.sio.gpio_oe & (1 << 25), 1 << 25,
+        "GPIO25 should be configured as output");
+}
+
+#[test]
+fn elf_rust_multi_gpio() {
+    // Final state: GPIO0=0 (set then cleared), GPIO1=0, GPIO2=1 (XOR), GPIO25=1.
+    let elf_data = match build_firmware_rs("multi_gpio") {
+        Some(d) => d,
+        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+    };
+    let mut sys = Rp2040System::new();
+    sys.load_elf(&elf_data).unwrap();
+
+    sys.run_until(Tick(1000));
+
+    assert!(!sys.is_halted(), "multi_gpio should not halt");
+    let pin_mask = (1u32 << 0) | (1 << 1) | (1 << 2) | (1 << 25);
+    assert_eq!(sys.sio.gpio_oe & pin_mask, pin_mask,
+        "all four pins should be configured as output");
+    assert_eq!(sys.sio.gpio_out & (1 << 0), 0, "GPIO0 should be low (cleared)");
+    assert_eq!(sys.sio.gpio_out & (1 << 1), 0, "GPIO1 should be low (never set)");
+    assert_eq!(sys.sio.gpio_out & (1 << 2), 1 << 2, "GPIO2 should be high (XOR toggled)");
+    assert_eq!(sys.sio.gpio_out & (1 << 25), 1 << 25, "GPIO25 should be high");
+}
+
+#[test]
+fn elf_rust_hw_divider() {
+    // 100/7=14 via SIO HW divider, quotient output on GPIO[7:0].
+    let elf_data = match build_firmware_rs("hw_divider") {
+        Some(d) => d,
+        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+    };
+    let mut sys = Rp2040System::new();
+    sys.load_elf(&elf_data).unwrap();
+
+    sys.run_until(Tick(2000));
+
+    assert!(!sys.is_halted(), "hw_divider should not halt");
+    assert_eq!(sys.sio.gpio_out & 0xFF, 14,
+        "GPIO[7:0] should show quotient 14 (100/7)");
+    assert_eq!(sys.sio.gpio_out & (1 << 25), 1 << 25,
+        "GPIO25 should be high (done)");
+}

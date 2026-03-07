@@ -26,3 +26,19 @@ path = "src/blink.rs"
 [[bin]]
 name = "timer_irq"
 path = "src/timer_irq.rs"
+
+[[bin]]
+name = "uart_hello"
+path = "src/uart_hello.rs"
+
+[[bin]]
+name = "timer_periodic"
+path = "src/timer_periodic.rs"
+
+[[bin]]
+name = "multi_gpio"
+path = "src/multi_gpio.rs"
+
+[[bin]]
+name = "hw_divider"
+path = "src/hw_divider.rs"
