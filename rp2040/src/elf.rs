@@ -25,6 +25,17 @@ pub enum ElfError {
     NoLoadSegments,
 }
 
+impl std::fmt::Display for ElfError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ElfError::ParseError(msg) => write!(f, "ELF parse error: {}", msg),
+            ElfError::NoLoadSegments => write!(f, "ELF contains no LOAD segments"),
+        }
+    }
+}
+
+impl std::error::Error for ElfError {}
+
 /// Result of loading an ELF file.
 #[derive(Debug)]
 pub struct ElfLoadResult {

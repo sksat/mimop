@@ -1,0 +1,46 @@
+use essiun_rp2040::system::Rp2040System;
+
+use crate::run::RunResult;
+
+/// Print a trace line after each step.
+pub fn print_trace_line(sys: &Rp2040System, regs: bool) {
+    if regs {
+        eprint!("[{:>8}] PC=0x{:08X}  ", sys.current_tick.0, sys.cpu.pc);
+        for i in 0..13 {
+            eprint!("r{}={:08X} ", i, sys.cpu.r[i]);
+        }
+        eprintln!("SP={:08X} LR={:08X}", sys.cpu.sp_main, sys.cpu.lr);
+    } else {
+        eprintln!("[{:>8}] PC=0x{:08X}", sys.current_tick.0, sys.cpu.pc);
+    }
+}
+
+/// Print final state summary.
+pub fn print_summary(result: &RunResult) {
+    eprintln!("--- Final State ---");
+    eprintln!("Tick: {}", result.final_tick.0);
+    eprintln!("PC=0x{:08X}  SP=0x{:08X}  LR=0x{:08X}", result.pc, result.sp, result.lr);
+    for i in 0..13 {
+        eprint!("  r{:<2}=0x{:08X}", i, result.regs[i]);
+        if (i + 1) % 4 == 0 {
+            eprintln!();
+        }
+    }
+    eprintln!();
+    eprintln!("GPIO: out=0x{:08X}  oe=0x{:08X}", result.gpio_out, result.gpio_oe);
+    eprintln!(
+        "Halted: {}{}",
+        result.halted,
+        result
+            .halt_reason
+            .as_ref()
+            .map(|r| format!(" ({})", r))
+            .unwrap_or_default()
+    );
+    if !result.uart0_tx.is_empty() {
+        eprintln!("UART0 TX: {} bytes", result.uart0_tx.len());
+    }
+    if !result.uart1_tx.is_empty() {
+        eprintln!("UART1 TX: {} bytes", result.uart1_tx.len());
+    }
+}

@@ -1,0 +1,13 @@
+[package]
+name = "essiun-cli"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "essiun"
+path = "src/main.rs"
+
+[dependencies]
+essiun-core = { path = "../core" }
+essiun-rp2040 = { path = "../rp2040" }
+clap = { version = "4", features = ["derive"] }
