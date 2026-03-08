@@ -98,8 +98,10 @@ Stage 1 (メインスレッド) ではリングバッファへの直接参照で
 
 本設計でいう「別スケジューラ」とは、別スレッドや別 worker ではなく、各サブシステムが自分の next_due_time を持ち、自身の内部進行規則で進む独立した時間管理ロジックを指す。
 
-- グローバルスケジューラ: CPU0、CPU1、PIO0、PIO1、タイマ、UART などの next_due_time を比較し、最も早いものを起こす。
+- グローバルスケジューラ: CPU0、CPU1、DMA、PIO0、PIO1、タイマ、UART などの next_due_time を比較し、最も早いものを起こす。
 - ローカルスケジューラ: 各サブシステム内部の進行順序を決める。たとえば PIO0 内では 4 つの state machine の実行順を管理する。
+
+グローバルスケジューラは同一 tick drain セマンティクスで動作する。すなわち、ある tick T で due な全サブシステムを SubsystemId 順 (CPU0 → CPU1 → DMA → PIO0 → PIO1 → Timer → UART0 → UART1) に step してから、tick を進める。これにより、§15 で定義した CPU → DMA の固定順タイブレークを全サブシステムに一般化する。全サブシステムの step が完了した後に、post-step settle (タイマ同期、IRQ チェック) を1回実行する。
 
 この階層構造にしておくと、まずは 1 worker で決定的に動かし、必要になった段階でサブシステム単位の分離を検討しやすい。
 
@@ -145,6 +147,8 @@ RP2040 は AHB-Lite バスファブリックを持ち、CPU0、CPU1、DMA の各
 
 バスファブリックは trait (`BusAccessor`) で抽象化する。Phase B (1コア) では `SimpleBus` (調停なし、直接ディスパッチ) を実装し、Phase F (2コア) で `ArbitratedBus` (複数マスター対応) に差し替える。trait を採用することで、テスト時に Mock Bus を差し込むことも容易になる。
 
+ペリフェラルへのサブワード (byte/halfword) 書き込みについて: メモリ領域では自然にサブワードアクセスが可能だが、ペリフェラル MMIO では word 単位の read-modify-write フォールバックが FIFO、W1C、その他副作用レジスタに対して不適切な場合がある。DMA がペリフェラル FIFO に対してサブワード転送を行う場合に問題になるため、FIFO 系レジスタ (PIO TXF、UART DR 等) には native byte/halfword write パスを Phase C で追加する。
+
 ### 6.2 ペリフェラル
 
 UART、PWM、タイマ、DMA などは、CPU に従属する if 文の集合としてではなく、独立した状態機械とイベント発生源として設計する。
@@ -152,7 +156,7 @@ UART、PWM、タイマ、DMA などは、CPU に従属する if 文の集合と�
 - UART: byte 単位の処理を基本とし、表示更新はチャンク化して UI と分離する。
 - PWM: edge 数が性能の主因になりやすいため、観測系と出力生成を分離する。
 - Timer: 仮想時間ベースで次イベント時刻を持ち、壁時計に依存しない。
-- DMA: RP2040 は 12 チャネルの DMA コントローラを持ち、PIO・SPI・UART 等の DREQ に連動してデータ転送を行う。Phase B では DMA レジスタ空間をスタブ (read → 0、write → nop) とし、DMA なしでも基本ファームウェアが動く状態にする。Phase C で PIO と同時に実装し、PIO・UART・SPI の DREQ 連携を含む基本的なチャネル制御を対象とする。チェイニング、リングバッファモード、sniff/CRC は必要になった段階で追加する。Phase C では DMA をグローバルスケジューラのサブシステムとして参加させ、CPU と仮想時間順に直列化する。同一時刻のタイブレークは CPU → DMA の固定順とし、決定性を保証する。SRAM バンクレベルの競合再現は Phase C の非目標とし、Phase F の ArbitratedBus で扱う。
+- DMA: RP2040 は 12 チャネルの DMA コントローラを持ち、PIO・SPI・UART 等の DREQ に連動してデータ転送を行う。Phase B では DMA レジスタ空間をスタブ (read → 0、write → nop) とし、DMA なしでも基本ファームウェアが動く状態にする。Phase C で PIO と同時に実装し、PIO・UART の DREQ 連携を含む基本的なチャネル制御を対象とする (SPI DREQ は SPI モジュール実装時まで延期)。チェイニング、リングバッファモード、sniff/CRC は必要になった段階で追加する。Phase C では DMA をグローバルスケジューラのサブシステムとして参加させ、CPU と仮想時間順に直列化する。同一時刻のタイブレークは CPU → DMA の固定順とし、決定性を保証する。SRAM バンクレベルの競合再現は Phase C の非目標とし、Phase F の ArbitratedBus で扱う。DMA はペリフェラル (MMIO レジスタ) かつバスマスターであるため、バスマスターとしてのアクセスには DMA 自身の MMIO を含まない専用バスアクセサ (`DmaBus`) を使用し、自己借用を回避する。DREQ の観測順序は同一 tick drain の SubsystemId 順に従う。DMA は PIO より先に step されるため、前 tick の PIO FIFO 状態を参照する。
 - USB: RP2040 は USB 1.1 デバイスコントローラを持つが、初期段階では USB レジスタ空間をスタブ (read → 0、write → nop) として扱う。TinyUSB 等の USB スタックが初期化時にハングしないことだけ保証する。本格的な USB デバイスエミュレーション (CDC、HID 等) は専用の Phase として後日追加する。
 
 ### 6.3 PIO
@@ -165,6 +169,15 @@ PIO は「CPU の付属機能」ではなく、独立した小さな並列マシ
 - 各 state machine は next_due_time、stall reason、FIFO 状態、divider 状態を持つ。
 - 同じ時刻に起きる state machine はまとめて処理し、GPIO 更新は最後に一括コミットする。
 - WAIT や FIFO 待ちでは、関連イベントが来るまで停止する。
+- PIO0 (0x50200000) / PIO1 (0x50300000) は APB エイリアス範囲 (0x40000000–0x50200000) 外のため、独自に +0x1000/+0x2000/+0x3000 の SET/CLR/XOR エイリアスを処理する。
+
+#### GPIO 出力の解決 (ResolvedGpio)
+
+RP2040 では各ペリフェラル (SIO, PIO0, PIO1 等) がそれぞれ独自の GPIO 出力意図 (gpio_out, gpio_oe) を保持し、IO_BANK0 の GPIOx_CTRL FUNCSEL フィールドがピンごとにどのペリフェラルの出力を物理パッドに接続するかを選択するマルチプレクサとして機能する。エミュレータでもこのハードウェアモデルに従う。
+
+- 出力方向: 各ペリフェラルが自身の gpio_out/gpio_oe を保持する。system レベルのマージステップが、ピンごとに FUNCSEL に基づいて出力源を選択し、ResolvedGpio (物理ピン状態) を生成する。FUNCSEL 書き換え時は次の merge で自動的に切り替わり、各ペリフェラルの内部状態は変わらない。
+- 入力方向: PIO の WAIT on GPIO / IN from pins、SIO の GPIO_IN は ResolvedGpio を参照する。これにより、SIO が駆動するピンの状態を PIO から読み取れるし、その逆も可能になる。
+- Phase C では func 5 = SIO、func 6 = PIO0、func 7 = PIO1 のみ対応する。IO override (OUTOVER, OEOVER, INOVER, IRQOVER) および PADS_BANK0 の電気特性は対象外とし、FUNCSEL のみ使用する。
 
 将来、PIO が本当にボトルネックになる場合に限り、PIO ブロック単位での worker 分離を検討する。ただし state machine 単位で分離するのは、共有状態の同期コストが高く不利である。
 
@@ -394,7 +407,8 @@ Property Based Test は、エミュレータのような状態機械に特に有
 - 決定性リプレイは Phase A の trace recorder と一体で設計し、外部入力に仮想タイムスタンプを記録する。
 - NVIC は Phase B でペンディング、優先度、PRIMASK、VTOR + RAM ベクタテーブルを実装する。テイルチェインは後回しにし、未実装によるスタック増加・遅延を既知の差異として扱う。
 - SysTick / PendSV / SVCall は Phase B では PPB レジスタスタブのみ。本格実装は RTOS 対応時に行う。
-- DMA は Phase C でグローバルスケジューラのサブシステムとして PIO と同時に実装する。Phase B では DMA レジスタ空間をスタブとする。同一時刻のタイブレークは CPU → DMA の固定順とし、SRAM バンクレベルの競合再現は Phase F の ArbitratedBus で扱う。
+- DMA は Phase C でグローバルスケジューラのサブシステムとして PIO と同時に実装する。Phase B では DMA レジスタ空間をスタブとする。同一時刻のタイブレークは CPU → DMA の固定順とし、SRAM バンクレベルの競合再現は Phase F の ArbitratedBus で扱う。DMA はペリフェラルかつバスマスターであるため、バスマスターとしてのアクセスには DMA 自身の MMIO を含まない専用バスアクセサ (`DmaBus`) を使用する。Phase C の DREQ 対象は PIO と UART のみとし、SPI DREQ は SPI モジュール実装時まで延期する。
+- Phase C の GPIO 関連スコープ: IO_BANK0 の FUNCSEL のみ使用する。IO override (OUTOVER, OEOVER, INOVER, IRQOVER) および PADS_BANK0 の電気特性は Phase C の非目標とする。
 - CLI ツールは Phase B と同時期にテスト補助ツールとして導入する。ブラウザ UI の代替ではなく、テスト・CI 向けの軽量ハーネスとして位置づける。入力形式は ELF、raw バイナリ、UF2 に対応する。v1 では CLI フラグベースの簡易アサーションとし、将来 Event / TraceDiff が成熟した段階で fixture 駆動に移行する。
 
 ## 16. 次のアクション
