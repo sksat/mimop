@@ -2,6 +2,7 @@ pub mod bus;
 pub mod cpu;
 pub mod elf;
 pub mod nvic;
+pub mod pio;
 pub mod sio;
 pub mod snapshot;
 pub mod stubs;
