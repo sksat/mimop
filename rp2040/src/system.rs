@@ -111,6 +111,22 @@ impl Rp2040System {
         }
     }
 
+    /// Run until `limit` tick or halt, calling `observer` after each step.
+    ///
+    /// The observer sees the state after the full step (CPU execution,
+    /// timer settle, IRQ arbitration, tick+1). This is the "post_step" point.
+    pub fn run_until_with<F>(&mut self, limit: Tick, mut observer: F)
+    where
+        F: FnMut(&Rp2040System),
+    {
+        while self.current_tick < limit && !self.halted {
+            if self.step_one().is_none() {
+                break;
+            }
+            observer(self);
+        }
+    }
+
     fn step_cpu(&mut self) {
         // Execute one instruction using a SystemBus wrapper
         let result = {

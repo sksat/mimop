@@ -3,6 +3,7 @@ pub mod cpu;
 pub mod elf;
 pub mod nvic;
 pub mod sio;
+pub mod snapshot;
 pub mod stubs;
 pub mod system;
 pub mod timer;

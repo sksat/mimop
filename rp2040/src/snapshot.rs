@@ -1,0 +1,334 @@
+use essiun_core::time::Tick;
+
+use crate::cpu::state::{Apsr, CpuState, ExecMode};
+use crate::sio::GpioState;
+use crate::system::Rp2040System;
+
+/// A point-in-time capture of system state for test debugging.
+///
+/// Lightweight: captures registers, GPIO, NVIC summary, and halt status.
+/// Does NOT capture memory (too large). Use `probes` to capture specific
+/// memory values at snapshot time.
+#[derive(Debug, Clone)]
+pub struct Snapshot {
+    pub label: String,
+    pub tick: Tick,
+    pub cpu: CpuSnapshot,
+    pub gpio: GpioState,
+    pub halted: bool,
+    pub halt_reason: Option<String>,
+    pub nvic_enabled: u32,
+    pub nvic_pending: u32,
+    pub nvic_active: u32,
+    /// Memory probes: (address, value) pairs captured at snapshot time.
+    pub probes: Vec<(u32, u32)>,
+}
+
+/// CPU register snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CpuSnapshot {
+    pub r: [u32; 13],
+    pub sp_main: u32,
+    pub sp_process: u32,
+    pub lr: u32,
+    pub pc: u32,
+    pub apsr: Apsr,
+    pub primask: bool,
+    pub control: u8,
+    pub mode: ExecMode,
+}
+
+impl CpuSnapshot {
+    /// Returns the active stack pointer value.
+    pub fn sp(&self) -> u32 {
+        if self.mode == ExecMode::Handler || self.control & 0x02 == 0 {
+            self.sp_main
+        } else {
+            self.sp_process
+        }
+    }
+}
+
+impl From<&CpuState> for CpuSnapshot {
+    fn from(cpu: &CpuState) -> Self {
+        Self {
+            r: cpu.r,
+            sp_main: cpu.sp_main,
+            sp_process: cpu.sp_process,
+            lr: cpu.lr,
+            pc: cpu.pc,
+            apsr: cpu.apsr,
+            primask: cpu.primask,
+            control: cpu.control,
+            mode: cpu.mode,
+        }
+    }
+}
+
+/// Records snapshots during test execution.
+///
+/// Separate from `TraceRecorder` — trace records external I/O events,
+/// snapshots record system state for debugging.
+pub struct SnapshotRecorder {
+    snapshots: Vec<Snapshot>,
+}
+
+impl SnapshotRecorder {
+    pub fn new() -> Self {
+        Self {
+            snapshots: Vec::new(),
+        }
+    }
+
+    /// Capture a snapshot of the current system state.
+    pub fn capture(&mut self, sys: &Rp2040System, label: &str) {
+        self.capture_with_probes(sys, label, &[]);
+    }
+
+    /// Capture a snapshot with memory probes at specific SRAM addresses.
+    /// Each address is read as a 32-bit word from SRAM.
+    pub fn capture_with_probes(&mut self, sys: &Rp2040System, label: &str, probe_addrs: &[u32]) {
+        let probes: Vec<(u32, u32)> = probe_addrs
+            .iter()
+            .filter_map(|&addr| sys.bus.sram().read32(addr).map(|v| (addr, v)))
+            .collect();
+
+        self.snapshots.push(Snapshot {
+            label: label.to_string(),
+            tick: sys.current_tick,
+            cpu: CpuSnapshot::from(&sys.cpu),
+            gpio: sys.sio.gpio.clone(),
+            halted: sys.is_halted(),
+            halt_reason: sys.halt_reason().map(|s| s.to_string()),
+            nvic_enabled: sys.nvic.enabled(),
+            nvic_pending: sys.nvic.pending(),
+            nvic_active: sys.nvic.active(),
+            probes,
+        });
+    }
+
+    pub fn len(&self) -> usize {
+        self.snapshots.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.snapshots.is_empty()
+    }
+
+    /// Get all snapshots.
+    pub fn all(&self) -> &[Snapshot] {
+        &self.snapshots
+    }
+
+    /// Find the first snapshot with the given label.
+    pub fn find_first(&self, label: &str) -> Option<&Snapshot> {
+        self.snapshots.iter().find(|s| s.label == label)
+    }
+
+    /// Find the last snapshot with the given label.
+    pub fn find_last(&self, label: &str) -> Option<&Snapshot> {
+        self.snapshots.iter().rev().find(|s| s.label == label)
+    }
+
+    /// Find all snapshots with the given label.
+    pub fn find_all(&self, label: &str) -> Vec<&Snapshot> {
+        self.snapshots.iter().filter(|s| s.label == label).collect()
+    }
+
+    /// Format all snapshots for debug output.
+    pub fn dump(&self) -> String {
+        let mut out = String::new();
+        for (i, snap) in self.snapshots.iter().enumerate() {
+            out.push_str(&format!(
+                "[{}] \"{}\" tick={} PC={:#010x} halted={}\n",
+                i, snap.label, snap.tick.0, snap.cpu.pc, snap.halted
+            ));
+            out.push_str(&format!(
+                "  R0-R3: [{:#010x}, {:#010x}, {:#010x}, {:#010x}]\n",
+                snap.cpu.r[0], snap.cpu.r[1], snap.cpu.r[2], snap.cpu.r[3]
+            ));
+            out.push_str(&format!(
+                "  SP={:#010x} LR={:#010x} mode={:?}\n",
+                snap.cpu.sp(), snap.cpu.lr, snap.cpu.mode
+            ));
+            out.push_str(&format!(
+                "  GPIO: out={:#010x} oe={:#010x} in={:#010x}\n",
+                snap.gpio.out, snap.gpio.oe, snap.gpio.r#in
+            ));
+            if snap.nvic_pending != 0 || snap.nvic_active != 0 {
+                out.push_str(&format!(
+                    "  NVIC: enabled={:#010x} pending={:#010x} active={:#010x}\n",
+                    snap.nvic_enabled, snap.nvic_pending, snap.nvic_active
+                ));
+            }
+            for (addr, val) in &snap.probes {
+                out.push_str(&format!("  probe[{:#010x}] = {:#010x}\n", addr, val));
+            }
+            if let Some(reason) = &snap.halt_reason {
+                out.push_str(&format!("  halt_reason: {}\n", reason));
+            }
+        }
+        out
+    }
+}
+
+impl std::ops::Index<usize> for SnapshotRecorder {
+    type Output = Snapshot;
+    fn index(&self, index: usize) -> &Self::Output {
+        &self.snapshots[index]
+    }
+}
+
+impl std::ops::Index<&str> for SnapshotRecorder {
+    type Output = Snapshot;
+    fn index(&self, label: &str) -> &Self::Output {
+        self.find_first(label)
+            .unwrap_or_else(|| panic!("no snapshot with label \"{}\"", label))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_records_cpu_state() {
+        let mut sys = Rp2040System::new();
+        sys.cpu.r[0] = 42;
+        sys.cpu.pc = 0x20000100;
+        sys.cpu.sp_main = 0x20042000;
+
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "initial");
+
+        assert_eq!(snaps.len(), 1);
+        assert_eq!(snaps[0].label, "initial");
+        assert_eq!(snaps[0].cpu.r[0], 42);
+        assert_eq!(snaps[0].cpu.pc, 0x20000100);
+        assert_eq!(snaps[0].cpu.sp_main, 0x20042000);
+    }
+
+    #[test]
+    fn capture_records_gpio_state() {
+        let mut sys = Rp2040System::new();
+        sys.sio.gpio.out = 1 << 25;
+        sys.sio.gpio.oe = (1 << 25) | (1 << 16);
+        sys.sio.gpio.r#in = 0b1100;
+
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "gpio");
+
+        assert!(snaps[0].gpio.pin_out(25));
+        assert!(snaps[0].gpio.pin_oe(16));
+        assert!(snaps[0].gpio.pin_in(2));
+    }
+
+    #[test]
+    fn capture_records_halted_state() {
+        let mut sys = Rp2040System::new();
+        // Load an undefined instruction to halt
+        sys.bus.sram_mut().load(0x20000000, &[0xAD, 0xDE]);
+        sys.cpu.pc = 0x20000000;
+        sys.cpu.sp_main = 0x20042000;
+        sys.step_one();
+
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "halted");
+
+        assert!(snaps[0].halted);
+        assert!(snaps[0].halt_reason.is_some());
+    }
+
+    #[test]
+    fn capture_with_probes_reads_sram() {
+        let mut sys = Rp2040System::new();
+        sys.bus.sram_mut().load(0x20000100, &42u32.to_le_bytes());
+        sys.bus.sram_mut().load(0x20000200, &0xDEADBEEFu32.to_le_bytes());
+
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture_with_probes(&sys, "probed", &[0x20000100, 0x20000200]);
+
+        assert_eq!(snaps[0].probes.len(), 2);
+        assert_eq!(snaps[0].probes[0], (0x20000100, 42));
+        assert_eq!(snaps[0].probes[1], (0x20000200, 0xDEADBEEF));
+    }
+
+    #[test]
+    fn find_first_and_last() {
+        let mut sys = Rp2040System::new();
+        let mut snaps = SnapshotRecorder::new();
+
+        sys.cpu.r[0] = 1;
+        snaps.capture(&sys, "step");
+        sys.cpu.r[0] = 2;
+        snaps.capture(&sys, "step");
+        sys.cpu.r[0] = 3;
+        snaps.capture(&sys, "step");
+
+        assert_eq!(snaps.find_first("step").unwrap().cpu.r[0], 1);
+        assert_eq!(snaps.find_last("step").unwrap().cpu.r[0], 3);
+        assert_eq!(snaps.find_all("step").len(), 3);
+        assert!(snaps.find_first("missing").is_none());
+    }
+
+    #[test]
+    fn index_by_label() {
+        let mut sys = Rp2040System::new();
+        sys.cpu.r[0] = 99;
+
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "test");
+
+        assert_eq!(snaps["test"].cpu.r[0], 99);
+    }
+
+    #[test]
+    #[should_panic(expected = "no snapshot with label")]
+    fn index_by_missing_label_panics() {
+        let snaps = SnapshotRecorder::new();
+        let _ = &snaps["missing"];
+    }
+
+    #[test]
+    fn dump_format() {
+        let mut sys = Rp2040System::new();
+        sys.cpu.r[0] = 42;
+        sys.cpu.pc = 0x20000000;
+
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "init");
+
+        let output = snaps.dump();
+        assert!(output.contains("\"init\""));
+        assert!(output.contains("PC=0x20000000"));
+        assert!(output.contains("R0-R3:"));
+    }
+
+    #[test]
+    fn cpu_snapshot_sp_follows_mode() {
+        let mut cpu = CpuState::default();
+        cpu.sp_main = 0x20040000;
+        cpu.sp_process = 0x20030000;
+        cpu.control = 0x02; // SPSEL=1
+        let snap = CpuSnapshot::from(&cpu);
+        assert_eq!(snap.sp(), 0x20030000);
+
+        cpu.mode = ExecMode::Handler;
+        let snap = CpuSnapshot::from(&cpu);
+        assert_eq!(snap.sp(), 0x20040000);
+    }
+
+    #[test]
+    fn nvic_state_captured() {
+        let mut sys = Rp2040System::new();
+        sys.nvic.write_reg(0xE000E100, 0x07); // enable IRQ0-2
+        sys.nvic.set_pending(1);
+
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "nvic");
+
+        assert_eq!(snaps[0].nvic_enabled, 0x07);
+        assert_eq!(snaps[0].nvic_pending, 0x02);
+        assert_eq!(snaps[0].nvic_active, 0);
+    }
+}

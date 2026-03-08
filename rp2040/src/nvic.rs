@@ -41,6 +41,23 @@ impl Nvic {
         Self::default()
     }
 
+    // --- State accessors (used by snapshot) ---
+
+    /// Returns the enabled IRQ bitmask.
+    pub fn enabled(&self) -> u32 {
+        self.enabled
+    }
+
+    /// Returns the pending IRQ bitmask.
+    pub fn pending(&self) -> u32 {
+        self.pending
+    }
+
+    /// Returns the active IRQ bitmask.
+    pub fn active(&self) -> u32 {
+        self.active
+    }
+
     // --- Programmatic API (used by peripherals) ---
 
     /// Set an IRQ pending (called by peripherals when they want to interrupt).
