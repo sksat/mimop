@@ -12,6 +12,7 @@
 ///   DIV_SDIVIDEND (0x068), DIV_SDIVISOR (0x06C),
 ///   DIV_QUOTIENT (0x070), DIV_REMAINDER (0x074),
 ///   DIV_CSR (0x078)
+/// - SPINLOCK_ST (0x05C): Bitmask of held spinlocks (read-only)
 /// - Spinlocks: SPINLOCK0-31 (0x100-0x17C)
 ///   Read: acquire (returns non-zero if acquired, 0 if already locked)
 ///   Write: release (any write releases the lock)
@@ -71,6 +72,7 @@ impl Sio {
             0x06C => self.div_sdivisor,
             0x070 => self.div_quotient,
             0x074 => self.div_remainder,
+            0x05C => self.spinlocks,    // SPINLOCK_ST: bitmask of all held locks
             0x078 => {
                 // DIV_CSR: bit 0 = READY (always 1, single-cycle),
                 //          bit 1 = DIRTY
@@ -282,6 +284,18 @@ mod tests {
         // Release lock 0
         sio.write(0x100, 0);
         assert_ne!(sio.read(0, 0x100), 0); // re-acquire
+    }
+
+    #[test]
+    fn spinlock_st_reflects_held_locks() {
+        let mut sio = Sio::new();
+        assert_eq!(sio.read(0, 0x05C), 0, "no locks held initially");
+        sio.read(0, 0x100); // acquire lock 0
+        assert_eq!(sio.read(0, 0x05C), 1, "lock 0 held");
+        sio.read(0, 0x17C); // acquire lock 31
+        assert_eq!(sio.read(0, 0x05C), 1 | (1 << 31), "locks 0 and 31 held");
+        sio.write(0x100, 0); // release lock 0
+        assert_eq!(sio.read(0, 0x05C), 1 << 31, "only lock 31 held");
     }
 
     #[test]
