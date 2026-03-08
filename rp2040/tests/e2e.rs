@@ -1030,3 +1030,110 @@ fn elf_hal_uart_hello() {
     assert_not_halted(&sys, "hal_uart_hello");
     assert_uart_tx(&mut sys, b"Hello HAL\r\n", "hal_uart_hello");
 }
+
+#[test]
+fn elf_hal_peripherals_take() {
+    // Smoke test: Peripherals::take() (which internally uses critical-section
+    // via SPINLOCK31) completes without hanging. This exercises the spinlock
+    // MMIO path but does not prove acquire actually occurred — a PRIMASK-only
+    // critical-section would also pass. See sio::tests for direct spinlock tests.
+    let elf_data = match build_firmware_rs("hal_peripherals_take") {
+        Some(d) => d,
+        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+    };
+    let mut sys = Rp2040System::new();
+    sys.load_elf(&elf_data).unwrap();
+
+    sys.run_until(Tick(5000));
+
+    assert_not_halted(&sys, "hal_peripherals_take");
+    assert_eq!(sys.sio.gpio_out & (1 << 25), 1 << 25,
+        "GPIO25 should be set high via Peripherals::take()\n  {}", sys.debug_summary());
+    // Verify SPINLOCK31 was released after critical section completed.
+    // Peripherals::take() acquires SPINLOCK31, so it must be released afterward.
+    let spinlock_st = sys.sio.read(0, 0x05C);
+    assert_eq!(spinlock_st & (1 << 31), 0,
+        "SPINLOCK31 should be released after Peripherals::take() completes, SPINLOCK_ST={:#010x}\n  {}",
+        spinlock_st, sys.debug_summary());
+}
+
+/// Helper: run hal_gpio_input_output firmware with given gpio_in, return (gpio_out, gpio_oe, uart_output).
+fn run_hal_gpio_input_output(elf_data: &[u8], gpio_in: u32) -> (u32, u32, Vec<u8>) {
+    let mut sys = Rp2040System::new();
+    sys.load_elf(elf_data).unwrap();
+    sys.sio.gpio_in = gpio_in;
+    sys.run_until(Tick(50000));
+    assert_not_halted(&sys, &format!("hal_gpio_input_output(gpio_in={:#06b})", gpio_in));
+    let tx = sys.uart0.drain_tx();
+    (sys.sio.gpio_out, sys.sio.gpio_oe, tx)
+}
+
+#[test]
+fn elf_hal_gpio_input_output() {
+    let elf_data = match build_firmware_rs("hal_gpio_input_output") {
+        Some(d) => d,
+        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+    };
+
+    // Case 1: Both GPIO2 and GPIO3 high
+    let (gpio_out, gpio_oe, tx) = run_hal_gpio_input_output(&elf_data, 0b1100);
+    assert_eq!(gpio_out & (1 << 25), 1 << 25, "GPIO25 should be high when GPIO2=high");
+    assert_eq!(gpio_out & (1 << 16), 1 << 16, "GPIO16 should be high when GPIO3=high");
+    assert_eq!(gpio_oe & (1 << 25), 1 << 25, "GPIO25 should be configured as output");
+    assert_eq!(gpio_oe & (1 << 16), 1 << 16, "GPIO16 should be configured as output");
+    assert_eq!(tx, b"IN:0C\r\n", "UART should report IN:0C");
+
+    // Case 2: Only GPIO2 high (GPIO3 low) — distinguishes GPIO2 vs GPIO3 mapping
+    let (gpio_out, gpio_oe, tx) = run_hal_gpio_input_output(&elf_data, 0b0100);
+    assert_eq!(gpio_out & (1 << 25), 1 << 25, "GPIO25 should be high when GPIO2=high");
+    assert_eq!(gpio_out & (1 << 16), 0, "GPIO16 should be low when GPIO3=low");
+    assert_eq!(gpio_oe & (1 << 25), 1 << 25, "GPIO25 output enable");
+    assert_eq!(gpio_oe & (1 << 16), 1 << 16, "GPIO16 output enable even when low");
+    assert_eq!(tx, b"IN:04\r\n", "UART should report IN:04");
+
+    // Case 3: Only GPIO3 high (GPIO2 low) — confirms independent control
+    let (gpio_out, _gpio_oe, tx) = run_hal_gpio_input_output(&elf_data, 0b1000);
+    assert_eq!(gpio_out & (1 << 25), 0, "GPIO25 should be low when GPIO2=low");
+    assert_eq!(gpio_out & (1 << 16), 1 << 16, "GPIO16 should be high when GPIO3=high");
+    assert_eq!(tx, b"IN:08\r\n", "UART should report IN:08");
+
+    // Case 4: Both inputs low
+    let (gpio_out, _gpio_oe, tx) = run_hal_gpio_input_output(&elf_data, 0b0000);
+    assert_eq!(gpio_out & (1 << 25), 0, "GPIO25 should be low when GPIO2=low");
+    assert_eq!(gpio_out & (1 << 16), 0, "GPIO16 should be low when GPIO3=low");
+    assert_eq!(tx, b"IN:00\r\n", "UART should report IN:00");
+}
+
+#[test]
+fn elf_hal_timer_read() {
+    // HAL Timer: init timer, read counter, report via UART.
+    let elf_data = match build_firmware_rs("hal_timer_read") {
+        Some(d) => d,
+        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+    };
+    let mut sys = Rp2040System::new();
+    sys.load_elf(&elf_data).unwrap();
+
+    sys.run_until(Tick(50000));
+
+    assert_not_halted(&sys, "hal_timer_read");
+    // Firmware reads timer counter and writes "T:<us>\r\n" via UART.
+    let tx_data = sys.uart0.drain_tx();
+    let output = String::from_utf8_lossy(&tx_data);
+    assert!(output.starts_with("T:"),
+        "hal_timer_read: expected output starting with 'T:', got: {:?}\n  {}",
+        output, sys.debug_summary());
+    assert!(output.ends_with("\r\n"),
+        "hal_timer_read: expected output ending with '\\r\\n', got: {:?}\n  {}",
+        output, sys.debug_summary());
+    // Parse the timer value and verify it's a valid positive number.
+    // We only check > 0 (timer has advanced), not an upper bound, because
+    // the exact value depends on codegen (number of instructions before
+    // get_counter()), which can change with toolchain/HAL updates.
+    let num_str = output.trim_start_matches("T:").trim_end_matches("\r\n");
+    let timer_us: u64 = num_str.parse().unwrap_or_else(|_|
+        panic!("hal_timer_read: could not parse timer value {:?}\n  {}", num_str, sys.debug_summary()));
+    assert!(timer_us > 0,
+        "hal_timer_read: timer should have advanced past 0, got {}\n  {}",
+        timer_us, sys.debug_summary());
+}

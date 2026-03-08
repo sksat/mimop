@@ -60,3 +60,15 @@ path = "src/hal_blink.rs"
 [[bin]]
 name = "hal_uart_hello"
 path = "src/hal_uart_hello.rs"
+
+[[bin]]
+name = "hal_peripherals_take"
+path = "src/hal_peripherals_take.rs"
+
+[[bin]]
+name = "hal_gpio_input_output"
+path = "src/hal_gpio_input_output.rs"
+
+[[bin]]
+name = "hal_timer_read"
+path = "src/hal_timer_read.rs"
