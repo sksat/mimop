@@ -20,8 +20,9 @@ pub struct Snapshot {
     pub nvic_enabled: u32,
     pub nvic_pending: u32,
     pub nvic_active: u32,
-    /// Memory probes: (address, value) pairs captured at snapshot time.
-    pub probes: Vec<(u32, u32)>,
+    /// Memory probes: (address, result) pairs captured at snapshot time.
+    /// `None` means the address was not readable (e.g., outside SRAM).
+    pub probes: Vec<(u32, Option<u32>)>,
 }
 
 /// CPU register snapshot.
@@ -88,9 +89,9 @@ impl SnapshotRecorder {
     /// Capture a snapshot with memory probes at specific SRAM addresses.
     /// Each address is read as a 32-bit word from SRAM.
     pub fn capture_with_probes(&mut self, sys: &Rp2040System, label: &str, probe_addrs: &[u32]) {
-        let probes: Vec<(u32, u32)> = probe_addrs
+        let probes: Vec<(u32, Option<u32>)> = probe_addrs
             .iter()
-            .filter_map(|&addr| sys.bus.sram().read32(addr).map(|v| (addr, v)))
+            .map(|&addr| (addr, sys.bus.sram().read32(addr)))
             .collect();
 
         self.snapshots.push(Snapshot {
@@ -155,14 +156,17 @@ impl SnapshotRecorder {
                 "  GPIO: out={:#010x} oe={:#010x} in={:#010x}\n",
                 snap.gpio.out, snap.gpio.oe, snap.gpio.r#in
             ));
-            if snap.nvic_pending != 0 || snap.nvic_active != 0 {
+            if snap.nvic_enabled != 0 || snap.nvic_pending != 0 || snap.nvic_active != 0 {
                 out.push_str(&format!(
                     "  NVIC: enabled={:#010x} pending={:#010x} active={:#010x}\n",
                     snap.nvic_enabled, snap.nvic_pending, snap.nvic_active
                 ));
             }
             for (addr, val) in &snap.probes {
-                out.push_str(&format!("  probe[{:#010x}] = {:#010x}\n", addr, val));
+                match val {
+                    Some(v) => out.push_str(&format!("  probe[{:#010x}] = {:#010x}\n", addr, v)),
+                    None => out.push_str(&format!("  probe[{:#010x}] = <unreadable>\n", addr)),
+                }
             }
             if let Some(reason) = &snap.halt_reason {
                 out.push_str(&format!("  halt_reason: {}\n", reason));
@@ -249,8 +253,8 @@ mod tests {
         snaps.capture_with_probes(&sys, "probed", &[0x20000100, 0x20000200]);
 
         assert_eq!(snaps[0].probes.len(), 2);
-        assert_eq!(snaps[0].probes[0], (0x20000100, 42));
-        assert_eq!(snaps[0].probes[1], (0x20000200, 0xDEADBEEF));
+        assert_eq!(snaps[0].probes[0], (0x20000100, Some(42)));
+        assert_eq!(snaps[0].probes[1], (0x20000200, Some(0xDEADBEEF)));
     }
 
     #[test]
@@ -330,5 +334,40 @@ mod tests {
         assert_eq!(snaps[0].nvic_enabled, 0x07);
         assert_eq!(snaps[0].nvic_pending, 0x02);
         assert_eq!(snaps[0].nvic_active, 0);
+    }
+
+    #[test]
+    fn probe_unreadable_address_records_none() {
+        let sys = Rp2040System::new();
+        let mut snaps = SnapshotRecorder::new();
+        // 0x10000000 is XIP, not readable via sram().read32()
+        snaps.capture_with_probes(&sys, "bad_probe", &[0x10000000, 0x20000000]);
+
+        assert_eq!(snaps[0].probes.len(), 2);
+        assert_eq!(snaps[0].probes[0], (0x10000000, None));
+        assert_eq!(snaps[0].probes[1], (0x20000000, Some(0)));
+    }
+
+    #[test]
+    fn dump_shows_nvic_when_only_enabled() {
+        let mut sys = Rp2040System::new();
+        sys.nvic.write_reg(0xE000E100, 0x07); // enable IRQ0-2, none pending/active
+
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "enabled_only");
+
+        let output = snaps.dump();
+        assert!(output.contains("NVIC:"), "dump should show NVIC line when IRQs are enabled");
+        assert!(output.contains("enabled=0x00000007"));
+    }
+
+    #[test]
+    fn dump_shows_unreadable_probe() {
+        let sys = Rp2040System::new();
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture_with_probes(&sys, "probe_fail", &[0x10000000]);
+
+        let output = snaps.dump();
+        assert!(output.contains("<unreadable>"));
     }
 }
