@@ -219,7 +219,7 @@ impl Rp2040System {
         }
         s.push_str(&format!(
             " gpio_out={:#010x} gpio_oe={:#010x}",
-            self.sio.gpio_out, self.sio.gpio_oe
+            self.sio.gpio.out, self.sio.gpio.oe
         ));
         s
     }

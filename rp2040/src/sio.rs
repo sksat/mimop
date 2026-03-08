@@ -1,3 +1,40 @@
+/// GPIO pin state (output, output-enable, input).
+///
+/// Provides typed accessors for per-pin queries instead of raw `u32` bit manipulation.
+/// RP2040 has GPIO0-29 (30 pins).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GpioState {
+    pub out: u32,
+    pub oe: u32,
+    pub r#in: u32,
+}
+
+impl GpioState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns true if the output bit for `pin` is set.
+    pub fn pin_out(&self, pin: u8) -> bool {
+        self.out & (1 << pin) != 0
+    }
+
+    /// Returns true if the output-enable bit for `pin` is set.
+    pub fn pin_oe(&self, pin: u8) -> bool {
+        self.oe & (1 << pin) != 0
+    }
+
+    /// Returns true if the input bit for `pin` is set.
+    pub fn pin_in(&self, pin: u8) -> bool {
+        self.r#in & (1 << pin) != 0
+    }
+
+    /// Returns true if the pin is configured as output AND driven high.
+    pub fn is_output_high(&self, pin: u8) -> bool {
+        self.pin_oe(pin) && self.pin_out(pin)
+    }
+}
+
 /// SIO (Single-cycle I/O) block for RP2040.
 ///
 /// Decoded outside the bus fabric (per DESIGN.md §6.4), accessed at 0xD0000000.
@@ -18,9 +55,7 @@
 ///   Write: release (any write releases the lock)
 #[derive(Debug, Clone)]
 pub struct Sio {
-    pub gpio_out: u32,
-    pub gpio_oe: u32,
-    pub gpio_in: u32,
+    pub gpio: GpioState,
     // HW divider state
     div_udividend: u32,
     div_udivisor: u32,
@@ -36,9 +71,7 @@ pub struct Sio {
 impl Default for Sio {
     fn default() -> Self {
         Self {
-            gpio_out: 0,
-            gpio_oe: 0,
-            gpio_in: 0,
+            gpio: GpioState::new(),
             div_udividend: 0,
             div_udivisor: 0,
             div_sdividend: 0,
@@ -62,9 +95,9 @@ impl Sio {
     pub fn read(&mut self, core_id: u32, offset: u32) -> u32 {
         match offset {
             0x000 => core_id,            // CPUID
-            0x004 => self.gpio_in,       // GPIO_IN
-            0x010 => self.gpio_out,      // GPIO_OUT
-            0x020 => self.gpio_oe,       // GPIO_OE
+            0x004 => self.gpio.r#in,     // GPIO_IN
+            0x010 => self.gpio.out,      // GPIO_OUT
+            0x020 => self.gpio.oe,       // GPIO_OE
             // HW divider results
             0x060 => self.div_udividend,
             0x064 => self.div_udivisor,
@@ -98,14 +131,14 @@ impl Sio {
     /// Write a SIO register.
     pub fn write(&mut self, offset: u32, value: u32) {
         match offset {
-            0x010 => self.gpio_out = value,      // GPIO_OUT
-            0x014 => self.gpio_out |= value,     // GPIO_OUT_SET
-            0x018 => self.gpio_out &= !value,    // GPIO_OUT_CLR
-            0x01C => self.gpio_out ^= value,     // GPIO_OUT_XOR
-            0x020 => self.gpio_oe = value,       // GPIO_OE
-            0x024 => self.gpio_oe |= value,      // GPIO_OE_SET
-            0x028 => self.gpio_oe &= !value,     // GPIO_OE_CLR
-            0x02C => self.gpio_oe ^= value,      // GPIO_OE_XOR
+            0x010 => self.gpio.out = value,      // GPIO_OUT
+            0x014 => self.gpio.out |= value,     // GPIO_OUT_SET
+            0x018 => self.gpio.out &= !value,    // GPIO_OUT_CLR
+            0x01C => self.gpio.out ^= value,     // GPIO_OUT_XOR
+            0x020 => self.gpio.oe = value,       // GPIO_OE
+            0x024 => self.gpio.oe |= value,      // GPIO_OE_SET
+            0x028 => self.gpio.oe &= !value,     // GPIO_OE_CLR
+            0x02C => self.gpio.oe ^= value,      // GPIO_OE_XOR
             0x060 => {
                 self.div_udividend = value;
                 self.div_dirty = true;
@@ -176,6 +209,80 @@ impl Sio {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // === GpioState tests ===
+
+    #[test]
+    fn gpio_state_new_is_all_zero() {
+        let gpio = GpioState::new();
+        assert_eq!(gpio.out, 0);
+        assert_eq!(gpio.oe, 0);
+        assert_eq!(gpio.r#in, 0);
+    }
+
+    #[test]
+    fn gpio_state_pin_accessors() {
+        let mut gpio = GpioState::new();
+        gpio.out = 1 << 25;
+        gpio.oe = (1 << 25) | (1 << 16);
+        gpio.r#in = 1 << 2;
+
+        assert!(gpio.pin_out(25));
+        assert!(!gpio.pin_out(16));
+        assert!(gpio.pin_oe(25));
+        assert!(gpio.pin_oe(16));
+        assert!(!gpio.pin_oe(0));
+        assert!(gpio.pin_in(2));
+        assert!(!gpio.pin_in(3));
+    }
+
+    #[test]
+    fn gpio_state_pin_accessors_boundary() {
+        let mut gpio = GpioState::new();
+        gpio.out = 1 << 0 | 1 << 29;  // RP2040 has GPIO0-29
+        assert!(gpio.pin_out(0));
+        assert!(gpio.pin_out(29));
+        assert!(!gpio.pin_out(30));
+    }
+
+    #[test]
+    fn gpio_state_is_output_high() {
+        let mut gpio = GpioState::new();
+        // pin 25: output enabled + high
+        gpio.oe = 1 << 25;
+        gpio.out = 1 << 25;
+        assert!(gpio.is_output_high(25));
+
+        // pin 16: output enabled but low
+        gpio.oe |= 1 << 16;
+        assert!(!gpio.is_output_high(16));
+
+        // pin 0: not output enabled, even if out bit is set
+        gpio.out |= 1 << 0;
+        assert!(!gpio.is_output_high(0));
+    }
+
+    // === Sio with GpioState tests ===
+
+    #[test]
+    fn sio_gpio_field_is_gpio_state() {
+        let sio = Sio::new();
+        // Verify gpio field exists and is GpioState
+        assert_eq!(sio.gpio.out, 0);
+        assert_eq!(sio.gpio.oe, 0);
+        assert_eq!(sio.gpio.r#in, 0);
+    }
+
+    #[test]
+    fn sio_gpio_mmio_uses_gpio_state() {
+        let mut sio = Sio::new();
+        sio.write(0x010, 1 << 25); // GPIO_OUT
+        assert!(sio.gpio.pin_out(25));
+        sio.write(0x024, 1 << 16); // GPIO_OE_SET
+        assert!(sio.gpio.pin_oe(16));
+        sio.gpio.r#in = 1 << 2;
+        assert_eq!(sio.read(0, 0x004), 1 << 2); // GPIO_IN
+    }
 
     #[test]
     fn cpuid() {
