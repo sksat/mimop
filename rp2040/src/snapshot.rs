@@ -98,7 +98,7 @@ impl SnapshotRecorder {
             label: label.to_string(),
             tick: sys.current_tick,
             cpu: CpuSnapshot::from(&sys.cpu),
-            gpio: sys.sio.gpio.clone(),
+            gpio: sys.resolved_gpio.clone(),
             halted: sys.is_halted(),
             halt_reason: sys.halt_reason().map(|s| s.to_string()),
             nvic_enabled: sys.nvic.enabled(),
@@ -218,6 +218,11 @@ mod tests {
         sys.sio.gpio.set_out(1 << 25);
         sys.sio.gpio.set_oe((1 << 25) | (1 << 16));
         sys.sio.gpio.set_input(0b1100);
+        // Snapshot now captures resolved_gpio (physical pin state).
+        // In Phase B, resolved = SIO, so sync manually (normally done by step_one).
+        sys.resolved_gpio.set_out(1 << 25);
+        sys.resolved_gpio.set_oe((1 << 25) | (1 << 16));
+        sys.resolved_gpio.set_input(0b1100);
 
         let mut snaps = SnapshotRecorder::new();
         snaps.capture(&sys, "gpio");

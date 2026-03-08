@@ -139,8 +139,8 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
     let result = RunResult {
         uart0_tx: sys.uart0.drain_tx(),
         uart1_tx: sys.uart1.drain_tx(),
-        gpio_out: sys.sio.gpio.out(),
-        gpio_oe: sys.sio.gpio.oe(),
+        gpio_out: sys.resolved_gpio.out(),
+        gpio_oe: sys.resolved_gpio.oe(),
         halted: sys.is_halted(),
         halt_reason: sys.halt_reason().map(|s| s.to_string()),
         final_tick: sys.current_tick,

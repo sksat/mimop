@@ -38,9 +38,10 @@ pub fn find_earliest_due(candidates: &[(SubsystemId, Option<Tick>)]) -> Option<(
 
 /// Trait for subsystems that participate in the global scheduler.
 ///
-/// **Provisional design**: This trait will be revised in Phase C to support
-/// PIO's requirement of processing multiple state machines at the same tick
-/// with a final GPIO batch commit.
+/// Each subsystem reports its next due tick and is stepped when that tick arrives.
+/// PIO blocks handle their internal multi-SM batch processing inside `step()`,
+/// committing GPIO atomically after all state machines complete. The global
+/// scheduler treats each PIO block as a single subsystem — no trait changes needed.
 pub trait Subsystem {
     /// Returns the next tick at which this subsystem needs execution,
     /// or `None` if idle/suspended.

@@ -3,10 +3,10 @@ use essiun_core::scheduler::{find_earliest_due, SubsystemId};
 use essiun_core::time::{Tick, TickDelta};
 
 use crate::bus::{MasterId, SimpleBus};
-use crate::cpu::execute::{self, CpuError};
+use crate::cpu::execute;
 use crate::cpu::state::CpuState;
 use crate::nvic::Nvic;
-use crate::sio::Sio;
+use crate::sio::{GpioState, Sio};
 use crate::stubs::{ClocksStub, StubPeripheral};
 use crate::timer::Timer;
 use crate::uart::Uart;
@@ -26,6 +26,10 @@ pub struct Rp2040System {
     pub stubs: Vec<StubPeripheral>,
     pub clocks: ClocksStub,
     pub current_tick: Tick,
+    /// Resolved physical GPIO pin state after merging all output sources
+    /// (SIO, PIO0, PIO1) based on IO_BANK0 FUNCSEL per pin.
+    /// Phase B: resolved = SIO output (no PIO yet).
+    pub resolved_gpio: GpioState,
     halted: bool,
     /// Reason for halt, if any. Useful for debugging E2E test failures.
     halt_reason: Option<String>,
@@ -44,6 +48,7 @@ impl Rp2040System {
             stubs: crate::stubs::create_all_stubs(),
             clocks: ClocksStub::new(),
             current_tick: Tick::ZERO,
+            resolved_gpio: GpioState::new(),
             halted: false,
             halt_reason: None,
         }
@@ -59,14 +64,20 @@ impl Rp2040System {
         Ok(result)
     }
 
-    /// Execute one step: find the earliest due subsystem and step it.
-    /// Returns `Some(tick)` if a step was taken, `None` if all idle.
+    /// Execute one step: find the earliest due tick, drain ALL subsystems
+    /// due at that tick in SubsystemId order, then advance time.
+    ///
+    /// Same-tick drain semantics (DESIGN.md §5.2): all subsystems whose
+    /// `next_due == winner_tick` are stepped in SubsystemId priority order
+    /// (CPU0 → DMA → PIO0 → PIO1 → Timer) before post-step settle and
+    /// tick advancement.
     pub fn step_one(&mut self) -> Option<Tick> {
         if self.halted {
             return None;
         }
 
-        // Build candidate list: CPU is always due (at current_tick)
+        // Build candidate list in SubsystemId order.
+        // CPU is always due at current_tick.
         let timer_due = self.timer.next_due(self.current_tick);
 
         let candidates = [
@@ -74,26 +85,35 @@ impl Rp2040System {
             (SubsystemId::Timer, timer_due),
         ];
 
-        let (winner_id, winner_tick) = find_earliest_due(&candidates)?;
+        let (_winner_id, winner_tick) = find_earliest_due(&candidates)?;
 
-        // Advance time
+        // Advance time to winner tick
         self.current_tick = winner_tick;
 
-        match winner_id {
-            SubsystemId::Cpu0 => {
-                self.step_cpu();
+        // Drain all subsystems due at winner_tick in SubsystemId order.
+        // Candidates are already sorted by SubsystemId.
+        for &(id, due) in &candidates {
+            if due == Some(winner_tick) {
+                match id {
+                    SubsystemId::Cpu0 => self.step_cpu(),
+                    SubsystemId::Timer => {
+                        self.timer.step(self.current_tick);
+                    }
+                    _ => {}
+                }
             }
-            _ => {}
         }
 
-        // Step timer after CPU: CPU MMIO writes to timer registers are
-        // visible before we check for alarm fires. This matches ARM's
-        // instruction-boundary interrupt semantics.
-        self.step_timer();
-
-        // Re-check for pending IRQs after timer step: if an alarm just
-        // fired and set a pending bit, the CPU should enter the handler
-        // at this instruction boundary (not one instruction late).
+        // Post-step settle: runs once after all same-tick subsystems
+        // have been stepped.
+        //
+        // 1. Always re-step timer to catch alarms armed by CPU this tick.
+        //    timer.step() is idempotent for already-disarmed alarms.
+        self.timer.step(self.current_tick);
+        // 2. Merge GPIO outputs from all sources.
+        self.resolve_gpio();
+        // 3. Sync peripheral IRQ lines to NVIC, then check for pending.
+        self.settle_timer_irqs();
         self.check_pending_irqs();
 
         // Advance time by 1 tick (simplified cycle count)
@@ -192,20 +212,32 @@ impl Rp2040System {
         }
     }
 
-    fn step_timer(&mut self) {
-        self.timer.step(self.current_tick);
-        // Sync NVIC pending from INTS register (level-triggered semantics).
-        //
-        // RP2040 timer IRQs are level-triggered: INTS asserted means the IRQ
-        // line is high. On real Cortex-M0+, a level-sensitive interrupt only
-        // becomes pending when the signal is active AND the interrupt is not
-        // currently active (i.e., not being serviced). If we set pending while
-        // the IRQ is active, the pending bit latches and persists even after
-        // the handler clears the interrupt source, causing spurious re-entry.
-        //
-        // Therefore: only set pending for non-active IRQs. After exception
-        // return clears active, the next step_timer() will re-sample INTS
-        // and re-pend if the source is still asserted.
+    /// Merge GPIO output sources into resolved physical pin state.
+    ///
+    /// On real RP2040, IO_BANK0 FUNCSEL selects which peripheral drives each pin:
+    /// func 5 = SIO, func 6 = PIO0, func 7 = PIO1.
+    /// Phase B: only SIO exists, so resolved = SIO output.
+    /// Phase C will add PIO0/PIO1 merge based on per-pin FUNCSEL.
+    fn resolve_gpio(&mut self) {
+        // Phase B: resolved = SIO (no PIO sources yet)
+        self.resolved_gpio.set_out(self.sio.gpio.out());
+        self.resolved_gpio.set_oe(self.sio.gpio.oe());
+        self.resolved_gpio.set_input(self.sio.gpio.input());
+    }
+
+    /// Post-step settle: sync timer IRQ lines to NVIC.
+    ///
+    /// RP2040 timer IRQs are level-triggered: INTS asserted means the IRQ
+    /// line is high. On real Cortex-M0+, a level-sensitive interrupt only
+    /// becomes pending when the signal is active AND the interrupt is not
+    /// currently active (i.e., not being serviced). If we set pending while
+    /// the IRQ is active, the pending bit latches and persists even after
+    /// the handler clears the interrupt source, causing spurious re-entry.
+    ///
+    /// Therefore: only set pending for non-active IRQs. After exception
+    /// return clears active, the next settle pass will re-sample INTS
+    /// and re-pend if the source is still asserted.
+    fn settle_timer_irqs(&mut self) {
         let ints = self.timer.read(self.current_tick, 0x40);
         for i in 0..4u8 {
             if ints & (1 << i) != 0 && !self.nvic.is_active(i) {
@@ -235,10 +267,33 @@ impl Rp2040System {
         }
         s.push_str(&format!(
             " gpio_out={:#010x} gpio_oe={:#010x}",
-            self.sio.gpio.out(), self.sio.gpio.oe()
+            self.resolved_gpio.out(), self.resolved_gpio.oe()
         ));
         s
     }
+}
+
+/// DMA bus accessor — borrows all system peripherals EXCEPT the DMA controller itself.
+///
+/// DMA is both a peripheral (CPU accesses its MMIO via SystemBus) and a bus master
+/// (it reads/writes memory and other peripherals). Using SystemBus would require
+/// borrowing &mut DmaController while it's already mutably borrowed for stepping.
+/// DmaBus solves this by excluding DMA's own MMIO from the accessible address space.
+///
+/// Will be implemented in Phase C (C5/C6). Currently a skeleton type definition.
+#[allow(dead_code)]
+pub struct DmaBus<'a> {
+    bus: &'a mut SimpleBus,
+    nvic: &'a mut Nvic,
+    sio: &'a mut Sio,
+    timer: &'a mut Timer,
+    uart0: &'a mut Uart,
+    uart1: &'a mut Uart,
+    stubs: &'a mut Vec<StubPeripheral>,
+    clocks: &'a mut ClocksStub,
+    current_tick: Tick,
+    // NOTE: No DmaController field — DMA cannot access its own MMIO.
+    // PIO0/PIO1 fields will be added in C6.
 }
 
 /// System bus wrapper that routes accesses to the correct peripheral.
@@ -264,6 +319,29 @@ impl<'a> SystemBus<'a> {
         } else {
             address
         }
+    }
+
+    /// Native sub-word write for FIFO and side-effect registers.
+    ///
+    /// Certain registers (UART DR, PIO TXF) must NOT use read-modify-write
+    /// because their read path has side effects (e.g., read_dr pops the RX FIFO).
+    /// This method handles those registers directly, passing the value through
+    /// to the peripheral's word-level write (which already extracts the relevant bits).
+    /// Returns `true` if the address was handled natively.
+    fn route_write_native(&mut self, address: u32, value: u32) -> bool {
+        let addr = Self::strip_apb_alias(address);
+        // UART0 DR (0x40034000)
+        if addr == 0x40034000 {
+            self.uart0.write(0x000, value);
+            return true;
+        }
+        // UART1 DR (0x40038000)
+        if addr == 0x40038000 {
+            self.uart1.write(0x000, value);
+            return true;
+        }
+        // PIO TXF registers will be added in Phase C (C6)
+        false
     }
 
     fn route_read32(&mut self, address: u32) -> Option<u32> {
@@ -422,8 +500,12 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         if self.bus.write8(ctx, address, value).is_ok() {
             return Ok(());
         }
-        // For peripherals, do a read-modify-write at the word level
-        // (simplified; real hardware might behave differently for byte writes to peripherals)
+        // Try native sub-word write for FIFO/side-effect registers first.
+        // RMW is wrong for these: read_dr() pops the RX FIFO as a side effect.
+        if self.route_write_native(address, value as u32) {
+            return Ok(());
+        }
+        // Fallback: read-modify-write at word level for normal registers
         let word_addr = address & !3;
         if let Some(current) = self.route_read32(word_addr) {
             let byte_idx = (address & 3) as u32;
@@ -440,6 +522,11 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         if self.bus.write16(ctx, address, value).is_ok() {
             return Ok(());
         }
+        // Try native sub-word write for FIFO/side-effect registers first.
+        if self.route_write_native(address, value as u32) {
+            return Ok(());
+        }
+        // Fallback: read-modify-write at word level for normal registers
         let word_addr = address & !3;
         if let Some(current) = self.route_read32(word_addr) {
             let hw_idx = (address >> 1) & 1;
@@ -553,5 +640,31 @@ mod tests {
 
         sys.step_one();
         assert_eq!(sys.cpu.r[0], 0xFFFFFFFF);
+    }
+
+    #[test]
+    fn same_tick_drain_cpu_and_timer() {
+        // When timer alarm is already due at current_tick, both CPU and Timer
+        // should be stepped in the same step_one() call. CPU first (lower SubsystemId).
+        let mut sys = Rp2040System::new();
+        // NOP (0xBF00), infinite loop (0xE7FE)
+        load_instructions(&mut sys, 0x20000000, &[0xBF00, 0xE7FE]);
+
+        // Set alarm0 to fire at 0us (already due at tick 0)
+        sys.timer.write(Tick::ZERO, 0x10, 0); // alarm0 = 0us
+        sys.timer.write(Tick::ZERO, 0x38, 1); // INTE = alarm0 enabled
+
+        // Timer should be due at current_tick (alarm already past)
+        assert_eq!(sys.timer.next_due(sys.current_tick), Some(Tick::ZERO));
+
+        // step_one() should drain both CPU and Timer at tick 0
+        sys.step_one();
+
+        // CPU executed NOP: PC advanced
+        assert_eq!(sys.cpu.pc, 0x20000002);
+        // Timer alarm fired: raw_ints set, NVIC should have pending IRQ
+        // (but IRQ entry may have already happened in check_pending_irqs)
+        // Verify alarm was processed (disarmed)
+        assert_eq!(sys.timer.read(sys.current_tick, 0x20), 0, "alarm should be disarmed");
     }
 }
