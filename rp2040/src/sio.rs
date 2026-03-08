@@ -4,15 +4,71 @@
 /// RP2040 has GPIO0-29 (30 pins).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct GpioState {
-    pub out: u32,
-    pub oe: u32,
-    pub r#in: u32,
+    out: u32,
+    oe: u32,
+    input: u32,
 }
 
 impl GpioState {
     pub fn new() -> Self {
         Self::default()
     }
+
+    // --- Getters ---
+
+    pub fn out(&self) -> u32 {
+        self.out
+    }
+
+    pub fn oe(&self) -> u32 {
+        self.oe
+    }
+
+    pub fn input(&self) -> u32 {
+        self.input
+    }
+
+    // --- Direct setters ---
+
+    pub fn set_out(&mut self, value: u32) {
+        self.out = value;
+    }
+
+    pub fn set_oe(&mut self, value: u32) {
+        self.oe = value;
+    }
+
+    pub fn set_input(&mut self, value: u32) {
+        self.input = value;
+    }
+
+    // --- Bitwise operations (for SIO SET/CLR/XOR registers) ---
+
+    pub fn set_out_bits(&mut self, mask: u32) {
+        self.out |= mask;
+    }
+
+    pub fn clr_out_bits(&mut self, mask: u32) {
+        self.out &= !mask;
+    }
+
+    pub fn xor_out_bits(&mut self, mask: u32) {
+        self.out ^= mask;
+    }
+
+    pub fn set_oe_bits(&mut self, mask: u32) {
+        self.oe |= mask;
+    }
+
+    pub fn clr_oe_bits(&mut self, mask: u32) {
+        self.oe &= !mask;
+    }
+
+    pub fn xor_oe_bits(&mut self, mask: u32) {
+        self.oe ^= mask;
+    }
+
+    // --- Per-pin queries ---
 
     /// Returns true if the output bit for `pin` is set.
     pub fn pin_out(&self, pin: u8) -> bool {
@@ -26,7 +82,7 @@ impl GpioState {
 
     /// Returns true if the input bit for `pin` is set.
     pub fn pin_in(&self, pin: u8) -> bool {
-        self.r#in & (1 << pin) != 0
+        self.input & (1 << pin) != 0
     }
 
     /// Returns true if the pin is configured as output AND driven high.
@@ -94,10 +150,10 @@ impl Sio {
     /// Takes `&mut self` because spinlock reads have side effects (acquire).
     pub fn read(&mut self, core_id: u32, offset: u32) -> u32 {
         match offset {
-            0x000 => core_id,            // CPUID
-            0x004 => self.gpio.r#in,     // GPIO_IN
-            0x010 => self.gpio.out,      // GPIO_OUT
-            0x020 => self.gpio.oe,       // GPIO_OE
+            0x000 => core_id,              // CPUID
+            0x004 => self.gpio.input(),    // GPIO_IN
+            0x010 => self.gpio.out(),      // GPIO_OUT
+            0x020 => self.gpio.oe(),       // GPIO_OE
             // HW divider results
             0x060 => self.div_udividend,
             0x064 => self.div_udivisor,
@@ -131,14 +187,14 @@ impl Sio {
     /// Write a SIO register.
     pub fn write(&mut self, offset: u32, value: u32) {
         match offset {
-            0x010 => self.gpio.out = value,      // GPIO_OUT
-            0x014 => self.gpio.out |= value,     // GPIO_OUT_SET
-            0x018 => self.gpio.out &= !value,    // GPIO_OUT_CLR
-            0x01C => self.gpio.out ^= value,     // GPIO_OUT_XOR
-            0x020 => self.gpio.oe = value,       // GPIO_OE
-            0x024 => self.gpio.oe |= value,      // GPIO_OE_SET
-            0x028 => self.gpio.oe &= !value,     // GPIO_OE_CLR
-            0x02C => self.gpio.oe ^= value,      // GPIO_OE_XOR
+            0x010 => self.gpio.set_out(value),       // GPIO_OUT
+            0x014 => self.gpio.set_out_bits(value),  // GPIO_OUT_SET
+            0x018 => self.gpio.clr_out_bits(value),  // GPIO_OUT_CLR
+            0x01C => self.gpio.xor_out_bits(value),  // GPIO_OUT_XOR
+            0x020 => self.gpio.set_oe(value),        // GPIO_OE
+            0x024 => self.gpio.set_oe_bits(value),   // GPIO_OE_SET
+            0x028 => self.gpio.clr_oe_bits(value),   // GPIO_OE_CLR
+            0x02C => self.gpio.xor_oe_bits(value),   // GPIO_OE_XOR
             0x060 => {
                 self.div_udividend = value;
                 self.div_dirty = true;
@@ -215,17 +271,17 @@ mod tests {
     #[test]
     fn gpio_state_new_is_all_zero() {
         let gpio = GpioState::new();
-        assert_eq!(gpio.out, 0);
-        assert_eq!(gpio.oe, 0);
-        assert_eq!(gpio.r#in, 0);
+        assert_eq!(gpio.out(), 0);
+        assert_eq!(gpio.oe(), 0);
+        assert_eq!(gpio.input(), 0);
     }
 
     #[test]
     fn gpio_state_pin_accessors() {
         let mut gpio = GpioState::new();
-        gpio.out = 1 << 25;
-        gpio.oe = (1 << 25) | (1 << 16);
-        gpio.r#in = 1 << 2;
+        gpio.set_out(1 << 25);
+        gpio.set_oe((1 << 25) | (1 << 16));
+        gpio.set_input(1 << 2);
 
         assert!(gpio.pin_out(25));
         assert!(!gpio.pin_out(16));
@@ -239,7 +295,7 @@ mod tests {
     #[test]
     fn gpio_state_pin_accessors_boundary() {
         let mut gpio = GpioState::new();
-        gpio.out = 1 << 0 | 1 << 29;  // RP2040 has GPIO0-29
+        gpio.set_out(1 << 0 | 1 << 29);  // RP2040 has GPIO0-29
         assert!(gpio.pin_out(0));
         assert!(gpio.pin_out(29));
         assert!(!gpio.pin_out(30));
@@ -249,16 +305,16 @@ mod tests {
     fn gpio_state_is_output_high() {
         let mut gpio = GpioState::new();
         // pin 25: output enabled + high
-        gpio.oe = 1 << 25;
-        gpio.out = 1 << 25;
+        gpio.set_oe(1 << 25);
+        gpio.set_out(1 << 25);
         assert!(gpio.is_output_high(25));
 
         // pin 16: output enabled but low
-        gpio.oe |= 1 << 16;
+        gpio.set_oe_bits(1 << 16);
         assert!(!gpio.is_output_high(16));
 
         // pin 0: not output enabled, even if out bit is set
-        gpio.out |= 1 << 0;
+        gpio.set_out_bits(1 << 0);
         assert!(!gpio.is_output_high(0));
     }
 
@@ -267,10 +323,9 @@ mod tests {
     #[test]
     fn sio_gpio_field_is_gpio_state() {
         let sio = Sio::new();
-        // Verify gpio field exists and is GpioState
-        assert_eq!(sio.gpio.out, 0);
-        assert_eq!(sio.gpio.oe, 0);
-        assert_eq!(sio.gpio.r#in, 0);
+        assert_eq!(sio.gpio.out(), 0);
+        assert_eq!(sio.gpio.oe(), 0);
+        assert_eq!(sio.gpio.input(), 0);
     }
 
     #[test]
@@ -280,7 +335,7 @@ mod tests {
         assert!(sio.gpio.pin_out(25));
         sio.write(0x024, 1 << 16); // GPIO_OE_SET
         assert!(sio.gpio.pin_oe(16));
-        sio.gpio.r#in = 1 << 2;
+        sio.gpio.set_input(1 << 2);
         assert_eq!(sio.read(0, 0x004), 1 << 2); // GPIO_IN
     }
 

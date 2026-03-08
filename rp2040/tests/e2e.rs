@@ -184,8 +184,8 @@ fn gpio_set_via_sio() {
     sys.cpu.pc = 0x20000000;   // reuse STR R0, [R1, #0]
     step_n(&mut sys, 1);
 
-    assert_eq!(sys.sio.gpio.oe & (1 << 25), 1 << 25);
-    assert_eq!(sys.sio.gpio.out & (1 << 25), 1 << 25);
+    assert_eq!(sys.sio.gpio.oe() & (1 << 25), 1 << 25);
+    assert_eq!(sys.sio.gpio.out() & (1 << 25), 1 << 25);
 }
 
 // === Timer alarm + IRQ ===
@@ -738,9 +738,9 @@ fn elf_blink_simple() {
     assert!(!sys.is_halted(), "firmware should not halt");
     assert_eq!(sys.bus.sram().read32(0x20010000), Some(0xAA),
         "firmware should complete and store marker 0xAA");
-    assert_eq!(sys.sio.gpio.out & (1 << 25), 1 << 25,
+    assert_eq!(sys.sio.gpio.out() & (1 << 25), 1 << 25,
         "GPIO25 (LED) should be set high");
-    assert_eq!(sys.sio.gpio.oe & (1 << 25), 1 << 25,
+    assert_eq!(sys.sio.gpio.oe() & (1 << 25), 1 << 25,
         "GPIO25 should be configured as output");
 }
 
@@ -779,9 +779,9 @@ fn elf_bare_blink_c() {
     assert!(!sys.is_halted(), "C firmware should not halt");
     assert_eq!(sys.bus.sram().read32(0x20010000), Some(0xCAFE),
         "C firmware should store marker 0xCAFE");
-    assert_eq!(sys.sio.gpio.out & (1 << 25), 1 << 25,
+    assert_eq!(sys.sio.gpio.out() & (1 << 25), 1 << 25,
         "GPIO25 should be set high");
-    assert_eq!(sys.sio.gpio.oe & (1 << 25), 1 << 25,
+    assert_eq!(sys.sio.gpio.oe() & (1 << 25), 1 << 25,
         "GPIO25 should be output");
 }
 
@@ -818,9 +818,9 @@ fn elf_rust_blink() {
     sys.run_until(Tick(1000));
 
     assert!(!sys.is_halted(), "Rust firmware should not halt");
-    assert_eq!(sys.sio.gpio.out & (1 << 25), 1 << 25,
+    assert_eq!(sys.sio.gpio.out() & (1 << 25), 1 << 25,
         "GPIO25 should be set high (LED on)");
-    assert_eq!(sys.sio.gpio.oe & (1 << 25), 1 << 25,
+    assert_eq!(sys.sio.gpio.oe() & (1 << 25), 1 << 25,
         "GPIO25 should be configured as output");
 }
 
@@ -840,9 +840,9 @@ fn elf_rust_timer_irq() {
 
     assert!(!sys.is_halted(), "Rust timer_irq firmware should not halt");
     // GPIO25 was set high in main, then toggled off by the IRQ handler
-    assert_eq!(sys.sio.gpio.out & (1 << 25), 0,
+    assert_eq!(sys.sio.gpio.out() & (1 << 25), 0,
         "GPIO25 should be toggled off by timer IRQ handler");
-    assert_eq!(sys.sio.gpio.oe & (1 << 25), 1 << 25,
+    assert_eq!(sys.sio.gpio.oe() & (1 << 25), 1 << 25,
         "GPIO25 should be configured as output");
 }
 
@@ -875,7 +875,7 @@ fn elf_rust_timer_periodic() {
     sys.run_until(Tick(6250));
 
     assert!(!sys.is_halted(), "timer_periodic should not halt");
-    assert_eq!(sys.sio.gpio.oe & (1 << 25), 1 << 25,
+    assert_eq!(sys.sio.gpio.oe() & (1 << 25), 1 << 25,
         "GPIO25 should be configured as output");
 }
 
@@ -893,12 +893,12 @@ fn elf_rust_multi_gpio() {
 
     assert!(!sys.is_halted(), "multi_gpio should not halt");
     let pin_mask = (1u32 << 0) | (1 << 1) | (1 << 2) | (1 << 25);
-    assert_eq!(sys.sio.gpio.oe & pin_mask, pin_mask,
+    assert_eq!(sys.sio.gpio.oe() & pin_mask, pin_mask,
         "all four pins should be configured as output");
-    assert_eq!(sys.sio.gpio.out & (1 << 0), 0, "GPIO0 should be low (cleared)");
-    assert_eq!(sys.sio.gpio.out & (1 << 1), 0, "GPIO1 should be low (never set)");
-    assert_eq!(sys.sio.gpio.out & (1 << 2), 1 << 2, "GPIO2 should be high (XOR toggled)");
-    assert_eq!(sys.sio.gpio.out & (1 << 25), 1 << 25, "GPIO25 should be high");
+    assert_eq!(sys.sio.gpio.out() & (1 << 0), 0, "GPIO0 should be low (cleared)");
+    assert_eq!(sys.sio.gpio.out() & (1 << 1), 0, "GPIO1 should be low (never set)");
+    assert_eq!(sys.sio.gpio.out() & (1 << 2), 1 << 2, "GPIO2 should be high (XOR toggled)");
+    assert_eq!(sys.sio.gpio.out() & (1 << 25), 1 << 25, "GPIO25 should be high");
 }
 
 #[test]
@@ -914,9 +914,9 @@ fn elf_rust_hw_divider() {
     sys.run_until(Tick(2000));
 
     assert!(!sys.is_halted(), "hw_divider should not halt");
-    assert_eq!(sys.sio.gpio.out & 0xFF, 14,
+    assert_eq!(sys.sio.gpio.out() & 0xFF, 14,
         "GPIO[7:0] should show quotient 14 (100/7)");
-    assert_eq!(sys.sio.gpio.out & (1 << 25), 1 << 25,
+    assert_eq!(sys.sio.gpio.out() & (1 << 25), 1 << 25,
         "GPIO25 should be high (done)");
 }
 
@@ -965,7 +965,7 @@ fn elf_rust_gpio_uart_status() {
 
     // Test case 1: GPIO0 = 1, GPIO1 = 1 → pins = 0b0011
     let mut sys = Rp2040System::new();
-    sys.sio.gpio.r#in = 0b0011; // simulate external input
+    sys.sio.gpio.set_input(0b0011); // simulate external input
     sys.load_elf(&elf_data).unwrap();
 
     sys.run_until(Tick(2000));
@@ -975,12 +975,12 @@ fn elf_rust_gpio_uart_status() {
     let output = String::from_utf8_lossy(&tx_data);
     assert!(output.contains("GPIO[3:0]=0011"),
         "should report GPIO input 0011, got: {:?}", output);
-    assert_eq!(sys.sio.gpio.out & (1 << 25), 1 << 25,
+    assert_eq!(sys.sio.gpio.out() & (1 << 25), 1 << 25,
         "LED should be ON when GPIO0=1");
 
     // Test case 2: GPIO0 = 0 → LED off
     let mut sys2 = Rp2040System::new();
-    sys2.sio.gpio.r#in = 0b1010; // GPIO0=0, GPIO1=1, GPIO2=0, GPIO3=1
+    sys2.sio.gpio.set_input(0b1010); // GPIO0=0, GPIO1=1, GPIO2=0, GPIO3=1
     sys2.load_elf(&elf_data).unwrap();
 
     sys2.run_until(Tick(2000));
@@ -990,7 +990,7 @@ fn elf_rust_gpio_uart_status() {
     let output2 = String::from_utf8_lossy(&tx_data2);
     assert!(output2.contains("GPIO[3:0]=1010"),
         "should report GPIO input 1010, got: {:?}", output2);
-    assert_eq!(sys2.sio.gpio.out & (1 << 25), 0,
+    assert_eq!(sys2.sio.gpio.out() & (1 << 25), 0,
         "LED should be OFF when GPIO0=0");
 }
 
@@ -1009,9 +1009,9 @@ fn elf_hal_blink() {
     sys.run_until(Tick(5000));
 
     assert_not_halted(&sys, "hal_blink");
-    assert_eq!(sys.sio.gpio.out & (1 << 25), 1 << 25,
+    assert_eq!(sys.sio.gpio.out() & (1 << 25), 1 << 25,
         "GPIO25 should be set high (LED on) via HAL\n  {}", sys.debug_summary());
-    assert_eq!(sys.sio.gpio.oe & (1 << 25), 1 << 25,
+    assert_eq!(sys.sio.gpio.oe() & (1 << 25), 1 << 25,
         "GPIO25 should be output via HAL\n  {}", sys.debug_summary());
 }
 
@@ -1047,7 +1047,7 @@ fn elf_hal_peripherals_take() {
     sys.run_until(Tick(5000));
 
     assert_not_halted(&sys, "hal_peripherals_take");
-    assert_eq!(sys.sio.gpio.out & (1 << 25), 1 << 25,
+    assert_eq!(sys.sio.gpio.out() & (1 << 25), 1 << 25,
         "GPIO25 should be set high via Peripherals::take()\n  {}", sys.debug_summary());
     // Verify SPINLOCK31 was released after critical section completed.
     // Peripherals::take() acquires SPINLOCK31, so it must be released afterward.
@@ -1061,11 +1061,11 @@ fn elf_hal_peripherals_take() {
 fn run_hal_gpio_input_output(elf_data: &[u8], gpio_in: u32) -> (u32, u32, Vec<u8>) {
     let mut sys = Rp2040System::new();
     sys.load_elf(elf_data).unwrap();
-    sys.sio.gpio.r#in = gpio_in;
+    sys.sio.gpio.set_input(gpio_in);
     sys.run_until(Tick(50000));
     assert_not_halted(&sys, &format!("hal_gpio_input_output(gpio_in={:#06b})", gpio_in));
     let tx = sys.uart0.drain_tx();
-    (sys.sio.gpio.out, sys.sio.gpio.oe, tx)
+    (sys.sio.gpio.out(), sys.sio.gpio.oe(), tx)
 }
 
 #[test]

@@ -154,7 +154,7 @@ impl SnapshotRecorder {
             ));
             out.push_str(&format!(
                 "  GPIO: out={:#010x} oe={:#010x} in={:#010x}\n",
-                snap.gpio.out, snap.gpio.oe, snap.gpio.r#in
+                snap.gpio.out(), snap.gpio.oe(), snap.gpio.input()
             ));
             if snap.nvic_enabled != 0 || snap.nvic_pending != 0 || snap.nvic_active != 0 {
                 out.push_str(&format!(
@@ -215,9 +215,9 @@ mod tests {
     #[test]
     fn capture_records_gpio_state() {
         let mut sys = Rp2040System::new();
-        sys.sio.gpio.out = 1 << 25;
-        sys.sio.gpio.oe = (1 << 25) | (1 << 16);
-        sys.sio.gpio.r#in = 0b1100;
+        sys.sio.gpio.set_out(1 << 25);
+        sys.sio.gpio.set_oe((1 << 25) | (1 << 16));
+        sys.sio.gpio.set_input(0b1100);
 
         let mut snaps = SnapshotRecorder::new();
         snaps.capture(&sys, "gpio");
