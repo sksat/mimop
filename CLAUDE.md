@@ -53,3 +53,20 @@ Tests are layered, with fixture formats chosen per layer:
 All layers share a common virtual-time-stamped event sequence format. Property-based testing (proptest) targets pure logic and small state machines — CPU instruction semantics, event queues, FIFOs, PIO, circuit graph transforms. Counterexamples are minimized and promoted to permanent fixtures.
 
 Deterministic replay: all external inputs are recorded with virtual timestamps and can be replayed to verify determinism.
+
+## CLI Tool (essiun-cli)
+
+Use `essiun` CLI for firmware execution, debugging, and test automation. Prefer this over writing one-off test code when working with real firmware.
+
+```bash
+# Run firmware and see UART output
+cargo run -p essiun-cli -- run firmware.elf --verbose --timeout 5000
+
+# Step-by-step trace
+cargo run -p essiun-cli -- run firmware.elf --trace --steps 100
+
+# CI assertion check
+cargo run -p essiun-cli -- check firmware.elf --timeout 5000 --expect-reg r0=42 --expect-no-halt
+```
+
+Supports ELF, raw binary (`--load-addr`), and UF2 input formats.
