@@ -39,7 +39,7 @@ impl SideSetConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Opcode {
     Jmp { condition: JmpCondition, address: u8 },
-    Wait { polarity: bool, source: WaitSource, index: u8 },
+    Wait { polarity: bool, source: WaitSource, index: u8, relative: bool },
     In { source: InSource, bit_count: u8 },
     Out { destination: OutDestination, bit_count: u8 },
     Push { if_full: bool, block: bool },
@@ -251,11 +251,23 @@ fn decode_opcode(raw: u16) -> Option<Opcode> {
         }
         0b001 => {
             // WAIT: [7]=polarity, [6:5]=source, [4:0]=index
+            // For WAIT IRQ, bit4 is the relative flag; index is bits[2:0].
+            // For WAIT GPIO/PIN, all 5 bits are index (relative not applicable).
             let polarity = (operands >> 7) & 1 != 0;
             let src = (operands >> 5) & 0x3;
-            let index = operands & 0x1F;
             let source = wait_source_from_u8(src)?;
-            Some(Opcode::Wait { polarity, source, index })
+            let (index, relative) = if source == WaitSource::Irq {
+                let relative = (operands >> 4) & 1 != 0;
+                let index = operands & 0x07;
+                // bit3 is reserved on RP2040
+                if operands & 0x08 != 0 {
+                    return None;
+                }
+                (index, relative)
+            } else {
+                (operands & 0x1F, false)
+            };
+            Some(Opcode::Wait { polarity, source, index, relative })
         }
         0b010 => {
             // IN: [7:5]=source, [4:0]=bit_count (0=32)
@@ -275,6 +287,10 @@ fn decode_opcode(raw: u16) -> Option<Opcode> {
         }
         0b100 => {
             // PUSH or PULL: bit7 distinguishes
+            // bits[4:0] are reserved and must be zero on RP2040.
+            if operands & 0x1F != 0 {
+                return None;
+            }
             let is_pull = (operands >> 7) & 1 != 0;
             if is_pull {
                 let if_empty = (operands >> 6) & 1 != 0;
@@ -297,7 +313,11 @@ fn decode_opcode(raw: u16) -> Option<Opcode> {
             Some(Opcode::Mov { destination, op: operation, source })
         }
         0b110 => {
-            // IRQ: [7]=0, [6]=clear, [5]=wait, [4]=relative, [2:0]=index
+            // IRQ: [7]=0, [6]=clear, [5]=wait, [4]=relative, [3]=0, [2:0]=index
+            // bit7 and bit3 are reserved on RP2040 and must be zero.
+            if operands & 0x88 != 0 {
+                return None;
+            }
             let clear = (operands >> 6) & 1 != 0;
             let wait = (operands >> 5) & 1 != 0;
             let relative = (operands >> 4) & 1 != 0;
@@ -334,9 +354,14 @@ fn encode_operands(opcode: &Opcode) -> u16 {
         Opcode::Jmp { condition, address } => {
             ((*condition as u8) << 5 | (*address & 0x1F)) as u16
         }
-        Opcode::Wait { polarity, source, index } => {
+        Opcode::Wait { polarity, source, index, relative } => {
             let pol = if *polarity { 1u8 } else { 0 };
-            ((pol << 7) | ((*source as u8) << 5) | (*index & 0x1F)) as u16
+            let rel = if *relative { 1u8 } else { 0 };
+            if *source == WaitSource::Irq {
+                ((pol << 7) | ((*source as u8) << 5) | (rel << 4) | (*index & 0x07)) as u16
+            } else {
+                ((pol << 7) | ((*source as u8) << 5) | (*index & 0x1F)) as u16
+            }
         }
         Opcode::In { source, bit_count } => {
             let count = if *bit_count == 32 { 0 } else { *bit_count };
@@ -760,18 +785,33 @@ mod tests {
     fn decode_wait_gpio_polarity() {
         // WAIT 1 GPIO 5: 001_00000_10000101 = 0x2085
         let instr = decode(0x2085, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Wait { polarity: true, source: WaitSource::Gpio, index: 5 });
+        assert_eq!(instr.opcode, Opcode::Wait { polarity: true, source: WaitSource::Gpio, index: 5, relative: false });
 
         // WAIT 0 PIN 3: 001_00000_00100011 = 0x2023
         let instr = decode(0x2023, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Wait { polarity: false, source: WaitSource::Pin, index: 3 });
+        assert_eq!(instr.opcode, Opcode::Wait { polarity: false, source: WaitSource::Pin, index: 3, relative: false });
     }
 
     #[test]
     fn decode_wait_irq() {
         // WAIT 1 IRQ 2: 001_00000_11000010 = 0x20c2
         let instr = decode(0x20c2, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Wait { polarity: true, source: WaitSource::Irq, index: 2 });
+        assert_eq!(instr.opcode, Opcode::Wait { polarity: true, source: WaitSource::Irq, index: 2, relative: false });
+    }
+
+    #[test]
+    fn decode_wait_irq_relative() {
+        // WAIT 0 IRQ 2 REL: 001_00000_01010010 = 0x2052
+        let instr = decode(0x2052, no_ss()).unwrap();
+        assert_eq!(instr.opcode, Opcode::Wait { polarity: false, source: WaitSource::Irq, index: 2, relative: true });
+        // Round-trip
+        assert_eq!(encode(&instr, no_ss()), 0x2052);
+    }
+
+    #[test]
+    fn decode_wait_irq_reserved_bit3_rejected() {
+        // WAIT 1 IRQ with bit3=1 (reserved): 001_00000_11001010 = 0x20ca
+        assert!(decode(0x20ca, no_ss()).is_none());
     }
 
     #[test]
@@ -830,6 +870,22 @@ mod tests {
         assert!(decode(0xa060, no_ss()).is_none());
         // WAIT source = 3 (reserved): 001_00000_01100000 = 0x2060
         assert!(decode(0x2060, no_ss()).is_none());
+    }
+
+    #[test]
+    fn decode_push_pull_reserved_bits_rejected() {
+        // PUSH with bits[4:0] != 0: 100_00000_00010000 = 0x8010
+        assert!(decode(0x8010, no_ss()).is_none());
+        // PULL with bits[4:0] != 0: 100_00000_10000001 = 0x8081
+        assert!(decode(0x8081, no_ss()).is_none());
+    }
+
+    #[test]
+    fn decode_irq_reserved_bits_rejected() {
+        // IRQ with bit7=1 (reserved): 110_00000_10000001 = 0xc081
+        assert!(decode(0xc081, no_ss()).is_none());
+        // IRQ with bit3=1 (reserved): 110_00000_00001001 = 0xc009
+        assert!(decode(0xc009, no_ss()).is_none());
     }
 
     // =====================================================================
