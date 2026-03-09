@@ -47,7 +47,7 @@ impl Default for SmState {
             y: 0,
             isr: 0,
             osr: 0,
-            isr_shift_count: 32,
+            isr_shift_count: 0,
             osr_shift_count: 32,
             osr_loaded: false,
             delay_remaining: 0,
@@ -487,21 +487,47 @@ pub fn exec_forced(
         None => return ExecResult::Ok, // Invalid instruction: NOP
     };
 
-    // Save PC — forced instructions don't advance PC
+    // Forced instructions don't advance PC. We save PC before execution and
+    // always restore it, EXCEPT when the instruction explicitly writes to PC:
+    // - JMP (taken): PC = target address
+    // - MOV to PC: PC = source value
+    // - OUT to PC: PC = shifted data
+    //
+    // For JMP, we can't distinguish "taken to address X" from "not taken,
+    // advance_pc happened to land on X" by comparing PC values alone. So we
+    // always restore PC for JMP and then re-apply the taken target if the JMP
+    // condition was met. We detect this by re-evaluating the condition.
+    // However, JMP X-- and Y-- have side effects (decrement) that already
+    // happened, so we check the *pre-decrement* result stored in the PC.
+    //
+    // Simpler correct approach: save PC, execute (which may advance_pc or
+    // set PC explicitly), then always restore. For MOV PC and OUT PC, we know
+    // the instruction intended to write PC, so we re-set it. For JMP, we check
+    // if PC moved to the target address (taken) vs elsewhere (not taken + advance).
     let saved_pc = sm.pc;
     let result = execute_instruction(sm, config, &decoded, fifo, irq_flags, gpio_pending, gpio_in, sm_index);
+    let post_pc = sm.pc;
 
-    // Restore PC unless the instruction explicitly set it (JMP taken, MOV PC, OUT PC)
-    // We detect this by checking if PC changed to a value that doesn't match
-    // what advance_pc would have produced.
+    // Always restore PC first
+    sm.pc = saved_pc;
+
+    // Then re-apply explicit PC writes
     match &decoded.opcode {
-        Opcode::Jmp { .. } | Opcode::Mov { destination: MovDestination::Pc, .. }
+        Opcode::Jmp { address, .. } => {
+            // JMP always modifies PC: either to target (taken) or via advance_pc (not taken).
+            // If post_pc == address, the JMP was taken → keep target.
+            // If post_pc != address, the JMP fell through → keep saved_pc (already restored).
+            if post_pc == *address {
+                sm.pc = post_pc;
+            }
+        }
+        Opcode::Mov { destination: MovDestination::Pc, .. }
         | Opcode::Out { destination: OutDestination::Pc, .. } => {
-            // These instructions intentionally set PC — keep it
+            // These always write to PC explicitly → keep the written value
+            sm.pc = post_pc;
         }
         _ => {
-            // Restore PC (forced instruction should not advance)
-            sm.pc = saved_pc;
+            // All other instructions: PC already restored to saved_pc
         }
     }
 
@@ -612,6 +638,17 @@ fn exec_in(
     gpio_in: u32,
 ) -> ExecResult {
     let bits = bit_count.min(32);
+
+    // Autopush pre-check: if the shift would trigger an autopush AND the FIFO
+    // is full, stall BEFORE shifting. This prevents data corruption on retry —
+    // without this, the same bits would be shifted into ISR twice.
+    if config.autopush {
+        let new_count = (sm.isr_shift_count + bits).min(32);
+        if new_count >= config.effective_push_threshold() && fifo.rx_full() {
+            return ExecResult::Stall(StallReason::PushFull);
+        }
+    }
+
     let data = match source {
         InSource::Pins => read_pins(gpio_in, config.in_base, bits),
         InSource::X => sm.x,
@@ -635,11 +672,9 @@ fn exec_in(
     }
     sm.isr_shift_count = (sm.isr_shift_count + bits).min(32);
 
-    // Autopush check
+    // Autopush: threshold reached, push ISR to RX FIFO and reset
+    // (FIFO space was already verified in the pre-check above)
     if config.autopush && sm.isr_shift_count >= config.effective_push_threshold() {
-        if fifo.rx_full() {
-            return ExecResult::Stall(StallReason::PushFull);
-        }
         fifo.rx_push(sm.isr);
         sm.isr = 0;
         sm.isr_shift_count = 0;
@@ -1309,7 +1344,6 @@ mod tests {
     #[test]
     fn in_null_shift_right() {
         let mut sm = test_sm();
-        sm.isr_shift_count = 0; // reset from default 32
         let mut config = test_config();
         config.in_shift_right = true;
         let mut fifo = PioFifo::new();
@@ -1328,7 +1362,6 @@ mod tests {
     #[test]
     fn in_x_shift_left() {
         let mut sm = test_sm();
-        sm.isr_shift_count = 0; // reset from default 32
         let mut config = test_config();
         config.in_shift_right = false;
         let mut fifo = PioFifo::new();
@@ -2219,10 +2252,10 @@ mod tests {
     // --- P5: fresh SM has shift counters at 32 ---
 
     #[test]
-    fn fresh_sm_osr_shift_count_32() {
+    fn fresh_sm_shift_counts() {
         let sm = SmState::new();
-        assert_eq!(sm.osr_shift_count, 32);
-        assert_eq!(sm.isr_shift_count, 32);
+        assert_eq!(sm.osr_shift_count, 32); // OSR starts "empty" (fully shifted out)
+        assert_eq!(sm.isr_shift_count, 0); // ISR starts empty (no bits shifted in)
     }
 
     #[test]
@@ -2400,6 +2433,153 @@ mod tests {
         assert_eq!(sm.x, 0);
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(sm.pc, 2); // Wrapped back to wrap_bottom!
+    }
+
+    // --- Code-review fix: IN+autopush stall does NOT corrupt ISR ---
+
+    #[test]
+    fn in_autopush_stall_does_not_shift() {
+        // P1: When autopush would trigger but RX FIFO is full, IN must stall
+        // WITHOUT shifting data into ISR. On retry (after FIFO space freed),
+        // the shift happens exactly once.
+        let mut sm = test_sm();
+        let mut config = test_config();
+        config.autopush = true;
+        config.push_threshold = 8; // Effective threshold = 8
+        config.in_shift_right = false;
+        let mut fifo = PioFifo::new();
+        let mut irq = 0u8;
+        let mut gpio = GpioPending::new();
+
+        // Fill RX FIFO to capacity
+        for _ in 0..4 {
+            fifo.rx_push(0);
+        }
+        assert!(fifo.rx_full());
+
+        sm.x = 0xAB;
+        sm.isr = 0;
+        // isr_shift_count defaults to 0
+
+        // IN X, 8: would push threshold (0+8 >= 8), but FIFO full → stall
+        let instr = make_instr(Opcode::In { source: InSource::X, bit_count: 8 });
+        let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
+        assert_eq!(result, ExecResult::Stall(StallReason::PushFull));
+
+        // ISR must NOT have been modified (data not shifted in)
+        assert_eq!(sm.isr, 0);
+        assert_eq!(sm.isr_shift_count, 0);
+
+        // Free space in FIFO: pop all existing items
+        while fifo.rx_pop().is_some() {}
+        assert!(!fifo.rx_full());
+
+        // Retry: now succeeds, data shifted exactly once
+        let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
+        assert_eq!(result, ExecResult::Ok);
+        assert_eq!(sm.isr, 0); // autopush cleared ISR after push
+        assert_eq!(sm.isr_shift_count, 0); // autopush reset count
+        // The pushed value should be 0xAB (shifted left into ISR then pushed)
+        let pushed = fifo.rx_pop().unwrap();
+        assert_eq!(pushed, 0xAB);
+    }
+
+    // --- Code-review fix: ISR shift count starts at 0 ---
+
+    #[test]
+    fn fresh_sm_isr_starts_empty() {
+        // P2: ISR starts empty (0 bits shifted in), unlike OSR which starts
+        // "empty" meaning fully shifted out (count=32).
+        let sm = SmState::new();
+        assert_eq!(sm.isr_shift_count, 0); // No bits shifted in
+        assert_eq!(sm.isr, 0);
+        assert_eq!(sm.osr_shift_count, 32); // OSR "empty" = fully consumed
+    }
+
+    // --- Code-review fix: forced conditional JMP fall-through ---
+
+    #[test]
+    fn exec_forced_conditional_jmp_fallthrough_no_advance() {
+        // P3: A forced JMP whose condition is NOT met should NOT advance PC.
+        let mut sm = test_sm();
+        sm.pc = 10;
+        sm.x = 0; // X == 0, so JMP !X is true, but JMP X-- is NOT taken
+        let config = test_config();
+        let mut fifo = PioFifo::new();
+        let mut irq = 0u8;
+        let mut gpio = GpioPending::new();
+
+        // JMP X--, target=20: X=0 → not taken (falls through)
+        // X gets decremented to 0xFFFFFFFF as side effect
+        let raw = encode(&PioInstruction {
+            opcode: Opcode::Jmp { condition: JmpCondition::XDec, address: 20 },
+            delay: 0, side_set: None,
+        }, config.side_set);
+        exec_forced(&mut sm, &config, raw, &mut fifo, &mut irq, &mut gpio, 0, 0);
+        // PC must NOT advance (forced instruction)
+        assert_eq!(sm.pc, 10);
+    }
+
+    #[test]
+    fn exec_forced_jmp_taken_keeps_target() {
+        // A forced JMP whose condition IS met should set PC to target.
+        let mut sm = test_sm();
+        sm.pc = 10;
+        let config = test_config();
+        let mut fifo = PioFifo::new();
+        let mut irq = 0u8;
+        let mut gpio = GpioPending::new();
+
+        // JMP Always, target=5
+        let raw = encode(&PioInstruction {
+            opcode: Opcode::Jmp { condition: JmpCondition::Always, address: 5 },
+            delay: 0, side_set: None,
+        }, config.side_set);
+        exec_forced(&mut sm, &config, raw, &mut fifo, &mut irq, &mut gpio, 0, 0);
+        assert_eq!(sm.pc, 5); // PC set to JMP target
+    }
+
+    #[test]
+    fn exec_forced_jmp_to_natural_next_keeps_target() {
+        // Edge case (Codex P2b): forced JMP Always to address == saved_pc + 1.
+        // This is an explicit PC write, so PC should be set to target.
+        let mut sm = test_sm();
+        sm.pc = 10;
+        let config = test_config();
+        let mut fifo = PioFifo::new();
+        let mut irq = 0u8;
+        let mut gpio = GpioPending::new();
+
+        // JMP Always, target=11 (== natural next from PC 10)
+        let raw = encode(&PioInstruction {
+            opcode: Opcode::Jmp { condition: JmpCondition::Always, address: 11 },
+            delay: 0, side_set: None,
+        }, config.side_set);
+        exec_forced(&mut sm, &config, raw, &mut fifo, &mut irq, &mut gpio, 0, 0);
+        assert_eq!(sm.pc, 11); // JMP was taken → PC = target
+    }
+
+    #[test]
+    fn exec_forced_set_from_above_wrap_top() {
+        // Edge case (Codex P2a): forced SET when PC > wrap_top (e.g., after JMP).
+        // PC should remain unchanged.
+        let mut sm = test_sm();
+        sm.pc = 20; // Above wrap_top (default 31, but test with custom)
+        let mut config = test_config();
+        config.wrap_top = 15;
+        config.wrap_bottom = 5;
+        let mut fifo = PioFifo::new();
+        let mut irq = 0u8;
+        let mut gpio = GpioPending::new();
+
+        // SET X, 7 — should NOT advance PC
+        let raw = encode(&PioInstruction {
+            opcode: Opcode::Set { destination: SetDestination::X, data: 7 },
+            delay: 0, side_set: None,
+        }, config.side_set);
+        exec_forced(&mut sm, &config, raw, &mut fifo, &mut irq, &mut gpio, 0, 0);
+        assert_eq!(sm.pc, 20); // PC unchanged
+        assert_eq!(sm.x, 7); // But SET took effect
     }
 
     // --- resolve_irq_relative unit tests ---
