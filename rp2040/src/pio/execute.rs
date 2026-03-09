@@ -954,7 +954,7 @@ fn exec_set(
 }
 
 /// Advance PC with wrap support.
-fn advance_pc(sm: &mut SmState, config: &SmConfig) {
+pub fn advance_pc(sm: &mut SmState, config: &SmConfig) {
     if sm.pc == config.wrap_top {
         sm.pc = config.wrap_bottom;
     } else {

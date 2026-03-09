@@ -1,0 +1,1297 @@
+/// PIO block: 4 state machines + shared instruction memory + local scheduler.
+///
+/// Each RP2040 has two PIO blocks (PIO0, PIO1), each containing:
+/// - 32-entry shared instruction memory
+/// - 4 state machines with independent clocking
+/// - 8 IRQ flags (shared among SMs)
+/// - GPIO output/direction state (committed atomically after batch step)
+///
+/// The local scheduler batches all SMs due at the same tick and commits
+/// GPIO changes atomically after all have executed. This matches hardware
+/// behavior where pin changes are visible simultaneously.
+///
+/// Reference: RP2040 Datasheet §3
+
+use essiun_core::time::Tick;
+
+use super::execute::{
+    ExecResult, GpioPending, PioFifo, SmConfig, SmState, StallReason,
+};
+use super::instruction::decode;
+
+// ---------------------------------------------------------------------------
+// Clock divider
+// ---------------------------------------------------------------------------
+
+/// 16.8 fixed-point clock divider state per SM.
+///
+/// RP2040 PIO clkdiv register: bits[31:16] = integer part, bits[15:8] = fractional part.
+/// SM executes one instruction every `ceil(int + frac/256)` system clocks.
+/// We use a fractional accumulator to handle sub-cycle timing.
+#[derive(Debug, Clone)]
+pub struct ClkDiv {
+    /// Integer part (16 bits). 0 is treated as 65536.
+    pub int: u16,
+    /// Fractional part (8 bits). 0 means no fractional component.
+    pub frac: u8,
+    /// Fractional accumulator (0-255). When it overflows 256, adds 1 extra tick.
+    accum: u16,
+}
+
+impl Default for ClkDiv {
+    fn default() -> Self {
+        Self {
+            int: 1,
+            frac: 0,
+            accum: 0,
+        }
+    }
+}
+
+impl ClkDiv {
+    /// Calculate the number of ticks until next execution and update accumulator.
+    ///
+    /// Returns the period in ticks for this cycle. The fractional accumulator
+    /// causes occasional +1 tick periods to maintain average frequency.
+    pub fn period_ticks(&mut self) -> u64 {
+        let int_part = if self.int == 0 { 65536u64 } else { self.int as u64 };
+        if self.frac == 0 {
+            return int_part;
+        }
+        // Add fractional part to accumulator
+        self.accum += self.frac as u16;
+        if self.accum >= 256 {
+            self.accum -= 256;
+            int_part + 1
+        } else {
+            int_part
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PIO Block
+// ---------------------------------------------------------------------------
+
+/// A single PIO block (PIO0 or PIO1).
+pub struct PioBlock {
+    /// Shared instruction memory (32 x 16-bit words).
+    pub instr_mem: [u16; 32],
+
+    /// State machine execution state (4 SMs).
+    pub sm: [SmState; 4],
+
+    /// State machine configuration (4 SMs).
+    pub sm_config: [SmConfig; 4],
+
+    /// Per-SM FIFO.
+    pub fifo: [PioFifo; 4],
+
+    /// Per-SM clock divider.
+    pub clkdiv: [ClkDiv; 4],
+
+    /// Per-SM next-due tick (None if disabled).
+    sm_next_due: [Option<Tick>; 4],
+
+    /// Shared IRQ flags (8 bits, flags 0-7).
+    pub irq_flags: u8,
+
+    /// CTRL register (SM enable bits in [3:0]).
+    ctrl: u32,
+
+    /// Block-level GPIO output values (accumulated from all SMs).
+    gpio_out: u32,
+    /// Block-level GPIO output enable (direction) values.
+    gpio_oe: u32,
+}
+
+impl PioBlock {
+    pub fn new() -> Self {
+        Self {
+            instr_mem: [0; 32],
+            sm: Default::default(),
+            sm_config: Default::default(),
+            fifo: Default::default(),
+            clkdiv: Default::default(),
+            sm_next_due: [None; 4],
+            irq_flags: 0,
+            ctrl: 0,
+            gpio_out: 0,
+            gpio_oe: 0,
+        }
+    }
+
+    /// Get the block's GPIO output values (for GPIO merge in system).
+    pub fn gpio_out(&self) -> u32 {
+        self.gpio_out
+    }
+
+    /// Get the block's GPIO output enable values (for GPIO merge in system).
+    pub fn gpio_oe(&self) -> u32 {
+        self.gpio_oe
+    }
+
+    /// Check if a specific SM is enabled.
+    pub fn sm_enabled(&self, sm_index: usize) -> bool {
+        self.ctrl & (1 << sm_index) != 0
+    }
+
+    /// Enable/disable state machines via CTRL register bits[3:0].
+    ///
+    /// On RP2040, SM_ENABLE only starts/stops execution. It does NOT reset
+    /// SM state (PC, stall, shift registers, FIFO). Use `sm_restart()` for
+    /// that (corresponds to CTRL bits[7:4] SM_RESTART).
+    pub fn set_ctrl(&mut self, value: u32, current_tick: Tick) {
+        let old_enable = self.ctrl & 0xF;
+        let new_enable = value & 0xF;
+
+        // Handle SM_RESTART bits[7:4] (self-clearing)
+        let restart_bits = (value >> 4) & 0xF;
+        for i in 0..4 {
+            if restart_bits & (1 << i) != 0 {
+                self.sm_restart(i);
+            }
+        }
+
+        // Handle CLKDIV_RESTART bits[11:8] (self-clearing)
+        // Resets the fractional accumulator AND re-phases sm_next_due for
+        // enabled SMs. This is used to synchronize multiple SMs' clocks.
+        let clkdiv_restart_bits = (value >> 8) & 0xF;
+        for i in 0..4 {
+            if clkdiv_restart_bits & (1 << i) != 0 {
+                self.clkdiv[i].accum = 0;
+                if self.sm_next_due[i].is_some() {
+                    let period = self.clkdiv[i].period_ticks();
+                    self.sm_next_due[i] = Some(current_tick + essiun_core::time::TickDelta(period));
+                }
+            }
+        }
+
+        // Store only the non-self-clearing bits (enable)
+        self.ctrl = (self.ctrl & !0xF) | new_enable;
+
+        for i in 0..4 {
+            let was_enabled = old_enable & (1 << i) != 0;
+            let is_enabled = new_enable & (1 << i) != 0;
+
+            if is_enabled && !was_enabled {
+                // SM just enabled: schedule first execution
+                self.sm[i].enabled = true;
+                let period = self.clkdiv[i].period_ticks();
+                self.sm_next_due[i] = Some(current_tick + essiun_core::time::TickDelta(period));
+            } else if !is_enabled && was_enabled {
+                // SM just disabled: stop scheduling but preserve state
+                self.sm[i].enabled = false;
+                self.sm_next_due[i] = None;
+            }
+        }
+    }
+
+    /// Restart a state machine (CTRL SM_RESTART).
+    ///
+    /// Per RP2040 datasheet: clears ISR/OSR shift counters, stall state,
+    /// delay, and resets PC to wrap_bottom. FIFOs are cleared.
+    /// X and Y scratch registers are NOT cleared (not mentioned in spec).
+    /// Does NOT change enabled status.
+    pub fn sm_restart(&mut self, sm_idx: usize) {
+        self.sm[sm_idx].stall = None;
+        self.sm[sm_idx].delay_remaining = 0;
+        self.sm[sm_idx].isr = 0;
+        self.sm[sm_idx].osr = 0;
+        self.sm[sm_idx].isr_shift_count = 0;
+        self.sm[sm_idx].osr_shift_count = 32;
+        self.sm[sm_idx].osr_loaded = false;
+        self.sm[sm_idx].pc = self.sm_config[sm_idx].wrap_bottom;
+        self.fifo[sm_idx].clear();
+        // X, Y scratch registers are preserved (not reset by SM_RESTART)
+    }
+
+    /// Read the CTRL register.
+    pub fn ctrl(&self) -> u32 {
+        self.ctrl
+    }
+
+    /// Next due tick for this PIO block (earliest across all enabled SMs).
+    pub fn next_due(&self) -> Option<Tick> {
+        let mut earliest: Option<Tick> = None;
+        for i in 0..4 {
+            if let Some(due) = self.sm_next_due[i] {
+                earliest = Some(match earliest {
+                    Some(e) if e <= due => e,
+                    _ => due,
+                });
+            }
+        }
+        earliest
+    }
+
+    /// Step all SMs that are due at `tick`.
+    ///
+    /// SMs are processed in order (SM0-SM3). GPIO changes are accumulated
+    /// in a `GpioPending` and committed atomically after all SMs execute.
+    /// This matches hardware behavior where pin changes from all SMs
+    /// become visible simultaneously.
+    ///
+    /// `gpio_in`: current resolved GPIO input state for this tick.
+    pub fn step(&mut self, tick: Tick, gpio_in: u32) {
+        let mut pending = GpioPending::new();
+
+        for i in 0..4 {
+            if self.sm_next_due[i] != Some(tick) {
+                continue;
+            }
+
+            self.step_sm(i, &mut pending, gpio_in);
+        }
+
+        // Atomic GPIO commit: apply all accumulated pin changes at once
+        self.commit_gpio(&pending);
+    }
+
+    /// Step a single state machine for one SM-clock cycle.
+    ///
+    /// Each step_sm call consumes exactly one SM-clock cycle. The SM either:
+    /// - Consumes a delay cycle (delay_remaining > 0)
+    /// - Retries a stalled operation
+    /// - Fetches and executes the next instruction
+    ///
+    /// After the cycle completes, schedule_next() determines the next due tick.
+    fn step_sm(&mut self, sm_idx: usize, pending: &mut GpioPending, gpio_in: u32) {
+        // --- Phase 1: Consume delay cycle ---
+        if self.sm[sm_idx].delay_remaining > 0 {
+            self.sm[sm_idx].delay_remaining -= 1;
+            self.schedule_next(sm_idx);
+            return;
+        }
+
+        // --- Phase 2: Handle stall retry ---
+        if let Some(stall) = &self.sm[sm_idx].stall {
+            match stall {
+                StallReason::ExecStall(raw) => {
+                    // EXEC stall: execute the latched instruction
+                    let raw = *raw;
+                    self.sm[sm_idx].stall = None;
+                    let result = super::execute::exec_forced(
+                        &mut self.sm[sm_idx],
+                        &self.sm_config[sm_idx],
+                        raw,
+                        &mut self.fifo[sm_idx],
+                        &mut self.irq_flags,
+                        pending,
+                        gpio_in,
+                        sm_idx as u8,
+                    );
+                    match result {
+                        ExecResult::Ok => {
+                            // ExecStall resolved: this cycle is consumed
+                            self.schedule_next(sm_idx);
+                            return;
+                        }
+                        ExecResult::Stall(_) => {
+                            // The forced instruction itself stalled (e.g., injected
+                            // PULL block, WAIT, IRQ WAIT). Re-latch the original
+                            // raw instruction so it will be retried next cycle.
+                            // Without this, the latched instruction would be lost
+                            // and the SM would resume from instr_mem[pc] instead.
+                            self.sm[sm_idx].stall = Some(StallReason::ExecStall(raw));
+                            self.schedule_next(sm_idx);
+                            return;
+                        }
+                    }
+                }
+                StallReason::IrqWait(irq_num) => {
+                    let irq_num = *irq_num;
+                    if (self.irq_flags >> irq_num) & 1 == 0 {
+                        // Flag cleared — resume: advance PC and apply delay
+                        // from the original IRQ instruction (PC still points to it).
+                        self.sm[sm_idx].stall = None;
+                        let pc = self.sm[sm_idx].pc as usize;
+                        let raw = self.instr_mem[pc & 0x1F];
+                        if let Some(decoded) = decode(raw, self.sm_config[sm_idx].side_set) {
+                            self.sm[sm_idx].delay_remaining = decoded.delay;
+                        }
+                        super::execute::advance_pc(
+                            &mut self.sm[sm_idx],
+                            &self.sm_config[sm_idx],
+                        );
+                        self.schedule_next(sm_idx);
+                        return;
+                    } else {
+                        // Still waiting — consume cycle
+                        self.schedule_next(sm_idx);
+                        return;
+                    }
+                }
+                _ => {
+                    // Other stalls (Wait, PushFull, PullEmpty): retry the same instruction
+                    self.sm[sm_idx].stall = None;
+                    // Fall through to re-execute the instruction at current PC
+                }
+            }
+        }
+
+        // --- Phase 3: Fetch and execute instruction ---
+        let pc = self.sm[sm_idx].pc as usize;
+        let raw_instr = self.instr_mem[pc & 0x1F];
+        let config = &self.sm_config[sm_idx];
+
+        let decoded = match decode(raw_instr, config.side_set) {
+            Some(d) => d,
+            None => {
+                // Invalid instruction: treat as NOP, advance PC
+                super::execute::advance_pc(&mut self.sm[sm_idx], config);
+                self.schedule_next(sm_idx);
+                return;
+            }
+        };
+
+        // Apply side-set BEFORE instruction execution (RP2040 hardware behavior)
+        if let Some(ss_value) = decoded.side_set {
+            let config = &self.sm_config[sm_idx];
+            if config.side_set_pindirs {
+                pending.set_pindirs(config.sideset_base, config.side_set.count, ss_value as u32);
+            } else {
+                pending.set_pins(config.sideset_base, config.side_set.count, ss_value as u32);
+            }
+        }
+
+        // Execute the instruction
+        let result = super::execute::execute_instruction(
+            &mut self.sm[sm_idx],
+            config,
+            &decoded,
+            &mut self.fifo[sm_idx],
+            &mut self.irq_flags,
+            pending,
+            gpio_in,
+            sm_idx as u8,
+        );
+
+        match result {
+            ExecResult::Ok => {
+                // Set delay from instruction (consumed in subsequent cycles)
+                self.sm[sm_idx].delay_remaining = decoded.delay;
+            }
+            ExecResult::Stall(reason) => {
+                self.sm[sm_idx].stall = Some(reason);
+                // Stalled: no delay applied, schedule retry
+            }
+        }
+
+        self.schedule_next(sm_idx);
+    }
+
+    /// Schedule the next execution tick for a SM.
+    ///
+    /// Delay cycles and stall retries happen at SM clock rate (clkdiv period),
+    /// not system clock rate. This matches RP2040 hardware where the SM clock
+    /// gates all SM operations including delay and condition sampling.
+    fn schedule_next(&mut self, sm_idx: usize) {
+        let current_due = self.sm_next_due[sm_idx].unwrap();
+        let period = self.clkdiv[sm_idx].period_ticks();
+        self.sm_next_due[sm_idx] = Some(current_due + essiun_core::time::TickDelta(period));
+    }
+
+    /// Commit accumulated GPIO changes to the block's output state.
+    fn commit_gpio(&mut self, pending: &GpioPending) {
+        self.gpio_out = (self.gpio_out & !pending.pin_mask)
+            | (pending.pin_values & pending.pin_mask);
+        self.gpio_oe = (self.gpio_oe & !pending.pindir_mask)
+            | (pending.pindir_values & pending.pindir_mask);
+    }
+}
+
+// ===========================================================================
+// Tests
+// ===========================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::instruction::*;
+
+    // -----------------------------------------------------------------------
+    // Helpers
+    // -----------------------------------------------------------------------
+
+    /// Encode a SET PINS instruction with given value and delay.
+    fn encode_set_pins(value: u8, delay: u8) -> u16 {
+        let instr = PioInstruction {
+            opcode: Opcode::Set {
+                destination: SetDestination::Pins,
+                data: value & 0x1F,
+            },
+            delay,
+            side_set: None,
+        };
+        super::super::instruction::encode(&instr, SideSetConfig::none())
+    }
+
+    /// Encode a JMP Always instruction.
+    fn encode_jmp(address: u8) -> u16 {
+        let instr = PioInstruction {
+            opcode: Opcode::Jmp {
+                condition: JmpCondition::Always,
+                address: address & 0x1F,
+            },
+            delay: 0,
+            side_set: None,
+        };
+        super::super::instruction::encode(&instr, SideSetConfig::none())
+    }
+
+    /// Encode a NOP (MOV Y, Y) with given delay.
+    fn encode_nop(delay: u8) -> u16 {
+        let instr = PioInstruction {
+            opcode: Opcode::Mov {
+                destination: MovDestination::Y,
+                op: MovOp::None,
+                source: MovSource::Y,
+            },
+            delay,
+            side_set: None,
+        };
+        super::super::instruction::encode(&instr, SideSetConfig::none())
+    }
+
+    /// Encode PULL block.
+    fn encode_pull_block() -> u16 {
+        let instr = PioInstruction {
+            opcode: Opcode::Pull { if_empty: false, block: true },
+            delay: 0,
+            side_set: None,
+        };
+        super::super::instruction::encode(&instr, SideSetConfig::none())
+    }
+
+    /// Encode OUT PINS, bit_count.
+    fn encode_out_pins(bit_count: u8) -> u16 {
+        let instr = PioInstruction {
+            opcode: Opcode::Out {
+                destination: OutDestination::Pins,
+                bit_count,
+            },
+            delay: 0,
+            side_set: None,
+        };
+        super::super::instruction::encode(&instr, SideSetConfig::none())
+    }
+
+    /// Encode SET PINDIRS instruction.
+    fn encode_set_pindirs(value: u8) -> u16 {
+        let instr = PioInstruction {
+            opcode: Opcode::Set {
+                destination: SetDestination::Pindirs,
+                data: value & 0x1F,
+            },
+            delay: 0,
+            side_set: None,
+        };
+        super::super::instruction::encode(&instr, SideSetConfig::none())
+    }
+
+    /// Encode IRQ SET (set flag).
+    fn encode_irq_set(index: u8) -> u16 {
+        let instr = PioInstruction {
+            opcode: Opcode::Irq {
+                clear: false,
+                wait: false,
+                relative: false,
+                index,
+            },
+            delay: 0,
+            side_set: None,
+        };
+        super::super::instruction::encode(&instr, SideSetConfig::none())
+    }
+
+    /// Encode IRQ CLEAR.
+    fn encode_irq_clear(index: u8) -> u16 {
+        let instr = PioInstruction {
+            opcode: Opcode::Irq {
+                clear: true,
+                wait: false,
+                relative: false,
+                index,
+            },
+            delay: 0,
+            side_set: None,
+        };
+        super::super::instruction::encode(&instr, SideSetConfig::none())
+    }
+
+    /// Create a PIO block with SM0 enabled at a given tick.
+    fn setup_sm0(block: &mut PioBlock, tick: Tick) {
+        block.set_ctrl(1, tick); // Enable SM0
+    }
+
+    /// Step the block and return new gpio_out.
+    fn step_and_get_gpio(block: &mut PioBlock, tick: Tick) -> u32 {
+        block.step(tick, 0);
+        block.gpio_out()
+    }
+
+    // -----------------------------------------------------------------------
+    // Basic execution
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn sm_disabled_does_not_execute() {
+        let mut block = PioBlock::new();
+        block.instr_mem[0] = encode_set_pins(1, 0);
+        block.sm_config[0].set_base = 0;
+        block.sm_config[0].set_count = 1;
+
+        // SM0 not enabled — step should do nothing
+        assert_eq!(block.next_due(), None);
+        block.step(Tick(0), 0);
+        assert_eq!(block.gpio_out(), 0);
+    }
+
+    #[test]
+    fn single_sm_set_pins() {
+        let mut block = PioBlock::new();
+        // Program: SET PINS, 1
+        block.instr_mem[0] = encode_set_pins(1, 0);
+        block.instr_mem[1] = encode_jmp(1); // infinite loop at 1
+        block.sm_config[0].set_base = 0;
+        block.sm_config[0].set_count = 1;
+
+        setup_sm0(&mut block, Tick(0));
+
+        // SM0 should be due at tick 1 (clkdiv=1, period=1)
+        assert_eq!(block.next_due(), Some(Tick(1)));
+
+        // Step at tick 1: execute SET PINS, 1
+        let gpio = step_and_get_gpio(&mut block, Tick(1));
+        assert_eq!(gpio & 1, 1, "GPIO pin 0 should be set");
+    }
+
+    #[test]
+    fn set_pins_different_base() {
+        let mut block = PioBlock::new();
+        block.instr_mem[0] = encode_set_pins(1, 0);
+        block.instr_mem[1] = encode_jmp(1);
+        block.sm_config[0].set_base = 5; // Pin 5
+        block.sm_config[0].set_count = 1;
+
+        setup_sm0(&mut block, Tick(0));
+        let gpio = step_and_get_gpio(&mut block, Tick(1));
+        assert_eq!(gpio & (1 << 5), 1 << 5, "GPIO pin 5 should be set");
+        assert_eq!(gpio & !((1 << 5)), 0, "Only pin 5 should be set");
+    }
+
+    // -----------------------------------------------------------------------
+    // PC wrap
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn pc_wrap_around() {
+        let mut block = PioBlock::new();
+        // Program at addresses 2-3 with wrap: wrap_bottom=2, wrap_top=3
+        block.instr_mem[2] = encode_set_pins(1, 0);
+        block.instr_mem[3] = encode_set_pins(0, 0);
+        block.sm_config[0].wrap_bottom = 2;
+        block.sm_config[0].wrap_top = 3;
+        block.sm_config[0].set_base = 0;
+        block.sm_config[0].set_count = 1;
+        block.sm[0].pc = 2;
+
+        setup_sm0(&mut block, Tick(0));
+
+        // Tick 1: SET PINS, 1 (PC 2 → 3)
+        step_and_get_gpio(&mut block, Tick(1));
+        assert_eq!(block.gpio_out() & 1, 1);
+        assert_eq!(block.sm[0].pc, 3);
+
+        // Tick 2: SET PINS, 0 (PC 3 → wrap to 2)
+        step_and_get_gpio(&mut block, Tick(2));
+        assert_eq!(block.gpio_out() & 1, 0);
+        assert_eq!(block.sm[0].pc, 2);
+
+        // Tick 3: SET PINS, 1 again (back to PC 2)
+        step_and_get_gpio(&mut block, Tick(3));
+        assert_eq!(block.gpio_out() & 1, 1);
+    }
+
+    // -----------------------------------------------------------------------
+    // Delay cycles
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn delay_cycles() {
+        let mut block = PioBlock::new();
+        // SET PINS, 1 [2] — 2 delay cycles after execution
+        // With clkdiv=1: instruction executes at tick 1, then 2 delay cycles
+        // at ticks 2 and 3, next instruction at tick 4.
+        // Total: 1 (exec) + 2 (delay) = 3 SM-clock cycles before next instruction.
+        block.instr_mem[0] = encode_set_pins(1, 2);
+        block.instr_mem[1] = encode_set_pins(0, 0);
+        block.instr_mem[2] = encode_jmp(2);
+        block.sm_config[0].set_base = 0;
+        block.sm_config[0].set_count = 1;
+
+        setup_sm0(&mut block, Tick(0));
+
+        // Tick 1: execute SET PINS, 1 — sets delay_remaining=2
+        block.step(Tick(1), 0);
+        assert_eq!(block.gpio_out() & 1, 1);
+        assert_eq!(block.sm[0].delay_remaining, 2);
+
+        // Tick 2: delay cycle 1 (delay_remaining: 2 → 1)
+        block.step(Tick(2), 0);
+        assert_eq!(block.sm[0].delay_remaining, 1);
+        // GPIO still shows SET PINS 1 — no new instruction executed
+        assert_eq!(block.gpio_out() & 1, 1);
+
+        // Tick 3: delay cycle 2 (delay_remaining: 1 → 0)
+        block.step(Tick(3), 0);
+        assert_eq!(block.sm[0].delay_remaining, 0);
+        // Still no new instruction — delay consumed the cycle
+        assert_eq!(block.gpio_out() & 1, 1);
+
+        // Tick 4: execute SET PINS, 0
+        block.step(Tick(4), 0);
+        assert_eq!(block.gpio_out() & 1, 0);
+    }
+
+    #[test]
+    fn delay_with_clkdiv_2() {
+        let mut block = PioBlock::new();
+        // SET PINS, 1 [1] — 1 delay cycle
+        // With clkdiv=2: exec at tick 2, delay at tick 4, next instr at tick 6
+        block.instr_mem[0] = encode_set_pins(1, 1);
+        block.instr_mem[1] = encode_set_pins(0, 0);
+        block.instr_mem[2] = encode_jmp(2);
+        block.sm_config[0].set_base = 0;
+        block.sm_config[0].set_count = 1;
+        block.clkdiv[0] = ClkDiv { int: 2, frac: 0, accum: 0 };
+
+        setup_sm0(&mut block, Tick(0));
+
+        // Tick 2: execute SET PINS, 1
+        assert_eq!(block.next_due(), Some(Tick(2)));
+        block.step(Tick(2), 0);
+        assert_eq!(block.gpio_out() & 1, 1);
+        assert_eq!(block.sm[0].delay_remaining, 1);
+
+        // Tick 4: delay cycle (at SM clock rate = clkdiv 2)
+        assert_eq!(block.next_due(), Some(Tick(4)));
+        block.step(Tick(4), 0);
+        assert_eq!(block.sm[0].delay_remaining, 0);
+
+        // Tick 6: execute SET PINS, 0
+        assert_eq!(block.next_due(), Some(Tick(6)));
+        block.step(Tick(6), 0);
+        assert_eq!(block.gpio_out() & 1, 0);
+    }
+
+    // -----------------------------------------------------------------------
+    // Clock divider
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn clkdiv_half_speed() {
+        let mut block = PioBlock::new();
+        block.instr_mem[0] = encode_set_pins(1, 0);
+        block.instr_mem[1] = encode_set_pins(0, 0);
+        block.instr_mem[2] = encode_jmp(0);
+        block.sm_config[0].set_base = 0;
+        block.sm_config[0].set_count = 1;
+        block.clkdiv[0] = ClkDiv { int: 2, frac: 0, accum: 0 };
+
+        setup_sm0(&mut block, Tick(0));
+
+        // With clkdiv=2, first execution at tick 2
+        assert_eq!(block.next_due(), Some(Tick(2)));
+
+        block.step(Tick(2), 0);
+        assert_eq!(block.gpio_out() & 1, 1);
+
+        // Next execution at tick 4
+        assert_eq!(block.next_due(), Some(Tick(4)));
+    }
+
+    #[test]
+    fn clkdiv_fractional() {
+        // ClkDiv int=1, frac=128 → period alternates 1, 2, 1, 2, ...
+        // (frac=128 = 0.5, so average period = 1.5)
+        let mut div = ClkDiv { int: 1, frac: 128, accum: 0 };
+
+        let p1 = div.period_ticks();
+        let p2 = div.period_ticks();
+        let p3 = div.period_ticks();
+        let p4 = div.period_ticks();
+
+        // First call: accum=0+128=128 < 256, period=1
+        assert_eq!(p1, 1);
+        // Second call: accum=128+128=256 >= 256, period=2, accum=0
+        assert_eq!(p2, 2);
+        // Third: accum=0+128=128, period=1
+        assert_eq!(p3, 1);
+        // Fourth: accum=128+128=256, period=2
+        assert_eq!(p4, 2);
+    }
+
+    // -----------------------------------------------------------------------
+    // Multiple SMs — atomic GPIO commit
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn two_sms_atomic_gpio_commit() {
+        let mut block = PioBlock::new();
+        // SM0: SET PINS, 1 on pin 0
+        block.instr_mem[0] = encode_set_pins(1, 0);
+        block.sm_config[0].set_base = 0;
+        block.sm_config[0].set_count = 1;
+
+        // SM1: SET PINS, 1 on pin 5 (program at address 4)
+        block.instr_mem[4] = encode_set_pins(1, 0);
+        block.sm[1].pc = 4;
+        block.sm_config[1].set_base = 5;
+        block.sm_config[1].set_count = 1;
+
+        // Enable both SMs
+        block.set_ctrl(0x03, Tick(0)); // SM0 + SM1
+
+        // Both due at tick 1
+        assert_eq!(block.next_due(), Some(Tick(1)));
+
+        block.step(Tick(1), 0);
+
+        // Both pins should be set atomically
+        assert_eq!(block.gpio_out() & (1 << 0), 1, "SM0: pin 0");
+        assert_eq!(block.gpio_out() & (1 << 5), 1 << 5, "SM1: pin 5");
+    }
+
+    #[test]
+    fn two_sms_different_clkdiv() {
+        let mut block = PioBlock::new();
+        // SM0 at clkdiv=1: SET PINS, 1 on pin 0
+        block.instr_mem[0] = encode_set_pins(1, 0);
+        block.instr_mem[1] = encode_jmp(1);
+        block.sm_config[0].set_base = 0;
+        block.sm_config[0].set_count = 1;
+
+        // SM1 at clkdiv=2: SET PINS, 1 on pin 1
+        block.instr_mem[4] = encode_set_pins(1, 0);
+        block.instr_mem[5] = encode_jmp(5);
+        block.sm[1].pc = 4;
+        block.sm_config[1].set_base = 1;
+        block.sm_config[1].set_count = 1;
+        block.clkdiv[1] = ClkDiv { int: 2, frac: 0, accum: 0 };
+
+        block.set_ctrl(0x03, Tick(0));
+
+        // Tick 1: SM0 executes (due at 1), SM1 not yet (due at 2)
+        block.step(Tick(1), 0);
+        assert_eq!(block.gpio_out() & 1, 1, "SM0 executed");
+        assert_eq!(block.gpio_out() & 2, 0, "SM1 not yet");
+
+        // Tick 2: SM0 due again, SM1 now due
+        block.step(Tick(2), 0);
+        assert_eq!(block.gpio_out() & 2, 2, "SM1 executed at tick 2");
+    }
+
+    // -----------------------------------------------------------------------
+    // FIFO interaction
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn pull_stall_and_resume() {
+        let mut block = PioBlock::new();
+        // Program: PULL block, OUT PINS 32, JMP 0
+        block.instr_mem[0] = encode_pull_block();
+        block.instr_mem[1] = encode_out_pins(32);
+        block.instr_mem[2] = encode_jmp(0);
+        block.sm_config[0].out_base = 0;
+        block.sm_config[0].out_count = 32;
+
+        setup_sm0(&mut block, Tick(0));
+
+        // Tick 1: PULL with empty TX FIFO → stall
+        block.step(Tick(1), 0);
+        assert!(block.sm[0].stall.is_some(), "should stall on empty TX");
+
+        // Tick 2: still stalled (no data in FIFO)
+        block.step(Tick(2), 0);
+        assert!(block.sm[0].stall.is_some(), "still stalled");
+
+        // Push data to TX FIFO
+        block.fifo[0].tx_push(0xDEADBEEF);
+
+        // Tick 3: PULL retry succeeds — this cycle is consumed by the PULL
+        block.step(Tick(3), 0);
+        assert!(block.sm[0].stall.is_none(), "stall resolved");
+        assert_eq!(block.sm[0].pc, 1, "PC advanced to OUT instruction");
+
+        // Tick 4: OUT PINS 32 — output data to GPIO
+        block.step(Tick(4), 0);
+        assert_eq!(block.gpio_out(), 0xDEADBEEF);
+    }
+
+    // -----------------------------------------------------------------------
+    // IRQ flag interaction between SMs
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn irq_flag_set_by_sm0_visible_to_sm1() {
+        let mut block = PioBlock::new();
+        // SM0: IRQ SET 0 (set flag 0)
+        block.instr_mem[0] = encode_irq_set(0);
+        block.instr_mem[1] = encode_jmp(1);
+
+        // SM1: IRQ CLEAR 0
+        block.instr_mem[4] = encode_irq_clear(0);
+        block.instr_mem[5] = encode_jmp(5);
+        block.sm[1].pc = 4;
+
+        block.set_ctrl(0x03, Tick(0)); // Both SMs enabled
+
+        // Tick 1: SM0 sets flag 0, SM1 clears flag 0 (SM0 first, then SM1)
+        block.step(Tick(1), 0);
+        // SM0 sets flag, SM1 clears it — final state should be cleared
+        assert_eq!(block.irq_flags & 1, 0, "SM1 should have cleared the flag SM0 set");
+    }
+
+    // -----------------------------------------------------------------------
+    // Side-set
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn side_set_applied_before_instruction() {
+        let mut block = PioBlock::new();
+
+        // Program: NOP side 1 (side-set pin = pin 10)
+        // With 1 side-set bit (non-optional): bit[12] = side-set value
+        let ss_config = SideSetConfig { count: 1, optional: false };
+        let raw = super::super::instruction::encode(
+            &PioInstruction {
+                opcode: Opcode::Mov {
+                    destination: MovDestination::Y,
+                    op: MovOp::None,
+                    source: MovSource::Y,
+                },
+                delay: 0,
+                side_set: Some(1),
+            },
+            ss_config,
+        );
+        block.instr_mem[0] = raw;
+        block.instr_mem[1] = encode_jmp(1); // need to use no-sideset encoding for this
+        // Actually JMP at addr 1 won't have side-set configured properly.
+        // Let's use wrap instead.
+        block.sm_config[0].wrap_top = 0;
+        block.sm_config[0].wrap_bottom = 0;
+        block.sm_config[0].side_set = ss_config;
+        block.sm_config[0].sideset_base = 10;
+
+        setup_sm0(&mut block, Tick(0));
+
+        block.step(Tick(1), 0);
+        assert_eq!(block.gpio_out() & (1 << 10), 1 << 10, "side-set should set pin 10");
+    }
+
+    // -----------------------------------------------------------------------
+    // Enable/disable transitions
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn disable_sm_stops_execution() {
+        let mut block = PioBlock::new();
+        block.instr_mem[0] = encode_set_pins(1, 0);
+        block.instr_mem[1] = encode_jmp(0);
+        block.sm_config[0].set_base = 0;
+        block.sm_config[0].set_count = 1;
+
+        setup_sm0(&mut block, Tick(0));
+        block.step(Tick(1), 0);
+        assert_eq!(block.gpio_out() & 1, 1);
+
+        // Disable SM0
+        block.set_ctrl(0, Tick(2));
+        assert_eq!(block.next_due(), None);
+    }
+
+    #[test]
+    fn re_enable_sm_resumes_from_current_pc() {
+        let mut block = PioBlock::new();
+        block.instr_mem[0] = encode_set_pins(1, 0);
+        block.instr_mem[1] = encode_set_pins(0, 0);
+        block.instr_mem[2] = encode_jmp(0);
+        block.sm_config[0].set_base = 0;
+        block.sm_config[0].set_count = 1;
+
+        setup_sm0(&mut block, Tick(0));
+
+        // Tick 1: SET PINS 1, PC→1
+        block.step(Tick(1), 0);
+        assert_eq!(block.sm[0].pc, 1);
+
+        // Disable and re-enable at tick 5
+        // SM_ENABLE only — state is preserved (no SM_RESTART)
+        block.set_ctrl(0, Tick(2));
+        block.set_ctrl(1, Tick(5));
+
+        // SM should resume from PC=1 (state preserved)
+        assert_eq!(block.sm[0].pc, 1);
+        let due = block.next_due().unwrap();
+
+        // Step at due tick: SET PINS 0
+        block.step(due, 0);
+        assert_eq!(block.gpio_out() & 1, 0, "should execute SET PINS 0 at PC=1");
+    }
+
+    #[test]
+    fn sm_restart_resets_state() {
+        let mut block = PioBlock::new();
+        block.instr_mem[0] = encode_set_pins(1, 0);
+        block.instr_mem[1] = encode_set_pins(0, 0);
+        block.sm_config[0].set_base = 0;
+        block.sm_config[0].set_count = 1;
+        block.sm_config[0].wrap_bottom = 0;
+
+        setup_sm0(&mut block, Tick(0));
+
+        // Tick 1: execute SET PINS 1, PC→1
+        block.step(Tick(1), 0);
+        assert_eq!(block.sm[0].pc, 1);
+        block.sm[0].x = 42;
+
+        // SM_RESTART via CTRL bits[7:4] — resets PC to wrap_bottom, clears state
+        // bit4 = SM0 restart
+        block.set_ctrl(0x11, Tick(2)); // SM0 enabled + SM0 restart
+        assert_eq!(block.sm[0].pc, 0, "PC should be reset to wrap_bottom");
+        assert_eq!(block.sm[0].x, 42, "X register is NOT cleared by restart");
+        // Note: RP2040 SM_RESTART resets shift counters, stall, delay but not X/Y
+        // Our implementation clears ISR/OSR/shift counts but not X/Y
+    }
+
+    #[test]
+    fn disable_preserves_stall_state() {
+        let mut block = PioBlock::new();
+        // PULL block — will stall on empty FIFO
+        block.instr_mem[0] = encode_pull_block();
+        block.sm_config[0].set_base = 0;
+
+        setup_sm0(&mut block, Tick(0));
+
+        // Tick 1: PULL stalls
+        block.step(Tick(1), 0);
+        assert!(block.sm[0].stall.is_some());
+
+        // Disable — stall state is preserved
+        block.set_ctrl(0, Tick(2));
+        assert!(block.sm[0].stall.is_some(), "stall should be preserved on disable");
+
+        // Re-enable — still stalled
+        block.set_ctrl(1, Tick(5));
+        let due = block.next_due().unwrap();
+
+        // Without data, should still stall
+        block.step(due, 0);
+        assert!(block.sm[0].stall.is_some(), "still stalled after re-enable");
+    }
+
+    // -----------------------------------------------------------------------
+    // ClkDiv unit tests
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn clkdiv_int_zero_is_65536() {
+        let mut div = ClkDiv { int: 0, frac: 0, accum: 0 };
+        assert_eq!(div.period_ticks(), 65536);
+    }
+
+    #[test]
+    fn clkdiv_int_one_frac_zero() {
+        let mut div = ClkDiv::default();
+        assert_eq!(div.period_ticks(), 1);
+        assert_eq!(div.period_ticks(), 1);
+    }
+
+    // -----------------------------------------------------------------------
+    // OUT EXEC / MOV EXEC at block level
+    // -----------------------------------------------------------------------
+
+    /// Encode OUT EXEC, bit_count.
+    fn encode_out_exec(bit_count: u8) -> u16 {
+        let instr = PioInstruction {
+            opcode: Opcode::Out {
+                destination: OutDestination::Exec,
+                bit_count,
+            },
+            delay: 0,
+            side_set: None,
+        };
+        super::super::instruction::encode(&instr, SideSetConfig::none())
+    }
+
+    #[test]
+    fn out_exec_separated_by_one_cycle() {
+        let mut block = PioBlock::new();
+        // Program: PULL block, OUT EXEC 32, JMP 2 (loop)
+        // The OUT EXEC will shift out the instruction from OSR and
+        // latch it as ExecStall. Next cycle executes the latched instruction.
+        block.instr_mem[0] = encode_pull_block();
+        block.instr_mem[1] = encode_out_exec(32);
+        block.instr_mem[2] = encode_jmp(2); // loop
+        block.sm_config[0].out_base = 0;
+        block.sm_config[0].out_count = 1;
+        block.sm_config[0].set_base = 0;
+        block.sm_config[0].set_count = 1;
+
+        // Push a SET PINS 1 instruction into TX FIFO
+        let set_pins_1 = encode_set_pins(1, 0);
+        block.fifo[0].tx_push(set_pins_1 as u32);
+
+        setup_sm0(&mut block, Tick(0));
+
+        // Tick 1: PULL succeeds (data in FIFO)
+        block.step(Tick(1), 0);
+        assert_eq!(block.sm[0].pc, 1, "PC at OUT EXEC");
+
+        // Tick 2: OUT EXEC 32 — shifts out SET PINS 1, latches as ExecStall
+        block.step(Tick(2), 0);
+        assert!(block.sm[0].stall.is_some(), "should have ExecStall");
+        assert_eq!(block.sm[0].pc, 2, "PC advanced past OUT EXEC");
+        // GPIO should NOT be set yet — the exec'd instruction runs next cycle
+        assert_eq!(block.gpio_out() & 1, 0, "SET PINS 1 not yet executed");
+
+        // Tick 3: execute the latched SET PINS 1
+        block.step(Tick(3), 0);
+        assert!(block.sm[0].stall.is_none(), "ExecStall resolved");
+        assert_eq!(block.gpio_out() & 1, 1, "SET PINS 1 executed");
+        // PC should still be at 2 (exec_forced doesn't advance PC)
+        assert_eq!(block.sm[0].pc, 2);
+
+        // Tick 4: execute JMP 2 (loop)
+        block.step(Tick(4), 0);
+        assert_eq!(block.sm[0].pc, 2);
+    }
+
+    // -----------------------------------------------------------------------
+    // IRQ WAIT resume timing
+    // -----------------------------------------------------------------------
+
+    /// Encode IRQ SET WAIT (set flag and wait for it to clear).
+    fn encode_irq_set_wait(index: u8) -> u16 {
+        let instr = PioInstruction {
+            opcode: Opcode::Irq {
+                clear: false,
+                wait: true,
+                relative: false,
+                index,
+            },
+            delay: 0,
+            side_set: None,
+        };
+        super::super::instruction::encode(&instr, SideSetConfig::none())
+    }
+
+    #[test]
+    fn irq_wait_resume_consumes_cycle() {
+        let mut block = PioBlock::new();
+        // SM0: IRQ SET WAIT 3, SET PINS 1
+        block.instr_mem[0] = encode_irq_set_wait(3);
+        block.instr_mem[1] = encode_set_pins(1, 0);
+        block.instr_mem[2] = encode_jmp(2);
+        block.sm_config[0].set_base = 0;
+        block.sm_config[0].set_count = 1;
+
+        setup_sm0(&mut block, Tick(0));
+
+        // Tick 1: IRQ SET WAIT 3 — sets flag 3, stalls waiting for clear
+        block.step(Tick(1), 0);
+        assert!(block.sm[0].stall.is_some());
+        assert_eq!(block.irq_flags & (1 << 3), 1 << 3, "flag 3 set");
+
+        // Clear flag 3 externally (simulating another SM or CPU clearing it)
+        block.irq_flags &= !(1 << 3);
+
+        // Tick 2: IRQ WAIT resume — this cycle is consumed by the resume
+        // PC advances, but SET PINS 1 does NOT execute yet
+        block.step(Tick(2), 0);
+        assert!(block.sm[0].stall.is_none());
+        assert_eq!(block.sm[0].pc, 1, "PC advanced past WAIT");
+        assert_eq!(block.gpio_out() & 1, 0, "SET PINS 1 not yet executed");
+
+        // Tick 3: SET PINS 1 executes
+        block.step(Tick(3), 0);
+        assert_eq!(block.gpio_out() & 1, 1, "SET PINS 1 executed");
+    }
+
+    #[test]
+    fn irq_wait_stays_stalled_until_cleared() {
+        let mut block = PioBlock::new();
+        block.instr_mem[0] = encode_irq_set_wait(0);
+        block.instr_mem[1] = encode_set_pins(1, 0);
+        block.sm_config[0].set_base = 0;
+        block.sm_config[0].set_count = 1;
+
+        setup_sm0(&mut block, Tick(0));
+
+        // Tick 1: stall
+        block.step(Tick(1), 0);
+        assert!(block.sm[0].stall.is_some());
+
+        // Tick 2-4: still stalled (flag not cleared)
+        for t in 2..=4 {
+            block.step(Tick(t), 0);
+            assert!(block.sm[0].stall.is_some(), "still stalled at tick {}", t);
+        }
+
+        // Clear and resume
+        block.irq_flags &= !(1 << 0);
+        block.step(Tick(5), 0);
+        assert!(block.sm[0].stall.is_none());
+    }
+
+    // -----------------------------------------------------------------------
+    // P1: ExecStall preserves latched instruction on re-stall
+    // -----------------------------------------------------------------------
+
+    /// Encode WAIT 1 GPIO n (will stall if pin is low).
+    fn encode_wait_gpio_high(gpio_num: u8) -> u16 {
+        let instr = PioInstruction {
+            opcode: Opcode::Wait {
+                polarity: true,
+                source: WaitSource::Gpio,
+                index: gpio_num,
+                relative: false,
+            },
+            delay: 0,
+            side_set: None,
+        };
+        super::super::instruction::encode(&instr, SideSetConfig::none())
+    }
+
+    #[test]
+    fn exec_stall_preserves_latched_instruction_on_restall() {
+        let mut block = PioBlock::new();
+        // Program: PULL block, OUT EXEC 32, SET PINS 1, JMP 3
+        // We'll inject a "WAIT 1 GPIO 0" which will stall because GPIO0=0.
+        block.instr_mem[0] = encode_pull_block();
+        block.instr_mem[1] = encode_out_exec(32);
+        block.instr_mem[2] = encode_set_pins(1, 0);
+        block.instr_mem[3] = encode_jmp(3);
+        block.sm_config[0].set_base = 0;
+        block.sm_config[0].set_count = 1;
+
+        // Push WAIT 1 GPIO 0 into TX FIFO
+        let wait_instr = encode_wait_gpio_high(0);
+        block.fifo[0].tx_push(wait_instr as u32);
+
+        setup_sm0(&mut block, Tick(0));
+
+        // Tick 1: PULL succeeds
+        block.step(Tick(1), 0);
+        assert_eq!(block.sm[0].pc, 1);
+
+        // Tick 2: OUT EXEC 32 — latches WAIT 1 GPIO 0 as ExecStall
+        block.step(Tick(2), 0);
+        assert!(matches!(block.sm[0].stall, Some(StallReason::ExecStall(_))));
+        assert_eq!(block.sm[0].pc, 2, "PC advanced past OUT EXEC");
+
+        // Tick 3: try to execute WAIT 1 GPIO 0 — GPIO0=0, so stalls again
+        block.step(Tick(3), 0);
+        // Must still be ExecStall with the WAIT instruction, NOT fetching instr_mem[2]
+        assert!(matches!(block.sm[0].stall, Some(StallReason::ExecStall(_))),
+            "must re-latch the WAIT instruction, not lose it");
+        assert_eq!(block.sm[0].pc, 2, "PC unchanged — still waiting");
+
+        // Tick 4: set GPIO0=1, retry succeeds
+        block.step(Tick(4), 1); // gpio_in bit 0 = 1
+        assert!(block.sm[0].stall.is_none(), "WAIT resolved");
+        // PC still at 2 (exec_forced doesn't advance)
+        assert_eq!(block.sm[0].pc, 2);
+
+        // Tick 5: execute SET PINS 1 at PC=2
+        block.step(Tick(5), 1);
+        assert_eq!(block.gpio_out() & 1, 1, "SET PINS 1 from instr_mem[2]");
+    }
+
+    // -----------------------------------------------------------------------
+    // P2: IRQ WAIT with delay applies delay on resume
+    // -----------------------------------------------------------------------
+
+    /// Encode IRQ SET WAIT with a delay.
+    fn encode_irq_set_wait_delay(index: u8, delay: u8) -> u16 {
+        let instr = PioInstruction {
+            opcode: Opcode::Irq {
+                clear: false,
+                wait: true,
+                relative: false,
+                index,
+            },
+            delay,
+            side_set: None,
+        };
+        super::super::instruction::encode(&instr, SideSetConfig::none())
+    }
+
+    #[test]
+    fn irq_wait_with_delay_applies_delay_on_resume() {
+        let mut block = PioBlock::new();
+        // IRQ SET WAIT 0 [2] — stalls, then when resolved, 2 delay cycles
+        block.instr_mem[0] = encode_irq_set_wait_delay(0, 2);
+        block.instr_mem[1] = encode_set_pins(1, 0);
+        block.instr_mem[2] = encode_jmp(2);
+        block.sm_config[0].set_base = 0;
+        block.sm_config[0].set_count = 1;
+
+        setup_sm0(&mut block, Tick(0));
+
+        // Tick 1: IRQ SET WAIT 0 [2] — stalls
+        block.step(Tick(1), 0);
+        assert!(block.sm[0].stall.is_some());
+
+        // Clear flag
+        block.irq_flags &= !(1 << 0);
+
+        // Tick 2: resume — applies delay=2
+        block.step(Tick(2), 0);
+        assert!(block.sm[0].stall.is_none());
+        assert_eq!(block.sm[0].delay_remaining, 2, "delay from IRQ WAIT should be applied");
+        assert_eq!(block.sm[0].pc, 1, "PC advanced");
+
+        // Tick 3: delay cycle 1
+        block.step(Tick(3), 0);
+        assert_eq!(block.sm[0].delay_remaining, 1);
+        assert_eq!(block.gpio_out() & 1, 0, "SET PINS 1 not yet");
+
+        // Tick 4: delay cycle 2
+        block.step(Tick(4), 0);
+        assert_eq!(block.sm[0].delay_remaining, 0);
+
+        // Tick 5: SET PINS 1
+        block.step(Tick(5), 0);
+        assert_eq!(block.gpio_out() & 1, 1, "SET PINS 1 executed after delay");
+    }
+
+    // -----------------------------------------------------------------------
+    // P3: CLKDIV_RESTART re-phases sm_next_due
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn clkdiv_restart_rephases_enabled_sm() {
+        let mut block = PioBlock::new();
+        block.instr_mem[0] = encode_set_pins(1, 0);
+        block.instr_mem[1] = encode_jmp(0);
+        block.sm_config[0].set_base = 0;
+        block.sm_config[0].set_count = 1;
+        block.clkdiv[0] = ClkDiv { int: 10, frac: 0, accum: 0 };
+
+        // Enable SM0 at tick 0 — first due at tick 10
+        setup_sm0(&mut block, Tick(0));
+        assert_eq!(block.next_due(), Some(Tick(10)));
+
+        // At tick 5, CLKDIV_RESTART for SM0: bit8 = SM0 clkdiv restart
+        // SM0 enabled (bit0) + clkdiv restart SM0 (bit8)
+        block.set_ctrl(0x101, Tick(5));
+
+        // Next due should be re-phased from tick 5 + period(10) = tick 15
+        assert_eq!(block.next_due(), Some(Tick(15)),
+            "CLKDIV_RESTART should re-phase from current_tick");
+    }
+}
