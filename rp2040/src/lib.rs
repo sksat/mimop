@@ -1,5 +1,6 @@
 pub mod bus;
 pub mod cpu;
+pub mod dma;
 pub mod elf;
 pub mod nvic;
 pub mod pio;

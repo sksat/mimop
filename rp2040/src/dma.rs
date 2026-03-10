@@ -1,0 +1,1153 @@
+/// RP2040 DMA controller (12 channels).
+///
+/// Base address: 0x50000000, 4KB block.
+/// Each channel has a 0x40 stride with 4 alias groups.
+/// DMA is both a peripheral (CPU accesses MMIO via SystemBus) and a bus master
+/// (reads/writes memory and other peripherals via DmaBus).
+///
+/// Phase C scope: EN, DATA_SIZE, INCR_READ, INCR_WRITE, TREQ_SEL, IRQ_QUIET,
+/// BUSY (RO). Out of scope: CHAIN_TO, RING_SIZE, RING_SEL, BSWAP, SNIFF_EN,
+/// HIGH_PRIORITY.
+///
+/// Reference: RP2040 Datasheet §2.5
+
+use essiun_core::bus::WriteKind;
+use essiun_core::time::Tick;
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+
+pub const NUM_CHANNELS: usize = 12;
+const CH_STRIDE: u32 = 0x40;
+
+// Per-channel register offsets within the 0x40 block
+const CH_READ_ADDR: u32 = 0x00;
+const CH_WRITE_ADDR: u32 = 0x04;
+const CH_TRANS_COUNT: u32 = 0x08;
+const CH_CTRL_TRIG: u32 = 0x0C;
+// Alias group 1
+const CH_AL1_CTRL: u32 = 0x10;
+const CH_AL1_READ_ADDR: u32 = 0x14;
+const CH_AL1_WRITE_ADDR: u32 = 0x18;
+const CH_AL1_TRANS_COUNT_TRIG: u32 = 0x1C;
+// Alias group 2
+const CH_AL2_CTRL: u32 = 0x20;
+const CH_AL2_TRANS_COUNT: u32 = 0x24;
+const CH_AL2_READ_ADDR: u32 = 0x28;
+const CH_AL2_WRITE_ADDR_TRIG: u32 = 0x2C;
+// Alias group 3
+const CH_AL3_CTRL: u32 = 0x30;
+const CH_AL3_WRITE_ADDR: u32 = 0x34;
+const CH_AL3_TRANS_COUNT: u32 = 0x38;
+const CH_AL3_READ_ADDR_TRIG: u32 = 0x3C;
+
+// Global DMA registers
+const INTR: u32 = 0x400;
+const INTE0: u32 = 0x404;
+const INTF0: u32 = 0x408;
+const INTS0: u32 = 0x40C;
+const INTE1: u32 = 0x414;
+const INTF1: u32 = 0x418;
+const INTS1: u32 = 0x41C;
+const N_CHANNELS: u32 = 0x448;
+
+// CTRL bit positions
+const CTRL_EN: u32 = 1 << 0;
+const CTRL_DATA_SIZE_SHIFT: u32 = 2;
+const CTRL_DATA_SIZE_MASK: u32 = 0x3 << CTRL_DATA_SIZE_SHIFT;
+const CTRL_INCR_READ: u32 = 1 << 4;
+const CTRL_INCR_WRITE: u32 = 1 << 5;
+const CTRL_TREQ_SEL_SHIFT: u32 = 15;
+const CTRL_TREQ_SEL_MASK: u32 = 0x3F << CTRL_TREQ_SEL_SHIFT;
+const CTRL_IRQ_QUIET: u32 = 1 << 21;
+const CTRL_BUSY: u32 = 1 << 24;
+
+/// TREQ_SEL value for unpaced (permanent request) transfers.
+pub const TREQ_UNPACED: u8 = 0x3F;
+
+/// Writable bits in CTRL (excluding read-only BUSY/AHB_ERROR and out-of-scope fields).
+/// We store the full word but mask on write to avoid setting reserved bits.
+const CTRL_WRITABLE: u32 =
+    CTRL_EN | CTRL_DATA_SIZE_MASK | CTRL_INCR_READ | CTRL_INCR_WRITE
+    | CTRL_TREQ_SEL_MASK | CTRL_IRQ_QUIET;
+
+// ---------------------------------------------------------------------------
+// DMA Channel
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub struct DmaChannel {
+    /// Read address register (live pointer, advances during transfer).
+    read_addr: u32,
+    /// Write address register (live pointer, advances during transfer).
+    write_addr: u32,
+    /// Reload value for transfer count.
+    trans_count_reload: u32,
+    /// Control register bits.
+    ctrl: u32,
+    /// Remaining transfer count (live counter).
+    remaining: u32,
+    /// Channel is busy (transfer in progress or paused).
+    busy: bool,
+}
+
+impl DmaChannel {
+    fn new() -> Self {
+        Self {
+            read_addr: 0,
+            write_addr: 0,
+            trans_count_reload: 0,
+            ctrl: 0,
+            remaining: 0,
+            busy: false,
+        }
+    }
+
+    /// Is EN bit set in CTRL?
+    fn enabled(&self) -> bool {
+        self.ctrl & CTRL_EN != 0
+    }
+
+    /// Data size in bytes (1, 2, or 4).
+    fn data_size(&self) -> u32 {
+        match (self.ctrl & CTRL_DATA_SIZE_MASK) >> CTRL_DATA_SIZE_SHIFT {
+            0 => 1,
+            1 => 2,
+            2 => 4,
+            _ => 4, // reserved, treat as word
+        }
+    }
+
+    fn incr_read(&self) -> bool {
+        self.ctrl & CTRL_INCR_READ != 0
+    }
+
+    fn incr_write(&self) -> bool {
+        self.ctrl & CTRL_INCR_WRITE != 0
+    }
+
+    fn treq_sel(&self) -> u8 {
+        ((self.ctrl & CTRL_TREQ_SEL_MASK) >> CTRL_TREQ_SEL_SHIFT) as u8
+    }
+
+    fn irq_quiet(&self) -> bool {
+        self.ctrl & CTRL_IRQ_QUIET != 0
+    }
+
+    /// Start a transfer: copy reload count to live state.
+    /// READ_ADDR and WRITE_ADDR are live registers — they are NOT reloaded.
+    /// Only TRANS_COUNT has a reload value.
+    /// Returns `true` if this was a null trigger (trans_count_reload == 0).
+    fn trigger(&mut self) -> bool {
+        if self.trans_count_reload == 0 {
+            // Null trigger: channel completes immediately without transferring.
+            // BUSY is not set.
+            return true;
+        }
+        self.remaining = self.trans_count_reload;
+        self.busy = true;
+        false
+    }
+
+    /// Check if channel is ready to transfer this tick.
+    fn is_ready(&self, dreq_state: u64) -> bool {
+        if !self.busy || !self.enabled() {
+            return false;
+        }
+        let treq = self.treq_sel();
+        if treq == TREQ_UNPACED {
+            return true;
+        }
+        // Check DREQ bit
+        (dreq_state >> treq as u64) & 1 != 0
+    }
+
+    /// Read the CTRL register value (with BUSY reflected).
+    fn read_ctrl(&self) -> u32 {
+        let mut val = self.ctrl & CTRL_WRITABLE;
+        if self.busy {
+            val |= CTRL_BUSY;
+        }
+        val
+    }
+
+    /// Write CTRL register bits (without trigger).
+    fn write_ctrl(&mut self, value: u32) {
+        self.ctrl = value & CTRL_WRITABLE;
+    }
+
+    /// Read TRANS_COUNT: returns remaining if busy, reload otherwise.
+    fn read_trans_count(&self) -> u32 {
+        if self.busy {
+            self.remaining
+        } else {
+            self.trans_count_reload
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// DMA Controller
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub struct DmaController {
+    channels: [DmaChannel; NUM_CHANNELS],
+    /// Raw interrupt status (W1C). Bit n = channel n completed.
+    intr: u32,
+    /// IRQ0 enable mask.
+    inte0: u32,
+    /// IRQ0 force bits.
+    intf0: u32,
+    /// IRQ1 enable mask.
+    inte1: u32,
+    /// IRQ1 force bits.
+    intf1: u32,
+}
+
+impl DmaController {
+    pub fn new() -> Self {
+        Self {
+            channels: std::array::from_fn(|_| DmaChannel::new()),
+            intr: 0,
+            inte0: 0,
+            intf0: 0,
+            inte1: 0,
+            intf1: 0,
+        }
+    }
+
+    /// Returns `Some(current_tick)` if any channel is busy, `None` otherwise.
+    /// The caller provides `current_tick` because DMA doesn't track its own tick.
+    pub fn next_due(&self, current_tick: Tick) -> Option<Tick> {
+        if self.channels.iter().any(|ch| ch.busy) {
+            Some(current_tick)
+        } else {
+            None
+        }
+    }
+
+    /// Check if DMA needs to be stepped at the given tick.
+    /// Returns true if any channel is busy.
+    pub fn has_active_channels(&self) -> bool {
+        self.channels.iter().any(|ch| ch.busy)
+    }
+
+    /// Execute one DMA step: transfer at most one unit from the highest-priority
+    /// ready channel (lowest channel number wins).
+    ///
+    /// `dreq_state`: bitmask where bit N indicates DREQ N is asserted.
+    ///
+    /// Returns `Some((read_addr, write_addr, data_size))` describing the transfer
+    /// that should be performed by the caller (via DmaBus). Returns None if no
+    /// channel is ready.
+    pub fn step(&mut self, dreq_state: u64) -> Option<DmaTransfer> {
+        for ch_idx in 0..NUM_CHANNELS {
+            let ch = &self.channels[ch_idx];
+            if !ch.is_ready(dreq_state) {
+                continue;
+            }
+
+            let transfer = DmaTransfer {
+                read_addr: ch.read_addr,
+                write_addr: ch.write_addr,
+                data_size: ch.data_size(),
+                incr_read: ch.incr_read(),
+                incr_write: ch.incr_write(),
+            };
+
+            // Update live pointers
+            let ch = &mut self.channels[ch_idx];
+            let size = ch.data_size();
+            if ch.incr_read() {
+                ch.read_addr = ch.read_addr.wrapping_add(size);
+            }
+            if ch.incr_write() {
+                ch.write_addr = ch.write_addr.wrapping_add(size);
+            }
+            ch.remaining -= 1;
+
+            if ch.remaining == 0 {
+                ch.busy = false;
+                // Set raw interrupt bit
+                if !ch.irq_quiet() {
+                    self.intr |= 1 << ch_idx;
+                }
+            }
+
+            return Some(transfer);
+        }
+        None
+    }
+
+    /// Compute INTS0 = (INTR | INTF0) & INTE0.
+    pub fn ints0(&self) -> u32 {
+        (self.intr | self.intf0) & self.inte0
+    }
+
+    /// Compute INTS1 = (INTR | INTF1) & INTE1.
+    pub fn ints1(&self) -> u32 {
+        (self.intr | self.intf1) & self.inte1
+    }
+
+    // -----------------------------------------------------------------------
+    // Register interface (MMIO)
+    // -----------------------------------------------------------------------
+
+    /// Read a DMA register. `offset` is relative to DMA base (0x50000000).
+    pub fn read_reg(&self, offset: u32) -> u32 {
+        // Channel registers (0x000..0x300, stride 0x40, 12 channels)
+        if offset < NUM_CHANNELS as u32 * CH_STRIDE {
+            let ch_idx = (offset / CH_STRIDE) as usize;
+            let ch_offset = offset % CH_STRIDE;
+            return self.read_ch_reg(ch_idx, ch_offset);
+        }
+
+        match offset {
+            INTR => self.intr & 0xFFFF,
+            INTE0 => self.inte0 & 0xFFFF,
+            INTF0 => self.intf0 & 0xFFFF,
+            INTS0 => self.ints0() & 0xFFFF,
+            INTE1 => self.inte1 & 0xFFFF,
+            INTF1 => self.intf1 & 0xFFFF,
+            INTS1 => self.ints1() & 0xFFFF,
+            N_CHANNELS => NUM_CHANNELS as u32,
+            _ => 0, // unimplemented registers read as 0
+        }
+    }
+
+    /// Read a DMA register (mutable self needed for side-effect registers).
+    /// Currently no side-effect reads, so delegates to read_reg.
+    pub fn read_reg_mut(&mut self, offset: u32) -> u32 {
+        self.read_reg(offset)
+    }
+
+    /// Write a DMA register. `offset` is relative to DMA base.
+    /// `write_kind` handles APB SET/CLR/XOR aliases.
+    pub fn write_reg(&mut self, offset: u32, value: u32, write_kind: WriteKind) {
+        // Channel registers
+        if offset < NUM_CHANNELS as u32 * CH_STRIDE {
+            let ch_idx = (offset / CH_STRIDE) as usize;
+            let ch_offset = offset % CH_STRIDE;
+            self.write_ch_reg(ch_idx, ch_offset, value, write_kind);
+            return;
+        }
+
+        match offset {
+            INTR => {
+                // W1C: writing 1 bits clears corresponding INTR bits.
+                // For W1C registers, alias semantics are not meaningful —
+                // the written value is always used directly as the clear mask.
+                self.intr &= !(value & 0xFFFF);
+            }
+            INTE0 => self.inte0 = apply_write(self.inte0, value, write_kind) & 0xFFFF,
+            INTF0 => self.intf0 = apply_write(self.intf0, value, write_kind) & 0xFFFF,
+            INTS0 => {
+                // W1C: writing clears corresponding bits in INTR.
+                self.intr &= !(value & 0xFFFF);
+            }
+            INTE1 => self.inte1 = apply_write(self.inte1, value, write_kind) & 0xFFFF,
+            INTF1 => self.intf1 = apply_write(self.intf1, value, write_kind) & 0xFFFF,
+            INTS1 => {
+                // W1C: writing clears corresponding bits in INTR.
+                self.intr &= !(value & 0xFFFF);
+            }
+            _ => {} // ignore writes to unimplemented registers
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Per-channel register read/write
+    // -----------------------------------------------------------------------
+
+    fn read_ch_reg(&self, ch_idx: usize, offset: u32) -> u32 {
+        let ch = &self.channels[ch_idx];
+        match offset {
+            // READ_ADDR is always a live pointer
+            CH_READ_ADDR | CH_AL1_READ_ADDR | CH_AL2_READ_ADDR | CH_AL3_READ_ADDR_TRIG => {
+                ch.read_addr
+            }
+            // WRITE_ADDR is always a live pointer
+            CH_WRITE_ADDR | CH_AL1_WRITE_ADDR | CH_AL3_WRITE_ADDR | CH_AL2_WRITE_ADDR_TRIG => {
+                ch.write_addr
+            }
+            CH_TRANS_COUNT | CH_AL1_TRANS_COUNT_TRIG | CH_AL2_TRANS_COUNT | CH_AL3_TRANS_COUNT => {
+                ch.read_trans_count()
+            }
+            CH_CTRL_TRIG | CH_AL1_CTRL | CH_AL2_CTRL | CH_AL3_CTRL => {
+                ch.read_ctrl()
+            }
+            _ => 0,
+        }
+    }
+
+    fn write_ch_reg(&mut self, ch_idx: usize, offset: u32, value: u32, write_kind: WriteKind) {
+        match offset {
+            // --- READ_ADDR (no trigger) ---
+            CH_READ_ADDR | CH_AL1_READ_ADDR | CH_AL2_READ_ADDR => {
+                let ch = &mut self.channels[ch_idx];
+                ch.read_addr = apply_write(ch.read_addr, value, write_kind);
+            }
+            // --- WRITE_ADDR (no trigger) ---
+            CH_WRITE_ADDR | CH_AL1_WRITE_ADDR | CH_AL3_WRITE_ADDR => {
+                let ch = &mut self.channels[ch_idx];
+                ch.write_addr = apply_write(ch.write_addr, value, write_kind);
+            }
+            // --- TRANS_COUNT (no trigger) ---
+            CH_TRANS_COUNT | CH_AL2_TRANS_COUNT | CH_AL3_TRANS_COUNT => {
+                let ch = &mut self.channels[ch_idx];
+                ch.trans_count_reload = apply_write(ch.trans_count_reload, value, write_kind);
+            }
+            // --- CTRL (no trigger) ---
+            CH_AL1_CTRL | CH_AL2_CTRL | CH_AL3_CTRL => {
+                let ch = &mut self.channels[ch_idx];
+                let effective = apply_write(ch.read_ctrl(), value, write_kind);
+                ch.write_ctrl(effective);
+            }
+            // --- CTRL + TRIGGER ---
+            CH_CTRL_TRIG => {
+                let ch = &mut self.channels[ch_idx];
+                let effective = apply_write(ch.read_ctrl(), value, write_kind);
+                ch.write_ctrl(effective);
+                if ch.enabled() && !ch.busy {
+                    let null_trigger = ch.trigger();
+                    if null_trigger {
+                        // Null trigger always raises IRQ (even with IRQ_QUIET).
+                        self.intr |= 1 << ch_idx;
+                    }
+                }
+            }
+            // --- TRANS_COUNT + TRIGGER ---
+            CH_AL1_TRANS_COUNT_TRIG => {
+                let ch = &mut self.channels[ch_idx];
+                let effective = apply_write(ch.trans_count_reload, value, write_kind);
+                ch.trans_count_reload = effective;
+                // "Writing a nonzero value will reload the channel counter and start the channel."
+                if effective != 0 && ch.enabled() {
+                    ch.trigger();
+                }
+            }
+            // --- WRITE_ADDR + TRIGGER ---
+            CH_AL2_WRITE_ADDR_TRIG => {
+                let ch = &mut self.channels[ch_idx];
+                let effective = apply_write(ch.write_addr, value, write_kind);
+                ch.write_addr = effective;
+                // SVD: "Writing a nonzero value will reload the channel counter
+                // and start the channel."
+                if effective != 0 && ch.enabled() && !ch.busy {
+                    let null_trigger = ch.trigger();
+                    if null_trigger {
+                        self.intr |= 1 << ch_idx;
+                    }
+                }
+            }
+            // --- READ_ADDR + TRIGGER ---
+            CH_AL3_READ_ADDR_TRIG => {
+                let ch = &mut self.channels[ch_idx];
+                let effective = apply_write(ch.read_addr, value, write_kind);
+                ch.read_addr = effective;
+                // SVD: "Writing a nonzero value will reload the channel counter
+                // and start the channel."
+                if effective != 0 && ch.enabled() && !ch.busy {
+                    let null_trigger = ch.trigger();
+                    if null_trigger {
+                        self.intr |= 1 << ch_idx;
+                    }
+                }
+            }
+            _ => {} // ignore writes to undefined offsets
+        }
+    }
+
+}
+
+/// Apply WriteKind to produce the effective value (free function to avoid borrow issues).
+fn apply_write(current: u32, value: u32, write_kind: WriteKind) -> u32 {
+    match write_kind {
+        WriteKind::Normal => value,
+        _ => write_kind.apply(current, value),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Transfer descriptor
+// ---------------------------------------------------------------------------
+
+/// Describes a single DMA transfer operation.
+/// The caller (system) is responsible for performing the actual bus access.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DmaTransfer {
+    pub read_addr: u32,
+    pub write_addr: u32,
+    /// Transfer size in bytes: 1, 2, or 4.
+    pub data_size: u32,
+    pub incr_read: bool,
+    pub incr_write: bool,
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_dma() -> DmaController {
+        DmaController::new()
+    }
+
+    // --- Register round-trip tests ---
+
+    #[test]
+    fn ctrl_fields_roundtrip() {
+        let mut dma = make_dma();
+        // Write CTRL via AL1_CTRL (no trigger): EN=1, DATA_SIZE=2 (word),
+        // INCR_READ=1, INCR_WRITE=1, TREQ_SEL=0x3F, IRQ_QUIET=0
+        let ctrl_val = CTRL_EN | (2 << CTRL_DATA_SIZE_SHIFT)
+            | CTRL_INCR_READ | CTRL_INCR_WRITE
+            | (0x3F << CTRL_TREQ_SEL_SHIFT);
+        dma.write_reg(CH_AL1_CTRL, ctrl_val, WriteKind::Normal);
+
+        let read_back = dma.read_reg(CH_CTRL_TRIG);
+        assert_eq!(read_back & CTRL_EN, CTRL_EN, "EN");
+        assert_eq!((read_back & CTRL_DATA_SIZE_MASK) >> CTRL_DATA_SIZE_SHIFT, 2, "DATA_SIZE");
+        assert_eq!(read_back & CTRL_INCR_READ, CTRL_INCR_READ, "INCR_READ");
+        assert_eq!(read_back & CTRL_INCR_WRITE, CTRL_INCR_WRITE, "INCR_WRITE");
+        assert_eq!((read_back & CTRL_TREQ_SEL_MASK) >> CTRL_TREQ_SEL_SHIFT, 0x3F, "TREQ_SEL");
+        assert_eq!(read_back & CTRL_IRQ_QUIET, 0, "IRQ_QUIET");
+        assert_eq!(read_back & CTRL_BUSY, 0, "BUSY should be 0 when idle");
+    }
+
+    #[test]
+    fn read_write_addr_roundtrip() {
+        let mut dma = make_dma();
+        dma.write_reg(CH_READ_ADDR, 0x2000_0100, WriteKind::Normal);
+        dma.write_reg(CH_WRITE_ADDR, 0x2000_0200, WriteKind::Normal);
+        assert_eq!(dma.read_reg(CH_READ_ADDR), 0x2000_0100);
+        assert_eq!(dma.read_reg(CH_WRITE_ADDR), 0x2000_0200);
+        // Aliases should read the same
+        assert_eq!(dma.read_reg(CH_AL1_READ_ADDR), 0x2000_0100);
+        assert_eq!(dma.read_reg(CH_AL3_WRITE_ADDR), 0x2000_0200);
+    }
+
+    #[test]
+    fn trans_count_reload_semantics() {
+        let mut dma = make_dma();
+        // Write reload value
+        dma.write_reg(CH_TRANS_COUNT, 100, WriteKind::Normal);
+        assert_eq!(dma.read_reg(CH_TRANS_COUNT), 100);
+
+        // Start a transfer
+        let ctrl = CTRL_EN | CTRL_INCR_READ | CTRL_INCR_WRITE
+            | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+
+        // BUSY should be set
+        assert_ne!(dma.read_reg(CH_CTRL_TRIG) & CTRL_BUSY, 0);
+        // TRANS_COUNT should return remaining (100, no transfers yet)
+        assert_eq!(dma.read_reg(CH_TRANS_COUNT), 100);
+
+        // One transfer
+        dma.step(0);
+        assert_eq!(dma.read_reg(CH_TRANS_COUNT), 99);
+
+        // Writing TRANS_COUNT during active transfer updates reload only
+        dma.write_reg(CH_TRANS_COUNT, 50, WriteKind::Normal);
+        assert_eq!(dma.channels[0].trans_count_reload, 50);
+        // But remaining is still 99
+        assert_eq!(dma.read_reg(CH_TRANS_COUNT), 99);
+    }
+
+    // --- Trigger tests ---
+
+    #[test]
+    fn ctrl_trig_starts_transfer() {
+        let mut dma = make_dma();
+        dma.write_reg(CH_READ_ADDR, 0x100, WriteKind::Normal);
+        dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 4, WriteKind::Normal);
+
+        // Write CTRL_TRIG with EN=1
+        let ctrl = CTRL_EN | CTRL_INCR_READ | CTRL_INCR_WRITE
+            | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+
+        assert!(dma.channels[0].busy);
+        assert_eq!(dma.channels[0].remaining, 4);
+    }
+
+    #[test]
+    fn al1_ctrl_does_not_trigger() {
+        let mut dma = make_dma();
+        dma.write_reg(CH_TRANS_COUNT, 4, WriteKind::Normal);
+        let ctrl = CTRL_EN | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_AL1_CTRL, ctrl, WriteKind::Normal);
+        // Should NOT start
+        assert!(!dma.channels[0].busy);
+    }
+
+    #[test]
+    fn al1_trans_count_trig_starts() {
+        let mut dma = make_dma();
+        dma.write_reg(CH_READ_ADDR, 0x100, WriteKind::Normal);
+        dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
+        let ctrl = CTRL_EN | CTRL_INCR_READ | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_AL1_CTRL, ctrl, WriteKind::Normal);
+        assert!(!dma.channels[0].busy);
+
+        // Writing nonzero to AL1_TRANS_COUNT_TRIG starts the channel
+        dma.write_reg(CH_AL1_TRANS_COUNT_TRIG, 10, WriteKind::Normal);
+        assert!(dma.channels[0].busy);
+        assert_eq!(dma.channels[0].remaining, 10);
+    }
+
+    #[test]
+    fn al2_write_addr_trig_starts() {
+        let mut dma = make_dma();
+        dma.write_reg(CH_READ_ADDR, 0x100, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 5, WriteKind::Normal);
+        let ctrl = CTRL_EN | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_AL1_CTRL, ctrl, WriteKind::Normal);
+
+        dma.write_reg(CH_AL2_WRITE_ADDR_TRIG, 0x200, WriteKind::Normal);
+        assert!(dma.channels[0].busy);
+        assert_eq!(dma.channels[0].write_addr, 0x200);
+    }
+
+    #[test]
+    fn al3_read_addr_trig_starts() {
+        let mut dma = make_dma();
+        dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 5, WriteKind::Normal);
+        let ctrl = CTRL_EN | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_AL1_CTRL, ctrl, WriteKind::Normal);
+
+        dma.write_reg(CH_AL3_READ_ADDR_TRIG, 0x100, WriteKind::Normal);
+        assert!(dma.channels[0].busy);
+        assert_eq!(dma.channels[0].read_addr, 0x100);
+    }
+
+    // --- Transfer mechanics ---
+
+    #[test]
+    fn unpaced_word_transfer() {
+        let mut dma = make_dma();
+        dma.write_reg(CH_READ_ADDR, 0x2000_0000, WriteKind::Normal);
+        dma.write_reg(CH_WRITE_ADDR, 0x2000_1000, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 3, WriteKind::Normal);
+        let ctrl = CTRL_EN | (2 << CTRL_DATA_SIZE_SHIFT)
+            | CTRL_INCR_READ | CTRL_INCR_WRITE
+            | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+
+        // Transfer 1
+        let t = dma.step(0).unwrap();
+        assert_eq!(t.read_addr, 0x2000_0000);
+        assert_eq!(t.write_addr, 0x2000_1000);
+        assert_eq!(t.data_size, 4);
+        assert!(t.incr_read);
+        assert!(t.incr_write);
+        assert_eq!(dma.channels[0].remaining, 2);
+
+        // Transfer 2
+        let t = dma.step(0).unwrap();
+        assert_eq!(t.read_addr, 0x2000_0004);
+        assert_eq!(t.write_addr, 0x2000_1004);
+
+        // Transfer 3 (last)
+        let t = dma.step(0).unwrap();
+        assert_eq!(t.read_addr, 0x2000_0008);
+        assert_eq!(t.write_addr, 0x2000_1008);
+        assert!(!dma.channels[0].busy, "should complete after 3 transfers");
+
+        // No more transfers
+        assert!(dma.step(0).is_none());
+    }
+
+    #[test]
+    fn byte_transfer_increments_by_one() {
+        let mut dma = make_dma();
+        dma.write_reg(CH_READ_ADDR, 0x100, WriteKind::Normal);
+        dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 2, WriteKind::Normal);
+        let ctrl = CTRL_EN | (0 << CTRL_DATA_SIZE_SHIFT) // byte
+            | CTRL_INCR_READ | CTRL_INCR_WRITE
+            | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+
+        let t1 = dma.step(0).unwrap();
+        assert_eq!(t1.data_size, 1);
+        let t2 = dma.step(0).unwrap();
+        assert_eq!(t2.read_addr, 0x101);
+        assert_eq!(t2.write_addr, 0x201);
+    }
+
+    #[test]
+    fn halfword_transfer() {
+        let mut dma = make_dma();
+        dma.write_reg(CH_READ_ADDR, 0x100, WriteKind::Normal);
+        dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 2, WriteKind::Normal);
+        let ctrl = CTRL_EN | (1 << CTRL_DATA_SIZE_SHIFT) // halfword
+            | CTRL_INCR_READ | CTRL_INCR_WRITE
+            | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+
+        dma.step(0).unwrap();
+        let t2 = dma.step(0).unwrap();
+        assert_eq!(t2.read_addr, 0x102);
+        assert_eq!(t2.write_addr, 0x202);
+        assert_eq!(t2.data_size, 2);
+    }
+
+    #[test]
+    fn no_increment_transfers() {
+        let mut dma = make_dma();
+        dma.write_reg(CH_READ_ADDR, 0x100, WriteKind::Normal);
+        dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 3, WriteKind::Normal);
+        // No INCR_READ, no INCR_WRITE
+        let ctrl = CTRL_EN | (2 << CTRL_DATA_SIZE_SHIFT)
+            | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+
+        let t1 = dma.step(0).unwrap();
+        let t2 = dma.step(0).unwrap();
+        let t3 = dma.step(0).unwrap();
+        assert_eq!(t1.read_addr, 0x100);
+        assert_eq!(t2.read_addr, 0x100);
+        assert_eq!(t3.read_addr, 0x100);
+        assert_eq!(t1.write_addr, 0x200);
+        assert_eq!(t2.write_addr, 0x200);
+        assert_eq!(t3.write_addr, 0x200);
+    }
+
+    // --- Completion + IRQ ---
+
+    #[test]
+    fn completion_sets_intr() {
+        let mut dma = make_dma();
+        dma.write_reg(CH_READ_ADDR, 0x100, WriteKind::Normal);
+        dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 1, WriteKind::Normal);
+        let ctrl = CTRL_EN | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+
+        assert_eq!(dma.intr, 0);
+        dma.step(0);
+        assert_eq!(dma.intr & 1, 1, "INTR bit 0 should be set");
+    }
+
+    #[test]
+    fn irq_quiet_suppresses_intr() {
+        let mut dma = make_dma();
+        dma.write_reg(CH_READ_ADDR, 0x100, WriteKind::Normal);
+        dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 1, WriteKind::Normal);
+        let ctrl = CTRL_EN | CTRL_IRQ_QUIET
+            | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+
+        dma.step(0);
+        assert_eq!(dma.intr, 0, "INTR should be 0 with IRQ_QUIET");
+    }
+
+    #[test]
+    fn null_trigger_immediate_completion() {
+        let mut dma = make_dma();
+        dma.write_reg(CH_READ_ADDR, 0x100, WriteKind::Normal);
+        dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 0, WriteKind::Normal); // null trigger
+
+        let ctrl = CTRL_EN | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+
+        // Channel should not be busy (null trigger completes immediately)
+        assert!(!dma.channels[0].busy);
+        // INTR should be set (not IRQ_QUIET)
+        assert_eq!(dma.intr & 1, 1);
+    }
+
+    #[test]
+    fn null_trigger_with_irq_quiet_still_raises_irq() {
+        let mut dma = make_dma();
+        dma.write_reg(CH_READ_ADDR, 0x100, WriteKind::Normal);
+        dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 0, WriteKind::Normal); // null trigger
+
+        let ctrl = CTRL_EN | CTRL_IRQ_QUIET
+            | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+
+        assert!(!dma.channels[0].busy);
+        // Null trigger raises IRQ even with IRQ_QUIET
+        assert_eq!(dma.intr & 1, 1, "null trigger should raise IRQ despite IRQ_QUIET");
+    }
+
+    #[test]
+    fn busy_bit_reflects_state() {
+        let mut dma = make_dma();
+        dma.write_reg(CH_READ_ADDR, 0x100, WriteKind::Normal);
+        dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 2, WriteKind::Normal);
+
+        assert_eq!(dma.read_reg(CH_CTRL_TRIG) & CTRL_BUSY, 0, "idle");
+
+        let ctrl = CTRL_EN | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+        assert_ne!(dma.read_reg(CH_CTRL_TRIG) & CTRL_BUSY, 0, "busy after trigger");
+
+        dma.step(0); // 1 remaining
+        assert_ne!(dma.read_reg(CH_CTRL_TRIG) & CTRL_BUSY, 0, "still busy");
+
+        dma.step(0); // 0 remaining, complete
+        assert_eq!(dma.read_reg(CH_CTRL_TRIG) & CTRL_BUSY, 0, "idle after complete");
+    }
+
+    // --- EN/BUSY pause semantics ---
+
+    #[test]
+    fn en_clear_pauses_transfer() {
+        let mut dma = make_dma();
+        dma.write_reg(CH_READ_ADDR, 0x100, WriteKind::Normal);
+        dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 10, WriteKind::Normal);
+        let ctrl = CTRL_EN | (2 << CTRL_DATA_SIZE_SHIFT) // word
+            | CTRL_INCR_READ | CTRL_INCR_WRITE
+            | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+
+        // Do 3 word transfers
+        dma.step(0);
+        dma.step(0);
+        dma.step(0);
+        assert_eq!(dma.channels[0].remaining, 7);
+
+        // Clear EN (pause)
+        dma.write_reg(CH_AL1_CTRL, ctrl & !CTRL_EN, WriteKind::Normal);
+        assert!(dma.channels[0].busy, "BUSY should remain high");
+        assert!(!dma.channels[0].enabled(), "EN should be clear");
+
+        // step should not transfer
+        assert!(dma.step(0).is_none(), "paused channel should not transfer");
+        assert_eq!(dma.channels[0].remaining, 7, "remaining unchanged");
+
+        // Re-enable
+        dma.write_reg(CH_AL1_CTRL, ctrl, WriteKind::Normal);
+        let t = dma.step(0).unwrap();
+        assert_eq!(t.read_addr, 0x100 + 3 * 4, "should resume from where it paused");
+    }
+
+    // --- Multi-channel priority ---
+
+    #[test]
+    fn lower_channel_number_wins() {
+        let mut dma = make_dma();
+        let ctrl = CTRL_EN | CTRL_INCR_READ | CTRL_INCR_WRITE
+            | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+
+        // Set up ch1 first, then ch0
+        let ch1_base = 1 * CH_STRIDE;
+        dma.write_reg(ch1_base + CH_READ_ADDR, 0x1000, WriteKind::Normal);
+        dma.write_reg(ch1_base + CH_WRITE_ADDR, 0x2000, WriteKind::Normal);
+        dma.write_reg(ch1_base + CH_TRANS_COUNT, 5, WriteKind::Normal);
+        dma.write_reg(ch1_base + CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+
+        let ch0_base = 0;
+        dma.write_reg(ch0_base + CH_READ_ADDR, 0x3000, WriteKind::Normal);
+        dma.write_reg(ch0_base + CH_WRITE_ADDR, 0x4000, WriteKind::Normal);
+        dma.write_reg(ch0_base + CH_TRANS_COUNT, 5, WriteKind::Normal);
+        dma.write_reg(ch0_base + CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+
+        // ch0 should win (lower number)
+        let t = dma.step(0).unwrap();
+        assert_eq!(t.read_addr, 0x3000, "ch0 should transfer first");
+    }
+
+    #[test]
+    fn one_transfer_per_step() {
+        let mut dma = make_dma();
+        let ctrl = CTRL_EN | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+
+        // Set up ch0 and ch1, both with 2 transfers
+        for ch in 0..2 {
+            let base = ch as u32 * CH_STRIDE;
+            dma.write_reg(base + CH_READ_ADDR, 0x100 * (ch as u32 + 1), WriteKind::Normal);
+            dma.write_reg(base + CH_WRITE_ADDR, 0x200 * (ch as u32 + 1), WriteKind::Normal);
+            dma.write_reg(base + CH_TRANS_COUNT, 2, WriteKind::Normal);
+            dma.write_reg(base + CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+        }
+
+        // Each step should only do 1 transfer
+        let t1 = dma.step(0).unwrap();
+        assert_eq!(t1.read_addr, 0x100, "first step: ch0");
+        assert_eq!(dma.channels[0].remaining, 1);
+        assert_eq!(dma.channels[1].remaining, 2, "ch1 untouched");
+    }
+
+    // --- DREQ paced transfers ---
+
+    #[test]
+    fn paced_transfer_waits_for_dreq() {
+        let mut dma = make_dma();
+        dma.write_reg(CH_READ_ADDR, 0x100, WriteKind::Normal);
+        dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 3, WriteKind::Normal);
+        // TREQ_SEL = 4 (PIO0 RX0)
+        let ctrl = CTRL_EN | CTRL_INCR_READ | CTRL_INCR_WRITE
+            | (4u32 << CTRL_TREQ_SEL_SHIFT);
+        dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+
+        // No DREQ asserted
+        assert!(dma.step(0).is_none(), "should not transfer without DREQ");
+        assert_eq!(dma.channels[0].remaining, 3);
+
+        // Assert DREQ bit 4
+        let dreq: u64 = 1 << 4;
+        let t = dma.step(dreq).unwrap();
+        assert_eq!(t.read_addr, 0x100, "should transfer with DREQ");
+        assert_eq!(dma.channels[0].remaining, 2);
+
+        // DREQ deasserted again
+        assert!(dma.step(0).is_none());
+        assert_eq!(dma.channels[0].remaining, 2);
+    }
+
+    // --- Interrupt register tests ---
+
+    #[test]
+    fn intr_w1c() {
+        let mut dma = make_dma();
+        // Complete ch0 to set INTR bit 0
+        dma.write_reg(CH_READ_ADDR, 0x100, WriteKind::Normal);
+        dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 1, WriteKind::Normal);
+        let ctrl = CTRL_EN | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+        dma.step(0);
+        assert_eq!(dma.read_reg(INTR) & 1, 1);
+
+        // W1C: write 1 to bit 0 clears it
+        dma.write_reg(INTR, 1, WriteKind::Normal);
+        assert_eq!(dma.read_reg(INTR) & 1, 0);
+    }
+
+    #[test]
+    fn ints0_calculation() {
+        let mut dma = make_dma();
+        dma.intr = 0x0005; // ch0, ch2 completed
+        dma.inte0 = 0x0003; // only ch0, ch1 enabled
+        dma.intf0 = 0x0002; // force ch1
+        // INTS0 = (0x0005 | 0x0002) & 0x0003 = 0x0007 & 0x0003 = 0x0003
+        assert_eq!(dma.ints0(), 0x0003);
+    }
+
+    #[test]
+    fn ints0_w1c_clears_intr() {
+        let mut dma = make_dma();
+        dma.intr = 0x0005;
+        // Write to INTS0 to clear bit 0 from INTR
+        dma.write_reg(INTS0, 0x0001, WriteKind::Normal);
+        assert_eq!(dma.intr, 0x0004, "bit 0 should be cleared in INTR");
+    }
+
+    #[test]
+    fn ints1_w1c_clears_intr() {
+        let mut dma = make_dma();
+        dma.intr = 0x0005;
+        dma.write_reg(INTS1, 0x0004, WriteKind::Normal);
+        assert_eq!(dma.intr, 0x0001, "bit 2 should be cleared in INTR");
+    }
+
+    #[test]
+    fn inte_intf_readback() {
+        let mut dma = make_dma();
+        dma.write_reg(INTE0, 0x00FF, WriteKind::Normal);
+        assert_eq!(dma.read_reg(INTE0), 0x00FF);
+        dma.write_reg(INTF0, 0x0003, WriteKind::Normal);
+        assert_eq!(dma.read_reg(INTF0), 0x0003);
+        dma.write_reg(INTE1, 0x0F0F, WriteKind::Normal);
+        assert_eq!(dma.read_reg(INTE1), 0x0F0F);
+        dma.write_reg(INTF1, 0x0001, WriteKind::Normal);
+        assert_eq!(dma.read_reg(INTF1), 0x0001);
+    }
+
+    // --- WriteKind (APB alias) tests ---
+
+    #[test]
+    fn write_kind_set_on_inte() {
+        let mut dma = make_dma();
+        dma.write_reg(INTE0, 0x0003, WriteKind::Normal);
+        // SET bits 2 and 3
+        dma.write_reg(INTE0, 0x000C, WriteKind::Set);
+        assert_eq!(dma.read_reg(INTE0), 0x000F);
+    }
+
+    #[test]
+    fn write_kind_clr_on_inte() {
+        let mut dma = make_dma();
+        dma.write_reg(INTE0, 0x000F, WriteKind::Normal);
+        // CLR bits 0 and 1
+        dma.write_reg(INTE0, 0x0003, WriteKind::Clr);
+        assert_eq!(dma.read_reg(INTE0), 0x000C);
+    }
+
+    #[test]
+    fn write_kind_xor_on_ctrl() {
+        let mut dma = make_dma();
+        let ctrl = CTRL_EN | CTRL_INCR_READ;
+        dma.write_reg(CH_AL1_CTRL, ctrl, WriteKind::Normal);
+        // XOR to toggle INCR_READ
+        dma.write_reg(CH_AL1_CTRL, CTRL_INCR_READ, WriteKind::Xor);
+        let read_back = dma.read_reg(CH_CTRL_TRIG);
+        assert_eq!(read_back & CTRL_INCR_READ, 0, "INCR_READ should be toggled off");
+        assert_ne!(read_back & CTRL_EN, 0, "EN should remain");
+    }
+
+    // --- N_CHANNELS register ---
+
+    #[test]
+    fn n_channels_reads_12() {
+        let dma = make_dma();
+        assert_eq!(dma.read_reg(0x448), 12);
+    }
+
+    #[test]
+    fn al2_write_addr_trig_zero_does_not_trigger() {
+        let mut dma = make_dma();
+        dma.write_reg(CH_READ_ADDR, 0x100, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 5, WriteKind::Normal);
+        let ctrl = CTRL_EN | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_AL1_CTRL, ctrl, WriteKind::Normal);
+
+        // Writing 0 to AL2_WRITE_ADDR_TRIG should NOT trigger
+        dma.write_reg(CH_AL2_WRITE_ADDR_TRIG, 0, WriteKind::Normal);
+        assert!(!dma.channels[0].busy, "zero write to AL2_WRITE_ADDR_TRIG should not trigger");
+        assert_eq!(dma.channels[0].write_addr, 0);
+    }
+
+    #[test]
+    fn al3_read_addr_trig_zero_does_not_trigger() {
+        let mut dma = make_dma();
+        dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 5, WriteKind::Normal);
+        let ctrl = CTRL_EN | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_AL1_CTRL, ctrl, WriteKind::Normal);
+
+        // Writing 0 to AL3_READ_ADDR_TRIG should NOT trigger
+        dma.write_reg(CH_AL3_READ_ADDR_TRIG, 0, WriteKind::Normal);
+        assert!(!dma.channels[0].busy, "zero write to AL3_READ_ADDR_TRIG should not trigger");
+        assert_eq!(dma.channels[0].read_addr, 0);
+    }
+
+    #[test]
+    fn next_due_reports_active() {
+        use essiun_core::time::Tick;
+        let mut dma = make_dma();
+        assert_eq!(dma.next_due(Tick(100)), None);
+
+        dma.write_reg(CH_READ_ADDR, 0x100, WriteKind::Normal);
+        dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 2, WriteKind::Normal);
+        let ctrl = CTRL_EN | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+        assert_eq!(dma.next_due(Tick(100)), Some(Tick(100)));
+        assert_eq!(dma.next_due(Tick(200)), Some(Tick(200)));
+
+        dma.step(0);
+        dma.step(0);
+        assert_eq!(dma.next_due(Tick(300)), None);
+    }
+
+    // --- Multi-channel with different channels ---
+
+    #[test]
+    fn channel_2_operates_independently() {
+        let mut dma = make_dma();
+        let ch2_base = 2 * CH_STRIDE;
+        dma.write_reg(ch2_base + CH_READ_ADDR, 0xA000, WriteKind::Normal);
+        dma.write_reg(ch2_base + CH_WRITE_ADDR, 0xB000, WriteKind::Normal);
+        dma.write_reg(ch2_base + CH_TRANS_COUNT, 1, WriteKind::Normal);
+        let ctrl = CTRL_EN | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(ch2_base + CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+
+        let t = dma.step(0).unwrap();
+        assert_eq!(t.read_addr, 0xA000);
+        assert_eq!(t.write_addr, 0xB000);
+        // INTR should have bit 2 set
+        assert_eq!(dma.intr & (1 << 2), 1 << 2);
+    }
+
+    // --- Live address reads ---
+
+    #[test]
+    fn live_address_reads_during_transfer() {
+        let mut dma = make_dma();
+        dma.write_reg(CH_READ_ADDR, 0x1000, WriteKind::Normal);
+        dma.write_reg(CH_WRITE_ADDR, 0x2000, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 5, WriteKind::Normal);
+        let ctrl = CTRL_EN | (2 << CTRL_DATA_SIZE_SHIFT)
+            | CTRL_INCR_READ | CTRL_INCR_WRITE
+            | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+
+        // After 2 transfers, live addresses should be updated
+        dma.step(0);
+        dma.step(0);
+        assert_eq!(dma.read_reg(CH_READ_ADDR), 0x1008, "live read addr after 2 word transfers");
+        assert_eq!(dma.read_reg(CH_WRITE_ADDR), 0x2008, "live write addr after 2 word transfers");
+    }
+
+    // --- Retrigger after completion ---
+
+    #[test]
+    fn retrigger_after_completion() {
+        let mut dma = make_dma();
+        dma.write_reg(CH_READ_ADDR, 0x100, WriteKind::Normal);
+        dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 1, WriteKind::Normal);
+        let ctrl = CTRL_EN | CTRL_INCR_READ | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+
+        // Complete first transfer
+        let t1 = dma.step(0).unwrap();
+        assert_eq!(t1.read_addr, 0x100);
+        assert!(!dma.channels[0].busy);
+        // read_addr advanced to 0x101 (byte transfer, INCR_READ)
+        assert_eq!(dma.channels[0].read_addr, 0x101);
+
+        // Clear INTR
+        dma.write_reg(INTR, 1, WriteKind::Normal);
+
+        // To retrigger from the original address, software must re-write read_addr.
+        // (READ_ADDR/WRITE_ADDR are live pointers, NOT reloaded on trigger.)
+        dma.write_reg(CH_READ_ADDR, 0x100, WriteKind::Normal);
+        dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+        assert!(dma.channels[0].busy);
+        assert_eq!(dma.channels[0].read_addr, 0x100);
+
+        // Second transfer starts from re-programmed address
+        let t2 = dma.step(0).unwrap();
+        assert_eq!(t2.read_addr, 0x100);
+    }
+
+    // --- has_active_channels ---
+
+    #[test]
+    fn has_active_channels_tracks_busy() {
+        let mut dma = make_dma();
+        assert!(!dma.has_active_channels());
+
+        dma.write_reg(CH_READ_ADDR, 0x100, WriteKind::Normal);
+        dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 1, WriteKind::Normal);
+        let ctrl = CTRL_EN | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+        assert!(dma.has_active_channels());
+
+        dma.step(0);
+        assert!(!dma.has_active_channels());
+    }
+}
