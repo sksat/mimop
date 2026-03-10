@@ -76,6 +76,10 @@ pub enum StallReason {
     PushFull,
     /// PULL blocked: TX FIFO empty.
     PullEmpty,
+    /// Forced/EXEC'd IRQ SET WAIT: waiting for flag to be cleared.
+    /// Like IrqWait, but does NOT advance PC on resume (forced instructions
+    /// don't modify PC). The `u16` is the raw instruction for EXEC_STALLED.
+    ExecIrqWait { raw: u16, irq_num: u8 },
     /// OUT EXEC or MOV EXEC: instruction to be executed next cycle.
     ExecStall(u16),
 }
@@ -212,23 +216,25 @@ impl PioFifo {
     /// join_rx: join both FIFOs for RX (8-entry RX, no TX).
     /// Both false: normal mode (4+4). Both true: implementation-defined (treat as normal).
     pub fn set_join(&mut self, join_tx: bool, join_rx: bool) {
-        if join_tx && !join_rx {
-            self.tx_depth = 8;
-            self.rx_depth = 0;
+        let (new_tx_depth, new_rx_depth) = if join_tx && !join_rx {
+            (8, 0)
         } else if join_rx && !join_tx {
-            self.tx_depth = 0;
-            self.rx_depth = 8;
+            (0, 8)
         } else {
-            self.tx_depth = 4;
-            self.rx_depth = 4;
+            (4, 4)
+        };
+        // Only flush FIFOs when the join mode actually changes.
+        // RP2040 flushes on join transition, not on every SHIFTCTRL write.
+        if new_tx_depth != self.tx_depth || new_rx_depth != self.rx_depth {
+            self.tx_depth = new_tx_depth;
+            self.rx_depth = new_rx_depth;
+            self.tx_read = 0;
+            self.tx_write = 0;
+            self.tx_count = 0;
+            self.rx_read = 0;
+            self.rx_write = 0;
+            self.rx_count = 0;
         }
-        // Clear FIFOs on join change
-        self.tx_read = 0;
-        self.tx_write = 0;
-        self.tx_count = 0;
-        self.rx_read = 0;
-        self.rx_write = 0;
-        self.rx_count = 0;
     }
 
     pub fn tx_push(&mut self, value: u32) -> bool {
@@ -293,6 +299,25 @@ impl PioFifo {
 
     pub fn rx_level(&self) -> usize {
         self.rx_count
+    }
+
+    /// Peek at the front of the RX FIFO without popping.
+    pub fn rx_peek(&self) -> Option<u32> {
+        if self.rx_count == 0 {
+            None
+        } else {
+            Some(self.rx[self.rx_read])
+        }
+    }
+
+    /// Configured TX depth (4 or 8 when joined).
+    pub fn tx_depth_config(&self) -> usize {
+        self.tx_depth
+    }
+
+    /// Configured RX depth (4 or 8 when joined).
+    pub fn rx_depth_config(&self) -> usize {
+        self.rx_depth
     }
 
     /// Clear both FIFOs.
@@ -398,6 +423,9 @@ fn resolve_irq_relative(index: u8, sm_index: u8) -> u8 {
 pub enum ExecResult {
     /// Instruction executed normally. PC should advance (or was set by JMP/MOV PC/OUT PC).
     Ok,
+    /// Instruction executed but data was dropped (non-blocking PUSH to full RX FIFO,
+    /// or IN with autopush when RX FIFO is full). Caller should set FDEBUG.RXSTALL.
+    OkRxDrop,
     /// Instruction stalled. SM should not advance PC.
     Stall(StallReason),
 }
@@ -775,9 +803,9 @@ fn exec_push(
         if block {
             return ExecResult::Stall(StallReason::PushFull);
         }
-        // Non-blocking: discard and continue
+        // Non-blocking: discard and continue. Caller sets FDEBUG.RXSTALL.
         advance_pc(sm, config);
-        return ExecResult::Ok;
+        return ExecResult::OkRxDrop;
     }
 
     fifo.rx_push(sm.isr);
@@ -1573,7 +1601,7 @@ mod tests {
         sm.isr = 0xAA;
         let instr = make_instr(Opcode::Push { if_full: false, block: false });
         let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
-        assert_eq!(result, ExecResult::Ok); // Doesn't stall
+        assert_eq!(result, ExecResult::OkRxDrop); // Data dropped, caller sets RXSTALL
         assert_eq!(sm.pc, 1); // PC advanced
     }
 

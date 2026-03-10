@@ -1,0 +1,1238 @@
+/// PIO register interface (MMIO).
+///
+/// Maps PIO register offsets to PioBlock operations.
+/// Each PIO block (PIO0 at 0x50200000, PIO1 at 0x50300000) has an identical
+/// register layout spanning 0x000..0x144.
+///
+/// PIO blocks handle their own +0x1000/+0x2000/+0x3000 SET/CLR/XOR aliases
+/// (they are outside the normal APB alias range 0x40000000-0x50200000).
+///
+/// Reference: RP2040 Datasheet §3.7
+
+use essiun_core::bus::WriteKind;
+use essiun_core::time::Tick;
+
+use super::block::PioBlock;
+use super::execute::GpioPending;
+
+// ---------------------------------------------------------------------------
+// Register offsets
+// ---------------------------------------------------------------------------
+
+const CTRL: u32 = 0x000;
+const FSTAT: u32 = 0x004;
+const FDEBUG: u32 = 0x008;
+const FLEVEL: u32 = 0x00C;
+const TXF0: u32 = 0x010;
+const TXF3: u32 = 0x01C;
+const RXF0: u32 = 0x020;
+const RXF3: u32 = 0x02C;
+const IRQ: u32 = 0x030;
+const IRQ_FORCE: u32 = 0x034;
+const INPUT_SYNC_BYPASS: u32 = 0x038;
+const DBG_PADOUT: u32 = 0x03C;
+const DBG_PADOE: u32 = 0x040;
+const DBG_CFGINFO: u32 = 0x044;
+const INSTR_MEM_BASE: u32 = 0x048;
+const INSTR_MEM_END: u32 = 0x0C4; // 0x048 + 31*4 = 0x0C4 (inclusive)
+const SM0_BASE: u32 = 0x0C8;
+const SM_STRIDE: u32 = 0x18; // 6 registers * 4 bytes
+// Per-SM register offsets within the SM block
+const SM_CLKDIV: u32 = 0x00;
+const SM_EXECCTRL: u32 = 0x04;
+const SM_SHIFTCTRL: u32 = 0x08;
+const SM_ADDR: u32 = 0x0C;
+const SM_INSTR: u32 = 0x10;
+const SM_PINCTRL: u32 = 0x14;
+// Interrupt registers
+const INTR: u32 = 0x128;
+const IRQ0_INTE: u32 = 0x12C;
+const IRQ0_INTF: u32 = 0x130;
+const IRQ0_INTS: u32 = 0x134;
+const IRQ1_INTE: u32 = 0x138;
+const IRQ1_INTF: u32 = 0x13C;
+const IRQ1_INTS: u32 = 0x140;
+
+impl PioBlock {
+    /// Read a PIO register. `offset` is relative to PIO base (0x000..0x144).
+    pub fn read_reg(&self, offset: u32) -> u32 {
+        match offset {
+            CTRL => self.ctrl(),
+            FSTAT => self.read_fstat(),
+            FDEBUG => self.fdebug,
+            FLEVEL => self.read_flevel(),
+            o @ TXF0..=TXF3 => {
+                // TXF reads return 0 (write-only on RP2040, reads don't pop).
+                // Real hardware: reading TXF is undefined. We return 0.
+                let _ = (o - TXF0) / 4;
+                0
+            }
+            RXF0..=RXF3 => {
+                // RXF read pops from RX FIFO — requires &mut self.
+                // Immutable path returns 0. Use read_reg_mut() for actual pop.
+                0
+            }
+            IRQ => self.irq_flags as u32,
+            IRQ_FORCE => 0, // Write-only
+            INPUT_SYNC_BYPASS => self.input_sync_bypass,
+            DBG_PADOUT => self.gpio_out(),
+            DBG_PADOE => self.gpio_oe(),
+            DBG_CFGINFO => {
+                // bits[31:16] = IMEM_SIZE (32), bits[11:8] = SM_COUNT (4),
+                // bits[5:0] = FIFO_DEPTH (4 per direction when not joined)
+                (32 << 16) | (4 << 8) | 4
+            }
+            o if o >= INSTR_MEM_BASE && o <= INSTR_MEM_END && (o - INSTR_MEM_BASE) % 4 == 0 => {
+                let idx = ((o - INSTR_MEM_BASE) / 4) as usize;
+                self.instr_mem[idx] as u32
+            }
+            o if o >= SM0_BASE && o < SM0_BASE + 4 * SM_STRIDE => {
+                let sm_offset = o - SM0_BASE;
+                let sm_idx = (sm_offset / SM_STRIDE) as usize;
+                let reg = sm_offset % SM_STRIDE;
+                self.read_sm_reg(sm_idx, reg)
+            }
+            INTR => self.read_intr(),
+            IRQ0_INTE => self.irq_inte[0],
+            IRQ0_INTF => self.irq_intf[0],
+            IRQ0_INTS => self.read_intr() & self.irq_inte[0] | self.irq_intf[0],
+            IRQ1_INTE => self.irq_inte[1],
+            IRQ1_INTF => self.irq_intf[1],
+            IRQ1_INTS => self.read_intr() & self.irq_inte[1] | self.irq_intf[1],
+            _ => 0,
+        }
+    }
+
+    /// Read a PIO register with side effects (e.g., RXF pop).
+    /// Call this instead of `read_reg` when the caller can provide `&mut self`.
+    pub fn read_reg_mut(&mut self, offset: u32) -> u32 {
+        match offset {
+            o @ RXF0..=RXF3 if (o - RXF0) % 4 == 0 => {
+                let sm_idx = ((o - RXF0) / 4) as usize;
+                let val = self.fifo[sm_idx].rx_pop().unwrap_or_else(|| {
+                    // RX underflow: set FDEBUG RXUNDER sticky bit
+                    self.fdebug |= 1 << (8 + sm_idx);
+                    0
+                });
+                val
+            }
+            _ => self.read_reg(offset),
+        }
+    }
+
+    /// Write a PIO register. `offset` is relative to PIO base.
+    /// `current_tick` is needed for CTRL (SM enable scheduling).
+    pub fn write_reg(&mut self, offset: u32, value: u32, write_kind: WriteKind, current_tick: Tick) {
+        let effective = |current: u32| -> u32 {
+            if write_kind == WriteKind::Normal {
+                value
+            } else {
+                write_kind.apply(current, value)
+            }
+        };
+
+        match offset {
+            CTRL => {
+                let v = effective(self.ctrl());
+                self.set_ctrl(v, current_tick);
+            }
+            FSTAT => {} // Read-only
+            FDEBUG => {
+                // W1C: write-1-to-clear sticky bits
+                // For SET alias: set bits. For CLR alias: clear bits.
+                // For normal write: W1C semantics.
+                match write_kind {
+                    WriteKind::Normal => self.fdebug &= !value,
+                    WriteKind::Set => self.fdebug |= value,
+                    WriteKind::Clr => self.fdebug &= !value,
+                    WriteKind::Xor => self.fdebug ^= value,
+                }
+            }
+            FLEVEL => {} // Read-only
+            o @ TXF0..=TXF3 if (o - TXF0) % 4 == 0 => {
+                let sm_idx = ((o - TXF0) / 4) as usize;
+                if !self.fifo[sm_idx].tx_push(value) {
+                    // TX overflow: set FDEBUG TXOVER sticky bit
+                    self.fdebug |= 1 << (16 + sm_idx);
+                }
+            }
+            RXF0..=RXF3 => {} // RXF is read-only (from CPU perspective)
+            IRQ => {
+                // W1C for IRQ flags
+                match write_kind {
+                    WriteKind::Normal => self.irq_flags &= !(value as u8),
+                    WriteKind::Set => self.irq_flags |= value as u8,
+                    WriteKind::Clr => self.irq_flags &= !(value as u8),
+                    WriteKind::Xor => self.irq_flags ^= value as u8,
+                }
+            }
+            IRQ_FORCE => {
+                // Force: set IRQ flags (OR into flags)
+                self.irq_flags |= value as u8;
+            }
+            INPUT_SYNC_BYPASS => {
+                self.input_sync_bypass = effective(self.input_sync_bypass);
+            }
+            DBG_PADOUT | DBG_PADOE | DBG_CFGINFO => {} // Read-only
+            o if o >= INSTR_MEM_BASE && o <= INSTR_MEM_END && (o - INSTR_MEM_BASE) % 4 == 0 => {
+                let idx = ((o - INSTR_MEM_BASE) / 4) as usize;
+                let current = self.instr_mem[idx] as u32;
+                self.instr_mem[idx] = effective(current) as u16;
+            }
+            o if o >= SM0_BASE && o < SM0_BASE + 4 * SM_STRIDE => {
+                let sm_offset = o - SM0_BASE;
+                let sm_idx = (sm_offset / SM_STRIDE) as usize;
+                let reg = sm_offset % SM_STRIDE;
+                self.write_sm_reg(sm_idx, reg, value, write_kind, current_tick);
+            }
+            INTR => {} // Read-only
+            IRQ0_INTE => self.irq_inte[0] = effective(self.irq_inte[0]) & 0xFFF,
+            IRQ0_INTF => {
+                // INTF is RW (force register): normal write overwrites.
+                self.irq_intf[0] = effective(self.irq_intf[0]) & 0xFFF;
+            }
+            IRQ1_INTE => self.irq_inte[1] = effective(self.irq_inte[1]) & 0xFFF,
+            IRQ1_INTF => {
+                self.irq_intf[1] = effective(self.irq_intf[1]) & 0xFFF;
+            }
+            _ => {}
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // FSTAT — FIFO status (read-only)
+    // -----------------------------------------------------------------------
+
+    fn read_fstat(&self) -> u32 {
+        // RP2040 FSTAT layout (from PAC / §3.7):
+        // bits[3:0]   = RXFULL  (per-SM RX FIFO full)
+        // bits[11:8]  = RXEMPTY (per-SM RX FIFO empty, reset = 0xF)
+        // bits[19:16] = TXFULL  (per-SM TX FIFO full)
+        // bits[27:24] = TXEMPTY (per-SM TX FIFO empty, reset = 0xF)
+        let mut val = 0u32;
+        for i in 0..4 {
+            if self.fifo[i].rx_full() {
+                val |= 1 << i; // RXFULL [3:0]
+            }
+            if self.fifo[i].rx_empty() {
+                val |= 1 << (8 + i); // RXEMPTY [11:8]
+            }
+            if self.fifo[i].tx_full() {
+                val |= 1 << (16 + i); // TXFULL [19:16]
+            }
+            if self.fifo[i].tx_empty() {
+                val |= 1 << (24 + i); // TXEMPTY [27:24]
+            }
+        }
+        val
+    }
+
+    // -----------------------------------------------------------------------
+    // FLEVEL — FIFO level (read-only)
+    // -----------------------------------------------------------------------
+
+    fn read_flevel(&self) -> u32 {
+        let mut val = 0u32;
+        for i in 0..4 {
+            let tx_level = self.fifo[i].tx_level() as u32 & 0xF;
+            let rx_level = self.fifo[i].rx_level() as u32 & 0xF;
+            val |= tx_level << (i * 8);
+            val |= rx_level << (i * 8 + 4);
+        }
+        val
+    }
+
+    // -----------------------------------------------------------------------
+    // INTR — raw interrupt status (read-only)
+    // -----------------------------------------------------------------------
+
+    fn read_intr(&self) -> u32 {
+        let mut val = 0u32;
+        // bits[11:8] = SM3..SM0 (state machine IRQ flags 0-3)
+        for i in 0..4 {
+            if self.irq_flags & (1 << i) != 0 {
+                val |= 1 << (8 + i);
+            }
+        }
+        // bits[7:4] = SM3..SM0 TXNFULL (TX FIFO not full)
+        for i in 0..4 {
+            if !self.fifo[i].tx_full() {
+                val |= 1 << (4 + i);
+            }
+        }
+        // bits[3:0] = SM3..SM0 RXNEMPTY (RX FIFO not empty)
+        for i in 0..4 {
+            if !self.fifo[i].rx_empty() {
+                val |= 1 << i;
+            }
+        }
+        val
+    }
+
+    // -----------------------------------------------------------------------
+    // Per-SM register read
+    // -----------------------------------------------------------------------
+
+    fn read_sm_reg(&self, sm_idx: usize, reg: u32) -> u32 {
+        match reg {
+            SM_CLKDIV => {
+                ((self.clkdiv[sm_idx].int as u32) << 16)
+                    | ((self.clkdiv[sm_idx].frac as u32) << 8)
+            }
+            SM_EXECCTRL => self.read_execctrl(sm_idx),
+            SM_SHIFTCTRL => self.read_shiftctrl(sm_idx),
+            SM_ADDR => self.sm[sm_idx].pc as u32,
+            SM_INSTR => {
+                // Returns the instruction currently being executed (at PC).
+                self.instr_mem[self.sm[sm_idx].pc as usize & 0x1F] as u32
+            }
+            SM_PINCTRL => self.read_pinctrl(sm_idx),
+            _ => 0,
+        }
+    }
+
+    fn read_execctrl(&self, sm_idx: usize) -> u32 {
+        let c = &self.sm_config[sm_idx];
+        let mut val = 0u32;
+        val |= (c.wrap_top as u32 & 0x1F) << 12;
+        val |= (c.wrap_bottom as u32 & 0x1F) << 7;
+        val |= (c.side_set_pindirs as u32) << 29;
+        val |= (self.side_en_hw[sm_idx] as u32) << 30; // SIDE_EN
+        // bit 31 = EXEC_STALLED: set when a forced/EXEC'd instruction is latched
+        if matches!(&self.sm[sm_idx].stall,
+            Some(super::execute::StallReason::ExecStall(_))
+            | Some(super::execute::StallReason::ExecIrqWait { .. }))
+        {
+            val |= 1 << 31;
+        }
+        val |= (c.jmp_pin as u32 & 0x1F) << 24;
+        // STATUS_SEL bit 4, STATUS_N bits 3:0
+        val |= (c.status_sel_rx as u32) << 4;
+        val |= c.status_n as u32 & 0xF;
+        // OUT_EN_SEL, INLINE_OUT_EN, OUT_STICKY not yet implemented
+        val
+    }
+
+    fn read_shiftctrl(&self, sm_idx: usize) -> u32 {
+        let c = &self.sm_config[sm_idx];
+        let mut val = 0u32;
+        // bits[31:25] = PULL_THRESH
+        val |= (c.pull_threshold as u32 & 0x1F) << 25;
+        // bits[24:20] = PUSH_THRESH
+        val |= (c.push_threshold as u32 & 0x1F) << 20;
+        // bit19 = OUT_SHIFTDIR (1=right)
+        val |= (c.out_shift_right as u32) << 19;
+        // bit18 = IN_SHIFTDIR (1=right)
+        val |= (c.in_shift_right as u32) << 18;
+        // bit17 = AUTOPULL
+        val |= (c.autopull as u32) << 17;
+        // bit16 = AUTOPUSH
+        val |= (c.autopush as u32) << 16;
+        // bits[15:14] = FJOIN_RX, FJOIN_TX (from fifo join state)
+        // We store join state in fifo; reconstruct from depths
+        val |= self.read_fjoin(sm_idx);
+        val
+    }
+
+    fn read_fjoin(&self, sm_idx: usize) -> u32 {
+        let tx_d = self.fifo[sm_idx].tx_depth_config();
+        let rx_d = self.fifo[sm_idx].rx_depth_config();
+        match (tx_d, rx_d) {
+            (8, _) => 1 << 30, // FJOIN_TX
+            (_, 8) => 1 << 31, // FJOIN_RX
+            _ => 0,
+        }
+    }
+
+    fn read_pinctrl(&self, sm_idx: usize) -> u32 {
+        let c = &self.sm_config[sm_idx];
+        let mut val = 0u32;
+        // bits[31:29] = SIDESET_COUNT (total bits including opt flag)
+        val |= (self.sideset_count_hw[sm_idx] as u32) << 29;
+        // bits[28:26] = SET_COUNT
+        val |= (c.set_count as u32 & 0x7) << 26;
+        // bits[25:20] = OUT_COUNT
+        val |= (c.out_count as u32 & 0x3F) << 20;
+        // bits[19:15] = IN_BASE
+        val |= (c.in_base as u32 & 0x1F) << 15;
+        // bits[14:10] = SIDESET_BASE
+        val |= (c.sideset_base as u32 & 0x1F) << 10;
+        // bits[9:5] = SET_BASE
+        val |= (c.set_base as u32 & 0x1F) << 5;
+        // bits[4:0] = OUT_BASE
+        val |= c.out_base as u32 & 0x1F;
+        val
+    }
+
+    // -----------------------------------------------------------------------
+    // Per-SM register write
+    // -----------------------------------------------------------------------
+
+    fn write_sm_reg(
+        &mut self,
+        sm_idx: usize,
+        reg: u32,
+        value: u32,
+        write_kind: WriteKind,
+        _current_tick: Tick,
+    ) {
+        match reg {
+            SM_CLKDIV => {
+                let v = if write_kind == WriteKind::Normal {
+                    value
+                } else {
+                    write_kind.apply(self.read_sm_reg(sm_idx, SM_CLKDIV), value)
+                };
+                self.clkdiv[sm_idx].int = (v >> 16) as u16;
+                self.clkdiv[sm_idx].frac = (v >> 8) as u8;
+                // RP2040: divisor writes take effect immediately. Recompute next_due
+                // for enabled SMs based on the new divider period.
+                if self.sm_enabled(sm_idx) {
+                    let period = self.clkdiv[sm_idx].period_ticks();
+                    self.reschedule_sm(sm_idx, _current_tick, period);
+                }
+            }
+            SM_EXECCTRL => {
+                let v = if write_kind == WriteKind::Normal {
+                    value
+                } else {
+                    write_kind.apply(self.read_execctrl(sm_idx), value)
+                };
+                self.write_execctrl(sm_idx, v);
+            }
+            SM_SHIFTCTRL => {
+                let v = if write_kind == WriteKind::Normal {
+                    value
+                } else {
+                    write_kind.apply(self.read_shiftctrl(sm_idx), value)
+                };
+                self.write_shiftctrl(sm_idx, v);
+            }
+            SM_ADDR => {} // Read-only (PC)
+            SM_INSTR => {
+                // Write triggers forced execution. Works even when SM is disabled
+                // (SDK uses this for pre-enable configuration like SET PINDIRS).
+                let raw = value as u16;
+                let mut pending = GpioPending::new();
+                let gpio_in = self.last_gpio_in();
+                let result = super::execute::exec_forced(
+                    &mut self.sm[sm_idx],
+                    &self.sm_config[sm_idx],
+                    raw,
+                    &mut self.fifo[sm_idx],
+                    &mut self.irq_flags,
+                    &mut pending,
+                    gpio_in,
+                    sm_idx as u8,
+                );
+                // Commit any GPIO changes from forced execution immediately.
+                self.commit_gpio(&pending);
+                // Handle RX drop (non-blocking PUSH to full FIFO)
+                if matches!(result, super::execute::ExecResult::OkRxDrop) {
+                    self.fdebug |= 1 << sm_idx; // RXSTALL
+                }
+                // If the forced instruction stalled, set FDEBUG bits and latch.
+                if let super::execute::ExecResult::Stall(ref reason) = result {
+                    match reason {
+                        super::execute::StallReason::PullEmpty => {
+                            self.fdebug |= 1 << (24 + sm_idx); // TXSTALL
+                        }
+                        super::execute::StallReason::PushFull => {
+                            self.fdebug |= 1 << sm_idx; // RXSTALL
+                        }
+                        _ => {}
+                    }
+                    // For IrqWait stalls: use ExecIrqWait so the retry path
+                    // checks the flag without re-executing (which would re-set it)
+                    // and does NOT advance PC on resume (forced instruction).
+                    if let super::execute::StallReason::IrqWait(irq_num) = reason {
+                        self.sm[sm_idx].stall =
+                            Some(super::execute::StallReason::ExecIrqWait { raw, irq_num: *irq_num });
+                    } else {
+                        self.sm[sm_idx].stall =
+                            Some(super::execute::StallReason::ExecStall(raw));
+                    }
+                }
+            }
+            SM_PINCTRL => {
+                let v = if write_kind == WriteKind::Normal {
+                    value
+                } else {
+                    write_kind.apply(self.read_pinctrl(sm_idx), value)
+                };
+                self.write_pinctrl(sm_idx, v);
+            }
+            _ => {}
+        }
+    }
+
+    fn write_execctrl(&mut self, sm_idx: usize, value: u32) {
+        let c = &mut self.sm_config[sm_idx];
+        c.wrap_top = ((value >> 12) & 0x1F) as u8;
+        c.wrap_bottom = ((value >> 7) & 0x1F) as u8;
+        c.side_set_pindirs = (value >> 29) & 1 != 0;
+        self.side_en_hw[sm_idx] = (value >> 30) & 1 != 0;
+        c.jmp_pin = ((value >> 24) & 0x1F) as u8;
+        c.status_sel_rx = (value >> 4) & 1 != 0;
+        c.status_n = (value & 0xF) as u8;
+
+        self.recompute_sideset(sm_idx);
+    }
+
+    fn write_shiftctrl(&mut self, sm_idx: usize, value: u32) {
+        let c = &mut self.sm_config[sm_idx];
+        c.pull_threshold = ((value >> 25) & 0x1F) as u8;
+        c.push_threshold = ((value >> 20) & 0x1F) as u8;
+        c.out_shift_right = (value >> 19) & 1 != 0;
+        c.in_shift_right = (value >> 18) & 1 != 0;
+        c.autopull = (value >> 17) & 1 != 0;
+        c.autopush = (value >> 16) & 1 != 0;
+        // FJOIN_RX (bit31), FJOIN_TX (bit30)
+        let join_rx = (value >> 31) & 1 != 0;
+        let join_tx = (value >> 30) & 1 != 0;
+        self.fifo[sm_idx].set_join(join_tx, join_rx);
+    }
+
+    fn write_pinctrl(&mut self, sm_idx: usize, value: u32) {
+        let c = &mut self.sm_config[sm_idx];
+        self.sideset_count_hw[sm_idx] = ((value >> 29) & 0x7) as u8;
+        c.set_count = ((value >> 26) & 0x7) as u8;
+        c.out_count = ((value >> 20) & 0x3F) as u8;
+        c.in_base = ((value >> 15) & 0x1F) as u8;
+        c.sideset_base = ((value >> 10) & 0x1F) as u8;
+        c.set_base = ((value >> 5) & 0x1F) as u8;
+        c.out_base = (value & 0x1F) as u8;
+
+        self.recompute_sideset(sm_idx);
+    }
+
+    /// Recompute SmConfig.side_set from hardware SIDESET_COUNT and SIDE_EN.
+    ///
+    /// PINCTRL.SIDESET_COUNT is the total bits used in the delay/side-set field.
+    /// EXECCTRL.SIDE_EN controls whether one of those bits is an enable flag.
+    /// When SIDESET_COUNT=0, side-set is entirely disabled regardless of SIDE_EN.
+    fn recompute_sideset(&mut self, sm_idx: usize) {
+        let total = self.sideset_count_hw[sm_idx];
+        let side_en = self.side_en_hw[sm_idx];
+        let c = &mut self.sm_config[sm_idx];
+        if total == 0 {
+            c.side_set.count = 0;
+            c.side_set.optional = false;
+        } else if side_en {
+            c.side_set.count = total.saturating_sub(1);
+            c.side_set.optional = true;
+        } else {
+            c.side_set.count = total;
+            c.side_set.optional = false;
+        }
+    }
+}
+
+// ===========================================================================
+// Tests
+// ===========================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::instruction::*;
+    use essiun_core::bus::WriteKind;
+    use essiun_core::time::Tick;
+
+    fn normal_write(pio: &mut PioBlock, offset: u32, value: u32) {
+        pio.write_reg(offset, value, WriteKind::Normal, Tick::ZERO);
+    }
+
+    // -----------------------------------------------------------------------
+    // Basic register read/write round-trip
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn ctrl_readback() {
+        let mut pio = PioBlock::new();
+        // Enable SM0 and SM2
+        normal_write(&mut pio, CTRL, 0x05);
+        assert_eq!(pio.read_reg(CTRL) & 0xF, 0x05);
+    }
+
+    #[test]
+    fn fstat_default_all_empty() {
+        let pio = PioBlock::new();
+        let fstat = pio.read_reg(FSTAT);
+        // Reset value: RXEMPTY[11:8]=0xF, TXEMPTY[27:24]=0xF → 0x0F00_0F00
+        assert_eq!(fstat, 0x0F00_0F00);
+        // No full flags
+        assert_eq!(fstat & 0x000F_000F, 0);
+    }
+
+    #[test]
+    fn txf_write_updates_fstat_and_flevel() {
+        let mut pio = PioBlock::new();
+        // Write to TXF0
+        normal_write(&mut pio, TXF0, 0xDEADBEEF);
+        // FSTAT: TXEMPTY bit for SM0 should be clear (bit 24)
+        let fstat = pio.read_reg(FSTAT);
+        assert_eq!(fstat & (1 << 24), 0, "TX0 should not be empty");
+        // FLEVEL: TX0 level = 1
+        let flevel = pio.read_reg(FLEVEL);
+        assert_eq!(flevel & 0xF, 1);
+    }
+
+    #[test]
+    fn txf_overflow_sets_fdebug() {
+        let mut pio = PioBlock::new();
+        // Fill TX0 FIFO (depth 4)
+        for i in 0..4 {
+            normal_write(&mut pio, TXF0, i);
+        }
+        assert_eq!(pio.read_reg(FDEBUG) & (1 << 16), 0, "no overflow yet");
+        // 5th write overflows
+        normal_write(&mut pio, TXF0, 99);
+        assert_ne!(pio.read_reg(FDEBUG) & (1 << 16), 0, "TXOVER[0] set");
+        // W1C to clear
+        normal_write(&mut pio, FDEBUG, 1 << 16);
+        assert_eq!(pio.read_reg(FDEBUG) & (1 << 16), 0, "TXOVER[0] cleared");
+    }
+
+    #[test]
+    fn rxf_read_pops_fifo() {
+        let mut pio = PioBlock::new();
+        // Push directly to RX FIFO for SM1
+        pio.fifo[1].rx_push(0x42);
+        pio.fifo[1].rx_push(0x43);
+        // Read via register (destructive)
+        let val = pio.read_reg_mut(RXF0 + 4); // RXF1
+        assert_eq!(val, 0x42);
+        let val = pio.read_reg_mut(RXF0 + 4);
+        assert_eq!(val, 0x43);
+    }
+
+    #[test]
+    fn rxf_underflow_sets_fdebug() {
+        let mut pio = PioBlock::new();
+        // Read from empty RX FIFO
+        let val = pio.read_reg_mut(RXF0);
+        assert_eq!(val, 0);
+        assert_ne!(pio.read_reg(FDEBUG) & (1 << 8), 0, "RXUNDER[0] set");
+    }
+
+    #[test]
+    fn irq_flags_w1c() {
+        let mut pio = PioBlock::new();
+        pio.irq_flags = 0b10101010;
+        assert_eq!(pio.read_reg(IRQ), 0xAA);
+        // W1C: clear bits 1 and 3
+        normal_write(&mut pio, IRQ, 0b00001010);
+        assert_eq!(pio.irq_flags, 0b10100000);
+    }
+
+    #[test]
+    fn irq_force() {
+        let mut pio = PioBlock::new();
+        normal_write(&mut pio, IRQ_FORCE, 0x05);
+        assert_eq!(pio.irq_flags, 0x05);
+    }
+
+    #[test]
+    fn dbg_cfginfo() {
+        let pio = PioBlock::new();
+        let info = pio.read_reg(DBG_CFGINFO);
+        assert_eq!((info >> 16) & 0xFFFF, 32); // IMEM_SIZE
+        assert_eq!((info >> 8) & 0xF, 4);      // SM_COUNT
+        assert_eq!(info & 0x3F, 4);            // FIFO_DEPTH
+    }
+
+    #[test]
+    fn instr_mem_write_read() {
+        let mut pio = PioBlock::new();
+        normal_write(&mut pio, INSTR_MEM_BASE, 0xE001); // SET PINS, 1
+        normal_write(&mut pio, INSTR_MEM_BASE + 4, 0x0000); // JMP 0
+        assert_eq!(pio.read_reg(INSTR_MEM_BASE), 0xE001);
+        assert_eq!(pio.read_reg(INSTR_MEM_BASE + 4), 0x0000);
+        assert_eq!(pio.instr_mem[0], 0xE001);
+    }
+
+    // -----------------------------------------------------------------------
+    // SM config registers
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn sm_clkdiv_roundtrip() {
+        let mut pio = PioBlock::new();
+        // Set SM0 CLKDIV: int=125, frac=0
+        let clkdiv_val = (125u32 << 16) | (0u32 << 8);
+        normal_write(&mut pio, SM0_BASE + SM_CLKDIV, clkdiv_val);
+        assert_eq!(pio.clkdiv[0].int, 125);
+        assert_eq!(pio.clkdiv[0].frac, 0);
+        assert_eq!(pio.read_reg(SM0_BASE + SM_CLKDIV), clkdiv_val);
+    }
+
+    #[test]
+    fn sm_execctrl_roundtrip() {
+        let mut pio = PioBlock::new();
+        // wrap_top=15, wrap_bottom=3, jmp_pin=7, side_set_pindirs=true
+        let val = (1u32 << 29) | (7u32 << 24) | (15u32 << 12) | (3u32 << 7);
+        normal_write(&mut pio, SM0_BASE + SM_EXECCTRL, val);
+        assert_eq!(pio.sm_config[0].wrap_top, 15);
+        assert_eq!(pio.sm_config[0].wrap_bottom, 3);
+        assert_eq!(pio.sm_config[0].jmp_pin, 7);
+        assert!(pio.sm_config[0].side_set_pindirs);
+        assert_eq!(pio.read_reg(SM0_BASE + SM_EXECCTRL), val);
+    }
+
+    #[test]
+    fn sm_shiftctrl_roundtrip() {
+        let mut pio = PioBlock::new();
+        // autopush=true, autopull=true, in_shift_right=false, out_shift_right=true,
+        // push_thresh=8, pull_thresh=32 (encoded as 0)
+        let val = (0u32 << 25)  // pull_thresh=0 (means 32)
+            | (8u32 << 20)      // push_thresh=8
+            | (1u32 << 19)      // out_shift_right
+            | (0u32 << 18)      // in_shift_right=false
+            | (1u32 << 17)      // autopull
+            | (1u32 << 16);     // autopush
+        normal_write(&mut pio, SM0_BASE + SM_SHIFTCTRL, val);
+        assert!(pio.sm_config[0].autopush);
+        assert!(pio.sm_config[0].autopull);
+        assert!(!pio.sm_config[0].in_shift_right);
+        assert!(pio.sm_config[0].out_shift_right);
+        assert_eq!(pio.sm_config[0].push_threshold, 8);
+        assert_eq!(pio.sm_config[0].pull_threshold, 0); // 0 = 32
+        assert_eq!(pio.read_reg(SM0_BASE + SM_SHIFTCTRL), val);
+    }
+
+    #[test]
+    fn sm_pinctrl_roundtrip() {
+        let mut pio = PioBlock::new();
+        // sideset_count=2, set_count=5, out_count=1, in_base=10,
+        // sideset_base=20, set_base=15, out_base=25
+        let val = (2u32 << 29) | (5u32 << 26) | (1u32 << 20)
+            | (10u32 << 15) | (20u32 << 10) | (15u32 << 5) | 25u32;
+        normal_write(&mut pio, SM0_BASE + SM_PINCTRL, val);
+        assert_eq!(pio.sm_config[0].set_count, 5);
+        assert_eq!(pio.sm_config[0].out_count, 1);
+        assert_eq!(pio.sm_config[0].in_base, 10);
+        assert_eq!(pio.sm_config[0].sideset_base, 20);
+        assert_eq!(pio.sm_config[0].set_base, 15);
+        assert_eq!(pio.sm_config[0].out_base, 25);
+        assert_eq!(pio.read_reg(SM0_BASE + SM_PINCTRL), val);
+    }
+
+    #[test]
+    fn sm_addr_returns_pc() {
+        let mut pio = PioBlock::new();
+        pio.sm[2].pc = 17;
+        assert_eq!(pio.read_reg(SM0_BASE + 2 * SM_STRIDE + SM_ADDR), 17);
+    }
+
+    #[test]
+    fn sm1_register_stride() {
+        let mut pio = PioBlock::new();
+        // Write SM1 CLKDIV
+        let clkdiv_val = (250u32 << 16) | (128u32 << 8);
+        normal_write(&mut pio, SM0_BASE + SM_STRIDE + SM_CLKDIV, clkdiv_val);
+        assert_eq!(pio.clkdiv[1].int, 250);
+        assert_eq!(pio.clkdiv[1].frac, 128);
+        // SM0 unchanged
+        assert_eq!(pio.clkdiv[0].int, 1);
+    }
+
+    // -----------------------------------------------------------------------
+    // SM_INSTR forced execution
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn sm_instr_forced_exec_set_pindirs() {
+        let mut pio = PioBlock::new();
+        // Configure SM0 set_base=0, set_count=1
+        let pinctrl = (0u32 << 29) | (1u32 << 26) | (0u32 << 5);
+        normal_write(&mut pio, SM0_BASE + SM_PINCTRL, pinctrl);
+        // Force execute SET PINDIRS, 1 (even though SM is disabled)
+        let set_pindirs_1 = encode(
+            &PioInstruction {
+                opcode: Opcode::Set { destination: SetDestination::Pindirs, data: 1 },
+                delay: 0,
+                side_set: None,
+            },
+            SideSetConfig::none(),
+        );
+        normal_write(&mut pio, SM0_BASE + SM_INSTR, set_pindirs_1 as u32);
+        // GPIO OE should reflect the forced instruction
+        assert_ne!(pio.gpio_oe() & 1, 0, "pin 0 OE should be set");
+    }
+
+    #[test]
+    fn sm_instr_forced_exec_disabled_sm() {
+        let mut pio = PioBlock::new();
+        // SM not enabled — forced exec should still work
+        assert!(!pio.sm_enabled(0));
+        let set_x_5 = encode(
+            &PioInstruction {
+                opcode: Opcode::Set { destination: SetDestination::X, data: 5 },
+                delay: 0,
+                side_set: None,
+            },
+            SideSetConfig::none(),
+        );
+        normal_write(&mut pio, SM0_BASE + SM_INSTR, set_x_5 as u32);
+        assert_eq!(pio.sm[0].x, 5);
+    }
+
+    // -----------------------------------------------------------------------
+    // SET/CLR/XOR alias handling
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn set_alias_on_irq_inte() {
+        let mut pio = PioBlock::new();
+        // Normal write to set some bits
+        pio.write_reg(IRQ0_INTE, 0x00F, WriteKind::Normal, Tick::ZERO);
+        assert_eq!(pio.read_reg(IRQ0_INTE), 0x00F);
+        // SET alias: OR in more bits
+        pio.write_reg(IRQ0_INTE, 0x0F0, WriteKind::Set, Tick::ZERO);
+        assert_eq!(pio.read_reg(IRQ0_INTE), 0x0FF);
+        // CLR alias: clear some bits
+        pio.write_reg(IRQ0_INTE, 0x00F, WriteKind::Clr, Tick::ZERO);
+        assert_eq!(pio.read_reg(IRQ0_INTE), 0x0F0);
+    }
+
+    // -----------------------------------------------------------------------
+    // Interrupt registers
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn intr_reflects_fifo_and_irq_state() {
+        let mut pio = PioBlock::new();
+        // Push to RX FIFO of SM0 — should set RXNEMPTY bit 0
+        pio.fifo[0].rx_push(42);
+        let intr = pio.read_reg(INTR);
+        assert_ne!(intr & 1, 0, "RXNEMPTY[0]");
+        // All TX not full initially — bits[7:4] should be 0xF
+        assert_eq!(intr & 0xF0, 0xF0, "TXNFULL all set");
+        // Set IRQ flag 2 — should appear in bits[11:8]
+        pio.irq_flags = 0x04;
+        let intr = pio.read_reg(INTR);
+        assert_ne!(intr & (1 << 10), 0, "SM_IRQ[2]");
+    }
+
+    #[test]
+    fn ints_masks_intr() {
+        let mut pio = PioBlock::new();
+        // Enable TXNFULL[0] interrupt (bit 4)
+        pio.write_reg(IRQ0_INTE, 1 << 4, WriteKind::Normal, Tick::ZERO);
+        // TX0 is empty (not full) — TXNFULL should be asserted
+        let ints = pio.read_reg(IRQ0_INTS);
+        assert_ne!(ints & (1 << 4), 0, "TXNFULL[0] masked through");
+        // RXNEMPTY[0] not enabled — should not appear
+        assert_eq!(ints & 1, 0, "RXNEMPTY[0] masked out");
+    }
+
+    // -----------------------------------------------------------------------
+    // FIFO join via SHIFTCTRL
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn shiftctrl_fjoin_tx() {
+        let mut pio = PioBlock::new();
+        // Set FJOIN_TX (bit 30)
+        let val = 1u32 << 30;
+        normal_write(&mut pio, SM0_BASE + SM_SHIFTCTRL, val);
+        // TX FIFO should now have depth 8
+        for i in 0..8 {
+            assert!(pio.fifo[0].tx_push(i), "push {} should succeed", i);
+        }
+        assert!(pio.fifo[0].tx_full());
+        // Readback
+        assert_eq!(pio.read_reg(SM0_BASE + SM_SHIFTCTRL) & (1 << 30), 1 << 30);
+    }
+
+    // -----------------------------------------------------------------------
+    // TXF → SM → RXF end-to-end via register interface
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn txf_to_sm_to_rxf_via_registers() {
+        let mut pio = PioBlock::new();
+        // Program: PULL block (addr 0), MOV ISR OSR (addr 1),
+        //          PUSH noblock (addr 2), JMP 0 (addr 3)
+        // PULL puts TX FIFO data into OSR.
+        // MOV ISR, OSR copies it to ISR.
+        // PUSH pushes ISR to RX FIFO.
+        let pull_block = encode(
+            &PioInstruction {
+                opcode: Opcode::Pull { if_empty: false, block: true },
+                delay: 0, side_set: None,
+            },
+            SideSetConfig::none(),
+        );
+        let mov_isr_osr = encode(
+            &PioInstruction {
+                opcode: Opcode::Mov {
+                    destination: MovDestination::Isr,
+                    op: MovOp::None,
+                    source: MovSource::Osr,
+                },
+                delay: 0, side_set: None,
+            },
+            SideSetConfig::none(),
+        );
+        let push_noblock = encode(
+            &PioInstruction {
+                opcode: Opcode::Push { if_full: false, block: false },
+                delay: 0, side_set: None,
+            },
+            SideSetConfig::none(),
+        );
+        let jmp_0 = encode(
+            &PioInstruction {
+                opcode: Opcode::Jmp { condition: JmpCondition::Always, address: 0 },
+                delay: 0, side_set: None,
+            },
+            SideSetConfig::none(),
+        );
+
+        // Write program via INSTR_MEM registers
+        normal_write(&mut pio, INSTR_MEM_BASE, pull_block as u32);
+        normal_write(&mut pio, INSTR_MEM_BASE + 4, mov_isr_osr as u32);
+        normal_write(&mut pio, INSTR_MEM_BASE + 8, push_noblock as u32);
+        normal_write(&mut pio, INSTR_MEM_BASE + 12, jmp_0 as u32);
+
+        // Configure SM0: wrap_top=3, wrap_bottom=0
+        let execctrl = (3u32 << 12) | (0u32 << 7);
+        normal_write(&mut pio, SM0_BASE + SM_EXECCTRL, execctrl);
+
+        // Push data to TXF0 via register
+        normal_write(&mut pio, TXF0, 0xCAFEBABE);
+
+        // Enable SM0
+        pio.set_ctrl(0x01, Tick(0));
+
+        // Step: PULL (TX FIFO → OSR)
+        pio.step(Tick(1), 0);
+        // Step: MOV ISR, OSR
+        pio.step(Tick(2), 0);
+        // Step: PUSH (ISR → RX FIFO)
+        pio.step(Tick(3), 0);
+
+        // Read RXF0 via register
+        let rx_val = pio.read_reg_mut(RXF0);
+        assert_eq!(rx_val, 0xCAFEBABE);
+    }
+
+    // -----------------------------------------------------------------------
+    // DBG_PADOUT / DBG_PADOE
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn dbg_padout_reflects_gpio_state() {
+        let mut pio = PioBlock::new();
+        // Configure SM0: set_base=5, set_count=1
+        let pinctrl = (1u32 << 26) | (5u32 << 5);
+        normal_write(&mut pio, SM0_BASE + SM_PINCTRL, pinctrl);
+        // Program: SET PINS, 1
+        let set_pins_1 = encode(
+            &PioInstruction {
+                opcode: Opcode::Set { destination: SetDestination::Pins, data: 1 },
+                delay: 0, side_set: None,
+            },
+            SideSetConfig::none(),
+        );
+        normal_write(&mut pio, INSTR_MEM_BASE, set_pins_1 as u32);
+        // Enable SM0
+        pio.set_ctrl(0x01, Tick(0));
+        pio.step(Tick(1), 0);
+        // DBG_PADOUT should show pin 5 high
+        assert_ne!(pio.read_reg(DBG_PADOUT) & (1 << 5), 0);
+    }
+
+    // -----------------------------------------------------------------------
+    // F1: SM_RESTART preserves PC, OSR data, FIFO
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn sm_restart_preserves_pc_osr_fifo() {
+        let mut pio = PioBlock::new();
+        pio.sm[0].pc = 5;
+        pio.sm[0].osr = 0xDEAD;
+        pio.sm[0].isr = 0xBEEF;
+        pio.fifo[0].tx_push(42);
+        // SM_RESTART via CTRL (bit4 = SM0 restart, bit0 = SM0 enable)
+        pio.set_ctrl(0x11, Tick(0));
+        assert_eq!(pio.sm[0].pc, 5, "PC preserved");
+        assert_eq!(pio.sm[0].osr, 0xDEAD, "OSR data preserved");
+        assert_eq!(pio.sm[0].isr, 0, "ISR data cleared by restart");
+        assert!(!pio.fifo[0].tx_empty(), "FIFO preserved");
+        // Shift counts are reset
+        assert_eq!(pio.sm[0].isr_shift_count, 0);
+        assert_eq!(pio.sm[0].osr_shift_count, 32);
+    }
+
+    // -----------------------------------------------------------------------
+    // F2: SM_INSTR stall is latched
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn sm_instr_stall_latched() {
+        let mut pio = PioBlock::new();
+        // Force execute PULL block on empty TX FIFO → should stall
+        let pull_block = encode(
+            &PioInstruction {
+                opcode: Opcode::Pull { if_empty: false, block: true },
+                delay: 0, side_set: None,
+            },
+            SideSetConfig::none(),
+        );
+        normal_write(&mut pio, SM0_BASE + SM_INSTR, pull_block as u32);
+        assert!(pio.sm[0].stall.is_some(), "stall should be latched");
+    }
+
+    // -----------------------------------------------------------------------
+    // F4: IRQ0_INTF is RW (not W1C)
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn intf_normal_write_is_rw() {
+        let mut pio = PioBlock::new();
+        // Normal write should set the value
+        pio.write_reg(IRQ0_INTF, 0x05, WriteKind::Normal, Tick::ZERO);
+        assert_eq!(pio.read_reg(IRQ0_INTF), 0x05);
+        // Write again — overwrites, not W1C
+        pio.write_reg(IRQ0_INTF, 0x0A, WriteKind::Normal, Tick::ZERO);
+        assert_eq!(pio.read_reg(IRQ0_INTF), 0x0A);
+        // INTS should reflect forced bits
+        let ints = pio.read_reg(IRQ0_INTS);
+        assert_ne!(ints & 0x0A, 0, "INTF bits should appear in INTS");
+    }
+
+    // -----------------------------------------------------------------------
+    // F5: SIDE_EN round-trip via EXECCTRL
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn side_en_roundtrip() {
+        let mut pio = PioBlock::new();
+        // Set SIDE_EN (bit30) + wrap_top=7, wrap_bottom=2
+        let val = (1u32 << 30) | (7u32 << 12) | (2u32 << 7);
+        normal_write(&mut pio, SM0_BASE + SM_EXECCTRL, val);
+        // With SIDESET_COUNT=0, optional is false for decode (no side-set bits)
+        assert!(!pio.sm_config[0].side_set.optional, "optional false when sideset_count=0");
+        assert_eq!(pio.sm_config[0].side_set.total_bits(), 0, "total_bits=0");
+        // But hardware SIDE_EN bit is readable
+        let readback = pio.read_reg(SM0_BASE + SM_EXECCTRL);
+        assert_ne!(readback & (1 << 30), 0, "SIDE_EN bit readable");
+        // Now set PINCTRL with SIDESET_COUNT=2 (total bits)
+        // With SIDE_EN=1: optional=true, data bits = 2-1 = 1
+        let pinctrl = (2u32 << 29) | (1u32 << 26);
+        normal_write(&mut pio, SM0_BASE + SM_PINCTRL, pinctrl);
+        assert_eq!(pio.sm_config[0].side_set.count, 1, "data bits = total - 1 when optional");
+        assert!(pio.sm_config[0].side_set.optional, "optional true when sideset_count>0 and SIDE_EN");
+    }
+
+    // -----------------------------------------------------------------------
+    // F6: FDEBUG TXSTALL/RXSTALL
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn fdebug_txstall_on_pull_empty() {
+        let mut pio = PioBlock::new();
+        // Program: PULL block (will stall on empty TX FIFO)
+        let pull_block = encode(
+            &PioInstruction {
+                opcode: Opcode::Pull { if_empty: false, block: true },
+                delay: 0, side_set: None,
+            },
+            SideSetConfig::none(),
+        );
+        normal_write(&mut pio, INSTR_MEM_BASE, pull_block as u32);
+        pio.set_ctrl(0x01, Tick(0));
+        pio.step(Tick(1), 0);
+        // TXSTALL bit for SM0 (bit 24)
+        assert_ne!(pio.read_reg(FDEBUG) & (1 << 24), 0, "TXSTALL[0] should be set");
+    }
+
+    // -----------------------------------------------------------------------
+    // CR1: SIDE_EN recomputes side-set width
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn side_en_recomputes_sideset_count() {
+        let mut pio = PioBlock::new();
+        // First set PINCTRL: SIDESET_COUNT=2 (total bits), no SIDE_EN yet
+        let pinctrl = (2u32 << 29) | (1u32 << 26);
+        normal_write(&mut pio, SM0_BASE + SM_PINCTRL, pinctrl);
+        assert_eq!(pio.sm_config[0].side_set.count, 2, "non-optional: count = total");
+        assert!(!pio.sm_config[0].side_set.optional);
+
+        // Now enable SIDE_EN via EXECCTRL — should recompute count to 1
+        let execctrl = 1u32 << 30;
+        normal_write(&mut pio, SM0_BASE + SM_EXECCTRL, execctrl);
+        assert!(pio.sm_config[0].side_set.optional);
+        assert_eq!(pio.sm_config[0].side_set.count, 1, "enabling SIDE_EN: count = total - 1");
+
+        // PINCTRL readback should still show SIDESET_COUNT = 2
+        let readback = pio.read_reg(SM0_BASE + SM_PINCTRL);
+        assert_eq!((readback >> 29) & 0x7, 2, "SIDESET_COUNT unchanged in PINCTRL");
+
+        // EXECCTRL readback should show SIDE_EN=1
+        let readback_exec = pio.read_reg(SM0_BASE + SM_EXECCTRL);
+        assert_ne!(readback_exec & (1 << 30), 0, "SIDE_EN readable");
+
+        // Disable SIDE_EN — should recompute count back to 2
+        let execctrl_no_side_en = 0u32;
+        normal_write(&mut pio, SM0_BASE + SM_EXECCTRL, execctrl_no_side_en);
+        assert!(!pio.sm_config[0].side_set.optional);
+        assert_eq!(pio.sm_config[0].side_set.count, 2, "disabling SIDE_EN: count = total");
+    }
+
+    // -----------------------------------------------------------------------
+    // CR2: SM_INSTR uses live GPIO input
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn sm_instr_uses_last_gpio_in() {
+        let mut pio = PioBlock::new();
+        // Simulate a step with gpio_in = 0x20 (pin 5 high)
+        // No SMs enabled, but this updates last_gpio_in
+        pio.step(Tick(0), 0x20);
+
+        // Configure SM0: jmp_pin = 5
+        let execctrl = (5u32 << 24) | (31u32 << 12);
+        normal_write(&mut pio, SM0_BASE + SM_EXECCTRL, execctrl);
+
+        // Force execute JMP PIN, 10 — should jump because pin 5 is high
+        let jmp_pin_10 = encode(
+            &PioInstruction {
+                opcode: Opcode::Jmp { condition: JmpCondition::Pin, address: 10 },
+                delay: 0, side_set: None,
+            },
+            SideSetConfig::none(),
+        );
+        normal_write(&mut pio, SM0_BASE + SM_INSTR, jmp_pin_10 as u32);
+        assert_eq!(pio.sm[0].pc, 10, "JMP PIN should see pin 5 high from last_gpio_in");
+    }
+
+    // -----------------------------------------------------------------------
+    // CR3: Forced PULL sets FDEBUG TXSTALL
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn forced_pull_sets_fdebug_txstall() {
+        let mut pio = PioBlock::new();
+        let pull_block = encode(
+            &PioInstruction {
+                opcode: Opcode::Pull { if_empty: false, block: true },
+                delay: 0, side_set: None,
+            },
+            SideSetConfig::none(),
+        );
+        // Force execute PULL block on empty TX FIFO
+        normal_write(&mut pio, SM0_BASE + SM_INSTR, pull_block as u32);
+        // TXSTALL should be set for forced instructions too
+        assert_ne!(pio.read_reg(FDEBUG) & (1 << 24), 0, "TXSTALL[0] from forced PULL");
+        // Stall should be latched as ExecStall
+        assert!(pio.sm[0].stall.is_some());
+    }
+
+    // -----------------------------------------------------------------------
+    // CR4: INSTR_MEM alias writes
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn instr_mem_set_alias() {
+        let mut pio = PioBlock::new();
+        // Normal write: set instruction to 0xE001
+        normal_write(&mut pio, INSTR_MEM_BASE, 0xE001);
+        assert_eq!(pio.instr_mem[0], 0xE001);
+        // SET alias: OR in bits
+        pio.write_reg(INSTR_MEM_BASE, 0x0010, WriteKind::Set, Tick::ZERO);
+        assert_eq!(pio.instr_mem[0], 0xE011, "SET should OR bits");
+        // CLR alias: clear bits
+        pio.write_reg(INSTR_MEM_BASE, 0x0001, WriteKind::Clr, Tick::ZERO);
+        assert_eq!(pio.instr_mem[0], 0xE010, "CLR should clear bits");
+        // XOR alias
+        pio.write_reg(INSTR_MEM_BASE, 0x00FF, WriteKind::Xor, Tick::ZERO);
+        assert_eq!(pio.instr_mem[0], 0xE0EF, "XOR should flip bits");
+    }
+
+    // -----------------------------------------------------------------------
+    // CR2-1: EXEC_STALLED bit in EXECCTRL reads
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn exec_stalled_bit_in_execctrl() {
+        let mut pio = PioBlock::new();
+        // No stall initially
+        assert_eq!(pio.read_reg(SM0_BASE + SM_EXECCTRL) & (1 << 31), 0, "no EXEC_STALLED");
+        // Force a PULL block on empty TX → stall → ExecStall latched
+        let pull_block = encode(
+            &PioInstruction {
+                opcode: Opcode::Pull { if_empty: false, block: true },
+                delay: 0, side_set: None,
+            },
+            SideSetConfig::none(),
+        );
+        normal_write(&mut pio, SM0_BASE + SM_INSTR, pull_block as u32);
+        assert_ne!(
+            pio.read_reg(SM0_BASE + SM_EXECCTRL) & (1 << 31), 0,
+            "EXEC_STALLED should be set"
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // CR2-2: SHIFTCTRL write doesn't flush FIFOs when join mode unchanged
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn shiftctrl_write_preserves_fifo_when_join_unchanged() {
+        let mut pio = PioBlock::new();
+        // Push data to TX FIFO
+        normal_write(&mut pio, TXF0, 0xDEAD);
+        assert_eq!(pio.fifo[0].tx_level(), 1);
+        // Write SHIFTCTRL changing only autopush (no FJOIN change)
+        let val = 1u32 << 16; // AUTOPUSH only
+        normal_write(&mut pio, SM0_BASE + SM_SHIFTCTRL, val);
+        assert!(pio.sm_config[0].autopush);
+        assert_eq!(pio.fifo[0].tx_level(), 1, "TX FIFO should be preserved");
+    }
+
+    // -----------------------------------------------------------------------
+    // CR2-4: SIDESET_COUNT=0 with SIDE_EN=1 gives total_bits=0
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn sideset_count_zero_with_side_en_gives_zero_total_bits() {
+        let mut pio = PioBlock::new();
+        // Set SIDE_EN=1 via EXECCTRL
+        let execctrl = 1u32 << 30;
+        normal_write(&mut pio, SM0_BASE + SM_EXECCTRL, execctrl);
+        // Set PINCTRL SIDESET_COUNT=0
+        let pinctrl = 0u32; // all zeros
+        normal_write(&mut pio, SM0_BASE + SM_PINCTRL, pinctrl);
+        // total_bits should be 0 (no side-set at all, full 5-bit delay)
+        assert_eq!(pio.sm_config[0].side_set.total_bits(), 0);
+        assert_eq!(pio.sm_config[0].side_set.count, 0);
+        assert!(!pio.sm_config[0].side_set.optional, "optional false when no side-set");
+        // But EXECCTRL readback still shows SIDE_EN=1
+        assert_ne!(pio.read_reg(SM0_BASE + SM_EXECCTRL) & (1 << 30), 0);
+
+        // Also test: set PINCTRL first, then EXECCTRL
+        let mut pio2 = PioBlock::new();
+        normal_write(&mut pio2, SM0_BASE + SM_PINCTRL, 0); // SIDESET_COUNT=0
+        normal_write(&mut pio2, SM0_BASE + SM_EXECCTRL, 1u32 << 30); // SIDE_EN=1
+        assert_eq!(pio2.sm_config[0].side_set.total_bits(), 0);
+    }
+
+    // -----------------------------------------------------------------------
+    // CR2-3: SM_RESTART clears ISR data
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn sm_restart_clears_isr() {
+        let mut pio = PioBlock::new();
+        pio.sm[0].isr = 0xBEEF;
+        pio.sm[0].isr_shift_count = 16;
+        pio.set_ctrl(0x11, Tick(0)); // enable + restart SM0
+        assert_eq!(pio.sm[0].isr, 0, "ISR cleared by SM_RESTART");
+        assert_eq!(pio.sm[0].isr_shift_count, 0, "ISR shift count cleared");
+    }
+}

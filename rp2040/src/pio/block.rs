@@ -103,6 +103,33 @@ pub struct PioBlock {
     gpio_out: u32,
     /// Block-level GPIO output enable (direction) values.
     gpio_oe: u32,
+
+    /// FDEBUG register: sticky bits for FIFO overflow/underflow.
+    /// bits[27:24]=TXSTALL, [19:16]=TXOVER, [11:8]=RXUNDER, [3:0]=RXSTALL.
+    /// Write-1-to-clear semantics.
+    pub fdebug: u32,
+
+    /// INPUT_SYNC_BYPASS register.
+    pub input_sync_bypass: u32,
+
+    /// Interrupt enable registers (one per IRQ output: IRQ0, IRQ1).
+    pub irq_inte: [u32; 2],
+    /// Interrupt force registers (one per IRQ output).
+    pub irq_intf: [u32; 2],
+
+    /// Last GPIO input state seen by this PIO block.
+    /// Updated on each `step()` call. Used by forced execution (SM_INSTR writes)
+    /// so that WAIT/JMP PIN/IN PINS see the most recent GPIO state.
+    last_gpio_in: u32,
+
+    /// Raw PINCTRL.SIDESET_COUNT per SM (total bits including optional flag).
+    /// Stored separately from SmConfig.side_set to allow correct recomputation
+    /// when EXECCTRL.SIDE_EN changes.
+    pub sideset_count_hw: [u8; 4],
+
+    /// Hardware SIDE_EN bit per SM from EXECCTRL (may differ from
+    /// SmConfig.side_set.optional when SIDESET_COUNT=0).
+    pub side_en_hw: [bool; 4],
 }
 
 impl PioBlock {
@@ -118,6 +145,13 @@ impl PioBlock {
             ctrl: 0,
             gpio_out: 0,
             gpio_oe: 0,
+            fdebug: 0,
+            input_sync_bypass: 0,
+            irq_inte: [0; 2],
+            irq_intf: [0; 2],
+            last_gpio_in: 0,
+            sideset_count_hw: [0; 4],
+            side_en_hw: [false; 4],
         }
     }
 
@@ -129,6 +163,12 @@ impl PioBlock {
     /// Get the block's GPIO output enable values (for GPIO merge in system).
     pub fn gpio_oe(&self) -> u32 {
         self.gpio_oe
+    }
+
+    /// Get the last GPIO input state seen by this PIO block.
+    /// Used by register interface for forced execution (SM_INSTR writes).
+    pub fn last_gpio_in(&self) -> u32 {
+        self.last_gpio_in
     }
 
     /// Check if a specific SM is enabled.
@@ -189,21 +229,17 @@ impl PioBlock {
 
     /// Restart a state machine (CTRL SM_RESTART).
     ///
-    /// Per RP2040 datasheet: clears ISR/OSR shift counters, stall state,
-    /// delay, and resets PC to wrap_bottom. FIFOs are cleared.
-    /// X and Y scratch registers are NOT cleared (not mentioned in spec).
-    /// Does NOT change enabled status.
+    /// Per RP2040 datasheet §3.5.6: resets clock divider fractional counter,
+    /// stall status, pending delay, ISR/OSR shift counters.
+    /// Does NOT reset: PC, X, Y, ISR/OSR data, FIFOs, enabled status.
     pub fn sm_restart(&mut self, sm_idx: usize) {
         self.sm[sm_idx].stall = None;
         self.sm[sm_idx].delay_remaining = 0;
         self.sm[sm_idx].isr = 0;
-        self.sm[sm_idx].osr = 0;
         self.sm[sm_idx].isr_shift_count = 0;
         self.sm[sm_idx].osr_shift_count = 32;
         self.sm[sm_idx].osr_loaded = false;
-        self.sm[sm_idx].pc = self.sm_config[sm_idx].wrap_bottom;
-        self.fifo[sm_idx].clear();
-        // X, Y scratch registers are preserved (not reset by SM_RESTART)
+        // PC, X, Y, OSR data, FIFOs are all preserved.
     }
 
     /// Read the CTRL register.
@@ -234,6 +270,7 @@ impl PioBlock {
     ///
     /// `gpio_in`: current resolved GPIO input state for this tick.
     pub fn step(&mut self, tick: Tick, gpio_in: u32) {
+        self.last_gpio_in = gpio_in;
         let mut pending = GpioPending::new();
 
         for i in 0..4 {
@@ -287,13 +324,31 @@ impl PioBlock {
                             self.schedule_next(sm_idx);
                             return;
                         }
-                        ExecResult::Stall(_) => {
+                        ExecResult::OkRxDrop => {
+                            self.fdebug |= 1 << sm_idx; // RXSTALL
+                            self.schedule_next(sm_idx);
+                            return;
+                        }
+                        ExecResult::Stall(ref reason) => {
                             // The forced instruction itself stalled (e.g., injected
-                            // PULL block, WAIT, IRQ WAIT). Re-latch the original
-                            // raw instruction so it will be retried next cycle.
-                            // Without this, the latched instruction would be lost
-                            // and the SM would resume from instr_mem[pc] instead.
-                            self.sm[sm_idx].stall = Some(StallReason::ExecStall(raw));
+                            // PULL block, WAIT, IRQ WAIT). Set FDEBUG bits and
+                            // re-latch the original raw instruction for retry.
+                            match reason {
+                                StallReason::PullEmpty => {
+                                    self.fdebug |= 1 << (24 + sm_idx); // TXSTALL
+                                }
+                                StallReason::PushFull => {
+                                    self.fdebug |= 1 << sm_idx; // RXSTALL
+                                }
+                                _ => {}
+                            }
+                            // For IrqWait: use ExecIrqWait so retry checks flag
+                            // without re-setting it, and doesn't advance PC.
+                            if let StallReason::IrqWait(irq_num) = reason {
+                                self.sm[sm_idx].stall = Some(StallReason::ExecIrqWait { raw, irq_num: *irq_num });
+                            } else {
+                                self.sm[sm_idx].stall = Some(StallReason::ExecStall(raw));
+                            }
                             self.schedule_next(sm_idx);
                             return;
                         }
@@ -318,6 +373,20 @@ impl PioBlock {
                         return;
                     } else {
                         // Still waiting — consume cycle
+                        self.schedule_next(sm_idx);
+                        return;
+                    }
+                }
+                StallReason::ExecIrqWait { irq_num, .. } => {
+                    let irq_num = *irq_num;
+                    if (self.irq_flags >> irq_num) & 1 == 0 {
+                        // Flag cleared — forced IRQ WAIT resolved.
+                        // Do NOT advance PC (forced instruction).
+                        self.sm[sm_idx].stall = None;
+                        self.schedule_next(sm_idx);
+                        return;
+                    } else {
+                        // Still waiting — consume cycle, keep stall
                         self.schedule_next(sm_idx);
                         return;
                     }
@@ -372,7 +441,23 @@ impl PioBlock {
                 // Set delay from instruction (consumed in subsequent cycles)
                 self.sm[sm_idx].delay_remaining = decoded.delay;
             }
+            ExecResult::OkRxDrop => {
+                // Non-blocking PUSH to full RX FIFO: data dropped, but PC advanced.
+                // Set FDEBUG.RXSTALL per RP2040 datasheet.
+                self.fdebug |= 1 << sm_idx; // RXSTALL
+                self.sm[sm_idx].delay_remaining = decoded.delay;
+            }
             ExecResult::Stall(reason) => {
+                // Set FDEBUG stall sticky bits
+                match &reason {
+                    StallReason::PullEmpty => {
+                        self.fdebug |= 1 << (24 + sm_idx); // TXSTALL
+                    }
+                    StallReason::PushFull => {
+                        self.fdebug |= 1 << sm_idx; // RXSTALL
+                    }
+                    _ => {}
+                }
                 self.sm[sm_idx].stall = Some(reason);
                 // Stalled: no delay applied, schedule retry
             }
@@ -392,8 +477,14 @@ impl PioBlock {
         self.sm_next_due[sm_idx] = Some(current_due + essiun_core::time::TickDelta(period));
     }
 
+    /// Reschedule a SM with a new period from current_tick.
+    /// Called when CLKDIV is changed while the SM is running.
+    pub(crate) fn reschedule_sm(&mut self, sm_idx: usize, current_tick: Tick, period: u64) {
+        self.sm_next_due[sm_idx] = Some(current_tick + essiun_core::time::TickDelta(period));
+    }
+
     /// Commit accumulated GPIO changes to the block's output state.
-    fn commit_gpio(&mut self, pending: &GpioPending) {
+    pub(crate) fn commit_gpio(&mut self, pending: &GpioPending) {
         self.gpio_out = (self.gpio_out & !pending.pin_mask)
             | (pending.pin_values & pending.pin_mask);
         self.gpio_oe = (self.gpio_oe & !pending.pindir_mask)
@@ -957,14 +1048,19 @@ mod tests {
         block.step(Tick(1), 0);
         assert_eq!(block.sm[0].pc, 1);
         block.sm[0].x = 42;
+        block.sm[0].isr = 0xFF;
+        block.fifo[0].tx_push(123);
 
-        // SM_RESTART via CTRL bits[7:4] — resets PC to wrap_bottom, clears state
-        // bit4 = SM0 restart
+        // SM_RESTART via CTRL bits[7:4]
+        // Per RP2040: resets shift counters, stall, delay.
+        // Does NOT reset PC, X, Y, ISR/OSR data, or FIFOs.
         block.set_ctrl(0x11, Tick(2)); // SM0 enabled + SM0 restart
-        assert_eq!(block.sm[0].pc, 0, "PC should be reset to wrap_bottom");
-        assert_eq!(block.sm[0].x, 42, "X register is NOT cleared by restart");
-        // Note: RP2040 SM_RESTART resets shift counters, stall, delay but not X/Y
-        // Our implementation clears ISR/OSR/shift counts but not X/Y
+        assert_eq!(block.sm[0].pc, 1, "PC is preserved by SM_RESTART");
+        assert_eq!(block.sm[0].x, 42, "X register is preserved");
+        assert_eq!(block.sm[0].isr, 0, "ISR data is cleared by SM_RESTART");
+        assert!(!block.fifo[0].tx_empty(), "FIFO is preserved by SM_RESTART");
+        assert_eq!(block.sm[0].isr_shift_count, 0, "ISR shift count reset");
+        assert_eq!(block.sm[0].osr_shift_count, 32, "OSR shift count reset");
     }
 
     #[test]
