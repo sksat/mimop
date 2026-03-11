@@ -70,3 +70,19 @@ cargo run -p essiun-cli -- check firmware.elf --timeout 5000 --expect-reg r0=42 
 ```
 
 Supports ELF, raw binary (`--load-addr`), and UF2 input formats.
+
+## Code Quality Checks
+
+**Mandatory before code review and commit**: Always run `cargo fmt` and `cargo clippy` after writing code, before requesting review or creating a commit.
+
+```bash
+# Format all code
+cargo fmt
+
+# Check for lint warnings (fix what you can, document what you defer)
+cargo clippy
+```
+
+- `cargo fmt`: Must produce zero diff. Run it and include formatting changes in your commit.
+- `cargo clippy`: Fix all actionable warnings. Warnings that require larger refactoring (e.g., `too_many_arguments`) may be deferred with a note, but new code should not introduce new warnings.
+- Run `cargo test` after clippy fixes to ensure nothing breaks.
