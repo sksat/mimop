@@ -150,11 +150,15 @@ impl SnapshotRecorder {
             ));
             out.push_str(&format!(
                 "  SP={:#010x} LR={:#010x} mode={:?}\n",
-                snap.cpu.sp(), snap.cpu.lr, snap.cpu.mode
+                snap.cpu.sp(),
+                snap.cpu.lr,
+                snap.cpu.mode
             ));
             out.push_str(&format!(
                 "  GPIO: out={:#010x} oe={:#010x} in={:#010x}\n",
-                snap.gpio.out(), snap.gpio.oe(), snap.gpio.input()
+                snap.gpio.out(),
+                snap.gpio.oe(),
+                snap.gpio.input()
             ));
             if snap.nvic_enabled != 0 || snap.nvic_pending != 0 || snap.nvic_active != 0 {
                 out.push_str(&format!(
@@ -252,7 +256,9 @@ mod tests {
     fn capture_with_probes_reads_sram() {
         let mut sys = Rp2040System::new();
         sys.bus.sram_mut().load(0x20000100, &42u32.to_le_bytes());
-        sys.bus.sram_mut().load(0x20000200, &0xDEADBEEFu32.to_le_bytes());
+        sys.bus
+            .sram_mut()
+            .load(0x20000200, &0xDEADBEEFu32.to_le_bytes());
 
         let mut snaps = SnapshotRecorder::new();
         snaps.capture_with_probes(&sys, "probed", &[0x20000100, 0x20000200]);
@@ -362,7 +368,10 @@ mod tests {
         snaps.capture(&sys, "enabled_only");
 
         let output = snaps.dump();
-        assert!(output.contains("NVIC:"), "dump should show NVIC line when IRQs are enabled");
+        assert!(
+            output.contains("NVIC:"),
+            "dump should show NVIC line when IRQs are enabled"
+        );
         assert!(output.contains("enabled=0x00000007"));
     }
 

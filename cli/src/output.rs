@@ -19,7 +19,10 @@ pub fn print_trace_line(sys: &Rp2040System, regs: bool) {
 pub fn print_summary(result: &RunResult) {
     eprintln!("--- Final State ---");
     eprintln!("Tick: {}", result.final_tick.0);
-    eprintln!("PC=0x{:08X}  SP=0x{:08X}  LR=0x{:08X}", result.pc, result.sp, result.lr);
+    eprintln!(
+        "PC=0x{:08X}  SP=0x{:08X}  LR=0x{:08X}",
+        result.pc, result.sp, result.lr
+    );
     for i in 0..13 {
         eprint!("  r{:<2}=0x{:08X}", i, result.regs[i]);
         if (i + 1) % 4 == 0 {
@@ -27,7 +30,10 @@ pub fn print_summary(result: &RunResult) {
         }
     }
     eprintln!();
-    eprintln!("GPIO: out=0x{:08X}  oe=0x{:08X}", result.gpio_out, result.gpio_oe);
+    eprintln!(
+        "GPIO: out=0x{:08X}  oe=0x{:08X}",
+        result.gpio_out, result.gpio_oe
+    );
     eprintln!(
         "Halted: {}{}",
         result.halted,

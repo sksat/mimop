@@ -150,10 +150,10 @@ impl Sio {
     /// Takes `&mut self` because spinlock reads have side effects (acquire).
     pub fn read(&mut self, core_id: u32, offset: u32) -> u32 {
         match offset {
-            0x000 => core_id,              // CPUID
-            0x004 => self.gpio.input(),    // GPIO_IN
-            0x010 => self.gpio.out(),      // GPIO_OUT
-            0x020 => self.gpio.oe(),       // GPIO_OE
+            0x000 => core_id,           // CPUID
+            0x004 => self.gpio.input(), // GPIO_IN
+            0x010 => self.gpio.out(),   // GPIO_OUT
+            0x020 => self.gpio.oe(),    // GPIO_OE
             // HW divider results
             0x060 => self.div_udividend,
             0x064 => self.div_udivisor,
@@ -161,7 +161,7 @@ impl Sio {
             0x06C => self.div_sdivisor,
             0x070 => self.div_quotient,
             0x074 => self.div_remainder,
-            0x05C => self.spinlocks,    // SPINLOCK_ST: bitmask of all held locks
+            0x05C => self.spinlocks, // SPINLOCK_ST: bitmask of all held locks
             0x078 => {
                 // DIV_CSR: bit 0 = READY (always 1, single-cycle),
                 //          bit 1 = DIRTY
@@ -187,14 +187,14 @@ impl Sio {
     /// Write a SIO register.
     pub fn write(&mut self, offset: u32, value: u32) {
         match offset {
-            0x010 => self.gpio.set_out(value),       // GPIO_OUT
-            0x014 => self.gpio.set_out_bits(value),  // GPIO_OUT_SET
-            0x018 => self.gpio.clr_out_bits(value),  // GPIO_OUT_CLR
-            0x01C => self.gpio.xor_out_bits(value),  // GPIO_OUT_XOR
-            0x020 => self.gpio.set_oe(value),        // GPIO_OE
-            0x024 => self.gpio.set_oe_bits(value),   // GPIO_OE_SET
-            0x028 => self.gpio.clr_oe_bits(value),   // GPIO_OE_CLR
-            0x02C => self.gpio.xor_oe_bits(value),   // GPIO_OE_XOR
+            0x010 => self.gpio.set_out(value),      // GPIO_OUT
+            0x014 => self.gpio.set_out_bits(value), // GPIO_OUT_SET
+            0x018 => self.gpio.clr_out_bits(value), // GPIO_OUT_CLR
+            0x01C => self.gpio.xor_out_bits(value), // GPIO_OUT_XOR
+            0x020 => self.gpio.set_oe(value),       // GPIO_OE
+            0x024 => self.gpio.set_oe_bits(value),  // GPIO_OE_SET
+            0x028 => self.gpio.clr_oe_bits(value),  // GPIO_OE_CLR
+            0x02C => self.gpio.xor_oe_bits(value),  // GPIO_OE_XOR
             0x060 => {
                 self.div_udividend = value;
                 self.div_dirty = true;
@@ -295,7 +295,7 @@ mod tests {
     #[test]
     fn gpio_state_pin_accessors_boundary() {
         let mut gpio = GpioState::new();
-        gpio.set_out(1 << 0 | 1 << 29);  // RP2040 has GPIO0-29
+        gpio.set_out(1 << 0 | 1 << 29); // RP2040 has GPIO0-29
         assert!(gpio.pin_out(0));
         assert!(gpio.pin_out(29));
         assert!(!gpio.pin_out(30));
@@ -376,9 +376,9 @@ mod tests {
     fn unsigned_division() {
         let mut sio = Sio::new();
         sio.write(0x060, 100); // dividend
-        sio.write(0x064, 7);   // divisor (triggers compute)
-        assert_eq!(sio.read(0, 0x070), 14);  // quotient
-        assert_eq!(sio.read(0, 0x074), 2);   // remainder
+        sio.write(0x064, 7); // divisor (triggers compute)
+        assert_eq!(sio.read(0, 0x070), 14); // quotient
+        assert_eq!(sio.read(0, 0x074), 2); // remainder
         // CSR: READY=1, DIRTY=0
         assert_eq!(sio.read(0, 0x078), 1);
     }
@@ -387,9 +387,9 @@ mod tests {
     fn signed_division() {
         let mut sio = Sio::new();
         sio.write(0x068, (-100i32) as u32); // dividend
-        sio.write(0x06C, 7u32);             // divisor
+        sio.write(0x06C, 7u32); // divisor
         assert_eq!(sio.read(0, 0x070) as i32, -14); // quotient
-        assert_eq!(sio.read(0, 0x074) as i32, -2);  // remainder
+        assert_eq!(sio.read(0, 0x074) as i32, -2); // remainder
     }
 
     #[test]
@@ -416,7 +416,7 @@ mod tests {
         assert_eq!(sio.read(0, 0x078) & 2, 0); // not dirty
         sio.write(0x060, 10); // write dividend
         assert_eq!(sio.read(0, 0x078) & 2, 2); // dirty
-        sio.write(0x064, 3);  // write divisor (triggers compute, clears dirty)
+        sio.write(0x064, 3); // write divisor (triggers compute, clears dirty)
         assert_eq!(sio.read(0, 0x078) & 2, 0); // not dirty
     }
 
@@ -473,7 +473,10 @@ mod tests {
                     q.wrapping_mul(divisor).wrapping_add(r),
                     dividend,
                     "dividend={}, divisor={}, q={}, r={}",
-                    dividend, divisor, q, r
+                    dividend,
+                    divisor,
+                    q,
+                    r
                 );
             }
         }

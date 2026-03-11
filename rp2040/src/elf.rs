@@ -3,7 +3,6 @@
 /// Parses ELF32 little-endian ARM binaries and loads LOAD segments
 /// into the bus memory. Supports skip-boot mode (directly sets PC
 /// from entry point).
-
 use crate::bus::SimpleBus;
 
 /// Read a 32-bit word from the bus memory regions (ROM, XIP, SRAM).
@@ -58,8 +57,8 @@ pub struct ElfLoadResult {
 /// `[entry_point]` and reset vector from `[entry_point+4]` (the vector table).
 /// Returns the reset vector as entry_point and initial SP.
 pub fn load_elf(bus: &mut SimpleBus, elf_data: &[u8]) -> Result<ElfLoadResult, ElfError> {
-    use object::read::elf::{ElfFile32, FileHeader};
     use object::LittleEndian;
+    use object::read::elf::{ElfFile32, FileHeader};
 
     let elf = ElfFile32::<LittleEndian>::parse(elf_data)
         .map_err(|e| ElfError::ParseError(format!("ELF parse error: {}", e)))?;
@@ -103,21 +102,24 @@ pub fn load_elf(bus: &mut SimpleBus, elf_data: &[u8]) -> Result<ElfLoadResult, E
         if paddr < 0x00004000 {
             if end_addr > 0x00004000 {
                 return Err(ElfError::ParseError(format!(
-                    "segment at 0x{:08X} (size 0x{:X}) exceeds ROM region", paddr, filesz
+                    "segment at 0x{:08X} (size 0x{:X}) exceeds ROM region",
+                    paddr, filesz
                 )));
             }
             bus.rom_mut().load(paddr, data);
         } else if paddr >= 0x10000000 && paddr < 0x10200000 {
             if end_addr > 0x10200000 {
                 return Err(ElfError::ParseError(format!(
-                    "segment at 0x{:08X} (size 0x{:X}) exceeds XIP region", paddr, filesz
+                    "segment at 0x{:08X} (size 0x{:X}) exceeds XIP region",
+                    paddr, filesz
                 )));
             }
             bus.xip_mut().load(paddr, data);
         } else if paddr >= 0x20000000 && paddr < 0x20042000 {
             if end_addr > 0x20042000 {
                 return Err(ElfError::ParseError(format!(
-                    "segment at 0x{:08X} (size 0x{:X}) exceeds SRAM region", paddr, filesz
+                    "segment at 0x{:08X} (size 0x{:X}) exceeds SRAM region",
+                    paddr, filesz
                 )));
             }
             bus.sram_mut().load(paddr, data);
@@ -148,14 +150,18 @@ pub fn load_elf(bus: &mut SimpleBus, elf_data: &[u8]) -> Result<ElfLoadResult, E
     // We always read the vector table from the lowest segment to get initial SP
     // and reset vector, regardless of the ELF entry point.
     let vtor = lowest_paddr.ok_or(ElfError::NoLoadSegments)?;
-    let initial_sp = read_word_from_bus(bus, vtor)
-        .ok_or_else(|| ElfError::ParseError(format!(
-            "cannot read initial SP from vector table at 0x{:08X}", vtor
-        )))?;
-    let reset_vector = read_word_from_bus(bus, vtor + 4)
-        .ok_or_else(|| ElfError::ParseError(format!(
-            "cannot read reset vector from vector table at 0x{:08X}", vtor + 4
-        )))?;
+    let initial_sp = read_word_from_bus(bus, vtor).ok_or_else(|| {
+        ElfError::ParseError(format!(
+            "cannot read initial SP from vector table at 0x{:08X}",
+            vtor
+        ))
+    })?;
+    let reset_vector = read_word_from_bus(bus, vtor + 4).ok_or_else(|| {
+        ElfError::ParseError(format!(
+            "cannot read reset vector from vector table at 0x{:08X}",
+            vtor + 4
+        ))
+    })?;
 
     Ok(ElfLoadResult {
         entry_point: reset_vector & !1, // Clear Thumb bit
@@ -222,7 +228,7 @@ mod tests {
         let base = 0x20000000u32;
         let reset_vector = base + 8 + handler_offset; // after 2-word vector table
         let mut data = Vec::new();
-        data.extend_from_slice(&sp.to_le_bytes());                // word 0: initial SP
+        data.extend_from_slice(&sp.to_le_bytes()); // word 0: initial SP
         data.extend_from_slice(&(reset_vector | 1).to_le_bytes()); // word 1: reset vector (Thumb)
         data.extend_from_slice(code);
         data

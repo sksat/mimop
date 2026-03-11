@@ -116,34 +116,46 @@ mod tests {
 
     #[test]
     fn event_input_output_classification() {
-        assert!(!EventKind::UartTx {
-            uart_id: 0,
-            byte: 0
-        }
-        .is_input());
-        assert!(EventKind::UartRx {
-            uart_id: 0,
-            byte: 0
-        }
-        .is_input());
-        assert!(!EventKind::GpioOutput {
-            pin: 0,
-            level: false
-        }
-        .is_input());
-        assert!(EventKind::GpioInput {
-            pin: 0,
-            level: false
-        }
-        .is_input());
-        assert!(EventKind::ButtonPress {
-            button: Button::Bootsel
-        }
-        .is_input());
-        assert!(EventKind::ButtonRelease {
-            button: Button::Reset
-        }
-        .is_input());
+        assert!(
+            !EventKind::UartTx {
+                uart_id: 0,
+                byte: 0
+            }
+            .is_input()
+        );
+        assert!(
+            EventKind::UartRx {
+                uart_id: 0,
+                byte: 0
+            }
+            .is_input()
+        );
+        assert!(
+            !EventKind::GpioOutput {
+                pin: 0,
+                level: false
+            }
+            .is_input()
+        );
+        assert!(
+            EventKind::GpioInput {
+                pin: 0,
+                level: false
+            }
+            .is_input()
+        );
+        assert!(
+            EventKind::ButtonPress {
+                button: Button::Bootsel
+            }
+            .is_input()
+        );
+        assert!(
+            EventKind::ButtonRelease {
+                button: Button::Reset
+            }
+            .is_input()
+        );
         assert!(!EventKind::IrqEntry { irq: 0 }.is_input());
         assert!(!EventKind::IrqExit { irq: 0 }.is_input());
         assert!(!EventKind::PcExecute { pc: 0 }.is_input());

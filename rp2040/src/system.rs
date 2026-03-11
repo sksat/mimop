@@ -1,5 +1,5 @@
 use essiun_core::bus::{BusAccessor, WriteKind};
-use essiun_core::scheduler::{find_earliest_due, SubsystemId};
+use essiun_core::scheduler::{SubsystemId, find_earliest_due};
 use essiun_core::time::{Tick, TickDelta};
 
 use crate::bus::{MasterId, SimpleBus};
@@ -69,7 +69,10 @@ impl Rp2040System {
 
     /// Load an ELF binary and set up the CPU for execution.
     /// Reads initial SP and reset vector from the vector table (Cortex-M reset sequence).
-    pub fn load_elf(&mut self, elf_data: &[u8]) -> Result<crate::elf::ElfLoadResult, crate::elf::ElfError> {
+    pub fn load_elf(
+        &mut self,
+        elf_data: &[u8],
+    ) -> Result<crate::elf::ElfLoadResult, crate::elf::ElfError> {
         let result = crate::elf::load_elf(&mut self.bus, elf_data)?;
         self.cpu.pc = result.entry_point;
         self.cpu.sp_main = result.initial_sp;
@@ -356,7 +359,10 @@ impl Rp2040System {
             256 // Thread mode = lowest priority
         };
 
-        if let Some((irq, _prio)) = self.nvic.highest_pending_irq(self.cpu.primask, current_priority) {
+        if let Some((irq, _prio)) = self
+            .nvic
+            .highest_pending_irq(self.cpu.primask, current_priority)
+        {
             let _ = crate::cpu::exception::exception_entry(
                 &mut self.cpu,
                 &mut self.bus,
@@ -495,7 +501,8 @@ impl Rp2040System {
         }
         s.push_str(&format!(
             " gpio_out={:#010x} gpio_oe={:#010x}",
-            self.resolved_gpio.out(), self.resolved_gpio.oe()
+            self.resolved_gpio.out(),
+            self.resolved_gpio.oe()
         ));
         s
     }
@@ -618,13 +625,17 @@ impl<'a> DmaBus<'a> {
         // UART0
         if addr >= 0x40034000 && addr < 0x40035000 {
             let offset = addr - 0x40034000;
-            if offset == 0x000 { return Some(self.uart0.read_dr()); }
+            if offset == 0x000 {
+                return Some(self.uart0.read_dr());
+            }
             return Some(self.uart0.read(offset));
         }
         // UART1
         if addr >= 0x40038000 && addr < 0x40039000 {
             let offset = addr - 0x40038000;
-            if offset == 0x000 { return Some(self.uart1.read_dr()); }
+            if offset == 0x000 {
+                return Some(self.uart1.read_dr());
+            }
             return Some(self.uart1.read(offset));
         }
         // IO_BANK0
@@ -648,13 +659,15 @@ impl<'a> DmaBus<'a> {
         // PIO0
         if address >= 0x50200000 && address < 0x50204000 {
             let (offset, write_kind) = pio_decode_alias(address, 0x50200000);
-            self.pio0.write_reg(offset, value, write_kind, self.current_tick);
+            self.pio0
+                .write_reg(offset, value, write_kind, self.current_tick);
             return true;
         }
         // PIO1
         if address >= 0x50300000 && address < 0x50304000 {
             let (offset, write_kind) = pio_decode_alias(address, 0x50300000);
-            self.pio1.write_reg(offset, value, write_kind, self.current_tick);
+            self.pio1
+                .write_reg(offset, value, write_kind, self.current_tick);
             return true;
         }
         let (write_kind, addr) = if address >= 0x40000000 && address < 0x50200000 {
@@ -665,44 +678,64 @@ impl<'a> DmaBus<'a> {
         // Timer
         if addr >= 0x40054000 && addr < 0x40055000 {
             let offset = addr - 0x40054000;
-            let effective = if write_kind == WriteKind::Normal { value }
-                else { write_kind.apply(self.timer.read(self.current_tick, offset), value) };
+            let effective = if write_kind == WriteKind::Normal {
+                value
+            } else {
+                write_kind.apply(self.timer.read(self.current_tick, offset), value)
+            };
             self.timer.write(self.current_tick, offset, effective);
             return true;
         }
         // UART0
         if addr >= 0x40034000 && addr < 0x40035000 {
             let offset = addr - 0x40034000;
-            let effective = if write_kind == WriteKind::Normal { value }
-                else { write_kind.apply(self.uart0.read(offset), value) };
+            let effective = if write_kind == WriteKind::Normal {
+                value
+            } else {
+                write_kind.apply(self.uart0.read(offset), value)
+            };
             self.uart0.write(offset, effective);
             return true;
         }
         // UART1
         if addr >= 0x40038000 && addr < 0x40039000 {
             let offset = addr - 0x40038000;
-            let effective = if write_kind == WriteKind::Normal { value }
-                else { write_kind.apply(self.uart1.read(offset), value) };
+            let effective = if write_kind == WriteKind::Normal {
+                value
+            } else {
+                write_kind.apply(self.uart1.read(offset), value)
+            };
             self.uart1.write(offset, effective);
             return true;
         }
         // IO_BANK0
         if self.io_bank0.contains(addr) {
-            if write_kind == WriteKind::Normal { self.io_bank0.write(addr, value); }
-            else { self.io_bank0.write(addr, write_kind.apply(self.io_bank0.read(addr), value)); }
+            if write_kind == WriteKind::Normal {
+                self.io_bank0.write(addr, value);
+            } else {
+                self.io_bank0
+                    .write(addr, write_kind.apply(self.io_bank0.read(addr), value));
+            }
             return true;
         }
         // CLOCKS
         if self.clocks.contains(addr) {
-            if write_kind == WriteKind::Normal { self.clocks.write(addr, value); }
-            else { self.clocks.write(addr, write_kind.apply(self.clocks.read(addr), value)); }
+            if write_kind == WriteKind::Normal {
+                self.clocks.write(addr, value);
+            } else {
+                self.clocks
+                    .write(addr, write_kind.apply(self.clocks.read(addr), value));
+            }
             return true;
         }
         // Stubs
         for stub in self.stubs.iter_mut() {
             if stub.contains(addr) {
-                if write_kind == WriteKind::Normal { stub.write(addr, value); }
-                else { stub.write(addr, write_kind.apply(stub.read(addr), value)); }
+                if write_kind == WriteKind::Normal {
+                    stub.write(addr, value);
+                } else {
+                    stub.write(addr, write_kind.apply(stub.read(addr), value));
+                }
                 return true;
             }
         }
@@ -711,13 +744,20 @@ impl<'a> DmaBus<'a> {
 
     fn route_write_native(&mut self, address: u32, value: u32) -> bool {
         let addr = strip_apb_alias(address);
-        if addr == 0x40034000 { self.uart0.write(0x000, value); return true; }
-        if addr == 0x40038000 { self.uart1.write(0x000, value); return true; }
+        if addr == 0x40034000 {
+            self.uart0.write(0x000, value);
+            return true;
+        }
+        if addr == 0x40038000 {
+            self.uart1.write(0x000, value);
+            return true;
+        }
         // PIO0 TXF (0x50200010-0x5020001C)
         if address >= 0x50200000 && address < 0x50204000 {
             let (offset, write_kind) = pio_decode_alias(address, 0x50200000);
             if offset >= 0x010 && offset <= 0x01C && (offset - 0x010) % 4 == 0 {
-                self.pio0.write_reg(offset, value, write_kind, self.current_tick);
+                self.pio0
+                    .write_reg(offset, value, write_kind, self.current_tick);
                 return true;
             }
         }
@@ -725,7 +765,8 @@ impl<'a> DmaBus<'a> {
         if address >= 0x50300000 && address < 0x50304000 {
             let (offset, write_kind) = pio_decode_alias(address, 0x50300000);
             if offset >= 0x010 && offset <= 0x01C && (offset - 0x010) % 4 == 0 {
-                self.pio1.write_reg(offset, value, write_kind, self.current_tick);
+                self.pio1
+                    .write_reg(offset, value, write_kind, self.current_tick);
                 return true;
             }
         }
@@ -765,14 +806,21 @@ impl<'a> SystemBus<'a> {
     fn route_write_native(&mut self, address: u32, value: u32) -> bool {
         let addr = strip_apb_alias(address);
         // UART0 DR (0x40034000)
-        if addr == 0x40034000 { self.uart0.write(0x000, value); return true; }
+        if addr == 0x40034000 {
+            self.uart0.write(0x000, value);
+            return true;
+        }
         // UART1 DR (0x40038000)
-        if addr == 0x40038000 { self.uart1.write(0x000, value); return true; }
+        if addr == 0x40038000 {
+            self.uart1.write(0x000, value);
+            return true;
+        }
         // PIO0 TXF (0x50200010-0x5020001C)
         if address >= 0x50200000 && address < 0x50204000 {
             let (offset, write_kind) = pio_decode_alias(address, 0x50200000);
             if offset >= 0x010 && offset <= 0x01C && (offset - 0x010) % 4 == 0 {
-                self.pio0.write_reg(offset, value, write_kind, self.current_tick);
+                self.pio0
+                    .write_reg(offset, value, write_kind, self.current_tick);
                 return true;
             }
         }
@@ -780,7 +828,8 @@ impl<'a> SystemBus<'a> {
         if address >= 0x50300000 && address < 0x50304000 {
             let (offset, write_kind) = pio_decode_alias(address, 0x50300000);
             if offset >= 0x010 && offset <= 0x01C && (offset - 0x010) % 4 == 0 {
-                self.pio1.write_reg(offset, value, write_kind, self.current_tick);
+                self.pio1
+                    .write_reg(offset, value, write_kind, self.current_tick);
                 return true;
             }
         }
@@ -862,13 +911,15 @@ impl<'a> SystemBus<'a> {
         // PIO0 (own alias scheme, outside APB range)
         if address >= 0x50200000 && address < 0x50204000 {
             let (offset, write_kind) = pio_decode_alias(address, 0x50200000);
-            self.pio0.write_reg(offset, value, write_kind, self.current_tick);
+            self.pio0
+                .write_reg(offset, value, write_kind, self.current_tick);
             return true;
         }
         // PIO1
         if address >= 0x50300000 && address < 0x50304000 {
             let (offset, write_kind) = pio_decode_alias(address, 0x50300000);
-            self.pio1.write_reg(offset, value, write_kind, self.current_tick);
+            self.pio1
+                .write_reg(offset, value, write_kind, self.current_tick);
             return true;
         }
         // Decode APB alias for peripheral writes
@@ -920,7 +971,8 @@ impl<'a> SystemBus<'a> {
             if write_kind == WriteKind::Normal {
                 self.io_bank0.write(addr, value);
             } else {
-                self.io_bank0.write(addr, write_kind.apply(self.io_bank0.read(addr), value));
+                self.io_bank0
+                    .write(addr, write_kind.apply(self.io_bank0.read(addr), value));
             }
             return true;
         }
@@ -929,7 +981,8 @@ impl<'a> SystemBus<'a> {
             if write_kind == WriteKind::Normal {
                 self.clocks.write(addr, value);
             } else {
-                self.clocks.write(addr, write_kind.apply(self.clocks.read(addr), value));
+                self.clocks
+                    .write(addr, write_kind.apply(self.clocks.read(addr), value));
             }
             return true;
         }
@@ -983,7 +1036,12 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         Err(essiun_core::bus::BusError::Unmapped { address })
     }
 
-    fn write8(&mut self, ctx: &MasterId, address: u32, value: u8) -> Result<(), essiun_core::bus::BusError> {
+    fn write8(
+        &mut self,
+        ctx: &MasterId,
+        address: u32,
+        value: u8,
+    ) -> Result<(), essiun_core::bus::BusError> {
         if self.bus.write8(ctx, address, value).is_ok() {
             return Ok(());
         }
@@ -1004,7 +1062,12 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         Err(essiun_core::bus::BusError::Unmapped { address })
     }
 
-    fn write16(&mut self, ctx: &MasterId, address: u32, value: u16) -> Result<(), essiun_core::bus::BusError> {
+    fn write16(
+        &mut self,
+        ctx: &MasterId,
+        address: u32,
+        value: u16,
+    ) -> Result<(), essiun_core::bus::BusError> {
         if self.bus.write16(ctx, address, value).is_ok() {
             return Ok(());
         }
@@ -1025,7 +1088,12 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         Err(essiun_core::bus::BusError::Unmapped { address })
     }
 
-    fn write32(&mut self, ctx: &MasterId, address: u32, value: u32) -> Result<(), essiun_core::bus::BusError> {
+    fn write32(
+        &mut self,
+        ctx: &MasterId,
+        address: u32,
+        value: u32,
+    ) -> Result<(), essiun_core::bus::BusError> {
         if self.bus.write32(ctx, address, value).is_ok() {
             return Ok(());
         }
@@ -1072,7 +1140,9 @@ mod tests {
 
     fn load_instructions(sys: &mut Rp2040System, pc: u32, instructions: &[u16]) {
         for (i, &hw) in instructions.iter().enumerate() {
-            sys.bus.sram_mut().load(pc + (i as u32) * 2, &hw.to_le_bytes());
+            sys.bus
+                .sram_mut()
+                .load(pc + (i as u32) * 2, &hw.to_le_bytes());
         }
         sys.cpu.pc = pc;
         sys.cpu.sp_main = 0x20042000;
@@ -1181,7 +1251,11 @@ mod tests {
         // Timer alarm fired: raw_ints set, NVIC should have pending IRQ
         // (but IRQ entry may have already happened in check_pending_irqs)
         // Verify alarm was processed (disarmed)
-        assert_eq!(sys.timer.read(sys.current_tick, 0x20), 0, "alarm should be disarmed");
+        assert_eq!(
+            sys.timer.read(sys.current_tick, 0x20),
+            0,
+            "alarm should be disarmed"
+        );
     }
 
     // --- C6 integration tests ---
@@ -1193,15 +1267,16 @@ mod tests {
         let src = 0x20000000u32;
         let dst = 0x20001000u32;
         for i in 0..4u32 {
-            sys.bus.sram_mut().load(src + i * 4, &(0xDEAD0000 + i).to_le_bytes());
+            sys.bus
+                .sram_mut()
+                .load(src + i * 4, &(0xDEAD0000 + i).to_le_bytes());
         }
         // Configure DMA ch0: word transfers, unpaced, incr read+write
         use crate::dma::{NUM_CHANNELS, TREQ_UNPACED};
         sys.dma.write_reg(0x00, src, WriteKind::Normal); // READ_ADDR
         sys.dma.write_reg(0x04, dst, WriteKind::Normal); // WRITE_ADDR
-        sys.dma.write_reg(0x08, 4, WriteKind::Normal);   // TRANS_COUNT
-        let ctrl = 0x01 | (2 << 2) | (1 << 4) | (1 << 5)
-            | ((TREQ_UNPACED as u32) << 15);
+        sys.dma.write_reg(0x08, 4, WriteKind::Normal); // TRANS_COUNT
+        let ctrl = 0x01 | (2 << 2) | (1 << 4) | (1 << 5) | ((TREQ_UNPACED as u32) << 15);
         sys.dma.write_reg(0x0C, ctrl, WriteKind::Normal); // CTRL_TRIG
 
         // DMA should be active
@@ -1216,7 +1291,8 @@ mod tests {
             assert_eq!(
                 sys.bus.sram().read32(dst + i * 4),
                 Some(0xDEAD0000 + i),
-                "word {} not copied", i
+                "word {} not copied",
+                i
             );
         }
         assert!(!sys.dma.has_active_channels());
@@ -1235,12 +1311,20 @@ mod tests {
         sys.sio.gpio.set_out(0b01); // SIO drives pin 0 high
         sys.resolve_gpio();
         // Pin 0 FUNCSEL = PIO0, PIO0 output is 0 → resolved should be 0 for pin 0
-        assert_eq!(sys.resolved_gpio.out() & 1, 0, "pin 0 should follow PIO0 (0)");
+        assert_eq!(
+            sys.resolved_gpio.out() & 1,
+            0,
+            "pin 0 should follow PIO0 (0)"
+        );
 
         // Set pin 1 FUNCSEL to SIO (default 0x1F)
         sys.sio.gpio.set_out(0b10);
         sys.resolve_gpio();
-        assert_eq!(sys.resolved_gpio.out() & 0b10, 0b10, "pin 1 should follow SIO");
+        assert_eq!(
+            sys.resolved_gpio.out() & 0b10,
+            0b10,
+            "pin 1 should follow SIO"
+        );
     }
 
     #[test]

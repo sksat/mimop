@@ -10,7 +10,9 @@ pub enum CpuError {
     DecodeError(decode::DecodeError),
     /// Instruction not yet implemented in this phase.
     Unimplemented(DecodedInsn),
-    UndefinedInstruction { halfword: u16 },
+    UndefinedInstruction {
+        halfword: u16,
+    },
 }
 
 impl From<essiun_core::bus::BusError> for CpuError {
@@ -32,41 +34,42 @@ fn add_with_carry(x: u32, y: u32, carry_in: bool) -> (u32, bool, bool) {
 /// Evaluate ARM condition code against APSR flags.
 fn eval_condition(cond: u8, apsr: &super::Apsr) -> bool {
     match cond {
-        0b0000 => apsr.z,                          // EQ: Z==1
-        0b0001 => !apsr.z,                         // NE: Z==0
-        0b0010 => apsr.c,                          // CS/HS: C==1
-        0b0011 => !apsr.c,                         // CC/LO: C==0
-        0b0100 => apsr.n,                          // MI: N==1
-        0b0101 => !apsr.n,                         // PL: N==0
-        0b0110 => apsr.v,                          // VS: V==1
-        0b0111 => !apsr.v,                         // VC: V==0
-        0b1000 => apsr.c && !apsr.z,               // HI: C==1 && Z==0
-        0b1001 => !apsr.c || apsr.z,               // LS: C==0 || Z==1
-        0b1010 => apsr.n == apsr.v,                // GE: N==V
-        0b1011 => apsr.n != apsr.v,                // LT: N!=V
-        0b1100 => !apsr.z && (apsr.n == apsr.v),   // GT: Z==0 && N==V
-        0b1101 => apsr.z || (apsr.n != apsr.v),    // LE: Z==1 || N!=V
-        0b1110 => true,                             // AL (always)
-        _ => false,                                 // undefined
+        0b0000 => apsr.z,                        // EQ: Z==1
+        0b0001 => !apsr.z,                       // NE: Z==0
+        0b0010 => apsr.c,                        // CS/HS: C==1
+        0b0011 => !apsr.c,                       // CC/LO: C==0
+        0b0100 => apsr.n,                        // MI: N==1
+        0b0101 => !apsr.n,                       // PL: N==0
+        0b0110 => apsr.v,                        // VS: V==1
+        0b0111 => !apsr.v,                       // VC: V==0
+        0b1000 => apsr.c && !apsr.z,             // HI: C==1 && Z==0
+        0b1001 => !apsr.c || apsr.z,             // LS: C==0 || Z==1
+        0b1010 => apsr.n == apsr.v,              // GE: N==V
+        0b1011 => apsr.n != apsr.v,              // LT: N!=V
+        0b1100 => !apsr.z && (apsr.n == apsr.v), // GT: Z==0 && N==V
+        0b1101 => apsr.z || (apsr.n != apsr.v),  // LE: Z==1 || N!=V
+        0b1110 => true,                          // AL (always)
+        _ => false,                              // undefined
     }
 }
 
 /// Read special register by SYSm encoding (for MRS).
 fn read_special_reg(state: &CpuState, sysm: u8) -> u32 {
     match sysm {
-        0 => state.xpsr(),           // APSR
-        1 => state.xpsr(),           // IAPSR
-        2 => state.xpsr(),           // EAPSR
-        3 => state.xpsr(),           // xPSR
-        5 => state.xpsr(),           // IPSR (exception number not tracked yet)
-        6 => state.xpsr(),           // EPSR
-        7 => state.xpsr(),           // IEPSR
-        8 => state.sp_main,          // MSP
-        9 => state.sp_process,       // PSP
-        16 => {                       // PRIMASK
+        0 => state.xpsr(),     // APSR
+        1 => state.xpsr(),     // IAPSR
+        2 => state.xpsr(),     // EAPSR
+        3 => state.xpsr(),     // xPSR
+        5 => state.xpsr(),     // IPSR (exception number not tracked yet)
+        6 => state.xpsr(),     // EPSR
+        7 => state.xpsr(),     // IEPSR
+        8 => state.sp_main,    // MSP
+        9 => state.sp_process, // PSP
+        16 => {
+            // PRIMASK
             if state.primask { 1 } else { 0 }
         }
-        20 => state.control as u32,  // CONTROL
+        20 => state.control as u32, // CONTROL
         _ => 0,
     }
 }
@@ -78,10 +81,11 @@ fn write_special_reg(state: &mut CpuState, sysm: u8, value: u32) {
             // Write APSR bits (N/Z/C/V in bits [31:28])
             state.apsr = super::Apsr::from_xpsr_bits(value);
         }
-        8 => state.sp_main = value & !0x3,     // MSP (force word-aligned)
-        9 => state.sp_process = value & !0x3,   // PSP (force word-aligned)
-        16 => state.primask = value & 1 != 0,   // PRIMASK
-        20 => {                                   // CONTROL
+        8 => state.sp_main = value & !0x3, // MSP (force word-aligned)
+        9 => state.sp_process = value & !0x3, // PSP (force word-aligned)
+        16 => state.primask = value & 1 != 0, // PRIMASK
+        20 => {
+            // CONTROL
             // In Handler mode, SPSEL writes are ignored
             if state.mode == super::ExecMode::Handler {
                 state.control = (state.control & 0x02) | (value as u8 & 0x01);
@@ -224,8 +228,7 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             state.write_reg(rd, result);
         }
         DecodedInsn::AddImm3 { rd, rn, imm3 } => {
-            let (result, carry, overflow) =
-                add_with_carry(state.read_reg(rn), imm3 as u32, false);
+            let (result, carry, overflow) = add_with_carry(state.read_reg(rn), imm3 as u32, false);
             state.apsr.update_nz(result);
             state.apsr.c = carry;
             state.apsr.v = overflow;
@@ -254,8 +257,7 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             state.apsr.v = overflow;
         }
         DecodedInsn::AddImm8 { rdn, imm8 } => {
-            let (result, carry, overflow) =
-                add_with_carry(state.read_reg(rdn), imm8 as u32, false);
+            let (result, carry, overflow) = add_with_carry(state.read_reg(rdn), imm8 as u32, false);
             state.apsr.update_nz(result);
             state.apsr.c = carry;
             state.apsr.v = overflow;
@@ -423,8 +425,16 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         // === High register operations ===
         // These can reference PC (R15); reading R15 yields architectural PC (pc+4)
         DecodedInsn::AddRegHigh { rd, rm } => {
-            let rd_val = if rd == 15 { state.architectural_pc() } else { state.read_reg(rd) };
-            let rm_val = if rm == 15 { state.architectural_pc() } else { state.read_reg(rm) };
+            let rd_val = if rd == 15 {
+                state.architectural_pc()
+            } else {
+                state.read_reg(rd)
+            };
+            let rm_val = if rm == 15 {
+                state.architectural_pc()
+            } else {
+                state.read_reg(rm)
+            };
             let result = rd_val.wrapping_add(rm_val);
             if rd == 15 {
                 state.pc = result & !1;
@@ -434,15 +444,27 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             // No flag update
         }
         DecodedInsn::CmpRegHigh { rn, rm } => {
-            let rn_val = if rn == 15 { state.architectural_pc() } else { state.read_reg(rn) };
-            let rm_val = if rm == 15 { state.architectural_pc() } else { state.read_reg(rm) };
+            let rn_val = if rn == 15 {
+                state.architectural_pc()
+            } else {
+                state.read_reg(rn)
+            };
+            let rm_val = if rm == 15 {
+                state.architectural_pc()
+            } else {
+                state.read_reg(rm)
+            };
             let (result, carry, overflow) = add_with_carry(rn_val, !rm_val, true);
             state.apsr.update_nz(result);
             state.apsr.c = carry;
             state.apsr.v = overflow;
         }
         DecodedInsn::MovRegHigh { rd, rm } => {
-            let value = if rm == 15 { state.architectural_pc() } else { state.read_reg(rm) };
+            let value = if rm == 15 {
+                state.architectural_pc()
+            } else {
+                state.read_reg(rm)
+            };
             if rd == 15 {
                 state.pc = value & !1;
             } else {
@@ -713,7 +735,11 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         }
 
         // === Hints (NOP-like) ===
-        DecodedInsn::Nop | DecodedInsn::Yield | DecodedInsn::Wfe | DecodedInsn::Wfi | DecodedInsn::Sev => {
+        DecodedInsn::Nop
+        | DecodedInsn::Yield
+        | DecodedInsn::Wfe
+        | DecodedInsn::Wfi
+        | DecodedInsn::Sev => {
             // No operation
         }
 

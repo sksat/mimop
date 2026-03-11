@@ -10,7 +10,6 @@
 /// HIGH_PRIORITY.
 ///
 /// Reference: RP2040 Datasheet §2.5
-
 use essiun_core::bus::WriteKind;
 use essiun_core::time::Tick;
 
@@ -68,9 +67,12 @@ pub const TREQ_UNPACED: u8 = 0x3F;
 
 /// Writable bits in CTRL (excluding read-only BUSY/AHB_ERROR and out-of-scope fields).
 /// We store the full word but mask on write to avoid setting reserved bits.
-const CTRL_WRITABLE: u32 =
-    CTRL_EN | CTRL_DATA_SIZE_MASK | CTRL_INCR_READ | CTRL_INCR_WRITE
-    | CTRL_TREQ_SEL_MASK | CTRL_IRQ_QUIET;
+const CTRL_WRITABLE: u32 = CTRL_EN
+    | CTRL_DATA_SIZE_MASK
+    | CTRL_INCR_READ
+    | CTRL_INCR_WRITE
+    | CTRL_TREQ_SEL_MASK
+    | CTRL_IRQ_QUIET;
 
 // ---------------------------------------------------------------------------
 // DMA Channel
@@ -375,9 +377,7 @@ impl DmaController {
             CH_TRANS_COUNT | CH_AL1_TRANS_COUNT_TRIG | CH_AL2_TRANS_COUNT | CH_AL3_TRANS_COUNT => {
                 ch.read_trans_count()
             }
-            CH_CTRL_TRIG | CH_AL1_CTRL | CH_AL2_CTRL | CH_AL3_CTRL => {
-                ch.read_ctrl()
-            }
+            CH_CTRL_TRIG | CH_AL1_CTRL | CH_AL2_CTRL | CH_AL3_CTRL => ch.read_ctrl(),
             _ => 0,
         }
     }
@@ -459,7 +459,6 @@ impl DmaController {
             _ => {} // ignore writes to undefined offsets
         }
     }
-
 }
 
 /// Apply WriteKind to produce the effective value (free function to avoid borrow issues).
@@ -505,17 +504,27 @@ mod tests {
         let mut dma = make_dma();
         // Write CTRL via AL1_CTRL (no trigger): EN=1, DATA_SIZE=2 (word),
         // INCR_READ=1, INCR_WRITE=1, TREQ_SEL=0x3F, IRQ_QUIET=0
-        let ctrl_val = CTRL_EN | (2 << CTRL_DATA_SIZE_SHIFT)
-            | CTRL_INCR_READ | CTRL_INCR_WRITE
+        let ctrl_val = CTRL_EN
+            | (2 << CTRL_DATA_SIZE_SHIFT)
+            | CTRL_INCR_READ
+            | CTRL_INCR_WRITE
             | (0x3F << CTRL_TREQ_SEL_SHIFT);
         dma.write_reg(CH_AL1_CTRL, ctrl_val, WriteKind::Normal);
 
         let read_back = dma.read_reg(CH_CTRL_TRIG);
         assert_eq!(read_back & CTRL_EN, CTRL_EN, "EN");
-        assert_eq!((read_back & CTRL_DATA_SIZE_MASK) >> CTRL_DATA_SIZE_SHIFT, 2, "DATA_SIZE");
+        assert_eq!(
+            (read_back & CTRL_DATA_SIZE_MASK) >> CTRL_DATA_SIZE_SHIFT,
+            2,
+            "DATA_SIZE"
+        );
         assert_eq!(read_back & CTRL_INCR_READ, CTRL_INCR_READ, "INCR_READ");
         assert_eq!(read_back & CTRL_INCR_WRITE, CTRL_INCR_WRITE, "INCR_WRITE");
-        assert_eq!((read_back & CTRL_TREQ_SEL_MASK) >> CTRL_TREQ_SEL_SHIFT, 0x3F, "TREQ_SEL");
+        assert_eq!(
+            (read_back & CTRL_TREQ_SEL_MASK) >> CTRL_TREQ_SEL_SHIFT,
+            0x3F,
+            "TREQ_SEL"
+        );
         assert_eq!(read_back & CTRL_IRQ_QUIET, 0, "IRQ_QUIET");
         assert_eq!(read_back & CTRL_BUSY, 0, "BUSY should be 0 when idle");
     }
@@ -540,7 +549,9 @@ mod tests {
         assert_eq!(dma.read_reg(CH_TRANS_COUNT), 100);
 
         // Start a transfer
-        let ctrl = CTRL_EN | CTRL_INCR_READ | CTRL_INCR_WRITE
+        let ctrl = CTRL_EN
+            | CTRL_INCR_READ
+            | CTRL_INCR_WRITE
             | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
         dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
 
@@ -570,7 +581,9 @@ mod tests {
         dma.write_reg(CH_TRANS_COUNT, 4, WriteKind::Normal);
 
         // Write CTRL_TRIG with EN=1
-        let ctrl = CTRL_EN | CTRL_INCR_READ | CTRL_INCR_WRITE
+        let ctrl = CTRL_EN
+            | CTRL_INCR_READ
+            | CTRL_INCR_WRITE
             | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
         dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
 
@@ -637,8 +650,10 @@ mod tests {
         dma.write_reg(CH_READ_ADDR, 0x2000_0000, WriteKind::Normal);
         dma.write_reg(CH_WRITE_ADDR, 0x2000_1000, WriteKind::Normal);
         dma.write_reg(CH_TRANS_COUNT, 3, WriteKind::Normal);
-        let ctrl = CTRL_EN | (2 << CTRL_DATA_SIZE_SHIFT)
-            | CTRL_INCR_READ | CTRL_INCR_WRITE
+        let ctrl = CTRL_EN
+            | (2 << CTRL_DATA_SIZE_SHIFT)
+            | CTRL_INCR_READ
+            | CTRL_INCR_WRITE
             | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
         dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
 
@@ -709,8 +724,8 @@ mod tests {
         dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
         dma.write_reg(CH_TRANS_COUNT, 3, WriteKind::Normal);
         // No INCR_READ, no INCR_WRITE
-        let ctrl = CTRL_EN | (2 << CTRL_DATA_SIZE_SHIFT)
-            | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        let ctrl =
+            CTRL_EN | (2 << CTRL_DATA_SIZE_SHIFT) | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
         dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
 
         let t1 = dma.step(0).unwrap();
@@ -746,8 +761,7 @@ mod tests {
         dma.write_reg(CH_READ_ADDR, 0x100, WriteKind::Normal);
         dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
         dma.write_reg(CH_TRANS_COUNT, 1, WriteKind::Normal);
-        let ctrl = CTRL_EN | CTRL_IRQ_QUIET
-            | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        let ctrl = CTRL_EN | CTRL_IRQ_QUIET | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
         dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
 
         dma.step(0);
@@ -777,13 +791,16 @@ mod tests {
         dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
         dma.write_reg(CH_TRANS_COUNT, 0, WriteKind::Normal); // null trigger
 
-        let ctrl = CTRL_EN | CTRL_IRQ_QUIET
-            | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        let ctrl = CTRL_EN | CTRL_IRQ_QUIET | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
         dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
 
         assert!(!dma.channels[0].busy);
         // Null trigger raises IRQ even with IRQ_QUIET
-        assert_eq!(dma.intr & 1, 1, "null trigger should raise IRQ despite IRQ_QUIET");
+        assert_eq!(
+            dma.intr & 1,
+            1,
+            "null trigger should raise IRQ despite IRQ_QUIET"
+        );
     }
 
     #[test]
@@ -797,13 +814,21 @@ mod tests {
 
         let ctrl = CTRL_EN | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
         dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
-        assert_ne!(dma.read_reg(CH_CTRL_TRIG) & CTRL_BUSY, 0, "busy after trigger");
+        assert_ne!(
+            dma.read_reg(CH_CTRL_TRIG) & CTRL_BUSY,
+            0,
+            "busy after trigger"
+        );
 
         dma.step(0); // 1 remaining
         assert_ne!(dma.read_reg(CH_CTRL_TRIG) & CTRL_BUSY, 0, "still busy");
 
         dma.step(0); // 0 remaining, complete
-        assert_eq!(dma.read_reg(CH_CTRL_TRIG) & CTRL_BUSY, 0, "idle after complete");
+        assert_eq!(
+            dma.read_reg(CH_CTRL_TRIG) & CTRL_BUSY,
+            0,
+            "idle after complete"
+        );
     }
 
     // --- EN/BUSY pause semantics ---
@@ -837,7 +862,11 @@ mod tests {
         // Re-enable
         dma.write_reg(CH_AL1_CTRL, ctrl, WriteKind::Normal);
         let t = dma.step(0).unwrap();
-        assert_eq!(t.read_addr, 0x100 + 3 * 4, "should resume from where it paused");
+        assert_eq!(
+            t.read_addr,
+            0x100 + 3 * 4,
+            "should resume from where it paused"
+        );
     }
 
     // --- Multi-channel priority ---
@@ -845,7 +874,9 @@ mod tests {
     #[test]
     fn lower_channel_number_wins() {
         let mut dma = make_dma();
-        let ctrl = CTRL_EN | CTRL_INCR_READ | CTRL_INCR_WRITE
+        let ctrl = CTRL_EN
+            | CTRL_INCR_READ
+            | CTRL_INCR_WRITE
             | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
 
         // Set up ch1 first, then ch0
@@ -874,8 +905,16 @@ mod tests {
         // Set up ch0 and ch1, both with 2 transfers
         for ch in 0..2 {
             let base = ch as u32 * CH_STRIDE;
-            dma.write_reg(base + CH_READ_ADDR, 0x100 * (ch as u32 + 1), WriteKind::Normal);
-            dma.write_reg(base + CH_WRITE_ADDR, 0x200 * (ch as u32 + 1), WriteKind::Normal);
+            dma.write_reg(
+                base + CH_READ_ADDR,
+                0x100 * (ch as u32 + 1),
+                WriteKind::Normal,
+            );
+            dma.write_reg(
+                base + CH_WRITE_ADDR,
+                0x200 * (ch as u32 + 1),
+                WriteKind::Normal,
+            );
             dma.write_reg(base + CH_TRANS_COUNT, 2, WriteKind::Normal);
             dma.write_reg(base + CH_CTRL_TRIG, ctrl, WriteKind::Normal);
         }
@@ -896,8 +935,7 @@ mod tests {
         dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
         dma.write_reg(CH_TRANS_COUNT, 3, WriteKind::Normal);
         // TREQ_SEL = 4 (PIO0 RX0)
-        let ctrl = CTRL_EN | CTRL_INCR_READ | CTRL_INCR_WRITE
-            | (4u32 << CTRL_TREQ_SEL_SHIFT);
+        let ctrl = CTRL_EN | CTRL_INCR_READ | CTRL_INCR_WRITE | (4u32 << CTRL_TREQ_SEL_SHIFT);
         dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
 
         // No DREQ asserted
@@ -1002,7 +1040,11 @@ mod tests {
         // XOR to toggle INCR_READ
         dma.write_reg(CH_AL1_CTRL, CTRL_INCR_READ, WriteKind::Xor);
         let read_back = dma.read_reg(CH_CTRL_TRIG);
-        assert_eq!(read_back & CTRL_INCR_READ, 0, "INCR_READ should be toggled off");
+        assert_eq!(
+            read_back & CTRL_INCR_READ,
+            0,
+            "INCR_READ should be toggled off"
+        );
         assert_ne!(read_back & CTRL_EN, 0, "EN should remain");
     }
 
@@ -1024,7 +1066,10 @@ mod tests {
 
         // Writing 0 to AL2_WRITE_ADDR_TRIG should NOT trigger
         dma.write_reg(CH_AL2_WRITE_ADDR_TRIG, 0, WriteKind::Normal);
-        assert!(!dma.channels[0].busy, "zero write to AL2_WRITE_ADDR_TRIG should not trigger");
+        assert!(
+            !dma.channels[0].busy,
+            "zero write to AL2_WRITE_ADDR_TRIG should not trigger"
+        );
         assert_eq!(dma.channels[0].write_addr, 0);
     }
 
@@ -1038,7 +1083,10 @@ mod tests {
 
         // Writing 0 to AL3_READ_ADDR_TRIG should NOT trigger
         dma.write_reg(CH_AL3_READ_ADDR_TRIG, 0, WriteKind::Normal);
-        assert!(!dma.channels[0].busy, "zero write to AL3_READ_ADDR_TRIG should not trigger");
+        assert!(
+            !dma.channels[0].busy,
+            "zero write to AL3_READ_ADDR_TRIG should not trigger"
+        );
         assert_eq!(dma.channels[0].read_addr, 0);
     }
 
@@ -1088,16 +1136,26 @@ mod tests {
         dma.write_reg(CH_READ_ADDR, 0x1000, WriteKind::Normal);
         dma.write_reg(CH_WRITE_ADDR, 0x2000, WriteKind::Normal);
         dma.write_reg(CH_TRANS_COUNT, 5, WriteKind::Normal);
-        let ctrl = CTRL_EN | (2 << CTRL_DATA_SIZE_SHIFT)
-            | CTRL_INCR_READ | CTRL_INCR_WRITE
+        let ctrl = CTRL_EN
+            | (2 << CTRL_DATA_SIZE_SHIFT)
+            | CTRL_INCR_READ
+            | CTRL_INCR_WRITE
             | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
         dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
 
         // After 2 transfers, live addresses should be updated
         dma.step(0);
         dma.step(0);
-        assert_eq!(dma.read_reg(CH_READ_ADDR), 0x1008, "live read addr after 2 word transfers");
-        assert_eq!(dma.read_reg(CH_WRITE_ADDR), 0x2008, "live write addr after 2 word transfers");
+        assert_eq!(
+            dma.read_reg(CH_READ_ADDR),
+            0x1008,
+            "live read addr after 2 word transfers"
+        );
+        assert_eq!(
+            dma.read_reg(CH_WRITE_ADDR),
+            0x2008,
+            "live write addr after 2 word transfers"
+        );
     }
 
     // --- Retrigger after completion ---

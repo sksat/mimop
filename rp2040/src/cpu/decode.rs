@@ -5,97 +5,317 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecodedInsn {
     // === Shift/Move (imm) ===
-    LslImm { rd: u8, rm: u8, imm5: u8 },
-    LsrImm { rd: u8, rm: u8, imm5: u8 },
-    AsrImm { rd: u8, rm: u8, imm5: u8 },
+    LslImm {
+        rd: u8,
+        rm: u8,
+        imm5: u8,
+    },
+    LsrImm {
+        rd: u8,
+        rm: u8,
+        imm5: u8,
+    },
+    AsrImm {
+        rd: u8,
+        rm: u8,
+        imm5: u8,
+    },
 
     // === Add/Sub (3-reg / imm3) ===
-    AddReg3 { rd: u8, rn: u8, rm: u8 },
-    SubReg3 { rd: u8, rn: u8, rm: u8 },
-    AddImm3 { rd: u8, rn: u8, imm3: u8 },
-    SubImm3 { rd: u8, rn: u8, imm3: u8 },
+    AddReg3 {
+        rd: u8,
+        rn: u8,
+        rm: u8,
+    },
+    SubReg3 {
+        rd: u8,
+        rn: u8,
+        rm: u8,
+    },
+    AddImm3 {
+        rd: u8,
+        rn: u8,
+        imm3: u8,
+    },
+    SubImm3 {
+        rd: u8,
+        rn: u8,
+        imm3: u8,
+    },
 
     // === Mov/Cmp/Add/Sub (imm8) ===
-    MovImm { rd: u8, imm8: u8 },
-    CmpImm { rn: u8, imm8: u8 },
-    AddImm8 { rdn: u8, imm8: u8 },
-    SubImm8 { rdn: u8, imm8: u8 },
+    MovImm {
+        rd: u8,
+        imm8: u8,
+    },
+    CmpImm {
+        rn: u8,
+        imm8: u8,
+    },
+    AddImm8 {
+        rdn: u8,
+        imm8: u8,
+    },
+    SubImm8 {
+        rdn: u8,
+        imm8: u8,
+    },
 
     // === Data processing (register) ===
-    AndReg { rdn: u8, rm: u8 },
-    EorReg { rdn: u8, rm: u8 },
-    LslReg { rdn: u8, rs: u8 },
-    LsrReg { rdn: u8, rs: u8 },
-    AsrReg { rdn: u8, rs: u8 },
-    AdcReg { rdn: u8, rm: u8 },
-    SbcReg { rdn: u8, rm: u8 },
-    RorReg { rdn: u8, rs: u8 },
-    TstReg { rn: u8, rm: u8 },
-    RsbImm { rd: u8, rn: u8 }, // NEG: Rd = 0 - Rn
-    CmpReg { rn: u8, rm: u8 },
-    CmnReg { rn: u8, rm: u8 },
-    OrrReg { rdn: u8, rm: u8 },
-    MulReg { rdn: u8, rn: u8 },
-    BicReg { rdn: u8, rm: u8 },
-    MvnReg { rd: u8, rm: u8 },
+    AndReg {
+        rdn: u8,
+        rm: u8,
+    },
+    EorReg {
+        rdn: u8,
+        rm: u8,
+    },
+    LslReg {
+        rdn: u8,
+        rs: u8,
+    },
+    LsrReg {
+        rdn: u8,
+        rs: u8,
+    },
+    AsrReg {
+        rdn: u8,
+        rs: u8,
+    },
+    AdcReg {
+        rdn: u8,
+        rm: u8,
+    },
+    SbcReg {
+        rdn: u8,
+        rm: u8,
+    },
+    RorReg {
+        rdn: u8,
+        rs: u8,
+    },
+    TstReg {
+        rn: u8,
+        rm: u8,
+    },
+    RsbImm {
+        rd: u8,
+        rn: u8,
+    }, // NEG: Rd = 0 - Rn
+    CmpReg {
+        rn: u8,
+        rm: u8,
+    },
+    CmnReg {
+        rn: u8,
+        rm: u8,
+    },
+    OrrReg {
+        rdn: u8,
+        rm: u8,
+    },
+    MulReg {
+        rdn: u8,
+        rn: u8,
+    },
+    BicReg {
+        rdn: u8,
+        rm: u8,
+    },
+    MvnReg {
+        rd: u8,
+        rm: u8,
+    },
 
     // === High register / branch exchange ===
-    AddRegHigh { rd: u8, rm: u8 }, // ADD Rd, Rm (one or both high)
-    CmpRegHigh { rn: u8, rm: u8 },
-    MovRegHigh { rd: u8, rm: u8 }, // MOV Rd, Rm (no flags)
-    Bx { rm: u8 },
-    Blx { rm: u8 },
+    AddRegHigh {
+        rd: u8,
+        rm: u8,
+    }, // ADD Rd, Rm (one or both high)
+    CmpRegHigh {
+        rn: u8,
+        rm: u8,
+    },
+    MovRegHigh {
+        rd: u8,
+        rm: u8,
+    }, // MOV Rd, Rm (no flags)
+    Bx {
+        rm: u8,
+    },
+    Blx {
+        rm: u8,
+    },
 
     // === Load/Store ===
-    LdrLiteral { rt: u8, imm8: u8 }, // LDR Rt, [PC, #imm8*4]
-    LdrReg { rt: u8, rn: u8, rm: u8 },
-    LdrhReg { rt: u8, rn: u8, rm: u8 },
-    LdrbReg { rt: u8, rn: u8, rm: u8 },
-    LdrshReg { rt: u8, rn: u8, rm: u8 },
-    LdrsbReg { rt: u8, rn: u8, rm: u8 },
-    StrReg { rt: u8, rn: u8, rm: u8 },
-    StrhReg { rt: u8, rn: u8, rm: u8 },
-    StrbReg { rt: u8, rn: u8, rm: u8 },
-    LdrImm { rt: u8, rn: u8, imm5: u8 },
-    StrImm { rt: u8, rn: u8, imm5: u8 },
-    LdrbImm { rt: u8, rn: u8, imm5: u8 },
-    StrbImm { rt: u8, rn: u8, imm5: u8 },
-    LdrhImm { rt: u8, rn: u8, imm5: u8 },
-    StrhImm { rt: u8, rn: u8, imm5: u8 },
-    LdrSpImm { rt: u8, imm8: u8 },  // LDR Rt, [SP, #imm8*4]
-    StrSpImm { rt: u8, imm8: u8 },  // STR Rt, [SP, #imm8*4]
+    LdrLiteral {
+        rt: u8,
+        imm8: u8,
+    }, // LDR Rt, [PC, #imm8*4]
+    LdrReg {
+        rt: u8,
+        rn: u8,
+        rm: u8,
+    },
+    LdrhReg {
+        rt: u8,
+        rn: u8,
+        rm: u8,
+    },
+    LdrbReg {
+        rt: u8,
+        rn: u8,
+        rm: u8,
+    },
+    LdrshReg {
+        rt: u8,
+        rn: u8,
+        rm: u8,
+    },
+    LdrsbReg {
+        rt: u8,
+        rn: u8,
+        rm: u8,
+    },
+    StrReg {
+        rt: u8,
+        rn: u8,
+        rm: u8,
+    },
+    StrhReg {
+        rt: u8,
+        rn: u8,
+        rm: u8,
+    },
+    StrbReg {
+        rt: u8,
+        rn: u8,
+        rm: u8,
+    },
+    LdrImm {
+        rt: u8,
+        rn: u8,
+        imm5: u8,
+    },
+    StrImm {
+        rt: u8,
+        rn: u8,
+        imm5: u8,
+    },
+    LdrbImm {
+        rt: u8,
+        rn: u8,
+        imm5: u8,
+    },
+    StrbImm {
+        rt: u8,
+        rn: u8,
+        imm5: u8,
+    },
+    LdrhImm {
+        rt: u8,
+        rn: u8,
+        imm5: u8,
+    },
+    StrhImm {
+        rt: u8,
+        rn: u8,
+        imm5: u8,
+    },
+    LdrSpImm {
+        rt: u8,
+        imm8: u8,
+    }, // LDR Rt, [SP, #imm8*4]
+    StrSpImm {
+        rt: u8,
+        imm8: u8,
+    }, // STR Rt, [SP, #imm8*4]
 
     // === Load/Store Multiple ===
-    Ldm { rn: u8, register_list: u8 },
-    Stm { rn: u8, register_list: u8 },
+    Ldm {
+        rn: u8,
+        register_list: u8,
+    },
+    Stm {
+        rn: u8,
+        register_list: u8,
+    },
 
     // === Stack (PUSH/POP) ===
-    Push { register_list: u8, lr: bool },
-    Pop { register_list: u8, pc: bool },
+    Push {
+        register_list: u8,
+        lr: bool,
+    },
+    Pop {
+        register_list: u8,
+        pc: bool,
+    },
 
     // === ADR / ADD SP ===
-    Adr { rd: u8, imm8: u8 },        // ADR Rd, label (PC-relative)
-    AddSpImm { rd: u8, imm8: u8 },   // ADD Rd, SP, #imm8*4
-    AdjustSpAdd { imm7: u8 },        // ADD SP, SP, #imm7*4
-    AdjustSpSub { imm7: u8 },        // SUB SP, SP, #imm7*4
+    Adr {
+        rd: u8,
+        imm8: u8,
+    }, // ADR Rd, label (PC-relative)
+    AddSpImm {
+        rd: u8,
+        imm8: u8,
+    }, // ADD Rd, SP, #imm8*4
+    AdjustSpAdd {
+        imm7: u8,
+    }, // ADD SP, SP, #imm7*4
+    AdjustSpSub {
+        imm7: u8,
+    }, // SUB SP, SP, #imm7*4
 
     // === Extend / Reverse ===
-    Sxth { rd: u8, rm: u8 },
-    Sxtb { rd: u8, rm: u8 },
-    Uxth { rd: u8, rm: u8 },
-    Uxtb { rd: u8, rm: u8 },
-    Rev { rd: u8, rm: u8 },
-    Rev16 { rd: u8, rm: u8 },
-    Revsh { rd: u8, rm: u8 },
+    Sxth {
+        rd: u8,
+        rm: u8,
+    },
+    Sxtb {
+        rd: u8,
+        rm: u8,
+    },
+    Uxth {
+        rd: u8,
+        rm: u8,
+    },
+    Uxtb {
+        rd: u8,
+        rm: u8,
+    },
+    Rev {
+        rd: u8,
+        rm: u8,
+    },
+    Rev16 {
+        rd: u8,
+        rm: u8,
+    },
+    Revsh {
+        rd: u8,
+        rm: u8,
+    },
 
     // === Branch ===
-    BranchCond { cond: u8, imm8: i32 },    // B<cond> label
-    BranchUncond { imm11: i32 },             // B label
-    Svc { imm8: u8 },
-    Bl { offset: i32 },                      // BL label (32-bit)
+    BranchCond {
+        cond: u8,
+        imm8: i32,
+    }, // B<cond> label
+    BranchUncond {
+        imm11: i32,
+    }, // B label
+    Svc {
+        imm8: u8,
+    },
+    Bl {
+        offset: i32,
+    }, // BL label (32-bit)
 
     // === Misc ===
-    Breakpoint { imm8: u8 },
+    Breakpoint {
+        imm8: u8,
+    },
     Nop,
     Sev,
     Wfe,
@@ -103,14 +323,22 @@ pub enum DecodedInsn {
     Yield,
     Cpsie,
     Cpsid,
-    Mrs { rd: u8, sysm: u8 },       // 32-bit
-    Msr { rn: u8, sysm: u8 },       // 32-bit
-    Dmb,                              // 32-bit
-    Dsb,                              // 32-bit
-    Isb,                              // 32-bit
+    Mrs {
+        rd: u8,
+        sysm: u8,
+    }, // 32-bit
+    Msr {
+        rn: u8,
+        sysm: u8,
+    }, // 32-bit
+    Dmb, // 32-bit
+    Dsb, // 32-bit
+    Isb, // 32-bit
 
     /// Undefined instruction.
-    Undefined { halfword: u16 },
+    Undefined {
+        halfword: u16,
+    },
 }
 
 impl DecodedInsn {
@@ -180,8 +408,16 @@ fn decode_16bit(hw: u16) -> DecodedInsn {
             match (is_imm, is_sub) {
                 (false, false) => DecodedInsn::AddReg3 { rd, rn, rm: rm_imm },
                 (false, true) => DecodedInsn::SubReg3 { rd, rn, rm: rm_imm },
-                (true, false) => DecodedInsn::AddImm3 { rd, rn, imm3: rm_imm },
-                (true, true) => DecodedInsn::SubImm3 { rd, rn, imm3: rm_imm },
+                (true, false) => DecodedInsn::AddImm3 {
+                    rd,
+                    rn,
+                    imm3: rm_imm,
+                },
+                (true, true) => DecodedInsn::SubImm3 {
+                    rd,
+                    rn,
+                    imm3: rm_imm,
+                },
             }
         }
 
@@ -572,10 +808,7 @@ mod tests {
         // ADDS R0, #100 (3064)
         assert_eq!(
             decode(0x3064, None).unwrap(),
-            DecodedInsn::AddImm8 {
-                rdn: 0,
-                imm8: 100
-            }
+            DecodedInsn::AddImm8 { rdn: 0, imm8: 100 }
         );
     }
 
@@ -781,26 +1014,17 @@ mod tests {
 
     #[test]
     fn decode_dmb() {
-        assert_eq!(
-            decode(0xF3BF, Some(0x8F5F)).unwrap(),
-            DecodedInsn::Dmb
-        );
+        assert_eq!(decode(0xF3BF, Some(0x8F5F)).unwrap(), DecodedInsn::Dmb);
     }
 
     #[test]
     fn decode_dsb() {
-        assert_eq!(
-            decode(0xF3BF, Some(0x8F4F)).unwrap(),
-            DecodedInsn::Dsb
-        );
+        assert_eq!(decode(0xF3BF, Some(0x8F4F)).unwrap(), DecodedInsn::Dsb);
     }
 
     #[test]
     fn decode_isb() {
-        assert_eq!(
-            decode(0xF3BF, Some(0x8F6F)).unwrap(),
-            DecodedInsn::Isb
-        );
+        assert_eq!(decode(0xF3BF, Some(0x8F6F)).unwrap(), DecodedInsn::Isb);
     }
 
     #[test]
@@ -870,8 +1094,8 @@ mod tests {
     #[test]
     fn is_32bit_prefix_works() {
         assert!(!is_32bit_prefix(0x202A)); // MOVS
-        assert!(is_32bit_prefix(0xF000));  // BL first half
-        assert!(is_32bit_prefix(0xF3BF));  // DSB/DMB/ISB first half
+        assert!(is_32bit_prefix(0xF000)); // BL first half
+        assert!(is_32bit_prefix(0xF3BF)); // DSB/DMB/ISB first half
     }
 
     #[test]

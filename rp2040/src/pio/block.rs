@@ -11,12 +11,9 @@
 /// behavior where pin changes are visible simultaneously.
 ///
 /// Reference: RP2040 Datasheet §3
-
 use essiun_core::time::Tick;
 
-use super::execute::{
-    ExecResult, GpioPending, PioFifo, SmConfig, SmState, StallReason,
-};
+use super::execute::{ExecResult, GpioPending, PioFifo, SmConfig, SmState, StallReason};
 use super::instruction::decode;
 
 // ---------------------------------------------------------------------------
@@ -54,7 +51,11 @@ impl ClkDiv {
     /// Returns the period in ticks for this cycle. The fractional accumulator
     /// causes occasional +1 tick periods to maintain average frequency.
     pub fn period_ticks(&mut self) -> u64 {
-        let int_part = if self.int == 0 { 65536u64 } else { self.int as u64 };
+        let int_part = if self.int == 0 {
+            65536u64
+        } else {
+            self.int as u64
+        };
         if self.frac == 0 {
             return int_part;
         }
@@ -345,7 +346,10 @@ impl PioBlock {
                             // For IrqWait: use ExecIrqWait so retry checks flag
                             // without re-setting it, and doesn't advance PC.
                             if let StallReason::IrqWait(irq_num) = reason {
-                                self.sm[sm_idx].stall = Some(StallReason::ExecIrqWait { raw, irq_num: *irq_num });
+                                self.sm[sm_idx].stall = Some(StallReason::ExecIrqWait {
+                                    raw,
+                                    irq_num: *irq_num,
+                                });
                             } else {
                                 self.sm[sm_idx].stall = Some(StallReason::ExecStall(raw));
                             }
@@ -365,10 +369,7 @@ impl PioBlock {
                         if let Some(decoded) = decode(raw, self.sm_config[sm_idx].side_set) {
                             self.sm[sm_idx].delay_remaining = decoded.delay;
                         }
-                        super::execute::advance_pc(
-                            &mut self.sm[sm_idx],
-                            &self.sm_config[sm_idx],
-                        );
+                        super::execute::advance_pc(&mut self.sm[sm_idx], &self.sm_config[sm_idx]);
                         self.schedule_next(sm_idx);
                         return;
                     } else {
@@ -485,10 +486,10 @@ impl PioBlock {
 
     /// Commit accumulated GPIO changes to the block's output state.
     pub(crate) fn commit_gpio(&mut self, pending: &GpioPending) {
-        self.gpio_out = (self.gpio_out & !pending.pin_mask)
-            | (pending.pin_values & pending.pin_mask);
-        self.gpio_oe = (self.gpio_oe & !pending.pindir_mask)
-            | (pending.pindir_values & pending.pindir_mask);
+        self.gpio_out =
+            (self.gpio_out & !pending.pin_mask) | (pending.pin_values & pending.pin_mask);
+        self.gpio_oe =
+            (self.gpio_oe & !pending.pindir_mask) | (pending.pindir_values & pending.pindir_mask);
     }
 }
 
@@ -498,8 +499,8 @@ impl PioBlock {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::instruction::*;
+    use super::*;
 
     // -----------------------------------------------------------------------
     // Helpers
@@ -548,7 +549,10 @@ mod tests {
     /// Encode PULL block.
     fn encode_pull_block() -> u16 {
         let instr = PioInstruction {
-            opcode: Opcode::Pull { if_empty: false, block: true },
+            opcode: Opcode::Pull {
+                if_empty: false,
+                block: true,
+            },
             delay: 0,
             side_set: None,
         };
@@ -669,7 +673,7 @@ mod tests {
         setup_sm0(&mut block, Tick(0));
         let gpio = step_and_get_gpio(&mut block, Tick(1));
         assert_eq!(gpio & (1 << 5), 1 << 5, "GPIO pin 5 should be set");
-        assert_eq!(gpio & !((1 << 5)), 0, "Only pin 5 should be set");
+        assert_eq!(gpio & !(1 << 5), 0, "Only pin 5 should be set");
     }
 
     // -----------------------------------------------------------------------
@@ -756,7 +760,11 @@ mod tests {
         block.instr_mem[2] = encode_jmp(2);
         block.sm_config[0].set_base = 0;
         block.sm_config[0].set_count = 1;
-        block.clkdiv[0] = ClkDiv { int: 2, frac: 0, accum: 0 };
+        block.clkdiv[0] = ClkDiv {
+            int: 2,
+            frac: 0,
+            accum: 0,
+        };
 
         setup_sm0(&mut block, Tick(0));
 
@@ -789,7 +797,11 @@ mod tests {
         block.instr_mem[2] = encode_jmp(0);
         block.sm_config[0].set_base = 0;
         block.sm_config[0].set_count = 1;
-        block.clkdiv[0] = ClkDiv { int: 2, frac: 0, accum: 0 };
+        block.clkdiv[0] = ClkDiv {
+            int: 2,
+            frac: 0,
+            accum: 0,
+        };
 
         setup_sm0(&mut block, Tick(0));
 
@@ -807,7 +819,11 @@ mod tests {
     fn clkdiv_fractional() {
         // ClkDiv int=1, frac=128 → period alternates 1, 2, 1, 2, ...
         // (frac=128 = 0.5, so average period = 1.5)
-        let mut div = ClkDiv { int: 1, frac: 128, accum: 0 };
+        let mut div = ClkDiv {
+            int: 1,
+            frac: 128,
+            accum: 0,
+        };
 
         let p1 = div.period_ticks();
         let p2 = div.period_ticks();
@@ -870,7 +886,11 @@ mod tests {
         block.sm[1].pc = 4;
         block.sm_config[1].set_base = 1;
         block.sm_config[1].set_count = 1;
-        block.clkdiv[1] = ClkDiv { int: 2, frac: 0, accum: 0 };
+        block.clkdiv[1] = ClkDiv {
+            int: 2,
+            frac: 0,
+            accum: 0,
+        };
 
         block.set_ctrl(0x03, Tick(0));
 
@@ -942,7 +962,11 @@ mod tests {
         // Tick 1: SM0 sets flag 0, SM1 clears flag 0 (SM0 first, then SM1)
         block.step(Tick(1), 0);
         // SM0 sets flag, SM1 clears it — final state should be cleared
-        assert_eq!(block.irq_flags & 1, 0, "SM1 should have cleared the flag SM0 set");
+        assert_eq!(
+            block.irq_flags & 1,
+            0,
+            "SM1 should have cleared the flag SM0 set"
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -955,7 +979,10 @@ mod tests {
 
         // Program: NOP side 1 (side-set pin = pin 10)
         // With 1 side-set bit (non-optional): bit[12] = side-set value
-        let ss_config = SideSetConfig { count: 1, optional: false };
+        let ss_config = SideSetConfig {
+            count: 1,
+            optional: false,
+        };
         let raw = super::super::instruction::encode(
             &PioInstruction {
                 opcode: Opcode::Mov {
@@ -980,7 +1007,11 @@ mod tests {
         setup_sm0(&mut block, Tick(0));
 
         block.step(Tick(1), 0);
-        assert_eq!(block.gpio_out() & (1 << 10), 1 << 10, "side-set should set pin 10");
+        assert_eq!(
+            block.gpio_out() & (1 << 10),
+            1 << 10,
+            "side-set should set pin 10"
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -1078,7 +1109,10 @@ mod tests {
 
         // Disable — stall state is preserved
         block.set_ctrl(0, Tick(2));
-        assert!(block.sm[0].stall.is_some(), "stall should be preserved on disable");
+        assert!(
+            block.sm[0].stall.is_some(),
+            "stall should be preserved on disable"
+        );
 
         // Re-enable — still stalled
         block.set_ctrl(1, Tick(5));
@@ -1095,7 +1129,11 @@ mod tests {
 
     #[test]
     fn clkdiv_int_zero_is_65536() {
-        let mut div = ClkDiv { int: 0, frac: 0, accum: 0 };
+        let mut div = ClkDiv {
+            int: 0,
+            frac: 0,
+            accum: 0,
+        };
         assert_eq!(div.period_ticks(), 65536);
     }
 
@@ -1292,8 +1330,10 @@ mod tests {
         // Tick 3: try to execute WAIT 1 GPIO 0 — GPIO0=0, so stalls again
         block.step(Tick(3), 0);
         // Must still be ExecStall with the WAIT instruction, NOT fetching instr_mem[2]
-        assert!(matches!(block.sm[0].stall, Some(StallReason::ExecStall(_))),
-            "must re-latch the WAIT instruction, not lose it");
+        assert!(
+            matches!(block.sm[0].stall, Some(StallReason::ExecStall(_))),
+            "must re-latch the WAIT instruction, not lose it"
+        );
         assert_eq!(block.sm[0].pc, 2, "PC unchanged — still waiting");
 
         // Tick 4: set GPIO0=1, retry succeeds
@@ -1348,7 +1388,10 @@ mod tests {
         // Tick 2: resume — applies delay=2
         block.step(Tick(2), 0);
         assert!(block.sm[0].stall.is_none());
-        assert_eq!(block.sm[0].delay_remaining, 2, "delay from IRQ WAIT should be applied");
+        assert_eq!(
+            block.sm[0].delay_remaining, 2,
+            "delay from IRQ WAIT should be applied"
+        );
         assert_eq!(block.sm[0].pc, 1, "PC advanced");
 
         // Tick 3: delay cycle 1
@@ -1376,7 +1419,11 @@ mod tests {
         block.instr_mem[1] = encode_jmp(0);
         block.sm_config[0].set_base = 0;
         block.sm_config[0].set_count = 1;
-        block.clkdiv[0] = ClkDiv { int: 10, frac: 0, accum: 0 };
+        block.clkdiv[0] = ClkDiv {
+            int: 10,
+            frac: 0,
+            accum: 0,
+        };
 
         // Enable SM0 at tick 0 — first due at tick 10
         setup_sm0(&mut block, Tick(0));
@@ -1387,7 +1434,10 @@ mod tests {
         block.set_ctrl(0x101, Tick(5));
 
         // Next due should be re-phased from tick 5 + period(10) = tick 15
-        assert_eq!(block.next_due(), Some(Tick(15)),
-            "CLKDIV_RESTART should re-phase from current_tick");
+        assert_eq!(
+            block.next_due(),
+            Some(Tick(15)),
+            "CLKDIV_RESTART should re-phase from current_tick"
+        );
     }
 }

@@ -22,7 +22,11 @@ fn all_cpu_fixtures_parse() {
                 path.display()
             );
             for tc in &file.test {
-                assert!(!tc.name.is_empty(), "test case in {} has empty name", path.display());
+                assert!(
+                    !tc.name.is_empty(),
+                    "test case in {} has empty name",
+                    path.display()
+                );
                 assert!(
                     !tc.instruction.is_empty(),
                     "test case '{}' in {} has empty instruction",

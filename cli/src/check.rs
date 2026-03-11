@@ -49,11 +49,27 @@ fn parse_reg_expect(s: &str) -> Result<RegExpect, String> {
     // Validate register name
     let valid = matches!(
         name.as_str(),
-        "r0" | "r1" | "r2" | "r3" | "r4" | "r5" | "r6" | "r7" | "r8" | "r9" | "r10"
-            | "r11" | "r12" | "sp" | "lr" | "pc"
+        "r0" | "r1"
+            | "r2"
+            | "r3"
+            | "r4"
+            | "r5"
+            | "r6"
+            | "r7"
+            | "r8"
+            | "r9"
+            | "r10"
+            | "r11"
+            | "r12"
+            | "sp"
+            | "lr"
+            | "pc"
     );
     if !valid {
-        return Err(format!("unknown register '{}'. Valid: r0-r12, sp, lr, pc", name));
+        return Err(format!(
+            "unknown register '{}'. Valid: r0-r12, sp, lr, pc",
+            name
+        ));
     }
 
     let value = parse_int_value(val_str)?;
@@ -64,7 +80,8 @@ fn parse_int_value(s: &str) -> Result<u32, String> {
     if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
         u32::from_str_radix(hex, 16).map_err(|e| format!("invalid hex: {}", e))
     } else {
-        s.parse::<u32>().map_err(|e| format!("invalid number: {}", e))
+        s.parse::<u32>()
+            .map_err(|e| format!("invalid number: {}", e))
     }
 }
 
@@ -156,7 +173,12 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
     if !args.expect_halt && result.halted {
         // Fail on unexpected halt (default behavior unless --expect-halt is given)
         failures.push(Failure {
-            check: if args.expect_no_halt { "expect-no-halt" } else { "unexpected-halt" }.to_string(),
+            check: if args.expect_no_halt {
+                "expect-no-halt"
+            } else {
+                "unexpected-halt"
+            }
+            .to_string(),
             expected: "running".to_string(),
             actual: format!(
                 "halted{}",
@@ -177,7 +199,10 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
     } else {
         eprintln!("FAILED: {} assertion(s) failed", failures.len());
         for f in &failures {
-            eprintln!("  [{}] expected: {}, actual: {}", f.check, f.expected, f.actual);
+            eprintln!(
+                "  [{}] expected: {}, actual: {}",
+                f.check, f.expected, f.actual
+            );
         }
         if args.run_args.verbose {
             output::print_summary(&result);

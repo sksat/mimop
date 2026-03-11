@@ -217,10 +217,10 @@ mod tests {
 
         // Verify stack frame
         let frame_sp = state.sp();
-        assert_eq!(bus.read32(&(), frame_sp).unwrap(), 0x11);        // R0
-        assert_eq!(bus.read32(&(), frame_sp + 4).unwrap(), 0x22);    // R1
-        assert_eq!(bus.read32(&(), frame_sp + 8).unwrap(), 0x33);    // R2
-        assert_eq!(bus.read32(&(), frame_sp + 12).unwrap(), 0x44);   // R3
+        assert_eq!(bus.read32(&(), frame_sp).unwrap(), 0x11); // R0
+        assert_eq!(bus.read32(&(), frame_sp + 4).unwrap(), 0x22); // R1
+        assert_eq!(bus.read32(&(), frame_sp + 8).unwrap(), 0x33); // R2
+        assert_eq!(bus.read32(&(), frame_sp + 12).unwrap(), 0x44); // R3
         assert_eq!(bus.read32(&(), frame_sp + 20).unwrap(), old_lr); // LR
         assert_eq!(bus.read32(&(), frame_sp + 24).unwrap(), old_pc); // return PC
 

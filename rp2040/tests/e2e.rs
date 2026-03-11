@@ -8,25 +8,33 @@ use essiun_rp2040::system::Rp2040System;
 
 /// Assert that the system has not halted, with debug context on failure.
 fn assert_not_halted(sys: &Rp2040System, test_name: &str) {
-    assert!(!sys.is_halted(),
+    assert!(
+        !sys.is_halted(),
         "{}: system halted unexpectedly\n  {}",
-        test_name, sys.debug_summary());
+        test_name,
+        sys.debug_summary()
+    );
 }
 
 /// Assert that UART0 TX output matches expected bytes, with debug context.
 fn assert_uart_tx(sys: &mut Rp2040System, expected: &[u8], test_name: &str) {
     let tx_data = sys.uart0.drain_tx();
-    assert_eq!(tx_data, expected,
+    assert_eq!(
+        tx_data,
+        expected,
         "{}: UART0 TX mismatch\n  expected: {:?}\n  got:      {:?}\n  {}",
         test_name,
         String::from_utf8_lossy(expected),
         String::from_utf8_lossy(&tx_data),
-        sys.debug_summary());
+        sys.debug_summary()
+    );
 }
 
 fn load_instructions(sys: &mut Rp2040System, pc: u32, instructions: &[u16]) {
     for (i, &hw) in instructions.iter().enumerate() {
-        sys.bus.sram_mut().load(pc + (i as u32) * 2, &hw.to_le_bytes());
+        sys.bus
+            .sram_mut()
+            .load(pc + (i as u32) * 2, &hw.to_le_bytes());
     }
     sys.cpu.pc = pc;
     sys.cpu.sp_main = 0x20042000;
@@ -52,7 +60,8 @@ fn step_n(sys: &mut Rp2040System, n: usize) {
         assert!(
             !sys.is_halted(),
             "system halted unexpectedly at step {}/{}",
-            i, n
+            i,
+            n
         );
         sys.step_one();
     }
@@ -106,8 +115,10 @@ fn subroutine_call_and_return() {
     let sub_pc = 0x20000100u32;
 
     // Subroutine at 0x20000100: MOVS R0, #42; BX LR
-    sys.bus.sram_mut().load(sub_pc, &0x202Au16.to_le_bytes());     // MOVS R0, #42
-    sys.bus.sram_mut().load(sub_pc + 2, &0x4770u16.to_le_bytes()); // BX LR
+    sys.bus.sram_mut().load(sub_pc, &0x202Au16.to_le_bytes()); // MOVS R0, #42
+    sys.bus
+        .sram_mut()
+        .load(sub_pc + 2, &0x4770u16.to_le_bytes()); // BX LR
 
     let (bl_hw1, bl_hw2) = encode_bl(main_pc, sub_pc);
 
@@ -148,9 +159,9 @@ fn hw_divider_via_cpu() {
         0xE7FE, // B .
     ];
     load_instructions(&mut sys, 0x20000000, code);
-    sys.cpu.r[0] = 100;         // dividend
-    sys.cpu.r[1] = 7;           // divisor
-    sys.cpu.r[2] = 0xD0000060;  // SIO DIV_UDIVIDEND
+    sys.cpu.r[0] = 100; // dividend
+    sys.cpu.r[1] = 7; // divisor
+    sys.cpu.r[2] = 0xD0000060; // SIO DIV_UDIVIDEND
 
     step_n(&mut sys, 4);
 
@@ -181,7 +192,7 @@ fn gpio_set_via_sio() {
 
     // Now set GPIO_OUT via SET register
     sys.cpu.r[1] = 0xD0000010; // GPIO_OUT base
-    sys.cpu.pc = 0x20000000;   // reuse STR R0, [R1, #0]
+    sys.cpu.pc = 0x20000000; // reuse STR R0, [R1, #0]
     step_n(&mut sys, 1);
 
     assert_eq!(sys.sio.gpio.oe() & (1 << 25), 1 << 25);
@@ -198,23 +209,29 @@ fn timer_alarm_fires_irq() {
     let vtor = 0x20010000u32;
     // IRQ0 = exception 16, vector at VTOR + 16*4 = VTOR + 0x40
     let handler_addr: u32 = 0x20020001; // Thumb bit set
-    sys.bus.sram_mut().load(vtor + 0x40, &handler_addr.to_le_bytes());
+    sys.bus
+        .sram_mut()
+        .load(vtor + 0x40, &handler_addr.to_le_bytes());
 
     // Handler code at 0x20020000: MOVS R5, #99; BX LR (EXC_RETURN)
-    sys.bus.sram_mut().load(0x20020000, &0x2563u16.to_le_bytes()); // MOVS R5, #99
-    sys.bus.sram_mut().load(0x20020002, &0x4770u16.to_le_bytes()); // BX LR
+    sys.bus
+        .sram_mut()
+        .load(0x20020000, &0x2563u16.to_le_bytes()); // MOVS R5, #99
+    sys.bus
+        .sram_mut()
+        .load(0x20020002, &0x4770u16.to_le_bytes()); // BX LR
 
     // Main code: infinite loop
     load_instructions(&mut sys, 0x20000000, &[0xE7FE]); // B .
 
     // Configure NVIC
     sys.nvic.write_reg(0xE000ED08, vtor); // VTOR
-    sys.nvic.write_reg(0xE000E100, 1);     // enable IRQ0
+    sys.nvic.write_reg(0xE000E100, 1); // enable IRQ0
 
     // Configure Timer: set ALARM0 to fire very soon
     // Writing ALARM0 (offset 0x10) auto-arms it, ARMED register is at offset 0x20
     sys.timer.write(sys.current_tick, 0x38, 0x01); // INTE: enable alarm0 interrupt
-    sys.timer.write(sys.current_tick, 0x10, 1);     // ALARM0 target = 1us (auto-arms)
+    sys.timer.write(sys.current_tick, 0x10, 1); // ALARM0 target = 1us (auto-arms)
 
     // Run for a bunch of ticks - timer should fire and handler should execute
     sys.run_until(Tick(500));
@@ -238,7 +255,9 @@ fn push_lr_pop_pc() {
         0xBD01, // POP {R0, PC}    ; returns to caller, R0 restored
     ];
     for (i, &hw) in sub_code.iter().enumerate() {
-        sys.bus.sram_mut().load(sub_pc + (i as u32) * 2, &hw.to_le_bytes());
+        sys.bus
+            .sram_mut()
+            .load(sub_pc + (i as u32) * 2, &hw.to_le_bytes());
     }
 
     // Main: set R0, call subroutine, check R0 restored
@@ -275,7 +294,9 @@ fn memcpy_loop() {
 
     // Set up source data
     for i in 0u32..4 {
-        sys.bus.sram_mut().load(src + i * 4, &(0xDEAD0000 + i).to_le_bytes());
+        sys.bus
+            .sram_mut()
+            .load(src + i * 4, &(0xDEAD0000 + i).to_le_bytes());
     }
 
     // R0 = src, R1 = dst, R2 = count (4)
@@ -379,11 +400,17 @@ fn timer_mmio_via_cpu() {
     // Set up vector table and handler
     let vtor = 0x20010000u32;
     let handler_addr: u32 = 0x20020001; // Thumb bit set
-    sys.bus.sram_mut().load(vtor + 0x40, &handler_addr.to_le_bytes());
+    sys.bus
+        .sram_mut()
+        .load(vtor + 0x40, &handler_addr.to_le_bytes());
 
     // Handler: MOVS R5, #77; BX LR
-    sys.bus.sram_mut().load(0x20020000, &0x254Du16.to_le_bytes()); // MOVS R5, #77
-    sys.bus.sram_mut().load(0x20020002, &0x4770u16.to_le_bytes()); // BX LR
+    sys.bus
+        .sram_mut()
+        .load(0x20020000, &0x254Du16.to_le_bytes()); // MOVS R5, #77
+    sys.bus
+        .sram_mut()
+        .load(0x20020002, &0x4770u16.to_le_bytes()); // BX LR
 
     // Configure NVIC (directly, not via CPU — only Timer config is via CPU)
     sys.nvic.write_reg(0xE000ED08, vtor);
@@ -405,14 +432,17 @@ fn timer_mmio_via_cpu() {
         0xE7FE, // B .                  ; spin
     ];
     load_instructions(&mut sys, 0x20000000, code);
-    sys.cpu.r[0] = 1;            // INTE value
-    sys.cpu.r[1] = 0x40054000;   // Timer base
-    sys.cpu.r[2] = 1;            // ALARM0 target = 1us
+    sys.cpu.r[0] = 1; // INTE value
+    sys.cpu.r[1] = 0x40054000; // Timer base
+    sys.cpu.r[2] = 1; // ALARM0 target = 1us
 
     // Run enough ticks for CPU to write registers and timer to fire
     sys.run_until(Tick(500));
 
-    assert_eq!(sys.cpu.r[5], 77, "IRQ handler should have set R5=77 after Timer MMIO write");
+    assert_eq!(
+        sys.cpu.r[5], 77,
+        "IRQ handler should have set R5=77 after Timer MMIO write"
+    );
 }
 
 #[test]
@@ -426,11 +456,17 @@ fn timer_same_tick_alarm() {
     // Set up vector table and handler
     let vtor = 0x20010000u32;
     let handler_addr: u32 = 0x20020001;
-    sys.bus.sram_mut().load(vtor + 0x40, &handler_addr.to_le_bytes());
+    sys.bus
+        .sram_mut()
+        .load(vtor + 0x40, &handler_addr.to_le_bytes());
 
     // Handler: MOVS R6, #88; BX LR
-    sys.bus.sram_mut().load(0x20020000, &0x2658u16.to_le_bytes()); // MOVS R6, #88
-    sys.bus.sram_mut().load(0x20020002, &0x4770u16.to_le_bytes()); // BX LR
+    sys.bus
+        .sram_mut()
+        .load(0x20020000, &0x2658u16.to_le_bytes()); // MOVS R6, #88
+    sys.bus
+        .sram_mut()
+        .load(0x20020002, &0x4770u16.to_le_bytes()); // BX LR
 
     sys.nvic.write_reg(0xE000ED08, vtor);
     sys.nvic.write_reg(0xE000E100, 1);
@@ -471,12 +507,18 @@ fn timer_irq_repends_without_intr_clear() {
 
     let vtor = 0x20010000u32;
     let handler_addr: u32 = 0x20020001; // Thumb bit set
-    sys.bus.sram_mut().load(vtor + 0x40, &handler_addr.to_le_bytes());
+    sys.bus
+        .sram_mut()
+        .load(vtor + 0x40, &handler_addr.to_le_bytes());
 
     // Handler: ADDS R7, R7, #1; BX LR
     // Does NOT clear INTR — raw_ints stays set, INTS remains asserted.
-    sys.bus.sram_mut().load(0x20020000, &0x3701u16.to_le_bytes()); // ADDS R7, #1
-    sys.bus.sram_mut().load(0x20020002, &0x4770u16.to_le_bytes()); // BX LR
+    sys.bus
+        .sram_mut()
+        .load(0x20020000, &0x3701u16.to_le_bytes()); // ADDS R7, #1
+    sys.bus
+        .sram_mut()
+        .load(0x20020002, &0x4770u16.to_le_bytes()); // BX LR
 
     // Main: infinite loop
     load_instructions(&mut sys, 0x20000000, &[0xE7FE]); // B .
@@ -486,7 +528,7 @@ fn timer_irq_repends_without_intr_clear() {
 
     // Set up timer alarm to fire at 1us
     sys.timer.write(sys.current_tick, 0x38, 0x01); // INTE
-    sys.timer.write(sys.current_tick, 0x10, 1);     // ALARM0 = 1us
+    sys.timer.write(sys.current_tick, 0x10, 1); // ALARM0 = 1us
 
     sys.cpu.r[7] = 0;
 
@@ -494,8 +536,11 @@ fn timer_irq_repends_without_intr_clear() {
     // (each time handler returns without clearing INTR, IRQ should re-pend)
     sys.run_until(Tick(1000));
 
-    assert!(sys.cpu.r[7] > 1,
-        "handler should fire more than once due to re-pending (got {})", sys.cpu.r[7]);
+    assert!(
+        sys.cpu.r[7] > 1,
+        "handler should fire more than once due to re-pending (got {})",
+        sys.cpu.r[7]
+    );
 }
 
 #[test]
@@ -507,7 +552,9 @@ fn timer_irq_no_spurious_reentry_after_intr_clear() {
 
     let vtor = 0x20010000u32;
     let handler_addr: u32 = 0x20020001;
-    sys.bus.sram_mut().load(vtor + 0x40, &handler_addr.to_le_bytes());
+    sys.bus
+        .sram_mut()
+        .load(vtor + 0x40, &handler_addr.to_le_bytes());
 
     // Handler code at 0x20020000:
     //   ADDS R7, R7, #1     ; count handler invocations
@@ -531,7 +578,9 @@ fn timer_irq_no_spurious_reentry_after_intr_clear() {
         0x4770, // BX LR
     ];
     for (i, &hw) in handler_code.iter().enumerate() {
-        sys.bus.sram_mut().load(handler_pc + (i as u32) * 2, &hw.to_le_bytes());
+        sys.bus
+            .sram_mut()
+            .load(handler_pc + (i as u32) * 2, &hw.to_le_bytes());
     }
 
     // Main: infinite loop
@@ -549,8 +598,11 @@ fn timer_irq_no_spurious_reentry_after_intr_clear() {
 
     sys.run_until(Tick(2000));
 
-    assert_eq!(sys.cpu.r[7], 1,
-        "handler should fire exactly once when INTR is cleared (got {})", sys.cpu.r[7]);
+    assert_eq!(
+        sys.cpu.r[7], 1,
+        "handler should fire exactly once when INTR is cleared (got {})",
+        sys.cpu.r[7]
+    );
 }
 
 // === ELF loading ===
@@ -563,8 +615,8 @@ fn make_test_elf(code: &[u8]) -> Vec<u8> {
 
     // Build segment data: vector table + code
     let mut segment = Vec::new();
-    segment.extend_from_slice(&sp.to_le_bytes());                     // word 0: initial SP
-    segment.extend_from_slice(&(reset_vector | 1).to_le_bytes());     // word 1: reset vector (Thumb)
+    segment.extend_from_slice(&sp.to_le_bytes()); // word 0: initial SP
+    segment.extend_from_slice(&(reset_vector | 1).to_le_bytes()); // word 1: reset vector (Thumb)
     segment.extend_from_slice(code);
 
     // Build ELF
@@ -578,30 +630,30 @@ fn make_test_elf(code: &[u8]) -> Vec<u8> {
     elf.push(0); // OSABI
     elf.extend_from_slice(&[0; 8]); // padding
 
-    elf.extend_from_slice(&2u16.to_le_bytes());   // ET_EXEC
-    elf.extend_from_slice(&40u16.to_le_bytes());  // EM_ARM
-    elf.extend_from_slice(&1u32.to_le_bytes());   // EV_CURRENT
-    elf.extend_from_slice(&base.to_le_bytes());   // e_entry (vector table base)
-    elf.extend_from_slice(&52u32.to_le_bytes());  // e_phoff
-    elf.extend_from_slice(&0u32.to_le_bytes());   // e_shoff
-    elf.extend_from_slice(&0u32.to_le_bytes());   // e_flags
-    elf.extend_from_slice(&52u16.to_le_bytes());  // e_ehsize
-    elf.extend_from_slice(&32u16.to_le_bytes());  // e_phentsize
-    elf.extend_from_slice(&1u16.to_le_bytes());   // e_phnum
-    elf.extend_from_slice(&40u16.to_le_bytes());  // e_shentsize
-    elf.extend_from_slice(&0u16.to_le_bytes());   // e_shnum
-    elf.extend_from_slice(&0u16.to_le_bytes());   // e_shstrndx
+    elf.extend_from_slice(&2u16.to_le_bytes()); // ET_EXEC
+    elf.extend_from_slice(&40u16.to_le_bytes()); // EM_ARM
+    elf.extend_from_slice(&1u32.to_le_bytes()); // EV_CURRENT
+    elf.extend_from_slice(&base.to_le_bytes()); // e_entry (vector table base)
+    elf.extend_from_slice(&52u32.to_le_bytes()); // e_phoff
+    elf.extend_from_slice(&0u32.to_le_bytes()); // e_shoff
+    elf.extend_from_slice(&0u32.to_le_bytes()); // e_flags
+    elf.extend_from_slice(&52u16.to_le_bytes()); // e_ehsize
+    elf.extend_from_slice(&32u16.to_le_bytes()); // e_phentsize
+    elf.extend_from_slice(&1u16.to_le_bytes()); // e_phnum
+    elf.extend_from_slice(&40u16.to_le_bytes()); // e_shentsize
+    elf.extend_from_slice(&0u16.to_le_bytes()); // e_shnum
+    elf.extend_from_slice(&0u16.to_le_bytes()); // e_shstrndx
 
     // Program header (32 bytes)
     let data_offset = 52 + 32;
-    elf.extend_from_slice(&1u32.to_le_bytes());                        // PT_LOAD
-    elf.extend_from_slice(&(data_offset as u32).to_le_bytes());        // p_offset
-    elf.extend_from_slice(&base.to_le_bytes());                        // p_vaddr
-    elf.extend_from_slice(&base.to_le_bytes());                        // p_paddr
-    elf.extend_from_slice(&(segment.len() as u32).to_le_bytes());     // p_filesz
-    elf.extend_from_slice(&(segment.len() as u32).to_le_bytes());     // p_memsz
-    elf.extend_from_slice(&5u32.to_le_bytes());                        // PF_R|PF_X
-    elf.extend_from_slice(&4u32.to_le_bytes());                        // p_align
+    elf.extend_from_slice(&1u32.to_le_bytes()); // PT_LOAD
+    elf.extend_from_slice(&(data_offset as u32).to_le_bytes()); // p_offset
+    elf.extend_from_slice(&base.to_le_bytes()); // p_vaddr
+    elf.extend_from_slice(&base.to_le_bytes()); // p_paddr
+    elf.extend_from_slice(&(segment.len() as u32).to_le_bytes()); // p_filesz
+    elf.extend_from_slice(&(segment.len() as u32).to_le_bytes()); // p_memsz
+    elf.extend_from_slice(&5u32.to_le_bytes()); // PF_R|PF_X
+    elf.extend_from_slice(&4u32.to_le_bytes()); // p_align
 
     elf.extend_from_slice(&segment);
     elf
@@ -646,21 +698,36 @@ fn build_firmware(name: &str) -> Option<Vec<u8>> {
     let ld_script = firmware_dir.join("minimal.ld");
 
     // Check toolchain availability
-    if Command::new("arm-none-eabi-as").arg("--version").output().is_err() {
+    if Command::new("arm-none-eabi-as")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
         return None;
     }
 
     let as_status = Command::new("arm-none-eabi-as")
         .args(["-mcpu=cortex-m0plus", "-mthumb"])
-        .arg(&src).arg("-o").arg(&obj)
-        .status().ok()?;
-    if !as_status.success() { return None; }
+        .arg(&src)
+        .arg("-o")
+        .arg(&obj)
+        .status()
+        .ok()?;
+    if !as_status.success() {
+        return None;
+    }
 
     let ld_status = Command::new("arm-none-eabi-ld")
-        .arg("-T").arg(&ld_script)
-        .arg(&obj).arg("-o").arg(&elf)
-        .status().ok()?;
-    if !ld_status.success() { return None; }
+        .arg("-T")
+        .arg(&ld_script)
+        .arg(&obj)
+        .arg("-o")
+        .arg(&elf)
+        .status()
+        .ok()?;
+    if !ld_status.success() {
+        return None;
+    }
 
     std::fs::read(&elf).ok()
 }
@@ -678,27 +745,55 @@ fn build_firmware_c(name: &str) -> Option<Vec<u8>> {
     let elf = firmware_dir.join(format!("{}.elf", name));
     let ld_script = firmware_dir.join("minimal.ld");
 
-    if Command::new("arm-none-eabi-gcc").arg("--version").output().is_err() {
+    if Command::new("arm-none-eabi-gcc")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
         return None;
     }
 
     let gcc = Command::new("arm-none-eabi-gcc")
-        .args(["-mcpu=cortex-m0plus", "-mthumb", "-nostdlib", "-ffreestanding", "-Os", "-c"])
-        .arg(&c_src).arg("-o").arg(&c_obj)
-        .status().ok()?;
-    if !gcc.success() { return None; }
+        .args([
+            "-mcpu=cortex-m0plus",
+            "-mthumb",
+            "-nostdlib",
+            "-ffreestanding",
+            "-Os",
+            "-c",
+        ])
+        .arg(&c_src)
+        .arg("-o")
+        .arg(&c_obj)
+        .status()
+        .ok()?;
+    if !gcc.success() {
+        return None;
+    }
 
     let asm = Command::new("arm-none-eabi-as")
         .args(["-mcpu=cortex-m0plus", "-mthumb"])
-        .arg(&s_src).arg("-o").arg(&s_obj)
-        .status().ok()?;
-    if !asm.success() { return None; }
+        .arg(&s_src)
+        .arg("-o")
+        .arg(&s_obj)
+        .status()
+        .ok()?;
+    if !asm.success() {
+        return None;
+    }
 
     let ld = Command::new("arm-none-eabi-ld")
-        .arg("-T").arg(&ld_script)
-        .arg(&s_obj).arg(&c_obj).arg("-o").arg(&elf)
-        .status().ok()?;
-    if !ld.success() { return None; }
+        .arg("-T")
+        .arg(&ld_script)
+        .arg(&s_obj)
+        .arg(&c_obj)
+        .arg("-o")
+        .arg(&elf)
+        .status()
+        .ok()?;
+    if !ld.success() {
+        return None;
+    }
 
     std::fs::read(&elf).ok()
 }
@@ -707,7 +802,10 @@ fn build_firmware_c(name: &str) -> Option<Vec<u8>> {
 fn elf_toolchain_firmware() {
     let elf_data = match build_firmware("store42") {
         Some(d) => d,
-        None => { eprintln!("skipping: arm-none-eabi toolchain not available"); return; }
+        None => {
+            eprintln!("skipping: arm-none-eabi toolchain not available");
+            return;
+        }
     };
     let mut sys = Rp2040System::new();
     let result = sys.load_elf(&elf_data).unwrap();
@@ -720,15 +818,21 @@ fn elf_toolchain_firmware() {
     step_n(&mut sys, 3);
 
     assert_eq!(sys.cpu.r[0], 42);
-    assert_eq!(sys.bus.sram().read32(0x20010000), Some(42),
-        "firmware should store 42 to 0x20010000");
+    assert_eq!(
+        sys.bus.sram().read32(0x20010000),
+        Some(42),
+        "firmware should store 42 to 0x20010000"
+    );
 }
 
 #[test]
 fn elf_blink_simple() {
     let elf_data = match build_firmware("blink_simple") {
         Some(d) => d,
-        None => { eprintln!("skipping: arm-none-eabi toolchain not available"); return; }
+        None => {
+            eprintln!("skipping: arm-none-eabi toolchain not available");
+            return;
+        }
     };
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
@@ -736,19 +840,31 @@ fn elf_blink_simple() {
     sys.run_until(Tick(500));
 
     assert!(!sys.is_halted(), "firmware should not halt");
-    assert_eq!(sys.bus.sram().read32(0x20010000), Some(0xAA),
-        "firmware should complete and store marker 0xAA");
-    assert_eq!(sys.sio.gpio.out() & (1 << 25), 1 << 25,
-        "GPIO25 (LED) should be set high");
-    assert_eq!(sys.sio.gpio.oe() & (1 << 25), 1 << 25,
-        "GPIO25 should be configured as output");
+    assert_eq!(
+        sys.bus.sram().read32(0x20010000),
+        Some(0xAA),
+        "firmware should complete and store marker 0xAA"
+    );
+    assert_eq!(
+        sys.sio.gpio.out() & (1 << 25),
+        1 << 25,
+        "GPIO25 (LED) should be set high"
+    );
+    assert_eq!(
+        sys.sio.gpio.oe() & (1 << 25),
+        1 << 25,
+        "GPIO25 should be configured as output"
+    );
 }
 
 #[test]
 fn elf_timer_irq() {
     let elf_data = match build_firmware("timer_irq") {
         Some(d) => d,
-        None => { eprintln!("skipping: arm-none-eabi toolchain not available"); return; }
+        None => {
+            eprintln!("skipping: arm-none-eabi toolchain not available");
+            return;
+        }
     };
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
@@ -756,11 +872,17 @@ fn elf_timer_irq() {
     sys.run_until(Tick(2000));
 
     assert!(!sys.is_halted(), "firmware should not halt");
-    assert_eq!(sys.bus.sram().read32(0x20010004), Some(0xBB),
-        "main loop should have written marker 0xBB");
+    assert_eq!(
+        sys.bus.sram().read32(0x20010004),
+        Some(0xBB),
+        "main loop should have written marker 0xBB"
+    );
     let counter = sys.bus.sram().read32(0x20010000).unwrap_or(0);
-    assert_eq!(counter, 1,
-        "timer IRQ handler should fire exactly once (got {})", counter);
+    assert_eq!(
+        counter, 1,
+        "timer IRQ handler should fire exactly once (got {})",
+        counter
+    );
 }
 
 #[test]
@@ -769,7 +891,10 @@ fn elf_bare_blink_c() {
     // Poll RESET_DONE, set GPIO25 function/OE/OUT, store marker 0xCAFE.
     let elf_data = match build_firmware_c("bare_blink") {
         Some(d) => d,
-        None => { eprintln!("skipping: arm-none-eabi-gcc not available"); return; }
+        None => {
+            eprintln!("skipping: arm-none-eabi-gcc not available");
+            return;
+        }
     };
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
@@ -777,12 +902,21 @@ fn elf_bare_blink_c() {
     sys.run_until(Tick(500));
 
     assert!(!sys.is_halted(), "C firmware should not halt");
-    assert_eq!(sys.bus.sram().read32(0x20010000), Some(0xCAFE),
-        "C firmware should store marker 0xCAFE");
-    assert_eq!(sys.sio.gpio.out() & (1 << 25), 1 << 25,
-        "GPIO25 should be set high");
-    assert_eq!(sys.sio.gpio.oe() & (1 << 25), 1 << 25,
-        "GPIO25 should be output");
+    assert_eq!(
+        sys.bus.sram().read32(0x20010000),
+        Some(0xCAFE),
+        "C firmware should store marker 0xCAFE"
+    );
+    assert_eq!(
+        sys.sio.gpio.out() & (1 << 25),
+        1 << 25,
+        "GPIO25 should be set high"
+    );
+    assert_eq!(
+        sys.sio.gpio.oe() & (1 << 25),
+        1 << 25,
+        "GPIO25 should be output"
+    );
 }
 
 /// Build an embedded Rust firmware ELF from the firmware-rs project.
@@ -794,9 +928,13 @@ fn build_firmware_rs(bin_name: &str) -> Option<Vec<u8>> {
     let output = Command::new("cargo")
         .args(["build", "--release", "--bin", bin_name])
         .current_dir(&firmware_dir)
-        .output().ok()?;
+        .output()
+        .ok()?;
     if !output.status.success() {
-        eprintln!("firmware-rs build failed:\n{}", String::from_utf8_lossy(&output.stderr));
+        eprintln!(
+            "firmware-rs build failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         return None;
     }
 
@@ -810,7 +948,10 @@ fn elf_rust_blink() {
     // Standard GPIO25 init and LED on, no emulator-specific markers.
     let elf_data = match build_firmware_rs("blink") {
         Some(d) => d,
-        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+        None => {
+            eprintln!("skipping: firmware-rs build failed");
+            return;
+        }
     };
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
@@ -818,10 +959,16 @@ fn elf_rust_blink() {
     sys.run_until(Tick(1000));
 
     assert!(!sys.is_halted(), "Rust firmware should not halt");
-    assert_eq!(sys.sio.gpio.out() & (1 << 25), 1 << 25,
-        "GPIO25 should be set high (LED on)");
-    assert_eq!(sys.sio.gpio.oe() & (1 << 25), 1 << 25,
-        "GPIO25 should be configured as output");
+    assert_eq!(
+        sys.sio.gpio.out() & (1 << 25),
+        1 << 25,
+        "GPIO25 should be set high (LED on)"
+    );
+    assert_eq!(
+        sys.sio.gpio.oe() & (1 << 25),
+        1 << 25,
+        "GPIO25 should be configured as output"
+    );
 }
 
 #[test]
@@ -831,7 +978,10 @@ fn elf_rust_timer_irq() {
     // GPIO25 should be low (toggled off by handler).
     let elf_data = match build_firmware_rs("timer_irq") {
         Some(d) => d,
-        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+        None => {
+            eprintln!("skipping: firmware-rs build failed");
+            return;
+        }
     };
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
@@ -840,17 +990,26 @@ fn elf_rust_timer_irq() {
 
     assert!(!sys.is_halted(), "Rust timer_irq firmware should not halt");
     // GPIO25 was set high in main, then toggled off by the IRQ handler
-    assert_eq!(sys.sio.gpio.out() & (1 << 25), 0,
-        "GPIO25 should be toggled off by timer IRQ handler");
-    assert_eq!(sys.sio.gpio.oe() & (1 << 25), 1 << 25,
-        "GPIO25 should be configured as output");
+    assert_eq!(
+        sys.sio.gpio.out() & (1 << 25),
+        0,
+        "GPIO25 should be toggled off by timer IRQ handler"
+    );
+    assert_eq!(
+        sys.sio.gpio.oe() & (1 << 25),
+        1 << 25,
+        "GPIO25 should be configured as output"
+    );
 }
 
 #[test]
 fn elf_rust_uart_hello() {
     let elf_data = match build_firmware_rs("uart_hello") {
         Some(d) => d,
-        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+        None => {
+            eprintln!("skipping: firmware-rs build failed");
+            return;
+        }
     };
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
@@ -859,14 +1018,20 @@ fn elf_rust_uart_hello() {
 
     assert!(!sys.is_halted(), "uart_hello should not halt");
     let tx_data = sys.uart0.drain_tx();
-    assert_eq!(tx_data, b"Hello\n", "UART0 should have transmitted 'Hello\\n'");
+    assert_eq!(
+        tx_data, b"Hello\n",
+        "UART0 should have transmitted 'Hello\\n'"
+    );
 }
 
 #[test]
 fn elf_rust_timer_periodic() {
     let elf_data = match build_firmware_rs("timer_periodic") {
         Some(d) => d,
-        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+        None => {
+            eprintln!("skipping: firmware-rs build failed");
+            return;
+        }
     };
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
@@ -875,8 +1040,11 @@ fn elf_rust_timer_periodic() {
     sys.run_until(Tick(6250));
 
     assert!(!sys.is_halted(), "timer_periodic should not halt");
-    assert_eq!(sys.sio.gpio.oe() & (1 << 25), 1 << 25,
-        "GPIO25 should be configured as output");
+    assert_eq!(
+        sys.sio.gpio.oe() & (1 << 25),
+        1 << 25,
+        "GPIO25 should be configured as output"
+    );
 }
 
 #[test]
@@ -884,7 +1052,10 @@ fn elf_rust_multi_gpio() {
     // Final state: GPIO0=0 (set then cleared), GPIO1=0, GPIO2=1 (XOR), GPIO25=1.
     let elf_data = match build_firmware_rs("multi_gpio") {
         Some(d) => d,
-        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+        None => {
+            eprintln!("skipping: firmware-rs build failed");
+            return;
+        }
     };
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
@@ -893,12 +1064,31 @@ fn elf_rust_multi_gpio() {
 
     assert!(!sys.is_halted(), "multi_gpio should not halt");
     let pin_mask = (1u32 << 0) | (1 << 1) | (1 << 2) | (1 << 25);
-    assert_eq!(sys.sio.gpio.oe() & pin_mask, pin_mask,
-        "all four pins should be configured as output");
-    assert_eq!(sys.sio.gpio.out() & (1 << 0), 0, "GPIO0 should be low (cleared)");
-    assert_eq!(sys.sio.gpio.out() & (1 << 1), 0, "GPIO1 should be low (never set)");
-    assert_eq!(sys.sio.gpio.out() & (1 << 2), 1 << 2, "GPIO2 should be high (XOR toggled)");
-    assert_eq!(sys.sio.gpio.out() & (1 << 25), 1 << 25, "GPIO25 should be high");
+    assert_eq!(
+        sys.sio.gpio.oe() & pin_mask,
+        pin_mask,
+        "all four pins should be configured as output"
+    );
+    assert_eq!(
+        sys.sio.gpio.out() & (1 << 0),
+        0,
+        "GPIO0 should be low (cleared)"
+    );
+    assert_eq!(
+        sys.sio.gpio.out() & (1 << 1),
+        0,
+        "GPIO1 should be low (never set)"
+    );
+    assert_eq!(
+        sys.sio.gpio.out() & (1 << 2),
+        1 << 2,
+        "GPIO2 should be high (XOR toggled)"
+    );
+    assert_eq!(
+        sys.sio.gpio.out() & (1 << 25),
+        1 << 25,
+        "GPIO25 should be high"
+    );
 }
 
 #[test]
@@ -906,7 +1096,10 @@ fn elf_rust_hw_divider() {
     // 100/7=14 via SIO HW divider, quotient output on GPIO[7:0].
     let elf_data = match build_firmware_rs("hw_divider") {
         Some(d) => d,
-        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+        None => {
+            eprintln!("skipping: firmware-rs build failed");
+            return;
+        }
     };
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
@@ -914,10 +1107,16 @@ fn elf_rust_hw_divider() {
     sys.run_until(Tick(2000));
 
     assert!(!sys.is_halted(), "hw_divider should not halt");
-    assert_eq!(sys.sio.gpio.out() & 0xFF, 14,
-        "GPIO[7:0] should show quotient 14 (100/7)");
-    assert_eq!(sys.sio.gpio.out() & (1 << 25), 1 << 25,
-        "GPIO25 should be high (done)");
+    assert_eq!(
+        sys.sio.gpio.out() & 0xFF,
+        14,
+        "GPIO[7:0] should show quotient 14 (100/7)"
+    );
+    assert_eq!(
+        sys.sio.gpio.out() & (1 << 25),
+        1 << 25,
+        "GPIO25 should be high (done)"
+    );
 }
 
 #[test]
@@ -926,7 +1125,10 @@ fn elf_rust_uart_counter() {
     // Run for 500us (62500 ticks) → expect ~5 IRQs.
     let elf_data = match build_firmware_rs("uart_counter") {
         Some(d) => d,
-        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+        None => {
+            eprintln!("skipping: firmware-rs build failed");
+            return;
+        }
     };
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
@@ -939,19 +1141,29 @@ fn elf_rust_uart_counter() {
     let output = String::from_utf8_lossy(&tx_data);
 
     // Should start with "start\r\n"
-    assert!(output.starts_with("start\r\n"),
-        "should print startup message, got: {:?}", output);
+    assert!(
+        output.starts_with("start\r\n"),
+        "should print startup message, got: {:?}",
+        output
+    );
 
     // Should have counter lines "1\r\n", "2\r\n", etc.
     let lines: Vec<&str> = output.trim_end().split("\r\n").collect();
-    assert!(lines.len() >= 4,
-        "expected at least startup + 3 counter lines, got {} lines: {:?}", lines.len(), lines);
+    assert!(
+        lines.len() >= 4,
+        "expected at least startup + 3 counter lines, got {} lines: {:?}",
+        lines.len(),
+        lines
+    );
 
     // Verify counter values are sequential
     for (i, &line) in lines[1..].iter().enumerate() {
         let expected = format!("{}", i + 1);
-        assert_eq!(line, expected,
-            "counter line {} should be '{}', got '{}'", i, expected, line);
+        assert_eq!(
+            line, expected,
+            "counter line {} should be '{}', got '{}'",
+            i, expected, line
+        );
     }
 }
 
@@ -960,7 +1172,10 @@ fn elf_rust_gpio_uart_status() {
     // Reads GPIO[3:0] input, reports via UART, sets LED based on GPIO0.
     let elf_data = match build_firmware_rs("gpio_uart_status") {
         Some(d) => d,
-        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+        None => {
+            eprintln!("skipping: firmware-rs build failed");
+            return;
+        }
     };
 
     // Test case 1: GPIO0 = 1, GPIO1 = 1 → pins = 0b0011
@@ -973,10 +1188,16 @@ fn elf_rust_gpio_uart_status() {
     assert!(!sys.is_halted(), "gpio_uart_status should not halt");
     let tx_data = sys.uart0.drain_tx();
     let output = String::from_utf8_lossy(&tx_data);
-    assert!(output.contains("GPIO[3:0]=0011"),
-        "should report GPIO input 0011, got: {:?}", output);
-    assert_eq!(sys.sio.gpio.out() & (1 << 25), 1 << 25,
-        "LED should be ON when GPIO0=1");
+    assert!(
+        output.contains("GPIO[3:0]=0011"),
+        "should report GPIO input 0011, got: {:?}",
+        output
+    );
+    assert_eq!(
+        sys.sio.gpio.out() & (1 << 25),
+        1 << 25,
+        "LED should be ON when GPIO0=1"
+    );
 
     // Test case 2: GPIO0 = 0 → LED off
     let mut sys2 = Rp2040System::new();
@@ -988,10 +1209,16 @@ fn elf_rust_gpio_uart_status() {
     assert!(!sys2.is_halted());
     let tx_data2 = sys2.uart0.drain_tx();
     let output2 = String::from_utf8_lossy(&tx_data2);
-    assert!(output2.contains("GPIO[3:0]=1010"),
-        "should report GPIO input 1010, got: {:?}", output2);
-    assert_eq!(sys2.sio.gpio.out() & (1 << 25), 0,
-        "LED should be OFF when GPIO0=0");
+    assert!(
+        output2.contains("GPIO[3:0]=1010"),
+        "should report GPIO input 1010, got: {:?}",
+        output2
+    );
+    assert_eq!(
+        sys2.sio.gpio.out() & (1 << 25),
+        0,
+        "LED should be OFF when GPIO0=0"
+    );
 }
 
 // === rp2040-hal firmware tests ===
@@ -1001,7 +1228,10 @@ fn elf_hal_blink() {
     // rp2040-hal GPIO blink: uses Pins::new(), into_push_pull_output(), set_high()
     let elf_data = match build_firmware_rs("hal_blink") {
         Some(d) => d,
-        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+        None => {
+            eprintln!("skipping: firmware-rs build failed");
+            return;
+        }
     };
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
@@ -1009,10 +1239,18 @@ fn elf_hal_blink() {
     sys.run_until(Tick(5000));
 
     assert_not_halted(&sys, "hal_blink");
-    assert_eq!(sys.sio.gpio.out() & (1 << 25), 1 << 25,
-        "GPIO25 should be set high (LED on) via HAL\n  {}", sys.debug_summary());
-    assert_eq!(sys.sio.gpio.oe() & (1 << 25), 1 << 25,
-        "GPIO25 should be output via HAL\n  {}", sys.debug_summary());
+    assert_eq!(
+        sys.sio.gpio.out() & (1 << 25),
+        1 << 25,
+        "GPIO25 should be set high (LED on) via HAL\n  {}",
+        sys.debug_summary()
+    );
+    assert_eq!(
+        sys.sio.gpio.oe() & (1 << 25),
+        1 << 25,
+        "GPIO25 should be output via HAL\n  {}",
+        sys.debug_summary()
+    );
 }
 
 #[test]
@@ -1020,7 +1258,10 @@ fn elf_hal_uart_hello() {
     // rp2040-hal UART: init_clocks_and_plls() + UartPeripheral::new() + write!()
     let elf_data = match build_firmware_rs("hal_uart_hello") {
         Some(d) => d,
-        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+        None => {
+            eprintln!("skipping: firmware-rs build failed");
+            return;
+        }
     };
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
@@ -1039,7 +1280,10 @@ fn elf_hal_peripherals_take() {
     // critical-section would also pass. See sio::tests for direct spinlock tests.
     let elf_data = match build_firmware_rs("hal_peripherals_take") {
         Some(d) => d,
-        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+        None => {
+            eprintln!("skipping: firmware-rs build failed");
+            return;
+        }
     };
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
@@ -1047,14 +1291,22 @@ fn elf_hal_peripherals_take() {
     sys.run_until(Tick(5000));
 
     assert_not_halted(&sys, "hal_peripherals_take");
-    assert_eq!(sys.sio.gpio.out() & (1 << 25), 1 << 25,
-        "GPIO25 should be set high via Peripherals::take()\n  {}", sys.debug_summary());
+    assert_eq!(
+        sys.sio.gpio.out() & (1 << 25),
+        1 << 25,
+        "GPIO25 should be set high via Peripherals::take()\n  {}",
+        sys.debug_summary()
+    );
     // Verify SPINLOCK31 was released after critical section completed.
     // Peripherals::take() acquires SPINLOCK31, so it must be released afterward.
     let spinlock_st = sys.sio.read(0, 0x05C);
-    assert_eq!(spinlock_st & (1 << 31), 0,
+    assert_eq!(
+        spinlock_st & (1 << 31),
+        0,
         "SPINLOCK31 should be released after Peripherals::take() completes, SPINLOCK_ST={:#010x}\n  {}",
-        spinlock_st, sys.debug_summary());
+        spinlock_st,
+        sys.debug_summary()
+    );
 }
 
 /// Helper: run hal_gpio_input_output firmware with given gpio_in, return (gpio_out, gpio_oe, uart_output).
@@ -1063,7 +1315,10 @@ fn run_hal_gpio_input_output(elf_data: &[u8], gpio_in: u32) -> (u32, u32, Vec<u8
     sys.load_elf(elf_data).unwrap();
     sys.set_gpio_input(gpio_in);
     sys.run_until(Tick(50000));
-    assert_not_halted(&sys, &format!("hal_gpio_input_output(gpio_in={:#06b})", gpio_in));
+    assert_not_halted(
+        &sys,
+        &format!("hal_gpio_input_output(gpio_in={:#06b})", gpio_in),
+    );
     let tx = sys.uart0.drain_tx();
     (sys.sio.gpio.out(), sys.sio.gpio.oe(), tx)
 }
@@ -1072,35 +1327,82 @@ fn run_hal_gpio_input_output(elf_data: &[u8], gpio_in: u32) -> (u32, u32, Vec<u8
 fn elf_hal_gpio_input_output() {
     let elf_data = match build_firmware_rs("hal_gpio_input_output") {
         Some(d) => d,
-        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+        None => {
+            eprintln!("skipping: firmware-rs build failed");
+            return;
+        }
     };
 
     // Case 1: Both GPIO2 and GPIO3 high
     let (gpio_out, gpio_oe, tx) = run_hal_gpio_input_output(&elf_data, 0b1100);
-    assert_eq!(gpio_out & (1 << 25), 1 << 25, "GPIO25 should be high when GPIO2=high");
-    assert_eq!(gpio_out & (1 << 16), 1 << 16, "GPIO16 should be high when GPIO3=high");
-    assert_eq!(gpio_oe & (1 << 25), 1 << 25, "GPIO25 should be configured as output");
-    assert_eq!(gpio_oe & (1 << 16), 1 << 16, "GPIO16 should be configured as output");
+    assert_eq!(
+        gpio_out & (1 << 25),
+        1 << 25,
+        "GPIO25 should be high when GPIO2=high"
+    );
+    assert_eq!(
+        gpio_out & (1 << 16),
+        1 << 16,
+        "GPIO16 should be high when GPIO3=high"
+    );
+    assert_eq!(
+        gpio_oe & (1 << 25),
+        1 << 25,
+        "GPIO25 should be configured as output"
+    );
+    assert_eq!(
+        gpio_oe & (1 << 16),
+        1 << 16,
+        "GPIO16 should be configured as output"
+    );
     assert_eq!(tx, b"IN:0C\r\n", "UART should report IN:0C");
 
     // Case 2: Only GPIO2 high (GPIO3 low) — distinguishes GPIO2 vs GPIO3 mapping
     let (gpio_out, gpio_oe, tx) = run_hal_gpio_input_output(&elf_data, 0b0100);
-    assert_eq!(gpio_out & (1 << 25), 1 << 25, "GPIO25 should be high when GPIO2=high");
-    assert_eq!(gpio_out & (1 << 16), 0, "GPIO16 should be low when GPIO3=low");
+    assert_eq!(
+        gpio_out & (1 << 25),
+        1 << 25,
+        "GPIO25 should be high when GPIO2=high"
+    );
+    assert_eq!(
+        gpio_out & (1 << 16),
+        0,
+        "GPIO16 should be low when GPIO3=low"
+    );
     assert_eq!(gpio_oe & (1 << 25), 1 << 25, "GPIO25 output enable");
-    assert_eq!(gpio_oe & (1 << 16), 1 << 16, "GPIO16 output enable even when low");
+    assert_eq!(
+        gpio_oe & (1 << 16),
+        1 << 16,
+        "GPIO16 output enable even when low"
+    );
     assert_eq!(tx, b"IN:04\r\n", "UART should report IN:04");
 
     // Case 3: Only GPIO3 high (GPIO2 low) — confirms independent control
     let (gpio_out, _gpio_oe, tx) = run_hal_gpio_input_output(&elf_data, 0b1000);
-    assert_eq!(gpio_out & (1 << 25), 0, "GPIO25 should be low when GPIO2=low");
-    assert_eq!(gpio_out & (1 << 16), 1 << 16, "GPIO16 should be high when GPIO3=high");
+    assert_eq!(
+        gpio_out & (1 << 25),
+        0,
+        "GPIO25 should be low when GPIO2=low"
+    );
+    assert_eq!(
+        gpio_out & (1 << 16),
+        1 << 16,
+        "GPIO16 should be high when GPIO3=high"
+    );
     assert_eq!(tx, b"IN:08\r\n", "UART should report IN:08");
 
     // Case 4: Both inputs low
     let (gpio_out, _gpio_oe, tx) = run_hal_gpio_input_output(&elf_data, 0b0000);
-    assert_eq!(gpio_out & (1 << 25), 0, "GPIO25 should be low when GPIO2=low");
-    assert_eq!(gpio_out & (1 << 16), 0, "GPIO16 should be low when GPIO3=low");
+    assert_eq!(
+        gpio_out & (1 << 25),
+        0,
+        "GPIO25 should be low when GPIO2=low"
+    );
+    assert_eq!(
+        gpio_out & (1 << 16),
+        0,
+        "GPIO16 should be low when GPIO3=low"
+    );
     assert_eq!(tx, b"IN:00\r\n", "UART should report IN:00");
 }
 
@@ -1109,7 +1411,10 @@ fn elf_hal_timer_read() {
     // HAL Timer: init timer, read counter, report via UART.
     let elf_data = match build_firmware_rs("hal_timer_read") {
         Some(d) => d,
-        None => { eprintln!("skipping: firmware-rs build failed"); return; }
+        None => {
+            eprintln!("skipping: firmware-rs build failed");
+            return;
+        }
     };
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
@@ -1120,22 +1425,36 @@ fn elf_hal_timer_read() {
     // Firmware reads timer counter and writes "T:<us>\r\n" via UART.
     let tx_data = sys.uart0.drain_tx();
     let output = String::from_utf8_lossy(&tx_data);
-    assert!(output.starts_with("T:"),
+    assert!(
+        output.starts_with("T:"),
         "hal_timer_read: expected output starting with 'T:', got: {:?}\n  {}",
-        output, sys.debug_summary());
-    assert!(output.ends_with("\r\n"),
+        output,
+        sys.debug_summary()
+    );
+    assert!(
+        output.ends_with("\r\n"),
         "hal_timer_read: expected output ending with '\\r\\n', got: {:?}\n  {}",
-        output, sys.debug_summary());
+        output,
+        sys.debug_summary()
+    );
     // Parse the timer value and verify it's a valid positive number.
     // We only check > 0 (timer has advanced), not an upper bound, because
     // the exact value depends on codegen (number of instructions before
     // get_counter()), which can change with toolchain/HAL updates.
     let num_str = output.trim_start_matches("T:").trim_end_matches("\r\n");
-    let timer_us: u64 = num_str.parse().unwrap_or_else(|_|
-        panic!("hal_timer_read: could not parse timer value {:?}\n  {}", num_str, sys.debug_summary()));
-    assert!(timer_us > 0,
+    let timer_us: u64 = num_str.parse().unwrap_or_else(|_| {
+        panic!(
+            "hal_timer_read: could not parse timer value {:?}\n  {}",
+            num_str,
+            sys.debug_summary()
+        )
+    });
+    assert!(
+        timer_us > 0,
         "hal_timer_read: timer should have advanced past 0, got {}\n  {}",
-        timer_us, sys.debug_summary());
+        timer_us,
+        sys.debug_summary()
+    );
 }
 
 // =======================================================================
@@ -1148,19 +1467,30 @@ fn elf_dma_memcpy() {
     // Firmware verifies dst == src and prints "ok\r\n" via UART.
     let elf_data = match build_firmware_c("dma_memcpy") {
         Some(d) => d,
-        None => { eprintln!("skipping: arm-none-eabi-gcc not available"); return; }
+        None => {
+            eprintln!("skipping: arm-none-eabi-gcc not available");
+            return;
+        }
     };
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
 
     sys.run_until(Tick(5000));
 
-    assert!(!sys.is_halted(),
-        "dma_memcpy: firmware should not halt\n  {}", sys.debug_summary());
+    assert!(
+        !sys.is_halted(),
+        "dma_memcpy: firmware should not halt\n  {}",
+        sys.debug_summary()
+    );
     let tx_data = sys.uart0.drain_tx();
     let output = String::from_utf8_lossy(&tx_data);
-    assert_eq!(output, "ok\r\n",
-        "dma_memcpy: expected 'ok\\r\\n', got {:?}\n  {}", output, sys.debug_summary());
+    assert_eq!(
+        output,
+        "ok\r\n",
+        "dma_memcpy: expected 'ok\\r\\n', got {:?}\n  {}",
+        output,
+        sys.debug_summary()
+    );
 }
 
 #[test]
@@ -1168,19 +1498,30 @@ fn elf_dma_uart_tx() {
     // DMA transfers "hello\r\n" to UART0 DR (byte-sized, unpaced, no write increment).
     let elf_data = match build_firmware_c("dma_uart_tx") {
         Some(d) => d,
-        None => { eprintln!("skipping: arm-none-eabi-gcc not available"); return; }
+        None => {
+            eprintln!("skipping: arm-none-eabi-gcc not available");
+            return;
+        }
     };
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
 
     sys.run_until(Tick(5000));
 
-    assert!(!sys.is_halted(),
-        "dma_uart_tx: firmware should not halt\n  {}", sys.debug_summary());
+    assert!(
+        !sys.is_halted(),
+        "dma_uart_tx: firmware should not halt\n  {}",
+        sys.debug_summary()
+    );
     let tx_data = sys.uart0.drain_tx();
     let output = String::from_utf8_lossy(&tx_data);
-    assert_eq!(output, "hello\r\n",
-        "dma_uart_tx: expected 'hello\\r\\n', got {:?}\n  {}", output, sys.debug_summary());
+    assert_eq!(
+        output,
+        "hello\r\n",
+        "dma_uart_tx: expected 'hello\\r\\n', got {:?}\n  {}",
+        output,
+        sys.debug_summary()
+    );
 }
 
 #[test]
@@ -1189,7 +1530,10 @@ fn elf_pio_blink() {
     // Observe resolved_gpio for toggling pattern after SM enable.
     let elf_data = match build_firmware_c("pio_blink") {
         Some(d) => d,
-        None => { eprintln!("skipping: arm-none-eabi-gcc not available"); return; }
+        None => {
+            eprintln!("skipping: arm-none-eabi-gcc not available");
+            return;
+        }
     };
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
@@ -1203,25 +1547,44 @@ fn elf_pio_blink() {
         gpio25_history.push(pin25);
     });
 
-    assert!(!sys.is_halted(),
-        "pio_blink: firmware should not halt\n  {}", sys.debug_summary());
+    assert!(
+        !sys.is_halted(),
+        "pio_blink: firmware should not halt\n  {}",
+        sys.debug_summary()
+    );
 
     // Find the first rising edge (false → true transition)
-    let first_rise = gpio25_history.windows(2)
+    let first_rise = gpio25_history
+        .windows(2)
         .position(|w| !w[0] && w[1])
-        .expect(&format!("pio_blink: no rising edge found in GPIO25 history\n  {}", sys.debug_summary()));
+        .expect(&format!(
+            "pio_blink: no rising edge found in GPIO25 history\n  {}",
+            sys.debug_summary()
+        ));
 
     // After the first rise, verify alternating 1,0,1,0 pattern
     let pattern = &gpio25_history[first_rise + 1..];
-    assert!(pattern.len() >= 8,
+    assert!(
+        pattern.len() >= 8,
         "pio_blink: not enough samples after first edge ({} samples)\n  {}",
-        pattern.len(), sys.debug_summary());
+        pattern.len(),
+        sys.debug_summary()
+    );
 
     for (i, &val) in pattern[..8].iter().enumerate() {
         let expected = i % 2 == 0; // true, false, true, false, ...
-        assert_eq!(val, expected,
+        assert_eq!(
+            val,
+            expected,
             "pio_blink: GPIO25 pattern mismatch at offset {} (expected {}, got {})\n  history[{}..{}]: {:?}\n  {}",
-            i, expected, val, first_rise + 1, first_rise + 9, &pattern[..8], sys.debug_summary());
+            i,
+            expected,
+            val,
+            first_rise + 1,
+            first_rise + 9,
+            &pattern[..8],
+            sys.debug_summary()
+        );
     }
 }
 
@@ -1231,19 +1594,30 @@ fn elf_pio_loopback() {
     // Write 0x42 to TX, expect "00000042\r\n" on UART (hex of looped-back value).
     let elf_data = match build_firmware_c("pio_loopback") {
         Some(d) => d,
-        None => { eprintln!("skipping: arm-none-eabi-gcc not available"); return; }
+        None => {
+            eprintln!("skipping: arm-none-eabi-gcc not available");
+            return;
+        }
     };
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
 
     sys.run_until(Tick(5000));
 
-    assert!(!sys.is_halted(),
-        "pio_loopback: firmware should not halt\n  {}", sys.debug_summary());
+    assert!(
+        !sys.is_halted(),
+        "pio_loopback: firmware should not halt\n  {}",
+        sys.debug_summary()
+    );
     let tx_data = sys.uart0.drain_tx();
     let output = String::from_utf8_lossy(&tx_data);
-    assert_eq!(output, "00000042\r\n",
-        "pio_loopback: expected '00000042\\r\\n', got {:?}\n  {}", output, sys.debug_summary());
+    assert_eq!(
+        output,
+        "00000042\r\n",
+        "pio_loopback: expected '00000042\\r\\n', got {:?}\n  {}",
+        output,
+        sys.debug_summary()
+    );
 }
 
 #[test]
@@ -1253,7 +1627,10 @@ fn elf_dma_pio_tx() {
     // DMA must wait for TX FIFO space (backpressure), so all 8 transfers complete.
     let elf_data = match build_firmware_c("dma_pio_tx") {
         Some(d) => d,
-        None => { eprintln!("skipping: arm-none-eabi-gcc not available"); return; }
+        None => {
+            eprintln!("skipping: arm-none-eabi-gcc not available");
+            return;
+        }
     };
     let mut sys = Rp2040System::new();
     sys.load_elf(&elf_data).unwrap();
@@ -1270,15 +1647,28 @@ fn elf_dma_pio_tx() {
         }
     });
 
-    assert!(!sys.is_halted(),
-        "dma_pio_tx: firmware should not halt\n  {}", sys.debug_summary());
+    assert!(
+        !sys.is_halted(),
+        "dma_pio_tx: firmware should not halt\n  {}",
+        sys.debug_summary()
+    );
     let tx_data = sys.uart0.drain_tx();
     let output = String::from_utf8_lossy(&tx_data);
-    assert_eq!(output, "ok\r\n",
-        "dma_pio_tx: expected 'ok\\r\\n', got {:?}\n  {}", output, sys.debug_summary());
+    assert_eq!(
+        output,
+        "ok\r\n",
+        "dma_pio_tx: expected 'ok\\r\\n', got {:?}\n  {}",
+        output,
+        sys.debug_summary()
+    );
     // Verify PIO actually output the DMA data values on GPIO
     let expected: Vec<u8> = vec![0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80];
-    assert_eq!(gpio_values_seen, expected,
+    assert_eq!(
+        gpio_values_seen,
+        expected,
         "dma_pio_tx: GPIO output values should match DMA data\n  seen: {:?}\n  expected: {:?}\n  {}",
-        gpio_values_seen, expected, sys.debug_summary());
+        gpio_values_seen,
+        expected,
+        sys.debug_summary()
+    );
 }

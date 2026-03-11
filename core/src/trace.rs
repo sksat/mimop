@@ -206,13 +206,7 @@ impl TraceDiff {
 mod tests {
     use super::*;
     fn uart_tx(tick: u64, byte: u8) -> (Tick, EventKind) {
-        (
-            Tick(tick),
-            EventKind::UartTx {
-                uart_id: 0,
-                byte,
-            },
-        )
+        (Tick(tick), EventKind::UartTx { uart_id: 0, byte })
     }
 
     fn gpio_out(tick: u64, pin: u8, level: bool) -> (Tick, EventKind) {
@@ -512,6 +506,9 @@ mod tests {
         }
 
         let diffs = TraceDiff::compare_all(rec1.events(), rec2.events());
-        assert!(diffs.is_empty(), "Deterministic replay should produce identical traces");
+        assert!(
+            diffs.is_empty(),
+            "Deterministic replay should produce identical traces"
+        );
     }
 }

@@ -177,7 +177,8 @@ mod tests {
     #[test]
     fn sram_read_write() {
         let mut bus = SimpleBus::new();
-        bus.write32(&MasterId::Cpu0, 0x20000000, 0xDEADBEEF).unwrap();
+        bus.write32(&MasterId::Cpu0, 0x20000000, 0xDEADBEEF)
+            .unwrap();
         assert_eq!(bus.read32(&MasterId::Cpu0, 0x20000000).unwrap(), 0xDEADBEEF);
     }
 

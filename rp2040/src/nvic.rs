@@ -14,9 +14,9 @@
 /// - SCR (0xE000ED10): System Control Register (stub)
 #[derive(Debug, Clone)]
 pub struct Nvic {
-    enabled: u32,  // bits [25:0] for IRQ0-IRQ25
-    pending: u32,  // bits [25:0]
-    active: u32,   // bits [25:0]
+    enabled: u32,       // bits [25:0] for IRQ0-IRQ25
+    pending: u32,       // bits [25:0]
+    active: u32,        // bits [25:0]
     priority: [u8; 26], // 2-bit priority per IRQ (stored in upper 2 bits of byte)
     vtor: u32,
 }
@@ -151,10 +151,10 @@ impl Nvic {
     /// Returns `Some(value)` if the address is handled, `None` otherwise.
     pub fn read_reg(&self, address: u32) -> Option<u32> {
         match address {
-            0xE000E100 => Some(self.enabled & IRQ_MASK),    // ISER
-            0xE000E180 => Some(self.enabled & IRQ_MASK),    // ICER (reads as enabled)
-            0xE000E200 => Some(self.pending & IRQ_MASK),    // ISPR
-            0xE000E280 => Some(self.pending & IRQ_MASK),    // ICPR (reads as pending)
+            0xE000E100 => Some(self.enabled & IRQ_MASK), // ISER
+            0xE000E180 => Some(self.enabled & IRQ_MASK), // ICER (reads as enabled)
+            0xE000E200 => Some(self.pending & IRQ_MASK), // ISPR
+            0xE000E280 => Some(self.pending & IRQ_MASK), // ICPR (reads as pending)
             // IPR0-7 (0xE000E400 - 0xE000E41C)
             addr @ 0xE000E400..=0xE000E41C if (addr & 3) == 0 => {
                 let idx = ((addr - 0xE000E400) / 4) as usize;
@@ -167,9 +167,9 @@ impl Nvic {
                 }
                 Some(val)
             }
-            0xE000ED08 => Some(self.vtor),                   // VTOR
-            0xE000ED0C => Some(0),                           // AIRCR (stub)
-            0xE000ED10 => Some(0),                           // SCR (stub)
+            0xE000ED08 => Some(self.vtor), // VTOR
+            0xE000ED0C => Some(0),         // AIRCR (stub)
+            0xE000ED10 => Some(0),         // SCR (stub)
             _ => None,
         }
     }

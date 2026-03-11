@@ -162,7 +162,7 @@ fn rom_instructions_execute() {
 #[test]
 fn run_all_toml_fixtures_on_simplebus() {
     use essiun_rp2040::cpu::execute::CpuError;
-    use essiun_testkit::cpu_fixture::{self, load_cpu_tests, ApsrFlags};
+    use essiun_testkit::cpu_fixture::{self, ApsrFlags, load_cpu_tests};
     use std::fs;
     use std::path::Path;
 
@@ -190,21 +190,51 @@ fn run_all_toml_fixtures_on_simplebus() {
                     }
                 };
             }
-            set_reg!(r0, 0); set_reg!(r1, 1); set_reg!(r2, 2); set_reg!(r3, 3);
-            set_reg!(r4, 4); set_reg!(r5, 5); set_reg!(r6, 6); set_reg!(r7, 7);
-            if let Some(v) = tc.initial.r8 { state.write_reg(8, v); }
-            if let Some(v) = tc.initial.r9 { state.write_reg(9, v); }
-            if let Some(v) = tc.initial.r10 { state.write_reg(10, v); }
-            if let Some(v) = tc.initial.r11 { state.write_reg(11, v); }
-            if let Some(v) = tc.initial.r12 { state.write_reg(12, v); }
-            if let Some(v) = tc.initial.sp { state.sp_main = v; }
-            if let Some(v) = tc.initial.lr { state.lr = v; }
-            if let Some(v) = tc.initial.pc { state.pc = v; }
+            set_reg!(r0, 0);
+            set_reg!(r1, 1);
+            set_reg!(r2, 2);
+            set_reg!(r3, 3);
+            set_reg!(r4, 4);
+            set_reg!(r5, 5);
+            set_reg!(r6, 6);
+            set_reg!(r7, 7);
+            if let Some(v) = tc.initial.r8 {
+                state.write_reg(8, v);
+            }
+            if let Some(v) = tc.initial.r9 {
+                state.write_reg(9, v);
+            }
+            if let Some(v) = tc.initial.r10 {
+                state.write_reg(10, v);
+            }
+            if let Some(v) = tc.initial.r11 {
+                state.write_reg(11, v);
+            }
+            if let Some(v) = tc.initial.r12 {
+                state.write_reg(12, v);
+            }
+            if let Some(v) = tc.initial.sp {
+                state.sp_main = v;
+            }
+            if let Some(v) = tc.initial.lr {
+                state.lr = v;
+            }
+            if let Some(v) = tc.initial.pc {
+                state.pc = v;
+            }
             if let Some(ref flags) = tc.initial.flags {
-                if let Some(v) = flags.n { state.apsr.n = v; }
-                if let Some(v) = flags.z { state.apsr.z = v; }
-                if let Some(v) = flags.c { state.apsr.c = v; }
-                if let Some(v) = flags.v { state.apsr.v = v; }
+                if let Some(v) = flags.n {
+                    state.apsr.n = v;
+                }
+                if let Some(v) = flags.z {
+                    state.apsr.z = v;
+                }
+                if let Some(v) = flags.c {
+                    state.apsr.c = v;
+                }
+                if let Some(v) = flags.v {
+                    state.apsr.v = v;
+                }
             }
 
             // Load instructions into SRAM
@@ -227,7 +257,12 @@ fn run_all_toml_fixtures_on_simplebus() {
                     continue;
                 }
                 Err(e) => {
-                    all_errors.push(format!("[{}] {}: {:?}", path.file_name().unwrap().to_str().unwrap(), tc.name, e));
+                    all_errors.push(format!(
+                        "[{}] {}: {:?}",
+                        path.file_name().unwrap().to_str().unwrap(),
+                        tc.name,
+                        e
+                    ));
                     total_failed += 1;
                     continue;
                 }
@@ -257,20 +292,25 @@ fn run_all_toml_fixtures_on_simplebus() {
                     c: Some(state.apsr.c),
                     v: Some(state.apsr.v),
                 }),
-                memory: tc.expected.memory.iter().map(|exp_region| {
-                    let len = exp_region.decode_data().unwrap().len();
-                    let addr = exp_region.address;
-                    // Read from SimpleBus
-                    let mut data = Vec::new();
-                    for j in 0..len {
-                        let byte = bus.read8(&MasterId::Cpu0, addr + j as u32).unwrap_or(0);
-                        data.push(byte);
-                    }
-                    cpu_fixture::MemoryRegion {
-                        address: addr,
-                        data: data.iter().map(|b| format!("{:02X}", b)).collect(),
-                    }
-                }).collect(),
+                memory: tc
+                    .expected
+                    .memory
+                    .iter()
+                    .map(|exp_region| {
+                        let len = exp_region.decode_data().unwrap().len();
+                        let addr = exp_region.address;
+                        // Read from SimpleBus
+                        let mut data = Vec::new();
+                        for j in 0..len {
+                            let byte = bus.read8(&MasterId::Cpu0, addr + j as u32).unwrap_or(0);
+                            data.push(byte);
+                        }
+                        cpu_fixture::MemoryRegion {
+                            address: addr,
+                            data: data.iter().map(|b| format!("{:02X}", b)).collect(),
+                        }
+                    })
+                    .collect(),
             };
 
             let mismatches = cpu_fixture::compare_cpu_state(&tc.expected, &actual);
@@ -297,5 +337,8 @@ fn run_all_toml_fixtures_on_simplebus() {
             all_errors.join("\n")
         );
     }
-    println!("All {} TOML fixture tests passed on SimpleBus", total_passed);
+    println!(
+        "All {} TOML fixture tests passed on SimpleBus",
+        total_passed
+    );
 }

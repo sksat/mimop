@@ -149,11 +149,26 @@ impl Uart {
                 self.ris |= INT_TX;
                 Some(byte)
             }
-            0x024 => { self.ibrd = value & 0xFFFF; None }
-            0x028 => { self.fbrd = value & 0x3F; None }
-            0x02C => { self.lcr_h = value & 0xFF; None }
-            0x030 => { self.cr = value; None }
-            0x038 => { self.imsc = value; None }
+            0x024 => {
+                self.ibrd = value & 0xFFFF;
+                None
+            }
+            0x028 => {
+                self.fbrd = value & 0x3F;
+                None
+            }
+            0x02C => {
+                self.lcr_h = value & 0xFF;
+                None
+            }
+            0x030 => {
+                self.cr = value;
+                None
+            }
+            0x038 => {
+                self.imsc = value;
+                None
+            }
             0x044 => {
                 // UARTICR: write-1-to-clear
                 self.ris &= !value;
@@ -267,8 +282,8 @@ mod tests {
     #[test]
     fn baud_rate_registers() {
         let mut uart = Uart::new();
-        uart.write(0x024, 67);  // IBRD
-        uart.write(0x028, 52);  // FBRD
+        uart.write(0x024, 67); // IBRD
+        uart.write(0x028, 52); // FBRD
         assert_eq!(uart.read(0x024), 67);
         assert_eq!(uart.read(0x028), 52);
     }

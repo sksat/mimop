@@ -26,7 +26,10 @@ pub struct SideSetConfig {
 
 impl SideSetConfig {
     pub fn none() -> Self {
-        Self { count: 0, optional: false }
+        Self {
+            count: 0,
+            optional: false,
+        }
     }
 
     /// Total bits used by side-set in the delay/side-set field (bits[12:8]).
@@ -38,15 +41,47 @@ impl SideSetConfig {
 /// PIO opcode variants with their operands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Opcode {
-    Jmp { condition: JmpCondition, address: u8 },
-    Wait { polarity: bool, source: WaitSource, index: u8, relative: bool },
-    In { source: InSource, bit_count: u8 },
-    Out { destination: OutDestination, bit_count: u8 },
-    Push { if_full: bool, block: bool },
-    Pull { if_empty: bool, block: bool },
-    Mov { destination: MovDestination, op: MovOp, source: MovSource },
-    Irq { clear: bool, wait: bool, relative: bool, index: u8 },
-    Set { destination: SetDestination, data: u8 },
+    Jmp {
+        condition: JmpCondition,
+        address: u8,
+    },
+    Wait {
+        polarity: bool,
+        source: WaitSource,
+        index: u8,
+        relative: bool,
+    },
+    In {
+        source: InSource,
+        bit_count: u8,
+    },
+    Out {
+        destination: OutDestination,
+        bit_count: u8,
+    },
+    Push {
+        if_full: bool,
+        block: bool,
+    },
+    Pull {
+        if_empty: bool,
+        block: bool,
+    },
+    Mov {
+        destination: MovDestination,
+        op: MovOp,
+        source: MovSource,
+    },
+    Irq {
+        clear: bool,
+        wait: bool,
+        relative: bool,
+        index: u8,
+    },
+    Set {
+        destination: SetDestination,
+        data: u8,
+    },
 }
 
 // --- JMP condition codes (bits[7:5]) ---
@@ -167,7 +202,11 @@ pub enum SetDestination {
 pub fn decode(raw: u16, sideset_config: SideSetConfig) -> Option<PioInstruction> {
     let (delay, side_set) = decode_delay_sideset(raw, sideset_config);
     let opcode = decode_opcode(raw)?;
-    Some(PioInstruction { opcode, delay, side_set })
+    Some(PioInstruction {
+        opcode,
+        delay,
+        side_set,
+    })
 }
 
 /// Encode a PioInstruction back to a 16-bit word.
@@ -247,7 +286,10 @@ fn decode_opcode(raw: u16) -> Option<Opcode> {
             let cond = (operands >> 5) & 0x7;
             let addr = operands & 0x1F;
             let condition = jmp_condition_from_u8(cond)?;
-            Some(Opcode::Jmp { condition, address: addr })
+            Some(Opcode::Jmp {
+                condition,
+                address: addr,
+            })
         }
         0b001 => {
             // WAIT: [7]=polarity, [6:5]=source, [4:0]=index
@@ -267,7 +309,12 @@ fn decode_opcode(raw: u16) -> Option<Opcode> {
             } else {
                 (operands & 0x1F, false)
             };
-            Some(Opcode::Wait { polarity, source, index, relative })
+            Some(Opcode::Wait {
+                polarity,
+                source,
+                index,
+                relative,
+            })
         }
         0b010 => {
             // IN: [7:5]=source, [4:0]=bit_count (0=32)
@@ -283,7 +330,10 @@ fn decode_opcode(raw: u16) -> Option<Opcode> {
             let count = operands & 0x1F;
             let destination = out_destination_from_u8(dst)?;
             let bit_count = if count == 0 { 32 } else { count };
-            Some(Opcode::Out { destination, bit_count })
+            Some(Opcode::Out {
+                destination,
+                bit_count,
+            })
         }
         0b100 => {
             // PUSH or PULL: bit7 distinguishes
@@ -310,7 +360,11 @@ fn decode_opcode(raw: u16) -> Option<Opcode> {
             let destination = mov_destination_from_u8(dst)?;
             let operation = mov_op_from_u8(op)?;
             let source = mov_source_from_u8(src)?;
-            Some(Opcode::Mov { destination, op: operation, source })
+            Some(Opcode::Mov {
+                destination,
+                op: operation,
+                source,
+            })
         }
         0b110 => {
             // IRQ: [7]=0, [6]=clear, [5]=wait, [4]=relative, [3]=0, [2:0]=index
@@ -322,7 +376,12 @@ fn decode_opcode(raw: u16) -> Option<Opcode> {
             let wait = (operands >> 5) & 1 != 0;
             let relative = (operands >> 4) & 1 != 0;
             let index = operands & 0x07;
-            Some(Opcode::Irq { clear, wait, relative, index })
+            Some(Opcode::Irq {
+                clear,
+                wait,
+                relative,
+                index,
+            })
         }
         0b111 => {
             // SET: [7:5]=destination, [4:0]=data
@@ -351,10 +410,13 @@ fn encode_opcode(opcode: &Opcode) -> u16 {
 
 fn encode_operands(opcode: &Opcode) -> u16 {
     match opcode {
-        Opcode::Jmp { condition, address } => {
-            ((*condition as u8) << 5 | (*address & 0x1F)) as u16
-        }
-        Opcode::Wait { polarity, source, index, relative } => {
+        Opcode::Jmp { condition, address } => ((*condition as u8) << 5 | (*address & 0x1F)) as u16,
+        Opcode::Wait {
+            polarity,
+            source,
+            index,
+            relative,
+        } => {
             let pol = if *polarity { 1u8 } else { 0 };
             let rel = if *relative { 1u8 } else { 0 };
             if *source == WaitSource::Irq {
@@ -367,13 +429,15 @@ fn encode_operands(opcode: &Opcode) -> u16 {
             let count = if *bit_count == 32 { 0 } else { *bit_count };
             ((*source as u8) << 5 | (count & 0x1F)) as u16
         }
-        Opcode::Out { destination, bit_count } => {
+        Opcode::Out {
+            destination,
+            bit_count,
+        } => {
             let count = if *bit_count == 32 { 0 } else { *bit_count };
             ((*destination as u8) << 5 | (count & 0x1F)) as u16
         }
         Opcode::Push { if_full, block } => {
-            let flags = (if *if_full { 1u8 } else { 0 } << 6)
-                | (if *block { 1u8 } else { 0 } << 5);
+            let flags = (if *if_full { 1u8 } else { 0 } << 6) | (if *block { 1u8 } else { 0 } << 5);
             flags as u16
         }
         Opcode::Pull { if_empty, block } => {
@@ -382,19 +446,24 @@ fn encode_operands(opcode: &Opcode) -> u16 {
                 | (if *block { 1u8 } else { 0 } << 5);
             flags as u16
         }
-        Opcode::Mov { destination, op, source } => {
-            ((*destination as u8) << 5 | (*op as u8) << 3 | (*source as u8)) as u16
-        }
-        Opcode::Irq { clear, wait, relative, index } => {
+        Opcode::Mov {
+            destination,
+            op,
+            source,
+        } => ((*destination as u8) << 5 | (*op as u8) << 3 | (*source as u8)) as u16,
+        Opcode::Irq {
+            clear,
+            wait,
+            relative,
+            index,
+        } => {
             let flags = (if *clear { 1u8 } else { 0 } << 6)
                 | (if *wait { 1u8 } else { 0 } << 5)
                 | (if *relative { 1u8 } else { 0 } << 4)
                 | (*index & 0x07);
             flags as u16
         }
-        Opcode::Set { destination, data } => {
-            ((*destination as u8) << 5 | (*data & 0x1F)) as u16
-        }
+        Opcode::Set { destination, data } => ((*destination as u8) << 5 | (*data & 0x1F)) as u16,
     }
 }
 
@@ -505,11 +574,17 @@ mod tests {
     }
 
     fn ss(count: u8) -> SideSetConfig {
-        SideSetConfig { count, optional: false }
+        SideSetConfig {
+            count,
+            optional: false,
+        }
     }
 
     fn ss_opt(count: u8) -> SideSetConfig {
-        SideSetConfig { count, optional: true }
+        SideSetConfig {
+            count,
+            optional: true,
+        }
     }
 
     // =====================================================================
@@ -527,7 +602,13 @@ mod tests {
     #[test]
     fn ws2812_out_x_1_side0_delay3() {
         let instr = decode(0x6321, ss(1)).unwrap();
-        assert_eq!(instr.opcode, Opcode::Out { destination: OutDestination::X, bit_count: 1 });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Out {
+                destination: OutDestination::X,
+                bit_count: 1
+            }
+        );
         assert_eq!(instr.side_set, Some(0));
         assert_eq!(instr.delay, 3);
     }
@@ -535,7 +616,13 @@ mod tests {
     #[test]
     fn ws2812_jmp_not_x_3_side1_delay2() {
         let instr = decode(0x1223, ss(1)).unwrap();
-        assert_eq!(instr.opcode, Opcode::Jmp { condition: JmpCondition::NotX, address: 3 });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Jmp {
+                condition: JmpCondition::NotX,
+                address: 3
+            }
+        );
         assert_eq!(instr.side_set, Some(1));
         assert_eq!(instr.delay, 2);
     }
@@ -543,7 +630,13 @@ mod tests {
     #[test]
     fn ws2812_jmp_0_side1_delay2() {
         let instr = decode(0x1200, ss(1)).unwrap();
-        assert_eq!(instr.opcode, Opcode::Jmp { condition: JmpCondition::Always, address: 0 });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Jmp {
+                condition: JmpCondition::Always,
+                address: 0
+            }
+        );
         assert_eq!(instr.side_set, Some(1));
         assert_eq!(instr.delay, 2);
     }
@@ -552,11 +645,14 @@ mod tests {
     fn ws2812_nop_side0_delay2() {
         // NOP = MOV Y, Y
         let instr = decode(0xa242, ss(1)).unwrap();
-        assert_eq!(instr.opcode, Opcode::Mov {
-            destination: MovDestination::Y,
-            op: MovOp::None,
-            source: MovSource::Y,
-        });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Mov {
+                destination: MovDestination::Y,
+                op: MovOp::None,
+                source: MovSource::Y,
+            }
+        );
         assert_eq!(instr.side_set, Some(0));
         assert_eq!(instr.delay, 2);
     }
@@ -572,7 +668,13 @@ mod tests {
     #[test]
     fn ws2812p_out_x_32() {
         let instr = decode(0x6020, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Out { destination: OutDestination::X, bit_count: 32 });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Out {
+                destination: OutDestination::X,
+                bit_count: 32
+            }
+        );
         assert_eq!(instr.delay, 0);
         assert_eq!(instr.side_set, None);
     }
@@ -580,33 +682,42 @@ mod tests {
     #[test]
     fn ws2812p_mov_pins_invert_null_delay2() {
         let instr = decode(0xa20b, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Mov {
-            destination: MovDestination::Pins,
-            op: MovOp::Invert,
-            source: MovSource::Null,
-        });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Mov {
+                destination: MovDestination::Pins,
+                op: MovOp::Invert,
+                source: MovSource::Null,
+            }
+        );
         assert_eq!(instr.delay, 2);
     }
 
     #[test]
     fn ws2812p_mov_pins_x_delay2() {
         let instr = decode(0xa201, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Mov {
-            destination: MovDestination::Pins,
-            op: MovOp::None,
-            source: MovSource::X,
-        });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Mov {
+                destination: MovDestination::Pins,
+                op: MovOp::None,
+                source: MovSource::X,
+            }
+        );
         assert_eq!(instr.delay, 2);
     }
 
     #[test]
     fn ws2812p_mov_pins_null_delay2() {
         let instr = decode(0xa203, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Mov {
-            destination: MovDestination::Pins,
-            op: MovOp::None,
-            source: MovSource::Null,
-        });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Mov {
+                destination: MovDestination::Pins,
+                op: MovOp::None,
+                source: MovSource::Null,
+            }
+        );
         assert_eq!(instr.delay, 2);
     }
 
@@ -635,49 +746,88 @@ mod tests {
     #[test]
     fn blink_pull_block() {
         let instr = decode(0x80a0, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Pull { if_empty: false, block: true });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Pull {
+                if_empty: false,
+                block: true
+            }
+        );
         assert_eq!(instr.delay, 0);
     }
 
     #[test]
     fn blink_out_y_32() {
         let instr = decode(0x6040, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Out { destination: OutDestination::Y, bit_count: 32 });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Out {
+                destination: OutDestination::Y,
+                bit_count: 32
+            }
+        );
         assert_eq!(instr.delay, 0);
     }
 
     #[test]
     fn blink_mov_x_y() {
         let instr = decode(0xa022, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Mov {
-            destination: MovDestination::X,
-            op: MovOp::None,
-            source: MovSource::Y,
-        });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Mov {
+                destination: MovDestination::X,
+                op: MovOp::None,
+                source: MovSource::Y,
+            }
+        );
     }
 
     #[test]
     fn blink_set_pins_1() {
         let instr = decode(0xe001, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Set { destination: SetDestination::Pins, data: 1 });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Set {
+                destination: SetDestination::Pins,
+                data: 1
+            }
+        );
     }
 
     #[test]
     fn blink_set_pins_0() {
         let instr = decode(0xe000, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Set { destination: SetDestination::Pins, data: 0 });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Set {
+                destination: SetDestination::Pins,
+                data: 0
+            }
+        );
     }
 
     #[test]
     fn blink_jmp_xdec_4() {
         let instr = decode(0x0044, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Jmp { condition: JmpCondition::XDec, address: 4 });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Jmp {
+                condition: JmpCondition::XDec,
+                address: 4
+            }
+        );
     }
 
     #[test]
     fn blink_jmp_xdec_7() {
         let instr = decode(0x0047, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Jmp { condition: JmpCondition::XDec, address: 7 });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Jmp {
+                condition: JmpCondition::XDec,
+                address: 7
+            }
+        );
     }
 
     // --- uart_tx program (.side_set 1 opt) ---
@@ -699,7 +849,13 @@ mod tests {
     #[test]
     fn uart_tx_pull_side1_delay7() {
         let instr = decode(0x9fa0, ss_opt(1)).unwrap();
-        assert_eq!(instr.opcode, Opcode::Pull { if_empty: false, block: true });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Pull {
+                if_empty: false,
+                block: true
+            }
+        );
         assert_eq!(instr.side_set, Some(1));
         assert_eq!(instr.delay, 7);
     }
@@ -707,7 +863,13 @@ mod tests {
     #[test]
     fn uart_tx_set_x_7_side0_delay7() {
         let instr = decode(0xf727, ss_opt(1)).unwrap();
-        assert_eq!(instr.opcode, Opcode::Set { destination: SetDestination::X, data: 7 });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Set {
+                destination: SetDestination::X,
+                data: 7
+            }
+        );
         assert_eq!(instr.side_set, Some(0));
         assert_eq!(instr.delay, 7);
     }
@@ -715,7 +877,13 @@ mod tests {
     #[test]
     fn uart_tx_out_pins_1_no_side() {
         let instr = decode(0x6001, ss_opt(1)).unwrap();
-        assert_eq!(instr.opcode, Opcode::Out { destination: OutDestination::Pins, bit_count: 1 });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Out {
+                destination: OutDestination::Pins,
+                bit_count: 1
+            }
+        );
         assert_eq!(instr.side_set, None);
         assert_eq!(instr.delay, 0);
     }
@@ -723,7 +891,13 @@ mod tests {
     #[test]
     fn uart_tx_jmp_xdec_2_delay6() {
         let instr = decode(0x0642, ss_opt(1)).unwrap();
-        assert_eq!(instr.opcode, Opcode::Jmp { condition: JmpCondition::XDec, address: 2 });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Jmp {
+                condition: JmpCondition::XDec,
+                address: 2
+            }
+        );
         assert_eq!(instr.side_set, None);
         assert_eq!(instr.delay, 6);
     }
@@ -745,7 +919,9 @@ mod tests {
     #[test]
     fn roundtrip_blink() {
         let config = no_ss();
-        for &raw in &[0x80a0u16, 0x6040, 0xa022, 0xe001, 0x0044, 0xa022, 0xe000, 0x0047] {
+        for &raw in &[
+            0x80a0u16, 0x6040, 0xa022, 0xe001, 0x0044, 0xa022, 0xe000, 0x0047,
+        ] {
             let decoded = decode(raw, config).unwrap();
             let encoded = encode(&decoded, config);
             assert_eq!(encoded, raw, "roundtrip failed for {:#06x}", raw);
@@ -785,25 +961,57 @@ mod tests {
     fn decode_wait_gpio_polarity() {
         // WAIT 1 GPIO 5: 001_00000_10000101 = 0x2085
         let instr = decode(0x2085, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Wait { polarity: true, source: WaitSource::Gpio, index: 5, relative: false });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Wait {
+                polarity: true,
+                source: WaitSource::Gpio,
+                index: 5,
+                relative: false
+            }
+        );
 
         // WAIT 0 PIN 3: 001_00000_00100011 = 0x2023
         let instr = decode(0x2023, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Wait { polarity: false, source: WaitSource::Pin, index: 3, relative: false });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Wait {
+                polarity: false,
+                source: WaitSource::Pin,
+                index: 3,
+                relative: false
+            }
+        );
     }
 
     #[test]
     fn decode_wait_irq() {
         // WAIT 1 IRQ 2: 001_00000_11000010 = 0x20c2
         let instr = decode(0x20c2, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Wait { polarity: true, source: WaitSource::Irq, index: 2, relative: false });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Wait {
+                polarity: true,
+                source: WaitSource::Irq,
+                index: 2,
+                relative: false
+            }
+        );
     }
 
     #[test]
     fn decode_wait_irq_relative() {
         // WAIT 0 IRQ 2 REL: 001_00000_01010010 = 0x2052
         let instr = decode(0x2052, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Wait { polarity: false, source: WaitSource::Irq, index: 2, relative: true });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Wait {
+                polarity: false,
+                source: WaitSource::Irq,
+                index: 2,
+                relative: true
+            }
+        );
         // Round-trip
         assert_eq!(encode(&instr, no_ss()), 0x2052);
     }
@@ -818,48 +1026,99 @@ mod tests {
     fn decode_in_sources() {
         // IN PINS, 8: 010_00000_00001000 = 0x4008
         let instr = decode(0x4008, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::In { source: InSource::Pins, bit_count: 8 });
+        assert_eq!(
+            instr.opcode,
+            Opcode::In {
+                source: InSource::Pins,
+                bit_count: 8
+            }
+        );
 
         // IN OSR, 32: 010_00000_11100000 = 0x40e0
         let instr = decode(0x40e0, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::In { source: InSource::Osr, bit_count: 32 });
+        assert_eq!(
+            instr.opcode,
+            Opcode::In {
+                source: InSource::Osr,
+                bit_count: 32
+            }
+        );
     }
 
     #[test]
     fn decode_push_variants() {
         // PUSH noblock: 100_00000_00000000 = 0x8000
         let instr = decode(0x8000, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Push { if_full: false, block: false });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Push {
+                if_full: false,
+                block: false
+            }
+        );
 
         // PUSH iffull block: 100_00000_01100000 = 0x8060
         let instr = decode(0x8060, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Push { if_full: true, block: true });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Push {
+                if_full: true,
+                block: true
+            }
+        );
     }
 
     #[test]
     fn decode_irq_variants() {
         // IRQ SET 0: 110_00000_00000000 = 0xc000
         let instr = decode(0xc000, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Irq { clear: false, wait: false, relative: false, index: 0 });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Irq {
+                clear: false,
+                wait: false,
+                relative: false,
+                index: 0
+            }
+        );
 
         // IRQ CLEAR 3 REL: 110_00000_01010011 = 0xc053
         let instr = decode(0xc053, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Irq { clear: true, wait: false, relative: true, index: 3 });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Irq {
+                clear: true,
+                wait: false,
+                relative: true,
+                index: 3
+            }
+        );
 
         // IRQ WAIT 2: 110_00000_00100010 = 0xc022
         let instr = decode(0xc022, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Irq { clear: false, wait: true, relative: false, index: 2 });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Irq {
+                clear: false,
+                wait: true,
+                relative: false,
+                index: 2
+            }
+        );
     }
 
     #[test]
     fn decode_mov_bit_reverse() {
         // MOV X, ::Y: 101_00000_00110010 = 0xa032
         let instr = decode(0xa032, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Mov {
-            destination: MovDestination::X,
-            op: MovOp::BitReverse,
-            source: MovSource::Y,
-        });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Mov {
+                destination: MovDestination::X,
+                op: MovOp::BitReverse,
+                source: MovSource::Y,
+            }
+        );
     }
 
     #[test]
@@ -897,7 +1156,13 @@ mod tests {
         // 2 side-set bits: bits[12:11] = side-set, bits[10:8] = delay (3 bits)
         // SET PINS, 1 with side=3 delay=5: 111_11_101_00000001 = 0xfd01
         let instr = decode(0xfd01, ss(2)).unwrap();
-        assert_eq!(instr.opcode, Opcode::Set { destination: SetDestination::Pins, data: 1 });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Set {
+                destination: SetDestination::Pins,
+                data: 1
+            }
+        );
         assert_eq!(instr.side_set, Some(3));
         assert_eq!(instr.delay, 5);
     }
@@ -907,7 +1172,13 @@ mod tests {
         // No side-set: all 5 bits are delay
         // JMP 0 [31]: 000_11111_00000000 = 0x1f00
         let instr = decode(0x1f00, no_ss()).unwrap();
-        assert_eq!(instr.opcode, Opcode::Jmp { condition: JmpCondition::Always, address: 0 });
+        assert_eq!(
+            instr.opcode,
+            Opcode::Jmp {
+                condition: JmpCondition::Always,
+                address: 0
+            }
+        );
         assert_eq!(instr.delay, 31);
         assert_eq!(instr.side_set, None);
     }

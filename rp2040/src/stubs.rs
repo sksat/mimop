@@ -2,7 +2,6 @@
 ///
 /// These provide enough behavior for `gpio_init()`, `clocks_init()`,
 /// `stdio_init_all()` etc. to complete without hanging.
-
 use std::collections::HashMap;
 
 /// Generic stub peripheral that reads back written values.
@@ -175,7 +174,9 @@ const CLK_GROUP_OFFSETS: &[u32] = &[
 
 impl ClocksStub {
     pub fn new() -> Self {
-        Self { registers: HashMap::new() }
+        Self {
+            registers: HashMap::new(),
+        }
     }
 
     pub fn contains(&self, address: u32) -> bool {

@@ -49,7 +49,10 @@ pub struct RunArgs {
 }
 
 pub fn parse_hex_u32(s: &str) -> Result<u32, String> {
-    let s = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).unwrap_or(s);
+    let s = s
+        .strip_prefix("0x")
+        .or_else(|| s.strip_prefix("0X"))
+        .unwrap_or(s);
     u32::from_str_radix(s, 16).map_err(|e| format!("invalid hex value: {}", e))
 }
 
@@ -86,8 +89,11 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
         if args.verbose {
             eprintln!(
                 "ELF loaded: entry=0x{:08X} sp=0x{:08X} vtor=0x{:08X} segments={} bytes={}",
-                result.entry_point, result.initial_sp, result.vtor,
-                result.segments_loaded, result.bytes_loaded
+                result.entry_point,
+                result.initial_sp,
+                result.vtor,
+                result.segments_loaded,
+                result.bytes_loaded
             );
         }
     } else if firmware_path.ends_with(".uf2") || is_uf2(&data) {
@@ -173,7 +179,10 @@ const UF2_BLOCK_SIZE: usize = 512;
 
 fn load_uf2(sys: &mut Rp2040System, data: &[u8], args: &RunArgs) -> Result<(), String> {
     if data.len() % UF2_BLOCK_SIZE != 0 {
-        return Err(format!("UF2 file size ({}) is not a multiple of 512", data.len()));
+        return Err(format!(
+            "UF2 file size ({}) is not a multiple of 512",
+            data.len()
+        ));
     }
 
     let num_blocks = data.len() / UF2_BLOCK_SIZE;
@@ -196,7 +205,10 @@ fn load_uf2(sys: &mut Rp2040System, data: &[u8], args: &RunArgs) -> Result<(), S
         }
 
         if payload_size > 476 {
-            return Err(format!("UF2 block {} payload size {} exceeds maximum", i, payload_size));
+            return Err(format!(
+                "UF2 block {} payload size {} exceeds maximum",
+                i, payload_size
+            ));
         }
 
         let payload = &block[32..32 + payload_size];
@@ -216,9 +228,9 @@ fn load_uf2(sys: &mut Rp2040System, data: &[u8], args: &RunArgs) -> Result<(), S
 }
 
 fn load_raw_bin(sys: &mut Rp2040System, data: &[u8], args: &RunArgs) -> Result<(), String> {
-    let load_addr = args.load_addr.ok_or(
-        "raw binary requires --load-addr (e.g. --load-addr 0x20000000)"
-    )?;
+    let load_addr = args
+        .load_addr
+        .ok_or("raw binary requires --load-addr (e.g. --load-addr 0x20000000)")?;
 
     load_bytes_to_bus(sys, load_addr, data)?;
 
@@ -231,7 +243,10 @@ fn load_raw_bin(sys: &mut Rp2040System, data: &[u8], args: &RunArgs) -> Result<(
     if args.verbose {
         eprintln!(
             "Raw binary loaded: addr=0x{:08X} size={} entry=0x{:08X} sp=0x{:08X}",
-            load_addr, data.len(), entry, sp
+            load_addr,
+            data.len(),
+            entry,
+            sp
         );
     }
 
@@ -250,7 +265,8 @@ fn load_bytes_to_bus(sys: &mut Rp2040System, addr: u32, data: &[u8]) -> Result<(
     } else {
         return Err(format!(
             "load at 0x{:08X} ({} bytes) exceeds supported memory region bounds",
-            addr, data.len()
+            addr,
+            data.len()
         ));
     }
     Ok(())

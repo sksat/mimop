@@ -19,7 +19,9 @@ pub enum SubsystemId {
 /// Find the earliest due subsystem from a list of (id, next_due) pairs.
 /// Returns `(SubsystemId, Tick)` for the winner, or `None` if all are idle.
 /// Tie-breaking: lowest `SubsystemId` wins (deterministic).
-pub fn find_earliest_due(candidates: &[(SubsystemId, Option<Tick>)]) -> Option<(SubsystemId, Tick)> {
+pub fn find_earliest_due(
+    candidates: &[(SubsystemId, Option<Tick>)],
+) -> Option<(SubsystemId, Tick)> {
     let mut best: Option<(SubsystemId, Tick)> = None;
     for &(id, due) in candidates {
         if let Some(tick) = due {
@@ -204,10 +206,7 @@ mod tests {
 
     #[test]
     fn find_earliest_due_all_idle() {
-        let candidates = vec![
-            (SubsystemId::Cpu0, None),
-            (SubsystemId::Timer, None),
-        ];
+        let candidates = vec![(SubsystemId::Cpu0, None), (SubsystemId::Timer, None)];
         assert_eq!(find_earliest_due(&candidates), None);
     }
 
@@ -354,19 +353,11 @@ mod tests {
 
         sched.register(
             SubsystemId::Cpu0,
-            Box::new(MockSubsystem::new(
-                SubsystemId::Cpu0,
-                vec![],
-                log.clone(),
-            )),
+            Box::new(MockSubsystem::new(SubsystemId::Cpu0, vec![], log.clone())),
         );
         sched.register(
             SubsystemId::Cpu0,
-            Box::new(MockSubsystem::new(
-                SubsystemId::Cpu0,
-                vec![],
-                log.clone(),
-            )),
+            Box::new(MockSubsystem::new(SubsystemId::Cpu0, vec![], log.clone())),
         );
     }
 }

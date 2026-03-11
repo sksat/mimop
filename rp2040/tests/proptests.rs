@@ -6,7 +6,7 @@ use proptest::prelude::*;
 
 mod decoder {
     use super::*;
-    use essiun_rp2040::cpu::decode::{decode, is_32bit_prefix, DecodedInsn};
+    use essiun_rp2040::cpu::decode::{DecodedInsn, decode, is_32bit_prefix};
 
     proptest! {
         #[test]

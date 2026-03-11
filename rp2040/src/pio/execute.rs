@@ -4,7 +4,6 @@
 /// No scheduling logic — this module is pure state-machine manipulation.
 ///
 /// Reference: RP2040 Datasheet §3.4.10 (instruction set details)
-
 use super::instruction::*;
 
 // ---------------------------------------------------------------------------
@@ -160,12 +159,20 @@ impl SmConfig {
 
     /// Effective push threshold (0 maps to 32).
     pub fn effective_push_threshold(&self) -> u8 {
-        if self.push_threshold == 0 { 32 } else { self.push_threshold }
+        if self.push_threshold == 0 {
+            32
+        } else {
+            self.push_threshold
+        }
     }
 
     /// Effective pull threshold (0 maps to 32).
     pub fn effective_pull_threshold(&self) -> u8 {
-        if self.pull_threshold == 0 { 32 } else { self.pull_threshold }
+        if self.pull_threshold == 0 {
+            32
+        } else {
+            self.pull_threshold
+        }
     }
 }
 
@@ -392,7 +399,11 @@ fn scatter_bits(value: u32, base: u8, count: u8) -> u32 {
     if count == 0 {
         return 0;
     }
-    let mask = if count >= 32 { u32::MAX } else { (1u32 << count) - 1 };
+    let mask = if count >= 32 {
+        u32::MAX
+    } else {
+        (1u32 << count) - 1
+    };
     let masked = value & mask;
     masked.rotate_left(base as u32)
 }
@@ -405,7 +416,11 @@ fn read_pins(gpio_in: u32, base: u8, count: u8) -> u32 {
     }
     // Rotate input so base pin is at bit 0
     let rotated = gpio_in.rotate_right((base & 0x1F) as u32);
-    let mask = if count >= 32 { u32::MAX } else { (1u32 << count) - 1 };
+    let mask = if count >= 32 {
+        u32::MAX
+    } else {
+        (1u32 << count) - 1
+    };
     rotated & mask
 }
 
@@ -457,30 +472,44 @@ pub fn execute_instruction(
     sm_index: u8,
 ) -> ExecResult {
     match &instr.opcode {
-        Opcode::Jmp { condition, address } => {
-            exec_jmp(sm, config, *condition, *address, gpio_in)
-        }
-        Opcode::Wait { polarity, source, index, relative } => {
-            exec_wait(sm, config, *polarity, *source, *index, *relative, irq_flags, gpio_in, sm_index)
-        }
-        Opcode::In { source, bit_count } => {
-            exec_in(sm, config, fifo, *source, *bit_count, gpio_in)
-        }
-        Opcode::Out { destination, bit_count } => {
-            exec_out(sm, config, fifo, gpio_pending, *destination, *bit_count)
-        }
-        Opcode::Push { if_full, block } => {
-            exec_push(sm, config, fifo, *if_full, *block)
-        }
-        Opcode::Pull { if_empty, block } => {
-            exec_pull(sm, config, fifo, *if_empty, *block)
-        }
-        Opcode::Mov { destination, op, source } => {
-            exec_mov(sm, config, fifo, gpio_pending, *destination, *op, *source, gpio_in)
-        }
-        Opcode::Irq { clear, wait, relative, index } => {
-            exec_irq(sm, config, irq_flags, *clear, *wait, *relative, *index, sm_index)
-        }
+        Opcode::Jmp { condition, address } => exec_jmp(sm, config, *condition, *address, gpio_in),
+        Opcode::Wait {
+            polarity,
+            source,
+            index,
+            relative,
+        } => exec_wait(
+            sm, config, *polarity, *source, *index, *relative, irq_flags, gpio_in, sm_index,
+        ),
+        Opcode::In { source, bit_count } => exec_in(sm, config, fifo, *source, *bit_count, gpio_in),
+        Opcode::Out {
+            destination,
+            bit_count,
+        } => exec_out(sm, config, fifo, gpio_pending, *destination, *bit_count),
+        Opcode::Push { if_full, block } => exec_push(sm, config, fifo, *if_full, *block),
+        Opcode::Pull { if_empty, block } => exec_pull(sm, config, fifo, *if_empty, *block),
+        Opcode::Mov {
+            destination,
+            op,
+            source,
+        } => exec_mov(
+            sm,
+            config,
+            fifo,
+            gpio_pending,
+            *destination,
+            *op,
+            *source,
+            gpio_in,
+        ),
+        Opcode::Irq {
+            clear,
+            wait,
+            relative,
+            index,
+        } => exec_irq(
+            sm, config, irq_flags, *clear, *wait, *relative, *index, sm_index,
+        ),
         Opcode::Set { destination, data } => {
             exec_set(sm, gpio_pending, config, *destination, *data)
         }
@@ -533,7 +562,16 @@ pub fn exec_forced(
     // the instruction intended to write PC, so we re-set it. For JMP, we check
     // if PC moved to the target address (taken) vs elsewhere (not taken + advance).
     let saved_pc = sm.pc;
-    let result = execute_instruction(sm, config, &decoded, fifo, irq_flags, gpio_pending, gpio_in, sm_index);
+    let result = execute_instruction(
+        sm,
+        config,
+        &decoded,
+        fifo,
+        irq_flags,
+        gpio_pending,
+        gpio_in,
+        sm_index,
+    );
     let post_pc = sm.pc;
 
     // Always restore PC first
@@ -549,8 +587,14 @@ pub fn exec_forced(
                 sm.pc = post_pc;
             }
         }
-        Opcode::Mov { destination: MovDestination::Pc, .. }
-        | Opcode::Out { destination: OutDestination::Pc, .. } => {
+        Opcode::Mov {
+            destination: MovDestination::Pc,
+            ..
+        }
+        | Opcode::Out {
+            destination: OutDestination::Pc,
+            ..
+        } => {
             // These always write to PC explicitly → keep the written value
             sm.pc = post_pc;
         }
@@ -687,13 +731,21 @@ fn exec_in(
     };
 
     // Mask to bit_count bits
-    let mask = if bits >= 32 { u32::MAX } else { (1u32 << bits) - 1 };
+    let mask = if bits >= 32 {
+        u32::MAX
+    } else {
+        (1u32 << bits) - 1
+    };
     let data = data & mask;
 
     // Shift data into ISR (handle 32-bit shift without overflow)
     if config.in_shift_right {
         sm.isr = if bits >= 32 { 0 } else { sm.isr >> bits };
-        sm.isr |= if bits >= 32 { data } else { data << (32 - bits) };
+        sm.isr |= if bits >= 32 {
+            data
+        } else {
+            data << (32 - bits)
+        };
     } else {
         sm.isr = if bits >= 32 { 0 } else { sm.isr << bits };
         sm.isr |= data;
@@ -735,7 +787,11 @@ fn exec_out(
     }
 
     let bits = bit_count.min(32);
-    let mask = if bits >= 32 { u32::MAX } else { (1u32 << bits) - 1 };
+    let mask = if bits >= 32 {
+        u32::MAX
+    } else {
+        (1u32 << bits) - 1
+    };
 
     // Shift data out of OSR (handle 32-bit shift without overflow)
     let data = if config.out_shift_right {
@@ -743,7 +799,11 @@ fn exec_out(
         sm.osr = if bits >= 32 { 0 } else { sm.osr >> bits };
         val
     } else {
-        let val = if bits >= 32 { sm.osr } else { (sm.osr >> (32 - bits)) & mask };
+        let val = if bits >= 32 {
+            sm.osr
+        } else {
+            (sm.osr >> (32 - bits)) & mask
+        };
         sm.osr = if bits >= 32 { 0 } else { sm.osr << bits };
         val
     };
@@ -877,7 +937,11 @@ fn exec_mov(
             } else {
                 fifo.tx_level()
             };
-            if level < config.status_n as usize { u32::MAX } else { 0 }
+            if level < config.status_n as usize {
+                u32::MAX
+            } else {
+                0
+            }
         }
         MovSource::Isr => sm.isr,
         MovSource::Osr => sm.osr,
@@ -998,11 +1062,7 @@ pub fn advance_pc(sm: &mut SmState, config: &SmConfig) {
 ///
 /// Called by the PIO block scheduler, not by execute_instruction itself,
 /// because side-set happens even when the instruction stalls.
-pub fn apply_side_set(
-    config: &SmConfig,
-    instr: &PioInstruction,
-    gpio_pending: &mut GpioPending,
-) {
+pub fn apply_side_set(config: &SmConfig, instr: &PioInstruction, gpio_pending: &mut GpioPending) {
     if let Some(ss_value) = instr.side_set {
         if config.side_set_pindirs {
             gpio_pending.set_pindirs(config.sideset_base, config.side_set.count, ss_value as u32);
@@ -1042,11 +1102,19 @@ mod tests {
     }
 
     fn make_instr(opcode: Opcode) -> PioInstruction {
-        PioInstruction { opcode, delay: 0, side_set: None }
+        PioInstruction {
+            opcode,
+            delay: 0,
+            side_set: None,
+        }
     }
 
     fn make_instr_delay(opcode: Opcode, delay: u8) -> PioInstruction {
-        PioInstruction { opcode, delay, side_set: None }
+        PioInstruction {
+            opcode,
+            delay,
+            side_set: None,
+        }
     }
 
     // =====================================================================
@@ -1122,7 +1190,10 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Jmp { condition: JmpCondition::Always, address: 10 });
+        let instr = make_instr(Opcode::Jmp {
+            condition: JmpCondition::Always,
+            address: 10,
+        });
         let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(result, ExecResult::Ok);
         assert_eq!(sm.pc, 10);
@@ -1137,7 +1208,10 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Jmp { condition: JmpCondition::NotX, address: 5 });
+        let instr = make_instr(Opcode::Jmp {
+            condition: JmpCondition::NotX,
+            address: 5,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(sm.pc, 5);
     }
@@ -1151,7 +1225,10 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Jmp { condition: JmpCondition::NotX, address: 5 });
+        let instr = make_instr(Opcode::Jmp {
+            condition: JmpCondition::NotX,
+            address: 5,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(sm.pc, 1); // advanced past instruction at PC=0
     }
@@ -1165,7 +1242,10 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Jmp { condition: JmpCondition::XDec, address: 7 });
+        let instr = make_instr(Opcode::Jmp {
+            condition: JmpCondition::XDec,
+            address: 7,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(sm.pc, 7); // taken because X was nonzero
         assert_eq!(sm.x, 2); // decremented
@@ -1180,7 +1260,10 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Jmp { condition: JmpCondition::XDec, address: 7 });
+        let instr = make_instr(Opcode::Jmp {
+            condition: JmpCondition::XDec,
+            address: 7,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(sm.pc, 1); // not taken because X was 0
         assert_eq!(sm.x, u32::MAX); // wrapping decrement
@@ -1196,7 +1279,10 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Jmp { condition: JmpCondition::XNeY, address: 3 });
+        let instr = make_instr(Opcode::Jmp {
+            condition: JmpCondition::XNeY,
+            address: 3,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(sm.pc, 3); // taken: X != Y
 
@@ -1215,10 +1301,21 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Jmp { condition: JmpCondition::Pin, address: 15 });
+        let instr = make_instr(Opcode::Jmp {
+            condition: JmpCondition::Pin,
+            address: 15,
+        });
 
         // GPIO pin 5 high
-        exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 1 << 5);
+        exec(
+            &mut sm,
+            &config,
+            &instr,
+            &mut fifo,
+            &mut irq,
+            &mut gpio,
+            1 << 5,
+        );
         assert_eq!(sm.pc, 15);
 
         // GPIO pin 5 low
@@ -1236,7 +1333,10 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Jmp { condition: JmpCondition::NotOsre, address: 20 });
+        let instr = make_instr(Opcode::Jmp {
+            condition: JmpCondition::NotOsre,
+            address: 20,
+        });
 
         // OSR shift count = 0 < threshold 8 → not empty → jump taken
         sm.osr_shift_count = 0;
@@ -1262,8 +1362,21 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Wait { polarity: true, source: WaitSource::Gpio, index: 3, relative: false });
-        let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 1 << 3);
+        let instr = make_instr(Opcode::Wait {
+            polarity: true,
+            source: WaitSource::Gpio,
+            index: 3,
+            relative: false,
+        });
+        let result = exec(
+            &mut sm,
+            &config,
+            &instr,
+            &mut fifo,
+            &mut irq,
+            &mut gpio,
+            1 << 3,
+        );
         assert_eq!(result, ExecResult::Ok);
     }
 
@@ -1275,7 +1388,12 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Wait { polarity: true, source: WaitSource::Gpio, index: 3, relative: false });
+        let instr = make_instr(Opcode::Wait {
+            polarity: true,
+            source: WaitSource::Gpio,
+            index: 3,
+            relative: false,
+        });
         let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(result, ExecResult::Stall(StallReason::Wait));
     }
@@ -1288,7 +1406,12 @@ mod tests {
         let mut irq = 0b0100u8; // IRQ 2 set
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Wait { polarity: true, source: WaitSource::Irq, index: 2, relative: false });
+        let instr = make_instr(Opcode::Wait {
+            polarity: true,
+            source: WaitSource::Irq,
+            index: 2,
+            relative: false,
+        });
         let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(result, ExecResult::Ok);
         assert_eq!(irq & 0b0100, 0); // IRQ 2 cleared
@@ -1303,14 +1426,23 @@ mod tests {
         let mut gpio = GpioPending::new();
 
         // SM index 2, wait IRQ 1 REL → actual IRQ = (1+2)%8 = 3
-        let instr = make_instr(Opcode::Wait { polarity: true, source: WaitSource::Irq, index: 1, relative: true });
+        let instr = make_instr(Opcode::Wait {
+            polarity: true,
+            source: WaitSource::Irq,
+            index: 1,
+            relative: true,
+        });
         // IRQ 3 not set → stall
-        let result = execute_instruction(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0, 2);
+        let result = execute_instruction(
+            &mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0, 2,
+        );
         assert_eq!(result, ExecResult::Stall(StallReason::Wait));
 
         // Set IRQ 3
         irq = 1 << 3;
-        let result = execute_instruction(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0, 2);
+        let result = execute_instruction(
+            &mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0, 2,
+        );
         assert_eq!(result, ExecResult::Ok);
         assert_eq!(irq & (1 << 3), 0); // cleared
     }
@@ -1329,7 +1461,10 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Set { destination: SetDestination::Pins, data: 0b101 });
+        let instr = make_instr(Opcode::Set {
+            destination: SetDestination::Pins,
+            data: 0b101,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         // Pins 2,3,4 with value 101 → pin2=1, pin3=0, pin4=1
         assert_eq!(gpio.pin_mask & 0b11100, 0b11100); // pins 2-4
@@ -1344,7 +1479,10 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Set { destination: SetDestination::X, data: 31 });
+        let instr = make_instr(Opcode::Set {
+            destination: SetDestination::X,
+            data: 31,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(sm.x, 31);
     }
@@ -1359,7 +1497,10 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Set { destination: SetDestination::Pindirs, data: 0b11 });
+        let instr = make_instr(Opcode::Set {
+            destination: SetDestination::Pindirs,
+            data: 0b11,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(gpio.pindir_mask & 0b11, 0b11);
         assert_eq!(gpio.pindir_values & 0b11, 0b11);
@@ -1379,7 +1520,10 @@ mod tests {
         let mut gpio = GpioPending::new();
 
         // IN NULL 8: shifts 8 zero bits into ISR from the left
-        let instr = make_instr(Opcode::In { source: InSource::Null, bit_count: 8 });
+        let instr = make_instr(Opcode::In {
+            source: InSource::Null,
+            bit_count: 8,
+        });
         sm.isr = 0xFF;
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         // Shift right by 8: ISR = 0xFF >> 8 = 0, plus 0 << 24 = 0
@@ -1398,7 +1542,10 @@ mod tests {
 
         sm.x = 0xAB;
         // IN X 8: shift 8 bits from X (low 8 = 0xAB) into ISR from the right
-        let instr = make_instr(Opcode::In { source: InSource::X, bit_count: 8 });
+        let instr = make_instr(Opcode::In {
+            source: InSource::X,
+            bit_count: 8,
+        });
         sm.isr = 0;
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         // Shift left by 8: ISR = 0 << 8 | 0xAB = 0xAB
@@ -1418,7 +1565,10 @@ mod tests {
         let mut gpio = GpioPending::new();
 
         sm.x = 0xFF;
-        let instr = make_instr(Opcode::In { source: InSource::X, bit_count: 8 });
+        let instr = make_instr(Opcode::In {
+            source: InSource::X,
+            bit_count: 8,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
 
         // Should have autopushed ISR to RX FIFO and reset ISR
@@ -1444,7 +1594,10 @@ mod tests {
         }
 
         sm.x = 0xFF;
-        let instr = make_instr(Opcode::In { source: InSource::X, bit_count: 8 });
+        let instr = make_instr(Opcode::In {
+            source: InSource::X,
+            bit_count: 8,
+        });
         let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(result, ExecResult::Stall(StallReason::PushFull));
     }
@@ -1466,7 +1619,10 @@ mod tests {
         let mut gpio = GpioPending::new();
 
         sm.osr = 0xABCD1234;
-        let instr = make_instr(Opcode::Out { destination: OutDestination::Pins, bit_count: 8 });
+        let instr = make_instr(Opcode::Out {
+            destination: OutDestination::Pins,
+            bit_count: 8,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
 
         // Low 8 bits of OSR = 0x34 → pins
@@ -1485,7 +1641,10 @@ mod tests {
         let mut gpio = GpioPending::new();
 
         sm.osr = 0x0000_00FF;
-        let instr = make_instr(Opcode::Out { destination: OutDestination::X, bit_count: 8 });
+        let instr = make_instr(Opcode::Out {
+            destination: OutDestination::X,
+            bit_count: 8,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(sm.x, 0xFF);
     }
@@ -1505,7 +1664,10 @@ mod tests {
         sm.osr_shift_count = 32;
         fifo.tx_push(0xDEADBEEF);
 
-        let instr = make_instr(Opcode::Out { destination: OutDestination::Null, bit_count: 32 });
+        let instr = make_instr(Opcode::Out {
+            destination: OutDestination::Null,
+            bit_count: 32,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
 
         // Should have auto-pulled, then shifted out
@@ -1526,7 +1688,10 @@ mod tests {
         sm.osr_shift_count = 32;
         // TX FIFO empty
 
-        let instr = make_instr(Opcode::Out { destination: OutDestination::Null, bit_count: 32 });
+        let instr = make_instr(Opcode::Out {
+            destination: OutDestination::Null,
+            bit_count: 32,
+        });
         let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(result, ExecResult::Stall(StallReason::PullEmpty));
     }
@@ -1541,7 +1706,10 @@ mod tests {
         let mut gpio = GpioPending::new();
 
         sm.osr = 15;
-        let instr = make_instr(Opcode::Out { destination: OutDestination::Pc, bit_count: 5 });
+        let instr = make_instr(Opcode::Out {
+            destination: OutDestination::Pc,
+            bit_count: 5,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(sm.pc, 15); // PC set directly, not advanced
     }
@@ -1560,7 +1728,10 @@ mod tests {
 
         sm.isr = 0x12345678;
         sm.isr_shift_count = 32;
-        let instr = make_instr(Opcode::Push { if_full: false, block: true });
+        let instr = make_instr(Opcode::Push {
+            if_full: false,
+            block: true,
+        });
         let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(result, ExecResult::Ok);
         assert_eq!(fifo.rx_pop(), Some(0x12345678));
@@ -1581,7 +1752,10 @@ mod tests {
         }
 
         sm.isr = 0xAA;
-        let instr = make_instr(Opcode::Push { if_full: false, block: true });
+        let instr = make_instr(Opcode::Push {
+            if_full: false,
+            block: true,
+        });
         let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(result, ExecResult::Stall(StallReason::PushFull));
     }
@@ -1599,7 +1773,10 @@ mod tests {
         }
 
         sm.isr = 0xAA;
-        let instr = make_instr(Opcode::Push { if_full: false, block: false });
+        let instr = make_instr(Opcode::Push {
+            if_full: false,
+            block: false,
+        });
         let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(result, ExecResult::OkRxDrop); // Data dropped, caller sets RXSTALL
         assert_eq!(sm.pc, 1); // PC advanced
@@ -1615,7 +1792,10 @@ mod tests {
         let mut gpio = GpioPending::new();
 
         sm.isr_shift_count = 8; // < threshold 16
-        let instr = make_instr(Opcode::Push { if_full: true, block: true });
+        let instr = make_instr(Opcode::Push {
+            if_full: true,
+            block: true,
+        });
         let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(result, ExecResult::Ok);
         assert!(fifo.rx_empty()); // Not pushed
@@ -1635,7 +1815,10 @@ mod tests {
         let mut gpio = GpioPending::new();
 
         fifo.tx_push(0xCAFEBABE);
-        let instr = make_instr(Opcode::Pull { if_empty: false, block: true });
+        let instr = make_instr(Opcode::Pull {
+            if_empty: false,
+            block: true,
+        });
         let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(result, ExecResult::Ok);
         assert_eq!(sm.osr, 0xCAFEBABE);
@@ -1650,7 +1833,10 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Pull { if_empty: false, block: true });
+        let instr = make_instr(Opcode::Pull {
+            if_empty: false,
+            block: true,
+        });
         let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(result, ExecResult::Stall(StallReason::PullEmpty));
     }
@@ -1664,7 +1850,10 @@ mod tests {
         let mut gpio = GpioPending::new();
 
         sm.x = 0x42;
-        let instr = make_instr(Opcode::Pull { if_empty: false, block: false });
+        let instr = make_instr(Opcode::Pull {
+            if_empty: false,
+            block: false,
+        });
         let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(result, ExecResult::Ok);
         assert_eq!(sm.osr, 0x42); // Copied from X
@@ -1680,7 +1869,10 @@ mod tests {
         let mut gpio = GpioPending::new();
 
         sm.osr_shift_count = 0; // Not empty (< threshold)
-        let instr = make_instr(Opcode::Pull { if_empty: true, block: true });
+        let instr = make_instr(Opcode::Pull {
+            if_empty: true,
+            block: true,
+        });
         let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(result, ExecResult::Ok);
         assert_eq!(sm.pc, 1); // Skipped, PC advanced
@@ -1822,7 +2014,12 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Irq { clear: false, wait: false, relative: false, index: 3 });
+        let instr = make_instr(Opcode::Irq {
+            clear: false,
+            wait: false,
+            relative: false,
+            index: 3,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(irq, 1 << 3);
     }
@@ -1835,7 +2032,12 @@ mod tests {
         let mut irq = 0xFF;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Irq { clear: true, wait: false, relative: false, index: 5 });
+        let instr = make_instr(Opcode::Irq {
+            clear: true,
+            wait: false,
+            relative: false,
+            index: 5,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(irq, 0xFF & !(1 << 5));
     }
@@ -1848,7 +2050,12 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Irq { clear: false, wait: true, relative: false, index: 0 });
+        let instr = make_instr(Opcode::Irq {
+            clear: false,
+            wait: true,
+            relative: false,
+            index: 0,
+        });
         let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(result, ExecResult::Stall(StallReason::IrqWait(0)));
         assert_eq!(irq, 1); // Flag was set
@@ -1865,8 +2072,15 @@ mod tests {
 
         // SM index 3, IRQ index 2, relative:
         // bit2 = 0 (index & 4 = 0), low2 = (2 + 3) % 4 = 1 → irq_num = 1
-        let instr = make_instr(Opcode::Irq { clear: false, wait: false, relative: true, index: 2 });
-        execute_instruction(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0, 3);
+        let instr = make_instr(Opcode::Irq {
+            clear: false,
+            wait: false,
+            relative: true,
+            index: 2,
+        });
+        execute_instruction(
+            &mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0, 3,
+        );
         assert_eq!(irq, 1 << 1);
     }
 
@@ -1886,7 +2100,10 @@ mod tests {
         let mut gpio = GpioPending::new();
 
         // NOP-like instruction (SET X 0)
-        let instr = make_instr(Opcode::Set { destination: SetDestination::X, data: 0 });
+        let instr = make_instr(Opcode::Set {
+            destination: SetDestination::X,
+            data: 0,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(sm.pc, 2); // wrapped to wrap_bottom
     }
@@ -1902,7 +2119,10 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Set { destination: SetDestination::X, data: 0 });
+        let instr = make_instr(Opcode::Set {
+            destination: SetDestination::X,
+            data: 0,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(sm.pc, 5); // normal advance
     }
@@ -1914,12 +2134,18 @@ mod tests {
     #[test]
     fn apply_side_set_pins() {
         let mut config = test_config();
-        config.side_set = SideSetConfig { count: 1, optional: false };
+        config.side_set = SideSetConfig {
+            count: 1,
+            optional: false,
+        };
         config.sideset_base = 10;
         let mut gpio = GpioPending::new();
 
         let instr = PioInstruction {
-            opcode: Opcode::Set { destination: SetDestination::X, data: 0 },
+            opcode: Opcode::Set {
+                destination: SetDestination::X,
+                data: 0,
+            },
             delay: 0,
             side_set: Some(1),
         };
@@ -1931,13 +2157,19 @@ mod tests {
     #[test]
     fn apply_side_set_pindirs() {
         let mut config = test_config();
-        config.side_set = SideSetConfig { count: 1, optional: false };
+        config.side_set = SideSetConfig {
+            count: 1,
+            optional: false,
+        };
         config.sideset_base = 5;
         config.side_set_pindirs = true;
         let mut gpio = GpioPending::new();
 
         let instr = PioInstruction {
-            opcode: Opcode::Set { destination: SetDestination::X, data: 0 },
+            opcode: Opcode::Set {
+                destination: SetDestination::X,
+                data: 0,
+            },
             delay: 0,
             side_set: Some(1),
         };
@@ -1962,7 +2194,9 @@ mod tests {
         // Actually: SET dst=1(X) data=5 → operands = (1<<5)|5 = 0x25
         // opcode bits = 0b111 << 13 = 0xE000
         // 0xE000 | 0x0025 = 0xE025
-        let result = exec_forced(&mut sm, &config, 0xE025, &mut fifo, &mut irq, &mut gpio, 0, 0);
+        let result = exec_forced(
+            &mut sm, &config, 0xE025, &mut fifo, &mut irq, &mut gpio, 0, 0,
+        );
         assert_eq!(result, ExecResult::Ok);
         assert_eq!(sm.x, 5);
     }
@@ -1976,7 +2210,9 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let result = exec_forced(&mut sm, &config, 0xE025, &mut fifo, &mut irq, &mut gpio, 0, 0);
+        let result = exec_forced(
+            &mut sm, &config, 0xE025, &mut fifo, &mut irq, &mut gpio, 0, 0,
+        );
         assert_eq!(result, ExecResult::Ok);
         assert_eq!(sm.x, 5); // Still works even when disabled
     }
@@ -2051,23 +2287,35 @@ mod tests {
         fifo.tx_push(2);
 
         // Step 1: PULL BLOCK (0x80a0 = PULL block, not if_empty)
-        let instr = make_instr(Opcode::Pull { if_empty: false, block: true });
+        let instr = make_instr(Opcode::Pull {
+            if_empty: false,
+            block: true,
+        });
         let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(result, ExecResult::Ok);
         assert_eq!(sm.osr, 2);
 
         // Step 2: OUT Y, 32
-        let instr = make_instr(Opcode::Out { destination: OutDestination::Y, bit_count: 32 });
+        let instr = make_instr(Opcode::Out {
+            destination: OutDestination::Y,
+            bit_count: 32,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(sm.y, 2);
 
         // Step 3: SET PINS, 1
-        let instr = make_instr(Opcode::Set { destination: SetDestination::Pins, data: 1 });
+        let instr = make_instr(Opcode::Set {
+            destination: SetDestination::Pins,
+            data: 1,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(gpio.pin_values & (1 << 25), 1 << 25); // pin 25 on
 
         // Step 4-5: JMP Y-- (Y=2 → 1 → 0, two iterations)
-        let instr = make_instr(Opcode::Jmp { condition: JmpCondition::YDec, address: 3 });
+        let instr = make_instr(Opcode::Jmp {
+            condition: JmpCondition::YDec,
+            address: 3,
+        });
         sm.pc = 3; // simulate being at instruction 3
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(sm.pc, 3); // Y was 2, taken, Y now 1
@@ -2096,7 +2344,10 @@ mod tests {
         config.pull_threshold = 24;
         config.out_base = 0;
         config.out_count = 1;
-        config.side_set = SideSetConfig { count: 1, optional: false };
+        config.side_set = SideSetConfig {
+            count: 1,
+            optional: false,
+        };
         config.sideset_base = 0;
 
         let mut fifo = PioFifo::new();
@@ -2108,14 +2359,20 @@ mod tests {
 
         // First OUT: autopull should fire, then shift left 1 bit
         sm.osr_shift_count = 32; // force autopull
-        let instr = make_instr(Opcode::Out { destination: OutDestination::X, bit_count: 1 });
+        let instr = make_instr(Opcode::Out {
+            destination: OutDestination::X,
+            bit_count: 1,
+        });
         let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(result, ExecResult::Ok);
         // Shift left: MSB (bit31) of OSR goes to X
         assert_eq!(sm.x, 1);
 
         // Second OUT: next bit is 0
-        let instr = make_instr(Opcode::Out { destination: OutDestination::X, bit_count: 1 });
+        let instr = make_instr(Opcode::Out {
+            destination: OutDestination::X,
+            bit_count: 1,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(sm.x, 0);
     }
@@ -2135,7 +2392,12 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Wait { polarity: true, source: WaitSource::Gpio, index: 0, relative: false });
+        let instr = make_instr(Opcode::Wait {
+            polarity: true,
+            source: WaitSource::Gpio,
+            index: 0,
+            relative: false,
+        });
         let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 1); // pin 0 high
         assert_eq!(result, ExecResult::Ok);
         assert_eq!(sm.pc, 6); // PC advanced
@@ -2150,7 +2412,12 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Wait { polarity: true, source: WaitSource::Gpio, index: 0, relative: false });
+        let instr = make_instr(Opcode::Wait {
+            polarity: true,
+            source: WaitSource::Gpio,
+            index: 0,
+            relative: false,
+        });
         let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0); // pin 0 low
         assert_eq!(result, ExecResult::Stall(StallReason::Wait));
         assert_eq!(sm.pc, 5); // PC unchanged
@@ -2165,7 +2432,12 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Irq { clear: false, wait: false, relative: false, index: 0 });
+        let instr = make_instr(Opcode::Irq {
+            clear: false,
+            wait: false,
+            relative: false,
+            index: 0,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(sm.pc, 4); // PC advanced
     }
@@ -2179,7 +2451,12 @@ mod tests {
         let mut irq = 0xFF;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Irq { clear: true, wait: false, relative: false, index: 2 });
+        let instr = make_instr(Opcode::Irq {
+            clear: true,
+            wait: false,
+            relative: false,
+            index: 2,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(sm.pc, 4);
     }
@@ -2194,7 +2471,12 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Irq { clear: false, wait: true, relative: false, index: 2 });
+        let instr = make_instr(Opcode::Irq {
+            clear: false,
+            wait: true,
+            relative: false,
+            index: 2,
+        });
         let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(result, ExecResult::Stall(StallReason::IrqWait(2)));
         assert_eq!(sm.stall, Some(StallReason::IrqWait(2)));
@@ -2212,8 +2494,15 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Irq { clear: false, wait: false, relative: true, index: 5 });
-        execute_instruction(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0, 2);
+        let instr = make_instr(Opcode::Irq {
+            clear: false,
+            wait: false,
+            relative: true,
+            index: 5,
+        });
+        execute_instruction(
+            &mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0, 2,
+        );
         assert_eq!(irq, 1 << 7); // bit2 preserved: (5 & 4) | ((1+2)%4) = 4|3 = 7
     }
 
@@ -2226,8 +2515,15 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Irq { clear: false, wait: false, relative: true, index: 1 });
-        execute_instruction(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0, 3);
+        let instr = make_instr(Opcode::Irq {
+            clear: false,
+            wait: false,
+            relative: true,
+            index: 1,
+        });
+        execute_instruction(
+            &mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0, 3,
+        );
         assert_eq!(irq, 1 << 0);
     }
 
@@ -2240,8 +2536,15 @@ mod tests {
         let mut irq = 1 << 5; // IRQ 5 set
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Wait { polarity: true, source: WaitSource::Irq, index: 4, relative: true });
-        let result = execute_instruction(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0, 1);
+        let instr = make_instr(Opcode::Wait {
+            polarity: true,
+            source: WaitSource::Irq,
+            index: 4,
+            relative: true,
+        });
+        let result = execute_instruction(
+            &mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0, 1,
+        );
         assert_eq!(result, ExecResult::Ok);
         assert_eq!(irq & (1 << 5), 0); // IRQ 5 cleared
     }
@@ -2258,7 +2561,9 @@ mod tests {
         let mut gpio = GpioPending::new();
 
         // SET X, 7 (forced)
-        exec_forced(&mut sm, &config, 0xE027, &mut fifo, &mut irq, &mut gpio, 0, 0);
+        exec_forced(
+            &mut sm, &config, 0xE027, &mut fifo, &mut irq, &mut gpio, 0, 0,
+        );
         assert_eq!(sm.x, 7);
         assert_eq!(sm.pc, 10); // PC unchanged!
     }
@@ -2273,7 +2578,9 @@ mod tests {
         let mut gpio = GpioPending::new();
 
         // JMP always 5 (forced) — JMP explicitly sets PC
-        exec_forced(&mut sm, &config, 0x0005, &mut fifo, &mut irq, &mut gpio, 0, 0);
+        exec_forced(
+            &mut sm, &config, 0x0005, &mut fifo, &mut irq, &mut gpio, 0, 0,
+        );
         assert_eq!(sm.pc, 5); // PC set by JMP
     }
 
@@ -2296,7 +2603,10 @@ mod tests {
         let mut irq = 0u8;
         let mut gpio = GpioPending::new();
 
-        let instr = make_instr(Opcode::Jmp { condition: JmpCondition::NotOsre, address: 20 });
+        let instr = make_instr(Opcode::Jmp {
+            condition: JmpCondition::NotOsre,
+            address: 20,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(sm.pc, 1); // NOT taken — OSR is empty on fresh SM
     }
@@ -2314,7 +2624,10 @@ mod tests {
         let mut gpio = GpioPending::new();
 
         fifo.tx_push(0xDEADBEEF);
-        let instr = make_instr(Opcode::Out { destination: OutDestination::X, bit_count: 32 });
+        let instr = make_instr(Opcode::Out {
+            destination: OutDestination::X,
+            bit_count: 32,
+        });
         let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(result, ExecResult::Ok);
         assert_eq!(sm.x, 0xDEADBEEF); // Auto-pulled and shifted out
@@ -2332,9 +2645,22 @@ mod tests {
         let mut gpio = GpioPending::new();
 
         // WAIT 1 PIN 3: pin = (10+3) % 32 = 13
-        let instr = make_instr(Opcode::Wait { polarity: true, source: WaitSource::Pin, index: 3, relative: false });
+        let instr = make_instr(Opcode::Wait {
+            polarity: true,
+            source: WaitSource::Pin,
+            index: 3,
+            relative: false,
+        });
         // GPIO pin 13 high
-        let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 1 << 13);
+        let result = exec(
+            &mut sm,
+            &config,
+            &instr,
+            &mut fifo,
+            &mut irq,
+            &mut gpio,
+            1 << 13,
+        );
         assert_eq!(result, ExecResult::Ok);
 
         // GPIO pin 13 low → stall
@@ -2356,7 +2682,10 @@ mod tests {
         let mut gpio = GpioPending::new();
 
         // SET PINS, 0b1010 at base=30, count=4: pins 30,31,0,1
-        let instr = make_instr(Opcode::Set { destination: SetDestination::Pins, data: 0b1010 });
+        let instr = make_instr(Opcode::Set {
+            destination: SetDestination::Pins,
+            data: 0b1010,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
 
         let expected_mask = (1u32 << 30) | (1u32 << 31) | (1u32 << 0) | (1u32 << 1);
@@ -2398,32 +2727,48 @@ mod tests {
 
         // addr 0: PULL BLOCK
         sm.pc = 0;
-        let instr = make_instr(Opcode::Pull { if_empty: false, block: true });
+        let instr = make_instr(Opcode::Pull {
+            if_empty: false,
+            block: true,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(sm.osr, 2);
         assert_eq!(sm.pc, 1);
 
         // addr 1: OUT Y, 32
-        let instr = make_instr(Opcode::Out { destination: OutDestination::Y, bit_count: 32 });
+        let instr = make_instr(Opcode::Out {
+            destination: OutDestination::Y,
+            bit_count: 32,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(sm.y, 2);
         assert_eq!(sm.pc, 2);
 
         // addr 2: MOV X, Y
-        let instr = make_instr(Opcode::Mov { destination: MovDestination::X, op: MovOp::None, source: MovSource::Y });
+        let instr = make_instr(Opcode::Mov {
+            destination: MovDestination::X,
+            op: MovOp::None,
+            source: MovSource::Y,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(sm.x, 2);
         assert_eq!(sm.pc, 3);
 
         // addr 3: SET PINS, 1 (LED on)
-        let instr = make_instr(Opcode::Set { destination: SetDestination::Pins, data: 1 });
+        let instr = make_instr(Opcode::Set {
+            destination: SetDestination::Pins,
+            data: 1,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(gpio.pin_values & (1 << 25), 1 << 25);
         assert_eq!(sm.pc, 4);
 
         // addr 4: JMP X-- 4 (x=2 → taken, x becomes 1)
         sm.pc = 4;
-        let instr = make_instr(Opcode::Jmp { condition: JmpCondition::XDec, address: 4 });
+        let instr = make_instr(Opcode::Jmp {
+            condition: JmpCondition::XDec,
+            address: 4,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(sm.pc, 4);
         assert_eq!(sm.x, 1);
@@ -2438,20 +2783,30 @@ mod tests {
         assert_eq!(sm.pc, 5);
 
         // addr 5: MOV X, Y (restore delay)
-        let instr = make_instr(Opcode::Mov { destination: MovDestination::X, op: MovOp::None, source: MovSource::Y });
+        let instr = make_instr(Opcode::Mov {
+            destination: MovDestination::X,
+            op: MovOp::None,
+            source: MovSource::Y,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(sm.x, 2);
         assert_eq!(sm.pc, 6);
 
         // addr 6: SET PINS, 0 (LED off)
-        let instr = make_instr(Opcode::Set { destination: SetDestination::Pins, data: 0 });
+        let instr = make_instr(Opcode::Set {
+            destination: SetDestination::Pins,
+            data: 0,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(gpio.pin_values & (1 << 25), 0);
         assert_eq!(sm.pc, 7);
 
         // addr 7: JMP X-- 7 (x=2 → taken)
         sm.pc = 7;
-        let instr = make_instr(Opcode::Jmp { condition: JmpCondition::XDec, address: 7 });
+        let instr = make_instr(Opcode::Jmp {
+            condition: JmpCondition::XDec,
+            address: 7,
+        });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(sm.pc, 7);
         // After full countdown, wrap to wrap_bottom
@@ -2490,7 +2845,10 @@ mod tests {
         // isr_shift_count defaults to 0
 
         // IN X, 8: would push threshold (0+8 >= 8), but FIFO full → stall
-        let instr = make_instr(Opcode::In { source: InSource::X, bit_count: 8 });
+        let instr = make_instr(Opcode::In {
+            source: InSource::X,
+            bit_count: 8,
+        });
         let result = exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(result, ExecResult::Stall(StallReason::PushFull));
 
@@ -2539,10 +2897,17 @@ mod tests {
 
         // JMP X--, target=20: X=0 → not taken (falls through)
         // X gets decremented to 0xFFFFFFFF as side effect
-        let raw = encode(&PioInstruction {
-            opcode: Opcode::Jmp { condition: JmpCondition::XDec, address: 20 },
-            delay: 0, side_set: None,
-        }, config.side_set);
+        let raw = encode(
+            &PioInstruction {
+                opcode: Opcode::Jmp {
+                    condition: JmpCondition::XDec,
+                    address: 20,
+                },
+                delay: 0,
+                side_set: None,
+            },
+            config.side_set,
+        );
         exec_forced(&mut sm, &config, raw, &mut fifo, &mut irq, &mut gpio, 0, 0);
         // PC must NOT advance (forced instruction)
         assert_eq!(sm.pc, 10);
@@ -2559,10 +2924,17 @@ mod tests {
         let mut gpio = GpioPending::new();
 
         // JMP Always, target=5
-        let raw = encode(&PioInstruction {
-            opcode: Opcode::Jmp { condition: JmpCondition::Always, address: 5 },
-            delay: 0, side_set: None,
-        }, config.side_set);
+        let raw = encode(
+            &PioInstruction {
+                opcode: Opcode::Jmp {
+                    condition: JmpCondition::Always,
+                    address: 5,
+                },
+                delay: 0,
+                side_set: None,
+            },
+            config.side_set,
+        );
         exec_forced(&mut sm, &config, raw, &mut fifo, &mut irq, &mut gpio, 0, 0);
         assert_eq!(sm.pc, 5); // PC set to JMP target
     }
@@ -2579,10 +2951,17 @@ mod tests {
         let mut gpio = GpioPending::new();
 
         // JMP Always, target=11 (== natural next from PC 10)
-        let raw = encode(&PioInstruction {
-            opcode: Opcode::Jmp { condition: JmpCondition::Always, address: 11 },
-            delay: 0, side_set: None,
-        }, config.side_set);
+        let raw = encode(
+            &PioInstruction {
+                opcode: Opcode::Jmp {
+                    condition: JmpCondition::Always,
+                    address: 11,
+                },
+                delay: 0,
+                side_set: None,
+            },
+            config.side_set,
+        );
         exec_forced(&mut sm, &config, raw, &mut fifo, &mut irq, &mut gpio, 0, 0);
         assert_eq!(sm.pc, 11); // JMP was taken → PC = target
     }
@@ -2601,10 +2980,17 @@ mod tests {
         let mut gpio = GpioPending::new();
 
         // SET X, 7 — should NOT advance PC
-        let raw = encode(&PioInstruction {
-            opcode: Opcode::Set { destination: SetDestination::X, data: 7 },
-            delay: 0, side_set: None,
-        }, config.side_set);
+        let raw = encode(
+            &PioInstruction {
+                opcode: Opcode::Set {
+                    destination: SetDestination::X,
+                    data: 7,
+                },
+                delay: 0,
+                side_set: None,
+            },
+            config.side_set,
+        );
         exec_forced(&mut sm, &config, raw, &mut fifo, &mut irq, &mut gpio, 0, 0);
         assert_eq!(sm.pc, 20); // PC unchanged
         assert_eq!(sm.x, 7); // But SET took effect

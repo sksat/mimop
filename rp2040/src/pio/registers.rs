@@ -8,7 +8,6 @@
 /// (they are outside the normal APB alias range 0x40000000-0x50200000).
 ///
 /// Reference: RP2040 Datasheet §3.7
-
 use essiun_core::bus::WriteKind;
 use essiun_core::time::Tick;
 
@@ -122,7 +121,13 @@ impl PioBlock {
 
     /// Write a PIO register. `offset` is relative to PIO base.
     /// `current_tick` is needed for CTRL (SM enable scheduling).
-    pub fn write_reg(&mut self, offset: u32, value: u32, write_kind: WriteKind, current_tick: Tick) {
+    pub fn write_reg(
+        &mut self,
+        offset: u32,
+        value: u32,
+        write_kind: WriteKind,
+        current_tick: Tick,
+    ) {
         let effective = |current: u32| -> u32 {
             if write_kind == WriteKind::Normal {
                 value
@@ -276,8 +281,7 @@ impl PioBlock {
     fn read_sm_reg(&self, sm_idx: usize, reg: u32) -> u32 {
         match reg {
             SM_CLKDIV => {
-                ((self.clkdiv[sm_idx].int as u32) << 16)
-                    | ((self.clkdiv[sm_idx].frac as u32) << 8)
+                ((self.clkdiv[sm_idx].int as u32) << 16) | ((self.clkdiv[sm_idx].frac as u32) << 8)
             }
             SM_EXECCTRL => self.read_execctrl(sm_idx),
             SM_SHIFTCTRL => self.read_shiftctrl(sm_idx),
@@ -299,10 +303,11 @@ impl PioBlock {
         val |= (c.side_set_pindirs as u32) << 29;
         val |= (self.side_en_hw[sm_idx] as u32) << 30; // SIDE_EN
         // bit 31 = EXEC_STALLED: set when a forced/EXEC'd instruction is latched
-        if matches!(&self.sm[sm_idx].stall,
+        if matches!(
+            &self.sm[sm_idx].stall,
             Some(super::execute::StallReason::ExecStall(_))
-            | Some(super::execute::StallReason::ExecIrqWait { .. }))
-        {
+                | Some(super::execute::StallReason::ExecIrqWait { .. })
+        ) {
             val |= 1 << 31;
         }
         val |= (c.jmp_pin as u32 & 0x1F) << 24;
@@ -446,11 +451,12 @@ impl PioBlock {
                     // checks the flag without re-executing (which would re-set it)
                     // and does NOT advance PC on resume (forced instruction).
                     if let super::execute::StallReason::IrqWait(irq_num) = reason {
-                        self.sm[sm_idx].stall =
-                            Some(super::execute::StallReason::ExecIrqWait { raw, irq_num: *irq_num });
+                        self.sm[sm_idx].stall = Some(super::execute::StallReason::ExecIrqWait {
+                            raw,
+                            irq_num: *irq_num,
+                        });
                     } else {
-                        self.sm[sm_idx].stall =
-                            Some(super::execute::StallReason::ExecStall(raw));
+                        self.sm[sm_idx].stall = Some(super::execute::StallReason::ExecStall(raw));
                     }
                 }
             }
@@ -534,8 +540,8 @@ impl PioBlock {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::instruction::*;
+    use super::*;
     use essiun_core::bus::WriteKind;
     use essiun_core::time::Tick;
 
@@ -638,8 +644,8 @@ mod tests {
         let pio = PioBlock::new();
         let info = pio.read_reg(DBG_CFGINFO);
         assert_eq!((info >> 16) & 0xFFFF, 32); // IMEM_SIZE
-        assert_eq!((info >> 8) & 0xF, 4);      // SM_COUNT
-        assert_eq!(info & 0x3F, 4);            // FIFO_DEPTH
+        assert_eq!((info >> 8) & 0xF, 4); // SM_COUNT
+        assert_eq!(info & 0x3F, 4); // FIFO_DEPTH
     }
 
     #[test]
@@ -690,7 +696,7 @@ mod tests {
             | (1u32 << 19)      // out_shift_right
             | (0u32 << 18)      // in_shift_right=false
             | (1u32 << 17)      // autopull
-            | (1u32 << 16);     // autopush
+            | (1u32 << 16); // autopush
         normal_write(&mut pio, SM0_BASE + SM_SHIFTCTRL, val);
         assert!(pio.sm_config[0].autopush);
         assert!(pio.sm_config[0].autopull);
@@ -706,8 +712,13 @@ mod tests {
         let mut pio = PioBlock::new();
         // sideset_count=2, set_count=5, out_count=1, in_base=10,
         // sideset_base=20, set_base=15, out_base=25
-        let val = (2u32 << 29) | (5u32 << 26) | (1u32 << 20)
-            | (10u32 << 15) | (20u32 << 10) | (15u32 << 5) | 25u32;
+        let val = (2u32 << 29)
+            | (5u32 << 26)
+            | (1u32 << 20)
+            | (10u32 << 15)
+            | (20u32 << 10)
+            | (15u32 << 5)
+            | 25u32;
         normal_write(&mut pio, SM0_BASE + SM_PINCTRL, val);
         assert_eq!(pio.sm_config[0].set_count, 5);
         assert_eq!(pio.sm_config[0].out_count, 1);
@@ -750,7 +761,10 @@ mod tests {
         // Force execute SET PINDIRS, 1 (even though SM is disabled)
         let set_pindirs_1 = encode(
             &PioInstruction {
-                opcode: Opcode::Set { destination: SetDestination::Pindirs, data: 1 },
+                opcode: Opcode::Set {
+                    destination: SetDestination::Pindirs,
+                    data: 1,
+                },
                 delay: 0,
                 side_set: None,
             },
@@ -768,7 +782,10 @@ mod tests {
         assert!(!pio.sm_enabled(0));
         let set_x_5 = encode(
             &PioInstruction {
-                opcode: Opcode::Set { destination: SetDestination::X, data: 5 },
+                opcode: Opcode::Set {
+                    destination: SetDestination::X,
+                    data: 5,
+                },
                 delay: 0,
                 side_set: None,
             },
@@ -860,8 +877,12 @@ mod tests {
         // PUSH pushes ISR to RX FIFO.
         let pull_block = encode(
             &PioInstruction {
-                opcode: Opcode::Pull { if_empty: false, block: true },
-                delay: 0, side_set: None,
+                opcode: Opcode::Pull {
+                    if_empty: false,
+                    block: true,
+                },
+                delay: 0,
+                side_set: None,
             },
             SideSetConfig::none(),
         );
@@ -872,21 +893,30 @@ mod tests {
                     op: MovOp::None,
                     source: MovSource::Osr,
                 },
-                delay: 0, side_set: None,
+                delay: 0,
+                side_set: None,
             },
             SideSetConfig::none(),
         );
         let push_noblock = encode(
             &PioInstruction {
-                opcode: Opcode::Push { if_full: false, block: false },
-                delay: 0, side_set: None,
+                opcode: Opcode::Push {
+                    if_full: false,
+                    block: false,
+                },
+                delay: 0,
+                side_set: None,
             },
             SideSetConfig::none(),
         );
         let jmp_0 = encode(
             &PioInstruction {
-                opcode: Opcode::Jmp { condition: JmpCondition::Always, address: 0 },
-                delay: 0, side_set: None,
+                opcode: Opcode::Jmp {
+                    condition: JmpCondition::Always,
+                    address: 0,
+                },
+                delay: 0,
+                side_set: None,
             },
             SideSetConfig::none(),
         );
@@ -932,8 +962,12 @@ mod tests {
         // Program: SET PINS, 1
         let set_pins_1 = encode(
             &PioInstruction {
-                opcode: Opcode::Set { destination: SetDestination::Pins, data: 1 },
-                delay: 0, side_set: None,
+                opcode: Opcode::Set {
+                    destination: SetDestination::Pins,
+                    data: 1,
+                },
+                delay: 0,
+                side_set: None,
             },
             SideSetConfig::none(),
         );
@@ -977,8 +1011,12 @@ mod tests {
         // Force execute PULL block on empty TX FIFO → should stall
         let pull_block = encode(
             &PioInstruction {
-                opcode: Opcode::Pull { if_empty: false, block: true },
-                delay: 0, side_set: None,
+                opcode: Opcode::Pull {
+                    if_empty: false,
+                    block: true,
+                },
+                delay: 0,
+                side_set: None,
             },
             SideSetConfig::none(),
         );
@@ -1015,7 +1053,10 @@ mod tests {
         let val = (1u32 << 30) | (7u32 << 12) | (2u32 << 7);
         normal_write(&mut pio, SM0_BASE + SM_EXECCTRL, val);
         // With SIDESET_COUNT=0, optional is false for decode (no side-set bits)
-        assert!(!pio.sm_config[0].side_set.optional, "optional false when sideset_count=0");
+        assert!(
+            !pio.sm_config[0].side_set.optional,
+            "optional false when sideset_count=0"
+        );
         assert_eq!(pio.sm_config[0].side_set.total_bits(), 0, "total_bits=0");
         // But hardware SIDE_EN bit is readable
         let readback = pio.read_reg(SM0_BASE + SM_EXECCTRL);
@@ -1024,8 +1065,14 @@ mod tests {
         // With SIDE_EN=1: optional=true, data bits = 2-1 = 1
         let pinctrl = (2u32 << 29) | (1u32 << 26);
         normal_write(&mut pio, SM0_BASE + SM_PINCTRL, pinctrl);
-        assert_eq!(pio.sm_config[0].side_set.count, 1, "data bits = total - 1 when optional");
-        assert!(pio.sm_config[0].side_set.optional, "optional true when sideset_count>0 and SIDE_EN");
+        assert_eq!(
+            pio.sm_config[0].side_set.count, 1,
+            "data bits = total - 1 when optional"
+        );
+        assert!(
+            pio.sm_config[0].side_set.optional,
+            "optional true when sideset_count>0 and SIDE_EN"
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -1038,8 +1085,12 @@ mod tests {
         // Program: PULL block (will stall on empty TX FIFO)
         let pull_block = encode(
             &PioInstruction {
-                opcode: Opcode::Pull { if_empty: false, block: true },
-                delay: 0, side_set: None,
+                opcode: Opcode::Pull {
+                    if_empty: false,
+                    block: true,
+                },
+                delay: 0,
+                side_set: None,
             },
             SideSetConfig::none(),
         );
@@ -1047,7 +1098,11 @@ mod tests {
         pio.set_ctrl(0x01, Tick(0));
         pio.step(Tick(1), 0);
         // TXSTALL bit for SM0 (bit 24)
-        assert_ne!(pio.read_reg(FDEBUG) & (1 << 24), 0, "TXSTALL[0] should be set");
+        assert_ne!(
+            pio.read_reg(FDEBUG) & (1 << 24),
+            0,
+            "TXSTALL[0] should be set"
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -1060,18 +1115,28 @@ mod tests {
         // First set PINCTRL: SIDESET_COUNT=2 (total bits), no SIDE_EN yet
         let pinctrl = (2u32 << 29) | (1u32 << 26);
         normal_write(&mut pio, SM0_BASE + SM_PINCTRL, pinctrl);
-        assert_eq!(pio.sm_config[0].side_set.count, 2, "non-optional: count = total");
+        assert_eq!(
+            pio.sm_config[0].side_set.count, 2,
+            "non-optional: count = total"
+        );
         assert!(!pio.sm_config[0].side_set.optional);
 
         // Now enable SIDE_EN via EXECCTRL — should recompute count to 1
         let execctrl = 1u32 << 30;
         normal_write(&mut pio, SM0_BASE + SM_EXECCTRL, execctrl);
         assert!(pio.sm_config[0].side_set.optional);
-        assert_eq!(pio.sm_config[0].side_set.count, 1, "enabling SIDE_EN: count = total - 1");
+        assert_eq!(
+            pio.sm_config[0].side_set.count, 1,
+            "enabling SIDE_EN: count = total - 1"
+        );
 
         // PINCTRL readback should still show SIDESET_COUNT = 2
         let readback = pio.read_reg(SM0_BASE + SM_PINCTRL);
-        assert_eq!((readback >> 29) & 0x7, 2, "SIDESET_COUNT unchanged in PINCTRL");
+        assert_eq!(
+            (readback >> 29) & 0x7,
+            2,
+            "SIDESET_COUNT unchanged in PINCTRL"
+        );
 
         // EXECCTRL readback should show SIDE_EN=1
         let readback_exec = pio.read_reg(SM0_BASE + SM_EXECCTRL);
@@ -1081,7 +1146,10 @@ mod tests {
         let execctrl_no_side_en = 0u32;
         normal_write(&mut pio, SM0_BASE + SM_EXECCTRL, execctrl_no_side_en);
         assert!(!pio.sm_config[0].side_set.optional);
-        assert_eq!(pio.sm_config[0].side_set.count, 2, "disabling SIDE_EN: count = total");
+        assert_eq!(
+            pio.sm_config[0].side_set.count, 2,
+            "disabling SIDE_EN: count = total"
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -1102,13 +1170,20 @@ mod tests {
         // Force execute JMP PIN, 10 — should jump because pin 5 is high
         let jmp_pin_10 = encode(
             &PioInstruction {
-                opcode: Opcode::Jmp { condition: JmpCondition::Pin, address: 10 },
-                delay: 0, side_set: None,
+                opcode: Opcode::Jmp {
+                    condition: JmpCondition::Pin,
+                    address: 10,
+                },
+                delay: 0,
+                side_set: None,
             },
             SideSetConfig::none(),
         );
         normal_write(&mut pio, SM0_BASE + SM_INSTR, jmp_pin_10 as u32);
-        assert_eq!(pio.sm[0].pc, 10, "JMP PIN should see pin 5 high from last_gpio_in");
+        assert_eq!(
+            pio.sm[0].pc, 10,
+            "JMP PIN should see pin 5 high from last_gpio_in"
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -1120,15 +1195,23 @@ mod tests {
         let mut pio = PioBlock::new();
         let pull_block = encode(
             &PioInstruction {
-                opcode: Opcode::Pull { if_empty: false, block: true },
-                delay: 0, side_set: None,
+                opcode: Opcode::Pull {
+                    if_empty: false,
+                    block: true,
+                },
+                delay: 0,
+                side_set: None,
             },
             SideSetConfig::none(),
         );
         // Force execute PULL block on empty TX FIFO
         normal_write(&mut pio, SM0_BASE + SM_INSTR, pull_block as u32);
         // TXSTALL should be set for forced instructions too
-        assert_ne!(pio.read_reg(FDEBUG) & (1 << 24), 0, "TXSTALL[0] from forced PULL");
+        assert_ne!(
+            pio.read_reg(FDEBUG) & (1 << 24),
+            0,
+            "TXSTALL[0] from forced PULL"
+        );
         // Stall should be latched as ExecStall
         assert!(pio.sm[0].stall.is_some());
     }
@@ -1162,18 +1245,27 @@ mod tests {
     fn exec_stalled_bit_in_execctrl() {
         let mut pio = PioBlock::new();
         // No stall initially
-        assert_eq!(pio.read_reg(SM0_BASE + SM_EXECCTRL) & (1 << 31), 0, "no EXEC_STALLED");
+        assert_eq!(
+            pio.read_reg(SM0_BASE + SM_EXECCTRL) & (1 << 31),
+            0,
+            "no EXEC_STALLED"
+        );
         // Force a PULL block on empty TX → stall → ExecStall latched
         let pull_block = encode(
             &PioInstruction {
-                opcode: Opcode::Pull { if_empty: false, block: true },
-                delay: 0, side_set: None,
+                opcode: Opcode::Pull {
+                    if_empty: false,
+                    block: true,
+                },
+                delay: 0,
+                side_set: None,
             },
             SideSetConfig::none(),
         );
         normal_write(&mut pio, SM0_BASE + SM_INSTR, pull_block as u32);
         assert_ne!(
-            pio.read_reg(SM0_BASE + SM_EXECCTRL) & (1 << 31), 0,
+            pio.read_reg(SM0_BASE + SM_EXECCTRL) & (1 << 31),
+            0,
             "EXEC_STALLED should be set"
         );
     }
@@ -1211,7 +1303,10 @@ mod tests {
         // total_bits should be 0 (no side-set at all, full 5-bit delay)
         assert_eq!(pio.sm_config[0].side_set.total_bits(), 0);
         assert_eq!(pio.sm_config[0].side_set.count, 0);
-        assert!(!pio.sm_config[0].side_set.optional, "optional false when no side-set");
+        assert!(
+            !pio.sm_config[0].side_set.optional,
+            "optional false when no side-set"
+        );
         // But EXECCTRL readback still shows SIDE_EN=1
         assert_ne!(pio.read_reg(SM0_BASE + SM_EXECCTRL) & (1 << 30), 0);
 

@@ -1,7 +1,7 @@
 use essiun_core::bus::MockBus;
-use essiun_rp2040::cpu::execute::{execute_one, CpuError};
+use essiun_rp2040::cpu::execute::{CpuError, execute_one};
 use essiun_rp2040::cpu::state::CpuState;
-use essiun_testkit::cpu_fixture::{self, load_cpu_tests, ApsrFlags, CpuTestCase};
+use essiun_testkit::cpu_fixture::{self, ApsrFlags, CpuTestCase, load_cpu_tests};
 use std::fs;
 use std::path::Path;
 
@@ -28,11 +28,21 @@ fn apply_initial(state: &mut CpuState, bus: &mut MockBus, tc: &CpuTestCase) {
     set_reg!(r5, 5);
     set_reg!(r6, 6);
     set_reg!(r7, 7);
-    if let Some(v) = init.r8 { state.write_reg(8, v); }
-    if let Some(v) = init.r9 { state.write_reg(9, v); }
-    if let Some(v) = init.r10 { state.write_reg(10, v); }
-    if let Some(v) = init.r11 { state.write_reg(11, v); }
-    if let Some(v) = init.r12 { state.write_reg(12, v); }
+    if let Some(v) = init.r8 {
+        state.write_reg(8, v);
+    }
+    if let Some(v) = init.r9 {
+        state.write_reg(9, v);
+    }
+    if let Some(v) = init.r10 {
+        state.write_reg(10, v);
+    }
+    if let Some(v) = init.r11 {
+        state.write_reg(11, v);
+    }
+    if let Some(v) = init.r12 {
+        state.write_reg(12, v);
+    }
 
     if let Some(v) = init.sp {
         state.sp_main = v;
@@ -46,10 +56,18 @@ fn apply_initial(state: &mut CpuState, bus: &mut MockBus, tc: &CpuTestCase) {
 
     // Flags
     if let Some(ref flags) = init.flags {
-        if let Some(v) = flags.n { state.apsr.n = v; }
-        if let Some(v) = flags.z { state.apsr.z = v; }
-        if let Some(v) = flags.c { state.apsr.c = v; }
-        if let Some(v) = flags.v { state.apsr.v = v; }
+        if let Some(v) = flags.n {
+            state.apsr.n = v;
+        }
+        if let Some(v) = flags.z {
+            state.apsr.z = v;
+        }
+        if let Some(v) = flags.c {
+            state.apsr.c = v;
+        }
+        if let Some(v) = flags.v {
+            state.apsr.v = v;
+        }
     }
 
     // Load instruction bytes at PC
@@ -67,7 +85,11 @@ fn apply_initial(state: &mut CpuState, bus: &mut MockBus, tc: &CpuTestCase) {
 }
 
 /// Extract actual state into fixture CpuState for comparison.
-fn extract_actual(state: &CpuState, bus: &MockBus, expected: &cpu_fixture::CpuState) -> cpu_fixture::CpuState {
+fn extract_actual(
+    state: &CpuState,
+    bus: &MockBus,
+    expected: &cpu_fixture::CpuState,
+) -> cpu_fixture::CpuState {
     let mut actual = cpu_fixture::CpuState {
         r0: Some(state.r[0]),
         r1: Some(state.r[1]),
@@ -150,7 +172,12 @@ fn run_fixture_file(path: &Path) -> (usize, usize, Vec<String>) {
         match run_test_case(tc) {
             Ok(()) => passed += 1,
             Err(msg) => {
-                errors.push(format!("[{}] {}: {}", path.file_name().unwrap().to_str().unwrap(), tc.name, msg));
+                errors.push(format!(
+                    "[{}] {}: {}",
+                    path.file_name().unwrap().to_str().unwrap(),
+                    tc.name,
+                    msg
+                ));
                 failed += 1;
             }
         }
