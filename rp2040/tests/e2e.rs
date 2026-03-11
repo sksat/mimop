@@ -1137,3 +1137,148 @@ fn elf_hal_timer_read() {
         "hal_timer_read: timer should have advanced past 0, got {}\n  {}",
         timer_us, sys.debug_summary());
 }
+
+// =======================================================================
+// Phase C firmware integration tests (C7)
+// =======================================================================
+
+#[test]
+fn elf_dma_memcpy() {
+    // DMA memory-to-memory copy: 4 words via channel 0, unpaced.
+    // Firmware verifies dst == src and prints "ok\r\n" via UART.
+    let elf_data = match build_firmware_c("dma_memcpy") {
+        Some(d) => d,
+        None => { eprintln!("skipping: arm-none-eabi-gcc not available"); return; }
+    };
+    let mut sys = Rp2040System::new();
+    sys.load_elf(&elf_data).unwrap();
+
+    sys.run_until(Tick(5000));
+
+    assert!(!sys.is_halted(),
+        "dma_memcpy: firmware should not halt\n  {}", sys.debug_summary());
+    let tx_data = sys.uart0.drain_tx();
+    let output = String::from_utf8_lossy(&tx_data);
+    assert_eq!(output, "ok\r\n",
+        "dma_memcpy: expected 'ok\\r\\n', got {:?}\n  {}", output, sys.debug_summary());
+}
+
+#[test]
+fn elf_dma_uart_tx() {
+    // DMA transfers "hello\r\n" to UART0 DR (byte-sized, unpaced, no write increment).
+    let elf_data = match build_firmware_c("dma_uart_tx") {
+        Some(d) => d,
+        None => { eprintln!("skipping: arm-none-eabi-gcc not available"); return; }
+    };
+    let mut sys = Rp2040System::new();
+    sys.load_elf(&elf_data).unwrap();
+
+    sys.run_until(Tick(5000));
+
+    assert!(!sys.is_halted(),
+        "dma_uart_tx: firmware should not halt\n  {}", sys.debug_summary());
+    let tx_data = sys.uart0.drain_tx();
+    let output = String::from_utf8_lossy(&tx_data);
+    assert_eq!(output, "hello\r\n",
+        "dma_uart_tx: expected 'hello\\r\\n', got {:?}\n  {}", output, sys.debug_summary());
+}
+
+#[test]
+fn elf_pio_blink() {
+    // PIO0 SM0 toggles GPIO25 every tick (clkdiv=1, SET PINS 1/0 loop).
+    // Observe resolved_gpio for toggling pattern after SM enable.
+    let elf_data = match build_firmware_c("pio_blink") {
+        Some(d) => d,
+        None => { eprintln!("skipping: arm-none-eabi-gcc not available"); return; }
+    };
+    let mut sys = Rp2040System::new();
+    sys.load_elf(&elf_data).unwrap();
+
+    // Run enough ticks for firmware init + PIO toggling.
+    // Record GPIO25 state after each step.
+    let mut gpio25_history: Vec<bool> = Vec::new();
+    sys.run_until_with(Tick(2000), |sys| {
+        // Check resolved pin level (out & oe), not just OUT latch
+        let pin25 = (sys.resolved_gpio.out() & sys.resolved_gpio.oe()) & (1 << 25) != 0;
+        gpio25_history.push(pin25);
+    });
+
+    assert!(!sys.is_halted(),
+        "pio_blink: firmware should not halt\n  {}", sys.debug_summary());
+
+    // Find the first rising edge (false → true transition)
+    let first_rise = gpio25_history.windows(2)
+        .position(|w| !w[0] && w[1])
+        .expect(&format!("pio_blink: no rising edge found in GPIO25 history\n  {}", sys.debug_summary()));
+
+    // After the first rise, verify alternating 1,0,1,0 pattern
+    let pattern = &gpio25_history[first_rise + 1..];
+    assert!(pattern.len() >= 8,
+        "pio_blink: not enough samples after first edge ({} samples)\n  {}",
+        pattern.len(), sys.debug_summary());
+
+    for (i, &val) in pattern[..8].iter().enumerate() {
+        let expected = i % 2 == 0; // true, false, true, false, ...
+        assert_eq!(val, expected,
+            "pio_blink: GPIO25 pattern mismatch at offset {} (expected {}, got {})\n  history[{}..{}]: {:?}\n  {}",
+            i, expected, val, first_rise + 1, first_rise + 9, &pattern[..8], sys.debug_summary());
+    }
+}
+
+#[test]
+fn elf_pio_loopback() {
+    // PIO0 SM0: pull → OUT pins → IN pins → autopush to RX FIFO.
+    // Write 0x42 to TX, expect "00000042\r\n" on UART (hex of looped-back value).
+    let elf_data = match build_firmware_c("pio_loopback") {
+        Some(d) => d,
+        None => { eprintln!("skipping: arm-none-eabi-gcc not available"); return; }
+    };
+    let mut sys = Rp2040System::new();
+    sys.load_elf(&elf_data).unwrap();
+
+    sys.run_until(Tick(5000));
+
+    assert!(!sys.is_halted(),
+        "pio_loopback: firmware should not halt\n  {}", sys.debug_summary());
+    let tx_data = sys.uart0.drain_tx();
+    let output = String::from_utf8_lossy(&tx_data);
+    assert_eq!(output, "00000042\r\n",
+        "pio_loopback: expected '00000042\\r\\n', got {:?}\n  {}", output, sys.debug_summary());
+}
+
+#[test]
+fn elf_dma_pio_tx() {
+    // DMA transfers 8 words to PIO0 TXF0 (DREQ-paced on PIO0_TX0).
+    // PIO pulls each word and outputs low 8 bits to GPIO0-7.
+    // DMA must wait for TX FIFO space (backpressure), so all 8 transfers complete.
+    let elf_data = match build_firmware_c("dma_pio_tx") {
+        Some(d) => d,
+        None => { eprintln!("skipping: arm-none-eabi-gcc not available"); return; }
+    };
+    let mut sys = Rp2040System::new();
+    sys.load_elf(&elf_data).unwrap();
+
+    // Record distinct GPIO output values to verify PIO actually received data.
+    // DMA data is {0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80}.
+    let mut gpio_values_seen: Vec<u8> = Vec::new();
+    let mut prev_gpio = 0u8;
+    sys.run_until_with(Tick(10000), |sys| {
+        let gpio_low8 = (sys.resolved_gpio.out() & sys.resolved_gpio.oe() & 0xFF) as u8;
+        if gpio_low8 != prev_gpio && gpio_low8 != 0 {
+            gpio_values_seen.push(gpio_low8);
+            prev_gpio = gpio_low8;
+        }
+    });
+
+    assert!(!sys.is_halted(),
+        "dma_pio_tx: firmware should not halt\n  {}", sys.debug_summary());
+    let tx_data = sys.uart0.drain_tx();
+    let output = String::from_utf8_lossy(&tx_data);
+    assert_eq!(output, "ok\r\n",
+        "dma_pio_tx: expected 'ok\\r\\n', got {:?}\n  {}", output, sys.debug_summary());
+    // Verify PIO actually output the DMA data values on GPIO
+    let expected: Vec<u8> = vec![0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80];
+    assert_eq!(gpio_values_seen, expected,
+        "dma_pio_tx: GPIO output values should match DMA data\n  seen: {:?}\n  expected: {:?}\n  {}",
+        gpio_values_seen, expected, sys.debug_summary());
+}
