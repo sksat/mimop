@@ -83,6 +83,16 @@ impl Uart {
         self.cr & (1 << 9) != 0
     }
 
+    /// Check if RX FIFO has data available (for DMA DREQ).
+    pub fn rx_available(&self) -> bool {
+        !self.rx_fifo.is_empty()
+    }
+
+    /// Check if TX FIFO has space available (for DMA DREQ).
+    pub fn tx_space_available(&self) -> bool {
+        self.tx_fifo.len() < TX_FIFO_SIZE
+    }
+
     /// Read a UART register. `offset` is relative to UART base.
     pub fn read(&self, offset: u32) -> u32 {
         match offset {

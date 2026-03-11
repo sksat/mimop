@@ -965,7 +965,7 @@ fn elf_rust_gpio_uart_status() {
 
     // Test case 1: GPIO0 = 1, GPIO1 = 1 → pins = 0b0011
     let mut sys = Rp2040System::new();
-    sys.sio.gpio.set_input(0b0011); // simulate external input
+    sys.set_gpio_input(0b0011); // simulate external input
     sys.load_elf(&elf_data).unwrap();
 
     sys.run_until(Tick(2000));
@@ -980,7 +980,7 @@ fn elf_rust_gpio_uart_status() {
 
     // Test case 2: GPIO0 = 0 → LED off
     let mut sys2 = Rp2040System::new();
-    sys2.sio.gpio.set_input(0b1010); // GPIO0=0, GPIO1=1, GPIO2=0, GPIO3=1
+    sys2.set_gpio_input(0b1010); // GPIO0=0, GPIO1=1, GPIO2=0, GPIO3=1
     sys2.load_elf(&elf_data).unwrap();
 
     sys2.run_until(Tick(2000));
@@ -1061,7 +1061,7 @@ fn elf_hal_peripherals_take() {
 fn run_hal_gpio_input_output(elf_data: &[u8], gpio_in: u32) -> (u32, u32, Vec<u8>) {
     let mut sys = Rp2040System::new();
     sys.load_elf(elf_data).unwrap();
-    sys.sio.gpio.set_input(gpio_in);
+    sys.set_gpio_input(gpio_in);
     sys.run_until(Tick(50000));
     assert_not_halted(&sys, &format!("hal_gpio_input_output(gpio_in={:#06b})", gpio_in));
     let tx = sys.uart0.drain_tx();

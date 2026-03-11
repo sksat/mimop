@@ -217,9 +217,9 @@ mod tests {
         let mut sys = Rp2040System::new();
         sys.sio.gpio.set_out(1 << 25);
         sys.sio.gpio.set_oe((1 << 25) | (1 << 16));
-        sys.sio.gpio.set_input(0b1100);
-        // Snapshot now captures resolved_gpio (physical pin state).
-        // In Phase B, resolved = SIO, so sync manually (normally done by step_one).
+        sys.set_gpio_input(0b1100);
+        // Snapshot captures resolved_gpio (physical pin state).
+        // Sync manually here (normally done by step_one's resolve_gpio).
         sys.resolved_gpio.set_out(1 << 25);
         sys.resolved_gpio.set_oe((1 << 25) | (1 << 16));
         sys.resolved_gpio.set_input(0b1100);

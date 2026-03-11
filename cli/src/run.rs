@@ -76,7 +76,7 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
     let mut sys = Rp2040System::new();
 
     if let Some(gpio_in) = args.gpio_in {
-        sys.sio.gpio.set_input(gpio_in);
+        sys.set_gpio_input(gpio_in);
     }
 
     // Determine format and load

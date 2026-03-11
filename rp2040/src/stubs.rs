@@ -61,10 +61,70 @@ pub fn resets_stub() -> StubPeripheral {
     stub
 }
 
-/// Create the IO_BANK0 stub (0x40014000).
-/// Function select registers accept writes and read back.
-pub fn io_bank0_stub() -> StubPeripheral {
-    StubPeripheral::new(0x40014000, 0x1000)
+/// IO_BANK0 peripheral (0x40014000).
+///
+/// Upgraded from a generic stub to track FUNCSEL per pin for GPIO merge.
+/// Non-FUNCSEL registers still use readback stub behavior.
+///
+/// Register layout per GPIO pin (30 pins, stride 8):
+/// - GPIOx_STATUS (offset 0x000 + pin*8): read-only status (stubbed as 0)
+/// - GPIOx_CTRL   (offset 0x004 + pin*8): FUNCSEL in bits[4:0]
+///
+/// FUNCSEL values used by Phase C:
+/// - 5 = SIO (default after reset)
+/// - 6 = PIO0
+/// - 7 = PIO1
+#[derive(Debug, Clone)]
+pub struct IoBank0 {
+    /// FUNCSEL per pin (30 pins). Default is 0x1F (NULL function at reset).
+    funcsel: [u8; 30],
+    /// Generic readback for non-FUNCSEL registers.
+    registers: HashMap<u32, u32>,
+}
+
+impl IoBank0 {
+    pub fn new() -> Self {
+        // RP2040 reset value: FUNCSEL = 0x1F (null) for all pins.
+        // Pre-populate GPIOx_CTRL registers so read-modify-write sees correct reset state.
+        let mut registers = HashMap::new();
+        for pin in 0..30u32 {
+            let ctrl_offset = 0x004 + pin * 8;
+            registers.insert(ctrl_offset, 0x1F);
+        }
+        Self {
+            funcsel: [0x1F; 30],
+            registers,
+        }
+    }
+
+    pub fn contains(&self, address: u32) -> bool {
+        address >= 0x40014000 && address < 0x40015000
+    }
+
+    pub fn read(&self, address: u32) -> u32 {
+        let offset = address - 0x40014000;
+        // GPIOx_STATUS registers: return 0 (read-only hardware status)
+        if offset < 30 * 8 && offset % 8 == 0 {
+            return 0;
+        }
+        // All other registers (including GPIOx_CTRL) stored in map
+        self.registers.get(&offset).copied().unwrap_or(0)
+    }
+
+    pub fn write(&mut self, address: u32, value: u32) {
+        let offset = address - 0x40014000;
+        // GPIOx_CTRL registers: store full value, also extract FUNCSEL (bits[4:0])
+        if offset >= 0x004 && offset < 0x004 + 30 * 8 && (offset - 0x004) % 8 == 0 {
+            let pin = ((offset - 0x004) / 8) as usize;
+            self.funcsel[pin] = (value & 0x1F) as u8;
+        }
+        self.registers.insert(offset, value);
+    }
+
+    /// Get FUNCSEL for a specific pin (0-29).
+    pub fn funcsel(&self, pin: usize) -> u8 {
+        if pin < 30 { self.funcsel[pin] } else { 0x1F }
+    }
 }
 
 /// Create the PADS_BANK0 stub (0x4001C000).
@@ -162,11 +222,10 @@ pub fn watchdog_stub() -> StubPeripheral {
     StubPeripheral::new(0x40058000, 0x1000)
 }
 
-/// Create all SDK-critical stubs (excluding CLOCKS, which needs ClocksStub).
+/// Create all SDK-critical stubs (excluding CLOCKS and IO_BANK0, which have dedicated types).
 pub fn create_all_stubs() -> Vec<StubPeripheral> {
     vec![
         resets_stub(),
-        io_bank0_stub(),
         pads_bank0_stub(),
         pll_sys_stub(),
         pll_usb_stub(),
@@ -205,10 +264,17 @@ mod tests {
     }
 
     #[test]
-    fn io_bank0_write_readback() {
-        let mut stub = io_bank0_stub();
-        stub.write(0x40014004, 0x05); // GPIO0_CTRL = SIO function
-        assert_eq!(stub.read(0x40014004), 0x05);
+    fn io_bank0_funcsel() {
+        let mut bank = IoBank0::new();
+        // Default is 0x1F (null function)
+        assert_eq!(bank.funcsel(0), 0x1F);
+        // Write GPIO0_CTRL = SIO function (5)
+        bank.write(0x40014004, 0x05);
+        assert_eq!(bank.funcsel(0), 5);
+        assert_eq!(bank.read(0x40014004), 0x05);
+        // Write GPIO1_CTRL = PIO0 (6)
+        bank.write(0x4001400C, 0x06);
+        assert_eq!(bank.funcsel(1), 6);
     }
 
     #[test]
@@ -230,7 +296,7 @@ mod tests {
     #[test]
     fn create_all_stubs_has_expected_count() {
         let stubs = create_all_stubs();
-        assert_eq!(stubs.len(), 8); // CLOCKS is separate (ClocksStub)
+        assert_eq!(stubs.len(), 7); // CLOCKS and IO_BANK0 are separate types
     }
 
     #[test]
