@@ -43,6 +43,12 @@ pub struct Rp2040System {
     halt_reason: Option<String>,
 }
 
+impl Default for Rp2040System {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Rp2040System {
     pub fn new() -> Self {
         Self {
@@ -154,7 +160,7 @@ impl Rp2040System {
         self.check_pending_irqs();
 
         // Advance time by 1 tick (simplified cycle count)
-        self.current_tick = self.current_tick + TickDelta(1);
+        self.current_tick += TickDelta(1);
 
         Some(self.current_tick)
     }
@@ -556,7 +562,7 @@ impl<'a> DmaBus<'a> {
             return Some(v);
         }
         if let Some(word) = self.route_read32(address & !3) {
-            let byte_idx = (address & 3) as u32;
+            let byte_idx = address & 3;
             return Some((word >> (byte_idx * 8)) as u8);
         }
         None
@@ -597,7 +603,7 @@ impl<'a> DmaBus<'a> {
         }
         let word_addr = address & !3;
         if let Some(current) = self.route_read32(word_addr) {
-            let byte_idx = (address & 3) as u32;
+            let byte_idx = address & 3;
             let mask = 0xFF << (byte_idx * 8);
             let new_val = (current & !mask) | ((value as u32) << (byte_idx * 8));
             return self.route_write32(word_addr, new_val);
@@ -609,21 +615,21 @@ impl<'a> DmaBus<'a> {
         // DMA cannot access SIO or PPB — those are CPU-only
         let addr = strip_apb_alias(address);
         // PIO0 (0x50200000, 4KB block, own alias scheme)
-        if address >= 0x50200000 && address < 0x50204000 {
+        if (0x50200000..0x50204000).contains(&address) {
             let (offset, _write_kind) = pio_decode_alias(address, 0x50200000);
             return Some(self.pio0.read_reg_mut(offset));
         }
         // PIO1 (0x50300000, 4KB block)
-        if address >= 0x50300000 && address < 0x50304000 {
+        if (0x50300000..0x50304000).contains(&address) {
             let (offset, _write_kind) = pio_decode_alias(address, 0x50300000);
             return Some(self.pio1.read_reg_mut(offset));
         }
         // Timer
-        if addr >= 0x40054000 && addr < 0x40055000 {
+        if (0x40054000..0x40055000).contains(&addr) {
             return Some(self.timer.read(self.current_tick, addr - 0x40054000));
         }
         // UART0
-        if addr >= 0x40034000 && addr < 0x40035000 {
+        if (0x40034000..0x40035000).contains(&addr) {
             let offset = addr - 0x40034000;
             if offset == 0x000 {
                 return Some(self.uart0.read_dr());
@@ -631,7 +637,7 @@ impl<'a> DmaBus<'a> {
             return Some(self.uart0.read(offset));
         }
         // UART1
-        if addr >= 0x40038000 && addr < 0x40039000 {
+        if (0x40038000..0x40039000).contains(&addr) {
             let offset = addr - 0x40038000;
             if offset == 0x000 {
                 return Some(self.uart1.read_dr());
@@ -657,26 +663,26 @@ impl<'a> DmaBus<'a> {
 
     fn route_write32(&mut self, address: u32, value: u32) -> bool {
         // PIO0
-        if address >= 0x50200000 && address < 0x50204000 {
+        if (0x50200000..0x50204000).contains(&address) {
             let (offset, write_kind) = pio_decode_alias(address, 0x50200000);
             self.pio0
                 .write_reg(offset, value, write_kind, self.current_tick);
             return true;
         }
         // PIO1
-        if address >= 0x50300000 && address < 0x50304000 {
+        if (0x50300000..0x50304000).contains(&address) {
             let (offset, write_kind) = pio_decode_alias(address, 0x50300000);
             self.pio1
                 .write_reg(offset, value, write_kind, self.current_tick);
             return true;
         }
-        let (write_kind, addr) = if address >= 0x40000000 && address < 0x50200000 {
+        let (write_kind, addr) = if (0x40000000..0x50200000).contains(&address) {
             WriteKind::from_apb_address(address)
         } else {
             (WriteKind::Normal, address)
         };
         // Timer
-        if addr >= 0x40054000 && addr < 0x40055000 {
+        if (0x40054000..0x40055000).contains(&addr) {
             let offset = addr - 0x40054000;
             let effective = if write_kind == WriteKind::Normal {
                 value
@@ -687,7 +693,7 @@ impl<'a> DmaBus<'a> {
             return true;
         }
         // UART0
-        if addr >= 0x40034000 && addr < 0x40035000 {
+        if (0x40034000..0x40035000).contains(&addr) {
             let offset = addr - 0x40034000;
             let effective = if write_kind == WriteKind::Normal {
                 value
@@ -698,7 +704,7 @@ impl<'a> DmaBus<'a> {
             return true;
         }
         // UART1
-        if addr >= 0x40038000 && addr < 0x40039000 {
+        if (0x40038000..0x40039000).contains(&addr) {
             let offset = addr - 0x40038000;
             let effective = if write_kind == WriteKind::Normal {
                 value
@@ -753,18 +759,18 @@ impl<'a> DmaBus<'a> {
             return true;
         }
         // PIO0 TXF (0x50200010-0x5020001C)
-        if address >= 0x50200000 && address < 0x50204000 {
+        if (0x50200000..0x50204000).contains(&address) {
             let (offset, write_kind) = pio_decode_alias(address, 0x50200000);
-            if offset >= 0x010 && offset <= 0x01C && (offset - 0x010) % 4 == 0 {
+            if (0x010..=0x01C).contains(&offset) && (offset - 0x010) % 4 == 0 {
                 self.pio0
                     .write_reg(offset, value, write_kind, self.current_tick);
                 return true;
             }
         }
         // PIO1 TXF
-        if address >= 0x50300000 && address < 0x50304000 {
+        if (0x50300000..0x50304000).contains(&address) {
             let (offset, write_kind) = pio_decode_alias(address, 0x50300000);
-            if offset >= 0x010 && offset <= 0x01C && (offset - 0x010) % 4 == 0 {
+            if (0x010..=0x01C).contains(&offset) && (offset - 0x010) % 4 == 0 {
                 self.pio1
                     .write_reg(offset, value, write_kind, self.current_tick);
                 return true;
@@ -816,18 +822,18 @@ impl<'a> SystemBus<'a> {
             return true;
         }
         // PIO0 TXF (0x50200010-0x5020001C)
-        if address >= 0x50200000 && address < 0x50204000 {
+        if (0x50200000..0x50204000).contains(&address) {
             let (offset, write_kind) = pio_decode_alias(address, 0x50200000);
-            if offset >= 0x010 && offset <= 0x01C && (offset - 0x010) % 4 == 0 {
+            if (0x010..=0x01C).contains(&offset) && (offset - 0x010) % 4 == 0 {
                 self.pio0
                     .write_reg(offset, value, write_kind, self.current_tick);
                 return true;
             }
         }
         // PIO1 TXF (0x50300010-0x5030001C)
-        if address >= 0x50300000 && address < 0x50304000 {
+        if (0x50300000..0x50304000).contains(&address) {
             let (offset, write_kind) = pio_decode_alias(address, 0x50300000);
-            if offset >= 0x010 && offset <= 0x01C && (offset - 0x010) % 4 == 0 {
+            if (0x010..=0x01C).contains(&offset) && (offset - 0x010) % 4 == 0 {
                 self.pio1
                     .write_reg(offset, value, write_kind, self.current_tick);
                 return true;
@@ -838,7 +844,7 @@ impl<'a> SystemBus<'a> {
 
     fn route_read32(&mut self, address: u32) -> Option<u32> {
         // SIO (0xD0000000) — CPU only
-        if address >= 0xD0000000 && address < 0xD0000200 {
+        if (0xD0000000..0xD0000200).contains(&address) {
             return Some(self.sio.read(0, address - 0xD0000000));
         }
         // PPB / NVIC (0xE0000000) — CPU only
@@ -846,27 +852,27 @@ impl<'a> SystemBus<'a> {
             return self.nvic.read_reg(address);
         }
         // PIO0 (0x50200000, 4KB block, own alias scheme)
-        if address >= 0x50200000 && address < 0x50204000 {
+        if (0x50200000..0x50204000).contains(&address) {
             let (offset, _write_kind) = pio_decode_alias(address, 0x50200000);
             return Some(self.pio0.read_reg_mut(offset));
         }
         // PIO1 (0x50300000, 4KB block)
-        if address >= 0x50300000 && address < 0x50304000 {
+        if (0x50300000..0x50304000).contains(&address) {
             let (offset, _write_kind) = pio_decode_alias(address, 0x50300000);
             return Some(self.pio1.read_reg_mut(offset));
         }
         // Strip APB alias bits for peripheral reads
         let addr = strip_apb_alias(address);
         // DMA (0x50000000, 4KB block) — within APB alias range
-        if addr >= 0x50000000 && addr < 0x50001000 {
+        if (0x50000000..0x50001000).contains(&addr) {
             return Some(self.dma.read_reg(addr - 0x50000000));
         }
         // Timer (0x40054000, 4KB block)
-        if addr >= 0x40054000 && addr < 0x40055000 {
+        if (0x40054000..0x40055000).contains(&addr) {
             return Some(self.timer.read(self.current_tick, addr - 0x40054000));
         }
         // UART0 (0x40034000, 4KB block)
-        if addr >= 0x40034000 && addr < 0x40035000 {
+        if (0x40034000..0x40035000).contains(&addr) {
             let offset = addr - 0x40034000;
             if offset == 0x000 {
                 return Some(self.uart0.read_dr());
@@ -874,7 +880,7 @@ impl<'a> SystemBus<'a> {
             return Some(self.uart0.read(offset));
         }
         // UART1 (0x40038000, 4KB block)
-        if addr >= 0x40038000 && addr < 0x40039000 {
+        if (0x40038000..0x40039000).contains(&addr) {
             let offset = addr - 0x40038000;
             if offset == 0x000 {
                 return Some(self.uart1.read_dr());
@@ -900,7 +906,7 @@ impl<'a> SystemBus<'a> {
 
     fn route_write32(&mut self, address: u32, value: u32) -> bool {
         // SIO (has its own SET/CLR/XOR offsets in register layout)
-        if address >= 0xD0000000 && address < 0xD0000200 {
+        if (0xD0000000..0xD0000200).contains(&address) {
             self.sio.write(address - 0xD0000000, value);
             return true;
         }
@@ -909,32 +915,32 @@ impl<'a> SystemBus<'a> {
             return self.nvic.write_reg(address, value);
         }
         // PIO0 (own alias scheme, outside APB range)
-        if address >= 0x50200000 && address < 0x50204000 {
+        if (0x50200000..0x50204000).contains(&address) {
             let (offset, write_kind) = pio_decode_alias(address, 0x50200000);
             self.pio0
                 .write_reg(offset, value, write_kind, self.current_tick);
             return true;
         }
         // PIO1
-        if address >= 0x50300000 && address < 0x50304000 {
+        if (0x50300000..0x50304000).contains(&address) {
             let (offset, write_kind) = pio_decode_alias(address, 0x50300000);
             self.pio1
                 .write_reg(offset, value, write_kind, self.current_tick);
             return true;
         }
         // Decode APB alias for peripheral writes
-        let (write_kind, addr) = if address >= 0x40000000 && address < 0x50200000 {
+        let (write_kind, addr) = if (0x40000000..0x50200000).contains(&address) {
             WriteKind::from_apb_address(address)
         } else {
             (WriteKind::Normal, address)
         };
         // DMA (0x50000000, 4KB block)
-        if addr >= 0x50000000 && addr < 0x50001000 {
+        if (0x50000000..0x50001000).contains(&addr) {
             self.dma.write_reg(addr - 0x50000000, value, write_kind);
             return true;
         }
         // Timer (0x40054000, 4KB block)
-        if addr >= 0x40054000 && addr < 0x40055000 {
+        if (0x40054000..0x40055000).contains(&addr) {
             let offset = addr - 0x40054000;
             let effective = if write_kind == WriteKind::Normal {
                 value
@@ -945,7 +951,7 @@ impl<'a> SystemBus<'a> {
             return true;
         }
         // UART0 (0x40034000, 4KB block)
-        if addr >= 0x40034000 && addr < 0x40035000 {
+        if (0x40034000..0x40035000).contains(&addr) {
             let offset = addr - 0x40034000;
             let effective = if write_kind == WriteKind::Normal {
                 value
@@ -956,7 +962,7 @@ impl<'a> SystemBus<'a> {
             return true;
         }
         // UART1 (0x40038000, 4KB block)
-        if addr >= 0x40038000 && addr < 0x40039000 {
+        if (0x40038000..0x40039000).contains(&addr) {
             let offset = addr - 0x40038000;
             let effective = if write_kind == WriteKind::Normal {
                 value
@@ -1009,7 +1015,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         }
         // Try peripherals (read32 and extract byte)
         if let Some(word) = self.route_read32(address & !3) {
-            let byte_idx = (address & 3) as u32;
+            let byte_idx = address & 3;
             return Ok((word >> (byte_idx * 8)) as u8);
         }
         Err(essiun_core::bus::BusError::Unmapped { address })
@@ -1052,7 +1058,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         // Fallback: read-modify-write at word level for normal registers
         let word_addr = address & !3;
         if let Some(current) = self.route_read32(word_addr) {
-            let byte_idx = (address & 3) as u32;
+            let byte_idx = address & 3;
             let mask = 0xFF << (byte_idx * 8);
             let new_val = (current & !mask) | ((value as u32) << (byte_idx * 8));
             if self.route_write32(word_addr, new_val) {
@@ -1110,7 +1116,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
 
 /// Strip APB SET/CLR/XOR alias bits for addresses in the APB range.
 fn strip_apb_alias(address: u32) -> u32 {
-    if address >= 0x40000000 && address < 0x50200000 {
+    if (0x40000000..0x50200000).contains(&address) {
         address & !0x3000
     } else {
         address

@@ -178,7 +178,7 @@ const UF2_MAGIC_END: u32 = 0x0AB16F30;
 const UF2_BLOCK_SIZE: usize = 512;
 
 fn load_uf2(sys: &mut Rp2040System, data: &[u8], args: &RunArgs) -> Result<(), String> {
-    if data.len() % UF2_BLOCK_SIZE != 0 {
+    if !data.len().is_multiple_of(UF2_BLOCK_SIZE) {
         return Err(format!(
             "UF2 file size ({}) is not a multiple of 512",
             data.len()
@@ -281,13 +281,14 @@ fn setup_cortex_m_reset(sys: &mut Rp2040System) -> Result<(), String> {
     let vtor_candidates: &[u32] = &[0x10000100, 0x10000000, 0x00000000, 0x20000000];
 
     for &vtor in vtor_candidates {
-        if let (Some(sp), Some(reset)) = (read_word(sys, vtor), read_word(sys, vtor + 4)) {
-            if sp != 0 && reset != 0 {
-                sys.cpu.sp_main = sp;
-                sys.cpu.pc = reset & !1; // Clear Thumb bit
-                sys.nvic.write_reg(0xE000ED08, vtor);
-                return Ok(());
-            }
+        if let (Some(sp), Some(reset)) = (read_word(sys, vtor), read_word(sys, vtor + 4))
+            && sp != 0
+            && reset != 0
+        {
+            sys.cpu.sp_main = sp;
+            sys.cpu.pc = reset & !1; // Clear Thumb bit
+            sys.nvic.write_reg(0xE000ED08, vtor);
+            return Ok(());
         }
     }
 
@@ -297,9 +298,9 @@ fn setup_cortex_m_reset(sys: &mut Rp2040System) -> Result<(), String> {
 fn read_word(sys: &Rp2040System, addr: u32) -> Option<u32> {
     if addr < 0x00004000 {
         sys.bus.rom().read32(addr)
-    } else if addr >= 0x10000000 && addr < 0x10200000 {
+    } else if (0x10000000..0x10200000).contains(&addr) {
         sys.bus.xip().read32(addr)
-    } else if addr >= 0x20000000 && addr < 0x20042000 {
+    } else if (0x20000000..0x20042000).contains(&addr) {
         sys.bus.sram().read32(addr)
     } else {
         None

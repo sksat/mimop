@@ -208,6 +208,12 @@ pub struct DmaController {
     intf1: u32,
 }
 
+impl Default for DmaController {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl DmaController {
     pub fn new() -> Self {
         Self {

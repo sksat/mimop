@@ -1,11 +1,11 @@
-/// RP2040 PIO instruction decoder.
-///
-/// PIO instructions are 16 bits wide:
-/// - bits[15:13] = opcode (9 instruction types)
-/// - bits[12:8]  = delay/side-set (shared, configurable split)
-/// - bits[7:0]   = instruction-specific operands
-///
-/// Reference: RP2040 Datasheet §3.4, pico-sdk pio_instructions.h
+//! RP2040 PIO instruction decoder.
+//!
+//! PIO instructions are 16 bits wide:
+//! - bits[15:13] = opcode (9 instruction types)
+//! - bits[12:8]  = delay/side-set (shared, configurable split)
+//! - bits[7:0]   = instruction-specific operands
+//!
+//! Reference: RP2040 Datasheet §3.4, pico-sdk pio_instructions.h
 
 /// Decoded PIO instruction.
 #[derive(Debug, Clone, PartialEq, Eq)]

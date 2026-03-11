@@ -42,6 +42,12 @@ pub struct SimpleBus {
     sram: FlatMemory,
 }
 
+impl Default for SimpleBus {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SimpleBus {
     pub fn new() -> Self {
         Self {
@@ -105,7 +111,7 @@ impl SimpleBus {
             AccessWidth::HalfWord => 2,
             AccessWidth::Word => 4,
         };
-        if address % align != 0 {
+        if !address.is_multiple_of(align) {
             Err(BusError::Alignment { address, width })
         } else {
             Ok(())

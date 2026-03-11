@@ -81,11 +81,13 @@ impl PioBlock {
                 // bits[5:0] = FIFO_DEPTH (4 per direction when not joined)
                 (32 << 16) | (4 << 8) | 4
             }
-            o if o >= INSTR_MEM_BASE && o <= INSTR_MEM_END && (o - INSTR_MEM_BASE) % 4 == 0 => {
+            o if (INSTR_MEM_BASE..=INSTR_MEM_END).contains(&o)
+                && (o - INSTR_MEM_BASE).is_multiple_of(4) =>
+            {
                 let idx = ((o - INSTR_MEM_BASE) / 4) as usize;
                 self.instr_mem[idx] as u32
             }
-            o if o >= SM0_BASE && o < SM0_BASE + 4 * SM_STRIDE => {
+            o if (SM0_BASE..SM0_BASE + 4 * SM_STRIDE).contains(&o) => {
                 let sm_offset = o - SM0_BASE;
                 let sm_idx = (sm_offset / SM_STRIDE) as usize;
                 let reg = sm_offset % SM_STRIDE;
@@ -106,14 +108,14 @@ impl PioBlock {
     /// Call this instead of `read_reg` when the caller can provide `&mut self`.
     pub fn read_reg_mut(&mut self, offset: u32) -> u32 {
         match offset {
-            o @ RXF0..=RXF3 if (o - RXF0) % 4 == 0 => {
+            o @ RXF0..=RXF3 if (o - RXF0).is_multiple_of(4) => {
                 let sm_idx = ((o - RXF0) / 4) as usize;
-                let val = self.fifo[sm_idx].rx_pop().unwrap_or_else(|| {
+
+                self.fifo[sm_idx].rx_pop().unwrap_or_else(|| {
                     // RX underflow: set FDEBUG RXUNDER sticky bit
                     self.fdebug |= 1 << (8 + sm_idx);
                     0
-                });
-                val
+                })
             }
             _ => self.read_reg(offset),
         }
@@ -154,7 +156,7 @@ impl PioBlock {
                 }
             }
             FLEVEL => {} // Read-only
-            o @ TXF0..=TXF3 if (o - TXF0) % 4 == 0 => {
+            o @ TXF0..=TXF3 if (o - TXF0).is_multiple_of(4) => {
                 let sm_idx = ((o - TXF0) / 4) as usize;
                 if !self.fifo[sm_idx].tx_push(value) {
                     // TX overflow: set FDEBUG TXOVER sticky bit
@@ -179,12 +181,14 @@ impl PioBlock {
                 self.input_sync_bypass = effective(self.input_sync_bypass);
             }
             DBG_PADOUT | DBG_PADOE | DBG_CFGINFO => {} // Read-only
-            o if o >= INSTR_MEM_BASE && o <= INSTR_MEM_END && (o - INSTR_MEM_BASE) % 4 == 0 => {
+            o if (INSTR_MEM_BASE..=INSTR_MEM_END).contains(&o)
+                && (o - INSTR_MEM_BASE).is_multiple_of(4) =>
+            {
                 let idx = ((o - INSTR_MEM_BASE) / 4) as usize;
                 let current = self.instr_mem[idx] as u32;
                 self.instr_mem[idx] = effective(current) as u16;
             }
-            o if o >= SM0_BASE && o < SM0_BASE + 4 * SM_STRIDE => {
+            o if (SM0_BASE..SM0_BASE + 4 * SM_STRIDE).contains(&o) => {
                 let sm_offset = o - SM0_BASE;
                 let sm_idx = (sm_offset / SM_STRIDE) as usize;
                 let reg = sm_offset % SM_STRIDE;

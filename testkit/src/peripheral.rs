@@ -259,11 +259,11 @@ where
                 }
             },
             TestStep::Read32 { address, expected } => match bus_op(step, tick) {
-                Some(actual) if actual != *expected as u32 => {
+                Some(actual) if actual != *expected => {
                     errors.push(StepError::ReadMismatch {
                         step_index: i,
                         address: *address,
-                        expected: *expected as u32,
+                        expected: *expected,
                         actual,
                     });
                 }

@@ -9,9 +9,9 @@ use crate::bus::SimpleBus;
 fn read_word_from_bus(bus: &SimpleBus, addr: u32) -> Option<u32> {
     if addr < 0x00004000 {
         bus.rom().read32(addr)
-    } else if addr >= 0x10000000 && addr < 0x10200000 {
+    } else if (0x10000000..0x10200000).contains(&addr) {
         bus.xip().read32(addr)
-    } else if addr >= 0x20000000 && addr < 0x20042000 {
+    } else if (0x20000000..0x20042000).contains(&addr) {
         bus.sram().read32(addr)
     } else {
         None
@@ -107,7 +107,7 @@ pub fn load_elf(bus: &mut SimpleBus, elf_data: &[u8]) -> Result<ElfLoadResult, E
                 )));
             }
             bus.rom_mut().load(paddr, data);
-        } else if paddr >= 0x10000000 && paddr < 0x10200000 {
+        } else if (0x10000000..0x10200000).contains(&paddr) {
             if end_addr > 0x10200000 {
                 return Err(ElfError::ParseError(format!(
                     "segment at 0x{:08X} (size 0x{:X}) exceeds XIP region",
@@ -115,7 +115,7 @@ pub fn load_elf(bus: &mut SimpleBus, elf_data: &[u8]) -> Result<ElfLoadResult, E
                 )));
             }
             bus.xip_mut().load(paddr, data);
-        } else if paddr >= 0x20000000 && paddr < 0x20042000 {
+        } else if (0x20000000..0x20042000).contains(&paddr) {
             if end_addr > 0x20042000 {
                 return Err(ElfError::ParseError(format!(
                     "segment at 0x{:08X} (size 0x{:X}) exceeds SRAM region",

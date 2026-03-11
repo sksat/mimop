@@ -15,7 +15,7 @@
 /// - UARTICR (0x044): Interrupt clear
 use std::collections::VecDeque;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Uart {
     /// TX FIFO (drains to trace events)
     tx_fifo: VecDeque<u8>,
@@ -47,21 +47,6 @@ const INT_RX: u32 = 1 << 4; // RX interrupt
 
 const TX_FIFO_SIZE: usize = 32;
 const RX_FIFO_SIZE: usize = 32;
-
-impl Default for Uart {
-    fn default() -> Self {
-        Self {
-            tx_fifo: VecDeque::new(),
-            rx_fifo: VecDeque::new(),
-            cr: 0,
-            lcr_h: 0,
-            ibrd: 0,
-            fbrd: 0,
-            imsc: 0,
-            ris: 0,
-        }
-    }
-}
 
 impl Uart {
     pub fn new() -> Self {

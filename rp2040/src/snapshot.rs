@@ -74,6 +74,12 @@ pub struct SnapshotRecorder {
     snapshots: Vec<Snapshot>,
 }
 
+impl Default for SnapshotRecorder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SnapshotRecorder {
     pub fn new() -> Self {
         Self {

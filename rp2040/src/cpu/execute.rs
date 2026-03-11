@@ -77,7 +77,7 @@ fn read_special_reg(state: &CpuState, sysm: u8) -> u32 {
 /// Write special register by SYSm encoding (for MSR).
 fn write_special_reg(state: &mut CpuState, sysm: u8, value: u32) {
     match sysm {
-        0 | 1 | 2 | 3 => {
+        0..=3 => {
             // Write APSR bits (N/Z/C/V in bits [31:28])
             state.apsr = super::Apsr::from_xpsr_bits(value);
         }
@@ -641,7 +641,7 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
 
         // === PUSH/POP ===
         DecodedInsn::Push { register_list, lr } => {
-            let count = (register_list.count_ones() + lr as u32) as u32;
+            let count = register_list.count_ones() + lr as u32;
             let mut addr = state.sp().wrapping_sub(count * 4);
             state.set_sp(addr);
             for i in 0..8u8 {

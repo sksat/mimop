@@ -685,10 +685,8 @@ fn exec_wait(
                 // WAIT 1 IRQ: clear the flag when condition is met
                 *irq_flags &= !(1 << irq_num);
                 true
-            } else if !flag && !polarity {
-                true
             } else {
-                false
+                !flag && !polarity
             }
         }
     };

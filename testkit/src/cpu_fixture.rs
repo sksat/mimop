@@ -73,7 +73,7 @@ impl MemoryRegion {
     /// Decode the hex data string into bytes.
     pub fn decode_data(&self) -> Result<Vec<u8>, String> {
         let s = &self.data;
-        if s.len() % 2 != 0 {
+        if !s.len().is_multiple_of(2) {
             return Err(format!("hex data has odd length: {}", s.len()));
         }
         (0..s.len())

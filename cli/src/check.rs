@@ -152,14 +152,14 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
     }
 
     // GPIO expectations
-    if let Some(expected) = args.expect_gpio_out {
-        if result.gpio_out != expected {
-            failures.push(Failure {
-                check: "expect-gpio-out".to_string(),
-                expected: format!("0x{:08X}", expected),
-                actual: format!("0x{:08X}", result.gpio_out),
-            });
-        }
+    if let Some(expected) = args.expect_gpio_out
+        && result.gpio_out != expected
+    {
+        failures.push(Failure {
+            check: "expect-gpio-out".to_string(),
+            expected: format!("0x{:08X}", expected),
+            actual: format!("0x{:08X}", result.gpio_out),
+        });
     }
 
     // Halt expectations: default to failing on unexpected halt

@@ -13,7 +13,7 @@ use essiun_core::time::Tick;
 /// - ALARM0-3 (0x10-0x1C)
 /// - ARMED (0x20)
 /// - INTE/INTF/INTS (0x38/0x3C/0x40)
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Timer {
     /// Counter offset: actual_time = virtual_time_us + offset
     offset: i64,
@@ -32,20 +32,6 @@ pub struct Timer {
 }
 
 const SYS_CLK_HZ: u64 = 125_000_000;
-
-impl Default for Timer {
-    fn default() -> Self {
-        Self {
-            offset: 0,
-            latched_high: 0,
-            alarm: [0; 4],
-            armed: 0,
-            inte: 0,
-            intf: 0,
-            raw_ints: 0,
-        }
-    }
-}
 
 impl Timer {
     pub fn new() -> Self {
@@ -149,7 +135,7 @@ impl Timer {
             if self.armed & (1 << i) != 0 {
                 // Alarm fires when TIMERAWL matches alarm value
                 // Simple comparison (no wrapping logic for Phase B)
-                if current_low == self.alarm[i] || current_low > self.alarm[i] {
+                if current_low >= self.alarm[i] {
                     self.armed &= !(1 << i);
                     self.raw_ints |= 1 << i;
                     if self.inte & (1 << i) != 0 {

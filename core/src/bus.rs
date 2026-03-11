@@ -141,7 +141,7 @@ impl MockBus {
             AccessWidth::HalfWord => 2,
             AccessWidth::Word => 4,
         };
-        if address % align != 0 {
+        if !address.is_multiple_of(align) {
             Err(BusError::Alignment { address, width })
         } else {
             Ok(())

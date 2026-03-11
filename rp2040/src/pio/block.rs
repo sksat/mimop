@@ -133,6 +133,12 @@ pub struct PioBlock {
     pub side_en_hw: [bool; 4],
 }
 
+impl Default for PioBlock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl PioBlock {
     pub fn new() -> Self {
         Self {

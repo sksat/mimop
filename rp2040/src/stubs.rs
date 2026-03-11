@@ -81,6 +81,12 @@ pub struct IoBank0 {
     registers: HashMap<u32, u32>,
 }
 
+impl Default for IoBank0 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl IoBank0 {
     pub fn new() -> Self {
         // RP2040 reset value: FUNCSEL = 0x1F (null) for all pins.
@@ -97,13 +103,13 @@ impl IoBank0 {
     }
 
     pub fn contains(&self, address: u32) -> bool {
-        address >= 0x40014000 && address < 0x40015000
+        (0x40014000..0x40015000).contains(&address)
     }
 
     pub fn read(&self, address: u32) -> u32 {
         let offset = address - 0x40014000;
         // GPIOx_STATUS registers: return 0 (read-only hardware status)
-        if offset < 30 * 8 && offset % 8 == 0 {
+        if offset < 30 * 8 && offset.is_multiple_of(8) {
             return 0;
         }
         // All other registers (including GPIOx_CTRL) stored in map
@@ -113,7 +119,7 @@ impl IoBank0 {
     pub fn write(&mut self, address: u32, value: u32) {
         let offset = address - 0x40014000;
         // GPIOx_CTRL registers: store full value, also extract FUNCSEL (bits[4:0])
-        if offset >= 0x004 && offset < 0x004 + 30 * 8 && (offset - 0x004) % 8 == 0 {
+        if (0x004..0x004 + 30 * 8).contains(&offset) && (offset - 0x004).is_multiple_of(8) {
             let pin = ((offset - 0x004) / 8) as usize;
             self.funcsel[pin] = (value & 0x1F) as u8;
         }
@@ -172,6 +178,12 @@ const CLK_GROUP_OFFSETS: &[u32] = &[
     0x6C, // CLK_RTC
 ];
 
+impl Default for ClocksStub {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ClocksStub {
     pub fn new() -> Self {
         Self {
@@ -180,7 +192,7 @@ impl ClocksStub {
     }
 
     pub fn contains(&self, address: u32) -> bool {
-        address >= 0x40008000 && address < 0x40009000
+        (0x40008000..0x40009000).contains(&address)
     }
 
     pub fn read(&self, address: u32) -> u32 {
