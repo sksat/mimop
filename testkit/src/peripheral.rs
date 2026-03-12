@@ -357,105 +357,6 @@ pub fn run_peripheral_test_with_adapter<A: PeripheralAdapter>(
     errors
 }
 
-// ---------------------------------------------------------------------------
-// Closure-based subset API (read/write/advance only)
-// ---------------------------------------------------------------------------
-
-/// Closure-based adapter that supports only read, write, and advance steps.
-///
-/// This is a subset of `PeripheralAdapter`:
-/// - `InjectInput` steps are **not** supported (will produce `InjectNotHandled` errors).
-/// - Read steps pass a synthetic `TestStep` with `expected: 0` to the closure.
-///   The closure must not rely on the `expected` field — the runner handles comparison.
-struct ClosureAdapter<F, T> {
-    bus_op: F,
-    tick_callback: T,
-}
-
-impl<F, T> PeripheralAdapter for ClosureAdapter<F, T>
-where
-    F: FnMut(&TestStep, Tick) -> Option<u32>,
-    T: FnMut(Tick),
-{
-    fn bus_read(&mut self, tick: Tick, addr: u32, width: u8) -> Option<u32> {
-        // Reconstruct a TestStep to pass to the legacy closure
-        let step = match width {
-            1 => TestStep::Read8 {
-                address: addr,
-                expected: 0,
-            },
-            2 => TestStep::Read16 {
-                address: addr,
-                expected: 0,
-            },
-            _ => TestStep::Read32 {
-                address: addr,
-                expected: 0,
-            },
-        };
-        (self.bus_op)(&step, tick)
-    }
-
-    fn bus_write(&mut self, tick: Tick, addr: u32, width: u8, value: u32) {
-        let step = match width {
-            1 => TestStep::Write8 {
-                address: addr,
-                value: value as u8,
-            },
-            2 => TestStep::Write16 {
-                address: addr,
-                value: value as u16,
-            },
-            _ => TestStep::Write32 {
-                address: addr,
-                value,
-            },
-        };
-        (self.bus_op)(&step, tick);
-    }
-
-    fn tick(&mut self, tick: Tick) {
-        (self.tick_callback)(tick);
-    }
-}
-
-/// Closure-based subset runner: supports read, write, advance, and trace steps only.
-///
-/// For `InjectInput` or other adapter features, use `run_peripheral_test_with_adapter`.
-/// Read steps pass `expected: 0` to the closure — do not rely on the `expected` field.
-pub fn run_peripheral_test<F>(
-    test_case: &PeripheralTestCase,
-    recorder: &mut TraceRecorder,
-    bus_op: F,
-) -> Vec<StepError>
-where
-    F: FnMut(&TestStep, Tick) -> Option<u32>,
-{
-    run_peripheral_test_with_tick(test_case, recorder, bus_op, |_| {})
-}
-
-/// Closure-based subset runner with tick callback: supports read, write, advance,
-/// and trace steps only.
-///
-/// For `InjectInput` or other adapter features, use `run_peripheral_test_with_adapter`.
-/// Read steps pass `expected: 0` to the closure — do not rely on the `expected` field.
-pub fn run_peripheral_test_with_tick<F, T>(
-    test_case: &PeripheralTestCase,
-    recorder: &mut TraceRecorder,
-    bus_op: F,
-    tick_callback: T,
-) -> Vec<StepError>
-where
-    F: FnMut(&TestStep, Tick) -> Option<u32>,
-    T: FnMut(Tick),
-{
-    let mut adapter = ClosureAdapter {
-        bus_op,
-        tick_callback,
-    };
-    run_peripheral_test_with_adapter(test_case, recorder, &mut adapter)
-}
-
 /// Convenience macro for defining a peripheral contract test.
 /// Thin sugar over `PeripheralTestCaseBuilder`.
 #[macro_export]
@@ -546,31 +447,6 @@ mod tests {
         let deserialized: PeripheralTestCase = toml::from_str(&serialized).unwrap();
         assert_eq!(tc.steps, deserialized.steps);
     }
-
-    #[test]
-    fn run_test_with_mock_bus() {
-        let tc = PeripheralTestCaseBuilder::new("mock echo")
-            .write32(0x40034000, 0xAB)
-            .read32(0x40034000, 0xAB)
-            .expect_no_trace()
-            .build();
-
-        let mut recorder = TraceRecorder::new(TraceFilter::all());
-        let mut stored_value: u32 = 0;
-
-        let errors = run_peripheral_test(&tc, &mut recorder, |step, _tick| match step {
-            TestStep::Write32 { value, .. } => {
-                stored_value = *value;
-                None
-            }
-            TestStep::Read32 { .. } => Some(stored_value),
-            _ => None,
-        });
-
-        assert!(errors.is_empty(), "errors: {:?}", errors);
-    }
-
-    // --- Adapter-based tests ---
 
     struct MockAdapter {
         stored: u32,
@@ -691,11 +567,17 @@ mod tests {
 
         let mut recorder = TraceRecorder::new(TraceFilter::all());
 
-        let errors = run_peripheral_test(&tc, &mut recorder, |step, _tick| match step {
-            TestStep::Read32 { .. } => Some(0x99), // wrong value
-            _ => None,
-        });
+        // Adapter that always returns wrong value
+        struct WrongValueAdapter;
+        impl PeripheralAdapter for WrongValueAdapter {
+            fn bus_read(&mut self, _: Tick, _: u32, _: u8) -> Option<u32> {
+                Some(0x99)
+            }
+            fn bus_write(&mut self, _: Tick, _: u32, _: u8, _: u32) {}
+        }
 
+        let mut adapter = WrongValueAdapter;
+        let errors = run_peripheral_test_with_adapter(&tc, &mut recorder, &mut adapter);
         assert_eq!(errors.len(), 1);
         assert!(matches!(errors[0], StepError::ReadMismatch { .. }));
     }
@@ -708,31 +590,18 @@ mod tests {
 
         let mut recorder = TraceRecorder::new(TraceFilter::all());
 
-        let errors = run_peripheral_test(&tc, &mut recorder, |_step, _tick| None);
+        struct NoneAdapter;
+        impl PeripheralAdapter for NoneAdapter {
+            fn bus_read(&mut self, _: Tick, _: u32, _: u8) -> Option<u32> {
+                None
+            }
+            fn bus_write(&mut self, _: Tick, _: u32, _: u8, _: u32) {}
+        }
 
+        let mut adapter = NoneAdapter;
+        let errors = run_peripheral_test_with_adapter(&tc, &mut recorder, &mut adapter);
         assert_eq!(errors.len(), 1);
         assert!(matches!(errors[0], StepError::ReadNotHandled { .. }));
-    }
-
-    #[test]
-    fn advance_invokes_tick_callback() {
-        let tc = PeripheralTestCaseBuilder::new("advance callback")
-            .advance(100)
-            .advance(50)
-            .build();
-
-        let mut recorder = TraceRecorder::new(TraceFilter::all());
-        let mut ticks_seen = Vec::new();
-
-        let errors = run_peripheral_test_with_tick(
-            &tc,
-            &mut recorder,
-            |_, _| None,
-            |tick| ticks_seen.push(tick),
-        );
-
-        assert!(errors.is_empty());
-        assert_eq!(ticks_seen, vec![Tick(100), Tick(150)]);
     }
 
     #[test]
@@ -754,8 +623,16 @@ mod tests {
             },
         );
 
-        let errors = run_peripheral_test(&tc, &mut recorder, |_, _| None);
+        struct NoneAdapter;
+        impl PeripheralAdapter for NoneAdapter {
+            fn bus_read(&mut self, _: Tick, _: u32, _: u8) -> Option<u32> {
+                None
+            }
+            fn bus_write(&mut self, _: Tick, _: u32, _: u8, _: u32) {}
+        }
 
+        let mut adapter = NoneAdapter;
+        let errors = run_peripheral_test_with_adapter(&tc, &mut recorder, &mut adapter);
         assert_eq!(errors.len(), 1);
         assert!(matches!(errors[0], StepError::TraceMismatch { .. }));
     }
