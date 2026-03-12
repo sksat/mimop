@@ -4,11 +4,10 @@
 //! independently of the CPU. Trace emission is out of scope here (tested at
 //! the system/e2e level).
 
-use std::cell::RefCell;
-
+use essiun_core::time::Tick;
 use essiun_core::trace::{TraceFilter, TraceRecorder};
 use essiun_testkit::peripheral::{
-    PeripheralTestCaseBuilder, TestStep, run_peripheral_test, run_peripheral_test_with_tick,
+    PeripheralAdapter, PeripheralTestCaseBuilder, TestInput, run_peripheral_test_with_adapter,
 };
 
 // ============================================================================
@@ -40,28 +39,37 @@ mod timer_tests {
         n * TICKS_PER_US
     }
 
+    struct TimerAdapter {
+        timer: Timer,
+    }
+
+    impl TimerAdapter {
+        fn new() -> Self {
+            Self {
+                timer: Timer::new(),
+            }
+        }
+    }
+
+    impl PeripheralAdapter for TimerAdapter {
+        fn bus_read(&mut self, tick: Tick, addr: u32, _width: u8) -> Option<u32> {
+            Some(self.timer.read(tick, addr - TIMER_BASE))
+        }
+
+        fn bus_write(&mut self, tick: Tick, addr: u32, _width: u8, value: u32) {
+            self.timer.write(tick, addr - TIMER_BASE, value);
+        }
+
+        fn tick(&mut self, tick: Tick) {
+            self.timer.step(tick);
+        }
+    }
+
     fn run_timer_test(tc: &essiun_testkit::peripheral::PeripheralTestCase) {
-        let timer = RefCell::new(Timer::new());
+        let mut adapter = TimerAdapter::new();
         let mut recorder = TraceRecorder::new(TraceFilter::all());
 
-        let errors = run_peripheral_test_with_tick(
-            tc,
-            &mut recorder,
-            |step, tick| {
-                let mut t = timer.borrow_mut();
-                match step {
-                    TestStep::Write32 { address, value } => {
-                        t.write(tick, address - TIMER_BASE, *value);
-                        None
-                    }
-                    TestStep::Read32 { address, .. } => Some(t.read(tick, address - TIMER_BASE)),
-                    _ => None,
-                }
-            },
-            |tick| {
-                timer.borrow_mut().step(tick);
-            },
-        );
+        let errors = run_peripheral_test_with_adapter(tc, &mut recorder, &mut adapter);
 
         assert!(errors.is_empty(), "test '{}' failed:\n{}", tc.name, errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n"));
     }
@@ -238,27 +246,46 @@ mod uart_tests {
     const INT_TX: u32 = 1 << 5;
     const INT_RX: u32 = 1 << 4;
 
-    fn run_uart_test(tc: &essiun_testkit::peripheral::PeripheralTestCase, uart: &RefCell<Uart>) {
+    struct UartAdapter {
+        uart: Uart,
+    }
+
+    impl UartAdapter {
+        fn new() -> Self {
+            Self { uart: Uart::new() }
+        }
+    }
+
+    impl PeripheralAdapter for UartAdapter {
+        fn bus_read(&mut self, _tick: Tick, addr: u32, _width: u8) -> Option<u32> {
+            let offset = addr - UART0_BASE;
+            if offset == 0x000 {
+                Some(self.uart.read_dr()) // destructive pop (matches real hardware)
+            } else {
+                Some(self.uart.read(offset))
+            }
+        }
+
+        fn bus_write(&mut self, _tick: Tick, addr: u32, _width: u8, value: u32) {
+            self.uart.write(addr - UART0_BASE, value);
+        }
+
+        fn inject(&mut self, _tick: Tick, input: &TestInput) -> bool {
+            match input {
+                TestInput::UartRx { uart_id: 0, byte } => {
+                    self.uart.inject_rx(*byte);
+                    true
+                }
+                _ => false,
+            }
+        }
+    }
+
+    fn run_uart_test(tc: &essiun_testkit::peripheral::PeripheralTestCase) {
+        let mut adapter = UartAdapter::new();
         let mut recorder = TraceRecorder::new(TraceFilter::all());
 
-        let errors = run_peripheral_test(tc, &mut recorder, |step, _tick| {
-            let mut u = uart.borrow_mut();
-            match step {
-                TestStep::Write32 { address, value } => {
-                    u.write(address - UART0_BASE, *value);
-                    None
-                }
-                TestStep::Read32 { address, .. } => {
-                    let offset = address - UART0_BASE;
-                    if offset == 0x000 {
-                        Some(u.read_dr()) // destructive pop (matches real hardware)
-                    } else {
-                        Some(u.read(offset))
-                    }
-                }
-                _ => None,
-            }
-        });
+        let errors = run_peripheral_test_with_adapter(tc, &mut recorder, &mut adapter);
 
         assert!(
             errors.is_empty(),
@@ -274,72 +301,67 @@ mod uart_tests {
 
     #[test]
     fn uart_default_flags() {
-        let uart = RefCell::new(Uart::new());
         let tc = PeripheralTestCaseBuilder::new("uart_default_flags")
             .read32(UARTFR, FR_TXFE | FR_RXFE) // TX empty, RX empty
             .build();
-        run_uart_test(&tc, &uart);
+        run_uart_test(&tc);
     }
 
     #[test]
     fn uart_enable_readback() {
-        let uart = RefCell::new(Uart::new());
         let tc = PeripheralTestCaseBuilder::new("uart_enable_readback")
             .write32(UARTCR, 0x301) // UARTEN + TXE + RXE
             .read32(UARTCR, 0x301)
             .build();
-        run_uart_test(&tc, &uart);
+        run_uart_test(&tc);
     }
 
     #[test]
     fn uart_write_dr_clears_txfe() {
-        let uart = RefCell::new(Uart::new());
         let tc = PeripheralTestCaseBuilder::new("uart_write_dr_clears_txfe")
             .write32(UARTCR, 0x301)
             .write32(UARTDR, 0x41) // write 'A'
             .read32(UARTFR, FR_RXFE) // TXFE cleared, RXFE still set
             .build();
-        run_uart_test(&tc, &uart);
+        run_uart_test(&tc);
     }
 
     #[test]
     fn uart_read_dr_pops_fifo() {
-        let uart = RefCell::new(Uart::new());
-        uart.borrow_mut().inject_rx(b'A');
-
         let tc = PeripheralTestCaseBuilder::new("uart_read_dr_pops_fifo")
+            .inject(TestInput::UartRx {
+                uart_id: 0,
+                byte: b'A',
+            })
             .read32(UARTDR, b'A' as u32) // destructive read
             .read32(UARTDR, 0) // FIFO empty
             .read32(UARTFR, FR_TXFE | FR_RXFE) // both empty
             .build();
-        run_uart_test(&tc, &uart);
+        run_uart_test(&tc);
     }
 
     #[test]
     fn uart_baud_rate_readback() {
-        let uart = RefCell::new(Uart::new());
         let tc = PeripheralTestCaseBuilder::new("uart_baud_rate_readback")
             .write32(UARTIBRD, 67)
             .write32(UARTFBRD, 52)
             .read32(UARTIBRD, 67)
             .read32(UARTFBRD, 52)
             .build();
-        run_uart_test(&tc, &uart);
+        run_uart_test(&tc);
     }
 
     #[test]
     fn uart_lcr_readback() {
-        let uart = RefCell::new(Uart::new());
         let tc = PeripheralTestCaseBuilder::new("uart_lcr_readback")
             .write32(UARTLCR_H, 0x70) // 8N1 + FIFO enable
             .read32(UARTLCR_H, 0x70)
             .build();
-        run_uart_test(&tc, &uart);
+        run_uart_test(&tc);
     }
 
     #[test]
     fn uart_tx_interrupt() {
-        let uart = RefCell::new(Uart::new());
         let tc = PeripheralTestCaseBuilder::new("uart_tx_interrupt")
             .write32(UARTCR, 0x301)
             .write32(UARTIMSC, INT_TX)
@@ -347,12 +369,11 @@ mod uart_tests {
             .read32(UARTRIS, INT_TX) // RIS has TX bit
             .read32(UARTMIS, INT_TX) // MIS = RIS & IMSC
             .build();
-        run_uart_test(&tc, &uart);
+        run_uart_test(&tc);
     }
 
     #[test]
     fn uart_interrupt_clear() {
-        let uart = RefCell::new(Uart::new());
         let tc = PeripheralTestCaseBuilder::new("uart_interrupt_clear")
             .write32(UARTCR, 0x301)
             .write32(UARTIMSC, INT_TX)
@@ -362,32 +383,34 @@ mod uart_tests {
             .read32(UARTRIS, 0) // cleared
             .read32(UARTMIS, 0)
             .build();
-        run_uart_test(&tc, &uart);
+        run_uart_test(&tc);
     }
 
     #[test]
     fn uart_rx_interrupt() {
-        let uart = RefCell::new(Uart::new());
-        uart.borrow_mut().inject_rx(b'Z');
-
         let tc = PeripheralTestCaseBuilder::new("uart_rx_interrupt")
+            .inject(TestInput::UartRx {
+                uart_id: 0,
+                byte: b'Z',
+            })
             .write32(UARTIMSC, INT_RX)
             .read32(UARTMIS, INT_RX) // MIS = RIS & IMSC
             .build();
-        run_uart_test(&tc, &uart);
+        run_uart_test(&tc);
     }
 
     #[test]
     fn uart_rxfe_after_drain() {
-        let uart = RefCell::new(Uart::new());
-        uart.borrow_mut().inject_rx(b'X');
-
         let tc = PeripheralTestCaseBuilder::new("uart_rxfe_after_drain")
+            .inject(TestInput::UartRx {
+                uart_id: 0,
+                byte: b'X',
+            })
             .read32(UARTFR, FR_TXFE) // RX not empty, TX empty
             .read32(UARTDR, b'X' as u32) // pop
             .read32(UARTFR, FR_TXFE | FR_RXFE) // both empty
             .build();
-        run_uart_test(&tc, &uart);
+        run_uart_test(&tc);
     }
 }
 
@@ -411,21 +434,31 @@ mod nvic_tests {
 
     const IRQ_MASK: u32 = (1 << 26) - 1;
 
+    struct NvicAdapter {
+        nvic: Nvic,
+    }
+
+    impl NvicAdapter {
+        fn new() -> Self {
+            Self { nvic: Nvic::new() }
+        }
+    }
+
+    impl PeripheralAdapter for NvicAdapter {
+        fn bus_read(&mut self, _tick: Tick, addr: u32, _width: u8) -> Option<u32> {
+            self.nvic.read_reg(addr)
+        }
+
+        fn bus_write(&mut self, _tick: Tick, addr: u32, _width: u8, value: u32) {
+            self.nvic.write_reg(addr, value);
+        }
+    }
+
     fn run_nvic_test(tc: &essiun_testkit::peripheral::PeripheralTestCase) {
-        let nvic = RefCell::new(Nvic::new());
+        let mut adapter = NvicAdapter::new();
         let mut recorder = TraceRecorder::new(TraceFilter::all());
 
-        let errors = run_peripheral_test(tc, &mut recorder, |step, _tick| {
-            let mut n = nvic.borrow_mut();
-            match step {
-                TestStep::Write32 { address, value } => {
-                    n.write_reg(*address, *value);
-                    None
-                }
-                TestStep::Read32 { address, .. } => n.read_reg(*address),
-                _ => None,
-            }
-        });
+        let errors = run_peripheral_test_with_adapter(tc, &mut recorder, &mut adapter);
 
         assert!(
             errors.is_empty(),
