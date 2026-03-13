@@ -71,7 +71,16 @@ mod timer_tests {
 
         let errors = run_peripheral_test_with_adapter(tc, &mut recorder, &mut adapter);
 
-        assert!(errors.is_empty(), "test '{}' failed:\n{}", tc.name, errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n"));
+        assert!(
+            errors.is_empty(),
+            "test '{}' failed:\n{}",
+            tc.name,
+            errors
+                .iter()
+                .map(|e| e.to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
     }
 
     #[test]

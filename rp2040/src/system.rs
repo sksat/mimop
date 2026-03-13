@@ -38,6 +38,10 @@ pub struct Rp2040System {
     /// External GPIO input (injected by tests/external circuit).
     /// Separate from sio.gpio.input which holds the resolved pin level view.
     external_gpio_input: u32,
+    /// Board-level GPIO input (injected by board profile, e.g. VBUS sense).
+    /// Kept separate from external_gpio_input to avoid collision between
+    /// board fixed wiring and external circuit / test injection layers.
+    pub(crate) board_gpio_input: u32,
     halted: bool,
     /// Reason for halt, if any. Useful for debugging E2E test failures.
     halt_reason: Option<String>,
@@ -68,6 +72,7 @@ impl Rp2040System {
             current_tick: Tick::ZERO,
             resolved_gpio: GpioState::new(),
             external_gpio_input: 0,
+            board_gpio_input: 0,
             halted: false,
             halt_reason: None,
         }
@@ -423,8 +428,9 @@ impl Rp2040System {
 
         self.resolved_gpio.set_out(resolved_out);
         self.resolved_gpio.set_oe(resolved_oe);
-        // External input from set_gpio_input() (test injection / external circuit).
-        self.resolved_gpio.set_input(self.external_gpio_input);
+        // Merge board-level and external GPIO inputs (OR — both layers contribute).
+        self.resolved_gpio
+            .set_input(self.board_gpio_input | self.external_gpio_input);
     }
 
     /// Post-step settle: sync timer IRQ lines to NVIC.
@@ -476,14 +482,28 @@ impl Rp2040System {
         }
     }
 
+    /// Eagerly propagate merged GPIO input (board | external) so GPIO_IN
+    /// reads see changes before the next step_one().
+    fn refresh_gpio_input(&mut self) {
+        let merged = self.board_gpio_input | self.external_gpio_input;
+        self.resolved_gpio.set_input(merged);
+        let pin_levels = self.gpio_pin_level();
+        self.sio.gpio.set_input(pin_levels);
+    }
+
     /// Inject external GPIO input (e.g., from test or external circuit).
     /// This is the input seen on pins not driven by any peripheral (OE=0).
     pub fn set_gpio_input(&mut self, value: u32) {
         self.external_gpio_input = value;
-        // Eagerly propagate so GPIO_IN reads see this before next step_one().
-        self.resolved_gpio.set_input(value);
-        let pin_levels = self.gpio_pin_level();
-        self.sio.gpio.set_input(pin_levels);
+        self.refresh_gpio_input();
+    }
+
+    /// Inject board-level GPIO input (e.g., VBUS sense from board profile).
+    /// Separate from external input to avoid collision between board fixed
+    /// wiring and external circuit / test injection layers.
+    pub fn set_board_gpio_input(&mut self, value: u32) {
+        self.board_gpio_input = value;
+        self.refresh_gpio_input();
     }
 
     pub fn is_halted(&self) -> bool {

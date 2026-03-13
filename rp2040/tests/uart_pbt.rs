@@ -27,12 +27,24 @@ fn arb_uart_action() -> impl Strategy<Value = UartAction> {
 
 fn apply_action(uart: &mut Uart, action: &UartAction) {
     match action {
-        UartAction::WriteDr(b) => { uart.write(0x000, *b as u32); }
-        UartAction::ReadDr => { uart.read_dr(); }
-        UartAction::InjectRx(b) => { uart.inject_rx(*b); }
-        UartAction::DrainTx => { uart.drain_tx(); }
-        UartAction::SetImsc(v) => { uart.write(0x038, *v); }
-        UartAction::ClearInt(v) => { uart.write(0x044, *v); }
+        UartAction::WriteDr(b) => {
+            uart.write(0x000, *b as u32);
+        }
+        UartAction::ReadDr => {
+            uart.read_dr();
+        }
+        UartAction::InjectRx(b) => {
+            uart.inject_rx(*b);
+        }
+        UartAction::DrainTx => {
+            uart.drain_tx();
+        }
+        UartAction::SetImsc(v) => {
+            uart.write(0x038, *v);
+        }
+        UartAction::ClearInt(v) => {
+            uart.write(0x044, *v);
+        }
     }
 }
 

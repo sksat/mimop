@@ -256,63 +256,57 @@ pub fn run_peripheral_test_with_adapter<A: PeripheralAdapter>(
                     });
                 }
             }
-            TestStep::Read8 { address, expected } => {
-                match adapter.bus_read(tick, *address, 1) {
-                    Some(actual) if actual != *expected as u32 => {
-                        errors.push(StepError::ReadMismatch {
-                            step_index: i,
-                            address: *address,
-                            expected: *expected as u32,
-                            actual,
-                        });
-                    }
-                    Some(_) => {}
-                    None => {
-                        errors.push(StepError::ReadNotHandled {
-                            step_index: i,
-                            address: *address,
-                        });
-                    }
+            TestStep::Read8 { address, expected } => match adapter.bus_read(tick, *address, 1) {
+                Some(actual) if actual != *expected as u32 => {
+                    errors.push(StepError::ReadMismatch {
+                        step_index: i,
+                        address: *address,
+                        expected: *expected as u32,
+                        actual,
+                    });
                 }
-            }
-            TestStep::Read16 { address, expected } => {
-                match adapter.bus_read(tick, *address, 2) {
-                    Some(actual) if actual != *expected as u32 => {
-                        errors.push(StepError::ReadMismatch {
-                            step_index: i,
-                            address: *address,
-                            expected: *expected as u32,
-                            actual,
-                        });
-                    }
-                    Some(_) => {}
-                    None => {
-                        errors.push(StepError::ReadNotHandled {
-                            step_index: i,
-                            address: *address,
-                        });
-                    }
+                Some(_) => {}
+                None => {
+                    errors.push(StepError::ReadNotHandled {
+                        step_index: i,
+                        address: *address,
+                    });
                 }
-            }
-            TestStep::Read32 { address, expected } => {
-                match adapter.bus_read(tick, *address, 4) {
-                    Some(actual) if actual != *expected => {
-                        errors.push(StepError::ReadMismatch {
-                            step_index: i,
-                            address: *address,
-                            expected: *expected,
-                            actual,
-                        });
-                    }
-                    Some(_) => {}
-                    None => {
-                        errors.push(StepError::ReadNotHandled {
-                            step_index: i,
-                            address: *address,
-                        });
-                    }
+            },
+            TestStep::Read16 { address, expected } => match adapter.bus_read(tick, *address, 2) {
+                Some(actual) if actual != *expected as u32 => {
+                    errors.push(StepError::ReadMismatch {
+                        step_index: i,
+                        address: *address,
+                        expected: *expected as u32,
+                        actual,
+                    });
                 }
-            }
+                Some(_) => {}
+                None => {
+                    errors.push(StepError::ReadNotHandled {
+                        step_index: i,
+                        address: *address,
+                    });
+                }
+            },
+            TestStep::Read32 { address, expected } => match adapter.bus_read(tick, *address, 4) {
+                Some(actual) if actual != *expected => {
+                    errors.push(StepError::ReadMismatch {
+                        step_index: i,
+                        address: *address,
+                        expected: *expected,
+                        actual,
+                    });
+                }
+                Some(_) => {}
+                None => {
+                    errors.push(StepError::ReadNotHandled {
+                        step_index: i,
+                        address: *address,
+                    });
+                }
+            },
             TestStep::Write8 { address, value } => {
                 adapter.bus_write(tick, *address, 1, *value as u32);
             }
