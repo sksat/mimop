@@ -167,8 +167,11 @@ name = "essiun-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "essiun-circuit",
  "essiun-core",
+ "essiun-pico",
  "essiun-rp2040",
+ "serde_json",
 ]
 
 [[package]]

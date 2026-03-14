@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 
 use clap::Args;
+use essiun_circuit::graph::CircuitGraph;
 use essiun_core::time::Tick;
+use essiun_pico::PicoSystem;
 use essiun_rp2040::system::Rp2040System;
 
 use crate::output;
@@ -46,6 +48,14 @@ pub struct RunArgs {
     /// Initial SP for raw binary files (hex, default: 0x20042000)
     #[arg(long, value_parser = parse_hex_u32)]
     pub initial_sp: Option<u32>,
+
+    /// External circuit definition file (JSON)
+    #[arg(long)]
+    pub circuit: Option<PathBuf>,
+
+    /// Press a button at startup (device index, can be repeated)
+    #[arg(long)]
+    pub press_button: Vec<usize>,
 }
 
 pub fn parse_hex_u32(s: &str) -> Result<u32, String> {
@@ -54,6 +64,21 @@ pub fn parse_hex_u32(s: &str) -> Result<u32, String> {
         .or_else(|| s.strip_prefix("0X"))
         .unwrap_or(s);
     u32::from_str_radix(s, 16).map_err(|e| format!("invalid hex value: {}", e))
+}
+
+/// Device state snapshot for CLI output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeviceStateSnapshot {
+    Led { on: bool },
+    PushButton { pressed: bool },
+}
+
+/// Final state of a circuit device.
+#[derive(Debug)]
+pub struct CircuitDeviceInfo {
+    pub index: usize,
+    pub label: String,
+    pub state: DeviceStateSnapshot,
 }
 
 /// Result of running firmware.
@@ -69,6 +94,7 @@ pub struct RunResult {
     pub sp: u32,
     pub lr: u32,
     pub pc: u32,
+    pub circuit_devices: Vec<CircuitDeviceInfo>,
 }
 
 /// Load firmware and execute, returning the result.
@@ -76,16 +102,65 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
     let data = std::fs::read(&args.firmware)
         .map_err(|e| format!("failed to read {}: {}", args.firmware.display(), e))?;
 
-    let mut sys = Rp2040System::new();
+    let mut sys = PicoSystem::new();
 
     if let Some(gpio_in) = args.gpio_in {
         sys.set_gpio_input(gpio_in);
     }
 
-    // Determine format and load
+    // Load external circuit if specified
+    let circuit_graph = if let Some(circuit_path) = &args.circuit {
+        let json = std::fs::read_to_string(circuit_path)
+            .map_err(|e| format!("failed to read {}: {}", circuit_path.display(), e))?;
+        let graph: CircuitGraph =
+            serde_json::from_str(&json).map_err(|e| format!("invalid circuit JSON: {}", e))?;
+        sys.load_circuit(&graph).map_err(|e| match e {
+            essiun_pico::PicoCircuitError::Compile(ce) => {
+                format!(
+                    "circuit validation failed in {}: {:?}",
+                    circuit_path.display(),
+                    ce
+                )
+            }
+            other => format!("circuit load error: {:?}", other),
+        })?;
+        if args.verbose {
+            eprintln!(
+                "Circuit loaded: {} devices from {}",
+                sys.circuit().unwrap().device_count(),
+                circuit_path.display()
+            );
+        }
+        Some(graph)
+    } else {
+        None
+    };
+
+    // Validate: --press-button requires --circuit
+    if !args.press_button.is_empty() && args.circuit.is_none() {
+        return Err("--press-button requires --circuit".to_string());
+    }
+
+    // Press buttons at startup
+    for &btn_idx in &args.press_button {
+        sys.press_button(btn_idx).map_err(|e| match e {
+            essiun_pico::PicoCircuitError::Runtime(re) => {
+                format!("--press-button {}: {:?}", btn_idx, re)
+            }
+            other => format!("--press-button {}: {:?}", btn_idx, other),
+        })?;
+        if args.verbose {
+            eprintln!("Button {} pressed", btn_idx);
+        }
+    }
+
+    // Determine format and load firmware
     let firmware_path = args.firmware.to_string_lossy();
     if firmware_path.ends_with(".elf") || is_elf(&data) {
-        let result = sys.load_elf(&data).map_err(|e| format!("{}", e))?;
+        let result = sys
+            .soc_mut()
+            .load_elf(&data)
+            .map_err(|e| format!("{}", e))?;
         if args.verbose {
             eprintln!(
                 "ELF loaded: entry=0x{:08X} sp=0x{:08X} vtor=0x{:08X} segments={} bytes={}",
@@ -97,13 +172,16 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
             );
         }
     } else if firmware_path.ends_with(".uf2") || is_uf2(&data) {
-        load_uf2(&mut sys, &data, args)?;
+        load_uf2(sys.soc_mut(), &data, args)?;
     } else if firmware_path.ends_with(".bin") || args.load_addr.is_some() {
-        load_raw_bin(&mut sys, &data, args)?;
+        load_raw_bin(sys.soc_mut(), &data, args)?;
     } else {
         // Try to detect format from content
         if is_elf(&data) {
-            let result = sys.load_elf(&data).map_err(|e| format!("{}", e))?;
+            let result = sys
+                .soc_mut()
+                .load_elf(&data)
+                .map_err(|e| format!("{}", e))?;
             if args.verbose {
                 eprintln!(
                     "ELF loaded: entry=0x{:08X} sp=0x{:08X}",
@@ -131,36 +209,72 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
                 break;
             }
             if trace {
-                output::print_trace_line(&sys, args.trace_regs);
+                output::print_trace_line(sys.soc(), args.trace_regs);
             }
         }
     } else if trace {
         sys.run_until_with(limit, |sys| {
-            output::print_trace_line(sys, args.trace_regs);
+            output::print_trace_line(sys.soc(), args.trace_regs);
         });
     } else {
         sys.run_until(limit);
     }
 
+    // Collect circuit device states
+    let circuit_devices = collect_circuit_devices(&sys, circuit_graph.as_ref());
+
+    let soc = sys.soc_mut();
     let result = RunResult {
-        uart0_tx: sys.uart0.drain_tx(),
-        uart1_tx: sys.uart1.drain_tx(),
-        gpio_out: sys.resolved_gpio.out(),
-        gpio_oe: sys.resolved_gpio.oe(),
-        halted: sys.is_halted(),
-        halt_reason: sys.halt_reason().map(|s| s.to_string()),
-        final_tick: sys.current_tick,
-        regs: sys.cpu.r,
-        sp: if sys.cpu.control & 0x02 != 0 {
-            sys.cpu.sp_process
+        uart0_tx: soc.uart0.drain_tx(),
+        uart1_tx: soc.uart1.drain_tx(),
+        gpio_out: soc.resolved_gpio.out(),
+        gpio_oe: soc.resolved_gpio.oe(),
+        halted: soc.is_halted(),
+        halt_reason: soc.halt_reason().map(|s| s.to_string()),
+        final_tick: soc.current_tick,
+        regs: soc.cpu.r,
+        sp: if soc.cpu.control & 0x02 != 0 {
+            soc.cpu.sp_process
         } else {
-            sys.cpu.sp_main
+            soc.cpu.sp_main
         },
-        lr: sys.cpu.lr,
-        pc: sys.cpu.pc,
+        lr: soc.cpu.lr,
+        pc: soc.cpu.pc,
+        circuit_devices,
     };
 
     Ok(result)
+}
+
+fn collect_circuit_devices(
+    sys: &PicoSystem,
+    graph: Option<&CircuitGraph>,
+) -> Vec<CircuitDeviceInfo> {
+    let (Some(circuit), Some(graph)) = (sys.circuit(), graph) else {
+        return Vec::new();
+    };
+    (0..circuit.device_count())
+        .filter_map(|i| {
+            let state = circuit.device_state(i)?;
+            let label = graph
+                .devices
+                .get(i)
+                .map_or("?".to_string(), |d| d.label.clone());
+            let snapshot = match state {
+                essiun_circuit::runtime::DeviceState::Led { on } => {
+                    DeviceStateSnapshot::Led { on: *on }
+                }
+                essiun_circuit::runtime::DeviceState::PushButton { pressed } => {
+                    DeviceStateSnapshot::PushButton { pressed: *pressed }
+                }
+            };
+            Some(CircuitDeviceInfo {
+                index: i,
+                label,
+                state: snapshot,
+            })
+        })
+        .collect()
 }
 
 fn is_elf(data: &[u8]) -> bool {

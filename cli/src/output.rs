@@ -1,6 +1,6 @@
 use essiun_rp2040::system::Rp2040System;
 
-use crate::run::RunResult;
+use crate::run::{CircuitDeviceInfo, DeviceStateSnapshot, RunResult};
 
 /// Print a trace line after each step.
 pub fn print_trace_line(sys: &Rp2040System, regs: bool) {
@@ -48,5 +48,32 @@ pub fn print_summary(result: &RunResult) {
     }
     if !result.uart1_tx.is_empty() {
         eprintln!("UART1 TX: {} bytes", result.uart1_tx.len());
+    }
+    if !result.circuit_devices.is_empty() {
+        print_circuit_devices(&result.circuit_devices);
+    }
+}
+
+/// Print circuit device states.
+pub fn print_circuit_devices(devices: &[CircuitDeviceInfo]) {
+    eprintln!("Circuit devices:");
+    for d in devices {
+        let state_str = match &d.state {
+            DeviceStateSnapshot::Led { on } => {
+                if *on {
+                    "on"
+                } else {
+                    "off"
+                }
+            }
+            DeviceStateSnapshot::PushButton { pressed } => {
+                if *pressed {
+                    "pressed"
+                } else {
+                    "released"
+                }
+            }
+        };
+        eprintln!("  [{}] {}: {}", d.index, d.label, state_str);
     }
 }
