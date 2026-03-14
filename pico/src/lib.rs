@@ -8,9 +8,13 @@
 //! NOT by the shared `BoardMeta` trait — different boards implement these
 //! differently (e.g., Pico W uses CYW43 for LED and VBUS sense).
 
+pub use essiun_circuit as circuit;
 pub use essiun_core::time::Tick;
 pub use essiun_rp2040 as rp2040;
 
+use essiun_circuit::compile::CompileError;
+use essiun_circuit::graph::CircuitGraph;
+use essiun_circuit::runtime::{ExternalCircuit, RuntimeError};
 use essiun_rp2040::board::{BoardMeta, PinFunction, PinMapping};
 use essiun_rp2040::system::Rp2040System;
 
@@ -194,6 +198,31 @@ impl BoardMeta for PicoMeta {
     ];
 }
 
+// --- PicoSystem error types ---
+
+/// Error from circuit-related operations on PicoSystem.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PicoCircuitError {
+    /// No circuit is currently loaded.
+    NoCircuitLoaded,
+    /// Circuit compilation failed.
+    Compile(CompileError),
+    /// Runtime operation failed on the loaded circuit.
+    Runtime(RuntimeError),
+}
+
+impl From<CompileError> for PicoCircuitError {
+    fn from(e: CompileError) -> Self {
+        PicoCircuitError::Compile(e)
+    }
+}
+
+impl From<RuntimeError> for PicoCircuitError {
+    fn from(e: RuntimeError) -> Self {
+        PicoCircuitError::Runtime(e)
+    }
+}
+
 // --- PicoSystem: board-level runtime wrapper ---
 
 /// Raspberry Pi Pico board system.
@@ -209,6 +238,7 @@ pub struct PicoSystem {
     system: Rp2040System,
     bootsel_pressed: bool,
     usb_attached: bool,
+    circuit: Option<ExternalCircuit>,
 }
 
 impl PicoSystem {
@@ -217,6 +247,7 @@ impl PicoSystem {
             system: Rp2040System::new(),
             bootsel_pressed: false,
             usb_attached: false,
+            circuit: None,
         }
     }
 
@@ -257,6 +288,65 @@ impl PicoSystem {
         self.system.update_board_gpio_input(mask, value);
     }
 
+    // --- Circuit management ---
+
+    /// Load an external circuit from a graph definition.
+    ///
+    /// Compiles the graph, sets circuit GPIO input from button states,
+    /// and synchronizes LED states from current SoC pin levels.
+    ///
+    /// On success, replaces any previously loaded circuit.
+    /// On failure, the previous circuit (if any) is preserved.
+    pub fn load_circuit(&mut self, graph: &CircuitGraph) -> Result<(), PicoCircuitError> {
+        let mut circuit = ExternalCircuit::new(graph)?;
+        let input = circuit.compute_gpio_input();
+        self.system.set_circuit_gpio_input(input);
+        circuit.propagate_output(self.system.pin_levels());
+        self.circuit = Some(circuit);
+        Ok(())
+    }
+
+    /// Unload the current external circuit, resetting circuit GPIO input to 0.
+    pub fn unload_circuit(&mut self) {
+        self.circuit = None;
+        self.system.set_circuit_gpio_input(0);
+    }
+
+    /// Press a button in the external circuit.
+    ///
+    /// Updates the button state and immediately propagates to SoC GPIO input.
+    /// LED observer states are updated on the next `step_one()` call.
+    pub fn press_button(&mut self, device_index: usize) -> Result<(), PicoCircuitError> {
+        let circuit = self
+            .circuit
+            .as_mut()
+            .ok_or(PicoCircuitError::NoCircuitLoaded)?;
+        circuit.set_button(device_index, true)?;
+        self.system
+            .set_circuit_gpio_input(circuit.compute_gpio_input());
+        Ok(())
+    }
+
+    /// Release a button in the external circuit.
+    ///
+    /// Updates the button state and immediately propagates to SoC GPIO input.
+    /// LED observer states are updated on the next `step_one()` call.
+    pub fn release_button(&mut self, device_index: usize) -> Result<(), PicoCircuitError> {
+        let circuit = self
+            .circuit
+            .as_mut()
+            .ok_or(PicoCircuitError::NoCircuitLoaded)?;
+        circuit.set_button(device_index, false)?;
+        self.system
+            .set_circuit_gpio_input(circuit.compute_gpio_input());
+        Ok(())
+    }
+
+    /// Read-only access to the external circuit, if loaded.
+    pub fn circuit(&self) -> Option<&ExternalCircuit> {
+        self.circuit.as_ref()
+    }
+
     // --- SoC access ---
 
     /// Read-only access to the underlying SoC system.
@@ -280,18 +370,31 @@ impl PicoSystem {
     }
 
     pub fn step_one(&mut self) -> Option<Tick> {
-        self.system.step_one()
+        let tick = self.system.step_one();
+        if let Some(circuit) = &mut self.circuit {
+            circuit.propagate_output(self.system.pin_levels());
+        }
+        tick
     }
 
     pub fn run_until(&mut self, limit: Tick) {
-        self.system.run_until(limit);
+        while self.system.current_tick < limit && !self.system.is_halted() {
+            if self.step_one().is_none() {
+                break;
+            }
+        }
     }
 
-    pub fn run_until_with<F>(&mut self, limit: Tick, observer: F)
+    pub fn run_until_with<F>(&mut self, limit: Tick, mut observer: F)
     where
-        F: FnMut(&Rp2040System),
+        F: FnMut(&PicoSystem),
     {
-        self.system.run_until_with(limit, observer);
+        while self.system.current_tick < limit && !self.system.is_halted() {
+            if self.step_one().is_none() {
+                break;
+            }
+            observer(self);
+        }
     }
 
     pub fn is_halted(&self) -> bool {

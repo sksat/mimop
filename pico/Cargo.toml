@@ -6,3 +6,4 @@ edition = "2024"
 [dependencies]
 essiun-rp2040 = { path = "../rp2040" }
 essiun-core = { path = "../core" }
+essiun-circuit = { path = "../circuit" }

@@ -184,6 +184,7 @@ dependencies = [
 name = "essiun-pico"
 version = "0.1.0"
 dependencies = [
+ "essiun-circuit",
  "essiun-core",
  "essiun-rp2040",
 ]
