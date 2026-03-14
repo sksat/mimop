@@ -147,6 +147,12 @@ impl Timer {
         fired
     }
 
+    /// Whether any alarm is currently armed.
+    #[inline]
+    pub fn has_armed_alarms(&self) -> bool {
+        self.armed != 0
+    }
+
     /// Get the next tick when an alarm will fire, if any.
     /// Returns the current tick if an alarm is already due (past or equal).
     pub fn next_due(&self, tick: Tick) -> Option<Tick> {
@@ -278,5 +284,35 @@ mod tests {
 
         // INTS = (raw_ints | intf) & inte
         assert_eq!(timer.read(Tick(0), 0x40), 1);
+    }
+
+    #[test]
+    fn has_armed_alarms_default_false() {
+        let timer = Timer::new();
+        assert!(!timer.has_armed_alarms());
+    }
+
+    #[test]
+    fn has_armed_alarms_after_arm() {
+        let mut timer = Timer::new();
+        timer.write(Tick(0), 0x10, 100); // arm alarm0
+        assert!(timer.has_armed_alarms());
+    }
+
+    #[test]
+    fn has_armed_alarms_after_fire() {
+        let mut timer = Timer::new();
+        timer.write(Tick(0), 0x10, 100);
+        assert!(timer.has_armed_alarms());
+        timer.step(tick_at_us(100)); // fires and disarms
+        assert!(!timer.has_armed_alarms());
+    }
+
+    #[test]
+    fn has_armed_alarms_after_disarm() {
+        let mut timer = Timer::new();
+        timer.write(Tick(0), 0x10, 100);
+        timer.write(Tick(0), 0x20, 1); // disarm via ARMED register
+        assert!(!timer.has_armed_alarms());
     }
 }

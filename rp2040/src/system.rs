@@ -166,10 +166,12 @@ impl Rp2040System {
         // Post-step settle: runs once after all same-tick subsystems
         // have been stepped.
         //
-        // 1. Always re-step timer to catch alarms armed by CPU this tick.
-        //    timer.step() is idempotent for already-disarmed alarms.
-        self.timer.step(self.current_tick);
-        self.profile.inc_timer_settles();
+        // 1. Re-step timer to catch alarms armed by CPU this tick.
+        //    Skipped when no alarm is armed (timer.step is a no-op anyway).
+        if self.timer.has_armed_alarms() {
+            self.timer.step(self.current_tick);
+            self.profile.inc_timer_settles();
+        }
         // 2. Merge GPIO outputs from all sources, then propagate resolved
         //    pin levels back to SIO GPIO_IN so firmware reads see the
         //    same resolved state that PIO sees.
