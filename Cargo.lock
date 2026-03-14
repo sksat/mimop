@@ -172,6 +172,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "essiun-pico"
+version = "0.1.0"
+dependencies = [
+ "essiun-core",
+ "essiun-rp2040",
+]
+
+[[package]]
 name = "essiun-rp2040"
 version = "0.1.0"
 dependencies = [

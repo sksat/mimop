@@ -1,0 +1,8 @@
+[package]
+name = "essiun-pico"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+essiun-rp2040 = { path = "../rp2040" }
+essiun-core = { path = "../core" }

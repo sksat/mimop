@@ -41,7 +41,7 @@ pub struct Rp2040System {
     /// Board-level GPIO input (injected by board profile, e.g. VBUS sense).
     /// Kept separate from external_gpio_input to avoid collision between
     /// board fixed wiring and external circuit / test injection layers.
-    pub(crate) board_gpio_input: u32,
+    board_gpio_input: u32,
     halted: bool,
     /// Reason for halt, if any. Useful for debugging E2E test failures.
     halt_reason: Option<String>,
@@ -498,11 +498,18 @@ impl Rp2040System {
         self.refresh_gpio_input();
     }
 
-    /// Inject board-level GPIO input (e.g., VBUS sense from board profile).
-    /// Separate from external input to avoid collision between board fixed
-    /// wiring and external circuit / test injection layers.
-    pub fn set_board_gpio_input(&mut self, value: u32) {
-        self.board_gpio_input = value;
+    /// Update specific bits of board-level GPIO input (e.g., VBUS sense).
+    ///
+    /// `mask` selects which bits to update; `value` provides their new values.
+    /// Bits outside `mask` are preserved. This avoids exposing the full
+    /// `board_gpio_input` word to external crates.
+    ///
+    /// Example: set bit 24 high for USB VBUS sense:
+    ///   `system.update_board_gpio_input(1 << 24, 1 << 24);`
+    /// Clear bit 24:
+    ///   `system.update_board_gpio_input(1 << 24, 0);`
+    pub fn update_board_gpio_input(&mut self, mask: u32, value: u32) {
+        self.board_gpio_input = (self.board_gpio_input & !mask) | (value & mask);
         self.refresh_gpio_input();
     }
 
