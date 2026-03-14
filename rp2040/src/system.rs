@@ -49,6 +49,10 @@ pub struct Rp2040System {
     /// Separate from external_gpio_input (test/CLI) and board_gpio_input (fixed wiring).
     /// All three layers are OR-merged in resolve_gpio().
     circuit_gpio_input: u32,
+    /// Dirty flag for GPIO output resolution. Set when SIO/PIO/IO_BANK0
+    /// writes may have changed GPIO output or FUNCSEL configuration.
+    /// When false, `resolve_gpio()` is skipped in `step_one()`.
+    gpio_dirty: bool,
     halted: bool,
     /// Reason for halt, if any. Useful for debugging E2E test failures.
     halt_reason: Option<String>,
@@ -82,6 +86,7 @@ impl Rp2040System {
             board_gpio_input: 0,
             profile: ProfileCounters::new(),
             circuit_gpio_input: 0,
+            gpio_dirty: true,
             halted: false,
             halt_reason: None,
         }
@@ -143,10 +148,12 @@ impl Rp2040System {
                     SubsystemId::Pio0 => {
                         let gpio_in = self.gpio_pin_level();
                         self.pio0.step(self.current_tick, gpio_in);
+                        self.gpio_dirty = true;
                     }
                     SubsystemId::Pio1 => {
                         let gpio_in = self.gpio_pin_level();
                         self.pio1.step(self.current_tick, gpio_in);
+                        self.gpio_dirty = true;
                     }
                     SubsystemId::Timer => {
                         self.timer.step(self.current_tick);
@@ -166,9 +173,13 @@ impl Rp2040System {
         // 2. Merge GPIO outputs from all sources, then propagate resolved
         //    pin levels back to SIO GPIO_IN so firmware reads see the
         //    same resolved state that PIO sees.
-        self.resolve_gpio();
-        let pin_levels = self.gpio_pin_level();
-        self.sio.gpio.set_input(pin_levels);
+        //    Skipped when no SIO/PIO/IO_BANK0 write occurred this step.
+        if self.gpio_dirty {
+            self.resolve_gpio();
+            let pin_levels = self.gpio_pin_level();
+            self.sio.gpio.set_input(pin_levels);
+            self.gpio_dirty = false;
+        }
         // 3. Sync peripheral IRQ lines to NVIC, then check for pending.
         self.settle_timer_irqs();
         self.settle_dma_irqs();
@@ -225,6 +236,7 @@ impl Rp2040System {
                 clocks: &mut self.clocks,
                 current_tick: self.current_tick,
                 profile: &mut self.profile,
+                gpio_dirty: &mut self.gpio_dirty,
             };
             execute::execute_one(&mut self.cpu, &mut sys_bus, &MasterId::Cpu0)
         };
@@ -862,6 +874,7 @@ struct SystemBus<'a> {
     clocks: &'a mut ClocksStub,
     current_tick: Tick,
     profile: &'a mut ProfileCounters,
+    gpio_dirty: &'a mut bool,
 }
 
 impl<'a> SystemBus<'a> {
@@ -969,6 +982,7 @@ impl<'a> SystemBus<'a> {
         // SIO (has its own SET/CLR/XOR offsets in register layout)
         if (0xD0000000..0xD0000200).contains(&address) {
             self.sio.write(address - 0xD0000000, value);
+            *self.gpio_dirty = true;
             return true;
         }
         // PPB / NVIC
@@ -1041,6 +1055,7 @@ impl<'a> SystemBus<'a> {
                 self.io_bank0
                     .write(addr, write_kind.apply(self.io_bank0.read(addr), value));
             }
+            *self.gpio_dirty = true;
             return true;
         }
         // CLOCKS (0x40008000, 4KB block)
