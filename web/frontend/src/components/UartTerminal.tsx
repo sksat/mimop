@@ -23,7 +23,7 @@ export function UartTerminal({ output }: UartTerminalProps) {
 
   return (
     <div>
-      <label style={{ fontWeight: "bold" }}>UART0 Output</label>
+      <div className="uart-label">UART0 Output</div>
       <textarea
         ref={textareaRef}
         readOnly

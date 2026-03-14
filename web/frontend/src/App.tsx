@@ -1,29 +1,26 @@
+import "./styles/workbench.css";
 import { ElfLoader } from "./components/ElfLoader";
 import { Controls } from "./components/Controls";
 import { UartTerminal } from "./components/UartTerminal";
-import { LedIndicator } from "./components/LedIndicator";
 import { StatusBar } from "./components/StatusBar";
+import { PicoBoard } from "./components/PicoBoard";
 import { useEmulatorWorker } from "./hooks/useEmulatorWorker";
 
 export default function App() {
   const emu = useEmulatorWorker("pico");
 
   if (!emu.wasmReady) {
-    return <div style={{ padding: 24 }}>Loading WASM...</div>;
+    return <div className="loading-screen">Initializing emulator</div>;
   }
 
   return (
-    <div
-      style={{
-        maxWidth: 720,
-        margin: "0 auto",
-        padding: 24,
-        display: "flex",
-        flexDirection: "column",
-        gap: 16,
-      }}
-    >
-      <h1 style={{ margin: 0, fontSize: 24 }}>essiun</h1>
+    <div className="workbench">
+      <div className="workbench-header">
+        <h1 className="workbench-title">
+          <span aria-hidden="true">&gt;</span> essiun
+        </h1>
+      </div>
+
       <StatusBar
         board="Raspberry Pi Pico"
         halted={emu.halted}
@@ -31,22 +28,37 @@ export default function App() {
         running={emu.running}
         error={emu.error}
       />
-      <ElfLoader onLoad={emu.loadElf} disabled={emu.running} />
-      <Controls
-        running={emu.running}
-        loaded={emu.loaded}
-        halted={emu.halted}
-        tick={emu.tick}
-        sysClkHz={emu.sysClkHz}
-        speed={emu.speed}
-        targetSpeed={emu.targetSpeed}
-        onRun={emu.run}
-        onPause={emu.pause}
-        onStep={emu.step}
-        onSetTargetSpeed={emu.setTargetSpeed}
-      />
-      <LedIndicator on={emu.ledOn} />
-      <UartTerminal output={emu.uartOutput} />
+
+      <div className="workbench-main">
+        <div className="workbench-sidebar">
+          <PicoBoard ledOn={emu.ledOn} />
+
+          <div className="panel">
+            <div className="panel-label">Load Firmware</div>
+            <ElfLoader onLoad={emu.loadElf} disabled={emu.running} />
+          </div>
+        </div>
+
+        <div className="workbench-controls">
+          <Controls
+            running={emu.running}
+            loaded={emu.loaded}
+            halted={emu.halted}
+            tick={emu.tick}
+            sysClkHz={emu.sysClkHz}
+            speed={emu.speed}
+            targetSpeed={emu.targetSpeed}
+            onRun={emu.run}
+            onPause={emu.pause}
+            onStep={emu.step}
+            onSetTargetSpeed={emu.setTargetSpeed}
+          />
+
+          <div className="uart-container">
+            <UartTerminal output={emu.uartOutput} />
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

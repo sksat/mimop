@@ -32,6 +32,7 @@ export function StatusBar({
 
   return (
     <div
+      className="status-bar"
       style={{
         display: "flex",
         justifyContent: "space-between",

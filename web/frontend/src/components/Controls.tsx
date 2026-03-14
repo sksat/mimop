@@ -53,41 +53,45 @@ export function Controls({
   const selectValue = targetSpeed === "unlimited" ? "unlimited" : String(targetSpeed);
 
   return (
-    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-      {running ? (
-        <button onClick={onPause}>Pause</button>
-      ) : (
-        <button onClick={onRun} disabled={!loaded || halted}>
-          Run
+    <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div className="panel-label">Emulator</div>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        {running ? (
+          <button className="btn btn-pause" onClick={onPause}>Pause</button>
+        ) : (
+          <button className="btn btn-run" onClick={onRun} disabled={!loaded || halted}>
+            Run
+          </button>
+        )}
+        <button className="btn" onClick={onStep} disabled={!loaded || running || halted}>
+          Step
         </button>
-      )}
-      <button onClick={onStep} disabled={!loaded || running || halted}>
-        Step
-      </button>
-      <label style={{ display: "flex", alignItems: "center", gap: 4 }}>
-        Speed:
-        <select
-          value={selectValue}
-          onChange={(e) => {
-            const v = e.target.value;
-            onSetTargetSpeed(v === "unlimited" ? "unlimited" : Number(v));
-          }}
-        >
-          {SPEED_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <span style={{ fontFamily: "monospace", marginLeft: 8 }}>
-        {tick.toLocaleString()} ticks ({formatTime(tick, sysClkHz)})
+        <label style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <span className="panel-label" style={{ margin: 0 }}>Speed:</span>
+          <select
+            className="speed-select"
+            value={selectValue}
+            onChange={(e) => {
+              const v = e.target.value;
+              onSetTargetSpeed(v === "unlimited" ? "unlimited" : Number(v));
+            }}
+          >
+            {SPEED_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="tick-display">
+        <span className="tick-value">{tick.toLocaleString()}</span> ticks ({formatTime(tick, sysClkHz)})
         {speed !== undefined && (
-          <span style={{ color: "#888", marginLeft: 8 }}>
+          <span className="tick-speed" style={{ marginLeft: 8 }}>
             {formatSpeed(speed)} realtime
           </span>
         )}
-      </span>
+      </div>
     </div>
   );
 }
