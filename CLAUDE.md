@@ -86,3 +86,7 @@ cargo clippy
 - `cargo fmt`: Must produce zero diff. Run it and include formatting changes in your commit.
 - `cargo clippy`: Fix all actionable warnings. Warnings that require larger refactoring (e.g., `too_many_arguments`) may be deferred with a note, but new code should not introduce new warnings.
 - Run `cargo test` after clippy fixes to ensure nothing breaks.
+
+## Code Review Workflow
+
+**Every commit should pass code-review clean.** Run `cargo fmt`, `cargo clippy`, and `cargo test` first, then use the code-review skill to get an external AI review. If the review raises actionable findings, fix them and re-run the review. Repeat until the review comes back clean. For large changes where full cleanup is impractical, unresolved findings should be acknowledged explicitly.
