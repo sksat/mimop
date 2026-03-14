@@ -1,0 +1,131 @@
+import { test, expect } from "@playwright/test";
+import path from "path";
+import { fileURLToPath } from "url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const FIRMWARE_DIR = path.resolve(
+  __dirname,
+  "../../../rp2040/tests/firmware",
+);
+
+test.describe("Emulator Web UI", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/");
+  });
+
+  test("shows initial UI with WASM loaded", async ({ page }) => {
+    await expect(page.getByRole("heading", { name: "essiun" })).toBeVisible();
+    await expect(page.getByText("Board: Raspberry Pi Pico")).toBeVisible();
+    await expect(page.getByText("Paused")).toBeVisible();
+    await expect(page.getByText("0 ticks")).toBeVisible();
+
+    // Buttons disabled before ELF load
+    await expect(page.getByRole("button", { name: "Run" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Step" })).toBeDisabled();
+  });
+
+  test("loads ELF and enables controls", async ({ page }) => {
+    const fileChooserPromise = page.waitForEvent("filechooser");
+    await page.getByText("Drop ELF file here").click();
+    const fileChooser = await fileChooserPromise;
+    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
+
+    await expect(page.getByRole("button", { name: "Run" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Step" })).toBeEnabled();
+    await expect(page.getByText("0 ticks")).toBeVisible();
+    await expect(page.getByText("OFF")).toBeVisible();
+  });
+
+  test("step advances tick", async ({ page }) => {
+    const fileChooserPromise = page.waitForEvent("filechooser");
+    await page.getByText("Drop ELF file here").click();
+    const fileChooser = await fileChooserPromise;
+    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
+
+    await page.getByRole("button", { name: "Step" }).click();
+
+    // Tick should advance from 0
+    await expect(page.getByText("0 ticks")).not.toBeVisible();
+  });
+
+  test("run executes blink and turns LED on", async ({ page }) => {
+    const fileChooserPromise = page.waitForEvent("filechooser");
+    await page.getByText("Drop ELF file here").click();
+    const fileChooser = await fileChooserPromise;
+    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
+
+    await page.getByRole("button", { name: "Run" }).click();
+
+    // Should show Running status and Pause button
+    await expect(page.getByText("Running")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+
+    // LED should turn on
+    await expect(page.getByText("ON")).toBeVisible({ timeout: 5000 });
+  });
+
+  test("pause stops execution", async ({ page }) => {
+    const fileChooserPromise = page.waitForEvent("filechooser");
+    await page.getByText("Drop ELF file here").click();
+    const fileChooser = await fileChooserPromise;
+    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
+
+    await page.getByRole("button", { name: "Run" }).click();
+    await expect(page.getByText("Running")).toBeVisible();
+
+    await page.getByRole("button", { name: "Pause" }).click();
+    await expect(page.getByText("Paused")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Run" })).toBeVisible();
+
+    // Tick should be frozen — record it and verify it doesn't change
+    const tickText = await page.getByText(/ticks/).textContent();
+    await page.waitForTimeout(500);
+    const tickTextAfter = await page.getByText(/ticks/).textContent();
+    expect(tickText).toBe(tickTextAfter);
+  });
+
+  test("UART output displays for dma_uart_tx firmware", async ({ page }) => {
+    const fileChooserPromise = page.waitForEvent("filechooser");
+    await page.getByText("Drop ELF file here").click();
+    const fileChooser = await fileChooserPromise;
+    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
+
+    await page.getByRole("button", { name: "Run" }).click();
+
+    // Wait for UART output to appear
+    const textarea = page.getByRole("textbox");
+    await expect(textarea).toHaveValue(/hello/, { timeout: 5000 });
+  });
+
+  test("loading new ELF resets state", async ({ page }) => {
+    // Load and run blink
+    let fileChooserPromise = page.waitForEvent("filechooser");
+    await page.getByText("Drop ELF file here").click();
+    let fileChooser = await fileChooserPromise;
+    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
+    await page.getByRole("button", { name: "Run" }).click();
+    await expect(page.getByText("ON")).toBeVisible({ timeout: 5000 });
+    await page.getByRole("button", { name: "Pause" }).click();
+
+    // Load different firmware — should reset
+    fileChooserPromise = page.waitForEvent("filechooser");
+    await page.getByText("Drop ELF file here").click();
+    fileChooser = await fileChooserPromise;
+    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
+
+    await expect(page.getByText("0 ticks")).toBeVisible();
+    await expect(page.getByText("OFF")).toBeVisible();
+  });
+
+  test("shows emulation speed while running", async ({ page }) => {
+    const fileChooserPromise = page.waitForEvent("filechooser");
+    await page.getByText("Drop ELF file here").click();
+    const fileChooser = await fileChooserPromise;
+    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
+
+    await page.getByRole("button", { name: "Run" }).click();
+
+    // Speed indicator should appear after ~500ms measurement interval
+    await expect(page.getByText(/realtime/)).toBeVisible({ timeout: 3000 });
+  });
+});
