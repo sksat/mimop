@@ -55,6 +55,31 @@ fn load_circuit_initial_led_sync() {
 }
 
 #[test]
+fn load_circuit_syncs_led_to_current_gpio_output() {
+    let mut sys = PicoSystem::new();
+
+    // Drive GPIO15 high BEFORE loading circuit
+    sys.soc_mut().io_bank0.write(0x40014000 + 15 * 8 + 4, 5); // FUNCSEL = SIO
+    sys.soc_mut().sio.gpio.set_oe(1 << 15);
+    sys.soc_mut().sio.gpio.set_out(1 << 15);
+    sys.step_one(); // resolve GPIO so pin_levels() reflects output
+
+    // Now load circuit with LED on GPIO15
+    let graph = CircuitGraph {
+        devices: vec![led("LED1")],
+        connections: vec![conn(15, 0, "anode")],
+    };
+    sys.load_circuit(&graph).unwrap();
+
+    // LED should be on immediately — no step needed
+    assert_eq!(
+        sys.circuit().unwrap().led_on(0),
+        Ok(true),
+        "LED should sync to current GPIO output on load_circuit()"
+    );
+}
+
+#[test]
 fn unload_circuit_clears() {
     let mut sys = PicoSystem::new();
     sys.load_circuit(&led_button_graph()).unwrap();
@@ -95,6 +120,58 @@ fn release_button_clears_soc_input() {
     sys.press_button(1).unwrap();
     sys.release_button(1).unwrap();
     assert_eq!(sys.soc().pin_levels() & (1 << 10), 0);
+}
+
+// --- Mid-run press/release ---
+
+#[test]
+fn button_press_mid_run_affects_gpio_input() {
+    let mut sys = PicoSystem::new();
+    let graph = CircuitGraph {
+        devices: vec![button("BTN1")],
+        connections: vec![conn(10, 0, "out")],
+    };
+    sys.load_circuit(&graph).unwrap();
+
+    // Run a few steps without pressing — GPIO10 should stay low
+    sys.run_until(essiun_core::time::Tick(5));
+    assert_eq!(
+        sys.soc().pin_levels() & (1 << 10),
+        0,
+        "GPIO10 low before press"
+    );
+
+    // Press button mid-run
+    sys.press_button(0).unwrap();
+    assert_ne!(
+        sys.soc().pin_levels() & (1 << 10),
+        0,
+        "GPIO10 high immediately after press"
+    );
+
+    // Continue running — button should remain pressed
+    sys.run_until(essiun_core::time::Tick(10));
+    assert_ne!(
+        sys.soc().pin_levels() & (1 << 10),
+        0,
+        "GPIO10 still high after more steps"
+    );
+
+    // Release button mid-run
+    sys.release_button(0).unwrap();
+    assert_eq!(
+        sys.soc().pin_levels() & (1 << 10),
+        0,
+        "GPIO10 low immediately after release"
+    );
+
+    // Continue running — should stay low
+    sys.run_until(essiun_core::time::Tick(15));
+    assert_eq!(
+        sys.soc().pin_levels() & (1 << 10),
+        0,
+        "GPIO10 still low after more steps"
+    );
 }
 
 // --- step_one propagation ---
