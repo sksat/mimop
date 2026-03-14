@@ -500,23 +500,27 @@ impl Rp2040System {
     /// PIO0_IRQ_0 = NVIC IRQ 7, PIO0_IRQ_1 = NVIC IRQ 8.
     /// PIO1_IRQ_0 = NVIC IRQ 9, PIO1_IRQ_1 = NVIC IRQ 10.
     fn settle_pio_irqs(&mut self) {
-        // PIO0
-        let pio0_ints0 = self.pio0.read_reg(0x134); // IRQ0_INTS
-        if pio0_ints0 != 0 && !self.nvic.is_active(7) {
-            self.nvic.set_pending(7);
+        // Skip PIO IRQ settling when no interrupts are enabled/forced.
+        // This avoids expensive read_intr() calls (FIFO checks) every step.
+        if self.pio0.has_irq_enabled() {
+            let pio0_ints0 = self.pio0.read_reg(0x134); // IRQ0_INTS
+            if pio0_ints0 != 0 && !self.nvic.is_active(7) {
+                self.nvic.set_pending(7);
+            }
+            let pio0_ints1 = self.pio0.read_reg(0x140); // IRQ1_INTS
+            if pio0_ints1 != 0 && !self.nvic.is_active(8) {
+                self.nvic.set_pending(8);
+            }
         }
-        let pio0_ints1 = self.pio0.read_reg(0x140); // IRQ1_INTS
-        if pio0_ints1 != 0 && !self.nvic.is_active(8) {
-            self.nvic.set_pending(8);
-        }
-        // PIO1
-        let pio1_ints0 = self.pio1.read_reg(0x134); // IRQ0_INTS
-        if pio1_ints0 != 0 && !self.nvic.is_active(9) {
-            self.nvic.set_pending(9);
-        }
-        let pio1_ints1 = self.pio1.read_reg(0x140); // IRQ1_INTS
-        if pio1_ints1 != 0 && !self.nvic.is_active(10) {
-            self.nvic.set_pending(10);
+        if self.pio1.has_irq_enabled() {
+            let pio1_ints0 = self.pio1.read_reg(0x134); // IRQ0_INTS
+            if pio1_ints0 != 0 && !self.nvic.is_active(9) {
+                self.nvic.set_pending(9);
+            }
+            let pio1_ints1 = self.pio1.read_reg(0x140); // IRQ1_INTS
+            if pio1_ints1 != 0 && !self.nvic.is_active(10) {
+                self.nvic.set_pending(10);
+            }
         }
     }
 

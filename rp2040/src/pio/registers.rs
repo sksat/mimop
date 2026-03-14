@@ -1334,4 +1334,48 @@ mod tests {
         assert_eq!(pio.sm[0].isr, 0, "ISR cleared by SM_RESTART");
         assert_eq!(pio.sm[0].isr_shift_count, 0, "ISR shift count cleared");
     }
+
+    // -----------------------------------------------------------------------
+    // has_irq_enabled — fast check for whether PIO IRQ settling is needed
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn has_irq_enabled_default_false() {
+        let pio = PioBlock::new();
+        assert!(!pio.has_irq_enabled(), "no IRQs enabled by default");
+    }
+
+    #[test]
+    fn has_irq_enabled_after_inte_set() {
+        let mut pio = PioBlock::new();
+        pio.write_reg(IRQ0_INTE, 0x001, WriteKind::Normal, Tick(0));
+        assert!(pio.has_irq_enabled(), "IRQ0 INTE set should enable");
+    }
+
+    #[test]
+    fn has_irq_enabled_after_intf_set() {
+        let mut pio = PioBlock::new();
+        pio.write_reg(IRQ0_INTF, 0x010, WriteKind::Normal, Tick(0));
+        assert!(pio.has_irq_enabled(), "IRQ0 INTF force should enable");
+    }
+
+    #[test]
+    fn has_irq_enabled_irq1() {
+        let mut pio = PioBlock::new();
+        pio.write_reg(IRQ1_INTE, 0x100, WriteKind::Normal, Tick(0));
+        assert!(pio.has_irq_enabled(), "IRQ1 INTE set should enable");
+    }
+
+    #[test]
+    fn has_irq_enabled_cleared_after_disable() {
+        let mut pio = PioBlock::new();
+        pio.write_reg(IRQ0_INTE, 0x001, WriteKind::Normal, Tick(0));
+        assert!(pio.has_irq_enabled());
+        // Clear by writing 0
+        pio.write_reg(IRQ0_INTE, 0x000, WriteKind::Normal, Tick(0));
+        assert!(
+            !pio.has_irq_enabled(),
+            "should be false after clearing INTE"
+        );
+    }
 }

@@ -178,6 +178,14 @@ impl PioBlock {
         self.last_gpio_in
     }
 
+    /// Returns true if any PIO interrupt enable or force bits are set.
+    /// When false, INTS registers are guaranteed to be 0, so the system
+    /// can skip PIO IRQ settling entirely — avoiding expensive FIFO checks.
+    #[inline]
+    pub fn has_irq_enabled(&self) -> bool {
+        (self.irq_inte[0] | self.irq_inte[1] | self.irq_intf[0] | self.irq_intf[1]) != 0
+    }
+
     /// Check if a specific SM is enabled.
     pub fn sm_enabled(&self, sm_index: usize) -> bool {
         self.ctrl & (1 << sm_index) != 0
