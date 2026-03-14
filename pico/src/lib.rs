@@ -302,8 +302,8 @@ impl PicoSystem {
         self.system.halt_reason()
     }
 
-    /// Inject external GPIO input (test/external circuit layer).
-    /// Does NOT conflict with board-level GPIO input (separate layers, OR-merged).
+    /// Inject test/CLI GPIO input. Does NOT conflict with board-level or
+    /// circuit-level GPIO input (separate layers, OR-merged).
     pub fn set_gpio_input(&mut self, value: u32) {
         self.system.set_gpio_input(value);
     }

@@ -35,13 +35,17 @@ pub struct Rp2040System {
     /// Resolved physical GPIO pin state after merging all output sources
     /// (SIO, PIO0, PIO1) based on IO_BANK0 FUNCSEL per pin.
     pub resolved_gpio: GpioState,
-    /// External GPIO input (injected by tests/external circuit).
+    /// External GPIO input (injected by tests or manual CLI injection).
     /// Separate from sio.gpio.input which holds the resolved pin level view.
     external_gpio_input: u32,
     /// Board-level GPIO input (injected by board profile, e.g. VBUS sense).
     /// Kept separate from external_gpio_input to avoid collision between
     /// board fixed wiring and external circuit / test injection layers.
     board_gpio_input: u32,
+    /// Circuit-level GPIO input (injected by external circuit runtime).
+    /// Separate from external_gpio_input (test/CLI) and board_gpio_input (fixed wiring).
+    /// All three layers are OR-merged in resolve_gpio().
+    circuit_gpio_input: u32,
     halted: bool,
     /// Reason for halt, if any. Useful for debugging E2E test failures.
     halt_reason: Option<String>,
@@ -73,6 +77,7 @@ impl Rp2040System {
             resolved_gpio: GpioState::new(),
             external_gpio_input: 0,
             board_gpio_input: 0,
+            circuit_gpio_input: 0,
             halted: false,
             halt_reason: None,
         }
@@ -384,6 +389,14 @@ impl Rp2040System {
         }
     }
 
+    /// Public accessor for the physical pin levels after resolve_gpio().
+    ///
+    /// This is the canonical view of pin state that external circuit layers
+    /// should use (rather than re-deriving from resolved_gpio fields).
+    pub fn pin_levels(&self) -> u32 {
+        self.gpio_pin_level()
+    }
+
     /// Compute the actual pin level seen by GPIO_IN readers (SIO, PIO).
     ///
     /// For output-enabled pins, the pin level is the driven output value.
@@ -428,9 +441,9 @@ impl Rp2040System {
 
         self.resolved_gpio.set_out(resolved_out);
         self.resolved_gpio.set_oe(resolved_oe);
-        // Merge board-level and external GPIO inputs (OR — both layers contribute).
+        // Merge all three GPIO input layers (OR — all layers contribute).
         self.resolved_gpio
-            .set_input(self.board_gpio_input | self.external_gpio_input);
+            .set_input(self.board_gpio_input | self.circuit_gpio_input | self.external_gpio_input);
     }
 
     /// Post-step settle: sync timer IRQ lines to NVIC.
@@ -482,17 +495,18 @@ impl Rp2040System {
         }
     }
 
-    /// Eagerly propagate merged GPIO input (board | external) so GPIO_IN
-    /// reads see changes before the next step_one().
+    /// Eagerly propagate merged GPIO input (board | circuit | external) so
+    /// GPIO_IN reads see changes before the next step_one().
     fn refresh_gpio_input(&mut self) {
-        let merged = self.board_gpio_input | self.external_gpio_input;
+        let merged = self.board_gpio_input | self.circuit_gpio_input | self.external_gpio_input;
         self.resolved_gpio.set_input(merged);
         let pin_levels = self.gpio_pin_level();
         self.sio.gpio.set_input(pin_levels);
     }
 
-    /// Inject external GPIO input (e.g., from test or external circuit).
-    /// This is the input seen on pins not driven by any peripheral (OE=0).
+    /// Inject test/CLI GPIO input. This layer is for manual injection in
+    /// tests and CLI tools. External circuit runtime uses
+    /// `set_circuit_gpio_input()` instead. Both layers are OR-merged.
     pub fn set_gpio_input(&mut self, value: u32) {
         self.external_gpio_input = value;
         self.refresh_gpio_input();
@@ -510,6 +524,14 @@ impl Rp2040System {
     ///   `system.update_board_gpio_input(1 << 24, 0);`
     pub fn update_board_gpio_input(&mut self, mask: u32, value: u32) {
         self.board_gpio_input = (self.board_gpio_input & !mask) | (value & mask);
+        self.refresh_gpio_input();
+    }
+
+    /// Set circuit-level GPIO input (from external circuit runtime).
+    /// This is a separate layer from external_gpio_input (test/CLI) and
+    /// board_gpio_input (fixed wiring). All three are OR-merged.
+    pub fn set_circuit_gpio_input(&mut self, value: u32) {
+        self.circuit_gpio_input = value;
         self.refresh_gpio_input();
     }
 
@@ -1378,5 +1400,112 @@ mod tests {
         let (off, wk) = pio_decode_alias(0x50203010, 0x50200000);
         assert_eq!(off, 0x010);
         assert_eq!(wk, WriteKind::Xor);
+    }
+
+    #[test]
+    fn pin_levels_output_enabled_returns_driven_value() {
+        let mut sys = Rp2040System::new();
+        // GPIO0: SIO output, driven high → pin level = 1
+        sys.io_bank0.write(0x40014004, 5); // FUNCSEL = SIO
+        sys.sio.gpio.set_oe(1);
+        sys.sio.gpio.set_out(1);
+        sys.resolve_gpio();
+        assert_eq!(sys.pin_levels() & 1, 1, "OE=1, OUT=1 → level high");
+
+        // GPIO0: SIO output, driven low → pin level = 0
+        sys.sio.gpio.set_out(0);
+        sys.resolve_gpio();
+        assert_eq!(sys.pin_levels() & 1, 0, "OE=1, OUT=0 → level low");
+    }
+
+    #[test]
+    fn pin_levels_input_only_returns_external_value() {
+        let mut sys = Rp2040System::new();
+        // GPIO3: OE=0, external input drives high
+        sys.set_gpio_input(1 << 3);
+        assert_eq!(
+            sys.pin_levels() & (1 << 3),
+            1 << 3,
+            "OE=0, input=1 → level high"
+        );
+    }
+
+    #[test]
+    fn three_layer_gpio_input_or_merge() {
+        let mut sys = Rp2040System::new();
+        // Board drives GPIO24 (VBUS sense)
+        sys.update_board_gpio_input(1 << 24, 1 << 24);
+        // Circuit drives GPIO15 (external button)
+        sys.set_circuit_gpio_input(1 << 15);
+        // Test/CLI drives GPIO0
+        sys.set_gpio_input(1 << 0);
+
+        // All three should be visible in resolved input
+        let input = sys.resolved_gpio.input();
+        assert!(input & (1 << 24) != 0, "board layer: GPIO24");
+        assert!(input & (1 << 15) != 0, "circuit layer: GPIO15");
+        assert!(input & (1 << 0) != 0, "external layer: GPIO0");
+
+        // Undriven pin should be low
+        assert!(input & (1 << 10) == 0, "undriven GPIO10");
+    }
+
+    #[test]
+    fn three_layer_merge_via_resolve_gpio() {
+        let mut sys = Rp2040System::new();
+        // Set up layers before resolve_gpio()
+        sys.update_board_gpio_input(1 << 20, 1 << 20);
+        sys.set_circuit_gpio_input(1 << 10);
+        sys.set_gpio_input(1 << 5);
+
+        // resolve_gpio() is called inside step_one(); simulate it directly
+        sys.resolve_gpio();
+
+        let input = sys.resolved_gpio.input();
+        assert!(input & (1 << 20) != 0, "board via resolve_gpio");
+        assert!(input & (1 << 10) != 0, "circuit via resolve_gpio");
+        assert!(input & (1 << 5) != 0, "external via resolve_gpio");
+    }
+
+    #[test]
+    fn overlapping_layers_or_merge_and_partial_clear() {
+        let mut sys = Rp2040System::new();
+        // Both circuit and external drive GPIO5
+        sys.set_circuit_gpio_input(1 << 5);
+        sys.set_gpio_input(1 << 5);
+
+        let input = sys.resolved_gpio.input();
+        assert!(input & (1 << 5) != 0, "both layers high");
+
+        // Clear circuit only — external still holds GPIO5 high
+        sys.set_circuit_gpio_input(0);
+        let input = sys.resolved_gpio.input();
+        assert!(
+            input & (1 << 5) != 0,
+            "external still holds GPIO5 high after circuit clear"
+        );
+
+        // Clear external too — now GPIO5 is low
+        sys.set_gpio_input(0);
+        let input = sys.resolved_gpio.input();
+        assert!(input & (1 << 5) == 0, "GPIO5 low after both layers cleared");
+    }
+
+    #[test]
+    fn circuit_gpio_input_independent_of_external() {
+        let mut sys = Rp2040System::new();
+        sys.set_circuit_gpio_input(1 << 5);
+        sys.set_gpio_input(1 << 6);
+
+        // Both visible
+        let input = sys.resolved_gpio.input();
+        assert!(input & (1 << 5) != 0);
+        assert!(input & (1 << 6) != 0);
+
+        // Clearing circuit layer doesn't affect external
+        sys.set_circuit_gpio_input(0);
+        let input = sys.resolved_gpio.input();
+        assert!(input & (1 << 5) == 0, "circuit cleared");
+        assert!(input & (1 << 6) != 0, "external preserved");
     }
 }
