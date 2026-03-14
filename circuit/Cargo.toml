@@ -1,0 +1,11 @@
+[package]
+name = "essiun-circuit"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = "1.0"
+
+[dev-dependencies]
+proptest = { workspace = true }
