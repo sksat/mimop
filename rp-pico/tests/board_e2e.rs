@@ -3,7 +3,7 @@
 //! These test board-specific behavior: LED observation via GPIO25,
 //! VBUS sense via GPIO24, and interaction between board and external GPIO layers.
 
-use essiun_pico::PicoSystem;
+use essiun_rp_pico::PicoSystem;
 
 /// Blinky: configure GPIO25 as SIO output, drive high, step, check LED.
 ///

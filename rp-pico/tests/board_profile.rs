@@ -1,5 +1,5 @@
-use essiun_pico::PicoMeta;
-use essiun_pico::PicoSystem;
+use essiun_rp_pico::PicoMeta;
+use essiun_rp_pico::PicoSystem;
 use essiun_rp2040::board::{BoardMeta, PinFunction};
 use std::collections::HashSet;
 

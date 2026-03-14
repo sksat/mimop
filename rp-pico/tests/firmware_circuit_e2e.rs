@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use essiun_circuit::device::DeviceType;
 use essiun_circuit::graph::{CircuitGraph, Connection, DeviceInstance};
 use essiun_core::time::Tick;
-use essiun_pico::PicoSystem;
+use essiun_rp_pico::PicoSystem;
 
 // --- Helpers ---
 
@@ -46,7 +46,7 @@ fn build_firmware_asm(name: &str) -> Option<Vec<u8>> {
     let ld_script = firmware_dir.join("minimal.ld");
 
     // Use a private temp dir to avoid racing with rp2040/tests/e2e.rs builds
-    let tmp = std::env::temp_dir().join(format!("essiun-pico-fw-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("essiun-rp-pico-fw-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).ok()?;
     let obj = tmp.join(format!("{}.o", name));
     let elf = tmp.join(format!("{}.elf", name));

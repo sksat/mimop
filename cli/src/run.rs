@@ -4,7 +4,7 @@ use clap::Args;
 use essiun_circuit::graph::CircuitGraph;
 use essiun_circuit::runtime::ExternalCircuit;
 use essiun_core::time::Tick;
-use essiun_pico::PicoSystem;
+use essiun_rp_pico::PicoSystem;
 use essiun_rp2040::system::Rp2040System;
 use essiun_xiao_rp2040::XiaoRp2040System;
 

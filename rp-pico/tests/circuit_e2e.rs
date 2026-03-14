@@ -3,7 +3,7 @@
 use essiun_circuit::device::DeviceType;
 use essiun_circuit::graph::{CircuitGraph, Connection, DeviceInstance};
 use essiun_circuit::runtime::DeviceState;
-use essiun_pico::{PicoCircuitError, PicoSystem};
+use essiun_rp_pico::{PicoCircuitError, PicoSystem};
 
 fn led(label: &str) -> DeviceInstance {
     DeviceInstance {

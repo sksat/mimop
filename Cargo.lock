@@ -169,7 +169,7 @@ dependencies = [
  "clap",
  "essiun-circuit",
  "essiun-core",
- "essiun-pico",
+ "essiun-rp-pico",
  "essiun-rp2040",
  "essiun-xiao-rp2040",
  "serde_json",
@@ -185,7 +185,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "essiun-pico"
+name = "essiun-rp-pico"
 version = "0.1.0"
 dependencies = [
  "essiun-circuit",
