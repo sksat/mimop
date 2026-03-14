@@ -1,0 +1,244 @@
+/// Low-overhead profiling counters for emulation hotpath instrumentation.
+///
+/// All fields are `u64` to avoid overflow in long-running sessions.
+/// Gated behind the `profile` feature — when disabled, the struct still
+/// exists but all increment methods compile to no-ops (zero overhead).
+#[derive(Debug, Clone, Default)]
+pub struct ProfileCounters {
+    /// Total scheduler steps (calls to `step_one()`).
+    #[cfg(feature = "profile")]
+    pub total_steps: u64,
+    /// CPU instruction executions.
+    #[cfg(feature = "profile")]
+    pub cpu_steps: u64,
+    /// Bus read operations (all widths).
+    #[cfg(feature = "profile")]
+    pub bus_reads: u64,
+    /// Bus write operations (all widths).
+    #[cfg(feature = "profile")]
+    pub bus_writes: u64,
+    /// GPIO resolve passes (30-pin loop).
+    #[cfg(feature = "profile")]
+    pub gpio_resolves: u64,
+    /// IRQ pending checks.
+    #[cfg(feature = "profile")]
+    pub irq_checks: u64,
+    /// IRQ entries (interrupt actually taken).
+    #[cfg(feature = "profile")]
+    pub irq_entries: u64,
+    /// Timer post-settle re-steps.
+    #[cfg(feature = "profile")]
+    pub timer_settles: u64,
+}
+
+impl ProfileCounters {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Reset all counters to zero.
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Return counters as a JSON string.
+    ///
+    /// When the `profile` feature is disabled, all values are 0.
+    pub fn to_json(&self) -> String {
+        #[cfg(feature = "profile")]
+        {
+            format!(
+                concat!(
+                    "{{",
+                    "\"total_steps\":{},",
+                    "\"cpu_steps\":{},",
+                    "\"bus_reads\":{},",
+                    "\"bus_writes\":{},",
+                    "\"gpio_resolves\":{},",
+                    "\"irq_checks\":{},",
+                    "\"irq_entries\":{},",
+                    "\"timer_settles\":{}",
+                    "}}"
+                ),
+                self.total_steps,
+                self.cpu_steps,
+                self.bus_reads,
+                self.bus_writes,
+                self.gpio_resolves,
+                self.irq_checks,
+                self.irq_entries,
+                self.timer_settles,
+            )
+        }
+        #[cfg(not(feature = "profile"))]
+        {
+            "{\"total_steps\":0,\"cpu_steps\":0,\"bus_reads\":0,\"bus_writes\":0,\"gpio_resolves\":0,\"irq_checks\":0,\"irq_entries\":0,\"timer_settles\":0}".to_string()
+        }
+    }
+
+    #[inline(always)]
+    pub fn inc_total_steps(&mut self) {
+        #[cfg(feature = "profile")]
+        {
+            self.total_steps += 1;
+        }
+    }
+
+    #[inline(always)]
+    pub fn inc_cpu_steps(&mut self) {
+        #[cfg(feature = "profile")]
+        {
+            self.cpu_steps += 1;
+        }
+    }
+
+    #[inline(always)]
+    pub fn inc_bus_reads(&mut self) {
+        #[cfg(feature = "profile")]
+        {
+            self.bus_reads += 1;
+        }
+    }
+
+    #[inline(always)]
+    pub fn inc_bus_writes(&mut self) {
+        #[cfg(feature = "profile")]
+        {
+            self.bus_writes += 1;
+        }
+    }
+
+    #[inline(always)]
+    pub fn inc_gpio_resolves(&mut self) {
+        #[cfg(feature = "profile")]
+        {
+            self.gpio_resolves += 1;
+        }
+    }
+
+    #[inline(always)]
+    pub fn inc_irq_checks(&mut self) {
+        #[cfg(feature = "profile")]
+        {
+            self.irq_checks += 1;
+        }
+    }
+
+    #[inline(always)]
+    pub fn inc_irq_entries(&mut self) {
+        #[cfg(feature = "profile")]
+        {
+            self.irq_entries += 1;
+        }
+    }
+
+    #[inline(always)]
+    pub fn inc_timer_settles(&mut self) {
+        #[cfg(feature = "profile")]
+        {
+            self.timer_settles += 1;
+        }
+    }
+}
+
+impl core::fmt::Display for ProfileCounters {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        #[cfg(feature = "profile")]
+        {
+            writeln!(f, "total_steps:    {}", self.total_steps)?;
+            writeln!(f, "cpu_steps:      {}", self.cpu_steps)?;
+            writeln!(f, "bus_reads:      {}", self.bus_reads)?;
+            writeln!(f, "bus_writes:     {}", self.bus_writes)?;
+            writeln!(f, "gpio_resolves:  {}", self.gpio_resolves)?;
+            writeln!(f, "irq_checks:     {}", self.irq_checks)?;
+            writeln!(f, "irq_entries:    {}", self.irq_entries)?;
+            write!(f, "timer_settles:  {}", self.timer_settles)?;
+        }
+        #[cfg(not(feature = "profile"))]
+        {
+            write!(f, "(profiling disabled — rebuild with `profile` feature)")?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_is_zero() {
+        let c = ProfileCounters::new();
+        #[cfg(feature = "profile")]
+        {
+            assert_eq!(c.total_steps, 0);
+            assert_eq!(c.cpu_steps, 0);
+            assert_eq!(c.bus_reads, 0);
+            assert_eq!(c.bus_writes, 0);
+            assert_eq!(c.gpio_resolves, 0);
+            assert_eq!(c.irq_checks, 0);
+            assert_eq!(c.irq_entries, 0);
+            assert_eq!(c.timer_settles, 0);
+        }
+        let _ = c;
+    }
+
+    #[test]
+    fn reset_clears_all() {
+        let mut c = ProfileCounters::new();
+        c.inc_total_steps();
+        c.inc_cpu_steps();
+        c.inc_bus_reads();
+        c.reset();
+        #[cfg(feature = "profile")]
+        {
+            assert_eq!(c.total_steps, 0);
+            assert_eq!(c.cpu_steps, 0);
+            assert_eq!(c.bus_reads, 0);
+        }
+        let _ = c;
+    }
+
+    #[test]
+    #[cfg(feature = "profile")]
+    fn display_format() {
+        let c = ProfileCounters {
+            total_steps: 1000,
+            cpu_steps: 1000,
+            bus_reads: 3000,
+            bus_writes: 500,
+            gpio_resolves: 1000,
+            irq_checks: 1000,
+            irq_entries: 2,
+            timer_settles: 1000,
+        };
+        let s = c.to_string();
+        assert!(s.contains("total_steps:    1000"));
+        assert!(s.contains("bus_reads:      3000"));
+    }
+
+    #[test]
+    fn increment_methods() {
+        let mut c = ProfileCounters::new();
+        c.inc_total_steps();
+        c.inc_cpu_steps();
+        c.inc_bus_reads();
+        c.inc_bus_writes();
+        c.inc_gpio_resolves();
+        c.inc_irq_checks();
+        c.inc_irq_entries();
+        c.inc_timer_settles();
+        #[cfg(feature = "profile")]
+        {
+            assert_eq!(c.total_steps, 1);
+            assert_eq!(c.cpu_steps, 1);
+            assert_eq!(c.bus_reads, 1);
+            assert_eq!(c.bus_writes, 1);
+            assert_eq!(c.gpio_resolves, 1);
+            assert_eq!(c.irq_checks, 1);
+            assert_eq!(c.irq_entries, 1);
+            assert_eq!(c.timer_settles, 1);
+        }
+        let _ = c;
+    }
+}

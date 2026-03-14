@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use clap::Args;
 use essiun_circuit::graph::CircuitGraph;
 use essiun_circuit::runtime::ExternalCircuit;
+use essiun_core::profile::ProfileCounters;
 use essiun_core::time::Tick;
 use essiun_rp_pico::PicoSystem;
 use essiun_rp2040::system::Rp2040System;
@@ -72,6 +73,10 @@ pub struct RunArgs {
     /// Press a button at startup (device index, can be repeated)
     #[arg(long)]
     pub press_button: Vec<usize>,
+
+    /// Print profiling counters after execution
+    #[arg(long)]
+    pub profile: bool,
 }
 
 pub fn parse_hex_u32(s: &str) -> Result<u32, String> {
@@ -111,6 +116,7 @@ pub struct RunResult {
     pub lr: u32,
     pub pc: u32,
     pub circuit_devices: Vec<CircuitDeviceInfo>,
+    pub profile: ProfileCounters,
 }
 
 // --- BoardSystem: CLI-local board abstraction ---
@@ -335,6 +341,7 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
         lr: soc.cpu.lr,
         pc: soc.cpu.pc,
         circuit_devices,
+        profile: soc.profile.clone(),
     };
 
     Ok(result)
@@ -527,6 +534,11 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
 
             if args.verbose {
                 output::print_summary(&result);
+            }
+
+            if args.profile {
+                eprintln!("--- Profile ---");
+                eprintln!("{}", result.profile);
             }
 
             if result.halted {

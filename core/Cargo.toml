@@ -3,6 +3,9 @@ name = "essiun-core"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+profile = []
+
 [dependencies]
 serde = { workspace = true }
 

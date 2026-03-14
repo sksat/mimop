@@ -95,4 +95,9 @@ impl EmulatorBridge {
     pub fn debug_summary(&self) -> String {
         self.system.debug_summary()
     }
+
+    /// Profiling counters as JSON string.
+    pub fn profile_json(&self) -> String {
+        self.system.profile_json()
+    }
 }

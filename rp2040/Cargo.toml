@@ -3,6 +3,9 @@ name = "essiun-rp2040"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+profile = ["essiun-core/profile"]
+
 [dependencies]
 essiun-core = { path = "../core" }
 object = { version = "0.38", default-features = false, features = ["read", "elf"] }
@@ -10,3 +13,8 @@ object = { version = "0.38", default-features = false, features = ["read", "elf"
 [dev-dependencies]
 essiun-testkit = { path = "../testkit" }
 proptest = { workspace = true }
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[[bench]]
+name = "step"
+harness = false

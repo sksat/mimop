@@ -1,5 +1,6 @@
 pub mod bus;
 pub mod event;
+pub mod profile;
 pub mod scheduler;
 pub mod time;
 pub mod trace;

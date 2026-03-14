@@ -7,6 +7,10 @@ edition = "2024"
 name = "essiun"
 path = "src/main.rs"
 
+[features]
+default = ["profile"]
+profile = ["essiun-core/profile", "essiun-rp-pico/profile", "essiun-xiao-rp2040/profile"]
+
 [dependencies]
 essiun-core = { path = "../core" }
 essiun-rp2040 = { path = "../rp2040" }

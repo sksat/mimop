@@ -1,4 +1,5 @@
 use essiun_core::bus::{BusAccessor, WriteKind};
+use essiun_core::profile::ProfileCounters;
 use essiun_core::scheduler::{SubsystemId, find_earliest_due};
 use essiun_core::time::{Tick, TickDelta};
 
@@ -42,6 +43,8 @@ pub struct Rp2040System {
     /// Kept separate from external_gpio_input to avoid collision between
     /// board fixed wiring and external circuit / test injection layers.
     board_gpio_input: u32,
+    /// Profiling counters for hotpath instrumentation.
+    pub profile: ProfileCounters,
     /// Circuit-level GPIO input (injected by external circuit runtime).
     /// Separate from external_gpio_input (test/CLI) and board_gpio_input (fixed wiring).
     /// All three layers are OR-merged in resolve_gpio().
@@ -77,6 +80,7 @@ impl Rp2040System {
             resolved_gpio: GpioState::new(),
             external_gpio_input: 0,
             board_gpio_input: 0,
+            profile: ProfileCounters::new(),
             circuit_gpio_input: 0,
             halted: false,
             halt_reason: None,
@@ -107,6 +111,7 @@ impl Rp2040System {
         if self.halted {
             return None;
         }
+        self.profile.inc_total_steps();
 
         // Build candidate list in SubsystemId order.
         // CPU is always due at current_tick.
@@ -157,6 +162,7 @@ impl Rp2040System {
         // 1. Always re-step timer to catch alarms armed by CPU this tick.
         //    timer.step() is idempotent for already-disarmed alarms.
         self.timer.step(self.current_tick);
+        self.profile.inc_timer_settles();
         // 2. Merge GPIO outputs from all sources, then propagate resolved
         //    pin levels back to SIO GPIO_IN so firmware reads see the
         //    same resolved state that PIO sees.
@@ -201,6 +207,7 @@ impl Rp2040System {
     }
 
     fn step_cpu(&mut self) {
+        self.profile.inc_cpu_steps();
         // Execute one instruction using a SystemBus wrapper
         let result = {
             let mut sys_bus = SystemBus {
@@ -217,6 +224,7 @@ impl Rp2040System {
                 stubs: &mut self.stubs,
                 clocks: &mut self.clocks,
                 current_tick: self.current_tick,
+                profile: &mut self.profile,
             };
             execute::execute_one(&mut self.cpu, &mut sys_bus, &MasterId::Cpu0)
         };
@@ -368,6 +376,7 @@ impl Rp2040System {
 
     /// Check for pending IRQs and enter exception if one is actionable.
     fn check_pending_irqs(&mut self) {
+        self.profile.inc_irq_checks();
         let current_priority = if self.cpu.mode == crate::cpu::ExecMode::Handler {
             // Simplified: use priority 0 when in handler (no nested tracking yet)
             0u16
@@ -379,6 +388,7 @@ impl Rp2040System {
             .nvic
             .highest_pending_irq(self.cpu.primask, current_priority)
         {
+            self.profile.inc_irq_entries();
             let _ = crate::cpu::exception::exception_entry(
                 &mut self.cpu,
                 &mut self.bus,
@@ -416,6 +426,7 @@ impl Rp2040System {
     /// func 5 = SIO (default after gpio_init), func 6 = PIO0, func 7 = PIO1.
     /// Reset default FUNCSEL is 0x1F (null) — treated as SIO for compatibility.
     fn resolve_gpio(&mut self) {
+        self.profile.inc_gpio_resolves();
         let sio_out = self.sio.gpio.out();
         let sio_oe = self.sio.gpio.oe();
         let pio0_out = self.pio0.gpio_out();
@@ -850,6 +861,7 @@ struct SystemBus<'a> {
     stubs: &'a mut Vec<StubPeripheral>,
     clocks: &'a mut ClocksStub,
     current_tick: Tick,
+    profile: &'a mut ProfileCounters,
 }
 
 impl<'a> SystemBus<'a> {
@@ -1058,6 +1070,7 @@ impl<'a> SystemBus<'a> {
 
 impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     fn read8(&mut self, ctx: &MasterId, address: u32) -> Result<u8, essiun_core::bus::BusError> {
+        self.profile.inc_bus_reads();
         // Try memory first
         if let Ok(v) = self.bus.read8(ctx, address) {
             return Ok(v);
@@ -1071,6 +1084,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     }
 
     fn read16(&mut self, ctx: &MasterId, address: u32) -> Result<u16, essiun_core::bus::BusError> {
+        self.profile.inc_bus_reads();
         if let Ok(v) = self.bus.read16(ctx, address) {
             return Ok(v);
         }
@@ -1082,6 +1096,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     }
 
     fn read32(&mut self, ctx: &MasterId, address: u32) -> Result<u32, essiun_core::bus::BusError> {
+        self.profile.inc_bus_reads();
         if let Ok(v) = self.bus.read32(ctx, address) {
             return Ok(v);
         }
@@ -1097,6 +1112,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         address: u32,
         value: u8,
     ) -> Result<(), essiun_core::bus::BusError> {
+        self.profile.inc_bus_writes();
         if self.bus.write8(ctx, address, value).is_ok() {
             return Ok(());
         }
@@ -1123,6 +1139,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         address: u32,
         value: u16,
     ) -> Result<(), essiun_core::bus::BusError> {
+        self.profile.inc_bus_writes();
         if self.bus.write16(ctx, address, value).is_ok() {
             return Ok(());
         }
@@ -1149,6 +1166,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         address: u32,
         value: u32,
     ) -> Result<(), essiun_core::bus::BusError> {
+        self.profile.inc_bus_writes();
         if self.bus.write32(ctx, address, value).is_ok() {
             return Ok(());
         }

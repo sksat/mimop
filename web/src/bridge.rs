@@ -150,6 +150,11 @@ impl BoardSystem {
     pub fn debug_summary(&self) -> String {
         self.soc().debug_summary()
     }
+
+    /// Return profiling counters as a JSON string.
+    pub fn profile_json(&self) -> String {
+        self.soc().profile.to_json()
+    }
 }
 
 #[cfg(test)]
