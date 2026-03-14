@@ -7,7 +7,8 @@ describe("computeNextBatch", () => {
   const currentBatchSize = 500_000;
 
   describe("unlimited mode", () => {
-    it("increases batch size by 10%", () => {
+    it("adapts batch to fill ~50ms wall time for maximum throughput", () => {
+      // 500K ticks in 10ms → 50K steps/ms → target batch = 50K * 50 = 2.5M
       const result = computeNextBatch({
         wallElapsedMs: 10,
         ticksExecuted: 500_000,
@@ -16,7 +17,7 @@ describe("computeNextBatch", () => {
         currentBatchSize,
       });
 
-      expect(result.batchSize).toBe(Math.round(currentBatchSize * 1.1));
+      expect(result.batchSize).toBe(2_500_000);
       expect(result.sleepMs).toBe(0);
     });
 
@@ -33,6 +34,7 @@ describe("computeNextBatch", () => {
     });
 
     it("clamps batch size to min 10K", () => {
+      // Very slow execution: 100 ticks in 10ms → 10 steps/ms → 10*50=500 → clamped to 10K
       const result = computeNextBatch({
         wallElapsedMs: 10,
         ticksExecuted: 100,
@@ -42,6 +44,19 @@ describe("computeNextBatch", () => {
       });
 
       expect(result.batchSize).toBe(10_000);
+    });
+
+    it("falls back to growth factor when no execution data available", () => {
+      const result = computeNextBatch({
+        wallElapsedMs: 0,
+        ticksExecuted: 0,
+        sysClkHz,
+        targetSpeed: "unlimited",
+        currentBatchSize,
+      });
+
+      expect(result.batchSize).toBe(Math.round(currentBatchSize * 1.5));
+      expect(result.sleepMs).toBe(0);
     });
   });
 
