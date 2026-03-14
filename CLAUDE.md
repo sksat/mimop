@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-essiun is a browser-based RP2040 / Raspberry Pi Pico emulator written in Rust, compiled to WebAssembly. The design document ([DESIGN.md](DESIGN.md), written in Japanese) is the primary source of truth for architecture and specifications.
+essiun is a browser-based RP2040 emulator written in Rust, compiled to WebAssembly. Initially targeting Raspberry Pi Pico, with support for other RP2040 boards (Seeeduino XIAO RP2040 etc.) and future multi-SoC expansion. The design document ([DESIGN.md](DESIGN.md), written in Japanese) is the primary source of truth for architecture and specifications.
 
 ## Development Principles
 
@@ -12,7 +12,7 @@ essiun is a browser-based RP2040 / Raspberry Pi Pico emulator written in Rust, c
 - **Correctness over performance**: Prioritize determinism and instruction-level correctness. Cycle-perfect optimization and JIT are deferred to later phases.
 - **Virtual time model**: All timing uses virtual time, not wall-clock. This ensures deterministic execution and enables deterministic replay for debugging and testing.
 - **AI Agent workflow**: The project is designed for Coding AI Agents. Small, well-specified test fixtures guide implementation. Break work into small diffs verifiable against existing tests.
-- **Phased implementation**: Follow the phase order in DESIGN.md (A→B→C→...). Phase A (test infrastructure) must be solid before Phase B (core emulation) begins.
+- **Phased implementation**: Implementation phases are organized by dependency, not serial order. See DESIGN.md §14 for the dependency graph and which phases can be worked on in parallel.
 - **Design review with nice-friend**: When planning architecture or test design, use the nice-friend skill to get an independent review from an external AI before proceeding. Don't make major design decisions in isolation.
 
 ## Architecture
@@ -20,10 +20,10 @@ essiun is a browser-based RP2040 / Raspberry Pi Pico emulator written in Rust, c
 ### System Layers
 
 1. **Emulation Core** — RP2040 SoC emulator (WebAssembly), interpreter-based initially
-2. **Board Profile** — Static Pico board definition (fixed wiring baked in at build time for performance)
+2. **Board Profile** — Static board definition (Pico, Seeeduino XIAO RP2040, etc.), fixed wiring baked in at build time
 3. **External Circuit** — User-defined GPIO connections compiled to a connection table at runtime
-4. **Frontend UI** — Browser-based circuit editor, waveform display
-5. **Hardware Backend** — probe-rs integration for real hardware (future)
+4. **Frontend UI** — Browser-based circuit editor, waveform display (Phase W)
+5. **Hardware Backend** — probe-rs/DAP integration for real hardware (Phase G)
 
 ### Key Abstractions
 
