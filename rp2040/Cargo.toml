@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 essiun-core = { path = "../core" }
-object = { version = "0.36", default-features = false, features = ["read", "elf"] }
+object = { version = "0.38", default-features = false, features = ["read", "elf"] }
 
 [dev-dependencies]
 essiun-testkit = { path = "../testkit" }
