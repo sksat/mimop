@@ -1,0 +1,19 @@
+import init, { EmulatorBridge } from "essiun-wasm";
+import wasmUrl from "essiun-wasm/essiun_wasm_bg.wasm?url";
+
+export type Board = "pico" | "xiao-rp2040";
+
+let initialized = false;
+
+export async function initWasm(): Promise<void> {
+  if (!initialized) {
+    await init({ module_or_path: wasmUrl });
+    initialized = true;
+  }
+}
+
+export function createEmulator(board: Board = "pico"): EmulatorBridge {
+  return new EmulatorBridge(board);
+}
+
+export { EmulatorBridge };

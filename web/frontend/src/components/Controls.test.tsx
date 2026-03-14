@@ -1,0 +1,104 @@
+import { render, screen, fireEvent } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { Controls } from "./Controls";
+
+const defaultProps = {
+  running: false,
+  loaded: true,
+  halted: false,
+  tick: 0,
+  sysClkHz: 125_000_000,
+  speed: undefined as number | undefined,
+  onRun: vi.fn(),
+  onPause: vi.fn(),
+  onStep: vi.fn(),
+};
+
+describe("Controls", () => {
+  it("shows Run button when not running", () => {
+    render(<Controls {...defaultProps} running={false} />);
+    expect(screen.getByText("Run")).toBeInTheDocument();
+    expect(screen.queryByText("Pause")).not.toBeInTheDocument();
+  });
+
+  it("shows Pause button when running", () => {
+    render(<Controls {...defaultProps} running={true} />);
+    expect(screen.getByText("Pause")).toBeInTheDocument();
+    expect(screen.queryByText("Run")).not.toBeInTheDocument();
+  });
+
+  it("Run button disabled when not loaded", () => {
+    render(<Controls {...defaultProps} loaded={false} />);
+    expect(screen.getByText("Run")).toBeDisabled();
+  });
+
+  it("Run button disabled when halted", () => {
+    render(<Controls {...defaultProps} halted={true} />);
+    expect(screen.getByText("Run")).toBeDisabled();
+  });
+
+  it("Run button enabled when loaded and not halted", () => {
+    render(<Controls {...defaultProps} loaded={true} halted={false} />);
+    expect(screen.getByText("Run")).toBeEnabled();
+  });
+
+  it("Step button disabled when running", () => {
+    render(<Controls {...defaultProps} running={true} />);
+    expect(screen.getByText("Step")).toBeDisabled();
+  });
+
+  it("Step button disabled when halted", () => {
+    render(<Controls {...defaultProps} halted={true} />);
+    expect(screen.getByText("Step")).toBeDisabled();
+  });
+
+  it("Step button disabled when not loaded", () => {
+    render(<Controls {...defaultProps} loaded={false} />);
+    expect(screen.getByText("Step")).toBeDisabled();
+  });
+
+  it("Step button enabled when loaded, not running, not halted", () => {
+    render(
+      <Controls {...defaultProps} loaded={true} running={false} halted={false} />,
+    );
+    expect(screen.getByText("Step")).toBeEnabled();
+  });
+
+  it("shows tick count with formatted time", () => {
+    render(<Controls {...defaultProps} tick={125_000} />);
+    // 125,000 ticks at 125MHz = 1ms
+    expect(screen.getByText(/125,000/)).toBeInTheDocument();
+    expect(screen.getByText(/1\.00 ms/)).toBeInTheDocument();
+  });
+
+  it("shows speed when provided", () => {
+    render(<Controls {...defaultProps} tick={1000} speed={0.005} />);
+    expect(screen.getByText(/5\.0‰ realtime/)).toBeInTheDocument();
+  });
+
+  it("hides speed when undefined", () => {
+    render(<Controls {...defaultProps} speed={undefined} />);
+    expect(screen.queryByText(/realtime/)).not.toBeInTheDocument();
+  });
+
+  it("calls onRun when Run clicked", () => {
+    const onRun = vi.fn();
+    render(<Controls {...defaultProps} onRun={onRun} />);
+    fireEvent.click(screen.getByText("Run"));
+    expect(onRun).toHaveBeenCalledOnce();
+  });
+
+  it("calls onPause when Pause clicked", () => {
+    const onPause = vi.fn();
+    render(<Controls {...defaultProps} running={true} onPause={onPause} />);
+    fireEvent.click(screen.getByText("Pause"));
+    expect(onPause).toHaveBeenCalledOnce();
+  });
+
+  it("calls onStep when Step clicked", () => {
+    const onStep = vi.fn();
+    render(<Controls {...defaultProps} onStep={onStep} />);
+    fireEvent.click(screen.getByText("Step"));
+    expect(onStep).toHaveBeenCalledOnce();
+  });
+});

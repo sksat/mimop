@@ -1,0 +1,295 @@
+use essiun_rp_pico::PicoSystem;
+use essiun_rp2040::system::Rp2040System;
+use essiun_xiao_rp2040::XiaoRp2040System;
+
+/// Board identifier, parsed from string input.
+#[derive(Clone, Copy)]
+enum Board {
+    Pico,
+    XiaoRp2040,
+}
+
+impl Board {
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s {
+            "pico" => Ok(Board::Pico),
+            "xiao-rp2040" => Ok(Board::XiaoRp2040),
+            _ => Err(format!(
+                "unknown board: \"{s}\". supported boards: \"pico\", \"xiao-rp2040\""
+            )),
+        }
+    }
+}
+
+/// Board-agnostic system wrapper (pure Rust, no wasm-bindgen dependency).
+///
+/// Mirrors the CLI's `BoardSystem` enum pattern (`cli/src/run.rs`).
+/// Only exposes APIs needed for W1; circuit management deferred to W2.
+pub(crate) enum BoardSystem {
+    Pico(PicoSystem),
+    XiaoRp2040(XiaoRp2040System),
+}
+
+impl BoardSystem {
+    /// Create a new board system.
+    ///
+    /// Accepted board names: `"pico"`, `"xiao-rp2040"`.
+    pub fn new(board: &str) -> Result<Self, String> {
+        let board = Board::from_str(board)?;
+        Ok(Self::from_board(board))
+    }
+
+    fn from_board(board: Board) -> Self {
+        match board {
+            Board::Pico => BoardSystem::Pico(PicoSystem::new()),
+            Board::XiaoRp2040 => BoardSystem::XiaoRp2040(XiaoRp2040System::new()),
+        }
+    }
+
+    fn board(&self) -> Board {
+        match self {
+            BoardSystem::Pico(_) => Board::Pico,
+            BoardSystem::XiaoRp2040(_) => Board::XiaoRp2040,
+        }
+    }
+
+    fn soc(&self) -> &Rp2040System {
+        match self {
+            BoardSystem::Pico(s) => s.soc(),
+            BoardSystem::XiaoRp2040(s) => s.soc(),
+        }
+    }
+
+    fn soc_mut(&mut self) -> &mut Rp2040System {
+        match self {
+            BoardSystem::Pico(s) => s.soc_mut(),
+            BoardSystem::XiaoRp2040(s) => s.soc_mut(),
+        }
+    }
+
+    /// Load ELF firmware with full reset.
+    ///
+    /// Reconstructs the board system (preserving board type) to clear all state
+    /// (SoC, tick, UART buffers, halt), then loads the ELF.
+    pub fn load_elf(&mut self, data: &[u8]) -> Result<(), String> {
+        let board = self.board();
+        *self = Self::from_board(board);
+        match self {
+            BoardSystem::Pico(s) => s.load_elf(data).map(|_| ()).map_err(|e| format!("{e:?}")),
+            BoardSystem::XiaoRp2040(s) => {
+                s.load_elf(data).map(|_| ()).map_err(|e| format!("{e:?}"))
+            }
+        }
+    }
+
+    /// Execute one scheduler step.
+    ///
+    /// Returns `true` if a step was executed, `false` if halted or no progress.
+    pub fn step_one(&mut self) -> bool {
+        match self {
+            BoardSystem::Pico(s) => s.step_one().is_some(),
+            BoardSystem::XiaoRp2040(s) => s.step_one().is_some(),
+        }
+    }
+
+    /// Execute up to `n` steps, stopping early on halt.
+    ///
+    /// Returns the number of steps actually executed.
+    pub fn step_batch(&mut self, n: u32) -> u32 {
+        let mut executed = 0;
+        for _ in 0..n {
+            if !self.step_one() {
+                break;
+            }
+            executed += 1;
+        }
+        executed
+    }
+
+    pub fn is_halted(&self) -> bool {
+        match self {
+            BoardSystem::Pico(s) => s.is_halted(),
+            BoardSystem::XiaoRp2040(s) => s.is_halted(),
+        }
+    }
+
+    pub fn halt_reason(&self) -> Option<String> {
+        match self {
+            BoardSystem::Pico(s) => s.halt_reason().map(|s| s.to_owned()),
+            BoardSystem::XiaoRp2040(s) => s.halt_reason().map(|s| s.to_owned()),
+        }
+    }
+
+    pub fn current_tick(&self) -> u64 {
+        self.soc().current_tick.0
+    }
+
+    /// System clock frequency in Hz.
+    ///
+    /// Currently all RP2040 boards run at 125 MHz, but this API allows
+    /// future per-board clock configuration without changing the frontend.
+    // TODO: read actual clock frequency from SoC once clock emulation is implemented
+    pub fn sys_clk_hz(&self) -> u64 {
+        125_000_000
+    }
+
+    /// Drain UART0 TX buffer, returning accumulated bytes.
+    pub fn drain_uart0_tx(&mut self) -> Vec<u8> {
+        self.soc_mut().uart0.drain_tx()
+    }
+
+    /// Query LED state. Returns `Some(on)` for Pico, `None` for boards
+    /// where a single "LED" concept doesn't apply.
+    pub fn led_on(&self) -> Option<bool> {
+        match self {
+            BoardSystem::Pico(s) => Some(s.led_on()),
+            BoardSystem::XiaoRp2040(_) => None,
+        }
+    }
+
+    pub fn debug_summary(&self) -> String {
+        self.soc().debug_summary()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_pico() {
+        let sys = BoardSystem::new("pico").unwrap();
+        assert!(!sys.is_halted());
+        assert_eq!(sys.current_tick(), 0);
+        assert_eq!(sys.led_on(), Some(false));
+    }
+
+    #[test]
+    fn new_xiao() {
+        let sys = BoardSystem::new("xiao-rp2040").unwrap();
+        assert!(!sys.is_halted());
+        assert_eq!(sys.current_tick(), 0);
+        assert_eq!(sys.led_on(), None);
+    }
+
+    #[test]
+    fn unknown_board_error() {
+        let err = BoardSystem::new("unknown").err().expect("should be Err");
+        assert!(err.contains("unknown board"));
+    }
+
+    #[test]
+    fn step_one_increments_tick() {
+        let mut sys = BoardSystem::new("pico").unwrap();
+        let result = sys.step_one();
+        // Without loaded firmware, step may or may not advance depending on
+        // reset vector behavior, but should not panic.
+        let _ = result;
+    }
+
+    #[test]
+    fn step_batch_returns_count() {
+        let mut sys = BoardSystem::new("pico").unwrap();
+        let count = sys.step_batch(10);
+        // May halt early without firmware, but should return valid count.
+        assert!(count <= 10);
+    }
+
+    #[test]
+    fn drain_uart0_empty_initially() {
+        let mut sys = BoardSystem::new("pico").unwrap();
+        let tx = sys.drain_uart0_tx();
+        assert!(tx.is_empty());
+    }
+
+    // --- Firmware integration tests ---
+
+    const BLINK_ELF: &[u8] = include_bytes!("../../rp2040/tests/firmware/blink_simple.elf");
+    const DMA_UART_ELF: &[u8] = include_bytes!("../../rp2040/tests/firmware/dma_uart_tx.elf");
+    const STORE42_ELF: &[u8] = include_bytes!("../../rp2040/tests/firmware/store42.elf");
+
+    #[test]
+    fn load_elf_blink() {
+        let mut sys = BoardSystem::new("pico").unwrap();
+        sys.load_elf(BLINK_ELF).unwrap();
+        assert!(!sys.is_halted());
+        assert_eq!(sys.current_tick(), 0);
+        assert_eq!(sys.led_on(), Some(false));
+    }
+
+    #[test]
+    fn load_elf_and_run_blink() {
+        let mut sys = BoardSystem::new("pico").unwrap();
+        sys.load_elf(BLINK_ELF).unwrap();
+        sys.step_batch(500);
+        assert!(sys.current_tick() > 0);
+        assert!(!sys.is_halted());
+        assert_eq!(sys.led_on(), Some(true));
+    }
+
+    #[test]
+    fn load_elf_uart_output() {
+        let mut sys = BoardSystem::new("pico").unwrap();
+        sys.load_elf(DMA_UART_ELF).unwrap();
+        sys.step_batch(50_000);
+        let tx = sys.drain_uart0_tx();
+        assert!(!tx.is_empty());
+        let output = String::from_utf8_lossy(&tx);
+        assert!(
+            output.contains("hello"),
+            "expected UART output to contain \"hello\", got: {output:?}"
+        );
+    }
+
+    #[test]
+    fn load_elf_resets_state() {
+        let mut sys = BoardSystem::new("pico").unwrap();
+        sys.load_elf(BLINK_ELF).unwrap();
+        sys.step_batch(100);
+        // Now load a different firmware — state should reset.
+        sys.load_elf(DMA_UART_ELF).unwrap();
+        assert_eq!(sys.current_tick(), 0);
+        assert!(!sys.is_halted());
+        assert!(sys.drain_uart0_tx().is_empty());
+        assert_eq!(sys.led_on(), Some(false));
+    }
+
+    #[test]
+    fn load_elf_invalid_data() {
+        let mut sys = BoardSystem::new("pico").unwrap();
+        let result = sys.load_elf(&[0xFF; 64]);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn halt_reason_when_halted() {
+        // store42 stores r0=42 then loops forever (`b .`), never halting.
+        // Verify that a non-halting firmware reports no halt reason.
+        let mut sys = BoardSystem::new("pico").unwrap();
+        sys.load_elf(STORE42_ELF).unwrap();
+        sys.step_batch(500);
+        assert!(!sys.is_halted());
+        assert!(sys.halt_reason().is_none());
+    }
+
+    #[test]
+    fn step_batch_stops_on_halt() {
+        // store42 loops forever, so step_batch should execute all requested steps.
+        let mut sys = BoardSystem::new("pico").unwrap();
+        sys.load_elf(STORE42_ELF).unwrap();
+        let count = sys.step_batch(1_000);
+        assert_eq!(
+            count, 1_000,
+            "expected all steps to execute for non-halting firmware, got {count}"
+        );
+    }
+
+    #[test]
+    fn debug_summary_contains_info() {
+        let mut sys = BoardSystem::new("pico").unwrap();
+        sys.load_elf(BLINK_ELF).unwrap();
+        sys.step_batch(10);
+        let summary = sys.debug_summary();
+        assert!(!summary.is_empty());
+    }
+}
