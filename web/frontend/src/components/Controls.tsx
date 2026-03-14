@@ -1,3 +1,5 @@
+import type { SpeedTarget } from "../worker/protocol";
+
 interface ControlsProps {
   running: boolean;
   loaded: boolean;
@@ -5,10 +7,20 @@ interface ControlsProps {
   tick: number;
   sysClkHz: number;
   speed: number | undefined;
+  targetSpeed: SpeedTarget;
   onRun: () => void;
   onPause: () => void;
   onStep: () => void;
+  onSetTargetSpeed: (target: SpeedTarget) => void;
 }
+
+const SPEED_OPTIONS: { label: string; value: string }[] = [
+  { label: "0.1x", value: "0.1" },
+  { label: "0.5x", value: "0.5" },
+  { label: "1x", value: "1" },
+  { label: "2x", value: "2" },
+  { label: "Unlimited", value: "unlimited" },
+];
 
 // TODO: sysClkHz will vary per board once clock configuration is emulated
 function formatTime(ticks: number, sysClkHz: number): string {
@@ -32,10 +44,14 @@ export function Controls({
   tick,
   sysClkHz,
   speed,
+  targetSpeed,
   onRun,
   onPause,
   onStep,
+  onSetTargetSpeed,
 }: ControlsProps) {
+  const selectValue = targetSpeed === "unlimited" ? "unlimited" : String(targetSpeed);
+
   return (
     <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
       {running ? (
@@ -48,6 +64,22 @@ export function Controls({
       <button onClick={onStep} disabled={!loaded || running || halted}>
         Step
       </button>
+      <label style={{ display: "flex", alignItems: "center", gap: 4 }}>
+        Speed:
+        <select
+          value={selectValue}
+          onChange={(e) => {
+            const v = e.target.value;
+            onSetTargetSpeed(v === "unlimited" ? "unlimited" : Number(v));
+          }}
+        >
+          {SPEED_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+      </label>
       <span style={{ fontFamily: "monospace", marginLeft: 8 }}>
         {tick.toLocaleString()} ticks ({formatTime(tick, sysClkHz)})
         {speed !== undefined && (

@@ -1,0 +1,173 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import type { WorkerCommand, WorkerEvent } from "./protocol";
+
+// Mock EmulatorBridge
+function createMockBridge(overrides: Partial<MockBridge> = {}) {
+  return {
+    load_elf: vi.fn(),
+    step_one: vi.fn(() => true),
+    step_batch: vi.fn((n: number) => n),
+    is_halted: vi.fn(() => false),
+    halt_reason: vi.fn(() => undefined as string | undefined),
+    current_tick: vi.fn(() => 0),
+    drain_uart0_tx_string: vi.fn(() => ""),
+    led_on: vi.fn(() => undefined as boolean | undefined),
+    sys_clk_hz: vi.fn(() => 125_000_000),
+    free: vi.fn(),
+    debug_summary: vi.fn(() => ""),
+    ...overrides,
+  };
+}
+type MockBridge = ReturnType<typeof createMockBridge>;
+
+// Import the handler factory (to be implemented)
+// The worker exports a createHandler function for testability
+import { createHandler } from "./emulator.worker";
+
+describe("emulator worker message handler", () => {
+  let posted: WorkerEvent[];
+  let postMessage: (event: WorkerEvent) => void;
+  let mockBridge: MockBridge;
+  let mockCreateEmulator: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    posted = [];
+    postMessage = (event: WorkerEvent) => posted.push(event);
+    mockBridge = createMockBridge();
+    mockCreateEmulator = vi.fn(() => mockBridge);
+  });
+
+  function handle(cmd: WorkerCommand) {
+    const handler = createHandler(postMessage, mockCreateEmulator);
+    handler(cmd);
+  }
+
+  // Use a fresh handler per test group that preserves state
+  function createTestHandler() {
+    return createHandler(postMessage, mockCreateEmulator);
+  }
+
+  describe("init command", () => {
+    it("creates an emulator and posts init_done", () => {
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+
+      expect(mockCreateEmulator).toHaveBeenCalledWith("pico");
+      expect(posted).toContainEqual({
+        type: "init_done",
+        sysClkHz: 125_000_000,
+      });
+    });
+
+    it("posts error for invalid board", () => {
+      mockCreateEmulator.mockImplementation(() => {
+        throw new Error("unknown board");
+      });
+      const handler = createTestHandler();
+      handler({ type: "init", board: "invalid" });
+
+      expect(posted).toContainEqual(
+        expect.objectContaining({ type: "error" }),
+      );
+    });
+  });
+
+  describe("load_elf command", () => {
+    it("loads ELF and posts load_done followed by state", () => {
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      posted.length = 0;
+
+      const data = new Uint8Array([1, 2, 3]);
+      handler({ type: "load_elf", data });
+
+      expect(mockBridge.load_elf).toHaveBeenCalledWith(data);
+      expect(posted).toContainEqual({ type: "load_done" });
+      // Should also send initial state after load
+      expect(posted).toContainEqual(
+        expect.objectContaining({ type: "state", running: false }),
+      );
+    });
+
+    it("posts error when load_elf fails", () => {
+      mockBridge.load_elf.mockImplementation(() => {
+        throw new Error("bad elf");
+      });
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      posted.length = 0;
+
+      handler({ type: "load_elf", data: new Uint8Array([0xff]) });
+
+      expect(posted).toContainEqual(
+        expect.objectContaining({ type: "error", message: expect.stringContaining("bad elf") }),
+      );
+    });
+
+    it("posts error when no emulator initialized", () => {
+      const handler = createTestHandler();
+      handler({ type: "load_elf", data: new Uint8Array([1]) });
+
+      expect(posted).toContainEqual(
+        expect.objectContaining({ type: "error" }),
+      );
+    });
+  });
+
+  describe("step command", () => {
+    it("executes one step and posts step_done", () => {
+      mockBridge.current_tick.mockReturnValue(42);
+      mockBridge.led_on.mockReturnValue(true);
+      mockBridge.is_halted.mockReturnValue(false);
+      mockBridge.halt_reason.mockReturnValue(undefined);
+
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      posted.length = 0;
+
+      handler({ type: "step" });
+
+      expect(mockBridge.step_one).toHaveBeenCalledOnce();
+      expect(posted).toContainEqual({
+        type: "step_done",
+        tick: 42,
+        ledOn: true,
+        halted: false,
+        haltReason: undefined,
+      });
+    });
+
+    it("drains UART on step and posts uart event", () => {
+      mockBridge.drain_uart0_tx_string.mockReturnValue("hello");
+
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      posted.length = 0;
+
+      handler({ type: "step" });
+
+      expect(posted).toContainEqual({ type: "uart", data: "hello" });
+    });
+
+    it("does not post uart event when empty", () => {
+      mockBridge.drain_uart0_tx_string.mockReturnValue("");
+
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      posted.length = 0;
+
+      handler({ type: "step" });
+
+      expect(posted.filter((e) => e.type === "uart")).toHaveLength(0);
+    });
+  });
+
+  describe("pause command", () => {
+    it("does not crash when not running", () => {
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      // Should not throw
+      handler({ type: "pause" });
+    });
+  });
+});

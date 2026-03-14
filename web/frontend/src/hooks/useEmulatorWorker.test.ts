@@ -1,0 +1,218 @@
+import { renderHook, act } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import type { WorkerEvent } from "../worker/protocol";
+
+// Mock the Worker constructor
+let mockWorker: {
+  postMessage: ReturnType<typeof vi.fn>;
+  terminate: ReturnType<typeof vi.fn>;
+  onmessage: ((e: MessageEvent<WorkerEvent>) => void) | null;
+};
+
+vi.mock("../worker/emulator.worker?worker", () => {
+  return {
+    default: class FakeWorker {
+      postMessage: ReturnType<typeof vi.fn>;
+      terminate: ReturnType<typeof vi.fn>;
+      onmessage: ((e: MessageEvent<WorkerEvent>) => void) | null;
+      constructor() {
+        this.postMessage = vi.fn();
+        this.terminate = vi.fn();
+        this.onmessage = null;
+        mockWorker = this;
+      }
+    },
+  };
+});
+
+import { useEmulatorWorker } from "./useEmulatorWorker";
+
+function simulateEvent(event: WorkerEvent) {
+  act(() => {
+    mockWorker.onmessage?.(new MessageEvent("message", { data: event }));
+  });
+}
+
+describe("useEmulatorWorker", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("starts with wasmReady=false", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    expect(result.current.wasmReady).toBe(false);
+  });
+
+  it("becomes wasmReady after 'ready' + 'init_done' events", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+
+    simulateEvent({ type: "ready" });
+    // Worker should have been sent an init command
+    expect(mockWorker.postMessage).toHaveBeenCalledWith({
+      type: "init",
+      board: "pico",
+    });
+
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    expect(result.current.wasmReady).toBe(true);
+    expect(result.current.sysClkHz).toBe(125_000_000);
+  });
+
+  it("sends load_elf command", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    const data = new Uint8Array([1, 2, 3]);
+    act(() => result.current.loadElf(data));
+
+    expect(mockWorker.postMessage).toHaveBeenCalledWith({
+      type: "load_elf",
+      data,
+    });
+  });
+
+  it("updates loaded on load_done", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    expect(result.current.loaded).toBe(false);
+    simulateEvent({ type: "load_done" });
+    expect(result.current.loaded).toBe(true);
+  });
+
+  it("sends run command", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    act(() => result.current.run());
+    expect(mockWorker.postMessage).toHaveBeenCalledWith({ type: "run" });
+  });
+
+  it("sends pause command", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    act(() => result.current.pause());
+    expect(mockWorker.postMessage).toHaveBeenCalledWith({ type: "pause" });
+  });
+
+  it("sends step command", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    act(() => result.current.step());
+    expect(mockWorker.postMessage).toHaveBeenCalledWith({ type: "step" });
+  });
+
+  it("updates state on state event", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    simulateEvent({
+      type: "state",
+      tick: 42000,
+      ledOn: true,
+      halted: false,
+      haltReason: undefined,
+      running: true,
+      speed: 0.5,
+      targetSpeed: "unlimited",
+    });
+
+    expect(result.current.tick).toBe(42000);
+    expect(result.current.ledOn).toBe(true);
+    expect(result.current.running).toBe(true);
+    expect(result.current.speed).toBe(0.5);
+  });
+
+  it("accumulates UART output", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    simulateEvent({ type: "uart", data: "hello" });
+    expect(result.current.uartOutput).toBe("hello");
+
+    simulateEvent({ type: "uart", data: " world" });
+    expect(result.current.uartOutput).toBe("hello world");
+  });
+
+  it("updates state on step_done", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    simulateEvent({
+      type: "step_done",
+      tick: 1,
+      ledOn: false,
+      halted: false,
+      haltReason: undefined,
+    });
+
+    expect(result.current.tick).toBe(1);
+    expect(result.current.ledOn).toBe(false);
+  });
+
+  it("sets error on error event", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    simulateEvent({ type: "error", message: "something broke" });
+    expect(result.current.error).toBe("something broke");
+  });
+
+  it("sends set_speed command", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    act(() => result.current.setTargetSpeed(1.0));
+    expect(mockWorker.postMessage).toHaveBeenCalledWith({
+      type: "set_speed",
+      target: 1.0,
+    });
+  });
+
+  it("resets state on loadElf (new firmware load)", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    // Simulate some state
+    simulateEvent({ type: "uart", data: "old output" });
+    simulateEvent({
+      type: "state",
+      tick: 1000,
+      ledOn: true,
+      halted: false,
+      haltReason: undefined,
+      running: true,
+      speed: 0.5,
+      targetSpeed: "unlimited",
+    });
+
+    // Load new ELF
+    act(() => result.current.loadElf(new Uint8Array([1])));
+
+    // UART should be cleared immediately on load
+    expect(result.current.uartOutput).toBe("");
+  });
+
+  it("terminates worker on unmount", () => {
+    const { unmount } = renderHook(() => useEmulatorWorker("pico"));
+    unmount();
+    expect(mockWorker.terminate).toHaveBeenCalled();
+  });
+});

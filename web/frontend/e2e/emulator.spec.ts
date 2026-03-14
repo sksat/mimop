@@ -149,4 +149,16 @@ test.describe("Emulator Web UI", () => {
     // Speed indicator should appear after ~500ms measurement interval
     await expect(page.getByText(/realtime/)).toBeVisible({ timeout: 3000 });
   });
+
+  test("speed selector is visible with default 'Unlimited'", async ({ page }) => {
+    const select = page.getByRole("combobox", { name: /speed/i });
+    await expect(select).toBeVisible();
+    await expect(select).toHaveValue("unlimited");
+  });
+
+  test("changing speed selector updates value", async ({ page }) => {
+    const select = page.getByRole("combobox", { name: /speed/i });
+    await select.selectOption("1");
+    await expect(select).toHaveValue("1");
+  });
 });

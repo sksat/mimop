@@ -1,6 +1,7 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
 import { Controls } from "./Controls";
+import type { SpeedTarget } from "../worker/protocol";
 
 const defaultProps = {
   running: false,
@@ -9,9 +10,11 @@ const defaultProps = {
   tick: 0,
   sysClkHz: 125_000_000,
   speed: undefined as number | undefined,
+  targetSpeed: "unlimited" as SpeedTarget,
   onRun: vi.fn(),
   onPause: vi.fn(),
   onStep: vi.fn(),
+  onSetTargetSpeed: vi.fn(),
 };
 
 describe("Controls", () => {
@@ -100,5 +103,46 @@ describe("Controls", () => {
     render(<Controls {...defaultProps} onStep={onStep} />);
     fireEvent.click(screen.getByText("Step"));
     expect(onStep).toHaveBeenCalledOnce();
+  });
+
+  describe("speed selector", () => {
+    it("renders speed selector with options", () => {
+      render(<Controls {...defaultProps} />);
+      const select = screen.getByRole("combobox", { name: /speed/i });
+      expect(select).toBeInTheDocument();
+    });
+
+    it("shows 'Unlimited' as default selected", () => {
+      render(<Controls {...defaultProps} targetSpeed="unlimited" />);
+      const select = screen.getByRole("combobox", { name: /speed/i }) as HTMLSelectElement;
+      expect(select.value).toBe("unlimited");
+    });
+
+    it("shows '1x' when targetSpeed is 1", () => {
+      render(<Controls {...defaultProps} targetSpeed={1} />);
+      const select = screen.getByRole("combobox", { name: /speed/i }) as HTMLSelectElement;
+      expect(select.value).toBe("1");
+    });
+
+    it("calls onSetTargetSpeed when changed to 1x", () => {
+      const onSetTargetSpeed = vi.fn();
+      render(<Controls {...defaultProps} onSetTargetSpeed={onSetTargetSpeed} />);
+      const select = screen.getByRole("combobox", { name: /speed/i });
+      fireEvent.change(select, { target: { value: "1" } });
+      expect(onSetTargetSpeed).toHaveBeenCalledWith(1);
+    });
+
+    it("calls onSetTargetSpeed with 'unlimited' when selected", () => {
+      const onSetTargetSpeed = vi.fn();
+      render(<Controls {...defaultProps} targetSpeed={1} onSetTargetSpeed={onSetTargetSpeed} />);
+      const select = screen.getByRole("combobox", { name: /speed/i });
+      fireEvent.change(select, { target: { value: "unlimited" } });
+      expect(onSetTargetSpeed).toHaveBeenCalledWith("unlimited");
+    });
+
+    it("shows target speed label when not unlimited", () => {
+      render(<Controls {...defaultProps} targetSpeed={1} speed={0.8} tick={1000} />);
+      expect(screen.getByText(/realtime/)).toBeInTheDocument();
+    });
   });
 });
