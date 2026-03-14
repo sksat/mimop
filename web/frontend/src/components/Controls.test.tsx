@@ -75,8 +75,8 @@ describe("Controls", () => {
   });
 
   it("shows speed when provided", () => {
-    render(<Controls {...defaultProps} tick={1000} speed={0.005} />);
-    expect(screen.getByText(/5\.0‰ realtime/)).toBeInTheDocument();
+    render(<Controls {...defaultProps} tick={1000} speed={0.05} />);
+    expect(screen.getByText(/5\.0% realtime/)).toBeInTheDocument();
   });
 
   it("hides speed when undefined", () => {

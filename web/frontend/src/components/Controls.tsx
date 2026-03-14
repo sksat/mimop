@@ -33,7 +33,8 @@ function formatTime(ticks: number, sysClkHz: number): string {
 
 function formatSpeed(speed: number): string {
   if (speed >= 1) return `${speed.toFixed(1)}x`;
-  if (speed >= 0.001) return `${(speed * 1000).toFixed(1)}‰`;
+  if (speed >= 0.01) return `${(speed * 100).toFixed(1)}%`;
+  if (speed >= 0.0001) return `${(speed * 100).toFixed(3)}%`;
   return `${speed.toExponential(1)}x`;
 }
 
