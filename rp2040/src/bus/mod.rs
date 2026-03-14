@@ -82,26 +82,20 @@ impl SimpleBus {
     }
 
     fn find_memory(&self, address: u32) -> Option<&FlatMemory> {
-        if self.rom.contains(address) {
-            Some(&self.rom)
-        } else if self.xip.contains(address) {
-            Some(&self.xip)
-        } else if self.sram.contains(address) {
-            Some(&self.sram)
-        } else {
-            None
+        match address >> 28 {
+            0x0 => self.rom.contains(address).then_some(&self.rom),
+            0x1 => self.xip.contains(address).then_some(&self.xip),
+            0x2 => self.sram.contains(address).then_some(&self.sram),
+            _ => None,
         }
     }
 
     fn find_memory_mut(&mut self, address: u32) -> Option<&mut FlatMemory> {
-        if self.rom.contains(address) {
-            Some(&mut self.rom)
-        } else if self.xip.contains(address) {
-            Some(&mut self.xip)
-        } else if self.sram.contains(address) {
-            Some(&mut self.sram)
-        } else {
-            None
+        match address >> 28 {
+            0x0 => self.rom.contains(address).then_some(&mut self.rom),
+            0x1 => self.xip.contains(address).then_some(&mut self.xip),
+            0x2 => self.sram.contains(address).then_some(&mut self.sram),
+            _ => None,
         }
     }
 
