@@ -1,0 +1,9 @@
+[package]
+name = "essiun-xiao-rp2040"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+essiun-rp2040 = { path = "../rp2040" }
+essiun-core = { path = "../core" }
+essiun-circuit = { path = "../circuit" }

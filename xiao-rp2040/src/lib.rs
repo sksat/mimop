@@ -1,0 +1,324 @@
+//! Seeeduino XIAO RP2040 board profile for the essiun RP2040 emulator.
+//!
+//! This crate provides `XiaoRp2040System`, a board-level wrapper around `Rp2040System`
+//! with XIAO-specific fixed wiring: 3-color LED (active-low) on GPIO17/16/25,
+//! NeoPixel on GPIO11(power)/GPIO12(data), 14-pin header mapping, and BOOTSEL state.
+//!
+//! Runtime behavior (LED observation, NeoPixel state) is owned by `XiaoRp2040System`,
+//! NOT by the shared `BoardMeta` trait — different boards implement these
+//! differently (e.g., Pico has single LED on GPIO25, XIAO has 3 + NeoPixel).
+
+pub use essiun_circuit as circuit;
+pub use essiun_core::time::Tick;
+pub use essiun_rp2040 as rp2040;
+
+use essiun_circuit::compile::CompileError;
+use essiun_circuit::graph::CircuitGraph;
+use essiun_circuit::runtime::{ExternalCircuit, RuntimeError};
+use essiun_rp2040::board::{BoardMeta, PinFunction, PinMapping};
+use essiun_rp2040::system::Rp2040System;
+
+// --- XIAO RP2040 constants ---
+
+/// Red LED GPIO (active-low).
+const LED_RED_GPIO: u8 = 17;
+/// Green LED GPIO (active-low).
+const LED_GREEN_GPIO: u8 = 16;
+/// Blue LED GPIO (active-low).
+const LED_BLUE_GPIO: u8 = 25;
+/// NeoPixel power control GPIO (active-high).
+const NEOPIXEL_POWER_GPIO: u8 = 11;
+/// NeoPixel data GPIO.
+const NEOPIXEL_DATA_GPIO: u8 = 12;
+
+// --- XiaoRp2040Meta: static board metadata ---
+
+/// Static metadata for the Seeeduino XIAO RP2040 board.
+pub struct XiaoRp2040Meta;
+
+impl BoardMeta for XiaoRp2040Meta {
+    const NAME: &'static str = "Seeeduino XIAO RP2040";
+    const FLASH_SIZE: usize = 2 * 1024 * 1024; // 2MB
+
+    // XIAO RP2040 14-pin header mapping (from Seeed Studio wiki/schematic).
+    // Physical pins 1-14: D0-D10 (GPIO), then 3V3, GND, 5V.
+    const PIN_MAP: &'static [PinMapping] = &[
+        PinMapping {
+            physical_pin: 1,
+            function: PinFunction::GpioAdc(26, 0),
+        }, // D0/A0
+        PinMapping {
+            physical_pin: 2,
+            function: PinFunction::GpioAdc(27, 1),
+        }, // D1/A1
+        PinMapping {
+            physical_pin: 3,
+            function: PinFunction::GpioAdc(28, 2),
+        }, // D2/A2
+        PinMapping {
+            physical_pin: 4,
+            function: PinFunction::GpioAdc(29, 3),
+        }, // D3/A3
+        PinMapping {
+            physical_pin: 5,
+            function: PinFunction::Gpio(6),
+        }, // D4/SDA
+        PinMapping {
+            physical_pin: 6,
+            function: PinFunction::Gpio(7),
+        }, // D5/SCL
+        PinMapping {
+            physical_pin: 7,
+            function: PinFunction::Gpio(0),
+        }, // D6/TX
+        PinMapping {
+            physical_pin: 8,
+            function: PinFunction::Gpio(1),
+        }, // D7/RX
+        PinMapping {
+            physical_pin: 9,
+            function: PinFunction::Gpio(2),
+        }, // D8/SCK
+        PinMapping {
+            physical_pin: 10,
+            function: PinFunction::Gpio(4),
+        }, // D9/MISO
+        PinMapping {
+            physical_pin: 11,
+            function: PinFunction::Gpio(3),
+        }, // D10/MOSI
+        PinMapping {
+            physical_pin: 12,
+            function: PinFunction::Power3v3,
+        },
+        PinMapping {
+            physical_pin: 13,
+            function: PinFunction::Gnd,
+        },
+        PinMapping {
+            physical_pin: 14,
+            function: PinFunction::Vbus,
+        }, // 5V (USB VBUS)
+    ];
+}
+
+// --- XiaoRp2040System error types ---
+
+/// Error from circuit-related operations on XiaoRp2040System.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum XiaoRp2040CircuitError {
+    /// No circuit is currently loaded.
+    NoCircuitLoaded,
+    /// Circuit compilation failed.
+    Compile(CompileError),
+    /// Runtime operation failed on the loaded circuit.
+    Runtime(RuntimeError),
+}
+
+impl From<CompileError> for XiaoRp2040CircuitError {
+    fn from(e: CompileError) -> Self {
+        XiaoRp2040CircuitError::Compile(e)
+    }
+}
+
+impl From<RuntimeError> for XiaoRp2040CircuitError {
+    fn from(e: RuntimeError) -> Self {
+        XiaoRp2040CircuitError::Runtime(e)
+    }
+}
+
+// --- XiaoRp2040System: board-level runtime wrapper ---
+
+/// Seeeduino XIAO RP2040 board system.
+///
+/// Wraps `Rp2040System` with XIAO-specific runtime state and behavior:
+/// - 3-color LED observation via resolved GPIO17/16/25 (active-low)
+/// - NeoPixel power/data observation via GPIO11/12
+/// - BOOTSEL button state (stored, no SoC effect yet)
+///
+/// Uses explicit delegation (not `Deref`) to maintain board-level boundary.
+/// `soc()` / `soc_mut()` provide escape hatches for direct SoC access.
+pub struct XiaoRp2040System {
+    system: Rp2040System,
+    bootsel_pressed: bool,
+    circuit: Option<ExternalCircuit>,
+}
+
+impl XiaoRp2040System {
+    pub fn new() -> Self {
+        Self {
+            system: Rp2040System::new(),
+            bootsel_pressed: false,
+            circuit: None,
+        }
+    }
+
+    // --- XIAO-specific queries ---
+
+    /// Query red LED state. Active-low: LED is on when GPIO17 is output-enabled and driven LOW.
+    pub fn led_red_on(&self) -> bool {
+        let gpio = &self.system.resolved_gpio;
+        gpio.pin_oe(LED_RED_GPIO) && !gpio.pin_out(LED_RED_GPIO)
+    }
+
+    /// Query green LED state. Active-low: LED is on when GPIO16 is output-enabled and driven LOW.
+    pub fn led_green_on(&self) -> bool {
+        let gpio = &self.system.resolved_gpio;
+        gpio.pin_oe(LED_GREEN_GPIO) && !gpio.pin_out(LED_GREEN_GPIO)
+    }
+
+    /// Query blue LED state. Active-low: LED is on when GPIO25 is output-enabled and driven LOW.
+    pub fn led_blue_on(&self) -> bool {
+        let gpio = &self.system.resolved_gpio;
+        gpio.pin_oe(LED_BLUE_GPIO) && !gpio.pin_out(LED_BLUE_GPIO)
+    }
+
+    /// Query NeoPixel power state. Active-high: power is on when GPIO11 is output-enabled and HIGH.
+    pub fn neopixel_power_on(&self) -> bool {
+        self.system
+            .resolved_gpio
+            .is_output_high(NEOPIXEL_POWER_GPIO)
+    }
+
+    /// Query NeoPixel data line state. HIGH when GPIO12 is output-enabled and driven HIGH.
+    pub fn neopixel_data_high(&self) -> bool {
+        self.system.resolved_gpio.is_output_high(NEOPIXEL_DATA_GPIO)
+    }
+
+    /// Query BOOTSEL button state.
+    /// Phase M: stored boolean only, no SoC-visible effect.
+    pub fn bootsel_pressed(&self) -> bool {
+        self.bootsel_pressed
+    }
+
+    // --- XIAO-specific setters ---
+
+    /// Set BOOTSEL button state.
+    /// Phase M: stored boolean only, no SoC-visible effect.
+    pub fn set_bootsel(&mut self, pressed: bool) {
+        self.bootsel_pressed = pressed;
+    }
+
+    // --- Circuit management ---
+
+    /// Load an external circuit from a graph definition.
+    ///
+    /// Compiles the graph, sets circuit GPIO input from button states,
+    /// and synchronizes LED states from current SoC pin levels.
+    ///
+    /// On success, replaces any previously loaded circuit.
+    /// On failure, the previous circuit (if any) is preserved.
+    pub fn load_circuit(&mut self, graph: &CircuitGraph) -> Result<(), XiaoRp2040CircuitError> {
+        let mut circuit = ExternalCircuit::new(graph)?;
+        let input = circuit.compute_gpio_input();
+        self.system.set_circuit_gpio_input(input);
+        circuit.propagate_output(self.system.pin_levels());
+        self.circuit = Some(circuit);
+        Ok(())
+    }
+
+    /// Unload the current external circuit, resetting circuit GPIO input to 0.
+    pub fn unload_circuit(&mut self) {
+        self.circuit = None;
+        self.system.set_circuit_gpio_input(0);
+    }
+
+    /// Press a button in the external circuit.
+    pub fn press_button(&mut self, device_index: usize) -> Result<(), XiaoRp2040CircuitError> {
+        let circuit = self
+            .circuit
+            .as_mut()
+            .ok_or(XiaoRp2040CircuitError::NoCircuitLoaded)?;
+        circuit.set_button(device_index, true)?;
+        self.system
+            .set_circuit_gpio_input(circuit.compute_gpio_input());
+        Ok(())
+    }
+
+    /// Release a button in the external circuit.
+    pub fn release_button(&mut self, device_index: usize) -> Result<(), XiaoRp2040CircuitError> {
+        let circuit = self
+            .circuit
+            .as_mut()
+            .ok_or(XiaoRp2040CircuitError::NoCircuitLoaded)?;
+        circuit.set_button(device_index, false)?;
+        self.system
+            .set_circuit_gpio_input(circuit.compute_gpio_input());
+        Ok(())
+    }
+
+    /// Read-only access to the external circuit, if loaded.
+    pub fn circuit(&self) -> Option<&ExternalCircuit> {
+        self.circuit.as_ref()
+    }
+
+    // --- SoC access ---
+
+    /// Read-only access to the underlying SoC system.
+    pub fn soc(&self) -> &Rp2040System {
+        &self.system
+    }
+
+    /// Mutable access to the underlying SoC system.
+    /// Escape hatch: board state consistency is the caller's responsibility.
+    pub fn soc_mut(&mut self) -> &mut Rp2040System {
+        &mut self.system
+    }
+
+    // --- Delegated SoC methods ---
+
+    pub fn load_elf(
+        &mut self,
+        elf_data: &[u8],
+    ) -> Result<essiun_rp2040::elf::ElfLoadResult, essiun_rp2040::elf::ElfError> {
+        self.system.load_elf(elf_data)
+    }
+
+    pub fn step_one(&mut self) -> Option<Tick> {
+        let tick = self.system.step_one();
+        if let Some(circuit) = &mut self.circuit {
+            circuit.propagate_output(self.system.pin_levels());
+        }
+        tick
+    }
+
+    pub fn run_until(&mut self, limit: Tick) {
+        while self.system.current_tick < limit && !self.system.is_halted() {
+            if self.step_one().is_none() {
+                break;
+            }
+        }
+    }
+
+    pub fn run_until_with<F>(&mut self, limit: Tick, mut observer: F)
+    where
+        F: FnMut(&XiaoRp2040System),
+    {
+        while self.system.current_tick < limit && !self.system.is_halted() {
+            if self.step_one().is_none() {
+                break;
+            }
+            observer(self);
+        }
+    }
+
+    pub fn is_halted(&self) -> bool {
+        self.system.is_halted()
+    }
+
+    pub fn halt_reason(&self) -> Option<&str> {
+        self.system.halt_reason()
+    }
+
+    /// Inject test/CLI GPIO input. Does NOT conflict with circuit-level
+    /// GPIO input (separate layers, OR-merged).
+    pub fn set_gpio_input(&mut self, value: u32) {
+        self.system.set_gpio_input(value);
+    }
+}
+
+impl Default for XiaoRp2040System {
+    fn default() -> Self {
+        Self::new()
+    }
+}

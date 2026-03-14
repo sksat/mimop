@@ -7,6 +7,7 @@ members = [
     "pico",
     "rp2040",
     "testkit",
+    "xiao-rp2040",
 ]
 
 [workspace.dependencies]

@@ -171,6 +171,7 @@ dependencies = [
  "essiun-core",
  "essiun-pico",
  "essiun-rp2040",
+ "essiun-xiao-rp2040",
  "serde_json",
 ]
 
@@ -209,6 +210,15 @@ dependencies = [
  "essiun-core",
  "serde",
  "toml",
+]
+
+[[package]]
+name = "essiun-xiao-rp2040"
+version = "0.1.0"
+dependencies = [
+ "essiun-circuit",
+ "essiun-core",
+ "essiun-rp2040",
 ]
 
 [[package]]

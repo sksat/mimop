@@ -2,16 +2,32 @@ use std::path::PathBuf;
 
 use clap::Args;
 use essiun_circuit::graph::CircuitGraph;
+use essiun_circuit::runtime::ExternalCircuit;
 use essiun_core::time::Tick;
 use essiun_pico::PicoSystem;
 use essiun_rp2040::system::Rp2040System;
+use essiun_xiao_rp2040::XiaoRp2040System;
 
 use crate::output;
+
+/// Board selection for the emulator.
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum Board {
+    /// Raspberry Pi Pico
+    Pico,
+    /// Seeeduino XIAO RP2040
+    #[value(name = "xiao-rp2040")]
+    XiaoRp2040,
+}
 
 #[derive(Args, Clone)]
 pub struct RunArgs {
     /// Firmware file (ELF, raw binary, or UF2)
     pub firmware: PathBuf,
+
+    /// Board to emulate
+    #[arg(long, value_enum, default_value_t = Board::Pico)]
+    pub board: Board,
 
     /// Stop after N scheduler steps
     #[arg(long)]
@@ -97,12 +113,93 @@ pub struct RunResult {
     pub circuit_devices: Vec<CircuitDeviceInfo>,
 }
 
+// --- BoardSystem: CLI-local board abstraction ---
+
+/// CLI-local enum that wraps board-specific System types.
+/// Absorbs type differences so `execute()` doesn't need board-specific branches.
+enum BoardSystem {
+    Pico(PicoSystem),
+    XiaoRp2040(XiaoRp2040System),
+}
+
+impl BoardSystem {
+    fn new(board: Board) -> Self {
+        match board {
+            Board::Pico => BoardSystem::Pico(PicoSystem::new()),
+            Board::XiaoRp2040 => BoardSystem::XiaoRp2040(XiaoRp2040System::new()),
+        }
+    }
+
+    fn soc(&self) -> &Rp2040System {
+        match self {
+            BoardSystem::Pico(s) => s.soc(),
+            BoardSystem::XiaoRp2040(s) => s.soc(),
+        }
+    }
+
+    fn soc_mut(&mut self) -> &mut Rp2040System {
+        match self {
+            BoardSystem::Pico(s) => s.soc_mut(),
+            BoardSystem::XiaoRp2040(s) => s.soc_mut(),
+        }
+    }
+
+    fn step_one(&mut self) -> Option<Tick> {
+        match self {
+            BoardSystem::Pico(s) => s.step_one(),
+            BoardSystem::XiaoRp2040(s) => s.step_one(),
+        }
+    }
+
+    fn run_until(&mut self, limit: Tick) {
+        match self {
+            BoardSystem::Pico(s) => s.run_until(limit),
+            BoardSystem::XiaoRp2040(s) => s.run_until(limit),
+        }
+    }
+
+    fn is_halted(&self) -> bool {
+        match self {
+            BoardSystem::Pico(s) => s.is_halted(),
+            BoardSystem::XiaoRp2040(s) => s.is_halted(),
+        }
+    }
+
+    fn set_gpio_input(&mut self, value: u32) {
+        match self {
+            BoardSystem::Pico(s) => s.set_gpio_input(value),
+            BoardSystem::XiaoRp2040(s) => s.set_gpio_input(value),
+        }
+    }
+
+    fn load_circuit(&mut self, graph: &CircuitGraph) -> Result<(), String> {
+        match self {
+            BoardSystem::Pico(s) => s.load_circuit(graph).map_err(|e| format!("{:?}", e)),
+            BoardSystem::XiaoRp2040(s) => s.load_circuit(graph).map_err(|e| format!("{:?}", e)),
+        }
+    }
+
+    fn press_button(&mut self, idx: usize) -> Result<(), String> {
+        match self {
+            BoardSystem::Pico(s) => s.press_button(idx).map_err(|e| format!("{:?}", e)),
+            BoardSystem::XiaoRp2040(s) => s.press_button(idx).map_err(|e| format!("{:?}", e)),
+        }
+    }
+
+    fn circuit(&self) -> Option<&ExternalCircuit> {
+        match self {
+            BoardSystem::Pico(s) => s.circuit(),
+            BoardSystem::XiaoRp2040(s) => s.circuit(),
+        }
+    }
+}
+
 /// Load firmware and execute, returning the result.
 pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
     let data = std::fs::read(&args.firmware)
         .map_err(|e| format!("failed to read {}: {}", args.firmware.display(), e))?;
 
-    let mut sys = PicoSystem::new();
+    let mut sys = BoardSystem::new(args.board);
 
     if let Some(gpio_in) = args.gpio_in {
         sys.set_gpio_input(gpio_in);
@@ -114,15 +211,12 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
             .map_err(|e| format!("failed to read {}: {}", circuit_path.display(), e))?;
         let graph: CircuitGraph =
             serde_json::from_str(&json).map_err(|e| format!("invalid circuit JSON: {}", e))?;
-        sys.load_circuit(&graph).map_err(|e| match e {
-            essiun_pico::PicoCircuitError::Compile(ce) => {
-                format!(
-                    "circuit validation failed in {}: {:?}",
-                    circuit_path.display(),
-                    ce
-                )
-            }
-            other => format!("circuit load error: {:?}", other),
+        sys.load_circuit(&graph).map_err(|e| {
+            format!(
+                "circuit validation failed in {}: {}",
+                circuit_path.display(),
+                e
+            )
         })?;
         if args.verbose {
             eprintln!(
@@ -143,12 +237,8 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
 
     // Press buttons at startup
     for &btn_idx in &args.press_button {
-        sys.press_button(btn_idx).map_err(|e| match e {
-            essiun_pico::PicoCircuitError::Runtime(re) => {
-                format!("--press-button {}: {:?}", btn_idx, re)
-            }
-            other => format!("--press-button {}: {:?}", btn_idx, other),
-        })?;
+        sys.press_button(btn_idx)
+            .map_err(|e| format!("--press-button {}: {}", btn_idx, e))?;
         if args.verbose {
             eprintln!("Button {} pressed", btn_idx);
         }
@@ -213,9 +303,13 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
             }
         }
     } else if trace {
-        sys.run_until_with(limit, |sys| {
+        // Cannot use run_until_with through BoardSystem, so step manually
+        while sys.soc().current_tick < limit && !sys.is_halted() {
+            if sys.step_one().is_none() {
+                break;
+            }
             output::print_trace_line(sys.soc(), args.trace_regs);
-        });
+        }
     } else {
         sys.run_until(limit);
     }
@@ -247,7 +341,7 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
 }
 
 fn collect_circuit_devices(
-    sys: &PicoSystem,
+    sys: &BoardSystem,
     graph: Option<&CircuitGraph>,
 ) -> Vec<CircuitDeviceInfo> {
     let (Some(circuit), Some(graph)) = (sys.circuit(), graph) else {

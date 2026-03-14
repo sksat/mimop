@@ -11,6 +11,7 @@ path = "src/main.rs"
 essiun-core = { path = "../core" }
 essiun-rp2040 = { path = "../rp2040" }
 essiun-pico = { path = "../pico" }
+essiun-xiao-rp2040 = { path = "../xiao-rp2040" }
 essiun-circuit = { path = "../circuit" }
 clap = { version = "4", features = ["derive"] }
 serde_json = "1.0"
