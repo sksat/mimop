@@ -1,0 +1,44 @@
+{
+  "skill_name": "perf-tune",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "essiun のエミュレーション速度が遅い気がする。ボトルネックを調べて改善してほしい",
+      "expected_output": "flamegraph でプロファイルを取り、ホットスポットを特定し、TDD で1つずつ最適化を実施。criterion ベンチマークと perf regression テストで before/after を計測する",
+      "files": [],
+      "assertions": [
+        {"text": "perf record または cargo flamegraph によるプロファイリング手順が含まれている", "type": "contains_concept"},
+        {"text": "flamegraph 生成手順（inferno-collapse-perf + inferno-flamegraph）が含まれている", "type": "contains_concept"},
+        {"text": "TDD アプローチ（テスト先行）への言及がある", "type": "contains_concept"},
+        {"text": "criterion ベンチマークでの before/after 計測手順がある", "type": "contains_concept"},
+        {"text": "perf regression テスト実行手順がある", "type": "contains_concept"},
+        {"text": "1つずつ最適化し計測する方針が示されている", "type": "contains_concept"}
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "criterion ベンチマークの結果が前より遅くなった気がする。パフォーマンス回帰してないか確認して",
+      "expected_output": "cargo bench --bench step でベンチマーク実行、cargo test --release -p essiun-rp2040 --test perf_regression で回帰テスト実行。結果を報告し、回帰があれば原因調査",
+      "files": [],
+      "assertions": [
+        {"text": "cargo bench --bench step の実行手順がある", "type": "contains_concept"},
+        {"text": "cargo test --release -p essiun-rp2040 --test perf_regression の実行手順がある", "type": "contains_concept"},
+        {"text": "閾値（budget_ms または min_steps_per_sec）の確認手順がある", "type": "contains_concept"},
+        {"text": "回帰発見時の対処方針（プロファイリング等）がある", "type": "contains_concept"}
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "resolve_gpio が毎ステップ走ってるのを最適化したい。dirty flag パターンで",
+      "expected_output": "TDD で dirty flag のテストを先に書き、実装し、criterion と perf regression テストで before/after を計測。1つの最適化 = 1つのコミット",
+      "files": [],
+      "assertions": [
+        {"text": "テストを先に書く TDD 手順が明示されている", "type": "contains_concept"},
+        {"text": "dirty flag の具体的な実装方針がある", "type": "contains_concept"},
+        {"text": "criterion ベンチマークでの before/after 計測手順がある", "type": "contains_concept"},
+        {"text": "perf regression テストでの計測手順がある", "type": "contains_concept"},
+        {"text": "1最適化 = 1コミットの原則への言及がある", "type": "contains_concept"}
+      ]
+    }
+  ]
+}
