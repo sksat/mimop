@@ -205,6 +205,7 @@ mod tests {
     // --- Firmware integration tests ---
 
     const BLINK_ELF: &[u8] = include_bytes!("../../rp2040/tests/firmware/blink_simple.elf");
+    const BLINK_TOGGLE_ELF: &[u8] = include_bytes!("../../rp2040/tests/firmware/blink_toggle.elf");
     const DMA_UART_ELF: &[u8] = include_bytes!("../../rp2040/tests/firmware/dma_uart_tx.elf");
     const STORE42_ELF: &[u8] = include_bytes!("../../rp2040/tests/firmware/store42.elf");
 
@@ -281,6 +282,34 @@ mod tests {
         assert_eq!(
             count, 1_000,
             "expected all steps to execute for non-halting firmware, got {count}"
+        );
+    }
+
+    #[test]
+    #[ignore = "slow: 500ms blink delay requires ~140M steps, run with --release"]
+    fn blink_toggle_led_toggles() {
+        let mut sys = BoardSystem::new("pico").unwrap();
+        sys.load_elf(BLINK_TOGGLE_ELF).unwrap();
+
+        // Run until LED turns ON (GPIO init sets it high)
+        sys.step_batch(500);
+        assert_eq!(sys.led_on(), Some(true), "LED should be ON after init");
+
+        // Run through the ~500ms delay loop + XOR toggle → LED should turn OFF
+        // 500ms at 125MHz = 62,500,000 ticks; use 70M to be safe
+        sys.step_batch(70_000_000);
+        assert_eq!(
+            sys.led_on(),
+            Some(false),
+            "LED should toggle OFF after first XOR"
+        );
+
+        // Run through another ~500ms delay + toggle → LED should be ON again
+        sys.step_batch(70_000_000);
+        assert_eq!(
+            sys.led_on(),
+            Some(true),
+            "LED should toggle back ON after second XOR"
         );
     }
 

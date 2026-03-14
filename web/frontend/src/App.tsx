@@ -6,7 +6,7 @@ import { UartTerminal } from "./components/UartTerminal";
 import { LedIndicator } from "./components/LedIndicator";
 import { StatusBar } from "./components/StatusBar";
 
-const STEPS_PER_FRAME = 10_000;
+const STEPS_PER_FRAME = 500_000;
 
 export default function App() {
   const [wasmReady, setWasmReady] = useState(false);

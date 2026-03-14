@@ -117,6 +117,27 @@ test.describe("Emulator Web UI", () => {
     await expect(page.getByText("OFF")).toBeVisible();
   });
 
+  test("blink_toggle LED toggles between ON and OFF", async ({ page }) => {
+    const fileChooserPromise = page.waitForEvent("filechooser");
+    await page.getByText("Drop ELF file here").click();
+    const fileChooser = await fileChooserPromise;
+    await fileChooser.setFiles(
+      path.join(FIRMWARE_DIR, "blink_toggle.elf"),
+    );
+
+    await page.getByRole("button", { name: "Run" }).click();
+
+    // LED should turn ON first (GPIO init sets it high)
+    await expect(page.getByText("ON")).toBeVisible({ timeout: 5000 });
+
+    // LED should toggle OFF after ~500ms virtual delay
+    // At ~500K steps/frame, this takes a few seconds of real time
+    await expect(page.getByText("OFF")).toBeVisible({ timeout: 15000 });
+
+    // LED should toggle back ON
+    await expect(page.getByText("ON")).toBeVisible({ timeout: 15000 });
+  });
+
   test("shows emulation speed while running", async ({ page }) => {
     const fileChooserPromise = page.waitForEvent("filechooser");
     await page.getByText("Drop ELF file here").click();
