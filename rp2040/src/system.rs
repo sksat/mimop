@@ -377,6 +377,10 @@ impl Rp2040System {
     /// Check for pending IRQs and enter exception if one is actionable.
     fn check_pending_irqs(&mut self) {
         self.profile.inc_irq_checks();
+        // Fast path: skip when no IRQs are pending.
+        if self.nvic.pending() == 0 {
+            return;
+        }
         let current_priority = if self.cpu.mode == crate::cpu::ExecMode::Handler {
             // Simplified: use priority 0 when in handler (no nested tracking yet)
             0u16
