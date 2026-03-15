@@ -480,6 +480,9 @@ impl Rp2040System {
     /// Sync DMA IRQ lines to NVIC.
     /// DMA_IRQ_0 = NVIC IRQ 11, DMA_IRQ_1 = NVIC IRQ 12.
     fn settle_dma_irqs(&mut self) {
+        if !self.dma.has_irq_enabled() {
+            return;
+        }
         if self.dma.ints0() != 0 && !self.nvic.is_active(11) {
             self.nvic.set_pending(11);
         }

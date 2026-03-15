@@ -295,6 +295,13 @@ impl DmaController {
         None
     }
 
+    /// Returns true if any DMA interrupt enable or force bits are set.
+    /// When false, both INTS0 and INTS1 are guaranteed to be 0.
+    #[inline]
+    pub fn has_irq_enabled(&self) -> bool {
+        self.inte0 != 0 || self.intf0 != 0 || self.inte1 != 0 || self.intf1 != 0
+    }
+
     /// Compute INTS0 = (INTR | INTF0) & INTE0.
     pub fn ints0(&self) -> u32 {
         (self.intr | self.intf0) & self.inte0
@@ -1228,5 +1235,34 @@ mod tests {
 
         dma.step(0);
         assert!(!dma.has_active_channels());
+    }
+
+    #[test]
+    fn has_irq_enabled_default_false() {
+        let dma = make_dma();
+        assert!(!dma.has_irq_enabled());
+    }
+
+    #[test]
+    fn has_irq_enabled_with_inte0() {
+        let mut dma = make_dma();
+        dma.write_reg(INTE0, 0x0001, WriteKind::Normal);
+        assert!(dma.has_irq_enabled());
+    }
+
+    #[test]
+    fn has_irq_enabled_with_intf1() {
+        let mut dma = make_dma();
+        dma.write_reg(INTF1, 0x0001, WriteKind::Normal);
+        assert!(dma.has_irq_enabled());
+    }
+
+    #[test]
+    fn has_irq_enabled_cleared_after_disable() {
+        let mut dma = make_dma();
+        dma.write_reg(INTE0, 0x0001, WriteKind::Normal);
+        assert!(dma.has_irq_enabled());
+        dma.write_reg(INTE0, 0x0000, WriteKind::Normal);
+        assert!(!dma.has_irq_enabled());
     }
 }
