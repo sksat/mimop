@@ -147,21 +147,23 @@ description: >
 
 ### 速度テスト（パフォーマンス回帰検出）
 
-`perf_regression.rs` にシナリオ別テストを配置。閾値は**基準ランとの比率**で定義する。
-基準ランは `B .` (無限ループ) の steps/sec で、そのマシンの CPU 性能を反映する。
-各シナリオの閾値は基準比率で表現するため、マシン性能に依存しない。
+`perf_regression.rs` にシナリオ別テストを配置。閾値は二重チェック:
+
+1. **基準比率**: `B .` 無限ループ (0xE7FE) の steps/sec を基準とし、各シナリオが
+   基準の N% 以上であることを検証。マシン性能に自動スケールする。
+2. **絶対下限**: どんなに遅いマシンでも満たすべき最低 steps/sec。
+   release: 5M (idle) / 500k (active)、debug: 1/20 に緩和。
 
 - **基準ラン**: `B .` (0xE7FE) の SRAM 実行。CPU decode+execute のみ、ペリフェラルなし
-- **閾値**: 各シナリオの steps/sec が基準の N% 以上であることを検証
-- **キャリブレーション**: `OnceLock` でテストプロセス起動時に1回だけ計測
+- **キャリブレーション**: `OnceLock` でテストプロセス起動時に1回だけ計測（ウォームアップ付き）
 
-| テスト | ファームウェア | 基準比率 | 検出対象 |
-|---|---|---|---|
-| `perf_idle_peripherals` | blink_simple | ≥30% | gpio_dirty, PIO/DMA/Timer idle skip, IRQ settle skip |
-| `perf_timer_irq_active` | timer_irq | ≥5% | Timer next_due, settle_timer_irqs, NVIC |
-| `perf_pio_active` | pio_blink | ≥5% | PIO active_sm_count, step, gpio resolve |
-| `perf_dma_active` | dma_memcpy | ≥5% | DMA active_count, step_dma, bus access |
-| `throughput_blink_simple_*` | blink_simple | ≥30% | 全体スループット (100k, 1M) |
+| テスト | ファームウェア | 基準比率 | 絶対下限(release) | 検出対象 |
+|---|---|---|---|---|
+| `perf_idle_peripherals` | blink_simple | ≥30% | 5M sps | gpio_dirty, PIO/DMA/Timer idle skip, IRQ settle skip |
+| `perf_timer_irq_active` | timer_irq | ≥5% | 500k sps | Timer next_due, settle_timer_irqs, NVIC |
+| `perf_pio_active` | pio_blink | ≥5% | 500k sps | PIO active_sm_count, step, gpio resolve |
+| `perf_dma_active` | dma_memcpy | ≥5% | 500k sps | DMA active_count, step_dma, bus access |
+| `throughput_blink_simple_*` | blink_simple | ≥30% | 5M sps | 全体スループット (100k, 1M) |
 
 ## WASM パフォーマンス計測
 
