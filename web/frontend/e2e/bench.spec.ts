@@ -1,0 +1,52 @@
+import { test, expect } from "@playwright/test";
+import path from "path";
+import { fileURLToPath } from "url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const FIRMWARE_DIR = path.resolve(
+  __dirname,
+  "../../../rp2040/tests/firmware",
+);
+
+test.describe("Browser benchmark", () => {
+  test("measure emulation speed with blink_simple", async ({ page }) => {
+    await page.goto("/");
+
+    // Load firmware
+    const fileChooserPromise = page.waitForEvent("filechooser");
+    await page.getByText("Drop ELF file here").click();
+    const fileChooser = await fileChooserPromise;
+    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
+
+    // Ensure Unlimited speed
+    const select = page.getByRole("combobox", { name: /speed/i });
+    await select.selectOption("unlimited");
+
+    // Run
+    await page.getByRole("button", { name: "Run" }).click();
+
+    // Wait for speed indicator to stabilize (3 measurement intervals)
+    await expect(page.getByText(/realtime/)).toBeVisible({ timeout: 5000 });
+    await page.waitForTimeout(2000);
+
+    // Read the realtime% value
+    const speedText = await page.getByText(/realtime/).textContent();
+    const match = speedText?.match(/([\d.]+)%\s*realtime/);
+    expect(match).toBeTruthy();
+    const pctRealtime = parseFloat(match![1]);
+
+    // Pause to get stable tick count
+    await page.getByRole("button", { name: "Pause" }).click();
+    const tickText = await page.getByText(/ticks/).textContent();
+    const tickMatch = tickText?.match(/([\d,]+)\s*ticks/);
+    const ticks = parseInt(tickMatch![1].replace(/,/g, ""), 10);
+
+    console.log(`\n=== Browser Benchmark ===`);
+    console.log(`Ticks executed: ${ticks.toLocaleString()}`);
+    console.log(`Realtime: ${pctRealtime}%`);
+    console.log(`========================\n`);
+
+    // Sanity check: should be at least 5% realtime
+    expect(pctRealtime).toBeGreaterThan(5);
+  });
+});

@@ -117,9 +117,13 @@ Native と WASM の両方で計測する場合:
 # Native criterion
 cargo bench --bench step
 
-# WASM ビルド + ベンチマーク
+# WASM ビルド + Node.js ベンチマーク
 web/build-wasm.sh
 node web/bench_wasm.mjs
+
+# ブラウザベンチマーク (Playwright, Chromium)
+# 前提: pnpm dev が起動済み、WASM ビルド済み
+web/bench_browser.sh
 ```
 
 ## 重要ファイル
@@ -130,7 +134,9 @@ node web/bench_wasm.mjs
 | `rp2040/benches/step.rs` | criterion ベンチマーク |
 | `rp2040/tests/perf_regression.rs` | パフォーマンス回帰テスト |
 | `web/build-wasm.sh` | WASM ビルドスクリプト |
-| `web/bench_wasm.mjs` | WASM ベンチマーク |
+| `web/bench_wasm.mjs` | WASM ベンチマーク (Node.js) |
+| `web/bench_browser.sh` | ブラウザベンチマーク (Playwright) |
+| `web/frontend/e2e/bench.spec.ts` | ブラウザベンチマーク本体 |
 
 ## 過去の最適化履歴
 
@@ -144,3 +150,5 @@ node web/bench_wasm.mjs
 | find_memory top-nibble | ~41 | ~0% |
 | timer post-settle skip | ~42 | ~0% |
 | PIO IRQ settle skip | ~37 | -14% |
+| timer IRQ settle skip | ~33 | -10% |
+| DMA active_count | ~31 | -6% |
