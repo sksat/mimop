@@ -155,6 +155,8 @@ web/bench_browser.sh
 | find_earliest_due 除去 | ~26 | -17% |
 | DMA IRQ settle skip | ~26 | ~0% |
 | Timer next_due early exit | ~24 | -6% |
+| NVIC pending ガード | ~24 | ~0% |
+| PIO has_irq_enabled キャッシュ | ~24 | ~0% |
 
 ### コードレイアウト感度に関する注意
 
