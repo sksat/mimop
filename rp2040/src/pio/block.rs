@@ -93,6 +93,8 @@ pub struct PioBlock {
 
     /// Per-SM next-due tick (None if disabled).
     sm_next_due: [Option<Tick>; 4],
+    /// Number of enabled state machines (0-4).
+    active_sm_count: u8,
 
     /// Shared IRQ flags (8 bits, flags 0-7).
     pub irq_flags: u8,
@@ -150,6 +152,7 @@ impl PioBlock {
             fifo: Default::default(),
             clkdiv: Default::default(),
             sm_next_due: [None; 4],
+            active_sm_count: 0,
             irq_flags: 0,
             ctrl: 0,
             gpio_out: 0,
@@ -244,10 +247,12 @@ impl PioBlock {
                 self.sm[i].enabled = true;
                 let period = self.clkdiv[i].period_ticks();
                 self.sm_next_due[i] = Some(current_tick + essiun_core::time::TickDelta(period));
+                self.active_sm_count += 1;
             } else if !is_enabled && was_enabled {
                 // SM just disabled: stop scheduling but preserve state
                 self.sm[i].enabled = false;
                 self.sm_next_due[i] = None;
+                self.active_sm_count -= 1;
             }
         }
     }
@@ -274,6 +279,9 @@ impl PioBlock {
 
     /// Next due tick for this PIO block (earliest across all enabled SMs).
     pub fn next_due(&self) -> Option<Tick> {
+        if self.active_sm_count == 0 {
+            return None;
+        }
         let mut earliest: Option<Tick> = None;
         for i in 0..4 {
             if let Some(due) = self.sm_next_due[i] {
