@@ -1,6 +1,6 @@
 ---
 name: perf-tune
-description: >
+description: |
   essiun エミュレータのパフォーマンスチューニングワークフロー。
   flamegraph でボトルネックを特定し、TDD で1つずつ最適化し、
   criterion ベンチマークと perf regression テストで効果を計測する。
