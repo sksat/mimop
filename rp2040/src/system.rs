@@ -1,6 +1,5 @@
 use essiun_core::bus::{BusAccessor, WriteKind};
 use essiun_core::profile::ProfileCounters;
-use essiun_core::scheduler::{SubsystemId, find_earliest_due};
 use essiun_core::time::{Tick, TickDelta};
 
 use crate::bus::{MasterId, SimpleBus};
@@ -118,49 +117,36 @@ impl Rp2040System {
         }
         self.profile.inc_total_steps();
 
-        // Build candidate list in SubsystemId order.
-        // CPU is always due at current_tick.
-        let timer_due = self.timer.next_due(self.current_tick);
-        let dma_due = self.dma.next_due(self.current_tick);
-        let pio0_due = self.pio0.next_due();
-        let pio1_due = self.pio1.next_due();
+        // CPU is always due at current_tick — no need to search for earliest.
+        // Step subsystems due at current_tick directly in SubsystemId order
+        // (CPU0 → DMA → PIO0 → PIO1 → Timer).
+        let current_tick = self.current_tick;
 
-        let candidates = [
-            (SubsystemId::Cpu0, Some(self.current_tick)),
-            (SubsystemId::Dma, dma_due),
-            (SubsystemId::Pio0, pio0_due),
-            (SubsystemId::Pio1, pio1_due),
-            (SubsystemId::Timer, timer_due),
-        ];
+        // CPU0: always due
+        self.step_cpu();
 
-        let (_winner_id, winner_tick) = find_earliest_due(&candidates)?;
+        // DMA: due when active channels exist
+        if self.dma.next_due(current_tick).is_some() {
+            self.step_dma();
+        }
 
-        // Advance time to winner tick
-        self.current_tick = winner_tick;
+        // PIO0
+        if self.pio0.next_due() == Some(current_tick) {
+            let gpio_in = self.gpio_pin_level();
+            self.pio0.step(current_tick, gpio_in);
+            self.gpio_dirty = true;
+        }
 
-        // Drain all subsystems due at winner_tick in SubsystemId order.
-        // Candidates are already sorted by SubsystemId.
-        for &(id, due) in &candidates {
-            if due == Some(winner_tick) {
-                match id {
-                    SubsystemId::Cpu0 => self.step_cpu(),
-                    SubsystemId::Dma => self.step_dma(),
-                    SubsystemId::Pio0 => {
-                        let gpio_in = self.gpio_pin_level();
-                        self.pio0.step(self.current_tick, gpio_in);
-                        self.gpio_dirty = true;
-                    }
-                    SubsystemId::Pio1 => {
-                        let gpio_in = self.gpio_pin_level();
-                        self.pio1.step(self.current_tick, gpio_in);
-                        self.gpio_dirty = true;
-                    }
-                    SubsystemId::Timer => {
-                        self.timer.step(self.current_tick);
-                    }
-                    _ => {}
-                }
-            }
+        // PIO1
+        if self.pio1.next_due() == Some(current_tick) {
+            let gpio_in = self.gpio_pin_level();
+            self.pio1.step(current_tick, gpio_in);
+            self.gpio_dirty = true;
+        }
+
+        // Timer
+        if self.timer.next_due(current_tick) == Some(current_tick) {
+            self.timer.step(current_tick);
         }
 
         // Post-step settle: runs once after all same-tick subsystems
