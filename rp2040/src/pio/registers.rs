@@ -195,14 +195,21 @@ impl PioBlock {
                 self.write_sm_reg(sm_idx, reg, value, write_kind, current_tick);
             }
             INTR => {} // Read-only
-            IRQ0_INTE => self.irq_inte[0] = effective(self.irq_inte[0]) & 0xFFF,
-            IRQ0_INTF => {
-                // INTF is RW (force register): normal write overwrites.
-                self.irq_intf[0] = effective(self.irq_intf[0]) & 0xFFF;
+            IRQ0_INTE => {
+                self.irq_inte[0] = effective(self.irq_inte[0]) & 0xFFF;
+                self.refresh_irq_cache();
             }
-            IRQ1_INTE => self.irq_inte[1] = effective(self.irq_inte[1]) & 0xFFF,
+            IRQ0_INTF => {
+                self.irq_intf[0] = effective(self.irq_intf[0]) & 0xFFF;
+                self.refresh_irq_cache();
+            }
+            IRQ1_INTE => {
+                self.irq_inte[1] = effective(self.irq_inte[1]) & 0xFFF;
+                self.refresh_irq_cache();
+            }
             IRQ1_INTF => {
                 self.irq_intf[1] = effective(self.irq_intf[1]) & 0xFFF;
+                self.refresh_irq_cache();
             }
             _ => {}
         }
@@ -1377,5 +1384,46 @@ mod tests {
             !pio.has_irq_enabled(),
             "should be false after clearing INTE"
         );
+    }
+
+    #[test]
+    fn irq_cache_tracks_all_four_registers() {
+        let mut pio = PioBlock::new();
+        assert!(!pio.has_irq_enabled());
+
+        // Enable via IRQ1_INTE
+        pio.write_reg(IRQ1_INTE, 0x001, WriteKind::Normal, Tick(0));
+        assert!(pio.has_irq_enabled(), "IRQ1_INTE should enable");
+
+        // Clear IRQ1_INTE, enable via IRQ0_INTF
+        pio.write_reg(IRQ1_INTE, 0x000, WriteKind::Normal, Tick(0));
+        pio.write_reg(IRQ0_INTF, 0x001, WriteKind::Normal, Tick(0));
+        assert!(pio.has_irq_enabled(), "IRQ0_INTF should enable");
+
+        // Clear IRQ0_INTF, enable via IRQ1_INTF
+        pio.write_reg(IRQ0_INTF, 0x000, WriteKind::Normal, Tick(0));
+        pio.write_reg(IRQ1_INTF, 0x001, WriteKind::Normal, Tick(0));
+        assert!(pio.has_irq_enabled(), "IRQ1_INTF should enable");
+
+        // Clear all — should be false
+        pio.write_reg(IRQ1_INTF, 0x000, WriteKind::Normal, Tick(0));
+        assert!(!pio.has_irq_enabled(), "all cleared");
+    }
+
+    #[test]
+    fn irq_cache_survives_set_clr_aliases() {
+        let mut pio = PioBlock::new();
+
+        // SET alias
+        pio.write_reg(IRQ0_INTE, 0x00F, WriteKind::Set, Tick(0));
+        assert!(pio.has_irq_enabled());
+
+        // CLR alias back to zero
+        pio.write_reg(IRQ0_INTE, 0x00F, WriteKind::Clr, Tick(0));
+        assert!(!pio.has_irq_enabled(), "CLR should update cache");
+
+        // XOR alias to toggle on
+        pio.write_reg(IRQ0_INTE, 0x001, WriteKind::Xor, Tick(0));
+        assert!(pio.has_irq_enabled(), "XOR should update cache");
     }
 }

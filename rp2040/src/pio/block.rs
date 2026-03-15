@@ -117,6 +117,8 @@ pub struct PioBlock {
     pub irq_inte: [u32; 2],
     /// Interrupt force registers (one per IRQ output).
     pub irq_intf: [u32; 2],
+    /// Cached: true when any irq_inte or irq_intf is non-zero.
+    irq_any_enabled: bool,
 
     /// Last GPIO input state seen by this PIO block.
     /// Updated on each `step()` call. Used by forced execution (SM_INSTR writes)
@@ -156,6 +158,7 @@ impl PioBlock {
             input_sync_bypass: 0,
             irq_inte: [0; 2],
             irq_intf: [0; 2],
+            irq_any_enabled: false,
             last_gpio_in: 0,
             sideset_count_hw: [0; 4],
             side_en_hw: [false; 4],
@@ -183,7 +186,14 @@ impl PioBlock {
     /// can skip PIO IRQ settling entirely — avoiding expensive FIFO checks.
     #[inline]
     pub fn has_irq_enabled(&self) -> bool {
-        (self.irq_inte[0] | self.irq_inte[1] | self.irq_intf[0] | self.irq_intf[1]) != 0
+        self.irq_any_enabled
+    }
+
+    /// Recompute the irq_any_enabled cache. Call after irq_inte/irq_intf writes.
+    #[inline]
+    pub fn refresh_irq_cache(&mut self) {
+        self.irq_any_enabled =
+            (self.irq_inte[0] | self.irq_inte[1] | self.irq_intf[0] | self.irq_intf[1]) != 0;
     }
 
     /// Check if a specific SM is enabled.
