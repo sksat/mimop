@@ -215,6 +215,7 @@ web/bench_browser.sh
 | PIO has_irq_enabled キャッシュ | ~24 | ~0% |
 | DMA has_irq_enabled キャッシュ | ~23 | ~0% |
 | PIO active_sm_count | ~20 | -14% |
+| **decode cache** | **~14** | **-34%** |
 
 ### コードレイアウト感度に関する注意
 
