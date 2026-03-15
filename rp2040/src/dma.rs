@@ -196,6 +196,9 @@ impl DmaChannel {
 #[derive(Debug, Clone)]
 pub struct DmaController {
     channels: [DmaChannel; NUM_CHANNELS],
+    /// Number of channels with busy == true.
+    /// Maintained as a cache to avoid iterating all 12 channels in next_due().
+    active_count: u8,
     /// Raw interrupt status (W1C). Bit n = channel n completed.
     intr: u32,
     /// IRQ0 enable mask.
@@ -218,6 +221,7 @@ impl DmaController {
     pub fn new() -> Self {
         Self {
             channels: std::array::from_fn(|_| DmaChannel::new()),
+            active_count: 0,
             intr: 0,
             inte0: 0,
             intf0: 0,
@@ -229,7 +233,7 @@ impl DmaController {
     /// Returns `Some(current_tick)` if any channel is busy, `None` otherwise.
     /// The caller provides `current_tick` because DMA doesn't track its own tick.
     pub fn next_due(&self, current_tick: Tick) -> Option<Tick> {
-        if self.channels.iter().any(|ch| ch.busy) {
+        if self.active_count != 0 {
             Some(current_tick)
         } else {
             None
@@ -238,8 +242,9 @@ impl DmaController {
 
     /// Check if DMA needs to be stepped at the given tick.
     /// Returns true if any channel is busy.
+    #[inline]
     pub fn has_active_channels(&self) -> bool {
-        self.channels.iter().any(|ch| ch.busy)
+        self.active_count != 0
     }
 
     /// Execute one DMA step: transfer at most one unit from the highest-priority
@@ -278,6 +283,7 @@ impl DmaController {
 
             if ch.remaining == 0 {
                 ch.busy = false;
+                self.active_count -= 1;
                 // Set raw interrupt bit
                 if !ch.irq_quiet() {
                     self.intr |= 1 << ch_idx;
@@ -421,6 +427,8 @@ impl DmaController {
                     if null_trigger {
                         // Null trigger always raises IRQ (even with IRQ_QUIET).
                         self.intr |= 1 << ch_idx;
+                    } else {
+                        self.active_count += 1;
                     }
                 }
             }
@@ -431,7 +439,10 @@ impl DmaController {
                 ch.trans_count_reload = effective;
                 // "Writing a nonzero value will reload the channel counter and start the channel."
                 if effective != 0 && ch.enabled() {
-                    ch.trigger();
+                    let null_trigger = ch.trigger();
+                    if !null_trigger {
+                        self.active_count += 1;
+                    }
                 }
             }
             // --- WRITE_ADDR + TRIGGER ---
@@ -445,6 +456,8 @@ impl DmaController {
                     let null_trigger = ch.trigger();
                     if null_trigger {
                         self.intr |= 1 << ch_idx;
+                    } else {
+                        self.active_count += 1;
                     }
                 }
             }
@@ -459,6 +472,8 @@ impl DmaController {
                     let null_trigger = ch.trigger();
                     if null_trigger {
                         self.intr |= 1 << ch_idx;
+                    } else {
+                        self.active_count += 1;
                     }
                 }
             }
