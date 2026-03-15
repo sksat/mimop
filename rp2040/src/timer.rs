@@ -153,6 +153,14 @@ impl Timer {
         self.armed != 0
     }
 
+    /// Returns true if any timer interrupt enable or force bits are set.
+    /// When false, INTS is guaranteed to be 0, so the system can skip
+    /// timer IRQ settling entirely.
+    #[inline]
+    pub fn has_irq_enabled(&self) -> bool {
+        self.inte != 0 || self.intf != 0
+    }
+
     /// Get the next tick when an alarm will fire, if any.
     /// Returns the current tick if an alarm is already due (past or equal).
     pub fn next_due(&self, tick: Tick) -> Option<Tick> {
@@ -314,5 +322,34 @@ mod tests {
         timer.write(Tick(0), 0x10, 100);
         timer.write(Tick(0), 0x20, 1); // disarm via ARMED register
         assert!(!timer.has_armed_alarms());
+    }
+
+    #[test]
+    fn has_irq_enabled_default_false() {
+        let timer = Timer::new();
+        assert!(!timer.has_irq_enabled());
+    }
+
+    #[test]
+    fn has_irq_enabled_with_inte() {
+        let mut timer = Timer::new();
+        timer.write(Tick(0), 0x38, 0x01); // INTE = alarm0
+        assert!(timer.has_irq_enabled());
+    }
+
+    #[test]
+    fn has_irq_enabled_with_intf() {
+        let mut timer = Timer::new();
+        timer.write(Tick(0), 0x3C, 0x02); // INTF = alarm1
+        assert!(timer.has_irq_enabled());
+    }
+
+    #[test]
+    fn has_irq_enabled_cleared_after_disable() {
+        let mut timer = Timer::new();
+        timer.write(Tick(0), 0x38, 0x0F); // INTE = all alarms
+        assert!(timer.has_irq_enabled());
+        timer.write(Tick(0), 0x38, 0x00); // INTE = 0
+        assert!(!timer.has_irq_enabled());
     }
 }

@@ -477,6 +477,12 @@ impl Rp2040System {
     /// line is high. Only set pending for non-active IRQs to avoid spurious
     /// re-entry when the handler clears the source.
     fn settle_timer_irqs(&mut self) {
+        // Skip timer IRQ settling when no interrupts are enabled/forced.
+        // INTS = (raw_ints | intf) & inte — when both inte and intf are 0,
+        // INTS is guaranteed to be 0.
+        if !self.timer.has_irq_enabled() {
+            return;
+        }
         let ints = self.timer.read(self.current_tick, 0x40);
         for i in 0..4u8 {
             if ints & (1 << i) != 0 && !self.nvic.is_active(i) {
