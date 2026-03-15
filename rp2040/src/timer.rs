@@ -164,15 +164,16 @@ impl Timer {
     /// Get the next tick when an alarm will fire, if any.
     /// Returns the current tick if an alarm is already due (past or equal).
     pub fn next_due(&self, tick: Tick) -> Option<Tick> {
+        // Early exit when no alarms armed — avoids tick_to_us division.
+        if self.armed == 0 {
+            return None;
+        }
         let current_us = self.current_us(tick) as u32;
-        let mut has_armed = false;
         let mut earliest_delta: Option<u32> = None;
         for i in 0..4 {
             if self.armed & (1 << i) != 0 {
-                has_armed = true;
                 let target = self.alarm[i];
                 if target <= current_us {
-                    // Alarm is already due — return current tick
                     return Some(tick);
                 }
                 let delta = target - current_us;
@@ -182,9 +183,6 @@ impl Timer {
                     _ => {}
                 }
             }
-        }
-        if !has_armed {
-            return None;
         }
         earliest_delta.map(|delta_us| {
             let delta_ticks = (delta_us as u64) * (SYS_CLK_HZ / 1_000_000);
