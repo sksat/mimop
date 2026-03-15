@@ -107,33 +107,41 @@ pub fn execute_one<Ctx, B: BusAccessor<Ctx>>(
     bus: &mut B,
     ctx: &Ctx,
 ) -> Result<(), CpuError> {
-    // Fetch
+    let (insn, width) = fetch_decode(state, bus, ctx)?;
+    execute_decoded(state, bus, ctx, &insn, width)
+}
+
+/// Fetch and decode the instruction at the current PC.
+/// Returns the decoded instruction and its width in bytes.
+pub fn fetch_decode<Ctx, B: BusAccessor<Ctx>>(
+    state: &CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+) -> Result<(DecodedInsn, u32), CpuError> {
     let hw1 = bus.read16(ctx, state.pc)?;
     let hw2 = if decode::is_32bit_prefix(hw1) {
         Some(bus.read16(ctx, state.pc + 2)?)
     } else {
         None
     };
-
-    // Decode
     let insn = decode::decode(hw1, hw2).map_err(CpuError::DecodeError)?;
     let width = insn.width();
+    Ok((insn, width))
+}
 
-    // Execute
-    execute_insn(state, bus, ctx, &insn)?;
-
-    // Advance PC (unless instruction already modified it)
-    // Branch instructions set PC directly; data processing does not.
-    // We use a simple approach: always advance, branch instructions
-    // will have already set the PC and we advance from that.
-    // Actually, we need to track whether PC was written.
-    // Simpler: advance PC before execute, then branches overwrite.
-    // But we already executed... Let's use a different approach:
-    // For non-branch instructions, advance PC here.
-    if !is_pc_modifying(&insn) {
+/// Execute an already-decoded instruction and advance PC.
+#[inline]
+pub fn execute_decoded<Ctx, B: BusAccessor<Ctx>>(
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    insn: &DecodedInsn,
+    width: u32,
+) -> Result<(), CpuError> {
+    execute_insn(state, bus, ctx, insn)?;
+    if !is_pc_modifying(insn) {
         state.pc = state.pc.wrapping_add(width);
     }
-
     Ok(())
 }
 

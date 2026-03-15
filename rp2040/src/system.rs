@@ -3,6 +3,7 @@ use essiun_core::profile::ProfileCounters;
 use essiun_core::time::{Tick, TickDelta};
 
 use crate::bus::{MasterId, SimpleBus};
+use crate::cpu::decode_cache::DecodeCache;
 use crate::cpu::execute;
 use crate::cpu::state::CpuState;
 use crate::dma::{DmaController, DmaTransfer};
@@ -55,6 +56,8 @@ pub struct Rp2040System {
     halted: bool,
     /// Reason for halt, if any. Useful for debugging E2E test failures.
     halt_reason: Option<String>,
+    /// Instruction decode cache: PC → (DecodedInsn, width).
+    decode_cache: DecodeCache,
 }
 
 impl Default for Rp2040System {
@@ -88,6 +91,7 @@ impl Rp2040System {
             gpio_dirty: true,
             halted: false,
             halt_reason: None,
+            decode_cache: DecodeCache::new(),
         }
     }
 
@@ -208,6 +212,7 @@ impl Rp2040System {
     fn step_cpu(&mut self) {
         self.profile.inc_cpu_steps();
         // Execute one instruction using a SystemBus wrapper
+        let mut code_written = false;
         let result = {
             let mut sys_bus = SystemBus {
                 bus: &mut self.bus,
@@ -225,9 +230,35 @@ impl Rp2040System {
                 current_tick: self.current_tick,
                 profile: &mut self.profile,
                 gpio_dirty: &mut self.gpio_dirty,
+                code_written: &mut code_written,
             };
-            execute::execute_one(&mut self.cpu, &mut sys_bus, &MasterId::Cpu0)
+            let pc = self.cpu.pc;
+            if let Some((insn, width)) = self.decode_cache.lookup(pc) {
+                // Cache hit: skip fetch+decode
+                execute::execute_decoded(&mut self.cpu, &mut sys_bus, &MasterId::Cpu0, insn, width)
+            } else {
+                // Cache miss: fetch+decode, then cache
+                match execute::fetch_decode(&self.cpu, &mut sys_bus, &MasterId::Cpu0) {
+                    Ok((insn, width)) => {
+                        let result = execute::execute_decoded(
+                            &mut self.cpu,
+                            &mut sys_bus,
+                            &MasterId::Cpu0,
+                            &insn,
+                            width,
+                        );
+                        self.decode_cache.insert(pc, insn, width);
+                        result
+                    }
+                    Err(e) => Err(e),
+                }
+            }
         };
+
+        // Invalidate decode cache if code memory was written
+        if code_written {
+            self.decode_cache.invalidate_all();
+        }
 
         match result {
             Ok(()) => {}
@@ -261,6 +292,10 @@ impl Rp2040System {
     fn step_dma(&mut self) {
         let dreq_state = self.assemble_dreq();
         if let Some(transfer) = self.dma.step(dreq_state) {
+            // Invalidate decode cache if DMA writes to SRAM (code region)
+            if transfer.write_addr >> 28 == 0x2 {
+                self.decode_cache.invalidate_all();
+            }
             self.execute_dma_transfer(&transfer);
         }
     }
@@ -880,6 +915,8 @@ struct SystemBus<'a> {
     current_tick: Tick,
     profile: &'a mut ProfileCounters,
     gpio_dirty: &'a mut bool,
+    /// Set when a write to code memory (SRAM) succeeds, signaling decode cache invalidation.
+    code_written: &'a mut bool,
 }
 
 impl<'a> SystemBus<'a> {
@@ -1134,6 +1171,9 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     ) -> Result<(), essiun_core::bus::BusError> {
         self.profile.inc_bus_writes();
         if self.bus.write8(ctx, address, value).is_ok() {
+            if address >> 28 == 0x2 {
+                *self.code_written = true;
+            }
             return Ok(());
         }
         // Try native sub-word write for FIFO/side-effect registers first.
@@ -1161,6 +1201,9 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     ) -> Result<(), essiun_core::bus::BusError> {
         self.profile.inc_bus_writes();
         if self.bus.write16(ctx, address, value).is_ok() {
+            if address >> 28 == 0x2 {
+                *self.code_written = true;
+            }
             return Ok(());
         }
         // Try native sub-word write for FIFO/side-effect registers first.
@@ -1188,6 +1231,9 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     ) -> Result<(), essiun_core::bus::BusError> {
         self.profile.inc_bus_writes();
         if self.bus.write32(ctx, address, value).is_ok() {
+            if address >> 28 == 0x2 {
+                *self.code_written = true;
+            }
             return Ok(());
         }
         if self.route_write32(address, value) {
