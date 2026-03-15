@@ -209,6 +209,8 @@ pub struct DmaController {
     inte1: u32,
     /// IRQ1 force bits.
     intf1: u32,
+    /// Cached: true when any inte/intf is non-zero.
+    irq_any_enabled: bool,
 }
 
 impl Default for DmaController {
@@ -227,6 +229,7 @@ impl DmaController {
             intf0: 0,
             inte1: 0,
             intf1: 0,
+            irq_any_enabled: false,
         }
     }
 
@@ -299,7 +302,14 @@ impl DmaController {
     /// When false, both INTS0 and INTS1 are guaranteed to be 0.
     #[inline]
     pub fn has_irq_enabled(&self) -> bool {
-        self.inte0 != 0 || self.intf0 != 0 || self.inte1 != 0 || self.intf1 != 0
+        self.irq_any_enabled
+    }
+
+    /// Recompute the irq_any_enabled cache. Call after inte/intf writes.
+    #[inline]
+    fn refresh_irq_cache(&mut self) {
+        self.irq_any_enabled =
+            self.inte0 != 0 || self.intf0 != 0 || self.inte1 != 0 || self.intf1 != 0;
     }
 
     /// Compute INTS0 = (INTR | INTF0) & INTE0.
@@ -362,14 +372,26 @@ impl DmaController {
                 // the written value is always used directly as the clear mask.
                 self.intr &= !(value & 0xFFFF);
             }
-            INTE0 => self.inte0 = apply_write(self.inte0, value, write_kind) & 0xFFFF,
-            INTF0 => self.intf0 = apply_write(self.intf0, value, write_kind) & 0xFFFF,
+            INTE0 => {
+                self.inte0 = apply_write(self.inte0, value, write_kind) & 0xFFFF;
+                self.refresh_irq_cache();
+            }
+            INTF0 => {
+                self.intf0 = apply_write(self.intf0, value, write_kind) & 0xFFFF;
+                self.refresh_irq_cache();
+            }
             INTS0 => {
                 // W1C: writing clears corresponding bits in INTR.
                 self.intr &= !(value & 0xFFFF);
             }
-            INTE1 => self.inte1 = apply_write(self.inte1, value, write_kind) & 0xFFFF,
-            INTF1 => self.intf1 = apply_write(self.intf1, value, write_kind) & 0xFFFF,
+            INTE1 => {
+                self.inte1 = apply_write(self.inte1, value, write_kind) & 0xFFFF;
+                self.refresh_irq_cache();
+            }
+            INTF1 => {
+                self.intf1 = apply_write(self.intf1, value, write_kind) & 0xFFFF;
+                self.refresh_irq_cache();
+            }
             INTS1 => {
                 // W1C: writing clears corresponding bits in INTR.
                 self.intr &= !(value & 0xFFFF);
@@ -1264,5 +1286,38 @@ mod tests {
         assert!(dma.has_irq_enabled());
         dma.write_reg(INTE0, 0x0000, WriteKind::Normal);
         assert!(!dma.has_irq_enabled());
+    }
+
+    #[test]
+    fn irq_cache_tracks_all_four_registers() {
+        let mut dma = make_dma();
+        assert!(!dma.has_irq_enabled());
+
+        dma.write_reg(INTE1, 0x0001, WriteKind::Normal);
+        assert!(dma.has_irq_enabled(), "INTE1 should enable");
+
+        dma.write_reg(INTE1, 0x0000, WriteKind::Normal);
+        dma.write_reg(INTF0, 0x0001, WriteKind::Normal);
+        assert!(dma.has_irq_enabled(), "INTF0 should enable");
+
+        dma.write_reg(INTF0, 0x0000, WriteKind::Normal);
+        dma.write_reg(INTF1, 0x0001, WriteKind::Normal);
+        assert!(dma.has_irq_enabled(), "INTF1 should enable");
+
+        dma.write_reg(INTF1, 0x0000, WriteKind::Normal);
+        assert!(!dma.has_irq_enabled(), "all cleared");
+    }
+
+    #[test]
+    fn irq_cache_survives_set_clr_aliases() {
+        let mut dma = make_dma();
+        dma.write_reg(INTE0, 0x000F, WriteKind::Set);
+        assert!(dma.has_irq_enabled());
+
+        dma.write_reg(INTE0, 0x000F, WriteKind::Clr);
+        assert!(!dma.has_irq_enabled(), "CLR should update cache");
+
+        dma.write_reg(INTE0, 0x0001, WriteKind::Xor);
+        assert!(dma.has_irq_enabled(), "XOR should update cache");
     }
 }
