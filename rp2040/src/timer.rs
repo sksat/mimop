@@ -350,4 +350,43 @@ mod tests {
         timer.write(Tick(0), 0x38, 0x00); // INTE = 0
         assert!(!timer.has_irq_enabled());
     }
+
+    // -----------------------------------------------------------------------
+    // Optimization invariant: next_due early exit when no alarms armed
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn next_due_none_when_no_alarms_armed() {
+        let timer = Timer::new();
+        // No alarms armed → next_due must return None (skips tick_to_us division)
+        assert_eq!(timer.next_due(Tick(0)), None);
+        assert_eq!(timer.next_due(Tick(1_000_000)), None);
+    }
+
+    #[test]
+    fn next_due_returns_none_after_alarm_fires() {
+        let mut timer = Timer::new();
+        timer.write(Tick(0), 0x10, 100); // arm alarm0 at 100us
+        assert!(timer.next_due(Tick(0)).is_some());
+        timer.step(tick_at_us(100)); // fires and disarms
+        assert_eq!(
+            timer.next_due(tick_at_us(200)),
+            None,
+            "next_due must return None after last alarm fires"
+        );
+    }
+
+    #[test]
+    fn next_due_returns_none_after_manual_disarm() {
+        let mut timer = Timer::new();
+        timer.write(Tick(0), 0x10, 100); // arm alarm0
+        timer.write(Tick(0), 0x14, 200); // arm alarm1
+        assert!(timer.next_due(Tick(0)).is_some());
+        timer.write(Tick(0), 0x20, 0x03); // disarm both via ARMED register
+        assert_eq!(
+            timer.next_due(Tick(0)),
+            None,
+            "next_due must return None after manual disarm"
+        );
+    }
 }

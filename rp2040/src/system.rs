@@ -1546,4 +1546,89 @@ mod tests {
         assert!(input & (1 << 5) == 0, "circuit cleared");
         assert!(input & (1 << 6) != 0, "external preserved");
     }
+
+    // -----------------------------------------------------------------------
+    // Optimization invariant: gpio_dirty cleared after resolve_gpio
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn gpio_dirty_cleared_after_step_without_gpio_write() {
+        let mut sys = Rp2040System::new();
+        // NOP loop — no GPIO writes
+        load_instructions(&mut sys, 0x20000000, &[0xBF00, 0xE7FE]);
+        assert!(sys.gpio_dirty, "initially dirty");
+
+        sys.step_one();
+        assert!(
+            !sys.gpio_dirty,
+            "gpio_dirty must be cleared after step with no GPIO write"
+        );
+
+        // Second step: still no GPIO write → should stay clean
+        sys.step_one();
+        assert!(
+            !sys.gpio_dirty,
+            "gpio_dirty should remain false when no GPIO output changes"
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // Optimization invariant: idle peripherals report no work needed
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn idle_peripherals_fast_paths() {
+        let mut sys = Rp2040System::new();
+        // NOP loop — exercises the common "idle peripherals" hot path
+        load_instructions(&mut sys, 0x20000000, &[0xBF00, 0xE7FE]);
+
+        // Run a few steps to reach steady state
+        for _ in 0..10 {
+            sys.step_one();
+        }
+
+        let tick = sys.current_tick;
+
+        // All peripheral fast-path guards should indicate idle
+        assert_eq!(
+            sys.timer.next_due(tick),
+            None,
+            "Timer next_due must be None when no alarms armed"
+        );
+        assert!(
+            !sys.timer.has_irq_enabled(),
+            "Timer IRQ settle must skip when inte/intf are 0"
+        );
+        assert_eq!(
+            sys.dma.next_due(tick),
+            None,
+            "DMA next_due must be None when no channels active"
+        );
+        assert!(
+            !sys.dma.has_irq_enabled(),
+            "DMA IRQ settle must skip when inte/intf are 0"
+        );
+        assert_eq!(
+            sys.pio0.next_due(),
+            None,
+            "PIO0 next_due must be None when no SMs enabled"
+        );
+        assert!(
+            !sys.pio0.has_irq_enabled(),
+            "PIO0 IRQ settle must skip when inte/intf are 0"
+        );
+        assert_eq!(
+            sys.pio1.next_due(),
+            None,
+            "PIO1 next_due must be None when no SMs enabled"
+        );
+        assert!(
+            !sys.pio1.has_irq_enabled(),
+            "PIO1 IRQ settle must skip when inte/intf are 0"
+        );
+        assert!(
+            !sys.gpio_dirty,
+            "gpio_dirty must be false in steady-state NOP loop"
+        );
+    }
 }

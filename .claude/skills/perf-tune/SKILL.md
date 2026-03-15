@@ -72,10 +72,11 @@ description: >
 ### Phase 3: TDD で最適化
 
 1. **テスト先行**: 最適化に必要な新しいメソッドやフラグのテストをまず書く
-2. **Red 確認**: テストがコンパイルエラーまたは失敗することを確認
-3. **実装**: 最小限の変更で最適化を実装
-4. **Green 確認**: `cargo test -p essiun-rp2040` で全テスト pass を確認
-5. **fmt/clippy**: `cargo fmt && cargo clippy` を実行
+2. **最適化不変条件テスト**: 最適化の fast-path が正しく機能することを検証するテストを追加する（後述）
+3. **Red 確認**: テストがコンパイルエラーまたは失敗することを確認
+4. **実装**: 最小限の変更で最適化を実装
+5. **Green 確認**: `cargo test -p essiun-rp2040` で全テスト pass を確認
+6. **fmt/clippy**: `cargo fmt && cargo clippy` を実行
 
 ### Phase 4: 計測
 
@@ -108,6 +109,55 @@ description: >
 - Phase 1 に戻り、再度プロファイルを取る（前回のボトルネックが解消されたことを確認）
 - 新しいホットスポットが見つかれば Phase 2 へ
 - ユーザーが満足するまで繰り返す
+
+## 最適化テスト戦略
+
+最適化を実装したら、**正しさのテスト**と**速度のテスト**の両方を追加する。
+他の変更で最適化が壊れたとき、正しさテストが挙動の破壊を、速度テストがパフォーマンス回帰を検出する。
+
+### テストの置き場所
+
+- **正しさテスト**: 最適化を実装したモジュールの `#[cfg(test)]` 内に書く
+- **速度テスト**: `perf_regression.rs` にシナリオ別テストとして書く。最適化対象のペリフェラルが
+  アクティブなファームウェアを使い、steps/sec の閾値で回帰を検出する
+
+### 正しさテスト（最適化不変条件）
+
+最適化の fast-path ガードが正しく機能することを検証する。
+
+1. **Fast-path ガードの検証**: ガード条件（`armed == 0`, `active_count == 0` 等）が
+   正しい状態を返すことをテスト。デフォルト状態、有効化後、無効化後の3パターン。
+
+2. **キャッシュ整合性テスト**: キャッシュフィールド（`irq_any_enabled`, `active_sm_count` 等）が
+   レジスタ書き込み（Normal/Set/Clr/Xor）を通じて正しく更新されることをテスト。
+
+3. **システムレベル不変条件**: `idle_peripherals_fast_paths` のように、アイドル状態の
+   ペリフェラルが全て fast-path 条件を満たすことを end-to-end で検証。
+
+| 最適化 | テスト | ファイル |
+|---|---|---|
+| Timer armed==0 早期リターン | `next_due_none_when_no_alarms_armed`, `next_due_returns_none_after_*` | `timer.rs` |
+| Timer has_irq_enabled | `has_irq_enabled_*` (4テスト) | `timer.rs` |
+| DMA active_count | `has_active_channels_tracks_busy`, `active_count_multi_channel_lifecycle` | `dma.rs` |
+| DMA irq_any_enabled キャッシュ | `irq_cache_tracks_all_four_registers`, `irq_cache_survives_set_clr_aliases` | `dma.rs` |
+| PIO active_sm_count | `active_sm_count_tracks_enable_disable`, `next_due_none_after_all_four_sms_disable` | `pio/block.rs` |
+| PIO irq_any_enabled キャッシュ | `irq_cache_tracks_all_four_registers`, `irq_cache_survives_set_clr_aliases` | `pio/registers.rs` |
+| gpio_dirty スキップ | `gpio_dirty_cleared_after_step_without_gpio_write` | `system.rs` |
+| 全 fast-path 統合 | `idle_peripherals_fast_paths` | `system.rs` |
+
+### 速度テスト（パフォーマンス回帰検出）
+
+`perf_regression.rs` にシナリオ別テストを配置。各テストは最適化対象のペリフェラルが
+アクティブ／非アクティブなファームウェアを実行し、steps/sec が閾値を下回ると失敗する。
+閾値は実測値の 1/3 程度（CI のばらつきを吸収しつつ、大きな回帰を検出）。
+
+| テスト | ファームウェア | 検出対象 |
+|---|---|---|
+| `perf_idle_peripherals` | blink_simple | gpio_dirty, PIO/DMA/Timer idle skip, IRQ settle skip |
+| `perf_timer_irq_active` | timer_irq | Timer next_due, settle_timer_irqs, NVIC |
+| `perf_pio_active` | pio_blink | PIO active_sm_count, step, gpio resolve |
+| `perf_dma_active` | dma_memcpy | DMA active_count, step_dma, bus access |
+| `throughput_blink_simple_*` | blink_simple | 全体スループット (100k, 1M) |
 
 ## WASM パフォーマンス計測
 
@@ -157,6 +207,8 @@ web/bench_browser.sh
 | Timer next_due early exit | ~24 | -6% |
 | NVIC pending ガード | ~24 | ~0% |
 | PIO has_irq_enabled キャッシュ | ~24 | ~0% |
+| DMA has_irq_enabled キャッシュ | ~23 | ~0% |
+| PIO active_sm_count | ~20 | -14% |
 
 ### コードレイアウト感度に関する注意
 

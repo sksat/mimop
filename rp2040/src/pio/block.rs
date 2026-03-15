@@ -1472,4 +1472,61 @@ mod tests {
             "CLKDIV_RESTART should re-phase from current_tick"
         );
     }
+
+    // -----------------------------------------------------------------------
+    // Optimization invariant: active_sm_count tracks SM enable/disable
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn active_sm_count_tracks_enable_disable() {
+        let mut block = PioBlock::new();
+        block.instr_mem[0] = encode_jmp(0); // infinite loop
+
+        // Initially no SMs enabled
+        assert_eq!(block.next_due(), None, "no SMs enabled → next_due None");
+
+        // Enable SM0
+        block.set_ctrl(0x01, Tick(0));
+        assert!(block.next_due().is_some(), "SM0 enabled → next_due Some");
+
+        // Enable SM1 as well (bits 0 and 1)
+        block.set_ctrl(0x03, Tick(0));
+        assert!(
+            block.next_due().is_some(),
+            "SM0+SM1 enabled → next_due Some"
+        );
+
+        // Disable SM0, keep SM1 (bit 1 only)
+        block.set_ctrl(0x02, Tick(0));
+        assert!(
+            block.next_due().is_some(),
+            "SM1 still enabled → next_due Some"
+        );
+
+        // Disable SM1 too (all disabled)
+        block.set_ctrl(0x00, Tick(0));
+        assert_eq!(
+            block.next_due(),
+            None,
+            "all SMs disabled → next_due must return None"
+        );
+    }
+
+    #[test]
+    fn next_due_none_after_all_four_sms_disable() {
+        let mut block = PioBlock::new();
+        block.instr_mem[0] = encode_jmp(0);
+
+        // Enable all 4 SMs (bits 0-3)
+        block.set_ctrl(0x0F, Tick(0));
+        assert!(block.next_due().is_some(), "4 SMs enabled");
+
+        // Disable all at once
+        block.set_ctrl(0x00, Tick(0));
+        assert_eq!(
+            block.next_due(),
+            None,
+            "all 4 SMs disabled → active_sm_count must be 0"
+        );
+    }
 }

@@ -1320,4 +1320,57 @@ mod tests {
         dma.write_reg(INTE0, 0x0001, WriteKind::Xor);
         assert!(dma.has_irq_enabled(), "XOR should update cache");
     }
+
+    // -----------------------------------------------------------------------
+    // Optimization invariant: active_count tracks multi-channel lifecycle
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn active_count_multi_channel_lifecycle() {
+        use essiun_core::time::Tick;
+        let mut dma = make_dma();
+        assert_eq!(dma.next_due(Tick(0)), None, "no channels active initially");
+
+        // Start channel 0 with 2 transfers
+        let ctrl = CTRL_EN | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_READ_ADDR, 0x100, WriteKind::Normal);
+        dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 2, WriteKind::Normal);
+        dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+        assert!(dma.has_active_channels(), "ch0 active");
+
+        // Start channel 1 with 1 transfer
+        let ch1 = CH_STRIDE;
+        dma.write_reg(ch1 + CH_READ_ADDR, 0x300, WriteKind::Normal);
+        dma.write_reg(ch1 + CH_WRITE_ADDR, 0x400, WriteKind::Normal);
+        dma.write_reg(ch1 + CH_TRANS_COUNT, 1, WriteKind::Normal);
+        dma.write_reg(ch1 + CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+        assert!(dma.has_active_channels(), "ch0 + ch1 active");
+
+        // Step: ch0 does one transfer (lower channel wins), ch1 still waiting
+        dma.step(0);
+        assert!(
+            dma.has_active_channels(),
+            "ch0 still has 1 transfer, ch1 has 1"
+        );
+
+        // Step: ch0 completes (2nd transfer done)
+        dma.step(0);
+        assert!(
+            dma.has_active_channels(),
+            "ch0 done but ch1 still has 1 transfer"
+        );
+
+        // Step: ch1 completes
+        dma.step(0);
+        assert!(
+            !dma.has_active_channels(),
+            "all channels done, active_count must be 0"
+        );
+        assert_eq!(
+            dma.next_due(Tick(0)),
+            None,
+            "next_due must return None when all channels complete"
+        );
+    }
 }
