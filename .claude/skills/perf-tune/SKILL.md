@@ -152,3 +152,13 @@ web/bench_browser.sh
 | PIO IRQ settle skip | ~37 | -14% |
 | timer IRQ settle skip | ~33 | -10% |
 | DMA active_count | ~31 | -6% |
+| find_earliest_due 除去 | ~26 | -17% |
+| DMA IRQ settle skip | ~26 | ~0% |
+| Timer next_due early exit | ~24 | -6% |
+
+### コードレイアウト感度に関する注意
+
+LTO + codegen-units=1 環境では、`step_one` へのコード追加（分岐の追加、メソッド追加等）が
+命令キャッシュアラインメントを変え、無関係な箇所に大幅な性能回帰を引き起こすことがある。
+例: PioBlock に `has_enabled_sm()` を追加しただけで 25ns → 32ns に悪化（+28%）。
+対策: 変更は必ず criterion で効果を検証し、悪化した場合は即リバートする。
