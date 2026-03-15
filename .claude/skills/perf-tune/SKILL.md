@@ -147,17 +147,21 @@ description: >
 
 ### 速度テスト（パフォーマンス回帰検出）
 
-`perf_regression.rs` にシナリオ別テストを配置。各テストは最適化対象のペリフェラルが
-アクティブ／非アクティブなファームウェアを実行し、steps/sec が閾値を下回ると失敗する。
-閾値は実測値の 1/3 程度（CI のばらつきを吸収しつつ、大きな回帰を検出）。
+`perf_regression.rs` にシナリオ別テストを配置。閾値は**基準ランとの比率**で定義する。
+基準ランは `B .` (無限ループ) の steps/sec で、そのマシンの CPU 性能を反映する。
+各シナリオの閾値は基準比率で表現するため、マシン性能に依存しない。
 
-| テスト | ファームウェア | 検出対象 |
-|---|---|---|
-| `perf_idle_peripherals` | blink_simple | gpio_dirty, PIO/DMA/Timer idle skip, IRQ settle skip |
-| `perf_timer_irq_active` | timer_irq | Timer next_due, settle_timer_irqs, NVIC |
-| `perf_pio_active` | pio_blink | PIO active_sm_count, step, gpio resolve |
-| `perf_dma_active` | dma_memcpy | DMA active_count, step_dma, bus access |
-| `throughput_blink_simple_*` | blink_simple | 全体スループット (100k, 1M) |
+- **基準ラン**: `B .` (0xE7FE) の SRAM 実行。CPU decode+execute のみ、ペリフェラルなし
+- **閾値**: 各シナリオの steps/sec が基準の N% 以上であることを検証
+- **キャリブレーション**: `OnceLock` でテストプロセス起動時に1回だけ計測
+
+| テスト | ファームウェア | 基準比率 | 検出対象 |
+|---|---|---|---|
+| `perf_idle_peripherals` | blink_simple | ≥30% | gpio_dirty, PIO/DMA/Timer idle skip, IRQ settle skip |
+| `perf_timer_irq_active` | timer_irq | ≥5% | Timer next_due, settle_timer_irqs, NVIC |
+| `perf_pio_active` | pio_blink | ≥5% | PIO active_sm_count, step, gpio resolve |
+| `perf_dma_active` | dma_memcpy | ≥5% | DMA active_count, step_dma, bus access |
+| `throughput_blink_simple_*` | blink_simple | ≥30% | 全体スループット (100k, 1M) |
 
 ## WASM パフォーマンス計測
 

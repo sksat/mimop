@@ -1,18 +1,17 @@
 //! Performance regression tests.
 //!
-//! These tests ensure emulation throughput doesn't regress below acceptable
-//! thresholds. Thresholds are profile-aware: release builds use tight budgets,
-//! debug builds use relaxed ones (~20x looser).
-//!
-//! Each optimization has a corresponding scenario test that exercises the
-//! specific fast-path. If a future change disables that optimization,
-//! the test will catch the regression.
+//! Thresholds use two layers:
+//! 1. **Ratio-based**: relative to a baseline run (`B .` infinite loop) so
+//!    thresholds scale with machine speed automatically.
+//! 2. **Absolute floor**: a minimum steps/sec that must be met regardless of
+//!    baseline, as a sanity check against catastrophic regressions.
 //!
 //! Run with: `cargo test --release -p essiun-rp2040 --test perf_regression`
-//!       or: `cargo test -p essiun-rp2040 --test perf_regression` (debug, relaxed thresholds)
+//!       or: `cargo test -p essiun-rp2040 --test perf_regression` (debug, relaxed floors)
 
 use essiun_core::time::{Tick, TickDelta};
 use essiun_rp2040::system::Rp2040System;
+use std::sync::OnceLock;
 use std::time::Instant;
 
 const BLINK_SIMPLE_ELF: &[u8] = include_bytes!("firmware/blink_simple.elf");
@@ -26,6 +25,18 @@ fn create_system(elf: &[u8]) -> Rp2040System {
     sys
 }
 
+/// Create a system with a tight infinite loop (`B .` = 0xE7FE) in SRAM.
+/// This is the simplest possible workload: CPU decode + execute, no memory
+/// access patterns, no peripheral interaction, no GPIO.
+fn create_nop_loop_system() -> Rp2040System {
+    let mut sys = Rp2040System::new();
+    let pc = 0x2000_0000u32;
+    sys.bus.sram_mut().load(pc, &0xE7FEu16.to_le_bytes()); // B .
+    sys.cpu.pc = pc;
+    sys.cpu.sp_main = 0x2004_2000;
+    sys
+}
+
 /// Measure steps/sec for a given firmware and step count.
 fn measure_steps_per_sec(elf: &[u8], steps: u64) -> f64 {
     let mut sys = create_system(elf);
@@ -35,9 +46,32 @@ fn measure_steps_per_sec(elf: &[u8], steps: u64) -> f64 {
     steps as f64 / elapsed.as_secs_f64()
 }
 
-/// Minimum steps/sec threshold with debug/release awareness.
-/// Release thresholds are set at ~3x below measured to allow for CI variance.
-fn min_sps(release_sps: f64) -> f64 {
+// ---------------------------------------------------------------------------
+// Baseline calibration
+// ---------------------------------------------------------------------------
+
+const BASELINE_STEPS: u64 = 500_000;
+
+/// Cached baseline steps/sec. Computed once, reused across all tests.
+fn baseline_sps() -> f64 {
+    static BASELINE: OnceLock<f64> = OnceLock::new();
+    *BASELINE.get_or_init(|| {
+        // Warmup run to stabilize caches
+        let mut warmup = create_nop_loop_system();
+        warmup.run_until(Tick::ZERO + TickDelta(100_000));
+
+        // Actual measurement
+        let mut sys = create_nop_loop_system();
+        let start = Instant::now();
+        sys.run_until(Tick::ZERO + TickDelta(BASELINE_STEPS));
+        let elapsed = start.elapsed();
+        BASELINE_STEPS as f64 / elapsed.as_secs_f64()
+    })
+}
+
+/// Absolute floor with debug/release awareness.
+/// Debug builds get 20x more headroom since they're much slower.
+fn floor_sps(release_sps: f64) -> f64 {
     if cfg!(debug_assertions) {
         release_sps / 20.0
     } else {
@@ -45,123 +79,113 @@ fn min_sps(release_sps: f64) -> f64 {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Overall throughput (catches large regressions)
-// ---------------------------------------------------------------------------
-
-/// blink_simple 100k steps: idle peripherals hot path.
-/// Measured: ~2.3ms (release). Threshold: ~10ms.
-#[test]
-fn throughput_blink_simple_100k() {
-    let steps = 100_000u64;
-    let sps = measure_steps_per_sec(BLINK_SIMPLE_ELF, steps);
-    let threshold = min_sps(10_000_000.0); // 10M steps/sec (~100ns/step)
+/// Assert that `actual_sps` meets both:
+/// - at least `min_ratio` of the baseline (machine-relative)
+/// - at least `abs_floor` steps/sec (absolute minimum)
+fn assert_perf(name: &str, actual_sps: f64, min_ratio: f64, abs_floor: f64, hint: &str) {
+    let baseline = baseline_sps();
+    let actual_ratio = actual_sps / baseline;
+    let floor = floor_sps(abs_floor);
 
     assert!(
-        sps > threshold,
-        "blink_simple 100k: {:.1}M steps/sec < {:.1}M threshold. \
-         Possible performance regression.",
-        sps / 1e6,
-        threshold / 1e6,
+        actual_ratio >= min_ratio,
+        "{name}: {actual_sps:.1e} steps/sec = {:.1}% of baseline ({baseline:.1e}), \
+         expected >= {:.1}%. {hint}",
+        actual_ratio * 100.0,
+        min_ratio * 100.0,
+    );
+    assert!(
+        actual_sps >= floor,
+        "{name}: {actual_sps:.1e} steps/sec below absolute floor {floor:.1e}. {hint}",
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Overall throughput
+// ---------------------------------------------------------------------------
+
+/// blink_simple 100k steps.
+#[test]
+fn throughput_blink_simple_100k() {
+    let sps = measure_steps_per_sec(BLINK_SIMPLE_ELF, 100_000);
+    assert_perf(
+        "blink_simple_100k",
+        sps,
+        0.30,
+        5_000_000.0, // 5M steps/sec absolute floor
+        "Check: overall emulation throughput.",
     );
 }
 
 /// blink_simple 1M steps: sustained throughput.
-/// Measured: ~20ms (release). Threshold: ~15M steps/sec.
 #[test]
 fn throughput_blink_simple_1m() {
-    let steps = 1_000_000u64;
-    let sps = measure_steps_per_sec(BLINK_SIMPLE_ELF, steps);
-    let threshold = min_sps(15_000_000.0); // 15M steps/sec
-
-    assert!(
-        sps > threshold,
-        "blink_simple 1M: {:.1}M steps/sec < {:.1}M threshold. \
-         Possible performance regression.",
-        sps / 1e6,
-        threshold / 1e6,
+    let sps = measure_steps_per_sec(BLINK_SIMPLE_ELF, 1_000_000);
+    assert_perf(
+        "blink_simple_1m",
+        sps,
+        0.30,
+        5_000_000.0,
+        "Check: sustained throughput, possible cache effects.",
     );
 }
 
 // ---------------------------------------------------------------------------
 // Per-optimization scenario tests
-//
-// Each test exercises a specific fast-path optimization.
-// If the optimization regresses, this specific test will fail.
 // ---------------------------------------------------------------------------
 
 /// Idle peripherals: PIO inactive, DMA inactive, Timer no alarms, no IRQs.
-/// This is the most common hot path — exercises gpio_dirty skip, all idle
-/// peripheral guards (PIO active_sm_count, DMA active_count, Timer armed==0),
-/// IRQ settle skips (Timer/DMA/PIO has_irq_enabled), NVIC pending guard.
-///
-/// Measured: ~48M steps/sec (~20ns/step). Threshold: 15M steps/sec.
+/// Exercises gpio_dirty skip, all idle peripheral guards, IRQ settle skips.
 #[test]
 fn perf_idle_peripherals() {
     let sps = measure_steps_per_sec(BLINK_SIMPLE_ELF, 500_000);
-    let threshold = min_sps(15_000_000.0);
-
-    assert!(
-        sps > threshold,
-        "idle peripherals: {:.1}M steps/sec < {:.1}M threshold. \
-         Check: gpio_dirty, PIO/DMA/Timer idle skips, IRQ settle guards.",
-        sps / 1e6,
-        threshold / 1e6,
+    assert_perf(
+        "idle_peripherals",
+        sps,
+        0.30,
+        5_000_000.0,
+        "Check: gpio_dirty, PIO/DMA/Timer idle skips, IRQ settle guards.",
     );
 }
 
-/// Active Timer with IRQs: Timer alarm armed + INTE enabled.
-/// Exercises Timer next_due computation, timer IRQ settling, NVIC pending check.
-/// Slower than idle because timer settle and IRQ dispatch actually run.
-///
-/// Measured: TBD. Threshold set conservatively.
+/// Active Timer with IRQs.
+/// Exercises Timer next_due, settle_timer_irqs, NVIC pending check.
 #[test]
 fn perf_timer_irq_active() {
     let sps = measure_steps_per_sec(TIMER_IRQ_ELF, 100_000);
-    let threshold = min_sps(3_000_000.0); // 3M steps/sec
-
-    assert!(
-        sps > threshold,
-        "timer_irq: {:.1}M steps/sec < {:.1}M threshold. \
-         Check: Timer next_due, settle_timer_irqs, NVIC check_pending.",
-        sps / 1e6,
-        threshold / 1e6,
+    assert_perf(
+        "timer_irq",
+        sps,
+        0.05,
+        500_000.0, // 500k steps/sec absolute floor
+        "Check: Timer next_due, settle_timer_irqs, NVIC check_pending.",
     );
 }
 
 /// Active PIO: SM enabled, executing instructions every cycle.
 /// Exercises PIO active_sm_count > 0 path, PIO step, gpio_dirty set.
-/// Slower than idle because PIO step and GPIO resolve actually run.
-///
-/// Measured: TBD. Threshold set conservatively.
 #[test]
 fn perf_pio_active() {
     let sps = measure_steps_per_sec(PIO_BLINK_ELF, 100_000);
-    let threshold = min_sps(2_000_000.0); // 2M steps/sec
-
-    assert!(
-        sps > threshold,
-        "pio_blink: {:.1}M steps/sec < {:.1}M threshold. \
-         Check: PIO active_sm_count, step, gpio_dirty resolve.",
-        sps / 1e6,
-        threshold / 1e6,
+    assert_perf(
+        "pio_blink",
+        sps,
+        0.05,
+        500_000.0,
+        "Check: PIO active_sm_count, step, gpio_dirty resolve.",
     );
 }
 
 /// Active DMA: channel transferring data.
 /// Exercises DMA active_count > 0 path, step_dma, bus read/write.
-///
-/// Measured: TBD. Threshold set conservatively.
 #[test]
 fn perf_dma_active() {
     let sps = measure_steps_per_sec(DMA_MEMCPY_ELF, 100_000);
-    let threshold = min_sps(2_000_000.0); // 2M steps/sec
-
-    assert!(
-        sps > threshold,
-        "dma_memcpy: {:.1}M steps/sec < {:.1}M threshold. \
-         Check: DMA active_count, step_dma, bus access.",
-        sps / 1e6,
-        threshold / 1e6,
+    assert_perf(
+        "dma_memcpy",
+        sps,
+        0.05,
+        500_000.0,
+        "Check: DMA active_count, step_dma, bus access.",
     );
 }
