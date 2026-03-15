@@ -22,30 +22,46 @@ description: >
 
 ### Phase 1: プロファイル
 
-1. profiling プロファイルでビルド:
+**重要**: criterion ベンチマークバイナリを直接 perf にかけるとサンプルが `ld-linux` に誤帰属される。
+必ず **essiun-cli** を profiling プロファイルでビルドし、ファームウェア実行をプロファイルすること。
+
+1. profiling プロファイルでビルド（`debug = true` + 最適化あり）:
    ```bash
    cargo build --profile profiling -p essiun-cli
    ```
 
-2. perf record で計測データを取得:
+2. perf record で計測データを取得（`--timeout` を十分大きくしてサンプル数を確保）:
    ```bash
-   perf record -g --call-graph dwarf -o /tmp/perf.data -- \
-     target/profiling/essiun run rp2040/tests/firmware/blink_simple.elf --timeout 10000000
+   perf record -F 9999 -g --call-graph dwarf -o perf.data -- \
+     target/profiling/essiun run rp2040/tests/firmware/blink_simple.elf --timeout 50000
    ```
+   - `-F 9999`: サンプリング周波数を高く設定
+   - `--timeout 50000` 以上を推奨（短すぎるとサンプル数が不足する）
+   - 最低100サンプル以上を目標にする
 
-3. flamegraph を生成:
+3. **perf report でインライン関数を含むホットスポットを確認**:
    ```bash
-   perf script -i /tmp/perf.data | inferno-collapse-perf | \
+   perf report --stdio --no-children --sort=dso,sym --percent-limit=1 -i perf.data
+   ```
+   LTO + codegen-units=1 により関数は `step_one` にインライン化されるが、
+   perf report は DWARF 情報から `(inlined)` としてインライン元を正しく表示する。
+   **注意**: `--sort=sym` だけだとインライン関数が見えない。`--sort=dso,sym` を使うこと。
+
+4. flamegraph を生成（オプション）:
+   ```bash
+   perf script -i perf.data | inferno-collapse-perf | \
      inferno-flamegraph --title "essiun profile" > /tmp/essiun-flamegraph.svg
    ```
 
-4. collapsed stacks からホットスポットを特定:
-   ```bash
-   perf script -i /tmp/perf.data | inferno-collapse-perf | sort -t' ' -k2 -rn | head -20
-   ```
+5. ホットスポットの分析結果を報告する。
+   self% の大きい順に上位 5-10 個の関数を列挙し、なぜそれがホットなのか（毎ステップ呼ばれている、不要な計算をしている等）を説明する。
 
-5. flamegraph SVG をユーザーに提示し、ボトルネックの分析結果を報告する。
-   cycle 数の大きい順に上位 5-10 個の関数を列挙し、なぜそれがホットなのか（毎ステップ呼ばれている、不要な計算をしている等）を説明する。
+#### プロファイリングの注意点
+
+- **criterion バイナリを直接 perf にかけない**: criterion のフォーク/イテレーション制御が perf のアドレスマッピングを壊し、サンプルが `ld-linux-x86-64.so.2` に誤帰属される
+- **`cargo flamegraph --bench` も同様の問題**: gnuplot サブプロセス等が計測に混入する
+- **正しい方法**: `essiun-cli` の `run` コマンドでファームウェアを実行し、そのプロセスを perf で計測する
+- **サンプル数**: 57 サンプルでもインライン関数レベルの self% は十分信頼できる（±2-3%程度の誤差）
 
 ### Phase 2: 最適化対象の選定
 
