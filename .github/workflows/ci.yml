@@ -15,9 +15,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6.0.2
+      - name: Read rust-toolchain.toml
+        id: rust-toolchain
+        run: |
+          channel=$(grep '^channel' rust-toolchain.toml | sed 's/.*= *"\(.*\)"/\1/')
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
         with:
-          toolchain: stable
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2.9.1
       - run: cargo fmt --check
@@ -29,9 +34,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6.0.2
+      - name: Read rust-toolchain.toml
+        id: rust-toolchain
+        run: |
+          channel=$(grep '^channel' rust-toolchain.toml | sed 's/.*= *"\(.*\)"/\1/')
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
         with:
-          toolchain: stable
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
       - uses: Swatinem/rust-cache@v2.9.1
       - run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi
       - run: cargo test --workspace
@@ -41,13 +51,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6.0.2
+      - name: Read rust-toolchain.toml
+        id: rust-toolchain
+        run: |
+          channel=$(grep '^channel' rust-toolchain.toml | sed 's/.*= *"\(.*\)"/\1/')
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
         with:
-          toolchain: stable
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2.9.1
+      - uses: cargo-bins/cargo-binstall@v1.17.7
       - name: Install wasm-bindgen-cli
-        run: cargo install wasm-bindgen-cli@0.2.114
+        run: cargo binstall --no-confirm wasm-bindgen-cli@0.2.114
       - run: ./web/build-wasm.sh
       - uses: actions/upload-artifact@v7.0.0
         with:
@@ -64,6 +80,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6.0.2
       - uses: pnpm/action-setup@v4.4.0
+        with:
+          version: 10
       - uses: actions/setup-node@v6.3.0
         with:
           node-version-file: web/frontend/package.json
@@ -83,6 +101,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6.0.2
       - uses: pnpm/action-setup@v4.4.0
+        with:
+          version: 10
       - uses: actions/setup-node@v6.3.0
         with:
           node-version-file: web/frontend/package.json
