@@ -48,6 +48,10 @@ jobs:
       - uses: taiki-e/install-action@v2.52.5
         with:
           tool: wasm-pack@0.14.0
+      - name: Install binaryen (wasm-opt)
+        run: |
+          curl -fsSL https://github.com/WebAssembly/binaryen/releases/download/version_126/binaryen-version_126-x86_64-linux.tar.gz \
+            | sudo tar xz -C /usr/local --strip-components=1
       - run: ./web/build-wasm.sh
       - uses: actions/upload-artifact@v7.0.0
         with:
