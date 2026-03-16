@@ -5,8 +5,10 @@ use essiun_rp2040::cpu::state::CpuState;
 
 fn setup_cpu_bus() -> (CpuState, SimpleBus) {
     let bus = SimpleBus::new();
-    let mut state = CpuState::default();
-    state.sp_main = 0x20042000; // top of SRAM
+    let state = CpuState {
+        sp_main: 0x20042000, // top of SRAM
+        ..Default::default()
+    };
     (state, bus)
 }
 
@@ -173,7 +175,7 @@ fn run_all_toml_fixtures_on_simplebus() {
 
     for entry in fs::read_dir(&fixtures_dir).unwrap() {
         let path = entry.unwrap().path();
-        if !path.extension().is_some_and(|ext| ext == "toml") {
+        if path.extension().is_none_or(|ext| ext != "toml") {
             continue;
         }
         let content = fs::read_to_string(&path).unwrap();

@@ -22,7 +22,7 @@ mod timer_tests {
     const TICKS_PER_US: u64 = 125;
 
     // Register offsets
-    const TIMEHW: u32 = TIMER_BASE + 0x00;
+    const TIMEHW: u32 = TIMER_BASE;
     const TIMELW: u32 = TIMER_BASE + 0x04;
     const TIMEHR: u32 = TIMER_BASE + 0x08;
     const TIMELR: u32 = TIMER_BASE + 0x0C;
@@ -236,7 +236,7 @@ mod uart_tests {
     const UART0_BASE: u32 = 0x40034000;
 
     // Register offsets
-    const UARTDR: u32 = UART0_BASE + 0x000;
+    const UARTDR: u32 = UART0_BASE;
     const UARTFR: u32 = UART0_BASE + 0x018;
     const UARTIBRD: u32 = UART0_BASE + 0x024;
     const UARTFBRD: u32 = UART0_BASE + 0x028;

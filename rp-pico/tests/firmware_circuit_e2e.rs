@@ -139,7 +139,7 @@ fn blink_firmware_lights_external_led_on_gpio25() {
     assert_eq!(sys.circuit().unwrap().led_on(0), Ok(false));
 
     // Load and run firmware
-    sys.soc_mut().load_elf(&elf_data).unwrap();
+    sys.soc_mut().load_elf(elf_data).unwrap();
     sys.run_until(Tick(500));
 
     // Firmware drives GPIO25 high → external LED should be on
@@ -355,7 +355,7 @@ fn led_on_unused_gpio_stays_off() {
     };
     sys.load_circuit(&graph).unwrap();
 
-    sys.soc_mut().load_elf(&elf_data).unwrap();
+    sys.soc_mut().load_elf(elf_data).unwrap();
     sys.run_until(Tick(500));
 
     assert!(!sys.is_halted());

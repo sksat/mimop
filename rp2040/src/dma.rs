@@ -930,7 +930,7 @@ mod tests {
             | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
 
         // Set up ch1 first, then ch0
-        let ch1_base = 1 * CH_STRIDE;
+        let ch1_base = CH_STRIDE;
         dma.write_reg(ch1_base + CH_READ_ADDR, 0x1000, WriteKind::Normal);
         dma.write_reg(ch1_base + CH_WRITE_ADDR, 0x2000, WriteKind::Normal);
         dma.write_reg(ch1_base + CH_TRANS_COUNT, 5, WriteKind::Normal);

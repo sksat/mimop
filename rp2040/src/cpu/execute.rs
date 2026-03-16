@@ -775,9 +775,11 @@ mod tests {
             let addr = pc + (i as u32) * 2;
             bus.load(addr, &hw.to_le_bytes());
         }
-        let mut state = CpuState::default();
-        state.pc = pc;
-        state.sp_main = 0x20040000;
+        let state = CpuState {
+            pc,
+            sp_main: 0x20040000,
+            ..Default::default()
+        };
         (state, bus)
     }
 

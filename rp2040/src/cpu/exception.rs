@@ -175,14 +175,20 @@ mod tests {
 
     fn setup_for_irq() -> (CpuState, MockBus, Nvic) {
         let mut bus = MockBus::new(0x20000000, 0x42000);
-        let mut state = CpuState::default();
-        state.pc = 0x20001000;
-        state.sp_main = 0x20040000;
-        state.r[0] = 0x11;
-        state.r[1] = 0x22;
-        state.r[2] = 0x33;
-        state.r[3] = 0x44;
-        state.lr = 0xAAAA;
+        let state = CpuState {
+            pc: 0x20001000,
+            sp_main: 0x20040000,
+            r: {
+                let mut r = [0u32; 13];
+                r[0] = 0x11;
+                r[1] = 0x22;
+                r[2] = 0x33;
+                r[3] = 0x44;
+                r
+            },
+            lr: 0xAAAA,
+            ..Default::default()
+        };
 
         let mut nvic = Nvic::new();
         // Set up vector table at VTOR=0x20000000
@@ -268,9 +274,11 @@ mod tests {
     #[test]
     fn nested_irq_preemption() {
         let mut bus = MockBus::new(0x20000000, 0x42000);
-        let mut state = CpuState::default();
-        state.pc = 0x20001000;
-        state.sp_main = 0x20040000;
+        let mut state = CpuState {
+            pc: 0x20001000,
+            sp_main: 0x20040000,
+            ..Default::default()
+        };
 
         let mut nvic = Nvic::new();
         nvic.write_reg(0xE000ED08, 0x20000000);

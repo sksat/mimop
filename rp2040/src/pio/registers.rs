@@ -677,7 +677,7 @@ mod tests {
     fn sm_clkdiv_roundtrip() {
         let mut pio = PioBlock::new();
         // Set SM0 CLKDIV: int=125, frac=0
-        let clkdiv_val = (125u32 << 16) | (0u32 << 8);
+        let clkdiv_val = 125u32 << 16;
         normal_write(&mut pio, SM0_BASE + SM_CLKDIV, clkdiv_val);
         assert_eq!(pio.clkdiv[0].int, 125);
         assert_eq!(pio.clkdiv[0].frac, 0);
@@ -702,10 +702,8 @@ mod tests {
         let mut pio = PioBlock::new();
         // autopush=true, autopull=true, in_shift_right=false, out_shift_right=true,
         // push_thresh=8, pull_thresh=32 (encoded as 0)
-        let val = (0u32 << 25)  // pull_thresh=0 (means 32)
-            | (8u32 << 20)      // push_thresh=8
-            | (1u32 << 19)      // out_shift_right
-            | (0u32 << 18)      // in_shift_right=false
+        let val = (8u32 << 20)      // push_thresh=8
+            | (1u32 << 19)      // in_shift_right=false
             | (1u32 << 17)      // autopull
             | (1u32 << 16); // autopush
         normal_write(&mut pio, SM0_BASE + SM_SHIFTCTRL, val);
@@ -767,7 +765,7 @@ mod tests {
     fn sm_instr_forced_exec_set_pindirs() {
         let mut pio = PioBlock::new();
         // Configure SM0 set_base=0, set_count=1
-        let pinctrl = (0u32 << 29) | (1u32 << 26) | (0u32 << 5);
+        let pinctrl = 1u32 << 26;
         normal_write(&mut pio, SM0_BASE + SM_PINCTRL, pinctrl);
         // Force execute SET PINDIRS, 1 (even though SM is disabled)
         let set_pindirs_1 = encode(
@@ -939,7 +937,7 @@ mod tests {
         normal_write(&mut pio, INSTR_MEM_BASE + 12, jmp_0 as u32);
 
         // Configure SM0: wrap_top=3, wrap_bottom=0
-        let execctrl = (3u32 << 12) | (0u32 << 7);
+        let execctrl = 3u32 << 12;
         normal_write(&mut pio, SM0_BASE + SM_EXECCTRL, execctrl);
 
         // Push data to TXF0 via register

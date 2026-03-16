@@ -565,6 +565,7 @@ mod tests {
     }
 
     /// Encode a NOP (MOV Y, Y) with given delay.
+    #[allow(dead_code)]
     fn encode_nop(delay: u8) -> u16 {
         let instr = PioInstruction {
             opcode: Opcode::Mov {
@@ -605,6 +606,7 @@ mod tests {
     }
 
     /// Encode SET PINDIRS instruction.
+    #[allow(dead_code)]
     fn encode_set_pindirs(value: u8) -> u16 {
         let instr = PioInstruction {
             opcode: Opcode::Set {

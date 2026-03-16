@@ -35,6 +35,12 @@ impl Default for DecodeCacheEntry {
     }
 }
 
+impl Default for DecodeCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl DecodeCache {
     /// Create a new empty decode cache.
     pub fn new() -> Self {

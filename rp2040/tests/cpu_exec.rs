@@ -130,8 +130,10 @@ fn extract_actual(
 
 /// Run a single test case, returns None on success or Some(error_message) on failure.
 fn run_test_case(tc: &CpuTestCase) -> Result<(), String> {
-    let mut state = CpuState::default();
-    state.sp_main = 0x20040000; // default SP
+    let mut state = CpuState {
+        sp_main: 0x20040000, // default SP
+        ..Default::default()
+    };
     let mut bus = MockBus::new(BUS_BASE, BUS_SIZE);
 
     apply_initial(&mut state, &mut bus, tc);

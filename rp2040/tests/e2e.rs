@@ -1557,10 +1557,12 @@ fn elf_pio_blink() {
     let first_rise = gpio25_history
         .windows(2)
         .position(|w| !w[0] && w[1])
-        .expect(&format!(
-            "pio_blink: no rising edge found in GPIO25 history\n  {}",
-            sys.debug_summary()
-        ));
+        .unwrap_or_else(|| {
+            panic!(
+                "pio_blink: no rising edge found in GPIO25 history\n  {}",
+                sys.debug_summary()
+            )
+        });
 
     // After the first rise, verify alternating 1,0,1,0 pattern
     let pattern = &gpio25_history[first_rise + 1..];

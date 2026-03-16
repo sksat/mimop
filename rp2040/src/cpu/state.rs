@@ -168,33 +168,43 @@ mod tests {
         assert!(!s.primask);
     }
 
+    // Thread mode defaults to MSP (SPSEL=0)
     #[test]
     fn sp_uses_msp_in_thread_default() {
-        let mut s = CpuState::default();
-        s.sp_main = 0x20040000;
-        s.sp_process = 0x20030000;
+        let s = CpuState {
+            sp_main: 0x20040000,
+            sp_process: 0x20030000,
+            ..Default::default()
+        };
         assert_eq!(s.sp(), 0x20040000);
     }
 
+    // Thread mode with SPSEL=1 uses PSP
     #[test]
     fn sp_uses_psp_when_spsel_set() {
-        let mut s = CpuState::default();
-        s.sp_main = 0x20040000;
-        s.sp_process = 0x20030000;
-        s.control = 0x02; // SPSEL=1
+        let s = CpuState {
+            sp_main: 0x20040000,
+            sp_process: 0x20030000,
+            control: 0x02, // SPSEL=1
+            ..Default::default()
+        };
         assert_eq!(s.sp(), 0x20030000);
     }
 
+    // Handler mode always uses MSP, even when SPSEL=1
     #[test]
     fn sp_uses_msp_in_handler_regardless_of_spsel() {
-        let mut s = CpuState::default();
-        s.sp_main = 0x20040000;
-        s.sp_process = 0x20030000;
-        s.control = 0x02;
-        s.mode = ExecMode::Handler;
+        let s = CpuState {
+            sp_main: 0x20040000,
+            sp_process: 0x20030000,
+            control: 0x02, // SPSEL=1
+            mode: ExecMode::Handler,
+            ..Default::default()
+        };
         assert_eq!(s.sp(), 0x20040000);
     }
 
+    // read_reg/write_reg cover R0-R12, SP(R13), LR(R14), PC(R15)
     #[test]
     fn read_write_reg() {
         let mut s = CpuState::default();
@@ -210,28 +220,37 @@ mod tests {
         assert_eq!(s.read_reg(15), 0x1000);
     }
 
+    // architectural_pc() = current PC + 4 (ARMv6-M reads PC as instruction address + 4)
     #[test]
     fn architectural_pc_is_plus_4() {
-        let mut s = CpuState::default();
-        s.pc = 0x20000000;
+        let s = CpuState {
+            pc: 0x20000000,
+            ..Default::default()
+        };
         assert_eq!(s.architectural_pc(), 0x20000004);
     }
 
+    // LDR literal uses (PC+4) & ~3 as base: halfword-aligned PC still yields word-aligned base
     #[test]
     fn literal_base_pc_is_word_aligned() {
-        let mut s = CpuState::default();
-        s.pc = 0x20000002; // halfword-aligned
+        let s = CpuState {
+            pc: 0x20000002,
+            ..Default::default()
+        };
         assert_eq!(s.literal_base_pc(), 0x20000004); // (0x20000006) & !3 = 0x20000004
     }
 
+    // xpsr() packs APSR flags + T-bit; restore_xpsr() unpacks them back
     #[test]
     fn xpsr_roundtrip() {
-        let mut s = CpuState::default();
-        s.apsr = Apsr {
-            n: true,
-            z: false,
-            c: true,
-            v: false,
+        let mut s = CpuState {
+            apsr: Apsr {
+                n: true,
+                z: false,
+                c: true,
+                v: false,
+            },
+            ..Default::default()
         };
         let xpsr = s.xpsr();
         assert_eq!(xpsr & (1 << 31), 1 << 31); // N
@@ -240,6 +259,7 @@ mod tests {
         assert_eq!(xpsr & (1 << 28), 0); // V
         assert_eq!(xpsr & (1 << 24), 1 << 24); // T
 
+        // Clear APSR then restore from packed xPSR — flags should be recovered
         s.apsr = Apsr::default();
         s.restore_xpsr(xpsr);
         assert!(s.apsr.n);
@@ -248,10 +268,13 @@ mod tests {
         assert!(!s.apsr.v);
     }
 
+    // update_nz sets N/Z from result value, but must preserve C and V
     #[test]
     fn apsr_update_nz() {
-        let mut apsr = Apsr::default();
-        apsr.c = true; // should be preserved
+        let mut apsr = Apsr {
+            c: true,
+            ..Default::default()
+        };
         apsr.update_nz(0);
         assert!(apsr.z);
         assert!(!apsr.n);

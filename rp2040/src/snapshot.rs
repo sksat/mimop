@@ -327,10 +327,12 @@ mod tests {
 
     #[test]
     fn cpu_snapshot_sp_follows_mode() {
-        let mut cpu = CpuState::default();
-        cpu.sp_main = 0x20040000;
-        cpu.sp_process = 0x20030000;
-        cpu.control = 0x02; // SPSEL=1
+        let mut cpu = CpuState {
+            sp_main: 0x20040000,
+            sp_process: 0x20030000,
+            control: 0x02, // SPSEL=1
+            ..Default::default()
+        };
         let snap = CpuSnapshot::from(&cpu);
         assert_eq!(snap.sp(), 0x20030000);
 

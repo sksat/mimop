@@ -1107,6 +1107,7 @@ mod tests {
         }
     }
 
+    #[allow(dead_code)]
     fn make_instr_delay(opcode: Opcode, delay: u8) -> PioInstruction {
         PioInstruction {
             opcode,
@@ -2037,7 +2038,7 @@ mod tests {
             index: 5,
         });
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
-        assert_eq!(irq, 0xFF & !(1 << 5));
+        assert_eq!(irq, !(1 << 5));
     }
 
     #[test]

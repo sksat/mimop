@@ -1411,7 +1411,7 @@ mod tests {
                 .load(src + i * 4, &(0xDEAD0000 + i).to_le_bytes());
         }
         // Configure DMA ch0: word transfers, unpaced, incr read+write
-        use crate::dma::{NUM_CHANNELS, TREQ_UNPACED};
+        use crate::dma::TREQ_UNPACED;
         sys.dma.write_reg(0x00, src, WriteKind::Normal); // READ_ADDR
         sys.dma.write_reg(0x04, dst, WriteKind::Normal); // WRITE_ADDR
         sys.dma.write_reg(0x08, 4, WriteKind::Normal); // TRANS_COUNT

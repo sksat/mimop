@@ -122,9 +122,11 @@ mod cpu_alu {
 
     fn make() -> (CpuState, MockBus) {
         let bus = MockBus::new(0x20000000, 0x10000);
-        let mut state = CpuState::default();
-        state.pc = PC;
-        state.sp_main = 0x20040000;
+        let state = CpuState {
+            pc: PC,
+            sp_main: 0x20040000,
+            ..Default::default()
+        };
         (state, bus)
     }
 
