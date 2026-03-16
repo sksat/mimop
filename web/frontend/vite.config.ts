@@ -3,16 +3,25 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "path";
 
+const wasmPkgPath = path.resolve(__dirname, "../pkg");
+
 export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
-      "essiun-wasm": path.resolve(__dirname, "../pkg"),
+      "essiun-wasm": wasmPkgPath,
+    },
+  },
+  worker: {
+    resolve: {
+      alias: {
+        "essiun-wasm": wasmPkgPath,
+      },
     },
   },
   server: {
     fs: {
-      allow: [path.resolve(__dirname, "../pkg"), "."],
+      allow: [wasmPkgPath, "."],
     },
   },
   test: {

@@ -106,6 +106,8 @@ test.describe("Emulator Web UI", () => {
     await page.getByRole("button", { name: "Run" }).click();
     await expect(page.locator(".led-status-text").getByText("ON")).toBeVisible({ timeout: 5000 });
     await page.getByRole("button", { name: "Pause" }).click();
+    // Wait for Paused state so ElfLoader is re-enabled
+    await expect(page.getByText("Paused")).toBeVisible();
 
     // Load different firmware — should reset
     fileChooserPromise = page.waitForEvent("filechooser");
