@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 
 test.describe("PicoBoard Component", () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto("/component-test/pico-board/");
+    await page.goto("/component-test/board-rp-pico/");
     await expect(page.getByText("PicoBoard")).toBeVisible();
   });
 
