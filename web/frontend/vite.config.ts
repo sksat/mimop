@@ -12,13 +12,6 @@ export default defineConfig({
       "essiun-wasm": wasmPkgPath,
     },
   },
-  worker: {
-    resolve: {
-      alias: {
-        "essiun-wasm": wasmPkgPath,
-      },
-    },
-  },
   server: {
     fs: {
       allow: [wasmPkgPath, "."],

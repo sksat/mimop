@@ -18,3 +18,6 @@ console_error_panic_hook = "0.1"
 [dev-dependencies]
 essiun-testkit = { path = "../testkit" }
 wasm-bindgen-test = "0.3"
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-O3", "--enable-bulk-memory-opt"]
