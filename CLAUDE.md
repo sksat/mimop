@@ -14,6 +14,7 @@ essiun is a browser-based RP2040 emulator written in Rust, compiled to WebAssemb
 - **AI Agent workflow**: The project is designed for Coding AI Agents. Small, well-specified test fixtures guide implementation. Break work into small diffs verifiable against existing tests.
 - **Phased implementation**: Implementation phases are organized by dependency, not serial order. See DESIGN.md §14 for the dependency graph and which phases can be worked on in parallel.
 - **Design review with nice-friend**: When planning architecture or test design, use the nice-friend skill to get an independent review from an external AI before proceeding. Don't make major design decisions in isolation.
+- **Use latest library versions**: When adding new dependencies, research and use the latest stable version. Don't default to older versions from training data.
 
 ## Architecture
 
