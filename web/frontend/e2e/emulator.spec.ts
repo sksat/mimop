@@ -33,7 +33,7 @@ test.describe("Emulator Web UI", () => {
     await expect(page.getByRole("button", { name: "Run" })).toBeEnabled();
     await expect(page.getByRole("button", { name: "Step" })).toBeEnabled();
     await expect(page.getByText("0 ticks")).toBeVisible();
-    await expect(page.getByText("OFF")).toBeVisible();
+    await expect(page.locator(".led-status-text").getByText("OFF")).toBeVisible();
   });
 
   test("step advances tick", async ({ page }) => {
@@ -61,7 +61,7 @@ test.describe("Emulator Web UI", () => {
     await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
 
     // LED should turn on
-    await expect(page.getByText("ON")).toBeVisible({ timeout: 5000 });
+    await expect(page.locator(".led-status-text").getByText("ON")).toBeVisible({ timeout: 5000 });
   });
 
   test("pause stops execution", async ({ page }) => {
@@ -104,7 +104,7 @@ test.describe("Emulator Web UI", () => {
     let fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
     await page.getByRole("button", { name: "Run" }).click();
-    await expect(page.getByText("ON")).toBeVisible({ timeout: 5000 });
+    await expect(page.locator(".led-status-text").getByText("ON")).toBeVisible({ timeout: 5000 });
     await page.getByRole("button", { name: "Pause" }).click();
 
     // Load different firmware — should reset
@@ -114,7 +114,7 @@ test.describe("Emulator Web UI", () => {
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
 
     await expect(page.getByText("0 ticks")).toBeVisible();
-    await expect(page.getByText("OFF")).toBeVisible();
+    await expect(page.locator(".led-status-text").getByText("OFF")).toBeVisible();
   });
 
   test("blink_toggle LED toggles between ON and OFF", async ({ page }) => {
@@ -127,15 +127,17 @@ test.describe("Emulator Web UI", () => {
 
     await page.getByRole("button", { name: "Run" }).click();
 
+    const ledStatus = page.locator(".led-status-text");
+
     // LED should turn ON first (GPIO init sets it high)
-    await expect(page.getByText("ON")).toBeVisible({ timeout: 5000 });
+    await expect(ledStatus.getByText("ON")).toBeVisible({ timeout: 5000 });
 
     // LED should toggle OFF after ~500ms virtual delay
     // At ~500K steps/frame, this takes a few seconds of real time
-    await expect(page.getByText("OFF")).toBeVisible({ timeout: 15000 });
+    await expect(ledStatus.getByText("OFF")).toBeVisible({ timeout: 15000 });
 
     // LED should toggle back ON
-    await expect(page.getByText("ON")).toBeVisible({ timeout: 15000 });
+    await expect(ledStatus.getByText("ON")).toBeVisible({ timeout: 15000 });
   });
 
   test("shows emulation speed while running", async ({ page }) => {

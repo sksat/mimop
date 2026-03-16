@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import "../../src/styles/workbench.css";
 import { PicoWBoard } from "../../src/components/PicoWBoard";
 
-function PicoWBoardTest() {
+export function PicoWBoardTest() {
   const [ledOn, setLedOn] = useState<boolean | undefined>(undefined);
 
   return (

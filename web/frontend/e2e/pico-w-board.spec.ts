@@ -55,6 +55,7 @@ test.describe("PicoWBoard Component", () => {
     await expect(page.locator(".pico-board-labels text").getByText("GP15", { exact: true })).toBeVisible();
     await expect(page.locator(".pico-board-labels text").getByText("VBUS", { exact: true })).toBeVisible();
     await expect(page.locator(".pico-board-labels text").getByText("GP16", { exact: true })).toBeVisible();
-    await expect(page.locator(".pico-board-labels").getByText("SWCLK")).toBeVisible();
+    // Pico W SWD through-holes are internal, not on the board edge
+    await expect(page.locator(".pico-board-labels").getByText("SWCLK")).not.toBeVisible();
   });
 });

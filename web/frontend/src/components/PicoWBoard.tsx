@@ -57,7 +57,7 @@ const PICO_W_CONFIG: BoardConfig = {
     { pin: 22, label: "GP17", color: "gpio" },
     { pin: 21, label: "GP16", color: "gpio" },
   ],
-  // Pico W has no bottom SWD through-holes (debug pads are between RP2040 and CYW43439)
+  // Pico W SWD through-holes are internal (between RP2040 and CYW43439), not on the board edge
   bottomPins: [],
 };
 

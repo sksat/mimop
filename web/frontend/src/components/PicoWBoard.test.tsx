@@ -68,6 +68,8 @@ describe("PicoWBoard", () => {
     expect(screen.getByText("GP15")).toBeInTheDocument();
     expect(screen.getByText("VBUS")).toBeInTheDocument();
     expect(screen.getByText("GP16")).toBeInTheDocument();
-    expect(screen.getByText("SWCLK")).toBeInTheDocument();
+    // Pico W SWD through-holes are internal (between RP2040 and CYW43439),
+    // not on the board edge — not rendered in bottomPins
+    expect(screen.queryByText("SWCLK")).not.toBeInTheDocument();
   });
 });

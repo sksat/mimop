@@ -65,7 +65,7 @@ export function BoardRenderer({ ledOn, config }: BoardRendererProps) {
       '<circle class="cls-20"',
       `${glowCircles}<circle class="cls-20" style="${ledGlow}" r="7"`,
     );
-  }, [ledOn]);
+  }, [ledOn, config.svgRaw]);
 
   const toggleLabels = useCallback(() => {
     setShowLabels((prev) => !prev);

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { WorkerCommand, WorkerEvent } from "./protocol";
+import type { WorkerEvent } from "./protocol";
 
 // Mock EmulatorBridge
 function createMockBridge(overrides: Partial<MockBridge> = {}) {
@@ -36,11 +36,6 @@ describe("emulator worker message handler", () => {
     mockBridge = createMockBridge();
     mockCreateEmulator = vi.fn(() => mockBridge);
   });
-
-  function handle(cmd: WorkerCommand) {
-    const handler = createHandler(postMessage, mockCreateEmulator);
-    handler(cmd);
-  }
 
   // Use a fresh handler per test group that preserves state
   function createTestHandler() {

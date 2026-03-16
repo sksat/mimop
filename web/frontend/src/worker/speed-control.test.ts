@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import { computeNextBatch } from "./speed-control";
-import type { SpeedTarget } from "./protocol";
 
 describe("computeNextBatch", () => {
   const sysClkHz = 125_000_000;

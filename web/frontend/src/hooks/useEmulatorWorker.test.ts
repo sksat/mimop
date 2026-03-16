@@ -19,6 +19,7 @@ vi.mock("../worker/emulator.worker?worker", () => {
         this.postMessage = vi.fn();
         this.terminate = vi.fn();
         this.onmessage = null;
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
         mockWorker = this;
       }
     },
