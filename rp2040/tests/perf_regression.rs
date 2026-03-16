@@ -11,7 +11,6 @@
 
 use essiun_core::time::{Tick, TickDelta};
 use essiun_rp2040::system::Rp2040System;
-use std::sync::OnceLock;
 use std::time::Instant;
 
 const BLINK_SIMPLE_ELF: &[u8] = include_bytes!("firmware/blink_simple.elf");
@@ -38,7 +37,14 @@ fn create_nop_loop_system() -> Rp2040System {
 }
 
 /// Measure steps/sec for a given firmware and step count.
+/// Includes a warmup run to stabilize caches before measurement.
 fn measure_steps_per_sec(elf: &[u8], steps: u64) -> f64 {
+    // Warmup: run the same firmware to warm instruction/data caches
+    let warmup_steps = steps.max(100_000) / 5;
+    let mut warmup = create_system(elf);
+    warmup.run_until(Tick::ZERO + TickDelta(warmup_steps));
+
+    // Actual measurement
     let mut sys = create_system(elf);
     let start = Instant::now();
     sys.run_until(Tick::ZERO + TickDelta(steps));
@@ -50,23 +56,24 @@ fn measure_steps_per_sec(elf: &[u8], steps: u64) -> f64 {
 // Baseline calibration
 // ---------------------------------------------------------------------------
 
-const BASELINE_STEPS: u64 = 500_000;
+const BASELINE_STEPS: u64 = 1_000_000;
 
-/// Cached baseline steps/sec. Computed once, reused across all tests.
-fn baseline_sps() -> f64 {
-    static BASELINE: OnceLock<f64> = OnceLock::new();
-    *BASELINE.get_or_init(|| {
-        // Warmup run to stabilize caches
-        let mut warmup = create_nop_loop_system();
-        warmup.run_until(Tick::ZERO + TickDelta(100_000));
+/// Measure baseline steps/sec fresh.
+///
+/// Called inline by each test to minimize timing drift between baseline
+/// and workload measurement. Uses NOP loop (B .) — the simplest possible
+/// workload with no memory access patterns or peripheral interaction.
+fn measure_baseline_sps() -> f64 {
+    // Warmup
+    let mut warmup = create_nop_loop_system();
+    warmup.run_until(Tick::ZERO + TickDelta(200_000));
 
-        // Actual measurement
-        let mut sys = create_nop_loop_system();
-        let start = Instant::now();
-        sys.run_until(Tick::ZERO + TickDelta(BASELINE_STEPS));
-        let elapsed = start.elapsed();
-        BASELINE_STEPS as f64 / elapsed.as_secs_f64()
-    })
+    // Measurement
+    let mut sys = create_nop_loop_system();
+    let start = Instant::now();
+    sys.run_until(Tick::ZERO + TickDelta(BASELINE_STEPS));
+    let elapsed = start.elapsed();
+    BASELINE_STEPS as f64 / elapsed.as_secs_f64()
 }
 
 /// Absolute floor with debug/release awareness.
@@ -83,9 +90,16 @@ fn floor_sps(release_sps: f64) -> f64 {
 /// - at least `min_ratio` of the baseline (machine-relative)
 /// - at least `abs_floor` steps/sec (absolute minimum)
 fn assert_perf(name: &str, actual_sps: f64, min_ratio: f64, abs_floor: f64, hint: &str) {
-    let baseline = baseline_sps();
+    let baseline = measure_baseline_sps();
     let actual_ratio = actual_sps / baseline;
     let floor = floor_sps(abs_floor);
+
+    eprintln!(
+        "  {name}: {actual_sps:.2e} steps/sec, {:.1}% of baseline ({baseline:.2e}), \
+         threshold >= {:.1}%, floor {floor:.2e}",
+        actual_ratio * 100.0,
+        min_ratio * 100.0,
+    );
 
     assert!(
         actual_ratio >= min_ratio,
@@ -104,12 +118,12 @@ fn assert_perf(name: &str, actual_sps: f64, min_ratio: f64, abs_floor: f64, hint
 // Overall throughput
 // ---------------------------------------------------------------------------
 
-/// blink_simple 100k steps.
+/// blink_simple 500k steps.
 #[test]
-fn throughput_blink_simple_100k() {
-    let sps = measure_steps_per_sec(BLINK_SIMPLE_ELF, 100_000);
+fn throughput_blink_simple_500k() {
+    let sps = measure_steps_per_sec(BLINK_SIMPLE_ELF, 500_000);
     assert_perf(
-        "blink_simple_100k",
+        "blink_simple_500k",
         sps,
         0.30,
         5_000_000.0, // 5M steps/sec absolute floor
@@ -117,12 +131,12 @@ fn throughput_blink_simple_100k() {
     );
 }
 
-/// blink_simple 1M steps: sustained throughput.
+/// blink_simple 2M steps: sustained throughput.
 #[test]
-fn throughput_blink_simple_1m() {
-    let sps = measure_steps_per_sec(BLINK_SIMPLE_ELF, 1_000_000);
+fn throughput_blink_simple_2m() {
+    let sps = measure_steps_per_sec(BLINK_SIMPLE_ELF, 2_000_000);
     assert_perf(
-        "blink_simple_1m",
+        "blink_simple_2m",
         sps,
         0.30,
         5_000_000.0,
@@ -138,7 +152,7 @@ fn throughput_blink_simple_1m() {
 /// Exercises gpio_dirty skip, all idle peripheral guards, IRQ settle skips.
 #[test]
 fn perf_idle_peripherals() {
-    let sps = measure_steps_per_sec(BLINK_SIMPLE_ELF, 500_000);
+    let sps = measure_steps_per_sec(BLINK_SIMPLE_ELF, 1_000_000);
     assert_perf(
         "idle_peripherals",
         sps,
@@ -152,11 +166,11 @@ fn perf_idle_peripherals() {
 /// Exercises Timer next_due, settle_timer_irqs, NVIC pending check.
 #[test]
 fn perf_timer_irq_active() {
-    let sps = measure_steps_per_sec(TIMER_IRQ_ELF, 100_000);
+    let sps = measure_steps_per_sec(TIMER_IRQ_ELF, 500_000);
     assert_perf(
         "timer_irq",
         sps,
-        0.05,
+        0.10,
         500_000.0, // 500k steps/sec absolute floor
         "Check: Timer next_due, settle_timer_irqs, NVIC check_pending.",
     );
@@ -166,7 +180,7 @@ fn perf_timer_irq_active() {
 /// Exercises PIO active_sm_count > 0 path, PIO step, gpio_dirty set.
 #[test]
 fn perf_pio_active() {
-    let sps = measure_steps_per_sec(PIO_BLINK_ELF, 100_000);
+    let sps = measure_steps_per_sec(PIO_BLINK_ELF, 500_000);
     assert_perf(
         "pio_blink",
         sps,
@@ -180,11 +194,11 @@ fn perf_pio_active() {
 /// Exercises DMA active_count > 0 path, step_dma, bus read/write.
 #[test]
 fn perf_dma_active() {
-    let sps = measure_steps_per_sec(DMA_MEMCPY_ELF, 100_000);
+    let sps = measure_steps_per_sec(DMA_MEMCPY_ELF, 500_000);
     assert_perf(
         "dma_memcpy",
         sps,
-        0.05,
+        0.10,
         500_000.0,
         "Check: DMA active_count, step_dma, bus access.",
     );
