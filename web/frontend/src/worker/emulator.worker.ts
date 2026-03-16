@@ -201,7 +201,7 @@ export function createHandler(
 
 // --- Worker entry point ---
 // Only runs in a real Worker context (not during tests).
-if (typeof globalThis.WorkerGlobalScope !== "undefined") {
+if (typeof (globalThis as Record<string, unknown>).WorkerGlobalScope !== "undefined") {
   (async () => {
     const { default: init, EmulatorBridge } = await import("essiun-wasm");
     const wasmUrl = (await import("essiun-wasm/essiun_wasm_bg.wasm?url")).default;

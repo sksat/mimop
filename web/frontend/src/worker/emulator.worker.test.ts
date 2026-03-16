@@ -2,7 +2,21 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { WorkerEvent } from "./protocol";
 
 // Mock EmulatorBridge
-function createMockBridge(overrides: Partial<MockBridge> = {}) {
+interface MockBridge {
+  load_elf: ReturnType<typeof vi.fn>;
+  step_one: ReturnType<typeof vi.fn>;
+  step_batch: ReturnType<typeof vi.fn>;
+  is_halted: ReturnType<typeof vi.fn>;
+  halt_reason: ReturnType<typeof vi.fn>;
+  current_tick: ReturnType<typeof vi.fn>;
+  drain_uart0_tx_string: ReturnType<typeof vi.fn>;
+  led_on: ReturnType<typeof vi.fn>;
+  sys_clk_hz: ReturnType<typeof vi.fn>;
+  free: ReturnType<typeof vi.fn>;
+  debug_summary: ReturnType<typeof vi.fn>;
+}
+
+function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
   return {
     load_elf: vi.fn(),
     step_one: vi.fn(() => true),
@@ -18,23 +32,24 @@ function createMockBridge(overrides: Partial<MockBridge> = {}) {
     ...overrides,
   };
 }
-type MockBridge = ReturnType<typeof createMockBridge>;
 
 // Import the handler factory (to be implemented)
 // The worker exports a createHandler function for testability
 import { createHandler } from "./emulator.worker";
 
+type CreateEmulator = Parameters<typeof createHandler>[1];
+
 describe("emulator worker message handler", () => {
   let posted: WorkerEvent[];
   let postMessage: (event: WorkerEvent) => void;
   let mockBridge: MockBridge;
-  let mockCreateEmulator: ReturnType<typeof vi.fn>;
+  let mockCreateEmulator: CreateEmulator & ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     posted = [];
     postMessage = (event: WorkerEvent) => posted.push(event);
     mockBridge = createMockBridge();
-    mockCreateEmulator = vi.fn(() => mockBridge);
+    mockCreateEmulator = vi.fn(() => mockBridge) as unknown as CreateEmulator & ReturnType<typeof vi.fn>;
   });
 
   // Use a fresh handler per test group that preserves state
