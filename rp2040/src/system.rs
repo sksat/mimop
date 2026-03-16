@@ -406,6 +406,7 @@ impl Rp2040System {
             stubs: &mut self.stubs,
             clocks: &mut self.clocks,
             current_tick: self.current_tick,
+            gpio_dirty: &mut self.gpio_dirty,
         }
     }
 
@@ -598,6 +599,26 @@ impl Rp2040System {
         self.refresh_gpio_input();
     }
 
+    /// Write a SIO register by offset, automatically marking GPIO dirty
+    /// when a GPIO output/OE register is modified.
+    ///
+    /// Use this instead of `sio.write()` when accessing SIO outside the bus
+    /// (e.g., from tests or board-level code) to ensure `resolve_gpio()` runs.
+    pub fn write_sio(&mut self, offset: u32, value: u32) {
+        if self.sio.write(offset, value) {
+            self.gpio_dirty = true;
+        }
+    }
+
+    /// Write an IO_BANK0 register, automatically marking GPIO dirty.
+    ///
+    /// FUNCSEL changes affect GPIO resolution, so this ensures the dirty
+    /// flag is set for the next `step_one()` call.
+    pub fn write_io_bank0(&mut self, addr: u32, value: u32) {
+        self.io_bank0.write(addr, value);
+        self.gpio_dirty = true;
+    }
+
     pub fn is_halted(&self) -> bool {
         self.halted
     }
@@ -645,6 +666,7 @@ pub struct DmaBus<'a> {
     stubs: &'a mut Vec<StubPeripheral>,
     clocks: &'a mut ClocksStub,
     current_tick: Tick,
+    gpio_dirty: &'a mut bool,
     // NOTE: No DmaController or Nvic — DMA cannot access its own MMIO or CPU-only regions.
 }
 
@@ -826,7 +848,7 @@ impl<'a> DmaBus<'a> {
             self.uart1.write(offset, effective);
             return true;
         }
-        // IO_BANK0
+        // IO_BANK0 (FUNCSEL changes affect GPIO resolution)
         if self.io_bank0.contains(addr) {
             if write_kind == WriteKind::Normal {
                 self.io_bank0.write(addr, value);
@@ -834,6 +856,7 @@ impl<'a> DmaBus<'a> {
                 self.io_bank0
                     .write(addr, write_kind.apply(self.io_bank0.read(addr), value));
             }
+            *self.gpio_dirty = true;
             return true;
         }
         // CLOCKS
@@ -1023,8 +1046,9 @@ impl<'a> SystemBus<'a> {
     fn route_write32(&mut self, address: u32, value: u32) -> bool {
         // SIO (has its own SET/CLR/XOR offsets in register layout)
         if (0xD0000000..0xD0000200).contains(&address) {
-            self.sio.write(address - 0xD0000000, value);
-            *self.gpio_dirty = true;
+            if self.sio.write(address - 0xD0000000, value) {
+                *self.gpio_dirty = true;
+            }
             return true;
         }
         // PPB / NVIC
@@ -1441,13 +1465,13 @@ mod tests {
     fn gpio_resolve_funcsel_pio0() {
         let mut sys = Rp2040System::new();
         // Set GPIO0 FUNCSEL to PIO0 (func 6)
-        sys.io_bank0.write(0x40014004, 6);
+        sys.write_io_bank0(0x40014004, 6);
         // Set PIO0 GPIO output bit 0
         // We'll manipulate PIO block directly for this test
         // PIO0 doesn't have a direct set method, but we can write through registers
         // For simplicity, access internal state
         // Actually, let's just verify the resolve logic works with SIO default
-        sys.sio.gpio.set_out(0b01); // SIO drives pin 0 high
+        sys.write_sio(0x010, 0b01); // SIO drives pin 0 high
         sys.resolve_gpio();
         // Pin 0 FUNCSEL = PIO0, PIO0 output is 0 → resolved should be 0 for pin 0
         assert_eq!(
@@ -1457,7 +1481,7 @@ mod tests {
         );
 
         // Set pin 1 FUNCSEL to SIO (default 0x1F)
-        sys.sio.gpio.set_out(0b10);
+        sys.write_sio(0x010, 0b10);
         sys.resolve_gpio();
         assert_eq!(
             sys.resolved_gpio.out() & 0b10,
@@ -1490,14 +1514,14 @@ mod tests {
     fn pin_levels_output_enabled_returns_driven_value() {
         let mut sys = Rp2040System::new();
         // GPIO0: SIO output, driven high → pin level = 1
-        sys.io_bank0.write(0x40014004, 5); // FUNCSEL = SIO
-        sys.sio.gpio.set_oe(1);
-        sys.sio.gpio.set_out(1);
+        sys.write_io_bank0(0x40014004, 5); // FUNCSEL = SIO
+        sys.write_sio(0x020, 1);
+        sys.write_sio(0x010, 1);
         sys.resolve_gpio();
         assert_eq!(sys.pin_levels() & 1, 1, "OE=1, OUT=1 → level high");
 
         // GPIO0: SIO output, driven low → pin level = 0
-        sys.sio.gpio.set_out(0);
+        sys.write_sio(0x010, 0);
         sys.resolve_gpio();
         assert_eq!(sys.pin_levels() & 1, 0, "OE=1, OUT=0 → level low");
     }

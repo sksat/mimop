@@ -11,27 +11,27 @@ use essiun_xiao_rp2040::XiaoRp2040System;
 fn setup_gpio_output(sys: &mut XiaoRp2040System, gpio: u8, high: bool) {
     // GPIOx_CTRL = 0x40014000 + gpio*8 + 4, FUNCSEL = SIO (5)
     let ctrl_addr = 0x40014000 + (gpio as u32) * 8 + 4;
-    sys.soc_mut().io_bank0.write(ctrl_addr, 5);
+    sys.soc_mut().write_io_bank0(ctrl_addr, 5);
 
     // SIO GPIO_OE_SET = offset 0x24
-    sys.soc_mut().sio.write(0x24, 1 << gpio);
+    sys.soc_mut().write_sio(0x24, 1 << gpio);
 
     if high {
         // SIO GPIO_OUT_SET = offset 0x14
-        sys.soc_mut().sio.write(0x14, 1 << gpio);
+        sys.soc_mut().write_sio(0x14, 1 << gpio);
     } else {
         // SIO GPIO_OUT_CLR = offset 0x18
-        sys.soc_mut().sio.write(0x18, 1 << gpio);
+        sys.soc_mut().write_sio(0x18, 1 << gpio);
     }
 }
 
 /// Configure a GPIO pin as SIO function with output enabled but OE disabled.
 fn setup_gpio_no_oe(sys: &mut XiaoRp2040System, gpio: u8) {
     let ctrl_addr = 0x40014000 + (gpio as u32) * 8 + 4;
-    sys.soc_mut().io_bank0.write(ctrl_addr, 5);
+    sys.soc_mut().write_io_bank0(ctrl_addr, 5);
     // Don't set OE — leave it disabled
     // Set OUT bit (but OE=0 means it shouldn't be visible as output)
-    sys.soc_mut().sio.write(0x14, 1 << gpio);
+    sys.soc_mut().write_sio(0x14, 1 << gpio);
 }
 
 // --- System creation ---
@@ -238,7 +238,7 @@ fn xiao_external_gpio_input() {
     sys.set_gpio_input(1 << 0);
 
     // Configure GPIO0 as SIO input
-    sys.soc_mut().io_bank0.write(0x40014004, 5); // GPIO0_CTRL = SIO
+    sys.soc_mut().write_io_bank0(0x40014004, 5); // GPIO0_CTRL = SIO
     sys.step_one();
 
     let input = sys.soc().sio.gpio.input();

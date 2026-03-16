@@ -225,8 +225,8 @@ mod tests {
     #[test]
     fn capture_records_gpio_state() {
         let mut sys = Rp2040System::new();
-        sys.sio.gpio.set_out(1 << 25);
-        sys.sio.gpio.set_oe((1 << 25) | (1 << 16));
+        sys.write_sio(0x010, 1 << 25);
+        sys.write_sio(0x020, (1 << 25) | (1 << 16));
         sys.set_gpio_input(0b1100);
         // Snapshot captures resolved_gpio (physical pin state).
         // Sync manually here (normally done by step_one's resolve_gpio).

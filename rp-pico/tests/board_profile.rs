@@ -142,9 +142,9 @@ fn pico_led_off_initially() {
 #[test]
 fn pico_led_on_after_gpio25_high() {
     let mut sys = PicoSystem::new();
-    sys.soc_mut().io_bank0.write(0x40014000 + 25 * 8 + 4, 5);
-    sys.soc_mut().sio.gpio.set_out(1 << 25);
-    sys.soc_mut().sio.gpio.set_oe(1 << 25);
+    sys.soc_mut().write_io_bank0(0x40014000 + 25 * 8 + 4, 5);
+    sys.soc_mut().write_sio(0x010, 1 << 25);
+    sys.soc_mut().write_sio(0x020, 1 << 25);
     sys.step_one();
     assert!(sys.led_on(), "LED should be on after GP25 driven high");
 }
@@ -152,9 +152,9 @@ fn pico_led_on_after_gpio25_high() {
 #[test]
 fn pico_led_off_when_gpio25_low() {
     let mut sys = PicoSystem::new();
-    sys.soc_mut().io_bank0.write(0x40014000 + 25 * 8 + 4, 5);
-    sys.soc_mut().sio.gpio.set_out(0);
-    sys.soc_mut().sio.gpio.set_oe(1 << 25);
+    sys.soc_mut().write_io_bank0(0x40014000 + 25 * 8 + 4, 5);
+    sys.soc_mut().write_sio(0x010, 0);
+    sys.soc_mut().write_sio(0x020, 1 << 25);
     sys.step_one();
     assert!(!sys.led_on(), "LED should be off when GP25 is low");
 }
@@ -162,9 +162,9 @@ fn pico_led_off_when_gpio25_low() {
 #[test]
 fn pico_led_off_when_gpio25_not_output() {
     let mut sys = PicoSystem::new();
-    sys.soc_mut().io_bank0.write(0x40014000 + 25 * 8 + 4, 5);
-    sys.soc_mut().sio.gpio.set_out(1 << 25);
-    sys.soc_mut().sio.gpio.set_oe(0);
+    sys.soc_mut().write_io_bank0(0x40014000 + 25 * 8 + 4, 5);
+    sys.soc_mut().write_sio(0x010, 1 << 25);
+    sys.soc_mut().write_sio(0x020, 0);
     sys.step_one();
     assert!(!sys.led_on(), "LED should be off when GP25 OE=0");
 }

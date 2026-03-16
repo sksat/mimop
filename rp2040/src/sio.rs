@@ -185,16 +185,42 @@ impl Sio {
     }
 
     /// Write a SIO register.
-    pub fn write(&mut self, offset: u32, value: u32) {
+    /// Returns `true` if a GPIO output/OE register was modified (caller should
+    /// mark GPIO dirty so that `resolve_gpio()` runs on the next step).
+    pub fn write(&mut self, offset: u32, value: u32) -> bool {
         match offset {
-            0x010 => self.gpio.set_out(value),      // GPIO_OUT
-            0x014 => self.gpio.set_out_bits(value), // GPIO_OUT_SET
-            0x018 => self.gpio.clr_out_bits(value), // GPIO_OUT_CLR
-            0x01C => self.gpio.xor_out_bits(value), // GPIO_OUT_XOR
-            0x020 => self.gpio.set_oe(value),       // GPIO_OE
-            0x024 => self.gpio.set_oe_bits(value),  // GPIO_OE_SET
-            0x028 => self.gpio.clr_oe_bits(value),  // GPIO_OE_CLR
-            0x02C => self.gpio.xor_oe_bits(value),  // GPIO_OE_XOR
+            0x010 => {
+                self.gpio.set_out(value);
+                return true;
+            } // GPIO_OUT
+            0x014 => {
+                self.gpio.set_out_bits(value);
+                return true;
+            } // GPIO_OUT_SET
+            0x018 => {
+                self.gpio.clr_out_bits(value);
+                return true;
+            } // GPIO_OUT_CLR
+            0x01C => {
+                self.gpio.xor_out_bits(value);
+                return true;
+            } // GPIO_OUT_XOR
+            0x020 => {
+                self.gpio.set_oe(value);
+                return true;
+            } // GPIO_OE
+            0x024 => {
+                self.gpio.set_oe_bits(value);
+                return true;
+            } // GPIO_OE_SET
+            0x028 => {
+                self.gpio.clr_oe_bits(value);
+                return true;
+            } // GPIO_OE_CLR
+            0x02C => {
+                self.gpio.xor_oe_bits(value);
+                return true;
+            } // GPIO_OE_XOR
             0x060 => {
                 self.div_udividend = value;
                 self.div_dirty = true;
@@ -228,6 +254,7 @@ impl Sio {
             }
             _ => {}
         }
+        false
     }
 
     fn compute_unsigned_div(&mut self) {

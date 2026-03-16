@@ -58,9 +58,9 @@ fn load_circuit_syncs_led_to_current_gpio_output() {
     let mut sys = XiaoRp2040System::new();
 
     // Drive GPIO15 high BEFORE loading circuit
-    sys.soc_mut().io_bank0.write(0x40014000 + 15 * 8 + 4, 5);
-    sys.soc_mut().sio.gpio.set_oe(1 << 15);
-    sys.soc_mut().sio.gpio.set_out(1 << 15);
+    sys.soc_mut().write_io_bank0(0x40014000 + 15 * 8 + 4, 5);
+    sys.soc_mut().write_sio(0x020, 1 << 15);
+    sys.soc_mut().write_sio(0x010, 1 << 15);
     sys.step_one();
 
     let graph = CircuitGraph {
@@ -150,9 +150,9 @@ fn step_one_propagates_output_to_circuit_leds() {
     };
     sys.load_circuit(&graph).unwrap();
 
-    sys.soc_mut().io_bank0.write(0x40014000 + 15 * 8 + 4, 5);
-    sys.soc_mut().sio.gpio.set_oe(1 << 15);
-    sys.soc_mut().sio.gpio.set_out(1 << 15);
+    sys.soc_mut().write_io_bank0(0x40014000 + 15 * 8 + 4, 5);
+    sys.soc_mut().write_sio(0x020, 1 << 15);
+    sys.soc_mut().write_sio(0x010, 1 << 15);
     sys.step_one();
 
     assert_eq!(sys.circuit().unwrap().led_on(0), Ok(true));
@@ -167,13 +167,13 @@ fn step_one_led_turns_off_when_gpio_goes_low() {
     };
     sys.load_circuit(&graph).unwrap();
 
-    sys.soc_mut().io_bank0.write(0x40014000 + 15 * 8 + 4, 5);
-    sys.soc_mut().sio.gpio.set_oe(1 << 15);
-    sys.soc_mut().sio.gpio.set_out(1 << 15);
+    sys.soc_mut().write_io_bank0(0x40014000 + 15 * 8 + 4, 5);
+    sys.soc_mut().write_sio(0x020, 1 << 15);
+    sys.soc_mut().write_sio(0x010, 1 << 15);
     sys.step_one();
     assert_eq!(sys.circuit().unwrap().led_on(0), Ok(true));
 
-    sys.soc_mut().sio.gpio.set_out(0);
+    sys.soc_mut().write_sio(0x010, 0);
     sys.step_one();
     assert_eq!(sys.circuit().unwrap().led_on(0), Ok(false));
 }

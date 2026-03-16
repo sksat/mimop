@@ -23,15 +23,15 @@ fn blinky_led_on_via_mmio() {
 
     // Configure GPIO25 FUNCSEL = SIO (5) via direct register write
     // GPIO25_CTRL = 0x40014000 + 25*8 + 4 = 0x400140CC
-    sys.soc_mut().io_bank0.write(0x400140CC, 5);
+    sys.soc_mut().write_io_bank0(0x400140CC, 5);
 
     // Enable GPIO25 output via SIO GPIO_OE_SET (0xD0000024)
     // SIO offset 0x24 = GPIO_OE_SET
-    sys.soc_mut().sio.write(0x24, 1 << 25);
+    sys.soc_mut().write_sio(0x24, 1 << 25);
 
     // Drive GPIO25 high via SIO GPIO_OUT_SET (0xD0000014)
     // SIO offset 0x14 = GPIO_OUT_SET
-    sys.soc_mut().sio.write(0x14, 1 << 25);
+    sys.soc_mut().write_sio(0x14, 1 << 25);
 
     // Step to trigger resolve_gpio
     sys.step_one();
@@ -45,19 +45,19 @@ fn blinky_led_toggle() {
     let mut sys = PicoSystem::new();
 
     // Setup: FUNCSEL = SIO, OE = on, OUT = high
-    sys.soc_mut().io_bank0.write(0x400140CC, 5);
-    sys.soc_mut().sio.write(0x24, 1 << 25); // OE set
-    sys.soc_mut().sio.write(0x14, 1 << 25); // OUT set
+    sys.soc_mut().write_io_bank0(0x400140CC, 5);
+    sys.soc_mut().write_sio(0x24, 1 << 25); // OE set
+    sys.soc_mut().write_sio(0x14, 1 << 25); // OUT set
     sys.step_one();
     assert!(sys.led_on(), "LED should be on initially");
 
     // Toggle off via GPIO_OUT_CLR (SIO offset 0x18)
-    sys.soc_mut().sio.write(0x18, 1 << 25);
+    sys.soc_mut().write_sio(0x18, 1 << 25);
     sys.step_one();
     assert!(!sys.led_on(), "LED should be off after toggle");
 
     // Toggle back on
-    sys.soc_mut().sio.write(0x14, 1 << 25);
+    sys.soc_mut().write_sio(0x14, 1 << 25);
     sys.step_one();
     assert!(sys.led_on(), "LED should be on again after second toggle");
 }
@@ -69,7 +69,7 @@ fn vbus_sense_reflects_usb_attached() {
 
     // Configure GPIO24 FUNCSEL = SIO (5) for input reading
     // GPIO24_CTRL = 0x40014000 + 24*8 + 4 = 0x400140C4
-    sys.soc_mut().io_bank0.write(0x400140C4, 5);
+    sys.soc_mut().write_io_bank0(0x400140C4, 5);
     sys.step_one();
 
     // Initially USB is detached — GPIO24 input should be low
@@ -103,8 +103,8 @@ fn usb_attach_and_external_gpio_coexist() {
     sys.set_usb_attached(true);
 
     // Configure both GPIO0 and GPIO24 as SIO inputs
-    sys.soc_mut().io_bank0.write(0x40014004, 5); // GPIO0_CTRL = SIO
-    sys.soc_mut().io_bank0.write(0x400140C4, 5); // GPIO24_CTRL = SIO
+    sys.soc_mut().write_io_bank0(0x40014004, 5); // GPIO0_CTRL = SIO
+    sys.soc_mut().write_io_bank0(0x400140C4, 5); // GPIO24_CTRL = SIO
     sys.step_one();
 
     let input = sys.soc().sio.gpio.input();
