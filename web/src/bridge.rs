@@ -209,15 +209,37 @@ mod tests {
 
     // --- Firmware integration tests ---
 
-    const BLINK_ELF: &[u8] = include_bytes!("../../rp2040/tests/firmware/blink_simple.elf");
-    const BLINK_TOGGLE_ELF: &[u8] = include_bytes!("../../rp2040/tests/firmware/blink_toggle.elf");
-    const DMA_UART_ELF: &[u8] = include_bytes!("../../rp2040/tests/firmware/dma_uart_tx.elf");
-    const STORE42_ELF: &[u8] = include_bytes!("../../rp2040/tests/firmware/store42.elf");
+    use essiun_testkit::firmware;
+    use std::sync::LazyLock;
+
+    const MANIFEST_DIR: &str = env!("CARGO_MANIFEST_DIR");
+
+    static BLINK_ELF: LazyLock<Option<Vec<u8>>> =
+        LazyLock::new(|| firmware::build_asm(MANIFEST_DIR, "blink_simple"));
+    static BLINK_TOGGLE_ELF: LazyLock<Option<Vec<u8>>> =
+        LazyLock::new(|| firmware::build_asm(MANIFEST_DIR, "blink_toggle"));
+    static DMA_UART_ELF: LazyLock<Option<Vec<u8>>> =
+        LazyLock::new(|| firmware::build_c(MANIFEST_DIR, "dma_uart_tx"));
+    static STORE42_ELF: LazyLock<Option<Vec<u8>>> =
+        LazyLock::new(|| firmware::build_asm(MANIFEST_DIR, "store42"));
+
+    macro_rules! require_elf {
+        ($elf:expr) => {
+            match $elf.as_ref() {
+                Some(data) => data.as_slice(),
+                None => {
+                    eprintln!("skipping: arm-none-eabi toolchain not available");
+                    return;
+                }
+            }
+        };
+    }
 
     #[test]
     fn load_elf_blink() {
+        let elf = require_elf!(BLINK_ELF);
         let mut sys = BoardSystem::new("pico").unwrap();
-        sys.load_elf(BLINK_ELF).unwrap();
+        sys.load_elf(elf).unwrap();
         assert!(!sys.is_halted());
         assert_eq!(sys.current_tick(), 0);
         assert_eq!(sys.led_on(), Some(false));
@@ -225,8 +247,9 @@ mod tests {
 
     #[test]
     fn load_elf_and_run_blink() {
+        let elf = require_elf!(BLINK_ELF);
         let mut sys = BoardSystem::new("pico").unwrap();
-        sys.load_elf(BLINK_ELF).unwrap();
+        sys.load_elf(elf).unwrap();
         sys.step_batch(500);
         assert!(sys.current_tick() > 0);
         assert!(!sys.is_halted());
@@ -235,8 +258,9 @@ mod tests {
 
     #[test]
     fn load_elf_uart_output() {
+        let elf = require_elf!(DMA_UART_ELF);
         let mut sys = BoardSystem::new("pico").unwrap();
-        sys.load_elf(DMA_UART_ELF).unwrap();
+        sys.load_elf(elf).unwrap();
         sys.step_batch(50_000);
         let tx = sys.drain_uart0_tx();
         assert!(!tx.is_empty());
@@ -249,11 +273,13 @@ mod tests {
 
     #[test]
     fn load_elf_resets_state() {
+        let blink = require_elf!(BLINK_ELF);
+        let uart = require_elf!(DMA_UART_ELF);
         let mut sys = BoardSystem::new("pico").unwrap();
-        sys.load_elf(BLINK_ELF).unwrap();
+        sys.load_elf(blink).unwrap();
         sys.step_batch(100);
         // Now load a different firmware — state should reset.
-        sys.load_elf(DMA_UART_ELF).unwrap();
+        sys.load_elf(uart).unwrap();
         assert_eq!(sys.current_tick(), 0);
         assert!(!sys.is_halted());
         assert!(sys.drain_uart0_tx().is_empty());
@@ -269,10 +295,11 @@ mod tests {
 
     #[test]
     fn halt_reason_when_halted() {
+        let elf = require_elf!(STORE42_ELF);
         // store42 stores r0=42 then loops forever (`b .`), never halting.
         // Verify that a non-halting firmware reports no halt reason.
         let mut sys = BoardSystem::new("pico").unwrap();
-        sys.load_elf(STORE42_ELF).unwrap();
+        sys.load_elf(elf).unwrap();
         sys.step_batch(500);
         assert!(!sys.is_halted());
         assert!(sys.halt_reason().is_none());
@@ -280,9 +307,10 @@ mod tests {
 
     #[test]
     fn step_batch_stops_on_halt() {
+        let elf = require_elf!(STORE42_ELF);
         // store42 loops forever, so step_batch should execute all requested steps.
         let mut sys = BoardSystem::new("pico").unwrap();
-        sys.load_elf(STORE42_ELF).unwrap();
+        sys.load_elf(elf).unwrap();
         let count = sys.step_batch(1_000);
         assert_eq!(
             count, 1_000,
@@ -293,8 +321,9 @@ mod tests {
     #[test]
     #[ignore = "slow: 500ms blink delay requires ~140M steps, run with --release"]
     fn blink_toggle_led_toggles() {
+        let elf = require_elf!(BLINK_TOGGLE_ELF);
         let mut sys = BoardSystem::new("pico").unwrap();
-        sys.load_elf(BLINK_TOGGLE_ELF).unwrap();
+        sys.load_elf(elf).unwrap();
 
         // Run until LED turns ON (GPIO init sets it high)
         sys.step_batch(500);
@@ -320,8 +349,9 @@ mod tests {
 
     #[test]
     fn debug_summary_contains_info() {
+        let elf = require_elf!(BLINK_ELF);
         let mut sys = BoardSystem::new("pico").unwrap();
-        sys.load_elf(BLINK_ELF).unwrap();
+        sys.load_elf(elf).unwrap();
         sys.step_batch(10);
         let summary = sys.debug_summary();
         assert!(!summary.is_empty());

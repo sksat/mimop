@@ -10,3 +10,6 @@ profile = ["essiun-rp2040/profile"]
 essiun-rp2040 = { path = "../rp2040" }
 essiun-core = { path = "../core" }
 essiun-circuit = { path = "../circuit" }
+
+[dev-dependencies]
+essiun-testkit = { path = "../testkit" }

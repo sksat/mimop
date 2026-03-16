@@ -11,12 +11,20 @@
 
 use essiun_core::time::{Tick, TickDelta};
 use essiun_rp2040::system::Rp2040System;
+use essiun_testkit::firmware;
+use std::sync::LazyLock;
 use std::time::Instant;
 
-const BLINK_SIMPLE_ELF: &[u8] = include_bytes!("firmware/blink_simple.elf");
-const TIMER_IRQ_ELF: &[u8] = include_bytes!("firmware/timer_irq.elf");
-const PIO_BLINK_ELF: &[u8] = include_bytes!("firmware/pio_blink.elf");
-const DMA_MEMCPY_ELF: &[u8] = include_bytes!("firmware/dma_memcpy.elf");
+const MANIFEST_DIR: &str = env!("CARGO_MANIFEST_DIR");
+
+static BLINK_SIMPLE_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| firmware::build_asm(MANIFEST_DIR, "blink_simple"));
+static TIMER_IRQ_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| firmware::build_asm(MANIFEST_DIR, "timer_irq"));
+static PIO_BLINK_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| firmware::build_c(MANIFEST_DIR, "pio_blink"));
+static DMA_MEMCPY_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| firmware::build_c(MANIFEST_DIR, "dma_memcpy"));
 
 fn create_system(elf: &[u8]) -> Rp2040System {
     let mut sys = Rp2040System::new();
@@ -38,7 +46,8 @@ fn create_nop_loop_system() -> Rp2040System {
 
 /// Measure steps/sec for a given firmware and step count.
 /// Includes a warmup run to stabilize caches before measurement.
-fn measure_steps_per_sec(elf: &[u8], steps: u64) -> f64 {
+fn measure_steps_per_sec(elf: &Option<Vec<u8>>, steps: u64) -> Option<f64> {
+    let elf = elf.as_ref()?;
     // Warmup: run the same firmware to warm instruction/data caches
     let warmup_steps = steps.max(100_000) / 5;
     let mut warmup = create_system(elf);
@@ -49,7 +58,7 @@ fn measure_steps_per_sec(elf: &[u8], steps: u64) -> f64 {
     let start = Instant::now();
     sys.run_until(Tick::ZERO + TickDelta(steps));
     let elapsed = start.elapsed();
-    steps as f64 / elapsed.as_secs_f64()
+    Some(steps as f64 / elapsed.as_secs_f64())
 }
 
 // ---------------------------------------------------------------------------
@@ -121,7 +130,10 @@ fn assert_perf(name: &str, actual_sps: f64, min_ratio: f64, abs_floor: f64, hint
 /// blink_simple 500k steps.
 #[test]
 fn throughput_blink_simple_500k() {
-    let sps = measure_steps_per_sec(BLINK_SIMPLE_ELF, 500_000);
+    let Some(sps) = measure_steps_per_sec(&BLINK_SIMPLE_ELF, 500_000) else {
+        eprintln!("skipping: arm-none-eabi toolchain not available");
+        return;
+    };
     assert_perf(
         "blink_simple_500k",
         sps,
@@ -134,7 +146,10 @@ fn throughput_blink_simple_500k() {
 /// blink_simple 2M steps: sustained throughput.
 #[test]
 fn throughput_blink_simple_2m() {
-    let sps = measure_steps_per_sec(BLINK_SIMPLE_ELF, 2_000_000);
+    let Some(sps) = measure_steps_per_sec(&BLINK_SIMPLE_ELF, 2_000_000) else {
+        eprintln!("skipping: arm-none-eabi toolchain not available");
+        return;
+    };
     assert_perf(
         "blink_simple_2m",
         sps,
@@ -152,7 +167,10 @@ fn throughput_blink_simple_2m() {
 /// Exercises gpio_dirty skip, all idle peripheral guards, IRQ settle skips.
 #[test]
 fn perf_idle_peripherals() {
-    let sps = measure_steps_per_sec(BLINK_SIMPLE_ELF, 1_000_000);
+    let Some(sps) = measure_steps_per_sec(&BLINK_SIMPLE_ELF, 1_000_000) else {
+        eprintln!("skipping: arm-none-eabi toolchain not available");
+        return;
+    };
     assert_perf(
         "idle_peripherals",
         sps,
@@ -166,7 +184,10 @@ fn perf_idle_peripherals() {
 /// Exercises Timer next_due, settle_timer_irqs, NVIC pending check.
 #[test]
 fn perf_timer_irq_active() {
-    let sps = measure_steps_per_sec(TIMER_IRQ_ELF, 500_000);
+    let Some(sps) = measure_steps_per_sec(&TIMER_IRQ_ELF, 500_000) else {
+        eprintln!("skipping: arm-none-eabi toolchain not available");
+        return;
+    };
     assert_perf(
         "timer_irq",
         sps,
@@ -180,7 +201,10 @@ fn perf_timer_irq_active() {
 /// Exercises PIO active_sm_count > 0 path, PIO step, gpio_dirty set.
 #[test]
 fn perf_pio_active() {
-    let sps = measure_steps_per_sec(PIO_BLINK_ELF, 500_000);
+    let Some(sps) = measure_steps_per_sec(&PIO_BLINK_ELF, 500_000) else {
+        eprintln!("skipping: arm-none-eabi toolchain not available");
+        return;
+    };
     assert_perf(
         "pio_blink",
         sps,
@@ -194,7 +218,10 @@ fn perf_pio_active() {
 /// Exercises DMA active_count > 0 path, step_dma, bus read/write.
 #[test]
 fn perf_dma_active() {
-    let sps = measure_steps_per_sec(DMA_MEMCPY_ELF, 500_000);
+    let Some(sps) = measure_steps_per_sec(&DMA_MEMCPY_ELF, 500_000) else {
+        eprintln!("skipping: arm-none-eabi toolchain not available");
+        return;
+    };
     assert_perf(
         "dma_memcpy",
         sps,

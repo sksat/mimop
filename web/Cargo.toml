@@ -16,4 +16,5 @@ wasm-bindgen = "0.2"
 console_error_panic_hook = "0.1"
 
 [dev-dependencies]
+essiun-testkit = { path = "../testkit" }
 wasm-bindgen-test = "0.3"

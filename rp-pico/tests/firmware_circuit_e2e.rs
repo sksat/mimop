@@ -37,75 +37,11 @@ fn conn(gpio: u8, device_index: usize, port: &str) -> Connection {
 // --- Firmware build helpers ---
 
 fn build_firmware_asm(name: &str) -> Option<Vec<u8>> {
-    use std::process::Command;
-
-    // firmware source lives in rp2040/tests/firmware/ relative to workspace root
-    let pico_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let firmware_dir = pico_dir.parent().unwrap().join("rp2040/tests/firmware");
-    let src = firmware_dir.join(format!("{}.s", name));
-    let ld_script = firmware_dir.join("minimal.ld");
-
-    // Use a private temp dir to avoid racing with rp2040/tests/e2e.rs builds
-    let tmp = std::env::temp_dir().join(format!("essiun-rp-pico-fw-{}", std::process::id()));
-    std::fs::create_dir_all(&tmp).ok()?;
-    let obj = tmp.join(format!("{}.o", name));
-    let elf = tmp.join(format!("{}.elf", name));
-
-    if Command::new("arm-none-eabi-as")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
-        return None;
-    }
-
-    let as_status = Command::new("arm-none-eabi-as")
-        .args(["-mcpu=cortex-m0plus", "-mthumb"])
-        .arg(&src)
-        .arg("-o")
-        .arg(&obj)
-        .status()
-        .ok()?;
-    if !as_status.success() {
-        return None;
-    }
-
-    let ld_status = Command::new("arm-none-eabi-ld")
-        .arg("-T")
-        .arg(&ld_script)
-        .arg(&obj)
-        .arg("-o")
-        .arg(&elf)
-        .status()
-        .ok()?;
-    if !ld_status.success() {
-        return None;
-    }
-
-    std::fs::read(&elf).ok()
+    essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), name)
 }
 
 fn build_firmware_rs(bin_name: &str) -> Option<Vec<u8>> {
-    use std::process::Command;
-
-    let pico_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let firmware_dir = pico_dir.parent().unwrap().join("rp2040/tests/firmware-rs");
-    let output = Command::new("cargo")
-        .args(["build", "--release", "--bin", bin_name])
-        .env_remove("CARGO_TARGET_DIR")
-        .current_dir(&firmware_dir)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        eprintln!(
-            "firmware-rs build failed:\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        return None;
-    }
-
-    let elf_path = firmware_dir.join(format!("target/thumbv6m-none-eabi/release/{}", bin_name));
-    std::fs::read(&elf_path).ok()
+    essiun_testkit::firmware::build_rs(env!("CARGO_MANIFEST_DIR"), bin_name)
 }
 
 // --- Cached firmware builds (avoid parallel build races) ---

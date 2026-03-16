@@ -10,7 +10,7 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  rust-check:
+  rust:
     name: Rust (fmt, clippy, test)
     runs-on: ubuntu-latest
     steps:
@@ -25,25 +25,9 @@ jobs:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2.9.1
+      - run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings -A clippy::too_many_arguments
-      - run: cargo test --workspace
-
-  firmware-test:
-    name: Firmware tests (arm-none-eabi)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6.0.2
-      - name: Read rust-toolchain.toml
-        id: rust-toolchain
-        run: |
-          channel=$(grep '^channel' rust-toolchain.toml | sed 's/.*= *"\(.*\)"/\1/')
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
-        with:
-          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-      - uses: Swatinem/rust-cache@v2.9.1
-      - run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi
       - run: cargo test --workspace
 
   wasm-build:

@@ -686,116 +686,12 @@ fn elf_load_and_execute() {
     assert_eq!(sys.bus.sram().read32(0x20001000), Some(42));
 }
 
-/// Build a firmware ELF from assembly source using arm-none-eabi toolchain.
-/// Returns the ELF bytes, or None if the toolchain is not available.
 fn build_firmware(name: &str) -> Option<Vec<u8>> {
-    use std::process::Command;
-
-    let firmware_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/firmware");
-    let src = firmware_dir.join(format!("{}.s", name));
-    let obj = firmware_dir.join(format!("{}.o", name));
-    let elf = firmware_dir.join(format!("{}.elf", name));
-    let ld_script = firmware_dir.join("minimal.ld");
-
-    // Check toolchain availability
-    if Command::new("arm-none-eabi-as")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
-        return None;
-    }
-
-    let as_status = Command::new("arm-none-eabi-as")
-        .args(["-mcpu=cortex-m0plus", "-mthumb"])
-        .arg(&src)
-        .arg("-o")
-        .arg(&obj)
-        .status()
-        .ok()?;
-    if !as_status.success() {
-        return None;
-    }
-
-    let ld_status = Command::new("arm-none-eabi-ld")
-        .arg("-T")
-        .arg(&ld_script)
-        .arg(&obj)
-        .arg("-o")
-        .arg(&elf)
-        .status()
-        .ok()?;
-    if !ld_status.success() {
-        return None;
-    }
-
-    std::fs::read(&elf).ok()
+    essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), name)
 }
 
-/// Build a C firmware ELF with a separate startup assembly file.
-/// Expects `{name}_startup.s` and `{name}.c` in the firmware directory.
 fn build_firmware_c(name: &str) -> Option<Vec<u8>> {
-    use std::process::Command;
-
-    let firmware_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/firmware");
-    let c_src = firmware_dir.join(format!("{}.c", name));
-    let s_src = firmware_dir.join(format!("{}_startup.s", name));
-    let c_obj = firmware_dir.join(format!("{}.o", name));
-    let s_obj = firmware_dir.join(format!("{}_startup.o", name));
-    let elf = firmware_dir.join(format!("{}.elf", name));
-    let ld_script = firmware_dir.join("minimal.ld");
-
-    if Command::new("arm-none-eabi-gcc")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
-        return None;
-    }
-
-    let gcc = Command::new("arm-none-eabi-gcc")
-        .args([
-            "-mcpu=cortex-m0plus",
-            "-mthumb",
-            "-nostdlib",
-            "-ffreestanding",
-            "-Os",
-            "-c",
-        ])
-        .arg(&c_src)
-        .arg("-o")
-        .arg(&c_obj)
-        .status()
-        .ok()?;
-    if !gcc.success() {
-        return None;
-    }
-
-    let asm = Command::new("arm-none-eabi-as")
-        .args(["-mcpu=cortex-m0plus", "-mthumb"])
-        .arg(&s_src)
-        .arg("-o")
-        .arg(&s_obj)
-        .status()
-        .ok()?;
-    if !asm.success() {
-        return None;
-    }
-
-    let ld = Command::new("arm-none-eabi-ld")
-        .arg("-T")
-        .arg(&ld_script)
-        .arg(&s_obj)
-        .arg(&c_obj)
-        .arg("-o")
-        .arg(&elf)
-        .status()
-        .ok()?;
-    if !ld.success() {
-        return None;
-    }
-
-    std::fs::read(&elf).ok()
+    essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name)
 }
 
 #[test]
@@ -919,27 +815,8 @@ fn elf_bare_blink_c() {
     );
 }
 
-/// Build an embedded Rust firmware ELF from the firmware-rs project.
-/// Returns the ELF bytes, or None if build fails.
 fn build_firmware_rs(bin_name: &str) -> Option<Vec<u8>> {
-    use std::process::Command;
-
-    let firmware_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/firmware-rs");
-    let output = Command::new("cargo")
-        .args(["build", "--release", "--bin", bin_name])
-        .current_dir(&firmware_dir)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        eprintln!(
-            "firmware-rs build failed:\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        return None;
-    }
-
-    let elf_path = firmware_dir.join(format!("target/thumbv6m-none-eabi/release/{}", bin_name));
-    std::fs::read(&elf_path).ok()
+    essiun_testkit::firmware::build_rs(env!("CARGO_MANIFEST_DIR"), bin_name)
 }
 
 #[test]

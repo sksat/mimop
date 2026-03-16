@@ -349,6 +349,7 @@ dependencies = [
  "essiun-circuit",
  "essiun-core",
  "essiun-rp2040",
+ "essiun-testkit",
 ]
 
 [[package]]
@@ -380,6 +381,7 @@ dependencies = [
  "essiun-core",
  "essiun-rp-pico",
  "essiun-rp2040",
+ "essiun-testkit",
  "essiun-xiao-rp2040",
  "wasm-bindgen",
  "wasm-bindgen-test",
