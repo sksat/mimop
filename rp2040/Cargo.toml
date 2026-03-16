@@ -13,7 +13,7 @@ object = { version = "0.38", default-features = false, features = ["read", "elf"
 [dev-dependencies]
 essiun-testkit = { path = "../testkit" }
 proptest = { workspace = true }
-criterion = { version = "0.5", features = ["html_reports"] }
+criterion = { version = "0.8", features = ["html_reports"] }
 
 [[bench]]
 name = "step"

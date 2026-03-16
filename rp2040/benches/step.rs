@@ -1,4 +1,6 @@
-use criterion::{Criterion, black_box, criterion_group, criterion_main};
+use std::hint::black_box;
+
+use criterion::{Criterion, criterion_group, criterion_main};
 use essiun_core::time::{Tick, TickDelta};
 use essiun_rp2040::system::Rp2040System;
 use essiun_testkit::firmware;
