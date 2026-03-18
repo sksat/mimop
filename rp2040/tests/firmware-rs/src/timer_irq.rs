@@ -27,17 +27,14 @@ fn main() -> ! {
     while !p.RESETS.reset_done().read().pads_bank0().bit_is_set() {}
 
     // Set GPIO25 function to SIO and enable output
-    p.IO_BANK0.gpio(25)
+    p.IO_BANK0
+        .gpio(25)
         .gpio_ctrl()
         .write(|w| unsafe { w.funcsel().bits(5) });
-    p.SIO
-        .gpio_oe_set()
-        .write(|w| unsafe { w.bits(1 << 25) });
+    p.SIO.gpio_oe_set().write(|w| unsafe { w.bits(1 << 25) });
 
     // Set GPIO25 high initially (LED on)
-    p.SIO
-        .gpio_out_set()
-        .write(|w| unsafe { w.bits(1 << 25) });
+    p.SIO.gpio_out_set().write(|w| unsafe { w.bits(1 << 25) });
 
     // Enable TIMER_IRQ_0 in NVIC
     unsafe {

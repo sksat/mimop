@@ -106,6 +106,13 @@ impl Nvic {
         }
     }
 
+    /// Check if any enabled IRQ is pending and would preempt at the given priority,
+    /// ignoring PRIMASK. Used for WFE wake-up (ARMv6-M B1.5.2: wake on pending IRQ
+    /// regardless of PRIMASK).
+    pub fn has_actionable_irq(&self, current_priority: u16) -> bool {
+        self.highest_pending_irq(false, current_priority).is_some()
+    }
+
     /// Find the highest-priority pending & enabled IRQ that can preempt.
     /// Returns `Some((irq_number, priority))` or `None`.
     /// `current_priority` is the priority of the currently-executing exception

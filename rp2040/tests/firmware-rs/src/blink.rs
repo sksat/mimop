@@ -16,19 +16,16 @@ fn main() -> ! {
     while !p.RESETS.reset_done().read().pads_bank0().bit_is_set() {}
 
     // Set GPIO25 function to SIO (function 5)
-    p.IO_BANK0.gpio(25)
+    p.IO_BANK0
+        .gpio(25)
         .gpio_ctrl()
         .write(|w| unsafe { w.funcsel().bits(5) });
 
     // Enable GPIO25 output via SIO
-    p.SIO
-        .gpio_oe_set()
-        .write(|w| unsafe { w.bits(1 << 25) });
+    p.SIO.gpio_oe_set().write(|w| unsafe { w.bits(1 << 25) });
 
     // Set GPIO25 high (LED on)
-    p.SIO
-        .gpio_out_set()
-        .write(|w| unsafe { w.bits(1 << 25) });
+    p.SIO.gpio_out_set().write(|w| unsafe { w.bits(1 << 25) });
 
     loop {
         cortex_m::asm::nop();

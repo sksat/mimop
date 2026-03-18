@@ -65,9 +65,7 @@ fn main() -> ! {
         .gpio(25)
         .gpio_ctrl()
         .write(|w| unsafe { w.funcsel().bits(5) });
-    p.SIO
-        .gpio_oe_set()
-        .write(|w| unsafe { w.bits(1 << 25) });
+    p.SIO.gpio_oe_set().write(|w| unsafe { w.bits(1 << 25) });
 
     // UART0 setup: 115200 baud at 125MHz
     p.UART0.uartibrd().write(|w| unsafe { w.bits(67) });
@@ -75,9 +73,7 @@ fn main() -> ! {
     p.UART0
         .uartlcr_h()
         .write(|w| unsafe { w.bits((0b11 << 5) | (1 << 4)) });
-    p.UART0
-        .uartcr()
-        .write(|w| unsafe { w.bits(1 | (1 << 8)) });
+    p.UART0.uartcr().write(|w| unsafe { w.bits(1 | (1 << 8)) });
 
     // Print startup message
     let _ = write!(UartWriter, "start\r\n");
@@ -87,9 +83,7 @@ fn main() -> ! {
         cortex_m::peripheral::NVIC::unmask(pac::Interrupt::TIMER_IRQ_0);
     }
     p.TIMER.inte().modify(|_, w| w.alarm_0().set_bit());
-    p.TIMER
-        .alarm0()
-        .write(|w| unsafe { w.bits(100) }); // first alarm at 100us
+    p.TIMER.alarm0().write(|w| unsafe { w.bits(100) }); // first alarm at 100us
 
     loop {
         cortex_m::asm::nop();

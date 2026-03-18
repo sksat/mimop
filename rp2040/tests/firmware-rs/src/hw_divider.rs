@@ -16,11 +16,13 @@ fn main() -> ! {
     while !p.RESETS.reset_done().read().pads_bank0().bit_is_set() {}
 
     for pin in 0..8 {
-        p.IO_BANK0.gpio(pin)
+        p.IO_BANK0
+            .gpio(pin)
             .gpio_ctrl()
             .write(|w| unsafe { w.funcsel().bits(5) });
     }
-    p.IO_BANK0.gpio(25)
+    p.IO_BANK0
+        .gpio(25)
         .gpio_ctrl()
         .write(|w| unsafe { w.funcsel().bits(5) });
 

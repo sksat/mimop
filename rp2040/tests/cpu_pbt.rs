@@ -55,8 +55,8 @@ mod hw_divider {
         #[test]
         fn unsigned_div_identity(dividend in any::<u32>(), divisor in 1u32..=u32::MAX) {
             let mut sio = Sio::new();
-            sio.write(0x060, dividend);
-            sio.write(0x064, divisor);
+            sio.write(0, 0x060, dividend);
+            sio.write(0, 0x064, divisor);
             let q = sio.read(0, 0x070);
             let r = sio.read(0, 0x074);
             prop_assert_eq!(
@@ -71,8 +71,8 @@ mod hw_divider {
         #[test]
         fn signed_div_identity(dividend in any::<i32>(), divisor in prop::num::i32::ANY.prop_filter("non-zero", |&d| d != 0)) {
             let mut sio = Sio::new();
-            sio.write(0x068, dividend as u32);
-            sio.write(0x06C, divisor as u32);
+            sio.write(0, 0x068, dividend as u32);
+            sio.write(0, 0x06C, divisor as u32);
             let q = sio.read(0, 0x070) as i32;
             let r = sio.read(0, 0x074) as i32;
             // Skip i32::MIN / -1 which wraps in Rust
@@ -88,8 +88,8 @@ mod hw_divider {
         #[test]
         fn unsigned_div_by_zero(dividend in any::<u32>()) {
             let mut sio = Sio::new();
-            sio.write(0x060, dividend);
-            sio.write(0x064, 0);
+            sio.write(0, 0x060, dividend);
+            sio.write(0, 0x064, 0);
             prop_assert_eq!(sio.read(0, 0x070), 0xFFFFFFFF);
             prop_assert_eq!(sio.read(0, 0x074), dividend);
         }
@@ -97,8 +97,8 @@ mod hw_divider {
         #[test]
         fn csr_ready_always_set(dividend in any::<u32>(), divisor in any::<u32>()) {
             let mut sio = Sio::new();
-            sio.write(0x060, dividend);
-            sio.write(0x064, divisor);
+            sio.write(0, 0x060, dividend);
+            sio.write(0, 0x064, divisor);
             let csr = sio.read(0, 0x078);
             prop_assert_eq!(csr & 1, 1, "READY bit must always be 1");
         }

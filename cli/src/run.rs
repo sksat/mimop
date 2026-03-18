@@ -332,14 +332,14 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
         halted: soc.is_halted(),
         halt_reason: soc.halt_reason().map(|s| s.to_string()),
         final_tick: soc.current_tick,
-        regs: soc.cpu.r,
-        sp: if soc.cpu.control & 0x02 != 0 {
-            soc.cpu.sp_process
+        regs: soc.core0.cpu.r,
+        sp: if soc.core0.cpu.control & 0x02 != 0 {
+            soc.core0.cpu.sp_process
         } else {
-            soc.cpu.sp_main
+            soc.core0.cpu.sp_main
         },
-        lr: soc.cpu.lr,
-        pc: soc.cpu.pc,
+        lr: soc.core0.cpu.lr,
+        pc: soc.core0.cpu.pc,
         circuit_devices,
         profile: soc.profile.clone(),
     };
@@ -452,8 +452,8 @@ fn load_raw_bin(sys: &mut Rp2040System, data: &[u8], args: &RunArgs) -> Result<(
     let entry = args.entry_point.unwrap_or(load_addr);
     let sp = args.initial_sp.unwrap_or(0x20042000);
 
-    sys.cpu.pc = entry;
-    sys.cpu.sp_main = sp;
+    sys.core0.cpu.pc = entry;
+    sys.core0.cpu.sp_main = sp;
 
     if args.verbose {
         eprintln!(
@@ -500,9 +500,9 @@ fn setup_cortex_m_reset(sys: &mut Rp2040System) -> Result<(), String> {
             && sp != 0
             && reset != 0
         {
-            sys.cpu.sp_main = sp;
-            sys.cpu.pc = reset & !1; // Clear Thumb bit
-            sys.nvic.write_reg(0xE000ED08, vtor);
+            sys.core0.cpu.sp_main = sp;
+            sys.core0.cpu.pc = reset & !1; // Clear Thumb bit
+            sys.core0.nvic.write_reg(0xE000ED08, vtor);
             return Ok(());
         }
     }

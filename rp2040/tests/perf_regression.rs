@@ -39,8 +39,8 @@ fn create_nop_loop_system() -> Rp2040System {
     let mut sys = Rp2040System::new();
     let pc = 0x2000_0000u32;
     sys.bus.sram_mut().load(pc, &0xE7FEu16.to_le_bytes()); // B .
-    sys.cpu.pc = pc;
-    sys.cpu.sp_main = 0x2004_2000;
+    sys.core0.cpu.pc = pc;
+    sys.core0.cpu.sp_main = 0x2004_2000;
     sys
 }
 

@@ -22,9 +22,7 @@ fn main() -> ! {
         .write(|w| unsafe { w.bits((0b11 << 5) | (1 << 4)) }); // WLEN=8bit, FEN=1
 
     // Enable UART, TX
-    p.UART0
-        .uartcr()
-        .write(|w| unsafe { w.bits(1 | (1 << 8)) }); // UARTEN | TXE
+    p.UART0.uartcr().write(|w| unsafe { w.bits(1 | (1 << 8)) }); // UARTEN | TXE
 
     // Send "Hello\n"
     for &byte in b"Hello\n" {

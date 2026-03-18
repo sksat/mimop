@@ -3,12 +3,12 @@
 
 use core::fmt::Write;
 use embedded_hal::digital::{InputPin, OutputPin};
-use panic_halt as _;
-use rp2040_hal as hal;
-use hal::pac;
 use hal::clocks::init_clocks_and_plls;
 use hal::fugit::RateExtU32;
+use hal::pac;
 use hal::Clock;
+use panic_halt as _;
+use rp2040_hal as hal;
 
 /// Multi-pin GPIO test: read inputs, control outputs, report via UART.
 ///
@@ -77,21 +77,17 @@ fn main() -> ! {
         pins.gpio1.into_function::<hal::gpio::FunctionUart>(),
     );
 
-    let mut uart = hal::uart::UartPeripheral::new(
-        pac.UART0,
-        uart_pins,
-        &mut pac.RESETS,
-    )
-    .enable(
-        hal::uart::UartConfig::new(
-            115200.Hz(),
-            hal::uart::DataBits::Eight,
-            None,
-            hal::uart::StopBits::One,
-        ),
-        clocks.peripheral_clock.freq(),
-    )
-    .unwrap();
+    let mut uart = hal::uart::UartPeripheral::new(pac.UART0, uart_pins, &mut pac.RESETS)
+        .enable(
+            hal::uart::UartConfig::new(
+                115200.Hz(),
+                hal::uart::DataBits::Eight,
+                None,
+                hal::uart::StopBits::One,
+            ),
+            clocks.peripheral_clock.freq(),
+        )
+        .unwrap();
 
     write!(uart, "IN:{:02X}\r\n", low_byte).unwrap();
 

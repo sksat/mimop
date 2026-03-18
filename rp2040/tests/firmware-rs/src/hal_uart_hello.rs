@@ -2,12 +2,12 @@
 #![no_main]
 
 use core::fmt::Write;
-use panic_halt as _;
-use rp2040_hal as hal;
-use hal::pac;
 use hal::clocks::init_clocks_and_plls;
 use hal::fugit::RateExtU32;
+use hal::pac;
 use hal::Clock;
+use panic_halt as _;
+use rp2040_hal as hal;
 
 #[hal::entry]
 fn main() -> ! {
@@ -40,21 +40,17 @@ fn main() -> ! {
         pins.gpio1.into_function::<hal::gpio::FunctionUart>(),
     );
 
-    let mut uart = hal::uart::UartPeripheral::new(
-        pac.UART0,
-        uart_pins,
-        &mut pac.RESETS,
-    )
-    .enable(
-        hal::uart::UartConfig::new(
-            115200.Hz(),
-            hal::uart::DataBits::Eight,
-            None,
-            hal::uart::StopBits::One,
-        ),
-        clocks.peripheral_clock.freq(),
-    )
-    .unwrap();
+    let mut uart = hal::uart::UartPeripheral::new(pac.UART0, uart_pins, &mut pac.RESETS)
+        .enable(
+            hal::uart::UartConfig::new(
+                115200.Hz(),
+                hal::uart::DataBits::Eight,
+                None,
+                hal::uart::StopBits::One,
+            ),
+            clocks.peripheral_clock.freq(),
+        )
+        .unwrap();
 
     write!(uart, "Hello HAL\r\n").unwrap();
 

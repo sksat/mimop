@@ -36,8 +36,8 @@ fn load_instructions(sys: &mut Rp2040System, pc: u32, instructions: &[u16]) {
             .sram_mut()
             .load(pc + (i as u32) * 2, &hw.to_le_bytes());
     }
-    sys.cpu.pc = pc;
-    sys.cpu.sp_main = 0x20042000;
+    sys.core0.cpu.pc = pc;
+    sys.core0.cpu.sp_main = 0x20042000;
 }
 
 /// Encode a BL instruction as two halfwords.
@@ -102,7 +102,7 @@ fn fibonacci_loop() {
     // But with a=1,b=1 and 8 iterations of (temp=a+b; a=b; b=temp):
     // iter 1: b=2, iter 2: b=3, iter 3: b=5, iter 4: b=8
     // iter 5: b=13, iter 6: b=21, iter 7: b=34, iter 8: b=55
-    assert_eq!(sys.cpu.r[1], 55, "fib(10) should be 55");
+    assert_eq!(sys.core0.cpu.r[1], 55, "fib(10) should be 55");
 }
 
 #[test]
@@ -130,12 +130,12 @@ fn subroutine_call_and_return() {
         0xE7FE,  // B .
     ];
     load_instructions(&mut sys, main_pc, main_code);
-    sys.cpu.r[1] = 0x20000200; // store target
+    sys.core0.cpu.r[1] = 0x20000200; // store target
 
     // Execute: BL (1 step) -> MOVS R0,#42 (1) -> BX LR (1) -> STR (1)
     step_n(&mut sys, 4);
 
-    assert_eq!(sys.cpu.r[0], 42);
+    assert_eq!(sys.core0.cpu.r[0], 42);
     assert_eq!(sys.bus.sram().read32(0x20000200), Some(42));
 }
 
@@ -159,14 +159,14 @@ fn hw_divider_via_cpu() {
         0xE7FE, // B .
     ];
     load_instructions(&mut sys, 0x20000000, code);
-    sys.cpu.r[0] = 100; // dividend
-    sys.cpu.r[1] = 7; // divisor
-    sys.cpu.r[2] = 0xD0000060; // SIO DIV_UDIVIDEND
+    sys.core0.cpu.r[0] = 100; // dividend
+    sys.core0.cpu.r[1] = 7; // divisor
+    sys.core0.cpu.r[2] = 0xD0000060; // SIO DIV_UDIVIDEND
 
     step_n(&mut sys, 4);
 
-    assert_eq!(sys.cpu.r[3], 14, "100/7 quotient should be 14");
-    assert_eq!(sys.cpu.r[4], 2, "100/7 remainder should be 2");
+    assert_eq!(sys.core0.cpu.r[3], 14, "100/7 quotient should be 14");
+    assert_eq!(sys.core0.cpu.r[4], 2, "100/7 remainder should be 2");
 }
 
 // === GPIO set/clr via SIO ===
@@ -186,13 +186,13 @@ fn gpio_set_via_sio() {
     load_instructions(&mut sys, 0x20000000, code);
 
     // First: set GPIO_OE to enable pin 25
-    sys.cpu.r[0] = 1 << 25;
-    sys.cpu.r[1] = 0xD0000020; // GPIO_OE
+    sys.core0.cpu.r[0] = 1 << 25;
+    sys.core0.cpu.r[1] = 0xD0000020; // GPIO_OE
     step_n(&mut sys, 1); // STR -> OE
 
     // Now set GPIO_OUT via SET register
-    sys.cpu.r[1] = 0xD0000010; // GPIO_OUT base
-    sys.cpu.pc = 0x20000000; // reuse STR R0, [R1, #0]
+    sys.core0.cpu.r[1] = 0xD0000010; // GPIO_OUT base
+    sys.core0.cpu.pc = 0x20000000; // reuse STR R0, [R1, #0]
     step_n(&mut sys, 1);
 
     assert_eq!(sys.sio.gpio.oe() & (1 << 25), 1 << 25);
@@ -225,8 +225,8 @@ fn timer_alarm_fires_irq() {
     load_instructions(&mut sys, 0x20000000, &[0xE7FE]); // B .
 
     // Configure NVIC
-    sys.nvic.write_reg(0xE000ED08, vtor); // VTOR
-    sys.nvic.write_reg(0xE000E100, 1); // enable IRQ0
+    sys.core0.nvic.write_reg(0xE000ED08, vtor); // VTOR
+    sys.core0.nvic.write_reg(0xE000E100, 1); // enable IRQ0
 
     // Configure Timer: set ALARM0 to fire very soon
     // Writing ALARM0 (offset 0x10) auto-arms it, ARMED register is at offset 0x20
@@ -236,7 +236,7 @@ fn timer_alarm_fires_irq() {
     // Run for a bunch of ticks - timer should fire and handler should execute
     sys.run_until(Tick(500));
 
-    assert_eq!(sys.cpu.r[5], 99, "IRQ handler should have set R5=99");
+    assert_eq!(sys.core0.cpu.r[5], 99, "IRQ handler should have set R5=99");
 }
 
 // === PUSH/POP with LR/PC ===
@@ -278,8 +278,8 @@ fn push_lr_pop_pc() {
 
     // After POP {R0, PC}: R0 should be restored to 5 (pushed value),
     // PC should be back at caller (LR was 0x20000006 | 1 = 0x20000007, PC = 0x20000006)
-    assert_eq!(sys.cpu.r[0], 5, "R0 should be restored by POP");
-    assert_eq!(sys.cpu.pc, 0x20000006, "PC should return after BL");
+    assert_eq!(sys.core0.cpu.r[0], 5, "R0 should be restored by POP");
+    assert_eq!(sys.core0.cpu.pc, 0x20000006, "PC should return after BL");
 }
 
 // === Memory copy loop ===
@@ -314,9 +314,9 @@ fn memcpy_loop() {
         0xE7FE, // B .
     ];
     load_instructions(&mut sys, 0x20000000, code);
-    sys.cpu.r[0] = src;
-    sys.cpu.r[1] = dst;
-    sys.cpu.r[2] = 4;
+    sys.core0.cpu.r[0] = src;
+    sys.core0.cpu.r[1] = dst;
+    sys.core0.cpu.r[2] = 4;
 
     // 4 iterations * 5 instructions + final BNE not taken = ~25 steps
     step_n(&mut sys, 30);
@@ -350,16 +350,16 @@ fn if_else_pattern() {
 
     // Test case 1: R0 == 0 -> R1 = 1
     load_instructions(&mut sys, 0x20000000, code);
-    sys.cpu.r[0] = 0;
+    sys.core0.cpu.r[0] = 0;
     step_n(&mut sys, 4);
-    assert_eq!(sys.cpu.r[1], 1, "R0==0 should take then-branch");
+    assert_eq!(sys.core0.cpu.r[1], 1, "R0==0 should take then-branch");
 
     // Test case 2: R0 != 0 -> R1 = 2
     let mut sys2 = Rp2040System::new();
     load_instructions(&mut sys2, 0x20000000, code);
-    sys2.cpu.r[0] = 5;
+    sys2.core0.cpu.r[0] = 5;
     step_n(&mut sys2, 3); // CMP + BNE(taken) + MOVS
-    assert_eq!(sys2.cpu.r[1], 2, "R0!=0 should take else-branch");
+    assert_eq!(sys2.core0.cpu.r[1], 2, "R0!=0 should take else-branch");
 }
 
 // === RESETS / clock stubs don't hang ===
@@ -380,13 +380,16 @@ fn poll_resets_done_loop() {
         0xE7FE, // B .
     ];
     load_instructions(&mut sys, 0x20000000, code);
-    sys.cpu.r[1] = 0x4000C008; // RESET_DONE
+    sys.core0.cpu.r[1] = 0x4000C008; // RESET_DONE
 
     // Should exit loop immediately (RESET_DONE = 0xFFFFFFFF)
     step_n(&mut sys, 4);
 
     // If we got past the loop, PC should be at B . (0x20000006)
-    assert_eq!(sys.cpu.pc, 0x20000006, "should exit poll loop immediately");
+    assert_eq!(
+        sys.core0.cpu.pc, 0x20000006,
+        "should exit poll loop immediately"
+    );
 }
 
 // === Timer MMIO via CPU instructions ===
@@ -413,8 +416,8 @@ fn timer_mmio_via_cpu() {
         .load(0x20020002, &0x4770u16.to_le_bytes()); // BX LR
 
     // Configure NVIC (directly, not via CPU — only Timer config is via CPU)
-    sys.nvic.write_reg(0xE000ED08, vtor);
-    sys.nvic.write_reg(0xE000E100, 1); // enable IRQ0
+    sys.core0.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.nvic.write_reg(0xE000E100, 1); // enable IRQ0
 
     // Main code: write Timer registers via CPU, then spin
     // R0 = value to write, R1 = Timer base (0x40054000)
@@ -432,15 +435,15 @@ fn timer_mmio_via_cpu() {
         0xE7FE, // B .                  ; spin
     ];
     load_instructions(&mut sys, 0x20000000, code);
-    sys.cpu.r[0] = 1; // INTE value
-    sys.cpu.r[1] = 0x40054000; // Timer base
-    sys.cpu.r[2] = 1; // ALARM0 target = 1us
+    sys.core0.cpu.r[0] = 1; // INTE value
+    sys.core0.cpu.r[1] = 0x40054000; // Timer base
+    sys.core0.cpu.r[2] = 1; // ALARM0 target = 1us
 
     // Run enough ticks for CPU to write registers and timer to fire
     sys.run_until(Tick(500));
 
     assert_eq!(
-        sys.cpu.r[5], 77,
+        sys.core0.cpu.r[5], 77,
         "IRQ handler should have set R5=77 after Timer MMIO write"
     );
 }
@@ -468,8 +471,8 @@ fn timer_same_tick_alarm() {
         .sram_mut()
         .load(0x20020002, &0x4770u16.to_le_bytes()); // BX LR
 
-    sys.nvic.write_reg(0xE000ED08, vtor);
-    sys.nvic.write_reg(0xE000E100, 1);
+    sys.core0.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.nvic.write_reg(0xE000E100, 1);
 
     // Pre-configure INTE via direct write (not CPU)
     sys.timer.write(sys.current_tick, 0x38, 0x01);
@@ -487,15 +490,18 @@ fn timer_same_tick_alarm() {
         0xE7FE, // B .
     ];
     load_instructions(&mut sys, 0x20000000, code);
-    sys.cpu.r[1] = 0x40054000;
-    sys.cpu.r[2] = target_us;
+    sys.core0.cpu.r[1] = 0x40054000;
+    sys.core0.cpu.r[2] = target_us;
 
     // After 1 step: CPU writes ALARM0, step_timer fires it,
     // check_pending_irqs enters handler.
     // After a few more steps the handler runs and returns.
     step_n(&mut sys, 4); // STR + handler(MOVS + BX LR) + return to B.
 
-    assert_eq!(sys.cpu.r[6], 88, "same-tick alarm should fire immediately");
+    assert_eq!(
+        sys.core0.cpu.r[6], 88,
+        "same-tick alarm should fire immediately"
+    );
 }
 
 #[test]
@@ -523,23 +529,23 @@ fn timer_irq_repends_without_intr_clear() {
     // Main: infinite loop
     load_instructions(&mut sys, 0x20000000, &[0xE7FE]); // B .
 
-    sys.nvic.write_reg(0xE000ED08, vtor);
-    sys.nvic.write_reg(0xE000E100, 1); // enable IRQ0
+    sys.core0.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.nvic.write_reg(0xE000E100, 1); // enable IRQ0
 
     // Set up timer alarm to fire at 1us
     sys.timer.write(sys.current_tick, 0x38, 0x01); // INTE
     sys.timer.write(sys.current_tick, 0x10, 1); // ALARM0 = 1us
 
-    sys.cpu.r[7] = 0;
+    sys.core0.cpu.r[7] = 0;
 
     // Run long enough for alarm to fire and handler to be called multiple times
     // (each time handler returns without clearing INTR, IRQ should re-pend)
     sys.run_until(Tick(1000));
 
     assert!(
-        sys.cpu.r[7] > 1,
+        sys.core0.cpu.r[7] > 1,
         "handler should fire more than once due to re-pending (got {})",
-        sys.cpu.r[7]
+        sys.core0.cpu.r[7]
     );
 }
 
@@ -586,22 +592,22 @@ fn timer_irq_no_spurious_reentry_after_intr_clear() {
     // Main: infinite loop
     load_instructions(&mut sys, 0x20000000, &[0xE7FE]); // B .
 
-    sys.nvic.write_reg(0xE000ED08, vtor);
-    sys.nvic.write_reg(0xE000E100, 1);
+    sys.core0.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.nvic.write_reg(0xE000E100, 1);
 
     sys.timer.write(sys.current_tick, 0x38, 0x01);
     sys.timer.write(sys.current_tick, 0x10, 1); // ALARM0 = 1us
 
-    sys.cpu.r[3] = literal_addr;
-    sys.cpu.r[5] = 0x40054034; // TIMER INTR
-    sys.cpu.r[7] = 0;
+    sys.core0.cpu.r[3] = literal_addr;
+    sys.core0.cpu.r[5] = 0x40054034; // TIMER INTR
+    sys.core0.cpu.r[7] = 0;
 
     sys.run_until(Tick(2000));
 
     assert_eq!(
-        sys.cpu.r[7], 1,
+        sys.core0.cpu.r[7], 1,
         "handler should fire exactly once when INTR is cleared (got {})",
-        sys.cpu.r[7]
+        sys.core0.cpu.r[7]
     );
 }
 
@@ -675,14 +681,14 @@ fn elf_load_and_execute() {
 
     assert_eq!(result.entry_point, 0x20000008, "reset vector");
     assert_eq!(result.initial_sp, 0x20042000, "initial SP");
-    assert_eq!(sys.cpu.pc, 0x20000008);
-    assert_eq!(sys.cpu.sp_main, 0x20042000);
+    assert_eq!(sys.core0.cpu.pc, 0x20000008);
+    assert_eq!(sys.core0.cpu.sp_main, 0x20042000);
 
     // Set R1 to target address (in real firmware this would be via LDR literal)
-    sys.cpu.r[1] = 0x20001000;
+    sys.core0.cpu.r[1] = 0x20001000;
 
     step_n(&mut sys, 2); // MOVS + STR
-    assert_eq!(sys.cpu.r[0], 42);
+    assert_eq!(sys.core0.cpu.r[0], 42);
     assert_eq!(sys.bus.sram().read32(0x20001000), Some(42));
 }
 
@@ -708,12 +714,12 @@ fn elf_toolchain_firmware() {
 
     assert_eq!(result.initial_sp, 0x20042000);
     assert_eq!(result.entry_point, 0x20000008);
-    assert_eq!(sys.cpu.pc, 0x20000008);
-    assert_eq!(sys.cpu.sp_main, 0x20042000);
+    assert_eq!(sys.core0.cpu.pc, 0x20000008);
+    assert_eq!(sys.core0.cpu.sp_main, 0x20042000);
 
     step_n(&mut sys, 3);
 
-    assert_eq!(sys.cpu.r[0], 42);
+    assert_eq!(sys.core0.cpu.r[0], 42);
     assert_eq!(
         sys.bus.sram().read32(0x20010000),
         Some(42),
@@ -1549,5 +1555,2308 @@ fn elf_dma_pio_tx() {
         gpio_values_seen,
         expected,
         sys.debug_summary()
+    );
+}
+
+// === Dual-core (F5) ===
+
+/// launch_core1() sets Core 1 state correctly.
+#[test]
+fn launch_core1_sets_state() {
+    let mut sys = Rp2040System::new();
+    let entry = 0x20000100u32;
+    let sp = 0x20041000u32;
+    let vtor = 0x10000000u32;
+
+    sys.launch_core1(entry, sp, vtor);
+
+    assert_eq!(sys.core1.cpu.pc, entry);
+    assert_eq!(sys.core1.cpu.sp_main, sp);
+    // VTOR is at 0xE000ED08 — read via NVIC
+    assert_eq!(sys.core1.nvic.read_reg(0xE000ED08), Some(vtor));
+}
+
+/// Core 1 does not execute when not launched.
+#[test]
+fn core1_not_running_by_default() {
+    let mut sys = Rp2040System::new();
+    // Place a MOV R0, #1 at address 0 for core1
+    sys.core1.cpu.pc = 0x20000000;
+    sys.bus
+        .sram_mut()
+        .load(0x20000000, &0x2001u16.to_le_bytes()); // MOVS R0, #1
+
+    // Place NOP for core0
+    sys.core0.cpu.pc = 0x20000100;
+    sys.core0.cpu.sp_main = 0x20042000;
+    sys.bus
+        .sram_mut()
+        .load(0x20000100, &0xBF00u16.to_le_bytes()); // NOP
+    // Put an infinite loop after NOP for core0
+    // B . (branch to self): encoding 0xE7FE
+    sys.bus
+        .sram_mut()
+        .load(0x20000102, &0xE7FEu16.to_le_bytes());
+
+    step_n(&mut sys, 1);
+
+    // Core 1 should NOT have executed (R0 still 0)
+    assert_eq!(
+        sys.core1.cpu.r[0], 0,
+        "Core 1 should not execute when not launched"
+    );
+}
+
+/// Both cores execute each tick when Core 1 is launched.
+/// Core 0 increments R0, Core 1 increments R1 — after N steps, both should be N.
+#[test]
+fn dual_core_both_step() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0 code at 0x20000000: ADDS R0, #1 then B .-2
+    let core0_base = 0x20000000u32;
+    let core0_code: &[u16] = &[
+        0x3001, // ADDS R0, #1
+        0xE7FD, // B .-2 (back to ADDS)
+    ];
+    for (i, &hw) in core0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core0_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+
+    // Core 1 code at 0x20001000: ADDS R1, #1 then B .-2
+    let core1_base = 0x20001000u32;
+    let core1_code: &[u16] = &[
+        0x3101, // ADDS R1, #1
+        0xE7FD, // B .-2 (back to ADDS)
+    ];
+    for (i, &hw) in core1_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core1_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+
+    sys.launch_core1(core1_base, 0x20041000, 0x10000000);
+
+    // Step 10 times
+    step_n(&mut sys, 10);
+
+    // Each core should have executed its ADDS some number of times.
+    // With the loop, each step executes one instruction per core.
+    // Step 1: ADDS, Step 2: B (back), Step 3: ADDS, etc.
+    // So in 10 steps: 5 ADDS per core.
+    assert_eq!(
+        sys.core0.cpu.r[0], 5,
+        "Core 0 should increment R0 each iteration"
+    );
+    assert_eq!(
+        sys.core1.cpu.r[1], 5,
+        "Core 1 should increment R1 each iteration"
+    );
+}
+
+/// Core 0 writes to SRAM, Core 1 reads it via shared memory.
+#[test]
+fn dual_core_shared_sram() {
+    let mut sys = Rp2040System::new();
+
+    // Write a known value to SRAM that Core 1 will read
+    let shared_addr = 0x20002000u32;
+    sys.bus
+        .sram_mut()
+        .load(shared_addr, &0xDEADBEEFu32.to_le_bytes());
+
+    // Core 0: NOP loop
+    let core0_base = 0x20000000u32;
+    sys.bus
+        .sram_mut()
+        .load(core0_base, &0xE7FEu16.to_le_bytes()); // B .
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+
+    // Core 1: LDR R0, [R1, #0] then B .
+    // Set R1 = shared_addr before launching
+    let core1_base = 0x20001000u32;
+    let core1_code: &[u16] = &[
+        0x6808, // LDR R0, [R1, #0]
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core1_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core1_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+
+    sys.launch_core1(core1_base, 0x20041000, 0x10000000);
+    sys.core1.cpu.r[1] = shared_addr;
+
+    step_n(&mut sys, 2);
+
+    assert_eq!(
+        sys.core1.cpu.r[0], 0xDEADBEEF,
+        "Core 1 should read value written to shared SRAM"
+    );
+}
+
+/// Each core has independent NVIC (enable on one doesn't affect the other).
+#[test]
+fn dual_core_independent_nvic() {
+    let mut sys = Rp2040System::new();
+
+    // Enable IRQ 0 on NVIC0 only
+    sys.core0.nvic.write_reg(0xE000E100, 1); // ISER: enable IRQ 0
+
+    // IRQ 0 should be enabled on NVIC0 but not NVIC1
+    assert_ne!(
+        sys.core0.nvic.read_reg(0xE000E100).unwrap() & 1,
+        0,
+        "IRQ 0 should be enabled on NVIC0"
+    );
+    assert_eq!(
+        sys.core1.nvic.read_reg(0xE000E100).unwrap() & 1,
+        0,
+        "IRQ 0 should NOT be enabled on NVIC1"
+    );
+
+    // Enable a different IRQ on NVIC1
+    sys.core1.nvic.write_reg(0xE000E100, 2); // ISER: enable IRQ 1
+
+    assert_eq!(
+        sys.core0.nvic.read_reg(0xE000E100).unwrap() & 2,
+        0,
+        "IRQ 1 should NOT be enabled on NVIC0"
+    );
+    assert_ne!(
+        sys.core1.nvic.read_reg(0xE000E100).unwrap() & 2,
+        0,
+        "IRQ 1 should be enabled on NVIC1"
+    );
+}
+
+/// SIO CPUID returns the correct core ID for each core.
+#[test]
+fn sio_cpuid_per_core() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0: read CPUID (SIO 0x000) into R0
+    // LDR R0, [R1, #0] where R1 = 0xD0000000
+    let core0_base = 0x20000000u32;
+    let core0_code: &[u16] = &[
+        0x6808, // LDR R0, [R1, #0]
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core0_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+    sys.core0.cpu.r[1] = 0xD0000000; // SIO base
+
+    // Core 1: same code, read CPUID into R0
+    let core1_base = 0x20001000u32;
+    for (i, &hw) in core0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core1_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.launch_core1(core1_base, 0x20041000, 0x10000000);
+    sys.core1.cpu.r[1] = 0xD0000000; // SIO base
+
+    step_n(&mut sys, 2);
+
+    assert_eq!(sys.core0.cpu.r[0], 0, "Core 0 CPUID should be 0");
+    assert_eq!(sys.core1.cpu.r[0], 1, "Core 1 CPUID should be 1");
+}
+
+// === Boot protocol (F6) ===
+
+/// SDK multicore boot protocol: Core 0 sends sequence via FIFO,
+/// boot protocol handler launches Core 1.
+#[test]
+fn boot_protocol_launches_core1() {
+    let mut sys = Rp2040System::new();
+
+    let vtor = 0x10000000u32;
+    let sp = 0x20041000u32;
+
+    // Core 0 just loops
+    let core0_base = 0x20000000u32;
+    sys.bus
+        .sram_mut()
+        .load(core0_base, &0xE7FEu16.to_le_bytes());
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+
+    // Core 1 entry: MOVS R5, #42; B .
+    let core1_entry = 0x20001000u32;
+    let core1_code: &[u16] = &[
+        0x252A, // MOVS R5, #42
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core1_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core1_entry + (i as u32) * 2, &hw.to_le_bytes());
+    }
+
+    // Drive the boot protocol by writing to SIO FIFO and stepping
+    let boot_seq: &[u32] = &[0, 0, 1, vtor, sp, core1_entry];
+    for &val in boot_seq {
+        sys.sio.write(0, 0x054, val); // Core 0 writes FIFO_WR
+        sys.step_one(); // step_cpu processes fifo_event_target → boot protocol
+    }
+
+    // After the 6th step_one, Core 1 should be launched and may have
+    // already executed one instruction (MOVS R5, #42).
+    assert_eq!(sys.core1.cpu.sp_main, sp, "Core 1 SP should be set");
+    assert_eq!(
+        sys.core1.nvic.read_reg(0xE000ED08),
+        Some(vtor),
+        "Core 1 VTOR should be set"
+    );
+
+    // Verify echo values were pushed to Core 0's RX FIFO
+    // (5 echoes: 0, 0, 1, VTOR, SP — entry does not echo, it launches)
+    for &expected in &[0u32, 0, 1, vtor, sp] {
+        let val = sys.sio.read(0, 0x058); // Core 0 reads FIFO_RD
+        assert_eq!(val, expected, "Echo mismatch");
+    }
+
+    // Core 1 should have executed MOVS R5, #42 (launched during last step_one)
+    assert_eq!(
+        sys.core1.cpu.r[5], 42,
+        "Core 1 should have executed after boot"
+    );
+}
+
+/// Firmware E2E: Core 0 launches Core 1 via FIFO boot protocol (assembly).
+/// Core 0 writes 0xC0C0 to 0x20010000, Core 1 writes 0xC1C1 to 0x20010004.
+#[test]
+fn firmware_multicore_simple() {
+    let elf_data = match build_firmware("multicore_simple") {
+        Some(d) => d,
+        None => {
+            eprintln!("skipping: arm-none-eabi toolchain not available");
+            return;
+        }
+    };
+    let mut sys = Rp2040System::new();
+    sys.load_elf(&elf_data).unwrap();
+
+    // Run enough steps for Core 0 to execute boot protocol and both cores to write markers.
+    // Boot protocol: 6 STR + 5 LDR (echo reads) + marker write = ~15 instructions for Core 0.
+    // Core 1: 3 instructions (LDR + LDR + STR).
+    // Give plenty of headroom.
+    sys.run_until(Tick(200));
+
+    assert_not_halted(&sys, "firmware_multicore_simple");
+
+    // Core 0 marker
+    assert_eq!(
+        sys.bus.sram().read32(0x20010000),
+        Some(0xC0C0),
+        "Core 0 should write 0xC0C0 marker\n  {}",
+        sys.debug_summary()
+    );
+
+    // Core 1 marker
+    assert_eq!(
+        sys.bus.sram().read32(0x20010004),
+        Some(0xC1C1),
+        "Core 1 should write 0xC1C1 marker\n  {}",
+        sys.debug_summary()
+    );
+}
+
+// === Dual-core edge case tests ===
+
+/// FIFO WR wakes a WFE-sleeping core.
+/// Core 1 executes WFE → sleeps. Core 0 pushes FIFO → Core 1 wakes and reads the value.
+#[test]
+fn fifo_wr_wakes_wfe_sleeping_core() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0: NOP loop (we'll manually push FIFO from test)
+    let core0_base = 0x20000000u32;
+    sys.bus
+        .sram_mut()
+        .load(core0_base, &0xE7FEu16.to_le_bytes()); // B .
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+
+    // Core 1: WFE, then LDR R0 from FIFO_RD, then store to marker, then B .
+    let core1_base = 0x20001000u32;
+    let core1_code: &[u16] = &[
+        0xBF20, // WFE
+        0x6870, // LDR R0, [R6, #4]  (R6+4 = FIFO_RD at 0xD0000058)
+        // Store R0 to marker at 0x20010004
+        0x6010, // STR R0, [R2, #0]
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core1_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core1_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+
+    sys.launch_core1(core1_base, 0x20041000, 0x10000000);
+    // Set Core 1 registers after launch (launch resets CPU state)
+    sys.core1.cpu.r[6] = 0xD0000054; // FIFO_WR base
+    sys.core1.cpu.r[2] = 0x20010004; // marker address
+
+    // Step 1: Core 1 executes WFE → goes to sleep (no event pending)
+    sys.step_one();
+    assert!(
+        sys.is_wfe_sleeping(1),
+        "Core 1 should be WFE-sleeping after executing WFE"
+    );
+
+    // Core 0 pushes value to FIFO (Core 0 → Core 1)
+    // We write to SIO FIFO_WR directly and step to trigger the event
+    sys.sio.write(0, 0x054, 0xBEEF);
+    // Step: fifo_event_target is set, step_cpu(0) consumes it,
+    // wakes Core 1, then step_cpu(1) runs
+    sys.step_one();
+
+    // Core 1 should be awake now
+    assert!(
+        !sys.is_wfe_sleeping(1),
+        "Core 1 should wake up after FIFO push"
+    );
+
+    // Step more to let Core 1 execute: WFE (re-executes, event consumed → continues),
+    // LDR from FIFO_RD, STR to marker
+    step_n(&mut sys, 5);
+
+    assert_eq!(
+        sys.bus.sram().read32(0x20010004),
+        Some(0xBEEF),
+        "Core 1 should read FIFO value after waking from WFE"
+    );
+}
+
+/// After Core 1 is launched, FIFO writes work normally (no boot protocol interference).
+#[test]
+fn fifo_works_after_boot() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0: infinite loop
+    let core0_base = 0x20000000u32;
+    sys.bus
+        .sram_mut()
+        .load(core0_base, &0xE7FEu16.to_le_bytes());
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+
+    // Core 1: infinite loop
+    let core1_base = 0x20001000u32;
+    sys.bus
+        .sram_mut()
+        .load(core1_base, &0xE7FEu16.to_le_bytes());
+    sys.launch_core1(core1_base, 0x20041000, 0x10000000);
+
+    // Step once to confirm both running
+    sys.step_one();
+
+    // Core 0 pushes to FIFO (should NOT trigger boot protocol since core1 is running)
+    sys.sio.write(0, 0x054, 0xCAFE);
+    sys.step_one(); // consume fifo_event_target
+
+    // Core 1 should be able to read the value from FIFO
+    let val = sys.sio.read(1, 0x058); // FIFO_RD
+    assert_eq!(val, 0xCAFE, "FIFO should work normally after boot");
+
+    // Reverse direction: Core 1 pushes, Core 0 reads
+    sys.sio.write(1, 0x054, 0xDEAD);
+    sys.step_one();
+    let val = sys.sio.read(0, 0x058);
+    assert_eq!(
+        val, 0xDEAD,
+        "FIFO Core1→Core0 should work normally after boot"
+    );
+}
+
+/// Both cores write FIFO in the same tick (cross-push).
+/// Core 0 pushes to Core 1 and Core 1 pushes to Core 0 in the same step_one.
+#[test]
+fn fifo_cross_push_same_tick() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0 code: STR R0, [R6, #0] (push to FIFO_WR); then B .
+    // R0 = 0xAAAA, R6 = 0xD0000054
+    let core0_base = 0x20000000u32;
+    let core0_code: &[u16] = &[
+        0x6030, // STR R0, [R6, #0]  — push to FIFO_WR
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core0_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+    sys.core0.cpu.r[0] = 0xAAAA;
+    sys.core0.cpu.r[6] = 0xD0000054;
+
+    // Core 1 code: STR R0, [R6, #0] (push to FIFO_WR); then B .
+    // R0 = 0xBBBB, R6 = 0xD0000054
+    let core1_base = 0x20001000u32;
+    let core1_code: &[u16] = &[
+        0x6030, // STR R0, [R6, #0]  — push to FIFO_WR
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core1_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core1_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.launch_core1(core1_base, 0x20041000, 0x10000000);
+    sys.core1.cpu.r[0] = 0xBBBB;
+    sys.core1.cpu.r[6] = 0xD0000054;
+
+    // One step: Core 0 pushes 0xAAAA to Core 1, Core 1 pushes 0xBBBB to Core 0
+    sys.step_one();
+
+    // Both values should be readable from the respective FIFO_RD
+    let core0_received = sys.sio.read(0, 0x058); // Core 0 reads from 1→0 FIFO
+    let core1_received = sys.sio.read(1, 0x058); // Core 1 reads from 0→1 FIFO
+
+    assert_eq!(
+        core0_received, 0xBBBB,
+        "Core 0 should receive 0xBBBB from Core 1"
+    );
+    assert_eq!(
+        core1_received, 0xAAAA,
+        "Core 1 should receive 0xAAAA from Core 0"
+    );
+
+    // Verify event registers were set by FIFO push (SEV-like signal)
+    // Core 0's event_register should be set by Core 1's FIFO push
+    assert!(
+        sys.event_register(0),
+        "Core 0 event register should be set after receiving FIFO push from Core 1"
+    );
+    // Core 1's event_register should be set by Core 0's FIFO push
+    assert!(
+        sys.event_register(1),
+        "Core 1 event register should be set after receiving FIFO push from Core 0"
+    );
+}
+
+/// Code write by one core invalidates BOTH decode caches.
+/// Core 0 uses STRH to write a 16-bit instruction at Core 1's code address.
+#[test]
+fn decode_cache_invalidated_on_cross_core_write() {
+    let mut sys = Rp2040System::new();
+
+    // Core 1: MOVS R5, #1; B .-2
+    let core1_base = 0x20001000u32;
+    sys.bus
+        .sram_mut()
+        .load(core1_base, &0x2501u16.to_le_bytes()); // MOVS R5, #1
+    sys.bus
+        .sram_mut()
+        .load(core1_base + 2, &0xE7FDu16.to_le_bytes()); // B .-2
+
+    // Core 0: STRH R0, [R1, #0]; B .
+    // R0 = 0x2563 (MOVS R5, #99), R1 = core1_base
+    let core0_base = 0x20000000u32;
+    let core0_code: &[u16] = &[
+        0x800A, // STRH R2, [R1, #0]  — halfword store, preserves adjacent bytes
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core0_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+    sys.core0.cpu.r[2] = 0x2563; // MOVS R5, #99
+    sys.core0.cpu.r[1] = core1_base;
+    sys.launch_core1(core1_base, 0x20041000, 0x10000000);
+
+    // Step 1: Core 0 writes MOVS R5, #99 (STRH, 16-bit) to core1_base.
+    //         Core 1 fetches from core1_base — decode cache was invalidated
+    //         by Core 0's write, so Core 1 sees the NEW instruction.
+    sys.step_one();
+    assert_eq!(
+        sys.core1.cpu.r[5], 99,
+        "Core 1 should see new instruction (Core 0 STRH first in same tick)"
+    );
+
+    // Step 2: Core 0 B .; Core 1 B .-2 (back to core1_base)
+    sys.step_one();
+
+    // Step 3: Core 0 B .; Core 1 re-executes MOVS R5, #99 (cache invalidated again? No,
+    //         no new write happened. But the value is still 0x2563 in memory.)
+    sys.step_one();
+    assert_eq!(
+        sys.core1.cpu.r[5], 99,
+        "Core 1 should still execute patched instruction"
+    );
+}
+
+/// Same IRQ line pending on both NVICs — each core handles independently.
+#[test]
+fn irq_pending_on_both_nvics() {
+    let mut sys = Rp2040System::new();
+
+    // Set up both cores with simple code and IRQ handlers
+    // Core 0: B . at base, IRQ handler writes R5 = 0xC0
+    let core0_base = 0x20000000u32;
+    let core0_handler = core0_base + 0x100;
+
+    // Vector table for Core 0 at SRAM base
+    // word 0: SP, word 1: reset, words 2-15: exceptions, word 16+: IRQ handlers
+    // IRQ0 handler is at vector offset 16+0 = word 16 = byte offset 0x40
+    sys.bus
+        .sram_mut()
+        .load(core0_base, &0x20042000u32.to_le_bytes()); // SP
+    sys.bus
+        .sram_mut()
+        .load(core0_base + 4, &(core0_base + 0x80 + 1).to_le_bytes()); // Reset (main code)
+    sys.bus
+        .sram_mut()
+        .load(core0_base + 0x40, &(core0_handler + 1).to_le_bytes()); // IRQ0 handler
+
+    // Main code for Core 0 at +0x80: B .
+    sys.bus
+        .sram_mut()
+        .load(core0_base + 0x80, &0xE7FEu16.to_le_bytes());
+
+    // IRQ handler for Core 0: MOVS R5, #0xC0; BX LR
+    sys.bus
+        .sram_mut()
+        .load(core0_handler, &0x25C0u16.to_le_bytes()); // MOVS R5, #0xC0
+    // BX LR = 0x4770
+    sys.bus
+        .sram_mut()
+        .load(core0_handler + 2, &0x4770u16.to_le_bytes());
+
+    sys.core0.cpu.pc = core0_base + 0x80;
+    sys.core0.cpu.sp_main = 0x20042000;
+    sys.core0.nvic.write_reg(0xE000ED08, core0_base); // VTOR
+
+    // Enable IRQ 0 on NVIC0
+    sys.core0.nvic.write_reg(0xE000E100, 1); // ISER: enable IRQ 0
+
+    // Core 1: similar setup
+    let core1_base = 0x20002000u32;
+    let core1_handler = core1_base + 0x100;
+
+    sys.bus
+        .sram_mut()
+        .load(core1_base, &0x20041000u32.to_le_bytes()); // SP
+    sys.bus
+        .sram_mut()
+        .load(core1_base + 4, &(core1_base + 0x80 + 1).to_le_bytes());
+    sys.bus
+        .sram_mut()
+        .load(core1_base + 0x40, &(core1_handler + 1).to_le_bytes()); // IRQ0 handler
+
+    // Main code for Core 1 at +0x80: B .
+    sys.bus
+        .sram_mut()
+        .load(core1_base + 0x80, &0xE7FEu16.to_le_bytes());
+
+    // IRQ handler for Core 1: MOVS R5, #0xC1; BX LR
+    sys.bus
+        .sram_mut()
+        .load(core1_handler, &0x25C1u16.to_le_bytes()); // MOVS R5, #0xC1
+    sys.bus
+        .sram_mut()
+        .load(core1_handler + 2, &0x4770u16.to_le_bytes());
+
+    sys.launch_core1(core1_base + 0x80, 0x20041000, core1_base);
+
+    // Enable IRQ 0 on NVIC1
+    sys.core1.nvic.write_reg(0xE000E100, 1); // ISER: enable IRQ 0
+
+    // Pend IRQ 0 on BOTH NVICs
+    sys.core0.nvic.write_reg(0xE000E200, 1); // ISPR: pend IRQ 0
+    sys.core1.nvic.write_reg(0xE000E200, 1);
+
+    // Run enough steps for both cores to enter and return from IRQ handler
+    step_n(&mut sys, 20);
+
+    // Both cores should have executed their IRQ handler
+    assert_eq!(
+        sys.core0.cpu.r[5], 0xC0,
+        "Core 0 should have executed its IRQ 0 handler"
+    );
+    assert_eq!(
+        sys.core1.cpu.r[5], 0xC1,
+        "Core 1 should have executed its IRQ 0 handler"
+    );
+}
+
+/// WFE with event already pending consumes the event and continues (no sleep).
+#[test]
+fn wfe_with_pending_event_continues() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0: SEV then WFE then MOVS R5, #42 then B .
+    let core0_base = 0x20000000u32;
+    let core0_code: &[u16] = &[
+        0xBF40, // SEV
+        0xBF20, // WFE
+        0x252A, // MOVS R5, #42
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core0_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+
+    // Step 1: SEV → sets event registers for both cores
+    sys.step_one();
+    assert!(
+        sys.event_register(0),
+        "event register should be set after SEV"
+    );
+
+    // Step 2: WFE → event is pending, so consume it and continue (no sleep)
+    sys.step_one();
+    assert!(
+        !sys.is_wfe_sleeping(0),
+        "should NOT sleep because event was pending"
+    );
+    assert!(
+        !sys.event_register(0),
+        "event register should be consumed by WFE"
+    );
+
+    // Step 3: MOVS R5, #42
+    sys.step_one();
+    assert_eq!(
+        sys.core0.cpu.r[5], 42,
+        "should continue execution after WFE"
+    );
+}
+
+/// WFE without pending event enters sleep; SEV from other core wakes it.
+#[test]
+fn wfe_sleep_then_sev_wake() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0: WFE; MOVS R5, #42; B .
+    let core0_base = 0x20000000u32;
+    let core0_code: &[u16] = &[
+        0xBF20, // WFE
+        0x252A, // MOVS R5, #42
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core0_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+
+    // Core 1: NOP; NOP; SEV; B .
+    let core1_base = 0x20001000u32;
+    let core1_code: &[u16] = &[
+        0xBF00, // NOP
+        0xBF00, // NOP
+        0xBF40, // SEV
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core1_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core1_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.launch_core1(core1_base, 0x20041000, 0x10000000);
+
+    // Step 1: Core 0 executes WFE → sleeps; Core 1 executes NOP
+    sys.step_one();
+    assert!(sys.is_wfe_sleeping(0), "Core 0 should be sleeping");
+    assert_eq!(sys.core0.cpu.r[5], 0, "Core 0 R5 still 0");
+
+    // Step 2: Core 0 skipped (sleeping); Core 1 executes NOP
+    sys.step_one();
+    assert!(sys.is_wfe_sleeping(0), "Core 0 still sleeping");
+
+    // Step 3: Core 0 skipped; Core 1 executes SEV → wakes Core 0
+    sys.step_one();
+    assert!(
+        !sys.is_wfe_sleeping(0),
+        "Core 0 should wake after Core 1's SEV"
+    );
+
+    // Step 4: Core 0 re-executes WFE (event pending → consumes, continues)
+    sys.step_one();
+    assert!(!sys.is_wfe_sleeping(0));
+
+    // Step 5: Core 0 executes MOVS R5, #42
+    sys.step_one();
+    assert_eq!(sys.core0.cpu.r[5], 42, "Core 0 should execute after waking");
+}
+
+/// Spinlock contention: Core 0 acquires lock, Core 1 fails to acquire in same tick.
+/// After Core 0 releases, Core 1 can acquire.
+#[test]
+fn spinlock_contention_across_cores() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0: read SPINLOCK0 (acquire); B .
+    // LDR R0, [R6, #0] where R6 = 0xD0000100 (SPINLOCK0)
+    let core0_base = 0x20000000u32;
+    let core0_code: &[u16] = &[
+        0x6830, // LDR R0, [R6, #0]  — acquire SPINLOCK0
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core0_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+    sys.core0.cpu.r[6] = 0xD0000100; // SPINLOCK0
+
+    // Core 1: read SPINLOCK0 (try acquire); store R0 to marker; B .
+    let core1_base = 0x20001000u32;
+    let core1_code: &[u16] = &[
+        0x6830, // LDR R0, [R6, #0]  — try acquire SPINLOCK0
+        0x6008, // STR R0, [R1, #0]  — store result to marker
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core1_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core1_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.launch_core1(core1_base, 0x20041000, 0x10000000);
+    sys.core1.cpu.r[6] = 0xD0000100;
+    sys.core1.cpu.r[1] = 0x20010000; // marker address
+
+    // Step 1: Core 0 acquires SPINLOCK0 (R0 != 0); Core 1 tries to acquire (R0 == 0)
+    sys.step_one();
+
+    assert_ne!(
+        sys.core0.cpu.r[0], 0,
+        "Core 0 should successfully acquire spinlock"
+    );
+    assert_eq!(
+        sys.core1.cpu.r[0], 0,
+        "Core 1 should fail to acquire (lock held by Core 0)"
+    );
+}
+
+/// FIFO overflow does NOT trigger event on receiving core.
+#[test]
+fn fifo_overflow_does_not_trigger_event() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0/1 just loop
+    let core0_base = 0x20000000u32;
+    sys.bus
+        .sram_mut()
+        .load(core0_base, &0xE7FEu16.to_le_bytes());
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+
+    let core1_base = 0x20001000u32;
+    sys.bus
+        .sram_mut()
+        .load(core1_base, &0xE7FEu16.to_le_bytes());
+    sys.launch_core1(core1_base, 0x20041000, 0x10000000);
+
+    // Fill FIFO (4 entries)
+    for i in 0..4 {
+        sys.sio.write(0, 0x054, i);
+        sys.sio.fifo_event_target.take(); // consume event
+    }
+
+    // Put Core 1 into WFE sleep by executing a WFE instruction
+    // Place WFE (0xBF20) at Core 1's PC
+    let wfe_addr = 0x20002000u32;
+    sys.bus.sram_mut().load(wfe_addr, &0xBF20u16.to_le_bytes());
+    sys.bus
+        .sram_mut()
+        .load(wfe_addr + 2, &0xE7FEu16.to_le_bytes()); // B . (loop after wake)
+    sys.core1.cpu.pc = wfe_addr;
+    // Clear any pending event so WFE actually sleeps
+    sys.step_one(); // Core 0 loops, Core 1 executes WFE → sleeps
+    assert!(
+        sys.is_wfe_sleeping(1),
+        "Core 1 should be WFE sleeping after WFE instruction"
+    );
+
+    // 5th push: overflow, should NOT set fifo_event_target
+    sys.sio.write(0, 0x054, 999);
+    assert!(
+        sys.sio.fifo_event_target.is_none(),
+        "FIFO overflow should NOT trigger event"
+    );
+
+    // WOF should be set
+    assert_eq!(
+        sys.sio.read(0, 0x050) & 4,
+        4,
+        "WOF should be set after overflow"
+    );
+}
+
+/// Core 1 error halts the entire system (design choice).
+#[test]
+fn core1_error_halts_system() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0: infinite loop
+    let core0_base = 0x20000000u32;
+    sys.bus
+        .sram_mut()
+        .load(core0_base, &0xE7FEu16.to_le_bytes());
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+
+    // Core 1: LDR from unmapped address → BusError
+    // LDR R0, [R1, #0] where R1 = 0x30000000 (unmapped region)
+    let core1_base = 0x20001000u32;
+    let core1_code: &[u16] = &[
+        0x6808, // LDR R0, [R1, #0]
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core1_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core1_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.launch_core1(core1_base, 0x20041000, 0x10000000);
+    sys.core1.cpu.r[1] = 0x30000000; // unmapped address
+
+    // Step: Core 0 executes fine, Core 1 hits BusError → system halts
+    sys.step_one();
+
+    assert!(sys.is_halted(), "System should halt when Core 1 errors");
+    let reason = sys.halt_reason().unwrap_or_default();
+    assert!(
+        reason.contains("core 1") || reason.contains("Core 1"),
+        "Halt reason should mention core 1: {}",
+        reason
+    );
+}
+
+/// Decode cache: Core 1 executes instruction (cached), Core 0 overwrites it,
+/// Core 1 must see the new instruction on next execution.
+#[test]
+fn decode_cache_stale_after_cross_core_write() {
+    let mut sys = Rp2040System::new();
+
+    // Core 1: MOVS R5, #1; B .-2
+    let core1_base = 0x20001000u32;
+    sys.bus
+        .sram_mut()
+        .load(core1_base, &0x2501u16.to_le_bytes()); // MOVS R5, #1
+    sys.bus
+        .sram_mut()
+        .load(core1_base + 2, &0xE7FDu16.to_le_bytes()); // B .-2
+
+    // Core 0: first NOP (to let Core 1 cache), then STRH R2, [R1, #0]; B .
+    let core0_base = 0x20000000u32;
+    let core0_code: &[u16] = &[
+        0xBF00, // NOP (tick 1: let Core 1 execute and cache)
+        0x800A, // STRH R2, [R1, #0] (tick 2: overwrite Core 1's code)
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core0_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+    sys.core0.cpu.r[2] = 0x2563; // MOVS R5, #99
+    sys.core0.cpu.r[1] = core1_base;
+    sys.launch_core1(core1_base, 0x20041000, 0x10000000);
+
+    // Step 1: Core 0 NOP; Core 1 MOVS R5, #1 (cached)
+    sys.step_one();
+    assert_eq!(
+        sys.core1.cpu.r[5], 1,
+        "Core 1 executes original MOVS R5, #1"
+    );
+
+    // Step 2: Core 0 STRH → overwrites core1_base with MOVS R5, #99;
+    //         Core 1 B .-2 (loops back)
+    sys.step_one();
+
+    // Step 3: Core 0 B .; Core 1 re-fetches core1_base
+    //         Cache was invalidated by Core 0's write → Core 1 sees new instruction
+    sys.step_one();
+    assert_eq!(
+        sys.core1.cpu.r[5], 99,
+        "Core 1 should see new instruction after cache invalidation"
+    );
+}
+
+/// FIFO overflow recovery: after overflow+WOF, draining restores normal operation.
+#[test]
+fn fifo_overflow_then_recovery() {
+    let mut sys = Rp2040System::new();
+
+    // Fill Core 1's RX FIFO (4 entries) via Core 0 writes
+    for i in 0u32..4 {
+        sys.sio.write(0, 0x054, 100 + i);
+        sys.sio.fifo_event_target.take();
+    }
+
+    // 5th push: overflow
+    sys.sio.write(0, 0x054, 999);
+    sys.sio.fifo_event_target.take();
+    let st = sys.sio.read(0, 0x050);
+    assert_eq!(st & 4, 4, "WOF should be set after overflow");
+
+    // Core 1 drains all 4 values
+    for i in 0u32..4 {
+        let val = sys.sio.read(1, 0x058);
+        assert_eq!(val, 100 + i, "FIFO should preserve order");
+    }
+
+    // Overflow value (999) was lost — FIFO is empty now
+    let st_after = sys.sio.read(1, 0x050);
+    assert_eq!(st_after & 1, 0, "FIFO should be empty (VLD=0)");
+
+    // Now push should work normally again
+    sys.sio.write(0, 0x054, 42);
+    sys.sio.fifo_event_target.take();
+    let val = sys.sio.read(1, 0x058);
+    assert_eq!(val, 42, "FIFO should work normally after recovery");
+}
+
+/// Double SEV: multiple SEVs don't consume event register twice.
+#[test]
+fn double_sev_does_not_double_consume() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0: SEV; SEV; WFE; MOVS R0, #42; B .
+    let core0_base = 0x20000000u32;
+    let core0_code: &[u16] = &[
+        0xBF40, // SEV
+        0xBF40, // SEV
+        0xBF20, // WFE — event register is set, so it should consume and continue
+        0x202A, // MOVS R0, #42
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core0_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+
+    // Step 1: SEV → sets event_register[0] and [1]
+    sys.step_one();
+    assert!(sys.event_register(0), "event_register[0] should be set");
+
+    // Step 2: SEV again → event_register still set (idempotent)
+    sys.step_one();
+    assert!(
+        sys.event_register(0),
+        "event_register[0] still set after double SEV"
+    );
+
+    // Step 3: WFE → consumes event, continues execution
+    sys.step_one();
+    assert!(!sys.event_register(0), "event consumed by WFE");
+    assert!(!sys.is_wfe_sleeping(0), "should NOT be sleeping");
+
+    // Step 4: MOVS R0, #42 — proves WFE didn't sleep
+    sys.step_one();
+    assert_eq!(
+        sys.core0.cpu.r[0], 42,
+        "Core 0 should have continued past WFE"
+    );
+}
+
+/// Boot protocol: incomplete sequence followed by valid retry launches Core 1.
+#[test]
+fn boot_protocol_incomplete_then_retry() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0: infinite loop
+    let core0_base = 0x20000000u32;
+    sys.bus
+        .sram_mut()
+        .load(core0_base, &0xE7FEu16.to_le_bytes());
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+
+    // Core 1 code: MOVS R7, #77; B .
+    let core1_base = 0x20001000u32;
+    sys.bus
+        .sram_mut()
+        .load(core1_base, &0x274Du16.to_le_bytes()); // MOVS R7, #77
+    sys.bus
+        .sram_mut()
+        .load(core1_base + 2, &0xE7FEu16.to_le_bytes()); // B .
+
+    // Send broken boot sequence: 0, then 99 (not 0 → protocol resets)
+    // Using sio.write + step_one to drive the boot protocol via step_cpu
+    sys.sio.write(0, 0x054, 0);
+    sys.step_one(); // process: Idle → GotZero1, Echo(0)
+
+    sys.sio.write(0, 0x054, 99); // expected 0, got 99 → Reset
+    sys.step_one();
+
+    assert!(
+        !sys.core1.is_running(),
+        "Core 1 should NOT be running after failed sequence"
+    );
+
+    // Drain echoes from Core 0's RX FIFO
+    while sys.sio.read(0, 0x050) & 1 != 0 {
+        sys.sio.read(0, 0x058);
+    }
+
+    // Now send complete valid sequence
+    let entry = core1_base | 1; // Thumb bit
+    let boot_seq = [0u32, 0, 1, 0x20000000, 0x20041000, entry];
+    for &val in &boot_seq {
+        sys.sio.write(0, 0x054, val);
+        sys.step_one();
+    }
+
+    assert!(
+        sys.core1.is_running(),
+        "Core 1 should be running after retry"
+    );
+
+    // Step and verify Core 1 executes
+    sys.step_one();
+    assert_eq!(sys.core1.cpu.r[7], 77, "Core 1 should execute MOVS R7, #77");
+}
+
+/// ARMv6-M B1.5.2: WFE-sleeping core must wake when an IRQ becomes pending.
+/// Without the fix, exception_entry pushes a frame but the core stays sleeping
+/// and never executes the handler.
+#[test]
+fn wfe_sleeping_core_wakes_on_irq() {
+    let mut sys = Rp2040System::new();
+
+    // Set up vector table in SRAM for Core 0
+    let vtor = 0x20010000u32;
+    // IRQ0 handler vector at VTOR + 0x40 (exception 16)
+    let handler_addr = 0x20020001u32; // Thumb bit set
+    sys.bus
+        .sram_mut()
+        .load(vtor + 0x40, &handler_addr.to_le_bytes());
+
+    // Handler code at 0x20020000: MOVS R5, #99; BX LR (EXC_RETURN)
+    sys.bus
+        .sram_mut()
+        .load(0x20020000, &0x2563u16.to_le_bytes()); // MOVS R5, #99
+    sys.bus
+        .sram_mut()
+        .load(0x20020002, &0x4770u16.to_le_bytes()); // BX LR
+
+    // Main code: WFE; MOVS R6, #42; B .
+    let main_base = 0x20000000u32;
+    let main_code: &[u16] = &[
+        0xBF20, // WFE
+        0x262A, // MOVS R6, #42
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in main_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(main_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+
+    sys.core0.cpu.pc = main_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+
+    // Configure NVIC: set VTOR and enable IRQ 0
+    sys.core0.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.nvic.write_reg(0xE000E100, 1); // ISER: enable IRQ 0
+
+    // Step 1: Execute WFE → no event pending, core goes to sleep
+    sys.step_one();
+    assert!(
+        sys.is_wfe_sleeping(0),
+        "Core 0 should be WFE-sleeping after WFE with no pending event"
+    );
+
+    // Pend IRQ 0 on NVIC
+    sys.core0.nvic.write_reg(0xE000E200, 1); // ISPR: pend IRQ 0
+
+    // Step 2: check_pending_irqs should wake the sleeping core and enter handler
+    sys.step_one();
+    assert!(
+        !sys.is_wfe_sleeping(0),
+        "Core 0 should wake up when IRQ becomes pending"
+    );
+
+    // The core should now be in Handler mode (entered IRQ handler)
+    assert_eq!(
+        sys.core0.cpu.mode,
+        essiun_rp2040::cpu::ExecMode::Handler,
+        "Core 0 should be in Handler mode after IRQ entry"
+    );
+
+    // Run a few more steps to let the handler execute
+    step_n(&mut sys, 5);
+
+    // Handler should have set R5 = 99
+    assert_eq!(
+        sys.core0.cpu.r[5], 99,
+        "IRQ handler should have executed and set R5=99"
+    );
+}
+
+/// ARMv6-M B1.5.2: WFE-sleeping core wakes on pending IRQ even with PRIMASK=1.
+/// PRIMASK blocks exception entry but not WFE wake-up. Core resumes from WFE+2.
+#[test]
+fn wfe_primask_wakes_without_exception_entry() {
+    let mut sys = Rp2040System::new();
+
+    // Main code: NOP; WFE; MOVS R6, #42; B .
+    let main_base = 0x20000000u32;
+    let main_code: &[u16] = &[
+        0xBF00, // NOP
+        0xBF20, // WFE
+        0x262A, // MOVS R6, #42
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in main_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(main_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+
+    sys.core0.cpu.pc = main_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+
+    // Configure NVIC: enable IRQ 0 (no VTOR/handler needed — we won't enter handler)
+    sys.core0.nvic.write_reg(0xE000E100, 1); // ISER: enable IRQ 0
+
+    // Step 1: NOP
+    sys.step_one();
+    assert_eq!(
+        sys.core0.cpu.pc,
+        main_base + 2,
+        "PC should advance past NOP"
+    );
+
+    // Step 2: WFE → sleep (no event pending)
+    sys.step_one();
+    assert!(
+        sys.is_wfe_sleeping(0),
+        "Core 0 should be WFE-sleeping after WFE"
+    );
+
+    // Set PRIMASK=1 (blocks exception entry)
+    sys.core0.cpu.primask = true;
+
+    // Pend IRQ 0
+    sys.core0.nvic.write_reg(0xE000E200, 1); // ISPR: pend IRQ 0
+
+    // Step 3: should wake from WFE but NOT enter handler (PRIMASK=1)
+    sys.step_one();
+    assert!(
+        !sys.is_wfe_sleeping(0),
+        "Core 0 should wake even with PRIMASK=1"
+    );
+    assert_eq!(
+        sys.core0.cpu.mode,
+        essiun_rp2040::cpu::ExecMode::Thread,
+        "Should stay in Thread mode (PRIMASK blocks exception entry)"
+    );
+
+    // Run a few more steps — MOVS R6, #42 should execute
+    step_n(&mut sys, 3);
+    assert_eq!(
+        sys.core0.cpu.r[6], 42,
+        "WFE+2 instruction (MOVS R6, #42) should have executed"
+    );
+}
+
+/// Core 1 WFE-sleeping wakes on pending IRQ (tests core_id=1 code path).
+#[test]
+fn wfe_sleeping_core1_wakes_on_irq() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0: B . (spin forever)
+    load_instructions(&mut sys, 0x20000000, &[0xE7FE]);
+    sys.core0.cpu.pc = 0x20000000;
+    sys.core0.cpu.sp_main = 0x20042000;
+
+    // Core 1: WFE; MOVS R7, #55; B .
+    let core1_base = 0x20001000u32;
+    let core1_code: &[u16] = &[
+        0xBF20, // WFE
+        0x2737, // MOVS R7, #55
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core1_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core1_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+
+    // Set up vector table for Core 1
+    let vtor1 = 0x20010000u32;
+    let handler1_addr = 0x20020001u32; // Thumb bit
+    sys.bus
+        .sram_mut()
+        .load(vtor1 + 0x40, &handler1_addr.to_le_bytes()); // IRQ0 vector
+
+    // Handler: MOVS R5, #88; BX LR
+    sys.bus
+        .sram_mut()
+        .load(0x20020000, &0x2558u16.to_le_bytes()); // MOVS R5, #88
+    sys.bus
+        .sram_mut()
+        .load(0x20020002, &0x4770u16.to_le_bytes()); // BX LR
+
+    // Launch Core 1
+    sys.launch_core1(core1_base, 0x20041000, vtor1);
+    sys.core1.nvic.write_reg(0xE000E100, 1); // ISER: enable IRQ 0
+
+    // Step: Core 1 executes WFE → sleep
+    sys.step_one();
+    assert!(sys.is_wfe_sleeping(1), "Core 1 should be WFE-sleeping");
+
+    // Pend IRQ 0 on Core 1's NVIC
+    sys.core1.nvic.write_reg(0xE000E200, 1); // ISPR: pend IRQ 0
+
+    // Step: Core 1 should wake and enter handler
+    sys.step_one();
+    assert!(!sys.is_wfe_sleeping(1), "Core 1 should wake on pending IRQ");
+    assert_eq!(
+        sys.core1.cpu.mode,
+        essiun_rp2040::cpu::ExecMode::Handler,
+        "Core 1 should be in Handler mode"
+    );
+
+    // Run handler
+    step_n(&mut sys, 5);
+    assert_eq!(
+        sys.core1.cpu.r[5], 88,
+        "Core 1 IRQ handler should have set R5=88"
+    );
+}
+
+/// WFE → IRQ handler → exception return → advances past WFE to next instruction.
+/// ARMv6-M B1-226: ReturnAddress() for IRQ = "Address of Next Instruction to be executed".
+/// WFE completed before sleep, so stacked PC = WFE+2. Exception return resumes at WFE+2.
+#[test]
+fn wfe_irq_handler_then_continues_past_wfe() {
+    let mut sys = Rp2040System::new();
+
+    // Vector table for Core 0
+    let vtor = 0x20010000u32;
+    let handler_addr = 0x20020001u32; // Thumb bit
+    sys.bus
+        .sram_mut()
+        .load(vtor + 0x40, &handler_addr.to_le_bytes()); // IRQ0 vector
+
+    // Handler: MOVS R5, #99; BX LR (EXC_RETURN)
+    sys.bus
+        .sram_mut()
+        .load(0x20020000, &0x2563u16.to_le_bytes()); // MOVS R5, #99
+    sys.bus
+        .sram_mut()
+        .load(0x20020002, &0x4770u16.to_le_bytes()); // BX LR
+
+    // Main code: WFE; MOVS R6, #42; B .
+    let main_base = 0x20000000u32;
+    let main_code: &[u16] = &[
+        0xBF20, // WFE
+        0x262A, // MOVS R6, #42
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in main_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(main_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = main_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+    sys.core0.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
+
+    // Phase 1: WFE → sleep
+    sys.step_one();
+    assert!(sys.is_wfe_sleeping(0), "should sleep on WFE");
+
+    // Phase 2: IRQ pending → wake + handler entry
+    sys.core0.nvic.write_reg(0xE000E200, 1); // pend IRQ 0
+    sys.step_one(); // check_pending_irqs wakes core, enters handler
+    assert!(!sys.is_wfe_sleeping(0));
+
+    // Phase 3: Run handler (MOVS R5, #99; BX LR) and exception return
+    // ARMv6-M: stacked PC = WFE+2 (next instruction), so exception return
+    // resumes at MOVS R6, #42, NOT back at WFE.
+    step_n(&mut sys, 10);
+    assert_eq!(sys.core0.cpu.r[5], 99, "handler should have set R5=99");
+
+    // Phase 4: After exception return, PC = WFE+2 (MOVS R6, #42), NOT WFE
+    assert!(
+        !sys.is_wfe_sleeping(0),
+        "should NOT re-sleep — exception return goes to WFE+2"
+    );
+    assert_eq!(
+        sys.core0.cpu.r[6], 42,
+        "MOVS R6, #42 should have executed after exception return"
+    );
+}
+
+/// ARMv6-M B1-226: ExceptionTaken() calls SetEventRegister().
+/// After exception return, a subsequent WFE should pass through immediately
+/// because the event register was set by both exception entry and return.
+#[test]
+fn exception_entry_and_return_set_event_register() {
+    let mut sys = Rp2040System::new();
+
+    // Vector table
+    let vtor = 0x20010000u32;
+    let handler_addr = 0x20020001u32;
+    sys.bus
+        .sram_mut()
+        .load(vtor + 0x40, &handler_addr.to_le_bytes()); // IRQ0 vector
+
+    // Handler: BX LR (just return immediately)
+    sys.bus
+        .sram_mut()
+        .load(0x20020000, &0x4770u16.to_le_bytes()); // BX LR
+
+    // Main code: NOP; WFE; MOVS R6, #55; B .
+    // The NOP is the instruction interrupted by IRQ. After exception return,
+    // PC = NOP+2 = WFE. WFE should pass through (event set by exception return).
+    let main_base = 0x20000000u32;
+    let main_code: &[u16] = &[
+        0xBF00, // NOP (will be interrupted)
+        0xBF20, // WFE (should pass through because event_register is set)
+        0x2637, // MOVS R6, #55
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in main_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(main_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = main_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+    sys.core0.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
+
+    // Step 1: Execute NOP
+    sys.step_one();
+    assert_eq!(sys.core0.cpu.pc, main_base + 2, "PC should be at WFE");
+
+    // Pend IRQ 0 — will be picked up by check_pending_irqs
+    sys.core0.nvic.write_reg(0xE000E200, 1);
+
+    // Step 2: check_pending_irqs enters handler (core is NOT WFE-sleeping, just has pending IRQ)
+    // Exception entry should set event_register (ARMv6-M B1-226 ExceptionTaken)
+    sys.step_one();
+    assert_eq!(
+        sys.core0.cpu.mode,
+        essiun_rp2040::cpu::ExecMode::Handler,
+        "should enter Handler mode"
+    );
+
+    // Step 3: Handler executes BX LR → exception return
+    // Exception return should also set event_register (ARMv6-M B1-230)
+    sys.step_one();
+    assert_eq!(
+        sys.core0.cpu.mode,
+        essiun_rp2040::cpu::ExecMode::Thread,
+        "should return to Thread mode"
+    );
+    // Event register should be set (by exception return)
+    assert!(
+        sys.event_register(0),
+        "event_register should be set after exception return (ARMv6-M B1-230)"
+    );
+
+    // Step 4: WFE executes — should pass through immediately (event consumed)
+    sys.step_one();
+    assert!(
+        !sys.is_wfe_sleeping(0),
+        "WFE should pass through because event_register was set"
+    );
+
+    // Step 5: MOVS R6, #55 executes
+    step_n(&mut sys, 2);
+    assert_eq!(
+        sys.core0.cpu.r[6], 55,
+        "MOVS R6, #55 should execute after WFE pass-through"
+    );
+}
+
+/// ARMv6-M B1-226: ExceptionTaken() calls SetEventRegister().
+/// A WFE inside an IRQ handler should pass through immediately because
+/// exception entry already set the event register.
+#[test]
+fn wfe_in_handler_passes_through_due_to_exception_entry_event() {
+    let mut sys = Rp2040System::new();
+
+    // Vector table
+    let vtor = 0x20010000u32;
+    let handler_addr = 0x20020001u32;
+    sys.bus
+        .sram_mut()
+        .load(vtor + 0x40, &handler_addr.to_le_bytes()); // IRQ0 vector
+
+    // Handler: WFE; MOVS R5, #66; BX LR
+    // The WFE should pass through (event_register set by ExceptionTaken)
+    let handler_code: &[u16] = &[
+        0xBF20, // WFE
+        0x2542, // MOVS R5, #66
+        0x4770, // BX LR
+    ];
+    for (i, &hw) in handler_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(0x20020000 + (i as u32) * 2, &hw.to_le_bytes());
+    }
+
+    // Main code: NOP; B .
+    load_instructions(&mut sys, 0x20000000, &[0xBF00, 0xE7FE]);
+    sys.core0.cpu.pc = 0x20000000;
+    sys.core0.cpu.sp_main = 0x20042000;
+    sys.core0.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
+
+    // Step 1: Execute NOP
+    sys.step_one();
+
+    // Pend IRQ 0
+    sys.core0.nvic.write_reg(0xE000E200, 1);
+
+    // Step 2: exception entry → handler starts
+    sys.step_one();
+    assert_eq!(
+        sys.core0.cpu.mode,
+        essiun_rp2040::cpu::ExecMode::Handler,
+        "should be in Handler mode"
+    );
+
+    // Step 3: Handler executes WFE — should pass through (event_register set by ExceptionTaken)
+    sys.step_one();
+    assert!(
+        !sys.is_wfe_sleeping(0),
+        "WFE in handler should pass through (event set by ExceptionTaken)"
+    );
+
+    // Step 4-5: MOVS R5, #66; BX LR
+    step_n(&mut sys, 5);
+    assert_eq!(
+        sys.core0.cpu.r[5], 66,
+        "handler should complete: MOVS R5, #66"
+    );
+    assert_eq!(
+        sys.core0.cpu.mode,
+        essiun_rp2040::cpu::ExecMode::Thread,
+        "should return to Thread mode"
+    );
+}
+
+/// WFE sleep → IRQ wake (PRIMASK=0) → exception entry → handler → exception return
+/// → PC advances past WFE to the next instruction (WFE+2).
+/// ARMv6-M: WFE completes before sleep; return address = next instruction after WFE.
+#[test]
+fn wfe_irq_wake_exception_return_advances_past_wfe() {
+    let mut sys = Rp2040System::new();
+
+    // Vector table
+    let vtor = 0x20010000u32;
+    let handler_addr = 0x20020001u32; // Thumb bit
+    sys.bus
+        .sram_mut()
+        .load(vtor + 0x40, &handler_addr.to_le_bytes()); // IRQ0 vector
+
+    // Handler: MOVS R5, #77; BX LR (EXC_RETURN)
+    sys.bus
+        .sram_mut()
+        .load(0x20020000, &0x254Du16.to_le_bytes()); // MOVS R5, #77
+    sys.bus
+        .sram_mut()
+        .load(0x20020002, &0x4770u16.to_le_bytes()); // BX LR
+
+    // Main code: WFE; MOVS R6, #33; B .
+    let main_base = 0x20000000u32;
+    let main_code: &[u16] = &[
+        0xBF20, // WFE
+        0x2621, // MOVS R6, #33
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in main_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(main_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = main_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+    sys.core0.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
+
+    // Step 1: WFE → sleep (no event pending)
+    sys.step_one();
+    assert!(sys.is_wfe_sleeping(0), "should sleep on WFE");
+
+    // Step 2: Pend IRQ → wake + exception entry
+    sys.core0.nvic.write_reg(0xE000E200, 1); // pend IRQ 0
+    sys.step_one();
+    assert!(!sys.is_wfe_sleeping(0), "should wake");
+    assert_eq!(
+        sys.core0.cpu.mode,
+        essiun_rp2040::cpu::ExecMode::Handler,
+        "should enter Handler mode"
+    );
+
+    // Step 3: Run handler and return
+    step_n(&mut sys, 10);
+    assert_eq!(sys.core0.cpu.r[5], 77, "handler should set R5=77");
+
+    // After exception return: PC should be at WFE+2 (MOVS R6, #33), NOT back at WFE
+    assert_eq!(
+        sys.core0.cpu.mode,
+        essiun_rp2040::cpu::ExecMode::Thread,
+        "should return to Thread mode"
+    );
+    // MOVS R6, #33 should have executed (or be about to execute)
+    // Run a few more steps to ensure it executes
+    step_n(&mut sys, 3);
+    assert_eq!(
+        sys.core0.cpu.r[6], 33,
+        "after exception return from WFE wake, PC should advance past WFE to MOVS R6, #33"
+    );
+    // Core should NOT be WFE-sleeping (it advanced past WFE)
+    assert!(
+        !sys.is_wfe_sleeping(0),
+        "should NOT re-enter WFE sleep after exception return"
+    );
+}
+
+/// PRIMASK=1 wake from WFE, then PRIMASK=0 allows deferred exception entry.
+/// After WFE wake with PRIMASK=1, the pending IRQ stays pending.
+/// When PRIMASK is cleared (CPSIE I), the next check_pending_irqs enters the handler.
+#[test]
+fn wfe_primask_wake_then_cpsie_enters_handler() {
+    let mut sys = Rp2040System::new();
+
+    // Vector table
+    let vtor = 0x20010000u32;
+    let handler_addr = 0x20020001u32;
+    sys.bus
+        .sram_mut()
+        .load(vtor + 0x40, &handler_addr.to_le_bytes());
+
+    // Handler: MOVS R5, #77; BX LR
+    sys.bus
+        .sram_mut()
+        .load(0x20020000, &0x254Du16.to_le_bytes()); // MOVS R5, #77
+    sys.bus
+        .sram_mut()
+        .load(0x20020002, &0x4770u16.to_le_bytes()); // BX LR
+
+    // Main: WFE; CPSIE I; MOVS R6, #42; B .
+    let main_base = 0x20000000u32;
+    let main_code: &[u16] = &[
+        0xBF20, // WFE
+        0xB662, // CPSIE I (clear PRIMASK)
+        0x262A, // MOVS R6, #42
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in main_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(main_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = main_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+    sys.core0.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
+
+    // Phase 1: WFE → sleep
+    sys.step_one();
+    assert!(sys.is_wfe_sleeping(0));
+
+    // Phase 2: Set PRIMASK=1, pend IRQ, step → wake but no exception entry
+    sys.core0.cpu.primask = true;
+    sys.core0.nvic.write_reg(0xE000E200, 1);
+    sys.step_one();
+    assert!(!sys.is_wfe_sleeping(0), "should wake with PRIMASK=1");
+    assert_eq!(
+        sys.core0.cpu.mode,
+        essiun_rp2040::cpu::ExecMode::Thread,
+        "should stay in Thread mode"
+    );
+
+    // Phase 3: Execute CPSIE I (clears PRIMASK)
+    sys.step_one(); // CPSIE I
+    assert!(
+        !sys.core0.cpu.primask,
+        "PRIMASK should be cleared by CPSIE I"
+    );
+
+    // Phase 4: Next step_one() → check_pending_irqs sees pending IRQ with PRIMASK=0
+    // → exception entry into handler
+    step_n(&mut sys, 10);
+    assert_eq!(
+        sys.core0.cpu.r[5], 77,
+        "handler should execute after PRIMASK cleared"
+    );
+}
+
+/// Integration test: Timer alarm fires while core is WFE-sleeping.
+/// Tests the full path: timer.step → settle_timer_irqs → set_pending → check_pending_irqs → wake.
+#[test]
+fn timer_irq_wakes_wfe_sleeping_core() {
+    let mut sys = Rp2040System::new();
+
+    // Vector table
+    let vtor = 0x20010000u32;
+    let handler_addr = 0x20020001u32;
+    sys.bus
+        .sram_mut()
+        .load(vtor + 0x40, &handler_addr.to_le_bytes());
+
+    // Handler: MOVS R5, #66; BX LR
+    sys.bus
+        .sram_mut()
+        .load(0x20020000, &0x2542u16.to_le_bytes()); // MOVS R5, #66
+    sys.bus
+        .sram_mut()
+        .load(0x20020002, &0x4770u16.to_le_bytes()); // BX LR
+
+    // Main: WFE; MOVS R6, #42; B .
+    let main_base = 0x20000000u32;
+    let main_code: &[u16] = &[
+        0xBF20, // WFE
+        0x262A, // MOVS R6, #42
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in main_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(main_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = main_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+    sys.core0.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
+
+    // Configure Timer: alarm0 fires at 2us (= 250 ticks at 125MHz)
+    sys.timer.write(sys.current_tick, 0x38, 0x01); // INTE: enable alarm0
+    sys.timer.write(sys.current_tick, 0x10, 2); // ALARM0 = 2us
+
+    // Step 1: WFE → sleep
+    sys.step_one();
+    assert!(sys.is_wfe_sleeping(0), "should WFE sleep");
+
+    // Run until timer fires (1us = 125 ticks at 125MHz SYS_CLK)
+    // Core is sleeping so step_cpu is skipped, but timer still advances
+    sys.run_until(Tick(500));
+
+    // Timer alarm should have fired and woken the core via IRQ
+    assert!(!sys.is_wfe_sleeping(0), "timer IRQ should have woken core");
+    assert_eq!(
+        sys.core0.cpu.r[5], 66,
+        "timer IRQ handler should have set R5=66"
+    );
+}
+
+/// Boot protocol echo pushes set Core 0's event register, so WFE-based SDK
+/// code (e.g., multicore_launch_core1) can wake up to read the echo.
+///
+/// Flow: Core 0 pushes boot value (during step_cpu) → boot protocol echoes
+/// → Core 0's event register is set → next WFE consumes the event.
+/// NOTE: fifo_event_target is processed inside step_cpu, so Core 0 must be
+/// running (not sleeping) when the FIFO write event is consumed.
+#[test]
+fn fifo_wr_echo_sets_core0_event() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0: NOP; WFE; MOVS R6, #42; B .
+    // NOP runs first; fifo_event_target (set before step) is consumed at
+    // end of step_cpu(0) → boot echo → signal_event(core0).
+    let core0_base = 0x20000000u32;
+    let core0_code: &[u16] = &[
+        0xBF00, // NOP
+        0xBF20, // WFE
+        0x262A, // MOVS R6, #42
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core0_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+
+    // Set fifo_event_target BEFORE step — will be consumed at end of step_cpu(0)
+    sys.sio.write(0, 0x054, 0);
+
+    // Step 1: Core 0 executes NOP, then fifo_event_target processed:
+    // boot protocol echoes 0 → push_rx(0, 0) → signal_event(core0)
+    sys.step_one();
+    assert!(
+        sys.core0.event_register(),
+        "Boot echo should set Core 0's event register"
+    );
+
+    // Step 2: Core 0 executes WFE → event_register is set → consume, continue
+    sys.step_one();
+    assert!(
+        !sys.is_wfe_sleeping(0),
+        "WFE should consume event and continue (not sleep)"
+    );
+
+    // Step 3: Core 0 executes MOVS R6, #42
+    sys.step_one();
+    assert_eq!(
+        sys.core0.cpu.r[6], 42,
+        "Core 0 should execute MOVS R6, #42 after WFE consumed event"
+    );
+}
+
+/// Both cores WFE-sleeping simultaneously; timer IRQ wakes both via NVIC.
+/// This tests the realistic scenario where all cores are idle and a shared
+/// peripheral interrupt wakes them up.
+#[test]
+fn wfe_both_cores_sleeping_timer_wakes_both() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0 vector table + handler
+    let vtor0 = 0x20010000u32;
+    let handler0_addr = 0x20020001u32;
+    sys.bus
+        .sram_mut()
+        .load(vtor0 + 0x40, &handler0_addr.to_le_bytes());
+    // Handler0: MOVS R5, #99; BX LR
+    sys.bus
+        .sram_mut()
+        .load(0x20020000, &0x2563u16.to_le_bytes());
+    sys.bus
+        .sram_mut()
+        .load(0x20020002, &0x4770u16.to_le_bytes());
+
+    // Core 0 main: WFE; MOVS R6, #42; B .
+    let core0_base = 0x20000000u32;
+    let core0_code: &[u16] = &[
+        0xBF20, // WFE
+        0x262A, // MOVS R6, #42
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core0_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+    sys.core0.nvic.write_reg(0xE000ED08, vtor0);
+    sys.core0.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
+
+    // Core 1 vector table + handler
+    let vtor1 = 0x20014000u32;
+    let handler1_addr = 0x20024001u32;
+    sys.bus
+        .sram_mut()
+        .load(vtor1 + 0x40, &handler1_addr.to_le_bytes());
+    // Handler1: MOVS R5, #77; BX LR
+    sys.bus
+        .sram_mut()
+        .load(0x20024000, &0x254Du16.to_le_bytes());
+    sys.bus
+        .sram_mut()
+        .load(0x20024002, &0x4770u16.to_le_bytes());
+
+    // Core 1 main: WFE; MOVS R7, #55; B .
+    let core1_base = 0x20001000u32;
+    let core1_code: &[u16] = &[
+        0xBF20, // WFE
+        0x2737, // MOVS R7, #55
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core1_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core1_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.launch_core1(core1_base, 0x20041000, vtor1);
+    sys.core1.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
+
+    // Step 1: Both cores execute WFE → both sleeping
+    sys.step_one();
+    assert!(sys.is_wfe_sleeping(0), "Core 0 should be sleeping");
+    assert!(sys.is_wfe_sleeping(1), "Core 1 should be sleeping");
+
+    // Configure Timer: alarm0 fires at 2us (= 250 ticks at 125MHz)
+    sys.timer.write(sys.current_tick, 0x38, 0x01); // INTE: enable alarm0
+    sys.timer.write(sys.current_tick, 0x10, 2); // ALARM0 = 2us
+
+    // Run until timer fires — both cores should wake via shared timer IRQ
+    sys.run_until(Tick(500));
+
+    assert!(!sys.is_wfe_sleeping(0), "Core 0 should be awake");
+    assert!(!sys.is_wfe_sleeping(1), "Core 1 should be awake");
+    assert_eq!(
+        sys.core0.cpu.r[5], 99,
+        "Core 0 IRQ handler should have set R5=99"
+    );
+    assert_eq!(
+        sys.core1.cpu.r[5], 77,
+        "Core 1 IRQ handler should have set R5=77"
+    );
+}
+
+/// Timer IRQ wakes WFE-sleeping Core 1 (mirrors timer_irq_wakes_wfe_sleeping_core
+/// but for Core 1 code path).
+#[test]
+fn timer_irq_wakes_wfe_sleeping_core1() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0: infinite loop
+    let core0_base = 0x20000000u32;
+    sys.bus
+        .sram_mut()
+        .load(core0_base, &0xE7FEu16.to_le_bytes()); // B .
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+
+    // Core 1 vector table + IRQ handler
+    let vtor1 = 0x20010000u32;
+    let handler_addr = 0x20020001u32; // Thumb bit set
+    // IRQ0 = exception 16 → vector at VTOR + 0x40
+    sys.bus
+        .sram_mut()
+        .load(vtor1 + 0x40, &handler_addr.to_le_bytes());
+
+    // Handler: MOVS R5, #77; BX LR
+    sys.bus
+        .sram_mut()
+        .load(0x20020000, &0x254Du16.to_le_bytes()); // MOVS R5, #77
+    sys.bus
+        .sram_mut()
+        .load(0x20020002, &0x4770u16.to_le_bytes()); // BX LR
+
+    // Core 1 main: WFE; MOVS R6, #42; B .
+    let core1_base = 0x20001000u32;
+    let core1_code: &[u16] = &[
+        0xBF20, // WFE
+        0x262A, // MOVS R6, #42
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core1_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core1_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+
+    // Launch Core 1
+    sys.launch_core1(core1_base, 0x20041000, vtor1);
+    sys.core1.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
+
+    // Step 1: Core 1 executes WFE → sleep
+    sys.step_one();
+    assert!(sys.is_wfe_sleeping(1), "Core 1 should WFE sleep");
+
+    // Configure Timer: alarm0 fires at 2us (= 250 ticks at 125MHz)
+    sys.timer.write(sys.current_tick, 0x38, 0x01); // INTE: enable alarm0
+    sys.timer.write(sys.current_tick, 0x10, 2); // ALARM0 = 2us
+
+    // Run until timer fires
+    sys.run_until(Tick(500));
+
+    assert!(
+        !sys.is_wfe_sleeping(1),
+        "timer IRQ should have woken Core 1"
+    );
+    assert_eq!(
+        sys.core1.cpu.r[5], 77,
+        "timer IRQ handler should have set R5=77"
+    );
+}
+
+/// Spinlock acquired by one core can be released by the other (RP2040 spinlocks
+/// have no ownership tracking).
+#[test]
+fn spinlock_release_by_other_core() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0: acquire SPINLOCK0
+    let val = sys.sio.read(0, 0x100); // SPINLOCK0
+    assert_ne!(val, 0, "Core 0 should acquire SPINLOCK0 (was free)");
+
+    // Core 1 tries to acquire same lock — should fail
+    let val = sys.sio.read(1, 0x100);
+    assert_eq!(val, 0, "Core 1 should fail to acquire (held by Core 0)");
+
+    // Core 1 releases the lock by writing to it
+    sys.sio.write(1, 0x100, 1);
+
+    // Now Core 0 can re-acquire
+    let val = sys.sio.read(0, 0x100);
+    assert_ne!(
+        val, 0,
+        "Core 0 should re-acquire spinlock after Core 1 released it"
+    );
+}
+
+/// launch_core1 must reset event_register and wfe_sleeping to ensure clean
+/// startup. Without this, stale state from before launch could cause the
+/// new code to skip WFE or behave unexpectedly.
+#[test]
+fn launch_core1_resets_event_and_wfe_state() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0: infinite loop
+    let core0_base = 0x20000000u32;
+    sys.bus
+        .sram_mut()
+        .load(core0_base, &0xE7FEu16.to_le_bytes());
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+
+    // Contaminate Core 1 state before launch
+    sys.core1.set_event();
+    sys.core1.set_wfe_sleeping(true);
+
+    // Core 1 code: WFE; MOVS R7, #55; B .
+    let core1_base = 0x20001000u32;
+    let core1_code: &[u16] = &[
+        0xBF20, // WFE
+        0x2737, // MOVS R7, #55
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core1_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core1_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+
+    // Launch Core 1 — should reset stale state
+    sys.launch_core1(core1_base, 0x20041000, 0x10000000);
+
+    // Verify clean state
+    assert!(
+        !sys.core1.is_wfe_sleeping(),
+        "launch_core1 should clear wfe_sleeping"
+    );
+    assert!(
+        !sys.core1.event_register(),
+        "launch_core1 should clear event_register"
+    );
+
+    // Step: Core 1 executes WFE → should sleep (event_register was cleared)
+    sys.step_one();
+    assert!(
+        sys.is_wfe_sleeping(1),
+        "Core 1 should WFE-sleep (event_register was cleared by launch)"
+    );
+}
+
+/// Both cores write to different SRAM addresses in the same tick.
+/// Both writes must be correctly reflected.
+#[test]
+fn dual_core_concurrent_sram_write() {
+    let mut sys = Rp2040System::new();
+
+    let addr_a = 0x20008000u32;
+    let addr_b = 0x20008004u32;
+
+    // Core 0: STR R0, [R1, #0]; B .
+    // R0 = 0xAAAA_AAAA, R1 = addr_a
+    let core0_base = 0x20000000u32;
+    let core0_code: &[u16] = &[
+        0x6008, // STR R0, [R1, #0]
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core0_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+    sys.core0.cpu.r[0] = 0xAAAA_AAAA;
+    sys.core0.cpu.r[1] = addr_a;
+
+    // Core 1: STR R0, [R1, #0]; B .
+    // R0 = 0xBBBB_BBBB, R1 = addr_b
+    let core1_base = 0x20001000u32;
+    let core1_code: &[u16] = &[
+        0x6008, // STR R0, [R1, #0]
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core1_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core1_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.launch_core1(core1_base, 0x20041000, 0x10000000);
+    sys.core1.cpu.r[0] = 0xBBBB_BBBB;
+    sys.core1.cpu.r[1] = addr_b;
+
+    // One step: both cores execute STR
+    sys.step_one();
+
+    assert_eq!(
+        sys.bus.sram().read32(addr_a),
+        Some(0xAAAA_AAAA),
+        "Core 0's write to addr_a should be preserved"
+    );
+    assert_eq!(
+        sys.bus.sram().read32(addr_b),
+        Some(0xBBBB_BBBB),
+        "Core 1's write to addr_b should be preserved"
+    );
+}
+
+/// When both cores write to the same SRAM address in the same tick,
+/// Core 1's write wins because step_cpu(0) runs before step_cpu(1)
+/// per SubsystemId ordering (DESIGN.md §5.2).
+#[test]
+fn dual_core_same_address_write_ordering() {
+    let mut sys = Rp2040System::new();
+
+    let shared_addr = 0x20008000u32;
+
+    // Core 0: STR R0, [R1, #0]; B .
+    let core0_base = 0x20000000u32;
+    let core0_code: &[u16] = &[
+        0x6008, // STR R0, [R1, #0]
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core0_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+    sys.core0.cpu.r[0] = 0xAAAA_AAAA;
+    sys.core0.cpu.r[1] = shared_addr;
+
+    // Core 1: STR R0, [R1, #0]; B .
+    let core1_base = 0x20001000u32;
+    let core1_code: &[u16] = &[
+        0x6008, // STR R0, [R1, #0]
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core1_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core1_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.launch_core1(core1_base, 0x20041000, 0x10000000);
+    sys.core1.cpu.r[0] = 0xBBBB_BBBB;
+    sys.core1.cpu.r[1] = shared_addr;
+
+    // One step: Core 0 writes first, then Core 1 overwrites
+    sys.step_one();
+
+    assert_eq!(
+        sys.bus.sram().read32(shared_addr),
+        Some(0xBBBB_BBBB),
+        "Core 1's write should win (runs after Core 0 per SubsystemId order)"
+    );
+}
+
+/// Re-launching Core 1 resets all CPU state (registers, PRIMASK, mode)
+/// to Cortex-M0+ reset defaults. Previous execution state must not leak.
+#[test]
+fn launch_core1_relaunch_resets_cpu_state() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0: infinite loop
+    let core0_base = 0x20000000u32;
+    sys.bus
+        .sram_mut()
+        .load(core0_base, &0xE7FEu16.to_le_bytes());
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+
+    // First launch: Core 1 runs MOVS R7, #77; B .
+    let core1_base_v1 = 0x20001000u32;
+    sys.bus
+        .sram_mut()
+        .load(core1_base_v1, &0x274Du16.to_le_bytes()); // MOVS R7, #77
+    sys.bus
+        .sram_mut()
+        .load(core1_base_v1 + 2, &0xE7FEu16.to_le_bytes()); // B .
+    sys.launch_core1(core1_base_v1, 0x20041000, 0x10000000);
+    sys.core1.cpu.primask = true; // simulate CPSID
+
+    // Step: Core 1 executes MOVS R7, #77
+    sys.step_one();
+    assert_eq!(sys.core1.cpu.r[7], 77);
+    assert!(sys.core1.cpu.primask);
+
+    // Re-launch: Core 1 runs MOVS R5, #55; B .
+    let core1_base_v2 = 0x20002000u32;
+    sys.bus
+        .sram_mut()
+        .load(core1_base_v2, &0x2537u16.to_le_bytes()); // MOVS R5, #55
+    sys.bus
+        .sram_mut()
+        .load(core1_base_v2 + 2, &0xE7FEu16.to_le_bytes()); // B .
+    sys.launch_core1(core1_base_v2, 0x20040000, 0x10000000);
+
+    // Verify CPU state was reset
+    assert_eq!(
+        sys.core1.cpu.r[7], 0,
+        "R7 should be reset to 0 after relaunch"
+    );
+    assert!(
+        !sys.core1.cpu.primask,
+        "PRIMASK should be reset after relaunch"
+    );
+    assert_eq!(
+        sys.core1.cpu.pc, core1_base_v2,
+        "PC should point to new entry"
+    );
+    assert_eq!(sys.core1.cpu.sp_main, 0x20040000, "SP should be new value");
+
+    // Step: Core 1 executes new code
+    sys.step_one();
+    assert_eq!(
+        sys.core1.cpu.r[5], 55,
+        "Core 1 should execute new code after relaunch"
+    );
+}
+
+/// Re-launching Core 1 resets NVIC state (enabled, pending, active, priority).
+/// Stale IRQ state from a previous run must not leak into the new run.
+#[test]
+fn launch_core1_relaunch_resets_nvic() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0: infinite loop
+    let core0_base = 0x20000000u32;
+    sys.bus
+        .sram_mut()
+        .load(core0_base, &0xE7FEu16.to_le_bytes());
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+
+    // First launch: Core 1 with NVIC configured
+    let core1_base = 0x20001000u32;
+    sys.bus
+        .sram_mut()
+        .load(core1_base, &0xE7FEu16.to_le_bytes()); // B .
+    sys.launch_core1(core1_base, 0x20041000, 0x10000000);
+    // Contaminate NVIC state
+    sys.core1.nvic.write_reg(0xE000E100, 0x0F); // enable IRQ0-3
+    sys.core1.nvic.set_pending(2); // pend IRQ2
+
+    // Verify contamination before relaunch
+    assert_eq!(sys.core1.nvic.enabled(), 0x0F);
+    assert_ne!(sys.core1.nvic.pending(), 0);
+
+    // Re-launch: NVIC should be fully reset
+    sys.launch_core1(core1_base, 0x20041000, 0x20000000);
+
+    assert_eq!(
+        sys.core1.nvic.enabled(),
+        0,
+        "NVIC enabled should be reset after relaunch"
+    );
+    assert_eq!(
+        sys.core1.nvic.pending(),
+        0,
+        "NVIC pending should be reset after relaunch"
+    );
+    assert_eq!(
+        sys.core1.nvic.active(),
+        0,
+        "NVIC active should be reset after relaunch"
+    );
+}
+
+/// exception_entry bus error (stacking failure) should halt the emulator
+/// instead of silently continuing with corrupted state.
+#[test]
+fn exception_entry_bus_error_halts() {
+    let mut sys = Rp2040System::new();
+
+    // Code at 0x20000000: NOP; B . (just something to run)
+    load_instructions(&mut sys, 0x20000000, &[0xBF00, 0xE7FE]);
+
+    // Set SP to an address outside SRAM — stacking will fail
+    sys.core0.cpu.sp_main = 0x00000100; // ROM/unmapped — writes fail
+
+    // Set up vector table and enable IRQ 0
+    let vtor = 0x20010000u32;
+    sys.core0.nvic.write_reg(0xE000ED08, vtor);
+    // Vector for IRQ 0 = exception 16, at VTOR + 16*4 = VTOR + 0x40
+    let handler_addr = 0x20000000u32 | 1; // Thumb bit
+    sys.bus
+        .sram_mut()
+        .load(vtor + 0x40, &handler_addr.to_le_bytes());
+
+    // Enable and pend IRQ 0
+    sys.core0.nvic.write_reg(0xE000E100, 1); // ISER: enable IRQ 0
+    sys.core0.nvic.write_reg(0xE000E200, 1); // ISPR: pend IRQ 0
+
+    // Step: check_pending_irqs should attempt exception_entry, which fails
+    // because SP points outside SRAM. The emulator should halt.
+    sys.step_one();
+
+    assert!(
+        sys.is_halted(),
+        "system should halt on exception_entry bus error (stacking failure)"
+    );
+    let reason = sys.halt_reason().unwrap();
+    assert!(
+        reason.contains("exception_entry bus error"),
+        "halt reason should mention exception_entry: {}",
+        reason
+    );
+}
+
+/// exception_return bus error (unstacking failure) should halt the emulator.
+#[test]
+fn exception_return_bus_error_halts() {
+    let mut sys = Rp2040System::new();
+
+    // We need to be in Handler mode with a BX LR that triggers exception return.
+    // Easiest: manually set up the CPU in Handler mode with EXC_RETURN in LR,
+    // and put BX LR as the next instruction. Set SP to invalid address so
+    // unstacking fails.
+    let code_base = 0x20000000u32;
+    // BX LR = 0x4770
+    load_instructions(&mut sys, code_base, &[0x4770, 0xE7FE]);
+    sys.core0.cpu.mode = essiun_rp2040::cpu::state::ExecMode::Handler;
+    sys.core0.cpu.lr = 0xFFFFFFF9; // EXC_RETURN: return to Thread mode using MSP
+
+    // Set MSP to unmapped address — unstacking will fail
+    // 0x30000000 is outside ROM/XIP/SRAM ranges and not a peripheral
+    sys.core0.cpu.sp_main = 0x30000000;
+
+    // Mark an IRQ as active (so we're "in" a handler)
+    sys.core0.nvic.set_active(0);
+
+    sys.step_one();
+
+    assert!(
+        sys.is_halted(),
+        "system should halt on exception_return bus error (unstacking failure)"
+    );
+    let reason = sys.halt_reason().unwrap();
+    assert!(
+        reason.contains("exception return bus error"),
+        "halt reason should mention exception return: {}",
+        reason
     );
 }

@@ -1,8 +1,10 @@
 pub mod board;
 pub mod bus;
+pub mod core;
 pub mod cpu;
 pub mod dma;
 pub mod elf;
+pub mod multicore;
 pub mod nvic;
 pub mod pio;
 pub mod sio;

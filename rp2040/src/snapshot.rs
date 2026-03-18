@@ -9,14 +9,35 @@ use crate::system::Rp2040System;
 /// Lightweight: captures registers, GPIO, NVIC summary, and halt status.
 /// Does NOT capture memory (too large). Use `probes` to capture specific
 /// memory values at snapshot time.
+/// Per-core NVIC state snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NvicSnapshot {
+    pub enabled: u32,
+    pub pending: u32,
+    pub active: u32,
+}
+
+/// Per-core state snapshot (CPU + NVIC + emulator state).
+#[derive(Debug, Clone)]
+pub struct CoreSnapshot {
+    pub cpu: CpuSnapshot,
+    pub nvic: NvicSnapshot,
+    pub running: bool,
+    pub wfe_sleeping: bool,
+    pub event_register: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct Snapshot {
     pub label: String,
     pub tick: Tick,
     pub cpu: CpuSnapshot,
+    pub core0: CoreSnapshot,
+    pub core1: CoreSnapshot,
     pub gpio: GpioState,
     pub halted: bool,
     pub halt_reason: Option<String>,
+    /// Kept for backwards compatibility — same as core0.nvic fields.
     pub nvic_enabled: u32,
     pub nvic_pending: u32,
     pub nvic_active: u32,
@@ -100,16 +121,41 @@ impl SnapshotRecorder {
             .map(|&addr| (addr, sys.bus.sram().read32(addr)))
             .collect();
 
+        let core0 = CoreSnapshot {
+            cpu: CpuSnapshot::from(&sys.core0.cpu),
+            nvic: NvicSnapshot {
+                enabled: sys.core0.nvic.enabled(),
+                pending: sys.core0.nvic.pending(),
+                active: sys.core0.nvic.active(),
+            },
+            running: sys.core0.is_running(),
+            wfe_sleeping: sys.core0.is_wfe_sleeping(),
+            event_register: sys.core0.event_register(),
+        };
+        let core1 = CoreSnapshot {
+            cpu: CpuSnapshot::from(&sys.core1.cpu),
+            nvic: NvicSnapshot {
+                enabled: sys.core1.nvic.enabled(),
+                pending: sys.core1.nvic.pending(),
+                active: sys.core1.nvic.active(),
+            },
+            running: sys.core1.is_running(),
+            wfe_sleeping: sys.core1.is_wfe_sleeping(),
+            event_register: sys.core1.event_register(),
+        };
+
         self.snapshots.push(Snapshot {
             label: label.to_string(),
             tick: sys.current_tick,
-            cpu: CpuSnapshot::from(&sys.cpu),
+            cpu: core0.cpu.clone(),
+            nvic_enabled: core0.nvic.enabled,
+            nvic_pending: core0.nvic.pending,
+            nvic_active: core0.nvic.active,
+            core0,
+            core1,
             gpio: sys.resolved_gpio.clone(),
             halted: sys.is_halted(),
             halt_reason: sys.halt_reason().map(|s| s.to_string()),
-            nvic_enabled: sys.nvic.enabled(),
-            nvic_pending: sys.nvic.pending(),
-            nvic_active: sys.nvic.active(),
             probes,
         });
     }
@@ -168,9 +214,31 @@ impl SnapshotRecorder {
             ));
             if snap.nvic_enabled != 0 || snap.nvic_pending != 0 || snap.nvic_active != 0 {
                 out.push_str(&format!(
-                    "  NVIC: enabled={:#010x} pending={:#010x} active={:#010x}\n",
+                    "  NVIC0: enabled={:#010x} pending={:#010x} active={:#010x}\n",
                     snap.nvic_enabled, snap.nvic_pending, snap.nvic_active
                 ));
+            }
+            if snap.core0.wfe_sleeping || snap.core0.event_register {
+                out.push_str(&format!(
+                    "  Core0: wfe_sleeping={} event_register={}\n",
+                    snap.core0.wfe_sleeping, snap.core0.event_register
+                ));
+            }
+            if snap.core1.running {
+                out.push_str(&format!(
+                    "  Core1: PC={:#010x} running={} wfe_sleeping={} event_register={}\n",
+                    snap.core1.cpu.pc,
+                    snap.core1.running,
+                    snap.core1.wfe_sleeping,
+                    snap.core1.event_register
+                ));
+                let n1 = &snap.core1.nvic;
+                if n1.enabled != 0 || n1.pending != 0 || n1.active != 0 {
+                    out.push_str(&format!(
+                        "  NVIC1: enabled={:#010x} pending={:#010x} active={:#010x}\n",
+                        n1.enabled, n1.pending, n1.active
+                    ));
+                }
             }
             for (addr, val) in &snap.probes {
                 match val {
@@ -208,9 +276,9 @@ mod tests {
     #[test]
     fn capture_records_cpu_state() {
         let mut sys = Rp2040System::new();
-        sys.cpu.r[0] = 42;
-        sys.cpu.pc = 0x20000100;
-        sys.cpu.sp_main = 0x20042000;
+        sys.core0.cpu.r[0] = 42;
+        sys.core0.cpu.pc = 0x20000100;
+        sys.core0.cpu.sp_main = 0x20042000;
 
         let mut snaps = SnapshotRecorder::new();
         snaps.capture(&sys, "initial");
@@ -247,8 +315,8 @@ mod tests {
         let mut sys = Rp2040System::new();
         // Load an undefined instruction to halt
         sys.bus.sram_mut().load(0x20000000, &[0xAD, 0xDE]);
-        sys.cpu.pc = 0x20000000;
-        sys.cpu.sp_main = 0x20042000;
+        sys.core0.cpu.pc = 0x20000000;
+        sys.core0.cpu.sp_main = 0x20042000;
         sys.step_one();
 
         let mut snaps = SnapshotRecorder::new();
@@ -279,11 +347,11 @@ mod tests {
         let mut sys = Rp2040System::new();
         let mut snaps = SnapshotRecorder::new();
 
-        sys.cpu.r[0] = 1;
+        sys.core0.cpu.r[0] = 1;
         snaps.capture(&sys, "step");
-        sys.cpu.r[0] = 2;
+        sys.core0.cpu.r[0] = 2;
         snaps.capture(&sys, "step");
-        sys.cpu.r[0] = 3;
+        sys.core0.cpu.r[0] = 3;
         snaps.capture(&sys, "step");
 
         assert_eq!(snaps.find_first("step").unwrap().cpu.r[0], 1);
@@ -295,7 +363,7 @@ mod tests {
     #[test]
     fn index_by_label() {
         let mut sys = Rp2040System::new();
-        sys.cpu.r[0] = 99;
+        sys.core0.cpu.r[0] = 99;
 
         let mut snaps = SnapshotRecorder::new();
         snaps.capture(&sys, "test");
@@ -313,8 +381,8 @@ mod tests {
     #[test]
     fn dump_format() {
         let mut sys = Rp2040System::new();
-        sys.cpu.r[0] = 42;
-        sys.cpu.pc = 0x20000000;
+        sys.core0.cpu.r[0] = 42;
+        sys.core0.cpu.pc = 0x20000000;
 
         let mut snaps = SnapshotRecorder::new();
         snaps.capture(&sys, "init");
@@ -344,8 +412,8 @@ mod tests {
     #[test]
     fn nvic_state_captured() {
         let mut sys = Rp2040System::new();
-        sys.nvic.write_reg(0xE000E100, 0x07); // enable IRQ0-2
-        sys.nvic.set_pending(1);
+        sys.core0.nvic.write_reg(0xE000E100, 0x07); // enable IRQ0-2
+        sys.core0.nvic.set_pending(1);
 
         let mut snaps = SnapshotRecorder::new();
         snaps.capture(&sys, "nvic");
@@ -370,14 +438,14 @@ mod tests {
     #[test]
     fn dump_shows_nvic_when_only_enabled() {
         let mut sys = Rp2040System::new();
-        sys.nvic.write_reg(0xE000E100, 0x07); // enable IRQ0-2, none pending/active
+        sys.core0.nvic.write_reg(0xE000E100, 0x07); // enable IRQ0-2, none pending/active
 
         let mut snaps = SnapshotRecorder::new();
         snaps.capture(&sys, "enabled_only");
 
         let output = snaps.dump();
         assert!(
-            output.contains("NVIC:"),
+            output.contains("NVIC0:"),
             "dump should show NVIC line when IRQs are enabled"
         );
         assert!(output.contains("enabled=0x00000007"));

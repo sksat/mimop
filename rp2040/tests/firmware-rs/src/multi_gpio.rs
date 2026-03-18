@@ -17,7 +17,8 @@ fn main() -> ! {
 
     // Configure GPIO 0, 1, 2, 25 as SIO
     for pin in [0, 1, 2, 25] {
-        p.IO_BANK0.gpio(pin)
+        p.IO_BANK0
+            .gpio(pin)
             .gpio_ctrl()
             .write(|w| unsafe { w.funcsel().bits(5) });
     }
@@ -32,14 +33,10 @@ fn main() -> ! {
         .write(|w| unsafe { w.bits((1 << 0) | (1 << 25)) });
 
     // Toggle GPIO2 via XOR
-    p.SIO
-        .gpio_out_xor()
-        .write(|w| unsafe { w.bits(1 << 2) });
+    p.SIO.gpio_out_xor().write(|w| unsafe { w.bits(1 << 2) });
 
     // Clear GPIO0
-    p.SIO
-        .gpio_out_clr()
-        .write(|w| unsafe { w.bits(1 << 0) });
+    p.SIO.gpio_out_clr().write(|w| unsafe { w.bits(1 << 0) });
 
     // Final state: GPIO0=0, GPIO1=0, GPIO2=1, GPIO25=1
 

@@ -743,12 +743,14 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         }
 
         // === Hints (NOP-like) ===
-        DecodedInsn::Nop
-        | DecodedInsn::Yield
-        | DecodedInsn::Wfe
-        | DecodedInsn::Wfi
-        | DecodedInsn::Sev => {
-            // No operation
+        DecodedInsn::Nop | DecodedInsn::Yield | DecodedInsn::Wfi => {
+            // No operation (WFI wake-on-interrupt handled at system level)
+        }
+        DecodedInsn::Wfe => {
+            state.wfe_requested = true;
+        }
+        DecodedInsn::Sev => {
+            state.sev_requested = true;
         }
 
         // === Barriers (NOP on single core) ===

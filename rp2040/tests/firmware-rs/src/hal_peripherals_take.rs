@@ -2,9 +2,9 @@
 #![no_main]
 
 use embedded_hal::digital::OutputPin;
+use hal::pac;
 use panic_halt as _;
 use rp2040_hal as hal;
-use hal::pac;
 
 /// Tests `Peripherals::take()` which uses critical-section (SPINLOCK31)
 /// instead of the unsafe `Peripherals::steal()`.

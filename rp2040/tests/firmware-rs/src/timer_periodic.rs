@@ -19,7 +19,9 @@ fn TIMER_IRQ_0() {
 
     // Re-arm alarm: current time + interval
     let now = timer.timerawl().read().bits();
-    timer.alarm0().write(|w| unsafe { w.bits(now + INTERVAL_US) });
+    timer
+        .alarm0()
+        .write(|w| unsafe { w.bits(now + INTERVAL_US) });
 }
 
 #[cortex_m_rt::entry]
@@ -33,7 +35,8 @@ fn main() -> ! {
     while !p.RESETS.reset_done().read().io_bank0().bit_is_set() {}
     while !p.RESETS.reset_done().read().pads_bank0().bit_is_set() {}
 
-    p.IO_BANK0.gpio(25)
+    p.IO_BANK0
+        .gpio(25)
         .gpio_ctrl()
         .write(|w| unsafe { w.funcsel().bits(5) });
     p.SIO.gpio_oe_set().write(|w| unsafe { w.bits(1 << 25) });
@@ -47,9 +50,7 @@ fn main() -> ! {
     p.TIMER.inte().modify(|_, w| w.alarm_0().set_bit());
 
     // Set first alarm
-    p.TIMER
-        .alarm0()
-        .write(|w| unsafe { w.bits(INTERVAL_US) });
+    p.TIMER.alarm0().write(|w| unsafe { w.bits(INTERVAL_US) });
 
     loop {
         cortex_m::asm::nop();

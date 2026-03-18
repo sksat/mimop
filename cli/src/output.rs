@@ -5,13 +5,19 @@ use crate::run::{CircuitDeviceInfo, DeviceStateSnapshot, RunResult};
 /// Print a trace line after each step.
 pub fn print_trace_line(sys: &Rp2040System, regs: bool) {
     if regs {
-        eprint!("[{:>8}] PC=0x{:08X}  ", sys.current_tick.0, sys.cpu.pc);
+        eprint!(
+            "[{:>8}] PC=0x{:08X}  ",
+            sys.current_tick.0, sys.core0.cpu.pc
+        );
         for i in 0..13 {
-            eprint!("r{}={:08X} ", i, sys.cpu.r[i]);
+            eprint!("r{}={:08X} ", i, sys.core0.cpu.r[i]);
         }
-        eprintln!("SP={:08X} LR={:08X}", sys.cpu.sp_main, sys.cpu.lr);
+        eprintln!(
+            "SP={:08X} LR={:08X}",
+            sys.core0.cpu.sp_main, sys.core0.cpu.lr
+        );
     } else {
-        eprintln!("[{:>8}] PC=0x{:08X}", sys.current_tick.0, sys.cpu.pc);
+        eprintln!("[{:>8}] PC=0x{:08X}", sys.current_tick.0, sys.core0.cpu.pc);
     }
 }
 

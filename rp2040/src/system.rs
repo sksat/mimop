@@ -3,10 +3,10 @@ use essiun_core::profile::ProfileCounters;
 use essiun_core::time::{Tick, TickDelta};
 
 use crate::bus::{MasterId, SimpleBus};
-use crate::cpu::decode_cache::DecodeCache;
+use crate::core::Core;
 use crate::cpu::execute;
-use crate::cpu::state::CpuState;
 use crate::dma::{DmaController, DmaTransfer};
+use crate::multicore::{BootAction, Core1BootProtocol};
 use crate::nvic::Nvic;
 use crate::pio::block::PioBlock;
 use crate::sio::{GpioState, Sio};
@@ -19,9 +19,9 @@ use crate::uart::Uart;
 /// Owns all subsystems and coordinates scheduling using `find_earliest_due`
 /// from essiun-core for deterministic tie-breaking.
 pub struct Rp2040System {
-    pub cpu: CpuState,
+    pub core0: Core,
+    pub core1: Core,
     pub bus: SimpleBus,
-    pub nvic: Nvic,
     pub sio: Sio,
     pub timer: Timer,
     pub uart0: Uart,
@@ -56,8 +56,8 @@ pub struct Rp2040System {
     halted: bool,
     /// Reason for halt, if any. Useful for debugging E2E test failures.
     halt_reason: Option<String>,
-    /// Instruction decode cache: PC → (DecodedInsn, width).
-    decode_cache: DecodeCache,
+    /// SDK multicore boot protocol handler (active when Core 1 is not running).
+    boot_protocol: Core1BootProtocol,
 }
 
 impl Default for Rp2040System {
@@ -69,9 +69,9 @@ impl Default for Rp2040System {
 impl Rp2040System {
     pub fn new() -> Self {
         Self {
-            cpu: CpuState::default(),
+            core0: Core::new(true),  // Core 0 starts running
+            core1: Core::new(false), // Core 1 starts stopped
             bus: SimpleBus::new(),
-            nvic: Nvic::new(),
             sio: Sio::new(),
             timer: Timer::new(),
             uart0: Uart::new(),
@@ -91,7 +91,7 @@ impl Rp2040System {
             gpio_dirty: true,
             halted: false,
             halt_reason: None,
-            decode_cache: DecodeCache::new(),
+            boot_protocol: Core1BootProtocol::new(),
         }
     }
 
@@ -102,10 +102,26 @@ impl Rp2040System {
         elf_data: &[u8],
     ) -> Result<crate::elf::ElfLoadResult, crate::elf::ElfError> {
         let result = crate::elf::load_elf(&mut self.bus, elf_data)?;
-        self.cpu.pc = result.entry_point;
-        self.cpu.sp_main = result.initial_sp;
-        self.nvic.write_reg(0xE000ED08, result.vtor); // Set VTOR
+        self.core0.cpu.pc = result.entry_point;
+        self.core0.cpu.sp_main = result.initial_sp;
+        self.core0.nvic.write_reg(0xE000ED08, result.vtor); // Set VTOR
         Ok(result)
+    }
+
+    /// Launch Core 1 with the given entry point, stack pointer, and VTOR.
+    /// Core 1 will begin executing on the next step_one() call.
+    pub fn launch_core1(&mut self, entry: u32, sp: u32, vtor: u32) {
+        // Reset CPU + NVIC to Cortex-M0+ reset defaults, then set entry/SP/VTOR
+        self.core1.cpu = crate::cpu::state::CpuState::default();
+        self.core1.cpu.pc = entry & !1; // Clear Thumb bit (PC stores instruction address)
+        self.core1.cpu.sp_main = sp;
+        self.core1.nvic = crate::nvic::Nvic::new();
+        self.core1.nvic.write_reg(0xE000ED08, vtor);
+        // Reset WFE/event state for clean startup
+        self.core1.clear_event();
+        self.core1.wake();
+        self.core1.invalidate_decode_cache();
+        self.core1.set_running(true);
     }
 
     /// Execute one step: find the earliest due tick, drain ALL subsystems
@@ -126,8 +142,15 @@ impl Rp2040System {
         // (CPU0 → DMA → PIO0 → PIO1 → Timer).
         let current_tick = self.current_tick;
 
-        // CPU0: always due
-        self.step_cpu();
+        // CPU0: always due (unless WFE sleeping)
+        if !self.core0.is_wfe_sleeping() {
+            self.step_cpu(0);
+        }
+
+        // CPU1: step if running and not sleeping
+        if self.core1.is_running() && !self.core1.is_wfe_sleeping() {
+            self.step_cpu(1);
+        }
 
         // DMA: due when active channels exist
         if self.dma.next_due(current_tick).is_some() {
@@ -209,14 +232,27 @@ impl Rp2040System {
         }
     }
 
-    fn step_cpu(&mut self) {
+    fn step_cpu(&mut self, core_id: usize) {
         self.profile.inc_cpu_steps();
-        // Execute one instruction using a SystemBus wrapper
+        let master_id = if core_id == 0 {
+            MasterId::Cpu0
+        } else {
+            MasterId::Cpu1
+        };
+
+        // Destructure per-core state into disjoint borrows.
+        let (cpu, nvic, decode_cache) = if core_id == 0 {
+            self.core0.as_parts_mut()
+        } else {
+            self.core1.as_parts_mut()
+        };
+
         let mut code_written = false;
         let result = {
             let mut sys_bus = SystemBus {
                 bus: &mut self.bus,
-                nvic: &mut self.nvic,
+                nvic,
+                core_id: core_id as u32,
                 sio: &mut self.sio,
                 timer: &mut self.timer,
                 uart0: &mut self.uart0,
@@ -232,22 +268,15 @@ impl Rp2040System {
                 gpio_dirty: &mut self.gpio_dirty,
                 code_written: &mut code_written,
             };
-            let pc = self.cpu.pc;
-            if let Some((insn, width)) = self.decode_cache.lookup(pc) {
-                // Cache hit: skip fetch+decode
-                execute::execute_decoded(&mut self.cpu, &mut sys_bus, &MasterId::Cpu0, insn, width)
+            let pc = cpu.pc;
+            if let Some((insn, width)) = decode_cache.lookup(pc) {
+                execute::execute_decoded(cpu, &mut sys_bus, &master_id, insn, width)
             } else {
-                // Cache miss: fetch+decode, then cache
-                match execute::fetch_decode(&self.cpu, &mut sys_bus, &MasterId::Cpu0) {
+                match execute::fetch_decode(cpu, &mut sys_bus, &master_id) {
                     Ok((insn, width)) => {
-                        let result = execute::execute_decoded(
-                            &mut self.cpu,
-                            &mut sys_bus,
-                            &MasterId::Cpu0,
-                            &insn,
-                            width,
-                        );
-                        self.decode_cache.insert(pc, insn, width);
+                        let result =
+                            execute::execute_decoded(cpu, &mut sys_bus, &master_id, &insn, width);
+                        decode_cache.insert(pc, insn, width);
                         result
                     }
                     Err(e) => Err(e),
@@ -255,32 +284,130 @@ impl Rp2040System {
             }
         };
 
-        // Invalidate decode cache if code memory was written
+        // Invalidate BOTH decode caches if code memory was written
         if code_written {
-            self.decode_cache.invalidate_all();
+            self.core0.invalidate_decode_cache();
+            self.core1.invalidate_decode_cache();
         }
+
+        // Re-borrow the correct per-core state
+        let (cpu, nvic) = if core_id == 0 {
+            (&mut self.core0.cpu, &mut self.core0.nvic)
+        } else {
+            (&mut self.core1.cpu, &mut self.core1.nvic)
+        };
 
         match result {
             Ok(()) => {}
             Err(e) => {
                 self.halt_reason = Some(format!(
-                    "{:?} at PC={:#010x}, tick={}",
-                    e, self.cpu.pc, self.current_tick.0
+                    "{:?} at core {} PC={:#010x}, tick={}",
+                    e, core_id, cpu.pc, self.current_tick.0
                 ));
                 self.halted = true;
             }
         }
 
         // Check for EXC_RETURN: BX wrote an EXC_RETURN pattern into PC
-        if crate::cpu::exception::is_exc_return(self.cpu.pc) {
-            let exc_return = self.cpu.pc;
-            let _ = crate::cpu::exception::exception_return(
-                &mut self.cpu,
+        let did_exception_return = if crate::cpu::exception::is_exc_return(cpu.pc) {
+            let exc_return = cpu.pc;
+            match crate::cpu::exception::exception_return(
+                cpu,
                 &mut self.bus,
-                &MasterId::Cpu0,
-                &mut self.nvic,
+                &master_id,
+                nvic,
                 exc_return,
-            );
+            ) {
+                Ok(returned) => returned,
+                Err(e) => {
+                    // Bus error during exception return unstacking.
+                    // On real Cortex-M0+, this escalates to HardFault (ARMv6-M B1.5.14).
+                    // Registers may be partially restored — halt to avoid silent corruption.
+                    self.halt_reason = Some(format!(
+                        "exception return bus error: {:?} at core {} PC={:#010x}, tick={}",
+                        e, core_id, cpu.pc, self.current_tick.0
+                    ));
+                    self.halted = true;
+                    false
+                }
+            }
+        } else {
+            false
+        };
+
+        // ARMv6-M B1-230: ExceptionReturn() calls SetEventRegister()
+        if did_exception_return {
+            let core = if core_id == 0 {
+                &mut self.core0
+            } else {
+                &mut self.core1
+            };
+            core.signal_event();
+        }
+
+        // Handle WFE/SEV requests from CPU execution.
+        // Read and clear flags first to avoid borrow conflicts with core0/core1.
+        let core = if core_id == 0 {
+            &mut self.core0
+        } else {
+            &mut self.core1
+        };
+        let sev_requested = core.cpu.sev_requested;
+        let wfe_requested = core.cpu.wfe_requested;
+        core.cpu.sev_requested = false;
+        core.cpu.wfe_requested = false;
+
+        if sev_requested {
+            // SEV sets event register for ALL cores and wakes sleeping cores
+            self.core0.signal_event();
+            self.core1.signal_event();
+        }
+        if wfe_requested {
+            let core = if core_id == 0 {
+                &mut self.core0
+            } else {
+                &mut self.core1
+            };
+            if core.event_register() {
+                // Event was pending — consume it, continue execution
+                core.clear_event();
+            } else {
+                // No event pending — enter WFE sleep, rewind PC to re-execute WFE on wake
+                core.set_wfe_sleeping(true);
+                core.cpu.pc = core.cpu.pc.wrapping_sub(2); // WFE is 2-byte Thumb instruction
+            }
+        }
+
+        // FIFO WR triggers SEV-like event on receiving core
+        if let Some(target) = self.sio.fifo_event_target.take() {
+            // If Core 1 is not running and Core 0 pushed to it, run boot protocol
+            if target == 1 && !self.core1.is_running() {
+                // Pop the value Core 0 just pushed (it's in Core 1's RX FIFO)
+                if let Some(value) = self.sio.fifo.pop_back_rx(1) {
+                    match self.boot_protocol.process(value) {
+                        BootAction::Echo(echo) => {
+                            // Push echo to Core 0's RX FIFO
+                            self.sio.fifo.push_rx(0, echo);
+                            // Signal Core 0 so WFE-based SDK code wakes up
+                            self.core0.signal_event();
+                        }
+                        BootAction::Launch { entry, sp, vtor } => {
+                            self.launch_core1(entry, sp, vtor);
+                        }
+                        BootAction::Reset => {
+                            // Protocol reset — drain Core 1's RX FIFO
+                            self.sio.fifo.drain_rx(1);
+                        }
+                    }
+                }
+            } else {
+                let target_core = if target == 0 {
+                    &mut self.core0
+                } else {
+                    &mut self.core1
+                };
+                target_core.signal_event();
+            }
         }
 
         // NOTE: IRQ arbitration is NOT done here. It is deferred to step_one()
@@ -292,9 +419,10 @@ impl Rp2040System {
     fn step_dma(&mut self) {
         let dreq_state = self.assemble_dreq();
         if let Some(transfer) = self.dma.step(dreq_state) {
-            // Invalidate decode cache if DMA writes to SRAM (code region)
+            // Invalidate BOTH decode caches if DMA writes to SRAM (code region)
             if transfer.write_addr >> 28 == 0x2 {
-                self.decode_cache.invalidate_all();
+                self.core0.invalidate_decode_cache();
+                self.core1.invalidate_decode_cache();
             }
             self.execute_dma_transfer(&transfer);
         }
@@ -413,29 +541,88 @@ impl Rp2040System {
     /// Check for pending IRQs and enter exception if one is actionable.
     fn check_pending_irqs(&mut self) {
         self.profile.inc_irq_checks();
-        // Fast path: skip when no IRQs are pending.
-        if self.nvic.pending() == 0 {
-            return;
+        self.check_pending_irqs_for_core(0);
+        if self.core1.is_running() {
+            self.check_pending_irqs_for_core(1);
         }
-        let current_priority = if self.cpu.mode == crate::cpu::ExecMode::Handler {
-            // Simplified: use priority 0 when in handler (no nested tracking yet)
-            0u16
+    }
+
+    fn check_pending_irqs_for_core(&mut self, core_id: usize) {
+        // Read WFE sleeping flag before mutable borrow of cpu/nvic
+        let was_wfe_sleeping = if core_id == 0 {
+            self.core0.is_wfe_sleeping()
         } else {
-            256 // Thread mode = lowest priority
+            self.core1.is_wfe_sleeping()
         };
 
-        if let Some((irq, _prio)) = self
-            .nvic
-            .highest_pending_irq(self.cpu.primask, current_priority)
+        let (cpu, nvic) = if core_id == 0 {
+            (&mut self.core0.cpu, &mut self.core0.nvic)
+        } else {
+            (&mut self.core1.cpu, &mut self.core1.nvic)
+        };
+        if nvic.pending() == 0 {
+            return;
+        }
+        let current_priority = if cpu.mode == crate::cpu::ExecMode::Handler {
+            0u16
+        } else {
+            256
+        };
+        let primask = cpu.primask;
+
+        // ARMv6-M B1.5.2: WFE wake — check for pending IRQ ignoring PRIMASK
+        let should_wake_wfe = was_wfe_sleeping && nvic.has_actionable_irq(current_priority);
+
+        // ARMv6-M B1-226 ReturnAddress(): for IRQ, the stacked PC must be
+        // "Address of Next Instruction to be executed after an interrupt".
+        // WFE completed before sleep, so the next instruction is WFE+2.
+        // Un-rewind PC before exception_entry so that ReturnAddress is correct.
+        if should_wake_wfe {
+            cpu.pc = cpu.pc.wrapping_add(2);
+        }
+
+        // Exception entry: normal check including PRIMASK
+        let master_id = if core_id == 0 {
+            MasterId::Cpu0
+        } else {
+            MasterId::Cpu1
+        };
+        let entered_exception = if let Some((irq, _prio)) =
+            nvic.highest_pending_irq(primask, current_priority)
         {
             self.profile.inc_irq_entries();
-            let _ = crate::cpu::exception::exception_entry(
-                &mut self.cpu,
-                &mut self.bus,
-                &MasterId::Cpu0,
-                &mut self.nvic,
-                irq,
-            );
+            match crate::cpu::exception::exception_entry(cpu, &mut self.bus, &master_id, nvic, irq)
+            {
+                Ok(()) => true,
+                Err(e) => {
+                    // Bus error during exception entry (stacking or vector fetch).
+                    // On real hardware this would escalate to HardFault → lockup.
+                    // We halt the emulator with a descriptive message.
+                    self.halt_reason = Some(format!(
+                        "exception_entry bus error: {:?} at core {} PC={:#010x}, IRQ={}, tick={}",
+                        e, core_id, cpu.pc, irq, self.current_tick.0
+                    ));
+                    self.halted = true;
+                    false
+                }
+            }
+        } else {
+            false
+        };
+
+        // ARMv6-M B1-226: ExceptionTaken() calls SetEventRegister()
+        let core = if core_id == 0 {
+            &mut self.core0
+        } else {
+            &mut self.core1
+        };
+        if entered_exception {
+            core.signal_event();
+        }
+
+        // WFE wake: regardless of whether exception entry occurred
+        if should_wake_wfe {
+            core.wake();
         }
     }
 
@@ -502,60 +689,85 @@ impl Rp2040System {
     /// RP2040 timer IRQs are level-triggered: INTS asserted means the IRQ
     /// line is high. Only set pending for non-active IRQs to avoid spurious
     /// re-entry when the handler clears the source.
+    // TODO: per-core IRQ routing — currently both cores receive all timer IRQs.
+    // RP2040 has per-core IRQ enable via PROC0_INTE / PROC1_INTE registers.
     fn settle_timer_irqs(&mut self) {
-        // Skip timer IRQ settling when no interrupts are enabled/forced.
-        // INTS = (raw_ints | intf) & inte — when both inte and intf are 0,
-        // INTS is guaranteed to be 0.
         if !self.timer.has_irq_enabled() {
             return;
         }
         let ints = self.timer.read(self.current_tick, 0x40);
         for i in 0..4u8 {
-            if ints & (1 << i) != 0 && !self.nvic.is_active(i) {
-                self.nvic.set_pending(i);
+            if ints & (1 << i) != 0 {
+                // Set pending on both NVICs (shared IRQ line)
+                if !self.core0.nvic.is_active(i) {
+                    self.core0.nvic.set_pending(i);
+                }
+                if self.core1.is_running() && !self.core1.nvic.is_active(i) {
+                    self.core1.nvic.set_pending(i);
+                }
             }
         }
     }
 
     /// Sync DMA IRQ lines to NVIC.
     /// DMA_IRQ_0 = NVIC IRQ 11, DMA_IRQ_1 = NVIC IRQ 12.
+    // TODO: per-core IRQ routing — currently both cores receive all DMA IRQs.
     fn settle_dma_irqs(&mut self) {
         if !self.dma.has_irq_enabled() {
             return;
         }
-        if self.dma.ints0() != 0 && !self.nvic.is_active(11) {
-            self.nvic.set_pending(11);
+        if self.dma.ints0() != 0 {
+            if !self.core0.nvic.is_active(11) {
+                self.core0.nvic.set_pending(11);
+            }
+            if self.core1.is_running() && !self.core1.nvic.is_active(11) {
+                self.core1.nvic.set_pending(11);
+            }
         }
-        if self.dma.ints1() != 0 && !self.nvic.is_active(12) {
-            self.nvic.set_pending(12);
+        if self.dma.ints1() != 0 {
+            if !self.core0.nvic.is_active(12) {
+                self.core0.nvic.set_pending(12);
+            }
+            if self.core1.is_running() && !self.core1.nvic.is_active(12) {
+                self.core1.nvic.set_pending(12);
+            }
         }
     }
 
     /// Sync PIO IRQ lines to NVIC.
     /// PIO0_IRQ_0 = NVIC IRQ 7, PIO0_IRQ_1 = NVIC IRQ 8.
     /// PIO1_IRQ_0 = NVIC IRQ 9, PIO1_IRQ_1 = NVIC IRQ 10.
+    // TODO: per-core IRQ routing — currently both cores receive all PIO IRQs.
     fn settle_pio_irqs(&mut self) {
-        // Skip PIO IRQ settling when no interrupts are enabled/forced.
-        // This avoids expensive read_intr() calls (FIFO checks) every step.
         if self.pio0.has_irq_enabled() {
             let pio0_ints0 = self.pio0.read_reg(0x134); // IRQ0_INTS
-            if pio0_ints0 != 0 && !self.nvic.is_active(7) {
-                self.nvic.set_pending(7);
+            if pio0_ints0 != 0 {
+                self.set_irq_pending_both(7);
             }
             let pio0_ints1 = self.pio0.read_reg(0x140); // IRQ1_INTS
-            if pio0_ints1 != 0 && !self.nvic.is_active(8) {
-                self.nvic.set_pending(8);
+            if pio0_ints1 != 0 {
+                self.set_irq_pending_both(8);
             }
         }
         if self.pio1.has_irq_enabled() {
             let pio1_ints0 = self.pio1.read_reg(0x134); // IRQ0_INTS
-            if pio1_ints0 != 0 && !self.nvic.is_active(9) {
-                self.nvic.set_pending(9);
+            if pio1_ints0 != 0 {
+                self.set_irq_pending_both(9);
             }
             let pio1_ints1 = self.pio1.read_reg(0x140); // IRQ1_INTS
-            if pio1_ints1 != 0 && !self.nvic.is_active(10) {
-                self.nvic.set_pending(10);
+            if pio1_ints1 != 0 {
+                self.set_irq_pending_both(10);
             }
+        }
+    }
+
+    /// Set an IRQ pending on both NVICs (shared IRQ line).
+    fn set_irq_pending_both(&mut self, irq: u8) {
+        if !self.core0.nvic.is_active(irq) {
+            self.core0.nvic.set_pending(irq);
+        }
+        if self.core1.is_running() && !self.core1.nvic.is_active(irq) {
+            self.core1.nvic.set_pending(irq);
         }
     }
 
@@ -605,7 +817,7 @@ impl Rp2040System {
     /// Use this instead of `sio.write()` when accessing SIO outside the bus
     /// (e.g., from tests or board-level code) to ensure `resolve_gpio()` runs.
     pub fn write_sio(&mut self, offset: u32, value: u32) {
-        if self.sio.write(offset, value) {
+        if self.sio.write(0, offset, value) {
             self.gpio_dirty = true;
         }
     }
@@ -623,6 +835,24 @@ impl Rp2040System {
         self.halted
     }
 
+    /// Returns whether the given core is in WFE sleep.
+    pub fn is_wfe_sleeping(&self, core_id: usize) -> bool {
+        if core_id == 0 {
+            self.core0.is_wfe_sleeping()
+        } else {
+            self.core1.is_wfe_sleeping()
+        }
+    }
+
+    /// Returns the event register state for the given core.
+    pub fn event_register(&self, core_id: usize) -> bool {
+        if core_id == 0 {
+            self.core0.event_register()
+        } else {
+            self.core1.event_register()
+        }
+    }
+
     /// Returns the halt reason, if the system was halted due to an error.
     pub fn halt_reason(&self) -> Option<&str> {
         self.halt_reason.as_deref()
@@ -632,9 +862,21 @@ impl Rp2040System {
     /// Includes PC, tick, halt status, and UART TX buffer contents.
     pub fn debug_summary(&self) -> String {
         let mut s = format!(
-            "PC={:#010x} tick={} halted={}",
-            self.cpu.pc, self.current_tick.0, self.halted
+            "core0: PC={:#010x} wfe_sleep={}",
+            self.core0.cpu.pc,
+            self.core0.is_wfe_sleeping()
         );
+        if self.core1.is_running() {
+            s.push_str(&format!(
+                " | core1: PC={:#010x} wfe_sleep={}",
+                self.core1.cpu.pc,
+                self.core1.is_wfe_sleeping()
+            ));
+        }
+        s.push_str(&format!(
+            " | tick={} halted={}",
+            self.current_tick.0, self.halted
+        ));
         if let Some(reason) = &self.halt_reason {
             s.push_str(&format!(" reason={}", reason));
         }
@@ -925,6 +1167,7 @@ impl<'a> DmaBus<'a> {
 struct SystemBus<'a> {
     bus: &'a mut SimpleBus,
     nvic: &'a mut Nvic,
+    core_id: u32,
     sio: &'a mut Sio,
     timer: &'a mut Timer,
     uart0: &'a mut Uart,
@@ -984,7 +1227,7 @@ impl<'a> SystemBus<'a> {
     fn route_read32(&mut self, address: u32) -> Option<u32> {
         // SIO (0xD0000000) — CPU only
         if (0xD0000000..0xD0000200).contains(&address) {
-            return Some(self.sio.read(0, address - 0xD0000000));
+            return Some(self.sio.read(self.core_id, address - 0xD0000000));
         }
         // PPB / NVIC (0xE0000000) — CPU only
         if address >= 0xE0000000 {
@@ -1046,7 +1289,7 @@ impl<'a> SystemBus<'a> {
     fn route_write32(&mut self, address: u32, value: u32) -> bool {
         // SIO (has its own SET/CLR/XOR offsets in register layout)
         if (0xD0000000..0xD0000200).contains(&address) {
-            if self.sio.write(address - 0xD0000000, value) {
+            if self.sio.write(self.core_id, address - 0xD0000000, value) {
                 *self.gpio_dirty = true;
             }
             return true;
@@ -1307,8 +1550,8 @@ mod tests {
                 .sram_mut()
                 .load(pc + (i as u32) * 2, &hw.to_le_bytes());
         }
-        sys.cpu.pc = pc;
-        sys.cpu.sp_main = 0x20042000;
+        sys.core0.cpu.pc = pc;
+        sys.core0.cpu.sp_main = 0x20042000;
     }
 
     #[test]
@@ -1320,8 +1563,8 @@ mod tests {
 
         // Step once
         sys.step_one();
-        assert_eq!(sys.cpu.r[0], 42);
-        assert_eq!(sys.cpu.pc, 0x20000002);
+        assert_eq!(sys.core0.cpu.r[0], 42);
+        assert_eq!(sys.core0.cpu.pc, 0x20000002);
     }
 
     #[test]
@@ -1332,7 +1575,7 @@ mod tests {
         // STR R0, [R1, #0] (0x6008)
         // B . (infinite loop) (0xE7FE)
         load_instructions(&mut sys, 0x20000000, &[0x202A, 0x6008, 0xE7FE]);
-        sys.cpu.r[1] = 0x20000100;
+        sys.core0.cpu.r[1] = 0x20000100;
 
         // Execute MOVS + STR
         sys.step_one();
@@ -1349,12 +1592,12 @@ mod tests {
         // LDR R0, [R1, #0] (0x6808) -- R1 points to SIO CPUID
         // STR R0, [R2, #0] (0x6010) -- store to SRAM
         load_instructions(&mut sys, 0x20000000, &[0x6808, 0x6010, 0xE7FE]);
-        sys.cpu.r[1] = 0xD0000000; // SIO base (CPUID)
-        sys.cpu.r[2] = 0x20000100; // SRAM target
+        sys.core0.cpu.r[1] = 0xD0000000; // SIO base (CPUID)
+        sys.core0.cpu.r[2] = 0x20000100; // SRAM target
 
         // Execute LDR + STR
         sys.step_one();
-        assert_eq!(sys.cpu.r[0], 0); // CPUID for core 0
+        assert_eq!(sys.core0.cpu.r[0], 0); // CPUID for core 0
         sys.step_one();
         assert_eq!(sys.bus.sram().read32(0x20000100), Some(0));
     }
@@ -1369,7 +1612,7 @@ mod tests {
 
         // Run for 10 ticks (will execute several iterations)
         sys.run_until(Tick(10));
-        assert!(sys.cpu.r[0] > 1); // R0 incremented multiple times
+        assert!(sys.core0.cpu.r[0] > 1); // R0 incremented multiple times
     }
 
     #[test]
@@ -1385,10 +1628,10 @@ mod tests {
         let mut sys = Rp2040System::new();
         // LDR R0, [R1, #0] -- read RESETS RESET_DONE
         load_instructions(&mut sys, 0x20000000, &[0x6808, 0xE7FE]);
-        sys.cpu.r[1] = 0x4000C008; // RESET_DONE register
+        sys.core0.cpu.r[1] = 0x4000C008; // RESET_DONE register
 
         sys.step_one();
-        assert_eq!(sys.cpu.r[0], 0xFFFFFFFF);
+        assert_eq!(sys.core0.cpu.r[0], 0xFFFFFFFF);
     }
 
     #[test]
@@ -1410,7 +1653,7 @@ mod tests {
         sys.step_one();
 
         // CPU executed NOP: PC advanced
-        assert_eq!(sys.cpu.pc, 0x20000002);
+        assert_eq!(sys.core0.cpu.pc, 0x20000002);
         // Timer alarm fired: raw_ints set, NVIC should have pending IRQ
         // (but IRQ entry may have already happened in check_pending_irqs)
         // Verify alarm was processed (disarmed)
@@ -1700,5 +1943,53 @@ mod tests {
             !sys.gpio_dirty,
             "gpio_dirty must be false in steady-state NOP loop"
         );
+    }
+
+    #[test]
+    fn sev_sets_event_registers() {
+        let mut sys = Rp2040System::new();
+        // SEV instruction: 0xBF40
+        load_instructions(&mut sys, 0x20000000, &[0xBF40, 0xE7FE]);
+        sys.step_one();
+        assert!(sys.event_register(0), "core 0 event should be set");
+        assert!(sys.event_register(1), "core 1 event should be set");
+    }
+
+    #[test]
+    fn wfe_with_event_clears_and_continues() {
+        let mut sys = Rp2040System::new();
+        // SEV then WFE: event is consumed, execution continues
+        // SEV (0xBF40), WFE (0xBF20), NOP (0xBF00), infinite loop (0xE7FE)
+        load_instructions(&mut sys, 0x20000000, &[0xBF40, 0xBF20, 0xBF00, 0xE7FE]);
+        sys.step_one(); // SEV
+        assert!(sys.event_register(0));
+        sys.step_one(); // WFE (consumes event, continues)
+        assert!(!sys.event_register(0), "event should be consumed");
+        assert!(!sys.is_wfe_sleeping(0), "should not be sleeping");
+        assert_eq!(sys.core0.cpu.pc, 0x20000004, "should advance past WFE");
+    }
+
+    #[test]
+    fn wfe_without_event_sleeps() {
+        let mut sys = Rp2040System::new();
+        // WFE (0xBF20), NOP (0xBF00), infinite loop (0xE7FE)
+        load_instructions(&mut sys, 0x20000000, &[0xBF20, 0xBF00, 0xE7FE]);
+        sys.step_one(); // WFE — no event, should sleep
+        assert!(sys.is_wfe_sleeping(0), "should be sleeping");
+        assert_eq!(
+            sys.core0.cpu.pc, 0x20000000,
+            "PC rewound to WFE instruction"
+        );
+    }
+
+    #[test]
+    fn dual_core_state_initialized() {
+        let sys = Rp2040System::new();
+        // Core 1 starts not running
+        assert!(!sys.core1.is_running());
+        // Core 1 CPU is at default state
+        assert_eq!(sys.core1.cpu.pc, 0);
+        assert_eq!(sys.core1.cpu.sp_main, 0);
+        assert_eq!(sys.core1.cpu.mode, crate::cpu::ExecMode::Thread);
     }
 }

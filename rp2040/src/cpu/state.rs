@@ -68,6 +68,10 @@ pub struct CpuState {
     pub primask: bool,
     pub control: u8, // bit 0: nPRIV, bit 1: SPSEL
     pub mode: ExecMode,
+    /// Set by WFE instruction, consumed by system-level handler.
+    pub wfe_requested: bool,
+    /// Set by SEV instruction, consumed by system-level handler.
+    pub sev_requested: bool,
 }
 
 impl Default for CpuState {
@@ -82,6 +86,8 @@ impl Default for CpuState {
             primask: false,
             control: 0,
             mode: ExecMode::Thread,
+            wfe_requested: false,
+            sev_requested: false,
         }
     }
 }

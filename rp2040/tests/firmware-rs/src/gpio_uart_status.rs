@@ -48,9 +48,7 @@ fn main() -> ! {
         .gpio(25)
         .gpio_ctrl()
         .write(|w| unsafe { w.funcsel().bits(5) });
-    p.SIO
-        .gpio_oe_set()
-        .write(|w| unsafe { w.bits(1 << 25) });
+    p.SIO.gpio_oe_set().write(|w| unsafe { w.bits(1 << 25) });
 
     // UART0 setup
     p.UART0.uartibrd().write(|w| unsafe { w.bits(67) });
@@ -58,9 +56,7 @@ fn main() -> ! {
     p.UART0
         .uartlcr_h()
         .write(|w| unsafe { w.bits((0b11 << 5) | (1 << 4)) });
-    p.UART0
-        .uartcr()
-        .write(|w| unsafe { w.bits(1 | (1 << 8)) });
+    p.UART0.uartcr().write(|w| unsafe { w.bits(1 | (1 << 8)) });
 
     // Read GPIO input and report via UART
     let gpio_in = p.SIO.gpio_in().read().bits();
@@ -70,9 +66,7 @@ fn main() -> ! {
 
     // Set LED based on GPIO0 input
     if pins & 1 != 0 {
-        p.SIO
-            .gpio_out_set()
-            .write(|w| unsafe { w.bits(1 << 25) });
+        p.SIO.gpio_out_set().write(|w| unsafe { w.bits(1 << 25) });
     }
 
     // Report done
