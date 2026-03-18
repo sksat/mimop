@@ -689,8 +689,9 @@ impl Rp2040System {
     /// RP2040 timer IRQs are level-triggered: INTS asserted means the IRQ
     /// line is high. Only set pending for non-active IRQs to avoid spurious
     /// re-entry when the handler clears the source.
-    // TODO: per-core IRQ routing — currently both cores receive all timer IRQs.
-    // RP2040 has per-core IRQ enable via PROC0_INTE / PROC1_INTE registers.
+    // IRQ lines are shared between both cores (matches real RP2040 hardware).
+    // Both NVICs see the pending signal; each core's NVIC enable register
+    // determines whether it handles the IRQ. This broadcast is correct.
     fn settle_timer_irqs(&mut self) {
         if !self.timer.has_irq_enabled() {
             return;
@@ -711,7 +712,8 @@ impl Rp2040System {
 
     /// Sync DMA IRQ lines to NVIC.
     /// DMA_IRQ_0 = NVIC IRQ 11, DMA_IRQ_1 = NVIC IRQ 12.
-    // TODO: per-core IRQ routing — currently both cores receive all DMA IRQs.
+    // DMA IRQ lines are shared between both cores. Per-core routing is
+    // controlled by each core's NVIC enable, not by the DMA controller.
     fn settle_dma_irqs(&mut self) {
         if !self.dma.has_irq_enabled() {
             return;
@@ -737,7 +739,8 @@ impl Rp2040System {
     /// Sync PIO IRQ lines to NVIC.
     /// PIO0_IRQ_0 = NVIC IRQ 7, PIO0_IRQ_1 = NVIC IRQ 8.
     /// PIO1_IRQ_0 = NVIC IRQ 9, PIO1_IRQ_1 = NVIC IRQ 10.
-    // TODO: per-core IRQ routing — currently both cores receive all PIO IRQs.
+    // PIO IRQ lines are shared between both cores. Per-core routing is
+    // controlled by each core's NVIC enable, not by the PIO block.
     fn settle_pio_irqs(&mut self) {
         if self.pio0.has_irq_enabled() {
             let pio0_ints0 = self.pio0.read_reg(0x134); // IRQ0_INTS

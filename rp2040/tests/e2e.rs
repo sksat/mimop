@@ -3860,3 +3860,92 @@ fn exception_return_bus_error_halts() {
         reason
     );
 }
+
+/// Shared IRQ broadcast only wakes cores that have the IRQ enabled in NVIC.
+/// Core 0 has IRQ 0 enabled → wakes and enters handler.
+/// Core 1 does NOT have IRQ 0 enabled → stays asleep.
+/// This proves that NVIC enable is the per-core routing mechanism.
+#[test]
+fn irq_only_wakes_core_with_nvic_enabled() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0 vector table + handler
+    let vtor0 = 0x20010000u32;
+    let handler0_addr = 0x20020001u32;
+    sys.bus
+        .sram_mut()
+        .load(vtor0 + 0x40, &handler0_addr.to_le_bytes());
+    // Handler0: MOVS R5, #99; BX LR
+    sys.bus
+        .sram_mut()
+        .load(0x20020000, &0x2563u16.to_le_bytes());
+    sys.bus
+        .sram_mut()
+        .load(0x20020002, &0x4770u16.to_le_bytes());
+
+    // Core 0 main: WFE; MOVS R6, #42; B .
+    let core0_base = 0x20000000u32;
+    let core0_code: &[u16] = &[
+        0xBF20, // WFE
+        0x262A, // MOVS R6, #42
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core0_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+    sys.core0.nvic.write_reg(0xE000ED08, vtor0);
+    sys.core0.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
+
+    // Core 1 main: WFE; MOVS R7, #55; B .
+    // NOTE: Core 1 does NOT enable IRQ 0 in its NVIC
+    let core1_base = 0x20001000u32;
+    let core1_code: &[u16] = &[
+        0xBF20, // WFE
+        0x2737, // MOVS R7, #55
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core1_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core1_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    let vtor1 = 0x20014000u32;
+    sys.launch_core1(core1_base, 0x20041000, vtor1);
+    // Core 1 NVIC: IRQ 0 NOT enabled (default)
+
+    // Step 1: Both cores execute WFE → both sleeping
+    sys.step_one();
+    assert!(sys.is_wfe_sleeping(0), "Core 0 should be sleeping");
+    assert!(sys.is_wfe_sleeping(1), "Core 1 should be sleeping");
+
+    // Configure Timer: alarm0 fires at 2us
+    sys.timer.write(sys.current_tick, 0x38, 0x01); // INTE: enable alarm0
+    sys.timer.write(sys.current_tick, 0x10, 2); // ALARM0 = 2us
+
+    // Run until timer fires
+    sys.run_until(Tick(500));
+
+    // Core 0 should have woken and executed handler (IRQ 0 enabled in NVIC)
+    assert!(
+        !sys.is_wfe_sleeping(0),
+        "Core 0 should be awake (IRQ 0 enabled)"
+    );
+    assert_eq!(
+        sys.core0.cpu.r[5], 99,
+        "Core 0 IRQ handler should have set R5=99"
+    );
+
+    // Core 1 should STILL be sleeping (IRQ 0 NOT enabled in NVIC)
+    assert!(
+        sys.is_wfe_sleeping(1),
+        "Core 1 should still be sleeping (IRQ 0 not enabled in its NVIC)"
+    );
+    assert_eq!(
+        sys.core1.cpu.r[7], 0,
+        "Core 1 should not have executed any code"
+    );
+}
