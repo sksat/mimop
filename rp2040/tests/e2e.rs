@@ -3942,3 +3942,207 @@ fn irq_only_wakes_core_with_nvic_enabled() {
         "Core 1 should not have executed any code"
     );
 }
+
+/// Nested IRQ: low-priority handler is preempted by high-priority IRQ.
+/// After inner handler returns, outer handler resumes and eventually returns
+/// to Thread mode. Verifies correct active bit tracking throughout.
+#[test]
+fn nested_irq_preemption_and_return() {
+    let mut sys = Rp2040System::new();
+
+    // Vector table at SRAM base
+    let vtor = 0x20010000u32;
+    sys.core0.nvic.write_reg(0xE000ED08, vtor);
+
+    // IRQ0 handler (low priority): MOVS R5, #10; WFI; MOVS R5, #20; BX LR
+    // The WFI lets us pause inside the handler so IRQ1 can preempt.
+    // After return from IRQ1, execution continues with MOVS R5, #20.
+    let handler0_addr = 0x20020000u32;
+    let handler0_code: &[u16] = &[
+        0x250A, // MOVS R5, #10
+        0xBF30, // WFI (hint, no-op in emulator — acts as NOP)
+        0x2514, // MOVS R5, #20
+        0x4770, // BX LR
+    ];
+    for (i, &hw) in handler0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(handler0_addr + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    // IRQ0 vector (exception 16) at VTOR + 0x40
+    sys.bus
+        .sram_mut()
+        .load(vtor + 0x40, &(handler0_addr | 1).to_le_bytes());
+
+    // IRQ1 handler (high priority): MOVS R6, #99; BX LR
+    let handler1_addr = 0x20021000u32;
+    let handler1_code: &[u16] = &[
+        0x2663, // MOVS R6, #99
+        0x4770, // BX LR
+    ];
+    for (i, &hw) in handler1_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(handler1_addr + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    // IRQ1 vector (exception 17) at VTOR + 0x44
+    sys.bus
+        .sram_mut()
+        .load(vtor + 0x44, &(handler1_addr | 1).to_le_bytes());
+
+    // Main code: NOP loop
+    let main_base = 0x20000000u32;
+    load_instructions(&mut sys, main_base, &[0xBF00, 0xE7FE]); // NOP; B .
+
+    // Set priorities: IRQ0 = priority 2, IRQ1 = priority 0 (highest)
+    // IPR0: byte0=IRQ0, byte1=IRQ1
+    sys.core0.nvic.write_reg(0xE000E400, 0x0080); // IRQ0=0x80(prio2), IRQ1=0x00(prio0)
+
+    // Enable both IRQs
+    sys.core0.nvic.write_reg(0xE000E100, 0x03); // enable IRQ0 and IRQ1
+
+    // Step 1: NOP executes
+    sys.step_one();
+
+    // Pend IRQ0 (low priority)
+    sys.core0.nvic.set_pending(0);
+
+    // Step 2: IRQ0 enters handler (MOVS R5, #10)
+    sys.step_one(); // check_pending_irqs → exception_entry for IRQ0
+    assert_eq!(
+        sys.core0.cpu.mode,
+        essiun_rp2040::cpu::state::ExecMode::Handler,
+        "Should be in Handler mode"
+    );
+    sys.step_one(); // execute MOVS R5, #10
+    assert_eq!(sys.core0.cpu.r[5], 10);
+
+    // Now pend IRQ1 (high priority) — should preempt IRQ0 handler
+    sys.core0.nvic.set_pending(1);
+    sys.step_one(); // WFI (NOP) then check_pending → IRQ1 preempts
+    // After this step: IRQ1's exception_entry runs, we're now in IRQ1 handler
+    sys.step_one(); // execute MOVS R6, #99
+    assert_eq!(sys.core0.cpu.r[6], 99, "IRQ1 handler should set R6=99");
+    assert_eq!(
+        sys.core0.cpu.mode,
+        essiun_rp2040::cpu::state::ExecMode::Handler
+    );
+
+    // Return from IRQ1 (BX LR)
+    sys.step_one(); // BX LR → exception_return from IRQ1
+    assert_eq!(
+        sys.core0.cpu.mode,
+        essiun_rp2040::cpu::state::ExecMode::Handler,
+        "Should still be in Handler mode (IRQ0 still active)"
+    );
+    assert!(
+        sys.core0.nvic.is_active(0),
+        "IRQ0 should still be active after IRQ1 returns"
+    );
+    assert!(
+        !sys.core0.nvic.is_active(1),
+        "IRQ1 should no longer be active"
+    );
+
+    // Continue IRQ0 handler: MOVS R5, #20
+    sys.step_one();
+    assert_eq!(
+        sys.core0.cpu.r[5], 20,
+        "IRQ0 handler should resume with MOVS R5, #20"
+    );
+
+    // Return from IRQ0 (BX LR)
+    sys.step_one();
+    assert_eq!(
+        sys.core0.cpu.mode,
+        essiun_rp2040::cpu::state::ExecMode::Thread,
+        "Should return to Thread mode after all handlers"
+    );
+    assert!(
+        !sys.core0.nvic.is_active(0),
+        "IRQ0 should no longer be active"
+    );
+}
+
+/// WFE in Handler mode wakes when a higher-priority IRQ is pending.
+/// The higher-priority IRQ will also preempt (exception entry), but
+/// the wake itself is the key behavior being tested.
+#[test]
+fn wfe_wake_in_handler_by_higher_priority_irq() {
+    let mut sys = Rp2040System::new();
+
+    let vtor = 0x20010000u32;
+    sys.core0.nvic.write_reg(0xE000ED08, vtor);
+
+    // IRQ0 handler (low priority): WFE; MOVS R5, #42; BX LR
+    let handler0_addr = 0x20020000u32;
+    let handler0_code: &[u16] = &[
+        0xBF20, // WFE
+        0x252A, // MOVS R5, #42
+        0x4770, // BX LR
+    ];
+    for (i, &hw) in handler0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(handler0_addr + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.bus
+        .sram_mut()
+        .load(vtor + 0x40, &(handler0_addr | 1).to_le_bytes());
+
+    // IRQ1 handler (high priority): MOVS R6, #77; BX LR
+    let handler1_addr = 0x20021000u32;
+    let handler1_code: &[u16] = &[
+        0x264D, // MOVS R6, #77
+        0x4770, // BX LR
+    ];
+    for (i, &hw) in handler1_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(handler1_addr + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.bus
+        .sram_mut()
+        .load(vtor + 0x44, &(handler1_addr | 1).to_le_bytes());
+
+    // Main: NOP loop
+    let main_base = 0x20000000u32;
+    load_instructions(&mut sys, main_base, &[0xBF00, 0xE7FE]);
+
+    // IRQ0 = priority 2, IRQ1 = priority 0
+    sys.core0.nvic.write_reg(0xE000E400, 0x0080);
+    sys.core0.nvic.write_reg(0xE000E100, 0x03);
+
+    // Step 1: NOP
+    sys.step_one();
+
+    // Pend IRQ0
+    sys.core0.nvic.set_pending(0);
+
+    // Step 2: exception_entry for IRQ0
+    sys.step_one();
+
+    // Step 3: WFE in IRQ0 handler → should sleep (no event pending)
+    // exception_entry sets event register, so WFE consumes it and continues
+    // We need another WFE to actually sleep
+    // Actually, exception_entry calls signal_event → event_register = true
+    // So WFE will consume it and NOT sleep. We need to clear it first.
+    sys.core0.clear_event();
+    sys.step_one(); // WFE → event_register is false → sleep
+    assert!(
+        sys.is_wfe_sleeping(0),
+        "Core 0 should be WFE-sleeping in IRQ0 handler"
+    );
+
+    // Pend IRQ1 (higher priority) — should wake WFE
+    sys.core0.nvic.set_pending(1);
+    sys.step_one(); // check_pending_irqs → IRQ1 wakes WFE + enters IRQ1 handler
+
+    assert!(
+        !sys.is_wfe_sleeping(0),
+        "WFE should be woken by higher-priority IRQ"
+    );
+    // Should now be in IRQ1 handler (preempted IRQ0)
+    sys.step_one(); // MOVS R6, #77
+    assert_eq!(sys.core0.cpu.r[6], 77, "IRQ1 handler should set R6=77");
+}

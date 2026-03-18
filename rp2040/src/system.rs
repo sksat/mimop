@@ -117,9 +117,10 @@ impl Rp2040System {
         self.core1.cpu.sp_main = sp;
         self.core1.nvic = crate::nvic::Nvic::new();
         self.core1.nvic.write_reg(0xE000ED08, vtor);
-        // Reset WFE/event state for clean startup
+        // Reset WFE/event state and active exception stack for clean startup
         self.core1.clear_event();
         self.core1.wake();
+        self.core1.reset_active_exceptions();
         self.core1.invalidate_decode_cache();
         self.core1.set_running(true);
     }
@@ -344,6 +345,13 @@ impl Rp2040System {
             } else {
                 &mut self.core1
             };
+            // Pop the returning exception and clear its active bit
+            if let Some(exception_number) = core.pop_active_exception()
+                && exception_number >= 16
+            {
+                let irq = exception_number - 16;
+                core.nvic.clear_active(irq);
+            }
             core.signal_event();
         }
 
@@ -538,11 +546,7 @@ impl Rp2040System {
         if nvic.pending() == 0 {
             return;
         }
-        let current_priority = if cpu.mode == crate::cpu::ExecMode::Handler {
-            0u16
-        } else {
-            256
-        };
+        let current_priority = nvic.execution_priority();
         let primask = cpu.primask;
 
         // ARMv6-M B1.5.2: WFE wake — check for pending IRQ ignoring PRIMASK
@@ -568,7 +572,17 @@ impl Rp2040System {
             self.profile.inc_irq_entries();
             match crate::cpu::exception::exception_entry(cpu, &mut self.bus, &master_id, nvic, irq)
             {
-                Ok(()) => true,
+                Ok(()) => {
+                    // Track the active exception for correct return handling
+                    let exception_number = crate::cpu::exception::irq_to_exception_number(irq);
+                    let core = if core_id == 0 {
+                        &mut self.core0
+                    } else {
+                        &mut self.core1
+                    };
+                    core.push_active_exception(exception_number);
+                    true
+                }
                 Err(e) => {
                     // Bus error during exception entry (stacking or vector fetch).
                     // On real hardware this would escalate to HardFault → lockup.

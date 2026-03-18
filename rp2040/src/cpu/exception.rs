@@ -99,7 +99,7 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>>(
     state: &mut CpuState,
     bus: &mut B,
     ctx: &Ctx,
-    nvic: &mut Nvic,
+    _nvic: &mut Nvic,
     exc_return: u32,
 ) -> Result<bool, essiun_core::bus::BusError> {
     if !is_exc_return(exc_return) {
@@ -150,20 +150,9 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>>(
         ExecMode::Thread
     };
 
-    // Find and clear the active IRQ
-    // In a real implementation we'd track the active exception number,
-    // but for simplicity we'll clear all active bits that aren't pending
-    // TODO: Track active exception number properly in B14
-    // For now, clear the lowest active IRQ (simple heuristic)
-    for irq in 0..26u8 {
-        // Clear active for any IRQ that we're returning from
-        // This is a simplification — proper nested exception tracking
-        // would need a stack of active exception numbers
-        if !return_to_handler {
-            // Returning to Thread mode means we're exiting the last handler
-            nvic.clear_active(irq);
-        }
-    }
+    // Active bit clearing is handled by the caller (system.rs) using the
+    // active exception stack, which tracks nesting order for correct
+    // per-exception clearing on return.
 
     Ok(true)
 }

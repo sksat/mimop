@@ -15,6 +15,7 @@ pub struct NvicSnapshot {
     pub enabled: u32,
     pub pending: u32,
     pub active: u32,
+    pub active_exception_depth: usize,
 }
 
 /// Per-core state snapshot (CPU + NVIC + emulator state).
@@ -127,6 +128,7 @@ impl SnapshotRecorder {
                 enabled: sys.core0.nvic.enabled(),
                 pending: sys.core0.nvic.pending(),
                 active: sys.core0.nvic.active(),
+                active_exception_depth: sys.core0.active_exception_depth(),
             },
             running: sys.core0.is_running(),
             wfe_sleeping: sys.core0.is_wfe_sleeping(),
@@ -138,6 +140,7 @@ impl SnapshotRecorder {
                 enabled: sys.core1.nvic.enabled(),
                 pending: sys.core1.nvic.pending(),
                 active: sys.core1.nvic.active(),
+                active_exception_depth: sys.core1.active_exception_depth(),
             },
             running: sys.core1.is_running(),
             wfe_sleeping: sys.core1.is_wfe_sleeping(),

@@ -106,6 +106,26 @@ impl Nvic {
         }
     }
 
+    /// Compute the current execution priority from active exception state.
+    /// Returns the priority of the highest-priority (lowest numeric value) active
+    /// exception, or 256 if no exception is active (Thread mode).
+    pub fn execution_priority(&self) -> u16 {
+        let mut active = self.active & IRQ_MASK;
+        if active == 0 {
+            return 256;
+        }
+        let mut min_prio: u16 = 256;
+        while active != 0 {
+            let irq = active.trailing_zeros() as u8;
+            let prio = self.irq_priority(irq) as u16;
+            if prio < min_prio {
+                min_prio = prio;
+            }
+            active &= !(1 << irq);
+        }
+        min_prio
+    }
+
     /// Check if any enabled IRQ is pending and would preempt at the given priority,
     /// ignoring PRIMASK. Used for WFE wake-up (ARMv6-M B1.5.2: wake on pending IRQ
     /// regardless of PRIMASK).
@@ -337,6 +357,32 @@ mod tests {
 
         // Read back
         assert_eq!(nvic.read_reg(0xE000E400), Some(0xC0804000));
+    }
+
+    #[test]
+    fn execution_priority_no_active() {
+        let nvic = Nvic::new();
+        assert_eq!(nvic.execution_priority(), 256);
+    }
+
+    #[test]
+    fn execution_priority_single_active() {
+        let mut nvic = Nvic::new();
+        // IRQ0 with priority 2 (0x80)
+        nvic.write_reg(0xE000E400, 0x80);
+        nvic.set_active(0);
+        assert_eq!(nvic.execution_priority(), 2);
+    }
+
+    #[test]
+    fn execution_priority_multiple_active() {
+        let mut nvic = Nvic::new();
+        // IRQ0 priority 3 (0xC0), IRQ1 priority 1 (0x40)
+        nvic.write_reg(0xE000E400, 0x40C0);
+        nvic.set_active(0);
+        nvic.set_active(1);
+        // Should return minimum priority (1)
+        assert_eq!(nvic.execution_priority(), 1);
     }
 
     #[test]
