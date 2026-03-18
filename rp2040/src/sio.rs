@@ -237,6 +237,22 @@ impl InterCoreFifo {
     }
 }
 
+/// Effect produced by a SIO register write.
+///
+/// SIO writes can have side effects beyond the register update itself.
+/// This enum makes those effects explicit so the caller (SystemBus / system)
+/// can handle them appropriately.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SioWriteEffect {
+    /// No external side effect.
+    None,
+    /// A GPIO output or output-enable register was modified.
+    /// Caller should mark GPIO dirty so `resolve_gpio()` runs.
+    GpioDirty,
+    /// A FIFO push succeeded, triggering a SEV-like event on the target core.
+    FifoEvent { target_core: u32 },
+}
+
 /// SIO (Single-cycle I/O) block for RP2040.
 ///
 /// Decoded outside the bus fabric (per DESIGN.md §6.4), accessed at 0xD0000000.
@@ -264,15 +280,6 @@ pub struct Sio {
     pub fifo: InterCoreFifo,
     // Spinlocks: bit N = 1 means lock N is held (shared between cores)
     spinlocks: u32,
-    /// Tracks which core received a FIFO push this step (for SEV-like event).
-    /// `None` means no FIFO write occurred; `Some(core_id)` means the receiving
-    /// core should have its event register set. Consumed by system after step_cpu.
-    ///
-    /// NOTE: This holds only a single target. This is safe because each step_cpu
-    /// executes exactly one instruction, so at most one FIFO WR occurs per
-    /// step_cpu call. The value is consumed via `take()` before the next
-    /// step_cpu runs.
-    pub fifo_event_target: Option<u32>,
 }
 
 impl Default for Sio {
@@ -282,7 +289,6 @@ impl Default for Sio {
             divider: Default::default(),
             fifo: InterCoreFifo::default(),
             spinlocks: 0,
-            fifo_event_target: None,
         }
     }
 }
@@ -337,42 +343,41 @@ impl Sio {
     }
 
     /// Write a SIO register. `core_id` selects the per-core HW divider.
-    /// Returns `true` if a GPIO output/OE register was modified (caller should
-    /// mark GPIO dirty so that `resolve_gpio()` runs on the next step).
-    pub fn write(&mut self, core_id: u32, offset: u32, value: u32) -> bool {
+    /// Returns the effect of the write so the caller can handle side effects.
+    pub fn write(&mut self, core_id: u32, offset: u32, value: u32) -> SioWriteEffect {
         debug_assert!(core_id <= 1, "core_id must be 0 or 1, got {}", core_id);
         match offset {
             0x010 => {
                 self.gpio.set_out(value);
-                return true;
+                return SioWriteEffect::GpioDirty;
             } // GPIO_OUT
             0x014 => {
                 self.gpio.set_out_bits(value);
-                return true;
+                return SioWriteEffect::GpioDirty;
             } // GPIO_OUT_SET
             0x018 => {
                 self.gpio.clr_out_bits(value);
-                return true;
+                return SioWriteEffect::GpioDirty;
             } // GPIO_OUT_CLR
             0x01C => {
                 self.gpio.xor_out_bits(value);
-                return true;
+                return SioWriteEffect::GpioDirty;
             } // GPIO_OUT_XOR
             0x020 => {
                 self.gpio.set_oe(value);
-                return true;
+                return SioWriteEffect::GpioDirty;
             } // GPIO_OE
             0x024 => {
                 self.gpio.set_oe_bits(value);
-                return true;
+                return SioWriteEffect::GpioDirty;
             } // GPIO_OE_SET
             0x028 => {
                 self.gpio.clr_oe_bits(value);
-                return true;
+                return SioWriteEffect::GpioDirty;
             } // GPIO_OE_CLR
             0x02C => {
                 self.gpio.xor_oe_bits(value);
-                return true;
+                return SioWriteEffect::GpioDirty;
             } // GPIO_OE_XOR
             // Inter-core FIFO
             0x050 => {
@@ -382,7 +387,9 @@ impl Sio {
                 if self.fifo.write_wr(core_id, value) {
                     // Successful push triggers SEV-like event on receiving core
                     let target = if core_id == 0 { 1 } else { 0 };
-                    self.fifo_event_target = Some(target);
+                    return SioWriteEffect::FifoEvent {
+                        target_core: target,
+                    };
                 }
             }
             0x060 => {
@@ -424,7 +431,7 @@ impl Sio {
             }
             _ => {}
         }
-        false
+        SioWriteEffect::None
     }
 }
 

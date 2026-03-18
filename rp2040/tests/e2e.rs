@@ -1807,8 +1807,8 @@ fn boot_protocol_launches_core1() {
     // Drive the boot protocol by writing to SIO FIFO and stepping
     let boot_seq: &[u32] = &[0, 0, 1, vtor, sp, core1_entry];
     for &val in boot_seq {
-        sys.sio.write(0, 0x054, val); // Core 0 writes FIFO_WR
-        sys.step_one(); // step_cpu processes fifo_event_target → boot protocol
+        sys.write_sio_core(0, 0x054, val); // Core 0 writes FIFO_WR → boot protocol
+        sys.step_one();
     }
 
     // After the 6th step_one, Core 1 should be launched and may have
@@ -1917,10 +1917,8 @@ fn fifo_wr_wakes_wfe_sleeping_core() {
     );
 
     // Core 0 pushes value to FIFO (Core 0 → Core 1)
-    // We write to SIO FIFO_WR directly and step to trigger the event
-    sys.sio.write(0, 0x054, 0xBEEF);
-    // Step: fifo_event_target is set, step_cpu(0) consumes it,
-    // wakes Core 1, then step_cpu(1) runs
+    sys.write_sio_core(0, 0x054, 0xBEEF);
+    // Step: FIFO event signals Core 1, wakes it, then step_cpu(1) runs
     sys.step_one();
 
     // Core 1 should be awake now
@@ -1964,15 +1962,15 @@ fn fifo_works_after_boot() {
     sys.step_one();
 
     // Core 0 pushes to FIFO (should NOT trigger boot protocol since core1 is running)
-    sys.sio.write(0, 0x054, 0xCAFE);
-    sys.step_one(); // consume fifo_event_target
+    sys.write_sio_core(0, 0x054, 0xCAFE);
+    sys.step_one();
 
     // Core 1 should be able to read the value from FIFO
     let val = sys.sio.read(1, 0x058); // FIFO_RD
     assert_eq!(val, 0xCAFE, "FIFO should work normally after boot");
 
     // Reverse direction: Core 1 pushes, Core 0 reads
-    sys.sio.write(1, 0x054, 0xDEAD);
+    sys.write_sio_core(1, 0x054, 0xDEAD);
     sys.step_one();
     let val = sys.sio.read(0, 0x058);
     assert_eq!(
@@ -2376,8 +2374,7 @@ fn fifo_overflow_does_not_trigger_event() {
 
     // Fill FIFO (4 entries)
     for i in 0..4 {
-        sys.sio.write(0, 0x054, i);
-        sys.sio.fifo_event_target.take(); // consume event
+        let _ = sys.sio.write(0, 0x054, i);
     }
 
     // Put Core 1 into WFE sleep by executing a WFE instruction
@@ -2395,10 +2392,11 @@ fn fifo_overflow_does_not_trigger_event() {
         "Core 1 should be WFE sleeping after WFE instruction"
     );
 
-    // 5th push: overflow, should NOT set fifo_event_target
-    sys.sio.write(0, 0x054, 999);
-    assert!(
-        sys.sio.fifo_event_target.is_none(),
+    // 5th push: overflow, should NOT trigger event
+    let effect = sys.sio.write(0, 0x054, 999);
+    assert_eq!(
+        effect,
+        essiun_rp2040::sio::SioWriteEffect::None,
         "FIFO overflow should NOT trigger event"
     );
 
@@ -2510,13 +2508,11 @@ fn fifo_overflow_then_recovery() {
 
     // Fill Core 1's RX FIFO (4 entries) via Core 0 writes
     for i in 0u32..4 {
-        sys.sio.write(0, 0x054, 100 + i);
-        sys.sio.fifo_event_target.take();
+        let _ = sys.sio.write(0, 0x054, 100 + i);
     }
 
     // 5th push: overflow
-    sys.sio.write(0, 0x054, 999);
-    sys.sio.fifo_event_target.take();
+    let _ = sys.sio.write(0, 0x054, 999);
     let st = sys.sio.read(0, 0x050);
     assert_eq!(st & 4, 4, "WOF should be set after overflow");
 
@@ -2531,8 +2527,7 @@ fn fifo_overflow_then_recovery() {
     assert_eq!(st_after & 1, 0, "FIFO should be empty (VLD=0)");
 
     // Now push should work normally again
-    sys.sio.write(0, 0x054, 42);
-    sys.sio.fifo_event_target.take();
+    let _ = sys.sio.write(0, 0x054, 42);
     let val = sys.sio.read(1, 0x058);
     assert_eq!(val, 42, "FIFO should work normally after recovery");
 }
@@ -2606,11 +2601,10 @@ fn boot_protocol_incomplete_then_retry() {
         .load(core1_base + 2, &0xE7FEu16.to_le_bytes()); // B .
 
     // Send broken boot sequence: 0, then 99 (not 0 → protocol resets)
-    // Using sio.write + step_one to drive the boot protocol via step_cpu
-    sys.sio.write(0, 0x054, 0);
+    sys.write_sio_core(0, 0x054, 0);
     sys.step_one(); // process: Idle → GotZero1, Echo(0)
 
-    sys.sio.write(0, 0x054, 99); // expected 0, got 99 → Reset
+    sys.write_sio_core(0, 0x054, 99); // expected 0, got 99 → Reset
     sys.step_one();
 
     assert!(
@@ -2627,7 +2621,7 @@ fn boot_protocol_incomplete_then_retry() {
     let entry = core1_base | 1; // Thumb bit
     let boot_seq = [0u32, 0, 1, 0x20000000, 0x20041000, entry];
     for &val in &boot_seq {
-        sys.sio.write(0, 0x054, val);
+        sys.write_sio_core(0, 0x054, val);
         sys.step_one();
     }
 
@@ -3279,18 +3273,18 @@ fn timer_irq_wakes_wfe_sleeping_core() {
 ///
 /// Flow: Core 0 pushes boot value (during step_cpu) → boot protocol echoes
 /// → Core 0's event register is set → next WFE consumes the event.
-/// NOTE: fifo_event_target is processed inside step_cpu, so Core 0 must be
-/// running (not sleeping) when the FIFO write event is consumed.
+/// NOTE: FIFO event is processed inside step_cpu when SIO FIFO_WR occurs
+/// through the system bus during instruction execution.
 #[test]
 fn fifo_wr_echo_sets_core0_event() {
     let mut sys = Rp2040System::new();
 
-    // Core 0: NOP; WFE; MOVS R6, #42; B .
-    // NOP runs first; fifo_event_target (set before step) is consumed at
-    // end of step_cpu(0) → boot echo → signal_event(core0).
+    // Core 0: STR R0, [R1]; WFE; MOVS R6, #42; B .
+    // STR writes to FIFO_WR (0xD0000054), which triggers boot protocol echo
+    // and sets Core 0's event register.
     let core0_base = 0x20000000u32;
     let core0_code: &[u16] = &[
-        0xBF00, // NOP
+        0x6008, // STR R0, [R1, #0]
         0xBF20, // WFE
         0x262A, // MOVS R6, #42
         0xE7FE, // B .
@@ -3302,11 +3296,10 @@ fn fifo_wr_echo_sets_core0_event() {
     }
     sys.core0.cpu.pc = core0_base;
     sys.core0.cpu.sp_main = 0x20042000;
+    sys.core0.cpu.r[0] = 0; // value to push to FIFO (boot protocol first word)
+    sys.core0.cpu.r[1] = 0xD0000054; // FIFO_WR address
 
-    // Set fifo_event_target BEFORE step — will be consumed at end of step_cpu(0)
-    sys.sio.write(0, 0x054, 0);
-
-    // Step 1: Core 0 executes NOP, then fifo_event_target processed:
+    // Step 1: Core 0 executes STR → FIFO_WR, boot protocol echo processes:
     // boot protocol echoes 0 → push_rx(0, 0) → signal_event(core0)
     sys.step_one();
     assert!(

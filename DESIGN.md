@@ -445,13 +445,13 @@ A → B → ┬─ C ✓ ──────────────────�
 
 | Phase | 内容 | 依存先 | 並行可 | 状態 |
 |---|---|---|---|---|
+| F | 2コア: Core struct、SIO コア間 FIFO、HW スピンロック、マルチコア boot protocol、WFE/SEV 実装済み。残り: ArbitratedBus、active exception priority tracking (nested IRQ) | B | G, W, M | WIP |
 | P | 性能最適化: ペリフェラルアイドルスキップ、デコードキャッシュ実装済み。バッチ実行・ベーシックブロックキャッシュ等を継続 | B | F, G, W, M | WIP |
 
 ### 14.4 未着手フェーズ
 
 | Phase | 内容 | 依存先 | 並行可 |
 |---|---|---|---|
-| F | 2コア: ArbitratedBus、SIO コア間 FIFO、ハードウェアスピンロック | B | G, W, M |
 | G | probe-rs/DAP backend: companion service、DAP server、VSCode launch 設定生成 | (SoC 非依存) | F, W, M |
 | W | Web UI: 回路エディタ、WASM ブリッジ、Sim/Hardware mode 切替 | E | F, G, M |
 | M | マルチボード: 単純な RP2040 ボード (Seeeduino XIAO RP2040 等) | D | F, G, W |

@@ -248,6 +248,7 @@ impl Rp2040System {
         };
 
         let mut code_written = false;
+        let mut sio_fifo_event: Option<u32> = None;
         let result = {
             let mut sys_bus = SystemBus {
                 bus: &mut self.bus,
@@ -267,6 +268,7 @@ impl Rp2040System {
                 profile: &mut self.profile,
                 gpio_dirty: &mut self.gpio_dirty,
                 code_written: &mut code_written,
+                sio_fifo_event: &mut sio_fifo_event,
             };
             let pc = cpu.pc;
             if let Some((insn, width)) = decode_cache.lookup(pc) {
@@ -379,35 +381,8 @@ impl Rp2040System {
         }
 
         // FIFO WR triggers SEV-like event on receiving core
-        if let Some(target) = self.sio.fifo_event_target.take() {
-            // If Core 1 is not running and Core 0 pushed to it, run boot protocol
-            if target == 1 && !self.core1.is_running() {
-                // Pop the value Core 0 just pushed (it's in Core 1's RX FIFO)
-                if let Some(value) = self.sio.fifo.pop_back_rx(1) {
-                    match self.boot_protocol.process(value) {
-                        BootAction::Echo(echo) => {
-                            // Push echo to Core 0's RX FIFO
-                            self.sio.fifo.push_rx(0, echo);
-                            // Signal Core 0 so WFE-based SDK code wakes up
-                            self.core0.signal_event();
-                        }
-                        BootAction::Launch { entry, sp, vtor } => {
-                            self.launch_core1(entry, sp, vtor);
-                        }
-                        BootAction::Reset => {
-                            // Protocol reset — drain Core 1's RX FIFO
-                            self.sio.fifo.drain_rx(1);
-                        }
-                    }
-                }
-            } else {
-                let target_core = if target == 0 {
-                    &mut self.core0
-                } else {
-                    &mut self.core1
-                };
-                target_core.signal_event();
-            }
+        if let Some(target) = sio_fifo_event {
+            self.handle_fifo_event(target);
         }
 
         // NOTE: IRQ arbitration is NOT done here. It is deferred to step_one()
@@ -820,8 +795,52 @@ impl Rp2040System {
     /// Use this instead of `sio.write()` when accessing SIO outside the bus
     /// (e.g., from tests or board-level code) to ensure `resolve_gpio()` runs.
     pub fn write_sio(&mut self, offset: u32, value: u32) {
-        if self.sio.write(0, offset, value) {
-            self.gpio_dirty = true;
+        self.write_sio_core(0, offset, value);
+    }
+
+    /// Write a SIO register for the given core, handling all side effects.
+    ///
+    /// Processes GPIO dirty marking and FIFO events (boot protocol or
+    /// inter-core signaling) immediately. Use this from tests when
+    /// bypassing the CPU instruction bus path.
+    pub fn write_sio_core(&mut self, core_id: u32, offset: u32, value: u32) {
+        match self.sio.write(core_id, offset, value) {
+            crate::sio::SioWriteEffect::GpioDirty => self.gpio_dirty = true,
+            crate::sio::SioWriteEffect::FifoEvent { target_core } => {
+                self.handle_fifo_event(target_core);
+            }
+            crate::sio::SioWriteEffect::None => {}
+        }
+    }
+
+    /// Handle a FIFO event: boot protocol (if Core 1 not running) or inter-core signaling.
+    fn handle_fifo_event(&mut self, target_core: u32) {
+        if target_core == 1 && !self.core1.is_running() {
+            // Pop the value Core 0 just pushed (it's in Core 1's RX FIFO)
+            if let Some(value) = self.sio.fifo.pop_back_rx(1) {
+                match self.boot_protocol.process(value) {
+                    BootAction::Echo(echo) => {
+                        // Push echo to Core 0's RX FIFO
+                        self.sio.fifo.push_rx(0, echo);
+                        // Signal Core 0 so WFE-based SDK code wakes up
+                        self.core0.signal_event();
+                    }
+                    BootAction::Launch { entry, sp, vtor } => {
+                        self.launch_core1(entry, sp, vtor);
+                    }
+                    BootAction::Reset => {
+                        // Protocol reset — drain Core 1's RX FIFO
+                        self.sio.fifo.drain_rx(1);
+                    }
+                }
+            }
+        } else {
+            let target = if target_core == 0 {
+                &mut self.core0
+            } else {
+                &mut self.core1
+            };
+            target.signal_event();
         }
     }
 
@@ -1186,6 +1205,8 @@ struct SystemBus<'a> {
     gpio_dirty: &'a mut bool,
     /// Set when a write to code memory (SRAM) succeeds, signaling decode cache invalidation.
     code_written: &'a mut bool,
+    /// Propagates SIO FIFO write events to step_cpu for boot protocol / inter-core signaling.
+    sio_fifo_event: &'a mut Option<u32>,
 }
 
 impl<'a> SystemBus<'a> {
@@ -1292,8 +1313,12 @@ impl<'a> SystemBus<'a> {
     fn route_write32(&mut self, address: u32, value: u32) -> bool {
         // SIO (has its own SET/CLR/XOR offsets in register layout)
         if (0xD0000000..0xD0000200).contains(&address) {
-            if self.sio.write(self.core_id, address - 0xD0000000, value) {
-                *self.gpio_dirty = true;
+            match self.sio.write(self.core_id, address - 0xD0000000, value) {
+                crate::sio::SioWriteEffect::GpioDirty => *self.gpio_dirty = true,
+                crate::sio::SioWriteEffect::FifoEvent { target_core } => {
+                    *self.sio_fifo_event = Some(target_core);
+                }
+                crate::sio::SioWriteEffect::None => {}
             }
             return true;
         }
