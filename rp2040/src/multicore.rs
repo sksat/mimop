@@ -175,10 +175,8 @@ mod tests {
         proto.process(0);
         proto.process(1);
         // Restart with 0
-        match proto.process(0) {
-            BootAction::Echo(_) => {} // VTOR echo
-            _ => {}
-        }
+        // Restart with 0 — just verify it doesn't crash
+        let _ = proto.process(0);
         // This is fine — the protocol just echoes the VTOR value
         // Let's verify a full restart works
         let mut proto = Core1BootProtocol::new();
