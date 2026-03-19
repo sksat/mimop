@@ -197,11 +197,18 @@ impl Rp2040System {
             self.sio.gpio.set_input(pin_levels);
             self.gpio_dirty = false;
         }
-        // 3. Sync peripheral IRQ lines to NVIC, then check for pending.
+        // 3. Disable bank contention for the settle phase. Exception stacking
+        //    writes must not be suppressed — contention during exception entry
+        //    is deferred to Phase F-3. This also prevents inter-core exception
+        //    stacking contention (both cores taking IRQs with SPs in same bank).
+        self.bus.reset_banks();
+        self.bus.set_contention_enabled(false);
+        // 4. Sync peripheral IRQ lines to NVIC, then check for pending.
         self.settle_timer_irqs();
         self.settle_dma_irqs();
         self.settle_pio_irqs();
         self.check_pending_irqs();
+        self.bus.set_contention_enabled(true);
 
         // Advance time by 1 tick (simplified cycle count)
         self.current_tick += TickDelta(1);
@@ -240,6 +247,17 @@ impl Rp2040System {
             MasterId::Cpu0
         } else {
             MasterId::Cpu1
+        };
+
+        // --- Snapshot (CPU1 only) ---
+        // CPU0 always wins bank ownership, so only CPU1 can be stalled.
+        // Snapshot CpuState and exception depth before execution for rollback.
+        // Bank ownership is NOT snapshotted: partial writes persist in SRAM, so
+        // their bank ownership must be kept to prevent DMA from overwriting them.
+        let snapshot = if core_id != 0 {
+            Some((self.core1.cpu.clone(), self.core1.active_exception_depth()))
+        } else {
+            None
         };
 
         // Destructure per-core state into disjoint borrows.
@@ -287,6 +305,41 @@ impl Rp2040System {
                 }
             }
         };
+
+        // --- Contention check (CPU1 only, right after instruction execution) ---
+        // Check BEFORE processing code_written, EXC_RETURN, WFE/SEV, or FIFO
+        // events so that none of those side effects take place on a stalled tick.
+        //
+        // Known limitation: write-only bank tracking means reads (including
+        // instruction fetch) don't participate in contention. This is correct
+        // for our tick-based model with deterministic execution order.
+        //
+        // Contended SRAM writes are suppressed at the bus level (ArbitratedBus
+        // checks bank ownership before performing the write). Multi-write
+        // instructions (PUSH/STM) that hit a contended bank on a later word
+        // will have earlier non-contended words already written to SRAM, but
+        // the contended word is suppressed. On retry, all words are re-written
+        // with identical values (CpuState was restored), so the net effect is
+        // correct. Non-contended bank ownership is preserved to prevent DMA
+        // from accessing those banks this tick.
+        if let Some((cpu_snap, exc_depth)) = snapshot
+            && self.bus.was_stalled(&master_id)
+        {
+            // Rollback: restore CPU state and exception stack.
+            // Bank ownership is NOT restored — non-contended writes to other
+            // banks may have succeeded and their ownership must be kept.
+            self.core1.cpu = cpu_snap;
+            self.core1.truncate_exception_stack(exc_depth);
+            self.profile.inc_cpu_stalls();
+            // code_written tracks writes to SRAM code regions. If the stalled
+            // instruction wrote to code memory on a non-contended bank, those
+            // writes persist, so caches must still be invalidated.
+            if code_written {
+                self.core0.invalidate_decode_cache();
+                self.core1.invalidate_decode_cache();
+            }
+            return; // Skip all post-execution processing
+        }
 
         // Invalidate BOTH decode caches if code memory was written
         if code_written {
@@ -399,16 +452,47 @@ impl Rp2040System {
         // pending bits are visible before the single arbitration point.
     }
 
-    /// Step DMA: assemble DREQ state, execute one transfer if ready.
+    /// Step DMA: assemble DREQ state, pre-check bank availability, execute transfer.
+    ///
+    /// Uses two-phase commit: peek_transfer() to get the transfer descriptor
+    /// without modifying channel state, then check both source and destination
+    /// bank availability. If either bank is owned by another master's write,
+    /// the transfer is stalled (deferred to next tick). This ensures:
+    /// - FIFO sources are not consumed when the write would be suppressed
+    /// - DMA cannot read partial data from rolled-back CPU1 multi-write instructions
     fn step_dma(&mut self) {
         let dreq_state = self.assemble_dreq();
-        if let Some(transfer) = self.dma.step(dreq_state) {
-            // Invalidate BOTH decode caches if DMA writes to SRAM (code region)
-            if transfer.write_addr >> 28 == 0x2 {
-                self.core0.invalidate_decode_cache();
-                self.core1.invalidate_decode_cache();
-            }
-            self.execute_dma_transfer(&transfer);
+        let Some((ch_idx, transfer)) = self.dma.peek_transfer(dreq_state) else {
+            return;
+        };
+
+        // Pre-check: are both source and destination banks available for DMA?
+        // Bank ownership is recorded only by writes, so is_bank_available checks
+        // whether a write-owner exists. Checking the read address protects DMA
+        // from reading partial data left by a rolled-back CPU1 multi-write
+        // instruction (whose non-contended bank ownership is preserved).
+        // Checking both sides also ensures FIFO sources are not consumed when
+        // the write destination would be contended.
+        let read_ok = self
+            .bus
+            .is_bank_available(transfer.read_addr, &MasterId::Dma);
+        let write_ok = self
+            .bus
+            .is_bank_available(transfer.write_addr, &MasterId::Dma);
+
+        if !read_ok || !write_ok {
+            self.profile.inc_dma_stalls();
+            return; // Stalled — retry next tick
+        }
+
+        // Write bank available: execute transfer, then commit channel state
+        self.execute_dma_transfer(&transfer);
+        self.dma.commit_transfer(ch_idx);
+
+        // Invalidate BOTH decode caches if DMA writes to SRAM (code region)
+        if transfer.write_addr >> 28 == 0x2 {
+            self.core0.invalidate_decode_cache();
+            self.core1.invalidate_decode_cache();
         }
     }
 

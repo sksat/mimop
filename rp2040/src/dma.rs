@@ -250,15 +250,9 @@ impl DmaController {
         self.active_count != 0
     }
 
-    /// Execute one DMA step: transfer at most one unit from the highest-priority
-    /// ready channel (lowest channel number wins).
-    ///
-    /// `dreq_state`: bitmask where bit N indicates DREQ N is asserted.
-    ///
-    /// Returns `Some((read_addr, write_addr, data_size))` describing the transfer
-    /// that should be performed by the caller (via DmaBus). Returns None if no
-    /// channel is ready.
-    pub fn step(&mut self, dreq_state: u64) -> Option<DmaTransfer> {
+    /// Returns the next ready transfer WITHOUT modifying channel state.
+    /// Returns (channel_index, DmaTransfer).
+    pub fn peek_transfer(&self, dreq_state: u64) -> Option<(usize, DmaTransfer)> {
         for ch_idx in 0..NUM_CHANNELS {
             let ch = &self.channels[ch_idx];
             if !ch.is_ready(dreq_state) {
@@ -273,29 +267,44 @@ impl DmaController {
                 incr_write: ch.incr_write(),
             };
 
-            // Update live pointers
-            let ch = &mut self.channels[ch_idx];
-            let size = ch.data_size();
-            if ch.incr_read() {
-                ch.read_addr = ch.read_addr.wrapping_add(size);
-            }
-            if ch.incr_write() {
-                ch.write_addr = ch.write_addr.wrapping_add(size);
-            }
-            ch.remaining -= 1;
-
-            if ch.remaining == 0 {
-                ch.busy = false;
-                self.active_count -= 1;
-                // Set raw interrupt bit
-                if !ch.irq_quiet() {
-                    self.intr |= 1 << ch_idx;
-                }
-            }
-
-            return Some(transfer);
+            return Some((ch_idx, transfer));
         }
         None
+    }
+
+    /// Apply state changes for a previously peeked transfer.
+    /// Increments addresses, decrements remaining, handles completion/IRQ.
+    pub fn commit_transfer(&mut self, ch_idx: usize) {
+        let ch = &mut self.channels[ch_idx];
+        let size = ch.data_size();
+        if ch.incr_read() {
+            ch.read_addr = ch.read_addr.wrapping_add(size);
+        }
+        if ch.incr_write() {
+            ch.write_addr = ch.write_addr.wrapping_add(size);
+        }
+        ch.remaining -= 1;
+
+        if ch.remaining == 0 {
+            ch.busy = false;
+            self.active_count -= 1;
+            if !ch.irq_quiet() {
+                self.intr |= 1 << ch_idx;
+            }
+        }
+    }
+
+    /// Execute one DMA step: transfer at most one unit from the highest-priority
+    /// ready channel (lowest channel number wins).
+    ///
+    /// `dreq_state`: bitmask where bit N indicates DREQ N is asserted.
+    ///
+    /// Returns `Some(DmaTransfer)` describing the transfer that should be
+    /// performed by the caller (via DmaBus). Returns None if no channel is ready.
+    pub fn step(&mut self, dreq_state: u64) -> Option<DmaTransfer> {
+        let (ch_idx, transfer) = self.peek_transfer(dreq_state)?;
+        self.commit_transfer(ch_idx);
+        Some(transfer)
     }
 
     /// Returns true if any DMA interrupt enable or force bits are set.
@@ -1372,5 +1381,98 @@ mod tests {
             None,
             "next_due must return None when all channels complete"
         );
+    }
+
+    // -----------------------------------------------------------------------
+    // peek_transfer / commit_transfer tests
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn peek_does_not_modify_state() {
+        let mut dma = make_dma();
+        dma.write_reg(CH_READ_ADDR, 0x2000_0000, WriteKind::Normal);
+        dma.write_reg(CH_WRITE_ADDR, 0x2000_1000, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 3, WriteKind::Normal);
+        let ctrl = CTRL_EN
+            | (2 << CTRL_DATA_SIZE_SHIFT)
+            | CTRL_INCR_READ
+            | CTRL_INCR_WRITE
+            | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+
+        // Peek should return the transfer
+        let (ch_idx, transfer) = dma.peek_transfer(0).unwrap();
+        assert_eq!(ch_idx, 0);
+        assert_eq!(transfer.read_addr, 0x2000_0000);
+        assert_eq!(transfer.write_addr, 0x2000_1000);
+        assert_eq!(transfer.data_size, 4);
+
+        // State should be unchanged after peek
+        assert_eq!(dma.channels[0].read_addr, 0x2000_0000);
+        assert_eq!(dma.channels[0].write_addr, 0x2000_1000);
+        assert_eq!(dma.channels[0].remaining, 3);
+        assert!(dma.channels[0].busy);
+    }
+
+    #[test]
+    fn peek_then_commit_matches_step() {
+        // Setup two identical DMA controllers
+        let mut dma1 = make_dma();
+        let mut dma2 = make_dma();
+
+        for dma in [&mut dma1, &mut dma2] {
+            dma.write_reg(CH_READ_ADDR, 0x2000_0000, WriteKind::Normal);
+            dma.write_reg(CH_WRITE_ADDR, 0x2000_1000, WriteKind::Normal);
+            dma.write_reg(CH_TRANS_COUNT, 2, WriteKind::Normal);
+            let ctrl = CTRL_EN
+                | (2 << CTRL_DATA_SIZE_SHIFT)
+                | CTRL_INCR_READ
+                | CTRL_INCR_WRITE
+                | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+            dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+        }
+
+        // dma1: peek + commit
+        let (ch_idx, transfer1) = dma1.peek_transfer(0).unwrap();
+        dma1.commit_transfer(ch_idx);
+
+        // dma2: step
+        let transfer2 = dma2.step(0).unwrap();
+
+        // Results should match
+        assert_eq!(transfer1.read_addr, transfer2.read_addr);
+        assert_eq!(transfer1.write_addr, transfer2.write_addr);
+        assert_eq!(transfer1.data_size, transfer2.data_size);
+        assert_eq!(dma1.channels[0].read_addr, dma2.channels[0].read_addr);
+        assert_eq!(dma1.channels[0].write_addr, dma2.channels[0].write_addr);
+        assert_eq!(dma1.channels[0].remaining, dma2.channels[0].remaining);
+    }
+
+    #[test]
+    fn peek_returns_lowest_ready_channel() {
+        let mut dma = make_dma();
+
+        // Setup channel 0 with DREQ gating (not unpaced) - won't be ready without DREQ
+        dma.write_reg(CH_READ_ADDR, 0x100, WriteKind::Normal);
+        dma.write_reg(CH_WRITE_ADDR, 0x200, WriteKind::Normal);
+        dma.write_reg(CH_TRANS_COUNT, 1, WriteKind::Normal);
+        let ctrl0 = CTRL_EN | (0u32 << CTRL_TREQ_SEL_SHIFT); // DREQ 0
+        dma.write_reg(CH_CTRL_TRIG, ctrl0, WriteKind::Normal);
+
+        // Setup channel 1 as unpaced - always ready
+        let ch1_base = 0x40; // channel 1 offset
+        dma.write_reg(ch1_base + CH_READ_ADDR, 0x300, WriteKind::Normal);
+        dma.write_reg(ch1_base + CH_WRITE_ADDR, 0x400, WriteKind::Normal);
+        dma.write_reg(ch1_base + CH_TRANS_COUNT, 1, WriteKind::Normal);
+        let ctrl1 = CTRL_EN | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(ch1_base + CH_CTRL_TRIG, ctrl1, WriteKind::Normal);
+
+        // Without DREQ 0, only channel 1 is ready
+        let (ch_idx, _) = dma.peek_transfer(0).unwrap();
+        assert_eq!(ch_idx, 1);
+
+        // With DREQ 0 asserted, channel 0 wins (lower index)
+        let (ch_idx, _) = dma.peek_transfer(1).unwrap();
+        assert_eq!(ch_idx, 0);
     }
 }

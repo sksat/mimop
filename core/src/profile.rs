@@ -29,6 +29,12 @@ pub struct ProfileCounters {
     /// Timer post-settle re-steps.
     #[cfg(feature = "profile")]
     pub timer_settles: u64,
+    /// CPU instructions rolled back due to SRAM bank contention.
+    #[cfg(feature = "profile")]
+    pub cpu_stalls: u64,
+    /// DMA transfers deferred due to SRAM bank contention.
+    #[cfg(feature = "profile")]
+    pub dma_stalls: u64,
 }
 
 impl ProfileCounters {
@@ -57,7 +63,9 @@ impl ProfileCounters {
                     "\"gpio_resolves\":{},",
                     "\"irq_checks\":{},",
                     "\"irq_entries\":{},",
-                    "\"timer_settles\":{}",
+                    "\"timer_settles\":{},",
+                    "\"cpu_stalls\":{},",
+                    "\"dma_stalls\":{}",
                     "}}"
                 ),
                 self.total_steps,
@@ -68,11 +76,13 @@ impl ProfileCounters {
                 self.irq_checks,
                 self.irq_entries,
                 self.timer_settles,
+                self.cpu_stalls,
+                self.dma_stalls,
             )
         }
         #[cfg(not(feature = "profile"))]
         {
-            "{\"total_steps\":0,\"cpu_steps\":0,\"bus_reads\":0,\"bus_writes\":0,\"gpio_resolves\":0,\"irq_checks\":0,\"irq_entries\":0,\"timer_settles\":0}".to_string()
+            "{\"total_steps\":0,\"cpu_steps\":0,\"bus_reads\":0,\"bus_writes\":0,\"gpio_resolves\":0,\"irq_checks\":0,\"irq_entries\":0,\"timer_settles\":0,\"cpu_stalls\":0,\"dma_stalls\":0}".to_string()
         }
     }
 
@@ -139,6 +149,22 @@ impl ProfileCounters {
             self.timer_settles += 1;
         }
     }
+
+    #[inline(always)]
+    pub fn inc_cpu_stalls(&mut self) {
+        #[cfg(feature = "profile")]
+        {
+            self.cpu_stalls += 1;
+        }
+    }
+
+    #[inline(always)]
+    pub fn inc_dma_stalls(&mut self) {
+        #[cfg(feature = "profile")]
+        {
+            self.dma_stalls += 1;
+        }
+    }
 }
 
 impl core::fmt::Display for ProfileCounters {
@@ -152,7 +178,9 @@ impl core::fmt::Display for ProfileCounters {
             writeln!(f, "gpio_resolves:  {}", self.gpio_resolves)?;
             writeln!(f, "irq_checks:     {}", self.irq_checks)?;
             writeln!(f, "irq_entries:    {}", self.irq_entries)?;
-            write!(f, "timer_settles:  {}", self.timer_settles)?;
+            writeln!(f, "timer_settles:  {}", self.timer_settles)?;
+            writeln!(f, "cpu_stalls:     {}", self.cpu_stalls)?;
+            write!(f, "dma_stalls:     {}", self.dma_stalls)?;
         }
         #[cfg(not(feature = "profile"))]
         {
@@ -179,6 +207,8 @@ mod tests {
             assert_eq!(c.irq_checks, 0);
             assert_eq!(c.irq_entries, 0);
             assert_eq!(c.timer_settles, 0);
+            assert_eq!(c.cpu_stalls, 0);
+            assert_eq!(c.dma_stalls, 0);
         }
         let _ = c;
     }
@@ -211,6 +241,8 @@ mod tests {
             irq_checks: 1000,
             irq_entries: 2,
             timer_settles: 1000,
+            cpu_stalls: 5,
+            dma_stalls: 3,
         };
         let s = c.to_string();
         assert!(s.contains("total_steps:    1000"));
@@ -228,6 +260,8 @@ mod tests {
         c.inc_irq_checks();
         c.inc_irq_entries();
         c.inc_timer_settles();
+        c.inc_cpu_stalls();
+        c.inc_dma_stalls();
         #[cfg(feature = "profile")]
         {
             assert_eq!(c.total_steps, 1);
@@ -238,6 +272,8 @@ mod tests {
             assert_eq!(c.irq_checks, 1);
             assert_eq!(c.irq_entries, 1);
             assert_eq!(c.timer_settles, 1);
+            assert_eq!(c.cpu_stalls, 1);
+            assert_eq!(c.dma_stalls, 1);
         }
         let _ = c;
     }

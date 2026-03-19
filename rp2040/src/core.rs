@@ -117,6 +117,11 @@ impl Core {
         self.active_exception_stack.clear();
     }
 
+    /// Truncate exception stack to given depth (for contention rollback).
+    pub fn truncate_exception_stack(&mut self, depth: usize) {
+        self.active_exception_stack.truncate(depth);
+    }
+
     pub(crate) fn invalidate_decode_cache(&mut self) {
         self.decode_cache.invalidate_all();
     }

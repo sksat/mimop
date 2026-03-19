@@ -1,8 +1,9 @@
 //! End-to-end tests using Rp2040System.
 //!
 //! These test realistic scenarios: multi-instruction programs, peripheral interaction,
-//! Timer IRQ handling, SIO HW divider, UART TX, and GPIO control.
+//! Timer IRQ handling, SIO HW divider, UART TX, GPIO control, and SRAM bank contention.
 
+use essiun_core::bus::WriteKind;
 use essiun_core::time::Tick;
 use essiun_rp2040::system::Rp2040System;
 
@@ -3656,13 +3657,22 @@ fn dual_core_same_address_write_ordering() {
     sys.core1.cpu.r[0] = 0xBBBB_BBBB;
     sys.core1.cpu.r[1] = shared_addr;
 
-    // One step: Core 0 writes first, then Core 1 overwrites
+    // Tick 1: Core 0 writes bank 0, Core 1 attempts same bank → stalled
+    sys.step_one();
+
+    assert_eq!(
+        sys.bus.sram().read32(shared_addr),
+        Some(0xAAAA_AAAA),
+        "Core 0's write should be visible (Core 1 stalled by bank contention)"
+    );
+
+    // Tick 2: Core 0 at B . (no write), Core 1 retries STR → succeeds
     sys.step_one();
 
     assert_eq!(
         sys.bus.sram().read32(shared_addr),
         Some(0xBBBB_BBBB),
-        "Core 1's write should win (runs after Core 0 per SubsystemId order)"
+        "Core 1's write should win after contention resolves"
     );
 }
 
@@ -4145,4 +4155,419 @@ fn wfe_wake_in_handler_by_higher_priority_irq() {
     // Should now be in IRQ1 handler (preempted IRQ0)
     sys.step_one(); // MOVS R6, #77
     assert_eq!(sys.core0.cpu.r[6], 77, "IRQ1 handler should set R6=77");
+}
+
+// =====================================================================
+// Phase F-2: SRAM Bank Contention Stalling
+// =====================================================================
+//
+// Bank contention is write-only: only SRAM writes record bank ownership.
+// Reads (including instruction fetch) do not participate in contention.
+// In our execution order (CPU0 → CPU1 → DMA), CPU0 always wins ownership.
+// CPU1 and DMA are the potential stall victims.
+//
+// SRAM bank mapping (word-striped):
+//   bank = (word_offset) % 4
+//   0x20000000 (word 0) → bank 0
+//   0x20000004 (word 1) → bank 1
+//   0x20000008 (word 2) → bank 2
+//   0x2000000C (word 3) → bank 3
+//   0x20000010 (word 4) → bank 0 (wraps)
+
+/// CPU1 is stalled when writing to the same SRAM bank as CPU0.
+/// CPU1's PC and registers should be unchanged after the stalled tick.
+#[test]
+fn cpu1_stalled_on_sram_bank_contention() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0: STR R0, [R1] ; B .
+    // R0 = 0xAA, R1 = 0x20002000 (bank 0: word_offset = 0x800, 0x800 % 4 = 0)
+    let core0_base = 0x20000000u32;
+    #[rustfmt::skip]
+    let core0_code: &[u16] = &[
+        0x6008, // STR R0, [R1, #0]
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core0_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+    sys.core0.cpu.r[0] = 0xAA;
+    sys.core0.cpu.r[1] = 0x20002000; // bank 0
+
+    // Core 1: STR R2, [R3] ; MOVS R4, #42 ; B .
+    // R2 = 0xBB, R3 = 0x20002010 (bank 0: word_offset = 0x804, 0x804 % 4 = 0)
+    let core1_base = 0x20001000u32;
+    #[rustfmt::skip]
+    let core1_code: &[u16] = &[
+        0x601A, // STR R2, [R3, #0]
+        0x242A, // MOVS R4, #42
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core1_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core1_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.launch_core1(core1_base, 0x20041000, 0x10000000);
+    sys.core1.cpu.r[2] = 0xBB;
+    sys.core1.cpu.r[3] = 0x20002010; // bank 0 — same as CPU0
+
+    let core1_pc_before = sys.core1.cpu.pc;
+
+    // Tick 1: CPU0 writes bank 0, CPU1 writes bank 0 → CPU1 stalled
+    sys.step_one();
+    assert_not_halted(&sys, "cpu1_stalled_on_sram_bank_contention");
+    assert_eq!(
+        sys.core1.cpu.pc, core1_pc_before,
+        "CPU1 PC should not advance (stalled)"
+    );
+
+    // Tick 2: CPU0 at B . (no write), CPU1 retries STR → succeeds
+    sys.step_one();
+    assert_ne!(
+        sys.core1.cpu.pc, core1_pc_before,
+        "CPU1 should advance on tick 2 (no contention)"
+    );
+}
+
+/// CPU1 is NOT stalled when writing to a different SRAM bank than CPU0.
+#[test]
+fn cpu1_no_stall_different_banks() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0: STR R0, [R1] ; B .
+    // R1 = 0x20002000 (bank 0)
+    let core0_base = 0x20000000u32;
+    #[rustfmt::skip]
+    let core0_code: &[u16] = &[
+        0x6008, // STR R0, [R1, #0]
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core0_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+    sys.core0.cpu.r[0] = 0xAA;
+    sys.core0.cpu.r[1] = 0x20002000; // bank 0
+
+    // Core 1: STR R2, [R3] ; MOVS R4, #42 ; B .
+    // R3 = 0x20002004 (bank 1 — different from CPU0's bank 0)
+    let core1_base = 0x20001000u32;
+    #[rustfmt::skip]
+    let core1_code: &[u16] = &[
+        0x601A, // STR R2, [R3, #0]
+        0x242A, // MOVS R4, #42
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core1_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core1_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.launch_core1(core1_base, 0x20041000, 0x10000000);
+    sys.core1.cpu.r[2] = 0xBB;
+    sys.core1.cpu.r[3] = 0x20002004; // bank 1
+
+    let core1_pc_before = sys.core1.cpu.pc;
+
+    // Tick 1: CPU0 writes bank 0, CPU1 writes bank 1 → both succeed
+    sys.step_one();
+    assert_not_halted(&sys, "cpu1_no_stall_different_banks");
+    assert_ne!(
+        sys.core1.cpu.pc, core1_pc_before,
+        "CPU1 should advance (no contention, different banks)"
+    );
+}
+
+/// CPU0 is never stalled, even when both cores write to the same bank.
+#[test]
+fn cpu0_never_stalled() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0: STR R0, [R1] ; MOVS R5, #99 ; B .
+    // R1 = 0x20002000 (bank 0)
+    let core0_base = 0x20000000u32;
+    #[rustfmt::skip]
+    let core0_code: &[u16] = &[
+        0x6008, // STR R0, [R1, #0]
+        0x2563, // MOVS R5, #99
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core0_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+    sys.core0.cpu.r[0] = 0xAA;
+    sys.core0.cpu.r[1] = 0x20002000; // bank 0
+
+    // Core 1: STR R2, [R3] ; B .
+    // R3 = 0x20002010 (bank 0)
+    let core1_base = 0x20001000u32;
+    #[rustfmt::skip]
+    let core1_code: &[u16] = &[
+        0x601A, // STR R2, [R3, #0]
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core1_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core1_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.launch_core1(core1_base, 0x20041000, 0x10000000);
+    sys.core1.cpu.r[2] = 0xBB;
+    sys.core1.cpu.r[3] = 0x20002010; // bank 0
+
+    // Tick 1: CPU0 writes bank 0, CPU1 writes bank 0 → CPU0 completes, CPU1 stalled
+    sys.step_one();
+    assert_not_halted(&sys, "cpu0_never_stalled");
+    // CPU0 advanced past STR to MOVS
+    assert_ne!(sys.core0.cpu.pc, core0_base, "CPU0 should advance");
+
+    // Tick 2: CPU0 executes MOVS R5, #99
+    sys.step_one();
+    assert_eq!(sys.core0.cpu.r[5], 99, "CPU0 R5 should be 99");
+}
+
+/// CPU1 PUSH to contended bank is rolled back: SP and PC are restored.
+#[test]
+fn push_rollback_on_contention() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0: STR R0, [R1] ; B .
+    // R1 = 0x20002000 (bank 0: word_offset=0x800, 0x800%4=0)
+    let core0_base = 0x20000000u32;
+    #[rustfmt::skip]
+    let core0_code: &[u16] = &[
+        0x6008, // STR R0, [R1, #0]
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core0_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+    sys.core0.cpu.r[0] = 0xAA;
+    sys.core0.cpu.r[1] = 0x20002000; // bank 0
+
+    // Core 1: PUSH {R4, LR} ; B .
+    // SP=0x20002004: PUSH writes LR to [SP-4]=0x20002000 (bank 0 — contended)
+    //               and R4 to [SP-8]=0x20001FFC (bank 3 — no contention)
+    let core1_base = 0x20001000u32;
+    #[rustfmt::skip]
+    let core1_code: &[u16] = &[
+        0xB510, // PUSH {R4, LR}
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core1_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core1_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.launch_core1(core1_base, 0x20002004, 0x10000000);
+    sys.core1.cpu.r[4] = 0xDEAD;
+    sys.core1.cpu.lr = 0xBEEF;
+
+    let sp_before = sys.core1.cpu.sp();
+    let pc_before = sys.core1.cpu.pc;
+
+    // Tick 1: CPU0 writes bank 0, CPU1 PUSH writes to bank 0 → CPU1 stalled
+    sys.step_one();
+    assert_not_halted(&sys, "push_rollback_on_contention");
+    assert_eq!(
+        sys.core1.cpu.sp(),
+        sp_before,
+        "SP should be restored after PUSH rollback"
+    );
+    assert_eq!(
+        sys.core1.cpu.pc, pc_before,
+        "PC should be restored after PUSH rollback"
+    );
+}
+
+/// DMA is stalled when writing to a bank owned by CPU0.
+#[test]
+fn dma_stalled_on_bank_contention() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0: STR R0, [R1] ; B .
+    // R1 = 0x20002000 (bank 0)
+    let core0_base = 0x20000000u32;
+    #[rustfmt::skip]
+    let core0_code: &[u16] = &[
+        0x6008, // STR R0, [R1, #0]
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core0_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+    sys.core0.cpu.r[0] = 0xAA;
+    sys.core0.cpu.r[1] = 0x20002000; // bank 0
+
+    // Source data at 0x20003000 (bank 0: word_offset = 0xC00, 0xC00 % 4 = 0)
+    sys.bus.sram_mut().load(0x20003000, &42u32.to_le_bytes());
+    // Destination at 0x20002010 (bank 0: word_offset = 0x804, 0x804 % 4 = 0)
+
+    // Setup DMA channel 0: read from 0x20003000, write to 0x20002010, 1 word, unpaced
+    sys.dma.write_reg(0x00, 0x20003000, WriteKind::Normal); // READ_ADDR
+    sys.dma.write_reg(0x04, 0x20002010, WriteKind::Normal); // WRITE_ADDR
+    sys.dma.write_reg(0x08, 1, WriteKind::Normal); // TRANS_COUNT
+    // CTRL_TRIG: EN=1, DATA_SIZE=2(word), TREQ=0x3F(unpaced)
+    let ctrl = 1 | (2 << 2) | (0x3F << 15);
+    sys.dma.write_reg(0x0C, ctrl, WriteKind::Normal);
+
+    assert!(sys.dma.has_active_channels(), "DMA should be active");
+
+    // Tick 1: CPU0 writes bank 0, DMA wants to write bank 0 → DMA stalled
+    sys.step_one();
+    assert_not_halted(&sys, "dma_stalled_on_bank_contention");
+    assert!(
+        sys.dma.has_active_channels(),
+        "DMA should still be active (stalled, not completed)"
+    );
+
+    // Tick 2: CPU0 at B . (no write), DMA retries → succeeds
+    sys.step_one();
+    assert!(
+        !sys.dma.has_active_channels(),
+        "DMA should have completed on tick 2"
+    );
+    // Verify the data was actually transferred
+    assert_eq!(
+        sys.bus.sram().read32(0x20002010),
+        Some(42),
+        "DMA should have written 42 to destination"
+    );
+}
+
+/// DMA retries successfully after a stall.
+#[test]
+fn dma_retries_after_stall() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0: STR R0, [R1] ; NOP ; B .-4
+    // Writes to bank 0 every other tick
+    let core0_base = 0x20000000u32;
+    #[rustfmt::skip]
+    let core0_code: &[u16] = &[
+        0x6008, // STR R0, [R1, #0]
+        0xBF00, // NOP
+        0xE7FC, // B .-4 (back to STR)
+    ];
+    for (i, &hw) in core0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core0_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+    sys.core0.cpu.r[0] = 0xAA;
+    sys.core0.cpu.r[1] = 0x20002000; // bank 0
+
+    // DMA: 3 word transfers, read from 0x20003000 (bank 0), write to 0x20002010 (bank 0)
+    sys.bus.sram_mut().load(0x20003000, &1u32.to_le_bytes());
+    sys.bus.sram_mut().load(0x20003004, &2u32.to_le_bytes());
+    sys.bus.sram_mut().load(0x20003008, &3u32.to_le_bytes());
+
+    sys.dma.write_reg(0x00, 0x20003000, WriteKind::Normal); // READ_ADDR
+    sys.dma.write_reg(0x04, 0x20002010, WriteKind::Normal); // WRITE_ADDR
+    sys.dma.write_reg(0x08, 3, WriteKind::Normal); // TRANS_COUNT
+    let ctrl = 1 | (2 << 2) | (1 << 4) | (1 << 5) | (0x3F << 15); // EN, word, INCR_READ, INCR_WRITE, unpaced
+    sys.dma.write_reg(0x0C, ctrl, WriteKind::Normal);
+
+    // Tick 1: CPU0 STR (writes bank 0) → DMA stalled
+    sys.step_one();
+    assert!(sys.dma.has_active_channels());
+
+    // Tick 2: CPU0 NOP (no write) → DMA transfer 1 succeeds
+    sys.step_one();
+
+    // Tick 3: CPU0 STR (writes bank 0) → DMA stalled
+    sys.step_one();
+
+    // Tick 4: CPU0 NOP → DMA transfer 2 succeeds
+    sys.step_one();
+
+    // Tick 5: CPU0 STR → DMA stalled
+    sys.step_one();
+
+    // Tick 6: CPU0 NOP → DMA transfer 3 succeeds
+    sys.step_one();
+
+    assert!(
+        !sys.dma.has_active_channels(),
+        "DMA should complete all 3 transfers"
+    );
+    assert_eq!(sys.bus.sram().read32(0x20002010), Some(1));
+    assert_eq!(sys.bus.sram().read32(0x20002014), Some(2));
+    assert_eq!(sys.bus.sram().read32(0x20002018), Some(3));
+}
+
+/// Stall counters are incremented correctly for both CPU and DMA stalls.
+#[cfg(feature = "profile")]
+#[test]
+fn stall_counters_incremented() {
+    let mut sys = Rp2040System::new();
+
+    // Core 0: STR R0, [R1] ; B .
+    let core0_base = 0x20000000u32;
+    #[rustfmt::skip]
+    let core0_code: &[u16] = &[
+        0x6008, // STR R0, [R1, #0]
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core0_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.core0.cpu.pc = core0_base;
+    sys.core0.cpu.sp_main = 0x20042000;
+    sys.core0.cpu.r[0] = 0xAA;
+    sys.core0.cpu.r[1] = 0x20002000; // bank 0
+
+    // Core 1: STR R2, [R3] ; B .
+    let core1_base = 0x20001000u32;
+    #[rustfmt::skip]
+    let core1_code: &[u16] = &[
+        0x601A, // STR R2, [R3, #0]
+        0xE7FE, // B .
+    ];
+    for (i, &hw) in core1_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(core1_base + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.launch_core1(core1_base, 0x20041000, 0x10000000);
+    sys.core1.cpu.r[2] = 0xBB;
+    sys.core1.cpu.r[3] = 0x20002010; // bank 0
+
+    // DMA: write to bank 0
+    sys.bus.sram_mut().load(0x20003000, &99u32.to_le_bytes());
+    sys.dma.write_reg(0x00, 0x20003000, WriteKind::Normal);
+    sys.dma.write_reg(0x04, 0x20002020, WriteKind::Normal); // bank 0
+    sys.dma.write_reg(0x08, 1, WriteKind::Normal);
+    let ctrl = 1 | (2 << 2) | (0x3F << 15);
+    sys.dma.write_reg(0x0C, ctrl, WriteKind::Normal);
+
+    // Tick 1: CPU0 writes bank 0 → CPU1 stalled, DMA stalled
+    sys.step_one();
+
+    assert_eq!(sys.profile.cpu_stalls, 1, "CPU1 should have 1 stall");
+    assert_eq!(sys.profile.dma_stalls, 1, "DMA should have 1 stall");
 }

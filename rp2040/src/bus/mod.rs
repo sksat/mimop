@@ -174,33 +174,39 @@ impl BusAccessor<MasterId> for SimpleBus {
 // ArbitratedBus — SimpleBus wrapper with SRAM bank contention tracking
 // ---------------------------------------------------------------------------
 
-/// SRAM bank contention tracker.
+/// SRAM bank contention tracker with per-master stall tracking.
 ///
 /// RP2040 has 6 independent SRAM banks:
 /// - SRAM0-3: 4 × 64KB (word-striped at 0x20000000–0x2003FFFF)
 /// - SRAM4: 4KB (0x20040000–0x20040FFF)
 /// - SRAM5: 4KB (0x20041000–0x20041FFF)
 ///
-/// Tracks per-tick bank ownership. When multiple masters access the same bank
-/// in a single tick, contention is detected and counted. In Phase F-1, accesses
-/// still succeed (no stalling); the counter provides observability for future
-/// Phase F-2 stall implementation.
+/// Tracks per-tick bank ownership and contention. When multiple masters access
+/// the same bank in a single tick, contention is detected: the incoming master
+/// is marked as stalled and the contention counter is incremented. Phase F-2
+/// uses the stall flags and snapshot/restore to implement bus stalling and
+/// rollback for contending masters.
 #[derive(Debug, Clone, Default)]
 pub struct BankTracker {
     /// Per-bank owner for the current tick. None = free.
     owners: [Option<MasterId>; 6],
     /// Cumulative contention event count (for profiling/testing).
     contention_count: u64,
+    /// The master that was stalled (lost contention) this tick. Reset in reset().
+    /// Indexed by MasterId discriminant: 0=Cpu0, 1=Cpu1, 2=Dma.
+    stalled_masters: [bool; 3],
 }
 
 impl BankTracker {
-    /// Reset all bank ownership. Called at the start of each tick.
+    /// Reset all bank ownership and stall flags. Called at the start of each tick.
     pub fn reset(&mut self) {
         self.owners = [None; 6];
+        self.stalled_masters = [false; 3];
     }
 
     /// Record an access to the given address by the given master.
     /// Returns true if contention was detected (another master already owns this bank).
+    /// When contention occurs, the incoming master is marked as stalled.
     pub fn record_access(&mut self, address: u32, master: &MasterId) -> bool {
         if let Some(bank) = Self::bank_index(address) {
             match self.owners[bank as usize] {
@@ -211,6 +217,7 @@ impl BankTracker {
                 Some(ref owner) if owner == master => false,
                 Some(_) => {
                     self.contention_count += 1;
+                    self.mark_stalled(master);
                     true
                 }
             }
@@ -219,9 +226,57 @@ impl BankTracker {
         }
     }
 
+    /// Check if the bank for the given address is available for the given master.
+    /// Returns true if non-SRAM, bank is free, or owned by the same master.
+    /// Does NOT record ownership.
+    pub fn is_available(&self, address: u32, master: &MasterId) -> bool {
+        if let Some(bank) = Self::bank_index(address) {
+            match self.owners[bank as usize] {
+                None => true,
+                Some(ref owner) => owner == master,
+            }
+        } else {
+            true
+        }
+    }
+
     /// Cumulative contention count.
     pub fn contention_count(&self) -> u64 {
         self.contention_count
+    }
+
+    /// Check if the given master was stalled (lost contention) this tick.
+    pub fn is_stalled(&self, master: &MasterId) -> bool {
+        self.stalled_masters[Self::master_index(master)]
+    }
+
+    /// Clear per-master stall flags.
+    pub fn clear_stalled(&mut self) {
+        self.stalled_masters = [false; 3];
+    }
+
+    /// Save a snapshot of the current bank ownership state.
+    pub fn snapshot_owners(&self) -> [Option<MasterId>; 6] {
+        self.owners
+    }
+
+    /// Restore bank ownership state from a snapshot.
+    pub fn restore_owners(&mut self, snapshot: [Option<MasterId>; 6]) {
+        self.owners = snapshot;
+    }
+
+    /// Convert MasterId to array index.
+    fn master_index(master: &MasterId) -> usize {
+        match master {
+            MasterId::Cpu0 => 0,
+            MasterId::Cpu1 => 1,
+            MasterId::Dma => 2,
+        }
+    }
+
+    /// Mark the given master as stalled.
+    fn mark_stalled(&mut self, master: &MasterId) {
+        self.stalled_masters[Self::master_index(master)] = true;
     }
 
     /// Compute SRAM bank index from address.
@@ -245,14 +300,24 @@ impl BankTracker {
     }
 }
 
-/// ArbitratedBus wraps SimpleBus with SRAM bank contention tracking.
+/// ArbitratedBus wraps SimpleBus with SRAM bank contention tracking and stalling.
 ///
-/// In Phase F-1, all accesses succeed (no stalling). Contention is detected
-/// and counted for observability. Phase F-2 will add actual stall/rollback.
-#[derive(Default)]
+/// Tracks per-tick bank ownership across masters. When contention is detected,
+/// the incoming master is marked as stalled. Provides snapshot/restore for
+/// bank state to support rollback of contending accesses (Phase F-2).
 pub struct ArbitratedBus {
     inner: SimpleBus,
     tracker: BankTracker,
+    /// When false, SRAM write suppression is bypassed (all writes proceed).
+    /// Used during the post-step settle phase where exception_entry stacking
+    /// must not be subject to bank contention (deferred to Phase F-3).
+    contention_enabled: bool,
+}
+
+impl Default for ArbitratedBus {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl ArbitratedBus {
@@ -260,7 +325,16 @@ impl ArbitratedBus {
         Self {
             inner: SimpleBus::new(),
             tracker: BankTracker::default(),
+            contention_enabled: true,
         }
+    }
+
+    /// Enable or disable SRAM write contention suppression.
+    /// When disabled, all writes proceed without bank checking.
+    /// Used to bypass contention during the post-step settle phase
+    /// (exception_entry stacking). Phase F-3 will add proper handling.
+    pub fn set_contention_enabled(&mut self, enabled: bool) {
+        self.contention_enabled = enabled;
     }
 
     /// Reset bank ownership for a new tick.
@@ -271,6 +345,33 @@ impl ArbitratedBus {
     /// Get the cumulative contention count.
     pub fn contention_count(&self) -> u64 {
         self.tracker.contention_count()
+    }
+
+    /// Check if the bank for the given address is available for the given master.
+    /// Returns true if non-SRAM, bank is free, or owned by the same master.
+    /// Does NOT record ownership.
+    pub fn is_bank_available(&self, address: u32, master: &MasterId) -> bool {
+        self.tracker.is_available(address, master)
+    }
+
+    /// Check if the given master was stalled (lost contention) this tick.
+    pub fn was_stalled(&self, master: &MasterId) -> bool {
+        self.tracker.is_stalled(master)
+    }
+
+    /// Clear per-master stall flags. Called before each master's step.
+    pub fn clear_stalled_master(&mut self) {
+        self.tracker.clear_stalled();
+    }
+
+    /// Save a snapshot of the current bank ownership state.
+    pub fn snapshot_bank_state(&self) -> [Option<MasterId>; 6] {
+        self.tracker.snapshot_owners()
+    }
+
+    /// Restore bank ownership state from a snapshot.
+    pub fn restore_bank_state(&mut self, snapshot: [Option<MasterId>; 6]) {
+        self.tracker.restore_owners(snapshot);
     }
 
     // --- Delegate memory region accessors to inner SimpleBus ---
@@ -299,61 +400,60 @@ impl ArbitratedBus {
         self.inner.sram_mut()
     }
 
-    /// Record SRAM access for bank tracking (called before delegating to inner).
-    fn track_sram(&mut self, address: u32, master: &MasterId) {
-        if address >> 28 == 0x2 {
-            self.tracker.record_access(address, master);
+    /// Check SRAM bank ownership before a write. Records ownership and returns
+    /// true if the write should proceed. Returns false if contention was detected
+    /// (the write is suppressed — the master will be stalled and rolled back).
+    ///
+    /// Only writes participate in bank contention. Reads (including instruction
+    /// fetch) are excluded because our tick-based model with deterministic
+    /// execution order (CPU0 → CPU1 → DMA) makes read values consistent by
+    /// construction. This also avoids artificial fetch contention that the
+    /// decode cache can only partially hide.
+    fn check_sram_write(&mut self, address: u32, master: &MasterId) -> bool {
+        if !self.contention_enabled {
+            return true; // Contention bypassed (settle phase)
         }
+        if address >> 28 == 0x2 {
+            // record_access returns true when contention is detected.
+            // On contention the master is marked stalled; suppress the write.
+            return !self.tracker.record_access(address, master);
+        }
+        true // non-SRAM: always proceed
     }
 }
 
 impl BusAccessor<MasterId> for ArbitratedBus {
     fn read8(&mut self, ctx: &MasterId, address: u32) -> Result<u8, BusError> {
-        let result = self.inner.read8(ctx, address);
-        if result.is_ok() {
-            self.track_sram(address, ctx);
-        }
-        result
+        self.inner.read8(ctx, address)
     }
 
     fn read16(&mut self, ctx: &MasterId, address: u32) -> Result<u16, BusError> {
-        let result = self.inner.read16(ctx, address);
-        if result.is_ok() {
-            self.track_sram(address, ctx);
-        }
-        result
+        self.inner.read16(ctx, address)
     }
 
     fn read32(&mut self, ctx: &MasterId, address: u32) -> Result<u32, BusError> {
-        let result = self.inner.read32(ctx, address);
-        if result.is_ok() {
-            self.track_sram(address, ctx);
-        }
-        result
+        self.inner.read32(ctx, address)
     }
 
     fn write8(&mut self, ctx: &MasterId, address: u32, value: u8) -> Result<(), BusError> {
-        let result = self.inner.write8(ctx, address, value);
-        if result.is_ok() {
-            self.track_sram(address, ctx);
+        if !self.check_sram_write(address, ctx) {
+            return Ok(()); // Contention — write suppressed
         }
-        result
+        self.inner.write8(ctx, address, value)
     }
 
     fn write16(&mut self, ctx: &MasterId, address: u32, value: u16) -> Result<(), BusError> {
-        let result = self.inner.write16(ctx, address, value);
-        if result.is_ok() {
-            self.track_sram(address, ctx);
+        if !self.check_sram_write(address, ctx) {
+            return Ok(()); // Contention — write suppressed
         }
-        result
+        self.inner.write16(ctx, address, value)
     }
 
     fn write32(&mut self, ctx: &MasterId, address: u32, value: u32) -> Result<(), BusError> {
-        let result = self.inner.write32(ctx, address, value);
-        if result.is_ok() {
-            self.track_sram(address, ctx);
+        if !self.check_sram_write(address, ctx) {
+            return Ok(()); // Contention — write suppressed
         }
-        result
+        self.inner.write32(ctx, address, value)
     }
 }
 
@@ -506,18 +606,30 @@ mod tests {
     }
 
     #[test]
-    fn arbitrated_bus_tracks_contention() {
+    fn arbitrated_bus_tracks_write_contention() {
         let mut bus = ArbitratedBus::new();
-        bus.write32(&MasterId::Cpu0, 0x20000000, 42).unwrap(); // bank 0
-        bus.read32(&MasterId::Cpu1, 0x20000010).unwrap(); // bank 0, different master
+        bus.write32(&MasterId::Cpu0, 0x20000000, 42).unwrap(); // bank 0, write
+        bus.write32(&MasterId::Cpu1, 0x20000010, 99).unwrap(); // bank 0, contended — write suppressed
         assert_eq!(bus.contention_count(), 1);
+        // Contended write was suppressed: SRAM should still be 0
+        assert_eq!(bus.sram().read32(0x20000010), Some(0));
+        // Winner's write should be visible
+        assert_eq!(bus.sram().read32(0x20000000), Some(42));
+    }
+
+    #[test]
+    fn arbitrated_bus_read_does_not_track() {
+        let mut bus = ArbitratedBus::new();
+        bus.write32(&MasterId::Cpu0, 0x20000000, 42).unwrap(); // bank 0, write
+        bus.read32(&MasterId::Cpu1, 0x20000010).unwrap(); // bank 0, read — no contention
+        assert_eq!(bus.contention_count(), 0);
     }
 
     #[test]
     fn arbitrated_bus_no_contention_different_banks() {
         let mut bus = ArbitratedBus::new();
         bus.write32(&MasterId::Cpu0, 0x20000000, 42).unwrap(); // bank 0
-        bus.read32(&MasterId::Cpu1, 0x20000004).unwrap(); // bank 1
+        bus.write32(&MasterId::Cpu1, 0x20000004, 99).unwrap(); // bank 1
         assert_eq!(bus.contention_count(), 0);
     }
 
@@ -526,7 +638,76 @@ mod tests {
         let mut bus = ArbitratedBus::new();
         bus.write32(&MasterId::Cpu0, 0x20000000, 42).unwrap();
         bus.reset_banks();
-        bus.read32(&MasterId::Cpu1, 0x20000000).unwrap();
+        // After reset, different master can write to same bank without contention
+        bus.write32(&MasterId::Cpu1, 0x20000000, 99).unwrap();
         assert_eq!(bus.contention_count(), 0);
+    }
+
+    // === Phase F-2 Step 1: BankTracker enhancements ===
+
+    #[test]
+    fn is_available_free_bank() {
+        let tracker = BankTracker::default();
+        assert!(tracker.is_available(0x20000000, &MasterId::Cpu0));
+    }
+
+    #[test]
+    fn is_available_same_master() {
+        let mut tracker = BankTracker::default();
+        tracker.record_access(0x20000000, &MasterId::Cpu0);
+        assert!(tracker.is_available(0x20000010, &MasterId::Cpu0)); // same bank, same master
+    }
+
+    #[test]
+    fn is_available_different_master() {
+        let mut tracker = BankTracker::default();
+        tracker.record_access(0x20000000, &MasterId::Cpu0);
+        assert!(!tracker.is_available(0x20000010, &MasterId::Cpu1)); // same bank, different master
+    }
+
+    #[test]
+    fn is_available_non_sram() {
+        let tracker = BankTracker::default();
+        assert!(tracker.is_available(0x10000000, &MasterId::Cpu0)); // XIP, not SRAM
+        assert!(tracker.is_available(0x40000000, &MasterId::Cpu1)); // APB
+    }
+
+    #[test]
+    fn snapshot_restore_owners() {
+        let mut tracker = BankTracker::default();
+        tracker.record_access(0x20000000, &MasterId::Cpu0); // bank 0
+        tracker.record_access(0x20000004, &MasterId::Cpu1); // bank 1
+        let snap = tracker.snapshot_owners();
+
+        // Modify ownership
+        tracker.reset();
+        tracker.record_access(0x20000000, &MasterId::Dma);
+
+        // Restore
+        tracker.restore_owners(snap);
+        assert!(tracker.is_available(0x20000000, &MasterId::Cpu0));
+        assert!(!tracker.is_available(0x20000000, &MasterId::Cpu1));
+    }
+
+    #[test]
+    fn stalled_master_tracking() {
+        let mut tracker = BankTracker::default();
+        tracker.record_access(0x20000000, &MasterId::Cpu0);
+        assert!(!tracker.is_stalled(&MasterId::Cpu1));
+
+        tracker.record_access(0x20000010, &MasterId::Cpu1); // contention
+        assert!(tracker.is_stalled(&MasterId::Cpu1));
+        assert!(!tracker.is_stalled(&MasterId::Cpu0)); // winner not stalled
+    }
+
+    #[test]
+    fn stalled_master_cleared_on_reset() {
+        let mut tracker = BankTracker::default();
+        tracker.record_access(0x20000000, &MasterId::Cpu0);
+        tracker.record_access(0x20000010, &MasterId::Cpu1); // contention
+        assert!(tracker.is_stalled(&MasterId::Cpu1));
+
+        tracker.reset();
+        assert!(!tracker.is_stalled(&MasterId::Cpu1));
     }
 }
