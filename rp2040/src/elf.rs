@@ -3,10 +3,10 @@
 /// Parses ELF32 little-endian ARM binaries and loads LOAD segments
 /// into the bus memory. Supports skip-boot mode (directly sets PC
 /// from entry point).
-use crate::bus::SimpleBus;
+use crate::bus::ArbitratedBus;
 
 /// Read a 32-bit word from the bus memory regions (ROM, XIP, SRAM).
-fn read_word_from_bus(bus: &SimpleBus, addr: u32) -> Option<u32> {
+fn read_word_from_bus(bus: &ArbitratedBus, addr: u32) -> Option<u32> {
     if addr < 0x00004000 {
         bus.rom().read32(addr)
     } else if (0x10000000..0x10200000).contains(&addr) {
@@ -50,13 +50,13 @@ pub struct ElfLoadResult {
     pub bytes_loaded: usize,
 }
 
-/// Load an ELF binary into the SimpleBus memory regions.
+/// Load an ELF binary into the ArbitratedBus memory regions.
 ///
 /// Segments are loaded at their physical addresses (p_addr).
 /// After loading, performs Cortex-M reset sequence: reads initial SP from
 /// `[entry_point]` and reset vector from `[entry_point+4]` (the vector table).
 /// Returns the reset vector as entry_point and initial SP.
-pub fn load_elf(bus: &mut SimpleBus, elf_data: &[u8]) -> Result<ElfLoadResult, ElfError> {
+pub fn load_elf(bus: &mut ArbitratedBus, elf_data: &[u8]) -> Result<ElfLoadResult, ElfError> {
     use object::LittleEndian;
     use object::read::elf::{ElfFile32, FileHeader};
 
@@ -236,7 +236,7 @@ mod tests {
 
     #[test]
     fn load_to_sram() {
-        let mut bus = SimpleBus::new();
+        let mut bus = ArbitratedBus::new();
         let code = [0x2A, 0x20]; // MOVS R0, #42 (little-endian)
         let data = make_sram_firmware(0x20042000, 0, &code);
         let elf_data = make_minimal_elf(0x20000000, 0x20000000, &data);
@@ -251,7 +251,7 @@ mod tests {
 
     #[test]
     fn load_to_xip() {
-        let mut bus = SimpleBus::new();
+        let mut bus = ArbitratedBus::new();
         // XIP vector table
         let mut data = Vec::new();
         data.extend_from_slice(&0x20042000u32.to_le_bytes()); // SP
@@ -266,7 +266,7 @@ mod tests {
 
     #[test]
     fn entry_point_clears_thumb_bit() {
-        let mut bus = SimpleBus::new();
+        let mut bus = ArbitratedBus::new();
         let data = make_sram_firmware(0x20042000, 0, &[0x00, 0xBF]);
         let elf_data = make_minimal_elf(0x20000000, 0x20000000, &data);
         let result = load_elf(&mut bus, &elf_data).unwrap();
@@ -276,7 +276,7 @@ mod tests {
 
     #[test]
     fn invalid_elf_returns_error() {
-        let mut bus = SimpleBus::new();
+        let mut bus = ArbitratedBus::new();
         let result = load_elf(&mut bus, &[0; 16]);
         assert!(matches!(result, Err(ElfError::ParseError(_))));
     }

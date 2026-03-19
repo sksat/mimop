@@ -2,7 +2,7 @@ use essiun_core::bus::{BusAccessor, WriteKind};
 use essiun_core::profile::ProfileCounters;
 use essiun_core::time::{Tick, TickDelta};
 
-use crate::bus::{MasterId, SimpleBus};
+use crate::bus::{ArbitratedBus, MasterId};
 use crate::core::Core;
 use crate::cpu::execute;
 use crate::dma::{DmaController, DmaTransfer};
@@ -21,7 +21,7 @@ use crate::uart::Uart;
 pub struct Rp2040System {
     pub core0: Core,
     pub core1: Core,
-    pub bus: SimpleBus,
+    pub bus: ArbitratedBus,
     pub sio: Sio,
     pub timer: Timer,
     pub uart0: Uart,
@@ -71,7 +71,7 @@ impl Rp2040System {
         Self {
             core0: Core::new(true),  // Core 0 starts running
             core1: Core::new(false), // Core 1 starts stopped
-            bus: SimpleBus::new(),
+            bus: ArbitratedBus::new(),
             sio: Sio::new(),
             timer: Timer::new(),
             uart0: Uart::new(),
@@ -137,6 +137,7 @@ impl Rp2040System {
             return None;
         }
         self.profile.inc_total_steps();
+        self.bus.reset_banks();
 
         // CPU is always due at current_tick — no need to search for earliest.
         // Step subsystems due at current_tick directly in SubsystemId order
@@ -934,7 +935,7 @@ impl Rp2040System {
 /// DMA is both a peripheral (CPU accesses its MMIO via SystemBus) and a bus master.
 /// DmaBus excludes DMA's own MMIO and CPU-only regions (SIO, PPB/NVIC).
 pub struct DmaBus<'a> {
-    bus: &'a mut SimpleBus,
+    bus: &'a mut ArbitratedBus,
     timer: &'a mut Timer,
     uart0: &'a mut Uart,
     uart1: &'a mut Uart,
@@ -1201,7 +1202,7 @@ impl<'a> DmaBus<'a> {
 /// This implements `BusAccessor<MasterId>` to give the CPU access to
 /// all memory and peripherals.
 struct SystemBus<'a> {
-    bus: &'a mut SimpleBus,
+    bus: &'a mut ArbitratedBus,
     nvic: &'a mut Nvic,
     core_id: u32,
     sio: &'a mut Sio,
