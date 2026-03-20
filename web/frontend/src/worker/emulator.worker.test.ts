@@ -22,7 +22,7 @@ function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
     load_elf: vi.fn(),
     step_one: vi.fn(() => true),
     step_batch: vi.fn((n: number) => n),
-    run_slice: vi.fn((_max_ticks: number) => ({
+    run_slice: vi.fn(() => ({
       tick: 0,
       halted: false,
       led_on: undefined as boolean | undefined,
