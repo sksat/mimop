@@ -3,22 +3,6 @@ mod bridge;
 use bridge::BoardSystem;
 use wasm_bindgen::prelude::*;
 
-/// Result of `run_slice`, exposed to JS via wasm_bindgen.
-#[wasm_bindgen]
-pub struct RunSliceResultJs {
-    pub tick: f64,
-    pub halted: bool,
-    led_on: Option<bool>,
-}
-
-#[wasm_bindgen]
-impl RunSliceResultJs {
-    #[wasm_bindgen(getter)]
-    pub fn led_on(&self) -> Option<bool> {
-        self.led_on
-    }
-}
-
 /// Browser-facing emulator bridge.
 ///
 /// Thin `#[wasm_bindgen]` wrapper over `BoardSystem` (pure Rust).
@@ -66,15 +50,13 @@ impl EmulatorBridge {
     }
 
     /// Run emulation for up to `max_ticks` virtual ticks using the board's
-    /// optimized loop. Returns tick, halted, and led_on in a single call,
-    /// minimizing JS-WASM boundary crossings.
-    pub fn run_slice(&mut self, max_ticks: f64) -> RunSliceResultJs {
-        let result = self.system.run_slice(max_ticks as u64);
-        RunSliceResultJs {
-            tick: result.tick as f64,
-            halted: result.halted,
-            led_on: result.led_on,
-        }
+    /// optimized loop. Returns the current tick after execution (as f64).
+    ///
+    /// Use `is_halted()` and `led_on()` to read post-slice state.
+    /// This avoids heap-allocating a result struct on every iteration.
+    pub fn run_slice(&mut self, max_ticks: f64) -> f64 {
+        self.system.run_slice(max_ticks as u64);
+        self.system.current_tick() as f64
     }
 
     /// Whether the CPU has halted (BKPT, undefined instruction, etc.).

@@ -1,20 +1,12 @@
 import type { WorkerCommand, WorkerEvent, SpeedTarget } from "./protocol";
 import { computeNextBatch } from "./speed-control";
 
-/** Result of run_slice: returned from WASM in a single boundary crossing. */
-export interface RunSliceResult {
-  tick: number;
-  halted: boolean;
-  led_on: boolean | undefined;
-  free(): void;
-}
-
 /** Minimal interface for the EmulatorBridge (for testability). */
 export interface EmulatorBridgeLike {
   load_elf(data: Uint8Array): void;
   step_one(): boolean;
   step_batch(n: number): number;
-  run_slice(max_ticks: number): RunSliceResult;
+  run_slice(max_ticks: number): number;
   is_halted(): boolean;
   halt_reason(): string | undefined;
   current_tick(): number;
@@ -74,12 +66,9 @@ export function createHandler(
     if (!emu || !running) return;
 
     const wallBefore = performance.now();
-    // run_slice returns tick, halted, led_on in a single WASM call
-    const result = emu.run_slice(batchSize);
-    const tickAfter = result.tick;
-    const sliceHalted = result.halted;
-    const sliceLedOn = result.led_on;
-    result.free();
+    const tickAfter = emu.run_slice(batchSize);
+    const sliceHalted = emu.is_halted();
+    const sliceLedOn = emu.led_on();
 
     const wallAfter = performance.now();
     const wallElapsed = wallAfter - wallBefore;

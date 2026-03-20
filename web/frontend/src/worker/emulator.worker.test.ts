@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { WorkerEvent } from "./protocol";
 
 // Mock EmulatorBridge
@@ -22,12 +22,7 @@ function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
     load_elf: vi.fn(),
     step_one: vi.fn(() => true),
     step_batch: vi.fn((n: number) => n),
-    run_slice: vi.fn(() => ({
-      tick: 0,
-      halted: false,
-      led_on: undefined as boolean | undefined,
-      free: vi.fn(),
-    })),
+    run_slice: vi.fn(() => 0),
     is_halted: vi.fn(() => false),
     halt_reason: vi.fn(() => undefined as string | undefined),
     current_tick: vi.fn(() => 0),
@@ -185,6 +180,89 @@ describe("emulator worker message handler", () => {
       handler({ type: "init", board: "pico" });
       // Should not throw
       handler({ type: "pause" });
+    });
+  });
+
+  describe("run loop", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function initAndLoad(handler: ReturnType<typeof createTestHandler>) {
+      handler({ type: "init", board: "pico" });
+      handler({ type: "load_elf", data: new Uint8Array([1, 2, 3]) });
+      posted.length = 0;
+    }
+
+    it("stops on halt and posts state with halted=true", () => {
+      mockBridge.run_slice.mockReturnValue(100);
+      mockBridge.is_halted.mockReturnValue(true);
+      mockBridge.halt_reason.mockReturnValue("breakpoint");
+      mockBridge.led_on.mockReturnValue(false);
+
+      const handler = createTestHandler();
+      initAndLoad(handler);
+
+      handler({ type: "run" });
+
+      const stateEvents = posted.filter((e) => e.type === "state");
+      expect(stateEvents.length).toBeGreaterThanOrEqual(1);
+      expect(stateEvents[stateEvents.length - 1]).toMatchObject({
+        type: "state",
+        tick: 100,
+        halted: true,
+        running: false,
+        haltReason: "breakpoint",
+      });
+      // Should NOT schedule another iteration
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("stops when no progress (tick unchanged)", () => {
+      mockBridge.run_slice.mockReturnValue(0);
+
+      const handler = createTestHandler();
+      initAndLoad(handler);
+
+      handler({ type: "run" });
+
+      const stateEvents = posted.filter((e) => e.type === "state");
+      expect(stateEvents.length).toBeGreaterThanOrEqual(1);
+      expect(stateEvents[stateEvents.length - 1]).toMatchObject({
+        type: "state",
+        running: false,
+        halted: false,
+      });
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("schedules next iteration on normal progress", () => {
+      mockBridge.run_slice.mockReturnValue(500_000);
+
+      const handler = createTestHandler();
+      initAndLoad(handler);
+
+      handler({ type: "run" });
+
+      // Normal progress: should schedule next iteration via setTimeout
+      expect(vi.getTimerCount()).toBe(1);
+    });
+
+    it("drains UART on halt", () => {
+      mockBridge.run_slice.mockReturnValue(100);
+      mockBridge.is_halted.mockReturnValue(true);
+      mockBridge.drain_uart0_tx_string.mockReturnValue("final output");
+
+      const handler = createTestHandler();
+      initAndLoad(handler);
+
+      handler({ type: "run" });
+
+      expect(posted).toContainEqual({ type: "uart", data: "final output" });
     });
   });
 });
