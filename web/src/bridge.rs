@@ -2,6 +2,13 @@ use essiun_rp_pico::PicoSystem;
 use essiun_rp2040::system::Rp2040System;
 use essiun_xiao_rp2040::XiaoRp2040System;
 
+/// Result of `run_slice`: returned to JS in a single boundary crossing.
+pub(crate) struct RunSliceResult {
+    pub tick: u64,
+    pub halted: bool,
+    pub led_on: Option<bool>,
+}
+
 /// Board identifier, parsed from string input.
 #[derive(Clone, Copy)]
 enum Board {
@@ -106,6 +113,23 @@ impl BoardSystem {
         executed
     }
 
+    /// Run emulation for up to `max_ticks` virtual ticks, using the board's
+    /// optimized `run_until` loop (no per-step enum dispatch).
+    ///
+    /// Returns a `RunSliceResult` with the final state.
+    pub fn run_slice(&mut self, max_ticks: u64) -> RunSliceResult {
+        let limit = essiun_core::time::Tick(self.current_tick() + max_ticks);
+        match self {
+            BoardSystem::Pico(s) => s.run_until(limit),
+            BoardSystem::XiaoRp2040(s) => s.run_until(limit),
+        }
+        RunSliceResult {
+            tick: self.current_tick(),
+            halted: self.is_halted(),
+            led_on: self.led_on(),
+        }
+    }
+
     pub fn is_halted(&self) -> bool {
         match self {
             BoardSystem::Pico(s) => s.is_halted(),
@@ -190,6 +214,23 @@ mod tests {
         // Without loaded firmware, step may or may not advance depending on
         // reset vector behavior, but should not panic.
         let _ = result;
+    }
+
+    #[test]
+    fn run_slice_advances_tick() {
+        let mut sys = BoardSystem::new("pico").unwrap();
+        let result = sys.run_slice(100);
+        // Without loaded firmware, tick may or may not advance depending on
+        // reset vector behavior, but result.tick must match current_tick.
+        assert_eq!(result.tick, sys.current_tick());
+    }
+
+    #[test]
+    fn run_slice_returns_led_state() {
+        let mut sys = BoardSystem::new("pico").unwrap();
+        let result = sys.run_slice(10);
+        // LED should be defined for Pico
+        assert!(result.led_on.is_some());
     }
 
     #[test]

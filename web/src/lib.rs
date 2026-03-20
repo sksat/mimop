@@ -3,6 +3,22 @@ mod bridge;
 use bridge::BoardSystem;
 use wasm_bindgen::prelude::*;
 
+/// Result of `run_slice`, exposed to JS via wasm_bindgen.
+#[wasm_bindgen]
+pub struct RunSliceResultJs {
+    pub tick: f64,
+    pub halted: bool,
+    led_on: Option<bool>,
+}
+
+#[wasm_bindgen]
+impl RunSliceResultJs {
+    #[wasm_bindgen(getter)]
+    pub fn led_on(&self) -> Option<bool> {
+        self.led_on
+    }
+}
+
 /// Browser-facing emulator bridge.
 ///
 /// Thin `#[wasm_bindgen]` wrapper over `BoardSystem` (pure Rust).
@@ -47,6 +63,18 @@ impl EmulatorBridge {
     /// Returns the number of steps actually executed.
     pub fn step_batch(&mut self, n: u32) -> u32 {
         self.system.step_batch(n)
+    }
+
+    /// Run emulation for up to `max_ticks` virtual ticks using the board's
+    /// optimized loop. Returns tick, halted, and led_on in a single call,
+    /// minimizing JS-WASM boundary crossings.
+    pub fn run_slice(&mut self, max_ticks: f64) -> RunSliceResultJs {
+        let result = self.system.run_slice(max_ticks as u64);
+        RunSliceResultJs {
+            tick: result.tick as f64,
+            halted: result.halted,
+            led_on: result.led_on,
+        }
     }
 
     /// Whether the CPU has halted (BKPT, undefined instruction, etc.).

@@ -1,11 +1,20 @@
 import type { WorkerCommand, WorkerEvent, SpeedTarget } from "./protocol";
 import { computeNextBatch } from "./speed-control";
 
+/** Result of run_slice: returned from WASM in a single boundary crossing. */
+export interface RunSliceResult {
+  tick: number;
+  halted: boolean;
+  led_on: boolean | undefined;
+  free(): void;
+}
+
 /** Minimal interface for the EmulatorBridge (for testability). */
 export interface EmulatorBridgeLike {
   load_elf(data: Uint8Array): void;
   step_one(): boolean;
   step_batch(n: number): number;
+  run_slice(max_ticks: number): RunSliceResult;
   is_halted(): boolean;
   halt_reason(): string | undefined;
   current_tick(): number;
@@ -40,6 +49,8 @@ export function createHandler(
   let lastSpeedTick = 0;
   // State update throttle (independent from speed measurement)
   let lastStateWallTime = 0;
+  // Track tick from previous iteration for delta calculation
+  let lastIterationTick = 0;
   // Cached sysClkHz — immutable after init, no need to cross boundary repeatedly
   let cachedSysClkHz = 125_000_000;
 
@@ -63,14 +74,17 @@ export function createHandler(
     if (!emu || !running) return;
 
     const wallBefore = performance.now();
-    const tickBefore = emu.current_tick();
-
-    const executed = emu.step_batch(batchSize);
+    // run_slice returns tick, halted, led_on in a single WASM call
+    const result = emu.run_slice(batchSize);
+    const tickAfter = result.tick;
+    const sliceHalted = result.halted;
+    const sliceLedOn = result.led_on;
+    result.free();
 
     const wallAfter = performance.now();
     const wallElapsed = wallAfter - wallBefore;
-    // Read current_tick once — step_batch returns scheduler steps, not tick delta
-    const tickAfter = emu.current_tick();
+    const ticksExecuted = tickAfter - lastIterationTick;
+    lastIterationTick = tickAfter;
 
     // Measure actual speed every ~500ms
     let speed: number | undefined;
@@ -84,14 +98,33 @@ export function createHandler(
       lastSpeedTick = tickAfter;
     }
 
-    // Stop on halt
-    const halted = executed === 0 || emu.is_halted();
-    if (halted) {
+    // Stop if no progress (e.g. no firmware loaded, or stuck)
+    if (ticksExecuted <= 0 && !sliceHalted) {
       running = false;
       drainUart();
       post({
         type: "state",
-        ...readState(),
+        tick: tickAfter,
+        ledOn: sliceLedOn,
+        halted: false,
+        haltReason: undefined,
+        running: false,
+        speed,
+        targetSpeed,
+      });
+      return;
+    }
+
+    // Stop on halt
+    if (sliceHalted) {
+      running = false;
+      drainUart();
+      post({
+        type: "state",
+        tick: tickAfter,
+        ledOn: sliceLedOn,
+        halted: true,
+        haltReason: emu.halt_reason(),
         running: false,
         speed,
         targetSpeed,
@@ -105,7 +138,10 @@ export function createHandler(
       drainUart();
       post({
         type: "state",
-        ...readState(),
+        tick: tickAfter,
+        ledOn: sliceLedOn,
+        halted: false,
+        haltReason: undefined,
         running: true,
         speed,
         targetSpeed,
@@ -116,7 +152,7 @@ export function createHandler(
     // Schedule next iteration with pacing
     const next = computeNextBatch({
       wallElapsedMs: wallElapsed,
-      ticksExecuted: tickAfter - tickBefore,
+      ticksExecuted,
       sysClkHz: cachedSysClkHz,
       targetSpeed,
       currentBatchSize: batchSize,
@@ -168,6 +204,7 @@ export function createHandler(
         lastSpeedWallTime = now;
         lastStateWallTime = now;
         lastSpeedTick = emu.current_tick();
+        lastIterationTick = lastSpeedTick;
         runIteration();
         break;
       }

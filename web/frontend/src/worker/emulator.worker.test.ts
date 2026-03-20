@@ -6,6 +6,7 @@ interface MockBridge {
   load_elf: ReturnType<typeof vi.fn>;
   step_one: ReturnType<typeof vi.fn>;
   step_batch: ReturnType<typeof vi.fn>;
+  run_slice: ReturnType<typeof vi.fn>;
   is_halted: ReturnType<typeof vi.fn>;
   halt_reason: ReturnType<typeof vi.fn>;
   current_tick: ReturnType<typeof vi.fn>;
@@ -21,6 +22,12 @@ function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
     load_elf: vi.fn(),
     step_one: vi.fn(() => true),
     step_batch: vi.fn((n: number) => n),
+    run_slice: vi.fn((_max_ticks: number) => ({
+      tick: 0,
+      halted: false,
+      led_on: undefined as boolean | undefined,
+      free: vi.fn(),
+    })),
     is_halted: vi.fn(() => false),
     halt_reason: vi.fn(() => undefined as string | undefined),
     current_tick: vi.fn(() => 0),
