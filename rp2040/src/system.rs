@@ -616,7 +616,26 @@ impl Rp2040System {
     }
 
     fn check_pending_irqs_for_core(&mut self, core_id: usize) {
-        // Read WFE sleeping flag before mutable borrow of cpu/nvic
+        let nvic = if core_id == 0 {
+            &self.core0.nvic
+        } else {
+            &self.core1.nvic
+        };
+        if nvic.pending() == 0 {
+            return;
+        }
+        // Pending IRQs exist — delegate to cold path for exception entry.
+        // Reborrow `self` so the compiler doesn't complain about the split borrow above.
+        self.enter_pending_exception(core_id);
+    }
+
+    /// Handle pending IRQs: exception entry, WFE wake, event signaling.
+    ///
+    /// Separated from `check_pending_irqs_for_core` so that this heavy code
+    /// stays out of `step_one`'s inlined hot path, stabilizing code layout.
+    #[cold]
+    #[inline(never)]
+    fn enter_pending_exception(&mut self, core_id: usize) {
         let was_wfe_sleeping = if core_id == 0 {
             self.core0.is_wfe_sleeping()
         } else {
@@ -628,9 +647,6 @@ impl Rp2040System {
         } else {
             (&mut self.core1.cpu, &mut self.core1.nvic)
         };
-        if nvic.pending() == 0 {
-            return;
-        }
         let current_priority = nvic.execution_priority();
         let primask = cpu.primask;
 
