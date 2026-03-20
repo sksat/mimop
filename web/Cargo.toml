@@ -20,7 +20,7 @@ essiun-testkit = { path = "../testkit" }
 wasm-bindgen-test = "0.3"
 
 [package.metadata.wasm-pack.profile.release]
-# --enable-bulk-memory-opt requires binaryen >= 118.
-# wasm-pack's bundled wasm-opt is v117 and doesn't support it;
-# a system-installed wasm-opt (binaryen >= 118) must be on PATH.
-wasm-opt = ["-O3", "--enable-bulk-memory-opt"]
+# --enable-bulk-memory-opt and --enable-nontrapping-float-to-int require
+# binaryen >= 118. wasm-pack's bundled wasm-opt is v117 and doesn't
+# support them; a system-installed wasm-opt (binaryen >= 118) must be on PATH.
+wasm-opt = ["-O3", "--enable-bulk-memory-opt", "--enable-nontrapping-float-to-int"]
