@@ -38,6 +38,10 @@ export function createHandler(
   // Speed measurement state
   let lastSpeedWallTime = 0;
   let lastSpeedTick = 0;
+  // State update throttle (independent from speed measurement)
+  let lastStateWallTime = 0;
+  // Cached sysClkHz — immutable after init, no need to cross boundary repeatedly
+  let cachedSysClkHz = 125_000_000;
 
   function readState() {
     return {
@@ -63,27 +67,42 @@ export function createHandler(
 
     const executed = emu.step_batch(batchSize);
 
-    drainUart();
-
     const wallAfter = performance.now();
     const wallElapsed = wallAfter - wallBefore;
-    const ticksExecuted = emu.current_tick() - tickBefore;
+    // Read current_tick once — step_batch returns scheduler steps, not tick delta
+    const tickAfter = emu.current_tick();
 
     // Measure actual speed every ~500ms
     let speed: number | undefined;
     const wallSinceLastMeasure = wallAfter - lastSpeedWallTime;
     if (wallSinceLastMeasure >= 500) {
-      const tickDelta = emu.current_tick() - lastSpeedTick;
-      const sysClkHz = emu.sys_clk_hz();
-      const virtualSec = tickDelta / sysClkHz;
+      const tickDelta = tickAfter - lastSpeedTick;
+      const virtualSec = tickDelta / cachedSysClkHz;
       const wallSec = wallSinceLastMeasure / 1000;
       speed = wallSec > 0 ? virtualSec / wallSec : undefined;
       lastSpeedWallTime = wallAfter;
-      lastSpeedTick = emu.current_tick();
+      lastSpeedTick = tickAfter;
     }
 
-    // Post state at ~20Hz (every 50ms)
-    if (wallSinceLastMeasure >= STATE_INTERVAL_MS || speed !== undefined) {
+    // Stop on halt
+    const halted = executed === 0 || emu.is_halted();
+    if (halted) {
+      running = false;
+      drainUart();
+      post({
+        type: "state",
+        ...readState(),
+        running: false,
+        speed,
+        targetSpeed,
+      });
+      return;
+    }
+
+    // Post state + drain UART at ~20Hz (every 50ms), or immediately on speed update
+    const wallSinceLastState = wallAfter - lastStateWallTime;
+    if (wallSinceLastState >= STATE_INTERVAL_MS || speed !== undefined) {
+      drainUart();
       post({
         type: "state",
         ...readState(),
@@ -91,26 +110,14 @@ export function createHandler(
         speed,
         targetSpeed,
       });
-    }
-
-    // Stop on halt
-    if (executed === 0 || emu.is_halted()) {
-      running = false;
-      post({
-        type: "state",
-        ...readState(),
-        running: false,
-        speed: undefined,
-        targetSpeed,
-      });
-      return;
+      lastStateWallTime = wallAfter;
     }
 
     // Schedule next iteration with pacing
     const next = computeNextBatch({
       wallElapsedMs: wallElapsed,
-      ticksExecuted,
-      sysClkHz: emu.sys_clk_hz(),
+      ticksExecuted: tickAfter - tickBefore,
+      sysClkHz: cachedSysClkHz,
       targetSpeed,
       currentBatchSize: batchSize,
     });
@@ -123,7 +130,8 @@ export function createHandler(
       case "init": {
         try {
           emu = createEmulator(cmd.board);
-          post({ type: "init_done", sysClkHz: emu.sys_clk_hz() });
+          cachedSysClkHz = emu.sys_clk_hz();
+          post({ type: "init_done", sysClkHz: cachedSysClkHz });
         } catch (e) {
           post({ type: "error", message: String(e) });
         }
@@ -156,7 +164,9 @@ export function createHandler(
         if (!emu || running) break;
         running = true;
         batchSize = DEFAULT_BATCH_SIZE;
-        lastSpeedWallTime = performance.now();
+        const now = performance.now();
+        lastSpeedWallTime = now;
+        lastStateWallTime = now;
         lastSpeedTick = emu.current_tick();
         runIteration();
         break;
@@ -169,6 +179,7 @@ export function createHandler(
           timerId = null;
         }
         if (emu) {
+          drainUart();
           post({
             type: "state",
             ...readState(),

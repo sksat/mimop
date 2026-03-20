@@ -1,19 +1,13 @@
 import { readFileSync } from "fs";
 import { fileURLToPath } from "url";
-import { dirname, join } from "path";
+import { dirname, join, resolve } from "path";
+import { createRequire } from "module";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
 
-// Load WASM module
-const wasmPath = join(__dirname, "pkg", "essiun_wasm_bg.wasm");
-const jsPath = join(__dirname, "pkg", "essiun_wasm_bg.js");
-
-const { __wbg_set_wasm, EmulatorBridge } = await import(jsPath);
-const wasmBytes = readFileSync(wasmPath);
-const wasmModule = await WebAssembly.instantiate(wasmBytes, {
-  "./essiun_wasm_bg.js": await import(jsPath),
-});
-__wbg_set_wasm(wasmModule.instance.exports);
+// Load WASM module via Node.js target build
+const { EmulatorBridge } = require(resolve(__dirname, "pkg-node", "essiun_wasm.js"));
 
 // Load firmware
 const elfPath = join(__dirname, "..", "rp2040", "tests", "firmware", "blink_simple.elf");
