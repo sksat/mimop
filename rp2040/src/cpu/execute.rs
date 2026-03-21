@@ -138,34 +138,21 @@ pub fn execute_decoded<Ctx, B: BusAccessor<Ctx>>(
     insn: &DecodedInsn,
     width: u32,
 ) -> Result<(), CpuError> {
-    execute_insn(state, bus, ctx, insn)?;
-    if !is_pc_modifying(insn) {
+    if execute_insn(state, bus, ctx, insn)? {
         state.pc = state.pc.wrapping_add(width);
     }
     Ok(())
 }
 
-/// Returns true if the instruction modifies PC directly.
-fn is_pc_modifying(insn: &DecodedInsn) -> bool {
-    match insn {
-        DecodedInsn::BranchCond { .. }
-        | DecodedInsn::BranchUncond { .. }
-        | DecodedInsn::Bl { .. }
-        | DecodedInsn::Bx { .. }
-        | DecodedInsn::Blx { .. }
-        | DecodedInsn::Pop { pc: true, .. } => true,
-        // High register ops can target PC (R15)
-        DecodedInsn::AddRegHigh { rd, .. } | DecodedInsn::MovRegHigh { rd, .. } => *rd == 15,
-        _ => false,
-    }
-}
-
+/// Execute the instruction. Returns `Ok(true)` when the caller should
+/// advance PC (fallthrough), `Ok(false)` when the instruction already
+/// set PC (branches, BX, POP with PC, high-register ops targeting R15).
 fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
     state: &mut CpuState,
     bus: &mut B,
     ctx: &Ctx,
     insn: &DecodedInsn,
-) -> Result<(), CpuError> {
+) -> Result<bool, CpuError> {
     match *insn {
         // === Shift (immediate) ===
         DecodedInsn::LslImm { rd, rm, imm5 } => {
@@ -446,6 +433,7 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             let result = rd_val.wrapping_add(rm_val);
             if rd == 15 {
                 state.pc = result & !1;
+                return Ok(false);
             } else {
                 state.write_reg(rd, result);
             }
@@ -475,6 +463,7 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             };
             if rd == 15 {
                 state.pc = value & !1;
+                return Ok(false);
             } else {
                 state.write_reg(rd, value);
             }
@@ -678,12 +667,16 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
                 addr = addr.wrapping_add(4);
             }
             state.set_sp(addr);
+            if pc {
+                return Ok(false);
+            }
         }
 
         // === Branch ===
         DecodedInsn::BranchUncond { imm11 } => {
             // PC = architectural_pc + imm11 = (pc + 4) + offset
             state.pc = state.architectural_pc().wrapping_add(imm11 as u32);
+            return Ok(false);
         }
         DecodedInsn::BranchCond { cond, imm8 } => {
             let taken = eval_condition(cond, &state.apsr);
@@ -693,11 +686,13 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
                 // Not taken: advance past this 16-bit instruction
                 state.pc = state.pc.wrapping_add(2);
             }
+            return Ok(false);
         }
         DecodedInsn::Bl { offset } => {
             // LR = address of next instruction | 1 (Thumb bit)
             state.lr = state.pc.wrapping_add(4) | 1;
             state.pc = state.architectural_pc().wrapping_add(offset as u32);
+            return Ok(false);
         }
         DecodedInsn::Bx { rm } => {
             let addr = state.read_reg(rm);
@@ -710,12 +705,14 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
                 // Clear Thumb bit for PC
                 state.pc = addr & !1;
             }
+            return Ok(false);
         }
         DecodedInsn::Blx { rm } => {
             let next = state.pc.wrapping_add(2) | 1;
             let addr = state.read_reg(rm);
             state.lr = next;
             state.pc = addr & !1;
+            return Ok(false);
         }
 
         // === Misc ===
@@ -763,7 +760,7 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             return Err(CpuError::UndefinedInstruction { halfword });
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]
