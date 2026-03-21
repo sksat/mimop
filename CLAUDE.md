@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-essiun is a browser-based RP2040 emulator written in Rust, compiled to WebAssembly. Initially targeting Raspberry Pi Pico, with support for other RP2040 boards (Seeeduino XIAO RP2040 etc.) and future multi-SoC expansion. The design document ([DESIGN.md](DESIGN.md), written in Japanese) is the primary source of truth for architecture and specifications.
+essiun is a browser-based multi-architecture microcontroller emulator written in Rust, compiled to WebAssembly. Supports RP2040 (Raspberry Pi Pico, Seeeduino XIAO RP2040) and AVR/ATmega328P (Arduino UNO). The design document ([DESIGN.md](DESIGN.md), written in Japanese) is the primary source of truth for architecture and specifications.
 
 ## Development Principles
 
@@ -20,16 +20,17 @@ essiun is a browser-based RP2040 emulator written in Rust, compiled to WebAssemb
 
 ### System Layers
 
-1. **Emulation Core** — RP2040 SoC emulator (WebAssembly), interpreter-based initially
-2. **Board Profile** — Static board definition (Pico, Seeeduino XIAO RP2040, etc.), fixed wiring baked in at build time
-3. **External Circuit** — User-defined GPIO connections compiled to a connection table at runtime
+1. **Emulation Core** — SoC emulators (RP2040, ATmega328P) compiled to WebAssembly, interpreter-based initially
+2. **Board Profile** — Static board definition (Pico, XIAO RP2040, Arduino UNO, etc.), fixed wiring baked in at build time
+3. **External Circuit** — User-defined GPIO connections compiled to a connection table at runtime (SoC-agnostic, GPIO count parameterized)
 4. **Frontend UI** — Browser-based circuit editor, waveform display (Phase W)
 5. **Hardware Backend** — probe-rs/DAP integration for real hardware (Phase G)
 
 ### Key Abstractions
 
-- **`BusAccessor` trait** — Bus fabric abstraction. `SimpleBus` (single-core) → `ArbitratedBus` (dual-core). Enables mock bus injection in tests.
-- **Global Scheduler** — Virtual-time event queue across CPU, PIO, timers, DMA, UART. Each subsystem owns its `next_due_time`. Tie-breaking order: CPU → DMA.
+- **`BoardSystem` trait** — Board-level observation API shared by CLI, WASM bridge, and tests. SoC internals are not exposed. See DESIGN.md §10.3.
+- **`BusAccessor` trait** — Bus fabric abstraction. Generic over context type (`Ctx`). RP2040: `SimpleBus`/`ArbitratedBus`. AVR: `Atmega328pBus`. Enables mock bus injection in tests.
+- **Global Scheduler** — Virtual-time event queue. `SubsystemKey(u8)` newtype for deterministic tie-breaking. Each subsystem owns its `next_due_time`.
 - **Local Scheduler** — Per-subsystem internal scheduling (e.g., PIO block's 4 state machines).
 - **JS-WASM boundary** — Minimize crossings: ring buffers (WASM→JS), command queues (JS→WASM). Keep execution loops inside WASM.
 
@@ -70,7 +71,15 @@ cargo run -p essiun-cli -- run firmware.elf --trace --steps 100
 cargo run -p essiun-cli -- check firmware.elf --timeout 5000 --expect-reg r0=42 --expect-no-halt
 ```
 
-Supports ELF, raw binary (`--load-addr`), and UF2 input formats.
+Supports ELF, raw binary (`--load-addr`), and UF2 input formats. Use `--board` to select the target board:
+
+```bash
+# RP2040 (default)
+cargo run -p essiun-cli -- run firmware.elf --board pico
+
+# AVR / Arduino UNO
+cargo run -p essiun-cli -- run firmware.elf --board arduino-uno
+```
 
 ## Code Quality Checks
 

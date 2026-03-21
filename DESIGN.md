@@ -1,6 +1,6 @@
-# essiun: RP2040 Browser Emulator Design Doc
+# essiun: マルチアーキテクチャ マイコンエミュレータ Design Doc
 
-*ブラウザベースの RP2040 エミュレータ、簡易回路 UI、実機連携、テスト戦略の設計*
+*ブラウザベースのマイコンエミュレータ (RP2040, AVR/ATmega328P)、簡易回路 UI、実機連携、テスト戦略の設計*
 
 ## 1. 背景と問題設定
 
@@ -59,7 +59,7 @@ RP2040 で性能ボトルネックになりやすいのは「回路規模」よ�
 ### 4.1 システム全体のレイヤ
 
 - Frontend UI layer: ブラウザ上の回路 UI、波形表示、状態表示、設定管理。
-- Emulation core: WebAssembly で動く SoC エミュレータ本体。現在は RP2040 を対象とし、将来的に他の SoC への拡張も視野に入れる。
+- Emulation core: WebAssembly で動く SoC エミュレータ本体。RP2040 と ATmega328P (AVR) をサポートし、BoardSystem trait で統一的にアクセスする。
 - Board profile layer: Pico、Seeeduino XIAO RP2040 など、固定配線と固定デバイスを定義する静的ボードプロファイル。ボードプロファイルを差し替えることで複数のボードに対応する。
 - External circuit layer: ユーザーが UI で接続する GPIO 周辺デバイス群。
 - Hardware backend: 実機を使う場合の probe-rs 連携バックエンド。
@@ -275,13 +275,231 @@ VSCode からの flash と debug は、可能な限り probe-rs の既存機能�
 
 この構造であれば、フロントエンドは変えてもバックエンドを大きく変えずに済む。
 
-## 10. マルチ SoC への拡張展望
+## 10. マルチアーキテクチャ対応
 
-現在は RP2040 に特化しているが、SoC 層とボード層の明確な分離により、将来的に他の SoC もサポート可能な構造を目指す。
+### 10.1 方針
 
-- SoC 共通の抽象化（BusAccessor trait 等）は既に存在しており、新しい SoC を追加する際の基盤となる。
-- 外部回路モデル (essiun-circuit) は現在 GPIO 0-29 (RP2040 の 30 本) を前提として固定している。マルチ SoC 対応時には GPIO 数のパラメータ化が必要になる。
-- 具体的な SoC の追加は需要に応じて判断する。現時点では RP2040 の完成度を優先し、マルチ SoC 対応の設計・実装は着手しない。
+essiun は RP2040 専用エミュレータから、複数の MCU アーキテクチャをサポートする汎用マイコンエミュレータへ拡張する。最初の追加対象は AVR アーキテクチャ (ATmega328P SoC / Arduino UNO ボード)。
+
+SoC 共通の抽象化（BusAccessor trait、仮想時間スケジューラ等）は既に core/ クレートに存在しており、新しい SoC を追加する際の基盤となる。RP2040 固有の概念（WriteKind APB エイリアス、SubsystemId enum 等）は rp2040/ クレートに移動し、core/ を SoC 非依存に保つ。
+
+### 10.2 クレート構造
+
+```
+essiun/
+  core/           # SoC 非依存の抽象化 (BusAccessor, BoardSystem trait, 仮想時間, トレース)
+  rp2040/         # RP2040 SoC エミュレーション (Cortex-M0+ CPU, バス, ペリフェラル)
+  rp-pico/        # Raspberry Pi Pico ボードプロファイル
+  xiao-rp2040/    # Seeeduino XIAO RP2040 ボードプロファイル
+  atmega328p/     # ATmega328P SoC エミュレーション (AVR CPU + SoC ペリフェラル)
+  arduino-uno/    # Arduino UNO ボードプロファイル
+  circuit/        # SoC 非依存の外部回路モデル
+  cli/            # CLI ツール (全ボード対応)
+  testkit/        # テストインフラ (全アーキテクチャ対応)
+  web/bindings/   # WASM ブリッジ (全ボード対応)
+  web/src/        # React フロントエンド
+```
+
+依存方向: `core/ ← rp2040/ ← rp-pico/`, `core/ ← atmega328p/ ← arduino-uno/`, `circuit/` は SoC 非依存。
+
+### 10.3 BoardSystem trait (観測 API)
+
+CLI、WASM ブリッジ、テストが共通して使うボードレベルのインターフェース。SoC 内部構造 (`soc()`, `soc_mut()` 等) は公開せず、外部から観測可能な API のみを定義する。
+
+```rust
+/// ボードレベルの共通インターフェース。
+/// CLI、WASM ブリッジ、テストハーネスが共通して使用する。
+/// SoC 内部への直接アクセスは提供しない (観測 API のみ)。
+pub trait BoardSystem {
+    /// ファームウェアをロード。ELF フォーマット。
+    /// 内部で SoC リセット → ELF パース → メモリ書き込み → エントリポイント設定を行う。
+    /// アーキテクチャ判定 (EM_ARM / EM_AVR) は実装側で行う。
+    fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String>;
+
+    /// 1 スケジューラステップを実行。進捗があれば true を返す。
+    fn step_one(&mut self) -> bool;
+
+    /// 指定 tick まで実行。halt 時は早期リターン。
+    fn run_until(&mut self, limit: Tick);
+
+    /// システムが halt 状態か。
+    fn is_halted(&self) -> bool;
+
+    /// halt 理由 (halt していなければ None)。
+    fn halt_reason(&self) -> Option<&str>;
+
+    /// 現在の仮想 tick。
+    fn current_tick(&self) -> Tick;
+
+    /// システムクロック周波数 (Hz)。RP2040: 125MHz, ATmega328P: 16MHz。
+    fn sys_clk_hz(&self) -> u64;
+
+    /// UART TX バッファをドレイン。index でポートを選択。
+    /// RP2040: 0=UART0, 1=UART1。ATmega328P: 0=USART0。
+    /// 範囲外の index は空 Vec を返す。
+    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8>;
+
+    /// LED 状態の取得。ボード依存の LED 構成を返す。
+    fn led_states(&self) -> LedStates;
+
+    /// GPIO 出力状態のスナップショット (MCU ピン番号ベース)。
+    fn gpio_output_state(&self) -> GpioSnapshot;
+
+    /// デバッグサマリ文字列 (レジスタダンプ等)。フォーマットはアーキテクチャ依存。
+    fn debug_summary(&self) -> String;
+
+    /// プロファイリングカウンタの JSON 文字列。フォーマットは SoC 依存。
+    fn profile_json(&self) -> String;
+}
+```
+
+#### 共通データ型
+
+```rust
+/// ファームウェアロード結果。アーキテクチャ非依存。
+pub struct LoadResult {
+    /// ロードされたセグメント数。
+    pub segments_loaded: usize,
+    /// ロードされた総バイト数。
+    pub bytes_loaded: usize,
+    /// エントリポイントアドレス。ARM: リセットベクタ, AVR: 0x0000。
+    pub entry_point: u32,
+}
+
+/// GPIO 出力状態のスナップショット。MCU ピン番号ベースのビットマスク。
+/// ボードピン番号 (D0-D13 等) へのマッピングはボードクレートが担当。
+pub struct GpioSnapshot {
+    /// 出力値ビットマスク (bit N = GPIO N の出力レベル)。
+    pub output: u32,
+    /// 出力イネーブルビットマスク (bit N = GPIO N が出力モード)。
+    pub output_enable: u32,
+    /// この SoC の GPIO ピン数。RP2040: 30, ATmega328P: 23。
+    pub pin_count: u8,
+}
+
+/// LED 状態。ボード固有の LED 構成を表現する。
+pub enum LedStates {
+    /// LED なし。
+    None,
+    /// 単一 LED (Pico: GPIO25, Arduino UNO: D13/PB5)。
+    Single { on: bool },
+    /// RGB LED (XIAO RP2040: GPIO17/16/25, active-low)。
+    Rgb { red: bool, green: bool, blue: bool },
+}
+```
+
+#### 責務境界
+
+| 層 | 責務 | 例 |
+|---|---|---|
+| core/ BoardSystem trait | 観測 API 定義 | `led_states()`, `gpio_output_state()` |
+| SoC クレート | MCU レベルのエミュレーション | `Atmega328pSystem::step_one()` |
+| ボードクレート | ボード固有の配線・LED マッピング | `ArduinoUnoSystem::led_states()` → PB5 を参照 |
+| circuit/ | 外部回路モデル (MCU ピン番号ベース) | `GpioConnectionTable::compile(gpio_count: 23)` |
+| CLI / WASM bridge | ユーザーインターフェース | BoardSystem trait 経由でアクセス |
+
+### 10.4 ピン番号の扱い
+
+MCU 内部のピン番号とボード上のピン番号は別概念として扱う。
+
+- **circuit クレート内部**: MCU ピン番号を使用。RP2040 は GPIO0-29 (30本)、ATmega328P は PB0-7/PC0-6/PD0-7 を 0-22 に線形マッピング (23本)。
+- **ボードクレート**: ボードピン番号 (Arduino UNO: D0-D13, A0-A5) から MCU ピン番号への静的マッピングを提供。
+- **UI 表示**: ボードクレートのマッピングを使い、ユーザーにはボードピン番号で表示。
+
+GPIO 数は `GpioConnectionTable::compile(gpio_count)` でパラメータ化し、SoC ごとに異なるピン数に対応する。
+
+### 10.5 Harvard vs von Neumann アーキテクチャ
+
+RP2040 (ARM Cortex-M0+) は von Neumann アーキテクチャで、命令とデータが同一アドレス空間にある。AVR は Harvard アーキテクチャで、プログラムメモリ (Flash) とデータメモリ (SRAM) が独立したアドレス空間を持つ。
+
+- **BusAccessor trait**: データバスにのみ使用する。AVR でもデータメモリアクセス (SRAM, I/O レジスタ) に BusAccessor を使う。
+- **命令フェッチ**: AVR では Flash の FlatMemory から直接読み取る (BusAccessor 経由ではない)。ARM では BusAccessor 経由。
+- **LPM/ELPM**: Flash からのデータ読み取り命令。CPU エグゼキュータ内で Flash に直接アクセスする。
+- **SPM**: Flash 書き込み命令。初期フェーズではサポートしない。
+- **BusAccessor のアドレス型**: u32 のまま。AVR の 16-bit アドレスは u32 にゼロ拡張。
+
+### 10.6 CPU trait を作らない判断
+
+ARM Cortex-M0+ と AVR は根本的に異なる (命令フェッチ方式、例外/割り込みモデル、可視レジスタセット、サイクルモデル)。薄い共通 CPU trait に押し込むと、設計が悪化する。抽象化ポイントは BoardSystem trait (ボードレベル) に置く。
+
+### 10.7 ATmega328P SoC 仕様
+
+#### メモリマップ
+
+- **Flash (プログラムメモリ)**: 32KB (0x0000-0x3FFF, ワードアドレス)。命令フェッチ用。
+- **データメモリ**:
+  - 0x0000-0x001F: レジスタファイル (R0-R31, CPU ステートへの直接アクセス)
+  - 0x0020-0x005F: I/O レジスタ (IN/OUT 命令で 0x00-0x3F としてもアクセス可能)
+  - 0x0060-0x00FF: 拡張 I/O レジスタ (STS/LDS でのみアクセス)
+  - 0x0100-0x08FF: SRAM (2KB)
+- **EEPROM**: 1KB (初期フェーズではサポートしない)
+
+#### CPU
+
+- 8-bit RISC、32 汎用レジスタ (R0-R31)
+- PC: ワードアドレス (16-bit で ATmega328P は十分)
+- SP: SPH:SPL (16-bit)、スタックは下方成長
+- SREG: I|T|H|S|V|N|Z|C
+- 命令セット: ~130 命令、16-bit 幅が基本。JMP, CALL, LDS, STS は 32-bit (2 ワード)。
+- サイクルカウントは条件依存: 分岐成立/不成立、skip 命令の次命令サイズ (16-bit vs 32-bit)、メモリアクセスで異なる。
+
+#### ペリフェラル (段階的実装)
+
+| ペリフェラル | Phase | I/O アドレス |
+|---|---|---|
+| GPIO (PORTB/C/D) | AVR-2 | PINx/DDRx/PORTx (0x23-0x2B) |
+| USART0 (TX のみ) | AVR-2 | UDR0(0xC6), UCSR0A/B/C, UBRR0 |
+| 割り込みエントリ/リターン | AVR-2 | SREG.I, ベクタテーブル |
+| Timer0 (8-bit) | AVR-4 | TCCR0A/B, TCNT0, OCR0A/B, TIMSK0, TIFR0 |
+| Timer1 (16-bit) | AVR-4 | TCCR1A/B, TCNT1, OCR1A/B, ICR1, TIMSK1, TIFR1 |
+| Timer2 (8-bit, async) | AVR-4 | 同上パターン |
+| USART0 RX | AVR-5 | 既存レジスタの RX 側 |
+| SPI | AVR-5 | SPCR, SPSR, SPDR |
+| TWI (I2C) | AVR-5 | TWCR, TWSR, TWDR, TWAR, TWBR |
+| ADC (6ch) | AVR-5 | ADMUX, ADCSRA, ADCH/ADCL |
+| EEPROM | AVR-5 | EEARH/L, EEDR, EECR |
+
+#### GPIO モデル
+
+AVR の GPIO は RP2040 の `resolved_gpio` とは異なるモデル:
+
+- DDRx: 方向レジスタ (1=出力, 0=入力)
+- PORTx: 出力値 (出力モード時) / プルアップイネーブル (入力モード時)
+- PINx: 入力読み取り。書き込み時は write-1-to-toggle (PORTx のビットをトグル)
+
+FUNCSEL マルチプレクサは存在しない。各ピンの機能はペリフェラルのイネーブルビットで制御される。
+
+#### 割り込みモデル
+
+- 固定ベクタテーブル: Flash の先頭から配置。ATmega328P は Flash 32KB (> 8KB) のため、各ベクタスロットは 2 ワード幅 (JMP 命令)。8KB 以下の AVR デバイスでは 1 ワード (RJMP) だが、ATmega328P には該当しない。
+- SREG.I: グローバル割り込みイネーブル。
+- 割り込みエントリ: PC を push (2バイト)、SREG.I をクリア、ベクタアドレスへジャンプ。レイテンシは最小 4 サイクル。
+- RETI: PC を pop、SREG.I をセット。
+- 優先度: ベクタ番号が小さいほど高優先度。ネストなし (SREG.I が自動クリアされるため)。
+
+### 10.8 Arduino UNO ボード仕様
+
+- SoC: ATmega328P @ 16MHz
+- Flash: 32KB (うち bootloader 領域 0.5KB、optiboot)
+- SRAM: 2KB
+- EEPROM: 1KB
+- デジタルピン: D0-D13 (14本)
+- アナログピン: A0-A5 (6本、デジタル I/O としても使用可)
+- オンボード LED: D13 (PB5)
+- リセットボタン: あり
+- USB-シリアル: ATmega16U2 (エミュレーション対象外、USART0 の TX/RX を直接観測)
+
+#### ピンマッピング (D番号 → MCU ピン)
+
+| ボードピン | MCU ポート | MCU ピン番号 (線形: PB=0-7, PC=8-14, PD=15-22) |
+|---|---|---|
+| D0-D7 | PD0-PD7 | 15-22 |
+| D8-D13 | PB0-PB5 | 0-5 |
+| A0-A5 | PC0-PC5 | 8-13 |
+
+#### Bootloader 方針
+
+初期フェーズでは optiboot bootloader はエミュレーションしない。bare-metal AVR ELF を Flash に直接ロードし、RESET ベクタ (Flash 0x0000) から起動する。optiboot エミュレーションは将来の Phase で対応する。
 
 ## 11. CLI ツール
 
@@ -426,11 +644,19 @@ Property Based Test は、エミュレータのような状態機械に特に有
 ```
 A → B → ┬─ C ✓ ──────────────────── H (観測系拡張)
          ├─ D ✓ → E ✓ → W (Web UI)
-         │        └─ M (マルチボード)
+         │        └─ M (マルチボード RP2040)
          ├─ F (2コア)
          ├─ G (probe-rs/DAP backend)
          └─ P (性能最適化)
                                       I (USB) ← B
+
+AVR 系 (RP2040 と並行可能):
+  AVR-0 (core/ リファクタ) ← E
+  AVR-1 (AVR CPU コア) ← AVR-0
+  AVR-2 (ATmega328P SoC) ← AVR-1
+  AVR-3 (Arduino UNO ボード + CLI/WASM 統合) ← AVR-2, W
+  AVR-4 (Timer 割り込み) ← AVR-2
+  AVR-5 (ペリフェラル拡充) ← AVR-2
 ```
 
 ### 14.2 完了済みフェーズ
@@ -454,9 +680,15 @@ A → B → ┬─ C ✓ ──────────────────�
 |---|---|---|---|
 | G | probe-rs/DAP backend: companion service、DAP server、VSCode launch 設定生成 | (SoC 非依存) | F, W, M |
 | W | Web UI: 回路エディタ、WASM ブリッジ、Sim/Hardware mode 切替 | E | F, G, M |
-| M | マルチボード: 単純な RP2040 ボード (Seeeduino XIAO RP2040 等) | D | F, G, W |
+| M | マルチボード RP2040: 単純な RP2040 ボード (Seeeduino XIAO RP2040 等) | D | F, G, W |
 | H | 観測系拡張: capture/export は W 非依存、waveform view は W 依存。Sim mode のみ対象 | C | I |
 | I | USB デバイスエミュレーション (CDC、HID 等)。ROM フルブートのサポート | B | H |
+| AVR-0 | core/ リファクタリング: SubsystemKey newtype、WriteKind 移動、BoardSystem trait、GPIO_COUNT パラメータ化、ProfileCounters 汎化 | E | F, G, W |
+| AVR-1 | AVR CPU コア: AvrCpuState、命令デコーダ (~130 命令)、エグゼキュータ、TOML フィクスチャテスト | AVR-0 | F, M |
+| AVR-2 | ATmega328P SoC: Harvard メモリマップ、GPIO (PORTB/C/D)、USART0 TX、割り込みエントリ/リターン、Atmega328pSystem | AVR-1 | F, M |
+| AVR-3 | Arduino UNO ボード + CLI/WASM 統合: ArduinoUnoSystem、ボード SVG、フロントエンド対応 | AVR-2, W | F, M |
+| AVR-4 | Timer: Timer0 (8-bit)、Timer1 (16-bit)、Timer2 (8-bit)、タイマー割り込み | AVR-2 | AVR-3, AVR-5 |
+| AVR-5 | ペリフェラル拡充: USART0 RX、SPI、TWI、ADC、EEPROM、Intel HEX サポート | AVR-2 | AVR-3, AVR-4 |
 
 ### 14.5 補足
 
@@ -465,6 +697,9 @@ A → B → ┬─ C ✓ ──────────────────�
 - Phase M の初期スコープは単純な RP2040 ボード。CYW43 経由 LED 等の複雑なボードは後回し。
 - Phase H の実機 waveform capture は非目標。probe-rs だけでは高速 GPIO waveform は取れないため、H は Sim mode のみを対象とする。
 - Phase P はインタプリタ最適化から着手し、§12 に記載の手法を段階的に適用する。
+- AVR-0 は RP2040 フェーズと並行して着手可能。core/ のリファクタリングは既存テストを通すことを前提とする。
+- AVR-1 ～ AVR-5 は RP2040 の F/P/G/W と完全に並行可能。AVR 系と RP2040 系は独立して進められる。
+- AVR-3 のフロントエンド統合は Phase W (Web UI) の進捗に依存する。CLI 統合は W に非依存。
 
 重要なのは、性能最適化より先に、正しさを検証できるループを閉じることである。テスト基盤が整えば、AI Agent による実装も小さな差分に分解しやすくなる。
 
@@ -502,7 +737,9 @@ A → B → ┬─ C ✓ ──────────────────�
 - Phase C の GPIO 関連スコープ: IO_BANK0 の FUNCSEL のみ使用する。IO override (OUTOVER, OEOVER, INOVER, IRQOVER) および PADS_BANK0 の電気特性は Phase C の非目標とする。
 - CLI ツールは Phase B と同時期にテスト補助ツールとして導入する。ブラウザ UI の代替ではなく、テスト・CI 向けの軽量ハーネスとして位置づける。入力形式は ELF、raw バイナリ、UF2 に対応する。v1 では CLI フラグベースの簡易アサーションとし、将来 Event / TraceDiff が成熟した段階で fixture 駆動に移行する。
 - ボードプロファイルは差し替え可能な構造とし、Pico 以外の RP2040 ボードにも対応する。
-- 将来的に RP2040 以外の SoC への拡張も視野に入れるが、現時点では RP2040 の完成度を優先する。
+- RP2040 以外の SoC として ATmega328P (AVR) を追加し、Arduino UNO ボードをサポートする。§10 参照。
+- マルチアーキテクチャ対応の抽象化ポイントは BoardSystem trait (ボードレベル)。CPU trait は作らない。§10.6 参照。
+- RP2040 固有の概念 (WriteKind, SubsystemId enum) は rp2040/ クレートに移動し、core/ を SoC 非依存に保つ。
 - 実装フェーズは直列順ではなく依存関係に基づき、並行着手可能なフェーズを明示する。
 - probe-rs 連携はバックエンド開発 (companion/DAP) に限定し、Hardware mode の UI 統合は Web UI フェーズで行う。
 - デコードキャッシュは direct-mapped (4096 エントリ、PC >> 1 でインデックス) とする。SRAM への書き込み検出時に全エントリを無効化する（保守的だが実装が単純で安全）。
