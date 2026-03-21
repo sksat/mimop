@@ -68,6 +68,9 @@ description: |
 - ホットスポットを効果が大きい順にランク付けする
 - ユーザーに最適化候補を提示し、どれから着手するか確認する
 - 1つ選んだら、そのコードを読んで最適化方針を決める
+- **nice-friend に相談**: 方針を決めたら nice-friend skill で外部レビューを受ける。
+  特にデータ構造変更や分岐追加を伴う最適化は、layout 感度やサイズ肥大化の
+  リスクを事前に指摘してもらう
 
 ### Phase 3: TDD で最適化
 
@@ -98,13 +101,20 @@ description: |
 4. 改善が有意（5%以上）であれば、perf regression テストの閾値更新を検討する。
    `rp2040/tests/perf_regression.rs` の `budget_ms()` や `min_steps_per_sec()` を調整。
 
-### Phase 5: コミット
+### Phase 5: リバート判断
+
+- criterion で before と誤差範囲内（目安 ±数%）なら「効果なし」としてリバートする
+- 悪化は即リバート — コードレイアウト感度による回帰の可能性が高い
+- 効果があっても perf regression テストで回帰が出たらリバート
+
+### Phase 6: コミット
 
 - `cargo fmt && cargo clippy` を確認
+- **code-review**: code-review skill で外部レビューを受ける（CLAUDE.md 必須）
 - 最適化内容、計測結果（before/after）をコミットメッセージに含める
 - 1つの最適化 = 1つのコミット
 
-### Phase 6: 次の最適化へ
+### Phase 7: 次の最適化へ
 
 - Phase 1 に戻り、再度プロファイルを取る（前回のボトルネックが解消されたことを確認）
 - 新しいホットスポットが見つかれば Phase 2 へ
@@ -159,11 +169,15 @@ description: |
 
 | テスト | ファームウェア | 基準比率 | 絶対下限(release) | 検出対象 |
 |---|---|---|---|---|
-| `perf_idle_peripherals` | blink_simple | ≥30% | 5M sps | gpio_dirty, PIO/DMA/Timer idle skip, IRQ settle skip |
-| `perf_timer_irq_active` | timer_irq | ≥5% | 500k sps | Timer next_due, settle_timer_irqs, NVIC |
-| `perf_pio_active` | pio_blink | ≥5% | 500k sps | PIO active_sm_count, step, gpio resolve |
-| `perf_dma_active` | dma_memcpy | ≥5% | 500k sps | DMA active_count, step_dma, bus access |
-| `throughput_blink_simple_*` | blink_simple | ≥30% | 5M sps | 全体スループット (100k, 1M) |
+| `throughput_blink_simple_500k` | blink_simple | ≥50% | 30M sps | 全体スループット |
+| `throughput_blink_simple_2m` | blink_simple | ≥50% | 30M sps | 持続スループット |
+| `perf_idle_peripherals` | blink_simple | ≥50% | 30M sps | gpio_dirty, PIO/DMA/Timer idle skip, IRQ settle skip |
+| `perf_timer_irq_active` | timer_irq | ≥40% | 25M sps | Timer next_due, settle_timer_irqs, NVIC |
+| `perf_pio_active` | pio_blink | ≥8% | 7M sps | PIO active_sm_count, step, gpio resolve |
+| `perf_dma_active` | dma_memcpy | ≥40% | 25M sps | DMA active_count, step_dma, bus access |
+| `perf_dualcore_idle` | dualcore_idle | ≥30% | 15M sps | dual-core overhead, has_prior_sram_owner skip |
+| `perf_dualcore_contention` | dualcore_contention | ≥0.3% | 300k sps | CPU1 snapshot+rollback |
+| `perf_decode_cache_thrash` | decode_thrash | ≥35% | 15M sps | decode cache miss penalty |
 
 ## WASM パフォーマンス計測
 
@@ -216,10 +230,32 @@ web/bench_browser.sh
 | DMA has_irq_enabled キャッシュ | ~23 | ~0% |
 | PIO active_sm_count | ~20 | -14% |
 | **decode cache** | **~14** | **-34%** |
+| Tick advance_one (unchecked) | ~14 | ~0% (profile 3.7% だが layout 相殺) |
+| CPU1 snapshot conditional | ~14 | ~0% (single-core ベンチには効果なし) |
+| **is_pc_modifying 除去** | **~13** | **-5〜10%** |
+
+### 失敗した最適化と教訓
+
+効果がなかった・逆効果だった最適化は、同じ轍を踏まないために記録する。
+
+| 試みた最適化 | 結果 | 教訓 |
+|---|---|---|
+| contention tracking 条件スキップ | ±0% | hot path への分岐追加は layout shift で相殺される。「分岐を減らす」のではなく「コードを減らす」方向が安全 |
+| BankTracker epoch-based reset | ±0%〜悪化 | `Option<MasterId>` (1B) → `BankEntry{master, epoch}` (8B) で配列 6B→48B に肥大化。アルゴリズム改善がキャッシュ効率低下で帳消し |
+| find_memory top-nibble dispatch | ~0% | 既にコンパイラが最適化していたパス。プロファイル上のホットスポットが必ずしも最適化可能とは限らない |
 
 ### コードレイアウト感度に関する注意
 
 LTO + codegen-units=1 環境では、`step_one` へのコード追加（分岐の追加、メソッド追加等）が
 命令キャッシュアラインメントを変え、無関係な箇所に大幅な性能回帰を引き起こすことがある。
 例: PioBlock に `has_enabled_sm()` を追加しただけで 25ns → 32ns に悪化（+28%）。
-対策: 変更は必ず criterion で効果を検証し、悪化した場合は即リバートする。
+
+#### 対策の優先順位
+
+1. **コードを減らす方向の最適化を優先する**: 二重 dispatch 除去、不要な match arm 削除など。
+   コード量が減ればレイアウト感度は改善方向に働く
+2. **データ構造のサイズを変えない**: 構造体サイズの増加はキャッシュ効率を直接悪化させる。
+   フィールド追加は必ずサイズ影響を確認する
+3. **分岐追加は最後の手段**: `if guard { fast_path } else { slow_path }` パターンは
+   アルゴリズム的には正しくても、layout shift で効果が相殺されることが多い
+4. **変更は必ず criterion で検証し、悪化したら即リバート**
