@@ -254,7 +254,7 @@ impl Rp2040System {
         // Snapshot CpuState and exception depth before execution for rollback.
         // Bank ownership is NOT snapshotted: partial writes persist in SRAM, so
         // their bank ownership must be kept to prevent DMA from overwriting them.
-        let snapshot = if core_id != 0 {
+        let snapshot = if core_id != 0 && self.bus.has_prior_sram_owner() {
             Some((self.core1.cpu.clone(), self.core1.active_exception_depth()))
         } else {
             None

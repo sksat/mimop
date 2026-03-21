@@ -250,6 +250,14 @@ impl BankTracker {
         self.stalled_masters[Self::master_index(master)]
     }
 
+    /// Returns true if any SRAM bank has been claimed this tick.
+    /// Must be called before CPU1 execution — when false, contention
+    /// is impossible (no prior master wrote to SRAM this tick).
+    #[inline]
+    pub fn has_prior_sram_owner(&self) -> bool {
+        self.owners.iter().any(|o| o.is_some())
+    }
+
     /// Clear per-master stall flags.
     pub fn clear_stalled(&mut self) {
         self.stalled_masters = [false; 3];
@@ -357,6 +365,14 @@ impl ArbitratedBus {
     /// Check if the given master was stalled (lost contention) this tick.
     pub fn was_stalled(&self, master: &MasterId) -> bool {
         self.tracker.is_stalled(master)
+    }
+
+    /// Returns true if any SRAM bank has been claimed this tick.
+    /// Must be called before CPU1 execution — when false, contention
+    /// is impossible (no prior master wrote to SRAM this tick).
+    #[inline]
+    pub fn has_prior_sram_owner(&self) -> bool {
+        self.tracker.has_prior_sram_owner()
     }
 
     /// Clear per-master stall flags. Called before each master's step.
@@ -709,5 +725,46 @@ mod tests {
 
         tracker.reset();
         assert!(!tracker.is_stalled(&MasterId::Cpu1));
+    }
+
+    // === has_prior_sram_owner tests ===
+
+    #[test]
+    fn has_prior_sram_owner_empty() {
+        let tracker = BankTracker::default();
+        assert!(!tracker.has_prior_sram_owner());
+    }
+
+    #[test]
+    fn has_prior_sram_owner_after_access() {
+        let mut tracker = BankTracker::default();
+        tracker.record_access(0x20000000, &MasterId::Cpu0);
+        assert!(tracker.has_prior_sram_owner());
+    }
+
+    #[test]
+    fn has_prior_sram_owner_after_reset() {
+        let mut tracker = BankTracker::default();
+        tracker.record_access(0x20000000, &MasterId::Cpu0);
+        tracker.reset();
+        assert!(!tracker.has_prior_sram_owner());
+    }
+
+    #[test]
+    fn has_prior_sram_owner_non_sram() {
+        let mut tracker = BankTracker::default();
+        // XIP address should NOT create bank ownership
+        tracker.record_access(0x10000000, &MasterId::Cpu0);
+        assert!(!tracker.has_prior_sram_owner());
+    }
+
+    #[test]
+    fn arbitrated_bus_has_prior_sram_owner() {
+        let mut bus = ArbitratedBus::new();
+        assert!(!bus.has_prior_sram_owner());
+        bus.write32(&MasterId::Cpu0, 0x20000000, 42).unwrap();
+        assert!(bus.has_prior_sram_owner());
+        bus.reset_banks();
+        assert!(!bus.has_prior_sram_owner());
     }
 }
