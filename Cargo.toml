@@ -7,7 +7,7 @@ members = [
     "rp-pico",
     "rp2040",
     "testkit",
-    "web",
+    "web/bindings",
     "xiao-rp2040",
 ]
 

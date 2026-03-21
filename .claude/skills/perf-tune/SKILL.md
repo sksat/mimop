@@ -203,10 +203,10 @@ web/bench_browser.sh
 | `Cargo.toml` | `[profile.profiling]` 定義 |
 | `rp2040/benches/step.rs` | criterion ベンチマーク |
 | `rp2040/tests/perf_regression.rs` | パフォーマンス回帰テスト |
-| `web/build-wasm.sh` | WASM ビルドスクリプト |
-| `web/bench_wasm.mjs` | WASM ベンチマーク (Node.js) |
+| `web/bindings/build-wasm.sh` | WASM ビルドスクリプト |
+| `web/bindings/bench_wasm.mjs` | WASM ベンチマーク (Node.js) |
 | `web/bench_browser.sh` | ブラウザベンチマーク (Playwright) |
-| `web/frontend/e2e/bench.spec.ts` | ブラウザベンチマーク本体 |
+| `web/e2e/bench.spec.ts` | ブラウザベンチマーク本体 |
 
 ## 過去の最適化履歴
 

@@ -9,7 +9,7 @@
     "skipLibCheck": true,
     "baseUrl": ".",
     "paths": {
-      "essiun-wasm": ["../pkg/essiun_wasm.d.ts"]
+      "essiun-wasm": ["./bindings/pkg/essiun_wasm.d.ts"]
     },
 
     /* Bundler mode */

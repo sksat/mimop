@@ -7,16 +7,16 @@ edition = "2024"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-essiun-core = { path = "../core" }
-essiun-rp2040 = { path = "../rp2040" }
-essiun-rp-pico = { path = "../rp-pico" }
-essiun-xiao-rp2040 = { path = "../xiao-rp2040" }
-essiun-circuit = { path = "../circuit" }
+essiun-core = { path = "../../core" }
+essiun-rp2040 = { path = "../../rp2040" }
+essiun-rp-pico = { path = "../../rp-pico" }
+essiun-xiao-rp2040 = { path = "../../xiao-rp2040" }
+essiun-circuit = { path = "../../circuit" }
 wasm-bindgen = "0.2"
 console_error_panic_hook = "0.1"
 
 [dev-dependencies]
-essiun-testkit = { path = "../testkit" }
+essiun-testkit = { path = "../../testkit" }
 wasm-bindgen-test = "0.3"
 
 [package.metadata.wasm-pack.profile.release]
