@@ -137,8 +137,8 @@ fn throughput_blink_simple_500k() {
     assert_perf(
         "blink_simple_500k",
         sps,
-        0.30,
-        5_000_000.0, // 5M steps/sec absolute floor
+        0.80,
+        30_000_000.0, // 30M steps/sec absolute floor
         "Check: overall emulation throughput.",
     );
 }
@@ -153,8 +153,8 @@ fn throughput_blink_simple_2m() {
     assert_perf(
         "blink_simple_2m",
         sps,
-        0.30,
-        5_000_000.0,
+        0.80,
+        30_000_000.0,
         "Check: sustained throughput, possible cache effects.",
     );
 }
@@ -174,8 +174,8 @@ fn perf_idle_peripherals() {
     assert_perf(
         "idle_peripherals",
         sps,
-        0.30,
-        5_000_000.0,
+        0.80,
+        30_000_000.0,
         "Check: gpio_dirty, PIO/DMA/Timer idle skips, IRQ settle guards.",
     );
 }
@@ -191,8 +191,8 @@ fn perf_timer_irq_active() {
     assert_perf(
         "timer_irq",
         sps,
-        0.10,
-        500_000.0, // 500k steps/sec absolute floor
+        0.60,
+        25_000_000.0,
         "Check: Timer next_due, settle_timer_irqs, NVIC check_pending.",
     );
 }
@@ -208,8 +208,8 @@ fn perf_pio_active() {
     assert_perf(
         "pio_blink",
         sps,
-        0.05,
-        500_000.0,
+        0.12,
+        7_000_000.0,
         "Check: PIO active_sm_count, step, gpio_dirty resolve.",
     );
 }
@@ -225,8 +225,8 @@ fn perf_dma_active() {
     assert_perf(
         "dma_memcpy",
         sps,
-        0.10,
-        500_000.0,
+        0.60,
+        25_000_000.0,
         "Check: DMA active_count, step_dma, bus access.",
     );
 }
