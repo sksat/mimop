@@ -103,7 +103,7 @@ test.describe("XIAO RP2040 Emulator", () => {
     fileChooserPromise = page.waitForEvent("filechooser");
     await page.getByText("Drop ELF file here").click();
     fileChooser = await fileChooserPromise;
-    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "store42.elf"));
+    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "minimal.elf"));
 
     await expect(page.getByText("0 ticks")).toBeVisible();
   });

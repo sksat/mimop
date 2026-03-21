@@ -30,22 +30,11 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings -A clippy::too_many_arguments
       - run: cargo test --workspace
       - name: Build test firmware ELFs
-        run: |
-          cd rp2040/tests/firmware
-          arm-none-eabi-as -mcpu=cortex-m0plus -mthumb blink_simple.s -o blink_simple.o
-          arm-none-eabi-ld -T minimal.ld blink_simple.o -o blink_simple.elf
-          arm-none-eabi-as -mcpu=cortex-m0plus -mthumb blink_toggle.s -o blink_toggle.o
-          arm-none-eabi-ld -T minimal.ld blink_toggle.o -o blink_toggle.elf
-          arm-none-eabi-as -mcpu=cortex-m0plus -mthumb dma_uart_tx_startup.s -o dma_uart_tx_startup.o
-          arm-none-eabi-gcc -mcpu=cortex-m0plus -mthumb -nostdlib -ffreestanding -Os -c dma_uart_tx.c -o dma_uart_tx.o
-          arm-none-eabi-ld -T minimal.ld dma_uart_tx_startup.o dma_uart_tx.o -o dma_uart_tx.elf
+        run: make -j -C rp2040/tests/firmware
       - uses: actions/upload-artifact@v7.0.0
         with:
           name: test-firmware
-          path: |
-            rp2040/tests/firmware/blink_simple.elf
-            rp2040/tests/firmware/blink_toggle.elf
-            rp2040/tests/firmware/dma_uart_tx.elf
+          path: rp2040/tests/firmware/*.elf
           retention-days: 1
 
   wasm-build:
