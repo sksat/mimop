@@ -1,7 +1,7 @@
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "../../src/styles/workbench.css";
-import { PicoBoard } from "../../src/components/PicoBoard";
+import { PicoBoard } from "../../src/components/board/Pico";
 
 export function PicoBoardTest() {
   const [ledOn, setLedOn] = useState<boolean | undefined>(undefined);

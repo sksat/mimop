@@ -1,6 +1,6 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
-import { BoardSelector } from "./BoardSelector";
+import { BoardSelector } from "./Selector";
 
 describe("BoardSelector", () => {
   it("renders all board options", () => {

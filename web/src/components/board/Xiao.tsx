@@ -1,7 +1,7 @@
-import type { BoardConfig } from "./BoardRenderer";
-import { BoardRenderer } from "./BoardRenderer";
-import type { LedRgb } from "../worker/protocol";
-import xiaoSvgRaw from "../assets/board-xiao-rp2040.svg?raw";
+import type { BoardConfig } from "./Renderer";
+import { BoardRenderer } from "./Renderer";
+import type { LedRgb } from "../../worker/protocol";
+import xiaoSvgRaw from "../../assets/board-xiao-rp2040.svg?raw";
 
 interface XiaoBoardProps {
   ledOn: boolean | undefined;

@@ -1,5 +1,5 @@
-import type { Board } from "../wasm";
-import { BOARDS } from "../boards";
+import type { Board } from "../../wasm";
+import { BOARDS } from "../../boards";
 
 interface BoardSelectorProps {
   board: Board;

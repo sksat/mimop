@@ -6,9 +6,9 @@ import { ElfLoader } from "./components/ElfLoader";
 import { Controls } from "./components/Controls";
 import { UartTerminal } from "./components/UartTerminal";
 import { StatusBar } from "./components/StatusBar";
-import { BoardSelector } from "./components/BoardSelector";
-import { PicoBoard } from "./components/PicoBoard";
-import { XiaoBoard } from "./components/XiaoBoard";
+import { BoardSelector } from "./components/board/Selector";
+import { PicoBoard } from "./components/board/Pico";
+import { XiaoBoard } from "./components/board/Xiao";
 import { useEmulatorWorker } from "./hooks/useEmulatorWorker";
 
 export default function App() {

@@ -1,6 +1,6 @@
-import type { BoardConfig } from "./BoardRenderer";
-import { BoardRenderer } from "./BoardRenderer";
-import picoBoardSvgRaw from "../assets/board-rp-pico.svg?raw";
+import type { BoardConfig } from "./Renderer";
+import { BoardRenderer } from "./Renderer";
+import picoBoardSvgRaw from "../../assets/board-rp-pico.svg?raw";
 
 interface PicoBoardProps {
   ledOn: boolean | undefined;

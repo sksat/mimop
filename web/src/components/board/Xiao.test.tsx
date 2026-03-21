@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, it, expect } from "vitest";
-import { XiaoBoard } from "./XiaoBoard";
+import { XiaoBoard } from "./Xiao";
 
 describe("XiaoBoard", () => {
   it("renders the board with pin labels", () => {
