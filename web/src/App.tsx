@@ -1,13 +1,24 @@
+import { useState, useCallback } from "react";
 import "./styles/workbench.css";
+import type { Board } from "./wasm";
+import { getBoardInfo, loadSavedBoard, saveBoard } from "./boards";
 import { ElfLoader } from "./components/ElfLoader";
 import { Controls } from "./components/Controls";
 import { UartTerminal } from "./components/UartTerminal";
 import { StatusBar } from "./components/StatusBar";
+import { BoardSelector } from "./components/BoardSelector";
 import { PicoBoard } from "./components/PicoBoard";
+import { XiaoBoard } from "./components/XiaoBoard";
 import { useEmulatorWorker } from "./hooks/useEmulatorWorker";
 
 export default function App() {
-  const emu = useEmulatorWorker("pico");
+  const [board, setBoard] = useState<Board>(loadSavedBoard);
+  const emu = useEmulatorWorker(board);
+
+  const handleBoardChange = useCallback((newBoard: Board) => {
+    saveBoard(newBoard);
+    setBoard(newBoard);
+  }, []);
 
   if (!emu.wasmReady) {
     return <div className="loading-screen">Initializing emulator</div>;
@@ -19,10 +30,15 @@ export default function App() {
         <h1 className="workbench-title">
           <span aria-hidden="true">&gt;</span> essiun
         </h1>
+        <BoardSelector
+          board={board}
+          onChange={handleBoardChange}
+          disabled={emu.running}
+        />
       </div>
 
       <StatusBar
-        board="Raspberry Pi Pico"
+        board={getBoardInfo(board).displayName}
         halted={emu.halted}
         haltReason={emu.haltReason}
         running={emu.running}
@@ -31,7 +47,11 @@ export default function App() {
 
       <div className="workbench-main">
         <div className="workbench-sidebar">
-          <PicoBoard ledOn={emu.ledOn} />
+          {board === "pico" ? (
+            <PicoBoard ledOn={emu.ledOn} />
+          ) : (
+            <XiaoBoard ledOn={emu.ledOn} />
+          )}
 
           <div className="panel">
             <div className="panel-label">Load Firmware</div>

@@ -10,9 +10,33 @@ interface PicoWBoardProps {
 // GP23, GP24, GP25, GP29 are used internally by CYW43 and not exposed
 // but they are not on the pin header anyway (GP23/24/25/29 were never on headers)
 // The physical pinout is identical to Pico
+function picoWLedTransform(svg: string): string {
+  const glowCircles =
+    '<circle cx="251.98" cy="119.74" r="25" fill="rgba(0,255,68,0.12)" />' +
+    '<circle cx="251.98" cy="119.74" r="16" fill="rgba(0,255,68,0.25)" />' +
+    '<circle cx="251.98" cy="119.74" r="10" fill="rgba(0,255,68,0.5)" />';
+  const ledGlow =
+    "fill:#66ff99;filter:drop-shadow(0 0 8px rgba(0,255,68,1)) drop-shadow(0 0 18px rgba(0,255,68,0.9)) drop-shadow(0 0 35px rgba(0,255,68,0.6)) drop-shadow(0 0 60px rgba(0,255,68,0.3))";
+  return svg.replace(
+    '<circle class="cls-20"',
+    `${glowCircles}<circle class="cls-20" style="${ledGlow}" r="7"`,
+  );
+}
+
 const PICO_W_CONFIG: BoardConfig = {
   svgRaw: picoWBoardSvgRaw,
   ledLabel: "WL_GPIO0 LED",
+  ledSvgTransform: picoWLedTransform,
+  pinLayout: {
+    viewBox: "0 0 720 1000",
+    startY: 61.76,
+    spacing: 46.59,
+    left: { x: 20, width: 128 },
+    right: { x: 573, width: 128 },
+    fontSize: 14,
+    labelHeight: 24,
+    showPinNumbers: true,
+  },
   leftPins: [
     { pin: 1, label: "GP0", color: "gpio" },
     { pin: 2, label: "GP1", color: "gpio" },

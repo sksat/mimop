@@ -31,19 +31,7 @@ export function StatusBar({
   }
 
   return (
-    <div
-      className="status-bar"
-      style={{
-        display: "flex",
-        justifyContent: "space-between",
-        alignItems: "center",
-        padding: "4px 8px",
-        backgroundColor: "#222",
-        borderRadius: 4,
-        fontSize: 13,
-        fontFamily: "monospace",
-      }}
-    >
+    <div className="status-bar">
       <span>Board: {board}</span>
       <span style={{ color: statusColor }}>{status}</span>
     </div>

@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 260" width="400" height="260">
+  <defs>
+    <linearGradient id="pcb-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1a1a1e"/>
+      <stop offset="100%" stop-color="#111114"/>
+    </linearGradient>
+    <linearGradient id="usb-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#999"/>
+      <stop offset="100%" stop-color="#777"/>
+    </linearGradient>
+  </defs>
+
+  <!-- USB-C connector -->
+  <rect x="155" y="0" width="90" height="20" rx="4" fill="url(#usb-grad)" stroke="#666" stroke-width="1"/>
+  <rect x="163" y="3" width="74" height="14" rx="3" fill="#555" stroke="#444" stroke-width="0.5"/>
+  <rect x="185" y="6" width="30" height="8" rx="2" fill="#333"/>
+
+  <!-- PCB body -->
+  <rect x="100" y="16" width="200" height="230" rx="6" fill="url(#pcb-grad)" stroke="#555" stroke-width="1.5"/>
+
+  <!-- Castellated pads - left (7 pads) -->
+  <g id="left-pads">
+    <rect x="94" y="42" width="14" height="16" rx="3" fill="#c5a744" stroke="#b89830" stroke-width="0.5"/>
+    <rect x="94" y="68" width="14" height="16" rx="3" fill="#c5a744" stroke="#b89830" stroke-width="0.5"/>
+    <rect x="94" y="94" width="14" height="16" rx="3" fill="#c5a744" stroke="#b89830" stroke-width="0.5"/>
+    <rect x="94" y="120" width="14" height="16" rx="3" fill="#c5a744" stroke="#b89830" stroke-width="0.5"/>
+    <rect x="94" y="146" width="14" height="16" rx="3" fill="#c5a744" stroke="#b89830" stroke-width="0.5"/>
+    <rect x="94" y="172" width="14" height="16" rx="3" fill="#c5a744" stroke="#b89830" stroke-width="0.5"/>
+    <rect x="94" y="198" width="14" height="16" rx="3" fill="#c5a744" stroke="#b89830" stroke-width="0.5"/>
+  </g>
+
+  <!-- Castellated pads - right (7 pads) -->
+  <g id="right-pads">
+    <rect x="292" y="42" width="14" height="16" rx="3" fill="#c5a744" stroke="#b89830" stroke-width="0.5"/>
+    <rect x="292" y="68" width="14" height="16" rx="3" fill="#c5a744" stroke="#b89830" stroke-width="0.5"/>
+    <rect x="292" y="94" width="14" height="16" rx="3" fill="#c5a744" stroke="#b89830" stroke-width="0.5"/>
+    <rect x="292" y="120" width="14" height="16" rx="3" fill="#c5a744" stroke="#b89830" stroke-width="0.5"/>
+    <rect x="292" y="146" width="14" height="16" rx="3" fill="#c5a744" stroke="#b89830" stroke-width="0.5"/>
+    <rect x="292" y="172" width="14" height="16" rx="3" fill="#c5a744" stroke="#b89830" stroke-width="0.5"/>
+    <rect x="292" y="198" width="14" height="16" rx="3" fill="#c5a744" stroke="#b89830" stroke-width="0.5"/>
+  </g>
+
+  <!-- Small components around edges (top area, visible above the label) -->
+  <rect x="115" y="28" width="20" height="12" rx="1" fill="#2a2a2e" stroke="#444" stroke-width="0.5"/>
+  <rect x="265" y="28" width="20" height="12" rx="1" fill="#2a2a2e" stroke="#444" stroke-width="0.5"/>
+  <rect x="140" y="30" width="6" height="4" rx="0.5" fill="#2a2a2e" stroke="#444" stroke-width="0.3"/>
+  <rect x="254" y="30" width="6" height="4" rx="0.5" fill="#2a2a2e" stroke="#444" stroke-width="0.3"/>
+
+  <!-- Seeed Studio label (white package - main visible element on front) -->
+  <rect x="128" y="48" width="144" height="120" rx="4" fill="#f0f0e8" stroke="#ddd" stroke-width="0.5"/>
+  <!-- Seeed logo -->
+  <text x="200" y="82" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="bold" fill="#333">seeed</text>
+  <text x="200" y="98" text-anchor="middle" font-family="monospace" font-size="6" fill="#666">Model: XIAO-RP2040</text>
+  <!-- FCC CE marks -->
+  <text x="172" y="140" text-anchor="middle" font-family="serif" font-size="22" font-weight="bold" fill="#888">FC</text>
+  <text x="228" y="140" text-anchor="middle" font-family="serif" font-size="22" font-weight="bold" fill="#888">CE</text>
+
+  <!-- NeoPixel LED (left, below label) -->
+  <rect x="115" y="174" width="14" height="14" rx="1" fill="#222" stroke="#444" stroke-width="0.5"/>
+  <rect x="118" y="177" width="8" height="8" rx="1" fill="#f8f8f0" stroke="#ddd" stroke-width="0.3"/>
+
+  <!-- BOOT button (center bottom) -->
+  <rect x="180" y="196" width="26" height="16" rx="2" fill="#333" stroke="#555" stroke-width="0.5"/>
+  <circle cx="193" cy="204" r="4.5" fill="#444" stroke="#555" stroke-width="0.5"/>
+
+  <!-- Reset button (right of boot) -->
+  <circle cx="248" cy="204" r="5.5" fill="#333" stroke="#555" stroke-width="0.5"/>
+
+  <!-- R LED (bottom-left corner) -->
+  <circle cx="130" cy="228" r="3.5" fill="#442222" stroke="#553333" stroke-width="0.5"/>
+  <text x="130" y="238" text-anchor="middle" font-family="monospace" font-size="5" fill="#666">R</text>
+
+  <!-- B LED (bottom-right corner) -->
+  <circle cx="270" cy="228" r="3.5" fill="#222244" stroke="#333355" stroke-width="0.5"/>
+  <text x="270" y="238" text-anchor="middle" font-family="monospace" font-size="5" fill="#666">B</text>
+
+  <!-- Silkscreen labels on PCB -->
+  <g font-family="monospace" font-size="5.5" fill="#888" opacity="0.7">
+    <text x="112" y="53" text-anchor="start">D0</text>
+    <text x="112" y="79" text-anchor="start">D1</text>
+    <text x="112" y="105" text-anchor="start">D2</text>
+    <text x="112" y="131" text-anchor="start">D3</text>
+    <text x="112" y="157" text-anchor="start">D4</text>
+    <text x="112" y="183" text-anchor="start">D5</text>
+    <text x="112" y="209" text-anchor="start">D6</text>
+    <text x="288" y="53" text-anchor="end">5V</text>
+    <text x="288" y="79" text-anchor="end">GND</text>
+    <text x="288" y="105" text-anchor="end">3V3</text>
+    <text x="288" y="131" text-anchor="end">D10</text>
+    <text x="288" y="157" text-anchor="end">D9</text>
+    <text x="288" y="183" text-anchor="end">D8</text>
+    <text x="288" y="209" text-anchor="end">D7</text>
+  </g>
+</svg>
