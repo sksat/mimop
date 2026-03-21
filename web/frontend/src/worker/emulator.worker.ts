@@ -1,5 +1,7 @@
 import type { WorkerCommand, WorkerEvent, SpeedTarget } from "./protocol";
 import { computeNextBatch } from "./speed-control";
+import type { Scheduler } from "./scheduler";
+import { createMessageChannelScheduler } from "./scheduler";
 
 /** Minimal interface for the EmulatorBridge (for testability). */
 export interface EmulatorBridgeLike {
@@ -35,6 +37,8 @@ export function createHandler(
   let timerId: ReturnType<typeof setTimeout> | null = null;
   let targetSpeed: SpeedTarget = "unlimited";
   let batchSize = DEFAULT_BATCH_SIZE;
+  // Zero-delay scheduler for unlimited mode (bypasses setTimeout ~4ms clamp)
+  const zeroDelayScheduler: Scheduler = createMessageChannelScheduler();
 
   // Speed measurement state
   let lastSpeedWallTime = 0;
@@ -147,7 +151,13 @@ export function createHandler(
       currentBatchSize: batchSize,
     });
     batchSize = next.batchSize;
-    timerId = setTimeout(runIteration, next.sleepMs);
+    // Use MessageChannel for unlimited mode zero-delay scheduling
+    // to bypass the browser's ~4ms setTimeout(0) clamp.
+    if (next.sleepMs === 0 && targetSpeed === "unlimited") {
+      zeroDelayScheduler.schedule(runIteration);
+    } else {
+      timerId = setTimeout(runIteration, next.sleepMs);
+    }
   }
 
   return function handle(cmd: WorkerCommand) {
@@ -204,6 +214,7 @@ export function createHandler(
           clearTimeout(timerId);
           timerId = null;
         }
+        zeroDelayScheduler.cancel();
         if (emu) {
           drainUart();
           post({

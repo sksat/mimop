@@ -240,16 +240,37 @@ describe("emulator worker message handler", () => {
       expect(vi.getTimerCount()).toBe(0);
     });
 
-    it("schedules next iteration on normal progress", () => {
+    it("schedules next iteration on normal progress (paced mode uses setTimeout)", () => {
       mockBridge.run_slice.mockReturnValue(500_000);
 
       const handler = createTestHandler();
       initAndLoad(handler);
 
+      // Use paced mode so scheduling goes through setTimeout
+      handler({ type: "set_speed", target: 1.0 });
       handler({ type: "run" });
 
-      // Normal progress: should schedule next iteration via setTimeout
+      // Paced mode: should schedule next iteration via setTimeout
       expect(vi.getTimerCount()).toBe(1);
+    });
+
+    it("schedules next iteration on normal progress (unlimited mode uses MessageChannel)", () => {
+      mockBridge.run_slice.mockReturnValue(500_000);
+
+      const handler = createTestHandler();
+      initAndLoad(handler);
+
+      // Default is unlimited — MessageChannel bypasses setTimeout
+      handler({ type: "run" });
+
+      // No setTimeout timer should be pending (MessageChannel used instead)
+      expect(vi.getTimerCount()).toBe(0);
+      // Verify not stopped: no "running: false" state event posted
+      const stateEvents = posted.filter((e) => e.type === "state");
+      const stopped = stateEvents.some(
+        (e) => e.type === "state" && "running" in e && !e.running,
+      );
+      expect(stopped).toBe(false);
     });
 
     it("drains UART on halt", () => {
