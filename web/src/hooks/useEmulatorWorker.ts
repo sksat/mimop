@@ -25,20 +25,6 @@ export function useEmulatorWorker(board: Board) {
   }
 
   useEffect(() => {
-    // Reset all state when board changes to avoid stale UI
-    setWasmReady(false);
-    setLoaded(false);
-    setRunning(false);
-    setHalted(false);
-    setHaltReason(undefined);
-    setTick(0);
-    setSpeed(undefined);
-    setTargetSpeedState("unlimited");
-    setUartOutput("");
-    setLedOn(undefined);
-    setLedRgb(undefined);
-    setError(null);
-
     const worker = new EmulatorWorker();
     workerRef.current = worker;
 

@@ -11,6 +11,10 @@ const FIRMWARE_DIR = path.resolve(
 test.describe("Emulator Web UI", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/");
+    // Ensure Pico is selected (clear any leftover board selection)
+    await page.evaluate(() => localStorage.removeItem("essiun:board"));
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "essiun" })).toBeVisible();
   });
 
   test("shows initial UI with WASM loaded", async ({ page }) => {

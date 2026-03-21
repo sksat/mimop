@@ -11,32 +11,15 @@ import { PicoBoard } from "./components/board/Pico";
 import { XiaoBoard } from "./components/board/Xiao";
 import { useEmulatorWorker } from "./hooks/useEmulatorWorker";
 
-export default function App() {
-  const [board, setBoard] = useState<Board>(loadSavedBoard);
+function Workbench({ board }: { board: Board }) {
   const emu = useEmulatorWorker(board);
-
-  const handleBoardChange = useCallback((newBoard: Board) => {
-    saveBoard(newBoard);
-    setBoard(newBoard);
-  }, []);
 
   if (!emu.wasmReady) {
     return <div className="loading-screen">Initializing emulator</div>;
   }
 
   return (
-    <div className="workbench">
-      <div className="workbench-header">
-        <h1 className="workbench-title">
-          <span aria-hidden="true">&gt;</span> essiun
-        </h1>
-        <BoardSelector
-          board={board}
-          onChange={handleBoardChange}
-          disabled={emu.running}
-        />
-      </div>
-
+    <>
       <StatusBar
         board={getBoardInfo(board).displayName}
         halted={emu.halted}
@@ -79,6 +62,32 @@ export default function App() {
           </div>
         </div>
       </div>
+    </>
+  );
+}
+
+export default function App() {
+  const [board, setBoard] = useState<Board>(loadSavedBoard);
+
+  const handleBoardChange = useCallback((newBoard: Board) => {
+    saveBoard(newBoard);
+    setBoard(newBoard);
+  }, []);
+
+  return (
+    <div className="workbench">
+      <div className="workbench-header">
+        <h1 className="workbench-title">
+          <span aria-hidden="true">&gt;</span> essiun
+        </h1>
+        <BoardSelector
+          board={board}
+          onChange={handleBoardChange}
+          disabled={false}
+        />
+      </div>
+
+      <Workbench key={board} board={board} />
     </div>
   );
 }
