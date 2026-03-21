@@ -22,6 +22,13 @@ impl Tick {
         self.0.checked_add(delta.0).map(Tick)
     }
 
+    /// Hot-path tick increment. Uses wrapping arithmetic — overflow is
+    /// impossible in practice (u64 at 125 MHz = ~4700 years).
+    #[inline]
+    pub fn advance_one(&mut self) {
+        self.0 = self.0.wrapping_add(1);
+    }
+
     /// Compute the elapsed ticks since an earlier tick.
     /// Returns `None` if `earlier` is after `self`.
     pub fn checked_sub(self, earlier: Tick) -> Option<TickDelta> {
@@ -135,6 +142,27 @@ mod tests {
     #[should_panic(expected = "Tick underflow")]
     fn tick_sub_underflow_panics() {
         let _ = Tick(0) - Tick(1);
+    }
+
+    #[test]
+    #[should_panic(expected = "Tick overflow")]
+    fn tick_add_assign_overflow_panics() {
+        let mut t = Tick(u64::MAX);
+        t += TickDelta(1);
+    }
+
+    #[test]
+    fn tick_advance_one() {
+        let mut t = Tick(100);
+        t.advance_one();
+        assert_eq!(t, Tick(101));
+    }
+
+    #[test]
+    fn tick_advance_one_wraps() {
+        let mut t = Tick(u64::MAX);
+        t.advance_one();
+        assert_eq!(t, Tick(0));
     }
 
     #[test]

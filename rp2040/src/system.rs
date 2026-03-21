@@ -1,6 +1,6 @@
 use essiun_core::bus::{BusAccessor, WriteKind};
 use essiun_core::profile::ProfileCounters;
-use essiun_core::time::{Tick, TickDelta};
+use essiun_core::time::Tick;
 
 use crate::bus::{ArbitratedBus, MasterId};
 use crate::core::Core;
@@ -211,7 +211,7 @@ impl Rp2040System {
         self.bus.set_contention_enabled(true);
 
         // Advance time by 1 tick (simplified cycle count)
-        self.current_tick += TickDelta(1);
+        self.current_tick.advance_one();
 
         Some(self.current_tick)
     }
