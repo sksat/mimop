@@ -159,6 +159,16 @@ impl BoardSystem {
         }
     }
 
+    /// Query RGB LED state (XIAO RP2040). Returns `None` for boards without RGB LEDs.
+    pub fn led_rgb(&self) -> Option<(bool, bool, bool)> {
+        match self {
+            BoardSystem::Pico(_) => None,
+            BoardSystem::XiaoRp2040(s) => {
+                Some((s.led_red_on(), s.led_green_on(), s.led_blue_on()))
+            }
+        }
+    }
+
     pub fn debug_summary(&self) -> String {
         self.soc().debug_summary()
     }

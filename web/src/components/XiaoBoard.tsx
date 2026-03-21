@@ -1,9 +1,11 @@
 import type { BoardConfig } from "./BoardRenderer";
 import { BoardRenderer } from "./BoardRenderer";
+import type { LedRgb } from "../worker/protocol";
 import xiaoSvgRaw from "../assets/board-xiao-rp2040.svg?raw";
 
 interface XiaoBoardProps {
   ledOn: boolean | undefined;
+  ledRgb: LedRgb | undefined;
 }
 
 const XIAO_CONFIG: BoardConfig = {
@@ -40,6 +42,40 @@ const XIAO_CONFIG: BoardConfig = {
   bottomPins: [],
 };
 
-export function XiaoBoard({ ledOn }: XiaoBoardProps) {
-  return <BoardRenderer ledOn={ledOn} config={XIAO_CONFIG} />;
+const LED_DEFS = [
+  { key: "R", onColor: "#ff4444", offColor: "#442222" },
+  { key: "G", onColor: "#00ff44", offColor: "#224422" },
+  { key: "B", onColor: "#4488ff", offColor: "#222244" },
+] as const;
+
+export function XiaoBoard({ ledOn, ledRgb }: XiaoBoardProps) {
+  const ledStates = ledRgb
+    ? [ledRgb.r, ledRgb.g, ledRgb.b]
+    : [false, false, false];
+
+  const footer = ledRgb ? (
+    <div className="xiao-led-status">
+      {LED_DEFS.map((led, i) => (
+        <span
+          key={led.key}
+          className="xiao-led-indicator"
+          style={{
+            color: ledStates[i] ? led.onColor : led.offColor,
+            textShadow: ledStates[i]
+              ? `0 0 6px ${led.onColor}, 0 0 12px ${led.onColor}`
+              : "none",
+          }}
+        >
+          {led.key}
+        </span>
+      ))}
+    </div>
+  ) : undefined;
+
+  return (
+    <BoardRenderer
+      ledOn={ledOn}
+      config={{ ...XIAO_CONFIG, boardBadge: footer }}
+    />
+  );
 }

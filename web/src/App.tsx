@@ -50,7 +50,7 @@ export default function App() {
           {board === "pico" ? (
             <PicoBoard ledOn={emu.ledOn} />
           ) : (
-            <XiaoBoard ledOn={emu.ledOn} />
+            <XiaoBoard ledOn={emu.ledOn} ledRgb={emu.ledRgb} />
           )}
 
           <div className="panel">

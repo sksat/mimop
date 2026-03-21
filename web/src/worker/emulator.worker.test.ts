@@ -12,6 +12,9 @@ interface MockBridge {
   current_tick: ReturnType<typeof vi.fn>;
   drain_uart0_tx_string: ReturnType<typeof vi.fn>;
   led_on: ReturnType<typeof vi.fn>;
+  led_red_on: ReturnType<typeof vi.fn>;
+  led_green_on: ReturnType<typeof vi.fn>;
+  led_blue_on: ReturnType<typeof vi.fn>;
   sys_clk_hz: ReturnType<typeof vi.fn>;
   free: ReturnType<typeof vi.fn>;
   debug_summary: ReturnType<typeof vi.fn>;
@@ -28,6 +31,9 @@ function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
     current_tick: vi.fn(() => 0),
     drain_uart0_tx_string: vi.fn(() => ""),
     led_on: vi.fn(() => undefined as boolean | undefined),
+    led_red_on: vi.fn(() => undefined as boolean | undefined),
+    led_green_on: vi.fn(() => undefined as boolean | undefined),
+    led_blue_on: vi.fn(() => undefined as boolean | undefined),
     sys_clk_hz: vi.fn(() => 125_000_000),
     free: vi.fn(),
     debug_summary: vi.fn(() => ""),

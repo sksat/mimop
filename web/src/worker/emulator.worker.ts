@@ -14,6 +14,9 @@ export interface EmulatorBridgeLike {
   current_tick(): number;
   drain_uart0_tx_string(): string;
   led_on(): boolean | undefined;
+  led_red_on(): boolean | undefined;
+  led_green_on(): boolean | undefined;
+  led_blue_on(): boolean | undefined;
   sys_clk_hz(): number;
   free(): void;
 }
@@ -50,10 +53,17 @@ export function createHandler(
   // Cached sysClkHz — immutable after init, no need to cross boundary repeatedly
   let cachedSysClkHz = 125_000_000;
 
+  function readLedRgb() {
+    const r = emu!.led_red_on();
+    if (r === undefined) return undefined;
+    return { r, g: emu!.led_green_on()!, b: emu!.led_blue_on()! };
+  }
+
   function readState() {
     return {
       tick: emu!.current_tick(),
       ledOn: emu!.led_on(),
+      ledRgb: readLedRgb(),
       halted: emu!.is_halted(),
       haltReason: emu!.halt_reason(),
     };
@@ -73,6 +83,7 @@ export function createHandler(
     const tickAfter = emu.run_slice(batchSize);
     const sliceHalted = emu.is_halted();
     const sliceLedOn = emu.led_on();
+    const sliceLedRgb = readLedRgb();
 
     const wallAfter = performance.now();
     const wallElapsed = wallAfter - wallBefore;
@@ -99,6 +110,7 @@ export function createHandler(
         type: "state",
         tick: tickAfter,
         ledOn: sliceLedOn,
+        ledRgb: sliceLedRgb,
         halted: false,
         haltReason: undefined,
         running: false,
@@ -116,6 +128,7 @@ export function createHandler(
         type: "state",
         tick: tickAfter,
         ledOn: sliceLedOn,
+        ledRgb: sliceLedRgb,
         halted: true,
         haltReason: emu.halt_reason(),
         running: false,
@@ -133,6 +146,7 @@ export function createHandler(
         type: "state",
         tick: tickAfter,
         ledOn: sliceLedOn,
+        ledRgb: sliceLedRgb,
         halted: false,
         haltReason: undefined,
         running: true,

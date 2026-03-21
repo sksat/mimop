@@ -96,6 +96,21 @@ impl EmulatorBridge {
         self.system.led_on()
     }
 
+    /// Query red LED state (XIAO RP2040, active-low GPIO17).
+    pub fn led_red_on(&self) -> Option<bool> {
+        self.system.led_rgb().map(|(r, _, _)| r)
+    }
+
+    /// Query green LED state (XIAO RP2040, active-low GPIO16).
+    pub fn led_green_on(&self) -> Option<bool> {
+        self.system.led_rgb().map(|(_, g, _)| g)
+    }
+
+    /// Query blue LED state (XIAO RP2040, active-low GPIO25).
+    pub fn led_blue_on(&self) -> Option<bool> {
+        self.system.led_rgb().map(|(_, _, b)| b)
+    }
+
     /// System clock frequency in Hz (as f64 for JS).
     pub fn sys_clk_hz(&self) -> f64 {
         self.system.sys_clk_hz() as f64

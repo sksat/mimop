@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Board } from "../wasm";
-import type { SpeedTarget, WorkerCommand, WorkerEvent } from "../worker/protocol";
+import type { LedRgb, SpeedTarget, WorkerCommand, WorkerEvent } from "../worker/protocol";
 import EmulatorWorker from "../worker/emulator.worker?worker";
 
 export function useEmulatorWorker(board: Board) {
@@ -15,6 +15,7 @@ export function useEmulatorWorker(board: Board) {
   const [targetSpeed, setTargetSpeedState] = useState<SpeedTarget>("unlimited");
   const [uartOutput, setUartOutput] = useState("");
   const [ledOn, setLedOn] = useState<boolean | undefined>(undefined);
+  const [ledRgb, setLedRgb] = useState<LedRgb | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
 
   const workerRef = useRef<InstanceType<typeof EmulatorWorker> | null>(null);
@@ -35,6 +36,7 @@ export function useEmulatorWorker(board: Board) {
     setTargetSpeedState("unlimited");
     setUartOutput("");
     setLedOn(undefined);
+    setLedRgb(undefined);
     setError(null);
 
     const worker = new EmulatorWorker();
@@ -61,6 +63,7 @@ export function useEmulatorWorker(board: Board) {
         case "state":
           setTick(event.tick);
           setLedOn(event.ledOn);
+          setLedRgb(event.ledRgb);
           setHalted(event.halted);
           setHaltReason(event.haltReason);
           setRunning(event.running);
@@ -78,6 +81,7 @@ export function useEmulatorWorker(board: Board) {
         case "step_done":
           setTick(event.tick);
           setLedOn(event.ledOn);
+          setLedRgb(event.ledRgb);
           setHalted(event.halted);
           setHaltReason(event.haltReason);
           break;
@@ -125,6 +129,7 @@ export function useEmulatorWorker(board: Board) {
     targetSpeed,
     uartOutput,
     ledOn,
+    ledRgb,
     error,
     loadElf,
     run,

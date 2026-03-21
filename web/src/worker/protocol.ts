@@ -10,6 +10,13 @@ export type WorkerCommand =
   | { type: "step" }
   | { type: "set_speed"; target: SpeedTarget };
 
+/** RGB LED state for boards with multiple LEDs (e.g. XIAO RP2040). */
+export interface LedRgb {
+  r: boolean;
+  g: boolean;
+  b: boolean;
+}
+
 /** Events sent from the emulator worker back to the main thread. */
 export type WorkerEvent =
   | { type: "ready" }
@@ -20,6 +27,7 @@ export type WorkerEvent =
       type: "state";
       tick: number;
       ledOn: boolean | undefined;
+      ledRgb?: LedRgb;
       halted: boolean;
       haltReason: string | undefined;
       running: boolean;
@@ -31,6 +39,7 @@ export type WorkerEvent =
       type: "step_done";
       tick: number;
       ledOn: boolean | undefined;
+      ledRgb?: LedRgb;
       halted: boolean;
       haltReason: string | undefined;
     };

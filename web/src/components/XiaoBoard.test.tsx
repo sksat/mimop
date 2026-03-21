@@ -4,7 +4,7 @@ import { XiaoBoard } from "./XiaoBoard";
 
 describe("XiaoBoard", () => {
   it("renders the board with pin labels", () => {
-    render(<XiaoBoard ledOn={undefined} />);
+    render(<XiaoBoard ledOn={undefined} ledRgb={undefined} />);
     expect(screen.getByText("D0/A0")).toBeInTheDocument();
     expect(screen.getByText("D10/MOSI")).toBeInTheDocument();
     expect(screen.getAllByText("3V3").length).toBeGreaterThanOrEqual(1);
@@ -13,12 +13,28 @@ describe("XiaoBoard", () => {
   });
 
   it("renders hide pinout button", () => {
-    render(<XiaoBoard ledOn={undefined} />);
+    render(<XiaoBoard ledOn={undefined} ledRgb={undefined} />);
     expect(screen.getByText("Hide Pinout")).toBeInTheDocument();
   });
 
-  it("does not show LED status when ledOn is undefined", () => {
-    render(<XiaoBoard ledOn={undefined} />);
-    expect(screen.queryByText("LED:")).not.toBeInTheDocument();
+  it("shows RGB LED indicators when ledRgb is provided", () => {
+    render(
+      <XiaoBoard
+        ledOn={undefined}
+        ledRgb={{ r: true, g: false, b: true }}
+      />,
+    );
+    // SVG silkscreen also has "R" and "B" labels, so use getAllByText
+    expect(screen.getAllByText("R").length).toBeGreaterThanOrEqual(2); // SVG + indicator
+    expect(screen.getAllByText("B").length).toBeGreaterThanOrEqual(2);
+    // Check that the indicator spans exist with correct class
+    const indicators = document.querySelectorAll(".xiao-led-indicator");
+    expect(indicators.length).toBe(3);
+  });
+
+  it("does not show RGB indicators when ledRgb is undefined", () => {
+    render(<XiaoBoard ledOn={undefined} ledRgb={undefined} />);
+    const indicators = document.querySelectorAll(".xiao-led-indicator");
+    expect(indicators.length).toBe(0);
   });
 });
