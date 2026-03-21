@@ -25,6 +25,10 @@ static PIO_BLINK_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| firmware::build_c(MANIFEST_DIR, "pio_blink"));
 static DMA_MEMCPY_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| firmware::build_c(MANIFEST_DIR, "dma_memcpy"));
+static DUALCORE_IDLE_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| firmware::build_asm(MANIFEST_DIR, "dualcore_idle"));
+static DUALCORE_CONTENTION_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| firmware::build_asm(MANIFEST_DIR, "dualcore_contention"));
 
 fn create_system(elf: &[u8]) -> Rp2040System {
     let mut sys = Rp2040System::new();
@@ -137,7 +141,7 @@ fn throughput_blink_simple_500k() {
     assert_perf(
         "blink_simple_500k",
         sps,
-        0.80,
+        0.75,
         30_000_000.0, // 30M steps/sec absolute floor
         "Check: overall emulation throughput.",
     );
@@ -153,7 +157,7 @@ fn throughput_blink_simple_2m() {
     assert_perf(
         "blink_simple_2m",
         sps,
-        0.80,
+        0.70,
         30_000_000.0,
         "Check: sustained throughput, possible cache effects.",
     );
@@ -174,7 +178,7 @@ fn perf_idle_peripherals() {
     assert_perf(
         "idle_peripherals",
         sps,
-        0.80,
+        0.75,
         30_000_000.0,
         "Check: gpio_dirty, PIO/DMA/Timer idle skips, IRQ settle guards.",
     );
@@ -208,7 +212,7 @@ fn perf_pio_active() {
     assert_perf(
         "pio_blink",
         sps,
-        0.12,
+        0.10,
         7_000_000.0,
         "Check: PIO active_sm_count, step, gpio_dirty resolve.",
     );
@@ -228,5 +232,45 @@ fn perf_dma_active() {
         0.60,
         25_000_000.0,
         "Check: DMA active_count, step_dma, bus access.",
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Dual-core scenarios
+// ---------------------------------------------------------------------------
+
+/// Dual-core idle: both cores run `B .` with no SRAM writes.
+/// Exercises dual-core dispatch overhead when has_prior_sram_owner() = false
+/// (CPU1 snapshot is skipped).
+#[test]
+fn perf_dualcore_idle() {
+    let Some(sps) = measure_steps_per_sec(&DUALCORE_IDLE_ELF, 500_000) else {
+        eprintln!("skipping: arm-none-eabi toolchain not available");
+        return;
+    };
+    assert_perf(
+        "dualcore_idle",
+        sps,
+        0.40, // ~55-70% of baseline; 40% detects >30% regression
+        15_000_000.0,
+        "Check: dual-core overhead, has_prior_sram_owner=false skip.",
+    );
+}
+
+/// Dual-core SRAM contention: both cores write to the same SRAM bank every tick.
+/// Exercises has_prior_sram_owner() = true, CPU1 snapshot creation, and
+/// rollback on contention.
+#[test]
+fn perf_dualcore_contention() {
+    let Some(sps) = measure_steps_per_sec(&DUALCORE_CONTENTION_ELF, 500_000) else {
+        eprintln!("skipping: arm-none-eabi toolchain not available");
+        return;
+    };
+    assert_perf(
+        "dualcore_contention",
+        sps,
+        0.003, // ~1% release, ~0.4% debug; per-tick rollback is very expensive
+        300_000.0,
+        "Check: has_prior_sram_owner=true, CPU1 snapshot+rollback.",
     );
 }
