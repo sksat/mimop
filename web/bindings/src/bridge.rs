@@ -163,9 +163,7 @@ impl BoardSystem {
     pub fn led_rgb(&self) -> Option<(bool, bool, bool)> {
         match self {
             BoardSystem::Pico(_) => None,
-            BoardSystem::XiaoRp2040(s) => {
-                Some((s.led_red_on(), s.led_green_on(), s.led_blue_on()))
-            }
+            BoardSystem::XiaoRp2040(s) => Some((s.led_red_on(), s.led_green_on(), s.led_blue_on())),
         }
     }
 

@@ -74,7 +74,7 @@ export function BoardRenderer({ ledOn, config }: BoardRendererProps) {
   const boardSvgHtml = useMemo(() => {
     if (ledOn !== true || !config.ledSvgTransform) return config.svgRaw;
     return config.ledSvgTransform(config.svgRaw);
-  }, [ledOn, config.svgRaw, config.ledSvgTransform]);
+  }, [ledOn, config]);
 
   const toggleLabels = useCallback(() => {
     setShowLabels((prev) => !prev);
