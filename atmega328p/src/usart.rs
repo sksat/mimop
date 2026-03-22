@@ -234,7 +234,11 @@ mod tests {
         usart.inject_rx(b'A');
         assert!(usart.ucsr0a & (1 << RXC0) != 0);
         usart.consume_rx();
-        assert_eq!(usart.ucsr0a & (1 << RXC0), 0, "RXC0 should clear when buffer empty");
+        assert_eq!(
+            usart.ucsr0a & (1 << RXC0),
+            0,
+            "RXC0 should clear when buffer empty"
+        );
     }
 
     #[test]
@@ -245,7 +249,10 @@ mod tests {
         usart.inject_rx(b'B');
         usart.consume_rx();
         assert_eq!(usart.rx_data, b'A');
-        assert!(usart.ucsr0a & (1 << RXC0) != 0, "RXC0 should stay set with data remaining");
+        assert!(
+            usart.ucsr0a & (1 << RXC0) != 0,
+            "RXC0 should stay set with data remaining"
+        );
         usart.consume_rx();
         assert_eq!(usart.rx_data, b'B');
         assert_eq!(usart.ucsr0a & (1 << RXC0), 0);
@@ -258,7 +265,11 @@ mod tests {
         usart.inject_rx(b'A');
         // Disable RXEN0
         usart.io_write(0xC1, 0);
-        assert_eq!(usart.ucsr0a & (1 << RXC0), 0, "RXC0 should clear on RXEN0 disable");
+        assert_eq!(
+            usart.ucsr0a & (1 << RXC0),
+            0,
+            "RXC0 should clear on RXEN0 disable"
+        );
     }
 
     #[test]
