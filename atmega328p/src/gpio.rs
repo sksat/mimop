@@ -133,35 +133,39 @@ mod tests {
 
     #[test]
     fn output_pin_read() {
-        let mut port = GpioPort::default();
-        port.ddr = 0xFF; // all output
-        port.port = 0xAB;
+        let port = GpioPort {
+            ddr: 0xFF,
+            port: 0xAB,
+            ..Default::default()
+        };
         assert_eq!(port.read_pin(), 0xAB);
     }
 
     #[test]
     fn input_pin_read() {
-        let mut port = GpioPort::default();
-        port.ddr = 0x00; // all input
-        port.pin_input = 0xCD;
+        let port = GpioPort {
+            pin_input: 0xCD,
+            ..Default::default()
+        };
         assert_eq!(port.read_pin(), 0xCD);
     }
 
     #[test]
     fn mixed_direction() {
-        let mut port = GpioPort::default();
-        port.ddr = 0x0F; // low nibble output, high nibble input
-        port.port = 0xAB;
-        port.pin_input = 0xCD;
-        // Output bits: 0xAB & 0x0F = 0x0B
-        // Input bits: 0xCD & 0xF0 = 0xC0
+        let port = GpioPort {
+            ddr: 0x0F,
+            port: 0xAB,
+            pin_input: 0xCD,
+        };
         assert_eq!(port.read_pin(), 0xCB);
     }
 
     #[test]
     fn pin_toggle() {
-        let mut port = GpioPort::default();
-        port.port = 0x0F;
+        let mut port = GpioPort {
+            port: 0x0F,
+            ..Default::default()
+        };
         port.write_pin(0xFF);
         assert_eq!(port.port, 0xF0);
     }
