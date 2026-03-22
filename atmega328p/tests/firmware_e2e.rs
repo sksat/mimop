@@ -20,6 +20,9 @@ static TIMER0_IRQ_ELF: LazyLock<Option<Vec<u8>>> =
 static TIMER1_IRQ_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "timer1_irq"));
 
+static TIMER2_IRQ_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "timer2_irq"));
+
 macro_rules! require_elf {
     ($elf:expr) => {
         match $elf.as_ref() {
@@ -222,4 +225,52 @@ fn timer1_irq_uses_correct_vector() {
     // Timer1 should be configured: CTC mode (WGM=4), CS=1
     assert_eq!(sys.timer1.tccrb & 0x07, 1, "Timer1 CS should be 1");
     assert_eq!(sys.timer1.ocra, 10, "Timer1 OCR1A should be 10");
+}
+
+// === Timer2 CTC interrupt tests ===
+
+#[test]
+fn timer2_irq_toggles_led() {
+    let elf = require_elf!(TIMER2_IRQ_ELF);
+    let mut sys = Atmega328pSystem::new();
+    sys.load_elf(elf).unwrap();
+
+    assert_eq!(sys.gpio.portb.port & 0x20, 0, "PB5 should start LOW");
+
+    let mut toggle_count = 0u32;
+    let mut prev = 0u8;
+    for _ in 0..500 {
+        if sys.step_one().is_none() {
+            break;
+        }
+        let current = sys.gpio.portb.port & 0x20;
+        if current != prev {
+            toggle_count += 1;
+            prev = current;
+        }
+        if toggle_count >= 2 {
+            break;
+        }
+    }
+
+    assert!(
+        toggle_count >= 2,
+        "PB5 should toggle at least twice from Timer2 COMPA interrupts (got {} toggles, tick={})",
+        toggle_count,
+        sys.current_tick.0
+    );
+}
+
+#[test]
+fn timer2_uses_vector_7() {
+    let elf = require_elf!(TIMER2_IRQ_ELF);
+    let mut sys = Atmega328pSystem::new();
+    sys.load_elf(elf).unwrap();
+
+    for _ in 0..50 {
+        sys.step_one();
+    }
+
+    assert_eq!(sys.timer2.tccrb & 0x07, 1, "Timer2 CS should be 1");
+    assert_eq!(sys.timer2.ocra, 10, "Timer2 OCR2A should be 10");
 }

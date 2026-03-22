@@ -1,4 +1,4 @@
-//! ATmega328P Timer/Counter0 (8-bit) and Timer/Counter1 (16-bit).
+//! ATmega328P Timer/Counter0 (8-bit), Timer/Counter1 (16-bit), Timer/Counter2 (8-bit).
 //!
 //! Timer0 registers (data addresses):
 //!   TCCR0A=0x44, TCCR0B=0x45, TCNT0=0x46, OCR0A=0x47, OCR0B=0x48
@@ -9,21 +9,18 @@
 //!   TCNT1L=0x84, TCNT1H=0x85, OCR1AL=0x88, OCR1AH=0x89
 //!   OCR1BL=0x8A, OCR1BH=0x8B, ICR1L=0x86, ICR1H=0x87
 //!   TIMSK1=0x6F, TIFR1=0x36
+//!
+//! Timer2 registers (data addresses):
+//!   TCCR2A=0xB0, TCCR2B=0xB1, TCNT2=0xB2, OCR2A=0xB3, OCR2B=0xB4
+//!   TIMSK2=0x70, TIFR2=0x37
 
-/// Clock select (CS bits) → prescaler divisor.
-/// Returns 0 for "stopped" (CS=0) and the divisor for CS=1..5.
-fn prescaler_divisor(cs: u8) -> u32 {
-    match cs & 0x07 {
-        0 => 0, // stopped
-        1 => 1,
-        2 => 8,
-        3 => 64,
-        4 => 256,
-        5 => 1024,
-        // 6, 7 = external clock (not emulated)
-        _ => 0,
-    }
-}
+/// Prescaler table for Timer0 and Timer1: CS → divisor.
+/// Index by CS bits (0..7). 0 = stopped, 6/7 = external clock (not emulated).
+const PRESCALER_01: [u32; 8] = [0, 1, 8, 64, 256, 1024, 0, 0];
+
+/// Prescaler table for Timer2 (different divisors from Timer0/1).
+/// CS → divisor: 0=stop, 1=1, 2=8, 3=32, 4=64, 5=128, 6=256, 7=1024.
+const PRESCALER_2: [u32; 8] = [0, 1, 8, 32, 64, 128, 256, 1024];
 
 // TIFR bit positions (shared between Timer0 and Timer1)
 const TOV: u8 = 0; // Timer Overflow Flag
@@ -36,7 +33,7 @@ const OCIEA: u8 = 1; // Output Compare A Match Interrupt Enable
 const OCIEB: u8 = 2; // Output Compare B Match Interrupt Enable
 
 /// 8-bit Timer/Counter (Timer0 or Timer2).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Timer8 {
     /// TCCR0A: WGM bits [1:0] + COM bits
     pub tccra: u8,
@@ -54,18 +51,45 @@ pub struct Timer8 {
     pub tifr: u8,
     /// Prescaler counter (counts system clocks until next timer tick)
     prescaler_count: u32,
+    /// Prescaler lookup table (Timer0/1 and Timer2 have different divisors).
+    prescaler_table: &'static [u32; 8],
+}
+
+impl Default for Timer8 {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Timer8 {
+    /// Create a new Timer8 with Timer0/1 prescaler table.
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            tccra: 0,
+            tccrb: 0,
+            tcnt: 0,
+            ocra: 0,
+            ocrb: 0,
+            timsk: 0,
+            tifr: 0,
+            prescaler_count: 0,
+            prescaler_table: &PRESCALER_01,
+        }
+    }
+
+    /// Create a new Timer8 with Timer2 prescaler table (1,8,32,64,128,256,1024).
+    pub fn new_timer2() -> Self {
+        Self {
+            prescaler_table: &PRESCALER_2,
+            ..Self::new()
+        }
     }
 
     /// Advance the timer by one system clock cycle.
     /// Returns true if the timer ticked (counter incremented).
     pub fn tick(&mut self) -> bool {
-        let cs = self.tccrb & 0x07;
-        let divisor = prescaler_divisor(cs);
+        let cs = (self.tccrb & 0x07) as usize;
+        let divisor = self.prescaler_table[cs];
         if divisor == 0 {
             return false; // timer stopped
         }
@@ -157,16 +181,17 @@ impl Timer8 {
         }
     }
 
-    /// Handle I/O register read (for Timer0: data addr 0x44-0x48, 0x35, 0x6E).
+    /// Handle I/O register read.
+    /// Timer0: 0x44-0x48, 0x35, 0x6E. Timer2: 0xB0-0xB4, 0x37, 0x70.
     pub fn io_read(&self, base: TimerBase, addr: u32) -> Option<u8> {
         match (base, addr) {
-            (TimerBase::Timer0, 0x44) => Some(self.tccra),
-            (TimerBase::Timer0, 0x45) => Some(self.tccrb),
-            (TimerBase::Timer0, 0x46) => Some(self.tcnt),
-            (TimerBase::Timer0, 0x47) => Some(self.ocra),
-            (TimerBase::Timer0, 0x48) => Some(self.ocrb),
-            (TimerBase::Timer0, 0x35) => Some(self.tifr),
-            (TimerBase::Timer0, 0x6E) => Some(self.timsk),
+            (TimerBase::Timer0, 0x44) | (TimerBase::Timer2, 0xB0) => Some(self.tccra),
+            (TimerBase::Timer0, 0x45) | (TimerBase::Timer2, 0xB1) => Some(self.tccrb),
+            (TimerBase::Timer0, 0x46) | (TimerBase::Timer2, 0xB2) => Some(self.tcnt),
+            (TimerBase::Timer0, 0x47) | (TimerBase::Timer2, 0xB3) => Some(self.ocra),
+            (TimerBase::Timer0, 0x48) | (TimerBase::Timer2, 0xB4) => Some(self.ocrb),
+            (TimerBase::Timer0, 0x35) | (TimerBase::Timer2, 0x37) => Some(self.tifr),
+            (TimerBase::Timer0, 0x6E) | (TimerBase::Timer2, 0x70) => Some(self.timsk),
             _ => None,
         }
     }
@@ -174,32 +199,32 @@ impl Timer8 {
     /// Handle I/O register write. Returns true if handled.
     pub fn io_write(&mut self, base: TimerBase, addr: u32, value: u8) -> bool {
         match (base, addr) {
-            (TimerBase::Timer0, 0x44) => {
+            (TimerBase::Timer0, 0x44) | (TimerBase::Timer2, 0xB0) => {
                 self.tccra = value;
                 true
             }
-            (TimerBase::Timer0, 0x45) => {
+            (TimerBase::Timer0, 0x45) | (TimerBase::Timer2, 0xB1) => {
                 self.tccrb = value;
                 true
             }
-            (TimerBase::Timer0, 0x46) => {
+            (TimerBase::Timer0, 0x46) | (TimerBase::Timer2, 0xB2) => {
                 self.tcnt = value;
                 true
             }
-            (TimerBase::Timer0, 0x47) => {
+            (TimerBase::Timer0, 0x47) | (TimerBase::Timer2, 0xB3) => {
                 self.ocra = value;
                 true
             }
-            (TimerBase::Timer0, 0x48) => {
+            (TimerBase::Timer0, 0x48) | (TimerBase::Timer2, 0xB4) => {
                 self.ocrb = value;
                 true
             }
-            (TimerBase::Timer0, 0x35) => {
+            (TimerBase::Timer0, 0x35) | (TimerBase::Timer2, 0x37) => {
                 // TIFR: write-1-to-clear
                 self.tifr &= !value;
                 true
             }
-            (TimerBase::Timer0, 0x6E) => {
+            (TimerBase::Timer0, 0x6E) | (TimerBase::Timer2, 0x70) => {
                 self.timsk = value;
                 true
             }
@@ -213,6 +238,7 @@ impl Timer8 {
 pub enum TimerBase {
     Timer0,
     Timer1,
+    Timer2,
 }
 
 /// Timer interrupt type.
@@ -253,6 +279,20 @@ pub fn timer1_vector(irq: TimerIrq) -> u32 {
     }
 }
 
+/// ATmega328P Timer2 interrupt vector numbers.
+pub const TIMER2_COMPA_VECT: u32 = 7; // PC = 0x0E (word), byte addr 0x1C
+pub const TIMER2_COMPB_VECT: u32 = 8; // PC = 0x10 (word), byte addr 0x20
+pub const TIMER2_OVF_VECT: u32 = 9; // PC = 0x12 (word), byte addr 0x24
+
+/// Map Timer2 IRQ to vector number.
+pub fn timer2_vector(irq: TimerIrq) -> u32 {
+    match irq {
+        TimerIrq::CompareA => TIMER2_COMPA_VECT,
+        TimerIrq::CompareB => TIMER2_COMPB_VECT,
+        TimerIrq::Overflow => TIMER2_OVF_VECT,
+    }
+}
+
 // === Timer1 (16-bit) ===
 
 /// 16-bit Timer/Counter1.
@@ -283,8 +323,8 @@ impl Timer16 {
 
     /// Advance by one system clock cycle.
     pub fn tick(&mut self) -> bool {
-        let cs = self.tccrb & 0x07;
-        let divisor = prescaler_divisor(cs);
+        let cs = (self.tccrb & 0x07) as usize;
+        let divisor = PRESCALER_01[cs];
         if divisor == 0 {
             return false;
         }
@@ -676,6 +716,79 @@ mod tests {
             ..Default::default()
         };
         t.ocra = 3;
+
+        for _ in 0..3 {
+            t.tick();
+        }
+        assert_eq!(t.tcnt, 3);
+        assert!(t.tifr & (1 << OCFA) != 0);
+
+        t.tick(); // should clear to 0
+        assert_eq!(t.tcnt, 0);
+    }
+
+    // === Timer2 prescaler tests ===
+
+    #[test]
+    fn timer2_prescaler_differs_from_timer01() {
+        // Timer2 CS=3 → divisor 32, Timer0 CS=3 → divisor 64
+        let mut t2 = Timer8::new_timer2();
+        t2.tccrb = 3; // CS=3
+        // 32 ticks for first increment
+        for _ in 0..31 {
+            assert!(!t2.tick());
+        }
+        assert!(t2.tick()); // 32nd tick → timer fires
+        assert_eq!(t2.tcnt, 1);
+
+        let mut t0 = Timer8::new();
+        t0.tccrb = 3; // CS=3
+        for _ in 0..31 {
+            assert!(!t0.tick());
+        }
+        assert!(!t0.tick()); // 32nd tick → NOT yet for Timer0 (needs 64)
+    }
+
+    #[test]
+    fn timer2_cs5_is_128() {
+        let mut t = Timer8::new_timer2();
+        t.tccrb = 5; // CS=5 → 128 for Timer2
+        for _ in 0..127 {
+            assert!(!t.tick());
+        }
+        assert!(t.tick()); // 128th tick
+        assert_eq!(t.tcnt, 1);
+    }
+
+    #[test]
+    fn timer2_cs7_is_1024() {
+        // Timer2 CS=7 → 1024 (Timer0/1 CS=7 → 0/stopped)
+        let mut t2 = Timer8::new_timer2();
+        t2.tccrb = 7;
+        for _ in 0..1023 {
+            assert!(!t2.tick());
+        }
+        assert!(t2.tick());
+        assert_eq!(t2.tcnt, 1);
+    }
+
+    #[test]
+    fn timer2_io_read_write() {
+        let mut t = Timer8::new_timer2();
+        t.io_write(TimerBase::Timer2, 0xB0, 0x02); // TCCR2A
+        assert_eq!(t.io_read(TimerBase::Timer2, 0xB0), Some(0x02));
+        t.io_write(TimerBase::Timer2, 0xB3, 42); // OCR2A
+        assert_eq!(t.io_read(TimerBase::Timer2, 0xB3), Some(42));
+        t.io_write(TimerBase::Timer2, 0x37, 0x07); // TIFR2 W1C
+        assert_eq!(t.tifr, 0); // all cleared
+    }
+
+    #[test]
+    fn timer2_ctc_mode() {
+        let mut t = Timer8::new_timer2();
+        t.io_write(TimerBase::Timer2, 0xB0, 0x02); // WGM=2 (CTC)
+        t.io_write(TimerBase::Timer2, 0xB1, 0x01); // CS=1
+        t.io_write(TimerBase::Timer2, 0xB3, 3); // OCR2A = 3
 
         for _ in 0..3 {
             t.tick();

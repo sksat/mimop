@@ -10,7 +10,7 @@ use crate::cpu::execute::{self, ExecResult};
 use crate::cpu::state::AvrCpuState;
 use crate::gpio::AvrGpio;
 use crate::interrupt;
-use crate::timer::{Timer8, Timer16, TimerBase};
+use crate::timer::{Timer8, Timer16, TimerBase, TimerIrq};
 use crate::usart::AvrUsart;
 
 /// Flash size for ATmega328P (32KB = 16K words).
@@ -25,6 +25,7 @@ pub struct Atmega328pSystem {
     pub usart0: AvrUsart,
     pub timer0: Timer8,
     pub timer1: Timer16,
+    pub timer2: Timer8,
     pub current_tick: Tick,
     halted: bool,
     halt_reason: Option<String>,
@@ -47,6 +48,7 @@ impl Atmega328pSystem {
             usart0: AvrUsart::new(),
             timer0: Timer8::new(),
             timer1: Timer16::new(),
+            timer2: Timer8::new_timer2(),
             current_tick: Tick(0),
             halted: false,
             halt_reason: None,
@@ -143,6 +145,7 @@ impl Atmega328pSystem {
                 for _ in 0..step_cycles {
                     self.timer0.tick();
                     self.timer1.tick();
+                    self.timer2.tick();
                 }
 
                 // Now sync peripheral registers (including Timer0)
@@ -168,6 +171,7 @@ impl Atmega328pSystem {
                 for _ in 0..irq_cycles {
                     self.timer0.tick();
                     self.timer1.tick();
+                    self.timer2.tick();
                 }
 
                 if self.halted {
@@ -185,35 +189,50 @@ impl Atmega328pSystem {
     }
 
     /// Check for pending interrupts and enter the handler if SREG.I is set.
+    ///
+    /// Uses vector-number-based priority: lowest vector number wins.
+    /// This matches the ATmega328P hardware priority and scales to new peripherals
+    /// without manual if-chain reordering.
     fn check_interrupts(&mut self) {
         use crate::cpu::state::SREG_I;
-        use crate::timer::{timer0_vector, timer1_vector};
+        use crate::timer::{timer0_vector, timer1_vector, timer2_vector};
 
         if !self.cpu.flag(SREG_I) {
             return;
         }
 
-        // Priority: Timer1 (vectors 11-13) before Timer0 (vectors 14-16)
-        if let Some(irq) = self.timer1.pending_irq() {
-            let vector = timer1_vector(irq);
-            match interrupt::enter_interrupt(&mut self.cpu, &mut self.bus, &AvrBusCtx, vector) {
-                Ok(cycles) => {
-                    self.timer1.clear_irq(irq);
-                    self.current_tick = Tick(self.current_tick.0 + cycles as u64);
-                }
-                Err(e) => {
-                    self.halted = true;
-                    self.halt_reason = Some(format!("IRQ entry bus error: {:?}", e));
-                }
+        // Collect all pending IRQs as (vector_number, source_index).
+        // Source index: 0=timer2, 1=timer1, 2=timer0 (used to clear the right flag).
+        let mut best: Option<(u32, u8, TimerIrq)> = None;
+
+        if let Some(irq) = self.timer2.pending_irq() {
+            let v = timer2_vector(irq);
+            if best.is_none() || v < best.unwrap().0 {
+                best = Some((v, 2, irq));
             }
-            return;
+        }
+        if let Some(irq) = self.timer1.pending_irq() {
+            let v = timer1_vector(irq);
+            if best.is_none() || v < best.unwrap().0 {
+                best = Some((v, 1, irq));
+            }
+        }
+        if let Some(irq) = self.timer0.pending_irq() {
+            let v = timer0_vector(irq);
+            if best.is_none() || v < best.unwrap().0 {
+                best = Some((v, 0, irq));
+            }
         }
 
-        if let Some(irq) = self.timer0.pending_irq() {
-            let vector = timer0_vector(irq);
+        if let Some((vector, source, irq)) = best {
             match interrupt::enter_interrupt(&mut self.cpu, &mut self.bus, &AvrBusCtx, vector) {
                 Ok(cycles) => {
-                    self.timer0.clear_irq(irq);
+                    match source {
+                        0 => self.timer0.clear_irq(irq),
+                        1 => self.timer1.clear_irq(irq),
+                        2 => self.timer2.clear_irq(irq),
+                        _ => unreachable!(),
+                    }
                     self.current_tick = Tick(self.current_tick.0 + cycles as u64);
                 }
                 Err(e) => {
@@ -263,6 +282,13 @@ impl Atmega328pSystem {
             0x80u32, 0x81, 0x82, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8A, 0x8B, 0x36, 0x6F,
         ] {
             if let Some(v) = self.timer1.io_read_raw(addr) {
+                io[(addr - 0x20) as usize] = v;
+            }
+        }
+
+        // Timer2 registers
+        for addr in [0xB0u32, 0xB1, 0xB2, 0xB3, 0xB4, 0x37, 0x70] {
+            if let Some(v) = self.timer2.io_read(TimerBase::Timer2, addr) {
                 io[(addr - 0x20) as usize] = v;
             }
         }
@@ -364,6 +390,14 @@ impl Atmega328pSystem {
         ] {
             if self.bus.is_io_dirty(addr) {
                 self.timer1.io_write(addr, io[(addr - 0x20) as usize]);
+            }
+        }
+
+        // Timer2: forward dirty register writes
+        for addr in [0xB0u32, 0xB1, 0xB2, 0xB3, 0xB4, 0x37, 0x70] {
+            if self.bus.is_io_dirty(addr) {
+                self.timer2
+                    .io_write(TimerBase::Timer2, addr, io[(addr - 0x20) as usize]);
             }
         }
     }
