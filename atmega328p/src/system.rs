@@ -9,6 +9,8 @@ use crate::cpu::decode::{self, Decoded};
 use crate::cpu::execute::{self, ExecResult};
 use crate::cpu::state::AvrCpuState;
 use crate::gpio::AvrGpio;
+use crate::interrupt;
+use crate::timer::{Timer8, TimerBase};
 use crate::usart::AvrUsart;
 
 /// Flash size for ATmega328P (32KB = 16K words).
@@ -21,9 +23,13 @@ pub struct Atmega328pSystem {
     pub bus: Atmega328pBus,
     pub gpio: AvrGpio,
     pub usart0: AvrUsart,
+    pub timer0: Timer8,
     pub current_tick: Tick,
     halted: bool,
     halt_reason: Option<String>,
+    /// AVR spec: interrupts are not taken until after the instruction following
+    /// SEI/RETI. This flag suppresses IRQ check for one step after I flag is set.
+    irq_inhibit: bool,
 }
 
 impl Atmega328pSystem {
@@ -34,9 +40,11 @@ impl Atmega328pSystem {
             bus: Atmega328pBus::new(),
             gpio: AvrGpio::default(),
             usart0: AvrUsart::new(),
+            timer0: Timer8::new(),
             current_tick: Tick(0),
             halted: false,
             halt_reason: None,
+            irq_inhibit: false,
         }
     }
 
@@ -80,6 +88,9 @@ impl Atmega328pSystem {
         // Advance PC by instruction size BEFORE execute (contract: execute sees next-PC)
         self.cpu.pc += words as u32;
 
+        // Track SREG.I state before execute for IRQ inhibit detection
+        let i_flag_before = self.cpu.flag(crate::cpu::state::SREG_I);
+
         // Sync CPU registers → bus register shadow, and peripheral state → I/O regs
         self.bus.reg_shadow = self.cpu.r;
         self.sync_io_to_bus();
@@ -95,7 +106,9 @@ impl Atmega328pSystem {
                         self.cpu.r[i] = self.bus.reg_shadow[i];
                     }
                 }
-                self.sync_bus_to_peripherals();
+                // Advance tick BEFORE syncing timer registers, so writes from
+                // this instruction don't retroactively affect elapsed cycles.
+                let mut step_cycles = cycles as u64;
 
                 // Handle skip
                 if skip_next {
@@ -108,21 +121,80 @@ impl Atmega328pSystem {
                         self.cpu.pc += skip_decoded.words as u32;
                         // Add extra cycles: +1 for 1-word, +2 for 2-word
                         let extra = skip_decoded.words;
-                        self.current_tick =
-                            Tick(self.current_tick.0 + (cycles as u64) + (extra as u64));
+                        step_cycles += extra as u64;
+                        self.current_tick = Tick(self.current_tick.0 + step_cycles);
                     } else {
-                        self.current_tick = Tick(self.current_tick.0 + cycles as u64);
+                        self.current_tick = Tick(self.current_tick.0 + step_cycles);
                     }
                 } else {
-                    self.current_tick = Tick(self.current_tick.0 + cycles as u64);
+                    self.current_tick = Tick(self.current_tick.0 + step_cycles);
                 }
 
-                Some(self.current_tick)
+                // Tick timers BEFORE syncing register writes, so that writes from
+                // this instruction (e.g. OUT TCCR0B) don't affect elapsed cycles.
+                for _ in 0..step_cycles {
+                    self.timer0.tick();
+                }
+
+                // Now sync peripheral registers (including Timer0)
+                self.sync_bus_to_peripherals();
+
+                // AVR spec: if I flag was just set (SEI/RETI/OUT SREG),
+                // interrupts are inhibited for one more instruction.
+                let i_flag_after = self.cpu.flag(crate::cpu::state::SREG_I);
+                if !i_flag_before && i_flag_after {
+                    self.irq_inhibit = true;
+                }
+
+                // Check for pending interrupts (timer → CPU)
+                let tick_before_irq = self.current_tick.0;
+                if self.irq_inhibit {
+                    self.irq_inhibit = false;
+                } else {
+                    self.check_interrupts();
+                }
+
+                // Tick timers during interrupt entry latency (if IRQ was taken)
+                let irq_cycles = (self.current_tick.0 - tick_before_irq) as u32;
+                for _ in 0..irq_cycles {
+                    self.timer0.tick();
+                }
+
+                if self.halted {
+                    None
+                } else {
+                    Some(self.current_tick)
+                }
             }
             Err(e) => {
                 self.halted = true;
                 self.halt_reason = Some(format!("Bus error: {:?}", e));
                 None
+            }
+        }
+    }
+
+    /// Check for pending interrupts and enter the handler if SREG.I is set.
+    fn check_interrupts(&mut self) {
+        use crate::cpu::state::SREG_I;
+        use crate::timer::timer0_vector;
+
+        if !self.cpu.flag(SREG_I) {
+            return;
+        }
+
+        // Check Timer0 interrupts
+        if let Some(irq) = self.timer0.pending_irq() {
+            let vector = timer0_vector(irq);
+            match interrupt::enter_interrupt(&mut self.cpu, &mut self.bus, &AvrBusCtx, vector) {
+                Ok(cycles) => {
+                    self.timer0.clear_irq(irq);
+                    self.current_tick = Tick(self.current_tick.0 + cycles as u64);
+                }
+                Err(e) => {
+                    self.halted = true;
+                    self.halt_reason = Some(format!("IRQ entry bus error: {:?}", e));
+                }
             }
         }
     }
@@ -149,6 +221,13 @@ impl Atmega328pSystem {
         io[0x3D] = self.cpu.sp as u8; // SPL
         io[0x3E] = (self.cpu.sp >> 8) as u8; // SPH
         io[0x3F] = self.cpu.sreg; // SREG
+
+        // Timer0 registers
+        for addr in [0x44u32, 0x45, 0x46, 0x47, 0x48, 0x35, 0x6E] {
+            if let Some(v) = self.timer0.io_read(TimerBase::Timer0, addr) {
+                io[(addr - 0x20) as usize] = v;
+            }
+        }
 
         // USART0 registers (offsets from 0x20: 0xA0-0xA6)
         for addr in [0xC0, 0xC1, 0xC2, 0xC4, 0xC5, 0xC6] {
@@ -218,6 +297,14 @@ impl Atmega328pSystem {
         }
         if self.bus.is_io_dirty(0xC6) {
             self.usart0.io_write(0xC6, io[0xA6]);
+        }
+
+        // Timer0: forward dirty register writes
+        for addr in [0x44u32, 0x45, 0x46, 0x47, 0x48, 0x35, 0x6E] {
+            if self.bus.is_io_dirty(addr) {
+                self.timer0
+                    .io_write(TimerBase::Timer0, addr, io[(addr - 0x20) as usize]);
+            }
         }
     }
 
