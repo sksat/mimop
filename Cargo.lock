@@ -320,6 +320,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "essiun-atmega328p"
+version = "0.1.0"
+dependencies = [
+ "essiun-core",
+ "proptest",
+]
+
+[[package]]
 name = "essiun-circuit"
 version = "0.1.0"
 dependencies = [
