@@ -4,7 +4,6 @@
 //! Skips gracefully if clang with AVR support is not available.
 
 use essiun_atmega328p::system::Atmega328pSystem;
-use essiun_core::time::Tick;
 use std::sync::LazyLock;
 
 const MANIFEST_DIR: &str = env!("CARGO_MANIFEST_DIR");
