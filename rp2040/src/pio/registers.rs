@@ -8,8 +8,9 @@
 /// (they are outside the normal APB alias range 0x40000000-0x50200000).
 ///
 /// Reference: RP2040 Datasheet §3.7
-use essiun_core::bus::WriteKind;
 use essiun_core::time::Tick;
+
+use crate::bus::WriteKind;
 
 use super::block::PioBlock;
 use super::execute::GpioPending;
@@ -553,7 +554,7 @@ impl PioBlock {
 mod tests {
     use super::super::instruction::*;
     use super::*;
-    use essiun_core::bus::WriteKind;
+    use crate::bus::WriteKind;
     use essiun_core::time::Tick;
 
     fn normal_write(pio: &mut PioBlock, offset: u32, value: u32) {

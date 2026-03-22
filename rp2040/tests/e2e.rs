@@ -3,8 +3,8 @@
 //! These test realistic scenarios: multi-instruction programs, peripheral interaction,
 //! Timer IRQ handling, SIO HW divider, UART TX, GPIO control, and SRAM bank contention.
 
-use essiun_core::bus::WriteKind;
 use essiun_core::time::Tick;
+use essiun_rp2040::bus::WriteKind;
 use essiun_rp2040::system::Rp2040System;
 
 /// Assert that the system has not halted, with debug context on failure.

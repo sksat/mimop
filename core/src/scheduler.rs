@@ -1,28 +1,29 @@
 use crate::time::Tick;
 
-/// Subsystem identity for deterministic tie-breaking.
+/// SoC-agnostic subsystem identity for deterministic tie-breaking.
 /// Lower value = higher priority (executed first at the same tick).
-/// Order follows DESIGN.md: CPU0 → CPU1 → DMA → PIO0 → PIO1 → Timer → UART0 → UART1.
+///
+/// Each SoC defines its own constants (e.g., RP2040 uses 0=CPU0, 1=CPU1, ...).
+/// The inner field is private to prevent arbitrary construction; use
+/// `SubsystemKey::new()` or SoC-defined constants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[repr(u8)]
-pub enum SubsystemId {
-    Cpu0 = 0,
-    Cpu1 = 1,
-    Dma = 2,
-    Pio0 = 3,
-    Pio1 = 4,
-    Timer = 5,
-    Uart0 = 6,
-    Uart1 = 7,
+pub struct SubsystemKey(u8);
+
+impl SubsystemKey {
+    /// Create a new subsystem key with the given priority value.
+    /// Lower values have higher priority (executed first at the same tick).
+    pub const fn new(priority: u8) -> Self {
+        Self(priority)
+    }
 }
 
-/// Find the earliest due subsystem from a list of (id, next_due) pairs.
-/// Returns `(SubsystemId, Tick)` for the winner, or `None` if all are idle.
-/// Tie-breaking: lowest `SubsystemId` wins (deterministic).
+/// Find the earliest due subsystem from a list of (key, next_due) pairs.
+/// Returns `(SubsystemKey, Tick)` for the winner, or `None` if all are idle.
+/// Tie-breaking: lowest `SubsystemKey` wins (deterministic).
 pub fn find_earliest_due(
-    candidates: &[(SubsystemId, Option<Tick>)],
-) -> Option<(SubsystemId, Tick)> {
-    let mut best: Option<(SubsystemId, Tick)> = None;
+    candidates: &[(SubsystemKey, Option<Tick>)],
+) -> Option<(SubsystemKey, Tick)> {
+    let mut best: Option<(SubsystemKey, Tick)> = None;
     for &(id, due) in candidates {
         if let Some(tick) = due {
             match best {
@@ -55,12 +56,12 @@ pub trait Subsystem {
 }
 
 struct SubsystemEntry {
-    id: SubsystemId,
+    id: SubsystemKey,
     subsystem: Box<dyn Subsystem>,
 }
 
 /// Global scheduler that dispatches subsystems in virtual-time order.
-/// Tie-breaking uses `SubsystemId` ordering (lower = higher priority).
+/// Tie-breaking uses `SubsystemKey` ordering (lower = higher priority).
 pub struct GlobalScheduler {
     current_tick: Tick,
     subsystems: Vec<SubsystemEntry>,
@@ -79,10 +80,10 @@ impl GlobalScheduler {
     }
 
     /// Register a subsystem. Panics if a subsystem with the same ID already exists.
-    pub fn register(&mut self, id: SubsystemId, subsystem: Box<dyn Subsystem>) {
+    pub fn register(&mut self, id: SubsystemKey, subsystem: Box<dyn Subsystem>) {
         assert!(
             !self.subsystems.iter().any(|e| e.id == id),
-            "duplicate SubsystemId: {:?}",
+            "duplicate SubsystemKey: {:?}",
             id
         );
         self.subsystems.push(SubsystemEntry { id, subsystem });
@@ -94,7 +95,7 @@ impl GlobalScheduler {
     /// step it, and return the new current tick.
     /// Returns `None` if all subsystems are idle.
     pub fn step_one(&mut self) -> Option<Tick> {
-        let candidates: Vec<(SubsystemId, Option<Tick>)> = self
+        let candidates: Vec<(SubsystemKey, Option<Tick>)> = self
             .subsystems
             .iter()
             .map(|e| (e.id, e.subsystem.next_due()))
@@ -145,19 +146,25 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
+    // Test-local subsystem keys (mimic RP2040 ordering for existing tests)
+    const CPU0: SubsystemKey = SubsystemKey::new(0);
+    const DMA: SubsystemKey = SubsystemKey::new(2);
+    const TIMER: SubsystemKey = SubsystemKey::new(5);
+    const UART0: SubsystemKey = SubsystemKey::new(6);
+
     /// A mock subsystem that fires at predefined ticks.
     struct MockSubsystem {
         schedule: Vec<Tick>,
         cursor: usize,
-        log: Rc<RefCell<Vec<(SubsystemId, Tick)>>>,
-        id: SubsystemId,
+        log: Rc<RefCell<Vec<(SubsystemKey, Tick)>>>,
+        id: SubsystemKey,
     }
 
     impl MockSubsystem {
         fn new(
-            id: SubsystemId,
+            id: SubsystemKey,
             schedule: Vec<Tick>,
-            log: Rc<RefCell<Vec<(SubsystemId, Tick)>>>,
+            log: Rc<RefCell<Vec<(SubsystemKey, Tick)>>>,
         ) -> Self {
             Self {
                 schedule,
@@ -182,31 +189,22 @@ mod tests {
     #[test]
     fn find_earliest_due_picks_minimum_tick() {
         let candidates = vec![
-            (SubsystemId::Cpu0, Some(Tick(20))),
-            (SubsystemId::Timer, Some(Tick(10))),
-            (SubsystemId::Uart0, None),
+            (CPU0, Some(Tick(20))),
+            (TIMER, Some(Tick(10))),
+            (UART0, None),
         ];
-        assert_eq!(
-            find_earliest_due(&candidates),
-            Some((SubsystemId::Timer, Tick(10)))
-        );
+        assert_eq!(find_earliest_due(&candidates), Some((TIMER, Tick(10))));
     }
 
     #[test]
     fn find_earliest_due_tiebreak_by_id() {
-        let candidates = vec![
-            (SubsystemId::Dma, Some(Tick(10))),
-            (SubsystemId::Cpu0, Some(Tick(10))),
-        ];
-        assert_eq!(
-            find_earliest_due(&candidates),
-            Some((SubsystemId::Cpu0, Tick(10)))
-        );
+        let candidates = vec![(DMA, Some(Tick(10))), (CPU0, Some(Tick(10)))];
+        assert_eq!(find_earliest_due(&candidates), Some((CPU0, Tick(10))));
     }
 
     #[test]
     fn find_earliest_due_all_idle() {
-        let candidates = vec![(SubsystemId::Cpu0, None), (SubsystemId::Timer, None)];
+        let candidates = vec![(CPU0, None), (TIMER, None)];
         assert_eq!(find_earliest_due(&candidates), None);
     }
 
@@ -221,56 +219,40 @@ mod tests {
         let mut sched = GlobalScheduler::new();
 
         sched.register(
-            SubsystemId::Cpu0,
-            Box::new(MockSubsystem::new(
-                SubsystemId::Cpu0,
-                vec![Tick(20)],
-                log.clone(),
-            )),
+            CPU0,
+            Box::new(MockSubsystem::new(CPU0, vec![Tick(20)], log.clone())),
         );
         sched.register(
-            SubsystemId::Timer,
-            Box::new(MockSubsystem::new(
-                SubsystemId::Timer,
-                vec![Tick(10)],
-                log.clone(),
-            )),
+            TIMER,
+            Box::new(MockSubsystem::new(TIMER, vec![Tick(10)], log.clone())),
         );
 
         let tick = sched.step_one().unwrap();
         assert_eq!(tick, Tick(10));
-        assert_eq!(log.borrow()[0], (SubsystemId::Timer, Tick(10)));
+        assert_eq!(log.borrow()[0], (TIMER, Tick(10)));
     }
 
     #[test]
-    fn scheduler_tiebreak_by_subsystem_id() {
+    fn scheduler_tiebreak_by_subsystem_key() {
         let log = Rc::new(RefCell::new(Vec::new()));
         let mut sched = GlobalScheduler::new();
 
-        // Both due at tick 10, CPU0 should go first (lower ID)
+        // Both due at tick 10, CPU0 should go first (lower key)
         sched.register(
-            SubsystemId::Dma,
-            Box::new(MockSubsystem::new(
-                SubsystemId::Dma,
-                vec![Tick(10)],
-                log.clone(),
-            )),
+            DMA,
+            Box::new(MockSubsystem::new(DMA, vec![Tick(10)], log.clone())),
         );
         sched.register(
-            SubsystemId::Cpu0,
-            Box::new(MockSubsystem::new(
-                SubsystemId::Cpu0,
-                vec![Tick(10)],
-                log.clone(),
-            )),
+            CPU0,
+            Box::new(MockSubsystem::new(CPU0, vec![Tick(10)], log.clone())),
         );
 
         sched.step_one();
         sched.step_one();
 
         let log = log.borrow();
-        assert_eq!(log[0].0, SubsystemId::Cpu0); // CPU0 first
-        assert_eq!(log[1].0, SubsystemId::Dma); // DMA second
+        assert_eq!(log[0].0, CPU0); // CPU0 first
+        assert_eq!(log[1].0, DMA); // DMA second
     }
 
     #[test]
@@ -279,9 +261,9 @@ mod tests {
         let mut sched = GlobalScheduler::new();
 
         sched.register(
-            SubsystemId::Cpu0,
+            CPU0,
             Box::new(MockSubsystem::new(
-                SubsystemId::Cpu0,
+                CPU0,
                 vec![Tick(10), Tick(20), Tick(30), Tick(40)],
                 log.clone(),
             )),
@@ -290,7 +272,6 @@ mod tests {
         sched.run_until(Tick(25));
 
         let log = log.borrow();
-        // Only ticks 10 and 20 should have been executed (30 > 25)
         assert_eq!(log.len(), 2);
         assert_eq!(log[0].1, Tick(10));
         assert_eq!(log[1].1, Tick(20));
@@ -302,12 +283,8 @@ mod tests {
         let mut sched = GlobalScheduler::new();
 
         sched.register(
-            SubsystemId::Cpu0,
-            Box::new(MockSubsystem::new(
-                SubsystemId::Cpu0,
-                vec![], // no events
-                log.clone(),
-            )),
+            CPU0,
+            Box::new(MockSubsystem::new(CPU0, vec![], log.clone())),
         );
 
         assert_eq!(sched.step_one(), None);
@@ -319,17 +296,17 @@ mod tests {
         let mut sched = GlobalScheduler::new();
 
         sched.register(
-            SubsystemId::Cpu0,
+            CPU0,
             Box::new(MockSubsystem::new(
-                SubsystemId::Cpu0,
+                CPU0,
                 vec![Tick(5), Tick(15), Tick(25)],
                 log.clone(),
             )),
         );
         sched.register(
-            SubsystemId::Timer,
+            TIMER,
             Box::new(MockSubsystem::new(
-                SubsystemId::Timer,
+                TIMER,
                 vec![Tick(10), Tick(20)],
                 log.clone(),
             )),
@@ -338,7 +315,6 @@ mod tests {
         sched.run_until(Tick(100));
 
         let log = log.borrow();
-        // Verify monotonic time advancement
         for window in log.windows(2) {
             assert!(window[0].1 <= window[1].1);
         }
@@ -346,18 +322,18 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "duplicate SubsystemId")]
+    #[should_panic(expected = "duplicate SubsystemKey")]
     fn scheduler_rejects_duplicate_id() {
         let log = Rc::new(RefCell::new(Vec::new()));
         let mut sched = GlobalScheduler::new();
 
         sched.register(
-            SubsystemId::Cpu0,
-            Box::new(MockSubsystem::new(SubsystemId::Cpu0, vec![], log.clone())),
+            CPU0,
+            Box::new(MockSubsystem::new(CPU0, vec![], log.clone())),
         );
         sched.register(
-            SubsystemId::Cpu0,
-            Box::new(MockSubsystem::new(SubsystemId::Cpu0, vec![], log.clone())),
+            CPU0,
+            Box::new(MockSubsystem::new(CPU0, vec![], log.clone())),
         );
     }
 }

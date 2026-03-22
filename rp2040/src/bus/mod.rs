@@ -1,4 +1,7 @@
 pub mod memory;
+pub mod write_kind;
+
+pub use write_kind::WriteKind;
 
 use essiun_core::bus::{AccessWidth, BusAccessor, BusError};
 use memory::FlatMemory;

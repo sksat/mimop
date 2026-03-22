@@ -10,7 +10,7 @@
 /// HIGH_PRIORITY.
 ///
 /// Reference: RP2040 Datasheet §2.5
-use essiun_core::bus::WriteKind;
+use crate::bus::WriteKind;
 use essiun_core::time::Tick;
 
 // ---------------------------------------------------------------------------

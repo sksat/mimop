@@ -1,8 +1,8 @@
-use essiun_core::bus::{BusAccessor, WriteKind};
+use essiun_core::bus::BusAccessor;
 use essiun_core::profile::ProfileCounters;
 use essiun_core::time::Tick;
 
-use crate::bus::{ArbitratedBus, MasterId};
+use crate::bus::{ArbitratedBus, MasterId, WriteKind};
 use crate::core::Core;
 use crate::cpu::execute;
 use crate::dma::{DmaController, DmaTransfer};

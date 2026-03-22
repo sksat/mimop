@@ -2,7 +2,7 @@
 
 use proptest::prelude::*;
 
-use essiun_core::bus::WriteKind;
+use essiun_rp2040::bus::WriteKind;
 use essiun_rp2040::dma::{DmaController, TREQ_UNPACED};
 
 /// Set up a DMA channel for unpaced transfer.
