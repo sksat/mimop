@@ -1,0 +1,8 @@
+[package]
+name = "essiun-arduino-uno"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+essiun-core = { path = "../core" }
+essiun-atmega328p = { path = "../atmega328p" }

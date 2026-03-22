@@ -320,10 +320,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "essiun-arduino-uno"
+version = "0.1.0"
+dependencies = [
+ "essiun-atmega328p",
+ "essiun-core",
+]
+
+[[package]]
 name = "essiun-atmega328p"
 version = "0.1.0"
 dependencies = [
  "essiun-core",
+ "object",
  "proptest",
 ]
 
@@ -341,6 +350,7 @@ name = "essiun-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "essiun-arduino-uno",
  "essiun-circuit",
  "essiun-core",
  "essiun-rp-pico",

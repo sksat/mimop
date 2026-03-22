@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 essiun-core = { path = "../core" }
+object = { version = "0.38", default-features = false, features = ["read", "elf"] }
 
 [dev-dependencies]
 proptest = { workspace = true }

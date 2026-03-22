@@ -222,6 +222,61 @@ impl Atmega328pSystem {
         }
     }
 
+    /// Load an AVR ELF binary. Parses ELF segments and writes them into flash.
+    /// Returns (segments_loaded, bytes_loaded).
+    pub fn load_elf(&mut self, elf_data: &[u8]) -> Result<(usize, usize), String> {
+        use object::LittleEndian;
+        use object::read::elf::{ElfFile32, FileHeader};
+
+        let elf = ElfFile32::<LittleEndian>::parse(elf_data)
+            .map_err(|e| format!("ELF parse error: {}", e))?;
+
+        let header = elf.elf_header();
+        let endian = LittleEndian;
+
+        // Validate architecture
+        let machine = header.e_machine.get(endian);
+        if machine != object::elf::EM_AVR {
+            return Err(format!(
+                "ELF architecture mismatch: expected EM_AVR (0x53), got 0x{:X}",
+                machine
+            ));
+        }
+
+        let segments = header
+            .program_headers(endian, elf_data)
+            .map_err(|e| format!("ELF program headers: {}", e))?;
+
+        let mut loaded_segments = 0;
+        let mut loaded_bytes = 0;
+
+        for phdr in segments {
+            if phdr.p_type.get(endian) != object::elf::PT_LOAD {
+                continue;
+            }
+            let file_offset = phdr.p_offset.get(endian) as usize;
+            let file_size = phdr.p_filesz.get(endian) as usize;
+            let paddr = phdr.p_paddr.get(endian) as usize;
+
+            if file_size == 0 {
+                continue;
+            }
+
+            let seg_data = elf_data
+                .get(file_offset..file_offset + file_size)
+                .ok_or_else(|| "ELF segment extends beyond file".to_string())?;
+
+            self.load_flash(paddr, seg_data);
+            loaded_segments += 1;
+            loaded_bytes += file_size;
+        }
+
+        // Entry point: for AVR, reset vector is at flash 0x0000
+        self.cpu.pc = 0;
+
+        Ok((loaded_segments, loaded_bytes))
+    }
+
     /// Load raw binary data into flash at the given byte address.
     /// Silently truncates if data extends beyond flash. Does nothing if addr >= flash size.
     pub fn load_flash(&mut self, addr: usize, data: &[u8]) {

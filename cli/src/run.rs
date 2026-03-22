@@ -1,8 +1,10 @@
 use std::path::PathBuf;
 
 use clap::Args;
+use essiun_arduino_uno::ArduinoUnoSystem;
 use essiun_circuit::graph::CircuitGraph;
 use essiun_circuit::runtime::ExternalCircuit;
+use essiun_core::board::BoardSystem as BoardSystemTrait;
 use essiun_core::profile::ProfileCounters;
 use essiun_core::time::Tick;
 use essiun_rp_pico::PicoSystem;
@@ -19,6 +21,9 @@ pub enum Board {
     /// Seeeduino XIAO RP2040
     #[value(name = "xiao-rp2040")]
     XiaoRp2040,
+    /// Arduino UNO (ATmega328P)
+    #[value(name = "arduino-uno")]
+    ArduinoUno,
 }
 
 #[derive(Args, Clone)]
@@ -126,6 +131,7 @@ pub struct RunResult {
 enum BoardSystem {
     Pico(PicoSystem),
     XiaoRp2040(XiaoRp2040System),
+    ArduinoUno(ArduinoUnoSystem),
 }
 
 impl BoardSystem {
@@ -133,20 +139,25 @@ impl BoardSystem {
         match board {
             Board::Pico => BoardSystem::Pico(PicoSystem::new()),
             Board::XiaoRp2040 => BoardSystem::XiaoRp2040(XiaoRp2040System::new()),
+            Board::ArduinoUno => BoardSystem::ArduinoUno(ArduinoUnoSystem::new()),
         }
     }
 
-    fn soc(&self) -> &Rp2040System {
+    /// Access the RP2040 SoC. Returns None for non-RP2040 boards.
+    fn rp2040_soc(&self) -> Option<&Rp2040System> {
         match self {
-            BoardSystem::Pico(s) => s.soc(),
-            BoardSystem::XiaoRp2040(s) => s.soc(),
+            BoardSystem::Pico(s) => Some(s.soc()),
+            BoardSystem::XiaoRp2040(s) => Some(s.soc()),
+            BoardSystem::ArduinoUno(_) => None,
         }
     }
 
-    fn soc_mut(&mut self) -> &mut Rp2040System {
+    /// Mutable access to the RP2040 SoC. Returns None for non-RP2040 boards.
+    fn rp2040_soc_mut(&mut self) -> Option<&mut Rp2040System> {
         match self {
-            BoardSystem::Pico(s) => s.soc_mut(),
-            BoardSystem::XiaoRp2040(s) => s.soc_mut(),
+            BoardSystem::Pico(s) => Some(s.soc_mut()),
+            BoardSystem::XiaoRp2040(s) => Some(s.soc_mut()),
+            BoardSystem::ArduinoUno(_) => None,
         }
     }
 
@@ -154,6 +165,13 @@ impl BoardSystem {
         match self {
             BoardSystem::Pico(s) => s.step_one(),
             BoardSystem::XiaoRp2040(s) => s.step_one(),
+            BoardSystem::ArduinoUno(s) => {
+                if BoardSystemTrait::step_one(s) {
+                    Some(BoardSystemTrait::current_tick(s))
+                } else {
+                    None
+                }
+            }
         }
     }
 
@@ -161,6 +179,9 @@ impl BoardSystem {
         match self {
             BoardSystem::Pico(s) => s.run_until(limit),
             BoardSystem::XiaoRp2040(s) => s.run_until(limit),
+            BoardSystem::ArduinoUno(s) => {
+                BoardSystemTrait::run_until(s, limit);
+            }
         }
     }
 
@@ -168,6 +189,7 @@ impl BoardSystem {
         match self {
             BoardSystem::Pico(s) => s.is_halted(),
             BoardSystem::XiaoRp2040(s) => s.is_halted(),
+            BoardSystem::ArduinoUno(s) => BoardSystemTrait::is_halted(s),
         }
     }
 
@@ -175,6 +197,7 @@ impl BoardSystem {
         match self {
             BoardSystem::Pico(s) => s.set_gpio_input(value),
             BoardSystem::XiaoRp2040(s) => s.set_gpio_input(value),
+            BoardSystem::ArduinoUno(_) => {} // Not yet supported for AVR
         }
     }
 
@@ -182,6 +205,7 @@ impl BoardSystem {
         match self {
             BoardSystem::Pico(s) => s.load_circuit(graph).map_err(|e| format!("{:?}", e)),
             BoardSystem::XiaoRp2040(s) => s.load_circuit(graph).map_err(|e| format!("{:?}", e)),
+            BoardSystem::ArduinoUno(_) => Err("circuit not yet supported for Arduino UNO".into()),
         }
     }
 
@@ -189,6 +213,7 @@ impl BoardSystem {
         match self {
             BoardSystem::Pico(s) => s.press_button(idx).map_err(|e| format!("{:?}", e)),
             BoardSystem::XiaoRp2040(s) => s.press_button(idx).map_err(|e| format!("{:?}", e)),
+            BoardSystem::ArduinoUno(_) => Err("circuit not yet supported for Arduino UNO".into()),
         }
     }
 
@@ -196,6 +221,7 @@ impl BoardSystem {
         match self {
             BoardSystem::Pico(s) => s.circuit(),
             BoardSystem::XiaoRp2040(s) => s.circuit(),
+            BoardSystem::ArduinoUno(_) => None,
         }
     }
 }
@@ -252,43 +278,57 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
 
     // Determine format and load firmware
     let firmware_path = args.firmware.to_string_lossy();
-    if firmware_path.ends_with(".elf") || is_elf(&data) {
-        let result = sys
-            .soc_mut()
-            .load_elf(&data)
-            .map_err(|e| format!("{}", e))?;
-        if args.verbose {
-            eprintln!(
-                "ELF loaded: entry=0x{:08X} sp=0x{:08X} vtor=0x{:08X} segments={} bytes={}",
-                result.entry_point,
-                result.initial_sp,
-                result.vtor,
-                result.segments_loaded,
-                result.bytes_loaded
-            );
-        }
-    } else if firmware_path.ends_with(".uf2") || is_uf2(&data) {
-        load_uf2(sys.soc_mut(), &data, args)?;
-    } else if firmware_path.ends_with(".bin") || args.load_addr.is_some() {
-        load_raw_bin(sys.soc_mut(), &data, args)?;
-    } else {
-        // Try to detect format from content
-        if is_elf(&data) {
-            let result = sys
-                .soc_mut()
-                .load_elf(&data)
-                .map_err(|e| format!("{}", e))?;
-            if args.verbose {
-                eprintln!(
-                    "ELF loaded: entry=0x{:08X} sp=0x{:08X}",
-                    result.entry_point, result.initial_sp
-                );
+    match &mut sys {
+        BoardSystem::ArduinoUno(s) => {
+            if firmware_path.ends_with(".bin") || args.load_addr.is_some() {
+                // Raw binary: load directly into flash
+                let addr = args.load_addr.unwrap_or(0) as usize;
+                s.soc_mut().load_flash(addr, &data);
+                if args.verbose {
+                    eprintln!("Raw binary loaded: addr=0x{:04X} size={}", addr, data.len());
+                }
+            } else {
+                // ELF
+                BoardSystemTrait::load_elf(s, &data)
+                    .map_err(|e| format!("failed to load firmware: {}", e))?;
+                if args.verbose {
+                    eprintln!("AVR ELF loaded: {} bytes", data.len());
+                }
             }
-        } else {
-            return Err(format!(
-                "cannot determine firmware format for '{}'. Use --load-addr for raw binaries.",
-                args.firmware.display()
-            ));
+        }
+        _ => {
+            // RP2040 boards
+            let soc = sys.rp2040_soc_mut().unwrap();
+            if firmware_path.ends_with(".elf") || is_elf(&data) {
+                let result = soc.load_elf(&data).map_err(|e| format!("{}", e))?;
+                if args.verbose {
+                    eprintln!(
+                        "ELF loaded: entry=0x{:08X} sp=0x{:08X} vtor=0x{:08X} segments={} bytes={}",
+                        result.entry_point,
+                        result.initial_sp,
+                        result.vtor,
+                        result.segments_loaded,
+                        result.bytes_loaded
+                    );
+                }
+            } else if firmware_path.ends_with(".uf2") || is_uf2(&data) {
+                load_uf2(soc, &data, args)?;
+            } else if firmware_path.ends_with(".bin") || args.load_addr.is_some() {
+                load_raw_bin(soc, &data, args)?;
+            } else if is_elf(&data) {
+                let result = soc.load_elf(&data).map_err(|e| format!("{}", e))?;
+                if args.verbose {
+                    eprintln!(
+                        "ELF loaded: entry=0x{:08X} sp=0x{:08X}",
+                        result.entry_point, result.initial_sp
+                    );
+                }
+            } else {
+                return Err(format!(
+                    "cannot determine firmware format for '{}'. Use --load-addr for raw binaries.",
+                    args.firmware.display()
+                ));
+            }
         }
     }
 
@@ -304,17 +344,27 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
             if sys.step_one().is_none() {
                 break;
             }
-            if trace {
-                output::print_trace_line(sys.soc(), args.trace_regs);
+            if trace && let Some(soc) = sys.rp2040_soc() {
+                output::print_trace_line(soc, args.trace_regs);
             }
+            // AVR trace: TODO
         }
     } else if trace {
-        // Cannot use run_until_with through BoardSystem, so step manually
-        while sys.soc().current_tick < limit && !sys.is_halted() {
-            if sys.step_one().is_none() {
-                break;
+        let is_rp2040_trace = sys.rp2040_soc().is_some();
+        if is_rp2040_trace {
+            let mut current = sys.rp2040_soc().unwrap().current_tick;
+            while current < limit && !sys.is_halted() {
+                if sys.step_one().is_none() {
+                    break;
+                }
+                if let Some(soc) = sys.rp2040_soc() {
+                    output::print_trace_line(soc, args.trace_regs);
+                    current = soc.current_tick;
+                }
             }
-            output::print_trace_line(sys.soc(), args.trace_regs);
+        } else {
+            // AVR: step-based trace not yet implemented, just run
+            sys.run_until(limit);
         }
     } else {
         sys.run_until(limit);
@@ -323,25 +373,54 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
     // Collect circuit device states
     let circuit_devices = collect_circuit_devices(&sys, circuit_graph.as_ref());
 
-    let soc = sys.soc_mut();
-    let result = RunResult {
-        uart0_tx: soc.uart0.drain_tx(),
-        uart1_tx: soc.uart1.drain_tx(),
-        gpio_out: soc.resolved_gpio.out(),
-        gpio_oe: soc.resolved_gpio.oe(),
-        halted: soc.is_halted(),
-        halt_reason: soc.halt_reason().map(|s| s.to_string()),
-        final_tick: soc.current_tick,
-        regs: soc.core0.cpu.r,
-        sp: if soc.core0.cpu.control & 0x02 != 0 {
-            soc.core0.cpu.sp_process
-        } else {
-            soc.core0.cpu.sp_main
-        },
-        lr: soc.core0.cpu.lr,
-        pc: soc.core0.cpu.pc,
-        circuit_devices,
-        profile: soc.profile.clone(),
+    // Collect results based on board type
+    let result = if let Some(soc) = sys.rp2040_soc_mut() {
+        RunResult {
+            uart0_tx: soc.uart0.drain_tx(),
+            uart1_tx: soc.uart1.drain_tx(),
+            gpio_out: soc.resolved_gpio.out(),
+            gpio_oe: soc.resolved_gpio.oe(),
+            halted: soc.is_halted(),
+            halt_reason: soc.halt_reason().map(|s| s.to_string()),
+            final_tick: soc.current_tick,
+            regs: soc.core0.cpu.r,
+            sp: if soc.core0.cpu.control & 0x02 != 0 {
+                soc.core0.cpu.sp_process
+            } else {
+                soc.core0.cpu.sp_main
+            },
+            lr: soc.core0.cpu.lr,
+            pc: soc.core0.cpu.pc,
+            circuit_devices,
+            profile: soc.profile.clone(),
+        }
+    } else if let BoardSystem::ArduinoUno(s) = &mut sys {
+        let gpio = BoardSystemTrait::gpio_output_state(s);
+        // Snapshot AVR CPU state before draining UART (avoids borrow conflict)
+        let avr_regs = s.soc().cpu.r;
+        let avr_sp = s.soc().cpu.sp;
+        let avr_pc = s.soc().cpu.pc;
+        let mut regs = [0u32; 13];
+        for (i, r) in regs.iter_mut().enumerate() {
+            *r = avr_regs[i] as u32;
+        }
+        RunResult {
+            uart0_tx: BoardSystemTrait::drain_uart_tx(s, 0),
+            uart1_tx: Vec::new(),
+            gpio_out: gpio.output,
+            gpio_oe: gpio.output_enable,
+            halted: BoardSystemTrait::is_halted(s),
+            halt_reason: BoardSystemTrait::halt_reason(s).map(|s| s.to_string()),
+            final_tick: BoardSystemTrait::current_tick(s),
+            regs,
+            sp: avr_sp as u32,
+            lr: 0,
+            pc: avr_pc * 2, // word address → byte address
+            circuit_devices,
+            profile: ProfileCounters::default(),
+        }
+    } else {
+        unreachable!()
     };
 
     Ok(result)

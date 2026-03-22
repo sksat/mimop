@@ -1,0 +1,177 @@
+//! Arduino UNO board profile for the essiun ATmega328P emulator.
+//!
+//! This crate provides `ArduinoUnoSystem`, a board-level wrapper around
+//! `Atmega328pSystem` with UNO-specific fixed wiring: LED on D13 (PB5),
+//! 16 MHz clock, and Arduino pin mapping.
+
+use essiun_atmega328p::system::Atmega328pSystem;
+use essiun_core::board::{BoardSystem, GpioSnapshot, LedStates, LoadResult};
+use essiun_core::time::Tick;
+
+/// Arduino UNO D13 LED pin: PB5 = linear pin 5.
+const LED_PIN: u8 = 5;
+
+/// Arduino UNO board system.
+pub struct ArduinoUnoSystem {
+    system: Atmega328pSystem,
+}
+
+impl ArduinoUnoSystem {
+    pub fn new() -> Self {
+        Self {
+            system: Atmega328pSystem::new(),
+        }
+    }
+
+    /// LED on D13 (PB5): true if output-enabled and high.
+    pub fn led_on(&self) -> bool {
+        let gpio = &self.system.gpio;
+        gpio.portb.ddr & (1 << LED_PIN) != 0 && gpio.portb.port & (1 << LED_PIN) != 0
+    }
+
+    /// Read-only access to the underlying SoC system.
+    pub fn soc(&self) -> &Atmega328pSystem {
+        &self.system
+    }
+
+    /// Mutable access to the underlying SoC system.
+    pub fn soc_mut(&mut self) -> &mut Atmega328pSystem {
+        &mut self.system
+    }
+}
+
+impl Default for ArduinoUnoSystem {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BoardSystem for ArduinoUnoSystem {
+    fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
+        self.system = Atmega328pSystem::new();
+        let (segments_loaded, bytes_loaded) = self.system.load_elf(data)?;
+        Ok(LoadResult {
+            segments_loaded,
+            bytes_loaded,
+            entry_point: 0, // AVR always starts at reset vector (flash 0x0000)
+        })
+    }
+
+    fn step_one(&mut self) -> bool {
+        self.system.step_one().is_some()
+    }
+
+    fn run_until(&mut self, limit: Tick) {
+        while self.system.current_tick < limit && !self.system.is_halted() {
+            if self.system.step_one().is_none() {
+                break;
+            }
+        }
+    }
+
+    fn is_halted(&self) -> bool {
+        self.system.is_halted()
+    }
+
+    fn halt_reason(&self) -> Option<&str> {
+        self.system.halt_reason()
+    }
+
+    fn current_tick(&self) -> Tick {
+        self.system.current_tick
+    }
+
+    fn sys_clk_hz(&self) -> u64 {
+        16_000_000 // 16 MHz
+    }
+
+    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
+        match index {
+            0 => self.system.usart0.drain_tx(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn led_states(&self) -> LedStates {
+        LedStates::Single { on: self.led_on() }
+    }
+
+    fn gpio_output_state(&self) -> GpioSnapshot {
+        GpioSnapshot {
+            output: self.system.gpio.output_bitmask(),
+            output_enable: self.system.gpio.output_enable_bitmask(),
+            pin_count: 23,
+        }
+    }
+
+    fn debug_summary(&self) -> String {
+        self.system.debug_summary()
+    }
+
+    fn profile_json(&self) -> String {
+        "{}".to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_system() {
+        let sys = ArduinoUnoSystem::new();
+        assert!(!sys.is_halted());
+        assert_eq!(sys.current_tick(), Tick(0));
+        assert!(!sys.led_on());
+        assert_eq!(sys.sys_clk_hz(), 16_000_000);
+    }
+
+    #[test]
+    fn led_on_when_pb5_output_high() {
+        let mut sys = ArduinoUnoSystem::new();
+        // LDI R16, 0x20 (bit 5) → 0xE200 ... let me compute:
+        // LDI: 1110_KKKK_dddd_KKKK, d=0 (R16), K=0x20
+        // K=0x20: K[7:4]=0010, K[3:0]=0000
+        // 1110_0010_0000_0000 = 0xE200
+        sys.soc_mut().load_flash(0, &0xE200u16.to_le_bytes()); // LDI R16, 0x20
+
+        // OUT DDRB(0x04), R16: 1011_1_00_1_0000_0100 = 0xB904
+        sys.soc_mut().load_flash(2, &0xB904u16.to_le_bytes()); // OUT DDRB, R16
+
+        // OUT PORTB(0x05), R16: A=0x05 → A[5:4]=00, A[3:0]=0101
+        // 1011_1_00_1_0000_0101 = 0xB905
+        sys.soc_mut().load_flash(4, &0xB905u16.to_le_bytes()); // OUT PORTB, R16
+
+        // RJMP -1 (loop)
+        sys.soc_mut().load_flash(6, &0xCFFFu16.to_le_bytes());
+
+        for _ in 0..3 {
+            sys.step_one();
+        }
+
+        assert!(sys.led_on());
+        assert_eq!(sys.led_states(), LedStates::Single { on: true });
+    }
+
+    #[test]
+    fn uart_tx_via_board_system() {
+        let mut sys = ArduinoUnoSystem::new();
+        // Enable TXEN0 and send 'A' via STS
+        sys.soc_mut().load_flash(0, &0xE008u16.to_le_bytes()); // LDI R16, 0x08
+        sys.soc_mut().load_flash(2, &0x9300u16.to_le_bytes()); // STS word1
+        sys.soc_mut().load_flash(4, &0x00C1u16.to_le_bytes()); // STS 0xC1 (UCSR0B)
+        sys.soc_mut().load_flash(6, &0xE410u16.to_le_bytes()); // LDI R16, 0x41 ('A')
+        // Wait, 0x41: K=0100_0001, K[7:4]=0100, K[3:0]=0001
+        // 1110_0100_0000_0001 = 0xE401
+        sys.soc_mut().load_flash(6, &0xE401u16.to_le_bytes()); // LDI R16, 0x41 ('A')
+        sys.soc_mut().load_flash(8, &0x9300u16.to_le_bytes()); // STS word1
+        sys.soc_mut().load_flash(10, &0x00C6u16.to_le_bytes()); // STS 0xC6 (UDR0)
+
+        for _ in 0..4 {
+            sys.step_one();
+        }
+
+        let tx = sys.drain_uart_tx(0);
+        assert_eq!(tx, b"A");
+    }
+}
