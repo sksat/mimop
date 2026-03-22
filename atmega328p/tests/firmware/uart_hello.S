@@ -1,11 +1,10 @@
 ; AVR UART hello: send "Hello\n" over USART0
 ; Target: ATmega328P
-; Build: avr-as -mmcu=atmega328p -o uart_hello.o uart_hello.S && avr-ld -o uart_hello.elf uart_hello.o
+; Build: clang --target=avr -mmcu=atmega328p -nostdlib -o uart_hello.elf uart_hello.S
 
-.org 0x0000
-    rjmp start
-
-start:
+.section .text
+.global __start
+__start:
     ; Enable TX: UCSR0B = (1 << TXEN0) = 0x08
     ldi r16, 0x08
     sts 0x00C1, r16     ; UCSR0B

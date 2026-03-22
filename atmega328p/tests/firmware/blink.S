@@ -1,11 +1,10 @@
 ; AVR blink: toggle PB5 (Arduino UNO D13 LED) with delay loop
 ; Target: ATmega328P
-; Build: avr-as -mmcu=atmega328p -o blink.o blink.S && avr-ld -o blink.elf blink.o
+; Build: clang --target=avr -mmcu=atmega328p -nostdlib -o blink.elf blink.S
 
-.org 0x0000
-    rjmp start
-
-start:
+.section .text
+.global __start
+__start:
     ; Set PB5 as output: DDRB = (1 << 5) = 0x20
     ldi r16, 0x20
     out 0x04, r16       ; DDRB

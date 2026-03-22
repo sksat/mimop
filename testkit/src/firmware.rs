@@ -130,6 +130,77 @@ pub fn build_c(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     std::fs::read(&elf).ok()
 }
 
+// === AVR firmware build (clang-based, no avr-gcc needed) ===
+
+fn avr_firmware_dir(manifest_dir: &str) -> PathBuf {
+    let manifest = Path::new(manifest_dir);
+    let candidates = [
+        manifest.join("tests/firmware"),               // atmega328p crate
+        manifest.join("../atmega328p/tests/firmware"), // sibling crates
+    ];
+    for c in &candidates {
+        if c.join("blink.S").exists() {
+            return c.to_path_buf();
+        }
+    }
+    candidates[0].clone()
+}
+
+/// Build an AVR assembly firmware ELF using clang.
+/// Returns `None` if clang or avr-ld is not available.
+/// Panics if the toolchain is present but the build fails (to avoid silent skip).
+pub fn build_avr_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
+    let dir = avr_firmware_dir(manifest_dir);
+    let src = dir.join(format!("{name}.S"));
+    let elf = dir.join(format!("{name}.elf"));
+
+    if !has_tool("clang") || !has_tool("avr-ld") {
+        return None;
+    }
+
+    // Probe: check if clang actually supports --target=avr
+    let probe = Command::new("clang")
+        .args([
+            "--target=avr",
+            "-mmcu=atmega328p",
+            "-x",
+            "assembler",
+            "-c",
+            "-",
+            "-o",
+            "/dev/null",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    if !probe.map_or(false, |s| s.success()) {
+        return None; // clang doesn't support AVR (e.g. Apple clang)
+    }
+
+    // clang can assemble + link AVR in one step
+    let output = Command::new("clang")
+        .args([
+            "--target=avr",
+            "-mmcu=atmega328p",
+            "-nostdlib",
+            "-Wl,-e,__start",
+        ])
+        .arg(&src)
+        .arg("-o")
+        .arg(&elf)
+        .output()
+        .expect("failed to run clang");
+
+    assert!(
+        output.status.success(),
+        "AVR firmware build failed for {name}:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    Some(std::fs::read(&elf).expect("failed to read built ELF"))
+}
+
 /// Resolve the firmware-rs project directory.
 fn firmware_rs_dir(manifest_dir: &str) -> PathBuf {
     let manifest = Path::new(manifest_dir);

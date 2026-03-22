@@ -1,17 +1,14 @@
-AS = avr-as
-LD = avr-ld
-MCU = atmega328p
+CC = clang
+TARGET = --target=avr -mmcu=atmega328p
+LDFLAGS = -nostdlib
 
 SRCS = $(wildcard *.S)
 ELFS = $(SRCS:.S=.elf)
 
 all: $(ELFS)
 
-%.o: %.S
-	$(AS) -mmcu=$(MCU) -o $@ $<
-
-%.elf: %.o
-	$(LD) -o $@ $<
+%.elf: %.S
+	$(CC) $(TARGET) $(LDFLAGS) -o $@ $<
 
 clean:
 	rm -f *.o *.elf

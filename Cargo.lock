@@ -332,6 +332,7 @@ name = "essiun-atmega328p"
 version = "0.1.0"
 dependencies = [
  "essiun-core",
+ "essiun-testkit",
  "object",
  "proptest",
 ]

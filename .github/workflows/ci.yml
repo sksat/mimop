@@ -25,16 +25,23 @@ jobs:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2.9.1
-      - run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi
+      - run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings -A clippy::too_many_arguments
       - run: cargo test --workspace
-      - name: Build test firmware ELFs
+      - name: Build RP2040 test firmware ELFs
         run: make -j -C rp2040/tests/firmware
+      - name: Build AVR test firmware ELFs
+        run: make -j -C atmega328p/tests/firmware
       - uses: actions/upload-artifact@v7.0.0
         with:
           name: test-firmware
           path: rp2040/tests/firmware/*.elf
+          retention-days: 1
+      - uses: actions/upload-artifact@v7.0.0
+        with:
+          name: test-firmware-avr
+          path: atmega328p/tests/firmware/*.elf
           retention-days: 1
 
   wasm-build:
