@@ -174,7 +174,7 @@ pub fn build_avr_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status();
-    if !probe.map_or(false, |s| s.success()) {
+    if !probe.is_ok_and(|s| s.success()) {
         return None; // clang doesn't support AVR (e.g. Apple clang)
     }
 
