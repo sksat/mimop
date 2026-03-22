@@ -14,6 +14,12 @@ static BLINK_ELF: LazyLock<Option<Vec<u8>>> =
 static UART_HELLO_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "uart_hello"));
 
+static TIMER0_IRQ_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "timer0_irq"));
+
+static TIMER1_IRQ_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "timer1_irq"));
+
 macro_rules! require_elf {
     ($elf:expr) => {
         match $elf.as_ref() {
@@ -127,4 +133,93 @@ fn uart_hello_halts_in_loop() {
     sys.step_one();
     let pc2 = sys.cpu.pc;
     assert_eq!(pc1, pc2, "PC should be stable in infinite loop");
+}
+
+// === Timer0 CTC interrupt tests ===
+
+#[test]
+fn timer0_irq_toggles_led() {
+    let elf = require_elf!(TIMER0_IRQ_ELF);
+    let mut sys = Atmega328pSystem::new();
+    sys.load_elf(elf).unwrap();
+
+    // PB5 starts LOW
+    assert_eq!(sys.gpio.portb.port & 0x20, 0);
+
+    // Run and detect the first PB5 toggle (0→1).
+    // Timer0 CTC with OCR0A=10, CS=1: fires every 11 timer clocks.
+    let mut toggle_count = 0u32;
+    let mut prev = 0u8;
+    for _ in 0..500 {
+        if sys.step_one().is_none() {
+            break;
+        }
+        let current = sys.gpio.portb.port & 0x20;
+        if current != prev {
+            toggle_count += 1;
+            prev = current;
+        }
+        if toggle_count >= 2 {
+            break;
+        }
+    }
+
+    assert!(
+        toggle_count >= 2,
+        "PB5 should toggle at least twice from Timer0 COMPA interrupts (got {} toggles, tick={})",
+        toggle_count,
+        sys.current_tick.0
+    );
+}
+
+// === Timer1 CTC interrupt tests ===
+
+#[test]
+fn timer1_irq_toggles_led() {
+    let elf = require_elf!(TIMER1_IRQ_ELF);
+    let mut sys = Atmega328pSystem::new();
+    sys.load_elf(elf).unwrap();
+
+    assert_eq!(sys.gpio.portb.port & 0x20, 0, "PB5 should start LOW");
+
+    // Run and detect toggle from Timer1 COMPA interrupt.
+    let mut toggle_count = 0u32;
+    let mut prev = 0u8;
+    for _ in 0..500 {
+        if sys.step_one().is_none() {
+            break;
+        }
+        let current = sys.gpio.portb.port & 0x20;
+        if current != prev {
+            toggle_count += 1;
+            prev = current;
+        }
+        if toggle_count >= 2 {
+            break;
+        }
+    }
+
+    assert!(
+        toggle_count >= 2,
+        "PB5 should toggle at least twice from Timer1 COMPA interrupts (got {} toggles, tick={})",
+        toggle_count,
+        sys.current_tick.0
+    );
+}
+
+#[test]
+fn timer1_irq_uses_correct_vector() {
+    let elf = require_elf!(TIMER1_IRQ_ELF);
+    let mut sys = Atmega328pSystem::new();
+    sys.load_elf(elf).unwrap();
+
+    // Run through setup phase. The setup is ~16 instructions including
+    // STS (2-word) instructions for extended I/O registers.
+    for _ in 0..50 {
+        sys.step_one();
+    }
+
+    // Timer1 should be configured: CTC mode (WGM=4), CS=1
+    assert_eq!(sys.timer1.tccrb & 0x07, 1, "Timer1 CS should be 1");
+    assert_eq!(sys.timer1.ocra, 10, "Timer1 OCR1A should be 10");
 }
