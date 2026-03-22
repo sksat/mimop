@@ -587,14 +587,38 @@ pub fn execute<Ctx>(
 
         // --- Bit ---
         DecodedInsn::Sbi { a, b } => {
-            let val = bus.read8(ctx, 0x20 + a as u32)?;
-            bus.write8(ctx, 0x20 + a as u32, val | (1 << b))?;
+            // AVR SBI is NOT a bus-level read-modify-write. The hardware
+            // performs an atomic bit-set on the I/O register. For PINx
+            // (write-1-to-toggle), only the target bit receives a '1' write.
+            //
+            // We implement this as: read current value, OR the bit, write back.
+            // For PINx, bus intercepts the write and uses the written value as
+            // the toggle mask. To make this work correctly, we write ONLY the
+            // target bit to PINx addresses, not `read | (1<<b)`.
+            let addr = 0x20 + a as u32;
+            let is_pinx = addr == 0x23 || addr == 0x26 || addr == 0x29;
+            if is_pinx {
+                // Write only the target bit (toggle semantic)
+                bus.write8(ctx, addr, 1 << b)?;
+            } else {
+                let val = bus.read8(ctx, addr)?;
+                bus.write8(ctx, addr, val | (1 << b))?;
+            }
             ok(2)
         }
 
         DecodedInsn::Cbi { a, b } => {
-            let val = bus.read8(ctx, 0x20 + a as u32)?;
-            bus.write8(ctx, 0x20 + a as u32, val & !(1 << b))?;
+            // CBI on PINx: writing 0 has no toggle effect (only 1s toggle).
+            // For normal registers: read-modify-write to clear the bit.
+            let addr = 0x20 + a as u32;
+            let is_pinx = addr == 0x23 || addr == 0x26 || addr == 0x29;
+            if is_pinx {
+                // Writing 0 to PINx has no effect (only 1s toggle)
+                bus.write8(ctx, addr, 0)?;
+            } else {
+                let val = bus.read8(ctx, addr)?;
+                bus.write8(ctx, addr, val & !(1 << b))?;
+            }
             ok(2)
         }
 

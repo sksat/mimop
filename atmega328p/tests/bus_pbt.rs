@@ -26,9 +26,14 @@ proptest! {
     }
 
     /// I/O register: write then read returns same value
+    /// (skips PINx addresses which have special write-1-to-toggle semantics)
     #[test]
     fn io_roundtrip(offset in 0u32..224, val in any::<u8>()) {
         let addr = 0x20 + offset;
+        // PINx addresses are intercepted for toggle; skip them
+        if addr == 0x23 || addr == 0x26 || addr == 0x29 {
+            return Ok(());
+        }
         let mut bus = Atmega328pBus::new();
         bus.write8(&CTX, addr, val).unwrap();
         prop_assert_eq!(bus.read8(&CTX, addr).unwrap(), val);

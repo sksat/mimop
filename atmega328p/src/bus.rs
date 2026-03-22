@@ -33,6 +33,14 @@ pub struct Atmega328pBus {
     /// Dirty flags: tracks which I/O registers were written during execution.
     /// Used by system to detect UDR0 writes, PINx toggles, etc.
     io_dirty: [bool; 224],
+    /// Snapshot of I/O register values before instruction execution.
+    io_pre_snapshot: [u8; 224],
+    /// PINx write accumulator for toggle semantics.
+    /// When PINx is written via SBI/OUT, the written value is stored here
+    /// (not in io_regs). System sync uses this for write-1-to-toggle.
+    /// Index: 0=PINB(0x23), 1=PINC(0x26), 2=PIND(0x29).
+    pinx_written: [u8; 3],
+    pinx_dirty: [bool; 3],
     /// Dirty flags for register file (0x00-0x1F) bus writes.
     pub reg_dirty: [bool; 32],
 }
@@ -44,14 +52,43 @@ impl Atmega328pBus {
             sram: [0; SRAM_SIZE],
             io_regs: [0; 224],
             io_dirty: [false; 224],
+            io_pre_snapshot: [0; 224],
+            pinx_written: [0; 3],
+            pinx_dirty: [false; 3],
             reg_dirty: [false; 32],
         }
     }
 
-    /// Clear all dirty flags. Called before each instruction execution.
+    /// Clear all dirty flags and snapshot I/O state. Called before each instruction.
     pub fn clear_dirty(&mut self) {
         self.io_dirty = [false; 224];
+        self.io_pre_snapshot = self.io_regs;
+        self.pinx_written = [0; 3];
+        self.pinx_dirty = [false; 3];
         self.reg_dirty = [false; 32];
+    }
+
+    /// Get PINx toggle mask. Written value is used directly as the toggle mask
+    /// per AVR spec: "Writing '1' to PINxn toggles PORTxn."
+    /// Returns (dirty, toggle_mask).
+    pub fn pinx_toggle(&self, port_index: usize) -> (bool, u8) {
+        if port_index < 3 && self.pinx_dirty[port_index] {
+            (true, self.pinx_written[port_index])
+        } else {
+            (false, 0)
+        }
+    }
+
+    /// Get bits that were newly set in an I/O register during the last instruction.
+    /// Returns `written_value & ~pre_snapshot_value` — only bits that went 0→1.
+    /// Used for PINx write-1-to-toggle: only toggle bits that the instruction set.
+    pub fn io_newly_set_bits(&self, addr: u32) -> u8 {
+        let idx = (addr - 0x20) as usize;
+        if idx < self.io_regs.len() {
+            self.io_regs[idx] & !self.io_pre_snapshot[idx]
+        } else {
+            0
+        }
     }
 
     /// Check if an I/O register was written during the last instruction.
@@ -136,7 +173,20 @@ impl BusAccessor<AvrBusCtx> for Atmega328pBus {
                 Ok(())
             }
             0x0020..=0x00FF => {
-                self.io_write(address, value);
+                // Intercept PINx writes for toggle semantics
+                let pinx_index = match address {
+                    0x23 => Some(0), // PINB
+                    0x26 => Some(1), // PINC
+                    0x29 => Some(2), // PIND
+                    _ => None,
+                };
+                if let Some(pi) = pinx_index {
+                    // Don't write to io_regs; store the written value separately
+                    self.pinx_written[pi] = value;
+                    self.pinx_dirty[pi] = true;
+                } else {
+                    self.io_write(address, value);
+                }
                 let idx = (address - 0x20) as usize;
                 if idx < self.io_dirty.len() {
                     self.io_dirty[idx] = true;

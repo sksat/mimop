@@ -82,8 +82,8 @@ impl Atmega328pSystem {
 
         // Sync CPU registers → bus register shadow, and peripheral state → I/O regs
         self.bus.reg_shadow = self.cpu.r;
-        self.bus.clear_dirty();
         self.sync_io_to_bus();
+        self.bus.clear_dirty(); // After sync so pre_snapshot reflects current state
 
         let result = execute::execute(&mut self.cpu, &mut self.bus, &AvrBusCtx, &self.flash, insn);
 
@@ -182,23 +182,22 @@ impl Atmega328pSystem {
         self.gpio.portd.ddr = io[0x0A];
         self.gpio.portd.port = io[0x0B];
 
-        // PINx write-1-to-toggle: if dirty, apply toggle to PORTx.
-        // Known limitation: SBI/CBI on PINx uses read-modify-write in the executor,
-        // so the bus value contains all high bits (not just the target bit).
-        // This means SBI PINB,5 may toggle other bits if they read back as 1.
-        // OUT to PINx works correctly since it writes the exact intended value.
-        // Full fix requires PINx-aware SBI handling in the executor or bus layer.
-        if self.bus.is_io_dirty(0x23) {
-            self.gpio.portb.port ^= io[0x03];
-            self.bus.io_regs_mut()[0x03] = 0;
-        }
-        if self.bus.is_io_dirty(0x26) {
-            self.gpio.portc.port ^= io[0x06];
-            self.bus.io_regs_mut()[0x06] = 0;
-        }
-        if self.bus.is_io_dirty(0x29) {
-            self.gpio.portd.port ^= io[0x09];
-            self.bus.io_regs_mut()[0x09] = 0;
+        // PINx write-1-to-toggle: SBI does read-modify-write producing
+        // `old | (1<<b)`, so the raw written value has extra bits. Bus layer
+        // intercepts PINx writes and stores the written value separately.
+        // pinx_toggle() computes `written & ~pre_read` = newly set bits only.
+        for (i, port) in [
+            &mut self.gpio.portb,
+            &mut self.gpio.portc,
+            &mut self.gpio.portd,
+        ]
+        .iter_mut()
+        .enumerate()
+        {
+            let (dirty, toggle) = self.bus.pinx_toggle(i);
+            if dirty {
+                port.port ^= toggle;
+            }
         }
 
         // USART0: forward all dirty register writes
@@ -387,5 +386,37 @@ mod tests {
 
         let tx = sys.usart0.drain_tx();
         assert_eq!(tx, b"H");
+    }
+
+    #[test]
+    fn sbi_pinb_toggles_only_target_bit() {
+        let mut sys = Atmega328pSystem::new();
+        // Set DDRB = 0xFF (all output), PORTB = 0xFF (all high)
+        // Then SBI PINB, 5 should toggle ONLY bit 5 → PORTB = 0xDF
+        //
+        // LDI R16, 0xFF
+        sys.load_flash(0, &0xEF0Fu16.to_le_bytes());
+        // OUT DDRB(0x04), R16
+        sys.load_flash(2, &0xB904u16.to_le_bytes());
+        // OUT PORTB(0x05), R16
+        sys.load_flash(4, &0xB905u16.to_le_bytes());
+        // SBI PINB, 5 → 1001_1010_0001_1101 = 0x9A1D
+        // SBI A, b: 1001_1010_AAAA_Abbb, A=0x03 (PINB I/O addr), b=5
+        // A=0x03: AAAA_A = 00011, b=5: bbb = 101
+        // 1001_1010_0001_1101 = 0x9A1D
+        sys.load_flash(6, &0x9A1Du16.to_le_bytes());
+        // RJMP -1
+        sys.load_flash(8, &0xCFFFu16.to_le_bytes());
+
+        for _ in 0..4 {
+            sys.step_one();
+        }
+
+        // PORTB should be 0xFF ^ 0x20 = 0xDF (only bit 5 toggled)
+        assert_eq!(
+            sys.gpio.portb.port, 0xDF,
+            "SBI PINB,5 should toggle only bit 5, got PORTB=0x{:02X}",
+            sys.gpio.portb.port
+        );
     }
 }
