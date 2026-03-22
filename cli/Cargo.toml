@@ -17,6 +17,7 @@ essiun-rp2040 = { path = "../rp2040" }
 essiun-rp-pico = { path = "../rp-pico" }
 essiun-xiao-rp2040 = { path = "../xiao-rp2040" }
 essiun-arduino-uno = { path = "../arduino-uno" }
+essiun-atmega328p = { path = "../atmega328p" }
 essiun-circuit = { path = "../circuit" }
 clap = { version = "4", features = ["derive"] }
 serde_json = "1.0"

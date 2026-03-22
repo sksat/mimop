@@ -1,8 +1,9 @@
+use essiun_atmega328p::system::Atmega328pSystem;
 use essiun_rp2040::system::Rp2040System;
 
 use crate::run::{CircuitDeviceInfo, DeviceStateSnapshot, RunResult};
 
-/// Print a trace line after each step.
+/// Print a trace line after each step (RP2040).
 pub fn print_trace_line(sys: &Rp2040System, regs: bool) {
     if regs {
         eprint!(
@@ -18,6 +19,27 @@ pub fn print_trace_line(sys: &Rp2040System, regs: bool) {
         );
     } else {
         eprintln!("[{:>8}] PC=0x{:08X}", sys.current_tick.0, sys.core0.cpu.pc);
+    }
+}
+
+/// Print a trace line after each step (AVR/ATmega328P).
+pub fn print_avr_trace_line(sys: &Atmega328pSystem, regs: bool) {
+    if regs {
+        eprint!(
+            "[{:>8}] PC=0x{:04X}  ",
+            sys.current_tick.0,
+            sys.cpu.pc * 2 // word → byte address
+        );
+        // Show R0-R31 in groups of 8
+        for i in 0..32 {
+            eprint!("r{}={:02X} ", i, sys.cpu.r[i]);
+            if (i + 1) % 8 == 0 && i < 31 {
+                eprint!(" ");
+            }
+        }
+        eprintln!("SP={:04X} SREG={:08b}", sys.cpu.sp, sys.cpu.sreg);
+    } else {
+        eprintln!("[{:>8}] PC=0x{:04X}", sys.current_tick.0, sys.cpu.pc * 2);
     }
 }
 

@@ -344,10 +344,13 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
             if sys.step_one().is_none() {
                 break;
             }
-            if trace && let Some(soc) = sys.rp2040_soc() {
-                output::print_trace_line(soc, args.trace_regs);
+            if trace {
+                if let Some(soc) = sys.rp2040_soc() {
+                    output::print_trace_line(soc, args.trace_regs);
+                } else if let BoardSystem::ArduinoUno(s) = &sys {
+                    output::print_avr_trace_line(s.soc(), args.trace_regs);
+                }
             }
-            // AVR trace: TODO
         }
     } else if trace {
         let is_rp2040_trace = sys.rp2040_soc().is_some();
@@ -362,9 +365,13 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
                     current = soc.current_tick;
                 }
             }
-        } else {
-            // AVR: step-based trace not yet implemented, just run
-            sys.run_until(limit);
+        } else if let BoardSystem::ArduinoUno(s) = &mut sys {
+            while BoardSystemTrait::current_tick(s) < limit && !BoardSystemTrait::is_halted(s) {
+                if !BoardSystemTrait::step_one(s) {
+                    break;
+                }
+                output::print_avr_trace_line(s.soc(), args.trace_regs);
+            }
         }
     } else {
         sys.run_until(limit);
