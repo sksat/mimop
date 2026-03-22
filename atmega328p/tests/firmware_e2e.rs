@@ -26,6 +26,21 @@ static TIMER2_IRQ_ELF: LazyLock<Option<Vec<u8>>> =
 static UART_ECHO_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "uart_echo"));
 
+static ARDUINO_BLINK_HEX: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR));
+
+macro_rules! require_hex {
+    ($hex:expr) => {
+        match $hex.as_ref() {
+            Some(data) => data.as_slice(),
+            None => {
+                eprintln!("skipping: PlatformIO not available");
+                return;
+            }
+        }
+    };
+}
+
 macro_rules! require_elf {
     ($elf:expr) => {
         match $elf.as_ref() {
@@ -330,4 +345,59 @@ fn uart_echo_multiple_bytes() {
 
     let tx = sys.usart0.drain_tx();
     assert_eq!(tx, b"Hi", "Expected echo of 'Hi', got {:?}", tx);
+}
+
+// === Arduino (PlatformIO) sketch tests ===
+
+/// Load Intel HEX data into an Atmega328pSystem.
+fn load_hex(sys: &mut Atmega328pSystem, hex_data: &[u8]) {
+    let text = std::str::from_utf8(hex_data).expect("HEX not UTF-8");
+    let reader = ihex::Reader::new(text);
+    let mut base_addr: u32 = 0;
+    for result in reader {
+        let record = result.expect("HEX parse error");
+        match record {
+            ihex::Record::Data { offset, value } => {
+                let addr = base_addr + offset as u32;
+                sys.load_flash(addr as usize, &value);
+            }
+            ihex::Record::ExtendedLinearAddress(upper) => {
+                base_addr = (upper as u32) << 16;
+            }
+            ihex::Record::ExtendedSegmentAddress(seg) => {
+                base_addr = (seg as u32) << 4;
+            }
+            ihex::Record::EndOfFile => break,
+            _ => {}
+        }
+    }
+    sys.cpu.pc = 0;
+}
+
+#[test]
+fn arduino_blink_sets_led() {
+    let hex = require_hex!(ARDUINO_BLINK_HEX);
+    let mut sys = Atmega328pSystem::new();
+    load_hex(&mut sys, hex);
+
+    // Arduino's setup() calls pinMode(13, OUTPUT) + loop() calls digitalWrite(13, HIGH).
+    // Run enough steps for init + setup + first digitalWrite.
+    for _ in 0..5000 {
+        if sys.step_one().is_none() {
+            break;
+        }
+    }
+
+    // PB5 (D13) should be output and HIGH
+    assert_eq!(
+        sys.gpio.portb.ddr & 0x20,
+        0x20,
+        "DDRB bit 5 should be set (pinMode OUTPUT)"
+    );
+    assert_eq!(
+        sys.gpio.portb.port & 0x20,
+        0x20,
+        "PORTB bit 5 should be HIGH (digitalWrite HIGH), tick={}",
+        sys.current_tick.0
+    );
 }

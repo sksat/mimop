@@ -201,6 +201,41 @@ pub fn build_avr_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     Some(std::fs::read(&elf).expect("failed to read built ELF"))
 }
 
+/// Build an Arduino (PlatformIO) firmware, returning the .hex file contents.
+/// Returns `None` if `uv` is not available or the build fails.
+///
+/// `manifest_dir`: the calling crate's CARGO_MANIFEST_DIR.
+/// The PlatformIO project lives at `{manifest_dir}/tests/firmware-pio/`.
+/// PlatformIO version is pinned in `pyproject.toml`; `uv run pio run` handles
+/// venv creation and dependency installation automatically.
+pub fn build_pio_hex(manifest_dir: &str) -> Option<Vec<u8>> {
+    let dir = Path::new(manifest_dir).join("tests/firmware-pio");
+    if !dir.join("platformio.ini").exists() {
+        return None;
+    }
+
+    if !has_tool("uv") {
+        return None;
+    }
+
+    let output = Command::new("uv")
+        .args(["run", "pio", "run"])
+        .current_dir(&dir)
+        .output()
+        .expect("failed to run uv");
+
+    if !output.status.success() {
+        eprintln!(
+            "PlatformIO build failed (treating as unavailable):\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return None;
+    }
+
+    let hex_path = dir.join(".pio/build/uno/firmware.hex");
+    Some(std::fs::read(&hex_path).expect("failed to read PlatformIO firmware.hex"))
+}
+
 /// Resolve the firmware-rs project directory.
 fn firmware_rs_dir(manifest_dir: &str) -> PathBuf {
     let manifest = Path::new(manifest_dir);

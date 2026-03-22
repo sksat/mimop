@@ -1,0 +1,10 @@
+[project]
+name = "essiun-avr-firmware-tests"
+version = "0.0.0"
+requires-python = ">=3.10"
+dependencies = [
+    "platformio==6.1.19",
+]
+
+[tool.uv]
+dev-dependencies = []
