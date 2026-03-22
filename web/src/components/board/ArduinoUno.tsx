@@ -14,89 +14,125 @@ export function ArduinoUnoBoard({ ledOn }: ArduinoUnoBoardProps) {
           gap: 12,
         }}
       >
-        <svg viewBox="0 0 240 140" width="100%" style={{ maxWidth: 360 }}>
-          {/* Board body */}
+        <svg viewBox="0 0 160 280" width="100%" style={{ maxWidth: 280 }}>
+          {/* Board body - vertical orientation, USB at top */}
           <rect
-            x="4"
-            y="4"
-            width="232"
-            height="132"
+            x="6"
+            y="6"
+            width="148"
+            height="268"
             rx="6"
             fill="#00607a"
             stroke="#004d66"
             strokeWidth="1.5"
           />
-          {/* USB connector */}
-          <rect x="0" y="40" width="18" height="36" rx="2" fill="#888" />
-          {/* DC jack */}
-          <circle cx="226" cy="30" r="10" fill="#444" stroke="#333" />
-          {/* Pin headers - digital */}
-          {Array.from({ length: 14 }, (_, i) => (
+
+          {/* USB-B connector at top */}
+          <rect x="50" y="0" width="40" height="20" rx="2" fill="#888" />
+          <rect x="56" y="2" width="28" height="14" rx="1" fill="#666" />
+
+          {/* DC jack at top-right */}
+          <circle cx="138" cy="24" r="9" fill="#444" stroke="#333" />
+
+          {/* Pin headers - left side (digital D0-D7) */}
+          {Array.from({ length: 8 }, (_, i) => (
             <rect
-              key={`d${i}`}
-              x={30 + i * 14}
-              y="6"
-              width="8"
-              height="12"
+              key={`dl${i}`}
+              x="8"
+              y={50 + i * 16}
+              width="12"
+              height="9"
               rx="1"
               fill="#222"
               stroke="#555"
               strokeWidth="0.5"
             />
           ))}
-          {/* Pin headers - analog */}
+          {/* Pin headers - left side (digital D8-D13) */}
+          {Array.from({ length: 6 }, (_, i) => (
+            <rect
+              key={`dh${i}`}
+              x="8"
+              y={190 + i * 14}
+              width="12"
+              height="9"
+              rx="1"
+              fill="#222"
+              stroke="#555"
+              strokeWidth="0.5"
+            />
+          ))}
+
+          {/* Pin headers - right side (analog A0-A5) */}
           {Array.from({ length: 6 }, (_, i) => (
             <rect
               key={`a${i}`}
-              x={86 + i * 14}
-              y="122"
-              width="8"
-              height="12"
+              x="140"
+              y={140 + i * 16}
+              width="12"
+              height="9"
               rx="1"
               fill="#222"
               stroke="#555"
               strokeWidth="0.5"
             />
           ))}
+          {/* Pin headers - right side (power) */}
+          {Array.from({ length: 6 }, (_, i) => (
+            <rect
+              key={`p${i}`}
+              x="140"
+              y={50 + i * 14}
+              width="12"
+              height="9"
+              rx="1"
+              fill="#222"
+              stroke="#555"
+              strokeWidth="0.5"
+            />
+          ))}
+
           {/* ATmega328P chip */}
-          <rect x="80" y="50" width="56" height="46" rx="2" fill="#222" />
+          <rect x="48" y="110" width="50" height="70" rx="2" fill="#222" />
+          <circle cx="73" cy="118" r="3" fill="none" stroke="#555" strokeWidth="0.5" />
           <text
-            x="108"
-            y="70"
+            x="73"
+            y="147"
             textAnchor="middle"
-            fill="#aaa"
-            fontSize="6"
+            fill="#999"
+            fontSize="5.5"
             fontFamily="monospace"
           >
-            ATmega328P
+            ATmega
           </text>
           <text
-            x="108"
-            y="80"
+            x="73"
+            y="156"
             textAnchor="middle"
-            fill="#888"
-            fontSize="5"
+            fill="#999"
+            fontSize="5.5"
             fontFamily="monospace"
           >
-            16 MHz
+            328P
           </text>
-          {/* Board label */}
-          <text
-            x="180"
-            y="75"
-            textAnchor="middle"
-            fill="rgba(255,255,255,0.25)"
-            fontSize="11"
-            fontFamily="monospace"
-            fontWeight="bold"
-          >
-            UNO
+
+          {/* Crystal oscillator */}
+          <rect x="105" y="130" width="10" height="20" rx="2" fill="#bbb" stroke="#999" strokeWidth="0.5" />
+          <text x="110" y="160" textAnchor="middle" fill="#777" fontSize="4" fontFamily="monospace">
+            16M
           </text>
+
+          {/* Reset button */}
+          <rect x="28" y="95" width="14" height="10" rx="2" fill="#333" stroke="#555" strokeWidth="0.5" />
+          <text x="35" y="92" textAnchor="middle" fill="#777" fontSize="4" fontFamily="monospace">
+            RST
+          </text>
+
           {/* D13 LED */}
           <circle
-            cx="198"
-            cy="56"
-            r="4"
+            cx="120"
+            cy="45"
+            r="4.5"
             fill={ledOn ? "#66ff44" : "#2a2a2a"}
             stroke={ledOn ? "#44cc22" : "#444"}
             strokeWidth="0.8"
@@ -110,14 +146,43 @@ export function ArduinoUnoBoard({ ledOn }: ArduinoUnoBoardProps) {
             }
           />
           <text
-            x="198"
-            y="66"
+            x="120"
+            y="38"
             textAnchor="middle"
             fill="#777"
-            fontSize="5"
+            fontSize="4.5"
             fontFamily="monospace"
           >
             L
+          </text>
+
+          {/* Power LED */}
+          <circle cx="108" cy="45" r="3" fill="#2a4a2a" stroke="#444" strokeWidth="0.5" />
+          <text x="108" y="38" textAnchor="middle" fill="#666" fontSize="4" fontFamily="monospace">
+            ON
+          </text>
+
+          {/* Board label */}
+          <text
+            x="80"
+            y="240"
+            textAnchor="middle"
+            fill="rgba(255,255,255,0.2)"
+            fontSize="14"
+            fontFamily="monospace"
+            fontWeight="bold"
+          >
+            UNO
+          </text>
+          <text
+            x="80"
+            y="255"
+            textAnchor="middle"
+            fill="rgba(255,255,255,0.12)"
+            fontSize="6"
+            fontFamily="monospace"
+          >
+            Arduino
           </text>
         </svg>
         <div
