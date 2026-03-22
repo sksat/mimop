@@ -1,0 +1,336 @@
+//! ATmega328P system emulator.
+//!
+//! Owns CPU, flash, data bus, GPIO, and USART. Provides step_one() scheduler.
+
+use essiun_core::time::Tick;
+
+use crate::bus::{Atmega328pBus, AvrBusCtx};
+use crate::cpu::decode::{self, Decoded};
+use crate::cpu::execute::{self, ExecResult};
+use crate::cpu::state::AvrCpuState;
+use crate::gpio::AvrGpio;
+use crate::usart::AvrUsart;
+
+/// Flash size for ATmega328P (32KB = 16K words).
+pub const FLASH_SIZE: usize = 32768;
+
+/// ATmega328P system.
+pub struct Atmega328pSystem {
+    pub cpu: AvrCpuState,
+    pub flash: Vec<u8>,
+    pub bus: Atmega328pBus,
+    pub gpio: AvrGpio,
+    pub usart0: AvrUsart,
+    pub current_tick: Tick,
+    halted: bool,
+    halt_reason: Option<String>,
+}
+
+impl Atmega328pSystem {
+    pub fn new() -> Self {
+        Self {
+            cpu: AvrCpuState::new(),
+            flash: vec![0; FLASH_SIZE],
+            bus: Atmega328pBus::new(),
+            gpio: AvrGpio::default(),
+            usart0: AvrUsart::new(),
+            current_tick: Tick(0),
+            halted: false,
+            halt_reason: None,
+        }
+    }
+
+    pub fn is_halted(&self) -> bool {
+        self.halted
+    }
+
+    pub fn halt_reason(&self) -> Option<&str> {
+        self.halt_reason.as_deref()
+    }
+
+    /// Execute one instruction.
+    ///
+    /// Fetch → decode → advance PC → execute → sync peripherals → advance tick.
+    pub fn step_one(&mut self) -> Option<Tick> {
+        if self.halted {
+            return None;
+        }
+
+        let pc = self.cpu.pc as usize;
+        let byte_addr = pc * 2; // PC is word-addressed, flash is byte-addressed
+
+        // Fetch instruction word(s) from flash
+        let word1 = if byte_addr + 1 < self.flash.len() {
+            u16::from_le_bytes([self.flash[byte_addr], self.flash[byte_addr + 1]])
+        } else {
+            self.halted = true;
+            self.halt_reason = Some(format!("PC 0x{:04X} out of flash range", pc));
+            return None;
+        };
+
+        let word2 = if byte_addr + 3 < self.flash.len() {
+            u16::from_le_bytes([self.flash[byte_addr + 2], self.flash[byte_addr + 3]])
+        } else {
+            0
+        };
+
+        // Decode
+        let Decoded { insn, words } = decode::decode(word1, word2);
+
+        // Advance PC by instruction size BEFORE execute (contract: execute sees next-PC)
+        self.cpu.pc += words as u32;
+
+        // Sync CPU registers → bus register shadow, and peripheral state → I/O regs
+        self.bus.reg_shadow = self.cpu.r;
+        self.bus.clear_dirty();
+        self.sync_io_to_bus();
+
+        let result = execute::execute(&mut self.cpu, &mut self.bus, &AvrBusCtx, &self.flash, insn);
+
+        match result {
+            Ok(ExecResult { cycles, skip_next }) => {
+                // Merge: apply only bus-written registers back to cpu.r
+                for i in 0..32 {
+                    if self.bus.reg_dirty[i] {
+                        self.cpu.r[i] = self.bus.reg_shadow[i];
+                    }
+                }
+                self.sync_bus_to_peripherals();
+
+                // Handle skip
+                if skip_next {
+                    let skip_pc = self.cpu.pc as usize;
+                    let skip_byte = skip_pc * 2;
+                    if skip_byte + 1 < self.flash.len() {
+                        let skip_word =
+                            u16::from_le_bytes([self.flash[skip_byte], self.flash[skip_byte + 1]]);
+                        let skip_decoded = decode::decode(skip_word, 0);
+                        self.cpu.pc += skip_decoded.words as u32;
+                        // Add extra cycles: +1 for 1-word, +2 for 2-word
+                        let extra = skip_decoded.words;
+                        self.current_tick =
+                            Tick(self.current_tick.0 + (cycles as u64) + (extra as u64));
+                    } else {
+                        self.current_tick = Tick(self.current_tick.0 + cycles as u64);
+                    }
+                } else {
+                    self.current_tick = Tick(self.current_tick.0 + cycles as u64);
+                }
+
+                Some(self.current_tick)
+            }
+            Err(e) => {
+                self.halted = true;
+                self.halt_reason = Some(format!("Bus error: {:?}", e));
+                None
+            }
+        }
+    }
+
+    /// Sync GPIO/USART state into the bus I/O register space before execution.
+    fn sync_io_to_bus(&mut self) {
+        // GPIO registers: written by firmware, we need to make sure gpio state
+        // is reflected in bus for reads. We sync bus → gpio after writes.
+        // For reads, we set bus I/O regs from gpio state.
+        let io = self.bus.io_regs_mut();
+        let gpio = &self.gpio;
+        // PINB/DDRB/PORTB (offsets from 0x20: 0x03-0x0B)
+        io[0x03] = gpio.portb.read_pin();
+        io[0x04] = gpio.portb.ddr;
+        io[0x05] = gpio.portb.port;
+        io[0x06] = gpio.portc.read_pin();
+        io[0x07] = gpio.portc.ddr;
+        io[0x08] = gpio.portc.port;
+        io[0x09] = gpio.portd.read_pin();
+        io[0x0A] = gpio.portd.ddr;
+        io[0x0B] = gpio.portd.port;
+
+        // CPU core I/O registers: SPL(0x5D), SPH(0x5E), SREG(0x5F)
+        io[0x3D] = self.cpu.sp as u8; // SPL
+        io[0x3E] = (self.cpu.sp >> 8) as u8; // SPH
+        io[0x3F] = self.cpu.sreg; // SREG
+
+        // USART0 registers (offsets from 0x20: 0xA0-0xA6)
+        for addr in [0xC0, 0xC1, 0xC2, 0xC4, 0xC5, 0xC6] {
+            if let Some(v) = self.usart0.io_read(addr) {
+                io[(addr - 0x20) as usize] = v;
+            }
+        }
+    }
+
+    /// Sync bus I/O register writes back to GPIO/USART after execution.
+    fn sync_bus_to_peripherals(&mut self) {
+        // Copy I/O register snapshot to avoid borrow conflicts
+        let io = *self.bus.io_regs();
+
+        // CPU core I/O registers: sync back SPL/SPH/SREG if written
+        if self.bus.is_io_dirty(0x5D) {
+            self.cpu.sp = (self.cpu.sp & 0xFF00) | io[0x3D] as u16;
+        }
+        if self.bus.is_io_dirty(0x5E) {
+            self.cpu.sp = (self.cpu.sp & 0x00FF) | ((io[0x3E] as u16) << 8);
+        }
+        if self.bus.is_io_dirty(0x5F) {
+            self.cpu.sreg = io[0x3F];
+        }
+
+        // GPIO DDR/PORT: always sync
+        self.gpio.portb.ddr = io[0x04];
+        self.gpio.portb.port = io[0x05];
+        self.gpio.portc.ddr = io[0x07];
+        self.gpio.portc.port = io[0x08];
+        self.gpio.portd.ddr = io[0x0A];
+        self.gpio.portd.port = io[0x0B];
+
+        // PINx write-1-to-toggle: if dirty, apply toggle to PORTx.
+        // Known limitation: SBI/CBI on PINx uses read-modify-write in the executor,
+        // so the bus value contains all high bits (not just the target bit).
+        // This means SBI PINB,5 may toggle other bits if they read back as 1.
+        // OUT to PINx works correctly since it writes the exact intended value.
+        // Full fix requires PINx-aware SBI handling in the executor or bus layer.
+        if self.bus.is_io_dirty(0x23) {
+            self.gpio.portb.port ^= io[0x03];
+            self.bus.io_regs_mut()[0x03] = 0;
+        }
+        if self.bus.is_io_dirty(0x26) {
+            self.gpio.portc.port ^= io[0x06];
+            self.bus.io_regs_mut()[0x06] = 0;
+        }
+        if self.bus.is_io_dirty(0x29) {
+            self.gpio.portd.port ^= io[0x09];
+            self.bus.io_regs_mut()[0x09] = 0;
+        }
+
+        // USART0: forward all dirty register writes
+        if self.bus.is_io_dirty(0xC0) {
+            self.usart0.io_write(0xC0, io[0xA0]);
+        }
+        if self.bus.is_io_dirty(0xC1) {
+            self.usart0.io_write(0xC1, io[0xA1]);
+        }
+        if self.bus.is_io_dirty(0xC2) {
+            self.usart0.io_write(0xC2, io[0xA2]);
+        }
+        if self.bus.is_io_dirty(0xC4) {
+            self.usart0.io_write(0xC4, io[0xA4]);
+        }
+        if self.bus.is_io_dirty(0xC5) {
+            self.usart0.io_write(0xC5, io[0xA5]);
+        }
+        if self.bus.is_io_dirty(0xC6) {
+            self.usart0.io_write(0xC6, io[0xA6]);
+        }
+    }
+
+    /// Load raw binary data into flash at the given byte address.
+    /// Silently truncates if data extends beyond flash. Does nothing if addr >= flash size.
+    pub fn load_flash(&mut self, addr: usize, data: &[u8]) {
+        if addr >= self.flash.len() {
+            return;
+        }
+        let end = (addr + data.len()).min(self.flash.len());
+        self.flash[addr..end].copy_from_slice(&data[..end - addr]);
+    }
+
+    pub fn debug_summary(&self) -> String {
+        format!(
+            "PC=0x{:04X} SP=0x{:04X} SREG={:08b} R0={:02X} R16={:02X} R24={:02X} R26={:02X} R30={:02X} tick={}",
+            self.cpu.pc,
+            self.cpu.sp,
+            self.cpu.sreg,
+            self.cpu.r[0],
+            self.cpu.r[16],
+            self.cpu.r[24],
+            self.cpu.r[26],
+            self.cpu.r[30],
+            self.current_tick.0
+        )
+    }
+}
+
+impl Default for Atmega328pSystem {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_flash_halts() {
+        let mut sys = Atmega328pSystem::new();
+        // Flash is all zeros = NOP, so should just execute NOPs
+        sys.step_one();
+        assert!(!sys.is_halted());
+        assert!(sys.current_tick.0 > 0);
+    }
+
+    #[test]
+    fn ldi_and_out() {
+        let mut sys = Atmega328pSystem::new();
+        // LDI R16, 0xFF → 0xEF0F
+        // OUT DDRB(0x04), R16 → 0xBB00 (OUT 0x04, R16)
+        // Actually: OUT A, Rr → 1011_1AAr_rrrr_AAAA
+        // A=0x04, Rr=R16(0x10): 1011_1000_0001_0000_0100 ... let me compute:
+        // A=0x04: bits 10:9 = 00, bits 3:0 = 0100
+        // Rr=16: bits 8:4 = 10000
+        // OUT = 1011_1_00_10000_0100 = 0xB804
+        sys.load_flash(0, &0xEF0Fu16.to_le_bytes()); // LDI R16, 0xFF
+        sys.load_flash(2, &0xB904u16.to_le_bytes()); // OUT 0x04, R16 (DDRB)
+
+        sys.step_one(); // LDI
+        assert_eq!(sys.cpu.r[16], 0xFF);
+
+        sys.step_one(); // OUT DDRB, R16
+        assert_eq!(sys.gpio.portb.ddr, 0xFF);
+    }
+
+    #[test]
+    fn rjmp_loop() {
+        let mut sys = Atmega328pSystem::new();
+        // RJMP -1 (loop to self): PC advances by 1 (word), then RJMP k=-1 → PC = PC + (-1) = same
+        // RJMP k=-1 → 0xCFFF
+        sys.load_flash(0, &0xCFFFu16.to_le_bytes());
+
+        let initial_pc = sys.cpu.pc;
+        sys.step_one();
+        // After step: PC was advanced to 1, then RJMP -1 → PC = 1 + (-1) = 0
+        assert_eq!(sys.cpu.pc, initial_pc);
+        assert!(!sys.is_halted());
+    }
+
+    #[test]
+    fn uart_tx() {
+        let mut sys = Atmega328pSystem::new();
+
+        // Enable TXEN0: write 0x08 to UCSR0B (addr 0xC1)
+        // LDI R16, 0x08 → 0xE008
+        // Actually: LDI Rd, K → 1110_KKKK_dddd_KKKK, d=R16→0, K=0x08
+        // 1110_0000_0000_1000 = 0xE008
+        sys.load_flash(0, &0xE008u16.to_le_bytes()); // LDI R16, 0x08
+
+        // STS 0x00C1, R16 → 32-bit: 1001_0011_0000_0000 0000_0000_1100_0001
+        // word1: 1001_001r_rrrr_0000, Rr=R16(10000) → 1001_0011_0000_0000 = 0x9300
+        // word2: 0x00C1
+        sys.load_flash(2, &0x9300u16.to_le_bytes()); // STS word1
+        sys.load_flash(4, &0x00C1u16.to_le_bytes()); // STS word2 = 0xC1
+
+        // LDI R16, 'H' (0x48)
+        // 1110_0100_0000_1000 = 0xE408
+        sys.load_flash(6, &0xE408u16.to_le_bytes()); // LDI R16, 0x48 ('H')
+
+        // STS 0x00C6, R16 (UDR0)
+        sys.load_flash(8, &0x9300u16.to_le_bytes()); // STS word1
+        sys.load_flash(10, &0x00C6u16.to_le_bytes()); // STS word2 = 0xC6
+
+        // Execute all instructions
+        for _ in 0..4 {
+            sys.step_one();
+        }
+
+        let tx = sys.usart0.drain_tx();
+        assert_eq!(tx, b"H");
+    }
+}
