@@ -8,6 +8,7 @@ export interface BoardInfo {
 export const BOARDS: BoardInfo[] = [
   { id: "pico", displayName: "Raspberry Pi Pico" },
   { id: "xiao-rp2040", displayName: "Seeeduino XIAO RP2040" },
+  { id: "arduino-uno", displayName: "Arduino UNO" },
 ];
 
 export function getBoardInfo(id: Board): BoardInfo {
@@ -19,7 +20,8 @@ const STORAGE_KEY = "essiun:board";
 export function loadSavedBoard(): Board {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved === "pico" || saved === "xiao-rp2040") return saved;
+    if (saved === "pico" || saved === "xiao-rp2040" || saved === "arduino-uno")
+      return saved;
   } catch {
     // localStorage unavailable (e.g. Safari private mode)
   }

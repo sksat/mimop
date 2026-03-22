@@ -1,3 +1,5 @@
+use essiun_arduino_uno::ArduinoUnoSystem;
+use essiun_core::board::BoardSystem as BoardSystemTrait;
 use essiun_rp_pico::PicoSystem;
 use essiun_rp2040::system::Rp2040System;
 use essiun_xiao_rp2040::XiaoRp2040System;
@@ -7,6 +9,7 @@ use essiun_xiao_rp2040::XiaoRp2040System;
 enum Board {
     Pico,
     XiaoRp2040,
+    ArduinoUno,
 }
 
 impl Board {
@@ -14,26 +17,22 @@ impl Board {
         match s {
             "pico" => Ok(Board::Pico),
             "xiao-rp2040" => Ok(Board::XiaoRp2040),
+            "arduino-uno" => Ok(Board::ArduinoUno),
             _ => Err(format!(
-                "unknown board: \"{s}\". supported boards: \"pico\", \"xiao-rp2040\""
+                "unknown board: \"{s}\". supported boards: \"pico\", \"xiao-rp2040\", \"arduino-uno\""
             )),
         }
     }
 }
 
 /// Board-agnostic system wrapper (pure Rust, no wasm-bindgen dependency).
-///
-/// Mirrors the CLI's `BoardSystem` enum pattern (`cli/src/run.rs`).
-/// Only exposes APIs needed for W1; circuit management deferred to W2.
 pub(crate) enum BoardSystem {
     Pico(PicoSystem),
     XiaoRp2040(XiaoRp2040System),
+    ArduinoUno(ArduinoUnoSystem),
 }
 
 impl BoardSystem {
-    /// Create a new board system.
-    ///
-    /// Accepted board names: `"pico"`, `"xiao-rp2040"`.
     pub fn new(board: &str) -> Result<Self, String> {
         let board = Board::from_str(board)?;
         Ok(Self::from_board(board))
@@ -43,6 +42,7 @@ impl BoardSystem {
         match board {
             Board::Pico => BoardSystem::Pico(PicoSystem::new()),
             Board::XiaoRp2040 => BoardSystem::XiaoRp2040(XiaoRp2040System::new()),
+            Board::ArduinoUno => BoardSystem::ArduinoUno(ArduinoUnoSystem::new()),
         }
     }
 
@@ -50,27 +50,28 @@ impl BoardSystem {
         match self {
             BoardSystem::Pico(_) => Board::Pico,
             BoardSystem::XiaoRp2040(_) => Board::XiaoRp2040,
+            BoardSystem::ArduinoUno(_) => Board::ArduinoUno,
         }
     }
 
-    fn soc(&self) -> &Rp2040System {
+    #[allow(dead_code)]
+    fn rp2040_soc(&self) -> Option<&Rp2040System> {
         match self {
-            BoardSystem::Pico(s) => s.soc(),
-            BoardSystem::XiaoRp2040(s) => s.soc(),
+            BoardSystem::Pico(s) => Some(s.soc()),
+            BoardSystem::XiaoRp2040(s) => Some(s.soc()),
+            BoardSystem::ArduinoUno(_) => None,
         }
     }
 
-    fn soc_mut(&mut self) -> &mut Rp2040System {
+    #[allow(dead_code)]
+    fn rp2040_soc_mut(&mut self) -> Option<&mut Rp2040System> {
         match self {
-            BoardSystem::Pico(s) => s.soc_mut(),
-            BoardSystem::XiaoRp2040(s) => s.soc_mut(),
+            BoardSystem::Pico(s) => Some(s.soc_mut()),
+            BoardSystem::XiaoRp2040(s) => Some(s.soc_mut()),
+            BoardSystem::ArduinoUno(_) => None,
         }
     }
 
-    /// Load ELF firmware with full reset.
-    ///
-    /// Reconstructs the board system (preserving board type) to clear all state
-    /// (SoC, tick, UART buffers, halt), then loads the ELF.
     pub fn load_elf(&mut self, data: &[u8]) -> Result<(), String> {
         let board = self.board();
         *self = Self::from_board(board);
@@ -79,22 +80,18 @@ impl BoardSystem {
             BoardSystem::XiaoRp2040(s) => {
                 s.load_elf(data).map(|_| ()).map_err(|e| format!("{e:?}"))
             }
+            BoardSystem::ArduinoUno(s) => BoardSystemTrait::load_elf(s, data).map(|_| ()),
         }
     }
 
-    /// Execute one scheduler step.
-    ///
-    /// Returns `true` if a step was executed, `false` if halted or no progress.
     pub fn step_one(&mut self) -> bool {
         match self {
             BoardSystem::Pico(s) => s.step_one().is_some(),
             BoardSystem::XiaoRp2040(s) => s.step_one().is_some(),
+            BoardSystem::ArduinoUno(s) => BoardSystemTrait::step_one(s),
         }
     }
 
-    /// Execute up to `n` steps, stopping early on halt.
-    ///
-    /// Returns the number of steps actually executed.
     pub fn step_batch(&mut self, n: u32) -> u32 {
         let mut executed = 0;
         for _ in 0..n {
@@ -106,15 +103,12 @@ impl BoardSystem {
         executed
     }
 
-    /// Run emulation for up to `max_ticks` virtual ticks, using the board's
-    /// optimized `run_until` loop (no per-step enum dispatch).
-    ///
-    /// Use `current_tick()`, `is_halted()`, `led_on()` to read post-slice state.
     pub fn run_slice(&mut self, max_ticks: u64) {
         let limit = essiun_core::time::Tick(self.current_tick() + max_ticks);
         match self {
             BoardSystem::Pico(s) => s.run_until(limit),
             BoardSystem::XiaoRp2040(s) => s.run_until(limit),
+            BoardSystem::ArduinoUno(s) => BoardSystemTrait::run_until(s, limit),
         }
     }
 
@@ -122,6 +116,7 @@ impl BoardSystem {
         match self {
             BoardSystem::Pico(s) => s.is_halted(),
             BoardSystem::XiaoRp2040(s) => s.is_halted(),
+            BoardSystem::ArduinoUno(s) => BoardSystemTrait::is_halted(s),
         }
     }
 
@@ -129,51 +124,63 @@ impl BoardSystem {
         match self {
             BoardSystem::Pico(s) => s.halt_reason().map(|s| s.to_owned()),
             BoardSystem::XiaoRp2040(s) => s.halt_reason().map(|s| s.to_owned()),
+            BoardSystem::ArduinoUno(s) => BoardSystemTrait::halt_reason(s).map(|s| s.to_owned()),
         }
     }
 
     pub fn current_tick(&self) -> u64 {
-        self.soc().current_tick.0
+        match self {
+            BoardSystem::Pico(s) => s.soc().current_tick.0,
+            BoardSystem::XiaoRp2040(s) => s.soc().current_tick.0,
+            BoardSystem::ArduinoUno(s) => BoardSystemTrait::current_tick(s).0,
+        }
     }
 
-    /// System clock frequency in Hz.
-    ///
-    /// Currently all RP2040 boards run at 125 MHz, but this API allows
-    /// future per-board clock configuration without changing the frontend.
-    // TODO: read actual clock frequency from SoC once clock emulation is implemented
     pub fn sys_clk_hz(&self) -> u64 {
-        125_000_000
+        match self {
+            BoardSystem::Pico(_) | BoardSystem::XiaoRp2040(_) => 125_000_000,
+            BoardSystem::ArduinoUno(_) => 16_000_000,
+        }
     }
 
-    /// Drain UART0 TX buffer, returning accumulated bytes.
     pub fn drain_uart0_tx(&mut self) -> Vec<u8> {
-        self.soc_mut().uart0.drain_tx()
+        match self {
+            BoardSystem::Pico(s) => s.soc_mut().uart0.drain_tx(),
+            BoardSystem::XiaoRp2040(s) => s.soc_mut().uart0.drain_tx(),
+            BoardSystem::ArduinoUno(s) => BoardSystemTrait::drain_uart_tx(s, 0),
+        }
     }
 
-    /// Query LED state. Returns `Some(on)` for Pico, `None` for boards
-    /// where a single "LED" concept doesn't apply.
     pub fn led_on(&self) -> Option<bool> {
         match self {
             BoardSystem::Pico(s) => Some(s.led_on()),
             BoardSystem::XiaoRp2040(_) => None,
+            BoardSystem::ArduinoUno(s) => Some(s.led_on()),
         }
     }
 
-    /// Query RGB LED state (XIAO RP2040). Returns `None` for boards without RGB LEDs.
     pub fn led_rgb(&self) -> Option<(bool, bool, bool)> {
         match self {
             BoardSystem::Pico(_) => None,
             BoardSystem::XiaoRp2040(s) => Some((s.led_red_on(), s.led_green_on(), s.led_blue_on())),
+            BoardSystem::ArduinoUno(_) => None,
         }
     }
 
     pub fn debug_summary(&self) -> String {
-        self.soc().debug_summary()
+        match self {
+            BoardSystem::Pico(s) => s.soc().debug_summary(),
+            BoardSystem::XiaoRp2040(s) => s.soc().debug_summary(),
+            BoardSystem::ArduinoUno(s) => BoardSystemTrait::debug_summary(s),
+        }
     }
 
-    /// Return profiling counters as a JSON string.
     pub fn profile_json(&self) -> String {
-        self.soc().profile.to_json()
+        match self {
+            BoardSystem::Pico(s) => s.soc().profile.to_json(),
+            BoardSystem::XiaoRp2040(s) => s.soc().profile.to_json(),
+            BoardSystem::ArduinoUno(s) => BoardSystemTrait::profile_json(s),
+        }
     }
 }
 
@@ -198,6 +205,15 @@ mod tests {
     }
 
     #[test]
+    fn new_arduino_uno() {
+        let sys = BoardSystem::new("arduino-uno").unwrap();
+        assert!(!sys.is_halted());
+        assert_eq!(sys.current_tick(), 0);
+        assert_eq!(sys.led_on(), Some(false));
+        assert_eq!(sys.sys_clk_hz(), 16_000_000);
+    }
+
+    #[test]
     fn unknown_board_error() {
         let err = BoardSystem::new("unknown").err().expect("should be Err");
         assert!(err.contains("unknown board"));
@@ -207,8 +223,6 @@ mod tests {
     fn step_one_increments_tick() {
         let mut sys = BoardSystem::new("pico").unwrap();
         let result = sys.step_one();
-        // Without loaded firmware, step may or may not advance depending on
-        // reset vector behavior, but should not panic.
         let _ = result;
     }
 
@@ -216,8 +230,6 @@ mod tests {
     fn run_slice_advances_tick() {
         let mut sys = BoardSystem::new("pico").unwrap();
         sys.run_slice(100);
-        // Without loaded firmware, tick may or may not advance depending on
-        // reset vector behavior, but should not panic.
         let _ = sys.current_tick();
     }
 
@@ -225,7 +237,6 @@ mod tests {
     fn run_slice_returns_led_state() {
         let mut sys = BoardSystem::new("pico").unwrap();
         sys.run_slice(10);
-        // LED should be defined for Pico
         assert!(sys.led_on().is_some());
     }
 
@@ -233,13 +244,19 @@ mod tests {
     fn step_batch_returns_count() {
         let mut sys = BoardSystem::new("pico").unwrap();
         let count = sys.step_batch(10);
-        // May halt early without firmware, but should return valid count.
         assert!(count <= 10);
     }
 
     #[test]
     fn drain_uart0_empty_initially() {
         let mut sys = BoardSystem::new("pico").unwrap();
+        let tx = sys.drain_uart0_tx();
+        assert!(tx.is_empty());
+    }
+
+    #[test]
+    fn arduino_uno_drain_uart_empty() {
+        let mut sys = BoardSystem::new("arduino-uno").unwrap();
         let tx = sys.drain_uart0_tx();
         assert!(tx.is_empty());
     }
@@ -315,7 +332,6 @@ mod tests {
         let mut sys = BoardSystem::new("pico").unwrap();
         sys.load_elf(blink).unwrap();
         sys.step_batch(100);
-        // Now load a different firmware — state should reset.
         sys.load_elf(uart).unwrap();
         assert_eq!(sys.current_tick(), 0);
         assert!(!sys.is_halted());
@@ -333,8 +349,6 @@ mod tests {
     #[test]
     fn halt_reason_when_halted() {
         let elf = require_elf!(STORE42_ELF);
-        // store42 stores r0=42 then loops forever (`b .`), never halting.
-        // Verify that a non-halting firmware reports no halt reason.
         let mut sys = BoardSystem::new("pico").unwrap();
         sys.load_elf(elf).unwrap();
         sys.step_batch(500);
@@ -345,7 +359,6 @@ mod tests {
     #[test]
     fn step_batch_stops_on_halt() {
         let elf = require_elf!(STORE42_ELF);
-        // store42 loops forever, so step_batch should execute all requested steps.
         let mut sys = BoardSystem::new("pico").unwrap();
         sys.load_elf(elf).unwrap();
         let count = sys.step_batch(1_000);
@@ -362,12 +375,9 @@ mod tests {
         let mut sys = BoardSystem::new("pico").unwrap();
         sys.load_elf(elf).unwrap();
 
-        // Run until LED turns ON (GPIO init sets it high)
         sys.step_batch(500);
         assert_eq!(sys.led_on(), Some(true), "LED should be ON after init");
 
-        // Run through the ~500ms delay loop + XOR toggle → LED should turn OFF
-        // 500ms at 125MHz = 62,500,000 ticks; use 70M to be safe
         sys.step_batch(70_000_000);
         assert_eq!(
             sys.led_on(),
@@ -375,7 +385,6 @@ mod tests {
             "LED should toggle OFF after first XOR"
         );
 
-        // Run through another ~500ms delay + toggle → LED should be ON again
         sys.step_batch(70_000_000);
         assert_eq!(
             sys.led_on(),

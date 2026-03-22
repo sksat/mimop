@@ -9,6 +9,7 @@ import { StatusBar } from "./components/StatusBar";
 import { BoardSelector } from "./components/board/Selector";
 import { PicoBoard } from "./components/board/Pico";
 import { XiaoBoard } from "./components/board/Xiao";
+import { ArduinoUnoBoard } from "./components/board/ArduinoUno";
 import { useEmulatorWorker } from "./hooks/useEmulatorWorker";
 
 function Workbench({ board }: { board: Board }) {
@@ -32,8 +33,10 @@ function Workbench({ board }: { board: Board }) {
         <div className="workbench-sidebar">
           {board === "pico" ? (
             <PicoBoard ledOn={emu.ledOn} />
-          ) : (
+          ) : board === "xiao-rp2040" ? (
             <XiaoBoard ledOn={emu.ledOn} ledRgb={emu.ledRgb} />
+          ) : (
+            <ArduinoUnoBoard ledOn={emu.ledOn} />
           )}
 
           <div className="panel">

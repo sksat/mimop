@@ -1,7 +1,7 @@
 import init, { EmulatorBridge } from "essiun-wasm";
 import wasmUrl from "essiun-wasm/essiun_wasm_bg.wasm?url";
 
-export type Board = "pico" | "xiao-rp2040";
+export type Board = "pico" | "xiao-rp2040" | "arduino-uno";
 
 let initialized = false;
 
