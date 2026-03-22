@@ -10,7 +10,7 @@ use crate::cpu::execute::{self, ExecResult};
 use crate::cpu::state::AvrCpuState;
 use crate::gpio::AvrGpio;
 use crate::interrupt;
-use crate::timer::{Timer8, TimerBase};
+use crate::timer::{Timer8, Timer16, TimerBase};
 use crate::usart::AvrUsart;
 
 /// Flash size for ATmega328P (32KB = 16K words).
@@ -24,12 +24,17 @@ pub struct Atmega328pSystem {
     pub gpio: AvrGpio,
     pub usart0: AvrUsart,
     pub timer0: Timer8,
+    pub timer1: Timer16,
     pub current_tick: Tick,
     halted: bool,
     halt_reason: Option<String>,
     /// AVR spec: interrupts are not taken until after the instruction following
     /// SEI/RETI. This flag suppresses IRQ check for one step after I flag is set.
     irq_inhibit: bool,
+    /// Snapshot of TCNT1H/ICR1H before instruction execution.
+    /// Used for TEMP latch when firmware reads the low byte.
+    timer1_tcnt_h_snap: u8,
+    timer1_icr_h_snap: u8,
 }
 
 impl Atmega328pSystem {
@@ -41,10 +46,13 @@ impl Atmega328pSystem {
             gpio: AvrGpio::default(),
             usart0: AvrUsart::new(),
             timer0: Timer8::new(),
+            timer1: Timer16::new(),
             current_tick: Tick(0),
             halted: false,
             halt_reason: None,
             irq_inhibit: false,
+            timer1_tcnt_h_snap: 0,
+            timer1_icr_h_snap: 0,
         }
     }
 
@@ -134,6 +142,7 @@ impl Atmega328pSystem {
                 // this instruction (e.g. OUT TCCR0B) don't affect elapsed cycles.
                 for _ in 0..step_cycles {
                     self.timer0.tick();
+                    self.timer1.tick();
                 }
 
                 // Now sync peripheral registers (including Timer0)
@@ -158,6 +167,7 @@ impl Atmega328pSystem {
                 let irq_cycles = (self.current_tick.0 - tick_before_irq) as u32;
                 for _ in 0..irq_cycles {
                     self.timer0.tick();
+                    self.timer1.tick();
                 }
 
                 if self.halted {
@@ -177,13 +187,28 @@ impl Atmega328pSystem {
     /// Check for pending interrupts and enter the handler if SREG.I is set.
     fn check_interrupts(&mut self) {
         use crate::cpu::state::SREG_I;
-        use crate::timer::timer0_vector;
+        use crate::timer::{timer0_vector, timer1_vector};
 
         if !self.cpu.flag(SREG_I) {
             return;
         }
 
-        // Check Timer0 interrupts
+        // Priority: Timer1 (vectors 11-13) before Timer0 (vectors 14-16)
+        if let Some(irq) = self.timer1.pending_irq() {
+            let vector = timer1_vector(irq);
+            match interrupt::enter_interrupt(&mut self.cpu, &mut self.bus, &AvrBusCtx, vector) {
+                Ok(cycles) => {
+                    self.timer1.clear_irq(irq);
+                    self.current_tick = Tick(self.current_tick.0 + cycles as u64);
+                }
+                Err(e) => {
+                    self.halted = true;
+                    self.halt_reason = Some(format!("IRQ entry bus error: {:?}", e));
+                }
+            }
+            return;
+        }
+
         if let Some(irq) = self.timer0.pending_irq() {
             let vector = timer0_vector(irq);
             match interrupt::enter_interrupt(&mut self.cpu, &mut self.bus, &AvrBusCtx, vector) {
@@ -225,6 +250,19 @@ impl Atmega328pSystem {
         // Timer0 registers
         for addr in [0x44u32, 0x45, 0x46, 0x47, 0x48, 0x35, 0x6E] {
             if let Some(v) = self.timer0.io_read(TimerBase::Timer0, addr) {
+                io[(addr - 0x20) as usize] = v;
+            }
+        }
+
+        // Timer1 registers: use io_read_raw() which returns TEMP for TCNT1H/ICR1H
+        // without triggering a latch. TEMP is updated by read tracking in
+        // sync_bus_to_peripherals() when firmware reads a low byte (TCNT1L/ICR1L).
+        self.timer1_tcnt_h_snap = (self.timer1.tcnt >> 8) as u8;
+        self.timer1_icr_h_snap = (self.timer1.icr >> 8) as u8;
+        for addr in [
+            0x80u32, 0x81, 0x82, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8A, 0x8B, 0x36, 0x6F,
+        ] {
+            if let Some(v) = self.timer1.io_read_raw(addr) {
                 io[(addr - 0x20) as usize] = v;
             }
         }
@@ -304,6 +342,28 @@ impl Atmega328pSystem {
             if self.bus.is_io_dirty(addr) {
                 self.timer0
                     .io_write(TimerBase::Timer0, addr, io[(addr - 0x20) as usize]);
+            }
+        }
+
+        // Timer1: handle TEMP latch from low-byte reads.
+        // On AVR, reading a 16-bit timer low byte latches the high byte into TEMP.
+        // We detect the read via bus tracking and use the pre-execution snapshot
+        // so timer ticks between execution and sync don't affect the latched value.
+        // Processed before dirty writes so a high-byte write in the same instruction
+        // (which also sets TEMP) takes precedence.
+        if self.bus.timer1_low_was_read(0) {
+            self.timer1.set_temp(self.timer1_tcnt_h_snap);
+        }
+        if self.bus.timer1_low_was_read(1) {
+            self.timer1.set_temp(self.timer1_icr_h_snap);
+        }
+
+        // Timer1: forward dirty register writes
+        for addr in [
+            0x80u32, 0x81, 0x82, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8A, 0x8B, 0x36, 0x6F,
+        ] {
+            if self.bus.is_io_dirty(addr) {
+                self.timer1.io_write(addr, io[(addr - 0x20) as usize]);
             }
         }
     }
@@ -504,6 +564,86 @@ mod tests {
             sys.gpio.portb.port, 0xDF,
             "SBI PINB,5 should toggle only bit 5, got PORTB=0x{:02X}",
             sys.gpio.portb.port
+        );
+    }
+
+    #[test]
+    fn timer1_16bit_write_via_temp() {
+        // Write OCR1AH=0x12 then OCR1AL=0x34 across two instructions.
+        // Verifies TEMP is NOT clobbered between instructions.
+        let mut sys = Atmega328pSystem::new();
+
+        // LDI R16, 0x12
+        sys.load_flash(0, &0xE102u16.to_le_bytes());
+        // STS OCR1AH(0x89), R16
+        sys.load_flash(2, &0x9300u16.to_le_bytes());
+        sys.load_flash(4, &0x0089u16.to_le_bytes());
+        // LDI R17, 0x34
+        sys.load_flash(6, &0xE314u16.to_le_bytes());
+        // STS OCR1AL(0x88), R17
+        sys.load_flash(8, &0x9310u16.to_le_bytes());
+        sys.load_flash(10, &0x0088u16.to_le_bytes());
+
+        for _ in 0..4 {
+            sys.step_one();
+        }
+
+        assert_eq!(
+            sys.timer1.ocra, 0x1234,
+            "OCR1A should be 0x1234, got 0x{:04X}",
+            sys.timer1.ocra
+        );
+    }
+
+    #[test]
+    fn timer1_16bit_read_latches_tcnt_h() {
+        // Set TCNT1=0xABCD, read TCNT1L then TCNT1H across two instructions.
+        // TCNT1H should return the latched value from when TCNT1L was read.
+        let mut sys = Atmega328pSystem::new();
+        sys.timer1.tcnt = 0xABCD;
+        // Timer stopped (CS=0) so TCNT won't change
+
+        // LDS R18, TCNT1L(0x84)
+        sys.load_flash(0, &0x9120u16.to_le_bytes());
+        sys.load_flash(2, &0x0084u16.to_le_bytes());
+        // LDS R19, TCNT1H(0x85)
+        sys.load_flash(4, &0x9130u16.to_le_bytes());
+        sys.load_flash(6, &0x0085u16.to_le_bytes());
+
+        sys.step_one(); // LDS R18, TCNT1L
+        assert_eq!(sys.cpu.r[18], 0xCD);
+
+        sys.step_one(); // LDS R19, TCNT1H
+        assert_eq!(
+            sys.cpu.r[19], 0xAB,
+            "TCNT1H should be latched 0xAB, got 0x{:02X}",
+            sys.cpu.r[19]
+        );
+    }
+
+    #[test]
+    fn timer1_icr_read_latches_icr_h_not_tcnt_h() {
+        // ICR1=0x5678, TCNT1=0x1234. Read ICR1L then ICR1H.
+        // ICR1H should return 0x56 (from ICR1), not 0x12 (from TCNT1).
+        let mut sys = Atmega328pSystem::new();
+        sys.timer1.tcnt = 0x1234;
+        sys.timer1.icr = 0x5678;
+
+        // LDS R18, ICR1L(0x86)
+        sys.load_flash(0, &0x9120u16.to_le_bytes());
+        sys.load_flash(2, &0x0086u16.to_le_bytes());
+        // LDS R19, ICR1H(0x87)
+        sys.load_flash(4, &0x9130u16.to_le_bytes());
+        sys.load_flash(6, &0x0087u16.to_le_bytes());
+
+        sys.step_one(); // LDS R18, ICR1L
+        assert_eq!(sys.cpu.r[18], 0x78);
+
+        sys.step_one(); // LDS R19, ICR1H
+        assert_eq!(
+            sys.cpu.r[19], 0x56,
+            "ICR1H should be latched 0x56, got 0x{:02X}",
+            sys.cpu.r[19]
         );
     }
 }

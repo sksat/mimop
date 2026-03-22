@@ -239,6 +239,253 @@ pub fn timer0_vector(irq: TimerIrq) -> u32 {
     }
 }
 
+/// ATmega328P Timer1 interrupt vector numbers.
+pub const TIMER1_COMPA_VECT: u32 = 11; // PC = 0x16 (word), byte addr 0x2C
+pub const TIMER1_COMPB_VECT: u32 = 12; // PC = 0x18 (word), byte addr 0x30
+pub const TIMER1_OVF_VECT: u32 = 13; // PC = 0x1A (word), byte addr 0x34
+
+/// Map Timer1 IRQ to vector number.
+pub fn timer1_vector(irq: TimerIrq) -> u32 {
+    match irq {
+        TimerIrq::CompareA => TIMER1_COMPA_VECT,
+        TimerIrq::CompareB => TIMER1_COMPB_VECT,
+        TimerIrq::Overflow => TIMER1_OVF_VECT,
+    }
+}
+
+// === Timer1 (16-bit) ===
+
+/// 16-bit Timer/Counter1.
+///
+/// AVR 16-bit timer registers use a shared TEMP register for atomic access:
+/// - Write: high byte is buffered in `temp`, committed when low byte is written
+/// - Read: reading the low byte latches the high byte into `temp`
+#[derive(Debug, Clone, Default)]
+pub struct Timer16 {
+    pub tccra: u8,
+    pub tccrb: u8,
+    pub tccrc: u8,
+    pub tcnt: u16,
+    pub ocra: u16,
+    pub ocrb: u16,
+    pub icr: u16,
+    pub timsk: u8,
+    pub tifr: u8,
+    prescaler_count: u32,
+    /// Shared TEMP register for 16-bit atomic access.
+    temp: u8,
+}
+
+impl Timer16 {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Advance by one system clock cycle.
+    pub fn tick(&mut self) -> bool {
+        let cs = self.tccrb & 0x07;
+        let divisor = prescaler_divisor(cs);
+        if divisor == 0 {
+            return false;
+        }
+
+        self.prescaler_count += 1;
+        if self.prescaler_count < divisor {
+            return false;
+        }
+        self.prescaler_count = 0;
+
+        let wgm = (self.tccra & 0x03) | ((self.tccrb & 0x18) >> 1);
+
+        match wgm {
+            // Normal mode (WGM = 0): count 0→0xFFFF
+            0 => {
+                if self.tcnt == 0xFFFF {
+                    self.tcnt = 0;
+                    self.tifr |= 1 << TOV;
+                } else {
+                    self.tcnt = self.tcnt.wrapping_add(1);
+                }
+                if self.tcnt == self.ocra {
+                    self.tifr |= 1 << OCFA;
+                }
+                if self.tcnt == self.ocrb {
+                    self.tifr |= 1 << OCFB;
+                }
+            }
+            // CTC mode (WGM = 4): clear on OCR1A match
+            4 => {
+                if self.tcnt >= self.ocra {
+                    self.tifr |= 1 << OCFA;
+                    self.tcnt = 0;
+                } else {
+                    self.tcnt = self.tcnt.wrapping_add(1);
+                    if self.tcnt == self.ocra {
+                        self.tifr |= 1 << OCFA;
+                    }
+                }
+                if self.tcnt == self.ocrb {
+                    self.tifr |= 1 << OCFB;
+                }
+            }
+            // Other modes: simplified as Normal
+            _ => {
+                if self.tcnt == 0xFFFF {
+                    self.tcnt = 0;
+                    self.tifr |= 1 << TOV;
+                } else {
+                    self.tcnt = self.tcnt.wrapping_add(1);
+                }
+                if self.tcnt == self.ocra {
+                    self.tifr |= 1 << OCFA;
+                }
+                if self.tcnt == self.ocrb {
+                    self.tifr |= 1 << OCFB;
+                }
+            }
+        }
+
+        true
+    }
+
+    pub fn pending_irq(&self) -> Option<TimerIrq> {
+        if self.timsk & (1 << OCIEA) != 0 && self.tifr & (1 << OCFA) != 0 {
+            return Some(TimerIrq::CompareA);
+        }
+        if self.timsk & (1 << OCIEB) != 0 && self.tifr & (1 << OCFB) != 0 {
+            return Some(TimerIrq::CompareB);
+        }
+        if self.timsk & (1 << TOIE) != 0 && self.tifr & (1 << TOV) != 0 {
+            return Some(TimerIrq::Overflow);
+        }
+        None
+    }
+
+    pub fn clear_irq(&mut self, irq: TimerIrq) {
+        match irq {
+            TimerIrq::CompareA => self.tifr &= !(1 << OCFA),
+            TimerIrq::CompareB => self.tifr &= !(1 << OCFB),
+            TimerIrq::Overflow => self.tifr &= !(1 << TOV),
+        }
+    }
+
+    /// Set the TEMP register directly (used by system layer for read-triggered latch).
+    pub fn set_temp(&mut self, value: u8) {
+        self.temp = value;
+    }
+
+    /// Read a Timer1 register without triggering TEMP latch (for system sync).
+    /// TCNT1H and ICR1H return the latched TEMP value, preserving
+    /// AVR atomic read semantics across instruction boundaries.
+    pub fn io_read_raw(&self, addr: u32) -> Option<u8> {
+        match addr {
+            0x80 => Some(self.tccra),
+            0x81 => Some(self.tccrb),
+            0x82 => Some(self.tccrc),
+            0x84 => Some(self.tcnt as u8),
+            0x85 => Some(self.temp), // Latched high byte, not live
+            0x86 => Some(self.icr as u8),
+            0x87 => Some(self.temp), // Latched high byte, not live
+            0x88 => Some(self.ocra as u8),
+            0x89 => Some((self.ocra >> 8) as u8),
+            0x8A => Some(self.ocrb as u8),
+            0x8B => Some((self.ocrb >> 8) as u8),
+            0x36 => Some(self.tifr),
+            0x6F => Some(self.timsk),
+            _ => None,
+        }
+    }
+
+    /// Handle I/O register read (Timer1 data addresses).
+    /// Reading a low byte latches the high byte into TEMP for atomic 16-bit reads.
+    pub fn io_read(&mut self, addr: u32) -> Option<u8> {
+        match addr {
+            0x80 => Some(self.tccra),
+            0x81 => Some(self.tccrb),
+            0x82 => Some(self.tccrc),
+            0x84 => {
+                // TCNT1L: latch TCNT1H into temp
+                self.temp = (self.tcnt >> 8) as u8;
+                Some(self.tcnt as u8)
+            }
+            0x85 => Some(self.temp), // TCNT1H: return latched
+            0x86 => {
+                self.temp = (self.icr >> 8) as u8;
+                Some(self.icr as u8)
+            }
+            0x87 => Some(self.temp), // ICR1H: return latched
+            0x88 => Some(self.ocra as u8),
+            0x89 => Some((self.ocra >> 8) as u8),
+            0x8A => Some(self.ocrb as u8),
+            0x8B => Some((self.ocrb >> 8) as u8),
+            0x36 => Some(self.tifr),
+            0x6F => Some(self.timsk),
+            _ => None,
+        }
+    }
+
+    /// Handle I/O register write.
+    /// Writing a high byte buffers into TEMP; writing the low byte commits both atomically.
+    pub fn io_write(&mut self, addr: u32, value: u8) -> bool {
+        match addr {
+            0x80 => {
+                self.tccra = value;
+                true
+            }
+            0x81 => {
+                self.tccrb = value;
+                true
+            }
+            0x82 => {
+                self.tccrc = value;
+                true
+            }
+            // 16-bit write: high → temp, low commits (temp << 8 | low)
+            0x84 => {
+                self.tcnt = (self.temp as u16) << 8 | value as u16;
+                true
+            }
+            0x85 => {
+                self.temp = value;
+                true
+            }
+            0x86 => {
+                self.icr = (self.temp as u16) << 8 | value as u16;
+                true
+            }
+            0x87 => {
+                self.temp = value;
+                true
+            }
+            0x88 => {
+                self.ocra = (self.temp as u16) << 8 | value as u16;
+                true
+            }
+            0x89 => {
+                self.temp = value;
+                true
+            }
+            0x8A => {
+                self.ocrb = (self.temp as u16) << 8 | value as u16;
+                true
+            }
+            0x8B => {
+                self.temp = value;
+                true
+            }
+            0x36 => {
+                self.tifr &= !value;
+                true
+            }
+            0x6F => {
+                self.timsk = value;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -355,5 +602,88 @@ mod tests {
         };
         t.io_write(TimerBase::Timer0, 0x35, 0x01); // clear TOV only
         assert_eq!(t.tifr, 0x06);
+    }
+
+    // === Timer16 TEMP register tests ===
+
+    #[test]
+    fn timer16_write_high_low_commits_16bit() {
+        let mut t = Timer16::new();
+        // Write OCR1AH=0x12 (buffers in TEMP), then OCR1AL=0x34 (commits)
+        t.io_write(0x89, 0x12); // OCR1AH → temp = 0x12
+        t.io_write(0x88, 0x34); // OCR1AL → ocra = (0x12 << 8) | 0x34
+        assert_eq!(t.ocra, 0x1234);
+    }
+
+    #[test]
+    fn timer16_read_low_latches_high() {
+        let mut t = Timer16::new();
+        t.tcnt = 0xABCD;
+        // Read TCNT1L → should latch TCNT1H (0xAB) into TEMP
+        let low = t.io_read(0x84).unwrap();
+        assert_eq!(low, 0xCD);
+        // Read TCNT1H → should return latched 0xAB
+        let high = t.io_read(0x85).unwrap();
+        assert_eq!(high, 0xAB);
+    }
+
+    #[test]
+    fn timer16_icr_read_latches_separately() {
+        let mut t = Timer16::new();
+        t.tcnt = 0x1234;
+        t.icr = 0x5678;
+        // Read ICR1L → should latch ICR1H (0x56) into TEMP
+        let low = t.io_read(0x86).unwrap();
+        assert_eq!(low, 0x78);
+        // Read ICR1H → should return latched 0x56 (not TCNT1H 0x12)
+        let high = t.io_read(0x87).unwrap();
+        assert_eq!(high, 0x56);
+    }
+
+    #[test]
+    fn timer16_temp_shared_between_read_and_write() {
+        let mut t = Timer16::new();
+        // Write OCR1AH=0xAA → temp = 0xAA
+        t.io_write(0x89, 0xAA);
+        assert_eq!(t.temp, 0xAA);
+        // Read TCNT1L → latches TCNT1H into temp, clobbering the write buffer
+        t.tcnt = 0xFF00;
+        t.io_read(0x84);
+        assert_eq!(t.temp, 0xFF); // temp now holds TCNT1H, not 0xAA
+    }
+
+    #[test]
+    fn timer16_normal_mode_overflow() {
+        let mut t = Timer16 {
+            tccrb: 1, // CS=1
+            tcnt: 0xFFFE,
+            ..Default::default()
+        };
+        t.tick(); // 0xFFFE → 0xFFFF
+        assert_eq!(t.tcnt, 0xFFFF);
+        assert_eq!(t.tifr & (1 << TOV), 0);
+
+        t.tick(); // 0xFFFF → 0x0000, overflow
+        assert_eq!(t.tcnt, 0);
+        assert!(t.tifr & (1 << TOV) != 0);
+    }
+
+    #[test]
+    fn timer16_ctc_mode() {
+        let mut t = Timer16 {
+            tccra: 0x00,
+            tccrb: 0x09, // WGM=4 (CTC), CS=1
+            ..Default::default()
+        };
+        t.ocra = 3;
+
+        for _ in 0..3 {
+            t.tick();
+        }
+        assert_eq!(t.tcnt, 3);
+        assert!(t.tifr & (1 << OCFA) != 0);
+
+        t.tick(); // should clear to 0
+        assert_eq!(t.tcnt, 0);
     }
 }

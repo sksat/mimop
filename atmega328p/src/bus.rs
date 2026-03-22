@@ -43,6 +43,9 @@ pub struct Atmega328pBus {
     pinx_dirty: [bool; 3],
     /// Dirty flags for register file (0x00-0x1F) bus writes.
     pub reg_dirty: [bool; 32],
+    /// Tracks reads of Timer1 16-bit register low bytes during execution.
+    /// AVR TEMP latch triggers on low-byte read: [0]=TCNT1L(0x84), [1]=ICR1L(0x86).
+    timer1_low_read: [bool; 2],
 }
 
 impl Atmega328pBus {
@@ -56,6 +59,7 @@ impl Atmega328pBus {
             pinx_written: [0; 3],
             pinx_dirty: [false; 3],
             reg_dirty: [false; 32],
+            timer1_low_read: [false; 2],
         }
     }
 
@@ -66,6 +70,7 @@ impl Atmega328pBus {
         self.pinx_written = [0; 3];
         self.pinx_dirty = [false; 3];
         self.reg_dirty = [false; 32];
+        self.timer1_low_read = [false; 2];
     }
 
     /// Get PINx toggle mask. Written value is used directly as the toggle mask
@@ -95,6 +100,12 @@ impl Atmega328pBus {
     pub fn is_io_dirty(&self, addr: u32) -> bool {
         let idx = (addr - 0x20) as usize;
         self.io_dirty.get(idx).copied().unwrap_or(false)
+    }
+
+    /// Check if a Timer1 16-bit register low byte was read during the last instruction.
+    /// index: 0=TCNT1L, 1=ICR1L.
+    pub fn timer1_low_was_read(&self, index: usize) -> bool {
+        self.timer1_low_read.get(index).copied().unwrap_or(false)
     }
 
     /// Direct read of an I/O register (address 0x20-0xFF).
@@ -141,7 +152,15 @@ impl BusAccessor<AvrBusCtx> for Atmega328pBus {
         match address {
             0x0000..=0x001F => Ok(self.reg_shadow[address as usize]),
             // I/O + extended I/O registers
-            0x0020..=0x00FF => Ok(self.io_read(address)),
+            0x0020..=0x00FF => {
+                // Track Timer1 low-byte reads for TEMP latch
+                match address {
+                    0x84 => self.timer1_low_read[0] = true, // TCNT1L
+                    0x86 => self.timer1_low_read[1] = true, // ICR1L
+                    _ => {}
+                }
+                Ok(self.io_read(address))
+            }
             // SRAM
             SRAM_BASE..SRAM_END => {
                 let offset = (address - SRAM_BASE) as usize;
