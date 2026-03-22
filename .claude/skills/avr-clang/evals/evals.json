@@ -1,0 +1,23 @@
+{
+  "skill_name": "avr-clang",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "ATmega328P 向けに PB5 の LED を点滅させる AVR アセンブリを書いて、clang でビルドしたい。avr-gcc は使わない方向で。",
+      "expected_output": ".section .text + .global __start を使った AVR アセンブリと、clang --target=avr のビルドコマンドが提示される。.org は使わない。",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "clang --target=avr -mmcu=atmega328p -nostdlib で AVR の .S ファイルをビルドしたんだけど、readelf -l で見ると PT_LOAD の FileSiz が 0 になる。何が原因？",
+      "expected_output": "エントリポイント未指定が原因であることを説明し、-Wl,-e,__start と .global __start を提案する。",
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "Rust の統合テストから AVR ファームウェアを clang でビルドして ELF をロードする仕組みを作りたい。toolchain がない環境ではスキップしたい。",
+      "expected_output": "clang と avr-ld の存在チェック + AVR target プローブを行い、None を返すパターンを提案。ビルド失敗時は panic で silent skip を防ぐ。",
+      "files": []
+    }
+  ]
+}
