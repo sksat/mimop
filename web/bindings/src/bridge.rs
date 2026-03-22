@@ -80,7 +80,14 @@ impl BoardSystem {
             BoardSystem::XiaoRp2040(s) => {
                 s.load_elf(data).map(|_| ()).map_err(|e| format!("{e:?}"))
             }
-            BoardSystem::ArduinoUno(s) => BoardSystemTrait::load_elf(s, data).map(|_| ()),
+            BoardSystem::ArduinoUno(s) => {
+                // Auto-detect Intel HEX (starts with ':') vs ELF
+                if data.first() == Some(&b':') {
+                    load_ihex_into(s.soc_mut(), data)
+                } else {
+                    BoardSystemTrait::load_elf(s, data).map(|_| ())
+                }
+            }
         }
     }
 
@@ -193,6 +200,37 @@ impl BoardSystem {
     }
 }
 
+/// Load Intel HEX data into AVR flash.
+fn load_ihex_into(
+    sys: &mut essiun_atmega328p::system::Atmega328pSystem,
+    data: &[u8],
+) -> Result<(), String> {
+    let text =
+        std::str::from_utf8(data).map_err(|e| format!("HEX file is not valid UTF-8: {}", e))?;
+    let reader = ihex::Reader::new(text);
+    let mut base_addr: u32 = 0;
+
+    for result in reader {
+        let record = result.map_err(|e| format!("HEX parse error: {}", e))?;
+        match record {
+            ihex::Record::Data { offset, value } => {
+                let addr = base_addr + offset as u32;
+                sys.load_flash(addr as usize, &value);
+            }
+            ihex::Record::ExtendedLinearAddress(upper) => {
+                base_addr = (upper as u32) << 16;
+            }
+            ihex::Record::ExtendedSegmentAddress(segment) => {
+                base_addr = (segment as u32) << 4;
+            }
+            ihex::Record::EndOfFile => break,
+            _ => {}
+        }
+    }
+    sys.cpu.pc = 0;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,6 +258,14 @@ mod tests {
         assert_eq!(sys.current_tick(), 0);
         assert_eq!(sys.led_on(), Some(false));
         assert_eq!(sys.sys_clk_hz(), 16_000_000);
+    }
+
+    #[test]
+    fn load_ihex_into_helper() {
+        // Minimal Intel HEX: 2 bytes at address 0x0000, then EOF
+        let hex = b":020000000000FE\n:00000001FF\n";
+        let mut sys = essiun_atmega328p::system::Atmega328pSystem::new();
+        load_ihex_into(&mut sys, hex).unwrap();
     }
 
     #[test]

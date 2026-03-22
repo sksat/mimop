@@ -20,4 +20,5 @@ essiun-arduino-uno = { path = "../arduino-uno" }
 essiun-atmega328p = { path = "../atmega328p" }
 essiun-circuit = { path = "../circuit" }
 clap = { version = "4", features = ["derive"] }
+ihex = "3.0"
 serde_json = "1.0"

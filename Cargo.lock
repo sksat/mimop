@@ -358,6 +358,7 @@ dependencies = [
  "essiun-rp-pico",
  "essiun-rp2040",
  "essiun-xiao-rp2040",
+ "ihex",
  "serde_json",
 ]
 
@@ -413,6 +414,7 @@ dependencies = [
  "essiun-rp2040",
  "essiun-testkit",
  "essiun-xiao-rp2040",
+ "ihex",
  "wasm-bindgen",
  "wasm-bindgen-test",
 ]
@@ -536,6 +538,12 @@ name = "id-arena"
 version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d3067d79b975e8844ca9eb072e16b31c3c1c36928edf9c6789548c524d0d954"
+
+[[package]]
+name = "ihex"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "365a784774bb381e8c19edb91190a90d7f2625e057b55de2bc0f6b57bc779ff2"
 
 [[package]]
 name = "indexmap"

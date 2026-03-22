@@ -287,6 +287,11 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
                 if args.verbose {
                     eprintln!("Raw binary loaded: addr=0x{:04X} size={}", addr, data.len());
                 }
+            } else if firmware_path.ends_with(".hex") || is_ihex(&data) {
+                let bytes = load_ihex(s.soc_mut(), &data)?;
+                if args.verbose {
+                    eprintln!("Intel HEX loaded: {} bytes into flash", bytes);
+                }
             } else {
                 // ELF
                 BoardSystemTrait::load_elf(s, &data)
@@ -466,6 +471,48 @@ fn collect_circuit_devices(
 
 fn is_elf(data: &[u8]) -> bool {
     data.len() >= 4 && &data[0..4] == b"\x7fELF"
+}
+
+fn is_ihex(data: &[u8]) -> bool {
+    data.first() == Some(&b':')
+}
+
+/// Load Intel HEX data into AVR flash. Returns total bytes loaded.
+fn load_ihex(
+    sys: &mut essiun_atmega328p::system::Atmega328pSystem,
+    data: &[u8],
+) -> Result<usize, String> {
+    let text =
+        std::str::from_utf8(data).map_err(|e| format!("HEX file is not valid UTF-8: {}", e))?;
+    let reader = ihex::Reader::new(text);
+
+    let mut base_addr: u32 = 0;
+    let mut total_bytes: usize = 0;
+
+    for result in reader {
+        let record = result.map_err(|e| format!("HEX parse error: {}", e))?;
+        match record {
+            ihex::Record::Data { offset, value } => {
+                let addr = base_addr + offset as u32;
+                sys.load_flash(addr as usize, &value);
+                total_bytes += value.len();
+            }
+            ihex::Record::ExtendedLinearAddress(upper) => {
+                base_addr = (upper as u32) << 16;
+            }
+            ihex::Record::ExtendedSegmentAddress(segment) => {
+                base_addr = (segment as u32) << 4;
+            }
+            ihex::Record::EndOfFile => break,
+            // StartSegmentAddress / StartLinearAddress: entry point hints, ignored for AVR
+            _ => {}
+        }
+    }
+
+    // AVR starts at reset vector (flash 0x0000)
+    sys.cpu.pc = 0;
+
+    Ok(total_bytes)
 }
 
 fn is_uf2(data: &[u8]) -> bool {
