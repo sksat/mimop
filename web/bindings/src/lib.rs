@@ -83,6 +83,11 @@ impl EmulatorBridge {
         self.system.drain_uart0_tx()
     }
 
+    /// Inject a byte into UART0 RX (for terminal input).
+    pub fn push_uart0_rx(&mut self, byte: u8) {
+        self.system.push_uart0_rx(byte);
+    }
+
     /// Drain UART0 TX buffer as a UTF-8 string (lossy conversion).
     ///
     /// Non-UTF-8 bytes are replaced with U+FFFD.

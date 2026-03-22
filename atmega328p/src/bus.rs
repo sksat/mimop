@@ -46,6 +46,9 @@ pub struct Atmega328pBus {
     /// Tracks reads of Timer1 16-bit register low bytes during execution.
     /// AVR TEMP latch triggers on low-byte read: [0]=TCNT1L(0x84), [1]=ICR1L(0x86).
     timer1_low_read: [bool; 2],
+    /// Tracks whether UDR0 (0xC6) was read during execution.
+    /// Used to advance the USART RX FIFO after instruction completes.
+    udr0_was_read: bool,
 }
 
 impl Atmega328pBus {
@@ -60,6 +63,7 @@ impl Atmega328pBus {
             pinx_dirty: [false; 3],
             reg_dirty: [false; 32],
             timer1_low_read: [false; 2],
+            udr0_was_read: false,
         }
     }
 
@@ -71,6 +75,7 @@ impl Atmega328pBus {
         self.pinx_dirty = [false; 3];
         self.reg_dirty = [false; 32];
         self.timer1_low_read = [false; 2];
+        self.udr0_was_read = false;
     }
 
     /// Get PINx toggle mask. Written value is used directly as the toggle mask
@@ -106,6 +111,11 @@ impl Atmega328pBus {
     /// index: 0=TCNT1L, 1=ICR1L.
     pub fn timer1_low_was_read(&self, index: usize) -> bool {
         self.timer1_low_read.get(index).copied().unwrap_or(false)
+    }
+
+    /// Check if UDR0 (0xC6) was read during the last instruction.
+    pub fn udr0_was_read(&self) -> bool {
+        self.udr0_was_read
     }
 
     /// Direct read of an I/O register (address 0x20-0xFF).
@@ -157,6 +167,7 @@ impl BusAccessor<AvrBusCtx> for Atmega328pBus {
                 match address {
                     0x84 => self.timer1_low_read[0] = true, // TCNT1L
                     0x86 => self.timer1_low_read[1] = true, // ICR1L
+                    0xC6 => self.udr0_was_read = true,      // UDR0
                     _ => {}
                 }
                 Ok(self.io_read(address))

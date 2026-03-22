@@ -151,6 +151,15 @@ impl BoardSystem {
         }
     }
 
+    pub fn push_uart0_rx(&mut self, byte: u8) {
+        use essiun_core::board::BoardControl;
+        match self {
+            BoardSystem::Pico(s) => s.push_uart_rx(0, byte),
+            BoardSystem::XiaoRp2040(s) => s.push_uart_rx(0, byte),
+            BoardSystem::ArduinoUno(s) => s.push_uart_rx(0, byte),
+        }
+    }
+
     pub fn led_on(&self) -> Option<bool> {
         match self {
             BoardSystem::Pico(s) => Some(s.led_on()),

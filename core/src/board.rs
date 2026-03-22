@@ -81,6 +81,15 @@ pub struct GpioSnapshot {
     pub pin_count: u8,
 }
 
+/// Board control API for external input injection.
+///
+/// Separate from `BoardSystem` (observation-only) to maintain clear responsibility.
+/// CLI and WASM bridge use this to inject UART RX data, button presses, etc.
+pub trait BoardControl {
+    /// Inject a byte into UART RX. `index` selects the port (same as `drain_uart_tx`).
+    fn push_uart_rx(&mut self, index: u8, byte: u8);
+}
+
 /// LED state. Represents board-specific LED configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LedStates {

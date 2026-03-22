@@ -196,51 +196,74 @@ impl Atmega328pSystem {
     fn check_interrupts(&mut self) {
         use crate::cpu::state::SREG_I;
         use crate::timer::{timer0_vector, timer1_vector, timer2_vector};
+        use crate::usart::USART_RX_VECT;
 
         if !self.cpu.flag(SREG_I) {
             return;
         }
 
-        // Collect all pending IRQs as (vector_number, source_index).
-        // Source index: 0=timer2, 1=timer1, 2=timer0 (used to clear the right flag).
-        let mut best: Option<(u32, u8, TimerIrq)> = None;
+        // Collect the highest-priority (lowest vector number) pending IRQ.
+        // Each source returns (vector_number, clear_action).
+        // clear_action: 0=timer0, 1=timer1, 2=timer2, 3=usart_rx (no flag to clear).
+        let mut best_vec = u32::MAX;
+        let mut best_source: u8 = 0;
+        let mut best_timer_irq: Option<TimerIrq> = None;
 
         if let Some(irq) = self.timer2.pending_irq() {
             let v = timer2_vector(irq);
-            if best.is_none() || v < best.unwrap().0 {
-                best = Some((v, 2, irq));
+            if v < best_vec {
+                best_vec = v;
+                best_source = 2;
+                best_timer_irq = Some(irq);
             }
         }
         if let Some(irq) = self.timer1.pending_irq() {
             let v = timer1_vector(irq);
-            if best.is_none() || v < best.unwrap().0 {
-                best = Some((v, 1, irq));
+            if v < best_vec {
+                best_vec = v;
+                best_source = 1;
+                best_timer_irq = Some(irq);
             }
         }
         if let Some(irq) = self.timer0.pending_irq() {
             let v = timer0_vector(irq);
-            if best.is_none() || v < best.unwrap().0 {
-                best = Some((v, 0, irq));
+            if v < best_vec {
+                best_vec = v;
+                best_source = 0;
+                best_timer_irq = Some(irq);
             }
+        }
+        if self.usart0.rx_irq_pending() && USART_RX_VECT < best_vec {
+            best_vec = USART_RX_VECT;
+            best_source = 3;
+            best_timer_irq = None;
         }
 
-        if let Some((vector, source, irq)) = best {
-            match interrupt::enter_interrupt(&mut self.cpu, &mut self.bus, &AvrBusCtx, vector) {
-                Ok(cycles) => {
-                    match source {
-                        0 => self.timer0.clear_irq(irq),
-                        1 => self.timer1.clear_irq(irq),
-                        2 => self.timer2.clear_irq(irq),
-                        _ => unreachable!(),
-                    }
-                    self.current_tick = Tick(self.current_tick.0 + cycles as u64);
+        if best_vec == u32::MAX {
+            return;
+        }
+
+        match interrupt::enter_interrupt(&mut self.cpu, &mut self.bus, &AvrBusCtx, best_vec) {
+            Ok(cycles) => {
+                match best_source {
+                    0 => self.timer0.clear_irq(best_timer_irq.unwrap()),
+                    1 => self.timer1.clear_irq(best_timer_irq.unwrap()),
+                    2 => self.timer2.clear_irq(best_timer_irq.unwrap()),
+                    3 => { /* USART RXC: flag auto-clears when UDR0 is read */ }
+                    _ => unreachable!(),
                 }
-                Err(e) => {
-                    self.halted = true;
-                    self.halt_reason = Some(format!("IRQ entry bus error: {:?}", e));
-                }
+                self.current_tick = Tick(self.current_tick.0 + cycles as u64);
+            }
+            Err(e) => {
+                self.halted = true;
+                self.halt_reason = Some(format!("IRQ entry bus error: {:?}", e));
             }
         }
+    }
+
+    /// Inject a received byte into USART0's RX buffer.
+    pub fn push_uart_rx(&mut self, byte: u8) {
+        self.usart0.inject_rx(byte);
     }
 
     /// Sync GPIO/USART state into the bus I/O register space before execution.
@@ -361,6 +384,11 @@ impl Atmega328pSystem {
         }
         if self.bus.is_io_dirty(0xC6) {
             self.usart0.io_write(0xC6, io[0xA6]);
+        }
+
+        // USART0: if UDR0 was read, consume the next byte from RX buffer
+        if self.bus.udr0_was_read() {
+            self.usart0.consume_rx();
         }
 
         // Timer0: forward dirty register writes

@@ -389,3 +389,13 @@ impl essiun_core::board::BoardSystem for XiaoRp2040System {
         self.system.profile.to_json()
     }
 }
+
+impl essiun_core::board::BoardControl for XiaoRp2040System {
+    fn push_uart_rx(&mut self, index: u8, byte: u8) {
+        match index {
+            0 => self.system.uart0.inject_rx(byte),
+            1 => self.system.uart1.inject_rx(byte),
+            _ => {}
+        }
+    }
+}

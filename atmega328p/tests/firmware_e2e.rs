@@ -23,6 +23,9 @@ static TIMER1_IRQ_ELF: LazyLock<Option<Vec<u8>>> =
 static TIMER2_IRQ_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "timer2_irq"));
 
+static UART_ECHO_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "uart_echo"));
+
 macro_rules! require_elf {
     ($elf:expr) => {
         match $elf.as_ref() {
@@ -273,4 +276,58 @@ fn timer2_uses_vector_7() {
 
     assert_eq!(sys.timer2.tccrb & 0x07, 1, "Timer2 CS should be 1");
     assert_eq!(sys.timer2.ocra, 10, "Timer2 OCR2A should be 10");
+}
+
+// === UART echo (RX → TX) tests ===
+
+#[test]
+fn uart_echo_single_byte() {
+    let elf = require_elf!(UART_ECHO_ELF);
+    let mut sys = Atmega328pSystem::new();
+    sys.load_elf(elf).unwrap();
+
+    // Run setup (enable TX+RX)
+    for _ in 0..10 {
+        sys.step_one();
+    }
+
+    // Inject a byte via RX
+    sys.push_uart_rx(b'A');
+
+    // Run enough steps for the firmware to poll RXC0, read UDR0, write UDR0
+    for _ in 0..50 {
+        if sys.step_one().is_none() {
+            break;
+        }
+    }
+
+    let tx = sys.usart0.drain_tx();
+    assert_eq!(tx, b"A", "Expected echo of 'A', got {:?}", tx);
+}
+
+#[test]
+fn uart_echo_multiple_bytes() {
+    let elf = require_elf!(UART_ECHO_ELF);
+    let mut sys = Atmega328pSystem::new();
+    sys.load_elf(elf).unwrap();
+
+    // Run setup
+    for _ in 0..10 {
+        sys.step_one();
+    }
+
+    // Inject multiple bytes
+    for &b in b"Hi" {
+        sys.push_uart_rx(b);
+    }
+
+    // Run enough for both bytes to be echoed
+    for _ in 0..200 {
+        if sys.step_one().is_none() {
+            break;
+        }
+    }
+
+    let tx = sys.usart0.drain_tx();
+    assert_eq!(tx, b"Hi", "Expected echo of 'Hi', got {:?}", tx);
 }
