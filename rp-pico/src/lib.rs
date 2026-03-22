@@ -417,3 +417,66 @@ impl Default for PicoSystem {
         Self::new()
     }
 }
+
+impl essiun_core::board::BoardSystem for PicoSystem {
+    fn load_elf(&mut self, data: &[u8]) -> Result<essiun_core::board::LoadResult, String> {
+        let result = self.system.load_elf(data).map_err(|e| format!("{e:?}"))?;
+        Ok(essiun_core::board::LoadResult {
+            segments_loaded: result.segments_loaded,
+            bytes_loaded: result.bytes_loaded,
+            entry_point: result.entry_point,
+        })
+    }
+
+    fn step_one(&mut self) -> bool {
+        PicoSystem::step_one(self).is_some()
+    }
+
+    fn run_until(&mut self, limit: Tick) {
+        PicoSystem::run_until(self, limit);
+    }
+
+    fn is_halted(&self) -> bool {
+        PicoSystem::is_halted(self)
+    }
+
+    fn halt_reason(&self) -> Option<&str> {
+        PicoSystem::halt_reason(self)
+    }
+
+    fn current_tick(&self) -> Tick {
+        self.system.current_tick
+    }
+
+    fn sys_clk_hz(&self) -> u64 {
+        125_000_000
+    }
+
+    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
+        match index {
+            0 => self.system.uart0.drain_tx(),
+            1 => self.system.uart1.drain_tx(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn led_states(&self) -> essiun_core::board::LedStates {
+        essiun_core::board::LedStates::Single { on: self.led_on() }
+    }
+
+    fn gpio_output_state(&self) -> essiun_core::board::GpioSnapshot {
+        essiun_core::board::GpioSnapshot {
+            output: self.system.resolved_gpio.out(),
+            output_enable: self.system.resolved_gpio.oe(),
+            pin_count: 30,
+        }
+    }
+
+    fn debug_summary(&self) -> String {
+        self.system.debug_summary()
+    }
+
+    fn profile_json(&self) -> String {
+        self.system.profile.to_json()
+    }
+}

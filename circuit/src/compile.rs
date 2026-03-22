@@ -1,8 +1,9 @@
 use crate::device::PortDirection;
 use crate::graph::{CircuitGraph, ValidationError};
 
-/// Number of GPIO pins on the RP2040.
-pub const GPIO_COUNT: usize = 30;
+/// Default GPIO count for RP2040. Use `GpioConnectionTable::compile_with_gpio_count`
+/// for SoCs with different pin counts.
+pub const RP2040_GPIO_COUNT: usize = 30;
 
 /// An observer entry: a device port that reads a GPIO pin's level.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,10 +25,12 @@ pub struct DriverEntry {
 /// would be separate tables compiled alongside this one.
 #[derive(Debug)]
 pub struct GpioConnectionTable {
+    /// Number of GPIO pins this table was compiled for.
+    gpio_count: usize,
     /// Per-GPIO list of observer devices (sorted by (device_index, port_index)).
-    observers: [Vec<ObserverEntry>; GPIO_COUNT],
+    observers: Vec<Vec<ObserverEntry>>,
     /// Per-GPIO driver device (at most one Output port per GPIO).
-    drivers: [Option<DriverEntry>; GPIO_COUNT],
+    drivers: Vec<Option<DriverEntry>>,
     /// Reverse map: device_index → GPIO pin it drives (for Output devices).
     /// `None` if the device has no driver connection.
     device_driver_gpio: Vec<Option<u8>>,
@@ -43,17 +46,26 @@ pub enum CompileError {
 impl GpioConnectionTable {
     /// Compile a validated [`CircuitGraph`] into a flat connection table.
     ///
-    /// Calls `validate()` internally. If validation fails, returns
-    /// [`CompileError::ValidationErrors`].
+    /// Uses `RP2040_GPIO_COUNT` (30) as the GPIO count.
+    /// For other SoCs, use [`compile_with_gpio_count`](Self::compile_with_gpio_count).
     pub fn compile(graph: &CircuitGraph) -> Result<Self, CompileError> {
-        if let Err(errs) = graph.validate() {
+        Self::compile_with_gpio_count(graph, RP2040_GPIO_COUNT)
+    }
+
+    /// Compile with an explicit GPIO count.
+    ///
+    /// Calls `validate_with_gpio_count()` internally. If validation fails, returns
+    /// [`CompileError::ValidationErrors`].
+    pub fn compile_with_gpio_count(
+        graph: &CircuitGraph,
+        gpio_count: usize,
+    ) -> Result<Self, CompileError> {
+        if let Err(errs) = graph.validate_with_gpio_count(gpio_count) {
             return Err(CompileError::ValidationErrors(errs));
         }
 
-        const EMPTY_VEC: Vec<ObserverEntry> = Vec::new();
-        let mut observers: [Vec<ObserverEntry>; GPIO_COUNT] = [EMPTY_VEC; GPIO_COUNT];
-        const NONE_DRIVER: Option<DriverEntry> = None;
-        let mut drivers: [Option<DriverEntry>; GPIO_COUNT] = [NONE_DRIVER; GPIO_COUNT];
+        let mut observers: Vec<Vec<ObserverEntry>> = vec![Vec::new(); gpio_count];
+        let mut drivers: Vec<Option<DriverEntry>> = vec![None; gpio_count];
         let mut device_driver_gpio: Vec<Option<u8>> = vec![None; graph.devices.len()];
 
         for conn in &graph.connections {
@@ -91,10 +103,16 @@ impl GpioConnectionTable {
         }
 
         Ok(GpioConnectionTable {
+            gpio_count,
             observers,
             drivers,
             device_driver_gpio,
         })
+    }
+
+    /// Number of GPIO pins this table was compiled for.
+    pub fn gpio_count(&self) -> usize {
+        self.gpio_count
     }
 
     /// Get the observer entries for a GPIO pin.

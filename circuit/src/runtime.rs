@@ -1,4 +1,4 @@
-use crate::compile::{CompileError, GpioConnectionTable, GPIO_COUNT};
+use crate::compile::{CompileError, GpioConnectionTable};
 use crate::device::DeviceType;
 use crate::graph::CircuitGraph;
 
@@ -78,7 +78,7 @@ impl ExternalCircuit {
     /// For each GPIO with observer entries (e.g., LEDs), reads the
     /// corresponding bit from `pin_levels` and updates the device state.
     pub fn propagate_output(&mut self, pin_levels: u32) {
-        for gpio in 0..(GPIO_COUNT as u8) {
+        for gpio in 0..(self.table.gpio_count() as u8) {
             let bit = (pin_levels >> gpio) & 1 != 0;
             for entry in self.table.observers(gpio) {
                 if let Some(DeviceState::Led { on }) =

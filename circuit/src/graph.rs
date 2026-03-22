@@ -38,7 +38,7 @@ pub struct CircuitGraph {
 /// Validation error for a [`CircuitGraph`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ValidationError {
-    /// GPIO pin number is outside the valid range (0-29).
+    /// GPIO pin number is outside the valid range for this SoC.
     GpioOutOfRange { gpio: u8 },
     /// `device_index` refers to a non-existent device.
     DeviceIndexOutOfRange { device_index: usize },
@@ -57,18 +57,23 @@ pub enum ValidationError {
 }
 
 impl CircuitGraph {
-    /// Validate the circuit graph, returning all errors found.
+    /// Validate the circuit graph with the default RP2040 GPIO count (30).
+    pub fn validate(&self) -> Result<(), Vec<ValidationError>> {
+        self.validate_with_gpio_count(crate::compile::RP2040_GPIO_COUNT)
+    }
+
+    /// Validate the circuit graph with an explicit GPIO count.
     ///
     /// Each error is reported at most once (deduplicated per GPIO or per port).
     ///
     /// Checks:
     /// - No exact duplicate connections
-    /// - GPIO numbers are in 0..30
+    /// - GPIO numbers are in `0..gpio_count`
     /// - `device_index` values are within bounds
     /// - Port names exist on the corresponding device type
     /// - No two Output-direction ports drive the same GPIO pin
     /// - No single device port is connected to multiple GPIO pins
-    pub fn validate(&self) -> Result<(), Vec<ValidationError>> {
+    pub fn validate_with_gpio_count(&self, gpio_count: usize) -> Result<(), Vec<ValidationError>> {
         use std::collections::HashSet;
         let mut errors = Vec::new();
 
@@ -94,7 +99,7 @@ impl CircuitGraph {
         let mut dev_oor_reported: HashSet<usize> = HashSet::new();
         let mut port_nf_reported: HashSet<(usize, String)> = HashSet::new();
         for conn in &self.connections {
-            if conn.gpio >= 30 && gpio_oor_reported.insert(conn.gpio) {
+            if (conn.gpio as usize) >= gpio_count && gpio_oor_reported.insert(conn.gpio) {
                 errors.push(ValidationError::GpioOutOfRange { gpio: conn.gpio });
             }
             if conn.device_index >= self.devices.len() {
@@ -122,7 +127,7 @@ impl CircuitGraph {
         let mut conflict_reported: HashSet<u8> = HashSet::new();
         for i in 0..self.connections.len() {
             let ci = &self.connections[i];
-            if ci.gpio >= 30 || ci.device_index >= self.devices.len() {
+            if (ci.gpio as usize) >= gpio_count || ci.device_index >= self.devices.len() {
                 continue;
             }
             if conflict_reported.contains(&ci.gpio) {
@@ -138,7 +143,10 @@ impl CircuitGraph {
             }
             for j in (i + 1)..self.connections.len() {
                 let cj = &self.connections[j];
-                if cj.gpio != ci.gpio || cj.gpio >= 30 || cj.device_index >= self.devices.len() {
+                if cj.gpio != ci.gpio
+                    || (cj.gpio as usize) >= gpio_count
+                    || cj.device_index >= self.devices.len()
+                {
                     continue;
                 }
                 // Skip exact duplicates (already caught above)
