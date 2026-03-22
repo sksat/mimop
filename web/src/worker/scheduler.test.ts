@@ -61,8 +61,13 @@ describe("createMessageChannelScheduler", () => {
     const scheduler = createMessageChannelScheduler();
     scheduler.schedule(cb);
 
-    // MessageChannel delivers asynchronously — wait for microtask/macrotask
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    // MessageChannel delivers asynchronously via macrotask.
+    // setTimeout(0) may resolve before the message arrives on CI,
+    // so retry a few times with increasing delay.
+    for (let i = 0; i < 10; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      if (cb.mock.calls.length > 0) break;
+    }
     expect(cb).toHaveBeenCalledOnce();
   });
 
