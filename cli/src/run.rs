@@ -82,6 +82,11 @@ pub struct RunArgs {
     /// Print profiling counters after execution
     #[arg(long)]
     pub profile: bool,
+
+    /// Start GDB RSP server on the given port (e.g. --gdb 1234).
+    /// The emulator will wait for a GDB connection before executing.
+    #[arg(long)]
+    pub gdb: Option<u16>,
 }
 
 pub fn parse_hex_u32(s: &str) -> Result<u32, String> {
@@ -335,6 +340,19 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
                 ));
             }
         }
+    }
+
+    // GDB server mode: if --gdb is specified, start GDB RSP server
+    if let Some(gdb_port) = args.gdb {
+        if matches!(args.board, Board::ArduinoUno) {
+            return Err("--gdb is only supported for RP2040 boards".to_string());
+        }
+        if args.circuit.is_some() {
+            return Err("--gdb and --circuit cannot be used together (GDB mode bypasses board-level circuit propagation)".to_string());
+        }
+        let soc = sys.rp2040_soc_mut().unwrap();
+        let loaded_soc = std::mem::replace(soc, Rp2040System::new());
+        return run_gdb_server(loaded_soc, gdb_port);
     }
 
     // Execute
@@ -692,5 +710,101 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
             eprintln!("error: {}", e);
             2
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// GDB RSP server
+// ---------------------------------------------------------------------------
+
+fn run_gdb_server(sys: Rp2040System, port: u16) -> Result<RunResult, String> {
+    use gdbstub::conn::ConnectionExt;
+    use gdbstub::stub::{DisconnectReason, GdbStub, MultiThreadStopReason, run_blocking};
+    use gdbstub::target::Target;
+    use std::net::TcpListener;
+
+    use essiun_rp2040::gdb::{GdbTarget, RunEvent};
+
+    let addr = format!("127.0.0.1:{}", port);
+    eprintln!("Waiting for GDB connection on {}...", addr);
+
+    let listener = TcpListener::bind(&addr).map_err(|e| format!("bind failed: {}", e))?;
+    let (stream, peer) = listener
+        .accept()
+        .map_err(|e| format!("accept failed: {}", e))?;
+    eprintln!("GDB connected from {}", peer);
+
+    let mut target = GdbTarget::new(sys);
+    let gdb = GdbStub::new(stream);
+
+    enum EmuEventLoop {}
+    impl run_blocking::BlockingEventLoop for EmuEventLoop {
+        type Target = GdbTarget;
+        type Connection = std::net::TcpStream;
+        type StopReason = MultiThreadStopReason<u32>;
+
+        fn wait_for_stop_reason(
+            target: &mut GdbTarget,
+            conn: &mut Self::Connection,
+        ) -> Result<
+            run_blocking::Event<Self::StopReason>,
+            run_blocking::WaitForStopReasonError<
+                <Self::Target as Target>::Error,
+                <Self::Connection as gdbstub::conn::Connection>::Error,
+            >,
+        > {
+            let poll_incoming = || conn.peek().map(|b| b.is_some()).unwrap_or(true);
+
+            match target.run_until_event(poll_incoming) {
+                RunEvent::Stop(reason) => Ok(run_blocking::Event::TargetStopped(reason)),
+                RunEvent::IncomingData => {
+                    let byte = conn
+                        .read()
+                        .map_err(run_blocking::WaitForStopReasonError::Connection)?;
+                    Ok(run_blocking::Event::IncomingData(byte))
+                }
+            }
+        }
+
+        fn on_interrupt(
+            _target: &mut GdbTarget,
+        ) -> Result<Option<MultiThreadStopReason<u32>>, <GdbTarget as Target>::Error> {
+            Ok(Some(MultiThreadStopReason::Signal(
+                gdbstub::common::Signal::SIGINT,
+            )))
+        }
+    }
+
+    match gdb.run_blocking::<EmuEventLoop>(&mut target) {
+        Ok(reason) => {
+            match reason {
+                DisconnectReason::Disconnect => eprintln!("GDB client disconnected."),
+                DisconnectReason::TargetExited(code) => {
+                    eprintln!("Target exited with code {}", code)
+                }
+                DisconnectReason::TargetTerminated(sig) => {
+                    eprintln!("Target terminated with signal {:?}", sig)
+                }
+                DisconnectReason::Kill => eprintln!("GDB kill command received."),
+            }
+            // Return a minimal result
+            let soc = &target.sys;
+            Ok(RunResult {
+                uart0_tx: Vec::new(),
+                uart1_tx: Vec::new(),
+                gpio_out: soc.resolved_gpio.out(),
+                gpio_oe: soc.resolved_gpio.oe(),
+                halted: soc.is_halted(),
+                halt_reason: soc.halt_reason().map(|s| s.to_string()),
+                final_tick: soc.current_tick,
+                regs: soc.core0.cpu.r,
+                sp: soc.core0.cpu.sp_main,
+                lr: soc.core0.cpu.lr,
+                pc: soc.core0.cpu.pc,
+                circuit_devices: Vec::new(),
+                profile: soc.profile.clone(),
+            })
+        }
+        Err(e) => Err(format!("GDB server error: {:?}", e)),
     }
 }

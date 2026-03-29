@@ -4,6 +4,7 @@ pub mod core;
 pub mod cpu;
 pub mod dma;
 pub mod elf;
+pub mod gdb;
 pub mod multicore;
 pub mod nvic;
 pub mod pio;
