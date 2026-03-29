@@ -1,4 +1,7 @@
+use std::collections::HashMap;
+
 use essiun_core::bus::BusAccessor;
+use essiun_core::debug::{BreakpointId, CoreId, DebugTarget, RegisterId, StopReason};
 use essiun_core::profile::ProfileCounters;
 use essiun_core::time::Tick;
 
@@ -13,6 +16,14 @@ use crate::sio::{GpioState, Sio};
 use crate::stubs::{ClocksStub, IoBank0, StubPeripheral};
 use crate::timer::Timer;
 use crate::uart::Uart;
+
+/// Boot parameters saved from `load_elf()` for debugger reset.
+#[derive(Debug, Clone)]
+struct BootParams {
+    entry_point: u32,
+    initial_sp: u32,
+    vtor: u32,
+}
 
 /// Top-level RP2040 system emulator.
 ///
@@ -58,6 +69,21 @@ pub struct Rp2040System {
     halt_reason: Option<String>,
     /// SDK multicore boot protocol handler (active when Core 1 is not running).
     boot_protocol: Core1BootProtocol,
+    /// Per-core debugger halt flags (separate from error `halted`).
+    /// When set, the corresponding core skips execution in `step_one()`.
+    debug_halted: [bool; 2],
+    /// Per-core flag to skip breakpoint check for one iteration after resume.
+    /// Set by `resume()` when the core is currently at a breakpoint address,
+    /// so that `run_until_stop()` executes the instruction before re-checking.
+    skip_bp_once: [bool; 2],
+    /// Software breakpoint address → ID mapping.
+    breakpoints: HashMap<u32, BreakpointId>,
+    /// Next breakpoint ID to assign.
+    next_bp_id: u32,
+    /// Saved boot parameters from the last `load_elf()` or `set_boot_params()` call.
+    /// Used by `DebugTarget::reset()` to restore the reset vector without
+    /// requiring the caller to re-load the ELF.
+    boot_params: Option<BootParams>,
 }
 
 impl Default for Rp2040System {
@@ -92,6 +118,11 @@ impl Rp2040System {
             halted: false,
             halt_reason: None,
             boot_protocol: Core1BootProtocol::new(),
+            debug_halted: [false; 2],
+            skip_bp_once: [false; 2],
+            breakpoints: HashMap::new(),
+            next_bp_id: 0,
+            boot_params: None,
         }
     }
 
@@ -105,7 +136,23 @@ impl Rp2040System {
         self.core0.cpu.pc = result.entry_point;
         self.core0.cpu.sp_main = result.initial_sp;
         self.core0.nvic.write_reg(0xE000ED08, result.vtor); // Set VTOR
+        self.boot_params = Some(BootParams {
+            entry_point: result.entry_point,
+            initial_sp: result.initial_sp,
+            vtor: result.vtor,
+        });
         Ok(result)
+    }
+
+    /// Save boot parameters for debugger reset. Call this after setting up
+    /// the CPU from a non-ELF load (raw binary, UF2, or test setup).
+    /// `load_elf()` calls this automatically.
+    pub fn set_boot_params(&mut self, entry_point: u32, initial_sp: u32, vtor: u32) {
+        self.boot_params = Some(BootParams {
+            entry_point,
+            initial_sp,
+            vtor,
+        });
     }
 
     /// Launch Core 1 with the given entry point, stack pointer, and VTOR.
@@ -144,13 +191,13 @@ impl Rp2040System {
         // (CPU0 → DMA → PIO0 → PIO1 → Timer).
         let current_tick = self.current_tick;
 
-        // CPU0: always due (unless WFE sleeping)
-        if !self.core0.is_wfe_sleeping() {
+        // CPU0: always due (unless WFE sleeping or debug-halted)
+        if !self.core0.is_wfe_sleeping() && !self.debug_halted[0] {
             self.step_cpu(0);
         }
 
-        // CPU1: step if running and not sleeping
-        if self.core1.is_running() && !self.core1.is_wfe_sleeping() {
+        // CPU1: step if running and not sleeping or debug-halted
+        if self.core1.is_running() && !self.core1.is_wfe_sleeping() && !self.debug_halted[1] {
             self.step_cpu(1);
         }
 
@@ -609,8 +656,12 @@ impl Rp2040System {
     /// Check for pending IRQs and enter exception if one is actionable.
     fn check_pending_irqs(&mut self) {
         self.profile.inc_irq_checks();
-        self.check_pending_irqs_for_core(0);
-        if self.core1.is_running() {
+        // Skip IRQ processing for debug-halted cores — their register/stack
+        // state must remain frozen while the debugger is inspecting them.
+        if !self.debug_halted[0] {
+            self.check_pending_irqs_for_core(0);
+        }
+        if self.core1.is_running() && !self.debug_halted[1] {
             self.check_pending_irqs_for_core(1);
         }
     }
@@ -1023,6 +1074,334 @@ impl Rp2040System {
             self.resolved_gpio.oe()
         ));
         s
+    }
+}
+
+// ---------------------------------------------------------------------------
+// DebugTarget implementation
+// ---------------------------------------------------------------------------
+
+/// ARM Cortex-M0+ register count for DebugTarget.
+/// 0-15: r0-r15, 16: xPSR, 17: MSP, 18: PSP, 19: PRIMASK,
+/// 20: BASEPRI (stub 0), 21: FAULTMASK (stub 0), 22: CONTROL.
+const ARM_CM0_REGISTER_COUNT: RegisterId = 23;
+
+impl DebugTarget for Rp2040System {
+    fn halt(&mut self, core: CoreId) {
+        if (core as usize) < 2 {
+            self.debug_halted[core as usize] = true;
+        }
+    }
+
+    fn resume(&mut self, core: CoreId) {
+        let idx = core as usize;
+        if idx < 2 {
+            // If the core is currently at a breakpoint, set skip flag so
+            // run_until_stop() executes the instruction before re-checking.
+            let pc = if idx == 0 {
+                self.core0.cpu.pc
+            } else {
+                self.core1.cpu.pc
+            };
+            if self.breakpoints.contains_key(&pc) {
+                self.skip_bp_once[idx] = true;
+            }
+            self.debug_halted[idx] = false;
+        }
+    }
+
+    fn single_step(&mut self, core: CoreId) -> StopReason {
+        let core_idx = core as usize;
+        if core_idx >= 2 {
+            return StopReason::Error("invalid core ID".into());
+        }
+
+        // Halt the OTHER core to ensure only the selected core advances.
+        let other = 1 - core_idx;
+        let other_was_halted = self.debug_halted[other];
+        self.debug_halted[other] = true;
+
+        // Check if the target core is not running (core1 not yet launched).
+        if core_idx == 1 && !self.core1.is_running() {
+            self.debug_halted[other] = other_was_halted;
+            return StopReason::Error("core is not running".into());
+        }
+
+        // If the core is WFE-sleeping, wake it so the debugger can advance it.
+        // This matches GDB's expectation: single-step should always make progress.
+        if core_idx == 0 {
+            self.core0.wake();
+        } else {
+            self.core1.wake();
+        }
+
+        // Clear halt on the selected core so step_cpu runs.
+        // Also temporarily disable breakpoints to allow stepping over
+        // an active breakpoint at the current PC.
+        self.debug_halted[core_idx] = false;
+        let saved_breakpoints = std::mem::take(&mut self.breakpoints);
+
+        // Run one full system step
+        let result = if self.step_one().is_none() {
+            StopReason::Error(
+                self.halt_reason
+                    .clone()
+                    .unwrap_or_else(|| "system halted".into()),
+            )
+        } else {
+            StopReason::SingleStep
+        };
+
+        // Restore breakpoints and halt states
+        self.breakpoints = saved_breakpoints;
+        self.debug_halted[core_idx] = true;
+        self.debug_halted[other] = other_was_halted;
+        result
+    }
+
+    fn reset(&mut self) {
+        // Save memory image and boot parameters so the loaded firmware
+        // survives. Debugger reset restarts from the reset vector.
+        //
+        // Note: current SRAM contents (including runtime modifications) are
+        // preserved, matching real hardware behavior — a hardware reset does
+        // NOT clear RAM. The firmware's crt0/startup code is responsible for
+        // re-initializing .bss and .data from flash on restart.
+        let rom_snapshot = self.bus.rom().clone();
+        let xip_snapshot = self.bus.xip().clone();
+        let sram_snapshot = self.bus.sram().clone();
+        let boot_params = self.boot_params.take();
+        // Preserve externally injected GPIO state — reset disconnects the
+        // SoC, not the external wiring (board, circuit, test harness).
+        let ext_gpio = self.external_gpio_input;
+        let board_gpio = self.board_gpio_input;
+        let circuit_gpio = self.circuit_gpio_input;
+
+        *self = Rp2040System::new();
+
+        // Restore memory contents
+        *self.bus.rom_mut() = rom_snapshot;
+        *self.bus.xip_mut() = xip_snapshot;
+        *self.bus.sram_mut() = sram_snapshot;
+        // Restore GPIO inputs
+        self.external_gpio_input = ext_gpio;
+        self.board_gpio_input = board_gpio;
+        self.circuit_gpio_input = circuit_gpio;
+
+        // Restore boot parameters (entry point, SP, VTOR)
+        if let Some(params) = &boot_params {
+            self.core0.cpu.pc = params.entry_point;
+            self.core0.cpu.sp_main = params.initial_sp;
+            self.core0.nvic.write_reg(0xE000ED08, params.vtor);
+        }
+        self.boot_params = boot_params;
+
+        // Propagate restored GPIO inputs into resolved state so the first
+        // instruction after reset sees correct pin levels.
+        self.resolve_gpio();
+        let pin_levels = self.gpio_pin_level();
+        self.sio.gpio.set_input(pin_levels);
+    }
+
+    fn is_halted(&self, core: CoreId) -> bool {
+        let core_idx = core as usize;
+        if core_idx >= 2 {
+            return true;
+        }
+        self.debug_halted[core_idx] || self.halted
+    }
+
+    fn read_register(&self, core: CoreId, reg: RegisterId) -> Option<u32> {
+        let cpu = match core {
+            0 => &self.core0.cpu,
+            1 => &self.core1.cpu,
+            _ => return None,
+        };
+        match reg {
+            0..=12 => Some(cpu.r[reg as usize]),
+            13 => Some(cpu.sp()),
+            14 => Some(cpu.lr),
+            15 => Some(cpu.pc),
+            16 => Some(cpu.xpsr()),
+            17 => Some(cpu.sp_main),
+            18 => Some(cpu.sp_process),
+            19 => Some(if cpu.primask { 1 } else { 0 }),
+            20 => Some(0), // BASEPRI: not present on M0+
+            21 => Some(0), // FAULTMASK: not present on M0+
+            22 => Some(cpu.control as u32),
+            _ => None,
+        }
+    }
+
+    fn write_register(&mut self, core: CoreId, reg: RegisterId, value: u32) -> bool {
+        let cpu = match core {
+            0 => &mut self.core0.cpu,
+            1 => &mut self.core1.cpu,
+            _ => return false,
+        };
+        match reg {
+            0..=12 => cpu.r[reg as usize] = value,
+            13 => cpu.set_sp(value),
+            14 => cpu.lr = value,
+            15 => cpu.pc = value,
+            16 => cpu.restore_xpsr(value),
+            17 => cpu.sp_main = value,
+            18 => cpu.sp_process = value,
+            19 => cpu.primask = value & 1 != 0,
+            20 | 21 => {} // BASEPRI/FAULTMASK: ignore writes on M0+
+            22 => cpu.control = (value & 0x03) as u8,
+            _ => return false,
+        }
+        true
+    }
+
+    fn register_count(&self) -> RegisterId {
+        ARM_CM0_REGISTER_COUNT
+    }
+
+    fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize {
+        // NOTE: Currently only covers ROM, XIP (flash), and SRAM.
+        // Peripheral MMIO access requires &mut self (bus contention tracking),
+        // so it is deferred to a future phase when we add a debugger-specific
+        // read path that bypasses contention.
+        let mut count = 0;
+        for (i, byte) in buf.iter_mut().enumerate() {
+            let a = addr.wrapping_add(i as u32);
+            if let Some(v) = self
+                .bus
+                .rom()
+                .read8(a)
+                .or_else(|| self.bus.xip().read8(a))
+                .or_else(|| self.bus.sram().read8(a))
+            {
+                *byte = v;
+                count += 1;
+            } else {
+                break;
+            }
+        }
+        count
+    }
+
+    fn write_memory(&mut self, addr: u32, data: &[u8]) -> usize {
+        let mut count = 0;
+        for (i, &byte) in data.iter().enumerate() {
+            let a = addr.wrapping_add(i as u32);
+            // Try XIP first (firmware flash), then SRAM
+            if self.bus.xip_mut().write8(a, byte) || self.bus.sram_mut().write8(a, byte) {
+                count += 1;
+            } else {
+                break;
+            }
+        }
+        if count > 0 {
+            // Memory writes may invalidate decode cache
+            self.core0.invalidate_decode_cache();
+            self.core1.invalidate_decode_cache();
+        }
+        count
+    }
+
+    fn set_breakpoint(&mut self, addr: u32) -> Option<BreakpointId> {
+        if self.breakpoints.contains_key(&addr) {
+            return None; // Already set at this address
+        }
+        // Reject addresses that are not in executable memory regions.
+        // ROM: 0x00000000-0x00003FFF, XIP: 0x10000000-0x101FFFFF, SRAM: 0x20000000-0x2004FFFF
+        let executable = self.bus.rom().read8(addr).is_some()
+            || self.bus.xip().read8(addr).is_some()
+            || self.bus.sram().read8(addr).is_some();
+        if !executable {
+            return None;
+        }
+        let id = BreakpointId(self.next_bp_id);
+        self.next_bp_id += 1;
+        self.breakpoints.insert(addr, id);
+        Some(id)
+    }
+
+    fn clear_breakpoint(&mut self, id: BreakpointId) -> bool {
+        if let Some(addr) = self
+            .breakpoints
+            .iter()
+            .find(|&(_, &v)| v == id)
+            .map(|(&k, _)| k)
+        {
+            self.breakpoints.remove(&addr);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn core_count(&self) -> CoreId {
+        2
+    }
+
+    fn current_tick(&self) -> Tick {
+        self.current_tick
+    }
+
+    fn run_until_stop(&mut self, tick_limit: Tick) -> StopReason {
+        // NOTE: Currently single-threaded — `halt()` cannot be called while
+        // this loop is running. Async halt (e.g., GDB Ctrl+C) requires an
+        // atomic halt_requested flag, which will be added in Phase G-3
+        // (GDB RSP server with non-blocking I/O).
+        while self.current_tick < tick_limit && !self.halted {
+            // Check breakpoints before stepping (skip if resume just cleared
+            // the halt at this address — allows continuing past a breakpoint).
+            if !self.debug_halted[0] && self.breakpoints.contains_key(&self.core0.cpu.pc) {
+                if self.skip_bp_once[0] {
+                    self.skip_bp_once[0] = false;
+                } else {
+                    self.debug_halted[0] = true;
+                    return StopReason::Breakpoint(self.core0.cpu.pc);
+                }
+            } else {
+                self.skip_bp_once[0] = false;
+            }
+            if self.core1.is_running()
+                && !self.debug_halted[1]
+                && self.breakpoints.contains_key(&self.core1.cpu.pc)
+            {
+                if self.skip_bp_once[1] {
+                    self.skip_bp_once[1] = false;
+                } else {
+                    self.debug_halted[1] = true;
+                    return StopReason::Breakpoint(self.core1.cpu.pc);
+                }
+            } else {
+                self.skip_bp_once[1] = false;
+            }
+
+            // If all active cores are debug-halted, return halt
+            let core0_stopped = self.debug_halted[0];
+            let core1_stopped = !self.core1.is_running() || self.debug_halted[1];
+            if core0_stopped && core1_stopped {
+                return StopReason::HaltRequest;
+            }
+
+            if self.step_one().is_none() {
+                return StopReason::Error(
+                    self.halt_reason
+                        .clone()
+                        .unwrap_or_else(|| "system halted".into()),
+                );
+            }
+        }
+        // Final breakpoint check — catches hits that land on the tick-limit boundary.
+        if !self.debug_halted[0] && self.breakpoints.contains_key(&self.core0.cpu.pc) {
+            self.debug_halted[0] = true;
+            return StopReason::Breakpoint(self.core0.cpu.pc);
+        }
+        if self.core1.is_running()
+            && !self.debug_halted[1]
+            && self.breakpoints.contains_key(&self.core1.cpu.pc)
+        {
+            self.debug_halted[1] = true;
+            return StopReason::Breakpoint(self.core1.cpu.pc);
+        }
+        StopReason::HaltRequest
     }
 }
 
@@ -2134,5 +2513,266 @@ mod tests {
         assert_eq!(sys.core1.cpu.pc, 0);
         assert_eq!(sys.core1.cpu.sp_main, 0);
         assert_eq!(sys.core1.cpu.mode, crate::cpu::ExecMode::Thread);
+    }
+
+    // -----------------------------------------------------------------------
+    // DebugTarget tests
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn debug_halt_prevents_execution() {
+        let mut sys = Rp2040System::new();
+        // MOVS R0, #42; B .-2
+        load_instructions(&mut sys, 0x20000000, &[0x202A, 0xE7FE]);
+
+        // Halt core 0 before stepping
+        sys.halt(0);
+        assert!(DebugTarget::is_halted(&sys, 0));
+
+        let pc_before = sys.core0.cpu.pc;
+        sys.step_one();
+        // PC should NOT have advanced (instruction was not executed)
+        assert_eq!(sys.core0.cpu.pc, pc_before);
+        assert_eq!(sys.core0.cpu.r[0], 0, "R0 unchanged when halted");
+    }
+
+    #[test]
+    fn debug_resume_allows_execution() {
+        let mut sys = Rp2040System::new();
+        // MOVS R0, #42; B .-2
+        load_instructions(&mut sys, 0x20000000, &[0x202A, 0xE7FE]);
+
+        sys.halt(0);
+        sys.step_one(); // halted, no progress
+        assert_eq!(sys.core0.cpu.r[0], 0);
+
+        sys.resume(0);
+        assert!(!DebugTarget::is_halted(&sys, 0));
+        sys.step_one(); // should execute MOVS R0, #42
+        assert_eq!(sys.core0.cpu.r[0], 42);
+    }
+
+    #[test]
+    fn debug_single_step_executes_one_instruction() {
+        let mut sys = Rp2040System::new();
+        // MOVS R0, #1; MOVS R1, #2; B .-2
+        load_instructions(&mut sys, 0x20000000, &[0x2001, 0x2102, 0xE7FE]);
+
+        sys.halt(0);
+        let reason = sys.single_step(0);
+        assert_eq!(reason, StopReason::SingleStep);
+        assert_eq!(sys.core0.cpu.r[0], 1, "first instruction executed");
+        assert_eq!(sys.core0.cpu.r[1], 0, "second instruction NOT executed");
+        assert!(
+            DebugTarget::is_halted(&sys, 0),
+            "core re-halted after single step"
+        );
+    }
+
+    #[test]
+    fn debug_single_step_over_breakpoint() {
+        let mut sys = Rp2040System::new();
+        // MOVS R0, #1; MOVS R1, #2; B .-2
+        load_instructions(&mut sys, 0x20000000, &[0x2001, 0x2102, 0xE7FE]);
+
+        // Set breakpoint at the first instruction and run to hit it
+        sys.set_breakpoint(0x20000000);
+        let reason = sys.run_until_stop(Tick(100));
+        assert_eq!(reason, StopReason::Breakpoint(0x20000000));
+        assert_eq!(sys.core0.cpu.pc, 0x20000000, "stopped at breakpoint");
+
+        // Single step should execute past the breakpoint
+        let reason = sys.single_step(0);
+        assert_eq!(reason, StopReason::SingleStep);
+        assert_eq!(sys.core0.cpu.r[0], 1, "instruction at breakpoint executed");
+        assert_eq!(sys.core0.cpu.pc, 0x20000002, "PC advanced past breakpoint");
+    }
+
+    #[test]
+    fn debug_read_write_registers() {
+        let mut sys = Rp2040System::new();
+
+        // Write and read back r0-r12
+        for reg in 0..=12u16 {
+            assert!(sys.write_register(0, reg, 100 + reg as u32));
+            assert_eq!(sys.read_register(0, reg), Some(100 + reg as u32));
+        }
+
+        // SP (r13)
+        assert!(sys.write_register(0, 13, 0x20041000));
+        assert_eq!(sys.read_register(0, 13), Some(0x20041000));
+
+        // LR (r14)
+        assert!(sys.write_register(0, 14, 0xDEADBEEF));
+        assert_eq!(sys.read_register(0, 14), Some(0xDEADBEEF));
+
+        // PC (r15)
+        assert!(sys.write_register(0, 15, 0x20000100));
+        assert_eq!(sys.read_register(0, 15), Some(0x20000100));
+
+        // xPSR (r16) — write with N flag set
+        assert!(sys.write_register(0, 16, 0x8000_0000));
+        let xpsr = sys.read_register(0, 16).unwrap();
+        assert!(xpsr & 0x8000_0000 != 0, "N flag should be set");
+
+        // MSP (r17)
+        assert!(sys.write_register(0, 17, 0x20042000));
+        assert_eq!(sys.read_register(0, 17), Some(0x20042000));
+
+        // PRIMASK (r19)
+        assert!(sys.write_register(0, 19, 1));
+        assert_eq!(sys.read_register(0, 19), Some(1));
+
+        // CONTROL (r22)
+        assert!(sys.write_register(0, 22, 0x02));
+        assert_eq!(sys.read_register(0, 22), Some(0x02));
+
+        // Invalid register
+        assert_eq!(sys.read_register(0, 99), None);
+        assert!(!sys.write_register(0, 99, 0));
+
+        // Invalid core
+        assert_eq!(sys.read_register(5, 0), None);
+
+        // Register count
+        assert_eq!(sys.register_count(), 23);
+    }
+
+    #[test]
+    fn debug_read_write_memory() {
+        let mut sys = Rp2040System::new();
+
+        // Write to SRAM and read back
+        let data = [0xDE, 0xAD, 0xBE, 0xEF];
+        let written = sys.write_memory(0x20000000, &data);
+        assert_eq!(written, 4);
+
+        let mut buf = [0u8; 4];
+        let read = sys.read_memory(0x20000000, &mut buf);
+        assert_eq!(read, 4);
+        assert_eq!(buf, data);
+
+        // Read ROM (should work)
+        let mut rom_buf = [0u8; 4];
+        let read = sys.read_memory(0x00000000, &mut rom_buf);
+        assert_eq!(read, 4);
+
+        // Read unmapped address → 0 bytes read
+        let mut bad_buf = [0u8; 4];
+        let read = sys.read_memory(0xF0000000, &mut bad_buf);
+        assert_eq!(read, 0);
+    }
+
+    #[test]
+    fn debug_breakpoint_set_and_clear() {
+        let mut sys = Rp2040System::new();
+
+        let bp = sys.set_breakpoint(0x20000004);
+        assert!(bp.is_some());
+        let bp_id = bp.unwrap();
+
+        // Duplicate breakpoint at same address fails
+        assert!(sys.set_breakpoint(0x20000004).is_none());
+
+        // Clear
+        assert!(sys.clear_breakpoint(bp_id));
+        // Double clear fails
+        assert!(!sys.clear_breakpoint(bp_id));
+
+        // Can set again after clear
+        assert!(sys.set_breakpoint(0x20000004).is_some());
+
+        // Unmapped address is rejected
+        assert!(
+            sys.set_breakpoint(0xF0000000).is_none(),
+            "unmapped address should be rejected"
+        );
+    }
+
+    #[test]
+    fn debug_breakpoint_stops_execution() {
+        let mut sys = Rp2040System::new();
+        // MOVS R0, #1; MOVS R1, #2; MOVS R2, #3; B .-2
+        load_instructions(&mut sys, 0x20000000, &[0x2001, 0x2102, 0x2203, 0xE7FE]);
+
+        // Set breakpoint at second instruction
+        sys.set_breakpoint(0x20000002);
+
+        // run_until_stop should stop at breakpoint
+        let reason = sys.run_until_stop(Tick(1000));
+        assert_eq!(reason, StopReason::Breakpoint(0x20000002));
+        assert_eq!(sys.core0.cpu.r[0], 1, "first instruction executed");
+        assert_eq!(sys.core0.cpu.r[1], 0, "second instruction NOT executed");
+        assert!(sys.debug_halted[0], "core halted at breakpoint");
+    }
+
+    #[test]
+    fn debug_continue_from_breakpoint() {
+        let mut sys = Rp2040System::new();
+        // MOVS R0, #1; MOVS R1, #2; MOVS R2, #3; B .-2
+        load_instructions(&mut sys, 0x20000000, &[0x2001, 0x2102, 0x2203, 0xE7FE]);
+
+        // Set breakpoint at second instruction and run to hit it
+        sys.set_breakpoint(0x20000002);
+        let reason = sys.run_until_stop(Tick(1000));
+        assert_eq!(reason, StopReason::Breakpoint(0x20000002));
+        assert_eq!(sys.core0.cpu.r[1], 0, "second instr NOT executed yet");
+
+        // Resume and continue — should NOT immediately re-trigger the same breakpoint
+        sys.resume(0);
+        let reason = sys.run_until_stop(Tick(1000));
+        // Should reach tick limit (enters infinite B loop at 0x20000006)
+        assert_eq!(reason, StopReason::HaltRequest);
+        assert_eq!(
+            sys.core0.cpu.r[1], 2,
+            "second instruction executed after resume"
+        );
+        assert_eq!(sys.core0.cpu.r[2], 3, "third instruction also executed");
+    }
+
+    #[test]
+    fn debug_run_until_stop_respects_tick_limit() {
+        let mut sys = Rp2040System::new();
+        // NOP; B .-2 (infinite NOP loop)
+        load_instructions(&mut sys, 0x20000000, &[0xBF00, 0xE7FE]);
+
+        let reason = sys.run_until_stop(Tick(10));
+        // run_until_stop returns HaltRequest when tick_limit reached
+        assert_eq!(reason, StopReason::HaltRequest);
+        assert!(sys.current_tick >= Tick(10));
+    }
+
+    #[test]
+    fn debug_reset_clears_state_preserves_memory() {
+        let mut sys = Rp2040System::new();
+        load_instructions(&mut sys, 0x20000000, &[0x202A, 0xE7FE]);
+
+        sys.step_one(); // execute MOVS R0, #42
+        assert_eq!(sys.core0.cpu.r[0], 42);
+
+        sys.halt(0);
+        sys.set_breakpoint(0x20000000);
+
+        sys.reset();
+        assert_eq!(sys.core0.cpu.r[0], 0, "registers reset");
+        assert!(!sys.debug_halted[0], "debug halt cleared");
+        assert!(sys.breakpoints.is_empty(), "breakpoints cleared");
+        assert_eq!(sys.current_tick, Tick::ZERO, "tick reset");
+
+        // Memory should be preserved — firmware still in SRAM
+        let mut buf = [0u8; 4];
+        sys.read_memory(0x20000000, &mut buf);
+        assert_eq!(
+            u16::from_le_bytes([buf[0], buf[1]]),
+            0x202A,
+            "firmware preserved after reset"
+        );
+    }
+
+    #[test]
+    fn debug_core_count_and_current_tick() {
+        let sys = Rp2040System::new();
+        assert_eq!(sys.core_count(), 2);
+        assert_eq!(DebugTarget::current_tick(&sys), Tick::ZERO);
     }
 }

@@ -587,6 +587,9 @@ fn load_raw_bin(sys: &mut Rp2040System, data: &[u8], args: &RunArgs) -> Result<(
 
     sys.core0.cpu.pc = entry;
     sys.core0.cpu.sp_main = sp;
+    // VTOR is not set for raw binaries — use 0 (Cortex-M default).
+    // The raw binary doesn't necessarily have a vector table at load_addr.
+    sys.set_boot_params(entry, sp, 0);
 
     if args.verbose {
         eprintln!(
@@ -633,9 +636,11 @@ fn setup_cortex_m_reset(sys: &mut Rp2040System) -> Result<(), String> {
             && sp != 0
             && reset != 0
         {
+            let entry = reset & !1; // Clear Thumb bit
             sys.core0.cpu.sp_main = sp;
-            sys.core0.cpu.pc = reset & !1; // Clear Thumb bit
+            sys.core0.cpu.pc = entry;
             sys.core0.nvic.write_reg(0xE000ED08, vtor);
+            sys.set_boot_params(entry, sp, vtor);
             return Ok(());
         }
     }
