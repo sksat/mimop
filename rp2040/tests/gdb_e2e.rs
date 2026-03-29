@@ -399,3 +399,299 @@ fn gdb_continue_to_breakpoint() {
         responses
     );
 }
+
+// ===========================================================================
+// Integration tests using real arm-none-eabi-gdb (skip if toolchain absent)
+// ===========================================================================
+
+mod real_gdb {
+    use std::net::TcpListener;
+    use std::path::PathBuf;
+    use std::process::{Child, Command, Stdio};
+
+    /// Check if a tool is available on PATH.
+    fn has_tool(name: &str) -> bool {
+        Command::new(name).arg("--version").output().is_ok()
+    }
+
+    /// Build the store42 firmware ELF. Returns the path to the ELF file.
+    /// Uses OnceLock to avoid parallel builds racing on the same files.
+    fn build_store42_elf() -> Option<PathBuf> {
+        use std::sync::OnceLock;
+        static ELF_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+        ELF_PATH
+            .get_or_init(|| {
+                if !has_tool("arm-none-eabi-as") {
+                    return None;
+                }
+                let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/firmware");
+                let src = dir.join("store42.s");
+                let obj = dir.join("store42.o");
+                let elf = dir.join("store42.elf");
+                let ld = dir.join("minimal.ld");
+
+                let ok = Command::new("arm-none-eabi-as")
+                    .args(["-mcpu=cortex-m0plus", "-mthumb"])
+                    .arg(&src)
+                    .arg("-o")
+                    .arg(&obj)
+                    .status()
+                    .ok()
+                    .is_some_and(|s| s.success());
+                if !ok {
+                    return None;
+                }
+
+                let ok = Command::new("arm-none-eabi-ld")
+                    .arg("-T")
+                    .arg(&ld)
+                    .arg(&obj)
+                    .arg("-o")
+                    .arg(&elf)
+                    .status()
+                    .ok()
+                    .is_some_and(|s| s.success());
+                if ok { Some(elf) } else { None }
+            })
+            .clone()
+    }
+
+    /// Find a free TCP port.
+    fn free_port() -> u16 {
+        TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    }
+
+    /// Locate the essiun CLI binary from the Cargo target directory.
+    /// Does NOT invoke cargo build (would deadlock under cargo test).
+    /// The binary must be built before running tests (cargo build -p essiun-cli).
+    fn essiun_bin() -> Option<PathBuf> {
+        // Try CARGO_TARGET_DIR, then default workspace target/debug/
+        let target_dir = std::env::var("CARGO_TARGET_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| {
+                let mut p = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+                p.pop(); // up from rp2040/ to workspace root
+                p.join("target")
+            });
+        let bin = target_dir.join("debug/essiun");
+        if bin.exists() {
+            Some(bin)
+        } else {
+            eprintln!(
+                "essiun CLI binary not found at {:?}. Run: cargo build -p essiun-cli",
+                bin
+            );
+            None
+        }
+    }
+
+    /// Start the essiun GDB server as a subprocess.
+    /// Waits until the TCP port is accepting connections.
+    fn start_gdb_server(elf: &PathBuf, port: u16) -> Option<Child> {
+        let bin = essiun_bin()?;
+
+        let child = Command::new(&bin)
+            .args(["run", &elf.to_string_lossy(), "--gdb", &port.to_string()])
+            .stderr(Stdio::inherit()) // Let stderr flow to test output
+            .stdout(Stdio::null())
+            .spawn()
+            .ok()?;
+
+        // Poll until the server has bound the port (without consuming
+        // the accept — the server only accepts one connection).
+        for _ in 0..50 {
+            if TcpListener::bind(format!("127.0.0.1:{}", port)).is_err() {
+                // Port is taken by the server — it's ready for GDB
+                return Some(child);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        None
+    }
+
+    /// Run arm-none-eabi-gdb in batch mode with the given commands.
+    /// Returns combined stdout + stderr (GDB prints to both).
+    fn run_gdb(elf: &PathBuf, port: u16, commands: &[&str]) -> Option<String> {
+        let mut args = vec![
+            "-batch".to_string(),
+            "-nx".to_string(),
+            "-ex".to_string(),
+            "set pagination off".to_string(),
+            "-ex".to_string(),
+            format!("target remote :{}", port),
+        ];
+        for cmd in commands {
+            args.push("-ex".to_string());
+            args.push(cmd.to_string());
+        }
+        args.push("-ex".to_string());
+        args.push("disconnect".to_string());
+        args.push(elf.to_string_lossy().to_string());
+
+        let output = Command::new("arm-none-eabi-gdb")
+            .args(&args)
+            .output()
+            .ok()?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        Some(format!("{}{}", stdout, stderr))
+    }
+
+    #[test]
+    fn real_gdb_connect_and_read_registers() {
+        if !has_tool("arm-none-eabi-gdb") || !has_tool("arm-none-eabi-as") {
+            eprintln!("skipping: arm-none-eabi toolchain not available");
+            return;
+        }
+        let elf = match build_store42_elf() {
+            Some(e) => e,
+            None => {
+                eprintln!("skipping: firmware build failed");
+                return;
+            }
+        };
+
+        let port = free_port();
+        let mut server = match start_gdb_server(&elf, port) {
+            Some(s) => s,
+            None => {
+                eprintln!("skipping: could not start GDB server");
+                return;
+            }
+        };
+
+        let output = run_gdb(&elf, port, &["info registers"]).unwrap_or_default();
+        server.kill().ok();
+        server.wait().ok();
+
+        // Verify registers are present in output
+        assert!(
+            output.contains("r0"),
+            "output should contain r0:\n{}",
+            output
+        );
+        assert!(
+            output.contains("sp"),
+            "output should contain sp:\n{}",
+            output
+        );
+        assert!(
+            output.contains("pc"),
+            "output should contain pc:\n{}",
+            output
+        );
+        assert!(
+            output.contains("xpsr"),
+            "output should contain xpsr:\n{}",
+            output
+        );
+        assert!(
+            output.contains("0x20000008"),
+            "PC should be at reset_handler"
+        );
+    }
+
+    #[test]
+    fn real_gdb_single_step_and_breakpoint() {
+        if !has_tool("arm-none-eabi-gdb") || !has_tool("arm-none-eabi-as") {
+            eprintln!("skipping: arm-none-eabi toolchain not available");
+            return;
+        }
+        let elf = match build_store42_elf() {
+            Some(e) => e,
+            None => {
+                eprintln!("skipping: firmware build failed");
+                return;
+            }
+        };
+
+        let port = free_port();
+        let mut server = match start_gdb_server(&elf, port) {
+            Some(s) => s,
+            None => {
+                eprintln!("skipping: could not start GDB server");
+                return;
+            }
+        };
+
+        let output = run_gdb(
+            &elf,
+            port,
+            &[
+                "stepi",                   // execute MOVS R0, #42
+                "info registers r0 pc",    // verify R0=42
+                "break *0x2000000e",       // breakpoint at 'b .' (infinite loop)
+                "continue",                // run to breakpoint
+                "info registers r0 r1 pc", // verify R0=42, R1=0x20010000
+            ],
+        )
+        .unwrap_or_default();
+
+        server.kill().ok();
+        server.wait().ok();
+
+        // After stepi: R0 should be 42
+        assert!(
+            output.contains("0x2a"),
+            "R0 should be 42 (0x2a) after stepi:\n{}",
+            output
+        );
+        // After continue to breakpoint: R1 should be 0x20010000
+        assert!(
+            output.contains("0x20010000"),
+            "R1 should be 0x20010000 after continue:\n{}",
+            output
+        );
+    }
+
+    #[test]
+    fn real_gdb_memory_read() {
+        if !has_tool("arm-none-eabi-gdb") || !has_tool("arm-none-eabi-as") {
+            eprintln!("skipping: arm-none-eabi toolchain not available");
+            return;
+        }
+        let elf = match build_store42_elf() {
+            Some(e) => e,
+            None => {
+                eprintln!("skipping: firmware build failed");
+                return;
+            }
+        };
+
+        let port = free_port();
+        let mut server = match start_gdb_server(&elf, port) {
+            Some(s) => s,
+            None => {
+                eprintln!("skipping: could not start GDB server");
+                return;
+            }
+        };
+
+        let output = run_gdb(
+            &elf,
+            port,
+            &[
+                // Run past the STR instruction to write 42 to 0x20010000
+                "break *0x2000000e", // b . (infinite loop)
+                "continue",
+                "x/1xw 0x20010000", // read the stored value
+            ],
+        )
+        .unwrap_or_default();
+
+        server.kill().ok();
+        server.wait().ok();
+
+        // Memory at 0x20010000 should contain 42 (0x2a)
+        assert!(
+            output.contains("0x0000002a"),
+            "memory should contain 42 (0x0000002a):\n{}",
+            output
+        );
+    }
+}
