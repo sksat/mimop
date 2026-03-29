@@ -357,35 +357,38 @@ impl GdbTarget {
     ///
     /// Called from `BlockingEventLoop::wait_for_stop_reason`.
     pub fn run_until_event(&mut self, mut poll_incoming: impl FnMut() -> bool) -> RunEvent {
-        // Apply resume actions: step takes immediate effect
+        // Apply resume actions in two passes:
+        // 1. Stop/Continue first — ensures scheduler locking freezes cores BEFORE step
+        // 2. Step — takes immediate effect and returns
         for core in 0..self.sys.core_count() {
-            let action = self
+            match self
                 .resume_actions
                 .get(&core)
                 .copied()
-                .unwrap_or(ResumeAction::Continue);
-            match action {
+                .unwrap_or(ResumeAction::Continue)
+            {
+                ResumeAction::Stop => self.sys.halt(core),
                 ResumeAction::Continue => self.sys.resume(core),
-                ResumeAction::Step => {
-                    let reason = self.sys.single_step(core);
-                    return match reason {
-                        essiun_core::debug::StopReason::SingleStep => {
-                            RunEvent::Stop(MultiThreadStopReason::DoneStep)
-                        }
-                        essiun_core::debug::StopReason::Breakpoint(_) => {
-                            RunEvent::Stop(MultiThreadStopReason::SwBreak(core_to_tid(core)))
-                        }
-                        essiun_core::debug::StopReason::Error(_) => {
-                            RunEvent::Stop(MultiThreadStopReason::Terminated(Signal::SIGILL))
-                        }
-                        essiun_core::debug::StopReason::HaltRequest => {
-                            RunEvent::Stop(MultiThreadStopReason::Signal(Signal::SIGINT))
-                        }
-                    };
-                }
-                ResumeAction::Stop => {
-                    self.sys.halt(core);
-                }
+                ResumeAction::Step => {} // handled in pass 2
+            }
+        }
+        for core in 0..self.sys.core_count() {
+            if self.resume_actions.get(&core).copied() == Some(ResumeAction::Step) {
+                let reason = self.sys.single_step(core);
+                return match reason {
+                    essiun_core::debug::StopReason::SingleStep => {
+                        RunEvent::Stop(MultiThreadStopReason::DoneStep)
+                    }
+                    essiun_core::debug::StopReason::Breakpoint(_) => {
+                        RunEvent::Stop(MultiThreadStopReason::SwBreak(core_to_tid(core)))
+                    }
+                    essiun_core::debug::StopReason::Error(_) => {
+                        RunEvent::Stop(MultiThreadStopReason::Terminated(Signal::SIGILL))
+                    }
+                    essiun_core::debug::StopReason::HaltRequest => {
+                        RunEvent::Stop(MultiThreadStopReason::Signal(Signal::SIGINT))
+                    }
+                };
             }
         }
 
@@ -566,6 +569,14 @@ impl MultiThreadResume for GdbTarget {
     fn support_single_step(&mut self) -> Option<MultiThreadSingleStepOps<'_, Self>> {
         Some(self)
     }
+
+    #[inline(always)]
+    fn support_scheduler_locking(
+        &mut self,
+    ) -> Option<gdbstub::target::ext::base::multithread::MultiThreadSchedulerLockingOps<'_, Self>>
+    {
+        Some(self)
+    }
 }
 
 // --- MultiThreadSingleStep ---
@@ -581,6 +592,22 @@ impl MultiThreadSingleStep for GdbTarget {
         }
         let core = tid_to_core(tid)?;
         self.resume_actions.insert(core, ResumeAction::Step);
+        Ok(())
+    }
+}
+
+// --- MultiThreadSchedulerLocking ---
+
+impl gdbstub::target::ext::base::multithread::MultiThreadSchedulerLocking for GdbTarget {
+    fn set_resume_action_scheduler_lock(&mut self) -> Result<(), Self::Error> {
+        // When scheduler locking is active, unmentioned threads must remain stopped.
+        // This includes dormant core 1: if core 0 launches core 1 during a locked
+        // resume, debug_halted[1] keeps it frozen until GDB explicitly resumes it.
+        for core in 0..self.sys.core_count() {
+            self.resume_actions
+                .entry(core)
+                .or_insert(ResumeAction::Stop);
+        }
         Ok(())
     }
 }
