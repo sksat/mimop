@@ -405,7 +405,7 @@ fn gdb_continue_to_breakpoint() {
 
 mod real_debugger {
     use std::net::TcpListener;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::process::{Child, Command, Stdio};
 
     /// Check if a tool is available on PATH.
@@ -491,7 +491,7 @@ mod real_debugger {
 
     /// Start the essiun GDB server as a subprocess.
     /// Waits until the TCP port is accepting connections.
-    fn start_gdb_server(elf: &PathBuf, port: u16) -> Option<Child> {
+    fn start_gdb_server(elf: &Path, port: u16) -> Option<Child> {
         let bin = essiun_bin()?;
 
         let child = Command::new(&bin)
@@ -515,7 +515,7 @@ mod real_debugger {
 
     /// Run arm-none-eabi-gdb in batch mode with the given commands.
     /// Returns combined stdout + stderr (GDB prints to both).
-    fn run_gdb(elf: &PathBuf, port: u16, commands: &[&str]) -> Option<String> {
+    fn run_gdb(elf: &Path, port: u16, commands: &[&str]) -> Option<String> {
         let mut args = vec![
             "-batch".to_string(),
             "-nx".to_string(),
