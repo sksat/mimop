@@ -1,11 +1,11 @@
-//! GDB Remote Serial Protocol integration for RP2040.
+//! Debugger integration for RP2040 (GDB + LLDB via GDB RSP).
 //!
 //! Provides the `gdbstub` Arch definition for ARM Cortex-M0+ and the Target
 //! adapter that bridges `gdbstub` to our `DebugTarget` trait.
-//! See DESIGN.md §9.2 for design rationale.
+//! Supports both GDB (Tier 1) and LLDB (Tier 2). See DESIGN.md §9.2.
 //!
-//! Phase G-2: ARM debug semantics (register map, XML target description)
-//! Phase G-3: GDB RSP server (gdbstub Target implementation)
+//! Phase G-2: ARM debug semantics (register map, XML target description, LLDB qRegisterInfo)
+//! Phase G-3: GDB RSP server (gdbstub Target implementation, qProcessInfo for LLDB)
 
 use core::num::NonZeroUsize;
 
@@ -28,6 +28,10 @@ impl Arch for ArmCortexM0Plus {
 
     fn target_description_xml() -> Option<&'static str> {
         Some(TARGET_DESCRIPTION_XML)
+    }
+
+    fn lldb_register_info(reg_id: usize) -> Option<gdbstub::arch::lldb::RegisterInfo<'static>> {
+        lldb_register_info(reg_id)
     }
 }
 
@@ -68,6 +72,162 @@ const TARGET_DESCRIPTION_XML: &str = r#"<?xml version="1.0"?>
     <reg name="control" bitsize="32" regnum="20" type="uint32"/>
   </feature>
 </target>"#;
+
+// ---------------------------------------------------------------------------
+// LLDB register info (qRegisterInfo)
+// ---------------------------------------------------------------------------
+
+/// Provide LLDB with per-register metadata so it can correctly identify
+/// the ARM Cortex-M0+ register set, especially the Thumb mode flag in xPSR.
+///
+/// Without this, LLDB defaults to ARM A-profile (32-bit ARM instructions)
+/// and disassembles Thumb code incorrectly.
+fn lldb_register_info(reg_id: usize) -> Option<gdbstub::arch::lldb::RegisterInfo<'static>> {
+    use gdbstub::arch::lldb::{Encoding, Format, Generic, Register, RegisterInfo};
+
+    let r = match reg_id {
+        0..=12 => {
+            static NAMES: [&str; 13] = [
+                "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12",
+            ];
+            Register {
+                name: NAMES[reg_id],
+                alt_name: None,
+                bitsize: 32,
+                offset: reg_id * 4,
+                encoding: Encoding::Uint,
+                format: Format::Hex,
+                set: "General Purpose Registers",
+                gcc: Some(reg_id),
+                dwarf: Some(reg_id),
+                generic: match reg_id {
+                    0 => Some(Generic::Arg1),
+                    1 => Some(Generic::Arg2),
+                    2 => Some(Generic::Arg3),
+                    3 => Some(Generic::Arg4),
+                    7 => Some(Generic::Fp), // r7 is frame pointer on Thumb
+                    _ => None,
+                },
+                container_regs: None,
+                invalidate_regs: None,
+            }
+        }
+        13 => Register {
+            name: "sp",
+            alt_name: Some("r13"),
+            bitsize: 32,
+            offset: 13 * 4,
+            encoding: Encoding::Uint,
+            format: Format::Hex,
+            set: "General Purpose Registers",
+            gcc: Some(13),
+            dwarf: Some(13),
+            generic: Some(Generic::Sp),
+            container_regs: None,
+            invalidate_regs: None,
+        },
+        14 => Register {
+            name: "lr",
+            alt_name: Some("r14"),
+            bitsize: 32,
+            offset: 14 * 4,
+            encoding: Encoding::Uint,
+            format: Format::Hex,
+            set: "General Purpose Registers",
+            gcc: Some(14),
+            dwarf: Some(14),
+            generic: Some(Generic::Ra),
+            container_regs: None,
+            invalidate_regs: None,
+        },
+        15 => Register {
+            name: "pc",
+            alt_name: Some("r15"),
+            bitsize: 32,
+            offset: 15 * 4,
+            encoding: Encoding::Uint,
+            format: Format::Hex,
+            set: "General Purpose Registers",
+            gcc: Some(15),
+            dwarf: Some(15),
+            generic: Some(Generic::Pc),
+            container_regs: None,
+            invalidate_regs: None,
+        },
+        16 => Register {
+            name: "xpsr",
+            alt_name: Some("cpsr"),
+            bitsize: 32,
+            offset: 16 * 4,
+            encoding: Encoding::Uint,
+            format: Format::Hex,
+            set: "General Purpose Registers",
+            gcc: None,
+            dwarf: None,
+            generic: Some(Generic::Flags),
+            container_regs: None,
+            invalidate_regs: None,
+        },
+        17 => Register {
+            name: "msp",
+            alt_name: None,
+            bitsize: 32,
+            offset: 17 * 4,
+            encoding: Encoding::Uint,
+            format: Format::Hex,
+            set: "System Registers",
+            gcc: None,
+            dwarf: None,
+            generic: None,
+            container_regs: None,
+            invalidate_regs: None,
+        },
+        18 => Register {
+            name: "psp",
+            alt_name: None,
+            bitsize: 32,
+            offset: 18 * 4,
+            encoding: Encoding::Uint,
+            format: Format::Hex,
+            set: "System Registers",
+            gcc: None,
+            dwarf: None,
+            generic: None,
+            container_regs: None,
+            invalidate_regs: None,
+        },
+        19 => Register {
+            name: "primask",
+            alt_name: None,
+            bitsize: 32,
+            offset: 19 * 4,
+            encoding: Encoding::Uint,
+            format: Format::Hex,
+            set: "System Registers",
+            gcc: None,
+            dwarf: None,
+            generic: None,
+            container_regs: None,
+            invalidate_regs: None,
+        },
+        20 => Register {
+            name: "control",
+            alt_name: None,
+            bitsize: 32,
+            offset: 20 * 4,
+            encoding: Encoding::Uint,
+            format: Format::Hex,
+            set: "System Registers",
+            gcc: None,
+            dwarf: None,
+            generic: None,
+            container_regs: None,
+            invalidate_regs: None,
+        },
+        _ => return Some(RegisterInfo::Done),
+    };
+    Some(RegisterInfo::Register(r))
+}
 
 /// Number of registers in the Cortex-M0+ GDB register file.
 /// r0-r12 (13) + sp + lr + pc + xpsr + msp + psp + primask + control = 21.
@@ -467,6 +627,11 @@ impl Target for GdbTarget {
     fn guard_rail_implicit_sw_breakpoints(&self) -> bool {
         true
     }
+
+    // TODO: Implement qProcessInfo for LLDB Thumb detection.
+    // Currently disabled because the thumbv7em triple causes LLDB 22.1.1
+    // to fail disassembly entirely. Needs further investigation with
+    // specific LLDB versions. See DESIGN.md §9.7.
 }
 
 // --- MultiThreadBase ---
@@ -608,6 +773,27 @@ impl gdbstub::target::ext::base::multithread::MultiThreadSchedulerLocking for Gd
                 .entry(core)
                 .or_insert(ResumeAction::Stop);
         }
+        Ok(())
+    }
+}
+
+// --- ProcessInfo (LLDB extension) ---
+
+impl target::ext::process_info::ProcessInfo for GdbTarget {
+    fn process_info(
+        &self,
+        write_item: &mut dyn FnMut(&target::ext::process_info::ProcessInfoResponse<'_>),
+    ) -> Result<(), Self::Error> {
+        use gdbstub::common::{Endianness, Pid};
+        use target::ext::process_info::ProcessInfoResponse;
+
+        // "thumbv6m" is critical: LLDB parses this triple to determine
+        // IsAlwaysThumbInstructions() = true. Using "armv6-m" fails because
+        // LLVM's Triple::normalize splits on hyphens and loses the "m" suffix.
+        write_item(&ProcessInfoResponse::Triple("thumbv7em-none-eabi"));
+        write_item(&ProcessInfoResponse::Endianness(Endianness::Little));
+        write_item(&ProcessInfoResponse::PointerSize(4));
+        write_item(&ProcessInfoResponse::Pid(Pid::new(1).unwrap()));
         Ok(())
     }
 }

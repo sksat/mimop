@@ -723,7 +723,7 @@ fn run_gdb_server(sys: Rp2040System, port: u16) -> Result<RunResult, String> {
     use gdbstub::target::Target;
     use std::net::TcpListener;
 
-    use essiun_rp2040::gdb::{GdbTarget, RunEvent};
+    use essiun_rp2040::debugger::{GdbTarget, RunEvent};
 
     let addr = format!("127.0.0.1:{}", port);
     eprintln!("Waiting for GDB connection on {}...", addr);

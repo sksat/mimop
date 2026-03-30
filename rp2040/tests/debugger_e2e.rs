@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use essiun_core::debug::DebugTarget;
-use essiun_rp2040::gdb::GdbTarget;
+use essiun_rp2040::debugger::GdbTarget;
 use essiun_rp2040::system::Rp2040System;
 use gdbstub::common::Signal;
 use gdbstub::conn::{Connection, ConnectionExt};
@@ -146,7 +146,7 @@ fn run_gdb_session(mut target: GdbTarget, conn: MockConn) -> (Vec<String>, GdbTa
                 <Self::Connection as Connection>::Error,
             >,
         > {
-            use essiun_rp2040::gdb::RunEvent;
+            use essiun_rp2040::debugger::RunEvent;
             let poll_incoming = || conn.peek().map(|b| b.is_some()).unwrap_or(true);
             match target.run_until_event(poll_incoming) {
                 RunEvent::Stop(reason) => Ok(run_blocking::Event::TargetStopped(reason)),
@@ -726,8 +726,10 @@ mod real_debugger {
             port,
             &[
                 "show architecture",
-                // Verify GDB recognized the ARM target from XML description
+                // Verify GDB recognized the ARM M-profile target from XML
                 "info registers xpsr msp psp primask control",
+                // Verify Thumb disassembly (not ARM A-profile)
+                "disassemble /r 0x20000008,+4",
             ],
         )
         .unwrap_or_default();
@@ -735,10 +737,18 @@ mod real_debugger {
         server.kill().ok();
         server.wait().ok();
 
-        // GDB should have detected ARM architecture from XML
+        // GDB should detect ARM M-profile from XML target description.
+        // GDB reports "armv3m" (from org.gnu.gdb.arm.m-profile feature) but
+        // correctly uses Thumb disassembly regardless.
         assert!(
             output.contains("arm"),
             "GDB should detect ARM architecture:\n{}",
+            output
+        );
+        // Thumb disassembly: should show "movs r0, #42" not ARM A-profile
+        assert!(
+            output.contains("movs") && output.contains("#42"),
+            "disassembly should be Thumb (movs r0, #42):\n{}",
             output
         );
         // m-system registers should be accessible
