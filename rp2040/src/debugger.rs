@@ -628,10 +628,21 @@ impl Target for GdbTarget {
         true
     }
 
-    // TODO: Implement qProcessInfo for LLDB Thumb detection.
-    // Currently disabled because the thumbv7em triple causes LLDB 22.1.1
-    // to fail disassembly entirely. Needs further investigation with
-    // specific LLDB versions. See DESIGN.md §9.7.
+    /// (LLDB extension) Provide process info including the target triple.
+    ///
+    /// LLDB uses the triple from qProcessInfo to select the disassembler.
+    /// We use `armv6m-none-eabi` (NOT `thumbv6m-*`) because LLDB ≤22.1.1
+    /// fails to initialize DisassemblerLLVMC with `thumb*` + M-profile
+    /// sub-arch triples (thumbv6m, thumbv7m, thumbv7em). Whether this is
+    /// an intentional limitation or a bug is unclear; upstream status unknown.
+    /// The `armv6m` variant works because LLDB's `IsAlwaysThumbInstructions()`
+    /// recognizes `eCore_arm_armv6m` and enables Thumb disassembly regardless.
+    #[inline(always)]
+    fn support_process_info(
+        &mut self,
+    ) -> Option<target::ext::process_info::ProcessInfoOps<'_, Self>> {
+        Some(self)
+    }
 }
 
 // --- MultiThreadBase ---
@@ -787,10 +798,29 @@ impl target::ext::process_info::ProcessInfo for GdbTarget {
         use gdbstub::common::{Endianness, Pid};
         use target::ext::process_info::ProcessInfoResponse;
 
-        // "thumbv6m" is critical: LLDB parses this triple to determine
-        // IsAlwaysThumbInstructions() = true. Using "armv6-m" fails because
-        // LLVM's Triple::normalize splits on hyphens and loses the "m" suffix.
-        write_item(&ProcessInfoResponse::Triple("thumbv7em-none-eabi"));
+        // Use "armv6m" (not "thumbv6m").
+        //
+        // Background: LLDB determines disassembly mode from the target triple,
+        // not from xPSR T-bit (unlike GDB). The triple source priority is:
+        //   qProcessInfo > qHostInfo > loaded ELF > XML <architecture>
+        //
+        // Investigation: tested all arm/thumb triple variants on LLDB 22.1.1:
+        //   arm, armv6m, armv7m, armv7em, thumb → Thumb disassembly OK
+        //   thumbv6m, thumbv7m, thumbv7em       → "Failed to disassemble memory"
+        //
+        // Root cause analysis (LLDB source):
+        // - ArchSpec.cpp: IsAlwaysThumbInstructions() returns true for BOTH
+        //   eCore_arm_armv6m and eCore_thumbv6m, so arm* triples correctly
+        //   enable Thumb mode.
+        // - DisassemblerLLVMC.cpp: has `if (triple.getArch() == llvm::Triple::arm)`
+        //   check that takes a different path for thumb arch. This path apparently
+        //   fails to initialize the disassembler for thumb* + M-profile sub-arch.
+        //   llvm-mc handles the same triples fine, so this is LLDB-specific.
+        // - Whether this is a bug or intentional limitation is unclear; no upstream
+        //   issue was found. probe-rs also does not use qProcessInfo.
+        //
+        // RP2040 is Cortex-M0+ (ARMv6-M), so armv6m is architecturally correct.
+        write_item(&ProcessInfoResponse::Triple("armv6m-none-eabi"));
         write_item(&ProcessInfoResponse::Endianness(Endianness::Little));
         write_item(&ProcessInfoResponse::PointerSize(4));
         write_item(&ProcessInfoResponse::Pid(Pid::new(1).unwrap()));

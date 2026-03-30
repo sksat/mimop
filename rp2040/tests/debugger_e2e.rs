@@ -836,6 +836,12 @@ mod real_debugger {
             "PC should be at reset_handler:\n{}",
             output
         );
+        // Verify Thumb disassembly (not ARM A-profile) via qProcessInfo triple
+        assert!(
+            output.contains("movs") || output.contains("mov"),
+            "LLDB should show Thumb disassembly (movs/mov), not ARM:\n{}",
+            output
+        );
     }
 
     #[test]
