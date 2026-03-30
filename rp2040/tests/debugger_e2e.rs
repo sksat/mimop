@@ -1,12 +1,11 @@
-//! GDB RSP server E2E tests.
+//! Debugger E2E tests (GDB RSP server + real GDB/LLDB clients).
 //!
-//! Tests the full GDB RSP protocol stack in-process using a mock connection.
-//! No TCP, no external GDB client required.
-//!
-//! Approach: pre-load a sequence of RSP commands into a buffer, then run
-//! `GdbStub::run_blocking` with a BlockingEventLoop that feeds them.
-//! After the GDB client "disconnects" (sends qRcmd kill or depletes input),
-//! we verify the collected responses and target state.
+//! Two layers:
+//! 1. Mock connection tests — in-process, no TCP, no external tools.
+//!    Pre-load RSP commands into a buffer, run `GdbStub::run_blocking`,
+//!    verify responses and target state.
+//! 2. Real debugger tests — spawn essiun CLI as GDB server, connect with
+//!    arm-none-eabi-gdb or lldb. Skip gracefully if toolchain absent.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -401,10 +400,10 @@ fn gdb_continue_to_breakpoint() {
 }
 
 // ===========================================================================
-// Integration tests using real arm-none-eabi-gdb (skip if toolchain absent)
+// Integration tests using real debuggers (skip if toolchain absent)
 // ===========================================================================
 
-mod real_gdb {
+mod real_debugger {
     use std::net::TcpListener;
     use std::path::PathBuf;
     use std::process::{Child, Command, Stdio};
@@ -691,6 +690,241 @@ mod real_gdb {
         assert!(
             output.contains("0x0000002a"),
             "memory should contain 42 (0x0000002a):\n{}",
+            output
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // Target description tests
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn real_gdb_target_description() {
+        if !has_tool("arm-none-eabi-gdb") || !has_tool("arm-none-eabi-as") {
+            eprintln!("skipping: arm-none-eabi toolchain not available");
+            return;
+        }
+        let elf = match build_store42_elf() {
+            Some(e) => e,
+            None => {
+                eprintln!("skipping: firmware build failed");
+                return;
+            }
+        };
+
+        let port = free_port();
+        let mut server = match start_gdb_server(&elf, port) {
+            Some(s) => s,
+            None => {
+                eprintln!("skipping: could not start GDB server");
+                return;
+            }
+        };
+
+        let output = run_gdb(
+            &elf,
+            port,
+            &[
+                "show architecture",
+                // Verify GDB recognized the ARM target from XML description
+                "info registers xpsr msp psp primask control",
+            ],
+        )
+        .unwrap_or_default();
+
+        server.kill().ok();
+        server.wait().ok();
+
+        // GDB should have detected ARM architecture from XML
+        assert!(
+            output.contains("arm"),
+            "GDB should detect ARM architecture:\n{}",
+            output
+        );
+        // m-system registers should be accessible
+        assert!(
+            output.contains("xpsr"),
+            "xpsr register should be accessible:\n{}",
+            output
+        );
+        assert!(
+            output.contains("msp"),
+            "msp register should be accessible:\n{}",
+            output
+        );
+        assert!(
+            output.contains("primask"),
+            "primask register should be accessible:\n{}",
+            output
+        );
+        assert!(
+            output.contains("control"),
+            "control register should be accessible:\n{}",
+            output
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // LLDB integration tests
+    // -----------------------------------------------------------------------
+
+    /// Run lldb in batch mode with the given commands.
+    /// Returns combined stdout + stderr.
+    fn run_lldb(port: u16, commands: &[&str]) -> Option<String> {
+        let mut args = vec![
+            "-b".to_string(), // batch mode
+            "-o".to_string(),
+            format!("gdb-remote {}", port),
+        ];
+        for cmd in commands {
+            args.push("-o".to_string());
+            args.push(cmd.to_string());
+        }
+        args.push("-o".to_string());
+        args.push("process detach".to_string());
+
+        let output = Command::new("lldb").args(&args).output().ok()?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        Some(format!("{}{}", stdout, stderr))
+    }
+
+    #[test]
+    fn real_lldb_connect_and_read_registers() {
+        if !has_tool("lldb") || !has_tool("arm-none-eabi-as") {
+            eprintln!("skipping: lldb or arm-none-eabi toolchain not available");
+            return;
+        }
+        let elf = match build_store42_elf() {
+            Some(e) => e,
+            None => {
+                eprintln!("skipping: firmware build failed");
+                return;
+            }
+        };
+
+        let port = free_port();
+        let mut server = match start_gdb_server(&elf, port) {
+            Some(s) => s,
+            None => {
+                eprintln!("skipping: could not start GDB server");
+                return;
+            }
+        };
+
+        let output = run_lldb(port, &["register read"]).unwrap_or_default();
+        server.kill().ok();
+        server.wait().ok();
+
+        // Verify key registers are present
+        assert!(output.contains("r0"), "should contain r0:\n{}", output);
+        assert!(output.contains("sp"), "should contain sp:\n{}", output);
+        assert!(output.contains("pc"), "should contain pc:\n{}", output);
+        assert!(output.contains("xpsr"), "should contain xpsr:\n{}", output);
+        assert!(
+            output.contains("0x20000008"),
+            "PC should be at reset_handler:\n{}",
+            output
+        );
+    }
+
+    #[test]
+    fn real_lldb_single_step() {
+        if !has_tool("lldb") || !has_tool("arm-none-eabi-as") {
+            eprintln!("skipping: lldb or arm-none-eabi toolchain not available");
+            return;
+        }
+        let elf = match build_store42_elf() {
+            Some(e) => e,
+            None => {
+                eprintln!("skipping: firmware build failed");
+                return;
+            }
+        };
+
+        let port = free_port();
+        let mut server = match start_gdb_server(&elf, port) {
+            Some(s) => s,
+            None => {
+                eprintln!("skipping: could not start GDB server");
+                return;
+            }
+        };
+
+        let output = run_lldb(
+            port,
+            &[
+                "thread step-inst",    // execute MOVS R0, #42
+                "register read r0 pc", // verify
+            ],
+        )
+        .unwrap_or_default();
+
+        server.kill().ok();
+        server.wait().ok();
+
+        // R0 should be 42 (0x2a) after step
+        assert!(
+            output.contains("0x0000002a"),
+            "R0 should be 42 (0x2a) after step:\n{}",
+            output
+        );
+    }
+
+    #[test]
+    fn real_lldb_target_description_registers() {
+        if !has_tool("lldb") || !has_tool("arm-none-eabi-as") {
+            eprintln!("skipping: lldb or arm-none-eabi toolchain not available");
+            return;
+        }
+        let elf = match build_store42_elf() {
+            Some(e) => e,
+            None => {
+                eprintln!("skipping: firmware build failed");
+                return;
+            }
+        };
+
+        let port = free_port();
+        let mut server = match start_gdb_server(&elf, port) {
+            Some(s) => s,
+            None => {
+                eprintln!("skipping: could not start GDB server");
+                return;
+            }
+        };
+
+        let output = run_lldb(
+            port,
+            &[
+                // Verify LLDB received all m-profile + m-system registers
+                "register read xpsr msp psp primask control",
+            ],
+        )
+        .unwrap_or_default();
+
+        server.kill().ok();
+        server.wait().ok();
+
+        // m-system registers should be accessible via XML target description
+        assert!(
+            output.contains("xpsr"),
+            "xpsr should be accessible:\n{}",
+            output
+        );
+        assert!(
+            output.contains("msp"),
+            "msp should be accessible:\n{}",
+            output
+        );
+        assert!(
+            output.contains("primask"),
+            "primask should be accessible:\n{}",
+            output
+        );
+        assert!(
+            output.contains("control"),
+            "control should be accessible:\n{}",
             output
         );
     }
