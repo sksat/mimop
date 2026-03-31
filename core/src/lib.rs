@@ -4,6 +4,7 @@ pub mod bus;
 pub mod debug;
 pub mod event;
 pub mod profile;
+pub mod rtt;
 pub mod scheduler;
 pub mod time;
 pub mod trace;
