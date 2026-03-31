@@ -26,7 +26,7 @@ RP2040 向けのエミュレーション環境に求められる再現度は、�
 
 - 初期段階で、すべての RP2040 ペリフェラルとすべての未定義挙動を完全再現すること。
 - 初期段階で、汎用的なフル回路シミュレータ UI を完全に実装すること。
-- 初期段階で、ブラウザ内だけですべてのデバッグ機能を完結させること。GDB RSP server や probe-rs adapter はネイティブプロセスとして動作する。
+- 初期段階で、GDB や probe-rs との連携をブラウザ内で完結させること。まずは CLI 経由で連携する。
 - 初期段階で、ロジアナや波形表示を常時フル fidelity で有効にすること。
 
 ## 3. なぜこの構成にするのか
@@ -62,7 +62,7 @@ RP2040 で性能ボトルネックになりやすいのは「回路規模」よ�
 - Emulation core: WebAssembly で動く SoC エミュレータ本体。RP2040 と ATmega328P (AVR) をサポートし、BoardSystem trait で統一的にアクセスする。
 - Board profile layer: Pico、Seeeduino XIAO RP2040 など、固定配線と固定デバイスを定義する静的ボードプロファイル。ボードプロファイルを差し替えることで複数のボードに対応する。
 - External circuit layer: ユーザーが UI で接続する GPIO 周辺デバイス群。
-- Debug backend: エミュレータに対するデバッグ接続層。GDB RSP server（GDB/LLDB/VSCode 接続）と probe-rs adapter（ARM 専用、defmt/RTT）を提供する。
+- Debug/logging backend: エミュレータに対するデバッグ・ログ接続層。GDB RSP server（GDB/LLDB/VSCode 接続）、direct RTT/defmt decode（ブラウザ内ログ表示）、probe-rs エコシステム接続（BMP remote / Plugin）を提供する。§9 参照。
 - Hardware backend (将来): 実機を使う場合のバックエンド。別フェーズとして将来検討。
 - CLI tool: ファームウェア（ELF / raw バイナリ / UF2）の実行・トレース・テスト自動化を行うコマンドラインツール。テスト補助および CI 連携に使用する。
 
@@ -80,7 +80,7 @@ Stage 1 (メインスレッド) ではリングバッファへの直接参照で
 
 本システムは、同じ UI の上で 2 つのバックエンドを切り替える構成を取る。
 
-- Sim mode: WebAssembly エミュレータ上で ELF / binary を実行する。外部回路は UI 上で接続し、そのままシミュレーションに反映される。GDB RSP server 経由で GDB/LLDB/VSCode からのデバッグ接続に対応し、probe-rs adapter 経由で defmt/RTT もサポートする。
+- Sim mode: WebAssembly エミュレータ上で ELF / binary を実行する。外部回路は UI 上で接続し、そのままシミュレーションに反映される。defmt/RTT ログはブラウザ内で直接表示する。GDB RSP server 経由で GDB/LLDB/VSCode からのデバッグ接続にも対応する。§9 参照。
 - Hardware mode (将来): 実機 Pico を使う。flash / reset / run / halt / step / memory access は probe-rs 側が担当する。別フェーズとして将来検討。
 
 この分離により、UI の投資をシミュレータ専用にせず、将来の実機ワークフローにも再利用できる。外部回路 UI は、Hardware mode では配線メモ、ピンアサイン管理、観測設定の役割を持つ。
@@ -257,7 +257,15 @@ Pico のようなボードは、SoC の上に載る「固定配線済みプラ�
 
 ## 9. デバッグ連携
 
-エミュレータ自体をデバッグターゲットとして公開し、GDB/LLDB や probe-rs から直接デバッグできるようにする。実機がなくても、probe-rs の flash/debug/defmt/RTT や VSCode のデバッグ機能が使える環境を目指す。
+Phase G は「デバッグ体験」を実現するフェーズである。以下の3つの独立した目標を並列に追求する。
+
+**目標1: ブラウザ内 defmt/RTT** — ファームウェアをブラウザで実行して、defmt ログがリアルタイムに表示される。実機不要、プローブ不要、CLI すら不要。essiun 固有の価値。
+
+**目標2: GDB/LLDB デバッグ** — VSCode や GDB/LLDB からステップ実行、ブレークポイント、レジスタ/メモリ閲覧。
+
+**目標3: probe-rs エコシステム接続** — `probe-rs run` / `cargo-embed` でエミュレータに繋がる。組込み開発者の既存ワークフローがそのまま使え、実機→エミュレータの切り替えコストを下げる。
+
+3つの目標は独立しており、それぞれ異なる技術スタックで実現する。共通基盤として DebugTarget trait（§9.1）、ARM CoreSight レジスタ（§9.4）、RTT メモリ構造解釈（§9.5）を持つ。
 
 ### 9.1 DebugTarget: エミュレータのデバッグ制御 API
 
@@ -266,12 +274,18 @@ BoardSystem trait（§10.3）が外部からの**観測** API（UART、LED、GPI
 ```
 DebugTarget（アーキ非依存の内部 API）
   │
-  ├── GDB RSP server（汎用 transport、CoreSight 不要）
+  ├── 目標1: RTT/defmt 直接読み取り
+  │   ├── RTT control block 解釈（core/、アーキ非依存）
+  │   └── defmt-decoder によるデコード
+  │
+  ├── 目標2: GDB RSP server（汎用 transport）
   │   ├── ARM arch description（register map, XML target description）
   │   └── AVR arch description（将来）
   │
-  └── ARM debug fabric emulation（CoreDebug/FPB/DEMCR）
-      └── probe-rs DebugProbe adapter（ARM 専用、defmt/RTT）
+  └── 目標3: probe-rs エコシステム接続
+      ├── essiun-probe crate（probe-rs Plugin、ProbeFactory 実装）
+      └── BMP remote 互換 TCP server（probe-rs 無改造接続）
+          └── ARM debug fabric emulation（CoreDebug/FPB/DEMCR）
 ```
 
 DebugTarget trait はアーキ非依存とし、以下の操作を定義する:
@@ -282,60 +296,76 @@ DebugTarget trait はアーキ非依存とし、以下の操作を定義する:
 - breakpoint set / clear
 - dual-core の thread/core モデル（RP2040 の 2 コアを表現）
 
-実行ドライバ層は**小バッチ分割実行**を採用する。continue 中は一定命令数（バッチ）を実行するごとに `halt_requested` フラグを確認し、デバッガからの halt 要求を反映する。tick 境界ではなく命令境界で確認することで、デバッガ体験を損なわない。halt 中は仮想時間を停止する。QEMU/Renode も同様の実行ドライバ層を持つ。
+実行ドライバ層は**小バッチ分割実行**を採用する。continue 中は一定命令数（バッチ）を実行するごとに `halt_requested` フラグを確認し、デバッガからの halt 要求を反映する。tick 境界ではなく命令境界で確認することで、デバッガ体験を損なわない。halt 中は仮想時間を停止する。
 
 single-step の定義: CPU 1 命令を実行する。DMA/PIO/Timer は同 tick 内で連動して進む。
 
 load_elf はフルリセットを保証しないため（board.rs の制約）、debugger 向けの reset API を DebugTarget に含める。
 
-### 9.2 GDB Remote Serial Protocol server
+### 9.2 GDB Remote Serial Protocol server（目標2）
 
-エミュレータの主要な汎用 debug transport として GDB RSP server を提供する。QEMU や Renode と同じアプローチである。
+エミュレータの汎用 debug transport として GDB RSP server を提供する。
 
-- **ライブラリ**: `gdbstub` 0.7.x（Rust 製 GDB RSP server、no_std 対応、trait ベース、Google/Android で使用実績あり）
+- **ライブラリ**: `gdbstub` 0.7.x（Rust 製 GDB RSP server、no_std 対応、trait ベース）
 - **接続**: TCP（デフォルト localhost:1234）
 - **対応ツール**: GDB, LLDB, VSCode (cortex-debug, CodeLLDB)
 - **CoreSight 不要**: DebugTarget API に直接マッピングするため、ARM debug fabric のエミュレーションは不要
 
-アーキ依存部分（register map、XML target description、stop reason、breakpoint 種別）は共通 RSP transport 層から分離し、`gdbstub_arch` companion crate の ARM レジスタ定義を活用する。ARM Cortex-M0+ には `org.gnu.gdb.arm.m-profile` の XML target description を提供する（r0-r12, sp, lr, pc, xpsr 必須、msp/psp/primask/basepri/faultmask/control 推奨）。
+アーキ依存部分（register map、XML target description、stop reason、breakpoint 種別）は共通 RSP transport 層から分離する。ARM Cortex-M0+ には `org.gnu.gdb.arm.m-profile` の XML target description を提供する。LLDB 向けには `qProcessInfo` で `armv6m-none-eabi` triple を返し、Thumb 逆アセンブルを有効化する。
 
-dual-core は GDB の thread/inferior model で表現する。LLDB は `threads` / `thread_pcs` フィールドによる最適化が可能。
+dual-core は GDB の thread/inferior model で表現する。
 
 デバッガの対応レベル:
 
 - **Tier 1: GDB** — 主対象。全機能をテストする。
 - **Tier 2: LLDB** — 互換確認ベース。version-specific workaround を許容する。
 
-LLDB 固有の注意点:
+### 9.3 probe-rs エコシステム接続（目標3）
 
-- RSP は「事実上の標準であって厳密な仕様ではない」ため、GDB と LLDB で細かい挙動が異なる。
-- LLDB はバージョン間で breaking change があり得る（GDB にはない問題）。対応バージョンを文書化する。
-- XML target description を優先し、`qRegisterInfo` fallback は LLDB が XML を読めない場合にのみ検討する。
+`probe-rs run` / `cargo-embed` でエミュレータに繋がることを目指す。2つの独立した接続パスを持つ。
 
-### 9.3 probe-rs 連携（ARM 専用）
+#### 9.3.1 essiun-probe crate（probe-rs Plugin）
 
-GDB RSP に加え、probe-rs 固有の機能（defmt/RTT）を活用するために probe-rs adapter を提供する。これは ARM 専用の addon であり、GDB RSP とは対等ではない。
+probe-rs の Plugin API（`ProbeFactory` 登録）を使い、仮想プローブとしてエミュレータを認識させる。essiun CLI 等が probe-rs Session API 経由で接続し、defmt/RTT デコードや flash 検証等の probe-rs 機能を利用できる。
 
-- **companion crate**: `essiun-probe` で probe-rs の `DebugProbe` trait を実装
-- **接続方法**: `Probe::new(probe: impl DebugProbe)` で probe-rs に食わせる（upstream 変更不要）
-- **前提**: ARM debug fabric emulation（§9.4）が必要
-- **付加価値**: defmt/RTT デコード（§9.5）— GDB RSP では得られない
+- **別 crate**: `essiun-probe/` — probe-rs は std/重依存のため、core/ や SoC crate に持ち込まない
+- **前提**: probe-rs の Plugin API。v0.31.0 (2026-01-17) には存在しない。Plugin システムは 2026-01 に導入され、probe driver 登録は 2026-03 に追加された (git main のみ)。次期リリース (v0.32.0 以降) で利用可能になる見込み。probe-rs はプローブドライバの外部化を進めており（Espressif が先行して分離済み）、Plugin API の安定化が期待できる。
+- **ARM debug fabric**: CoreSight レジスタ（§9.4）を probe-rs の MemoryInterface 経由で公開
+
+#### 9.3.2 BMP remote 互換 TCP server
+
+ユーザーの手元の probe-rs（無改造）が TCP 経由でエミュレータに接続できるよう、Black Magic Probe (BMP) remote 互換の TCP server を提供する。
+
+- **プロトコル**: BMP 独自 ASCII コマンド（GDB RSP とは別物）。DAP 操作コマンドをエミュレータ状態に写像
+- **probe-rs 側**: BMP ドライバが `serial_number` を `address:port` と解釈して TCP 接続する機能を既にサポート（v0.31.0 で利用可能）
+- **前提**: ARM debug fabric emulation（§9.4）
+- **独立モジュール**: GDB RSP server とは別実装。ARM debug transport として SoC 非依存に設計
 
 ### 9.4 ARM debug fabric emulation
 
-probe-rs は ARM debug component model を期待するため、以下の CoreSight debug レジスタを実装する。GDB RSP は DebugTarget に直接マッピングするため、この層は probe-rs adapter 専用である。
+目標3（probe-rs 接続）の基盤として、ARM CoreSight debug レジスタを実装する。これらのレジスタは全 Cortex-M 共通であり、`core/src/arm/` に配置する。GDB RSP は DebugTarget に直接マッピングするため、この層は probe-rs 接続パス専用である。
 
-- CoreDebug: DHCSR（halt/run/step 制御）、DCRSR（レジスタ選択）、DCRDR（レジスタデータ）、DEMCR（debug event 制御）
-- FPB: 最低限 1-2 comparator（breakpoint）
+- CoreDebug: DHCSR（halt/run/step 制御、0xA05F キー検証）、DCRSR（レジスタ選択、ARMv6-M は 5bit REGSEL）、DCRDR（レジスタデータ）、DEMCR（debug event 制御）
+- FPB/BPU: 4 comparator（Cortex-M0+）、BP_MATCH による halfword 粒度ブレークポイント
 - DWT: 後回し
 
 ARM Cortex-M 限定。AVR は対象外（CoreSight を持たない）。
 
-### 9.5 defmt/RTT サポート
+### 9.5 defmt/RTT サポート（目標1）
 
-probe-rs 経由を主経路とする。probe-rs の RTT 実装がエミュレータのメモリをポーリングし、defmt-decoder（v1.0.0）でデコードする。ELF シンボルテーブルから defmt 文字列テーブルを取得する。
+#### 主経路: direct RTT/defmt decode
 
-ブラウザ単体モード（probe-rs を起動しない場合）向けの direct decode は、将来の補助経路として検討する。
+エミュレータの `read_memory()` で RTT control block を直接ポーリングし、defmt-decoder でデコードする。probe-rs は不要。ブラウザ WASM でも動作可能な形を目指す。
+
+RTT の本質は「メモリ上の ring buffer をポーリングする」だけであり、エミュレータは SoC のメモリに直接アクセスできるため、プローブ経由より遥かにシンプル。
+
+- **RTT 仕様解釈**: SEGGER RTT control block のメモリ構造解釈と ring buffer reader を `core/` に配置（アーキ非依存）。control block の探索（RAM スキャン / ELF シンボル）、ポーリング周期、停止中/実行中の扱いは target/frontend 側
+- **defmt デコード**: ELF から defmt 文字列テーブルを取得し、defmt-decoder でデコード
+- **ブラウザ統合**: 主経路は「ブラウザで ELF を受け取り、browser worker で metadata 解析 → stream decode」。CLI での事前 metadata 抽出は補助経路（性能最適化）
+
+#### 副経路: probe-rs 経由
+
+essiun-probe Plugin 経由で probe-rs の RTT/defmt 機能を使用。ネイティブ CLI モードで利用。
 
 ### 9.6 将来の実機接続
 
@@ -344,10 +374,11 @@ probe-rs 経由を主経路とする。probe-rs の RTT 実装がエミュレー
 ### 9.7 既知のリスクと制約
 
 - dual-core の RSP thread モデルは Phase G-1 で固定する。後から変更すると全層に影響する。
-- LLDB は Tier 2 対応。GDB と RSP の癖が異なり、バージョン間 breaking change がある。
-- XML target description vs `qRegisterInfo` の LLDB fallback 境界を実装時に明確にする。
+- LLDB は Tier 2 対応。LLDB ≤22.1.1 では `thumb*` + M-profile sub-arch triple で DisassemblerLLVMC 初期化が失敗する問題を確認済み（`armv6m` triple で回避）。
 - Cortex-M0+ は HW breakpoint/watchpoint の数が限られている。機能制限を最初から定義する。
-- `load_elf()` のフルリセット非保証は G-1 で reset API を設計して解消する。
+- probe-rs の Plugin API (probe driver 登録) は v0.31.0 (2026-01-17) には存在しない。2026-03 に git main に追加済みだが未リリース。essiun-probe の実装時にはリリース状況に注意が必要。
+- BMP remote は独自 ASCII プロトコルであり、GDB RSP server の資産は再利用できない。BMP remote server と essiun-probe が CoreSight/DAP の実装を二重化しないよう、§9.4 の ARM debug fabric を共通基盤として使う。
+- defmt-decoder は std 依存。ブラウザ WASM 統合の実現方法は別途検証が必要。
 
 ## 10. マルチアーキテクチャ対応
 
@@ -368,6 +399,7 @@ essiun/
   atmega328p/     # ATmega328P SoC エミュレーション (AVR CPU + SoC ペリフェラル)
   arduino-uno/    # Arduino UNO ボードプロファイル
   circuit/        # SoC 非依存の外部回路モデル
+  probe/          # probe-rs Plugin (ProbeFactory 実装、将来追加)
   cli/            # CLI ツール (全ボード対応)
   testkit/        # テストインフラ (全アーキテクチャ対応)
   web/bindings/   # WASM ブリッジ (全ボード対応)
@@ -754,7 +786,7 @@ AVR 系 (RP2040 と並行可能):
 
 | Phase | 内容 | 依存先 | 並行可 |
 |---|---|---|---|
-| G | エミュレータ debug backend: DebugTarget API、GDB RSP server (gdbstub)、ARM debug fabric、probe-rs adapter、defmt/RTT、VSCode launch 設定生成。§9 参照 | B | F, W, M |
+| G | デバッグ・ログ連携: ブラウザ内 defmt/RTT、GDB/LLDB デバッグ、probe-rs エコシステム接続。§9 参照 | B | F, W, M |
 | W | Web UI: 回路エディタ、WASM ブリッジ、Sim/Hardware mode 切替 | E | F, G, M |
 | M | マルチボード RP2040: 単純な RP2040 ボード (Seeeduino XIAO RP2040 等) | D | F, G, W |
 | H | 観測系拡張: capture/export は W 非依存、waveform view は W 依存。Sim mode のみ対象 | C | I |
@@ -768,22 +800,25 @@ AVR 系 (RP2040 と並行可能):
 
 ### 14.5 Phase G サブフェーズ
 
-Phase G はエミュレータの debug backend を構築する。以下のサブフェーズで段階的に実装する:
+Phase G は3つの独立した目標を支える debug/logging integration 群を構築する。詳細は §9 参照。
 
-| Sub | 内容 | 依存 | マイルストーン |
-|-----|------|------|--------------|
-| G-1 | DebugTarget 内部 API + 実行制御。アーキ非依存 trait、小バッチ分割実行ループ、halt_requested（命令境界）、reset API、dual-core thread/core モデル | B | |
-| G-2 | ARM debug semantics 層。ARM 固有レジスタマップ、stop reason 定義 | G-1 | |
-| G-3 | GDB RSP server (gdbstub 0.7.x)。共通 transport + ARM arch description。GDB/LLDB 接続基本動作 | G-2 | GDB デバッグ可能 |
-| G-4 | ARM debug fabric emulation。CoreDebug (DHCSR, DCRSR, DCRDR, DEMCR)、FPB（breakpoint） | G-1 | |
-| G-5 | probe-rs adapter。essiun-probe crate、DebugProbe trait 実装 | G-4 | probe-rs デバッグ可能 |
-| G-6 | RTT/defmt。probe-rs RTT ポーリング経由の defmt デコード (defmt-decoder 1.0.0) | G-5 | |
-| G-7 | VSCode launch config generation。GDB RSP 用 + probe-rs 用 | G-3 | |
+| Sub | 内容 | 依存 | 目標 | マイルストーン |
+|-----|------|------|------|--------------|
+| G-1 ✓ | DebugTarget 内部 API + 実行制御。アーキ非依存 trait、小バッチ分割実行ループ、halt_requested（命令境界）、reset API、dual-core thread/core モデル | B | 全目標の基盤 | |
+| G-2 ✓ | ARM debug semantics 層。ARM 固有レジスタマップ、XML target description、LLDB qProcessInfo/qRegisterInfo | G-1 | 目標2 | |
+| G-3 ✓ | GDB RSP server (gdbstub 0.7.x)。共通 transport + ARM arch description。GDB/LLDB 接続基本動作 | G-2 | 目標2 | GDB/LLDB デバッグ可能 |
+| G-4 ✓ | ARM debug fabric emulation。CoreDebug (DHCSR, DCRSR, DCRDR, DEMCR)、FPB/BPU。core/src/arm/ に共通化 | G-1 | 目標3 の基盤 | |
+| G-5 | RTT: SEGGER RTT control block 解釈 + ring buffer reader (core/ に配置、アーキ非依存) | G-1 | 目標1 の基盤 | |
+| G-6 | defmt decode: ELF metadata 抽出 + defmt-decoder 統合。ブラウザ worker での stream decode | G-5 | 目標1 | ブラウザ内 defmt 表示 |
+| G-7 | BMP remote 互換 TCP server。独自 ASCII プロトコル、ARM debug transport として SoC 非依存 | G-4 | 目標3-B | probe-rs 無改造接続 |
+| G-8 | essiun-probe crate: probe-rs Plugin (ProbeFactory 実装)。probe-rs Plugin API リリース後に着手 | G-4 | 目標3-A | probe-rs Session 接続 |
+| G-9 | VSCode launch config generation。GDB RSP 用 | G-3 | 目標2 の UX | |
 
 ### 14.6 補足
 
 - Phase E は「外部回路バックエンド」に限定。簡易回路 UI は Phase W に移管。
-- Phase G はエミュレータの debug backend。実機接続（旧 Phase G の内容）は別フェーズとして将来追加。G-3 完了で GDB/LLDB デバッグが動き、G-5 完了で probe-rs デバッグが動く。ARM 限定だが、DebugTarget trait はアーキ非依存のため、AVR は GDB RSP + AVR arch description で将来対応可能。
+- Phase G は「3つの独立した目標を支える debug/logging integration 群」。G-3 完了で GDB/LLDB デバッグが動き（達成済み）、G-6 完了でブラウザ内 defmt が動き、G-7/G-8 完了で probe-rs エコシステム接続が動く。
+- DebugTarget trait はアーキ非依存のため、AVR は GDB RSP + AVR arch description で将来対応可能。RTT もアーキ非依存（SEGGER RTT はメモリ構造のみ）。
 - Phase M の初期スコープは単純な RP2040 ボード。CYW43 経由 LED 等の複雑なボードは後回し。
 - Phase H の実機 waveform capture は非目標。H は Sim mode のみを対象とする。
 - Phase P はインタプリタ最適化から着手し、§12 に記載の手法を段階的に適用する。
