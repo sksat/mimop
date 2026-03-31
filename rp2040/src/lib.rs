@@ -1,6 +1,7 @@
 pub mod board;
 pub mod bus;
 pub mod core;
+pub mod core_debug;
 pub mod cpu;
 pub mod debugger;
 pub mod dma;
