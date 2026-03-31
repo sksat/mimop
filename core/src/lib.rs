@@ -1,3 +1,4 @@
+pub mod arm;
 pub mod board;
 pub mod bus;
 pub mod debug;

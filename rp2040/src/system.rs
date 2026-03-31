@@ -84,7 +84,7 @@ pub struct Rp2040System {
     /// Accessed via PPB MMIO at 0xE000_EDF0–0xE000_EDFC.
     pub core_debug: [crate::core_debug::CoreDebugRegs; 2],
     /// FPB (Flash Patch / Breakpoint) unit — shared across cores.
-    pub fpb: crate::core_debug::FpbUnit,
+    pub fpb: crate::core_debug::Rp2040FpbUnit,
     /// Saved boot parameters from the last `load_elf()` or `set_boot_params()` call.
     /// Used by `DebugTarget::reset()` to restore the reset vector without
     /// requiring the caller to re-load the ELF.
@@ -131,7 +131,7 @@ impl Rp2040System {
                 crate::core_debug::CoreDebugRegs::new(),
                 crate::core_debug::CoreDebugRegs::new(),
             ],
-            fpb: crate::core_debug::FpbUnit::new(),
+            fpb: crate::core_debug::Rp2040FpbUnit::new(),
             boot_params: None,
         }
     }
