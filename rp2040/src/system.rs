@@ -80,6 +80,11 @@ pub struct Rp2040System {
     breakpoints: HashMap<u32, BreakpointId>,
     /// Next breakpoint ID to assign.
     next_bp_id: u32,
+    /// Per-core CoreDebug register state (DHCSR/DCRSR/DCRDR/DEMCR).
+    /// Accessed via PPB MMIO at 0xE000_EDF0–0xE000_EDFC.
+    pub core_debug: [crate::core_debug::CoreDebugRegs; 2],
+    /// FPB (Flash Patch / Breakpoint) unit — shared across cores.
+    pub fpb: crate::core_debug::FpbUnit,
     /// Saved boot parameters from the last `load_elf()` or `set_boot_params()` call.
     /// Used by `DebugTarget::reset()` to restore the reset vector without
     /// requiring the caller to re-load the ELF.
@@ -122,6 +127,11 @@ impl Rp2040System {
             skip_bp_once: [false; 2],
             breakpoints: HashMap::new(),
             next_bp_id: 0,
+            core_debug: [
+                crate::core_debug::CoreDebugRegs::new(),
+                crate::core_debug::CoreDebugRegs::new(),
+            ],
+            fpb: crate::core_debug::FpbUnit::new(),
             boot_params: None,
         }
     }
