@@ -1,0 +1,28 @@
+[package]
+name = "essiun-test-fw-defmt"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+defmt = "1.0"
+defmt-rtt = { version = "1.0", features = ["disable-blocking-mode"] }
+panic-halt = "1.0"
+rp2040-pac = { version = "0.6", features = ["rt"] }
+
+# NOTE: rtt-target is NOT listed here. defmt-rtt owns the RTT control block
+# and is incompatible with rtt-target. Plain RTT firmware lives in firmware-rtt/.
+
+[profile.release]
+opt-level = 0
+lto = false
+codegen-units = 1
+debug = true
+strip = false
+
+[[bin]]
+name = "defmt_hello"
+path = "src/defmt_hello.rs"

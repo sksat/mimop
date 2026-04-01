@@ -137,3 +137,93 @@ fn rtt_overflow_does_not_corrupt() {
         output.len()
     );
 }
+
+// ---------------------------------------------------------------------------
+// defmt over RTT tests (firmware-defmt/ separate workspace)
+// ---------------------------------------------------------------------------
+
+/// Load pre-built defmt test firmware ELF by binary name.
+fn load_defmt_firmware(name: &str) -> Option<Vec<u8>> {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let fw_dir = manifest_dir.join("tests/firmware-defmt");
+    let elf_path = fw_dir.join("target/thumbv6m-none-eabi/release").join(name);
+    let status = std::process::Command::new("cargo")
+        .args(["build", "--release", "--bin", name])
+        .current_dir(&fw_dir)
+        .status()
+        .ok()?;
+    if !status.success() || !elf_path.exists() {
+        return None;
+    }
+    std::fs::read(&elf_path).ok()
+}
+
+macro_rules! require_defmt_fw {
+    ($name:expr) => {
+        match load_defmt_firmware($name) {
+            Some(data) => data,
+            None => {
+                eprintln!("skipping {}: firmware-defmt build unavailable", $name);
+                return;
+            }
+        }
+    };
+}
+
+/// Find _SEGGER_RTT symbol address from ELF.
+fn find_rtt_symbol(elf_data: &[u8]) -> Option<u32> {
+    use object::{Object, ObjectSymbol};
+    let file = object::File::parse(elf_data).ok()?;
+    for sym in file.symbols() {
+        if let Ok("_SEGGER_RTT") = sym.name() {
+            return Some(sym.address() as u32);
+        }
+    }
+    None
+}
+
+/// defmt over RTT: verify that the RTT control block contains defmt data.
+#[test]
+fn defmt_rtt_raw_data() {
+    let elf_data = require_defmt_fw!("defmt_hello");
+    let mut sys = Rp2040System::new();
+    sys.load_elf(&elf_data).unwrap();
+    sys.run_until(Tick(1_000_000));
+
+    // Find RTT control block via ELF symbol (SRAM scan may false-positive on .text)
+    let cb_addr = find_rtt_symbol(&elf_data).expect("_SEGGER_RTT symbol not found");
+    eprintln!("RTT control block at {:#010x}", cb_addr);
+
+    // Read control block directly from emulator memory
+    let mut cb_buf = [0u8; 48]; // header (24) + 1 channel (24)
+    let n = sys.read_memory(cb_addr, &mut cb_buf);
+    assert_eq!(n, 48, "failed to read RTT control block");
+
+    let header = rtt::RttHeader::parse(&cb_buf).expect("RTT header parse failed");
+    eprintln!("Header: {:?}", header);
+
+    let channels = rtt::parse_up_channels(&cb_buf).expect("channel parse failed");
+    eprintln!("Up channels: {}", channels.len());
+
+    assert!(!channels.is_empty(), "expected at least 1 up channel");
+    let ch = &channels[0];
+    eprintln!(
+        "Ch0: buffer_ptr={:#010x} size={} write={} read={} flags={}",
+        ch.buffer_ptr, ch.buffer_size, ch.write_offset, ch.read_offset, ch.flags
+    );
+
+    assert!(ch.buffer_size > 0, "buffer_size should be > 0");
+    assert!(
+        ch.write_offset > 0,
+        "write_offset should be > 0 (defmt should have written something)"
+    );
+
+    // Read the raw ring buffer data from emulator memory
+    let mut ring_buf = vec![0u8; ch.buffer_size as usize];
+    sys.read_memory(ch.buffer_ptr, &mut ring_buf);
+    let mut out = vec![0u8; ch.buffer_size as usize];
+    let (n, _) = ch.read_from_buffer(&ring_buf, &mut out);
+    eprintln!("Raw RTT data ({} bytes): {:02x?}", n, &out[..n]);
+
+    assert!(n > 0, "expected non-empty defmt data in RTT buffer");
+}

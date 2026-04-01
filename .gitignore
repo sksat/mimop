@@ -5,3 +5,4 @@ rp2040/tests/firmware-rs/target
 rp2040/tests/firmware/*.o
 rp2040/tests/firmware/*.elf
 rp2040/tests/firmware-rtt/target/
+rp2040/tests/firmware-defmt/target/

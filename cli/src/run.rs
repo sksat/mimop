@@ -391,6 +391,9 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
             } else {
                 eprintln!("RTT: no ELF symbol, will scan SRAM each poll");
             }
+            if reader.defmt.is_some() {
+                eprintln!("RTT: defmt decoder active");
+            }
         }
         Some(reader)
     } else {
@@ -907,17 +910,57 @@ struct RttReader {
     symbol_addr: Option<u32>,
     /// Cached channel state: (buffer_ptr, buffer_size, last read_offset).
     channel: Option<(u32, u32, u32)>,
+    /// defmt stream decoder (None if ELF has no defmt metadata).
+    defmt: Option<DefmtDecoder>,
+}
+
+/// Wrapper around defmt-decoder for streaming frame decode.
+///
+/// SAFETY: `_table` must be listed after `decoder` so that `decoder` is dropped
+/// first (Rust drops fields in declaration order). The decoder borrows from the
+/// table via `new_stream_decoder()`. We use an unsafe lifetime extension because
+/// the Table is heap-allocated and never moved.
+struct DefmtDecoder {
+    decoder: Box<dyn defmt_decoder::StreamDecoder + Send + Sync>,
+    locs: Option<defmt_decoder::Locations>,
+    _table: Box<defmt_decoder::Table>,
 }
 
 impl RttReader {
     /// Create a new RTT reader. Tries to find _SEGGER_RTT from ELF symbols.
+    /// If the ELF contains defmt metadata, also creates a defmt decoder.
     fn new(elf_data: &[u8]) -> Self {
         let symbol_addr = Self::find_rtt_symbol(elf_data);
+        let defmt = Self::try_create_defmt_decoder(elf_data);
         RttReader {
             cb_addr: None,
             symbol_addr,
             channel: None,
+            defmt,
         }
+    }
+
+    /// Try to create a defmt decoder from ELF metadata.
+    fn try_create_defmt_decoder(elf_data: &[u8]) -> Option<DefmtDecoder> {
+        let table = defmt_decoder::Table::parse(elf_data).ok()??;
+        let locs = table.get_locations(elf_data).ok();
+
+        // Box the table so it has a stable address, then create the decoder.
+        // SAFETY: The decoder borrows from the table. We keep both alive in
+        // DefmtDecoder. The table is boxed and never moved. decoder is dropped
+        // before _table (Rust drops fields in declaration order).
+        let table = Box::new(table);
+        let table_ptr: *const defmt_decoder::Table = &*table;
+        // SAFETY: table is heap-allocated (Box) and never moved. The decoder
+        // borrows from it. DefmtDecoder drops decoder before _table.
+        let table_ref: &'static defmt_decoder::Table = unsafe { &*table_ptr };
+        let decoder = table_ref.new_stream_decoder();
+
+        Some(DefmtDecoder {
+            decoder,
+            locs,
+            _table: table,
+        })
     }
 
     /// Look up _SEGGER_RTT symbol address from ELF.
@@ -1000,6 +1043,18 @@ impl RttReader {
                 && ch.write_offset < ch.buffer_size
             {
                 self.channel = Some((ch.buffer_ptr, ch.buffer_size, ch.read_offset));
+
+                // Only enable defmt decode if the channel name is "defmt"
+                // (defmt-rtt sets name to "defmt\0", rtt-target uses user-chosen names)
+                if self.defmt.is_some() && ch.name_ptr != 0 {
+                    let mut name_buf = [0u8; 6];
+                    if sys.read_memory(ch.name_ptr, &mut name_buf) >= 5
+                        && &name_buf[..5] != b"defmt"
+                    {
+                        // Channel is not defmt — disable decoder for this channel
+                        self.defmt = None;
+                    }
+                }
             }
         }
 
@@ -1044,9 +1099,13 @@ impl RttReader {
         let (n, new_read) = ch.read_from_buffer(&ring_buf, &mut out);
 
         if n > 0 {
-            // Print RTT data to stderr
-            let text = String::from_utf8_lossy(&out[..n]);
-            eprint!("{}", text);
+            // Route data through defmt decoder if available, else raw text
+            if let Some(ref mut defmt) = self.defmt {
+                defmt.decode_and_print(&out[..n]);
+            } else {
+                let text = String::from_utf8_lossy(&out[..n]);
+                eprint!("{}", text);
+            }
 
             // Write back the new read_offset to emulator memory
             // Channel 0 read_offset is at cb_addr + 24 (header) + 16 (offset within channel desc)
@@ -1055,6 +1114,44 @@ impl RttReader {
 
             // Update cached read offset
             self.channel = Some((buffer_ptr, buffer_size, new_read));
+        }
+    }
+}
+
+impl DefmtDecoder {
+    /// Feed raw RTT bytes into the defmt stream decoder and print decoded frames.
+    fn decode_and_print(&mut self, data: &[u8]) {
+        use defmt_decoder::DecodeError;
+
+        self.decoder.received(data);
+        loop {
+            match self.decoder.decode() {
+                Ok(frame) => {
+                    // Print location info if available
+                    if let Some(ref locs) = self.locs
+                        && let Some(loc) = locs.get(&frame.index())
+                    {
+                        eprintln!(
+                            "{} {}:{}",
+                            frame.display(false),
+                            loc.file.display(),
+                            loc.line
+                        );
+                    } else {
+                        eprintln!("{}", frame.display(false));
+                    }
+                }
+                Err(DecodeError::UnexpectedEof) => break, // Need more data
+                Err(DecodeError::Malformed) => {
+                    // rzcobs encoding can recover from malformed frames
+                    // (skips to next zero byte). Raw encoding cannot.
+                    if self._table.encoding().can_recover() {
+                        continue; // Skip bad frame, try next
+                    }
+                    eprintln!("[defmt: unrecoverable malformed frame]");
+                    break;
+                }
+            }
         }
     }
 }
