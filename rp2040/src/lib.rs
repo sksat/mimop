@@ -1,3 +1,4 @@
+pub mod bmp_server;
 pub mod board;
 pub mod bus;
 pub mod core;

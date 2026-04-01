@@ -94,6 +94,11 @@ pub struct RunArgs {
     /// or found by scanning SRAM if the symbol is not present.
     #[arg(long)]
     pub rtt: bool,
+
+    /// Start BMP remote server on the given port. probe-rs connects via:
+    ///   probe-rs run --probe 1d50:6018:127.0.0.1:<PORT> firmware.elf
+    #[arg(long)]
+    pub bmp: Option<u16>,
 }
 
 pub fn parse_hex_u32(s: &str) -> Result<u32, String> {
@@ -373,9 +378,47 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
         if args.rtt {
             return Err("--gdb and --rtt cannot be used together (RTT polling is not supported in GDB server mode)".to_string());
         }
+        if args.bmp.is_some() {
+            return Err("--gdb and --bmp cannot be used together".to_string());
+        }
         let soc = sys.rp2040_soc_mut().unwrap();
         let loaded_soc = std::mem::replace(soc, Rp2040System::new());
         return run_gdb_server(loaded_soc, gdb_port);
+    }
+
+    // BMP remote server mode
+    if let Some(bmp_port) = args.bmp {
+        if matches!(args.board, Board::ArduinoUno) {
+            return Err("--bmp is only supported for RP2040 boards".to_string());
+        }
+        if args.gdb.is_some() {
+            return Err("--bmp and --gdb cannot be used together".to_string());
+        }
+        if args.circuit.is_some() {
+            return Err("--bmp and --circuit cannot be used together".to_string());
+        }
+        if args.rtt {
+            return Err("--bmp and --rtt cannot be used together (RTT polling is not supported in BMP server mode)".to_string());
+        }
+        let soc = sys.rp2040_soc_mut().unwrap();
+        let loaded_soc = std::mem::replace(soc, Rp2040System::new());
+        let final_soc = essiun_rp2040::bmp_server::run_bmp_server(loaded_soc, bmp_port)
+            .map_err(|e| format!("BMP server error: {}", e))?;
+        return Ok(RunResult {
+            uart0_tx: Vec::new(),
+            uart1_tx: Vec::new(),
+            gpio_out: final_soc.resolved_gpio.out(),
+            gpio_oe: final_soc.resolved_gpio.oe(),
+            halted: final_soc.is_halted(),
+            halt_reason: final_soc.halt_reason().map(|s| s.to_string()),
+            final_tick: final_soc.current_tick,
+            regs: final_soc.core0.cpu.r,
+            sp: final_soc.core0.cpu.sp_main,
+            lr: final_soc.core0.cpu.lr,
+            pc: final_soc.core0.cpu.pc,
+            circuit_devices: Vec::new(),
+            profile: final_soc.profile.clone(),
+        });
     }
 
     // Execute
