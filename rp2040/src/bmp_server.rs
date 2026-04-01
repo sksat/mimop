@@ -647,6 +647,11 @@ impl<R: Read, W: Write> BmpServer<R, W> {
     /// SWD frames: [Start=1][APnDP][RnW][A2][A3][Parity][Stop=0][Park=1]
     /// followed by turnaround + ACK (for reads) or turnaround + ACK + DATA + parity (for writes).
     fn handle_swd_out(&mut self, cmd: &[u8]) -> Vec<u8> {
+        // On Output (So), discard any leftover Input response bits.
+        // probe-rs absorbs trailing turnaround/parity bits via
+        // accumulator_length -= 2, so they are never read via Si.
+        self.dap.swd_response.clear();
+
         let params = &cmd[2..];
         if params.len() < 2 {
             return b"0".to_vec();
@@ -733,15 +738,18 @@ impl<R: Read, W: Write> BmpServer<R, W> {
 
         // Parse new SWD frames from accumulated bits
         while self.dap.swd_bits.len() >= 8 {
-            // Line reset (50+ consecutive 1s) — skip
-            if self.dap.swd_bits.iter().take(50).all(|&b| b) {
-                while self.dap.swd_bits.first() == Some(&true) {
-                    self.dap.swd_bits.remove(0);
-                }
+            // Count leading 1s
+            let leading_ones = self.dap.swd_bits.iter().take_while(|&&b| b).count();
+
+            // Line reset (8+ consecutive 1s) — skip all leading 1s.
+            // SWD spec requires 50+ for line reset, but we accept 8+ to also
+            // consume partial resets and dormant-wake sequences.
+            if leading_ones >= 8 {
+                self.dap.swd_bits.drain(0..leading_ones);
                 continue;
             }
 
-            // Skip idle cycles (leading 0s)
+            // Skip idle cycles (leading 0s) and non-header bits
             if !self.dap.swd_bits[0] {
                 self.dap.swd_bits.remove(0);
                 continue;
@@ -774,10 +782,15 @@ impl<R: Read, W: Write> BmpServer<R, W> {
                     self.dp_read(addr)
                 };
 
-                // ACK OK (3 bits, LSB first: 1,0,0)
+                // Turnaround (1 bit) + ACK OK (3 bits, LSB first: 1,0,0)
+                // probe-rs BMP backend reads Si20+Si04=36 bits for read,
+                // then discards 2 bits (parity+turnaround) via
+                // accumulator_length -= 2 on Input→Output transition.
+                // We return trn(1)+ACK(3)+DATA(32)+parity(1)=37 bits,
+                // of which probe-rs reads 36 and the last 1 is absorbed.
                 self.dap
                     .swd_response
-                    .extend_from_slice(&[true, false, false]);
+                    .extend_from_slice(&[false, true, false, false]);
 
                 // DATA (32 bits, LSB first) + parity
                 let mut parity = false;
@@ -788,7 +801,10 @@ impl<R: Read, W: Write> BmpServer<R, W> {
                 }
                 self.dap.swd_response.push(parity);
             } else {
-                // Write: ACK response now, data comes later
+                // Write: ACK only (3 bits, no turnaround).
+                // probe-rs BMP backend sends Si03 for write ACK and absorbs
+                // turnaround bits locally (accumulator_length -= 2 on
+                // Input→Output transition in perform_swdio_transfer).
                 self.dap
                     .swd_response
                     .extend_from_slice(&[true, false, false]);
