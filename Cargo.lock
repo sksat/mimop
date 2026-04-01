@@ -751,6 +751,7 @@ dependencies = [
  "essiun-xiao-rp2040",
  "gdbstub",
  "ihex",
+ "object",
  "serde_json",
 ]
 

@@ -87,6 +87,13 @@ pub struct RunArgs {
     /// The emulator will wait for a GDB connection before executing.
     #[arg(long)]
     pub gdb: Option<u16>,
+
+    /// Enable RTT (Real-Time Transfer) output. Polls the RTT control block
+    /// and prints data from up channel 0 to stderr.
+    /// The control block address is read from the _SEGGER_RTT ELF symbol,
+    /// or found by scanning SRAM if the symbol is not present.
+    #[arg(long)]
+    pub rtt: bool,
 }
 
 pub fn parse_hex_u32(s: &str) -> Result<u32, String> {
@@ -198,6 +205,14 @@ impl BoardSystem {
         }
     }
 
+    fn current_tick(&self) -> Tick {
+        match self {
+            BoardSystem::Pico(s) => BoardSystemTrait::current_tick(s),
+            BoardSystem::XiaoRp2040(s) => BoardSystemTrait::current_tick(s),
+            BoardSystem::ArduinoUno(s) => BoardSystemTrait::current_tick(s),
+        }
+    }
+
     fn set_gpio_input(&mut self, value: u32) {
         match self {
             BoardSystem::Pico(s) => s.set_gpio_input(value),
@@ -270,6 +285,11 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
     // Validate: --press-button requires --circuit
     if !args.press_button.is_empty() && args.circuit.is_none() {
         return Err("--press-button requires --circuit".to_string());
+    }
+
+    // Validate: --rtt only supported on RP2040 boards
+    if args.rtt && matches!(args.board, Board::ArduinoUno) {
+        return Err("--rtt is only supported for RP2040 boards".to_string());
     }
 
     // Press buttons at startup
@@ -350,6 +370,9 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
         if args.circuit.is_some() {
             return Err("--gdb and --circuit cannot be used together (GDB mode bypasses board-level circuit propagation)".to_string());
         }
+        if args.rtt {
+            return Err("--gdb and --rtt cannot be used together (RTT polling is not supported in GDB server mode)".to_string());
+        }
         let soc = sys.rp2040_soc_mut().unwrap();
         let loaded_soc = std::mem::replace(soc, Rp2040System::new());
         return run_gdb_server(loaded_soc, gdb_port);
@@ -359,7 +382,28 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
     let trace = args.trace || args.trace_regs;
     let limit = Tick(args.timeout);
 
+    // RTT reader — initialized if --rtt is set (already validated for RP2040 only)
+    let mut rtt_reader = if args.rtt {
+        let reader = RttReader::new(&data);
+        if args.verbose {
+            if let Some(addr) = reader.symbol_addr {
+                eprintln!("RTT: _SEGGER_RTT symbol at {:#010x}", addr);
+            } else {
+                eprintln!("RTT: no ELF symbol, will scan SRAM each poll");
+            }
+        }
+        Some(reader)
+    } else {
+        None
+    };
+
+    // RTT polling interval: match real hardware (probe-rs polls at ~100ms).
+    // At 125MHz, 100ms = 12_500_000 ticks.
+    const RTT_POLL_TICKS: u64 = 12_500_000;
+
     if let Some(steps) = args.steps {
+        let mut step_count = 0u64;
+        let mut last_rtt_tick = sys.current_tick().0;
         for _ in 0..steps {
             if sys.is_halted() {
                 break;
@@ -367,6 +411,7 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
             if sys.step_one().is_none() {
                 break;
             }
+            step_count += 1;
             if trace {
                 if let Some(soc) = sys.rp2040_soc() {
                     output::print_trace_line(soc, args.trace_regs);
@@ -374,11 +419,22 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
                     output::print_avr_trace_line(s.soc(), args.trace_regs);
                 }
             }
+            // Poll RTT at intervals
+            if let Some(ref mut reader) = rtt_reader {
+                let now = sys.current_tick().0;
+                if now - last_rtt_tick >= RTT_POLL_TICKS || step_count == steps {
+                    if let Some(soc) = sys.rp2040_soc_mut() {
+                        reader.poll(soc);
+                    }
+                    last_rtt_tick = now;
+                }
+            }
         }
     } else if trace {
         let is_rp2040_trace = sys.rp2040_soc().is_some();
         if is_rp2040_trace {
             let mut current = sys.rp2040_soc().unwrap().current_tick;
+            let mut last_rtt_tick = current.0;
             while current < limit && !sys.is_halted() {
                 if sys.step_one().is_none() {
                     break;
@@ -386,6 +442,13 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
                 if let Some(soc) = sys.rp2040_soc() {
                     output::print_trace_line(soc, args.trace_regs);
                     current = soc.current_tick;
+                }
+                if let Some(ref mut reader) = rtt_reader
+                    && current.0 - last_rtt_tick >= RTT_POLL_TICKS
+                    && let Some(soc) = sys.rp2040_soc_mut()
+                {
+                    reader.poll(soc);
+                    last_rtt_tick = current.0;
                 }
             }
         } else if let BoardSystem::ArduinoUno(s) = &mut sys {
@@ -396,8 +459,27 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
                 output::print_avr_trace_line(s.soc(), args.trace_regs);
             }
         }
+    } else if rtt_reader.is_some() {
+        // RTT-only mode: run in batches, poll RTT between batches
+        while sys.current_tick() < limit && !sys.is_halted() {
+            let batch_end = std::cmp::min(Tick(sys.current_tick().0 + RTT_POLL_TICKS), limit);
+            sys.run_until(batch_end);
+
+            if let Some(ref mut reader) = rtt_reader
+                && let Some(soc) = sys.rp2040_soc_mut()
+            {
+                reader.poll(soc);
+            }
+        }
     } else {
         sys.run_until(limit);
+    }
+
+    // Final RTT poll to flush any remaining data
+    if let Some(ref mut reader) = rtt_reader
+        && let Some(soc) = sys.rp2040_soc_mut()
+    {
+        reader.poll(soc);
     }
 
     // Collect circuit device states
@@ -806,5 +888,173 @@ fn run_gdb_server(sys: Rp2040System, port: u16) -> Result<RunResult, String> {
             })
         }
         Err(e) => Err(format!("GDB server error: {:?}", e)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// RTT reader — polls RTT control block and reads data from up channels
+// ---------------------------------------------------------------------------
+
+/// RTT reader that polls the emulator's memory for RTT data.
+///
+/// Matches real hardware behavior: probe-rs polls RTT at ~100ms intervals.
+/// The reader finds the control block (via ELF symbol or SRAM scan),
+/// reads the ring buffer, and writes back the updated read_offset.
+struct RttReader {
+    /// Address of the RTT control block (None until found).
+    cb_addr: Option<u32>,
+    /// Address hint from ELF symbol (used to re-check magic each poll).
+    symbol_addr: Option<u32>,
+    /// Cached channel state: (buffer_ptr, buffer_size, last read_offset).
+    channel: Option<(u32, u32, u32)>,
+}
+
+impl RttReader {
+    /// Create a new RTT reader. Tries to find _SEGGER_RTT from ELF symbols.
+    fn new(elf_data: &[u8]) -> Self {
+        let symbol_addr = Self::find_rtt_symbol(elf_data);
+        RttReader {
+            cb_addr: None,
+            symbol_addr,
+            channel: None,
+        }
+    }
+
+    /// Look up _SEGGER_RTT symbol address from ELF.
+    fn find_rtt_symbol(elf_data: &[u8]) -> Option<u32> {
+        use object::{Object, ObjectSymbol};
+        let file = object::File::parse(elf_data).ok()?;
+        for sym in file.symbols() {
+            if let Ok("_SEGGER_RTT") = sym.name() {
+                return Some(sym.address() as u32);
+            }
+        }
+        None
+    }
+
+    /// Poll RTT: read control block, extract data, write back read_offset.
+    fn poll(&mut self, sys: &mut Rp2040System) {
+        use essiun_core::debug::DebugTarget;
+        use essiun_core::rtt;
+
+        // Find control block if not yet known.
+        // Re-scans each poll — firmware may initialize RTT after startup.
+        if self.cb_addr.is_none() {
+            if let Some(sym_addr) = self.symbol_addr {
+                // ELF symbol known: just check magic at that address
+                let mut magic_buf = [0u8; 16];
+                if sys.read_memory(sym_addr, &mut magic_buf) == 16 && magic_buf == rtt::RTT_ID {
+                    self.cb_addr = Some(sym_addr);
+                    eprintln!("RTT: control block at {:#010x} (from ELF symbol)", sym_addr);
+                }
+            } else {
+                // No ELF symbol: scan SRAM for RTT magic
+                let sram_base = 0x20000000u32;
+                let sram_size = 264 * 1024;
+                let mut sram = vec![0u8; sram_size];
+                sys.read_memory(sram_base, &mut sram);
+                if let Some(offset) = rtt::scan_for_rtt(&sram) {
+                    self.cb_addr = Some(sram_base + offset as u32);
+                    eprintln!(
+                        "RTT: found control block at {:#010x} (SRAM scan)",
+                        self.cb_addr.unwrap()
+                    );
+                }
+            }
+        }
+
+        let cb_addr = match self.cb_addr {
+            Some(addr) => addr,
+            None => return, // Not found yet, try again next poll
+        };
+
+        // Parse header if channel not yet cached
+        if self.channel.is_none() {
+            let mut header_buf = [0u8; 24];
+            if sys.read_memory(cb_addr, &mut header_buf) < 24 {
+                return;
+            }
+            let header = match rtt::RttHeader::parse(&header_buf) {
+                Some(h) => h,
+                None => {
+                    // Magic not yet written — firmware hasn't initialized RTT yet
+                    self.cb_addr = None;
+                    return;
+                }
+            };
+            if header.max_up_channels == 0 {
+                return;
+            }
+            // Read channel 0 descriptor
+            let mut ch_buf = [0u8; 24];
+            if sys.read_memory(cb_addr + 24, &mut ch_buf) < 24 {
+                return;
+            }
+            if let Some(ch) = rtt::RttChannel::parse_32(&ch_buf)
+                && ch.is_active()
+                && ch.buffer_size > 0
+                && ch.buffer_size <= 64 * 1024  // Sanity: max 64KB per channel
+                && ch.buffer_ptr >= 0x20000000   // Must be in SRAM
+                && ch.buffer_ptr < 0x20042000
+                && ch.read_offset < ch.buffer_size
+                && ch.write_offset < ch.buffer_size
+            {
+                self.channel = Some((ch.buffer_ptr, ch.buffer_size, ch.read_offset));
+            }
+        }
+
+        let (buffer_ptr, buffer_size, read_offset) = match self.channel {
+            Some(c) => c,
+            None => return,
+        };
+
+        // Read the live write_offset from the control block
+        // Channel 0 write_offset is at cb_addr + 24 (header) + 12 (offset within channel desc)
+        let write_off_addr = cb_addr + 24 + 12;
+        let mut wo_buf = [0u8; 4];
+        if sys.read_memory(write_off_addr, &mut wo_buf) < 4 {
+            return;
+        }
+        let write_offset = u32::from_le_bytes(wo_buf);
+
+        if write_offset >= buffer_size {
+            return; // Corrupted write_offset
+        }
+        if write_offset == read_offset {
+            return; // No new data
+        }
+
+        // Read ring buffer
+        let mut ring_buf = vec![0u8; buffer_size as usize];
+        if sys.read_memory(buffer_ptr, &mut ring_buf) < buffer_size as usize {
+            return;
+        }
+
+        // Build channel state for reading
+        let ch = rtt::RttChannel {
+            name_ptr: 0,
+            buffer_ptr,
+            buffer_size,
+            write_offset,
+            read_offset,
+            flags: 0,
+        };
+
+        let mut out = vec![0u8; buffer_size as usize];
+        let (n, new_read) = ch.read_from_buffer(&ring_buf, &mut out);
+
+        if n > 0 {
+            // Print RTT data to stderr
+            let text = String::from_utf8_lossy(&out[..n]);
+            eprint!("{}", text);
+
+            // Write back the new read_offset to emulator memory
+            // Channel 0 read_offset is at cb_addr + 24 (header) + 16 (offset within channel desc)
+            let read_off_addr = cb_addr + 24 + 16;
+            sys.write_memory(read_off_addr, &new_read.to_le_bytes());
+
+            // Update cached read offset
+            self.channel = Some((buffer_ptr, buffer_size, new_read));
+        }
     }
 }

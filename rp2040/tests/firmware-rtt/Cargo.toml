@@ -1,0 +1,32 @@
+[package]
+name = "essiun-test-fw-rtt"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+panic-halt = "1.0"
+rp2040-pac = { version = "0.6", features = ["rt"] }
+rtt-target = "0.6"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = true
+strip = false
+
+[[bin]]
+name = "rtt_hello"
+path = "src/rtt_hello.rs"
+
+[[bin]]
+name = "rtt_stream"
+path = "src/rtt_stream.rs"
+
+[[bin]]
+name = "rtt_overflow"
+path = "src/rtt_overflow.rs"
