@@ -782,15 +782,13 @@ impl<R: Read, W: Write> BmpServer<R, W> {
                     self.dp_read(addr)
                 };
 
-                // Turnaround (1 bit) + ACK OK (3 bits, LSB first: 1,0,0)
-                // probe-rs BMP backend reads Si20+Si04=36 bits for read,
-                // then discards 2 bits (parity+turnaround) via
-                // accumulator_length -= 2 on Input→Output transition.
-                // We return trn(1)+ACK(3)+DATA(32)+parity(1)=37 bits,
-                // of which probe-rs reads 36 and the last 1 is absorbed.
+                // ACK OK (3 bits, LSB first: 1,0,0) — no turnaround.
+                // probe-rs BMP backend's perform_swdio_transfer absorbs
+                // turnaround via accumulator_length -= 2. parse_swd_response
+                // expects ACK as the first 3 bits, not turnaround+ACK.
                 self.dap
                     .swd_response
-                    .extend_from_slice(&[false, true, false, false]);
+                    .extend_from_slice(&[true, false, false]);
 
                 // DATA (32 bits, LSB first) + parity
                 let mut parity = false;
