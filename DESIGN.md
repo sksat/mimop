@@ -808,8 +808,8 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 | G-2 ✓ | ARM debug semantics 層。ARM 固有レジスタマップ、XML target description、LLDB qProcessInfo/qRegisterInfo | G-1 | 目標2 | |
 | G-3 ✓ | GDB RSP server (gdbstub 0.7.x)。共通 transport + ARM arch description。GDB/LLDB 接続基本動作 | G-2 | 目標2 | GDB/LLDB デバッグ可能 |
 | G-4 ✓ | ARM debug fabric emulation。CoreDebug (DHCSR, DCRSR, DCRDR, DEMCR)、FPB/BPU。core/src/arm/ に共通化 | G-1 | 目標3 の基盤 | |
-| G-5 | RTT: SEGGER RTT control block 解釈 + ring buffer reader (core/ に配置、アーキ非依存) | G-1 | 目標1 の基盤 | |
-| G-6 | defmt decode: ELF metadata 抽出 + defmt-decoder 統合。ブラウザ worker での stream decode | G-5 | 目標1 | ブラウザ内 defmt 表示 |
+| G-5 ✓ | RTT: SEGGER RTT control block 解釈 + ring buffer reader (core/ に配置、アーキ非依存)。CLI `--rtt` でポーリング読み出し + read_offset ライトバック。rtt-target ファームウェアで E2E 検証済み | G-1 | 目標1 の基盤 | |
+| G-6 ✓ | defmt decode: defmt-decoder 1.1.0 統合。ELF から defmt テーブル抽出、RTT channel 名 "defmt" 判定、rzcobs recovery。defmt-rtt ファームウェアで E2E 検証済み | G-5 | 目標1 | CLI で defmt ログ表示 |
 | G-7 | BMP remote 互換 TCP server。独自 ASCII プロトコル、ARM debug transport として SoC 非依存 | G-4 | 目標3-B | probe-rs 無改造接続 |
 | G-8 | essiun-probe crate: probe-rs Plugin (ProbeFactory 実装)。probe-rs Plugin API リリース後に着手 | G-4 | 目標3-A | probe-rs Session 接続 |
 | G-9 | VSCode launch config generation。GDB RSP 用 | G-3 | 目標2 の UX | |
@@ -817,7 +817,7 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 ### 14.6 補足
 
 - Phase E は「外部回路バックエンド」に限定。簡易回路 UI は Phase W に移管。
-- Phase G は「3つの独立した目標を支える debug/logging integration 群」。G-3 完了で GDB/LLDB デバッグが動き（達成済み）、G-6 完了でブラウザ内 defmt が動き、G-7/G-8 完了で probe-rs エコシステム接続が動く。
+- Phase G は「3つの独立した目標を支える debug/logging integration 群」。G-3 完了で GDB/LLDB デバッグが動き（達成済み）、G-6 完了で CLI での defmt 表示が動く（達成済み、ブラウザ統合は Phase W）。G-7/G-8 完了で probe-rs エコシステム接続が動く。
 - DebugTarget trait はアーキ非依存のため、AVR は GDB RSP + AVR arch description で将来対応可能。RTT もアーキ非依存（SEGGER RTT はメモリ構造のみ）。
 - Phase M の初期スコープは単純な RP2040 ボード。CYW43 経由 LED 等の複雑なボードは後回し。
 - Phase H の実機 waveform capture は非目標。H は Sim mode のみを対象とする。
