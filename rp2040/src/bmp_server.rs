@@ -296,22 +296,23 @@ impl<R: Read, W: Write> BmpServer<R, W> {
 
     fn handle_dp_read(&mut self, cmd: &[u8]) -> Vec<u8> {
         // Format: Hd[index]ff<addr> or Ad[index]ff<addr>
-        // We ignore index (single DAP), parse addr
+        let is_v3 = cmd[0] == b'A';
         let params = &cmd[2..];
         let addr = if params.len() >= 8 {
-            // Skip index (2 hex) + ff (2 hex), read addr (4 hex)
             parse_hex_u32(&params[4..8]).unwrap_or(0) as u16
         } else {
             return b"0".to_vec();
         };
 
         let value = match addr {
-            0x0000 => DP_DPIDR,        // DPIDR
-            0x0004 => 0xF000_0000,     // CTRL/STAT
-            0x0008 => self.dap.select, // SELECT
+            0x0000 => DP_DPIDR,
+            0x0004 => 0xF000_0000, // CTRL/STAT: powered up
+            0x0008 => self.dap.select,
             _ => 0,
         };
-        format!("{:08x}", value).into_bytes()
+        // V3+ uses big-endian byte order (probe-rs does u32::from_be)
+        let wire_value = if is_v3 { value.to_be() } else { value };
+        format!("{:08x}", wire_value).into_bytes()
     }
 
     fn handle_raw_access(&mut self, cmd: &[u8]) -> Vec<u8> {
@@ -710,10 +711,9 @@ impl<R: Read, W: Write> BmpServer<R, W> {
     fn try_process_swd_request(&mut self) {
         // First, try to complete any pending write
         if let PendingSwd::AwaitWriteData { ap_ndp, addr } = self.dap.pending_swd.clone() {
-            if self.dap.swd_bits.len() >= 33 {
-                // Consume turnaround (1 bit) + 32 data bits + parity (1 bit)
+            // Need turnaround(1) + data(32) + parity(1) = 34 bits
+            if self.dap.swd_bits.len() >= 34 {
                 self.dap.swd_bits.remove(0); // turnaround
-
                 let mut value: u32 = 0;
                 for i in 0..32 {
                     if self.dap.swd_bits[i] {
@@ -721,9 +721,8 @@ impl<R: Read, W: Write> BmpServer<R, W> {
                     }
                 }
                 self.dap.swd_bits.drain(0..32);
-                // Skip parity
                 if !self.dap.swd_bits.is_empty() {
-                    self.dap.swd_bits.remove(0);
+                    self.dap.swd_bits.remove(0); // parity
                 }
 
                 if ap_ndp {
@@ -732,8 +731,11 @@ impl<R: Read, W: Write> BmpServer<R, W> {
                     self.dp_write(addr, value);
                 }
                 self.dap.pending_swd = PendingSwd::None;
+                // Don't return — continue parsing remaining bits in swd_bits
+                // (batched transfers may have the next header already queued)
+            } else {
+                return; // Wait for more data bits
             }
-            return; // Wait for more data bits
         }
 
         // Parse new SWD frames from accumulated bits
