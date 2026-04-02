@@ -817,14 +817,14 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 | G-6 ✓ | defmt decode: defmt-decoder 1.1.0 統合。ELF から defmt テーブル抽出、RTT channel 名 "defmt" 判定、rzcobs recovery。defmt-rtt ファームウェアで E2E 検証済み | G-5 | 目標1 | CLI で defmt ログ表示 |
 | G-7a ✓ | BMP remote TCP server: BMP V3 プロトコル、SWD wire-level emulation、ADIv5 高レベルコマンド、non-blocking 実行ループ。`probe-rs info` と `probe-rs attach` が動作。E2E テスト済み | G-4 | 目標3-B | probe-rs attach 成功 |
 | G-7b ✓ | BMP remote: `probe-rs run` E2E 動作。AIRCR SYSRESETREQ 処理、VTOR/SCS レジスタルーティング、DHCSR ステートマシン修正（step 後の C_HALT 同期、C_DEBUGEN clear による Debug state exit）、PC thumb bit クリア、custom chip definition (XIP/SRAM を RAM としてマップ、vendor sequence 回避)。RTT 出力確認済み | G-7a | 目標3-B | probe-rs run 成功 |
-| G-7c | BMP remote: probe-rs 経由の RTT/defmt 表示。probe-rs の RTT ポーリングが BMP MEM-AP 経由で RTT control block を読み書きする。defmt decode は probe-rs 側で実行 | G-7b, G-5 | 目標1+3 | probe-rs run で defmt ログ表示 |
+| G-7c ✓ | BMP remote: probe-rs 経由の RTT/defmt 表示。probe-rs の RTT ポーリングが BMP MEM-AP 経由で RTT control block を読み書き。defmt decode は probe-rs 側で実行。G-7b の MEM-AP 実装で追加作業なしに動作。E2E テスト済み | G-7b, G-5 | 目標1+3 | probe-rs run で defmt ログ表示 |
 | G-8 | essiun-probe crate: probe-rs Plugin (ProbeFactory 実装)。probe-rs Plugin API リリース後に着手 | G-4 | 目標3-A | probe-rs Session 接続 |
 | G-9 | VSCode launch config generation。GDB RSP 用 | G-3 | 目標2 の UX | |
 
 ### 14.6 補足
 
 - Phase E は「外部回路バックエンド」に限定。簡易回路 UI は Phase W に移管。
-- Phase G は「3つの独立した目標を支える debug/logging integration 群」。G-3 完了で GDB/LLDB デバッグが動き（達成済み）、G-6 完了で CLI での defmt 表示が動く（達成済み、ブラウザ統合は Phase W）。G-7b 完了で `probe-rs run` が動く（達成済み）。G-7c で probe-rs 経由の RTT/defmt、G-8 で probe-rs Plugin 接続。
+- Phase G は「3つの独立した目標を支える debug/logging integration 群」。G-3 完了で GDB/LLDB デバッグが動き（達成済み）、G-6 完了で CLI での defmt 表示が動く（達成済み、ブラウザ統合は Phase W）。G-7b 完了で `probe-rs run` が動く（達成済み）。G-7c 完了で probe-rs 経由の defmt 表示が動く（達成済み、MEM-AP 経由で追加実装不要）。G-8 で probe-rs Plugin 接続。
 - DebugTarget trait はアーキ非依存のため、AVR は GDB RSP + AVR arch description で将来対応可能。RTT もアーキ非依存（SEGGER RTT はメモリ構造のみ）。
 - Phase M の初期スコープは単純な RP2040 ボード。CYW43 経由 LED 等の複雑なボードは後回し。
 - Phase H の実機 waveform capture は非目標。H は Sim mode のみを対象とする。

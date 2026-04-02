@@ -17,16 +17,34 @@ fn probe_rs_available() -> bool {
         .unwrap_or(false)
 }
 
-/// Start BMP server in background, returning the child process.
+/// Start BMP server with the rtt_hello firmware.
 fn start_bmp_server(port: u16) -> Option<std::process::Child> {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let fw_dir = manifest_dir.join("tests/firmware-rtt");
-    let elf_path = fw_dir.join("target/thumbv6m-none-eabi/release/rtt_hello");
+    start_bmp_server_with_firmware(port, &manifest_dir.join("tests/firmware-rtt"), "rtt_hello")
+}
+
+/// Start BMP server with the defmt_hello firmware.
+fn start_bmp_server_defmt(port: u16) -> Option<std::process::Child> {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    start_bmp_server_with_firmware(
+        port,
+        &manifest_dir.join("tests/firmware-defmt"),
+        "defmt_hello",
+    )
+}
+
+/// Start BMP server in background with the given firmware, returning the child process.
+fn start_bmp_server_with_firmware(
+    port: u16,
+    fw_dir: &std::path::Path,
+    bin_name: &str,
+) -> Option<std::process::Child> {
+    let elf_path = fw_dir.join(format!("target/thumbv6m-none-eabi/release/{}", bin_name));
 
     // Build firmware if needed
     Command::new("cargo")
-        .args(["build", "--release", "--bin", "rtt_hello"])
-        .current_dir(&fw_dir)
+        .args(["build", "--release", "--bin", bin_name])
+        .current_dir(fw_dir)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -222,6 +240,84 @@ fn probe_rs_run_downloads_and_executes() {
     );
 
     // Should NOT report "Firmware exited unexpectedly"
+    assert!(
+        !combined.contains("Firmware exited unexpectedly"),
+        "unexpected firmware exit reported: {}",
+        combined
+    );
+}
+
+/// probe-rs run with defmt firmware produces decoded defmt output.
+#[test]
+fn probe_rs_run_defmt_output() {
+    if !probe_rs_available() {
+        eprintln!("skipping: probe-rs not available");
+        return;
+    }
+
+    let port = 4600 + (std::process::id() % 1000) as u16;
+    eprintln!("Starting BMP server on port {} for defmt test...", port);
+    let mut server = match start_bmp_server_defmt(port) {
+        Some(s) => s,
+        None => {
+            eprintln!("skipping: could not start BMP server (defmt firmware build unavailable?)");
+            return;
+        }
+    };
+
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let chip_yaml = manifest_dir.join("essiun-bmp-chip.yaml");
+    if !chip_yaml.exists() {
+        eprintln!("skipping: essiun-bmp-chip.yaml not found");
+        let _ = server.kill();
+        let _ = server.wait();
+        return;
+    }
+
+    let probe_arg = format!("1d50:6018:127.0.0.1:{}", port);
+    let output = Command::new("timeout")
+        .args([
+            "15",
+            "probe-rs",
+            "run",
+            "--probe",
+            &probe_arg,
+            "--chip-description-path",
+            chip_yaml.to_str().unwrap(),
+            "--chip",
+            "essiun-rp2040",
+            "--protocol",
+            "swd",
+            "--no-location",
+            manifest_dir
+                .join("tests/firmware-defmt/target/thumbv6m-none-eabi/release/defmt_hello")
+                .to_str()
+                .unwrap(),
+        ])
+        .output()
+        .expect("failed to run probe-rs run");
+
+    let _ = server.kill();
+    let _ = server.wait();
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let combined = format!("{}{}", stdout, stderr);
+    eprintln!("probe-rs run defmt output:\n{}", combined);
+
+    assert!(
+        combined.contains("Finished"),
+        "expected 'Finished' in output: {}",
+        combined
+    );
+
+    // defmt firmware prints "Hello defmt!" at INFO level
+    assert!(
+        combined.contains("Hello defmt!"),
+        "expected 'Hello defmt!' from defmt firmware: {}",
+        combined
+    );
+
     assert!(
         !combined.contains("Firmware exited unexpectedly"),
         "unexpected firmware exit reported: {}",
