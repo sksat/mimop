@@ -74,6 +74,11 @@ impl CoreDebugRegs {
         Self::default()
     }
 
+    /// Whether C_HALT is currently set (debugger requested halt).
+    pub fn is_c_halt(&self) -> bool {
+        self.c_halt
+    }
+
     /// Read DHCSR. Status bits are derived from caller-provided state.
     pub fn read_dhcsr(&self, halted: bool, sleeping: bool) -> u32 {
         let mut val = 0u32;

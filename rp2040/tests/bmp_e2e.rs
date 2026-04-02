@@ -207,10 +207,24 @@ fn probe_rs_run_downloads_and_executes() {
     let combined = format!("{}{}", stdout, stderr);
     eprintln!("probe-rs run output:\n{}", combined);
 
-    // probe-rs run should at least reach the "Finished" stage (flash complete)
+    // probe-rs run should reach the "Finished" stage (flash complete)
     assert!(
         combined.contains("Finished"),
         "expected 'Finished' (flash complete) in output: {}",
+        combined
+    );
+
+    // Firmware should produce RTT output (rtt_hello prints "Hello RTT!")
+    assert!(
+        combined.contains("Hello RTT!"),
+        "expected 'Hello RTT!' from firmware RTT output: {}",
+        combined
+    );
+
+    // Should NOT report "Firmware exited unexpectedly"
+    assert!(
+        !combined.contains("Firmware exited unexpectedly"),
+        "unexpected firmware exit reported: {}",
         combined
     );
 }

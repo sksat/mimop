@@ -1033,6 +1033,11 @@ impl Rp2040System {
         self.halted
     }
 
+    /// Check if a breakpoint is set at the given address.
+    pub fn has_breakpoint_at(&self, addr: u32) -> bool {
+        self.breakpoints.contains_key(&addr)
+    }
+
     /// Returns whether the given core is in WFE sleep.
     pub fn is_wfe_sleeping(&self, core_id: usize) -> bool {
         if core_id == 0 {
@@ -1253,7 +1258,12 @@ impl DebugTarget for Rp2040System {
             0..=12 => cpu.r[reg as usize] = value,
             13 => cpu.set_sp(value),
             14 => cpu.lr = value,
-            15 => cpu.pc = value,
+            15 => {
+                // On Cortex-M, writing the PC via debug interface (DCRSR)
+                // clears bit 0 — bit 0 selects Thumb mode (EPSR.T), not
+                // part of the instruction address.
+                cpu.pc = value & !1;
+            }
             16 => cpu.restore_xpsr(value),
             17 => cpu.sp_main = value,
             18 => cpu.sp_process = value,
