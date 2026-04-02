@@ -380,7 +380,9 @@ essiun-probe Plugin 経由で probe-rs の RTT/defmt 機能を使用。ネイテ
 - BMP remote は独自 ASCII プロトコルであり、GDB RSP server の資産は再利用できない。BMP remote server と essiun-probe が CoreSight/DAP の実装を二重化しないよう、§9.4 の ARM debug fabric を共通基盤として使う。
 - BMP remote の実態: probe-rs の BMP ドライバは ADIv5 高レベルコマンド（`Ad/Aa/AA/Am/AM`）と SWD wire-level ビット操作（`So/Si`）の両方を使う。SWD wire-level は接続初期化（line reset, DPIDR read）と debug_port_connect で必須。SWD フレーム解析（header parse, turnaround, ACK, DATA, parity）が正確に必要。
 - BMP remote の multidrop: RP2040 は SWD multidrop を使い、core0/core1/rescue の 3 つの DP を持つ。probe-rs の RP2040 vendor sequence は reset 時に core1 DP と rescue DP に Multidrop アドレスでアクセスする。`probe-rs info` と `probe-rs attach` は Default DP のみで動作するが、`probe-rs run` (flash) には multidrop TARGETSEL switching が必要。
-- BMP remote の flash: エミュレータでは flash algorithm が CPU 上で実行される（特別な対応は不要）。ブロッカーは reset sequence の multidrop DP アクセスのみ。
+- BMP remote の flash 回避: custom chip definition (`essiun-bmp-chip.yaml`) で XIP/SRAM を RAM としてマップし、flash algorithm と RP2040 vendor sequence (multidrop reset) を回避。probe-rs は RAM download + AIRCR reset で firmware を書き込む。
+- BMP remote の DHCSR ステートマシン: probe-rs は step 後に `C_HALT=0, C_STEP=0` を書き込む。実ハードウェアでは一瞬 Debug state を抜けるが次の SWD トランザクションまでに再突入する。エミュレータでは step 後に内部的に `C_HALT=1` を設定し、明示的な `C_HALT 1→0` 遷移で resume する。`C_DEBUGEN` クリアも Debug state exit として処理。
+- BMP remote の SCS レジスタ: MEM-AP 経由の AIRCR (SYSRESETREQ)、VTOR 書き込みを BMP server でインターセプトする必要がある。`is_debug_reg` の範囲を `0xE000_ED00..=0xE000_EDFC` に拡張し、DRW read/write パスも統一。
 - defmt-decoder は std 依存。ブラウザ WASM 統合の実現方法は別途検証が必要。
 
 ## 10. マルチアーキテクチャ対応
@@ -814,14 +816,15 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 | G-5 ✓ | RTT: SEGGER RTT control block 解釈 + ring buffer reader (core/ に配置、アーキ非依存)。CLI `--rtt` でポーリング読み出し + read_offset ライトバック。rtt-target ファームウェアで E2E 検証済み | G-1 | 目標1 の基盤 | |
 | G-6 ✓ | defmt decode: defmt-decoder 1.1.0 統合。ELF から defmt テーブル抽出、RTT channel 名 "defmt" 判定、rzcobs recovery。defmt-rtt ファームウェアで E2E 検証済み | G-5 | 目標1 | CLI で defmt ログ表示 |
 | G-7a ✓ | BMP remote TCP server: BMP V3 プロトコル、SWD wire-level emulation、ADIv5 高レベルコマンド、non-blocking 実行ループ。`probe-rs info` と `probe-rs attach` が動作。E2E テスト済み | G-4 | 目標3-B | probe-rs attach 成功 |
-| G-7b | BMP remote: SWD multidrop TARGETSEL switching。RP2040 の core0/core1/rescue DP 切り替え。`probe-rs run` (flash + run) に必要 | G-7a | 目標3-B | probe-rs run 成功 |
+| G-7b ✓ | BMP remote: `probe-rs run` E2E 動作。AIRCR SYSRESETREQ 処理、VTOR/SCS レジスタルーティング、DHCSR ステートマシン修正（step 後の C_HALT 同期、C_DEBUGEN clear による Debug state exit）、PC thumb bit クリア、custom chip definition (XIP/SRAM を RAM としてマップ、vendor sequence 回避)。RTT 出力確認済み | G-7a | 目標3-B | probe-rs run 成功 |
+| G-7c | BMP remote: probe-rs 経由の RTT/defmt 表示。probe-rs の RTT ポーリングが BMP MEM-AP 経由で RTT control block を読み書きする。defmt decode は probe-rs 側で実行 | G-7b, G-5 | 目標1+3 | probe-rs run で defmt ログ表示 |
 | G-8 | essiun-probe crate: probe-rs Plugin (ProbeFactory 実装)。probe-rs Plugin API リリース後に着手 | G-4 | 目標3-A | probe-rs Session 接続 |
 | G-9 | VSCode launch config generation。GDB RSP 用 | G-3 | 目標2 の UX | |
 
 ### 14.6 補足
 
 - Phase E は「外部回路バックエンド」に限定。簡易回路 UI は Phase W に移管。
-- Phase G は「3つの独立した目標を支える debug/logging integration 群」。G-3 完了で GDB/LLDB デバッグが動き（達成済み）、G-6 完了で CLI での defmt 表示が動く（達成済み、ブラウザ統合は Phase W）。G-7/G-8 完了で probe-rs エコシステム接続が動く。
+- Phase G は「3つの独立した目標を支える debug/logging integration 群」。G-3 完了で GDB/LLDB デバッグが動き（達成済み）、G-6 完了で CLI での defmt 表示が動く（達成済み、ブラウザ統合は Phase W）。G-7b 完了で `probe-rs run` が動く（達成済み）。G-7c で probe-rs 経由の RTT/defmt、G-8 で probe-rs Plugin 接続。
 - DebugTarget trait はアーキ非依存のため、AVR は GDB RSP + AVR arch description で将来対応可能。RTT もアーキ非依存（SEGGER RTT はメモリ構造のみ）。
 - Phase M の初期スコープは単純な RP2040 ボード。CYW43 経由 LED 等の複雑なボードは後回し。
 - Phase H の実機 waveform capture は非目標。H は Sim mode のみを対象とする。
