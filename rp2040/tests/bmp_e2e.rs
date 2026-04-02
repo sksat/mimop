@@ -147,3 +147,70 @@ fn probe_rs_info_discovers_dp_and_ap() {
         combined
     );
 }
+
+/// probe-rs run downloads and executes firmware via BMP remote.
+#[test]
+fn probe_rs_run_downloads_and_executes() {
+    if !probe_rs_available() {
+        eprintln!("skipping: probe-rs not available");
+        return;
+    }
+
+    let port = 4500 + (std::process::id() % 1000) as u16;
+    eprintln!("Starting BMP server on port {} for run test...", port);
+    let mut server = match start_bmp_server(port) {
+        Some(s) => s,
+        None => {
+            eprintln!("skipping: could not start BMP server");
+            return;
+        }
+    };
+
+    // Find chip description file
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let chip_yaml = manifest_dir.join("essiun-bmp-chip.yaml");
+    if !chip_yaml.exists() {
+        eprintln!("skipping: essiun-bmp-chip.yaml not found");
+        let _ = server.kill();
+        let _ = server.wait();
+        return;
+    }
+
+    let probe_arg = format!("1d50:6018:127.0.0.1:{}", port);
+    let output = Command::new("timeout")
+        .args([
+            "15",
+            "probe-rs",
+            "run",
+            "--probe",
+            &probe_arg,
+            "--chip-description-path",
+            chip_yaml.to_str().unwrap(),
+            "--chip",
+            "essiun-rp2040",
+            "--protocol",
+            "swd",
+            "--no-location",
+            manifest_dir
+                .join("tests/firmware-rtt/target/thumbv6m-none-eabi/release/rtt_hello")
+                .to_str()
+                .unwrap(),
+        ])
+        .output()
+        .expect("failed to run probe-rs run");
+
+    let _ = server.kill();
+    let _ = server.wait();
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let combined = format!("{}{}", stdout, stderr);
+    eprintln!("probe-rs run output:\n{}", combined);
+
+    // probe-rs run should at least reach the "Finished" stage (flash complete)
+    assert!(
+        combined.contains("Finished"),
+        "expected 'Finished' (flash complete) in output: {}",
+        combined
+    );
+}

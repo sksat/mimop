@@ -50,6 +50,8 @@ struct DapState {
     /// CSW register. Default: DeviceEn=1, AddrInc=Single, Size=Word.
     csw: u32,
     tar: u32,
+    /// Currently selected DP (TARGETSEL value, 0 = default/core0).
+    current_targetsel: u32,
     /// Accumulated SWD output bits (for reconstructing SWD frames).
     swd_bits: Vec<bool>,
     /// Pending SWD input bits to return on next Si command.
@@ -67,6 +69,7 @@ impl Default for DapState {
             // CSW: DeviceEn(bit6)=1, AddrInc(bits5:4)=Single(1), Size(bits2:0)=Word(2)
             csw: (1 << 6) | (1 << 4) | 2,
             tar: 0,
+            current_targetsel: 0,
             swd_bits: Vec::new(),
             swd_response: Vec::new(),
             pending_swd: PendingSwd::None,
@@ -487,11 +490,20 @@ impl<R: Read, W: Write> BmpServer<R, W> {
     // -- Debug register routing helpers --
 
     fn is_debug_reg(&self, addr: u32) -> bool {
-        (0xE000_EDF0..=0xE000_EDFC).contains(&addr) || (0xE000_2000..=0xE000_2FFF).contains(&addr)
+        (0xE000_ED30..=0xE000_EDFC).contains(&addr) || (0xE000_2000..=0xE000_2FFF).contains(&addr)
     }
 
     fn read_debug_reg(&mut self, addr: u32) -> u32 {
         match addr {
+            // DFSR (Debug Fault Status Register): 0xE000_ED30
+            // Bit 0: HALTED — halt requested by C_HALT or C_STEP
+            0xE000_ED30 => {
+                if DebugTarget::is_halted(&self.sys, 0) {
+                    1 // HALTED bit set
+                } else {
+                    0
+                }
+            }
             core_debug::DHCSR_ADDR => {
                 let halted = DebugTarget::is_halted(&self.sys, 0);
                 self.sys.core_debug[0].read_dhcsr(halted, false)
@@ -513,6 +525,8 @@ impl<R: Read, W: Write> BmpServer<R, W> {
         } else if (0xE000_2000..=0xE000_2FFF).contains(&addr) {
             self.handle_fpb_write(addr, value);
         }
+        // Other SCS registers (DFSR etc.) are accepted but not
+        // persisted — they are computed dynamically on read.
     }
 
     // -- DAP emulation (mirrors probe_adapter.rs logic) --
@@ -798,6 +812,31 @@ impl<R: Read, W: Write> BmpServer<R, W> {
             // Consume the 8-bit header
             self.dap.swd_bits.drain(0..8);
 
+            // TARGETSEL write: DP write to addr 0x0C, no ACK
+            // Used for SWD multidrop DP selection
+            if !rnw && !ap_ndp && addr == 0x0C {
+                // No ACK for TARGETSEL. Consume turnaround + 32 data + parity.
+                if self.dap.swd_bits.len() >= 34 {
+                    self.dap.swd_bits.remove(0); // turnaround
+                    let mut targetsel: u32 = 0;
+                    for i in 0..32 {
+                        if self.dap.swd_bits[i] {
+                            targetsel |= 1 << i;
+                        }
+                    }
+                    self.dap.swd_bits.drain(0..32);
+                    if !self.dap.swd_bits.is_empty() {
+                        self.dap.swd_bits.remove(0); // parity
+                    }
+                    self.dap.current_targetsel = targetsel;
+                } else {
+                    // Save pending and wait for data
+                    self.dap.pending_swd = PendingSwd::AwaitWriteData { ap_ndp, addr };
+                    return;
+                }
+                continue;
+            }
+
             if rnw {
                 // Read: prepare ACK + DATA + parity
                 let value = if ap_ndp {
@@ -875,11 +914,15 @@ impl<R: Read, W: Write> BmpServer<R, W> {
         match offset {
             // DPIDR (0x00): readable from any bank
             0x00 => DP_DPIDR,
-            // CTRL/STAT (0x04): bank-sensitive (only 0x04 is banked)
+            // CTRL/STAT (0x04): bank-sensitive
             0x04 => match bank {
                 0 => 0xF000_0000, // CTRL/STAT: powered up
                 2 => DP_TARGETID,
-                3 => DP_DLPIDR,
+                3 => {
+                    // DLPIDR: instance ID from TARGETSEL[31:28], protocol version 1
+                    let instance = (self.dap.current_targetsel >> 28) & 0xF;
+                    (instance << 28) | 0x0000_0001
+                }
                 _ => 0,
             },
             // SELECT (0x08): not banked
@@ -894,6 +937,10 @@ impl<R: Read, W: Write> BmpServer<R, W> {
         match addr {
             0x04 => {} // CTRL/STAT write — ignore (power-up request etc.)
             0x08 => self.dap.select = value,
+            // TARGETSEL (0x0C): update current DP for multidrop
+            // (actual access routing remains core0 — multidrop is accepted
+            // but not fully routed, which is correct for single-core targets)
+            0x0C => self.dap.current_targetsel = value,
             _ => {}
         }
     }
