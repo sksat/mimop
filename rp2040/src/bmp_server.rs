@@ -28,8 +28,6 @@ const RESPONSE_END: u8 = b'#';
 const DP_DPIDR: u32 = 0x2BA0_1477;
 /// RP2040 TARGETID: designer=ARM(0x23B), part=0x1002, revision=0x0
 const DP_TARGETID: u32 = 0x0100_2927;
-/// DLPIDR: instance=0x0 (core0), protocol version=1
-const DP_DLPIDR: u32 = 0x0000_0001;
 const MEM_AP_IDR: u32 = 0x0477_0001;
 const MEM_AP_BASE: u32 = 1;
 const MEM_AP_CFG: u32 = 0;
@@ -524,8 +522,7 @@ impl<R: Read, W: Write> BmpServer<R, W> {
             core_debug::DCRDR_ADDR => self.sys.core_debug[0].read_dcrdr(),
             core_debug::DEMCR_ADDR => self.sys.core_debug[0].read_demcr(),
             core_debug::FP_CTRL_ADDR => self.sys.fpb.read_ctrl(),
-            a if a >= core_debug::FP_COMP_BASE
-                && a < core_debug::FP_COMP_BASE + 32 * 4
+            a if (core_debug::FP_COMP_BASE..core_debug::FP_COMP_BASE + 32 * 4).contains(&a)
                 && (a & 3) == 0 =>
             {
                 let idx = ((a - core_debug::FP_COMP_BASE) / 4) as usize;
