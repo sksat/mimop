@@ -26,6 +26,10 @@ const RESPONSE_END: u8 = b'#';
 
 /// RP2040 ARM DAP identifiers (same as probe_adapter.rs).
 const DP_DPIDR: u32 = 0x2BA0_1477;
+/// RP2040 TARGETID: designer=ARM(0x23B), part=0x1002, revision=0x0
+const DP_TARGETID: u32 = 0x0100_2927;
+/// DLPIDR: instance=0x0 (core0), protocol version=1
+const DP_DLPIDR: u32 = 0x0000_0001;
 const MEM_AP_IDR: u32 = 0x0477_0001;
 const MEM_AP_BASE: u32 = 1;
 const MEM_AP_CFG: u32 = 0;
@@ -320,12 +324,7 @@ impl<R: Read, W: Write> BmpServer<R, W> {
             return b"0".to_vec();
         };
 
-        let value = match addr {
-            0x0000 => DP_DPIDR,
-            0x0004 => 0xF000_0000, // CTRL/STAT: powered up
-            0x0008 => self.dap.select,
-            _ => 0,
-        };
+        let value = self.dp_read(addr);
         // V3+ uses big-endian byte order (probe-rs does u32::from_be)
         let wire_value = if is_v3 { value.to_be() } else { value };
         format!("{:08x}", wire_value).into_bytes()
@@ -862,10 +861,31 @@ impl<R: Read, W: Write> BmpServer<R, W> {
     }
 
     fn dp_read(&self, addr: u16) -> u32 {
-        match addr {
+        // DP address encoding: upper nibble = bank, lower nibble = register offset
+        // probe-rs sends TARGETID as 0x24 (bank 2, offset 0x04)
+        // SWD wire-level uses SELECT.DPBANKSEL + header A2:A3
+        let (bank, offset) = if addr > 0x0C {
+            // Encoded address from ADIv5 high-level commands
+            ((addr >> 4) as u32, addr & 0x0F)
+        } else {
+            // Raw offset from SWD wire-level (use SELECT.DPBANKSEL)
+            ((self.dap.select & 0xF), addr)
+        };
+
+        match offset {
+            // DPIDR (0x00): readable from any bank
             0x00 => DP_DPIDR,
-            0x04 => 0xF000_0000, // CTRL/STAT: powered up
+            // CTRL/STAT (0x04): bank-sensitive (only 0x04 is banked)
+            0x04 => match bank {
+                0 => 0xF000_0000, // CTRL/STAT: powered up
+                2 => DP_TARGETID,
+                3 => DP_DLPIDR,
+                _ => 0,
+            },
+            // SELECT (0x08): not banked
             0x08 => self.dap.select,
+            // RDBUFF (0x0C): not banked
+            0x0C => 0,
             _ => 0,
         }
     }
