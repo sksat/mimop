@@ -378,6 +378,9 @@ essiun-probe Plugin 経由で probe-rs の RTT/defmt 機能を使用。ネイテ
 - Cortex-M0+ は HW breakpoint/watchpoint の数が限られている。機能制限を最初から定義する。
 - probe-rs の Plugin API (probe driver 登録) は v0.31.0 (2026-01-17) には存在しない。2026-03 に git main に追加済みだが未リリース。essiun-probe の実装時にはリリース状況に注意が必要。
 - BMP remote は独自 ASCII プロトコルであり、GDB RSP server の資産は再利用できない。BMP remote server と essiun-probe が CoreSight/DAP の実装を二重化しないよう、§9.4 の ARM debug fabric を共通基盤として使う。
+- BMP remote の実態: probe-rs の BMP ドライバは ADIv5 高レベルコマンド（`Ad/Aa/AA/Am/AM`）と SWD wire-level ビット操作（`So/Si`）の両方を使う。SWD wire-level は接続初期化（line reset, DPIDR read）と debug_port_connect で必須。SWD フレーム解析（header parse, turnaround, ACK, DATA, parity）が正確に必要。
+- BMP remote の multidrop: RP2040 は SWD multidrop を使い、core0/core1/rescue の 3 つの DP を持つ。probe-rs の RP2040 vendor sequence は reset 時に core1 DP と rescue DP に Multidrop アドレスでアクセスする。`probe-rs info` と `probe-rs attach` は Default DP のみで動作するが、`probe-rs run` (flash) には multidrop TARGETSEL switching が必要。
+- BMP remote の flash: エミュレータでは flash algorithm が CPU 上で実行される（特別な対応は不要）。ブロッカーは reset sequence の multidrop DP アクセスのみ。
 - defmt-decoder は std 依存。ブラウザ WASM 統合の実現方法は別途検証が必要。
 
 ## 10. マルチアーキテクチャ対応
@@ -810,7 +813,8 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 | G-4 ✓ | ARM debug fabric emulation。CoreDebug (DHCSR, DCRSR, DCRDR, DEMCR)、FPB/BPU。core/src/arm/ に共通化 | G-1 | 目標3 の基盤 | |
 | G-5 ✓ | RTT: SEGGER RTT control block 解釈 + ring buffer reader (core/ に配置、アーキ非依存)。CLI `--rtt` でポーリング読み出し + read_offset ライトバック。rtt-target ファームウェアで E2E 検証済み | G-1 | 目標1 の基盤 | |
 | G-6 ✓ | defmt decode: defmt-decoder 1.1.0 統合。ELF から defmt テーブル抽出、RTT channel 名 "defmt" 判定、rzcobs recovery。defmt-rtt ファームウェアで E2E 検証済み | G-5 | 目標1 | CLI で defmt ログ表示 |
-| G-7 | BMP remote 互換 TCP server。独自 ASCII プロトコル、ARM debug transport として SoC 非依存 | G-4 | 目標3-B | probe-rs 無改造接続 |
+| G-7a ✓ | BMP remote TCP server: BMP V3 プロトコル、SWD wire-level emulation、ADIv5 高レベルコマンド、non-blocking 実行ループ。`probe-rs info` と `probe-rs attach` が動作。E2E テスト済み | G-4 | 目標3-B | probe-rs attach 成功 |
+| G-7b | BMP remote: SWD multidrop TARGETSEL switching。RP2040 の core0/core1/rescue DP 切り替え。`probe-rs run` (flash + run) に必要 | G-7a | 目標3-B | probe-rs run 成功 |
 | G-8 | essiun-probe crate: probe-rs Plugin (ProbeFactory 実装)。probe-rs Plugin API リリース後に着手 | G-4 | 目標3-A | probe-rs Session 接続 |
 | G-9 | VSCode launch config generation。GDB RSP 用 | G-3 | 目標2 の UX | |
 
@@ -870,7 +874,7 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 - 実装フェーズは直列順ではなく依存関係に基づき、並行着手可能なフェーズを明示する。
 - Phase G はエミュレータの debug backend（DebugTarget API、GDB RSP、probe-rs adapter）に限定する。実機接続は別フェーズとして将来追加する。
 - デコードキャッシュは direct-mapped (4096 エントリ、PC >> 1 でインデックス) とする。SRAM への書き込み検出時に全エントリを無効化する（保守的だが実装が単純で安全）。
-- バッチ実行は、全ペリフェラルの next_due tick を基に「CPU のみ実行して安全なステップ数」を決定する設計とする。
+- バッチ実行は、���ペリフェラルの next_due tick を基に「CPU のみ実行して安全なステップ数」を決定する設計とする。
 - LTO + codegen-units=1 環境ではコードレイアウト変更が命令キャッシュアラインメント経由で性能に影響するため、最適化の追加・削除は必ず criterion ベンチマークで効果を検証する。
 
 ## 17. 次のアクション
