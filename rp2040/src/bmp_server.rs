@@ -40,9 +40,10 @@ enum PendingSwd {
 }
 
 /// DAP register state.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct DapState {
     select: u32,
+    /// CSW register. Default: DeviceEn=1, AddrInc=Single, Size=Word.
     csw: u32,
     tar: u32,
     /// Accumulated SWD output bits (for reconstructing SWD frames).
@@ -53,6 +54,21 @@ struct DapState {
     pending_swd: PendingSwd,
     /// Whether the target is running (not halted).
     running: bool,
+}
+
+impl Default for DapState {
+    fn default() -> Self {
+        Self {
+            select: 0,
+            // CSW: DeviceEn(bit6)=1, AddrInc(bits5:4)=Single(1), Size(bits2:0)=Word(2)
+            csw: (1 << 6) | (1 << 4) | 2,
+            tar: 0,
+            swd_bits: Vec::new(),
+            swd_response: Vec::new(),
+            pending_swd: PendingSwd::None,
+            running: false,
+        }
+    }
 }
 
 /// Run a BMP remote server on the given port.
@@ -509,7 +525,7 @@ impl<R: Read, W: Write> BmpServer<R, W> {
         let reg = ((addr >> 1) & 0x3) as u16 * 4;
 
         if is_ap {
-            self.ap_read(0, reg)
+            self.ap_read((self.dap.select >> 24) & 0xFF, reg)
         } else {
             match reg {
                 0x00 => DP_DPIDR,
@@ -525,13 +541,17 @@ impl<R: Read, W: Write> BmpServer<R, W> {
         let reg = ((addr >> 1) & 0x3) as u16 * 4;
 
         if is_ap {
-            self.ap_write(0, reg, value);
+            self.ap_write((self.dap.select >> 24) & 0xFF, reg, value);
         } else if reg == 0x08 {
             self.dap.select = value;
         }
     }
 
-    fn ap_read(&mut self, _apsel: u32, addr: u16) -> u32 {
+    fn ap_read(&mut self, apsel: u32, addr: u16) -> u32 {
+        // Only AP 0 exists (MEM-AP for AHB bus). Other APs return 0.
+        if apsel != 0 {
+            return 0;
+        }
         match addr {
             0x00 => self.dap.csw, // CSW
             0x04 => self.dap.tar, // TAR
@@ -569,7 +589,10 @@ impl<R: Read, W: Write> BmpServer<R, W> {
         }
     }
 
-    fn ap_write(&mut self, _apsel: u32, addr: u16, value: u32) {
+    fn ap_write(&mut self, apsel: u32, addr: u16, value: u32) {
+        if apsel != 0 {
+            return; // Only AP 0 exists
+        }
         match addr {
             0x00 => self.dap.csw = value, // CSW
             0x04 => self.dap.tar = value, // TAR
@@ -726,7 +749,7 @@ impl<R: Read, W: Write> BmpServer<R, W> {
                 }
 
                 if ap_ndp {
-                    self.ap_write(0, addr, value);
+                    self.ap_write((self.dap.select >> 24) & 0xFF, addr, value);
                 } else {
                     self.dp_write(addr, value);
                 }
@@ -779,7 +802,7 @@ impl<R: Read, W: Write> BmpServer<R, W> {
             if rnw {
                 // Read: prepare ACK + DATA + parity
                 let value = if ap_ndp {
-                    self.ap_read(0, addr)
+                    self.ap_read((self.dap.select >> 24) & 0xFF, addr)
                 } else {
                     self.dp_read(addr)
                 };
@@ -825,7 +848,7 @@ impl<R: Read, W: Write> BmpServer<R, W> {
                     }
 
                     if ap_ndp {
-                        self.ap_write(0, addr, value);
+                        self.ap_write((self.dap.select >> 24) & 0xFF, addr, value);
                     } else {
                         self.dp_write(addr, value);
                     }

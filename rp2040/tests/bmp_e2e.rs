@@ -1,0 +1,149 @@
+//! BMP remote server E2E tests.
+//!
+//! Tests that probe-rs can connect to essiun's BMP server and
+//! enumerate the emulated ARM debug port and access ports.
+
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+/// Check if probe-rs 0.31+ is available.
+fn probe_rs_available() -> bool {
+    Command::new("probe-rs")
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+/// Start BMP server in background, returning the child process.
+fn start_bmp_server(port: u16) -> Option<std::process::Child> {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let fw_dir = manifest_dir.join("tests/firmware-rtt");
+    let elf_path = fw_dir.join("target/thumbv6m-none-eabi/release/rtt_hello");
+
+    // Build firmware if needed
+    Command::new("cargo")
+        .args(["build", "--release", "--bin", "rtt_hello"])
+        .current_dir(&fw_dir)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .ok()?;
+
+    if !elf_path.exists() {
+        return None;
+    }
+
+    // Find essiun binary — it's in target/debug/ (sibling of target/debug/deps/)
+    let test_exe = std::env::current_exe().ok()?;
+    let target_dir = test_exe.parent()?.parent()?; // target/debug/
+    let essiun = target_dir.join("essiun");
+    if !essiun.exists() {
+        Command::new("cargo")
+            .args(["build", "-p", "essiun-cli"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .ok()?;
+        if !essiun.exists() {
+            return None;
+        }
+    }
+
+    eprintln!("essiun binary: {:?}", essiun);
+    eprintln!("firmware: {:?}", elf_path);
+    let mut child = Command::new(&essiun)
+        .args(["run", elf_path.to_str()?, "--bmp", &port.to_string()])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+
+    // Wait for server to be ready. We can't TcpStream::connect because the server
+    // only accepts one connection (probe-rs will be the client). Instead, just wait
+    // a fixed time for the server to start listening.
+    std::thread::sleep(Duration::from_secs(2));
+    {
+        // Verify server is still running
+        if let Some(status) = child.try_wait().ok().flatten() {
+            eprintln!("BMP server exited early with status: {:?}", status);
+            if let Some(mut stderr) = child.stderr.take() {
+                let mut s = String::new();
+                use std::io::Read;
+                let _ = stderr.read_to_string(&mut s);
+                eprintln!("Server stderr: {}", s);
+            }
+            return None;
+        }
+    }
+    Some(child)
+}
+
+/// probe-rs info connects and sees the DP + AP.
+#[test]
+fn probe_rs_info_discovers_dp_and_ap() {
+    if !probe_rs_available() {
+        eprintln!("skipping: probe-rs not available");
+        return;
+    }
+
+    // Use a unique port to avoid conflicts with previous test runs
+    let port = 4400 + (std::process::id() % 1000) as u16;
+    eprintln!("Starting BMP server on port {}...", port);
+    let mut server = match start_bmp_server(port) {
+        Some(s) => {
+            eprintln!("BMP server started (pid {})", s.id());
+            s
+        }
+        None => {
+            eprintln!("skipping: could not start BMP server (firmware build unavailable?)");
+            return;
+        }
+    };
+
+    let probe_arg = format!("1d50:6018:127.0.0.1:{}", port);
+    eprintln!(
+        "Running: probe-rs info --probe {} --protocol swd",
+        probe_arg
+    );
+    // Use timeout to prevent hanging on AP enumeration (256 APs)
+    let output = Command::new("timeout")
+        .args([
+            "10",
+            "probe-rs",
+            "info",
+            "--probe",
+            &probe_arg,
+            "--protocol",
+            "swd",
+        ])
+        .output()
+        .expect("failed to run probe-rs info");
+
+    let _ = server.kill();
+    let _ = server.wait();
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let combined = format!("{}{}", stdout, stderr);
+
+    eprintln!("probe-rs info output:\n{}", combined);
+
+    assert!(
+        combined.contains("DPv1"),
+        "expected DPv1 in output: {}",
+        combined
+    );
+    assert!(
+        combined.contains("MemoryAP"),
+        "expected MemoryAP in output: {}",
+        combined
+    );
+    assert!(
+        combined.contains("AmbaAhb3"),
+        "expected AmbaAhb3 in output: {}",
+        combined
+    );
+}
