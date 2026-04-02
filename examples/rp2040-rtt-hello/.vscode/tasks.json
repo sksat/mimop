@@ -1,0 +1,66 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "essiun: Build Firmware",
+            "type": "shell",
+            "command": "cargo build --release",
+            "group": "build",
+            "problemMatcher": "$rustc"
+        },
+        {
+            "label": "essiun: Start GDB Server",
+            "type": "shell",
+            "command": "cargo run -p essiun-cli -- run ${workspaceFolder}/target/thumbv6m-none-eabi/release/rp2040-rtt-hello --gdb 3333",
+            "options": {
+                "cwd": "${workspaceFolder}/../.."
+            },
+            "isBackground": true,
+            "problemMatcher": {
+                "pattern": {
+                    "regexp": "^never-match$"
+                },
+                "background": {
+                    "activeOnStart": true,
+                    "beginsPattern": "^Compiling",
+                    "endsPattern": "Waiting for GDB connection"
+                }
+            }
+        },
+        {
+            "label": "essiun: Build & Start GDB Server",
+            "dependsOn": [
+                "essiun: Build Firmware",
+                "essiun: Start GDB Server"
+            ],
+            "dependsOrder": "sequence"
+        },
+        {
+            "label": "essiun: Start BMP Server",
+            "type": "shell",
+            "command": "cargo run -p essiun-cli -- run ${workspaceFolder}/target/thumbv6m-none-eabi/release/rp2040-rtt-hello --bmp 4444",
+            "options": {
+                "cwd": "${workspaceFolder}/../.."
+            },
+            "isBackground": true,
+            "problemMatcher": {
+                "pattern": {
+                    "regexp": "^never-match$"
+                },
+                "background": {
+                    "activeOnStart": true,
+                    "beginsPattern": "^Compiling",
+                    "endsPattern": "BMP: connect with:"
+                }
+            }
+        },
+        {
+            "label": "essiun: Build & Start BMP Server",
+            "dependsOn": [
+                "essiun: Build Firmware",
+                "essiun: Start BMP Server"
+            ],
+            "dependsOrder": "sequence"
+        }
+    ]
+}

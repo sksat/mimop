@@ -1,0 +1,48 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "essiun: probe-rs (BMP)",
+            "type": "probe-rs-debug",
+            "request": "launch",
+            "cwd": "${workspaceFolder}",
+            "chip": "essiun-rp2040",
+            "probe": "1d50:6018:127.0.0.1:4444",
+            "wireProtocol": "Swd",
+            "chipDescriptionPath": "${workspaceFolder}/essiun-bmp-chip.yaml",
+            "preLaunchTask": "essiun: Build & Start BMP Server",
+            "coreConfigs": [
+                {
+                    "programBinary": "${workspaceFolder}/target/thumbv6m-none-eabi/release/rp2040-rtt-hello",
+                    "rttEnabled": true
+                }
+            ]
+        },
+        {
+            "name": "essiun: GDB (cortex-debug)",
+            "type": "cortex-debug",
+            "request": "attach",
+            "cwd": "${workspaceFolder}",
+            "executable": "${workspaceFolder}/target/thumbv6m-none-eabi/release/rp2040-rtt-hello",
+            "servertype": "external",
+            "gdbTarget": "127.0.0.1:3333",
+            "gdbPath": "arm-none-eabi-gdb",
+            "device": "RP2040",
+            "svdFile": "",
+            "preLaunchTask": "essiun: Build & Start GDB Server",
+            "preLaunchCommands": [
+                "set remotetimeout 5"
+            ]
+        },
+        {
+            "name": "essiun: GDB (CodeLLDB)",
+            "type": "lldb",
+            "request": "custom",
+            "preLaunchTask": "essiun: Build & Start GDB Server",
+            "initCommands": [
+                "platform select remote-gdb-server",
+                "platform connect connect://127.0.0.1:3333"
+            ]
+        }
+    ]
+}

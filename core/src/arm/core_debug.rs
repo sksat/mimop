@@ -273,7 +273,7 @@ impl<const N: usize> FpbUnit<N> {
         let pc_word = pc & 0x1FFF_FFFC;
         let pc_halfword = (pc >> 1) & 1;
         self.comparators.iter().any(|c| {
-            if !c.enabled || (c.address & 0x1FFF_FFFC) != pc_word {
+            if !c.enabled || (c.address & 0xFFFF_FFFC) != pc_word {
                 return false;
             }
             match c.bp_match {

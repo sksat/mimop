@@ -1307,8 +1307,12 @@ impl DebugTarget for Rp2040System {
         let mut count = 0;
         for (i, &byte) in data.iter().enumerate() {
             let a = addr.wrapping_add(i as u32);
-            // Try XIP first (firmware flash), then SRAM
-            if self.bus.xip_mut().write8(a, byte) || self.bus.sram_mut().write8(a, byte) {
+            // Debug writes bypass read-only (software breakpoints in flash/XIP).
+            // Try ROM, XIP, then SRAM.
+            if self.bus.rom_mut().debug_write8(a, byte)
+                || self.bus.xip_mut().debug_write8(a, byte)
+                || self.bus.sram_mut().debug_write8(a, byte)
+            {
                 count += 1;
             } else {
                 break;

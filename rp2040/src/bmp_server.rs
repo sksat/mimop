@@ -138,8 +138,6 @@ impl<R: Read, W: Write> BmpServer<R, W> {
     const EXEC_BATCH: u64 = 1000;
 
     fn run(&mut self) -> Result<(), String> {
-        use essiun_core::time::Tick;
-
         let mut rx_buf = Vec::new();
         let mut in_command = false;
 
@@ -177,15 +175,21 @@ impl<R: Read, W: Write> BmpServer<R, W> {
                 }
             }
 
-            // If target is running (not halted), execute a small batch
+            // If target is running (not halted), execute a small batch.
+            // Check FPB hardware breakpoints after each step — real
+            // Cortex-M checks FPB during instruction fetch.
             if self.dap.running {
-                let current = self.sys.current_tick;
-                let limit = Tick(current.0 + Self::EXEC_BATCH);
-                self.sys.run_until(limit);
-
-                // Update running state from emulation halt (bus error, etc.)
-                if self.sys.is_halted() {
-                    self.dap.running = false;
+                for _ in 0..Self::EXEC_BATCH {
+                    // FPB breakpoint check (before executing the instruction)
+                    if self.sys.fpb.matches(self.sys.core0.cpu.pc) {
+                        self.sys.halt(0);
+                        self.dap.running = false;
+                        break;
+                    }
+                    if self.sys.step_one().is_none() {
+                        self.dap.running = false;
+                        break;
+                    }
                 }
             } else {
                 // Target halted and no incoming data — sleep briefly to avoid busy-spin.

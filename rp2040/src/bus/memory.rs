@@ -85,6 +85,17 @@ impl FlatMemory {
         }
     }
 
+    /// Debug write — bypasses read-only flag.
+    /// Used by DebugTarget::write_memory for software breakpoints in flash.
+    pub fn debug_write8(&mut self, address: u32, value: u8) -> bool {
+        if let Some(off) = self.offset(address) {
+            self.data[off] = value;
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn write16(&mut self, address: u32, value: u16) -> bool {
         if self.read_only {
             return false;
