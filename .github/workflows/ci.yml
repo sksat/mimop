@@ -25,7 +25,14 @@ jobs:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2.9.1
-      - run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr
+      - name: Install ARM toolchain + AVR binutils
+        run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi gdb-multiarch binutils-avr
+      - name: Install thumbv6m-none-eabi target (for RTT/defmt test firmware)
+        run: rustup target add thumbv6m-none-eabi
+      - name: Install probe-rs (for BMP E2E tests)
+        uses: taiki-e/install-action@v2.52.5
+        with:
+          tool: probe-rs-tools
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings -A clippy::too_many_arguments
       - run: cargo test --workspace

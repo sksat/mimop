@@ -513,9 +513,18 @@ mod real_debugger {
         None
     }
 
-    /// Run arm-none-eabi-gdb in batch mode with the given commands.
+    /// Find a working ARM GDB binary (arm-none-eabi-gdb or gdb-multiarch).
+    fn find_arm_gdb() -> Option<&'static str> {
+        ["arm-none-eabi-gdb", "gdb-multiarch"]
+            .into_iter()
+            .find(|name| has_tool(name))
+    }
+
+    /// Run ARM GDB in batch mode with the given commands.
     /// Returns combined stdout + stderr (GDB prints to both).
     fn run_gdb(elf: &Path, port: u16, commands: &[&str]) -> Option<String> {
+        let gdb = find_arm_gdb()?;
+
         let mut args = vec![
             "-batch".to_string(),
             "-nx".to_string(),
@@ -532,10 +541,7 @@ mod real_debugger {
         args.push("disconnect".to_string());
         args.push(elf.to_string_lossy().to_string());
 
-        let output = Command::new("arm-none-eabi-gdb")
-            .args(&args)
-            .output()
-            .ok()?;
+        let output = Command::new(gdb).args(&args).output().ok()?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         Some(format!("{}{}", stdout, stderr))
@@ -543,7 +549,7 @@ mod real_debugger {
 
     #[test]
     fn real_gdb_connect_and_read_registers() {
-        if !has_tool("arm-none-eabi-gdb") || !has_tool("arm-none-eabi-as") {
+        if find_arm_gdb().is_none() || !has_tool("arm-none-eabi-as") {
             eprintln!("skipping: arm-none-eabi toolchain not available");
             return;
         }
@@ -597,7 +603,7 @@ mod real_debugger {
 
     #[test]
     fn real_gdb_single_step_and_breakpoint() {
-        if !has_tool("arm-none-eabi-gdb") || !has_tool("arm-none-eabi-as") {
+        if find_arm_gdb().is_none() || !has_tool("arm-none-eabi-as") {
             eprintln!("skipping: arm-none-eabi toolchain not available");
             return;
         }
@@ -650,7 +656,7 @@ mod real_debugger {
 
     #[test]
     fn real_gdb_memory_read() {
-        if !has_tool("arm-none-eabi-gdb") || !has_tool("arm-none-eabi-as") {
+        if find_arm_gdb().is_none() || !has_tool("arm-none-eabi-as") {
             eprintln!("skipping: arm-none-eabi toolchain not available");
             return;
         }
@@ -700,7 +706,7 @@ mod real_debugger {
 
     #[test]
     fn real_gdb_target_description() {
-        if !has_tool("arm-none-eabi-gdb") || !has_tool("arm-none-eabi-as") {
+        if find_arm_gdb().is_none() || !has_tool("arm-none-eabi-as") {
             eprintln!("skipping: arm-none-eabi toolchain not available");
             return;
         }
