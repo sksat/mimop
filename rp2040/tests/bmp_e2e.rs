@@ -324,3 +324,79 @@ fn probe_rs_run_defmt_output() {
         combined
     );
 }
+
+/// probe-rs attach connects to a running target without flashing,
+/// and reads RTT output via BMP remote.
+#[test]
+fn probe_rs_attach_reads_rtt() {
+    if !probe_rs_available() {
+        eprintln!("skipping: probe-rs not available");
+        return;
+    }
+
+    let port = 4700 + (std::process::id() % 1000) as u16;
+    eprintln!("Starting BMP server on port {} for attach test...", port);
+    let mut server = match start_bmp_server(port) {
+        Some(s) => s,
+        None => {
+            eprintln!("skipping: could not start BMP server");
+            return;
+        }
+    };
+
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let chip_yaml = manifest_dir.join("essiun-bmp-chip.yaml");
+    if !chip_yaml.exists() {
+        eprintln!("skipping: essiun-bmp-chip.yaml not found");
+        let _ = server.kill();
+        let _ = server.wait();
+        return;
+    }
+
+    let fw_elf =
+        manifest_dir.join("tests/firmware-rtt/target/thumbv6m-none-eabi/release/rtt_hello");
+
+    let probe_arg = format!("1d50:6018:127.0.0.1:{}", port);
+    // attach does NOT flash — it connects to the already-running firmware
+    // and reads RTT output via the BMP MEM-AP
+    let output = Command::new("timeout")
+        .args([
+            "15",
+            "probe-rs",
+            "attach",
+            "--probe",
+            &probe_arg,
+            "--chip-description-path",
+            chip_yaml.to_str().unwrap(),
+            "--chip",
+            "essiun-rp2040",
+            "--protocol",
+            "swd",
+            "--no-location",
+            fw_elf.to_str().unwrap(),
+        ])
+        .output()
+        .expect("failed to run probe-rs attach");
+
+    let _ = server.kill();
+    let _ = server.wait();
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let combined = format!("{}{}", stdout, stderr);
+    eprintln!("probe-rs attach output:\n{}", combined);
+
+    // attach should NOT flash (no "Finished" message)
+    assert!(
+        !combined.contains("Finished"),
+        "attach should not flash firmware, but saw 'Finished': {}",
+        combined
+    );
+
+    // RTT output should still be readable (firmware is already running)
+    assert!(
+        combined.contains("Hello RTT!"),
+        "expected 'Hello RTT!' from running firmware via attach: {}",
+        combined
+    );
+}
