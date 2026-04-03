@@ -799,7 +799,30 @@ mod real_debugger {
         args.push("-o".to_string());
         args.push("process detach".to_string());
 
-        let output = Command::new("lldb").args(&args).output().ok()?;
+        let mut child = Command::new("lldb")
+            .args(&args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .ok()?;
+
+        // Timeout to prevent CI hangs if breakpoint/continue doesn't return
+        let timeout = std::time::Duration::from_secs(10);
+        let start = std::time::Instant::now();
+        loop {
+            if let Some(_status) = child.try_wait().ok().flatten() {
+                break;
+            }
+            if start.elapsed() > timeout {
+                eprintln!("lldb timed out after {:?}", timeout);
+                child.kill().ok();
+                child.wait().ok();
+                return None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+
+        let output = child.wait_with_output().ok()?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         Some(format!("{}{}", stdout, stderr))
@@ -889,6 +912,58 @@ mod real_debugger {
         assert!(
             output.contains("0x0000002a"),
             "R0 should be 42 (0x2a) after step:\n{}",
+            output
+        );
+    }
+
+    #[test]
+    fn real_lldb_breakpoint_and_continue() {
+        if !has_tool("lldb") || !has_tool("arm-none-eabi-as") {
+            eprintln!("skipping: lldb or arm-none-eabi toolchain not available");
+            return;
+        }
+        let elf = match build_store42_elf() {
+            Some(e) => e,
+            None => {
+                eprintln!("skipping: firmware build failed");
+                return;
+            }
+        };
+
+        let port = free_port();
+        let mut server = match start_gdb_server(&elf, port) {
+            Some(s) => s,
+            None => {
+                eprintln!("skipping: could not start GDB server");
+                return;
+            }
+        };
+
+        let output = run_lldb(
+            port,
+            &[
+                "breakpoint set --address 0x2000000e", // breakpoint at 'b .' (infinite loop)
+                "continue",                            // run to breakpoint
+                "register read r0 r1 pc",              // verify registers
+            ],
+        )
+        .unwrap_or_default();
+
+        server.kill().ok();
+        server.wait().ok();
+
+        eprintln!("LLDB breakpoint output:\n{}", output);
+
+        // R0 should be 42 (0x2a)
+        assert!(
+            output.contains("0x0000002a"),
+            "R0 should be 42 (0x2a) after continue to breakpoint:\n{}",
+            output
+        );
+        // R1 should be 0x20010000 (store address)
+        assert!(
+            output.contains("0x20010000"),
+            "R1 should be 0x20010000 after continue to breakpoint:\n{}",
             output
         );
     }

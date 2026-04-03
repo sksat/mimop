@@ -394,6 +394,8 @@ impl BreakpointKind for CortexMBreakpointKind {
             2 => Some(CortexMBreakpointKind::Thumb16),
             // Accept kind=0 as default (GDB sometimes sends 0)
             0 => Some(CortexMBreakpointKind::Thumb16),
+            // Accept kind=4 (LLDB sends 4-byte kind even for Thumb-only targets)
+            4 => Some(CortexMBreakpointKind::Thumb16),
             _ => None,
         }
     }
@@ -969,6 +971,8 @@ mod tests {
     fn breakpoint_kind_thumb() {
         assert!(CortexMBreakpointKind::from_usize(2).is_some());
         assert!(CortexMBreakpointKind::from_usize(0).is_some());
-        assert!(CortexMBreakpointKind::from_usize(4).is_none());
+        // kind=4 accepted for LLDB compatibility (sends 4-byte kind for Thumb targets)
+        assert!(CortexMBreakpointKind::from_usize(4).is_some());
+        assert!(CortexMBreakpointKind::from_usize(3).is_none());
     }
 }
