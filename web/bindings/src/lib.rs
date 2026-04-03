@@ -3,7 +3,6 @@ mod bridge;
 use bridge::{BoardSystem, RttState};
 use wasm_bindgen::prelude::*;
 
-
 /// Browser-facing emulator bridge.
 ///
 /// Thin `#[wasm_bindgen]` wrapper over `BoardSystem` (pure Rust).
