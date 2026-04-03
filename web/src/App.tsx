@@ -68,6 +68,9 @@ function Workbench({ board }: { board: Board }) {
                 label={emu.hasDefmt ? "defmt Output" : "RTT Output"}
               />
             )}
+            {emu.warning && (
+              <div className="warning-banner">{emu.warning}</div>
+            )}
           </div>
         </div>
       </div>

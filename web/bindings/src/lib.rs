@@ -3,6 +3,7 @@ mod bridge;
 use bridge::{BoardSystem, RttState};
 use wasm_bindgen::prelude::*;
 
+
 /// Browser-facing emulator bridge.
 ///
 /// Thin `#[wasm_bindgen]` wrapper over `BoardSystem` (pure Rust).
@@ -181,6 +182,11 @@ impl EmulatorBridge {
     /// Whether RTT is active (RP2040 board with firmware loaded).
     pub fn has_rtt(&self) -> bool {
         self.rtt_state.is_some()
+    }
+
+    /// Whether this is an RP2040 board (RTT-capable).
+    pub fn is_rp2040(&self) -> bool {
+        self.system.is_rp2040()
     }
 
     /// Whether defmt decoding is active (ELF had defmt metadata).

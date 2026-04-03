@@ -23,6 +23,7 @@ export type WorkerEvent =
   | { type: "init_done"; sysClkHz: number }
   | { type: "load_done" }
   | { type: "error"; message: string }
+  | { type: "warning"; message: string }
   | {
       type: "state";
       tick: number;

@@ -17,6 +17,7 @@ export interface EmulatorBridgeLike {
   drain_rtt_string(): string;
   has_rtt(): boolean;
   has_defmt(): boolean;
+  is_rp2040(): boolean;
   led_on(): boolean | undefined;
   led_red_on(): boolean | undefined;
   led_green_on(): boolean | undefined;
@@ -225,6 +226,15 @@ export function createHandler(
         try {
           emu.load_elf(cmd.data);
           post({ type: "load_done" });
+          // Warn if RTT not detected for RP2040 firmware.
+          // Posted after load_done so the hook clears stale warnings first.
+          if (emu.is_rp2040() && !emu.has_rtt()) {
+            post({
+              type: "warning",
+              message:
+                "No _SEGGER_RTT symbol or defmt metadata found — RTT/defmt output disabled",
+            });
+          }
           // Send initial state so UI can show tick=0, LED=OFF etc.
           post({
             type: "state",

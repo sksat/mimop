@@ -18,6 +18,7 @@ export function useEmulatorWorker(board: Board) {
   const [hasDefmt, setHasDefmt] = useState(false);
   const [ledOn, setLedOn] = useState<boolean | undefined>(undefined);
   const [ledRgb, setLedRgb] = useState<LedRgb | undefined>(undefined);
+  const [warning, setWarning] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const workerRef = useRef<InstanceType<typeof EmulatorWorker> | null>(null);
@@ -43,7 +44,11 @@ export function useEmulatorWorker(board: Board) {
         case "load_done":
           setLoaded(true);
           setRunning(false);
+          setWarning(null);
           setError(null);
+          break;
+        case "warning":
+          setWarning(event.message);
           break;
         case "error":
           setError(event.message);
@@ -90,6 +95,7 @@ export function useEmulatorWorker(board: Board) {
     setUartOutput("");
     setRttOutput("");
     setHasDefmt(false);
+    setWarning(null);
     setError(null);
     send({ type: "load_elf", data });
   }, []);
@@ -124,6 +130,7 @@ export function useEmulatorWorker(board: Board) {
     uartOutput,
     rttOutput,
     hasDefmt,
+    warning,
     ledOn,
     ledRgb,
     error,

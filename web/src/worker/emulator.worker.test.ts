@@ -15,6 +15,7 @@ interface MockBridge {
   drain_rtt_string: ReturnType<typeof vi.fn>;
   has_rtt: ReturnType<typeof vi.fn>;
   has_defmt: ReturnType<typeof vi.fn>;
+  is_rp2040: ReturnType<typeof vi.fn>;
   led_on: ReturnType<typeof vi.fn>;
   led_red_on: ReturnType<typeof vi.fn>;
   led_green_on: ReturnType<typeof vi.fn>;
@@ -38,6 +39,7 @@ function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
     drain_rtt_string: vi.fn(() => ""),
     has_rtt: vi.fn(() => false),
     has_defmt: vi.fn(() => false),
+    is_rp2040: vi.fn(() => false),
     led_on: vi.fn(() => undefined as boolean | undefined),
     led_red_on: vi.fn(() => undefined as boolean | undefined),
     led_green_on: vi.fn(() => undefined as boolean | undefined),
