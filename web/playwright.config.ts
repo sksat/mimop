@@ -1,15 +1,17 @@
 import { defineConfig } from "@playwright/test";
 
+const E2E_PORT = 5199;
+
 export default defineConfig({
   testDir: "./e2e",
   timeout: 30_000,
   use: {
-    baseURL: "http://localhost:5173",
+    baseURL: `http://localhost:${E2E_PORT}`,
     headless: true,
   },
   webServer: {
-    command: "pnpm run dev",
-    url: "http://localhost:5173",
+    command: `npx vite --port ${E2E_PORT} --strictPort`,
+    url: `http://localhost:${E2E_PORT}`,
     reuseExistingServer: true,
   },
   projects: [
