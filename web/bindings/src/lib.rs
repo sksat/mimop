@@ -107,10 +107,10 @@ impl EmulatorBridge {
                 }
             }
             // Final poll: capture RTT data written just before halt or end-of-slice.
-            if let Some(ref mut rtt) = self.rtt_state {
-                if let Some(soc) = self.system.rp2040_soc_mut() {
-                    rtt.poll(soc);
-                }
+            if let Some(ref mut rtt) = self.rtt_state
+                && let Some(soc) = self.system.rp2040_soc_mut()
+            {
+                rtt.poll(soc);
             }
         } else {
             // No RTT: single slice (no overhead).
@@ -159,10 +159,10 @@ impl EmulatorBridge {
     /// Explicitly poll RTT. Call after step_one() / step_batch() to capture
     /// RTT data written during the step (run_slice polls automatically).
     pub fn poll_rtt(&mut self) {
-        if let Some(ref mut rtt) = self.rtt_state {
-            if let Some(soc) = self.system.rp2040_soc_mut() {
-                rtt.poll(soc);
-            }
+        if let Some(ref mut rtt) = self.rtt_state
+            && let Some(soc) = self.system.rp2040_soc_mut()
+        {
+            rtt.poll(soc);
         }
     }
 
