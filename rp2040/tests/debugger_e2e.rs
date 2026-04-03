@@ -288,6 +288,30 @@ fn gdb_write_memory_and_verify() {
 }
 
 #[test]
+fn gdb_read_mmio_peripheral() {
+    let mut sys = Rp2040System::new();
+    // Enable UART0 by writing to CR register (offset 0x030)
+    sys.uart0.write(0x030, 0x0301); // TXE | RXE | UARTEN
+
+    let target = GdbTarget::new(sys);
+    let conn = MockConn::new();
+
+    conn.send_packet("qSupported:multiprocess+");
+    conn.send_packet("m40034030,4"); // Read UART0 CR at 0x40034000 + 0x030
+
+    let (responses, _) = run_gdb_session(target, conn);
+
+    // UART0 CR should have the written value (0x0301).
+    // The response may use GDB run-length encoding, so check prefix.
+    let has_mmio_data = responses.iter().any(|r| r.starts_with("0103"));
+    assert!(
+        has_mmio_data,
+        "should read UART0 CR register via MMIO (0x0301 → starts with '0103'): {:?}",
+        responses
+    );
+}
+
+#[test]
 fn gdb_set_breakpoint() {
     let sys = Rp2040System::new();
     let target = GdbTarget::new(sys);

@@ -1090,6 +1090,64 @@ impl Rp2040System {
         ));
         s
     }
+
+    /// Non-destructive peripheral register read for debugger access.
+    /// Returns `None` for unmapped addresses. Does NOT pop FIFOs,
+    /// clear read-clear bits, or latch timer values.
+    fn debug_read_peripheral(&self, address: u32) -> Option<u32> {
+        // SIO (0xD0000000) — debug_read: no spinlock acquire, no FIFO pop.
+        // TODO: use selected core_id when DebugTarget::read_memory gains core parameter.
+        if (0xD0000000..0xD0000200).contains(&address) {
+            return Some(self.sio.debug_read(0, address - 0xD0000000));
+        }
+        // PPB / NVIC (0xE0000000) — read_reg is already &self.
+        // TODO: use selected core_id when DebugTarget gains core-aware memory access.
+        if address >= 0xE0000000 {
+            return self.core0.nvic.read_reg(address);
+        }
+        // PIO0 (0x50200000, 4KB block) — debug_read_reg peeks RX FIFO
+        if (0x50200000..0x50204000).contains(&address) {
+            let (offset, _write_kind) = pio_decode_alias(address, 0x50200000);
+            return Some(self.pio0.debug_read_reg(offset));
+        }
+        // PIO1 (0x50300000, 4KB block)
+        if (0x50300000..0x50304000).contains(&address) {
+            let (offset, _write_kind) = pio_decode_alias(address, 0x50300000);
+            return Some(self.pio1.debug_read_reg(offset));
+        }
+        let addr = strip_apb_alias(address);
+        // DMA (0x50000000, 4KB block)
+        if (0x50000000..0x50001000).contains(&addr) {
+            return Some(self.dma.read_reg(addr - 0x50000000));
+        }
+        // Timer (0x40054000) — debug_read: no latch side effect
+        if (0x40054000..0x40055000).contains(&addr) {
+            return Some(self.timer.debug_read(self.current_tick, addr - 0x40054000));
+        }
+        // UART0 (0x40034000) — read() is already non-destructive (peeks FIFO)
+        if (0x40034000..0x40035000).contains(&addr) {
+            return Some(self.uart0.read(addr - 0x40034000));
+        }
+        // UART1 (0x40038000)
+        if (0x40038000..0x40039000).contains(&addr) {
+            return Some(self.uart1.read(addr - 0x40038000));
+        }
+        // IO_BANK0
+        if self.io_bank0.contains(addr) {
+            return Some(self.io_bank0.read(addr));
+        }
+        // CLOCKS
+        if self.clocks.contains(addr) {
+            return Some(self.clocks.read(addr));
+        }
+        // Stubs
+        for stub in self.stubs.iter() {
+            if stub.contains(addr) {
+                return Some(stub.read(addr));
+            }
+        }
+        None
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1280,10 +1338,6 @@ impl DebugTarget for Rp2040System {
     }
 
     fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize {
-        // NOTE: Currently only covers ROM, XIP (flash), and SRAM.
-        // Peripheral MMIO access requires &mut self (bus contention tracking),
-        // so it is deferred to a future phase when we add a debugger-specific
-        // read path that bypasses contention.
         let mut count = 0;
         for (i, byte) in buf.iter_mut().enumerate() {
             let a = addr.wrapping_add(i as u32);
@@ -1295,6 +1349,11 @@ impl DebugTarget for Rp2040System {
                 .or_else(|| self.bus.sram().read8(a))
             {
                 *byte = v;
+                count += 1;
+            } else if let Some(word) = self.debug_read_peripheral(a & !3) {
+                // MMIO: extract the requested byte from the 32-bit register
+                let byte_idx = a & 3;
+                *byte = (word >> (byte_idx * 8)) as u8;
                 count += 1;
             } else {
                 break;

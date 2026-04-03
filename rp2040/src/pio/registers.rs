@@ -107,6 +107,17 @@ impl PioBlock {
 
     /// Read a PIO register with side effects (e.g., RXF pop).
     /// Call this instead of `read_reg` when the caller can provide `&mut self`.
+    /// Non-destructive debug read. Peeks RX FIFO instead of popping.
+    pub fn debug_read_reg(&self, offset: u32) -> u32 {
+        match offset {
+            o @ RXF0..=RXF3 if (o - RXF0).is_multiple_of(4) => {
+                let sm_idx = ((o - RXF0) / 4) as usize;
+                self.fifo[sm_idx].rx_peek().unwrap_or(0)
+            }
+            _ => self.read_reg(offset),
+        }
+    }
+
     pub fn read_reg_mut(&mut self, offset: u32) -> u32 {
         match offset {
             o @ RXF0..=RXF3 if (o - RXF0).is_multiple_of(4) => {

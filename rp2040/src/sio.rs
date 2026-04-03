@@ -169,6 +169,15 @@ impl InterCoreFifo {
         vld | rdy | wof | roe
     }
 
+    /// Peek at front of own RX FIFO without popping.
+    pub fn peek_rd(&self, core_id: u32) -> Option<u32> {
+        let rx_fifo = match core_id {
+            0 => &self.fifo_1to0,
+            _ => &self.fifo_0to1,
+        };
+        rx_fifo.front().copied()
+    }
+
     /// Pop from own RX FIFO. Returns 0 and sets ROE if empty.
     fn read_rd(&mut self, core_id: u32) -> u32 {
         let rx_fifo = match core_id {
@@ -296,6 +305,36 @@ impl Default for Sio {
 impl Sio {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Non-destructive debug read. Does not pop FIFO or acquire spinlocks.
+    pub fn debug_read(&self, core_id: u32, offset: u32) -> u32 {
+        debug_assert!(core_id <= 1, "core_id must be 0 or 1, got {}", core_id);
+        let div = &self.divider[core_id as usize];
+        match offset {
+            0x000 => core_id,
+            0x004 => self.gpio.input(),
+            0x010 => self.gpio.out(),
+            0x020 => self.gpio.oe(),
+            0x060 => div.udividend,
+            0x064 => div.udivisor,
+            0x068 => div.sdividend,
+            0x06C => div.sdivisor,
+            0x070 => div.quotient,
+            0x074 => div.remainder,
+            0x050 => self.fifo.read_st(core_id),
+            0x058 => self.fifo.peek_rd(core_id).unwrap_or(0), // peek, no pop
+            0x05C => self.spinlocks,
+            0x078 => 1 | if div.dirty { 2 } else { 0 },
+            // Spinlock debug reads: return held state without acquiring.
+            // 0 = free, mask = held by someone. Note: normal read semantics
+            // are different (read = acquire attempt, 0 = failed, mask = success).
+            offset @ 0x100..=0x17C if (offset & 3) == 0 => {
+                let lock_num = (offset - 0x100) / 4;
+                self.spinlocks & (1u32 << lock_num)
+            }
+            _ => 0,
+        }
     }
 
     /// Read a SIO register. `core_id` is 0 or 1.

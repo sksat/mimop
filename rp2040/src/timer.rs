@@ -48,6 +48,32 @@ impl Timer {
         (Self::tick_to_us(tick) as i64 + self.offset) as u64
     }
 
+    /// Non-destructive debug read. Returns register values without side effects
+    /// (TIMELR does not latch TIMEHR; uses TIMERAWL/TIMERAWH semantics instead).
+    pub fn debug_read(&self, tick: Tick, offset: u32) -> u32 {
+        match offset {
+            0x08 => {
+                // TIMEHR: return raw high (not the stale latched value)
+                (self.current_us(tick) >> 32) as u32
+            }
+            0x0C => {
+                // TIMELR: return raw low without latching high
+                self.current_us(tick) as u32
+            }
+            0x24 => (self.current_us(tick) >> 32) as u32,
+            0x28 => self.current_us(tick) as u32,
+            0x10..=0x1C if (offset & 3) == 0 => {
+                let idx = ((offset - 0x10) / 4) as usize;
+                self.alarm[idx]
+            }
+            0x20 => self.armed as u32,
+            0x38 => self.inte as u32,
+            0x3C => self.intf as u32,
+            0x40 => ((self.raw_ints | self.intf) & self.inte) as u32,
+            _ => 0,
+        }
+    }
+
     /// Read a timer register. `offset` is relative to TIMER base (0x40054000).
     pub fn read(&mut self, tick: Tick, offset: u32) -> u32 {
         match offset {
