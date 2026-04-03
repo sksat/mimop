@@ -887,7 +887,6 @@ name = "essiun-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
- "defmt-decoder",
  "essiun-arduino-uno",
  "essiun-atmega328p",
  "essiun-circuit",
@@ -905,6 +904,7 @@ dependencies = [
 name = "essiun-core"
 version = "0.1.0"
 dependencies = [
+ "defmt-decoder",
  "proptest",
  "serde",
  "toml",
@@ -956,6 +956,7 @@ dependencies = [
  "essiun-testkit",
  "essiun-xiao-rp2040",
  "ihex",
+ "object 0.38.1",
  "wasm-bindgen",
  "wasm-bindgen-test",
 ]

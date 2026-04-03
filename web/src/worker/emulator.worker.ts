@@ -13,6 +13,10 @@ export interface EmulatorBridgeLike {
   halt_reason(): string | undefined;
   current_tick(): number;
   drain_uart0_tx_string(): string;
+  poll_rtt(): void;
+  drain_rtt_string(): string;
+  has_rtt(): boolean;
+  has_defmt(): boolean;
   led_on(): boolean | undefined;
   led_red_on(): boolean | undefined;
   led_green_on(): boolean | undefined;
@@ -76,6 +80,18 @@ export function createHandler(
     }
   }
 
+  function drainRtt() {
+    if (!emu!.has_rtt()) return;
+    const rtt = emu!.drain_rtt_string();
+    if (rtt.length > 0) {
+      post({
+        type: "rtt",
+        data: rtt,
+        format: emu!.has_defmt() ? "defmt" : "raw",
+      });
+    }
+  }
+
   function runIteration() {
     if (!emu || !running) return;
 
@@ -106,6 +122,7 @@ export function createHandler(
     if (ticksExecuted <= 0 && !sliceHalted) {
       running = false;
       drainUart();
+      drainRtt();
       post({
         type: "state",
         tick: tickAfter,
@@ -124,6 +141,7 @@ export function createHandler(
     if (sliceHalted) {
       running = false;
       drainUart();
+      drainRtt();
       post({
         type: "state",
         tick: tickAfter,
@@ -142,6 +160,7 @@ export function createHandler(
     const wallSinceLastState = wallAfter - lastStateWallTime;
     if (wallSinceLastState >= STATE_INTERVAL_MS || speed !== undefined) {
       drainUart();
+      drainRtt();
       post({
         type: "state",
         tick: tickAfter,
@@ -192,6 +211,17 @@ export function createHandler(
           post({ type: "error", message: "emulator not initialized" });
           break;
         }
+        // Stop run loop before loading (pause equivalent).
+        running = false;
+        if (timerId !== null) {
+          clearTimeout(timerId);
+          timerId = null;
+        }
+        zeroDelayScheduler.cancel();
+        // Discard remaining output from previous firmware (don't post —
+        // the frontend has already cleared its terminals in loadElf()).
+        emu.drain_uart0_tx_string();
+        emu.drain_rtt_string();
         try {
           emu.load_elf(cmd.data);
           post({ type: "load_done" });
@@ -231,6 +261,7 @@ export function createHandler(
         zeroDelayScheduler.cancel();
         if (emu) {
           drainUart();
+          drainRtt();
           post({
             type: "state",
             ...readState(),
@@ -248,7 +279,9 @@ export function createHandler(
           break;
         }
         emu.step_one();
+        emu.poll_rtt();
         drainUart();
+        drainRtt();
         post({ type: "step_done", ...readState() });
         break;
       }

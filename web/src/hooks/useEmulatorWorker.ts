@@ -14,6 +14,8 @@ export function useEmulatorWorker(board: Board) {
   const [speed, setSpeed] = useState<number | undefined>(undefined);
   const [targetSpeed, setTargetSpeedState] = useState<SpeedTarget>("unlimited");
   const [uartOutput, setUartOutput] = useState("");
+  const [rttOutput, setRttOutput] = useState("");
+  const [hasDefmt, setHasDefmt] = useState(false);
   const [ledOn, setLedOn] = useState<boolean | undefined>(undefined);
   const [ledRgb, setLedRgb] = useState<LedRgb | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
@@ -64,6 +66,10 @@ export function useEmulatorWorker(board: Board) {
         case "uart":
           setUartOutput((prev) => prev + event.data);
           break;
+        case "rtt":
+          setRttOutput((prev) => prev + event.data);
+          if (event.format === "defmt") setHasDefmt(true);
+          break;
         case "step_done":
           setTick(event.tick);
           setLedOn(event.ledOn);
@@ -82,6 +88,8 @@ export function useEmulatorWorker(board: Board) {
 
   const loadElf = useCallback((data: Uint8Array) => {
     setUartOutput("");
+    setRttOutput("");
+    setHasDefmt(false);
     setError(null);
     send({ type: "load_elf", data });
   }, []);
@@ -114,6 +122,8 @@ export function useEmulatorWorker(board: Board) {
     speed,
     targetSpeed,
     uartOutput,
+    rttOutput,
+    hasDefmt,
     ledOn,
     ledRgb,
     error,

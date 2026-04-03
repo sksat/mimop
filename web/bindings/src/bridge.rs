@@ -1,5 +1,7 @@
 use essiun_arduino_uno::ArduinoUnoSystem;
 use essiun_core::board::BoardSystem as BoardSystemTrait;
+use essiun_core::defmt_bridge::DefmtDecoder;
+use essiun_core::rtt_poller::RttPoller;
 use essiun_rp_pico::PicoSystem;
 use essiun_rp2040::system::Rp2040System;
 use essiun_xiao_rp2040::XiaoRp2040System;
@@ -54,22 +56,16 @@ impl BoardSystem {
         }
     }
 
-    #[allow(dead_code)]
-    fn rp2040_soc(&self) -> Option<&Rp2040System> {
-        match self {
-            BoardSystem::Pico(s) => Some(s.soc()),
-            BoardSystem::XiaoRp2040(s) => Some(s.soc()),
-            BoardSystem::ArduinoUno(_) => None,
-        }
-    }
-
-    #[allow(dead_code)]
-    fn rp2040_soc_mut(&mut self) -> Option<&mut Rp2040System> {
+    pub(crate) fn rp2040_soc_mut(&mut self) -> Option<&mut Rp2040System> {
         match self {
             BoardSystem::Pico(s) => Some(s.soc_mut()),
             BoardSystem::XiaoRp2040(s) => Some(s.soc_mut()),
             BoardSystem::ArduinoUno(_) => None,
         }
+    }
+
+    pub(crate) fn is_rp2040(&self) -> bool {
+        matches!(self, BoardSystem::Pico(_) | BoardSystem::XiaoRp2040(_))
     }
 
     pub fn load_elf(&mut self, data: &[u8]) -> Result<(), String> {
@@ -229,6 +225,89 @@ fn load_ihex_into(
     }
     sys.cpu.pc = 0;
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// RTT state management
+// ---------------------------------------------------------------------------
+
+/// Poll interval in virtual ticks (~100ms at 125MHz).
+pub(crate) const RTT_POLL_INTERVAL: u64 = 12_500_000;
+
+/// RTT + optional defmt decoder state, created on load_elf().
+pub(crate) struct RttState {
+    poller: RttPoller,
+    defmt: Option<DefmtDecoder>,
+    output_buffer: String,
+    pub(crate) next_poll_tick: u64,
+    /// Whether the last polled data came from a defmt channel (actual channel detection).
+    is_defmt_active: bool,
+}
+
+impl RttState {
+    /// Create RTT state for an RP2040 ELF.
+    ///
+    /// Returns `None` if the ELF has neither a `_SEGGER_RTT` symbol nor defmt
+    /// metadata — no point polling RTT (and scanning 264KB SRAM) for firmware
+    /// that doesn't use it.
+    pub fn from_elf(elf_data: &[u8]) -> Option<Self> {
+        let symbol_addr = find_rtt_symbol(elf_data);
+        let defmt = DefmtDecoder::from_elf(elf_data);
+
+        // Only enable RTT if there's evidence of RTT usage.
+        if symbol_addr.is_none() && defmt.is_none() {
+            return None;
+        }
+
+        Some(RttState {
+            poller: RttPoller::new(symbol_addr),
+            defmt,
+            output_buffer: String::new(),
+            next_poll_tick: RTT_POLL_INTERVAL,
+            is_defmt_active: false,
+        })
+    }
+
+    /// Whether defmt decoding is actually active (channel 0 is named "defmt"
+    /// AND the ELF has defmt metadata). Reflects actual channel detection, not
+    /// just ELF metadata.
+    pub fn has_defmt(&self) -> bool {
+        self.is_defmt_active && self.defmt.is_some()
+    }
+
+    /// Poll RTT and append decoded output to the buffer.
+    pub fn poll(&mut self, soc: &mut Rp2040System) {
+        if let Some((data, is_defmt)) = self.poller.poll(soc) {
+            self.is_defmt_active = is_defmt;
+            if is_defmt && let Some(ref mut defmt) = self.defmt {
+                for line in defmt.decode(&data) {
+                    self.output_buffer.push_str(&line);
+                    self.output_buffer.push('\n');
+                }
+                return;
+            }
+            // Raw text fallback
+            let text = String::from_utf8_lossy(&data);
+            self.output_buffer.push_str(&text);
+        }
+    }
+
+    /// Drain the buffered output.
+    pub fn drain_output(&mut self) -> String {
+        std::mem::take(&mut self.output_buffer)
+    }
+}
+
+/// Look up `_SEGGER_RTT` symbol address from ELF.
+fn find_rtt_symbol(elf_data: &[u8]) -> Option<u32> {
+    use object::{Object, ObjectSymbol};
+    let file = object::File::parse(elf_data).ok()?;
+    for sym in file.symbols() {
+        if let Ok("_SEGGER_RTT") = sym.name() {
+            return Some(sym.address() as u32);
+        }
+    }
+    None
 }
 
 #[cfg(test)]

@@ -4,9 +4,10 @@ const MAX_LENGTH = 100_000;
 
 interface UartTerminalProps {
   output: string;
+  label?: string;
 }
 
-export function UartTerminal({ output }: UartTerminalProps) {
+export function UartTerminal({ output, label = "UART0 Output" }: UartTerminalProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -23,7 +24,7 @@ export function UartTerminal({ output }: UartTerminalProps) {
 
   return (
     <div>
-      <div className="uart-label">UART0 Output</div>
+      <div className="uart-label">{label}</div>
       <textarea
         ref={textareaRef}
         readOnly

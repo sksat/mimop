@@ -35,6 +35,7 @@ export type WorkerEvent =
       targetSpeed: SpeedTarget;
     }
   | { type: "uart"; data: string }
+  | { type: "rtt"; data: string; format: "defmt" | "raw" }
   | {
       type: "step_done";
       tick: number;

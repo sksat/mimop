@@ -1,38 +1,56 @@
 mod bridge;
 
-use bridge::BoardSystem;
+use bridge::{BoardSystem, RttState};
 use wasm_bindgen::prelude::*;
 
 /// Browser-facing emulator bridge.
 ///
 /// Thin `#[wasm_bindgen]` wrapper over `BoardSystem` (pure Rust).
 /// All logic lives in `bridge.rs`; this file only handles JS type conversion.
+///
+/// RTT state is held alongside (not inside) `BoardSystem` because `BoardSystem`
+/// is an enum and cannot have additional fields.
 #[wasm_bindgen]
 pub struct EmulatorBridge {
     system: BoardSystem,
+    rtt_state: Option<RttState>,
 }
 
 #[wasm_bindgen]
 impl EmulatorBridge {
     /// Create a new emulator for the given board.
     ///
-    /// Accepted board names: `"pico"`, `"xiao-rp2040"`.
+    /// Accepted board names: `"pico"`, `"xiao-rp2040"`, `"arduino-uno"`.
     #[wasm_bindgen(constructor)]
     pub fn new(board: &str) -> Result<EmulatorBridge, JsValue> {
         console_error_panic_hook::set_once();
         BoardSystem::new(board)
-            .map(|system| EmulatorBridge { system })
+            .map(|system| EmulatorBridge {
+                system,
+                rtt_state: None,
+            })
             .map_err(|e| JsValue::from_str(&e))
     }
 
     /// Load ELF firmware with full reset.
     ///
     /// Reconstructs the board (preserving board type), clearing all SoC state,
-    /// tick counter, UART buffers, and halt status before loading.
+    /// tick counter, UART buffers, halt status, and RTT state before loading.
+    /// For RP2040 boards, initializes RTT poller and optional defmt decoder.
     pub fn load_elf(&mut self, data: &[u8]) -> Result<(), JsValue> {
+        // Reset RTT state before board reconstruction.
+        self.rtt_state = None;
+
         self.system
             .load_elf(data)
-            .map_err(|e| JsValue::from_str(&e))
+            .map_err(|e| JsValue::from_str(&e))?;
+
+        // Initialize RTT state for RP2040 boards if the ELF has RTT/defmt markers.
+        if self.system.is_rp2040() {
+            self.rtt_state = RttState::from_elf(data);
+        }
+
+        Ok(())
     }
 
     /// Execute one scheduler step.
@@ -52,10 +70,53 @@ impl EmulatorBridge {
     /// Run emulation for up to `max_ticks` virtual ticks using the board's
     /// optimized loop. Returns the current tick after execution (as f64).
     ///
-    /// Use `is_halted()` and `led_on()` to read post-slice state.
-    /// This avoids heap-allocating a result struct on every iteration.
+    /// When RTT is active, the batch is split at RTT_POLL_INTERVAL boundaries
+    /// to poll RTT data at regular virtual-time intervals (tick-based, not
+    /// wall-clock). This ensures RTT ring buffers don't overflow at high speed.
     pub fn run_slice(&mut self, max_ticks: f64) -> f64 {
-        self.system.run_slice(max_ticks as u64);
+        let max_ticks = max_ticks as u64;
+        let end_tick = self.system.current_tick() + max_ticks;
+
+        if self.rtt_state.is_some() {
+            // RTT active: split into sub-slices at poll boundaries.
+            loop {
+                let next_poll = self
+                    .rtt_state
+                    .as_ref()
+                    .map(|r| r.next_poll_tick)
+                    .unwrap_or(end_tick);
+                let next_stop = end_tick.min(next_poll);
+                let sub_ticks = next_stop.saturating_sub(self.system.current_tick());
+                if sub_ticks > 0 {
+                    self.system.run_slice(sub_ticks);
+                }
+
+                // Poll RTT if due.
+                let current = self.system.current_tick();
+                if let Some(ref mut rtt) = self.rtt_state
+                    && current >= rtt.next_poll_tick
+                {
+                    if let Some(soc) = self.system.rp2040_soc_mut() {
+                        rtt.poll(soc);
+                    }
+                    rtt.next_poll_tick = current + bridge::RTT_POLL_INTERVAL;
+                }
+
+                if self.system.current_tick() >= end_tick || self.system.is_halted() {
+                    break;
+                }
+            }
+            // Final poll: capture RTT data written just before halt or end-of-slice.
+            if let Some(ref mut rtt) = self.rtt_state {
+                if let Some(soc) = self.system.rp2040_soc_mut() {
+                    rtt.poll(soc);
+                }
+            }
+        } else {
+            // No RTT: single slice (no overhead).
+            self.system.run_slice(max_ticks);
+        }
+
         self.system.current_tick() as f64
     }
 
@@ -93,6 +154,41 @@ impl EmulatorBridge {
     /// Non-UTF-8 bytes are replaced with U+FFFD.
     pub fn drain_uart0_tx_string(&mut self) -> String {
         String::from_utf8_lossy(&self.system.drain_uart0_tx()).into_owned()
+    }
+
+    /// Explicitly poll RTT. Call after step_one() / step_batch() to capture
+    /// RTT data written during the step (run_slice polls automatically).
+    pub fn poll_rtt(&mut self) {
+        if let Some(ref mut rtt) = self.rtt_state {
+            if let Some(soc) = self.system.rp2040_soc_mut() {
+                rtt.poll(soc);
+            }
+        }
+    }
+
+    /// Drain buffered RTT output as a string.
+    ///
+    /// Returns empty string if no RTT data available.
+    /// RTT polling happens automatically inside `run_slice()` at tick-based
+    /// intervals, so this only drains the buffer.
+    pub fn drain_rtt_string(&mut self) -> String {
+        self.rtt_state
+            .as_mut()
+            .map(|r| r.drain_output())
+            .unwrap_or_default()
+    }
+
+    /// Whether RTT is active (RP2040 board with firmware loaded).
+    pub fn has_rtt(&self) -> bool {
+        self.rtt_state.is_some()
+    }
+
+    /// Whether defmt decoding is active (ELF had defmt metadata).
+    pub fn has_defmt(&self) -> bool {
+        self.rtt_state
+            .as_ref()
+            .map(|r| r.has_defmt())
+            .unwrap_or(false)
     }
 
     /// Query LED state. Returns `Some(true/false)` for Pico,

@@ -62,6 +62,12 @@ function Workbench({ board }: { board: Board }) {
 
           <div className="uart-container">
             <UartTerminal output={emu.uartOutput} />
+            {emu.rttOutput && (
+              <UartTerminal
+                output={emu.rttOutput}
+                label={emu.hasDefmt ? "defmt Output" : "RTT Output"}
+              />
+            )}
           </div>
         </div>
       </div>
