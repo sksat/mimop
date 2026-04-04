@@ -955,6 +955,7 @@ dependencies = [
  "essiun-core",
  "essiun-peripheral-ip",
  "essiun-testkit",
+ "object 0.38.1",
 ]
 
 [[package]]

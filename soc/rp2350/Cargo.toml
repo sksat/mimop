@@ -10,3 +10,4 @@ essiun-peripheral-ip = { path = "../../peripheral-ip" }
 
 [dev-dependencies]
 essiun-testkit = { path = "../../testkit" }
+object = { version = "0.38", default-features = false, features = ["read", "elf"] }

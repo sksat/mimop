@@ -26,8 +26,67 @@ fn firmware_dir(manifest_dir: &str) -> PathBuf {
     candidates[0].clone()
 }
 
+/// Resolve the RP2350 M33 firmware directory.
+fn m33_firmware_dir(manifest_dir: &str) -> PathBuf {
+    let manifest = Path::new(manifest_dir);
+    let candidates = [
+        manifest.join("tests/firmware"), // soc/rp2350 itself
+        manifest.join("../../soc/rp2350/tests/firmware"),
+        manifest.join("../soc/rp2350/tests/firmware"),
+    ];
+    for c in &candidates {
+        if c.join("minimal.ld").exists() {
+            return c.to_path_buf();
+        }
+    }
+    candidates[0].clone()
+}
+
 fn has_tool(name: &str) -> bool {
     Command::new(name).arg("--version").output().is_ok()
+}
+
+/// Build a Cortex-M33 assembly firmware ELF (.s → .o → .elf).
+///
+/// Uses `arm-none-eabi-as -mcpu=cortex-m33 -mthumb` and the linker script
+/// at `soc/rp2350/tests/firmware/minimal.ld`. Returns `None` if the
+/// toolchain is not available, allowing callers to skip gracefully.
+pub fn build_m33_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
+    let dir = m33_firmware_dir(manifest_dir);
+    let src = dir.join(format!("{name}.s"));
+    let obj = dir.join(format!("{name}.o"));
+    let elf = dir.join(format!("{name}.elf"));
+
+    if !has_tool("arm-none-eabi-as") || !has_tool("arm-none-eabi-ld") {
+        return None;
+    }
+
+    if !Command::new("arm-none-eabi-as")
+        .args(["-mcpu=cortex-m33", "-mthumb"])
+        .arg(&src)
+        .arg("-o")
+        .arg(&obj)
+        .status()
+        .ok()?
+        .success()
+    {
+        return None;
+    }
+
+    if !Command::new("arm-none-eabi-ld")
+        .arg("-T")
+        .arg(dir.join("minimal.ld"))
+        .arg(&obj)
+        .arg("-o")
+        .arg(&elf)
+        .status()
+        .ok()?
+        .success()
+    {
+        return None;
+    }
+
+    std::fs::read(&elf).ok()
 }
 
 /// Build an assembly-only firmware ELF (.s → .o → .elf).
