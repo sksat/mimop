@@ -433,10 +433,72 @@ pub enum DecodedInsn {
     Dsb,
     Isb,
 
+    // --- Thumb-32: Data processing (plain binary immediate, no flags) ---
+    /// MOVW Rd, #imm16 (zero-extended 16-bit load)
+    MovwImm16 {
+        rd: u8,
+        imm16: u16,
+    },
+    /// MOVT Rd, #imm16 (sets upper halfword only)
+    MovtImm16 {
+        rd: u8,
+        imm16: u16,
+    },
+    /// ADDW Rd, Rn, #imm12 (zero-extended immediate, no flags)
+    AddwImm {
+        rd: u8,
+        rn: u8,
+        imm12: u16,
+    },
+    /// SUBW Rd, Rn, #imm12 (zero-extended immediate, no flags)
+    SubwImm {
+        rd: u8,
+        rn: u8,
+        imm12: u16,
+    },
+
+    // --- Thumb-32: Data processing (modified immediate) ---
+    /// A data-processing operation whose second operand is a ThumbExpandImm
+    /// 12-bit immediate. The raw `imm12` is stored verbatim so the executor
+    /// can re-expand it with the *current* APSR.C as carry_in (the special
+    /// case imm12[11:10]==00 returns carry_out = carry_in unchanged).
+    ///
+    /// `op` selects the ALU operation; move/compare variants (MOV/MVN/TST/
+    /// TEQ/CMP/CMN) are produced by the decoder from the canonical encoding
+    /// where Rn=15 or Rd=15 with S=1.
+    DataProcImm {
+        op: DataProcOp,
+        rd: u8,
+        rn: u8,
+        imm12: u16,
+        setflags: bool,
+    },
+
     /// Undefined / not yet decoded instruction.
     Undefined {
         halfword: u16,
     },
+}
+
+/// ALU operation selector for 32-bit Thumb-2 data processing variants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataProcOp {
+    And,
+    Bic,
+    Orr,
+    Orn,
+    Eor,
+    Add,
+    Adc,
+    Sbc,
+    Sub,
+    Rsb,
+    Mov, // ORR with Rn=15
+    Mvn, // ORN with Rn=15
+    Tst, // AND with Rd=15, S=1
+    Teq, // EOR with Rd=15, S=1
+    Cmp, // SUB with Rd=15, S=1
+    Cmn, // ADD with Rd=15, S=1
 }
 
 impl DecodedInsn {
@@ -448,7 +510,12 @@ impl DecodedInsn {
             | DecodedInsn::Msr { .. }
             | DecodedInsn::Dmb
             | DecodedInsn::Dsb
-            | DecodedInsn::Isb => 4,
+            | DecodedInsn::Isb
+            | DecodedInsn::MovwImm16 { .. }
+            | DecodedInsn::MovtImm16 { .. }
+            | DecodedInsn::AddwImm { .. }
+            | DecodedInsn::SubwImm { .. }
+            | DecodedInsn::DataProcImm { .. } => 4,
             _ => 2,
         }
     }
@@ -521,7 +588,142 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
         };
     }
 
+    // Data processing: 11110 i X op4 S Rn | 0 imm3 Rd imm8
+    // X=0: modified immediate, X=1: plain binary immediate
+    // hw2 bit 15 must be 0 for these groups.
+    if op1 == 0b10 && (hw2 & 0x8000) == 0 {
+        let x_bit = (hw1 >> 9) & 1;
+        if x_bit == 0 {
+            return decode_data_proc_modified_imm(hw1, hw2);
+        } else {
+            return decode_data_proc_plain_imm(hw1, hw2);
+        }
+    }
+
     DecodedInsn::Undefined { halfword: hw1 }
+}
+
+/// Decode Thumb-2 data processing (modified immediate).
+///
+/// Encoding:
+///   hw1 = 11110 i 0 op4 S Rn         (bits [15:11]=11110, [9]=0, [8:5]=op, [4]=S, [3:0]=Rn)
+///   hw2 = 0 imm3 Rd imm8              (bits [15]=0, [14:12]=imm3, [11:8]=Rd, [7:0]=imm8)
+///   imm12 = i : imm3 : imm8
+fn decode_data_proc_modified_imm(hw1: u16, hw2: u16) -> DecodedInsn {
+    let op4 = (hw1 >> 5) & 0x0F;
+    let s_bit = (hw1 >> 4) & 1;
+    let rn = (hw1 & 0x0F) as u8;
+    let i_bit = (hw1 >> 10) & 1;
+    let imm3 = (hw2 >> 12) & 0x07;
+    let rd = ((hw2 >> 8) & 0x0F) as u8;
+    let imm8 = hw2 & 0xFF;
+    let imm12 = (i_bit << 11) | (imm3 << 8) | imm8;
+
+    let setflags = s_bit != 0;
+
+    // Select operation, applying the Rn=15/Rd=15 re-encoding rules per ARMv8-M B5.1.5.
+    let op = match op4 {
+        0b0000 => {
+            // AND → TST if Rd=15 and S=1
+            if rd == 15 && setflags {
+                DataProcOp::Tst
+            } else {
+                DataProcOp::And
+            }
+        }
+        0b0001 => DataProcOp::Bic,
+        0b0010 => {
+            // ORR → MOV if Rn=15
+            if rn == 15 {
+                DataProcOp::Mov
+            } else {
+                DataProcOp::Orr
+            }
+        }
+        0b0011 => {
+            // ORN → MVN if Rn=15
+            if rn == 15 {
+                DataProcOp::Mvn
+            } else {
+                DataProcOp::Orn
+            }
+        }
+        0b0100 => {
+            // EOR → TEQ if Rd=15 and S=1
+            if rd == 15 && setflags {
+                DataProcOp::Teq
+            } else {
+                DataProcOp::Eor
+            }
+        }
+        0b1000 => {
+            // ADD → CMN if Rd=15 and S=1
+            if rd == 15 && setflags {
+                DataProcOp::Cmn
+            } else {
+                DataProcOp::Add
+            }
+        }
+        0b1010 => DataProcOp::Adc,
+        0b1011 => DataProcOp::Sbc,
+        0b1101 => {
+            // SUB → CMP if Rd=15 and S=1
+            if rd == 15 && setflags {
+                DataProcOp::Cmp
+            } else {
+                DataProcOp::Sub
+            }
+        }
+        0b1110 => DataProcOp::Rsb,
+        _ => return DecodedInsn::Undefined { halfword: hw1 },
+    };
+
+    DecodedInsn::DataProcImm {
+        op,
+        rd,
+        rn,
+        imm12,
+        setflags,
+    }
+}
+
+/// Decode Thumb-2 data processing (plain binary immediate).
+///
+/// Encoding:
+///   hw1 = 11110 i 1 op5 Rn
+///   hw2 =  0 imm3 Rd imm8
+fn decode_data_proc_plain_imm(hw1: u16, hw2: u16) -> DecodedInsn {
+    let op5 = (hw1 >> 4) & 0x1F;
+    let rn = (hw1 & 0x0F) as u8;
+    let i_bit = (hw1 >> 10) & 1;
+    let imm3 = (hw2 >> 12) & 0x07;
+    let rd = ((hw2 >> 8) & 0x0F) as u8;
+    let imm8 = hw2 & 0xFF;
+    let imm12 = (i_bit << 11) | (imm3 << 8) | imm8;
+
+    match op5 {
+        0b00000 => {
+            // ADDW (ADR if Rn==15 — same variant, executor reads PC for Rn=15)
+            DecodedInsn::AddwImm { rd, rn, imm12 }
+        }
+        0b01010 => {
+            // SUBW (also ADR form when Rn==15)
+            DecodedInsn::SubwImm { rd, rn, imm12 }
+        }
+        0b00100 => {
+            // MOVW: imm16 = imm4 (Rn field) : i : imm3 : imm8
+            let imm4 = rn as u16;
+            let imm16 = (imm4 << 12) | imm12;
+            DecodedInsn::MovwImm16 { rd, imm16 }
+        }
+        0b01100 => {
+            // MOVT
+            let imm4 = rn as u16;
+            let imm16 = (imm4 << 12) | imm12;
+            DecodedInsn::MovtImm16 { rd, imm16 }
+        }
+        _ => DecodedInsn::Undefined { halfword: hw1 },
+    }
 }
 
 /// Decode a 16-bit Thumb instruction. Always succeeds (unknown → Undefined).
@@ -878,6 +1080,45 @@ fn decode_special_data_branch(hw: u16) -> DecodedInsn {
 fn sign_extend(value: u32, bits: u32) -> i32 {
     let shift = 32 - bits;
     ((value << shift) as i32) >> shift
+}
+
+/// ARMv8-M ThumbExpandImm with carry-out.
+///
+/// Expands a 12-bit Thumb-2 modified immediate into a 32-bit value. See
+/// ARMv8-M ARM A5.3.2. The layout of `imm12` is `i:imm3:imm8` as assembled
+/// by the decoder before calling this helper.
+///
+/// For `imm12[11:10] == 00`, a fixed 2-bit expansion pattern is used and
+/// carry_out == carry_in.
+/// Otherwise, a single-bit-set-followed-by-7-bits value is rotated right,
+/// and carry_out is the new bit 31.
+pub fn thumb_expand_imm_c(imm12: u32, carry_in: bool) -> (u32, bool) {
+    debug_assert!(imm12 & !0xFFF == 0);
+    let top2 = (imm12 >> 10) & 0x03;
+    if top2 == 0 {
+        let pattern = (imm12 >> 8) & 0x03;
+        let byte = imm12 & 0xFF;
+        let value = match pattern {
+            0b00 => byte,
+            0b01 => (byte << 16) | byte,
+            0b10 => (byte << 24) | (byte << 8),
+            0b11 => (byte << 24) | (byte << 16) | (byte << 8) | byte,
+            _ => unreachable!(),
+        };
+        (value, carry_in)
+    } else {
+        // Rotation: unrotated = '1' : imm12[6:0] (8 bits with high bit set)
+        let unrotated = 0x80 | (imm12 & 0x7F);
+        let shift = (imm12 >> 7) & 0x1F;
+        let result = unrotated.rotate_right(shift);
+        let carry_out = result >> 31 != 0;
+        (result, carry_out)
+    }
+}
+
+/// Compute ThumbExpandImm without tracking the carry-out (convenience wrapper).
+pub fn thumb_expand_imm(imm12: u32) -> u32 {
+    thumb_expand_imm_c(imm12, false).0
 }
 
 #[cfg(test)]
@@ -1495,6 +1736,72 @@ mod tests {
         assert_eq!(sign_extend(0xFF, 8), -1);
         assert_eq!(sign_extend(0xFD, 8), -3);
         assert_eq!(sign_extend(0x7FD, 11), -3);
+    }
+
+    // --- ThumbExpandImm ---
+
+    #[test]
+    fn thumb_expand_imm_zero_extend() {
+        // imm12 = 0b0000_0000_0042 (top2=00, pattern=00, byte=0x42)
+        assert_eq!(thumb_expand_imm_c(0x042, false), (0x0000_0042, false));
+    }
+
+    #[test]
+    fn thumb_expand_imm_replicate_halfwords() {
+        // imm12 = 0b0001_0000_0042 (top2=00, pattern=01, byte=0x42)
+        let (v, c) = thumb_expand_imm_c(0x142, false);
+        assert_eq!(v, 0x0042_0042);
+        assert!(!c);
+    }
+
+    #[test]
+    fn thumb_expand_imm_replicate_byte_even() {
+        // imm12 = 0b0010_0000_0042 (top2=00, pattern=10, byte=0x42)
+        let (v, c) = thumb_expand_imm_c(0x242, false);
+        assert_eq!(v, 0x4200_4200);
+        assert!(!c);
+    }
+
+    #[test]
+    fn thumb_expand_imm_replicate_byte_all() {
+        // imm12 = 0b0011_0000_0042 (top2=00, pattern=11, byte=0x42)
+        let (v, c) = thumb_expand_imm_c(0x342, true);
+        assert_eq!(v, 0x4242_4242);
+        assert!(c); // special case preserves carry_in
+    }
+
+    #[test]
+    fn thumb_expand_imm_rotated_no_shift() {
+        // top2 != 00 → rotation case
+        // imm12 = 01000_0000000 (shift=8, bit7..0 = 0) → unrotated=0x80, ROR by 8 = 0x8000_0000
+        let (v, c) = thumb_expand_imm_c(0b01000_0000000, false);
+        assert_eq!(v, 0x8000_0000);
+        assert!(c); // bit 31 set
+    }
+
+    #[test]
+    fn thumb_expand_imm_rotated_example() {
+        // imm12 = 0b01111_0000001 (shift=15, low7 = 0000001)
+        // unrotated = 0x80 | 0x01 = 0x81 = 1000_0001
+        // ROR 15 → the two set bits (7 and 0) rotate right by 15
+        let (v, _) = thumb_expand_imm_c(0b01111_0000001, false);
+        // Bit 7 at position 7 → rotated to position (7 - 15) mod 32 = 24
+        // Bit 0 at position 0 → rotated to position (0 - 15) mod 32 = 17
+        let expected = (1u32 << 24) | (1u32 << 17);
+        assert_eq!(v, expected);
+    }
+
+    #[test]
+    fn thumb_expand_imm_special_case_preserves_carry() {
+        // Special case (top2==00) must not touch carry
+        assert!(thumb_expand_imm_c(0x042, true).1);
+        assert!(!thumb_expand_imm_c(0x042, false).1);
+    }
+
+    #[test]
+    fn thumb_expand_imm_convenience_wrapper() {
+        assert_eq!(thumb_expand_imm(0x042), 0x0000_0042);
+        assert_eq!(thumb_expand_imm(0x342), 0x4242_4242);
     }
 
     #[test]

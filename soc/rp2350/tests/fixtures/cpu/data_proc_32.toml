@@ -1,0 +1,388 @@
+# Thumb-2 32-bit data processing (Cortex-M33)
+#
+# Encoding conventions:
+# - Plain binary immediate: hw1 = 11110 i 1 op5 Rn/imm4, hw2 = 0 imm3 Rd imm8
+# - Modified immediate:     hw1 = 11110 i 0 op4 S Rn,     hw2 = 0 imm3 Rd imm8
+# - ThumbExpandImm expands imm12 = i:imm3:imm8 into a 32-bit value.
+
+# --- MOVW / MOVT (plain binary immediate, no flags) ---
+
+# MOVW R0, #0x1234
+# imm16=0x1234 → imm4=1, i=0, imm3=010, imm8=0x34
+# hw1 = 11110_0_1_00100_0001 = 0xF241
+# hw2 = 0_010_0000_00110100 = 0x2034
+[[test]]
+name = "MOVW R0, #0x1234"
+instruction = [0xF241, 0x2034]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+r0 = 0x00001234
+pc = 0x20000004
+
+# MOVT R0, #0xABCD (combined with a prior MOVW to verify Rd[15:0] preserved)
+# imm16=0xABCD → imm4=0xA, i=1, imm3=011, imm8=0xCD
+# hw1 = 11110_1_1_01100_1010 = 0xF6CA
+# hw2 = 0_011_0000_11001101 = 0x30CD
+[[test]]
+name = "MOVT R0, #0xABCD (preserves low half)"
+instruction = [0xF6CA, 0x30CD]
+[test.initial]
+pc = 0x20000000
+r0 = 0x00001234  # low halfword preserved
+[test.expected]
+r0 = 0xABCD1234
+pc = 0x20000004
+
+# MOVW with maximum immediate
+[[test]]
+name = "MOVW R7, #0xFFFF"
+description = "Max imm16 to high low register"
+instruction = [0xF64F, 0x77FF]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+r7 = 0x0000FFFF
+pc = 0x20000004
+
+# --- ADDW / SUBW (plain binary immediate, zero-extended, no flags) ---
+
+# ADDW R0, R1, #0x234
+# op5=00000, Rn=1, imm12=0x234 → i=0, imm3=010, imm8=0x34
+# hw1 = 11110_0_1_00000_0001 = 0xF201
+# hw2 = 0_010_0000_00110100 = 0x2034
+[[test]]
+name = "ADDW R0, R1, #0x234"
+description = "Plain imm12 add, no flags"
+instruction = [0xF201, 0x2034]
+[test.initial]
+pc = 0x20000000
+r1 = 0x1000
+[test.initial.flags]
+c = true
+v = true
+[test.expected]
+r0 = 0x1234
+pc = 0x20000004
+[test.expected.flags]
+c = true   # unchanged
+v = true   # unchanged
+
+# SUBW R0, R1, #0x010
+# op5=01010, Rn=1, imm12=0x010 → i=0, imm3=000, imm8=0x10
+# hw1 = 11110_0_1_01010_0001 = 0xF2A1
+# hw2 = 0_000_0000_00010000 = 0x0010
+[[test]]
+name = "SUBW R0, R1, #0x10"
+instruction = [0xF2A1, 0x0010]
+[test.initial]
+pc = 0x20000000
+r1 = 0x100
+[test.expected]
+r0 = 0xF0
+pc = 0x20000004
+
+# ADR T3 via ADDW Rn=15 at a halfword-aligned (not 4-aligned) PC.
+# base must be Align(pc, 4) = 0x20000004, NOT architectural_pc = 0x20000006.
+# Encoding: op5=00000, Rn=15, imm12=0x004 → i=0, imm3=000, imm8=4
+# hw1 = 11110_0_1_00000_1111 = 0xF20F
+# hw2 = 0_000_0000_00000100 = 0x0004
+[[test]]
+name = "ADDW R0, PC, #4 at unaligned PC (ADR T3)"
+description = "Rn=15 must use Align(PC, 4), not raw architectural PC"
+instruction = [0xF20F, 0x0004]
+[test.initial]
+pc = 0x20000002
+[test.expected]
+r0 = 0x20000008  # Align(0x20000002, 4) + 4 = 0x20000004 + 4
+pc = 0x20000006
+
+# --- MOV.W (modified immediate, ORR with Rn=15) ---
+
+# MOV.W R0, #0x42 (no flags)
+# op4=0010 (ORR), S=0, Rn=15, imm12=0x042 (zero-ext)
+# hw1 = 11110_0_0_0010_0_1111 = 0xF04F
+# hw2 = 0_000_0000_01000010 = 0x0042
+[[test]]
+name = "MOV.W R0, #0x42"
+instruction = [0xF04F, 0x0042]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+r0 = 0x42
+pc = 0x20000004
+
+# MOVS.W R0, #0 with flags
+# imm12=0x000, S=1
+# hw1 = 11110_0_0_0010_1_1111 = 0xF05F
+# hw2 = 0_000_0000_00000000 = 0x0000
+[[test]]
+name = "MOVS.W R0, #0 sets Z"
+instruction = [0xF05F, 0x0000]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+r0 = 0
+pc = 0x20000004
+[test.expected.flags]
+z = true
+n = false
+
+# MOVS.W with a ThumbExpandImm "special case" immediate must PRESERVE C
+# (the spec says carry_out = carry_in when imm12[11:10] == 00).
+# Regression test for a decoder bug that used carry_in = false.
+[[test]]
+name = "MOVS.W R0, #0x42 preserves C"
+description = "ThumbExpandImm special case (top2=00) must leave C unchanged"
+instruction = [0xF05F, 0x0042]
+[test.initial]
+pc = 0x20000000
+[test.initial.flags]
+c = true
+[test.expected]
+r0 = 0x42
+pc = 0x20000004
+[test.expected.flags]
+n = false
+z = false
+c = true
+
+# ANDS.W with special-case immediate and initial C=1: C must survive
+[[test]]
+name = "ANDS.W R0, R1, #0xFF preserves C"
+instruction = [0xF011, 0x00FF]
+[test.initial]
+pc = 0x20000000
+r1 = 0xDEADBEEF
+[test.initial.flags]
+c = true
+[test.expected]
+r0 = 0xEF
+pc = 0x20000004
+[test.expected.flags]
+n = false
+z = false
+c = true
+
+# MOV.W with replicated-byte pattern (0x4242_4242)
+# imm12 pattern 0b0011_0100_0010 = 0x342 (top2=00, pattern=11 → replicate byte 0x42)
+# i=0, imm3=011, imm8=0x42
+# hw1 = 11110_0_0_0010_0_1111 = 0xF04F
+# hw2 = 0_011_0000_01000010 = 0x3042
+[[test]]
+name = "MOV.W R0, #0x42424242 (byte replication)"
+description = "ThumbExpandImm special case: replicate byte to all 4 positions"
+instruction = [0xF04F, 0x3042]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+r0 = 0x42424242
+pc = 0x20000004
+
+# --- ADD.W (modified immediate) ---
+
+# ADD.W R0, R1, #0x100 (no flags)
+# 0x100 via rotation: unrotated=0x80, ROR 31 (equivalent to ROL 1) = 0x100
+# shift=31 → imm12[11:7] = 11111, low 7 bits = 0x00 (since 0x80 & 0x7F = 0)
+# imm12 = 0b11111_0000000 = 0xF80 → i=1, imm3=111, imm8=0x80
+# op4=1000 (ADD), S=0, Rn=1
+# hw1 = 11110_1_0_1000_0_0001 = 0xF501
+# hw2 = 0_111_0000_10000000 = 0x7080
+[[test]]
+name = "ADD.W R0, R1, #0x100 (rotated imm)"
+instruction = [0xF501, 0x7080]
+[test.initial]
+pc = 0x20000000
+r1 = 0x0
+[test.expected]
+r0 = 0x100
+pc = 0x20000004
+
+# ADDS.W R0, R1, #1 with carry
+# imm12=0x001 (zero-extended)
+# hw1 = 11110_0_0_1000_1_0001 = 0xF111
+# hw2 = 0_000_0000_00000001 = 0x0001
+[[test]]
+name = "ADDS.W R0, R1, #1 (carry out)"
+instruction = [0xF111, 0x0001]
+[test.initial]
+pc = 0x20000000
+r1 = 0xFFFFFFFF
+[test.expected]
+r0 = 0
+pc = 0x20000004
+[test.expected.flags]
+z = true
+c = true
+v = false
+
+# --- SUB.W (modified immediate) ---
+
+# SUB.W R0, R1, #0x10 (no flags, though flag-setting variant is SUBS.W)
+# Wait — this would alias to CMP if Rd=15. Use Rd=0.
+# op4=1101 (SUB), S=0, Rn=1, imm12=0x010
+# hw1 = 11110_0_0_1101_0_0001 = 0xF1A1
+# hw2 = 0_000_0000_00010000 = 0x0010
+[[test]]
+name = "SUB.W R0, R1, #0x10"
+instruction = [0xF1A1, 0x0010]
+[test.initial]
+pc = 0x20000000
+r1 = 0x100
+[test.expected]
+r0 = 0xF0
+pc = 0x20000004
+
+# --- AND.W, ORR.W, EOR.W, BIC.W, ORN.W (logical, flag-setting) ---
+
+# ANDS.W R0, R1, #0xFF
+# op4=0000, S=1, Rn=1
+# hw1 = 11110_0_0_0000_1_0001 = 0xF011
+# hw2 = 0_000_0000_11111111 = 0x00FF
+[[test]]
+name = "ANDS.W R0, R1, #0xFF"
+instruction = [0xF011, 0x00FF]
+[test.initial]
+pc = 0x20000000
+r1 = 0xDEADBEEF
+[test.expected]
+r0 = 0xEF
+pc = 0x20000004
+[test.expected.flags]
+n = false
+z = false
+
+# ORR.W R0, R1, #0xFF (no flags)
+# op4=0010, S=0, Rn=1
+# hw1 = 11110_0_0_0010_0_0001 = 0xF041
+# hw2 = 0_000_0000_11111111 = 0x00FF
+[[test]]
+name = "ORR.W R0, R1, #0xFF"
+instruction = [0xF041, 0x00FF]
+[test.initial]
+pc = 0x20000000
+r1 = 0x12340000
+[test.expected]
+r0 = 0x123400FF
+pc = 0x20000004
+
+# EOR.W R0, R1, #0xFF
+# op4=0100, S=0, Rn=1
+# hw1 = 11110_0_0_0100_0_0001 = 0xF081
+# hw2 = 0_000_0000_11111111 = 0x00FF
+[[test]]
+name = "EOR.W R0, R1, #0xFF"
+instruction = [0xF081, 0x00FF]
+[test.initial]
+pc = 0x20000000
+r1 = 0xFFFFFFFF
+[test.expected]
+r0 = 0xFFFFFF00
+pc = 0x20000004
+
+# BIC.W R0, R1, #0xFF
+# op4=0001, S=0, Rn=1
+# hw1 = 11110_0_0_0001_0_0001 = 0xF021
+# hw2 = 0_000_0000_11111111 = 0x00FF
+[[test]]
+name = "BIC.W R0, R1, #0xFF"
+instruction = [0xF021, 0x00FF]
+[test.initial]
+pc = 0x20000000
+r1 = 0xFFFFFFFF
+[test.expected]
+r0 = 0xFFFFFF00
+pc = 0x20000004
+
+# MVN.W R0, #0 (ORN with Rn=15)
+# op4=0011, S=0, Rn=15, imm12=0
+# hw1 = 11110_0_0_0011_0_1111 = 0xF06F
+# hw2 = 0
+[[test]]
+name = "MVN.W R0, #0"
+description = "ORN Rd, 15, imm becomes MVN Rd, imm = NOT(imm)"
+instruction = [0xF06F, 0x0000]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+r0 = 0xFFFFFFFF
+pc = 0x20000004
+
+# --- CMP.W, TST.W, TEQ.W (flag-setting, no writeback) ---
+
+# TST.W R0, #0xFF (AND with Rd=15, S=1)
+# op4=0000, S=1, Rn=0, Rd=15
+# hw1 = 11110_0_0_0000_1_0000 = 0xF010
+# hw2 = 0_000_1111_11111111 = 0x0FFF
+[[test]]
+name = "TST.W R0, #0xFF (bit set)"
+instruction = [0xF010, 0x0FFF]
+[test.initial]
+pc = 0x20000000
+r0 = 0x80000080
+[test.expected]
+r0 = 0x80000080  # unchanged
+pc = 0x20000004
+[test.expected.flags]
+n = false
+z = false
+
+[[test]]
+name = "TST.W R0, #0xFF (bit clear → Z)"
+instruction = [0xF010, 0x0FFF]
+[test.initial]
+pc = 0x20000000
+r0 = 0xFFFFFF00
+[test.expected]
+pc = 0x20000004
+[test.expected.flags]
+z = true
+
+# CMP.W R0, #0x100 (SUB with Rd=15, S=1)
+# op4=1101, S=1, Rn=0, Rd=15
+# 0x100 via rotation: imm12 = 0xF80 (same as ADD.W example)
+# hw1 = 11110_1_0_1101_1_0000 = 0xF5B0
+# hw2 = 0_111_1111_10000000 = 0x7F80
+[[test]]
+name = "CMP.W R0, #0x100 (R0 == 0x100)"
+instruction = [0xF5B0, 0x7F80]
+[test.initial]
+pc = 0x20000000
+r0 = 0x100
+[test.expected]
+pc = 0x20000004
+[test.expected.flags]
+z = true
+c = true
+
+# CMN.W R0, #1 (ADD with Rd=15, S=1)
+# op4=1000, S=1, Rn=0, Rd=15, imm12=0x001
+# hw1 = 11110_0_0_1000_1_0000 = 0xF110
+# hw2 = 0_000_1111_00000001 = 0x0F01
+[[test]]
+name = "CMN.W R0, #1 (0xFFFFFFFF + 1 = 0)"
+instruction = [0xF110, 0x0F01]
+[test.initial]
+pc = 0x20000000
+r0 = 0xFFFFFFFF
+[test.expected]
+pc = 0x20000004
+[test.expected.flags]
+z = true
+c = true
+
+# --- RSB.W ---
+
+# RSB.W R0, R1, #0 (reverse subtract, no flags)
+# op4=1110, S=0, Rn=1
+# hw1 = 11110_0_0_1110_0_0001 = 0xF1C1
+# hw2 = 0
+[[test]]
+name = "RSB.W R0, R1, #0 (NEG)"
+instruction = [0xF1C1, 0x0000]
+[test.initial]
+pc = 0x20000000
+r1 = 42
+[test.expected]
+r0 = 0xFFFFFFD6  # -42
+pc = 0x20000004

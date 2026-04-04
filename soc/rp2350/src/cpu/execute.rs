@@ -1,6 +1,6 @@
 use essiun_core::bus::BusAccessor;
 
-use super::decode::{self, DecodedInsn};
+use super::decode::{self, DataProcOp, DecodedInsn, thumb_expand_imm_c};
 use super::state::{Apsr, CpuState, ExecMode};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -840,7 +840,195 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         // --- Memory barriers (no-op on single-core emulator) ---
         DecodedInsn::Dmb | DecodedInsn::Dsb | DecodedInsn::Isb => Ok(true),
 
+        // --- Thumb-32 data processing: plain binary immediate ---
+        DecodedInsn::MovwImm16 { rd, imm16 } => {
+            state.write_reg(rd, imm16 as u32);
+            Ok(true)
+        }
+
+        DecodedInsn::MovtImm16 { rd, imm16 } => {
+            // MOVT: Rd[31:16] := imm16, Rd[15:0] unchanged.
+            let old = state.read_reg(rd) & 0x0000_FFFF;
+            state.write_reg(rd, old | ((imm16 as u32) << 16));
+            Ok(true)
+        }
+
+        DecodedInsn::AddwImm { rd, rn, imm12 } => {
+            // ADDW: Rd = Rn + zero_ext(imm12). No flags.
+            // Rn=15 is encoded ADR T3 and must use Align(PC, 4) = literal_base_pc.
+            let base = if rn == 15 {
+                state.literal_base_pc()
+            } else {
+                state.read_reg(rn)
+            };
+            state.write_reg(rd, base.wrapping_add(imm12 as u32));
+            Ok(true)
+        }
+
+        DecodedInsn::SubwImm { rd, rn, imm12 } => {
+            // SUBW: Rd = Rn - zero_ext(imm12). No flags.
+            // Rn=15 is encoded ADR T4 and must use Align(PC, 4).
+            let base = if rn == 15 {
+                state.literal_base_pc()
+            } else {
+                state.read_reg(rn)
+            };
+            state.write_reg(rd, base.wrapping_sub(imm12 as u32));
+            Ok(true)
+        }
+
+        // --- Thumb-32 data processing: modified immediate ---
+        DecodedInsn::DataProcImm {
+            op,
+            rd,
+            rn,
+            imm12,
+            setflags,
+        } => {
+            // Expand with the *current* APSR.C so the special-case branch
+            // (imm12[11:10] == 00) correctly preserves C on flag-setting
+            // logical ops.
+            let (imm32, carry_out) = thumb_expand_imm_c(imm12 as u32, state.apsr.c);
+            execute_data_proc_imm(state, op, rd, rn, imm32, carry_out, setflags);
+            Ok(true)
+        }
+
         DecodedInsn::Undefined { halfword } => Err(CpuError::UndefinedInstruction { halfword }),
+    }
+}
+
+/// Execute a Thumb-2 data-processing instruction (modified immediate form).
+///
+/// Logical ops (AND/BIC/ORR/ORN/EOR/MOV/MVN/TST/TEQ) use the carry_out from
+/// ThumbExpandImm when S=1. Arithmetic ops (ADD/ADC/SBC/SUB/RSB/CMP/CMN)
+/// compute their own carry and overflow via AddWithCarry.
+fn execute_data_proc_imm(
+    state: &mut CpuState,
+    op: DataProcOp,
+    rd: u8,
+    rn: u8,
+    imm: u32,
+    carry_from_imm: bool,
+    setflags: bool,
+) {
+    let n = state.read_reg(rn);
+    let c = state.apsr.c;
+
+    match op {
+        // --- Logical ops (carry_out from ThumbExpandImm, no V update) ---
+        DataProcOp::And | DataProcOp::Tst => {
+            let result = n & imm;
+            if !matches!(op, DataProcOp::Tst) {
+                state.write_reg(rd, result);
+            }
+            if setflags {
+                state.apsr.update_nz(result);
+                state.apsr.c = carry_from_imm;
+                // V unchanged
+            }
+        }
+        DataProcOp::Bic => {
+            let result = n & !imm;
+            state.write_reg(rd, result);
+            if setflags {
+                state.apsr.update_nz(result);
+                state.apsr.c = carry_from_imm;
+            }
+        }
+        DataProcOp::Orr => {
+            let result = n | imm;
+            state.write_reg(rd, result);
+            if setflags {
+                state.apsr.update_nz(result);
+                state.apsr.c = carry_from_imm;
+            }
+        }
+        DataProcOp::Orn => {
+            let result = n | !imm;
+            state.write_reg(rd, result);
+            if setflags {
+                state.apsr.update_nz(result);
+                state.apsr.c = carry_from_imm;
+            }
+        }
+        DataProcOp::Eor | DataProcOp::Teq => {
+            let result = n ^ imm;
+            if !matches!(op, DataProcOp::Teq) {
+                state.write_reg(rd, result);
+            }
+            if setflags {
+                state.apsr.update_nz(result);
+                state.apsr.c = carry_from_imm;
+            }
+        }
+        DataProcOp::Mov => {
+            // MOV imm (ORR Rn=15): result = imm
+            state.write_reg(rd, imm);
+            if setflags {
+                state.apsr.update_nz(imm);
+                state.apsr.c = carry_from_imm;
+            }
+        }
+        DataProcOp::Mvn => {
+            let result = !imm;
+            state.write_reg(rd, result);
+            if setflags {
+                state.apsr.update_nz(result);
+                state.apsr.c = carry_from_imm;
+            }
+        }
+
+        // --- Arithmetic ops (compute own carry/overflow via AddWithCarry) ---
+        DataProcOp::Add | DataProcOp::Cmn => {
+            let (result, carry, overflow) = add_with_carry(n, imm, false);
+            if !matches!(op, DataProcOp::Cmn) {
+                state.write_reg(rd, result);
+            }
+            if setflags {
+                state.apsr.update_nz(result);
+                state.apsr.c = carry;
+                state.apsr.v = overflow;
+            }
+        }
+        DataProcOp::Adc => {
+            let (result, carry, overflow) = add_with_carry(n, imm, c);
+            state.write_reg(rd, result);
+            if setflags {
+                state.apsr.update_nz(result);
+                state.apsr.c = carry;
+                state.apsr.v = overflow;
+            }
+        }
+        DataProcOp::Sbc => {
+            let (result, carry, overflow) = add_with_carry(n, !imm, c);
+            state.write_reg(rd, result);
+            if setflags {
+                state.apsr.update_nz(result);
+                state.apsr.c = carry;
+                state.apsr.v = overflow;
+            }
+        }
+        DataProcOp::Sub | DataProcOp::Cmp => {
+            let (result, carry, overflow) = add_with_carry(n, !imm, true);
+            if !matches!(op, DataProcOp::Cmp) {
+                state.write_reg(rd, result);
+            }
+            if setflags {
+                state.apsr.update_nz(result);
+                state.apsr.c = carry;
+                state.apsr.v = overflow;
+            }
+        }
+        DataProcOp::Rsb => {
+            // RSB: Rd = imm - Rn = AddWithCarry(NOT(Rn), imm, 1)
+            let (result, carry, overflow) = add_with_carry(!n, imm, true);
+            state.write_reg(rd, result);
+            if setflags {
+                state.apsr.update_nz(result);
+                state.apsr.c = carry;
+                state.apsr.v = overflow;
+            }
+        }
     }
 }
 

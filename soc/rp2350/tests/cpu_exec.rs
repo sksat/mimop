@@ -248,3 +248,4 @@ fixture_test!(exec_extend, "extend.toml");
 fixture_test!(exec_load_store, "load_store.toml");
 fixture_test!(exec_branch, "branch.toml");
 fixture_test!(exec_misc, "misc.toml");
+fixture_test!(exec_data_proc_32, "data_proc_32.toml");
