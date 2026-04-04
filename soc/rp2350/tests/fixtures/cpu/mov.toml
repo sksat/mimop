@@ -67,3 +67,53 @@ n = false
 z = false
 c = true
 v = true
+
+# MOV Rd, Rm (high register, no flags) — Encoding: 0100 0110 Dddd dmmm
+[[test]]
+name = "MOV R0, R1"
+description = "MOV between low registers, no flag change"
+instruction = [0x4608]
+[test.initial]
+pc = 0x20000000
+r1 = 0xDEADBEEF
+[test.initial.flags]
+z = true
+[test.expected]
+r0 = 0xDEADBEEF
+pc = 0x20000002
+[test.expected.flags]
+z = true
+
+[[test]]
+name = "MOV R8, R3 (high register dest)"
+instruction = [0x4698]
+[test.initial]
+pc = 0x20000000
+r3 = 0x12345678
+[test.expected]
+r8 = 0x12345678
+pc = 0x20000002
+
+# MOV Rd, PC — reading PC yields architectural PC (current_pc + 4)
+[[test]]
+name = "MOV R0, PC (read architectural PC)"
+description = "Reading R15 returns pc+4"
+instruction = [0x4678]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+r0 = 0x20000004
+pc = 0x20000002
+
+# MOV PC, Rm — write to PC is a branch (no PC auto-advance)
+# Canonical case: Rm has low bit set (Thumb-state marker), which is cleared on write.
+# TODO: raise UsageFault(INVSTATE) when low bit is 0 (non-Thumb target) in a later phase.
+[[test]]
+name = "MOV PC, R1 (branch to Thumb target)"
+description = "Writing R15 branches; bit 0 (Thumb state) is masked off"
+instruction = [0x468F]
+[test.initial]
+pc = 0x20000000
+r1 = 0x20000101
+[test.expected]
+pc = 0x20000100

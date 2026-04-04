@@ -1,0 +1,193 @@
+# CMP / CMN instructions (Cortex-M33 Thumb-16)
+# CMP does not write to a destination register, only sets flags.
+
+# CMP Rn, #imm8 — Encoding: 0010 1nnn iiii iiii
+[[test]]
+name = "CMP R0, #0 (R0 == 0)"
+instruction = [0x2800]
+[test.initial]
+pc = 0x20000000
+r0 = 0
+[test.expected]
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = true
+c = true
+v = false
+
+[[test]]
+name = "CMP R0, #10 (R0 > imm)"
+instruction = [0x280A]
+[test.initial]
+pc = 0x20000000
+r0 = 20
+[test.expected]
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = false
+c = true
+v = false
+
+[[test]]
+name = "CMP R0, #10 (R0 < imm)"
+instruction = [0x280A]
+[test.initial]
+pc = 0x20000000
+r0 = 5
+[test.expected]
+pc = 0x20000002
+[test.expected.flags]
+n = true
+z = false
+c = false
+v = false
+
+# CMP Rn, Rm (low register) — Encoding: 0100 0010 10mm mnnn
+[[test]]
+name = "CMP R0, R1 (equal)"
+instruction = [0x4288]
+[test.initial]
+pc = 0x20000000
+r0 = 42
+r1 = 42
+[test.expected]
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = true
+c = true
+v = false
+
+[[test]]
+name = "CMP R0, R1 (R0 > R1)"
+instruction = [0x4288]
+[test.initial]
+pc = 0x20000000
+r0 = 100
+r1 = 50
+[test.expected]
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = false
+c = true
+v = false
+
+# CMN Rn, Rm — Encoding: 0100 0010 11mm mnnn
+[[test]]
+name = "CMN R0, R1 (0 + 0 = 0)"
+instruction = [0x42C8]
+[test.initial]
+pc = 0x20000000
+r0 = 0
+r1 = 0
+[test.expected]
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = true
+c = false
+v = false
+
+[[test]]
+name = "CMN R0, R1 (negative result)"
+instruction = [0x42C8]
+[test.initial]
+pc = 0x20000000
+r0 = 0x80000000
+r1 = 0
+[test.expected]
+pc = 0x20000002
+[test.expected.flags]
+n = true
+z = false
+c = false
+v = false
+
+# CMN signed overflow: 0x7FFFFFFF + 1 → 0x80000000 (sign flipped)
+[[test]]
+name = "CMN R0, R1 (signed overflow)"
+instruction = [0x42C8]
+[test.initial]
+pc = 0x20000000
+r0 = 0x7FFFFFFF
+r1 = 1
+[test.expected]
+pc = 0x20000002
+[test.expected.flags]
+n = true
+z = false
+c = false
+v = true
+
+# CMP R0, R1 (low) — less-than case (fills a gap)
+[[test]]
+name = "CMP R0, R1 (R0 < R1)"
+instruction = [0x4288]
+[test.initial]
+pc = 0x20000000
+r0 = 10
+r1 = 50
+[test.expected]
+pc = 0x20000002
+[test.expected.flags]
+n = true
+z = false
+c = false
+v = false
+
+# CMP Rn, Rm (high register, T2) — Encoding: 0100 0101 Dmmm mdnn
+[[test]]
+name = "CMP R0, R8 (high register)"
+instruction = [0x4540]
+[test.initial]
+pc = 0x20000000
+r0 = 100
+r8 = 100
+[test.expected]
+pc = 0x20000002
+[test.expected.flags]
+z = true
+c = true
+
+[[test]]
+name = "CMP PC, R1 (PC as Rn → reads pc+4)"
+description = "CMP with PC reads architectural PC"
+instruction = [0x458F]
+[test.initial]
+pc = 0x20000000
+r1 = 0x20000004
+[test.expected]
+pc = 0x20000002
+[test.expected.flags]
+z = true
+
+# CMP Rn, PC — Rm side reads architectural PC
+[[test]]
+name = "CMP R0, PC (PC as Rm → reads pc+4)"
+description = "CMP with PC as Rm reads architectural PC"
+instruction = [0x4578]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20000004
+[test.expected]
+pc = 0x20000002
+[test.expected.flags]
+z = true
+c = true
+
+# CMP R8, R9 — both operands high registers (exercises both N bit and 4-bit Rm)
+[[test]]
+name = "CMP R8, R9 (both high registers)"
+instruction = [0x45C8]
+[test.initial]
+pc = 0x20000000
+r8 = 50
+r9 = 50
+[test.expected]
+pc = 0x20000002
+[test.expected.flags]
+z = true
+c = true
