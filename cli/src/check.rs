@@ -85,17 +85,8 @@ fn parse_int_value(s: &str) -> Result<u32, String> {
     }
 }
 
-fn get_reg_value(result: &RunResult, name: &str) -> u32 {
-    match name {
-        "sp" => result.sp,
-        "lr" => result.lr,
-        "pc" => result.pc,
-        _ => {
-            // r0..r12
-            let idx: usize = name[1..].parse().unwrap();
-            result.regs[idx]
-        }
-    }
+fn get_reg_value(result: &RunResult, name: &str) -> Option<u32> {
+    result.registers.get(name).map(|v| v.as_u64() as u32)
 }
 
 struct Failure {
@@ -141,13 +132,22 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
 
     // Register expectations
     for reg_expect in &args.expect_reg {
-        let actual = get_reg_value(&result, &reg_expect.name);
-        if actual != reg_expect.value {
-            failures.push(Failure {
-                check: format!("expect-reg {}={}", reg_expect.name, reg_expect.value),
-                expected: format!("0x{:08X} ({})", reg_expect.value, reg_expect.value),
-                actual: format!("0x{:08X} ({})", actual, actual),
-            });
+        match get_reg_value(&result, &reg_expect.name) {
+            Some(actual) if actual != reg_expect.value => {
+                failures.push(Failure {
+                    check: format!("expect-reg {}={}", reg_expect.name, reg_expect.value),
+                    expected: format!("0x{:08X} ({})", reg_expect.value, reg_expect.value),
+                    actual: format!("0x{:08X} ({})", actual, actual),
+                });
+            }
+            None => {
+                failures.push(Failure {
+                    check: format!("expect-reg {}={}", reg_expect.name, reg_expect.value),
+                    expected: format!("0x{:08X} ({})", reg_expect.value, reg_expect.value),
+                    actual: "register not available on this architecture".to_string(),
+                });
+            }
+            _ => {} // matches
         }
     }
 

@@ -47,17 +47,18 @@ pub fn print_avr_trace_line(sys: &Atmega328pSystem, regs: bool) {
 pub fn print_summary(result: &RunResult) {
     eprintln!("--- Final State ---");
     eprintln!("Tick: {}", result.final_tick.0);
-    eprintln!(
-        "PC=0x{:08X}  SP=0x{:08X}  LR=0x{:08X}",
-        result.pc, result.sp, result.lr
-    );
-    for i in 0..13 {
-        eprint!("  r{:<2}=0x{:08X}", i, result.regs[i]);
+    let regs = &result.registers;
+    // Print registers in display order
+    let entries = regs.iter_entries();
+    for (i, entry) in entries.iter().enumerate() {
+        eprint!("  {}={}", entry.name, entry.value);
         if (i + 1) % 4 == 0 {
             eprintln!();
         }
     }
-    eprintln!();
+    if !entries.len().is_multiple_of(4) {
+        eprintln!();
+    }
     eprintln!(
         "GPIO: out=0x{:08X}  oe=0x{:08X}",
         result.gpio_out, result.gpio_oe
