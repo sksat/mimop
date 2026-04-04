@@ -214,8 +214,26 @@ fn ror_c(value: u32, shift: u32, carry_in: bool) -> (u32, bool) {
     }
 }
 
+/// Advance ITSTATE per ARMv7-M / ARMv8-M pseudocode ITAdvance().
+///
+/// If the low 3 bits of ITSTATE are all zero, the block is finished — clear
+/// ITSTATE to 0. Otherwise shift ITSTATE[4:0] left by 1 (bit 0 becomes 0).
+fn it_advance(state: &mut CpuState) {
+    if state.it_state & 0b111 == 0 {
+        state.it_state = 0;
+    } else {
+        let low5 = state.it_state & 0x1F;
+        state.it_state = (state.it_state & 0xE0) | ((low5 << 1) & 0x1F);
+    }
+}
+
+/// True if ITSTATE indicates the current instruction is inside an IT block.
+fn in_it_block(state: &CpuState) -> bool {
+    state.it_state & 0x0F != 0
+}
+
 /// Execute one instruction. Fetches from bus at current PC, decodes, executes,
-/// and advances PC.
+/// and advances PC. Handles IT-block conditional execution and ITAdvance.
 pub fn execute_one<Ctx, B: BusAccessor<Ctx>>(
     state: &mut CpuState,
     bus: &mut B,
@@ -237,12 +255,35 @@ pub fn execute_one<Ctx, B: BusAccessor<Ctx>>(
     // Decode
     let insn = decode::decode(hw1, hw2).map_err(CpuError::DecodeError)?;
 
-    // Execute
-    let pc_advanced = execute_insn(state, bus, ctx, &insn)?;
+    // IT block: determine whether this instruction should be executed.
+    // The IT instruction itself is never conditionally skipped (nested IT is
+    // UNPREDICTABLE per ARMv8-M — we treat it as "starts a new block"). For
+    // all other instructions, if ITSTATE[3:0] != 0 we are in an IT block and
+    // must evaluate ITSTATE[7:4] as the current condition.
+    let is_it_insn = matches!(insn, DecodedInsn::It { .. });
+    let was_in_it = in_it_block(state);
+    let should_execute = if was_in_it && !is_it_insn {
+        let cond = (state.it_state >> 4) & 0x0F;
+        eval_condition(cond, &state.apsr)
+    } else {
+        true
+    };
 
-    // Advance PC if the instruction didn't set it directly
-    if pc_advanced {
+    if should_execute {
+        let pc_advanced = execute_insn(state, bus, ctx, &insn)?;
+        if pc_advanced {
+            state.pc = state.pc.wrapping_add(insn.width());
+        }
+    } else {
+        // Conditionally skipped inside an IT block: just advance past it.
         state.pc = state.pc.wrapping_add(insn.width());
+    }
+
+    // ITAdvance: only for instructions inside an existing IT block. The IT
+    // instruction itself overwrites ITSTATE; don't shift the value it just
+    // wrote. Normal instructions outside any block leave ITSTATE at 0.
+    if was_in_it && !is_it_insn {
+        it_advance(state);
     }
 
     Ok(())
@@ -813,6 +854,15 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             Ok(true)
         }
 
+        DecodedInsn::It { firstcond, mask } => {
+            // Set ITSTATE: top nibble = firstcond, low nibble = mask.
+            // The block length and per-instruction T/E pattern are fully
+            // encoded in these 8 bits; execute_one handles the conditional
+            // skip and ITAdvance on subsequent instructions.
+            state.it_state = (firstcond << 4) | mask;
+            Ok(true)
+        }
+
         // --- CPS (PRIMASK) ---
         DecodedInsn::Cpsie => {
             state.primask = false;
@@ -1111,5 +1161,246 @@ mod tests {
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert!(state.apsr.z);
         assert!(state.apsr.c);
+    }
+
+    // --- IT block tests ---
+    //
+    // These are Rust unit tests rather than TOML fixtures because IT blocks
+    // span multiple instructions and the fixture format is single-instruction.
+
+    fn setup_stream(instructions: &[u16]) -> (CpuState, MockBus) {
+        let state = CpuState {
+            reg: super::super::state::Registers {
+                pc: BUS_BASE,
+                sp_main: 0x2004_0000,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bus = MockBus::new(BUS_BASE, BUS_SIZE);
+        for (i, hw) in instructions.iter().enumerate() {
+            bus.load(BUS_BASE + (i as u32) * 2, &hw.to_le_bytes());
+        }
+        (state, bus)
+    }
+
+    fn state_with_it(it: u8) -> CpuState {
+        CpuState {
+            reg: super::super::state::Registers {
+                it_state: it,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn it_advances_itstate_correctly() {
+        // IT EQ: mask = 0b1000, firstcond = 0b0000
+        // ITSTATE after: 0000_1000
+        // After one ITAdvance (low 3 bits = 000): ITSTATE cleared to 0
+        let mut state = state_with_it(0b0000_1000);
+        it_advance(&mut state);
+        assert_eq!(state.it_state, 0);
+
+        // ITE EQ: mask = 0b1100
+        // ITSTATE after IT: 0000_1100
+        // First ITAdvance (low 3 bits = 100): shift <4:0> left by 1
+        //   0_1100 -> 1_1000 → ITSTATE = 0001_1000 (NE for second insn)
+        // Second ITAdvance (low 3 bits = 000): clear
+        state.it_state = 0b0000_1100;
+        it_advance(&mut state);
+        assert_eq!(state.it_state, 0b0001_1000);
+        it_advance(&mut state);
+        assert_eq!(state.it_state, 0);
+    }
+
+    // For in-IT-block tests we use MOV Rd, Rm (high register form, encoding
+    // 0x46xx) which does NOT update flags, so the condition check for
+    // subsequent instructions in the block sees a stable APSR. ARM
+    // specifies that flag-setting instructions before the last insn of an
+    // IT block produce UNPREDICTABLE results, so using non-flag-setting
+    // ops is also more realistic than MOVS.
+
+    #[test]
+    fn it_eq_taken() {
+        // IT EQ; MOV R0, R1  — with Z=1 the MOV runs
+        // MOV R0, R1 = 0x4608 (special data, op=10, D=0, Rm=0001, Rd_lo=000)
+        let (mut state, mut bus) = setup_stream(&[
+            0xBF08, // IT EQ
+            0x4608, // MOV R0, R1
+        ]);
+        state.r[1] = 42;
+        state.apsr.z = true;
+
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.it_state, 0b0000_1000);
+        assert_eq!(state.pc, BUS_BASE + 2);
+
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[0], 42);
+        assert_eq!(state.pc, BUS_BASE + 4);
+        assert_eq!(state.it_state, 0);
+    }
+
+    #[test]
+    fn it_eq_not_taken() {
+        let (mut state, mut bus) = setup_stream(&[
+            0xBF08, // IT EQ
+            0x4608, // MOV R0, R1
+        ]);
+        state.r[0] = 0xDEAD;
+        state.r[1] = 42;
+        state.apsr.z = false;
+
+        execute_one(&mut state, &mut bus, &()).unwrap(); // IT
+        execute_one(&mut state, &mut bus, &()).unwrap(); // skipped MOV
+
+        assert_eq!(state.r[0], 0xDEAD);
+        assert_eq!(state.pc, BUS_BASE + 4);
+        assert_eq!(state.it_state, 0);
+    }
+
+    #[test]
+    fn ite_eq_runs_then_branch() {
+        // ITE EQ; MOV R0, R1; MOV R0, R2
+        // With Z=1: first (EQ) executes → R0=R1; second (NE) skipped
+        let (mut state, mut bus) = setup_stream(&[
+            0xBF0C, // ITE EQ
+            0x4608, // MOV R0, R1  (conditional: EQ)
+            0x4610, // MOV R0, R2  (conditional: NE)
+        ]);
+        state.r[1] = 11;
+        state.r[2] = 22;
+        state.apsr.z = true;
+
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[0], 11);
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[0], 11); // second MOV skipped
+        assert_eq!(state.pc, BUS_BASE + 6);
+        assert_eq!(state.it_state, 0);
+    }
+
+    #[test]
+    fn ite_eq_runs_else_branch() {
+        // ITE EQ; MOV R0, R1; MOV R0, R2
+        // With Z=0: first (EQ) skipped; second (NE) executes → R0=R2
+        let (mut state, mut bus) = setup_stream(&[
+            0xBF0C, // ITE EQ
+            0x4608, // MOV R0, R1
+            0x4610, // MOV R0, R2
+        ]);
+        state.r[0] = 0xABCD;
+        state.r[1] = 11;
+        state.r[2] = 22;
+        state.apsr.z = false;
+
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[0], 0xABCD);
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[0], 22);
+        assert_eq!(state.pc, BUS_BASE + 6);
+        assert_eq!(state.it_state, 0);
+    }
+
+    #[test]
+    fn ittt_ne_three_instructions() {
+        // ITTT NE: 3 instructions all conditional on NE
+        // mask=1110, firstcond=0001 → 0xBF1E
+        let (mut state, mut bus) = setup_stream(&[
+            0xBF1E, // ITTT NE
+            0x4608, // MOV R0, R1
+            0x4611, // MOV R1, R2
+            0x461A, // MOV R2, R3
+        ]);
+        state.r[1] = 0x11;
+        state.r[2] = 0x22;
+        state.r[3] = 0x33;
+        state.apsr.z = false; // NE true
+
+        for _ in 0..4 {
+            execute_one(&mut state, &mut bus, &()).unwrap();
+        }
+
+        assert_eq!(state.r[0], 0x11);
+        assert_eq!(state.r[1], 0x22);
+        assert_eq!(state.r[2], 0x33);
+        assert_eq!(state.it_state, 0);
+    }
+
+    #[test]
+    fn ittt_ne_all_skipped() {
+        let (mut state, mut bus) = setup_stream(&[
+            0xBF1E, // ITTT NE
+            0x4608, 0x4611, 0x461A,
+        ]);
+        state.r[0] = 0xA;
+        state.r[1] = 0xB;
+        state.r[2] = 0xC;
+        state.r[3] = 0xD;
+        state.apsr.z = true; // NE false → all skipped
+
+        for _ in 0..4 {
+            execute_one(&mut state, &mut bus, &()).unwrap();
+        }
+
+        assert_eq!(state.r[0], 0xA);
+        assert_eq!(state.r[1], 0xB);
+        assert_eq!(state.r[2], 0xC);
+        assert_eq!(state.pc, BUS_BASE + 8);
+        assert_eq!(state.it_state, 0);
+    }
+
+    #[test]
+    fn it_eq_with_32bit_instruction_taken() {
+        // IT EQ ; ADDW R0, R1, #0x10
+        // ADDW R0, R1, #0x10 = 0xF201, 0x0010 (plain imm, op5=00000, Rn=1)
+        // With Z=1, the ADDW should execute; PC should advance by 4 past the 32-bit insn.
+        let (mut state, mut bus) = setup_stream(&[
+            0xBF08, // IT EQ
+            0xF201, // ADDW R0, R1, #0x10 (hw1)
+            0x0010, // (hw2)
+        ]);
+        state.r[1] = 0x100;
+        state.apsr.z = true;
+
+        execute_one(&mut state, &mut bus, &()).unwrap(); // IT
+        assert_eq!(state.pc, BUS_BASE + 2);
+        execute_one(&mut state, &mut bus, &()).unwrap(); // ADDW (taken)
+        assert_eq!(state.r[0], 0x110);
+        assert_eq!(state.pc, BUS_BASE + 6); // +4 for 32-bit insn
+        assert_eq!(state.it_state, 0);
+    }
+
+    #[test]
+    fn it_eq_with_32bit_instruction_skipped() {
+        // IT EQ ; ADDW R0, R1, #0x10
+        // With Z=0, the ADDW should be skipped; PC still advances by 4.
+        let (mut state, mut bus) = setup_stream(&[
+            0xBF08, // IT EQ
+            0xF201, 0x0010, // ADDW R0, R1, #0x10
+        ]);
+        state.r[0] = 0xDEAD;
+        state.r[1] = 0x100;
+        state.apsr.z = false;
+
+        execute_one(&mut state, &mut bus, &()).unwrap(); // IT
+        execute_one(&mut state, &mut bus, &()).unwrap(); // ADDW (skipped)
+        assert_eq!(state.r[0], 0xDEAD); // unchanged
+        assert_eq!(state.pc, BUS_BASE + 6); // +4 for skipped 32-bit insn
+        assert_eq!(state.it_state, 0);
+    }
+
+    #[test]
+    fn movs_outside_it_block_works_normally() {
+        // Regression: ensure flag-setting MOVS still works when ITSTATE is clear
+        let (mut state, mut bus) = setup(0x2001); // MOVS R0, #1
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[0], 1);
+        assert!(!state.apsr.z);
+        assert_eq!(state.it_state, 0);
     }
 }

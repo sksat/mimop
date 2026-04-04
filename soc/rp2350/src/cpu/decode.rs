@@ -410,6 +410,15 @@ pub enum DecodedInsn {
     Wfi,
     Sev,
 
+    // --- Thumb-16: If-Then (ITSTATE setup) ---
+    /// IT{x{y{z}}} cond — sets ITSTATE to (firstcond<<4) | mask.
+    /// Not conditional on any existing IT block; the IT instruction is
+    /// always executed (nested IT is UNPREDICTABLE per ARMv8-M).
+    It {
+        firstcond: u8,
+        mask: u8,
+    },
+
     // --- Thumb-16: Change Processor State ---
     /// CPSIE i — enable interrupts (PRIMASK := 0)
     Cpsie,
@@ -998,22 +1007,28 @@ fn decode_misc_16bit(hw: u16) -> DecodedInsn {
         return DecodedInsn::Pop { register_list, pc };
     }
 
-    // Hints (NOP / YIELD / WFE / WFI / SEV): top byte = 10111111 AND low nibble = 0
-    // The encoding space 1011_1111 cccc_mmmm with mask != 0 is IT (deferred to Step 7).
-    // Returning Undefined here prevents IT blocks from silently decoding as NOP and
-    // executing their body unconditionally.
+    // Hints (NOP / YIELD / WFE / WFI / SEV) and IT: top byte = 10111111
+    // Encoding: 1011_1111 cccc_mmmm
+    //   mask=0000 → hint (low byte selects NOP/YIELD/WFE/WFI/SEV)
+    //   mask!=0000 → IT block, firstcond=cccc, mask=mmmm
     if hw >> 8 == 0b1011_1111 {
-        let low_nibble = hw & 0x0F;
-        return match (hw & 0xFF, low_nibble) {
-            (0x00, _) => DecodedInsn::Nop,
-            (0x10, _) => DecodedInsn::Yield,
-            (0x20, _) => DecodedInsn::Wfe,
-            (0x30, _) => DecodedInsn::Wfi,
-            (0x40, _) => DecodedInsn::Sev,
-            // IT instruction: high nibble is firstcond, low nibble is mask (non-zero).
-            // Explicitly flag as undefined until Step 7 lands IT execution.
-            _ => DecodedInsn::Undefined { halfword: hw },
-        };
+        let low_nibble = (hw & 0x0F) as u8;
+        let high_nibble = ((hw >> 4) & 0x0F) as u8;
+        if low_nibble == 0 {
+            return match high_nibble {
+                0x0 => DecodedInsn::Nop,
+                0x1 => DecodedInsn::Yield,
+                0x2 => DecodedInsn::Wfe,
+                0x3 => DecodedInsn::Wfi,
+                0x4 => DecodedInsn::Sev,
+                _ => DecodedInsn::Nop, // other hints treated as NOP
+            };
+        } else {
+            return DecodedInsn::It {
+                firstcond: high_nibble,
+                mask: low_nibble,
+            };
+        }
     }
 
     // CPS (CPSIE i / CPSID i): bits [15:5] = 10110110011, bit[4] = IM, bits [2:0] = A:I:F
@@ -1683,12 +1698,50 @@ mod tests {
     }
 
     #[test]
-    fn decode_it_is_undefined_until_step7() {
-        // IT EQ = 0xBF08 (firstcond=0000, mask=1000)
-        // Must decode as Undefined (not silently as NOP) so IT-using firmware
-        // fails loudly until Step 7 adds real IT execution.
-        let insn = decode(0xBF08, None).unwrap();
-        assert!(matches!(insn, DecodedInsn::Undefined { .. }));
+    fn decode_it_eq() {
+        // IT EQ = 0xBF08: firstcond=0 (EQ), mask=0b1000 (single instruction)
+        assert_eq!(
+            decode(0xBF08, None).unwrap(),
+            DecodedInsn::It {
+                firstcond: 0,
+                mask: 0b1000
+            }
+        );
+    }
+
+    #[test]
+    fn decode_ite_eq() {
+        // ITE EQ = 0xBF0C: firstcond=0 (EQ), mask=0b1100 (2 instructions, T then E)
+        assert_eq!(
+            decode(0xBF0C, None).unwrap(),
+            DecodedInsn::It {
+                firstcond: 0,
+                mask: 0b1100
+            }
+        );
+    }
+
+    #[test]
+    fn decode_itt_ne() {
+        // ITT NE = 0xBF14: firstcond=1 (NE), mask=0b0100 (2 instructions, T then T)
+        // mask bit [3] = NOT firstcond[0] = 0 since firstcond[0] = 1 → T means same as firstcond
+        // Actually: bit [3] = firstcond[0] XOR (0 for T, 1 for E). For T with firstcond=NE(cond[0]=1),
+        // mask[3] = 1 XOR 0 = 1... hmm let me re-check.
+        // Per ARM: the bit at position 3 of mask is the low bit of the cond for instruction 2.
+        // ITT NE: both instructions use NE (cond[0]=1). ITSTATE after IT instruction has cond[0]=1
+        // for the first insn. After ITAdvance, the low bit of cond should still be 1 (for NE again).
+        // mask = 0b0100 gives ITAdvance shifting 00100 → 01000, so bit 4 of ITSTATE is 0... wrong.
+        // Actually ITT NE encodes mask = 0b1100: after IT exec, ITSTATE = 0001_1100,
+        // first insn cond = 0001 = NE, ITAdvance shifts 11100 → 11000, ITSTATE = 0001_1000,
+        // second insn cond = 0001 = NE. So mask for ITT NE is 0b1100, not 0b0100.
+        // Correct encoding: 0xBF1C.
+        assert_eq!(
+            decode(0xBF1C, None).unwrap(),
+            DecodedInsn::It {
+                firstcond: 1,
+                mask: 0b1100
+            }
+        );
     }
 
     #[test]
