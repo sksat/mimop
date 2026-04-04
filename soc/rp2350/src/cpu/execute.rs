@@ -168,8 +168,8 @@ pub fn execute_one<Ctx, B: BusAccessor<Ctx>>(
 /// `false` if the instruction set PC directly (branch).
 fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
     state: &mut CpuState,
-    _bus: &mut B,
-    _ctx: &Ctx,
+    bus: &mut B,
+    ctx: &Ctx,
     insn: &DecodedInsn,
 ) -> Result<bool, CpuError> {
     match *insn {
@@ -451,6 +451,213 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             let swapped = v.rotate_left(8);
             state.write_reg(rd, swapped as i16 as i32 as u32);
             Ok(true)
+        }
+
+        // --- Load/Store (immediate offset) ---
+        DecodedInsn::LdrImm { rt, rn, imm5 } => {
+            let addr = state.read_reg(rn).wrapping_add((imm5 as u32) * 4);
+            let value = bus.read32(ctx, addr)?;
+            state.write_reg(rt, value);
+            Ok(true)
+        }
+
+        DecodedInsn::StrImm { rt, rn, imm5 } => {
+            let addr = state.read_reg(rn).wrapping_add((imm5 as u32) * 4);
+            bus.write32(ctx, addr, state.read_reg(rt))?;
+            Ok(true)
+        }
+
+        DecodedInsn::LdrbImm { rt, rn, imm5 } => {
+            let addr = state.read_reg(rn).wrapping_add(imm5 as u32);
+            let value = bus.read8(ctx, addr)?;
+            state.write_reg(rt, value as u32);
+            Ok(true)
+        }
+
+        DecodedInsn::StrbImm { rt, rn, imm5 } => {
+            let addr = state.read_reg(rn).wrapping_add(imm5 as u32);
+            bus.write8(ctx, addr, state.read_reg(rt) as u8)?;
+            Ok(true)
+        }
+
+        DecodedInsn::LdrhImm { rt, rn, imm5 } => {
+            let addr = state.read_reg(rn).wrapping_add((imm5 as u32) * 2);
+            let value = bus.read16(ctx, addr)?;
+            state.write_reg(rt, value as u32);
+            Ok(true)
+        }
+
+        DecodedInsn::StrhImm { rt, rn, imm5 } => {
+            let addr = state.read_reg(rn).wrapping_add((imm5 as u32) * 2);
+            bus.write16(ctx, addr, state.read_reg(rt) as u16)?;
+            Ok(true)
+        }
+
+        // --- Load/Store (register offset) ---
+        DecodedInsn::LdrReg { rt, rn, rm } => {
+            let addr = state.read_reg(rn).wrapping_add(state.read_reg(rm));
+            let value = bus.read32(ctx, addr)?;
+            state.write_reg(rt, value);
+            Ok(true)
+        }
+
+        DecodedInsn::StrReg { rt, rn, rm } => {
+            let addr = state.read_reg(rn).wrapping_add(state.read_reg(rm));
+            bus.write32(ctx, addr, state.read_reg(rt))?;
+            Ok(true)
+        }
+
+        DecodedInsn::LdrbReg { rt, rn, rm } => {
+            let addr = state.read_reg(rn).wrapping_add(state.read_reg(rm));
+            let value = bus.read8(ctx, addr)?;
+            state.write_reg(rt, value as u32);
+            Ok(true)
+        }
+
+        DecodedInsn::StrbReg { rt, rn, rm } => {
+            let addr = state.read_reg(rn).wrapping_add(state.read_reg(rm));
+            bus.write8(ctx, addr, state.read_reg(rt) as u8)?;
+            Ok(true)
+        }
+
+        DecodedInsn::LdrhReg { rt, rn, rm } => {
+            let addr = state.read_reg(rn).wrapping_add(state.read_reg(rm));
+            let value = bus.read16(ctx, addr)?;
+            state.write_reg(rt, value as u32);
+            Ok(true)
+        }
+
+        DecodedInsn::StrhReg { rt, rn, rm } => {
+            let addr = state.read_reg(rn).wrapping_add(state.read_reg(rm));
+            bus.write16(ctx, addr, state.read_reg(rt) as u16)?;
+            Ok(true)
+        }
+
+        DecodedInsn::LdrsbReg { rt, rn, rm } => {
+            let addr = state.read_reg(rn).wrapping_add(state.read_reg(rm));
+            let value = bus.read8(ctx, addr)? as i8 as i32 as u32;
+            state.write_reg(rt, value);
+            Ok(true)
+        }
+
+        DecodedInsn::LdrshReg { rt, rn, rm } => {
+            let addr = state.read_reg(rn).wrapping_add(state.read_reg(rm));
+            let value = bus.read16(ctx, addr)? as i16 as i32 as u32;
+            state.write_reg(rt, value);
+            Ok(true)
+        }
+
+        // --- Load/Store (SP-relative) ---
+        DecodedInsn::LdrSpImm { rt, imm8 } => {
+            let addr = state.sp().wrapping_add((imm8 as u32) * 4);
+            let value = bus.read32(ctx, addr)?;
+            state.write_reg(rt, value);
+            Ok(true)
+        }
+
+        DecodedInsn::StrSpImm { rt, imm8 } => {
+            let addr = state.sp().wrapping_add((imm8 as u32) * 4);
+            bus.write32(ctx, addr, state.read_reg(rt))?;
+            Ok(true)
+        }
+
+        // --- LDR literal (PC-relative) ---
+        DecodedInsn::LdrLiteral { rt, imm8 } => {
+            let addr = state.literal_base_pc().wrapping_add((imm8 as u32) * 4);
+            let value = bus.read32(ctx, addr)?;
+            state.write_reg(rt, value);
+            Ok(true)
+        }
+
+        // --- Generate address ---
+        DecodedInsn::Adr { rd, imm8 } => {
+            let result = state.literal_base_pc().wrapping_add((imm8 as u32) * 4);
+            state.write_reg(rd, result);
+            Ok(true)
+        }
+
+        DecodedInsn::AddSpImm { rd, imm8 } => {
+            let result = state.sp().wrapping_add((imm8 as u32) * 4);
+            state.write_reg(rd, result);
+            Ok(true)
+        }
+
+        DecodedInsn::AddSpSp { imm7 } => {
+            let value = state.sp().wrapping_add((imm7 as u32) * 4);
+            state.set_sp(value);
+            Ok(true)
+        }
+
+        DecodedInsn::SubSpSp { imm7 } => {
+            let value = state.sp().wrapping_sub((imm7 as u32) * 4);
+            state.set_sp(value);
+            Ok(true)
+        }
+
+        // --- Load/Store Multiple ---
+        DecodedInsn::Ldm { rn, register_list } => {
+            let mut addr = state.read_reg(rn);
+            for i in 0..8u8 {
+                if register_list & (1 << i) != 0 {
+                    let value = bus.read32(ctx, addr)?;
+                    state.write_reg(i, value);
+                    addr = addr.wrapping_add(4);
+                }
+            }
+            // Writeback: update Rn unless it was in the loaded register list
+            // (in which case the loaded value wins).
+            if register_list & (1 << rn) == 0 {
+                state.write_reg(rn, addr);
+            }
+            Ok(true)
+        }
+
+        DecodedInsn::Stm { rn, register_list } => {
+            let mut addr = state.read_reg(rn);
+            for i in 0..8u8 {
+                if register_list & (1 << i) != 0 {
+                    bus.write32(ctx, addr, state.read_reg(i))?;
+                    addr = addr.wrapping_add(4);
+                }
+            }
+            state.write_reg(rn, addr);
+            Ok(true)
+        }
+
+        // --- Push / Pop ---
+        DecodedInsn::Push { register_list, lr } => {
+            let count = register_list.count_ones() + lr as u32;
+            let mut addr = state.sp().wrapping_sub(count * 4);
+            state.set_sp(addr);
+            for i in 0..8u8 {
+                if register_list & (1 << i) != 0 {
+                    bus.write32(ctx, addr, state.read_reg(i))?;
+                    addr = addr.wrapping_add(4);
+                }
+            }
+            if lr {
+                bus.write32(ctx, addr, state.lr)?;
+            }
+            Ok(true)
+        }
+
+        DecodedInsn::Pop { register_list, pc } => {
+            let mut addr = state.sp();
+            for i in 0..8u8 {
+                if register_list & (1 << i) != 0 {
+                    let value = bus.read32(ctx, addr)?;
+                    state.write_reg(i, value);
+                    addr = addr.wrapping_add(4);
+                }
+            }
+            if pc {
+                let value = bus.read32(ctx, addr)?;
+                state.pc = value & !1;
+                addr = addr.wrapping_add(4);
+            }
+            state.set_sp(addr);
+            // If PC was popped, the instruction set PC directly — don't advance.
+            Ok(!pc)
         }
 
         DecodedInsn::Undefined { halfword } => Err(CpuError::UndefinedInstruction { halfword }),

@@ -99,6 +99,70 @@ pub enum DecodedInsn {
     /// REVSH Rd, Rm (reverse bytes of low halfword, sign-extend)
     Revsh { rd: u8, rm: u8 },
 
+    // --- Thumb-16: Load/Store (register offset) ---
+    /// STR Rt, [Rn, Rm]
+    StrReg { rt: u8, rn: u8, rm: u8 },
+    /// STRH Rt, [Rn, Rm]
+    StrhReg { rt: u8, rn: u8, rm: u8 },
+    /// STRB Rt, [Rn, Rm]
+    StrbReg { rt: u8, rn: u8, rm: u8 },
+    /// LDRSB Rt, [Rn, Rm] (sign-extend byte)
+    LdrsbReg { rt: u8, rn: u8, rm: u8 },
+    /// LDR Rt, [Rn, Rm]
+    LdrReg { rt: u8, rn: u8, rm: u8 },
+    /// LDRH Rt, [Rn, Rm]
+    LdrhReg { rt: u8, rn: u8, rm: u8 },
+    /// LDRB Rt, [Rn, Rm]
+    LdrbReg { rt: u8, rn: u8, rm: u8 },
+    /// LDRSH Rt, [Rn, Rm] (sign-extend halfword)
+    LdrshReg { rt: u8, rn: u8, rm: u8 },
+
+    // --- Thumb-16: Load/Store (immediate offset) ---
+    /// STR Rt, [Rn, #imm5*4]
+    StrImm { rt: u8, rn: u8, imm5: u8 },
+    /// LDR Rt, [Rn, #imm5*4]
+    LdrImm { rt: u8, rn: u8, imm5: u8 },
+    /// STRB Rt, [Rn, #imm5]
+    StrbImm { rt: u8, rn: u8, imm5: u8 },
+    /// LDRB Rt, [Rn, #imm5]
+    LdrbImm { rt: u8, rn: u8, imm5: u8 },
+    /// STRH Rt, [Rn, #imm5*2]
+    StrhImm { rt: u8, rn: u8, imm5: u8 },
+    /// LDRH Rt, [Rn, #imm5*2]
+    LdrhImm { rt: u8, rn: u8, imm5: u8 },
+
+    // --- Thumb-16: Load/Store (SP-relative) ---
+    /// STR Rt, [SP, #imm8*4]
+    StrSpImm { rt: u8, imm8: u8 },
+    /// LDR Rt, [SP, #imm8*4]
+    LdrSpImm { rt: u8, imm8: u8 },
+
+    // --- Thumb-16: Load literal (PC-relative) ---
+    /// LDR Rt, [PC, #imm8*4]
+    LdrLiteral { rt: u8, imm8: u8 },
+
+    // --- Thumb-16: Generate address ---
+    /// ADR Rd, label  (Rd = (pc + 4) & !3 + imm8*4)
+    Adr { rd: u8, imm8: u8 },
+    /// ADD Rd, SP, #imm8*4
+    AddSpImm { rd: u8, imm8: u8 },
+    /// ADD SP, SP, #imm7*4
+    AddSpSp { imm7: u8 },
+    /// SUB SP, SP, #imm7*4
+    SubSpSp { imm7: u8 },
+
+    // --- Thumb-16: Load/Store Multiple ---
+    /// LDMIA Rn!, {register_list}
+    Ldm { rn: u8, register_list: u8 },
+    /// STMIA Rn!, {register_list}
+    Stm { rn: u8, register_list: u8 },
+
+    // --- Thumb-16: Push/Pop ---
+    /// PUSH {register_list, LR?}
+    Push { register_list: u8, lr: bool },
+    /// POP {register_list, PC?}
+    Pop { register_list: u8, pc: bool },
+
     /// Undefined / not yet decoded instruction.
     Undefined { halfword: u16 },
 }
@@ -134,17 +198,119 @@ pub fn decode(hw1: u16, hw2: Option<u16>) -> Result<DecodedInsn, DecodeError> {
 
 /// Decode a 16-bit Thumb instruction. Always succeeds (unknown → Undefined).
 fn decode_16bit(hw: u16) -> DecodedInsn {
-    // Dispatch on bits [15:12] for misc group, then fall back to bits [15:13].
+    // Dispatch on bits [15:12] for misc group, then fall back to coarser groups.
     if hw >> 12 == 0b1011 {
         return decode_misc_16bit(hw);
     }
 
-    let op = hw >> 13; // bits [15:13]
-    match op {
-        0b000 => decode_shift_add_sub(hw),
-        0b001 => decode_mov_cmp_add_sub_imm8(hw),
-        0b010 => decode_data_special_branch(hw),
-        _ => DecodedInsn::Undefined { halfword: hw },
+    // Top 6 bits are used for finer dispatch in the load/store groups.
+    let top6 = hw >> 10;
+    match top6 {
+        // 01 0010..01 0011: LDR literal (PC-relative)
+        0b01_0010 | 0b01_0011 => {
+            let rt = ((hw >> 8) & 0x07) as u8;
+            let imm8 = (hw & 0xFF) as u8;
+            DecodedInsn::LdrLiteral { rt, imm8 }
+        }
+        // 01 0100..01 0111: Load/store register offset (8 ops)
+        0b01_0100..=0b01_0111 => decode_load_store_reg(hw),
+        // 01 1000..01 1011: STR/LDR imm5 (word)
+        0b01_1000..=0b01_1011 => decode_ls_imm5(hw, false),
+        // 01 1100..01 1111: STRB/LDRB imm5
+        0b01_1100..=0b01_1111 => decode_ls_imm5(hw, true),
+        // 10 0000..10 0011: STRH/LDRH imm5
+        0b10_0000..=0b10_0011 => decode_ls_imm5_half(hw),
+        // 10 0100..10 0111: STR/LDR (SP-relative)
+        0b10_0100..=0b10_0111 => {
+            let is_load = (hw >> 11) & 1 != 0;
+            let rt = ((hw >> 8) & 0x07) as u8;
+            let imm8 = (hw & 0xFF) as u8;
+            if is_load {
+                DecodedInsn::LdrSpImm { rt, imm8 }
+            } else {
+                DecodedInsn::StrSpImm { rt, imm8 }
+            }
+        }
+        // 10 1000..10 1001: ADR
+        0b10_1000 | 0b10_1001 => {
+            let rd = ((hw >> 8) & 0x07) as u8;
+            let imm8 = (hw & 0xFF) as u8;
+            DecodedInsn::Adr { rd, imm8 }
+        }
+        // 10 1010..10 1011: ADD Rd, SP, #imm8
+        0b10_1010 | 0b10_1011 => {
+            let rd = ((hw >> 8) & 0x07) as u8;
+            let imm8 = (hw & 0xFF) as u8;
+            DecodedInsn::AddSpImm { rd, imm8 }
+        }
+        // 11 0000..11 0001: STMIA Rn!
+        0b11_0000 | 0b11_0001 => {
+            let rn = ((hw >> 8) & 0x07) as u8;
+            let register_list = (hw & 0xFF) as u8;
+            DecodedInsn::Stm { rn, register_list }
+        }
+        // 11 0010..11 0011: LDMIA Rn!
+        0b11_0010 | 0b11_0011 => {
+            let rn = ((hw >> 8) & 0x07) as u8;
+            let register_list = (hw & 0xFF) as u8;
+            DecodedInsn::Ldm { rn, register_list }
+        }
+        _ => {
+            let op = hw >> 13; // bits [15:13]
+            match op {
+                0b000 => decode_shift_add_sub(hw),
+                0b001 => decode_mov_cmp_add_sub_imm8(hw),
+                0b010 => decode_data_special_branch(hw),
+                _ => DecodedInsn::Undefined { halfword: hw },
+            }
+        }
+    }
+}
+
+/// Load/store register offset (bits [15:10] = 010 1xx).
+/// Encoding: `0101 ooom mmnn nttt` where opcode is bits [11:9].
+fn decode_load_store_reg(hw: u16) -> DecodedInsn {
+    let opcode = (hw >> 9) & 0x07;
+    let rm = ((hw >> 6) & 0x07) as u8;
+    let rn = ((hw >> 3) & 0x07) as u8;
+    let rt = (hw & 0x07) as u8;
+    match opcode {
+        0b000 => DecodedInsn::StrReg { rt, rn, rm },
+        0b001 => DecodedInsn::StrhReg { rt, rn, rm },
+        0b010 => DecodedInsn::StrbReg { rt, rn, rm },
+        0b011 => DecodedInsn::LdrsbReg { rt, rn, rm },
+        0b100 => DecodedInsn::LdrReg { rt, rn, rm },
+        0b101 => DecodedInsn::LdrhReg { rt, rn, rm },
+        0b110 => DecodedInsn::LdrbReg { rt, rn, rm },
+        0b111 => DecodedInsn::LdrshReg { rt, rn, rm },
+        _ => unreachable!(),
+    }
+}
+
+/// Decode STR/LDR imm5 (word) or STRB/LDRB imm5 depending on `byte`.
+fn decode_ls_imm5(hw: u16, byte: bool) -> DecodedInsn {
+    let is_load = (hw >> 11) & 1 != 0;
+    let imm5 = ((hw >> 6) & 0x1F) as u8;
+    let rn = ((hw >> 3) & 0x07) as u8;
+    let rt = (hw & 0x07) as u8;
+    match (byte, is_load) {
+        (false, false) => DecodedInsn::StrImm { rt, rn, imm5 },
+        (false, true) => DecodedInsn::LdrImm { rt, rn, imm5 },
+        (true, false) => DecodedInsn::StrbImm { rt, rn, imm5 },
+        (true, true) => DecodedInsn::LdrbImm { rt, rn, imm5 },
+    }
+}
+
+/// Decode STRH/LDRH imm5 (halfword).
+fn decode_ls_imm5_half(hw: u16) -> DecodedInsn {
+    let is_load = (hw >> 11) & 1 != 0;
+    let imm5 = ((hw >> 6) & 0x1F) as u8;
+    let rn = ((hw >> 3) & 0x07) as u8;
+    let rt = (hw & 0x07) as u8;
+    if is_load {
+        DecodedInsn::LdrhImm { rt, rn, imm5 }
+    } else {
+        DecodedInsn::StrhImm { rt, rn, imm5 }
     }
 }
 
@@ -256,14 +422,36 @@ fn decode_data_processing_reg(hw: u16) -> DecodedInsn {
 
 /// Bits [15:12] = 1011: Miscellaneous 16-bit instructions.
 ///
-/// For Step 3, this decodes sign/zero extend and byte-reverse operations.
-/// Other misc instructions (PUSH/POP, CBZ/CBNZ, IT, hints) are deferred.
+/// Handles SP adjust, PUSH/POP, extend, byte-reverse. CBZ/CBNZ, IT,
+/// and hints are deferred to later steps.
 fn decode_misc_16bit(hw: u16) -> DecodedInsn {
+    // ADD/SUB SP, #imm7: top byte [15:8] = 10110000, S (sub) bit at [7]
+    if hw >> 8 == 0b1011_0000 {
+        let imm7 = (hw & 0x7F) as u8;
+        if hw & (1 << 7) == 0 {
+            return DecodedInsn::AddSpSp { imm7 };
+        } else {
+            return DecodedInsn::SubSpSp { imm7 };
+        }
+    }
+
+    // PUSH: bits [15:9] = 1011010
+    if hw >> 9 == 0b101_1010 {
+        let register_list = (hw & 0xFF) as u8;
+        let lr = hw & (1 << 8) != 0;
+        return DecodedInsn::Push { register_list, lr };
+    }
+
+    // POP: bits [15:9] = 1011110
+    if hw >> 9 == 0b101_1110 {
+        let register_list = (hw & 0xFF) as u8;
+        let pc = hw & (1 << 8) != 0;
+        return DecodedInsn::Pop { register_list, pc };
+    }
+
+    // Extend / reverse: 10-bit signature at bits [15:6]
     let rd = (hw & 0x07) as u8;
     let rm = ((hw >> 3) & 0x07) as u8;
-
-    // Extend: bits [15:6] = 10_1100_10xx
-    // Reverse: bits [15:6] = 10_1110_10xx
     let top10 = hw >> 6;
     match top10 {
         0b10_1100_1000 => DecodedInsn::Sxth { rd, rm },
@@ -555,6 +743,186 @@ mod tests {
         // REVSH R0, R1 = 0xBAC8
         let insn = decode(0xBAC8, None).unwrap();
         assert_eq!(insn, DecodedInsn::Revsh { rd: 0, rm: 1 });
+    }
+
+    // --- Load/Store ---
+
+    #[test]
+    fn decode_ldr_imm5() {
+        // LDR R0, [R1, #0] = 0x6808
+        let insn = decode(0x6808, None).unwrap();
+        assert_eq!(
+            insn,
+            DecodedInsn::LdrImm {
+                rt: 0,
+                rn: 1,
+                imm5: 0
+            }
+        );
+    }
+
+    #[test]
+    fn decode_str_imm5() {
+        // STR R0, [R1, #4] = 0x6048
+        let insn = decode(0x6048, None).unwrap();
+        assert_eq!(
+            insn,
+            DecodedInsn::StrImm {
+                rt: 0,
+                rn: 1,
+                imm5: 1
+            }
+        );
+    }
+
+    #[test]
+    fn decode_ldrb_imm5() {
+        // LDRB R0, [R1, #2] = 0x7888
+        let insn = decode(0x7888, None).unwrap();
+        assert_eq!(
+            insn,
+            DecodedInsn::LdrbImm {
+                rt: 0,
+                rn: 1,
+                imm5: 2
+            }
+        );
+    }
+
+    #[test]
+    fn decode_ldrh_imm5() {
+        // LDRH R0, [R1, #2] = 0x8848 (imm5=1, scale by 2)
+        let insn = decode(0x8848, None).unwrap();
+        assert_eq!(
+            insn,
+            DecodedInsn::LdrhImm {
+                rt: 0,
+                rn: 1,
+                imm5: 1
+            }
+        );
+    }
+
+    #[test]
+    fn decode_ldr_reg() {
+        // LDR R0, [R1, R2] = 0x5888
+        let insn = decode(0x5888, None).unwrap();
+        assert_eq!(
+            insn,
+            DecodedInsn::LdrReg {
+                rt: 0,
+                rn: 1,
+                rm: 2
+            }
+        );
+    }
+
+    #[test]
+    fn decode_ldrsb_reg() {
+        // LDRSB R0, [R1, R2] = 0x5688
+        let insn = decode(0x5688, None).unwrap();
+        assert_eq!(
+            insn,
+            DecodedInsn::LdrsbReg {
+                rt: 0,
+                rn: 1,
+                rm: 2
+            }
+        );
+    }
+
+    #[test]
+    fn decode_ldr_sp() {
+        // LDR R0, [SP, #0] = 0x9800
+        let insn = decode(0x9800, None).unwrap();
+        assert_eq!(insn, DecodedInsn::LdrSpImm { rt: 0, imm8: 0 });
+    }
+
+    #[test]
+    fn decode_ldr_literal() {
+        // LDR R0, [PC, #0] = 0x4800
+        let insn = decode(0x4800, None).unwrap();
+        assert_eq!(insn, DecodedInsn::LdrLiteral { rt: 0, imm8: 0 });
+    }
+
+    #[test]
+    fn decode_adr() {
+        // ADR R0, #0 = 0xA000
+        let insn = decode(0xA000, None).unwrap();
+        assert_eq!(insn, DecodedInsn::Adr { rd: 0, imm8: 0 });
+    }
+
+    #[test]
+    fn decode_add_sp_imm() {
+        // ADD R0, SP, #0 = 0xA800
+        let insn = decode(0xA800, None).unwrap();
+        assert_eq!(insn, DecodedInsn::AddSpImm { rd: 0, imm8: 0 });
+    }
+
+    #[test]
+    fn decode_add_sp_sp() {
+        // ADD SP, SP, #4 = 0xB001 (imm7=1, scale 4)
+        let insn = decode(0xB001, None).unwrap();
+        assert_eq!(insn, DecodedInsn::AddSpSp { imm7: 1 });
+    }
+
+    #[test]
+    fn decode_sub_sp_sp() {
+        // SUB SP, SP, #4 = 0xB081
+        let insn = decode(0xB081, None).unwrap();
+        assert_eq!(insn, DecodedInsn::SubSpSp { imm7: 1 });
+    }
+
+    #[test]
+    fn decode_push() {
+        // PUSH {R0, R4, LR} = 0xB511
+        let insn = decode(0xB511, None).unwrap();
+        assert_eq!(
+            insn,
+            DecodedInsn::Push {
+                register_list: 0x11,
+                lr: true
+            }
+        );
+    }
+
+    #[test]
+    fn decode_pop() {
+        // POP {R0, R4, PC} = 0xBD11
+        let insn = decode(0xBD11, None).unwrap();
+        assert_eq!(
+            insn,
+            DecodedInsn::Pop {
+                register_list: 0x11,
+                pc: true
+            }
+        );
+    }
+
+    #[test]
+    fn decode_stm() {
+        // STMIA R0!, {R1, R2} = 0xC006
+        let insn = decode(0xC006, None).unwrap();
+        assert_eq!(
+            insn,
+            DecodedInsn::Stm {
+                rn: 0,
+                register_list: 0x06
+            }
+        );
+    }
+
+    #[test]
+    fn decode_ldm() {
+        // LDMIA R0!, {R1, R2} = 0xC806
+        let insn = decode(0xC806, None).unwrap();
+        assert_eq!(
+            insn,
+            DecodedInsn::Ldm {
+                rn: 0,
+                register_list: 0x06
+            }
+        );
     }
 
     #[test]

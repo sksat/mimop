@@ -237,3 +237,4 @@ fixture_test!(exec_cmp, "cmp.toml");
 fixture_test!(exec_logic, "logic.toml");
 fixture_test!(exec_shift, "shift.toml");
 fixture_test!(exec_extend, "extend.toml");
+fixture_test!(exec_load_store, "load_store.toml");

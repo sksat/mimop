@@ -1,0 +1,383 @@
+# Load/Store instructions (Cortex-M33 Thumb-16)
+# Memory region 0x20000000..0x20042000 (264 KB) is mapped by the test harness.
+# Tests use addresses inside that region.
+
+# LDR Rt, [Rn, #imm5*4] — word load
+[[test]]
+name = "LDR R0, [R1, #0]"
+instruction = [0x6808]
+[test.initial]
+pc = 0x20000000
+r1 = 0x20000100
+[[test.initial.memory]]
+address = 0x20000100
+data = "EFBEADDE"  # little-endian 0xDEADBEEF
+[test.expected]
+r0 = 0xDEADBEEF
+pc = 0x20000002
+
+[[test]]
+name = "LDR R0, [R1, #8]"
+description = "LDR with imm5=2, byte offset = 8"
+instruction = [0x6888]
+[test.initial]
+pc = 0x20000000
+r1 = 0x20000100
+[[test.initial.memory]]
+address = 0x20000108
+data = "78563412"  # 0x12345678
+[test.expected]
+r0 = 0x12345678
+pc = 0x20000002
+
+# STR Rt, [Rn, #imm5*4] — word store
+[[test]]
+name = "STR R0, [R1, #4]"
+instruction = [0x6048]
+[test.initial]
+pc = 0x20000000
+r0 = 0xCAFEBABE
+r1 = 0x20000200
+[test.expected]
+pc = 0x20000002
+[[test.expected.memory]]
+address = 0x20000204
+data = "BEBAFECA"
+
+# LDRB Rt, [Rn, #imm5] — byte load (zero-extend)
+[[test]]
+name = "LDRB R0, [R1, #2]"
+instruction = [0x7888]
+[test.initial]
+pc = 0x20000000
+r1 = 0x20000300
+[[test.initial.memory]]
+address = 0x20000302
+data = "FF"
+[test.expected]
+r0 = 0x000000FF
+pc = 0x20000002
+
+# STRB Rt, [Rn, #imm5] — byte store
+[[test]]
+name = "STRB R0, [R1, #0]"
+instruction = [0x7008]
+[test.initial]
+pc = 0x20000000
+r0 = 0xDEADBE42
+r1 = 0x20000400
+[test.expected]
+pc = 0x20000002
+[[test.expected.memory]]
+address = 0x20000400
+data = "42"
+
+# LDRH Rt, [Rn, #imm5*2]
+[[test]]
+name = "LDRH R0, [R1, #2]"
+instruction = [0x8848]
+[test.initial]
+pc = 0x20000000
+r1 = 0x20000500
+[[test.initial.memory]]
+address = 0x20000502
+data = "34F2"  # LE 0xF234
+[test.expected]
+r0 = 0x0000F234
+pc = 0x20000002
+
+# STRH Rt, [Rn, #imm5*2]
+[[test]]
+name = "STRH R0, [R1, #0]"
+instruction = [0x8008]
+[test.initial]
+pc = 0x20000000
+r0 = 0xFFFF1234
+r1 = 0x20000600
+[test.expected]
+pc = 0x20000002
+[[test.expected.memory]]
+address = 0x20000600
+data = "3412"
+
+# LDR Rt, [Rn, Rm] — register offset
+[[test]]
+name = "LDR R0, [R1, R2]"
+instruction = [0x5888]
+[test.initial]
+pc = 0x20000000
+r1 = 0x20000700
+r2 = 0x10
+[[test.initial.memory]]
+address = 0x20000710
+data = "EFBEADDE"
+[test.expected]
+r0 = 0xDEADBEEF
+pc = 0x20000002
+
+# LDRSB Rt, [Rn, Rm] — sign-extended byte
+[[test]]
+name = "LDRSB negative"
+instruction = [0x5688]
+[test.initial]
+pc = 0x20000000
+r1 = 0x20000800
+r2 = 0
+[[test.initial.memory]]
+address = 0x20000800
+data = "80"  # -128
+[test.expected]
+r0 = 0xFFFFFF80
+pc = 0x20000002
+
+# LDRSH Rt, [Rn, Rm] — sign-extended halfword
+[[test]]
+name = "LDRSH negative"
+instruction = [0x5E88]
+[test.initial]
+pc = 0x20000000
+r1 = 0x20000900
+r2 = 0
+[[test.initial.memory]]
+address = 0x20000900
+data = "0080"  # LE 0x8000
+[test.expected]
+r0 = 0xFFFF8000
+pc = 0x20000002
+
+# LDR Rt, [SP, #imm8*4]
+[[test]]
+name = "LDR R0, [SP, #0]"
+instruction = [0x9800]
+[test.initial]
+pc = 0x20000000
+sp = 0x20000A00
+[[test.initial.memory]]
+address = 0x20000A00
+data = "21436587"  # LE 0x87654321
+[test.expected]
+r0 = 0x87654321
+pc = 0x20000002
+
+# STR Rt, [SP, #imm8*4]
+[[test]]
+name = "STR R0, [SP, #8]"
+instruction = [0x9002]
+[test.initial]
+pc = 0x20000000
+r0 = 0x11223344
+sp = 0x20000B00
+[test.expected]
+pc = 0x20000002
+[[test.expected.memory]]
+address = 0x20000B08
+data = "44332211"
+
+# LDR Rt, [PC, #imm8*4] — literal / PC-relative
+[[test]]
+name = "LDR R0, [PC, #0]"
+description = "Literal load reads from (pc + 4) & !3"
+instruction = [0x4800]
+[test.initial]
+pc = 0x20000000
+[[test.initial.memory]]
+address = 0x20000004
+data = "44332211"
+[test.expected]
+r0 = 0x11223344
+pc = 0x20000002
+
+# LDR literal with non-zero imm8 and pc mis-aligned to 4 — verifies (pc+4) & !3
+[[test]]
+name = "LDR R0, [PC, #8] with pc not 4-aligned"
+description = "Base = (0x20000002 + 4) & !3 = 0x20000004, plus 8 = 0x2000000C"
+instruction = [0x4802]
+[test.initial]
+pc = 0x20000002
+[[test.initial.memory]]
+address = 0x2000000C
+data = "EFBEADDE"
+[test.expected]
+r0 = 0xDEADBEEF
+pc = 0x20000004
+
+# ADR Rd, #imm8*4
+[[test]]
+name = "ADR R0, #4"
+description = "Rd = (pc + 4) & !3 + imm8*4"
+instruction = [0xA001]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+r0 = 0x20000008
+pc = 0x20000002
+
+# ADD Rd, SP, #imm8*4
+[[test]]
+name = "ADD R0, SP, #16"
+instruction = [0xA804]
+[test.initial]
+pc = 0x20000000
+sp = 0x20004000
+[test.expected]
+r0 = 0x20004010
+pc = 0x20000002
+
+# ADD SP, SP, #imm7*4
+[[test]]
+name = "ADD SP, #16"
+instruction = [0xB004]
+[test.initial]
+pc = 0x20000000
+sp = 0x20004000
+[test.expected]
+sp = 0x20004010
+pc = 0x20000002
+
+# SUB SP, SP, #imm7*4
+[[test]]
+name = "SUB SP, #8"
+instruction = [0xB082]
+[test.initial]
+pc = 0x20000000
+sp = 0x20004000
+[test.expected]
+sp = 0x20003FF8
+pc = 0x20000002
+
+# PUSH {LR} alone — verifies count = 0 + 1 path
+[[test]]
+name = "PUSH {LR}"
+instruction = [0xB500]
+[test.initial]
+pc = 0x20000000
+sp = 0x2000F000
+lr = 0x12345678
+[test.expected]
+sp = 0x2000EFFC
+pc = 0x20000002
+[[test.expected.memory]]
+address = 0x2000EFFC
+data = "78563412"
+
+# PUSH {R0, R4, LR}
+[[test]]
+name = "PUSH {R0, R4, LR}"
+instruction = [0xB511]
+[test.initial]
+pc = 0x20000000
+r0 = 0xAABBCCDD
+r4 = 0x11223344
+sp = 0x20010000
+lr = 0xDEADBEEF
+[test.expected]
+sp = 0x2000FFF4
+pc = 0x20000002
+[[test.expected.memory]]
+address = 0x2000FFF4
+data = "DDCCBBAA"
+[[test.expected.memory]]
+address = 0x2000FFF8
+data = "44332211"
+[[test.expected.memory]]
+address = 0x2000FFFC
+data = "EFBEADDE"
+
+# POP {R0, R4}
+[[test]]
+name = "POP {R0, R4}"
+instruction = [0xBC11]
+[test.initial]
+pc = 0x20000000
+sp = 0x20020000
+[[test.initial.memory]]
+address = 0x20020000
+data = "78563412"  # → R0
+[[test.initial.memory]]
+address = 0x20020004
+data = "EFBEADDE"  # → R4
+[test.expected]
+r0 = 0x12345678
+r4 = 0xDEADBEEF
+sp = 0x20020008
+pc = 0x20000002
+
+# POP {PC} — branch
+[[test]]
+name = "POP {PC}"
+description = "Pop into PC branches; low bit cleared"
+instruction = [0xBD00]
+[test.initial]
+pc = 0x20000000
+sp = 0x20020100
+[[test.initial.memory]]
+address = 0x20020100
+data = "01003020"  # 0x20300001 — Thumb marker in bit 0
+[test.expected]
+pc = 0x20300000
+sp = 0x20020104
+
+# STMIA Rn!, {register_list}
+[[test]]
+name = "STMIA R0!, {R1, R2, R3}"
+instruction = [0xC00E]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20030000
+r1 = 0x11111111
+r2 = 0x22222222
+r3 = 0x33333333
+[test.expected]
+r0 = 0x2003000C
+pc = 0x20000002
+[[test.expected.memory]]
+address = 0x20030000
+data = "11111111"
+[[test.expected.memory]]
+address = 0x20030004
+data = "22222222"
+[[test.expected.memory]]
+address = 0x20030008
+data = "33333333"
+
+# LDMIA Rn!, {register_list}
+[[test]]
+name = "LDMIA R0!, {R1, R2, R3}"
+instruction = [0xC80E]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20030100
+[[test.initial.memory]]
+address = 0x20030100
+data = "01000000"
+[[test.initial.memory]]
+address = 0x20030104
+data = "02000000"
+[[test.initial.memory]]
+address = 0x20030108
+data = "03000000"
+[test.expected]
+r0 = 0x2003010C
+r1 = 1
+r2 = 2
+r3 = 3
+pc = 0x20000002
+
+# LDMIA where Rn is in the register list — no writeback
+[[test]]
+name = "LDMIA R0!, {R0, R1} (Rn in list, no writeback)"
+description = "If Rn appears in the register list, loaded value wins over writeback"
+instruction = [0xC803]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20030200
+[[test.initial.memory]]
+address = 0x20030200
+data = "78563412"  # → R0 = 0x12345678
+[[test.initial.memory]]
+address = 0x20030204
+data = "EFBEADDE"  # → R1
+[test.expected]
+r0 = 0x12345678
+r1 = 0xDEADBEEF
+pc = 0x20000002
