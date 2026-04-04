@@ -37,18 +37,18 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings -A clippy::too_many_arguments
       - run: cargo test --workspace
       - name: Build RP2040 test firmware ELFs
-        run: make -j -C rp2040/tests/firmware
+        run: make -j -C soc/rp2040/tests/firmware
       - name: Build AVR test firmware ELFs
-        run: make -j -C atmega328p/tests/firmware
+        run: make -j -C soc/atmega328p/tests/firmware
       - uses: actions/upload-artifact@v7.0.0
         with:
           name: test-firmware
-          path: rp2040/tests/firmware/*.elf
+          path: soc/rp2040/tests/firmware/*.elf
           retention-days: 1
       - uses: actions/upload-artifact@v7.0.0
         with:
           name: test-firmware-avr
-          path: atmega328p/tests/firmware/*.elf
+          path: soc/atmega328p/tests/firmware/*.elf
           retention-days: 1
 
   wasm-build:
@@ -130,7 +130,7 @@ jobs:
       - uses: actions/download-artifact@v8.0.1
         with:
           name: test-firmware
-          path: rp2040/tests/firmware
+          path: soc/rp2040/tests/firmware
       - name: Install Playwright browsers
         run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:e2e
