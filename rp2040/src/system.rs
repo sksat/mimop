@@ -960,8 +960,13 @@ impl Rp2040System {
     /// Set circuit-level GPIO input (from external circuit runtime).
     /// This is a separate layer from external_gpio_input (test/CLI) and
     /// board_gpio_input (fixed wiring). All three are OR-merged.
-    pub fn set_circuit_gpio_input(&mut self, value: u32) {
-        self.circuit_gpio_input = value;
+    pub fn set_circuit_gpio_input(&mut self, value: u64) {
+        debug_assert!(
+            value <= u32::MAX as u64,
+            "RP2040 has 30 GPIO pins; bits above 31 are invalid (got {:#x})",
+            value
+        );
+        self.circuit_gpio_input = value as u32;
         self.refresh_gpio_input();
     }
 

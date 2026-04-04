@@ -212,7 +212,7 @@ impl XiaoRp2040System {
         let mut circuit = ExternalCircuit::new(graph)?;
         let input = circuit.compute_gpio_input();
         self.system.set_circuit_gpio_input(input);
-        circuit.propagate_output(self.system.pin_levels());
+        circuit.propagate_output(u64::from(self.system.pin_levels()));
         self.circuit = Some(circuit);
         Ok(())
     }
@@ -277,7 +277,7 @@ impl XiaoRp2040System {
     pub fn step_one(&mut self) -> Option<Tick> {
         let tick = self.system.step_one();
         if let Some(circuit) = &mut self.circuit {
-            circuit.propagate_output(self.system.pin_levels());
+            circuit.propagate_output(u64::from(self.system.pin_levels()));
         }
         tick
     }
@@ -374,11 +374,12 @@ impl essiun_core::board::BoardSystem for XiaoRp2040System {
     }
 
     fn gpio_output_state(&self) -> essiun_core::board::GpioSnapshot {
-        essiun_core::board::GpioSnapshot {
+        essiun_core::board::GpioSnapshot::<u32> {
             output: self.system.resolved_gpio.out(),
             output_enable: self.system.resolved_gpio.oe(),
             pin_count: 30,
         }
+        .into()
     }
 
     fn debug_summary(&self) -> String {

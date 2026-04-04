@@ -109,6 +109,14 @@ pub fn parse_hex_u32(s: &str) -> Result<u32, String> {
     u32::from_str_radix(s, 16).map_err(|e| format!("invalid hex value: {}", e))
 }
 
+pub fn parse_hex_u64(s: &str) -> Result<u64, String> {
+    let s = s
+        .strip_prefix("0x")
+        .or_else(|| s.strip_prefix("0X"))
+        .unwrap_or(s);
+    u64::from_str_radix(s, 16).map_err(|e| format!("invalid hex value: {}", e))
+}
+
 /// Device state snapshot for CLI output.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeviceStateSnapshot {
@@ -128,8 +136,8 @@ pub struct CircuitDeviceInfo {
 pub struct RunResult {
     pub uart0_tx: Vec<u8>,
     pub uart1_tx: Vec<u8>,
-    pub gpio_out: u32,
-    pub gpio_oe: u32,
+    pub gpio_out: u64,
+    pub gpio_oe: u64,
     pub halted: bool,
     pub halt_reason: Option<String>,
     pub final_tick: Tick,
@@ -407,8 +415,8 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
         return Ok(RunResult {
             uart0_tx: Vec::new(),
             uart1_tx: Vec::new(),
-            gpio_out: final_soc.resolved_gpio.out(),
-            gpio_oe: final_soc.resolved_gpio.oe(),
+            gpio_out: u64::from(final_soc.resolved_gpio.out()),
+            gpio_oe: u64::from(final_soc.resolved_gpio.oe()),
             halted: final_soc.is_halted(),
             halt_reason: final_soc.halt_reason().map(|s| s.to_string()),
             final_tick: final_soc.current_tick,
@@ -537,8 +545,8 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
         RunResult {
             uart0_tx: soc.uart0.drain_tx(),
             uart1_tx: soc.uart1.drain_tx(),
-            gpio_out: soc.resolved_gpio.out(),
-            gpio_oe: soc.resolved_gpio.oe(),
+            gpio_out: u64::from(soc.resolved_gpio.out()),
+            gpio_oe: u64::from(soc.resolved_gpio.oe()),
             halted: soc.is_halted(),
             halt_reason: soc.halt_reason().map(|s| s.to_string()),
             final_tick: soc.current_tick,
@@ -921,8 +929,8 @@ fn run_gdb_server(sys: Rp2040System, port: u16) -> Result<RunResult, String> {
             Ok(RunResult {
                 uart0_tx: Vec::new(),
                 uart1_tx: Vec::new(),
-                gpio_out: soc.resolved_gpio.out(),
-                gpio_oe: soc.resolved_gpio.oe(),
+                gpio_out: u64::from(soc.resolved_gpio.out()),
+                gpio_oe: u64::from(soc.resolved_gpio.oe()),
                 halted: soc.is_halted(),
                 halt_reason: soc.halt_reason().map(|s| s.to_string()),
                 final_tick: soc.current_tick,

@@ -61,12 +61,12 @@ impl ExternalCircuit {
     ///
     /// For each pressed button, sets the corresponding GPIO bit to 1.
     /// Unpressed buttons contribute 0 (no effect on the OR-merged input).
-    pub fn compute_gpio_input(&self) -> u32 {
-        let mut mask: u32 = 0;
+    pub fn compute_gpio_input(&self) -> u64 {
+        let mut mask: u64 = 0;
         for (idx, state) in self.device_states.iter().enumerate() {
             if let DeviceState::PushButton { pressed: true } = state {
                 if let Some(gpio) = self.table.device_driver_gpio(idx) {
-                    mask |= 1u32 << gpio;
+                    mask |= 1u64 << gpio;
                 }
             }
         }
@@ -77,7 +77,7 @@ impl ExternalCircuit {
     ///
     /// For each GPIO with observer entries (e.g., LEDs), reads the
     /// corresponding bit from `pin_levels` and updates the device state.
-    pub fn propagate_output(&mut self, pin_levels: u32) {
+    pub fn propagate_output(&mut self, pin_levels: u64) {
         for gpio in 0..(self.table.gpio_count() as u8) {
             let bit = (pin_levels >> gpio) & 1 != 0;
             for entry in self.table.observers(gpio) {
@@ -211,7 +211,7 @@ mod tests {
     fn button_press_sets_gpio_bit() {
         let mut c = make_led_button_circuit();
         c.set_button(1, true).unwrap();
-        assert_eq!(c.compute_gpio_input(), 1u32 << 15);
+        assert_eq!(c.compute_gpio_input(), 1u64 << 15);
     }
 
     #[test]
@@ -227,14 +227,14 @@ mod tests {
     #[test]
     fn propagate_output_turns_led_on() {
         let mut c = make_led_button_circuit();
-        c.propagate_output(1u32 << 25); // GPIO25 high
+        c.propagate_output(1u64 << 25); // GPIO25 high
         assert_eq!(c.led_on(0), Ok(true));
     }
 
     #[test]
     fn propagate_output_turns_led_off() {
         let mut c = make_led_button_circuit();
-        c.propagate_output(1u32 << 25); // on
+        c.propagate_output(1u64 << 25); // on
         c.propagate_output(0); // off
         assert_eq!(c.led_on(0), Ok(false));
     }
@@ -242,7 +242,7 @@ mod tests {
     #[test]
     fn propagate_output_unrelated_gpio_no_effect() {
         let mut c = make_led_button_circuit();
-        c.propagate_output(1u32 << 10); // GPIO10, not connected
+        c.propagate_output(1u64 << 10); // GPIO10, not connected
         assert_eq!(c.led_on(0), Ok(false));
     }
 
@@ -256,11 +256,11 @@ mod tests {
         };
         let mut c = ExternalCircuit::new(&g).unwrap();
         c.set_button(0, true).unwrap();
-        assert_eq!(c.compute_gpio_input(), 1u32 << 10);
+        assert_eq!(c.compute_gpio_input(), 1u64 << 10);
         c.set_button(1, true).unwrap();
-        assert_eq!(c.compute_gpio_input(), (1u32 << 10) | (1u32 << 20));
+        assert_eq!(c.compute_gpio_input(), (1u64 << 10) | (1u64 << 20));
         c.set_button(0, false).unwrap();
-        assert_eq!(c.compute_gpio_input(), 1u32 << 20);
+        assert_eq!(c.compute_gpio_input(), 1u64 << 20);
     }
 
     #[test]
@@ -270,7 +270,7 @@ mod tests {
             connections: vec![conn(25, 0, "anode"), conn(25, 1, "anode")],
         };
         let mut c = ExternalCircuit::new(&g).unwrap();
-        c.propagate_output(1u32 << 25);
+        c.propagate_output(1u64 << 25);
         assert_eq!(c.led_on(0), Ok(true));
         assert_eq!(c.led_on(1), Ok(true));
     }

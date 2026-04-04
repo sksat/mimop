@@ -97,11 +97,12 @@ impl BoardSystem for ArduinoUnoSystem {
     }
 
     fn gpio_output_state(&self) -> GpioSnapshot {
-        GpioSnapshot {
+        GpioSnapshot::<u32> {
             output: self.system.gpio.output_bitmask(),
             output_enable: self.system.gpio.output_enable_bitmask(),
             pin_count: 23,
         }
+        .into()
     }
 
     fn debug_summary(&self) -> String {

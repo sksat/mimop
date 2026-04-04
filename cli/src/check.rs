@@ -21,8 +21,8 @@ pub struct CheckArgs {
     pub expect_reg: Vec<RegExpect>,
 
     /// Assert GPIO output register value (hex)
-    #[arg(long, value_parser = super::run::parse_hex_u32)]
-    pub expect_gpio_out: Option<u32>,
+    #[arg(long, value_parser = super::run::parse_hex_u64)]
+    pub expect_gpio_out: Option<u64>,
 
     /// Expect the system to halt
     #[arg(long)]

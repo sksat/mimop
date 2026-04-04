@@ -71,14 +71,29 @@ pub struct LoadResult {
 /// GPIO output state snapshot. MCU pin number-based bitmask.
 ///
 /// Board pin numbers (D0-D13, etc.) are mapped by the board crate.
+///
+/// Generic over the bitmask type `T`. SoCs with <=32 pins (RP2040, ATmega328P)
+/// use `GpioSnapshot<u32>` internally and convert to `GpioSnapshot<u64>` at the
+/// `BoardSystem` trait boundary. SoCs with >32 pins (RP2350: 48 GPIO) use
+/// `GpioSnapshot<u64>` directly.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GpioSnapshot {
+pub struct GpioSnapshot<T = u64> {
     /// Output value bitmask (bit N = GPIO N output level).
-    pub output: u32,
+    pub output: T,
     /// Output enable bitmask (bit N = GPIO N is output mode).
-    pub output_enable: u32,
-    /// Number of GPIO pins on this SoC. RP2040: 30, ATmega328P: 23.
+    pub output_enable: T,
+    /// Number of GPIO pins on this SoC. RP2040: 30, RP2350: 48, ATmega328P: 23.
     pub pin_count: u8,
+}
+
+impl From<GpioSnapshot<u32>> for GpioSnapshot<u64> {
+    fn from(s: GpioSnapshot<u32>) -> Self {
+        Self {
+            output: u64::from(s.output),
+            output_enable: u64::from(s.output_enable),
+            pin_count: s.pin_count,
+        }
+    }
 }
 
 /// Board control API for external input injection.
