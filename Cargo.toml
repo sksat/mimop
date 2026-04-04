@@ -6,6 +6,7 @@ members = [
     "circuit",
     "cli",
     "core",
+    "peripheral-ip",
     "rp-pico",
     "rp2040",
     "testkit",

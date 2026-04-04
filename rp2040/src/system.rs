@@ -15,7 +15,7 @@ use crate::pio::block::PioBlock;
 use crate::sio::{GpioState, Sio};
 use crate::stubs::{ClocksStub, IoBank0, StubPeripheral};
 use crate::timer::Timer;
-use crate::uart::Uart;
+use crate::uart::{UART_SIZE, UART0_BASE, UART1_BASE, Uart};
 
 /// Boot parameters saved from `load_elf()` for debugger reset.
 #[derive(Debug, Clone)]
@@ -1130,12 +1130,12 @@ impl Rp2040System {
             return Some(self.timer.debug_read(self.current_tick, addr - 0x40054000));
         }
         // UART0 (0x40034000) — read() is already non-destructive (peeks FIFO)
-        if (0x40034000..0x40035000).contains(&addr) {
-            return Some(self.uart0.read(addr - 0x40034000));
+        if (UART0_BASE..UART0_BASE + UART_SIZE).contains(&addr) {
+            return Some(self.uart0.read(addr - UART0_BASE));
         }
         // UART1 (0x40038000)
-        if (0x40038000..0x40039000).contains(&addr) {
-            return Some(self.uart1.read(addr - 0x40038000));
+        if (UART1_BASE..UART1_BASE + UART_SIZE).contains(&addr) {
+            return Some(self.uart1.read(addr - UART1_BASE));
         }
         // IO_BANK0
         if self.io_bank0.contains(addr) {
@@ -1609,16 +1609,16 @@ impl<'a> DmaBus<'a> {
             return Some(self.timer.read(self.current_tick, addr - 0x40054000));
         }
         // UART0
-        if (0x40034000..0x40035000).contains(&addr) {
-            let offset = addr - 0x40034000;
+        if (UART0_BASE..UART0_BASE + UART_SIZE).contains(&addr) {
+            let offset = addr - UART0_BASE;
             if offset == 0x000 {
                 return Some(self.uart0.read_dr());
             }
             return Some(self.uart0.read(offset));
         }
         // UART1
-        if (0x40038000..0x40039000).contains(&addr) {
-            let offset = addr - 0x40038000;
+        if (UART1_BASE..UART1_BASE + UART_SIZE).contains(&addr) {
+            let offset = addr - UART1_BASE;
             if offset == 0x000 {
                 return Some(self.uart1.read_dr());
             }
@@ -1673,8 +1673,8 @@ impl<'a> DmaBus<'a> {
             return true;
         }
         // UART0
-        if (0x40034000..0x40035000).contains(&addr) {
-            let offset = addr - 0x40034000;
+        if (UART0_BASE..UART0_BASE + UART_SIZE).contains(&addr) {
+            let offset = addr - UART0_BASE;
             let effective = if write_kind == WriteKind::Normal {
                 value
             } else {
@@ -1684,8 +1684,8 @@ impl<'a> DmaBus<'a> {
             return true;
         }
         // UART1
-        if (0x40038000..0x40039000).contains(&addr) {
-            let offset = addr - 0x40038000;
+        if (UART1_BASE..UART1_BASE + UART_SIZE).contains(&addr) {
+            let offset = addr - UART1_BASE;
             let effective = if write_kind == WriteKind::Normal {
                 value
             } else {
@@ -1731,11 +1731,11 @@ impl<'a> DmaBus<'a> {
 
     fn route_write_native(&mut self, address: u32, value: u32) -> bool {
         let addr = strip_apb_alias(address);
-        if addr == 0x40034000 {
+        if addr == UART0_BASE {
             self.uart0.write(0x000, value);
             return true;
         }
-        if addr == 0x40038000 {
+        if addr == UART1_BASE {
             self.uart1.write(0x000, value);
             return true;
         }
@@ -1800,12 +1800,12 @@ impl<'a> SystemBus<'a> {
     fn route_write_native(&mut self, address: u32, value: u32) -> bool {
         let addr = strip_apb_alias(address);
         // UART0 DR (0x40034000)
-        if addr == 0x40034000 {
+        if addr == UART0_BASE {
             self.uart0.write(0x000, value);
             return true;
         }
         // UART1 DR (0x40038000)
-        if addr == 0x40038000 {
+        if addr == UART1_BASE {
             self.uart1.write(0x000, value);
             return true;
         }
@@ -1860,16 +1860,16 @@ impl<'a> SystemBus<'a> {
             return Some(self.timer.read(self.current_tick, addr - 0x40054000));
         }
         // UART0 (0x40034000, 4KB block)
-        if (0x40034000..0x40035000).contains(&addr) {
-            let offset = addr - 0x40034000;
+        if (UART0_BASE..UART0_BASE + UART_SIZE).contains(&addr) {
+            let offset = addr - UART0_BASE;
             if offset == 0x000 {
                 return Some(self.uart0.read_dr());
             }
             return Some(self.uart0.read(offset));
         }
         // UART1 (0x40038000, 4KB block)
-        if (0x40038000..0x40039000).contains(&addr) {
-            let offset = addr - 0x40038000;
+        if (UART1_BASE..UART1_BASE + UART_SIZE).contains(&addr) {
+            let offset = addr - UART1_BASE;
             if offset == 0x000 {
                 return Some(self.uart1.read_dr());
             }
@@ -1945,8 +1945,8 @@ impl<'a> SystemBus<'a> {
             return true;
         }
         // UART0 (0x40034000, 4KB block)
-        if (0x40034000..0x40035000).contains(&addr) {
-            let offset = addr - 0x40034000;
+        if (UART0_BASE..UART0_BASE + UART_SIZE).contains(&addr) {
+            let offset = addr - UART0_BASE;
             let effective = if write_kind == WriteKind::Normal {
                 value
             } else {
@@ -1956,8 +1956,8 @@ impl<'a> SystemBus<'a> {
             return true;
         }
         // UART1 (0x40038000, 4KB block)
-        if (0x40038000..0x40039000).contains(&addr) {
-            let offset = addr - 0x40038000;
+        if (UART1_BASE..UART1_BASE + UART_SIZE).contains(&addr) {
+            let offset = addr - UART1_BASE;
             let effective = if write_kind == WriteKind::Normal {
                 value
             } else {
