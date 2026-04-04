@@ -275,6 +275,7 @@ impl std::ops::Index<&str> for SnapshotRecorder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cpu::state::Registers;
 
     #[test]
     fn capture_records_cpu_state() {
@@ -399,9 +400,12 @@ mod tests {
     #[test]
     fn cpu_snapshot_sp_follows_mode() {
         let mut cpu = CpuState {
-            sp_main: 0x20040000,
-            sp_process: 0x20030000,
-            control: 0x02, // SPSEL=1
+            reg: Registers {
+                sp_main: 0x20040000,
+                sp_process: 0x20030000,
+                control: 0x02, // SPSEL=1
+                ..Default::default()
+            },
             ..Default::default()
         };
         let snap = CpuSnapshot::from(&cpu);

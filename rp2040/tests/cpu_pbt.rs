@@ -111,7 +111,7 @@ mod cpu_alu {
     use super::*;
     use essiun_core::bus::MockBus;
     use essiun_rp2040::cpu::execute::execute_one;
-    use essiun_rp2040::cpu::state::CpuState;
+    use essiun_rp2040::cpu::state::{CpuState, Registers};
 
     const PC: u32 = 0x20000000;
 
@@ -123,8 +123,11 @@ mod cpu_alu {
     fn make() -> (CpuState, MockBus) {
         let bus = MockBus::new(0x20000000, 0x10000);
         let state = CpuState {
-            pc: PC,
-            sp_main: 0x20040000,
+            reg: Registers {
+                pc: PC,
+                sp_main: 0x20040000,
+                ..Default::default()
+            },
             ..Default::default()
         };
         (state, bus)

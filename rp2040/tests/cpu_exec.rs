@@ -1,6 +1,6 @@
 use essiun_core::bus::MockBus;
 use essiun_rp2040::cpu::execute::{CpuError, execute_one};
-use essiun_rp2040::cpu::state::CpuState;
+use essiun_rp2040::cpu::state::{CpuState, Registers};
 use essiun_testkit::cpu_fixture::{self, ApsrFlags, CpuTestCase, load_cpu_tests};
 use std::fs;
 use std::path::Path;
@@ -131,7 +131,10 @@ fn extract_actual(
 /// Run a single test case, returns None on success or Some(error_message) on failure.
 fn run_test_case(tc: &CpuTestCase) -> Result<(), String> {
     let mut state = CpuState {
-        sp_main: 0x20040000, // default SP
+        reg: Registers {
+            sp_main: 0x20040000, // default SP
+            ..Default::default()
+        },
         ..Default::default()
     };
     let mut bus = MockBus::new(BUS_BASE, BUS_SIZE);

@@ -777,10 +777,16 @@ impl Rp2040System {
         }
     }
 
-    /// Public accessor for the physical pin levels after resolve_gpio().
+    /// CPU register snapshot (core 0) for CLI/debug output.
+    pub fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
+        Box::new(self.core0.cpu.reg.clone())
+    }
+
+    /// Physical pin levels after resolve_gpio().
     ///
     /// This is the canonical view of pin state that external circuit layers
     /// should use (rather than re-deriving from resolved_gpio fields).
+    /// Output-enabled pins see driven value, input pins see external.
     pub fn pin_levels(&self) -> u32 {
         self.gpio_pin_level()
     }

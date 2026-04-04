@@ -766,6 +766,7 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cpu::state::Registers;
     use essiun_core::bus::MockBus;
 
     fn setup(pc: u32, instructions: &[u16]) -> (CpuState, MockBus) {
@@ -775,8 +776,11 @@ mod tests {
             bus.load(addr, &hw.to_le_bytes());
         }
         let state = CpuState {
-            pc,
-            sp_main: 0x20040000,
+            reg: Registers {
+                pc,
+                sp_main: 0x20040000,
+                ..Default::default()
+            },
             ..Default::default()
         };
         (state, bus)

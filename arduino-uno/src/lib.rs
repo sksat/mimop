@@ -112,6 +112,15 @@ impl BoardSystem for ArduinoUnoSystem {
     fn profile_json(&self) -> String {
         "{}".to_string()
     }
+
+    fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
+        Box::new(essiun_atmega328p::cpu::registers::Snapshot {
+            r: self.system.cpu.r,
+            sp: self.system.cpu.sp,
+            pc: self.system.cpu.pc,
+            sreg: self.system.cpu.sreg,
+        })
+    }
 }
 
 impl BoardControl for ArduinoUnoSystem {

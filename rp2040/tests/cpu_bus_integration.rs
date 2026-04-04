@@ -1,12 +1,15 @@
 use essiun_core::bus::BusAccessor;
 use essiun_rp2040::bus::{MasterId, SimpleBus};
 use essiun_rp2040::cpu::execute::execute_one;
-use essiun_rp2040::cpu::state::CpuState;
+use essiun_rp2040::cpu::state::{CpuState, Registers};
 
 fn setup_cpu_bus() -> (CpuState, SimpleBus) {
     let bus = SimpleBus::new();
     let state = CpuState {
-        sp_main: 0x20042000, // top of SRAM
+        reg: Registers {
+            sp_main: 0x20042000, // top of SRAM
+            ..Default::default()
+        },
         ..Default::default()
     };
     (state, bus)

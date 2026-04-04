@@ -107,6 +107,10 @@ impl BoardSystem for XiaoRp2350System {
     fn profile_json(&self) -> String {
         "{}".to_string()
     }
+
+    fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
+        todo!("RP2350 CPU registers not yet implemented (Phase R-1)")
+    }
 }
 
 impl BoardControl for XiaoRp2350System {

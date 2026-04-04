@@ -480,6 +480,10 @@ impl essiun_core::board::BoardSystem for PicoSystem {
     fn profile_json(&self) -> String {
         self.system.profile.to_json()
     }
+
+    fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
+        self.system.cpu_registers()
+    }
 }
 
 impl essiun_core::board::BoardControl for PicoSystem {

@@ -50,15 +50,17 @@ impl Apsr {
     }
 }
 
-/// Cortex-M0+ CPU register state.
+/// Cortex-M0+ register file.
 ///
-/// Register layout:
+/// Pure register state — no execution control. Owned by `CpuState`.
+///
+/// Layout:
 /// - `r[0..=12]`: General-purpose registers R0-R12
-/// - SP is stored separately as MSP/PSP; `sp()` returns the active one
+/// - SP is stored as MSP/PSP; `sp()` returns the active one based on CONTROL.SPSEL and mode
 /// - `lr`: Link Register (R14)
 /// - `pc`: Program Counter (R15) — stores current instruction address
 #[derive(Debug, Clone)]
-pub struct CpuState {
+pub struct Registers {
     pub r: [u32; 13], // R0-R12
     pub sp_main: u32,
     pub sp_process: u32,
@@ -68,13 +70,9 @@ pub struct CpuState {
     pub primask: bool,
     pub control: u8, // bit 0: nPRIV, bit 1: SPSEL
     pub mode: ExecMode,
-    /// Set by WFE instruction, consumed by system-level handler.
-    pub wfe_requested: bool,
-    /// Set by SEV instruction, consumed by system-level handler.
-    pub sev_requested: bool,
 }
 
-impl Default for CpuState {
+impl Default for Registers {
     fn default() -> Self {
         Self {
             r: [0; 13],
@@ -86,13 +84,11 @@ impl Default for CpuState {
             primask: false,
             control: 0,
             mode: ExecMode::Thread,
-            wfe_requested: false,
-            sev_requested: false,
         }
     }
 }
 
-impl CpuState {
+impl Registers {
     /// Get the active stack pointer value.
     pub fn sp(&self) -> u32 {
         if self.mode == ExecMode::Handler || self.control & 0x02 == 0 {
@@ -113,8 +109,6 @@ impl CpuState {
 
     /// Read a register by number (0-15).
     /// R13 = SP (active), R14 = LR, R15 = PC.
-    /// Note: When reading PC during instruction execution, the architectural
-    /// value is `pc + 4`. Use `architectural_pc()` for that.
     pub fn read_reg(&self, reg: u8) -> u32 {
         match reg {
             0..=12 => self.r[reg as usize],
@@ -126,7 +120,6 @@ impl CpuState {
     }
 
     /// Write a register by number (0-15).
-    /// Writing R15 updates PC (caller must handle Thumb bit if needed).
     pub fn write_reg(&mut self, reg: u8, value: u32) {
         match reg {
             0..=12 => self.r[reg as usize] = value,
@@ -138,19 +131,16 @@ impl CpuState {
     }
 
     /// Architectural PC value: current instruction address + 4.
-    /// This is what ARM defines as the "PC" value when read during execution.
     pub fn architectural_pc(&self) -> u32 {
         self.pc.wrapping_add(4)
     }
 
     /// Base address for PC-relative loads (LDR Rd, [PC, #imm]).
-    /// Equals `architectural_pc() & !3` (word-aligned).
     pub fn literal_base_pc(&self) -> u32 {
         self.architectural_pc() & !3
     }
 
     /// Pack xPSR for exception stacking.
-    /// Bits [31:28] = NZCV, bit [24] = T (Thumb, always 1 on M0+).
     pub fn xpsr(&self) -> u32 {
         self.apsr.to_xpsr_bits() | (1 << 24) // T bit always set
     }
@@ -158,6 +148,97 @@ impl CpuState {
     /// Restore APSR from xPSR value (exception unstacking).
     pub fn restore_xpsr(&mut self, xpsr: u32) {
         self.apsr = Apsr::from_xpsr_bits(xpsr);
+    }
+}
+
+// --- board::Registers trait implementation ---
+
+const REG_NAMES: [&str; 13] = [
+    "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12",
+];
+
+impl essiun_core::board::Registers for Registers {
+    fn get(&self, name: &str) -> Option<essiun_core::board::RegValue> {
+        use essiun_core::board::RegValue;
+        let name = name.to_ascii_lowercase();
+        match name.as_str() {
+            "sp" | "r13" => Some(RegValue::U32(self.sp())),
+            "lr" | "r14" => Some(RegValue::U32(self.lr)),
+            "pc" | "r15" => Some(RegValue::U32(self.pc)),
+            "xpsr" => Some(RegValue::U32(self.xpsr())),
+            _ => {
+                let idx = name.strip_prefix('r')?.parse::<usize>().ok()?;
+                if idx < 13 {
+                    Some(RegValue::U32(self.r[idx]))
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    fn iter_entries(&self) -> Vec<essiun_core::board::RegEntry> {
+        use essiun_core::board::{RegEntry, RegValue};
+        let mut entries = Vec::with_capacity(17);
+        for (i, name) in REG_NAMES.iter().enumerate() {
+            entries.push(RegEntry {
+                name,
+                value: RegValue::U32(self.r[i]),
+            });
+        }
+        entries.push(RegEntry {
+            name: "sp",
+            value: RegValue::U32(self.sp()),
+        });
+        entries.push(RegEntry {
+            name: "lr",
+            value: RegValue::U32(self.lr),
+        });
+        entries.push(RegEntry {
+            name: "pc",
+            value: RegValue::U32(self.pc),
+        });
+        entries.push(RegEntry {
+            name: "xpsr",
+            value: RegValue::U32(self.xpsr()),
+        });
+        entries
+    }
+
+    fn arch_name(&self) -> &'static str {
+        "ARM"
+    }
+
+    fn pc_byte_addr(&self) -> u32 {
+        self.pc
+    }
+}
+
+/// Cortex-M0+ CPU state.
+///
+/// Contains the register file (`reg`) plus execution control state.
+#[derive(Debug, Clone, Default)]
+pub struct CpuState {
+    /// Register file.
+    pub reg: Registers,
+    /// Set by WFE instruction, consumed by system-level handler.
+    pub wfe_requested: bool,
+    /// Set by SEV instruction, consumed by system-level handler.
+    pub sev_requested: bool,
+}
+
+// Convenience delegation: CpuState proxies all register access to self.reg.
+// This allows existing code to call cpu.r, cpu.pc etc. through Deref.
+impl std::ops::Deref for CpuState {
+    type Target = Registers;
+    fn deref(&self) -> &Registers {
+        &self.reg
+    }
+}
+
+impl std::ops::DerefMut for CpuState {
+    fn deref_mut(&mut self) -> &mut Registers {
+        &mut self.reg
     }
 }
 
@@ -177,36 +258,30 @@ mod tests {
     // Thread mode defaults to MSP (SPSEL=0)
     #[test]
     fn sp_uses_msp_in_thread_default() {
-        let s = CpuState {
-            sp_main: 0x20040000,
-            sp_process: 0x20030000,
-            ..Default::default()
-        };
+        let mut s = CpuState::default();
+        s.reg.sp_main = 0x20040000;
+        s.reg.sp_process = 0x20030000;
         assert_eq!(s.sp(), 0x20040000);
     }
 
     // Thread mode with SPSEL=1 uses PSP
     #[test]
     fn sp_uses_psp_when_spsel_set() {
-        let s = CpuState {
-            sp_main: 0x20040000,
-            sp_process: 0x20030000,
-            control: 0x02, // SPSEL=1
-            ..Default::default()
-        };
+        let mut s = CpuState::default();
+        s.reg.sp_main = 0x20040000;
+        s.reg.sp_process = 0x20030000;
+        s.reg.control = 0x02;
         assert_eq!(s.sp(), 0x20030000);
     }
 
     // Handler mode always uses MSP, even when SPSEL=1
     #[test]
     fn sp_uses_msp_in_handler_regardless_of_spsel() {
-        let s = CpuState {
-            sp_main: 0x20040000,
-            sp_process: 0x20030000,
-            control: 0x02, // SPSEL=1
-            mode: ExecMode::Handler,
-            ..Default::default()
-        };
+        let mut s = CpuState::default();
+        s.reg.sp_main = 0x20040000;
+        s.reg.sp_process = 0x20030000;
+        s.reg.control = 0x02;
+        s.reg.mode = ExecMode::Handler;
         assert_eq!(s.sp(), 0x20040000);
     }
 
@@ -226,37 +301,28 @@ mod tests {
         assert_eq!(s.read_reg(15), 0x1000);
     }
 
-    // architectural_pc() = current PC + 4 (ARMv6-M reads PC as instruction address + 4)
     #[test]
     fn architectural_pc_is_plus_4() {
-        let s = CpuState {
-            pc: 0x20000000,
-            ..Default::default()
-        };
+        let mut s = CpuState::default();
+        s.reg.pc = 0x20000000;
         assert_eq!(s.architectural_pc(), 0x20000004);
     }
 
-    // LDR literal uses (PC+4) & ~3 as base: halfword-aligned PC still yields word-aligned base
     #[test]
     fn literal_base_pc_is_word_aligned() {
-        let s = CpuState {
-            pc: 0x20000002,
-            ..Default::default()
-        };
-        assert_eq!(s.literal_base_pc(), 0x20000004); // (0x20000006) & !3 = 0x20000004
+        let mut s = CpuState::default();
+        s.reg.pc = 0x20000002;
+        assert_eq!(s.literal_base_pc(), 0x20000004);
     }
 
-    // xpsr() packs APSR flags + T-bit; restore_xpsr() unpacks them back
     #[test]
     fn xpsr_roundtrip() {
-        let mut s = CpuState {
-            apsr: Apsr {
-                n: true,
-                z: false,
-                c: true,
-                v: false,
-            },
-            ..Default::default()
+        let mut s = CpuState::default();
+        s.reg.apsr = Apsr {
+            n: true,
+            z: false,
+            c: true,
+            v: false,
         };
         let xpsr = s.xpsr();
         assert_eq!(xpsr & (1 << 31), 1 << 31); // N
@@ -265,8 +331,7 @@ mod tests {
         assert_eq!(xpsr & (1 << 28), 0); // V
         assert_eq!(xpsr & (1 << 24), 1 << 24); // T
 
-        // Clear APSR then restore from packed xPSR — flags should be recovered
-        s.apsr = Apsr::default();
+        s.reg.apsr = Apsr::default();
         s.restore_xpsr(xpsr);
         assert!(s.apsr.n);
         assert!(!s.apsr.z);
@@ -274,7 +339,6 @@ mod tests {
         assert!(!s.apsr.v);
     }
 
-    // update_nz sets N/Z from result value, but must preserve C and V
     #[test]
     fn apsr_update_nz() {
         let mut apsr = Apsr {
@@ -284,11 +348,103 @@ mod tests {
         apsr.update_nz(0);
         assert!(apsr.z);
         assert!(!apsr.n);
-        assert!(apsr.c); // preserved
+        assert!(apsr.c);
 
         apsr.update_nz(0x80000000);
         assert!(!apsr.z);
         assert!(apsr.n);
-        assert!(apsr.c); // still preserved
+        assert!(apsr.c);
+    }
+
+    // Deref allows accessing reg fields directly through CpuState
+    #[test]
+    fn deref_access() {
+        let mut s = CpuState::default();
+        s.r[0] = 42; // via DerefMut
+        assert_eq!(s.r[0], 42); // via Deref
+        s.pc = 0x1000;
+        assert_eq!(s.pc, 0x1000);
+    }
+
+    // --- board::Registers trait tests ---
+
+    fn sample_regs() -> Registers {
+        let mut reg = Registers::default();
+        reg.r[0] = 42;
+        reg.r[12] = 0xDEAD;
+        reg.sp_main = 0x2004_0000;
+        reg.lr = 0x0000_0101;
+        reg.pc = 0x1000_0000;
+        reg.apsr = Apsr {
+            n: true,
+            z: true,
+            c: false,
+            v: false,
+        };
+        reg
+    }
+
+    #[test]
+    fn trait_get_gpr() {
+        use essiun_core::board::{RegValue, Registers as _};
+        let reg = sample_regs();
+        assert_eq!(reg.get("r0"), Some(RegValue::U32(42)));
+        assert_eq!(reg.get("r12"), Some(RegValue::U32(0xDEAD)));
+    }
+
+    #[test]
+    fn trait_get_case_insensitive() {
+        use essiun_core::board::{RegValue, Registers as _};
+        let reg = sample_regs();
+        assert_eq!(reg.get("R0"), Some(RegValue::U32(42)));
+        assert_eq!(reg.get("SP"), Some(RegValue::U32(0x2004_0000)));
+        assert_eq!(reg.get("PC"), Some(RegValue::U32(0x1000_0000)));
+    }
+
+    #[test]
+    fn trait_get_aliases() {
+        use essiun_core::board::Registers as _;
+        let reg = sample_regs();
+        assert_eq!(reg.get("r13"), reg.get("sp"));
+        assert_eq!(reg.get("r14"), reg.get("lr"));
+        assert_eq!(reg.get("r15"), reg.get("pc"));
+    }
+
+    #[test]
+    fn trait_get_xpsr() {
+        use essiun_core::board::{RegValue, Registers as _};
+        let reg = sample_regs();
+        let xpsr = reg.xpsr();
+        assert_eq!(reg.get("xpsr"), Some(RegValue::U32(xpsr)));
+    }
+
+    #[test]
+    fn trait_get_unknown() {
+        use essiun_core::board::Registers as _;
+        let reg = sample_regs();
+        assert_eq!(reg.get("x0"), None);
+        assert_eq!(reg.get("sreg"), None);
+        assert_eq!(reg.get("r16"), None);
+    }
+
+    #[test]
+    fn trait_iter_entries_count() {
+        use essiun_core::board::Registers as _;
+        let reg = sample_regs();
+        assert_eq!(reg.iter_entries().len(), 17); // r0-r12 + sp + lr + pc + xpsr
+    }
+
+    #[test]
+    fn trait_pc_byte_addr() {
+        use essiun_core::board::Registers as _;
+        let reg = sample_regs();
+        assert_eq!(reg.pc_byte_addr(), 0x1000_0000);
+    }
+
+    #[test]
+    fn trait_arch_name() {
+        use essiun_core::board::Registers as _;
+        let reg = sample_regs();
+        assert_eq!(reg.arch_name(), "ARM");
     }
 }

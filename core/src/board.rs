@@ -55,6 +55,14 @@ pub trait BoardSystem {
 
     /// Profiling counters as a JSON string. Format is SoC-dependent.
     fn profile_json(&self) -> String;
+
+    /// CPU register snapshot as a trait object.
+    ///
+    /// Each architecture returns its own `Registers` implementation with
+    /// native register widths preserved via `RegValue`. Only called for
+    /// display/assertion (not a hot path). Unimplemented boards should
+    /// use `todo!()` to fail loudly.
+    fn cpu_registers(&self) -> Box<dyn Registers>;
 }
 
 /// Firmware load result. Architecture-independent.
@@ -103,6 +111,87 @@ impl From<GpioSnapshot<u32>> for GpioSnapshot<u64> {
 pub trait BoardControl {
     /// Inject a byte into UART RX. `index` selects the port (same as `drain_uart_tx`).
     fn push_uart_rx(&mut self, index: u8, byte: u8);
+}
+
+/// Register value with preserved width.
+///
+/// Each variant carries the native width of the register:
+/// AVR GPRs are `U8`, AVR SP is `U16`, ARM/RISC-V GPRs are `U32`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegValue {
+    U8(u8),
+    U16(u16),
+    U32(u32),
+}
+
+impl RegValue {
+    /// Widen to u64 for uniform comparison.
+    pub fn as_u64(self) -> u64 {
+        match self {
+            RegValue::U8(v) => u64::from(v),
+            RegValue::U16(v) => u64::from(v),
+            RegValue::U32(v) => u64::from(v),
+        }
+    }
+
+    /// Bit width of the register.
+    pub fn bit_width(self) -> u8 {
+        match self {
+            RegValue::U8(_) => 8,
+            RegValue::U16(_) => 16,
+            RegValue::U32(_) => 32,
+        }
+    }
+
+    /// Maximum value representable by this width.
+    pub fn max_value(self) -> u64 {
+        match self {
+            RegValue::U8(_) => u64::from(u8::MAX),
+            RegValue::U16(_) => u64::from(u16::MAX),
+            RegValue::U32(_) => u64::from(u32::MAX),
+        }
+    }
+}
+
+impl std::fmt::Display for RegValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RegValue::U8(v) => write!(f, "0x{v:02X}"),
+            RegValue::U16(v) => write!(f, "0x{v:04X}"),
+            RegValue::U32(v) => write!(f, "0x{v:08X}"),
+        }
+    }
+}
+
+/// Named register entry for iteration.
+#[derive(Debug, Clone, Copy)]
+pub struct RegEntry {
+    pub name: &'static str,
+    pub value: RegValue,
+}
+
+/// Architecture-independent CPU register access.
+///
+/// Each SoC crate implements this for its own register type (e.g.,
+/// `ArmRegisters`, `AvrRegisters`). The trait provides uniform access
+/// for display and `--expect-reg` assertions without a central enum.
+pub trait Registers: std::fmt::Debug {
+    /// Look up a register by name (case-insensitive).
+    ///
+    /// Returns `None` if the name is not valid for this architecture.
+    fn get(&self, name: &str) -> Option<RegValue>;
+
+    /// Iterate all registers in display order.
+    fn iter_entries(&self) -> Vec<RegEntry>;
+
+    /// Architecture name for display (e.g., "ARM", "AVR", "RISC-V RV32").
+    fn arch_name(&self) -> &'static str;
+
+    /// Program counter as byte address.
+    ///
+    /// AVR converts word address to byte address (pc * 2).
+    /// ARM and RISC-V return the byte address directly.
+    fn pc_byte_addr(&self) -> u32;
 }
 
 /// LED state. Represents board-specific LED configuration.

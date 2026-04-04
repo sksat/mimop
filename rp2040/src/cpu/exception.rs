@@ -160,22 +160,26 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cpu::state::Registers;
     use essiun_core::bus::MockBus;
 
     fn setup_for_irq() -> (CpuState, MockBus, Nvic) {
         let mut bus = MockBus::new(0x20000000, 0x42000);
         let state = CpuState {
-            pc: 0x20001000,
-            sp_main: 0x20040000,
-            r: {
-                let mut r = [0u32; 13];
-                r[0] = 0x11;
-                r[1] = 0x22;
-                r[2] = 0x33;
-                r[3] = 0x44;
-                r
+            reg: Registers {
+                pc: 0x20001000,
+                sp_main: 0x20040000,
+                r: {
+                    let mut r = [0u32; 13];
+                    r[0] = 0x11;
+                    r[1] = 0x22;
+                    r[2] = 0x33;
+                    r[3] = 0x44;
+                    r
+                },
+                lr: 0xAAAA,
+                ..Default::default()
             },
-            lr: 0xAAAA,
             ..Default::default()
         };
 
@@ -264,8 +268,11 @@ mod tests {
     fn nested_irq_preemption() {
         let mut bus = MockBus::new(0x20000000, 0x42000);
         let mut state = CpuState {
-            pc: 0x20001000,
-            sp_main: 0x20040000,
+            reg: Registers {
+                pc: 0x20001000,
+                sp_main: 0x20040000,
+                ..Default::default()
+            },
             ..Default::default()
         };
 
