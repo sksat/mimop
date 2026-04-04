@@ -609,6 +609,17 @@ pub enum DecodedInsn {
         rm: u8,
         shift: u8, // 0..=3 (imm2 LSL amount)
     },
+    /// PC-relative literal load (Thumb-2 32-bit): LDR/LDRB/LDRH/LDRSB/LDRSH
+    /// with Rn=PC. Base address is `Align(pc, 4)` and `imm` is signed.
+    LoadStoreLiteral {
+        op: LoadStoreOp,
+        rt: u8,
+        imm: i32,
+    },
+    /// Preload hint (PLD / PLI). Functionally a NOP on the emulator. Kept
+    /// as an explicit variant so the decoder doesn't silently drop them on
+    /// firmware that emits the hint encodings.
+    PreloadHint,
 
     /// Undefined / not yet decoded instruction.
     Undefined {
@@ -705,7 +716,9 @@ impl DecodedInsn {
             | DecodedInsn::Ubfx { .. }
             | DecodedInsn::Sbfx { .. }
             | DecodedInsn::LoadStoreImm { .. }
-            | DecodedInsn::LoadStoreReg { .. } => 4,
+            | DecodedInsn::LoadStoreReg { .. }
+            | DecodedInsn::LoadStoreLiteral { .. }
+            | DecodedInsn::PreloadHint => 4,
             _ => 2,
         }
     }
@@ -878,21 +891,40 @@ fn decode_load_store_single(hw1: u16, hw2: u16) -> DecodedInsn {
     let rn = (hw1 & 0x0F) as u8;
     let rt = ((hw2 >> 12) & 0x0F) as u8;
 
-    // Rn=15 (PC-relative literal) is a separate decoding path: LDR literal T2
-    // (already handled as LdrLiteral in Step 4 for the 16-bit form). The 32-bit
-    // form has its own encoding space we're not yet decoding here — reject so
-    // we don't silently produce the wrong address for those.
-    if rn == 15 {
+    // Rt=15 with a byte-sized LOAD is the preload hint family (PLD / PLI) —
+    // the encoding re-purposes the load-byte / load-signed-byte space as a
+    // hint by setting Rt to PC. Per ARMv8-M ARM C2.4.88/89, PLD/PLI are only
+    // defined for size=00 (byte). Halfword and word encodings with Rt=15
+    // are reserved, not hints.
+    if rt == 15 && l_bit == 1 && size == 0b00 {
+        return DecodedInsn::PreloadHint;
+    }
+
+    // Any other Rt=15 is reserved (halfword/word load-to-PC is LoadWritePC
+    // which we don't yet support; store-with-Rt=15 is also reserved).
+    if rt == 15 {
         return DecodedInsn::Undefined { halfword: hw1 };
     }
 
-    // Rt=15 is either PLD/PLI (preload hint encodings that re-purpose the
-    // load-word space with Rt=PC) or LoadWritePC. Both need dedicated handling
-    // that Step 9 does not implement. Reject to avoid silently branching to
-    // the loaded word plus 4 on real PC-writing loads.
-    let rt_early = ((hw2 >> 12) & 0x0F) as u8;
-    if rt_early == 15 {
-        return DecodedInsn::Undefined { halfword: hw1 };
+    // Rn=15 is the PC-relative literal form (LDR literal T2). It only applies
+    // to loads — with Rn=PC and L=0 (store) the encoding is reserved.
+    // bit 7 of hw1 is the U (add/subtract) bit for the literal form, and the
+    // hw2 layout is always Rt:imm12 (no PUW, no register form).
+    if rn == 15 {
+        if l_bit == 0 {
+            return DecodedInsn::Undefined { halfword: hw1 };
+        }
+        let op = match (s_bit, size) {
+            (0, 0b10) => LoadStoreOp::Ldr,
+            (0, 0b00) => LoadStoreOp::Ldrb,
+            (0, 0b01) => LoadStoreOp::Ldrh,
+            (1, 0b00) => LoadStoreOp::Ldrsb,
+            (1, 0b01) => LoadStoreOp::Ldrsh,
+            _ => return DecodedInsn::Undefined { halfword: hw1 },
+        };
+        let imm12 = (hw2 & 0x0FFF) as i32;
+        let imm = if u_bit == 1 { imm12 } else { -imm12 };
+        return DecodedInsn::LoadStoreLiteral { op, rt, imm };
     }
 
     // Map (S, size, L) to LoadStoreOp. Only valid combinations are accepted.
@@ -1872,21 +1904,65 @@ mod tests {
     // --- Load/store single rejection paths (Step 9 defensive decoding) ---
 
     #[test]
-    fn decode_ldr_t3_pc_relative_rejected() {
-        // LDR.W Rt, [PC, #imm] would be LDR (literal) T2, which has its own
-        // decoder that Step 9 has not added. Verify it's rejected instead of
-        // silently decoding to the wrong address.
-        // hw1 = 1111_1000_1101_1111 = 0xF8DF (Rn=15)
+    fn decode_ldr_literal_t2_positive() {
+        // LDR.W R0, [PC, #0x100] (U=1): hw1 = 11111000 1 10 1 1111 = 0xF8DF
+        // hw2 = Rt=0 : imm12=0x100 = 0x0100
         let insn = decode(0xF8DF, Some(0x0100)).unwrap();
+        assert_eq!(
+            insn,
+            DecodedInsn::LoadStoreLiteral {
+                op: LoadStoreOp::Ldr,
+                rt: 0,
+                imm: 0x100,
+            }
+        );
+    }
+
+    #[test]
+    fn decode_ldr_literal_t2_negative() {
+        // LDR.W R0, [PC, #-4] (U=0): hw1 = 11111000 0 10 1 1111 = 0xF85F
+        // hw2 = Rt=0 : imm12=4 = 0x0004 → signed imm = -4
+        let insn = decode(0xF85F, Some(0x0004)).unwrap();
+        assert_eq!(
+            insn,
+            DecodedInsn::LoadStoreLiteral {
+                op: LoadStoreOp::Ldr,
+                rt: 0,
+                imm: -4,
+            }
+        );
+    }
+
+    #[test]
+    fn decode_pld_immediate_is_preload_hint() {
+        // PLD [R1, #0]: hw1 = 11111000 1 00 1 0001 = 0xF891,
+        // hw2 = Rt=15 : imm12=0 = 0xF000
+        let insn = decode(0xF891, Some(0xF000)).unwrap();
+        assert_eq!(insn, DecodedInsn::PreloadHint);
+    }
+
+    #[test]
+    fn decode_ldr_t3_word_rt_pc_is_reserved() {
+        // LDR.W with Rt=15 and size=word (0b10) is reserved per ARMv8-M —
+        // PLD/PLI are only defined in the byte (size=00) encoding space.
+        // hw1 = 0xF8D1 (size=10 word, L=1), hw2 = Rt=15:imm12=0 = 0xF000.
+        let insn = decode(0xF8D1, Some(0xF000)).unwrap();
         assert!(matches!(insn, DecodedInsn::Undefined { .. }));
     }
 
     #[test]
-    fn decode_ldr_t3_rt_pc_rejected() {
-        // LDR.W PC, [R1, #0] would be a PC-writing load (LoadWritePC) or
-        // PLD re-encoded — neither is in Step 9 scope. Must reject.
-        // hw1 = 0xF8D1, hw2 = Rt=15 : imm12=0 → 0xF000
-        let insn = decode(0xF8D1, Some(0xF000)).unwrap();
+    fn decode_ldrh_rt_pc_is_reserved() {
+        // Similarly for halfword: LDRH with Rt=15 is reserved, not PLD.
+        // hw1 = 0xF8B1 (size=01 halfword), hw2 = 0xF000.
+        let insn = decode(0xF8B1, Some(0xF000)).unwrap();
+        assert!(matches!(insn, DecodedInsn::Undefined { .. }));
+    }
+
+    #[test]
+    fn decode_str_with_rn_pc_rejected() {
+        // STR with Rn=PC is reserved — no PC-relative stores exist.
+        // hw1 = 11111000 1 10 0 1111 = 0xF8CF, hw2 = 0x0100
+        let insn = decode(0xF8CF, Some(0x0100)).unwrap();
         assert!(matches!(insn, DecodedInsn::Undefined { .. }));
     }
 

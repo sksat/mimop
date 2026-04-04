@@ -1127,6 +1127,18 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             Ok(true)
         }
 
+        DecodedInsn::LoadStoreLiteral { op, rt, imm } => {
+            // Base is Align(PC, 4) per ARMv8-M; reuse literal_base_pc helper.
+            let addr = state.literal_base_pc().wrapping_add(imm as u32);
+            execute_load_store_at(state, bus, ctx, op, rt, addr)?;
+            Ok(true)
+        }
+
+        DecodedInsn::PreloadHint => {
+            // PLD/PLI are hints; no architectural effect on the emulator.
+            Ok(true)
+        }
+
         DecodedInsn::Undefined { halfword } => Err(CpuError::UndefinedInstruction { halfword }),
     }
 }

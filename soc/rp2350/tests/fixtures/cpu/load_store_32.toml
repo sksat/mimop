@@ -208,3 +208,76 @@ pc = 0x20000004
 [[test.expected.memory]]
 address = 0x20000020
 data = "DDCC"
+
+# --- LDR (literal) T2: PC-relative 32-bit load with imm12 ---
+# LDR.W R0, [PC, #0x100] (U=1, word): hw1 = 0xF8DF, hw2 = 0x0100
+# Base = Align(pc, 4) = pc (already 4-aligned) + 4 = 0x20000004
+# Target address = base + 0x100 = 0x20000104
+[[test]]
+name = "LDR (literal) T2 positive offset"
+instruction = [0xF8DF, 0x0100]
+[test.initial]
+pc = 0x20000000
+[[test.initial.memory]]
+address = 0x20000104
+data = "78563412"  # LE 0x12345678
+[test.expected]
+r0 = 0x12345678
+pc = 0x20000004
+
+# LDR.W R0, [PC, #-imm12]: U=0, hw1 = 0xF85F
+# At pc=0x20000020, arch_pc = 0x20000024, Align(_,4) = 0x20000024.
+# Target = 0x20000024 - 0x14 = 0x20000010, so imm12 = 0x14, hw2 = 0x0014.
+[[test]]
+name = "LDR (literal) T2 negative offset"
+instruction = [0xF85F, 0x0014]
+[test.initial]
+pc = 0x20000020
+[[test.initial.memory]]
+address = 0x20000010
+data = "EFBEADDE"  # LE = 0xDEADBEEF
+[test.expected]
+r0 = 0xDEADBEEF
+pc = 0x20000024
+
+# LDRB (literal) T1: byte load from PC-relative address
+# hw1 = 11111 00 0 1 00 1 1111 = 0xF89F
+[[test]]
+name = "LDRB (literal) T1"
+instruction = [0xF89F, 0x0200]
+[test.initial]
+pc = 0x20000000
+[[test.initial.memory]]
+address = 0x20000204
+data = "AA"
+[test.expected]
+r0 = 0xAA
+pc = 0x20000004
+
+# --- PLD / PLI (preload hints; decoded but behave as NOP) ---
+# PLD [R1, #0]: hw1 = 0xF891, hw2 = 0xF000 (Rt=15 → preload hint)
+[[test]]
+name = "PLD [R1, #0] (NOP)"
+instruction = [0xF891, 0xF000]
+[test.initial]
+pc = 0x20000000
+r1 = 0x20000000
+[test.initial.flags]
+c = true
+v = true
+[test.expected]
+pc = 0x20000004
+[test.expected.flags]
+c = true
+v = true
+
+# PLI [R1, #4]: PLI shares the load-byte signed space with Rt=15
+# hw1 = 11111 00 1 1 00 1 0001 = 0xF991, hw2 = 0xF004
+[[test]]
+name = "PLI [R1, #4] (NOP)"
+instruction = [0xF991, 0xF004]
+[test.initial]
+pc = 0x20000000
+r1 = 0x20000000
+[test.expected]
+pc = 0x20000004
