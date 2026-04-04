@@ -136,6 +136,66 @@ impl AvrCpuState {
     }
 }
 
+// --- board::Registers trait implementation ---
+
+const REG_NAMES: [&str; 32] = [
+    "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "r13", "r14",
+    "r15", "r16", "r17", "r18", "r19", "r20", "r21", "r22", "r23", "r24", "r25", "r26", "r27",
+    "r28", "r29", "r30", "r31",
+];
+
+impl essiun_core::board::Registers for AvrCpuState {
+    fn get(&self, name: &str) -> Option<essiun_core::board::RegValue> {
+        use essiun_core::board::RegValue;
+        let name = name.to_ascii_lowercase();
+        match name.as_str() {
+            "sp" => Some(RegValue::U16(self.sp)),
+            "sreg" => Some(RegValue::U8(self.sreg)),
+            "pc" => Some(RegValue::U32(self.pc * 2)), // byte address
+            _ => {
+                let idx = name.strip_prefix('r')?.parse::<usize>().ok()?;
+                if idx < 32 {
+                    Some(RegValue::U8(self.r[idx]))
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    fn iter_entries(&self) -> Vec<essiun_core::board::RegEntry> {
+        use essiun_core::board::{RegEntry, RegValue};
+        let mut entries = Vec::with_capacity(35);
+        for (i, name) in REG_NAMES.iter().enumerate() {
+            entries.push(RegEntry {
+                name,
+                value: RegValue::U8(self.r[i]),
+            });
+        }
+        entries.push(RegEntry {
+            name: "sp",
+            value: RegValue::U16(self.sp),
+        });
+        entries.push(RegEntry {
+            name: "sreg",
+            value: RegValue::U8(self.sreg),
+        });
+        entries.push(RegEntry {
+            name: "pc",
+            value: RegValue::U32(self.pc * 2),
+        });
+        entries
+    }
+
+    fn arch_name(&self) -> &'static str {
+        "AVR"
+    }
+
+    fn pc_byte_addr(&self) -> u32 {
+        self.pc * 2
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,5 +244,77 @@ mod tests {
         assert_eq!(cpu.x_reg(), 0x1234);
         assert_eq!(cpu.y_reg(), 0x5678);
         assert_eq!(cpu.z_reg(), 0x9ABC);
+    }
+
+    // --- board::Registers trait tests ---
+
+    fn sample_cpu() -> AvrCpuState {
+        let mut cpu = AvrCpuState::new();
+        cpu.r[0] = 0xFF;
+        cpu.r[26] = 0x10; // XL
+        cpu.r[27] = 0x01; // XH
+        cpu.pc = 0x0100; // word address
+        cpu.sreg = 0b0100_0010; // Z + V
+        cpu
+    }
+
+    #[test]
+    fn trait_get_gpr_u8() {
+        use essiun_core::board::{RegValue, Registers};
+        let cpu = sample_cpu();
+        assert_eq!(cpu.get("r0"), Some(RegValue::U8(0xFF)));
+        assert_eq!(cpu.get("r31"), Some(RegValue::U8(0)));
+        assert_eq!(cpu.get("R0"), Some(RegValue::U8(0xFF)));
+    }
+
+    #[test]
+    fn trait_get_sp_u16() {
+        use essiun_core::board::{RegValue, Registers};
+        let cpu = sample_cpu();
+        assert_eq!(cpu.get("sp"), Some(RegValue::U16(0x08FF)));
+    }
+
+    #[test]
+    fn trait_get_pc_byte_addr() {
+        use essiun_core::board::{RegValue, Registers};
+        let cpu = sample_cpu();
+        assert_eq!(cpu.get("pc"), Some(RegValue::U32(0x0200)));
+    }
+
+    #[test]
+    fn trait_get_sreg() {
+        use essiun_core::board::{RegValue, Registers};
+        let cpu = sample_cpu();
+        assert_eq!(cpu.get("sreg"), Some(RegValue::U8(0b0100_0010)));
+    }
+
+    #[test]
+    fn trait_get_unknown() {
+        use essiun_core::board::Registers;
+        let cpu = sample_cpu();
+        assert_eq!(cpu.get("lr"), None);
+        assert_eq!(cpu.get("x0"), None);
+        assert_eq!(cpu.get("r32"), None);
+    }
+
+    #[test]
+    fn trait_iter_count() {
+        use essiun_core::board::Registers;
+        let cpu = sample_cpu();
+        assert_eq!(cpu.iter_entries().len(), 35);
+    }
+
+    #[test]
+    fn trait_pc_byte_addr() {
+        use essiun_core::board::Registers;
+        let cpu = sample_cpu();
+        assert_eq!(cpu.pc_byte_addr(), 0x0200);
+    }
+
+    #[test]
+    fn trait_arch_name() {
+        use essiun_core::board::Registers;
+        let cpu = sample_cpu();
+        assert_eq!(cpu.arch_name(), "AVR");
     }
 }
