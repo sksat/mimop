@@ -8,11 +8,11 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 essiun-core = { path = "../../core" }
-essiun-rp2040 = { path = "../../rp2040" }
-essiun-rp-pico = { path = "../../rp-pico" }
-essiun-xiao-rp2040 = { path = "../../xiao-rp2040" }
-essiun-atmega328p = { path = "../../atmega328p" }
-essiun-arduino-uno = { path = "../../arduino-uno" }
+essiun-rp2040 = { path = "../../soc/rp2040" }
+essiun-rp-pico = { path = "../../board/rp-pico" }
+essiun-xiao-rp2040 = { path = "../../board/xiao-rp2040" }
+essiun-atmega328p = { path = "../../soc/atmega328p" }
+essiun-arduino-uno = { path = "../../board/arduino-uno" }
 essiun-circuit = { path = "../../circuit" }
 ihex = "3.0"
 object = { version = "0.38", default-features = false, features = ["read", "elf"] }

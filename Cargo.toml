@@ -1,20 +1,20 @@
 [workspace]
 resolver = "2"
 members = [
-    "arduino-uno",
-    "atmega328p",
-    "circuit",
-    "cli",
     "core",
     "peripheral-ip",
-    "rp-pico",
-    "rp-pico2",
-    "rp2040",
-    "rp2350",
+    "circuit",
+    "soc/rp2040",
+    "soc/rp2350",
+    "soc/atmega328p",
+    "board/rp-pico",
+    "board/rp-pico2",
+    "board/xiao-rp2040",
+    "board/xiao-rp2350",
+    "board/arduino-uno",
+    "cli",
     "testkit",
     "web/bindings",
-    "xiao-rp2040",
-    "xiao-rp2350",
 ]
 
 [workspace.dependencies]

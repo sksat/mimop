@@ -9,12 +9,13 @@ use std::process::Command;
 /// Default firmware source directory relative to the workspace root.
 /// Callers should pass `env!("CARGO_MANIFEST_DIR")` and resolve from there.
 fn firmware_dir(manifest_dir: &str) -> PathBuf {
-    // All firmware sources live in rp2040/tests/firmware/
+    // All firmware sources live in soc/rp2040/tests/firmware/
     let manifest = Path::new(manifest_dir);
-    // Walk up to workspace root if needed
+    // Walk up to workspace root and resolve from there
     let candidates = [
-        manifest.join("tests/firmware"),           // rp2040 crate
-        manifest.join("../rp2040/tests/firmware"), // sibling crates (rp-pico, xiao-rp2040, web)
+        manifest.join("tests/firmware"),                   // soc/rp2040 crate itself
+        manifest.join("../../soc/rp2040/tests/firmware"),  // board/* or web/bindings
+        manifest.join("../soc/rp2040/tests/firmware"),     // cli, testkit
     ];
     for c in &candidates {
         if c.join("minimal.ld").exists() {

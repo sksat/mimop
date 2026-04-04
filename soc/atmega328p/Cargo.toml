@@ -4,10 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-essiun-core = { path = "../core" }
+essiun-core = { path = "../../core" }
 object = { version = "0.38", default-features = false, features = ["read", "elf"] }
 
 [dev-dependencies]
-essiun-testkit = { path = "../testkit" }
+essiun-testkit = { path = "../../testkit" }
 ihex = "3.0"
 proptest = { workspace = true }

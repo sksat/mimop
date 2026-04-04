@@ -1,8 +1,8 @@
 /target
-rp2040/tests/firmware-rs/target
+soc/rp2040/tests/firmware-rs/target
+soc/rp2040/tests/firmware-rtt/target/
+soc/rp2040/tests/firmware-defmt/target/
 
 # Firmware build artifacts (rebuilt from .s sources by tests)
-rp2040/tests/firmware/*.o
-rp2040/tests/firmware/*.elf
-rp2040/tests/firmware-rtt/target/
-rp2040/tests/firmware-defmt/target/
+soc/rp2040/tests/firmware/*.o
+soc/rp2040/tests/firmware/*.elf

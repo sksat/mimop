@@ -5,5 +5,5 @@ edition = "2024"
 description = "Seeeduino XIAO RP2350 board profile for essiun RP2350 emulator"
 
 [dependencies]
-essiun-core = { path = "../core" }
-essiun-rp2350 = { path = "../rp2350" }
+essiun-core = { path = "../../core" }
+essiun-rp2350 = { path = "../../soc/rp2350" }
