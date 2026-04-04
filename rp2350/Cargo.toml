@@ -1,0 +1,9 @@
+[package]
+name = "essiun-rp2350"
+version = "0.1.0"
+edition = "2024"
+description = "RP2350 SoC emulator (Cortex-M33 / Hazard3 RISC-V dual-architecture)"
+
+[dependencies]
+essiun-core = { path = "../core" }
+essiun-peripheral-ip = { path = "../peripheral-ip" }

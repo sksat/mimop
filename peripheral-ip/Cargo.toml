@@ -1,7 +1,7 @@
 [package]
 name = "essiun-peripheral-ip"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 description = "Industry-standard peripheral IP block models (PL011 UART, PL022 SSP, DW_apb_i2c)"
 
 [dependencies]

@@ -1,0 +1,9 @@
+[package]
+name = "essiun-rp-pico2"
+version = "0.1.0"
+edition = "2024"
+description = "Raspberry Pi Pico 2 board profile for essiun RP2350 emulator"
+
+[dependencies]
+essiun-core = { path = "../core" }
+essiun-rp2350 = { path = "../rp2350" }

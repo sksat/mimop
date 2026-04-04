@@ -8,10 +8,13 @@ members = [
     "core",
     "peripheral-ip",
     "rp-pico",
+    "rp-pico2",
     "rp2040",
+    "rp2350",
     "testkit",
     "web/bindings",
     "xiao-rp2040",
+    "xiao-rp2350",
 ]
 
 [workspace.dependencies]

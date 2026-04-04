@@ -8,19 +8,29 @@ use essiun_core::board::BoardSystem as BoardSystemTrait;
 use essiun_core::profile::ProfileCounters;
 use essiun_core::time::Tick;
 use essiun_rp_pico::PicoSystem;
+use essiun_rp_pico2::Pico2System;
 use essiun_rp2040::system::Rp2040System;
 use essiun_xiao_rp2040::XiaoRp2040System;
+use essiun_xiao_rp2350::XiaoRp2350System;
 
 use crate::output;
 
 /// Board selection for the emulator.
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub enum Board {
-    /// Raspberry Pi Pico
+    // --- RP2040 ---
+    /// Raspberry Pi Pico (RP2040)
     Pico,
     /// Seeeduino XIAO RP2040
     #[value(name = "xiao-rp2040")]
     XiaoRp2040,
+    // --- RP2350 ---
+    /// Raspberry Pi Pico 2 (RP2350)
+    Pico2,
+    /// Seeeduino XIAO RP2350
+    #[value(name = "xiao-rp2350")]
+    XiaoRp2350,
+    // --- AVR ---
     /// Arduino UNO (ATmega328P)
     #[value(name = "arduino-uno")]
     ArduinoUno,
@@ -155,7 +165,9 @@ pub struct RunResult {
 /// Absorbs type differences so `execute()` doesn't need board-specific branches.
 enum BoardSystem {
     Pico(PicoSystem),
+    Pico2(Pico2System),
     XiaoRp2040(XiaoRp2040System),
+    XiaoRp2350(XiaoRp2350System),
     ArduinoUno(ArduinoUnoSystem),
 }
 
@@ -163,7 +175,9 @@ impl BoardSystem {
     fn new(board: Board) -> Self {
         match board {
             Board::Pico => BoardSystem::Pico(PicoSystem::new()),
+            Board::Pico2 => BoardSystem::Pico2(Pico2System::new()),
             Board::XiaoRp2040 => BoardSystem::XiaoRp2040(XiaoRp2040System::new()),
+            Board::XiaoRp2350 => BoardSystem::XiaoRp2350(XiaoRp2350System::new()),
             Board::ArduinoUno => BoardSystem::ArduinoUno(ArduinoUnoSystem::new()),
         }
     }
@@ -173,6 +187,8 @@ impl BoardSystem {
         match self {
             BoardSystem::Pico(s) => Some(s.soc()),
             BoardSystem::XiaoRp2040(s) => Some(s.soc()),
+            BoardSystem::Pico2(_) => None,
+            BoardSystem::XiaoRp2350(_) => None,
             BoardSystem::ArduinoUno(_) => None,
         }
     }
@@ -182,6 +198,8 @@ impl BoardSystem {
         match self {
             BoardSystem::Pico(s) => Some(s.soc_mut()),
             BoardSystem::XiaoRp2040(s) => Some(s.soc_mut()),
+            BoardSystem::Pico2(_) => None,
+            BoardSystem::XiaoRp2350(_) => None,
             BoardSystem::ArduinoUno(_) => None,
         }
     }
@@ -190,6 +208,20 @@ impl BoardSystem {
         match self {
             BoardSystem::Pico(s) => s.step_one(),
             BoardSystem::XiaoRp2040(s) => s.step_one(),
+            BoardSystem::Pico2(s) => {
+                if BoardSystemTrait::step_one(s) {
+                    Some(BoardSystemTrait::current_tick(s))
+                } else {
+                    None
+                }
+            }
+            BoardSystem::XiaoRp2350(s) => {
+                if BoardSystemTrait::step_one(s) {
+                    Some(BoardSystemTrait::current_tick(s))
+                } else {
+                    None
+                }
+            }
             BoardSystem::ArduinoUno(s) => {
                 if BoardSystemTrait::step_one(s) {
                     Some(BoardSystemTrait::current_tick(s))
@@ -204,6 +236,12 @@ impl BoardSystem {
         match self {
             BoardSystem::Pico(s) => s.run_until(limit),
             BoardSystem::XiaoRp2040(s) => s.run_until(limit),
+            BoardSystem::Pico2(s) => {
+                BoardSystemTrait::run_until(s, limit);
+            }
+            BoardSystem::XiaoRp2350(s) => {
+                BoardSystemTrait::run_until(s, limit);
+            }
             BoardSystem::ArduinoUno(s) => {
                 BoardSystemTrait::run_until(s, limit);
             }
@@ -214,6 +252,8 @@ impl BoardSystem {
         match self {
             BoardSystem::Pico(s) => s.is_halted(),
             BoardSystem::XiaoRp2040(s) => s.is_halted(),
+            BoardSystem::Pico2(s) => BoardSystemTrait::is_halted(s),
+            BoardSystem::XiaoRp2350(s) => BoardSystemTrait::is_halted(s),
             BoardSystem::ArduinoUno(s) => BoardSystemTrait::is_halted(s),
         }
     }
@@ -222,6 +262,8 @@ impl BoardSystem {
         match self {
             BoardSystem::Pico(s) => BoardSystemTrait::current_tick(s),
             BoardSystem::XiaoRp2040(s) => BoardSystemTrait::current_tick(s),
+            BoardSystem::Pico2(s) => BoardSystemTrait::current_tick(s),
+            BoardSystem::XiaoRp2350(s) => BoardSystemTrait::current_tick(s),
             BoardSystem::ArduinoUno(s) => BoardSystemTrait::current_tick(s),
         }
     }
@@ -230,6 +272,8 @@ impl BoardSystem {
         match self {
             BoardSystem::Pico(s) => s.set_gpio_input(value),
             BoardSystem::XiaoRp2040(s) => s.set_gpio_input(value),
+            BoardSystem::Pico2(_) => {} // Not yet supported for RP2350
+            BoardSystem::XiaoRp2350(_) => {} // Not yet supported for RP2350
             BoardSystem::ArduinoUno(_) => {} // Not yet supported for AVR
         }
     }
@@ -238,6 +282,8 @@ impl BoardSystem {
         match self {
             BoardSystem::Pico(s) => s.load_circuit(graph).map_err(|e| format!("{:?}", e)),
             BoardSystem::XiaoRp2040(s) => s.load_circuit(graph).map_err(|e| format!("{:?}", e)),
+            BoardSystem::Pico2(_) => Err("circuit not yet supported for Pico 2".into()),
+            BoardSystem::XiaoRp2350(_) => Err("circuit not yet supported for XIAO RP2350".into()),
             BoardSystem::ArduinoUno(_) => Err("circuit not yet supported for Arduino UNO".into()),
         }
     }
@@ -246,6 +292,8 @@ impl BoardSystem {
         match self {
             BoardSystem::Pico(s) => s.press_button(idx).map_err(|e| format!("{:?}", e)),
             BoardSystem::XiaoRp2040(s) => s.press_button(idx).map_err(|e| format!("{:?}", e)),
+            BoardSystem::Pico2(_) => Err("circuit not yet supported for Pico 2".into()),
+            BoardSystem::XiaoRp2350(_) => Err("circuit not yet supported for XIAO RP2350".into()),
             BoardSystem::ArduinoUno(_) => Err("circuit not yet supported for Arduino UNO".into()),
         }
     }
@@ -254,6 +302,8 @@ impl BoardSystem {
         match self {
             BoardSystem::Pico(s) => s.circuit(),
             BoardSystem::XiaoRp2040(s) => s.circuit(),
+            BoardSystem::Pico2(_) => None,
+            BoardSystem::XiaoRp2350(_) => None,
             BoardSystem::ArduinoUno(_) => None,
         }
     }
@@ -301,7 +351,12 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
     }
 
     // Validate: --rtt only supported on RP2040 boards
-    if args.rtt && matches!(args.board, Board::ArduinoUno) {
+    if args.rtt
+        && matches!(
+            args.board,
+            Board::Pico2 | Board::XiaoRp2350 | Board::ArduinoUno
+        )
+    {
         return Err("--rtt is only supported for RP2040 boards".to_string());
     }
 
@@ -337,6 +392,22 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
                 if args.verbose {
                     eprintln!("AVR ELF loaded: {} bytes", data.len());
                 }
+            }
+        }
+        BoardSystem::Pico2(s) => {
+            // RP2350 board — use BoardSystemTrait (no direct SoC access)
+            BoardSystemTrait::load_elf(s, &data)
+                .map_err(|e| format!("failed to load firmware: {}", e))?;
+            if args.verbose {
+                eprintln!("Pico 2 ELF loaded: {} bytes", data.len());
+            }
+        }
+        BoardSystem::XiaoRp2350(s) => {
+            // RP2350 board — use BoardSystemTrait (no direct SoC access)
+            BoardSystemTrait::load_elf(s, &data)
+                .map_err(|e| format!("failed to load firmware: {}", e))?;
+            if args.verbose {
+                eprintln!("XIAO RP2350 ELF loaded: {} bytes", data.len());
             }
         }
         _ => {
@@ -377,7 +448,10 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
 
     // GDB server mode: if --gdb is specified, start GDB RSP server
     if let Some(gdb_port) = args.gdb {
-        if matches!(args.board, Board::ArduinoUno) {
+        if matches!(
+            args.board,
+            Board::Pico2 | Board::XiaoRp2350 | Board::ArduinoUno
+        ) {
             return Err("--gdb is only supported for RP2040 boards".to_string());
         }
         if args.circuit.is_some() {
@@ -396,7 +470,10 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
 
     // BMP remote server mode
     if let Some(bmp_port) = args.bmp {
-        if matches!(args.board, Board::ArduinoUno) {
+        if matches!(
+            args.board,
+            Board::Pico2 | Board::XiaoRp2350 | Board::ArduinoUno
+        ) {
             return Err("--bmp is only supported for RP2040 boards".to_string());
         }
         if args.gdb.is_some() {
@@ -506,6 +583,20 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
                     last_rtt_tick = current.0;
                 }
             }
+        } else if let BoardSystem::Pico2(s) = &mut sys {
+            // Pico2: trace output not yet supported, just run
+            while BoardSystemTrait::current_tick(s) < limit && !BoardSystemTrait::is_halted(s) {
+                if !BoardSystemTrait::step_one(s) {
+                    break;
+                }
+            }
+        } else if let BoardSystem::XiaoRp2350(s) = &mut sys {
+            // XiaoRp2350: trace output not yet supported, just run
+            while BoardSystemTrait::current_tick(s) < limit && !BoardSystemTrait::is_halted(s) {
+                if !BoardSystemTrait::step_one(s) {
+                    break;
+                }
+            }
         } else if let BoardSystem::ArduinoUno(s) = &mut sys {
             while BoardSystemTrait::current_tick(s) < limit && !BoardSystemTrait::is_halted(s) {
                 if !BoardSystemTrait::step_one(s) {
@@ -560,6 +651,40 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
             pc: soc.core0.cpu.pc,
             circuit_devices,
             profile: soc.profile.clone(),
+        }
+    } else if let BoardSystem::Pico2(s) = &mut sys {
+        let gpio = BoardSystemTrait::gpio_output_state(s);
+        RunResult {
+            uart0_tx: BoardSystemTrait::drain_uart_tx(s, 0),
+            uart1_tx: BoardSystemTrait::drain_uart_tx(s, 1),
+            gpio_out: gpio.output,
+            gpio_oe: gpio.output_enable,
+            halted: BoardSystemTrait::is_halted(s),
+            halt_reason: BoardSystemTrait::halt_reason(s).map(|s| s.to_string()),
+            final_tick: BoardSystemTrait::current_tick(s),
+            regs: [0u32; 13],
+            sp: 0,
+            lr: 0,
+            pc: 0,
+            circuit_devices,
+            profile: ProfileCounters::default(),
+        }
+    } else if let BoardSystem::XiaoRp2350(s) = &mut sys {
+        let gpio = BoardSystemTrait::gpio_output_state(s);
+        RunResult {
+            uart0_tx: BoardSystemTrait::drain_uart_tx(s, 0),
+            uart1_tx: BoardSystemTrait::drain_uart_tx(s, 1),
+            gpio_out: gpio.output,
+            gpio_oe: gpio.output_enable,
+            halted: BoardSystemTrait::is_halted(s),
+            halt_reason: BoardSystemTrait::halt_reason(s).map(|s| s.to_string()),
+            final_tick: BoardSystemTrait::current_tick(s),
+            regs: [0u32; 13],
+            sp: 0,
+            lr: 0,
+            pc: 0,
+            circuit_devices,
+            profile: ProfileCounters::default(),
         }
     } else if let BoardSystem::ArduinoUno(s) = &mut sys {
         let gpio = BoardSystemTrait::gpio_output_state(s);
