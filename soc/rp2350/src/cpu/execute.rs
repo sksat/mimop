@@ -1,6 +1,6 @@
 use essiun_core::bus::BusAccessor;
 
-use super::decode::{self, DataProcOp, DecodedInsn, thumb_expand_imm_c};
+use super::decode::{self, DataProcOp, DecodedInsn, ShiftType, thumb_expand_imm_c};
 use super::state::{Apsr, CpuState, ExecMode};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,6 +195,32 @@ fn asr_c(value: u32, shift: u32, carry_in: bool) -> (u32, bool) {
         let result = if signed < 0 { u32::MAX } else { 0 };
         (result, signed < 0)
     }
+}
+
+/// Apply a `ShiftType` with the given amount using the barrel-shifter
+/// helpers. `carry_in` is used for shift amount 0 in LSR/ASR/ROR (though
+/// by ARM decode rules those cases should not appear for the register form).
+fn apply_shift_c(shift_type: ShiftType, value: u32, amount: u32, carry_in: bool) -> (u32, bool) {
+    match shift_type {
+        ShiftType::Lsl => lsl_c(value, amount, carry_in),
+        ShiftType::Lsr => lsr_c(value, amount, carry_in),
+        ShiftType::Asr => asr_c(value, amount, carry_in),
+        ShiftType::Ror => ror_c(value, amount, carry_in),
+    }
+}
+
+/// Return a mask of `width` contiguous 1-bits starting at bit `lsb`.
+/// `width` must be in 1..=32 and `lsb + width` must be ≤ 32.
+fn bitfield_mask(lsb: u8, width: u8) -> u32 {
+    if width == 0 {
+        return 0;
+    }
+    let low = if width == 32 {
+        u32::MAX
+    } else {
+        (1u32 << width) - 1
+    };
+    low << lsb
 }
 
 /// ROR with carry-out. Shift of 0 means no rotation; effective shift is `shift & 31`.
@@ -940,6 +966,78 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             // logical ops.
             let (imm32, carry_out) = thumb_expand_imm_c(imm12 as u32, state.apsr.c);
             execute_data_proc_imm(state, op, rd, rn, imm32, carry_out, setflags);
+            Ok(true)
+        }
+
+        // --- Thumb-32 data processing: shifted register ---
+        DecodedInsn::DataProcReg {
+            op,
+            rd,
+            rn,
+            rm,
+            shift_type,
+            shift_amount,
+            setflags,
+        } => {
+            // Apply the shift to Rm using the current APSR.C as carry_in,
+            // then feed (operand, carry_out) into the same logic as the
+            // immediate form.
+            let rm_val = state.read_reg(rm);
+            let (shifted, carry_out) =
+                apply_shift_c(shift_type, rm_val, shift_amount as u32, state.apsr.c);
+            execute_data_proc_imm(state, op, rd, rn, shifted, carry_out, setflags);
+            Ok(true)
+        }
+
+        // --- Thumb-32 CLZ / RBIT ---
+        DecodedInsn::Clz { rd, rm } => {
+            let value = state.read_reg(rm);
+            state.write_reg(rd, value.leading_zeros());
+            Ok(true)
+        }
+
+        DecodedInsn::Rbit { rd, rm } => {
+            let value = state.read_reg(rm);
+            state.write_reg(rd, value.reverse_bits());
+            Ok(true)
+        }
+
+        // --- Thumb-32 bit field operations ---
+        DecodedInsn::Bfi { rd, rn, lsb, width } => {
+            // Insert width bits from Rn[0..width] into Rd[lsb..lsb+width],
+            // leaving other bits of Rd unchanged.
+            let src = state.read_reg(rn);
+            let dst = state.read_reg(rd);
+            let mask = bitfield_mask(lsb, width);
+            let bits = ((src & bitfield_mask(0, width)) << lsb) & mask;
+            state.write_reg(rd, (dst & !mask) | bits);
+            Ok(true)
+        }
+
+        DecodedInsn::Bfc { rd, lsb, width } => {
+            let dst = state.read_reg(rd);
+            state.write_reg(rd, dst & !bitfield_mask(lsb, width));
+            Ok(true)
+        }
+
+        DecodedInsn::Ubfx { rd, rn, lsb, width } => {
+            let value = state.read_reg(rn);
+            let extracted = (value >> lsb) & bitfield_mask(0, width);
+            state.write_reg(rd, extracted);
+            Ok(true)
+        }
+
+        DecodedInsn::Sbfx { rd, rn, lsb, width } => {
+            let value = state.read_reg(rn);
+            let extracted = (value >> lsb) & bitfield_mask(0, width);
+            // Sign-extend from `width` bits.
+            let sign_bit = 1u32 << (width - 1);
+            let signed = if extracted & sign_bit != 0 {
+                extracted | !bitfield_mask(0, width)
+            } else {
+                extracted
+            };
+            state.write_reg(rd, signed);
             Ok(true)
         }
 

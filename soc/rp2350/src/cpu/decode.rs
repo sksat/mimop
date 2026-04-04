@@ -483,6 +483,66 @@ pub enum DecodedInsn {
         setflags: bool,
     },
 
+    // --- Thumb-32: Data processing (shifted register) ---
+    /// A data-processing operation whose second operand is a shifted
+    /// register (`Rm SHIFT #imm5`). Shares `DataProcOp` with the modified
+    /// immediate form; the executor evaluates the shift (using the
+    /// barrel-shifter helpers) before dispatching on `op`.
+    ///
+    /// MOV.W with type=LSL and imm5=0 is the plain register move; the other
+    /// shift types produce LSL.W/LSR.W/ASR.W/ROR.W immediate mnemonics when
+    /// `op == Mov`.
+    DataProcReg {
+        op: DataProcOp,
+        rd: u8,
+        rn: u8,
+        rm: u8,
+        shift_type: ShiftType,
+        shift_amount: u8,
+        setflags: bool,
+    },
+
+    // --- Thumb-32: Count leading zeros / reverse bits ---
+    /// CLZ Rd, Rm
+    Clz {
+        rd: u8,
+        rm: u8,
+    },
+    /// RBIT Rd, Rm
+    Rbit {
+        rd: u8,
+        rm: u8,
+    },
+
+    // --- Thumb-32: Bit field operations ---
+    /// BFI Rd, Rn, #lsb, #width
+    Bfi {
+        rd: u8,
+        rn: u8,
+        lsb: u8,
+        width: u8,
+    },
+    /// BFC Rd, #lsb, #width (BFI with Rn=15)
+    Bfc {
+        rd: u8,
+        lsb: u8,
+        width: u8,
+    },
+    /// UBFX Rd, Rn, #lsb, #width
+    Ubfx {
+        rd: u8,
+        rn: u8,
+        lsb: u8,
+        width: u8,
+    },
+    /// SBFX Rd, Rn, #lsb, #width
+    Sbfx {
+        rd: u8,
+        rn: u8,
+        lsb: u8,
+        width: u8,
+    },
+
     /// Undefined / not yet decoded instruction.
     Undefined {
         halfword: u16,
@@ -510,6 +570,32 @@ pub enum DataProcOp {
     Cmn, // ADD with Rd=15, S=1
 }
 
+/// Shift operation for Thumb-2 shifted-register data processing and
+/// shift-immediate instructions. RRX (ROR with shift=0) is not yet
+/// supported — callers that would need it currently decode as Undefined.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShiftType {
+    Lsl,
+    Lsr,
+    Asr,
+    Ror,
+}
+
+/// ARMv8-M `DecodeImmShift(type, imm5)` pseudocode.
+///
+/// Returns `(ShiftType, actual shift amount)`. The imm5 == 0 special cases
+/// are applied: LSL #0 keeps shift 0, LSR/ASR #0 become 32, ROR #0 remains 0
+/// (which encodes RRX; callers must handle that separately if needed).
+pub fn decode_imm_shift(type_bits: u8, imm5: u8) -> (ShiftType, u8) {
+    match type_bits & 0x3 {
+        0b00 => (ShiftType::Lsl, imm5),
+        0b01 => (ShiftType::Lsr, if imm5 == 0 { 32 } else { imm5 }),
+        0b10 => (ShiftType::Asr, if imm5 == 0 { 32 } else { imm5 }),
+        0b11 => (ShiftType::Ror, imm5),
+        _ => unreachable!(),
+    }
+}
+
 impl DecodedInsn {
     /// Instruction width in bytes (2 for 16-bit, 4 for 32-bit).
     pub fn width(&self) -> u32 {
@@ -524,7 +610,14 @@ impl DecodedInsn {
             | DecodedInsn::MovtImm16 { .. }
             | DecodedInsn::AddwImm { .. }
             | DecodedInsn::SubwImm { .. }
-            | DecodedInsn::DataProcImm { .. } => 4,
+            | DecodedInsn::DataProcImm { .. }
+            | DecodedInsn::DataProcReg { .. }
+            | DecodedInsn::Clz { .. }
+            | DecodedInsn::Rbit { .. }
+            | DecodedInsn::Bfi { .. }
+            | DecodedInsn::Bfc { .. }
+            | DecodedInsn::Ubfx { .. }
+            | DecodedInsn::Sbfx { .. } => 4,
             _ => 2,
         }
     }
@@ -609,7 +702,133 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
         }
     }
 
+    // Data processing (shifted register): 11101 01 op4 S Rn | 0 imm3 Rd imm2 type Rm
+    // hw1 bits [15:9] = 1110101, hw2 bit 15 = 0
+    if (hw1 >> 9) == 0b111_0101 && (hw2 & 0x8000) == 0 {
+        return decode_data_proc_shifted_reg(hw1, hw2);
+    }
+
+    // Data processing (register): 11111010 1xxx Rm | 1111 Rd mmmm Rm (CLZ, RBIT, etc.)
+    if (hw1 >> 8) == 0b1111_1010 && (hw1 & 0x80) != 0 && (hw2 & 0xF000) == 0xF000 {
+        return decode_data_proc_reg_misc(hw1, hw2);
+    }
+
     DecodedInsn::Undefined { halfword: hw1 }
+}
+
+/// Map an op4 (bits [8:5] of hw1) + S bit + Rn + Rd to a `DataProcOp`,
+/// applying the canonical Rn=15 / Rd=15+S re-encodings (MOV/MVN/TST/TEQ/
+/// CMP/CMN). Returns `None` for reserved op4 values.
+fn data_proc_op_from_op4(op4: u16, setflags: bool, rn: u8, rd: u8) -> Option<DataProcOp> {
+    Some(match op4 {
+        0b0000 => {
+            if rd == 15 && setflags {
+                DataProcOp::Tst
+            } else {
+                DataProcOp::And
+            }
+        }
+        0b0001 => DataProcOp::Bic,
+        0b0010 => {
+            if rn == 15 {
+                DataProcOp::Mov
+            } else {
+                DataProcOp::Orr
+            }
+        }
+        0b0011 => {
+            if rn == 15 {
+                DataProcOp::Mvn
+            } else {
+                DataProcOp::Orn
+            }
+        }
+        0b0100 => {
+            if rd == 15 && setflags {
+                DataProcOp::Teq
+            } else {
+                DataProcOp::Eor
+            }
+        }
+        0b1000 => {
+            if rd == 15 && setflags {
+                DataProcOp::Cmn
+            } else {
+                DataProcOp::Add
+            }
+        }
+        0b1010 => DataProcOp::Adc,
+        0b1011 => DataProcOp::Sbc,
+        0b1101 => {
+            if rd == 15 && setflags {
+                DataProcOp::Cmp
+            } else {
+                DataProcOp::Sub
+            }
+        }
+        0b1110 => DataProcOp::Rsb,
+        _ => return None,
+    })
+}
+
+/// Decode Thumb-2 data processing (shifted register).
+///
+/// Encoding:
+///   hw1 = 11101 01 op4 S Rn           (bits [15:9]=1110101, [8:5]=op, [4]=S, [3:0]=Rn)
+///   hw2 = 0 imm3 Rd imm2 type Rm      (bit [15]=0, [14:12]=imm3, [11:8]=Rd,
+///                                      [7:6]=imm2, [5:4]=type, [3:0]=Rm)
+///   imm5 = imm3:imm2
+fn decode_data_proc_shifted_reg(hw1: u16, hw2: u16) -> DecodedInsn {
+    let op4 = (hw1 >> 5) & 0x0F;
+    let s_bit = (hw1 >> 4) & 1;
+    let rn = (hw1 & 0x0F) as u8;
+    let imm3 = (hw2 >> 12) & 0x07;
+    let rd = ((hw2 >> 8) & 0x0F) as u8;
+    let imm2 = (hw2 >> 6) & 0x03;
+    let type_bits = ((hw2 >> 4) & 0x03) as u8;
+    let rm = (hw2 & 0x0F) as u8;
+    let imm5 = ((imm3 << 2) | imm2) as u8;
+    let setflags = s_bit != 0;
+
+    let Some(op) = data_proc_op_from_op4(op4, setflags, rn, rd) else {
+        return DecodedInsn::Undefined { halfword: hw1 };
+    };
+
+    // ROR #0 would encode RRX which is not yet supported.
+    if type_bits == 0b11 && imm5 == 0 {
+        return DecodedInsn::Undefined { halfword: hw1 };
+    }
+
+    let (shift_type, shift_amount) = decode_imm_shift(type_bits, imm5);
+
+    DecodedInsn::DataProcReg {
+        op,
+        rd,
+        rn,
+        rm,
+        shift_type,
+        shift_amount,
+        setflags,
+    }
+}
+
+/// Decode Thumb-2 data processing (register): CLZ and RBIT.
+///
+/// Encoding (ARMv8-M ARM C2.4.18 / C2.4.118):
+///   CLZ:  hw1 = 1111 1010 1011 Rm,  hw2 = 1111 Rd 1000 Rm
+///   RBIT: hw1 = 1111 1010 1001 Rm,  hw2 = 1111 Rd 1010 Rm
+/// Both repeat Rm in hw1[3:0] and hw2[3:0].
+fn decode_data_proc_reg_misc(hw1: u16, hw2: u16) -> DecodedInsn {
+    let op1 = (hw1 >> 4) & 0x0F;
+    let rm = (hw1 & 0x0F) as u8;
+    let rd = ((hw2 >> 8) & 0x0F) as u8;
+    let op2 = (hw2 >> 4) & 0x0F;
+
+    match (op1, op2) {
+        (0b1011, 0b1000) => DecodedInsn::Clz { rd, rm },
+        (0b1001, 0b1010) => DecodedInsn::Rbit { rd, rm },
+        _ => DecodedInsn::Undefined { halfword: hw1 },
+    }
 }
 
 /// Decode Thumb-2 data processing (modified immediate).
@@ -630,61 +849,8 @@ fn decode_data_proc_modified_imm(hw1: u16, hw2: u16) -> DecodedInsn {
 
     let setflags = s_bit != 0;
 
-    // Select operation, applying the Rn=15/Rd=15 re-encoding rules per ARMv8-M B5.1.5.
-    let op = match op4 {
-        0b0000 => {
-            // AND → TST if Rd=15 and S=1
-            if rd == 15 && setflags {
-                DataProcOp::Tst
-            } else {
-                DataProcOp::And
-            }
-        }
-        0b0001 => DataProcOp::Bic,
-        0b0010 => {
-            // ORR → MOV if Rn=15
-            if rn == 15 {
-                DataProcOp::Mov
-            } else {
-                DataProcOp::Orr
-            }
-        }
-        0b0011 => {
-            // ORN → MVN if Rn=15
-            if rn == 15 {
-                DataProcOp::Mvn
-            } else {
-                DataProcOp::Orn
-            }
-        }
-        0b0100 => {
-            // EOR → TEQ if Rd=15 and S=1
-            if rd == 15 && setflags {
-                DataProcOp::Teq
-            } else {
-                DataProcOp::Eor
-            }
-        }
-        0b1000 => {
-            // ADD → CMN if Rd=15 and S=1
-            if rd == 15 && setflags {
-                DataProcOp::Cmn
-            } else {
-                DataProcOp::Add
-            }
-        }
-        0b1010 => DataProcOp::Adc,
-        0b1011 => DataProcOp::Sbc,
-        0b1101 => {
-            // SUB → CMP if Rd=15 and S=1
-            if rd == 15 && setflags {
-                DataProcOp::Cmp
-            } else {
-                DataProcOp::Sub
-            }
-        }
-        0b1110 => DataProcOp::Rsb,
-        _ => return DecodedInsn::Undefined { halfword: hw1 },
+    let Some(op) = data_proc_op_from_op4(op4, setflags, rn, rd) else {
+        return DecodedInsn::Undefined { halfword: hw1 };
     };
 
     DecodedInsn::DataProcImm {
@@ -730,6 +896,44 @@ fn decode_data_proc_plain_imm(hw1: u16, hw2: u16) -> DecodedInsn {
             let imm4 = rn as u16;
             let imm16 = (imm4 << 12) | imm12;
             DecodedInsn::MovtImm16 { rd, imm16 }
+        }
+        0b10100 => {
+            // SBFX Rd, Rn, #lsb, #width
+            let lsb = (imm3 << 2 | ((hw2 >> 6) & 0x03)) as u8;
+            let widthm1 = (hw2 & 0x1F) as u8;
+            DecodedInsn::Sbfx {
+                rd,
+                rn,
+                lsb,
+                width: widthm1 + 1,
+            }
+        }
+        0b10110 => {
+            // BFI / BFC (BFC when Rn=15)
+            let lsb = (imm3 << 2 | ((hw2 >> 6) & 0x03)) as u8;
+            let msb = (hw2 & 0x1F) as u8;
+            // Per ARMv8-M, msb < lsb is UNPREDICTABLE; reject at decode time
+            // to avoid a shift overflow in the executor on malformed encodings.
+            if msb < lsb {
+                return DecodedInsn::Undefined { halfword: hw1 };
+            }
+            let width = msb - lsb + 1;
+            if rn == 15 {
+                DecodedInsn::Bfc { rd, lsb, width }
+            } else {
+                DecodedInsn::Bfi { rd, rn, lsb, width }
+            }
+        }
+        0b11100 => {
+            // UBFX Rd, Rn, #lsb, #width
+            let lsb = (imm3 << 2 | ((hw2 >> 6) & 0x03)) as u8;
+            let widthm1 = (hw2 & 0x1F) as u8;
+            DecodedInsn::Ubfx {
+                rd,
+                rn,
+                lsb,
+                width: widthm1 + 1,
+            }
         }
         _ => DecodedInsn::Undefined { halfword: hw1 },
     }

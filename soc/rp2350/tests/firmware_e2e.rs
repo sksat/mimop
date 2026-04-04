@@ -140,3 +140,15 @@ fn count_trailing_zeros_loop() {
     };
     assert_eq!(result, 7);
 }
+
+#[test]
+fn array_index_with_shifted_register_add() {
+    // arr[3] = 40. Exercises ADD.W Rd, Rn, Rm, LSL #2 (the canonical
+    // GCC idiom for array indexing), plus LSL.W immediate (MOV.W with
+    // shift) and CLZ — all Step 8 instructions.
+    let Some(result) = run_firmware("array_index") else {
+        eprintln!("arm-none-eabi toolchain unavailable; skipping");
+        return;
+    };
+    assert_eq!(result, 40);
+}

@@ -1,0 +1,257 @@
+# Thumb-2 32-bit data processing (shifted register) and bitfield ops (R-1 Step 8)
+#
+# Encoding summary:
+#   Shifted register: hw1 = 11101 01 op4 S Rn, hw2 = 0 imm3 Rd imm2 type Rm
+#   CLZ:              hw1 = 1111 1010 1011 Rm,  hw2 = 1111 Rd 1000 Rm
+#   RBIT:             hw1 = 1111 1010 1001 Rm,  hw2 = 1111 Rd 1010 Rm
+#   BFI/BFC/UBFX/SBFX: plain binary immediate, op5 selects variant
+
+# --- LSL.W Rd, Rm, #imm5 (MOV register T3 with shift, Rn=15) ---
+# LSL.W R0, R1, #4:
+# hw1 = 11101 01 0010 0 1111 = 0xEA4F
+# hw2 = 0 001 0000 00 00 0001 = 0x1001 (imm3=001, Rd=0, imm2=00, type=00, Rm=1)
+[[test]]
+name = "LSL.W R0, R1, #4"
+instruction = [0xEA4F, 0x1001]
+[test.initial]
+pc = 0x20000000
+r1 = 0x01
+[test.expected]
+r0 = 0x10
+pc = 0x20000004
+
+# --- LSR.W Rd, Rm, #imm5 (type=01) ---
+# LSR.W R0, R1, #4:
+# hw2 = 0 001 0000 00 01 0001 = 0x1011
+[[test]]
+name = "LSR.W R0, R1, #4"
+instruction = [0xEA4F, 0x1011]
+[test.initial]
+pc = 0x20000000
+r1 = 0x100
+[test.expected]
+r0 = 0x10
+pc = 0x20000004
+
+# --- ASR.W Rd, Rm, #imm5 (type=10) ---
+[[test]]
+name = "ASR.W R0, R1, #1 (negative)"
+instruction = [0xEA4F, 0x0061]  # imm3=000, Rd=0, imm2=01, type=10, Rm=1 → 0_000_0000_01_10_0001 = 0x0061
+[test.initial]
+pc = 0x20000000
+r1 = 0x80000000
+[test.expected]
+r0 = 0xC0000000
+pc = 0x20000004
+
+# --- ADD.W shifted register ---
+# ADD.W R0, R1, R2, LSL #2  (the common GCC idiom for array indexing)
+# hw1 = 11101 01 1000 0 0001 = 0xEB01
+# hw2 = 0 000 0000 10 00 0010 = 0x0082
+[[test]]
+name = "ADD.W R0, R1, R2, LSL #2"
+instruction = [0xEB01, 0x0082]
+[test.initial]
+pc = 0x20000000
+r1 = 0x100
+r2 = 0x10
+[test.expected]
+r0 = 0x140  # 0x100 + (0x10 << 2) = 0x100 + 0x40
+pc = 0x20000004
+
+# --- SUB.W shifted register ---
+# SUB.W R0, R1, R2, LSR #1
+# op4 = 1101 (SUB), S=0, Rn=1
+# hw1 = 11101 01 1101 0 0001 = 0xEBA1
+# hw2 = 0 000 0000 01 01 0010 = 0x0052  (imm5=1 → imm3=000, imm2=01; type=01)
+[[test]]
+name = "SUB.W R0, R1, R2, LSR #1"
+instruction = [0xEBA1, 0x0052]
+[test.initial]
+pc = 0x20000000
+r1 = 0x100
+r2 = 0x20
+[test.expected]
+r0 = 0xF0  # 0x100 - (0x20 >> 1) = 0x100 - 0x10
+pc = 0x20000004
+
+# --- AND.W shifted register ---
+# AND.W R0, R1, R2, LSL #4
+# op4 = 0000 (AND), S=0, Rn=1
+# hw1 = 11101 01 0000 0 0001 = 0xEA01
+# hw2 = 0 001 0000 00 00 0010 = 0x1002
+[[test]]
+name = "AND.W R0, R1, R2, LSL #4"
+instruction = [0xEA01, 0x1002]
+[test.initial]
+pc = 0x20000000
+r1 = 0xFFFFFFFF
+r2 = 0x0F
+[test.expected]
+r0 = 0xF0
+pc = 0x20000004
+
+# --- MOV.W register (plain, no shift) ---
+# MOV.W R0, R1 (no shift, Rn=15, type=00, imm5=0)
+# hw1 = 11101 01 0010 0 1111 = 0xEA4F
+# hw2 = 0 000 0000 00 00 0001 = 0x0001
+[[test]]
+name = "MOV.W R0, R1 (no shift)"
+instruction = [0xEA4F, 0x0001]
+[test.initial]
+pc = 0x20000000
+r1 = 0xDEADBEEF
+[test.expected]
+r0 = 0xDEADBEEF
+pc = 0x20000004
+
+# --- CMP.W register with shift ---
+# CMP.W R0, R1, LSL #2 (Rd=15 implicit, S=1, op4=1101)
+# hw1 = 11101 01 1101 1 0000 = 0xEBB0
+# hw2 = 0 000 1111 10 00 0001 = 0x0F81
+[[test]]
+name = "CMP.W R0, R1, LSL #2 (equal after shift)"
+instruction = [0xEBB0, 0x0F81]
+[test.initial]
+pc = 0x20000000
+r0 = 0x40
+r1 = 0x10
+[test.expected]
+pc = 0x20000004
+[test.expected.flags]
+n = false
+z = true
+c = true
+v = false
+
+# --- CLZ Rd, Rm ---
+# CLZ R0, R1 = FAB1 F081
+[[test]]
+name = "CLZ R0, R1 (0x00000001)"
+instruction = [0xFAB1, 0xF081]
+[test.initial]
+pc = 0x20000000
+r1 = 0x00000001
+[test.expected]
+r0 = 31
+pc = 0x20000004
+
+[[test]]
+name = "CLZ R0, R1 (0x80000000)"
+instruction = [0xFAB1, 0xF081]
+[test.initial]
+pc = 0x20000000
+r1 = 0x80000000
+[test.expected]
+r0 = 0
+pc = 0x20000004
+
+[[test]]
+name = "CLZ R0, R1 (0 → 32)"
+instruction = [0xFAB1, 0xF081]
+[test.initial]
+pc = 0x20000000
+r1 = 0
+[test.expected]
+r0 = 32
+pc = 0x20000004
+
+# --- RBIT Rd, Rm ---
+# RBIT R0, R1 = FA91 F0A1
+[[test]]
+name = "RBIT R0, R1"
+instruction = [0xFA91, 0xF0A1]
+[test.initial]
+pc = 0x20000000
+r1 = 0x80000001
+[test.expected]
+r0 = 0x80000001  # bit-reversed of 0x80000001 = 0x80000001
+pc = 0x20000004
+
+[[test]]
+name = "RBIT R0, R1 (byte pattern)"
+instruction = [0xFA91, 0xF0A1]
+[test.initial]
+pc = 0x20000000
+r1 = 0x00000001
+[test.expected]
+r0 = 0x80000000
+pc = 0x20000004
+
+# --- UBFX Rd, Rn, #lsb, #width ---
+# UBFX R0, R1, #4, #8
+# op5 = 11100, Rn=1
+# hw1 = 11110 0 1 11100 0001 = 0xF3C1
+# imm3:imm2 = lsb = 4 = 00100 → imm3 = 001, imm2 = 00
+# widthm1 = width - 1 = 7 = 00111
+# hw2 = 0 001 0000 00 0 00111 = 0x1007
+[[test]]
+name = "UBFX R0, R1, #4, #8"
+instruction = [0xF3C1, 0x1007]
+[test.initial]
+pc = 0x20000000
+r1 = 0xFFFFABCD
+[test.expected]
+r0 = 0xBC   # bits [11:4] of 0xFFFFABCD
+pc = 0x20000004
+
+# --- SBFX Rd, Rn, #lsb, #width ---
+# SBFX R0, R1, #0, #8 — extracts signed byte
+# op5 = 10100
+# hw1 = 11110 0 1 10100 0001 = 0xF341
+# lsb = 0, widthm1 = 7
+# hw2 = 0 000 0000 00 0 00111 = 0x0007
+[[test]]
+name = "SBFX R0, R1, #0, #8 (positive)"
+instruction = [0xF341, 0x0007]
+[test.initial]
+pc = 0x20000000
+r1 = 0x0000007F
+[test.expected]
+r0 = 0x0000007F
+pc = 0x20000004
+
+[[test]]
+name = "SBFX R0, R1, #0, #8 (negative)"
+instruction = [0xF341, 0x0007]
+[test.initial]
+pc = 0x20000000
+r1 = 0x00000080
+[test.expected]
+r0 = 0xFFFFFF80  # sign-extended
+pc = 0x20000004
+
+# --- BFI Rd, Rn, #lsb, #width ---
+# BFI R0, R1, #8, #8 — insert low byte of R1 into bits [15:8] of R0
+# op5 = 10110
+# hw1 = 11110 0 1 10110 0001 = 0xF361
+# lsb = 8 = 01000, imm3=010, imm2=00
+# msb = lsb + width - 1 = 15 = 01111
+# hw2 = 0 010 0000 00 0 01111 = 0x200F
+[[test]]
+name = "BFI R0, R1, #8, #8"
+instruction = [0xF361, 0x200F]
+[test.initial]
+pc = 0x20000000
+r0 = 0xAAAA0000
+r1 = 0x000000BB
+[test.expected]
+r0 = 0xAAAABB00
+pc = 0x20000004
+
+# --- BFC Rd, #lsb, #width ---
+# BFC R0, #4, #8 — clear bits [11:4]
+# op5 = 10110, Rn = 15
+# hw1 = 11110 0 1 10110 1111 = 0xF36F
+# lsb = 4 = 00100, imm3 = 001, imm2 = 00
+# msb = 11 = 01011
+# hw2 = 0 001 0000 00 0 01011 = 0x100B
+[[test]]
+name = "BFC R0, #4, #8"
+instruction = [0xF36F, 0x100B]
+[test.initial]
+pc = 0x20000000
+r0 = 0xFFFFFFFF
+[test.expected]
+r0 = 0xFFFFF00F
+pc = 0x20000004
