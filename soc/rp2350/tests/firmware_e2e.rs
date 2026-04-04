@@ -65,9 +65,19 @@ fn load_elf_into_bus(elf_data: &[u8], bus: &mut MockBus) -> (u32, u32) {
 /// stored by the firmware at `RESULT_ADDR`. Panics on timeout or CPU error.
 fn run_firmware(name: &str) -> Option<u32> {
     let elf = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), name)?;
+    run_elf(&elf)
+}
 
+/// Same as `run_firmware` but builds a C + startup-assembly pair compiled
+/// with `-O2` to exercise realistic GCC code generation.
+fn run_firmware_c(name: &str) -> Option<u32> {
+    let elf = essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), name)?;
+    Some(run_elf(&elf).expect("C firmware did not produce a result"))
+}
+
+fn run_elf(elf: &[u8]) -> Option<u32> {
     let mut bus = MockBus::new(SRAM_BASE, SRAM_SIZE);
-    let (entry, sp) = load_elf_into_bus(&elf, &mut bus);
+    let (entry, sp) = load_elf_into_bus(elf, &mut bus);
 
     let mut state = CpuState {
         reg: Registers {
@@ -92,7 +102,7 @@ fn run_firmware(name: &str) -> Option<u32> {
     }
 
     panic!(
-        "firmware {name} did not complete within {MAX_STEPS} steps (pc=0x{:08X})",
+        "firmware did not complete within {MAX_STEPS} steps (pc=0x{:08X})",
         state.pc
     );
 }
@@ -151,4 +161,28 @@ fn array_index_with_shifted_register_add() {
         return;
     };
     assert_eq!(result, 40);
+}
+
+#[test]
+fn sum_array_with_pre_indexed_ldr() {
+    // sum({10, 20, 30, 40, 50}) = 150. Exercises Thumb-2 32-bit pre-indexed
+    // LDR.W Rt, [Rn, #4]! — the canonical GCC -O2 idiom for array iteration.
+    // Step 9 adds this encoding (T4 with P=1, U=1, W=1).
+    let Some(result) = run_firmware("sum_array") else {
+        eprintln!("arm-none-eabi toolchain unavailable; skipping");
+        return;
+    };
+    assert_eq!(result, 150);
+}
+
+#[test]
+fn sum_array_from_c_at_o2() {
+    // Runs a C function compiled with -O2 — exercises the full GCC code
+    // generator for Cortex-M33, including whatever loop structure GCC
+    // chooses (typically pre-indexed LDR and shifted-register ADD).
+    let Some(result) = run_firmware_c("sum_array_c") else {
+        eprintln!("arm-none-eabi toolchain unavailable; skipping");
+        return;
+    };
+    assert_eq!(result, 150);
 }

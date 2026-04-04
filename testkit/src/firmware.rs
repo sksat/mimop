@@ -46,6 +46,72 @@ fn has_tool(name: &str) -> bool {
     Command::new(name).arg("--version").output().is_ok()
 }
 
+/// Build a Cortex-M33 C firmware ELF with a separate startup assembly.
+///
+/// Expects `{name}.c` and `{name}_startup.s` in the M33 firmware directory.
+/// Compiles with `-mcpu=cortex-m33 -mthumb -O2 -nostdlib -ffreestanding` to
+/// exercise realistic GCC code generation. Returns `None` if the toolchain
+/// is not available.
+pub fn build_m33_c(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
+    let dir = m33_firmware_dir(manifest_dir);
+    let c_src = dir.join(format!("{name}.c"));
+    let s_src = dir.join(format!("{name}_startup.s"));
+    let c_obj = dir.join(format!("{name}.o"));
+    let s_obj = dir.join(format!("{name}_startup.o"));
+    let elf = dir.join(format!("{name}.elf"));
+
+    if !has_tool("arm-none-eabi-gcc") || !has_tool("arm-none-eabi-ld") {
+        return None;
+    }
+
+    if !Command::new("arm-none-eabi-gcc")
+        .args([
+            "-mcpu=cortex-m33",
+            "-mthumb",
+            "-nostdlib",
+            "-ffreestanding",
+            "-O2",
+            "-c",
+        ])
+        .arg(&c_src)
+        .arg("-o")
+        .arg(&c_obj)
+        .status()
+        .ok()?
+        .success()
+    {
+        return None;
+    }
+
+    if !Command::new("arm-none-eabi-as")
+        .args(["-mcpu=cortex-m33", "-mthumb"])
+        .arg(&s_src)
+        .arg("-o")
+        .arg(&s_obj)
+        .status()
+        .ok()?
+        .success()
+    {
+        return None;
+    }
+
+    if !Command::new("arm-none-eabi-ld")
+        .arg("-T")
+        .arg(dir.join("minimal.ld"))
+        .arg(&s_obj)
+        .arg(&c_obj)
+        .arg("-o")
+        .arg(&elf)
+        .status()
+        .ok()?
+        .success()
+    {
+        return None;
+    }
+
+    std::fs::read(&elf).ok()
+}
+
 /// Build a Cortex-M33 assembly firmware ELF (.s → .o → .elf).
 ///
 /// Uses `arm-none-eabi-as -mcpu=cortex-m33 -mthumb` and the linker script

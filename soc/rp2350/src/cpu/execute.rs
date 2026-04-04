@@ -1,6 +1,6 @@
 use essiun_core::bus::BusAccessor;
 
-use super::decode::{self, DataProcOp, DecodedInsn, ShiftType, thumb_expand_imm_c};
+use super::decode::{self, DataProcOp, DecodedInsn, LoadStoreOp, ShiftType, thumb_expand_imm_c};
 use super::state::{Apsr, CpuState, ExecMode};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1041,8 +1041,104 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             Ok(true)
         }
 
+        // --- Thumb-32 load/store single ---
+        DecodedInsn::LoadStoreImm {
+            op,
+            rt,
+            rn,
+            imm,
+            index,
+            wback,
+        } => {
+            execute_load_store_imm(state, bus, ctx, op, rt, rn, imm, index, wback)?;
+            Ok(true)
+        }
+
+        DecodedInsn::LoadStoreReg {
+            op,
+            rt,
+            rn,
+            rm,
+            shift,
+        } => {
+            let base = state.read_reg(rn);
+            let offset = state.read_reg(rm) << shift;
+            let addr = base.wrapping_add(offset);
+            execute_load_store_at(state, bus, ctx, op, rt, addr)?;
+            Ok(true)
+        }
+
         DecodedInsn::Undefined { halfword } => Err(CpuError::UndefinedInstruction { halfword }),
     }
+}
+
+/// Execute a Thumb-2 32-bit load/store with immediate offset and optional
+/// pre/post-index writeback.
+#[allow(clippy::too_many_arguments)]
+fn execute_load_store_imm<Ctx, B: BusAccessor<Ctx>>(
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    op: LoadStoreOp,
+    rt: u8,
+    rn: u8,
+    imm: i32,
+    index: bool,
+    wback: bool,
+) -> Result<(), CpuError> {
+    let base = state.read_reg(rn);
+    let offset_addr = base.wrapping_add(imm as u32);
+    let access_addr = if index { offset_addr } else { base };
+
+    execute_load_store_at(state, bus, ctx, op, rt, access_addr)?;
+
+    if wback {
+        state.write_reg(rn, offset_addr);
+    }
+    Ok(())
+}
+
+/// Perform the actual memory access for a Thumb-2 32-bit load/store single.
+fn execute_load_store_at<Ctx, B: BusAccessor<Ctx>>(
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    op: LoadStoreOp,
+    rt: u8,
+    addr: u32,
+) -> Result<(), CpuError> {
+    match op {
+        LoadStoreOp::Ldr => {
+            let value = bus.read32(ctx, addr)?;
+            state.write_reg(rt, value);
+        }
+        LoadStoreOp::Str => {
+            bus.write32(ctx, addr, state.read_reg(rt))?;
+        }
+        LoadStoreOp::Ldrb => {
+            let value = bus.read8(ctx, addr)?;
+            state.write_reg(rt, value as u32);
+        }
+        LoadStoreOp::Strb => {
+            bus.write8(ctx, addr, state.read_reg(rt) as u8)?;
+        }
+        LoadStoreOp::Ldrh => {
+            let value = bus.read16(ctx, addr)?;
+            state.write_reg(rt, value as u32);
+        }
+        LoadStoreOp::Strh => {
+            bus.write16(ctx, addr, state.read_reg(rt) as u16)?;
+        }
+        LoadStoreOp::Ldrsb => {
+            let value = bus.read8(ctx, addr)? as i8 as i32 as u32;
+            state.write_reg(rt, value);
+        }
+        LoadStoreOp::Ldrsh => {
+            let value = bus.read16(ctx, addr)? as i16 as i32 as u32;
+            state.write_reg(rt, value);
+        }
+    }
+    Ok(())
 }
 
 /// Execute a Thumb-2 data-processing instruction (modified immediate form).

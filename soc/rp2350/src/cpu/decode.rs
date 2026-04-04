@@ -543,6 +543,34 @@ pub enum DecodedInsn {
         width: u8,
     },
 
+    // --- Thumb-32: Load/Store single data item ---
+    /// Load or store with immediate offset (T3 or T4 encoding).
+    ///
+    /// `imm` is the signed byte offset pre-computed by the decoder (T3 is
+    /// always positive up to 4095; T4 is signed 8-bit with U bit applied).
+    /// Addressing is determined by `index` (pre/post) and `wback` (whether
+    /// the computed effective address is written back into Rn):
+    ///   - index=true, wback=false: offset `[Rn, #imm]`
+    ///   - index=true, wback=true:  pre-index `[Rn, #imm]!`
+    ///   - index=false, wback=true: post-index `[Rn], #imm`
+    LoadStoreImm {
+        op: LoadStoreOp,
+        rt: u8,
+        rn: u8,
+        imm: i32,
+        index: bool,
+        wback: bool,
+    },
+    /// Load or store with register offset and optional LSL shift (T2).
+    /// Effective address = `Rn + (Rm << shift)`. No writeback.
+    LoadStoreReg {
+        op: LoadStoreOp,
+        rt: u8,
+        rn: u8,
+        rm: u8,
+        shift: u8, // 0..=3 (imm2 LSL amount)
+    },
+
     /// Undefined / not yet decoded instruction.
     Undefined {
         halfword: u16,
@@ -581,6 +609,21 @@ pub enum ShiftType {
     Ror,
 }
 
+/// Load/store operation selector for Thumb-2 32-bit load/store single.
+/// The enum discriminates both the direction (load vs store) and the
+/// access size (byte/halfword/word) + sign-extension for loads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadStoreOp {
+    Ldr,   // LDR.W (word)
+    Str,   // STR.W (word)
+    Ldrb,  // LDRB.W (zero-extend byte)
+    Strb,  // STRB.W
+    Ldrh,  // LDRH.W (zero-extend halfword)
+    Strh,  // STRH.W
+    Ldrsb, // LDRSB.W (sign-extend byte)
+    Ldrsh, // LDRSH.W (sign-extend halfword)
+}
+
 /// ARMv8-M `DecodeImmShift(type, imm5)` pseudocode.
 ///
 /// Returns `(ShiftType, actual shift amount)`. The imm5 == 0 special cases
@@ -617,7 +660,9 @@ impl DecodedInsn {
             | DecodedInsn::Bfi { .. }
             | DecodedInsn::Bfc { .. }
             | DecodedInsn::Ubfx { .. }
-            | DecodedInsn::Sbfx { .. } => 4,
+            | DecodedInsn::Sbfx { .. }
+            | DecodedInsn::LoadStoreImm { .. }
+            | DecodedInsn::LoadStoreReg { .. } => 4,
             _ => 2,
         }
     }
@@ -713,7 +758,119 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
         return decode_data_proc_reg_misc(hw1, hw2);
     }
 
+    // Load/store single data item: 11111 00 S U size L Rn (bits [15:9] = 111_1100)
+    if (hw1 >> 9) == 0b111_1100 {
+        return decode_load_store_single(hw1, hw2);
+    }
+
     DecodedInsn::Undefined { halfword: hw1 }
+}
+
+/// Decode Thumb-2 32-bit load/store single data item.
+///
+/// hw1 layout (bits [15:9] = 1111100):
+///   bit 8: S (sign-extend load)
+///   bit 7: U bit — 1 = T3 (imm12 unsigned), 0 = T4/T2 (imm8+PUW or register)
+///   bits [6:5]: size (00 byte, 01 halfword, 10 word)
+///   bit 4: L (1 load, 0 store)
+///   bits [3:0]: Rn
+///
+/// hw2 layout for T3 (imm12): Rt : imm12 (16 bits)
+/// hw2 layout for T4 (imm8+PUW): Rt : 1 : P : U : W : imm8
+/// hw2 layout for T2 (register): Rt : 000000 : imm2 : Rm
+fn decode_load_store_single(hw1: u16, hw2: u16) -> DecodedInsn {
+    let s_bit = (hw1 >> 8) & 1;
+    let u_bit = (hw1 >> 7) & 1; // 1 = T3, 0 = T4/T2
+    let size = (hw1 >> 5) & 0x03;
+    let l_bit = (hw1 >> 4) & 1;
+    let rn = (hw1 & 0x0F) as u8;
+    let rt = ((hw2 >> 12) & 0x0F) as u8;
+
+    // Rn=15 (PC-relative literal) is a separate decoding path: LDR literal T2
+    // (already handled as LdrLiteral in Step 4 for the 16-bit form). The 32-bit
+    // form has its own encoding space we're not yet decoding here — reject so
+    // we don't silently produce the wrong address for those.
+    if rn == 15 {
+        return DecodedInsn::Undefined { halfword: hw1 };
+    }
+
+    // Rt=15 is either PLD/PLI (preload hint encodings that re-purpose the
+    // load-word space with Rt=PC) or LoadWritePC. Both need dedicated handling
+    // that Step 9 does not implement. Reject to avoid silently branching to
+    // the loaded word plus 4 on real PC-writing loads.
+    let rt_early = ((hw2 >> 12) & 0x0F) as u8;
+    if rt_early == 15 {
+        return DecodedInsn::Undefined { halfword: hw1 };
+    }
+
+    // Map (S, size, L) to LoadStoreOp. Only valid combinations are accepted.
+    let op = match (s_bit, size, l_bit) {
+        (0, 0b10, 1) => LoadStoreOp::Ldr,
+        (0, 0b10, 0) => LoadStoreOp::Str,
+        (0, 0b00, 1) => LoadStoreOp::Ldrb,
+        (0, 0b00, 0) => LoadStoreOp::Strb,
+        (0, 0b01, 1) => LoadStoreOp::Ldrh,
+        (0, 0b01, 0) => LoadStoreOp::Strh,
+        (1, 0b00, 1) => LoadStoreOp::Ldrsb,
+        (1, 0b01, 1) => LoadStoreOp::Ldrsh,
+        _ => return DecodedInsn::Undefined { halfword: hw1 },
+    };
+
+    if u_bit == 1 {
+        // T3: imm12 unsigned, offset addressing, no writeback
+        let imm12 = (hw2 & 0x0FFF) as i32;
+        DecodedInsn::LoadStoreImm {
+            op,
+            rt,
+            rn,
+            imm: imm12,
+            index: true,
+            wback: false,
+        }
+    } else if (hw2 & 0x0800) != 0 {
+        // T4: imm8 with P/U/W
+        let p = (hw2 >> 10) & 1;
+        let u = (hw2 >> 9) & 1;
+        let w = (hw2 >> 8) & 1;
+        let imm8 = (hw2 & 0xFF) as i32;
+        // Per ARMv8-M C2.4.38: U=1 adds, U=0 subtracts the 8-bit unsigned
+        // magnitude. imm is stored as a signed byte offset for the executor.
+        let signed_imm = if u == 1 { imm8 } else { -imm8 };
+
+        // P=0, W=0 is reserved for PLI / unprivileged load/store forms.
+        if p == 0 && w == 0 {
+            return DecodedInsn::Undefined { halfword: hw1 };
+        }
+
+        // Writeback with rt == rn is UNPREDICTABLE per ARMv8-M. Reject at
+        // decode time rather than letting the write order become an
+        // implementation detail.
+        if w == 1 && rt == rn {
+            return DecodedInsn::Undefined { halfword: hw1 };
+        }
+
+        DecodedInsn::LoadStoreImm {
+            op,
+            rt,
+            rn,
+            imm: signed_imm,
+            index: p == 1,
+            wback: w == 1,
+        }
+    } else if (hw2 & 0x0FC0) == 0 {
+        // T2: register offset with optional LSL imm2
+        let shift = ((hw2 >> 4) & 0x03) as u8;
+        let rm = (hw2 & 0x0F) as u8;
+        DecodedInsn::LoadStoreReg {
+            op,
+            rt,
+            rn,
+            rm,
+            shift,
+        }
+    } else {
+        DecodedInsn::Undefined { halfword: hw1 }
+    }
 }
 
 /// Map an op4 (bits [8:5] of hw1) + S bit + Rn + Rd to a `DataProcOp`,
@@ -1599,6 +1756,45 @@ mod tests {
         // REVSH R0, R1 = 0xBAC8
         let insn = decode(0xBAC8, None).unwrap();
         assert_eq!(insn, DecodedInsn::Revsh { rd: 0, rm: 1 });
+    }
+
+    // --- Load/store single rejection paths (Step 9 defensive decoding) ---
+
+    #[test]
+    fn decode_ldr_t3_pc_relative_rejected() {
+        // LDR.W Rt, [PC, #imm] would be LDR (literal) T2, which has its own
+        // decoder that Step 9 has not added. Verify it's rejected instead of
+        // silently decoding to the wrong address.
+        // hw1 = 1111_1000_1101_1111 = 0xF8DF (Rn=15)
+        let insn = decode(0xF8DF, Some(0x0100)).unwrap();
+        assert!(matches!(insn, DecodedInsn::Undefined { .. }));
+    }
+
+    #[test]
+    fn decode_ldr_t3_rt_pc_rejected() {
+        // LDR.W PC, [R1, #0] would be a PC-writing load (LoadWritePC) or
+        // PLD re-encoded — neither is in Step 9 scope. Must reject.
+        // hw1 = 0xF8D1, hw2 = Rt=15 : imm12=0 → 0xF000
+        let insn = decode(0xF8D1, Some(0xF000)).unwrap();
+        assert!(matches!(insn, DecodedInsn::Undefined { .. }));
+    }
+
+    #[test]
+    fn decode_ldr_t4_p0_w0_rejected() {
+        // P=0, W=0 in the T4 imm8 encoding is reserved for LDRT / PLI — not
+        // supported in Step 9.
+        // hw1 = 0xF851, hw2 = Rt=0 : 1 : P=0 : U=1 : W=0 : imm8=4
+        //              = 0_0000_1_0_1_0_0000_0100 = 0x0A04
+        let insn = decode(0xF851, Some(0x0A04)).unwrap();
+        assert!(matches!(insn, DecodedInsn::Undefined { .. }));
+    }
+
+    #[test]
+    fn decode_ldr_t4_rt_eq_rn_writeback_rejected() {
+        // LDR R1, [R1, #4]! with wback is UNPREDICTABLE per ARMv8-M.
+        // hw1 = 0xF851 (Rn=1), hw2 = Rt=1 : 1111 : imm8=4 = 0x1F04
+        let insn = decode(0xF851, Some(0x1F04)).unwrap();
+        assert!(matches!(insn, DecodedInsn::Undefined { .. }));
     }
 
     // --- Load/Store ---

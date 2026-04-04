@@ -1,0 +1,210 @@
+# Thumb-2 32-bit load/store single data item (R-1 Step 9)
+#
+# Encoding: hw1 = 11111 00 S U size L Rn, hw2 depends on form.
+#   T3 (imm12 unsigned offset): hw1[7]=1, hw2 = Rt:imm12
+#   T4 (imm8+PUW):               hw1[7]=0, hw2 = Rt:1:P:U:W:imm8
+#   T2 (register with imm2 LSL): hw1[7]=0, hw2 = Rt:000000:imm2:Rm
+
+# --- LDR.W Rt, [Rn, #imm12] (T3) ---
+# LDR.W R0, [R1, #0x100]: hw1 = 11111 00 0 1 10 1 0001 = 0xF8D1, hw2 = 0_0000_0001_0000_0000 = 0x0100
+[[test]]
+name = "LDR.W R0, [R1, #0x100]"
+instruction = [0xF8D1, 0x0100]
+[test.initial]
+pc = 0x20000000
+r1 = 0x20000000
+[[test.initial.memory]]
+address = 0x20000100
+data = "44332211"  # LE 0x11223344
+[test.expected]
+r0 = 0x11223344
+pc = 0x20000004
+
+# --- STR.W Rt, [Rn, #imm12] (T3) ---
+# STR.W R0, [R1, #0x200]: hw1 = 11111 00 0 1 10 0 0001 = 0xF8C1, hw2 = 0x0200
+[[test]]
+name = "STR.W R0, [R1, #0x200]"
+instruction = [0xF8C1, 0x0200]
+[test.initial]
+pc = 0x20000000
+r0 = 0xDEADBEEF
+r1 = 0x20000000
+[test.expected]
+pc = 0x20000004
+[[test.expected.memory]]
+address = 0x20000200
+data = "EFBEADDE"
+
+# --- LDR.W pre-indexed with writeback (T4) ---
+# LDR.W R0, [R1, #4]!: hw1 = 11111 00 0 0 10 1 0001 = 0xF851, hw2 = Rt:1:P:U:W:imm8
+#   Rt=0, P=1, U=1, W=1, imm8=4 → hw2 = 0_0000_1_1_1_1_0000_0100 = 0x0F04
+[[test]]
+name = "LDR.W R0, [R1, #4]! (pre-index writeback)"
+instruction = [0xF851, 0x0F04]
+[test.initial]
+pc = 0x20000000
+r1 = 0x20000300
+[[test.initial.memory]]
+address = 0x20000304
+data = "EFBEADDE"
+[test.expected]
+r0 = 0xDEADBEEF
+r1 = 0x20000304  # writeback
+pc = 0x20000004
+
+# --- LDR.W post-indexed (T4) ---
+# LDR.W R0, [R1], #4: Rt=0, P=0, U=1, W=1, imm8=4
+#   hw2 = 0_0000_1_0_1_1_0000_0100 = 0x0B04
+[[test]]
+name = "LDR.W R0, [R1], #4 (post-index writeback)"
+instruction = [0xF851, 0x0B04]
+[test.initial]
+pc = 0x20000000
+r1 = 0x20000400
+[[test.initial.memory]]
+address = 0x20000400
+data = "78563412"  # LE 0x12345678
+[test.expected]
+r0 = 0x12345678
+r1 = 0x20000404  # writeback
+pc = 0x20000004
+
+# --- LDR.W with negative offset (T4, U=0) ---
+# LDR.W R0, [R1, #-4]: P=1, U=0, W=0, imm8=4
+#   hw2 = 0_0000_1_1_0_0_0000_0100 = 0x0C04
+[[test]]
+name = "LDR.W R0, [R1, #-4]"
+instruction = [0xF851, 0x0C04]
+[test.initial]
+pc = 0x20000000
+r1 = 0x20000500
+[[test.initial.memory]]
+address = 0x200004FC
+data = "11223344"
+[test.expected]
+r0 = 0x44332211
+pc = 0x20000004
+
+# --- LDR.W register with LSL shift (T2) ---
+# LDR.W R0, [R1, R2, LSL #2]:
+#   hw1 = 11111 00 0 0 10 1 0001 = 0xF851
+#   hw2 = Rt=0 : 000000 : imm2=10 : Rm=0010 = 0_0000_000000_10_0010 = 0x0022
+[[test]]
+name = "LDR.W R0, [R1, R2, LSL #2]"
+instruction = [0xF851, 0x0022]
+[test.initial]
+pc = 0x20000000
+r1 = 0x20000600
+r2 = 4  # 4 << 2 = 16 bytes offset
+[[test.initial.memory]]
+address = 0x20000610
+data = "01020304"
+[test.expected]
+r0 = 0x04030201
+pc = 0x20000004
+
+# --- STR.W register with LSL shift (T2) ---
+# STR.W R0, [R1, R2, LSL #2]: hw1 = 11111 00 0 0 10 0 0001 = 0xF841
+[[test]]
+name = "STR.W R0, [R1, R2, LSL #2]"
+instruction = [0xF841, 0x0022]
+[test.initial]
+pc = 0x20000000
+r0 = 0xCAFEBABE
+r1 = 0x20000700
+r2 = 2  # 2 << 2 = 8 bytes
+[test.expected]
+pc = 0x20000004
+[[test.expected.memory]]
+address = 0x20000708
+data = "BEBAFECA"
+
+# --- LDRB.W immediate ---
+# LDRB.W R0, [R1, #0x10]: hw1 = 11111 00 0 1 00 1 0001 = 0xF891, hw2 = 0x0010
+[[test]]
+name = "LDRB.W R0, [R1, #0x10]"
+instruction = [0xF891, 0x0010]
+[test.initial]
+pc = 0x20000000
+r1 = 0x20000000
+[[test.initial.memory]]
+address = 0x20000010
+data = "FF"
+[test.expected]
+r0 = 0x000000FF
+pc = 0x20000004
+
+# --- LDRH.W immediate ---
+# LDRH.W R0, [R1, #0x10]: hw1 = 11111 00 0 1 01 1 0001 = 0xF8B1
+[[test]]
+name = "LDRH.W R0, [R1, #0x10]"
+instruction = [0xF8B1, 0x0010]
+[test.initial]
+pc = 0x20000000
+r1 = 0x20000000
+[[test.initial.memory]]
+address = 0x20000010
+data = "3412"  # LE 0x1234
+[test.expected]
+r0 = 0x00001234
+pc = 0x20000004
+
+# --- LDRSB.W immediate (T1) ---
+# LDRSB.W R0, [R1, #0x30]: hw1 = 11111 00 1 1 00 1 0001 = 0xF991, hw2 = 0x0030
+[[test]]
+name = "LDRSB.W R0, [R1, #0x30] (negative)"
+instruction = [0xF991, 0x0030]
+[test.initial]
+pc = 0x20000000
+r1 = 0x20000000
+[[test.initial.memory]]
+address = 0x20000030
+data = "80"  # -128
+[test.expected]
+r0 = 0xFFFFFF80
+pc = 0x20000004
+
+# --- LDRSH.W immediate (T1) ---
+# LDRSH.W R0, [R1, #0x40]: hw1 = 11111 00 1 1 01 1 0001 = 0xF9B1, hw2 = 0x0040
+[[test]]
+name = "LDRSH.W R0, [R1, #0x40] (negative)"
+instruction = [0xF9B1, 0x0040]
+[test.initial]
+pc = 0x20000000
+r1 = 0x20000000
+[[test.initial.memory]]
+address = 0x20000040
+data = "0080"  # LE 0x8000
+[test.expected]
+r0 = 0xFFFF8000
+pc = 0x20000004
+
+# --- STRB.W immediate ---
+# STRB.W R0, [R1, #0x20]: hw1 = 11111 00 0 1 00 0 0001 = 0xF881
+[[test]]
+name = "STRB.W R0, [R1, #0x20]"
+instruction = [0xF881, 0x0020]
+[test.initial]
+pc = 0x20000000
+r0 = 0xAABBCCDD
+r1 = 0x20000000
+[test.expected]
+pc = 0x20000004
+[[test.expected.memory]]
+address = 0x20000020
+data = "DD"
+
+# --- STRH.W immediate ---
+# STRH.W R0, [R1, #0x20]: hw1 = 11111 00 0 1 01 0 0001 = 0xF8A1
+[[test]]
+name = "STRH.W R0, [R1, #0x20]"
+instruction = [0xF8A1, 0x0020]
+[test.initial]
+pc = 0x20000000
+r0 = 0xAABBCCDD
+r1 = 0x20000000
+[test.expected]
+pc = 0x20000004
+[[test.expected.memory]]
+address = 0x20000020
+data = "DDCC"
