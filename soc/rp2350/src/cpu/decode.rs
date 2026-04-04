@@ -539,6 +539,20 @@ pub enum DecodedInsn {
         rm: u8,
     },
 
+    // --- Thumb-32: Integer divide ---
+    /// SDIV Rd, Rn, Rm (signed, truncates toward zero; div-by-0 returns 0)
+    Sdiv {
+        rd: u8,
+        rn: u8,
+        rm: u8,
+    },
+    /// UDIV Rd, Rn, Rm (unsigned; div-by-0 returns 0)
+    Udiv {
+        rd: u8,
+        rn: u8,
+        rm: u8,
+    },
+
     // --- Thumb-32: Bit field operations ---
     /// BFI Rd, Rn, #lsb, #width
     Bfi {
@@ -684,6 +698,8 @@ impl DecodedInsn {
             | DecodedInsn::DataProcReg { .. }
             | DecodedInsn::Clz { .. }
             | DecodedInsn::Rbit { .. }
+            | DecodedInsn::Sdiv { .. }
+            | DecodedInsn::Udiv { .. }
             | DecodedInsn::Bfi { .. }
             | DecodedInsn::Bfc { .. }
             | DecodedInsn::Ubfx { .. }
@@ -818,6 +834,20 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
     // Data processing (register): 11111010 1xxx Rm | 1111 Rd mmmm Rm (CLZ, RBIT, etc.)
     if (hw1 >> 8) == 0b1111_1010 && (hw1 & 0x80) != 0 && (hw2 & 0xF000) == 0xF000 {
         return decode_data_proc_reg_misc(hw1, hw2);
+    }
+
+    // Integer divide: 11111011 10x1 Rn | 1111 Rd 1111 Rm
+    //   bit 5 of hw1: 0 = SDIV, 1 = UDIV
+    //   hw2 must have high nibble = F, mid nibble = F
+    if (hw1 & 0xFFD0) == 0xFB90 && (hw2 & 0xF0F0) == 0xF0F0 {
+        let rn = (hw1 & 0x0F) as u8;
+        let rd = ((hw2 >> 8) & 0x0F) as u8;
+        let rm = (hw2 & 0x0F) as u8;
+        return if (hw1 & 0x20) == 0 {
+            DecodedInsn::Sdiv { rd, rn, rm }
+        } else {
+            DecodedInsn::Udiv { rd, rn, rm }
+        };
     }
 
     // Load/store single data item: 11111 00 S U size L Rn (bits [15:9] = 111_1100)
@@ -2218,6 +2248,67 @@ mod tests {
                 offset: 0x50
             }
         );
+    }
+
+    // --- Integer divide (Step 11) ---
+
+    #[test]
+    fn decode_sdiv_basic() {
+        // SDIV R0, R1, R2: hw1 = 0xFB91, hw2 = 0xF0F2
+        let insn = decode(0xFB91, Some(0xF0F2)).unwrap();
+        assert_eq!(
+            insn,
+            DecodedInsn::Sdiv {
+                rd: 0,
+                rn: 1,
+                rm: 2
+            }
+        );
+    }
+
+    #[test]
+    fn decode_udiv_basic() {
+        // UDIV R0, R1, R2: hw1 = 0xFBB1, hw2 = 0xF0F2
+        let insn = decode(0xFBB1, Some(0xF0F2)).unwrap();
+        assert_eq!(
+            insn,
+            DecodedInsn::Udiv {
+                rd: 0,
+                rn: 1,
+                rm: 2
+            }
+        );
+    }
+
+    #[test]
+    fn decode_sdiv_high_regs() {
+        // SDIV R7, R3, R12: hw1 = 0xFB93 (Rn=3), hw2 = Rd=7, Rm=12 = F7FC
+        let insn = decode(0xFB93, Some(0xF7FC)).unwrap();
+        assert_eq!(
+            insn,
+            DecodedInsn::Sdiv {
+                rd: 7,
+                rn: 3,
+                rm: 12
+            }
+        );
+    }
+
+    #[test]
+    fn decode_divide_malformed_hw2_is_undefined() {
+        // SDIV-shaped hw1 but hw2[7:4] != 1111 should NOT decode as SDIV
+        // (this would be e.g. a multiply variant). Verify it returns Undefined.
+        let insn = decode(0xFB91, Some(0xF0E2)).unwrap();
+        assert!(matches!(insn, DecodedInsn::Undefined { .. }));
+    }
+
+    #[test]
+    fn decode_umull_shaped_is_not_udiv() {
+        // UMULL has hw1 = 0xFBAx (bit 4 = 0), different from UDIV (0xFBBx).
+        // With SDIV/UDIV-shaped hw2 (0xF0F2), this must not misdecode.
+        // UMULL is not yet supported, so expect Undefined.
+        let insn = decode(0xFBA1, Some(0xF0F2)).unwrap();
+        assert!(matches!(insn, DecodedInsn::Undefined { .. }));
     }
 
     #[test]

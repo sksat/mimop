@@ -1037,6 +1037,30 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             Ok(true)
         }
 
+        DecodedInsn::Sdiv { rd, rn, rm } => {
+            // Signed integer division, truncates toward zero.
+            // Division by zero returns 0 per ARMv8-M (unless CCR.DIV_0_TRP,
+            // which we don't yet model — that would raise a UsageFault).
+            let n = state.read_reg(rn) as i32;
+            let m = state.read_reg(rm) as i32;
+            let result = if m == 0 {
+                0
+            } else {
+                // i32::MIN / -1 overflows; ARM says the result is INT_MIN.
+                n.wrapping_div(m)
+            };
+            state.write_reg(rd, result as u32);
+            Ok(true)
+        }
+
+        DecodedInsn::Udiv { rd, rn, rm } => {
+            let n = state.read_reg(rn);
+            let m = state.read_reg(rm);
+            let result = if m == 0 { 0 } else { n / m };
+            state.write_reg(rd, result);
+            Ok(true)
+        }
+
         // --- Thumb-32 bit field operations ---
         DecodedInsn::Bfi { rd, rn, lsb, width } => {
             // Insert width bits from Rn[0..width] into Rd[lsb..lsb+width],
@@ -1631,5 +1655,37 @@ mod tests {
         assert_eq!(state.r[0], 1);
         assert!(!state.apsr.z);
         assert_eq!(state.it_state, 0);
+    }
+
+    #[test]
+    fn sdiv_int_min_divided_by_neg_one_does_not_panic() {
+        // Critical edge case: i32::MIN / -1 would panic with plain `/`.
+        // SDIV must use wrapping_div and return INT_MIN (matches ARMv8-M).
+        // SDIV R0, R1, R2 = 0xFB91 0xF0F2
+        let (mut state, mut bus) = setup_stream(&[0xFB91, 0xF0F2]);
+        state.r[1] = 0x8000_0000; // INT_MIN
+        state.r[2] = 0xFFFF_FFFF; // -1
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[0], 0x8000_0000);
+    }
+
+    #[test]
+    fn sdiv_by_zero_does_not_panic() {
+        // Plain Rust integer division by zero panics; the executor must
+        // check m == 0 explicitly and return 0 (CCR.DIV_0_TRP = 0 default).
+        let (mut state, mut bus) = setup_stream(&[0xFB91, 0xF0F2]);
+        state.r[1] = 42;
+        state.r[2] = 0;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[0], 0);
+    }
+
+    #[test]
+    fn udiv_by_zero_does_not_panic() {
+        let (mut state, mut bus) = setup_stream(&[0xFBB1, 0xF0F2]);
+        state.r[1] = 0xDEAD_BEEF;
+        state.r[2] = 0;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[0], 0);
     }
 }

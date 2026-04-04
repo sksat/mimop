@@ -1,0 +1,150 @@
+# Thumb-2 integer divide (R-1 Step 11)
+#
+# Encoding:
+#   SDIV: hw1 = 1111_1011_1001_Rn, hw2 = 1111_Rd_1111_Rm
+#   UDIV: hw1 = 1111_1011_1011_Rn, hw2 = 1111_Rd_1111_Rm
+# Both truncate toward zero. Division by zero returns 0 (default CCR).
+
+# --- UDIV basic ---
+# UDIV R0, R1, R2 → hw1 = 0xFBB1, hw2 = 0xF0F2
+[[test]]
+name = "UDIV R0, R1, R2 (10 / 3)"
+instruction = [0xFBB1, 0xF0F2]
+[test.initial]
+pc = 0x20000000
+r1 = 10
+r2 = 3
+[test.expected]
+r0 = 3
+pc = 0x20000004
+
+[[test]]
+name = "UDIV exact division (100 / 10)"
+instruction = [0xFBB1, 0xF0F2]
+[test.initial]
+pc = 0x20000000
+r1 = 100
+r2 = 10
+[test.expected]
+r0 = 10
+pc = 0x20000004
+
+# --- UDIV by zero → 0 ---
+[[test]]
+name = "UDIV by zero returns 0"
+instruction = [0xFBB1, 0xF0F2]
+[test.initial]
+pc = 0x20000000
+r1 = 0xDEADBEEF
+r2 = 0
+[test.expected]
+r0 = 0
+pc = 0x20000004
+
+# --- UDIV large unsigned ---
+[[test]]
+name = "UDIV 0xFFFFFFFF / 0xFF"
+instruction = [0xFBB1, 0xF0F2]
+[test.initial]
+pc = 0x20000000
+r1 = 0xFFFFFFFF
+r2 = 0xFF
+[test.expected]
+r0 = 0x01010101  # (2^32 - 1) / 255
+pc = 0x20000004
+
+# --- SDIV basic ---
+# SDIV R0, R1, R2 → hw1 = 0xFB91, hw2 = 0xF0F2
+[[test]]
+name = "SDIV R0, R1, R2 (10 / 3)"
+instruction = [0xFB91, 0xF0F2]
+[test.initial]
+pc = 0x20000000
+r1 = 10
+r2 = 3
+[test.expected]
+r0 = 3
+pc = 0x20000004
+
+# --- SDIV negative dividend ---
+[[test]]
+name = "SDIV -10 / 3 (truncates toward zero)"
+instruction = [0xFB91, 0xF0F2]
+[test.initial]
+pc = 0x20000000
+r1 = 0xFFFFFFF6  # -10
+r2 = 3
+[test.expected]
+r0 = 0xFFFFFFFD  # -3 (truncates toward 0, not toward -inf)
+pc = 0x20000004
+
+# --- SDIV negative divisor ---
+[[test]]
+name = "SDIV 10 / -3"
+instruction = [0xFB91, 0xF0F2]
+[test.initial]
+pc = 0x20000000
+r1 = 10
+r2 = 0xFFFFFFFD  # -3
+[test.expected]
+r0 = 0xFFFFFFFD  # -3
+pc = 0x20000004
+
+# --- SDIV both negative ---
+[[test]]
+name = "SDIV -10 / -3"
+instruction = [0xFB91, 0xF0F2]
+[test.initial]
+pc = 0x20000000
+r1 = 0xFFFFFFF6
+r2 = 0xFFFFFFFD
+[test.expected]
+r0 = 3
+pc = 0x20000004
+
+# --- SDIV INT_MIN / -1 overflow ---
+# Per ARMv8-M, INT_MIN / -1 returns INT_MIN (no fault — different from x86)
+[[test]]
+name = "SDIV INT_MIN / -1 (returns INT_MIN)"
+instruction = [0xFB91, 0xF0F2]
+[test.initial]
+pc = 0x20000000
+r1 = 0x80000000  # INT_MIN
+r2 = 0xFFFFFFFF  # -1
+[test.expected]
+r0 = 0x80000000
+pc = 0x20000004
+
+# --- SDIV by zero → 0 ---
+[[test]]
+name = "SDIV by zero returns 0"
+instruction = [0xFB91, 0xF0F2]
+[test.initial]
+pc = 0x20000000
+r1 = 42
+r2 = 0
+[test.expected]
+r0 = 0
+pc = 0x20000004
+
+# --- Flag preservation: SDIV/UDIV don't touch APSR ---
+[[test]]
+name = "SDIV preserves flags"
+instruction = [0xFB91, 0xF0F2]
+[test.initial]
+pc = 0x20000000
+r1 = 10
+r2 = 3
+[test.initial.flags]
+n = true
+z = true
+c = true
+v = true
+[test.expected]
+r0 = 3
+pc = 0x20000004
+[test.expected.flags]
+n = true
+z = true
+c = true
+v = true

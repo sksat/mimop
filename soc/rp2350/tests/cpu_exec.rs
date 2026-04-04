@@ -252,3 +252,4 @@ fixture_test!(exec_data_proc_32, "data_proc_32.toml");
 fixture_test!(exec_data_proc_reg, "data_proc_reg.toml");
 fixture_test!(exec_load_store_32, "load_store_32.toml");
 fixture_test!(exec_branch_wide, "branch_wide.toml");
+fixture_test!(exec_divide, "divide.toml");
