@@ -82,6 +82,12 @@ fn apply_initial(state: &mut CpuState, bus: &mut MockBus, tc: &CpuTestCase) {
     if let Some(v) = init.faultmask {
         state.faultmask = v;
     }
+    if let Some(v) = init.primask {
+        state.primask = v;
+    }
+    if let Some(v) = init.control {
+        state.control = v;
+    }
 
     // Load instruction bytes at PC
     let pc = state.pc;
@@ -130,6 +136,8 @@ fn extract_actual(
         }),
         basepri: Some(state.basepri),
         faultmask: Some(state.faultmask),
+        primask: Some(state.primask),
+        control: Some(state.control),
         memory: Vec::new(),
     };
 
@@ -238,3 +246,5 @@ fixture_test!(exec_logic, "logic.toml");
 fixture_test!(exec_shift, "shift.toml");
 fixture_test!(exec_extend, "extend.toml");
 fixture_test!(exec_load_store, "load_store.toml");
+fixture_test!(exec_branch, "branch.toml");
+fixture_test!(exec_misc, "misc.toml");

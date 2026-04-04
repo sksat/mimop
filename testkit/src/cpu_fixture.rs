@@ -53,6 +53,12 @@ pub struct CpuState {
     /// FAULTMASK register (Cortex-M33). M0+ fixtures omit this.
     #[serde(default)]
     pub faultmask: Option<bool>,
+    /// PRIMASK register (single bit: 0 = interrupts enabled, 1 = masked).
+    #[serde(default)]
+    pub primask: Option<bool>,
+    /// CONTROL register (2 bits on M0+, 4 bits on M33: nPRIV, SPSEL, FPCA, SFPA).
+    #[serde(default)]
+    pub control: Option<u8>,
     /// Memory regions to load (initial) or check (expected).
     #[serde(default)]
     pub memory: Vec<MemoryRegion>,
@@ -216,6 +222,30 @@ pub fn compare_cpu_state(expected: &CpuState, actual: &CpuState) -> Vec<StateMis
                 field: "faultmask".to_string(),
                 expected: format!("{}", exp),
                 actual: format!("{}", act),
+            });
+        }
+    }
+
+    // PRIMASK
+    if let Some(exp) = expected.primask {
+        let act = actual.primask.unwrap_or(false);
+        if exp != act {
+            mismatches.push(StateMismatch {
+                field: "primask".to_string(),
+                expected: format!("{}", exp),
+                actual: format!("{}", act),
+            });
+        }
+    }
+
+    // CONTROL
+    if let Some(exp) = expected.control {
+        let act = actual.control.unwrap_or(0);
+        if exp != act {
+            mismatches.push(StateMismatch {
+                field: "control".to_string(),
+                expected: format!("0x{:02X}", exp),
+                actual: format!("0x{:02X}", act),
             });
         }
     }

@@ -1,0 +1,153 @@
+# Branch instructions (Cortex-M33 Thumb-16/32)
+# Branch targets are computed as architectural_pc + offset = (pc + 4) + offset
+# where the offset is pre-sign-extended and pre-scaled to bytes in the decoder.
+
+# B<cond> label (T1): 1101 cccc iiiiiiii, cond != 1110/1111
+# BEQ +8 = 0xD003 (imm8 = 3, offset = 6 bytes; target = pc + 4 + 6)
+[[test]]
+name = "BEQ taken (Z=1)"
+instruction = [0xD003]
+[test.initial]
+pc = 0x20000000
+[test.initial.flags]
+z = true
+[test.expected]
+pc = 0x2000000A  # (0x20000000 + 4) + 6
+
+[[test]]
+name = "BEQ not taken (Z=0)"
+instruction = [0xD003]
+[test.initial]
+pc = 0x20000000
+[test.initial.flags]
+z = false
+[test.expected]
+pc = 0x20000002  # fall through
+
+[[test]]
+name = "BNE taken (Z=0)"
+instruction = [0xD103]
+[test.initial]
+pc = 0x20000000
+[test.initial.flags]
+z = false
+[test.expected]
+pc = 0x2000000A
+
+[[test]]
+name = "BGE taken (N==V)"
+instruction = [0xDA03]  # cond = 1010 (GE)
+[test.initial]
+pc = 0x20000000
+[test.initial.flags]
+n = true
+v = true
+[test.expected]
+pc = 0x2000000A
+
+[[test]]
+name = "BLT not taken (N==V)"
+instruction = [0xDB03]  # cond = 1011 (LT)
+[test.initial]
+pc = 0x20000000
+[test.initial.flags]
+n = false
+v = false
+[test.expected]
+pc = 0x20000002
+
+[[test]]
+name = "B<cond> backward branch"
+description = "BNE -4: imm8 = 0xFD → offset = -6, target = pc + 4 - 6 = pc - 2"
+instruction = [0xD1FD]
+[test.initial]
+pc = 0x20000010
+[test.initial.flags]
+z = false
+[test.expected]
+pc = 0x2000000E
+
+# B label (T2 unconditional): 11100 iiiiiiiiiii
+# B +6 = 0xE003 (imm11 = 3, offset = 6)
+[[test]]
+name = "B +6 (unconditional)"
+instruction = [0xE003]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+pc = 0x2000000A
+
+[[test]]
+name = "B backward (-6)"
+instruction = [0xE7FD]
+[test.initial]
+pc = 0x20000010
+[test.expected]
+pc = 0x2000000E
+
+# BX Rm: 0100 0111 0 Rm(4) 000
+[[test]]
+name = "BX R1 (branch to Thumb target)"
+instruction = [0x4708]
+[test.initial]
+pc = 0x20000000
+r1 = 0x20000101
+[test.expected]
+pc = 0x20000100  # bit 0 stripped
+
+[[test]]
+name = "BX LR (return)"
+instruction = [0x4770]
+[test.initial]
+pc = 0x20000000
+lr = 0x20000201
+[test.expected]
+pc = 0x20000200
+
+# BLX Rm: 0100 0111 1 Rm(4) 000
+[[test]]
+name = "BLX R2 (link + branch)"
+description = "LR = next_pc | 1, PC = Rm & !1"
+instruction = [0x4790]
+[test.initial]
+pc = 0x20000000
+r2 = 0x20000301
+[test.expected]
+pc = 0x20000300
+lr = 0x20000003  # (pc + 2) | 1
+
+# BL label (32-bit): fixed at 4 bytes wide
+[[test]]
+name = "BL +0x100"
+description = "LR = address of next insn | 1; PC = arch_pc + offset"
+instruction = [0xF000, 0xF880]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+pc = 0x20000104  # (pc + 4) + 0x100
+lr = 0x20000005  # (pc + 4) | 1
+
+[[test]]
+name = "BL +0 (fall through)"
+instruction = [0xF000, 0xF800]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+pc = 0x20000004
+lr = 0x20000005
+
+# BL with negative offset (S=1 path): offset = -4
+# imm = 0x1FF_FFFC (25 bits, sign-extends to -4)
+# S=1, imm10=0x3FF, J1=J2=1 → I1=I2=1, so all high bits set
+# hw2: J1=J2=1 → bits 13,11 set; bit 12=1; bits 10:0 = imm11 = 0x7FE → byte offset 0xFFC
+# For offset -4: imm = 0x1FFFFFC, imm11 = (0x1FFFFFC >> 1) & 0x7FF = 0xFFE & 0x7FF = 0x7FE
+# hw1 = 11110 1 1111111111 = 0xF7FF, hw2 = 11 1 1 1 11111111110 = 0xFFFE
+[[test]]
+name = "BL -4 (backward branch with link)"
+description = "S=1 path of BL encoding; verifies sign-extension of 25-bit immediate"
+instruction = [0xF7FF, 0xFFFE]
+[test.initial]
+pc = 0x20000010
+[test.expected]
+pc = 0x20000010  # (pc + 4) + (-4) = pc
+lr = 0x20000015  # (pc + 4) | 1

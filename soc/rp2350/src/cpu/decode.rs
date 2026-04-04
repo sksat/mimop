@@ -13,165 +13,444 @@ pub enum DecodeError {
 pub enum DecodedInsn {
     // --- Thumb-16: Shift (imm5) ---
     /// LSLS Rd, Rm, #imm5 (imm5==0 encodes MOVS Rd, Rm with flag update)
-    LslImm { rd: u8, rm: u8, imm5: u8 },
+    LslImm {
+        rd: u8,
+        rm: u8,
+        imm5: u8,
+    },
     /// LSRS Rd, Rm, #imm5 (imm5==0 means shift by 32)
-    LsrImm { rd: u8, rm: u8, imm5: u8 },
+    LsrImm {
+        rd: u8,
+        rm: u8,
+        imm5: u8,
+    },
     /// ASRS Rd, Rm, #imm5 (imm5==0 means shift by 32)
-    AsrImm { rd: u8, rm: u8, imm5: u8 },
+    AsrImm {
+        rd: u8,
+        rm: u8,
+        imm5: u8,
+    },
 
     // --- Thumb-16: Add/Sub (3-reg / imm3) ---
     /// ADDS Rd, Rn, Rm
-    AddReg3 { rd: u8, rn: u8, rm: u8 },
+    AddReg3 {
+        rd: u8,
+        rn: u8,
+        rm: u8,
+    },
     /// SUBS Rd, Rn, Rm
-    SubReg3 { rd: u8, rn: u8, rm: u8 },
+    SubReg3 {
+        rd: u8,
+        rn: u8,
+        rm: u8,
+    },
     /// ADDS Rd, Rn, #imm3
-    AddImm3 { rd: u8, rn: u8, imm3: u8 },
+    AddImm3 {
+        rd: u8,
+        rn: u8,
+        imm3: u8,
+    },
     /// SUBS Rd, Rn, #imm3
-    SubImm3 { rd: u8, rn: u8, imm3: u8 },
+    SubImm3 {
+        rd: u8,
+        rn: u8,
+        imm3: u8,
+    },
 
     // --- Thumb-16: Mov/Cmp/Add/Sub (imm8) ---
     /// MOVS Rd, #imm8
-    MovsImm8 { rd: u8, imm8: u8 },
+    MovsImm8 {
+        rd: u8,
+        imm8: u8,
+    },
     /// CMP Rn, #imm8
-    CmpImm8 { rn: u8, imm8: u8 },
+    CmpImm8 {
+        rn: u8,
+        imm8: u8,
+    },
     /// ADDS Rdn, #imm8
-    AddImm8 { rdn: u8, imm8: u8 },
+    AddImm8 {
+        rdn: u8,
+        imm8: u8,
+    },
     /// SUBS Rdn, #imm8
-    SubImm8 { rdn: u8, imm8: u8 },
+    SubImm8 {
+        rdn: u8,
+        imm8: u8,
+    },
 
     // --- Thumb-16: Data processing (register, opcode bits [9:6]) ---
     /// ANDS Rdn, Rm
-    AndReg { rdn: u8, rm: u8 },
+    AndReg {
+        rdn: u8,
+        rm: u8,
+    },
     /// EORS Rdn, Rm
-    EorReg { rdn: u8, rm: u8 },
+    EorReg {
+        rdn: u8,
+        rm: u8,
+    },
     /// LSLS Rdn, Rs (register shift amount)
-    LslReg { rdn: u8, rs: u8 },
+    LslReg {
+        rdn: u8,
+        rs: u8,
+    },
     /// LSRS Rdn, Rs
-    LsrReg { rdn: u8, rs: u8 },
+    LsrReg {
+        rdn: u8,
+        rs: u8,
+    },
     /// ASRS Rdn, Rs
-    AsrReg { rdn: u8, rs: u8 },
+    AsrReg {
+        rdn: u8,
+        rs: u8,
+    },
     /// ADCS Rdn, Rm (add with carry)
-    AdcReg { rdn: u8, rm: u8 },
+    AdcReg {
+        rdn: u8,
+        rm: u8,
+    },
     /// SBCS Rdn, Rm (subtract with carry)
-    SbcReg { rdn: u8, rm: u8 },
+    SbcReg {
+        rdn: u8,
+        rm: u8,
+    },
     /// RORS Rdn, Rs
-    RorReg { rdn: u8, rs: u8 },
+    RorReg {
+        rdn: u8,
+        rs: u8,
+    },
     /// TST Rn, Rm (AND, discard result)
-    TstReg { rn: u8, rm: u8 },
+    TstReg {
+        rn: u8,
+        rm: u8,
+    },
     /// RSBS Rd, Rn, #0 (NEG)
-    RsbImm { rd: u8, rn: u8 },
+    RsbImm {
+        rd: u8,
+        rn: u8,
+    },
     /// CMP Rn, Rm (low register)
-    CmpReg { rn: u8, rm: u8 },
+    CmpReg {
+        rn: u8,
+        rm: u8,
+    },
     /// CMN Rn, Rm
-    CmnReg { rn: u8, rm: u8 },
+    CmnReg {
+        rn: u8,
+        rm: u8,
+    },
     /// ORRS Rdn, Rm
-    OrrReg { rdn: u8, rm: u8 },
+    OrrReg {
+        rdn: u8,
+        rm: u8,
+    },
     /// MULS Rdn, Rn
-    MulReg { rdn: u8, rn: u8 },
+    MulReg {
+        rdn: u8,
+        rn: u8,
+    },
     /// BICS Rdn, Rm
-    BicReg { rdn: u8, rm: u8 },
+    BicReg {
+        rdn: u8,
+        rm: u8,
+    },
     /// MVNS Rd, Rm
-    MvnReg { rd: u8, rm: u8 },
+    MvnReg {
+        rd: u8,
+        rm: u8,
+    },
 
     // --- Thumb-16: Special data / high register ---
     /// ADD Rd, Rm (high register, no flags; Rd or Rm may be PC)
-    AddRegHigh { rd: u8, rm: u8 },
+    AddRegHigh {
+        rd: u8,
+        rm: u8,
+    },
     /// CMP Rn, Rm (high register, T2 encoding)
-    CmpRegHigh { rn: u8, rm: u8 },
+    CmpRegHigh {
+        rn: u8,
+        rm: u8,
+    },
     /// MOV Rd, Rm (high register, no flags; Rd or Rm may be PC)
-    MovRegHigh { rd: u8, rm: u8 },
+    MovRegHigh {
+        rd: u8,
+        rm: u8,
+    },
 
     // --- Thumb-16: Sign/zero extend ---
     /// SXTH Rd, Rm (sign-extend halfword to word)
-    Sxth { rd: u8, rm: u8 },
+    Sxth {
+        rd: u8,
+        rm: u8,
+    },
     /// SXTB Rd, Rm (sign-extend byte to word)
-    Sxtb { rd: u8, rm: u8 },
+    Sxtb {
+        rd: u8,
+        rm: u8,
+    },
     /// UXTH Rd, Rm (zero-extend halfword)
-    Uxth { rd: u8, rm: u8 },
+    Uxth {
+        rd: u8,
+        rm: u8,
+    },
     /// UXTB Rd, Rm (zero-extend byte)
-    Uxtb { rd: u8, rm: u8 },
+    Uxtb {
+        rd: u8,
+        rm: u8,
+    },
 
     // --- Thumb-16: Reverse bytes ---
     /// REV Rd, Rm (reverse word bytes)
-    Rev { rd: u8, rm: u8 },
+    Rev {
+        rd: u8,
+        rm: u8,
+    },
     /// REV16 Rd, Rm (reverse bytes in each halfword)
-    Rev16 { rd: u8, rm: u8 },
+    Rev16 {
+        rd: u8,
+        rm: u8,
+    },
     /// REVSH Rd, Rm (reverse bytes of low halfword, sign-extend)
-    Revsh { rd: u8, rm: u8 },
+    Revsh {
+        rd: u8,
+        rm: u8,
+    },
 
     // --- Thumb-16: Load/Store (register offset) ---
     /// STR Rt, [Rn, Rm]
-    StrReg { rt: u8, rn: u8, rm: u8 },
+    StrReg {
+        rt: u8,
+        rn: u8,
+        rm: u8,
+    },
     /// STRH Rt, [Rn, Rm]
-    StrhReg { rt: u8, rn: u8, rm: u8 },
+    StrhReg {
+        rt: u8,
+        rn: u8,
+        rm: u8,
+    },
     /// STRB Rt, [Rn, Rm]
-    StrbReg { rt: u8, rn: u8, rm: u8 },
+    StrbReg {
+        rt: u8,
+        rn: u8,
+        rm: u8,
+    },
     /// LDRSB Rt, [Rn, Rm] (sign-extend byte)
-    LdrsbReg { rt: u8, rn: u8, rm: u8 },
+    LdrsbReg {
+        rt: u8,
+        rn: u8,
+        rm: u8,
+    },
     /// LDR Rt, [Rn, Rm]
-    LdrReg { rt: u8, rn: u8, rm: u8 },
+    LdrReg {
+        rt: u8,
+        rn: u8,
+        rm: u8,
+    },
     /// LDRH Rt, [Rn, Rm]
-    LdrhReg { rt: u8, rn: u8, rm: u8 },
+    LdrhReg {
+        rt: u8,
+        rn: u8,
+        rm: u8,
+    },
     /// LDRB Rt, [Rn, Rm]
-    LdrbReg { rt: u8, rn: u8, rm: u8 },
+    LdrbReg {
+        rt: u8,
+        rn: u8,
+        rm: u8,
+    },
     /// LDRSH Rt, [Rn, Rm] (sign-extend halfword)
-    LdrshReg { rt: u8, rn: u8, rm: u8 },
+    LdrshReg {
+        rt: u8,
+        rn: u8,
+        rm: u8,
+    },
 
     // --- Thumb-16: Load/Store (immediate offset) ---
     /// STR Rt, [Rn, #imm5*4]
-    StrImm { rt: u8, rn: u8, imm5: u8 },
+    StrImm {
+        rt: u8,
+        rn: u8,
+        imm5: u8,
+    },
     /// LDR Rt, [Rn, #imm5*4]
-    LdrImm { rt: u8, rn: u8, imm5: u8 },
+    LdrImm {
+        rt: u8,
+        rn: u8,
+        imm5: u8,
+    },
     /// STRB Rt, [Rn, #imm5]
-    StrbImm { rt: u8, rn: u8, imm5: u8 },
+    StrbImm {
+        rt: u8,
+        rn: u8,
+        imm5: u8,
+    },
     /// LDRB Rt, [Rn, #imm5]
-    LdrbImm { rt: u8, rn: u8, imm5: u8 },
+    LdrbImm {
+        rt: u8,
+        rn: u8,
+        imm5: u8,
+    },
     /// STRH Rt, [Rn, #imm5*2]
-    StrhImm { rt: u8, rn: u8, imm5: u8 },
+    StrhImm {
+        rt: u8,
+        rn: u8,
+        imm5: u8,
+    },
     /// LDRH Rt, [Rn, #imm5*2]
-    LdrhImm { rt: u8, rn: u8, imm5: u8 },
+    LdrhImm {
+        rt: u8,
+        rn: u8,
+        imm5: u8,
+    },
 
     // --- Thumb-16: Load/Store (SP-relative) ---
     /// STR Rt, [SP, #imm8*4]
-    StrSpImm { rt: u8, imm8: u8 },
+    StrSpImm {
+        rt: u8,
+        imm8: u8,
+    },
     /// LDR Rt, [SP, #imm8*4]
-    LdrSpImm { rt: u8, imm8: u8 },
+    LdrSpImm {
+        rt: u8,
+        imm8: u8,
+    },
 
     // --- Thumb-16: Load literal (PC-relative) ---
     /// LDR Rt, [PC, #imm8*4]
-    LdrLiteral { rt: u8, imm8: u8 },
+    LdrLiteral {
+        rt: u8,
+        imm8: u8,
+    },
 
     // --- Thumb-16: Generate address ---
     /// ADR Rd, label  (Rd = (pc + 4) & !3 + imm8*4)
-    Adr { rd: u8, imm8: u8 },
+    Adr {
+        rd: u8,
+        imm8: u8,
+    },
     /// ADD Rd, SP, #imm8*4
-    AddSpImm { rd: u8, imm8: u8 },
+    AddSpImm {
+        rd: u8,
+        imm8: u8,
+    },
     /// ADD SP, SP, #imm7*4
-    AddSpSp { imm7: u8 },
+    AddSpSp {
+        imm7: u8,
+    },
     /// SUB SP, SP, #imm7*4
-    SubSpSp { imm7: u8 },
+    SubSpSp {
+        imm7: u8,
+    },
 
     // --- Thumb-16: Load/Store Multiple ---
     /// LDMIA Rn!, {register_list}
-    Ldm { rn: u8, register_list: u8 },
+    Ldm {
+        rn: u8,
+        register_list: u8,
+    },
     /// STMIA Rn!, {register_list}
-    Stm { rn: u8, register_list: u8 },
+    Stm {
+        rn: u8,
+        register_list: u8,
+    },
 
     // --- Thumb-16: Push/Pop ---
     /// PUSH {register_list, LR?}
-    Push { register_list: u8, lr: bool },
+    Push {
+        register_list: u8,
+        lr: bool,
+    },
     /// POP {register_list, PC?}
-    Pop { register_list: u8, pc: bool },
+    Pop {
+        register_list: u8,
+        pc: bool,
+    },
+
+    // --- Thumb-16: Branch ---
+    /// B<cond> label  (T1, 8-bit signed offset, pre-scaled to bytes)
+    BranchCond {
+        cond: u8,
+        imm8: i32,
+    },
+    /// B label  (T2, 11-bit signed offset, pre-scaled to bytes)
+    BranchUncond {
+        imm11: i32,
+    },
+    /// BX Rm (branch and exchange; may be EXC_RETURN if Rm high bits are set)
+    Bx {
+        rm: u8,
+    },
+    /// BLX Rm (branch-link exchange: LR = next instruction, PC = Rm & !1)
+    Blx {
+        rm: u8,
+    },
+
+    // --- Thumb-32: Branch with link ---
+    /// BL label  (32-bit, 25-bit signed offset, pre-scaled to bytes)
+    Bl {
+        offset: i32,
+    },
+
+    // --- Thumb-16: Supervisor / Breakpoint ---
+    /// SVC #imm8
+    Svc {
+        imm8: u8,
+    },
+    /// BKPT #imm8
+    Bkpt {
+        imm8: u8,
+    },
+
+    // --- Thumb-16: Hints (NOP-family) ---
+    Nop,
+    Yield,
+    Wfe,
+    Wfi,
+    Sev,
+
+    // --- Thumb-16: Change Processor State ---
+    /// CPSIE i — enable interrupts (PRIMASK := 0)
+    Cpsie,
+    /// CPSID i — disable interrupts (PRIMASK := 1)
+    Cpsid,
+
+    // --- Thumb-32: System register access ---
+    /// MRS Rd, <spec_reg>  (read special register)
+    Mrs {
+        rd: u8,
+        sysm: u8,
+    },
+    /// MSR <spec_reg>, Rn  (write special register)
+    Msr {
+        rn: u8,
+        sysm: u8,
+    },
+
+    // --- Thumb-32: Memory barriers (NOP on single-core emulator) ---
+    Dmb,
+    Dsb,
+    Isb,
 
     /// Undefined / not yet decoded instruction.
-    Undefined { halfword: u16 },
+    Undefined {
+        halfword: u16,
+    },
 }
 
 impl DecodedInsn {
     /// Instruction width in bytes (2 for 16-bit, 4 for 32-bit).
     pub fn width(&self) -> u32 {
-        // All current instructions are 16-bit Thumb
-        2
+        match self {
+            DecodedInsn::Bl { .. }
+            | DecodedInsn::Mrs { .. }
+            | DecodedInsn::Msr { .. }
+            | DecodedInsn::Dmb
+            | DecodedInsn::Dsb
+            | DecodedInsn::Isb => 4,
+            _ => 2,
+        }
     }
 }
 
@@ -188,12 +467,61 @@ pub fn is_32bit_prefix(hw: u16) -> bool {
 /// `hw1` is the first halfword. `hw2` is `Some` if `hw1` is a 32-bit prefix.
 pub fn decode(hw1: u16, hw2: Option<u16>) -> Result<DecodedInsn, DecodeError> {
     if is_32bit_prefix(hw1) {
-        let _hw2 = hw2.ok_or(DecodeError::Need32BitHalfword)?;
-        // 32-bit instructions will be added in Step 6+
-        Ok(DecodedInsn::Undefined { halfword: hw1 })
+        let hw2 = hw2.ok_or(DecodeError::Need32BitHalfword)?;
+        Ok(decode_32bit(hw1, hw2))
     } else {
         Ok(decode_16bit(hw1))
     }
+}
+
+/// Decode a 32-bit Thumb-2 instruction. Returns `Undefined` for unknown encodings;
+/// the full Thumb-2 encoding space is filled in over Steps 6+.
+fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
+    let op1 = (hw1 >> 11) & 0x03;
+
+    // BL label (T1): 11110 S imm10 | 11 J1 1 J2 imm11
+    // op1 == 0b10 and bits [15:14] of hw2 == 0b11 and bit 12 of hw2 == 1
+    if op1 == 0b10 && (hw2 >> 14) == 0b11 && (hw2 & (1 << 12)) != 0 {
+        let s = ((hw1 >> 10) & 1) as u32;
+        let imm10 = (hw1 & 0x3FF) as u32;
+        let j1 = ((hw2 >> 13) & 1) as u32;
+        let j2 = ((hw2 >> 11) & 1) as u32;
+        let imm11 = (hw2 & 0x7FF) as u32;
+        // I1/I2 = NOT(J1/J2 XOR S)
+        let i1 = (!(j1 ^ s)) & 1;
+        let i2 = (!(j2 ^ s)) & 1;
+        let imm = (s << 24) | (i1 << 23) | (i2 << 22) | (imm10 << 12) | (imm11 << 1);
+        let offset = sign_extend(imm, 25);
+        return DecodedInsn::Bl { offset };
+    }
+
+    let combined = ((hw1 as u32) << 16) | hw2 as u32;
+
+    // MRS Rd, spec_reg: 11110011 1110 1111 1000 dddd ssssssss
+    if (combined >> 20) == 0xF3E && (hw2 >> 12) == 0x8 {
+        let rd = ((hw2 >> 8) & 0xF) as u8;
+        let sysm = (hw2 & 0xFF) as u8;
+        return DecodedInsn::Mrs { rd, sysm };
+    }
+
+    // MSR spec_reg, Rn: 11110011 1000 nnnn 1000 1000 ssssssss
+    if (combined >> 20) == 0xF38 && (hw2 & 0xFF00) == 0x8800 {
+        let rn = (hw1 & 0xF) as u8;
+        let sysm = (hw2 & 0xFF) as u8;
+        return DecodedInsn::Msr { rn, sysm };
+    }
+
+    // DMB / DSB / ISB: hw1 == 0xF3BF and hw2 matches barrier op
+    if hw1 == 0xF3BF {
+        return match hw2 & 0xFFF0 {
+            0x8F40 => DecodedInsn::Dsb,
+            0x8F50 => DecodedInsn::Dmb,
+            0x8F60 => DecodedInsn::Isb,
+            _ => DecodedInsn::Undefined { halfword: hw1 },
+        };
+    }
+
+    DecodedInsn::Undefined { halfword: hw1 }
 }
 
 /// Decode a 16-bit Thumb instruction. Always succeeds (unknown → Undefined).
@@ -254,6 +582,25 @@ fn decode_16bit(hw: u16) -> DecodedInsn {
             let rn = ((hw >> 8) & 0x07) as u8;
             let register_list = (hw & 0xFF) as u8;
             DecodedInsn::Ldm { rn, register_list }
+        }
+        // 11 0100..11 0111: Conditional branch / SVC
+        0b11_0100..=0b11_0111 => {
+            let cond = ((hw >> 8) & 0x0F) as u8;
+            let imm8 = (hw & 0xFF) as u8;
+            match cond {
+                0b1110 => DecodedInsn::Undefined { halfword: hw }, // permanently undefined
+                0b1111 => DecodedInsn::Svc { imm8 },
+                _ => {
+                    let offset = sign_extend(imm8 as u32, 8) << 1;
+                    DecodedInsn::BranchCond { cond, imm8: offset }
+                }
+            }
+        }
+        // 11 1000..11 1001: Unconditional branch
+        0b11_1000 | 0b11_1001 => {
+            let imm11 = (hw & 0x7FF) as u32;
+            let offset = sign_extend(imm11, 11) << 1;
+            DecodedInsn::BranchUncond { imm11: offset }
         }
         _ => {
             let op = hw >> 13; // bits [15:13]
@@ -449,6 +796,42 @@ fn decode_misc_16bit(hw: u16) -> DecodedInsn {
         return DecodedInsn::Pop { register_list, pc };
     }
 
+    // Hints (NOP / YIELD / WFE / WFI / SEV): top byte = 10111111 AND low nibble = 0
+    // The encoding space 1011_1111 cccc_mmmm with mask != 0 is IT (deferred to Step 7).
+    // Returning Undefined here prevents IT blocks from silently decoding as NOP and
+    // executing their body unconditionally.
+    if hw >> 8 == 0b1011_1111 {
+        let low_nibble = hw & 0x0F;
+        return match (hw & 0xFF, low_nibble) {
+            (0x00, _) => DecodedInsn::Nop,
+            (0x10, _) => DecodedInsn::Yield,
+            (0x20, _) => DecodedInsn::Wfe,
+            (0x30, _) => DecodedInsn::Wfi,
+            (0x40, _) => DecodedInsn::Sev,
+            // IT instruction: high nibble is firstcond, low nibble is mask (non-zero).
+            // Explicitly flag as undefined until Step 7 lands IT execution.
+            _ => DecodedInsn::Undefined { halfword: hw },
+        };
+    }
+
+    // CPS (CPSIE i / CPSID i): bits [15:5] = 10110110011, bit[4] = IM, bits [2:0] = A:I:F
+    // Step 5 only supports the `i` variant (A=0, I=1, F=0). The `f` variant targets
+    // FAULTMASK which is deferred to Step 13 alongside BASEPRI. `a` and combined flags
+    // are not supported on ARMv7-M/ARMv8-M base (non-Main).
+    if hw >> 5 == 0b101_1011_0011 && hw & 0x07 == 0b010 {
+        if hw & (1 << 4) != 0 {
+            return DecodedInsn::Cpsid;
+        } else {
+            return DecodedInsn::Cpsie;
+        }
+    }
+
+    // BKPT #imm8: top byte = 10111110
+    if hw >> 8 == 0b1011_1110 {
+        let imm8 = (hw & 0xFF) as u8;
+        return DecodedInsn::Bkpt { imm8 };
+    }
+
     // Extend / reverse: 10-bit signature at bits [15:6]
     let rd = (hw & 0x07) as u8;
     let rm = ((hw >> 3) & 0x07) as u8;
@@ -479,9 +862,22 @@ fn decode_special_data_branch(hw: u16) -> DecodedInsn {
         0b00 => DecodedInsn::AddRegHigh { rd: rdn, rm },
         0b01 => DecodedInsn::CmpRegHigh { rn: rdn, rm },
         0b10 => DecodedInsn::MovRegHigh { rd: rdn, rm },
-        // 0b11: BX / BLX — Step 5
-        _ => DecodedInsn::Undefined { halfword: hw },
+        0b11 => {
+            // Bit 7 distinguishes BLX (1) from BX (0).
+            if hw & 0x80 != 0 {
+                DecodedInsn::Blx { rm }
+            } else {
+                DecodedInsn::Bx { rm }
+            }
+        }
+        _ => unreachable!(),
     }
+}
+
+/// Sign-extend a value with `bits` significant bits to i32.
+fn sign_extend(value: u32, bits: u32) -> i32 {
+    let shift = 32 - bits;
+    ((value << shift) as i32) >> shift
 }
 
 #[cfg(test)]
@@ -923,6 +1319,182 @@ mod tests {
                 register_list: 0x06
             }
         );
+    }
+
+    // --- Branch ---
+
+    #[test]
+    fn decode_bcond_forward() {
+        // BEQ +8 (cond=0, imm8=3 → offset 6 after shift, +2 for arch_pc fudge handled in exec)
+        // Encoding: 1101 0000 iiiiiiii
+        // 0xD003 → offset = sign_extend(3,8)<<1 = 6
+        let insn = decode(0xD003, None).unwrap();
+        assert_eq!(insn, DecodedInsn::BranchCond { cond: 0, imm8: 6 });
+    }
+
+    #[test]
+    fn decode_bcond_backward() {
+        // BNE -4: cond=1, imm8=0xFD (sign-extended = -3, <<1 = -6)
+        let insn = decode(0xD1FD, None).unwrap();
+        assert_eq!(insn, DecodedInsn::BranchCond { cond: 1, imm8: -6 });
+    }
+
+    #[test]
+    fn decode_svc() {
+        // SVC #42 = 0xDF2A
+        let insn = decode(0xDF2A, None).unwrap();
+        assert_eq!(insn, DecodedInsn::Svc { imm8: 42 });
+    }
+
+    #[test]
+    fn decode_buncond_forward() {
+        // B +6: 11100 00000000011 = 0xE003, offset = 6
+        let insn = decode(0xE003, None).unwrap();
+        assert_eq!(insn, DecodedInsn::BranchUncond { imm11: 6 });
+    }
+
+    #[test]
+    fn decode_buncond_backward() {
+        // B -4: 11100 11111111110 = 0xE7FE — wait, let me compute.
+        // imm11 = 0x7FD gives sign_extend(0x7FD,11) = -3, <<1 = -6
+        // So encoding for offset -6 is 11100 111 1111 1101 = 0xE7FD
+        let insn = decode(0xE7FD, None).unwrap();
+        assert_eq!(insn, DecodedInsn::BranchUncond { imm11: -6 });
+    }
+
+    #[test]
+    fn decode_bx() {
+        // BX R1 = 0x4708 (op=11, D=0, Rm=0001, rd_lo=000 — but for BX/BLX, Rd field unused)
+        let insn = decode(0x4708, None).unwrap();
+        assert_eq!(insn, DecodedInsn::Bx { rm: 1 });
+    }
+
+    #[test]
+    fn decode_blx() {
+        // BLX R1 = 0x4788 (op=11, bit 7 = 1, Rm=0001)
+        let insn = decode(0x4788, None).unwrap();
+        assert_eq!(insn, DecodedInsn::Blx { rm: 1 });
+    }
+
+    #[test]
+    fn decode_bl_zero() {
+        // BL offset 0 (falls through to next instruction):
+        // S=0, imm10=0, J1=1, J2=1, imm11=0 → I1=0, I2=0 → imm=0
+        // hw1 = 11110_0_0000000000 = 0xF000
+        // hw2 = 11_1_1_1_00000000000 = 0xF800
+        let insn = decode(0xF000, Some(0xF800)).unwrap();
+        assert_eq!(insn, DecodedInsn::Bl { offset: 0 });
+    }
+
+    #[test]
+    fn decode_bl_positive() {
+        // BL offset 0x100:
+        // imm11 = 0x80 (bits 11:1 = 0x100 >> 1 = 0x80)
+        // hw2 = 11_1_1_1_00010000000 = 0xF880
+        let insn = decode(0xF000, Some(0xF880)).unwrap();
+        assert_eq!(insn, DecodedInsn::Bl { offset: 0x100 });
+    }
+
+    // --- Miscellaneous / hints ---
+
+    #[test]
+    fn decode_nop() {
+        assert_eq!(decode(0xBF00, None).unwrap(), DecodedInsn::Nop);
+    }
+
+    #[test]
+    fn decode_yield() {
+        assert_eq!(decode(0xBF10, None).unwrap(), DecodedInsn::Yield);
+    }
+
+    #[test]
+    fn decode_wfe() {
+        assert_eq!(decode(0xBF20, None).unwrap(), DecodedInsn::Wfe);
+    }
+
+    #[test]
+    fn decode_wfi() {
+        assert_eq!(decode(0xBF30, None).unwrap(), DecodedInsn::Wfi);
+    }
+
+    #[test]
+    fn decode_sev() {
+        assert_eq!(decode(0xBF40, None).unwrap(), DecodedInsn::Sev);
+    }
+
+    #[test]
+    fn decode_cpsie() {
+        // CPSIE i = 0xB662
+        assert_eq!(decode(0xB662, None).unwrap(), DecodedInsn::Cpsie);
+    }
+
+    #[test]
+    fn decode_cpsid() {
+        // CPSID i = 0xB672
+        assert_eq!(decode(0xB672, None).unwrap(), DecodedInsn::Cpsid);
+    }
+
+    #[test]
+    fn decode_bkpt() {
+        // BKPT #0x42 = 0xBE42
+        let insn = decode(0xBE42, None).unwrap();
+        assert_eq!(insn, DecodedInsn::Bkpt { imm8: 0x42 });
+    }
+
+    #[test]
+    fn decode_it_is_undefined_until_step7() {
+        // IT EQ = 0xBF08 (firstcond=0000, mask=1000)
+        // Must decode as Undefined (not silently as NOP) so IT-using firmware
+        // fails loudly until Step 7 adds real IT execution.
+        let insn = decode(0xBF08, None).unwrap();
+        assert!(matches!(insn, DecodedInsn::Undefined { .. }));
+    }
+
+    #[test]
+    fn decode_cpsie_f_is_undefined() {
+        // CPSIE f (0xB661, low 3 bits = 001 = F flag).
+        // Step 5 only supports `i`; f is deferred to Step 13 with FAULTMASK.
+        let insn = decode(0xB661, None).unwrap();
+        assert!(matches!(insn, DecodedInsn::Undefined { .. }));
+    }
+
+    // --- MRS / MSR / barriers (32-bit) ---
+
+    #[test]
+    fn decode_mrs_primask() {
+        // MRS R0, PRIMASK: F3EF 8010 (rd=0, sysm=0x10=16)
+        let insn = decode(0xF3EF, Some(0x8010)).unwrap();
+        assert_eq!(insn, DecodedInsn::Mrs { rd: 0, sysm: 16 });
+    }
+
+    #[test]
+    fn decode_msr_primask() {
+        // MSR PRIMASK, R0: F380 8810 (rn=0, sysm=0x10)
+        let insn = decode(0xF380, Some(0x8810)).unwrap();
+        assert_eq!(insn, DecodedInsn::Msr { rn: 0, sysm: 16 });
+    }
+
+    #[test]
+    fn decode_dmb() {
+        assert_eq!(decode(0xF3BF, Some(0x8F5F)).unwrap(), DecodedInsn::Dmb);
+    }
+
+    #[test]
+    fn decode_dsb() {
+        assert_eq!(decode(0xF3BF, Some(0x8F4F)).unwrap(), DecodedInsn::Dsb);
+    }
+
+    #[test]
+    fn decode_isb() {
+        assert_eq!(decode(0xF3BF, Some(0x8F6F)).unwrap(), DecodedInsn::Isb);
+    }
+
+    #[test]
+    fn sign_extend_basic() {
+        assert_eq!(sign_extend(5, 8), 5);
+        assert_eq!(sign_extend(0xFF, 8), -1);
+        assert_eq!(sign_extend(0xFD, 8), -3);
+        assert_eq!(sign_extend(0x7FD, 11), -3);
     }
 
     #[test]

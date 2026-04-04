@@ -300,6 +300,8 @@ fn run_all_toml_fixtures_on_simplebus() {
                 }),
                 basepri: None,
                 faultmask: None,
+                primask: None,
+                control: None,
                 memory: tc
                     .expected
                     .memory

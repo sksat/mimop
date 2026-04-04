@@ -1,7 +1,7 @@
 use essiun_core::bus::BusAccessor;
 
 use super::decode::{self, DecodedInsn};
-use super::state::CpuState;
+use super::state::{Apsr, CpuState, ExecMode};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CpuError {
@@ -11,6 +11,14 @@ pub enum CpuError {
     Unimplemented(DecodedInsn),
     UndefinedInstruction {
         halfword: u16,
+    },
+    /// SVC instruction — will be handled by exception logic in a later step.
+    SvcCall {
+        imm8: u8,
+    },
+    /// BKPT instruction — diagnostic halt, typically ignored in functional tests.
+    Breakpoint {
+        imm8: u8,
     },
 }
 
@@ -52,6 +60,83 @@ fn read_reg_or_pc(state: &CpuState, reg: u8) -> u32 {
         state.architectural_pc()
     } else {
         state.read_reg(reg)
+    }
+}
+
+/// Evaluate an ARM condition code (4 bits) against the APSR flags.
+fn eval_condition(cond: u8, apsr: &Apsr) -> bool {
+    match cond {
+        0b0000 => apsr.z,                        // EQ
+        0b0001 => !apsr.z,                       // NE
+        0b0010 => apsr.c,                        // CS / HS
+        0b0011 => !apsr.c,                       // CC / LO
+        0b0100 => apsr.n,                        // MI
+        0b0101 => !apsr.n,                       // PL
+        0b0110 => apsr.v,                        // VS
+        0b0111 => !apsr.v,                       // VC
+        0b1000 => apsr.c && !apsr.z,             // HI
+        0b1001 => !apsr.c || apsr.z,             // LS
+        0b1010 => apsr.n == apsr.v,              // GE
+        0b1011 => apsr.n != apsr.v,              // LT
+        0b1100 => !apsr.z && (apsr.n == apsr.v), // GT
+        0b1101 => apsr.z || (apsr.n != apsr.v),  // LE
+        0b1110 => true,                          // AL
+        _ => false,                              // undefined
+    }
+}
+
+/// Read a special register by SYSm encoding (for MRS).
+///
+/// Step 5 covers the M0+-compatible subset: xPSR, MSP/PSP, PRIMASK, CONTROL.
+/// BASEPRI (sysm=17/18) and FAULTMASK (sysm=19) are deferred to Step 13.
+fn read_special_reg(state: &CpuState, sysm: u8) -> u32 {
+    // Mask each xPSR variant to only the bits the ARMv8-M ARM defines as readable.
+    // APSR: N/Z/C/V (bits 31..28), Q (bit 27), GE (bits 19..16).
+    // EPSR: T (bit 24), ITSTATE (bits 26..25, 15..10). Never contains NZCV.
+    // IPSR: exception number (bits 8..0) — not tracked yet in Step 5.
+    let apsr_bits = state.apsr.to_xpsr_bits();
+    let epsr_bits = {
+        let x = state.xpsr();
+        x & ((1 << 24) | (0x3 << 25) | (0x3F << 10))
+    };
+    let ipsr_bits = 0; // exception number not tracked until Step 12
+
+    match sysm {
+        0 => apsr_bits,                         // APSR
+        1 => apsr_bits | ipsr_bits,             // IAPSR
+        2 => apsr_bits | epsr_bits,             // EAPSR
+        3 => apsr_bits | epsr_bits | ipsr_bits, // xPSR (full)
+        5 => ipsr_bits,                         // IPSR
+        6 => epsr_bits,                         // EPSR
+        7 => epsr_bits | ipsr_bits,             // IEPSR
+        8 => state.sp_main,                     // MSP
+        9 => state.sp_process,                  // PSP
+        16 => u32::from(state.primask),         // PRIMASK
+        20 => state.control as u32,             // CONTROL
+        _ => 0,
+    }
+}
+
+/// Write a special register by SYSm encoding (for MSR).
+fn write_special_reg(state: &mut CpuState, sysm: u8, value: u32) {
+    match sysm {
+        0..=3 => {
+            // Write APSR (N/Z/C/V/Q/GE). Other xPSR bits ignored here.
+            let new_apsr = Apsr::from_xpsr_bits(value);
+            state.apsr = new_apsr;
+        }
+        8 => state.sp_main = value & !0x3, // MSP (force word-aligned)
+        9 => state.sp_process = value & !0x3, // PSP
+        16 => state.primask = value & 1 != 0, // PRIMASK
+        20 => {
+            // CONTROL: in Handler mode, SPSEL writes are ignored
+            if state.mode == ExecMode::Handler {
+                state.control = (state.control & 0x02) | (value as u8 & 0x01);
+            } else {
+                state.control = value as u8 & 0x03;
+            }
+        }
+        _ => {} // other sysm values are either reserved or deferred (BASEPRI/FAULTMASK)
     }
 }
 
@@ -659,6 +744,101 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             // If PC was popped, the instruction set PC directly — don't advance.
             Ok(!pc)
         }
+
+        // --- Branch ---
+        DecodedInsn::BranchUncond { imm11 } => {
+            // Target = architectural_pc + offset = (pc + 4) + offset
+            state.pc = state.architectural_pc().wrapping_add(imm11 as u32);
+            Ok(false)
+        }
+
+        DecodedInsn::BranchCond { cond, imm8 } => {
+            if eval_condition(cond, &state.apsr) {
+                state.pc = state.architectural_pc().wrapping_add(imm8 as u32);
+            } else {
+                // Not taken: advance past this 16-bit instruction.
+                state.pc = state.pc.wrapping_add(2);
+            }
+            Ok(false)
+        }
+
+        DecodedInsn::Bl { offset } => {
+            // LR = address of next instruction | 1 (Thumb bit)
+            state.lr = state.pc.wrapping_add(4) | 1;
+            state.pc = state.architectural_pc().wrapping_add(offset as u32);
+            Ok(false)
+        }
+
+        DecodedInsn::Bx { rm } => {
+            let addr = state.read_reg(rm);
+            // TODO: handle EXC_RETURN sentinel values (0xFFFFFFxx) in Step 12.
+            state.pc = addr & !1;
+            Ok(false)
+        }
+
+        DecodedInsn::Blx { rm } => {
+            // LR = address of next instruction (+2 for this 16-bit insn) | 1
+            let next = state.pc.wrapping_add(2) | 1;
+            let addr = state.read_reg(rm);
+            state.lr = next;
+            state.pc = addr & !1;
+            Ok(false)
+        }
+
+        // --- Supervisor / breakpoint ---
+        DecodedInsn::Svc { imm8 } => {
+            // SVC triggers an exception; full handling lands in Step 12.
+            Err(CpuError::SvcCall { imm8 })
+        }
+
+        DecodedInsn::Bkpt { imm8 } => {
+            // BKPT halts for the debugger. Reported via CpuError for now;
+            // the test harness can treat this as an expected stop condition.
+            Err(CpuError::Breakpoint { imm8 })
+        }
+
+        // --- Hints (mostly no-ops) ---
+        DecodedInsn::Nop | DecodedInsn::Yield | DecodedInsn::Wfi => {
+            // No-op for now. WFI/WFE wake semantics are handled at system level.
+            Ok(true)
+        }
+
+        DecodedInsn::Wfe => {
+            state.wfe_requested = true;
+            Ok(true)
+        }
+
+        DecodedInsn::Sev => {
+            state.sev_requested = true;
+            Ok(true)
+        }
+
+        // --- CPS (PRIMASK) ---
+        DecodedInsn::Cpsie => {
+            state.primask = false;
+            Ok(true)
+        }
+
+        DecodedInsn::Cpsid => {
+            state.primask = true;
+            Ok(true)
+        }
+
+        // --- System register access (32-bit) ---
+        DecodedInsn::Mrs { rd, sysm } => {
+            let value = read_special_reg(state, sysm);
+            state.write_reg(rd, value);
+            Ok(true)
+        }
+
+        DecodedInsn::Msr { rn, sysm } => {
+            let value = state.read_reg(rn);
+            write_special_reg(state, sysm, value);
+            Ok(true)
+        }
+
+        // --- Memory barriers (no-op on single-core emulator) ---
+        DecodedInsn::Dmb | DecodedInsn::Dsb | DecodedInsn::Isb => Ok(true),
 
         DecodedInsn::Undefined { halfword } => Err(CpuError::UndefinedInstruction { halfword }),
     }
