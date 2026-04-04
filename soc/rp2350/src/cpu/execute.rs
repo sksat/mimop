@@ -836,6 +836,41 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             Ok(false)
         }
 
+        DecodedInsn::BranchCondWide { cond, offset } => {
+            // 32-bit conditional branch. Unlike the 16-bit form, the
+            // not-taken path must advance PC by 4.
+            if eval_condition(cond, &state.apsr) {
+                state.pc = state.architectural_pc().wrapping_add(offset as u32);
+            } else {
+                state.pc = state.pc.wrapping_add(4);
+            }
+            Ok(false)
+        }
+
+        DecodedInsn::BranchUncondWide { offset } => {
+            state.pc = state.architectural_pc().wrapping_add(offset as u32);
+            Ok(false)
+        }
+
+        DecodedInsn::Cbz { rn, offset } => {
+            // Compare and branch forward if Rn == 0. CBZ/CBNZ never modify flags.
+            if state.read_reg(rn) == 0 {
+                state.pc = state.architectural_pc().wrapping_add(offset as u32);
+            } else {
+                state.pc = state.pc.wrapping_add(2);
+            }
+            Ok(false)
+        }
+
+        DecodedInsn::Cbnz { rn, offset } => {
+            if state.read_reg(rn) != 0 {
+                state.pc = state.architectural_pc().wrapping_add(offset as u32);
+            } else {
+                state.pc = state.pc.wrapping_add(2);
+            }
+            Ok(false)
+        }
+
         DecodedInsn::Bx { rm } => {
             let addr = state.read_reg(rm);
             // TODO: handle EXC_RETURN sentinel values (0xFFFFFFxx) in Step 12.

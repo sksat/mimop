@@ -1,0 +1,149 @@
+# Thumb-2 wide branches and Thumb-16 compare-and-branch (R-1 Step 10)
+#
+# B.W T3 (cond): hw1 = 11110 S cond imm6, hw2 = 10 J1 0 J2 imm11
+#   offset = SignExtend(S:J2:J1:imm6:imm11:0, 21)  → ±1 MB range
+# B.W T4 (uncond): hw1 = 11110 S imm10, hw2 = 10 J1 1 J2 imm11
+#   offset = SignExtend(S:I1:I2:imm10:imm11:0, 25) where I = NOT(J XOR S)  → ±16 MB
+# CBZ/CBNZ: hw = 1011 op 0 i 1 imm5 Rn, forward-only, offset = i:imm5:0 bytes
+
+# --- BEQ.W small positive offset ---
+# BEQ.W pc+0x104 (arch_pc = pc+4, so target = pc + 0x108)
+# S=0, cond=0000 (EQ), imm6=0, J1=0, J2=0, imm11=0x80
+# hw1 = 11110_0_0000_000000 = 0xF000
+# hw2 = 10_0_0_0_00010000000 = 0x8080
+[[test]]
+name = "BEQ.W +0x100 taken"
+instruction = [0xF000, 0x8080]
+[test.initial]
+pc = 0x20000000
+[test.initial.flags]
+z = true
+[test.expected]
+pc = 0x20000104  # arch_pc (0x20000004) + 0x100
+
+[[test]]
+name = "BEQ.W +0x100 not taken"
+instruction = [0xF000, 0x8080]
+[test.initial]
+pc = 0x20000000
+[test.initial.flags]
+z = false
+[test.expected]
+pc = 0x20000004  # fallthrough (advance by 4)
+
+# --- BNE.W small positive offset ---
+# cond = 0001 (NE)
+# hw1 = 11110 0 0001 000000 = 0xF040
+[[test]]
+name = "BNE.W +0x100 taken"
+instruction = [0xF040, 0x8080]
+[test.initial]
+pc = 0x20000000
+[test.initial.flags]
+z = false
+[test.expected]
+pc = 0x20000104
+
+# --- B.W T4 (unconditional) positive ---
+# B.W +0x200: offset = 0x200, S=0, J1=J2=1 (I1=I2=0), imm10=0, imm11=0x100
+# hw1 = 11110 0 0000000000 = 0xF000
+# hw2 = 10 1 1 1 00100000000 = 0xB900
+[[test]]
+name = "B.W +0x200 unconditional"
+instruction = [0xF000, 0xB900]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+pc = 0x20000204
+
+# --- B.W T4 with negative offset ---
+# B.W -4: S=1, I1=I2=1 (need J1=J2=1 when S=1), imm10=0x3FF, imm11=0x7FE
+# hw1 = 11110 1 1111111111 = 0xF7FF
+# hw2 = 10 1 1 1 11111111110 = 0xBFFE
+[[test]]
+name = "B.W -4 unconditional"
+instruction = [0xF7FF, 0xBFFE]
+[test.initial]
+pc = 0x20000010
+[test.expected]
+pc = 0x20000010  # (pc + 4) + (-4) = pc
+
+# --- BEQ.W with negative offset (T3 backward) ---
+# BEQ.W -4: cond=0000, S=1, J2=1, J1=1, imm6=0x3F, imm11=0x7FE
+# hw1 = 11110 1 0000 111111 = 0xF43F
+# hw2 = 10 1 0 1 11111111110 = 0xAFFE
+[[test]]
+name = "BEQ.W -4 backward (T3 sign-extend)"
+instruction = [0xF43F, 0xAFFE]
+[test.initial]
+pc = 0x20000010
+[test.initial.flags]
+z = true
+[test.expected]
+pc = 0x20000010  # (pc + 4) + (-4)
+
+# --- CBZ forward taken ---
+# CBZ R0, +4: op=0, i=0, imm5=00010, Rn=0 → bits 1011_0001_0001_0000 = 0xB110
+[[test]]
+name = "CBZ R0, +4 (taken, r0 == 0)"
+instruction = [0xB110]
+[test.initial]
+pc = 0x20000000
+r0 = 0
+[test.expected]
+pc = 0x20000008  # arch_pc (0x20000004) + 4
+
+[[test]]
+name = "CBZ R0, +4 (not taken, r0 != 0)"
+instruction = [0xB110]
+[test.initial]
+pc = 0x20000000
+r0 = 1
+[test.expected]
+pc = 0x20000002
+
+# --- CBNZ forward taken ---
+# CBNZ R1, +8: op=1, i=0, imm5=00100, Rn=1 → 1011_1001_0010_0001 = 0xB921
+[[test]]
+name = "CBNZ R1, +8 (taken, r1 != 0)"
+instruction = [0xB921]
+[test.initial]
+pc = 0x20000000
+r1 = 42
+[test.expected]
+pc = 0x2000000C  # arch_pc + 8
+
+[[test]]
+name = "CBNZ R1, +8 (not taken, r1 == 0)"
+instruction = [0xB921]
+[test.initial]
+pc = 0x20000000
+r1 = 0
+[test.expected]
+pc = 0x20000002
+
+# --- CBZ with large offset (i bit set) ---
+# CBZ R2, +0x42 (66 bytes): imm6 = 100001 → i=1, imm5=00001
+# Offset bytes = i:imm5:0 = 1_00001_0 = 1000010 = 66 bytes
+# Bits: 1011 0 0 1 1 00001 010 = 0xB30A
+[[test]]
+name = "CBZ R2, +0x42 (large offset)"
+instruction = [0xB30A]
+[test.initial]
+pc = 0x20000000
+r2 = 0
+[test.expected]
+pc = 0x20000046  # arch_pc (0x20000004) + 0x42
+
+# --- BGE.W ---
+# cond = 1010 (GE), hw1 = 11110 0 1010 000000 = 0xF280
+[[test]]
+name = "BGE.W +0x100 taken (N==V)"
+instruction = [0xF280, 0x8080]
+[test.initial]
+pc = 0x20000000
+[test.initial.flags]
+n = true
+v = true
+[test.expected]
+pc = 0x20000104

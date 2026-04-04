@@ -393,6 +393,31 @@ pub enum DecodedInsn {
         offset: i32,
     },
 
+    // --- Thumb-32: Wide branches ---
+    /// B<cond>.W label (T3): 21-bit signed offset for conditional branch,
+    /// wider range than the 16-bit BranchCond form. 4-byte-wide instruction.
+    BranchCondWide {
+        cond: u8,
+        offset: i32,
+    },
+    /// B.W label (T4): 25-bit signed offset for unconditional branch
+    /// (same encoding formula as BL but does not update LR). 4 bytes.
+    BranchUncondWide {
+        offset: i32,
+    },
+
+    // --- Thumb-16: Compare and branch on zero ---
+    /// CBZ Rn, label — branch forward if Rn == 0 (forward-only, 0..=126 bytes)
+    Cbz {
+        rn: u8,
+        offset: i32,
+    },
+    /// CBNZ Rn, label — branch forward if Rn != 0
+    Cbnz {
+        rn: u8,
+        offset: i32,
+    },
+
     // --- Thumb-16: Supervisor / Breakpoint ---
     /// SVC #imm8
     Svc {
@@ -644,6 +669,8 @@ impl DecodedInsn {
     pub fn width(&self) -> u32 {
         match self {
             DecodedInsn::Bl { .. }
+            | DecodedInsn::BranchCondWide { .. }
+            | DecodedInsn::BranchUncondWide { .. }
             | DecodedInsn::Mrs { .. }
             | DecodedInsn::Msr { .. }
             | DecodedInsn::Dmb
@@ -733,6 +760,41 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
             0x8F60 => DecodedInsn::Isb,
             _ => DecodedInsn::Undefined { halfword: hw1 },
         };
+    }
+
+    // B.W (wide branch): op1 == 0b10, hw2 bit [15] == 1 and bits [14:12] select
+    // the subgroup. We already matched BL (hw2[14:12] = 111) and the
+    // miscellaneous control encodings (MRS/MSR/DMB/DSB/ISB) above, so the
+    // remaining "branches" subspace is:
+    //   T3 conditional:   hw2[14:12] = 100  (bits[15:14]=10, bit12=0)
+    //   T4 unconditional: hw2[14:12] = 101  (bits[15:14]=10, bit12=1)
+    if op1 == 0b10 && (hw2 >> 14) == 0b10 {
+        let s = ((hw1 >> 10) & 1) as u32;
+        let j1 = ((hw2 >> 13) & 1) as u32;
+        let j2 = ((hw2 >> 11) & 1) as u32;
+        let imm11 = (hw2 & 0x7FF) as u32;
+
+        if (hw2 & (1 << 12)) == 0 {
+            // T3 — conditional
+            let cond = ((hw1 >> 6) & 0x0F) as u8;
+            // cond == 1110 (AL) and 1111 are reserved for this encoding
+            if cond >= 0b1110 {
+                return DecodedInsn::Undefined { halfword: hw1 };
+            }
+            let imm6 = (hw1 & 0x3F) as u32;
+            // Layout: S (1) : J2 (1) : J1 (1) : imm6 (6) : imm11 (11) : 0 (1) = 21 bits
+            let imm = (s << 20) | (j2 << 19) | (j1 << 18) | (imm6 << 12) | (imm11 << 1);
+            let offset = sign_extend(imm, 21);
+            return DecodedInsn::BranchCondWide { cond, offset };
+        } else {
+            // T4 — unconditional, same sign-extension formula as BL
+            let imm10 = (hw1 & 0x3FF) as u32;
+            let i1 = (!(j1 ^ s)) & 1;
+            let i2 = (!(j2 ^ s)) & 1;
+            let imm = (s << 24) | (i1 << 23) | (i2 << 22) | (imm10 << 12) | (imm11 << 1);
+            let offset = sign_extend(imm, 25);
+            return DecodedInsn::BranchUncondWide { offset };
+        }
     }
 
     // Data processing: 11110 i X op4 S Rn | 0 imm3 Rd imm8
@@ -1344,6 +1406,25 @@ fn decode_data_processing_reg(hw: u16) -> DecodedInsn {
 /// Handles SP adjust, PUSH/POP, extend, byte-reverse. CBZ/CBNZ, IT,
 /// and hints are deferred to later steps.
 fn decode_misc_16bit(hw: u16) -> DecodedInsn {
+    // CBZ / CBNZ: bits [15:12] = 1011, bit 10 = 0, bit 8 = 1
+    //   bit 11 = op (0 = CBZ, 1 = CBNZ)
+    //   bit 9  = i (high bit of 6-bit unsigned offset)
+    //   bits [7:3] = imm5 (low 5 bits of offset)
+    //   bits [2:0] = Rn (R0-R7)
+    //   Target = architectural_pc + ZeroExtend(i:imm5:0, 7)
+    if (hw & 0x0500) == 0x0100 && (hw >> 12) == 0b1011 {
+        let op = (hw >> 11) & 1;
+        let i = (hw >> 9) & 1;
+        let imm5 = (hw >> 3) & 0x1F;
+        let rn = (hw & 0x07) as u8;
+        let offset = ((i << 6) | (imm5 << 1)) as i32;
+        return if op == 0 {
+            DecodedInsn::Cbz { rn, offset }
+        } else {
+            DecodedInsn::Cbnz { rn, offset }
+        };
+    }
+
     // ADD/SUB SP, #imm7: top byte [15:8] = 10110000, S (sub) bit at [7]
     if hw >> 8 == 0b1011_0000 {
         let imm7 = (hw & 0x7F) as u8;
@@ -2030,6 +2111,113 @@ mod tests {
         // BLX R1 = 0x4788 (op=11, bit 7 = 1, Rm=0001)
         let insn = decode(0x4788, None).unwrap();
         assert_eq!(insn, DecodedInsn::Blx { rm: 1 });
+    }
+
+    // --- Wide branches (Step 10) ---
+
+    #[test]
+    fn decode_beq_w_positive() {
+        // BEQ.W +0x100 = 0xF000 0x8080
+        let insn = decode(0xF000, Some(0x8080)).unwrap();
+        assert_eq!(
+            insn,
+            DecodedInsn::BranchCondWide {
+                cond: 0,
+                offset: 0x100
+            }
+        );
+    }
+
+    #[test]
+    fn decode_beq_w_negative() {
+        // BEQ.W -4: 21-bit signed offset = -4 = 0x1FFFFC
+        // Encoded as S=1, J2=1, J1=1, imm6=0x3F, imm11=0x7FE
+        // hw1 = 11110_1_0000_111111 = 0xF43F
+        // hw2 = 10_1_0_1_11111111110 = 0xAFFE
+        let insn = decode(0xF43F, Some(0xAFFE)).unwrap();
+        assert_eq!(
+            insn,
+            DecodedInsn::BranchCondWide {
+                cond: 0,
+                offset: -4
+            }
+        );
+    }
+
+    #[test]
+    fn decode_b_w_t4_positive() {
+        // B.W +0x200 = 0xF000 0xB900
+        let insn = decode(0xF000, Some(0xB900)).unwrap();
+        assert_eq!(insn, DecodedInsn::BranchUncondWide { offset: 0x200 });
+    }
+
+    #[test]
+    fn decode_b_w_t4_negative() {
+        // B.W -4 = 0xF7FF 0xBFFE
+        let insn = decode(0xF7FF, Some(0xBFFE)).unwrap();
+        assert_eq!(insn, DecodedInsn::BranchUncondWide { offset: -4 });
+    }
+
+    #[test]
+    fn decode_b_w_t3_cond_al_rejected() {
+        // B<cond>.W with cond=1110 (AL) is reserved — must return Undefined.
+        // hw1 = 11110 0 1110 000000 = 0xF380, hw2 = 0x8080
+        let insn = decode(0xF380, Some(0x8080)).unwrap();
+        assert!(matches!(insn, DecodedInsn::Undefined { .. }));
+    }
+
+    #[test]
+    fn decode_b_w_t3_cond_1111_rejected() {
+        // B<cond>.W with cond=1111 is reserved. Note hw1=0xF3C0 = MSR space,
+        // but hw2 has bit 12 = 0 so it's the branch path, which rejects.
+        // Actually 0xF3C0 with hw2[15:14]=10 and hw2[12]=0 lands in the B.W
+        // dispatch after MRS/MSR/DMB checks, and cond=1111 triggers rejection.
+        let insn = decode(0xF3C0, Some(0x8080)).unwrap();
+        assert!(matches!(insn, DecodedInsn::Undefined { .. }));
+    }
+
+    // --- CBZ / CBNZ (Step 10) ---
+
+    #[test]
+    fn decode_cbz_small() {
+        // CBZ R0, +4 = 0xB110
+        let insn = decode(0xB110, None).unwrap();
+        assert_eq!(insn, DecodedInsn::Cbz { rn: 0, offset: 4 });
+    }
+
+    #[test]
+    fn decode_cbnz_small() {
+        // CBNZ R1, +8 = 0xB921
+        let insn = decode(0xB921, None).unwrap();
+        assert_eq!(insn, DecodedInsn::Cbnz { rn: 1, offset: 8 });
+    }
+
+    #[test]
+    fn decode_cbz_max_offset() {
+        // CBZ R0, +0x7E (max forward, i=1, imm5=0x1F, Rn=0)
+        // Bits: 1011 0 0 1 1 11111 000 = 1011_0011_1111_1000 = 0xB3F8
+        let insn = decode(0xB3F8, None).unwrap();
+        assert_eq!(
+            insn,
+            DecodedInsn::Cbz {
+                rn: 0,
+                offset: 0x7E
+            }
+        );
+    }
+
+    #[test]
+    fn decode_cbnz_with_i_bit_set() {
+        // CBNZ R3, +0x50 (i=1, imm5=01000 → offset = (1<<6)|(8<<1) = 80 = 0x50)
+        // Bits: 1011 1 0 1 1 01000 011 = 1011_1011_0100_0011 = 0xBB43
+        let insn = decode(0xBB43, None).unwrap();
+        assert_eq!(
+            insn,
+            DecodedInsn::Cbnz {
+                rn: 3,
+                offset: 0x50
+            }
+        );
     }
 
     #[test]
