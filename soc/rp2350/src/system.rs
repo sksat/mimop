@@ -33,11 +33,12 @@ impl Default for ArchSel {
 
 /// CPU core slot — either ARM Cortex-M33 or RISC-V Hazard3.
 ///
-/// Placeholder: actual CPU state structs will be added in Phase R-1 / R-1.5.
+/// ARM variant now holds the Cortex-M33 CPU state (Phase R-1).
+/// RISC-V variant is still a placeholder (Phase R-1.5).
 #[derive(Debug)]
 pub enum CpuCore {
     /// ARM Cortex-M33 (ARMv8-M, Thumb-2, NVIC with 52 IRQ / 4-bit priority).
-    Arm,
+    Arm(crate::cpu::CpuState),
     /// RISC-V Hazard3 (RV32IMAC + Xh3, custom interrupt controller).
     RiscV,
 }
@@ -63,11 +64,11 @@ impl Rp2350System {
 
     pub fn with_arch(arch: ArchSel) -> Self {
         let core0 = match arch.core0 {
-            Arch::Arm => CpuCore::Arm,
+            Arch::Arm => CpuCore::Arm(crate::cpu::CpuState::default()),
             Arch::RiscV => CpuCore::RiscV,
         };
         let core1 = match arch.core1 {
-            Arch::Arm => CpuCore::Arm,
+            Arch::Arm => CpuCore::Arm(crate::cpu::CpuState::default()),
             Arch::RiscV => CpuCore::RiscV,
         };
         Self {
@@ -107,8 +108,8 @@ mod tests {
     #[test]
     fn default_is_arm_arm() {
         let sys = Rp2350System::new();
-        assert!(matches!(sys.core0, CpuCore::Arm));
-        assert!(matches!(sys.core1, CpuCore::Arm));
+        assert!(matches!(sys.core0, CpuCore::Arm(_)));
+        assert!(matches!(sys.core1, CpuCore::Arm(_)));
     }
 
     #[test]
@@ -127,7 +128,7 @@ mod tests {
             core0: Arch::Arm,
             core1: Arch::RiscV,
         });
-        assert!(matches!(sys.core0, CpuCore::Arm));
+        assert!(matches!(sys.core0, CpuCore::Arm(_)));
         assert!(matches!(sys.core1, CpuCore::RiscV));
     }
 

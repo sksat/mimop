@@ -47,6 +47,12 @@ pub struct CpuState {
     /// APSR flags.
     #[serde(default)]
     pub flags: Option<ApsrFlags>,
+    /// BASEPRI register (Cortex-M33). M0+ fixtures omit this.
+    #[serde(default)]
+    pub basepri: Option<u8>,
+    /// FAULTMASK register (Cortex-M33). M0+ fixtures omit this.
+    #[serde(default)]
+    pub faultmask: Option<bool>,
     /// Memory regions to load (initial) or check (expected).
     #[serde(default)]
     pub memory: Vec<MemoryRegion>,
@@ -59,6 +65,12 @@ pub struct ApsrFlags {
     pub z: Option<bool>,
     pub c: Option<bool>,
     pub v: Option<bool>,
+    /// Saturation flag (Cortex-M33 DSP). M0+ fixtures omit this.
+    #[serde(default)]
+    pub q: Option<bool>,
+    /// GE[3:0] bits (Cortex-M33 SIMD/DSP). M0+ fixtures omit this.
+    #[serde(default)]
+    pub ge: Option<u8>,
 }
 
 /// A memory region with hex-encoded data.
@@ -169,6 +181,43 @@ pub fn compare_cpu_state(expected: &CpuState, actual: &CpuState) -> Vec<StateMis
         check_flag!(z, "Z");
         check_flag!(c, "C");
         check_flag!(v, "V");
+        check_flag!(q, "Q");
+
+        // GE[3:0] uses u8, not bool
+        if let Some(exp) = exp_flags.ge {
+            let act = act_flags.and_then(|f| f.ge).unwrap_or(0);
+            if exp != act {
+                mismatches.push(StateMismatch {
+                    field: "GE".to_string(),
+                    expected: format!("0x{:X}", exp),
+                    actual: format!("0x{:X}", act),
+                });
+            }
+        }
+    }
+
+    // BASEPRI (Cortex-M33)
+    if let Some(exp) = expected.basepri {
+        let act = actual.basepri.unwrap_or(0);
+        if exp != act {
+            mismatches.push(StateMismatch {
+                field: "basepri".to_string(),
+                expected: format!("0x{:02X}", exp),
+                actual: format!("0x{:02X}", act),
+            });
+        }
+    }
+
+    // FAULTMASK (Cortex-M33)
+    if let Some(exp) = expected.faultmask {
+        let act = actual.faultmask.unwrap_or(false);
+        if exp != act {
+            mismatches.push(StateMismatch {
+                field: "faultmask".to_string(),
+                expected: format!("{}", exp),
+                actual: format!("{}", act),
+            });
+        }
     }
 
     // Compare expected memory regions

@@ -296,7 +296,10 @@ fn run_all_toml_fixtures_on_simplebus() {
                     z: Some(state.apsr.z),
                     c: Some(state.apsr.c),
                     v: Some(state.apsr.v),
+                    ..Default::default()
                 }),
+                basepri: None,
+                faultmask: None,
                 memory: tc
                     .expected
                     .memory

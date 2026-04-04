@@ -13,9 +13,9 @@ fn firmware_dir(manifest_dir: &str) -> PathBuf {
     let manifest = Path::new(manifest_dir);
     // Walk up to workspace root and resolve from there
     let candidates = [
-        manifest.join("tests/firmware"),                   // soc/rp2040 crate itself
-        manifest.join("../../soc/rp2040/tests/firmware"),  // board/* or web/bindings
-        manifest.join("../soc/rp2040/tests/firmware"),     // cli, testkit
+        manifest.join("tests/firmware"), // soc/rp2040 crate itself
+        manifest.join("../../soc/rp2040/tests/firmware"), // board/* or web/bindings
+        manifest.join("../soc/rp2040/tests/firmware"), // cli, testkit
     ];
     for c in &candidates {
         if c.join("minimal.ld").exists() {

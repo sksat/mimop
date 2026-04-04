@@ -112,8 +112,9 @@ fn extract_actual(
             z: Some(state.apsr.z),
             c: Some(state.apsr.c),
             v: Some(state.apsr.v),
+            ..Default::default()
         }),
-        memory: Vec::new(),
+        ..Default::default()
     };
 
     // Extract memory regions that are expected

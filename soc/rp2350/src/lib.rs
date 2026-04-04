@@ -3,5 +3,6 @@
 //! Dual-architecture SoC with per-core ARM Cortex-M33 / RISC-V Hazard3 selection.
 //! See DESIGN.md §10.9 for architecture overview.
 
+pub mod cpu;
 pub mod system;
 pub mod uart;
