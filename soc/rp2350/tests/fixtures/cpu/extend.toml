@@ -1,0 +1,112 @@
+# Sign/zero extend and byte-reverse instructions (Cortex-M33 Thumb-16)
+# Misc 16-bit group, bits [15:12] = 1011
+# Extend: 1011 0010 ooxx xxxx (oo = 00/01/10/11)
+# Reverse: 1011 1010 ooxx xxxx (oo = 00/01/11)
+# None of these instructions update flags.
+
+# SXTH Rd, Rm — sign-extend halfword
+[[test]]
+name = "SXTH positive"
+instruction = [0xB208]
+[test.initial]
+pc = 0x20000000
+r1 = 0x12347FFF
+[test.expected]
+r0 = 0x00007FFF
+pc = 0x20000002
+
+[[test]]
+name = "SXTH negative"
+instruction = [0xB208]
+[test.initial]
+pc = 0x20000000
+r1 = 0x12348000
+[test.expected]
+r0 = 0xFFFF8000
+pc = 0x20000002
+
+# SXTB Rd, Rm — sign-extend byte
+[[test]]
+name = "SXTB positive"
+instruction = [0xB248]
+[test.initial]
+pc = 0x20000000
+r1 = 0x1234567F
+[test.expected]
+r0 = 0x0000007F
+pc = 0x20000002
+
+[[test]]
+name = "SXTB negative"
+instruction = [0xB248]
+[test.initial]
+pc = 0x20000000
+r1 = 0x12345680
+[test.expected]
+r0 = 0xFFFFFF80
+pc = 0x20000002
+
+# UXTH Rd, Rm — zero-extend halfword
+[[test]]
+name = "UXTH"
+instruction = [0xB288]
+[test.initial]
+pc = 0x20000000
+r1 = 0xAABBCCDD
+[test.expected]
+r0 = 0x0000CCDD
+pc = 0x20000002
+
+# UXTB Rd, Rm — zero-extend byte
+[[test]]
+name = "UXTB"
+instruction = [0xB2C8]
+[test.initial]
+pc = 0x20000000
+r1 = 0xAABBCCDD
+[test.expected]
+r0 = 0x000000DD
+pc = 0x20000002
+
+# REV Rd, Rm — reverse word bytes
+[[test]]
+name = "REV"
+instruction = [0xBA08]
+[test.initial]
+pc = 0x20000000
+r1 = 0x11223344
+[test.expected]
+r0 = 0x44332211
+pc = 0x20000002
+
+# REV16 Rd, Rm — reverse bytes within each halfword
+[[test]]
+name = "REV16"
+instruction = [0xBA48]
+[test.initial]
+pc = 0x20000000
+r1 = 0x11223344
+[test.expected]
+r0 = 0x22114433
+pc = 0x20000002
+
+# REVSH Rd, Rm — reverse low halfword bytes, sign-extend
+[[test]]
+name = "REVSH positive"
+instruction = [0xBAC8]
+[test.initial]
+pc = 0x20000000
+r1 = 0x00007F80
+[test.expected]
+r0 = 0xFFFF807F
+pc = 0x20000002
+
+[[test]]
+name = "REVSH small positive"
+instruction = [0xBAC8]
+[test.initial]
+pc = 0x20000000
+r1 = 0x00000102
+[test.expected]
+r0 = 0x00000201
+pc = 0x20000002

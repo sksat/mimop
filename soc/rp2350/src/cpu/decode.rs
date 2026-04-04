@@ -11,8 +11,13 @@ pub enum DecodeError {
 /// The Thumb-2 32-bit encoding space is fundamentally different.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecodedInsn {
-    // --- Thumb-16: Shift (imm) --- (Step 3)
-    // LslImm, LsrImm, AsrImm
+    // --- Thumb-16: Shift (imm5) ---
+    /// LSLS Rd, Rm, #imm5 (imm5==0 encodes MOVS Rd, Rm with flag update)
+    LslImm { rd: u8, rm: u8, imm5: u8 },
+    /// LSRS Rd, Rm, #imm5 (imm5==0 means shift by 32)
+    LsrImm { rd: u8, rm: u8, imm5: u8 },
+    /// ASRS Rd, Rm, #imm5 (imm5==0 means shift by 32)
+    AsrImm { rd: u8, rm: u8, imm5: u8 },
 
     // --- Thumb-16: Add/Sub (3-reg / imm3) ---
     /// ADDS Rd, Rn, Rm
@@ -34,11 +39,39 @@ pub enum DecodedInsn {
     /// SUBS Rdn, #imm8
     SubImm8 { rdn: u8, imm8: u8 },
 
-    // --- Thumb-16: Data processing (register) ---
+    // --- Thumb-16: Data processing (register, opcode bits [9:6]) ---
+    /// ANDS Rdn, Rm
+    AndReg { rdn: u8, rm: u8 },
+    /// EORS Rdn, Rm
+    EorReg { rdn: u8, rm: u8 },
+    /// LSLS Rdn, Rs (register shift amount)
+    LslReg { rdn: u8, rs: u8 },
+    /// LSRS Rdn, Rs
+    LsrReg { rdn: u8, rs: u8 },
+    /// ASRS Rdn, Rs
+    AsrReg { rdn: u8, rs: u8 },
+    /// ADCS Rdn, Rm (add with carry)
+    AdcReg { rdn: u8, rm: u8 },
+    /// SBCS Rdn, Rm (subtract with carry)
+    SbcReg { rdn: u8, rm: u8 },
+    /// RORS Rdn, Rs
+    RorReg { rdn: u8, rs: u8 },
+    /// TST Rn, Rm (AND, discard result)
+    TstReg { rn: u8, rm: u8 },
+    /// RSBS Rd, Rn, #0 (NEG)
+    RsbImm { rd: u8, rn: u8 },
     /// CMP Rn, Rm (low register)
     CmpReg { rn: u8, rm: u8 },
     /// CMN Rn, Rm
     CmnReg { rn: u8, rm: u8 },
+    /// ORRS Rdn, Rm
+    OrrReg { rdn: u8, rm: u8 },
+    /// MULS Rdn, Rn
+    MulReg { rdn: u8, rn: u8 },
+    /// BICS Rdn, Rm
+    BicReg { rdn: u8, rm: u8 },
+    /// MVNS Rd, Rm
+    MvnReg { rd: u8, rm: u8 },
 
     // --- Thumb-16: Special data / high register ---
     /// ADD Rd, Rm (high register, no flags; Rd or Rm may be PC)
@@ -47,6 +80,24 @@ pub enum DecodedInsn {
     CmpRegHigh { rn: u8, rm: u8 },
     /// MOV Rd, Rm (high register, no flags; Rd or Rm may be PC)
     MovRegHigh { rd: u8, rm: u8 },
+
+    // --- Thumb-16: Sign/zero extend ---
+    /// SXTH Rd, Rm (sign-extend halfword to word)
+    Sxth { rd: u8, rm: u8 },
+    /// SXTB Rd, Rm (sign-extend byte to word)
+    Sxtb { rd: u8, rm: u8 },
+    /// UXTH Rd, Rm (zero-extend halfword)
+    Uxth { rd: u8, rm: u8 },
+    /// UXTB Rd, Rm (zero-extend byte)
+    Uxtb { rd: u8, rm: u8 },
+
+    // --- Thumb-16: Reverse bytes ---
+    /// REV Rd, Rm (reverse word bytes)
+    Rev { rd: u8, rm: u8 },
+    /// REV16 Rd, Rm (reverse bytes in each halfword)
+    Rev16 { rd: u8, rm: u8 },
+    /// REVSH Rd, Rm (reverse bytes of low halfword, sign-extend)
+    Revsh { rd: u8, rm: u8 },
 
     /// Undefined / not yet decoded instruction.
     Undefined { halfword: u16 },
@@ -83,8 +134,12 @@ pub fn decode(hw1: u16, hw2: Option<u16>) -> Result<DecodedInsn, DecodeError> {
 
 /// Decode a 16-bit Thumb instruction. Always succeeds (unknown → Undefined).
 fn decode_16bit(hw: u16) -> DecodedInsn {
-    let op = hw >> 13; // bits [15:13]
+    // Dispatch on bits [15:12] for misc group, then fall back to bits [15:13].
+    if hw >> 12 == 0b1011 {
+        return decode_misc_16bit(hw);
+    }
 
+    let op = hw >> 13; // bits [15:13]
     match op {
         0b000 => decode_shift_add_sub(hw),
         0b001 => decode_mov_cmp_add_sub_imm8(hw),
@@ -96,33 +151,49 @@ fn decode_16bit(hw: u16) -> DecodedInsn {
 /// Bits [15:13] = 000: Shift (imm), Add, Sub
 fn decode_shift_add_sub(hw: u16) -> DecodedInsn {
     let op = (hw >> 11) & 0x03; // bits [12:11]
-
-    if op <= 0b10 {
-        // LSL/LSR/ASR imm5 — Step 3
-        return DecodedInsn::Undefined { halfword: hw };
-    }
-
-    // op == 0b11: Add/subtract
-    let op2 = (hw >> 9) & 0x03; // bits [10:9]
     let rd = (hw & 0x07) as u8;
-    let rn = ((hw >> 3) & 0x07) as u8;
+    let rm_or_rn = ((hw >> 3) & 0x07) as u8;
+    let imm5 = ((hw >> 6) & 0x1F) as u8;
 
-    match op2 {
-        0b00 => {
-            let rm = ((hw >> 6) & 0x07) as u8;
-            DecodedInsn::AddReg3 { rd, rn, rm }
-        }
-        0b01 => {
-            let rm = ((hw >> 6) & 0x07) as u8;
-            DecodedInsn::SubReg3 { rd, rn, rm }
-        }
-        0b10 => {
-            let imm3 = ((hw >> 6) & 0x07) as u8;
-            DecodedInsn::AddImm3 { rd, rn, imm3 }
-        }
+    match op {
+        0b00 => DecodedInsn::LslImm {
+            rd,
+            rm: rm_or_rn,
+            imm5,
+        },
+        0b01 => DecodedInsn::LsrImm {
+            rd,
+            rm: rm_or_rn,
+            imm5,
+        },
+        0b10 => DecodedInsn::AsrImm {
+            rd,
+            rm: rm_or_rn,
+            imm5,
+        },
         0b11 => {
-            let imm3 = ((hw >> 6) & 0x07) as u8;
-            DecodedInsn::SubImm3 { rd, rn, imm3 }
+            // Add/subtract
+            let op2 = (hw >> 9) & 0x03; // bits [10:9]
+            let rn = rm_or_rn;
+            match op2 {
+                0b00 => {
+                    let rm = ((hw >> 6) & 0x07) as u8;
+                    DecodedInsn::AddReg3 { rd, rn, rm }
+                }
+                0b01 => {
+                    let rm = ((hw >> 6) & 0x07) as u8;
+                    DecodedInsn::SubReg3 { rd, rn, rm }
+                }
+                0b10 => {
+                    let imm3 = ((hw >> 6) & 0x07) as u8;
+                    DecodedInsn::AddImm3 { rd, rn, imm3 }
+                }
+                0b11 => {
+                    let imm3 = ((hw >> 6) & 0x07) as u8;
+                    DecodedInsn::SubImm3 { rd, rn, imm3 }
+                }
+                _ => unreachable!(),
+            }
         }
         _ => unreachable!(),
     }
@@ -154,16 +225,54 @@ fn decode_data_special_branch(hw: u16) -> DecodedInsn {
     }
 }
 
-/// Bits [15:10] = 010000: Data processing (register)
+/// Bits [15:10] = 010000: Data processing (register).
+///
+/// Field layout: `[9:6]=opcode [5:3]=Rm/Rs [2:0]=Rdn/Rn/Rd`
 fn decode_data_processing_reg(hw: u16) -> DecodedInsn {
     let opcode = (hw >> 6) & 0x0F; // bits [9:6]
     let rdn = (hw & 0x07) as u8; // bits [2:0]
     let rm = ((hw >> 3) & 0x07) as u8; // bits [5:3]
 
     match opcode {
+        0b0000 => DecodedInsn::AndReg { rdn, rm },
+        0b0001 => DecodedInsn::EorReg { rdn, rm },
+        0b0010 => DecodedInsn::LslReg { rdn, rs: rm },
+        0b0011 => DecodedInsn::LsrReg { rdn, rs: rm },
+        0b0100 => DecodedInsn::AsrReg { rdn, rs: rm },
+        0b0101 => DecodedInsn::AdcReg { rdn, rm },
+        0b0110 => DecodedInsn::SbcReg { rdn, rm },
+        0b0111 => DecodedInsn::RorReg { rdn, rs: rm },
+        0b1000 => DecodedInsn::TstReg { rn: rdn, rm },
+        0b1001 => DecodedInsn::RsbImm { rd: rdn, rn: rm },
         0b1010 => DecodedInsn::CmpReg { rn: rdn, rm },
         0b1011 => DecodedInsn::CmnReg { rn: rdn, rm },
-        // Other data processing ops (AND, EOR, LSL, etc.) — Step 3
+        0b1100 => DecodedInsn::OrrReg { rdn, rm },
+        0b1101 => DecodedInsn::MulReg { rdn, rn: rm },
+        0b1110 => DecodedInsn::BicReg { rdn, rm },
+        0b1111 => DecodedInsn::MvnReg { rd: rdn, rm },
+        _ => DecodedInsn::Undefined { halfword: hw },
+    }
+}
+
+/// Bits [15:12] = 1011: Miscellaneous 16-bit instructions.
+///
+/// For Step 3, this decodes sign/zero extend and byte-reverse operations.
+/// Other misc instructions (PUSH/POP, CBZ/CBNZ, IT, hints) are deferred.
+fn decode_misc_16bit(hw: u16) -> DecodedInsn {
+    let rd = (hw & 0x07) as u8;
+    let rm = ((hw >> 3) & 0x07) as u8;
+
+    // Extend: bits [15:6] = 10_1100_10xx
+    // Reverse: bits [15:6] = 10_1110_10xx
+    let top10 = hw >> 6;
+    match top10 {
+        0b10_1100_1000 => DecodedInsn::Sxth { rd, rm },
+        0b10_1100_1001 => DecodedInsn::Sxtb { rd, rm },
+        0b10_1100_1010 => DecodedInsn::Uxth { rd, rm },
+        0b10_1100_1011 => DecodedInsn::Uxtb { rd, rm },
+        0b10_1110_1000 => DecodedInsn::Rev { rd, rm },
+        0b10_1110_1001 => DecodedInsn::Rev16 { rd, rm },
+        0b10_1110_1011 => DecodedInsn::Revsh { rd, rm },
         _ => DecodedInsn::Undefined { halfword: hw },
     }
 }
@@ -328,6 +437,124 @@ mod tests {
         // MOV PC, LR = 0x46F7 (op=10, D=1, Rm=1110, Rd_lo=111) → rd=15, rm=14
         let insn = decode(0x46F7, None).unwrap();
         assert_eq!(insn, DecodedInsn::MovRegHigh { rd: 15, rm: 14 });
+    }
+
+    // --- Shift (imm) ---
+
+    #[test]
+    fn decode_lsls_r0_r1_imm5() {
+        // LSLS R0, R1, #4 = 0x0108
+        let insn = decode(0x0108, None).unwrap();
+        assert_eq!(
+            insn,
+            DecodedInsn::LslImm {
+                rd: 0,
+                rm: 1,
+                imm5: 4
+            }
+        );
+    }
+
+    #[test]
+    fn decode_lsrs_r0_r1_imm5() {
+        // LSRS R0, R1, #4 = 0x0908
+        let insn = decode(0x0908, None).unwrap();
+        assert_eq!(
+            insn,
+            DecodedInsn::LsrImm {
+                rd: 0,
+                rm: 1,
+                imm5: 4
+            }
+        );
+    }
+
+    #[test]
+    fn decode_asrs_r0_r1_imm5() {
+        // ASRS R0, R1, #4 = 0x1108
+        let insn = decode(0x1108, None).unwrap();
+        assert_eq!(
+            insn,
+            DecodedInsn::AsrImm {
+                rd: 0,
+                rm: 1,
+                imm5: 4
+            }
+        );
+    }
+
+    // --- Data processing (register) ---
+
+    #[test]
+    fn decode_ands_r0_r1() {
+        // ANDS R0, R1 = 0x4008
+        let insn = decode(0x4008, None).unwrap();
+        assert_eq!(insn, DecodedInsn::AndReg { rdn: 0, rm: 1 });
+    }
+
+    #[test]
+    fn decode_orrs_r0_r1() {
+        // ORRS R0, R1 = 0x4308
+        let insn = decode(0x4308, None).unwrap();
+        assert_eq!(insn, DecodedInsn::OrrReg { rdn: 0, rm: 1 });
+    }
+
+    #[test]
+    fn decode_muls_r0_r1() {
+        // MULS R0, R1 = 0x4348
+        let insn = decode(0x4348, None).unwrap();
+        assert_eq!(insn, DecodedInsn::MulReg { rdn: 0, rn: 1 });
+    }
+
+    #[test]
+    fn decode_mvns_r0_r1() {
+        // MVNS R0, R1 = 0x43C8
+        let insn = decode(0x43C8, None).unwrap();
+        assert_eq!(insn, DecodedInsn::MvnReg { rd: 0, rm: 1 });
+    }
+
+    #[test]
+    fn decode_lsls_reg() {
+        // LSLS R0, R1 = 0x4088
+        let insn = decode(0x4088, None).unwrap();
+        assert_eq!(insn, DecodedInsn::LslReg { rdn: 0, rs: 1 });
+    }
+
+    #[test]
+    fn decode_rsbs_neg() {
+        // RSBS R0, R1, #0 (NEG R0, R1) = 0x4248
+        let insn = decode(0x4248, None).unwrap();
+        assert_eq!(insn, DecodedInsn::RsbImm { rd: 0, rn: 1 });
+    }
+
+    // --- Extend / Reverse ---
+
+    #[test]
+    fn decode_sxth() {
+        // SXTH R0, R1 = 0xB208
+        let insn = decode(0xB208, None).unwrap();
+        assert_eq!(insn, DecodedInsn::Sxth { rd: 0, rm: 1 });
+    }
+
+    #[test]
+    fn decode_uxtb() {
+        // UXTB R0, R1 = 0xB2C8
+        let insn = decode(0xB2C8, None).unwrap();
+        assert_eq!(insn, DecodedInsn::Uxtb { rd: 0, rm: 1 });
+    }
+
+    #[test]
+    fn decode_rev() {
+        // REV R0, R1 = 0xBA08
+        let insn = decode(0xBA08, None).unwrap();
+        assert_eq!(insn, DecodedInsn::Rev { rd: 0, rm: 1 });
+    }
+
+    #[test]
+    fn decode_revsh() {
+        // REVSH R0, R1 = 0xBAC8
+        let insn = decode(0xBAC8, None).unwrap();
+        assert_eq!(insn, DecodedInsn::Revsh { rd: 0, rm: 1 });
     }
 
     #[test]

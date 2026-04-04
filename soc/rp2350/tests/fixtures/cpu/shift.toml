@@ -1,0 +1,276 @@
+# Shift (immediate and register) — Cortex-M33 Thumb-16
+# Shift-imm5: 000oo iiii immm mddd
+# Shift-reg (data proc): 0100 00 opcode mm mddd
+
+# LSLS Rd, Rm, #imm5 — Encoding: 00000 iiii immm mddd
+[[test]]
+name = "LSLS R0, R1, #4"
+instruction = [0x0108]
+[test.initial]
+pc = 0x20000000
+r1 = 0x01
+[test.expected]
+r0 = 0x10
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = false
+c = false
+
+[[test]]
+name = "LSLS carry out of bit 31"
+instruction = [0x0048]
+[test.initial]
+pc = 0x20000000
+r1 = 0xC0000000
+[test.expected]
+r0 = 0x80000000
+pc = 0x20000002
+[test.expected.flags]
+n = true
+z = false
+c = true
+
+[[test]]
+name = "LSLS #0 preserves C (MOV semantic)"
+description = "LSL #0 is MOVS Rd, Rm — flags updated except C which is preserved"
+instruction = [0x0008]
+[test.initial]
+pc = 0x20000000
+r1 = 0x12345678
+[test.initial.flags]
+c = true
+[test.expected]
+r0 = 0x12345678
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = false
+c = true
+
+# LSRS Rd, Rm, #imm5 — Encoding: 00001 iiii immm mddd
+[[test]]
+name = "LSRS R0, R1, #4"
+instruction = [0x0908]
+[test.initial]
+pc = 0x20000000
+r1 = 0x00000FFF
+[test.expected]
+r0 = 0x000000FF
+pc = 0x20000002
+[test.expected.flags]
+z = false
+c = true
+
+[[test]]
+name = "LSRS #0 encodes LSR #32 (result 0, C = bit 31)"
+instruction = [0x0808]
+[test.initial]
+pc = 0x20000000
+r1 = 0x80000000
+[test.expected]
+r0 = 0
+pc = 0x20000002
+[test.expected.flags]
+z = true
+c = true
+
+# ASRS Rd, Rm, #imm5 — Encoding: 00010 iiii immm mddd
+[[test]]
+name = "ASRS positive (fills zero)"
+instruction = [0x1108]
+[test.initial]
+pc = 0x20000000
+r1 = 0x00000010
+[test.expected]
+r0 = 0x00000001
+pc = 0x20000002
+[test.expected.flags]
+n = false
+z = false
+
+[[test]]
+name = "ASRS negative (fills ones)"
+instruction = [0x1108]
+[test.initial]
+pc = 0x20000000
+r1 = 0x80000000
+[test.expected]
+r0 = 0xF8000000
+pc = 0x20000002
+[test.expected.flags]
+n = true
+z = false
+c = false
+
+[[test]]
+name = "ASRS #0 encodes ASR #32 (result = sign-extension)"
+instruction = [0x1008]
+[test.initial]
+pc = 0x20000000
+r1 = 0x80000000
+[test.expected]
+r0 = 0xFFFFFFFF
+pc = 0x20000002
+[test.expected.flags]
+n = true
+c = true
+
+# LSLS Rdn, Rs (register) — opcode 0010
+[[test]]
+name = "LSLS R0, R1 (register shift)"
+instruction = [0x4088]
+[test.initial]
+pc = 0x20000000
+r0 = 0x1
+r1 = 8
+[test.expected]
+r0 = 0x100
+pc = 0x20000002
+[test.expected.flags]
+z = false
+c = false
+
+[[test]]
+name = "LSLS register shift = 32 (C = bit 0)"
+instruction = [0x4088]
+[test.initial]
+pc = 0x20000000
+r0 = 0x1
+r1 = 32
+[test.expected]
+r0 = 0
+pc = 0x20000002
+[test.expected.flags]
+z = true
+c = true
+
+[[test]]
+name = "LSLS register shift > 32 (result 0, C=0)"
+instruction = [0x4088]
+[test.initial]
+pc = 0x20000000
+r0 = 0xFFFFFFFF
+r1 = 33
+[test.expected]
+r0 = 0
+pc = 0x20000002
+[test.expected.flags]
+z = true
+c = false
+
+# LSRS Rdn, Rs — opcode 0011
+[[test]]
+name = "LSRS R0, R1 (register shift)"
+instruction = [0x40C8]
+[test.initial]
+pc = 0x20000000
+r0 = 0x100
+r1 = 4
+[test.expected]
+r0 = 0x10
+pc = 0x20000002
+[test.expected.flags]
+c = false
+
+[[test]]
+name = "LSRS register shift = 32 (C = bit 31)"
+instruction = [0x40C8]
+[test.initial]
+pc = 0x20000000
+r0 = 0x80000000
+r1 = 32
+[test.expected]
+r0 = 0
+pc = 0x20000002
+[test.expected.flags]
+z = true
+c = true
+
+[[test]]
+name = "LSRS register shift > 32 (result 0, C=0)"
+instruction = [0x40C8]
+[test.initial]
+pc = 0x20000000
+r0 = 0xFFFFFFFF
+r1 = 33
+[test.expected]
+r0 = 0
+pc = 0x20000002
+[test.expected.flags]
+z = true
+c = false
+
+# ASRS Rdn, Rs — opcode 0100
+[[test]]
+name = "ASRS register shift (signed)"
+instruction = [0x4108]
+[test.initial]
+pc = 0x20000000
+r0 = 0x80000000
+r1 = 1
+[test.expected]
+r0 = 0xC0000000
+pc = 0x20000002
+[test.expected.flags]
+n = true
+c = false
+
+[[test]]
+name = "ASRS register shift >= 32 (sign-replicated)"
+instruction = [0x4108]
+[test.initial]
+pc = 0x20000000
+r0 = 0x80000000
+r1 = 40
+[test.expected]
+r0 = 0xFFFFFFFF
+pc = 0x20000002
+[test.expected.flags]
+n = true
+c = true
+
+# RORS Rdn, Rs — opcode 0111
+[[test]]
+name = "RORS R0, R1 (rotate 4)"
+instruction = [0x41C8]
+[test.initial]
+pc = 0x20000000
+r0 = 0x12345678
+r1 = 4
+[test.expected]
+r0 = 0x81234567
+pc = 0x20000002
+[test.expected.flags]
+n = true
+c = true
+
+[[test]]
+name = "RORS register shift = 0 (no change, flags updated)"
+instruction = [0x41C8]
+[test.initial]
+pc = 0x20000000
+r0 = 0x80000000
+r1 = 0
+[test.initial.flags]
+c = false
+[test.expected]
+r0 = 0x80000000
+pc = 0x20000002
+[test.expected.flags]
+n = true
+c = false
+
+[[test]]
+name = "RORS register shift = 32 (non-zero multiple, value unchanged, C = bit 31)"
+instruction = [0x41C8]
+[test.initial]
+pc = 0x20000000
+r0 = 0x80000000
+r1 = 32
+[test.expected]
+r0 = 0x80000000
+pc = 0x20000002
+[test.expected.flags]
+n = true
+c = true

@@ -55,6 +55,80 @@ fn read_reg_or_pc(state: &CpuState, reg: u8) -> u32 {
     }
 }
 
+/// Update NZ flags and write result to `rd`. Used by logic/shift instructions
+/// that do not touch C or V.
+fn logic_writeback(state: &mut CpuState, rd: u8, result: u32) {
+    state.write_reg(rd, result);
+    state.apsr.update_nz(result);
+}
+
+/// LSL with carry-out. For shift==0, C is unchanged (caller passes current C).
+/// For 0 < shift < 32, C = bit (32-shift) of value.
+/// For shift == 32, C = bit 0; result = 0.
+/// For shift > 32, C = 0; result = 0.
+fn lsl_c(value: u32, shift: u32, carry_in: bool) -> (u32, bool) {
+    if shift == 0 {
+        (value, carry_in)
+    } else if shift < 32 {
+        let carry = (value >> (32 - shift)) & 1 != 0;
+        (value << shift, carry)
+    } else if shift == 32 {
+        (0, value & 1 != 0)
+    } else {
+        (0, false)
+    }
+}
+
+/// LSR with carry-out.
+/// For shift == 0: C unchanged, result = value (matches register form with rs_low8 == 0).
+/// Immediate-form callers must pre-transform imm5 == 0 to shift = 32.
+fn lsr_c(value: u32, shift: u32, carry_in: bool) -> (u32, bool) {
+    if shift == 0 {
+        (value, carry_in)
+    } else if shift < 32 {
+        let carry = (value >> (shift - 1)) & 1 != 0;
+        (value >> shift, carry)
+    } else if shift == 32 {
+        (0, value >> 31 != 0)
+    } else {
+        (0, false)
+    }
+}
+
+/// ASR with carry-out.
+/// For shift == 0: C unchanged, result = value (matches register form with rs_low8 == 0).
+/// Immediate-form callers must pre-transform imm5 == 0 to shift = 32.
+fn asr_c(value: u32, shift: u32, carry_in: bool) -> (u32, bool) {
+    let signed = value as i32;
+    if shift == 0 {
+        (value, carry_in)
+    } else if shift < 32 {
+        let carry = (signed >> (shift - 1)) & 1 != 0;
+        ((signed >> shift) as u32, carry)
+    } else {
+        // shift >= 32: result is replicated sign bit
+        let result = if signed < 0 { u32::MAX } else { 0 };
+        (result, signed < 0)
+    }
+}
+
+/// ROR with carry-out. Shift of 0 means no rotation; effective shift is `shift & 31`.
+fn ror_c(value: u32, shift: u32, carry_in: bool) -> (u32, bool) {
+    if shift == 0 {
+        (value, carry_in)
+    } else {
+        let effective = shift & 31;
+        if effective == 0 {
+            // shift is a multiple of 32: value unchanged, C = bit 31
+            (value, value >> 31 != 0)
+        } else {
+            let result = value.rotate_right(effective);
+            let carry = result >> 31 != 0;
+            (result, carry)
+        }
+    }
+}
+
 /// Execute one instruction. Fetches from bus at current PC, decodes, executes,
 /// and advances PC.
 pub fn execute_one<Ctx, B: BusAccessor<Ctx>>(
@@ -186,6 +260,196 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
 
         DecodedInsn::CmnReg { rn, rm } => {
             compare_flags(state, state.read_reg(rn), state.read_reg(rm), false);
+            Ok(true)
+        }
+
+        // --- Shift (immediate) ---
+        DecodedInsn::LslImm { rd, rm, imm5 } => {
+            let value = state.read_reg(rm);
+            // LSL #0 = MOV Rd, Rm (carry unchanged).
+            let (result, carry) = lsl_c(value, imm5 as u32, state.apsr.c);
+            state.apsr.c = carry;
+            logic_writeback(state, rd, result);
+            Ok(true)
+        }
+
+        DecodedInsn::LsrImm { rd, rm, imm5 } => {
+            let value = state.read_reg(rm);
+            // LSR #0 encodes LSR #32.
+            let shift = if imm5 == 0 { 32 } else { imm5 as u32 };
+            let (result, carry) = lsr_c(value, shift, state.apsr.c);
+            state.apsr.c = carry;
+            logic_writeback(state, rd, result);
+            Ok(true)
+        }
+
+        DecodedInsn::AsrImm { rd, rm, imm5 } => {
+            let value = state.read_reg(rm);
+            // ASR #0 encodes ASR #32.
+            let shift = if imm5 == 0 { 32 } else { imm5 as u32 };
+            let (result, carry) = asr_c(value, shift, state.apsr.c);
+            state.apsr.c = carry;
+            logic_writeback(state, rd, result);
+            Ok(true)
+        }
+
+        // --- Data processing (register) ---
+        DecodedInsn::AndReg { rdn, rm } => {
+            let result = state.read_reg(rdn) & state.read_reg(rm);
+            logic_writeback(state, rdn, result);
+            Ok(true)
+        }
+
+        DecodedInsn::EorReg { rdn, rm } => {
+            let result = state.read_reg(rdn) ^ state.read_reg(rm);
+            logic_writeback(state, rdn, result);
+            Ok(true)
+        }
+
+        DecodedInsn::OrrReg { rdn, rm } => {
+            let result = state.read_reg(rdn) | state.read_reg(rm);
+            logic_writeback(state, rdn, result);
+            Ok(true)
+        }
+
+        DecodedInsn::BicReg { rdn, rm } => {
+            let result = state.read_reg(rdn) & !state.read_reg(rm);
+            logic_writeback(state, rdn, result);
+            Ok(true)
+        }
+
+        DecodedInsn::MvnReg { rd, rm } => {
+            let result = !state.read_reg(rm);
+            logic_writeback(state, rd, result);
+            Ok(true)
+        }
+
+        DecodedInsn::TstReg { rn, rm } => {
+            // AND, set flags, discard result.
+            let result = state.read_reg(rn) & state.read_reg(rm);
+            state.apsr.update_nz(result);
+            Ok(true)
+        }
+
+        DecodedInsn::MulReg { rdn, rn } => {
+            // MULS Rdn, Rn: Rdn = Rdn * Rn, sets N/Z.
+            let result = state.read_reg(rdn).wrapping_mul(state.read_reg(rn));
+            logic_writeback(state, rdn, result);
+            Ok(true)
+        }
+
+        DecodedInsn::LslReg { rdn, rs } => {
+            let value = state.read_reg(rdn);
+            let shift = state.read_reg(rs) & 0xFF;
+            let (result, carry) = lsl_c(value, shift, state.apsr.c);
+            state.apsr.c = carry;
+            logic_writeback(state, rdn, result);
+            Ok(true)
+        }
+
+        DecodedInsn::LsrReg { rdn, rs } => {
+            let value = state.read_reg(rdn);
+            let shift = state.read_reg(rs) & 0xFF;
+            let (result, carry) = lsr_c(value, shift, state.apsr.c);
+            state.apsr.c = carry;
+            logic_writeback(state, rdn, result);
+            Ok(true)
+        }
+
+        DecodedInsn::AsrReg { rdn, rs } => {
+            let value = state.read_reg(rdn);
+            let shift = state.read_reg(rs) & 0xFF;
+            let (result, carry) = asr_c(value, shift, state.apsr.c);
+            state.apsr.c = carry;
+            logic_writeback(state, rdn, result);
+            Ok(true)
+        }
+
+        DecodedInsn::RorReg { rdn, rs } => {
+            let value = state.read_reg(rdn);
+            let shift = state.read_reg(rs) & 0xFF;
+            let (result, carry) = ror_c(value, shift, state.apsr.c);
+            state.apsr.c = carry;
+            logic_writeback(state, rdn, result);
+            Ok(true)
+        }
+
+        DecodedInsn::AdcReg { rdn, rm } => {
+            let carry_in = state.apsr.c;
+            add_flags_writeback(
+                state,
+                rdn,
+                state.read_reg(rdn),
+                state.read_reg(rm),
+                carry_in,
+            );
+            Ok(true)
+        }
+
+        DecodedInsn::SbcReg { rdn, rm } => {
+            let carry_in = state.apsr.c;
+            add_flags_writeback(
+                state,
+                rdn,
+                state.read_reg(rdn),
+                !state.read_reg(rm),
+                carry_in,
+            );
+            Ok(true)
+        }
+
+        DecodedInsn::RsbImm { rd, rn } => {
+            // RSBS Rd, Rn, #0: Rd = 0 - Rn = AddWithCarry(NOT(Rn), 0, 1)
+            add_flags_writeback(state, rd, !state.read_reg(rn), 0, true);
+            Ok(true)
+        }
+
+        // --- Sign/zero extend ---
+        DecodedInsn::Sxth { rd, rm } => {
+            let value = state.read_reg(rm) as u16 as i16 as i32 as u32;
+            state.write_reg(rd, value);
+            Ok(true)
+        }
+
+        DecodedInsn::Sxtb { rd, rm } => {
+            let value = state.read_reg(rm) as u8 as i8 as i32 as u32;
+            state.write_reg(rd, value);
+            Ok(true)
+        }
+
+        DecodedInsn::Uxth { rd, rm } => {
+            let value = state.read_reg(rm) & 0xFFFF;
+            state.write_reg(rd, value);
+            Ok(true)
+        }
+
+        DecodedInsn::Uxtb { rd, rm } => {
+            let value = state.read_reg(rm) & 0xFF;
+            state.write_reg(rd, value);
+            Ok(true)
+        }
+
+        // --- Reverse bytes ---
+        DecodedInsn::Rev { rd, rm } => {
+            let value = state.read_reg(rm).swap_bytes();
+            state.write_reg(rd, value);
+            Ok(true)
+        }
+
+        DecodedInsn::Rev16 { rd, rm } => {
+            // Swap bytes within each halfword.
+            let v = state.read_reg(rm);
+            let lo = ((v & 0xFF) << 8) | ((v >> 8) & 0xFF);
+            let hi = (((v >> 16) & 0xFF) << 8) | ((v >> 24) & 0xFF);
+            state.write_reg(rd, (hi << 16) | lo);
+            Ok(true)
+        }
+
+        DecodedInsn::Revsh { rd, rm } => {
+            // Reverse bytes of low halfword, sign-extend to 32 bits.
+            let v = state.read_reg(rm) as u16;
+            let swapped = v.rotate_left(8);
+            state.write_reg(rd, swapped as i16 as i32 as u32);
             Ok(true)
         }
 
