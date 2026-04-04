@@ -614,6 +614,129 @@ FUNCSEL マルチプレクサは存在しない。各ピンの機能はペリフ
 
 初期フェーズでは optiboot bootloader はエミュレーションしない。bare-metal AVR ELF を Flash に直接ロードし、RESET ベクタ (Flash 0x0000) から起動する。optiboot エミュレーションは将来の Phase で対応する。
 
+### 10.9 RP2350 SoC 仕様
+
+RP2350 は RP2040 の後継 SoC で、Raspberry Pi Pico 2 に搭載される。最大の特徴はデュアルアーキテクチャ (ARM Cortex-M33 + RISC-V Hazard3) をコアごとに選択できること。
+
+#### SoC 概要
+
+- CPU: Cortex-M33 (ARMv8-M) x 2 + Hazard3 (RV32IMAC) x 2。コアごとに OTP ARCHSEL (bit0=core0, bit1=core1) で選択。4パターン: ARM+ARM, RV+RV, ARM+RV, RV+ARM
+- クロック: 最大 150MHz
+- SRAM: 520KB (8 x 64KB striped + 2 x 4KB non-striped)
+- ROM: 32KB
+- Flash: 外部 QSPI (QMI インタフェース、2 chip select、PSRAM 対応)
+- GPIO: 最大 48 本 (QFN-80 パッケージ)
+- UART: 2 (ARM PL011 r1p5、RP2040 と完全同一)
+- SPI: 2 (ARM PL022 r1p4、RP2040 と完全同一)
+- I2C: 2 (Synopsys DW_apb_i2c v2.03a、RP2040 と完全同一)
+- Timer: 2 インスタンス (RP2040 と異なるレジスタレイアウト)
+- PIO: 3 ブロック x 4 SM (RP2040 は 2 ブロック。新命令追加)
+- DMA: 16 チャネル (RP2040 は 12。新カウントモード追加)
+- PWM: 12 スライス (RP2040 は 8)
+- カスタムコプロセッサ (ARM のみ): GPIOC (シングルサイクル GPIO)、DCP (倍精度 FP)、RCP (フォールトインジェクション検出)
+- HSTX: 高速シリアル出力 (300 Mb/s DDR、ビデオ出力用)
+- セキュリティ: TrustZone、OTP 8KB、Secure Boot、SHA-256、TRNG
+
+#### CpuCore モデル
+
+```rust
+pub struct Rp2350System {
+    core0: CpuCore,
+    core1: CpuCore,
+    bus: Rp2350Bus,
+    // ... ペリフェラル
+}
+
+enum CpuCore {
+    Arm(ArmM33Core),      // Cortex-M33 + NVIC (52 IRQ, 4-bit priority)
+    RiscV(Hazard3Core),   // Hazard3 RV32IMAC + Xh3 + 独自割り込みコントローラ
+}
+```
+
+コアごとにアーキテクチャを選択する。バス・ペリフェラル・メモリマップは ISA 非依存。SIO は core0/core1 スロットで区別 (ISA 無関係)。
+
+#### 混在構成の考慮事項
+
+- **IRQ 配線**: ペリフェラル IRQ ラインは ISA 非依存。ARM コアは NVIC、RISC-V コアは Hazard3 独自割り込みコントローラにルーティング
+- **マルチコア起動**: 混在構成では異なる ISA のコアを起動する。ブートシーケンスは Phase R-3 で設計
+- **load_elf()**: 実運用では 1 ELF = 1 ISA (ARCHSEL で決定)。e_machine (EM_ARM / EM_RISCV) で判別
+- **virtual time**: RP2040 と同モデル (1 tick = 1 clock cycle)。初期は各コアが毎 tick 1 命令分を step (既定の実行量子、厳密な retired-instruction 契約ではない)
+- **debugger**: ARM+ARM では RP2040 と同じ register schema。mixed-core 時の対応は Phase R-3 で決定
+
+#### ペリフェラルアドレスマップ (主要)
+
+RP2040 と全てのベースアドレスが異なる。レジスタ内部レイアウトはライセンス IP (UART/SPI/I2C) は同一、RP カスタムペリフェラルは異なる。
+
+| 領域 | アドレス | サイズ |
+|---|---|---|
+| ROM | 0x00000000 | 32KB |
+| XIP (QMI) | 0x10000000 | 最大 16MB |
+| SRAM (striped 0-7) | 0x20000000 | 512KB |
+| SRAM8 | 0x20080000 | 4KB |
+| SRAM9 | 0x20081000 | 4KB |
+| UART0 | 0x40070000 | |
+| UART1 | 0x40078000 | |
+| SIO | 0xD0000000 | CPU 専用 |
+
+### 10.10 peripheral-ip クレート設計
+
+RP2040 と RP2350 で完全に同一の IP ブロックを `peripheral-ip/` クレートに配置する。これらは RP2xxx 固有ではなく業界標準の汎用 IP であり、将来の SoC 追加 (BCM2835, SiFive 等) でも再利用可能。
+
+#### 対象 IP
+
+| IP | 採用例 (RP2xxx 以外) | レジスタ互換性 |
+|---|---|---|
+| ARM PL011 UART | BCM2835-2712, QEMU virt, HiSilicon, Xilinx Zynq | データシートで全22レジスタのオフセット・ビットフィールド・リセット値の完全一致を確認済み |
+| ARM PL022 SSP | BCM2835+, NXP LPC32xx, ST Nomadik | レジスタ同一。3プロトコル (SPI/TI SSP/Microwire) を SSPCR0.FRF で切替。MMIO モデルに限れば 1 struct |
+| Synopsys DW_apb_i2c | Intel Atom/Skylake 以降, Rockchip, SiFive FU540 (RISC-V), StarFive | レジスタ同一 |
+
+#### trait 設計
+
+```rust
+/// MMIO レジスタブロック。全ペリフェラル共通。
+pub trait MmioRegisterBlock {
+    fn read_reg(&self, offset: u32) -> u32;
+    fn write_reg(&mut self, offset: u32, value: u32);
+}
+
+/// IRQ 出力。ビットマスクで複数 IRQ line を表現。
+pub trait InterruptSource {
+    fn pending_irq_bits(&self) -> u32;
+}
+
+/// DMA リクエスト判定。
+pub trait DreqSource {
+    fn tx_dreq(&self) -> bool;
+    fn rx_dreq(&self) -> bool;
+}
+```
+
+#### クレート境界
+
+- **共有対象**: レジスタ読み書き、内部 FIFO 状態、DREQ 判定、IRQ 状態
+- **共有しない**: IRQ controller (NVIC/Hazard3)、debug fabric、reset/clock glue、バスアドレスルーティング
+- **SoC 側で提供**: ホスト I/O (drain_tx, inject_rx)、APB alias の RMW、破壊的 FIFO read の特別扱い
+
+### 10.11 Raspberry Pi Pico 2 ボード仕様
+
+- SoC: RP2350 @ 150MHz
+- Flash: 4MB (QSPI)
+- オンボード LED: GPIO25 (RP2040 Pico と同一ピン)
+- BOOTSEL ボタン: あり
+- USB: Type-C
+- ピンヘッダ: 40 ピン (RP2040 Pico と互換レイアウト)
+
+### 10.12 RISC-V テスト戦略 (Hazard3)
+
+4層構成:
+
+1. **TOML CPU フィクスチャ** (CI メインパス): essiun 既存パターン。命令ごとの入出力を宣言的に定義
+2. **riscv-tests**: 公式 ISA テスト (rv32ui/um/ua/uc)。tohost プロトコルで pass/fail 判定
+3. **riscv-arch-test**: シグネチャベースの公式コンプライアンステスト。RISC-V ツールチェーンのみ必要
+4. **Hazard3 Verilog シミュレーション** (optional/nightly): OSS の Hazard3 (https://github.com/Wren6991/Hazard3) を CXXRTL/Verilator で golden model として使用
+
+加えて、SoC contract test 層 (ISA 非依存、fabric レベル) を firmware E2E テストとは独立して構築する。
+
 ## 11. CLI ツール
 
 ### 11.1 目的
@@ -770,6 +893,15 @@ AVR 系 (RP2040 と並行可能):
   AVR-3 (Arduino UNO ボード + CLI/WASM 統合) ← AVR-2, W
   AVR-4 (Timer 割り込み) ← AVR-2
   AVR-5 (ペリフェラル拡充) ← AVR-2
+
+RP2350 系 (RP2040/AVR と並行可能):
+  R-0 (基盤: GpioSnapshot u64, peripheral-ip, rp2350/rp-pico2/ スケルトン) ← B
+  R-1 (Cortex-M33 CPU: Thumb-2, DSP, 例外モデル) ← R-0
+  R-1.5 (Hazard3 RISC-V CPU: RV32IMAC + Xh3) ← R-0 [R-1 と並行可能]
+  R-2 (RP2350 SoC: ARM+ARM dual-core, バス, ペリフェラル) ← R-1
+  R-3 (RISC-V SoC: mixed-core, litmus test) ← R-1.5, R-2
+  R-4 (拡張ペリフェラル: PIO x3, DMA 16ch, FPU, HSTX, コプロセッサ) ← R-2
+  R-5 (セキュリティ: TrustZone, MPU, OTP, ブート ROM) ← R-2
 ```
 
 ### 14.2 完了済みフェーズ
@@ -802,6 +934,13 @@ AVR 系 (RP2040 と並行可能):
 | AVR-3 | Arduino UNO ボード + CLI/WASM 統合: ArduinoUnoSystem、ボード SVG、フロントエンド対応 | AVR-2, W | F, M |
 | AVR-4 | Timer: Timer0 (8-bit)、Timer1 (16-bit)、Timer2 (8-bit)、タイマー割り込み | AVR-2 | AVR-3, AVR-5 |
 | AVR-5 | ペリフェラル拡充: USART0 RX、SPI、TWI、ADC、EEPROM、Intel HEX サポート | AVR-2 | AVR-3, AVR-4 |
+| R-0 | 基盤: GpioSnapshot u64 化、peripheral-ip クレート (PL011)、rp2350/rp-pico2/ スケルトン | B | R-1, R-1.5 |
+| R-1 | Cortex-M33 CPU: Thumb-16/32 デコーダ、DSP 命令、ARMv8-M 例外モデル、TOML フィクスチャ | R-0 | R-1.5, R-2 |
+| R-1.5 | Hazard3 RISC-V CPU: RV32IMAC + Xh3、riscv-tests/riscv-arch-test 統合 | R-0 | R-1, R-2 |
+| R-2 | RP2350 SoC (ARM+ARM): SystemBus、SRAM 520KB、SIO、NVIC、UART、Timer、GPIO、コプロセッサ stub、SoC contract test | R-1 | R-3, R-4, R-5 |
+| R-3 | RISC-V SoC + mixed-core: Hazard3 接続、IRQ 配線、SoC contract test (混在 ISA litmus) | R-1.5, R-2 | R-4 |
+| R-4 | 拡張ペリフェラル: PIO x3 (新命令)、DMA 16ch、FPU、HSTX、GPIOC/DCP/RCP 完全実装 | R-2 | R-5 |
+| R-5 | セキュリティ: TrustZone、MPU、OTP、ブート ROM | R-2 | |
 
 ### 14.5 Phase G サブフェーズ
 
@@ -846,6 +985,13 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 - QEMU qtest の考え方: CPU 非依存のデバイステスト設計の参考。
 - Property based testing ツールの docs (例: Rust の proptest): 反例最小化と回帰テスト固定化の参考。
 - 必要に応じて既存実装 (例: rp2040 系エミュレータ) を比較対象として読む。ただし挙動の唯一の正解として盲信しない。
+- RP2350 datasheet: CPU (Cortex-M33/Hazard3)、メモリマップ、PIO 新命令、DMA 新モード、HSTX、セキュリティの仕様確認。
+- Raspberry Pi Pico 2 のボード資料: ピン配置、LED、BOOTSEL、USB-C の確認。
+- ARMv8-M Architecture Reference Manual: Thumb-2 命令セット、例外モデル、TrustZone の仕様。
+- RISC-V ISA Manual (Volume I/II): RV32IMAC 命令セット、特権アーキテクチャの仕様。
+- Hazard3 リポジトリ (https://github.com/Wren6991/Hazard3): RISC-V CPU の RTL 実装参照、テストベンチ。
+- riscv-tests (https://github.com/riscv-software-src/riscv-tests): ISA テストスイート。
+- riscv-arch-test (https://github.com/riscv-non-isa/riscv-arch-test): 公式コンプライアンステスト。
 
 ## 16. 現時点の設計判断
 
@@ -877,8 +1023,15 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 - 実装フェーズは直列順ではなく依存関係に基づき、並行着手可能なフェーズを明示する。
 - Phase G はエミュレータの debug backend（DebugTarget API、GDB RSP、probe-rs adapter）に限定する。実機接続は別フェーズとして将来追加する。
 - デコードキャッシュは direct-mapped (4096 エントリ、PC >> 1 でインデックス) とする。SRAM への書き込み検出時に全エントリを無効化する（保守的だが実装が単純で安全）。
-- バッチ実行は、���ペリフェラルの next_due tick を基に「CPU のみ実行して安全なステップ数」を決定する設計とする。
+- バッチ実行は、全ペリフェラルの next_due tick を基に「CPU のみ実行して安全なステップ数」を決定する設計とする。
 - LTO + codegen-units=1 環境ではコードレイアウト変更が命令キャッシュアラインメント経由で性能に影響するため、最適化の追加・削除は必ず criterion ベンチマークで効果を検証する。
+- RP2350 (Pico 2) のデュアルアーキテクチャは CpuCore enum でコアごとに ARM/RISC-V を選択する。trait object ではなく enum dispatch。
+- RP2040/RP2350 で完全に同一のライセンス IP (PL011, PL022, DW_apb_i2c) は peripheral-ip/ クレートに配置する。これらは業界標準の汎用 IP であり RP2xxx 固有ではない。
+- peripheral-ip/ の trait は MmioRegisterBlock / InterruptSource / DreqSource の 3 つに分離する。SoC glue (drain_tx, inject_rx 等) はクレートに入れない。
+- RP カスタムペリフェラル (Timer, PWM, ADC) は RP2040/RP2350 間で差分があるため、各 SoC クレートに独自実装する。
+- Cortex-M33 は M0+ デコーダの拡張ではなく新規実装とする (Thumb-2 の 32bit エンコーディング空間が根本的に異なるため)。
+- Hazard3 RISC-V の検証には riscv-tests、riscv-arch-test、および OSS の Hazard3 Verilog シミュレーション (optional) を活用する。
+- TrustZone/MPU は初期スタブとし、必要になった段階で実装する。カスタムコプロセッサ (GPIOC/DCP/RCP) は最小 stub から段階的に実装する。
 
 ## 17. 次のアクション
 
