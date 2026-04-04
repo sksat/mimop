@@ -61,7 +61,7 @@ fn run_essiun_rtt(elf: &std::path::Path, timeout_ticks: u64) -> Option<String> {
 #[test]
 fn cli_rtt_outputs_hello() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let fw_dir = manifest_dir.join("../rp2040/tests/firmware-rtt");
+    let fw_dir = manifest_dir.join("../soc/rp2040/tests/firmware-rtt");
     let elf = match build_firmware(&fw_dir, "rtt_hello") {
         Some(e) => e,
         None => {
@@ -90,7 +90,7 @@ fn cli_rtt_outputs_hello() {
 #[test]
 fn cli_defmt_decodes_output() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let fw_dir = manifest_dir.join("../rp2040/tests/firmware-defmt");
+    let fw_dir = manifest_dir.join("../soc/rp2040/tests/firmware-defmt");
     let elf = match build_firmware(&fw_dir, "defmt_hello") {
         Some(e) => e,
         None => {

@@ -4,14 +4,14 @@ import fs from "fs";
 import { fileURLToPath } from "url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const FIRMWARE_DIR = path.resolve(__dirname, "../../rp2040/tests/firmware");
+const FIRMWARE_DIR = path.resolve(__dirname, "../../soc/rp2040/tests/firmware");
 const RTT_FIRMWARE = path.resolve(
   __dirname,
-  "../../rp2040/tests/firmware-rtt/target/thumbv6m-none-eabi/release/rtt_hello",
+  "../../soc/rp2040/tests/firmware-rtt/target/thumbv6m-none-eabi/release/rtt_hello",
 );
 const DEFMT_FIRMWARE = path.resolve(
   __dirname,
-  "../../rp2040/tests/firmware-defmt/target/thumbv6m-none-eabi/release/defmt_hello",
+  "../../soc/rp2040/tests/firmware-defmt/target/thumbv6m-none-eabi/release/defmt_hello",
 );
 
 /** Skip test if firmware ELF is not built (gitignored build artifact). */

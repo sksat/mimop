@@ -10,7 +10,7 @@ const require = createRequire(import.meta.url);
 const { EmulatorBridge } = require(resolve(__dirname, "pkg-node", "essiun_wasm.js"));
 
 // Load firmware
-const elfPath = join(__dirname, "..", "..", "rp2040", "tests", "firmware", "blink_simple.elf");
+const elfPath = join(__dirname, "..", "..", "soc", "rp2040", "tests", "firmware", "blink_simple.elf");
 const elfData = readFileSync(elfPath);
 
 // Benchmark step_batch

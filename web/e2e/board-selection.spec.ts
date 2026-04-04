@@ -5,7 +5,7 @@ import { fileURLToPath } from "url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIRMWARE_DIR = path.resolve(
   __dirname,
-  "../../rp2040/tests/firmware",
+  "../../soc/rp2040/tests/firmware",
 );
 
 test.describe("Board Selection", () => {

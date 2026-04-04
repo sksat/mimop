@@ -261,8 +261,9 @@ pub fn build_c(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
 fn avr_firmware_dir(manifest_dir: &str) -> PathBuf {
     let manifest = Path::new(manifest_dir);
     let candidates = [
-        manifest.join("tests/firmware"),               // atmega328p crate
-        manifest.join("../atmega328p/tests/firmware"), // sibling crates
+        manifest.join("tests/firmware"), // soc/atmega328p crate itself
+        manifest.join("../../soc/atmega328p/tests/firmware"), // board/* or web/bindings
+        manifest.join("../soc/atmega328p/tests/firmware"), // cli, testkit
     ];
     for c in &candidates {
         if c.join("blink.S").exists() {
@@ -366,8 +367,9 @@ pub fn build_pio_hex(manifest_dir: &str) -> Option<Vec<u8>> {
 fn firmware_rs_dir(manifest_dir: &str) -> PathBuf {
     let manifest = Path::new(manifest_dir);
     let candidates = [
-        manifest.join("tests/firmware-rs"),           // rp2040 crate
-        manifest.join("../rp2040/tests/firmware-rs"), // sibling crates
+        manifest.join("tests/firmware-rs"), // soc/rp2040 crate itself
+        manifest.join("../../soc/rp2040/tests/firmware-rs"), // board/* or web/bindings
+        manifest.join("../soc/rp2040/tests/firmware-rs"), // cli, testkit
     ];
     for c in &candidates {
         if c.join("Cargo.toml").exists() {
