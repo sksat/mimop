@@ -18,7 +18,7 @@
 
 use essiun_core::isa_spec::spec_validator;
 use essiun_rp2040::cpu::state::CpuState;
-use essiun_rp2040::isa_spec::ADDS_REG3;
+use essiun_rp2040::isa_spec::{ADDS_REG3, ANDS, SUBS_REG3};
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with};
 
 /// Fresh CPU state with PC pointing into the runner's RAM window and
@@ -49,4 +49,61 @@ fn adds_reg3_runner_default_config() {
     // Shake out that `run_with` + `RunConfig::default()` is wired correctly.
     run_with(&ADDS_REG3, RunConfig::default(), init_rp2040_state)
         .expect("ADDS_REG3 should pass default-config iterations");
+}
+
+// ---------------------------------------------------------------------------
+// SUBS reg3 (Phase S-2 Step 3) — arithmetic sibling of ADDS with
+// ARM's "C = no borrow" convention.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn subs_reg3_spec_validates() {
+    let errors = spec_validator::validate(&SUBS_REG3);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn subs_reg3_runner_256_cases() {
+    run_with(&SUBS_REG3, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("SUBS_REG3 should pass 256 random iterations");
+}
+
+// ---------------------------------------------------------------------------
+// ANDS (Phase S-2 Step 3) — first spec with "flag unchanged" properties.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn ands_spec_validates() {
+    let errors = spec_validator::validate(&ANDS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn ands_runner_256_cases() {
+    run_with(&ANDS, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("ANDS should pass 256 random iterations");
+}
+
+/// Regression guard: ANDS must preserve whatever C and V were in the
+/// pre-state. Random seeding gives only ~50% coverage of each flag
+/// pre-state, so also exercise the 4 deterministic initial-flag
+/// combinations against a single ANDS case to make sure the
+/// "C unchanged" / "V unchanged" properties really fire on both
+/// polarities of each flag.
+#[test]
+fn ands_preserves_c_and_v_from_arbitrary_initial_flags() {
+    for (c_init, v_init) in [(false, false), (false, true), (true, false), (true, true)] {
+        let init = move || {
+            let mut s = init_rp2040_state();
+            s.reg.apsr.c = c_init;
+            s.reg.apsr.v = v_init;
+            s
+        };
+        run_with(&ANDS, RunConfig { cases: 64 }, init).unwrap_or_else(|e| {
+            panic!(
+                "ANDS failed with init (C={}, V={}): {} ({})",
+                c_init, v_init, e.property_name, e.detail
+            )
+        });
+    }
 }

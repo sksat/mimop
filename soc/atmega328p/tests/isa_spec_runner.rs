@@ -36,7 +36,7 @@
 //! runner's MockBus copy to be read" — that scenario would make every
 //! iteration decode `0x0000` and is caught by the 256-case runner test.
 
-use essiun_atmega328p::isa_spec::{AVR_ADD, AvrTestState};
+use essiun_atmega328p::isa_spec::{AVR_ADD, AVR_AND, AVR_SUB, AvrTestState};
 use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::{BitRange, OperandField, spec_validator};
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RUNNER_RAM_SIZE, RunConfig, run_with};
@@ -137,4 +137,60 @@ fn mockbus_roundtrip_matches_hand_encoding() {
         .read16(&(), RUNNER_RAM_BASE)
         .expect("MockBus read16 at base should succeed");
     assert_eq!(read, word);
+}
+
+// ---------------------------------------------------------------------------
+// AVR SUB Rd, Rr (Phase S-2 Step 3) — borrow semantics opposite to ARM
+// ---------------------------------------------------------------------------
+
+#[test]
+fn avr_sub_spec_validates() {
+    let errors = spec_validator::validate(&AVR_SUB);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_sub_runner_256_cases() {
+    run_with(&AVR_SUB, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_SUB should pass 256 random iterations");
+}
+
+// ---------------------------------------------------------------------------
+// AVR AND Rd, Rr (Phase S-2 Step 3) — first AVR spec with V-cleared
+// and C/H-unchanged properties
+// ---------------------------------------------------------------------------
+
+#[test]
+fn avr_and_spec_validates() {
+    let errors = spec_validator::validate(&AVR_AND);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_and_runner_256_cases() {
+    run_with(&AVR_AND, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_AND should pass 256 random iterations");
+}
+
+/// Pre-state flag polarity sweep: AND preserves C and H regardless of
+/// their initial values. Proptest's default init sets both to `false`
+/// every iteration, so the "unchanged" properties need a deterministic
+/// sweep over the 4 (C, H) polarity combinations to get real coverage.
+#[test]
+fn avr_and_preserves_c_and_h_from_arbitrary_initial_flags() {
+    use essiun_atmega328p::cpu::state::{SREG_C, SREG_H};
+    for (c_init, h_init) in [(false, false), (false, true), (true, false), (true, true)] {
+        let init = move || {
+            let mut s = AvrTestState::new();
+            s.cpu.set_flag(SREG_C, c_init);
+            s.cpu.set_flag(SREG_H, h_init);
+            s
+        };
+        run_with(&AVR_AND, RunConfig { cases: 64 }, init).unwrap_or_else(|e| {
+            panic!(
+                "AVR_AND failed with init (C={}, H={}): {} ({})",
+                c_init, h_init, e.property_name, e.detail
+            )
+        });
+    }
 }

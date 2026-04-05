@@ -56,6 +56,59 @@ pub const fn half_carry_add_u8(a: u8, b: u8, result: u8) -> bool {
     (r3 && d3) || (d3 && !res3) || (!res3 && r3)
 }
 
+/// AVR `SubWithBorrow` reference for 8-bit operands.
+///
+/// Returns `(result, borrow_out, overflow)` where:
+/// - `result` is `Rd - Rr - c_in` truncated to 8 bits
+/// - `borrow_out` is AVR-style SREG.C for subtract: `1` when the
+///   subtraction underflowed (i.e., `Rd < Rr + c_in`), matching the
+///   ATmega328P datasheet §6.4.101 (SUB) C formula
+///   `!Rd7·Rr7 + Rr7·R7 + R7·!Rd7`.
+/// - `overflow` is the signed two's-complement overflow:
+///   `Rd7·!Rr7·!R7 + !Rd7·Rr7·R7`
+///
+/// **Note**: AVR's C flag on subtract is the opposite of ARM's:
+/// - AVR `C = 1` means "borrow happened" (result underflowed).
+/// - ARM `C = 1` means "no borrow" (result did NOT underflow).
+///
+/// This helper returns the AVR convention. ARM callers should use
+/// [`add_with_carry_u32`] with `!Rm` and `c_in = true` for SUBS; the
+/// resulting carry is then already in ARM's "no-borrow" form.
+#[inline]
+#[allow(clippy::nonminimal_bool)] // keep datasheet form
+pub const fn sub_with_borrow_u8(rd: u8, rr: u8, c_in: bool) -> (u8, bool, bool) {
+    // Use u16 arithmetic so `rr + c_in` cannot overflow when evaluating
+    // the borrow predicate: `rr: u8` is in [0, 255] and `c_in as u16`
+    // is in [0, 1], so `rr as u16 + c_in as u16 <= 256`, well within u16.
+    // `u8::wrapping_sub` via `u16::wrapping_sub` + `as u8` then produces
+    // the correct 8-bit result under two's-complement semantics.
+    let sum = (rd as u16)
+        .wrapping_sub(rr as u16)
+        .wrapping_sub(c_in as u16);
+    let result = sum as u8;
+    let borrow = (rd as u16) < (rr as u16 + c_in as u16);
+    // Overflow (V): (Rd7 & !Rr7 & !R7) | (!Rd7 & Rr7 & R7)
+    let rd7 = rd & 0x80 != 0;
+    let rr7 = rr & 0x80 != 0;
+    let r7 = result & 0x80 != 0;
+    let overflow = (rd7 && !rr7 && !r7) || (!rd7 && rr7 && r7);
+    (result, borrow, overflow)
+}
+
+/// AVR half-borrow for 8-bit subtraction (bit 3 borrow-out).
+///
+/// Used by SUB / SUBI / SBC / SBCI / CP / CPC / CPI / NEG to set
+/// SREG.H. Formula kept in the exact shape of the ATmega328P datasheet
+/// §6.4.101 (SUB): `/Rd[3]·Rr[3] + Rr[3]·R[3] + R[3]·/Rd[3]`.
+#[inline]
+#[allow(clippy::nonminimal_bool)] // keep datasheet form
+pub const fn half_borrow_sub_u8(rd: u8, rr: u8, result: u8) -> bool {
+    let rd3 = (rd & 0x08) != 0;
+    let rr3 = (rr & 0x08) != 0;
+    let r3 = (result & 0x08) != 0;
+    (!rd3 && rr3) || (rr3 && r3) || (r3 && !rd3)
+}
+
 // ---------------------------------------------------------------------------
 // Flag extraction
 // ---------------------------------------------------------------------------
@@ -144,5 +197,35 @@ mod tests {
         assert_eq!(extract_bits(0xABCD_1234, 0, 4), 0x4);
         assert_eq!(extract_bits(0xABCD_1234, 4, 4), 0x3);
         assert_eq!(extract_bits(0xABCD_1234, 16, 16), 0xABCD);
+    }
+
+    #[test]
+    fn sub_with_borrow_u8_basic() {
+        // 10 - 3 = 7, no borrow, no overflow
+        assert_eq!(sub_with_borrow_u8(10, 3, false), (7, false, false));
+        // 0 - 1 = 0xFF, borrow (underflow), no signed overflow
+        assert_eq!(sub_with_borrow_u8(0, 1, false), (0xFF, true, false));
+        // 0x80 - 1 = 0x7F, no borrow, signed overflow (min_i8 - 1)
+        assert_eq!(sub_with_borrow_u8(0x80, 1, false), (0x7F, false, true));
+        // 0x7F - 0xFF = 0x80, borrow, signed overflow (max_i8 - (-1) wraps)
+        assert_eq!(sub_with_borrow_u8(0x7F, 0xFF, false), (0x80, true, true));
+    }
+
+    #[test]
+    fn sub_with_borrow_u8_carry_in() {
+        // 5 - 3 - 1 = 1, no borrow
+        assert_eq!(sub_with_borrow_u8(5, 3, true), (1, false, false));
+        // 3 - 3 - 1 = -1 = 0xFF, borrow
+        assert_eq!(sub_with_borrow_u8(3, 3, true), (0xFF, true, false));
+    }
+
+    #[test]
+    fn half_borrow_sub_u8_basic() {
+        // 0x10 - 0x01 = 0x0F → half borrow (bit 4 borrowed into bit 3)
+        assert!(half_borrow_sub_u8(0x10, 0x01, 0x0F));
+        // 0x20 - 0x10 = 0x10 → no half borrow (bit 3 is zero in all three)
+        assert!(!half_borrow_sub_u8(0x20, 0x10, 0x10));
+        // 0x08 - 0x00 = 0x08 → no half borrow
+        assert!(!half_borrow_sub_u8(0x08, 0x00, 0x08));
     }
 }

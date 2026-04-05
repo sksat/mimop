@@ -33,7 +33,7 @@ use essiun_core::bus::MockBus;
 use essiun_core::isa_spec::{
     BitRange, Encoding, InstructionSpec, OperandDef, OperandField, OperandKind, PropFailure,
     Property,
-    bv::{add_with_carry_u8, half_carry_add_u8, nz_u8},
+    bv::{add_with_carry_u8, half_borrow_sub_u8, half_carry_add_u8, nz_u8, sub_with_borrow_u8},
 };
 
 use crate::bus::{Atmega328pBus, AvrBusCtx};
@@ -352,4 +352,547 @@ pub const AVR_ADD: InstructionSpec<AvrTestState> = InstructionSpec {
     setup: setup_avr_add,
     execute: execute_avr_add,
     properties: AVR_ADD_PROPERTIES,
+};
+
+// ---------------------------------------------------------------------------
+// AVR `SUB Rd, Rr` — Phase S-2 Step 3 arithmetic sibling of ADD
+// ---------------------------------------------------------------------------
+//
+// Encoding: `0001 10rd dddd rrrr` → 0x1800 base. Same split-field for `r`
+// as ADD (`r[4]` at bit 9, `r[3:0]` at bits [3:0]).
+//
+// Per ATmega328P datasheet §6.4.101:
+//   Rd ← Rd - Rr
+//   H = !Rd3·Rr3 + Rr3·R3 + R3·!Rd3                (half-borrow)
+//   S = N XOR V                                    (sign flag)
+//   V = Rd7·!Rr7·!R7 + !Rd7·Rr7·R7                 (signed overflow)
+//   N = R7                                         (result MSB)
+//   Z = (R == 0)
+//   C = !Rd7·Rr7 + Rr7·R7 + R7·!Rd7                (unsigned borrow)
+//
+// Critical contrast with RP2040 SUBS: AVR `C = 1` on subtract means
+// *borrow happened*, opposite of ARM's "no borrow" convention. See
+// `core/src/isa_spec/bv.rs::sub_with_borrow_u8` for the helper the
+// properties call.
+
+fn setup_avr_sub(state: &mut AvrTestState, _mock_bus: &mut MockBus, operands: &[u64]) {
+    let d = operands[0] as u8;
+    let r = operands[1] as u8;
+    let init_rd = operands[2] as u8;
+    let init_rr = operands[3] as u8;
+
+    // Encode SUB Rd, Rr: 0001 10rd dddd rrrr
+    let word: u16 = 0x1800
+        | ((r as u16 & 0x10) << 5)     // r[4] → bit 9
+        | ((d as u16 & 0x1F) << 4)     // d[4:0] → bits [8:4]
+        | (r as u16 & 0x0F); // r[3:0] → bits [3:0]
+
+    state.flash[0..2].copy_from_slice(&word.to_le_bytes());
+    state.cpu.pc = 0;
+    state.cpu.r[d as usize] = init_rd;
+    // Aliasing case (d == r): skip the second write so `r[d]` stays
+    // at `init_rd`. Properties then observe `expected = init_rd - init_rd
+    // = 0` and the impl computes the same (both reads return init_rd).
+    // RP2040 SUBS uses an equivalent "last write wins" idiom; both
+    // yield identical observable state under any aliasing pattern.
+    if d != r {
+        state.cpu.r[r as usize] = init_rr;
+    }
+}
+
+fn execute_avr_sub(state: &mut AvrTestState, _mock_bus: &mut MockBus) {
+    let pc = state.cpu.pc as usize;
+    let word1 = u16::from_le_bytes([state.flash[pc * 2], state.flash[pc * 2 + 1]]);
+    let word2 = if pc * 2 + 3 < state.flash.len() {
+        u16::from_le_bytes([state.flash[pc * 2 + 2], state.flash[pc * 2 + 3]])
+    } else {
+        0
+    };
+
+    let Decoded { insn, words } = decode(word1, word2);
+    state.cpu.pc += words as u32;
+
+    let mut avr_bus = Atmega328pBus::new();
+    avr_bus.reg_shadow = state.cpu.r;
+    avr_bus.clear_dirty();
+
+    execute(&mut state.cpu, &mut avr_bus, &AvrBusCtx, &state.flash, insn)
+        .expect("execute should succeed on well-formed SUB");
+
+    for i in 0..32 {
+        if avr_bus.reg_dirty[i] {
+            state.cpu.r[i] = avr_bus.reg_shadow[i];
+        }
+    }
+}
+
+fn prop_sub_result(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let expected = pre.cpu.r[d].wrapping_sub(pre.cpu.r[r]);
+    if post.cpu.r[d] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR SUB result mismatch"))
+    }
+}
+
+fn prop_sub_flag_z(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let (result, _, _) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], false);
+    let (_, z) = nz_u8(result);
+    if post.cpu.flag(SREG_Z) == z {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR SUB Z flag mismatch"))
+    }
+}
+
+fn prop_sub_flag_n(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let (result, _, _) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], false);
+    let (n, _) = nz_u8(result);
+    if post.cpu.flag(SREG_N) == n {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR SUB N flag mismatch"))
+    }
+}
+
+fn prop_sub_flag_c(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let (_, borrow, _) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], false);
+    if post.cpu.flag(SREG_C) == borrow {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "AVR SUB C flag mismatch (AVR C=1 means borrow)",
+        ))
+    }
+}
+
+fn prop_sub_flag_v(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let (_, _, overflow) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], false);
+    if post.cpu.flag(SREG_V) == overflow {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR SUB V flag mismatch"))
+    }
+}
+
+fn prop_sub_flag_h(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let rd = pre.cpu.r[d];
+    let rr = pre.cpu.r[r];
+    let (result, _, _) = sub_with_borrow_u8(rd, rr, false);
+    let expected_h = half_borrow_sub_u8(rd, rr, result);
+    if post.cpu.flag(SREG_H) == expected_h {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR SUB H flag mismatch"))
+    }
+}
+
+/// S flag consistency check: encodes the generic `S == N XOR V` rule
+/// without duplicating the per-flag reference formulas. The per-flag
+/// `prop_sub_flag_n` / `prop_sub_flag_v` already verify N and V against
+/// the datasheet independently, so this check catches the remaining
+/// failure mode where S is miswired from {N, V}.
+fn prop_sub_flag_s(
+    _pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    let expected_s = post.cpu.flag(SREG_N) ^ post.cpu.flag(SREG_V);
+    if post.cpu.flag(SREG_S) == expected_s {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR SUB S flag mismatch (S != N XOR V)"))
+    }
+}
+
+fn prop_sub_pc_advance(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.cpu.pc == pre.cpu.pc.wrapping_add(1) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR SUB PC did not advance by 1 word"))
+    }
+}
+
+const AVR_SUB_ENCODING: Encoding = Encoding {
+    // SUB Rd, Rr: 0001 10rd dddd rrrr → 0x1800 base
+    base: 0x0000_1800,
+    width: 2,
+    operand_fields: &[
+        OperandField {
+            name: "d",
+            bits: &[BitRange { lsb: 4, width: 5 }],
+        },
+        OperandField {
+            name: "r",
+            bits: &[BitRange { lsb: 9, width: 1 }, BitRange { lsb: 0, width: 4 }],
+        },
+    ],
+};
+
+const AVR_SUB_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "r",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_Rr",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+const AVR_SUB_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "result == Rd - Rr (mod 256)",
+        check: prop_sub_result,
+    },
+    Property {
+        name: "Z flag",
+        check: prop_sub_flag_z,
+    },
+    Property {
+        name: "N flag",
+        check: prop_sub_flag_n,
+    },
+    Property {
+        name: "C flag (AVR convention: 1 = borrow)",
+        check: prop_sub_flag_c,
+    },
+    Property {
+        name: "V flag",
+        check: prop_sub_flag_v,
+    },
+    Property {
+        name: "H flag (half-borrow)",
+        check: prop_sub_flag_h,
+    },
+    Property {
+        name: "S flag (S == N XOR V)",
+        check: prop_sub_flag_s,
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: prop_sub_pc_advance,
+    },
+];
+
+/// ATmega328P `SUB Rd, Rr` specification.
+pub const AVR_SUB: InstructionSpec<AvrTestState> = InstructionSpec {
+    name: "AVR SUB (Rd, Rr)",
+    encoding: AVR_SUB_ENCODING,
+    operands: AVR_SUB_OPERANDS,
+    setup: setup_avr_sub,
+    execute: execute_avr_sub,
+    properties: AVR_SUB_PROPERTIES,
+};
+
+// ---------------------------------------------------------------------------
+// AVR `AND Rd, Rr` — Phase S-2 Step 3 logic sibling, first "V cleared"
+// spec on AVR.
+// ---------------------------------------------------------------------------
+//
+// Encoding: `0010 00rd dddd rrrr` → 0x2000 base. Split field for `r`
+// (same as ADD/SUB).
+//
+// Per ATmega328P datasheet §6.4.6:
+//   Rd ← Rd & Rr
+//   S = N XOR V    (with V = 0, so S = N)
+//   V = 0          (always cleared)
+//   N = R7
+//   Z = (R == 0)
+//   C unchanged
+//   H unchanged
+//
+// The "V = 0 always" and "C / H unchanged" properties stress a
+// different predicate shape than the arithmetic specs (ADD/SUB): one
+// flag is forced to a constant, two are preserved from pre-state, and
+// two are derived from the result. First AVR spec with a `const 0`
+// property.
+
+fn setup_avr_and(state: &mut AvrTestState, _mock_bus: &mut MockBus, operands: &[u64]) {
+    let d = operands[0] as u8;
+    let r = operands[1] as u8;
+    let init_rd = operands[2] as u8;
+    let init_rr = operands[3] as u8;
+
+    // Encode AND Rd, Rr: 0010 00rd dddd rrrr
+    let word: u16 = 0x2000
+        | ((r as u16 & 0x10) << 5)     // r[4] → bit 9
+        | ((d as u16 & 0x1F) << 4)     // d[4:0] → bits [8:4]
+        | (r as u16 & 0x0F); // r[3:0] → bits [3:0]
+
+    state.flash[0..2].copy_from_slice(&word.to_le_bytes());
+    state.cpu.pc = 0;
+    state.cpu.r[d as usize] = init_rd;
+    if d != r {
+        state.cpu.r[r as usize] = init_rr;
+    }
+}
+
+fn execute_avr_and(state: &mut AvrTestState, _mock_bus: &mut MockBus) {
+    let pc = state.cpu.pc as usize;
+    let word1 = u16::from_le_bytes([state.flash[pc * 2], state.flash[pc * 2 + 1]]);
+    let word2 = if pc * 2 + 3 < state.flash.len() {
+        u16::from_le_bytes([state.flash[pc * 2 + 2], state.flash[pc * 2 + 3]])
+    } else {
+        0
+    };
+
+    let Decoded { insn, words } = decode(word1, word2);
+    state.cpu.pc += words as u32;
+
+    let mut avr_bus = Atmega328pBus::new();
+    avr_bus.reg_shadow = state.cpu.r;
+    avr_bus.clear_dirty();
+
+    execute(&mut state.cpu, &mut avr_bus, &AvrBusCtx, &state.flash, insn)
+        .expect("execute should succeed on well-formed AND");
+
+    for i in 0..32 {
+        if avr_bus.reg_dirty[i] {
+            state.cpu.r[i] = avr_bus.reg_shadow[i];
+        }
+    }
+}
+
+fn prop_and_result(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let expected = pre.cpu.r[d] & pre.cpu.r[r];
+    if post.cpu.r[d] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR AND result mismatch"))
+    }
+}
+
+fn prop_and_flag_n(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let result = pre.cpu.r[d] & pre.cpu.r[r];
+    let (n, _) = nz_u8(result);
+    if post.cpu.flag(SREG_N) == n {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR AND N flag mismatch"))
+    }
+}
+
+fn prop_and_flag_z(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let result = pre.cpu.r[d] & pre.cpu.r[r];
+    let (_, z) = nz_u8(result);
+    if post.cpu.flag(SREG_Z) == z {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR AND Z flag mismatch"))
+    }
+}
+
+fn prop_and_flag_v_cleared(
+    _pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if !post.cpu.flag(SREG_V) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR AND V flag not cleared (expected 0)"))
+    }
+}
+
+fn prop_and_flag_s(
+    _pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    // With V = 0, S = N XOR V = N. Check the N XOR V invariant (which
+    // reduces to S == N) rather than hardcoding S == N so this stays
+    // consistent with the generic rule.
+    let expected_s = post.cpu.flag(SREG_N) ^ post.cpu.flag(SREG_V);
+    if post.cpu.flag(SREG_S) == expected_s {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR AND S flag mismatch (S != N XOR V)"))
+    }
+}
+
+fn prop_and_flag_c_unchanged(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.cpu.flag(SREG_C) == pre.cpu.flag(SREG_C) {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "AVR AND C flag changed (should be unchanged)",
+        ))
+    }
+}
+
+fn prop_and_flag_h_unchanged(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.cpu.flag(SREG_H) == pre.cpu.flag(SREG_H) {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "AVR AND H flag changed (should be unchanged)",
+        ))
+    }
+}
+
+fn prop_and_pc_advance(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.cpu.pc == pre.cpu.pc.wrapping_add(1) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR AND PC did not advance by 1 word"))
+    }
+}
+
+const AVR_AND_ENCODING: Encoding = Encoding {
+    // AND Rd, Rr: 0010 00rd dddd rrrr → 0x2000 base
+    base: 0x0000_2000,
+    width: 2,
+    operand_fields: &[
+        OperandField {
+            name: "d",
+            bits: &[BitRange { lsb: 4, width: 5 }],
+        },
+        OperandField {
+            name: "r",
+            bits: &[BitRange { lsb: 9, width: 1 }, BitRange { lsb: 0, width: 4 }],
+        },
+    ],
+};
+
+const AVR_AND_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "r",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_Rr",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+const AVR_AND_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "result == Rd & Rr",
+        check: prop_and_result,
+    },
+    Property {
+        name: "N flag",
+        check: prop_and_flag_n,
+    },
+    Property {
+        name: "Z flag",
+        check: prop_and_flag_z,
+    },
+    Property {
+        name: "V flag cleared (= 0)",
+        check: prop_and_flag_v_cleared,
+    },
+    Property {
+        name: "S flag (S == N XOR V)",
+        check: prop_and_flag_s,
+    },
+    Property {
+        name: "C flag unchanged",
+        check: prop_and_flag_c_unchanged,
+    },
+    Property {
+        name: "H flag unchanged",
+        check: prop_and_flag_h_unchanged,
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: prop_and_pc_advance,
+    },
+];
+
+/// ATmega328P `AND Rd, Rr` specification.
+pub const AVR_AND: InstructionSpec<AvrTestState> = InstructionSpec {
+    name: "AVR AND (Rd, Rr)",
+    encoding: AVR_AND_ENCODING,
+    operands: AVR_AND_OPERANDS,
+    setup: setup_avr_and,
+    execute: execute_avr_and,
+    properties: AVR_AND_PROPERTIES,
 };
