@@ -110,6 +110,108 @@ pub const fn half_borrow_sub_u8(rd: u8, rr: u8, result: u8) -> bool {
 }
 
 // ---------------------------------------------------------------------------
+// ARM Shift_C helpers (ARM ARM A5.2.2)
+// ---------------------------------------------------------------------------
+//
+// Every ARM register-form shift returns `(result, carry_out)` where
+// `carry_out` has a critical property:
+//
+//   **If shift amount == 0, C is preserved (unchanged from pre-state).**
+//   **If shift amount >= 1, C is computed from the value being shifted.**
+//
+// These helpers encode that as `Option<bool>` — `None` means "C
+// unchanged", `Some(c)` means "C = c". Callers (spec property checks)
+// resolve `None` via `pre.apsr.c` to produce the expected post-state C.
+//
+// The 8-bit mask on `shift_amount` matches Thumb-16's register-form
+// shifts which read the low byte of Rs as the shift count (ARM ARM
+// A8.8.94 et al.).
+
+/// ARM LSL (Logical Shift Left) with carry-out — `LSL_C(x, n)`.
+///
+/// Returns `(result, carry_out)`. `carry_out = None` iff
+/// `shift_amount & 0xFF == 0`, in which case APSR.C is preserved per
+/// ARM ARM. For `n = 32`, the carry-out is bit 0 of the original
+/// value. For `n > 32`, both result and carry are 0.
+#[inline]
+pub const fn lsl_c_u32(value: u32, shift_amount: u32) -> (u32, Option<bool>) {
+    let n = shift_amount & 0xFF;
+    if n == 0 {
+        (value, None)
+    } else if n < 32 {
+        let c_out = (value >> (32 - n)) & 1 != 0;
+        (value << n, Some(c_out))
+    } else if n == 32 {
+        (0, Some(value & 1 != 0))
+    } else {
+        (0, Some(false))
+    }
+}
+
+/// ARM LSR (Logical Shift Right) with carry-out — `LSR_C(x, n)`.
+#[inline]
+pub const fn lsr_c_u32(value: u32, shift_amount: u32) -> (u32, Option<bool>) {
+    let n = shift_amount & 0xFF;
+    if n == 0 {
+        (value, None)
+    } else if n < 32 {
+        let c_out = (value >> (n - 1)) & 1 != 0;
+        (value >> n, Some(c_out))
+    } else if n == 32 {
+        (0, Some(value >> 31 != 0))
+    } else {
+        (0, Some(false))
+    }
+}
+
+/// ARM ASR (Arithmetic Shift Right) with carry-out — `ASR_C(x, n)`.
+///
+/// Result is sign-extended for `n >= 32`: either all-zeros (positive
+/// input) or all-ones (negative input). Carry-out is bit 31 of the
+/// original value when `n >= 32`.
+#[inline]
+pub const fn asr_c_u32(value: u32, shift_amount: u32) -> (u32, Option<bool>) {
+    let n = shift_amount & 0xFF;
+    if n == 0 {
+        (value, None)
+    } else if n < 32 {
+        let signed = value as i32;
+        let c_out = (signed >> (n - 1)) & 1 != 0;
+        ((signed >> n) as u32, Some(c_out))
+    } else {
+        // Shift by >= 32: fill with sign bit.
+        let sign = value >> 31 != 0;
+        let result = if sign { 0xFFFF_FFFF } else { 0 };
+        (result, Some(sign))
+    }
+}
+
+/// ARM ROR (Rotate Right) with carry-out — `ROR_C(x, n)`.
+///
+/// For `shift_amount & 0xFF != 0`, the effective rotation is
+/// `(shift_amount & 0xFF) & 31`. If the effective rotation is 0
+/// (shift by a multiple of 32), the value is unchanged but the
+/// carry-out is bit 31 of the value (matching ARM ARM). Otherwise
+/// the carry-out is bit 31 of the rotated result, which equals
+/// bit `(effective - 1)` of the original value.
+#[inline]
+pub const fn ror_c_u32(value: u32, shift_amount: u32) -> (u32, Option<bool>) {
+    let n = shift_amount & 0xFF;
+    if n == 0 {
+        (value, None)
+    } else {
+        let effective = n & 31;
+        if effective == 0 {
+            // Rotation by a multiple of 32: value unchanged, C from bit 31.
+            (value, Some(value >> 31 != 0))
+        } else {
+            let result = value.rotate_right(effective);
+            (result, Some(result >> 31 != 0))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Flag extraction
 // ---------------------------------------------------------------------------
 
@@ -227,5 +329,79 @@ mod tests {
         assert!(!half_borrow_sub_u8(0x20, 0x10, 0x10));
         // 0x08 - 0x00 = 0x08 → no half borrow
         assert!(!half_borrow_sub_u8(0x08, 0x00, 0x08));
+    }
+
+    // -----------------------------------------------------------------------
+    // ARM shift helpers — canonical cases from ARM ARM A5.2.2
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn lsl_c_u32_zero_shift_preserves_c() {
+        // shift == 0 → C unchanged (None), value returned as-is.
+        assert_eq!(lsl_c_u32(0xDEAD_BEEF, 0), (0xDEAD_BEEF, None));
+        // shift byte 0x00 (low 8 bits) — upper bits of shift ignored.
+        assert_eq!(lsl_c_u32(0xDEAD_BEEF, 0xFF00), (0xDEAD_BEEF, None));
+    }
+
+    #[test]
+    fn lsl_c_u32_basic_shifts() {
+        // shift 1: bit 31 becomes new C, value shifted left by 1.
+        assert_eq!(lsl_c_u32(0x8000_0000, 1), (0, Some(true)));
+        assert_eq!(lsl_c_u32(0x4000_0000, 1), (0x8000_0000, Some(false)));
+        // shift 32: C = bit 0, result = 0.
+        assert_eq!(lsl_c_u32(0x0000_0001, 32), (0, Some(true)));
+        assert_eq!(lsl_c_u32(0x0000_0000, 32), (0, Some(false)));
+        // shift > 32: C = 0, result = 0.
+        assert_eq!(lsl_c_u32(0xFFFF_FFFF, 33), (0, Some(false)));
+    }
+
+    #[test]
+    fn lsr_c_u32_canonical() {
+        assert_eq!(lsr_c_u32(0xDEAD_BEEF, 0), (0xDEAD_BEEF, None));
+        // shift 1: C = bit 0, result = value >> 1.
+        assert_eq!(lsr_c_u32(0x0000_0001, 1), (0, Some(true)));
+        assert_eq!(lsr_c_u32(0x0000_0002, 1), (1, Some(false)));
+        // shift 32: C = bit 31, result = 0.
+        assert_eq!(lsr_c_u32(0x8000_0000, 32), (0, Some(true)));
+        assert_eq!(lsr_c_u32(0x7FFF_FFFF, 32), (0, Some(false)));
+        // shift > 32: C = 0, result = 0.
+        assert_eq!(lsr_c_u32(0xFFFF_FFFF, 33), (0, Some(false)));
+    }
+
+    #[test]
+    fn asr_c_u32_sign_extend() {
+        assert_eq!(asr_c_u32(0xDEAD_BEEF, 0), (0xDEAD_BEEF, None));
+        // shift 1 on positive: normal right shift.
+        assert_eq!(asr_c_u32(0x0000_0002, 1), (1, Some(false)));
+        // shift 1 on negative: sign bit replicated.
+        assert_eq!(asr_c_u32(0x8000_0000, 1), (0xC000_0000, Some(false)));
+        // shift >= 32 on negative: all-ones, C = sign = 1.
+        assert_eq!(asr_c_u32(0x8000_0000, 32), (0xFFFF_FFFF, Some(true)));
+        assert_eq!(asr_c_u32(0x8000_0000, 100), (0xFFFF_FFFF, Some(true)));
+        // shift >= 32 on positive: zero, C = sign = 0.
+        assert_eq!(asr_c_u32(0x7FFF_FFFF, 32), (0, Some(false)));
+    }
+
+    #[test]
+    fn ror_c_u32_rotation() {
+        assert_eq!(ror_c_u32(0xDEAD_BEEF, 0), (0xDEAD_BEEF, None));
+        // shift 1: bit 0 becomes bit 31.
+        assert_eq!(ror_c_u32(0x0000_0001, 1), (0x8000_0000, Some(true)));
+        assert_eq!(ror_c_u32(0x0000_0002, 1), (0x0000_0001, Some(false)));
+        // shift & 31 == 0 but shift != 0: value unchanged, C = bit 31.
+        assert_eq!(ror_c_u32(0x8000_0000, 32), (0x8000_0000, Some(true)));
+        assert_eq!(ror_c_u32(0x4000_0000, 64), (0x4000_0000, Some(false)));
+        // shift 8: byte rotation.
+        assert_eq!(ror_c_u32(0x1234_5678, 8), (0x7812_3456, Some(false)));
+    }
+
+    #[test]
+    fn shift_amount_byte_masking() {
+        // Only the low 8 bits of `shift_amount` matter (ARM reads R[m]<7:0>).
+        // shift_amount 0x100 → low byte == 0 → shift == 0 → C preserved.
+        assert_eq!(lsl_c_u32(0xDEAD_BEEF, 0x100), (0xDEAD_BEEF, None));
+        assert_eq!(lsr_c_u32(0xDEAD_BEEF, 0x100), (0xDEAD_BEEF, None));
+        assert_eq!(asr_c_u32(0xDEAD_BEEF, 0x100), (0xDEAD_BEEF, None));
+        assert_eq!(ror_c_u32(0xDEAD_BEEF, 0x100), (0xDEAD_BEEF, None));
     }
 }

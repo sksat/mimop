@@ -16,9 +16,13 @@
 //!    to a minimal counter-example (exercises the failure-reporting
 //!    path used by future migrations).
 
+use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::spec_validator;
+use essiun_rp2040::cpu::execute::execute_one;
 use essiun_rp2040::cpu::state::CpuState;
-use essiun_rp2040::isa_spec::{ADDS_REG3, ANDS, BICS, CMP, EORS, MVNS, ORRS, SUBS_REG3};
+use essiun_rp2040::isa_spec::{
+    ADDS_REG3, ANDS, ASRS, BICS, CMP, EORS, LSLS, LSRS, MVNS, ORRS, RORS, SUBS_REG3,
+};
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with};
 
 /// Fresh CPU state with PC pointing into the runner's RAM window and
@@ -221,4 +225,164 @@ fn mvns_bics_preserve_c_and_v_from_arbitrary_initial_flags() {
             });
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Shift family: LSLS / LSRS / ASRS / RORS (Phase S-2 Step 8)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lsls_spec_validates() {
+    let errors = spec_validator::validate(&LSLS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn lsls_runner_256_cases() {
+    run_with(&LSLS, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("LSLS should pass 256 random iterations");
+}
+
+#[test]
+fn lsrs_spec_validates() {
+    let errors = spec_validator::validate(&LSRS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn lsrs_runner_256_cases() {
+    run_with(&LSRS, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("LSRS should pass 256 random iterations");
+}
+
+#[test]
+fn asrs_spec_validates() {
+    let errors = spec_validator::validate(&ASRS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn asrs_runner_256_cases() {
+    run_with(&ASRS, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("ASRS should pass 256 random iterations");
+}
+
+#[test]
+fn rors_spec_validates() {
+    let errors = spec_validator::validate(&RORS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rors_runner_256_cases() {
+    run_with(&RORS, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("RORS should pass 256 random iterations");
+}
+
+/// Polarity sweep: shift ops preserve V across execution. They also
+/// preserve C if and only if the shift amount is 0. 256 random
+/// iterations per spec × 4 polarity combos catches the "V unchanged"
+/// case on both polarities; the dedicated shift-by-zero tests below
+/// catch the "C preserved when shift == 0" degeneracy deterministically.
+#[test]
+fn shift_family_preserve_v_from_arbitrary_initial_flag() {
+    for spec in [&LSLS, &LSRS, &ASRS, &RORS] {
+        for v_init in [false, true] {
+            let init = move || {
+                let mut s = init_rp2040_state();
+                s.reg.apsr.v = v_init;
+                s
+            };
+            run_with(spec, RunConfig { cases: 64 }, init).unwrap_or_else(|e| {
+                panic!(
+                    "{} failed with V_init={}: {} ({})",
+                    spec.name, v_init, e.property_name, e.detail
+                )
+            });
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Shift-by-zero deterministic tests
+// ---------------------------------------------------------------------------
+//
+// The "C preserved when shift == 0" predicate is only exercised by the
+// proptest runner when a random `Rs` value happens to have its low 8
+// bits equal to zero — 1/256 probability per iteration, which statistically
+// hits 1–2 times per 256-case run. Not robust enough.
+//
+// These tests construct the scenario manually: pre-load Rs=0, assemble
+// the shift word by hand, run `execute_one`, and assert that (a) Rdn
+// is unchanged, (b) C is preserved for both `c_init = true` and `false`,
+// and (c) V is unchanged. Runs deterministically for all 4 shift ops.
+
+fn exec_shift_with_rs_zero(
+    word: u16,
+    rdn_initial: u32,
+    c_init: bool,
+) -> (u32, bool, bool, bool, bool) {
+    let mut state = init_rp2040_state();
+    state.reg.apsr.c = c_init;
+    state.reg.apsr.v = false;
+    // Rdn = r0, Rs = r1.
+    state.reg.r[0] = rdn_initial;
+    state.reg.r[1] = 0; // shift amount == 0
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    (
+        state.reg.r[0],
+        state.reg.apsr.c,
+        state.reg.apsr.v,
+        state.reg.apsr.n,
+        state.reg.apsr.z,
+    )
+}
+
+/// Common body for the 4 shift-by-zero tests. Verifies post-state
+/// preserves Rdn and C, leaves V untouched, and derives N/Z from the
+/// unchanged Rdn value (= 0xDEAD_BEEF → N=1, Z=0) per the ARM ARM
+/// `Shift_C(x, T, 0, c_in) = (x, c_in)` rule.
+fn assert_shift_zero_preserves_state(word: u16, op_name: &str) {
+    for c_init in [true, false] {
+        let (rdn, c, v, n, z) = exec_shift_with_rs_zero(word, 0xDEAD_BEEF, c_init);
+        assert_eq!(rdn, 0xDEAD_BEEF, "{op_name} shift=0 must not modify Rdn");
+        assert_eq!(
+            c, c_init,
+            "{op_name} shift=0 must preserve C (init={c_init})"
+        );
+        assert!(!v, "{op_name} must not touch V");
+        // 0xDEAD_BEEF has bit 31 set and is nonzero, so N=1, Z=0
+        // regardless of c_init.
+        assert!(
+            n,
+            "{op_name} shift=0 must set N from unchanged value (bit 31)"
+        );
+        assert!(!z, "{op_name} shift=0 must clear Z for nonzero value");
+    }
+}
+
+#[test]
+fn lsls_shift_zero_preserves_c_and_rdn() {
+    // LSLS r0, r1: 0100 0000 10 Rs=001 Rdn=000 = 0x4088.
+    assert_shift_zero_preserves_state(0x4088, "LSLS");
+}
+
+#[test]
+fn lsrs_shift_zero_preserves_c_and_rdn() {
+    // LSRS r0, r1: 0100 0000 11 001 000 = 0x40C8.
+    assert_shift_zero_preserves_state(0x40C8, "LSRS");
+}
+
+#[test]
+fn asrs_shift_zero_preserves_c_and_rdn() {
+    // ASRS r0, r1: 0100 0001 00 001 000 = 0x4108.
+    assert_shift_zero_preserves_state(0x4108, "ASRS");
+}
+
+#[test]
+fn rors_shift_zero_preserves_c_and_rdn() {
+    // RORS r0, r1: 0100 0001 11 001 000 = 0x41C8.
+    assert_shift_zero_preserves_state(0x41C8, "RORS");
 }
