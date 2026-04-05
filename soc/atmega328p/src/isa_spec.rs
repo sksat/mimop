@@ -83,34 +83,50 @@ impl Default for AvrTestState {
 }
 
 // ---------------------------------------------------------------------------
-// Setup / execute adapters
+// Shared setup / execute helpers for the `<opcode> Rd, Rr` family
 // ---------------------------------------------------------------------------
+//
+// AVR ADD / SUB / AND / OR / EOR / MOV / CP / ... all share the same
+// instruction layout: `<base> | r[4]<<9 | d[4:0]<<4 | r[3:0]`. The only
+// difference across specs is the base word. The two helpers below
+// factor the common setup (encoding assembly + register file init) and
+// execute (fetch + decode + PC advance + execute + register writeback)
+// so each per-spec adapter shrinks to a 3-line wrapper.
+//
+// Per-spec setup wrappers are still required because `SetupFn<S>` is a
+// 3-argument fn pointer and Rust's stable language does not let us bake
+// a `const BASE: u16` into a fn pointer. Each wrapper passes its base
+// to [`avr_setup_rd_rr`].
+//
+// Execute, on the other hand, takes no spec-specific parameters, so all
+// specs share a single [`avr_execute_rd_rr`] fn pointer.
+//
+// `operands` layout (matches every `<opcode> Rd, Rr` spec):
+//   `[0]` d: destination register index (5 bits, 0..32)
+//   `[1]` r: source register index (5 bits, 0..32)
+//   `[2]` init_Rd: initial value of Rd (u8)
+//   `[3]` init_Rr: initial value of Rr (u8; ignored if d == r)
 
-/// `operands` layout for AVR ADD:
-/// - `[0]` d: destination register index (5 bits, 0..32)
-/// - `[1]` r: source register index (5 bits, 0..32)
-/// - `[2]` init_Rd: initial value of Rd (u8)
-/// - `[3]` init_Rr: initial value of Rr (u8; ignored if d == r)
+/// Common setup for every AVR two-register instruction: assemble the
+/// encoded word from `(base, d, r)`, drop it into `state.flash[0..2]`,
+/// reset the PC to 0, and seed `r[d]` / `r[r]` with the environment
+/// operands. Callers are per-spec wrappers that pass their base word.
 ///
-/// **TODO(S-1)**: The encoding assembly (`0x0C00 | (r[4] << 9) | ...`)
-/// duplicates information already present in [`AVR_ADD_ENCODING`]'s
-/// `operand_fields`. The S-1 runner will take over instruction word
-/// assembly using the `BitRange` slices directly, and this setup will
-/// be simplified to only write the environment operands (init_Rd /
-/// init_Rr) into `state.cpu.r[]`. A drift test that re-encodes via
-/// both paths and asserts equality will be part of S-1's first commit.
-fn setup_avr_add(state: &mut AvrTestState, _mock_bus: &mut MockBus, operands: &[u64]) {
-    let d = operands[0] as u8;
-    let r = operands[1] as u8;
-    let init_rd = operands[2] as u8;
-    let init_rr = operands[3] as u8;
+/// Aliasing case (`d == r`): the second register write is skipped so
+/// `r[d]` stays at `init_rd`. Properties then observe
+/// `expected = op(init_rd, init_rd)` and the impl computes the same;
+/// both give identical observable state regardless of opcode. RP2040's
+/// `setup_reg3` uses an equivalent "unconditional last-write-wins"
+/// idiom — the two ISAs differ in style but converge on identical
+/// post-setup state.
+fn avr_setup_rd_rr(state: &mut AvrTestState, ops: &[u64], base: u16) {
+    let d = ops[0] as u8;
+    let r = ops[1] as u8;
+    let init_rd = ops[2] as u8;
+    let init_rr = ops[3] as u8;
 
-    // Encode ADD Rd, Rr: 0000 11rd dddd rrrr
-    // bits [15:10] = 000011
-    // bit 9        = r[4]
-    // bits [8:4]   = d[4:0]
-    // bits [3:0]   = r[3:0]
-    let word: u16 = 0x0C00
+    // Encode `<base> | r[4]<<9 | d[4:0]<<4 | r[3:0]`.
+    let word: u16 = base
         | ((r as u16 & 0x10) << 5)     // r[4] → bit 9
         | ((d as u16 & 0x1F) << 4)     // d[4:0] → bits [8:4]
         | (r as u16 & 0x0F); // r[3:0] → bits [3:0]
@@ -123,14 +139,19 @@ fn setup_avr_add(state: &mut AvrTestState, _mock_bus: &mut MockBus, operands: &[
     }
 }
 
-/// Run AVR's `execute()` after fetching + decoding + advancing PC.
+/// Common execute for every AVR two-register instruction: fetch +
+/// decode the word at `state.cpu.pc`, advance PC per AVR's caller-side
+/// contract, build a fresh [`Atmega328pBus`] mirror of `state.cpu.r`,
+/// call the real [`crate::cpu::execute::execute`], then write back any
+/// bus-dirty registers into `state.cpu.r[]`.
 ///
-/// This is the SoC-side adapter that hides the caller-side contract
-/// (fetch, decode, `cpu.pc += words`) behind the IR's uniform
-/// `ExecuteFn<S>` shape. The `mock_bus` parameter is unused because AVR
-/// ADD does not touch the data bus; real AVR instructions that do touch
-/// the bus will use `state.bus: Atmega328pBus` instead.
-fn execute_avr_add(state: &mut AvrTestState, _mock_bus: &mut MockBus) {
+/// Safe to share across specs because none of the currently-covered
+/// ADD/SUB/AND/OR/EOR/MOV/CP/... family touches the data bus in a way
+/// that differs per opcode: they all decode via the same `decode()`
+/// dispatch and the bus write-back path is opcode-agnostic. A future
+/// spec that needs specialized post-execute handling (e.g., LPM which
+/// reads from flash) would introduce its own execute adapter.
+fn avr_execute_rd_rr(state: &mut AvrTestState, _mock_bus: &mut MockBus) {
     let pc = state.cpu.pc as usize;
     let word1 = u16::from_le_bytes([state.flash[pc * 2], state.flash[pc * 2 + 1]]);
     let word2 = if pc * 2 + 3 < state.flash.len() {
@@ -141,25 +162,34 @@ fn execute_avr_add(state: &mut AvrTestState, _mock_bus: &mut MockBus) {
 
     let Decoded { insn, words } = decode(word1, word2);
 
-    // AVR contract: advance PC before execute
+    // AVR contract: advance PC before execute.
     state.cpu.pc += words as u32;
 
-    // Construct a fresh AVR data bus for this execution (see AvrTestState
-    // docs for rationale — keeps Atmega328pBus free of Debug/Clone).
+    // Construct a fresh AVR data bus (see AvrTestState docs for why we
+    // don't keep it in the state type).
     let mut avr_bus = Atmega328pBus::new();
     avr_bus.reg_shadow = state.cpu.r;
     avr_bus.clear_dirty();
 
     execute(&mut state.cpu, &mut avr_bus, &AvrBusCtx, &state.flash, insn)
-        .expect("execute should succeed on well-formed ADD");
+        .expect("execute should succeed on well-formed AVR Rd,Rr instruction");
 
-    // Write back any bus-touched registers (ADD doesn't touch, but keep
-    // the adapter contract honest for future instructions).
+    // Write back bus-touched registers. ADD/SUB/AND don't use this path
+    // but the contract is kept honest for specs that will.
     for i in 0..32 {
         if avr_bus.reg_dirty[i] {
             state.cpu.r[i] = avr_bus.reg_shadow[i];
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Per-spec setup wrappers (thin; each one bakes in the opcode's base)
+// ---------------------------------------------------------------------------
+
+/// Setup wrapper for AVR `ADD Rd, Rr`.
+fn setup_avr_add(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    avr_setup_rd_rr(state, ops, 0x0C00);
 }
 
 // ---------------------------------------------------------------------------
@@ -350,7 +380,7 @@ pub const AVR_ADD: InstructionSpec<AvrTestState> = InstructionSpec {
     encoding: AVR_ADD_ENCODING,
     operands: AVR_ADD_OPERANDS,
     setup: setup_avr_add,
-    execute: execute_avr_add,
+    execute: avr_execute_rd_rr,
     properties: AVR_ADD_PROPERTIES,
 };
 
@@ -375,55 +405,10 @@ pub const AVR_ADD: InstructionSpec<AvrTestState> = InstructionSpec {
 // `core/src/isa_spec/bv.rs::sub_with_borrow_u8` for the helper the
 // properties call.
 
-fn setup_avr_sub(state: &mut AvrTestState, _mock_bus: &mut MockBus, operands: &[u64]) {
-    let d = operands[0] as u8;
-    let r = operands[1] as u8;
-    let init_rd = operands[2] as u8;
-    let init_rr = operands[3] as u8;
-
-    // Encode SUB Rd, Rr: 0001 10rd dddd rrrr
-    let word: u16 = 0x1800
-        | ((r as u16 & 0x10) << 5)     // r[4] → bit 9
-        | ((d as u16 & 0x1F) << 4)     // d[4:0] → bits [8:4]
-        | (r as u16 & 0x0F); // r[3:0] → bits [3:0]
-
-    state.flash[0..2].copy_from_slice(&word.to_le_bytes());
-    state.cpu.pc = 0;
-    state.cpu.r[d as usize] = init_rd;
-    // Aliasing case (d == r): skip the second write so `r[d]` stays
-    // at `init_rd`. Properties then observe `expected = init_rd - init_rd
-    // = 0` and the impl computes the same (both reads return init_rd).
-    // RP2040 SUBS uses an equivalent "last write wins" idiom; both
-    // yield identical observable state under any aliasing pattern.
-    if d != r {
-        state.cpu.r[r as usize] = init_rr;
-    }
-}
-
-fn execute_avr_sub(state: &mut AvrTestState, _mock_bus: &mut MockBus) {
-    let pc = state.cpu.pc as usize;
-    let word1 = u16::from_le_bytes([state.flash[pc * 2], state.flash[pc * 2 + 1]]);
-    let word2 = if pc * 2 + 3 < state.flash.len() {
-        u16::from_le_bytes([state.flash[pc * 2 + 2], state.flash[pc * 2 + 3]])
-    } else {
-        0
-    };
-
-    let Decoded { insn, words } = decode(word1, word2);
-    state.cpu.pc += words as u32;
-
-    let mut avr_bus = Atmega328pBus::new();
-    avr_bus.reg_shadow = state.cpu.r;
-    avr_bus.clear_dirty();
-
-    execute(&mut state.cpu, &mut avr_bus, &AvrBusCtx, &state.flash, insn)
-        .expect("execute should succeed on well-formed SUB");
-
-    for i in 0..32 {
-        if avr_bus.reg_dirty[i] {
-            state.cpu.r[i] = avr_bus.reg_shadow[i];
-        }
-    }
+/// Setup wrapper for AVR `SUB Rd, Rr`. See [`avr_setup_rd_rr`] for the
+/// shared assembly logic.
+fn setup_avr_sub(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    avr_setup_rd_rr(state, ops, 0x1800);
 }
 
 fn prop_sub_result(
@@ -629,7 +614,7 @@ pub const AVR_SUB: InstructionSpec<AvrTestState> = InstructionSpec {
     encoding: AVR_SUB_ENCODING,
     operands: AVR_SUB_OPERANDS,
     setup: setup_avr_sub,
-    execute: execute_avr_sub,
+    execute: avr_execute_rd_rr,
     properties: AVR_SUB_PROPERTIES,
 };
 
@@ -656,50 +641,10 @@ pub const AVR_SUB: InstructionSpec<AvrTestState> = InstructionSpec {
 // two are derived from the result. First AVR spec with a `const 0`
 // property.
 
-fn setup_avr_and(state: &mut AvrTestState, _mock_bus: &mut MockBus, operands: &[u64]) {
-    let d = operands[0] as u8;
-    let r = operands[1] as u8;
-    let init_rd = operands[2] as u8;
-    let init_rr = operands[3] as u8;
-
-    // Encode AND Rd, Rr: 0010 00rd dddd rrrr
-    let word: u16 = 0x2000
-        | ((r as u16 & 0x10) << 5)     // r[4] → bit 9
-        | ((d as u16 & 0x1F) << 4)     // d[4:0] → bits [8:4]
-        | (r as u16 & 0x0F); // r[3:0] → bits [3:0]
-
-    state.flash[0..2].copy_from_slice(&word.to_le_bytes());
-    state.cpu.pc = 0;
-    state.cpu.r[d as usize] = init_rd;
-    if d != r {
-        state.cpu.r[r as usize] = init_rr;
-    }
-}
-
-fn execute_avr_and(state: &mut AvrTestState, _mock_bus: &mut MockBus) {
-    let pc = state.cpu.pc as usize;
-    let word1 = u16::from_le_bytes([state.flash[pc * 2], state.flash[pc * 2 + 1]]);
-    let word2 = if pc * 2 + 3 < state.flash.len() {
-        u16::from_le_bytes([state.flash[pc * 2 + 2], state.flash[pc * 2 + 3]])
-    } else {
-        0
-    };
-
-    let Decoded { insn, words } = decode(word1, word2);
-    state.cpu.pc += words as u32;
-
-    let mut avr_bus = Atmega328pBus::new();
-    avr_bus.reg_shadow = state.cpu.r;
-    avr_bus.clear_dirty();
-
-    execute(&mut state.cpu, &mut avr_bus, &AvrBusCtx, &state.flash, insn)
-        .expect("execute should succeed on well-formed AND");
-
-    for i in 0..32 {
-        if avr_bus.reg_dirty[i] {
-            state.cpu.r[i] = avr_bus.reg_shadow[i];
-        }
-    }
+/// Setup wrapper for AVR `AND Rd, Rr`. See [`avr_setup_rd_rr`] for the
+/// shared assembly logic.
+fn setup_avr_and(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    avr_setup_rd_rr(state, ops, 0x2000);
 }
 
 fn prop_and_result(
@@ -893,6 +838,6 @@ pub const AVR_AND: InstructionSpec<AvrTestState> = InstructionSpec {
     encoding: AVR_AND_ENCODING,
     operands: AVR_AND_OPERANDS,
     setup: setup_avr_and,
-    execute: execute_avr_and,
+    execute: avr_execute_rd_rr,
     properties: AVR_AND_PROPERTIES,
 };

@@ -29,50 +29,87 @@ use crate::cpu::execute::execute_one;
 use crate::cpu::state::CpuState;
 
 // ---------------------------------------------------------------------------
-// Setup / execute adapters
+// Shared setup / execute helpers for Thumb-16 register-form instructions
 // ---------------------------------------------------------------------------
+//
+// ADDS reg3 / SUBS reg3 share a 3-operand (Rd, Rn, Rm) layout with two
+// environment operands (init_Rn, init_Rm). ANDS / EORS / ORRS / ... use
+// a 2-operand (Rdn, Rm) layout with two environment operands
+// (init_Rdn, init_Rm). The helpers below factor out the setup logic so
+// each per-spec wrapper shrinks to a one-line delegate.
+//
+// Execute, on the other hand, has no spec-specific parameter — all
+// Thumb-16 specs just call `execute_one(state, bus, &())`. A single
+// shared [`execute_thumb16`] fn pointer is reused by every spec.
+//
+// # Runner contract (enforced by the S-1 runner, not by these specs)
+//
+// Before calling these setup helpers, the runner has already:
+// 1. Set `state.reg.pc` to the RAM base address of the MockBus
+//    (conventionally `0x2000_0000` for RP2040 fixtures).
+// 2. Set `state.reg.sp_main` to a valid stack pointer
+//    (conventionally `0x2004_0000`).
+// 3. Built the 16-bit encoded instruction word from `encoding` +
+//    the leading `operand_fields.len()` operands and `bus.load`-ed it
+//    at `state.reg.pc`.
+//
+// `setup_*` only initializes the environment operands (the trailing
+// slice of `operands` beyond the encoded register indices) into the
+// register file. No bus access, no pc/sp touch.
 
-/// Write the initial Rn and Rm register values into `state`.
+/// Shared 3-register setup for ADDS reg3 / SUBS reg3 / ... .
 ///
-/// `operands` layout (see [`ADDS_REG3`]):
-/// - `[0]` Rd (encoded, 3 bits)
+/// `operands` layout:
+/// - `[0]` Rd (encoded, 3 bits) — NOT written by setup (the opcode
+///   writes it; setup only seeds inputs)
 /// - `[1]` Rn (encoded, 3 bits)
 /// - `[2]` Rm (encoded, 3 bits)
 /// - `[3]` initial Rn value (env, u32)
 /// - `[4]` initial Rm value (env, u32)
 ///
-/// # Runner contract (enforced by the S-1 runner, not by this spec)
-///
-/// Before calling this `setup`, the runner has already:
-/// 1. Set `state.reg.pc` to the RAM base address of the MockBus
-///    (conventionally `0x2000_0000` for RP2040 fixtures).
-/// 2. Set `state.reg.sp_main` to a valid stack pointer
-///    (conventionally `0x2004_0000`).
-/// 3. Built the 16-bit encoded instruction word from `encoding` +
-///    `operands[0..3]` (Rd/Rn/Rm) and `bus.load(state.reg.pc,
-///    &word.to_le_bytes())`-ed it.
-/// 4. Reset any SoC-specific exception state (e.g., IT block for
-///    RP2350 — see DESIGN.md §13.7 Exclusion K).
-///
-/// `setup` only initializes the environment operands (`operands[3..]`)
-/// into register file fields. No bus access, no pc/sp touch.
-fn setup_adds_reg3(state: &mut CpuState, _bus: &mut MockBus, operands: &[u64]) {
-    let rn = operands[1] as usize;
-    let rm = operands[2] as usize;
-    let a = operands[3] as u32;
-    let b = operands[4] as u32;
-    state.reg.r[rn] = a;
-    state.reg.r[rm] = b;
+/// Aliasing (`rn == rm`): the second write wins, so both registers end
+/// up at `init_rm`. Properties see `expected = op(init_rm, init_rm)`
+/// which the impl also computes — well-defined under any alias pattern.
+fn setup_reg3(state: &mut CpuState, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    state.reg.r[rn] = ops[3] as u32;
+    state.reg.r[rm] = ops[4] as u32;
 }
 
-/// Run the real RP2040 execute_one with a MockBus and unit context.
+/// Shared 2-register setup for ANDS / EORS / ORRS / ... .
 ///
-/// **Hot path is unchanged**: this just calls the existing function.
-/// The type signature `(state, bus, &())` relies on MockBus's
-/// `impl<Ctx> BusAccessor<Ctx> for MockBus` blanket implementation so
-/// the bus context is free.
-fn execute_adds_reg3(state: &mut CpuState, bus: &mut MockBus) {
-    execute_one(state, bus, &()).expect("execute_one should succeed on well-formed ADDS");
+/// `operands` layout:
+/// - `[0]` Rdn (encoded, 3 bits) — both source and destination
+/// - `[1]` Rm  (encoded, 3 bits)
+/// - `[2]` initial Rdn value (env, u32)
+/// - `[3]` initial Rm  value (env, u32)
+fn setup_reg2(state: &mut CpuState, ops: &[u64]) {
+    let rdn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    state.reg.r[rdn] = ops[2] as u32;
+    state.reg.r[rm] = ops[3] as u32;
+}
+
+/// Shared execute for every Thumb-16 spec: just call the real
+/// [`crate::cpu::execute::execute_one`] with unit context. MockBus's
+/// blanket `impl<Ctx> BusAccessor<Ctx> for MockBus` absorbs the context
+/// type parameter.
+///
+/// **Hot path is unchanged**: this is a thin wrapper over the existing
+/// function. All Thumb-16 specs share the same fn pointer, saving
+/// per-spec duplication.
+fn execute_thumb16(state: &mut CpuState, bus: &mut MockBus) {
+    execute_one(state, bus, &()).expect("execute_one should succeed on well-formed Thumb-16");
+}
+
+// ---------------------------------------------------------------------------
+// Per-spec setup wrappers
+// ---------------------------------------------------------------------------
+
+/// Setup wrapper for `ADDS Rd, Rn, Rm`. See [`setup_reg3`].
+fn setup_adds_reg3(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    setup_reg3(state, ops);
 }
 
 // ---------------------------------------------------------------------------
@@ -233,7 +270,7 @@ pub const ADDS_REG3: InstructionSpec<CpuState> = InstructionSpec {
     encoding: ADDS_REG3_ENCODING,
     operands: ADDS_REG3_OPERANDS,
     setup: setup_adds_reg3,
-    execute: execute_adds_reg3,
+    execute: execute_thumb16,
     properties: ADDS_REG3_PROPERTIES,
 };
 
@@ -252,23 +289,10 @@ pub const ADDS_REG3: InstructionSpec<CpuState> = InstructionSpec {
 // subtraction did NOT underflow). This is the opposite semantic of
 // AVR's SUB C flag — see `core/src/isa_spec/bv.rs::sub_with_borrow_u8`.
 
-fn setup_subs_reg3(state: &mut CpuState, _bus: &mut MockBus, operands: &[u64]) {
-    let rn = operands[1] as usize;
-    let rm = operands[2] as usize;
-    let init_rn = operands[3] as u32;
-    let init_rm = operands[4] as u32;
-    state.reg.r[rn] = init_rn;
-    // Handle the rn == rm aliasing case: when both operand indices
-    // refer to the same register, the second write wins and the runner
-    // observes `Rn == Rm == init_rm` in pre-state. The properties then
-    // see `expected = init_rm - init_rm = 0`, which is also what the
-    // impl computes (both register reads return init_rm). The outcome
-    // is therefore well-defined under any aliasing pattern.
-    state.reg.r[rm] = init_rm;
-}
-
-fn execute_subs_reg3(state: &mut CpuState, bus: &mut MockBus) {
-    execute_one(state, bus, &()).expect("execute_one should succeed on well-formed SUBS");
+/// Setup wrapper for `SUBS Rd, Rn, Rm`. See [`setup_reg3`] for the
+/// shared 3-register layout and aliasing handling.
+fn setup_subs_reg3(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    setup_reg3(state, ops);
 }
 
 fn prop_subs_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
@@ -423,7 +447,7 @@ pub const SUBS_REG3: InstructionSpec<CpuState> = InstructionSpec {
     encoding: SUBS_REG3_ENCODING,
     operands: SUBS_REG3_OPERANDS,
     setup: setup_subs_reg3,
-    execute: execute_subs_reg3,
+    execute: execute_thumb16,
     properties: SUBS_REG3_PROPERTIES,
 };
 
@@ -444,17 +468,9 @@ pub const SUBS_REG3: InstructionSpec<CpuState> = InstructionSpec {
 // - `[2]` init_Rdn (env, u32)
 // - `[3]` init_Rm  (env, u32)
 
-fn setup_ands(state: &mut CpuState, _bus: &mut MockBus, operands: &[u64]) {
-    let rdn = operands[0] as usize;
-    let rm = operands[1] as usize;
-    let init_rdn = operands[2] as u32;
-    let init_rm = operands[3] as u32;
-    state.reg.r[rdn] = init_rdn;
-    state.reg.r[rm] = init_rm;
-}
-
-fn execute_ands(state: &mut CpuState, bus: &mut MockBus) {
-    execute_one(state, bus, &()).expect("execute_one should succeed on well-formed ANDS");
+/// Setup wrapper for `ANDS Rdn, Rm`. See [`setup_reg2`].
+fn setup_ands(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    setup_reg2(state, ops);
 }
 
 fn prop_ands_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
@@ -600,6 +616,6 @@ pub const ANDS: InstructionSpec<CpuState> = InstructionSpec {
     encoding: ANDS_ENCODING,
     operands: ANDS_OPERANDS,
     setup: setup_ands,
-    execute: execute_ands,
+    execute: execute_thumb16,
     properties: ANDS_PROPERTIES,
 };
