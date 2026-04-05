@@ -23,7 +23,7 @@
 
 use essiun_core::isa_spec::spec_validator;
 use essiun_rp2350::cpu::state::CpuState;
-use essiun_rp2350::isa_spec::UXTB;
+use essiun_rp2350::isa_spec::{BL, UXTB};
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with};
 
 /// Fresh CPU state with PC pointing into the runner's RAM window, SP at
@@ -50,4 +50,34 @@ fn uxtb_spec_validates() {
 fn uxtb_runner_256_cases() {
     run_with(&UXTB, RunConfig { cases: 256 }, init_rp2350_state)
         .expect("UXTB should pass 256 random iterations");
+}
+
+// ---------------------------------------------------------------------------
+// BL label (Thumb-2, T1) — Phase S-2 Step 2 spike
+// ---------------------------------------------------------------------------
+//
+// Exercises the first 32-bit-wide instruction in the Layer 1 IR. Unlike
+// UXTB (which fits in a single u16 halfword), BL uses `encoding.width = 4`
+// and is written to MockBus as a u32 whose low 16 bits are the first
+// halfword (at `pc`) and whose high 16 bits are the second halfword
+// (at `pc+2`). This test verifies both that `write_instruction_word`
+// lays out the two halfwords correctly and that the runner's MSB-first
+// split-field assembler handles the 24-bit encoded immediate spread
+// across 5 discontiguous BitRange slices.
+//
+// The runner drives 256 random 24-bit patterns through the full fetch +
+// decode + execute + property-check pipeline, using the reference
+// `bl_offset_from_encoded` formula in `soc/rp2350/src/isa_spec.rs` to
+// compute the expected PC target.
+
+#[test]
+fn bl_spec_validates() {
+    let errors = spec_validator::validate(&BL);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn bl_runner_256_cases() {
+    run_with(&BL, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("BL should pass 256 random iterations");
 }
