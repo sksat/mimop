@@ -1738,3 +1738,961 @@ shift_spec!(
     RORS_OPERANDS,
     RORS_PROPERTIES,
 );
+
+// ---------------------------------------------------------------------------
+// TST Rn, Rm (Thumb-16, T1) — Phase S-2 Step 9
+// ---------------------------------------------------------------------------
+//
+// Encoding: `0100 0010 00 Rm Rn` → 0x4200 base (data-processing
+// register op=0b1000). **Flag-only AND** — computes `Rn & Rm` and
+// updates N/Z from the result, but discards the result and leaves
+// C, V, and both source registers unchanged. Analogous to CMP
+// (which is flag-only subtract), but the flag set is narrower:
+// only N/Z are touched, not C/V.
+
+fn setup_tst(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    setup_reg2(state, ops);
+}
+
+fn prop_tst_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (n, _) = nz_u32(pre.reg.r[rn] & pre.reg.r[rm]);
+    if post.reg.apsr.n == n {
+        Ok(())
+    } else {
+        Err(PropFailure::new("TST N flag mismatch"))
+    }
+}
+
+fn prop_tst_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (_, z) = nz_u32(pre.reg.r[rn] & pre.reg.r[rm]);
+    if post.reg.apsr.z == z {
+        Ok(())
+    } else {
+        Err(PropFailure::new("TST Z flag mismatch"))
+    }
+}
+
+fn prop_tst_flag_c_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.reg.apsr.c == pre.reg.apsr.c {
+        Ok(())
+    } else {
+        Err(PropFailure::new("TST C flag changed (should be unchanged)"))
+    }
+}
+
+fn prop_tst_flag_v_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.reg.apsr.v == pre.reg.apsr.v {
+        Ok(())
+    } else {
+        Err(PropFailure::new("TST V flag changed (should be unchanged)"))
+    }
+}
+
+fn prop_tst_rn_unchanged(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("TST must not write Rn (flag-only op)"))
+    }
+}
+
+fn prop_tst_rm_unchanged(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rm = ops[1] as usize;
+    if post.reg.r[rm] == pre.reg.r[rm] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("TST must not write Rm (flag-only op)"))
+    }
+}
+
+fn prop_tst_pc_advance(pre: &CpuState, post: &CpuState, _ops: &[u64]) -> Result<(), PropFailure> {
+    if post.reg.pc == pre.reg.pc.wrapping_add(2) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("TST PC did not advance by 2"))
+    }
+}
+
+const TST_ENCODING: Encoding = Encoding {
+    base: 0x0000_4200,
+    width: 2,
+    operand_fields: &[
+        OperandField {
+            name: "Rn",
+            bits: &[BitRange { lsb: 0, width: 3 }],
+        },
+        OperandField {
+            name: "Rm",
+            bits: &[BitRange { lsb: 3, width: 3 }],
+        },
+    ],
+};
+
+const TST_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+const TST_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "N == bit31(Rn & Rm)",
+        check: prop_tst_flag_n,
+    },
+    Property {
+        name: "Z == (Rn & Rm == 0)",
+        check: prop_tst_flag_z,
+    },
+    Property {
+        name: "C unchanged",
+        check: prop_tst_flag_c_unchanged,
+    },
+    Property {
+        name: "V unchanged",
+        check: prop_tst_flag_v_unchanged,
+    },
+    Property {
+        name: "Rn unchanged (flag-only op)",
+        check: prop_tst_rn_unchanged,
+    },
+    Property {
+        name: "Rm unchanged (flag-only op)",
+        check: prop_tst_rm_unchanged,
+    },
+    Property {
+        name: "PC advances by 2",
+        check: prop_tst_pc_advance,
+    },
+];
+
+/// RP2040 Thumb-16 `TST Rn, Rm` (flag-only AND) specification.
+pub const TST: InstructionSpec<CpuState> = InstructionSpec {
+    name: "TST (Thumb-16, 2-register)",
+    encoding: TST_ENCODING,
+    operands: TST_OPERANDS,
+    setup: setup_tst,
+    execute: execute_thumb16,
+    properties: TST_PROPERTIES,
+};
+
+// ---------------------------------------------------------------------------
+// CMN Rn, Rm (Thumb-16, T1) — Phase S-2 Step 9
+// ---------------------------------------------------------------------------
+//
+// Encoding: `0100 0010 11 Rm Rn` → 0x42C0 base (op=0b1011).
+// **Flag-only add** — computes `AddWithCarry(Rn, Rm, 0)` and updates
+// all 4 flags (N/Z/C/V) but discards the result. Complement of CMP
+// (flag-only subtract): CMN uses ADD instead of SUB-via-AWC, so C=1
+// here means unsigned carry-out (overflow), not "no borrow" as in
+// CMP/SUBS.
+
+fn setup_cmn(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    setup_reg2(state, ops);
+}
+
+fn prop_cmn_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (result, _, _) = add_with_carry_u32(pre.reg.r[rn], pre.reg.r[rm], false);
+    let (n, _) = nz_u32(result);
+    if post.reg.apsr.n == n {
+        Ok(())
+    } else {
+        Err(PropFailure::new("CMN N flag mismatch"))
+    }
+}
+
+fn prop_cmn_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (result, _, _) = add_with_carry_u32(pre.reg.r[rn], pre.reg.r[rm], false);
+    let (_, z) = nz_u32(result);
+    if post.reg.apsr.z == z {
+        Ok(())
+    } else {
+        Err(PropFailure::new("CMN Z flag mismatch"))
+    }
+}
+
+fn prop_cmn_flag_c(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (_, carry, _) = add_with_carry_u32(pre.reg.r[rn], pre.reg.r[rm], false);
+    if post.reg.apsr.c == carry {
+        Ok(())
+    } else {
+        Err(PropFailure::new("CMN C flag mismatch (unsigned carry-out)"))
+    }
+}
+
+fn prop_cmn_flag_v(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (_, _, overflow) = add_with_carry_u32(pre.reg.r[rn], pre.reg.r[rm], false);
+    if post.reg.apsr.v == overflow {
+        Ok(())
+    } else {
+        Err(PropFailure::new("CMN V flag mismatch"))
+    }
+}
+
+fn prop_cmn_rn_unchanged(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("CMN must not write Rn (flag-only op)"))
+    }
+}
+
+fn prop_cmn_rm_unchanged(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rm = ops[1] as usize;
+    if post.reg.r[rm] == pre.reg.r[rm] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("CMN must not write Rm (flag-only op)"))
+    }
+}
+
+fn prop_cmn_pc_advance(pre: &CpuState, post: &CpuState, _ops: &[u64]) -> Result<(), PropFailure> {
+    if post.reg.pc == pre.reg.pc.wrapping_add(2) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("CMN PC did not advance by 2"))
+    }
+}
+
+const CMN_ENCODING: Encoding = Encoding {
+    base: 0x0000_42C0,
+    width: 2,
+    operand_fields: &[
+        OperandField {
+            name: "Rn",
+            bits: &[BitRange { lsb: 0, width: 3 }],
+        },
+        OperandField {
+            name: "Rm",
+            bits: &[BitRange { lsb: 3, width: 3 }],
+        },
+    ],
+};
+
+const CMN_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+const CMN_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "N == bit31(Rn + Rm)",
+        check: prop_cmn_flag_n,
+    },
+    Property {
+        name: "Z == (Rn + Rm == 0)",
+        check: prop_cmn_flag_z,
+    },
+    Property {
+        name: "C == unsigned_carry(Rn + Rm)",
+        check: prop_cmn_flag_c,
+    },
+    Property {
+        name: "V == signed_overflow(Rn + Rm)",
+        check: prop_cmn_flag_v,
+    },
+    Property {
+        name: "Rn unchanged (flag-only op)",
+        check: prop_cmn_rn_unchanged,
+    },
+    Property {
+        name: "Rm unchanged (flag-only op)",
+        check: prop_cmn_rm_unchanged,
+    },
+    Property {
+        name: "PC advances by 2",
+        check: prop_cmn_pc_advance,
+    },
+];
+
+/// RP2040 Thumb-16 `CMN Rn, Rm` (flag-only add) specification.
+pub const CMN: InstructionSpec<CpuState> = InstructionSpec {
+    name: "CMN (Thumb-16, 2-register)",
+    encoding: CMN_ENCODING,
+    operands: CMN_OPERANDS,
+    setup: setup_cmn,
+    execute: execute_thumb16,
+    properties: CMN_PROPERTIES,
+};
+
+// ---------------------------------------------------------------------------
+// ADCS Rdn, Rm (Thumb-16, T1) — Phase S-2 Step 9
+// ---------------------------------------------------------------------------
+//
+// Encoding: `0100 0001 01 Rm Rdn` → 0x4140 base (op=0b0101). Add with
+// carry-in from APSR.C: `Rdn = AddWithCarry(Rdn, Rm, pre.APSR.C)`.
+// **First spec where the result depends on a pre-state flag.**
+// Properties must read `pre.apsr.c` when computing the reference result.
+
+fn setup_adcs(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    setup_reg2(state, ops);
+}
+
+fn prop_adcs_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rdn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (expected, _, _) = add_with_carry_u32(pre.reg.r[rdn], pre.reg.r[rm], pre.reg.apsr.c);
+    if post.reg.r[rdn] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ADCS result mismatch"))
+    }
+}
+
+fn prop_adcs_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rdn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (result, _, _) = add_with_carry_u32(pre.reg.r[rdn], pre.reg.r[rm], pre.reg.apsr.c);
+    let (n, _) = nz_u32(result);
+    if post.reg.apsr.n == n {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ADCS N flag mismatch"))
+    }
+}
+
+fn prop_adcs_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rdn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (result, _, _) = add_with_carry_u32(pre.reg.r[rdn], pre.reg.r[rm], pre.reg.apsr.c);
+    let (_, z) = nz_u32(result);
+    if post.reg.apsr.z == z {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ADCS Z flag mismatch"))
+    }
+}
+
+fn prop_adcs_flag_c(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rdn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (_, carry, _) = add_with_carry_u32(pre.reg.r[rdn], pre.reg.r[rm], pre.reg.apsr.c);
+    if post.reg.apsr.c == carry {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ADCS C flag mismatch"))
+    }
+}
+
+fn prop_adcs_flag_v(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rdn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (_, _, overflow) = add_with_carry_u32(pre.reg.r[rdn], pre.reg.r[rm], pre.reg.apsr.c);
+    if post.reg.apsr.v == overflow {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ADCS V flag mismatch"))
+    }
+}
+
+fn prop_adcs_pc_advance(pre: &CpuState, post: &CpuState, _ops: &[u64]) -> Result<(), PropFailure> {
+    if post.reg.pc == pre.reg.pc.wrapping_add(2) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ADCS PC did not advance by 2"))
+    }
+}
+
+const ADCS_ENCODING: Encoding = Encoding {
+    base: 0x0000_4140,
+    width: 2,
+    operand_fields: &[
+        OperandField {
+            name: "Rdn",
+            bits: &[BitRange { lsb: 0, width: 3 }],
+        },
+        OperandField {
+            name: "Rm",
+            bits: &[BitRange { lsb: 3, width: 3 }],
+        },
+    ],
+};
+
+const ADCS_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rdn",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "init_Rdn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+const ADCS_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "result == Rdn + Rm + pre.C",
+        check: prop_adcs_result,
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: prop_adcs_flag_n,
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: prop_adcs_flag_z,
+    },
+    Property {
+        name: "C == unsigned_carry(Rdn + Rm + pre.C)",
+        check: prop_adcs_flag_c,
+    },
+    Property {
+        name: "V == signed_overflow(Rdn + Rm + pre.C)",
+        check: prop_adcs_flag_v,
+    },
+    Property {
+        name: "PC advances by 2",
+        check: prop_adcs_pc_advance,
+    },
+];
+
+/// RP2040 Thumb-16 `ADCS Rdn, Rm` (add with carry-in) specification.
+pub const ADCS: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ADCS (Thumb-16, 2-register)",
+    encoding: ADCS_ENCODING,
+    operands: ADCS_OPERANDS,
+    setup: setup_adcs,
+    execute: execute_thumb16,
+    properties: ADCS_PROPERTIES,
+};
+
+// ---------------------------------------------------------------------------
+// SBCS Rdn, Rm (Thumb-16, T1) — Phase S-2 Step 9
+// ---------------------------------------------------------------------------
+//
+// Encoding: `0100 0001 10 Rm Rdn` → 0x4180 base (op=0b0110). Subtract
+// with borrow-in: `Rdn = AddWithCarry(Rdn, !Rm, pre.APSR.C)`. ARM
+// convention: pre.C=1 means "no borrow-in", pre.C=0 means "borrow-in".
+// Same predicate shape as ADCS (result depends on pre.apsr.c).
+
+fn setup_sbcs(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    setup_reg2(state, ops);
+}
+
+fn prop_sbcs_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rdn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (expected, _, _) = add_with_carry_u32(pre.reg.r[rdn], !pre.reg.r[rm], pre.reg.apsr.c);
+    if post.reg.r[rdn] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("SBCS result mismatch"))
+    }
+}
+
+fn prop_sbcs_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rdn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (result, _, _) = add_with_carry_u32(pre.reg.r[rdn], !pre.reg.r[rm], pre.reg.apsr.c);
+    let (n, _) = nz_u32(result);
+    if post.reg.apsr.n == n {
+        Ok(())
+    } else {
+        Err(PropFailure::new("SBCS N flag mismatch"))
+    }
+}
+
+fn prop_sbcs_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rdn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (result, _, _) = add_with_carry_u32(pre.reg.r[rdn], !pre.reg.r[rm], pre.reg.apsr.c);
+    let (_, z) = nz_u32(result);
+    if post.reg.apsr.z == z {
+        Ok(())
+    } else {
+        Err(PropFailure::new("SBCS Z flag mismatch"))
+    }
+}
+
+fn prop_sbcs_flag_c(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rdn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (_, carry, _) = add_with_carry_u32(pre.reg.r[rdn], !pre.reg.r[rm], pre.reg.apsr.c);
+    if post.reg.apsr.c == carry {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "SBCS C flag mismatch (C=1 means no borrow)",
+        ))
+    }
+}
+
+fn prop_sbcs_flag_v(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rdn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (_, _, overflow) = add_with_carry_u32(pre.reg.r[rdn], !pre.reg.r[rm], pre.reg.apsr.c);
+    if post.reg.apsr.v == overflow {
+        Ok(())
+    } else {
+        Err(PropFailure::new("SBCS V flag mismatch"))
+    }
+}
+
+fn prop_sbcs_pc_advance(pre: &CpuState, post: &CpuState, _ops: &[u64]) -> Result<(), PropFailure> {
+    if post.reg.pc == pre.reg.pc.wrapping_add(2) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("SBCS PC did not advance by 2"))
+    }
+}
+
+const SBCS_ENCODING: Encoding = Encoding {
+    base: 0x0000_4180,
+    width: 2,
+    operand_fields: &[
+        OperandField {
+            name: "Rdn",
+            bits: &[BitRange { lsb: 0, width: 3 }],
+        },
+        OperandField {
+            name: "Rm",
+            bits: &[BitRange { lsb: 3, width: 3 }],
+        },
+    ],
+};
+
+const SBCS_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rdn",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "init_Rdn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+const SBCS_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "result == Rdn - Rm - (1 - pre.C)",
+        check: prop_sbcs_result,
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: prop_sbcs_flag_n,
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: prop_sbcs_flag_z,
+    },
+    Property {
+        name: "C == !borrow(Rdn - Rm - !pre.C)",
+        check: prop_sbcs_flag_c,
+    },
+    Property {
+        name: "V == signed_overflow(Rdn - Rm - !pre.C)",
+        check: prop_sbcs_flag_v,
+    },
+    Property {
+        name: "PC advances by 2",
+        check: prop_sbcs_pc_advance,
+    },
+];
+
+/// RP2040 Thumb-16 `SBCS Rdn, Rm` (subtract with borrow-in) specification.
+pub const SBCS: InstructionSpec<CpuState> = InstructionSpec {
+    name: "SBCS (Thumb-16, 2-register)",
+    encoding: SBCS_ENCODING,
+    operands: SBCS_OPERANDS,
+    setup: setup_sbcs,
+    execute: execute_thumb16,
+    properties: SBCS_PROPERTIES,
+};
+
+// ---------------------------------------------------------------------------
+// RSBS Rd, Rn, #0 (Thumb-16, T1) — Phase S-2 Step 9
+// ---------------------------------------------------------------------------
+//
+// Encoding: `0100 0010 01 Rn Rd` → 0x4240 base (op=0b1001). Reverse
+// subtract from zero — canonical negation: `Rd = 0 - Rn`, computed
+// as `AddWithCarry(NOT(Rn), 0, 1)`. All 4 flags updated.
+//
+// Asymmetric operand layout like MVNS: Rd is destination-only
+// (written but not read), Rn is the sole source. Operand vector is
+// `[Rd, Rn, init_Rn]` — only one environment operand.
+
+fn setup_rsbs(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    state.reg.r[rn] = ops[2] as u32;
+}
+
+fn prop_rsbs_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let (expected, _, _) = add_with_carry_u32(!pre.reg.r[rn], 0, true);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("RSBS result mismatch (expected 0 - Rn)"))
+    }
+}
+
+fn prop_rsbs_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let (result, _, _) = add_with_carry_u32(!pre.reg.r[rn], 0, true);
+    let (n, _) = nz_u32(result);
+    if post.reg.apsr.n == n {
+        Ok(())
+    } else {
+        Err(PropFailure::new("RSBS N flag mismatch"))
+    }
+}
+
+fn prop_rsbs_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let (result, _, _) = add_with_carry_u32(!pre.reg.r[rn], 0, true);
+    let (_, z) = nz_u32(result);
+    if post.reg.apsr.z == z {
+        Ok(())
+    } else {
+        Err(PropFailure::new("RSBS Z flag mismatch"))
+    }
+}
+
+fn prop_rsbs_flag_c(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let (_, carry, _) = add_with_carry_u32(!pre.reg.r[rn], 0, true);
+    if post.reg.apsr.c == carry {
+        Ok(())
+    } else {
+        Err(PropFailure::new("RSBS C flag mismatch"))
+    }
+}
+
+fn prop_rsbs_flag_v(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let (_, _, overflow) = add_with_carry_u32(!pre.reg.r[rn], 0, true);
+    if post.reg.apsr.v == overflow {
+        Ok(())
+    } else {
+        Err(PropFailure::new("RSBS V flag mismatch"))
+    }
+}
+
+fn prop_rsbs_pc_advance(pre: &CpuState, post: &CpuState, _ops: &[u64]) -> Result<(), PropFailure> {
+    if post.reg.pc == pre.reg.pc.wrapping_add(2) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("RSBS PC did not advance by 2"))
+    }
+}
+
+const RSBS_ENCODING: Encoding = Encoding {
+    base: 0x0000_4240,
+    width: 2,
+    operand_fields: &[
+        OperandField {
+            name: "Rd",
+            bits: &[BitRange { lsb: 0, width: 3 }],
+        },
+        OperandField {
+            name: "Rn",
+            bits: &[BitRange { lsb: 3, width: 3 }],
+        },
+    ],
+};
+
+const RSBS_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 7 },
+    },
+    // Only one env operand — Rd is destination-only.
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+const RSBS_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "result == 0 - Rn",
+        check: prop_rsbs_result,
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: prop_rsbs_flag_n,
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: prop_rsbs_flag_z,
+    },
+    Property {
+        name: "C from AddWithCarry(NOT(Rn), 0, 1)",
+        check: prop_rsbs_flag_c,
+    },
+    Property {
+        name: "V == signed_overflow(0 - Rn)",
+        check: prop_rsbs_flag_v,
+    },
+    Property {
+        name: "PC advances by 2",
+        check: prop_rsbs_pc_advance,
+    },
+];
+
+/// RP2040 Thumb-16 `RSBS Rd, Rn, #0` (NEG) specification.
+pub const RSBS: InstructionSpec<CpuState> = InstructionSpec {
+    name: "RSBS (Thumb-16, NEG)",
+    encoding: RSBS_ENCODING,
+    operands: RSBS_OPERANDS,
+    setup: setup_rsbs,
+    execute: execute_thumb16,
+    properties: RSBS_PROPERTIES,
+};
+
+// ---------------------------------------------------------------------------
+// MULS Rdn, Rm (Thumb-16, T1) — Phase S-2 Step 9
+// ---------------------------------------------------------------------------
+//
+// Encoding: `0100 0011 01 Rm Rdn` → 0x4340 base (op=0b1101). 32x32→32
+// multiply (low 32 bits of the product) with N/Z updated from the
+// result. C and V are unchanged on Cortex-M0+ (per ARM ARM A8.8.114
+// on ARMv6-M; the hot path confirms this by only calling `update_nz`).
+
+fn setup_muls(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    setup_reg2(state, ops);
+}
+
+fn prop_muls_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rdn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let expected = pre.reg.r[rdn].wrapping_mul(pre.reg.r[rm]);
+    if post.reg.r[rdn] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MULS result mismatch"))
+    }
+}
+
+fn prop_muls_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rdn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let result = pre.reg.r[rdn].wrapping_mul(pre.reg.r[rm]);
+    let (n, _) = nz_u32(result);
+    if post.reg.apsr.n == n {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MULS N flag mismatch"))
+    }
+}
+
+fn prop_muls_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rdn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let result = pre.reg.r[rdn].wrapping_mul(pre.reg.r[rm]);
+    let (_, z) = nz_u32(result);
+    if post.reg.apsr.z == z {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MULS Z flag mismatch"))
+    }
+}
+
+fn prop_muls_flag_c_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.reg.apsr.c == pre.reg.apsr.c {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "MULS C flag changed (should be unchanged)",
+        ))
+    }
+}
+
+fn prop_muls_flag_v_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.reg.apsr.v == pre.reg.apsr.v {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "MULS V flag changed (should be unchanged)",
+        ))
+    }
+}
+
+fn prop_muls_pc_advance(pre: &CpuState, post: &CpuState, _ops: &[u64]) -> Result<(), PropFailure> {
+    if post.reg.pc == pre.reg.pc.wrapping_add(2) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MULS PC did not advance by 2"))
+    }
+}
+
+const MULS_ENCODING: Encoding = Encoding {
+    base: 0x0000_4340,
+    width: 2,
+    operand_fields: &[
+        OperandField {
+            name: "Rdn",
+            bits: &[BitRange { lsb: 0, width: 3 }],
+        },
+        OperandField {
+            name: "Rm",
+            bits: &[BitRange { lsb: 3, width: 3 }],
+        },
+    ],
+};
+
+const MULS_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rdn",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "init_Rdn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+const MULS_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "result == Rdn * Rm (mod 2^32)",
+        check: prop_muls_result,
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: prop_muls_flag_n,
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: prop_muls_flag_z,
+    },
+    Property {
+        name: "C unchanged",
+        check: prop_muls_flag_c_unchanged,
+    },
+    Property {
+        name: "V unchanged",
+        check: prop_muls_flag_v_unchanged,
+    },
+    Property {
+        name: "PC advances by 2",
+        check: prop_muls_pc_advance,
+    },
+];
+
+/// RP2040 Thumb-16 `MULS Rdn, Rm` (32x32→32 multiply) specification.
+pub const MULS: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MULS (Thumb-16, 2-register)",
+    encoding: MULS_ENCODING,
+    operands: MULS_OPERANDS,
+    setup: setup_muls,
+    execute: execute_thumb16,
+    properties: MULS_PROPERTIES,
+};

@@ -21,7 +21,8 @@ use essiun_core::isa_spec::spec_validator;
 use essiun_rp2040::cpu::execute::execute_one;
 use essiun_rp2040::cpu::state::CpuState;
 use essiun_rp2040::isa_spec::{
-    ADDS_REG3, ANDS, ASRS, BICS, CMP, EORS, LSLS, LSRS, MVNS, ORRS, RORS, SUBS_REG3,
+    ADCS, ADDS_REG3, ANDS, ASRS, BICS, CMN, CMP, EORS, LSLS, LSRS, MULS, MVNS, ORRS, RORS, RSBS,
+    SBCS, SUBS_REG3, TST,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with};
 
@@ -385,4 +386,148 @@ fn asrs_shift_zero_preserves_c_and_rdn() {
 fn rors_shift_zero_preserves_c_and_rdn() {
     // RORS r0, r1: 0100 0001 11 001 000 = 0x41C8.
     assert_shift_zero_preserves_state(0x41C8, "RORS");
+}
+
+// ---------------------------------------------------------------------------
+// TST / CMN / ADCS / SBCS / RSBS / MULS (Phase S-2 Step 9)
+// ---------------------------------------------------------------------------
+// Completes the 16-op RP2040 Thumb-16 data-processing register group.
+
+#[test]
+fn tst_spec_validates() {
+    let errors = spec_validator::validate(&TST);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn tst_runner_256_cases() {
+    run_with(&TST, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("TST should pass 256 random iterations");
+}
+
+#[test]
+fn cmn_spec_validates() {
+    let errors = spec_validator::validate(&CMN);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn cmn_runner_256_cases() {
+    run_with(&CMN, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("CMN should pass 256 random iterations");
+}
+
+#[test]
+fn adcs_spec_validates() {
+    let errors = spec_validator::validate(&ADCS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn adcs_runner_256_cases() {
+    run_with(&ADCS, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("ADCS should pass 256 random iterations");
+}
+
+#[test]
+fn sbcs_spec_validates() {
+    let errors = spec_validator::validate(&SBCS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn sbcs_runner_256_cases() {
+    run_with(&SBCS, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("SBCS should pass 256 random iterations");
+}
+
+#[test]
+fn rsbs_spec_validates() {
+    let errors = spec_validator::validate(&RSBS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rsbs_runner_256_cases() {
+    run_with(&RSBS, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("RSBS should pass 256 random iterations");
+}
+
+#[test]
+fn muls_spec_validates() {
+    let errors = spec_validator::validate(&MULS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn muls_runner_256_cases() {
+    run_with(&MULS, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("MULS should pass 256 random iterations");
+}
+
+/// Polarity sweep for TST: C and V are preserved regardless of input.
+/// Default `CpuState::default()` has C=V=false, so the "unchanged"
+/// properties would silently pass without a sweep. Forces all four
+/// polarity combinations × 64 cases.
+#[test]
+fn tst_preserves_c_and_v_from_arbitrary_initial_flags() {
+    for (c_init, v_init) in [(false, false), (false, true), (true, false), (true, true)] {
+        let init = move || {
+            let mut s = init_rp2040_state();
+            s.reg.apsr.c = c_init;
+            s.reg.apsr.v = v_init;
+            s
+        };
+        run_with(&TST, RunConfig { cases: 64 }, init).unwrap_or_else(|e| {
+            panic!(
+                "TST failed with init (C={}, V={}): {} ({})",
+                c_init, v_init, e.property_name, e.detail
+            )
+        });
+    }
+}
+
+/// Polarity sweep for MULS: like TST/MVNS/BICS, C and V are unchanged.
+#[test]
+fn muls_preserves_c_and_v_from_arbitrary_initial_flags() {
+    for (c_init, v_init) in [(false, false), (false, true), (true, false), (true, true)] {
+        let init = move || {
+            let mut s = init_rp2040_state();
+            s.reg.apsr.c = c_init;
+            s.reg.apsr.v = v_init;
+            s
+        };
+        run_with(&MULS, RunConfig { cases: 64 }, init).unwrap_or_else(|e| {
+            panic!(
+                "MULS failed with init (C={}, V={}): {} ({})",
+                c_init, v_init, e.property_name, e.detail
+            )
+        });
+    }
+}
+
+/// **Critical coverage**: ADCS/SBCS results depend on pre-state APSR.C
+/// as carry-in. With the default `CpuState::default()` setting C=false,
+/// the 256-case proptest runs only exercise the `c_in=false` path (= ADDS
+/// / SUBS behavior). This sweep forces `c_init=true` for 64 extra cases
+/// per spec, guaranteeing the `c_in=true` path is actually exercised.
+/// Without this, a regression that hardcoded c_in=false would slip
+/// through both ADCS and SBCS 256-case runs undetected.
+#[test]
+fn adcs_sbcs_carry_in_polarity_sweep() {
+    for spec in [&ADCS, &SBCS] {
+        for c_init in [false, true] {
+            let init = move || {
+                let mut s = init_rp2040_state();
+                s.reg.apsr.c = c_init;
+                s
+            };
+            run_with(spec, RunConfig { cases: 64 }, init).unwrap_or_else(|e| {
+                panic!(
+                    "{} failed with C_in={}: {} ({})",
+                    spec.name, c_init, e.property_name, e.detail
+                )
+            });
+        }
+    }
 }
