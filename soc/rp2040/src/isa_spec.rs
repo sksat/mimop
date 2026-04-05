@@ -18,7 +18,7 @@
 //!   deliverable. Until S-1, `cargo check` is the only validation; there
 //!   are no `#[test]` functions in this file.
 
-use essiun_core::bus::MockBus;
+use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::{
     BitRange, Encoding, InstructionSpec, OperandDef, OperandField, OperandKind, PropFailure,
     Property,
@@ -4065,4 +4065,241 @@ pub const SUBS_IMM8: InstructionSpec<CpuState> = InstructionSpec {
     setup: setup_imm8_form_rdn,
     execute: execute_thumb16,
     properties: SUBS_IMM8_PROPERTIES,
+};
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 12 — Thumb-16 LDR Rt, [Rn, #imm5] (T1)
+// ---------------------------------------------------------------------------
+//
+// First memory-touching Layer 1 spec. Encoding:
+// `01101 imm5[5] Rn[3] Rt[3]` → base 0x6800 (top5 = 0b01101,
+// decode.rs:474-484 `is_load=true`). Effective address is
+// `Rn + imm5 * 4` (word-aligned, 32-bit access). Operation:
+// `Rt = memory[Rn + imm5 * 4]; Rn unchanged (unless Rt == Rn);
+//  NZCV unchanged; PC += 2`.
+//
+// # New shape: memory-seeding setup
+//
+// This is the first Phase S-2 spec whose setup writes to the
+// `MockBus` via the environment operand `init_mem_value`. The
+// runner already passes `&mut MockBus` to `SetupFn<S>`, so the
+// spec can pre-populate the effective address before execute runs.
+// No framework extension needed for loads — the loaded value is
+// determined entirely by `init_mem_value` which the property
+// already knows from the operand slice.
+//
+// Stores (STR / STRB / STRH) are a **different** shape: verifying
+// that the instruction wrote to memory requires *post-bus*
+// observation, which the current property signature
+// (`fn(&S, &S, &[u64])`) cannot express. Store specs will be added
+// in a follow-up step after the runner is extended to snapshot the
+// pre- and post-execute bus state.
+//
+// # Rn base placement
+//
+// The runner's `init_rp2040_state()` helper sets `pc` to the base
+// of the MockBus RAM window (`RUNNER_RAM_BASE = 0x2000_0000`,
+// `RUNNER_RAM_SIZE = 0x4000`). The instruction word occupies
+// bytes `[pc, pc+2)` there. Setup places `Rn = pc + 0x1000`,
+// putting the effective address `Rn + imm5*4` for any `imm5 ∈
+// [0, 31]` in the range `[pc+0x1000, pc+0x107C]` — well away from
+// the fetch window and safely inside the 16 KiB RAM window.
+//
+// # Aliasing (Rt == Rn)
+//
+// ARM ARM A8.8.62 declares `LDR (immediate) T1` UNPREDICTABLE when
+// `t == n`, but RP2040's implementation does the natural thing:
+// the load completes first, then the shared register is written
+// with the loaded value. Our "result == loaded value" property
+// holds under aliasing. The "Rn unchanged" property is skipped
+// when `rt == rn` (the shared physical register visibly contains
+// `init_mem_value` post-execute, not `rn_base`).
+
+// Operand slice indices for LDR_IMM5 (`[Rt, Rn, imm5, init_mem_value]`).
+// Named constants future-proof the setup/property helpers against
+// operand-order reshuffling.
+const LDR_IMM5_OP_RT: usize = 0;
+const LDR_IMM5_OP_RN: usize = 1;
+const LDR_IMM5_OP_IMM5: usize = 2;
+const LDR_IMM5_OP_INIT_MEM: usize = 3;
+
+/// Byte offset from `state.reg.pc` at which setup anchors the base
+/// register `Rn`. Chosen so that `Rn + imm5*4` for any `imm5 ∈ [0,
+/// 31]` lands well clear of the instruction word at `pc` and stays
+/// safely inside the runner's 16 KiB RAM window (`pc + 0x107C` is
+/// the maximum effective address; the window runs to `pc + 0x4000`).
+const LDR_IMM5_RN_BASE_OFFSET: u32 = 0x1000;
+
+/// Setup for LDR Rt, [Rn, #imm5]: seed Rn with a safe base
+/// (`pc + LDR_IMM5_RN_BASE_OFFSET`) and pre-write `init_mem_value`
+/// at the effective address the instruction will read.
+fn setup_ldr_imm5(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[LDR_IMM5_OP_RN] as usize;
+    let imm5 = ops[LDR_IMM5_OP_IMM5] as u32;
+    let init_mem_value = ops[LDR_IMM5_OP_INIT_MEM] as u32;
+
+    // Anchor the base register at `pc + LDR_IMM5_RN_BASE_OFFSET`. The
+    // runner sets pc to the RAM window base before calling setup, so
+    // this lands well clear of the instruction word while staying
+    // inside the window.
+    let rn_base = state.reg.pc.wrapping_add(LDR_IMM5_RN_BASE_OFFSET);
+    state.reg.r[rn] = rn_base;
+
+    let effective_addr = rn_base.wrapping_add(imm5 * 4);
+    // Explicit window invariant: the effective address is at most
+    // `pc + LDR_IMM5_RN_BASE_OFFSET + 31 * 4 = pc + 0x107C`, well
+    // inside the runner's 16 KiB RAM window at `pc`. Word alignment
+    // is also guaranteed: `rn_base` and `imm5*4` are both 4-byte
+    // aligned. A failure here indicates the runner's RAM window
+    // shrank below 0x1080 bytes or the base offset convention changed.
+    debug_assert!(
+        (effective_addr - state.reg.pc) < 0x1080,
+        "setup_ldr_imm5: effective_addr outside expected 16 KiB RAM window"
+    );
+    debug_assert_eq!(
+        effective_addr % 4,
+        0,
+        "setup_ldr_imm5: effective_addr must be word-aligned"
+    );
+    bus.write32(&(), effective_addr, init_mem_value)
+        .expect("setup_ldr_imm5: MockBus write32 inside the RAM window must succeed");
+}
+
+fn prop_ldr_imm5_result(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rt = ops[LDR_IMM5_OP_RT] as usize;
+    let init_mem_value = ops[LDR_IMM5_OP_INIT_MEM] as u32;
+    if post.reg.r[rt] == init_mem_value {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDR imm5 Rt != memory[Rn + imm5*4] (result mismatch)",
+        ))
+    }
+}
+
+/// `Rn` must be unchanged by LDR imm5, *except* when `Rt == Rn` —
+/// ARM declares that case UNPREDICTABLE, and RP2040 writes the
+/// loaded value into the shared register. The property silently
+/// passes in the aliased case; `prop_ldr_imm5_result` still
+/// provides coverage (the loaded value is asserted regardless).
+fn prop_ldr_imm5_rn_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[LDR_IMM5_OP_RT] as usize;
+    let rn = ops[LDR_IMM5_OP_RN] as usize;
+    if rt == rn {
+        return Ok(());
+    }
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("LDR imm5 must not modify Rn (Rt != Rn)"))
+    }
+}
+
+fn prop_ldr_imm5_flags_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.reg.apsr.n == pre.reg.apsr.n
+        && post.reg.apsr.z == pre.reg.apsr.z
+        && post.reg.apsr.c == pre.reg.apsr.c
+        && post.reg.apsr.v == pre.reg.apsr.v
+    {
+        Ok(())
+    } else {
+        Err(PropFailure::new("LDR imm5 must not touch any APSR flag"))
+    }
+}
+
+fn prop_ldr_imm5_pc_advance(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.reg.pc == pre.reg.pc.wrapping_add(2) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("LDR imm5 PC did not advance by 2"))
+    }
+}
+
+const LDR_IMM5_ENCODING: Encoding = Encoding {
+    base: 0x0000_6800,
+    width: 2,
+    operand_fields: &[
+        OperandField {
+            name: "Rt",
+            bits: &[BitRange { lsb: 0, width: 3 }],
+        },
+        OperandField {
+            name: "Rn",
+            bits: &[BitRange { lsb: 3, width: 3 }],
+        },
+        OperandField {
+            name: "imm5",
+            bits: &[BitRange { lsb: 6, width: 5 }],
+        },
+    ],
+};
+
+const LDR_IMM5_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rt",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "imm5",
+        kind: OperandKind::Immediate { min: 0, max: 31 },
+    },
+    // Environment operand: the u32 value that setup pre-writes at
+    // the effective address `Rn + imm5*4`. This is the value the
+    // property expects to see in `Rt` post-execute.
+    OperandDef {
+        name: "init_mem_value",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+const LDR_IMM5_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt == memory[Rn + imm5*4]",
+        check: prop_ldr_imm5_result,
+    },
+    Property {
+        name: "Rn unchanged (unless Rt == Rn)",
+        check: prop_ldr_imm5_rn_unchanged,
+    },
+    Property {
+        name: "NZCV unchanged (LDR is flag-neutral)",
+        check: prop_ldr_imm5_flags_unchanged,
+    },
+    Property {
+        name: "PC advances by 2",
+        check: prop_ldr_imm5_pc_advance,
+    },
+];
+
+/// RP2040 Thumb-16 `LDR Rt, [Rn, #imm5]` (T1) specification.
+///
+/// First memory-touching Phase S-2 spec. Setup pre-writes the
+/// expected value to the bus; the property asserts `Rt` received
+/// it. Flags and (when `Rt != Rn`) `Rn` are unchanged.
+pub const LDR_IMM5: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDR (Thumb-16, imm5)",
+    encoding: LDR_IMM5_ENCODING,
+    operands: LDR_IMM5_OPERANDS,
+    setup: setup_ldr_imm5,
+    execute: execute_thumb16,
+    properties: LDR_IMM5_PROPERTIES,
 };

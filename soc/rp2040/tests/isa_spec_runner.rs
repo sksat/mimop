@@ -22,8 +22,8 @@ use essiun_rp2040::cpu::execute::execute_one;
 use essiun_rp2040::cpu::state::CpuState;
 use essiun_rp2040::isa_spec::{
     ADCS, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ANDS, ASRS, ASRS_IMM5, BICS, CMN, CMP, CMP_IMM8, EORS,
-    LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOVS_IMM8, MULS, MVNS, ORRS, RORS, RSBS, SBCS, SUBS_IMM3,
-    SUBS_IMM8, SUBS_REG3, TST,
+    LDR_IMM5, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOVS_IMM8, MULS, MVNS, ORRS, RORS, RSBS, SBCS,
+    SUBS_IMM3, SUBS_IMM8, SUBS_REG3, TST,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with};
 
@@ -917,4 +917,80 @@ fn cmp_imm8_never_writes_rn_deterministic() {
         "C must be true (no borrow in ARM convention)"
     );
     assert!(!state.reg.apsr.v, "V must be false (no signed overflow)");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 12 — Thumb-16 LDR Rt, [Rn, #imm5] (T1)
+// ---------------------------------------------------------------------------
+//
+// First memory-touching Layer 1 spec. The runner's setup callback
+// already receives `&mut MockBus`, so LDR can be expressed without
+// any framework changes: setup pre-writes the expected "loaded
+// value" at the effective address, and the property asserts that Rt
+// gained exactly that value after execute.
+//
+// The operand layout adds a new environment operand `init_mem_value`
+// (u32) which setup hands to `bus.write32`. `Rn` is seeded to a
+// fixed safe base (`RUNNER_RAM_BASE + 0x1000`) that is well away
+// from the instruction word at `RUNNER_RAM_BASE` and leaves room
+// for the largest imm5*4 offset (124 bytes) inside the 16 KiB
+// runner RAM window.
+//
+// STR imm5 and the other load/store variants (LDRB/STRB, LDRH/STRH,
+// reg-form, literal, SP-relative) will follow in later steps. STR
+// needs a runner extension for **post-bus observation** (the
+// property must verify a write happened); LDR does not, because
+// the loaded value is determined entirely by the `init_mem_value`
+// env operand that setup already knows.
+
+#[test]
+fn ldr_imm5_spec_validates() {
+    let errors = spec_validator::validate(&LDR_IMM5);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn ldr_imm5_runner_256_cases() {
+    run_with(&LDR_IMM5, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("LDR_IMM5 should pass 256 random iterations");
+}
+
+/// Deterministic round-trip for LDR imm5: hand-encode `LDR r2, [r1, #8]`
+/// (word offset 2), place a sentinel at `RAM_BASE + 0x1008`, and
+/// verify that after execute `r2` carries the sentinel and `r1` is
+/// unchanged (the Rt != Rn path). Complements the 256-case runner
+/// test by pinning a specific known value so a regression in the
+/// memory path can be diagnosed directly without shrink output.
+#[test]
+fn ldr_imm5_deterministic_roundtrip() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // LDR r2, [r1, #8] → imm5 = 2 (word index), Rn=r1, Rt=r2.
+    // Encoding: `01101 imm5[5] Rn[3] Rt[3]` = 0x6800 | (2 << 6) | (1 << 3) | 2
+    let word: u16 = 0x6800 | (2 << 6) | (1 << 3) | 2;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let rn_base = RUNNER_RAM_BASE + 0x1000;
+    let effective_addr = rn_base + 8; // imm5=2 → word offset 2 → byte offset 8
+    let sentinel: u32 = 0xDEAD_BEEF;
+    bus.write32(&(), effective_addr, sentinel).unwrap();
+    let mut state = init_rp2040_state();
+    state.reg.r[1] = rn_base;
+    // Seed r2 to a distinct value so a "no-op" bug would fail loudly.
+    state.reg.r[2] = 0x1234_5678;
+    // Seed all flags to verify LDR does not touch them.
+    state.reg.apsr.n = true;
+    state.reg.apsr.z = true;
+    state.reg.apsr.c = true;
+    state.reg.apsr.v = true;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(state.reg.r[2], sentinel, "LDR must load sentinel into Rt");
+    assert_eq!(state.reg.r[1], rn_base, "LDR must not modify Rn");
+    assert!(state.reg.apsr.n, "LDR must not clear N");
+    assert!(state.reg.apsr.z, "LDR must not clear Z");
+    assert!(state.reg.apsr.c, "LDR must not clear C");
+    assert!(state.reg.apsr.v, "LDR must not clear V");
+    assert_eq!(
+        state.reg.pc,
+        RUNNER_RAM_BASE + 2,
+        "LDR PC must advance by 2"
+    );
 }
