@@ -509,6 +509,36 @@ impl Atmega328pSystem {
             self.current_tick.0
         )
     }
+
+    /// Read `width` bytes from the ATmega328P data bus (little-endian)
+    /// for the Phase S-3 assertion DSL. Covers register file, I/O, and
+    /// SRAM. Program flash is not accessible via this API (Harvard
+    /// architecture — the flash lives in a separate address space).
+    /// Returns `None` if any byte is unmapped, if `addr` exceeds the
+    /// 32-bit address space, or if `addr + width` wraps around it.
+    ///
+    /// Note: this is stricter than `Rp2040System::read_memory_u64`,
+    /// which inherits wrapping semantics from `DebugTarget::read_memory`
+    /// for byte-level overflow. AVR rejects such reads outright because
+    /// the data memory map is small enough (≤ 0x0900) that anything near
+    /// 0xFFFF_FFFF is unambiguously a user error.
+    pub fn read_memory_u64(
+        &self,
+        addr: u64,
+        width: essiun_core::assert_dsl::MemWidth,
+    ) -> Option<u64> {
+        if addr > u32::MAX as u64 {
+            return None;
+        }
+        let start = addr as u32;
+        let n = width.byte_count();
+        let mut buf = [0u8; 8];
+        for i in 0..n {
+            let byte_addr = start.checked_add(i)?;
+            buf[i as usize] = self.bus.peek_u8(byte_addr)?;
+        }
+        Some(u64::from_le_bytes(buf))
+    }
 }
 
 impl Default for Atmega328pSystem {

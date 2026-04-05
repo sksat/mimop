@@ -116,6 +116,10 @@ impl BoardSystem for ArduinoUnoSystem {
     fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
         Box::new(self.system.cpu.clone())
     }
+
+    fn read_memory(&self, addr: u64, width: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
+        self.system.read_memory_u64(addr, width)
+    }
 }
 
 impl BoardControl for ArduinoUnoSystem {

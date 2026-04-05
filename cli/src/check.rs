@@ -1,92 +1,51 @@
+use std::path::PathBuf;
+
 use clap::Args;
 
+use crate::assert_cmd::{
+    CliAssertContext, FixtureFile, ParsedAssertion, evaluate_assertion, parse_assertion,
+    parse_fixture,
+};
 use crate::output;
-use crate::run::{self, RunArgs, RunResult};
+use crate::run::{self, RunArgs};
 
 #[derive(Args, Clone)]
 pub struct CheckArgs {
     #[command(flatten)]
     pub run_args: RunArgs,
 
-    /// Assert UART0 output equals this string exactly
+    /// Assert UART0 output equals this string exactly.
     #[arg(long)]
     pub expect_uart: Option<String>,
 
-    /// Assert UART0 output contains this string
+    /// Assert UART0 output contains this string.
     #[arg(long)]
     pub expect_uart_contains: Option<String>,
 
-    /// Assert register value (e.g. r0=42, r0=0x2A, sp=0x20042000, pc=0x20000008)
-    #[arg(long, value_parser = parse_reg_expect)]
-    pub expect_reg: Vec<RegExpect>,
+    /// Phase S-3 assertion DSL expression. May be given multiple times;
+    /// every assertion must evaluate to `true` for the check to pass.
+    /// See DESIGN.md §13.7 for the grammar.
+    ///
+    /// Examples:
+    ///   --assert 'r0 == 42'
+    ///   --assert 'memory_u32[0x20010000] == 0xDEADBEEF'
+    ///   --assert '!halted && tick < 100000'
+    #[arg(long = "assert", value_name = "EXPR")]
+    pub assertions: Vec<String>,
 
-    /// Assert GPIO output register value (hex)
-    #[arg(long, value_parser = super::run::parse_hex_u64)]
-    pub expect_gpio_out: Option<u64>,
+    /// Load assertions from a TOML fixture file. May be given multiple
+    /// times; all assertions from all fixtures must pass. When a fixture
+    /// is used, the `--assert` values (if any) are merged into its list.
+    #[arg(long = "fixture", value_name = "PATH")]
+    pub fixtures: Vec<PathBuf>,
 
-    /// Expect the system to halt
+    /// Expect the system to halt.
     #[arg(long)]
     pub expect_halt: bool,
 
-    /// Expect the system NOT to halt (default if no halt expectation given)
+    /// Expect the system NOT to halt (default if no halt expectation given).
     #[arg(long)]
     pub expect_no_halt: bool,
-}
-
-#[derive(Clone, Debug)]
-pub struct RegExpect {
-    pub name: String,
-    pub value: u32,
-}
-
-fn parse_reg_expect(s: &str) -> Result<RegExpect, String> {
-    let (name, val_str) = s
-        .split_once('=')
-        .ok_or_else(|| format!("expected REG=VALUE, got '{}'", s))?;
-
-    let name = name.to_lowercase();
-
-    // Validate register name
-    let valid = matches!(
-        name.as_str(),
-        "r0" | "r1"
-            | "r2"
-            | "r3"
-            | "r4"
-            | "r5"
-            | "r6"
-            | "r7"
-            | "r8"
-            | "r9"
-            | "r10"
-            | "r11"
-            | "r12"
-            | "sp"
-            | "lr"
-            | "pc"
-    );
-    if !valid {
-        return Err(format!(
-            "unknown register '{}'. Valid: r0-r12, sp, lr, pc",
-            name
-        ));
-    }
-
-    let value = parse_int_value(val_str)?;
-    Ok(RegExpect { name, value })
-}
-
-fn parse_int_value(s: &str) -> Result<u32, String> {
-    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-        u32::from_str_radix(hex, 16).map_err(|e| format!("invalid hex: {}", e))
-    } else {
-        s.parse::<u32>()
-            .map_err(|e| format!("invalid number: {}", e))
-    }
-}
-
-fn get_reg_value(result: &RunResult, name: &str) -> Option<u32> {
-    result.registers.get(name).map(|v| v.as_u64() as u32)
 }
 
 struct Failure {
@@ -97,7 +56,32 @@ struct Failure {
 
 /// Check subcommand: run firmware and verify expectations.
 pub fn cmd_check(args: &CheckArgs) -> i32 {
-    let result = match run::execute(&args.run_args) {
+    // --fixture files can override the --board / firmware / run limits
+    // from --run_args. For now we only support CLI-supplied firmware +
+    // board; fixtures contribute their assertion lists on top.
+    let fixture_assertions = match load_fixture_assertions(&args.fixtures) {
+        Ok(list) => list,
+        Err(e) => {
+            eprintln!("error: {}", e);
+            return 2;
+        }
+    };
+
+    // Parse all --assert expressions up-front so we fail fast on bad
+    // syntax (rather than running firmware first and then failing).
+    let mut parsed_assertions: Vec<ParsedAssertion> = Vec::new();
+    for expr in &args.assertions {
+        match parse_assertion(expr, None) {
+            Ok(a) => parsed_assertions.push(a),
+            Err(e) => {
+                eprintln!("error: {}", e);
+                return 2;
+            }
+        }
+    }
+    parsed_assertions.extend(fixture_assertions);
+
+    let (board, result) = match run::execute(&args.run_args) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("error: {}", e);
@@ -107,7 +91,7 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
 
     let mut failures: Vec<Failure> = Vec::new();
 
-    // UART expectations
+    // UART expectations.
     if let Some(expected) = &args.expect_uart {
         let actual = String::from_utf8_lossy(&result.uart0_tx);
         if actual != *expected {
@@ -118,7 +102,6 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
             });
         }
     }
-
     if let Some(expected) = &args.expect_uart_contains {
         let actual = String::from_utf8_lossy(&result.uart0_tx);
         if !actual.contains(expected.as_str()) {
@@ -130,39 +113,7 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
         }
     }
 
-    // Register expectations
-    for reg_expect in &args.expect_reg {
-        match get_reg_value(&result, &reg_expect.name) {
-            Some(actual) if actual != reg_expect.value => {
-                failures.push(Failure {
-                    check: format!("expect-reg {}={}", reg_expect.name, reg_expect.value),
-                    expected: format!("0x{:08X} ({})", reg_expect.value, reg_expect.value),
-                    actual: format!("0x{:08X} ({})", actual, actual),
-                });
-            }
-            None => {
-                failures.push(Failure {
-                    check: format!("expect-reg {}={}", reg_expect.name, reg_expect.value),
-                    expected: format!("0x{:08X} ({})", reg_expect.value, reg_expect.value),
-                    actual: "register not available on this architecture".to_string(),
-                });
-            }
-            _ => {} // matches
-        }
-    }
-
-    // GPIO expectations
-    if let Some(expected) = args.expect_gpio_out
-        && result.gpio_out != expected
-    {
-        failures.push(Failure {
-            check: "expect-gpio-out".to_string(),
-            expected: format!("0x{:08X}", expected),
-            actual: format!("0x{:08X}", result.gpio_out),
-        });
-    }
-
-    // Halt expectations: default to failing on unexpected halt
+    // Halt expectations: default to failing on unexpected halt.
     if args.expect_halt && !result.halted {
         failures.push(Failure {
             check: "expect-halt".to_string(),
@@ -171,7 +122,6 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
         });
     }
     if !args.expect_halt && result.halted {
-        // Fail on unexpected halt (default behavior unless --expect-halt is given)
         failures.push(Failure {
             check: if args.expect_no_halt {
                 "expect-no-halt"
@@ -189,6 +139,23 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
                     .unwrap_or_default()
             ),
         });
+    }
+
+    // Phase S-3 assertion DSL: evaluate against the live post-run board.
+    let ctx = CliAssertContext::new(board.as_ref());
+    for assertion in &parsed_assertions {
+        if let Err(reason) = evaluate_assertion(assertion, &ctx) {
+            let label = assertion
+                .name
+                .as_ref()
+                .map(|n| format!("assert '{}'", n))
+                .unwrap_or_else(|| format!("assert '{}'", assertion.source));
+            failures.push(Failure {
+                check: label,
+                expected: assertion.source.clone(),
+                actual: reason,
+            });
+        }
     }
 
     if failures.is_empty() {
@@ -209,4 +176,20 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
         }
         1
     }
+}
+
+fn load_fixture_assertions(paths: &[PathBuf]) -> Result<Vec<ParsedAssertion>, String> {
+    let mut out = Vec::new();
+    for path in paths {
+        let src = std::fs::read_to_string(path)
+            .map_err(|e| format!("failed to read fixture {}: {}", path.display(), e))?;
+        let fixture: FixtureFile =
+            parse_fixture(&src).map_err(|e| format!("in {}: {}", path.display(), e))?;
+        for a in fixture.assertions {
+            let parsed = parse_assertion(&a.expr, a.name)
+                .map_err(|e| format!("in {}: {}", path.display(), e))?;
+            out.push(parsed);
+        }
+    }
+    Ok(out)
 }

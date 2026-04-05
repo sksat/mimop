@@ -393,6 +393,10 @@ impl essiun_core::board::BoardSystem for XiaoRp2040System {
     fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
         self.system.cpu_registers()
     }
+
+    fn read_memory(&self, addr: u64, width: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
+        self.system.read_memory_u64(addr, width)
+    }
 }
 
 impl essiun_core::board::BoardControl for XiaoRp2040System {

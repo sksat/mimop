@@ -1,0 +1,21 @@
+# Phase S-3 firmware fixture PoC: timer_irq (ARM asm).
+#
+# Corresponds to the `elf_timer_irq` test in `tests/e2e.rs`. Verifies
+# that the TIMER0 alarm interrupt fires exactly once during the 2000
+# virtual tick window and that the main loop records its progress via
+# marker 0xBB at 0x20010004 after the IRQ handler returns.
+firmware = "timer_irq"
+board = "pico"
+run_until_tick = 2000
+
+[[assertion]]
+name = "firmware has not halted"
+expr = "!halted"
+
+[[assertion]]
+name = "main loop wrote marker 0xBB at 0x20010004"
+expr = "memory_u32[0x20010004] == 0xBB"
+
+[[assertion]]
+name = "timer IRQ handler fired exactly once"
+expr = "memory_u32[0x20010000] == 1"

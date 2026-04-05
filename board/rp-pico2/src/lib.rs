@@ -117,7 +117,19 @@ impl BoardSystem for Pico2System {
     }
 
     fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
-        todo!("RP2350 CPU registers not yet implemented (Phase R-1)")
+        // Phase R-1 will provide a real `ArmV8MRegisters` here. Until
+        // then we return an empty stub so the Phase S-3 assertion DSL
+        // can run against `--board pico2` without panicking. Any
+        // `--assert 'r0 == 42'` against this board will fail with
+        // "unknown variable 'r0'", not a process abort.
+        Box::new(essiun_core::board::UnimplementedRegisters {
+            arch_name: "ARMv8-M (stub)",
+        })
+    }
+
+    fn read_memory(&self, _addr: u64, _width: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
+        // TODO: Phase R-2 — route to Rp2350System memory reads.
+        None
     }
 }
 

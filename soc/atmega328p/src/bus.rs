@@ -141,6 +141,23 @@ impl Atmega328pBus {
     pub fn io_regs(&self) -> &[u8; 224] {
         &self.io_regs
     }
+
+    /// Side-effect-free byte read for the assertion DSL.
+    ///
+    /// Unlike [`BusAccessor::read8`], this does not update read-sensitive
+    /// flags (`timer1_low_read`, `udr0_was_read`). Returns `None` for
+    /// unmapped addresses.
+    pub fn peek_u8(&self, address: u32) -> Option<u8> {
+        match address {
+            0x0000..=0x001F => Some(self.reg_shadow[address as usize]),
+            0x0020..=0x00FF => Some(self.io_read(address)),
+            SRAM_BASE..SRAM_END => {
+                let offset = (address - SRAM_BASE) as usize;
+                Some(self.sram[offset])
+            }
+            _ => None,
+        }
+    }
 }
 
 impl Default for Atmega328pBus {

@@ -1,0 +1,15 @@
+# Phase S-3 firmware fixture PoC: store42 (ARM asm).
+#
+# Corresponds to the `elf_toolchain_firmware` test in `tests/e2e.rs`.
+# The firmware stores 42 to r0 and to SRAM 0x20010000, then halts.
+firmware = "store42"
+board = "pico"
+run_steps = 3
+
+[[assertion]]
+name = "r0 is 42"
+expr = "r0 == 42"
+
+[[assertion]]
+name = "SRAM[0x20010000] holds 42"
+expr = "memory_u32[0x20010000] == 42"

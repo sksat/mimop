@@ -121,6 +121,7 @@ pub fn parse_hex_u32(s: &str) -> Result<u32, String> {
     u32::from_str_radix(s, 16).map_err(|e| format!("invalid hex value: {}", e))
 }
 
+#[allow(dead_code)]
 pub fn parse_hex_u64(s: &str) -> Result<u64, String> {
     let s = s
         .strip_prefix("0x")
@@ -163,7 +164,11 @@ pub struct RunResult {
 /// CLI-local board abstraction. Extends core BoardSystem + BoardControl
 /// with CLI-specific capabilities. Default implementations handle the
 /// common case (no circuit, no RP2040 SoC access).
-trait CliBoard: BoardSystemTrait + BoardControlTrait {
+///
+/// Exposed as `pub(crate)` so `check.rs` can receive a `Box<dyn CliBoard>`
+/// from [`execute`] and evaluate Phase S-3 assertions against the live
+/// board after firmware execution.
+pub(crate) trait CliBoard: BoardSystemTrait + BoardControlTrait {
     /// Execute one scheduler step. Returns the new tick if progress was made.
     ///
     /// Default implementation wraps `BoardSystem::step_one()`.
@@ -533,7 +538,13 @@ fn create_board(board: Board) -> Box<dyn CliBoard> {
 }
 
 /// Load firmware and execute, returning the result.
-pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
+/// Execute firmware under the requested board profile.
+///
+/// Returns `(board, result)` where `board` is kept alive so callers
+/// (notably `cmd_check` + the Phase S-3 assertion DSL) can evaluate
+/// `AssertContext` queries against the live system after execution.
+/// `cmd_run` discards the board.
+pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String> {
     let data = std::fs::read(&args.firmware)
         .map_err(|e| format!("failed to read {}: {}", args.firmware.display(), e))?;
 
@@ -625,7 +636,7 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
         let loaded_soc = sys.take_rp2040_soc().unwrap();
         let final_soc = essiun_rp2040::bmp_server::run_bmp_server(loaded_soc, bmp_port)
             .map_err(|e| format!("BMP server error: {}", e))?;
-        return Ok(RunResult {
+        let result = RunResult {
             uart0_tx: Vec::new(),
             uart1_tx: Vec::new(),
             gpio_out: u64::from(final_soc.resolved_gpio.out()),
@@ -636,7 +647,12 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
             registers: final_soc.cpu_registers(),
             circuit_devices: Vec::new(),
             profile: final_soc.profile.clone(),
-        });
+        };
+        // BMP server mode returns the SoC to its own board wrapper; we
+        // drop the cli board here and construct a fresh Pico wrapper
+        // with the returned SoC for downstream assertion evaluation.
+        let replaced = PicoSystem::from_soc(final_soc);
+        return Ok((Box::new(replaced), result));
     }
 
     // Execute
@@ -743,7 +759,7 @@ pub fn execute(args: &RunArgs) -> Result<RunResult, String> {
     // Collect results via board-specific method
     let result = sys.collect_result(circuit_devices);
 
-    Ok(result)
+    Ok((sys, result))
 }
 
 fn collect_circuit_devices(
@@ -971,7 +987,7 @@ fn read_word(sys: &Rp2040System, addr: u32) -> Option<u32> {
 /// Run subcommand: execute firmware and print UART output.
 pub fn cmd_run(args: &RunArgs) -> i32 {
     match execute(args) {
-        Ok(result) => {
+        Ok((_board, result)) => {
             // Print UART output to stdout
             if !result.uart0_tx.is_empty() {
                 let text = String::from_utf8_lossy(&result.uart0_tx);
@@ -1007,7 +1023,7 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
 // GDB RSP server
 // ---------------------------------------------------------------------------
 
-fn run_gdb_server(sys: Rp2040System, port: u16) -> Result<RunResult, String> {
+fn run_gdb_server(sys: Rp2040System, port: u16) -> Result<(Box<dyn CliBoard>, RunResult), String> {
     use gdbstub::conn::ConnectionExt;
     use gdbstub::stub::{DisconnectReason, GdbStub, MultiThreadStopReason, run_blocking};
     use gdbstub::target::Target;
@@ -1079,7 +1095,7 @@ fn run_gdb_server(sys: Rp2040System, port: u16) -> Result<RunResult, String> {
             }
             // Return a minimal result
             let soc = &target.sys;
-            Ok(RunResult {
+            let result = RunResult {
                 uart0_tx: Vec::new(),
                 uart1_tx: Vec::new(),
                 gpio_out: u64::from(soc.resolved_gpio.out()),
@@ -1090,7 +1106,9 @@ fn run_gdb_server(sys: Rp2040System, port: u16) -> Result<RunResult, String> {
                 registers: soc.cpu_registers(),
                 circuit_devices: Vec::new(),
                 profile: soc.profile.clone(),
-            })
+            };
+            let board = Box::new(PicoSystem::from_soc(target.sys));
+            Ok((board, result))
         }
         Err(e) => Err(format!("GDB server error: {:?}", e)),
     }

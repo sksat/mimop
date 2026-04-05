@@ -782,6 +782,28 @@ impl Rp2040System {
         Box::new(self.core0.cpu.reg.clone())
     }
 
+    /// Read `width.byte_count()` bytes from `addr` (little-endian) for
+    /// the Phase S-3 assertion DSL. Wraps `DebugTarget::read_memory`,
+    /// which goes through ROM / XIP / SRAM / peripheral debug path.
+    /// Returns `None` if any byte is unmapped.
+    pub fn read_memory_u64(
+        &self,
+        addr: u64,
+        width: essiun_core::assert_dsl::MemWidth,
+    ) -> Option<u64> {
+        use essiun_core::debug::DebugTarget;
+        if addr > u32::MAX as u64 {
+            return None;
+        }
+        let n = width.byte_count() as usize;
+        let mut buf = [0u8; 8];
+        let read = DebugTarget::read_memory(self, addr as u32, &mut buf[..n]);
+        if read != n {
+            return None;
+        }
+        Some(u64::from_le_bytes(buf))
+    }
+
     /// Physical pin levels after resolve_gpio().
     ///
     /// This is the canonical view of pin state that external circuit layers

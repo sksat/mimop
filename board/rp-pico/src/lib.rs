@@ -251,6 +251,18 @@ impl PicoSystem {
         }
     }
 
+    /// Wrap an already-initialized `Rp2040System` in a Pico board profile.
+    /// Used by CLI modes (BMP remote) that take ownership of the SoC
+    /// temporarily and need to return it to a board wrapper afterwards.
+    pub fn from_soc(system: Rp2040System) -> Self {
+        Self {
+            system,
+            bootsel_pressed: false,
+            usb_attached: false,
+            circuit: None,
+        }
+    }
+
     // --- Pico-specific queries ---
 
     /// Query LED state. On Pico, the LED is directly connected to GPIO25.
@@ -483,6 +495,10 @@ impl essiun_core::board::BoardSystem for PicoSystem {
 
     fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
         self.system.cpu_registers()
+    }
+
+    fn read_memory(&self, addr: u64, width: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
+        self.system.read_memory_u64(addr, width)
     }
 }
 

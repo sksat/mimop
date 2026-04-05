@@ -1,3 +1,4 @@
+mod assert_cmd;
 mod check;
 mod output;
 mod run;

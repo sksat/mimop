@@ -1,0 +1,25 @@
+# Phase S-3 firmware fixture PoC: blink_simple (ARM asm).
+#
+# Corresponds to the `elf_blink_simple` test in `tests/e2e.rs`.
+# Firmware sets up GPIO25, drives it high, stores marker 0xAA to
+# SRAM 0x20010000, and loops. We run until virtual tick 500.
+firmware = "blink_simple"
+board = "pico"
+run_until_tick = 500
+
+[[assertion]]
+name = "firmware has not halted"
+expr = "!halted"
+
+[[assertion]]
+name = "completion marker 0xAA at 0x20010000"
+expr = "memory_u32[0x20010000] == 0xAA"
+
+[[assertion]]
+name = "GPIO25 driven high"
+# gpio_out & (1 << 25) — bit 25 set in the output bitmask.
+expr = "(gpio_out & (1 << 25)) == (1 << 25)"
+
+[[assertion]]
+name = "GPIO25 configured as output"
+expr = "(gpio_oe & (1 << 25)) == (1 << 25)"

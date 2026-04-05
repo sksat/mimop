@@ -109,7 +109,17 @@ impl BoardSystem for XiaoRp2350System {
     }
 
     fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
-        todo!("RP2350 CPU registers not yet implemented (Phase R-1)")
+        // See `rp-pico2` for rationale: empty stub so the Phase S-3
+        // assertion DSL can run against this board until Phase R-1
+        // lands real Cortex-M33 registers.
+        Box::new(essiun_core::board::UnimplementedRegisters {
+            arch_name: "ARMv8-M (stub)",
+        })
+    }
+
+    fn read_memory(&self, _addr: u64, _width: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
+        // TODO: Phase R-2 — route to Rp2350System memory reads.
+        None
     }
 }
 

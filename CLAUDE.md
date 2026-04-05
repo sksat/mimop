@@ -67,8 +67,12 @@ cargo run -p essiun-cli -- run firmware.elf --verbose --timeout 5000
 # Step-by-step trace
 cargo run -p essiun-cli -- run firmware.elf --trace --steps 100
 
-# CI assertion check
-cargo run -p essiun-cli -- check firmware.elf --timeout 5000 --expect-reg r0=42 --expect-no-halt
+# CI assertion check (Phase S-3 Layer 2 assert DSL; see DESIGN.md §13.7)
+cargo run -p essiun-cli -- check firmware.elf --timeout 5000 \
+    --assert 'r0 == 42' --expect-no-halt
+
+# Or drive a list of assertions from a TOML fixture file:
+cargo run -p essiun-cli -- check firmware.elf --fixture path/to/fixture.toml
 ```
 
 Supports ELF, raw binary (`--load-addr`), and UF2 input formats. Use `--board` to select the target board:

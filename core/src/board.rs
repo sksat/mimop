@@ -4,6 +4,7 @@
 //! and test harnesses. SoC internals are not exposed — only observable state.
 //! See DESIGN.md §10.3.
 
+use crate::assert_dsl::MemWidth;
 use crate::time::Tick;
 
 /// Board-level system trait.
@@ -63,6 +64,21 @@ pub trait BoardSystem {
     /// display/assertion (not a hot path). Unimplemented boards should
     /// use `todo!()` to fail loudly.
     fn cpu_registers(&self) -> Box<dyn Registers>;
+
+    /// Read `width` bytes from `addr` as an unsigned integer (little-endian).
+    ///
+    /// Used by the Phase S-3 assertion DSL (`memory_u32[addr]` etc.) and
+    /// fixture-driven tests. Returns `None` if the address is unmapped
+    /// or the width exceeds the SoC's native word size.
+    ///
+    /// Implementations should read from the observable data memory
+    /// (SRAM / XIP / peripheral regs where relevant); they are not
+    /// required to support CPU instruction-fetch memory if that lives
+    /// in a separate address space (e.g., AVR program memory — callers
+    /// should use a separate API for flash reads).
+    ///
+    /// Not a hot path; called at most a handful of times per assertion.
+    fn read_memory(&self, addr: u64, width: MemWidth) -> Option<u64>;
 }
 
 /// Firmware load result. Architecture-independent.
@@ -174,7 +190,7 @@ pub struct RegEntry {
 ///
 /// Each SoC crate implements this for its own register type (e.g.,
 /// `ArmRegisters`, `AvrRegisters`). The trait provides uniform access
-/// for display and `--expect-reg` assertions without a central enum.
+/// for display and Phase S-3 `--assert` DSL lookups without a central enum.
 pub trait Registers: std::fmt::Debug {
     /// Look up a register by name (case-insensitive).
     ///
@@ -192,6 +208,32 @@ pub trait Registers: std::fmt::Debug {
     /// AVR converts word address to byte address (pc * 2).
     /// ARM and RISC-V return the byte address directly.
     fn pc_byte_addr(&self) -> u32;
+}
+
+/// Empty [`Registers`] stub for boards whose CPU registers are not yet
+/// implemented. Every `get()` returns `None`, `iter_entries()` returns
+/// `vec![]`. Used by RP2350 board wrappers pending Phase R-1 so the
+/// Phase S-3 assertion DSL can run against them without panicking — a
+/// `--assert 'r0 == 42'` will fail with "unknown variable 'r0'" rather
+/// than crashing the process.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UnimplementedRegisters {
+    pub arch_name: &'static str,
+}
+
+impl Registers for UnimplementedRegisters {
+    fn get(&self, _name: &str) -> Option<RegValue> {
+        None
+    }
+    fn iter_entries(&self) -> Vec<RegEntry> {
+        Vec::new()
+    }
+    fn arch_name(&self) -> &'static str {
+        self.arch_name
+    }
+    fn pc_byte_addr(&self) -> u32 {
+        0
+    }
 }
 
 /// LED state. Represents board-specific LED configuration.
