@@ -619,3 +619,322 @@ pub const ANDS: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: ANDS_PROPERTIES,
 };
+
+// ---------------------------------------------------------------------------
+// EORS Rdn, Rm (Thumb-16, T1) — Phase S-2 Step 5
+// ---------------------------------------------------------------------------
+//
+// Encoding: `0100 0001 Rm Rdn` → 0x4040 base (data-processing register
+// op=0b0001). Identical layout to ANDS with a different op field, so
+// re-uses [`setup_reg2`] and [`execute_thumb16`]. Same flag semantics
+// as ANDS: N/Z updated from result, C and V unchanged.
+
+fn setup_eors(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    setup_reg2(state, ops);
+}
+
+fn prop_eors_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rdn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let expected = pre.reg.r[rdn] ^ pre.reg.r[rm];
+    if post.reg.r[rdn] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("EORS result mismatch"))
+    }
+}
+
+fn prop_eors_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rdn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (n, _) = nz_u32(pre.reg.r[rdn] ^ pre.reg.r[rm]);
+    if post.reg.apsr.n == n {
+        Ok(())
+    } else {
+        Err(PropFailure::new("EORS N flag mismatch"))
+    }
+}
+
+fn prop_eors_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rdn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (_, z) = nz_u32(pre.reg.r[rdn] ^ pre.reg.r[rm]);
+    if post.reg.apsr.z == z {
+        Ok(())
+    } else {
+        Err(PropFailure::new("EORS Z flag mismatch"))
+    }
+}
+
+fn prop_eors_flag_c_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.reg.apsr.c == pre.reg.apsr.c {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "EORS C flag changed (should be unchanged)",
+        ))
+    }
+}
+
+fn prop_eors_flag_v_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.reg.apsr.v == pre.reg.apsr.v {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "EORS V flag changed (should be unchanged)",
+        ))
+    }
+}
+
+fn prop_eors_pc_advance(pre: &CpuState, post: &CpuState, _ops: &[u64]) -> Result<(), PropFailure> {
+    if post.reg.pc == pre.reg.pc.wrapping_add(2) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("EORS PC did not advance by 2"))
+    }
+}
+
+const EORS_ENCODING: Encoding = Encoding {
+    // EORS Rdn, Rm (Thumb-16 T1): 0100 0001 00mm mRdn → 0x4040 base
+    base: 0x0000_4040,
+    width: 2,
+    operand_fields: &[
+        OperandField {
+            name: "Rdn",
+            bits: &[BitRange { lsb: 0, width: 3 }],
+        },
+        OperandField {
+            name: "Rm",
+            bits: &[BitRange { lsb: 3, width: 3 }],
+        },
+    ],
+};
+
+const EORS_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rdn",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "init_Rdn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+const EORS_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "result == Rdn ^ Rm",
+        check: prop_eors_result,
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: prop_eors_flag_n,
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: prop_eors_flag_z,
+    },
+    Property {
+        name: "C unchanged",
+        check: prop_eors_flag_c_unchanged,
+    },
+    Property {
+        name: "V unchanged",
+        check: prop_eors_flag_v_unchanged,
+    },
+    Property {
+        name: "PC advances by 2",
+        check: prop_eors_pc_advance,
+    },
+];
+
+/// RP2040 Thumb-16 `EORS Rdn, Rm` specification.
+pub const EORS: InstructionSpec<CpuState> = InstructionSpec {
+    name: "EORS (Thumb-16, 2-register)",
+    encoding: EORS_ENCODING,
+    operands: EORS_OPERANDS,
+    setup: setup_eors,
+    execute: execute_thumb16,
+    properties: EORS_PROPERTIES,
+};
+
+// ---------------------------------------------------------------------------
+// ORRS Rdn, Rm (Thumb-16, T1) — Phase S-2 Step 5
+// ---------------------------------------------------------------------------
+//
+// Encoding: `0100 0011 00 Rm Rdn` → 0x4300 base (data-processing
+// register op=0b1100). Same 2-register layout and N/Z-only flag
+// semantics as ANDS/EORS.
+
+fn setup_orrs(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    setup_reg2(state, ops);
+}
+
+fn prop_orrs_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rdn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let expected = pre.reg.r[rdn] | pre.reg.r[rm];
+    if post.reg.r[rdn] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ORRS result mismatch"))
+    }
+}
+
+fn prop_orrs_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rdn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (n, _) = nz_u32(pre.reg.r[rdn] | pre.reg.r[rm]);
+    if post.reg.apsr.n == n {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ORRS N flag mismatch"))
+    }
+}
+
+fn prop_orrs_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rdn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (_, z) = nz_u32(pre.reg.r[rdn] | pre.reg.r[rm]);
+    if post.reg.apsr.z == z {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ORRS Z flag mismatch"))
+    }
+}
+
+fn prop_orrs_flag_c_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.reg.apsr.c == pre.reg.apsr.c {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ORRS C flag changed (should be unchanged)",
+        ))
+    }
+}
+
+fn prop_orrs_flag_v_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.reg.apsr.v == pre.reg.apsr.v {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ORRS V flag changed (should be unchanged)",
+        ))
+    }
+}
+
+fn prop_orrs_pc_advance(pre: &CpuState, post: &CpuState, _ops: &[u64]) -> Result<(), PropFailure> {
+    if post.reg.pc == pre.reg.pc.wrapping_add(2) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ORRS PC did not advance by 2"))
+    }
+}
+
+const ORRS_ENCODING: Encoding = Encoding {
+    // ORRS Rdn, Rm (Thumb-16 T1): 0100 0011 00mm mRdn → 0x4300 base
+    base: 0x0000_4300,
+    width: 2,
+    operand_fields: &[
+        OperandField {
+            name: "Rdn",
+            bits: &[BitRange { lsb: 0, width: 3 }],
+        },
+        OperandField {
+            name: "Rm",
+            bits: &[BitRange { lsb: 3, width: 3 }],
+        },
+    ],
+};
+
+const ORRS_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rdn",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "init_Rdn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+const ORRS_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "result == Rdn | Rm",
+        check: prop_orrs_result,
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: prop_orrs_flag_n,
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: prop_orrs_flag_z,
+    },
+    Property {
+        name: "C unchanged",
+        check: prop_orrs_flag_c_unchanged,
+    },
+    Property {
+        name: "V unchanged",
+        check: prop_orrs_flag_v_unchanged,
+    },
+    Property {
+        name: "PC advances by 2",
+        check: prop_orrs_pc_advance,
+    },
+];
+
+/// RP2040 Thumb-16 `ORRS Rdn, Rm` specification.
+pub const ORRS: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ORRS (Thumb-16, 2-register)",
+    encoding: ORRS_ENCODING,
+    operands: ORRS_OPERANDS,
+    setup: setup_orrs,
+    execute: execute_thumb16,
+    properties: ORRS_PROPERTIES,
+};

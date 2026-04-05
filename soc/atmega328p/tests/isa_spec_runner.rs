@@ -36,7 +36,7 @@
 //! runner's MockBus copy to be read" — that scenario would make every
 //! iteration decode `0x0000` and is caught by the 256-case runner test.
 
-use essiun_atmega328p::isa_spec::{AVR_ADD, AVR_AND, AVR_SUB, AvrTestState};
+use essiun_atmega328p::isa_spec::{AVR_ADD, AVR_AND, AVR_EOR, AVR_OR, AVR_SUB, AvrTestState};
 use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::{BitRange, OperandField, spec_validator};
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RUNNER_RAM_SIZE, RunConfig, run_with};
@@ -192,5 +192,58 @@ fn avr_and_preserves_c_and_h_from_arbitrary_initial_flags() {
                 c_init, h_init, e.property_name, e.detail
             )
         });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// AVR EOR / OR (Phase S-2 Step 5) — logic siblings of AND
+// ---------------------------------------------------------------------------
+
+#[test]
+fn avr_eor_spec_validates() {
+    let errors = spec_validator::validate(&AVR_EOR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_eor_runner_256_cases() {
+    run_with(&AVR_EOR, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_EOR should pass 256 random iterations");
+}
+
+#[test]
+fn avr_or_spec_validates() {
+    let errors = spec_validator::validate(&AVR_OR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_or_runner_256_cases() {
+    run_with(&AVR_OR, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_OR should pass 256 random iterations");
+}
+
+/// Shared polarity sweep: like AVR AND, EOR and OR preserve C and H
+/// regardless of initial values. Sweep all 4 (C_init, H_init) combos
+/// against both specs to catch a regression where the "unchanged"
+/// property silently passes when pre and post both default to false.
+#[test]
+fn avr_eor_or_preserve_c_and_h_from_arbitrary_initial_flags() {
+    use essiun_atmega328p::cpu::state::{SREG_C, SREG_H};
+    for spec in [&AVR_EOR, &AVR_OR] {
+        for (c_init, h_init) in [(false, false), (false, true), (true, false), (true, true)] {
+            let init = move || {
+                let mut s = AvrTestState::new();
+                s.cpu.set_flag(SREG_C, c_init);
+                s.cpu.set_flag(SREG_H, h_init);
+                s
+            };
+            run_with(spec, RunConfig { cases: 64 }, init).unwrap_or_else(|e| {
+                panic!(
+                    "{} failed with init (C={}, H={}): {} ({})",
+                    spec.name, c_init, h_init, e.property_name, e.detail
+                )
+            });
+        }
     }
 }

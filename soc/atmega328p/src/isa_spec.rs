@@ -841,3 +841,398 @@ pub const AVR_AND: InstructionSpec<AvrTestState> = InstructionSpec {
     execute: avr_execute_rd_rr,
     properties: AVR_AND_PROPERTIES,
 };
+
+// ---------------------------------------------------------------------------
+// AVR `EOR Rd, Rr` — Phase S-2 Step 5 (logic sibling of AND)
+// ---------------------------------------------------------------------------
+//
+// Encoding: `0010 01rd dddd rrrr` → 0x2400 base. Same split-field
+// layout and flag semantics as AND: N/Z from result, V=0, S=N^V,
+// C/H unchanged. The only difference is the operator (XOR) and base.
+
+/// Setup wrapper for AVR `EOR Rd, Rr`. See [`avr_setup_rd_rr`].
+fn setup_avr_eor(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    avr_setup_rd_rr(state, ops, 0x2400);
+}
+
+fn prop_eor_result(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let expected = pre.cpu.r[d] ^ pre.cpu.r[r];
+    if post.cpu.r[d] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR EOR result mismatch"))
+    }
+}
+
+fn prop_eor_flag_n(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let result = pre.cpu.r[d] ^ pre.cpu.r[r];
+    let (n, _) = nz_u8(result);
+    if post.cpu.flag(SREG_N) == n {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR EOR N flag mismatch"))
+    }
+}
+
+fn prop_eor_flag_z(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let result = pre.cpu.r[d] ^ pre.cpu.r[r];
+    let (_, z) = nz_u8(result);
+    if post.cpu.flag(SREG_Z) == z {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR EOR Z flag mismatch"))
+    }
+}
+
+fn prop_eor_flag_v_cleared(
+    _pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if !post.cpu.flag(SREG_V) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR EOR V flag not cleared (expected 0)"))
+    }
+}
+
+fn prop_eor_flag_s(
+    _pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    let expected_s = post.cpu.flag(SREG_N) ^ post.cpu.flag(SREG_V);
+    if post.cpu.flag(SREG_S) == expected_s {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR EOR S flag mismatch (S != N XOR V)"))
+    }
+}
+
+fn prop_eor_flag_c_unchanged(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.cpu.flag(SREG_C) == pre.cpu.flag(SREG_C) {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "AVR EOR C flag changed (should be unchanged)",
+        ))
+    }
+}
+
+fn prop_eor_flag_h_unchanged(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.cpu.flag(SREG_H) == pre.cpu.flag(SREG_H) {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "AVR EOR H flag changed (should be unchanged)",
+        ))
+    }
+}
+
+fn prop_eor_pc_advance(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.cpu.pc == pre.cpu.pc.wrapping_add(1) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR EOR PC did not advance by 1 word"))
+    }
+}
+
+const AVR_EOR_ENCODING: Encoding = Encoding {
+    base: 0x0000_2400,
+    width: 2,
+    operand_fields: &[
+        OperandField {
+            name: "d",
+            bits: &[BitRange { lsb: 4, width: 5 }],
+        },
+        OperandField {
+            name: "r",
+            bits: &[BitRange { lsb: 9, width: 1 }, BitRange { lsb: 0, width: 4 }],
+        },
+    ],
+};
+
+const AVR_EOR_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "r",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_Rr",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+const AVR_EOR_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "result == Rd ^ Rr",
+        check: prop_eor_result,
+    },
+    Property {
+        name: "N flag",
+        check: prop_eor_flag_n,
+    },
+    Property {
+        name: "Z flag",
+        check: prop_eor_flag_z,
+    },
+    Property {
+        name: "V flag cleared (= 0)",
+        check: prop_eor_flag_v_cleared,
+    },
+    Property {
+        name: "S flag (S == N XOR V)",
+        check: prop_eor_flag_s,
+    },
+    Property {
+        name: "C flag unchanged",
+        check: prop_eor_flag_c_unchanged,
+    },
+    Property {
+        name: "H flag unchanged",
+        check: prop_eor_flag_h_unchanged,
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: prop_eor_pc_advance,
+    },
+];
+
+/// ATmega328P `EOR Rd, Rr` specification.
+pub const AVR_EOR: InstructionSpec<AvrTestState> = InstructionSpec {
+    name: "AVR EOR (Rd, Rr)",
+    encoding: AVR_EOR_ENCODING,
+    operands: AVR_EOR_OPERANDS,
+    setup: setup_avr_eor,
+    execute: avr_execute_rd_rr,
+    properties: AVR_EOR_PROPERTIES,
+};
+
+// ---------------------------------------------------------------------------
+// AVR `OR Rd, Rr` — Phase S-2 Step 5 (logic sibling of AND)
+// ---------------------------------------------------------------------------
+//
+// Encoding: `0010 10rd dddd rrrr` → 0x2800 base. Same flag semantics
+// as AND/EOR.
+
+/// Setup wrapper for AVR `OR Rd, Rr`. See [`avr_setup_rd_rr`].
+fn setup_avr_or(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    avr_setup_rd_rr(state, ops, 0x2800);
+}
+
+fn prop_or_result(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let expected = pre.cpu.r[d] | pre.cpu.r[r];
+    if post.cpu.r[d] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR OR result mismatch"))
+    }
+}
+
+fn prop_or_flag_n(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let result = pre.cpu.r[d] | pre.cpu.r[r];
+    let (n, _) = nz_u8(result);
+    if post.cpu.flag(SREG_N) == n {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR OR N flag mismatch"))
+    }
+}
+
+fn prop_or_flag_z(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let result = pre.cpu.r[d] | pre.cpu.r[r];
+    let (_, z) = nz_u8(result);
+    if post.cpu.flag(SREG_Z) == z {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR OR Z flag mismatch"))
+    }
+}
+
+fn prop_or_flag_v_cleared(
+    _pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if !post.cpu.flag(SREG_V) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR OR V flag not cleared (expected 0)"))
+    }
+}
+
+fn prop_or_flag_s(
+    _pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    let expected_s = post.cpu.flag(SREG_N) ^ post.cpu.flag(SREG_V);
+    if post.cpu.flag(SREG_S) == expected_s {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR OR S flag mismatch (S != N XOR V)"))
+    }
+}
+
+fn prop_or_flag_c_unchanged(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.cpu.flag(SREG_C) == pre.cpu.flag(SREG_C) {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "AVR OR C flag changed (should be unchanged)",
+        ))
+    }
+}
+
+fn prop_or_flag_h_unchanged(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.cpu.flag(SREG_H) == pre.cpu.flag(SREG_H) {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "AVR OR H flag changed (should be unchanged)",
+        ))
+    }
+}
+
+fn prop_or_pc_advance(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.cpu.pc == pre.cpu.pc.wrapping_add(1) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR OR PC did not advance by 1 word"))
+    }
+}
+
+const AVR_OR_ENCODING: Encoding = Encoding {
+    base: 0x0000_2800,
+    width: 2,
+    operand_fields: &[
+        OperandField {
+            name: "d",
+            bits: &[BitRange { lsb: 4, width: 5 }],
+        },
+        OperandField {
+            name: "r",
+            bits: &[BitRange { lsb: 9, width: 1 }, BitRange { lsb: 0, width: 4 }],
+        },
+    ],
+};
+
+const AVR_OR_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "r",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_Rr",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+const AVR_OR_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "result == Rd | Rr",
+        check: prop_or_result,
+    },
+    Property {
+        name: "N flag",
+        check: prop_or_flag_n,
+    },
+    Property {
+        name: "Z flag",
+        check: prop_or_flag_z,
+    },
+    Property {
+        name: "V flag cleared (= 0)",
+        check: prop_or_flag_v_cleared,
+    },
+    Property {
+        name: "S flag (S == N XOR V)",
+        check: prop_or_flag_s,
+    },
+    Property {
+        name: "C flag unchanged",
+        check: prop_or_flag_c_unchanged,
+    },
+    Property {
+        name: "H flag unchanged",
+        check: prop_or_flag_h_unchanged,
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: prop_or_pc_advance,
+    },
+];
+
+/// ATmega328P `OR Rd, Rr` specification.
+pub const AVR_OR: InstructionSpec<AvrTestState> = InstructionSpec {
+    name: "AVR OR (Rd, Rr)",
+    encoding: AVR_OR_ENCODING,
+    operands: AVR_OR_OPERANDS,
+    setup: setup_avr_or,
+    execute: avr_execute_rd_rr,
+    properties: AVR_OR_PROPERTIES,
+};

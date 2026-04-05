@@ -18,7 +18,7 @@
 
 use essiun_core::isa_spec::spec_validator;
 use essiun_rp2040::cpu::state::CpuState;
-use essiun_rp2040::isa_spec::{ADDS_REG3, ANDS, SUBS_REG3};
+use essiun_rp2040::isa_spec::{ADDS_REG3, ANDS, EORS, ORRS, SUBS_REG3};
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with};
 
 /// Fresh CPU state with PC pointing into the runner's RAM window and
@@ -105,5 +105,58 @@ fn ands_preserves_c_and_v_from_arbitrary_initial_flags() {
                 c_init, v_init, e.property_name, e.detail
             )
         });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// EORS / ORRS (Phase S-2 Step 5) — 2-register logic siblings of ANDS
+// ---------------------------------------------------------------------------
+
+#[test]
+fn eors_spec_validates() {
+    let errors = spec_validator::validate(&EORS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn eors_runner_256_cases() {
+    run_with(&EORS, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("EORS should pass 256 random iterations");
+}
+
+#[test]
+fn orrs_spec_validates() {
+    let errors = spec_validator::validate(&ORRS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn orrs_runner_256_cases() {
+    run_with(&ORRS, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("ORRS should pass 256 random iterations");
+}
+
+/// Shared polarity sweep: EORS and ORRS, like ANDS, preserve C and V
+/// across execution. The default `CpuState::default()` starts with
+/// both flags false so the "unchanged" properties would silently pass
+/// if they always compared `false == false`. Sweeping all 4 polarity
+/// combinations against both specs guarantees real coverage.
+#[test]
+fn eors_orrs_preserve_c_and_v_from_arbitrary_initial_flags() {
+    for spec in [&EORS, &ORRS] {
+        for (c_init, v_init) in [(false, false), (false, true), (true, false), (true, true)] {
+            let init = move || {
+                let mut s = init_rp2040_state();
+                s.reg.apsr.c = c_init;
+                s.reg.apsr.v = v_init;
+                s
+            };
+            run_with(spec, RunConfig { cases: 64 }, init).unwrap_or_else(|e| {
+                panic!(
+                    "{} failed with init (C={}, V={}): {} ({})",
+                    spec.name, c_init, v_init, e.property_name, e.detail
+                )
+            });
+        }
     }
 }
