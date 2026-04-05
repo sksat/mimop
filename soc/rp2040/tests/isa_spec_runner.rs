@@ -21,8 +21,9 @@ use essiun_core::isa_spec::spec_validator;
 use essiun_rp2040::cpu::execute::execute_one;
 use essiun_rp2040::cpu::state::CpuState;
 use essiun_rp2040::isa_spec::{
-    ADCS, ADDS_IMM3, ADDS_REG3, ANDS, ASRS, ASRS_IMM5, BICS, CMN, CMP, EORS, LSLS, LSLS_IMM5, LSRS,
-    LSRS_IMM5, MULS, MVNS, ORRS, RORS, RSBS, SBCS, SUBS_IMM3, SUBS_REG3, TST,
+    ADCS, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ANDS, ASRS, ASRS_IMM5, BICS, CMN, CMP, CMP_IMM8, EORS,
+    LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOVS_IMM8, MULS, MVNS, ORRS, RORS, RSBS, SBCS, SUBS_IMM3,
+    SUBS_IMM8, SUBS_REG3, TST,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with};
 
@@ -775,4 +776,145 @@ fn lsls_imm5_zero_preserves_c_deterministic() {
             rm_value
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 11 — Thumb-16 MOV/CMP/ADD/SUB (imm8)
+// ---------------------------------------------------------------------------
+//
+// MOVS/CMP/ADDS/SUBS Rdn, #imm8 close out the Thumb-16 group at
+// `top5 = 00100..00111` (decode.rs lines 425-436). Shape notes vs
+// Step 10:
+//
+// * MOVS imm8 has only **2 operands** (`Rd`, `imm8`) — Rd is
+//   destination-only and needs no init. This is the first spec in
+//   Phase S with no environment operand at all. Also semantically
+//   unique: N is **always false** (imm8 ≤ 0xFF, bit31 can never be
+//   set), and both C and V are unchanged.
+// * CMP imm8 is flag-only (like CMP reg): computes `Rn - imm8`,
+//   updates NZCV, does **not** write Rn. `[Rn, imm8, init_Rn]`.
+// * ADDS/SUBS imm8 use a 2-operand Rdn (both source and destination)
+//   layout distinct from ADDS/SUBS imm3 — which use a 3-operand
+//   (Rd, Rn, imm3) layout. Here the destination is the same register
+//   as the source: `[Rdn, imm8, init_Rdn]`.
+
+#[test]
+fn movs_imm8_spec_validates() {
+    let errors = spec_validator::validate(&MOVS_IMM8);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn movs_imm8_runner_256_cases() {
+    run_with(&MOVS_IMM8, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("MOVS_IMM8 should pass 256 random iterations");
+}
+
+#[test]
+fn cmp_imm8_spec_validates() {
+    let errors = spec_validator::validate(&CMP_IMM8);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn cmp_imm8_runner_256_cases() {
+    run_with(&CMP_IMM8, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("CMP_IMM8 should pass 256 random iterations");
+}
+
+#[test]
+fn adds_imm8_spec_validates() {
+    let errors = spec_validator::validate(&ADDS_IMM8);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn adds_imm8_runner_256_cases() {
+    run_with(&ADDS_IMM8, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("ADDS_IMM8 should pass 256 random iterations");
+}
+
+#[test]
+fn subs_imm8_spec_validates() {
+    let errors = spec_validator::validate(&SUBS_IMM8);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn subs_imm8_runner_256_cases() {
+    run_with(&SUBS_IMM8, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("SUBS_IMM8 should pass 256 random iterations");
+}
+
+/// Polarity sweep for MOVS imm8: C and V are unchanged regardless of
+/// the immediate or the destination register. Default `CpuState::default()`
+/// starts with C=V=false, so the "unchanged" properties would pass
+/// trivially if both pre and post default to false. Force all 4 (C, V)
+/// polarity combinations × 64 cases and confirm both flags survive.
+#[test]
+fn movs_imm8_preserves_c_and_v_from_arbitrary_initial_flags() {
+    for (c_init, v_init) in [(false, false), (false, true), (true, false), (true, true)] {
+        let init = move || {
+            let mut s = init_rp2040_state();
+            s.reg.apsr.c = c_init;
+            s.reg.apsr.v = v_init;
+            s
+        };
+        run_with(&MOVS_IMM8, RunConfig { cases: 64 }, init).unwrap_or_else(|e| {
+            panic!(
+                "MOVS_IMM8 failed with init (C={}, V={}): {} ({})",
+                c_init, v_init, e.property_name, e.detail
+            )
+        });
+    }
+}
+
+/// Deterministic MOVS imm8 N-always-false guarantee. `imm8 ≤ 0xFF` so
+/// bit31 is *structurally* 0 — N must always be false after MOVS
+/// imm8, regardless of the pre-state. Seed N=true in pre-state and
+/// run 64 cases per polarity to prove MOVS imm8 clears N.
+#[test]
+fn movs_imm8_always_clears_n() {
+    for n_init in [false, true] {
+        let init = move || {
+            let mut s = init_rp2040_state();
+            s.reg.apsr.n = n_init;
+            s
+        };
+        run_with(&MOVS_IMM8, RunConfig { cases: 64 }, init).unwrap_or_else(|e| {
+            panic!(
+                "MOVS_IMM8 failed with N_init={}: {} ({})",
+                n_init, e.property_name, e.detail
+            )
+        });
+    }
+}
+
+/// Deterministic check that CMP imm8 does not mutate Rn. 256 proptest
+/// cases already verify the `Rn unchanged` property, but Rn aliasing
+/// with imm8 encoding bits makes this worth a hand-seeded sanity
+/// check: set Rn=r0..r7 to a sentinel and verify all survive CMP.
+#[test]
+fn cmp_imm8_never_writes_rn_deterministic() {
+    // Hand-encode CMP r3, #42 → 0x2800 | (3 << 8) | 42 = 0x2B2A
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    let word: u16 = 0x2800 | (3 << 8) | 42;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let mut state = init_rp2040_state();
+    // Sentinel in all low regs; r3 is the compared value.
+    for i in 0..8 {
+        state.reg.r[i] = 0xA5A5_0000 | (i as u32);
+    }
+    state.reg.r[3] = 100; // so 100 - 42 > 0 (no borrow, positive result)
+    let before = state.reg.r;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(state.reg.r, before, "CMP imm8 must not write any register");
+    // Flags reflect 100 - 42 = 58: positive, nonzero, no borrow, no overflow.
+    assert!(!state.reg.apsr.n, "N must be false for 100 - 42 = 58");
+    assert!(!state.reg.apsr.z, "Z must be false for nonzero result");
+    assert!(
+        state.reg.apsr.c,
+        "C must be true (no borrow in ARM convention)"
+    );
+    assert!(!state.reg.apsr.v, "V must be false (no signed overflow)");
 }
