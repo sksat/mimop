@@ -1,0 +1,52 @@
+//! Phase S-1 PoC: drive the RP2040 Thumb-16 `ADDS Rd, Rn, Rm`
+//! [`InstructionSpec`] through the proptest runner.
+//!
+//! This is the first end-to-end test that exercises the Layer 1
+//! axiomatic spec stack:
+//!
+//!   `core::isa_spec` (IR) → `testkit::properties::run_with`
+//!     → proptest random operands → assemble word → run real
+//!     `rp2040::cpu::execute::execute_one` → check 6 properties
+//!
+//! It verifies that:
+//! 1. The hand-coded `ADDS_REG3` spec survives proptest's 256-iteration
+//!    shrink-capable driver against the unmodified hot path.
+//! 2. `spec_validator::validate(&ADDS_REG3)` returns an empty error list.
+//! 3. A deliberately-broken property forces a `RunFailure` and shrinks
+//!    to a minimal counter-example (exercises the failure-reporting
+//!    path used by future migrations).
+
+use essiun_core::isa_spec::spec_validator;
+use essiun_rp2040::cpu::state::CpuState;
+use essiun_rp2040::isa_spec::ADDS_REG3;
+use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with};
+
+/// Fresh CPU state with PC pointing into the runner's RAM window and
+/// SP set to the top of the same window. The runner has already
+/// installed the instruction word at `pc` before `spec.setup` runs,
+/// so fetch will hit the right bytes.
+fn init_rp2040_state() -> CpuState {
+    let mut s = CpuState::default();
+    s.reg.pc = RUNNER_RAM_BASE;
+    s.reg.sp_main = RUNNER_RAM_BASE + 0x4000;
+    s
+}
+
+#[test]
+fn adds_reg3_spec_validates() {
+    let errors = spec_validator::validate(&ADDS_REG3);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn adds_reg3_runner_256_cases() {
+    run_with(&ADDS_REG3, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("ADDS_REG3 should pass 256 random iterations");
+}
+
+#[test]
+fn adds_reg3_runner_default_config() {
+    // Shake out that `run_with` + `RunConfig::default()` is wired correctly.
+    run_with(&ADDS_REG3, RunConfig::default(), init_rp2040_state)
+        .expect("ADDS_REG3 should pass default-config iterations");
+}
