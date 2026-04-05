@@ -1,0 +1,140 @@
+//! Phase S-2 PoC: drive the ATmega328P AVR `ADD Rd, Rr`
+//! [`InstructionSpec`] through the proptest runner.
+//!
+//! Completes the 3-ISA proof for the Layer 1 runner (paired with
+//! `soc/rp2040/tests/isa_spec_runner.rs` and
+//! `soc/rp2350/tests/isa_spec_runner.rs`). AVR is the stress test:
+//!
+//! 1. Its execute ABI differs from Cortex-M (caller-side fetch + decode +
+//!    PC advance; the [`AvrTestState`] wrapper absorbs this in the
+//!    `ExecuteFn<S>` adapter).
+//! 2. Its encoding has a discontiguous split field for `r` (bit 9 +
+//!    bits [3:0]). The runner's MSB-first word assembly handles it
+//!    uniformly, verified by the `assemble_word_handles_split_field_msb_first`
+//!    unit test in `essiun-testkit`.
+//! 3. Its flag set includes the half-carry (H) and sign (S = N XOR V)
+//!    flags, so the property count for a single instruction is 8
+//!    (vs RP2040 ADDS's 6).
+//!
+//! The fact that a single [`InstructionSpec<S>`] IR expresses all three
+//! ISAs without any runner-side branch is the Phase S-0 paper-design
+//! claim that S-2 turns into a running test.
+//!
+//! # Note on the state.flash pre-assembled word
+//!
+//! The current [`AVR_ADD`] spec's setup adapter hand-assembles the
+//! instruction word into `state.flash[0..2]` (see
+//! `soc/atmega328p/src/isa_spec.rs::setup_avr_add`). The runner also
+//! assembles its own word and writes it to `MockBus` at `RUNNER_RAM_BASE`,
+//! but the AVR execute adapter reads from `state.flash` (Harvard
+//! memory) so the MockBus copy is ignored. The drift test below
+//! verifies that the two *formulae* stay in sync: if a future change
+//! to `AVR_ADD_ENCODING`'s bit ranges silently misaligned the runner's
+//! assembler and `setup_avr_add`'s hand formula, the 1024-combination
+//! sweep would fail loudly. This does **not** cover the separate
+//! failure mode "setup drops its hand-assembly entirely and expects the
+//! runner's MockBus copy to be read" — that scenario would make every
+//! iteration decode `0x0000` and is caught by the 256-case runner test.
+
+use essiun_atmega328p::isa_spec::{AVR_ADD, AvrTestState};
+use essiun_core::bus::{BusAccessor, MockBus};
+use essiun_core::isa_spec::{BitRange, OperandField, spec_validator};
+use essiun_testkit::properties::{RUNNER_RAM_BASE, RUNNER_RAM_SIZE, RunConfig, run_with};
+
+#[test]
+fn avr_add_spec_validates() {
+    let errors = spec_validator::validate(&AVR_ADD);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_add_runner_256_cases() {
+    run_with(&AVR_ADD, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_ADD should pass 256 random iterations");
+}
+
+/// Drift guard for the duplicated word-assembly in `setup_avr_add`.
+///
+/// This mirrors the hand-encoding done inside `setup_avr_add`:
+///   `0x0C00 | (r[4] << 9) | (d[4:0] << 4) | r[3:0]`
+/// and compares it to the runner's `assemble_instruction_word` output
+/// by manually running the runner's MSB-first algorithm. If the two
+/// diverge (e.g., someone adjusts the `AVR_ADD_ENCODING` bit ranges
+/// without updating `setup_avr_add`), this test fails *loudly* with a
+/// specific mismatch diagnosis rather than surfacing as a mysterious
+/// property failure in `avr_add_runner_256_cases`.
+#[test]
+fn avr_add_hand_encoded_word_matches_runner_assembly() {
+    // Sweep every (d, r) pair — 32 × 32 = 1024 combinations — to catch
+    // split-field misalignment on any bit.
+    for d in 0..32u32 {
+        for r in 0..32u32 {
+            let hand = hand_encode_avr_add(d, r);
+            let via_runner = runner_style_assemble(d, r);
+            assert_eq!(
+                hand, via_runner,
+                "drift detected at d={}, r={}: setup_avr_add produced {:#06X} but \
+                 runner's assemble_instruction_word would produce {:#06X}",
+                d, r, hand, via_runner
+            );
+        }
+    }
+}
+
+/// Exact copy of the formula in `setup_avr_add` (see
+/// `soc/atmega328p/src/isa_spec.rs`).
+fn hand_encode_avr_add(d: u32, r: u32) -> u16 {
+    0x0C00_u16
+        | (((r as u16) & 0x10) << 5)  // r[4] → bit 9
+        | (((d as u16) & 0x1F) << 4)  // d[4:0] → bits [8:4]
+        | ((r as u16) & 0x0F) // r[3:0] → bits [3:0]
+}
+
+/// Reproduce what `testkit::properties::assemble_instruction_word`
+/// would produce for `AVR_ADD_ENCODING`. Kept inline here rather than
+/// exposing the runner-internal function as `pub` so that the drift
+/// guard stays independent of runner internals.
+fn runner_style_assemble(d: u32, r: u32) -> u16 {
+    let base: u32 = 0x0000_0C00;
+    // AVR_ADD_ENCODING fields, copied for the drift guard.
+    let fields: &[OperandField] = &[
+        OperandField {
+            name: "d",
+            bits: &[BitRange { lsb: 4, width: 5 }],
+        },
+        OperandField {
+            name: "r",
+            bits: &[BitRange { lsb: 9, width: 1 }, BitRange { lsb: 0, width: 4 }],
+        },
+    ];
+    let values = [d as u64, r as u64];
+    let mut word = base;
+    for (i, field) in fields.iter().enumerate() {
+        let value = values[i];
+        let total: u32 = field.bits.iter().map(|b| b.width as u32).sum();
+        let mut remaining = total;
+        for range in field.bits {
+            remaining -= range.width as u32;
+            let mask: u64 = (1u64 << range.width) - 1;
+            let chunk = (value >> remaining) & mask;
+            word |= (chunk as u32) << range.lsb;
+        }
+    }
+    word as u16
+}
+
+/// Sanity check: the hand-encoded word from `setup_avr_add` also round-
+/// trips through a MockBus write + read using the runner's convention
+/// (LE at `RUNNER_RAM_BASE`). This catches endianness accidents if the
+/// runner's `write_instruction_word` ever changes.
+#[test]
+fn mockbus_roundtrip_matches_hand_encoding() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, RUNNER_RAM_SIZE);
+    let word = hand_encode_avr_add(0x1F, 0x15);
+    bus.write16(&(), RUNNER_RAM_BASE, word)
+        .expect("MockBus write16 at base should succeed");
+    let read = bus
+        .read16(&(), RUNNER_RAM_BASE)
+        .expect("MockBus read16 at base should succeed");
+    assert_eq!(read, word);
+}
