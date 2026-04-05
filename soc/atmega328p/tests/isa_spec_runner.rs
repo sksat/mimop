@@ -36,7 +36,9 @@
 //! runner's MockBus copy to be read" — that scenario would make every
 //! iteration decode `0x0000` and is caught by the 256-case runner test.
 
-use essiun_atmega328p::isa_spec::{AVR_ADD, AVR_AND, AVR_EOR, AVR_OR, AVR_SUB, AvrTestState};
+use essiun_atmega328p::isa_spec::{
+    AVR_ADD, AVR_AND, AVR_CP, AVR_EOR, AVR_MOV, AVR_OR, AVR_SUB, AvrTestState,
+};
 use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::{BitRange, OperandField, spec_validator};
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RUNNER_RAM_SIZE, RunConfig, run_with};
@@ -245,5 +247,82 @@ fn avr_eor_or_preserve_c_and_h_from_arbitrary_initial_flags() {
                 )
             });
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// AVR MOV / CP (Phase S-2 Step 6)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn avr_mov_spec_validates() {
+    let errors = spec_validator::validate(&AVR_MOV);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_mov_runner_256_cases() {
+    run_with(&AVR_MOV, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_MOV should pass 256 random iterations");
+}
+
+/// Whole-SREG sweep for MOV: the "SREG entirely unchanged" property
+/// passes trivially when pre.sreg == post.sreg == 0 (default init).
+/// Seed each of the 8 flags individually and verify MOV still passes,
+/// catching a regression where MOV accidentally clears SREG on copy.
+#[test]
+fn avr_mov_preserves_all_sreg_flags() {
+    use essiun_atmega328p::cpu::state::{
+        SREG_C, SREG_H, SREG_I, SREG_N, SREG_S, SREG_T, SREG_V, SREG_Z,
+    };
+    for flag in [
+        SREG_C, SREG_Z, SREG_N, SREG_V, SREG_S, SREG_H, SREG_T, SREG_I,
+    ] {
+        let init = move || {
+            let mut s = AvrTestState::new();
+            s.cpu.set_flag(flag, true);
+            s
+        };
+        run_with(&AVR_MOV, RunConfig { cases: 32 }, init).unwrap_or_else(|e| {
+            panic!(
+                "AVR_MOV failed with only SREG bit {} set: {} ({})",
+                flag, e.property_name, e.detail
+            )
+        });
+    }
+}
+
+#[test]
+fn avr_cp_spec_validates() {
+    let errors = spec_validator::validate(&AVR_CP);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_cp_runner_256_cases() {
+    run_with(&AVR_CP, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_CP should pass 256 random iterations");
+}
+
+/// CP polarity sweep for the "T and I unchanged" property. Default
+/// SREG starts with T=I=0; a bogus "unchanged" check that compares
+/// post=false against pre=false would silently pass. Seed T and/or I
+/// to 1 and re-run 64 cases per combo.
+#[test]
+fn avr_cp_preserves_t_and_i_from_arbitrary_initial_flags() {
+    use essiun_atmega328p::cpu::state::{SREG_I, SREG_T};
+    for (t_init, i_init) in [(false, false), (false, true), (true, false), (true, true)] {
+        let init = move || {
+            let mut s = AvrTestState::new();
+            s.cpu.set_flag(SREG_T, t_init);
+            s.cpu.set_flag(SREG_I, i_init);
+            s
+        };
+        run_with(&AVR_CP, RunConfig { cases: 64 }, init).unwrap_or_else(|e| {
+            panic!(
+                "AVR_CP failed with init (T={}, I={}): {} ({})",
+                t_init, i_init, e.property_name, e.detail
+            )
+        });
     }
 }

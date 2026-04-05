@@ -18,7 +18,7 @@
 
 use essiun_core::isa_spec::spec_validator;
 use essiun_rp2040::cpu::state::CpuState;
-use essiun_rp2040::isa_spec::{ADDS_REG3, ANDS, EORS, ORRS, SUBS_REG3};
+use essiun_rp2040::isa_spec::{ADDS_REG3, ANDS, BICS, CMP, EORS, MVNS, ORRS, SUBS_REG3};
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with};
 
 /// Fresh CPU state with PC pointing into the runner's RAM window and
@@ -144,6 +144,68 @@ fn orrs_runner_256_cases() {
 #[test]
 fn eors_orrs_preserve_c_and_v_from_arbitrary_initial_flags() {
     for spec in [&EORS, &ORRS] {
+        for (c_init, v_init) in [(false, false), (false, true), (true, false), (true, true)] {
+            let init = move || {
+                let mut s = init_rp2040_state();
+                s.reg.apsr.c = c_init;
+                s.reg.apsr.v = v_init;
+                s
+            };
+            run_with(spec, RunConfig { cases: 64 }, init).unwrap_or_else(|e| {
+                panic!(
+                    "{} failed with init (C={}, V={}): {} ({})",
+                    spec.name, c_init, v_init, e.property_name, e.detail
+                )
+            });
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// MVNS / BICS / CMP (Phase S-2 Step 6)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mvns_spec_validates() {
+    let errors = spec_validator::validate(&MVNS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn mvns_runner_256_cases() {
+    run_with(&MVNS, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("MVNS should pass 256 random iterations");
+}
+
+#[test]
+fn bics_spec_validates() {
+    let errors = spec_validator::validate(&BICS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn bics_runner_256_cases() {
+    run_with(&BICS, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("BICS should pass 256 random iterations");
+}
+
+#[test]
+fn cmp_spec_validates() {
+    let errors = spec_validator::validate(&CMP);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn cmp_runner_256_cases() {
+    run_with(&CMP, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("CMP should pass 256 random iterations");
+}
+
+/// Shared polarity sweep for the new C/V-unchanged specs (MVNS, BICS).
+/// CMP fully owns all four flags so it doesn't need a polarity sweep.
+#[test]
+fn mvns_bics_preserve_c_and_v_from_arbitrary_initial_flags() {
+    for spec in [&MVNS, &BICS] {
         for (c_init, v_init) in [(false, false), (false, true), (true, false), (true, true)] {
             let init = move || {
                 let mut s = init_rp2040_state();

@@ -39,7 +39,9 @@ use essiun_core::isa_spec::{
 use crate::bus::{Atmega328pBus, AvrBusCtx};
 use crate::cpu::decode::{Decoded, decode};
 use crate::cpu::execute::execute;
-use crate::cpu::state::{AvrCpuState, SREG_C, SREG_H, SREG_N, SREG_S, SREG_V, SREG_Z};
+use crate::cpu::state::{
+    AvrCpuState, SREG_C, SREG_H, SREG_I, SREG_N, SREG_S, SREG_T, SREG_V, SREG_Z,
+};
 
 // ---------------------------------------------------------------------------
 // AvrTestState: SoC-chosen `S` that wraps CpuState + flash + bus
@@ -1235,4 +1237,352 @@ pub const AVR_OR: InstructionSpec<AvrTestState> = InstructionSpec {
     setup: setup_avr_or,
     execute: avr_execute_rd_rr,
     properties: AVR_OR_PROPERTIES,
+};
+
+// ---------------------------------------------------------------------------
+// AVR `MOV Rd, Rr` — Phase S-2 Step 6 (register copy, no flag effect)
+// ---------------------------------------------------------------------------
+//
+// Encoding: `0010 11rd dddd rrrr` → 0x2C00 base. Operation: `Rd ← Rr`.
+// **No SREG flag is touched** — this is the first AVR spec with a
+// whole-SREG "unchanged" property. The property shape is a single
+// equality check on the entire SREG byte rather than 8 per-flag
+// properties, matching the datasheet's concise "flags: not affected"
+// specification.
+
+fn setup_avr_mov(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    avr_setup_rd_rr(state, ops, 0x2C00);
+}
+
+fn prop_mov_result(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    if post.cpu.r[d] == pre.cpu.r[r] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR MOV result mismatch (Rd != pre.Rr)"))
+    }
+}
+
+fn prop_mov_sreg_unchanged(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.cpu.sreg == pre.cpu.sreg {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "AVR MOV modified SREG (all 8 flags must be unchanged)",
+        ))
+    }
+}
+
+fn prop_mov_pc_advance(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.cpu.pc == pre.cpu.pc.wrapping_add(1) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR MOV PC did not advance by 1 word"))
+    }
+}
+
+const AVR_MOV_ENCODING: Encoding = Encoding {
+    base: 0x0000_2C00,
+    width: 2,
+    operand_fields: &[
+        OperandField {
+            name: "d",
+            bits: &[BitRange { lsb: 4, width: 5 }],
+        },
+        OperandField {
+            name: "r",
+            bits: &[BitRange { lsb: 9, width: 1 }, BitRange { lsb: 0, width: 4 }],
+        },
+    ],
+};
+
+const AVR_MOV_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "r",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_Rr",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+const AVR_MOV_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "result == pre.Rr",
+        check: prop_mov_result,
+    },
+    Property {
+        name: "SREG entirely unchanged (all 8 flags)",
+        check: prop_mov_sreg_unchanged,
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: prop_mov_pc_advance,
+    },
+];
+
+/// ATmega328P `MOV Rd, Rr` specification.
+pub const AVR_MOV: InstructionSpec<AvrTestState> = InstructionSpec {
+    name: "AVR MOV (Rd, Rr)",
+    encoding: AVR_MOV_ENCODING,
+    operands: AVR_MOV_OPERANDS,
+    setup: setup_avr_mov,
+    execute: avr_execute_rd_rr,
+    properties: AVR_MOV_PROPERTIES,
+};
+
+// ---------------------------------------------------------------------------
+// AVR `CP Rd, Rr` — Phase S-2 Step 6 (flag-only compare)
+// ---------------------------------------------------------------------------
+//
+// Encoding: `0001 01rd dddd rrrr` → 0x1400 base. Operation: compute
+// `Rd - Rr` and update H/S/V/N/Z/C flags **without writing the
+// result**. Shares [`sub_with_borrow_u8`] + [`half_borrow_sub_u8`]
+// with AVR SUB for the reference formulas; the only differences are
+// (a) no register writeback, (b) C uses AVR's "borrow happened"
+// convention (same as SUB), and (c) the spec explicitly asserts both
+// `r[d]` and `r[r]` are unchanged — the latter only fails if there's
+// an impl bug.
+
+fn setup_avr_cp(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    avr_setup_rd_rr(state, ops, 0x1400);
+}
+
+fn prop_cp_rd_unchanged(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    if post.cpu.r[d] == pre.cpu.r[d] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR CP must not write Rd (flag-only op)"))
+    }
+}
+
+fn prop_cp_rr_unchanged(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let r = ops[1] as usize;
+    if post.cpu.r[r] == pre.cpu.r[r] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR CP must not write Rr (flag-only op)"))
+    }
+}
+
+fn prop_cp_flag_z(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let (result, _, _) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], false);
+    let (_, z) = nz_u8(result);
+    if post.cpu.flag(SREG_Z) == z {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR CP Z flag mismatch"))
+    }
+}
+
+fn prop_cp_flag_n(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let (result, _, _) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], false);
+    let (n, _) = nz_u8(result);
+    if post.cpu.flag(SREG_N) == n {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR CP N flag mismatch"))
+    }
+}
+
+fn prop_cp_flag_c(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let (_, borrow, _) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], false);
+    if post.cpu.flag(SREG_C) == borrow {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "AVR CP C flag mismatch (AVR C=1 means borrow)",
+        ))
+    }
+}
+
+fn prop_cp_flag_v(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let (_, _, overflow) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], false);
+    if post.cpu.flag(SREG_V) == overflow {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR CP V flag mismatch"))
+    }
+}
+
+fn prop_cp_flag_h(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let rd = pre.cpu.r[d];
+    let rr = pre.cpu.r[r];
+    let (result, _, _) = sub_with_borrow_u8(rd, rr, false);
+    let expected_h = half_borrow_sub_u8(rd, rr, result);
+    if post.cpu.flag(SREG_H) == expected_h {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR CP H flag mismatch"))
+    }
+}
+
+fn prop_cp_flag_s(
+    _pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    let expected_s = post.cpu.flag(SREG_N) ^ post.cpu.flag(SREG_V);
+    if post.cpu.flag(SREG_S) == expected_s {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR CP S flag mismatch (S != N XOR V)"))
+    }
+}
+
+fn prop_cp_t_i_unchanged(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    // T and I flags should never be touched by compare/arithmetic ops.
+    if post.cpu.flag(SREG_T) == pre.cpu.flag(SREG_T)
+        && post.cpu.flag(SREG_I) == pre.cpu.flag(SREG_I)
+    {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "AVR CP modified SREG.T or SREG.I (should be unchanged)",
+        ))
+    }
+}
+
+fn prop_cp_pc_advance(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.cpu.pc == pre.cpu.pc.wrapping_add(1) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR CP PC did not advance by 1 word"))
+    }
+}
+
+const AVR_CP_ENCODING: Encoding = Encoding {
+    base: 0x0000_1400,
+    width: 2,
+    operand_fields: &[
+        OperandField {
+            name: "d",
+            bits: &[BitRange { lsb: 4, width: 5 }],
+        },
+        OperandField {
+            name: "r",
+            bits: &[BitRange { lsb: 9, width: 1 }, BitRange { lsb: 0, width: 4 }],
+        },
+    ],
+};
+
+const AVR_CP_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "r",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_Rr",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+const AVR_CP_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "Rd unchanged (flag-only op)",
+        check: prop_cp_rd_unchanged,
+    },
+    Property {
+        name: "Rr unchanged (flag-only op)",
+        check: prop_cp_rr_unchanged,
+    },
+    Property {
+        name: "Z flag",
+        check: prop_cp_flag_z,
+    },
+    Property {
+        name: "N flag",
+        check: prop_cp_flag_n,
+    },
+    Property {
+        name: "C flag (AVR convention: 1 = borrow)",
+        check: prop_cp_flag_c,
+    },
+    Property {
+        name: "V flag",
+        check: prop_cp_flag_v,
+    },
+    Property {
+        name: "H flag (half-borrow)",
+        check: prop_cp_flag_h,
+    },
+    Property {
+        name: "S flag (S == N XOR V)",
+        check: prop_cp_flag_s,
+    },
+    Property {
+        name: "T and I flags unchanged",
+        check: prop_cp_t_i_unchanged,
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: prop_cp_pc_advance,
+    },
+];
+
+/// ATmega328P `CP Rd, Rr` (flag-only compare) specification.
+pub const AVR_CP: InstructionSpec<AvrTestState> = InstructionSpec {
+    name: "AVR CP (Rd, Rr)",
+    encoding: AVR_CP_ENCODING,
+    operands: AVR_CP_OPERANDS,
+    setup: setup_avr_cp,
+    execute: avr_execute_rd_rr,
+    properties: AVR_CP_PROPERTIES,
 };
