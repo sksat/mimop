@@ -4,5 +4,6 @@
 //! See DESIGN.md §10.9 for architecture overview.
 
 pub mod cpu;
+pub mod isa_spec;
 pub mod system;
 pub mod uart;

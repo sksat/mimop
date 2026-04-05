@@ -763,7 +763,12 @@ v1 では以下に限定する。
 - 最終 GPIO 出力
 - UART TX 出力
 
-将来、Event / TraceDiff ベースの fixture 駆動チェックに移行する予定であり、CLI 固有の期待値 DSL を過度に拡張しない。
+Phase S-3 では §13.7 Layer 2 の assertion expression DSL を導入し、CLI の `--assert <expr>` / `--fixture <path>` として共通化する。`r0 == 42 && memory_u32[0x20001000] == 0xDEADBEEF && !halted` のような Rust-like 式で任意の状態条件を検証できるようにする。CLI 固有の独自 DSL は作らず、`core/src/assert_dsl/` を test runner / CLI / 将来の Phase G backend で共有する。
+
+既存 `--expect-reg r0=42` 形式 (v1) は Phase S-3 で廃止し、`--assert 'r0 == 42'` へ完全移行する。互換シムは用意しない (v1 の利用はプロジェクト内 CI と手元スクリプトに限定され、単純な文字列置換で移行可能なため)。既存 `soc/rp2040/tests/e2e.rs` の test scope の扱いは以下:
+
+- **CPU 系テスト (約 60 件)**: TOML fixture 駆動で CPU 命令単位を検証しているものは Phase S-4 で Layer 1 IR spec に並列運用で移行する (TOML 自体は物理移動せず、IR spec の validator test として取り込む)。
+- **Firmware 系テスト (20〜30 件)**: 実 firmware を流して結合動作を検証しているものは Phase S-3 以降に assertion DSL ベースの fixture に手動で書き換える (ツール化しない)。書き換えは e2e.rs から fixture ファイルへの外出しになるため、test 数のカウントは減るが coverage は増える想定。
 
 ### 11.5 実装方針
 
@@ -846,11 +851,13 @@ Property Based Test は、エミュレータのような状態機械に特に有
 - 重要事項: 生成器はドメイン制約付きで手作りする。最大命令数、最大イベント数、最大仮想時間を必ず持つ。
 - 運用: 反例は最小化し、そのまま通常の fixture に昇格させる。
 
+CPU 命令意味論については、Phase S で axiomatic property-based spec 基盤を導入する (§13.7)。命令ごとの性質を `InstructionSpec<S>` IR として宣言し、proptest が網羅的に検証する形に移行する。
+
 ### 13.4 テスト fixture フォーマット
 
 テスト fixture はハイブリッド方式で管理する。テスト層によって記述の性質が異なるため、無理に統一 DSL を作らず、共通部分だけを揃える。
 
-- CPU 命令テスト: 外部データファイルで記述する。初期レジスタ状態、メモリ内容、実行する命令、期待されるレジスタ・フラグ・メモリの変化を宣言的に書く。AI Agent が大量のテストケースを自動生成しやすい形式とする。具体的なフォーマットは Phase A で決定する。
+- CPU 命令テスト: Phase A では外部 TOML データファイルで記述する (初期レジスタ状態、メモリ内容、実行する命令、期待されるレジスタ・フラグ・メモリの変化を宣言的に書く)。Phase S では §13.7 の axiomatic property-based spec に並列運用で移行する。性質 (`Property<S>`) は人間が手書きし、既存 TOML は「性質を validator するための具体例 (regression)」として取り込む。TOML ファイル自体は物理的に移動せず、既存の位置のまま参照される。
 - ペリフェラル契約テスト以上: Rust マクロベースで記述する。proptest との統合、型安全性、IDE の補完を活用する。
 - 統合テスト: 小さな ELF バイナリと、期待 trace (UART 出力、GPIO 遷移等) を記述したデータファイルの組み合わせで構成する。
 
@@ -870,6 +877,106 @@ Property Based Test は、エミュレータのような状態機械に特に有
 - QEMU qtest 的な、CPU を介さずデバイスを叩ける契約テスト。
 - 小さな firmware fixture を CI で回す、エミュレータ統合テスト。
 - 実機 Pico との HIL 比較。最低限 UART、メモリダンプ、ブレークポイント到達を比較する。
+
+### 13.7 Axiomatic property-based spec (Phase S)
+
+Phase A で導入した TOML ベースの CPU 命令 fixture は宣言的だが、実質「don't-care 付き固定値 fixture」であり、proptest と統合されていない。複数命令シーケンス、範囲制約、関係式といった「真の property-based test」の表現力がなく、AVR 拡張も難しい。この限界を超えるため、Phase S で **axiomatic property-based spec 基盤** を導入する。
+
+**思想**: 仕様とは「人間が読めて論理的にレビューできる性質 (property) の集合」である。命令ごとに満たすべき性質を宣言的に書き、proptest が実装を網羅的に検証する構造にする。SAIL/ASL の思想 (仕様と実装の分離、ビットベクトルを第一級型、forall property) を取り込むが、ツール自体は採用しない。長期的に Coq/Lean/Sail へのエクスポート経路を残せるよう、性質は pure closure + 外部状態非依存の規律で書く。
+
+#### 2 レイヤー構成
+
+- **Layer 1: Instruction-level property spec** — 命令単位の意味論を「性質の list」として宣言。各命令について `InstructionSpec<S>` データ構造 (IR) に性質を列挙し、runner が proptest で全命令ランダム検証する。性質そのもの (`Property<S>`) は人間が ISA リファレンスを読んで手書きする。既存 TOML fixture は「性質を validator するための具体例 (regression)」として取り込み、三方比較 (impl result / TOML expected / 性質 set) で書き漏らしを検出する。
+- **Layer 2: Firmware signature-based assertion** — firmware 実行後の状態に対して assertion expression DSL で結合的性質を検証する。riscof 風 signature test を assertion DSL で一般化した形。CLI の `--assert <expr>` と fixture ファイルで共有する。
+
+両レイヤーは独立だが、同じ思想 (性質集合 = 仕様) と共通 primitive (`bv::*` 計算ヘルパー) を共有する。
+
+#### Layer 1 の 3 層構造 (Syntax / IR / Backend)
+
+```
+ ┌──────────────────────────┐
+ │ Syntax (.spec DSL)       │  ← 将来検討 (Phase S の scope 外)
+ └──────────┬───────────────┘
+            │ parser
+            ▼
+ ┌──────────────────────────┐
+ │ IR: InstructionSpec<S>   │  ← Rust データ構造、単体で validate 可能
+ └──────────┬───────────────┘
+            │
+   ┌────────┼────────┐
+   ▼        ▼        ▼
+ runner  doc抽出  validator
+ (proptest)
+```
+
+IR を主役とし、syntax と backend は IR からの写像に過ぎない。Phase S では Rust IR を直接書く (命令ごとの `pub fn adds_reg3() -> InstructionSpec<S>`)。マクロはあくまで optional なコード生成手段。`.spec` syntax DSL は S-4/S-5 で 100+ 命令書いてから設計上の pain point が集まった段階で別途検討する (Phase S の goal には含めない)。同様に Sail/Coq exporter も Phase S の scope 外 (後述)。
+
+#### Crate 配置
+
+- `core/src/isa_spec/` — IR framework (`InstructionSpec<S>`, `Property<S>`, `Encoding`, `OperandDef`, `CpuSnapshot` trait, `bv::*`, spec_validator)。ISA 非依存。`InstructionSpec<S>` の型パラメータ `S` は `CpuSnapshot` trait bound を持ち、runner が pre-state / post-state を読み取り専用 snapshot として扱うためのインターフェイスを提供する (レジスタ / フラグ / 指定メモリ領域の抽出のみ)。execute path は一切これを経由せず、生 `CpuState` / `AvrCpuState` 等を使い続ける (二重化)。`.spec` syntax parser は Phase S では実装しない。WASM build は feature gate で opt-out 可能とするため、WASM runtime からの動的参照は保証しない (native runtime / test build でのみ参照)。
+- `core/src/assert_dsl/` — Layer 2 assertion expression DSL (lexer / parser / AST / evaluator)。CLI、Layer 2 test runner、将来の Phase G backend で共有する小さい Rust-like 式言語。
+- `soc/<arch>/src/isa_spec/` — 各 SoC の命令仕様データ (`pub fn adds_reg3() -> InstructionSpec<CpuState>` 等)。本体の一部として production build に含める (rodata に静的配置)。
+- `testkit/src/properties/runner.rs` — proptest 統合 runner (proptest に依存するので core ではなく testkit に置く)。
+- `soc/<arch>/tests/properties/` — 薄い test wrapper (`#[test] fn property_adds_reg3() { runner::run(&adds_reg3(), 256); }`)。
+
+#### Bus 抽象化と execute 規約差の吸収 (S-0 で確定すべき論点)
+
+既存コードベースには IR が吸収すべき 2 種類のアーキ差がある。これは `InstructionSpec<S>` API を凍結する前に S-0 で必ず解決する。
+
+**Bus `Ctx` 型の差**: `core/src/bus.rs` の `BusAccessor<Ctx>` trait は SoC ごとに異なる context 型を要求する (RP2040: `Ctx = MasterId` (3 variant enum: `Cpu0`/`Cpu1`/`Dma`)、AVR: `Ctx = AvrBusCtx` (ZST struct)、RP2350: 現状は `()` (unit type) を仮用、Phase R-2 以降 SystemBus 実装時に独自 ctx 型を確定)。`InstructionSpec<S>` runner が `execute` を呼ぶには、`S` (CPU state) だけでなく bus ctx の扱いも決める必要がある。S-0 で次のいずれかを選択する:
+
+1. **MockBus 固定** (第一候補): Layer 1 runner は命令単位の pure behavior のみ検証すればよく、bus ctx 依存の命令 (SIO、ArbitratedBus 固有の競合等) は Layer 1 から除外する。除外命令リストは S-0 で棚卸しする。`core/src/bus.rs` の `impl<Ctx> BusAccessor<Ctx> for MockBus` は既に任意 Ctx を blanket 実装しているため、runner 側は SoC ごとに軽量な context 値 (`MasterId::Cpu0`、`AvrBusCtx`、`()` 等) を渡すだけで済み、noop ラッパーの追加実装は不要。
+2. **`InstructionSpec<S, C>` の 2 パラメータ化**: runner も `<S, C>` を取る。表現力は上がるが、ISA 横断の共通 helper が書きにくくなる。
+3. **`CpuExecutor` trait + type erasure**: 性能影響があり、`&'static [Property]` + fn pointer の規律と整合しないため非推奨。
+
+**Execute 規約の差**: 3 ISA の CPU execute API は以下のように異なる:
+
+| 項目 | RP2040 (`soc/rp2040/src/cpu/execute.rs`) | RP2350 (`soc/rp2350/src/cpu/execute.rs`) | AVR (`soc/atmega328p/src/cpu/execute.rs`) |
+|---|---|---|---|
+| シグネチャ | `execute_one(state, bus, ctx)` 内部で fetch+decode | `execute_one(state, bus, ctx)` 内部で fetch+decode | `execute(cpu, bus, ctx, flash, insn)` 呼び出し側が decode |
+| 命令幅 | 16bit 固定 | 16/32bit 動的 (Thumb-2) | 16/32bit (LPM/CALL/JMP 等) |
+| IT block | なし | あり (state に `itstate` 保持) | なし |
+| PC advance | execute 内部 | execute 内部 | 呼び出し側が execute 前に advance |
+| 戻り値 | `Result<(), CpuError>` | `Result<(), CpuError>` | `Result<ExecResult { cycles, skip_next }, BusError>` |
+| Flash 参照 | 不要 | 不要 | LPM 等のため `&[u8]` 必須 |
+| Skip 命令 | 存在しない | 存在しない | CPSE/SBRC/SBRS/SBIC/SBIS の `skip_next` フラグ表現 |
+
+RP2350 は RP2040 と同型シグネチャだが、Thumb-2 の 32bit エンコーディングと IT block 状態が加わる。AVR は全く別系統 (呼び出し側で fetch+decode+PC advance、戻り値に cycles/skip_next、flash 引数必須)。
+
+S-0 の 3 命令ハンドコード (ADDS reg3 / UXTB / AVR ADD) の主目的は「1 つの `InstructionSpec<S>` IR で 3 者を表現できることを紙上証明する」ことである。`Property<S>::check` が `ExecResult` 相当の情報 (cycles, skip_next) にアクセスできる必要があるか、`SetupFn<S>` に flash buffer を渡す機構が要るか、を明らかにする。紙上証明に失敗した場合の fallback として以下も S-0 の deliverable に含める:
+
+- (a) `InstructionSpec<S>` を SoC ごとに分岐 (ISA 共通 helper は最小化)
+- (b) `Executor<S>` trait を噛ませ、ISA ごとに「命令を pre-state に注入して post-state を得る」共通インターフェイスを提供する (type erasure なしで静的ディスパッチ可能な形を探る)
+
+いずれに転んでも、既存 hot path の `execute_one` / `execute` のシグネチャは絶対に変更しない。
+
+#### 性能保証
+
+この基盤の導入でエミュレーション速度を劣化させてはいけない。規律:
+
+- 命令 spec data は `const FOO: &[Property] = &[...];` 形式の静的配列 + `fn` pointer 型 (例: `fn(&S, &S, &[BitVec]) -> Result<(), PropFailure>`) で構成する。`fn` pointer 型は環境を capture する closure を型レベルで拒否する (non-capturing closure は function pointer に coerce されるため値としては同等)。`const`/`static` により rodata 配置を保証し、runtime での Vec 構築は code review で禁止する。`SetupFn<S>` も同様。
+- `CpuSnapshot` trait は execute path で絶対に使わない。`execute_one(&mut CpuState, ...)` の既存 hot path は一切変更しない。
+- assertion DSL parser は起動時 1 回のみ動き、AST を再利用する (毎命令でパースしない)。
+- WASM ビルドは feature gate (`isa_spec`, `assert_dsl`) で opt-out 可能にする。
+- CI gate は既存 `soc/rp2040/tests/perf_regression.rs` の 2 層構造 (ratio-based + absolute floor in steps/sec) を再利用する。Phase S では以下を gate とする: (a) NOP loop baseline の absolute value を既存値から下げない、(b) blink_simple の min_ratio 0.45、pio_blink 0.08、timer_irq 0.40、dualcore_contention 0.003 等の既存 ratio 下限を一切下げない、(c) absolute floor (blink_simple 30 Msps、pio_blink 7 Msps、dualcore_contention 300 ksps 等) を既存値から下げない。既存 criterion benchmark (`soc/rp2040/benches/step.rs` の `blink_simple` / `store42` / `blink_simple_10k` / `blink_simple_100k`) は人間レビュー用の補助指標で、Phase S-0 で σ を測定して `mean − 2σ` を目安下限とする (CI gate ではなく警告レベル)。
+
+#### 既存資産の扱い
+
+- **既存 TOML fixture (RP2040: 64 cases、RP2350: 220 cases、2026-04-05 時点、`[[test]]` エントリ数)** について: 固定値 fixture 数件から `forall a b: ADDS の結果は a.wrapping_add(b)` のような一般則を復元することは情報論的に不可能 (具体例から forall 式への逆推論はできない)。したがって「性質そのもの (`Property<S>`)」は全件手動で書く必要がある。`migrate_cpu_toml.rs` の役割は限定的で、「TOML の初期状態 + 期待値ペアを、Layer 1 IR spec に対する validator test (IR spec を満たすことを具体ケースで確認する regression) として自動取り込みするコンバータ」とする。これにより既存 TOML の「人間が ARM reference manual を読んで書いた expected」情報は捨てずに保持し、Layer 1 IR spec の書き漏らしを三方比較で検出する素材として残る。TOML ファイル自体は物理的に移動せず、既存の位置 (`soc/rp2040/tests/fixtures/cpu/`、`soc/rp2350/tests/fixtures/cpu/`) のままで参照される。
+- **既存 firmware integration test (`soc/rp2040/tests/e2e.rs` の 88 tests のうち firmware 系 20-30 個)** は並列運用し、Phase S-3 以降に assertion DSL ベースの fixture に手動で書き換える (ツール化しない)。
+- **既存手書き PBT (`soc/rp2040/tests/cpu_pbt.rs` 439 行、`soc/atmega328p/tests/cpu_pbt.rs` 819 行、2026-04-05 時点)** は Phase S-1/S-5 で Layer 1 IR に段階移植し、最終的に削除する。特に AVR cpu_pbt.rs のトップレベル 11 モジュール (`decoder`/`arithmetic`/`logic`/`data_transfer`/`bit_ops`/`wide_arith`/`displacement`/`pointer_ldst`/`branch`/`skip`/`lpm`) は Phase S-5 の主要作業対象。
+
+#### 将来の formal tool 連携 (Phase S の scope 外)
+
+Phase S 自体は proptest 統合までで完結する。exporter や formal tool 連携は Phase S の直接の goal ではない。
+
+性質を pure function (`&'static [Property]` + fn pointer) で書く規律には、proptest 以外の formal tool (Kani, Creusot, Prusti 等の Rust-native 検証ツール) への転用可能性を広げる副次効果がある。しかし Coq / Lean / SAIL / ASL といった外部 proof assistant / ISA DSL へのエクスポートは、以下の理由で Phase S の範囲外とする:
+
+- `u32::wrapping_*` 等の Rust 意味論を Coq `Prop` や SAIL のビットベクトルにマップするには、それ自体で別プロジェクト規模のメタモデル構築が必要。表層 AST (`syn::Expr`) の変換だけでは semantic-preserving にならない。
+- exporter 1 つあたりの作業量は「足場」では収まらない。これを Phase S に含めると scope crash する。
+- SAIL/ASL のツールチェインは採用しないという原則 (§13.7 冒頭) とも矛盾する。
+
+もし本格的な formal verification が必要になった段階で、Phase S とは別に「Phase Formal」を切って検討する。Phase S-1 以降の pure function 規律は「将来の選択肢を完全に潰さない」程度の意味合いとする。Phase S-6 の「exporter 足場」も、現実的には doc 抽出 (HTML/Markdown) と Rust 型レベルでの spec validator 強化に留める想定。
 
 ## 14. 実装フェーズ案
 
@@ -902,6 +1009,15 @@ RP2350 系 (RP2040/AVR と並行可能):
   R-3 (RISC-V SoC: mixed-core, litmus test) ← R-1.5, R-2
   R-4 (拡張ペリフェラル: PIO x3, DMA 16ch, FPU, HSTX, コプロセッサ) ← R-2
   R-5 (セキュリティ: TrustZone, MPU, OTP, ブート ROM) ← R-2
+
+Phase S (axiomatic property-based spec、§13.7、S-0/S-1 は全系と並行可能):
+  S-0 (API 設計 + 3 命令紙上設計 + benchmark baseline) ← A
+  S-1 (Layer 1 IR 基盤 + ADDS PoC + 性能検証) ← S-0, B
+  S-2 (3 ISA 基本命令セット: Thumb-16 / Thumb-2 / AVR) ← S-1, AVR-1, R-1
+  S-3 (Layer 2 assertion expression DSL + CLI 統合) ← S-0 [S-1 と並行、先行推奨]
+  S-4 (CpuState schema + RP2040/RP2350 網羅) ← S-2
+  S-5 (AVR 全命令 + cpu_pbt.rs 移植) ← S-2, AVR-2
+  S-6 (整理、spec validator 強化、doc 抽出) ← S-4, S-5
 ```
 
 ### 14.2 完了済みフェーズ
@@ -941,6 +1057,13 @@ RP2350 系 (RP2040/AVR と並行可能):
 | R-3 | RISC-V SoC + mixed-core: Hazard3 接続、IRQ 配線、SoC contract test (混在 ISA litmus) | R-1.5, R-2 | R-4 |
 | R-4 | 拡張ペリフェラル: PIO x3 (新命令)、DMA 16ch、FPU、HSTX、GPIOC/DCP/RCP 完全実装 | R-2 | R-5 |
 | R-5 | セキュリティ: TrustZone、MPU、OTP、ブート ROM | R-2 | |
+| S-0 | axiomatic spec API 設計: `InstructionSpec<S>`/`Property<S>`/`Encoding`/`OperandDef`/`CpuSnapshot` trait/`bv::*` の紙上設計、3 命令 (ADDS reg3 / UXTB / AVR ADD) のハンドコード、criterion baseline + noise floor (σ) 測定 | A | 全 Phase S サブ |
+| S-1 | Layer 1 IR 基盤実装 + ADDS reg3 PoC: `core/src/isa_spec/`、`testkit/src/properties/runner.rs`、spec_validator、proptest 統合。RP2040 手書き PBT (cpu_pbt.rs) の ADDS 相当を Layer 1 に移植して性能検証 | S-0, B | S-2, S-3 |
+| S-2 | 3 ISA 基本命令セット: RP2040 Thumb-16 / RP2350 Thumb-2 / ATmega328P AVR の各代表命令 20〜30 個を Layer 1 IR で記述 | S-1, AVR-1, R-1 | S-3, S-4, S-5 |
+| S-3 | Layer 2 assertion expression DSL: `core/src/assert_dsl/` (lexer/parser/AST/evaluator)、CLI `--assert`/`--fixture` 統合、既存 `--expect-reg` の廃止・移行、firmware test の書き換え PoC。**S-1 に依存しないため S-0 完了直後に着手可能、S-1 と並行もしくは先行で進める** | S-0 | S-1, S-2, S-4 |
+| S-4 | CpuState schema リファクタ (Encoding 検証の self-consistency 強化) + RP2040/RP2350 の全 CPU 命令網羅、既存 TOML fixture の半自動移行 | S-2 | S-6 |
+| S-5 | AVR 全命令 + `soc/atmega328p/tests/cpu_pbt.rs` (819 行、11 モジュール) の Layer 1 IR 移植・削除 | S-2, AVR-2 | S-6 |
+| S-6 | 整理、spec validator 強化、doc 抽出 (HTML/Markdown)、開発者 guide。Coq/Lean/Sail exporter は scope 外 (Phase Formal で将来検討) | S-4, S-5 | |
 
 ### 14.5 Phase G サブフェーズ
 
@@ -971,6 +1094,7 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 - AVR-0 は RP2040 フェーズと並行して着手可能。core/ のリファクタリングは既存テストを通すことを前提とする。
 - AVR-1 ～ AVR-5 は RP2040 の F/P/G/W と完全に並行可能。AVR 系と RP2040 系は独立して進められる。
 - AVR-3 のフロントエンド統合は Phase W (Web UI) の進捗に依存する。CLI 統合は W に非依存。
+- Phase S (axiomatic property-based spec、§13.7) は Phase A の拡張であり、S-0/S-1/S-3 は全系 (RP2040/RP2350/AVR) と並行可能。S-2 以降は各 ISA 実装 (B/R-1/AVR-1) のクリティカルパスに従属する。S-0 は紙上設計 + benchmark baseline のみで、コード追加なし。**S-3 (Layer 2 assert DSL) は S-1 に依存しないため、S-0 完了直後に着手可能。目的と実装が明確で独立性が高く、先行実施を推奨する**。S-3 完了後に S-1 (Layer 1 runner) に進むことで、S-1 実装中の Layer 1 runner が Layer 2 assert DSL を直接使えるメリットもある。性能劣化を絶対に起こさないため、S-1 で既存 `soc/rp2040/tests/perf_regression.rs` の 2 層 gate (ratio 下限 + absolute floor in steps/sec) を既存値から一切下げないことを CI gate とする (詳細は §13.7 性能保証)。
 
 重要なのは、性能最適化より先に、正しさを検証できるループを閉じることである。テスト基盤が整えば、AI Agent による実装も小さな差分に分解しやすくなる。
 
@@ -1032,16 +1156,59 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 - Cortex-M33 は M0+ デコーダの拡張ではなく新規実装とする (Thumb-2 の 32bit エンコーディング空間が根本的に異なるため)。
 - Hazard3 RISC-V の検証には riscv-tests、riscv-arch-test、および OSS の Hazard3 Verilog シミュレーション (optional) を活用する。
 - TrustZone/MPU は初期スタブとし、必要になった段階で実装する。カスタムコプロセッサ (GPIOC/DCP/RCP) は最小 stub から段階的に実装する。
+- CPU 命令テストの第二世代基盤として Phase S で axiomatic property-based spec を導入する (§13.7)。性質 (`Property<S>`) は人間が ISA リファレンスを読んで手書きする (固定値 fixture からの一般則復元は情報論的に不能なので自動化しない)。Phase A で固めた TOML fixture は物理的に動かさず、「性質を validator するための具体例 (regression)」として取り込み、三方比較 (impl result / TOML expected / 性質 set) の素材として残す。SAIL/ASL のツールチェイン自体は採用せず、思想 (性質集合 = 仕様、pure function、forall property) のみを取り込む。
+- Layer 1 (命令仕様) は Rust IR (`InstructionSpec<S>`) を主役とし、命令ごとに `pub fn adds_reg3() -> InstructionSpec<S>` を Rust で直接書く。`.spec` syntax DSL は Phase S の scope 外 (S-4/S-5 で pain point が集まってから別途検討)。マクロは optional なコード生成手段。
+- Layer 2 (firmware assertion) は Rust-like expression DSL (`core/src/assert_dsl/`) を CLI・test runner・将来の Phase G backend で共有する。CLI 固有の独自 DSL は作らない。既存 `--expect-reg r0=42` は Phase S-3 で廃止し `--assert 'r0 == 42'` に完全移行する (互換シムなし、文字列置換で移行)。Layer 2 は runtime パーサを要するため Layer 1 の Rust embedded アプローチ (§13.7 C) では対応不可で、独自式言語 (同 D) 一択となる。Layer 1 と Layer 2 は DSL の設計問題として独立。
+- Phase S の全体を通じてエミュレーション速度を劣化させないことを絶対条件とする。`CpuSnapshot` trait は execute path で使わず、spec data は `const FOO: &[Property] = &[...];` + `fn` pointer 型 (環境 capture を型レベルで拒否、non-capturing closure の coerce は許容) で rodata に配置し、runtime での Vec 構築禁止は code review で担保する (型 + code review の 2 段)。WASM ビルドは feature gate (`isa_spec`, `assert_dsl`) で opt-out 可能にする。CI gate は既存 `soc/rp2040/tests/perf_regression.rs` の 2 層構造 (ratio 下限 + absolute floor in steps/sec) を既存値から一切下げないことで担保し、criterion σ は人間レビュー用の補助指標とする。
+- Phase S は proptest 統合までで完結する。Coq/Lean/SAIL/ASL への exporter は Phase S の scope 外とし、本格的な formal verification が必要になった段階で別 Phase (Phase Formal) を切って検討する。pure function 規律は Kani/Creusot 等の Rust-native formal tool への転用可能性を広げる副次効果にとどめる。
 
 ## 17. 次のアクション
 
-以下は Phase A に相当する、最初に着手すべき項目である。
+Phase A に相当する初期項目 (TOML fixture フォーマット、仮想時間 harness、trace recorder、決定性リプレイ基盤、ペリフェラル契約テスト用マクロ、`BusAccessor` API、ARM Cortex-M0+ 基本命令の TOML fixture) は Phase A で完了済み。Phase S-0 (API 紙上設計 + 3 命令 hand-coded specs + 除外命令リスト + criterion baseline) も完了済み。
 
-- CPU 命令テスト用の外部データファイルフォーマットを決定する。
-- 仮想時間付き test harness を実装する。
-- trace recorder と決定性リプレイ基盤を実装する。
-- ペリフェラル契約テスト用の Rust マクロを設計する。
-- BusAccessor trait の API を設計する。
-- CPU 命令テスト (ARM Cortex-M0+ の基本命令) を外部データファイルで書き始める。
+現時点の次のアクションは **Phase S-3 (Layer 2 assertion expression DSL)** を S-1 より先行して実施すること。S-3 は S-1 (Layer 1 runner 実装) に依存せず、目的と実装が明確 (CLI `--assert` / fixture 駆動 test) なため、独立に短期間で完了できる。S-3 完了後に S-1 Layer 1 runner 実装に入ると、Layer 1 runner 側で property 失敗時の counter-example format に assert DSL evaluator を再利用できる副次的メリットもある。S-3 の deliverable は以下:
 
-テスト基盤が整った段階で Phase B (CPU コア、SimpleBus、メモリマップ、UART、タイマ、SIO、クロックスタブ) の実装に進む。
+**S-3 A. Lexer / Parser / AST**
+- `core/src/assert_dsl/` 配下に `lexer.rs` / `parser.rs` を追加。既存 `core/src/assert_dsl.rs` の `Expr` / `BinOp` / `UnOp` / `MemWidth` / `Value` AST を使用。
+- 文法 BNF を S-3 kick-off で確定 (演算子優先順位、hex/binary/underscore リテラル、string vs identifier、memory access index の型)。
+- Parser は再帰下降で十分 (Pratt parser または手書き)、依存は標準ライブラリのみ。
+
+**S-3 B. Evaluator**
+- `AssertContext` trait (S-0 で定義済み) の `lookup_var` / `lookup_memory` を使って `Value` を返す evaluator を実装。
+- 型エラー (bool と int の比較等) を `AssertError` で返す。起動時 1 回パース、AST を再利用 (毎命令でパースしない)。
+
+**S-3 C. CLI 統合**
+- `essiun-cli` に `--assert '<expr>'` と `--fixture <path>` を追加。
+- 既存 `--expect-reg r0=42` を **廃止** (互換シムなし)。プロジェクト内 CI スクリプトは文字列置換で移行する。
+- `Rp2040System` / `Rp2350System` / `Atmega328pSystem` それぞれに `AssertContext` impl を追加 (SoC 側で `r0`-`r15` / `sp` / `lr` / `pc` / `halted` / `gpio<N>` 等の変数を解決)。
+
+**S-3 D. Fixture ファイル形式**
+- TOML ベースの fixture 形式を決定 (例: `[[assertion]] expr = "r0 == 42"`)。既存 TOML CPU fixture とは別ディレクトリ (`tests/fixtures/firmware/`)。
+- 既存 `soc/rp2040/tests/e2e.rs` の firmware 系 test (20-30 件) のうち代表 3-5 件を fixture に書き換える PoC。
+
+---
+
+Phase S-3 完了後、次のアクションは Phase S-1 (§13.7、§14.4、Layer 1 runner 実装 + ADDS PoC)。S-0 で凍結した API は以下:
+
+**A. API 紙上設計** (S-0 で完了)
+- `core/src/isa_spec/` / `testkit/src/properties/` / `core/src/assert_dsl/` の API 案を Rust コードとして書く (コンパイルを通すが実装は stub)。
+- `InstructionSpec<S>` / `Property<S>` / `Encoding` / `OperandDef` / `CpuSnapshot` trait / `bv::*` / `SetupFn<S>` の型シグネチャを固める。
+- `Property<S>::check` の `fn` pointer 型を具体的に書き下す (例: `fn(&S, &S, &[BitVec]) -> Result<(), PropFailure>`)。`fn` pointer 型は環境 capture を型レベルで拒否することを確認し、non-capturing closure が coerce されるケースも含めて data 上の安全性を型 + code review の 2 段で担保する方針を明文化する。
+
+**B. §13.7「Bus 抽象化と execute 規約差」で列挙した未解決論点を解消する**
+- Bus `Ctx` 型の扱い: (1) MockBus 固定 (第一候補)、(2) 2 パラメータ化、(3) type erasure の 3 択から決定。MockBus 固定を選んだ場合は bus ctx 依存の除外命令リスト (SIO 系、ArbitratedBus 固有等) を棚卸しする。
+- Execute 規約差: 3 命令ハンドコード (RP2040 ADDS reg3 / RP2350 UXTB / ATmega328P ADD) で「1 IR で 3 ISA を表現できること」を紙上証明する。紙上証明に失敗したら fallback ((a) SoC 分岐、(b) `Executor<S>` trait) を採用する。
+- Flash (AVR LPM)、skip 命令 (CPSE/SBRC)、`ExecResult { cycles, skip_next }` 情報を IR でどう扱うかを決める。
+- 複数命令シーケンス・サイドエフェクト (memory/flag/PC/例外)・割り込みの表現方針を明記する (Phase S は割り込み non-goal とする等)。
+
+**C. Benchmark baseline 測定**
+- 既存 criterion benchmark (`soc/rp2040/benches/step.rs` の `blink_simple` / `store42` / `blink_simple_10k` / `blink_simple_100k`) の baseline を 5 回測定し、σ を算出して S-1 の補助指標 (`mean − 2σ` 警告レベル) を決める。新規 bench の追加は行わない (S-0 の「コード追加なし」原則を守る)。
+- 既存 `soc/rp2040/tests/perf_regression.rs` の現行 ratio 下限 (blink_simple 0.45 等) と absolute floor (30 Msps 等) を記録し、S-1 以降の CI gate 基準とする。
+
+**D. Go/no-go 判定基準**
+- A/B/C を満たした状態で、S-1 に進めるかを以下で判定する:
+  1. 3 命令ハンドコードが人間 + AI agent の両方で読みやすいか
+  2. 性能規律 (`fn` pointer による環境 capture 拒否、`const`/`static` 配置、execute path 不変) が型 + code review の 2 段で担保できるか
+  3. Bus/execute 抽象化の選択肢が確定し、S-1 実装に曖昧さがないか
+  4. 既存 cpu_pbt.rs と比較して IR 表現が冗長すぎないか (3 命令分で cpu_pbt.rs の該当箇所と同程度かそれ以下のコード量)
+- 1〜4 のいずれかで no-go なら Phase S を abandon し、現行 TOML fixture + cpu_pbt.rs の延長で対処する。abandon の判断は S-0 の段階で下すこと (S-1 以降に突入してから撤退するのは最も避ける)。
