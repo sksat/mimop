@@ -52,7 +52,7 @@
 //!   existing S-0 `setup` signature.
 
 use essiun_core::bus::{BusAccessor, MockBus};
-use essiun_core::isa_spec::{InstructionSpec, OperandKind, spec_validator::validate};
+use essiun_core::isa_spec::{BusProperty, InstructionSpec, OperandKind, spec_validator::validate};
 
 use proptest::prelude::*;
 use proptest::strategy::{BoxedStrategy, Strategy};
@@ -114,6 +114,51 @@ impl Default for RunConfig {
 /// failure.
 pub fn run_with<S, Init>(
     spec: &InstructionSpec<S>,
+    config: RunConfig,
+    init_state: Init,
+) -> Result<(), RunFailure<S>>
+where
+    S: Clone + std::fmt::Debug + 'static,
+    Init: Fn() -> S,
+{
+    run_inner(spec, &[], config, init_state)
+}
+
+/// Run a spec with additional **bus-observing properties** (Phase S-2
+/// Step 15). After every state-property check passes, the runner also
+/// evaluates each [`BusProperty`] against the post-execute
+/// [`MockBus`]. This lets store instructions verify that the correct
+/// value was written at the correct address.
+///
+/// State-only specs should use [`run_with`] (which passes `&[]` for
+/// bus_properties).
+pub fn run_with_bus<S, Init>(
+    spec: &InstructionSpec<S>,
+    bus_properties: &[BusProperty<S>],
+    config: RunConfig,
+    init_state: Init,
+) -> Result<(), RunFailure<S>>
+where
+    S: Clone + std::fmt::Debug + 'static,
+    Init: Fn() -> S,
+{
+    run_inner(spec, bus_properties, config, init_state)
+}
+
+/// Convenience wrapper: run a spec with default config and
+/// `S::default()` as the initial state. Equivalent to
+/// `run_with(spec, RunConfig::default(), S::default)`.
+pub fn run<S>(spec: &InstructionSpec<S>) -> Result<(), RunFailure<S>>
+where
+    S: Clone + std::fmt::Debug + Default + 'static,
+{
+    run_with(spec, RunConfig::default(), S::default)
+}
+
+/// Shared implementation for [`run_with`] and [`run_with_bus`].
+fn run_inner<S, Init>(
+    spec: &InstructionSpec<S>,
+    bus_properties: &[BusProperty<S>],
     config: RunConfig,
     init_state: Init,
 ) -> Result<(), RunFailure<S>>
@@ -183,9 +228,9 @@ where
         (spec.execute)(&mut state, &mut bus);
         let post_state = state;
 
+        // State properties (existing path).
         for property in spec.properties {
             if let Err(failure) = (property.check)(&pre_state, &post_state, &operands) {
-                // Remember what failed for `run_with`'s return value.
                 *captured.borrow_mut() = Some(CapturedFailure {
                     property_name: property.name.to_string(),
                     detail: failure.message.to_string(),
@@ -198,6 +243,23 @@ where
                 )));
             }
         }
+
+        // Bus-observing properties (new in Step 15).
+        for bp in bus_properties {
+            if let Err(failure) = (bp.check)(&pre_state, &post_state, &bus, &operands) {
+                *captured.borrow_mut() = Some(CapturedFailure {
+                    property_name: bp.name.to_string(),
+                    detail: failure.message.to_string(),
+                    pre_state: Some(pre_state.clone()),
+                    post_state: Some(post_state.clone()),
+                });
+                return Err(TestCaseError::fail(format!(
+                    "{}: {} (operands={:?})",
+                    bp.name, failure.message, operands
+                )));
+            }
+        }
+
         Ok(())
     });
 
@@ -228,16 +290,6 @@ where
             post_state: None,
         }),
     }
-}
-
-/// Convenience wrapper: run a spec with default config and
-/// `S::default()` as the initial state. Equivalent to
-/// `run_with(spec, RunConfig::default(), S::default)`.
-pub fn run<S>(spec: &InstructionSpec<S>) -> Result<(), RunFailure<S>>
-where
-    S: Clone + std::fmt::Debug + Default + 'static,
-{
-    run_with(spec, RunConfig::default(), S::default)
 }
 
 // ---------------------------------------------------------------------------

@@ -23,9 +23,10 @@ use essiun_rp2040::cpu::state::CpuState;
 use essiun_rp2040::isa_spec::{
     ADCS, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ANDS, ASRS, ASRS_IMM5, BICS, CMN, CMP, CMP_IMM8, EORS,
     LDR_IMM5, LDR_LITERAL, LDR_SP_IMM8, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOVS_IMM8, MULS, MVNS,
-    ORRS, RORS, RSBS, SBCS, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, TST,
+    ORRS, RORS, RSBS, SBCS, STR_IMM5, STR_IMM5_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3,
+    TST,
 };
-use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with};
+use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
 /// Fresh CPU state with PC pointing into the runner's RAM window and
 /// SP set to the top of the same window. The runner has already
@@ -1107,4 +1108,92 @@ fn ldr_sp_imm8_deterministic_roundtrip() {
     assert!(state.reg.apsr.c, "LDR [SP] must not clear C");
     assert!(state.reg.apsr.v, "LDR [SP] must not clear V");
     assert_eq!(state.reg.pc, RUNNER_RAM_BASE + 2, "PC must advance by 2");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 15 — STR Rt, [Rn, #imm5] (T1, first store spec)
+// ---------------------------------------------------------------------------
+//
+// First spec using `run_with_bus` for bus-observing properties. The
+// store verification (`memory[Rn + imm5*4] == Rt`) is in
+// `STR_IMM5_BUS_PROPERTIES`, passed alongside the spec.
+
+#[test]
+fn str_imm5_spec_validates() {
+    let errors = spec_validator::validate(&STR_IMM5);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn str_imm5_runner_256_cases() {
+    run_with_bus(
+        &STR_IMM5,
+        STR_IMM5_BUS_PROPERTIES,
+        RunConfig { cases: 256 },
+        init_rp2040_state,
+    )
+    .expect("STR_IMM5 should pass 256 random iterations");
+}
+
+/// Deterministic STR round-trip: hand-encode `STR r3, [r1, #12]`
+/// (imm5=3, byte offset 12), seed r3 with a sentinel, verify
+/// memory at `Rn + 12` receives the sentinel and all state (Rt, Rn,
+/// flags, PC) is unchanged except PC += 2.
+#[test]
+fn str_imm5_deterministic_roundtrip() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // STR r3, [r1, #12] → 0x6000 | (3 << 6) | (1 << 3) | 3 = 0x60CB
+    let word: u16 = 0x6000 | (3 << 6) | (1 << 3) | 3;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let rn_base = RUNNER_RAM_BASE + 0x1000;
+    let effective_addr = rn_base + 3 * 4; // imm5=3 → byte offset 12
+    let sentinel: u32 = 0xBAAD_FACE;
+    let mut state = init_rp2040_state();
+    state.reg.r[1] = rn_base; // Rn
+    state.reg.r[3] = sentinel; // Rt — value to store
+    state.reg.apsr.n = true;
+    state.reg.apsr.z = true;
+    state.reg.apsr.c = true;
+    state.reg.apsr.v = true;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    // Verify memory was written
+    assert_eq!(
+        bus.peek_u32(effective_addr),
+        sentinel,
+        "STR must write Rt to memory[Rn + imm5*4]"
+    );
+    // Verify registers unchanged
+    assert_eq!(state.reg.r[3], sentinel, "STR must not modify Rt");
+    assert_eq!(state.reg.r[1], rn_base, "STR must not modify Rn");
+    // Verify flags preserved
+    assert!(state.reg.apsr.n, "STR must not clear N");
+    assert!(state.reg.apsr.z, "STR must not clear Z");
+    assert!(state.reg.apsr.c, "STR must not clear C");
+    assert!(state.reg.apsr.v, "STR must not clear V");
+    assert_eq!(state.reg.pc, RUNNER_RAM_BASE + 2, "PC must advance by 2");
+}
+
+/// Aliasing coverage: when Rt == Rn, the value stored to memory
+/// should be the base address (rn_base), not `init_Rt`. Verify
+/// with a deterministic hand-encoded `STR r1, [r1, #0]`.
+#[test]
+fn str_imm5_aliased_rt_eq_rn() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // STR r1, [r1, #0] → 0x6000 | (0 << 6) | (1 << 3) | 1 = 0x6009
+    let word: u16 = 0x6000 | (1 << 3) | 1;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let rn_base = RUNNER_RAM_BASE + 0x1000;
+    let mut state = init_rp2040_state();
+    state.reg.r[1] = rn_base; // Rt == Rn == r1
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    // STR reads r[1] = rn_base and writes it to memory[rn_base + 0]
+    assert_eq!(
+        bus.peek_u32(rn_base),
+        rn_base,
+        "STR with Rt==Rn must store the base address"
+    );
+    assert_eq!(
+        state.reg.r[1], rn_base,
+        "STR with Rt==Rn must not modify the shared register"
+    );
 }

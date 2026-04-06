@@ -70,6 +70,14 @@ impl MockBus {
         &self.memory[offset..offset + len]
     }
 
+    /// Read a little-endian u32 at `address` without logging. Used by
+    /// bus-observing properties (store verification) to inspect memory
+    /// state without side-effecting the access log.
+    pub fn peek_u32(&self, address: u32) -> u32 {
+        let bytes = self.peek(address, 4);
+        u32::from_le_bytes(bytes.try_into().unwrap())
+    }
+
     /// Get the access log for assertions.
     pub fn access_log(&self) -> &[BusAccess] {
         &self.log

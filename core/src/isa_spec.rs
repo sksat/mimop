@@ -163,6 +163,50 @@ pub type ExecuteFn<S> = fn(state: &mut S, bus: &mut crate::bus::MockBus);
 /// **Discipline**: MUST be a `fn` pointer. See [`SetupFn`] for rationale.
 pub type PropertyCheckFn<S> = fn(pre: &S, post: &S, operands: &[u64]) -> Result<(), PropFailure>;
 
+/// Bus-observing property check callback (Phase S-2 Step 15).
+///
+/// Like [`PropertyCheckFn`], but additionally receives a reference to the
+/// post-execute [`MockBus`] so the property can inspect memory state. Used
+/// by store instruction specs (STR, STRB, STRH) to verify that the correct
+/// value was written at the correct address.
+///
+/// The post-bus is the same `MockBus` that `execute` wrote into — **not** a
+/// snapshot. It is passed as a shared reference so bus-observing properties
+/// cannot mutate it. Pre-bus is not provided because the pre-state is
+/// deterministic from the operand values and setup convention; if a future
+/// property needs to compare pre- and post-bus, the runner can be extended
+/// to clone the bus before execute.
+///
+/// **Discipline**: MUST be a `fn` pointer. See [`SetupFn`] for rationale.
+pub type BusPropertyCheckFn<S> = fn(
+    pre: &S,
+    post: &S,
+    post_bus: &crate::bus::MockBus,
+    operands: &[u64],
+) -> Result<(), PropFailure>;
+
+/// A bus-observing property of an instruction.
+///
+/// Structurally identical to [`Property`] but with a wider check signature
+/// that includes the post-execute [`MockBus`]. This is a **sidecar** type:
+/// it is NOT embedded in [`InstructionSpec`] (which would require updating
+/// all existing specs). Instead, the runner's [`run_with_bus`] function
+/// accepts an extra `&[BusProperty<S>]` slice alongside the spec.
+pub struct BusProperty<S: 'static> {
+    /// Human-readable property name (for diagnostics).
+    pub name: &'static str,
+    /// Bus-observing check function.
+    pub check: BusPropertyCheckFn<S>,
+}
+
+impl<S> fmt::Debug for BusProperty<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BusProperty")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Property and InstructionSpec
 // ---------------------------------------------------------------------------

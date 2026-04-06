@@ -20,8 +20,8 @@
 
 use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::{
-    BitRange, Encoding, InstructionSpec, OperandDef, OperandField, OperandKind, PropFailure,
-    Property,
+    BitRange, BusProperty, Encoding, InstructionSpec, OperandDef, OperandField, OperandKind,
+    PropFailure, Property,
     bv::{add_with_carry_u32, asr_c_u32, lsl_c_u32, lsr_c_u32, nz_u32, ror_c_u32},
 };
 
@@ -4608,4 +4608,235 @@ pub const LDR_SP_IMM8: InstructionSpec<CpuState> = InstructionSpec {
     setup: setup_ldr_sp_imm8,
     execute: execute_thumb16,
     properties: LDR_SP_IMM8_PROPERTIES,
+};
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 15 — STR Rt, [Rn, #imm5] (T1, first store spec)
+// ---------------------------------------------------------------------------
+//
+// Encoding: `01100 imm5[5] Rn[3] Rt[3]` → base 0x6000 (decode.rs
+// line 474, `is_load = false`). Effective address: `Rn + imm5*4`.
+// Operation: `memory[Rn + imm5*4] = Rt`. No registers or flags
+// modified. PC += 2.
+//
+// # First store spec — bus-observing properties
+//
+// Loads (LDR) surface their result in `Rt`, testable with the
+// existing state-only `PropertyCheckFn<S>`. Stores write to memory,
+// invisible to `fn(&S, &S, &[u64])`. Step 15 introduces
+// [`BusProperty<S>`] (sidecar to `InstructionSpec`, checked by
+// `testkit::properties::run_with_bus`) whose check function receives
+// the post-execute `&MockBus` and can `peek_u32` the stored value.
+// The sidecar approach avoids touching all existing specs.
+//
+// # Aliasing (Rt == Rn)
+//
+// STR reads both Rt and Rn *before* writing memory. When Rt == Rn,
+// the stored value equals the base register value (= `rn_base`, not
+// `init_Rt`). Setup writes Rn LAST so the shared register holds
+// `rn_base` under aliasing, and the bus property expects `pre.r[rt]`
+// (= `rn_base` after last-write-wins) as the stored value.
+
+/// Byte offset from `pc` for the Rn anchor (same as LDR_IMM5).
+const STR_IMM5_RN_BASE_OFFSET: u32 = 0x1000;
+
+// Operand slice indices for STR_IMM5 (`[Rt, Rn, imm5, init_Rt]`).
+const STR_IMM5_OP_RT: usize = 0;
+const STR_IMM5_OP_RN: usize = 1;
+const STR_IMM5_OP_IMM5: usize = 2;
+const STR_IMM5_OP_INIT_RT: usize = 3;
+
+/// Setup for STR Rt, [Rn, #imm5]: seed `Rt` with `init_Rt` and
+/// anchor `Rn` at `pc + STR_IMM5_RN_BASE_OFFSET`. **Rn is written
+/// last** so that when `Rt == Rn`, the register holds `rn_base`
+/// (= the address base), ensuring the effective address is safe.
+fn setup_str_imm5(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rt = ops[STR_IMM5_OP_RT] as usize;
+    let rn = ops[STR_IMM5_OP_RN] as usize;
+    let imm5 = ops[STR_IMM5_OP_IMM5] as u32;
+    let init_rt = ops[STR_IMM5_OP_INIT_RT] as u32;
+
+    // Write Rt first, then Rn. If Rt == Rn, Rn's write wins.
+    state.reg.r[rt] = init_rt;
+
+    let rn_base = state.reg.pc.wrapping_add(STR_IMM5_RN_BASE_OFFSET);
+    state.reg.r[rn] = rn_base;
+
+    let effective_addr = rn_base.wrapping_add(imm5 * 4);
+    debug_assert!(
+        (effective_addr - state.reg.pc) < 0x1080,
+        "setup_str_imm5: effective_addr outside expected RAM region"
+    );
+    debug_assert_eq!(
+        effective_addr % 4,
+        0,
+        "setup_str_imm5: effective_addr must be word-aligned"
+    );
+}
+
+fn prop_str_imm5_rt_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[STR_IMM5_OP_RT] as usize;
+    if post.reg.r[rt] == pre.reg.r[rt] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("STR imm5 must not modify Rt"))
+    }
+}
+
+fn prop_str_imm5_rn_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[STR_IMM5_OP_RN] as usize;
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("STR imm5 must not modify Rn"))
+    }
+}
+
+fn prop_str_imm5_flags_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.reg.apsr.n == pre.reg.apsr.n
+        && post.reg.apsr.z == pre.reg.apsr.z
+        && post.reg.apsr.c == pre.reg.apsr.c
+        && post.reg.apsr.v == pre.reg.apsr.v
+    {
+        Ok(())
+    } else {
+        Err(PropFailure::new("STR imm5 must not touch any APSR flag"))
+    }
+}
+
+fn prop_str_imm5_pc_advance(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.reg.pc == pre.reg.pc.wrapping_add(2) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("STR imm5 PC did not advance by 2"))
+    }
+}
+
+/// **Bus-observing property**: memory at `Rn + imm5*4` must contain
+/// the value that was in `Rt` at execute time.
+///
+/// When `Rt == Rn`, setup wrote `rn_base` to the shared register
+/// (Rn was written last), so the stored value is `rn_base`
+/// (not `init_Rt`). The property reads `pre.r[rt]` (the post-setup
+/// snapshot, which reflects the last-write-wins result) so the
+/// aliasing case is handled uniformly.
+fn prop_str_imm5_mem_written(
+    pre: &CpuState,
+    _post: &CpuState,
+    post_bus: &MockBus,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[STR_IMM5_OP_RT] as usize;
+    let rn = ops[STR_IMM5_OP_RN] as usize;
+    let imm5 = ops[STR_IMM5_OP_IMM5] as u32;
+
+    let rn_base = pre.reg.r[rn];
+    let effective_addr = rn_base.wrapping_add(imm5 * 4);
+    let expected_stored = pre.reg.r[rt];
+
+    let actual = post_bus.peek_u32(effective_addr);
+    if actual == expected_stored {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "STR imm5 memory[Rn + imm5*4] != Rt (store mismatch)",
+        ))
+    }
+}
+
+const STR_IMM5_ENCODING: Encoding = Encoding {
+    base: 0x0000_6000,
+    width: 2,
+    operand_fields: &[
+        OperandField {
+            name: "Rt",
+            bits: &[BitRange { lsb: 0, width: 3 }],
+        },
+        OperandField {
+            name: "Rn",
+            bits: &[BitRange { lsb: 3, width: 3 }],
+        },
+        OperandField {
+            name: "imm5",
+            bits: &[BitRange { lsb: 6, width: 5 }],
+        },
+    ],
+};
+
+const STR_IMM5_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rt",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "imm5",
+        kind: OperandKind::Immediate { min: 0, max: 31 },
+    },
+    OperandDef {
+        name: "init_Rt",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+const STR_IMM5_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt unchanged",
+        check: prop_str_imm5_rt_unchanged,
+    },
+    Property {
+        name: "Rn unchanged",
+        check: prop_str_imm5_rn_unchanged,
+    },
+    Property {
+        name: "NZCV unchanged",
+        check: prop_str_imm5_flags_unchanged,
+    },
+    Property {
+        name: "PC advances by 2",
+        check: prop_str_imm5_pc_advance,
+    },
+];
+
+/// Bus-observing properties for STR_IMM5, passed to `run_with_bus`.
+pub const STR_IMM5_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
+    name: "memory[Rn + imm5*4] == Rt",
+    check: prop_str_imm5_mem_written,
+}];
+
+/// RP2040 Thumb-16 `STR Rt, [Rn, #imm5]` (T1) specification.
+///
+/// First store spec. State properties (registers, flags, PC) are in
+/// `STR_IMM5.properties`; the memory write verification is in
+/// [`STR_IMM5_BUS_PROPERTIES`] (sidecar, passed to
+/// [`run_with_bus`]).
+pub const STR_IMM5: InstructionSpec<CpuState> = InstructionSpec {
+    name: "STR (Thumb-16, imm5)",
+    encoding: STR_IMM5_ENCODING,
+    operands: STR_IMM5_OPERANDS,
+    setup: setup_str_imm5,
+    execute: execute_thumb16,
+    properties: STR_IMM5_PROPERTIES,
 };
