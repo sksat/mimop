@@ -22,8 +22,9 @@ use essiun_rp2040::cpu::execute::execute_one;
 use essiun_rp2040::cpu::state::CpuState;
 use essiun_rp2040::isa_spec::{
     ADCS, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ANDS, ASRS, ASRS_IMM5, BICS, CMN, CMP, CMP_IMM8, EORS,
-    LDR_IMM5, LDR_LITERAL, LDR_SP_IMM8, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOVS_IMM8, MULS, MVNS,
-    ORRS, RORS, RSBS, SBCS, STR_IMM5, STR_IMM5_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3,
+    LDR_IMM5, LDR_LITERAL, LDR_SP_IMM8, LDRB_IMM5, LDRH_IMM5, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5,
+    MOVS_IMM8, MULS, MVNS, ORRS, RORS, RSBS, SBCS, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STRB_IMM5,
+    STRB_IMM5_BUS_PROPERTIES, STRH_IMM5, STRH_IMM5_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3,
     TST,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
@@ -1196,4 +1197,106 @@ fn str_imm5_aliased_rt_eq_rn() {
         state.reg.r[1], rn_base,
         "STR with Rt==Rn must not modify the shared register"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 16 — LDRB/STRB/LDRH/STRH Rt, [Rn, #imm5]
+// ---------------------------------------------------------------------------
+
+#[test]
+fn ldrb_imm5_spec_validates() {
+    let errors = spec_validator::validate(&LDRB_IMM5);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn ldrb_imm5_runner_256_cases() {
+    run_with(&LDRB_IMM5, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("LDRB_IMM5 should pass 256 random iterations");
+}
+
+#[test]
+fn strb_imm5_spec_validates() {
+    let errors = spec_validator::validate(&STRB_IMM5);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn strb_imm5_runner_256_cases() {
+    run_with_bus(
+        &STRB_IMM5,
+        STRB_IMM5_BUS_PROPERTIES,
+        RunConfig { cases: 256 },
+        init_rp2040_state,
+    )
+    .expect("STRB_IMM5 should pass 256 random iterations");
+}
+
+#[test]
+fn ldrh_imm5_spec_validates() {
+    let errors = spec_validator::validate(&LDRH_IMM5);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn ldrh_imm5_runner_256_cases() {
+    run_with(&LDRH_IMM5, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("LDRH_IMM5 should pass 256 random iterations");
+}
+
+#[test]
+fn strh_imm5_spec_validates() {
+    let errors = spec_validator::validate(&STRH_IMM5);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn strh_imm5_runner_256_cases() {
+    run_with_bus(
+        &STRH_IMM5,
+        STRH_IMM5_BUS_PROPERTIES,
+        RunConfig { cases: 256 },
+        init_rp2040_state,
+    )
+    .expect("STRH_IMM5 should pass 256 random iterations");
+}
+
+/// Deterministic STRB truncation test: seed Rt with a full 32-bit
+/// value and verify only the low byte is stored.
+#[test]
+fn strb_imm5_truncation_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // STRB r2, [r1, #5] → 0x7000 | (5 << 6) | (1 << 3) | 2 = 0x714A
+    let word: u16 = 0x7000 | (5 << 6) | (1 << 3) | 2;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let rn_base = RUNNER_RAM_BASE + 0x1000;
+    let addr = rn_base + 5; // byte offset, no scaling
+    let mut state = init_rp2040_state();
+    state.reg.r[1] = rn_base;
+    state.reg.r[2] = 0xDEAD_BE42; // only 0x42 should be stored
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(bus.peek_u8(addr), 0x42, "STRB must store only the low byte");
+    assert_eq!(state.reg.r[2], 0xDEAD_BE42, "STRB must not modify Rt");
+}
+
+/// Deterministic STRH truncation test: seed Rt with a full 32-bit
+/// value and verify only the low halfword is stored.
+#[test]
+fn strh_imm5_truncation_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // STRH r2, [r1, #6] → imm5=3 (halfword offset). 0x8000 | (3 << 6) | (1 << 3) | 2 = 0x80CA
+    let word: u16 = 0x8000 | (3 << 6) | (1 << 3) | 2;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let rn_base = RUNNER_RAM_BASE + 0x1000;
+    let addr = rn_base + 3 * 2; // halfword scaling: imm5=3 → 6 bytes
+    let mut state = init_rp2040_state();
+    state.reg.r[1] = rn_base;
+    state.reg.r[2] = 0xDEAD_BEEF; // only 0xBEEF should be stored
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(
+        bus.peek_u16(addr),
+        0xBEEF,
+        "STRH must store only the low halfword"
+    );
+    assert_eq!(state.reg.r[2], 0xDEAD_BEEF, "STRH must not modify Rt");
 }

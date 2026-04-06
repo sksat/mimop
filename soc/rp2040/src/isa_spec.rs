@@ -4840,3 +4840,477 @@ pub const STR_IMM5: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: STR_IMM5_PROPERTIES,
 };
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 16 — LDRB/STRB/LDRH/STRH Rt, [Rn, #imm5]
+// ---------------------------------------------------------------------------
+//
+// Byte and halfword immediate-offset load/store variants. All four
+// share the same encoding field layout as LDR/STR imm5
+// (`Rt[2:0] Rn[5:3] imm5[10:6]`) but differ in:
+//
+// | Mnemonic | Base   | Scaling | Width  |
+// |----------|--------|---------|--------|
+// | STRB     | 0x7000 | ×1     | 1 byte |
+// | LDRB     | 0x7800 | ×1     | 1 byte |
+// | STRH     | 0x8000 | ×2     | 2 bytes|
+// | LDRH     | 0x8800 | ×2     | 2 bytes|
+//
+// Loads zero-extend to 32 bits. Stores truncate Rt to the access
+// width. No flags touched. PC += 2. Rn unchanged (except LDRB/LDRH
+// when Rt == Rn — UNPREDICTABLE, handled with early-return).
+
+/// Shared encoding field layout for all byte/halfword imm5 variants.
+/// Same positions as word-form LDR/STR but with different bases.
+const LDST_BH_IMM5_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rt",
+        bits: &[BitRange { lsb: 0, width: 3 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 3, width: 3 }],
+    },
+    OperandField {
+        name: "imm5",
+        bits: &[BitRange { lsb: 6, width: 5 }],
+    },
+];
+
+/// Operand indices (shared by all 4 variants).
+const BH_OP_RT: usize = 0;
+const BH_OP_RN: usize = 1;
+const BH_OP_IMM5: usize = 2;
+const BH_OP_ENV: usize = 3; // init_mem_value (loads) or init_Rt (stores)
+
+/// Rn base offset from `pc` (same as LDR/STR imm5).
+const BH_RN_BASE_OFFSET: u32 = 0x1000;
+
+// --- Shared property helpers (reused across all 4 variants) ---
+
+fn prop_bh_rn_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[BH_OP_RT] as usize;
+    let rn = ops[BH_OP_RN] as usize;
+    if rt == rn {
+        return Ok(());
+    }
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "Rn must not change (load/store byte/half)",
+        ))
+    }
+}
+
+fn prop_bh_flags_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.reg.apsr.n == pre.reg.apsr.n
+        && post.reg.apsr.z == pre.reg.apsr.z
+        && post.reg.apsr.c == pre.reg.apsr.c
+        && post.reg.apsr.v == pre.reg.apsr.v
+    {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "NZCV must not change (load/store byte/half)",
+        ))
+    }
+}
+
+fn prop_bh_pc_advance(pre: &CpuState, post: &CpuState, _ops: &[u64]) -> Result<(), PropFailure> {
+    if post.reg.pc == pre.reg.pc.wrapping_add(2) {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "PC must advance by 2 (load/store byte/half)",
+        ))
+    }
+}
+
+// ===================== LDRB Rt, [Rn, #imm5] (T1) =====================
+//
+// Encoding: `01111 imm5[5] Rn[3] Rt[3]` → base 0x7800.
+// Address: `Rn + imm5` (byte offset, no scaling).
+// Result: `Rt = zero_extend(memory_byte)`.
+
+fn setup_ldrb_imm5(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[BH_OP_RN] as usize;
+    let imm5 = ops[BH_OP_IMM5] as u32;
+    let init_mem = ops[BH_OP_ENV] as u8;
+    let rn_base = state.reg.pc.wrapping_add(BH_RN_BASE_OFFSET);
+    state.reg.r[rn] = rn_base;
+    let addr = rn_base.wrapping_add(imm5);
+    bus.write8(&(), addr, init_mem)
+        .expect("setup_ldrb_imm5: MockBus write8 must succeed");
+}
+
+fn prop_ldrb_result(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rt = ops[BH_OP_RT] as usize;
+    let init_mem = ops[BH_OP_ENV] as u32; // zero-extended u8 → u32
+    if post.reg.r[rt] == init_mem {
+        Ok(())
+    } else {
+        Err(PropFailure::new("LDRB Rt != zero_extend(memory_byte)"))
+    }
+}
+
+const LDRB_IMM5_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rt",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "imm5",
+        kind: OperandKind::Immediate { min: 0, max: 31 },
+    },
+    OperandDef {
+        name: "init_mem_value",
+        kind: OperandKind::Immediate { min: 0, max: 255 },
+    },
+];
+
+const LDRB_IMM5_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt == zero_extend(byte)",
+        check: prop_ldrb_result,
+    },
+    Property {
+        name: "Rn unchanged (unless Rt==Rn)",
+        check: prop_bh_rn_unchanged_unless_aliased,
+    },
+    Property {
+        name: "NZCV unchanged",
+        check: prop_bh_flags_unchanged,
+    },
+    Property {
+        name: "PC advances by 2",
+        check: prop_bh_pc_advance,
+    },
+];
+
+pub const LDRB_IMM5: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDRB (Thumb-16, imm5)",
+    encoding: Encoding {
+        base: 0x0000_7800,
+        width: 2,
+        operand_fields: LDST_BH_IMM5_FIELDS,
+    },
+    operands: LDRB_IMM5_OPERANDS,
+    setup: setup_ldrb_imm5,
+    execute: execute_thumb16,
+    properties: LDRB_IMM5_PROPERTIES,
+};
+
+// ===================== STRB Rt, [Rn, #imm5] (T1) =====================
+//
+// Encoding: `01110 imm5[5] Rn[3] Rt[3]` → base 0x7000.
+// Address: `Rn + imm5` (byte offset, no scaling).
+// Stores low byte of Rt: `memory_byte[addr] = Rt & 0xFF`.
+
+fn setup_strb_imm5(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rt = ops[BH_OP_RT] as usize;
+    let rn = ops[BH_OP_RN] as usize;
+    let init_rt = ops[BH_OP_ENV] as u32;
+    state.reg.r[rt] = init_rt;
+    let rn_base = state.reg.pc.wrapping_add(BH_RN_BASE_OFFSET);
+    state.reg.r[rn] = rn_base; // Rn last (aliasing safety)
+}
+
+fn prop_strb_rt_unchanged(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rt = ops[BH_OP_RT] as usize;
+    if post.reg.r[rt] == pre.reg.r[rt] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("STRB must not modify Rt"))
+    }
+}
+
+fn prop_strb_rn_unchanged(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[BH_OP_RN] as usize;
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("STRB must not modify Rn"))
+    }
+}
+
+fn prop_strb_mem_written(
+    pre: &CpuState,
+    _post: &CpuState,
+    post_bus: &MockBus,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[BH_OP_RT] as usize;
+    let rn = ops[BH_OP_RN] as usize;
+    let imm5 = ops[BH_OP_IMM5] as u32;
+    let rn_base = pre.reg.r[rn];
+    let addr = rn_base.wrapping_add(imm5);
+    let expected = (pre.reg.r[rt] & 0xFF) as u8;
+    let actual = post_bus.peek_u8(addr);
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("STRB memory_byte != Rt & 0xFF"))
+    }
+}
+
+const STRB_IMM5_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rt",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "imm5",
+        kind: OperandKind::Immediate { min: 0, max: 31 },
+    },
+    OperandDef {
+        name: "init_Rt",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+const STRB_IMM5_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt unchanged",
+        check: prop_strb_rt_unchanged,
+    },
+    Property {
+        name: "Rn unchanged",
+        check: prop_strb_rn_unchanged,
+    },
+    Property {
+        name: "NZCV unchanged",
+        check: prop_bh_flags_unchanged,
+    },
+    Property {
+        name: "PC advances by 2",
+        check: prop_bh_pc_advance,
+    },
+];
+
+pub const STRB_IMM5_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
+    name: "memory_byte == Rt & 0xFF",
+    check: prop_strb_mem_written,
+}];
+
+pub const STRB_IMM5: InstructionSpec<CpuState> = InstructionSpec {
+    name: "STRB (Thumb-16, imm5)",
+    encoding: Encoding {
+        base: 0x0000_7000,
+        width: 2,
+        operand_fields: LDST_BH_IMM5_FIELDS,
+    },
+    operands: STRB_IMM5_OPERANDS,
+    setup: setup_strb_imm5,
+    execute: execute_thumb16,
+    properties: STRB_IMM5_PROPERTIES,
+};
+
+// ===================== LDRH Rt, [Rn, #imm5] (T1) =====================
+//
+// Encoding: `10001 imm5[5] Rn[3] Rt[3]` → base 0x8800.
+// Address: `Rn + imm5*2` (halfword scaling).
+// Result: `Rt = zero_extend(memory_halfword)`.
+
+fn setup_ldrh_imm5(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[BH_OP_RN] as usize;
+    let imm5 = ops[BH_OP_IMM5] as u32;
+    let init_mem = ops[BH_OP_ENV] as u16;
+    let rn_base = state.reg.pc.wrapping_add(BH_RN_BASE_OFFSET);
+    state.reg.r[rn] = rn_base;
+    let addr = rn_base.wrapping_add(imm5 * 2);
+    bus.write16(&(), addr, init_mem)
+        .expect("setup_ldrh_imm5: MockBus write16 must succeed");
+}
+
+fn prop_ldrh_result(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rt = ops[BH_OP_RT] as usize;
+    let init_mem = ops[BH_OP_ENV] as u32; // zero-extended u16 → u32
+    if post.reg.r[rt] == init_mem {
+        Ok(())
+    } else {
+        Err(PropFailure::new("LDRH Rt != zero_extend(memory_halfword)"))
+    }
+}
+
+const LDRH_IMM5_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rt",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "imm5",
+        kind: OperandKind::Immediate { min: 0, max: 31 },
+    },
+    OperandDef {
+        name: "init_mem_value",
+        kind: OperandKind::Immediate { min: 0, max: 65535 },
+    },
+];
+
+const LDRH_IMM5_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt == zero_extend(halfword)",
+        check: prop_ldrh_result,
+    },
+    Property {
+        name: "Rn unchanged (unless Rt==Rn)",
+        check: prop_bh_rn_unchanged_unless_aliased,
+    },
+    Property {
+        name: "NZCV unchanged",
+        check: prop_bh_flags_unchanged,
+    },
+    Property {
+        name: "PC advances by 2",
+        check: prop_bh_pc_advance,
+    },
+];
+
+pub const LDRH_IMM5: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDRH (Thumb-16, imm5)",
+    encoding: Encoding {
+        base: 0x0000_8800,
+        width: 2,
+        operand_fields: LDST_BH_IMM5_FIELDS,
+    },
+    operands: LDRH_IMM5_OPERANDS,
+    setup: setup_ldrh_imm5,
+    execute: execute_thumb16,
+    properties: LDRH_IMM5_PROPERTIES,
+};
+
+// ===================== STRH Rt, [Rn, #imm5] (T1) =====================
+//
+// Encoding: `10000 imm5[5] Rn[3] Rt[3]` → base 0x8000.
+// Address: `Rn + imm5*2` (halfword scaling).
+// Stores low halfword of Rt: `memory_half[addr] = Rt & 0xFFFF`.
+
+fn setup_strh_imm5(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rt = ops[BH_OP_RT] as usize;
+    let rn = ops[BH_OP_RN] as usize;
+    let init_rt = ops[BH_OP_ENV] as u32;
+    state.reg.r[rt] = init_rt;
+    let rn_base = state.reg.pc.wrapping_add(BH_RN_BASE_OFFSET);
+    state.reg.r[rn] = rn_base; // Rn last (aliasing safety)
+}
+
+fn prop_strh_rt_unchanged(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rt = ops[BH_OP_RT] as usize;
+    if post.reg.r[rt] == pre.reg.r[rt] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("STRH must not modify Rt"))
+    }
+}
+
+fn prop_strh_rn_unchanged(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[BH_OP_RN] as usize;
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("STRH must not modify Rn"))
+    }
+}
+
+fn prop_strh_mem_written(
+    pre: &CpuState,
+    _post: &CpuState,
+    post_bus: &MockBus,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[BH_OP_RT] as usize;
+    let rn = ops[BH_OP_RN] as usize;
+    let imm5 = ops[BH_OP_IMM5] as u32;
+    let rn_base = pre.reg.r[rn];
+    let addr = rn_base.wrapping_add(imm5 * 2);
+    let expected = (pre.reg.r[rt] & 0xFFFF) as u16;
+    let actual = post_bus.peek_u16(addr);
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("STRH memory_half != Rt & 0xFFFF"))
+    }
+}
+
+const STRH_IMM5_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rt",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "imm5",
+        kind: OperandKind::Immediate { min: 0, max: 31 },
+    },
+    OperandDef {
+        name: "init_Rt",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+const STRH_IMM5_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt unchanged",
+        check: prop_strh_rt_unchanged,
+    },
+    Property {
+        name: "Rn unchanged",
+        check: prop_strh_rn_unchanged,
+    },
+    Property {
+        name: "NZCV unchanged",
+        check: prop_bh_flags_unchanged,
+    },
+    Property {
+        name: "PC advances by 2",
+        check: prop_bh_pc_advance,
+    },
+];
+
+pub const STRH_IMM5_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
+    name: "memory_half == Rt & 0xFFFF",
+    check: prop_strh_mem_written,
+}];
+
+pub const STRH_IMM5: InstructionSpec<CpuState> = InstructionSpec {
+    name: "STRH (Thumb-16, imm5)",
+    encoding: Encoding {
+        base: 0x0000_8000,
+        width: 2,
+        operand_fields: LDST_BH_IMM5_FIELDS,
+    },
+    operands: STRH_IMM5_OPERANDS,
+    setup: setup_strh_imm5,
+    execute: execute_thumb16,
+    properties: STRH_IMM5_PROPERTIES,
+};

@@ -70,6 +70,17 @@ impl MockBus {
         &self.memory[offset..offset + len]
     }
 
+    /// Read a single byte at `address` without logging.
+    pub fn peek_u8(&self, address: u32) -> u8 {
+        self.peek(address, 1)[0]
+    }
+
+    /// Read a little-endian u16 at `address` without logging.
+    pub fn peek_u16(&self, address: u32) -> u16 {
+        let bytes = self.peek(address, 2);
+        u16::from_le_bytes(bytes.try_into().unwrap())
+    }
+
     /// Read a little-endian u32 at `address` without logging. Used by
     /// bus-observing properties (store verification) to inspect memory
     /// state without side-effecting the access log.
