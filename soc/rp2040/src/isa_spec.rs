@@ -4303,3 +4303,309 @@ pub const LDR_IMM5: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: LDR_IMM5_PROPERTIES,
 };
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 13 — LDR literal + LDR [SP, #imm8]
+// ---------------------------------------------------------------------------
+//
+// Two more load variants using the memory-seeding setup pattern from
+// Step 12. Both share the Rt + imm8 encoding field layout, and both
+// have no explicit base register in the encoding — the base is
+// implicit (PC for literal, SP for SP-relative).
+//
+// Encoding field layout (shared by LDR literal and LDR SP-relative):
+//   `Rt` at bits [10:8] (3 bits), `imm8` at bits [7:0] (8 bits).
+// This differs from LDR imm5's `Rt` at [2:0] and `Rn` at [5:3].
+const LDR_PC_SP_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rt",
+        bits: &[BitRange { lsb: 8, width: 3 }],
+    },
+    OperandField {
+        name: "imm8",
+        bits: &[BitRange { lsb: 0, width: 8 }],
+    },
+];
+
+/// Operand layout for LDR literal and LDR SP-relative:
+/// `[Rt(encoded), imm8(encoded), init_mem_value(env)]`.
+/// No explicit base register operand — the base is implicit (PC or
+/// SP), so only one environment operand (the loaded-value seed) is
+/// needed. This is simpler than LDR imm5's 4-operand layout.
+const LDR_PC_SP_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rt",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "imm8",
+        kind: OperandKind::Immediate { min: 0, max: 255 },
+    },
+    OperandDef {
+        name: "init_mem_value",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+// Operand indices for LDR literal / LDR SP-relative.
+const LDR_PC_SP_OP_RT: usize = 0;
+const LDR_PC_SP_OP_IMM8: usize = 1;
+const LDR_PC_SP_OP_INIT_MEM: usize = 2;
+
+// ---------------------------------------------------------------------------
+// LDR Rt, [PC, #imm8] (Thumb-16 T1) — literal (PC-relative)
+// ---------------------------------------------------------------------------
+//
+// Encoding: `01001 Rt[3] imm8[8]` → base 0x4800. Effective address:
+// `Align(PC+4, 4) + imm8 * 4` (ARM ARM A8.8.63). The Thumb pipeline
+// offset `PC+4` is the "architectural PC" (2 instructions ahead);
+// the alignment mask (`& !3`) makes the base word-aligned regardless
+// of the instruction's halfword alignment.
+//
+// In the runner, `state.reg.pc = RUNNER_RAM_BASE` (always
+// word-aligned), so `base_pc = pc + 4 & !3 = pc + 4`. Max
+// effective_addr = `pc + 4 + 255*4 = pc + 1024`, safely inside the
+// 16 KiB RAM window.
+
+/// Setup for LDR literal: pre-write `init_mem_value` at the
+/// effective address `Align(PC+4, 4) + imm8*4`. No register is
+/// seeded — the base is implicit PC.
+fn setup_ldr_literal(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let imm8 = ops[LDR_PC_SP_OP_IMM8] as u32;
+    let init_mem_value = ops[LDR_PC_SP_OP_INIT_MEM] as u32;
+
+    // Mirror the SUT's `literal_base_pc()` formula.
+    let base_pc = state.reg.pc.wrapping_add(4) & !3;
+    let effective_addr = base_pc.wrapping_add(imm8 * 4);
+
+    debug_assert!(
+        (effective_addr - state.reg.pc) < 0x4000,
+        "setup_ldr_literal: effective_addr outside RAM window"
+    );
+    debug_assert_eq!(
+        effective_addr % 4,
+        0,
+        "setup_ldr_literal: effective_addr must be word-aligned"
+    );
+    bus.write32(&(), effective_addr, init_mem_value)
+        .expect("setup_ldr_literal: MockBus write32 must succeed");
+}
+
+fn prop_ldr_literal_result(
+    _pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[LDR_PC_SP_OP_RT] as usize;
+    let init_mem_value = ops[LDR_PC_SP_OP_INIT_MEM] as u32;
+    if post.reg.r[rt] == init_mem_value {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDR literal Rt != memory[Align(PC+4,4) + imm8*4]",
+        ))
+    }
+}
+
+fn prop_ldr_literal_flags_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.reg.apsr.n == pre.reg.apsr.n
+        && post.reg.apsr.z == pre.reg.apsr.z
+        && post.reg.apsr.c == pre.reg.apsr.c
+        && post.reg.apsr.v == pre.reg.apsr.v
+    {
+        Ok(())
+    } else {
+        Err(PropFailure::new("LDR literal must not touch any APSR flag"))
+    }
+}
+
+fn prop_ldr_literal_pc_advance(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.reg.pc == pre.reg.pc.wrapping_add(2) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("LDR literal PC did not advance by 2"))
+    }
+}
+
+const LDR_LITERAL_ENCODING: Encoding = Encoding {
+    base: 0x0000_4800,
+    width: 2,
+    operand_fields: LDR_PC_SP_FIELDS,
+};
+
+const LDR_LITERAL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt == memory[Align(PC+4,4) + imm8*4]",
+        check: prop_ldr_literal_result,
+    },
+    Property {
+        name: "NZCV unchanged",
+        check: prop_ldr_literal_flags_unchanged,
+    },
+    Property {
+        name: "PC advances by 2",
+        check: prop_ldr_literal_pc_advance,
+    },
+];
+
+/// RP2040 Thumb-16 `LDR Rt, [PC, #imm8]` (T1, literal) spec.
+///
+/// PC-relative 32-bit load. Setup pre-writes the expected value at
+/// `Align(PC+4, 4) + imm8*4`. Flags are untouched.
+pub const LDR_LITERAL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDR (Thumb-16, literal)",
+    encoding: LDR_LITERAL_ENCODING,
+    operands: LDR_PC_SP_OPERANDS,
+    setup: setup_ldr_literal,
+    execute: execute_thumb16,
+    properties: LDR_LITERAL_PROPERTIES,
+};
+
+// ---------------------------------------------------------------------------
+// LDR Rt, [SP, #imm8] (Thumb-16 T2) — SP-relative
+// ---------------------------------------------------------------------------
+//
+// Encoding: `10011 Rt[3] imm8[8]` → base 0x9800. Effective address:
+// `SP + imm8 * 4` (ARM ARM A8.8.64). SP is read via
+// `state.sp()` which returns `sp_main` in Thread mode with
+// CONTROL.SPSEL = 0 (the default CpuState configuration).
+//
+// # SP override
+//
+// `init_rp2040_state()` sets `sp_main = RUNNER_RAM_BASE + 0x4000`,
+// which is the **top** of the 16 KiB MockBus window — any
+// `SP + imm8*4` with imm8 > 0 would access out-of-bounds memory.
+// Setup must override SP to a safe interior base. We choose
+// `pc + 0x2000` (halfway through the window); the maximum effective
+// address is then `pc + 0x2000 + 255*4 = pc + 0x23FC`, safely
+// inside the window.
+
+/// Byte offset from `state.reg.pc` at which setup anchors SP for
+/// the LDR SP-relative spec.
+const LDR_SP_BASE_OFFSET: u32 = 0x2000;
+
+/// Setup for LDR Rt, [SP, #imm8]: override SP to a safe base
+/// (`pc + LDR_SP_BASE_OFFSET`) and pre-write `init_mem_value` at
+/// the effective address.
+fn setup_ldr_sp_imm8(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let imm8 = ops[LDR_PC_SP_OP_IMM8] as u32;
+    let init_mem_value = ops[LDR_PC_SP_OP_INIT_MEM] as u32;
+
+    let sp_base = state.reg.pc.wrapping_add(LDR_SP_BASE_OFFSET);
+    state.reg.sp_main = sp_base;
+
+    let effective_addr = sp_base.wrapping_add(imm8 * 4);
+    debug_assert!(
+        (effective_addr - state.reg.pc) < 0x4000,
+        "setup_ldr_sp_imm8: effective_addr outside RAM window"
+    );
+    debug_assert_eq!(
+        effective_addr % 4,
+        0,
+        "setup_ldr_sp_imm8: effective_addr must be word-aligned"
+    );
+    bus.write32(&(), effective_addr, init_mem_value)
+        .expect("setup_ldr_sp_imm8: MockBus write32 must succeed");
+}
+
+fn prop_ldr_sp_result(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rt = ops[LDR_PC_SP_OP_RT] as usize;
+    let init_mem_value = ops[LDR_PC_SP_OP_INIT_MEM] as u32;
+    if post.reg.r[rt] == init_mem_value {
+        Ok(())
+    } else {
+        Err(PropFailure::new("LDR [SP] Rt != memory[SP + imm8*4]"))
+    }
+}
+
+/// SP must not be modified by LDR SP-relative. Rt is in 0..7, so
+/// `write_reg(rt, value)` writes r[rt] (a GPR), never SP (r13).
+fn prop_ldr_sp_sp_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.reg.sp() == pre.reg.sp() {
+        Ok(())
+    } else {
+        Err(PropFailure::new("LDR [SP] must not modify SP"))
+    }
+}
+
+fn prop_ldr_sp_flags_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.reg.apsr.n == pre.reg.apsr.n
+        && post.reg.apsr.z == pre.reg.apsr.z
+        && post.reg.apsr.c == pre.reg.apsr.c
+        && post.reg.apsr.v == pre.reg.apsr.v
+    {
+        Ok(())
+    } else {
+        Err(PropFailure::new("LDR [SP] must not touch any APSR flag"))
+    }
+}
+
+fn prop_ldr_sp_pc_advance(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.reg.pc == pre.reg.pc.wrapping_add(2) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("LDR [SP] PC did not advance by 2"))
+    }
+}
+
+const LDR_SP_IMM8_ENCODING: Encoding = Encoding {
+    base: 0x0000_9800,
+    width: 2,
+    operand_fields: LDR_PC_SP_FIELDS,
+};
+
+const LDR_SP_IMM8_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt == memory[SP + imm8*4]",
+        check: prop_ldr_sp_result,
+    },
+    Property {
+        name: "SP unchanged",
+        check: prop_ldr_sp_sp_unchanged,
+    },
+    Property {
+        name: "NZCV unchanged",
+        check: prop_ldr_sp_flags_unchanged,
+    },
+    Property {
+        name: "PC advances by 2",
+        check: prop_ldr_sp_pc_advance,
+    },
+];
+
+/// RP2040 Thumb-16 `LDR Rt, [SP, #imm8]` (T2) specification.
+///
+/// SP-relative 32-bit load. Setup overrides SP to a safe base
+/// inside the RAM window and pre-writes the expected value at
+/// `SP + imm8*4`. SP is verified unchanged post-execute.
+pub const LDR_SP_IMM8: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDR (Thumb-16, SP+imm8)",
+    encoding: LDR_SP_IMM8_ENCODING,
+    operands: LDR_PC_SP_OPERANDS,
+    setup: setup_ldr_sp_imm8,
+    execute: execute_thumb16,
+    properties: LDR_SP_IMM8_PROPERTIES,
+};

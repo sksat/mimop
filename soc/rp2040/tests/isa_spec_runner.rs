@@ -22,8 +22,8 @@ use essiun_rp2040::cpu::execute::execute_one;
 use essiun_rp2040::cpu::state::CpuState;
 use essiun_rp2040::isa_spec::{
     ADCS, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ANDS, ASRS, ASRS_IMM5, BICS, CMN, CMP, CMP_IMM8, EORS,
-    LDR_IMM5, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOVS_IMM8, MULS, MVNS, ORRS, RORS, RSBS, SBCS,
-    SUBS_IMM3, SUBS_IMM8, SUBS_REG3, TST,
+    LDR_IMM5, LDR_LITERAL, LDR_SP_IMM8, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOVS_IMM8, MULS, MVNS,
+    ORRS, RORS, RSBS, SBCS, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, TST,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with};
 
@@ -993,4 +993,118 @@ fn ldr_imm5_deterministic_roundtrip() {
         RUNNER_RAM_BASE + 2,
         "LDR PC must advance by 2"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 13 — LDR literal (PC-relative) + LDR [SP, #imm8]
+// ---------------------------------------------------------------------------
+//
+// Two more load variants that use the memory-seeding setup pattern
+// established in Step 12:
+//
+// * **LDR literal** (`LDR Rt, [PC, #imm8]`, T1) — effective address
+//   is `Align(PC+4, 4) + imm8*4`. The Thumb pipelining offset
+//   (`PC+4`) is abstracted by the SUT's `literal_base_pc()` helper;
+//   the spec's setup mirrors that formula exactly. imm8 ∈ [0, 255]
+//   gives a max offset of 1020 bytes from the aligned base, safely
+//   inside the 16 KiB runner RAM window.
+//
+// * **LDR SP-relative** (`LDR Rt, [SP, #imm8]`, T2) — effective
+//   address is `SP + imm8*4`. Because `init_rp2040_state()` sets
+//   `sp_main` to the *top* of the RAM window (RAM_BASE + 0x4000),
+//   setup must **override SP** to `pc + 0x2000` so that
+//   `SP + imm8*4` lands safely inside the window. The SP override
+//   is captured in the pre_state snapshot (which the runner takes
+//   after setup), so the `SP unchanged` property can verify that
+//   execute did not clobber the overridden value.
+
+#[test]
+fn ldr_literal_spec_validates() {
+    let errors = spec_validator::validate(&LDR_LITERAL);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn ldr_literal_runner_256_cases() {
+    run_with(&LDR_LITERAL, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("LDR_LITERAL should pass 256 random iterations");
+}
+
+#[test]
+fn ldr_sp_imm8_spec_validates() {
+    let errors = spec_validator::validate(&LDR_SP_IMM8);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn ldr_sp_imm8_runner_256_cases() {
+    run_with(&LDR_SP_IMM8, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("LDR_SP_IMM8 should pass 256 random iterations");
+}
+
+/// Deterministic LDR literal round-trip: hand-encode
+/// `LDR r3, [PC, #16]` (imm8=4, byte offset 16), place sentinel at
+/// `Align(PC+4, 4) + 16`, verify r3 gets the sentinel and flags
+/// are untouched.
+#[test]
+fn ldr_literal_deterministic_roundtrip() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // LDR r3, [PC, #16] → encoding 0x4800 | (3 << 8) | 4 = 0x4B04
+    let word: u16 = 0x4800 | (3 << 8) | 4;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    // base_pc = Align(PC+4, 4) = (0x20000000 + 4) & !3 = 0x20000004
+    let base_pc = (RUNNER_RAM_BASE + 4) & !3;
+    let effective_addr = base_pc + 4 * 4; // imm8=4 → byte offset 16
+    let sentinel: u32 = 0xCAFE_BABE;
+    bus.write32(&(), effective_addr, sentinel).unwrap();
+    let mut state = init_rp2040_state();
+    state.reg.r[3] = 0x1111_1111; // distinct from sentinel
+    state.reg.apsr.n = true;
+    state.reg.apsr.z = true;
+    state.reg.apsr.c = true;
+    state.reg.apsr.v = true;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(
+        state.reg.r[3], sentinel,
+        "LDR literal must load sentinel into Rt"
+    );
+    assert!(state.reg.apsr.n, "LDR literal must not clear N");
+    assert!(state.reg.apsr.z, "LDR literal must not clear Z");
+    assert!(state.reg.apsr.c, "LDR literal must not clear C");
+    assert!(state.reg.apsr.v, "LDR literal must not clear V");
+    assert_eq!(state.reg.pc, RUNNER_RAM_BASE + 2, "PC must advance by 2");
+}
+
+/// Deterministic LDR SP-relative round-trip: hand-encode
+/// `LDR r5, [SP, #20]` (imm8=5, byte offset 20), override SP to a
+/// safe base, place sentinel at SP+20, verify r5 gets the sentinel,
+/// SP and flags are untouched.
+#[test]
+fn ldr_sp_imm8_deterministic_roundtrip() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // LDR r5, [SP, #20] → 0x9800 | (5 << 8) | 5 = 0x9D05
+    let word: u16 = 0x9800 | (5 << 8) | 5;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let sp_base = RUNNER_RAM_BASE + 0x2000;
+    let effective_addr = sp_base + 5 * 4; // imm8=5 → byte offset 20
+    let sentinel: u32 = 0xFACE_FEED;
+    bus.write32(&(), effective_addr, sentinel).unwrap();
+    let mut state = init_rp2040_state();
+    state.reg.sp_main = sp_base; // override SP to safe region
+    state.reg.r[5] = 0x2222_2222;
+    state.reg.apsr.n = true;
+    state.reg.apsr.z = true;
+    state.reg.apsr.c = true;
+    state.reg.apsr.v = true;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(
+        state.reg.r[5], sentinel,
+        "LDR [SP] must load sentinel into Rt"
+    );
+    assert_eq!(state.reg.sp(), sp_base, "LDR [SP] must not modify SP");
+    assert!(state.reg.apsr.n, "LDR [SP] must not clear N");
+    assert!(state.reg.apsr.z, "LDR [SP] must not clear Z");
+    assert!(state.reg.apsr.c, "LDR [SP] must not clear C");
+    assert!(state.reg.apsr.v, "LDR [SP] must not clear V");
+    assert_eq!(state.reg.pc, RUNNER_RAM_BASE + 2, "PC must advance by 2");
 }
