@@ -52,7 +52,9 @@
 //!   existing S-0 `setup` signature.
 
 use essiun_core::bus::{BusAccessor, MockBus};
-use essiun_core::isa_spec::{BusProperty, InstructionSpec, OperandKind, spec_validator::validate};
+use essiun_core::isa_spec::{
+    BusProperty, CpuSnapshot, InstructionSpec, OperandKind, spec_validator::validate,
+};
 
 use proptest::prelude::*;
 use proptest::strategy::{BoxedStrategy, Strategy};
@@ -118,7 +120,7 @@ pub fn run_with<S, Init>(
     init_state: Init,
 ) -> Result<(), RunFailure<S>>
 where
-    S: Clone + std::fmt::Debug + 'static,
+    S: Clone + std::fmt::Debug + CpuSnapshot + 'static,
     Init: Fn() -> S,
 {
     run_inner(spec, &[], config, init_state)
@@ -139,7 +141,7 @@ pub fn run_with_bus<S, Init>(
     init_state: Init,
 ) -> Result<(), RunFailure<S>>
 where
-    S: Clone + std::fmt::Debug + 'static,
+    S: Clone + std::fmt::Debug + CpuSnapshot + 'static,
     Init: Fn() -> S,
 {
     run_inner(spec, bus_properties, config, init_state)
@@ -150,7 +152,7 @@ where
 /// `run_with(spec, RunConfig::default(), S::default)`.
 pub fn run<S>(spec: &InstructionSpec<S>) -> Result<(), RunFailure<S>>
 where
-    S: Clone + std::fmt::Debug + Default + 'static,
+    S: Clone + std::fmt::Debug + Default + CpuSnapshot + 'static,
 {
     run_with(spec, RunConfig::default(), S::default)
 }
@@ -163,7 +165,7 @@ fn run_inner<S, Init>(
     init_state: Init,
 ) -> Result<(), RunFailure<S>>
 where
-    S: Clone + std::fmt::Debug + 'static,
+    S: Clone + std::fmt::Debug + CpuSnapshot + 'static,
     Init: Fn() -> S,
 {
     // 1. Validate eagerly — malformed specs deserve a clear error, not a
@@ -230,7 +232,7 @@ where
 
         // State properties (existing path).
         for property in spec.properties {
-            if let Err(failure) = (property.check)(&pre_state, &post_state, &operands) {
+            if let Err(failure) = property.check.eval(&pre_state, &post_state, &operands) {
                 *captured.borrow_mut() = Some(CapturedFailure {
                     property_name: property.name.to_string(),
                     detail: failure.message.to_string(),
@@ -369,11 +371,24 @@ mod tests {
     use super::*;
     use essiun_core::isa_spec::{
         BitRange, Encoding, InstructionSpec, OperandDef, OperandField, PropFailure, Property,
+        PropertyCheck,
     };
 
     #[derive(Debug, Clone, Default)]
     struct DummyState {
         called: bool,
+    }
+
+    impl essiun_core::isa_spec::CpuSnapshot for DummyState {
+        fn pc_byte_addr(&self) -> u64 {
+            0
+        }
+        fn gpr(&self, _index: usize) -> Option<u64> {
+            None
+        }
+        fn flag(&self, _id: u8) -> Option<bool> {
+            None
+        }
     }
 
     fn dummy_setup(s: &mut DummyState, _b: &mut MockBus, _o: &[u64]) {
@@ -415,7 +430,7 @@ mod tests {
             execute: dummy_exec,
             properties: &[Property {
                 name: "setup_ran",
-                check: always_ok,
+                check: PropertyCheck::Custom(always_ok),
             }],
         }
     }
@@ -429,7 +444,7 @@ mod tests {
             execute: dummy_exec,
             properties: &[Property {
                 name: "never",
-                check: always_fail,
+                check: PropertyCheck::Custom(always_fail),
             }],
         }
     }
@@ -465,7 +480,7 @@ mod tests {
             execute: dummy_exec,
             properties: &[Property {
                 name: "p",
-                check: always_ok,
+                check: PropertyCheck::Custom(always_ok),
             }],
         };
         let err = run(&spec).unwrap_err();

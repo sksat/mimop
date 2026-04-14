@@ -306,7 +306,9 @@ fn property_check_rejects_bad_toml_expected() {
     let bad_post = build_toml_post_state(&pre_state, &tc);
 
     // `prop_result` should reject the mismatch.
-    let outcome = (ADDS_REG3.properties[0].check)(&pre_state, &bad_post, &operands);
+    let outcome = ADDS_REG3.properties[0]
+        .check
+        .eval(&pre_state, &bad_post, &operands);
     assert!(
         outcome.is_err(),
         "property[0] ('result == Rn + Rm') should fail on bad TOML expected, \
@@ -339,13 +341,15 @@ fn three_way_adds_reg3_from_add_toml() {
             .unwrap_or_else(|e| panic!("execute_one failed on case '{}': {:?}", tc.name, e));
         let impl_post = impl_state;
         for prop in ADDS_REG3.properties {
-            (prop.check)(&pre_state, &impl_post, &operands).unwrap_or_else(|e| {
-                panic!(
-                    "[Check 1: impl↔spec] property '{}' failed on case '{}': {} \
+            prop.check
+                .eval(&pre_state, &impl_post, &operands)
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "[Check 1: impl↔spec] property '{}' failed on case '{}': {} \
                      (operands={:?})",
-                    prop.name, tc.name, e.message, operands
-                )
-            });
+                        prop.name, tc.name, e.message, operands
+                    )
+                });
         }
 
         // ---- Check 2: TOML ↔ spec ------------------------------------------
@@ -353,14 +357,16 @@ fn three_way_adds_reg3_from_add_toml() {
         // and verify the same properties hold without running execute_one.
         let toml_post = build_toml_post_state(&pre_state, tc);
         for prop in ADDS_REG3.properties {
-            (prop.check)(&pre_state, &toml_post, &operands).unwrap_or_else(|e| {
-                panic!(
-                    "[Check 2: TOML↔spec] property '{}' failed on case '{}': {} \
+            prop.check
+                .eval(&pre_state, &toml_post, &operands)
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "[Check 2: TOML↔spec] property '{}' failed on case '{}': {} \
                      (operands={:?}) — the TOML `expected` values contradict \
                      the Layer 1 spec for this case",
-                    prop.name, tc.name, e.message, operands
-                )
-            });
+                        prop.name, tc.name, e.message, operands
+                    )
+                });
         }
     }
 

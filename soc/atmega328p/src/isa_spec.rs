@@ -32,7 +32,7 @@
 use essiun_core::bus::MockBus;
 use essiun_core::isa_spec::{
     BitRange, Encoding, InstructionSpec, OperandDef, OperandField, OperandKind, PropFailure,
-    Property,
+    Property, PropertyCheck,
     bv::{add_with_carry_u8, half_borrow_sub_u8, half_carry_add_u8, nz_u8, sub_with_borrow_u8},
 };
 
@@ -81,6 +81,32 @@ impl AvrTestState {
 impl Default for AvrTestState {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CpuSnapshot impl for PropertyCheck evaluation (runner-only)
+// ---------------------------------------------------------------------------
+
+impl essiun_core::isa_spec::CpuSnapshot for AvrTestState {
+    fn pc_byte_addr(&self) -> u64 {
+        self.cpu.pc as u64 * 2
+    }
+
+    fn gpr(&self, index: usize) -> Option<u64> {
+        if index < 32 {
+            Some(self.cpu.r[index] as u64)
+        } else {
+            None
+        }
+    }
+
+    fn flag(&self, id: u8) -> Option<bool> {
+        if id < 8 {
+            Some(self.cpu.flag(id))
+        } else {
+            None
+        }
     }
 }
 
@@ -344,35 +370,35 @@ const AVR_ADD_OPERANDS: &[OperandDef] = &[
 const AVR_ADD_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "result == Rd + Rr (mod 256)",
-        check: prop_result,
+        check: PropertyCheck::Custom(prop_result),
     },
     Property {
         name: "Z flag",
-        check: prop_flag_z,
+        check: PropertyCheck::Custom(prop_flag_z),
     },
     Property {
         name: "N flag",
-        check: prop_flag_n,
+        check: PropertyCheck::Custom(prop_flag_n),
     },
     Property {
         name: "C flag",
-        check: prop_flag_c,
+        check: PropertyCheck::Custom(prop_flag_c),
     },
     Property {
         name: "V flag",
-        check: prop_flag_v,
+        check: PropertyCheck::Custom(prop_flag_v),
     },
     Property {
         name: "H flag (half carry)",
-        check: prop_flag_h,
+        check: PropertyCheck::Custom(prop_flag_h),
     },
     Property {
         name: "S flag (S == N XOR V)",
-        check: prop_flag_s,
+        check: PropertyCheck::Custom(prop_flag_s),
     },
     Property {
         name: "PC advances by 1 word",
-        check: prop_pc_advance,
+        check: PropertyCheck::Custom(prop_pc_advance),
     },
 ];
 
@@ -578,35 +604,35 @@ const AVR_SUB_OPERANDS: &[OperandDef] = &[
 const AVR_SUB_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "result == Rd - Rr (mod 256)",
-        check: prop_sub_result,
+        check: PropertyCheck::Custom(prop_sub_result),
     },
     Property {
         name: "Z flag",
-        check: prop_sub_flag_z,
+        check: PropertyCheck::Custom(prop_sub_flag_z),
     },
     Property {
         name: "N flag",
-        check: prop_sub_flag_n,
+        check: PropertyCheck::Custom(prop_sub_flag_n),
     },
     Property {
         name: "C flag (AVR convention: 1 = borrow)",
-        check: prop_sub_flag_c,
+        check: PropertyCheck::Custom(prop_sub_flag_c),
     },
     Property {
         name: "V flag",
-        check: prop_sub_flag_v,
+        check: PropertyCheck::Custom(prop_sub_flag_v),
     },
     Property {
         name: "H flag (half-borrow)",
-        check: prop_sub_flag_h,
+        check: PropertyCheck::Custom(prop_sub_flag_h),
     },
     Property {
         name: "S flag (S == N XOR V)",
-        check: prop_sub_flag_s,
+        check: PropertyCheck::Custom(prop_sub_flag_s),
     },
     Property {
         name: "PC advances by 1 word",
-        check: prop_sub_pc_advance,
+        check: PropertyCheck::Custom(prop_sub_pc_advance),
     },
 ];
 
@@ -802,35 +828,35 @@ const AVR_AND_OPERANDS: &[OperandDef] = &[
 const AVR_AND_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "result == Rd & Rr",
-        check: prop_and_result,
+        check: PropertyCheck::Custom(prop_and_result),
     },
     Property {
         name: "N flag",
-        check: prop_and_flag_n,
+        check: PropertyCheck::Custom(prop_and_flag_n),
     },
     Property {
         name: "Z flag",
-        check: prop_and_flag_z,
+        check: PropertyCheck::Custom(prop_and_flag_z),
     },
     Property {
         name: "V flag cleared (= 0)",
-        check: prop_and_flag_v_cleared,
+        check: PropertyCheck::Custom(prop_and_flag_v_cleared),
     },
     Property {
         name: "S flag (S == N XOR V)",
-        check: prop_and_flag_s,
+        check: PropertyCheck::Custom(prop_and_flag_s),
     },
     Property {
         name: "C flag unchanged",
-        check: prop_and_flag_c_unchanged,
+        check: PropertyCheck::Custom(prop_and_flag_c_unchanged),
     },
     Property {
         name: "H flag unchanged",
-        check: prop_and_flag_h_unchanged,
+        check: PropertyCheck::Custom(prop_and_flag_h_unchanged),
     },
     Property {
         name: "PC advances by 1 word",
-        check: prop_and_pc_advance,
+        check: PropertyCheck::Custom(prop_and_pc_advance),
     },
 ];
 
@@ -1006,35 +1032,35 @@ const AVR_EOR_OPERANDS: &[OperandDef] = &[
 const AVR_EOR_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "result == Rd ^ Rr",
-        check: prop_eor_result,
+        check: PropertyCheck::Custom(prop_eor_result),
     },
     Property {
         name: "N flag",
-        check: prop_eor_flag_n,
+        check: PropertyCheck::Custom(prop_eor_flag_n),
     },
     Property {
         name: "Z flag",
-        check: prop_eor_flag_z,
+        check: PropertyCheck::Custom(prop_eor_flag_z),
     },
     Property {
         name: "V flag cleared (= 0)",
-        check: prop_eor_flag_v_cleared,
+        check: PropertyCheck::Custom(prop_eor_flag_v_cleared),
     },
     Property {
         name: "S flag (S == N XOR V)",
-        check: prop_eor_flag_s,
+        check: PropertyCheck::Custom(prop_eor_flag_s),
     },
     Property {
         name: "C flag unchanged",
-        check: prop_eor_flag_c_unchanged,
+        check: PropertyCheck::Custom(prop_eor_flag_c_unchanged),
     },
     Property {
         name: "H flag unchanged",
-        check: prop_eor_flag_h_unchanged,
+        check: PropertyCheck::Custom(prop_eor_flag_h_unchanged),
     },
     Property {
         name: "PC advances by 1 word",
-        check: prop_eor_pc_advance,
+        check: PropertyCheck::Custom(prop_eor_pc_advance),
     },
 ];
 
@@ -1197,35 +1223,35 @@ const AVR_OR_OPERANDS: &[OperandDef] = &[
 const AVR_OR_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "result == Rd | Rr",
-        check: prop_or_result,
+        check: PropertyCheck::Custom(prop_or_result),
     },
     Property {
         name: "N flag",
-        check: prop_or_flag_n,
+        check: PropertyCheck::Custom(prop_or_flag_n),
     },
     Property {
         name: "Z flag",
-        check: prop_or_flag_z,
+        check: PropertyCheck::Custom(prop_or_flag_z),
     },
     Property {
         name: "V flag cleared (= 0)",
-        check: prop_or_flag_v_cleared,
+        check: PropertyCheck::Custom(prop_or_flag_v_cleared),
     },
     Property {
         name: "S flag (S == N XOR V)",
-        check: prop_or_flag_s,
+        check: PropertyCheck::Custom(prop_or_flag_s),
     },
     Property {
         name: "C flag unchanged",
-        check: prop_or_flag_c_unchanged,
+        check: PropertyCheck::Custom(prop_or_flag_c_unchanged),
     },
     Property {
         name: "H flag unchanged",
-        check: prop_or_flag_h_unchanged,
+        check: PropertyCheck::Custom(prop_or_flag_h_unchanged),
     },
     Property {
         name: "PC advances by 1 word",
-        check: prop_or_pc_advance,
+        check: PropertyCheck::Custom(prop_or_pc_advance),
     },
 ];
 
@@ -1331,15 +1357,15 @@ const AVR_MOV_OPERANDS: &[OperandDef] = &[
 const AVR_MOV_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "result == pre.Rr",
-        check: prop_mov_result,
+        check: PropertyCheck::Custom(prop_mov_result),
     },
     Property {
         name: "SREG entirely unchanged (all 8 flags)",
-        check: prop_mov_sreg_unchanged,
+        check: PropertyCheck::Custom(prop_mov_sreg_unchanged),
     },
     Property {
         name: "PC advances by 1 word",
-        check: prop_mov_pc_advance,
+        check: PropertyCheck::Custom(prop_mov_pc_advance),
     },
 ];
 
@@ -1537,43 +1563,43 @@ const AVR_CP_OPERANDS: &[OperandDef] = &[
 const AVR_CP_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "Rd unchanged (flag-only op)",
-        check: prop_cp_rd_unchanged,
+        check: PropertyCheck::Custom(prop_cp_rd_unchanged),
     },
     Property {
         name: "Rr unchanged (flag-only op)",
-        check: prop_cp_rr_unchanged,
+        check: PropertyCheck::Custom(prop_cp_rr_unchanged),
     },
     Property {
         name: "Z flag",
-        check: prop_cp_flag_z,
+        check: PropertyCheck::Custom(prop_cp_flag_z),
     },
     Property {
         name: "N flag",
-        check: prop_cp_flag_n,
+        check: PropertyCheck::Custom(prop_cp_flag_n),
     },
     Property {
         name: "C flag (AVR convention: 1 = borrow)",
-        check: prop_cp_flag_c,
+        check: PropertyCheck::Custom(prop_cp_flag_c),
     },
     Property {
         name: "V flag",
-        check: prop_cp_flag_v,
+        check: PropertyCheck::Custom(prop_cp_flag_v),
     },
     Property {
         name: "H flag (half-borrow)",
-        check: prop_cp_flag_h,
+        check: PropertyCheck::Custom(prop_cp_flag_h),
     },
     Property {
         name: "S flag (S == N XOR V)",
-        check: prop_cp_flag_s,
+        check: PropertyCheck::Custom(prop_cp_flag_s),
     },
     Property {
         name: "T and I flags unchanged",
-        check: prop_cp_t_i_unchanged,
+        check: PropertyCheck::Custom(prop_cp_t_i_unchanged),
     },
     Property {
         name: "PC advances by 1 word",
-        check: prop_cp_pc_advance,
+        check: PropertyCheck::Custom(prop_cp_pc_advance),
     },
 ];
 

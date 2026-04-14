@@ -150,27 +150,27 @@ const SHIFT_IMM5_OPERANDS: &[OperandDef] = &[
 const LSLS_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == LSL(Rm, imm5)",
-        check: prop_lsls_imm5_result,
+        check: PropertyCheck::Custom(prop_lsls_imm5_result),
     },
     Property {
         name: "N == bit31(result)",
-        check: prop_lsls_imm5_flag_n,
+        check: PropertyCheck::Custom(prop_lsls_imm5_flag_n),
     },
     Property {
         name: "Z == (result == 0)",
-        check: prop_lsls_imm5_flag_z,
+        check: PropertyCheck::Custom(prop_lsls_imm5_flag_z),
     },
     Property {
         name: "C == shifter_carry(Rm, imm5) (preserved when imm5=0)",
-        check: prop_lsls_imm5_flag_c,
+        check: PropertyCheck::Custom(prop_lsls_imm5_flag_c),
     },
     Property {
         name: "V unchanged",
-        check: prop_v_unchanged,
+        check: PropertyCheck::Custom(prop_v_unchanged),
     },
     Property {
         name: "PC advances by 2",
-        check: prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(prop_pc_advance_by_2),
     },
 ];
 
@@ -274,27 +274,27 @@ const LSRS_IMM5_ENCODING: Encoding = Encoding {
 const LSRS_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == LSR(Rm, imm5 or 32)",
-        check: prop_lsrs_imm5_result,
+        check: PropertyCheck::Custom(prop_lsrs_imm5_result),
     },
     Property {
         name: "N == bit31(result)",
-        check: prop_lsrs_imm5_flag_n,
+        check: PropertyCheck::Custom(prop_lsrs_imm5_flag_n),
     },
     Property {
         name: "Z == (result == 0)",
-        check: prop_lsrs_imm5_flag_z,
+        check: PropertyCheck::Custom(prop_lsrs_imm5_flag_z),
     },
     Property {
         name: "C == shifter_carry",
-        check: prop_lsrs_imm5_flag_c,
+        check: PropertyCheck::Custom(prop_lsrs_imm5_flag_c),
     },
     Property {
         name: "V unchanged",
-        check: prop_v_unchanged,
+        check: PropertyCheck::Custom(prop_v_unchanged),
     },
     Property {
         name: "PC advances by 2",
-        check: prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(prop_pc_advance_by_2),
     },
 ];
 
@@ -387,27 +387,27 @@ const ASRS_IMM5_ENCODING: Encoding = Encoding {
 const ASRS_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == ASR(Rm, imm5 or 32)",
-        check: prop_asrs_imm5_result,
+        check: PropertyCheck::Custom(prop_asrs_imm5_result),
     },
     Property {
         name: "N == bit31(result)",
-        check: prop_asrs_imm5_flag_n,
+        check: PropertyCheck::Custom(prop_asrs_imm5_flag_n),
     },
     Property {
         name: "Z == (result == 0)",
-        check: prop_asrs_imm5_flag_z,
+        check: PropertyCheck::Custom(prop_asrs_imm5_flag_z),
     },
     Property {
         name: "C == shifter_carry",
-        check: prop_asrs_imm5_flag_c,
+        check: PropertyCheck::Custom(prop_asrs_imm5_flag_c),
     },
     Property {
         name: "V unchanged",
-        check: prop_v_unchanged,
+        check: PropertyCheck::Custom(prop_v_unchanged),
     },
     Property {
         name: "PC advances by 2",
-        check: prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(prop_pc_advance_by_2),
     },
 ];
 
@@ -532,27 +532,27 @@ const ADD_SUB_IMM3_OPERANDS: &[OperandDef] = &[
 const ADDS_IMM3_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rn + imm3",
-        check: prop_adds_imm3_result,
+        check: PropertyCheck::Custom(prop_adds_imm3_result),
     },
     Property {
         name: "N == bit31(result)",
-        check: prop_adds_imm3_flag_n,
+        check: PropertyCheck::Custom(prop_adds_imm3_flag_n),
     },
     Property {
         name: "Z == (result == 0)",
-        check: prop_adds_imm3_flag_z,
+        check: PropertyCheck::Custom(prop_adds_imm3_flag_z),
     },
     Property {
         name: "C == unsigned_overflow(Rn + imm3)",
-        check: prop_adds_imm3_flag_c,
+        check: PropertyCheck::Custom(prop_adds_imm3_flag_c),
     },
     Property {
         name: "V == signed_overflow(Rn + imm3)",
-        check: prop_adds_imm3_flag_v,
+        check: PropertyCheck::Custom(prop_adds_imm3_flag_v),
     },
     Property {
         name: "PC advances by 2",
-        check: prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(prop_pc_advance_by_2),
     },
 ];
 
@@ -657,27 +657,27 @@ const SUBS_IMM3_ENCODING: Encoding = Encoding {
 const SUBS_IMM3_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rn - imm3",
-        check: prop_subs_imm3_result,
+        check: PropertyCheck::Custom(prop_subs_imm3_result),
     },
     Property {
         name: "N == bit31(result)",
-        check: prop_subs_imm3_flag_n,
+        check: PropertyCheck::Custom(prop_subs_imm3_flag_n),
     },
     Property {
         name: "Z == (result == 0)",
-        check: prop_subs_imm3_flag_z,
+        check: PropertyCheck::Custom(prop_subs_imm3_flag_z),
     },
     Property {
         name: "C == !borrow(Rn - imm3) (ARM convention)",
-        check: prop_subs_imm3_flag_c,
+        check: PropertyCheck::Custom(prop_subs_imm3_flag_c),
     },
     Property {
         name: "V == signed_overflow(Rn - imm3)",
-        check: prop_subs_imm3_flag_v,
+        check: PropertyCheck::Custom(prop_subs_imm3_flag_v),
     },
     Property {
         name: "PC advances by 2",
-        check: prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(prop_pc_advance_by_2),
     },
 ];
 

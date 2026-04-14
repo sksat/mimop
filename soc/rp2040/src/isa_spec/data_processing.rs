@@ -10,69 +10,7 @@ fn setup_adds_reg3(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
 }
 
 // ---------------------------------------------------------------------------
-// Properties
-// ---------------------------------------------------------------------------
-
-fn prop_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
-    let expected = pre.reg.r[rn].wrapping_add(pre.reg.r[rm]);
-    if post.reg.r[rd] == expected {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ADDS result mismatch"))
-    }
-}
-
-fn prop_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
-    let (result, _, _) = add_with_carry_u32(pre.reg.r[rn], pre.reg.r[rm], false);
-    let (n, _) = nz_u32(result);
-    if post.reg.apsr.n == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ADDS N flag mismatch"))
-    }
-}
-
-fn prop_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
-    let (result, _, _) = add_with_carry_u32(pre.reg.r[rn], pre.reg.r[rm], false);
-    let (_, z) = nz_u32(result);
-    if post.reg.apsr.z == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ADDS Z flag mismatch"))
-    }
-}
-
-fn prop_flag_c(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
-    let (_, carry, _) = add_with_carry_u32(pre.reg.r[rn], pre.reg.r[rm], false);
-    if post.reg.apsr.c == carry {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ADDS C flag mismatch"))
-    }
-}
-
-fn prop_flag_v(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
-    let (_, _, overflow) = add_with_carry_u32(pre.reg.r[rn], pre.reg.r[rm], false);
-    if post.reg.apsr.v == overflow {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ADDS V flag mismatch"))
-    }
-}
-
-// ---------------------------------------------------------------------------
-// The spec
+// ADDS Rd, Rn, Rm (Thumb-16, T1) — typed PropertyCheck PoC
 // ---------------------------------------------------------------------------
 
 const ADDS_REG3_ENCODING: Encoding = Encoding {
@@ -129,27 +67,72 @@ const ADDS_REG3_OPERANDS: &[OperandDef] = &[
 const ADDS_REG3_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rn + Rm",
-        check: prop_result,
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                pre.reg.r[ops[1] as usize].wrapping_add(pre.reg.r[ops[2] as usize]) as u64
+            },
+        },
     },
     Property {
         name: "N == bit31(result)",
-        check: prop_flag_n,
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let (r, _, _) = add_with_carry_u32(
+                    pre.reg.r[ops[1] as usize],
+                    pre.reg.r[ops[2] as usize],
+                    false,
+                );
+                nz_u32(r).0
+            },
+        },
     },
     Property {
         name: "Z == (result == 0)",
-        check: prop_flag_z,
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let (r, _, _) = add_with_carry_u32(
+                    pre.reg.r[ops[1] as usize],
+                    pre.reg.r[ops[2] as usize],
+                    false,
+                );
+                nz_u32(r).1
+            },
+        },
     },
     Property {
         name: "C == unsigned_overflow(Rn + Rm)",
-        check: prop_flag_c,
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_C,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                add_with_carry_u32(
+                    pre.reg.r[ops[1] as usize],
+                    pre.reg.r[ops[2] as usize],
+                    false,
+                )
+                .1
+            },
+        },
     },
     Property {
         name: "V == signed_overflow(Rn + Rm)",
-        check: prop_flag_v,
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_V,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                add_with_carry_u32(
+                    pre.reg.r[ops[1] as usize],
+                    pre.reg.r[ops[2] as usize],
+                    false,
+                )
+                .2
+            },
+        },
     },
     Property {
         name: "PC advances by 2",
-        check: super::prop_pc_advance_by_2,
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -298,27 +281,27 @@ const SUBS_REG3_OPERANDS: &[OperandDef] = &[
 const SUBS_REG3_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rn - Rm",
-        check: prop_subs_result,
+        check: PropertyCheck::Custom(prop_subs_result),
     },
     Property {
         name: "N == bit31(result)",
-        check: prop_subs_flag_n,
+        check: PropertyCheck::Custom(prop_subs_flag_n),
     },
     Property {
         name: "Z == (result == 0)",
-        check: prop_subs_flag_z,
+        check: PropertyCheck::Custom(prop_subs_flag_z),
     },
     Property {
         name: "C == !borrow(Rn - Rm) (ARM convention)",
-        check: prop_subs_flag_c,
+        check: PropertyCheck::Custom(prop_subs_flag_c),
     },
     Property {
         name: "V == signed_overflow(Rn - Rm)",
-        check: prop_subs_flag_v,
+        check: PropertyCheck::Custom(prop_subs_flag_v),
     },
     Property {
         name: "PC advances by 2",
-        check: super::prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
     },
 ];
 
@@ -431,27 +414,27 @@ const ANDS_OPERANDS: &[OperandDef] = &[
 const ANDS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rdn & Rm",
-        check: prop_ands_result,
+        check: PropertyCheck::Custom(prop_ands_result),
     },
     Property {
         name: "N == bit31(result)",
-        check: prop_ands_flag_n,
+        check: PropertyCheck::Custom(prop_ands_flag_n),
     },
     Property {
         name: "Z == (result == 0)",
-        check: prop_ands_flag_z,
+        check: PropertyCheck::Custom(prop_ands_flag_z),
     },
     Property {
         name: "C unchanged",
-        check: super::prop_c_unchanged,
+        check: PropertyCheck::Custom(super::prop_c_unchanged),
     },
     Property {
         name: "V unchanged",
-        check: super::prop_v_unchanged,
+        check: PropertyCheck::Custom(super::prop_v_unchanged),
     },
     Property {
         name: "PC advances by 2",
-        check: super::prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
     },
 ];
 
@@ -555,27 +538,27 @@ const EORS_OPERANDS: &[OperandDef] = &[
 const EORS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rdn ^ Rm",
-        check: prop_eors_result,
+        check: PropertyCheck::Custom(prop_eors_result),
     },
     Property {
         name: "N == bit31(result)",
-        check: prop_eors_flag_n,
+        check: PropertyCheck::Custom(prop_eors_flag_n),
     },
     Property {
         name: "Z == (result == 0)",
-        check: prop_eors_flag_z,
+        check: PropertyCheck::Custom(prop_eors_flag_z),
     },
     Property {
         name: "C unchanged",
-        check: super::prop_c_unchanged,
+        check: PropertyCheck::Custom(super::prop_c_unchanged),
     },
     Property {
         name: "V unchanged",
-        check: super::prop_v_unchanged,
+        check: PropertyCheck::Custom(super::prop_v_unchanged),
     },
     Property {
         name: "PC advances by 2",
-        check: super::prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
     },
 ];
 
@@ -678,27 +661,27 @@ const ORRS_OPERANDS: &[OperandDef] = &[
 const ORRS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rdn | Rm",
-        check: prop_orrs_result,
+        check: PropertyCheck::Custom(prop_orrs_result),
     },
     Property {
         name: "N == bit31(result)",
-        check: prop_orrs_flag_n,
+        check: PropertyCheck::Custom(prop_orrs_flag_n),
     },
     Property {
         name: "Z == (result == 0)",
-        check: prop_orrs_flag_z,
+        check: PropertyCheck::Custom(prop_orrs_flag_z),
     },
     Property {
         name: "C unchanged",
-        check: super::prop_c_unchanged,
+        check: PropertyCheck::Custom(super::prop_c_unchanged),
     },
     Property {
         name: "V unchanged",
-        check: super::prop_v_unchanged,
+        check: PropertyCheck::Custom(super::prop_v_unchanged),
     },
     Property {
         name: "PC advances by 2",
-        check: super::prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
     },
 ];
 
@@ -804,27 +787,27 @@ const MVNS_OPERANDS: &[OperandDef] = &[
 const MVNS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == NOT(Rm)",
-        check: prop_mvns_result,
+        check: PropertyCheck::Custom(prop_mvns_result),
     },
     Property {
         name: "N == bit31(result)",
-        check: prop_mvns_flag_n,
+        check: PropertyCheck::Custom(prop_mvns_flag_n),
     },
     Property {
         name: "Z == (result == 0)",
-        check: prop_mvns_flag_z,
+        check: PropertyCheck::Custom(prop_mvns_flag_z),
     },
     Property {
         name: "C unchanged",
-        check: super::prop_c_unchanged,
+        check: PropertyCheck::Custom(super::prop_c_unchanged),
     },
     Property {
         name: "V unchanged",
-        check: super::prop_v_unchanged,
+        check: PropertyCheck::Custom(super::prop_v_unchanged),
     },
     Property {
         name: "PC advances by 2",
-        check: super::prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
     },
 ];
 
@@ -927,27 +910,27 @@ const BICS_OPERANDS: &[OperandDef] = &[
 const BICS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rdn & NOT(Rm)",
-        check: prop_bics_result,
+        check: PropertyCheck::Custom(prop_bics_result),
     },
     Property {
         name: "N == bit31(result)",
-        check: prop_bics_flag_n,
+        check: PropertyCheck::Custom(prop_bics_flag_n),
     },
     Property {
         name: "Z == (result == 0)",
-        check: prop_bics_flag_z,
+        check: PropertyCheck::Custom(prop_bics_flag_z),
     },
     Property {
         name: "C unchanged",
-        check: super::prop_c_unchanged,
+        check: PropertyCheck::Custom(super::prop_c_unchanged),
     },
     Property {
         name: "V unchanged",
-        check: super::prop_v_unchanged,
+        check: PropertyCheck::Custom(super::prop_v_unchanged),
     },
     Property {
         name: "PC advances by 2",
-        check: super::prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
     },
 ];
 
@@ -1093,31 +1076,31 @@ const CMP_OPERANDS: &[OperandDef] = &[
 const CMP_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "N == bit31(Rn - Rm)",
-        check: prop_cmp_flag_n,
+        check: PropertyCheck::Custom(prop_cmp_flag_n),
     },
     Property {
         name: "Z == (Rn - Rm == 0)",
-        check: prop_cmp_flag_z,
+        check: PropertyCheck::Custom(prop_cmp_flag_z),
     },
     Property {
         name: "C == !borrow(Rn - Rm)",
-        check: prop_cmp_flag_c,
+        check: PropertyCheck::Custom(prop_cmp_flag_c),
     },
     Property {
         name: "V == signed_overflow(Rn - Rm)",
-        check: prop_cmp_flag_v,
+        check: PropertyCheck::Custom(prop_cmp_flag_v),
     },
     Property {
         name: "Rn unchanged (flag-only op)",
-        check: prop_cmp_rn_unchanged,
+        check: PropertyCheck::Custom(prop_cmp_rn_unchanged),
     },
     Property {
         name: "Rm unchanged (flag-only op)",
-        check: prop_cmp_rm_unchanged,
+        check: PropertyCheck::Custom(prop_cmp_rm_unchanged),
     },
     Property {
         name: "PC advances by 2",
-        check: super::prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
     },
 ];
 
@@ -1323,27 +1306,27 @@ macro_rules! shift_spec {
         const $properties_const: &[Property<CpuState>] = &[
             Property {
                 name: concat!("result == ", $op_desc),
-                check: $prop_result,
+                check: PropertyCheck::Custom($prop_result),
             },
             Property {
                 name: "N == bit31(result)",
-                check: $prop_n,
+                check: PropertyCheck::Custom($prop_n),
             },
             Property {
                 name: "Z == (result == 0)",
-                check: $prop_z,
+                check: PropertyCheck::Custom($prop_z),
             },
             Property {
                 name: "C == shift carry-out (or preserved if shift == 0)",
-                check: $prop_c,
+                check: PropertyCheck::Custom($prop_c),
             },
             Property {
                 name: "V unchanged",
-                check: $prop_v_unchanged,
+                check: PropertyCheck::Custom($prop_v_unchanged),
             },
             Property {
                 name: "PC advances by 2",
-                check: $prop_pc,
+                check: PropertyCheck::Custom($prop_pc),
             },
         ];
 
@@ -1529,31 +1512,31 @@ const TST_OPERANDS: &[OperandDef] = &[
 const TST_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "N == bit31(Rn & Rm)",
-        check: prop_tst_flag_n,
+        check: PropertyCheck::Custom(prop_tst_flag_n),
     },
     Property {
         name: "Z == (Rn & Rm == 0)",
-        check: prop_tst_flag_z,
+        check: PropertyCheck::Custom(prop_tst_flag_z),
     },
     Property {
         name: "C unchanged",
-        check: super::prop_c_unchanged,
+        check: PropertyCheck::Custom(super::prop_c_unchanged),
     },
     Property {
         name: "V unchanged",
-        check: super::prop_v_unchanged,
+        check: PropertyCheck::Custom(super::prop_v_unchanged),
     },
     Property {
         name: "Rn unchanged (flag-only op)",
-        check: prop_tst_rn_unchanged,
+        check: PropertyCheck::Custom(prop_tst_rn_unchanged),
     },
     Property {
         name: "Rm unchanged (flag-only op)",
-        check: prop_tst_rm_unchanged,
+        check: PropertyCheck::Custom(prop_tst_rm_unchanged),
     },
     Property {
         name: "PC advances by 2",
-        check: super::prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
     },
 ];
 
@@ -1689,31 +1672,31 @@ const CMN_OPERANDS: &[OperandDef] = &[
 const CMN_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "N == bit31(Rn + Rm)",
-        check: prop_cmn_flag_n,
+        check: PropertyCheck::Custom(prop_cmn_flag_n),
     },
     Property {
         name: "Z == (Rn + Rm == 0)",
-        check: prop_cmn_flag_z,
+        check: PropertyCheck::Custom(prop_cmn_flag_z),
     },
     Property {
         name: "C == unsigned_carry(Rn + Rm)",
-        check: prop_cmn_flag_c,
+        check: PropertyCheck::Custom(prop_cmn_flag_c),
     },
     Property {
         name: "V == signed_overflow(Rn + Rm)",
-        check: prop_cmn_flag_v,
+        check: PropertyCheck::Custom(prop_cmn_flag_v),
     },
     Property {
         name: "Rn unchanged (flag-only op)",
-        check: prop_cmn_rn_unchanged,
+        check: PropertyCheck::Custom(prop_cmn_rn_unchanged),
     },
     Property {
         name: "Rm unchanged (flag-only op)",
-        check: prop_cmn_rm_unchanged,
+        check: PropertyCheck::Custom(prop_cmn_rm_unchanged),
     },
     Property {
         name: "PC advances by 2",
-        check: super::prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
     },
 ];
 
@@ -1840,27 +1823,27 @@ const ADCS_OPERANDS: &[OperandDef] = &[
 const ADCS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rdn + Rm + pre.C",
-        check: prop_adcs_result,
+        check: PropertyCheck::Custom(prop_adcs_result),
     },
     Property {
         name: "N == bit31(result)",
-        check: prop_adcs_flag_n,
+        check: PropertyCheck::Custom(prop_adcs_flag_n),
     },
     Property {
         name: "Z == (result == 0)",
-        check: prop_adcs_flag_z,
+        check: PropertyCheck::Custom(prop_adcs_flag_z),
     },
     Property {
         name: "C == unsigned_carry(Rdn + Rm + pre.C)",
-        check: prop_adcs_flag_c,
+        check: PropertyCheck::Custom(prop_adcs_flag_c),
     },
     Property {
         name: "V == signed_overflow(Rdn + Rm + pre.C)",
-        check: prop_adcs_flag_v,
+        check: PropertyCheck::Custom(prop_adcs_flag_v),
     },
     Property {
         name: "PC advances by 2",
-        check: super::prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
     },
 ];
 
@@ -1989,27 +1972,27 @@ const SBCS_OPERANDS: &[OperandDef] = &[
 const SBCS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rdn - Rm - (1 - pre.C)",
-        check: prop_sbcs_result,
+        check: PropertyCheck::Custom(prop_sbcs_result),
     },
     Property {
         name: "N == bit31(result)",
-        check: prop_sbcs_flag_n,
+        check: PropertyCheck::Custom(prop_sbcs_flag_n),
     },
     Property {
         name: "Z == (result == 0)",
-        check: prop_sbcs_flag_z,
+        check: PropertyCheck::Custom(prop_sbcs_flag_z),
     },
     Property {
         name: "C == !borrow(Rdn - Rm - !pre.C)",
-        check: prop_sbcs_flag_c,
+        check: PropertyCheck::Custom(prop_sbcs_flag_c),
     },
     Property {
         name: "V == signed_overflow(Rdn - Rm - !pre.C)",
-        check: prop_sbcs_flag_v,
+        check: PropertyCheck::Custom(prop_sbcs_flag_v),
     },
     Property {
         name: "PC advances by 2",
-        check: super::prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
     },
 ];
 
@@ -2130,27 +2113,27 @@ const RSBS_OPERANDS: &[OperandDef] = &[
 const RSBS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == 0 - Rn",
-        check: prop_rsbs_result,
+        check: PropertyCheck::Custom(prop_rsbs_result),
     },
     Property {
         name: "N == bit31(result)",
-        check: prop_rsbs_flag_n,
+        check: PropertyCheck::Custom(prop_rsbs_flag_n),
     },
     Property {
         name: "Z == (result == 0)",
-        check: prop_rsbs_flag_z,
+        check: PropertyCheck::Custom(prop_rsbs_flag_z),
     },
     Property {
         name: "C from AddWithCarry(NOT(Rn), 0, 1)",
-        check: prop_rsbs_flag_c,
+        check: PropertyCheck::Custom(prop_rsbs_flag_c),
     },
     Property {
         name: "V == signed_overflow(0 - Rn)",
-        check: prop_rsbs_flag_v,
+        check: PropertyCheck::Custom(prop_rsbs_flag_v),
     },
     Property {
         name: "PC advances by 2",
-        check: super::prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
     },
 ];
 
@@ -2255,27 +2238,27 @@ const MULS_OPERANDS: &[OperandDef] = &[
 const MULS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rdn * Rm (mod 2^32)",
-        check: prop_muls_result,
+        check: PropertyCheck::Custom(prop_muls_result),
     },
     Property {
         name: "N == bit31(result)",
-        check: prop_muls_flag_n,
+        check: PropertyCheck::Custom(prop_muls_flag_n),
     },
     Property {
         name: "Z == (result == 0)",
-        check: prop_muls_flag_z,
+        check: PropertyCheck::Custom(prop_muls_flag_z),
     },
     Property {
         name: "C unchanged",
-        check: super::prop_c_unchanged,
+        check: PropertyCheck::Custom(super::prop_c_unchanged),
     },
     Property {
         name: "V unchanged",
-        check: super::prop_v_unchanged,
+        check: PropertyCheck::Custom(super::prop_v_unchanged),
     },
     Property {
         name: "PC advances by 2",
-        check: super::prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
     },
 ];
 

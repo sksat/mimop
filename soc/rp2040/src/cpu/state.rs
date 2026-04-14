@@ -242,6 +242,34 @@ impl std::ops::DerefMut for CpuState {
     }
 }
 
+// ---------------------------------------------------------------------------
+// CpuSnapshot impl for PropertyCheck evaluation (runner-only)
+// ---------------------------------------------------------------------------
+
+impl essiun_core::isa_spec::CpuSnapshot for CpuState {
+    fn pc_byte_addr(&self) -> u64 {
+        self.reg.pc as u64
+    }
+
+    fn gpr(&self, index: usize) -> Option<u64> {
+        if index < 13 {
+            Some(self.reg.r[index] as u64)
+        } else {
+            None
+        }
+    }
+
+    fn flag(&self, id: u8) -> Option<bool> {
+        match id {
+            0 => Some(self.reg.apsr.n),
+            1 => Some(self.reg.apsr.z),
+            2 => Some(self.reg.apsr.c),
+            3 => Some(self.reg.apsr.v),
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

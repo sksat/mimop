@@ -19,7 +19,7 @@
 use essiun_core::bus::MockBus;
 use essiun_core::isa_spec::{
     BitRange, Encoding, InstructionSpec, OperandDef, OperandField, OperandKind, PropFailure,
-    Property,
+    Property, PropertyCheck,
 };
 
 use crate::cpu::execute::execute_one;
@@ -129,15 +129,15 @@ const UXTB_OPERANDS: &[OperandDef] = &[
 const UXTB_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rm & 0xFF",
-        check: prop_result,
+        check: PropertyCheck::Custom(prop_result),
     },
     Property {
         name: "APSR flags unchanged",
-        check: prop_flags_unchanged,
+        check: PropertyCheck::Custom(prop_flags_unchanged),
     },
     Property {
         name: "PC advances by 2",
-        check: prop_pc_advance,
+        check: PropertyCheck::Custom(prop_pc_advance),
     },
 ];
 
@@ -331,15 +331,15 @@ const BL_OPERANDS: &[OperandDef] = &[OperandDef {
 const BL_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "LR == (pre_pc + 4) | 1",
-        check: prop_bl_lr,
+        check: PropertyCheck::Custom(prop_bl_lr),
     },
     Property {
         name: "PC == (pre_pc + 4) + signed_branch_offset",
-        check: prop_bl_pc,
+        check: PropertyCheck::Custom(prop_bl_pc),
     },
     Property {
         name: "APSR flags unchanged",
-        check: prop_bl_flags_unchanged,
+        check: PropertyCheck::Custom(prop_bl_flags_unchanged),
     },
 ];
 

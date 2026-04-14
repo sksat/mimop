@@ -111,27 +111,27 @@ const MOVS_IMM8_OPERANDS: &[OperandDef] = &[
 const MOVS_IMM8_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == imm8",
-        check: prop_movs_imm8_result,
+        check: PropertyCheck::Custom(prop_movs_imm8_result),
     },
     Property {
         name: "N == false (imm8 ≤ 0xFF)",
-        check: prop_movs_imm8_flag_n,
+        check: PropertyCheck::Custom(prop_movs_imm8_flag_n),
     },
     Property {
         name: "Z == (imm8 == 0)",
-        check: prop_movs_imm8_flag_z,
+        check: PropertyCheck::Custom(prop_movs_imm8_flag_z),
     },
     Property {
         name: "C unchanged",
-        check: prop_c_unchanged,
+        check: PropertyCheck::Custom(prop_c_unchanged),
     },
     Property {
         name: "V unchanged",
-        check: prop_v_unchanged,
+        check: PropertyCheck::Custom(prop_v_unchanged),
     },
     Property {
         name: "PC advances by 2",
-        check: prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(prop_pc_advance_by_2),
     },
 ];
 
@@ -246,27 +246,27 @@ const IMM8_FORM_OPERANDS: &[OperandDef] = &[
 const CMP_IMM8_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "N == bit31(Rn - imm8)",
-        check: prop_cmp_imm8_flag_n,
+        check: PropertyCheck::Custom(prop_cmp_imm8_flag_n),
     },
     Property {
         name: "Z == (Rn - imm8 == 0)",
-        check: prop_cmp_imm8_flag_z,
+        check: PropertyCheck::Custom(prop_cmp_imm8_flag_z),
     },
     Property {
         name: "C == !borrow(Rn - imm8) (ARM convention)",
-        check: prop_cmp_imm8_flag_c,
+        check: PropertyCheck::Custom(prop_cmp_imm8_flag_c),
     },
     Property {
         name: "V == signed_overflow(Rn - imm8)",
-        check: prop_cmp_imm8_flag_v,
+        check: PropertyCheck::Custom(prop_cmp_imm8_flag_v),
     },
     Property {
         name: "Rn unchanged (flag-only)",
-        check: prop_cmp_imm8_rn_unchanged,
+        check: PropertyCheck::Custom(prop_cmp_imm8_rn_unchanged),
     },
     Property {
         name: "PC advances by 2",
-        check: prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(prop_pc_advance_by_2),
     },
 ];
 
@@ -355,27 +355,27 @@ const ADDS_IMM8_ENCODING: Encoding = Encoding {
 const ADDS_IMM8_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rdn + imm8",
-        check: prop_adds_imm8_result,
+        check: PropertyCheck::Custom(prop_adds_imm8_result),
     },
     Property {
         name: "N == bit31(result)",
-        check: prop_adds_imm8_flag_n,
+        check: PropertyCheck::Custom(prop_adds_imm8_flag_n),
     },
     Property {
         name: "Z == (result == 0)",
-        check: prop_adds_imm8_flag_z,
+        check: PropertyCheck::Custom(prop_adds_imm8_flag_z),
     },
     Property {
         name: "C == unsigned_overflow(Rdn + imm8)",
-        check: prop_adds_imm8_flag_c,
+        check: PropertyCheck::Custom(prop_adds_imm8_flag_c),
     },
     Property {
         name: "V == signed_overflow(Rdn + imm8)",
-        check: prop_adds_imm8_flag_v,
+        check: PropertyCheck::Custom(prop_adds_imm8_flag_v),
     },
     Property {
         name: "PC advances by 2",
-        check: prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(prop_pc_advance_by_2),
     },
 ];
 
@@ -467,27 +467,27 @@ const SUBS_IMM8_ENCODING: Encoding = Encoding {
 const SUBS_IMM8_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rdn - imm8",
-        check: prop_subs_imm8_result,
+        check: PropertyCheck::Custom(prop_subs_imm8_result),
     },
     Property {
         name: "N == bit31(result)",
-        check: prop_subs_imm8_flag_n,
+        check: PropertyCheck::Custom(prop_subs_imm8_flag_n),
     },
     Property {
         name: "Z == (result == 0)",
-        check: prop_subs_imm8_flag_z,
+        check: PropertyCheck::Custom(prop_subs_imm8_flag_z),
     },
     Property {
         name: "C == !borrow(Rdn - imm8) (ARM convention)",
-        check: prop_subs_imm8_flag_c,
+        check: PropertyCheck::Custom(prop_subs_imm8_flag_c),
     },
     Property {
         name: "V == signed_overflow(Rdn - imm8)",
-        check: prop_subs_imm8_flag_v,
+        check: PropertyCheck::Custom(prop_subs_imm8_flag_v),
     },
     Property {
         name: "PC advances by 2",
-        check: prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(prop_pc_advance_by_2),
     },
 ];
 

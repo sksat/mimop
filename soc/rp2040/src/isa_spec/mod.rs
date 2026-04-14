@@ -14,12 +14,18 @@
 pub(super) use essiun_core::bus::{BusAccessor, MockBus};
 pub(super) use essiun_core::isa_spec::{
     BitRange, BusProperty, Encoding, InstructionSpec, OperandDef, OperandField, OperandKind,
-    PropFailure, Property,
+    PropFailure, Property, PropertyCheck,
     bv::{add_with_carry_u32, asr_c_u32, lsl_c_u32, lsr_c_u32, nz_u32, ror_c_u32},
 };
 
 pub(super) use crate::cpu::execute::execute_one;
 pub(super) use crate::cpu::state::CpuState;
+
+/// APSR flag IDs for [`essiun_core::isa_spec::CpuSnapshot::flag`].
+pub const FLAG_N: u8 = 0;
+pub const FLAG_Z: u8 = 1;
+pub const FLAG_C: u8 = 2;
+pub const FLAG_V: u8 = 3;
 
 mod data_processing;
 mod imm8;

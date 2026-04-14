@@ -179,19 +179,19 @@ const LDR_IMM5_OPERANDS: &[OperandDef] = &[
 const LDR_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "Rt == memory[Rn + imm5*4]",
-        check: prop_ldr_imm5_result,
+        check: PropertyCheck::Custom(prop_ldr_imm5_result),
     },
     Property {
         name: "Rn unchanged (unless Rt == Rn)",
-        check: prop_ldr_imm5_rn_unchanged,
+        check: PropertyCheck::Custom(prop_ldr_imm5_rn_unchanged),
     },
     Property {
         name: "NZCV unchanged (LDR is flag-neutral)",
-        check: prop_nzcv_unchanged,
+        check: PropertyCheck::Custom(prop_nzcv_unchanged),
     },
     Property {
         name: "PC advances by 2",
-        check: prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(prop_pc_advance_by_2),
     },
 ];
 
@@ -324,15 +324,15 @@ const LDR_LITERAL_ENCODING: Encoding = Encoding {
 const LDR_LITERAL_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "Rt == memory[Align(PC+4,4) + imm8*4]",
-        check: prop_ldr_literal_result,
+        check: PropertyCheck::Custom(prop_ldr_literal_result),
     },
     Property {
         name: "NZCV unchanged",
-        check: prop_nzcv_unchanged,
+        check: PropertyCheck::Custom(prop_nzcv_unchanged),
     },
     Property {
         name: "PC advances by 2",
-        check: prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(prop_pc_advance_by_2),
     },
 ];
 
@@ -429,19 +429,19 @@ const LDR_SP_IMM8_ENCODING: Encoding = Encoding {
 const LDR_SP_IMM8_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "Rt == memory[SP + imm8*4]",
-        check: prop_ldr_sp_result,
+        check: PropertyCheck::Custom(prop_ldr_sp_result),
     },
     Property {
         name: "SP unchanged",
-        check: prop_ldr_sp_sp_unchanged,
+        check: PropertyCheck::Custom(prop_ldr_sp_sp_unchanged),
     },
     Property {
         name: "NZCV unchanged",
-        check: prop_nzcv_unchanged,
+        check: PropertyCheck::Custom(prop_nzcv_unchanged),
     },
     Property {
         name: "PC advances by 2",
-        check: prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(prop_pc_advance_by_2),
     },
 ];
 
@@ -625,19 +625,19 @@ const STR_IMM5_OPERANDS: &[OperandDef] = &[
 const STR_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "Rt unchanged",
-        check: prop_str_imm5_rt_unchanged,
+        check: PropertyCheck::Custom(prop_str_imm5_rt_unchanged),
     },
     Property {
         name: "Rn unchanged",
-        check: prop_str_imm5_rn_unchanged,
+        check: PropertyCheck::Custom(prop_str_imm5_rn_unchanged),
     },
     Property {
         name: "NZCV unchanged",
-        check: prop_nzcv_unchanged,
+        check: PropertyCheck::Custom(prop_nzcv_unchanged),
     },
     Property {
         name: "PC advances by 2",
-        check: prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(prop_pc_advance_by_2),
     },
 ];
 
@@ -777,19 +777,19 @@ const LDRB_IMM5_OPERANDS: &[OperandDef] = &[
 const LDRB_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "Rt == zero_extend(byte)",
-        check: prop_ldrb_result,
+        check: PropertyCheck::Custom(prop_ldrb_result),
     },
     Property {
         name: "Rn unchanged (unless Rt==Rn)",
-        check: prop_bh_rn_unchanged_unless_aliased,
+        check: PropertyCheck::Custom(prop_bh_rn_unchanged_unless_aliased),
     },
     Property {
         name: "NZCV unchanged",
-        check: prop_nzcv_unchanged,
+        check: PropertyCheck::Custom(prop_nzcv_unchanged),
     },
     Property {
         name: "PC advances by 2",
-        check: prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(prop_pc_advance_by_2),
     },
 ];
 
@@ -884,19 +884,19 @@ const STRB_IMM5_OPERANDS: &[OperandDef] = &[
 const STRB_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "Rt unchanged",
-        check: prop_strb_rt_unchanged,
+        check: PropertyCheck::Custom(prop_strb_rt_unchanged),
     },
     Property {
         name: "Rn unchanged",
-        check: prop_strb_rn_unchanged,
+        check: PropertyCheck::Custom(prop_strb_rn_unchanged),
     },
     Property {
         name: "NZCV unchanged",
-        check: prop_nzcv_unchanged,
+        check: PropertyCheck::Custom(prop_nzcv_unchanged),
     },
     Property {
         name: "PC advances by 2",
-        check: prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(prop_pc_advance_by_2),
     },
 ];
 
@@ -967,19 +967,19 @@ const LDRH_IMM5_OPERANDS: &[OperandDef] = &[
 const LDRH_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "Rt == zero_extend(halfword)",
-        check: prop_ldrh_result,
+        check: PropertyCheck::Custom(prop_ldrh_result),
     },
     Property {
         name: "Rn unchanged (unless Rt==Rn)",
-        check: prop_bh_rn_unchanged_unless_aliased,
+        check: PropertyCheck::Custom(prop_bh_rn_unchanged_unless_aliased),
     },
     Property {
         name: "NZCV unchanged",
-        check: prop_nzcv_unchanged,
+        check: PropertyCheck::Custom(prop_nzcv_unchanged),
     },
     Property {
         name: "PC advances by 2",
-        check: prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(prop_pc_advance_by_2),
     },
 ];
 
@@ -1074,19 +1074,19 @@ const STRH_IMM5_OPERANDS: &[OperandDef] = &[
 const STRH_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "Rt unchanged",
-        check: prop_strh_rt_unchanged,
+        check: PropertyCheck::Custom(prop_strh_rt_unchanged),
     },
     Property {
         name: "Rn unchanged",
-        check: prop_strh_rn_unchanged,
+        check: PropertyCheck::Custom(prop_strh_rn_unchanged),
     },
     Property {
         name: "NZCV unchanged",
-        check: prop_nzcv_unchanged,
+        check: PropertyCheck::Custom(prop_nzcv_unchanged),
     },
     Property {
         name: "PC advances by 2",
-        check: prop_pc_advance_by_2,
+        check: PropertyCheck::Custom(prop_pc_advance_by_2),
     },
 ];
 

@@ -44,6 +44,7 @@
 //! ```
 
 use core::fmt;
+use std::borrow::Cow;
 
 // ---------------------------------------------------------------------------
 // Encoding descriptor
@@ -211,22 +212,130 @@ impl<S> fmt::Debug for BusProperty<S> {
 // Property and InstructionSpec
 // ---------------------------------------------------------------------------
 
+/// Typed property check variants.
+///
+/// Each variant captures a common structural pattern so the runner can
+/// evaluate it with proper diagnostics (e.g., "expected r3 = 0x42, got 0x41")
+/// instead of relying on opaque fn-pointer error messages.
+///
+/// `Custom` provides backward compatibility for properties that don't fit
+/// the common patterns (bus-observing, aliasing guards, etc.).
+///
+/// **fn pointer discipline preserved**: `expected` callbacks in `RegEq`
+/// and `FlagEq` are still `fn` pointers (not closures), keeping all data
+/// in rodata.
+pub enum PropertyCheck<S: 'static> {
+    /// Fallback: existing fn pointer signature.
+    Custom(PropertyCheckFn<S>),
+
+    /// `post.gpr(operands[reg_op]) == expected(pre, operands)`
+    RegEq {
+        reg_op: usize,
+        expected: fn(&S, &[u64]) -> u64,
+    },
+
+    /// `post.gpr(operands[reg_op]) == pre.gpr(operands[reg_op])`
+    RegUnchanged { reg_op: usize },
+
+    /// `post.flag(flag_id) == expected(pre, operands)`
+    FlagEq {
+        flag: u8,
+        expected: fn(&S, &[u64]) -> bool,
+    },
+
+    /// `post.flag(flag_id) == pre.flag(flag_id)`
+    FlagUnchanged(u8),
+
+    /// `post.pc_byte_addr() == pre.pc_byte_addr() + bytes`
+    PcAdvanceBytes(u64),
+}
+
+impl<S: CpuSnapshot> PropertyCheck<S> {
+    /// Evaluate this property check against a pre/post state pair.
+    ///
+    /// Returns `Ok(())` if the property holds; `Err(PropFailure)` with a
+    /// diagnostic message otherwise. Used by the runner and external
+    /// test harnesses (e.g., three-way tests).
+    pub fn eval(&self, pre: &S, post: &S, operands: &[u64]) -> Result<(), PropFailure> {
+        match self {
+            PropertyCheck::Custom(f) => f(pre, post, operands),
+            PropertyCheck::RegEq { reg_op, expected } => {
+                let rd = operands[*reg_op] as usize;
+                let exp = expected(pre, operands);
+                match post.gpr(rd) {
+                    Some(act) if act == exp => Ok(()),
+                    Some(act) => Err(PropFailure::new_owned(format!(
+                        "register r{rd} mismatch: expected {exp:#010x}, got {act:#010x}"
+                    ))),
+                    None => Err(PropFailure::new_owned(format!("unknown gpr index {rd}"))),
+                }
+            }
+            PropertyCheck::RegUnchanged { reg_op } => {
+                let rd = operands[*reg_op] as usize;
+                match (pre.gpr(rd), post.gpr(rd)) {
+                    (Some(pre_val), Some(post_val)) if pre_val == post_val => Ok(()),
+                    (Some(pre_val), Some(post_val)) => Err(PropFailure::new_owned(format!(
+                        "register r{rd} changed: was {pre_val:#010x}, now {post_val:#010x}"
+                    ))),
+                    _ => Err(PropFailure::new_owned(format!("unknown gpr index {rd}"))),
+                }
+            }
+            PropertyCheck::FlagEq { flag, expected } => {
+                let exp = expected(pre, operands);
+                match post.flag(*flag) {
+                    Some(act) if act == exp => Ok(()),
+                    Some(act) => Err(PropFailure::new_owned(format!(
+                        "flag {flag} mismatch: expected {exp}, got {act}"
+                    ))),
+                    None => Err(PropFailure::new_owned(format!("unknown flag id {flag}"))),
+                }
+            }
+            PropertyCheck::FlagUnchanged(flag) => match (pre.flag(*flag), post.flag(*flag)) {
+                (Some(pre_val), Some(post_val)) if pre_val == post_val => Ok(()),
+                (Some(pre_val), Some(post_val)) => Err(PropFailure::new_owned(format!(
+                    "flag {flag} changed: was {pre_val}, now {post_val}"
+                ))),
+                _ => Err(PropFailure::new_owned(format!("unknown flag id {flag}"))),
+            },
+            PropertyCheck::PcAdvanceBytes(bytes) => {
+                let pre_pc = pre.pc_byte_addr();
+                let post_pc = post.pc_byte_addr();
+                if post_pc == pre_pc.wrapping_add(*bytes) {
+                    Ok(())
+                } else {
+                    Err(PropFailure::new_owned(format!(
+                        "PC advance: expected +{bytes} (pre={pre_pc:#010x}), got post={post_pc:#010x}"
+                    )))
+                }
+            }
+        }
+    }
+}
+
+impl<S> fmt::Debug for PropertyCheck<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Custom(_) => write!(f, "Custom(fn)"),
+            Self::RegEq { reg_op, .. } => write!(f, "RegEq {{ reg_op: {reg_op} }}"),
+            Self::RegUnchanged { reg_op } => write!(f, "RegUnchanged {{ reg_op: {reg_op} }}"),
+            Self::FlagEq { flag, .. } => write!(f, "FlagEq {{ flag: {flag} }}"),
+            Self::FlagUnchanged(flag) => write!(f, "FlagUnchanged({flag})"),
+            Self::PcAdvanceBytes(b) => write!(f, "PcAdvanceBytes({b})"),
+        }
+    }
+}
+
 /// A single property of an instruction.
 ///
 /// Each property is a human-readable invariant (e.g., "result == a.wrapping_add(b)",
 /// "N flag reflects result bit 31"). The runner evaluates all properties of
 /// a spec for each random operand combination; a failed property produces a
 /// minimized counter-example.
-///
-/// **TODO(S-1)**: Add `S: CpuSnapshot` trait bound once the runner needs
-/// ISA-neutral state access (see [`CpuSnapshot`] below and DESIGN.md
-/// §13.7 L916). Phase S-0 leaves the bound as `'static` only because no
-/// real runner code consumes the snapshot API yet.
 pub struct Property<S: 'static> {
     /// Human-readable property name (for diagnostics and reproducibility).
     pub name: &'static str,
-    /// Check function (pure).
-    pub check: PropertyCheckFn<S>,
+    /// Check variant (typed or custom fn pointer).
+    pub check: PropertyCheck<S>,
 }
 
 impl<S> fmt::Debug for Property<S> {
@@ -299,24 +408,33 @@ impl<S> fmt::Debug for InstructionSpec<S> {
 
 /// Property check failure detail.
 ///
-/// Kept allocation-free in the hot path: the `message` is a static string
-/// identifying the property; detailed operand values are reconstructed by
-/// the runner from the counter-example.
-#[derive(Debug, Clone, Copy)]
+/// Kept allocation-free in the common (fn-pointer) path: the `message`
+/// is typically a static string identifying the property. Typed
+/// `PropertyCheck` variants may produce owned diagnostic strings with
+/// expected/actual values, so the message is a `Cow<'static, str>`.
+#[derive(Debug, Clone)]
 pub struct PropFailure {
-    /// Short static description (e.g., "result mismatch", "N flag mismatch").
-    pub message: &'static str,
+    /// Short description (e.g., "result mismatch", "N flag mismatch").
+    pub message: Cow<'static, str>,
 }
 
 impl PropFailure {
     pub const fn new(message: &'static str) -> Self {
-        Self { message }
+        Self {
+            message: Cow::Borrowed(message),
+        }
+    }
+
+    pub fn new_owned(message: String) -> Self {
+        Self {
+            message: Cow::Owned(message),
+        }
     }
 }
 
 impl fmt::Display for PropFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.message)
+        f.write_str(&self.message)
     }
 }
 
@@ -324,40 +442,34 @@ impl fmt::Display for PropFailure {
 // CpuSnapshot trait (runner-only, NEVER used in execute path)
 // ---------------------------------------------------------------------------
 
-/// Read-only snapshot interface for CPU state, used only by the runner
-/// for diagnostic output and cross-ISA formatting.
+/// Read-only snapshot interface for CPU state, used by the runner for
+/// [`PropertyCheck`] evaluation and diagnostic output.
 ///
 /// **Never used in the hot execute path**: SoC execute functions take
 /// `&mut CpuState` / `&mut AvrCpuState` directly and are unchanged.
-/// This trait only wraps pre/post snapshots when the runner needs to
-/// format a counter-example for human inspection.
 ///
-/// Phase S-0: trait shape only, not yet wired into [`InstructionSpec`].
-///
-/// **TODO(S-1)**: Once the runner needs ISA-neutral state access
-/// (e.g., a cross-ISA counter-example formatter, or `flag_property!`
-/// helper macros that read "N flag" in an ISA-neutral way), this trait
-/// becomes a bound on `InstructionSpec<S>`'s `S` parameter:
-///
-/// ```ignore
-/// pub struct InstructionSpec<S: CpuSnapshot + 'static> { ... }
-/// ```
+/// The trait is NOT bound on `InstructionSpec<S>` — only on the runner's
+/// function signatures (`run_with`, `run_with_bus`). This keeps
+/// `InstructionSpec<S>` free of trait constraints for `const` placement.
 ///
 /// SoC-side implementations (`impl CpuSnapshot for CpuState`,
-/// `impl CpuSnapshot for AvrTestState`) would then live in their
-/// respective SoC crates. If this bound turns out to be insufficient
-/// for expressing cross-ISA `flag_property!` helpers, the fallback is
-/// DESIGN.md §13.7 L948 option (b): introduce an `Executor<S>` trait
-/// with richer methods. The Phase S-1 runner design kick-off must
-/// make this decision explicitly.
+/// `impl CpuSnapshot for AvrTestState`) live in their respective SoC crates.
 pub trait CpuSnapshot {
-    /// Returns the program counter (or the closest equivalent for this ISA).
-    fn pc(&self) -> u64;
+    /// Returns the program counter as a **byte address**.
+    ///
+    /// For ISAs where PC is a word address (e.g., AVR), implementations
+    /// must convert: `self.pc * 2` for AVR's 16-bit word addressing.
+    fn pc_byte_addr(&self) -> u64;
 
     /// Returns a general-purpose register by index. `None` if the index is
     /// out of range for the ISA (e.g., index 13 on Cortex-M0+ which only
     /// has R0-R12 as GPRs with SP/LR/PC separate).
     fn gpr(&self, index: usize) -> Option<u64>;
+
+    /// Returns a flag by ISA-defined ID. `None` if the flag ID is not
+    /// recognized. Flag IDs are ISA-specific constants (e.g., RP2040
+    /// `FLAG_N=0..FLAG_V=3`, AVR `SREG_C=0..SREG_I=7`).
+    fn flag(&self, id: u8) -> Option<bool>;
 }
 
 // ---------------------------------------------------------------------------
