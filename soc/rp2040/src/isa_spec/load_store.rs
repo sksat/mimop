@@ -186,8 +186,20 @@ const LDR_IMM5_PROPERTIES: &[Property<CpuState>] = &[
         check: PropertyCheck::Custom(prop_ldr_imm5_rn_unchanged),
     },
     Property {
-        name: "NZCV unchanged (LDR is flag-neutral)",
-        check: PropertyCheck::Custom(prop_nzcv_unchanged),
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
     },
     Property {
         name: "PC advances by 2",
@@ -327,8 +339,20 @@ const LDR_LITERAL_PROPERTIES: &[Property<CpuState>] = &[
         check: PropertyCheck::Custom(prop_ldr_literal_result),
     },
     Property {
-        name: "NZCV unchanged",
-        check: PropertyCheck::Custom(prop_nzcv_unchanged),
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
     },
     Property {
         name: "PC advances by 2",
@@ -436,8 +460,20 @@ const LDR_SP_IMM8_PROPERTIES: &[Property<CpuState>] = &[
         check: PropertyCheck::Custom(prop_ldr_sp_sp_unchanged),
     },
     Property {
-        name: "NZCV unchanged",
-        check: PropertyCheck::Custom(prop_nzcv_unchanged),
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
     },
     Property {
         name: "PC advances by 2",
@@ -523,32 +559,6 @@ fn setup_str_imm5(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     );
 }
 
-fn prop_str_imm5_rt_unchanged(
-    pre: &CpuState,
-    post: &CpuState,
-    ops: &[u64],
-) -> Result<(), PropFailure> {
-    let rt = ops[STR_IMM5_OP_RT] as usize;
-    if post.reg.r[rt] == pre.reg.r[rt] {
-        Ok(())
-    } else {
-        Err(PropFailure::new("STR imm5 must not modify Rt"))
-    }
-}
-
-fn prop_str_imm5_rn_unchanged(
-    pre: &CpuState,
-    post: &CpuState,
-    ops: &[u64],
-) -> Result<(), PropFailure> {
-    let rn = ops[STR_IMM5_OP_RN] as usize;
-    if post.reg.r[rn] == pre.reg.r[rn] {
-        Ok(())
-    } else {
-        Err(PropFailure::new("STR imm5 must not modify Rn"))
-    }
-}
-
 /// **Bus-observing property**: memory at `Rn + imm5*4` must contain
 /// the value that was in `Rt` at execute time.
 ///
@@ -625,15 +635,27 @@ const STR_IMM5_OPERANDS: &[OperandDef] = &[
 const STR_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "Rt unchanged",
-        check: PropertyCheck::Custom(prop_str_imm5_rt_unchanged),
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
     },
     Property {
         name: "Rn unchanged",
-        check: PropertyCheck::Custom(prop_str_imm5_rn_unchanged),
+        check: PropertyCheck::RegUnchanged { reg_op: 1 },
     },
     Property {
-        name: "NZCV unchanged",
-        check: PropertyCheck::Custom(prop_nzcv_unchanged),
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
     },
     Property {
         name: "PC advances by 2",
@@ -784,8 +806,20 @@ const LDRB_IMM5_PROPERTIES: &[Property<CpuState>] = &[
         check: PropertyCheck::Custom(prop_bh_rn_unchanged_unless_aliased),
     },
     Property {
-        name: "NZCV unchanged",
-        check: PropertyCheck::Custom(prop_nzcv_unchanged),
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
     },
     Property {
         name: "PC advances by 2",
@@ -819,24 +853,6 @@ fn setup_strb_imm5(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     state.reg.r[rt] = init_rt;
     let rn_base = state.reg.pc.wrapping_add(BH_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base; // Rn last (aliasing safety)
-}
-
-fn prop_strb_rt_unchanged(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rt = ops[BH_OP_RT] as usize;
-    if post.reg.r[rt] == pre.reg.r[rt] {
-        Ok(())
-    } else {
-        Err(PropFailure::new("STRB must not modify Rt"))
-    }
-}
-
-fn prop_strb_rn_unchanged(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[BH_OP_RN] as usize;
-    if post.reg.r[rn] == pre.reg.r[rn] {
-        Ok(())
-    } else {
-        Err(PropFailure::new("STRB must not modify Rn"))
-    }
 }
 
 fn prop_strb_mem_written(
@@ -884,15 +900,27 @@ const STRB_IMM5_OPERANDS: &[OperandDef] = &[
 const STRB_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "Rt unchanged",
-        check: PropertyCheck::Custom(prop_strb_rt_unchanged),
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
     },
     Property {
         name: "Rn unchanged",
-        check: PropertyCheck::Custom(prop_strb_rn_unchanged),
+        check: PropertyCheck::RegUnchanged { reg_op: 1 },
     },
     Property {
-        name: "NZCV unchanged",
-        check: PropertyCheck::Custom(prop_nzcv_unchanged),
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
     },
     Property {
         name: "PC advances by 2",
@@ -974,8 +1002,20 @@ const LDRH_IMM5_PROPERTIES: &[Property<CpuState>] = &[
         check: PropertyCheck::Custom(prop_bh_rn_unchanged_unless_aliased),
     },
     Property {
-        name: "NZCV unchanged",
-        check: PropertyCheck::Custom(prop_nzcv_unchanged),
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
     },
     Property {
         name: "PC advances by 2",
@@ -1009,24 +1049,6 @@ fn setup_strh_imm5(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     state.reg.r[rt] = init_rt;
     let rn_base = state.reg.pc.wrapping_add(BH_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base; // Rn last (aliasing safety)
-}
-
-fn prop_strh_rt_unchanged(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rt = ops[BH_OP_RT] as usize;
-    if post.reg.r[rt] == pre.reg.r[rt] {
-        Ok(())
-    } else {
-        Err(PropFailure::new("STRH must not modify Rt"))
-    }
-}
-
-fn prop_strh_rn_unchanged(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[BH_OP_RN] as usize;
-    if post.reg.r[rn] == pre.reg.r[rn] {
-        Ok(())
-    } else {
-        Err(PropFailure::new("STRH must not modify Rn"))
-    }
 }
 
 fn prop_strh_mem_written(
@@ -1074,15 +1096,27 @@ const STRH_IMM5_OPERANDS: &[OperandDef] = &[
 const STRH_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "Rt unchanged",
-        check: PropertyCheck::Custom(prop_strh_rt_unchanged),
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
     },
     Property {
         name: "Rn unchanged",
-        check: PropertyCheck::Custom(prop_strh_rn_unchanged),
+        check: PropertyCheck::RegUnchanged { reg_op: 1 },
     },
     Property {
-        name: "NZCV unchanged",
-        check: PropertyCheck::Custom(prop_nzcv_unchanged),
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
     },
     Property {
         name: "PC advances by 2",

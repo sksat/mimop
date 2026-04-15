@@ -123,20 +123,3 @@ pub(super) fn execute_thumb16(state: &mut CpuState, bus: &mut MockBus) {
 // Each spec's Property list still owns its `name:` field, so the runner
 // reports spec-specific names on failure. Only the `check:` fn pointer
 // is shared.
-
-/// All four APSR flags (N, Z, C, V) must be unchanged.
-pub(super) fn prop_nzcv_unchanged(
-    pre: &CpuState,
-    post: &CpuState,
-    _ops: &[u64],
-) -> Result<(), PropFailure> {
-    if post.reg.apsr.n == pre.reg.apsr.n
-        && post.reg.apsr.z == pre.reg.apsr.z
-        && post.reg.apsr.c == pre.reg.apsr.c
-        && post.reg.apsr.v == pre.reg.apsr.v
-    {
-        Ok(())
-    } else {
-        Err(PropFailure::new("NZCV flags changed (should be unchanged)"))
-    }
-}

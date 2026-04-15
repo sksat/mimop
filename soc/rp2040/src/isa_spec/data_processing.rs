@@ -1014,24 +1014,6 @@ fn prop_cmp_flag_v(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), P
     }
 }
 
-fn prop_cmp_rn_unchanged(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
-    if post.reg.r[rn] == pre.reg.r[rn] {
-        Ok(())
-    } else {
-        Err(PropFailure::new("CMP must not write Rn (flag-only op)"))
-    }
-}
-
-fn prop_cmp_rm_unchanged(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rm = ops[1] as usize;
-    if post.reg.r[rm] == pre.reg.r[rm] {
-        Ok(())
-    } else {
-        Err(PropFailure::new("CMP must not write Rm (flag-only op)"))
-    }
-}
-
 const CMP_ENCODING: Encoding = Encoding {
     // CMP Rn, Rm (Thumb-16 T1): 0100 0010 10mm mRnn → 0x4280 base
     base: 0x0000_4280,
@@ -1092,11 +1074,11 @@ const CMP_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "Rn unchanged (flag-only op)",
-        check: PropertyCheck::Custom(prop_cmp_rn_unchanged),
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
     },
     Property {
         name: "Rm unchanged (flag-only op)",
-        check: PropertyCheck::Custom(prop_cmp_rm_unchanged),
+        check: PropertyCheck::RegUnchanged { reg_op: 1 },
     },
     Property {
         name: "PC advances by 2",
@@ -1415,24 +1397,6 @@ fn prop_tst_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), P
     }
 }
 
-fn prop_tst_rn_unchanged(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
-    if post.reg.r[rn] == pre.reg.r[rn] {
-        Ok(())
-    } else {
-        Err(PropFailure::new("TST must not write Rn (flag-only op)"))
-    }
-}
-
-fn prop_tst_rm_unchanged(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rm = ops[1] as usize;
-    if post.reg.r[rm] == pre.reg.r[rm] {
-        Ok(())
-    } else {
-        Err(PropFailure::new("TST must not write Rm (flag-only op)"))
-    }
-}
-
 const TST_ENCODING: Encoding = Encoding {
     base: 0x0000_4200,
     width: 2,
@@ -1492,11 +1456,11 @@ const TST_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "Rn unchanged (flag-only op)",
-        check: PropertyCheck::Custom(prop_tst_rn_unchanged),
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
     },
     Property {
         name: "Rm unchanged (flag-only op)",
-        check: PropertyCheck::Custom(prop_tst_rm_unchanged),
+        check: PropertyCheck::RegUnchanged { reg_op: 1 },
     },
     Property {
         name: "PC advances by 2",
@@ -1575,24 +1539,6 @@ fn prop_cmn_flag_v(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), P
     }
 }
 
-fn prop_cmn_rn_unchanged(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
-    if post.reg.r[rn] == pre.reg.r[rn] {
-        Ok(())
-    } else {
-        Err(PropFailure::new("CMN must not write Rn (flag-only op)"))
-    }
-}
-
-fn prop_cmn_rm_unchanged(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rm = ops[1] as usize;
-    if post.reg.r[rm] == pre.reg.r[rm] {
-        Ok(())
-    } else {
-        Err(PropFailure::new("CMN must not write Rm (flag-only op)"))
-    }
-}
-
 const CMN_ENCODING: Encoding = Encoding {
     base: 0x0000_42C0,
     width: 2,
@@ -1652,11 +1598,11 @@ const CMN_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "Rn unchanged (flag-only op)",
-        check: PropertyCheck::Custom(prop_cmn_rn_unchanged),
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
     },
     Property {
         name: "Rm unchanged (flag-only op)",
-        check: PropertyCheck::Custom(prop_cmn_rm_unchanged),
+        check: PropertyCheck::RegUnchanged { reg_op: 1 },
     },
     Property {
         name: "PC advances by 2",

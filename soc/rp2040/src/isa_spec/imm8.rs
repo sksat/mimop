@@ -202,21 +202,6 @@ fn prop_cmp_imm8_flag_v(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<
     }
 }
 
-fn prop_cmp_imm8_rn_unchanged(
-    pre: &CpuState,
-    post: &CpuState,
-    ops: &[u64],
-) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
-    if post.reg.r[rn] == pre.reg.r[rn] {
-        Ok(())
-    } else {
-        Err(PropFailure::new(
-            "CMP imm8 must not write Rn (flag-only op)",
-        ))
-    }
-}
-
 const CMP_IMM8_ENCODING: Encoding = Encoding {
     base: 0x0000_2800,
     width: 2,
@@ -262,7 +247,7 @@ const CMP_IMM8_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "Rn unchanged (flag-only)",
-        check: PropertyCheck::Custom(prop_cmp_imm8_rn_unchanged),
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
     },
     Property {
         name: "PC advances by 2",
