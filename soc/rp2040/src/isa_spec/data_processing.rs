@@ -301,7 +301,7 @@ const SUBS_REG3_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -426,15 +426,15 @@ const ANDS_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "C unchanged",
-        check: PropertyCheck::Custom(super::prop_c_unchanged),
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
     },
     Property {
         name: "V unchanged",
-        check: PropertyCheck::Custom(super::prop_v_unchanged),
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -550,15 +550,15 @@ const EORS_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "C unchanged",
-        check: PropertyCheck::Custom(super::prop_c_unchanged),
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
     },
     Property {
         name: "V unchanged",
-        check: PropertyCheck::Custom(super::prop_v_unchanged),
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -673,15 +673,15 @@ const ORRS_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "C unchanged",
-        check: PropertyCheck::Custom(super::prop_c_unchanged),
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
     },
     Property {
         name: "V unchanged",
-        check: PropertyCheck::Custom(super::prop_v_unchanged),
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -799,15 +799,15 @@ const MVNS_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "C unchanged",
-        check: PropertyCheck::Custom(super::prop_c_unchanged),
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
     },
     Property {
         name: "V unchanged",
-        check: PropertyCheck::Custom(super::prop_v_unchanged),
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -922,15 +922,15 @@ const BICS_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "C unchanged",
-        check: PropertyCheck::Custom(super::prop_c_unchanged),
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
     },
     Property {
         name: "V unchanged",
-        check: PropertyCheck::Custom(super::prop_v_unchanged),
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -1100,7 +1100,7 @@ const CMP_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -1170,8 +1170,6 @@ macro_rules! shift_spec {
         $prop_n:ident,
         $prop_z:ident,
         $prop_c:ident,
-        $prop_v_unchanged:ident,
-        $prop_pc:ident,
         $encoding_const:ident,
         $operands_const:ident,
         $properties_const:ident $(,)?
@@ -1237,32 +1235,6 @@ macro_rules! shift_spec {
             }
         }
 
-        fn $prop_v_unchanged(
-            pre: &CpuState,
-            post: &CpuState,
-            _ops: &[u64],
-        ) -> Result<(), PropFailure> {
-            if post.reg.apsr.v == pre.reg.apsr.v {
-                Ok(())
-            } else {
-                Err(PropFailure::new(concat!(
-                    $name_str,
-                    " V flag changed (should be unchanged)"
-                )))
-            }
-        }
-
-        fn $prop_pc(pre: &CpuState, post: &CpuState, _ops: &[u64]) -> Result<(), PropFailure> {
-            if post.reg.pc == pre.reg.pc.wrapping_add(2) {
-                Ok(())
-            } else {
-                Err(PropFailure::new(concat!(
-                    $name_str,
-                    " PC did not advance by 2"
-                )))
-            }
-        }
-
         const $encoding_const: Encoding = Encoding {
             base: $base,
             width: 2,
@@ -1322,11 +1294,11 @@ macro_rules! shift_spec {
             },
             Property {
                 name: "V unchanged",
-                check: PropertyCheck::Custom($prop_v_unchanged),
+                check: PropertyCheck::FlagUnchanged(FLAG_V),
             },
             Property {
                 name: "PC advances by 2",
-                check: PropertyCheck::Custom($prop_pc),
+                check: PropertyCheck::PcAdvanceBytes(2),
             },
         ];
 
@@ -1353,8 +1325,6 @@ shift_spec!(
     prop_lsls_flag_n,
     prop_lsls_flag_z,
     prop_lsls_flag_c,
-    prop_lsls_flag_v_unchanged,
-    prop_lsls_pc_advance,
     LSLS_ENCODING,
     LSLS_OPERANDS,
     LSLS_PROPERTIES,
@@ -1371,8 +1341,6 @@ shift_spec!(
     prop_lsrs_flag_n,
     prop_lsrs_flag_z,
     prop_lsrs_flag_c,
-    prop_lsrs_flag_v_unchanged,
-    prop_lsrs_pc_advance,
     LSRS_ENCODING,
     LSRS_OPERANDS,
     LSRS_PROPERTIES,
@@ -1389,8 +1357,6 @@ shift_spec!(
     prop_asrs_flag_n,
     prop_asrs_flag_z,
     prop_asrs_flag_c,
-    prop_asrs_flag_v_unchanged,
-    prop_asrs_pc_advance,
     ASRS_ENCODING,
     ASRS_OPERANDS,
     ASRS_PROPERTIES,
@@ -1407,8 +1373,6 @@ shift_spec!(
     prop_rors_flag_n,
     prop_rors_flag_z,
     prop_rors_flag_c,
-    prop_rors_flag_v_unchanged,
-    prop_rors_pc_advance,
     RORS_ENCODING,
     RORS_OPERANDS,
     RORS_PROPERTIES,
@@ -1520,11 +1484,11 @@ const TST_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "C unchanged",
-        check: PropertyCheck::Custom(super::prop_c_unchanged),
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
     },
     Property {
         name: "V unchanged",
-        check: PropertyCheck::Custom(super::prop_v_unchanged),
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
     },
     Property {
         name: "Rn unchanged (flag-only op)",
@@ -1536,7 +1500,7 @@ const TST_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -1696,7 +1660,7 @@ const CMN_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -1843,7 +1807,7 @@ const ADCS_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -1992,7 +1956,7 @@ const SBCS_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -2133,7 +2097,7 @@ const RSBS_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -2250,15 +2214,15 @@ const MULS_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "C unchanged",
-        check: PropertyCheck::Custom(super::prop_c_unchanged),
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
     },
     Property {
         name: "V unchanged",
-        check: PropertyCheck::Custom(super::prop_v_unchanged),
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(super::prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 

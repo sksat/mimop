@@ -166,11 +166,11 @@ const LSLS_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "V unchanged",
-        check: PropertyCheck::Custom(prop_v_unchanged),
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -290,11 +290,11 @@ const LSRS_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "V unchanged",
-        check: PropertyCheck::Custom(prop_v_unchanged),
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -403,11 +403,11 @@ const ASRS_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "V unchanged",
-        check: PropertyCheck::Custom(prop_v_unchanged),
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -552,7 +552,7 @@ const ADDS_IMM3_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -677,7 +677,7 @@ const SUBS_IMM3_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 

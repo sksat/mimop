@@ -191,7 +191,7 @@ const LDR_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -332,7 +332,7 @@ const LDR_LITERAL_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -441,7 +441,7 @@ const LDR_SP_IMM8_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -637,7 +637,7 @@ const STR_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -789,7 +789,7 @@ const LDRB_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -896,7 +896,7 @@ const STRB_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -979,7 +979,7 @@ const LDRH_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -1086,7 +1086,7 @@ const STRH_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 

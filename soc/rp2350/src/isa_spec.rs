@@ -78,14 +78,6 @@ fn prop_flags_unchanged(pre: &CpuState, post: &CpuState, _ops: &[u64]) -> Result
     }
 }
 
-fn prop_pc_advance(pre: &CpuState, post: &CpuState, _ops: &[u64]) -> Result<(), PropFailure> {
-    if post.reg.pc == pre.reg.pc.wrapping_add(2) {
-        Ok(())
-    } else {
-        Err(PropFailure::new("UXTB PC did not advance by 2"))
-    }
-}
-
 // ---------------------------------------------------------------------------
 // The spec
 // ---------------------------------------------------------------------------
@@ -137,7 +129,7 @@ const UXTB_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(prop_pc_advance),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 

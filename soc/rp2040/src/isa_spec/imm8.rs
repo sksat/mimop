@@ -123,15 +123,15 @@ const MOVS_IMM8_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "C unchanged",
-        check: PropertyCheck::Custom(prop_c_unchanged),
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
     },
     Property {
         name: "V unchanged",
-        check: PropertyCheck::Custom(prop_v_unchanged),
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -266,7 +266,7 @@ const CMP_IMM8_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -375,7 +375,7 @@ const ADDS_IMM8_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -487,7 +487,7 @@ const SUBS_IMM8_PROPERTIES: &[Property<CpuState>] = &[
     },
     Property {
         name: "PC advances by 2",
-        check: PropertyCheck::Custom(prop_pc_advance_by_2),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 

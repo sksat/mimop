@@ -314,18 +314,6 @@ fn prop_flag_s(_pre: &AvrTestState, post: &AvrTestState, _ops: &[u64]) -> Result
     }
 }
 
-fn prop_pc_advance(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    _ops: &[u64],
-) -> Result<(), PropFailure> {
-    if post.cpu.pc == pre.cpu.pc.wrapping_add(1) {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR ADD PC did not advance by 1 word"))
-    }
-}
-
 // ---------------------------------------------------------------------------
 // The spec
 // ---------------------------------------------------------------------------
@@ -398,7 +386,7 @@ const AVR_ADD_PROPERTIES: &[Property<AvrTestState>] = &[
     },
     Property {
         name: "PC advances by 1 word",
-        check: PropertyCheck::Custom(prop_pc_advance),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -554,18 +542,6 @@ fn prop_sub_flag_s(
     }
 }
 
-fn prop_sub_pc_advance(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    _ops: &[u64],
-) -> Result<(), PropFailure> {
-    if post.cpu.pc == pre.cpu.pc.wrapping_add(1) {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR SUB PC did not advance by 1 word"))
-    }
-}
-
 const AVR_SUB_ENCODING: Encoding = Encoding {
     // SUB Rd, Rr: 0001 10rd dddd rrrr → 0x1800 base
     base: 0x0000_1800,
@@ -632,7 +608,7 @@ const AVR_SUB_PROPERTIES: &[Property<AvrTestState>] = &[
     },
     Property {
         name: "PC advances by 1 word",
-        check: PropertyCheck::Custom(prop_sub_pc_advance),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -722,18 +698,6 @@ fn prop_and_flag_z(
     }
 }
 
-fn prop_and_flag_v_cleared(
-    _pre: &AvrTestState,
-    post: &AvrTestState,
-    _ops: &[u64],
-) -> Result<(), PropFailure> {
-    if !post.cpu.flag(SREG_V) {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR AND V flag not cleared (expected 0)"))
-    }
-}
-
 fn prop_and_flag_s(
     _pre: &AvrTestState,
     post: &AvrTestState,
@@ -747,46 +711,6 @@ fn prop_and_flag_s(
         Ok(())
     } else {
         Err(PropFailure::new("AVR AND S flag mismatch (S != N XOR V)"))
-    }
-}
-
-fn prop_and_flag_c_unchanged(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    _ops: &[u64],
-) -> Result<(), PropFailure> {
-    if post.cpu.flag(SREG_C) == pre.cpu.flag(SREG_C) {
-        Ok(())
-    } else {
-        Err(PropFailure::new(
-            "AVR AND C flag changed (should be unchanged)",
-        ))
-    }
-}
-
-fn prop_and_flag_h_unchanged(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    _ops: &[u64],
-) -> Result<(), PropFailure> {
-    if post.cpu.flag(SREG_H) == pre.cpu.flag(SREG_H) {
-        Ok(())
-    } else {
-        Err(PropFailure::new(
-            "AVR AND H flag changed (should be unchanged)",
-        ))
-    }
-}
-
-fn prop_and_pc_advance(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    _ops: &[u64],
-) -> Result<(), PropFailure> {
-    if post.cpu.pc == pre.cpu.pc.wrapping_add(1) {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR AND PC did not advance by 1 word"))
     }
 }
 
@@ -840,7 +764,10 @@ const AVR_AND_PROPERTIES: &[Property<AvrTestState>] = &[
     },
     Property {
         name: "V flag cleared (= 0)",
-        check: PropertyCheck::Custom(prop_and_flag_v_cleared),
+        check: PropertyCheck::FlagEq {
+            flag: SREG_V,
+            expected: |_pre: &AvrTestState, _ops: &[u64]| false,
+        },
     },
     Property {
         name: "S flag (S == N XOR V)",
@@ -848,15 +775,15 @@ const AVR_AND_PROPERTIES: &[Property<AvrTestState>] = &[
     },
     Property {
         name: "C flag unchanged",
-        check: PropertyCheck::Custom(prop_and_flag_c_unchanged),
+        check: PropertyCheck::FlagUnchanged(SREG_C),
     },
     Property {
         name: "H flag unchanged",
-        check: PropertyCheck::Custom(prop_and_flag_h_unchanged),
+        check: PropertyCheck::FlagUnchanged(SREG_H),
     },
     Property {
         name: "PC advances by 1 word",
-        check: PropertyCheck::Custom(prop_and_pc_advance),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -930,18 +857,6 @@ fn prop_eor_flag_z(
     }
 }
 
-fn prop_eor_flag_v_cleared(
-    _pre: &AvrTestState,
-    post: &AvrTestState,
-    _ops: &[u64],
-) -> Result<(), PropFailure> {
-    if !post.cpu.flag(SREG_V) {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR EOR V flag not cleared (expected 0)"))
-    }
-}
-
 fn prop_eor_flag_s(
     _pre: &AvrTestState,
     post: &AvrTestState,
@@ -952,46 +867,6 @@ fn prop_eor_flag_s(
         Ok(())
     } else {
         Err(PropFailure::new("AVR EOR S flag mismatch (S != N XOR V)"))
-    }
-}
-
-fn prop_eor_flag_c_unchanged(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    _ops: &[u64],
-) -> Result<(), PropFailure> {
-    if post.cpu.flag(SREG_C) == pre.cpu.flag(SREG_C) {
-        Ok(())
-    } else {
-        Err(PropFailure::new(
-            "AVR EOR C flag changed (should be unchanged)",
-        ))
-    }
-}
-
-fn prop_eor_flag_h_unchanged(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    _ops: &[u64],
-) -> Result<(), PropFailure> {
-    if post.cpu.flag(SREG_H) == pre.cpu.flag(SREG_H) {
-        Ok(())
-    } else {
-        Err(PropFailure::new(
-            "AVR EOR H flag changed (should be unchanged)",
-        ))
-    }
-}
-
-fn prop_eor_pc_advance(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    _ops: &[u64],
-) -> Result<(), PropFailure> {
-    if post.cpu.pc == pre.cpu.pc.wrapping_add(1) {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR EOR PC did not advance by 1 word"))
     }
 }
 
@@ -1044,7 +919,10 @@ const AVR_EOR_PROPERTIES: &[Property<AvrTestState>] = &[
     },
     Property {
         name: "V flag cleared (= 0)",
-        check: PropertyCheck::Custom(prop_eor_flag_v_cleared),
+        check: PropertyCheck::FlagEq {
+            flag: SREG_V,
+            expected: |_pre: &AvrTestState, _ops: &[u64]| false,
+        },
     },
     Property {
         name: "S flag (S == N XOR V)",
@@ -1052,15 +930,15 @@ const AVR_EOR_PROPERTIES: &[Property<AvrTestState>] = &[
     },
     Property {
         name: "C flag unchanged",
-        check: PropertyCheck::Custom(prop_eor_flag_c_unchanged),
+        check: PropertyCheck::FlagUnchanged(SREG_C),
     },
     Property {
         name: "H flag unchanged",
-        check: PropertyCheck::Custom(prop_eor_flag_h_unchanged),
+        check: PropertyCheck::FlagUnchanged(SREG_H),
     },
     Property {
         name: "PC advances by 1 word",
-        check: PropertyCheck::Custom(prop_eor_pc_advance),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -1121,18 +999,6 @@ fn prop_or_flag_z(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Resul
     }
 }
 
-fn prop_or_flag_v_cleared(
-    _pre: &AvrTestState,
-    post: &AvrTestState,
-    _ops: &[u64],
-) -> Result<(), PropFailure> {
-    if !post.cpu.flag(SREG_V) {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR OR V flag not cleared (expected 0)"))
-    }
-}
-
 fn prop_or_flag_s(
     _pre: &AvrTestState,
     post: &AvrTestState,
@@ -1143,46 +1009,6 @@ fn prop_or_flag_s(
         Ok(())
     } else {
         Err(PropFailure::new("AVR OR S flag mismatch (S != N XOR V)"))
-    }
-}
-
-fn prop_or_flag_c_unchanged(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    _ops: &[u64],
-) -> Result<(), PropFailure> {
-    if post.cpu.flag(SREG_C) == pre.cpu.flag(SREG_C) {
-        Ok(())
-    } else {
-        Err(PropFailure::new(
-            "AVR OR C flag changed (should be unchanged)",
-        ))
-    }
-}
-
-fn prop_or_flag_h_unchanged(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    _ops: &[u64],
-) -> Result<(), PropFailure> {
-    if post.cpu.flag(SREG_H) == pre.cpu.flag(SREG_H) {
-        Ok(())
-    } else {
-        Err(PropFailure::new(
-            "AVR OR H flag changed (should be unchanged)",
-        ))
-    }
-}
-
-fn prop_or_pc_advance(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    _ops: &[u64],
-) -> Result<(), PropFailure> {
-    if post.cpu.pc == pre.cpu.pc.wrapping_add(1) {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR OR PC did not advance by 1 word"))
     }
 }
 
@@ -1235,7 +1061,10 @@ const AVR_OR_PROPERTIES: &[Property<AvrTestState>] = &[
     },
     Property {
         name: "V flag cleared (= 0)",
-        check: PropertyCheck::Custom(prop_or_flag_v_cleared),
+        check: PropertyCheck::FlagEq {
+            flag: SREG_V,
+            expected: |_pre: &AvrTestState, _ops: &[u64]| false,
+        },
     },
     Property {
         name: "S flag (S == N XOR V)",
@@ -1243,15 +1072,15 @@ const AVR_OR_PROPERTIES: &[Property<AvrTestState>] = &[
     },
     Property {
         name: "C flag unchanged",
-        check: PropertyCheck::Custom(prop_or_flag_c_unchanged),
+        check: PropertyCheck::FlagUnchanged(SREG_C),
     },
     Property {
         name: "H flag unchanged",
-        check: PropertyCheck::Custom(prop_or_flag_h_unchanged),
+        check: PropertyCheck::FlagUnchanged(SREG_H),
     },
     Property {
         name: "PC advances by 1 word",
-        check: PropertyCheck::Custom(prop_or_pc_advance),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -1308,18 +1137,6 @@ fn prop_mov_sreg_unchanged(
     }
 }
 
-fn prop_mov_pc_advance(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    _ops: &[u64],
-) -> Result<(), PropFailure> {
-    if post.cpu.pc == pre.cpu.pc.wrapping_add(1) {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR MOV PC did not advance by 1 word"))
-    }
-}
-
 const AVR_MOV_ENCODING: Encoding = Encoding {
     base: 0x0000_2C00,
     width: 2,
@@ -1365,7 +1182,7 @@ const AVR_MOV_PROPERTIES: &[Property<AvrTestState>] = &[
     },
     Property {
         name: "PC advances by 1 word",
-        check: PropertyCheck::Custom(prop_mov_pc_advance),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 
@@ -1497,35 +1314,6 @@ fn prop_cp_flag_s(
     }
 }
 
-fn prop_cp_t_i_unchanged(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    _ops: &[u64],
-) -> Result<(), PropFailure> {
-    // T and I flags should never be touched by compare/arithmetic ops.
-    if post.cpu.flag(SREG_T) == pre.cpu.flag(SREG_T)
-        && post.cpu.flag(SREG_I) == pre.cpu.flag(SREG_I)
-    {
-        Ok(())
-    } else {
-        Err(PropFailure::new(
-            "AVR CP modified SREG.T or SREG.I (should be unchanged)",
-        ))
-    }
-}
-
-fn prop_cp_pc_advance(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    _ops: &[u64],
-) -> Result<(), PropFailure> {
-    if post.cpu.pc == pre.cpu.pc.wrapping_add(1) {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR CP PC did not advance by 1 word"))
-    }
-}
-
 const AVR_CP_ENCODING: Encoding = Encoding {
     base: 0x0000_1400,
     width: 2,
@@ -1594,12 +1382,16 @@ const AVR_CP_PROPERTIES: &[Property<AvrTestState>] = &[
         check: PropertyCheck::Custom(prop_cp_flag_s),
     },
     Property {
-        name: "T and I flags unchanged",
-        check: PropertyCheck::Custom(prop_cp_t_i_unchanged),
+        name: "T flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_T),
+    },
+    Property {
+        name: "I flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_I),
     },
     Property {
         name: "PC advances by 1 word",
-        check: PropertyCheck::Custom(prop_cp_pc_advance),
+        check: PropertyCheck::PcAdvanceBytes(2),
     },
 ];
 

@@ -124,19 +124,6 @@ pub(super) fn execute_thumb16(state: &mut CpuState, bus: &mut MockBus) {
 // reports spec-specific names on failure. Only the `check:` fn pointer
 // is shared.
 
-/// PC must advance by exactly 2 (one Thumb-16 halfword).
-pub(super) fn prop_pc_advance_by_2(
-    pre: &CpuState,
-    post: &CpuState,
-    _ops: &[u64],
-) -> Result<(), PropFailure> {
-    if post.reg.pc == pre.reg.pc.wrapping_add(2) {
-        Ok(())
-    } else {
-        Err(PropFailure::new("PC did not advance by 2"))
-    }
-}
-
 /// All four APSR flags (N, Z, C, V) must be unchanged.
 pub(super) fn prop_nzcv_unchanged(
     pre: &CpuState,
@@ -151,31 +138,5 @@ pub(super) fn prop_nzcv_unchanged(
         Ok(())
     } else {
         Err(PropFailure::new("NZCV flags changed (should be unchanged)"))
-    }
-}
-
-/// C flag must be unchanged.
-pub(super) fn prop_c_unchanged(
-    pre: &CpuState,
-    post: &CpuState,
-    _ops: &[u64],
-) -> Result<(), PropFailure> {
-    if post.reg.apsr.c == pre.reg.apsr.c {
-        Ok(())
-    } else {
-        Err(PropFailure::new("C flag changed (should be unchanged)"))
-    }
-}
-
-/// V flag must be unchanged.
-pub(super) fn prop_v_unchanged(
-    pre: &CpuState,
-    post: &CpuState,
-    _ops: &[u64],
-) -> Result<(), PropFailure> {
-    if post.reg.apsr.v == pre.reg.apsr.v {
-        Ok(())
-    } else {
-        Err(PropFailure::new("V flag changed (should be unchanged)"))
     }
 }
