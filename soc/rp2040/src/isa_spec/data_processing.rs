@@ -167,68 +167,6 @@ fn setup_subs_reg3(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     setup_reg3(state, ops);
 }
 
-fn prop_subs_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
-    let expected = pre.reg.r[rn].wrapping_sub(pre.reg.r[rm]);
-    if post.reg.r[rd] == expected {
-        Ok(())
-    } else {
-        Err(PropFailure::new("SUBS result mismatch"))
-    }
-}
-
-fn prop_subs_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
-    // SUBS = AddWithCarry(Rn, NOT(Rm), 1).
-    let (result, _, _) = add_with_carry_u32(pre.reg.r[rn], !pre.reg.r[rm], true);
-    let (n, _) = nz_u32(result);
-    if post.reg.apsr.n == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("SUBS N flag mismatch"))
-    }
-}
-
-fn prop_subs_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
-    let (result, _, _) = add_with_carry_u32(pre.reg.r[rn], !pre.reg.r[rm], true);
-    let (_, z) = nz_u32(result);
-    if post.reg.apsr.z == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("SUBS Z flag mismatch"))
-    }
-}
-
-fn prop_subs_flag_c(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
-    // ARM SUBS C = "no borrow" = carry-out of AddWithCarry(Rn, !Rm, 1).
-    let (_, carry, _) = add_with_carry_u32(pre.reg.r[rn], !pre.reg.r[rm], true);
-    if post.reg.apsr.c == carry {
-        Ok(())
-    } else {
-        Err(PropFailure::new(
-            "SUBS C flag mismatch (C=1 means no borrow)",
-        ))
-    }
-}
-
-fn prop_subs_flag_v(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
-    let (_, _, overflow) = add_with_carry_u32(pre.reg.r[rn], !pre.reg.r[rm], true);
-    if post.reg.apsr.v == overflow {
-        Ok(())
-    } else {
-        Err(PropFailure::new("SUBS V flag mismatch"))
-    }
-}
-
 const SUBS_REG3_ENCODING: Encoding = Encoding {
     // SUBS Rd, Rn, Rm (Thumb-16 T1): 0001 101m mmNN Nddd → 0x1A00 base.
     base: 0x0000_1A00,
@@ -281,23 +219,68 @@ const SUBS_REG3_OPERANDS: &[OperandDef] = &[
 const SUBS_REG3_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rn - Rm",
-        check: PropertyCheck::Custom(prop_subs_result),
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                pre.reg.r[ops[1] as usize].wrapping_sub(pre.reg.r[ops[2] as usize]) as u64
+            },
+        },
     },
     Property {
         name: "N == bit31(result)",
-        check: PropertyCheck::Custom(prop_subs_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let (r, _, _) = add_with_carry_u32(
+                    pre.reg.r[ops[1] as usize],
+                    !pre.reg.r[ops[2] as usize],
+                    true,
+                );
+                nz_u32(r).0
+            },
+        },
     },
     Property {
         name: "Z == (result == 0)",
-        check: PropertyCheck::Custom(prop_subs_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let (r, _, _) = add_with_carry_u32(
+                    pre.reg.r[ops[1] as usize],
+                    !pre.reg.r[ops[2] as usize],
+                    true,
+                );
+                nz_u32(r).1
+            },
+        },
     },
     Property {
         name: "C == !borrow(Rn - Rm) (ARM convention)",
-        check: PropertyCheck::Custom(prop_subs_flag_c),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_C,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                add_with_carry_u32(
+                    pre.reg.r[ops[1] as usize],
+                    !pre.reg.r[ops[2] as usize],
+                    true,
+                )
+                .1
+            },
+        },
     },
     Property {
         name: "V == signed_overflow(Rn - Rm)",
-        check: PropertyCheck::Custom(prop_subs_flag_v),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_V,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                add_with_carry_u32(
+                    pre.reg.r[ops[1] as usize],
+                    !pre.reg.r[ops[2] as usize],
+                    true,
+                )
+                .2
+            },
+        },
     },
     Property {
         name: "PC advances by 2",
@@ -335,39 +318,6 @@ pub const SUBS_REG3: InstructionSpec<CpuState> = InstructionSpec {
 /// Setup wrapper for `ANDS Rdn, Rm`. See [`setup_reg2`].
 fn setup_ands(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     setup_reg2(state, ops);
-}
-
-fn prop_ands_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let expected = pre.reg.r[rdn] & pre.reg.r[rm];
-    if post.reg.r[rdn] == expected {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ANDS result mismatch"))
-    }
-}
-
-fn prop_ands_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (n, _) = nz_u32(pre.reg.r[rdn] & pre.reg.r[rm]);
-    if post.reg.apsr.n == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ANDS N flag mismatch"))
-    }
-}
-
-fn prop_ands_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (_, z) = nz_u32(pre.reg.r[rdn] & pre.reg.r[rm]);
-    if post.reg.apsr.z == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ANDS Z flag mismatch"))
-    }
 }
 
 const ANDS_ENCODING: Encoding = Encoding {
@@ -414,15 +364,30 @@ const ANDS_OPERANDS: &[OperandDef] = &[
 const ANDS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rdn & Rm",
-        check: PropertyCheck::Custom(prop_ands_result),
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                (pre.reg.r[ops[0] as usize] & pre.reg.r[ops[1] as usize]) as u64
+            },
+        },
     },
     Property {
         name: "N == bit31(result)",
-        check: PropertyCheck::Custom(prop_ands_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                nz_u32(pre.reg.r[ops[0] as usize] & pre.reg.r[ops[1] as usize]).0
+            },
+        },
     },
     Property {
         name: "Z == (result == 0)",
-        check: PropertyCheck::Custom(prop_ands_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                nz_u32(pre.reg.r[ops[0] as usize] & pre.reg.r[ops[1] as usize]).1
+            },
+        },
     },
     Property {
         name: "C unchanged",
@@ -459,39 +424,6 @@ pub const ANDS: InstructionSpec<CpuState> = InstructionSpec {
 
 fn setup_eors(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     setup_reg2(state, ops);
-}
-
-fn prop_eors_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let expected = pre.reg.r[rdn] ^ pre.reg.r[rm];
-    if post.reg.r[rdn] == expected {
-        Ok(())
-    } else {
-        Err(PropFailure::new("EORS result mismatch"))
-    }
-}
-
-fn prop_eors_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (n, _) = nz_u32(pre.reg.r[rdn] ^ pre.reg.r[rm]);
-    if post.reg.apsr.n == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("EORS N flag mismatch"))
-    }
-}
-
-fn prop_eors_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (_, z) = nz_u32(pre.reg.r[rdn] ^ pre.reg.r[rm]);
-    if post.reg.apsr.z == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("EORS Z flag mismatch"))
-    }
 }
 
 const EORS_ENCODING: Encoding = Encoding {
@@ -538,15 +470,30 @@ const EORS_OPERANDS: &[OperandDef] = &[
 const EORS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rdn ^ Rm",
-        check: PropertyCheck::Custom(prop_eors_result),
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                (pre.reg.r[ops[0] as usize] ^ pre.reg.r[ops[1] as usize]) as u64
+            },
+        },
     },
     Property {
         name: "N == bit31(result)",
-        check: PropertyCheck::Custom(prop_eors_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                nz_u32(pre.reg.r[ops[0] as usize] ^ pre.reg.r[ops[1] as usize]).0
+            },
+        },
     },
     Property {
         name: "Z == (result == 0)",
-        check: PropertyCheck::Custom(prop_eors_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                nz_u32(pre.reg.r[ops[0] as usize] ^ pre.reg.r[ops[1] as usize]).1
+            },
+        },
     },
     Property {
         name: "C unchanged",
@@ -582,39 +529,6 @@ pub const EORS: InstructionSpec<CpuState> = InstructionSpec {
 
 fn setup_orrs(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     setup_reg2(state, ops);
-}
-
-fn prop_orrs_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let expected = pre.reg.r[rdn] | pre.reg.r[rm];
-    if post.reg.r[rdn] == expected {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ORRS result mismatch"))
-    }
-}
-
-fn prop_orrs_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (n, _) = nz_u32(pre.reg.r[rdn] | pre.reg.r[rm]);
-    if post.reg.apsr.n == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ORRS N flag mismatch"))
-    }
-}
-
-fn prop_orrs_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (_, z) = nz_u32(pre.reg.r[rdn] | pre.reg.r[rm]);
-    if post.reg.apsr.z == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ORRS Z flag mismatch"))
-    }
 }
 
 const ORRS_ENCODING: Encoding = Encoding {
@@ -661,15 +575,30 @@ const ORRS_OPERANDS: &[OperandDef] = &[
 const ORRS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rdn | Rm",
-        check: PropertyCheck::Custom(prop_orrs_result),
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                (pre.reg.r[ops[0] as usize] | pre.reg.r[ops[1] as usize]) as u64
+            },
+        },
     },
     Property {
         name: "N == bit31(result)",
-        check: PropertyCheck::Custom(prop_orrs_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                nz_u32(pre.reg.r[ops[0] as usize] | pre.reg.r[ops[1] as usize]).0
+            },
+        },
     },
     Property {
         name: "Z == (result == 0)",
-        check: PropertyCheck::Custom(prop_orrs_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                nz_u32(pre.reg.r[ops[0] as usize] | pre.reg.r[ops[1] as usize]).1
+            },
+        },
     },
     Property {
         name: "C unchanged",
@@ -718,37 +647,6 @@ fn setup_mvns(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     state.reg.r[rm] = ops[2] as u32;
 }
 
-fn prop_mvns_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let expected = !pre.reg.r[rm];
-    if post.reg.r[rd] == expected {
-        Ok(())
-    } else {
-        Err(PropFailure::new("MVNS result mismatch"))
-    }
-}
-
-fn prop_mvns_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rm = ops[1] as usize;
-    let (n, _) = nz_u32(!pre.reg.r[rm]);
-    if post.reg.apsr.n == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("MVNS N flag mismatch"))
-    }
-}
-
-fn prop_mvns_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rm = ops[1] as usize;
-    let (_, z) = nz_u32(!pre.reg.r[rm]);
-    if post.reg.apsr.z == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("MVNS Z flag mismatch"))
-    }
-}
-
 const MVNS_ENCODING: Encoding = Encoding {
     // MVNS Rd, Rm (Thumb-16 T1): 0100 0011 11mm mRdd → 0x43C0 base
     base: 0x0000_43C0,
@@ -787,15 +685,24 @@ const MVNS_OPERANDS: &[OperandDef] = &[
 const MVNS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == NOT(Rm)",
-        check: PropertyCheck::Custom(prop_mvns_result),
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| !pre.reg.r[ops[1] as usize] as u64,
+        },
     },
     Property {
         name: "N == bit31(result)",
-        check: PropertyCheck::Custom(prop_mvns_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| nz_u32(!pre.reg.r[ops[1] as usize]).0,
+        },
     },
     Property {
         name: "Z == (result == 0)",
-        check: PropertyCheck::Custom(prop_mvns_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| nz_u32(!pre.reg.r[ops[1] as usize]).1,
+        },
     },
     Property {
         name: "C unchanged",
@@ -831,39 +738,6 @@ pub const MVNS: InstructionSpec<CpuState> = InstructionSpec {
 
 fn setup_bics(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     setup_reg2(state, ops);
-}
-
-fn prop_bics_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let expected = pre.reg.r[rdn] & !pre.reg.r[rm];
-    if post.reg.r[rdn] == expected {
-        Ok(())
-    } else {
-        Err(PropFailure::new("BICS result mismatch"))
-    }
-}
-
-fn prop_bics_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (n, _) = nz_u32(pre.reg.r[rdn] & !pre.reg.r[rm]);
-    if post.reg.apsr.n == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("BICS N flag mismatch"))
-    }
-}
-
-fn prop_bics_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (_, z) = nz_u32(pre.reg.r[rdn] & !pre.reg.r[rm]);
-    if post.reg.apsr.z == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("BICS Z flag mismatch"))
-    }
 }
 
 const BICS_ENCODING: Encoding = Encoding {
@@ -910,15 +784,30 @@ const BICS_OPERANDS: &[OperandDef] = &[
 const BICS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rdn & NOT(Rm)",
-        check: PropertyCheck::Custom(prop_bics_result),
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                (pre.reg.r[ops[0] as usize] & !pre.reg.r[ops[1] as usize]) as u64
+            },
+        },
     },
     Property {
         name: "N == bit31(result)",
-        check: PropertyCheck::Custom(prop_bics_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                nz_u32(pre.reg.r[ops[0] as usize] & !pre.reg.r[ops[1] as usize]).0
+            },
+        },
     },
     Property {
         name: "Z == (result == 0)",
-        check: PropertyCheck::Custom(prop_bics_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                nz_u32(pre.reg.r[ops[0] as usize] & !pre.reg.r[ops[1] as usize]).1
+            },
+        },
     },
     Property {
         name: "C unchanged",
@@ -966,54 +855,6 @@ fn setup_cmp(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     setup_reg2(state, ops);
 }
 
-fn prop_cmp_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (result, _, _) = add_with_carry_u32(pre.reg.r[rn], !pre.reg.r[rm], true);
-    let (n, _) = nz_u32(result);
-    if post.reg.apsr.n == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("CMP N flag mismatch"))
-    }
-}
-
-fn prop_cmp_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (result, _, _) = add_with_carry_u32(pre.reg.r[rn], !pre.reg.r[rm], true);
-    let (_, z) = nz_u32(result);
-    if post.reg.apsr.z == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("CMP Z flag mismatch"))
-    }
-}
-
-fn prop_cmp_flag_c(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (_, carry, _) = add_with_carry_u32(pre.reg.r[rn], !pre.reg.r[rm], true);
-    if post.reg.apsr.c == carry {
-        Ok(())
-    } else {
-        Err(PropFailure::new(
-            "CMP C flag mismatch (C=1 means no borrow)",
-        ))
-    }
-}
-
-fn prop_cmp_flag_v(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (_, _, overflow) = add_with_carry_u32(pre.reg.r[rn], !pre.reg.r[rm], true);
-    if post.reg.apsr.v == overflow {
-        Ok(())
-    } else {
-        Err(PropFailure::new("CMP V flag mismatch"))
-    }
-}
-
 const CMP_ENCODING: Encoding = Encoding {
     // CMP Rn, Rm (Thumb-16 T1): 0100 0010 10mm mRnn → 0x4280 base
     base: 0x0000_4280,
@@ -1058,19 +899,59 @@ const CMP_OPERANDS: &[OperandDef] = &[
 const CMP_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "N == bit31(Rn - Rm)",
-        check: PropertyCheck::Custom(prop_cmp_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let (r, _, _) = add_with_carry_u32(
+                    pre.reg.r[ops[0] as usize],
+                    !pre.reg.r[ops[1] as usize],
+                    true,
+                );
+                nz_u32(r).0
+            },
+        },
     },
     Property {
         name: "Z == (Rn - Rm == 0)",
-        check: PropertyCheck::Custom(prop_cmp_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let (r, _, _) = add_with_carry_u32(
+                    pre.reg.r[ops[0] as usize],
+                    !pre.reg.r[ops[1] as usize],
+                    true,
+                );
+                nz_u32(r).1
+            },
+        },
     },
     Property {
         name: "C == !borrow(Rn - Rm)",
-        check: PropertyCheck::Custom(prop_cmp_flag_c),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_C,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                add_with_carry_u32(
+                    pre.reg.r[ops[0] as usize],
+                    !pre.reg.r[ops[1] as usize],
+                    true,
+                )
+                .1
+            },
+        },
     },
     Property {
         name: "V == signed_overflow(Rn - Rm)",
-        check: PropertyCheck::Custom(prop_cmp_flag_v),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_V,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                add_with_carry_u32(
+                    pre.reg.r[ops[0] as usize],
+                    !pre.reg.r[ops[1] as usize],
+                    true,
+                )
+                .2
+            },
+        },
     },
     Property {
         name: "Rn unchanged (flag-only op)",
@@ -1375,28 +1256,6 @@ fn setup_tst(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     setup_reg2(state, ops);
 }
 
-fn prop_tst_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (n, _) = nz_u32(pre.reg.r[rn] & pre.reg.r[rm]);
-    if post.reg.apsr.n == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("TST N flag mismatch"))
-    }
-}
-
-fn prop_tst_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (_, z) = nz_u32(pre.reg.r[rn] & pre.reg.r[rm]);
-    if post.reg.apsr.z == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("TST Z flag mismatch"))
-    }
-}
-
 const TST_ENCODING: Encoding = Encoding {
     base: 0x0000_4200,
     width: 2,
@@ -1440,11 +1299,21 @@ const TST_OPERANDS: &[OperandDef] = &[
 const TST_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "N == bit31(Rn & Rm)",
-        check: PropertyCheck::Custom(prop_tst_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                nz_u32(pre.reg.r[ops[0] as usize] & pre.reg.r[ops[1] as usize]).0
+            },
+        },
     },
     Property {
         name: "Z == (Rn & Rm == 0)",
-        check: PropertyCheck::Custom(prop_tst_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                nz_u32(pre.reg.r[ops[0] as usize] & pre.reg.r[ops[1] as usize]).1
+            },
+        },
     },
     Property {
         name: "C unchanged",
@@ -1493,52 +1362,6 @@ fn setup_cmn(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     setup_reg2(state, ops);
 }
 
-fn prop_cmn_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (result, _, _) = add_with_carry_u32(pre.reg.r[rn], pre.reg.r[rm], false);
-    let (n, _) = nz_u32(result);
-    if post.reg.apsr.n == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("CMN N flag mismatch"))
-    }
-}
-
-fn prop_cmn_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (result, _, _) = add_with_carry_u32(pre.reg.r[rn], pre.reg.r[rm], false);
-    let (_, z) = nz_u32(result);
-    if post.reg.apsr.z == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("CMN Z flag mismatch"))
-    }
-}
-
-fn prop_cmn_flag_c(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (_, carry, _) = add_with_carry_u32(pre.reg.r[rn], pre.reg.r[rm], false);
-    if post.reg.apsr.c == carry {
-        Ok(())
-    } else {
-        Err(PropFailure::new("CMN C flag mismatch (unsigned carry-out)"))
-    }
-}
-
-fn prop_cmn_flag_v(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (_, _, overflow) = add_with_carry_u32(pre.reg.r[rn], pre.reg.r[rm], false);
-    if post.reg.apsr.v == overflow {
-        Ok(())
-    } else {
-        Err(PropFailure::new("CMN V flag mismatch"))
-    }
-}
-
 const CMN_ENCODING: Encoding = Encoding {
     base: 0x0000_42C0,
     width: 2,
@@ -1582,19 +1405,59 @@ const CMN_OPERANDS: &[OperandDef] = &[
 const CMN_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "N == bit31(Rn + Rm)",
-        check: PropertyCheck::Custom(prop_cmn_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let (r, _, _) = add_with_carry_u32(
+                    pre.reg.r[ops[0] as usize],
+                    pre.reg.r[ops[1] as usize],
+                    false,
+                );
+                nz_u32(r).0
+            },
+        },
     },
     Property {
         name: "Z == (Rn + Rm == 0)",
-        check: PropertyCheck::Custom(prop_cmn_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let (r, _, _) = add_with_carry_u32(
+                    pre.reg.r[ops[0] as usize],
+                    pre.reg.r[ops[1] as usize],
+                    false,
+                );
+                nz_u32(r).1
+            },
+        },
     },
     Property {
         name: "C == unsigned_carry(Rn + Rm)",
-        check: PropertyCheck::Custom(prop_cmn_flag_c),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_C,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                add_with_carry_u32(
+                    pre.reg.r[ops[0] as usize],
+                    pre.reg.r[ops[1] as usize],
+                    false,
+                )
+                .1
+            },
+        },
     },
     Property {
         name: "V == signed_overflow(Rn + Rm)",
-        check: PropertyCheck::Custom(prop_cmn_flag_v),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_V,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                add_with_carry_u32(
+                    pre.reg.r[ops[0] as usize],
+                    pre.reg.r[ops[1] as usize],
+                    false,
+                )
+                .2
+            },
+        },
     },
     Property {
         name: "Rn unchanged (flag-only op)",
@@ -1631,63 +1494,6 @@ pub const CMN: InstructionSpec<CpuState> = InstructionSpec {
 
 fn setup_adcs(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     setup_reg2(state, ops);
-}
-
-fn prop_adcs_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (expected, _, _) = add_with_carry_u32(pre.reg.r[rdn], pre.reg.r[rm], pre.reg.apsr.c);
-    if post.reg.r[rdn] == expected {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ADCS result mismatch"))
-    }
-}
-
-fn prop_adcs_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (result, _, _) = add_with_carry_u32(pre.reg.r[rdn], pre.reg.r[rm], pre.reg.apsr.c);
-    let (n, _) = nz_u32(result);
-    if post.reg.apsr.n == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ADCS N flag mismatch"))
-    }
-}
-
-fn prop_adcs_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (result, _, _) = add_with_carry_u32(pre.reg.r[rdn], pre.reg.r[rm], pre.reg.apsr.c);
-    let (_, z) = nz_u32(result);
-    if post.reg.apsr.z == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ADCS Z flag mismatch"))
-    }
-}
-
-fn prop_adcs_flag_c(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (_, carry, _) = add_with_carry_u32(pre.reg.r[rdn], pre.reg.r[rm], pre.reg.apsr.c);
-    if post.reg.apsr.c == carry {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ADCS C flag mismatch"))
-    }
-}
-
-fn prop_adcs_flag_v(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (_, _, overflow) = add_with_carry_u32(pre.reg.r[rdn], pre.reg.r[rm], pre.reg.apsr.c);
-    if post.reg.apsr.v == overflow {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ADCS V flag mismatch"))
-    }
 }
 
 const ADCS_ENCODING: Encoding = Encoding {
@@ -1733,23 +1539,73 @@ const ADCS_OPERANDS: &[OperandDef] = &[
 const ADCS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rdn + Rm + pre.C",
-        check: PropertyCheck::Custom(prop_adcs_result),
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let (r, _, _) = add_with_carry_u32(
+                    pre.reg.r[ops[0] as usize],
+                    pre.reg.r[ops[1] as usize],
+                    pre.reg.apsr.c,
+                );
+                r as u64
+            },
+        },
     },
     Property {
         name: "N == bit31(result)",
-        check: PropertyCheck::Custom(prop_adcs_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let (r, _, _) = add_with_carry_u32(
+                    pre.reg.r[ops[0] as usize],
+                    pre.reg.r[ops[1] as usize],
+                    pre.reg.apsr.c,
+                );
+                nz_u32(r).0
+            },
+        },
     },
     Property {
         name: "Z == (result == 0)",
-        check: PropertyCheck::Custom(prop_adcs_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let (r, _, _) = add_with_carry_u32(
+                    pre.reg.r[ops[0] as usize],
+                    pre.reg.r[ops[1] as usize],
+                    pre.reg.apsr.c,
+                );
+                nz_u32(r).1
+            },
+        },
     },
     Property {
         name: "C == unsigned_carry(Rdn + Rm + pre.C)",
-        check: PropertyCheck::Custom(prop_adcs_flag_c),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_C,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                add_with_carry_u32(
+                    pre.reg.r[ops[0] as usize],
+                    pre.reg.r[ops[1] as usize],
+                    pre.reg.apsr.c,
+                )
+                .1
+            },
+        },
     },
     Property {
         name: "V == signed_overflow(Rdn + Rm + pre.C)",
-        check: PropertyCheck::Custom(prop_adcs_flag_v),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_V,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                add_with_carry_u32(
+                    pre.reg.r[ops[0] as usize],
+                    pre.reg.r[ops[1] as usize],
+                    pre.reg.apsr.c,
+                )
+                .2
+            },
+        },
     },
     Property {
         name: "PC advances by 2",
@@ -1778,65 +1634,6 @@ pub const ADCS: InstructionSpec<CpuState> = InstructionSpec {
 
 fn setup_sbcs(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     setup_reg2(state, ops);
-}
-
-fn prop_sbcs_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (expected, _, _) = add_with_carry_u32(pre.reg.r[rdn], !pre.reg.r[rm], pre.reg.apsr.c);
-    if post.reg.r[rdn] == expected {
-        Ok(())
-    } else {
-        Err(PropFailure::new("SBCS result mismatch"))
-    }
-}
-
-fn prop_sbcs_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (result, _, _) = add_with_carry_u32(pre.reg.r[rdn], !pre.reg.r[rm], pre.reg.apsr.c);
-    let (n, _) = nz_u32(result);
-    if post.reg.apsr.n == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("SBCS N flag mismatch"))
-    }
-}
-
-fn prop_sbcs_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (result, _, _) = add_with_carry_u32(pre.reg.r[rdn], !pre.reg.r[rm], pre.reg.apsr.c);
-    let (_, z) = nz_u32(result);
-    if post.reg.apsr.z == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("SBCS Z flag mismatch"))
-    }
-}
-
-fn prop_sbcs_flag_c(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (_, carry, _) = add_with_carry_u32(pre.reg.r[rdn], !pre.reg.r[rm], pre.reg.apsr.c);
-    if post.reg.apsr.c == carry {
-        Ok(())
-    } else {
-        Err(PropFailure::new(
-            "SBCS C flag mismatch (C=1 means no borrow)",
-        ))
-    }
-}
-
-fn prop_sbcs_flag_v(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let (_, _, overflow) = add_with_carry_u32(pre.reg.r[rdn], !pre.reg.r[rm], pre.reg.apsr.c);
-    if post.reg.apsr.v == overflow {
-        Ok(())
-    } else {
-        Err(PropFailure::new("SBCS V flag mismatch"))
-    }
 }
 
 const SBCS_ENCODING: Encoding = Encoding {
@@ -1882,23 +1679,73 @@ const SBCS_OPERANDS: &[OperandDef] = &[
 const SBCS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rdn - Rm - (1 - pre.C)",
-        check: PropertyCheck::Custom(prop_sbcs_result),
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let (r, _, _) = add_with_carry_u32(
+                    pre.reg.r[ops[0] as usize],
+                    !pre.reg.r[ops[1] as usize],
+                    pre.reg.apsr.c,
+                );
+                r as u64
+            },
+        },
     },
     Property {
         name: "N == bit31(result)",
-        check: PropertyCheck::Custom(prop_sbcs_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let (r, _, _) = add_with_carry_u32(
+                    pre.reg.r[ops[0] as usize],
+                    !pre.reg.r[ops[1] as usize],
+                    pre.reg.apsr.c,
+                );
+                nz_u32(r).0
+            },
+        },
     },
     Property {
         name: "Z == (result == 0)",
-        check: PropertyCheck::Custom(prop_sbcs_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let (r, _, _) = add_with_carry_u32(
+                    pre.reg.r[ops[0] as usize],
+                    !pre.reg.r[ops[1] as usize],
+                    pre.reg.apsr.c,
+                );
+                nz_u32(r).1
+            },
+        },
     },
     Property {
         name: "C == !borrow(Rdn - Rm - !pre.C)",
-        check: PropertyCheck::Custom(prop_sbcs_flag_c),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_C,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                add_with_carry_u32(
+                    pre.reg.r[ops[0] as usize],
+                    !pre.reg.r[ops[1] as usize],
+                    pre.reg.apsr.c,
+                )
+                .1
+            },
+        },
     },
     Property {
         name: "V == signed_overflow(Rdn - Rm - !pre.C)",
-        check: PropertyCheck::Custom(prop_sbcs_flag_v),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_V,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                add_with_carry_u32(
+                    pre.reg.r[ops[0] as usize],
+                    !pre.reg.r[ops[1] as usize],
+                    pre.reg.apsr.c,
+                )
+                .2
+            },
+        },
     },
     Property {
         name: "PC advances by 2",
@@ -1931,59 +1778,6 @@ pub const SBCS: InstructionSpec<CpuState> = InstructionSpec {
 fn setup_rsbs(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     state.reg.r[rn] = ops[2] as u32;
-}
-
-fn prop_rsbs_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
-    let (expected, _, _) = add_with_carry_u32(!pre.reg.r[rn], 0, true);
-    if post.reg.r[rd] == expected {
-        Ok(())
-    } else {
-        Err(PropFailure::new("RSBS result mismatch (expected 0 - Rn)"))
-    }
-}
-
-fn prop_rsbs_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[1] as usize;
-    let (result, _, _) = add_with_carry_u32(!pre.reg.r[rn], 0, true);
-    let (n, _) = nz_u32(result);
-    if post.reg.apsr.n == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("RSBS N flag mismatch"))
-    }
-}
-
-fn prop_rsbs_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[1] as usize;
-    let (result, _, _) = add_with_carry_u32(!pre.reg.r[rn], 0, true);
-    let (_, z) = nz_u32(result);
-    if post.reg.apsr.z == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("RSBS Z flag mismatch"))
-    }
-}
-
-fn prop_rsbs_flag_c(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[1] as usize;
-    let (_, carry, _) = add_with_carry_u32(!pre.reg.r[rn], 0, true);
-    if post.reg.apsr.c == carry {
-        Ok(())
-    } else {
-        Err(PropFailure::new("RSBS C flag mismatch"))
-    }
-}
-
-fn prop_rsbs_flag_v(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[1] as usize;
-    let (_, _, overflow) = add_with_carry_u32(!pre.reg.r[rn], 0, true);
-    if post.reg.apsr.v == overflow {
-        Ok(())
-    } else {
-        Err(PropFailure::new("RSBS V flag mismatch"))
-    }
 }
 
 const RSBS_ENCODING: Encoding = Encoding {
@@ -2023,23 +1817,51 @@ const RSBS_OPERANDS: &[OperandDef] = &[
 const RSBS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == 0 - Rn",
-        check: PropertyCheck::Custom(prop_rsbs_result),
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let (r, _, _) = add_with_carry_u32(!pre.reg.r[ops[1] as usize], 0, true);
+                r as u64
+            },
+        },
     },
     Property {
         name: "N == bit31(result)",
-        check: PropertyCheck::Custom(prop_rsbs_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let (r, _, _) = add_with_carry_u32(!pre.reg.r[ops[1] as usize], 0, true);
+                nz_u32(r).0
+            },
+        },
     },
     Property {
         name: "Z == (result == 0)",
-        check: PropertyCheck::Custom(prop_rsbs_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let (r, _, _) = add_with_carry_u32(!pre.reg.r[ops[1] as usize], 0, true);
+                nz_u32(r).1
+            },
+        },
     },
     Property {
         name: "C from AddWithCarry(NOT(Rn), 0, 1)",
-        check: PropertyCheck::Custom(prop_rsbs_flag_c),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_C,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                add_with_carry_u32(!pre.reg.r[ops[1] as usize], 0, true).1
+            },
+        },
     },
     Property {
         name: "V == signed_overflow(0 - Rn)",
-        check: PropertyCheck::Custom(prop_rsbs_flag_v),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_V,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                add_with_carry_u32(!pre.reg.r[ops[1] as usize], 0, true).2
+            },
+        },
     },
     Property {
         name: "PC advances by 2",
@@ -2068,41 +1890,6 @@ pub const RSBS: InstructionSpec<CpuState> = InstructionSpec {
 
 fn setup_muls(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     setup_reg2(state, ops);
-}
-
-fn prop_muls_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let expected = pre.reg.r[rdn].wrapping_mul(pre.reg.r[rm]);
-    if post.reg.r[rdn] == expected {
-        Ok(())
-    } else {
-        Err(PropFailure::new("MULS result mismatch"))
-    }
-}
-
-fn prop_muls_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let result = pre.reg.r[rdn].wrapping_mul(pre.reg.r[rm]);
-    let (n, _) = nz_u32(result);
-    if post.reg.apsr.n == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("MULS N flag mismatch"))
-    }
-}
-
-fn prop_muls_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let result = pre.reg.r[rdn].wrapping_mul(pre.reg.r[rm]);
-    let (_, z) = nz_u32(result);
-    if post.reg.apsr.z == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("MULS Z flag mismatch"))
-    }
 }
 
 const MULS_ENCODING: Encoding = Encoding {
@@ -2148,15 +1935,30 @@ const MULS_OPERANDS: &[OperandDef] = &[
 const MULS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rdn * Rm (mod 2^32)",
-        check: PropertyCheck::Custom(prop_muls_result),
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                pre.reg.r[ops[0] as usize].wrapping_mul(pre.reg.r[ops[1] as usize]) as u64
+            },
+        },
     },
     Property {
         name: "N == bit31(result)",
-        check: PropertyCheck::Custom(prop_muls_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                nz_u32(pre.reg.r[ops[0] as usize].wrapping_mul(pre.reg.r[ops[1] as usize])).0
+            },
+        },
     },
     Property {
         name: "Z == (result == 0)",
-        check: PropertyCheck::Custom(prop_muls_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                nz_u32(pre.reg.r[ops[0] as usize].wrapping_mul(pre.reg.r[ops[1] as usize])).1
+            },
+        },
     },
     Property {
         name: "C unchanged",

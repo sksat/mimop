@@ -56,56 +56,6 @@ fn setup_imm_form_src(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
 // `(Rm, None)` — C is preserved, Rd = Rm (which is the "MOVS Rd, Rm"
 // T1 encoding alias). The property resolves `None` via `pre.apsr.c`.
 
-fn prop_lsls_imm5_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let imm5 = ops[2] as u32;
-    let (expected, _) = lsl_c_u32(pre.reg.r[rm], imm5);
-    if post.reg.r[rd] == expected {
-        Ok(())
-    } else {
-        Err(PropFailure::new("LSLS imm5 result mismatch"))
-    }
-}
-
-fn prop_lsls_imm5_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rm = ops[1] as usize;
-    let imm5 = ops[2] as u32;
-    let (result, _) = lsl_c_u32(pre.reg.r[rm], imm5);
-    let (n, _) = nz_u32(result);
-    if post.reg.apsr.n == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("LSLS imm5 N flag mismatch"))
-    }
-}
-
-fn prop_lsls_imm5_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rm = ops[1] as usize;
-    let imm5 = ops[2] as u32;
-    let (result, _) = lsl_c_u32(pre.reg.r[rm], imm5);
-    let (_, z) = nz_u32(result);
-    if post.reg.apsr.z == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("LSLS imm5 Z flag mismatch"))
-    }
-}
-
-fn prop_lsls_imm5_flag_c(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rm = ops[1] as usize;
-    let imm5 = ops[2] as u32;
-    let (_, c_opt) = lsl_c_u32(pre.reg.r[rm], imm5);
-    let expected_c = c_opt.unwrap_or(pre.reg.apsr.c);
-    if post.reg.apsr.c == expected_c {
-        Ok(())
-    } else {
-        Err(PropFailure::new(
-            "LSLS imm5 C flag mismatch (imm5=0 should preserve C)",
-        ))
-    }
-}
-
 const LSLS_IMM5_ENCODING: Encoding = Encoding {
     base: 0x0000_0000,
     width: 2,
@@ -150,19 +100,53 @@ const SHIFT_IMM5_OPERANDS: &[OperandDef] = &[
 const LSLS_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == LSL(Rm, imm5)",
-        check: PropertyCheck::Custom(prop_lsls_imm5_result),
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rm = ops[1] as usize;
+                let imm5 = ops[2] as u32;
+                let (result, _) = lsl_c_u32(pre.reg.r[rm], imm5);
+                result as u64
+            },
+        },
     },
     Property {
         name: "N == bit31(result)",
-        check: PropertyCheck::Custom(prop_lsls_imm5_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rm = ops[1] as usize;
+                let imm5 = ops[2] as u32;
+                let (result, _) = lsl_c_u32(pre.reg.r[rm], imm5);
+                let (n, _) = nz_u32(result);
+                n
+            },
+        },
     },
     Property {
         name: "Z == (result == 0)",
-        check: PropertyCheck::Custom(prop_lsls_imm5_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rm = ops[1] as usize;
+                let imm5 = ops[2] as u32;
+                let (result, _) = lsl_c_u32(pre.reg.r[rm], imm5);
+                let (_, z) = nz_u32(result);
+                z
+            },
+        },
     },
     Property {
         name: "C == shifter_carry(Rm, imm5) (preserved when imm5=0)",
-        check: PropertyCheck::Custom(prop_lsls_imm5_flag_c),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_C,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rm = ops[1] as usize;
+                let imm5 = ops[2] as u32;
+                let (_, c_opt) = lsl_c_u32(pre.reg.r[rm], imm5);
+                c_opt.unwrap_or(pre.reg.apsr.c)
+            },
+        },
     },
     Property {
         name: "V unchanged",
@@ -201,57 +185,6 @@ fn lsr_asr_imm5_effective_shift(imm5: u32) -> u32 {
     if imm5 == 0 { 32 } else { imm5 }
 }
 
-fn prop_lsrs_imm5_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let shift = lsr_asr_imm5_effective_shift(ops[2] as u32);
-    let (expected, _) = lsr_c_u32(pre.reg.r[rm], shift);
-    if post.reg.r[rd] == expected {
-        Ok(())
-    } else {
-        Err(PropFailure::new("LSRS imm5 result mismatch"))
-    }
-}
-
-fn prop_lsrs_imm5_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rm = ops[1] as usize;
-    let shift = lsr_asr_imm5_effective_shift(ops[2] as u32);
-    let (result, _) = lsr_c_u32(pre.reg.r[rm], shift);
-    let (n, _) = nz_u32(result);
-    if post.reg.apsr.n == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("LSRS imm5 N flag mismatch"))
-    }
-}
-
-fn prop_lsrs_imm5_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rm = ops[1] as usize;
-    let shift = lsr_asr_imm5_effective_shift(ops[2] as u32);
-    let (result, _) = lsr_c_u32(pre.reg.r[rm], shift);
-    let (_, z) = nz_u32(result);
-    if post.reg.apsr.z == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("LSRS imm5 Z flag mismatch"))
-    }
-}
-
-fn prop_lsrs_imm5_flag_c(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rm = ops[1] as usize;
-    let shift = lsr_asr_imm5_effective_shift(ops[2] as u32);
-    // Effective shift is always >= 1 (imm5=0 → 32, imm5>0 → imm5),
-    // so `lsr_c_u32` always returns `Some(c)` — `unwrap_or(pre.c)`
-    // is defensive-only.
-    let (_, c_opt) = lsr_c_u32(pre.reg.r[rm], shift);
-    let expected_c = c_opt.unwrap_or(pre.reg.apsr.c);
-    if post.reg.apsr.c == expected_c {
-        Ok(())
-    } else {
-        Err(PropFailure::new("LSRS imm5 C flag mismatch"))
-    }
-}
-
 const LSRS_IMM5_ENCODING: Encoding = Encoding {
     base: 0x0000_0800,
     width: 2,
@@ -274,19 +207,56 @@ const LSRS_IMM5_ENCODING: Encoding = Encoding {
 const LSRS_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == LSR(Rm, imm5 or 32)",
-        check: PropertyCheck::Custom(prop_lsrs_imm5_result),
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rm = ops[1] as usize;
+                let shift = lsr_asr_imm5_effective_shift(ops[2] as u32);
+                let (result, _) = lsr_c_u32(pre.reg.r[rm], shift);
+                result as u64
+            },
+        },
     },
     Property {
         name: "N == bit31(result)",
-        check: PropertyCheck::Custom(prop_lsrs_imm5_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rm = ops[1] as usize;
+                let shift = lsr_asr_imm5_effective_shift(ops[2] as u32);
+                let (result, _) = lsr_c_u32(pre.reg.r[rm], shift);
+                let (n, _) = nz_u32(result);
+                n
+            },
+        },
     },
     Property {
         name: "Z == (result == 0)",
-        check: PropertyCheck::Custom(prop_lsrs_imm5_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rm = ops[1] as usize;
+                let shift = lsr_asr_imm5_effective_shift(ops[2] as u32);
+                let (result, _) = lsr_c_u32(pre.reg.r[rm], shift);
+                let (_, z) = nz_u32(result);
+                z
+            },
+        },
     },
     Property {
         name: "C == shifter_carry",
-        check: PropertyCheck::Custom(prop_lsrs_imm5_flag_c),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_C,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rm = ops[1] as usize;
+                let shift = lsr_asr_imm5_effective_shift(ops[2] as u32);
+                // Effective shift is always >= 1 (imm5=0 → 32, imm5>0 → imm5),
+                // so `lsr_c_u32` always returns `Some(c)` — `unwrap_or(pre.c)`
+                // is defensive-only.
+                let (_, c_opt) = lsr_c_u32(pre.reg.r[rm], shift);
+                c_opt.unwrap_or(pre.reg.apsr.c)
+            },
+        },
     },
     Property {
         name: "V unchanged",
@@ -317,54 +287,6 @@ pub const LSRS_IMM5: InstructionSpec<CpuState> = InstructionSpec {
 // shift semantics: the result is sign-extended, so shift-by-32 yields
 // all-ones (negative Rm) or zero (positive Rm), and C = bit31(Rm).
 
-fn prop_asrs_imm5_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rm = ops[1] as usize;
-    let shift = lsr_asr_imm5_effective_shift(ops[2] as u32);
-    let (expected, _) = asr_c_u32(pre.reg.r[rm], shift);
-    if post.reg.r[rd] == expected {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ASRS imm5 result mismatch"))
-    }
-}
-
-fn prop_asrs_imm5_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rm = ops[1] as usize;
-    let shift = lsr_asr_imm5_effective_shift(ops[2] as u32);
-    let (result, _) = asr_c_u32(pre.reg.r[rm], shift);
-    let (n, _) = nz_u32(result);
-    if post.reg.apsr.n == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ASRS imm5 N flag mismatch"))
-    }
-}
-
-fn prop_asrs_imm5_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rm = ops[1] as usize;
-    let shift = lsr_asr_imm5_effective_shift(ops[2] as u32);
-    let (result, _) = asr_c_u32(pre.reg.r[rm], shift);
-    let (_, z) = nz_u32(result);
-    if post.reg.apsr.z == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ASRS imm5 Z flag mismatch"))
-    }
-}
-
-fn prop_asrs_imm5_flag_c(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rm = ops[1] as usize;
-    let shift = lsr_asr_imm5_effective_shift(ops[2] as u32);
-    let (_, c_opt) = asr_c_u32(pre.reg.r[rm], shift);
-    let expected_c = c_opt.unwrap_or(pre.reg.apsr.c);
-    if post.reg.apsr.c == expected_c {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ASRS imm5 C flag mismatch"))
-    }
-}
-
 const ASRS_IMM5_ENCODING: Encoding = Encoding {
     base: 0x0000_1000,
     width: 2,
@@ -387,19 +309,53 @@ const ASRS_IMM5_ENCODING: Encoding = Encoding {
 const ASRS_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == ASR(Rm, imm5 or 32)",
-        check: PropertyCheck::Custom(prop_asrs_imm5_result),
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rm = ops[1] as usize;
+                let shift = lsr_asr_imm5_effective_shift(ops[2] as u32);
+                let (result, _) = asr_c_u32(pre.reg.r[rm], shift);
+                result as u64
+            },
+        },
     },
     Property {
         name: "N == bit31(result)",
-        check: PropertyCheck::Custom(prop_asrs_imm5_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rm = ops[1] as usize;
+                let shift = lsr_asr_imm5_effective_shift(ops[2] as u32);
+                let (result, _) = asr_c_u32(pre.reg.r[rm], shift);
+                let (n, _) = nz_u32(result);
+                n
+            },
+        },
     },
     Property {
         name: "Z == (result == 0)",
-        check: PropertyCheck::Custom(prop_asrs_imm5_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rm = ops[1] as usize;
+                let shift = lsr_asr_imm5_effective_shift(ops[2] as u32);
+                let (result, _) = asr_c_u32(pre.reg.r[rm], shift);
+                let (_, z) = nz_u32(result);
+                z
+            },
+        },
     },
     Property {
         name: "C == shifter_carry",
-        check: PropertyCheck::Custom(prop_asrs_imm5_flag_c),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_C,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rm = ops[1] as usize;
+                let shift = lsr_asr_imm5_effective_shift(ops[2] as u32);
+                let (_, c_opt) = asr_c_u32(pre.reg.r[rm], shift);
+                c_opt.unwrap_or(pre.reg.apsr.c)
+            },
+        },
     },
     Property {
         name: "V unchanged",
@@ -429,64 +385,6 @@ pub const ASRS_IMM5: InstructionSpec<CpuState> = InstructionSpec {
 // `Rd = AddWithCarry(Rn, imm3, 0); NZCV from result`. Same predicate
 // shape as ADDS_REG3 but the second operand is a zero-extended 3-bit
 // immediate instead of Rm. Operand layout `[Rd, Rn, imm3, init_Rn]`.
-
-fn prop_adds_imm3_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
-    let imm3 = ops[2] as u32;
-    let (expected, _, _) = add_with_carry_u32(pre.reg.r[rn], imm3, false);
-    if post.reg.r[rd] == expected {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ADDS imm3 result mismatch"))
-    }
-}
-
-fn prop_adds_imm3_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[1] as usize;
-    let imm3 = ops[2] as u32;
-    let (result, _, _) = add_with_carry_u32(pre.reg.r[rn], imm3, false);
-    let (n, _) = nz_u32(result);
-    if post.reg.apsr.n == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ADDS imm3 N flag mismatch"))
-    }
-}
-
-fn prop_adds_imm3_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[1] as usize;
-    let imm3 = ops[2] as u32;
-    let (result, _, _) = add_with_carry_u32(pre.reg.r[rn], imm3, false);
-    let (_, z) = nz_u32(result);
-    if post.reg.apsr.z == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ADDS imm3 Z flag mismatch"))
-    }
-}
-
-fn prop_adds_imm3_flag_c(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[1] as usize;
-    let imm3 = ops[2] as u32;
-    let (_, carry, _) = add_with_carry_u32(pre.reg.r[rn], imm3, false);
-    if post.reg.apsr.c == carry {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ADDS imm3 C flag mismatch"))
-    }
-}
-
-fn prop_adds_imm3_flag_v(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[1] as usize;
-    let imm3 = ops[2] as u32;
-    let (_, _, overflow) = add_with_carry_u32(pre.reg.r[rn], imm3, false);
-    if post.reg.apsr.v == overflow {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ADDS imm3 V flag mismatch"))
-    }
-}
 
 const ADDS_IMM3_ENCODING: Encoding = Encoding {
     base: 0x0000_1C00,
@@ -532,23 +430,65 @@ const ADD_SUB_IMM3_OPERANDS: &[OperandDef] = &[
 const ADDS_IMM3_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rn + imm3",
-        check: PropertyCheck::Custom(prop_adds_imm3_result),
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rn = ops[1] as usize;
+                let imm3 = ops[2] as u32;
+                let (result, _, _) = add_with_carry_u32(pre.reg.r[rn], imm3, false);
+                result as u64
+            },
+        },
     },
     Property {
         name: "N == bit31(result)",
-        check: PropertyCheck::Custom(prop_adds_imm3_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rn = ops[1] as usize;
+                let imm3 = ops[2] as u32;
+                let (result, _, _) = add_with_carry_u32(pre.reg.r[rn], imm3, false);
+                let (n, _) = nz_u32(result);
+                n
+            },
+        },
     },
     Property {
         name: "Z == (result == 0)",
-        check: PropertyCheck::Custom(prop_adds_imm3_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rn = ops[1] as usize;
+                let imm3 = ops[2] as u32;
+                let (result, _, _) = add_with_carry_u32(pre.reg.r[rn], imm3, false);
+                let (_, z) = nz_u32(result);
+                z
+            },
+        },
     },
     Property {
         name: "C == unsigned_overflow(Rn + imm3)",
-        check: PropertyCheck::Custom(prop_adds_imm3_flag_c),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_C,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rn = ops[1] as usize;
+                let imm3 = ops[2] as u32;
+                let (_, carry, _) = add_with_carry_u32(pre.reg.r[rn], imm3, false);
+                carry
+            },
+        },
     },
     Property {
         name: "V == signed_overflow(Rn + imm3)",
-        check: PropertyCheck::Custom(prop_adds_imm3_flag_v),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_V,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rn = ops[1] as usize;
+                let imm3 = ops[2] as u32;
+                let (_, _, overflow) = add_with_carry_u32(pre.reg.r[rn], imm3, false);
+                overflow
+            },
+        },
     },
     Property {
         name: "PC advances by 2",
@@ -575,66 +515,6 @@ pub const ADDS_IMM3: InstructionSpec<CpuState> = InstructionSpec {
 // "no-borrow" C convention (C=1 when the subtraction did NOT
 // underflow). Same predicate shape as SUBS_REG3.
 
-fn prop_subs_imm3_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
-    let imm3 = ops[2] as u32;
-    let expected = pre.reg.r[rn].wrapping_sub(imm3);
-    if post.reg.r[rd] == expected {
-        Ok(())
-    } else {
-        Err(PropFailure::new("SUBS imm3 result mismatch"))
-    }
-}
-
-fn prop_subs_imm3_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[1] as usize;
-    let imm3 = ops[2] as u32;
-    let (result, _, _) = add_with_carry_u32(pre.reg.r[rn], !imm3, true);
-    let (n, _) = nz_u32(result);
-    if post.reg.apsr.n == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("SUBS imm3 N flag mismatch"))
-    }
-}
-
-fn prop_subs_imm3_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[1] as usize;
-    let imm3 = ops[2] as u32;
-    let (result, _, _) = add_with_carry_u32(pre.reg.r[rn], !imm3, true);
-    let (_, z) = nz_u32(result);
-    if post.reg.apsr.z == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("SUBS imm3 Z flag mismatch"))
-    }
-}
-
-fn prop_subs_imm3_flag_c(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[1] as usize;
-    let imm3 = ops[2] as u32;
-    let (_, carry, _) = add_with_carry_u32(pre.reg.r[rn], !imm3, true);
-    if post.reg.apsr.c == carry {
-        Ok(())
-    } else {
-        Err(PropFailure::new(
-            "SUBS imm3 C flag mismatch (C=1 means no borrow)",
-        ))
-    }
-}
-
-fn prop_subs_imm3_flag_v(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[1] as usize;
-    let imm3 = ops[2] as u32;
-    let (_, _, overflow) = add_with_carry_u32(pre.reg.r[rn], !imm3, true);
-    if post.reg.apsr.v == overflow {
-        Ok(())
-    } else {
-        Err(PropFailure::new("SUBS imm3 V flag mismatch"))
-    }
-}
-
 const SUBS_IMM3_ENCODING: Encoding = Encoding {
     base: 0x0000_1E00,
     width: 2,
@@ -657,23 +537,64 @@ const SUBS_IMM3_ENCODING: Encoding = Encoding {
 const SUBS_IMM3_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rn - imm3",
-        check: PropertyCheck::Custom(prop_subs_imm3_result),
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rn = ops[1] as usize;
+                let imm3 = ops[2] as u32;
+                pre.reg.r[rn].wrapping_sub(imm3) as u64
+            },
+        },
     },
     Property {
         name: "N == bit31(result)",
-        check: PropertyCheck::Custom(prop_subs_imm3_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rn = ops[1] as usize;
+                let imm3 = ops[2] as u32;
+                let (result, _, _) = add_with_carry_u32(pre.reg.r[rn], !imm3, true);
+                let (n, _) = nz_u32(result);
+                n
+            },
+        },
     },
     Property {
         name: "Z == (result == 0)",
-        check: PropertyCheck::Custom(prop_subs_imm3_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rn = ops[1] as usize;
+                let imm3 = ops[2] as u32;
+                let (result, _, _) = add_with_carry_u32(pre.reg.r[rn], !imm3, true);
+                let (_, z) = nz_u32(result);
+                z
+            },
+        },
     },
     Property {
         name: "C == !borrow(Rn - imm3) (ARM convention)",
-        check: PropertyCheck::Custom(prop_subs_imm3_flag_c),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_C,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rn = ops[1] as usize;
+                let imm3 = ops[2] as u32;
+                let (_, carry, _) = add_with_carry_u32(pre.reg.r[rn], !imm3, true);
+                carry
+            },
+        },
     },
     Property {
         name: "V == signed_overflow(Rn - imm3)",
-        check: PropertyCheck::Custom(prop_subs_imm3_flag_v),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_V,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rn = ops[1] as usize;
+                let imm3 = ops[2] as u32;
+                let (_, _, overflow) = add_with_carry_u32(pre.reg.r[rn], !imm3, true);
+                overflow
+            },
+        },
     },
     Property {
         name: "PC advances by 2",

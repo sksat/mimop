@@ -224,77 +224,6 @@ fn setup_avr_add(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
 // Properties
 // ---------------------------------------------------------------------------
 
-fn prop_result(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let expected = pre.cpu.r[d].wrapping_add(pre.cpu.r[r]);
-    if post.cpu.r[d] == expected {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR ADD result mismatch"))
-    }
-}
-
-fn prop_flag_z(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let (result, _, _) = add_with_carry_u8(pre.cpu.r[d], pre.cpu.r[r], false);
-    let (_, z) = nz_u8(result);
-    if post.cpu.flag(SREG_Z) == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR ADD Z flag mismatch"))
-    }
-}
-
-fn prop_flag_n(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let (result, _, _) = add_with_carry_u8(pre.cpu.r[d], pre.cpu.r[r], false);
-    let (n, _) = nz_u8(result);
-    if post.cpu.flag(SREG_N) == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR ADD N flag mismatch"))
-    }
-}
-
-fn prop_flag_c(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let (_, carry, _) = add_with_carry_u8(pre.cpu.r[d], pre.cpu.r[r], false);
-    if post.cpu.flag(SREG_C) == carry {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR ADD C flag mismatch"))
-    }
-}
-
-fn prop_flag_v(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let (_, _, overflow) = add_with_carry_u8(pre.cpu.r[d], pre.cpu.r[r], false);
-    if post.cpu.flag(SREG_V) == overflow {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR ADD V flag mismatch"))
-    }
-}
-
-fn prop_flag_h(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let rd = pre.cpu.r[d];
-    let rr = pre.cpu.r[r];
-    let (result, _, _) = add_with_carry_u8(rd, rr, false);
-    let expected_h = half_carry_add_u8(rd, rr, result);
-    if post.cpu.flag(SREG_H) == expected_h {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR ADD H flag mismatch"))
-    }
-}
-
 /// S flag **consistency** check: verifies that `post.S == post.N XOR post.V`
 /// as required by AVR ISA (S is always defined as N⊕V for every
 /// flag-updating instruction).
@@ -302,10 +231,14 @@ fn prop_flag_h(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(
 /// **Note**: this property is a post-state consistency check, not a
 /// forall reference comparison. If the emulator miscalculates both N
 /// and V symmetrically, this check will not catch the error. The
-/// per-flag `prop_flag_n` / `prop_flag_v` (which *do* compare against
-/// the `bv::add_with_carry_u8` reference) catch that case. Together
-/// they ensure both individual flag correctness and S consistency.
-fn prop_flag_s(_pre: &AvrTestState, post: &AvrTestState, _ops: &[u64]) -> Result<(), PropFailure> {
+/// per-flag N / V properties (which *do* compare against the
+/// `bv::add_with_carry_u8` reference) catch that case. Together they
+/// ensure both individual flag correctness and S consistency.
+fn prop_add_flag_s(
+    _pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
     let expected_s = post.cpu.flag(SREG_N) ^ post.cpu.flag(SREG_V);
     if post.cpu.flag(SREG_S) == expected_s {
         Ok(())
@@ -358,31 +291,82 @@ const AVR_ADD_OPERANDS: &[OperandDef] = &[
 const AVR_ADD_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "result == Rd + Rr (mod 256)",
-        check: PropertyCheck::Custom(prop_result),
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                pre.cpu.r[d].wrapping_add(pre.cpu.r[r]) as u64
+            },
+        },
     },
     Property {
         name: "Z flag",
-        check: PropertyCheck::Custom(prop_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: SREG_Z,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                let (result, _, _) = add_with_carry_u8(pre.cpu.r[d], pre.cpu.r[r], false);
+                let (_, z) = nz_u8(result);
+                z
+            },
+        },
     },
     Property {
         name: "N flag",
-        check: PropertyCheck::Custom(prop_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: SREG_N,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                let (result, _, _) = add_with_carry_u8(pre.cpu.r[d], pre.cpu.r[r], false);
+                let (n, _) = nz_u8(result);
+                n
+            },
+        },
     },
     Property {
         name: "C flag",
-        check: PropertyCheck::Custom(prop_flag_c),
+        check: PropertyCheck::FlagEq {
+            flag: SREG_C,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                let (_, carry, _) = add_with_carry_u8(pre.cpu.r[d], pre.cpu.r[r], false);
+                carry
+            },
+        },
     },
     Property {
         name: "V flag",
-        check: PropertyCheck::Custom(prop_flag_v),
+        check: PropertyCheck::FlagEq {
+            flag: SREG_V,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                let (_, _, overflow) = add_with_carry_u8(pre.cpu.r[d], pre.cpu.r[r], false);
+                overflow
+            },
+        },
     },
     Property {
         name: "H flag (half carry)",
-        check: PropertyCheck::Custom(prop_flag_h),
+        check: PropertyCheck::FlagEq {
+            flag: SREG_H,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                let rd = pre.cpu.r[d];
+                let rr = pre.cpu.r[r];
+                let (result, _, _) = add_with_carry_u8(rd, rr, false);
+                half_carry_add_u8(rd, rr, result)
+            },
+        },
     },
     Property {
         name: "S flag (S == N XOR V)",
-        check: PropertyCheck::Custom(prop_flag_s),
+        check: PropertyCheck::Custom(prop_add_flag_s),
     },
     Property {
         name: "PC advances by 1 word",
@@ -427,108 +411,11 @@ fn setup_avr_sub(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
     avr_setup_rd_rr(state, ops, 0x1800);
 }
 
-fn prop_sub_result(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    ops: &[u64],
-) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let expected = pre.cpu.r[d].wrapping_sub(pre.cpu.r[r]);
-    if post.cpu.r[d] == expected {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR SUB result mismatch"))
-    }
-}
-
-fn prop_sub_flag_z(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    ops: &[u64],
-) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let (result, _, _) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], false);
-    let (_, z) = nz_u8(result);
-    if post.cpu.flag(SREG_Z) == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR SUB Z flag mismatch"))
-    }
-}
-
-fn prop_sub_flag_n(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    ops: &[u64],
-) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let (result, _, _) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], false);
-    let (n, _) = nz_u8(result);
-    if post.cpu.flag(SREG_N) == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR SUB N flag mismatch"))
-    }
-}
-
-fn prop_sub_flag_c(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    ops: &[u64],
-) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let (_, borrow, _) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], false);
-    if post.cpu.flag(SREG_C) == borrow {
-        Ok(())
-    } else {
-        Err(PropFailure::new(
-            "AVR SUB C flag mismatch (AVR C=1 means borrow)",
-        ))
-    }
-}
-
-fn prop_sub_flag_v(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    ops: &[u64],
-) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let (_, _, overflow) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], false);
-    if post.cpu.flag(SREG_V) == overflow {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR SUB V flag mismatch"))
-    }
-}
-
-fn prop_sub_flag_h(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    ops: &[u64],
-) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let rd = pre.cpu.r[d];
-    let rr = pre.cpu.r[r];
-    let (result, _, _) = sub_with_borrow_u8(rd, rr, false);
-    let expected_h = half_borrow_sub_u8(rd, rr, result);
-    if post.cpu.flag(SREG_H) == expected_h {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR SUB H flag mismatch"))
-    }
-}
-
-/// S flag consistency check: encodes the generic `S == N XOR V` rule
+/// S flag consistency check for SUB: encodes the generic `S == N XOR V` rule
 /// without duplicating the per-flag reference formulas. The per-flag
-/// `prop_sub_flag_n` / `prop_sub_flag_v` already verify N and V against
-/// the datasheet independently, so this check catches the remaining
-/// failure mode where S is miswired from {N, V}.
+/// N / V properties already verify N and V against the datasheet
+/// independently, so this check catches the remaining failure mode
+/// where S is miswired from {N, V}.
 fn prop_sub_flag_s(
     _pre: &AvrTestState,
     post: &AvrTestState,
@@ -580,27 +467,78 @@ const AVR_SUB_OPERANDS: &[OperandDef] = &[
 const AVR_SUB_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "result == Rd - Rr (mod 256)",
-        check: PropertyCheck::Custom(prop_sub_result),
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                pre.cpu.r[d].wrapping_sub(pre.cpu.r[r]) as u64
+            },
+        },
     },
     Property {
         name: "Z flag",
-        check: PropertyCheck::Custom(prop_sub_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: SREG_Z,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                let (result, _, _) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], false);
+                let (_, z) = nz_u8(result);
+                z
+            },
+        },
     },
     Property {
         name: "N flag",
-        check: PropertyCheck::Custom(prop_sub_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: SREG_N,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                let (result, _, _) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], false);
+                let (n, _) = nz_u8(result);
+                n
+            },
+        },
     },
     Property {
         name: "C flag (AVR convention: 1 = borrow)",
-        check: PropertyCheck::Custom(prop_sub_flag_c),
+        check: PropertyCheck::FlagEq {
+            flag: SREG_C,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                let (_, borrow, _) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], false);
+                borrow
+            },
+        },
     },
     Property {
         name: "V flag",
-        check: PropertyCheck::Custom(prop_sub_flag_v),
+        check: PropertyCheck::FlagEq {
+            flag: SREG_V,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                let (_, _, overflow) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], false);
+                overflow
+            },
+        },
     },
     Property {
         name: "H flag (half-borrow)",
-        check: PropertyCheck::Custom(prop_sub_flag_h),
+        check: PropertyCheck::FlagEq {
+            flag: SREG_H,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                let rd = pre.cpu.r[d];
+                let rr = pre.cpu.r[r];
+                let (result, _, _) = sub_with_borrow_u8(rd, rr, false);
+                half_borrow_sub_u8(rd, rr, result)
+            },
+        },
     },
     Property {
         name: "S flag (S == N XOR V)",
@@ -649,53 +587,6 @@ pub const AVR_SUB: InstructionSpec<AvrTestState> = InstructionSpec {
 /// shared assembly logic.
 fn setup_avr_and(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
     avr_setup_rd_rr(state, ops, 0x2000);
-}
-
-fn prop_and_result(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    ops: &[u64],
-) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let expected = pre.cpu.r[d] & pre.cpu.r[r];
-    if post.cpu.r[d] == expected {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR AND result mismatch"))
-    }
-}
-
-fn prop_and_flag_n(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    ops: &[u64],
-) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let result = pre.cpu.r[d] & pre.cpu.r[r];
-    let (n, _) = nz_u8(result);
-    if post.cpu.flag(SREG_N) == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR AND N flag mismatch"))
-    }
-}
-
-fn prop_and_flag_z(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    ops: &[u64],
-) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let result = pre.cpu.r[d] & pre.cpu.r[r];
-    let (_, z) = nz_u8(result);
-    if post.cpu.flag(SREG_Z) == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR AND Z flag mismatch"))
-    }
 }
 
 fn prop_and_flag_s(
@@ -752,15 +643,40 @@ const AVR_AND_OPERANDS: &[OperandDef] = &[
 const AVR_AND_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "result == Rd & Rr",
-        check: PropertyCheck::Custom(prop_and_result),
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                (pre.cpu.r[d] & pre.cpu.r[r]) as u64
+            },
+        },
     },
     Property {
         name: "N flag",
-        check: PropertyCheck::Custom(prop_and_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: SREG_N,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                let result = pre.cpu.r[d] & pre.cpu.r[r];
+                let (n, _) = nz_u8(result);
+                n
+            },
+        },
     },
     Property {
         name: "Z flag",
-        check: PropertyCheck::Custom(prop_and_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: SREG_Z,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                let result = pre.cpu.r[d] & pre.cpu.r[r];
+                let (_, z) = nz_u8(result);
+                z
+            },
+        },
     },
     Property {
         name: "V flag cleared (= 0)",
@@ -808,53 +724,6 @@ pub const AVR_AND: InstructionSpec<AvrTestState> = InstructionSpec {
 /// Setup wrapper for AVR `EOR Rd, Rr`. See [`avr_setup_rd_rr`].
 fn setup_avr_eor(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
     avr_setup_rd_rr(state, ops, 0x2400);
-}
-
-fn prop_eor_result(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    ops: &[u64],
-) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let expected = pre.cpu.r[d] ^ pre.cpu.r[r];
-    if post.cpu.r[d] == expected {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR EOR result mismatch"))
-    }
-}
-
-fn prop_eor_flag_n(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    ops: &[u64],
-) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let result = pre.cpu.r[d] ^ pre.cpu.r[r];
-    let (n, _) = nz_u8(result);
-    if post.cpu.flag(SREG_N) == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR EOR N flag mismatch"))
-    }
-}
-
-fn prop_eor_flag_z(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    ops: &[u64],
-) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let result = pre.cpu.r[d] ^ pre.cpu.r[r];
-    let (_, z) = nz_u8(result);
-    if post.cpu.flag(SREG_Z) == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR EOR Z flag mismatch"))
-    }
 }
 
 fn prop_eor_flag_s(
@@ -907,15 +776,40 @@ const AVR_EOR_OPERANDS: &[OperandDef] = &[
 const AVR_EOR_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "result == Rd ^ Rr",
-        check: PropertyCheck::Custom(prop_eor_result),
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                (pre.cpu.r[d] ^ pre.cpu.r[r]) as u64
+            },
+        },
     },
     Property {
         name: "N flag",
-        check: PropertyCheck::Custom(prop_eor_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: SREG_N,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                let result = pre.cpu.r[d] ^ pre.cpu.r[r];
+                let (n, _) = nz_u8(result);
+                n
+            },
+        },
     },
     Property {
         name: "Z flag",
-        check: PropertyCheck::Custom(prop_eor_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: SREG_Z,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                let result = pre.cpu.r[d] ^ pre.cpu.r[r];
+                let (_, z) = nz_u8(result);
+                z
+            },
+        },
     },
     Property {
         name: "V flag cleared (= 0)",
@@ -962,41 +856,6 @@ pub const AVR_EOR: InstructionSpec<AvrTestState> = InstructionSpec {
 /// Setup wrapper for AVR `OR Rd, Rr`. See [`avr_setup_rd_rr`].
 fn setup_avr_or(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
     avr_setup_rd_rr(state, ops, 0x2800);
-}
-
-fn prop_or_result(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let expected = pre.cpu.r[d] | pre.cpu.r[r];
-    if post.cpu.r[d] == expected {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR OR result mismatch"))
-    }
-}
-
-fn prop_or_flag_n(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let result = pre.cpu.r[d] | pre.cpu.r[r];
-    let (n, _) = nz_u8(result);
-    if post.cpu.flag(SREG_N) == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR OR N flag mismatch"))
-    }
-}
-
-fn prop_or_flag_z(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let result = pre.cpu.r[d] | pre.cpu.r[r];
-    let (_, z) = nz_u8(result);
-    if post.cpu.flag(SREG_Z) == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR OR Z flag mismatch"))
-    }
 }
 
 fn prop_or_flag_s(
@@ -1049,15 +908,40 @@ const AVR_OR_OPERANDS: &[OperandDef] = &[
 const AVR_OR_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "result == Rd | Rr",
-        check: PropertyCheck::Custom(prop_or_result),
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                (pre.cpu.r[d] | pre.cpu.r[r]) as u64
+            },
+        },
     },
     Property {
         name: "N flag",
-        check: PropertyCheck::Custom(prop_or_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: SREG_N,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                let result = pre.cpu.r[d] | pre.cpu.r[r];
+                let (n, _) = nz_u8(result);
+                n
+            },
+        },
     },
     Property {
         name: "Z flag",
-        check: PropertyCheck::Custom(prop_or_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: SREG_Z,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                let result = pre.cpu.r[d] | pre.cpu.r[r];
+                let (_, z) = nz_u8(result);
+                z
+            },
+        },
     },
     Property {
         name: "V flag cleared (= 0)",
@@ -1107,20 +991,6 @@ pub const AVR_OR: InstructionSpec<AvrTestState> = InstructionSpec {
 
 fn setup_avr_mov(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
     avr_setup_rd_rr(state, ops, 0x2C00);
-}
-
-fn prop_mov_result(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    ops: &[u64],
-) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    if post.cpu.r[d] == pre.cpu.r[r] {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR MOV result mismatch (Rd != pre.Rr)"))
-    }
 }
 
 fn prop_mov_sreg_unchanged(
@@ -1174,7 +1044,13 @@ const AVR_MOV_OPERANDS: &[OperandDef] = &[
 const AVR_MOV_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "result == pre.Rr",
-        check: PropertyCheck::Custom(prop_mov_result),
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let r = ops[1] as usize;
+                pre.cpu.r[r] as u64
+            },
+        },
     },
     Property {
         name: "SREG entirely unchanged (all 8 flags)",
@@ -1211,94 +1087,6 @@ pub const AVR_MOV: InstructionSpec<AvrTestState> = InstructionSpec {
 
 fn setup_avr_cp(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
     avr_setup_rd_rr(state, ops, 0x1400);
-}
-
-fn prop_cp_rd_unchanged(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    ops: &[u64],
-) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    if post.cpu.r[d] == pre.cpu.r[d] {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR CP must not write Rd (flag-only op)"))
-    }
-}
-
-fn prop_cp_rr_unchanged(
-    pre: &AvrTestState,
-    post: &AvrTestState,
-    ops: &[u64],
-) -> Result<(), PropFailure> {
-    let r = ops[1] as usize;
-    if post.cpu.r[r] == pre.cpu.r[r] {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR CP must not write Rr (flag-only op)"))
-    }
-}
-
-fn prop_cp_flag_z(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let (result, _, _) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], false);
-    let (_, z) = nz_u8(result);
-    if post.cpu.flag(SREG_Z) == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR CP Z flag mismatch"))
-    }
-}
-
-fn prop_cp_flag_n(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let (result, _, _) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], false);
-    let (n, _) = nz_u8(result);
-    if post.cpu.flag(SREG_N) == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR CP N flag mismatch"))
-    }
-}
-
-fn prop_cp_flag_c(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let (_, borrow, _) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], false);
-    if post.cpu.flag(SREG_C) == borrow {
-        Ok(())
-    } else {
-        Err(PropFailure::new(
-            "AVR CP C flag mismatch (AVR C=1 means borrow)",
-        ))
-    }
-}
-
-fn prop_cp_flag_v(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let (_, _, overflow) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], false);
-    if post.cpu.flag(SREG_V) == overflow {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR CP V flag mismatch"))
-    }
-}
-
-fn prop_cp_flag_h(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
-    let d = ops[0] as usize;
-    let r = ops[1] as usize;
-    let rd = pre.cpu.r[d];
-    let rr = pre.cpu.r[r];
-    let (result, _, _) = sub_with_borrow_u8(rd, rr, false);
-    let expected_h = half_borrow_sub_u8(rd, rr, result);
-    if post.cpu.flag(SREG_H) == expected_h {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR CP H flag mismatch"))
-    }
 }
 
 fn prop_cp_flag_s(
@@ -1351,31 +1139,75 @@ const AVR_CP_OPERANDS: &[OperandDef] = &[
 const AVR_CP_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "Rd unchanged (flag-only op)",
-        check: PropertyCheck::Custom(prop_cp_rd_unchanged),
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
     },
     Property {
         name: "Rr unchanged (flag-only op)",
-        check: PropertyCheck::Custom(prop_cp_rr_unchanged),
+        check: PropertyCheck::RegUnchanged { reg_op: 1 },
     },
     Property {
         name: "Z flag",
-        check: PropertyCheck::Custom(prop_cp_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: SREG_Z,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                let (result, _, _) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], false);
+                let (_, z) = nz_u8(result);
+                z
+            },
+        },
     },
     Property {
         name: "N flag",
-        check: PropertyCheck::Custom(prop_cp_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: SREG_N,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                let (result, _, _) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], false);
+                let (n, _) = nz_u8(result);
+                n
+            },
+        },
     },
     Property {
         name: "C flag (AVR convention: 1 = borrow)",
-        check: PropertyCheck::Custom(prop_cp_flag_c),
+        check: PropertyCheck::FlagEq {
+            flag: SREG_C,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                let (_, borrow, _) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], false);
+                borrow
+            },
+        },
     },
     Property {
         name: "V flag",
-        check: PropertyCheck::Custom(prop_cp_flag_v),
+        check: PropertyCheck::FlagEq {
+            flag: SREG_V,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                let (_, _, overflow) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], false);
+                overflow
+            },
+        },
     },
     Property {
         name: "H flag (half-borrow)",
-        check: PropertyCheck::Custom(prop_cp_flag_h),
+        check: PropertyCheck::FlagEq {
+            flag: SREG_H,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = ops[0] as usize;
+                let r = ops[1] as usize;
+                let rd = pre.cpu.r[d];
+                let rr = pre.cpu.r[r];
+                let (result, _, _) = sub_with_borrow_u8(rd, rr, false);
+                half_borrow_sub_u8(rd, rr, result)
+            },
+        },
     },
     Property {
         name: "S flag (S == N XOR V)",

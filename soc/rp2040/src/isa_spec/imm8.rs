@@ -61,36 +61,6 @@ fn setup_noop_imm8(_state: &mut CpuState, _bus: &mut MockBus, _ops: &[u64]) {}
 // `Rd = ZeroExtend(imm8, 32); N = 0; Z = (imm8 == 0); C, V unchanged`.
 // (ARM ARM A8.8.102.)
 
-fn prop_movs_imm8_result(_: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let imm8 = ops[1] as u32;
-    if post.reg.r[rd] == imm8 {
-        Ok(())
-    } else {
-        Err(PropFailure::new("MOVS imm8 result mismatch"))
-    }
-}
-
-fn prop_movs_imm8_flag_n(_: &CpuState, post: &CpuState, _ops: &[u64]) -> Result<(), PropFailure> {
-    // imm8 ≤ 0xFF so bit31 is always 0 → N must always be false.
-    if !post.reg.apsr.n {
-        Ok(())
-    } else {
-        Err(PropFailure::new(
-            "MOVS imm8 N must always be false (imm8 ≤ 0xFF)",
-        ))
-    }
-}
-
-fn prop_movs_imm8_flag_z(_: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let imm8 = ops[1] as u32;
-    if post.reg.apsr.z == (imm8 == 0) {
-        Ok(())
-    } else {
-        Err(PropFailure::new("MOVS imm8 Z flag mismatch"))
-    }
-}
-
 const MOVS_IMM8_ENCODING: Encoding = Encoding {
     base: 0x0000_2000,
     width: 2,
@@ -111,15 +81,24 @@ const MOVS_IMM8_OPERANDS: &[OperandDef] = &[
 const MOVS_IMM8_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == imm8",
-        check: PropertyCheck::Custom(prop_movs_imm8_result),
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |_pre: &CpuState, ops: &[u64]| ops[1],
+        },
     },
     Property {
         name: "N == false (imm8 ≤ 0xFF)",
-        check: PropertyCheck::Custom(prop_movs_imm8_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |_pre: &CpuState, _ops: &[u64]| false,
+        },
     },
     Property {
         name: "Z == (imm8 == 0)",
-        check: PropertyCheck::Custom(prop_movs_imm8_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |_pre: &CpuState, ops: &[u64]| ops[1] as u32 == 0,
+        },
     },
     Property {
         name: "C unchanged",
@@ -154,54 +133,6 @@ pub const MOVS_IMM8: InstructionSpec<CpuState> = InstructionSpec {
 // N, Z from result; Rn unchanged`. Same flag semantics as CMP reg
 // (Step 6) but with an 8-bit immediate instead of a register operand.
 
-fn prop_cmp_imm8_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
-    let imm8 = ops[1] as u32;
-    let (result, _, _) = add_with_carry_u32(pre.reg.r[rn], !imm8, true);
-    let (n, _) = nz_u32(result);
-    if post.reg.apsr.n == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("CMP imm8 N flag mismatch"))
-    }
-}
-
-fn prop_cmp_imm8_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
-    let imm8 = ops[1] as u32;
-    let (result, _, _) = add_with_carry_u32(pre.reg.r[rn], !imm8, true);
-    let (_, z) = nz_u32(result);
-    if post.reg.apsr.z == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("CMP imm8 Z flag mismatch"))
-    }
-}
-
-fn prop_cmp_imm8_flag_c(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
-    let imm8 = ops[1] as u32;
-    let (_, carry, _) = add_with_carry_u32(pre.reg.r[rn], !imm8, true);
-    if post.reg.apsr.c == carry {
-        Ok(())
-    } else {
-        Err(PropFailure::new(
-            "CMP imm8 C flag mismatch (C=1 means no borrow)",
-        ))
-    }
-}
-
-fn prop_cmp_imm8_flag_v(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
-    let imm8 = ops[1] as u32;
-    let (_, _, overflow) = add_with_carry_u32(pre.reg.r[rn], !imm8, true);
-    if post.reg.apsr.v == overflow {
-        Ok(())
-    } else {
-        Err(PropFailure::new("CMP imm8 V flag mismatch"))
-    }
-}
-
 const CMP_IMM8_ENCODING: Encoding = Encoding {
     base: 0x0000_2800,
     width: 2,
@@ -231,19 +162,53 @@ const IMM8_FORM_OPERANDS: &[OperandDef] = &[
 const CMP_IMM8_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "N == bit31(Rn - imm8)",
-        check: PropertyCheck::Custom(prop_cmp_imm8_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rn = ops[0] as usize;
+                let imm8 = ops[1] as u32;
+                let (result, _, _) = add_with_carry_u32(pre.reg.r[rn], !imm8, true);
+                let (n, _) = nz_u32(result);
+                n
+            },
+        },
     },
     Property {
         name: "Z == (Rn - imm8 == 0)",
-        check: PropertyCheck::Custom(prop_cmp_imm8_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rn = ops[0] as usize;
+                let imm8 = ops[1] as u32;
+                let (result, _, _) = add_with_carry_u32(pre.reg.r[rn], !imm8, true);
+                let (_, z) = nz_u32(result);
+                z
+            },
+        },
     },
     Property {
         name: "C == !borrow(Rn - imm8) (ARM convention)",
-        check: PropertyCheck::Custom(prop_cmp_imm8_flag_c),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_C,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rn = ops[0] as usize;
+                let imm8 = ops[1] as u32;
+                let (_, carry, _) = add_with_carry_u32(pre.reg.r[rn], !imm8, true);
+                carry
+            },
+        },
     },
     Property {
         name: "V == signed_overflow(Rn - imm8)",
-        check: PropertyCheck::Custom(prop_cmp_imm8_flag_v),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_V,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rn = ops[0] as usize;
+                let imm8 = ops[1] as u32;
+                let (_, _, overflow) = add_with_carry_u32(pre.reg.r[rn], !imm8, true);
+                overflow
+            },
+        },
     },
     Property {
         name: "Rn unchanged (flag-only)",
@@ -274,63 +239,6 @@ pub const CMP_IMM8: InstructionSpec<CpuState> = InstructionSpec {
 // from ADDS imm3 (which uses 3-register layout `Rd, Rn, imm3`):
 // here the destination and source are the same register.
 
-fn prop_adds_imm8_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let imm8 = ops[1] as u32;
-    let (expected, _, _) = add_with_carry_u32(pre.reg.r[rdn], imm8, false);
-    if post.reg.r[rdn] == expected {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ADDS imm8 result mismatch"))
-    }
-}
-
-fn prop_adds_imm8_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let imm8 = ops[1] as u32;
-    let (result, _, _) = add_with_carry_u32(pre.reg.r[rdn], imm8, false);
-    let (n, _) = nz_u32(result);
-    if post.reg.apsr.n == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ADDS imm8 N flag mismatch"))
-    }
-}
-
-fn prop_adds_imm8_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let imm8 = ops[1] as u32;
-    let (result, _, _) = add_with_carry_u32(pre.reg.r[rdn], imm8, false);
-    let (_, z) = nz_u32(result);
-    if post.reg.apsr.z == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ADDS imm8 Z flag mismatch"))
-    }
-}
-
-fn prop_adds_imm8_flag_c(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let imm8 = ops[1] as u32;
-    let (_, carry, _) = add_with_carry_u32(pre.reg.r[rdn], imm8, false);
-    if post.reg.apsr.c == carry {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ADDS imm8 C flag mismatch"))
-    }
-}
-
-fn prop_adds_imm8_flag_v(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let imm8 = ops[1] as u32;
-    let (_, _, overflow) = add_with_carry_u32(pre.reg.r[rdn], imm8, false);
-    if post.reg.apsr.v == overflow {
-        Ok(())
-    } else {
-        Err(PropFailure::new("ADDS imm8 V flag mismatch"))
-    }
-}
-
 const ADDS_IMM8_ENCODING: Encoding = Encoding {
     base: 0x0000_3000,
     width: 2,
@@ -340,23 +248,65 @@ const ADDS_IMM8_ENCODING: Encoding = Encoding {
 const ADDS_IMM8_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rdn + imm8",
-        check: PropertyCheck::Custom(prop_adds_imm8_result),
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rdn = ops[0] as usize;
+                let imm8 = ops[1] as u32;
+                let (result, _, _) = add_with_carry_u32(pre.reg.r[rdn], imm8, false);
+                result as u64
+            },
+        },
     },
     Property {
         name: "N == bit31(result)",
-        check: PropertyCheck::Custom(prop_adds_imm8_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rdn = ops[0] as usize;
+                let imm8 = ops[1] as u32;
+                let (result, _, _) = add_with_carry_u32(pre.reg.r[rdn], imm8, false);
+                let (n, _) = nz_u32(result);
+                n
+            },
+        },
     },
     Property {
         name: "Z == (result == 0)",
-        check: PropertyCheck::Custom(prop_adds_imm8_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rdn = ops[0] as usize;
+                let imm8 = ops[1] as u32;
+                let (result, _, _) = add_with_carry_u32(pre.reg.r[rdn], imm8, false);
+                let (_, z) = nz_u32(result);
+                z
+            },
+        },
     },
     Property {
         name: "C == unsigned_overflow(Rdn + imm8)",
-        check: PropertyCheck::Custom(prop_adds_imm8_flag_c),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_C,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rdn = ops[0] as usize;
+                let imm8 = ops[1] as u32;
+                let (_, carry, _) = add_with_carry_u32(pre.reg.r[rdn], imm8, false);
+                carry
+            },
+        },
     },
     Property {
         name: "V == signed_overflow(Rdn + imm8)",
-        check: PropertyCheck::Custom(prop_adds_imm8_flag_v),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_V,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rdn = ops[0] as usize;
+                let imm8 = ops[1] as u32;
+                let (_, _, overflow) = add_with_carry_u32(pre.reg.r[rdn], imm8, false);
+                overflow
+            },
+        },
     },
     Property {
         name: "PC advances by 2",
@@ -384,65 +334,6 @@ pub const ADDS_IMM8: InstructionSpec<CpuState> = InstructionSpec {
 // underflow). Same shape as SUBS imm3 but with a larger immediate
 // and 2-operand Rdn layout.
 
-fn prop_subs_imm8_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let imm8 = ops[1] as u32;
-    let expected = pre.reg.r[rdn].wrapping_sub(imm8);
-    if post.reg.r[rdn] == expected {
-        Ok(())
-    } else {
-        Err(PropFailure::new("SUBS imm8 result mismatch"))
-    }
-}
-
-fn prop_subs_imm8_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let imm8 = ops[1] as u32;
-    let (result, _, _) = add_with_carry_u32(pre.reg.r[rdn], !imm8, true);
-    let (n, _) = nz_u32(result);
-    if post.reg.apsr.n == n {
-        Ok(())
-    } else {
-        Err(PropFailure::new("SUBS imm8 N flag mismatch"))
-    }
-}
-
-fn prop_subs_imm8_flag_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let imm8 = ops[1] as u32;
-    let (result, _, _) = add_with_carry_u32(pre.reg.r[rdn], !imm8, true);
-    let (_, z) = nz_u32(result);
-    if post.reg.apsr.z == z {
-        Ok(())
-    } else {
-        Err(PropFailure::new("SUBS imm8 Z flag mismatch"))
-    }
-}
-
-fn prop_subs_imm8_flag_c(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let imm8 = ops[1] as u32;
-    let (_, carry, _) = add_with_carry_u32(pre.reg.r[rdn], !imm8, true);
-    if post.reg.apsr.c == carry {
-        Ok(())
-    } else {
-        Err(PropFailure::new(
-            "SUBS imm8 C flag mismatch (C=1 means no borrow)",
-        ))
-    }
-}
-
-fn prop_subs_imm8_flag_v(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rdn = ops[0] as usize;
-    let imm8 = ops[1] as u32;
-    let (_, _, overflow) = add_with_carry_u32(pre.reg.r[rdn], !imm8, true);
-    if post.reg.apsr.v == overflow {
-        Ok(())
-    } else {
-        Err(PropFailure::new("SUBS imm8 V flag mismatch"))
-    }
-}
-
 const SUBS_IMM8_ENCODING: Encoding = Encoding {
     base: 0x0000_3800,
     width: 2,
@@ -452,23 +343,64 @@ const SUBS_IMM8_ENCODING: Encoding = Encoding {
 const SUBS_IMM8_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rdn - imm8",
-        check: PropertyCheck::Custom(prop_subs_imm8_result),
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rdn = ops[0] as usize;
+                let imm8 = ops[1] as u32;
+                pre.reg.r[rdn].wrapping_sub(imm8) as u64
+            },
+        },
     },
     Property {
         name: "N == bit31(result)",
-        check: PropertyCheck::Custom(prop_subs_imm8_flag_n),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rdn = ops[0] as usize;
+                let imm8 = ops[1] as u32;
+                let (result, _, _) = add_with_carry_u32(pre.reg.r[rdn], !imm8, true);
+                let (n, _) = nz_u32(result);
+                n
+            },
+        },
     },
     Property {
         name: "Z == (result == 0)",
-        check: PropertyCheck::Custom(prop_subs_imm8_flag_z),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rdn = ops[0] as usize;
+                let imm8 = ops[1] as u32;
+                let (result, _, _) = add_with_carry_u32(pre.reg.r[rdn], !imm8, true);
+                let (_, z) = nz_u32(result);
+                z
+            },
+        },
     },
     Property {
         name: "C == !borrow(Rdn - imm8) (ARM convention)",
-        check: PropertyCheck::Custom(prop_subs_imm8_flag_c),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_C,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rdn = ops[0] as usize;
+                let imm8 = ops[1] as u32;
+                let (_, carry, _) = add_with_carry_u32(pre.reg.r[rdn], !imm8, true);
+                carry
+            },
+        },
     },
     Property {
         name: "V == signed_overflow(Rdn - imm8)",
-        check: PropertyCheck::Custom(prop_subs_imm8_flag_v),
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_V,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rdn = ops[0] as usize;
+                let imm8 = ops[1] as u32;
+                let (_, _, overflow) = add_with_carry_u32(pre.reg.r[rdn], !imm8, true);
+                overflow
+            },
+        },
     },
     Property {
         name: "PC advances by 2",
