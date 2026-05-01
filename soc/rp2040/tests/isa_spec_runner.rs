@@ -22,9 +22,11 @@ use essiun_rp2040::cpu::execute::execute_one;
 use essiun_rp2040::cpu::state::CpuState;
 use essiun_rp2040::isa_spec::{
     ADCS, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ANDS, ASRS, ASRS_IMM5, BICS, CMN, CMP, CMP_IMM8, EORS,
-    LDR_IMM5, LDR_LITERAL, LDR_SP_IMM8, LDRB_IMM5, LDRH_IMM5, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5,
-    MOVS_IMM8, MULS, MVNS, ORRS, RORS, RSBS, SBCS, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STRB_IMM5,
-    STRB_IMM5_BUS_PROPERTIES, STRH_IMM5, STRH_IMM5_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3,
+    LDR_IMM5, LDR_LITERAL, LDR_REG, LDR_SP_IMM8, LDRB_IMM5, LDRB_REG, LDRH_IMM5, LDRH_REG,
+    LDRSB_REG, LDRSH_REG, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOVS_IMM8, MULS, MVNS, ORRS, RORS,
+    RSBS, SBCS, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES, STRB_IMM5,
+    STRB_IMM5_BUS_PROPERTIES, STRB_REG, STRB_REG_BUS_PROPERTIES, STRH_IMM5,
+    STRH_IMM5_BUS_PROPERTIES, STRH_REG, STRH_REG_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3,
     TST,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
@@ -1277,6 +1279,232 @@ fn strb_imm5_truncation_deterministic() {
     execute_one(&mut state, &mut bus, &()).unwrap();
     assert_eq!(bus.peek_u8(addr), 0x42, "STRB must store only the low byte");
     assert_eq!(state.reg.r[2], 0xDEAD_BE42, "STRB must not modify Rt");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 17 — Thumb-16 Load/Store register form
+// ---------------------------------------------------------------------------
+
+#[test]
+fn ldr_reg_spec_validates() {
+    let errors = spec_validator::validate(&LDR_REG);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn ldr_reg_runner_256_cases() {
+    run_with(&LDR_REG, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("LDR_REG should pass 256 random iterations");
+}
+
+/// Deterministic LDR_REG: hand-encode `LDR r3, [r1, r2]`, place a
+/// sentinel at the effective address, verify Rt receives it.
+#[test]
+fn ldr_reg_deterministic_roundtrip() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // LDR r3, [r1, r2] → 0x5800 | (2<<6) | (1<<3) | 3 = 0x589B
+    let word: u16 = 0x5800 | (2 << 6) | (1 << 3) | 3;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let rn_base = RUNNER_RAM_BASE + 0x1000;
+    let rm_value: u32 = 12;
+    let effective_addr = rn_base + rm_value;
+    let sentinel: u32 = 0xCAFE_BABE;
+    bus.write32(&(), effective_addr, sentinel).unwrap();
+    let mut state = init_rp2040_state();
+    state.reg.r[1] = rn_base;
+    state.reg.r[2] = rm_value;
+    state.reg.r[3] = 0x1234_5678;
+    state.reg.apsr.n = true;
+    state.reg.apsr.c = true;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(state.reg.r[3], sentinel, "LDR reg result");
+    assert_eq!(state.reg.r[1], rn_base, "Rn unchanged");
+    assert_eq!(state.reg.r[2], rm_value, "Rm unchanged");
+    assert!(state.reg.apsr.n);
+    assert!(state.reg.apsr.c);
+    assert_eq!(state.reg.pc, RUNNER_RAM_BASE + 2);
+}
+
+/// Aliasing coverage for LDR_REG: when Rn == Rm, the effective
+/// address is `2 * r[Rn]`. Pre-seed `r[1] = (RAM_BASE + 0x800) / 2`
+/// so the load reads from `RAM_BASE + 0x800`.
+#[test]
+fn ldr_reg_aliased_rn_eq_rm() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // LDR r3, [r1, r1] → 0x5800 | (1<<6) | (1<<3) | 3 = 0x586B
+    let word: u16 = 0x5800 | (1 << 6) | (1 << 3) | 3;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let shared_value = (RUNNER_RAM_BASE + 0x800) / 2;
+    let effective_addr = shared_value * 2;
+    let sentinel: u32 = 0xFEED_F00D;
+    bus.write32(&(), effective_addr, sentinel).unwrap();
+    let mut state = init_rp2040_state();
+    state.reg.r[1] = shared_value;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(state.reg.r[3], sentinel, "LDR reg aliased Rn==Rm result");
+    assert_eq!(state.reg.r[1], shared_value, "shared reg unchanged");
+}
+
+#[test]
+fn str_reg_spec_validates() {
+    let errors = spec_validator::validate(&STR_REG);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn str_reg_runner_256_cases() {
+    run_with_bus(
+        &STR_REG,
+        STR_REG_BUS_PROPERTIES,
+        RunConfig { cases: 256 },
+        init_rp2040_state,
+    )
+    .expect("STR_REG should pass 256 random iterations");
+}
+
+/// Deterministic STR_REG: seed Rt, verify memory[Rn + Rm] receives it.
+#[test]
+fn str_reg_deterministic_roundtrip() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // STR r3, [r1, r2] → 0x5000 | (2<<6) | (1<<3) | 3 = 0x509B
+    let word: u16 = 0x5000 | (2 << 6) | (1 << 3) | 3;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let rn_base = RUNNER_RAM_BASE + 0x1000;
+    let rm_value: u32 = 16;
+    let addr = rn_base + rm_value;
+    let sentinel: u32 = 0xBADC_AB1E;
+    let mut state = init_rp2040_state();
+    state.reg.r[1] = rn_base;
+    state.reg.r[2] = rm_value;
+    state.reg.r[3] = sentinel;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(bus.peek_u32(addr), sentinel, "STR reg memory write");
+    assert_eq!(state.reg.r[3], sentinel, "Rt unchanged");
+    assert_eq!(state.reg.r[1], rn_base, "Rn unchanged");
+    assert_eq!(state.reg.r[2], rm_value, "Rm unchanged");
+    assert_eq!(state.reg.pc, RUNNER_RAM_BASE + 2);
+}
+
+#[test]
+fn ldrh_reg_spec_validates() {
+    let errors = spec_validator::validate(&LDRH_REG);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn ldrh_reg_runner_256_cases() {
+    run_with(&LDRH_REG, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("LDRH_REG should pass 256 random iterations");
+}
+
+#[test]
+fn strh_reg_spec_validates() {
+    let errors = spec_validator::validate(&STRH_REG);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn strh_reg_runner_256_cases() {
+    run_with_bus(
+        &STRH_REG,
+        STRH_REG_BUS_PROPERTIES,
+        RunConfig { cases: 256 },
+        init_rp2040_state,
+    )
+    .expect("STRH_REG should pass 256 random iterations");
+}
+
+#[test]
+fn ldrb_reg_spec_validates() {
+    let errors = spec_validator::validate(&LDRB_REG);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn ldrb_reg_runner_256_cases() {
+    run_with(&LDRB_REG, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("LDRB_REG should pass 256 random iterations");
+}
+
+#[test]
+fn strb_reg_spec_validates() {
+    let errors = spec_validator::validate(&STRB_REG);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn strb_reg_runner_256_cases() {
+    run_with_bus(
+        &STRB_REG,
+        STRB_REG_BUS_PROPERTIES,
+        RunConfig { cases: 256 },
+        init_rp2040_state,
+    )
+    .expect("STRB_REG should pass 256 random iterations");
+}
+
+#[test]
+fn ldrsb_reg_spec_validates() {
+    let errors = spec_validator::validate(&LDRSB_REG);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn ldrsb_reg_runner_256_cases() {
+    run_with(&LDRSB_REG, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("LDRSB_REG should pass 256 random iterations");
+}
+
+/// Deterministic LDRSB sign-extension: seed memory with 0x80 (-128 as
+/// i8) and verify Rt receives 0xFFFF_FF80 (sign-extended to 32-bit).
+#[test]
+fn ldrsb_reg_sign_extend_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // LDRSB r3, [r1, r2] → 0x5600 | (2<<6) | (1<<3) | 3 = 0x569B
+    let word: u16 = 0x5600 | (2 << 6) | (1 << 3) | 3;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let rn_base = RUNNER_RAM_BASE + 0x1000;
+    bus.write8(&(), rn_base + 5, 0x80).unwrap(); // -128 as i8
+    let mut state = init_rp2040_state();
+    state.reg.r[1] = rn_base;
+    state.reg.r[2] = 5;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(
+        state.reg.r[3], 0xFFFF_FF80,
+        "LDRSB must sign-extend 0x80 to 0xFFFF_FF80"
+    );
+}
+
+#[test]
+fn ldrsh_reg_spec_validates() {
+    let errors = spec_validator::validate(&LDRSH_REG);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn ldrsh_reg_runner_256_cases() {
+    run_with(&LDRSH_REG, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("LDRSH_REG should pass 256 random iterations");
+}
+
+/// Deterministic LDRSH sign-extension: seed memory with 0x8000 (most
+/// negative i16) and verify Rt receives 0xFFFF_8000.
+#[test]
+fn ldrsh_reg_sign_extend_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // LDRSH r3, [r1, r2] → 0x5E00 | (2<<6) | (1<<3) | 3 = 0x5E9B
+    let word: u16 = 0x5E00 | (2 << 6) | (1 << 3) | 3;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let rn_base = RUNNER_RAM_BASE + 0x1000;
+    bus.write16(&(), rn_base + 4, 0x8000).unwrap();
+    let mut state = init_rp2040_state();
+    state.reg.r[1] = rn_base;
+    state.reg.r[2] = 4;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(
+        state.reg.r[3], 0xFFFF_8000,
+        "LDRSH must sign-extend 0x8000 to 0xFFFF_8000"
+    );
 }
 
 /// Deterministic STRH truncation test: seed Rt with a full 32-bit
