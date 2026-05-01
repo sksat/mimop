@@ -6,6 +6,7 @@
 //! - [`shift_add_imm`]   — immediate-form shifts + 3-bit immediate add/sub
 //! - [`imm8`]             — 8-bit immediate MOV/CMP/ADD/SUB
 //! - [`load_store`]       — memory load/store (LDR/STR/LDRB/STRB/LDRH/STRH)
+//! - [`extend_reverse`]   — sign/zero extend + byte reverse (SXTB/SXTH/UXTB/UXTH/REV/REV16/REVSH)
 //!
 //! Shared helpers ([`setup_reg3`], [`setup_reg2`], [`execute_thumb16`]) live
 //! here in the parent module and are accessible to submodules via
@@ -28,11 +29,13 @@ pub const FLAG_C: u8 = 2;
 pub const FLAG_V: u8 = 3;
 
 mod data_processing;
+mod extend_reverse;
 mod imm8;
 mod load_store;
 mod shift_add_imm;
 
 pub use data_processing::*;
+pub use extend_reverse::*;
 pub use imm8::*;
 pub use load_store::*;
 pub use shift_add_imm::*;

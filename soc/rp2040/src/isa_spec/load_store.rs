@@ -1480,7 +1480,7 @@ fn prop_str_reg_mem_written(
         return Ok(());
     }
     let addr = pre.reg.r[rn].wrapping_add(pre.reg.r[rm]);
-    if addr % 4 != 0 {
+    if !addr.is_multiple_of(4) {
         return Err(PropFailure::new(
             "STR reg setup produced misaligned address (test invariant)",
         ));
@@ -1648,7 +1648,7 @@ fn prop_strh_reg_mem_written(
         return Ok(());
     }
     let addr = pre.reg.r[rn].wrapping_add(pre.reg.r[rm]);
-    if addr % 2 != 0 {
+    if !addr.is_multiple_of(2) {
         return Err(PropFailure::new(
             "STRH reg setup produced misaligned address (test invariant)",
         ));

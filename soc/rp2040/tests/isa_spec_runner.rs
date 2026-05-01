@@ -23,11 +23,11 @@ use essiun_rp2040::cpu::state::CpuState;
 use essiun_rp2040::isa_spec::{
     ADCS, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ANDS, ASRS, ASRS_IMM5, BICS, CMN, CMP, CMP_IMM8, EORS,
     LDR_IMM5, LDR_LITERAL, LDR_REG, LDR_SP_IMM8, LDRB_IMM5, LDRB_REG, LDRH_IMM5, LDRH_REG,
-    LDRSB_REG, LDRSH_REG, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOVS_IMM8, MULS, MVNS, ORRS, RORS,
-    RSBS, SBCS, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES, STRB_IMM5,
-    STRB_IMM5_BUS_PROPERTIES, STRB_REG, STRB_REG_BUS_PROPERTIES, STRH_IMM5,
-    STRH_IMM5_BUS_PROPERTIES, STRH_REG, STRH_REG_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3,
-    TST,
+    LDRSB_REG, LDRSH_REG, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOVS_IMM8, MULS, MVNS, ORRS, REV,
+    REV16, REVSH, RORS, RSBS, SBCS, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_REG,
+    STR_REG_BUS_PROPERTIES, STRB_IMM5, STRB_IMM5_BUS_PROPERTIES, STRB_REG, STRB_REG_BUS_PROPERTIES,
+    STRH_IMM5, STRH_IMM5_BUS_PROPERTIES, STRH_REG, STRH_REG_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8,
+    SUBS_REG3, SXTB, SXTH, TST, UXTB, UXTH,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
@@ -1527,4 +1527,134 @@ fn strh_imm5_truncation_deterministic() {
         "STRH must store only the low halfword"
     );
     assert_eq!(state.reg.r[2], 0xDEAD_BEEF, "STRH must not modify Rt");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 18 — Thumb-16 Extend / Reverse
+// ---------------------------------------------------------------------------
+
+#[test]
+fn sxth_spec_validates() {
+    let errors = spec_validator::validate(&SXTH);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn sxth_runner_256_cases() {
+    run_with(&SXTH, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("SXTH should pass 256 random iterations");
+}
+
+#[test]
+fn sxtb_spec_validates() {
+    let errors = spec_validator::validate(&SXTB);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn sxtb_runner_256_cases() {
+    run_with(&SXTB, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("SXTB should pass 256 random iterations");
+}
+
+#[test]
+fn uxth_spec_validates() {
+    let errors = spec_validator::validate(&UXTH);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn uxth_runner_256_cases() {
+    run_with(&UXTH, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("UXTH should pass 256 random iterations");
+}
+
+#[test]
+fn uxtb_spec_validates() {
+    let errors = spec_validator::validate(&UXTB);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn uxtb_runner_256_cases() {
+    run_with(&UXTB, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("UXTB should pass 256 random iterations");
+}
+
+#[test]
+fn rev_spec_validates() {
+    let errors = spec_validator::validate(&REV);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rev_runner_256_cases() {
+    run_with(&REV, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("REV should pass 256 random iterations");
+}
+
+#[test]
+fn rev16_spec_validates() {
+    let errors = spec_validator::validate(&REV16);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rev16_runner_256_cases() {
+    run_with(&REV16, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("REV16 should pass 256 random iterations");
+}
+
+#[test]
+fn revsh_spec_validates() {
+    let errors = spec_validator::validate(&REVSH);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn revsh_runner_256_cases() {
+    run_with(&REVSH, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("REVSH should pass 256 random iterations");
+}
+
+/// Deterministic boundary check: SXTH on 0x8000 (most negative i16)
+/// must sign-extend to 0xFFFF_8000.
+#[test]
+fn sxth_boundary_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // SXTH r3, r2 → 0xB200 | (2 << 3) | 3 = 0xB213
+    let word: u16 = 0xB200 | (2 << 3) | 3;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let mut state = init_rp2040_state();
+    state.reg.r[2] = 0xDEAD_8000; // upper bits should be discarded
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(state.reg.r[3], 0xFFFF_8000);
+    assert_eq!(state.reg.r[2], 0xDEAD_8000, "Rm unchanged");
+}
+
+/// Deterministic REV on a known pattern.
+#[test]
+fn rev_pattern_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // REV r3, r2 → 0xBA00 | (2 << 3) | 3 = 0xBA13
+    let word: u16 = 0xBA00 | (2 << 3) | 3;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let mut state = init_rp2040_state();
+    state.reg.r[2] = 0x1122_3344;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(state.reg.r[3], 0x4433_2211);
+}
+
+/// Deterministic REVSH: 0x0080 -> swap to 0x8000 -> sign-extend to
+/// 0xFFFF_8000.
+#[test]
+fn revsh_signed_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // REVSH r3, r2 → 0xBAC0 | (2 << 3) | 3 = 0xBAD3
+    let word: u16 = 0xBAC0 | (2 << 3) | 3;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let mut state = init_rp2040_state();
+    state.reg.r[2] = 0xAAAA_0080;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(state.reg.r[3], 0xFFFF_8000);
 }
