@@ -224,69 +224,13 @@ fn setup_avr_add(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
 // Properties
 // ---------------------------------------------------------------------------
 
-/// S flag **consistency** check: verifies that `post.S == post.N XOR post.V`
-/// as required by AVR ISA (S is always defined as N⊕V for every
-/// flag-updating instruction).
-///
-/// **Note**: this property is a post-state consistency check, not a
-/// forall reference comparison. If the emulator miscalculates both N
-/// and V symmetrically, this check will not catch the error. The
-/// per-flag N / V properties (which *do* compare against the
-/// `bv::add_with_carry_u8` reference) catch that case. Together they
-/// ensure both individual flag correctness and S consistency.
-fn prop_add_flag_s(
-    _pre: &AvrTestState,
-    post: &AvrTestState,
-    _ops: &[u64],
-) -> Result<(), PropFailure> {
-    let expected_s = post.cpu.flag(SREG_N) ^ post.cpu.flag(SREG_V);
-    if post.cpu.flag(SREG_S) == expected_s {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR ADD S flag mismatch (S != N XOR V)"))
-    }
-}
-
 // ---------------------------------------------------------------------------
 // The spec
 // ---------------------------------------------------------------------------
 
-const AVR_ADD_ENCODING: Encoding = Encoding {
-    // ADD Rd, Rr: 0000 11rd dddd rrrr → 0x0C00 base
-    base: 0x0000_0C00,
-    width: 2,
-    operand_fields: &[
-        OperandField {
-            name: "d",
-            // d[4:0] → bits [8:4] (contiguous)
-            bits: &[BitRange { lsb: 4, width: 5 }],
-        },
-        OperandField {
-            name: "r",
-            // r[4] → bit 9, r[3:0] → bits [3:0] (split, MSB-first)
-            bits: &[BitRange { lsb: 9, width: 1 }, BitRange { lsb: 0, width: 4 }],
-        },
-    ],
-};
-
-const AVR_ADD_OPERANDS: &[OperandDef] = &[
-    OperandDef {
-        name: "d",
-        kind: OperandKind::Register { max: 31 },
-    },
-    OperandDef {
-        name: "r",
-        kind: OperandKind::Register { max: 31 },
-    },
-    OperandDef {
-        name: "init_Rd",
-        kind: OperandKind::Immediate { min: 0, max: 0xFF },
-    },
-    OperandDef {
-        name: "init_Rr",
-        kind: OperandKind::Immediate { min: 0, max: 0xFF },
-    },
-];
+// ADD-specific encoding/operand layouts now share AVR_RD_RR_FIELDS /
+// AVR_RD_RR_OPERANDS (defined alongside the carry-aware variants). Only
+// the per-spec property list remains spec-specific.
 
 const AVR_ADD_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
@@ -366,7 +310,7 @@ const AVR_ADD_PROPERTIES: &[Property<AvrTestState>] = &[
     },
     Property {
         name: "S flag (S == N XOR V)",
-        check: PropertyCheck::Custom(prop_add_flag_s),
+        check: PropertyCheck::Custom(prop_avr_carry_s),
     },
     Property {
         name: "PC advances by 1 word",
@@ -377,8 +321,12 @@ const AVR_ADD_PROPERTIES: &[Property<AvrTestState>] = &[
 /// ATmega328P `ADD Rd, Rr` specification.
 pub const AVR_ADD: InstructionSpec<AvrTestState> = InstructionSpec {
     name: "AVR ADD (Rd, Rr)",
-    encoding: AVR_ADD_ENCODING,
-    operands: AVR_ADD_OPERANDS,
+    encoding: Encoding {
+        base: 0x0000_0C00,
+        width: 2,
+        operand_fields: AVR_RD_RR_FIELDS,
+    },
+    operands: AVR_RD_RR_OPERANDS,
     setup: setup_avr_add,
     execute: avr_execute_rd_rr,
     properties: AVR_ADD_PROPERTIES,
@@ -410,59 +358,6 @@ pub const AVR_ADD: InstructionSpec<AvrTestState> = InstructionSpec {
 fn setup_avr_sub(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
     avr_setup_rd_rr(state, ops, 0x1800);
 }
-
-/// S flag consistency check for SUB: encodes the generic `S == N XOR V` rule
-/// without duplicating the per-flag reference formulas. The per-flag
-/// N / V properties already verify N and V against the datasheet
-/// independently, so this check catches the remaining failure mode
-/// where S is miswired from {N, V}.
-fn prop_sub_flag_s(
-    _pre: &AvrTestState,
-    post: &AvrTestState,
-    _ops: &[u64],
-) -> Result<(), PropFailure> {
-    let expected_s = post.cpu.flag(SREG_N) ^ post.cpu.flag(SREG_V);
-    if post.cpu.flag(SREG_S) == expected_s {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR SUB S flag mismatch (S != N XOR V)"))
-    }
-}
-
-const AVR_SUB_ENCODING: Encoding = Encoding {
-    // SUB Rd, Rr: 0001 10rd dddd rrrr → 0x1800 base
-    base: 0x0000_1800,
-    width: 2,
-    operand_fields: &[
-        OperandField {
-            name: "d",
-            bits: &[BitRange { lsb: 4, width: 5 }],
-        },
-        OperandField {
-            name: "r",
-            bits: &[BitRange { lsb: 9, width: 1 }, BitRange { lsb: 0, width: 4 }],
-        },
-    ],
-};
-
-const AVR_SUB_OPERANDS: &[OperandDef] = &[
-    OperandDef {
-        name: "d",
-        kind: OperandKind::Register { max: 31 },
-    },
-    OperandDef {
-        name: "r",
-        kind: OperandKind::Register { max: 31 },
-    },
-    OperandDef {
-        name: "init_Rd",
-        kind: OperandKind::Immediate { min: 0, max: 0xFF },
-    },
-    OperandDef {
-        name: "init_Rr",
-        kind: OperandKind::Immediate { min: 0, max: 0xFF },
-    },
-];
 
 const AVR_SUB_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
@@ -542,7 +437,7 @@ const AVR_SUB_PROPERTIES: &[Property<AvrTestState>] = &[
     },
     Property {
         name: "S flag (S == N XOR V)",
-        check: PropertyCheck::Custom(prop_sub_flag_s),
+        check: PropertyCheck::Custom(prop_avr_carry_s),
     },
     Property {
         name: "PC advances by 1 word",
@@ -553,8 +448,12 @@ const AVR_SUB_PROPERTIES: &[Property<AvrTestState>] = &[
 /// ATmega328P `SUB Rd, Rr` specification.
 pub const AVR_SUB: InstructionSpec<AvrTestState> = InstructionSpec {
     name: "AVR SUB (Rd, Rr)",
-    encoding: AVR_SUB_ENCODING,
-    operands: AVR_SUB_OPERANDS,
+    encoding: Encoding {
+        base: 0x0000_1800,
+        width: 2,
+        operand_fields: AVR_RD_RR_FIELDS,
+    },
+    operands: AVR_RD_RR_OPERANDS,
     setup: setup_avr_sub,
     execute: avr_execute_rd_rr,
     properties: AVR_SUB_PROPERTIES,
@@ -604,41 +503,6 @@ fn prop_and_flag_s(
         Err(PropFailure::new("AVR AND S flag mismatch (S != N XOR V)"))
     }
 }
-
-const AVR_AND_ENCODING: Encoding = Encoding {
-    // AND Rd, Rr: 0010 00rd dddd rrrr → 0x2000 base
-    base: 0x0000_2000,
-    width: 2,
-    operand_fields: &[
-        OperandField {
-            name: "d",
-            bits: &[BitRange { lsb: 4, width: 5 }],
-        },
-        OperandField {
-            name: "r",
-            bits: &[BitRange { lsb: 9, width: 1 }, BitRange { lsb: 0, width: 4 }],
-        },
-    ],
-};
-
-const AVR_AND_OPERANDS: &[OperandDef] = &[
-    OperandDef {
-        name: "d",
-        kind: OperandKind::Register { max: 31 },
-    },
-    OperandDef {
-        name: "r",
-        kind: OperandKind::Register { max: 31 },
-    },
-    OperandDef {
-        name: "init_Rd",
-        kind: OperandKind::Immediate { min: 0, max: 0xFF },
-    },
-    OperandDef {
-        name: "init_Rr",
-        kind: OperandKind::Immediate { min: 0, max: 0xFF },
-    },
-];
 
 const AVR_AND_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
@@ -706,8 +570,12 @@ const AVR_AND_PROPERTIES: &[Property<AvrTestState>] = &[
 /// ATmega328P `AND Rd, Rr` specification.
 pub const AVR_AND: InstructionSpec<AvrTestState> = InstructionSpec {
     name: "AVR AND (Rd, Rr)",
-    encoding: AVR_AND_ENCODING,
-    operands: AVR_AND_OPERANDS,
+    encoding: Encoding {
+        base: 0x0000_2000,
+        width: 2,
+        operand_fields: AVR_RD_RR_FIELDS,
+    },
+    operands: AVR_RD_RR_OPERANDS,
     setup: setup_avr_and,
     execute: avr_execute_rd_rr,
     properties: AVR_AND_PROPERTIES,
@@ -738,40 +606,6 @@ fn prop_eor_flag_s(
         Err(PropFailure::new("AVR EOR S flag mismatch (S != N XOR V)"))
     }
 }
-
-const AVR_EOR_ENCODING: Encoding = Encoding {
-    base: 0x0000_2400,
-    width: 2,
-    operand_fields: &[
-        OperandField {
-            name: "d",
-            bits: &[BitRange { lsb: 4, width: 5 }],
-        },
-        OperandField {
-            name: "r",
-            bits: &[BitRange { lsb: 9, width: 1 }, BitRange { lsb: 0, width: 4 }],
-        },
-    ],
-};
-
-const AVR_EOR_OPERANDS: &[OperandDef] = &[
-    OperandDef {
-        name: "d",
-        kind: OperandKind::Register { max: 31 },
-    },
-    OperandDef {
-        name: "r",
-        kind: OperandKind::Register { max: 31 },
-    },
-    OperandDef {
-        name: "init_Rd",
-        kind: OperandKind::Immediate { min: 0, max: 0xFF },
-    },
-    OperandDef {
-        name: "init_Rr",
-        kind: OperandKind::Immediate { min: 0, max: 0xFF },
-    },
-];
 
 const AVR_EOR_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
@@ -839,8 +673,12 @@ const AVR_EOR_PROPERTIES: &[Property<AvrTestState>] = &[
 /// ATmega328P `EOR Rd, Rr` specification.
 pub const AVR_EOR: InstructionSpec<AvrTestState> = InstructionSpec {
     name: "AVR EOR (Rd, Rr)",
-    encoding: AVR_EOR_ENCODING,
-    operands: AVR_EOR_OPERANDS,
+    encoding: Encoding {
+        base: 0x0000_2400,
+        width: 2,
+        operand_fields: AVR_RD_RR_FIELDS,
+    },
+    operands: AVR_RD_RR_OPERANDS,
     setup: setup_avr_eor,
     execute: avr_execute_rd_rr,
     properties: AVR_EOR_PROPERTIES,
@@ -870,40 +708,6 @@ fn prop_or_flag_s(
         Err(PropFailure::new("AVR OR S flag mismatch (S != N XOR V)"))
     }
 }
-
-const AVR_OR_ENCODING: Encoding = Encoding {
-    base: 0x0000_2800,
-    width: 2,
-    operand_fields: &[
-        OperandField {
-            name: "d",
-            bits: &[BitRange { lsb: 4, width: 5 }],
-        },
-        OperandField {
-            name: "r",
-            bits: &[BitRange { lsb: 9, width: 1 }, BitRange { lsb: 0, width: 4 }],
-        },
-    ],
-};
-
-const AVR_OR_OPERANDS: &[OperandDef] = &[
-    OperandDef {
-        name: "d",
-        kind: OperandKind::Register { max: 31 },
-    },
-    OperandDef {
-        name: "r",
-        kind: OperandKind::Register { max: 31 },
-    },
-    OperandDef {
-        name: "init_Rd",
-        kind: OperandKind::Immediate { min: 0, max: 0xFF },
-    },
-    OperandDef {
-        name: "init_Rr",
-        kind: OperandKind::Immediate { min: 0, max: 0xFF },
-    },
-];
 
 const AVR_OR_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
@@ -971,8 +775,12 @@ const AVR_OR_PROPERTIES: &[Property<AvrTestState>] = &[
 /// ATmega328P `OR Rd, Rr` specification.
 pub const AVR_OR: InstructionSpec<AvrTestState> = InstructionSpec {
     name: "AVR OR (Rd, Rr)",
-    encoding: AVR_OR_ENCODING,
-    operands: AVR_OR_OPERANDS,
+    encoding: Encoding {
+        base: 0x0000_2800,
+        width: 2,
+        operand_fields: AVR_RD_RR_FIELDS,
+    },
+    operands: AVR_RD_RR_OPERANDS,
     setup: setup_avr_or,
     execute: avr_execute_rd_rr,
     properties: AVR_OR_PROPERTIES,
@@ -1007,40 +815,6 @@ fn prop_mov_sreg_unchanged(
     }
 }
 
-const AVR_MOV_ENCODING: Encoding = Encoding {
-    base: 0x0000_2C00,
-    width: 2,
-    operand_fields: &[
-        OperandField {
-            name: "d",
-            bits: &[BitRange { lsb: 4, width: 5 }],
-        },
-        OperandField {
-            name: "r",
-            bits: &[BitRange { lsb: 9, width: 1 }, BitRange { lsb: 0, width: 4 }],
-        },
-    ],
-};
-
-const AVR_MOV_OPERANDS: &[OperandDef] = &[
-    OperandDef {
-        name: "d",
-        kind: OperandKind::Register { max: 31 },
-    },
-    OperandDef {
-        name: "r",
-        kind: OperandKind::Register { max: 31 },
-    },
-    OperandDef {
-        name: "init_Rd",
-        kind: OperandKind::Immediate { min: 0, max: 0xFF },
-    },
-    OperandDef {
-        name: "init_Rr",
-        kind: OperandKind::Immediate { min: 0, max: 0xFF },
-    },
-];
-
 const AVR_MOV_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "result == pre.Rr",
@@ -1065,8 +839,12 @@ const AVR_MOV_PROPERTIES: &[Property<AvrTestState>] = &[
 /// ATmega328P `MOV Rd, Rr` specification.
 pub const AVR_MOV: InstructionSpec<AvrTestState> = InstructionSpec {
     name: "AVR MOV (Rd, Rr)",
-    encoding: AVR_MOV_ENCODING,
-    operands: AVR_MOV_OPERANDS,
+    encoding: Encoding {
+        base: 0x0000_2C00,
+        width: 2,
+        operand_fields: AVR_RD_RR_FIELDS,
+    },
+    operands: AVR_RD_RR_OPERANDS,
     setup: setup_avr_mov,
     execute: avr_execute_rd_rr,
     properties: AVR_MOV_PROPERTIES,
@@ -1088,53 +866,6 @@ pub const AVR_MOV: InstructionSpec<AvrTestState> = InstructionSpec {
 fn setup_avr_cp(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
     avr_setup_rd_rr(state, ops, 0x1400);
 }
-
-fn prop_cp_flag_s(
-    _pre: &AvrTestState,
-    post: &AvrTestState,
-    _ops: &[u64],
-) -> Result<(), PropFailure> {
-    let expected_s = post.cpu.flag(SREG_N) ^ post.cpu.flag(SREG_V);
-    if post.cpu.flag(SREG_S) == expected_s {
-        Ok(())
-    } else {
-        Err(PropFailure::new("AVR CP S flag mismatch (S != N XOR V)"))
-    }
-}
-
-const AVR_CP_ENCODING: Encoding = Encoding {
-    base: 0x0000_1400,
-    width: 2,
-    operand_fields: &[
-        OperandField {
-            name: "d",
-            bits: &[BitRange { lsb: 4, width: 5 }],
-        },
-        OperandField {
-            name: "r",
-            bits: &[BitRange { lsb: 9, width: 1 }, BitRange { lsb: 0, width: 4 }],
-        },
-    ],
-};
-
-const AVR_CP_OPERANDS: &[OperandDef] = &[
-    OperandDef {
-        name: "d",
-        kind: OperandKind::Register { max: 31 },
-    },
-    OperandDef {
-        name: "r",
-        kind: OperandKind::Register { max: 31 },
-    },
-    OperandDef {
-        name: "init_Rd",
-        kind: OperandKind::Immediate { min: 0, max: 0xFF },
-    },
-    OperandDef {
-        name: "init_Rr",
-        kind: OperandKind::Immediate { min: 0, max: 0xFF },
-    },
-];
 
 const AVR_CP_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
@@ -1211,7 +942,7 @@ const AVR_CP_PROPERTIES: &[Property<AvrTestState>] = &[
     },
     Property {
         name: "S flag (S == N XOR V)",
-        check: PropertyCheck::Custom(prop_cp_flag_s),
+        check: PropertyCheck::Custom(prop_avr_carry_s),
     },
     Property {
         name: "T flag unchanged",
@@ -1230,8 +961,12 @@ const AVR_CP_PROPERTIES: &[Property<AvrTestState>] = &[
 /// ATmega328P `CP Rd, Rr` (flag-only compare) specification.
 pub const AVR_CP: InstructionSpec<AvrTestState> = InstructionSpec {
     name: "AVR CP (Rd, Rr)",
-    encoding: AVR_CP_ENCODING,
-    operands: AVR_CP_OPERANDS,
+    encoding: Encoding {
+        base: 0x0000_1400,
+        width: 2,
+        operand_fields: AVR_RD_RR_FIELDS,
+    },
+    operands: AVR_RD_RR_OPERANDS,
     setup: setup_avr_cp,
     execute: avr_execute_rd_rr,
     properties: AVR_CP_PROPERTIES,
@@ -1281,6 +1016,28 @@ fn avr_setup_carry_rd_rr(state: &mut AvrTestState, ops: &[u64], base: u16) {
     state.cpu.set_flag(SREG_Z, init_z);
 }
 
+/// Shared 4-operand layout for non-carry AVR `<opcode> Rd, Rr` specs:
+/// `[d, r, init_Rd, init_Rr]`. ADC/SBC/CPC use [`AVR_CARRY_OPERANDS`]
+/// instead (5 operands, with `init_CZ`).
+const AVR_RD_RR_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "r",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_Rr",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
 const AVR_CARRY_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "d",
@@ -1305,8 +1062,9 @@ const AVR_CARRY_OPERANDS: &[OperandDef] = &[
     },
 ];
 
-/// Shared encoding fields for all `<opcode> Rd, Rr` AVR specs. (Same
-/// layout as AVR_ADD_ENCODING.operand_fields.)
+/// Shared encoding fields for all `<opcode> Rd, Rr` AVR specs:
+/// `d[4:0]` at bits[8:4] (contiguous), `r[4]` at bit 9 + `r[3:0]` at
+/// bits[3:0] (split, MSB-first).
 const AVR_RD_RR_FIELDS: &[OperandField] = &[
     OperandField {
         name: "d",
@@ -1414,6 +1172,17 @@ fn prop_avr_adc_h(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Resul
     }
 }
 
+/// S flag **consistency** check shared across every flag-updating AVR
+/// spec: verifies that `post.S == post.N XOR post.V` as required by AVR ISA
+/// (S is always defined as N⊕V for every flag-updating instruction).
+///
+/// **Note**: this property is a post-state consistency check, not a
+/// forall reference comparison. If the emulator miscalculates both N
+/// and V symmetrically, this check will not catch the error. The
+/// per-flag N / V properties (which *do* compare against the
+/// `bv::add_with_carry_u8` / `sub_with_borrow_u8` reference) catch that
+/// case. Together they ensure both individual flag correctness and S
+/// consistency.
 fn prop_avr_carry_s(
     _pre: &AvrTestState,
     post: &AvrTestState,
