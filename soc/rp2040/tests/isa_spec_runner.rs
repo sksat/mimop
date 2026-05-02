@@ -2257,7 +2257,7 @@ fn bl_zero_offset_deterministic() {
     execute_one(&mut state, &mut bus, &()).unwrap();
     assert_eq!(
         state.reg.lr,
-        pc + 4 | 1,
+        (pc + 4) | 1,
         "BL LR must link to next + Thumb bit"
     );
     // Don't pin the exact PC value here (it depends on the implicit I1/I2
