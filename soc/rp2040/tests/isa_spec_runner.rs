@@ -22,14 +22,15 @@ use essiun_rp2040::cpu::execute::execute_one;
 use essiun_rp2040::cpu::state::CpuState;
 use essiun_rp2040::isa_spec::{
     ADCS, ADD_REG_HIGH, ADD_SP_IMM8, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ADJUST_SP_ADD, ADJUST_SP_SUB,
-    ADR, ANDS, ASRS, ASRS_IMM5, BICS, CMN, CMP, CMP_IMM8, CMP_REG_HIGH, CPSID, CPSIE, EORS,
-    LDR_IMM5, LDR_LITERAL, LDR_REG, LDR_SP_IMM8, LDRB_IMM5, LDRB_REG, LDRH_IMM5, LDRH_REG,
-    LDRSB_REG, LDRSH_REG, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOV_REG_HIGH, MOVS_IMM8, MULS, MVNS,
-    NOP, ORRS, REV, REV16, REVSH, RORS, RSBS, SBCS, SEV, STR_IMM5, STR_IMM5_BUS_PROPERTIES,
-    STR_REG, STR_REG_BUS_PROPERTIES, STR_SP_IMM8, STR_SP_IMM8_BUS_PROPERTIES, STRB_IMM5,
-    STRB_IMM5_BUS_PROPERTIES, STRB_REG, STRB_REG_BUS_PROPERTIES, STRH_IMM5,
-    STRH_IMM5_BUS_PROPERTIES, STRH_REG, STRH_REG_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3,
-    SXTB, SXTH, TST, UXTB, UXTH, WFE, YIELD,
+    ADR, ANDS, ASRS, ASRS_IMM5, BICS, CMN, CMP, CMP_IMM8, CMP_REG_HIGH, CPSID, CPSIE, DMB, DSB,
+    EORS, ISB, LDR_IMM5, LDR_LITERAL, LDR_REG, LDR_SP_IMM8, LDRB_IMM5, LDRB_REG, LDRH_IMM5,
+    LDRH_REG, LDRSB_REG, LDRSH_REG, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOV_REG_HIGH, MOVS_IMM8,
+    MULS, MVNS, NOP, ORRS, REV, REV16, REVSH, RORS, RSBS, SBCS, SEV, STR_IMM5,
+    STR_IMM5_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES, STR_SP_IMM8,
+    STR_SP_IMM8_BUS_PROPERTIES, STRB_IMM5, STRB_IMM5_BUS_PROPERTIES, STRB_REG,
+    STRB_REG_BUS_PROPERTIES, STRH_IMM5, STRH_IMM5_BUS_PROPERTIES, STRH_REG,
+    STRH_REG_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SXTB, SXTH, TST, UXTB, UXTH, WFE,
+    YIELD,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
@@ -2001,4 +2002,85 @@ fn str_sp_imm8_deterministic() {
     assert_eq!(bus.peek_u32(initial_sp + 20), sentinel);
     assert_eq!(state.reg.sp_main, initial_sp, "SP unchanged");
     assert_eq!(state.reg.r[3], sentinel, "Rt unchanged");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 22 — Thumb-2 memory / instruction barriers
+// ---------------------------------------------------------------------------
+
+#[test]
+fn dsb_spec_validates() {
+    let errors = spec_validator::validate(&DSB);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn dsb_runner_256_cases() {
+    run_with(&DSB, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("DSB should pass 256 random iterations");
+}
+
+#[test]
+fn dmb_spec_validates() {
+    let errors = spec_validator::validate(&DMB);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn dmb_runner_256_cases() {
+    run_with(&DMB, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("DMB should pass 256 random iterations");
+}
+
+#[test]
+fn isb_spec_validates() {
+    let errors = spec_validator::validate(&ISB);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn isb_runner_256_cases() {
+    run_with(&ISB, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("ISB should pass 256 random iterations");
+}
+
+/// Deterministic barrier: every register, APSR flag, and system
+/// field is pre-set to a non-default value, then each barrier must
+/// preserve them all. Covers the `false → false` trivially-passes
+/// blind spot in the random runner (which uses `init_rp2040_state()`
+/// where APSR/system fields default to false).
+#[test]
+fn barriers_preserve_all_flags_and_regs() {
+    for (name, word) in [
+        ("DSB", 0x8F4F_F3BFu32),
+        ("DMB", 0x8F5F_F3BFu32),
+        ("ISB", 0x8F6F_F3BFu32),
+    ] {
+        let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+        bus.write32(&(), RUNNER_RAM_BASE, word).unwrap();
+        let mut state = init_rp2040_state();
+        for (i, r) in state.reg.r.iter_mut().enumerate() {
+            *r = 0xC0DE_0000 + i as u32;
+        }
+        state.reg.lr = 0xFEED_FACE;
+        state.reg.apsr.n = true;
+        state.reg.apsr.z = true;
+        state.reg.apsr.c = true;
+        state.reg.apsr.v = true;
+        state.wfe_requested = true;
+        state.sev_requested = true;
+        state.primask = true;
+        let pre_r = state.reg.r;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.reg.r, pre_r, "{name} must not modify GPRs");
+        assert_eq!(state.reg.lr, 0xFEED_FACE, "{name} must not modify LR");
+        assert!(state.reg.apsr.n, "{name} must preserve N=true");
+        assert!(state.reg.apsr.z, "{name} must preserve Z=true");
+        assert!(state.reg.apsr.c, "{name} must preserve C=true");
+        assert!(state.reg.apsr.v, "{name} must preserve V=true");
+        assert!(state.wfe_requested, "{name} must preserve wfe_requested");
+        assert!(state.sev_requested, "{name} must preserve sev_requested");
+        assert!(state.primask, "{name} must preserve PRIMASK");
+        assert_eq!(state.reg.pc, RUNNER_RAM_BASE + 4, "{name} PC += 4");
+    }
 }
