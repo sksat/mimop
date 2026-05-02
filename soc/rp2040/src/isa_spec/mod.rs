@@ -33,12 +33,14 @@ mod extend_reverse;
 mod imm8;
 mod load_store;
 mod shift_add_imm;
+mod system_hint;
 
 pub use data_processing::*;
 pub use extend_reverse::*;
 pub use imm8::*;
 pub use load_store::*;
 pub use shift_add_imm::*;
+pub use system_hint::*;
 
 // ---------------------------------------------------------------------------
 // Shared setup / execute helpers for Thumb-16 register-form instructions

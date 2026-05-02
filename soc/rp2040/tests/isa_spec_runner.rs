@@ -21,13 +21,13 @@ use essiun_core::isa_spec::spec_validator;
 use essiun_rp2040::cpu::execute::execute_one;
 use essiun_rp2040::cpu::state::CpuState;
 use essiun_rp2040::isa_spec::{
-    ADCS, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ANDS, ASRS, ASRS_IMM5, BICS, CMN, CMP, CMP_IMM8, EORS,
-    LDR_IMM5, LDR_LITERAL, LDR_REG, LDR_SP_IMM8, LDRB_IMM5, LDRB_REG, LDRH_IMM5, LDRH_REG,
-    LDRSB_REG, LDRSH_REG, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOVS_IMM8, MULS, MVNS, ORRS, REV,
-    REV16, REVSH, RORS, RSBS, SBCS, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_REG,
+    ADCS, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ANDS, ASRS, ASRS_IMM5, BICS, CMN, CMP, CMP_IMM8, CPSID,
+    CPSIE, EORS, LDR_IMM5, LDR_LITERAL, LDR_REG, LDR_SP_IMM8, LDRB_IMM5, LDRB_REG, LDRH_IMM5,
+    LDRH_REG, LDRSB_REG, LDRSH_REG, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOVS_IMM8, MULS, MVNS, NOP,
+    ORRS, REV, REV16, REVSH, RORS, RSBS, SBCS, SEV, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_REG,
     STR_REG_BUS_PROPERTIES, STRB_IMM5, STRB_IMM5_BUS_PROPERTIES, STRB_REG, STRB_REG_BUS_PROPERTIES,
     STRH_IMM5, STRH_IMM5_BUS_PROPERTIES, STRH_REG, STRH_REG_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8,
-    SUBS_REG3, SXTB, SXTH, TST, UXTB, UXTH,
+    SUBS_REG3, SXTB, SXTH, TST, UXTB, UXTH, WFE, YIELD,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
@@ -1657,4 +1657,122 @@ fn revsh_signed_deterministic() {
     state.reg.r[2] = 0xAAAA_0080;
     execute_one(&mut state, &mut bus, &()).unwrap();
     assert_eq!(state.reg.r[3], 0xFFFF_8000);
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 19 — Thumb-16 System / Hint
+// ---------------------------------------------------------------------------
+
+#[test]
+fn nop_spec_validates() {
+    let errors = spec_validator::validate(&NOP);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn nop_runner_passes() {
+    // 256 random samples — P(missing any of the 2^3 = 8 polarity combos)
+    // is ~(7/8)^256 ≈ 1e-14 per combo, so all 8 are essentially
+    // guaranteed to be hit at least once. Same argument applies to
+    // every WFE/SEV/CPS/YIELD spec below.
+    run_with(&NOP, RunConfig { cases: 256 }, init_rp2040_state).expect("NOP runner must pass");
+}
+
+#[test]
+fn yield_spec_validates() {
+    let errors = spec_validator::validate(&YIELD);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn yield_runner_passes() {
+    run_with(&YIELD, RunConfig { cases: 256 }, init_rp2040_state).expect("YIELD runner must pass");
+}
+
+#[test]
+fn wfe_spec_validates() {
+    let errors = spec_validator::validate(&WFE);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn wfe_runner_passes() {
+    run_with(&WFE, RunConfig { cases: 256 }, init_rp2040_state).expect("WFE runner must pass");
+}
+
+// WFI spec deferred — current execute treats WFI as NOP. Re-add once
+// system-level suspension semantics are implemented.
+
+#[test]
+fn sev_spec_validates() {
+    let errors = spec_validator::validate(&SEV);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn sev_runner_passes() {
+    run_with(&SEV, RunConfig { cases: 256 }, init_rp2040_state).expect("SEV runner must pass");
+}
+
+#[test]
+fn cpsie_spec_validates() {
+    let errors = spec_validator::validate(&CPSIE);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn cpsie_runner_passes() {
+    run_with(&CPSIE, RunConfig { cases: 256 }, init_rp2040_state).expect("CPSIE runner must pass");
+}
+
+#[test]
+fn cpsid_spec_validates() {
+    let errors = spec_validator::validate(&CPSID);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn cpsid_runner_passes() {
+    run_with(&CPSID, RunConfig { cases: 256 }, init_rp2040_state).expect("CPSID runner must pass");
+}
+
+// BKPT spec deferred — see system_hint.rs header for rationale.
+// Re-add alongside debug-exception support.
+
+/// Deterministic NOP: arbitrary register and flag state must be
+/// preserved verbatim except for PC.
+#[test]
+fn nop_preserves_arbitrary_state() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    bus.write16(&(), RUNNER_RAM_BASE, 0xBF00).unwrap();
+    let mut state = init_rp2040_state();
+    for (i, r) in state.reg.r.iter_mut().enumerate() {
+        *r = 0xCAFE_0000 + i as u32;
+    }
+    state.reg.apsr.n = true;
+    state.reg.apsr.z = false;
+    state.reg.apsr.c = true;
+    state.reg.apsr.v = false;
+    let pre = state.clone();
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(state.reg.r, pre.reg.r, "GPRs unchanged");
+    assert_eq!(state.reg.apsr.n, pre.reg.apsr.n);
+    assert_eq!(state.reg.apsr.z, pre.reg.apsr.z);
+    assert_eq!(state.reg.apsr.c, pre.reg.apsr.c);
+    assert_eq!(state.reg.apsr.v, pre.reg.apsr.v);
+    assert_eq!(state.reg.pc, RUNNER_RAM_BASE + 2, "PC advanced by 2");
+}
+
+/// CPSID then CPSIE round-trip: PRIMASK toggles correctly.
+#[test]
+fn cpsid_then_cpsie_toggles_primask() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    bus.write16(&(), RUNNER_RAM_BASE, 0xB672).unwrap(); // CPSID
+    bus.write16(&(), RUNNER_RAM_BASE + 2, 0xB662).unwrap(); // CPSIE
+    let mut state = init_rp2040_state();
+    state.primask = false;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert!(state.primask, "CPSID must set PRIMASK");
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert!(!state.primask, "CPSIE must clear PRIMASK");
 }
