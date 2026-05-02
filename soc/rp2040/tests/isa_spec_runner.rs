@@ -25,8 +25,9 @@ use essiun_rp2040::isa_spec::{
     ADR, ANDS, ASRS, ASRS_IMM5, B_COND, B_UNCOND, BICS, BL, BLX, BX, CMN, CMP, CMP_IMM8,
     CMP_REG_HIGH, CPSID, CPSIE, DMB, DSB, EORS, ISB, LDR_IMM5, LDR_LITERAL, LDR_REG, LDR_SP_IMM8,
     LDRB_IMM5, LDRB_REG, LDRH_IMM5, LDRH_REG, LDRSB_REG, LDRSH_REG, LSLS, LSLS_IMM5, LSRS,
-    LSRS_IMM5, MOV_REG_HIGH, MOVS_IMM8, MULS, MVNS, NOP, ORRS, REV, REV16, REVSH, RORS, RSBS, SBCS,
-    SEV, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES, STR_SP_IMM8,
+    LSRS_IMM5, MOV_REG_HIGH, MOVS_IMM8, MULS, MVNS, NOP, ORRS, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR,
+    PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS, RSBS, SBCS, SEV, STR_IMM5,
+    STR_IMM5_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES, STR_SP_IMM8,
     STR_SP_IMM8_BUS_PROPERTIES, STRB_IMM5, STRB_IMM5_BUS_PROPERTIES, STRB_REG,
     STRB_REG_BUS_PROPERTIES, STRH_IMM5, STRH_IMM5_BUS_PROPERTIES, STRH_REG,
     STRH_REG_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SXTB, SXTH, TST, UXTB, UXTH, WFE,
@@ -2262,4 +2263,89 @@ fn bl_zero_offset_deterministic() {
     // Don't pin the exact PC value here (it depends on the implicit I1/I2
     // decoding) — the runner already exercises that across 256 random
     // cases. The important LR check is what this deterministic test pins.
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 25 — Thumb-16 PUSH / PUSH_LR
+// ---------------------------------------------------------------------------
+
+#[test]
+fn push_spec_validates() {
+    let errors = spec_validator::validate(&PUSH);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn push_runner_512_cases() {
+    // 256 list values (1..=255) × random salt → 512 cases ensure
+    // every list value is hit with high probability.
+    run_with_bus(
+        &PUSH,
+        PUSH_BUS_PROPERTIES,
+        RunConfig { cases: 512 },
+        init_rp2040_state,
+    )
+    .expect("PUSH should pass 512 random iterations");
+}
+
+#[test]
+fn push_lr_spec_validates() {
+    let errors = spec_validator::validate(&PUSH_LR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn push_lr_runner_512_cases() {
+    run_with_bus(
+        &PUSH_LR,
+        PUSH_LR_BUS_PROPERTIES,
+        RunConfig { cases: 512 },
+        init_rp2040_state,
+    )
+    .expect("PUSH_LR should pass 512 random iterations");
+}
+
+/// Deterministic PUSH {r0, r2, r5}: SP -= 12, three words stored in
+/// ascending register order at the new SP.
+#[test]
+fn push_three_regs_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    let list: u8 = (1 << 0) | (1 << 2) | (1 << 5); // 0x25
+    let word: u16 = 0xB400 | (list as u16);
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let mut state = init_rp2040_state();
+    let initial_sp = RUNNER_RAM_BASE + 0x2000;
+    state.reg.sp_main = initial_sp;
+    state.reg.r[0] = 0xAAAA_0000;
+    state.reg.r[2] = 0xBBBB_0002;
+    state.reg.r[5] = 0xDDDD_0005;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    let new_sp = initial_sp - 12;
+    assert_eq!(state.reg.sp_main, new_sp, "SP -= 4 * popcount(list)");
+    // Lowest reg at lowest address: r0 at SP_new+0, r2 at +4, r5 at +8.
+    assert_eq!(bus.peek_u32(new_sp), 0xAAAA_0000);
+    assert_eq!(bus.peek_u32(new_sp + 4), 0xBBBB_0002);
+    assert_eq!(bus.peek_u32(new_sp + 8), 0xDDDD_0005);
+}
+
+/// Deterministic PUSH_LR {r1, r3, LR}: SP -= 12, LR at top of stack.
+#[test]
+fn push_lr_with_two_regs_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    let list: u8 = (1 << 1) | (1 << 3); // 0x0A
+    let word: u16 = 0xB500 | (list as u16);
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let mut state = init_rp2040_state();
+    let initial_sp = RUNNER_RAM_BASE + 0x2000;
+    state.reg.sp_main = initial_sp;
+    state.reg.r[1] = 0x1111_0001;
+    state.reg.r[3] = 0x3333_0003;
+    state.reg.lr = 0xCAFE_BABE;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    let new_sp = initial_sp - 12;
+    assert_eq!(state.reg.sp_main, new_sp);
+    assert_eq!(bus.peek_u32(new_sp), 0x1111_0001, "r1 at lowest");
+    assert_eq!(bus.peek_u32(new_sp + 4), 0x3333_0003, "r3 next");
+    assert_eq!(bus.peek_u32(new_sp + 8), 0xCAFE_BABE, "LR at top");
+    assert_eq!(state.reg.lr, 0xCAFE_BABE, "LR unchanged after push");
 }
