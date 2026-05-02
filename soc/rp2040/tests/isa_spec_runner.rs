@@ -21,11 +21,12 @@ use essiun_core::isa_spec::spec_validator;
 use essiun_rp2040::cpu::execute::execute_one;
 use essiun_rp2040::cpu::state::CpuState;
 use essiun_rp2040::isa_spec::{
-    ADCS, ADD_REG_HIGH, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ANDS, ASRS, ASRS_IMM5, BICS, CMN, CMP,
-    CMP_IMM8, CMP_REG_HIGH, CPSID, CPSIE, EORS, LDR_IMM5, LDR_LITERAL, LDR_REG, LDR_SP_IMM8,
-    LDRB_IMM5, LDRB_REG, LDRH_IMM5, LDRH_REG, LDRSB_REG, LDRSH_REG, LSLS, LSLS_IMM5, LSRS,
-    LSRS_IMM5, MOV_REG_HIGH, MOVS_IMM8, MULS, MVNS, NOP, ORRS, REV, REV16, REVSH, RORS, RSBS, SBCS,
-    SEV, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES, STRB_IMM5,
+    ADCS, ADD_REG_HIGH, ADD_SP_IMM8, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ADJUST_SP_ADD, ADJUST_SP_SUB,
+    ADR, ANDS, ASRS, ASRS_IMM5, BICS, CMN, CMP, CMP_IMM8, CMP_REG_HIGH, CPSID, CPSIE, EORS,
+    LDR_IMM5, LDR_LITERAL, LDR_REG, LDR_SP_IMM8, LDRB_IMM5, LDRB_REG, LDRH_IMM5, LDRH_REG,
+    LDRSB_REG, LDRSH_REG, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOV_REG_HIGH, MOVS_IMM8, MULS, MVNS,
+    NOP, ORRS, REV, REV16, REVSH, RORS, RSBS, SBCS, SEV, STR_IMM5, STR_IMM5_BUS_PROPERTIES,
+    STR_REG, STR_REG_BUS_PROPERTIES, STR_SP_IMM8, STR_SP_IMM8_BUS_PROPERTIES, STRB_IMM5,
     STRB_IMM5_BUS_PROPERTIES, STRB_REG, STRB_REG_BUS_PROPERTIES, STRH_IMM5,
     STRH_IMM5_BUS_PROPERTIES, STRH_REG, STRH_REG_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3,
     SXTB, SXTH, TST, UXTB, UXTH, WFE, YIELD,
@@ -1868,4 +1869,136 @@ fn cmp_reg_high_equal_deterministic() {
     assert!(state.reg.apsr.c, "equal CMP sets C (no borrow)");
     assert!(!state.reg.apsr.v);
     assert_eq!(state.reg.r[10], 0x1234_5678, "Rn unchanged");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 21 — Thumb-16 SP-relative / PC-relative ADR family
+// ---------------------------------------------------------------------------
+
+#[test]
+fn adr_spec_validates() {
+    let errors = spec_validator::validate(&ADR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn adr_runner_256_cases() {
+    run_with(&ADR, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("ADR should pass 256 random iterations");
+}
+
+#[test]
+fn add_sp_imm8_spec_validates() {
+    let errors = spec_validator::validate(&ADD_SP_IMM8);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn add_sp_imm8_runner_256_cases() {
+    run_with(&ADD_SP_IMM8, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("ADD_SP_IMM8 should pass 256 random iterations");
+}
+
+#[test]
+fn adjust_sp_add_spec_validates() {
+    let errors = spec_validator::validate(&ADJUST_SP_ADD);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn adjust_sp_add_runner_128_cases() {
+    // 128 cases = imm7 domain size; proptest will sample heavily here.
+    run_with(&ADJUST_SP_ADD, RunConfig { cases: 128 }, init_rp2040_state)
+        .expect("ADJUST_SP_ADD should pass 128 random iterations");
+}
+
+#[test]
+fn adjust_sp_sub_spec_validates() {
+    let errors = spec_validator::validate(&ADJUST_SP_SUB);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn adjust_sp_sub_runner_128_cases() {
+    run_with(&ADJUST_SP_SUB, RunConfig { cases: 128 }, init_rp2040_state)
+        .expect("ADJUST_SP_SUB should pass 128 random iterations");
+}
+
+#[test]
+fn str_sp_imm8_spec_validates() {
+    let errors = spec_validator::validate(&STR_SP_IMM8);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn str_sp_imm8_runner_256_cases() {
+    run_with_bus(
+        &STR_SP_IMM8,
+        STR_SP_IMM8_BUS_PROPERTIES,
+        RunConfig { cases: 256 },
+        init_rp2040_state,
+    )
+    .expect("STR_SP_IMM8 should pass 256 random iterations");
+}
+
+/// Deterministic ADR: `ADR r3, #16` should give Rd = (PC + 4 & !3) + 16.
+#[test]
+fn adr_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // ADR r3, #16 → 0xA000 | (3 << 8) | (16/4) = 0xA304
+    let word: u16 = 0xA000 | (3 << 8) | 4;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let mut state = init_rp2040_state();
+    let pc = state.reg.pc;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    let expected = ((pc + 4) & !3) + 16;
+    assert_eq!(state.reg.r[3], expected);
+    assert_eq!(state.reg.pc, pc + 2);
+}
+
+/// Deterministic ADD SP, #imm7: SP grows by imm7*4.
+#[test]
+fn adjust_sp_add_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // ADD SP, #20 → 0xB000 | (20/4) = 0xB005
+    let word: u16 = 0xB000 | 5;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let mut state = init_rp2040_state();
+    let initial_sp = RUNNER_RAM_BASE + 0x2000;
+    state.reg.sp_main = initial_sp;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(state.reg.sp_main, initial_sp + 20);
+}
+
+/// Deterministic SUB SP, #imm7: SP shrinks by imm7*4.
+#[test]
+fn adjust_sp_sub_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // SUB SP, #32 → 0xB080 | (32/4) = 0xB088
+    let word: u16 = 0xB080 | 8;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let mut state = init_rp2040_state();
+    let initial_sp = RUNNER_RAM_BASE + 0x2000;
+    state.reg.sp_main = initial_sp;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(state.reg.sp_main, initial_sp - 32);
+}
+
+/// Deterministic STR Rt, [SP, #imm8]: write a sentinel and verify
+/// memory at SP + imm8*4.
+#[test]
+fn str_sp_imm8_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // STR r3, [SP, #20] → 0x9000 | (3 << 8) | (20/4) = 0x9305
+    let word: u16 = 0x9000 | (3 << 8) | 5;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let initial_sp = RUNNER_RAM_BASE + 0x2000;
+    let sentinel: u32 = 0xFEED_FACE;
+    let mut state = init_rp2040_state();
+    state.reg.sp_main = initial_sp;
+    state.reg.r[3] = sentinel;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(bus.peek_u32(initial_sp + 20), sentinel);
+    assert_eq!(state.reg.sp_main, initial_sp, "SP unchanged");
+    assert_eq!(state.reg.r[3], sentinel, "Rt unchanged");
 }

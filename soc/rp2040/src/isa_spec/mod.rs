@@ -34,6 +34,7 @@ mod high_reg;
 mod imm8;
 mod load_store;
 mod shift_add_imm;
+mod sp_relative;
 mod system_hint;
 
 pub use data_processing::*;
@@ -42,6 +43,7 @@ pub use high_reg::*;
 pub use imm8::*;
 pub use load_store::*;
 pub use shift_add_imm::*;
+pub use sp_relative::*;
 pub use system_hint::*;
 
 // ---------------------------------------------------------------------------
