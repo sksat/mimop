@@ -22,10 +22,10 @@ use essiun_rp2040::cpu::execute::execute_one;
 use essiun_rp2040::cpu::state::CpuState;
 use essiun_rp2040::isa_spec::{
     ADCS, ADD_REG_HIGH, ADD_SP_IMM8, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ADJUST_SP_ADD, ADJUST_SP_SUB,
-    ADR, ANDS, ASRS, ASRS_IMM5, BICS, CMN, CMP, CMP_IMM8, CMP_REG_HIGH, CPSID, CPSIE, DMB, DSB,
-    EORS, ISB, LDR_IMM5, LDR_LITERAL, LDR_REG, LDR_SP_IMM8, LDRB_IMM5, LDRB_REG, LDRH_IMM5,
-    LDRH_REG, LDRSB_REG, LDRSH_REG, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOV_REG_HIGH, MOVS_IMM8,
-    MULS, MVNS, NOP, ORRS, REV, REV16, REVSH, RORS, RSBS, SBCS, SEV, STR_IMM5,
+    ADR, ANDS, ASRS, ASRS_IMM5, B_UNCOND, BICS, BLX, BX, CMN, CMP, CMP_IMM8, CMP_REG_HIGH, CPSID,
+    CPSIE, DMB, DSB, EORS, ISB, LDR_IMM5, LDR_LITERAL, LDR_REG, LDR_SP_IMM8, LDRB_IMM5, LDRB_REG,
+    LDRH_IMM5, LDRH_REG, LDRSB_REG, LDRSH_REG, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOV_REG_HIGH,
+    MOVS_IMM8, MULS, MVNS, NOP, ORRS, REV, REV16, REVSH, RORS, RSBS, SBCS, SEV, STR_IMM5,
     STR_IMM5_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES, STR_SP_IMM8,
     STR_SP_IMM8_BUS_PROPERTIES, STRB_IMM5, STRB_IMM5_BUS_PROPERTIES, STRB_REG,
     STRB_REG_BUS_PROPERTIES, STRH_IMM5, STRH_IMM5_BUS_PROPERTIES, STRH_REG,
@@ -2083,4 +2083,101 @@ fn barriers_preserve_all_flags_and_regs() {
         assert!(state.primask, "{name} must preserve PRIMASK");
         assert_eq!(state.reg.pc, RUNNER_RAM_BASE + 4, "{name} PC += 4");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 23 — Thumb-16 Branch family (BX, BLX, B uncond)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn bx_spec_validates() {
+    let errors = spec_validator::validate(&BX);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn bx_runner_256_cases() {
+    run_with(&BX, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("BX should pass 256 random iterations");
+}
+
+#[test]
+fn blx_spec_validates() {
+    let errors = spec_validator::validate(&BLX);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn blx_runner_256_cases() {
+    run_with(&BLX, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("BLX should pass 256 random iterations");
+}
+
+#[test]
+fn b_uncond_spec_validates() {
+    let errors = spec_validator::validate(&B_UNCOND);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn b_uncond_runner_256_cases() {
+    run_with(&B_UNCOND, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("B_UNCOND should pass 256 random iterations");
+}
+
+/// Deterministic BX: r3 holds 0x12345 (odd low bit due to setup logic);
+/// after BX r3, PC = 0x12344 (bit 0 cleared).
+#[test]
+fn bx_clears_thumb_bit_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // BX r3 → 0x4700 | (3 << 3) = 0x4718
+    bus.write16(&(), RUNNER_RAM_BASE, 0x4700 | (3 << 3))
+        .unwrap();
+    let mut state = init_rp2040_state();
+    state.reg.r[3] = 0x12345;
+    let initial_lr = state.reg.lr;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(state.reg.pc, 0x12344, "BX must clear bit 0");
+    assert_eq!(state.reg.lr, initial_lr, "BX must not modify LR");
+    assert_eq!(state.reg.r[3], 0x12345, "BX must not modify Rm");
+}
+
+/// Deterministic BLX: r5 holds 0x20001235; PC=0x20000000.
+/// After BLX r5: PC=0x20001234, LR=(0x20000000 + 2) | 1 = 0x20000003.
+#[test]
+fn blx_links_and_jumps_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // BLX r5 → 0x4780 | (5 << 3) = 0x47A8
+    bus.write16(&(), RUNNER_RAM_BASE, 0x4780 | (5 << 3))
+        .unwrap();
+    let mut state = init_rp2040_state();
+    state.reg.r[5] = 0x20001235;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(state.reg.pc, 0x20001234, "BLX must clear bit 0");
+    assert_eq!(state.reg.lr, RUNNER_RAM_BASE + 3, "BLX LR == (PC + 2) | 1");
+}
+
+/// Deterministic B uncond forward: imm11 = 4 → branch to PC + 4 + 8 = PC + 12.
+#[test]
+fn b_uncond_forward_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // B #4 → 0xE000 | 4 = 0xE004
+    bus.write16(&(), RUNNER_RAM_BASE, 0xE004).unwrap();
+    let mut state = init_rp2040_state();
+    let pc = state.reg.pc;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(state.reg.pc, pc + 4 + 8);
+}
+
+/// Deterministic B uncond backward: imm11 = 0x7FF (= -1 in 11-bit signed)
+/// → branch to PC + 4 - 2 = PC + 2.
+#[test]
+fn b_uncond_backward_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // B #-2 → 0xE000 | 0x7FF = 0xE7FF
+    bus.write16(&(), RUNNER_RAM_BASE, 0xE7FF).unwrap();
+    let mut state = init_rp2040_state();
+    let pc = state.reg.pc;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(state.reg.pc, pc + 2);
 }

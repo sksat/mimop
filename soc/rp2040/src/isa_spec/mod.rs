@@ -29,6 +29,7 @@ pub const FLAG_C: u8 = 2;
 pub const FLAG_V: u8 = 3;
 
 mod barriers;
+mod branch;
 mod data_processing;
 mod extend_reverse;
 mod high_reg;
@@ -39,6 +40,7 @@ mod sp_relative;
 mod system_hint;
 
 pub use barriers::*;
+pub use branch::*;
 pub use data_processing::*;
 pub use extend_reverse::*;
 pub use high_reg::*;
