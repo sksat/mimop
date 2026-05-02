@@ -5,7 +5,8 @@
 //! - [`data_processing`] — register-form data processing (ADDS_REG3..MULS)
 //! - [`shift_add_imm`]   — immediate-form shifts + 3-bit immediate add/sub
 //! - [`imm8`]             — 8-bit immediate MOV/CMP/ADD/SUB
-//! - [`load_store`]       — memory load/store (LDR/STR/LDRB/STRB/LDRH/STRH)
+//! - [`load_store_imm`]   — immediate-offset load/store (LDR/STR/LDRB/STRB/LDRH/STRH imm5, LDR literal, LDR/STR SP-relative)
+//! - [`load_store_reg`]   — register-offset load/store (LDR/STR/LDRB/STRB/LDRH/STRH/LDRSB/LDRSH reg)
 //! - [`extend_reverse`]   — sign/zero extend + byte reverse (SXTB/SXTH/UXTB/UXTH/REV/REV16/REVSH)
 //!
 //! Shared helpers ([`setup_reg3`], [`setup_reg2`], [`execute_thumb16`]) live
@@ -34,7 +35,8 @@ mod data_processing;
 mod extend_reverse;
 mod high_reg;
 mod imm8;
-mod load_store;
+mod load_store_imm;
+mod load_store_reg;
 mod multi_reg;
 mod shift_add_imm;
 mod sp_relative;
@@ -46,7 +48,8 @@ pub use data_processing::*;
 pub use extend_reverse::*;
 pub use high_reg::*;
 pub use imm8::*;
-pub use load_store::*;
+pub use load_store_imm::*;
+pub use load_store_reg::*;
 pub use multi_reg::*;
 pub use shift_add_imm::*;
 pub use sp_relative::*;
