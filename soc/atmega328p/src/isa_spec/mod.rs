@@ -1,0 +1,332 @@
+//! Phase S-0 hand-coded sample: ATmega328P AVR `ADD Rd, Rr` spec.
+//!
+//! This file is a Phase S-0 deliverable (DESIGN.md §13.7 / §17 B).
+//! AVR ADD is the *critical* sample: it stress-tests whether the
+//! `InstructionSpec<S>` IR can express an ISA whose execute contract is
+//! fundamentally different from Cortex-M (see DESIGN.md §13.7
+//! "Bus 抽象化と execute 規約差" for the full diff).
+//!
+//! # What this spec proves
+//!
+//! 1. **Split encoded operand**: AVR ADD's second register `r` lives in
+//!    bit 9 and bits `[3:0]`, non-contiguous. The IR's `OperandField.bits:
+//!    &[BitRange]` representation expresses this directly.
+//! 2. **Caller-side fetch+decode+PC-advance**: AVR's `execute()` expects
+//!    the caller to have already fetched the instruction word, decoded
+//!    it, and advanced `cpu.pc`. The Layer 1 IR's `ExecuteFn<S>` can
+//!    wrap that entire sequence by choosing `S = AvrTestState` —
+//!    a SoC-local wrapper containing `AvrCpuState` + a fixed-size flash
+//!    buffer. The real `execute()` hot path is not modified.
+//! 3. **Flag-rich properties**: ADD updates H/C/N/Z/V/S (6 flags). The IR
+//!    handles arbitrarily many `Property<S>` entries.
+//!
+//! # What this spec does NOT cover (deferred to S-1 or later)
+//!
+//! - The bus / flash sync dance (`reg_shadow`, `clear_dirty`, `reg_dirty`)
+//!   that `Atmega328pSystem::step_one` performs around `execute()`. For
+//!   ADD this is a no-op because ADD touches neither I/O nor flash, so
+//!   the simplified adapter below is correct.
+//! - Multi-word instructions. ADD is 1 word (16 bits).
+//! - Skip semantics. ADD never sets `skip_next`.
+
+pub(super) use essiun_core::bus::MockBus;
+pub(super) use essiun_core::isa_spec::{
+    BitRange, Encoding, InstructionSpec, OperandDef, OperandField, OperandKind, PropFailure,
+    Property, PropertyCheck,
+    bv::{add_with_carry_u8, half_borrow_sub_u8, half_carry_add_u8, nz_u8, sub_with_borrow_u8},
+};
+
+pub(super) use crate::bus::{Atmega328pBus, AvrBusCtx};
+pub(super) use crate::cpu::decode::{Decoded, decode};
+pub(super) use crate::cpu::execute::execute;
+pub(super) use crate::cpu::state::{
+    AvrCpuState, SREG_C, SREG_H, SREG_I, SREG_N, SREG_S, SREG_T, SREG_V, SREG_Z,
+};
+
+mod arith;
+mod compare;
+mod logic;
+mod mov;
+mod system;
+
+pub use arith::*;
+pub use compare::*;
+pub use logic::*;
+pub use mov::*;
+pub use system::*;
+
+// ---------------------------------------------------------------------------
+// AvrTestState: SoC-chosen `S` that wraps CpuState + flash + bus
+// ---------------------------------------------------------------------------
+
+/// AVR-side Layer 1 state: pairs [`AvrCpuState`] with a fixed-size flash
+/// buffer.
+///
+/// This is the `S` type parameter for AVR's [`InstructionSpec<S>`]. It
+/// exists because AVR's `execute()` takes `flash: &[u8]`, which doesn't
+/// fit into the simple `(state, mock_bus)` shape used by RP2040/RP2350.
+/// Wrapping the flash inside `S` keeps the hot path `execute()` untouched
+/// and leaves the IR ISA-neutral.
+///
+/// The flash is deliberately small (16 bytes = 8 AVR instruction words,
+/// enough for any 1-2 word instruction plus padding). No heap allocation.
+///
+/// The AVR data bus ([`Atmega328pBus`]) is constructed fresh inside the
+/// execute adapter because it does not implement `Debug` / `Clone` and we
+/// do not want to touch the hot-path type to derive them. The runner
+/// overhead is paid only during Layer 1 test runs.
+#[derive(Debug, Clone)]
+pub struct AvrTestState {
+    pub cpu: AvrCpuState,
+    pub flash: [u8; 16],
+}
+
+impl AvrTestState {
+    pub fn new() -> Self {
+        Self {
+            cpu: AvrCpuState::new(),
+            flash: [0u8; 16],
+        }
+    }
+}
+
+impl Default for AvrTestState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CpuSnapshot impl for PropertyCheck evaluation (runner-only)
+// ---------------------------------------------------------------------------
+
+impl essiun_core::isa_spec::CpuSnapshot for AvrTestState {
+    fn pc_byte_addr(&self) -> u64 {
+        self.cpu.pc as u64 * 2
+    }
+
+    fn gpr(&self, index: usize) -> Option<u64> {
+        if index < 32 {
+            Some(self.cpu.r[index] as u64)
+        } else {
+            None
+        }
+    }
+
+    fn flag(&self, id: u8) -> Option<bool> {
+        if id < 8 {
+            Some(self.cpu.flag(id))
+        } else {
+            None
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Shared setup / execute helpers for the `<opcode> Rd, Rr` family
+// ---------------------------------------------------------------------------
+//
+// AVR ADD / SUB / AND / OR / EOR / MOV / CP / ... all share the same
+// instruction layout: `<base> | r[4]<<9 | d[4:0]<<4 | r[3:0]`. The only
+// difference across specs is the base word. The two helpers below
+// factor the common setup (encoding assembly + register file init) and
+// execute (fetch + decode + PC advance + execute + register writeback)
+// so each per-spec adapter shrinks to a 3-line wrapper.
+//
+// Per-spec setup wrappers are still required because `SetupFn<S>` is a
+// 3-argument fn pointer and Rust's stable language does not let us bake
+// a `const BASE: u16` into a fn pointer. Each wrapper passes its base
+// to [`avr_setup_rd_rr`].
+//
+// Execute, on the other hand, takes no spec-specific parameters, so all
+// specs share a single [`avr_execute_rd_rr`] fn pointer.
+//
+// `operands` layout (matches every `<opcode> Rd, Rr` spec):
+//   `[0]` d: destination register index (5 bits, 0..32)
+//   `[1]` r: source register index (5 bits, 0..32)
+//   `[2]` init_Rd: initial value of Rd (u8)
+//   `[3]` init_Rr: initial value of Rr (u8; ignored if d == r)
+
+/// Common setup for every AVR two-register instruction: assemble the
+/// encoded word from `(base, d, r)`, drop it into `state.flash[0..2]`,
+/// reset the PC to 0, and seed `r[d]` / `r[r]` with the environment
+/// operands. Callers are per-spec wrappers that pass their base word.
+///
+/// Aliasing case (`d == r`): the second register write is skipped so
+/// `r[d]` stays at `init_rd`. Properties then observe
+/// `expected = op(init_rd, init_rd)` and the impl computes the same;
+/// both give identical observable state regardless of opcode. RP2040's
+/// `setup_reg3` uses an equivalent "unconditional last-write-wins"
+/// idiom — the two ISAs differ in style but converge on identical
+/// post-setup state.
+pub(super) fn avr_setup_rd_rr(state: &mut AvrTestState, ops: &[u64], base: u16) {
+    let d = ops[0] as u8;
+    let r = ops[1] as u8;
+    let init_rd = ops[2] as u8;
+    let init_rr = ops[3] as u8;
+
+    // Encode `<base> | r[4]<<9 | d[4:0]<<4 | r[3:0]`.
+    let word: u16 = base
+        | ((r as u16 & 0x10) << 5)     // r[4] → bit 9
+        | ((d as u16 & 0x1F) << 4)     // d[4:0] → bits [8:4]
+        | (r as u16 & 0x0F); // r[3:0] → bits [3:0]
+
+    state.flash[0..2].copy_from_slice(&word.to_le_bytes());
+    state.cpu.pc = 0;
+    state.cpu.r[d as usize] = init_rd;
+    if d != r {
+        state.cpu.r[r as usize] = init_rr;
+    }
+}
+
+/// Common execute for every AVR two-register instruction: fetch +
+/// decode the word at `state.cpu.pc`, advance PC per AVR's caller-side
+/// contract, build a fresh [`Atmega328pBus`] mirror of `state.cpu.r`,
+/// call the real [`crate::cpu::execute::execute`], then write back any
+/// bus-dirty registers into `state.cpu.r[]`.
+///
+/// Safe to share across specs because none of the currently-covered
+/// ADD/SUB/AND/OR/EOR/MOV/CP/... family touches the data bus in a way
+/// that differs per opcode: they all decode via the same `decode()`
+/// dispatch and the bus write-back path is opcode-agnostic. A future
+/// spec that needs specialized post-execute handling (e.g., LPM which
+/// reads from flash) would introduce its own execute adapter.
+pub(super) fn avr_execute_rd_rr(state: &mut AvrTestState, _mock_bus: &mut MockBus) {
+    let pc = state.cpu.pc as usize;
+    let word1 = u16::from_le_bytes([state.flash[pc * 2], state.flash[pc * 2 + 1]]);
+    let word2 = if pc * 2 + 3 < state.flash.len() {
+        u16::from_le_bytes([state.flash[pc * 2 + 2], state.flash[pc * 2 + 3]])
+    } else {
+        0
+    };
+
+    let Decoded { insn, words } = decode(word1, word2);
+
+    // AVR contract: advance PC before execute.
+    state.cpu.pc += words as u32;
+
+    // Construct a fresh AVR data bus (see AvrTestState docs for why we
+    // don't keep it in the state type).
+    let mut avr_bus = Atmega328pBus::new();
+    avr_bus.reg_shadow = state.cpu.r;
+    avr_bus.clear_dirty();
+
+    execute(&mut state.cpu, &mut avr_bus, &AvrBusCtx, &state.flash, insn)
+        .expect("execute should succeed on well-formed AVR Rd,Rr instruction");
+
+    // Write back bus-touched registers. ADD/SUB/AND don't use this path
+    // but the contract is kept honest for specs that will.
+    for i in 0..32 {
+        if avr_bus.reg_dirty[i] {
+            state.cpu.r[i] = avr_bus.reg_shadow[i];
+        }
+    }
+}
+
+/// Shared 4-operand layout for non-carry AVR `<opcode> Rd, Rr` specs:
+/// `[d, r, init_Rd, init_Rr]`. ADC/SBC/CPC use [`AVR_CARRY_OPERANDS`]
+/// instead (5 operands, with `init_CZ`).
+pub(super) const AVR_RD_RR_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "r",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_Rr",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+pub(super) const AVR_CARRY_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "r",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_Rr",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        // bit 0 = init_C, bit 1 = init_Z (independent polarities)
+        name: "init_CZ",
+        kind: OperandKind::Immediate { min: 0, max: 0x3 },
+    },
+];
+
+/// Shared encoding fields for all `<opcode> Rd, Rr` AVR specs:
+/// `d[4:0]` at bits[8:4] (contiguous), `r[4]` at bit 9 + `r[3:0]` at
+/// bits[3:0] (split, MSB-first).
+pub(super) const AVR_RD_RR_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "d",
+        bits: &[BitRange { lsb: 4, width: 5 }],
+    },
+    OperandField {
+        name: "r",
+        bits: &[BitRange { lsb: 9, width: 1 }, BitRange { lsb: 0, width: 4 }],
+    },
+];
+
+/// Setup for ADC/SBC/CPC. Builds on `avr_setup_rd_rr` with an extra
+/// step: seeds `SREG.C` from the env operand `init_C` so the carry-in
+/// is exercised in both polarities. Operand layout:
+///   `[0]` d, `[1]` r, `[2]` init_Rd, `[3]` init_Rr, `[4]` init_C (0/1)
+pub(super) fn avr_setup_carry_rd_rr(state: &mut AvrTestState, ops: &[u64], base: u16) {
+    avr_setup_rd_rr(state, ops, base);
+    let init_c = ops[4] != 0;
+    state.cpu.set_flag(SREG_C, init_c);
+    // Also seed pre.Z to a known polarity (alternating with init_C bit)
+    // so the Z-preserve check exercises both pre.Z = true and false.
+    // Since we have only 1 boolean operand for both seeds, use the LSB
+    // for C and bit 1 of init_C for Z. To keep coverage clean, the
+    // operand domain is 0..=3 (2 independent bits).
+    let init_z = (ops[4] & 0x2) != 0;
+    state.cpu.set_flag(SREG_Z, init_z);
+}
+
+/// S flag **consistency** check shared across every flag-updating AVR
+/// spec: verifies that `post.S == post.N XOR post.V` as required by AVR ISA
+/// (S is always defined as N⊕V for every flag-updating instruction).
+///
+/// **Note**: this property is a post-state consistency check, not a
+/// forall reference comparison. If the emulator miscalculates both N
+/// and V symmetrically, this check will not catch the error. The
+/// per-flag N / V properties (which *do* compare against the
+/// `bv::add_with_carry_u8` / `sub_with_borrow_u8` reference) catch that
+/// case. Together they ensure both individual flag correctness and S
+/// consistency.
+pub(super) fn prop_avr_carry_s(
+    _pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    let expected = post.cpu.flag(SREG_N) ^ post.cpu.flag(SREG_V);
+    if post.cpu.flag(SREG_S) == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR S flag mismatch (S != N XOR V)"))
+    }
+}
+
+/// Derive a deterministic per-register byte from a 32-bit salt.
+pub(super) fn derive_avr_reg_byte(salt: u32, idx: u8) -> u8 {
+    salt.wrapping_mul(0x9E37_79B1)
+        .wrapping_add(idx as u32 * 31)
+        .rotate_left(idx as u32 & 0x1F) as u8
+}
