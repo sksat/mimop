@@ -23,12 +23,12 @@ use essiun_rp2040::cpu::state::CpuState;
 use essiun_rp2040::isa_spec::{
     ADCS, ADD_REG_HIGH, ADD_SP_IMM8, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ADJUST_SP_ADD, ADJUST_SP_SUB,
     ADR, ANDS, ASRS, ASRS_IMM5, B_COND, B_UNCOND, BICS, BL, BLX, BX, CMN, CMP, CMP_IMM8,
-    CMP_REG_HIGH, CPSID, CPSIE, DMB, DSB, EORS, ISB, LDR_IMM5, LDR_LITERAL, LDR_REG, LDR_SP_IMM8,
-    LDRB_IMM5, LDRB_REG, LDRH_IMM5, LDRH_REG, LDRSB_REG, LDRSH_REG, LSLS, LSLS_IMM5, LSRS,
-    LSRS_IMM5, MOV_REG_HIGH, MOVS_IMM8, MULS, MVNS, NOP, ORRS, POP, POP_PC, PUSH,
+    CMP_REG_HIGH, CPSID, CPSIE, DMB, DSB, EORS, ISB, LDM, LDR_IMM5, LDR_LITERAL, LDR_REG,
+    LDR_SP_IMM8, LDRB_IMM5, LDRB_REG, LDRH_IMM5, LDRH_REG, LDRSB_REG, LDRSH_REG, LSLS, LSLS_IMM5,
+    LSRS, LSRS_IMM5, MOV_REG_HIGH, MOVS_IMM8, MULS, MVNS, NOP, ORRS, POP, POP_PC, PUSH,
     PUSH_BUS_PROPERTIES, PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS, RSBS, SBCS, SEV,
-    STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES, STR_SP_IMM8,
-    STR_SP_IMM8_BUS_PROPERTIES, STRB_IMM5, STRB_IMM5_BUS_PROPERTIES, STRB_REG,
+    STM, STM_BUS_PROPERTIES, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES,
+    STR_SP_IMM8, STR_SP_IMM8_BUS_PROPERTIES, STRB_IMM5, STRB_IMM5_BUS_PROPERTIES, STRB_REG,
     STRB_REG_BUS_PROPERTIES, STRH_IMM5, STRH_IMM5_BUS_PROPERTIES, STRH_REG,
     STRH_REG_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SXTB, SXTH, TST, UXTB, UXTH, WFE,
     YIELD,
@@ -2415,4 +2415,116 @@ fn pop_pc_with_one_reg_deterministic() {
     assert_eq!(state.reg.r[0], 0x1234_5678);
     assert_eq!(state.reg.pc, 0x2000_3000, "PC = stacked & !1");
     assert_eq!(state.reg.sp_main, initial_sp + 8, "SP += 4 * 2");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 27 — Thumb-16 LDM / STM
+// ---------------------------------------------------------------------------
+
+#[test]
+fn ldm_spec_validates() {
+    let errors = spec_validator::validate(&LDM);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn ldm_runner_512_cases() {
+    run_with(&LDM, RunConfig { cases: 512 }, init_rp2040_state)
+        .expect("LDM should pass 512 random iterations");
+}
+
+#[test]
+fn stm_spec_validates() {
+    let errors = spec_validator::validate(&STM);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn stm_runner_512_cases() {
+    run_with_bus(
+        &STM,
+        STM_BUS_PROPERTIES,
+        RunConfig { cases: 512 },
+        init_rp2040_state,
+    )
+    .expect("STM should pass 512 random iterations");
+}
+
+/// Deterministic LDM with Rn ∉ list: writeback applies.
+#[test]
+fn ldm_writeback_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // LDM r4!, {r0, r1} → 0xC800 | (4 << 8) | 0x03 = 0xCC03
+    let word: u16 = 0xC800 | (4 << 8) | 0x03;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let base = RUNNER_RAM_BASE + 0x2000;
+    bus.write32(&(), base, 0xAAAA_0000).unwrap();
+    bus.write32(&(), base + 4, 0xBBBB_0001).unwrap();
+    let mut state = init_rp2040_state();
+    state.reg.r[4] = base;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(state.reg.r[0], 0xAAAA_0000);
+    assert_eq!(state.reg.r[1], 0xBBBB_0001);
+    assert_eq!(state.reg.r[4], base + 8, "writeback: r[Rn] += 4 * 2");
+}
+
+/// Deterministic LDM with Rn ∈ list: writeback suppressed; r[Rn]
+/// receives the loaded value at its own slot.
+#[test]
+fn ldm_rn_in_list_no_writeback_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // LDM r2!, {r0, r2, r5} → list = 0x25, Rn = 2 → 0xC800 | (2 << 8) | 0x25 = 0xCA25
+    let word: u16 = 0xC800 | (2 << 8) | 0x25;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let base = RUNNER_RAM_BASE + 0x2000;
+    bus.write32(&(), base, 0x1111_0000).unwrap(); // slot 0 -> r0
+    bus.write32(&(), base + 4, 0x2222_0001).unwrap(); // slot 1 -> r2
+    bus.write32(&(), base + 8, 0x5555_0002).unwrap(); // slot 2 -> r5
+    let mut state = init_rp2040_state();
+    state.reg.r[2] = base;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(state.reg.r[0], 0x1111_0000);
+    assert_eq!(state.reg.r[2], 0x2222_0001, "r[Rn] = loaded slot value");
+    assert_eq!(state.reg.r[5], 0x5555_0002);
+}
+
+/// Deterministic STM with Rn ∉ list: each register stored at the
+/// expected slot, writeback applied.
+#[test]
+fn stm_writeback_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // STM r4!, {r0, r1, r3} → list = 0x0B, Rn = 4 → 0xC000 | (4 << 8) | 0x0B = 0xC40B
+    let word: u16 = 0xC000 | (4 << 8) | 0x0B;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let base = RUNNER_RAM_BASE + 0x2000;
+    let mut state = init_rp2040_state();
+    state.reg.r[4] = base;
+    state.reg.r[0] = 0xA0A0_A0A0;
+    state.reg.r[1] = 0xB1B1_B1B1;
+    state.reg.r[3] = 0xD3D3_D3D3;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(bus.peek_u32(base), 0xA0A0_A0A0, "r0 at slot 0");
+    assert_eq!(bus.peek_u32(base + 4), 0xB1B1_B1B1, "r1 at slot 1");
+    assert_eq!(bus.peek_u32(base + 8), 0xD3D3_D3D3, "r3 at slot 2");
+    assert_eq!(state.reg.r[4], base + 12, "writeback");
+}
+
+/// Deterministic STM with Rn ∈ list at the lowest position: the
+/// stored value at that slot is the original Rn value (= base
+/// address), since RP2040 reads each register at iteration time.
+#[test]
+fn stm_rn_in_list_at_lowest_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // STM r0!, {r0, r2} → list = 0x05, Rn = 0 → 0xC005
+    #[allow(clippy::identity_op)]
+    let word: u16 = 0xC000 | (0 << 8) | 0x05;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let base = RUNNER_RAM_BASE + 0x2000;
+    let mut state = init_rp2040_state();
+    state.reg.r[0] = base;
+    state.reg.r[2] = 0x2222_2222;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(bus.peek_u32(base), base, "r0 stored = base address");
+    assert_eq!(bus.peek_u32(base + 4), 0x2222_2222, "r2 at slot 1");
+    assert_eq!(state.reg.r[0], base + 8, "writeback");
 }
