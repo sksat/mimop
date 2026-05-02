@@ -324,3 +324,289 @@ pub const B_UNCOND: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: B_UNCOND_PROPERTIES,
 };
+
+// === B<cond> (T1 conditional) ===
+//
+// Encoding: `1101 cond[3:0] imm8[7:0]` → base 0xD000.
+// cond ∈ 0..=13 (the 14 standard ARM condition codes; cond=14 (AL) is
+// permanently undefined in this slot, cond=15 (NV) decodes to SVC).
+//
+// Operation:
+//   taken = eval_condition(cond, pre.apsr)
+//   PC    = if taken { pre.PC + 4 + sign_extend(imm8, 8) * 2 }
+//           else      { pre.PC + 2 }
+//
+// Env operands `init_{n,z,c,v}` drive APSR pre-state across both
+// polarities so the condition evaluation is exercised in both
+// taken-yes and taken-no branches.
+
+const B_COND_OP_COND: usize = 0;
+const B_COND_OP_IMM8: usize = 1;
+const B_COND_OP_INIT_N: usize = 2;
+const B_COND_OP_INIT_Z: usize = 3;
+const B_COND_OP_INIT_C: usize = 4;
+const B_COND_OP_INIT_V: usize = 5;
+
+const B_COND_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "cond",
+        bits: &[BitRange { lsb: 8, width: 4 }],
+    },
+    OperandField {
+        name: "imm8",
+        bits: &[BitRange { lsb: 0, width: 8 }],
+    },
+];
+
+const B_COND_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "cond",
+        kind: OperandKind::Immediate { min: 0, max: 13 },
+    },
+    OperandDef {
+        name: "imm8",
+        kind: OperandKind::Immediate { min: 0, max: 255 },
+    },
+    OperandDef {
+        name: "init_N",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+    OperandDef {
+        name: "init_Z",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+    OperandDef {
+        name: "init_C",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+    OperandDef {
+        name: "init_V",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+];
+
+fn setup_b_cond(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    state.reg.apsr.n = ops[B_COND_OP_INIT_N] != 0;
+    state.reg.apsr.z = ops[B_COND_OP_INIT_Z] != 0;
+    state.reg.apsr.c = ops[B_COND_OP_INIT_C] != 0;
+    state.reg.apsr.v = ops[B_COND_OP_INIT_V] != 0;
+}
+
+/// Mirrors the truth table in `cpu::execute::eval_condition` so the
+/// spec stays honest about each condition's APSR predicate.
+fn eval_cond(cond: u8, apsr: &crate::cpu::state::Apsr) -> bool {
+    match cond {
+        0b0000 => apsr.z,
+        0b0001 => !apsr.z,
+        0b0010 => apsr.c,
+        0b0011 => !apsr.c,
+        0b0100 => apsr.n,
+        0b0101 => !apsr.n,
+        0b0110 => apsr.v,
+        0b0111 => !apsr.v,
+        0b1000 => apsr.c && !apsr.z,
+        0b1001 => !apsr.c || apsr.z,
+        0b1010 => apsr.n == apsr.v,
+        0b1011 => apsr.n != apsr.v,
+        0b1100 => !apsr.z && (apsr.n == apsr.v),
+        0b1101 => apsr.z || (apsr.n != apsr.v),
+        _ => unreachable!("cond ∈ [0, 13]"),
+    }
+}
+
+fn prop_b_cond_pc(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let cond = ops[B_COND_OP_COND] as u8;
+    let imm8 = ops[B_COND_OP_IMM8] as u32;
+    let taken = eval_cond(cond, &pre.reg.apsr);
+    let expected = if taken {
+        let offset = sign_extend_to_u32(imm8, 8) << 1;
+        pre.reg.pc.wrapping_add(4).wrapping_add(offset)
+    } else {
+        pre.reg.pc.wrapping_add(2)
+    };
+    if post.reg.pc == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "B<cond> PC mismatch (taken/not-taken target)",
+        ))
+    }
+}
+
+const B_COND_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "PC matches taken/not-taken target",
+        check: PropertyCheck::Custom(prop_b_cond_pc),
+    },
+    Property {
+        name: "all GPRs unchanged",
+        check: PropertyCheck::Custom(prop_all_gpr_unchanged),
+    },
+    Property {
+        name: "LR unchanged",
+        check: PropertyCheck::Custom(prop_lr_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_sp_both_banks_unchanged),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+];
+
+pub const B_COND: InstructionSpec<CpuState> = InstructionSpec {
+    name: "B<cond> (Thumb-16, T1)",
+    encoding: Encoding {
+        base: 0x0000_D000,
+        width: 2,
+        operand_fields: B_COND_FIELDS,
+    },
+    operands: B_COND_OPERANDS,
+    setup: setup_b_cond,
+    execute: execute_thumb16,
+    properties: B_COND_PROPERTIES,
+};
+
+// === BL label (Thumb-2, T1) ===
+//
+// Ported from soc/rp2350/src/isa_spec.rs. Encoding:
+//   hw1: 11110 S imm10        (bits [15:11]=11110, bit [10]=S, [9:0]=imm10)
+//   hw2: 11 J1 1 J2 imm11     (bits [15:14]=11, bit [13]=J1, bit [12]=1
+//                              (distinguishes BL from B.W T4),
+//                              bit [11]=J2, [10:0]=imm11)
+//
+// In the u32 word `(hw2 << 16) | hw1`:
+//   base = 0xD000_F000 (all variable bits zero)
+//
+// Operation:
+//   LR = (pre.PC + 4) | 1
+//   PC = pre.PC + 4 + sign_extend25(S:I1:I2:imm10:imm11:'0')
+//   where I1 = !(J1 XOR S), I2 = !(J2 XOR S).
+//
+// The single 24-bit operand is the raw on-the-wire `S:J1:J2:imm10:imm11`
+// pattern. The property mirrors the decoder's offset formula.
+
+/// Reference: raw `S:J1:J2:imm10:imm11` (24-bit MSB-first) → signed
+/// branch offset in bytes. Mirrors the formula in cpu::decode for BL T1.
+const fn bl_offset_from_encoded(encoded: u32) -> i32 {
+    let s = (encoded >> 23) & 1;
+    let j1 = (encoded >> 22) & 1;
+    let j2 = (encoded >> 21) & 1;
+    let imm10 = (encoded >> 11) & 0x3FF;
+    let imm11 = encoded & 0x7FF;
+    let i1 = (!(j1 ^ s)) & 1;
+    let i2 = (!(j2 ^ s)) & 1;
+    let imm25 = (s << 24) | (i1 << 23) | (i2 << 22) | (imm10 << 12) | (imm11 << 1);
+    let shift = 32 - 25;
+    ((imm25 << shift) as i32) >> shift
+}
+
+fn setup_bl(_state: &mut CpuState, _bus: &mut MockBus, _ops: &[u64]) {}
+
+fn prop_bl_lr(pre: &CpuState, post: &CpuState, _ops: &[u64]) -> Result<(), PropFailure> {
+    let expected = pre.reg.pc.wrapping_add(4) | 1;
+    if post.reg.lr == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "BL LR != (pre.PC + 4) | 1 (link to next Thumb instruction)",
+        ))
+    }
+}
+
+fn prop_bl_pc(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let encoded = ops[0] as u32;
+    let offset = bl_offset_from_encoded(encoded);
+    let expected = pre.reg.pc.wrapping_add(4).wrapping_add(offset as u32);
+    if post.reg.pc == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "BL PC target mismatch against reference decoder",
+        ))
+    }
+}
+
+const BL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "PC == pre.PC + 4 + sign_extend25(S:I1:I2:imm10:imm11:0)",
+        check: PropertyCheck::Custom(prop_bl_pc),
+    },
+    Property {
+        name: "LR == (pre.PC + 4) | 1",
+        check: PropertyCheck::Custom(prop_bl_lr),
+    },
+    Property {
+        name: "all GPRs unchanged",
+        check: PropertyCheck::Custom(prop_all_gpr_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_sp_both_banks_unchanged),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+];
+
+pub const BL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "BL (Thumb-2, T1)",
+    encoding: Encoding {
+        base: 0xD000_F000,
+        width: 4,
+        // 24-bit operand `S:J1:J2:imm10:imm11` distributed MSB-first
+        // across five slices of the u32 instruction word:
+        //   v[23]    = S      → u32 bit 10 (hw1 bit 10)
+        //   v[22]    = J1     → u32 bit 29 (hw2 bit 13)
+        //   v[21]    = J2     → u32 bit 27 (hw2 bit 11)
+        //   v[20:11] = imm10  → u32 bits [9:0]  (hw1 bits [9:0])
+        //   v[10:0]  = imm11  → u32 bits [26:16] (hw2 bits [10:0])
+        operand_fields: &[OperandField {
+            name: "encoded_imm",
+            bits: &[
+                BitRange { lsb: 10, width: 1 },
+                BitRange { lsb: 29, width: 1 },
+                BitRange { lsb: 27, width: 1 },
+                BitRange { lsb: 0, width: 10 },
+                BitRange { lsb: 16, width: 11 },
+            ],
+        }],
+    },
+    operands: &[OperandDef {
+        name: "encoded_imm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: 0xFF_FFFF,
+        },
+    }],
+    setup: setup_bl,
+    execute: execute_thumb16,
+    properties: BL_PROPERTIES,
+};
