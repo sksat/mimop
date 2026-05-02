@@ -1236,3 +1236,480 @@ pub const AVR_CP: InstructionSpec<AvrTestState> = InstructionSpec {
     execute: avr_execute_rd_rr,
     properties: AVR_CP_PROPERTIES,
 };
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 28 — AVR carry-aware Rd, Rr family (ADC / SBC / CPC)
+// ---------------------------------------------------------------------------
+//
+// Three carry-aware variants of the existing ADD / SUB / CP specs.
+// They share encoding (`<base> | r[4]<<9 | d[4:0]<<4 | r[3:0]`) and
+// the `[d, r, init_Rd, init_Rr]` operand layout, plus add a 4th env
+// operand `init_C` so the carry-in / borrow-in is exercised across
+// both polarities.
+//
+// | Mnemonic | Base   | Operation                | Z flag semantics       |
+// |----------|--------|--------------------------|------------------------|
+// | ADC      | 0x1C00 | r[d] = r[d] + r[r] + C   | only cleared (chain)   |
+// | SBC      | 0x0800 | r[d] = r[d] - r[r] - C   | only cleared (chain)   |
+// | CPC      | 0x0400 | flags from r[d] - r[r] - C; no register write | only cleared (chain) |
+//
+// ## Z flag "preserve" semantics
+//
+// Multi-byte arithmetic chains use these instructions to propagate
+// carry/borrow across bytes. To keep the chain's overall Z meaningful,
+// AVR specifies:
+//
+//     Z_post = if result == 0 { Z_pre } else { false }
+//
+// The spec encodes this directly via a Custom property that reads
+// `pre.cpu.flag(SREG_Z)`.
+
+/// Setup for ADC/SBC/CPC. Builds on `avr_setup_rd_rr` with an extra
+/// step: seeds `SREG.C` from the env operand `init_C` so the carry-in
+/// is exercised in both polarities. Operand layout:
+///   `[0]` d, `[1]` r, `[2]` init_Rd, `[3]` init_Rr, `[4]` init_C (0/1)
+fn avr_setup_carry_rd_rr(state: &mut AvrTestState, ops: &[u64], base: u16) {
+    avr_setup_rd_rr(state, ops, base);
+    let init_c = ops[4] != 0;
+    state.cpu.set_flag(SREG_C, init_c);
+    // Also seed pre.Z to a known polarity (alternating with init_C bit)
+    // so the Z-preserve check exercises both pre.Z = true and false.
+    // Since we have only 1 boolean operand for both seeds, use the LSB
+    // for C and bit 1 of init_C for Z. To keep coverage clean, the
+    // operand domain is 0..=3 (2 independent bits).
+    let init_z = (ops[4] & 0x2) != 0;
+    state.cpu.set_flag(SREG_Z, init_z);
+}
+
+const AVR_CARRY_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "r",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_Rr",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        // bit 0 = init_C, bit 1 = init_Z (independent polarities)
+        name: "init_CZ",
+        kind: OperandKind::Immediate { min: 0, max: 0x3 },
+    },
+];
+
+/// Shared encoding fields for all `<opcode> Rd, Rr` AVR specs. (Same
+/// layout as AVR_ADD_ENCODING.operand_fields.)
+const AVR_RD_RR_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "d",
+        bits: &[BitRange { lsb: 4, width: 5 }],
+    },
+    OperandField {
+        name: "r",
+        bits: &[BitRange { lsb: 9, width: 1 }, BitRange { lsb: 0, width: 4 }],
+    },
+];
+
+// ===== ADC =====
+
+fn setup_avr_adc(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    avr_setup_carry_rd_rr(state, ops, 0x1C00);
+}
+
+/// ADC `r[d] = pre.r[d] + pre.r[r] + pre.C` (mod 256). Custom because
+/// the carry-in is read from `pre.cpu.flag(SREG_C)`, not an encoded
+/// operand position the typed `RegEq.expected` closure could see
+/// without state access.
+fn prop_avr_adc_result(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let c_in = pre.cpu.flag(SREG_C);
+    let (expected, _, _) = add_with_carry_u8(pre.cpu.r[d], pre.cpu.r[r], c_in);
+    if post.cpu.r[d] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR ADC result mismatch"))
+    }
+}
+
+fn prop_avr_adc_n(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let (result, _, _) = add_with_carry_u8(pre.cpu.r[d], pre.cpu.r[r], pre.cpu.flag(SREG_C));
+    let (n, _) = nz_u8(result);
+    if post.cpu.flag(SREG_N) == n {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR ADC N flag mismatch"))
+    }
+}
+
+fn prop_avr_adc_z_preserve(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let (result, _, _) = add_with_carry_u8(pre.cpu.r[d], pre.cpu.r[r], pre.cpu.flag(SREG_C));
+    let expected = if result == 0 {
+        pre.cpu.flag(SREG_Z)
+    } else {
+        false
+    };
+    if post.cpu.flag(SREG_Z) == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "AVR ADC Z mismatch (Z_post must be Z_pre when result==0, else false)",
+        ))
+    }
+}
+
+fn prop_avr_adc_c(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let (_, carry, _) = add_with_carry_u8(pre.cpu.r[d], pre.cpu.r[r], pre.cpu.flag(SREG_C));
+    if post.cpu.flag(SREG_C) == carry {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR ADC C flag mismatch"))
+    }
+}
+
+fn prop_avr_adc_v(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let (_, _, overflow) = add_with_carry_u8(pre.cpu.r[d], pre.cpu.r[r], pre.cpu.flag(SREG_C));
+    if post.cpu.flag(SREG_V) == overflow {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR ADC V flag mismatch"))
+    }
+}
+
+fn prop_avr_adc_h(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let rd = pre.cpu.r[d];
+    let rr = pre.cpu.r[r];
+    let (result, _, _) = add_with_carry_u8(rd, rr, pre.cpu.flag(SREG_C));
+    let expected = half_carry_add_u8(rd, rr, result);
+    if post.cpu.flag(SREG_H) == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR ADC H flag mismatch"))
+    }
+}
+
+fn prop_avr_carry_s(
+    _pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    let expected = post.cpu.flag(SREG_N) ^ post.cpu.flag(SREG_V);
+    if post.cpu.flag(SREG_S) == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR S flag mismatch (S != N XOR V)"))
+    }
+}
+
+const AVR_ADC_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "result == Rd + Rr + C (mod 256)",
+        check: PropertyCheck::Custom(prop_avr_adc_result),
+    },
+    Property {
+        name: "Z preserved when result == 0 (multi-byte chain)",
+        check: PropertyCheck::Custom(prop_avr_adc_z_preserve),
+    },
+    Property {
+        name: "N flag",
+        check: PropertyCheck::Custom(prop_avr_adc_n),
+    },
+    Property {
+        name: "C flag",
+        check: PropertyCheck::Custom(prop_avr_adc_c),
+    },
+    Property {
+        name: "V flag",
+        check: PropertyCheck::Custom(prop_avr_adc_v),
+    },
+    Property {
+        name: "H flag (half carry)",
+        check: PropertyCheck::Custom(prop_avr_adc_h),
+    },
+    Property {
+        name: "S flag (S == N XOR V)",
+        check: PropertyCheck::Custom(prop_avr_carry_s),
+    },
+    Property {
+        name: "T unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_T),
+    },
+    Property {
+        name: "I unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_I),
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+pub const AVR_ADC: InstructionSpec<AvrTestState> = InstructionSpec {
+    name: "AVR ADC (Rd, Rr)",
+    encoding: Encoding {
+        base: 0x0000_1C00,
+        width: 2,
+        operand_fields: AVR_RD_RR_FIELDS,
+    },
+    operands: AVR_CARRY_OPERANDS,
+    setup: setup_avr_adc,
+    execute: avr_execute_rd_rr,
+    properties: AVR_ADC_PROPERTIES,
+};
+
+// ===== SBC =====
+
+fn setup_avr_sbc(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    avr_setup_carry_rd_rr(state, ops, 0x0800);
+}
+
+fn prop_avr_sbc_result(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let c_in = pre.cpu.flag(SREG_C);
+    let (expected, _, _) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], c_in);
+    if post.cpu.r[d] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR SBC result mismatch"))
+    }
+}
+
+fn prop_avr_sbc_n(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let (result, _, _) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], pre.cpu.flag(SREG_C));
+    let (n, _) = nz_u8(result);
+    if post.cpu.flag(SREG_N) == n {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR SBC N flag mismatch"))
+    }
+}
+
+fn prop_avr_sbc_z_preserve(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let (result, _, _) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], pre.cpu.flag(SREG_C));
+    let expected = if result == 0 {
+        pre.cpu.flag(SREG_Z)
+    } else {
+        false
+    };
+    if post.cpu.flag(SREG_Z) == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "AVR SBC Z mismatch (Z_post must be Z_pre when result==0, else false)",
+        ))
+    }
+}
+
+fn prop_avr_sbc_c(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let (_, borrow, _) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], pre.cpu.flag(SREG_C));
+    if post.cpu.flag(SREG_C) == borrow {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR SBC C flag mismatch"))
+    }
+}
+
+fn prop_avr_sbc_v(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let (_, _, overflow) = sub_with_borrow_u8(pre.cpu.r[d], pre.cpu.r[r], pre.cpu.flag(SREG_C));
+    if post.cpu.flag(SREG_V) == overflow {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR SBC V flag mismatch"))
+    }
+}
+
+fn prop_avr_sbc_h(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    let r = ops[1] as usize;
+    let rd = pre.cpu.r[d];
+    let rr = pre.cpu.r[r];
+    let (result, _, _) = sub_with_borrow_u8(rd, rr, pre.cpu.flag(SREG_C));
+    let expected = half_borrow_sub_u8(rd, rr, result);
+    if post.cpu.flag(SREG_H) == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR SBC H flag mismatch"))
+    }
+}
+
+const AVR_SBC_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "result == Rd - Rr - C (mod 256)",
+        check: PropertyCheck::Custom(prop_avr_sbc_result),
+    },
+    Property {
+        name: "Z preserved when result == 0",
+        check: PropertyCheck::Custom(prop_avr_sbc_z_preserve),
+    },
+    Property {
+        name: "N flag",
+        check: PropertyCheck::Custom(prop_avr_sbc_n),
+    },
+    Property {
+        name: "C flag (borrow)",
+        check: PropertyCheck::Custom(prop_avr_sbc_c),
+    },
+    Property {
+        name: "V flag",
+        check: PropertyCheck::Custom(prop_avr_sbc_v),
+    },
+    Property {
+        name: "H flag (half borrow)",
+        check: PropertyCheck::Custom(prop_avr_sbc_h),
+    },
+    Property {
+        name: "S flag (S == N XOR V)",
+        check: PropertyCheck::Custom(prop_avr_carry_s),
+    },
+    Property {
+        name: "T unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_T),
+    },
+    Property {
+        name: "I unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_I),
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+pub const AVR_SBC: InstructionSpec<AvrTestState> = InstructionSpec {
+    name: "AVR SBC (Rd, Rr)",
+    encoding: Encoding {
+        base: 0x0000_0800,
+        width: 2,
+        operand_fields: AVR_RD_RR_FIELDS,
+    },
+    operands: AVR_CARRY_OPERANDS,
+    setup: setup_avr_sbc,
+    execute: avr_execute_rd_rr,
+    properties: AVR_SBC_PROPERTIES,
+};
+
+// ===== CPC =====
+//
+// Like SBC but no register writeback. Reuses the SBC reference flag
+// computations (borrow + half-borrow + N/Z/V/S) and adds a Custom
+// property that Rd is unchanged.
+
+fn setup_avr_cpc(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    avr_setup_carry_rd_rr(state, ops, 0x0400);
+}
+
+fn prop_avr_cpc_rd_unchanged(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let d = ops[0] as usize;
+    if pre.cpu.r[d] == post.cpu.r[d] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR CPC must not modify Rd"))
+    }
+}
+
+const AVR_CPC_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "Rd unchanged (no register writeback)",
+        check: PropertyCheck::Custom(prop_avr_cpc_rd_unchanged),
+    },
+    Property {
+        name: "Rr unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 1 },
+    },
+    Property {
+        name: "Z preserved when Rd - Rr - C == 0",
+        check: PropertyCheck::Custom(prop_avr_sbc_z_preserve),
+    },
+    Property {
+        name: "N flag",
+        check: PropertyCheck::Custom(prop_avr_sbc_n),
+    },
+    Property {
+        name: "C flag (borrow)",
+        check: PropertyCheck::Custom(prop_avr_sbc_c),
+    },
+    Property {
+        name: "V flag",
+        check: PropertyCheck::Custom(prop_avr_sbc_v),
+    },
+    Property {
+        name: "H flag (half borrow)",
+        check: PropertyCheck::Custom(prop_avr_sbc_h),
+    },
+    Property {
+        name: "S flag (S == N XOR V)",
+        check: PropertyCheck::Custom(prop_avr_carry_s),
+    },
+    Property {
+        name: "T unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_T),
+    },
+    Property {
+        name: "I unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_I),
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+pub const AVR_CPC: InstructionSpec<AvrTestState> = InstructionSpec {
+    name: "AVR CPC (Rd, Rr)",
+    encoding: Encoding {
+        base: 0x0000_0400,
+        width: 2,
+        operand_fields: AVR_RD_RR_FIELDS,
+    },
+    operands: AVR_CARRY_OPERANDS,
+    setup: setup_avr_cpc,
+    execute: avr_execute_rd_rr,
+    properties: AVR_CPC_PROPERTIES,
+};

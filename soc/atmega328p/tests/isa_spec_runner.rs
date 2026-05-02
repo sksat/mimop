@@ -37,7 +37,8 @@
 //! iteration decode `0x0000` and is caught by the 256-case runner test.
 
 use essiun_atmega328p::isa_spec::{
-    AVR_ADD, AVR_AND, AVR_CP, AVR_EOR, AVR_MOV, AVR_OR, AVR_SUB, AvrTestState,
+    AVR_ADC, AVR_ADD, AVR_AND, AVR_CP, AVR_CPC, AVR_EOR, AVR_MOV, AVR_OR, AVR_SBC, AVR_SUB,
+    AvrTestState,
 };
 use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::{BitRange, OperandField, spec_validator};
@@ -325,4 +326,46 @@ fn avr_cp_preserves_t_and_i_from_arbitrary_initial_flags() {
             )
         });
     }
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 28 — AVR carry-aware variants (ADC / SBC / CPC)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn avr_adc_spec_validates() {
+    let errors = spec_validator::validate(&AVR_ADC);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_adc_runner_512_cases() {
+    // 4 init_CZ polarities × 256 register-pair samples → 512 cases
+    // give substantial polarity coverage on both pre.C and pre.Z.
+    run_with(&AVR_ADC, RunConfig { cases: 512 }, AvrTestState::new)
+        .expect("AVR_ADC should pass 512 random iterations");
+}
+
+#[test]
+fn avr_sbc_spec_validates() {
+    let errors = spec_validator::validate(&AVR_SBC);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_sbc_runner_512_cases() {
+    run_with(&AVR_SBC, RunConfig { cases: 512 }, AvrTestState::new)
+        .expect("AVR_SBC should pass 512 random iterations");
+}
+
+#[test]
+fn avr_cpc_spec_validates() {
+    let errors = spec_validator::validate(&AVR_CPC);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_cpc_runner_512_cases() {
+    run_with(&AVR_CPC, RunConfig { cases: 512 }, AvrTestState::new)
+        .expect("AVR_CPC should pass 512 random iterations");
 }
