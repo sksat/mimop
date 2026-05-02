@@ -37,8 +37,8 @@
 //! iteration decode `0x0000` and is caught by the 256-case runner test.
 
 use essiun_atmega328p::isa_spec::{
-    AVR_ADC, AVR_ADD, AVR_AND, AVR_CP, AVR_CPC, AVR_EOR, AVR_MOV, AVR_OR, AVR_SBC, AVR_SUB,
-    AvrTestState,
+    AVR_ADC, AVR_ADD, AVR_AND, AVR_BREAK, AVR_CP, AVR_CPC, AVR_EOR, AVR_MOV, AVR_NOP, AVR_OR,
+    AVR_SBC, AVR_SLEEP, AVR_SUB, AVR_WDR, AvrTestState,
 };
 use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::{BitRange, OperandField, spec_validator};
@@ -368,4 +368,56 @@ fn avr_cpc_spec_validates() {
 fn avr_cpc_runner_512_cases() {
     run_with(&AVR_CPC, RunConfig { cases: 512 }, AvrTestState::new)
         .expect("AVR_CPC should pass 512 random iterations");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 29 — AVR system instructions (NOP / SLEEP / BREAK / WDR)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn avr_nop_spec_validates() {
+    let errors = spec_validator::validate(&AVR_NOP);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_nop_runner_256_cases() {
+    run_with(&AVR_NOP, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_NOP should pass 256 random iterations");
+}
+
+#[test]
+fn avr_sleep_spec_validates() {
+    let errors = spec_validator::validate(&AVR_SLEEP);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_sleep_runner_256_cases() {
+    run_with(&AVR_SLEEP, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_SLEEP should pass 256 random iterations");
+}
+
+#[test]
+fn avr_wdr_spec_validates() {
+    let errors = spec_validator::validate(&AVR_WDR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_wdr_runner_256_cases() {
+    run_with(&AVR_WDR, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_WDR should pass 256 random iterations");
+}
+
+#[test]
+fn avr_break_spec_validates() {
+    let errors = spec_validator::validate(&AVR_BREAK);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_break_runner_256_cases() {
+    run_with(&AVR_BREAK, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_BREAK should pass 256 random iterations");
 }
