@@ -2,7 +2,10 @@
 //!
 //! Split into submodules by instruction category:
 //!
-//! - [`data_processing`] — register-form data processing (ADDS_REG3..MULS)
+//! - [`arith_reg`]      — register-form arithmetic (ADDS_REG3, SUBS_REG3, ADCS, SBCS, RSBS, MULS)
+//! - [`logic_reg`]      — register-form bitwise logic (ANDS, EORS, ORRS, MVNS, BICS)
+//! - [`compare_reg`]    — register-form compare/test (CMP, TST, CMN)
+//! - [`shift_reg`]      — register-form shifts (LSLS, LSRS, ASRS, RORS)
 //! - [`shift_add_imm`]   — immediate-form shifts + 3-bit immediate add/sub
 //! - [`imm8`]             — 8-bit immediate MOV/CMP/ADD/SUB
 //! - [`load_store_imm`]   — immediate-offset load/store (LDR/STR/LDRB/STRB/LDRH/STRH imm5, LDR literal, LDR/STR SP-relative)
@@ -29,29 +32,35 @@ pub const FLAG_Z: u8 = 1;
 pub const FLAG_C: u8 = 2;
 pub const FLAG_V: u8 = 3;
 
+mod arith_reg;
 mod barriers;
 mod branch;
-mod data_processing;
+mod compare_reg;
 mod extend_reverse;
 mod high_reg;
 mod imm8;
 mod load_store_imm;
 mod load_store_reg;
+mod logic_reg;
 mod multi_reg;
 mod shift_add_imm;
+mod shift_reg;
 mod sp_relative;
 mod system_hint;
 
+pub use arith_reg::*;
 pub use barriers::*;
 pub use branch::*;
-pub use data_processing::*;
+pub use compare_reg::*;
 pub use extend_reverse::*;
 pub use high_reg::*;
 pub use imm8::*;
 pub use load_store_imm::*;
 pub use load_store_reg::*;
+pub use logic_reg::*;
 pub use multi_reg::*;
 pub use shift_add_imm::*;
+pub use shift_reg::*;
 pub use sp_relative::*;
 pub use system_hint::*;
 
