@@ -30,6 +30,7 @@ pub const FLAG_V: u8 = 3;
 
 mod data_processing;
 mod extend_reverse;
+mod high_reg;
 mod imm8;
 mod load_store;
 mod shift_add_imm;
@@ -37,6 +38,7 @@ mod system_hint;
 
 pub use data_processing::*;
 pub use extend_reverse::*;
+pub use high_reg::*;
 pub use imm8::*;
 pub use load_store::*;
 pub use shift_add_imm::*;

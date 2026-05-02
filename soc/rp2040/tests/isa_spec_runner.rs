@@ -21,13 +21,14 @@ use essiun_core::isa_spec::spec_validator;
 use essiun_rp2040::cpu::execute::execute_one;
 use essiun_rp2040::cpu::state::CpuState;
 use essiun_rp2040::isa_spec::{
-    ADCS, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ANDS, ASRS, ASRS_IMM5, BICS, CMN, CMP, CMP_IMM8, CPSID,
-    CPSIE, EORS, LDR_IMM5, LDR_LITERAL, LDR_REG, LDR_SP_IMM8, LDRB_IMM5, LDRB_REG, LDRH_IMM5,
-    LDRH_REG, LDRSB_REG, LDRSH_REG, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOVS_IMM8, MULS, MVNS, NOP,
-    ORRS, REV, REV16, REVSH, RORS, RSBS, SBCS, SEV, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_REG,
-    STR_REG_BUS_PROPERTIES, STRB_IMM5, STRB_IMM5_BUS_PROPERTIES, STRB_REG, STRB_REG_BUS_PROPERTIES,
-    STRH_IMM5, STRH_IMM5_BUS_PROPERTIES, STRH_REG, STRH_REG_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8,
-    SUBS_REG3, SXTB, SXTH, TST, UXTB, UXTH, WFE, YIELD,
+    ADCS, ADD_REG_HIGH, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ANDS, ASRS, ASRS_IMM5, BICS, CMN, CMP,
+    CMP_IMM8, CMP_REG_HIGH, CPSID, CPSIE, EORS, LDR_IMM5, LDR_LITERAL, LDR_REG, LDR_SP_IMM8,
+    LDRB_IMM5, LDRB_REG, LDRH_IMM5, LDRH_REG, LDRSB_REG, LDRSH_REG, LSLS, LSLS_IMM5, LSRS,
+    LSRS_IMM5, MOV_REG_HIGH, MOVS_IMM8, MULS, MVNS, NOP, ORRS, REV, REV16, REVSH, RORS, RSBS, SBCS,
+    SEV, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES, STRB_IMM5,
+    STRB_IMM5_BUS_PROPERTIES, STRB_REG, STRB_REG_BUS_PROPERTIES, STRH_IMM5,
+    STRH_IMM5_BUS_PROPERTIES, STRH_REG, STRH_REG_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3,
+    SXTB, SXTH, TST, UXTB, UXTH, WFE, YIELD,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
@@ -1775,4 +1776,96 @@ fn cpsid_then_cpsie_toggles_primask() {
     assert!(state.primask, "CPSID must set PRIMASK");
     execute_one(&mut state, &mut bus, &()).unwrap();
     assert!(!state.primask, "CPSIE must clear PRIMASK");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 20 — Thumb-16 High register operations
+// ---------------------------------------------------------------------------
+
+#[test]
+fn add_reg_high_spec_validates() {
+    let errors = spec_validator::validate(&ADD_REG_HIGH);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn add_reg_high_runner_256_cases() {
+    run_with(&ADD_REG_HIGH, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("ADD_REG_HIGH should pass 256 random iterations");
+}
+
+#[test]
+fn cmp_reg_high_spec_validates() {
+    let errors = spec_validator::validate(&CMP_REG_HIGH);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn cmp_reg_high_runner_256_cases() {
+    run_with(&CMP_REG_HIGH, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("CMP_REG_HIGH should pass 256 random iterations");
+}
+
+#[test]
+fn mov_reg_high_spec_validates() {
+    let errors = spec_validator::validate(&MOV_REG_HIGH);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn mov_reg_high_runner_256_cases() {
+    run_with(&MOV_REG_HIGH, RunConfig { cases: 256 }, init_rp2040_state)
+        .expect("MOV_REG_HIGH should pass 256 random iterations");
+}
+
+/// Deterministic ADD high using r10 (high register): r10 + r2.
+#[test]
+fn add_reg_high_uses_r10_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // ADD r10, r2 → 0x4400 | (D=1<<7) | (Rm=2<<3) | Rd_low=2 = 0x4492
+    let word: u16 = 0x4400 | (1 << 7) | (2 << 3) | 2;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let mut state = init_rp2040_state();
+    state.reg.r[10] = 0x1000_0000;
+    state.reg.r[2] = 0x0000_0042;
+    state.reg.apsr.n = true;
+    state.reg.apsr.v = true;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(state.reg.r[10], 0x1000_0042);
+    assert_eq!(state.reg.r[2], 0x0000_0042, "Rm unchanged");
+    assert!(state.reg.apsr.n, "ADD high must not touch flags");
+    assert!(state.reg.apsr.v);
+    assert_eq!(state.reg.pc, RUNNER_RAM_BASE + 2);
+}
+
+/// Deterministic MOV high copying r5 into r12.
+#[test]
+fn mov_reg_high_low_to_high_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // MOV r12, r5 → 0x4600 | (D=1<<7) | (Rm=5<<3) | Rd_low=4 = 0x46AC
+    let word: u16 = 0x4600 | (1 << 7) | (5 << 3) | 4;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let mut state = init_rp2040_state();
+    state.reg.r[5] = 0xDEAD_BEEF;
+    state.reg.r[12] = 0;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(state.reg.r[12], 0xDEAD_BEEF);
+    assert_eq!(state.reg.r[5], 0xDEAD_BEEF, "Rm unchanged");
+}
+
+/// Deterministic CMP high: zero result sets Z and C, clears N and V.
+#[test]
+fn cmp_reg_high_equal_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    // CMP r10, r10 → 0x4500 | (D=1<<7) | (Rm=10<<3) | Rd_low=2 = 0x4552
+    let word: u16 = 0x4500 | (1 << 7) | (10 << 3) | 2;
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let mut state = init_rp2040_state();
+    state.reg.r[10] = 0x1234_5678;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert!(!state.reg.apsr.n);
+    assert!(state.reg.apsr.z, "equal CMP sets Z");
+    assert!(state.reg.apsr.c, "equal CMP sets C (no borrow)");
+    assert!(!state.reg.apsr.v);
+    assert_eq!(state.reg.r[10], 0x1234_5678, "Rn unchanged");
 }
