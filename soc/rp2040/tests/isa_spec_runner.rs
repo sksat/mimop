@@ -25,9 +25,9 @@ use essiun_rp2040::isa_spec::{
     ADR, ANDS, ASRS, ASRS_IMM5, B_COND, B_UNCOND, BICS, BL, BLX, BX, CMN, CMP, CMP_IMM8,
     CMP_REG_HIGH, CPSID, CPSIE, DMB, DSB, EORS, ISB, LDR_IMM5, LDR_LITERAL, LDR_REG, LDR_SP_IMM8,
     LDRB_IMM5, LDRB_REG, LDRH_IMM5, LDRH_REG, LDRSB_REG, LDRSH_REG, LSLS, LSLS_IMM5, LSRS,
-    LSRS_IMM5, MOV_REG_HIGH, MOVS_IMM8, MULS, MVNS, NOP, ORRS, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR,
-    PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS, RSBS, SBCS, SEV, STR_IMM5,
-    STR_IMM5_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES, STR_SP_IMM8,
+    LSRS_IMM5, MOV_REG_HIGH, MOVS_IMM8, MULS, MVNS, NOP, ORRS, POP, POP_PC, PUSH,
+    PUSH_BUS_PROPERTIES, PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS, RSBS, SBCS, SEV,
+    STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES, STR_SP_IMM8,
     STR_SP_IMM8_BUS_PROPERTIES, STRB_IMM5, STRB_IMM5_BUS_PROPERTIES, STRB_REG,
     STRB_REG_BUS_PROPERTIES, STRH_IMM5, STRH_IMM5_BUS_PROPERTIES, STRH_REG,
     STRH_REG_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SXTB, SXTH, TST, UXTB, UXTH, WFE,
@@ -2348,4 +2348,71 @@ fn push_lr_with_two_regs_deterministic() {
     assert_eq!(bus.peek_u32(new_sp + 4), 0x3333_0003, "r3 next");
     assert_eq!(bus.peek_u32(new_sp + 8), 0xCAFE_BABE, "LR at top");
     assert_eq!(state.reg.lr, 0xCAFE_BABE, "LR unchanged after push");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 26 — Thumb-16 POP / POP_PC
+// ---------------------------------------------------------------------------
+
+#[test]
+fn pop_spec_validates() {
+    let errors = spec_validator::validate(&POP);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn pop_runner_512_cases() {
+    run_with(&POP, RunConfig { cases: 512 }, init_rp2040_state)
+        .expect("POP should pass 512 random iterations");
+}
+
+#[test]
+fn pop_pc_spec_validates() {
+    let errors = spec_validator::validate(&POP_PC);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn pop_pc_runner_512_cases() {
+    run_with(&POP_PC, RunConfig { cases: 512 }, init_rp2040_state)
+        .expect("POP_PC should pass 512 random iterations");
+}
+
+/// Deterministic POP {r1, r4}: SP += 8, two words loaded in ascending
+/// register order from pre.SP.
+#[test]
+fn pop_two_regs_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    let list: u8 = (1 << 1) | (1 << 4); // 0x12
+    let word: u16 = 0xBC00 | (list as u16);
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let initial_sp = RUNNER_RAM_BASE + 0x2000;
+    bus.write32(&(), initial_sp, 0x1111_AAAA).unwrap();
+    bus.write32(&(), initial_sp + 4, 0x4444_BBBB).unwrap();
+    let mut state = init_rp2040_state();
+    state.reg.sp_main = initial_sp;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(state.reg.r[1], 0x1111_AAAA, "r1 from lowest slot");
+    assert_eq!(state.reg.r[4], 0x4444_BBBB, "r4 from next slot");
+    assert_eq!(state.reg.sp_main, initial_sp + 8, "SP += 4 * 2");
+    assert_eq!(state.reg.r[0], 0, "r0 unchanged (not in list)");
+}
+
+/// Deterministic POP {r0, PC}: r0 = stack[0], PC = stack[1] & !1.
+#[test]
+fn pop_pc_with_one_reg_deterministic() {
+    let mut bus = MockBus::new(RUNNER_RAM_BASE, 0x4000);
+    let list: u8 = 1 << 0;
+    let word: u16 = 0xBD00 | (list as u16);
+    bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
+    let initial_sp = RUNNER_RAM_BASE + 0x2000;
+    bus.write32(&(), initial_sp, 0x1234_5678).unwrap();
+    // PC slot: 0x20003001 (Thumb bit set; PC will be 0x20003000 after & !1)
+    bus.write32(&(), initial_sp + 4, 0x2000_3001).unwrap();
+    let mut state = init_rp2040_state();
+    state.reg.sp_main = initial_sp;
+    execute_one(&mut state, &mut bus, &()).unwrap();
+    assert_eq!(state.reg.r[0], 0x1234_5678);
+    assert_eq!(state.reg.pc, 0x2000_3000, "PC = stacked & !1");
+    assert_eq!(state.reg.sp_main, initial_sp + 8, "SP += 4 * 2");
 }

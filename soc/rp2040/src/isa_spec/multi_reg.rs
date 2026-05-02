@@ -391,3 +391,284 @@ pub const PUSH_LR: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: PUSH_LR_PROPERTIES,
 };
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 26 — Thumb-16 Stack pop (POP / POP_PC)
+// ---------------------------------------------------------------------------
+//
+// POP encoding: `1011 110 P reg_list[7:0]`. Two specs by `P` bit:
+//
+// | Mnemonic | Base   | list domain | Also popped | PC writes? |
+// |----------|--------|-------------|-------------|------------|
+// | POP      | 0xBC00 | 1..=255     | r-list only | no (PC+=2) |
+// | POP_PC   | 0xBD00 | 0..=255     | r-list + PC | yes        |
+//
+// ## Operation
+//
+// 1. For each `i` ∈ {0..=7} with `list[i] = 1`, in ascending order,
+//    `r[i] = memory[SP_pre + 4 * lower_count(list, i)]`.
+// 2. If `P = 1`, `PC = memory[SP_pre + 4 * (count - 1)] & !1`
+//    (interworking — Thumb bit cleared; branch behaviour).
+// 3. `SP_new = SP_pre + 4 * count` where `count = popcount(list) + P`.
+//
+// ## Stack word seeding
+//
+// Setup pre-fills 9 stack slots (max needed for 8 regs + PC) with
+// values derived from `seed_salt`. The top slot for POP_PC must
+// never be in the EXC_RETURN range (`0xFFFFFFF0..=0xFFFFFFFF`)
+// because the executor's BX-style return path treats those as
+// exception-return sentinels. The salt is bounded to ensure
+// `derive_stack_word` stays well below that range, and we OR with 1
+// so POP_PC's loaded address has the Thumb bit set (the executor
+// then strips bit 0 — the property mirrors that).
+
+const POP_OP_LIST: usize = 0;
+const POP_OP_SEED: usize = 1;
+
+const POP_FIELDS: &[OperandField] = &[OperandField {
+    name: "register_list",
+    bits: &[BitRange { lsb: 0, width: 8 }],
+}];
+
+const POP_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "register_list",
+        kind: OperandKind::Immediate { min: 1, max: 255 },
+    },
+    OperandDef {
+        name: "seed_salt",
+        // Bounded so `derive_stack_word(salt, slot)` for slot up to 8
+        // never reaches the EXC_RETURN range when used by POP_PC.
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: 0x3FFF_FFFE,
+        },
+    },
+];
+
+const POP_PC_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "register_list",
+        kind: OperandKind::Immediate { min: 0, max: 255 },
+    },
+    OperandDef {
+        name: "seed_salt",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: 0x3FFF_FFFE,
+        },
+    },
+];
+
+/// Pre-filled stack word for slot index. The result is OR-ed with 1 to
+/// keep POP_PC's loaded address Thumb-flagged (the executor strips
+/// bit 0 — the property does the same when computing the expected PC).
+fn derive_stack_word(salt: u32, slot: u32) -> u32 {
+    salt.wrapping_add(slot.wrapping_mul(0x0001_0000))
+        .wrapping_add(0x0BAD_0001)
+        | 1
+}
+
+const POP_MAX_SLOTS: u32 = 9;
+
+fn fill_stack_for_pop(bus: &mut MockBus, sp: u32, salt: u32) {
+    for slot in 0..POP_MAX_SLOTS {
+        let addr = sp.wrapping_add(slot * 4);
+        let value = derive_stack_word(salt, slot);
+        bus.write32(&(), addr, value)
+            .expect("setup_pop: MockBus write32 inside the RAM window must succeed");
+    }
+}
+
+fn setup_pop(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let salt = ops[POP_OP_SEED] as u32;
+    anchor_sp(state);
+    fill_stack_for_pop(bus, state.reg.sp(), salt);
+}
+
+fn prop_pop_loaded_regs(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let list = ops[POP_OP_LIST] as u8;
+    let salt = ops[POP_OP_SEED] as u32;
+    for i in iter_register_list(list) {
+        let slot = lower_count(list, i);
+        let expected = derive_stack_word(salt, slot);
+        if post.reg.r[i as usize] != expected {
+            return Err(PropFailure::new(
+                "POP r[i] != memory[SP_pre + 4 * lower_count(list, i)]",
+            ));
+        }
+    }
+    let _ = pre; // pre-state not needed; expected derived from operand seed
+    Ok(())
+}
+
+fn prop_pop_sp_increment(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+    extra_count: u32,
+) -> Result<(), PropFailure> {
+    let list = ops[POP_OP_LIST] as u8;
+    let count = list.count_ones() + extra_count;
+    let expected = pre.reg.sp().wrapping_add(4 * count);
+    if post.reg.sp() == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "POP SP != pre.SP + 4 * (popcount(list) + P)",
+        ))
+    }
+}
+
+fn prop_pop_no_pc_sp(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    prop_pop_sp_increment(pre, post, ops, 0)
+}
+
+fn prop_pop_pc_sp(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    prop_pop_sp_increment(pre, post, ops, 1)
+}
+
+/// Registers *not* in the list must be unchanged.
+fn prop_pop_non_list_regs_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let list = ops[POP_OP_LIST] as u8;
+    for i in 0u8..8 {
+        if list & (1 << i) == 0 && pre.reg.r[i as usize] != post.reg.r[i as usize] {
+            return Err(PropFailure::new("POP modified a register not in the list"));
+        }
+    }
+    Ok(())
+}
+
+const POP_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "loaded registers match memory[SP_pre + slot]",
+        check: PropertyCheck::Custom(prop_pop_loaded_regs),
+    },
+    Property {
+        name: "registers not in list unchanged",
+        check: PropertyCheck::Custom(prop_pop_non_list_regs_unchanged),
+    },
+    Property {
+        name: "SP += 4 * popcount(list)",
+        check: PropertyCheck::Custom(prop_pop_no_pc_sp),
+    },
+    Property {
+        name: "inactive SP bank unchanged",
+        check: PropertyCheck::Custom(prop_inactive_sp_unchanged),
+    },
+    Property {
+        name: "LR unchanged",
+        check: PropertyCheck::Custom(prop_lr_unchanged),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 2",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+pub const POP: InstructionSpec<CpuState> = InstructionSpec {
+    name: "POP (Thumb-16)",
+    encoding: Encoding {
+        base: 0x0000_BC00,
+        width: 2,
+        operand_fields: POP_FIELDS,
+    },
+    operands: POP_OPERANDS,
+    setup: setup_pop,
+    execute: execute_thumb16,
+    properties: POP_PROPERTIES,
+};
+
+// ===== POP_PC =====
+
+fn prop_pop_pc_target(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let list = ops[POP_OP_LIST] as u8;
+    let salt = ops[POP_OP_SEED] as u32;
+    let count = list.count_ones() + 1;
+    let pc_slot = count - 1;
+    let stacked_pc = derive_stack_word(salt, pc_slot);
+    let expected = stacked_pc & !1;
+    if post.reg.pc == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "POP_PC PC != memory[SP_pre + 4 * (count - 1)] & !1",
+        ))
+    }
+}
+
+const POP_PC_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "loaded registers match memory[SP_pre + slot]",
+        check: PropertyCheck::Custom(prop_pop_loaded_regs),
+    },
+    Property {
+        name: "PC == memory[SP_pre + 4 * (count - 1)] & !1",
+        check: PropertyCheck::Custom(prop_pop_pc_target),
+    },
+    Property {
+        name: "registers not in list unchanged",
+        check: PropertyCheck::Custom(prop_pop_non_list_regs_unchanged),
+    },
+    Property {
+        name: "SP += 4 * (popcount(list) + 1)",
+        check: PropertyCheck::Custom(prop_pop_pc_sp),
+    },
+    Property {
+        name: "inactive SP bank unchanged",
+        check: PropertyCheck::Custom(prop_inactive_sp_unchanged),
+    },
+    Property {
+        name: "LR unchanged",
+        check: PropertyCheck::Custom(prop_lr_unchanged),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+];
+
+pub const POP_PC: InstructionSpec<CpuState> = InstructionSpec {
+    name: "POP (Thumb-16, with PC)",
+    encoding: Encoding {
+        base: 0x0000_BD00,
+        width: 2,
+        operand_fields: POP_FIELDS,
+    },
+    operands: POP_PC_OPERANDS,
+    setup: setup_pop,
+    execute: execute_thumb16,
+    properties: POP_PC_PROPERTIES,
+};
