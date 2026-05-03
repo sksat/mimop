@@ -7127,6 +7127,203 @@ pub const RSBS: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: RSBS_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 77 — Compare and Branch on Zero (CBZ / CBNZ)
+// ---------------------------------------------------------------------------
+//
+// M3+/M33 only — not part of ARMv6-M (Cortex-M0+/RP2040).
+//
+// Encoding: `1011 op0 i 1 imm5[4:0] Rn[2:0]`
+// | Mnemonic | Base   | op (bit 11) | i (bit 9) | imm5 (bits 7:3)        |
+// |----------|--------|-------------|-----------|------------------------|
+// | CBZ      | 0xB100 | 0           | 1 bit     | 5 bits                 |
+// | CBNZ     | 0xB900 | 1           | 1 bit     | 5 bits                 |
+//
+// Operation:
+//   target = architectural_pc + ZeroExtend(i:imm5:0, 7)
+//          = (PC + 4) + (imm6 * 2)
+//   PC = if (op == 0 && Rn == 0) || (op == 1 && Rn != 0) { target }
+//        else                                            { PC + 2 }
+//
+// CBZ/CBNZ are forward-only branches. They never modify any flag.
+// Operand layout: `[Rn (encoded), imm6 (encoded), init_Rn (env, u32)]`.
+
+const CBZ_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 3 }],
+    },
+    OperandField {
+        name: "imm6",
+        bits: &[
+            BitRange { lsb: 9, width: 1 }, // i bit (high bit of imm6)
+            BitRange { lsb: 3, width: 5 }, // imm5 (low 5 bits of imm6)
+        ],
+    },
+];
+
+const CBZ_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "imm6",
+        kind: OperandKind::Immediate { min: 0, max: 0x3F },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_cbz_cbnz(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[0] as usize;
+    state.reg.r[rn] = ops[2] as u32;
+}
+
+fn cbz_target(pre: &CpuState, ops: &[u64]) -> u32 {
+    let imm6 = ops[1] as u32;
+    let offset = imm6 << 1;
+    pre.reg.pc.wrapping_add(4).wrapping_add(offset)
+}
+
+fn prop_cbz_pc(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let taken = pre.reg.r[rn] == 0;
+    let expected = if taken {
+        cbz_target(pre, ops)
+    } else {
+        pre.reg.pc.wrapping_add(2)
+    };
+    if post.reg.pc == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("CBZ PC mismatch (taken iff Rn == 0)"))
+    }
+}
+
+fn prop_cbnz_pc(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let taken = pre.reg.r[rn] != 0;
+    let expected = if taken {
+        cbz_target(pre, ops)
+    } else {
+        pre.reg.pc.wrapping_add(2)
+    };
+    if post.reg.pc == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("CBNZ PC mismatch (taken iff Rn != 0)"))
+    }
+}
+
+const CBZ_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "PC matches taken/not-taken target (Rn == 0)",
+        check: PropertyCheck::Custom(prop_cbz_pc),
+    },
+    Property {
+        name: "Rn unchanged",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "all GPRs unchanged",
+        check: PropertyCheck::Custom(prop_branch_all_gpr_unchanged),
+    },
+    Property {
+        name: "LR unchanged",
+        check: PropertyCheck::Custom(prop_lr_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_branch_sp_both_banks_unchanged),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+];
+
+const CBNZ_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "PC matches taken/not-taken target (Rn != 0)",
+        check: PropertyCheck::Custom(prop_cbnz_pc),
+    },
+    Property {
+        name: "Rn unchanged",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "all GPRs unchanged",
+        check: PropertyCheck::Custom(prop_branch_all_gpr_unchanged),
+    },
+    Property {
+        name: "LR unchanged",
+        check: PropertyCheck::Custom(prop_lr_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_branch_sp_both_banks_unchanged),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+];
+
+pub const CBZ: InstructionSpec<CpuState> = InstructionSpec {
+    name: "CBZ (Thumb-16, M33+)",
+    encoding: Encoding {
+        base: 0x0000_B100,
+        width: 2,
+        operand_fields: CBZ_FIELDS,
+    },
+    operands: CBZ_OPERANDS,
+    setup: setup_cbz_cbnz,
+    execute: execute_thumb16,
+    properties: CBZ_PROPERTIES,
+};
+
+pub const CBNZ: InstructionSpec<CpuState> = InstructionSpec {
+    name: "CBNZ (Thumb-16, M33+)",
+    encoding: Encoding {
+        base: 0x0000_B900,
+        width: 2,
+        operand_fields: CBZ_FIELDS,
+    },
+    operands: CBZ_OPERANDS,
+    setup: setup_cbz_cbnz,
+    execute: execute_thumb16,
+    properties: CBNZ_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;

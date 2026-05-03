@@ -25,8 +25,8 @@ use essiun_core::isa_spec::spec_validator;
 use essiun_rp2350::cpu::state::CpuState;
 use essiun_rp2350::isa_spec::{
     ADCS, ADD_REG_HIGH, ADD_SP_IMM8, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ADJUST_SP_ADD, ADJUST_SP_SUB,
-    ADR, ANDS, ASRS, ASRS_IMM5, B_COND, B_UNCOND, BICS, BL, BLX, BX, CMN, CMP_IMM8, CMP_REG,
-    CMP_REG_HIGH, CPSID, CPSIE, DMB, DSB, EORS, ISB, LDM, LDR_IMM5, LDR_LITERAL, LDR_REG,
+    ADR, ANDS, ASRS, ASRS_IMM5, B_COND, B_UNCOND, BICS, BL, BLX, BX, CBNZ, CBZ, CMN, CMP_IMM8,
+    CMP_REG, CMP_REG_HIGH, CPSID, CPSIE, DMB, DSB, EORS, ISB, LDM, LDR_IMM5, LDR_LITERAL, LDR_REG,
     LDR_SP_IMM8, LDRB_IMM5, LDRB_REG, LDRH_IMM5, LDRH_REG, LDRSB_REG, LDRSH_REG, LSLS, LSLS_IMM5,
     LSRS, LSRS_IMM5, MOV_REG_HIGH, MOVS_IMM8, MULS, MVNS, NOP, ORRS, POP, POP_PC, PUSH,
     PUSH_BUS_PROPERTIES, PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS, RSBS, SBCS, SEV,
@@ -1085,4 +1085,28 @@ fn rp2350_rsbs_spec_validates() {
 fn rp2350_rsbs_runner_256_cases() {
     run_with(&RSBS, RunConfig { cases: 256 }, init_rp2350_state)
         .expect("RSBS should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_cbz_spec_validates() {
+    let errors = spec_validator::validate(&CBZ);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_cbz_runner_512_cases() {
+    run_with(&CBZ, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("CBZ should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_cbnz_spec_validates() {
+    let errors = spec_validator::validate(&CBNZ);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_cbnz_runner_512_cases() {
+    run_with(&CBNZ, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("CBNZ should pass 512 random iterations");
 }
