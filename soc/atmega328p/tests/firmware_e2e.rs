@@ -1040,8 +1040,14 @@ fn mulsu_chain_mixed_sign() {
     assert_eq!(sys.cpu.r[1], 0x27, "r1 = high byte of 10000");
 
     // First MULSU stash: -600 = 0xFDA8
-    assert_eq!(sys.cpu.r[20], 0xA8, "r20 should hold low byte of -600 = 0xA8");
-    assert_eq!(sys.cpu.r[21], 0xFD, "r21 should hold high byte of -600 = 0xFD");
+    assert_eq!(
+        sys.cpu.r[20], 0xA8,
+        "r20 should hold low byte of -600 = 0xA8"
+    );
+    assert_eq!(
+        sys.cpu.r[21], 0xFD,
+        "r21 should hold high byte of -600 = 0xFD"
+    );
 
     // SREG.C = bit 15 of 0x2710 = 0
     assert_eq!(sys.cpu.sreg & 0x01, 0);
