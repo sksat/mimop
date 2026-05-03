@@ -281,3 +281,317 @@ pub const AVR_RCALL: InstructionSpec<AvrTestState> = InstructionSpec {
     execute: avr_execute_pointer,
     properties: AVR_RCALL_PROPERTIES,
 };
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 41 — AVR no-operand control flow (4 specs)
+// ---------------------------------------------------------------------------
+//
+// RET / RETI / IJMP / ICALL — see mod.rs for encoding overview.
+
+// =============================== Helpers ===============================
+
+/// Verify SRAM window unchanged. Used by IJMP / RET / RETI which
+/// don't write memory.
+fn prop_branch_sram_unchanged(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if pre.sram_window == post.sram_window {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "control-flow instruction must not modify SRAM",
+        ))
+    }
+}
+
+// =============================== RET ===============================
+
+fn prop_ret_pc(pre: &AvrTestState, post: &AvrTestState, _ops: &[u64]) -> Result<(), PropFailure> {
+    let lo_offset = pre
+        .cpu
+        .sp
+        .wrapping_add(1)
+        .wrapping_sub(pre.sram_window_base) as usize;
+    let hi_offset = pre
+        .cpu
+        .sp
+        .wrapping_add(2)
+        .wrapping_sub(pre.sram_window_base) as usize;
+    let lo = pre.sram_window[lo_offset] as u32;
+    let hi = pre.sram_window[hi_offset] as u32;
+    let expected = (hi << 8) | lo;
+    if post.cpu.pc == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "RET PC mismatch: expected (hi << 8 | lo) = {:#06X}, got {:#010X}",
+            expected, post.cpu.pc
+        )))
+    }
+}
+
+fn prop_ret_sp(pre: &AvrTestState, post: &AvrTestState, _ops: &[u64]) -> Result<(), PropFailure> {
+    let expected = pre.cpu.sp.wrapping_add(2);
+    if post.cpu.sp == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "RET SP mismatch: expected pre.SP + 2 = {:#06X}, got {:#06X}",
+            expected, post.cpu.sp
+        )))
+    }
+}
+
+const AVR_RET_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "PC ← (MEM[SP+2] << 8) | MEM[SP+1]",
+        check: PropertyCheck::Custom(prop_ret_pc),
+    },
+    Property {
+        name: "SP ← pre.SP + 2",
+        check: PropertyCheck::Custom(prop_ret_sp),
+    },
+    Property {
+        name: "all GPRs (r0..r31) unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_all_gprs_unchanged),
+    },
+    Property {
+        name: "all SREG bits unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sreg_unchanged),
+    },
+    Property {
+        name: "SRAM unchanged (RET reads only)",
+        check: PropertyCheck::Custom(prop_branch_sram_unchanged),
+    },
+];
+
+pub const AVR_RET: InstructionSpec<AvrTestState> = InstructionSpec {
+    name: "AVR RET",
+    encoding: Encoding {
+        base: 0x0000_9508,
+        width: 2,
+        operand_fields: &[],
+    },
+    operands: AVR_RET_OPERANDS,
+    setup: setup_avr_ret_word::<0x9508>,
+    execute: avr_execute_pointer,
+    properties: AVR_RET_PROPERTIES,
+};
+
+// =============================== RETI ===============================
+//
+// Same as RET but additionally sets SREG.I = 1.
+
+fn prop_reti_sreg(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if !post.cpu.flag(SREG_I) {
+        return Err(PropFailure::new("RETI must set SREG.I = 1"));
+    }
+    // All non-I bits unchanged. SREG_I = 7 → mask = 0x7F.
+    let mask_other = 0x7F;
+    if (pre.cpu.sreg & mask_other) != (post.cpu.sreg & mask_other) {
+        return Err(PropFailure::new_owned(format!(
+            "RETI must not change non-I SREG bits: pre.SREG={:#04X}, post.SREG={:#04X}",
+            pre.cpu.sreg, post.cpu.sreg
+        )));
+    }
+    Ok(())
+}
+
+const AVR_RETI_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "PC ← (MEM[SP+2] << 8) | MEM[SP+1]",
+        check: PropertyCheck::Custom(prop_ret_pc),
+    },
+    Property {
+        name: "SP ← pre.SP + 2",
+        check: PropertyCheck::Custom(prop_ret_sp),
+    },
+    Property {
+        name: "all GPRs (r0..r31) unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_all_gprs_unchanged),
+    },
+    Property {
+        name: "SREG.I ← 1; other SREG bits unchanged",
+        check: PropertyCheck::Custom(prop_reti_sreg),
+    },
+    Property {
+        name: "SRAM unchanged (RETI reads only)",
+        check: PropertyCheck::Custom(prop_branch_sram_unchanged),
+    },
+];
+
+pub const AVR_RETI: InstructionSpec<AvrTestState> = InstructionSpec {
+    name: "AVR RETI",
+    encoding: Encoding {
+        base: 0x0000_9518,
+        width: 2,
+        operand_fields: &[],
+    },
+    operands: AVR_RET_OPERANDS,
+    setup: setup_avr_ret_word::<0x9518>,
+    execute: avr_execute_pointer,
+    properties: AVR_RETI_PROPERTIES,
+};
+
+// =============================== IJMP ===============================
+//
+// PC ← Z (= R31:R30 little-endian pair). No flag, SP, GPR, or memory
+// changes. (Z's underlying registers R30/R31 are read but not written,
+// so "all GPRs unchanged" still holds.)
+
+fn prop_ijmp_pc(pre: &AvrTestState, post: &AvrTestState, _ops: &[u64]) -> Result<(), PropFailure> {
+    let expected = pre.cpu.z_reg() as u32;
+    if post.cpu.pc == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "IJMP PC mismatch: expected pre.Z = {:#06X}, got {:#010X}",
+            expected, post.cpu.pc
+        )))
+    }
+}
+
+const AVR_IJMP_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "PC ← pre.Z",
+        check: PropertyCheck::Custom(prop_ijmp_pc),
+    },
+    Property {
+        name: "all GPRs (r0..r31) unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_all_gprs_unchanged),
+    },
+    Property {
+        name: "all SREG bits unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sreg_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sp_unchanged),
+    },
+];
+
+pub const AVR_IJMP: InstructionSpec<AvrTestState> = InstructionSpec {
+    name: "AVR IJMP",
+    encoding: Encoding {
+        base: 0x0000_9409,
+        width: 2,
+        operand_fields: &[],
+    },
+    operands: AVR_IJMP_OPERANDS,
+    setup: setup_avr_ijmp,
+    execute: avr_execute_rd_rr,
+    properties: AVR_IJMP_PROPERTIES,
+};
+
+// =============================== ICALL ===============================
+//
+// Push (pre.PC + 1) high-byte-first to stack; SP -= 2; PC ← pre.Z.
+
+fn prop_icall_pc(pre: &AvrTestState, post: &AvrTestState, _ops: &[u64]) -> Result<(), PropFailure> {
+    let expected = pre.cpu.z_reg() as u32;
+    if post.cpu.pc == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "ICALL PC mismatch: expected pre.Z = {:#06X}, got {:#010X}",
+            expected, post.cpu.pc
+        )))
+    }
+}
+
+fn prop_icall_sp(pre: &AvrTestState, post: &AvrTestState, _ops: &[u64]) -> Result<(), PropFailure> {
+    let expected = pre.cpu.sp.wrapping_sub(2);
+    if post.cpu.sp == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "ICALL SP mismatch: expected pre.SP - 2 = {:#06X}, got {:#06X}",
+            expected, post.cpu.sp
+        )))
+    }
+}
+
+/// Identical structure to RCALL's memory check: high@pre.SP,
+/// low@pre.SP-1, all other window bytes unchanged.
+fn prop_icall_memory(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    let ret = pre.cpu.pc.wrapping_add(1) as u16;
+    let high = (ret >> 8) as u8;
+    let low = ret as u8;
+
+    let pre_sp = pre.cpu.sp;
+    let high_offset = pre_sp.wrapping_sub(pre.sram_window_base) as usize;
+    let low_offset = high_offset.wrapping_sub(1);
+
+    if post.sram_window[high_offset] != high {
+        return Err(PropFailure::new_owned(format!(
+            "ICALL high byte mismatch at MEM[pre.SP] ({:#06X}): expected {:#04X}, got {:#04X}",
+            pre_sp, high, post.sram_window[high_offset]
+        )));
+    }
+    if post.sram_window[low_offset] != low {
+        return Err(PropFailure::new_owned(format!(
+            "ICALL low byte mismatch at MEM[pre.SP - 1] ({:#06X}): expected {:#04X}, got {:#04X}",
+            pre_sp.wrapping_sub(1),
+            low,
+            post.sram_window[low_offset]
+        )));
+    }
+    for i in 0..pre.sram_window.len() {
+        if i == high_offset || i == low_offset {
+            continue;
+        }
+        if pre.sram_window[i] != post.sram_window[i] {
+            return Err(PropFailure::new_owned(format!(
+                "ICALL collateral SRAM change at offset {}: pre={:#04X}, post={:#04X}",
+                i, pre.sram_window[i], post.sram_window[i]
+            )));
+        }
+    }
+    Ok(())
+}
+
+const AVR_ICALL_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "PC ← pre.Z",
+        check: PropertyCheck::Custom(prop_icall_pc),
+    },
+    Property {
+        name: "SP ← pre.SP - 2",
+        check: PropertyCheck::Custom(prop_icall_sp),
+    },
+    Property {
+        name: "MEM[pre.SP] / [pre.SP - 1] = high/low(pre.PC + 1); other SRAM unchanged",
+        check: PropertyCheck::Custom(prop_icall_memory),
+    },
+    Property {
+        name: "all GPRs (r0..r31) unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_all_gprs_unchanged),
+    },
+    Property {
+        name: "all SREG bits unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sreg_unchanged),
+    },
+];
+
+pub const AVR_ICALL: InstructionSpec<AvrTestState> = InstructionSpec {
+    name: "AVR ICALL",
+    encoding: Encoding {
+        base: 0x0000_9509,
+        width: 2,
+        operand_fields: &[],
+    },
+    operands: AVR_ICALL_OPERANDS,
+    setup: setup_avr_icall,
+    execute: avr_execute_pointer,
+    properties: AVR_ICALL_PROPERTIES,
+};

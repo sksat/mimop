@@ -38,12 +38,13 @@
 
 use essiun_atmega328p::isa_spec::{
     AVR_ADC, AVR_ADD, AVR_ADIW, AVR_AND, AVR_ANDI, AVR_ASR, AVR_BRBC, AVR_BRBS, AVR_BREAK, AVR_COM,
-    AVR_CP, AVR_CPC, AVR_CPI, AVR_CPSE, AVR_DEC, AVR_EOR, AVR_INC, AVR_LD_X, AVR_LD_X_DEC,
-    AVR_LD_X_INC, AVR_LD_Y_DEC, AVR_LD_Y_INC, AVR_LD_Z_DEC, AVR_LD_Z_INC, AVR_LDD_Y, AVR_LDD_Z,
-    AVR_LDI, AVR_LDS, AVR_LSR, AVR_MOV, AVR_NEG, AVR_NOP, AVR_OR, AVR_ORI, AVR_POP, AVR_PUSH,
-    AVR_RCALL, AVR_RJMP, AVR_ROR, AVR_SBC, AVR_SBCI, AVR_SBIW, AVR_SBRC, AVR_SBRS, AVR_SLEEP,
-    AVR_ST_X, AVR_ST_X_DEC, AVR_ST_X_INC, AVR_ST_Y_DEC, AVR_ST_Y_INC, AVR_ST_Z_DEC, AVR_ST_Z_INC,
-    AVR_STD_Y, AVR_STD_Z, AVR_STS, AVR_SUB, AVR_SUBI, AVR_SWAP, AVR_WDR, AvrTestState,
+    AVR_CP, AVR_CPC, AVR_CPI, AVR_CPSE, AVR_DEC, AVR_EOR, AVR_ICALL, AVR_IJMP, AVR_INC, AVR_LD_X,
+    AVR_LD_X_DEC, AVR_LD_X_INC, AVR_LD_Y_DEC, AVR_LD_Y_INC, AVR_LD_Z_DEC, AVR_LD_Z_INC, AVR_LDD_Y,
+    AVR_LDD_Z, AVR_LDI, AVR_LDS, AVR_LSR, AVR_MOV, AVR_NEG, AVR_NOP, AVR_OR, AVR_ORI, AVR_POP,
+    AVR_PUSH, AVR_RCALL, AVR_RET, AVR_RETI, AVR_RJMP, AVR_ROR, AVR_SBC, AVR_SBCI, AVR_SBIW,
+    AVR_SBRC, AVR_SBRS, AVR_SLEEP, AVR_ST_X, AVR_ST_X_DEC, AVR_ST_X_INC, AVR_ST_Y_DEC,
+    AVR_ST_Y_INC, AVR_ST_Z_DEC, AVR_ST_Z_INC, AVR_STD_Y, AVR_STD_Z, AVR_STS, AVR_SUB, AVR_SUBI,
+    AVR_SWAP, AVR_WDR, AvrTestState,
 };
 use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::{BitRange, OperandField, spec_validator};
@@ -1265,4 +1266,62 @@ fn avr_rcall_spec_validates() {
 fn avr_rcall_runner_256_cases() {
     run_with(&AVR_RCALL, RunConfig { cases: 256 }, AvrTestState::new)
         .expect("AVR_RCALL should pass 256 random iterations");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 41 — AVR no-operand control flow (RET / RETI / IJMP / ICALL)
+// ---------------------------------------------------------------------------
+//
+// All four are 16-bit, no encoded operands. RET/RETI pop a return PC
+// from the stack; IJMP/ICALL jump to Z. ICALL additionally pushes the
+// return PC. RETI sets SREG.I = 1 in addition to the pop.
+// 256 cases each; sweep covers stack-resident return PC values and Z
+// values (16-bit) respectively.
+
+#[test]
+fn avr_ret_spec_validates() {
+    let errors = spec_validator::validate(&AVR_RET);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_ret_runner_256_cases() {
+    run_with(&AVR_RET, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_RET should pass 256 random iterations");
+}
+
+#[test]
+fn avr_reti_spec_validates() {
+    let errors = spec_validator::validate(&AVR_RETI);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_reti_runner_256_cases() {
+    run_with(&AVR_RETI, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_RETI should pass 256 random iterations");
+}
+
+#[test]
+fn avr_ijmp_spec_validates() {
+    let errors = spec_validator::validate(&AVR_IJMP);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_ijmp_runner_256_cases() {
+    run_with(&AVR_IJMP, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_IJMP should pass 256 random iterations");
+}
+
+#[test]
+fn avr_icall_spec_validates() {
+    let errors = spec_validator::validate(&AVR_ICALL);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_icall_runner_256_cases() {
+    run_with(&AVR_ICALL, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_ICALL should pass 256 random iterations");
 }

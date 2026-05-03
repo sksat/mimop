@@ -1857,3 +1857,127 @@ pub(super) fn setup_avr_rcall(state: &mut AvrTestState, _bus: &mut MockBus, ops:
         *slot = init_mem.wrapping_add(i as u8);
     }
 }
+
+// ---------------------------------------------------------------------------
+// No-operand control-flow primitives (RET / RETI / IJMP / ICALL)
+// ---------------------------------------------------------------------------
+//
+// Four 16-bit instructions with no encoded operands — the entire word
+// is the opcode:
+//
+// | Mnemonic | Word   | Operation                                          |
+// |----------|--------|----------------------------------------------------|
+// | RET      | 0x9508 | SP += 1; lo = MEM[SP]; SP += 1; hi = MEM[SP];      |
+// |          |        | PC = (hi << 8) | lo                                |
+// | RETI     | 0x9518 | as RET; SREG.I ← 1                                 |
+// | IJMP     | 0x9409 | PC ← Z (Z = R31:R30)                               |
+// | ICALL    | 0x9509 | push (PC + 1) high then low; SP -= 2; PC ← Z       |
+//
+// RET/RETI read 2 bytes from the stack; the addressed bytes
+// (pre.SP + 1 and pre.SP + 2) must land inside the 128-byte
+// sram_window. Setup pins pre.SP accordingly.
+//
+// IJMP/ICALL use Z (R31:R30) as the jump target; the env operand
+// `init_z` seeds it. ICALL additionally pushes the return PC, like
+// RCALL — same `pre.PC = 0` coverage limitation applies.
+
+pub(super) const AVR_RET_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "sp_offset",
+        kind: OperandKind::Immediate { min: 0, max: 125 },
+    },
+    OperandDef {
+        name: "init_mem_seed",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_sreg",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+pub(super) const AVR_IJMP_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "init_z",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: 0xFFFF,
+        },
+    },
+    OperandDef {
+        name: "init_sreg",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+pub(super) const AVR_ICALL_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "init_z",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: 0xFFFF,
+        },
+    },
+    OperandDef {
+        name: "init_sreg",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "sp_offset",
+        kind: OperandKind::Immediate { min: 0, max: 126 },
+    },
+    OperandDef {
+        name: "init_mem_seed",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+/// Const-generic setup for RET / RETI. `WORD` is the full 16-bit
+/// instruction word. Pre.SP is placed so MEM[pre.SP + 1] and
+/// MEM[pre.SP + 2] (the popped low/high return bytes) are inside the
+/// sram_window.
+pub(super) fn setup_avr_ret_word<const WORD: u16>(
+    state: &mut AvrTestState,
+    _bus: &mut MockBus,
+    ops: &[u64],
+) {
+    let sp_offset = ops[0] as u16;
+    let init_mem = ops[1] as u8;
+    let init_sreg = ops[2] as u8;
+
+    state.flash[0..2].copy_from_slice(&WORD.to_le_bytes());
+    state.cpu.pc = 0;
+    state.cpu.sreg = init_sreg;
+    state.cpu.sp = state.sram_window_base + sp_offset;
+
+    for (i, slot) in state.sram_window.iter_mut().enumerate() {
+        *slot = init_mem.wrapping_add(i as u8);
+    }
+}
+
+pub(super) fn setup_avr_ijmp(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    let init_z = ops[0] as u16;
+    let init_sreg = ops[1] as u8;
+
+    state.flash[0..2].copy_from_slice(&0x9409_u16.to_le_bytes());
+    state.cpu.pc = 0;
+    state.cpu.sreg = init_sreg;
+    state.cpu.set_z_reg(init_z);
+}
+
+pub(super) fn setup_avr_icall(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    let init_z = ops[0] as u16;
+    let init_sreg = ops[1] as u8;
+    let sp_offset = ops[2] as u16;
+    let init_mem = ops[3] as u8;
+
+    state.flash[0..2].copy_from_slice(&0x9509_u16.to_le_bytes());
+    state.cpu.pc = 0;
+    state.cpu.sreg = init_sreg;
+    state.cpu.set_z_reg(init_z);
+    state.cpu.sp = state.sram_window_base + sp_offset + 1;
+
+    for (i, slot) in state.sram_window.iter_mut().enumerate() {
+        *slot = init_mem.wrapping_add(i as u8);
+    }
+}
