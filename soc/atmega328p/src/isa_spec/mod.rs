@@ -48,6 +48,7 @@ mod compare;
 mod imm;
 mod logic;
 mod mov;
+mod skip;
 mod system;
 mod unary;
 
@@ -56,6 +57,7 @@ pub use compare::*;
 pub use imm::*;
 pub use logic::*;
 pub use mov::*;
+pub use skip::*;
 pub use system::*;
 pub use unary::*;
 
@@ -701,3 +703,251 @@ macro_rules! avr_imm_with_cz_spec {
     };
 }
 pub(super) use avr_imm_with_cz_spec;
+
+// ---------------------------------------------------------------------------
+// Skip family (CPSE / SBRC / SBRS / SBIC / SBIS) infrastructure
+// ---------------------------------------------------------------------------
+//
+// AVR has five "conditionally skip the next instruction" instructions.
+// Their PC advance is *next-instruction-size-dependent*: taken means
+// `PC += 1 + next_words` (in word units), where next_words is 1 (most
+// 16-bit instructions) or 2 (JMP/CALL/LDS/STS — the long-form 32-bit
+// encodings). This requires:
+//
+//   1. A separate execute adapter that, after the skip instruction's
+//      normal `execute()` returns `skip_next = true`, fetches the next
+//      word(s) at the *new* PC, decodes them to learn the word count,
+//      and advances PC further. [`avr_execute_skip`] below.
+//
+//   2. Setup helpers that not only place the skip instruction at
+//      flash[0..2] but *also* place a "next instruction" filler at
+//      flash[2..]. The env operand `next_word_count` (1 or 2) chooses
+//      between NOP (1 word) and JMP-to-zero (2 words) so the test
+//      sweeps both skip-target widths.
+//
+// Currently implements CPSE/SBRC/SBRS. SBIC/SBIS are deferred because
+// they read I/O port memory and need MMIO-aware setup; the present
+// scaffolding can be extended for them later without redesign.
+
+/// Write a "next instruction" placeholder into `state.flash[2..]`. The
+/// content is selected purely by word count — both choices are valid
+/// AVR instructions that the decoder will return with the expected
+/// word count, which is all the skip adapter needs.
+pub(super) fn write_next_insn_filler(state: &mut AvrTestState, next_word_count: u8) {
+    if next_word_count == 1 {
+        // NOP at flash[2..4]
+        state.flash[2..4].copy_from_slice(&0x0000_u16.to_le_bytes());
+    } else {
+        // JMP 0 (2-word) at flash[2..6]: 0x940C, 0x0000
+        state.flash[2..4].copy_from_slice(&0x940C_u16.to_le_bytes());
+        state.flash[4..6].copy_from_slice(&0x0000_u16.to_le_bytes());
+    }
+}
+
+/// Execute adapter for AVR skip instructions. Differs from
+/// [`avr_execute_rd_rr`] only in honoring `ExecResult.skip_next` by
+/// fetching + decoding the next instruction at the post-execute PC and
+/// advancing PC further by its word count.
+pub(super) fn avr_execute_skip(state: &mut AvrTestState, _mock_bus: &mut MockBus) {
+    let pc = state.cpu.pc as usize;
+    let word1 = u16::from_le_bytes([state.flash[pc * 2], state.flash[pc * 2 + 1]]);
+    let word2 = if pc * 2 + 3 < state.flash.len() {
+        u16::from_le_bytes([state.flash[pc * 2 + 2], state.flash[pc * 2 + 3]])
+    } else {
+        0
+    };
+
+    let Decoded { insn, words } = decode(word1, word2);
+    state.cpu.pc += words as u32;
+
+    let mut avr_bus = Atmega328pBus::new();
+    avr_bus.reg_shadow = state.cpu.r;
+    avr_bus.clear_dirty();
+
+    let result = execute(&mut state.cpu, &mut avr_bus, &AvrBusCtx, &state.flash, insn)
+        .expect("execute should succeed on well-formed AVR skip instruction");
+
+    for i in 0..32 {
+        if avr_bus.reg_dirty[i] {
+            state.cpu.r[i] = avr_bus.reg_shadow[i];
+        }
+    }
+
+    // If the skip instruction triggered, decode the next instruction to
+    // learn its word count, then advance PC accordingly. The next
+    // instruction is *not* executed — skipping is purely a PC adjustment.
+    if result.skip_next {
+        let next_pc = state.cpu.pc as usize;
+        let next_word1 =
+            u16::from_le_bytes([state.flash[next_pc * 2], state.flash[next_pc * 2 + 1]]);
+        let next_word2 = if next_pc * 2 + 3 < state.flash.len() {
+            u16::from_le_bytes([state.flash[next_pc * 2 + 2], state.flash[next_pc * 2 + 3]])
+        } else {
+            0
+        };
+        let Decoded {
+            words: next_words, ..
+        } = decode(next_word1, next_word2);
+        state.cpu.pc += next_words as u32;
+    }
+}
+
+/// Compute the expected post-state PC byte address for a skip
+/// instruction given the pre-state, ops, the index of the
+/// `next_word_count` env operand, and a closure that decides whether
+/// the skip is taken.
+pub(super) fn check_skip_pc(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+    next_word_count_op: usize,
+    taken: bool,
+) -> Result<(), PropFailure> {
+    let next_words = ops[next_word_count_op];
+    let expected_words = 1 + if taken { next_words } else { 0 };
+    let expected_pc = pre.cpu.pc as u64 + expected_words;
+    if post.cpu.pc as u64 == expected_pc {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "skip PC mismatch (taken={}, next_words={}): expected post.pc word={}, got {}",
+            taken, next_words, expected_pc, post.cpu.pc
+        )))
+    }
+}
+
+/// Verify every GPR (r0..r31) is unchanged. Used by every skip spec
+/// (CPSE/SBRC/SBRS write no register).
+pub(super) fn prop_avr_skip_all_gprs_unchanged(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if pre.cpu.r == post.cpu.r {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "AVR skip instruction must not modify any GPR",
+        ))
+    }
+}
+
+/// Verify SREG is bit-for-bit identical pre and post. Used by every
+/// skip spec (none touch flags).
+pub(super) fn prop_avr_skip_sreg_unchanged(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if pre.cpu.sreg == post.cpu.sreg {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "AVR skip instruction must not modify any SREG bit",
+        ))
+    }
+}
+
+/// Verify SP is unchanged. Used by every skip spec.
+pub(super) fn prop_avr_skip_sp_unchanged(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if pre.cpu.sp == post.cpu.sp {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AVR skip instruction must not modify SP"))
+    }
+}
+
+// ----- CPSE Rd, Rr — uses the AVR_RD_RR field layout + extra env operand -----
+
+/// Operand layout for CPSE: `[d, r, init_Rd, init_Rr, next_word_count]`.
+/// The first two are encoded; the trailing three are env. `next_word_count`
+/// drives the filler instruction width (1 = NOP, 2 = JMP).
+pub(super) const AVR_CPSE_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "r",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_Rr",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "next_word_count",
+        kind: OperandKind::Immediate { min: 1, max: 2 },
+    },
+];
+
+pub(super) fn setup_avr_cpse(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    avr_setup_rd_rr_inner(state, ops, 0x1000);
+    let next_words = ops[4] as u8;
+    write_next_insn_filler(state, next_words);
+}
+
+// ----- SBRC / SBRS — encoding `1111 11sr rrrr 0bbb` -----
+
+/// Encoded fields for SBRC/SBRS: `r` at bits[8:4] (5 bits), `b` at
+/// bits[2:0] (3 bits). Bit 3 is fixed at 0 in the base.
+pub(super) const AVR_SBR_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "r",
+        bits: &[BitRange { lsb: 4, width: 5 }],
+    },
+    OperandField {
+        name: "b",
+        bits: &[BitRange { lsb: 0, width: 3 }],
+    },
+];
+
+pub(super) const AVR_SBR_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "r",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "b",
+        kind: OperandKind::Immediate { min: 0, max: 7 },
+    },
+    OperandDef {
+        name: "init_Rr",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "next_word_count",
+        kind: OperandKind::Immediate { min: 1, max: 2 },
+    },
+];
+
+pub(super) fn avr_setup_sbr_inner(state: &mut AvrTestState, ops: &[u64], base: u16) {
+    let r = ops[0] as u8;
+    let b = ops[1] as u8;
+    let init_rr = ops[2] as u8;
+    let next_words = ops[3] as u8;
+
+    let word: u16 = base | ((r as u16 & 0x1F) << 4) | (b as u16 & 0x07);
+    state.flash[0..2].copy_from_slice(&word.to_le_bytes());
+    write_next_insn_filler(state, next_words);
+    state.cpu.pc = 0;
+    state.cpu.r[r as usize] = init_rr;
+}
+
+/// Const-generic SBRC/SBRS setup. `BASE` is `0xFC00` (SBRC) or `0xFE00`
+/// (SBRS).
+pub(super) fn setup_avr_sbr<const BASE: u16>(
+    state: &mut AvrTestState,
+    _bus: &mut MockBus,
+    ops: &[u64],
+) {
+    avr_setup_sbr_inner(state, ops, BASE);
+}

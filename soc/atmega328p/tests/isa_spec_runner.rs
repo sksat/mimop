@@ -38,8 +38,9 @@
 
 use essiun_atmega328p::isa_spec::{
     AVR_ADC, AVR_ADD, AVR_AND, AVR_ANDI, AVR_ASR, AVR_BREAK, AVR_COM, AVR_CP, AVR_CPC, AVR_CPI,
-    AVR_DEC, AVR_EOR, AVR_INC, AVR_LDI, AVR_LSR, AVR_MOV, AVR_NEG, AVR_NOP, AVR_OR, AVR_ORI,
-    AVR_ROR, AVR_SBC, AVR_SBCI, AVR_SLEEP, AVR_SUB, AVR_SUBI, AVR_SWAP, AVR_WDR, AvrTestState,
+    AVR_CPSE, AVR_DEC, AVR_EOR, AVR_INC, AVR_LDI, AVR_LSR, AVR_MOV, AVR_NEG, AVR_NOP, AVR_OR,
+    AVR_ORI, AVR_ROR, AVR_SBC, AVR_SBCI, AVR_SBRC, AVR_SBRS, AVR_SLEEP, AVR_SUB, AVR_SUBI,
+    AVR_SWAP, AVR_WDR, AvrTestState,
 };
 use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::{BitRange, OperandField, spec_validator};
@@ -752,4 +753,57 @@ fn avr_sbci_runner_512_cases() {
     // and pre.Z (the "Z preserved when result == 0" semantics).
     run_with(&AVR_SBCI, RunConfig { cases: 512 }, AvrTestState::new)
         .expect("AVR_SBCI should pass 512 random iterations");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 32 — AVR conditional-skip family (CPSE / SBRC / SBRS)
+// ---------------------------------------------------------------------------
+//
+// Skip specs are unique in that PC advance depends on the next
+// instruction's word count. The setup helper writes either a NOP
+// (1-word filler) or JMP (2-word filler) at flash[2..] based on the
+// `next_word_count` env operand, and the execute adapter
+// (`avr_execute_skip`) decodes that filler to derive the post-skip PC.
+//
+// Coverage rationale:
+// - 512 cases exercise the 2 (next_word_count) × random-pre polarities,
+//   giving substantial coverage of both 1-word and 2-word skip targets.
+// - Targeted "always-taken" / "always-not-taken" sweeps are added for
+//   CPSE (alias d == r forces taken; distinct registers exercise both
+//   branches stochastically).
+
+#[test]
+fn avr_cpse_spec_validates() {
+    let errors = spec_validator::validate(&AVR_CPSE);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_cpse_runner_512_cases() {
+    run_with(&AVR_CPSE, RunConfig { cases: 512 }, AvrTestState::new)
+        .expect("AVR_CPSE should pass 512 random iterations");
+}
+
+#[test]
+fn avr_sbrc_spec_validates() {
+    let errors = spec_validator::validate(&AVR_SBRC);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_sbrc_runner_512_cases() {
+    run_with(&AVR_SBRC, RunConfig { cases: 512 }, AvrTestState::new)
+        .expect("AVR_SBRC should pass 512 random iterations");
+}
+
+#[test]
+fn avr_sbrs_spec_validates() {
+    let errors = spec_validator::validate(&AVR_SBRS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_sbrs_runner_512_cases() {
+    run_with(&AVR_SBRS, RunConfig { cases: 512 }, AvrTestState::new)
+        .expect("AVR_SBRS should pass 512 random iterations");
 }
