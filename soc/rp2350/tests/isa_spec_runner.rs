@@ -28,7 +28,7 @@ use essiun_rp2350::isa_spec::{
     ADJUST_SP_ADD, ADJUST_SP_SUB, ADR, AND_W, ANDS, ASRS, ASRS_IMM5, B_COND, B_COND_W, B_UNCOND,
     B_W, BFC, BFI, BIC_W, BICS, BL, BLX, BX, CBNZ, CBZ, CMN, CMP_IMM8, CMP_REG, CMP_REG_HIGH,
     CPSID, CPSIE, DMB, DSB, EOR_W, EORS, ISB, LDM, LDR_IMM5, LDR_LITERAL, LDR_REG, LDR_SP_IMM8,
-    LDRB_IMM5, LDRB_REG, LDRH_IMM5, LDRH_REG, LDRSB_REG, LDRSH_REG, LSLS, LSLS_IMM5, LSRS,
+    LDR_W, LDRB_IMM5, LDRB_REG, LDRH_IMM5, LDRH_REG, LDRSB_REG, LDRSH_REG, LSLS, LSLS_IMM5, LSRS,
     LSRS_IMM5, MOV_REG_HIGH, MOV_W, MOVS_IMM8, MOVT, MOVW, MRS_APSR, MRS_CONTROL, MRS_MSP,
     MRS_PRIMASK, MRS_PSP, MSR_APSR, MSR_CONTROL, MSR_MSP, MSR_PRIMASK, MSR_PSP, MULS, MVN_W, MVNS,
     NOP, ORN_W, ORR_W, ORRS, PLD_IMM, POP, POP_PC, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR,
@@ -1544,4 +1544,16 @@ fn rp2350_rsb_w_spec_validates() {
 fn rp2350_rsb_w_runner_256_cases() {
     run_with(&RSB_W, RunConfig { cases: 256 }, init_rp2350_state)
         .expect("RSB_W should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_ldr_w_spec_validates() {
+    let errors = spec_validator::validate(&LDR_W);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_ldr_w_runner_256_cases() {
+    run_with(&LDR_W, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("LDR_W should pass 256 random iterations");
 }

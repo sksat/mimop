@@ -11325,6 +11325,156 @@ pub const RSB_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: RSB_W_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 100 — LDR.W (immediate, T3) — Thumb-32 word load (M33-only)
+// ---------------------------------------------------------------------------
+//
+// Wide-form LDR with positive 12-bit unsigned offset, no writeback.
+//
+// Encoding (T3):
+//   hw1 = 1111 1000 1101 Rn    (S=0, U=1, size=10 word, L=1 load)
+//   hw2 = Rt imm12              (Rt at [15:12], imm12 at [11:0])
+//
+// Effective address: Rn + imm12 (byte offset, no scaling).
+//
+// In u32 (hw2 << 16) | hw1:
+//   - Rn at [3:0]      (4 bits)
+//   - imm12 at [27:16] (12 bits, low 2 forced to 0 → word-aligned)
+//   - Rt at [31:28]    (4 bits)
+//
+// Base: u32 = 0x0000_F8D0.
+//
+// To guarantee word alignment of the effective address, the spec
+// encodes a 10-bit `imm12_word` operand (0..=1023) at u32 [27:18];
+// the low 2 bits of imm12 stay 0. Effective imm12 = imm12_word * 4
+// in range [0, 4092].
+//
+// Operation:
+//   Rt = memory_word[Rn + imm12]
+// Rn unchanged (no writeback). PC += 4. No flag updates.
+
+const LDR_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rt",
+        bits: &[BitRange { lsb: 28, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "imm12_word",
+        bits: &[BitRange { lsb: 18, width: 10 }],
+    },
+];
+
+const LDR_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rt",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm12_word",
+        kind: OperandKind::Immediate { min: 0, max: 1023 },
+    },
+    OperandDef {
+        name: "init_mem_value",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+const LDR_W_RN_BASE_OFFSET: u32 = 0x1000;
+
+fn setup_ldr_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let imm12 = (ops[2] as u32) * 4;
+    let init_mem = ops[3] as u32;
+    let rn_base = state.reg.pc.wrapping_add(LDR_W_RN_BASE_OFFSET);
+    state.reg.r[rn] = rn_base;
+    let addr = rn_base.wrapping_add(imm12);
+    bus.write32(&(), addr, init_mem)
+        .expect("setup_ldr_w: MockBus write32 must succeed");
+}
+
+fn prop_ldr_w_result(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let init_mem = ops[3] as u32;
+    if post.reg.r[rt] == init_mem {
+        Ok(())
+    } else {
+        Err(PropFailure::new("LDR.W Rt != memory[Rn + imm12]"))
+    }
+}
+
+fn prop_ldr_w_rn_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    if rt == rn {
+        return Ok(());
+    }
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDR.W must not modify Rn (no writeback in T3)",
+        ))
+    }
+}
+
+const LDR_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt == memory[Rn + imm12]",
+        check: PropertyCheck::Custom(prop_ldr_w_result),
+    },
+    Property {
+        name: "Rn unchanged (T3 no writeback, unless Rt == Rn)",
+        check: PropertyCheck::Custom(prop_ldr_w_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const LDR_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDR.W Rt, [Rn, #imm12] (Thumb-32, T3)",
+    encoding: Encoding {
+        base: 0x0000_F8D0,
+        width: 4,
+        operand_fields: LDR_W_FIELDS,
+    },
+    operands: LDR_W_OPERANDS,
+    setup: setup_ldr_w,
+    execute: execute_thumb16,
+    properties: LDR_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
