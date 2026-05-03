@@ -9712,6 +9712,203 @@ pub const MSR_PSP: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: MSR_PSP_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 92 — MRS / MSR APSR (Thumb-32, M33-only)
+// ---------------------------------------------------------------------------
+//
+// Read/write APSR (sysm = 0). Exercises the NZCV pack/unpack path
+// through state.apsr <-> xPSR bits ([31:28] N/Z/C/V, plus Q at 27,
+// GE at [19:16]).
+//
+// MRS APSR: Rd = state.apsr.to_xpsr_bits(). With Q/GE at default 0,
+// the result is just (N<<31) | (Z<<30) | (C<<29) | (V<<28).
+//
+// MSR APSR: state.apsr = Apsr::from_xpsr_bits(pre.Rn) for sysm 0..=3
+// (the executor merges APSR/IAPSR/EAPSR/xPSR write masks; sysm=0 is
+// the simplest entry point). The property checks each flag bit of
+// post.apsr against the corresponding bit of pre.Rn.
+//
+// Encoding (sysm = 0):
+//   MRS u32 base = 0x8000_F3EF, Rd at u32 [27:24]
+//   MSR u32 base = 0x8800_F380, Rn at u32 [3:0]
+
+// ===== MRS APSR =====
+
+const MRS_APSR_FIELDS: &[OperandField] = &[OperandField {
+    name: "Rd",
+    bits: &[BitRange { lsb: 24, width: 4 }],
+}];
+
+const MRS_APSR_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_N",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+    OperandDef {
+        name: "init_Z",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+    OperandDef {
+        name: "init_C",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+    OperandDef {
+        name: "init_V",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+];
+
+fn setup_mrs_apsr(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    state.reg.apsr.n = ops[1] != 0;
+    state.reg.apsr.z = ops[2] != 0;
+    state.reg.apsr.c = ops[3] != 0;
+    state.reg.apsr.v = ops[4] != 0;
+}
+
+fn prop_mrs_apsr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let mut expected: u32 = 0;
+    if pre.reg.apsr.n {
+        expected |= 1 << 31;
+    }
+    if pre.reg.apsr.z {
+        expected |= 1 << 30;
+    }
+    if pre.reg.apsr.c {
+        expected |= 1 << 29;
+    }
+    if pre.reg.apsr.v {
+        expected |= 1 << 28;
+    }
+    if pre.reg.apsr.q {
+        expected |= 1 << 27;
+    }
+    expected |= ((pre.reg.apsr.ge & 0xF) as u32) << 16;
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MRS APSR Rd != xpsr packing of pre.APSR"))
+    }
+}
+
+const MRS_APSR_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == xpsr_bits(pre.APSR)",
+        check: PropertyCheck::Custom(prop_mrs_apsr_result),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MRS_APSR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MRS Rd, APSR (Thumb-32)",
+    encoding: Encoding {
+        base: 0x8000_F3EF,
+        width: 4,
+        operand_fields: MRS_APSR_FIELDS,
+    },
+    operands: MRS_APSR_OPERANDS,
+    setup: setup_mrs_apsr,
+    execute: execute_thumb16,
+    properties: MRS_APSR_PROPERTIES,
+};
+
+// ===== MSR APSR =====
+
+const MSR_APSR_FIELDS: &[OperandField] = &[OperandField {
+    name: "Rn",
+    bits: &[BitRange { lsb: 0, width: 4 }],
+}];
+
+const MSR_APSR_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_msr_apsr(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[0] as usize;
+    state.reg.r[rn] = ops[1] as u32;
+}
+
+fn prop_msr_apsr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let v = pre.reg.r[rn];
+    let exp_n = v & (1 << 31) != 0;
+    let exp_z = v & (1 << 30) != 0;
+    let exp_c = v & (1 << 29) != 0;
+    let exp_v = v & (1 << 28) != 0;
+    let exp_q = v & (1 << 27) != 0;
+    let exp_ge = ((v >> 16) & 0xF) as u8;
+    if post.reg.apsr.n != exp_n
+        || post.reg.apsr.z != exp_z
+        || post.reg.apsr.c != exp_c
+        || post.reg.apsr.v != exp_v
+        || post.reg.apsr.q != exp_q
+        || post.reg.apsr.ge != exp_ge
+    {
+        return Err(PropFailure::new("MSR APSR != Apsr::from_xpsr_bits(pre.Rn)"));
+    }
+    Ok(())
+}
+
+const MSR_APSR_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "post.APSR == Apsr::from_xpsr_bits(pre.Rn)",
+        check: PropertyCheck::Custom(prop_msr_apsr_result),
+    },
+    Property {
+        name: "Rn unchanged",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MSR_APSR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MSR APSR, Rn (Thumb-32)",
+    encoding: Encoding {
+        base: 0x8800_F380,
+        width: 4,
+        operand_fields: MSR_APSR_FIELDS,
+    },
+    operands: MSR_APSR_OPERANDS,
+    setup: setup_msr_apsr,
+    execute: execute_thumb16,
+    properties: MSR_APSR_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
