@@ -9307,6 +9307,208 @@ pub const MSR_CONTROL: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: MSR_CONTROL_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 90 — MRS / MSR MSP (Thumb-32, M33-only)
+// ---------------------------------------------------------------------------
+//
+// Read/write the Main Stack Pointer (sysm = 8). MSP is the SP bank
+// active in Handler mode and the default in Thread mode (when CONTROL
+// bit 1 = 0).
+//
+// MRS MSP: Rd = state.sp_main (no alignment masking on read).
+// MSR MSP: state.sp_main = pre.Rn & !0x3 (forces word alignment per
+// ARMv8-M ARM C2.4.121). Other registers unaffected; sp_process is
+// not touched.
+//
+// Encoding (sysm = 8):
+//   MRS u32 base = 0x8008_F3EF, Rd at u32 [27:24]
+//   MSR u32 base = 0x8808_F380, Rn at u32 [3:0]
+
+// ===== MRS MSP =====
+
+const MRS_MSP_FIELDS: &[OperandField] = &[OperandField {
+    name: "Rd",
+    bits: &[BitRange { lsb: 24, width: 4 }],
+}];
+
+const MRS_MSP_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_sp_main",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_mrs_msp(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    state.reg.sp_main = ops[1] as u32;
+}
+
+fn prop_mrs_msp_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    if post.reg.r[rd] == pre.reg.sp_main {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MRS Rd != pre.sp_main"))
+    }
+}
+
+fn prop_mrs_msp_sp_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if pre.reg.sp_main == post.reg.sp_main && pre.reg.sp_process == post.reg.sp_process {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MRS must not modify either SP bank"))
+    }
+}
+
+const MRS_MSP_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == pre.sp_main",
+        check: PropertyCheck::Custom(prop_mrs_msp_result),
+    },
+    Property {
+        name: "sp_main / sp_process unchanged",
+        check: PropertyCheck::Custom(prop_mrs_msp_sp_unchanged),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MRS_MSP: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MRS Rd, MSP (Thumb-32)",
+    encoding: Encoding {
+        base: 0x8008_F3EF,
+        width: 4,
+        operand_fields: MRS_MSP_FIELDS,
+    },
+    operands: MRS_MSP_OPERANDS,
+    setup: setup_mrs_msp,
+    execute: execute_thumb16,
+    properties: MRS_MSP_PROPERTIES,
+};
+
+// ===== MSR MSP =====
+
+const MSR_MSP_FIELDS: &[OperandField] = &[OperandField {
+    name: "Rn",
+    bits: &[BitRange { lsb: 0, width: 4 }],
+}];
+
+const MSR_MSP_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_msr_msp(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[0] as usize;
+    state.reg.r[rn] = ops[1] as u32;
+}
+
+fn prop_msr_msp_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let expected = pre.reg.r[rn] & !0x3;
+    if post.reg.sp_main == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MSR sp_main != pre.Rn & !0x3"))
+    }
+}
+
+fn prop_msr_msp_psp_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if pre.reg.sp_process == post.reg.sp_process {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MSR MSP must not modify sp_process"))
+    }
+}
+
+const MSR_MSP_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "sp_main == pre.Rn & !0x3 (word-aligned)",
+        check: PropertyCheck::Custom(prop_msr_msp_result),
+    },
+    Property {
+        name: "sp_process unchanged",
+        check: PropertyCheck::Custom(prop_msr_msp_psp_unchanged),
+    },
+    Property {
+        name: "Rn unchanged",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MSR_MSP: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MSR MSP, Rn (Thumb-32)",
+    encoding: Encoding {
+        base: 0x8808_F380,
+        width: 4,
+        operand_fields: MSR_MSP_FIELDS,
+    },
+    operands: MSR_MSP_OPERANDS,
+    setup: setup_msr_msp,
+    execute: execute_thumb16,
+    properties: MSR_MSP_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
