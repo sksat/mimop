@@ -29,10 +29,10 @@ use essiun_rp2350::isa_spec::{
     BLX, BX, CBNZ, CBZ, CMN, CMP_IMM8, CMP_REG, CMP_REG_HIGH, CPSID, CPSIE, DMB, DSB, EORS, ISB,
     LDM, LDR_IMM5, LDR_LITERAL, LDR_REG, LDR_SP_IMM8, LDRB_IMM5, LDRB_REG, LDRH_IMM5, LDRH_REG,
     LDRSB_REG, LDRSH_REG, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOV_REG_HIGH, MOVS_IMM8, MOVT, MOVW,
-    MULS, MVNS, NOP, ORRS, POP, POP_PC, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR, PUSH_LR_BUS_PROPERTIES,
-    REV, REV16, REVSH, RORS, RSBS, SBCS, SBFX, SDIV, SEV, STM, STM_BUS_PROPERTIES, STR_IMM5,
-    STR_IMM5_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES, STR_SP_IMM8,
-    STR_SP_IMM8_BUS_PROPERTIES, STRB_IMM5, STRB_IMM5_BUS_PROPERTIES, STRB_REG,
+    MULS, MVNS, NOP, ORRS, PLD_IMM, POP, POP_PC, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR,
+    PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS, RSBS, SBCS, SBFX, SDIV, SEV, STM,
+    STM_BUS_PROPERTIES, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES,
+    STR_SP_IMM8, STR_SP_IMM8_BUS_PROPERTIES, STRB_IMM5, STRB_IMM5_BUS_PROPERTIES, STRB_REG,
     STRB_REG_BUS_PROPERTIES, STRH_IMM5, STRH_IMM5_BUS_PROPERTIES, STRH_REG,
     STRH_REG_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SUBW, SXTB, SXTH, TST, UBFX, UDIV,
     UXTB, UXTH, WFE, WFI, YIELD,
@@ -1266,4 +1266,16 @@ fn rp2350_b_cond_w_spec_validates() {
 fn rp2350_b_cond_w_runner_512_cases() {
     run_with(&B_COND_W, RunConfig { cases: 512 }, init_rp2350_state)
         .expect("B<cond>.W should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_pld_imm_spec_validates() {
+    let errors = spec_validator::validate(&PLD_IMM);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_pld_imm_runner_256_cases() {
+    run_with(&PLD_IMM, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("PLD_IMM should pass 256 random iterations");
 }

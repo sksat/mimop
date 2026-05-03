@@ -8776,6 +8776,111 @@ pub const B_COND_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: B_COND_W_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 86 — PLD (immediate, T3) — Preload hint (M33-only)
+// ---------------------------------------------------------------------------
+//
+// PLD/PLI are M33 cache-preload hint instructions. The emulator treats
+// every preload variant as a no-op architecturally (no flag, register,
+// or memory side effects beyond PC advance). This spec covers the PLD
+// immediate T3 form; the same DecodedInsn::PreloadHint also matches PLI
+// and the literal/register forms — those would need separate specs to
+// exercise their encodings, but a single representative is enough to
+// pin the "hints don't disturb state" invariant.
+//
+// Encoding (T3):
+//   hw1 = 1111 1000 1001 Rn          (S=0, U=1, size=00, L=1)
+//   hw2 = 1111 imm12                  (Rt = 15 baked in, encoding the hint)
+//
+// In u32 (hw2 << 16) | hw1:
+//   - Rn at [3:0]      (4 bits)
+//   - imm12 at [27:16] (12 bits)
+//
+// Base: 0xF000_F890 (hw1 = 0xF890, hw2 = 0xF000).
+//
+// Operand: Rn restricted to r0..=r12 to avoid Rn=15 (which would
+// re-encode as the PC-relative PLD literal form, not Rn-relative).
+
+const PLD_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "imm12",
+        bits: &[BitRange { lsb: 16, width: 12 }],
+    },
+];
+
+const PLD_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm12",
+        kind: OperandKind::Immediate { min: 0, max: 0xFFF },
+    },
+];
+
+fn setup_pld(_state: &mut CpuState, _bus: &mut MockBus, _ops: &[u64]) {}
+
+fn prop_pld_no_state_change(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if pre.reg.r != post.reg.r {
+        return Err(PropFailure::new("PLD must not modify any GPR"));
+    }
+    if pre.reg.sp_main != post.reg.sp_main || pre.reg.sp_process != post.reg.sp_process {
+        return Err(PropFailure::new("PLD must not modify SP (either bank)"));
+    }
+    if pre.reg.lr != post.reg.lr {
+        return Err(PropFailure::new("PLD must not modify LR"));
+    }
+    Ok(())
+}
+
+const PLD_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "all GPRs/SP/LR unchanged (PLD is a hint)",
+        check: PropertyCheck::Custom(prop_pld_no_state_change),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const PLD_IMM: InstructionSpec<CpuState> = InstructionSpec {
+    name: "PLD [Rn, #imm12] (Thumb-2, T3)",
+    encoding: Encoding {
+        base: 0xF000_F890,
+        width: 4,
+        operand_fields: PLD_FIELDS,
+    },
+    operands: PLD_OPERANDS,
+    setup: setup_pld,
+    execute: execute_thumb16,
+    properties: PLD_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
