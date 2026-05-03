@@ -1932,6 +1932,18 @@ pub(super) const AVR_ICALL_OPERANDS: &[OperandDef] = &[
     },
 ];
 
+/// Seed all 32 GPRs with a deterministic non-zero pattern derived
+/// from `salt`. Used by no-operand control-flow setups (RET/RETI/
+/// IJMP/ICALL) to make their "all GPRs unchanged" properties
+/// non-vacuous — without this, a regression that zeroes the register
+/// file would still satisfy `pre.r == post.r` because both default
+/// to zero.
+pub(super) fn seed_all_gprs(state: &mut AvrTestState, salt: u32) {
+    for i in 0u8..32 {
+        state.cpu.r[i as usize] = derive_avr_reg_byte(salt, i);
+    }
+}
+
 /// Const-generic setup for RET / RETI. `WORD` is the full 16-bit
 /// instruction word. Pre.SP is placed so MEM[pre.SP + 1] and
 /// MEM[pre.SP + 2] (the popped low/high return bytes) are inside the
@@ -1950,6 +1962,8 @@ pub(super) fn setup_avr_ret_word<const WORD: u16>(
     state.cpu.sreg = init_sreg;
     state.cpu.sp = state.sram_window_base + sp_offset;
 
+    seed_all_gprs(state, (init_mem as u32) ^ ((sp_offset as u32) << 8));
+
     for (i, slot) in state.sram_window.iter_mut().enumerate() {
         *slot = init_mem.wrapping_add(i as u8);
     }
@@ -1962,7 +1976,15 @@ pub(super) fn setup_avr_ijmp(state: &mut AvrTestState, _bus: &mut MockBus, ops: 
     state.flash[0..2].copy_from_slice(&0x9409_u16.to_le_bytes());
     state.cpu.pc = 0;
     state.cpu.sreg = init_sreg;
+
+    // Seed GPRs first; set_z_reg below overwrites R30/R31.
+    seed_all_gprs(state, (init_z as u32) ^ ((init_sreg as u32) << 16));
     state.cpu.set_z_reg(init_z);
+
+    // Set SP to a non-default value so "SP unchanged" isn't vacuous.
+    // 0x0200 is just outside the sram_window (which IJMP doesn't
+    // touch); XOR with init_sreg/init_z gives variation across cases.
+    state.cpu.sp = 0x0200 ^ init_z ^ ((init_sreg as u16) << 8);
 }
 
 pub(super) fn setup_avr_icall(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
@@ -1974,6 +1996,8 @@ pub(super) fn setup_avr_icall(state: &mut AvrTestState, _bus: &mut MockBus, ops:
     state.flash[0..2].copy_from_slice(&0x9509_u16.to_le_bytes());
     state.cpu.pc = 0;
     state.cpu.sreg = init_sreg;
+
+    seed_all_gprs(state, (init_z as u32) ^ ((init_mem as u32) << 16));
     state.cpu.set_z_reg(init_z);
     state.cpu.sp = state.sram_window_base + sp_offset + 1;
 
