@@ -12917,6 +12917,220 @@ pub const MSR_XPSR: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: MSR_XPSR_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 110 — ANDS.W register form (Thumb-32, M33-only)
+// ---------------------------------------------------------------------------
+//
+// Flag-setting variant of AND.W (Step 95). First Thumb-32 DataProcReg
+// spec with S = 1, exercising the setflags path:
+//   - N = bit31(result)
+//   - Z = (result == 0)
+//   - C = shifter_carry = pre.APSR.C  (since shift type LSL with imm5 = 0
+//     returns carry_in unchanged from lsl_c)
+//   - V unchanged
+//
+// Encoding (T1 with S=1, type=LSL imm5=0):
+//   hw1 = 1110 1010 0001 Rn   = 0xEA10 + Rn
+//   hw2 = 0 000 Rd 00 00 Rm
+//
+// Constraint: Rd != 15 — Rd=15 with S=1 dispatches as TST (no register
+// write, just flag update). Restrict Rd to 0..=12.
+//
+// Base: u32 = 0x0000_EA10.
+//
+// Operation:
+//   Rd = Rn & Rm
+//   N, Z updated from result; C preserved (LSL 0 carry_out = pre.C); V unchanged
+
+const ANDS_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 16, width: 4 }],
+    },
+];
+
+const ANDS_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_C",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+];
+
+fn setup_ands_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    state.reg.r[rn] = ops[3] as u32;
+    state.reg.r[rm] = ops[4] as u32;
+    state.reg.apsr.c = ops[5] != 0;
+}
+
+fn prop_ands_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let expected = pre.reg.r[rn] & pre.reg.r[rm];
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ANDS.W Rd != pre.Rn & pre.Rm"))
+    }
+}
+
+fn prop_ands_w_n_flag(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let result = pre.reg.r[rn] & pre.reg.r[rm];
+    let expected = (result >> 31) != 0;
+    if post.reg.apsr.n == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ANDS.W N != bit31(result)"))
+    }
+}
+
+fn prop_ands_w_z_flag(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let result = pre.reg.r[rn] & pre.reg.r[rm];
+    let expected = result == 0;
+    if post.reg.apsr.z == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ANDS.W Z != (result == 0)"))
+    }
+}
+
+fn prop_ands_w_c_preserved(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    // For LSL with imm5 = 0, lsl_c returns carry_in unchanged, so
+    // execute_data_proc_imm copies pre.APSR.C to post.APSR.C.
+    if post.reg.apsr.c == pre.reg.apsr.c {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ANDS.W C != pre.C (LSL 0 preserves shifter carry)",
+        ))
+    }
+}
+
+fn prop_ands_w_rn_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    if rd == rn {
+        return Ok(());
+    }
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ANDS.W must not modify Rn (Rd != Rn)"))
+    }
+}
+
+fn prop_ands_w_rm_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rm = ops[2] as usize;
+    if rd == rm {
+        return Ok(());
+    }
+    if post.reg.r[rm] == pre.reg.r[rm] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ANDS.W must not modify Rm (Rd != Rm)"))
+    }
+}
+
+const ANDS_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == pre.Rn & pre.Rm",
+        check: PropertyCheck::Custom(prop_ands_w_result),
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: PropertyCheck::Custom(prop_ands_w_n_flag),
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: PropertyCheck::Custom(prop_ands_w_z_flag),
+    },
+    Property {
+        name: "C preserved (LSL 0 carry_out = pre.C)",
+        check: PropertyCheck::Custom(prop_ands_w_c_preserved),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_ands_w_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "Rm unchanged (unless Rd == Rm)",
+        check: PropertyCheck::Custom(prop_ands_w_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const ANDS_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ANDS.W Rd, Rn, Rm (Thumb-32, S=1)",
+    encoding: Encoding {
+        base: 0x0000_EA10,
+        width: 4,
+        operand_fields: ANDS_W_FIELDS,
+    },
+    operands: ANDS_W_OPERANDS,
+    setup: setup_ands_w,
+    execute: execute_thumb16,
+    properties: ANDS_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
