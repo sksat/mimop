@@ -24,7 +24,7 @@
 use essiun_core::isa_spec::spec_validator;
 use essiun_rp2350::cpu::state::CpuState;
 use essiun_rp2350::isa_spec::{
-    ADCS, ADD_REG_HIGH, ADD_SP_IMM8, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ADDW, ADJUST_SP_ADD,
+    ADCS, ADD_REG_HIGH, ADD_SP_IMM8, ADD_W, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ADDW, ADJUST_SP_ADD,
     ADJUST_SP_SUB, ADR, AND_W, ANDS, ASRS, ASRS_IMM5, B_COND, B_COND_W, B_UNCOND, B_W, BFC, BFI,
     BIC_W, BICS, BL, BLX, BX, CBNZ, CBZ, CMN, CMP_IMM8, CMP_REG, CMP_REG_HIGH, CPSID, CPSIE, DMB,
     DSB, EOR_W, EORS, ISB, LDM, LDR_IMM5, LDR_LITERAL, LDR_REG, LDR_SP_IMM8, LDRB_IMM5, LDRB_REG,
@@ -36,8 +36,8 @@ use essiun_rp2350::isa_spec::{
     STR_IMM5_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES, STR_SP_IMM8,
     STR_SP_IMM8_BUS_PROPERTIES, STRB_IMM5, STRB_IMM5_BUS_PROPERTIES, STRB_REG,
     STRB_REG_BUS_PROPERTIES, STRH_IMM5, STRH_IMM5_BUS_PROPERTIES, STRH_REG,
-    STRH_REG_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SUBW, SXTB, SXTH, TST, UBFX, UDIV,
-    UXTB, UXTH, WFE, WFI, YIELD,
+    STRH_REG_BUS_PROPERTIES, SUB_W, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SUBW, SXTB, SXTH, TST, UBFX,
+    UDIV, UXTB, UXTH, WFE, WFI, YIELD,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
@@ -1484,4 +1484,28 @@ fn rp2350_orn_w_spec_validates() {
 fn rp2350_orn_w_runner_256_cases() {
     run_with(&ORN_W, RunConfig { cases: 256 }, init_rp2350_state)
         .expect("ORN_W should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_add_w_spec_validates() {
+    let errors = spec_validator::validate(&ADD_W);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_add_w_runner_256_cases() {
+    run_with(&ADD_W, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("ADD_W should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_sub_w_spec_validates() {
+    let errors = spec_validator::validate(&SUB_W);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_sub_w_runner_256_cases() {
+    run_with(&SUB_W, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("SUB_W should pass 256 random iterations");
 }
