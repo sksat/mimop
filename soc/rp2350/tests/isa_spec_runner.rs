@@ -26,12 +26,14 @@ use essiun_rp2350::cpu::state::CpuState;
 use essiun_rp2350::isa_spec::{
     ADCS, ADD_REG_HIGH, ADD_SP_IMM8, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ADJUST_SP_ADD, ADJUST_SP_SUB,
     ADR, ANDS, ASRS, B_COND, B_UNCOND, BICS, BL, BLX, BX, CMP_IMM8, CMP_REG, CMP_REG_HIGH, CPSID,
-    CPSIE, DMB, DSB, EORS, ISB, LDM, LDR_IMM5, LDR_LITERAL, LDR_SP_IMM8, LDRB_IMM5, LDRH_IMM5,
-    LSLS, LSRS, MOV_REG_HIGH, MOVS_IMM8, MULS, MVNS, NOP, ORRS, POP, POP_PC, PUSH,
-    PUSH_BUS_PROPERTIES, PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS, SBCS, SEV, STM,
-    STM_BUS_PROPERTIES, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_SP_IMM8, STR_SP_IMM8_BUS_PROPERTIES,
-    STRB_IMM5, STRB_IMM5_BUS_PROPERTIES, STRH_IMM5, STRH_IMM5_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8,
-    SUBS_REG3, SXTB, SXTH, TST, UXTB, UXTH, WFE, YIELD,
+    CPSIE, DMB, DSB, EORS, ISB, LDM, LDR_IMM5, LDR_LITERAL, LDR_REG, LDR_SP_IMM8, LDRB_IMM5,
+    LDRB_REG, LDRH_IMM5, LDRH_REG, LDRSB_REG, LDRSH_REG, LSLS, LSRS, MOV_REG_HIGH, MOVS_IMM8, MULS,
+    MVNS, NOP, ORRS, POP, POP_PC, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV,
+    REV16, REVSH, RORS, SBCS, SEV, STM, STM_BUS_PROPERTIES, STR_IMM5, STR_IMM5_BUS_PROPERTIES,
+    STR_REG, STR_REG_BUS_PROPERTIES, STR_SP_IMM8, STR_SP_IMM8_BUS_PROPERTIES, STRB_IMM5,
+    STRB_IMM5_BUS_PROPERTIES, STRB_REG, STRB_REG_BUS_PROPERTIES, STRH_IMM5,
+    STRH_IMM5_BUS_PROPERTIES, STRH_REG, STRH_REG_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3,
+    SXTB, SXTH, TST, UXTB, UXTH, WFE, YIELD,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
@@ -911,4 +913,115 @@ fn rp2350_strh_imm5_runner_256_cases() {
         init_rp2350_state,
     )
     .expect("STRH_IMM5 should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_ldr_reg_spec_validates() {
+    let errors = spec_validator::validate(&LDR_REG);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_ldr_reg_runner_256_cases() {
+    run_with(&LDR_REG, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("LDR_REG should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_str_reg_spec_validates() {
+    let errors = spec_validator::validate(&STR_REG);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_str_reg_runner_256_cases() {
+    run_with_bus(
+        &STR_REG,
+        STR_REG_BUS_PROPERTIES,
+        RunConfig { cases: 256 },
+        init_rp2350_state,
+    )
+    .expect("STR_REG should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_ldrh_reg_spec_validates() {
+    let errors = spec_validator::validate(&LDRH_REG);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_ldrh_reg_runner_256_cases() {
+    run_with(&LDRH_REG, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("LDRH_REG should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_strh_reg_spec_validates() {
+    let errors = spec_validator::validate(&STRH_REG);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_strh_reg_runner_256_cases() {
+    run_with_bus(
+        &STRH_REG,
+        STRH_REG_BUS_PROPERTIES,
+        RunConfig { cases: 256 },
+        init_rp2350_state,
+    )
+    .expect("STRH_REG should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_ldrb_reg_spec_validates() {
+    let errors = spec_validator::validate(&LDRB_REG);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_ldrb_reg_runner_256_cases() {
+    run_with(&LDRB_REG, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("LDRB_REG should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_strb_reg_spec_validates() {
+    let errors = spec_validator::validate(&STRB_REG);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_strb_reg_runner_256_cases() {
+    run_with_bus(
+        &STRB_REG,
+        STRB_REG_BUS_PROPERTIES,
+        RunConfig { cases: 256 },
+        init_rp2350_state,
+    )
+    .expect("STRB_REG should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_ldrsb_reg_spec_validates() {
+    let errors = spec_validator::validate(&LDRSB_REG);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_ldrsb_reg_runner_256_cases() {
+    run_with(&LDRSB_REG, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("LDRSB_REG should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_ldrsh_reg_spec_validates() {
+    let errors = spec_validator::validate(&LDRSH_REG);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_ldrsh_reg_runner_256_cases() {
+    run_with(&LDRSH_REG, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("LDRSH_REG should pass 256 random iterations");
 }
