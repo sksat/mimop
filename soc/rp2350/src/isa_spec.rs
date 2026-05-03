@@ -7963,6 +7963,247 @@ pub const UDIV: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: UDIV_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 82 — UBFX / SBFX (Thumb-32 bit field extract, M33-only)
+// ---------------------------------------------------------------------------
+//
+// M33-specific Thumb-32 bit-field extract.
+//
+// Encoding:
+//   hw1 = 1111 0011 op5 0 Rn   (op5 = 10100 SBFX, 11100 UBFX)
+//   hw2 = 0 imm3 Rd imm2 0 widthm1
+//   lsb = imm3 : imm2  (5 bits)
+//   width = widthm1 + 1 (1..=32)
+//
+// In u32 (hw2 << 16) | hw1:
+//   - Rn at [3:0]            (4 bits)
+//   - imm2 at [23:22]        (low 2 bits of lsb)
+//   - widthm1 at [20:16]     (5 bits)
+//   - Rd at [27:24]          (4 bits)
+//   - imm3 at [30:28]        (high 3 bits of lsb)
+//
+// Bases (op5 dispatch + bit 9 always 1):
+//   SBFX: 0xF340 (bit 8 + bit 6 → 0x140)
+//   UBFX: 0xF3C0 (bit 8 + 7 + 6 → 0x1C0)
+//   ⇒ u32 base SBFX = 0x0000_F340, UBFX = 0x0000_F3C0
+//
+// Operand domain: lsb is 0..=15 and widthm1 is 0..=15 to guarantee
+// `lsb + width <= 31` (ARM ARM constraint; outside this UBFX/SBFX is
+// UNPREDICTABLE). Width range becomes 1..=16 — covers sub-byte and
+// halfword extracts; full 32-bit/word extracts are not exercised.
+//
+// Operations:
+//   UBFX: Rd = (Rn >> lsb) & ((1 << width) - 1)
+//   SBFX: same value, then sign-extend from bit (width - 1)
+// No flags. PC += 4.
+
+const UBFX_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "lsb",
+        // MSB-first: high 3 bits (imm3) at [30:28], low 2 bits (imm2) at [23:22].
+        bits: &[
+            BitRange { lsb: 28, width: 3 },
+            BitRange { lsb: 22, width: 2 },
+        ],
+    },
+    OperandField {
+        name: "widthm1",
+        bits: &[BitRange { lsb: 16, width: 5 }],
+    },
+];
+
+const UBFX_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "lsb",
+        kind: OperandKind::Immediate { min: 0, max: 15 },
+    },
+    OperandDef {
+        name: "widthm1",
+        kind: OperandKind::Immediate { min: 0, max: 15 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_ubfx_sbfx(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    state.reg.r[rn] = ops[4] as u32;
+}
+
+#[inline]
+fn bf_mask(width: u32) -> u32 {
+    if width == 0 {
+        0
+    } else if width == 32 {
+        u32::MAX
+    } else {
+        (1u32 << width) - 1
+    }
+}
+
+fn prop_ubfx_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let lsb = ops[2] as u32;
+    let width = (ops[3] as u32) + 1;
+    let value = pre.reg.r[rn];
+    let expected = (value >> lsb) & bf_mask(width);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "UBFX Rd != (Rn >> lsb) & ((1 << width) - 1)",
+        ))
+    }
+}
+
+fn prop_sbfx_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let lsb = ops[2] as u32;
+    let width = (ops[3] as u32) + 1;
+    let value = pre.reg.r[rn];
+    let extracted = (value >> lsb) & bf_mask(width);
+    let sign_bit = 1u32 << (width - 1);
+    let expected = if extracted & sign_bit != 0 {
+        extracted | !bf_mask(width)
+    } else {
+        extracted
+    };
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "SBFX Rd != sign_extend((Rn >> lsb) & mask, width)",
+        ))
+    }
+}
+
+fn prop_bfx_rn_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    if rd == rn {
+        return Ok(());
+    }
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("UBFX/SBFX must not modify Rn (Rd != Rn)"))
+    }
+}
+
+const UBFX_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == (Rn >> lsb) & ((1 << width) - 1)",
+        check: PropertyCheck::Custom(prop_ubfx_result),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_bfx_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const SBFX_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == sign_extend((Rn >> lsb) & mask, width)",
+        check: PropertyCheck::Custom(prop_sbfx_result),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_bfx_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const UBFX: InstructionSpec<CpuState> = InstructionSpec {
+    name: "UBFX Rd, Rn, #lsb, #width (Thumb-32)",
+    encoding: Encoding {
+        base: 0x0000_F3C0,
+        width: 4,
+        operand_fields: UBFX_FIELDS,
+    },
+    operands: UBFX_OPERANDS,
+    setup: setup_ubfx_sbfx,
+    execute: execute_thumb16,
+    properties: UBFX_PROPERTIES,
+};
+
+pub const SBFX: InstructionSpec<CpuState> = InstructionSpec {
+    name: "SBFX Rd, Rn, #lsb, #width (Thumb-32)",
+    encoding: Encoding {
+        base: 0x0000_F340,
+        width: 4,
+        operand_fields: UBFX_FIELDS,
+    },
+    operands: UBFX_OPERANDS,
+    setup: setup_ubfx_sbfx,
+    execute: execute_thumb16,
+    properties: SBFX_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;

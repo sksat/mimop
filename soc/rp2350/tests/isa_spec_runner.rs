@@ -30,11 +30,11 @@ use essiun_rp2350::isa_spec::{
     LDR_REG, LDR_SP_IMM8, LDRB_IMM5, LDRB_REG, LDRH_IMM5, LDRH_REG, LDRSB_REG, LDRSH_REG, LSLS,
     LSLS_IMM5, LSRS, LSRS_IMM5, MOV_REG_HIGH, MOVS_IMM8, MOVT, MOVW, MULS, MVNS, NOP, ORRS, POP,
     POP_PC, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS,
-    RSBS, SBCS, SDIV, SEV, STM, STM_BUS_PROPERTIES, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_REG,
-    STR_REG_BUS_PROPERTIES, STR_SP_IMM8, STR_SP_IMM8_BUS_PROPERTIES, STRB_IMM5,
+    RSBS, SBCS, SBFX, SDIV, SEV, STM, STM_BUS_PROPERTIES, STR_IMM5, STR_IMM5_BUS_PROPERTIES,
+    STR_REG, STR_REG_BUS_PROPERTIES, STR_SP_IMM8, STR_SP_IMM8_BUS_PROPERTIES, STRB_IMM5,
     STRB_IMM5_BUS_PROPERTIES, STRB_REG, STRB_REG_BUS_PROPERTIES, STRH_IMM5,
     STRH_IMM5_BUS_PROPERTIES, STRH_REG, STRH_REG_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3,
-    SUBW, SXTB, SXTH, TST, UDIV, UXTB, UXTH, WFE, WFI, YIELD,
+    SUBW, SXTB, SXTH, TST, UBFX, UDIV, UXTB, UXTH, WFE, WFI, YIELD,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
@@ -1193,4 +1193,28 @@ fn rp2350_udiv_spec_validates() {
 fn rp2350_udiv_runner_512_cases() {
     run_with(&UDIV, RunConfig { cases: 512 }, init_rp2350_state)
         .expect("UDIV should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_ubfx_spec_validates() {
+    let errors = spec_validator::validate(&UBFX);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_ubfx_runner_512_cases() {
+    run_with(&UBFX, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("UBFX should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_sbfx_spec_validates() {
+    let errors = spec_validator::validate(&SBFX);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_sbfx_runner_512_cases() {
+    run_with(&SBFX, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("SBFX should pass 512 random iterations");
 }
