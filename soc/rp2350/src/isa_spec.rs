@@ -8497,6 +8497,110 @@ pub const BFC: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: BFC_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 84 — B.W label (Thumb-2, T4 unconditional, M33-only)
+// ---------------------------------------------------------------------------
+//
+// 32-bit unconditional branch with the same 25-bit signed offset
+// encoding as BL but without the LR write.
+//
+// Encoding (T4):
+//   hw1 = 11110 S imm10
+//   hw2 = 10 J1 1 J2 imm11    (bit 14 = 0 distinguishes from BL)
+//   offset = sign_extend25(S:I1:I2:imm10:imm11:0)
+//   I1 = !(J1 ^ S), I2 = !(J2 ^ S)
+//
+// In u32 form (hw2 << 16) | hw1, the encoded 24-bit raw operand
+// `S:J1:J2:imm10:imm11` is spread across 5 discontiguous slices,
+// identical to BL's layout (the executor's `bl_offset_from_encoded`
+// formula is reused for the property's expected target).
+//
+// Base: u32 = 0x9000_F000 (BL is 0xD000_F000; differs only in
+// hw2[14], the BL/B.W marker).
+//
+// Operation:
+//   PC = (pre.PC + 4) + offset
+//   LR unchanged (unlike BL)
+
+fn setup_b_uncond_wide(_state: &mut CpuState, _bus: &mut MockBus, _ops: &[u64]) {}
+
+fn prop_b_uncond_wide_pc(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let encoded = ops[0] as u32;
+    let offset = bl_offset_from_encoded(encoded);
+    let expected = pre.reg.pc.wrapping_add(4).wrapping_add(offset as u32);
+    if post.reg.pc == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "B.W T4 PC target mismatch against BL reference formula",
+        ))
+    }
+}
+
+const B_UNCOND_WIDE_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "PC == pre.PC + 4 + sign_extend25(S:I1:I2:imm10:imm11:0)",
+        check: PropertyCheck::Custom(prop_b_uncond_wide_pc),
+    },
+    Property {
+        name: "all GPRs unchanged",
+        check: PropertyCheck::Custom(prop_branch_all_gpr_unchanged),
+    },
+    Property {
+        name: "LR unchanged (B.W does not link)",
+        check: PropertyCheck::Custom(prop_lr_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_branch_sp_both_banks_unchanged),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+];
+
+pub const B_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "B.W (Thumb-2, T4 unconditional)",
+    encoding: Encoding {
+        base: 0x9000_F000,
+        width: 4,
+        // Same MSB-first slice layout as BL: v[23] = S, v[22] = J1,
+        // v[21] = J2, v[20:11] = imm10, v[10:0] = imm11.
+        operand_fields: &[OperandField {
+            name: "encoded_imm",
+            bits: &[
+                BitRange { lsb: 10, width: 1 },
+                BitRange { lsb: 29, width: 1 },
+                BitRange { lsb: 27, width: 1 },
+                BitRange { lsb: 0, width: 10 },
+                BitRange { lsb: 16, width: 11 },
+            ],
+        }],
+    },
+    operands: &[OperandDef {
+        name: "encoded_imm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: 0xFF_FFFF,
+        },
+    }],
+    setup: setup_b_uncond_wide,
+    execute: execute_thumb16,
+    properties: B_UNCOND_WIDE_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
