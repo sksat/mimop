@@ -23,7 +23,9 @@
 
 use essiun_core::isa_spec::spec_validator;
 use essiun_rp2350::cpu::state::CpuState;
-use essiun_rp2350::isa_spec::{ADDS_REG3, ANDS, BL, EORS, ORRS, SUBS_REG3, UXTB};
+use essiun_rp2350::isa_spec::{
+    ADDS_REG3, ANDS, ASRS, BL, CMP_REG, EORS, LSLS, LSRS, MOVS_IMM8, ORRS, RORS, SUBS_REG3, UXTB,
+};
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with};
 
 /// Fresh CPU state with PC pointing into the runner's RAM window, SP at
@@ -148,4 +150,87 @@ fn rp2350_orrs_spec_validates() {
 fn rp2350_orrs_runner_256_cases() {
     run_with(&ORRS, RunConfig { cases: 256 }, init_rp2350_state)
         .expect("ORRS should pass 256 random iterations");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 61 — RP2350 Thumb-16 shift family + CMP / MOVS imm8
+// ---------------------------------------------------------------------------
+//
+// Six Thumb-16 base specs ported from the RP2040 set:
+//   LSLS / LSRS / ASRS / RORS  (register-form shifts, shift_spec! macro)
+//   CMP (Thumb-16, 2-register)  (sub-flags only, no register write)
+//   MOVS Rd, #imm8              (move immediate, N=0 / Z from imm8)
+//
+// 256 cases each. Encoding-identical between Cortex-M0+ and M33.
+
+#[test]
+fn rp2350_lsls_spec_validates() {
+    let errors = spec_validator::validate(&LSLS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_lsls_runner_256_cases() {
+    run_with(&LSLS, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("LSLS should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_lsrs_spec_validates() {
+    let errors = spec_validator::validate(&LSRS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_lsrs_runner_256_cases() {
+    run_with(&LSRS, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("LSRS should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_asrs_spec_validates() {
+    let errors = spec_validator::validate(&ASRS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_asrs_runner_256_cases() {
+    run_with(&ASRS, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("ASRS should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_rors_spec_validates() {
+    let errors = spec_validator::validate(&RORS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_rors_runner_256_cases() {
+    run_with(&RORS, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("RORS should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_cmp_reg_spec_validates() {
+    let errors = spec_validator::validate(&CMP_REG);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_cmp_reg_runner_256_cases() {
+    run_with(&CMP_REG, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("CMP_REG should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_movs_imm8_spec_validates() {
+    let errors = spec_validator::validate(&MOVS_IMM8);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_movs_imm8_runner_256_cases() {
+    run_with(&MOVS_IMM8, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("MOVS_IMM8 should pass 256 random iterations");
 }
