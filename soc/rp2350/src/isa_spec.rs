@@ -8994,6 +8994,112 @@ pub const MRS_PRIMASK: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: MRS_PRIMASK_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 88 — MSR PRIMASK, Rn (Thumb-32, M33-only)
+// ---------------------------------------------------------------------------
+//
+// Companion to MRS PRIMASK (Step 87): writes the low bit of Rn into
+// state.primask. Other Rn bits are ignored per ARMv8-M ARM (PRIMASK is
+// 1 bit wide).
+//
+// Encoding:
+//   hw1 = 1111 0011 1000 Rn     = 0xF380 + Rn
+//   hw2 = 1000 1000 sysm        = 0x8800 + sysm
+//
+// With sysm = 16 (PRIMASK) baked into base:
+//   Base u32 = 0x8810_F380
+//   Rn at u32 [3:0]
+//
+// Operation:
+//   state.primask = (Rn & 1) != 0
+// Rn unchanged. PC += 4. No flag updates.
+
+const MSR_PRIMASK_FIELDS: &[OperandField] = &[OperandField {
+    name: "Rn",
+    bits: &[BitRange { lsb: 0, width: 4 }],
+}];
+
+const MSR_PRIMASK_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_primask",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+];
+
+fn setup_msr_primask(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[0] as usize;
+    state.reg.r[rn] = ops[1] as u32;
+    state.reg.primask = ops[2] != 0;
+}
+
+fn prop_msr_primask_result(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let expected = (pre.reg.r[rn] & 1) != 0;
+    if post.reg.primask == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MSR PRIMASK != (pre.Rn & 1) != 0"))
+    }
+}
+
+const MSR_PRIMASK_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "PRIMASK == (pre.Rn & 1) != 0",
+        check: PropertyCheck::Custom(prop_msr_primask_result),
+    },
+    Property {
+        name: "Rn unchanged",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MSR_PRIMASK: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MSR PRIMASK, Rn (Thumb-32)",
+    encoding: Encoding {
+        base: 0x8810_F380,
+        width: 4,
+        operand_fields: MSR_PRIMASK_FIELDS,
+    },
+    operands: MSR_PRIMASK_OPERANDS,
+    setup: setup_msr_primask,
+    execute: execute_thumb16,
+    properties: MSR_PRIMASK_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
