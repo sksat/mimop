@@ -40,10 +40,10 @@ use essiun_atmega328p::isa_spec::{
     AVR_ADC, AVR_ADD, AVR_ADIW, AVR_AND, AVR_ANDI, AVR_ASR, AVR_BRBC, AVR_BRBS, AVR_BREAK, AVR_COM,
     AVR_CP, AVR_CPC, AVR_CPI, AVR_CPSE, AVR_DEC, AVR_EOR, AVR_INC, AVR_LD_X, AVR_LD_X_DEC,
     AVR_LD_X_INC, AVR_LD_Y_DEC, AVR_LD_Y_INC, AVR_LD_Z_DEC, AVR_LD_Z_INC, AVR_LDD_Y, AVR_LDD_Z,
-    AVR_LDI, AVR_LSR, AVR_MOV, AVR_NEG, AVR_NOP, AVR_OR, AVR_ORI, AVR_ROR, AVR_SBC, AVR_SBCI,
-    AVR_SBIW, AVR_SBRC, AVR_SBRS, AVR_SLEEP, AVR_ST_X, AVR_ST_X_DEC, AVR_ST_X_INC, AVR_ST_Y_DEC,
-    AVR_ST_Y_INC, AVR_ST_Z_DEC, AVR_ST_Z_INC, AVR_STD_Y, AVR_STD_Z, AVR_SUB, AVR_SUBI, AVR_SWAP,
-    AVR_WDR, AvrTestState,
+    AVR_LDI, AVR_LDS, AVR_LSR, AVR_MOV, AVR_NEG, AVR_NOP, AVR_OR, AVR_ORI, AVR_ROR, AVR_SBC,
+    AVR_SBCI, AVR_SBIW, AVR_SBRC, AVR_SBRS, AVR_SLEEP, AVR_ST_X, AVR_ST_X_DEC, AVR_ST_X_INC,
+    AVR_ST_Y_DEC, AVR_ST_Y_INC, AVR_ST_Z_DEC, AVR_ST_Z_INC, AVR_STD_Y, AVR_STD_Z, AVR_STS, AVR_SUB,
+    AVR_SUBI, AVR_SWAP, AVR_WDR, AvrTestState,
 };
 use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::{BitRange, OperandField, spec_validator};
@@ -1167,4 +1167,37 @@ fn avr_std_z_spec_validates() {
 fn avr_std_z_runner_256_cases() {
     run_with(&AVR_STD_Z, RunConfig { cases: 256 }, AvrTestState::new)
         .expect("AVR_STD_Z should pass 256 random iterations");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 38 — LDS / STS (32-bit absolute address, 2-word)
+// ---------------------------------------------------------------------------
+//
+// First AVR specs with width=4. The encoding's u32 base packs both
+// halves: word2 is the addr operand (high u16), word1 is the opcode +
+// d/r register (low u16). 256 cases sweep d × k × init_mem_seed ×
+// init_Rd. PC advances by 4 bytes (2 words).
+
+#[test]
+fn avr_lds_spec_validates() {
+    let errors = spec_validator::validate(&AVR_LDS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_lds_runner_256_cases() {
+    run_with(&AVR_LDS, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_LDS should pass 256 random iterations");
+}
+
+#[test]
+fn avr_sts_spec_validates() {
+    let errors = spec_validator::validate(&AVR_STS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_sts_runner_256_cases() {
+    run_with(&AVR_STS, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_STS should pass 256 random iterations");
 }

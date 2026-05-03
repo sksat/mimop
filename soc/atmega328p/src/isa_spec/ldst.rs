@@ -1150,3 +1150,85 @@ const AVR_STD_Z_PROPERTIES: &[Property<AvrTestState>] = &[
 ];
 
 avr_ldd_z_spec!(AVR_STD_Z, "AVR STD Z+q, Rr", 0x8200, AVR_STD_Z_PROPERTIES);
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 38 — LDS / STS (32-bit absolute address, 2-word)
+// ---------------------------------------------------------------------------
+//
+// LDS Rd, k    word1=0x9000|(d<<4), word2=k   Rd ← MEM[k]
+// STS k, Rr    word1=0x9200|(r<<4), word2=k   MEM[k] ← Rr
+//
+// First AVR specs with `width: 4` (2-word instruction). The runner
+// assembles both halves; setup hand-writes the 4 LE bytes into
+// `state.flash[0..4]` for the Harvard fetch path. PC advances by 2
+// words = 4 bytes.
+//
+// Operand layout: `[d, k, init_mem_seed, init_Rd]`. `k` is constrained
+// to the 128-byte sram_window (0x0100..=0x017F) so the addressed byte
+// always lands in seeded memory.
+
+// =============================== LDS ===============================
+
+const AVR_LDS_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "result == MEM[k]",
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let k = ops[1] as u16;
+                let offset = (k - pre.sram_window_base) as usize;
+                pre.sram_window[offset] as u64
+            },
+        },
+    },
+    Property {
+        name: "all SREG bits unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sreg_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sp_unchanged),
+    },
+    Property {
+        name: "PC advances by 2 words (4 bytes)",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+avr_lds_spec!(AVR_LDS, "AVR LDS Rd, k", 0x9000, AVR_LDS_PROPERTIES);
+
+// =============================== STS ===============================
+
+fn prop_sts_result(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let k = ops[1] as u16;
+    check_st_result(pre, post, ops, k)
+}
+
+const AVR_STS_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "MEM[k] == pre.Rr (and other SRAM bytes unchanged)",
+        check: PropertyCheck::Custom(prop_sts_result),
+    },
+    Property {
+        name: "Rr unchanged",
+        check: PropertyCheck::Custom(prop_stx_rr_unchanged),
+    },
+    Property {
+        name: "all SREG bits unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sreg_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sp_unchanged),
+    },
+    Property {
+        name: "PC advances by 2 words (4 bytes)",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+avr_lds_spec!(AVR_STS, "AVR STS k, Rr", 0x9200, AVR_STS_PROPERTIES);

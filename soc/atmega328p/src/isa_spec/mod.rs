@@ -1573,3 +1573,112 @@ macro_rules! avr_ldd_z_spec {
     };
 }
 pub(super) use avr_ldd_z_spec;
+
+// ---------------------------------------------------------------------------
+// LDS / STS — 32-bit absolute-address load/store
+// ---------------------------------------------------------------------------
+//
+// First *2-word* AVR instructions in this crate. Encoding:
+//   LDS Rd, k:  word1 = 0x9000 | (d << 4),  word2 = k    (16-bit address)
+//   STS k, Rr:  word1 = 0x9200 | (r << 4),  word2 = k
+//
+// `k` is a full 16-bit data-address (hard-bounded to the
+// `sram_window` range here, ATmega328P SRAM = 0x0100..0x08FF).
+//
+// # u32-encoding convention (matches RP2040 Thumb-32)
+//
+// `Encoding.base: u32` packs both halves: `(word2 << 16) | word1`. Bit
+// positions in `OperandField.bits` use u32 indexing — bits[15:0] are
+// word1, bits[31:16] are word2. The setup helper below hand-emits the
+// 4-byte little-endian sequence into `state.flash[0..4]` so the AVR
+// Harvard execute path can fetch both halves uniformly.
+//
+// `width: 4` is what tells the runner this is a 2-word instruction.
+
+/// Encoded fields for LDS/STS:
+/// - `d` (or `r`) at bits[8:4] of word1 (= u32 bits[8:4])
+/// - `k` at bits[15:0] of word2 (= u32 bits[31:16])
+pub(super) const AVR_LDS_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "d",
+        bits: &[BitRange { lsb: 4, width: 5 }],
+    },
+    OperandField {
+        name: "k",
+        bits: &[BitRange { lsb: 16, width: 16 }],
+    },
+];
+
+/// Operand layout for LDS/STS: `[d, k, init_mem_seed, init_Rd]`. `k` is
+/// constrained to `[sram_window_base, sram_window_base+127]` so the
+/// addressed byte always falls in the seeded SRAM window. `d` (or `r`)
+/// uses the full 0..31 register range — no pointer aliasing constraint
+/// applies because LDS/STS uses an immediate address rather than a
+/// pointer-pair register.
+pub(super) const AVR_LDS_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "k",
+        kind: OperandKind::Immediate {
+            min: 0x0100,
+            max: 0x017F,
+        },
+    },
+    OperandDef {
+        name: "init_mem_seed",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+pub(super) fn avr_setup_lds_inner(state: &mut AvrTestState, ops: &[u64], word1_base: u16) {
+    let d = ops[0] as u16 & 0x1F;
+    let k = ops[1] as u16;
+    let init_mem = ops[2] as u8;
+    let init_rd = ops[3] as u8;
+
+    let word1: u16 = word1_base | (d << 4);
+    let word2: u16 = k;
+    state.flash[0..2].copy_from_slice(&word1.to_le_bytes());
+    state.flash[2..4].copy_from_slice(&word2.to_le_bytes());
+    state.cpu.pc = 0;
+    state.cpu.r[d as usize] = init_rd;
+
+    for (i, slot) in state.sram_window.iter_mut().enumerate() {
+        *slot = init_mem.wrapping_add(i as u8);
+    }
+}
+
+pub(super) fn setup_avr_lds<const WORD1_BASE: u16>(
+    state: &mut AvrTestState,
+    _bus: &mut MockBus,
+    ops: &[u64],
+) {
+    avr_setup_lds_inner(state, ops, WORD1_BASE);
+}
+
+macro_rules! avr_lds_spec {
+    ($name:ident, $display:expr, $word1_base:literal, $properties:ident) => {
+        pub const $name: InstructionSpec<AvrTestState> = InstructionSpec {
+            name: $display,
+            // u32 base packs word2 (high) over word1 (low). word2 is
+            // the addr operand, so its base contribution is 0.
+            encoding: Encoding {
+                base: $word1_base as u32,
+                width: 4,
+                operand_fields: AVR_LDS_FIELDS,
+            },
+            operands: AVR_LDS_OPERANDS,
+            setup: setup_avr_lds::<$word1_base>,
+            execute: avr_execute_pointer,
+            properties: $properties,
+        };
+    };
+}
+pub(super) use avr_lds_spec;
