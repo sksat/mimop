@@ -7339,6 +7339,213 @@ pub const CBNZ: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: CBNZ_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 79 — ADDW / SUBW Rd, Rn, #imm12 (Thumb-32, M33-only)
+// ---------------------------------------------------------------------------
+//
+// M3+/M33-specific Thumb-32 plain-binary-immediate add/sub. No flags.
+//
+// Encoding (T4 in ARMv8-M ARM):
+//   hw1 = `1111 0i10 0op5 0 Rn`   (op5 = 00000 ADDW, 01010 SUBW)
+//   hw2 = `0 imm3 Rd imm8`
+//   imm12 = i : imm3 : imm8
+//
+// In u32 (hw2 << 16) | hw1:
+//   - Rn at [3:0]      (4 bits)
+//   - i at bit 10      (high bit of imm12)
+//   - imm8 at [23:16]  (low 8 bits of imm12)
+//   - Rd at [27:24]    (4 bits)
+//   - imm3 at [30:28]  (middle 3 bits of imm12)
+//
+// Bases (u32):
+//   ADDW: 0x0000_F200
+//   SUBW: 0x0000_F2A0
+//
+// Operation:
+//   ADDW: Rd = Rn + ZeroExtend(imm12, 32)
+//   SUBW: Rd = Rn - ZeroExtend(imm12, 32)
+// No flag updates; PC += 4. Rn = 15 forms ADR T3/T4 (executor uses
+// literal_base_pc()) but we restrict the operand domain to r0..=r12 to
+// keep PC/SP/LR semantics out of scope.
+
+const ADDW_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "imm12",
+        // MSB-first across the runner's split-field assembler:
+        //   imm12[11]    → bit 10
+        //   imm12[10:8]  → bits [30:28]
+        //   imm12[7:0]   → bits [23:16]
+        bits: &[
+            BitRange { lsb: 10, width: 1 },
+            BitRange { lsb: 28, width: 3 },
+            BitRange { lsb: 16, width: 8 },
+        ],
+    },
+];
+
+const ADDW_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm12",
+        kind: OperandKind::Immediate { min: 0, max: 0xFFF },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_addw_subw(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    state.reg.r[rn] = ops[3] as u32;
+}
+
+fn prop_addw_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let imm12 = ops[2] as u32;
+    let expected = pre.reg.r[rn].wrapping_add(imm12);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ADDW Rd != Rn + imm12"))
+    }
+}
+
+fn prop_subw_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let imm12 = ops[2] as u32;
+    let expected = pre.reg.r[rn].wrapping_sub(imm12);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("SUBW Rd != Rn - imm12"))
+    }
+}
+
+fn prop_addw_subw_rn_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    if rd == rn {
+        return Ok(());
+    }
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ADDW/SUBW must not modify Rn (Rd != Rn)"))
+    }
+}
+
+const ADDW_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rn + imm12",
+        check: PropertyCheck::Custom(prop_addw_result),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_addw_subw_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const SUBW_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rn - imm12",
+        check: PropertyCheck::Custom(prop_subw_result),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_addw_subw_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const ADDW: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ADDW Rd, Rn, #imm12 (Thumb-32, T4)",
+    encoding: Encoding {
+        base: 0x0000_F200,
+        width: 4,
+        operand_fields: ADDW_FIELDS,
+    },
+    operands: ADDW_OPERANDS,
+    setup: setup_addw_subw,
+    execute: execute_thumb16,
+    properties: ADDW_PROPERTIES,
+};
+
+pub const SUBW: InstructionSpec<CpuState> = InstructionSpec {
+    name: "SUBW Rd, Rn, #imm12 (Thumb-32, T4)",
+    encoding: Encoding {
+        base: 0x0000_F2A0,
+        width: 4,
+        operand_fields: ADDW_FIELDS,
+    },
+    operands: ADDW_OPERANDS,
+    setup: setup_addw_subw,
+    execute: execute_thumb16,
+    properties: SUBW_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
