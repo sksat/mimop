@@ -48,12 +48,14 @@ mod compare;
 mod logic;
 mod mov;
 mod system;
+mod unary;
 
 pub use arith::*;
 pub use compare::*;
 pub use logic::*;
 pub use mov::*;
 pub use system::*;
+pub use unary::*;
 
 // ---------------------------------------------------------------------------
 // AvrTestState: SoC-chosen `S` that wraps CpuState + flash + bus
@@ -430,3 +432,116 @@ macro_rules! avr_sys_spec {
     };
 }
 pub(super) use avr_sys_spec;
+
+// ---------------------------------------------------------------------------
+// Single-register (Rd-only) family — encoding `1001_010d_dddd_xxxx`
+// ---------------------------------------------------------------------------
+//
+// COM/NEG/SWAP/INC/DEC/ASR/LSR/ROR all share this layout: a 5-bit `d`
+// at bits[8:4], with the low 4 bits selecting the opcode. ROR additionally
+// reads pre-state SREG.C, so it carries an extra `init_C` env operand.
+
+/// Encoded operand fields for AVR Rd-only instructions: just `d` at
+/// bits[8:4] (contiguous, 5 bits → 0..31).
+pub(super) const AVR_RD_FIELDS: &[OperandField] = &[OperandField {
+    name: "d",
+    bits: &[BitRange { lsb: 4, width: 5 }],
+}];
+
+/// Operand layout `[d, init_Rd]` for COM/NEG/SWAP/INC/DEC/ASR/LSR.
+pub(super) const AVR_RD_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+/// Operand layout `[d, init_Rd, init_C]` for ROR (pre-state C feeds into
+/// the rotate-through-carry).
+pub(super) const AVR_RD_C_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_C",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+];
+
+pub(super) fn avr_setup_rd_inner(state: &mut AvrTestState, ops: &[u64], base: u16) {
+    let d = ops[0] as u8;
+    let init_rd = ops[1] as u8;
+    let word: u16 = base | ((d as u16 & 0x1F) << 4);
+    state.flash[0..2].copy_from_slice(&word.to_le_bytes());
+    state.cpu.pc = 0;
+    state.cpu.r[d as usize] = init_rd;
+}
+
+/// Const-generic setup for AVR Rd-only specs without carry dependency.
+pub(super) fn setup_avr_rd<const BASE: u16>(
+    state: &mut AvrTestState,
+    _bus: &mut MockBus,
+    ops: &[u64],
+) {
+    avr_setup_rd_inner(state, ops, BASE);
+}
+
+/// Const-generic setup for AVR Rd-only specs that read pre-state SREG.C
+/// (currently only ROR). Seeds C from `ops[2]` after the common Rd init.
+pub(super) fn setup_avr_rd_with_c<const BASE: u16>(
+    state: &mut AvrTestState,
+    _bus: &mut MockBus,
+    ops: &[u64],
+) {
+    avr_setup_rd_inner(state, ops, BASE);
+    state.cpu.set_flag(SREG_C, ops[2] != 0);
+}
+
+/// Build a single-register AVR spec with the standard `[d, init_Rd]`
+/// operand layout.
+macro_rules! avr_rd_spec {
+    ($name:ident, $display:expr, $base:literal, $properties:ident) => {
+        pub const $name: InstructionSpec<AvrTestState> = InstructionSpec {
+            name: $display,
+            encoding: Encoding {
+                base: $base as u32,
+                width: 2,
+                operand_fields: AVR_RD_FIELDS,
+            },
+            operands: AVR_RD_OPERANDS,
+            setup: setup_avr_rd::<$base>,
+            execute: avr_execute_rd_rr,
+            properties: $properties,
+        };
+    };
+}
+pub(super) use avr_rd_spec;
+
+/// Build a single-register AVR spec that depends on pre-state SREG.C
+/// (currently ROR). Adds an `init_C` env operand to the layout.
+macro_rules! avr_rd_with_c_spec {
+    ($name:ident, $display:expr, $base:literal, $properties:ident) => {
+        pub const $name: InstructionSpec<AvrTestState> = InstructionSpec {
+            name: $display,
+            encoding: Encoding {
+                base: $base as u32,
+                width: 2,
+                operand_fields: AVR_RD_FIELDS,
+            },
+            operands: AVR_RD_C_OPERANDS,
+            setup: setup_avr_rd_with_c::<$base>,
+            execute: avr_execute_rd_rr,
+            properties: $properties,
+        };
+    };
+}
+pub(super) use avr_rd_with_c_spec;

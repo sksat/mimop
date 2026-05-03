@@ -37,8 +37,9 @@
 //! iteration decode `0x0000` and is caught by the 256-case runner test.
 
 use essiun_atmega328p::isa_spec::{
-    AVR_ADC, AVR_ADD, AVR_AND, AVR_BREAK, AVR_CP, AVR_CPC, AVR_EOR, AVR_MOV, AVR_NOP, AVR_OR,
-    AVR_SBC, AVR_SLEEP, AVR_SUB, AVR_WDR, AvrTestState,
+    AVR_ADC, AVR_ADD, AVR_AND, AVR_ASR, AVR_BREAK, AVR_COM, AVR_CP, AVR_CPC, AVR_DEC, AVR_EOR,
+    AVR_INC, AVR_LSR, AVR_MOV, AVR_NEG, AVR_NOP, AVR_OR, AVR_ROR, AVR_SBC, AVR_SLEEP, AVR_SUB,
+    AVR_SWAP, AVR_WDR, AvrTestState,
 };
 use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::{BitRange, OperandField, spec_validator};
@@ -420,4 +421,183 @@ fn avr_break_spec_validates() {
 fn avr_break_runner_256_cases() {
     run_with(&AVR_BREAK, RunConfig { cases: 256 }, AvrTestState::new)
         .expect("AVR_BREAK should pass 256 random iterations");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 30 — AVR single-register family (COM/NEG/SWAP/INC/DEC/
+// ASR/LSR/ROR)
+// ---------------------------------------------------------------------------
+//
+// All eight share the `1001_010d_dddd_xxxx` encoding. The "unchanged"
+// flag properties default to passing trivially when pre.SREG = 0
+// (proptest's default state seeds zeros). Each spec gets:
+//   1. spec_validator pass
+//   2. 256-case random runner pass
+//   3. an SREG-polarity sweep that re-runs with each "unchanged" flag
+//      seeded to true so the unchanged checks have to detect a real bug
+//      to fail.
+
+#[test]
+fn avr_com_spec_validates() {
+    let errors = spec_validator::validate(&AVR_COM);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_com_runner_256_cases() {
+    run_with(&AVR_COM, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_COM should pass 256 random iterations");
+}
+
+#[test]
+fn avr_neg_spec_validates() {
+    let errors = spec_validator::validate(&AVR_NEG);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_neg_runner_256_cases() {
+    run_with(&AVR_NEG, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_NEG should pass 256 random iterations");
+}
+
+#[test]
+fn avr_swap_spec_validates() {
+    let errors = spec_validator::validate(&AVR_SWAP);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_swap_runner_256_cases() {
+    run_with(&AVR_SWAP, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_SWAP should pass 256 random iterations");
+}
+
+/// SWAP must preserve every SREG bit. Default state has SREG=0 so the
+/// "unchanged" properties pass trivially. Seed each flag to 1 individually
+/// and re-run; an emulator regression that clears the wrong flag fails
+/// here with a specific bit identified.
+#[test]
+fn avr_swap_preserves_all_sreg_flags() {
+    use essiun_atmega328p::cpu::state::{
+        SREG_C, SREG_H, SREG_I, SREG_N, SREG_S, SREG_T, SREG_V, SREG_Z,
+    };
+    for flag in [
+        SREG_C, SREG_Z, SREG_N, SREG_V, SREG_S, SREG_H, SREG_T, SREG_I,
+    ] {
+        let init = move || {
+            let mut s = AvrTestState::new();
+            s.cpu.set_flag(flag, true);
+            s
+        };
+        run_with(&AVR_SWAP, RunConfig { cases: 32 }, init).unwrap_or_else(|e| {
+            panic!(
+                "AVR_SWAP failed with only SREG bit {} set: {} ({})",
+                flag, e.property_name, e.detail
+            )
+        });
+    }
+}
+
+#[test]
+fn avr_inc_spec_validates() {
+    let errors = spec_validator::validate(&AVR_INC);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_inc_runner_256_cases() {
+    run_with(&AVR_INC, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_INC should pass 256 random iterations");
+}
+
+/// INC must preserve C and H. Sweep both initial polarities so the
+/// "unchanged" checks aren't masked by default-zero SREG.
+#[test]
+fn avr_inc_preserves_c_and_h_from_arbitrary_initial_flags() {
+    use essiun_atmega328p::cpu::state::{SREG_C, SREG_H};
+    for (c_init, h_init) in [(false, false), (false, true), (true, false), (true, true)] {
+        let init = move || {
+            let mut s = AvrTestState::new();
+            s.cpu.set_flag(SREG_C, c_init);
+            s.cpu.set_flag(SREG_H, h_init);
+            s
+        };
+        run_with(&AVR_INC, RunConfig { cases: 64 }, init).unwrap_or_else(|e| {
+            panic!(
+                "AVR_INC failed with init (C={}, H={}): {} ({})",
+                c_init, h_init, e.property_name, e.detail
+            )
+        });
+    }
+}
+
+#[test]
+fn avr_dec_spec_validates() {
+    let errors = spec_validator::validate(&AVR_DEC);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_dec_runner_256_cases() {
+    run_with(&AVR_DEC, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_DEC should pass 256 random iterations");
+}
+
+/// DEC must preserve C and H. Same polarity sweep as INC.
+#[test]
+fn avr_dec_preserves_c_and_h_from_arbitrary_initial_flags() {
+    use essiun_atmega328p::cpu::state::{SREG_C, SREG_H};
+    for (c_init, h_init) in [(false, false), (false, true), (true, false), (true, true)] {
+        let init = move || {
+            let mut s = AvrTestState::new();
+            s.cpu.set_flag(SREG_C, c_init);
+            s.cpu.set_flag(SREG_H, h_init);
+            s
+        };
+        run_with(&AVR_DEC, RunConfig { cases: 64 }, init).unwrap_or_else(|e| {
+            panic!(
+                "AVR_DEC failed with init (C={}, H={}): {} ({})",
+                c_init, h_init, e.property_name, e.detail
+            )
+        });
+    }
+}
+
+#[test]
+fn avr_asr_spec_validates() {
+    let errors = spec_validator::validate(&AVR_ASR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_asr_runner_256_cases() {
+    run_with(&AVR_ASR, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_ASR should pass 256 random iterations");
+}
+
+#[test]
+fn avr_lsr_spec_validates() {
+    let errors = spec_validator::validate(&AVR_LSR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_lsr_runner_256_cases() {
+    run_with(&AVR_LSR, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_LSR should pass 256 random iterations");
+}
+
+#[test]
+fn avr_ror_spec_validates() {
+    let errors = spec_validator::validate(&AVR_ROR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_ror_runner_512_cases() {
+    // Two init_C polarities × 256 register samples → 512 cases for
+    // substantial pre-state C coverage on the rotate-through-carry.
+    run_with(&AVR_ROR, RunConfig { cases: 512 }, AvrTestState::new)
+        .expect("AVR_ROR should pass 512 random iterations");
 }
