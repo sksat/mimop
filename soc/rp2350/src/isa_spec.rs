@@ -7546,6 +7546,184 @@ pub const SUBW: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: SUBW_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 80 — MOVW / MOVT Rd, #imm16 (Thumb-32, M33-only)
+// ---------------------------------------------------------------------------
+//
+// M3+/M33-specific Thumb-32 16-bit immediate moves.
+//
+// Encoding (T3):
+//   hw1 = `1111 0i10 0op5 imm4`  (op5 = 00100 MOVW, 01100 MOVT)
+//   hw2 = `0 imm3 Rd imm8`
+//   imm16 = imm4 : i : imm3 : imm8
+//
+// Note: in MOVW/MOVT the hw1 [3:0] field which decodes as "Rn" for
+// ADDW/SUBW is repurposed as imm4 (the high 4 bits of imm16).
+//
+// In u32 (hw2 << 16) | hw1, imm16 is split:
+//   - imm16[15:12] (= imm4) at u32 [3:0]
+//   - imm16[11]    (= i)    at u32 bit 10
+//   - imm16[10:8]  (= imm3) at u32 [30:28]
+//   - imm16[7:0]   (= imm8) at u32 [23:16]
+//   - Rd                    at u32 [27:24]
+//
+// Bases (u32):
+//   MOVW: 0x0000_F240  (hw1 = 0xF240, op5 bit 6 set)
+//   MOVT: 0x0000_F2C0  (hw1 = 0xF2C0, op5 bits 7+6 set)
+//
+// Operations:
+//   MOVW: Rd = ZeroExtend(imm16, 32)
+//   MOVT: Rd[31:16] = imm16; Rd[15:0] preserved
+// No flag updates; PC += 4. The init_Rd env operand seeds Rd before
+// execute so MOVT's "preserve low halfword" property has a non-trivial
+// pre-state to compare against.
+
+const MOVW_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "imm16",
+        // MSB-first split: imm4 (high 4 bits) → low 4 bits of u32,
+        // i (bit 11) → u32 bit 10, imm3 → [30:28], imm8 → [23:16].
+        bits: &[
+            BitRange { lsb: 0, width: 4 },
+            BitRange { lsb: 10, width: 1 },
+            BitRange { lsb: 28, width: 3 },
+            BitRange { lsb: 16, width: 8 },
+        ],
+    },
+];
+
+const MOVW_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm16",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: 0xFFFF,
+        },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_movw_movt(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rd = ops[0] as usize;
+    state.reg.r[rd] = ops[2] as u32;
+}
+
+fn prop_movw_result(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let imm16 = ops[1] as u32;
+    if post.reg.r[rd] == imm16 {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MOVW Rd != ZeroExtend(imm16)"))
+    }
+}
+
+fn prop_movt_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let imm16 = ops[1] as u32;
+    let expected = (pre.reg.r[rd] & 0x0000_FFFF) | (imm16 << 16);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "MOVT Rd != (pre.Rd & 0xFFFF) | (imm16 << 16)",
+        ))
+    }
+}
+
+const MOVW_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == ZeroExtend(imm16)",
+        check: PropertyCheck::Custom(prop_movw_result),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const MOVT_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd[31:16] == imm16, Rd[15:0] preserved",
+        check: PropertyCheck::Custom(prop_movt_result),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MOVW: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MOVW Rd, #imm16 (Thumb-32, T3)",
+    encoding: Encoding {
+        base: 0x0000_F240,
+        width: 4,
+        operand_fields: MOVW_FIELDS,
+    },
+    operands: MOVW_OPERANDS,
+    setup: setup_movw_movt,
+    execute: execute_thumb16,
+    properties: MOVW_PROPERTIES,
+};
+
+pub const MOVT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MOVT Rd, #imm16 (Thumb-32, T1)",
+    encoding: Encoding {
+        base: 0x0000_F2C0,
+        width: 4,
+        operand_fields: MOVW_FIELDS,
+    },
+    operands: MOVW_OPERANDS,
+    setup: setup_movw_movt,
+    execute: execute_thumb16,
+    properties: MOVT_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
