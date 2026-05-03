@@ -25,9 +25,9 @@ use essiun_core::isa_spec::spec_validator;
 use essiun_rp2350::cpu::state::CpuState;
 use essiun_rp2350::isa_spec::{
     ADCS, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ANDS, ASRS, BICS, BL, CMP_IMM8, CMP_REG, CPSID, CPSIE,
-    EORS, LSLS, LSRS, MOVS_IMM8, MULS, MVNS, NOP, ORRS, POP, POP_PC, PUSH, PUSH_BUS_PROPERTIES,
-    PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS, SBCS, SEV, SUBS_IMM3, SUBS_IMM8,
-    SUBS_REG3, SXTB, SXTH, TST, UXTB, UXTH, WFE, YIELD,
+    EORS, LDM, LSLS, LSRS, MOVS_IMM8, MULS, MVNS, NOP, ORRS, POP, POP_PC, PUSH,
+    PUSH_BUS_PROPERTIES, PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS, SBCS, SEV, STM,
+    STM_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SXTB, SXTH, TST, UXTB, UXTH, WFE, YIELD,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
@@ -582,4 +582,33 @@ fn rp2350_pop_pc_spec_validates() {
 fn rp2350_pop_pc_runner_256_cases() {
     run_with(&POP_PC, RunConfig { cases: 256 }, init_rp2350_state)
         .expect("POP_PC should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_ldm_spec_validates() {
+    let errors = spec_validator::validate(&LDM);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_ldm_runner_256_cases() {
+    run_with(&LDM, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("LDM should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_stm_spec_validates() {
+    let errors = spec_validator::validate(&STM);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_stm_runner_256_cases() {
+    run_with_bus(
+        &STM,
+        STM_BUS_PROPERTIES,
+        RunConfig { cases: 256 },
+        init_rp2350_state,
+    )
+    .expect("STM should pass 256 random iterations");
 }

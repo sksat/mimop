@@ -3442,6 +3442,314 @@ pub const POP_PC: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: POP_PC_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 67 — Thumb-16 LDM / STM (load/store multiple)
+// ---------------------------------------------------------------------------
+//
+// Encoding: `1100 op Rn[2:0] register_list[7:0]` (op=0 STM, op=1 LDM).
+// list ∈ 1..=255. Reuses the helpers (`iter_register_list`,
+// `lower_count`, `derive_stack_word`, `seed_low_regs_from_salt`)
+// defined for PUSH/POP above.
+//
+// LDM: for each i ∈ list, r[i] = memory[Rn + 4*lower_count(list, i)].
+// If Rn ∉ list, Rn += 4*popcount(list); else writeback suppressed and
+// r[Rn] ends up with the loaded word at Rn's slot.
+//
+// STM: for each i ∈ list (ascending), memory[Rn + 4*lower_count(list, i)]
+// = r[i] (the iteration-time value — Rn writeback only happens after the
+// loop, so when Rn ∈ list the *base* address is what gets stored at
+// Rn's slot). Always writes back: Rn = base + 4*popcount(list).
+
+const LDST_M_OP_RN: usize = 0;
+const LDST_M_OP_LIST: usize = 1;
+const LDST_M_OP_SEED: usize = 2;
+
+const LDST_M_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 8, width: 3 }],
+    },
+    OperandField {
+        name: "register_list",
+        bits: &[BitRange { lsb: 0, width: 8 }],
+    },
+];
+
+const LDST_M_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "register_list",
+        kind: OperandKind::Immediate { min: 1, max: 255 },
+    },
+    OperandDef {
+        name: "seed_salt",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+const LDM_BASE_OFFSET: u32 = 0x2000;
+
+fn setup_ldm(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[LDST_M_OP_RN] as usize;
+    let salt = ops[LDST_M_OP_SEED] as u32;
+    let base = state.reg.pc.wrapping_add(LDM_BASE_OFFSET);
+    state.reg.r[rn] = base;
+    for slot in 0..8u32 {
+        let addr = base.wrapping_add(slot * 4);
+        let value = derive_stack_word(salt, slot);
+        bus.write32(&(), addr, value)
+            .expect("setup_ldm: MockBus write32 inside the RAM window must succeed");
+    }
+}
+
+fn prop_ldm_loaded_regs(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let list = ops[LDST_M_OP_LIST] as u8;
+    let salt = ops[LDST_M_OP_SEED] as u32;
+    for i in iter_register_list(list) {
+        let slot = lower_count(list, i);
+        let expected = derive_stack_word(salt, slot);
+        if post.reg.r[i as usize] != expected {
+            return Err(PropFailure::new(
+                "LDM r[i] != memory[Rn + 4 * lower_count(list, i)]",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn prop_ldm_rn_writeback(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[LDST_M_OP_RN] as usize;
+    let list = ops[LDST_M_OP_LIST] as u8;
+    let salt = ops[LDST_M_OP_SEED] as u32;
+    if list & (1u8 << rn) != 0 {
+        let slot = lower_count(list, rn as u8);
+        let expected = derive_stack_word(salt, slot);
+        if post.reg.r[rn] != expected {
+            return Err(PropFailure::new(
+                "LDM Rn ∈ list: post.r[Rn] != loaded word at Rn's slot",
+            ));
+        }
+    } else {
+        let count = list.count_ones();
+        let expected = pre.reg.r[rn].wrapping_add(4 * count);
+        if post.reg.r[rn] != expected {
+            return Err(PropFailure::new(
+                "LDM Rn ∉ list: post.r[Rn] != pre.r[Rn] + 4 * popcount(list)",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn prop_ldm_other_regs_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[LDST_M_OP_RN] as usize;
+    let list = ops[LDST_M_OP_LIST] as u8;
+    for i in 0u8..8 {
+        if i as usize == rn {
+            continue;
+        }
+        if list & (1 << i) == 0 && pre.reg.r[i as usize] != post.reg.r[i as usize] {
+            return Err(PropFailure::new(
+                "LDM modified a register not in list and not Rn",
+            ));
+        }
+    }
+    Ok(())
+}
+
+const LDM_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "loaded registers match memory[Rn + slot]",
+        check: PropertyCheck::Custom(prop_ldm_loaded_regs),
+    },
+    Property {
+        name: "Rn writeback (suppressed if Rn ∈ list)",
+        check: PropertyCheck::Custom(prop_ldm_rn_writeback),
+    },
+    Property {
+        name: "registers not in list and not Rn unchanged",
+        check: PropertyCheck::Custom(prop_ldm_other_regs_unchanged),
+    },
+    Property {
+        name: "LR unchanged",
+        check: PropertyCheck::Custom(prop_lr_unchanged),
+    },
+    Property {
+        name: "inactive SP bank unchanged",
+        check: PropertyCheck::Custom(prop_inactive_sp_unchanged),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 2",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+pub const LDM: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDM Rn!, list (Thumb-16)",
+    encoding: Encoding {
+        base: 0x0000_C800,
+        width: 2,
+        operand_fields: LDST_M_FIELDS,
+    },
+    operands: LDST_M_OPERANDS,
+    setup: setup_ldm,
+    execute: execute_thumb16,
+    properties: LDM_PROPERTIES,
+};
+
+// ===== STM =====
+
+const STM_PRE_FILL_PATTERN: u32 = 0xDEAD_BEEF;
+
+fn setup_stm(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[LDST_M_OP_RN] as usize;
+    let salt = ops[LDST_M_OP_SEED] as u32;
+    seed_low_regs_from_salt(state, salt);
+    let base = state.reg.pc.wrapping_add(LDM_BASE_OFFSET);
+    state.reg.r[rn] = base;
+    for slot in 0..8u32 {
+        let addr = base.wrapping_add(slot * 4);
+        bus.write32(&(), addr, STM_PRE_FILL_PATTERN)
+            .expect("setup_stm: MockBus write32 inside the RAM window must succeed");
+    }
+}
+
+fn prop_stm_bus(
+    pre: &CpuState,
+    _post: &CpuState,
+    post_bus: &MockBus,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[LDST_M_OP_RN] as usize;
+    let list = ops[LDST_M_OP_LIST] as u8;
+    let base = pre.reg.r[rn];
+    for i in iter_register_list(list) {
+        let slot = lower_count(list, i);
+        let addr = base.wrapping_add(4 * slot);
+        let stored = post_bus.peek_u32(addr);
+        let expected = pre.reg.r[i as usize];
+        if stored != expected {
+            return Err(PropFailure::new(
+                "STM stored word at Rn + 4 * slot != pre.r[i]",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn prop_stm_rn_writeback(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[LDST_M_OP_RN] as usize;
+    let list = ops[LDST_M_OP_LIST] as u8;
+    let count = list.count_ones();
+    let expected = pre.reg.r[rn].wrapping_add(4 * count);
+    if post.reg.r[rn] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "STM post.r[Rn] != pre.r[Rn] + 4 * popcount(list) (writeback)",
+        ))
+    }
+}
+
+fn prop_stm_other_regs_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[LDST_M_OP_RN] as usize;
+    for i in 0u8..8 {
+        if i as usize == rn {
+            continue;
+        }
+        if pre.reg.r[i as usize] != post.reg.r[i as usize] {
+            return Err(PropFailure::new("STM modified a register other than Rn"));
+        }
+    }
+    Ok(())
+}
+
+const STM_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rn writeback: post.r[Rn] = pre.r[Rn] + 4 * popcount(list)",
+        check: PropertyCheck::Custom(prop_stm_rn_writeback),
+    },
+    Property {
+        name: "registers other than Rn unchanged",
+        check: PropertyCheck::Custom(prop_stm_other_regs_unchanged),
+    },
+    Property {
+        name: "LR unchanged",
+        check: PropertyCheck::Custom(prop_lr_unchanged),
+    },
+    Property {
+        name: "inactive SP bank unchanged",
+        check: PropertyCheck::Custom(prop_inactive_sp_unchanged),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 2",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+pub const STM_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
+    name: "memory[Rn + 4 * lower_count(list, i)] == pre.r[i] for each i ∈ list",
+    check: prop_stm_bus,
+}];
+
+pub const STM: InstructionSpec<CpuState> = InstructionSpec {
+    name: "STM Rn!, list (Thumb-16)",
+    encoding: Encoding {
+        base: 0x0000_C000,
+        width: 2,
+        operand_fields: LDST_M_FIELDS,
+    },
+    operands: LDST_M_OPERANDS,
+    setup: setup_stm,
+    execute: execute_thumb16,
+    properties: STM_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
