@@ -45,6 +45,9 @@ static PUSH_POP_ELF: LazyLock<Option<Vec<u8>>> =
 static LDS_STS_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "lds_sts"));
 
+static BIT_OPS_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "bit_ops"));
+
 static ARDUINO_BLINK_HEX: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR));
 
@@ -699,6 +702,61 @@ fn lds_sts_round_trip() {
             .read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0151)
             .unwrap(),
         0xAD
+    );
+
+    assert!(!sys.is_halted());
+}
+
+// ---------------------------------------------------------------------------
+// bit_ops — E2E coverage for SBI/CBI/BLD/BST bit-manipulation primitives
+// ---------------------------------------------------------------------------
+//
+// Drives Step 43's BLD/BST and Step 46's SBI/CBI in a single
+// program. These four instructions are constantly paired in real
+// AVR firmware (GPIO setup via SBI/CBI; inter-bit signaling via
+// BLD/BST through SREG.T). The spec runner verifies each in
+// isolation; this firmware verifies the integrated path —
+// in particular that SBI/CBI route through the bus's PINx-aware
+// write path correctly for *non*-PINx addresses (DDRB at A=4,
+// PORTB at A=5), where the spec's PINx exclusion doesn't apply.
+
+#[test]
+fn bit_ops_combined() {
+    let elf = require_elf!(BIT_OPS_ELF);
+    let mut sys = Atmega328pSystem::new();
+    sys.load_elf(elf).expect("ELF load failed");
+
+    // 4 LDI + 2 OUT + 2 SBI + LDI + BST + LDI + BLD + CBI ≈ 13
+    // instructions. SBI/CBI are 2 cycles. ~25 cycles total.
+    for _ in 0..100 {
+        sys.step_one();
+    }
+
+    // DDRB.5 set by `sbi 0x04, 5` (DDRB output direction)
+    assert_eq!(
+        sys.gpio.portb.ddr & 0x20,
+        0x20,
+        "DDRB bit 5 should be set after SBI"
+    );
+
+    // PORTB.5 was set by `sbi 0x05, 5` then cleared by `cbi 0x05, 5`
+    assert_eq!(
+        sys.gpio.portb.port & 0x20,
+        0,
+        "PORTB bit 5 should be clear after CBI"
+    );
+
+    // BST/BLD pair: SREG.T copied bit 1 of 0xAA (= 1) into r17 bit 4
+    assert_eq!(
+        sys.cpu.r[17], 0x10,
+        "r17 should have bit 4 set via BLD from SREG.T"
+    );
+
+    // SREG.T (bit 6) should still be 1 after BLD (BLD doesn't clear T)
+    assert_eq!(
+        sys.cpu.sreg & 0x40,
+        0x40,
+        "SREG.T should be set (1) after BST r16, 1 with r16[1] = 1"
     );
 
     assert!(!sys.is_halted());
