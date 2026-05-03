@@ -24,11 +24,11 @@
 use essiun_core::isa_spec::spec_validator;
 use essiun_rp2350::cpu::state::CpuState;
 use essiun_rp2350::isa_spec::{
-    ADCS, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ANDS, ASRS, B_COND, B_UNCOND, BICS, BL, BLX, BX,
-    CMP_IMM8, CMP_REG, CPSID, CPSIE, DMB, DSB, EORS, ISB, LDM, LSLS, LSRS, MOVS_IMM8, MULS, MVNS,
-    NOP, ORRS, POP, POP_PC, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16,
-    REVSH, RORS, SBCS, SEV, STM, STM_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SXTB, SXTH,
-    TST, UXTB, UXTH, WFE, YIELD,
+    ADCS, ADD_REG_HIGH, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ANDS, ASRS, B_COND, B_UNCOND, BICS, BL,
+    BLX, BX, CMP_IMM8, CMP_REG, CMP_REG_HIGH, CPSID, CPSIE, DMB, DSB, EORS, ISB, LDM, LSLS, LSRS,
+    MOV_REG_HIGH, MOVS_IMM8, MULS, MVNS, NOP, ORRS, POP, POP_PC, PUSH, PUSH_BUS_PROPERTIES,
+    PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS, SBCS, SEV, STM, STM_BUS_PROPERTIES,
+    SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SXTB, SXTH, TST, UXTB, UXTH, WFE, YIELD,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
@@ -696,4 +696,40 @@ fn rp2350_isb_spec_validates() {
 fn rp2350_isb_runner_256_cases() {
     run_with(&ISB, RunConfig { cases: 256 }, init_rp2350_state)
         .expect("ISB should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_add_reg_high_spec_validates() {
+    let errors = spec_validator::validate(&ADD_REG_HIGH);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_add_reg_high_runner_256_cases() {
+    run_with(&ADD_REG_HIGH, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("ADD_REG_HIGH should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_cmp_reg_high_spec_validates() {
+    let errors = spec_validator::validate(&CMP_REG_HIGH);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_cmp_reg_high_runner_256_cases() {
+    run_with(&CMP_REG_HIGH, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("CMP_REG_HIGH should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_mov_reg_high_spec_validates() {
+    let errors = spec_validator::validate(&MOV_REG_HIGH);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_mov_reg_high_runner_256_cases() {
+    run_with(&MOV_REG_HIGH, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("MOV_REG_HIGH should pass 256 random iterations");
 }
