@@ -25,10 +25,11 @@ use essiun_core::isa_spec::spec_validator;
 use essiun_rp2350::cpu::state::CpuState;
 use essiun_rp2350::isa_spec::{
     ADCS, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ANDS, ASRS, BICS, BL, CMP_IMM8, CMP_REG, CPSID, CPSIE,
-    EORS, LSLS, LSRS, MOVS_IMM8, MULS, MVNS, NOP, ORRS, REV, REV16, REVSH, RORS, SBCS, SEV,
-    SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SXTB, SXTH, TST, UXTB, UXTH, WFE, YIELD,
+    EORS, LSLS, LSRS, MOVS_IMM8, MULS, MVNS, NOP, ORRS, POP, POP_PC, PUSH, PUSH_BUS_PROPERTIES,
+    PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS, SBCS, SEV, SUBS_IMM3, SUBS_IMM8,
+    SUBS_REG3, SXTB, SXTH, TST, UXTB, UXTH, WFE, YIELD,
 };
-use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with};
+use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
 /// Fresh CPU state with PC pointing into the runner's RAM window, SP at
 /// the top of the window, and `it_state = 0` (Cortex-M33 IT block
@@ -523,4 +524,62 @@ fn rp2350_cpsid_spec_validates() {
 fn rp2350_cpsid_runner_256_cases() {
     run_with(&CPSID, RunConfig { cases: 256 }, init_rp2350_state)
         .expect("CPSID should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_push_spec_validates() {
+    let errors = spec_validator::validate(&PUSH);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_push_runner_256_cases() {
+    run_with_bus(
+        &PUSH,
+        PUSH_BUS_PROPERTIES,
+        RunConfig { cases: 256 },
+        init_rp2350_state,
+    )
+    .expect("PUSH should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_push_lr_spec_validates() {
+    let errors = spec_validator::validate(&PUSH_LR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_push_lr_runner_256_cases() {
+    run_with_bus(
+        &PUSH_LR,
+        PUSH_LR_BUS_PROPERTIES,
+        RunConfig { cases: 256 },
+        init_rp2350_state,
+    )
+    .expect("PUSH_LR should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_pop_spec_validates() {
+    let errors = spec_validator::validate(&POP);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_pop_runner_256_cases() {
+    run_with(&POP, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("POP should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_pop_pc_spec_validates() {
+    let errors = spec_validator::validate(&POP_PC);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_pop_pc_runner_256_cases() {
+    run_with(&POP_PC, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("POP_PC should pass 256 random iterations");
 }
