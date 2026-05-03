@@ -26,10 +26,11 @@ use essiun_rp2350::cpu::state::CpuState;
 use essiun_rp2350::isa_spec::{
     ADCS, ADD_REG_HIGH, ADD_SP_IMM8, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ADJUST_SP_ADD, ADJUST_SP_SUB,
     ADR, ANDS, ASRS, B_COND, B_UNCOND, BICS, BL, BLX, BX, CMP_IMM8, CMP_REG, CMP_REG_HIGH, CPSID,
-    CPSIE, DMB, DSB, EORS, ISB, LDM, LDR_IMM5, LDR_LITERAL, LDR_SP_IMM8, LSLS, LSRS, MOV_REG_HIGH,
-    MOVS_IMM8, MULS, MVNS, NOP, ORRS, POP, POP_PC, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR,
-    PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS, SBCS, SEV, STM, STM_BUS_PROPERTIES, STR_IMM5,
-    STR_IMM5_BUS_PROPERTIES, STR_SP_IMM8, STR_SP_IMM8_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8,
+    CPSIE, DMB, DSB, EORS, ISB, LDM, LDR_IMM5, LDR_LITERAL, LDR_SP_IMM8, LDRB_IMM5, LDRH_IMM5,
+    LSLS, LSRS, MOV_REG_HIGH, MOVS_IMM8, MULS, MVNS, NOP, ORRS, POP, POP_PC, PUSH,
+    PUSH_BUS_PROPERTIES, PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS, SBCS, SEV, STM,
+    STM_BUS_PROPERTIES, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_SP_IMM8, STR_SP_IMM8_BUS_PROPERTIES,
+    STRB_IMM5, STRB_IMM5_BUS_PROPERTIES, STRH_IMM5, STRH_IMM5_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8,
     SUBS_REG3, SXTB, SXTH, TST, UXTB, UXTH, WFE, YIELD,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
@@ -852,4 +853,62 @@ fn rp2350_ldr_sp_imm8_spec_validates() {
 fn rp2350_ldr_sp_imm8_runner_256_cases() {
     run_with(&LDR_SP_IMM8, RunConfig { cases: 256 }, init_rp2350_state)
         .expect("LDR_SP_IMM8 should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_ldrb_imm5_spec_validates() {
+    let errors = spec_validator::validate(&LDRB_IMM5);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_ldrb_imm5_runner_256_cases() {
+    run_with(&LDRB_IMM5, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("LDRB_IMM5 should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_strb_imm5_spec_validates() {
+    let errors = spec_validator::validate(&STRB_IMM5);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_strb_imm5_runner_256_cases() {
+    run_with_bus(
+        &STRB_IMM5,
+        STRB_IMM5_BUS_PROPERTIES,
+        RunConfig { cases: 256 },
+        init_rp2350_state,
+    )
+    .expect("STRB_IMM5 should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_ldrh_imm5_spec_validates() {
+    let errors = spec_validator::validate(&LDRH_IMM5);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_ldrh_imm5_runner_256_cases() {
+    run_with(&LDRH_IMM5, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("LDRH_IMM5 should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_strh_imm5_spec_validates() {
+    let errors = spec_validator::validate(&STRH_IMM5);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_strh_imm5_runner_256_cases() {
+    run_with_bus(
+        &STRH_IMM5,
+        STRH_IMM5_BUS_PROPERTIES,
+        RunConfig { cases: 256 },
+        init_rp2350_state,
+    )
+    .expect("STRH_IMM5 should pass 256 random iterations");
 }
