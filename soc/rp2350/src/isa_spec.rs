@@ -12822,6 +12822,101 @@ pub const MRS_XPSR: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: MRS_XPSR_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 109 — MSR xPSR (Thumb-32, M33-only)
+// ---------------------------------------------------------------------------
+//
+// Write APSR via the xPSR sysm encoding (sysm = 3). Per the
+// executor's write_special_reg, sysm = 0..=3 all map to a single
+// APSR write path (Apsr::from_xpsr_bits). EPSR and IPSR portions of
+// the value are ignored. So MSR xPSR / MSR EAPSR / MSR IAPSR have
+// identical observable effect to MSR APSR.
+//
+// This spec exists to confirm the runner correctly threads the
+// sysm = 3 encoding through to the same APSR-write semantics, and
+// to extend MSR coverage beyond just sysm = 0.
+//
+// Encoding (sysm = 3):
+//   Base u32 = 0x8803_F380, Rn at u32 [3:0]
+//
+// Operation:
+//   post.APSR = Apsr::from_xpsr_bits(pre.Rn)
+// PC += 4. Rn unchanged. ITSTATE / EPSR / IPSR untouched.
+
+const MSR_XPSR_FIELDS: &[OperandField] = &[OperandField {
+    name: "Rn",
+    bits: &[BitRange { lsb: 0, width: 4 }],
+}];
+
+const MSR_XPSR_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_msr_xpsr(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[0] as usize;
+    state.reg.r[rn] = ops[1] as u32;
+}
+
+fn prop_msr_xpsr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let v = pre.reg.r[rn];
+    let exp_n = v & (1 << 31) != 0;
+    let exp_z = v & (1 << 30) != 0;
+    let exp_c = v & (1 << 29) != 0;
+    let exp_v = v & (1 << 28) != 0;
+    let exp_q = v & (1 << 27) != 0;
+    let exp_ge = ((v >> 16) & 0xF) as u8;
+    if post.reg.apsr.n != exp_n
+        || post.reg.apsr.z != exp_z
+        || post.reg.apsr.c != exp_c
+        || post.reg.apsr.v != exp_v
+        || post.reg.apsr.q != exp_q
+        || post.reg.apsr.ge != exp_ge
+    {
+        return Err(PropFailure::new(
+            "MSR xPSR APSR != Apsr::from_xpsr_bits(pre.Rn)",
+        ));
+    }
+    Ok(())
+}
+
+const MSR_XPSR_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "post.APSR == Apsr::from_xpsr_bits(pre.Rn)",
+        check: PropertyCheck::Custom(prop_msr_xpsr_result),
+    },
+    Property {
+        name: "Rn unchanged",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MSR_XPSR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MSR xPSR, Rn (Thumb-32)",
+    encoding: Encoding {
+        base: 0x8803_F380,
+        width: 4,
+        operand_fields: MSR_XPSR_FIELDS,
+    },
+    operands: MSR_XPSR_OPERANDS,
+    setup: setup_msr_xpsr,
+    execute: execute_thumb16,
+    properties: MSR_XPSR_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
