@@ -41,12 +41,12 @@ use essiun_atmega328p::isa_spec::{
     AVR_BREAK, AVR_BSET, AVR_BST, AVR_CALL, AVR_CBI, AVR_COM, AVR_CP, AVR_CPC, AVR_CPI, AVR_CPSE,
     AVR_DEC, AVR_EOR, AVR_ICALL, AVR_IJMP, AVR_IN, AVR_INC, AVR_JMP, AVR_LD_X, AVR_LD_X_DEC,
     AVR_LD_X_INC, AVR_LD_Y_DEC, AVR_LD_Y_INC, AVR_LD_Z_DEC, AVR_LD_Z_INC, AVR_LDD_Y, AVR_LDD_Z,
-    AVR_LDI, AVR_LDS, AVR_LPM, AVR_LPMZ, AVR_LPMZINC, AVR_LSR, AVR_MOV, AVR_MOVW, AVR_MUL, AVR_NEG,
-    AVR_NOP, AVR_OR, AVR_ORI, AVR_OUT, AVR_POP, AVR_PUSH, AVR_RCALL, AVR_RET, AVR_RETI, AVR_RJMP,
-    AVR_ROR, AVR_SBC, AVR_SBCI, AVR_SBI, AVR_SBIC, AVR_SBIS, AVR_SBIW, AVR_SBRC, AVR_SBRS,
-    AVR_SLEEP, AVR_ST_X, AVR_ST_X_DEC, AVR_ST_X_INC, AVR_ST_Y_DEC, AVR_ST_Y_INC, AVR_ST_Z_DEC,
-    AVR_ST_Z_INC, AVR_STD_Y, AVR_STD_Z, AVR_STS, AVR_SUB, AVR_SUBI, AVR_SWAP, AVR_WDR,
-    AvrTestState,
+    AVR_LDI, AVR_LDS, AVR_LPM, AVR_LPMZ, AVR_LPMZINC, AVR_LSR, AVR_MOV, AVR_MOVW, AVR_MUL,
+    AVR_MULS, AVR_NEG, AVR_NOP, AVR_OR, AVR_ORI, AVR_OUT, AVR_POP, AVR_PUSH, AVR_RCALL, AVR_RET,
+    AVR_RETI, AVR_RJMP, AVR_ROR, AVR_SBC, AVR_SBCI, AVR_SBI, AVR_SBIC, AVR_SBIS, AVR_SBIW,
+    AVR_SBRC, AVR_SBRS, AVR_SLEEP, AVR_ST_X, AVR_ST_X_DEC, AVR_ST_X_INC, AVR_ST_Y_DEC,
+    AVR_ST_Y_INC, AVR_ST_Z_DEC, AVR_ST_Z_INC, AVR_STD_Y, AVR_STD_Z, AVR_STS, AVR_SUB, AVR_SUBI,
+    AVR_SWAP, AVR_WDR, AvrTestState,
 };
 use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::{BitRange, OperandField, spec_validator};
@@ -1599,4 +1599,24 @@ fn avr_mul_runner_512_cases() {
     // product space and both C/Z flag polarities.
     run_with(&AVR_MUL, RunConfig { cases: 512 }, AvrTestState::new)
         .expect("AVR_MUL should pass 512 random iterations");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 58 — AVR MULS Rd, Rr (signed × signed → 16-bit, R1:R0)
+// ---------------------------------------------------------------------------
+//
+// Both Rd and Rr are constrained to R16..R31 by the encoding (4-bit
+// raw fields with implicit +16 offset). Signed semantics: both
+// operands sign-extended to i16 before multiplication.
+
+#[test]
+fn avr_muls_spec_validates() {
+    let errors = spec_validator::validate(&AVR_MULS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_muls_runner_512_cases() {
+    run_with(&AVR_MULS, RunConfig { cases: 512 }, AvrTestState::new)
+        .expect("AVR_MULS should pass 512 random iterations");
 }

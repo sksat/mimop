@@ -17,6 +17,9 @@ pub enum DecodedInsn {
     Sbc { d: u8, r: u8 },
     /// MUL Rd, Rr (1001_11rd_dddd_rrrr) — 8x8 → 16-bit unsigned, R1:R0
     Mul { d: u8, r: u8 },
+    /// MULS Rd, Rr (0000_0010_dddd_rrrr) — 8x8 → 16-bit *signed*, R1:R0,
+    /// d/r encoded as (actual_reg - 16), so both ∈ R16..R31.
+    Muls { d: u8, r: u8 },
     /// SUBI Rd, K (0101_KKKK_dddd_KKKK) d=R16-R31
     Subi { d: u8, k: u8 },
     /// SBCI Rd, K (0100_KKKK_dddd_KKKK) d=R16-R31
@@ -241,6 +244,17 @@ pub fn decode(word1: u16, word2: u16) -> Decoded {
         let r = (word1 & 0x0F) as u8 * 2;
         return Decoded {
             insn: DecodedInsn::Movw { d, r },
+            words: 1,
+        };
+    }
+
+    // MULS Rd, Rr (0000_0010_dddd_rrrr) — d/r are 4-bit raw values
+    // mapping to actual_reg = 16 + raw, so both ∈ R16..R31.
+    if word1 & 0xFF00 == 0x0200 {
+        let d = (((word1 >> 4) & 0x0F) + 16) as u8;
+        let r = ((word1 & 0x0F) + 16) as u8;
+        return Decoded {
+            insn: DecodedInsn::Muls { d, r },
             words: 1,
         };
     }

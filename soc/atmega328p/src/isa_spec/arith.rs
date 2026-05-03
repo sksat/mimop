@@ -647,3 +647,164 @@ pub const AVR_MUL: InstructionSpec<AvrTestState> = InstructionSpec {
     execute: avr_execute_rd_rr,
     properties: AVR_MUL_PROPERTIES,
 };
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 58 — AVR MULS Rd, Rr (signed × signed → 16-bit, R1:R0)
+// ---------------------------------------------------------------------------
+//
+// Encoding `0000_0010_dddd_rrrr` (0x0200). Both Rd and Rr are
+// constrained to R16..R31 by the encoding (4-bit fields with an
+// implicit +16 offset). Same R1:R0 implicit destination as MUL,
+// but with signed semantics:
+//
+//   R1:R0 ← (i8(Rd) * i8(Rr)) as u16   (sign-extend each byte to i16
+//                                         before multiply, low/high
+//                                         bytes of the wrapping i16
+//                                         product land in R0/R1)
+//   C ← bit 15 of result
+//   Z ← (result == 0)
+//   N, V, S, H, T, I unchanged
+//   PC += 2
+//
+// Aliasing with R0/R1 is impossible (Rd, Rr ∈ R16..R31), so the
+// "all GPRs except R0/R1 unchanged" property is straightforward.
+//
+// Operand convention: ops[0] = d_raw (encoded 0..=15), actual
+// register = 16 + d_raw. Property closures resolve the actual
+// register via [`muls_d_reg`] / [`muls_r_reg`].
+
+fn prop_muls_signed_result_r0(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let d = muls_d_reg(ops);
+    let r = muls_r_reg(ops);
+    let result = (pre.cpu.r[d] as i8 as i16).wrapping_mul(pre.cpu.r[r] as i8 as i16) as u16;
+    let expected = result as u8;
+    if post.cpu.r[0] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "MULS r0 (low byte): expected {:#04X}, got {:#04X}",
+            expected, post.cpu.r[0]
+        )))
+    }
+}
+
+fn prop_muls_signed_result_r1(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let d = muls_d_reg(ops);
+    let r = muls_r_reg(ops);
+    let result = (pre.cpu.r[d] as i8 as i16).wrapping_mul(pre.cpu.r[r] as i8 as i16) as u16;
+    let expected = (result >> 8) as u8;
+    if post.cpu.r[1] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "MULS r1 (high byte): expected {:#04X}, got {:#04X}",
+            expected, post.cpu.r[1]
+        )))
+    }
+}
+
+fn prop_muls_other_regs_unchanged(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    for i in 2..32 {
+        if pre.cpu.r[i] != post.cpu.r[i] {
+            return Err(PropFailure::new_owned(format!(
+                "MULS must not modify r{} (only r0/r1 are written)",
+                i
+            )));
+        }
+    }
+    Ok(())
+}
+
+const AVR_MULS_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "r0 == low byte of (i8(Rd) * i8(Rr))",
+        check: PropertyCheck::Custom(prop_muls_signed_result_r0),
+    },
+    Property {
+        name: "r1 == high byte of (i8(Rd) * i8(Rr))",
+        check: PropertyCheck::Custom(prop_muls_signed_result_r1),
+    },
+    Property {
+        name: "C == bit 15 of result",
+        check: PropertyCheck::FlagEq {
+            flag: SREG_C,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = muls_d_reg(ops);
+                let r = muls_r_reg(ops);
+                let result =
+                    (pre.cpu.r[d] as i8 as i16).wrapping_mul(pre.cpu.r[r] as i8 as i16) as u16;
+                result & 0x8000 != 0
+            },
+        },
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: PropertyCheck::FlagEq {
+            flag: SREG_Z,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                let d = muls_d_reg(ops);
+                let r = muls_r_reg(ops);
+                let result =
+                    (pre.cpu.r[d] as i8 as i16).wrapping_mul(pre.cpu.r[r] as i8 as i16) as u16;
+                result == 0
+            },
+        },
+    },
+    Property {
+        name: "N flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_N),
+    },
+    Property {
+        name: "V flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_V),
+    },
+    Property {
+        name: "S flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_S),
+    },
+    Property {
+        name: "H flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_H),
+    },
+    Property {
+        name: "T flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_T),
+    },
+    Property {
+        name: "I flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_I),
+    },
+    Property {
+        name: "all GPRs except R0/R1 unchanged",
+        check: PropertyCheck::Custom(prop_muls_other_regs_unchanged),
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+pub const AVR_MULS: InstructionSpec<AvrTestState> = InstructionSpec {
+    name: "AVR MULS Rd, Rr",
+    encoding: Encoding {
+        base: 0x0000_0200,
+        width: 2,
+        operand_fields: AVR_MULS_FIELDS,
+    },
+    operands: AVR_MULS_OPERANDS,
+    setup: setup_avr_muls,
+    execute: avr_execute_rd_rr,
+    properties: AVR_MULS_PROPERTIES,
+};

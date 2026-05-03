@@ -330,6 +330,66 @@ pub(super) const AVR_RD_RR_OPERANDS: &[OperandDef] = &[
     },
 ];
 
+/// Encoded fields for `MULS Rd, Rr` (Step 58). `d_raw` at bits[7:4]
+/// and `r_raw` at bits[3:0] map to actual registers `16 + raw`, so
+/// both ∈ R16..R31. The result lands in R1:R0 (implicit).
+pub(super) const AVR_MULS_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "d_raw",
+        bits: &[BitRange { lsb: 4, width: 4 }],
+    },
+    OperandField {
+        name: "r_raw",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+];
+
+pub(super) const AVR_MULS_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d_raw",
+        kind: OperandKind::Immediate { min: 0, max: 15 },
+    },
+    OperandDef {
+        name: "r_raw",
+        kind: OperandKind::Immediate { min: 0, max: 15 },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_Rr",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+#[inline]
+pub(super) fn muls_d_reg(ops: &[u64]) -> usize {
+    (ops[0] as usize) + 16
+}
+
+#[inline]
+pub(super) fn muls_r_reg(ops: &[u64]) -> usize {
+    (ops[1] as usize) + 16
+}
+
+pub(super) fn setup_avr_muls(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    let d_raw = ops[0] as u16 & 0x0F;
+    let r_raw = ops[1] as u16 & 0x0F;
+    let init_rd = ops[2] as u8;
+    let init_rr = ops[3] as u8;
+
+    let word: u16 = 0x0200 | (d_raw << 4) | r_raw;
+    state.flash[0..2].copy_from_slice(&word.to_le_bytes());
+    state.cpu.pc = 0;
+    state.cpu.r[(d_raw as usize) + 16] = init_rd;
+    // Aliasing (d_raw == r_raw): second write skipped so the source
+    // register holds init_Rd consistently.
+    if d_raw != r_raw {
+        state.cpu.r[(r_raw as usize) + 16] = init_rr;
+    }
+}
+
 /// Operand layout for `MUL Rd, Rr` (Step 57). Restricts both Rd and
 /// Rr to 2..=31, excluding R0/R1 — the implicit destination pair —
 /// to avoid the aliasing case where the source register is also

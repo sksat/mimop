@@ -57,6 +57,9 @@ static RETI_RESTORE_ELF: LazyLock<Option<Vec<u8>>> =
 static MUL_CHAIN_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "mul_chain"));
 
+static MULS_CHAIN_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "muls_chain"));
+
 static ARDUINO_BLINK_HEX: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR));
 
@@ -935,7 +938,10 @@ fn mul_chain_basic_and_large() {
     assert_eq!(sys.cpu.r[1], 0x9C, "r1 = high byte of 40000");
 
     // Stash from first MUL: r20 = 12 × 17 = 204 = 0xCC
-    assert_eq!(sys.cpu.r[20], 0xCC, "r20 should hold first MUL low byte 0xCC");
+    assert_eq!(
+        sys.cpu.r[20], 0xCC,
+        "r20 should hold first MUL low byte 0xCC"
+    );
 
     // SREG.C = bit 15 of 0x9C40 = 1
     assert_eq!(
@@ -944,6 +950,50 @@ fn mul_chain_basic_and_large() {
         "SREG.C should be 1 (bit 15 of 0x9C40 is set)"
     );
     // SREG.Z = 0 (result non-zero)
+    assert_eq!(
+        sys.cpu.sreg & 0x02,
+        0,
+        "SREG.Z should be 0 (result is non-zero)"
+    );
+
+    assert!(!sys.is_halted());
+}
+
+// ---------------------------------------------------------------------------
+// muls_chain — E2E coverage for MULS Rd, Rr (signed × signed)
+// ---------------------------------------------------------------------------
+//
+// Step 58's MULS is signed multiplication; this firmware drives it
+// twice in patterns that cross the sign boundary:
+//   1. (-3) × 5 = -15 = 0xFFF1   (negative result, high byte = 0xFF)
+//   2. (-50) × (-2) = 100 = 0x0064 (positive result, high byte = 0x00)
+//
+// The first case verifies sign-extension of negative inputs and bit-15
+// (= sign bit) of the result; the second verifies signed × signed →
+// positive when both operands are negative.
+
+#[test]
+fn muls_chain_signed_products() {
+    let elf = require_elf!(MULS_CHAIN_ELF);
+    let mut sys = Atmega328pSystem::new();
+    sys.load_elf(elf).expect("ELF load failed");
+
+    // 4 LDI + 2 MULS (2 cycles ea) + 2 MOV ≈ 10 instructions / ~14 cycles.
+    for _ in 0..50 {
+        sys.step_one();
+    }
+
+    // Final MULS: -50 × -2 = 100 = 0x0064
+    assert_eq!(sys.cpu.r[0], 0x64, "r0 = low byte of 100");
+    assert_eq!(sys.cpu.r[1], 0x00, "r1 = high byte of 100");
+
+    // First MULS stash: r20:r21 = 0xFFF1 (= -15 sign-extended)
+    assert_eq!(sys.cpu.r[20], 0xF1, "r20 should hold low byte of -15 = 0xF1");
+    assert_eq!(sys.cpu.r[21], 0xFF, "r21 should hold high byte of -15 = 0xFF");
+
+    // SREG.C = bit 15 of last result (0x0064) = 0
+    assert_eq!(sys.cpu.sreg & 0x01, 0, "SREG.C should be 0 (bit 15 of 0x0064)");
+    // SREG.Z = 0 (result is non-zero)
     assert_eq!(sys.cpu.sreg & 0x02, 0, "SREG.Z should be 0 (result is non-zero)");
 
     assert!(!sys.is_halted());
