@@ -25,7 +25,8 @@ use essiun_core::isa_spec::spec_validator;
 use essiun_rp2350::cpu::state::CpuState;
 use essiun_rp2350::isa_spec::{
     ADCS, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ANDS, ASRS, BICS, BL, CMP_IMM8, CMP_REG, EORS, LSLS,
-    LSRS, MOVS_IMM8, MULS, MVNS, ORRS, RORS, SBCS, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, TST, UXTB,
+    LSRS, MOVS_IMM8, MULS, MVNS, ORRS, REV, REV16, REVSH, RORS, SBCS, SUBS_IMM3, SUBS_IMM8,
+    SUBS_REG3, SXTB, SXTH, TST, UXTB, UXTH,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with};
 
@@ -374,4 +375,80 @@ fn rp2350_muls_spec_validates() {
 fn rp2350_muls_runner_256_cases() {
     run_with(&MULS, RunConfig { cases: 256 }, init_rp2350_state)
         .expect("MULS should pass 256 random iterations");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 64 — RP2350 extend / byte-reverse family (6 specs)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn rp2350_sxth_spec_validates() {
+    let errors = spec_validator::validate(&SXTH);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_sxth_runner_256_cases() {
+    run_with(&SXTH, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("SXTH should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_sxtb_spec_validates() {
+    let errors = spec_validator::validate(&SXTB);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_sxtb_runner_256_cases() {
+    run_with(&SXTB, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("SXTB should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_uxth_spec_validates() {
+    let errors = spec_validator::validate(&UXTH);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_uxth_runner_256_cases() {
+    run_with(&UXTH, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("UXTH should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_rev_spec_validates() {
+    let errors = spec_validator::validate(&REV);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_rev_runner_256_cases() {
+    run_with(&REV, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("REV should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_rev16_spec_validates() {
+    let errors = spec_validator::validate(&REV16);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_rev16_runner_256_cases() {
+    run_with(&REV16, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("REV16 should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_revsh_spec_validates() {
+    let errors = spec_validator::validate(&REVSH);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_revsh_runner_256_cases() {
+    run_with(&REVSH, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("REVSH should pass 256 random iterations");
 }
