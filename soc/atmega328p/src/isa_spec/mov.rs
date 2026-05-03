@@ -46,16 +46,5 @@ const AVR_MOV_PROPERTIES: &[Property<AvrTestState>] = &[
     },
 ];
 
-/// ATmega328P `MOV Rd, Rr` specification.
-pub const AVR_MOV: InstructionSpec<AvrTestState> = InstructionSpec {
-    name: "AVR MOV (Rd, Rr)",
-    encoding: Encoding {
-        base: 0x0000_2C00,
-        width: 2,
-        operand_fields: AVR_RD_RR_FIELDS,
-    },
-    operands: AVR_RD_RR_OPERANDS,
-    setup: setup_avr_rd_rr::<0x2C00>,
-    execute: avr_execute_rd_rr,
-    properties: AVR_MOV_PROPERTIES,
-};
+// ATmega328P `MOV Rd, Rr` specification.
+avr_rd_rr_spec!(AVR_MOV, "AVR MOV (Rd, Rr)", 0x2C00, AVR_MOV_PROPERTIES);

@@ -14,47 +14,6 @@ use super::*;
 // Flag semantics match SUBS: `AddWithCarry(Rn, NOT(Rm), 1)` with the
 // same "C = no borrow" ARM convention.
 
-const CMP_ENCODING: Encoding = Encoding {
-    // CMP Rn, Rm (Thumb-16 T1): 0100 0010 10mm mRnn → 0x4280 base
-    base: 0x0000_4280,
-    width: 2,
-    operand_fields: &[
-        OperandField {
-            name: "Rn",
-            bits: &[BitRange { lsb: 0, width: 3 }],
-        },
-        OperandField {
-            name: "Rm",
-            bits: &[BitRange { lsb: 3, width: 3 }],
-        },
-    ],
-};
-
-const CMP_OPERANDS: &[OperandDef] = &[
-    OperandDef {
-        name: "Rn",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "Rm",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "init_Rn",
-        kind: OperandKind::Immediate {
-            min: 0,
-            max: u32::MAX as u64,
-        },
-    },
-    OperandDef {
-        name: "init_Rm",
-        kind: OperandKind::Immediate {
-            min: 0,
-            max: u32::MAX as u64,
-        },
-    },
-];
-
 const CMP_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "N == bit31(Rn - Rm)",
@@ -126,15 +85,15 @@ const CMP_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-/// RP2040 Thumb-16 `CMP Rn, Rm` (register-form compare) specification.
-pub const CMP: InstructionSpec<CpuState> = InstructionSpec {
-    name: "CMP (Thumb-16, 2-register)",
-    encoding: CMP_ENCODING,
-    operands: CMP_OPERANDS,
-    setup: setup_reg2,
-    execute: execute_thumb16,
-    properties: CMP_PROPERTIES,
-};
+// RP2040 Thumb-16 `CMP Rn, Rm` (register-form compare) specification.
+reg2_spec!(
+    CMP,
+    "CMP (Thumb-16, 2-register)",
+    0x0000_4280,
+    REG2_RN_FIELDS,
+    REG2_RN_OPERANDS,
+    CMP_PROPERTIES
+);
 
 // ---------------------------------------------------------------------------
 // TST Rn, Rm (Thumb-16, T1) — Phase S-2 Step 9
@@ -146,46 +105,6 @@ pub const CMP: InstructionSpec<CpuState> = InstructionSpec {
 // C, V, and both source registers unchanged. Analogous to CMP
 // (which is flag-only subtract), but the flag set is narrower:
 // only N/Z are touched, not C/V.
-
-const TST_ENCODING: Encoding = Encoding {
-    base: 0x0000_4200,
-    width: 2,
-    operand_fields: &[
-        OperandField {
-            name: "Rn",
-            bits: &[BitRange { lsb: 0, width: 3 }],
-        },
-        OperandField {
-            name: "Rm",
-            bits: &[BitRange { lsb: 3, width: 3 }],
-        },
-    ],
-};
-
-const TST_OPERANDS: &[OperandDef] = &[
-    OperandDef {
-        name: "Rn",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "Rm",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "init_Rn",
-        kind: OperandKind::Immediate {
-            min: 0,
-            max: u32::MAX as u64,
-        },
-    },
-    OperandDef {
-        name: "init_Rm",
-        kind: OperandKind::Immediate {
-            min: 0,
-            max: u32::MAX as u64,
-        },
-    },
-];
 
 const TST_PROPERTIES: &[Property<CpuState>] = &[
     Property {
@@ -228,15 +147,15 @@ const TST_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-/// RP2040 Thumb-16 `TST Rn, Rm` (flag-only AND) specification.
-pub const TST: InstructionSpec<CpuState> = InstructionSpec {
-    name: "TST (Thumb-16, 2-register)",
-    encoding: TST_ENCODING,
-    operands: TST_OPERANDS,
-    setup: setup_reg2,
-    execute: execute_thumb16,
-    properties: TST_PROPERTIES,
-};
+// RP2040 Thumb-16 `TST Rn, Rm` (flag-only AND) specification.
+reg2_spec!(
+    TST,
+    "TST (Thumb-16, 2-register)",
+    0x0000_4200,
+    REG2_RN_FIELDS,
+    REG2_RN_OPERANDS,
+    TST_PROPERTIES
+);
 
 // ---------------------------------------------------------------------------
 // CMN Rn, Rm (Thumb-16, T1) — Phase S-2 Step 9
@@ -248,46 +167,6 @@ pub const TST: InstructionSpec<CpuState> = InstructionSpec {
 // (flag-only subtract): CMN uses ADD instead of SUB-via-AWC, so C=1
 // here means unsigned carry-out (overflow), not "no borrow" as in
 // CMP/SUBS.
-
-const CMN_ENCODING: Encoding = Encoding {
-    base: 0x0000_42C0,
-    width: 2,
-    operand_fields: &[
-        OperandField {
-            name: "Rn",
-            bits: &[BitRange { lsb: 0, width: 3 }],
-        },
-        OperandField {
-            name: "Rm",
-            bits: &[BitRange { lsb: 3, width: 3 }],
-        },
-    ],
-};
-
-const CMN_OPERANDS: &[OperandDef] = &[
-    OperandDef {
-        name: "Rn",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "Rm",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "init_Rn",
-        kind: OperandKind::Immediate {
-            min: 0,
-            max: u32::MAX as u64,
-        },
-    },
-    OperandDef {
-        name: "init_Rm",
-        kind: OperandKind::Immediate {
-            min: 0,
-            max: u32::MAX as u64,
-        },
-    },
-];
 
 const CMN_PROPERTIES: &[Property<CpuState>] = &[
     Property {
@@ -360,12 +239,12 @@ const CMN_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-/// RP2040 Thumb-16 `CMN Rn, Rm` (flag-only add) specification.
-pub const CMN: InstructionSpec<CpuState> = InstructionSpec {
-    name: "CMN (Thumb-16, 2-register)",
-    encoding: CMN_ENCODING,
-    operands: CMN_OPERANDS,
-    setup: setup_reg2,
-    execute: execute_thumb16,
-    properties: CMN_PROPERTIES,
-};
+// RP2040 Thumb-16 `CMN Rn, Rm` (flag-only add) specification.
+reg2_spec!(
+    CMN,
+    "CMN (Thumb-16, 2-register)",
+    0x0000_42C0,
+    REG2_RN_FIELDS,
+    REG2_RN_OPERANDS,
+    CMN_PROPERTIES
+);

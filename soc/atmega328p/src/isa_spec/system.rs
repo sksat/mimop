@@ -143,54 +143,7 @@ fn setup_avr_sys<const WORD: u16>(state: &mut AvrTestState, bus: &mut MockBus, o
 // word into flash. We use `base = <word>` here to keep the
 // spec_validator happy and match the executor's first-word fetch.
 
-pub const AVR_NOP: InstructionSpec<AvrTestState> = InstructionSpec {
-    name: "AVR NOP",
-    encoding: Encoding {
-        base: 0x0000_0000,
-        width: 2,
-        operand_fields: AVR_SYS_FIELDS,
-    },
-    operands: AVR_SYS_OPERANDS,
-    setup: setup_avr_sys::<0x0000>,
-    execute: avr_execute_rd_rr,
-    properties: AVR_SYS_PROPERTIES,
-};
-
-pub const AVR_SLEEP: InstructionSpec<AvrTestState> = InstructionSpec {
-    name: "AVR SLEEP",
-    encoding: Encoding {
-        base: 0x0000_9588,
-        width: 2,
-        operand_fields: AVR_SYS_FIELDS,
-    },
-    operands: AVR_SYS_OPERANDS,
-    setup: setup_avr_sys::<0x9588>,
-    execute: avr_execute_rd_rr,
-    properties: AVR_SYS_PROPERTIES,
-};
-
-pub const AVR_WDR: InstructionSpec<AvrTestState> = InstructionSpec {
-    name: "AVR WDR",
-    encoding: Encoding {
-        base: 0x0000_95A8,
-        width: 2,
-        operand_fields: AVR_SYS_FIELDS,
-    },
-    operands: AVR_SYS_OPERANDS,
-    setup: setup_avr_sys::<0x95A8>,
-    execute: avr_execute_rd_rr,
-    properties: AVR_SYS_PROPERTIES,
-};
-
-pub const AVR_BREAK: InstructionSpec<AvrTestState> = InstructionSpec {
-    name: "AVR BREAK",
-    encoding: Encoding {
-        base: 0x0000_9598,
-        width: 2,
-        operand_fields: AVR_SYS_FIELDS,
-    },
-    operands: AVR_SYS_OPERANDS,
-    setup: setup_avr_sys::<0x9598>,
-    execute: avr_execute_rd_rr,
-    properties: AVR_SYS_PROPERTIES,
-};
+avr_sys_spec!(AVR_NOP, "AVR NOP", 0x0000);
+avr_sys_spec!(AVR_SLEEP, "AVR SLEEP", 0x9588);
+avr_sys_spec!(AVR_WDR, "AVR WDR", 0x95A8);
+avr_sys_spec!(AVR_BREAK, "AVR BREAK", 0x9598);

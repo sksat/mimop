@@ -102,19 +102,8 @@ const AVR_AND_PROPERTIES: &[Property<AvrTestState>] = &[
     },
 ];
 
-/// ATmega328P `AND Rd, Rr` specification.
-pub const AVR_AND: InstructionSpec<AvrTestState> = InstructionSpec {
-    name: "AVR AND (Rd, Rr)",
-    encoding: Encoding {
-        base: 0x0000_2000,
-        width: 2,
-        operand_fields: AVR_RD_RR_FIELDS,
-    },
-    operands: AVR_RD_RR_OPERANDS,
-    setup: setup_avr_rd_rr::<0x2000>,
-    execute: avr_execute_rd_rr,
-    properties: AVR_AND_PROPERTIES,
-};
+// ATmega328P `AND Rd, Rr` specification.
+avr_rd_rr_spec!(AVR_AND, "AVR AND (Rd, Rr)", 0x2000, AVR_AND_PROPERTIES);
 
 // ---------------------------------------------------------------------------
 // AVR `EOR Rd, Rr` — Phase S-2 Step 5 (logic sibling of AND)
@@ -200,19 +189,8 @@ const AVR_EOR_PROPERTIES: &[Property<AvrTestState>] = &[
     },
 ];
 
-/// ATmega328P `EOR Rd, Rr` specification.
-pub const AVR_EOR: InstructionSpec<AvrTestState> = InstructionSpec {
-    name: "AVR EOR (Rd, Rr)",
-    encoding: Encoding {
-        base: 0x0000_2400,
-        width: 2,
-        operand_fields: AVR_RD_RR_FIELDS,
-    },
-    operands: AVR_RD_RR_OPERANDS,
-    setup: setup_avr_rd_rr::<0x2400>,
-    execute: avr_execute_rd_rr,
-    properties: AVR_EOR_PROPERTIES,
-};
+// ATmega328P `EOR Rd, Rr` specification.
+avr_rd_rr_spec!(AVR_EOR, "AVR EOR (Rd, Rr)", 0x2400, AVR_EOR_PROPERTIES);
 
 // ---------------------------------------------------------------------------
 // AVR `OR Rd, Rr` — Phase S-2 Step 5 (logic sibling of AND)
@@ -297,16 +275,5 @@ const AVR_OR_PROPERTIES: &[Property<AvrTestState>] = &[
     },
 ];
 
-/// ATmega328P `OR Rd, Rr` specification.
-pub const AVR_OR: InstructionSpec<AvrTestState> = InstructionSpec {
-    name: "AVR OR (Rd, Rr)",
-    encoding: Encoding {
-        base: 0x0000_2800,
-        width: 2,
-        operand_fields: AVR_RD_RR_FIELDS,
-    },
-    operands: AVR_RD_RR_OPERANDS,
-    setup: setup_avr_rd_rr::<0x2800>,
-    execute: avr_execute_rd_rr,
-    properties: AVR_OR_PROPERTIES,
-};
+// ATmega328P `OR Rd, Rr` specification.
+avr_rd_rr_spec!(AVR_OR, "AVR OR (Rd, Rr)", 0x2800, AVR_OR_PROPERTIES);

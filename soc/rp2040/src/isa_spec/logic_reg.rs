@@ -17,47 +17,6 @@ use super::*;
 // - `[2]` init_Rdn (env, u32)
 // - `[3]` init_Rm  (env, u32)
 
-const ANDS_ENCODING: Encoding = Encoding {
-    // ANDS Rdn, Rm (Thumb-16 T1): 0100 0000 00mm mRdn → 0x4000 base.
-    base: 0x0000_4000,
-    width: 2,
-    operand_fields: &[
-        OperandField {
-            name: "Rdn",
-            bits: &[BitRange { lsb: 0, width: 3 }],
-        },
-        OperandField {
-            name: "Rm",
-            bits: &[BitRange { lsb: 3, width: 3 }],
-        },
-    ],
-};
-
-const ANDS_OPERANDS: &[OperandDef] = &[
-    OperandDef {
-        name: "Rdn",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "Rm",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "init_Rdn",
-        kind: OperandKind::Immediate {
-            min: 0,
-            max: u32::MAX as u64,
-        },
-    },
-    OperandDef {
-        name: "init_Rm",
-        kind: OperandKind::Immediate {
-            min: 0,
-            max: u32::MAX as u64,
-        },
-    },
-];
-
 const ANDS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rdn & Rm",
@@ -100,15 +59,15 @@ const ANDS_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-/// RP2040 Thumb-16 `ANDS Rdn, Rm` (2-register, data-processing) specification.
-pub const ANDS: InstructionSpec<CpuState> = InstructionSpec {
-    name: "ANDS (Thumb-16, 2-register)",
-    encoding: ANDS_ENCODING,
-    operands: ANDS_OPERANDS,
-    setup: setup_reg2,
-    execute: execute_thumb16,
-    properties: ANDS_PROPERTIES,
-};
+// RP2040 Thumb-16 `ANDS Rdn, Rm` (2-register, data-processing) specification.
+reg2_spec!(
+    ANDS,
+    "ANDS (Thumb-16, 2-register)",
+    0x0000_4000,
+    REG2_RDN_FIELDS,
+    REG2_RDN_OPERANDS,
+    ANDS_PROPERTIES
+);
 
 // ---------------------------------------------------------------------------
 // EORS Rdn, Rm (Thumb-16, T1) — Phase S-2 Step 5
@@ -118,47 +77,6 @@ pub const ANDS: InstructionSpec<CpuState> = InstructionSpec {
 // op=0b0001). Identical layout to ANDS with a different op field, so
 // re-uses [`setup_reg2`] and [`execute_thumb16`]. Same flag semantics
 // as ANDS: N/Z updated from result, C and V unchanged.
-
-const EORS_ENCODING: Encoding = Encoding {
-    // EORS Rdn, Rm (Thumb-16 T1): 0100 0001 00mm mRdn → 0x4040 base
-    base: 0x0000_4040,
-    width: 2,
-    operand_fields: &[
-        OperandField {
-            name: "Rdn",
-            bits: &[BitRange { lsb: 0, width: 3 }],
-        },
-        OperandField {
-            name: "Rm",
-            bits: &[BitRange { lsb: 3, width: 3 }],
-        },
-    ],
-};
-
-const EORS_OPERANDS: &[OperandDef] = &[
-    OperandDef {
-        name: "Rdn",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "Rm",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "init_Rdn",
-        kind: OperandKind::Immediate {
-            min: 0,
-            max: u32::MAX as u64,
-        },
-    },
-    OperandDef {
-        name: "init_Rm",
-        kind: OperandKind::Immediate {
-            min: 0,
-            max: u32::MAX as u64,
-        },
-    },
-];
 
 const EORS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
@@ -202,15 +120,15 @@ const EORS_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-/// RP2040 Thumb-16 `EORS Rdn, Rm` specification.
-pub const EORS: InstructionSpec<CpuState> = InstructionSpec {
-    name: "EORS (Thumb-16, 2-register)",
-    encoding: EORS_ENCODING,
-    operands: EORS_OPERANDS,
-    setup: setup_reg2,
-    execute: execute_thumb16,
-    properties: EORS_PROPERTIES,
-};
+// RP2040 Thumb-16 `EORS Rdn, Rm` specification.
+reg2_spec!(
+    EORS,
+    "EORS (Thumb-16, 2-register)",
+    0x0000_4040,
+    REG2_RDN_FIELDS,
+    REG2_RDN_OPERANDS,
+    EORS_PROPERTIES
+);
 
 // ---------------------------------------------------------------------------
 // ORRS Rdn, Rm (Thumb-16, T1) — Phase S-2 Step 5
@@ -219,47 +137,6 @@ pub const EORS: InstructionSpec<CpuState> = InstructionSpec {
 // Encoding: `0100 0011 00 Rm Rdn` → 0x4300 base (data-processing
 // register op=0b1100). Same 2-register layout and N/Z-only flag
 // semantics as ANDS/EORS.
-
-const ORRS_ENCODING: Encoding = Encoding {
-    // ORRS Rdn, Rm (Thumb-16 T1): 0100 0011 00mm mRdn → 0x4300 base
-    base: 0x0000_4300,
-    width: 2,
-    operand_fields: &[
-        OperandField {
-            name: "Rdn",
-            bits: &[BitRange { lsb: 0, width: 3 }],
-        },
-        OperandField {
-            name: "Rm",
-            bits: &[BitRange { lsb: 3, width: 3 }],
-        },
-    ],
-};
-
-const ORRS_OPERANDS: &[OperandDef] = &[
-    OperandDef {
-        name: "Rdn",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "Rm",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "init_Rdn",
-        kind: OperandKind::Immediate {
-            min: 0,
-            max: u32::MAX as u64,
-        },
-    },
-    OperandDef {
-        name: "init_Rm",
-        kind: OperandKind::Immediate {
-            min: 0,
-            max: u32::MAX as u64,
-        },
-    },
-];
 
 const ORRS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
@@ -303,15 +180,15 @@ const ORRS_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-/// RP2040 Thumb-16 `ORRS Rdn, Rm` specification.
-pub const ORRS: InstructionSpec<CpuState> = InstructionSpec {
-    name: "ORRS (Thumb-16, 2-register)",
-    encoding: ORRS_ENCODING,
-    operands: ORRS_OPERANDS,
-    setup: setup_reg2,
-    execute: execute_thumb16,
-    properties: ORRS_PROPERTIES,
-};
+// RP2040 Thumb-16 `ORRS Rdn, Rm` specification.
+reg2_spec!(
+    ORRS,
+    "ORRS (Thumb-16, 2-register)",
+    0x0000_4300,
+    REG2_RDN_FIELDS,
+    REG2_RDN_OPERANDS,
+    ORRS_PROPERTIES
+);
 
 // ---------------------------------------------------------------------------
 // MVNS Rd, Rm (Thumb-16, T1) — Phase S-2 Step 6
@@ -425,47 +302,6 @@ pub const MVNS: InstructionSpec<CpuState> = InstructionSpec {
 // 2-register layout and N/Z-only flag semantics as ANDS/EORS/ORRS,
 // so reuses [`setup_reg2`] + [`execute_thumb16`].
 
-const BICS_ENCODING: Encoding = Encoding {
-    // BICS Rdn, Rm (Thumb-16 T1): 0100 0011 10mm mRdn → 0x4380 base
-    base: 0x0000_4380,
-    width: 2,
-    operand_fields: &[
-        OperandField {
-            name: "Rdn",
-            bits: &[BitRange { lsb: 0, width: 3 }],
-        },
-        OperandField {
-            name: "Rm",
-            bits: &[BitRange { lsb: 3, width: 3 }],
-        },
-    ],
-};
-
-const BICS_OPERANDS: &[OperandDef] = &[
-    OperandDef {
-        name: "Rdn",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "Rm",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "init_Rdn",
-        kind: OperandKind::Immediate {
-            min: 0,
-            max: u32::MAX as u64,
-        },
-    },
-    OperandDef {
-        name: "init_Rm",
-        kind: OperandKind::Immediate {
-            min: 0,
-            max: u32::MAX as u64,
-        },
-    },
-];
-
 const BICS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "result == Rdn & NOT(Rm)",
@@ -508,12 +344,12 @@ const BICS_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-/// RP2040 Thumb-16 `BICS Rdn, Rm` (bit-clear) specification.
-pub const BICS: InstructionSpec<CpuState> = InstructionSpec {
-    name: "BICS (Thumb-16, 2-register)",
-    encoding: BICS_ENCODING,
-    operands: BICS_OPERANDS,
-    setup: setup_reg2,
-    execute: execute_thumb16,
-    properties: BICS_PROPERTIES,
-};
+// RP2040 Thumb-16 `BICS Rdn, Rm` (bit-clear) specification.
+reg2_spec!(
+    BICS,
+    "BICS (Thumb-16, 2-register)",
+    0x0000_4380,
+    REG2_RDN_FIELDS,
+    REG2_RDN_OPERANDS,
+    BICS_PROPERTIES
+);

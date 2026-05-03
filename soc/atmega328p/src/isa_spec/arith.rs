@@ -98,19 +98,8 @@ const AVR_ADD_PROPERTIES: &[Property<AvrTestState>] = &[
     },
 ];
 
-/// ATmega328P `ADD Rd, Rr` specification.
-pub const AVR_ADD: InstructionSpec<AvrTestState> = InstructionSpec {
-    name: "AVR ADD (Rd, Rr)",
-    encoding: Encoding {
-        base: 0x0000_0C00,
-        width: 2,
-        operand_fields: AVR_RD_RR_FIELDS,
-    },
-    operands: AVR_RD_RR_OPERANDS,
-    setup: setup_avr_rd_rr::<0x0C00>,
-    execute: avr_execute_rd_rr,
-    properties: AVR_ADD_PROPERTIES,
-};
+// ATmega328P `ADD Rd, Rr` specification.
+avr_rd_rr_spec!(AVR_ADD, "AVR ADD (Rd, Rr)", 0x0C00, AVR_ADD_PROPERTIES);
 
 // ---------------------------------------------------------------------------
 // AVR `SUB Rd, Rr` — Phase S-2 Step 3 arithmetic sibling of ADD
@@ -219,19 +208,8 @@ const AVR_SUB_PROPERTIES: &[Property<AvrTestState>] = &[
     },
 ];
 
-/// ATmega328P `SUB Rd, Rr` specification.
-pub const AVR_SUB: InstructionSpec<AvrTestState> = InstructionSpec {
-    name: "AVR SUB (Rd, Rr)",
-    encoding: Encoding {
-        base: 0x0000_1800,
-        width: 2,
-        operand_fields: AVR_RD_RR_FIELDS,
-    },
-    operands: AVR_RD_RR_OPERANDS,
-    setup: setup_avr_rd_rr::<0x1800>,
-    execute: avr_execute_rd_rr,
-    properties: AVR_SUB_PROPERTIES,
-};
+// ATmega328P `SUB Rd, Rr` specification.
+avr_rd_rr_spec!(AVR_SUB, "AVR SUB (Rd, Rr)", 0x1800, AVR_SUB_PROPERTIES);
 
 // ===== ADC =====
 
@@ -368,18 +346,7 @@ const AVR_ADC_PROPERTIES: &[Property<AvrTestState>] = &[
     },
 ];
 
-pub const AVR_ADC: InstructionSpec<AvrTestState> = InstructionSpec {
-    name: "AVR ADC (Rd, Rr)",
-    encoding: Encoding {
-        base: 0x0000_1C00,
-        width: 2,
-        operand_fields: AVR_RD_RR_FIELDS,
-    },
-    operands: AVR_CARRY_OPERANDS,
-    setup: setup_avr_carry_rd_rr::<0x1C00>,
-    execute: avr_execute_rd_rr,
-    properties: AVR_ADC_PROPERTIES,
-};
+avr_carry_rd_rr_spec!(AVR_ADC, "AVR ADC (Rd, Rr)", 0x1C00, AVR_ADC_PROPERTIES);
 
 // ===== SBC =====
 
@@ -528,15 +495,4 @@ const AVR_SBC_PROPERTIES: &[Property<AvrTestState>] = &[
     },
 ];
 
-pub const AVR_SBC: InstructionSpec<AvrTestState> = InstructionSpec {
-    name: "AVR SBC (Rd, Rr)",
-    encoding: Encoding {
-        base: 0x0000_0800,
-        width: 2,
-        operand_fields: AVR_RD_RR_FIELDS,
-    },
-    operands: AVR_CARRY_OPERANDS,
-    setup: setup_avr_carry_rd_rr::<0x0800>,
-    execute: avr_execute_rd_rr,
-    properties: AVR_SBC_PROPERTIES,
-};
+avr_carry_rd_rr_spec!(AVR_SBC, "AVR SBC (Rd, Rr)", 0x0800, AVR_SBC_PROPERTIES);

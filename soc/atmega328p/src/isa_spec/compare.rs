@@ -108,19 +108,8 @@ const AVR_CP_PROPERTIES: &[Property<AvrTestState>] = &[
     },
 ];
 
-/// ATmega328P `CP Rd, Rr` (flag-only compare) specification.
-pub const AVR_CP: InstructionSpec<AvrTestState> = InstructionSpec {
-    name: "AVR CP (Rd, Rr)",
-    encoding: Encoding {
-        base: 0x0000_1400,
-        width: 2,
-        operand_fields: AVR_RD_RR_FIELDS,
-    },
-    operands: AVR_RD_RR_OPERANDS,
-    setup: setup_avr_rd_rr::<0x1400>,
-    execute: avr_execute_rd_rr,
-    properties: AVR_CP_PROPERTIES,
-};
+// ATmega328P `CP Rd, Rr` (flag-only compare) specification.
+avr_rd_rr_spec!(AVR_CP, "AVR CP (Rd, Rr)", 0x1400, AVR_CP_PROPERTIES);
 
 // ===== CPC =====
 //
@@ -188,15 +177,4 @@ const AVR_CPC_PROPERTIES: &[Property<AvrTestState>] = &[
     },
 ];
 
-pub const AVR_CPC: InstructionSpec<AvrTestState> = InstructionSpec {
-    name: "AVR CPC (Rd, Rr)",
-    encoding: Encoding {
-        base: 0x0000_0400,
-        width: 2,
-        operand_fields: AVR_RD_RR_FIELDS,
-    },
-    operands: AVR_CARRY_OPERANDS,
-    setup: setup_avr_carry_rd_rr::<0x0400>,
-    execute: avr_execute_rd_rr,
-    properties: AVR_CPC_PROPERTIES,
-};
+avr_carry_rd_rr_spec!(AVR_CPC, "AVR CPC (Rd, Rr)", 0x0400, AVR_CPC_PROPERTIES);

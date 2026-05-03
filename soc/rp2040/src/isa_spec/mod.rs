@@ -147,6 +147,186 @@ pub(super) fn execute_thumb16(state: &mut CpuState, bus: &mut MockBus) {
 }
 
 // ---------------------------------------------------------------------------
+// Shared encoding fields / operand defs for register-form specs
+// ---------------------------------------------------------------------------
+//
+// The 2-register Thumb-16 data-processing format places Rdn (or Rn) at
+// bits[0:2] and Rm at bits[3:5]. ANDS/EORS/ORRS/BICS/ADCS/SBCS/MULS
+// label the low register `Rdn` (source-and-destination); CMP/TST/CMN
+// label it `Rn` (pure source). The bit layout is identical, only the
+// human-readable name differs. Two pairs of consts preserve the
+// existing names without changing observable diagnostics.
+//
+// The 3-register format (ADDS reg3 / SUBS reg3) places Rd at [0:2],
+// Rn at [3:5], Rm at [6:8] — a single shared layout suffices.
+
+pub(super) const REG2_RDN_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rdn",
+        bits: &[BitRange { lsb: 0, width: 3 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 3, width: 3 }],
+    },
+];
+
+pub(super) const REG2_RDN_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rdn",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "init_Rdn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+pub(super) const REG2_RN_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 3 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 3, width: 3 }],
+    },
+];
+
+pub(super) const REG2_RN_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+pub(super) const REG3_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 0, width: 3 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 3, width: 3 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 6, width: 3 }],
+    },
+];
+
+pub(super) const REG3_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+// ---------------------------------------------------------------------------
+// Family macros — eliminate boilerplate in spec const definitions
+// ---------------------------------------------------------------------------
+//
+// Mirror the precedent set by `ext_spec!` (extend_reverse.rs) and
+// `shift_spec!` (shift_reg.rs). Each macro folds the standard
+// `InstructionSpec { ... }` boilerplate into a single line.
+
+/// Build a Thumb-16 2-register spec that uses [`setup_reg2`] +
+/// [`execute_thumb16`]. The encoding fields and operand list are passed
+/// in via const ident so callers can pick `REG2_RDN_*` (ANDS/EORS/...
+/// MULS) or `REG2_RN_*` (CMP/TST/CMN) to preserve operand naming.
+macro_rules! reg2_spec {
+    ($name:ident, $display:expr, $base:expr, $fields:ident, $operands:ident, $properties:ident) => {
+        pub const $name: InstructionSpec<CpuState> = InstructionSpec {
+            name: $display,
+            encoding: Encoding {
+                base: $base,
+                width: 2,
+                operand_fields: $fields,
+            },
+            operands: $operands,
+            setup: setup_reg2,
+            execute: execute_thumb16,
+            properties: $properties,
+        };
+    };
+}
+pub(super) use reg2_spec;
+
+/// Build a Thumb-16 3-register spec that uses [`setup_reg3`] +
+/// [`execute_thumb16`] (ADDS reg3 / SUBS reg3).
+macro_rules! reg3_spec {
+    ($name:ident, $display:expr, $base:expr, $properties:ident) => {
+        pub const $name: InstructionSpec<CpuState> = InstructionSpec {
+            name: $display,
+            encoding: Encoding {
+                base: $base,
+                width: 2,
+                operand_fields: REG3_FIELDS,
+            },
+            operands: REG3_OPERANDS,
+            setup: setup_reg3,
+            execute: execute_thumb16,
+            properties: $properties,
+        };
+    };
+}
+pub(super) use reg3_spec;
+
+// ---------------------------------------------------------------------------
 // Shared property check functions — thin boilerplate only.
 // ---------------------------------------------------------------------------
 //

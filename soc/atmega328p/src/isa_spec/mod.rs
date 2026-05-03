@@ -355,3 +355,78 @@ pub(super) fn derive_avr_reg_byte(salt: u32, idx: u8) -> u8 {
         .wrapping_add(idx as u32 * 31)
         .rotate_left(idx as u32 & 0x1F) as u8
 }
+
+// ---------------------------------------------------------------------------
+// Family macros — eliminate boilerplate in spec const definitions
+// ---------------------------------------------------------------------------
+//
+// These mirror the precedent set by `ext_spec!` (extend_reverse.rs) and
+// `shift_spec!` (shift_reg.rs) on the RP2040 side. Each macro folds the
+// 10-line `InstructionSpec { ... }` boilerplate into a single line, with
+// the encoding `base` written exactly once (it's used both in
+// `Encoding.base` and as the const-generic argument to the `setup_*`
+// helper).
+
+/// Build a non-carry AVR `<opcode> Rd, Rr` spec. Used by ADD, SUB, AND,
+/// EOR, OR, MOV, CP — every two-register family that does not depend on
+/// pre-state SREG flags.
+macro_rules! avr_rd_rr_spec {
+    ($name:ident, $display:expr, $base:literal, $properties:ident) => {
+        pub const $name: InstructionSpec<AvrTestState> = InstructionSpec {
+            name: $display,
+            encoding: Encoding {
+                base: $base as u32,
+                width: 2,
+                operand_fields: AVR_RD_RR_FIELDS,
+            },
+            operands: AVR_RD_RR_OPERANDS,
+            setup: setup_avr_rd_rr::<$base>,
+            execute: avr_execute_rd_rr,
+            properties: $properties,
+        };
+    };
+}
+pub(super) use avr_rd_rr_spec;
+
+/// Build a carry-aware AVR `<opcode> Rd, Rr` spec. Used by ADC, SBC, CPC
+/// — the families that read SREG.C as a carry-in.
+macro_rules! avr_carry_rd_rr_spec {
+    ($name:ident, $display:expr, $base:literal, $properties:ident) => {
+        pub const $name: InstructionSpec<AvrTestState> = InstructionSpec {
+            name: $display,
+            encoding: Encoding {
+                base: $base as u32,
+                width: 2,
+                operand_fields: AVR_RD_RR_FIELDS,
+            },
+            operands: AVR_CARRY_OPERANDS,
+            setup: setup_avr_carry_rd_rr::<$base>,
+            execute: avr_execute_rd_rr,
+            properties: $properties,
+        };
+    };
+}
+pub(super) use avr_carry_rd_rr_spec;
+
+/// Build a no-operand AVR system spec (NOP / SLEEP / WDR / BREAK). The
+/// 16-bit `$word` is the full instruction word (these specs have no
+/// encoded operand fields, so the encoding base equals the word).
+/// Relies on `AVR_SYS_FIELDS`, `AVR_SYS_OPERANDS`, `AVR_SYS_PROPERTIES`,
+/// and `setup_avr_sys` being in scope at the call site.
+macro_rules! avr_sys_spec {
+    ($name:ident, $display:expr, $word:literal) => {
+        pub const $name: InstructionSpec<AvrTestState> = InstructionSpec {
+            name: $display,
+            encoding: Encoding {
+                base: $word as u32,
+                width: 2,
+                operand_fields: AVR_SYS_FIELDS,
+            },
+            operands: AVR_SYS_OPERANDS,
+            setup: setup_avr_sys::<$word>,
+            execute: avr_execute_rd_rr,
+            properties: AVR_SYS_PROPERTIES,
+        };
+    };
+}
+pub(super) use avr_sys_spec;
