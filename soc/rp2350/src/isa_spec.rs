@@ -11164,6 +11164,167 @@ pub const SBC_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: SBC_W_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 99 — RSB.W register form (Thumb-32, M33-only)
+// ---------------------------------------------------------------------------
+//
+// Reverse subtract — companion to SUB.W. The Thumb-16 RSBS spec
+// (Step 76) handled Rd = -Rn, which is RSB Rd, Rn, #0; this spec
+// covers the wider Thumb-32 register form Rd = Rm - Rn.
+//
+// Encoding (T1, S=0, type=LSL imm5=0):
+//   hw1 = 1110 1010 1110 0 0 Rn   = 0xEBC0 + Rn
+//   hw2 = 0 000 Rd 00 00 Rm
+//
+// Base: u32 = 0x0000_EBC0.
+//
+// Operation (S=0, no flag updates):
+//   Rd = AddWithCarry(!Rn, Rm, 1) = Rm - Rn (wrapping)
+
+const RSB_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 16, width: 4 }],
+    },
+];
+
+const RSB_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_rsb_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    state.reg.r[rn] = ops[3] as u32;
+    state.reg.r[rm] = ops[4] as u32;
+}
+
+fn prop_rsb_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let expected = pre.reg.r[rm].wrapping_sub(pre.reg.r[rn]);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("RSB.W Rd != pre.Rm - pre.Rn (wrapping)"))
+    }
+}
+
+fn prop_rsb_w_rn_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    if rd == rn {
+        return Ok(());
+    }
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("RSB.W must not modify Rn (Rd != Rn)"))
+    }
+}
+
+fn prop_rsb_w_rm_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rm = ops[2] as usize;
+    if rd == rm {
+        return Ok(());
+    }
+    if post.reg.r[rm] == pre.reg.r[rm] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("RSB.W must not modify Rm (Rd != Rm)"))
+    }
+}
+
+const RSB_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == pre.Rm - pre.Rn (wrapping)",
+        check: PropertyCheck::Custom(prop_rsb_w_result),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_rsb_w_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "Rm unchanged (unless Rd == Rm)",
+        check: PropertyCheck::Custom(prop_rsb_w_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const RSB_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "RSB.W Rd, Rn, Rm (Thumb-32, plain register)",
+    encoding: Encoding {
+        base: 0x0000_EBC0,
+        width: 4,
+        operand_fields: RSB_W_FIELDS,
+    },
+    operands: RSB_W_OPERANDS,
+    setup: setup_rsb_w,
+    execute: execute_thumb16,
+    properties: RSB_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
