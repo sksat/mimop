@@ -27,19 +27,19 @@ use essiun_rp2350::isa_spec::{
     ADC_W, ADCS, ADD_REG_HIGH, ADD_SP_IMM8, ADD_W, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ADDW,
     ADJUST_SP_ADD, ADJUST_SP_SUB, ADR, AND_W, ANDS, ANDS_W, ASRS, ASRS_IMM5, B_COND, B_COND_W,
     B_UNCOND, B_W, BFC, BFI, BIC_W, BICS, BL, BLX, BX, CBNZ, CBZ, CMN, CMP_IMM8, CMP_REG,
-    CMP_REG_HIGH, CPSID, CPSIE, DMB, DSB, EOR_W, EORS, ISB, LDM, LDR_IMM5, LDR_LITERAL,
+    CMP_REG_HIGH, CPSID, CPSIE, DMB, DSB, EOR_W, EORS, EORS_W, ISB, LDM, LDR_IMM5, LDR_LITERAL,
     LDR_LITERAL_W, LDR_REG, LDR_SP_IMM8, LDR_W, LDRB_IMM5, LDRB_REG, LDRB_W, LDRH_IMM5, LDRH_REG,
     LDRH_W, LDRSB_REG, LDRSB_W, LDRSH_REG, LDRSH_W, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOV_REG_HIGH,
     MOV_W, MOVS_IMM8, MOVT, MOVW, MRS_APSR, MRS_CONTROL, MRS_EPSR, MRS_IPSR, MRS_MSP, MRS_PRIMASK,
     MRS_PSP, MRS_XPSR, MSR_APSR, MSR_CONTROL, MSR_MSP, MSR_PRIMASK, MSR_PSP, MSR_XPSR, MULS, MVN_W,
-    MVNS, NOP, ORN_W, ORR_W, ORRS, PLD_IMM, POP, POP_PC, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR,
-    PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS, RSB_W, RSBS, SBC_W, SBCS, SBFX, SDIV, SEV,
-    STM, STM_BUS_PROPERTIES, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES,
-    STR_SP_IMM8, STR_SP_IMM8_BUS_PROPERTIES, STR_W, STR_W_BUS_PROPERTIES, STRB_IMM5,
-    STRB_IMM5_BUS_PROPERTIES, STRB_REG, STRB_REG_BUS_PROPERTIES, STRB_W, STRB_W_BUS_PROPERTIES,
-    STRH_IMM5, STRH_IMM5_BUS_PROPERTIES, STRH_REG, STRH_REG_BUS_PROPERTIES, STRH_W,
-    STRH_W_BUS_PROPERTIES, SUB_W, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SUBW, SXTB, SXTH, TST, UBFX,
-    UDIV, UXTB, UXTH, WFE, WFI, YIELD,
+    MVNS, NOP, ORN_W, ORR_W, ORRS, ORRS_W, PLD_IMM, POP, POP_PC, PUSH, PUSH_BUS_PROPERTIES,
+    PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS, RSB_W, RSBS, SBC_W, SBCS, SBFX, SDIV,
+    SEV, STM, STM_BUS_PROPERTIES, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_REG,
+    STR_REG_BUS_PROPERTIES, STR_SP_IMM8, STR_SP_IMM8_BUS_PROPERTIES, STR_W, STR_W_BUS_PROPERTIES,
+    STRB_IMM5, STRB_IMM5_BUS_PROPERTIES, STRB_REG, STRB_REG_BUS_PROPERTIES, STRB_W,
+    STRB_W_BUS_PROPERTIES, STRH_IMM5, STRH_IMM5_BUS_PROPERTIES, STRH_REG, STRH_REG_BUS_PROPERTIES,
+    STRH_W, STRH_W_BUS_PROPERTIES, SUB_W, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SUBW, SXTB, SXTH, TST,
+    UBFX, UDIV, UXTB, UXTH, WFE, WFI, YIELD,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
@@ -1729,4 +1729,28 @@ fn rp2350_ands_w_spec_validates() {
 fn rp2350_ands_w_runner_512_cases() {
     run_with(&ANDS_W, RunConfig { cases: 512 }, init_rp2350_state)
         .expect("ANDS_W should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_orrs_w_spec_validates() {
+    let errors = spec_validator::validate(&ORRS_W);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_orrs_w_runner_512_cases() {
+    run_with(&ORRS_W, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("ORRS_W should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_eors_w_spec_validates() {
+    let errors = spec_validator::validate(&EORS_W);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_eors_w_runner_512_cases() {
+    run_with(&EORS_W, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("EORS_W should pass 512 random iterations");
 }

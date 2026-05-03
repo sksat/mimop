@@ -13131,6 +13131,318 @@ pub const ANDS_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: ANDS_W_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 111 — ORRS.W / EORS.W register form (Thumb-32, S=1)
+// ---------------------------------------------------------------------------
+//
+// Flag-setting siblings of ANDS.W (Step 110), ORR.W / EOR.W (Step 95).
+//
+// Encoding (T1 with S=1, type=LSL imm5=0):
+//   hw1 = 1110 1010 op4 1 Rn
+//   hw2 = 0 000 Rd 00 00 Rm
+//
+// op4 → mnemonic:
+//   0010 → ORRS.W   (Rn != 15; Rn=15 dispatches as MOVS.W)
+//   0100 → EORS.W   (Rd != 15; Rd=15 dispatches as TEQ)
+//
+// Bases: ORRS.W = 0xEA50, EORS.W = 0xEA90.
+//
+// Operations (S=1, with N/Z/C update; V unchanged):
+//   ORRS.W: Rd = Rn | Rm
+//   EORS.W: Rd = Rn ^ Rm
+// C preserved (LSL with imm5 = 0 carry_out = carry_in = pre.C).
+
+const ORRS_EORS_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 16, width: 4 }],
+    },
+];
+
+const ORRS_EORS_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_C",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+];
+
+fn setup_orrs_eors_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    state.reg.r[rn] = ops[3] as u32;
+    state.reg.r[rm] = ops[4] as u32;
+    state.reg.apsr.c = ops[5] != 0;
+}
+
+fn prop_orrs_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let expected = pre.reg.r[rn] | pre.reg.r[rm];
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ORRS.W Rd != pre.Rn | pre.Rm"))
+    }
+}
+
+fn prop_eors_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let expected = pre.reg.r[rn] ^ pre.reg.r[rm];
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("EORS.W Rd != pre.Rn ^ pre.Rm"))
+    }
+}
+
+fn prop_logic_setflags_w_n_flag_orr(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let result = pre.reg.r[rn] | pre.reg.r[rm];
+    let expected = (result >> 31) != 0;
+    if post.reg.apsr.n == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ORRS.W N != bit31(result)"))
+    }
+}
+
+fn prop_logic_setflags_w_z_flag_orr(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let result = pre.reg.r[rn] | pre.reg.r[rm];
+    let expected = result == 0;
+    if post.reg.apsr.z == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ORRS.W Z != (result == 0)"))
+    }
+}
+
+fn prop_logic_setflags_w_n_flag_eor(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let result = pre.reg.r[rn] ^ pre.reg.r[rm];
+    let expected = (result >> 31) != 0;
+    if post.reg.apsr.n == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("EORS.W N != bit31(result)"))
+    }
+}
+
+fn prop_logic_setflags_w_z_flag_eor(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let result = pre.reg.r[rn] ^ pre.reg.r[rm];
+    let expected = result == 0;
+    if post.reg.apsr.z == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("EORS.W Z != (result == 0)"))
+    }
+}
+
+fn prop_logic_setflags_w_c_preserved(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.reg.apsr.c == pre.reg.apsr.c {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ORRS.W/EORS.W C != pre.C (LSL 0 preserves shifter carry)",
+        ))
+    }
+}
+
+fn prop_logic_setflags_w_rn_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    if rd == rn {
+        return Ok(());
+    }
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ORRS.W/EORS.W must not modify Rn (Rd != Rn)",
+        ))
+    }
+}
+
+fn prop_logic_setflags_w_rm_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rm = ops[2] as usize;
+    if rd == rm {
+        return Ok(());
+    }
+    if post.reg.r[rm] == pre.reg.r[rm] {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ORRS.W/EORS.W must not modify Rm (Rd != Rm)",
+        ))
+    }
+}
+
+const ORRS_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == pre.Rn | pre.Rm",
+        check: PropertyCheck::Custom(prop_orrs_w_result),
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: PropertyCheck::Custom(prop_logic_setflags_w_n_flag_orr),
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: PropertyCheck::Custom(prop_logic_setflags_w_z_flag_orr),
+    },
+    Property {
+        name: "C preserved",
+        check: PropertyCheck::Custom(prop_logic_setflags_w_c_preserved),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_logic_setflags_w_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "Rm unchanged (unless Rd == Rm)",
+        check: PropertyCheck::Custom(prop_logic_setflags_w_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const EORS_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == pre.Rn ^ pre.Rm",
+        check: PropertyCheck::Custom(prop_eors_w_result),
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: PropertyCheck::Custom(prop_logic_setflags_w_n_flag_eor),
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: PropertyCheck::Custom(prop_logic_setflags_w_z_flag_eor),
+    },
+    Property {
+        name: "C preserved",
+        check: PropertyCheck::Custom(prop_logic_setflags_w_c_preserved),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_logic_setflags_w_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "Rm unchanged (unless Rd == Rm)",
+        check: PropertyCheck::Custom(prop_logic_setflags_w_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const ORRS_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ORRS.W Rd, Rn, Rm (Thumb-32, S=1)",
+    encoding: Encoding {
+        base: 0x0000_EA50,
+        width: 4,
+        operand_fields: ORRS_EORS_W_FIELDS,
+    },
+    operands: ORRS_EORS_W_OPERANDS,
+    setup: setup_orrs_eors_w,
+    execute: execute_thumb16,
+    properties: ORRS_W_PROPERTIES,
+};
+
+pub const EORS_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "EORS.W Rd, Rn, Rm (Thumb-32, S=1)",
+    encoding: Encoding {
+        base: 0x0000_EA90,
+        width: 4,
+        operand_fields: ORRS_EORS_W_FIELDS,
+    },
+    operands: ORRS_EORS_W_OPERANDS,
+    setup: setup_orrs_eors_w,
+    execute: execute_thumb16,
+    properties: EORS_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
