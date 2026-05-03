@@ -198,13 +198,18 @@ pub const AVR_OUT: InstructionSpec<AvrTestState> = InstructionSpec {
 
 // =========================== CBI / SBI helpers ============================
 
-/// Verify only the targeted byte changed and only via the expected
-/// bit-mask op (clear or set). Used by both CBI and SBI specs.
+/// Verify the result of CBI / SBI. Two address regimes:
 ///
-/// PINx case (A ∈ {3, 6, 9}): the bus's write path routes the executor's
-/// `bus.write8(...)` to `pinx_written` (not `io_regs`), so io_window
-/// stays at its pre value. The property accepts an unchanged
-/// io_window for those three addresses.
+/// - **PINx** (A ∈ {3, 6, 9}): the bus diverts the write into
+///   `pinx_written` (not `io_regs`). The property checks the
+///   pinx_window mirror: SBI A,b stores `1<<b` (the toggle mask),
+///   CBI A,b stores `0` (no toggle). The corresponding pinx_dirty
+///   bit must be set, distinguishing "actually wrote" from "no write".
+///   io_regs (= io_window) at index `a` must be unchanged.
+///
+/// - **Other addresses**: io_regs[a] = pre_byte op mask (set or clear).
+///
+/// In both regimes, every other I/O byte must be unchanged.
 fn check_cbi_sbi_result(
     pre: &AvrTestState,
     post: &AvrTestState,
@@ -216,25 +221,50 @@ fn check_cbi_sbi_result(
     let mask = 1u8 << b;
     let pre_byte = pre.io_window[a];
 
-    let expected = if is_pinx_a(a as u8) {
-        // PINx: write diverted to pinx_written; io_regs unchanged.
-        pre_byte
-    } else if is_set {
-        pre_byte | mask
+    let mnemonic = if is_set { "SBI" } else { "CBI" };
+
+    if is_pinx_a(a as u8) {
+        // PINx routing path.
+        let pinx_idx = match a {
+            3 => 0, // PINB
+            6 => 1, // PINC
+            9 => 2, // PIND
+            _ => unreachable!(),
+        };
+        let expected_pinx = if is_set { mask } else { 0 };
+        if !post.pinx_dirty[pinx_idx] {
+            return Err(PropFailure::new_owned(format!(
+                "{} A={} (PINx idx {}): pinx_dirty must be set",
+                mnemonic, a, pinx_idx
+            )));
+        }
+        if post.pinx_window[pinx_idx] != expected_pinx {
+            return Err(PropFailure::new_owned(format!(
+                "{} A={} (PINx idx {}), b={}: expected pinx_written={:#04X}, got {:#04X}",
+                mnemonic, a, pinx_idx, b, expected_pinx, post.pinx_window[pinx_idx]
+            )));
+        }
+        if pre.io_window[a] != post.io_window[a] {
+            return Err(PropFailure::new_owned(format!(
+                "{} A={} (PINx): io_regs must be unchanged (write diverted), \
+                 pre={:#04X}, post={:#04X}",
+                mnemonic, a, pre.io_window[a], post.io_window[a]
+            )));
+        }
     } else {
-        pre_byte & !mask
-    };
-    if post.io_window[a] != expected {
-        return Err(PropFailure::new_owned(format!(
-            "{} A={:#04X}, b={}: pre.io={:#04X}, expected post.io={:#04X}, got {:#04X}",
-            if is_set { "SBI" } else { "CBI" },
-            a,
-            b,
-            pre_byte,
-            expected,
-            post.io_window[a]
-        )));
+        let expected = if is_set {
+            pre_byte | mask
+        } else {
+            pre_byte & !mask
+        };
+        if post.io_window[a] != expected {
+            return Err(PropFailure::new_owned(format!(
+                "{} A={:#04X}, b={}: pre.io={:#04X}, expected post.io={:#04X}, got {:#04X}",
+                mnemonic, a, b, pre_byte, expected, post.io_window[a]
+            )));
+        }
     }
+
     // Other I/O bytes unchanged.
     for i in 0..pre.io_window.len() {
         if i == a {

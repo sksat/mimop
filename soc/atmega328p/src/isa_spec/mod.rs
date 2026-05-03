@@ -123,6 +123,17 @@ pub struct AvrTestState {
     /// it at the zero default; the adapter that doesn't use I/O simply
     /// doesn't touch it.
     pub io_window: [u8; 64],
+    /// Mirror of the bus's `pinx_written` array (write-1-to-toggle
+    /// staging for PINB/PINC/PIND). The I/O execute adapter reads
+    /// these post-execute via [`Atmega328pBus::pinx_toggle`] so
+    /// CBI/SBI properties can verify the toggle-mask path on PINx
+    /// addresses (where writes are diverted away from `io_regs`).
+    /// Index: 0 = PINB (data 0x23), 1 = PINC (0x26), 2 = PIND (0x29).
+    pub pinx_window: [u8; 3],
+    /// Companion to [`pinx_window`]: tracks whether each PINx port
+    /// was written during the instruction. Used by CBI/SBI properties
+    /// to distinguish "no write happened" from "write of zero".
+    pub pinx_dirty: [bool; 3],
 }
 
 impl AvrTestState {
@@ -133,6 +144,8 @@ impl AvrTestState {
             sram_window: [0u8; 128],
             sram_window_base: 0x0100,
             io_window: [0u8; 64],
+            pinx_window: [0u8; 3],
+            pinx_dirty: [false; 3],
         }
     }
 }
@@ -2602,6 +2615,14 @@ pub(super) fn avr_execute_io(state: &mut AvrTestState, _mock_bus: &mut MockBus) 
 
     for (i, slot) in state.io_window.iter_mut().enumerate() {
         *slot = avr_bus.io_read(0x20 + i as u32);
+    }
+
+    // Capture PINx toggle state so CBI/SBI properties can verify the
+    // pinx_written path on PINB/PINC/PIND addresses.
+    for i in 0..3 {
+        let (dirty, value) = avr_bus.pinx_toggle(i);
+        state.pinx_dirty[i] = dirty;
+        state.pinx_window[i] = value;
     }
 }
 
