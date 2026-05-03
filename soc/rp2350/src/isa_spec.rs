@@ -2634,6 +2634,21 @@ pub const YIELD: InstructionSpec<CpuState> = InstructionSpec {
     properties: NOP_LIKE_PROPERTIES,
 };
 
+/// WFI (Wait For Interrupt) — Thumb-16 hint, 0xBF30. NOP for the
+/// current single-core simulation: no architectural state changes.
+pub const WFI: InstructionSpec<CpuState> = InstructionSpec {
+    name: "WFI (Thumb-16)",
+    encoding: Encoding {
+        base: 0x0000_BF30,
+        width: 2,
+        operand_fields: &[],
+    },
+    operands: SYS_HINT_OPERANDS,
+    setup: setup_sys_hint,
+    execute: execute_thumb16,
+    properties: NOP_LIKE_PROPERTIES,
+};
+
 // =============================== WFE ===============================
 //
 // `wfe_requested ← true`; every other observable state unchanged.

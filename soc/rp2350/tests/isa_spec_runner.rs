@@ -34,7 +34,7 @@ use essiun_rp2350::isa_spec::{
     STR_SP_IMM8, STR_SP_IMM8_BUS_PROPERTIES, STRB_IMM5, STRB_IMM5_BUS_PROPERTIES, STRB_REG,
     STRB_REG_BUS_PROPERTIES, STRH_IMM5, STRH_IMM5_BUS_PROPERTIES, STRH_REG,
     STRH_REG_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SXTB, SXTH, TST, UXTB, UXTH, WFE,
-    YIELD,
+    WFI, YIELD,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
@@ -1109,4 +1109,16 @@ fn rp2350_cbnz_spec_validates() {
 fn rp2350_cbnz_runner_512_cases() {
     run_with(&CBNZ, RunConfig { cases: 512 }, init_rp2350_state)
         .expect("CBNZ should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_wfi_spec_validates() {
+    let errors = spec_validator::validate(&WFI);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_wfi_runner_256_cases() {
+    run_with(&WFI, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("WFI should pass 256 random iterations");
 }
