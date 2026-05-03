@@ -7724,6 +7724,245 @@ pub const MOVT: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: MOVT_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 81 — SDIV / UDIV Rd, Rn, Rm (Thumb-32, M33-only)
+// ---------------------------------------------------------------------------
+//
+// M33-specific Thumb-32 integer divide. No flags.
+//
+// Encoding:
+//   hw1 = 1111 1011 10x1 Rn   (x bit 5: 0 = SDIV, 1 = UDIV)
+//   hw2 = 1111 Rd 1111 Rm
+//
+// In u32 (hw2 << 16) | hw1:
+//   - Rn at [3:0]
+//   - Rm at [19:16]   (hw2 [3:0])
+//   - Rd at [27:24]   (hw2 [11:8])
+//
+// Bases:
+//   SDIV: 0xF0F0_FB90
+//   UDIV: 0xF0F0_FBB0
+//
+// Operation (per ARMv8-M ARM):
+//   SDIV: Rd = Rn / Rm (signed truncation toward zero); Rm == 0 → 0;
+//         INT_MIN / -1 → INT_MIN (wrapping).
+//   UDIV: Rd = Rn / Rm (unsigned); Rm == 0 → 0.
+// CCR.DIV_0_TRP UsageFault is not modeled here.
+// PC += 4. No flag updates.
+
+const SDIV_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 16, width: 4 }],
+    },
+];
+
+const SDIV_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_sdiv_udiv(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    // Seed Rn first, Rm last so under Rn==Rm aliasing the value is well-defined.
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    state.reg.r[rn] = ops[3] as u32;
+    state.reg.r[rm] = ops[4] as u32;
+}
+
+fn prop_sdiv_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let n = pre.reg.r[rn] as i32;
+    let m = pre.reg.r[rm] as i32;
+    let expected = if m == 0 { 0 } else { n.wrapping_div(m) } as u32;
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "SDIV Rd != Rn / Rm (signed; 0 on div-by-zero, wrap on INT_MIN/-1)",
+        ))
+    }
+}
+
+fn prop_udiv_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let n = pre.reg.r[rn];
+    let m = pre.reg.r[rm];
+    let expected = if m == 0 { 0 } else { n / m };
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "UDIV Rd != Rn / Rm (unsigned; 0 on div-by-zero)",
+        ))
+    }
+}
+
+fn prop_div_rn_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    if rd == rn {
+        return Ok(());
+    }
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("SDIV/UDIV must not modify Rn (Rd != Rn)"))
+    }
+}
+
+fn prop_div_rm_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rm = ops[2] as usize;
+    if rd == rm {
+        return Ok(());
+    }
+    if post.reg.r[rm] == pre.reg.r[rm] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("SDIV/UDIV must not modify Rm (Rd != Rm)"))
+    }
+}
+
+const SDIV_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == sdiv(Rn, Rm)",
+        check: PropertyCheck::Custom(prop_sdiv_result),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_div_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "Rm unchanged (unless Rd == Rm)",
+        check: PropertyCheck::Custom(prop_div_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const UDIV_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == udiv(Rn, Rm)",
+        check: PropertyCheck::Custom(prop_udiv_result),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_div_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "Rm unchanged (unless Rd == Rm)",
+        check: PropertyCheck::Custom(prop_div_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const SDIV: InstructionSpec<CpuState> = InstructionSpec {
+    name: "SDIV Rd, Rn, Rm (Thumb-32)",
+    encoding: Encoding {
+        base: 0xF0F0_FB90,
+        width: 4,
+        operand_fields: SDIV_FIELDS,
+    },
+    operands: SDIV_OPERANDS,
+    setup: setup_sdiv_udiv,
+    execute: execute_thumb16,
+    properties: SDIV_PROPERTIES,
+};
+
+pub const UDIV: InstructionSpec<CpuState> = InstructionSpec {
+    name: "UDIV Rd, Rn, Rm (Thumb-32)",
+    encoding: Encoding {
+        base: 0xF0F0_FBB0,
+        width: 4,
+        operand_fields: SDIV_FIELDS,
+    },
+    operands: SDIV_OPERANDS,
+    setup: setup_sdiv_udiv,
+    execute: execute_thumb16,
+    properties: UDIV_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
