@@ -2362,7 +2362,32 @@ pub(super) const AVR_LPM_NOARG_OPERANDS: &[OperandDef] = &[
     },
 ];
 
-pub(super) const AVR_LPM_REG_OPERANDS: &[OperandDef] = &[
+/// Operand layout for `LPM Rd, Z` (no inc). Full `d ∈ 0..=31` — there
+/// is no Z writeback, so R30/R31 don't alias with anything.
+pub(super) const AVR_LPMZ_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "init_z",
+        kind: OperandKind::Immediate { min: 0, max: 15 },
+    },
+    OperandDef {
+        name: "init_flash_seed",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_sreg",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+/// Operand layout for `LPM Rd, Z+` (post-increment). Restricted to
+/// `d ∈ 0..=29` — when d = 30 or 31, the register write and the
+/// `set_z_reg(addr + 1)` writeback race, requiring a different
+/// post-state property formula. Deferred to a follow-up.
+pub(super) const AVR_LPMZINC_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "d",
         kind: OperandKind::Register { max: 29 },
