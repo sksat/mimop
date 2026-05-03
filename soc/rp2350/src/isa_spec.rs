@@ -10036,6 +10036,130 @@ pub const MOV_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: MOV_W_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 94 — MVN.W Rd, Rm (Thumb-32, M33-only)
+// ---------------------------------------------------------------------------
+//
+// Wide register-form bitwise NOT — companion to Step 93's MOV.W.
+// Special case of the Thumb-32 DataProcReg family with op4 = 0011
+// (which dispatches as MVN when Rn = 15, otherwise ORN), Rn = 15,
+// shift type = LSL, imm5 = 0, S = 0 (no flag update).
+//
+// Encoding (T2, plain register form):
+//   hw1 = 1110 1010 0110 1111  = 0xEA6F   (S=0, Rn=15)
+//   hw2 = 0 000 Rd 00 00 Rm                (type=LSL, imm5=0)
+//
+// In u32: Rm at [19:16], Rd at [27:24].
+// Base: 0x0000_EA6F.
+//
+// Operation:
+//   Rd = NOT(Rm)   (no flag updates)
+// PC += 4.
+
+const MVN_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 16, width: 4 }],
+    },
+];
+
+const MVN_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_mvn_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rm = ops[1] as usize;
+    state.reg.r[rm] = ops[2] as u32;
+}
+
+fn prop_mvn_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rm = ops[1] as usize;
+    if post.reg.r[rd] == !pre.reg.r[rm] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MVN.W Rd != !pre.Rm"))
+    }
+}
+
+fn prop_mvn_w_rm_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rm = ops[1] as usize;
+    if rd == rm {
+        return Ok(());
+    }
+    if post.reg.r[rm] == pre.reg.r[rm] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MVN.W must not modify Rm (Rd != Rm)"))
+    }
+}
+
+const MVN_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == !pre.Rm",
+        check: PropertyCheck::Custom(prop_mvn_w_result),
+    },
+    Property {
+        name: "Rm unchanged (unless Rd == Rm)",
+        check: PropertyCheck::Custom(prop_mvn_w_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MVN_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MVN.W Rd, Rm (Thumb-32, plain register form)",
+    encoding: Encoding {
+        base: 0x0000_EA6F,
+        width: 4,
+        operand_fields: MVN_W_FIELDS,
+    },
+    operands: MVN_W_OPERANDS,
+    setup: setup_mvn_w,
+    execute: execute_thumb16,
+    properties: MVN_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
