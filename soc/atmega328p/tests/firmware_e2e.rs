@@ -39,6 +39,9 @@ static MULTIBYTE_ARITH_ELF: LazyLock<Option<Vec<u8>>> =
 static LPM_TABLE_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "lpm_table"));
 
+static PUSH_POP_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "push_pop"));
+
 static ARDUINO_BLINK_HEX: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR));
 
@@ -600,6 +603,55 @@ fn lpm_table_reads_flash_via_z_post_inc() {
     // by reading the loaded table bytes via the bus and confirming
     // they match what r1 saw last (0x40 on the final LPM).
     assert_eq!(sys.cpu.r[1], 0x40, "last LPM result should be the final table byte");
+
+    assert!(!sys.is_halted());
+}
+
+// ---------------------------------------------------------------------------
+// push_pop — E2E coverage for caller-save register pattern via PUSH/POP
+// ---------------------------------------------------------------------------
+//
+// Canonical AVR subroutine idiom: a callee PUSHes the registers it
+// will clobber, does its work, then POPs them in reverse order
+// before RET. Exercises Step 39's PUSH/POP in concert with Step
+// 40's RCALL/RET and the SP↔io_regs mirror used by the system
+// layer. This pattern fails if either PUSH/POP or RCALL/RET
+// double-counts the SP, since the LIFO stack overlaps the return
+// address.
+
+#[test]
+fn push_pop_preserves_caller_registers() {
+    let elf = require_elf!(PUSH_POP_ELF);
+    let mut sys = Atmega328pSystem::new();
+    sys.load_elf(elf).expect("ELF load failed");
+
+    // Setup + RCALL + 3 PUSH + clobber/compute + 3 POP + RET ≈ 20
+    // instructions. ~60 cycles. Use plenty of headroom.
+    for _ in 0..200 {
+        sys.step_one();
+    }
+
+    // Caller's registers must be restored
+    assert_eq!(
+        sys.cpu.r[16], 0xAA,
+        "r16 should be restored by POP after subroutine clobber"
+    );
+    assert_eq!(sys.cpu.r[17], 0xBB);
+    assert_eq!(sys.cpu.r[18], 0xCC);
+
+    // Subroutine's accumulator should hold its computed sum
+    assert_eq!(
+        sys.cpu.r[20], 0x66,
+        "r20 should equal 0x11 + 0x22 + 0x33 = 0x66 from the subroutine body"
+    );
+
+    // SP must be back at the top after RCALL pushed 2 bytes, sub
+    // pushed 3, popped 3, RET popped 2. Net delta = 0.
+    assert_eq!(
+        sys.cpu.sp, 0x08FF,
+        "SP must balance after RCALL + 3 PUSH + 3 POP + RET (got {:#06X})",
+        sys.cpu.sp
+    );
 
     assert!(!sys.is_halted());
 }
