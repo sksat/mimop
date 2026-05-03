@@ -200,6 +200,11 @@ pub const AVR_OUT: InstructionSpec<AvrTestState> = InstructionSpec {
 
 /// Verify only the targeted byte changed and only via the expected
 /// bit-mask op (clear or set). Used by both CBI and SBI specs.
+///
+/// PINx case (A ∈ {3, 6, 9}): the bus's write path routes the executor's
+/// `bus.write8(...)` to `pinx_written` (not `io_regs`), so io_window
+/// stays at its pre value. The property accepts an unchanged
+/// io_window for those three addresses.
 fn check_cbi_sbi_result(
     pre: &AvrTestState,
     post: &AvrTestState,
@@ -210,7 +215,11 @@ fn check_cbi_sbi_result(
     let b = ops[1] as u8;
     let mask = 1u8 << b;
     let pre_byte = pre.io_window[a];
-    let expected = if is_set {
+
+    let expected = if is_pinx_a(a as u8) {
+        // PINx: write diverted to pinx_written; io_regs unchanged.
+        pre_byte
+    } else if is_set {
         pre_byte | mask
     } else {
         pre_byte & !mask

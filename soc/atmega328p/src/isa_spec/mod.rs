@@ -2665,10 +2665,12 @@ pub(super) const AVR_CBI_SBI_FIELDS: &[OperandField] = &[
 pub(super) const AVR_CBI_SBI_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "a",
-        // PINx exclusion: pin a=3 (PINB), a=6 (PINC), a=9 (PIND).
-        // The simplest exclusion that covers all three is 16..=31
-        // (data 0x30..=0x3F).
-        kind: OperandKind::Immediate { min: 16, max: 31 },
+        // Full 5-bit range. PINx (a=3/6/9) is handled inside the
+        // property via [`is_pinx_a`] — for those addresses the
+        // executor writes to `pinx_written`, so io_regs (and thus
+        // io_window) stays unchanged, which the property branch
+        // accepts.
+        kind: OperandKind::Immediate { min: 0, max: 31 },
     },
     OperandDef {
         name: "b",
@@ -2708,4 +2710,14 @@ pub(super) fn setup_avr_cbi(state: &mut AvrTestState, _bus: &mut MockBus, ops: &
 
 pub(super) fn setup_avr_sbi(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
     avr_setup_cbi_sbi_inner(state, ops, 0x9A00);
+}
+
+/// True if A is one of PINB(3) / PINC(6) / PIND(9). The bus's write
+/// path routes writes to those addresses through `pinx_written`
+/// instead of `io_regs`, so CBI/SBI on PINx leaves io_window
+/// unchanged. Used by the property layer to special-case those
+/// three addresses.
+#[inline]
+pub(super) fn is_pinx_a(a: u8) -> bool {
+    matches!(a, 3 | 6 | 9)
 }
