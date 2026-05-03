@@ -39,9 +39,10 @@
 use essiun_atmega328p::isa_spec::{
     AVR_ADC, AVR_ADD, AVR_ADIW, AVR_AND, AVR_ANDI, AVR_ASR, AVR_BRBC, AVR_BRBS, AVR_BREAK, AVR_COM,
     AVR_CP, AVR_CPC, AVR_CPI, AVR_CPSE, AVR_DEC, AVR_EOR, AVR_INC, AVR_LD_X, AVR_LD_X_DEC,
-    AVR_LD_X_INC, AVR_LDI, AVR_LSR, AVR_MOV, AVR_NEG, AVR_NOP, AVR_OR, AVR_ORI, AVR_ROR, AVR_SBC,
-    AVR_SBCI, AVR_SBIW, AVR_SBRC, AVR_SBRS, AVR_SLEEP, AVR_ST_X, AVR_ST_X_DEC, AVR_ST_X_INC,
-    AVR_SUB, AVR_SUBI, AVR_SWAP, AVR_WDR, AvrTestState,
+    AVR_LD_X_INC, AVR_LD_Y_DEC, AVR_LD_Y_INC, AVR_LD_Z_DEC, AVR_LD_Z_INC, AVR_LDI, AVR_LSR,
+    AVR_MOV, AVR_NEG, AVR_NOP, AVR_OR, AVR_ORI, AVR_ROR, AVR_SBC, AVR_SBCI, AVR_SBIW, AVR_SBRC,
+    AVR_SBRS, AVR_SLEEP, AVR_ST_X, AVR_ST_X_DEC, AVR_ST_X_INC, AVR_ST_Y_DEC, AVR_ST_Y_INC,
+    AVR_ST_Z_DEC, AVR_ST_Z_INC, AVR_SUB, AVR_SUBI, AVR_SWAP, AVR_WDR, AvrTestState,
 };
 use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::{BitRange, OperandField, spec_validator};
@@ -999,4 +1000,109 @@ fn avr_st_x_dec_spec_validates() {
 fn avr_st_x_dec_runner_256_cases() {
     run_with(&AVR_ST_X_DEC, RunConfig { cases: 256 }, AvrTestState::new)
         .expect("AVR_ST_X_DEC should pass 256 random iterations");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 36 — AVR pointer load/store, Y/Z register families
+// ---------------------------------------------------------------------------
+//
+// 8 specs (LD/ST Y+/-Y, LD/ST Z+/-Z) reuse the SRAM window fixture
+// and pointer-aware execute adapter from the X family. AVR has no
+// basic LD Rd, Y / Z encodings in this form — those use LDD/STD with
+// q=0 and are deferred. 256 cases each.
+
+#[test]
+fn avr_ld_y_inc_spec_validates() {
+    let errors = spec_validator::validate(&AVR_LD_Y_INC);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_ld_y_inc_runner_256_cases() {
+    run_with(&AVR_LD_Y_INC, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_LD_Y_INC should pass 256 random iterations");
+}
+
+#[test]
+fn avr_ld_y_dec_spec_validates() {
+    let errors = spec_validator::validate(&AVR_LD_Y_DEC);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_ld_y_dec_runner_256_cases() {
+    run_with(&AVR_LD_Y_DEC, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_LD_Y_DEC should pass 256 random iterations");
+}
+
+#[test]
+fn avr_st_y_inc_spec_validates() {
+    let errors = spec_validator::validate(&AVR_ST_Y_INC);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_st_y_inc_runner_256_cases() {
+    run_with(&AVR_ST_Y_INC, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_ST_Y_INC should pass 256 random iterations");
+}
+
+#[test]
+fn avr_st_y_dec_spec_validates() {
+    let errors = spec_validator::validate(&AVR_ST_Y_DEC);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_st_y_dec_runner_256_cases() {
+    run_with(&AVR_ST_Y_DEC, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_ST_Y_DEC should pass 256 random iterations");
+}
+
+#[test]
+fn avr_ld_z_inc_spec_validates() {
+    let errors = spec_validator::validate(&AVR_LD_Z_INC);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_ld_z_inc_runner_256_cases() {
+    run_with(&AVR_LD_Z_INC, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_LD_Z_INC should pass 256 random iterations");
+}
+
+#[test]
+fn avr_ld_z_dec_spec_validates() {
+    let errors = spec_validator::validate(&AVR_LD_Z_DEC);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_ld_z_dec_runner_256_cases() {
+    run_with(&AVR_LD_Z_DEC, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_LD_Z_DEC should pass 256 random iterations");
+}
+
+#[test]
+fn avr_st_z_inc_spec_validates() {
+    let errors = spec_validator::validate(&AVR_ST_Z_INC);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_st_z_inc_runner_256_cases() {
+    run_with(&AVR_ST_Z_INC, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_ST_Z_INC should pass 256 random iterations");
+}
+
+#[test]
+fn avr_st_z_dec_spec_validates() {
+    let errors = spec_validator::validate(&AVR_ST_Z_DEC);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_st_z_dec_runner_256_cases() {
+    run_with(&AVR_ST_Z_DEC, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_ST_Z_DEC should pass 256 random iterations");
 }

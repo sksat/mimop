@@ -1336,8 +1336,11 @@ pub(super) fn avr_setup_ptr_inner(
     set_ptr(&mut state.cpu, ptr_value);
 }
 
-// X-pointer setup (set_x_reg). Y and Z follow the same pattern with
-// their own callbacks; Y/Z specs are deferred to a follow-up step.
+// X / Y / Z pointer setups. Each uses [`avr_setup_ptr_inner`] with the
+// matching `set_<x|y|z>_reg` callback. Operand bound (`max: 25`) on the
+// encoded register field excludes every pointer-pair (R26/R27,
+// R28/R29, R30/R31), so a single `AVR_PTR_OPERANDS` definition is
+// shared across all three families.
 
 pub(super) fn setup_avr_ld_x<const BASE: u16>(
     state: &mut AvrTestState,
@@ -1345,6 +1348,22 @@ pub(super) fn setup_avr_ld_x<const BASE: u16>(
     ops: &[u64],
 ) {
     avr_setup_ptr_inner(state, ops, BASE, AvrCpuState::set_x_reg);
+}
+
+pub(super) fn setup_avr_ld_y<const BASE: u16>(
+    state: &mut AvrTestState,
+    _bus: &mut MockBus,
+    ops: &[u64],
+) {
+    avr_setup_ptr_inner(state, ops, BASE, AvrCpuState::set_y_reg);
+}
+
+pub(super) fn setup_avr_ld_z<const BASE: u16>(
+    state: &mut AvrTestState,
+    _bus: &mut MockBus,
+    ops: &[u64],
+) {
+    avr_setup_ptr_inner(state, ops, BASE, AvrCpuState::set_z_reg);
 }
 
 macro_rules! avr_ld_x_spec {
@@ -1364,3 +1383,39 @@ macro_rules! avr_ld_x_spec {
     };
 }
 pub(super) use avr_ld_x_spec;
+
+macro_rules! avr_ld_y_spec {
+    ($name:ident, $display:expr, $base:literal, $properties:ident) => {
+        pub const $name: InstructionSpec<AvrTestState> = InstructionSpec {
+            name: $display,
+            encoding: Encoding {
+                base: $base as u32,
+                width: 2,
+                operand_fields: AVR_PTR_FIELDS,
+            },
+            operands: AVR_PTR_OPERANDS,
+            setup: setup_avr_ld_y::<$base>,
+            execute: avr_execute_pointer,
+            properties: $properties,
+        };
+    };
+}
+pub(super) use avr_ld_y_spec;
+
+macro_rules! avr_ld_z_spec {
+    ($name:ident, $display:expr, $base:literal, $properties:ident) => {
+        pub const $name: InstructionSpec<AvrTestState> = InstructionSpec {
+            name: $display,
+            encoding: Encoding {
+                base: $base as u32,
+                width: 2,
+                operand_fields: AVR_PTR_FIELDS,
+            },
+            operands: AVR_PTR_OPERANDS,
+            setup: setup_avr_ld_z::<$base>,
+            execute: avr_execute_pointer,
+            properties: $properties,
+        };
+    };
+}
+pub(super) use avr_ld_z_spec;

@@ -438,3 +438,499 @@ avr_ld_x_spec!(
     0x920E,
     AVR_ST_X_DEC_PROPERTIES
 );
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 36 — Y / Z pointer family (8 specs)
+// ---------------------------------------------------------------------------
+//
+// LD Rd, Y+ / -Y    (0x9009 / 0x900A)
+// LD Rd, Z+ / -Z    (0x9001 / 0x9002)
+// ST Y+ / -Y, Rr    (0x9209 / 0x920A)
+// ST Z+ / -Z, Rr    (0x9201 / 0x9202)
+//
+// AVR omits the basic (no inc/dec) `LD Rd, Y` and `LD Rd, Z` from this
+// encoding form — those fall under the LDD/STD with q=0 family, handled
+// in a separate follow-up. Reuses the [`AvrTestState::sram_window`]
+// fixture and pointer-aware execute adapter introduced for the X
+// family in Step 35; the only family-level difference is which pointer
+// register pair gets seeded by setup.
+
+// =========================== Y-family helpers ============================
+
+fn prop_ldyinc_result(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    check_ld_result(pre, post, ops, pre.cpu.y_reg())
+}
+
+fn prop_ldyinc_y_post(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    let expected = pre.cpu.y_reg().wrapping_add(1);
+    if post.cpu.y_reg() == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "LD Y+: post.Y={:#06X}, expected {:#06X}",
+            post.cpu.y_reg(),
+            expected
+        )))
+    }
+}
+
+fn prop_ldydec_result(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let addr = pre.cpu.y_reg().wrapping_sub(1);
+    check_ld_result(pre, post, ops, addr)
+}
+
+fn prop_ldydec_y_post(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    let expected = pre.cpu.y_reg().wrapping_sub(1);
+    if post.cpu.y_reg() == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "LD -Y: post.Y={:#06X}, expected {:#06X}",
+            post.cpu.y_reg(),
+            expected
+        )))
+    }
+}
+
+fn prop_styinc_result(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    check_st_result(pre, post, ops, pre.cpu.y_reg())
+}
+
+fn prop_styinc_y_post(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    let expected = pre.cpu.y_reg().wrapping_add(1);
+    if post.cpu.y_reg() == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "ST Y+: post.Y={:#06X}, expected {:#06X}",
+            post.cpu.y_reg(),
+            expected
+        )))
+    }
+}
+
+fn prop_stydec_result(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let addr = pre.cpu.y_reg().wrapping_sub(1);
+    check_st_result(pre, post, ops, addr)
+}
+
+fn prop_stydec_y_post(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    let expected = pre.cpu.y_reg().wrapping_sub(1);
+    if post.cpu.y_reg() == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "ST -Y: post.Y={:#06X}, expected {:#06X}",
+            post.cpu.y_reg(),
+            expected
+        )))
+    }
+}
+
+// ============================== LD Rd, Y+ =============================
+
+const AVR_LD_Y_INC_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "result == MEM[pre.Y]",
+        check: PropertyCheck::Custom(prop_ldyinc_result),
+    },
+    Property {
+        name: "Y post-incremented (Y ← Y + 1)",
+        check: PropertyCheck::Custom(prop_ldyinc_y_post),
+    },
+    Property {
+        name: "all SREG bits unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sreg_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sp_unchanged),
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+avr_ld_y_spec!(
+    AVR_LD_Y_INC,
+    "AVR LD Rd, Y+",
+    0x9009,
+    AVR_LD_Y_INC_PROPERTIES
+);
+
+// ============================== LD Rd, -Y =============================
+
+const AVR_LD_Y_DEC_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "result == MEM[pre.Y - 1]",
+        check: PropertyCheck::Custom(prop_ldydec_result),
+    },
+    Property {
+        name: "Y pre-decremented (Y ← Y - 1)",
+        check: PropertyCheck::Custom(prop_ldydec_y_post),
+    },
+    Property {
+        name: "all SREG bits unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sreg_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sp_unchanged),
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+avr_ld_y_spec!(
+    AVR_LD_Y_DEC,
+    "AVR LD Rd, -Y",
+    0x900A,
+    AVR_LD_Y_DEC_PROPERTIES
+);
+
+// ============================== ST Y+, Rr =============================
+
+const AVR_ST_Y_INC_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "MEM[pre.Y] == pre.Rr (and other SRAM bytes unchanged)",
+        check: PropertyCheck::Custom(prop_styinc_result),
+    },
+    Property {
+        name: "Y post-incremented (Y ← Y + 1)",
+        check: PropertyCheck::Custom(prop_styinc_y_post),
+    },
+    Property {
+        name: "Rr unchanged",
+        check: PropertyCheck::Custom(prop_stx_rr_unchanged),
+    },
+    Property {
+        name: "all SREG bits unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sreg_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sp_unchanged),
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+avr_ld_y_spec!(
+    AVR_ST_Y_INC,
+    "AVR ST Y+, Rr",
+    0x9209,
+    AVR_ST_Y_INC_PROPERTIES
+);
+
+// ============================== ST -Y, Rr =============================
+
+const AVR_ST_Y_DEC_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "MEM[pre.Y - 1] == pre.Rr (and other SRAM bytes unchanged)",
+        check: PropertyCheck::Custom(prop_stydec_result),
+    },
+    Property {
+        name: "Y pre-decremented (Y ← Y - 1)",
+        check: PropertyCheck::Custom(prop_stydec_y_post),
+    },
+    Property {
+        name: "Rr unchanged",
+        check: PropertyCheck::Custom(prop_stx_rr_unchanged),
+    },
+    Property {
+        name: "all SREG bits unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sreg_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sp_unchanged),
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+avr_ld_y_spec!(
+    AVR_ST_Y_DEC,
+    "AVR ST -Y, Rr",
+    0x920A,
+    AVR_ST_Y_DEC_PROPERTIES
+);
+
+// =========================== Z-family helpers ============================
+
+fn prop_ldzinc_result(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    check_ld_result(pre, post, ops, pre.cpu.z_reg())
+}
+
+fn prop_ldzinc_z_post(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    let expected = pre.cpu.z_reg().wrapping_add(1);
+    if post.cpu.z_reg() == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "LD Z+: post.Z={:#06X}, expected {:#06X}",
+            post.cpu.z_reg(),
+            expected
+        )))
+    }
+}
+
+fn prop_ldzdec_result(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let addr = pre.cpu.z_reg().wrapping_sub(1);
+    check_ld_result(pre, post, ops, addr)
+}
+
+fn prop_ldzdec_z_post(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    let expected = pre.cpu.z_reg().wrapping_sub(1);
+    if post.cpu.z_reg() == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "LD -Z: post.Z={:#06X}, expected {:#06X}",
+            post.cpu.z_reg(),
+            expected
+        )))
+    }
+}
+
+fn prop_stzinc_result(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    check_st_result(pre, post, ops, pre.cpu.z_reg())
+}
+
+fn prop_stzinc_z_post(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    let expected = pre.cpu.z_reg().wrapping_add(1);
+    if post.cpu.z_reg() == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "ST Z+: post.Z={:#06X}, expected {:#06X}",
+            post.cpu.z_reg(),
+            expected
+        )))
+    }
+}
+
+fn prop_stzdec_result(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let addr = pre.cpu.z_reg().wrapping_sub(1);
+    check_st_result(pre, post, ops, addr)
+}
+
+fn prop_stzdec_z_post(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    let expected = pre.cpu.z_reg().wrapping_sub(1);
+    if post.cpu.z_reg() == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "ST -Z: post.Z={:#06X}, expected {:#06X}",
+            post.cpu.z_reg(),
+            expected
+        )))
+    }
+}
+
+// ============================== LD Rd, Z+ =============================
+
+const AVR_LD_Z_INC_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "result == MEM[pre.Z]",
+        check: PropertyCheck::Custom(prop_ldzinc_result),
+    },
+    Property {
+        name: "Z post-incremented (Z ← Z + 1)",
+        check: PropertyCheck::Custom(prop_ldzinc_z_post),
+    },
+    Property {
+        name: "all SREG bits unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sreg_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sp_unchanged),
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+avr_ld_z_spec!(
+    AVR_LD_Z_INC,
+    "AVR LD Rd, Z+",
+    0x9001,
+    AVR_LD_Z_INC_PROPERTIES
+);
+
+// ============================== LD Rd, -Z =============================
+
+const AVR_LD_Z_DEC_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "result == MEM[pre.Z - 1]",
+        check: PropertyCheck::Custom(prop_ldzdec_result),
+    },
+    Property {
+        name: "Z pre-decremented (Z ← Z - 1)",
+        check: PropertyCheck::Custom(prop_ldzdec_z_post),
+    },
+    Property {
+        name: "all SREG bits unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sreg_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sp_unchanged),
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+avr_ld_z_spec!(
+    AVR_LD_Z_DEC,
+    "AVR LD Rd, -Z",
+    0x9002,
+    AVR_LD_Z_DEC_PROPERTIES
+);
+
+// ============================== ST Z+, Rr =============================
+
+const AVR_ST_Z_INC_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "MEM[pre.Z] == pre.Rr (and other SRAM bytes unchanged)",
+        check: PropertyCheck::Custom(prop_stzinc_result),
+    },
+    Property {
+        name: "Z post-incremented (Z ← Z + 1)",
+        check: PropertyCheck::Custom(prop_stzinc_z_post),
+    },
+    Property {
+        name: "Rr unchanged",
+        check: PropertyCheck::Custom(prop_stx_rr_unchanged),
+    },
+    Property {
+        name: "all SREG bits unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sreg_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sp_unchanged),
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+avr_ld_z_spec!(
+    AVR_ST_Z_INC,
+    "AVR ST Z+, Rr",
+    0x9201,
+    AVR_ST_Z_INC_PROPERTIES
+);
+
+// ============================== ST -Z, Rr =============================
+
+const AVR_ST_Z_DEC_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "MEM[pre.Z - 1] == pre.Rr (and other SRAM bytes unchanged)",
+        check: PropertyCheck::Custom(prop_stzdec_result),
+    },
+    Property {
+        name: "Z pre-decremented (Z ← Z - 1)",
+        check: PropertyCheck::Custom(prop_stzdec_z_post),
+    },
+    Property {
+        name: "Rr unchanged",
+        check: PropertyCheck::Custom(prop_stx_rr_unchanged),
+    },
+    Property {
+        name: "all SREG bits unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sreg_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sp_unchanged),
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+avr_ld_z_spec!(
+    AVR_ST_Z_DEC,
+    "AVR ST -Z, Rr",
+    0x9202,
+    AVR_ST_Z_DEC_PROPERTIES
+);
