@@ -148,6 +148,20 @@ pub fn execute<Ctx>(
             ok(2)
         }
 
+        DecodedInsn::Mulsu { d, r } => {
+            // 8 × 8 → 16-bit signed × unsigned, result in R1:R0.
+            // Rd is treated as i8 (sign-extended), Rr as u8 (zero-extended).
+            // Both operands ∈ R16..R23 by encoding, so no aliasing with R0/R1.
+            let rd_signed = cpu.r[d as usize] as i8 as i16;
+            let rr_unsigned = cpu.r[r as usize] as i16; // u8 → i16 via as: zero-extends
+            let result = rd_signed.wrapping_mul(rr_unsigned) as u16;
+            cpu.r[0] = result as u8;
+            cpu.r[1] = (result >> 8) as u8;
+            cpu.set_flag(SREG_C, result & 0x8000 != 0);
+            cpu.set_flag(SREG_Z, result == 0);
+            ok(2)
+        }
+
         DecodedInsn::Subi { d, k } => {
             let rd = cpu.r[d as usize];
             let result = rd.wrapping_sub(k);

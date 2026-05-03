@@ -330,6 +330,66 @@ pub(super) const AVR_RD_RR_OPERANDS: &[OperandDef] = &[
     },
 ];
 
+/// Encoded fields for `MULSU Rd, Rr` (Step 59). `d_raw` at bits[6:4]
+/// and `r_raw` at bits[2:0] map to actual registers `16 + raw`, so
+/// both ∈ R16..R23 (3-bit fields, narrower than MULS's 4-bit). Bits
+/// 7 and 3 are fixed at 0 in the encoding base (those bits select
+/// FMULS / FMULSU in the wider 0x03xx family).
+pub(super) const AVR_MULSU_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "d_raw",
+        bits: &[BitRange { lsb: 4, width: 3 }],
+    },
+    OperandField {
+        name: "r_raw",
+        bits: &[BitRange { lsb: 0, width: 3 }],
+    },
+];
+
+pub(super) const AVR_MULSU_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d_raw",
+        kind: OperandKind::Immediate { min: 0, max: 7 },
+    },
+    OperandDef {
+        name: "r_raw",
+        kind: OperandKind::Immediate { min: 0, max: 7 },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_Rr",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+#[inline]
+pub(super) fn mulsu_d_reg(ops: &[u64]) -> usize {
+    (ops[0] as usize) + 16
+}
+
+#[inline]
+pub(super) fn mulsu_r_reg(ops: &[u64]) -> usize {
+    (ops[1] as usize) + 16
+}
+
+pub(super) fn setup_avr_mulsu(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    let d_raw = ops[0] as u16 & 0x07;
+    let r_raw = ops[1] as u16 & 0x07;
+    let init_rd = ops[2] as u8;
+    let init_rr = ops[3] as u8;
+
+    let word: u16 = 0x0300 | (d_raw << 4) | r_raw;
+    state.flash[0..2].copy_from_slice(&word.to_le_bytes());
+    state.cpu.pc = 0;
+    state.cpu.r[(d_raw as usize) + 16] = init_rd;
+    if d_raw != r_raw {
+        state.cpu.r[(r_raw as usize) + 16] = init_rr;
+    }
+}
+
 /// Encoded fields for `MULS Rd, Rr` (Step 58). `d_raw` at bits[7:4]
 /// and `r_raw` at bits[3:0] map to actual registers `16 + raw`, so
 /// both ∈ R16..R31. The result lands in R1:R0 (implicit).

@@ -60,6 +60,9 @@ static MUL_CHAIN_ELF: LazyLock<Option<Vec<u8>>> =
 static MULS_CHAIN_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "muls_chain"));
 
+static MULSU_CHAIN_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "mulsu_chain"));
+
 static ARDUINO_BLINK_HEX: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR));
 
@@ -988,13 +991,62 @@ fn muls_chain_signed_products() {
     assert_eq!(sys.cpu.r[1], 0x00, "r1 = high byte of 100");
 
     // First MULS stash: r20:r21 = 0xFFF1 (= -15 sign-extended)
-    assert_eq!(sys.cpu.r[20], 0xF1, "r20 should hold low byte of -15 = 0xF1");
-    assert_eq!(sys.cpu.r[21], 0xFF, "r21 should hold high byte of -15 = 0xFF");
+    assert_eq!(
+        sys.cpu.r[20], 0xF1,
+        "r20 should hold low byte of -15 = 0xF1"
+    );
+    assert_eq!(
+        sys.cpu.r[21], 0xFF,
+        "r21 should hold high byte of -15 = 0xFF"
+    );
 
     // SREG.C = bit 15 of last result (0x0064) = 0
-    assert_eq!(sys.cpu.sreg & 0x01, 0, "SREG.C should be 0 (bit 15 of 0x0064)");
+    assert_eq!(
+        sys.cpu.sreg & 0x01,
+        0,
+        "SREG.C should be 0 (bit 15 of 0x0064)"
+    );
     // SREG.Z = 0 (result is non-zero)
-    assert_eq!(sys.cpu.sreg & 0x02, 0, "SREG.Z should be 0 (result is non-zero)");
+    assert_eq!(
+        sys.cpu.sreg & 0x02,
+        0,
+        "SREG.Z should be 0 (result is non-zero)"
+    );
+
+    assert!(!sys.is_halted());
+}
+
+// ---------------------------------------------------------------------------
+// mulsu_chain — E2E coverage for MULSU (signed × unsigned)
+// ---------------------------------------------------------------------------
+//
+// Step 59's MULSU has mixed-sign semantics distinct from MUL/MULS.
+// (-3 i8 × 200 u8 = -600 = 0xFDA8) demonstrates the asymmetry: a
+// pure unsigned MUL would give 0x32D8 = 13016; a pure signed MULS
+// would treat 200 as -56 and give 168. Only MULSU yields -600.
+
+#[test]
+fn mulsu_chain_mixed_sign() {
+    let elf = require_elf!(MULSU_CHAIN_ELF);
+    let mut sys = Atmega328pSystem::new();
+    sys.load_elf(elf).expect("ELF load failed");
+
+    for _ in 0..50 {
+        sys.step_one();
+    }
+
+    // Final MULSU: 50 × 200 = 10000 = 0x2710
+    assert_eq!(sys.cpu.r[0], 0x10, "r0 = low byte of 10000");
+    assert_eq!(sys.cpu.r[1], 0x27, "r1 = high byte of 10000");
+
+    // First MULSU stash: -600 = 0xFDA8
+    assert_eq!(sys.cpu.r[20], 0xA8, "r20 should hold low byte of -600 = 0xA8");
+    assert_eq!(sys.cpu.r[21], 0xFD, "r21 should hold high byte of -600 = 0xFD");
+
+    // SREG.C = bit 15 of 0x2710 = 0
+    assert_eq!(sys.cpu.sreg & 0x01, 0);
+    // SREG.Z = 0
+    assert_eq!(sys.cpu.sreg & 0x02, 0);
 
     assert!(!sys.is_halted());
 }

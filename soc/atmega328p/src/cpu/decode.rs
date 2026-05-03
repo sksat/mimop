@@ -20,6 +20,9 @@ pub enum DecodedInsn {
     /// MULS Rd, Rr (0000_0010_dddd_rrrr) — 8x8 → 16-bit *signed*, R1:R0,
     /// d/r encoded as (actual_reg - 16), so both ∈ R16..R31.
     Muls { d: u8, r: u8 },
+    /// MULSU Rd, Rr (0000_0011_0ddd_0rrr) — signed × unsigned 8x8 → 16-bit,
+    /// R1:R0. d/r encoded as 3-bit raw values mapping to R16..R23.
+    Mulsu { d: u8, r: u8 },
     /// SUBI Rd, K (0101_KKKK_dddd_KKKK) d=R16-R31
     Subi { d: u8, k: u8 },
     /// SBCI Rd, K (0100_KKKK_dddd_KKKK) d=R16-R31
@@ -255,6 +258,20 @@ pub fn decode(word1: u16, word2: u16) -> Decoded {
         let r = ((word1 & 0x0F) + 16) as u8;
         return Decoded {
             insn: DecodedInsn::Muls { d, r },
+            words: 1,
+        };
+    }
+
+    // MULSU Rd, Rr (0000_0011_0ddd_0rrr) — d/r are 3-bit raw values
+    // mapping to actual_reg = 16 + raw (so R16..R23). The fractional
+    // FMUL / FMULS / FMULSU variants share the 0x0300 high byte but
+    // distinguish via bits 7 and 3; mask `0xFF88 == 0x0300` selects
+    // only MULSU.
+    if word1 & 0xFF88 == 0x0300 {
+        let d = (((word1 >> 4) & 0x07) + 16) as u8;
+        let r = ((word1 & 0x07) + 16) as u8;
+        return Decoded {
+            insn: DecodedInsn::Mulsu { d, r },
             words: 1,
         };
     }
