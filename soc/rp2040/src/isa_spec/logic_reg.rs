@@ -17,11 +17,6 @@ use super::*;
 // - `[2]` init_Rdn (env, u32)
 // - `[3]` init_Rm  (env, u32)
 
-/// Setup wrapper for `ANDS Rdn, Rm`. See [`setup_reg2`].
-fn setup_ands(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    setup_reg2(state, ops);
-}
-
 const ANDS_ENCODING: Encoding = Encoding {
     // ANDS Rdn, Rm (Thumb-16 T1): 0100 0000 00mm mRdn → 0x4000 base.
     base: 0x0000_4000,
@@ -110,7 +105,7 @@ pub const ANDS: InstructionSpec<CpuState> = InstructionSpec {
     name: "ANDS (Thumb-16, 2-register)",
     encoding: ANDS_ENCODING,
     operands: ANDS_OPERANDS,
-    setup: setup_ands,
+    setup: setup_reg2,
     execute: execute_thumb16,
     properties: ANDS_PROPERTIES,
 };
@@ -123,10 +118,6 @@ pub const ANDS: InstructionSpec<CpuState> = InstructionSpec {
 // op=0b0001). Identical layout to ANDS with a different op field, so
 // re-uses [`setup_reg2`] and [`execute_thumb16`]. Same flag semantics
 // as ANDS: N/Z updated from result, C and V unchanged.
-
-fn setup_eors(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    setup_reg2(state, ops);
-}
 
 const EORS_ENCODING: Encoding = Encoding {
     // EORS Rdn, Rm (Thumb-16 T1): 0100 0001 00mm mRdn → 0x4040 base
@@ -216,7 +207,7 @@ pub const EORS: InstructionSpec<CpuState> = InstructionSpec {
     name: "EORS (Thumb-16, 2-register)",
     encoding: EORS_ENCODING,
     operands: EORS_OPERANDS,
-    setup: setup_eors,
+    setup: setup_reg2,
     execute: execute_thumb16,
     properties: EORS_PROPERTIES,
 };
@@ -228,10 +219,6 @@ pub const EORS: InstructionSpec<CpuState> = InstructionSpec {
 // Encoding: `0100 0011 00 Rm Rdn` → 0x4300 base (data-processing
 // register op=0b1100). Same 2-register layout and N/Z-only flag
 // semantics as ANDS/EORS.
-
-fn setup_orrs(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    setup_reg2(state, ops);
-}
 
 const ORRS_ENCODING: Encoding = Encoding {
     // ORRS Rdn, Rm (Thumb-16 T1): 0100 0011 00mm mRdn → 0x4300 base
@@ -321,7 +308,7 @@ pub const ORRS: InstructionSpec<CpuState> = InstructionSpec {
     name: "ORRS (Thumb-16, 2-register)",
     encoding: ORRS_ENCODING,
     operands: ORRS_OPERANDS,
-    setup: setup_orrs,
+    setup: setup_reg2,
     execute: execute_thumb16,
     properties: ORRS_PROPERTIES,
 };
@@ -438,10 +425,6 @@ pub const MVNS: InstructionSpec<CpuState> = InstructionSpec {
 // 2-register layout and N/Z-only flag semantics as ANDS/EORS/ORRS,
 // so reuses [`setup_reg2`] + [`execute_thumb16`].
 
-fn setup_bics(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    setup_reg2(state, ops);
-}
-
 const BICS_ENCODING: Encoding = Encoding {
     // BICS Rdn, Rm (Thumb-16 T1): 0100 0011 10mm mRdn → 0x4380 base
     base: 0x0000_4380,
@@ -530,7 +513,7 @@ pub const BICS: InstructionSpec<CpuState> = InstructionSpec {
     name: "BICS (Thumb-16, 2-register)",
     encoding: BICS_ENCODING,
     operands: BICS_OPERANDS,
-    setup: setup_bics,
+    setup: setup_reg2,
     execute: execute_thumb16,
     properties: BICS_PROPERTIES,
 };

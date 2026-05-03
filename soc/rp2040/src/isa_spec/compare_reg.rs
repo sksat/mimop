@@ -14,14 +14,6 @@ use super::*;
 // Flag semantics match SUBS: `AddWithCarry(Rn, NOT(Rm), 1)` with the
 // same "C = no borrow" ARM convention.
 
-fn setup_cmp(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    // Reuse setup_reg2 — it writes both "destinations" but CMP treats
-    // both as pure sources. Since neither is written by execute, the
-    // pre-state register values survive and the properties see the
-    // expected inputs.
-    setup_reg2(state, ops);
-}
-
 const CMP_ENCODING: Encoding = Encoding {
     // CMP Rn, Rm (Thumb-16 T1): 0100 0010 10mm mRnn → 0x4280 base
     base: 0x0000_4280,
@@ -139,7 +131,7 @@ pub const CMP: InstructionSpec<CpuState> = InstructionSpec {
     name: "CMP (Thumb-16, 2-register)",
     encoding: CMP_ENCODING,
     operands: CMP_OPERANDS,
-    setup: setup_cmp,
+    setup: setup_reg2,
     execute: execute_thumb16,
     properties: CMP_PROPERTIES,
 };
@@ -154,10 +146,6 @@ pub const CMP: InstructionSpec<CpuState> = InstructionSpec {
 // C, V, and both source registers unchanged. Analogous to CMP
 // (which is flag-only subtract), but the flag set is narrower:
 // only N/Z are touched, not C/V.
-
-fn setup_tst(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    setup_reg2(state, ops);
-}
 
 const TST_ENCODING: Encoding = Encoding {
     base: 0x0000_4200,
@@ -245,7 +233,7 @@ pub const TST: InstructionSpec<CpuState> = InstructionSpec {
     name: "TST (Thumb-16, 2-register)",
     encoding: TST_ENCODING,
     operands: TST_OPERANDS,
-    setup: setup_tst,
+    setup: setup_reg2,
     execute: execute_thumb16,
     properties: TST_PROPERTIES,
 };
@@ -260,10 +248,6 @@ pub const TST: InstructionSpec<CpuState> = InstructionSpec {
 // (flag-only subtract): CMN uses ADD instead of SUB-via-AWC, so C=1
 // here means unsigned carry-out (overflow), not "no borrow" as in
 // CMP/SUBS.
-
-fn setup_cmn(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    setup_reg2(state, ops);
-}
 
 const CMN_ENCODING: Encoding = Encoding {
     base: 0x0000_42C0,
@@ -381,7 +365,7 @@ pub const CMN: InstructionSpec<CpuState> = InstructionSpec {
     name: "CMN (Thumb-16, 2-register)",
     encoding: CMN_ENCODING,
     operands: CMN_OPERANDS,
-    setup: setup_cmn,
+    setup: setup_reg2,
     execute: execute_thumb16,
     properties: CMN_PROPERTIES,
 };

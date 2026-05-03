@@ -82,10 +82,6 @@ const HIGH_REG_OPERANDS: &[OperandDef] = &[
     },
 ];
 
-fn setup_high(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    setup_reg2(state, ops);
-}
-
 // ===================== ADD (high register) =====================
 //
 // Rd = Rd + Rm. No flag side effects. PC += 2.
@@ -164,7 +160,7 @@ pub const ADD_REG_HIGH: InstructionSpec<CpuState> = InstructionSpec {
         operand_fields: HIGH_REG_FIELDS,
     },
     operands: HIGH_REG_OPERANDS,
-    setup: setup_high,
+    setup: setup_reg2,
     execute: execute_thumb16,
     properties: ADD_HIGH_PROPERTIES,
 };
@@ -264,7 +260,7 @@ pub const CMP_REG_HIGH: InstructionSpec<CpuState> = InstructionSpec {
         operand_fields: HIGH_REG_FIELDS,
     },
     operands: HIGH_REG_OPERANDS,
-    setup: setup_high,
+    setup: setup_reg2,
     execute: execute_thumb16,
     properties: CMP_HIGH_PROPERTIES,
 };
@@ -322,7 +318,7 @@ pub const MOV_REG_HIGH: InstructionSpec<CpuState> = InstructionSpec {
         operand_fields: HIGH_REG_FIELDS,
     },
     operands: HIGH_REG_OPERANDS,
-    setup: setup_high,
+    setup: setup_reg2,
     execute: execute_thumb16,
     properties: MOV_HIGH_PROPERTIES,
 };

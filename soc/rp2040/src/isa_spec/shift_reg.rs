@@ -51,7 +51,6 @@ macro_rules! shift_spec {
         $base:expr,
         $reference:ident,
         $op_desc:expr,
-        $setup_fn:ident,
         $prop_result:ident,
         $prop_n:ident,
         $prop_z:ident,
@@ -60,10 +59,6 @@ macro_rules! shift_spec {
         $operands_const:ident,
         $properties_const:ident $(,)?
     ) => {
-        fn $setup_fn(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-            setup_reg2(state, ops);
-        }
-
         fn $prop_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
             let rdn = ops[0] as usize;
             let rs = ops[1] as usize;
@@ -193,7 +188,7 @@ macro_rules! shift_spec {
             name: $name_str,
             encoding: $encoding_const,
             operands: $operands_const,
-            setup: $setup_fn,
+            setup: setup_reg2,
             execute: execute_thumb16,
             properties: $properties_const,
         };
@@ -206,7 +201,6 @@ shift_spec!(
     0x0000_4080,
     lsl_c_u32,
     "Rdn << (Rs & 0xFF)",
-    setup_lsls,
     prop_lsls_result,
     prop_lsls_flag_n,
     prop_lsls_flag_z,
@@ -222,7 +216,6 @@ shift_spec!(
     0x0000_40C0,
     lsr_c_u32,
     "Rdn >> (Rs & 0xFF)",
-    setup_lsrs,
     prop_lsrs_result,
     prop_lsrs_flag_n,
     prop_lsrs_flag_z,
@@ -238,7 +231,6 @@ shift_spec!(
     0x0000_4100,
     asr_c_u32,
     "(Rdn as i32) >> (Rs & 0xFF)",
-    setup_asrs,
     prop_asrs_result,
     prop_asrs_flag_n,
     prop_asrs_flag_z,
@@ -254,7 +246,6 @@ shift_spec!(
     0x0000_41C0,
     ror_c_u32,
     "Rdn.rotate_right((Rs & 0xFF) & 31)",
-    setup_rors,
     prop_rors_result,
     prop_rors_flag_n,
     prop_rors_flag_z,

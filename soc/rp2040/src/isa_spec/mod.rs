@@ -106,7 +106,11 @@ pub use system_hint::*;
 /// Aliasing (`rn == rm`): the second write wins, so both registers end
 /// up at `init_rm`. Properties see `expected = op(init_rm, init_rm)`
 /// which the impl also computes — well-defined under any alias pattern.
-pub(super) fn setup_reg3(state: &mut CpuState, ops: &[u64]) {
+///
+/// Matches the [`SetupFn<S>`] signature directly so specs can use
+/// `setup: setup_reg3` without a per-spec wrapper. The `bus` arg is
+/// unused (this helper only seeds register state).
+pub fn setup_reg3(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let rm = ops[2] as usize;
     state.reg.r[rn] = ops[3] as u32;
@@ -120,7 +124,10 @@ pub(super) fn setup_reg3(state: &mut CpuState, ops: &[u64]) {
 /// - `[1]` Rm  (encoded, 3 bits)
 /// - `[2]` initial Rdn value (env, u32)
 /// - `[3]` initial Rm  value (env, u32)
-pub(super) fn setup_reg2(state: &mut CpuState, ops: &[u64]) {
+///
+/// Matches the [`SetupFn<S>`] signature directly so specs can use
+/// `setup: setup_reg2` without a per-spec wrapper.
+pub fn setup_reg2(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     let rdn = ops[0] as usize;
     let rm = ops[1] as usize;
     state.reg.r[rdn] = ops[2] as u32;

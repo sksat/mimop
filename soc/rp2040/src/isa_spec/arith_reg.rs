@@ -1,15 +1,6 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Per-spec setup wrappers
-// ---------------------------------------------------------------------------
-
-/// Setup wrapper for `ADDS Rd, Rn, Rm`. See [`setup_reg3`].
-fn setup_adds_reg3(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    setup_reg3(state, ops);
-}
-
-// ---------------------------------------------------------------------------
 // ADDS Rd, Rn, Rm (Thumb-16, T1) — typed PropertyCheck PoC
 // ---------------------------------------------------------------------------
 
@@ -141,7 +132,7 @@ pub const ADDS_REG3: InstructionSpec<CpuState> = InstructionSpec {
     name: "ADDS (Thumb-16, 3-register)",
     encoding: ADDS_REG3_ENCODING,
     operands: ADDS_REG3_OPERANDS,
-    setup: setup_adds_reg3,
+    setup: setup_reg3,
     execute: execute_thumb16,
     properties: ADDS_REG3_PROPERTIES,
 };
@@ -160,12 +151,6 @@ pub const ADDS_REG3: InstructionSpec<CpuState> = InstructionSpec {
 // AddWithCarry formulation, which equals "no borrow" (C=1 when the
 // subtraction did NOT underflow). This is the opposite semantic of
 // AVR's SUB C flag — see `core/src/isa_spec/bv.rs::sub_with_borrow_u8`.
-
-/// Setup wrapper for `SUBS Rd, Rn, Rm`. See [`setup_reg3`] for the
-/// shared 3-register layout and aliasing handling.
-fn setup_subs_reg3(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    setup_reg3(state, ops);
-}
 
 const SUBS_REG3_ENCODING: Encoding = Encoding {
     // SUBS Rd, Rn, Rm (Thumb-16 T1): 0001 101m mmNN Nddd → 0x1A00 base.
@@ -293,7 +278,7 @@ pub const SUBS_REG3: InstructionSpec<CpuState> = InstructionSpec {
     name: "SUBS (Thumb-16, 3-register)",
     encoding: SUBS_REG3_ENCODING,
     operands: SUBS_REG3_OPERANDS,
-    setup: setup_subs_reg3,
+    setup: setup_reg3,
     execute: execute_thumb16,
     properties: SUBS_REG3_PROPERTIES,
 };
@@ -306,10 +291,6 @@ pub const SUBS_REG3: InstructionSpec<CpuState> = InstructionSpec {
 // carry-in from APSR.C: `Rdn = AddWithCarry(Rdn, Rm, pre.APSR.C)`.
 // **First spec where the result depends on a pre-state flag.**
 // Properties must read `pre.apsr.c` when computing the reference result.
-
-fn setup_adcs(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    setup_reg2(state, ops);
-}
 
 const ADCS_ENCODING: Encoding = Encoding {
     base: 0x0000_4140,
@@ -433,7 +414,7 @@ pub const ADCS: InstructionSpec<CpuState> = InstructionSpec {
     name: "ADCS (Thumb-16, 2-register)",
     encoding: ADCS_ENCODING,
     operands: ADCS_OPERANDS,
-    setup: setup_adcs,
+    setup: setup_reg2,
     execute: execute_thumb16,
     properties: ADCS_PROPERTIES,
 };
@@ -446,10 +427,6 @@ pub const ADCS: InstructionSpec<CpuState> = InstructionSpec {
 // with borrow-in: `Rdn = AddWithCarry(Rdn, !Rm, pre.APSR.C)`. ARM
 // convention: pre.C=1 means "no borrow-in", pre.C=0 means "borrow-in".
 // Same predicate shape as ADCS (result depends on pre.apsr.c).
-
-fn setup_sbcs(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    setup_reg2(state, ops);
-}
 
 const SBCS_ENCODING: Encoding = Encoding {
     base: 0x0000_4180,
@@ -573,7 +550,7 @@ pub const SBCS: InstructionSpec<CpuState> = InstructionSpec {
     name: "SBCS (Thumb-16, 2-register)",
     encoding: SBCS_ENCODING,
     operands: SBCS_OPERANDS,
-    setup: setup_sbcs,
+    setup: setup_reg2,
     execute: execute_thumb16,
     properties: SBCS_PROPERTIES,
 };
@@ -703,10 +680,6 @@ pub const RSBS: InstructionSpec<CpuState> = InstructionSpec {
 // result. C and V are unchanged on Cortex-M0+ (per ARM ARM A8.8.114
 // on ARMv6-M; the hot path confirms this by only calling `update_nz`).
 
-fn setup_muls(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    setup_reg2(state, ops);
-}
-
 const MULS_ENCODING: Encoding = Encoding {
     base: 0x0000_4340,
     width: 2,
@@ -794,7 +767,7 @@ pub const MULS: InstructionSpec<CpuState> = InstructionSpec {
     name: "MULS (Thumb-16, 2-register)",
     encoding: MULS_ENCODING,
     operands: MULS_OPERANDS,
-    setup: setup_muls,
+    setup: setup_reg2,
     execute: execute_thumb16,
     properties: MULS_PROPERTIES,
 };
