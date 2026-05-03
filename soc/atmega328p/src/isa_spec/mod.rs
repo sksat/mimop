@@ -2010,3 +2010,109 @@ pub(super) fn setup_avr_icall(state: &mut AvrTestState, _bus: &mut MockBus, ops:
         *slot = init_mem.wrapping_add(i as u8);
     }
 }
+
+// ---------------------------------------------------------------------------
+// CALL / JMP — 22-bit absolute address (2-word)
+// ---------------------------------------------------------------------------
+//
+// Encoding `1001 010k_kkkk_11Xk  kkkk_kkkk_kkkk_kkkk` where X selects
+// JMP(0) / CALL(1):
+//   word1[8:4] = k[21:17]     (high 5 bits of address)
+//   word1[0]   = k[16]
+//   word2      = k[15:0]      (low 16 bits)
+//
+// Same u32 packing as LDS/STS: `(word2 << 16) | word1`.
+//
+// JMP k     (word1 = 0x940C):  PC ← k
+// CALL k    (word1 = 0x940E):  push (PC + 2) high then low; SP -= 2; PC ← k
+//   (PC + 2 because CALL is 2 words, and the executor pre-advances PC.)
+
+/// Encoded fields for CALL/JMP. The 22-bit `k` is split into three
+/// pieces; runner MSB-first assembly delivers k[21:17] → first slice,
+/// k[16] → second slice, k[15:0] → third slice.
+pub(super) const AVR_CALL_FIELDS: &[OperandField] = &[OperandField {
+    name: "k",
+    bits: &[
+        BitRange { lsb: 4, width: 5 },   // k[21:17] in word1[8:4]
+        BitRange { lsb: 0, width: 1 },   // k[16]    in word1[0]
+        BitRange { lsb: 16, width: 16 }, // k[15:0]  in word2
+    ],
+}];
+
+pub(super) const AVR_JMP_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "k",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: 0x3F_FFFF,
+        },
+    },
+    OperandDef {
+        name: "init_sreg",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+pub(super) const AVR_CALL_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "k",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: 0x3F_FFFF,
+        },
+    },
+    OperandDef {
+        name: "init_sreg",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "sp_offset",
+        kind: OperandKind::Immediate { min: 0, max: 126 },
+    },
+    OperandDef {
+        name: "init_mem_seed",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+/// Hand-emit the 4-byte CALL/JMP encoding into `state.flash[0..4]`.
+/// Mirrors the runner's MSB-first assembly so the AVR Harvard fetch
+/// path sees the same bytes the runner thinks it wrote to MockBus.
+fn write_call_jmp_word(state: &mut AvrTestState, k: u32, word1_base: u16) {
+    let k = k & 0x3F_FFFF;
+    let word1: u16 = word1_base | (((k >> 17) & 0x1F) << 4) as u16 | ((k >> 16) & 1) as u16;
+    let word2: u16 = (k & 0xFFFF) as u16;
+    state.flash[0..2].copy_from_slice(&word1.to_le_bytes());
+    state.flash[2..4].copy_from_slice(&word2.to_le_bytes());
+}
+
+pub(super) fn setup_avr_jmp(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    let k = ops[0] as u32;
+    let init_sreg = ops[1] as u8;
+
+    write_call_jmp_word(state, k, 0x940C);
+    state.cpu.pc = 0;
+    state.cpu.sreg = init_sreg;
+
+    seed_all_gprs(state, k ^ ((init_sreg as u32) << 16));
+    // SP at a non-default value so "SP unchanged" isn't vacuous.
+    state.cpu.sp = 0x0200 ^ ((k & 0xFFFF) as u16) ^ ((init_sreg as u16) << 8);
+}
+
+pub(super) fn setup_avr_call(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    let k = ops[0] as u32;
+    let init_sreg = ops[1] as u8;
+    let sp_offset = ops[2] as u16;
+    let init_mem = ops[3] as u8;
+
+    write_call_jmp_word(state, k, 0x940E);
+    state.cpu.pc = 0;
+    state.cpu.sreg = init_sreg;
+
+    seed_all_gprs(state, k ^ ((init_mem as u32) << 16));
+    state.cpu.sp = state.sram_window_base + sp_offset + 1;
+
+    for (i, slot) in state.sram_window.iter_mut().enumerate() {
+        *slot = init_mem.wrapping_add(i as u8);
+    }
+}

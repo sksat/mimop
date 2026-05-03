@@ -595,3 +595,166 @@ pub const AVR_ICALL: InstructionSpec<AvrTestState> = InstructionSpec {
     execute: avr_execute_pointer,
     properties: AVR_ICALL_PROPERTIES,
 };
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 42 — AVR CALL / JMP (22-bit absolute, 2-word)
+// ---------------------------------------------------------------------------
+//
+// JMP k    (word1 = 0x940C, word2 = k[15:0])  PC ← k
+// CALL k   (word1 = 0x940E, word2 = k[15:0])  push (PC + 2); SP -= 2; PC ← k
+//
+// Same 2-word `width: 4` form as LDS/STS. PC advance verified by the
+// post-state PC equality (PcAdvanceBytes is not used — these instructions
+// jump to an arbitrary target, not advance linearly).
+
+// =============================== JMP ===============================
+
+fn prop_jmp_pc(_pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let expected = ops[0] as u32 & 0x3F_FFFF;
+    if post.cpu.pc == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "JMP PC mismatch: expected k = {:#010X}, got {:#010X}",
+            expected, post.cpu.pc
+        )))
+    }
+}
+
+const AVR_JMP_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "PC ← k",
+        check: PropertyCheck::Custom(prop_jmp_pc),
+    },
+    Property {
+        name: "all GPRs (r0..r31) unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_all_gprs_unchanged),
+    },
+    Property {
+        name: "all SREG bits unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sreg_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sp_unchanged),
+    },
+];
+
+pub const AVR_JMP: InstructionSpec<AvrTestState> = InstructionSpec {
+    name: "AVR JMP k",
+    encoding: Encoding {
+        base: 0x0000_940C,
+        width: 4,
+        operand_fields: AVR_CALL_FIELDS,
+    },
+    operands: AVR_JMP_OPERANDS,
+    setup: setup_avr_jmp,
+    execute: avr_execute_rd_rr,
+    properties: AVR_JMP_PROPERTIES,
+};
+
+// =============================== CALL ===============================
+
+fn prop_call_pc(_pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let expected = ops[0] as u32 & 0x3F_FFFF;
+    if post.cpu.pc == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "CALL PC mismatch: expected k = {:#010X}, got {:#010X}",
+            expected, post.cpu.pc
+        )))
+    }
+}
+
+fn prop_call_sp(pre: &AvrTestState, post: &AvrTestState, _ops: &[u64]) -> Result<(), PropFailure> {
+    let expected = pre.cpu.sp.wrapping_sub(2);
+    if post.cpu.sp == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "CALL SP mismatch: expected pre.SP - 2 = {:#06X}, got {:#06X}",
+            expected, post.cpu.sp
+        )))
+    }
+}
+
+/// CALL pushes (pre.PC + 2) — note +2 not +1, since CALL is a 2-word
+/// instruction and the executor pre-advances PC by `words = 2` before
+/// the handler runs.
+fn prop_call_memory(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    let ret = pre.cpu.pc.wrapping_add(2) as u16;
+    let high = (ret >> 8) as u8;
+    let low = ret as u8;
+
+    let pre_sp = pre.cpu.sp;
+    let high_offset = pre_sp.wrapping_sub(pre.sram_window_base) as usize;
+    let low_offset = high_offset.wrapping_sub(1);
+
+    if post.sram_window[high_offset] != high {
+        return Err(PropFailure::new_owned(format!(
+            "CALL high byte mismatch at MEM[pre.SP] ({:#06X}): expected {:#04X}, got {:#04X}",
+            pre_sp, high, post.sram_window[high_offset]
+        )));
+    }
+    if post.sram_window[low_offset] != low {
+        return Err(PropFailure::new_owned(format!(
+            "CALL low byte mismatch at MEM[pre.SP - 1] ({:#06X}): expected {:#04X}, got {:#04X}",
+            pre_sp.wrapping_sub(1),
+            low,
+            post.sram_window[low_offset]
+        )));
+    }
+    for i in 0..pre.sram_window.len() {
+        if i == high_offset || i == low_offset {
+            continue;
+        }
+        if pre.sram_window[i] != post.sram_window[i] {
+            return Err(PropFailure::new_owned(format!(
+                "CALL collateral SRAM change at offset {}: pre={:#04X}, post={:#04X}",
+                i, pre.sram_window[i], post.sram_window[i]
+            )));
+        }
+    }
+    Ok(())
+}
+
+const AVR_CALL_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "PC ← k",
+        check: PropertyCheck::Custom(prop_call_pc),
+    },
+    Property {
+        name: "SP ← pre.SP - 2",
+        check: PropertyCheck::Custom(prop_call_sp),
+    },
+    Property {
+        name: "MEM[pre.SP] / [pre.SP - 1] = high/low(pre.PC + 2); other SRAM unchanged",
+        check: PropertyCheck::Custom(prop_call_memory),
+    },
+    Property {
+        name: "all GPRs (r0..r31) unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_all_gprs_unchanged),
+    },
+    Property {
+        name: "all SREG bits unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sreg_unchanged),
+    },
+];
+
+pub const AVR_CALL: InstructionSpec<AvrTestState> = InstructionSpec {
+    name: "AVR CALL k",
+    encoding: Encoding {
+        base: 0x0000_940E,
+        width: 4,
+        operand_fields: AVR_CALL_FIELDS,
+    },
+    operands: AVR_CALL_OPERANDS,
+    setup: setup_avr_call,
+    execute: avr_execute_pointer,
+    properties: AVR_CALL_PROPERTIES,
+};
