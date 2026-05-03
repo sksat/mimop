@@ -17,10 +17,6 @@ use super::arith::{
 // `r[d]` and `r[r]` are unchanged — the latter only fails if there's
 // an impl bug.
 
-fn setup_avr_cp(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
-    avr_setup_rd_rr(state, ops, 0x1400);
-}
-
 const AVR_CP_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
         name: "Rd unchanged (flag-only op)",
@@ -121,7 +117,7 @@ pub const AVR_CP: InstructionSpec<AvrTestState> = InstructionSpec {
         operand_fields: AVR_RD_RR_FIELDS,
     },
     operands: AVR_RD_RR_OPERANDS,
-    setup: setup_avr_cp,
+    setup: setup_avr_rd_rr::<0x1400>,
     execute: avr_execute_rd_rr,
     properties: AVR_CP_PROPERTIES,
 };
@@ -131,10 +127,6 @@ pub const AVR_CP: InstructionSpec<AvrTestState> = InstructionSpec {
 // Like SBC but no register writeback. Reuses the SBC reference flag
 // computations (borrow + half-borrow + N/Z/V/S) and adds a Custom
 // property that Rd is unchanged.
-
-fn setup_avr_cpc(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
-    avr_setup_carry_rd_rr(state, ops, 0x0400);
-}
 
 fn prop_avr_cpc_rd_unchanged(
     pre: &AvrTestState,
@@ -204,7 +196,7 @@ pub const AVR_CPC: InstructionSpec<AvrTestState> = InstructionSpec {
         operand_fields: AVR_RD_RR_FIELDS,
     },
     operands: AVR_CARRY_OPERANDS,
-    setup: setup_avr_cpc,
+    setup: setup_avr_carry_rd_rr::<0x0400>,
     execute: avr_execute_rd_rr,
     properties: AVR_CPC_PROPERTIES,
 };

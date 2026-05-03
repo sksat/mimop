@@ -11,10 +11,6 @@ use super::*;
 // properties, matching the datasheet's concise "flags: not affected"
 // specification.
 
-fn setup_avr_mov(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
-    avr_setup_rd_rr(state, ops, 0x2C00);
-}
-
 fn prop_mov_sreg_unchanged(
     pre: &AvrTestState,
     post: &AvrTestState,
@@ -59,7 +55,7 @@ pub const AVR_MOV: InstructionSpec<AvrTestState> = InstructionSpec {
         operand_fields: AVR_RD_RR_FIELDS,
     },
     operands: AVR_RD_RR_OPERANDS,
-    setup: setup_avr_mov,
+    setup: setup_avr_rd_rr::<0x2C00>,
     execute: avr_execute_rd_rr,
     properties: AVR_MOV_PROPERTIES,
 };

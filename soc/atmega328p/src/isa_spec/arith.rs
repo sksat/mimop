@@ -1,15 +1,6 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Per-spec setup wrappers (thin; each one bakes in the opcode's base)
-// ---------------------------------------------------------------------------
-
-/// Setup wrapper for AVR `ADD Rd, Rr`.
-fn setup_avr_add(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
-    avr_setup_rd_rr(state, ops, 0x0C00);
-}
-
-// ---------------------------------------------------------------------------
 // Properties
 // ---------------------------------------------------------------------------
 
@@ -116,7 +107,7 @@ pub const AVR_ADD: InstructionSpec<AvrTestState> = InstructionSpec {
         operand_fields: AVR_RD_RR_FIELDS,
     },
     operands: AVR_RD_RR_OPERANDS,
-    setup: setup_avr_add,
+    setup: setup_avr_rd_rr::<0x0C00>,
     execute: avr_execute_rd_rr,
     properties: AVR_ADD_PROPERTIES,
 };
@@ -141,12 +132,6 @@ pub const AVR_ADD: InstructionSpec<AvrTestState> = InstructionSpec {
 // *borrow happened*, opposite of ARM's "no borrow" convention. See
 // `core/src/isa_spec/bv.rs::sub_with_borrow_u8` for the helper the
 // properties call.
-
-/// Setup wrapper for AVR `SUB Rd, Rr`. See [`avr_setup_rd_rr`] for the
-/// shared assembly logic.
-fn setup_avr_sub(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
-    avr_setup_rd_rr(state, ops, 0x1800);
-}
 
 const AVR_SUB_PROPERTIES: &[Property<AvrTestState>] = &[
     Property {
@@ -243,16 +228,12 @@ pub const AVR_SUB: InstructionSpec<AvrTestState> = InstructionSpec {
         operand_fields: AVR_RD_RR_FIELDS,
     },
     operands: AVR_RD_RR_OPERANDS,
-    setup: setup_avr_sub,
+    setup: setup_avr_rd_rr::<0x1800>,
     execute: avr_execute_rd_rr,
     properties: AVR_SUB_PROPERTIES,
 };
 
 // ===== ADC =====
-
-fn setup_avr_adc(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
-    avr_setup_carry_rd_rr(state, ops, 0x1C00);
-}
 
 /// ADC `r[d] = pre.r[d] + pre.r[r] + pre.C` (mod 256). Custom because
 /// the carry-in is read from `pre.cpu.flag(SREG_C)`, not an encoded
@@ -395,16 +376,12 @@ pub const AVR_ADC: InstructionSpec<AvrTestState> = InstructionSpec {
         operand_fields: AVR_RD_RR_FIELDS,
     },
     operands: AVR_CARRY_OPERANDS,
-    setup: setup_avr_adc,
+    setup: setup_avr_carry_rd_rr::<0x1C00>,
     execute: avr_execute_rd_rr,
     properties: AVR_ADC_PROPERTIES,
 };
 
 // ===== SBC =====
-
-fn setup_avr_sbc(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
-    avr_setup_carry_rd_rr(state, ops, 0x0800);
-}
 
 pub(super) fn prop_avr_sbc_result(
     pre: &AvrTestState,
@@ -559,7 +536,7 @@ pub const AVR_SBC: InstructionSpec<AvrTestState> = InstructionSpec {
         operand_fields: AVR_RD_RR_FIELDS,
     },
     operands: AVR_CARRY_OPERANDS,
-    setup: setup_avr_sbc,
+    setup: setup_avr_carry_rd_rr::<0x0800>,
     execute: avr_execute_rd_rr,
     properties: AVR_SBC_PROPERTIES,
 };

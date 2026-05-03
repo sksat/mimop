@@ -23,12 +23,6 @@ use super::*;
 // two are derived from the result. First AVR spec with a `const 0`
 // property.
 
-/// Setup wrapper for AVR `AND Rd, Rr`. See [`avr_setup_rd_rr`] for the
-/// shared assembly logic.
-fn setup_avr_and(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
-    avr_setup_rd_rr(state, ops, 0x2000);
-}
-
 fn prop_and_flag_s(
     _pre: &AvrTestState,
     post: &AvrTestState,
@@ -117,7 +111,7 @@ pub const AVR_AND: InstructionSpec<AvrTestState> = InstructionSpec {
         operand_fields: AVR_RD_RR_FIELDS,
     },
     operands: AVR_RD_RR_OPERANDS,
-    setup: setup_avr_and,
+    setup: setup_avr_rd_rr::<0x2000>,
     execute: avr_execute_rd_rr,
     properties: AVR_AND_PROPERTIES,
 };
@@ -129,11 +123,6 @@ pub const AVR_AND: InstructionSpec<AvrTestState> = InstructionSpec {
 // Encoding: `0010 01rd dddd rrrr` → 0x2400 base. Same split-field
 // layout and flag semantics as AND: N/Z from result, V=0, S=N^V,
 // C/H unchanged. The only difference is the operator (XOR) and base.
-
-/// Setup wrapper for AVR `EOR Rd, Rr`. See [`avr_setup_rd_rr`].
-fn setup_avr_eor(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
-    avr_setup_rd_rr(state, ops, 0x2400);
-}
 
 fn prop_eor_flag_s(
     _pre: &AvrTestState,
@@ -220,7 +209,7 @@ pub const AVR_EOR: InstructionSpec<AvrTestState> = InstructionSpec {
         operand_fields: AVR_RD_RR_FIELDS,
     },
     operands: AVR_RD_RR_OPERANDS,
-    setup: setup_avr_eor,
+    setup: setup_avr_rd_rr::<0x2400>,
     execute: avr_execute_rd_rr,
     properties: AVR_EOR_PROPERTIES,
 };
@@ -231,11 +220,6 @@ pub const AVR_EOR: InstructionSpec<AvrTestState> = InstructionSpec {
 //
 // Encoding: `0010 10rd dddd rrrr` → 0x2800 base. Same flag semantics
 // as AND/EOR.
-
-/// Setup wrapper for AVR `OR Rd, Rr`. See [`avr_setup_rd_rr`].
-fn setup_avr_or(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
-    avr_setup_rd_rr(state, ops, 0x2800);
-}
 
 fn prop_or_flag_s(
     _pre: &AvrTestState,
@@ -322,7 +306,7 @@ pub const AVR_OR: InstructionSpec<AvrTestState> = InstructionSpec {
         operand_fields: AVR_RD_RR_FIELDS,
     },
     operands: AVR_RD_RR_OPERANDS,
-    setup: setup_avr_or,
+    setup: setup_avr_rd_rr::<0x2800>,
     execute: avr_execute_rd_rr,
     properties: AVR_OR_PROPERTIES,
 };

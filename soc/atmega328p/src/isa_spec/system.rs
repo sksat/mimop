@@ -129,28 +129,19 @@ fn setup_avr_sys_with_word(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[
     state.cpu.sreg = init_sreg;
 }
 
-fn setup_avr_nop(state: &mut AvrTestState, bus: &mut MockBus, ops: &[u64]) {
-    setup_avr_sys_with_word(state, bus, ops, 0x0000);
-}
-
-fn setup_avr_sleep(state: &mut AvrTestState, bus: &mut MockBus, ops: &[u64]) {
-    setup_avr_sys_with_word(state, bus, ops, 0x9588);
-}
-
-fn setup_avr_wdr(state: &mut AvrTestState, bus: &mut MockBus, ops: &[u64]) {
-    setup_avr_sys_with_word(state, bus, ops, 0x95A8);
-}
-
-fn setup_avr_break(state: &mut AvrTestState, bus: &mut MockBus, ops: &[u64]) {
-    setup_avr_sys_with_word(state, bus, ops, 0x9598);
+/// Const-generic setup helper for AVR system specs (NOP/SLEEP/WDR/BREAK).
+/// `WORD` is the full 16-bit instruction word (these specs have no
+/// encoded operands, so the word is fully specified by the const param).
+fn setup_avr_sys<const WORD: u16>(state: &mut AvrTestState, bus: &mut MockBus, ops: &[u64]) {
+    setup_avr_sys_with_word(state, bus, ops, WORD);
 }
 
 // Note: encoding.base is 0 because the runner's assembler OR-s the
 // operand bits into base — but these specs have no encoded operands
 // (operand_fields is empty), so the assembled word is just `base`.
-// The setup wrappers above hand-write the actual instruction word
-// into flash. We use `base = <word>` here to keep the spec_validator
-// happy and match the executor's first-word fetch.
+// The const-generic [`setup_avr_sys`] hand-writes the actual instruction
+// word into flash. We use `base = <word>` here to keep the
+// spec_validator happy and match the executor's first-word fetch.
 
 pub const AVR_NOP: InstructionSpec<AvrTestState> = InstructionSpec {
     name: "AVR NOP",
@@ -160,7 +151,7 @@ pub const AVR_NOP: InstructionSpec<AvrTestState> = InstructionSpec {
         operand_fields: AVR_SYS_FIELDS,
     },
     operands: AVR_SYS_OPERANDS,
-    setup: setup_avr_nop,
+    setup: setup_avr_sys::<0x0000>,
     execute: avr_execute_rd_rr,
     properties: AVR_SYS_PROPERTIES,
 };
@@ -173,7 +164,7 @@ pub const AVR_SLEEP: InstructionSpec<AvrTestState> = InstructionSpec {
         operand_fields: AVR_SYS_FIELDS,
     },
     operands: AVR_SYS_OPERANDS,
-    setup: setup_avr_sleep,
+    setup: setup_avr_sys::<0x9588>,
     execute: avr_execute_rd_rr,
     properties: AVR_SYS_PROPERTIES,
 };
@@ -186,7 +177,7 @@ pub const AVR_WDR: InstructionSpec<AvrTestState> = InstructionSpec {
         operand_fields: AVR_SYS_FIELDS,
     },
     operands: AVR_SYS_OPERANDS,
-    setup: setup_avr_wdr,
+    setup: setup_avr_sys::<0x95A8>,
     execute: avr_execute_rd_rr,
     properties: AVR_SYS_PROPERTIES,
 };
@@ -199,7 +190,7 @@ pub const AVR_BREAK: InstructionSpec<AvrTestState> = InstructionSpec {
         operand_fields: AVR_SYS_FIELDS,
     },
     operands: AVR_SYS_OPERANDS,
-    setup: setup_avr_break,
+    setup: setup_avr_sys::<0x9598>,
     execute: avr_execute_rd_rr,
     properties: AVR_SYS_PROPERTIES,
 };

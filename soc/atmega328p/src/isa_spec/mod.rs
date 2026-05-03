@@ -133,10 +133,13 @@ impl essiun_core::isa_spec::CpuSnapshot for AvrTestState {
 // execute (fetch + decode + PC advance + execute + register writeback)
 // so each per-spec adapter shrinks to a 3-line wrapper.
 //
-// Per-spec setup wrappers are still required because `SetupFn<S>` is a
-// 3-argument fn pointer and Rust's stable language does not let us bake
-// a `const BASE: u16` into a fn pointer. Each wrapper passes its base
-// to [`avr_setup_rd_rr`].
+// Per-spec setup wrappers were previously required because `SetupFn<S>`
+// is a 3-argument fn pointer. Const generics solve this: the
+// [`setup_avr_rd_rr`] / [`setup_avr_carry_rd_rr`] helpers below are
+// generic over `const BASE: u16`, so each spec instantiates them with
+// its own base (e.g. `setup_avr_rd_rr::<0x0C00>`) and the resulting
+// monomorphisation coerces directly to a `SetupFn<S>` fn pointer in
+// const context — no per-spec wrapper needed.
 //
 // Execute, on the other hand, takes no spec-specific parameters, so all
 // specs share a single [`avr_execute_rd_rr`] fn pointer.
@@ -159,7 +162,7 @@ impl essiun_core::isa_spec::CpuSnapshot for AvrTestState {
 /// `setup_reg3` uses an equivalent "unconditional last-write-wins"
 /// idiom — the two ISAs differ in style but converge on identical
 /// post-setup state.
-pub(super) fn avr_setup_rd_rr(state: &mut AvrTestState, ops: &[u64], base: u16) {
+pub(super) fn avr_setup_rd_rr_inner(state: &mut AvrTestState, ops: &[u64], base: u16) {
     let d = ops[0] as u8;
     let r = ops[1] as u8;
     let init_rd = ops[2] as u8;
@@ -223,6 +226,28 @@ pub(super) fn avr_execute_rd_rr(state: &mut AvrTestState, _mock_bus: &mut MockBu
     }
 }
 
+/// Const-generic setup helper for non-carry AVR Rd/Rr specs.
+/// `BASE` is the encoding base word (e.g., 0x0C00 for ADD). Instantiating
+/// this with a specific `BASE` yields a fn pointer compatible with
+/// `SetupFn<AvrTestState>`, eliminating the need for per-spec wrappers.
+pub(super) fn setup_avr_rd_rr<const BASE: u16>(
+    state: &mut AvrTestState,
+    _bus: &mut MockBus,
+    ops: &[u64],
+) {
+    avr_setup_rd_rr_inner(state, ops, BASE);
+}
+
+/// Const-generic setup helper for carry-aware AVR Rd/Rr specs (ADC/SBC/CPC).
+/// `BASE` is the encoding base word (e.g., 0x1C00 for ADC).
+pub(super) fn setup_avr_carry_rd_rr<const BASE: u16>(
+    state: &mut AvrTestState,
+    _bus: &mut MockBus,
+    ops: &[u64],
+) {
+    avr_setup_carry_rd_rr_inner(state, ops, BASE);
+}
+
 /// Shared 4-operand layout for non-carry AVR `<opcode> Rd, Rr` specs:
 /// `[d, r, init_Rd, init_Rr]`. ADC/SBC/CPC use [`AVR_CARRY_OPERANDS`]
 /// instead (5 operands, with `init_CZ`).
@@ -283,12 +308,12 @@ pub(super) const AVR_RD_RR_FIELDS: &[OperandField] = &[
     },
 ];
 
-/// Setup for ADC/SBC/CPC. Builds on `avr_setup_rd_rr` with an extra
-/// step: seeds `SREG.C` from the env operand `init_C` so the carry-in
-/// is exercised in both polarities. Operand layout:
+/// Setup for ADC/SBC/CPC. Builds on [`avr_setup_rd_rr_inner`] with an
+/// extra step: seeds `SREG.C` from the env operand `init_C` so the
+/// carry-in is exercised in both polarities. Operand layout:
 ///   `[0]` d, `[1]` r, `[2]` init_Rd, `[3]` init_Rr, `[4]` init_C (0/1)
-pub(super) fn avr_setup_carry_rd_rr(state: &mut AvrTestState, ops: &[u64], base: u16) {
-    avr_setup_rd_rr(state, ops, base);
+pub(super) fn avr_setup_carry_rd_rr_inner(state: &mut AvrTestState, ops: &[u64], base: u16) {
+    avr_setup_rd_rr_inner(state, ops, base);
     let init_c = ops[4] != 0;
     state.cpu.set_flag(SREG_C, init_c);
     // Also seed pre.Z to a known polarity (alternating with init_C bit)
