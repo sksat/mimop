@@ -14,7 +14,7 @@ use super::*;
 /// All GPRs except `r[ops[0]]` are unchanged. POP only writes one
 /// register; this property catches accidental clobbering of other
 /// registers.
-fn prop_avr_all_gprs_unchanged_except_op0(
+pub(super) fn prop_avr_all_gprs_unchanged_except_op0(
     pre: &AvrTestState,
     post: &AvrTestState,
     ops: &[u64],

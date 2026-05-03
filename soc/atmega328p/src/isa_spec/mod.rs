@@ -50,6 +50,7 @@ mod compare;
 mod imm;
 mod ldst;
 mod logic;
+mod lpm;
 mod mov;
 mod skip;
 mod stack;
@@ -64,6 +65,7 @@ pub use compare::*;
 pub use imm::*;
 pub use ldst::*;
 pub use logic::*;
+pub use lpm::*;
 pub use mov::*;
 pub use skip::*;
 pub use stack::*;
@@ -2322,4 +2324,112 @@ pub(super) fn setup_avr_bld(state: &mut AvrTestState, _bus: &mut MockBus, ops: &
 
 pub(super) fn setup_avr_bst(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
     avr_setup_bld_bst_inner(state, ops, 0xFA00);
+}
+
+// ---------------------------------------------------------------------------
+// LPM — Load Program Memory (Harvard read of `state.flash`)
+// ---------------------------------------------------------------------------
+//
+// Three forms:
+//   LPM           (0x95C8)              R0 ← flash[Z]
+//   LPM Rd, Z     (0x9004 | d<<4)       Rd ← flash[Z]
+//   LPM Rd, Z+    (0x9005 | d<<4)       Rd ← flash[Z]; Z ← Z + 1
+//
+// Reads come from `state.flash`, NOT `state.sram_window` — these are
+// the only specs in this crate that exercise the program-memory side
+// of AVR's Harvard architecture. Setup writes the LPM instruction
+// itself at flash[0..2] and seeds flash[2..16] with a deterministic
+// pattern; `init_z ∈ 0..=15` keeps reads in-bounds.
+//
+// `d` is restricted to 0..=29 for the LPM Rd / LPM Rd, Z+ forms to
+// avoid aliasing with R30/R31 (= Z's underlying register pair). Full
+// 0..=31 LPM Rd is valid AVR but the inc form's "post.Z = pre.Z + 1"
+// vs "post.r[d] = flash[pre.Z]" interaction with d ∈ {30, 31} is
+// deferred.
+
+pub(super) const AVR_LPM_NOARG_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "init_z",
+        kind: OperandKind::Immediate { min: 0, max: 15 },
+    },
+    OperandDef {
+        name: "init_flash_seed",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_sreg",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+pub(super) const AVR_LPM_REG_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d",
+        kind: OperandKind::Register { max: 29 },
+    },
+    OperandDef {
+        name: "init_z",
+        kind: OperandKind::Immediate { min: 0, max: 15 },
+    },
+    OperandDef {
+        name: "init_flash_seed",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_sreg",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+/// Encoded fields for the register-form LPM specs.
+pub(super) const AVR_LPM_REG_FIELDS: &[OperandField] = &[OperandField {
+    name: "d",
+    bits: &[BitRange { lsb: 4, width: 5 }],
+}];
+
+/// Seed `state.flash[2..16]` with a deterministic pattern derived
+/// from `seed`. `flash[0..2]` is reserved for the instruction word
+/// itself, written by callers before this helper runs.
+pub(super) fn seed_flash_data(state: &mut AvrTestState, seed: u8) {
+    for i in 2..state.flash.len() {
+        state.flash[i] = seed.wrapping_add((i - 2) as u8);
+    }
+}
+
+pub(super) fn setup_avr_lpm_noarg(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    let init_z = ops[0] as u16;
+    let init_flash_seed = ops[1] as u8;
+    let init_sreg = ops[2] as u8;
+
+    state.flash[0..2].copy_from_slice(&0x95C8_u16.to_le_bytes());
+    seed_flash_data(state, init_flash_seed);
+    state.cpu.pc = 0;
+    state.cpu.sreg = init_sreg;
+    seed_all_gprs(state, (init_z as u32) ^ ((init_sreg as u32) << 8));
+    state.cpu.set_z_reg(init_z);
+}
+
+/// Const-generic setup for `LPM Rd, Z` and `LPM Rd, Z+`. `BASE` is the
+/// 16-bit instruction-word base (0x9004 for LPMZ, 0x9005 for LPMZInc).
+pub(super) fn setup_avr_lpm_reg<const BASE: u16>(
+    state: &mut AvrTestState,
+    _bus: &mut MockBus,
+    ops: &[u64],
+) {
+    let d = ops[0] as u16 & 0x1F;
+    let init_z = ops[1] as u16;
+    let init_flash_seed = ops[2] as u8;
+    let init_sreg = ops[3] as u8;
+
+    let word: u16 = BASE | (d << 4);
+    state.flash[0..2].copy_from_slice(&word.to_le_bytes());
+    seed_flash_data(state, init_flash_seed);
+    state.cpu.pc = 0;
+    state.cpu.sreg = init_sreg;
+    seed_all_gprs(
+        state,
+        (init_z as u32) ^ ((init_sreg as u32) << 8) ^ ((d as u32) << 24),
+    );
+    // Set Z *after* GPR seeding so seeded R30/R31 don't override our Z.
+    state.cpu.set_z_reg(init_z);
 }

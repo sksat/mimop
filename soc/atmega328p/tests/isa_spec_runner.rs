@@ -41,11 +41,11 @@ use essiun_atmega328p::isa_spec::{
     AVR_BREAK, AVR_BSET, AVR_BST, AVR_CALL, AVR_COM, AVR_CP, AVR_CPC, AVR_CPI, AVR_CPSE, AVR_DEC,
     AVR_EOR, AVR_ICALL, AVR_IJMP, AVR_INC, AVR_JMP, AVR_LD_X, AVR_LD_X_DEC, AVR_LD_X_INC,
     AVR_LD_Y_DEC, AVR_LD_Y_INC, AVR_LD_Z_DEC, AVR_LD_Z_INC, AVR_LDD_Y, AVR_LDD_Z, AVR_LDI, AVR_LDS,
-    AVR_LSR, AVR_MOV, AVR_MOVW, AVR_NEG, AVR_NOP, AVR_OR, AVR_ORI, AVR_POP, AVR_PUSH, AVR_RCALL,
-    AVR_RET, AVR_RETI, AVR_RJMP, AVR_ROR, AVR_SBC, AVR_SBCI, AVR_SBIW, AVR_SBRC, AVR_SBRS,
-    AVR_SLEEP, AVR_ST_X, AVR_ST_X_DEC, AVR_ST_X_INC, AVR_ST_Y_DEC, AVR_ST_Y_INC, AVR_ST_Z_DEC,
-    AVR_ST_Z_INC, AVR_STD_Y, AVR_STD_Z, AVR_STS, AVR_SUB, AVR_SUBI, AVR_SWAP, AVR_WDR,
-    AvrTestState,
+    AVR_LPM, AVR_LPMZ, AVR_LPMZINC, AVR_LSR, AVR_MOV, AVR_MOVW, AVR_NEG, AVR_NOP, AVR_OR, AVR_ORI,
+    AVR_POP, AVR_PUSH, AVR_RCALL, AVR_RET, AVR_RETI, AVR_RJMP, AVR_ROR, AVR_SBC, AVR_SBCI,
+    AVR_SBIW, AVR_SBRC, AVR_SBRS, AVR_SLEEP, AVR_ST_X, AVR_ST_X_DEC, AVR_ST_X_INC, AVR_ST_Y_DEC,
+    AVR_ST_Y_INC, AVR_ST_Z_DEC, AVR_ST_Z_INC, AVR_STD_Y, AVR_STD_Z, AVR_STS, AVR_SUB, AVR_SUBI,
+    AVR_SWAP, AVR_WDR, AvrTestState,
 };
 use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::{BitRange, OperandField, spec_validator};
@@ -1431,4 +1431,49 @@ fn avr_bst_spec_validates() {
 fn avr_bst_runner_256_cases() {
     run_with(&AVR_BST, RunConfig { cases: 256 }, AvrTestState::new)
         .expect("AVR_BST should pass 256 random iterations");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 44 — AVR LPM family (3 specs)
+// ---------------------------------------------------------------------------
+//
+// Read from program memory (`state.flash`). LPM (no-arg) writes R0;
+// LPM Rd, Z writes Rd; LPM Rd, Z+ writes Rd and post-increments Z.
+// 256 cases sweep init_z ∈ 0..=15 × init_flash_seed × init_sreg
+// (×d for the register forms).
+
+#[test]
+fn avr_lpm_spec_validates() {
+    let errors = spec_validator::validate(&AVR_LPM);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_lpm_runner_256_cases() {
+    run_with(&AVR_LPM, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_LPM should pass 256 random iterations");
+}
+
+#[test]
+fn avr_lpmz_spec_validates() {
+    let errors = spec_validator::validate(&AVR_LPMZ);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_lpmz_runner_256_cases() {
+    run_with(&AVR_LPMZ, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_LPMZ should pass 256 random iterations");
+}
+
+#[test]
+fn avr_lpmzinc_spec_validates() {
+    let errors = spec_validator::validate(&AVR_LPMZINC);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_lpmzinc_runner_256_cases() {
+    run_with(&AVR_LPMZINC, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_LPMZINC should pass 256 random iterations");
 }
