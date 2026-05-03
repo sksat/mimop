@@ -11475,6 +11475,146 @@ pub const LDR_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: LDR_W_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 101 — STR.W T3 wide-form word store (M33-only)
+// ---------------------------------------------------------------------------
+//
+// Companion to Step 100's LDR.W. Same encoding shape (positive 12-bit
+// unsigned offset, no writeback) with L=0.
+//
+// Encoding (T3):
+//   hw1 = 1111 1000 1100 Rn   (S=0, U=1, size=10 word, L=0)
+//   hw2 = Rt imm12
+//
+// In u32: Rn at [3:0], imm12 at [27:16] (low 2 bits forced 0 for word
+// alignment via the same imm12_word trick as LDR.W), Rt at [31:28].
+//
+// Base: 0x0000_F8C0.
+//
+// Operation:
+//   memory_word[Rn + imm12] = Rt
+// Rt and Rn unchanged. PC += 4. No flag updates.
+
+const STR_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rt",
+        bits: &[BitRange { lsb: 28, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "imm12_word",
+        bits: &[BitRange { lsb: 18, width: 10 }],
+    },
+];
+
+const STR_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rt",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm12_word",
+        kind: OperandKind::Immediate { min: 0, max: 1023 },
+    },
+    OperandDef {
+        name: "init_Rt",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+const STR_W_RN_BASE_OFFSET: u32 = 0x1000;
+
+fn setup_str_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let init_rt = ops[3] as u32;
+    // Rt first, then Rn — under Rt == Rn aliasing the Rn write wins and
+    // the shared register holds rn_base; the bus property reads
+    // pre.r[rt] (post-setup snapshot) for the expected stored value,
+    // so aliasing is handled uniformly.
+    state.reg.r[rt] = init_rt;
+    let rn_base = state.reg.pc.wrapping_add(STR_W_RN_BASE_OFFSET);
+    state.reg.r[rn] = rn_base;
+}
+
+fn prop_str_w_mem_written(
+    pre: &CpuState,
+    _post: &CpuState,
+    post_bus: &MockBus,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let imm12 = (ops[2] as u32) * 4;
+    let rn_base = pre.reg.r[rn];
+    let addr = rn_base.wrapping_add(imm12);
+    let expected = pre.reg.r[rt];
+    let actual = post_bus.peek_u32(addr);
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("STR.W memory_word[Rn + imm12] != Rt"))
+    }
+}
+
+const STR_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt unchanged",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "Rn unchanged",
+        check: PropertyCheck::RegUnchanged { reg_op: 1 },
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const STR_W_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
+    name: "memory_word[Rn + imm12] == Rt",
+    check: prop_str_w_mem_written,
+}];
+
+pub const STR_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "STR.W Rt, [Rn, #imm12] (Thumb-32, T3)",
+    encoding: Encoding {
+        base: 0x0000_F8C0,
+        width: 4,
+        operand_fields: STR_W_FIELDS,
+    },
+    operands: STR_W_OPERANDS,
+    setup: setup_str_w,
+    execute: execute_thumb16,
+    properties: STR_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
