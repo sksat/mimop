@@ -39,10 +39,10 @@
 use essiun_atmega328p::isa_spec::{
     AVR_ADC, AVR_ADD, AVR_ADIW, AVR_AND, AVR_ANDI, AVR_ASR, AVR_BCLR, AVR_BLD, AVR_BRBC, AVR_BRBS,
     AVR_BREAK, AVR_BSET, AVR_BST, AVR_CALL, AVR_COM, AVR_CP, AVR_CPC, AVR_CPI, AVR_CPSE, AVR_DEC,
-    AVR_EOR, AVR_ICALL, AVR_IJMP, AVR_INC, AVR_JMP, AVR_LD_X, AVR_LD_X_DEC, AVR_LD_X_INC,
+    AVR_EOR, AVR_ICALL, AVR_IJMP, AVR_IN, AVR_INC, AVR_JMP, AVR_LD_X, AVR_LD_X_DEC, AVR_LD_X_INC,
     AVR_LD_Y_DEC, AVR_LD_Y_INC, AVR_LD_Z_DEC, AVR_LD_Z_INC, AVR_LDD_Y, AVR_LDD_Z, AVR_LDI, AVR_LDS,
     AVR_LPM, AVR_LPMZ, AVR_LPMZINC, AVR_LSR, AVR_MOV, AVR_MOVW, AVR_NEG, AVR_NOP, AVR_OR, AVR_ORI,
-    AVR_POP, AVR_PUSH, AVR_RCALL, AVR_RET, AVR_RETI, AVR_RJMP, AVR_ROR, AVR_SBC, AVR_SBCI,
+    AVR_OUT, AVR_POP, AVR_PUSH, AVR_RCALL, AVR_RET, AVR_RETI, AVR_RJMP, AVR_ROR, AVR_SBC, AVR_SBCI,
     AVR_SBIW, AVR_SBRC, AVR_SBRS, AVR_SLEEP, AVR_ST_X, AVR_ST_X_DEC, AVR_ST_X_INC, AVR_ST_Y_DEC,
     AVR_ST_Y_INC, AVR_ST_Z_DEC, AVR_ST_Z_INC, AVR_STD_Y, AVR_STD_Z, AVR_STS, AVR_SUB, AVR_SUBI,
     AVR_SWAP, AVR_WDR, AvrTestState,
@@ -1476,4 +1476,37 @@ fn avr_lpmzinc_spec_validates() {
 fn avr_lpmzinc_runner_256_cases() {
     run_with(&AVR_LPMZINC, RunConfig { cases: 256 }, AvrTestState::new)
         .expect("AVR_LPMZINC should pass 256 random iterations");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 45 — AVR IN / OUT (2 specs)
+// ---------------------------------------------------------------------------
+//
+// First specs to use the new I/O register window. IN sweeps full A
+// range 0..=63; OUT excludes A ∈ {3, 6, 9} (PINx) by restricting to
+// A ∈ 16..=63 — the bus's PINx interception path would defeat the
+// "io_window[a] = pre.Rr" property otherwise.
+
+#[test]
+fn avr_in_spec_validates() {
+    let errors = spec_validator::validate(&AVR_IN);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_in_runner_256_cases() {
+    run_with(&AVR_IN, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_IN should pass 256 random iterations");
+}
+
+#[test]
+fn avr_out_spec_validates() {
+    let errors = spec_validator::validate(&AVR_OUT);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_out_runner_256_cases() {
+    run_with(&AVR_OUT, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_OUT should pass 256 random iterations");
 }

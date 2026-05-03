@@ -48,6 +48,7 @@ mod bit_ops;
 mod branch;
 mod compare;
 mod imm;
+mod io;
 mod ldst;
 mod logic;
 mod lpm;
@@ -63,6 +64,7 @@ pub use bit_ops::*;
 pub use branch::*;
 pub use compare::*;
 pub use imm::*;
+pub use io::*;
 pub use ldst::*;
 pub use logic::*;
 pub use lpm::*;
@@ -113,6 +115,14 @@ pub struct AvrTestState {
     /// Defaults to `0x0100` (start of ATmega328P SRAM). Setup helpers
     /// for pointer specs choose pointer values relative to this base.
     pub sram_window_base: u16,
+    /// I/O register mirror covering data-bus addresses `0x0020..=0x005F`
+    /// (the 6-bit IN/OUT operand range). The IN/OUT execute adapter
+    /// loads these into the bus's `io_regs` pre-execute and reads them
+    /// back post-execute, giving setup helpers / properties a stable
+    /// place to plant and observe I/O state. Non-IN/OUT specs leave
+    /// it at the zero default; the adapter that doesn't use I/O simply
+    /// doesn't touch it.
+    pub io_window: [u8; 64],
 }
 
 impl AvrTestState {
@@ -122,6 +132,7 @@ impl AvrTestState {
             flash: [0u8; 16],
             sram_window: [0u8; 128],
             sram_window_base: 0x0100,
+            io_window: [0u8; 64],
         }
     }
 }
@@ -2457,4 +2468,156 @@ pub(super) fn setup_avr_lpm_reg<const BASE: u16>(
     );
     // Set Z *after* GPR seeding so seeded R30/R31 don't override our Z.
     state.cpu.set_z_reg(init_z);
+}
+
+// ---------------------------------------------------------------------------
+// IN / OUT — I/O port access (data-bus addresses 0x20..=0x5F)
+// ---------------------------------------------------------------------------
+//
+// IN  Rd, A     (0xB000 base)   Rd ← MEM[0x20 + A]
+// OUT A, Rr     (0xB800 base)   MEM[0x20 + A] ← Rr
+//
+// `A` is a 6-bit I/O port number split across two encoded slices:
+// A[5:4] at bits[10:9] and A[3:0] at bits[3:0]. `d` (or `r`) at
+// bits[8:4] is a full 0..=31 register.
+//
+// # Coverage / restriction
+//
+// The executor calls `bus.write8(0x20 + a, ...)` for OUT, and the
+// `Atmega328pBus` write path intercepts writes to PINB / PINC / PIND
+// (data 0x23 / 0x26 / 0x29 → A = 3 / 6 / 9) and routes them to a
+// separate `pinx_written` array, so a normal `io_window` read-back
+// would see the original value, not the written one. To keep the
+// property simple, OUT is restricted to A ∈ 16..=63 (data
+// 0x30..=0x5F) which avoids every PINx address. IN doesn't have this
+// problem (read goes through `io_regs` even for PINx) so it sweeps
+// the full A ∈ 0..=63 range.
+
+/// Encoded fields for IN/OUT. A is split across two ranges per the
+/// AVR encoding; the runner's MSB-first multi-range assembly gives
+/// A[5:4] → first slice, A[3:0] → second.
+pub(super) const AVR_IN_OUT_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "d",
+        bits: &[BitRange { lsb: 4, width: 5 }],
+    },
+    OperandField {
+        name: "a",
+        bits: &[
+            BitRange { lsb: 9, width: 2 }, // A[5:4]
+            BitRange { lsb: 0, width: 4 }, // A[3:0]
+        ],
+    },
+];
+
+pub(super) const AVR_IN_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "a",
+        kind: OperandKind::Immediate { min: 0, max: 63 },
+    },
+    OperandDef {
+        name: "init_io_value",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+pub(super) const AVR_OUT_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "a",
+        // Avoid PINB(3) / PINC(6) / PIND(9): the bus write path
+        // routes those to a separate `pinx_written` array, not to
+        // the `io_regs` slice that `io_window` mirrors.
+        kind: OperandKind::Immediate { min: 16, max: 63 },
+    },
+    OperandDef {
+        name: "init_io_value",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+/// I/O-aware execute adapter. Pre-loads `state.io_window` into the
+/// bus's I/O register space (using `io_write` directly to bypass the
+/// PINx interception path, since `io_window` semantically mirrors
+/// `io_regs`), runs `execute()`, then mirrors regs and reads
+/// `io_window` back from `io_regs`.
+pub(super) fn avr_execute_io(state: &mut AvrTestState, _mock_bus: &mut MockBus) {
+    let pc = state.cpu.pc as usize;
+    let word1 = u16::from_le_bytes([state.flash[pc * 2], state.flash[pc * 2 + 1]]);
+    let word2 = if pc * 2 + 3 < state.flash.len() {
+        u16::from_le_bytes([state.flash[pc * 2 + 2], state.flash[pc * 2 + 3]])
+    } else {
+        0
+    };
+
+    let Decoded { insn, words } = decode(word1, word2);
+    state.cpu.pc += words as u32;
+
+    let mut avr_bus = Atmega328pBus::new();
+    avr_bus.reg_shadow = state.cpu.r;
+    avr_bus.clear_dirty();
+
+    // Pre-load I/O window directly into io_regs (bypass PINx routing).
+    for (i, &b) in state.io_window.iter().enumerate() {
+        avr_bus.io_write(0x20 + i as u32, b);
+    }
+
+    execute(&mut state.cpu, &mut avr_bus, &AvrBusCtx, &state.flash, insn)
+        .expect("execute should succeed on well-formed AVR I/O instruction");
+
+    for i in 0..32 {
+        if avr_bus.reg_dirty[i] {
+            state.cpu.r[i] = avr_bus.reg_shadow[i];
+        }
+    }
+
+    for (i, slot) in state.io_window.iter_mut().enumerate() {
+        *slot = avr_bus.io_read(0x20 + i as u32);
+    }
+}
+
+pub(super) fn avr_setup_in_out_inner(state: &mut AvrTestState, ops: &[u64], base: u16) {
+    let d = ops[0] as u16 & 0x1F;
+    let a = ops[1] as u16 & 0x3F;
+    let init_io_value = ops[2] as u8;
+    let init_rd = ops[3] as u8;
+
+    let word: u16 = base | ((a & 0x30) << 5) | (d << 4) | (a & 0x0F);
+    state.flash[0..2].copy_from_slice(&word.to_le_bytes());
+    state.cpu.pc = 0;
+
+    // Seed all GPRs (Rd is overwritten below).
+    seed_all_gprs(state, (init_io_value as u32) ^ ((a as u32) << 16));
+    state.cpu.r[d as usize] = init_rd;
+
+    // Seed io_window with a deterministic per-byte pattern so the
+    // "other io bytes unchanged" check is non-trivial. Then plant
+    // the targeted byte at index a.
+    for (i, slot) in state.io_window.iter_mut().enumerate() {
+        *slot = init_io_value.wrapping_add(i as u8);
+    }
+    state.io_window[a as usize] = init_io_value;
+}
+
+pub(super) fn setup_avr_in(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    avr_setup_in_out_inner(state, ops, 0xB000);
+}
+
+pub(super) fn setup_avr_out(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    avr_setup_in_out_inner(state, ops, 0xB800);
 }
