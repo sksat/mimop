@@ -24,7 +24,7 @@
 use essiun_core::isa_spec::spec_validator;
 use essiun_rp2350::cpu::state::CpuState;
 use essiun_rp2350::isa_spec::{
-    ADC_W, ADCS, ADD_REG_HIGH, ADD_SP_IMM8, ADD_W, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ADDW,
+    ADC_W, ADCS, ADD_REG_HIGH, ADD_SP_IMM8, ADD_W, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ADDS_W, ADDW,
     ADJUST_SP_ADD, ADJUST_SP_SUB, ADR, AND_W, ANDS, ANDS_W, ASRS, ASRS_IMM5, B_COND, B_COND_W,
     B_UNCOND, B_W, BFC, BFI, BIC_W, BICS, BL, BLX, BX, CBNZ, CBZ, CMN, CMP_IMM8, CMP_REG,
     CMP_REG_HIGH, CPSID, CPSIE, DMB, DSB, EOR_W, EORS, EORS_W, ISB, LDM, LDR_IMM5, LDR_LITERAL,
@@ -38,8 +38,8 @@ use essiun_rp2350::isa_spec::{
     STR_REG_BUS_PROPERTIES, STR_SP_IMM8, STR_SP_IMM8_BUS_PROPERTIES, STR_W, STR_W_BUS_PROPERTIES,
     STRB_IMM5, STRB_IMM5_BUS_PROPERTIES, STRB_REG, STRB_REG_BUS_PROPERTIES, STRB_W,
     STRB_W_BUS_PROPERTIES, STRH_IMM5, STRH_IMM5_BUS_PROPERTIES, STRH_REG, STRH_REG_BUS_PROPERTIES,
-    STRH_W, STRH_W_BUS_PROPERTIES, SUB_W, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SUBW, SXTB, SXTH, TST,
-    UBFX, UDIV, UXTB, UXTH, WFE, WFI, YIELD,
+    STRH_W, STRH_W_BUS_PROPERTIES, SUB_W, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SUBS_W, SUBW, SXTB,
+    SXTH, TST, UBFX, UDIV, UXTB, UXTH, WFE, WFI, YIELD,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
@@ -1753,4 +1753,28 @@ fn rp2350_eors_w_spec_validates() {
 fn rp2350_eors_w_runner_512_cases() {
     run_with(&EORS_W, RunConfig { cases: 512 }, init_rp2350_state)
         .expect("EORS_W should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_adds_w_spec_validates() {
+    let errors = spec_validator::validate(&ADDS_W);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_adds_w_runner_512_cases() {
+    run_with(&ADDS_W, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("ADDS_W should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_subs_w_spec_validates() {
+    let errors = spec_validator::validate(&SUBS_W);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_subs_w_runner_512_cases() {
+    run_with(&SUBS_W, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("SUBS_W should pass 512 random iterations");
 }

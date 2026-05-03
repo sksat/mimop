@@ -13443,6 +13443,333 @@ pub const EORS_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: EORS_W_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 112 — ADDS.W / SUBS.W register form (Thumb-32, S=1)
+// ---------------------------------------------------------------------------
+//
+// Flag-setting arithmetic siblings of ADD.W / SUB.W (Step 97). Full
+// NZCV updates from AddWithCarry — the first Thumb-32 specs that
+// exercise both C and V flag computation.
+//
+// Encoding (T3, S=1, type=LSL imm5=0):
+//   hw1 = 1110 1010 op4 1 Rn
+//   hw2 = 0 000 Rd 00 00 Rm
+//
+// op4 → mnemonic:
+//   1000 → ADDS.W   (Rn != 15, Rd != 15; otherwise CMN)
+//   1101 → SUBS.W   (Rn != 15, Rd != 15; otherwise CMP)
+//
+// Bases: ADDS.W = 0xEB10, SUBS.W = 0xEBB0.
+//
+// Operations (S=1, full NZCV update):
+//   ADDS.W: (Rd, C, V) = AddWithCarry(Rn, Rm, false)
+//   SUBS.W: (Rd, C, V) = AddWithCarry(Rn, !Rm, true)
+// N = bit31(Rd), Z = (Rd == 0).
+
+const ADDS_SUBS_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 16, width: 4 }],
+    },
+];
+
+const ADDS_SUBS_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_adds_subs_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    state.reg.r[rn] = ops[3] as u32;
+    state.reg.r[rm] = ops[4] as u32;
+}
+
+fn prop_adds_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let (expected, _, _) = add_with_carry_u32(pre.reg.r[rn], pre.reg.r[rm], false);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ADDS.W Rd != AddWithCarry(Rn, Rm, false).result",
+        ))
+    }
+}
+
+fn prop_adds_w_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let (r, _, _) = add_with_carry_u32(pre.reg.r[rn], pre.reg.r[rm], false);
+    let expected = (r >> 31) != 0;
+    if post.reg.apsr.n == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ADDS.W N != bit31(result)"))
+    }
+}
+
+fn prop_adds_w_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let (r, _, _) = add_with_carry_u32(pre.reg.r[rn], pre.reg.r[rm], false);
+    let expected = r == 0;
+    if post.reg.apsr.z == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ADDS.W Z != (result == 0)"))
+    }
+}
+
+fn prop_adds_w_c(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let (_, expected, _) = add_with_carry_u32(pre.reg.r[rn], pre.reg.r[rm], false);
+    if post.reg.apsr.c == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ADDS.W C != AddWithCarry carry"))
+    }
+}
+
+fn prop_adds_w_v(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let (_, _, expected) = add_with_carry_u32(pre.reg.r[rn], pre.reg.r[rm], false);
+    if post.reg.apsr.v == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ADDS.W V != AddWithCarry overflow"))
+    }
+}
+
+fn prop_subs_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let (expected, _, _) = add_with_carry_u32(pre.reg.r[rn], !pre.reg.r[rm], true);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "SUBS.W Rd != AddWithCarry(Rn, !Rm, true).result",
+        ))
+    }
+}
+
+fn prop_subs_w_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let (r, _, _) = add_with_carry_u32(pre.reg.r[rn], !pre.reg.r[rm], true);
+    let expected = (r >> 31) != 0;
+    if post.reg.apsr.n == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("SUBS.W N != bit31(result)"))
+    }
+}
+
+fn prop_subs_w_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let (r, _, _) = add_with_carry_u32(pre.reg.r[rn], !pre.reg.r[rm], true);
+    let expected = r == 0;
+    if post.reg.apsr.z == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("SUBS.W Z != (result == 0)"))
+    }
+}
+
+fn prop_subs_w_c(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let (_, expected, _) = add_with_carry_u32(pre.reg.r[rn], !pre.reg.r[rm], true);
+    if post.reg.apsr.c == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("SUBS.W C != AddWithCarry carry"))
+    }
+}
+
+fn prop_subs_w_v(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let (_, _, expected) = add_with_carry_u32(pre.reg.r[rn], !pre.reg.r[rm], true);
+    if post.reg.apsr.v == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("SUBS.W V != AddWithCarry overflow"))
+    }
+}
+
+fn prop_arith_setflags_w_rn_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    if rd == rn {
+        return Ok(());
+    }
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ADDS.W/SUBS.W must not modify Rn (Rd != Rn)",
+        ))
+    }
+}
+
+fn prop_arith_setflags_w_rm_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rm = ops[2] as usize;
+    if rd == rm {
+        return Ok(());
+    }
+    if post.reg.r[rm] == pre.reg.r[rm] {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ADDS.W/SUBS.W must not modify Rm (Rd != Rm)",
+        ))
+    }
+}
+
+const ADDS_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rn + Rm (wrapping)",
+        check: PropertyCheck::Custom(prop_adds_w_result),
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: PropertyCheck::Custom(prop_adds_w_n),
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: PropertyCheck::Custom(prop_adds_w_z),
+    },
+    Property {
+        name: "C == unsigned_carry(Rn + Rm)",
+        check: PropertyCheck::Custom(prop_adds_w_c),
+    },
+    Property {
+        name: "V == signed_overflow(Rn + Rm)",
+        check: PropertyCheck::Custom(prop_adds_w_v),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_arith_setflags_w_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "Rm unchanged (unless Rd == Rm)",
+        check: PropertyCheck::Custom(prop_arith_setflags_w_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const SUBS_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rn - Rm (wrapping)",
+        check: PropertyCheck::Custom(prop_subs_w_result),
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: PropertyCheck::Custom(prop_subs_w_n),
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: PropertyCheck::Custom(prop_subs_w_z),
+    },
+    Property {
+        name: "C == !borrow(Rn - Rm)",
+        check: PropertyCheck::Custom(prop_subs_w_c),
+    },
+    Property {
+        name: "V == signed_overflow(Rn - Rm)",
+        check: PropertyCheck::Custom(prop_subs_w_v),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_arith_setflags_w_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "Rm unchanged (unless Rd == Rm)",
+        check: PropertyCheck::Custom(prop_arith_setflags_w_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const ADDS_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ADDS.W Rd, Rn, Rm (Thumb-32, S=1)",
+    encoding: Encoding {
+        base: 0x0000_EB10,
+        width: 4,
+        operand_fields: ADDS_SUBS_W_FIELDS,
+    },
+    operands: ADDS_SUBS_W_OPERANDS,
+    setup: setup_adds_subs_w,
+    execute: execute_thumb16,
+    properties: ADDS_W_PROPERTIES,
+};
+
+pub const SUBS_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "SUBS.W Rd, Rn, Rm (Thumb-32, S=1)",
+    encoding: Encoding {
+        base: 0x0000_EBB0,
+        width: 4,
+        operand_fields: ADDS_SUBS_W_FIELDS,
+    },
+    operands: ADDS_SUBS_W_OPERANDS,
+    setup: setup_adds_subs_w,
+    execute: execute_thumb16,
+    properties: SUBS_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
