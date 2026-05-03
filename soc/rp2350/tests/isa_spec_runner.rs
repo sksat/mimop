@@ -25,16 +25,17 @@ use essiun_core::isa_spec::spec_validator;
 use essiun_rp2350::cpu::state::CpuState;
 use essiun_rp2350::isa_spec::{
     ADCS, ADD_REG_HIGH, ADD_SP_IMM8, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ADDW, ADJUST_SP_ADD,
-    ADJUST_SP_SUB, ADR, ANDS, ASRS, ASRS_IMM5, B_COND, B_UNCOND, BICS, BL, BLX, BX, CBNZ, CBZ, CMN,
-    CMP_IMM8, CMP_REG, CMP_REG_HIGH, CPSID, CPSIE, DMB, DSB, EORS, ISB, LDM, LDR_IMM5, LDR_LITERAL,
-    LDR_REG, LDR_SP_IMM8, LDRB_IMM5, LDRB_REG, LDRH_IMM5, LDRH_REG, LDRSB_REG, LDRSH_REG, LSLS,
-    LSLS_IMM5, LSRS, LSRS_IMM5, MOV_REG_HIGH, MOVS_IMM8, MOVT, MOVW, MULS, MVNS, NOP, ORRS, POP,
-    POP_PC, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS,
-    RSBS, SBCS, SBFX, SDIV, SEV, STM, STM_BUS_PROPERTIES, STR_IMM5, STR_IMM5_BUS_PROPERTIES,
-    STR_REG, STR_REG_BUS_PROPERTIES, STR_SP_IMM8, STR_SP_IMM8_BUS_PROPERTIES, STRB_IMM5,
-    STRB_IMM5_BUS_PROPERTIES, STRB_REG, STRB_REG_BUS_PROPERTIES, STRH_IMM5,
-    STRH_IMM5_BUS_PROPERTIES, STRH_REG, STRH_REG_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3,
-    SUBW, SXTB, SXTH, TST, UBFX, UDIV, UXTB, UXTH, WFE, WFI, YIELD,
+    ADJUST_SP_SUB, ADR, ANDS, ASRS, ASRS_IMM5, B_COND, B_UNCOND, BFC, BFI, BICS, BL, BLX, BX, CBNZ,
+    CBZ, CMN, CMP_IMM8, CMP_REG, CMP_REG_HIGH, CPSID, CPSIE, DMB, DSB, EORS, ISB, LDM, LDR_IMM5,
+    LDR_LITERAL, LDR_REG, LDR_SP_IMM8, LDRB_IMM5, LDRB_REG, LDRH_IMM5, LDRH_REG, LDRSB_REG,
+    LDRSH_REG, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOV_REG_HIGH, MOVS_IMM8, MOVT, MOVW, MULS, MVNS,
+    NOP, ORRS, POP, POP_PC, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16,
+    REVSH, RORS, RSBS, SBCS, SBFX, SDIV, SEV, STM, STM_BUS_PROPERTIES, STR_IMM5,
+    STR_IMM5_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES, STR_SP_IMM8,
+    STR_SP_IMM8_BUS_PROPERTIES, STRB_IMM5, STRB_IMM5_BUS_PROPERTIES, STRB_REG,
+    STRB_REG_BUS_PROPERTIES, STRH_IMM5, STRH_IMM5_BUS_PROPERTIES, STRH_REG,
+    STRH_REG_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SUBW, SXTB, SXTH, TST, UBFX, UDIV,
+    UXTB, UXTH, WFE, WFI, YIELD,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
@@ -1217,4 +1218,28 @@ fn rp2350_sbfx_spec_validates() {
 fn rp2350_sbfx_runner_512_cases() {
     run_with(&SBFX, RunConfig { cases: 512 }, init_rp2350_state)
         .expect("SBFX should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_bfi_spec_validates() {
+    let errors = spec_validator::validate(&BFI);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_bfi_runner_512_cases() {
+    run_with(&BFI, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("BFI should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_bfc_spec_validates() {
+    let errors = spec_validator::validate(&BFC);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_bfc_runner_512_cases() {
+    run_with(&BFC, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("BFC should pass 512 random iterations");
 }

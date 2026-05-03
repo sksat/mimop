@@ -8204,6 +8204,299 @@ pub const SBFX: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: SBFX_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 83 — BFI / BFC (Thumb-32 bit-field insert/clear, M33-only)
+// ---------------------------------------------------------------------------
+//
+// M33-specific Thumb-32 bit-field insert/clear.
+//
+// Encoding:
+//   hw1 = 1111 0011 0110 Rn   (op5 = 10110, Rn = 15 → BFC; Rn ≠ 15 → BFI)
+//   hw2 = 0 imm3 Rd imm2 0 msb
+//   lsb = imm3 : imm2  (5 bits)
+//   width = msb - lsb + 1
+//
+// In u32 (hw2 << 16) | hw1:
+//   - Rn at [3:0]            (BFC: fixed 15; BFI: r0..=r12)
+//   - Rd at [27:24]
+//   - imm3 at [30:28]        (high 3 bits of lsb)
+//   - imm2 at [23:22]        (low 2 bits of lsb)
+//   - msb at [20:16]
+//
+// Bases (op5 = 10110 → bits 8 + 6 + 5 set, plus bit 9 always 1):
+//   BFI: 0x0000_F360
+//   BFC: 0x0000_F36F  (Rn = 15 baked in)
+//
+// Operand domain (msb >= lsb required by ARM ARM):
+//   lsb in 0..=15, msb in 16..=31  ⇒  width in 2..=32, lsb+width <= 32.
+//
+// Operations:
+//   BFI: Rd[lsb..lsb+width] := Rn[0..width]; other Rd bits preserved.
+//   BFC: Rd[lsb..lsb+width] := 0; other Rd bits preserved.
+// PC += 4. No flag updates.
+
+#[inline]
+fn bf_mask_at(lsb: u32, width: u32) -> u32 {
+    let low = if width == 32 {
+        u32::MAX
+    } else {
+        (1u32 << width) - 1
+    };
+    low << lsb
+}
+
+// ===== BFI =====
+
+const BFI_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "lsb",
+        bits: &[
+            BitRange { lsb: 28, width: 3 }, // imm3 (high 3 bits)
+            BitRange { lsb: 22, width: 2 }, // imm2 (low 2 bits)
+        ],
+    },
+    OperandField {
+        name: "msb",
+        bits: &[BitRange { lsb: 16, width: 5 }],
+    },
+];
+
+const BFI_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "lsb",
+        kind: OperandKind::Immediate { min: 0, max: 15 },
+    },
+    OperandDef {
+        name: "msb",
+        kind: OperandKind::Immediate { min: 16, max: 31 },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_bfi(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    // Seed Rd FIRST, then Rn — under Rd == Rn aliasing the Rn write
+    // wins and we get a single-source-of-truth value in the shared
+    // register. The spec property reads pre.r[rn] for the source, so
+    // aliasing is handled uniformly.
+    state.reg.r[rd] = ops[4] as u32;
+    state.reg.r[rn] = ops[5] as u32;
+}
+
+fn prop_bfi_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let lsb = ops[2] as u32;
+    let msb = ops[3] as u32;
+    let width = msb - lsb + 1;
+    let src = pre.reg.r[rn];
+    let dst = pre.reg.r[rd];
+    let mask = bf_mask_at(lsb, width);
+    let bits = ((src & bf_mask_at(0, width)) << lsb) & mask;
+    let expected = (dst & !mask) | bits;
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "BFI Rd[lsb..lsb+width] != Rn[0..width] (other bits preserved)",
+        ))
+    }
+}
+
+fn prop_bfi_rn_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    if rd == rn {
+        return Ok(());
+    }
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("BFI must not modify Rn (Rd != Rn)"))
+    }
+}
+
+const BFI_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd[lsb..lsb+width] == Rn[0..width], other bits preserved",
+        check: PropertyCheck::Custom(prop_bfi_result),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_bfi_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const BFI: InstructionSpec<CpuState> = InstructionSpec {
+    name: "BFI Rd, Rn, #lsb, #width (Thumb-32)",
+    encoding: Encoding {
+        base: 0x0000_F360,
+        width: 4,
+        operand_fields: BFI_FIELDS,
+    },
+    operands: BFI_OPERANDS,
+    setup: setup_bfi,
+    execute: execute_thumb16,
+    properties: BFI_PROPERTIES,
+};
+
+// ===== BFC =====
+
+const BFC_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "lsb",
+        bits: &[
+            BitRange { lsb: 28, width: 3 },
+            BitRange { lsb: 22, width: 2 },
+        ],
+    },
+    OperandField {
+        name: "msb",
+        bits: &[BitRange { lsb: 16, width: 5 }],
+    },
+];
+
+const BFC_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "lsb",
+        kind: OperandKind::Immediate { min: 0, max: 15 },
+    },
+    OperandDef {
+        name: "msb",
+        kind: OperandKind::Immediate { min: 16, max: 31 },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_bfc(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rd = ops[0] as usize;
+    state.reg.r[rd] = ops[3] as u32;
+}
+
+fn prop_bfc_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let lsb = ops[1] as u32;
+    let msb = ops[2] as u32;
+    let width = msb - lsb + 1;
+    let dst = pre.reg.r[rd];
+    let mask = bf_mask_at(lsb, width);
+    let expected = dst & !mask;
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "BFC Rd[lsb..lsb+width] != 0 (other bits preserved)",
+        ))
+    }
+}
+
+const BFC_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd[lsb..lsb+width] == 0, other bits preserved",
+        check: PropertyCheck::Custom(prop_bfc_result),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const BFC: InstructionSpec<CpuState> = InstructionSpec {
+    name: "BFC Rd, #lsb, #width (Thumb-32)",
+    encoding: Encoding {
+        base: 0x0000_F36F,
+        width: 4,
+        operand_fields: BFC_FIELDS,
+    },
+    operands: BFC_OPERANDS,
+    setup: setup_bfc,
+    execute: execute_thumb16,
+    properties: BFC_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
