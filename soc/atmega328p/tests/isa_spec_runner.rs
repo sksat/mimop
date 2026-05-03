@@ -37,9 +37,9 @@
 //! iteration decode `0x0000` and is caught by the 256-case runner test.
 
 use essiun_atmega328p::isa_spec::{
-    AVR_ADC, AVR_ADD, AVR_AND, AVR_ASR, AVR_BREAK, AVR_COM, AVR_CP, AVR_CPC, AVR_DEC, AVR_EOR,
-    AVR_INC, AVR_LSR, AVR_MOV, AVR_NEG, AVR_NOP, AVR_OR, AVR_ROR, AVR_SBC, AVR_SLEEP, AVR_SUB,
-    AVR_SWAP, AVR_WDR, AvrTestState,
+    AVR_ADC, AVR_ADD, AVR_AND, AVR_ANDI, AVR_ASR, AVR_BREAK, AVR_COM, AVR_CP, AVR_CPC, AVR_CPI,
+    AVR_DEC, AVR_EOR, AVR_INC, AVR_LDI, AVR_LSR, AVR_MOV, AVR_NEG, AVR_NOP, AVR_OR, AVR_ORI,
+    AVR_ROR, AVR_SBC, AVR_SBCI, AVR_SLEEP, AVR_SUB, AVR_SUBI, AVR_SWAP, AVR_WDR, AvrTestState,
 };
 use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::{BitRange, OperandField, spec_validator};
@@ -600,4 +600,156 @@ fn avr_ror_runner_512_cases() {
     // substantial pre-state C coverage on the rotate-through-carry.
     run_with(&AVR_ROR, RunConfig { cases: 512 }, AvrTestState::new)
         .expect("AVR_ROR should pass 512 random iterations");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 31 — AVR immediate-form Rd,K family (LDI/ANDI/ORI/CPI/
+// SUBI/SBCI)
+// ---------------------------------------------------------------------------
+//
+// All six restrict Rd to r16..r31 via 4-bit-encoded `d_raw` (=Rd-16).
+// SBCI gets 512 cases for the 4 init_CZ polarity sweep × 128 sample
+// pairs; the rest get 256.
+
+#[test]
+fn avr_ldi_spec_validates() {
+    let errors = spec_validator::validate(&AVR_LDI);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_ldi_runner_256_cases() {
+    run_with(&AVR_LDI, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_LDI should pass 256 random iterations");
+}
+
+/// LDI must preserve every SREG bit. Default state has SREG=0; seed each
+/// flag individually to detect a bug that flips the wrong bit.
+#[test]
+fn avr_ldi_preserves_all_sreg_flags() {
+    use essiun_atmega328p::cpu::state::{
+        SREG_C, SREG_H, SREG_I, SREG_N, SREG_S, SREG_T, SREG_V, SREG_Z,
+    };
+    for flag in [
+        SREG_C, SREG_Z, SREG_N, SREG_V, SREG_S, SREG_H, SREG_T, SREG_I,
+    ] {
+        let init = move || {
+            let mut s = AvrTestState::new();
+            s.cpu.set_flag(flag, true);
+            s
+        };
+        run_with(&AVR_LDI, RunConfig { cases: 32 }, init).unwrap_or_else(|e| {
+            panic!(
+                "AVR_LDI failed with only SREG bit {} set: {} ({})",
+                flag, e.property_name, e.detail
+            )
+        });
+    }
+}
+
+#[test]
+fn avr_andi_spec_validates() {
+    let errors = spec_validator::validate(&AVR_ANDI);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_andi_runner_256_cases() {
+    run_with(&AVR_ANDI, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_ANDI should pass 256 random iterations");
+}
+
+/// ANDI/ORI preserve C and H regardless of initial state. Sweep both
+/// polarities so the unchanged checks aren't masked by the default
+/// zero-SREG.
+#[test]
+fn avr_andi_ori_preserve_c_and_h_from_arbitrary_initial_flags() {
+    use essiun_atmega328p::cpu::state::{SREG_C, SREG_H};
+    for spec in [&AVR_ANDI, &AVR_ORI] {
+        for (c_init, h_init) in [(false, false), (false, true), (true, false), (true, true)] {
+            let init = move || {
+                let mut s = AvrTestState::new();
+                s.cpu.set_flag(SREG_C, c_init);
+                s.cpu.set_flag(SREG_H, h_init);
+                s
+            };
+            run_with(spec, RunConfig { cases: 64 }, init).unwrap_or_else(|e| {
+                panic!(
+                    "{} failed with init (C={}, H={}): {} ({})",
+                    spec.name, c_init, h_init, e.property_name, e.detail
+                )
+            });
+        }
+    }
+}
+
+#[test]
+fn avr_ori_spec_validates() {
+    let errors = spec_validator::validate(&AVR_ORI);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_ori_runner_256_cases() {
+    run_with(&AVR_ORI, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_ORI should pass 256 random iterations");
+}
+
+#[test]
+fn avr_cpi_spec_validates() {
+    let errors = spec_validator::validate(&AVR_CPI);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_cpi_runner_256_cases() {
+    run_with(&AVR_CPI, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_CPI should pass 256 random iterations");
+}
+
+/// CPI preserves T and I regardless of initial state. Sweep polarities.
+#[test]
+fn avr_cpi_preserves_t_and_i_from_arbitrary_initial_flags() {
+    use essiun_atmega328p::cpu::state::{SREG_I, SREG_T};
+    for (t_init, i_init) in [(false, false), (false, true), (true, false), (true, true)] {
+        let init = move || {
+            let mut s = AvrTestState::new();
+            s.cpu.set_flag(SREG_T, t_init);
+            s.cpu.set_flag(SREG_I, i_init);
+            s
+        };
+        run_with(&AVR_CPI, RunConfig { cases: 64 }, init).unwrap_or_else(|e| {
+            panic!(
+                "AVR_CPI failed with init (T={}, I={}): {} ({})",
+                t_init, i_init, e.property_name, e.detail
+            )
+        });
+    }
+}
+
+#[test]
+fn avr_subi_spec_validates() {
+    let errors = spec_validator::validate(&AVR_SUBI);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_subi_runner_256_cases() {
+    run_with(&AVR_SUBI, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_SUBI should pass 256 random iterations");
+}
+
+#[test]
+fn avr_sbci_spec_validates() {
+    let errors = spec_validator::validate(&AVR_SBCI);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_sbci_runner_512_cases() {
+    // 4 init_CZ polarities × 128 register/K samples → 512 cases give
+    // substantial polarity coverage on both pre.C (sub-with-borrow input)
+    // and pre.Z (the "Z preserved when result == 0" semantics).
+    run_with(&AVR_SBCI, RunConfig { cases: 512 }, AvrTestState::new)
+        .expect("AVR_SBCI should pass 512 random iterations");
 }

@@ -45,6 +45,7 @@ pub(super) use crate::cpu::state::{
 
 mod arith;
 mod compare;
+mod imm;
 mod logic;
 mod mov;
 mod system;
@@ -52,6 +53,7 @@ mod unary;
 
 pub use arith::*;
 pub use compare::*;
+pub use imm::*;
 pub use logic::*;
 pub use mov::*;
 pub use system::*;
@@ -545,3 +547,157 @@ macro_rules! avr_rd_with_c_spec {
     };
 }
 pub(super) use avr_rd_with_c_spec;
+
+// ---------------------------------------------------------------------------
+// Immediate-form (Rd, K) family — encoding `oooo_KKKK_dddd_KKKK`
+// ---------------------------------------------------------------------------
+//
+// Six instructions share this layout: LDI, SUBI, SBCI, ORI, ANDI, CPI.
+// The destination register is restricted to r16..r31 (the ATmega328P's
+// "high" half), encoded as a 4-bit raw value `d_raw = d - 16` in
+// bits[7:4]. The 8-bit immediate K is split: K[7:4] in bits[11:8] and
+// K[3:0] in bits[3:0].
+//
+// Operand convention used here:
+//   `ops[0]` is the *encoded* `d_raw` value (0..15). The setup helper
+//   translates this to the actual register `r[d_raw + 16]`. Property
+//   closures reach the register via the [`imm_d_reg`] helper. We can't
+//   use `OperandKind::Register { max: 31 }` because spec_validator
+//   enforces `max <= 2^field_width - 1` and the field is only 4 bits.
+//   For the same reason `PropertyCheck::RegEq { reg_op }` doesn't fit
+//   directly, so register-result checks use `Custom`. Flag checks use
+//   the typed `FlagEq` / `FlagUnchanged` variants normally.
+
+/// Encoded fields for AVR Rd,K immediate specs: `d_raw` at bits[7:4],
+/// `K` split across bits[11:8] (K[7:4]) and bits[3:0] (K[3:0]).
+pub(super) const AVR_IMM_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "d_raw",
+        bits: &[BitRange { lsb: 4, width: 4 }],
+    },
+    OperandField {
+        name: "K",
+        bits: &[
+            BitRange { lsb: 8, width: 4 }, // K[7:4]
+            BitRange { lsb: 0, width: 4 }, // K[3:0]
+        ],
+    },
+];
+
+/// Operand layout `[d_raw, K, init_Rd]` for LDI/SUBI/ORI/ANDI/CPI.
+pub(super) const AVR_IMM_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d_raw",
+        kind: OperandKind::Immediate { min: 0, max: 15 },
+    },
+    OperandDef {
+        name: "K",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+/// Operand layout `[d_raw, K, init_Rd, init_CZ]` for SBCI. `init_CZ` bits
+/// seed (C, Z) independently in 4 polarities (matches ADC/SBC/CPC).
+pub(super) const AVR_IMM_CARRY_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d_raw",
+        kind: OperandKind::Immediate { min: 0, max: 15 },
+    },
+    OperandDef {
+        name: "K",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_CZ",
+        kind: OperandKind::Immediate { min: 0, max: 0x3 },
+    },
+];
+
+/// Translate the encoded `d_raw` operand to the actual register index
+/// (`d_raw + 16`). Used by Custom property helpers to access pre/post
+/// register state.
+#[inline]
+pub(super) fn imm_d_reg(ops: &[u64]) -> usize {
+    (ops[0] as usize) + 16
+}
+
+pub(super) fn avr_setup_imm_inner(state: &mut AvrTestState, ops: &[u64], base: u16) {
+    let d_raw = ops[0] as u16 & 0x0F;
+    let k = ops[1] as u16 & 0xFF;
+    let init_rd = ops[2] as u8;
+
+    let word: u16 = base | (d_raw << 4) | ((k & 0xF0) << 4) | (k & 0x0F);
+    state.flash[0..2].copy_from_slice(&word.to_le_bytes());
+    state.cpu.pc = 0;
+    state.cpu.r[(d_raw as usize) + 16] = init_rd;
+}
+
+/// Const-generic setup for AVR Rd,K specs without carry dependency.
+pub(super) fn setup_avr_imm<const BASE: u16>(
+    state: &mut AvrTestState,
+    _bus: &mut MockBus,
+    ops: &[u64],
+) {
+    avr_setup_imm_inner(state, ops, BASE);
+}
+
+/// Const-generic setup for AVR Rd,K specs that read pre-state SREG.C
+/// (currently only SBCI). Seeds C and Z from the 2-bit `init_CZ` env
+/// operand after the common Rd,K init.
+pub(super) fn setup_avr_imm_with_cz<const BASE: u16>(
+    state: &mut AvrTestState,
+    _bus: &mut MockBus,
+    ops: &[u64],
+) {
+    avr_setup_imm_inner(state, ops, BASE);
+    state.cpu.set_flag(SREG_C, ops[3] & 0x1 != 0);
+    state.cpu.set_flag(SREG_Z, ops[3] & 0x2 != 0);
+}
+
+/// Build an AVR Rd,K spec without pre-state flag dependency
+/// (LDI / SUBI / ORI / ANDI / CPI).
+macro_rules! avr_imm_spec {
+    ($name:ident, $display:expr, $base:literal, $properties:ident) => {
+        pub const $name: InstructionSpec<AvrTestState> = InstructionSpec {
+            name: $display,
+            encoding: Encoding {
+                base: $base as u32,
+                width: 2,
+                operand_fields: AVR_IMM_FIELDS,
+            },
+            operands: AVR_IMM_OPERANDS,
+            setup: setup_avr_imm::<$base>,
+            execute: avr_execute_rd_rr,
+            properties: $properties,
+        };
+    };
+}
+pub(super) use avr_imm_spec;
+
+/// Build an AVR Rd,K spec that reads pre-state SREG.C and Z (currently
+/// only SBCI). Adds the `init_CZ` env operand.
+macro_rules! avr_imm_with_cz_spec {
+    ($name:ident, $display:expr, $base:literal, $properties:ident) => {
+        pub const $name: InstructionSpec<AvrTestState> = InstructionSpec {
+            name: $display,
+            encoding: Encoding {
+                base: $base as u32,
+                width: 2,
+                operand_fields: AVR_IMM_FIELDS,
+            },
+            operands: AVR_IMM_CARRY_OPERANDS,
+            setup: setup_avr_imm_with_cz::<$base>,
+            execute: avr_execute_rd_rr,
+            properties: $properties,
+        };
+    };
+}
+pub(super) use avr_imm_with_cz_spec;
