@@ -24,11 +24,12 @@
 use essiun_core::isa_spec::spec_validator;
 use essiun_rp2350::cpu::state::CpuState;
 use essiun_rp2350::isa_spec::{
-    ADCS, ADD_REG_HIGH, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ANDS, ASRS, B_COND, B_UNCOND, BICS, BL,
-    BLX, BX, CMP_IMM8, CMP_REG, CMP_REG_HIGH, CPSID, CPSIE, DMB, DSB, EORS, ISB, LDM, LSLS, LSRS,
-    MOV_REG_HIGH, MOVS_IMM8, MULS, MVNS, NOP, ORRS, POP, POP_PC, PUSH, PUSH_BUS_PROPERTIES,
-    PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS, SBCS, SEV, STM, STM_BUS_PROPERTIES,
-    SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SXTB, SXTH, TST, UXTB, UXTH, WFE, YIELD,
+    ADCS, ADD_REG_HIGH, ADD_SP_IMM8, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ADJUST_SP_ADD, ADJUST_SP_SUB,
+    ADR, ANDS, ASRS, B_COND, B_UNCOND, BICS, BL, BLX, BX, CMP_IMM8, CMP_REG, CMP_REG_HIGH, CPSID,
+    CPSIE, DMB, DSB, EORS, ISB, LDM, LSLS, LSRS, MOV_REG_HIGH, MOVS_IMM8, MULS, MVNS, NOP, ORRS,
+    POP, POP_PC, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH,
+    RORS, SBCS, SEV, STM, STM_BUS_PROPERTIES, STR_SP_IMM8, STR_SP_IMM8_BUS_PROPERTIES, SUBS_IMM3,
+    SUBS_IMM8, SUBS_REG3, SXTB, SXTH, TST, UXTB, UXTH, WFE, YIELD,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
@@ -732,4 +733,69 @@ fn rp2350_mov_reg_high_spec_validates() {
 fn rp2350_mov_reg_high_runner_256_cases() {
     run_with(&MOV_REG_HIGH, RunConfig { cases: 256 }, init_rp2350_state)
         .expect("MOV_REG_HIGH should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_adr_spec_validates() {
+    let errors = spec_validator::validate(&ADR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_adr_runner_256_cases() {
+    run_with(&ADR, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("ADR should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_add_sp_imm8_spec_validates() {
+    let errors = spec_validator::validate(&ADD_SP_IMM8);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_add_sp_imm8_runner_256_cases() {
+    run_with(&ADD_SP_IMM8, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("ADD_SP_IMM8 should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_adjust_sp_add_spec_validates() {
+    let errors = spec_validator::validate(&ADJUST_SP_ADD);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_adjust_sp_add_runner_256_cases() {
+    run_with(&ADJUST_SP_ADD, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("ADJUST_SP_ADD should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_adjust_sp_sub_spec_validates() {
+    let errors = spec_validator::validate(&ADJUST_SP_SUB);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_adjust_sp_sub_runner_256_cases() {
+    run_with(&ADJUST_SP_SUB, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("ADJUST_SP_SUB should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_str_sp_imm8_spec_validates() {
+    let errors = spec_validator::validate(&STR_SP_IMM8);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_str_sp_imm8_runner_256_cases() {
+    run_with_bus(
+        &STR_SP_IMM8,
+        STR_SP_IMM8_BUS_PROPERTIES,
+        RunConfig { cases: 256 },
+        init_rp2350_state,
+    )
+    .expect("STR_SP_IMM8 should pass 256 random iterations");
 }
