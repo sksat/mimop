@@ -34,7 +34,7 @@ use super::*;
 
 /// LD result: `post.r[d] == pre.sram_window[(addr_used - base)]` where
 /// `addr_used` differs per addressing mode.
-fn check_ld_result(
+pub(super) fn check_ld_result(
     pre: &AvrTestState,
     post: &AvrTestState,
     ops: &[u64],
@@ -55,7 +55,7 @@ fn check_ld_result(
 
 /// ST result: `post.sram_window[(addr_used - base)] == pre.r[r]`. Other
 /// SRAM bytes must be unchanged.
-fn check_st_result(
+pub(super) fn check_st_result(
     pre: &AvrTestState,
     post: &AvrTestState,
     ops: &[u64],
@@ -274,7 +274,7 @@ fn prop_stx_x_unchanged(
     }
 }
 
-fn prop_stx_rr_unchanged(
+pub(super) fn prop_stx_rr_unchanged(
     pre: &AvrTestState,
     post: &AvrTestState,
     ops: &[u64],

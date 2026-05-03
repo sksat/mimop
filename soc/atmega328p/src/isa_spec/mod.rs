@@ -51,6 +51,7 @@ mod ldst;
 mod logic;
 mod mov;
 mod skip;
+mod stack;
 mod system;
 mod unary;
 mod widearith;
@@ -63,6 +64,7 @@ pub use ldst::*;
 pub use logic::*;
 pub use mov::*;
 pub use skip::*;
+pub use stack::*;
 pub use system::*;
 pub use unary::*;
 pub use widearith::*;
@@ -1682,3 +1684,83 @@ macro_rules! avr_lds_spec {
     };
 }
 pub(super) use avr_lds_spec;
+
+// ---------------------------------------------------------------------------
+// PUSH / POP — stack manipulation with SP auto-update
+// ---------------------------------------------------------------------------
+//
+// PUSH Rr  (0x920F | r<<4):  MEM[SP] ← Rr; SP ← SP − 1
+// POP  Rd  (0x900F | d<<4):  SP ← SP + 1; Rd ← MEM[SP]
+//
+// First specs to mutate SP. The shared
+// [`prop_avr_skip_sp_unchanged`] property therefore *cannot* be reused
+// — these specs verify SP changed by exactly ±1. Reuses the
+// `sram_window` fixture and pointer-aware execute adapter.
+
+/// Operand layout for PUSH/POP: `[reg, sp_offset, init_mem_seed, init_Rd]`.
+/// `reg` is full 0..=31 — no pointer aliasing (PUSH/POP don't use the
+/// pointer pairs for addressing). `sp_offset` ∈ 0..=126 places pre.SP
+/// inside the sram_window such that:
+///   - PUSH writes at pre.SP = base + sp_offset (in window).
+///   - POP reads at pre.SP + 1 = base + sp_offset + 1 (≤ base + 127, in window).
+pub(super) const AVR_STACK_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "sp_offset",
+        kind: OperandKind::Immediate { min: 0, max: 126 },
+    },
+    OperandDef {
+        name: "init_mem_seed",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+pub(super) fn avr_setup_stack_inner(state: &mut AvrTestState, ops: &[u64], base: u16) {
+    let reg = ops[0] as u16 & 0x1F;
+    let sp_offset = ops[1] as u16;
+    let init_mem = ops[2] as u8;
+    let init_reg = ops[3] as u8;
+
+    let word: u16 = base | (reg << 4);
+    state.flash[0..2].copy_from_slice(&word.to_le_bytes());
+    state.cpu.pc = 0;
+    state.cpu.r[reg as usize] = init_reg;
+    state.cpu.sp = state.sram_window_base + sp_offset;
+
+    for (i, slot) in state.sram_window.iter_mut().enumerate() {
+        *slot = init_mem.wrapping_add(i as u8);
+    }
+}
+
+pub(super) fn setup_avr_stack<const BASE: u16>(
+    state: &mut AvrTestState,
+    _bus: &mut MockBus,
+    ops: &[u64],
+) {
+    avr_setup_stack_inner(state, ops, BASE);
+}
+
+macro_rules! avr_stack_spec {
+    ($name:ident, $display:expr, $base:literal, $properties:ident) => {
+        pub const $name: InstructionSpec<AvrTestState> = InstructionSpec {
+            name: $display,
+            encoding: Encoding {
+                base: $base as u32,
+                width: 2,
+                operand_fields: AVR_PTR_FIELDS,
+            },
+            operands: AVR_STACK_OPERANDS,
+            setup: setup_avr_stack::<$base>,
+            execute: avr_execute_pointer,
+            properties: $properties,
+        };
+    };
+}
+pub(super) use avr_stack_spec;
