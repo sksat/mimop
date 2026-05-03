@@ -953,7 +953,345 @@ pub const AVR_MULSU: InstructionSpec<AvrTestState> = InstructionSpec {
         operand_fields: AVR_MULSU_FIELDS,
     },
     operands: AVR_MULSU_OPERANDS,
-    setup: setup_avr_mulsu,
+    setup: setup_avr_mulsu_family::<0x0300>,
     execute: avr_execute_rd_rr,
     properties: AVR_MULSU_PROPERTIES,
+};
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 60 — AVR FMUL / FMULS / FMULSU (fractional × 3 variants)
+// ---------------------------------------------------------------------------
+//
+// Encodings (all share the 0x0300 family):
+//   FMUL    Rd, Rr  (0x0308)  unsigned fractional   (Q1.7 × Q1.7 → Q1.15)
+//   FMULS   Rd, Rr  (0x0380)  signed × signed fractional
+//   FMULSU  Rd, Rr  (0x0388)  signed × unsigned fractional
+//
+// Same operand layout as MULSU: 3-bit `d_raw`/`r_raw` mapping to
+// R16..R23. Result lands in R1:R0 after a 1-bit left shift of the
+// underlying multiplication. C is set to bit 15 of the *pre-shift*
+// product (= the bit that would have been bit 16 after the shift).
+// Z is computed on the *post-shift* result (= R1:R0).
+//
+// All three reuse `setup_avr_mulsu_family<BASE>` with their own base.
+
+// =============================== FMUL ===============================
+//
+// (u8 × u8) << 1, all in u16 arithmetic.
+
+fn fmul_unshifted(pre: &AvrTestState, ops: &[u64]) -> u16 {
+    let d = mulsu_d_reg(ops);
+    let r = mulsu_r_reg(ops);
+    (pre.cpu.r[d] as u16).wrapping_mul(pre.cpu.r[r] as u16)
+}
+
+fn prop_fmul_r0(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let shifted = fmul_unshifted(pre, ops).wrapping_shl(1);
+    if post.cpu.r[0] == shifted as u8 {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "FMUL r0: expected {:#04X}, got {:#04X}",
+            shifted as u8, post.cpu.r[0]
+        )))
+    }
+}
+
+fn prop_fmul_r1(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let shifted = fmul_unshifted(pre, ops).wrapping_shl(1);
+    if post.cpu.r[1] == (shifted >> 8) as u8 {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "FMUL r1: expected {:#04X}, got {:#04X}",
+            (shifted >> 8) as u8,
+            post.cpu.r[1]
+        )))
+    }
+}
+
+const AVR_FMUL_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "r0 == low byte of (Rd * Rr) << 1",
+        check: PropertyCheck::Custom(prop_fmul_r0),
+    },
+    Property {
+        name: "r1 == high byte of (Rd * Rr) << 1",
+        check: PropertyCheck::Custom(prop_fmul_r1),
+    },
+    Property {
+        name: "C == bit 15 of pre-shift product",
+        check: PropertyCheck::FlagEq {
+            flag: SREG_C,
+            expected: |pre: &AvrTestState, ops: &[u64]| fmul_unshifted(pre, ops) & 0x8000 != 0,
+        },
+    },
+    Property {
+        name: "Z == (post-shift result == 0)",
+        check: PropertyCheck::FlagEq {
+            flag: SREG_Z,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                fmul_unshifted(pre, ops).wrapping_shl(1) == 0
+            },
+        },
+    },
+    Property {
+        name: "N flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_N),
+    },
+    Property {
+        name: "V flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_V),
+    },
+    Property {
+        name: "S flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_S),
+    },
+    Property {
+        name: "H flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_H),
+    },
+    Property {
+        name: "T flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_T),
+    },
+    Property {
+        name: "I flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_I),
+    },
+    Property {
+        name: "all GPRs except R0/R1 unchanged",
+        check: PropertyCheck::Custom(prop_mulsu_other_regs_unchanged),
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+pub const AVR_FMUL: InstructionSpec<AvrTestState> = InstructionSpec {
+    name: "AVR FMUL Rd, Rr",
+    encoding: Encoding {
+        base: 0x0000_0308,
+        width: 2,
+        operand_fields: AVR_MULSU_FIELDS,
+    },
+    operands: AVR_MULSU_OPERANDS,
+    setup: setup_avr_mulsu_family::<0x0308>,
+    execute: avr_execute_rd_rr,
+    properties: AVR_FMUL_PROPERTIES,
+};
+
+// =============================== FMULS ===============================
+//
+// (i8 × i8) << 1, signed-extended to i16 then back to u16 for storage.
+
+fn fmuls_unshifted(pre: &AvrTestState, ops: &[u64]) -> u16 {
+    let d = mulsu_d_reg(ops);
+    let r = mulsu_r_reg(ops);
+    (pre.cpu.r[d] as i8 as i16).wrapping_mul(pre.cpu.r[r] as i8 as i16) as u16
+}
+
+fn prop_fmuls_r0(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let shifted = fmuls_unshifted(pre, ops).wrapping_shl(1);
+    if post.cpu.r[0] == shifted as u8 {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "FMULS r0: expected {:#04X}, got {:#04X}",
+            shifted as u8, post.cpu.r[0]
+        )))
+    }
+}
+
+fn prop_fmuls_r1(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let shifted = fmuls_unshifted(pre, ops).wrapping_shl(1);
+    if post.cpu.r[1] == (shifted >> 8) as u8 {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "FMULS r1: expected {:#04X}, got {:#04X}",
+            (shifted >> 8) as u8,
+            post.cpu.r[1]
+        )))
+    }
+}
+
+const AVR_FMULS_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "r0 == low byte of (i8(Rd) * i8(Rr)) << 1",
+        check: PropertyCheck::Custom(prop_fmuls_r0),
+    },
+    Property {
+        name: "r1 == high byte of (i8(Rd) * i8(Rr)) << 1",
+        check: PropertyCheck::Custom(prop_fmuls_r1),
+    },
+    Property {
+        name: "C == bit 15 of pre-shift product",
+        check: PropertyCheck::FlagEq {
+            flag: SREG_C,
+            expected: |pre: &AvrTestState, ops: &[u64]| fmuls_unshifted(pre, ops) & 0x8000 != 0,
+        },
+    },
+    Property {
+        name: "Z == (post-shift result == 0)",
+        check: PropertyCheck::FlagEq {
+            flag: SREG_Z,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                fmuls_unshifted(pre, ops).wrapping_shl(1) == 0
+            },
+        },
+    },
+    Property {
+        name: "N flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_N),
+    },
+    Property {
+        name: "V flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_V),
+    },
+    Property {
+        name: "S flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_S),
+    },
+    Property {
+        name: "H flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_H),
+    },
+    Property {
+        name: "T flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_T),
+    },
+    Property {
+        name: "I flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_I),
+    },
+    Property {
+        name: "all GPRs except R0/R1 unchanged",
+        check: PropertyCheck::Custom(prop_mulsu_other_regs_unchanged),
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+pub const AVR_FMULS: InstructionSpec<AvrTestState> = InstructionSpec {
+    name: "AVR FMULS Rd, Rr",
+    encoding: Encoding {
+        base: 0x0000_0380,
+        width: 2,
+        operand_fields: AVR_MULSU_FIELDS,
+    },
+    operands: AVR_MULSU_OPERANDS,
+    setup: setup_avr_mulsu_family::<0x0380>,
+    execute: avr_execute_rd_rr,
+    properties: AVR_FMULS_PROPERTIES,
+};
+
+// =============================== FMULSU ===============================
+//
+// (i8 × u8) << 1, mixed-sign fractional.
+
+fn fmulsu_unshifted(pre: &AvrTestState, ops: &[u64]) -> u16 {
+    let d = mulsu_d_reg(ops);
+    let r = mulsu_r_reg(ops);
+    (pre.cpu.r[d] as i8 as i16).wrapping_mul(pre.cpu.r[r] as i16) as u16
+}
+
+fn prop_fmulsu_r0(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let shifted = fmulsu_unshifted(pre, ops).wrapping_shl(1);
+    if post.cpu.r[0] == shifted as u8 {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "FMULSU r0: expected {:#04X}, got {:#04X}",
+            shifted as u8, post.cpu.r[0]
+        )))
+    }
+}
+
+fn prop_fmulsu_r1(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let shifted = fmulsu_unshifted(pre, ops).wrapping_shl(1);
+    if post.cpu.r[1] == (shifted >> 8) as u8 {
+        Ok(())
+    } else {
+        Err(PropFailure::new_owned(format!(
+            "FMULSU r1: expected {:#04X}, got {:#04X}",
+            (shifted >> 8) as u8,
+            post.cpu.r[1]
+        )))
+    }
+}
+
+const AVR_FMULSU_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "r0 == low byte of (i8(Rd) * u8(Rr)) << 1",
+        check: PropertyCheck::Custom(prop_fmulsu_r0),
+    },
+    Property {
+        name: "r1 == high byte of (i8(Rd) * u8(Rr)) << 1",
+        check: PropertyCheck::Custom(prop_fmulsu_r1),
+    },
+    Property {
+        name: "C == bit 15 of pre-shift product",
+        check: PropertyCheck::FlagEq {
+            flag: SREG_C,
+            expected: |pre: &AvrTestState, ops: &[u64]| fmulsu_unshifted(pre, ops) & 0x8000 != 0,
+        },
+    },
+    Property {
+        name: "Z == (post-shift result == 0)",
+        check: PropertyCheck::FlagEq {
+            flag: SREG_Z,
+            expected: |pre: &AvrTestState, ops: &[u64]| {
+                fmulsu_unshifted(pre, ops).wrapping_shl(1) == 0
+            },
+        },
+    },
+    Property {
+        name: "N flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_N),
+    },
+    Property {
+        name: "V flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_V),
+    },
+    Property {
+        name: "S flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_S),
+    },
+    Property {
+        name: "H flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_H),
+    },
+    Property {
+        name: "T flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_T),
+    },
+    Property {
+        name: "I flag unchanged",
+        check: PropertyCheck::FlagUnchanged(SREG_I),
+    },
+    Property {
+        name: "all GPRs except R0/R1 unchanged",
+        check: PropertyCheck::Custom(prop_mulsu_other_regs_unchanged),
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+pub const AVR_FMULSU: InstructionSpec<AvrTestState> = InstructionSpec {
+    name: "AVR FMULSU Rd, Rr",
+    encoding: Encoding {
+        base: 0x0000_0388,
+        width: 2,
+        operand_fields: AVR_MULSU_FIELDS,
+    },
+    operands: AVR_MULSU_OPERANDS,
+    setup: setup_avr_mulsu_family::<0x0388>,
+    execute: avr_execute_rd_rr,
+    properties: AVR_FMULSU_PROPERTIES,
 };

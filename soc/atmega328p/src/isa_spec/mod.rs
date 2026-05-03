@@ -375,13 +375,21 @@ pub(super) fn mulsu_r_reg(ops: &[u64]) -> usize {
     (ops[1] as usize) + 16
 }
 
-pub(super) fn setup_avr_mulsu(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+/// Const-generic setup for the 0x03xx family (MULSU / FMUL / FMULS /
+/// FMULSU). All four share the 3-bit `d_raw` / `r_raw` operand layout
+/// and the R16..R23 register mapping; only the encoding `BASE` and
+/// the executor-side multiplication semantics differ.
+pub(super) fn setup_avr_mulsu_family<const BASE: u16>(
+    state: &mut AvrTestState,
+    _bus: &mut MockBus,
+    ops: &[u64],
+) {
     let d_raw = ops[0] as u16 & 0x07;
     let r_raw = ops[1] as u16 & 0x07;
     let init_rd = ops[2] as u8;
     let init_rr = ops[3] as u8;
 
-    let word: u16 = 0x0300 | (d_raw << 4) | r_raw;
+    let word: u16 = BASE | (d_raw << 4) | r_raw;
     state.flash[0..2].copy_from_slice(&word.to_le_bytes());
     state.cpu.pc = 0;
     state.cpu.r[(d_raw as usize) + 16] = init_rd;

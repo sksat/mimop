@@ -162,6 +162,45 @@ pub fn execute<Ctx>(
             ok(2)
         }
 
+        DecodedInsn::Fmul { d, r } => {
+            // Fractional unsigned 8 × 8 → 16-bit, then shift left by 1
+            // (Q1.7 × Q1.7 → Q1.15). C ← bit 15 of pre-shift product;
+            // Z ← (post-shift result == 0).
+            let unshifted = (cpu.r[d as usize] as u16).wrapping_mul(cpu.r[r as usize] as u16);
+            let shifted = unshifted.wrapping_shl(1);
+            cpu.r[0] = shifted as u8;
+            cpu.r[1] = (shifted >> 8) as u8;
+            cpu.set_flag(SREG_C, unshifted & 0x8000 != 0);
+            cpu.set_flag(SREG_Z, shifted == 0);
+            ok(2)
+        }
+
+        DecodedInsn::Fmuls { d, r } => {
+            // Fractional signed 8 × 8 → 16-bit, then shift left by 1.
+            let rd_signed = cpu.r[d as usize] as i8 as i16;
+            let rr_signed = cpu.r[r as usize] as i8 as i16;
+            let unshifted = rd_signed.wrapping_mul(rr_signed) as u16;
+            let shifted = unshifted.wrapping_shl(1);
+            cpu.r[0] = shifted as u8;
+            cpu.r[1] = (shifted >> 8) as u8;
+            cpu.set_flag(SREG_C, unshifted & 0x8000 != 0);
+            cpu.set_flag(SREG_Z, shifted == 0);
+            ok(2)
+        }
+
+        DecodedInsn::Fmulsu { d, r } => {
+            // Fractional signed × unsigned 8 × 8, then shift left by 1.
+            let rd_signed = cpu.r[d as usize] as i8 as i16;
+            let rr_unsigned = cpu.r[r as usize] as i16;
+            let unshifted = rd_signed.wrapping_mul(rr_unsigned) as u16;
+            let shifted = unshifted.wrapping_shl(1);
+            cpu.r[0] = shifted as u8;
+            cpu.r[1] = (shifted >> 8) as u8;
+            cpu.set_flag(SREG_C, unshifted & 0x8000 != 0);
+            cpu.set_flag(SREG_Z, shifted == 0);
+            ok(2)
+        }
+
         DecodedInsn::Subi { d, k } => {
             let rd = cpu.r[d as usize];
             let result = rd.wrapping_sub(k);

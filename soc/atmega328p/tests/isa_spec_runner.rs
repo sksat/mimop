@@ -39,14 +39,14 @@
 use essiun_atmega328p::isa_spec::{
     AVR_ADC, AVR_ADD, AVR_ADIW, AVR_AND, AVR_ANDI, AVR_ASR, AVR_BCLR, AVR_BLD, AVR_BRBC, AVR_BRBS,
     AVR_BREAK, AVR_BSET, AVR_BST, AVR_CALL, AVR_CBI, AVR_COM, AVR_CP, AVR_CPC, AVR_CPI, AVR_CPSE,
-    AVR_DEC, AVR_EOR, AVR_ICALL, AVR_IJMP, AVR_IN, AVR_INC, AVR_JMP, AVR_LD_X, AVR_LD_X_DEC,
-    AVR_LD_X_INC, AVR_LD_Y_DEC, AVR_LD_Y_INC, AVR_LD_Z_DEC, AVR_LD_Z_INC, AVR_LDD_Y, AVR_LDD_Z,
-    AVR_LDI, AVR_LDS, AVR_LPM, AVR_LPMZ, AVR_LPMZINC, AVR_LSR, AVR_MOV, AVR_MOVW, AVR_MUL,
-    AVR_MULS, AVR_MULSU, AVR_NEG, AVR_NOP, AVR_OR, AVR_ORI, AVR_OUT, AVR_POP, AVR_PUSH, AVR_RCALL,
-    AVR_RET, AVR_RETI, AVR_RJMP, AVR_ROR, AVR_SBC, AVR_SBCI, AVR_SBI, AVR_SBIC, AVR_SBIS, AVR_SBIW,
-    AVR_SBRC, AVR_SBRS, AVR_SLEEP, AVR_ST_X, AVR_ST_X_DEC, AVR_ST_X_INC, AVR_ST_Y_DEC,
-    AVR_ST_Y_INC, AVR_ST_Z_DEC, AVR_ST_Z_INC, AVR_STD_Y, AVR_STD_Z, AVR_STS, AVR_SUB, AVR_SUBI,
-    AVR_SWAP, AVR_WDR, AvrTestState,
+    AVR_DEC, AVR_EOR, AVR_FMUL, AVR_FMULS, AVR_FMULSU, AVR_ICALL, AVR_IJMP, AVR_IN, AVR_INC,
+    AVR_JMP, AVR_LD_X, AVR_LD_X_DEC, AVR_LD_X_INC, AVR_LD_Y_DEC, AVR_LD_Y_INC, AVR_LD_Z_DEC,
+    AVR_LD_Z_INC, AVR_LDD_Y, AVR_LDD_Z, AVR_LDI, AVR_LDS, AVR_LPM, AVR_LPMZ, AVR_LPMZINC, AVR_LSR,
+    AVR_MOV, AVR_MOVW, AVR_MUL, AVR_MULS, AVR_MULSU, AVR_NEG, AVR_NOP, AVR_OR, AVR_ORI, AVR_OUT,
+    AVR_POP, AVR_PUSH, AVR_RCALL, AVR_RET, AVR_RETI, AVR_RJMP, AVR_ROR, AVR_SBC, AVR_SBCI, AVR_SBI,
+    AVR_SBIC, AVR_SBIS, AVR_SBIW, AVR_SBRC, AVR_SBRS, AVR_SLEEP, AVR_ST_X, AVR_ST_X_DEC,
+    AVR_ST_X_INC, AVR_ST_Y_DEC, AVR_ST_Y_INC, AVR_ST_Z_DEC, AVR_ST_Z_INC, AVR_STD_Y, AVR_STD_Z,
+    AVR_STS, AVR_SUB, AVR_SUBI, AVR_SWAP, AVR_WDR, AvrTestState,
 };
 use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::{BitRange, OperandField, spec_validator};
@@ -1639,4 +1639,48 @@ fn avr_mulsu_spec_validates() {
 fn avr_mulsu_runner_512_cases() {
     run_with(&AVR_MULSU, RunConfig { cases: 512 }, AvrTestState::new)
         .expect("AVR_MULSU should pass 512 random iterations");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 60 — AVR FMUL / FMULS / FMULSU (fractional × 3 variants)
+// ---------------------------------------------------------------------------
+//
+// Same operand domain as MULSU (R16..R23 × R16..R23) but with a 1-bit
+// left shift of the underlying multiplication result. C reflects the
+// pre-shift bit 15; Z reflects the post-shift result.
+
+#[test]
+fn avr_fmul_spec_validates() {
+    let errors = spec_validator::validate(&AVR_FMUL);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_fmul_runner_512_cases() {
+    run_with(&AVR_FMUL, RunConfig { cases: 512 }, AvrTestState::new)
+        .expect("AVR_FMUL should pass 512 random iterations");
+}
+
+#[test]
+fn avr_fmuls_spec_validates() {
+    let errors = spec_validator::validate(&AVR_FMULS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_fmuls_runner_512_cases() {
+    run_with(&AVR_FMULS, RunConfig { cases: 512 }, AvrTestState::new)
+        .expect("AVR_FMULS should pass 512 random iterations");
+}
+
+#[test]
+fn avr_fmulsu_spec_validates() {
+    let errors = spec_validator::validate(&AVR_FMULSU);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_fmulsu_runner_512_cases() {
+    run_with(&AVR_FMULSU, RunConfig { cases: 512 }, AvrTestState::new)
+        .expect("AVR_FMULSU should pass 512 random iterations");
 }
