@@ -51,6 +51,9 @@ static BIT_OPS_ELF: LazyLock<Option<Vec<u8>>> =
 static PAIR_ARITH_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "pair_arith"));
 
+static RETI_RESTORE_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "reti_restore"));
+
 static ARDUINO_BLINK_HEX: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR));
 
@@ -818,6 +821,62 @@ fn pair_arith_adiw_sbiw_x_stride() {
             .unwrap(),
         0xCC,
         "SRAM[0x0108] should be 0xCC after second ADIW +4"
+    );
+
+    assert!(!sys.is_halted());
+}
+
+// ---------------------------------------------------------------------------
+// reti_restore — E2E coverage for RETI's SREG.I-restoration path
+// ---------------------------------------------------------------------------
+//
+// Step 41's RETI spec asserts SREG.I ← 1 on RETI; the existing
+// timer*_irq tests verify ISR delivery indirectly (an ISR that
+// returned via plain RET would leave I = 0 and subsequent IRQs
+// would never fire — but the tests would also fail on the first
+// missed toggle, so the *cause* would be ambiguous). This
+// firmware separates the concern: main spins on a sentinel
+// register that only the ISR overwrites, then captures SREG via
+// `IN` after the ISR returns. A clean RETI leaves SREG.I = 1.
+
+#[test]
+fn reti_restores_sreg_interrupt_enable() {
+    let elf = require_elf!(RETI_RESTORE_ELF);
+    let mut sys = Atmega328pSystem::new();
+    sys.load_elf(elf).expect("ELF load failed");
+
+    // Setup + spin until ISR fires (Timer0 OCR0A=2, no prescaler ⇒
+    // ~3 timer cycles after timer-start). 500 step headroom is
+    // generous.
+    for _ in 0..500 {
+        if sys.step_one().is_none() {
+            break;
+        }
+        if sys.cpu.r[20] == 0x42 && sys.cpu.r[21] != 0 {
+            // ISR fired and main captured SREG. Run a few more
+            // steps to ensure main settles in the spin loop.
+            for _ in 0..10 {
+                sys.step_one();
+            }
+            break;
+        }
+    }
+
+    // ISR ran (sentinel was overwritten)
+    assert_eq!(
+        sys.cpu.r[20], 0x42,
+        "ISR should have set r20 = 0x42 (instead got {:#04X})",
+        sys.cpu.r[20]
+    );
+
+    // Main's `IN r21, SREG` after ISR return: bit 7 (I) must be 1.
+    // RETI is the only path that restores I; if RETI had been a
+    // plain RET, bit 7 would be 0 (CPU clears I on IRQ entry).
+    assert_eq!(
+        sys.cpu.r[21] & 0x80,
+        0x80,
+        "SREG.I should be 1 after RETI returned to main (SREG snapshot = {:#04X})",
+        sys.cpu.r[21]
     );
 
     assert!(!sys.is_halted());
