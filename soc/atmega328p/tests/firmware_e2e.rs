@@ -42,6 +42,9 @@ static LPM_TABLE_ELF: LazyLock<Option<Vec<u8>>> =
 static PUSH_POP_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "push_pop"));
 
+static LDS_STS_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "lds_sts"));
+
 static ARDUINO_BLINK_HEX: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR));
 
@@ -651,6 +654,51 @@ fn push_pop_preserves_caller_registers() {
         sys.cpu.sp, 0x08FF,
         "SP must balance after RCALL + 3 PUSH + 3 POP + RET (got {:#06X})",
         sys.cpu.sp
+    );
+
+    assert!(!sys.is_halted());
+}
+
+// ---------------------------------------------------------------------------
+// lds_sts — E2E coverage for STS / LDS (2-word absolute-address)
+// ---------------------------------------------------------------------------
+//
+// Step 38's STS / LDS are AVR's *only* 2-word data-bus instructions
+// in this crate's spec set, and they carry the address as an
+// immediate in word2 rather than via a pointer register. This
+// firmware drives a simple store-then-load round-trip to verify
+// the multi-word fetch path works end-to-end on the integrated
+// system (PC advances by 4 bytes per instruction; the 16-bit
+// address operand reaches SRAM correctly through bus.write8/
+// bus.read8).
+
+#[test]
+fn lds_sts_round_trip() {
+    let elf = require_elf!(LDS_STS_ELF);
+    let mut sys = Atmega328pSystem::new();
+    sys.load_elf(elf).expect("ELF load failed");
+
+    // 2 LDI + 2 STS (2-word ea) + 2 LDS (2-word ea) ≈ 12 bytes / ~12 cycles.
+    for _ in 0..50 {
+        sys.step_one();
+    }
+
+    // LDS read-back into r20/r21
+    assert_eq!(sys.cpu.r[20], 0xDE);
+    assert_eq!(sys.cpu.r[21], 0xAD);
+
+    // SRAM contents should match what STS wrote
+    assert_eq!(
+        sys.bus
+            .read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0150)
+            .unwrap(),
+        0xDE
+    );
+    assert_eq!(
+        sys.bus
+            .read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0151)
+            .unwrap(),
+        0xAD
     );
 
     assert!(!sys.is_halted());
