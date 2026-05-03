@@ -2510,6 +2510,20 @@ pub(super) const AVR_IN_OUT_FIELDS: &[OperandField] = &[
     },
 ];
 
+// # Scope note (SPL / SPH / SREG)
+//
+// These specs verify the executor's *bus-level* I/O behavior — i.e.,
+// that `IN`/`OUT` route to/from `bus.read8`/`bus.write8` correctly.
+// They do not model the architectural cpu.sp / cpu.sreg ↔ io_regs
+// mirror that `Atmega328pSystem::step_one` performs around each
+// instruction. Since the executor's `IN`/`OUT` paths already go
+// through `bus.read8` / `bus.write8` for *every* address (including
+// 0x5D / 0x5E / 0x5F = A 61..63), the io_window property is
+// well-defined there: pre-loading `io_window[A]` makes `IN` read it
+// back, and `OUT` lands `pre.Rr` at `io_window[A]`. Verifying that
+// the system layer separately syncs cpu.sp / cpu.sreg into those
+// addresses is a Layer-2 (firmware-integration) concern, not a
+// Layer-1 instruction-spec concern.
 pub(super) const AVR_IN_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "d",
@@ -2517,13 +2531,7 @@ pub(super) const AVR_IN_OPERANDS: &[OperandDef] = &[
     },
     OperandDef {
         name: "a",
-        // Excludes SPL(0x3D=61), SPH(0x3E=62), SREG(0x3F=63): the
-        // system layer mirrors `cpu.sp` / `cpu.sreg` ↔ `io_regs` for
-        // those addresses around each instruction, but our spec
-        // adapter does not. Modeling them correctly would require
-        // reproducing `Atmega328pSystem`'s sync logic; deferred. The
-        // 61 covered addresses still exercise the encoding/dispatch.
-        kind: OperandKind::Immediate { min: 0, max: 60 },
+        kind: OperandKind::Immediate { min: 0, max: 63 },
     },
     OperandDef {
         name: "init_io_value",
@@ -2542,12 +2550,12 @@ pub(super) const AVR_OUT_OPERANDS: &[OperandDef] = &[
     },
     OperandDef {
         name: "a",
-        // Same SPL/SPH/SREG exclusion as IN, plus the PINx exclusion
-        // (PINB=3 / PINC=6 / PIND=9). The bus write path routes PINx
-        // writes to `pinx_written` (not `io_regs`), so io_window
-        // would never see the OUT result. Combined safe range:
-        // A ∈ 16..=60.
-        kind: OperandKind::Immediate { min: 16, max: 60 },
+        // Excludes PINB(3) / PINC(6) / PIND(9): the bus write path
+        // routes those to a separate `pinx_written` array, not to
+        // `io_regs`, so `io_window` would never see the OUT result.
+        // The simplest exclusion covering all three is A ∈ 16..=63
+        // (data 0x30..=0x5F).
+        kind: OperandKind::Immediate { min: 16, max: 63 },
     },
     OperandDef {
         name: "init_io_value",
