@@ -38,14 +38,14 @@
 
 use essiun_atmega328p::isa_spec::{
     AVR_ADC, AVR_ADD, AVR_ADIW, AVR_AND, AVR_ANDI, AVR_ASR, AVR_BCLR, AVR_BLD, AVR_BRBC, AVR_BRBS,
-    AVR_BREAK, AVR_BSET, AVR_BST, AVR_CALL, AVR_COM, AVR_CP, AVR_CPC, AVR_CPI, AVR_CPSE, AVR_DEC,
-    AVR_EOR, AVR_ICALL, AVR_IJMP, AVR_IN, AVR_INC, AVR_JMP, AVR_LD_X, AVR_LD_X_DEC, AVR_LD_X_INC,
-    AVR_LD_Y_DEC, AVR_LD_Y_INC, AVR_LD_Z_DEC, AVR_LD_Z_INC, AVR_LDD_Y, AVR_LDD_Z, AVR_LDI, AVR_LDS,
-    AVR_LPM, AVR_LPMZ, AVR_LPMZINC, AVR_LSR, AVR_MOV, AVR_MOVW, AVR_NEG, AVR_NOP, AVR_OR, AVR_ORI,
-    AVR_OUT, AVR_POP, AVR_PUSH, AVR_RCALL, AVR_RET, AVR_RETI, AVR_RJMP, AVR_ROR, AVR_SBC, AVR_SBCI,
-    AVR_SBIW, AVR_SBRC, AVR_SBRS, AVR_SLEEP, AVR_ST_X, AVR_ST_X_DEC, AVR_ST_X_INC, AVR_ST_Y_DEC,
-    AVR_ST_Y_INC, AVR_ST_Z_DEC, AVR_ST_Z_INC, AVR_STD_Y, AVR_STD_Z, AVR_STS, AVR_SUB, AVR_SUBI,
-    AVR_SWAP, AVR_WDR, AvrTestState,
+    AVR_BREAK, AVR_BSET, AVR_BST, AVR_CALL, AVR_CBI, AVR_COM, AVR_CP, AVR_CPC, AVR_CPI, AVR_CPSE,
+    AVR_DEC, AVR_EOR, AVR_ICALL, AVR_IJMP, AVR_IN, AVR_INC, AVR_JMP, AVR_LD_X, AVR_LD_X_DEC,
+    AVR_LD_X_INC, AVR_LD_Y_DEC, AVR_LD_Y_INC, AVR_LD_Z_DEC, AVR_LD_Z_INC, AVR_LDD_Y, AVR_LDD_Z,
+    AVR_LDI, AVR_LDS, AVR_LPM, AVR_LPMZ, AVR_LPMZINC, AVR_LSR, AVR_MOV, AVR_MOVW, AVR_NEG, AVR_NOP,
+    AVR_OR, AVR_ORI, AVR_OUT, AVR_POP, AVR_PUSH, AVR_RCALL, AVR_RET, AVR_RETI, AVR_RJMP, AVR_ROR,
+    AVR_SBC, AVR_SBCI, AVR_SBI, AVR_SBIW, AVR_SBRC, AVR_SBRS, AVR_SLEEP, AVR_ST_X, AVR_ST_X_DEC,
+    AVR_ST_X_INC, AVR_ST_Y_DEC, AVR_ST_Y_INC, AVR_ST_Z_DEC, AVR_ST_Z_INC, AVR_STD_Y, AVR_STD_Z,
+    AVR_STS, AVR_SUB, AVR_SUBI, AVR_SWAP, AVR_WDR, AvrTestState,
 };
 use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::{BitRange, OperandField, spec_validator};
@@ -1509,4 +1509,37 @@ fn avr_out_spec_validates() {
 fn avr_out_runner_256_cases() {
     run_with(&AVR_OUT, RunConfig { cases: 256 }, AvrTestState::new)
         .expect("AVR_OUT should pass 256 random iterations");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 46 — AVR CBI / SBI (2 specs)
+// ---------------------------------------------------------------------------
+//
+// I/O register single-bit clear/set, lower I/O space (A 0..=31).
+// PINx excluded via A range 16..=31. SPL/SPH/SREG are at data
+// 0x5D..=0x5F, beyond CBI/SBI's reachable A range, so the IN/OUT
+// system-mirror exclusion does not apply here.
+
+#[test]
+fn avr_cbi_spec_validates() {
+    let errors = spec_validator::validate(&AVR_CBI);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_cbi_runner_256_cases() {
+    run_with(&AVR_CBI, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_CBI should pass 256 random iterations");
+}
+
+#[test]
+fn avr_sbi_spec_validates() {
+    let errors = spec_validator::validate(&AVR_SBI);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_sbi_runner_256_cases() {
+    run_with(&AVR_SBI, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_SBI should pass 256 random iterations");
 }

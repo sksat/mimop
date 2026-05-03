@@ -2635,3 +2635,77 @@ pub(super) fn setup_avr_in(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[
 pub(super) fn setup_avr_out(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
     avr_setup_in_out_inner(state, ops, 0xB800);
 }
+
+// ---------------------------------------------------------------------------
+// CBI / SBI — single-bit clear/set on lower I/O register
+// ---------------------------------------------------------------------------
+//
+// CBI A, b   (0x9800 | a<<3 | b)   io[A] ← io[A] & ~(1<<b)
+// SBI A, b   (0x9A00 | a<<3 | b)   io[A] ← io[A] |  (1<<b)
+//
+// `A` is a 5-bit operand (0..=31, mapping to data 0x20..=0x3F),
+// strictly narrower than IN/OUT's 6-bit field. PINx (A=3/6/9)
+// excluded for the same reason as OUT — the executor's PINx handling
+// uses write-1-to-toggle semantics that don't match the io_regs
+// read-back model. SPL/SPH/SREG are at data 0x5D..=0x5F, beyond
+// CBI/SBI's reachable range, so the SPL/SPH/SREG concern from
+// IN/OUT does not apply here.
+
+pub(super) const AVR_CBI_SBI_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "a",
+        bits: &[BitRange { lsb: 3, width: 5 }],
+    },
+    OperandField {
+        name: "b",
+        bits: &[BitRange { lsb: 0, width: 3 }],
+    },
+];
+
+pub(super) const AVR_CBI_SBI_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "a",
+        // PINx exclusion: pin a=3 (PINB), a=6 (PINC), a=9 (PIND).
+        // The simplest exclusion that covers all three is 16..=31
+        // (data 0x30..=0x3F).
+        kind: OperandKind::Immediate { min: 16, max: 31 },
+    },
+    OperandDef {
+        name: "b",
+        kind: OperandKind::Immediate { min: 0, max: 7 },
+    },
+    OperandDef {
+        name: "init_io_value",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_sreg",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+pub(super) fn avr_setup_cbi_sbi_inner(state: &mut AvrTestState, ops: &[u64], base: u16) {
+    let a = ops[0] as u16 & 0x1F;
+    let b = ops[1] as u16 & 0x07;
+    let init_io_value = ops[2] as u8;
+    let init_sreg = ops[3] as u8;
+
+    let word: u16 = base | (a << 3) | b;
+    state.flash[0..2].copy_from_slice(&word.to_le_bytes());
+    state.cpu.pc = 0;
+    state.cpu.sreg = init_sreg;
+    seed_all_gprs(state, (init_io_value as u32) ^ ((init_sreg as u32) << 8));
+
+    for (i, slot) in state.io_window.iter_mut().enumerate() {
+        *slot = init_io_value.wrapping_add(i as u8);
+    }
+    state.io_window[a as usize] = init_io_value;
+}
+
+pub(super) fn setup_avr_cbi(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    avr_setup_cbi_sbi_inner(state, ops, 0x9800);
+}
+
+pub(super) fn setup_avr_sbi(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    avr_setup_cbi_sbi_inner(state, ops, 0x9A00);
+}

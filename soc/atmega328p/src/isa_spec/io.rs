@@ -184,3 +184,151 @@ pub const AVR_OUT: InstructionSpec<AvrTestState> = InstructionSpec {
     execute: avr_execute_io,
     properties: AVR_OUT_PROPERTIES,
 };
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 46 — AVR CBI / SBI (2 specs)
+// ---------------------------------------------------------------------------
+//
+// CBI A, b   (0x9800 | a<<3 | b)   io[A] ← io[A] & ~(1<<b)
+// SBI A, b   (0x9A00 | a<<3 | b)   io[A] ← io[A] |  (1<<b)
+//
+// Single-bit clear/set on the lower I/O register space (A 0..=31 →
+// data 0x20..=0x3F). PINx excluded; A range 16..=31. Reuses
+// `io_window` and `avr_execute_io` from Step 45.
+
+// =========================== CBI / SBI helpers ============================
+
+/// Verify only the targeted byte changed and only via the expected
+/// bit-mask op (clear or set). Used by both CBI and SBI specs.
+fn check_cbi_sbi_result(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+    is_set: bool,
+) -> Result<(), PropFailure> {
+    let a = ops[0] as usize;
+    let b = ops[1] as u8;
+    let mask = 1u8 << b;
+    let pre_byte = pre.io_window[a];
+    let expected = if is_set {
+        pre_byte | mask
+    } else {
+        pre_byte & !mask
+    };
+    if post.io_window[a] != expected {
+        return Err(PropFailure::new_owned(format!(
+            "{} A={:#04X}, b={}: pre.io={:#04X}, expected post.io={:#04X}, got {:#04X}",
+            if is_set { "SBI" } else { "CBI" },
+            a,
+            b,
+            pre_byte,
+            expected,
+            post.io_window[a]
+        )));
+    }
+    // Other I/O bytes unchanged.
+    for i in 0..pre.io_window.len() {
+        if i == a {
+            continue;
+        }
+        if pre.io_window[i] != post.io_window[i] {
+            return Err(PropFailure::new_owned(format!(
+                "CBI/SBI collateral I/O change at A=0x{:02X}: pre={:#04X}, post={:#04X}",
+                i, pre.io_window[i], post.io_window[i]
+            )));
+        }
+    }
+    Ok(())
+}
+
+// =============================== CBI ===============================
+
+fn prop_cbi_result(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    check_cbi_sbi_result(pre, post, ops, false)
+}
+
+const AVR_CBI_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "io[A] ← io[A] & ~(1<<b); other I/O bytes unchanged",
+        check: PropertyCheck::Custom(prop_cbi_result),
+    },
+    Property {
+        name: "all GPRs (r0..r31) unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_all_gprs_unchanged),
+    },
+    Property {
+        name: "all SREG bits unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sreg_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sp_unchanged),
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+pub const AVR_CBI: InstructionSpec<AvrTestState> = InstructionSpec {
+    name: "AVR CBI A, b",
+    encoding: Encoding {
+        base: 0x0000_9800,
+        width: 2,
+        operand_fields: AVR_CBI_SBI_FIELDS,
+    },
+    operands: AVR_CBI_SBI_OPERANDS,
+    setup: setup_avr_cbi,
+    execute: avr_execute_io,
+    properties: AVR_CBI_PROPERTIES,
+};
+
+// =============================== SBI ===============================
+
+fn prop_sbi_result(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    check_cbi_sbi_result(pre, post, ops, true)
+}
+
+const AVR_SBI_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "io[A] ← io[A] | (1<<b); other I/O bytes unchanged",
+        check: PropertyCheck::Custom(prop_sbi_result),
+    },
+    Property {
+        name: "all GPRs (r0..r31) unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_all_gprs_unchanged),
+    },
+    Property {
+        name: "all SREG bits unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sreg_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sp_unchanged),
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+pub const AVR_SBI: InstructionSpec<AvrTestState> = InstructionSpec {
+    name: "AVR SBI A, b",
+    encoding: Encoding {
+        base: 0x0000_9A00,
+        width: 2,
+        operand_fields: AVR_CBI_SBI_FIELDS,
+    },
+    operands: AVR_CBI_SBI_OPERANDS,
+    setup: setup_avr_sbi,
+    execute: avr_execute_io,
+    properties: AVR_SBI_PROPERTIES,
+};
