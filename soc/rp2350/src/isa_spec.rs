@@ -10925,6 +10925,245 @@ pub const SUB_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: SUB_W_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 98 — ADC.W / SBC.W register form (Thumb-32, M33-only)
+// ---------------------------------------------------------------------------
+//
+// Carry-aware arithmetic. The result depends on pre.APSR.C, so the
+// init_C env operand toggles the carry polarity.
+//
+// Encoding (T2, plain register form, S=0, type=LSL imm5=0):
+//   hw1 = 1110 1010 op4 0 0 Rn
+//   hw2 = 0 000 Rd 00 00 Rm
+//
+// op4 → mnemonic:
+//   1010 → ADC.W   (Rd = Rn + Rm + pre.C)
+//   1011 → SBC.W   (Rd = Rn - Rm - !pre.C, via AddWithCarry(Rn, !Rm, pre.C))
+//
+// Bases (u32):
+//   ADC.W: 0x0000_EB40
+//   SBC.W: 0x0000_EB60
+//
+// S=0 → no flag updates (the result depends on pre.C but does not
+// modify any flag).
+
+const ADC_SBC_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 16, width: 4 }],
+    },
+];
+
+const ADC_SBC_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_C",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+];
+
+fn setup_adc_sbc_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    state.reg.r[rn] = ops[3] as u32;
+    state.reg.r[rm] = ops[4] as u32;
+    state.reg.apsr.c = ops[5] != 0;
+}
+
+fn prop_adc_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let (expected, _, _) = add_with_carry_u32(pre.reg.r[rn], pre.reg.r[rm], pre.reg.apsr.c);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ADC.W Rd != AddWithCarry(pre.Rn, pre.Rm, pre.C)",
+        ))
+    }
+}
+
+fn prop_sbc_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let (expected, _, _) = add_with_carry_u32(pre.reg.r[rn], !pre.reg.r[rm], pre.reg.apsr.c);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "SBC.W Rd != AddWithCarry(pre.Rn, !pre.Rm, pre.C)",
+        ))
+    }
+}
+
+fn prop_adc_sbc_w_rn_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    if rd == rn {
+        return Ok(());
+    }
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ADC.W/SBC.W must not modify Rn (Rd != Rn)",
+        ))
+    }
+}
+
+fn prop_adc_sbc_w_rm_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rm = ops[2] as usize;
+    if rd == rm {
+        return Ok(());
+    }
+    if post.reg.r[rm] == pre.reg.r[rm] {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ADC.W/SBC.W must not modify Rm (Rd != Rm)",
+        ))
+    }
+}
+
+const ADC_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == AddWithCarry(Rn, Rm, pre.C)",
+        check: PropertyCheck::Custom(prop_adc_w_result),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_adc_sbc_w_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "Rm unchanged (unless Rd == Rm)",
+        check: PropertyCheck::Custom(prop_adc_sbc_w_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const SBC_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == AddWithCarry(Rn, !Rm, pre.C)",
+        check: PropertyCheck::Custom(prop_sbc_w_result),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_adc_sbc_w_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "Rm unchanged (unless Rd == Rm)",
+        check: PropertyCheck::Custom(prop_adc_sbc_w_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const ADC_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ADC.W Rd, Rn, Rm (Thumb-32, plain register)",
+    encoding: Encoding {
+        base: 0x0000_EB40,
+        width: 4,
+        operand_fields: ADC_SBC_W_FIELDS,
+    },
+    operands: ADC_SBC_W_OPERANDS,
+    setup: setup_adc_sbc_w,
+    execute: execute_thumb16,
+    properties: ADC_W_PROPERTIES,
+};
+
+pub const SBC_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "SBC.W Rd, Rn, Rm (Thumb-32, plain register)",
+    encoding: Encoding {
+        base: 0x0000_EB60,
+        width: 4,
+        operand_fields: ADC_SBC_W_FIELDS,
+    },
+    operands: ADC_SBC_W_OPERANDS,
+    setup: setup_adc_sbc_w,
+    execute: execute_thumb16,
+    properties: SBC_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
