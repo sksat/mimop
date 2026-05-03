@@ -6590,6 +6590,293 @@ pub const LDRSH_REG: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: LDRSH_REG_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 75 — Thumb-16 immediate-form shifts (LSLS/LSRS/ASRS imm5)
+// ---------------------------------------------------------------------------
+//
+// | Mnemonic   | Base   | Encoding `00xxx imm5[5] Rm[3] Rd[3]`        |
+// |------------|--------|---------------------------------------------|
+// | LSLS_IMM5  | 0x0000 | imm5==0 means "no shift" (C preserved)      |
+// | LSRS_IMM5  | 0x0800 | imm5==0 means shift by 32                   |
+// | ASRS_IMM5  | 0x1000 | imm5==0 means shift by 32 (sign-extending)  |
+//
+// Encoding-identical between Cortex-M0+ and M33; ported from
+// soc/rp2040/src/isa_spec/shift_add_imm.rs.
+
+fn setup_shift_imm5_src(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let src = ops[1] as usize;
+    state.reg.r[src] = ops[3] as u32;
+}
+
+const SHIFT_IMM5_OPERAND_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 0, width: 3 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 3, width: 3 }],
+    },
+    OperandField {
+        name: "imm5",
+        bits: &[BitRange { lsb: 6, width: 5 }],
+    },
+];
+
+const SHIFT_IMM5_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "imm5",
+        kind: OperandKind::Immediate { min: 0, max: 31 },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+#[inline]
+fn lsr_asr_imm5_effective_shift(imm5: u32) -> u32 {
+    if imm5 == 0 { 32 } else { imm5 }
+}
+
+// ===== LSLS Rd, Rm, #imm5 =====
+
+const LSLS_IMM5_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "result == LSL(Rm, imm5)",
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rm = ops[1] as usize;
+                let imm5 = ops[2] as u32;
+                let (result, _) = lsl_c_u32(pre.reg.r[rm], imm5);
+                result as u64
+            },
+        },
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rm = ops[1] as usize;
+                let imm5 = ops[2] as u32;
+                let (result, _) = lsl_c_u32(pre.reg.r[rm], imm5);
+                let (n, _) = nz_u32(result);
+                n
+            },
+        },
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rm = ops[1] as usize;
+                let imm5 = ops[2] as u32;
+                let (result, _) = lsl_c_u32(pre.reg.r[rm], imm5);
+                let (_, z) = nz_u32(result);
+                z
+            },
+        },
+    },
+    Property {
+        name: "C == shifter_carry (preserved when imm5=0)",
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_C,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rm = ops[1] as usize;
+                let imm5 = ops[2] as u32;
+                let (_, c_opt) = lsl_c_u32(pre.reg.r[rm], imm5);
+                c_opt.unwrap_or(pre.reg.apsr.c)
+            },
+        },
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 2",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+pub const LSLS_IMM5: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LSLS (Thumb-16, immediate)",
+    encoding: Encoding {
+        base: 0x0000_0000,
+        width: 2,
+        operand_fields: SHIFT_IMM5_OPERAND_FIELDS,
+    },
+    operands: SHIFT_IMM5_OPERANDS,
+    setup: setup_shift_imm5_src,
+    execute: execute_thumb16,
+    properties: LSLS_IMM5_PROPERTIES,
+};
+
+// ===== LSRS Rd, Rm, #imm5 =====
+
+const LSRS_IMM5_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "result == LSR(Rm, imm5 or 32)",
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rm = ops[1] as usize;
+                let shift = lsr_asr_imm5_effective_shift(ops[2] as u32);
+                let (result, _) = lsr_c_u32(pre.reg.r[rm], shift);
+                result as u64
+            },
+        },
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rm = ops[1] as usize;
+                let shift = lsr_asr_imm5_effective_shift(ops[2] as u32);
+                let (result, _) = lsr_c_u32(pre.reg.r[rm], shift);
+                let (n, _) = nz_u32(result);
+                n
+            },
+        },
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rm = ops[1] as usize;
+                let shift = lsr_asr_imm5_effective_shift(ops[2] as u32);
+                let (result, _) = lsr_c_u32(pre.reg.r[rm], shift);
+                let (_, z) = nz_u32(result);
+                z
+            },
+        },
+    },
+    Property {
+        name: "C == shifter_carry",
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_C,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rm = ops[1] as usize;
+                let shift = lsr_asr_imm5_effective_shift(ops[2] as u32);
+                let (_, c_opt) = lsr_c_u32(pre.reg.r[rm], shift);
+                c_opt.unwrap_or(pre.reg.apsr.c)
+            },
+        },
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 2",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+pub const LSRS_IMM5: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LSRS (Thumb-16, immediate)",
+    encoding: Encoding {
+        base: 0x0000_0800,
+        width: 2,
+        operand_fields: SHIFT_IMM5_OPERAND_FIELDS,
+    },
+    operands: SHIFT_IMM5_OPERANDS,
+    setup: setup_shift_imm5_src,
+    execute: execute_thumb16,
+    properties: LSRS_IMM5_PROPERTIES,
+};
+
+// ===== ASRS Rd, Rm, #imm5 =====
+
+const ASRS_IMM5_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "result == ASR(Rm, imm5 or 32)",
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rm = ops[1] as usize;
+                let shift = lsr_asr_imm5_effective_shift(ops[2] as u32);
+                let (result, _) = asr_c_u32(pre.reg.r[rm], shift);
+                result as u64
+            },
+        },
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rm = ops[1] as usize;
+                let shift = lsr_asr_imm5_effective_shift(ops[2] as u32);
+                let (result, _) = asr_c_u32(pre.reg.r[rm], shift);
+                let (n, _) = nz_u32(result);
+                n
+            },
+        },
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rm = ops[1] as usize;
+                let shift = lsr_asr_imm5_effective_shift(ops[2] as u32);
+                let (result, _) = asr_c_u32(pre.reg.r[rm], shift);
+                let (_, z) = nz_u32(result);
+                z
+            },
+        },
+    },
+    Property {
+        name: "C == shifter_carry",
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_C,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let rm = ops[1] as usize;
+                let shift = lsr_asr_imm5_effective_shift(ops[2] as u32);
+                let (_, c_opt) = asr_c_u32(pre.reg.r[rm], shift);
+                c_opt.unwrap_or(pre.reg.apsr.c)
+            },
+        },
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 2",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+pub const ASRS_IMM5: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ASRS (Thumb-16, immediate)",
+    encoding: Encoding {
+        base: 0x0000_1000,
+        width: 2,
+        operand_fields: SHIFT_IMM5_OPERAND_FIELDS,
+    },
+    operands: SHIFT_IMM5_OPERANDS,
+    setup: setup_shift_imm5_src,
+    execute: execute_thumb16,
+    properties: ASRS_IMM5_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
