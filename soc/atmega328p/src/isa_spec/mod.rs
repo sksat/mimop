@@ -1764,3 +1764,96 @@ macro_rules! avr_stack_spec {
     };
 }
 pub(super) use avr_stack_spec;
+
+// ---------------------------------------------------------------------------
+// Relative branch / call (RJMP / RCALL) — encoding `110X kkkk kkkk kkkk`
+// ---------------------------------------------------------------------------
+//
+// RJMP k   (0xC000 | k):  PC ← PC + 1 + signed(k)
+// RCALL k  (0xD000 | k):  push (PC+1) high then low; SP -= 2;
+//                          PC ← PC + 1 + signed(k)
+//
+// `k` is a 12-bit signed PC-relative offset (-2048..+2047 in word
+// units). The runner samples the encoded form (0..=0xFFF); the helper
+// [`rel12_signed_k`] sign-extends to i32 for property formulas.
+//
+// # Coverage limitation
+//
+// Setup pins `pre.PC = 0` in `state.cpu.pc`, so the pushed return
+// address (RCALL) is always 0x0001 — high byte = 0, low byte = 1.
+// This exercises the byte-split formula correctly (a swapped split
+// would push (1, 0) and fail the property), but does not vary the
+// pushed bytes across iterations. Wider PC coverage would require
+// enlarging `state.flash` (currently 16 bytes) so multiple PC
+// positions can host the instruction word.
+
+pub(super) const AVR_REL_FIELDS: &[OperandField] = &[OperandField {
+    name: "k",
+    bits: &[BitRange { lsb: 0, width: 12 }],
+}];
+
+pub(super) const AVR_RJMP_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "k",
+        kind: OperandKind::Immediate { min: 0, max: 0xFFF },
+    },
+    OperandDef {
+        name: "init_sreg",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+pub(super) const AVR_RCALL_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "k",
+        kind: OperandKind::Immediate { min: 0, max: 0xFFF },
+    },
+    OperandDef {
+        name: "init_sreg",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "sp_offset",
+        kind: OperandKind::Immediate { min: 0, max: 126 },
+    },
+    OperandDef {
+        name: "init_mem_seed",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+/// Sign-extend the 12-bit branch offset operand to i32.
+#[inline]
+pub(super) fn rel12_signed_k(ops: &[u64]) -> i32 {
+    let k = ops[0] as i32 & 0xFFF;
+    if k & 0x800 != 0 { k | !0xFFF } else { k }
+}
+
+pub(super) fn setup_avr_rjmp(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    let k = ops[0] as u16 & 0xFFF;
+    let init_sreg = ops[1] as u8;
+
+    let word: u16 = 0xC000 | k;
+    state.flash[0..2].copy_from_slice(&word.to_le_bytes());
+    state.cpu.pc = 0;
+    state.cpu.sreg = init_sreg;
+}
+
+pub(super) fn setup_avr_rcall(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    let k = ops[0] as u16 & 0xFFF;
+    let init_sreg = ops[1] as u8;
+    let sp_offset = ops[2] as u16;
+    let init_mem = ops[3] as u8;
+
+    let word: u16 = 0xD000 | k;
+    state.flash[0..2].copy_from_slice(&word.to_le_bytes());
+    state.cpu.pc = 0;
+    state.cpu.sreg = init_sreg;
+    // pre.SP = base + sp_offset + 1 keeps both pushed bytes
+    // (at pre.SP and pre.SP - 1) inside the 128-byte sram_window.
+    state.cpu.sp = state.sram_window_base + sp_offset + 1;
+
+    for (i, slot) in state.sram_window.iter_mut().enumerate() {
+        *slot = init_mem.wrapping_add(i as u8);
+    }
+}

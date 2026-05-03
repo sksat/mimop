@@ -41,9 +41,9 @@ use essiun_atmega328p::isa_spec::{
     AVR_CP, AVR_CPC, AVR_CPI, AVR_CPSE, AVR_DEC, AVR_EOR, AVR_INC, AVR_LD_X, AVR_LD_X_DEC,
     AVR_LD_X_INC, AVR_LD_Y_DEC, AVR_LD_Y_INC, AVR_LD_Z_DEC, AVR_LD_Z_INC, AVR_LDD_Y, AVR_LDD_Z,
     AVR_LDI, AVR_LDS, AVR_LSR, AVR_MOV, AVR_NEG, AVR_NOP, AVR_OR, AVR_ORI, AVR_POP, AVR_PUSH,
-    AVR_ROR, AVR_SBC, AVR_SBCI, AVR_SBIW, AVR_SBRC, AVR_SBRS, AVR_SLEEP, AVR_ST_X, AVR_ST_X_DEC,
-    AVR_ST_X_INC, AVR_ST_Y_DEC, AVR_ST_Y_INC, AVR_ST_Z_DEC, AVR_ST_Z_INC, AVR_STD_Y, AVR_STD_Z,
-    AVR_STS, AVR_SUB, AVR_SUBI, AVR_SWAP, AVR_WDR, AvrTestState,
+    AVR_RCALL, AVR_RJMP, AVR_ROR, AVR_SBC, AVR_SBCI, AVR_SBIW, AVR_SBRC, AVR_SBRS, AVR_SLEEP,
+    AVR_ST_X, AVR_ST_X_DEC, AVR_ST_X_INC, AVR_ST_Y_DEC, AVR_ST_Y_INC, AVR_ST_Z_DEC, AVR_ST_Z_INC,
+    AVR_STD_Y, AVR_STD_Z, AVR_STS, AVR_SUB, AVR_SUBI, AVR_SWAP, AVR_WDR, AvrTestState,
 };
 use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::{BitRange, OperandField, spec_validator};
@@ -1232,4 +1232,37 @@ fn avr_pop_spec_validates() {
 fn avr_pop_runner_256_cases() {
     run_with(&AVR_POP, RunConfig { cases: 256 }, AvrTestState::new)
         .expect("AVR_POP should pass 256 random iterations");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 40 — AVR RJMP / RCALL (unconditional relative branch/call)
+// ---------------------------------------------------------------------------
+//
+// 12-bit signed PC-relative offset. RCALL additionally pushes the
+// 2-byte return address (high then low) to the stack before
+// branching. 256 cases sweep k × init_sreg × (RCALL: sp_offset +
+// init_mem_seed).
+
+#[test]
+fn avr_rjmp_spec_validates() {
+    let errors = spec_validator::validate(&AVR_RJMP);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_rjmp_runner_256_cases() {
+    run_with(&AVR_RJMP, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_RJMP should pass 256 random iterations");
+}
+
+#[test]
+fn avr_rcall_spec_validates() {
+    let errors = spec_validator::validate(&AVR_RCALL);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_rcall_runner_256_cases() {
+    run_with(&AVR_RCALL, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_RCALL should pass 256 random iterations");
 }
