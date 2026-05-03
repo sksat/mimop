@@ -51,6 +51,7 @@ mod mov;
 mod skip;
 mod system;
 mod unary;
+mod widearith;
 
 pub use arith::*;
 pub use compare::*;
@@ -60,6 +61,7 @@ pub use mov::*;
 pub use skip::*;
 pub use system::*;
 pub use unary::*;
+pub use widearith::*;
 
 // ---------------------------------------------------------------------------
 // AvrTestState: SoC-chosen `S` that wraps CpuState + flash + bus
@@ -951,3 +953,106 @@ pub(super) fn setup_avr_sbr<const BASE: u16>(
 ) {
     avr_setup_sbr_inner(state, ops, BASE);
 }
+
+// ---------------------------------------------------------------------------
+// 16-bit word-pair arithmetic (ADIW / SBIW) — encoding `1001_011x_KKdd_KKKK`
+// ---------------------------------------------------------------------------
+//
+// Two specs (ADIW=0x9600, SBIW=0x9700) sharing a 2-bit pair selector
+// `d_raw` ∈ 0..3 mapped to register pairs (R25:R24, R27:R26, R29:R28,
+// R31:R30) by `actual = 24 + 2*d_raw`. The 6-bit immediate K is split
+// into K[5:4] at bits[7:6] and K[3:0] at bits[3:0], with the pair
+// selector tucked between them at bits[5:4].
+//
+// As with the imm-form family (LDI/...), the encoded `d_raw` is *not*
+// the actual register index, so register-result properties use Custom.
+// Flag properties continue to use FlagEq with a closure that reads the
+// pair via [`widearith_real_reg`].
+
+/// Encoded fields for ADIW/SBIW:
+/// - `d_raw` at bits[5:4] (width 2)
+/// - `K` split: bits[7:6] (high 2) + bits[3:0] (low 4)
+pub(super) const AVR_WIDEARITH_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "d_raw",
+        bits: &[BitRange { lsb: 4, width: 2 }],
+    },
+    OperandField {
+        name: "K",
+        bits: &[
+            BitRange { lsb: 6, width: 2 }, // K[5:4]
+            BitRange { lsb: 0, width: 4 }, // K[3:0]
+        ],
+    },
+];
+
+/// Operand layout for ADIW/SBIW: `[d_raw, K, init_pair]`. `d_raw` is
+/// 0..3 (encoded); the actual pair register starts at `24 + 2*d_raw`.
+/// `init_pair` seeds the full 16-bit pair value pre-execute.
+pub(super) const AVR_WIDEARITH_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d_raw",
+        kind: OperandKind::Immediate { min: 0, max: 3 },
+    },
+    OperandDef {
+        name: "K",
+        kind: OperandKind::Immediate { min: 0, max: 0x3F },
+    },
+    OperandDef {
+        name: "init_pair",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: 0xFFFF,
+        },
+    },
+];
+
+/// Translate the encoded `d_raw` operand to the actual low-byte
+/// register index (`24 + 2*d_raw`). The pair occupies that register
+/// plus `+1`.
+#[inline]
+pub(super) fn widearith_real_reg(ops: &[u64]) -> u8 {
+    24 + 2 * (ops[0] as u8)
+}
+
+pub(super) fn avr_setup_widearith_inner(state: &mut AvrTestState, ops: &[u64], base: u16) {
+    let d_raw = ops[0] as u16 & 0x3;
+    let k = ops[1] as u16 & 0x3F;
+    let init_pair = ops[2] as u16;
+
+    let word: u16 = base
+        | ((k & 0x30) << 2)  // K[5:4] → bits[7:6]
+        | (d_raw << 4)       // d_raw → bits[5:4]
+        | (k & 0x0F); // K[3:0] → bits[3:0]
+    state.flash[0..2].copy_from_slice(&word.to_le_bytes());
+    state.cpu.pc = 0;
+    let real_d = 24 + 2 * d_raw as u8;
+    state.cpu.set_reg_pair(real_d, init_pair);
+}
+
+/// Const-generic setup for ADIW/SBIW (`BASE` = 0x9600 or 0x9700).
+pub(super) fn setup_avr_widearith<const BASE: u16>(
+    state: &mut AvrTestState,
+    _bus: &mut MockBus,
+    ops: &[u64],
+) {
+    avr_setup_widearith_inner(state, ops, BASE);
+}
+
+macro_rules! avr_widearith_spec {
+    ($name:ident, $display:expr, $base:literal, $properties:ident) => {
+        pub const $name: InstructionSpec<AvrTestState> = InstructionSpec {
+            name: $display,
+            encoding: Encoding {
+                base: $base as u32,
+                width: 2,
+                operand_fields: AVR_WIDEARITH_FIELDS,
+            },
+            operands: AVR_WIDEARITH_OPERANDS,
+            setup: setup_avr_widearith::<$base>,
+            execute: avr_execute_rd_rr,
+            properties: $properties,
+        };
+    };
+}
+pub(super) use avr_widearith_spec;

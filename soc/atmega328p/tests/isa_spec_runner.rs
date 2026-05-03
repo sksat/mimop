@@ -37,10 +37,10 @@
 //! iteration decode `0x0000` and is caught by the 256-case runner test.
 
 use essiun_atmega328p::isa_spec::{
-    AVR_ADC, AVR_ADD, AVR_AND, AVR_ANDI, AVR_ASR, AVR_BREAK, AVR_COM, AVR_CP, AVR_CPC, AVR_CPI,
-    AVR_CPSE, AVR_DEC, AVR_EOR, AVR_INC, AVR_LDI, AVR_LSR, AVR_MOV, AVR_NEG, AVR_NOP, AVR_OR,
-    AVR_ORI, AVR_ROR, AVR_SBC, AVR_SBCI, AVR_SBRC, AVR_SBRS, AVR_SLEEP, AVR_SUB, AVR_SUBI,
-    AVR_SWAP, AVR_WDR, AvrTestState,
+    AVR_ADC, AVR_ADD, AVR_ADIW, AVR_AND, AVR_ANDI, AVR_ASR, AVR_BREAK, AVR_COM, AVR_CP, AVR_CPC,
+    AVR_CPI, AVR_CPSE, AVR_DEC, AVR_EOR, AVR_INC, AVR_LDI, AVR_LSR, AVR_MOV, AVR_NEG, AVR_NOP,
+    AVR_OR, AVR_ORI, AVR_ROR, AVR_SBC, AVR_SBCI, AVR_SBIW, AVR_SBRC, AVR_SBRS, AVR_SLEEP, AVR_SUB,
+    AVR_SUBI, AVR_SWAP, AVR_WDR, AvrTestState,
 };
 use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::{BitRange, OperandField, spec_validator};
@@ -806,4 +806,76 @@ fn avr_sbrs_spec_validates() {
 fn avr_sbrs_runner_512_cases() {
     run_with(&AVR_SBRS, RunConfig { cases: 512 }, AvrTestState::new)
         .expect("AVR_SBRS should pass 512 random iterations");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 33 — AVR 16-bit word-pair arithmetic (ADIW / SBIW)
+// ---------------------------------------------------------------------------
+//
+// Both restrict the destination pair to {R25:R24, R27:R26, R29:R28,
+// R31:R30}, encoded via 2-bit `d_raw` (=actual_low_reg / 2 - 12). 6-bit
+// unsigned immediate K ∈ 0..63. 256 cases sweep all 4 pair selectors ×
+// random K and pre-state pair value.
+
+#[test]
+fn avr_adiw_spec_validates() {
+    let errors = spec_validator::validate(&AVR_ADIW);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_adiw_runner_256_cases() {
+    run_with(&AVR_ADIW, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_ADIW should pass 256 random iterations");
+}
+
+/// ADIW preserves H, T, I. Sweep individual flag polarities so the
+/// "unchanged" properties have to actually verify rather than passing
+/// trivially against the default zero-SREG state.
+#[test]
+fn avr_adiw_preserves_h_t_i_from_arbitrary_initial_flags() {
+    use essiun_atmega328p::cpu::state::{SREG_H, SREG_I, SREG_T};
+    for flag in [SREG_H, SREG_T, SREG_I] {
+        let init = move || {
+            let mut s = AvrTestState::new();
+            s.cpu.set_flag(flag, true);
+            s
+        };
+        run_with(&AVR_ADIW, RunConfig { cases: 64 }, init).unwrap_or_else(|e| {
+            panic!(
+                "AVR_ADIW failed with only SREG bit {} set: {} ({})",
+                flag, e.property_name, e.detail
+            )
+        });
+    }
+}
+
+#[test]
+fn avr_sbiw_spec_validates() {
+    let errors = spec_validator::validate(&AVR_SBIW);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_sbiw_runner_256_cases() {
+    run_with(&AVR_SBIW, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_SBIW should pass 256 random iterations");
+}
+
+#[test]
+fn avr_sbiw_preserves_h_t_i_from_arbitrary_initial_flags() {
+    use essiun_atmega328p::cpu::state::{SREG_H, SREG_I, SREG_T};
+    for flag in [SREG_H, SREG_T, SREG_I] {
+        let init = move || {
+            let mut s = AvrTestState::new();
+            s.cpu.set_flag(flag, true);
+            s
+        };
+        run_with(&AVR_SBIW, RunConfig { cases: 64 }, init).unwrap_or_else(|e| {
+            panic!(
+                "AVR_SBIW failed with only SREG bit {} set: {} ({})",
+                flag, e.property_name, e.detail
+            )
+        });
+    }
 }
