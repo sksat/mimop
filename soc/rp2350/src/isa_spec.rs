@@ -12121,6 +12121,254 @@ pub const STRH_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: STRH_W_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 104 — LDRSB.W / LDRSH.W T3 signed byte/half load (M33-only)
+// ---------------------------------------------------------------------------
+//
+// Thumb-32 sign-extending load forms of the T3 family. Same encoding
+// shape as LDR.W / LDRB.W / LDRH.W (Steps 100/102/103) but with S = 1
+// (sign-extend on load). Rounds out the T3 load coverage: word, byte
+// (zero-extend), halfword (zero-extend), byte (sign-extend), halfword
+// (sign-extend).
+//
+// Encoding (T3):
+//   hw1 = 1111 1001 size 1 Rn   (S=1, U=1, L=1)
+//   hw2 = Rt imm12
+//
+// LDRSB.W (size=00): hw1 base = 0xF990   (Rt != 15; Rt=15 is the PLI hint)
+// LDRSH.W (size=01): hw1 base = 0xF9B0
+//
+// Operations:
+//   LDRSB.W: Rt = sign_extend(memory_byte[Rn + imm12])
+//   LDRSH.W: Rt = sign_extend(memory_half[Rn + imm12])  (halfword-aligned)
+// PC += 4. No flag updates.
+
+// ===== LDRSB.W =====
+
+const LDRSB_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rt",
+        bits: &[BitRange { lsb: 28, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "imm12",
+        bits: &[BitRange { lsb: 16, width: 12 }],
+    },
+];
+
+const LDRSB_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rt",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm12",
+        kind: OperandKind::Immediate { min: 0, max: 4095 },
+    },
+    OperandDef {
+        name: "init_mem_byte",
+        kind: OperandKind::Immediate { min: 0, max: 255 },
+    },
+];
+
+const LDRS_W_RN_BASE_OFFSET: u32 = 0x1000;
+
+fn setup_ldrsb_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let imm12 = ops[2] as u32;
+    let init_mem = ops[3] as u8;
+    let rn_base = state.reg.pc.wrapping_add(LDRS_W_RN_BASE_OFFSET);
+    state.reg.r[rn] = rn_base;
+    let addr = rn_base.wrapping_add(imm12);
+    bus.write8(&(), addr, init_mem)
+        .expect("setup_ldrsb_w: MockBus write8 must succeed");
+}
+
+fn prop_ldrsb_w_result(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let init_mem = ops[3] as u8 as i8 as i32 as u32; // sign-extend byte → u32
+    if post.reg.r[rt] == init_mem {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDRSB.W Rt != sign_extend(memory_byte[Rn + imm12])",
+        ))
+    }
+}
+
+fn prop_ldrs_w_rn_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    if rt == rn {
+        return Ok(());
+    }
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDRSB.W/LDRSH.W must not modify Rn (T3 no writeback, unless Rt == Rn)",
+        ))
+    }
+}
+
+const LDRSB_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt == sign_extend(memory_byte[Rn + imm12])",
+        check: PropertyCheck::Custom(prop_ldrsb_w_result),
+    },
+    Property {
+        name: "Rn unchanged (unless Rt == Rn)",
+        check: PropertyCheck::Custom(prop_ldrs_w_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const LDRSB_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDRSB.W Rt, [Rn, #imm12] (Thumb-32, T3)",
+    encoding: Encoding {
+        base: 0x0000_F990,
+        width: 4,
+        operand_fields: LDRSB_W_FIELDS,
+    },
+    operands: LDRSB_W_OPERANDS,
+    setup: setup_ldrsb_w,
+    execute: execute_thumb16,
+    properties: LDRSB_W_PROPERTIES,
+};
+
+// ===== LDRSH.W =====
+
+const LDRSH_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rt",
+        bits: &[BitRange { lsb: 28, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "imm12_half",
+        bits: &[BitRange { lsb: 17, width: 11 }],
+    },
+];
+
+const LDRSH_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rt",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm12_half",
+        kind: OperandKind::Immediate { min: 0, max: 2047 },
+    },
+    OperandDef {
+        name: "init_mem_half",
+        kind: OperandKind::Immediate { min: 0, max: 65535 },
+    },
+];
+
+fn setup_ldrsh_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let imm12 = (ops[2] as u32) * 2;
+    let init_mem = ops[3] as u16;
+    let rn_base = state.reg.pc.wrapping_add(LDRS_W_RN_BASE_OFFSET);
+    state.reg.r[rn] = rn_base;
+    let addr = rn_base.wrapping_add(imm12);
+    bus.write16(&(), addr, init_mem)
+        .expect("setup_ldrsh_w: MockBus write16 must succeed");
+}
+
+fn prop_ldrsh_w_result(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let init_mem = ops[3] as u16 as i16 as i32 as u32; // sign-extend halfword → u32
+    if post.reg.r[rt] == init_mem {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDRSH.W Rt != sign_extend(memory_half[Rn + imm12])",
+        ))
+    }
+}
+
+const LDRSH_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt == sign_extend(memory_half[Rn + imm12])",
+        check: PropertyCheck::Custom(prop_ldrsh_w_result),
+    },
+    Property {
+        name: "Rn unchanged (unless Rt == Rn)",
+        check: PropertyCheck::Custom(prop_ldrs_w_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const LDRSH_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDRSH.W Rt, [Rn, #imm12] (Thumb-32, T3)",
+    encoding: Encoding {
+        base: 0x0000_F9B0,
+        width: 4,
+        operand_fields: LDRSH_W_FIELDS,
+    },
+    operands: LDRSH_W_OPERANDS,
+    setup: setup_ldrsh_w,
+    execute: execute_thumb16,
+    properties: LDRSH_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
