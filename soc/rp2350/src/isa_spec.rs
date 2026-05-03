@@ -12572,6 +12572,119 @@ pub const MRS_IPSR: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: MRS_IPSR_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 107 — MRS EPSR (Thumb-32, M33-only)
+// ---------------------------------------------------------------------------
+//
+// Read the EPSR (Execution Program Status Register, sysm = 6). EPSR
+// contains the T bit (always 1 in Thumb) and the ITSTATE bits split
+// across xPSR[26:25] (ITSTATE[1:0]) and xPSR[15:10] (ITSTATE[7:2]).
+//
+// MRS reads `state.xpsr() & ((1 << 24) | (0x3 << 25) | (0x3F << 10))`.
+// The init_rp2350_state runner contract pins it_state = 0, but this
+// spec restores the bit by overriding it_state via an env operand to
+// exercise the EPSR pack/unpack across non-trivial ITSTATE values.
+//
+// Encoding (sysm = 6):
+//   hw1 = 0xF3EF (fixed)
+//   hw2 = 1000 Rd 00000110
+//   Base u32 = 0x8006_F3EF, Rd at u32 [27:24]
+//
+// Operation:
+//   Rd = (1 << 24) | ((it_state & 0x03) << 25) | ((it_state >> 2) << 10)
+// PC += 4. No flag updates.
+
+const MRS_EPSR_FIELDS: &[OperandField] = &[OperandField {
+    name: "Rd",
+    bits: &[BitRange { lsb: 24, width: 4 }],
+}];
+
+const MRS_EPSR_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_it_high",
+        // Constrain the seeded ITSTATE to leave the low 4 bits zero — those
+        // mean "currently inside an IT block", which the runner contract
+        // (DESIGN.md §13.7 Exclusion K) excludes. The instruction must
+        // execute unconditionally; non-zero low nibble would conditionally
+        // skip MRS depending on the IT cond/mask.
+        kind: OperandKind::Immediate { min: 0, max: 0x0F },
+    },
+];
+
+fn setup_mrs_epsr(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    state.reg.it_state = (ops[1] as u8) << 4;
+}
+
+fn prop_mrs_epsr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let it = pre.reg.it_state as u32;
+    let expected = (1u32 << 24) | ((it & 0x03) << 25) | (((it >> 2) & 0x3F) << 10);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MRS EPSR Rd != T bit | ITSTATE pack"))
+    }
+}
+
+fn prop_mrs_epsr_it_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if pre.reg.it_state == post.reg.it_state {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MRS must not modify ITSTATE"))
+    }
+}
+
+const MRS_EPSR_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == T bit | ITSTATE pack(pre.it_state)",
+        check: PropertyCheck::Custom(prop_mrs_epsr_result),
+    },
+    Property {
+        name: "ITSTATE unchanged",
+        check: PropertyCheck::Custom(prop_mrs_epsr_it_unchanged),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MRS_EPSR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MRS Rd, EPSR (Thumb-32)",
+    encoding: Encoding {
+        base: 0x8006_F3EF,
+        width: 4,
+        operand_fields: MRS_EPSR_FIELDS,
+    },
+    operands: MRS_EPSR_OPERANDS,
+    setup: setup_mrs_epsr,
+    execute: execute_thumb16,
+    properties: MRS_EPSR_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
