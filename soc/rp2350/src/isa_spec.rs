@@ -13770,6 +13770,252 @@ pub const SUBS_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: SUBS_W_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 113 — CMN.W / CMP.W register form (Thumb-32, M33-only)
+// ---------------------------------------------------------------------------
+//
+// Flag-only arithmetic compares — companions to the Thumb-16 CMN/CMP.
+// Encoded as ADDS.W / SUBS.W with Rd = 15 (which the decoder
+// dispatches as Cmn / Cmp).
+//
+// Encoding (T2, S=1, Rd=15 baked, type=LSL imm5=0):
+//   hw1 = 1110 1010 op4 1 Rn
+//   hw2 = 0 000 1111 00 00 Rm
+//
+// op4 → mnemonic:
+//   1000 → CMN.W   (decoder: ADDS dispatches as CMN when Rd=15 & S=1)
+//   1101 → CMP.W   (decoder: SUBS dispatches as CMP when Rd=15 & S=1)
+//
+// Bases (u32, hw2 = 0x0F00 with Rd=15 baked in):
+//   CMN.W: 0x0F00_EB10
+//   CMP.W: 0x0F00_EBB0
+//
+// Operations (full NZCV update, no register write):
+//   CMN.W: NZCV from AddWithCarry(Rn, Rm, false)
+//   CMP.W: NZCV from AddWithCarry(Rn, !Rm, true)
+
+const CMN_CMP_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 16, width: 4 }],
+    },
+];
+
+const CMN_CMP_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_cmn_cmp_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    state.reg.r[rn] = ops[2] as u32;
+    state.reg.r[rm] = ops[3] as u32;
+}
+
+fn prop_cmn_w_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (r, _, _) = add_with_carry_u32(pre.reg.r[rn], pre.reg.r[rm], false);
+    let expected = (r >> 31) != 0;
+    if post.reg.apsr.n == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("CMN.W N != bit31(Rn + Rm)"))
+    }
+}
+
+fn prop_cmn_w_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (r, _, _) = add_with_carry_u32(pre.reg.r[rn], pre.reg.r[rm], false);
+    let expected = r == 0;
+    if post.reg.apsr.z == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("CMN.W Z != (Rn + Rm == 0)"))
+    }
+}
+
+fn prop_cmn_w_c(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (_, expected, _) = add_with_carry_u32(pre.reg.r[rn], pre.reg.r[rm], false);
+    if post.reg.apsr.c == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("CMN.W C != unsigned_carry(Rn + Rm)"))
+    }
+}
+
+fn prop_cmn_w_v(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (_, _, expected) = add_with_carry_u32(pre.reg.r[rn], pre.reg.r[rm], false);
+    if post.reg.apsr.v == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("CMN.W V != signed_overflow(Rn + Rm)"))
+    }
+}
+
+fn prop_cmp_w_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (r, _, _) = add_with_carry_u32(pre.reg.r[rn], !pre.reg.r[rm], true);
+    let expected = (r >> 31) != 0;
+    if post.reg.apsr.n == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("CMP.W N != bit31(Rn - Rm)"))
+    }
+}
+
+fn prop_cmp_w_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (r, _, _) = add_with_carry_u32(pre.reg.r[rn], !pre.reg.r[rm], true);
+    let expected = r == 0;
+    if post.reg.apsr.z == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("CMP.W Z != (Rn - Rm == 0)"))
+    }
+}
+
+fn prop_cmp_w_c(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (_, expected, _) = add_with_carry_u32(pre.reg.r[rn], !pre.reg.r[rm], true);
+    if post.reg.apsr.c == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("CMP.W C != !borrow(Rn - Rm)"))
+    }
+}
+
+fn prop_cmp_w_v(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let (_, _, expected) = add_with_carry_u32(pre.reg.r[rn], !pre.reg.r[rm], true);
+    if post.reg.apsr.v == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("CMP.W V != signed_overflow(Rn - Rm)"))
+    }
+}
+
+const CMN_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "N == bit31(Rn + Rm)",
+        check: PropertyCheck::Custom(prop_cmn_w_n),
+    },
+    Property {
+        name: "Z == (Rn + Rm == 0)",
+        check: PropertyCheck::Custom(prop_cmn_w_z),
+    },
+    Property {
+        name: "C == unsigned_carry(Rn + Rm)",
+        check: PropertyCheck::Custom(prop_cmn_w_c),
+    },
+    Property {
+        name: "V == signed_overflow(Rn + Rm)",
+        check: PropertyCheck::Custom(prop_cmn_w_v),
+    },
+    Property {
+        name: "Rn unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "Rm unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 1 },
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const CMP_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "N == bit31(Rn - Rm)",
+        check: PropertyCheck::Custom(prop_cmp_w_n),
+    },
+    Property {
+        name: "Z == (Rn - Rm == 0)",
+        check: PropertyCheck::Custom(prop_cmp_w_z),
+    },
+    Property {
+        name: "C == !borrow(Rn - Rm)",
+        check: PropertyCheck::Custom(prop_cmp_w_c),
+    },
+    Property {
+        name: "V == signed_overflow(Rn - Rm)",
+        check: PropertyCheck::Custom(prop_cmp_w_v),
+    },
+    Property {
+        name: "Rn unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "Rm unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 1 },
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const CMN_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "CMN.W Rn, Rm (Thumb-32, flag-only)",
+    encoding: Encoding {
+        base: 0x0F00_EB10,
+        width: 4,
+        operand_fields: CMN_CMP_W_FIELDS,
+    },
+    operands: CMN_CMP_W_OPERANDS,
+    setup: setup_cmn_cmp_w,
+    execute: execute_thumb16,
+    properties: CMN_W_PROPERTIES,
+};
+
+pub const CMP_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "CMP.W Rn, Rm (Thumb-32, flag-only)",
+    encoding: Encoding {
+        base: 0x0F00_EBB0,
+        width: 4,
+        operand_fields: CMN_CMP_W_FIELDS,
+    },
+    operands: CMN_CMP_W_OPERANDS,
+    setup: setup_cmn_cmp_w,
+    execute: execute_thumb16,
+    properties: CMP_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
