@@ -23,7 +23,7 @@
 
 use essiun_core::isa_spec::spec_validator;
 use essiun_rp2350::cpu::state::CpuState;
-use essiun_rp2350::isa_spec::{BL, UXTB};
+use essiun_rp2350::isa_spec::{ADDS_REG3, ANDS, BL, EORS, ORRS, SUBS_REG3, UXTB};
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with};
 
 /// Fresh CPU state with PC pointing into the runner's RAM window, SP at
@@ -80,4 +80,72 @@ fn bl_spec_validates() {
 fn bl_runner_256_cases() {
     run_with(&BL, RunConfig { cases: 256 }, init_rp2350_state)
         .expect("BL should pass 256 random iterations");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 48 — RP2350 Thumb-16 base ALU (5 specs)
+// ---------------------------------------------------------------------------
+//
+// ADDS / SUBS (3-register) and ANDS / EORS / ORRS (2-register) — base
+// Thumb-16 ALU instructions shared between Cortex-M0+ and M33. 256
+// cases each.
+
+#[test]
+fn rp2350_adds_reg3_spec_validates() {
+    let errors = spec_validator::validate(&ADDS_REG3);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_adds_reg3_runner_256_cases() {
+    run_with(&ADDS_REG3, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("ADDS_REG3 should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_subs_reg3_spec_validates() {
+    let errors = spec_validator::validate(&SUBS_REG3);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_subs_reg3_runner_256_cases() {
+    run_with(&SUBS_REG3, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("SUBS_REG3 should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_ands_spec_validates() {
+    let errors = spec_validator::validate(&ANDS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_ands_runner_256_cases() {
+    run_with(&ANDS, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("ANDS should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_eors_spec_validates() {
+    let errors = spec_validator::validate(&EORS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_eors_runner_256_cases() {
+    run_with(&EORS, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("EORS should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_orrs_spec_validates() {
+    let errors = spec_validator::validate(&ORRS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_orrs_runner_256_cases() {
+    run_with(&ORRS, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("ORRS should pass 256 random iterations");
 }

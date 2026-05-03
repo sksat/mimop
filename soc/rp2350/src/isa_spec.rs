@@ -353,6 +353,476 @@ pub const BL: InstructionSpec<CpuState> = InstructionSpec {
 // Hand-computed fixture table for `bl_offset_from_encoded`
 // ---------------------------------------------------------------------------
 
+// ===========================================================================
+// Phase S-2 Step 48 — RP2350 Thumb-16 base ALU specs (5 specs)
+// ===========================================================================
+//
+// Ports the RP2040 reg3/reg2 spec scaffolding plus the five canonical
+// Thumb-16 base ALU instructions. Encoding is identical between
+// Cortex-M0+ and Cortex-M33's Thumb-16 base subset, so the
+// machine-readable layout matches RP2040 verbatim. The specs target
+// `crate::cpu::state::CpuState` (RP2350-side type with its own M33-
+// specific fields like BASEPRI, but matching shape for r/sp/pc/apsr).
+
+use essiun_core::isa_spec::bv::{add_with_carry_u32, nz_u32};
+
+const FLAG_N: u8 = 0;
+const FLAG_Z: u8 = 1;
+const FLAG_C: u8 = 2;
+const FLAG_V: u8 = 3;
+
+// === Shared 3-register encoding fields/operands (ADDS/SUBS reg3) ===
+
+const REG3_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 0, width: 3 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 3, width: 3 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 6, width: 3 }],
+    },
+];
+
+const REG3_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_reg3(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    state.reg.r[rn] = ops[3] as u32;
+    state.reg.r[rm] = ops[4] as u32;
+}
+
+// === Shared 2-register encoding fields/operands (ANDS/ORRS/EORS) ===
+
+const REG2_RDN_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rdn",
+        bits: &[BitRange { lsb: 0, width: 3 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 3, width: 3 }],
+    },
+];
+
+const REG2_RDN_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rdn",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "init_Rdn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_reg2(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rdn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    state.reg.r[rdn] = ops[2] as u32;
+    state.reg.r[rm] = ops[3] as u32;
+}
+
+fn execute_thumb16(state: &mut CpuState, bus: &mut MockBus) {
+    execute_one(state, bus, &()).expect("execute_one should succeed on well-formed Thumb-16");
+}
+
+// =============================== ADDS reg3 ===============================
+//
+// Encoding: `0001 100M MMNN NDDD` → 0x1800. Rd, Rn, Rm at bits[2:0],
+// bits[5:3], bits[8:6]. Result = Rn + Rm with N/Z/C/V flag updates.
+
+const ADDS_REG3_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "result == Rn + Rm",
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                pre.reg.r[ops[1] as usize].wrapping_add(pre.reg.r[ops[2] as usize]) as u64
+            },
+        },
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let (r, _, _) = add_with_carry_u32(
+                    pre.reg.r[ops[1] as usize],
+                    pre.reg.r[ops[2] as usize],
+                    false,
+                );
+                nz_u32(r).0
+            },
+        },
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let (r, _, _) = add_with_carry_u32(
+                    pre.reg.r[ops[1] as usize],
+                    pre.reg.r[ops[2] as usize],
+                    false,
+                );
+                nz_u32(r).1
+            },
+        },
+    },
+    Property {
+        name: "C == unsigned_overflow(Rn + Rm)",
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_C,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                add_with_carry_u32(
+                    pre.reg.r[ops[1] as usize],
+                    pre.reg.r[ops[2] as usize],
+                    false,
+                )
+                .1
+            },
+        },
+    },
+    Property {
+        name: "V == signed_overflow(Rn + Rm)",
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_V,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                add_with_carry_u32(
+                    pre.reg.r[ops[1] as usize],
+                    pre.reg.r[ops[2] as usize],
+                    false,
+                )
+                .2
+            },
+        },
+    },
+    Property {
+        name: "PC advances by 2",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+pub const ADDS_REG3: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ADDS (Thumb-16, 3-register)",
+    encoding: Encoding {
+        base: 0x0000_1800,
+        width: 2,
+        operand_fields: REG3_FIELDS,
+    },
+    operands: REG3_OPERANDS,
+    setup: setup_reg3,
+    execute: execute_thumb16,
+    properties: ADDS_REG3_PROPERTIES,
+};
+
+// =============================== SUBS reg3 ===============================
+//
+// Encoding: 0x1A00. SUBS = AddWithCarry(Rn, !Rm, '1') per ARM ARM
+// A8.8.222 — same C/V semantics as ADDS but with NOT(Rm) and carry-in
+// '1', so the borrow comes out as ARM's "no-borrow" form.
+
+const SUBS_REG3_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "result == Rn - Rm",
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                pre.reg.r[ops[1] as usize].wrapping_sub(pre.reg.r[ops[2] as usize]) as u64
+            },
+        },
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let (r, _, _) = add_with_carry_u32(
+                    pre.reg.r[ops[1] as usize],
+                    !pre.reg.r[ops[2] as usize],
+                    true,
+                );
+                nz_u32(r).0
+            },
+        },
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                let (r, _, _) = add_with_carry_u32(
+                    pre.reg.r[ops[1] as usize],
+                    !pre.reg.r[ops[2] as usize],
+                    true,
+                );
+                nz_u32(r).1
+            },
+        },
+    },
+    Property {
+        name: "C == !borrow(Rn - Rm)",
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_C,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                add_with_carry_u32(
+                    pre.reg.r[ops[1] as usize],
+                    !pre.reg.r[ops[2] as usize],
+                    true,
+                )
+                .1
+            },
+        },
+    },
+    Property {
+        name: "V == signed_overflow(Rn - Rm)",
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_V,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                add_with_carry_u32(
+                    pre.reg.r[ops[1] as usize],
+                    !pre.reg.r[ops[2] as usize],
+                    true,
+                )
+                .2
+            },
+        },
+    },
+    Property {
+        name: "PC advances by 2",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+pub const SUBS_REG3: InstructionSpec<CpuState> = InstructionSpec {
+    name: "SUBS (Thumb-16, 3-register)",
+    encoding: Encoding {
+        base: 0x0000_1A00,
+        width: 2,
+        operand_fields: REG3_FIELDS,
+    },
+    operands: REG3_OPERANDS,
+    setup: setup_reg3,
+    execute: execute_thumb16,
+    properties: SUBS_REG3_PROPERTIES,
+};
+
+// =============================== ANDS / EORS / ORRS ===============================
+//
+// 2-register data-processing form: Rdn = Rdn op Rm. N/Z updated from
+// result; C/V unchanged (logic ops don't touch carry/overflow flags).
+
+const ANDS_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "result == Rdn & Rm",
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                (pre.reg.r[ops[0] as usize] & pre.reg.r[ops[1] as usize]) as u64
+            },
+        },
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                nz_u32(pre.reg.r[ops[0] as usize] & pre.reg.r[ops[1] as usize]).0
+            },
+        },
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                nz_u32(pre.reg.r[ops[0] as usize] & pre.reg.r[ops[1] as usize]).1
+            },
+        },
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 2",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+pub const ANDS: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ANDS (Thumb-16, 2-register)",
+    encoding: Encoding {
+        base: 0x0000_4000,
+        width: 2,
+        operand_fields: REG2_RDN_FIELDS,
+    },
+    operands: REG2_RDN_OPERANDS,
+    setup: setup_reg2,
+    execute: execute_thumb16,
+    properties: ANDS_PROPERTIES,
+};
+
+const EORS_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "result == Rdn ^ Rm",
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                (pre.reg.r[ops[0] as usize] ^ pre.reg.r[ops[1] as usize]) as u64
+            },
+        },
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                nz_u32(pre.reg.r[ops[0] as usize] ^ pre.reg.r[ops[1] as usize]).0
+            },
+        },
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                nz_u32(pre.reg.r[ops[0] as usize] ^ pre.reg.r[ops[1] as usize]).1
+            },
+        },
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 2",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+pub const EORS: InstructionSpec<CpuState> = InstructionSpec {
+    name: "EORS (Thumb-16, 2-register)",
+    encoding: Encoding {
+        base: 0x0000_4040,
+        width: 2,
+        operand_fields: REG2_RDN_FIELDS,
+    },
+    operands: REG2_RDN_OPERANDS,
+    setup: setup_reg2,
+    execute: execute_thumb16,
+    properties: EORS_PROPERTIES,
+};
+
+const ORRS_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "result == Rdn | Rm",
+        check: PropertyCheck::RegEq {
+            reg_op: 0,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                (pre.reg.r[ops[0] as usize] | pre.reg.r[ops[1] as usize]) as u64
+            },
+        },
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_N,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                nz_u32(pre.reg.r[ops[0] as usize] | pre.reg.r[ops[1] as usize]).0
+            },
+        },
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: PropertyCheck::FlagEq {
+            flag: FLAG_Z,
+            expected: |pre: &CpuState, ops: &[u64]| {
+                nz_u32(pre.reg.r[ops[0] as usize] | pre.reg.r[ops[1] as usize]).1
+            },
+        },
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 2",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+pub const ORRS: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ORRS (Thumb-16, 2-register)",
+    encoding: Encoding {
+        base: 0x0000_4300,
+        width: 2,
+        operand_fields: REG2_RDN_FIELDS,
+    },
+    operands: REG2_RDN_OPERANDS,
+    setup: setup_reg2,
+    execute: execute_thumb16,
+    properties: ORRS_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
