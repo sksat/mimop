@@ -29,7 +29,7 @@
 //! - Multi-word instructions. ADD is 1 word (16 bits).
 //! - Skip semantics. ADD never sets `skip_next`.
 
-pub(super) use essiun_core::bus::MockBus;
+pub(super) use essiun_core::bus::{BusAccessor, MockBus};
 pub(super) use essiun_core::isa_spec::{
     BitRange, Encoding, InstructionSpec, OperandDef, OperandField, OperandKind, PropFailure,
     Property, PropertyCheck,
@@ -47,6 +47,7 @@ mod arith;
 mod branch;
 mod compare;
 mod imm;
+mod ldst;
 mod logic;
 mod mov;
 mod skip;
@@ -58,6 +59,7 @@ pub use arith::*;
 pub use branch::*;
 pub use compare::*;
 pub use imm::*;
+pub use ldst::*;
 pub use logic::*;
 pub use mov::*;
 pub use skip::*;
@@ -89,6 +91,17 @@ pub use widearith::*;
 pub struct AvrTestState {
     pub cpu: AvrCpuState,
     pub flash: [u8; 16],
+    /// Pointer-load/store specs use this 64-byte SRAM window. The
+    /// pointer-aware execute adapter ([`avr_execute_pointer`]) seeds
+    /// the data bus's SRAM region from this buffer pre-execute and
+    /// reads it back post-execute, giving setup helpers and properties
+    /// a stable place to plant and observe memory contents. Non-pointer
+    /// specs ignore it (the field is initialized to zero and unused).
+    pub sram_window: [u8; 64],
+    /// Base address of [`sram_window`] in the AVR data address space.
+    /// Defaults to `0x0100` (start of ATmega328P SRAM). Setup helpers
+    /// for pointer specs choose pointer values relative to this base.
+    pub sram_window_base: u16,
 }
 
 impl AvrTestState {
@@ -96,6 +109,8 @@ impl AvrTestState {
         Self {
             cpu: AvrCpuState::new(),
             flash: [0u8; 16],
+            sram_window: [0u8; 64],
+            sram_window_base: 0x0100,
         }
     }
 }
@@ -1163,3 +1178,189 @@ macro_rules! avr_brb_spec {
     };
 }
 pub(super) use avr_brb_spec;
+
+// ---------------------------------------------------------------------------
+// Pointer load/store family — encoding `1001 00xd dddd hhhh` (LD/ST X/Y/Z)
+// ---------------------------------------------------------------------------
+//
+// LD Rd, X / X+ / -X / Y+ / -Y / Z+ / -Z
+// ST X / X+ / -X / Y+ / -Y / Z+ / -Z, Rr
+//
+// (The displacement-bearing forms LDD/STD with q != 0 use a different
+// encoding family and are handled separately.)
+//
+// Unlike all earlier AVR specs in this crate, pointer ops touch the
+// data bus, so the test fixture needs:
+//
+//   1. A pre-loaded SRAM window the executor can read from. The setup
+//      helper writes the test pattern into [`AvrTestState::sram_window`]
+//      and the pointer-aware execute adapter copies it into the bus
+//      *before* calling `execute()`.
+//   2. A way to observe SRAM after execute. The adapter reads the
+//      window back post-execute so properties can compare it against
+//      the expected store value.
+//
+// [`avr_execute_pointer`] does both. It otherwise mirrors
+// [`avr_execute_rd_rr`]: fetch + decode + advance PC + execute +
+// register write-back.
+//
+// # Aliasing constraint
+//
+// We bound the encoded register operand to `0..=25`, excluding R26/R27
+// (X), R28/R29 (Y), and R30/R31 (Z). For the X-pointer family this
+// keeps the destination/source register disjoint from the X register
+// so `LD R26, X+` (which writes R26 *and* increments X, the executor
+// applying the increment last) doesn't need its own special-case
+// property logic. Aliased forms are valid AVR but tested separately.
+
+/// Pointer-aware execute adapter. Identical to [`avr_execute_rd_rr`]
+/// except for SRAM window pre-load (before execute) and read-back
+/// (after execute). Uses [`AvrTestState::sram_window`] as the source
+/// of truth for the SRAM contents the spec wants to test against.
+pub(super) fn avr_execute_pointer(state: &mut AvrTestState, _mock_bus: &mut MockBus) {
+    let pc = state.cpu.pc as usize;
+    let word1 = u16::from_le_bytes([state.flash[pc * 2], state.flash[pc * 2 + 1]]);
+    let word2 = if pc * 2 + 3 < state.flash.len() {
+        u16::from_le_bytes([state.flash[pc * 2 + 2], state.flash[pc * 2 + 3]])
+    } else {
+        0
+    };
+
+    let Decoded { insn, words } = decode(word1, word2);
+    state.cpu.pc += words as u32;
+
+    let mut avr_bus = Atmega328pBus::new();
+    avr_bus.reg_shadow = state.cpu.r;
+    avr_bus.clear_dirty();
+
+    // Pre-load SRAM window into the bus.
+    let base = state.sram_window_base as u32;
+    for (i, &b) in state.sram_window.iter().enumerate() {
+        avr_bus
+            .write8(&AvrBusCtx, base + i as u32, b)
+            .expect("SRAM pre-load should succeed");
+    }
+
+    execute(&mut state.cpu, &mut avr_bus, &AvrBusCtx, &state.flash, insn)
+        .expect("execute should succeed on well-formed AVR pointer instruction");
+
+    for i in 0..32 {
+        if avr_bus.reg_dirty[i] {
+            state.cpu.r[i] = avr_bus.reg_shadow[i];
+        }
+    }
+
+    // Mirror SRAM back so post-state observations see the executor's writes.
+    for (i, slot) in state.sram_window.iter_mut().enumerate() {
+        *slot = avr_bus
+            .read8(&AvrBusCtx, base + i as u32)
+            .expect("SRAM read-back should succeed");
+    }
+}
+
+/// Encoded fields for LD/ST pointer specs: just `d` (or `r`) at
+/// bits[8:4], width 5. The low 4 bits of the encoded word identify
+/// the variant (e.g., 0xC = X, 0xD = X+, 0xE = -X) and are baked into
+/// the spec's `base`.
+pub(super) const AVR_PTR_FIELDS: &[OperandField] = &[OperandField {
+    name: "d",
+    bits: &[BitRange { lsb: 4, width: 5 }],
+}];
+
+/// Operand layout for LD/ST X/Y/Z specs:
+///   `[d, init_ptr_offset, init_mem_seed, init_Rd]`
+/// - `d`: encoded register, capped at 25 to avoid pointer-register aliasing.
+/// - `init_ptr_offset`: 0..62, sets pre.PTR = sram_window_base + offset + 1
+///   (the +1 leaves room for the pre-decrement variant to land in window).
+/// - `init_mem_seed`: 0..0xFF, seeds a deterministic SRAM pattern.
+/// - `init_Rd`: 0..0xFF, initial value of `Rd` (LD overwrites; ST uses as source).
+pub(super) const AVR_PTR_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d",
+        kind: OperandKind::Register { max: 25 },
+    },
+    OperandDef {
+        name: "init_ptr_offset",
+        kind: OperandKind::Immediate { min: 0, max: 62 },
+    },
+    OperandDef {
+        name: "init_mem_seed",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+/// Resolve the pre-state pointer value: `sram_window_base + offset + 1`.
+/// The +1 ensures pre-decrement variants find the addressed byte
+/// inside the window.
+#[inline]
+pub(super) fn ptr_pre_value(state: &AvrTestState, ops: &[u64]) -> u16 {
+    state.sram_window_base + ops[1] as u16 + 1
+}
+
+/// Seed `state.sram_window` with a deterministic pattern derived from
+/// `init_mem_seed`. Each byte is `(seed + index) mod 256`, giving each
+/// position a distinct value so a property failure points to a specific
+/// addressing bug rather than a value mix-up.
+pub(super) fn seed_sram_window(state: &mut AvrTestState, ops: &[u64]) {
+    let seed = ops[2] as u8;
+    for (i, slot) in state.sram_window.iter_mut().enumerate() {
+        *slot = seed.wrapping_add(i as u8);
+    }
+}
+
+/// Common LD/ST X/Y/Z setup. Writes the encoded word to flash, seeds
+/// `r[d]` and the SRAM window, and sets the pointer register pair via
+/// the supplied `set_ptr` callback (which encapsulates which of X/Y/Z
+/// to target). The `base` is the encoding base (e.g. 0x900C for LD X).
+pub(super) fn avr_setup_ptr_inner(
+    state: &mut AvrTestState,
+    ops: &[u64],
+    base: u16,
+    set_ptr: fn(&mut AvrCpuState, u16),
+) {
+    let d = ops[0] as u8;
+    let init_rd = ops[3] as u8;
+
+    let word: u16 = base | ((d as u16 & 0x1F) << 4);
+    state.flash[0..2].copy_from_slice(&word.to_le_bytes());
+    state.cpu.pc = 0;
+
+    seed_sram_window(state, ops);
+    state.cpu.r[d as usize] = init_rd;
+
+    let ptr_value = ptr_pre_value(state, ops);
+    set_ptr(&mut state.cpu, ptr_value);
+}
+
+// X-pointer setup (set_x_reg). Y and Z follow the same pattern with
+// their own callbacks; Y/Z specs are deferred to a follow-up step.
+
+pub(super) fn setup_avr_ld_x<const BASE: u16>(
+    state: &mut AvrTestState,
+    _bus: &mut MockBus,
+    ops: &[u64],
+) {
+    avr_setup_ptr_inner(state, ops, BASE, AvrCpuState::set_x_reg);
+}
+
+macro_rules! avr_ld_x_spec {
+    ($name:ident, $display:expr, $base:literal, $properties:ident) => {
+        pub const $name: InstructionSpec<AvrTestState> = InstructionSpec {
+            name: $display,
+            encoding: Encoding {
+                base: $base as u32,
+                width: 2,
+                operand_fields: AVR_PTR_FIELDS,
+            },
+            operands: AVR_PTR_OPERANDS,
+            setup: setup_avr_ld_x::<$base>,
+            execute: avr_execute_pointer,
+            properties: $properties,
+        };
+    };
+}
+pub(super) use avr_ld_x_spec;
