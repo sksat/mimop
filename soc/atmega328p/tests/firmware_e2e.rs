@@ -48,6 +48,9 @@ static LDS_STS_ELF: LazyLock<Option<Vec<u8>>> =
 static BIT_OPS_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "bit_ops"));
 
+static PAIR_ARITH_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "pair_arith"));
+
 static ARDUINO_BLINK_HEX: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR));
 
@@ -757,6 +760,64 @@ fn bit_ops_combined() {
         sys.cpu.sreg & 0x40,
         0x40,
         "SREG.T should be set (1) after BST r16, 1 with r16[1] = 1"
+    );
+
+    assert!(!sys.is_halted());
+}
+
+// ---------------------------------------------------------------------------
+// pair_arith — E2E coverage for ADIW/SBIW on X pointer
+// ---------------------------------------------------------------------------
+//
+// Step 33's ADIW/SBIW operate on a 16-bit register pair (X/Y/Z or
+// R25:R24) with a 6-bit immediate. The canonical real-firmware idiom
+// is "advance an X pointer by a constant stride between memory
+// operations" — exactly what this firmware does. Verifies that ADIW
+// correctly carries from R26 → R27 when the low byte's add wraps.
+
+#[test]
+fn pair_arith_adiw_sbiw_x_stride() {
+    let elf = require_elf!(PAIR_ARITH_ELF);
+    let mut sys = Atmega328pSystem::new();
+    sys.load_elf(elf).expect("ELF load failed");
+
+    // Setup + 3×(LDI + ST + ADIW) + SBIW + LD ≈ 18 instructions /
+    // ~30 cycles. Use 100 step headroom.
+    for _ in 0..100 {
+        sys.step_one();
+    }
+
+    // X = 0x0104 after two ADIWs of +4 and one SBIW of -4
+    let x = ((sys.cpu.r[27] as u16) << 8) | (sys.cpu.r[26] as u16);
+    assert_eq!(x, 0x0104, "X should be 0x0104 after ADIW × 2 + SBIW × 1");
+
+    // r20 = LD X read-back of SRAM[0x0104] = 0xBB
+    assert_eq!(
+        sys.cpu.r[20], 0xBB,
+        "r20 should equal SRAM[0x0104] = 0xBB read via LD X"
+    );
+
+    // Verify all three writes landed at the expected stride
+    assert_eq!(
+        sys.bus
+            .read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0100)
+            .unwrap(),
+        0xAA,
+        "SRAM[0x0100] should be 0xAA from the first ST X"
+    );
+    assert_eq!(
+        sys.bus
+            .read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0104)
+            .unwrap(),
+        0xBB,
+        "SRAM[0x0104] should be 0xBB after ADIW +4"
+    );
+    assert_eq!(
+        sys.bus
+            .read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0108)
+            .unwrap(),
+        0xCC,
+        "SRAM[0x0108] should be 0xCC after second ADIW +4"
     );
 
     assert!(!sys.is_halted());
