@@ -4,6 +4,7 @@
 //! Skips gracefully if clang with AVR support is not available.
 
 use essiun_atmega328p::system::Atmega328pSystem;
+use essiun_core::bus::BusAccessor;
 use std::sync::LazyLock;
 
 const MANIFEST_DIR: &str = env!("CARGO_MANIFEST_DIR");
@@ -25,6 +26,12 @@ static TIMER2_IRQ_ELF: LazyLock<Option<Vec<u8>>> =
 
 static UART_ECHO_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "uart_echo"));
+
+static POINTER_CHAIN_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "pointer_chain"));
+
+static CALL_CHAIN_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "call_chain"));
 
 static ARDUINO_BLINK_HEX: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR));
@@ -400,4 +407,117 @@ fn arduino_blink_sets_led() {
         "PORTB bit 5 should be HIGH (digitalWrite HIGH), tick={}",
         sys.current_tick.0
     );
+}
+
+// ---------------------------------------------------------------------------
+// pointer_chain — E2E coverage for Phase S-2 Step 35-37 LD/ST instructions
+// ---------------------------------------------------------------------------
+//
+// Exercises ST X+ (Step 35), LDD Y+q (Step 37), and ST Z+ (Step 36)
+// in a real ASM program executed on the integrated system. The
+// instruction-level specs verify the executor behavior in isolation;
+// this test verifies they cooperate with each other and with the
+// surrounding system layer (SRAM, PC advance, register file) when
+// driven by a real program.
+
+#[test]
+fn pointer_chain_lds_sts_ldd_chain() {
+    let elf = require_elf!(POINTER_CHAIN_ELF);
+    let mut sys = Atmega328pSystem::new();
+    sys.load_elf(elf).expect("ELF load failed");
+
+    // Run enough cycles to reach the spin loop. Worst case:
+    // 4 LDI (1 cycle ea) + 3 ST X+ (2 cycles ea) + 3 LDD (2 cycles ea)
+    // + 2 ADD (1 cycle ea) + 2 LDI + 3 ST Z+ + RJMP ≈ 30. Add headroom.
+    for _ in 0..200 {
+        sys.step_one();
+    }
+
+    // r20 / r21 / r22 from LDD Y+0..2 + accumulation
+    assert_eq!(
+        sys.cpu.r[20], 0x60,
+        "r20 should equal 0x10 + 0x20 + 0x30"
+    );
+    assert_eq!(sys.cpu.r[21], 0x20);
+    assert_eq!(sys.cpu.r[22], 0x30);
+
+    // X = R27:R26 should be 0x0103 after 3 post-increments from 0x0100
+    let x = ((sys.cpu.r[27] as u16) << 8) | (sys.cpu.r[26] as u16);
+    assert_eq!(x, 0x0103, "X should be at 0x0103 after 3 ST X+");
+
+    // Y = R29:R28 should be unchanged at 0x0100 (LDD doesn't modify Y)
+    let y = ((sys.cpu.r[29] as u16) << 8) | (sys.cpu.r[28] as u16);
+    assert_eq!(y, 0x0100, "Y should be unchanged after LDD Y+q");
+
+    // Z = R31:R30 should be 0x0203 after 3 ST Z+ from 0x0200
+    let z = ((sys.cpu.r[31] as u16) << 8) | (sys.cpu.r[30] as u16);
+    assert_eq!(z, 0x0203, "Z should be at 0x0203 after 3 ST Z+");
+
+    // Verify SRAM contents written by the X-pointer block
+    assert_eq!(
+        sys.bus.read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0100).unwrap(),
+        0x10
+    );
+    assert_eq!(
+        sys.bus.read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0101).unwrap(),
+        0x20
+    );
+    assert_eq!(
+        sys.bus.read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0102).unwrap(),
+        0x30
+    );
+
+    // Verify SRAM contents written by the Z-pointer block
+    assert_eq!(
+        sys.bus.read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0200).unwrap(),
+        0xAA
+    );
+    assert_eq!(
+        sys.bus.read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0201).unwrap(),
+        0xBB
+    );
+    assert_eq!(
+        sys.bus.read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0202).unwrap(),
+        0xCC
+    );
+
+    // PC should be parked in the spin loop (rjmp end)
+    assert!(!sys.is_halted());
+}
+
+// ---------------------------------------------------------------------------
+// call_chain — E2E coverage for Phase S-2 Step 39-41 RCALL/RET/SP
+// ---------------------------------------------------------------------------
+//
+// Exercises RCALL → RET round-trips with three nested-style subroutine
+// calls, plus the SP setup via OUT to SPL/SPH that the system layer
+// mirrors back to cpu.sp. Without that mirror, the RCALL push would
+// land at the wrong stack address and RET would pop garbage.
+
+#[test]
+fn call_chain_rcall_ret_accumulator() {
+    let elf = require_elf!(CALL_CHAIN_ELF);
+    let mut sys = Atmega328pSystem::new();
+    sys.load_elf(elf).expect("ELF load failed");
+
+    // Worst case: 4 LDI + 2 OUT + 1 LDI + 3 RCALL (3 cycles ea) +
+    // 3 subroutines (LDI + ADD + RET = 5 cycles ea) ≈ 30 instructions,
+    // ~50 cycles. Use 200 step headroom.
+    for _ in 0..200 {
+        sys.step_one();
+    }
+
+    assert_eq!(
+        sys.cpu.r[20], 30,
+        "r20 should be 5 + 10 + 15 = 30 after 3 RCALL → RET pairs"
+    );
+
+    // SP should be restored to top after every RCALL has its matching RET.
+    assert_eq!(
+        sys.cpu.sp, 0x08FF,
+        "SP should be back at 0x08FF after 3 RCALL/RET pairs (got {:#06X})",
+        sys.cpu.sp
+    );
+
+    assert!(!sys.is_halted());
 }
