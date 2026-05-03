@@ -91,13 +91,18 @@ pub use widearith::*;
 pub struct AvrTestState {
     pub cpu: AvrCpuState,
     pub flash: [u8; 16],
-    /// Pointer-load/store specs use this 64-byte SRAM window. The
+    /// Pointer-load/store specs use this 128-byte SRAM window. The
     /// pointer-aware execute adapter ([`avr_execute_pointer`]) seeds
     /// the data bus's SRAM region from this buffer pre-execute and
     /// reads it back post-execute, giving setup helpers and properties
     /// a stable place to plant and observe memory contents. Non-pointer
     /// specs ignore it (the field is initialized to zero and unused).
-    pub sram_window: [u8; 64],
+    ///
+    /// 128 bytes is sized for LDD/STD: the displacement `q` is 6-bit
+    /// (0..63) and we want the base pointer to also vary across the
+    /// window, so `ptr_offset + q` can reach 126. The X/Y/Z inc/dec
+    /// specs only use the first 64 bytes.
+    pub sram_window: [u8; 128],
     /// Base address of [`sram_window`] in the AVR data address space.
     /// Defaults to `0x0100` (start of ATmega328P SRAM). Setup helpers
     /// for pointer specs choose pointer values relative to this base.
@@ -109,7 +114,7 @@ impl AvrTestState {
         Self {
             cpu: AvrCpuState::new(),
             flash: [0u8; 16],
-            sram_window: [0u8; 64],
+            sram_window: [0u8; 128],
             sram_window_base: 0x0100,
         }
     }
@@ -1419,3 +1424,152 @@ macro_rules! avr_ld_z_spec {
     };
 }
 pub(super) use avr_ld_z_spec;
+
+// ---------------------------------------------------------------------------
+// LDD / STD with displacement (Y/Z + q)
+// ---------------------------------------------------------------------------
+//
+// Encoding `10q0 qq0d dddd Yqqq` (load) / `10q0 qq1d dddd Yqqq` (store)
+// where Y bit selects Y=1 / Z=0 and `q` is a 6-bit unsigned displacement
+// split into three encoding fields:
+//   q[5]   at bit 13
+//   q[4:3] at bits 11:10
+//   q[2:0] at bits 2:0
+//
+// q=0 forms also subsume the basic `LD Rd, Y` / `LD Rd, Z` /
+// `ST Y, Rr` / `ST Z, Rr` mnemonics that the inc/dec encoding family
+// (Steps 35/36) doesn't cover.
+//
+// addr_used = pre.PTR + q. With ptr_offset ∈ 0..=63 and q ∈ 0..=63,
+// max addr offset is 126, fitting the 128-byte sram_window bumped for
+// this step.
+
+/// Encoded fields for LDD/STD: `d` at bits[8:4] (5 bits) and the
+/// 3-piece-split `q` displacement.
+pub(super) const AVR_LDD_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "d",
+        bits: &[BitRange { lsb: 4, width: 5 }],
+    },
+    OperandField {
+        name: "q",
+        bits: &[
+            BitRange { lsb: 13, width: 1 }, // q[5]
+            BitRange { lsb: 10, width: 2 }, // q[4:3]
+            BitRange { lsb: 0, width: 3 },  // q[2:0]
+        ],
+    },
+];
+
+/// Operand layout `[d, q, init_ptr_offset, init_mem_seed, init_Rd]`.
+/// `d` is bound to 0..=25 (consistent with the inc/dec families,
+/// avoiding aliasing with any pointer pair).
+pub(super) const AVR_LDD_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d",
+        kind: OperandKind::Register { max: 25 },
+    },
+    OperandDef {
+        name: "q",
+        kind: OperandKind::Immediate { min: 0, max: 0x3F },
+    },
+    OperandDef {
+        name: "init_ptr_offset",
+        kind: OperandKind::Immediate { min: 0, max: 63 },
+    },
+    OperandDef {
+        name: "init_mem_seed",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+/// Helper for properties: returns the displacement operand `q`.
+#[inline]
+pub(super) fn ldd_q(ops: &[u64]) -> u16 {
+    ops[1] as u16
+}
+
+pub(super) fn avr_setup_ldd_inner(
+    state: &mut AvrTestState,
+    ops: &[u64],
+    base: u16,
+    set_ptr: fn(&mut AvrCpuState, u16),
+) {
+    let d = ops[0] as u16 & 0x1F;
+    let q = ops[1] as u16 & 0x3F;
+    let ptr_offset = ops[2] as u16;
+    let init_mem = ops[3] as u8;
+    let init_rd = ops[4] as u8;
+
+    let word: u16 = base
+        | (d << 4)
+        | ((q & 0x20) << 8)  // q[5]   → bit 13
+        | ((q & 0x18) << 7)  // q[4:3] → bits 11:10
+        | (q & 0x07); // q[2:0] → bits 2:0
+    state.flash[0..2].copy_from_slice(&word.to_le_bytes());
+    state.cpu.pc = 0;
+    state.cpu.r[d as usize] = init_rd;
+
+    // Seed the SRAM window with a deterministic per-byte pattern.
+    for (i, slot) in state.sram_window.iter_mut().enumerate() {
+        *slot = init_mem.wrapping_add(i as u8);
+    }
+
+    set_ptr(&mut state.cpu, state.sram_window_base + ptr_offset);
+}
+
+pub(super) fn setup_avr_ldd_y<const BASE: u16>(
+    state: &mut AvrTestState,
+    _bus: &mut MockBus,
+    ops: &[u64],
+) {
+    avr_setup_ldd_inner(state, ops, BASE, AvrCpuState::set_y_reg);
+}
+
+pub(super) fn setup_avr_ldd_z<const BASE: u16>(
+    state: &mut AvrTestState,
+    _bus: &mut MockBus,
+    ops: &[u64],
+) {
+    avr_setup_ldd_inner(state, ops, BASE, AvrCpuState::set_z_reg);
+}
+
+macro_rules! avr_ldd_y_spec {
+    ($name:ident, $display:expr, $base:literal, $properties:ident) => {
+        pub const $name: InstructionSpec<AvrTestState> = InstructionSpec {
+            name: $display,
+            encoding: Encoding {
+                base: $base as u32,
+                width: 2,
+                operand_fields: AVR_LDD_FIELDS,
+            },
+            operands: AVR_LDD_OPERANDS,
+            setup: setup_avr_ldd_y::<$base>,
+            execute: avr_execute_pointer,
+            properties: $properties,
+        };
+    };
+}
+pub(super) use avr_ldd_y_spec;
+
+macro_rules! avr_ldd_z_spec {
+    ($name:ident, $display:expr, $base:literal, $properties:ident) => {
+        pub const $name: InstructionSpec<AvrTestState> = InstructionSpec {
+            name: $display,
+            encoding: Encoding {
+                base: $base as u32,
+                width: 2,
+                operand_fields: AVR_LDD_FIELDS,
+            },
+            operands: AVR_LDD_OPERANDS,
+            setup: setup_avr_ldd_z::<$base>,
+            execute: avr_execute_pointer,
+            properties: $properties,
+        };
+    };
+}
+pub(super) use avr_ldd_z_spec;

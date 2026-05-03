@@ -934,3 +934,219 @@ avr_ld_z_spec!(
     0x9202,
     AVR_ST_Z_DEC_PROPERTIES
 );
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 37 — LDD/STD with displacement (4 specs)
+// ---------------------------------------------------------------------------
+//
+// LDD Rd, Y+q   (0x8008 base)
+// LDD Rd, Z+q   (0x8000 base)
+// STD Y+q, Rr   (0x8208 base)
+// STD Z+q, Rr   (0x8200 base)
+//
+// q ∈ 0..63 unsigned displacement. `q == 0` covers the basic
+// `LD Rd, Y` / `LD Rd, Z` / `ST Y, Rr` / `ST Z, Rr` mnemonics that
+// AVR's encoding form 0x900x/0x920x omits. The 128-byte sram_window
+// (bumped this step) accommodates `ptr_offset + q` up to 126.
+
+// =========================== LDD/STD helpers =============================
+
+fn prop_lddy_result(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let addr = pre.cpu.y_reg().wrapping_add(ldd_q(ops));
+    check_ld_result(pre, post, ops, addr)
+}
+
+fn prop_lddy_y_unchanged(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if pre.cpu.y_reg() == post.cpu.y_reg() {
+        Ok(())
+    } else {
+        Err(PropFailure::new("LDD Y+q: Y register must be unchanged"))
+    }
+}
+
+fn prop_lddz_result(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let addr = pre.cpu.z_reg().wrapping_add(ldd_q(ops));
+    check_ld_result(pre, post, ops, addr)
+}
+
+fn prop_lddz_z_unchanged(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if pre.cpu.z_reg() == post.cpu.z_reg() {
+        Ok(())
+    } else {
+        Err(PropFailure::new("LDD Z+q: Z register must be unchanged"))
+    }
+}
+
+fn prop_stdy_result(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let addr = pre.cpu.y_reg().wrapping_add(ldd_q(ops));
+    check_st_result(pre, post, ops, addr)
+}
+
+fn prop_stdy_y_unchanged(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if pre.cpu.y_reg() == post.cpu.y_reg() {
+        Ok(())
+    } else {
+        Err(PropFailure::new("STD Y+q: Y register must be unchanged"))
+    }
+}
+
+fn prop_stdz_result(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let addr = pre.cpu.z_reg().wrapping_add(ldd_q(ops));
+    check_st_result(pre, post, ops, addr)
+}
+
+fn prop_stdz_z_unchanged(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if pre.cpu.z_reg() == post.cpu.z_reg() {
+        Ok(())
+    } else {
+        Err(PropFailure::new("STD Z+q: Z register must be unchanged"))
+    }
+}
+
+// ============================ LDD Rd, Y+q ===============================
+
+const AVR_LDD_Y_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "result == MEM[pre.Y + q]",
+        check: PropertyCheck::Custom(prop_lddy_result),
+    },
+    Property {
+        name: "Y unchanged",
+        check: PropertyCheck::Custom(prop_lddy_y_unchanged),
+    },
+    Property {
+        name: "all SREG bits unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sreg_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sp_unchanged),
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+avr_ldd_y_spec!(AVR_LDD_Y, "AVR LDD Rd, Y+q", 0x8008, AVR_LDD_Y_PROPERTIES);
+
+// ============================ LDD Rd, Z+q ===============================
+
+const AVR_LDD_Z_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "result == MEM[pre.Z + q]",
+        check: PropertyCheck::Custom(prop_lddz_result),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::Custom(prop_lddz_z_unchanged),
+    },
+    Property {
+        name: "all SREG bits unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sreg_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sp_unchanged),
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+avr_ldd_z_spec!(AVR_LDD_Z, "AVR LDD Rd, Z+q", 0x8000, AVR_LDD_Z_PROPERTIES);
+
+// ============================ STD Y+q, Rr ===============================
+
+const AVR_STD_Y_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "MEM[pre.Y + q] == pre.Rr (and other SRAM bytes unchanged)",
+        check: PropertyCheck::Custom(prop_stdy_result),
+    },
+    Property {
+        name: "Y unchanged",
+        check: PropertyCheck::Custom(prop_stdy_y_unchanged),
+    },
+    Property {
+        name: "Rr unchanged",
+        check: PropertyCheck::Custom(prop_stx_rr_unchanged),
+    },
+    Property {
+        name: "all SREG bits unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sreg_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sp_unchanged),
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+avr_ldd_y_spec!(AVR_STD_Y, "AVR STD Y+q, Rr", 0x8208, AVR_STD_Y_PROPERTIES);
+
+// ============================ STD Z+q, Rr ===============================
+
+const AVR_STD_Z_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "MEM[pre.Z + q] == pre.Rr (and other SRAM bytes unchanged)",
+        check: PropertyCheck::Custom(prop_stdz_result),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::Custom(prop_stdz_z_unchanged),
+    },
+    Property {
+        name: "Rr unchanged",
+        check: PropertyCheck::Custom(prop_stx_rr_unchanged),
+    },
+    Property {
+        name: "all SREG bits unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sreg_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sp_unchanged),
+    },
+    Property {
+        name: "PC advances by 1 word",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+avr_ldd_z_spec!(AVR_STD_Z, "AVR STD Z+q, Rr", 0x8200, AVR_STD_Z_PROPERTIES);

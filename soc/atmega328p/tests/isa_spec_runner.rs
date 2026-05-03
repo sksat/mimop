@@ -39,10 +39,11 @@
 use essiun_atmega328p::isa_spec::{
     AVR_ADC, AVR_ADD, AVR_ADIW, AVR_AND, AVR_ANDI, AVR_ASR, AVR_BRBC, AVR_BRBS, AVR_BREAK, AVR_COM,
     AVR_CP, AVR_CPC, AVR_CPI, AVR_CPSE, AVR_DEC, AVR_EOR, AVR_INC, AVR_LD_X, AVR_LD_X_DEC,
-    AVR_LD_X_INC, AVR_LD_Y_DEC, AVR_LD_Y_INC, AVR_LD_Z_DEC, AVR_LD_Z_INC, AVR_LDI, AVR_LSR,
-    AVR_MOV, AVR_NEG, AVR_NOP, AVR_OR, AVR_ORI, AVR_ROR, AVR_SBC, AVR_SBCI, AVR_SBIW, AVR_SBRC,
-    AVR_SBRS, AVR_SLEEP, AVR_ST_X, AVR_ST_X_DEC, AVR_ST_X_INC, AVR_ST_Y_DEC, AVR_ST_Y_INC,
-    AVR_ST_Z_DEC, AVR_ST_Z_INC, AVR_SUB, AVR_SUBI, AVR_SWAP, AVR_WDR, AvrTestState,
+    AVR_LD_X_INC, AVR_LD_Y_DEC, AVR_LD_Y_INC, AVR_LD_Z_DEC, AVR_LD_Z_INC, AVR_LDD_Y, AVR_LDD_Z,
+    AVR_LDI, AVR_LSR, AVR_MOV, AVR_NEG, AVR_NOP, AVR_OR, AVR_ORI, AVR_ROR, AVR_SBC, AVR_SBCI,
+    AVR_SBIW, AVR_SBRC, AVR_SBRS, AVR_SLEEP, AVR_ST_X, AVR_ST_X_DEC, AVR_ST_X_INC, AVR_ST_Y_DEC,
+    AVR_ST_Y_INC, AVR_ST_Z_DEC, AVR_ST_Z_INC, AVR_STD_Y, AVR_STD_Z, AVR_SUB, AVR_SUBI, AVR_SWAP,
+    AVR_WDR, AvrTestState,
 };
 use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::{BitRange, OperandField, spec_validator};
@@ -1105,4 +1106,65 @@ fn avr_st_z_dec_spec_validates() {
 fn avr_st_z_dec_runner_256_cases() {
     run_with(&AVR_ST_Z_DEC, RunConfig { cases: 256 }, AvrTestState::new)
         .expect("AVR_ST_Z_DEC should pass 256 random iterations");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 37 — LDD / STD with displacement (4 specs)
+// ---------------------------------------------------------------------------
+//
+// Completes the AVR pointer LD/ST coverage by adding the `q`-displaced
+// variants. Encoding `10q0_qq_x_ddddd_y_qqq` with q split across 3
+// bit ranges. q=0 also subsumes the basic `LD Rd, Y` / `LD Rd, Z` /
+// `ST Y, Rr` / `ST Z, Rr` mnemonics that the inc/dec encoding form
+// omits, so the LDD/STD specs effectively cover those forms too.
+//
+// 256 cases sweep d × q × init_ptr_offset × init_mem_seed × init_Rd
+// against the 128-byte sram_window enlarged this step.
+
+#[test]
+fn avr_ldd_y_spec_validates() {
+    let errors = spec_validator::validate(&AVR_LDD_Y);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_ldd_y_runner_256_cases() {
+    run_with(&AVR_LDD_Y, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_LDD_Y should pass 256 random iterations");
+}
+
+#[test]
+fn avr_ldd_z_spec_validates() {
+    let errors = spec_validator::validate(&AVR_LDD_Z);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_ldd_z_runner_256_cases() {
+    run_with(&AVR_LDD_Z, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_LDD_Z should pass 256 random iterations");
+}
+
+#[test]
+fn avr_std_y_spec_validates() {
+    let errors = spec_validator::validate(&AVR_STD_Y);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_std_y_runner_256_cases() {
+    run_with(&AVR_STD_Y, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_STD_Y should pass 256 random iterations");
+}
+
+#[test]
+fn avr_std_z_spec_validates() {
+    let errors = spec_validator::validate(&AVR_STD_Z);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_std_z_runner_256_cases() {
+    run_with(&AVR_STD_Z, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_STD_Z should pass 256 random iterations");
 }
