@@ -24,10 +24,11 @@
 use essiun_core::isa_spec::spec_validator;
 use essiun_rp2350::cpu::state::CpuState;
 use essiun_rp2350::isa_spec::{
-    ADCS, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ANDS, ASRS, BICS, BL, CMP_IMM8, CMP_REG, CPSID, CPSIE,
-    EORS, LDM, LSLS, LSRS, MOVS_IMM8, MULS, MVNS, NOP, ORRS, POP, POP_PC, PUSH,
-    PUSH_BUS_PROPERTIES, PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS, SBCS, SEV, STM,
-    STM_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SXTB, SXTH, TST, UXTB, UXTH, WFE, YIELD,
+    ADCS, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ANDS, ASRS, B_COND, B_UNCOND, BICS, BL, BLX, BX,
+    CMP_IMM8, CMP_REG, CPSID, CPSIE, EORS, LDM, LSLS, LSRS, MOVS_IMM8, MULS, MVNS, NOP, ORRS, POP,
+    POP_PC, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS,
+    SBCS, SEV, STM, STM_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SXTB, SXTH, TST, UXTB,
+    UXTH, WFE, YIELD,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
@@ -611,4 +612,52 @@ fn rp2350_stm_runner_256_cases() {
         init_rp2350_state,
     )
     .expect("STM should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_bx_spec_validates() {
+    let errors = spec_validator::validate(&BX);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_bx_runner_256_cases() {
+    run_with(&BX, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("BX should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_blx_spec_validates() {
+    let errors = spec_validator::validate(&BLX);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_blx_runner_256_cases() {
+    run_with(&BLX, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("BLX should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_b_uncond_spec_validates() {
+    let errors = spec_validator::validate(&B_UNCOND);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_b_uncond_runner_256_cases() {
+    run_with(&B_UNCOND, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("B uncond should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_b_cond_spec_validates() {
+    let errors = spec_validator::validate(&B_COND);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_b_cond_runner_512_cases() {
+    run_with(&B_COND, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("B<cond> should pass 512 random iterations");
 }

@@ -3750,6 +3750,424 @@ pub const STM: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: STM_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 68 — Thumb-16 Branch family (BX, BLX, B uncond, B<cond>)
+// ---------------------------------------------------------------------------
+//
+// Direct branches that write PC unconditionally (or, for B<cond>, fall
+// through to PC + 2 when the condition fails).  Encoding-identical
+// between Cortex-M0+ and M33 — ported from soc/rp2040/src/isa_spec/branch.rs.
+//
+// | Mnemonic | Base   | Operation                                       |
+// |----------|--------|-------------------------------------------------|
+// | BX  Rm   | 0x4700 | PC = Rm & !1                                    |
+// | BLX Rm   | 0x4780 | LR = (pre.PC + 2) | 1; PC = Rm & !1             |
+// | B uncond | 0xE000 | PC = pre.PC + 4 + sign_extend(imm11, 11) * 2    |
+// | B<cond>  | 0xD000 | taken: PC = pre.PC + 4 + sext(imm8) * 2,        |
+// |          |        | else  : PC = pre.PC + 2                         |
+//
+// BX/BLX seed `Rm` so the OR-with-1 result avoids the EXC_RETURN range
+// (upper 28 bits all-ones); `init_Rm_seed ∈ 0..=0x3FFF_FFFE`.
+
+const BRANCH_RM_OP_RM: usize = 0;
+const BRANCH_RM_OP_INIT: usize = 1;
+
+const BX_FIELDS: &[OperandField] = &[OperandField {
+    name: "Rm",
+    bits: &[BitRange { lsb: 3, width: 4 }],
+}];
+
+const BX_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_Rm_seed",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: 0x3FFF_FFFE,
+        },
+    },
+];
+
+fn setup_bx_blx(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rm = ops[BRANCH_RM_OP_RM] as usize;
+    let init_seed = ops[BRANCH_RM_OP_INIT] as u32;
+    state.reg.r[rm] = init_seed | 1;
+}
+
+fn prop_bx_pc_target(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rm = ops[BRANCH_RM_OP_RM] as usize;
+    let expected = pre.reg.r[rm] & !1;
+    if post.reg.pc == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("BX PC != Rm & !1"))
+    }
+}
+
+fn prop_branch_all_gpr_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if pre.reg.r != post.reg.r {
+        Err(PropFailure::new("branch must not modify any GPR (r0..r12)"))
+    } else {
+        Ok(())
+    }
+}
+
+fn prop_branch_sp_both_banks_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if pre.reg.sp_main == post.reg.sp_main && pre.reg.sp_process == post.reg.sp_process {
+        Ok(())
+    } else {
+        Err(PropFailure::new("SP must not change (either bank)"))
+    }
+}
+
+const BX_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "PC == Rm & !1",
+        check: PropertyCheck::Custom(prop_bx_pc_target),
+    },
+    Property {
+        name: "all GPRs unchanged",
+        check: PropertyCheck::Custom(prop_branch_all_gpr_unchanged),
+    },
+    Property {
+        name: "LR unchanged",
+        check: PropertyCheck::Custom(prop_lr_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_branch_sp_both_banks_unchanged),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+];
+
+pub const BX: InstructionSpec<CpuState> = InstructionSpec {
+    name: "BX (Thumb-16)",
+    encoding: Encoding {
+        base: 0x0000_4700,
+        width: 2,
+        operand_fields: BX_FIELDS,
+    },
+    operands: BX_OPERANDS,
+    setup: setup_bx_blx,
+    execute: execute_thumb16,
+    properties: BX_PROPERTIES,
+};
+
+fn prop_blx_lr(pre: &CpuState, post: &CpuState, _ops: &[u64]) -> Result<(), PropFailure> {
+    let expected = pre.reg.pc.wrapping_add(2) | 1;
+    if post.reg.lr == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("BLX LR != (pre.PC + 2) | 1"))
+    }
+}
+
+fn prop_blx_pc_target(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rm = ops[BRANCH_RM_OP_RM] as usize;
+    let expected = pre.reg.r[rm] & !1;
+    if post.reg.pc == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("BLX PC != Rm & !1"))
+    }
+}
+
+const BLX_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "PC == Rm & !1",
+        check: PropertyCheck::Custom(prop_blx_pc_target),
+    },
+    Property {
+        name: "LR == (pre.PC + 2) | 1",
+        check: PropertyCheck::Custom(prop_blx_lr),
+    },
+    Property {
+        name: "all GPRs unchanged",
+        check: PropertyCheck::Custom(prop_branch_all_gpr_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_branch_sp_both_banks_unchanged),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+];
+
+pub const BLX: InstructionSpec<CpuState> = InstructionSpec {
+    name: "BLX (Thumb-16)",
+    encoding: Encoding {
+        base: 0x0000_4780,
+        width: 2,
+        operand_fields: BX_FIELDS,
+    },
+    operands: BX_OPERANDS,
+    setup: setup_bx_blx,
+    execute: execute_thumb16,
+    properties: BLX_PROPERTIES,
+};
+
+// === B (unconditional, T2) ===
+
+const B_UNCOND_OP_IMM11: usize = 0;
+
+const B_UNCOND_FIELDS: &[OperandField] = &[OperandField {
+    name: "imm11",
+    bits: &[BitRange { lsb: 0, width: 11 }],
+}];
+
+const B_UNCOND_OPERANDS: &[OperandDef] = &[OperandDef {
+    name: "imm11",
+    kind: OperandKind::Immediate { min: 0, max: 0x7FF },
+}];
+
+fn setup_b_uncond(_state: &mut CpuState, _bus: &mut MockBus, _ops: &[u64]) {}
+
+fn sign_extend_to_u32(value: u32, bits: u32) -> u32 {
+    let shift = 32 - bits;
+    (((value << shift) as i32) >> shift) as u32
+}
+
+fn prop_b_uncond_pc(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let imm11 = ops[B_UNCOND_OP_IMM11] as u32;
+    let offset = sign_extend_to_u32(imm11, 11) << 1;
+    let expected = pre.reg.pc.wrapping_add(4).wrapping_add(offset);
+    if post.reg.pc == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "B uncond PC != pre.PC + 4 + sign_extend(imm11, 11) * 2",
+        ))
+    }
+}
+
+const B_UNCOND_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "PC == pre.PC + 4 + sign_extend(imm11, 11) * 2",
+        check: PropertyCheck::Custom(prop_b_uncond_pc),
+    },
+    Property {
+        name: "all GPRs unchanged",
+        check: PropertyCheck::Custom(prop_branch_all_gpr_unchanged),
+    },
+    Property {
+        name: "LR unchanged",
+        check: PropertyCheck::Custom(prop_lr_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_branch_sp_both_banks_unchanged),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+];
+
+pub const B_UNCOND: InstructionSpec<CpuState> = InstructionSpec {
+    name: "B (Thumb-16, T2 unconditional)",
+    encoding: Encoding {
+        base: 0x0000_E000,
+        width: 2,
+        operand_fields: B_UNCOND_FIELDS,
+    },
+    operands: B_UNCOND_OPERANDS,
+    setup: setup_b_uncond,
+    execute: execute_thumb16,
+    properties: B_UNCOND_PROPERTIES,
+};
+
+// === B<cond> (T1 conditional) ===
+
+const B_COND_OP_COND: usize = 0;
+const B_COND_OP_IMM8: usize = 1;
+const B_COND_OP_INIT_N: usize = 2;
+const B_COND_OP_INIT_Z: usize = 3;
+const B_COND_OP_INIT_C: usize = 4;
+const B_COND_OP_INIT_V: usize = 5;
+
+const B_COND_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "cond",
+        bits: &[BitRange { lsb: 8, width: 4 }],
+    },
+    OperandField {
+        name: "imm8",
+        bits: &[BitRange { lsb: 0, width: 8 }],
+    },
+];
+
+const B_COND_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "cond",
+        kind: OperandKind::Immediate { min: 0, max: 13 },
+    },
+    OperandDef {
+        name: "imm8",
+        kind: OperandKind::Immediate { min: 0, max: 255 },
+    },
+    OperandDef {
+        name: "init_N",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+    OperandDef {
+        name: "init_Z",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+    OperandDef {
+        name: "init_C",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+    OperandDef {
+        name: "init_V",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+];
+
+fn setup_b_cond(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    state.reg.apsr.n = ops[B_COND_OP_INIT_N] != 0;
+    state.reg.apsr.z = ops[B_COND_OP_INIT_Z] != 0;
+    state.reg.apsr.c = ops[B_COND_OP_INIT_C] != 0;
+    state.reg.apsr.v = ops[B_COND_OP_INIT_V] != 0;
+}
+
+fn eval_cond_b(cond: u8, apsr: &crate::cpu::state::Apsr) -> bool {
+    match cond {
+        0b0000 => apsr.z,
+        0b0001 => !apsr.z,
+        0b0010 => apsr.c,
+        0b0011 => !apsr.c,
+        0b0100 => apsr.n,
+        0b0101 => !apsr.n,
+        0b0110 => apsr.v,
+        0b0111 => !apsr.v,
+        0b1000 => apsr.c && !apsr.z,
+        0b1001 => !apsr.c || apsr.z,
+        0b1010 => apsr.n == apsr.v,
+        0b1011 => apsr.n != apsr.v,
+        0b1100 => !apsr.z && (apsr.n == apsr.v),
+        0b1101 => apsr.z || (apsr.n != apsr.v),
+        _ => unreachable!("cond ∈ [0, 13]"),
+    }
+}
+
+fn prop_b_cond_pc(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let cond = ops[B_COND_OP_COND] as u8;
+    let imm8 = ops[B_COND_OP_IMM8] as u32;
+    let taken = eval_cond_b(cond, &pre.reg.apsr);
+    let expected = if taken {
+        let offset = sign_extend_to_u32(imm8, 8) << 1;
+        pre.reg.pc.wrapping_add(4).wrapping_add(offset)
+    } else {
+        pre.reg.pc.wrapping_add(2)
+    };
+    if post.reg.pc == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "B<cond> PC mismatch (taken/not-taken target)",
+        ))
+    }
+}
+
+const B_COND_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "PC matches taken/not-taken target",
+        check: PropertyCheck::Custom(prop_b_cond_pc),
+    },
+    Property {
+        name: "all GPRs unchanged",
+        check: PropertyCheck::Custom(prop_branch_all_gpr_unchanged),
+    },
+    Property {
+        name: "LR unchanged",
+        check: PropertyCheck::Custom(prop_lr_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_branch_sp_both_banks_unchanged),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+];
+
+pub const B_COND: InstructionSpec<CpuState> = InstructionSpec {
+    name: "B<cond> (Thumb-16, T1)",
+    encoding: Encoding {
+        base: 0x0000_D000,
+        width: 2,
+        operand_fields: B_COND_FIELDS,
+    },
+    operands: B_COND_OPERANDS,
+    setup: setup_b_cond,
+    execute: execute_thumb16,
+    properties: B_COND_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
