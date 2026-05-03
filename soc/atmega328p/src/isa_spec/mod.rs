@@ -1933,14 +1933,19 @@ pub(super) const AVR_ICALL_OPERANDS: &[OperandDef] = &[
 ];
 
 /// Seed all 32 GPRs with a deterministic non-zero pattern derived
-/// from `salt`. Used by no-operand control-flow setups (RET/RETI/
-/// IJMP/ICALL) to make their "all GPRs unchanged" properties
-/// non-vacuous — without this, a regression that zeroes the register
+/// from `salt`. Used by setups whose specs assert "all GPRs
+/// unchanged" — without this, a regression that zeroes the register
 /// file would still satisfy `pre.r == post.r` because both default
 /// to zero.
+///
+/// `derive_avr_reg_byte` alone is not sufficient: for some
+/// `(salt, idx)` pairs (notably `salt == 0, idx == 0`) it returns 0,
+/// leaving a vacuous-check hole. Each seeded byte therefore has bit
+/// `idx & 7` forced on so it is guaranteed non-zero at every index.
 pub(super) fn seed_all_gprs(state: &mut AvrTestState, salt: u32) {
     for i in 0u8..32 {
-        state.cpu.r[i as usize] = derive_avr_reg_byte(salt, i);
+        let byte = derive_avr_reg_byte(salt, i) | (1u8 << (i & 7));
+        state.cpu.r[i as usize] = byte;
     }
 }
 

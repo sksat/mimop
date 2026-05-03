@@ -123,9 +123,7 @@ fn setup_avr_sys_with_word(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[
     let salt = ops[SYS_OP_SEED_SALT] as u32;
     let init_sreg = ops[SYS_OP_INIT_SREG] as u8;
     state.cpu.pc = 0;
-    for i in 0u8..32 {
-        state.cpu.r[i as usize] = derive_avr_reg_byte(salt, i);
-    }
+    seed_all_gprs(state, salt);
     state.cpu.sreg = init_sreg;
 }
 
