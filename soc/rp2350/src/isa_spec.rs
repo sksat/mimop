@@ -14016,6 +14016,228 @@ pub const CMP_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: CMP_W_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 114 — TST.W / TEQ.W register form (Thumb-32, M33-only)
+// ---------------------------------------------------------------------------
+//
+// Flag-only logical compares — Thumb-32 wide companions to Thumb-16
+// TST. Encoded as ANDS.W / EORS.W with Rd = 15 (decoder dispatches
+// as Tst / Teq).
+//
+// Encoding (T2, S=1, Rd=15 baked, type=LSL imm5=0):
+//   hw1 = 1110 1010 op4 1 Rn
+//   hw2 = 0 000 1111 00 00 Rm
+//
+// op4 → mnemonic:
+//   0000 → TST.W   (ANDS dispatches as TST when Rd=15 & S=1)
+//   0100 → TEQ.W   (EORS dispatches as TEQ when Rd=15 & S=1)
+//
+// Bases (u32, hw2 = 0x0F00 with Rd=15 baked in):
+//   TST.W: 0x0F00_EA10
+//   TEQ.W: 0x0F00_EA90
+//
+// Operations (N/Z update, C preserved via LSL 0, V unchanged, no
+// register write):
+//   TST.W: result = Rn AND Rm
+//   TEQ.W: result = Rn XOR Rm
+
+const TST_TEQ_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 16, width: 4 }],
+    },
+];
+
+const TST_TEQ_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_C",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+];
+
+fn setup_tst_teq_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    state.reg.r[rn] = ops[2] as u32;
+    state.reg.r[rm] = ops[3] as u32;
+    state.reg.apsr.c = ops[4] != 0;
+}
+
+fn prop_tst_w_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let result = pre.reg.r[rn] & pre.reg.r[rm];
+    let expected = (result >> 31) != 0;
+    if post.reg.apsr.n == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("TST.W N != bit31(Rn & Rm)"))
+    }
+}
+
+fn prop_tst_w_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let result = pre.reg.r[rn] & pre.reg.r[rm];
+    let expected = result == 0;
+    if post.reg.apsr.z == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("TST.W Z != (Rn & Rm == 0)"))
+    }
+}
+
+fn prop_teq_w_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let result = pre.reg.r[rn] ^ pre.reg.r[rm];
+    let expected = (result >> 31) != 0;
+    if post.reg.apsr.n == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("TEQ.W N != bit31(Rn ^ Rm)"))
+    }
+}
+
+fn prop_teq_w_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let result = pre.reg.r[rn] ^ pre.reg.r[rm];
+    let expected = result == 0;
+    if post.reg.apsr.z == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("TEQ.W Z != (Rn ^ Rm == 0)"))
+    }
+}
+
+fn prop_tst_teq_w_c_preserved(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.reg.apsr.c == pre.reg.apsr.c {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "TST.W/TEQ.W C != pre.C (LSL 0 preserves shifter carry)",
+        ))
+    }
+}
+
+const TST_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "N == bit31(Rn & Rm)",
+        check: PropertyCheck::Custom(prop_tst_w_n),
+    },
+    Property {
+        name: "Z == (Rn & Rm == 0)",
+        check: PropertyCheck::Custom(prop_tst_w_z),
+    },
+    Property {
+        name: "C preserved",
+        check: PropertyCheck::Custom(prop_tst_teq_w_c_preserved),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rn unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "Rm unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 1 },
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const TEQ_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "N == bit31(Rn ^ Rm)",
+        check: PropertyCheck::Custom(prop_teq_w_n),
+    },
+    Property {
+        name: "Z == (Rn ^ Rm == 0)",
+        check: PropertyCheck::Custom(prop_teq_w_z),
+    },
+    Property {
+        name: "C preserved",
+        check: PropertyCheck::Custom(prop_tst_teq_w_c_preserved),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rn unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "Rm unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 1 },
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const TST_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "TST.W Rn, Rm (Thumb-32, flag-only)",
+    encoding: Encoding {
+        base: 0x0F00_EA10,
+        width: 4,
+        operand_fields: TST_TEQ_W_FIELDS,
+    },
+    operands: TST_TEQ_W_OPERANDS,
+    setup: setup_tst_teq_w,
+    execute: execute_thumb16,
+    properties: TST_W_PROPERTIES,
+};
+
+pub const TEQ_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "TEQ.W Rn, Rm (Thumb-32, flag-only)",
+    encoding: Encoding {
+        base: 0x0F00_EA90,
+        width: 4,
+        operand_fields: TST_TEQ_W_FIELDS,
+    },
+    operands: TST_TEQ_W_OPERANDS,
+    setup: setup_tst_teq_w,
+    execute: execute_thumb16,
+    properties: TEQ_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
