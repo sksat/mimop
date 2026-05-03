@@ -134,6 +134,20 @@ pub fn setup_reg2(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     state.reg.r[rm] = ops[3] as u32;
 }
 
+/// Shared 2-register setup for *destination-only* specs (MVNS, RSBS):
+/// the destination register at `ops[0]` is overwritten by execute, so
+/// no init is needed; only the source register at `ops[1]` is seeded
+/// from `ops[2]`.
+///
+/// `operands` layout:
+/// - `[0]` Rd  (encoded, 3 bits) — destination only, NOT seeded
+/// - `[1]` Rsrc (encoded, 3 bits) — Rm for MVNS, Rn for RSBS
+/// - `[2]` initial Rsrc value (env, u32)
+pub fn setup_dest_only_src(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let src = ops[1] as usize;
+    state.reg.r[src] = ops[2] as u32;
+}
+
 /// Shared execute for every Thumb-16 spec: just call the real
 /// [`crate::cpu::execute::execute_one`] with unit context. MockBus's
 /// blanket `impl<Ctx> BusAccessor<Ctx> for MockBus` absorbs the context
@@ -232,6 +246,71 @@ pub(super) const REG2_RN_OPERANDS: &[OperandDef] = &[
     },
 ];
 
+// === Destination-only 2-register layouts (MVNS, RSBS) ===
+//
+// Rd at [0:2] is overwritten by execute (no init operand). The source
+// register at [3:5] takes a single env operand. MVNS calls the source
+// `Rm` (logical); RSBS calls it `Rn` (arithmetic). Two const variants
+// preserve the operand naming for diagnostics.
+
+pub(super) const REG2_DEST_ONLY_RM_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 0, width: 3 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 3, width: 3 }],
+    },
+];
+
+pub(super) const REG2_DEST_ONLY_RM_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+pub(super) const REG2_DEST_ONLY_RN_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 0, width: 3 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 3, width: 3 }],
+    },
+];
+
+pub(super) const REG2_DEST_ONLY_RN_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 7 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
 pub(super) const REG3_FIELDS: &[OperandField] = &[
     OperandField {
         name: "Rd",
@@ -305,6 +384,30 @@ macro_rules! reg2_spec {
     };
 }
 pub(super) use reg2_spec;
+
+/// Build a Thumb-16 destination-only 2-register spec (MVNS, RSBS)
+/// that uses [`setup_dest_only_src`] + [`execute_thumb16`]. Rd is
+/// destination-only (no init); only the source register at `ops[1]`
+/// is seeded from `ops[2]`. Pass `REG2_DEST_ONLY_RM_*` for MVNS
+/// (logical, source named Rm) or `REG2_DEST_ONLY_RN_*` for RSBS
+/// (arithmetic, source named Rn).
+macro_rules! reg2_dest_only_spec {
+    ($name:ident, $display:expr, $base:expr, $fields:ident, $operands:ident, $properties:ident) => {
+        pub const $name: InstructionSpec<CpuState> = InstructionSpec {
+            name: $display,
+            encoding: Encoding {
+                base: $base,
+                width: 2,
+                operand_fields: $fields,
+            },
+            operands: $operands,
+            setup: setup_dest_only_src,
+            execute: execute_thumb16,
+            properties: $properties,
+        };
+    };
+}
+pub(super) use reg2_dest_only_spec;
 
 /// Build a Thumb-16 3-register spec that uses [`setup_reg3`] +
 /// [`execute_thumb16`] (ADDS reg3 / SUBS reg3).

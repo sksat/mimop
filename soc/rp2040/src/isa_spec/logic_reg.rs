@@ -201,52 +201,8 @@ reg2_spec!(
 // `[Rd, Rm, init_Rm]` — only one environment operand, not two.
 //
 // Semantics (ARM ARM A8.8.117): `Rd = NOT(Rm); APSR.NZ updated from
-// result; C, V unchanged`. This is the first S-2 spec with an
-// asymmetric operand shape (source and destination are distinct
-// registers), so it uses its own setup wrapper rather than reusing
-// [`setup_reg2`].
-
-fn setup_mvns(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    // Rd = ops[0] is destination-only (overwritten by execute); no init needed.
-    // Rm = ops[1], init_Rm = ops[2].
-    let rm = ops[1] as usize;
-    state.reg.r[rm] = ops[2] as u32;
-}
-
-const MVNS_ENCODING: Encoding = Encoding {
-    // MVNS Rd, Rm (Thumb-16 T1): 0100 0011 11mm mRdd → 0x43C0 base
-    base: 0x0000_43C0,
-    width: 2,
-    operand_fields: &[
-        OperandField {
-            name: "Rd",
-            bits: &[BitRange { lsb: 0, width: 3 }],
-        },
-        OperandField {
-            name: "Rm",
-            bits: &[BitRange { lsb: 3, width: 3 }],
-        },
-    ],
-};
-
-const MVNS_OPERANDS: &[OperandDef] = &[
-    OperandDef {
-        name: "Rd",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "Rm",
-        kind: OperandKind::Register { max: 7 },
-    },
-    // Only one environment operand — Rd doesn't need init (destination-only).
-    OperandDef {
-        name: "init_Rm",
-        kind: OperandKind::Immediate {
-            min: 0,
-            max: u32::MAX as u64,
-        },
-    },
-];
+// result; C, V unchanged`. Uses the shared dest-only-Rm layout +
+// `setup_dest_only_src` via the `reg2_dest_only_spec!` family macro.
 
 const MVNS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
@@ -284,15 +240,15 @@ const MVNS_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-/// RP2040 Thumb-16 `MVNS Rd, Rm` (bitwise NOT) specification.
-pub const MVNS: InstructionSpec<CpuState> = InstructionSpec {
-    name: "MVNS (Thumb-16, 2-register)",
-    encoding: MVNS_ENCODING,
-    operands: MVNS_OPERANDS,
-    setup: setup_mvns,
-    execute: execute_thumb16,
-    properties: MVNS_PROPERTIES,
-};
+// RP2040 Thumb-16 `MVNS Rd, Rm` (bitwise NOT) specification.
+reg2_dest_only_spec!(
+    MVNS,
+    "MVNS (Thumb-16, 2-register)",
+    0x0000_43C0,
+    REG2_DEST_ONLY_RM_FIELDS,
+    REG2_DEST_ONLY_RM_OPERANDS,
+    MVNS_PROPERTIES
+);
 // ---------------------------------------------------------------------------
 // BICS Rdn, Rm (Thumb-16, T1) — Phase S-2 Step 6
 // ---------------------------------------------------------------------------

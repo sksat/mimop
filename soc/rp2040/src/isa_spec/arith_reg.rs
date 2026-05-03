@@ -381,46 +381,8 @@ reg2_spec!(
 //
 // Asymmetric operand layout like MVNS: Rd is destination-only
 // (written but not read), Rn is the sole source. Operand vector is
-// `[Rd, Rn, init_Rn]` — only one environment operand.
-
-fn setup_rsbs(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    let rn = ops[1] as usize;
-    state.reg.r[rn] = ops[2] as u32;
-}
-
-const RSBS_ENCODING: Encoding = Encoding {
-    base: 0x0000_4240,
-    width: 2,
-    operand_fields: &[
-        OperandField {
-            name: "Rd",
-            bits: &[BitRange { lsb: 0, width: 3 }],
-        },
-        OperandField {
-            name: "Rn",
-            bits: &[BitRange { lsb: 3, width: 3 }],
-        },
-    ],
-};
-
-const RSBS_OPERANDS: &[OperandDef] = &[
-    OperandDef {
-        name: "Rd",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "Rn",
-        kind: OperandKind::Register { max: 7 },
-    },
-    // Only one env operand — Rd is destination-only.
-    OperandDef {
-        name: "init_Rn",
-        kind: OperandKind::Immediate {
-            min: 0,
-            max: u32::MAX as u64,
-        },
-    },
-];
+// `[Rd, Rn, init_Rn]` — only one environment operand. Uses the shared
+// dest-only-Rn layout + `setup_dest_only_src` via `reg2_dest_only_spec!`.
 
 const RSBS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
@@ -477,15 +439,15 @@ const RSBS_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-/// RP2040 Thumb-16 `RSBS Rd, Rn, #0` (NEG) specification.
-pub const RSBS: InstructionSpec<CpuState> = InstructionSpec {
-    name: "RSBS (Thumb-16, NEG)",
-    encoding: RSBS_ENCODING,
-    operands: RSBS_OPERANDS,
-    setup: setup_rsbs,
-    execute: execute_thumb16,
-    properties: RSBS_PROPERTIES,
-};
+// RP2040 Thumb-16 `RSBS Rd, Rn, #0` (NEG) specification.
+reg2_dest_only_spec!(
+    RSBS,
+    "RSBS (Thumb-16, NEG)",
+    0x0000_4240,
+    REG2_DEST_ONLY_RN_FIELDS,
+    REG2_DEST_ONLY_RN_OPERANDS,
+    RSBS_PROPERTIES
+);
 
 // ---------------------------------------------------------------------------
 // MULS Rdn, Rm (Thumb-16, T1) — Phase S-2 Step 9
