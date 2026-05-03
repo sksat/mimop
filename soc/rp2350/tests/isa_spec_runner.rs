@@ -24,8 +24,8 @@
 use essiun_core::isa_spec::spec_validator;
 use essiun_rp2350::cpu::state::CpuState;
 use essiun_rp2350::isa_spec::{
-    ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ANDS, ASRS, BL, CMP_IMM8, CMP_REG, EORS, LSLS, LSRS,
-    MOVS_IMM8, ORRS, RORS, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, TST, UXTB,
+    ADCS, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ANDS, ASRS, BICS, BL, CMP_IMM8, CMP_REG, EORS, LSLS,
+    LSRS, MOVS_IMM8, MULS, MVNS, ORRS, RORS, SBCS, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, TST, UXTB,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with};
 
@@ -310,4 +310,68 @@ fn rp2350_tst_spec_validates() {
 fn rp2350_tst_runner_256_cases() {
     run_with(&TST, RunConfig { cases: 256 }, init_rp2350_state)
         .expect("TST should pass 256 random iterations");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 63 — RP2350 ADCS / SBCS / BICS / MVNS / MULS (5 specs)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn rp2350_adcs_spec_validates() {
+    let errors = spec_validator::validate(&ADCS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_adcs_runner_256_cases() {
+    run_with(&ADCS, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("ADCS should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_sbcs_spec_validates() {
+    let errors = spec_validator::validate(&SBCS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_sbcs_runner_256_cases() {
+    run_with(&SBCS, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("SBCS should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_bics_spec_validates() {
+    let errors = spec_validator::validate(&BICS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_bics_runner_256_cases() {
+    run_with(&BICS, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("BICS should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_mvns_spec_validates() {
+    let errors = spec_validator::validate(&MVNS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_mvns_runner_256_cases() {
+    run_with(&MVNS, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("MVNS should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_muls_spec_validates() {
+    let errors = spec_validator::validate(&MULS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_muls_runner_256_cases() {
+    run_with(&MULS, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("MULS should pass 256 random iterations");
 }
