@@ -12369,6 +12369,128 @@ pub const LDRSH_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: LDRSH_W_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 105 — LDR.W (literal, T2) — Thumb-32 PC-relative load (M33)
+// ---------------------------------------------------------------------------
+//
+// Thumb-32 wide-form PC-relative literal word load. Same group as the
+// Step 100 LDR.W (T3 immediate) but with Rn = PC = 15 (encoded into the
+// base) and the 12-bit offset interpreted as positive (U = 1) or
+// negative (U = 0). This spec covers the U = 1 form.
+//
+// Encoding (T2, U=1):
+//   hw1 = 1111 1000 1101 1111   = 0xF8DF
+//   hw2 = Rt imm12
+//
+// Effective address: Align(PC, 4) + imm12 = literal_base_pc() + imm12.
+// For LDR.W word loads, the address must be word-aligned. With
+// init_rp2350_state's word-aligned PC, that requires imm12 to be a
+// multiple of 4 — encoded via a 10-bit imm12_word operand at u32 [27:18].
+//
+// In u32 (hw2 << 16) | hw1:
+//   - imm12 at [27:16] (low 2 bits forced 0 → word-aligned)
+//   - Rt at [31:28]
+//
+// Base: u32 = 0x0000_F8DF.
+//
+// Operation:
+//   Rt = memory_word[literal_base_pc() + imm12]
+// PC += 4. No flag updates. No register-bank changes (Rn = 15 is
+// implicit PC, not r15).
+
+const LDR_LITERAL_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rt",
+        bits: &[BitRange { lsb: 28, width: 4 }],
+    },
+    OperandField {
+        name: "imm12_word",
+        bits: &[BitRange { lsb: 18, width: 10 }],
+    },
+];
+
+const LDR_LITERAL_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rt",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm12_word",
+        kind: OperandKind::Immediate { min: 0, max: 1023 },
+    },
+    OperandDef {
+        name: "init_mem_value",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_ldr_literal_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let imm12 = (ops[1] as u32) * 4;
+    let init_mem = ops[2] as u32;
+    let base = state.reg.literal_base_pc();
+    let addr = base.wrapping_add(imm12);
+    bus.write32(&(), addr, init_mem)
+        .expect("setup_ldr_literal_w: MockBus write32 must succeed");
+}
+
+fn prop_ldr_literal_w_result(
+    _pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let init_mem = ops[2] as u32;
+    if post.reg.r[rt] == init_mem {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDR.W literal Rt != memory_word[Align(PC,4) + imm12]",
+        ))
+    }
+}
+
+const LDR_LITERAL_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt == memory_word[Align(PC, 4) + imm12]",
+        check: PropertyCheck::Custom(prop_ldr_literal_w_result),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const LDR_LITERAL_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDR.W Rt, [PC, #imm12] (Thumb-32, T2 literal)",
+    encoding: Encoding {
+        base: 0x0000_F8DF,
+        width: 4,
+        operand_fields: LDR_LITERAL_W_FIELDS,
+    },
+    operands: LDR_LITERAL_W_OPERANDS,
+    setup: setup_ldr_literal_w,
+    execute: execute_thumb16,
+    properties: LDR_LITERAL_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
