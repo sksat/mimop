@@ -15,6 +15,8 @@ pub enum DecodedInsn {
     Sub { d: u8, r: u8 },
     /// SBC Rd, Rr (0000_10rd_dddd_rrrr)
     Sbc { d: u8, r: u8 },
+    /// MUL Rd, Rr (1001_11rd_dddd_rrrr) — 8x8 → 16-bit unsigned, R1:R0
+    Mul { d: u8, r: u8 },
     /// SUBI Rd, K (0101_KKKK_dddd_KKKK) d=R16-R31
     Subi { d: u8, k: u8 },
     /// SBCI Rd, K (0100_KKKK_dddd_KKKK) d=R16-R31
@@ -468,6 +470,17 @@ fn decode_1001(word1: u16, word2: u16) -> Decoded {
         let k = ((((word1 >> 6) & 0x03) << 4) | (word1 & 0x0F)) as u8;
         return Decoded {
             insn: DecodedInsn::Sbiw { d, k },
+            words: 1,
+        };
+    }
+
+    // MUL Rd, Rr (1001_11rd_dddd_rrrr) — top 6 bits = 100111
+    if word1 & 0xFC00 == 0x9C00 {
+        return Decoded {
+            insn: DecodedInsn::Mul {
+                d: rd5(word1),
+                r: rr5(word1),
+            },
             words: 1,
         };
     }

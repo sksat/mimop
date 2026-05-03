@@ -330,6 +330,30 @@ pub(super) const AVR_RD_RR_OPERANDS: &[OperandDef] = &[
     },
 ];
 
+/// Operand layout for `MUL Rd, Rr` (Step 57). Restricts both Rd and
+/// Rr to 2..=31, excluding R0/R1 — the implicit destination pair —
+/// to avoid the aliasing case where the source register is also
+/// part of the result destination. The unaliased range still
+/// exercises every encoded `(r[4], d[4:0], r[3:0])` bit position.
+pub(super) const AVR_MUL_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d",
+        kind: OperandKind::Immediate { min: 2, max: 31 },
+    },
+    OperandDef {
+        name: "r",
+        kind: OperandKind::Immediate { min: 2, max: 31 },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_Rr",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
 pub(super) const AVR_CARRY_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "d",

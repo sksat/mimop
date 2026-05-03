@@ -117,6 +117,21 @@ pub fn execute<Ctx>(
             ok(1)
         }
 
+        DecodedInsn::Mul { d, r } => {
+            // 8 × 8 → 16-bit unsigned, result in R1:R0.
+            // Read source bytes BEFORE writing R1/R0 so aliasing
+            // (d ∈ {0, 1} or r ∈ {0, 1}) uses the pre-mul values.
+            let rd = cpu.r[d as usize];
+            let rr = cpu.r[r as usize];
+            let result = (rd as u16) * (rr as u16);
+            cpu.r[0] = result as u8;
+            cpu.r[1] = (result >> 8) as u8;
+            // C ← bit 15 of result; Z ← (result == 0). Other flags unchanged.
+            cpu.set_flag(SREG_C, result & 0x8000 != 0);
+            cpu.set_flag(SREG_Z, result == 0);
+            ok(2)
+        }
+
         DecodedInsn::Subi { d, k } => {
             let rd = cpu.r[d as usize];
             let result = rd.wrapping_sub(k);

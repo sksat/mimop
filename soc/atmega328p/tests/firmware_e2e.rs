@@ -54,6 +54,9 @@ static PAIR_ARITH_ELF: LazyLock<Option<Vec<u8>>> =
 static RETI_RESTORE_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "reti_restore"));
 
+static MUL_CHAIN_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "mul_chain"));
+
 static ARDUINO_BLINK_HEX: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR));
 
@@ -455,10 +458,7 @@ fn pointer_chain_lds_sts_ldd_chain() {
     }
 
     // r20 / r21 / r22 from LDD Y+0..2 + accumulation
-    assert_eq!(
-        sys.cpu.r[20], 0x60,
-        "r20 should equal 0x10 + 0x20 + 0x30"
-    );
+    assert_eq!(sys.cpu.r[20], 0x60, "r20 should equal 0x10 + 0x20 + 0x30");
     assert_eq!(sys.cpu.r[21], 0x20);
     assert_eq!(sys.cpu.r[22], 0x30);
 
@@ -476,29 +476,41 @@ fn pointer_chain_lds_sts_ldd_chain() {
 
     // Verify SRAM contents written by the X-pointer block
     assert_eq!(
-        sys.bus.read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0100).unwrap(),
+        sys.bus
+            .read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0100)
+            .unwrap(),
         0x10
     );
     assert_eq!(
-        sys.bus.read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0101).unwrap(),
+        sys.bus
+            .read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0101)
+            .unwrap(),
         0x20
     );
     assert_eq!(
-        sys.bus.read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0102).unwrap(),
+        sys.bus
+            .read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0102)
+            .unwrap(),
         0x30
     );
 
     // Verify SRAM contents written by the Z-pointer block
     assert_eq!(
-        sys.bus.read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0200).unwrap(),
+        sys.bus
+            .read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0200)
+            .unwrap(),
         0xAA
     );
     assert_eq!(
-        sys.bus.read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0201).unwrap(),
+        sys.bus
+            .read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0201)
+            .unwrap(),
         0xBB
     );
     assert_eq!(
-        sys.bus.read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0202).unwrap(),
+        sys.bus
+            .read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0202)
+            .unwrap(),
         0xCC
     );
 
@@ -567,12 +579,24 @@ fn multibyte_arith_carry_chain() {
     }
 
     // Intermediate after ADD/ADC: 0x12FF + 0x0001 = 0x1300
-    assert_eq!(sys.cpu.r[20], 0x00, "ADD result low byte (0xFF + 0x01 = 0x00 + carry)");
-    assert_eq!(sys.cpu.r[21], 0x13, "ADC result high byte (0x12 + 0x00 + 1 = 0x13)");
+    assert_eq!(
+        sys.cpu.r[20], 0x00,
+        "ADD result low byte (0xFF + 0x01 = 0x00 + carry)"
+    );
+    assert_eq!(
+        sys.cpu.r[21], 0x13,
+        "ADC result high byte (0x12 + 0x00 + 1 = 0x13)"
+    );
 
     // Final after SUBI/SBCI: 0x1300 - 0x0001 = 0x12FF
-    assert_eq!(sys.cpu.r[22], 0xFF, "SUBI result low byte (0x00 - 0x01 = 0xFF + borrow)");
-    assert_eq!(sys.cpu.r[23], 0x12, "SBCI result high byte (0x13 - 0x00 - 1 = 0x12)");
+    assert_eq!(
+        sys.cpu.r[22], 0xFF,
+        "SUBI result low byte (0x00 - 0x01 = 0xFF + borrow)"
+    );
+    assert_eq!(
+        sys.cpu.r[23], 0x12,
+        "SBCI result high byte (0x13 - 0x00 - 1 = 0x12)"
+    );
 
     // Live operand registers should reflect the final state too
     assert_eq!(sys.cpu.r[16], 0xFF);
@@ -614,7 +638,10 @@ fn lpm_table_reads_flash_via_z_post_inc() {
     // we can at least verify Z advanced by 4 from its initial value
     // by reading the loaded table bytes via the bus and confirming
     // they match what r1 saw last (0x40 on the final LPM).
-    assert_eq!(sys.cpu.r[1], 0x40, "last LPM result should be the final table byte");
+    assert_eq!(
+        sys.cpu.r[1], 0x40,
+        "last LPM result should be the final table byte"
+    );
 
     assert!(!sys.is_halted());
 }
@@ -878,6 +905,46 @@ fn reti_restores_sreg_interrupt_enable() {
         "SREG.I should be 1 after RETI returned to main (SREG snapshot = {:#04X})",
         sys.cpu.r[21]
     );
+
+    assert!(!sys.is_halted());
+}
+
+// ---------------------------------------------------------------------------
+// mul_chain — E2E coverage for MUL Rd, Rr (8x8 → 16-bit, R1:R0)
+// ---------------------------------------------------------------------------
+//
+// Step 57's MUL spec verifies the implicit-destination machinery in
+// isolation; this firmware drives MUL twice in a real program. The
+// first MUL uses small operands (low byte only); the second uses
+// large operands so the high byte (r1) is non-zero and SREG.C is
+// set (= bit 15 of result).
+
+#[test]
+fn mul_chain_basic_and_large() {
+    let elf = require_elf!(MUL_CHAIN_ELF);
+    let mut sys = Atmega328pSystem::new();
+    sys.load_elf(elf).expect("ELF load failed");
+
+    // 4 LDI + 2 MUL (2 cycles ea) + 1 MOV ≈ 9 instructions / ~12 cycles.
+    for _ in 0..50 {
+        sys.step_one();
+    }
+
+    // Final MUL: 200 × 200 = 40000 = 0x9C40
+    assert_eq!(sys.cpu.r[0], 0x40, "r0 = low byte of 40000");
+    assert_eq!(sys.cpu.r[1], 0x9C, "r1 = high byte of 40000");
+
+    // Stash from first MUL: r20 = 12 × 17 = 204 = 0xCC
+    assert_eq!(sys.cpu.r[20], 0xCC, "r20 should hold first MUL low byte 0xCC");
+
+    // SREG.C = bit 15 of 0x9C40 = 1
+    assert_eq!(
+        sys.cpu.sreg & 0x01,
+        0x01,
+        "SREG.C should be 1 (bit 15 of 0x9C40 is set)"
+    );
+    // SREG.Z = 0 (result non-zero)
+    assert_eq!(sys.cpu.sreg & 0x02, 0, "SREG.Z should be 0 (result is non-zero)");
 
     assert!(!sys.is_halted());
 }
