@@ -44,6 +44,7 @@ pub(super) use crate::cpu::state::{
 };
 
 mod arith;
+mod bit_ops;
 mod branch;
 mod compare;
 mod imm;
@@ -57,6 +58,7 @@ mod unary;
 mod widearith;
 
 pub use arith::*;
+pub use bit_ops::*;
 pub use branch::*;
 pub use compare::*;
 pub use imm::*;
@@ -2115,4 +2117,209 @@ pub(super) fn setup_avr_call(state: &mut AvrTestState, _bus: &mut MockBus, ops: 
     for (i, slot) in state.sram_window.iter_mut().enumerate() {
         *slot = init_mem.wrapping_add(i as u8);
     }
+}
+
+// ---------------------------------------------------------------------------
+// MOVW Rd+1:Rd, Rr+1:Rr — 16-bit register-pair copy
+// ---------------------------------------------------------------------------
+//
+// Encoding: `0000 0001 dddd rrrr` (0x0100). Both `d` and `r` are 4-bit
+// encoded register indices; the actual register pairs are even-aligned:
+// `actual = 2 * encoded`.
+//
+// `cpu.r[2*d]   <- cpu.r[2*r]`
+// `cpu.r[2*d+1] <- cpu.r[2*r+1]`
+
+pub(super) const AVR_MOVW_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "d_raw",
+        bits: &[BitRange { lsb: 4, width: 4 }],
+    },
+    OperandField {
+        name: "r_raw",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+];
+
+/// Operand layout: `[d_raw, r_raw, init_dst, init_src]`. Both d_raw and
+/// r_raw are encoded; the trailing two are env (16-bit pair values).
+pub(super) const AVR_MOVW_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d_raw",
+        kind: OperandKind::Immediate { min: 0, max: 15 },
+    },
+    OperandDef {
+        name: "r_raw",
+        kind: OperandKind::Immediate { min: 0, max: 15 },
+    },
+    OperandDef {
+        name: "init_dst",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: 0xFFFF,
+        },
+    },
+    OperandDef {
+        name: "init_src",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: 0xFFFF,
+        },
+    },
+];
+
+#[inline]
+pub(super) fn movw_dst_reg(ops: &[u64]) -> u8 {
+    (ops[0] as u8) * 2
+}
+
+#[inline]
+pub(super) fn movw_src_reg(ops: &[u64]) -> u8 {
+    (ops[1] as u8) * 2
+}
+
+pub(super) fn setup_avr_movw(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    let d_raw = ops[0] as u8 & 0xF;
+    let r_raw = ops[1] as u8 & 0xF;
+    let init_dst = ops[2] as u16;
+    let init_src = ops[3] as u16;
+
+    let word: u16 = 0x0100 | ((d_raw as u16) << 4) | (r_raw as u16);
+    state.flash[0..2].copy_from_slice(&word.to_le_bytes());
+    state.cpu.pc = 0;
+
+    // Seed all 32 GPRs with non-zero pattern so unaliased pair tests
+    // can verify "other regs unchanged" non-vacuously.
+    seed_all_gprs(state, init_src as u32 ^ ((init_dst as u32) << 16));
+
+    // Then plant the dst pair, then the src pair. With d_raw == r_raw
+    // (aliasing), init_src lands last and "wins" — the property's
+    // pre.r[2*r..] read therefore observes init_src on both sides,
+    // and the post-state copy is a self-copy (no observable change).
+    let actual_d = (d_raw as usize) * 2;
+    let actual_r = (r_raw as usize) * 2;
+    state.cpu.set_reg_pair(actual_d as u8, init_dst);
+    state.cpu.set_reg_pair(actual_r as u8, init_src);
+}
+
+// ---------------------------------------------------------------------------
+// BSET / BCLR — SREG single-bit set/clear
+// ---------------------------------------------------------------------------
+//
+// BSET s:  0x9408 | (s << 4)   SREG[s] ← 1
+// BCLR s:  0x9488 | (s << 4)   SREG[s] ← 0
+
+pub(super) const AVR_BSET_FIELDS: &[OperandField] = &[OperandField {
+    name: "s",
+    bits: &[BitRange { lsb: 4, width: 3 }],
+}];
+
+pub(super) const AVR_BSET_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "s",
+        kind: OperandKind::Immediate { min: 0, max: 7 },
+    },
+    OperandDef {
+        name: "init_sreg",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+pub(super) fn avr_setup_bset_inner(state: &mut AvrTestState, ops: &[u64], base: u16) {
+    let s = ops[0] as u16 & 0x7;
+    let init_sreg = ops[1] as u8;
+
+    let word: u16 = base | (s << 4);
+    state.flash[0..2].copy_from_slice(&word.to_le_bytes());
+    state.cpu.pc = 0;
+    state.cpu.sreg = init_sreg;
+    seed_all_gprs(state, init_sreg as u32);
+}
+
+pub(super) fn setup_avr_bset(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    avr_setup_bset_inner(state, ops, 0x9408);
+}
+
+pub(super) fn setup_avr_bclr(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    avr_setup_bset_inner(state, ops, 0x9488);
+}
+
+// ---------------------------------------------------------------------------
+// BLD / BST — bit copy between SREG.T and Rd[b]
+// ---------------------------------------------------------------------------
+//
+// BLD Rd, b:  0xF800 | (d << 4) | b   Rd[b] ← SREG.T
+// BST Rd, b:  0xFA00 | (d << 4) | b   SREG.T ← Rd[b]
+
+pub(super) const AVR_BLD_BST_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "d",
+        bits: &[BitRange { lsb: 4, width: 5 }],
+    },
+    OperandField {
+        name: "b",
+        bits: &[BitRange { lsb: 0, width: 3 }],
+    },
+];
+
+pub(super) const AVR_BLD_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "b",
+        kind: OperandKind::Immediate { min: 0, max: 7 },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        // SREG seed: `init_sreg` covers all 8 polarities of T (and
+        // verifies BLD doesn't perturb non-T flags).
+        name: "init_sreg",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+pub(super) const AVR_BST_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "d",
+        kind: OperandKind::Register { max: 31 },
+    },
+    OperandDef {
+        name: "b",
+        kind: OperandKind::Immediate { min: 0, max: 7 },
+    },
+    OperandDef {
+        name: "init_Rd",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "init_sreg",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+pub(super) fn avr_setup_bld_bst_inner(state: &mut AvrTestState, ops: &[u64], base: u16) {
+    let d = ops[0] as u8 & 0x1F;
+    let b = ops[1] as u16 & 0x7;
+    let init_rd = ops[2] as u8;
+    let init_sreg = ops[3] as u8;
+
+    let word: u16 = base | ((d as u16) << 4) | b;
+    state.flash[0..2].copy_from_slice(&word.to_le_bytes());
+    state.cpu.pc = 0;
+    state.cpu.sreg = init_sreg;
+    seed_all_gprs(state, (init_rd as u32) ^ ((init_sreg as u32) << 8));
+    state.cpu.r[d as usize] = init_rd;
+}
+
+pub(super) fn setup_avr_bld(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    avr_setup_bld_bst_inner(state, ops, 0xF800);
+}
+
+pub(super) fn setup_avr_bst(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    avr_setup_bld_bst_inner(state, ops, 0xFA00);
 }

@@ -37,14 +37,15 @@
 //! iteration decode `0x0000` and is caught by the 256-case runner test.
 
 use essiun_atmega328p::isa_spec::{
-    AVR_ADC, AVR_ADD, AVR_ADIW, AVR_AND, AVR_ANDI, AVR_ASR, AVR_BRBC, AVR_BRBS, AVR_BREAK,
-    AVR_CALL, AVR_COM, AVR_CP, AVR_CPC, AVR_CPI, AVR_CPSE, AVR_DEC, AVR_EOR, AVR_ICALL, AVR_IJMP,
-    AVR_INC, AVR_JMP, AVR_LD_X, AVR_LD_X_DEC, AVR_LD_X_INC, AVR_LD_Y_DEC, AVR_LD_Y_INC,
-    AVR_LD_Z_DEC, AVR_LD_Z_INC, AVR_LDD_Y, AVR_LDD_Z, AVR_LDI, AVR_LDS, AVR_LSR, AVR_MOV, AVR_NEG,
-    AVR_NOP, AVR_OR, AVR_ORI, AVR_POP, AVR_PUSH, AVR_RCALL, AVR_RET, AVR_RETI, AVR_RJMP, AVR_ROR,
-    AVR_SBC, AVR_SBCI, AVR_SBIW, AVR_SBRC, AVR_SBRS, AVR_SLEEP, AVR_ST_X, AVR_ST_X_DEC,
-    AVR_ST_X_INC, AVR_ST_Y_DEC, AVR_ST_Y_INC, AVR_ST_Z_DEC, AVR_ST_Z_INC, AVR_STD_Y, AVR_STD_Z,
-    AVR_STS, AVR_SUB, AVR_SUBI, AVR_SWAP, AVR_WDR, AvrTestState,
+    AVR_ADC, AVR_ADD, AVR_ADIW, AVR_AND, AVR_ANDI, AVR_ASR, AVR_BCLR, AVR_BLD, AVR_BRBC, AVR_BRBS,
+    AVR_BREAK, AVR_BSET, AVR_BST, AVR_CALL, AVR_COM, AVR_CP, AVR_CPC, AVR_CPI, AVR_CPSE, AVR_DEC,
+    AVR_EOR, AVR_ICALL, AVR_IJMP, AVR_INC, AVR_JMP, AVR_LD_X, AVR_LD_X_DEC, AVR_LD_X_INC,
+    AVR_LD_Y_DEC, AVR_LD_Y_INC, AVR_LD_Z_DEC, AVR_LD_Z_INC, AVR_LDD_Y, AVR_LDD_Z, AVR_LDI, AVR_LDS,
+    AVR_LSR, AVR_MOV, AVR_MOVW, AVR_NEG, AVR_NOP, AVR_OR, AVR_ORI, AVR_POP, AVR_PUSH, AVR_RCALL,
+    AVR_RET, AVR_RETI, AVR_RJMP, AVR_ROR, AVR_SBC, AVR_SBCI, AVR_SBIW, AVR_SBRC, AVR_SBRS,
+    AVR_SLEEP, AVR_ST_X, AVR_ST_X_DEC, AVR_ST_X_INC, AVR_ST_Y_DEC, AVR_ST_Y_INC, AVR_ST_Z_DEC,
+    AVR_ST_Z_INC, AVR_STD_Y, AVR_STD_Z, AVR_STS, AVR_SUB, AVR_SUBI, AVR_SWAP, AVR_WDR,
+    AvrTestState,
 };
 use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::{BitRange, OperandField, spec_validator};
@@ -1356,4 +1357,78 @@ fn avr_call_spec_validates() {
 fn avr_call_runner_256_cases() {
     run_with(&AVR_CALL, RunConfig { cases: 256 }, AvrTestState::new)
         .expect("AVR_CALL should pass 256 random iterations");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 43 — AVR MOVW + bit-manipulation primitives (5 specs)
+// ---------------------------------------------------------------------------
+//
+// MOVW: 16-bit register-pair copy (encoding `0000 0001 dddd rrrr`,
+// d/r encoded as actual_reg/2). 256 cases sweep all 16 dst pairs ×
+// 16 src pairs × 16-bit init_dst × init_src.
+//
+// BSET/BCLR: SREG single-bit set/clear. 256 cases sweep s ∈ 0..7 ×
+// init_sreg ∈ 0..0xFF.
+//
+// BLD/BST: bit copy between SREG.T and Rd[b]. 256 cases sweep d × b
+// × init_Rd × init_sreg.
+
+#[test]
+fn avr_movw_spec_validates() {
+    let errors = spec_validator::validate(&AVR_MOVW);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_movw_runner_256_cases() {
+    run_with(&AVR_MOVW, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_MOVW should pass 256 random iterations");
+}
+
+#[test]
+fn avr_bset_spec_validates() {
+    let errors = spec_validator::validate(&AVR_BSET);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_bset_runner_256_cases() {
+    run_with(&AVR_BSET, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_BSET should pass 256 random iterations");
+}
+
+#[test]
+fn avr_bclr_spec_validates() {
+    let errors = spec_validator::validate(&AVR_BCLR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_bclr_runner_256_cases() {
+    run_with(&AVR_BCLR, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_BCLR should pass 256 random iterations");
+}
+
+#[test]
+fn avr_bld_spec_validates() {
+    let errors = spec_validator::validate(&AVR_BLD);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_bld_runner_256_cases() {
+    run_with(&AVR_BLD, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_BLD should pass 256 random iterations");
+}
+
+#[test]
+fn avr_bst_spec_validates() {
+    let errors = spec_validator::validate(&AVR_BST);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_bst_runner_256_cases() {
+    run_with(&AVR_BST, RunConfig { cases: 256 }, AvrTestState::new)
+        .expect("AVR_BST should pass 256 random iterations");
 }
