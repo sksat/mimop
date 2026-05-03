@@ -9100,6 +9100,213 @@ pub const MSR_PRIMASK: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: MSR_PRIMASK_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 89 — MRS / MSR CONTROL (Thumb-32, M33-only)
+// ---------------------------------------------------------------------------
+//
+// Read/write the CONTROL special register (sysm = 20). Bits:
+//   0: nPRIV (privilege)
+//   1: SPSEL (active stack pointer)
+//   2: FPCA  (floating-point context active)
+//   3: SFPA  (secure FP active)
+//
+// MRS CONTROL: Rd = state.control (low 8 bits, zero-extended).
+// MSR CONTROL: in Thread mode (which init_rp2350_state sets),
+// state.control = (Rn as u8) & 0x03 — only nPRIV and SPSEL are
+// writable; bits 2..7 of state.control end up cleared. In Handler
+// mode the SPSEL write would be ignored, but our runner always starts
+// in Thread mode so we exercise the full 0x03 mask.
+//
+// Encoding:
+//   MRS: hw1 = 0xF3EF (fixed), hw2 = 1000 Rd sysm
+//   MSR: hw1 = 1111 0011 1000 Rn, hw2 = 1000 1000 sysm
+// With sysm = 20:
+//   MRS u32 base = 0x8014_F3EF, Rd at u32 [27:24]
+//   MSR u32 base = 0x8814_F380, Rn at u32 [3:0]
+
+// ===== MRS CONTROL =====
+
+const MRS_CONTROL_FIELDS: &[OperandField] = &[OperandField {
+    name: "Rd",
+    bits: &[BitRange { lsb: 24, width: 4 }],
+}];
+
+const MRS_CONTROL_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_control",
+        kind: OperandKind::Immediate { min: 0, max: 0x0F },
+    },
+];
+
+fn setup_mrs_control(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    state.reg.control = ops[1] as u8;
+}
+
+fn prop_mrs_control_result(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let expected = pre.reg.control as u32;
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MRS Rd != pre.CONTROL (zero-extended u8)"))
+    }
+}
+
+fn prop_mrs_control_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if pre.reg.control == post.reg.control {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MRS must not modify CONTROL"))
+    }
+}
+
+const MRS_CONTROL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == pre.CONTROL (zero-extended)",
+        check: PropertyCheck::Custom(prop_mrs_control_result),
+    },
+    Property {
+        name: "CONTROL unchanged",
+        check: PropertyCheck::Custom(prop_mrs_control_unchanged),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MRS_CONTROL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MRS Rd, CONTROL (Thumb-32)",
+    encoding: Encoding {
+        base: 0x8014_F3EF,
+        width: 4,
+        operand_fields: MRS_CONTROL_FIELDS,
+    },
+    operands: MRS_CONTROL_OPERANDS,
+    setup: setup_mrs_control,
+    execute: execute_thumb16,
+    properties: MRS_CONTROL_PROPERTIES,
+};
+
+// ===== MSR CONTROL =====
+
+const MSR_CONTROL_FIELDS: &[OperandField] = &[OperandField {
+    name: "Rn",
+    bits: &[BitRange { lsb: 0, width: 4 }],
+}];
+
+const MSR_CONTROL_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_control",
+        kind: OperandKind::Immediate { min: 0, max: 0x0F },
+    },
+];
+
+fn setup_msr_control(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[0] as usize;
+    state.reg.r[rn] = ops[1] as u32;
+    state.reg.control = ops[2] as u8;
+}
+
+fn prop_msr_control_result(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    // Thread mode: post.CONTROL = pre.Rn[1:0] (bits 2..7 cleared).
+    let expected = (pre.reg.r[rn] as u8) & 0x03;
+    if post.reg.control == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "MSR CONTROL != (pre.Rn as u8) & 0x03 (Thread mode)",
+        ))
+    }
+}
+
+const MSR_CONTROL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "CONTROL == (pre.Rn as u8) & 0x03 (Thread mode)",
+        check: PropertyCheck::Custom(prop_msr_control_result),
+    },
+    Property {
+        name: "Rn unchanged",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MSR_CONTROL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MSR CONTROL, Rn (Thumb-32)",
+    encoding: Encoding {
+        base: 0x8814_F380,
+        width: 4,
+        operand_fields: MSR_CONTROL_FIELDS,
+    },
+    operands: MSR_CONTROL_OPERANDS,
+    setup: setup_msr_control,
+    execute: execute_thumb16,
+    properties: MSR_CONTROL_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
