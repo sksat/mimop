@@ -2517,7 +2517,13 @@ pub(super) const AVR_IN_OPERANDS: &[OperandDef] = &[
     },
     OperandDef {
         name: "a",
-        kind: OperandKind::Immediate { min: 0, max: 63 },
+        // Excludes SPL(0x3D=61), SPH(0x3E=62), SREG(0x3F=63): the
+        // system layer mirrors `cpu.sp` / `cpu.sreg` ↔ `io_regs` for
+        // those addresses around each instruction, but our spec
+        // adapter does not. Modeling them correctly would require
+        // reproducing `Atmega328pSystem`'s sync logic; deferred. The
+        // 61 covered addresses still exercise the encoding/dispatch.
+        kind: OperandKind::Immediate { min: 0, max: 60 },
     },
     OperandDef {
         name: "init_io_value",
@@ -2536,10 +2542,12 @@ pub(super) const AVR_OUT_OPERANDS: &[OperandDef] = &[
     },
     OperandDef {
         name: "a",
-        // Avoid PINB(3) / PINC(6) / PIND(9): the bus write path
-        // routes those to a separate `pinx_written` array, not to
-        // the `io_regs` slice that `io_window` mirrors.
-        kind: OperandKind::Immediate { min: 16, max: 63 },
+        // Same SPL/SPH/SREG exclusion as IN, plus the PINx exclusion
+        // (PINB=3 / PINC=6 / PIND=9). The bus write path routes PINx
+        // writes to `pinx_written` (not `io_regs`), so io_window
+        // would never see the OUT result. Combined safe range:
+        // A ∈ 16..=60.
+        kind: OperandKind::Immediate { min: 16, max: 60 },
     },
     OperandDef {
         name: "init_io_value",
