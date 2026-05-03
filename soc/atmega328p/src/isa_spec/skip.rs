@@ -148,3 +148,125 @@ pub const AVR_SBRS: InstructionSpec<AvrTestState> = InstructionSpec {
     execute: avr_execute_skip,
     properties: AVR_SBRS_PROPERTIES,
 };
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 47 — AVR SBIC / SBIS (skip if I/O bit clear/set)
+// ---------------------------------------------------------------------------
+//
+// SBIC A, b   (0x9900 | a<<3 | b)   skip next if io[A][b] == 0
+// SBIS A, b   (0x9B00 | a<<3 | b)   skip next if io[A][b] == 1
+//
+// Final piece of the skip family. Combines Step 32's skip framework
+// (next-instruction-width-dependent PC advance) with Step 45's I/O
+// framework (`io_window` pre-load + `avr_execute_io_skip` adapter).
+//
+// `b` is encoded at bits[2:0]; `a` is at bits[7:3] — same layout as
+// CBI/SBI, so the existing AVR_CBI_SBI_FIELDS is reused. Operand
+// bound `a ∈ 0..=31` is unrestricted: the read path goes through
+// `bus.read8` which is not intercepted (PINx writes are intercepted,
+// reads aren't), so every A is well-defined.
+
+// =============================== SBIC ===============================
+
+fn prop_sbic_pc(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let a = ops[0] as usize;
+    let b = ops[1] as u8;
+    let taken = (pre.io_window[a] & (1 << b)) == 0;
+    check_skip_pc(pre, post, ops, 3, taken)
+}
+
+const AVR_SBIC_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "all GPRs (r0..r31) unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_all_gprs_unchanged),
+    },
+    Property {
+        name: "all SREG bits unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sreg_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sp_unchanged),
+    },
+    Property {
+        name: "I/O window unchanged (SBIC is read-only)",
+        check: PropertyCheck::Custom(prop_sbic_sbis_io_unchanged),
+    },
+    Property {
+        name: "PC advance matches taken (io[A][b] == 0) vs next-insn width",
+        check: PropertyCheck::Custom(prop_sbic_pc),
+    },
+];
+
+pub const AVR_SBIC: InstructionSpec<AvrTestState> = InstructionSpec {
+    name: "AVR SBIC A, b",
+    encoding: Encoding {
+        base: 0x0000_9900,
+        width: 2,
+        operand_fields: AVR_CBI_SBI_FIELDS,
+    },
+    operands: AVR_SBIC_SBIS_OPERANDS,
+    setup: setup_avr_sbic,
+    execute: avr_execute_io_skip,
+    properties: AVR_SBIC_PROPERTIES,
+};
+
+// =============================== SBIS ===============================
+
+fn prop_sbis_pc(pre: &AvrTestState, post: &AvrTestState, ops: &[u64]) -> Result<(), PropFailure> {
+    let a = ops[0] as usize;
+    let b = ops[1] as u8;
+    let taken = (pre.io_window[a] & (1 << b)) != 0;
+    check_skip_pc(pre, post, ops, 3, taken)
+}
+
+/// Shared with SBIC — neither writes I/O.
+fn prop_sbic_sbis_io_unchanged(
+    pre: &AvrTestState,
+    post: &AvrTestState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if pre.io_window == post.io_window {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "SBIC/SBIS must not modify any I/O register (read-only access)",
+        ))
+    }
+}
+
+const AVR_SBIS_PROPERTIES: &[Property<AvrTestState>] = &[
+    Property {
+        name: "all GPRs (r0..r31) unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_all_gprs_unchanged),
+    },
+    Property {
+        name: "all SREG bits unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sreg_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_avr_skip_sp_unchanged),
+    },
+    Property {
+        name: "I/O window unchanged (SBIS is read-only)",
+        check: PropertyCheck::Custom(prop_sbic_sbis_io_unchanged),
+    },
+    Property {
+        name: "PC advance matches taken (io[A][b] == 1) vs next-insn width",
+        check: PropertyCheck::Custom(prop_sbis_pc),
+    },
+];
+
+pub const AVR_SBIS: InstructionSpec<AvrTestState> = InstructionSpec {
+    name: "AVR SBIS A, b",
+    encoding: Encoding {
+        base: 0x0000_9B00,
+        width: 2,
+        operand_fields: AVR_CBI_SBI_FIELDS,
+    },
+    operands: AVR_SBIC_SBIS_OPERANDS,
+    setup: setup_avr_sbis,
+    execute: avr_execute_io_skip,
+    properties: AVR_SBIS_PROPERTIES,
+};

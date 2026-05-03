@@ -2742,3 +2742,125 @@ pub(super) fn setup_avr_sbi(state: &mut AvrTestState, _bus: &mut MockBus, ops: &
 pub(super) fn is_pinx_a(a: u8) -> bool {
     matches!(a, 3 | 6 | 9)
 }
+
+// ---------------------------------------------------------------------------
+// SBIC / SBIS — skip if I/O bit clear/set
+// ---------------------------------------------------------------------------
+//
+// SBIC A, b   (0x9900 | a<<3 | b)   skip next if io[A][b] == 0
+// SBIS A, b   (0x9B00 | a<<3 | b)   skip next if io[A][b] == 1
+//
+// Combines the skip framework (Step 32: next-instruction-width
+// dependent PC advance) with the I/O framework (Step 45: io_window
+// pre-load into bus). The read path goes through `bus.read8(0x20+A)`
+// which delivers `io_regs[A]` for *every* address (including PINx —
+// reads aren't intercepted, only writes are), so the full A range
+// 0..=31 is covered.
+
+pub(super) const AVR_SBIC_SBIS_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "a",
+        kind: OperandKind::Immediate { min: 0, max: 31 },
+    },
+    OperandDef {
+        name: "b",
+        kind: OperandKind::Immediate { min: 0, max: 7 },
+    },
+    OperandDef {
+        name: "init_io_value",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+    OperandDef {
+        name: "next_word_count",
+        kind: OperandKind::Immediate { min: 1, max: 2 },
+    },
+    OperandDef {
+        name: "init_sreg",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+/// Execute adapter combining I/O pre-load/readback with skip's
+/// next-instruction-width PC advance. Direct merge of
+/// [`avr_execute_io`] and [`avr_execute_skip`].
+pub(super) fn avr_execute_io_skip(state: &mut AvrTestState, _mock_bus: &mut MockBus) {
+    let pc = state.cpu.pc as usize;
+    let word1 = u16::from_le_bytes([state.flash[pc * 2], state.flash[pc * 2 + 1]]);
+    let word2 = if pc * 2 + 3 < state.flash.len() {
+        u16::from_le_bytes([state.flash[pc * 2 + 2], state.flash[pc * 2 + 3]])
+    } else {
+        0
+    };
+
+    let Decoded { insn, words } = decode(word1, word2);
+    state.cpu.pc += words as u32;
+
+    let mut avr_bus = Atmega328pBus::new();
+    avr_bus.reg_shadow = state.cpu.r;
+    avr_bus.clear_dirty();
+
+    for (i, &b) in state.io_window.iter().enumerate() {
+        avr_bus.io_write(0x20 + i as u32, b);
+    }
+
+    let result = execute(&mut state.cpu, &mut avr_bus, &AvrBusCtx, &state.flash, insn)
+        .expect("execute should succeed on well-formed AVR I/O-skip instruction");
+
+    for i in 0..32 {
+        if avr_bus.reg_dirty[i] {
+            state.cpu.r[i] = avr_bus.reg_shadow[i];
+        }
+    }
+
+    for (i, slot) in state.io_window.iter_mut().enumerate() {
+        *slot = avr_bus.io_read(0x20 + i as u32);
+    }
+    for i in 0..3 {
+        let (dirty, value) = avr_bus.pinx_toggle(i);
+        state.pinx_dirty[i] = dirty;
+        state.pinx_window[i] = value;
+    }
+
+    if result.skip_next {
+        let next_pc = state.cpu.pc as usize;
+        let next_word1 =
+            u16::from_le_bytes([state.flash[next_pc * 2], state.flash[next_pc * 2 + 1]]);
+        let next_word2 = if next_pc * 2 + 3 < state.flash.len() {
+            u16::from_le_bytes([state.flash[next_pc * 2 + 2], state.flash[next_pc * 2 + 3]])
+        } else {
+            0
+        };
+        let Decoded {
+            words: next_words, ..
+        } = decode(next_word1, next_word2);
+        state.cpu.pc += next_words as u32;
+    }
+}
+
+pub(super) fn avr_setup_sbic_sbis_inner(state: &mut AvrTestState, ops: &[u64], base: u16) {
+    let a = ops[0] as u16 & 0x1F;
+    let b = ops[1] as u16 & 0x07;
+    let init_io_value = ops[2] as u8;
+    let next_words = ops[3] as u8;
+    let init_sreg = ops[4] as u8;
+
+    let word: u16 = base | (a << 3) | b;
+    state.flash[0..2].copy_from_slice(&word.to_le_bytes());
+    write_next_insn_filler(state, next_words);
+    state.cpu.pc = 0;
+    state.cpu.sreg = init_sreg;
+    seed_all_gprs(state, (init_io_value as u32) ^ ((init_sreg as u32) << 8));
+
+    for (i, slot) in state.io_window.iter_mut().enumerate() {
+        *slot = init_io_value.wrapping_add(i as u8);
+    }
+    state.io_window[a as usize] = init_io_value;
+}
+
+pub(super) fn setup_avr_sbic(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    avr_setup_sbic_sbis_inner(state, ops, 0x9900);
+}
+
+pub(super) fn setup_avr_sbis(state: &mut AvrTestState, _bus: &mut MockBus, ops: &[u64]) {
+    avr_setup_sbic_sbis_inner(state, ops, 0x9B00);
+}

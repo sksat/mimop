@@ -43,9 +43,9 @@ use essiun_atmega328p::isa_spec::{
     AVR_LD_X_INC, AVR_LD_Y_DEC, AVR_LD_Y_INC, AVR_LD_Z_DEC, AVR_LD_Z_INC, AVR_LDD_Y, AVR_LDD_Z,
     AVR_LDI, AVR_LDS, AVR_LPM, AVR_LPMZ, AVR_LPMZINC, AVR_LSR, AVR_MOV, AVR_MOVW, AVR_NEG, AVR_NOP,
     AVR_OR, AVR_ORI, AVR_OUT, AVR_POP, AVR_PUSH, AVR_RCALL, AVR_RET, AVR_RETI, AVR_RJMP, AVR_ROR,
-    AVR_SBC, AVR_SBCI, AVR_SBI, AVR_SBIW, AVR_SBRC, AVR_SBRS, AVR_SLEEP, AVR_ST_X, AVR_ST_X_DEC,
-    AVR_ST_X_INC, AVR_ST_Y_DEC, AVR_ST_Y_INC, AVR_ST_Z_DEC, AVR_ST_Z_INC, AVR_STD_Y, AVR_STD_Z,
-    AVR_STS, AVR_SUB, AVR_SUBI, AVR_SWAP, AVR_WDR, AvrTestState,
+    AVR_SBC, AVR_SBCI, AVR_SBI, AVR_SBIC, AVR_SBIS, AVR_SBIW, AVR_SBRC, AVR_SBRS, AVR_SLEEP,
+    AVR_ST_X, AVR_ST_X_DEC, AVR_ST_X_INC, AVR_ST_Y_DEC, AVR_ST_Y_INC, AVR_ST_Z_DEC, AVR_ST_Z_INC,
+    AVR_STD_Y, AVR_STD_Z, AVR_STS, AVR_SUB, AVR_SUBI, AVR_SWAP, AVR_WDR, AvrTestState,
 };
 use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::{BitRange, OperandField, spec_validator};
@@ -1542,4 +1542,37 @@ fn avr_sbi_spec_validates() {
 fn avr_sbi_runner_256_cases() {
     run_with(&AVR_SBI, RunConfig { cases: 256 }, AvrTestState::new)
         .expect("AVR_SBI should pass 256 random iterations");
+}
+
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 47 — AVR SBIC / SBIS (skip if I/O bit clear/set)
+// ---------------------------------------------------------------------------
+//
+// Combines the skip framework (Step 32) with the I/O framework
+// (Step 45). 512 cases each — 2 (next_word_count) × 256 random
+// (a, b, init_io_value, init_sreg) — exercising both 1-word and
+// 2-word skip filler widths and both taken and not-taken paths.
+
+#[test]
+fn avr_sbic_spec_validates() {
+    let errors = spec_validator::validate(&AVR_SBIC);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_sbic_runner_512_cases() {
+    run_with(&AVR_SBIC, RunConfig { cases: 512 }, AvrTestState::new)
+        .expect("AVR_SBIC should pass 512 random iterations");
+}
+
+#[test]
+fn avr_sbis_spec_validates() {
+    let errors = spec_validator::validate(&AVR_SBIS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn avr_sbis_runner_512_cases() {
+    run_with(&AVR_SBIS, RunConfig { cases: 512 }, AvrTestState::new)
+        .expect("AVR_SBIS should pass 512 random iterations");
 }
