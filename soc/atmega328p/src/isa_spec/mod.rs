@@ -44,6 +44,7 @@ pub(super) use crate::cpu::state::{
 };
 
 mod arith;
+mod branch;
 mod compare;
 mod imm;
 mod logic;
@@ -54,6 +55,7 @@ mod unary;
 mod widearith;
 
 pub use arith::*;
+pub use branch::*;
 pub use compare::*;
 pub use imm::*;
 pub use logic::*;
@@ -1056,3 +1058,108 @@ macro_rules! avr_widearith_spec {
     };
 }
 pub(super) use avr_widearith_spec;
+
+// ---------------------------------------------------------------------------
+// Conditional branch family (BRBS / BRBC) — encoding `1111 0Bkk kkkk ksss`
+// ---------------------------------------------------------------------------
+//
+// Two specs (BRBS=0xF000, BRBC=0xF400) sharing a 3-bit SREG bit
+// selector `s ∈ 0..7` and a 7-bit signed offset `k ∈ -64..63`. The
+// numeric mnemonic aliases (BREQ = BRBS s=1, BRNE = BRBC s=1, BRCS =
+// BRBS s=0, ...) are sugar over the same bit pattern; the runner
+// sweeps every `s` and `k` value, so the alias forms are implicitly
+// covered without separate specs.
+//
+// Operand convention:
+//   ops[0] = s        (encoded, 0..7)
+//   ops[1] = k_raw    (encoded, 0..127; sign-extended to -64..63 by [`brb_signed_k`])
+//   ops[2] = init_sreg (env, 0..0xFF — seeds every SREG bit polarity)
+//
+// PC is word-addressed; the executor adds the signed k (in word units)
+// to the pre-execute-incremented PC. With `pre.pc = 0` set in setup,
+// negative offsets produce u32-wrapped post.pc values; the property
+// helper [`brb_expected_pc`] mirrors the executor's
+// `(pc as i32 + k as i32) as u32` cast exactly.
+
+/// Encoded fields for BRBS/BRBC: `s` at bits[2:0] (3 bits), `k` at
+/// bits[9:3] (7 bits, signed 2's complement).
+pub(super) const AVR_BRB_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "s",
+        bits: &[BitRange { lsb: 0, width: 3 }],
+    },
+    OperandField {
+        name: "k",
+        bits: &[BitRange { lsb: 3, width: 7 }],
+    },
+];
+
+pub(super) const AVR_BRB_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "s",
+        kind: OperandKind::Immediate { min: 0, max: 7 },
+    },
+    OperandDef {
+        name: "k",
+        kind: OperandKind::Immediate { min: 0, max: 0x7F },
+    },
+    OperandDef {
+        name: "init_sreg",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+/// Sign-extend the 7-bit branch offset operand to `i32` (the form the
+/// executor uses internally).
+#[inline]
+pub(super) fn brb_signed_k(ops: &[u64]) -> i32 {
+    let k = ops[1] as i32;
+    if k & 0x40 != 0 { k | !0x7F } else { k }
+}
+
+/// Compute the expected post-execute PC (word units) for BRBS/BRBC
+/// given the taken predicate's truth value. Mirrors the executor's
+/// `(cpu.pc as i32 + k as i32) as u32` cast for the taken branch and
+/// the bare `pc + 1` advance otherwise.
+#[inline]
+pub(super) fn brb_expected_pc(pre: &AvrTestState, ops: &[u64], taken: bool) -> u32 {
+    let advance = 1 + if taken { brb_signed_k(ops) } else { 0 };
+    (pre.cpu.pc as i32).wrapping_add(advance) as u32
+}
+
+pub(super) fn avr_setup_brb_inner(state: &mut AvrTestState, ops: &[u64], base: u16) {
+    let s = ops[0] as u16 & 0x07;
+    let k = ops[1] as u16 & 0x7F;
+    let init_sreg = ops[2] as u8;
+
+    let word: u16 = base | (k << 3) | s;
+    state.flash[0..2].copy_from_slice(&word.to_le_bytes());
+    state.cpu.pc = 0;
+    state.cpu.sreg = init_sreg;
+}
+
+pub(super) fn setup_avr_brb<const BASE: u16>(
+    state: &mut AvrTestState,
+    _bus: &mut MockBus,
+    ops: &[u64],
+) {
+    avr_setup_brb_inner(state, ops, BASE);
+}
+
+macro_rules! avr_brb_spec {
+    ($name:ident, $display:expr, $base:literal, $properties:ident) => {
+        pub const $name: InstructionSpec<AvrTestState> = InstructionSpec {
+            name: $display,
+            encoding: Encoding {
+                base: $base as u32,
+                width: 2,
+                operand_fields: AVR_BRB_FIELDS,
+            },
+            operands: AVR_BRB_OPERANDS,
+            setup: setup_avr_brb::<$base>,
+            execute: avr_execute_rd_rr,
+            properties: $properties,
+        };
+    };
+}
+pub(super) use avr_brb_spec;
