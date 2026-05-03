@@ -12491,6 +12491,87 @@ pub const LDR_LITERAL_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: LDR_LITERAL_W_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 106 — MRS IPSR (Thumb-32, M33-only)
+// ---------------------------------------------------------------------------
+//
+// Read the IPSR (Interrupt Program Status Register, sysm = 5). IPSR
+// contains only the active exception number in bits [8:0]; the rest
+// of the register is reserved-zero. Since the RP2350 emulator does
+// not track exception numbers (deferred per the read_special_reg
+// header), MRS Rd, IPSR always returns 0.
+//
+// Encoding (sysm = 5):
+//   hw1 = 0xF3EF (fixed)
+//   hw2 = 1000 Rd 00000101  (sysm = 5 baked into base)
+//   Base u32 = 0x8005_F3EF, Rd at u32 [27:24]
+//
+// Operation:
+//   Rd = 0  (exception number not modeled)
+// PC += 4. No flag updates. No state changes.
+
+const MRS_IPSR_FIELDS: &[OperandField] = &[OperandField {
+    name: "Rd",
+    bits: &[BitRange { lsb: 24, width: 4 }],
+}];
+
+const MRS_IPSR_OPERANDS: &[OperandDef] = &[OperandDef {
+    name: "Rd",
+    kind: OperandKind::Register { max: 12 },
+}];
+
+fn setup_mrs_ipsr(_state: &mut CpuState, _bus: &mut MockBus, _ops: &[u64]) {}
+
+fn prop_mrs_ipsr_result(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    if post.reg.r[rd] == 0 {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "MRS IPSR Rd != 0 (exception number not modeled)",
+        ))
+    }
+}
+
+const MRS_IPSR_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == 0 (IPSR exception number not tracked)",
+        check: PropertyCheck::Custom(prop_mrs_ipsr_result),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MRS_IPSR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MRS Rd, IPSR (Thumb-32)",
+    encoding: Encoding {
+        base: 0x8005_F3EF,
+        width: 4,
+        operand_fields: MRS_IPSR_FIELDS,
+    },
+    operands: MRS_IPSR_OPERANDS,
+    setup: setup_mrs_ipsr,
+    execute: execute_thumb16,
+    properties: MRS_IPSR_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
