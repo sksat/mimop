@@ -10459,6 +10459,237 @@ pub const EOR_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: EOR_W_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 96 — BIC.W / ORN.W register form (Thumb-32, M33-only)
+// ---------------------------------------------------------------------------
+//
+// M33-specific Thumb-32 wide register-form "AND-NOT" / "OR-NOT".
+// Companion logical ops to AND.W / ORR.W / EOR.W (Step 95).
+//
+// Encoding (T2, plain register form, S=0, type=LSL imm5=0):
+//   hw1 = 1110 1010 op4 0 0 Rn
+//   hw2 = 0 000 Rd 00 00 Rm
+//
+// op4 → mnemonic:
+//   0001 → BIC.W   (always BIC; no special case)
+//   0011 → ORN.W   (with Rn != 15; Rn=15 dispatches as MVN.W)
+//
+// Bases (u32):
+//   BIC.W: 0x0000_EA20
+//   ORN.W: 0x0000_EA60
+//
+// Operations (S=0 → no flag updates):
+//   BIC.W: Rd = Rn & !Rm
+//   ORN.W: Rd = Rn | !Rm
+
+const BIC_ORN_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 16, width: 4 }],
+    },
+];
+
+const BIC_ORN_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_bic_orn_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    state.reg.r[rn] = ops[3] as u32;
+    state.reg.r[rm] = ops[4] as u32;
+}
+
+fn prop_bic_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let expected = pre.reg.r[rn] & !pre.reg.r[rm];
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("BIC.W Rd != pre.Rn & !pre.Rm"))
+    }
+}
+
+fn prop_orn_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let expected = pre.reg.r[rn] | !pre.reg.r[rm];
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ORN.W Rd != pre.Rn | !pre.Rm"))
+    }
+}
+
+fn prop_bic_orn_w_rn_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    if rd == rn {
+        return Ok(());
+    }
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "BIC.W/ORN.W must not modify Rn (Rd != Rn)",
+        ))
+    }
+}
+
+fn prop_bic_orn_w_rm_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rm = ops[2] as usize;
+    if rd == rm {
+        return Ok(());
+    }
+    if post.reg.r[rm] == pre.reg.r[rm] {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "BIC.W/ORN.W must not modify Rm (Rd != Rm)",
+        ))
+    }
+}
+
+const BIC_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == pre.Rn & !pre.Rm",
+        check: PropertyCheck::Custom(prop_bic_w_result),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_bic_orn_w_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "Rm unchanged (unless Rd == Rm)",
+        check: PropertyCheck::Custom(prop_bic_orn_w_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const ORN_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == pre.Rn | !pre.Rm",
+        check: PropertyCheck::Custom(prop_orn_w_result),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_bic_orn_w_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "Rm unchanged (unless Rd == Rm)",
+        check: PropertyCheck::Custom(prop_bic_orn_w_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const BIC_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "BIC.W Rd, Rn, Rm (Thumb-32, plain register)",
+    encoding: Encoding {
+        base: 0x0000_EA20,
+        width: 4,
+        operand_fields: BIC_ORN_W_FIELDS,
+    },
+    operands: BIC_ORN_W_OPERANDS,
+    setup: setup_bic_orn_w,
+    execute: execute_thumb16,
+    properties: BIC_W_PROPERTIES,
+};
+
+pub const ORN_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ORN.W Rd, Rn, Rm (Thumb-32, plain register)",
+    encoding: Encoding {
+        base: 0x0000_EA60,
+        width: 4,
+        operand_fields: BIC_ORN_W_FIELDS,
+    },
+    operands: BIC_ORN_W_OPERANDS,
+    setup: setup_bic_orn_w,
+    execute: execute_thumb16,
+    properties: ORN_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
