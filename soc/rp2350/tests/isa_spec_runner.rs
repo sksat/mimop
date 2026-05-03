@@ -28,8 +28,8 @@ use essiun_rp2350::isa_spec::{
     ADJUST_SP_SUB, ADR, ANDS, ASRS, ASRS_IMM5, B_COND, B_COND_W, B_UNCOND, B_W, BFC, BFI, BICS, BL,
     BLX, BX, CBNZ, CBZ, CMN, CMP_IMM8, CMP_REG, CMP_REG_HIGH, CPSID, CPSIE, DMB, DSB, EORS, ISB,
     LDM, LDR_IMM5, LDR_LITERAL, LDR_REG, LDR_SP_IMM8, LDRB_IMM5, LDRB_REG, LDRH_IMM5, LDRH_REG,
-    LDRSB_REG, LDRSH_REG, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOV_REG_HIGH, MOVS_IMM8, MOVT, MOVW,
-    MRS_APSR, MRS_CONTROL, MRS_MSP, MRS_PRIMASK, MRS_PSP, MSR_APSR, MSR_CONTROL, MSR_MSP,
+    LDRSB_REG, LDRSH_REG, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOV_REG_HIGH, MOV_W, MOVS_IMM8, MOVT,
+    MOVW, MRS_APSR, MRS_CONTROL, MRS_MSP, MRS_PRIMASK, MRS_PSP, MSR_APSR, MSR_CONTROL, MSR_MSP,
     MSR_PRIMASK, MSR_PSP, MULS, MVNS, NOP, ORRS, PLD_IMM, POP, POP_PC, PUSH, PUSH_BUS_PROPERTIES,
     PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS, RSBS, SBCS, SBFX, SDIV, SEV, STM,
     STM_BUS_PROPERTIES, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES,
@@ -1399,4 +1399,16 @@ fn rp2350_msr_apsr_spec_validates() {
 fn rp2350_msr_apsr_runner_256_cases() {
     run_with(&MSR_APSR, RunConfig { cases: 256 }, init_rp2350_state)
         .expect("MSR_APSR should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_mov_w_spec_validates() {
+    let errors = spec_validator::validate(&MOV_W);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_mov_w_runner_256_cases() {
+    run_with(&MOV_W, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("MOV_W should pass 256 random iterations");
 }

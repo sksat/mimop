@@ -9909,6 +9909,133 @@ pub const MSR_APSR: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: MSR_APSR_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 93 — MOV.W Rd, Rm (Thumb-32, M33-only)
+// ---------------------------------------------------------------------------
+//
+// Wide register-form move. Special case of the Thumb-32 data-processing
+// shifted-register family with op = MOV (op4 = 0010, Rn = 1111),
+// shift type = LSL, and imm5 = 0 — i.e., no shift, no flag update.
+// Other shift types (LSR/ASR/ROR) and S=1 forms are deferred.
+//
+// Encoding (T3, restricted to plain register move):
+//   hw1 = 1110 1010 0100 1111  = 0xEA4F   (S=0, Rn=15)
+//   hw2 = 0 000 Rd 00 00 Rm                (type=LSL, imm5=0)
+//
+// In u32 (hw2 << 16) | hw1:
+//   - Rm at [19:16]  (4 bits)
+//   - Rd at [27:24]  (4 bits)
+//
+// Base: u32 = 0x0000_EA4F.
+//
+// Operation:
+//   Rd = Rm   (no shift, no flag updates)
+// PC += 4. Rm is unchanged when not aliased with Rd.
+
+const MOV_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 16, width: 4 }],
+    },
+];
+
+const MOV_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_mov_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rm = ops[1] as usize;
+    state.reg.r[rm] = ops[2] as u32;
+}
+
+fn prop_mov_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rm = ops[1] as usize;
+    if post.reg.r[rd] == pre.reg.r[rm] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MOV.W Rd != pre.Rm"))
+    }
+}
+
+fn prop_mov_w_rm_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rm = ops[1] as usize;
+    if rd == rm {
+        return Ok(());
+    }
+    if post.reg.r[rm] == pre.reg.r[rm] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MOV.W must not modify Rm (Rd != Rm)"))
+    }
+}
+
+const MOV_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == pre.Rm",
+        check: PropertyCheck::Custom(prop_mov_w_result),
+    },
+    Property {
+        name: "Rm unchanged (unless Rd == Rm)",
+        check: PropertyCheck::Custom(prop_mov_w_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MOV_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MOV.W Rd, Rm (Thumb-32, plain register move)",
+    encoding: Encoding {
+        base: 0x0000_EA4F,
+        width: 4,
+        operand_fields: MOV_W_FIELDS,
+    },
+    operands: MOV_W_OPERANDS,
+    setup: setup_mov_w,
+    execute: execute_thumb16,
+    properties: MOV_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
