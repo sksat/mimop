@@ -12685,6 +12685,143 @@ pub const MRS_EPSR: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: MRS_EPSR_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 108 — MRS xPSR (Thumb-32, M33-only)
+// ---------------------------------------------------------------------------
+//
+// Read the full xPSR (sysm = 3). Combines APSR (NZCV/Q/GE) + EPSR
+// (T bit + ITSTATE) + IPSR (exception number, always 0 in this
+// emulator). This is the most comprehensive special-register read,
+// exercising the full xpsr() bit-pack pipeline.
+//
+// Layout (per ARMv8-M ARM):
+//   bits [31:28] = N Z C V
+//   bit  [27]    = Q
+//   bits [26:25] = ITSTATE[1:0]
+//   bit  [24]    = T   (always 1 in Thumb)
+//   bits [19:16] = GE[3:0]
+//   bits [15:10] = ITSTATE[7:2]
+//   bits [8:0]   = exception number  (not modeled → 0)
+//
+// The init_it_high env operand toggles ITSTATE[7:4] across all 16
+// values with ITSTATE[3:0]=0 to satisfy the IT-block-inactive runner
+// contract (DESIGN.md §13.7 Exclusion K).
+//
+// Encoding (sysm = 3):
+//   Base u32 = 0x8003_F3EF, Rd at u32 [27:24]
+//
+// Operation:
+//   Rd = pack(N,Z,C,V,Q,GE) | (T<<24) | (ITSTATE pack) | 0 (IPSR)
+
+const MRS_XPSR_FIELDS: &[OperandField] = &[OperandField {
+    name: "Rd",
+    bits: &[BitRange { lsb: 24, width: 4 }],
+}];
+
+const MRS_XPSR_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_N",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+    OperandDef {
+        name: "init_Z",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+    OperandDef {
+        name: "init_C",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+    OperandDef {
+        name: "init_V",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+    OperandDef {
+        name: "init_it_high",
+        kind: OperandKind::Immediate { min: 0, max: 0x0F },
+    },
+];
+
+fn setup_mrs_xpsr(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    state.reg.apsr.n = ops[1] != 0;
+    state.reg.apsr.z = ops[2] != 0;
+    state.reg.apsr.c = ops[3] != 0;
+    state.reg.apsr.v = ops[4] != 0;
+    state.reg.it_state = (ops[5] as u8) << 4;
+}
+
+fn prop_mrs_xpsr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let mut expected: u32 = 0;
+    if pre.reg.apsr.n {
+        expected |= 1 << 31;
+    }
+    if pre.reg.apsr.z {
+        expected |= 1 << 30;
+    }
+    if pre.reg.apsr.c {
+        expected |= 1 << 29;
+    }
+    if pre.reg.apsr.v {
+        expected |= 1 << 28;
+    }
+    if pre.reg.apsr.q {
+        expected |= 1 << 27;
+    }
+    expected |= ((pre.reg.apsr.ge & 0xF) as u32) << 16;
+    expected |= 1 << 24; // T bit always set
+    let it = pre.reg.it_state as u32;
+    expected |= (it & 0x03) << 25;
+    expected |= ((it >> 2) & 0x3F) << 10;
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MRS xPSR Rd != APSR | T | ITSTATE pack"))
+    }
+}
+
+const MRS_XPSR_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == xpsr_bits(pre)",
+        check: PropertyCheck::Custom(prop_mrs_xpsr_result),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MRS_XPSR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MRS Rd, xPSR (Thumb-32)",
+    encoding: Encoding {
+        base: 0x8003_F3EF,
+        width: 4,
+        operand_fields: MRS_XPSR_FIELDS,
+    },
+    operands: MRS_XPSR_OPERANDS,
+    setup: setup_mrs_xpsr,
+    execute: execute_thumb16,
+    properties: MRS_XPSR_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
