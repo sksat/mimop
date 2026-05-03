@@ -8601,6 +8601,181 @@ pub const B_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: B_UNCOND_WIDE_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 85 — B<cond>.W T3 (wide conditional branch, M33-only)
+// ---------------------------------------------------------------------------
+//
+// Wider-range conditional branch than the 16-bit B<cond> T1 form:
+// 21-bit signed offset (vs. T1's 9-bit) and 4-byte instruction width
+// (so the not-taken fall-through advances PC by 4, not 2).
+//
+// Encoding (T3):
+//   hw1 = 11110 S cond imm6      (cond at [9:6], imm6 at [5:0])
+//   hw2 = 10 J1 0 J2 imm11        (bit 12 = 0 distinguishes from B.W T4)
+//   offset = sign_extend((S<<20) | (J2<<19) | (J1<<18) | (imm6<<12)
+//                        | (imm11<<1), 21)
+//   cond ∈ 0..=13  (14, 15 reserved)
+//
+// In u32 (hw2 << 16) | hw1:
+//   - imm6 at [5:0]      (6 bits)
+//   - cond at [9:6]      (4 bits)
+//   - S at bit 10
+//   - imm11 at [26:16]   (11 bits)
+//   - J2 at bit 27
+//   - J1 at bit 29
+//
+// Base: u32 = 0x8000_F000 (hw1 = 0xF000, hw2 = 0x8000).
+//
+// Operation:
+//   taken:     PC = (pre.PC + 4) + offset
+//   not taken: PC = pre.PC + 4   (T3 is 4 bytes)
+
+/// Reference: raw 20-bit `S:J2:J1:imm6:imm11` → signed branch offset
+/// in bytes (mirrors the cpu::decode formula for T3 conditional).
+const fn b_cond_w_offset_from_encoded(encoded: u32) -> i32 {
+    let s = (encoded >> 19) & 1;
+    let j2 = (encoded >> 18) & 1;
+    let j1 = (encoded >> 17) & 1;
+    let imm6 = (encoded >> 11) & 0x3F;
+    let imm11 = encoded & 0x7FF;
+    let imm = (s << 20) | (j2 << 19) | (j1 << 18) | (imm6 << 12) | (imm11 << 1);
+    let shift = 32 - 21;
+    ((imm << shift) as i32) >> shift
+}
+
+const B_COND_W_OP_COND: usize = 0;
+const B_COND_W_OP_ENC: usize = 1;
+const B_COND_W_OP_INIT_N: usize = 2;
+const B_COND_W_OP_INIT_Z: usize = 3;
+const B_COND_W_OP_INIT_C: usize = 4;
+const B_COND_W_OP_INIT_V: usize = 5;
+
+const B_COND_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "cond",
+        bits: &[BitRange { lsb: 6, width: 4 }],
+    },
+    OperandField {
+        name: "encoded_imm",
+        // MSB-first across 5 slices of the u32 instruction word:
+        //   v[19] = S      → u32 bit 10
+        //   v[18] = J2     → u32 bit 27
+        //   v[17] = J1     → u32 bit 29
+        //   v[16:11] = imm6 → u32 [5:0]
+        //   v[10:0]  = imm11 → u32 [26:16]
+        bits: &[
+            BitRange { lsb: 10, width: 1 },
+            BitRange { lsb: 27, width: 1 },
+            BitRange { lsb: 29, width: 1 },
+            BitRange { lsb: 0, width: 6 },
+            BitRange { lsb: 16, width: 11 },
+        ],
+    },
+];
+
+const B_COND_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "cond",
+        kind: OperandKind::Immediate { min: 0, max: 13 },
+    },
+    OperandDef {
+        name: "encoded_imm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: 0xF_FFFF, // 20 bits
+        },
+    },
+    OperandDef {
+        name: "init_N",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+    OperandDef {
+        name: "init_Z",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+    OperandDef {
+        name: "init_C",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+    OperandDef {
+        name: "init_V",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+];
+
+fn setup_b_cond_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    state.reg.apsr.n = ops[B_COND_W_OP_INIT_N] != 0;
+    state.reg.apsr.z = ops[B_COND_W_OP_INIT_Z] != 0;
+    state.reg.apsr.c = ops[B_COND_W_OP_INIT_C] != 0;
+    state.reg.apsr.v = ops[B_COND_W_OP_INIT_V] != 0;
+}
+
+fn prop_b_cond_w_pc(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let cond = ops[B_COND_W_OP_COND] as u8;
+    let encoded = ops[B_COND_W_OP_ENC] as u32;
+    let taken = eval_cond_b(cond, &pre.reg.apsr);
+    let expected = if taken {
+        let offset = b_cond_w_offset_from_encoded(encoded);
+        pre.reg.pc.wrapping_add(4).wrapping_add(offset as u32)
+    } else {
+        pre.reg.pc.wrapping_add(4)
+    };
+    if post.reg.pc == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "B<cond>.W PC mismatch (taken/not-taken target; not-taken += 4)",
+        ))
+    }
+}
+
+const B_COND_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "PC matches taken/not-taken target (4-byte fallthrough)",
+        check: PropertyCheck::Custom(prop_b_cond_w_pc),
+    },
+    Property {
+        name: "all GPRs unchanged",
+        check: PropertyCheck::Custom(prop_branch_all_gpr_unchanged),
+    },
+    Property {
+        name: "LR unchanged",
+        check: PropertyCheck::Custom(prop_lr_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_branch_sp_both_banks_unchanged),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+];
+
+pub const B_COND_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "B<cond>.W (Thumb-2, T3)",
+    encoding: Encoding {
+        base: 0x8000_F000,
+        width: 4,
+        operand_fields: B_COND_W_FIELDS,
+    },
+    operands: B_COND_W_OPERANDS,
+    setup: setup_b_cond_w,
+    execute: execute_thumb16,
+    properties: B_COND_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
