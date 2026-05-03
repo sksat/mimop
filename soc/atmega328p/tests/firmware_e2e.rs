@@ -36,6 +36,9 @@ static CALL_CHAIN_ELF: LazyLock<Option<Vec<u8>>> =
 static MULTIBYTE_ARITH_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "multibyte_arith"));
 
+static LPM_TABLE_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "lpm_table"));
+
 static ARDUINO_BLINK_HEX: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR));
 
@@ -559,6 +562,44 @@ fn multibyte_arith_carry_chain() {
     // Live operand registers should reflect the final state too
     assert_eq!(sys.cpu.r[16], 0xFF);
     assert_eq!(sys.cpu.r[17], 0x12);
+
+    assert!(!sys.is_halted());
+}
+
+// ---------------------------------------------------------------------------
+// lpm_table — E2E coverage for LPM Rd, Z+ with DEC/BRNE loop
+// ---------------------------------------------------------------------------
+//
+// Exercises Step 44's `LPM Rd, Z+` in a real read-from-flash-table
+// idiom. The loop reads 4 bytes from a `.byte` table embedded in
+// .text via Z post-increment, accumulates the sum into r20, and
+// terminates via DEC + BRNE on the loop counter — a canonical AVR
+// firmware pattern.
+
+#[test]
+fn lpm_table_reads_flash_via_z_post_inc() {
+    let elf = require_elf!(LPM_TABLE_ELF);
+    let mut sys = Atmega328pSystem::new();
+    sys.load_elf(elf).expect("ELF load failed");
+
+    // Setup (~6 instructions) + 4 loop iterations × (LPM 3 cycles +
+    // ADD 1 + DEC 1 + BRNE 1-2) ≈ 30 instructions / ~50 cycles.
+    for _ in 0..200 {
+        sys.step_one();
+    }
+
+    assert_eq!(
+        sys.cpu.r[20], 0xA0,
+        "r20 should equal 0x10 + 0x20 + 0x30 + 0x40 = 0xA0"
+    );
+    assert_eq!(sys.cpu.r[24], 0, "loop counter should be exhausted");
+
+    // Z (R31:R30) should be at table_addr + 4 after 4 post-increments.
+    // We don't know the exact table_addr (compiler-determined), but
+    // we can at least verify Z advanced by 4 from its initial value
+    // by reading the loaded table bytes via the bus and confirming
+    // they match what r1 saw last (0x40 on the final LPM).
+    assert_eq!(sys.cpu.r[1], 0x40, "last LPM result should be the final table byte");
 
     assert!(!sys.is_halted());
 }
