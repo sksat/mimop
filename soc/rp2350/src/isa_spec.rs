@@ -8881,6 +8881,119 @@ pub const PLD_IMM: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: PLD_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 87 — MRS Rd, PRIMASK (Thumb-32, M33-only)
+// ---------------------------------------------------------------------------
+//
+// M33-specific Thumb-32 read of a special register. The full MRS
+// encoding selects the special register via the 8-bit `sysm` field,
+// but each sysm value has different read semantics (APSR/EPSR/xPSR
+// reconstruct from internal flag/IT state, MSP/PSP route via the SP
+// banks, etc.). This spec focuses on `sysm = 16` (PRIMASK), the
+// simplest non-trivial case: the read returns `state.primask as u32`
+// (0 or 1).
+//
+// Encoding:
+//   hw1 = 1111 0011 1110 1111  = 0xF3EF
+//   hw2 = 1000 Rd sysm          (Rd at [11:8], sysm at [7:0])
+//
+// With sysm = 16 baked into the base, only Rd remains variable:
+//   Base u32 = 0x8010_F3EF
+//   Rd at u32 [27:24]
+//
+// Operation:
+//   Rd = u32::from(state.primask)  (0 or 1)
+// PRIMASK and other state unchanged. PC += 4. No flag updates.
+
+const MRS_PRIMASK_FIELDS: &[OperandField] = &[OperandField {
+    name: "Rd",
+    bits: &[BitRange { lsb: 24, width: 4 }],
+}];
+
+const MRS_PRIMASK_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_primask",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+];
+
+fn setup_mrs_primask(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    state.reg.primask = ops[1] != 0;
+}
+
+fn prop_mrs_primask_result(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let expected = u32::from(pre.reg.primask);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MRS Rd != u32::from(pre.PRIMASK)"))
+    }
+}
+
+fn prop_mrs_primask_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if pre.reg.primask == post.reg.primask {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MRS must not modify PRIMASK"))
+    }
+}
+
+const MRS_PRIMASK_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == pre.PRIMASK (0 or 1)",
+        check: PropertyCheck::Custom(prop_mrs_primask_result),
+    },
+    Property {
+        name: "PRIMASK unchanged",
+        check: PropertyCheck::Custom(prop_mrs_primask_unchanged),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MRS_PRIMASK: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MRS Rd, PRIMASK (Thumb-32)",
+    encoding: Encoding {
+        base: 0x8010_F3EF,
+        width: 4,
+        operand_fields: MRS_PRIMASK_FIELDS,
+    },
+    operands: MRS_PRIMASK_OPERANDS,
+    setup: setup_mrs_primask,
+    execute: execute_thumb16,
+    properties: MRS_PRIMASK_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
