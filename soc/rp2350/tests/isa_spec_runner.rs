@@ -25,12 +25,12 @@ use essiun_core::isa_spec::spec_validator;
 use essiun_rp2350::cpu::state::CpuState;
 use essiun_rp2350::isa_spec::{
     ADCS, ADD_REG_HIGH, ADD_SP_IMM8, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ADJUST_SP_ADD, ADJUST_SP_SUB,
-    ADR, ANDS, ASRS, ASRS_IMM5, B_COND, B_UNCOND, BICS, BL, BLX, BX, CMP_IMM8, CMP_REG,
+    ADR, ANDS, ASRS, ASRS_IMM5, B_COND, B_UNCOND, BICS, BL, BLX, BX, CMN, CMP_IMM8, CMP_REG,
     CMP_REG_HIGH, CPSID, CPSIE, DMB, DSB, EORS, ISB, LDM, LDR_IMM5, LDR_LITERAL, LDR_REG,
     LDR_SP_IMM8, LDRB_IMM5, LDRB_REG, LDRH_IMM5, LDRH_REG, LDRSB_REG, LDRSH_REG, LSLS, LSLS_IMM5,
     LSRS, LSRS_IMM5, MOV_REG_HIGH, MOVS_IMM8, MULS, MVNS, NOP, ORRS, POP, POP_PC, PUSH,
-    PUSH_BUS_PROPERTIES, PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS, SBCS, SEV, STM,
-    STM_BUS_PROPERTIES, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES,
+    PUSH_BUS_PROPERTIES, PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS, RSBS, SBCS, SEV,
+    STM, STM_BUS_PROPERTIES, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES,
     STR_SP_IMM8, STR_SP_IMM8_BUS_PROPERTIES, STRB_IMM5, STRB_IMM5_BUS_PROPERTIES, STRB_REG,
     STRB_REG_BUS_PROPERTIES, STRH_IMM5, STRH_IMM5_BUS_PROPERTIES, STRH_REG,
     STRH_REG_BUS_PROPERTIES, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SXTB, SXTH, TST, UXTB, UXTH, WFE,
@@ -1061,4 +1061,28 @@ fn rp2350_asrs_imm5_spec_validates() {
 fn rp2350_asrs_imm5_runner_256_cases() {
     run_with(&ASRS_IMM5, RunConfig { cases: 256 }, init_rp2350_state)
         .expect("ASRS_IMM5 should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_cmn_spec_validates() {
+    let errors = spec_validator::validate(&CMN);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_cmn_runner_256_cases() {
+    run_with(&CMN, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("CMN should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_rsbs_spec_validates() {
+    let errors = spec_validator::validate(&RSBS);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_rsbs_runner_256_cases() {
+    run_with(&RSBS, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("RSBS should pass 256 random iterations");
 }
