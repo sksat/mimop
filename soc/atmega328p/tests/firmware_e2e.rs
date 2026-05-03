@@ -33,6 +33,9 @@ static POINTER_CHAIN_ELF: LazyLock<Option<Vec<u8>>> =
 static CALL_CHAIN_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "call_chain"));
 
+static MULTIBYTE_ARITH_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "multibyte_arith"));
+
 static ARDUINO_BLINK_HEX: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR));
 
@@ -518,6 +521,44 @@ fn call_chain_rcall_ret_accumulator() {
         "SP should be back at 0x08FF after 3 RCALL/RET pairs (got {:#06X})",
         sys.cpu.sp
     );
+
+    assert!(!sys.is_halted());
+}
+
+// ---------------------------------------------------------------------------
+// multibyte_arith — E2E coverage for ADD/ADC and SUBI/SBCI carry chains
+// ---------------------------------------------------------------------------
+//
+// AVR is 8-bit; multi-byte arithmetic propagates the carry/borrow
+// through ADC and SBCI on the upper bytes. Each instruction is
+// individually spec'd (Steps 30-31), but this firmware verifies the
+// flag plumbing across consecutive instructions on the integrated
+// system: the C bit set by ADD must survive into the next ADC, and
+// the borrow set by SUBI must survive into the next SBCI.
+
+#[test]
+fn multibyte_arith_carry_chain() {
+    let elf = require_elf!(MULTIBYTE_ARITH_ELF);
+    let mut sys = Atmega328pSystem::new();
+    sys.load_elf(elf).expect("ELF load failed");
+
+    // 4 LDI + ADD + ADC + 2 MOV + SUBI + SBCI + 2 MOV ≈ 12 instructions.
+    // All single-cycle. Generous headroom.
+    for _ in 0..50 {
+        sys.step_one();
+    }
+
+    // Intermediate after ADD/ADC: 0x12FF + 0x0001 = 0x1300
+    assert_eq!(sys.cpu.r[20], 0x00, "ADD result low byte (0xFF + 0x01 = 0x00 + carry)");
+    assert_eq!(sys.cpu.r[21], 0x13, "ADC result high byte (0x12 + 0x00 + 1 = 0x13)");
+
+    // Final after SUBI/SBCI: 0x1300 - 0x0001 = 0x12FF
+    assert_eq!(sys.cpu.r[22], 0xFF, "SUBI result low byte (0x00 - 0x01 = 0xFF + borrow)");
+    assert_eq!(sys.cpu.r[23], 0x12, "SBCI result high byte (0x13 - 0x00 - 1 = 0x12)");
+
+    // Live operand registers should reflect the final state too
+    assert_eq!(sys.cpu.r[16], 0xFF);
+    assert_eq!(sys.cpu.r[17], 0x12);
 
     assert!(!sys.is_halted());
 }
