@@ -18157,6 +18157,602 @@ pub const CMP_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: CMP_IMM_W_ROT_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 130 — MOVS/MVNS/ANDS/ORRS/EORS/BICS.W imm12 S=1 byte-rep (6 specs)
+// ---------------------------------------------------------------------------
+//
+// Flag-updating (S=1) logic family modified-immediate. Same byte-
+// replication imm12 domain as Step 116-119 (imm12 in 0..=0x3FF), but
+// hw1 bit 4 = 1 routes the result through APSR flag updates.
+//
+// op4 → mnemonic (S=1):
+//   0010 → MOVS.W   Rn=15 baked, base 0x0000_F05F
+//   0011 → MVNS.W   Rn=15 baked, base 0x0000_F07F
+//   0000 → ANDS.W   Rd != 15 (Rd=15 → TST); base 0x0000_F010
+//   0010 → ORRS.W   Rn != 15 (Rn=15 → MOVS); base 0x0000_F050
+//   0100 → EORS.W   Rd != 15 (Rd=15 → TEQ); base 0x0000_F090
+//   0001 → BICS.W   base 0x0000_F030
+//
+// Operand framework forces Rd in 0..=12 (Register {max:12}), so
+// ANDS/EORS never dispatch to TST/TEQ. Likewise ORRS' Rn is variable
+// 0..=12 so it never dispatches to MOVS.
+//
+// Flag updates (top2=00 byte-rep branch):
+//   N = bit31(result)
+//   Z = (result == 0)
+//   C unchanged (ThumbExpandImm carry_out = carry_in = pre.C)
+//   V unchanged
+//
+// imm12 in 0..=0x3FF gives 4 byte-replication sub-cases; thumb_expand_imm
+// helper reused locally.
+
+#[inline]
+fn thumb_expand_imm_byterep(imm12: u32) -> u32 {
+    let pattern = (imm12 >> 8) & 0x03;
+    let byte = imm12 & 0xFF;
+    match pattern {
+        0b00 => byte,
+        0b01 => (byte << 16) | byte,
+        0b10 => (byte << 24) | (byte << 8),
+        _ => (byte << 24) | (byte << 16) | (byte << 8) | byte,
+    }
+}
+
+// ===== MOVS.W / MVNS.W (Rn=15 baked) =====
+
+const MOV_MVN_S_IMM_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "imm12",
+        bits: &[
+            BitRange { lsb: 10, width: 1 },
+            BitRange { lsb: 28, width: 3 },
+            BitRange { lsb: 16, width: 8 },
+        ],
+    },
+];
+
+const MOV_MVN_S_IMM_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm12",
+        kind: OperandKind::Immediate { min: 0, max: 0x3FF },
+    },
+    OperandDef {
+        name: "init_C",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+];
+
+fn setup_mov_mvn_s_imm_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    state.reg.apsr.c = ops[2] != 0;
+}
+
+fn prop_movs_imm_w_result(
+    _pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let imm12 = ops[1] as u32;
+    if post.reg.r[rd] == thumb_expand_imm_byterep(imm12) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MOVS.W imm Rd != ThumbExpandImm(imm12)"))
+    }
+}
+
+fn prop_mvns_imm_w_result(
+    _pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let imm12 = ops[1] as u32;
+    if post.reg.r[rd] == !thumb_expand_imm_byterep(imm12) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MVNS.W imm Rd != !ThumbExpandImm(imm12)"))
+    }
+}
+
+fn prop_movs_imm_w_n(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let imm12 = ops[1] as u32;
+    let result = thumb_expand_imm_byterep(imm12);
+    if post.reg.apsr.n == ((result >> 31) != 0) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MOVS.W imm N != bit31(result)"))
+    }
+}
+
+fn prop_movs_imm_w_z(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let imm12 = ops[1] as u32;
+    let result = thumb_expand_imm_byterep(imm12);
+    if post.reg.apsr.z == (result == 0) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MOVS.W imm Z != (result == 0)"))
+    }
+}
+
+fn prop_mvns_imm_w_n(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let imm12 = ops[1] as u32;
+    let result = !thumb_expand_imm_byterep(imm12);
+    if post.reg.apsr.n == ((result >> 31) != 0) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MVNS.W imm N != bit31(!result)"))
+    }
+}
+
+fn prop_mvns_imm_w_z(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let imm12 = ops[1] as u32;
+    let result = !thumb_expand_imm_byterep(imm12);
+    if post.reg.apsr.z == (result == 0) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MVNS.W imm Z != (!result == 0)"))
+    }
+}
+
+const MOVS_IMM_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == ThumbExpandImm(imm12)",
+        check: PropertyCheck::Custom(prop_movs_imm_w_result),
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: PropertyCheck::Custom(prop_movs_imm_w_n),
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: PropertyCheck::Custom(prop_movs_imm_w_z),
+    },
+    Property {
+        name: "C unchanged (top2=00 ThumbExpandImm preserves C)",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const MVNS_IMM_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == !ThumbExpandImm(imm12)",
+        check: PropertyCheck::Custom(prop_mvns_imm_w_result),
+    },
+    Property {
+        name: "N == bit31(!result)",
+        check: PropertyCheck::Custom(prop_mvns_imm_w_n),
+    },
+    Property {
+        name: "Z == (!result == 0)",
+        check: PropertyCheck::Custom(prop_mvns_imm_w_z),
+    },
+    Property {
+        name: "C unchanged (top2=00 ThumbExpandImm preserves C)",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MOVS_IMM_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MOVS.W Rd, #imm12 (Thumb-32, T2 modified-immediate, S=1)",
+    encoding: Encoding {
+        base: 0x0000_F05F,
+        width: 4,
+        operand_fields: MOV_MVN_S_IMM_W_FIELDS,
+    },
+    operands: MOV_MVN_S_IMM_W_OPERANDS,
+    setup: setup_mov_mvn_s_imm_w,
+    execute: execute_thumb16,
+    properties: MOVS_IMM_W_PROPERTIES,
+};
+
+pub const MVNS_IMM_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MVNS.W Rd, #imm12 (Thumb-32, T1 modified-immediate, S=1)",
+    encoding: Encoding {
+        base: 0x0000_F07F,
+        width: 4,
+        operand_fields: MOV_MVN_S_IMM_W_FIELDS,
+    },
+    operands: MOV_MVN_S_IMM_W_OPERANDS,
+    setup: setup_mov_mvn_s_imm_w,
+    execute: execute_thumb16,
+    properties: MVNS_IMM_W_PROPERTIES,
+};
+
+// ===== ANDS/ORRS/EORS/BICS.W (Rn variable) =====
+
+const LOGIC_S_IMM_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "imm12",
+        bits: &[
+            BitRange { lsb: 10, width: 1 },
+            BitRange { lsb: 28, width: 3 },
+            BitRange { lsb: 16, width: 8 },
+        ],
+    },
+];
+
+const LOGIC_S_IMM_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm12",
+        kind: OperandKind::Immediate { min: 0, max: 0x3FF },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_C",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+];
+
+fn setup_logic_s_imm_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    state.reg.r[rn] = ops[3] as u32;
+    state.reg.apsr.c = ops[4] != 0;
+}
+
+#[inline]
+fn logic_s_imm_w_compute(op_kind: u8, rn_val: u32, value: u32) -> u32 {
+    match op_kind {
+        0 => rn_val & value,  // AND
+        1 => rn_val | value,  // ORR
+        2 => rn_val ^ value,  // EOR
+        3 => rn_val & !value, // BIC
+        _ => 0,
+    }
+}
+
+fn prop_ands_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let value = thumb_expand_imm_byterep(ops[2] as u32);
+    let expected = logic_s_imm_w_compute(0, pre.reg.r[rn], value);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ANDS.W imm Rd != Rn & ThumbExpandImm(imm12)",
+        ))
+    }
+}
+
+fn prop_orrs_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let value = thumb_expand_imm_byterep(ops[2] as u32);
+    let expected = logic_s_imm_w_compute(1, pre.reg.r[rn], value);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ORRS.W imm Rd != Rn | ThumbExpandImm(imm12)",
+        ))
+    }
+}
+
+fn prop_eors_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let value = thumb_expand_imm_byterep(ops[2] as u32);
+    let expected = logic_s_imm_w_compute(2, pre.reg.r[rn], value);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "EORS.W imm Rd != Rn ^ ThumbExpandImm(imm12)",
+        ))
+    }
+}
+
+fn prop_bics_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let value = thumb_expand_imm_byterep(ops[2] as u32);
+    let expected = logic_s_imm_w_compute(3, pre.reg.r[rn], value);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "BICS.W imm Rd != Rn & !ThumbExpandImm(imm12)",
+        ))
+    }
+}
+
+fn prop_logic_s_imm_w_n(
+    op_kind: u8,
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let value = thumb_expand_imm_byterep(ops[2] as u32);
+    let result = logic_s_imm_w_compute(op_kind, pre.reg.r[rn], value);
+    if post.reg.apsr.n == ((result >> 31) != 0) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("logic S-form imm N != bit31(result)"))
+    }
+}
+
+fn prop_logic_s_imm_w_z(
+    op_kind: u8,
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let value = thumb_expand_imm_byterep(ops[2] as u32);
+    let result = logic_s_imm_w_compute(op_kind, pre.reg.r[rn], value);
+    if post.reg.apsr.z == (result == 0) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("logic S-form imm Z != (result == 0)"))
+    }
+}
+
+fn prop_ands_imm_w_n(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_logic_s_imm_w_n(0, p, q, o)
+}
+fn prop_ands_imm_w_z(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_logic_s_imm_w_z(0, p, q, o)
+}
+fn prop_orrs_imm_w_n(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_logic_s_imm_w_n(1, p, q, o)
+}
+fn prop_orrs_imm_w_z(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_logic_s_imm_w_z(1, p, q, o)
+}
+fn prop_eors_imm_w_n(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_logic_s_imm_w_n(2, p, q, o)
+}
+fn prop_eors_imm_w_z(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_logic_s_imm_w_z(2, p, q, o)
+}
+fn prop_bics_imm_w_n(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_logic_s_imm_w_n(3, p, q, o)
+}
+fn prop_bics_imm_w_z(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_logic_s_imm_w_z(3, p, q, o)
+}
+
+fn prop_logic_s_imm_w_rn_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    if rd == rn {
+        return Ok(());
+    }
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "logic S-form imm must not modify Rn (Rd != Rn)",
+        ))
+    }
+}
+
+const ANDS_IMM_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rn & ThumbExpandImm(imm12)",
+        check: PropertyCheck::Custom(prop_ands_imm_w_result),
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: PropertyCheck::Custom(prop_ands_imm_w_n),
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: PropertyCheck::Custom(prop_ands_imm_w_z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_logic_s_imm_w_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const ORRS_IMM_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rn | ThumbExpandImm(imm12)",
+        check: PropertyCheck::Custom(prop_orrs_imm_w_result),
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: PropertyCheck::Custom(prop_orrs_imm_w_n),
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: PropertyCheck::Custom(prop_orrs_imm_w_z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_logic_s_imm_w_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const EORS_IMM_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rn ^ ThumbExpandImm(imm12)",
+        check: PropertyCheck::Custom(prop_eors_imm_w_result),
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: PropertyCheck::Custom(prop_eors_imm_w_n),
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: PropertyCheck::Custom(prop_eors_imm_w_z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_logic_s_imm_w_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const BICS_IMM_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rn & !ThumbExpandImm(imm12)",
+        check: PropertyCheck::Custom(prop_bics_imm_w_result),
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: PropertyCheck::Custom(prop_bics_imm_w_n),
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: PropertyCheck::Custom(prop_bics_imm_w_z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_logic_s_imm_w_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const ANDS_IMM_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ANDS.W Rd, Rn, #imm12 (Thumb-32, T1 modified-immediate, S=1)",
+    encoding: Encoding {
+        base: 0x0000_F010,
+        width: 4,
+        operand_fields: LOGIC_S_IMM_W_FIELDS,
+    },
+    operands: LOGIC_S_IMM_W_OPERANDS,
+    setup: setup_logic_s_imm_w,
+    execute: execute_thumb16,
+    properties: ANDS_IMM_W_PROPERTIES,
+};
+
+pub const ORRS_IMM_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ORRS.W Rd, Rn, #imm12 (Thumb-32, T1 modified-immediate, S=1)",
+    encoding: Encoding {
+        base: 0x0000_F050,
+        width: 4,
+        operand_fields: LOGIC_S_IMM_W_FIELDS,
+    },
+    operands: LOGIC_S_IMM_W_OPERANDS,
+    setup: setup_logic_s_imm_w,
+    execute: execute_thumb16,
+    properties: ORRS_IMM_W_PROPERTIES,
+};
+
+pub const EORS_IMM_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "EORS.W Rd, Rn, #imm12 (Thumb-32, T1 modified-immediate, S=1)",
+    encoding: Encoding {
+        base: 0x0000_F090,
+        width: 4,
+        operand_fields: LOGIC_S_IMM_W_FIELDS,
+    },
+    operands: LOGIC_S_IMM_W_OPERANDS,
+    setup: setup_logic_s_imm_w,
+    execute: execute_thumb16,
+    properties: EORS_IMM_W_PROPERTIES,
+};
+
+pub const BICS_IMM_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "BICS.W Rd, Rn, #imm12 (Thumb-32, T1 modified-immediate, S=1)",
+    encoding: Encoding {
+        base: 0x0000_F030,
+        width: 4,
+        operand_fields: LOGIC_S_IMM_W_FIELDS,
+    },
+    operands: LOGIC_S_IMM_W_OPERANDS,
+    setup: setup_logic_s_imm_w,
+    execute: execute_thumb16,
+    properties: BICS_IMM_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
