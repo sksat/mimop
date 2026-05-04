@@ -19503,6 +19503,328 @@ pub const BICS_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: BICS_IMM_W_ROT_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 133 — ADDS/SUBS/ADCS/SBCS/RSBS.W imm12 S=1 rotation (5 specs)
+// ---------------------------------------------------------------------------
+//
+// Rotation-branch (imm12 in 0x400..=0xFFF) companions to Step 131's
+// S=1 byte-rep arithmetic specs. Same encoding bases; only the imm12
+// domain and value computation differ.
+//
+//   value = ROR(0x80 | imm12[6:0], imm12[11:7])
+//
+// Bases (S=1):
+//   ADDS.W: 0x0000_F110
+//   SUBS.W: 0x0000_F1B0
+//   ADCS.W: 0x0000_F150
+//   SBCS.W: 0x0000_F170
+//   RSBS.W: 0x0000_F1D0
+//
+// Operations: NZCV all derived from AddWithCarry's full result, so the
+// rotation branch's ThumbExpandImm carry_out is irrelevant for these
+// (carry comes from the arithmetic result, not the immediate).
+
+const ARITH_S_IMM_W_ROT_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "imm12",
+        bits: &[
+            BitRange { lsb: 10, width: 1 },
+            BitRange { lsb: 28, width: 3 },
+            BitRange { lsb: 16, width: 8 },
+        ],
+    },
+];
+
+const ARITH_S_IMM_W_ROT_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm12",
+        kind: OperandKind::Immediate {
+            min: 0x400,
+            max: 0xFFF,
+        },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_C",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+];
+
+fn setup_arith_s_imm_w_rot(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    state.reg.r[rn] = ops[3] as u32;
+    state.reg.apsr.c = ops[4] != 0;
+}
+
+#[inline]
+fn arith_s_imm_w_rot_value(imm12: u32) -> u32 {
+    let unrotated = 0x80 | (imm12 & 0x7F);
+    let shift_n = (imm12 >> 7) & 0x1F;
+    unrotated.rotate_right(shift_n)
+}
+
+#[inline]
+fn arith_s_imm_w_rot_compute(op_kind: u8, rn_val: u32, value: u32, cin: bool) -> (u32, bool, bool) {
+    match op_kind {
+        0 => add_with_carry_u32(rn_val, value, false),
+        1 => add_with_carry_u32(rn_val, !value, true),
+        2 => add_with_carry_u32(rn_val, value, cin),
+        3 => add_with_carry_u32(rn_val, !value, cin),
+        4 => add_with_carry_u32(!rn_val, value, true),
+        _ => (0, false, false),
+    }
+}
+
+fn prop_arith_s_imm_w_rot_full(
+    op_kind: u8,
+    name: &'static str,
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let value = arith_s_imm_w_rot_value(ops[2] as u32);
+    let (r, c, v) = arith_s_imm_w_rot_compute(op_kind, pre.reg.r[rn], value, pre.reg.apsr.c);
+    let exp_n = (r >> 31) != 0;
+    let exp_z = r == 0;
+    if post.reg.r[rd] != r
+        || post.reg.apsr.n != exp_n
+        || post.reg.apsr.z != exp_z
+        || post.reg.apsr.c != c
+        || post.reg.apsr.v != v
+    {
+        return Err(PropFailure::new(name));
+    }
+    Ok(())
+}
+
+fn prop_adds_imm_w_rot(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_arith_s_imm_w_rot_full(
+        0,
+        "ADDS.W imm (rot) Rd/NZCV != AddWithCarry(Rn, ROR(value), false)",
+        p,
+        q,
+        o,
+    )
+}
+fn prop_subs_imm_w_rot(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_arith_s_imm_w_rot_full(
+        1,
+        "SUBS.W imm (rot) Rd/NZCV != AddWithCarry(Rn, !ROR(value), true)",
+        p,
+        q,
+        o,
+    )
+}
+fn prop_adcs_imm_w_rot(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_arith_s_imm_w_rot_full(
+        2,
+        "ADCS.W imm (rot) Rd/NZCV != AddWithCarry(Rn, ROR(value), pre.C)",
+        p,
+        q,
+        o,
+    )
+}
+fn prop_sbcs_imm_w_rot(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_arith_s_imm_w_rot_full(
+        3,
+        "SBCS.W imm (rot) Rd/NZCV != AddWithCarry(Rn, !ROR(value), pre.C)",
+        p,
+        q,
+        o,
+    )
+}
+fn prop_rsbs_imm_w_rot(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_arith_s_imm_w_rot_full(
+        4,
+        "RSBS.W imm (rot) Rd/NZCV != AddWithCarry(!Rn, ROR(value), true)",
+        p,
+        q,
+        o,
+    )
+}
+
+fn prop_arith_s_imm_w_rot_rn_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    if rd == rn {
+        return Ok(());
+    }
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "arith S-form imm (rot) must not modify Rn (Rd != Rn)",
+        ))
+    }
+}
+
+const ADDS_IMM_W_ROT_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd, NZCV == AddWithCarry(Rn, ROR(value), false)",
+        check: PropertyCheck::Custom(prop_adds_imm_w_rot),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_arith_s_imm_w_rot_rn_unchanged),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const SUBS_IMM_W_ROT_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd, NZCV == AddWithCarry(Rn, !ROR(value), true)",
+        check: PropertyCheck::Custom(prop_subs_imm_w_rot),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_arith_s_imm_w_rot_rn_unchanged),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const ADCS_IMM_W_ROT_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd, NZCV == AddWithCarry(Rn, ROR(value), pre.C)",
+        check: PropertyCheck::Custom(prop_adcs_imm_w_rot),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_arith_s_imm_w_rot_rn_unchanged),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const SBCS_IMM_W_ROT_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd, NZCV == AddWithCarry(Rn, !ROR(value), pre.C)",
+        check: PropertyCheck::Custom(prop_sbcs_imm_w_rot),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_arith_s_imm_w_rot_rn_unchanged),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const RSBS_IMM_W_ROT_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd, NZCV == AddWithCarry(!Rn, ROR(value), true)",
+        check: PropertyCheck::Custom(prop_rsbs_imm_w_rot),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_arith_s_imm_w_rot_rn_unchanged),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const ADDS_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ADDS.W Rd, Rn, #imm12 (Thumb-32, T3 modified-imm rotation, S=1)",
+    encoding: Encoding {
+        base: 0x0000_F110,
+        width: 4,
+        operand_fields: ARITH_S_IMM_W_ROT_FIELDS,
+    },
+    operands: ARITH_S_IMM_W_ROT_OPERANDS,
+    setup: setup_arith_s_imm_w_rot,
+    execute: execute_thumb16,
+    properties: ADDS_IMM_W_ROT_PROPERTIES,
+};
+
+pub const SUBS_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "SUBS.W Rd, Rn, #imm12 (Thumb-32, T3 modified-imm rotation, S=1)",
+    encoding: Encoding {
+        base: 0x0000_F1B0,
+        width: 4,
+        operand_fields: ARITH_S_IMM_W_ROT_FIELDS,
+    },
+    operands: ARITH_S_IMM_W_ROT_OPERANDS,
+    setup: setup_arith_s_imm_w_rot,
+    execute: execute_thumb16,
+    properties: SUBS_IMM_W_ROT_PROPERTIES,
+};
+
+pub const ADCS_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ADCS.W Rd, Rn, #imm12 (Thumb-32, T1 modified-imm rotation, S=1)",
+    encoding: Encoding {
+        base: 0x0000_F150,
+        width: 4,
+        operand_fields: ARITH_S_IMM_W_ROT_FIELDS,
+    },
+    operands: ARITH_S_IMM_W_ROT_OPERANDS,
+    setup: setup_arith_s_imm_w_rot,
+    execute: execute_thumb16,
+    properties: ADCS_IMM_W_ROT_PROPERTIES,
+};
+
+pub const SBCS_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "SBCS.W Rd, Rn, #imm12 (Thumb-32, T1 modified-imm rotation, S=1)",
+    encoding: Encoding {
+        base: 0x0000_F170,
+        width: 4,
+        operand_fields: ARITH_S_IMM_W_ROT_FIELDS,
+    },
+    operands: ARITH_S_IMM_W_ROT_OPERANDS,
+    setup: setup_arith_s_imm_w_rot,
+    execute: execute_thumb16,
+    properties: SBCS_IMM_W_ROT_PROPERTIES,
+};
+
+pub const RSBS_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "RSBS.W Rd, Rn, #imm12 (Thumb-32, T2 modified-imm rotation, S=1)",
+    encoding: Encoding {
+        base: 0x0000_F1D0,
+        width: 4,
+        operand_fields: ARITH_S_IMM_W_ROT_FIELDS,
+    },
+    operands: ARITH_S_IMM_W_ROT_OPERANDS,
+    setup: setup_arith_s_imm_w_rot,
+    execute: execute_thumb16,
+    properties: RSBS_IMM_W_ROT_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
