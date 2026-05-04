@@ -26229,6 +26229,200 @@ pub const ORNS_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: ORNS_W_LSL_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 161 — ADD.W with LSR/ASR/ROR #imm5 shifts (3 specs)
+// ---------------------------------------------------------------------------
+//
+// Companions to ADD_W_LSL (Step 150) covering the remaining shift types
+// at u32[21:20]:
+//
+//   type=00 LSL (Step 150)
+//   type=01 LSR  → base 0x0010_EB00
+//   type=10 ASR  → base 0x0020_EB00
+//   type=11 ROR  → base 0x0030_EB00
+//
+// Operations (S=0, imm5 in 1..=31):
+//   ADD.W LSR: Rd = Rn + (Rm >> imm5)
+//   ADD.W ASR: Rd = Rn + (((Rm as i32) >> imm5) as u32)
+//   ADD.W ROR: Rd = Rn + ROR(Rm, imm5)
+
+fn prop_add_w_lsr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let expected = pre.reg.r[rn].wrapping_add(pre.reg.r[rm] >> imm5);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ADD.W LSR Rd != Rn + (Rm >> imm5) (wrapping)",
+        ))
+    }
+}
+
+fn prop_add_w_asr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let asr_val = ((pre.reg.r[rm] as i32) >> imm5) as u32;
+    let expected = pre.reg.r[rn].wrapping_add(asr_val);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ADD.W ASR Rd != Rn + ((Rm as i32) >> imm5) (wrapping)",
+        ))
+    }
+}
+
+fn prop_add_w_ror_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let expected = pre.reg.r[rn].wrapping_add(pre.reg.r[rm].rotate_right(imm5));
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ADD.W ROR Rd != Rn + ROR(Rm, imm5) (wrapping)",
+        ))
+    }
+}
+
+const ADD_W_LSR_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rn + (Rm >> imm5)",
+        check: PropertyCheck::Custom(prop_add_w_lsr_result),
+    },
+    Property {
+        name: "Rn / Rm unchanged (unless aliased to Rd)",
+        check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const ADD_W_ASR_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rn + ((Rm as i32) >> imm5)",
+        check: PropertyCheck::Custom(prop_add_w_asr_result),
+    },
+    Property {
+        name: "Rn / Rm unchanged (unless aliased to Rd)",
+        check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const ADD_W_ROR_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rn + ROR(Rm, imm5)",
+        check: PropertyCheck::Custom(prop_add_w_ror_result),
+    },
+    Property {
+        name: "Rn / Rm unchanged (unless aliased to Rd)",
+        check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const ADD_W_LSR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ADD.W Rd, Rn, Rm, LSR #imm5 (Thumb-32, T3 shifted)",
+    encoding: Encoding {
+        base: 0x0010_EB00,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADD_W_LSL_OPERANDS,
+    setup: setup_add_w_lsl,
+    execute: execute_thumb16,
+    properties: ADD_W_LSR_PROPERTIES,
+};
+
+pub const ADD_W_ASR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ADD.W Rd, Rn, Rm, ASR #imm5 (Thumb-32, T3 shifted)",
+    encoding: Encoding {
+        base: 0x0020_EB00,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADD_W_LSL_OPERANDS,
+    setup: setup_add_w_lsl,
+    execute: execute_thumb16,
+    properties: ADD_W_ASR_PROPERTIES,
+};
+
+pub const ADD_W_ROR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ADD.W Rd, Rn, Rm, ROR #imm5 (Thumb-32, T3 shifted)",
+    encoding: Encoding {
+        base: 0x0030_EB00,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADD_W_LSL_OPERANDS,
+    setup: setup_add_w_lsl,
+    execute: execute_thumb16,
+    properties: ADD_W_ROR_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
