@@ -19825,6 +19825,279 @@ pub const RSBS_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: RSBS_IMM_W_ROT_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 134 — BICS/ADCS/SBCS/RSBS.W register form S=1 (4 specs)
+// ---------------------------------------------------------------------------
+//
+// Flag-setting register-form siblings to BIC/ADC/SBC/RSB.W (Steps
+// covered earlier). Same encoding shape as the existing S=0 forms,
+// only the S bit (hw1[4]) differs.
+//
+// Bases (hw2 = 0:imm3=0:Rd:imm2=0:type=LSL:Rm, S=1):
+//   BICS.W: 0x0000_EA30  (Rd = Rn & !Rm; updates NZ; C unchanged for type=LSL imm5=0)
+//   ADCS.W: 0x0000_EB50  (Rd, NZCV from AddWithCarry(Rn, Rm, pre.C))
+//   SBCS.W: 0x0000_EB70  (Rd, NZCV from AddWithCarry(Rn, !Rm, pre.C))
+//   RSBS.W: 0x0000_EBD0  (Rd, NZCV from AddWithCarry(!Rn, Rm, true))
+//
+// For LSL #0 (no shift), the shifter carry_out equals carry_in (= pre.C),
+// so the C flag is preserved for BICS.W. ADCS/SBCS/RSBS derive their
+// C/V from the AddWithCarry result.
+
+const REG_W_S1_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 16, width: 4 }],
+    },
+];
+
+const REG_W_S1_OPERANDS_NO_C: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+const REG_W_S1_OPERANDS_WITH_C: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_C",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+];
+
+fn setup_reg_w_s1_no_c(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    state.reg.r[rn] = ops[3] as u32;
+    state.reg.r[rm] = ops[4] as u32;
+}
+
+fn setup_reg_w_s1_with_c(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    state.reg.r[rn] = ops[3] as u32;
+    state.reg.r[rm] = ops[4] as u32;
+    state.reg.apsr.c = ops[5] != 0;
+}
+
+// ===== BICS.W register form (no C dep) =====
+
+fn prop_bics_w_full(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let result = pre.reg.r[rn] & !pre.reg.r[rm];
+    if post.reg.r[rd] != result
+        || post.reg.apsr.n != ((result >> 31) != 0)
+        || post.reg.apsr.z != (result == 0)
+    {
+        return Err(PropFailure::new("BICS.W Rd/NZ != (Rn & !Rm) / bit31 / ==0"));
+    }
+    Ok(())
+}
+
+const BICS_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd, NZ == (Rn & !Rm, bit31, ==0)",
+        check: PropertyCheck::Custom(prop_bics_w_full),
+    },
+    Property {
+        name: "C unchanged (LSL #0 preserves C)",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const BICS_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "BICS.W Rd, Rn, Rm (Thumb-32, register form, S=1)",
+    encoding: Encoding {
+        base: 0x0000_EA30,
+        width: 4,
+        operand_fields: REG_W_S1_FIELDS,
+    },
+    operands: REG_W_S1_OPERANDS_NO_C,
+    setup: setup_reg_w_s1_no_c,
+    execute: execute_thumb16,
+    properties: BICS_W_PROPERTIES,
+};
+
+// ===== ADCS/SBCS/RSBS.W register form (NZCV from AddWithCarry) =====
+
+#[inline]
+fn reg_w_s1_arith_compute(op_kind: u8, rn_val: u32, rm_val: u32, cin: bool) -> (u32, bool, bool) {
+    match op_kind {
+        0 => add_with_carry_u32(rn_val, rm_val, cin),   // ADCS
+        1 => add_with_carry_u32(rn_val, !rm_val, cin),  // SBCS
+        2 => add_with_carry_u32(!rn_val, rm_val, true), // RSBS
+        _ => (0, false, false),
+    }
+}
+
+fn prop_reg_w_s1_arith_full(
+    op_kind: u8,
+    name: &'static str,
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let (r, c, v) = reg_w_s1_arith_compute(op_kind, pre.reg.r[rn], pre.reg.r[rm], pre.reg.apsr.c);
+    if post.reg.r[rd] != r
+        || post.reg.apsr.n != ((r >> 31) != 0)
+        || post.reg.apsr.z != (r == 0)
+        || post.reg.apsr.c != c
+        || post.reg.apsr.v != v
+    {
+        return Err(PropFailure::new(name));
+    }
+    Ok(())
+}
+
+fn prop_adcs_w(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_reg_w_s1_arith_full(0, "ADCS.W Rd/NZCV != AddWithCarry(Rn, Rm, pre.C)", p, q, o)
+}
+fn prop_sbcs_w(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_reg_w_s1_arith_full(1, "SBCS.W Rd/NZCV != AddWithCarry(Rn, !Rm, pre.C)", p, q, o)
+}
+fn prop_rsbs_w(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_reg_w_s1_arith_full(2, "RSBS.W Rd/NZCV != AddWithCarry(!Rn, Rm, true)", p, q, o)
+}
+
+const ADCS_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd, NZCV == AddWithCarry(Rn, Rm, pre.C)",
+        check: PropertyCheck::Custom(prop_adcs_w),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const SBCS_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd, NZCV == AddWithCarry(Rn, !Rm, pre.C)",
+        check: PropertyCheck::Custom(prop_sbcs_w),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const RSBS_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd, NZCV == AddWithCarry(!Rn, Rm, true)",
+        check: PropertyCheck::Custom(prop_rsbs_w),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const ADCS_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ADCS.W Rd, Rn, Rm (Thumb-32, register form, S=1)",
+    encoding: Encoding {
+        base: 0x0000_EB50,
+        width: 4,
+        operand_fields: REG_W_S1_FIELDS,
+    },
+    operands: REG_W_S1_OPERANDS_WITH_C,
+    setup: setup_reg_w_s1_with_c,
+    execute: execute_thumb16,
+    properties: ADCS_W_PROPERTIES,
+};
+
+pub const SBCS_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "SBCS.W Rd, Rn, Rm (Thumb-32, register form, S=1)",
+    encoding: Encoding {
+        base: 0x0000_EB70,
+        width: 4,
+        operand_fields: REG_W_S1_FIELDS,
+    },
+    operands: REG_W_S1_OPERANDS_WITH_C,
+    setup: setup_reg_w_s1_with_c,
+    execute: execute_thumb16,
+    properties: SBCS_W_PROPERTIES,
+};
+
+pub const RSBS_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "RSBS.W Rd, Rn, Rm (Thumb-32, register form, S=1)",
+    encoding: Encoding {
+        base: 0x0000_EBD0,
+        width: 4,
+        operand_fields: REG_W_S1_FIELDS,
+    },
+    operands: REG_W_S1_OPERANDS_WITH_C,
+    setup: setup_reg_w_s1_with_c,
+    execute: execute_thumb16,
+    properties: RSBS_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
