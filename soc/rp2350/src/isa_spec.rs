@@ -27993,6 +27993,523 @@ pub const ORN_W_ROR: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: ORN_W_ROR_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 168 — CMP/CMN/TST/TEQ.W with LSR/ASR/ROR #imm5 (12 specs)
+// ---------------------------------------------------------------------------
+//
+// Companions to Step 155-156 (LSL form). Same DataProcReg shape with
+// shift type at u32[21:20], S=1, Rd=15 baked.
+//
+// Bases (Rd=15 in u32[27:24] = 0xF):
+//   CMP.W LSR/ASR/ROR: 0x0F10_EBB0 / 0x0F20_EBB0 / 0x0F30_EBB0
+//   CMN.W LSR/ASR/ROR: 0x0F10_EB10 / 0x0F20_EB10 / 0x0F30_EB10
+//   TST.W LSR/ASR/ROR: 0x0F10_EA10 / 0x0F20_EA10 / 0x0F30_EA10
+//   TEQ.W LSR/ASR/ROR: 0x0F10_EA90 / 0x0F20_EA90 / 0x0F30_EA90
+//
+// Operations:
+//   CMP.W: NZCV = AddWithCarry(Rn, !shift(Rm, imm5), true)
+//   CMN.W: NZCV = AddWithCarry(Rn, shift(Rm, imm5), false)
+//   TST.W: result = Rn & shift(Rm, imm5);
+//          C = shifter carry_out (Rm[imm5-1] for LSR/ASR/ROR)
+//   TEQ.W: result = Rn ^ shift(Rm, imm5); C = same as TST
+
+const COMPARE_W_LSR_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 16, width: 4 }],
+    },
+    OperandField {
+        name: "imm5",
+        bits: &[
+            BitRange { lsb: 28, width: 3 },
+            BitRange { lsb: 22, width: 2 },
+        ],
+    },
+];
+
+// Same operand layout as CMP_CMN_W_LSL (Rn, Rm, imm5, init_Rn, init_Rm).
+
+fn prop_cmp_w_lsr_nzcv(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let imm5 = ops[2] as u32;
+    let shifted = pre.reg.r[rm] >> imm5;
+    let (r, c, v) = add_with_carry_u32(pre.reg.r[rn], !shifted, true);
+    if post.reg.apsr.n != ((r >> 31) != 0)
+        || post.reg.apsr.z != (r == 0)
+        || post.reg.apsr.c != c
+        || post.reg.apsr.v != v
+    {
+        return Err(PropFailure::new(
+            "CMP.W LSR NZCV != AddWithCarry(Rn, !(Rm>>imm5), true)",
+        ));
+    }
+    Ok(())
+}
+
+fn prop_cmp_w_asr_nzcv(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let imm5 = ops[2] as u32;
+    let shifted = ((pre.reg.r[rm] as i32) >> imm5) as u32;
+    let (r, c, v) = add_with_carry_u32(pre.reg.r[rn], !shifted, true);
+    if post.reg.apsr.n != ((r >> 31) != 0)
+        || post.reg.apsr.z != (r == 0)
+        || post.reg.apsr.c != c
+        || post.reg.apsr.v != v
+    {
+        return Err(PropFailure::new(
+            "CMP.W ASR NZCV != AddWithCarry(Rn, !ASR(Rm,imm5), true)",
+        ));
+    }
+    Ok(())
+}
+
+fn prop_cmp_w_ror_nzcv(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let imm5 = ops[2] as u32;
+    let shifted = pre.reg.r[rm].rotate_right(imm5);
+    let (r, c, v) = add_with_carry_u32(pre.reg.r[rn], !shifted, true);
+    if post.reg.apsr.n != ((r >> 31) != 0)
+        || post.reg.apsr.z != (r == 0)
+        || post.reg.apsr.c != c
+        || post.reg.apsr.v != v
+    {
+        return Err(PropFailure::new(
+            "CMP.W ROR NZCV != AddWithCarry(Rn, !ROR(Rm,imm5), true)",
+        ));
+    }
+    Ok(())
+}
+
+fn prop_cmn_w_lsr_nzcv(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let imm5 = ops[2] as u32;
+    let shifted = pre.reg.r[rm] >> imm5;
+    let (r, c, v) = add_with_carry_u32(pre.reg.r[rn], shifted, false);
+    if post.reg.apsr.n != ((r >> 31) != 0)
+        || post.reg.apsr.z != (r == 0)
+        || post.reg.apsr.c != c
+        || post.reg.apsr.v != v
+    {
+        return Err(PropFailure::new(
+            "CMN.W LSR NZCV != AddWithCarry(Rn, Rm>>imm5, false)",
+        ));
+    }
+    Ok(())
+}
+
+fn prop_cmn_w_asr_nzcv(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let imm5 = ops[2] as u32;
+    let shifted = ((pre.reg.r[rm] as i32) >> imm5) as u32;
+    let (r, c, v) = add_with_carry_u32(pre.reg.r[rn], shifted, false);
+    if post.reg.apsr.n != ((r >> 31) != 0)
+        || post.reg.apsr.z != (r == 0)
+        || post.reg.apsr.c != c
+        || post.reg.apsr.v != v
+    {
+        return Err(PropFailure::new(
+            "CMN.W ASR NZCV != AddWithCarry(Rn, ASR(Rm,imm5), false)",
+        ));
+    }
+    Ok(())
+}
+
+fn prop_cmn_w_ror_nzcv(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let imm5 = ops[2] as u32;
+    let shifted = pre.reg.r[rm].rotate_right(imm5);
+    let (r, c, v) = add_with_carry_u32(pre.reg.r[rn], shifted, false);
+    if post.reg.apsr.n != ((r >> 31) != 0)
+        || post.reg.apsr.z != (r == 0)
+        || post.reg.apsr.c != c
+        || post.reg.apsr.v != v
+    {
+        return Err(PropFailure::new(
+            "CMN.W ROR NZCV != AddWithCarry(Rn, ROR(Rm,imm5), false)",
+        ));
+    }
+    Ok(())
+}
+
+#[inline]
+fn tst_teq_w_other_shift_carry(shift_type: u8, rm_val: u32, imm5: u32) -> bool {
+    // For LSR/ASR/ROR with imm5 in 1..=31, shifter carry_out = Rm[imm5-1].
+    let _ = shift_type;
+    ((rm_val >> (imm5 - 1)) & 1) != 0
+}
+
+fn prop_tst_w_lsr_full(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let imm5 = ops[2] as u32;
+    let shifted = pre.reg.r[rm] >> imm5;
+    let result = pre.reg.r[rn] & shifted;
+    let exp_c = tst_teq_w_other_shift_carry(1, pre.reg.r[rm], imm5);
+    if post.reg.apsr.n != ((result >> 31) != 0)
+        || post.reg.apsr.z != (result == 0)
+        || post.reg.apsr.c != exp_c
+    {
+        return Err(PropFailure::new("TST.W LSR NZC != bit31/==0/Rm[imm5-1]"));
+    }
+    Ok(())
+}
+
+fn prop_tst_w_asr_full(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let imm5 = ops[2] as u32;
+    let shifted = ((pre.reg.r[rm] as i32) >> imm5) as u32;
+    let result = pre.reg.r[rn] & shifted;
+    let exp_c = tst_teq_w_other_shift_carry(2, pre.reg.r[rm], imm5);
+    if post.reg.apsr.n != ((result >> 31) != 0)
+        || post.reg.apsr.z != (result == 0)
+        || post.reg.apsr.c != exp_c
+    {
+        return Err(PropFailure::new("TST.W ASR NZC != bit31/==0/Rm[imm5-1]"));
+    }
+    Ok(())
+}
+
+fn prop_tst_w_ror_full(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let imm5 = ops[2] as u32;
+    let shifted = pre.reg.r[rm].rotate_right(imm5);
+    let result = pre.reg.r[rn] & shifted;
+    let exp_c = tst_teq_w_other_shift_carry(3, pre.reg.r[rm], imm5);
+    if post.reg.apsr.n != ((result >> 31) != 0)
+        || post.reg.apsr.z != (result == 0)
+        || post.reg.apsr.c != exp_c
+    {
+        return Err(PropFailure::new("TST.W ROR NZC != bit31/==0/Rm[imm5-1]"));
+    }
+    Ok(())
+}
+
+fn prop_teq_w_lsr_full(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let imm5 = ops[2] as u32;
+    let shifted = pre.reg.r[rm] >> imm5;
+    let result = pre.reg.r[rn] ^ shifted;
+    let exp_c = tst_teq_w_other_shift_carry(1, pre.reg.r[rm], imm5);
+    if post.reg.apsr.n != ((result >> 31) != 0)
+        || post.reg.apsr.z != (result == 0)
+        || post.reg.apsr.c != exp_c
+    {
+        return Err(PropFailure::new("TEQ.W LSR NZC != bit31/==0/Rm[imm5-1]"));
+    }
+    Ok(())
+}
+
+fn prop_teq_w_asr_full(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let imm5 = ops[2] as u32;
+    let shifted = ((pre.reg.r[rm] as i32) >> imm5) as u32;
+    let result = pre.reg.r[rn] ^ shifted;
+    let exp_c = tst_teq_w_other_shift_carry(2, pre.reg.r[rm], imm5);
+    if post.reg.apsr.n != ((result >> 31) != 0)
+        || post.reg.apsr.z != (result == 0)
+        || post.reg.apsr.c != exp_c
+    {
+        return Err(PropFailure::new("TEQ.W ASR NZC != bit31/==0/Rm[imm5-1]"));
+    }
+    Ok(())
+}
+
+fn prop_teq_w_ror_full(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let imm5 = ops[2] as u32;
+    let shifted = pre.reg.r[rm].rotate_right(imm5);
+    let result = pre.reg.r[rn] ^ shifted;
+    let exp_c = tst_teq_w_other_shift_carry(3, pre.reg.r[rm], imm5);
+    if post.reg.apsr.n != ((result >> 31) != 0)
+        || post.reg.apsr.z != (result == 0)
+        || post.reg.apsr.c != exp_c
+    {
+        return Err(PropFailure::new("TEQ.W ROR NZC != bit31/==0/Rm[imm5-1]"));
+    }
+    Ok(())
+}
+
+macro_rules! cmp_cmn_w_shift_props {
+    ($name:ident, $title:expr, $check:ident) => {
+        const $name: &[Property<CpuState>] = &[
+            Property {
+                name: $title,
+                check: PropertyCheck::Custom($check),
+            },
+            Property {
+                name: "Rn unchanged (flag-only op)",
+                check: PropertyCheck::RegUnchanged { reg_op: 0 },
+            },
+            Property {
+                name: "Rm unchanged (flag-only op)",
+                check: PropertyCheck::RegUnchanged { reg_op: 1 },
+            },
+            Property {
+                name: "PC advances by 4",
+                check: PropertyCheck::PcAdvanceBytes(4),
+            },
+        ];
+    };
+}
+
+macro_rules! tst_teq_w_shift_props {
+    ($name:ident, $title:expr, $check:ident) => {
+        const $name: &[Property<CpuState>] = &[
+            Property {
+                name: $title,
+                check: PropertyCheck::Custom($check),
+            },
+            Property {
+                name: "V unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_V),
+            },
+            Property {
+                name: "Rn unchanged (flag-only op)",
+                check: PropertyCheck::RegUnchanged { reg_op: 0 },
+            },
+            Property {
+                name: "Rm unchanged (flag-only op)",
+                check: PropertyCheck::RegUnchanged { reg_op: 1 },
+            },
+            Property {
+                name: "PC advances by 4",
+                check: PropertyCheck::PcAdvanceBytes(4),
+            },
+        ];
+    };
+}
+
+cmp_cmn_w_shift_props!(
+    CMP_W_LSR_PROPERTIES,
+    "NZCV == AddWithCarry(Rn, !(Rm >> imm5), true)",
+    prop_cmp_w_lsr_nzcv
+);
+cmp_cmn_w_shift_props!(
+    CMP_W_ASR_PROPERTIES,
+    "NZCV == AddWithCarry(Rn, !ASR(Rm,imm5), true)",
+    prop_cmp_w_asr_nzcv
+);
+cmp_cmn_w_shift_props!(
+    CMP_W_ROR_PROPERTIES,
+    "NZCV == AddWithCarry(Rn, !ROR(Rm,imm5), true)",
+    prop_cmp_w_ror_nzcv
+);
+cmp_cmn_w_shift_props!(
+    CMN_W_LSR_PROPERTIES,
+    "NZCV == AddWithCarry(Rn, Rm >> imm5, false)",
+    prop_cmn_w_lsr_nzcv
+);
+cmp_cmn_w_shift_props!(
+    CMN_W_ASR_PROPERTIES,
+    "NZCV == AddWithCarry(Rn, ASR(Rm,imm5), false)",
+    prop_cmn_w_asr_nzcv
+);
+cmp_cmn_w_shift_props!(
+    CMN_W_ROR_PROPERTIES,
+    "NZCV == AddWithCarry(Rn, ROR(Rm,imm5), false)",
+    prop_cmn_w_ror_nzcv
+);
+tst_teq_w_shift_props!(
+    TST_W_LSR_PROPERTIES,
+    "NZC == (bit31(Rn & (Rm>>imm5)), result==0, Rm[imm5-1])",
+    prop_tst_w_lsr_full
+);
+tst_teq_w_shift_props!(
+    TST_W_ASR_PROPERTIES,
+    "NZC == (bit31(Rn & ASR(Rm,imm5)), result==0, Rm[imm5-1])",
+    prop_tst_w_asr_full
+);
+tst_teq_w_shift_props!(
+    TST_W_ROR_PROPERTIES,
+    "NZC == (bit31(Rn & ROR(Rm,imm5)), result==0, Rm[imm5-1])",
+    prop_tst_w_ror_full
+);
+tst_teq_w_shift_props!(
+    TEQ_W_LSR_PROPERTIES,
+    "NZC == (bit31(Rn ^ (Rm>>imm5)), result==0, Rm[imm5-1])",
+    prop_teq_w_lsr_full
+);
+tst_teq_w_shift_props!(
+    TEQ_W_ASR_PROPERTIES,
+    "NZC == (bit31(Rn ^ ASR(Rm,imm5)), result==0, Rm[imm5-1])",
+    prop_teq_w_asr_full
+);
+tst_teq_w_shift_props!(
+    TEQ_W_ROR_PROPERTIES,
+    "NZC == (bit31(Rn ^ ROR(Rm,imm5)), result==0, Rm[imm5-1])",
+    prop_teq_w_ror_full
+);
+
+pub const CMP_W_LSR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "CMP.W Rn, Rm, LSR #imm5 (Thumb-32, T2 shifted)",
+    encoding: Encoding {
+        base: 0x0F10_EBB0,
+        width: 4,
+        operand_fields: COMPARE_W_LSR_FIELDS,
+    },
+    operands: CMP_CMN_W_LSL_OPERANDS,
+    setup: setup_cmp_cmn_w_lsl,
+    execute: execute_thumb16,
+    properties: CMP_W_LSR_PROPERTIES,
+};
+
+pub const CMP_W_ASR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "CMP.W Rn, Rm, ASR #imm5 (Thumb-32, T2 shifted)",
+    encoding: Encoding {
+        base: 0x0F20_EBB0,
+        width: 4,
+        operand_fields: COMPARE_W_LSR_FIELDS,
+    },
+    operands: CMP_CMN_W_LSL_OPERANDS,
+    setup: setup_cmp_cmn_w_lsl,
+    execute: execute_thumb16,
+    properties: CMP_W_ASR_PROPERTIES,
+};
+
+pub const CMP_W_ROR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "CMP.W Rn, Rm, ROR #imm5 (Thumb-32, T2 shifted)",
+    encoding: Encoding {
+        base: 0x0F30_EBB0,
+        width: 4,
+        operand_fields: COMPARE_W_LSR_FIELDS,
+    },
+    operands: CMP_CMN_W_LSL_OPERANDS,
+    setup: setup_cmp_cmn_w_lsl,
+    execute: execute_thumb16,
+    properties: CMP_W_ROR_PROPERTIES,
+};
+
+pub const CMN_W_LSR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "CMN.W Rn, Rm, LSR #imm5 (Thumb-32, T2 shifted)",
+    encoding: Encoding {
+        base: 0x0F10_EB10,
+        width: 4,
+        operand_fields: COMPARE_W_LSR_FIELDS,
+    },
+    operands: CMP_CMN_W_LSL_OPERANDS,
+    setup: setup_cmp_cmn_w_lsl,
+    execute: execute_thumb16,
+    properties: CMN_W_LSR_PROPERTIES,
+};
+
+pub const CMN_W_ASR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "CMN.W Rn, Rm, ASR #imm5 (Thumb-32, T2 shifted)",
+    encoding: Encoding {
+        base: 0x0F20_EB10,
+        width: 4,
+        operand_fields: COMPARE_W_LSR_FIELDS,
+    },
+    operands: CMP_CMN_W_LSL_OPERANDS,
+    setup: setup_cmp_cmn_w_lsl,
+    execute: execute_thumb16,
+    properties: CMN_W_ASR_PROPERTIES,
+};
+
+pub const CMN_W_ROR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "CMN.W Rn, Rm, ROR #imm5 (Thumb-32, T2 shifted)",
+    encoding: Encoding {
+        base: 0x0F30_EB10,
+        width: 4,
+        operand_fields: COMPARE_W_LSR_FIELDS,
+    },
+    operands: CMP_CMN_W_LSL_OPERANDS,
+    setup: setup_cmp_cmn_w_lsl,
+    execute: execute_thumb16,
+    properties: CMN_W_ROR_PROPERTIES,
+};
+
+pub const TST_W_LSR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "TST.W Rn, Rm, LSR #imm5 (Thumb-32, T1 shifted)",
+    encoding: Encoding {
+        base: 0x0F10_EA10,
+        width: 4,
+        operand_fields: COMPARE_W_LSR_FIELDS,
+    },
+    operands: CMP_CMN_W_LSL_OPERANDS,
+    setup: setup_cmp_cmn_w_lsl,
+    execute: execute_thumb16,
+    properties: TST_W_LSR_PROPERTIES,
+};
+
+pub const TST_W_ASR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "TST.W Rn, Rm, ASR #imm5 (Thumb-32, T1 shifted)",
+    encoding: Encoding {
+        base: 0x0F20_EA10,
+        width: 4,
+        operand_fields: COMPARE_W_LSR_FIELDS,
+    },
+    operands: CMP_CMN_W_LSL_OPERANDS,
+    setup: setup_cmp_cmn_w_lsl,
+    execute: execute_thumb16,
+    properties: TST_W_ASR_PROPERTIES,
+};
+
+pub const TST_W_ROR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "TST.W Rn, Rm, ROR #imm5 (Thumb-32, T1 shifted)",
+    encoding: Encoding {
+        base: 0x0F30_EA10,
+        width: 4,
+        operand_fields: COMPARE_W_LSR_FIELDS,
+    },
+    operands: CMP_CMN_W_LSL_OPERANDS,
+    setup: setup_cmp_cmn_w_lsl,
+    execute: execute_thumb16,
+    properties: TST_W_ROR_PROPERTIES,
+};
+
+pub const TEQ_W_LSR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "TEQ.W Rn, Rm, LSR #imm5 (Thumb-32, T1 shifted)",
+    encoding: Encoding {
+        base: 0x0F10_EA90,
+        width: 4,
+        operand_fields: COMPARE_W_LSR_FIELDS,
+    },
+    operands: CMP_CMN_W_LSL_OPERANDS,
+    setup: setup_cmp_cmn_w_lsl,
+    execute: execute_thumb16,
+    properties: TEQ_W_LSR_PROPERTIES,
+};
+
+pub const TEQ_W_ASR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "TEQ.W Rn, Rm, ASR #imm5 (Thumb-32, T1 shifted)",
+    encoding: Encoding {
+        base: 0x0F20_EA90,
+        width: 4,
+        operand_fields: COMPARE_W_LSR_FIELDS,
+    },
+    operands: CMP_CMN_W_LSL_OPERANDS,
+    setup: setup_cmp_cmn_w_lsl,
+    execute: execute_thumb16,
+    properties: TEQ_W_ASR_PROPERTIES,
+};
+
+pub const TEQ_W_ROR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "TEQ.W Rn, Rm, ROR #imm5 (Thumb-32, T1 shifted)",
+    encoding: Encoding {
+        base: 0x0F30_EA90,
+        width: 4,
+        operand_fields: COMPARE_W_LSR_FIELDS,
+    },
+    operands: CMP_CMN_W_LSL_OPERANDS,
+    setup: setup_cmp_cmn_w_lsl,
+    execute: execute_thumb16,
+    properties: TEQ_W_ROR_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;

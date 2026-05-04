@@ -32,23 +32,24 @@ use essiun_rp2350::isa_spec::{
     ANDS_IMM_W_ROT, ANDS_W, ANDS_W_LSL, ASR_W_IMM, ASRS, ASRS_IMM5, ASRS_W_IMM, B_COND, B_COND_W,
     B_UNCOND, B_W, BFC, BFI, BIC_IMM_W, BIC_IMM_W_ROT, BIC_W, BIC_W_ASR, BIC_W_LSL, BIC_W_LSR,
     BIC_W_ROR, BICS, BICS_IMM_W, BICS_IMM_W_ROT, BICS_W, BICS_W_LSL, BL, BLX, BX, CBNZ, CBZ, CMN,
-    CMN_IMM_W, CMN_IMM_W_ROT, CMN_W, CMN_W_LSL, CMP_IMM_W, CMP_IMM_W_ROT, CMP_IMM8, CMP_REG,
-    CMP_REG_HIGH, CMP_W, CMP_W_LSL, CPSID, CPSIE, DMB, DSB, EOR_IMM_W, EOR_IMM_W_ROT, EOR_W,
-    EOR_W_ASR, EOR_W_LSL, EOR_W_LSR, EOR_W_ROR, EORS, EORS_IMM_W, EORS_IMM_W_ROT, EORS_W,
-    EORS_W_LSL, ISB, LDM, LDR_IMM5, LDR_LITERAL, LDR_LITERAL_W, LDR_NEG_POST_W, LDR_NEG_PRE_W,
-    LDR_NEG_W, LDR_POST_W, LDR_PRE_W, LDR_REG, LDR_REG_W, LDR_SP_IMM8, LDR_W, LDRB_IMM5,
-    LDRB_NEG_POST_W, LDRB_NEG_PRE_W, LDRB_NEG_W, LDRB_POST_W, LDRB_PRE_W, LDRB_REG, LDRB_REG_W,
-    LDRB_W, LDRH_IMM5, LDRH_NEG_POST_W, LDRH_NEG_PRE_W, LDRH_NEG_W, LDRH_POST_W, LDRH_PRE_W,
-    LDRH_REG, LDRH_REG_W, LDRH_W, LDRSB_NEG_POST_W, LDRSB_NEG_PRE_W, LDRSB_NEG_W, LDRSB_POST_W,
-    LDRSB_PRE_W, LDRSB_REG, LDRSB_REG_W, LDRSB_W, LDRSH_NEG_POST_W, LDRSH_NEG_PRE_W, LDRSH_NEG_W,
-    LDRSH_POST_W, LDRSH_PRE_W, LDRSH_REG, LDRSH_REG_W, LDRSH_W, LSL_W_IMM, LSLS, LSLS_IMM5,
-    LSLS_W_IMM, LSR_W_IMM, LSRS, LSRS_IMM5, LSRS_W_IMM, MOV_IMM_W, MOV_IMM_W_ROT, MOV_REG_HIGH,
-    MOV_W, MOVS_IMM_W, MOVS_IMM_W_ROT, MOVS_IMM8, MOVS_W, MOVT, MOVW, MRS_APSR, MRS_CONTROL,
-    MRS_EPSR, MRS_IPSR, MRS_MSP, MRS_PRIMASK, MRS_PSP, MRS_XPSR, MSR_APSR, MSR_CONTROL, MSR_MSP,
-    MSR_PRIMASK, MSR_PSP, MSR_XPSR, MULS, MVN_IMM_W, MVN_IMM_W_ROT, MVN_W, MVN_W_ASR, MVN_W_LSL,
-    MVN_W_LSR, MVN_W_ROR, MVNS, MVNS_IMM_W, MVNS_IMM_W_ROT, MVNS_W, MVNS_W_LSL, NOP, ORN_W,
-    ORN_W_ASR, ORN_W_LSL, ORN_W_LSR, ORN_W_ROR, ORNS_W, ORNS_W_LSL, ORR_IMM_W, ORR_IMM_W_ROT,
-    ORR_W, ORR_W_ASR, ORR_W_LSL, ORR_W_LSR, ORR_W_ROR, ORRS, ORRS_IMM_W, ORRS_IMM_W_ROT, ORRS_W,
+    CMN_IMM_W, CMN_IMM_W_ROT, CMN_W, CMN_W_ASR, CMN_W_LSL, CMN_W_LSR, CMN_W_ROR, CMP_IMM_W,
+    CMP_IMM_W_ROT, CMP_IMM8, CMP_REG, CMP_REG_HIGH, CMP_W, CMP_W_ASR, CMP_W_LSL, CMP_W_LSR,
+    CMP_W_ROR, CPSID, CPSIE, DMB, DSB, EOR_IMM_W, EOR_IMM_W_ROT, EOR_W, EOR_W_ASR, EOR_W_LSL,
+    EOR_W_LSR, EOR_W_ROR, EORS, EORS_IMM_W, EORS_IMM_W_ROT, EORS_W, EORS_W_LSL, ISB, LDM, LDR_IMM5,
+    LDR_LITERAL, LDR_LITERAL_W, LDR_NEG_POST_W, LDR_NEG_PRE_W, LDR_NEG_W, LDR_POST_W, LDR_PRE_W,
+    LDR_REG, LDR_REG_W, LDR_SP_IMM8, LDR_W, LDRB_IMM5, LDRB_NEG_POST_W, LDRB_NEG_PRE_W, LDRB_NEG_W,
+    LDRB_POST_W, LDRB_PRE_W, LDRB_REG, LDRB_REG_W, LDRB_W, LDRH_IMM5, LDRH_NEG_POST_W,
+    LDRH_NEG_PRE_W, LDRH_NEG_W, LDRH_POST_W, LDRH_PRE_W, LDRH_REG, LDRH_REG_W, LDRH_W,
+    LDRSB_NEG_POST_W, LDRSB_NEG_PRE_W, LDRSB_NEG_W, LDRSB_POST_W, LDRSB_PRE_W, LDRSB_REG,
+    LDRSB_REG_W, LDRSB_W, LDRSH_NEG_POST_W, LDRSH_NEG_PRE_W, LDRSH_NEG_W, LDRSH_POST_W,
+    LDRSH_PRE_W, LDRSH_REG, LDRSH_REG_W, LDRSH_W, LSL_W_IMM, LSLS, LSLS_IMM5, LSLS_W_IMM,
+    LSR_W_IMM, LSRS, LSRS_IMM5, LSRS_W_IMM, MOV_IMM_W, MOV_IMM_W_ROT, MOV_REG_HIGH, MOV_W,
+    MOVS_IMM_W, MOVS_IMM_W_ROT, MOVS_IMM8, MOVS_W, MOVT, MOVW, MRS_APSR, MRS_CONTROL, MRS_EPSR,
+    MRS_IPSR, MRS_MSP, MRS_PRIMASK, MRS_PSP, MRS_XPSR, MSR_APSR, MSR_CONTROL, MSR_MSP, MSR_PRIMASK,
+    MSR_PSP, MSR_XPSR, MULS, MVN_IMM_W, MVN_IMM_W_ROT, MVN_W, MVN_W_ASR, MVN_W_LSL, MVN_W_LSR,
+    MVN_W_ROR, MVNS, MVNS_IMM_W, MVNS_IMM_W_ROT, MVNS_W, MVNS_W_LSL, NOP, ORN_W, ORN_W_ASR,
+    ORN_W_LSL, ORN_W_LSR, ORN_W_ROR, ORNS_W, ORNS_W_LSL, ORR_IMM_W, ORR_IMM_W_ROT, ORR_W,
+    ORR_W_ASR, ORR_W_LSL, ORR_W_LSR, ORR_W_ROR, ORRS, ORRS_IMM_W, ORRS_IMM_W_ROT, ORRS_W,
     ORRS_W_LSL, PLD_IMM, PLI_IMM, POP, POP_PC, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR,
     PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, ROR_W_IMM, RORS, RORS_W_IMM, RSB_IMM_W,
     RSB_IMM_W_ROT, RSB_W, RSB_W_ASR, RSB_W_LSL, RSB_W_LSR, RSB_W_ROR, RSBS, RSBS_IMM_W,
@@ -69,8 +70,9 @@ use essiun_rp2350::isa_spec::{
     STRH_REG_BUS_PROPERTIES, STRH_REG_W, STRH_REG_W_BUS_PROPERTIES, STRH_W, STRH_W_BUS_PROPERTIES,
     SUB_IMM_W, SUB_IMM_W_ROT, SUB_W, SUB_W_ASR, SUB_W_LSL, SUB_W_LSR, SUB_W_ROR, SUBS_IMM_W,
     SUBS_IMM_W_ROT, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SUBS_W, SUBS_W_LSL, SUBW, SXTB, SXTH,
-    TEQ_IMM_W, TEQ_IMM_W_ROT, TEQ_W, TEQ_W_LSL, TST, TST_IMM_W, TST_IMM_W_ROT, TST_W, TST_W_LSL,
-    UBFX, UDIV, UXTB, UXTH, WFE, WFI, YIELD,
+    TEQ_IMM_W, TEQ_IMM_W_ROT, TEQ_W, TEQ_W_ASR, TEQ_W_LSL, TEQ_W_LSR, TEQ_W_ROR, TST, TST_IMM_W,
+    TST_IMM_W_ROT, TST_W, TST_W_ASR, TST_W_LSL, TST_W_LSR, TST_W_ROR, UBFX, UDIV, UXTB, UXTH, WFE,
+    WFI, YIELD,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
@@ -4070,4 +4072,148 @@ fn rp2350_orn_w_ror_spec_validates() {
 fn rp2350_orn_w_ror_runner_512_cases() {
     run_with(&ORN_W_ROR, RunConfig { cases: 512 }, init_rp2350_state)
         .expect("ORN_W_ROR should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_cmp_w_lsr_spec_validates() {
+    let errors = spec_validator::validate(&CMP_W_LSR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_cmp_w_lsr_runner_512_cases() {
+    run_with(&CMP_W_LSR, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("CMP_W_LSR should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_cmp_w_asr_spec_validates() {
+    let errors = spec_validator::validate(&CMP_W_ASR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_cmp_w_asr_runner_512_cases() {
+    run_with(&CMP_W_ASR, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("CMP_W_ASR should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_cmp_w_ror_spec_validates() {
+    let errors = spec_validator::validate(&CMP_W_ROR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_cmp_w_ror_runner_512_cases() {
+    run_with(&CMP_W_ROR, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("CMP_W_ROR should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_cmn_w_lsr_spec_validates() {
+    let errors = spec_validator::validate(&CMN_W_LSR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_cmn_w_lsr_runner_512_cases() {
+    run_with(&CMN_W_LSR, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("CMN_W_LSR should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_cmn_w_asr_spec_validates() {
+    let errors = spec_validator::validate(&CMN_W_ASR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_cmn_w_asr_runner_512_cases() {
+    run_with(&CMN_W_ASR, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("CMN_W_ASR should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_cmn_w_ror_spec_validates() {
+    let errors = spec_validator::validate(&CMN_W_ROR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_cmn_w_ror_runner_512_cases() {
+    run_with(&CMN_W_ROR, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("CMN_W_ROR should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_tst_w_lsr_spec_validates() {
+    let errors = spec_validator::validate(&TST_W_LSR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_tst_w_lsr_runner_512_cases() {
+    run_with(&TST_W_LSR, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("TST_W_LSR should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_tst_w_asr_spec_validates() {
+    let errors = spec_validator::validate(&TST_W_ASR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_tst_w_asr_runner_512_cases() {
+    run_with(&TST_W_ASR, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("TST_W_ASR should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_tst_w_ror_spec_validates() {
+    let errors = spec_validator::validate(&TST_W_ROR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_tst_w_ror_runner_512_cases() {
+    run_with(&TST_W_ROR, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("TST_W_ROR should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_teq_w_lsr_spec_validates() {
+    let errors = spec_validator::validate(&TEQ_W_LSR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_teq_w_lsr_runner_512_cases() {
+    run_with(&TEQ_W_LSR, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("TEQ_W_LSR should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_teq_w_asr_spec_validates() {
+    let errors = spec_validator::validate(&TEQ_W_ASR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_teq_w_asr_runner_512_cases() {
+    run_with(&TEQ_W_ASR, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("TEQ_W_ASR should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_teq_w_ror_spec_validates() {
+    let errors = spec_validator::validate(&TEQ_W_ROR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_teq_w_ror_runner_512_cases() {
+    run_with(&TEQ_W_ROR, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("TEQ_W_ROR should pass 512 random iterations");
 }
