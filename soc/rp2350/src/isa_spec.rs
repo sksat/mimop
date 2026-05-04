@@ -20098,6 +20098,245 @@ pub const RSBS_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: RSBS_W_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 135 — MOVS/MVNS/ORNS.W register form S=1 (3 specs)
+// ---------------------------------------------------------------------------
+//
+// Flag-setting register-form siblings to MOV/MVN/ORN.W. Same DataProcReg
+// encoding shape with S=1 (hw1 bit 4 = 1).
+//
+// Bases (LSL #0 baked, hw2 = 0:imm3=0:Rd:imm2=0:type=00:Rm):
+//   MOVS.W: 0x0000_EA5F  (Rn=15 baked; Rd = Rm; updates NZ; C preserved for LSL #0)
+//   MVNS.W: 0x0000_EA7F  (Rn=15 baked; Rd = !Rm)
+//   ORNS.W: 0x0000_EA70  (Rn variable; Rd = Rn | !Rm)
+//
+// Flag updates (LSL #0): N = bit31(result), Z = (result == 0),
+//   C unchanged (shifter carry_out = carry_in), V unchanged.
+
+// ===== MOVS.W / MVNS.W register form (Rn=15 baked) =====
+
+const MOV_MVN_S_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 16, width: 4 }],
+    },
+];
+
+const MOV_MVN_S_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_mov_mvn_s_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rm = ops[1] as usize;
+    state.reg.r[rm] = ops[2] as u32;
+}
+
+fn prop_movs_w_full(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let result = pre.reg.r[rm];
+    if post.reg.r[rd] != result
+        || post.reg.apsr.n != ((result >> 31) != 0)
+        || post.reg.apsr.z != (result == 0)
+    {
+        return Err(PropFailure::new("MOVS.W Rd/NZ != Rm / bit31 / ==0"));
+    }
+    Ok(())
+}
+
+fn prop_mvns_w_full(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let result = !pre.reg.r[rm];
+    if post.reg.r[rd] != result
+        || post.reg.apsr.n != ((result >> 31) != 0)
+        || post.reg.apsr.z != (result == 0)
+    {
+        return Err(PropFailure::new("MVNS.W Rd/NZ != !Rm / bit31 / ==0"));
+    }
+    Ok(())
+}
+
+const MOVS_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd, NZ == (Rm, bit31, ==0)",
+        check: PropertyCheck::Custom(prop_movs_w_full),
+    },
+    Property {
+        name: "C unchanged (LSL #0 preserves C)",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const MVNS_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd, NZ == (!Rm, bit31, ==0)",
+        check: PropertyCheck::Custom(prop_mvns_w_full),
+    },
+    Property {
+        name: "C unchanged (LSL #0 preserves C)",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MOVS_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MOVS.W Rd, Rm (Thumb-32, register form, S=1)",
+    encoding: Encoding {
+        base: 0x0000_EA5F,
+        width: 4,
+        operand_fields: MOV_MVN_S_W_FIELDS,
+    },
+    operands: MOV_MVN_S_W_OPERANDS,
+    setup: setup_mov_mvn_s_w,
+    execute: execute_thumb16,
+    properties: MOVS_W_PROPERTIES,
+};
+
+pub const MVNS_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MVNS.W Rd, Rm (Thumb-32, register form, S=1)",
+    encoding: Encoding {
+        base: 0x0000_EA7F,
+        width: 4,
+        operand_fields: MOV_MVN_S_W_FIELDS,
+    },
+    operands: MOV_MVN_S_W_OPERANDS,
+    setup: setup_mov_mvn_s_w,
+    execute: execute_thumb16,
+    properties: MVNS_W_PROPERTIES,
+};
+
+// ===== ORNS.W register form (Rn variable) =====
+
+const ORNS_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 16, width: 4 }],
+    },
+];
+
+const ORNS_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_orns_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    state.reg.r[rn] = ops[3] as u32;
+    state.reg.r[rm] = ops[4] as u32;
+}
+
+fn prop_orns_w_full(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let result = pre.reg.r[rn] | !pre.reg.r[rm];
+    if post.reg.r[rd] != result
+        || post.reg.apsr.n != ((result >> 31) != 0)
+        || post.reg.apsr.z != (result == 0)
+    {
+        return Err(PropFailure::new("ORNS.W Rd/NZ != (Rn | !Rm) / bit31 / ==0"));
+    }
+    Ok(())
+}
+
+const ORNS_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd, NZ == (Rn | !Rm, bit31, ==0)",
+        check: PropertyCheck::Custom(prop_orns_w_full),
+    },
+    Property {
+        name: "C unchanged (LSL #0 preserves C)",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const ORNS_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ORNS.W Rd, Rn, Rm (Thumb-32, register form, S=1)",
+    encoding: Encoding {
+        base: 0x0000_EA70,
+        width: 4,
+        operand_fields: ORNS_W_FIELDS,
+    },
+    operands: ORNS_W_OPERANDS,
+    setup: setup_orns_w,
+    execute: execute_thumb16,
+    properties: ORNS_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
