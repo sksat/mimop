@@ -27367,6 +27367,360 @@ pub const BIC_W_ROR: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: BIC_W_ROR_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 166 — ADC/SBC/RSB.W with LSR/ASR/ROR #imm5 (9 specs)
+// ---------------------------------------------------------------------------
+//
+// Companions to ADC/SBC/RSB.W LSL (Step 153). Same DataProcReg shape
+// with op4 selecting the operation and shift type at u32[21:20].
+//
+// Bases:
+//   ADC.W LSR/ASR/ROR: 0x0010_EB40 / 0x0020_EB40 / 0x0030_EB40
+//   SBC.W LSR/ASR/ROR: 0x0010_EB60 / 0x0020_EB60 / 0x0030_EB60
+//   RSB.W LSR/ASR/ROR: 0x0010_EBC0 / 0x0020_EBC0 / 0x0030_EBC0
+//
+// Operations (S=0, imm5 in 1..=31):
+//   ADC.W: Rd = AddWithCarry(Rn, shift(Rm, imm5), pre.C)
+//   SBC.W: Rd = AddWithCarry(Rn, !shift(Rm, imm5), pre.C)
+//   RSB.W: Rd = shift(Rm, imm5) - Rn (= AddWithCarry(!Rn, shift, true))
+
+fn prop_adc_w_lsr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let shifted = pre.reg.r[rm] >> imm5;
+    let (expected, _, _) = add_with_carry_u32(pre.reg.r[rn], shifted, pre.reg.apsr.c);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ADC.W LSR Rd != AddWithCarry(Rn, Rm>>imm5, pre.C)",
+        ))
+    }
+}
+
+fn prop_adc_w_asr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let shifted = ((pre.reg.r[rm] as i32) >> imm5) as u32;
+    let (expected, _, _) = add_with_carry_u32(pre.reg.r[rn], shifted, pre.reg.apsr.c);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ADC.W ASR Rd != AddWithCarry(Rn, ASR(Rm,imm5), pre.C)",
+        ))
+    }
+}
+
+fn prop_adc_w_ror_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let shifted = pre.reg.r[rm].rotate_right(imm5);
+    let (expected, _, _) = add_with_carry_u32(pre.reg.r[rn], shifted, pre.reg.apsr.c);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ADC.W ROR Rd != AddWithCarry(Rn, ROR(Rm,imm5), pre.C)",
+        ))
+    }
+}
+
+fn prop_sbc_w_lsr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let shifted = pre.reg.r[rm] >> imm5;
+    let (expected, _, _) = add_with_carry_u32(pre.reg.r[rn], !shifted, pre.reg.apsr.c);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "SBC.W LSR Rd != AddWithCarry(Rn, !(Rm>>imm5), pre.C)",
+        ))
+    }
+}
+
+fn prop_sbc_w_asr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let shifted = ((pre.reg.r[rm] as i32) >> imm5) as u32;
+    let (expected, _, _) = add_with_carry_u32(pre.reg.r[rn], !shifted, pre.reg.apsr.c);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "SBC.W ASR Rd != AddWithCarry(Rn, !ASR(Rm,imm5), pre.C)",
+        ))
+    }
+}
+
+fn prop_sbc_w_ror_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let shifted = pre.reg.r[rm].rotate_right(imm5);
+    let (expected, _, _) = add_with_carry_u32(pre.reg.r[rn], !shifted, pre.reg.apsr.c);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "SBC.W ROR Rd != AddWithCarry(Rn, !ROR(Rm,imm5), pre.C)",
+        ))
+    }
+}
+
+fn prop_rsb_w_lsr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let shifted = pre.reg.r[rm] >> imm5;
+    let expected = shifted.wrapping_sub(pre.reg.r[rn]);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("RSB.W LSR Rd != (Rm >> imm5) - Rn"))
+    }
+}
+
+fn prop_rsb_w_asr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let shifted = ((pre.reg.r[rm] as i32) >> imm5) as u32;
+    let expected = shifted.wrapping_sub(pre.reg.r[rn]);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "RSB.W ASR Rd != ((Rm as i32) >> imm5) - Rn",
+        ))
+    }
+}
+
+fn prop_rsb_w_ror_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let shifted = pre.reg.r[rm].rotate_right(imm5);
+    let expected = shifted.wrapping_sub(pre.reg.r[rn]);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("RSB.W ROR Rd != ROR(Rm, imm5) - Rn"))
+    }
+}
+
+macro_rules! adc_sbc_rsb_w_shift_props {
+    ($name:ident, $title:expr, $check:ident) => {
+        const $name: &[Property<CpuState>] = &[
+            Property {
+                name: $title,
+                check: PropertyCheck::Custom($check),
+            },
+            Property {
+                name: "Rn / Rm unchanged (unless aliased to Rd)",
+                check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+            },
+            Property {
+                name: "N unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_N),
+            },
+            Property {
+                name: "Z unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_Z),
+            },
+            Property {
+                name: "C unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_C),
+            },
+            Property {
+                name: "V unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_V),
+            },
+            Property {
+                name: "PC advances by 4",
+                check: PropertyCheck::PcAdvanceBytes(4),
+            },
+        ];
+    };
+}
+
+adc_sbc_rsb_w_shift_props!(
+    ADC_W_LSR_PROPERTIES,
+    "Rd == AddWithCarry(Rn, Rm >> imm5, pre.C)",
+    prop_adc_w_lsr_result
+);
+adc_sbc_rsb_w_shift_props!(
+    ADC_W_ASR_PROPERTIES,
+    "Rd == AddWithCarry(Rn, ASR(Rm,imm5), pre.C)",
+    prop_adc_w_asr_result
+);
+adc_sbc_rsb_w_shift_props!(
+    ADC_W_ROR_PROPERTIES,
+    "Rd == AddWithCarry(Rn, ROR(Rm,imm5), pre.C)",
+    prop_adc_w_ror_result
+);
+adc_sbc_rsb_w_shift_props!(
+    SBC_W_LSR_PROPERTIES,
+    "Rd == AddWithCarry(Rn, !(Rm >> imm5), pre.C)",
+    prop_sbc_w_lsr_result
+);
+adc_sbc_rsb_w_shift_props!(
+    SBC_W_ASR_PROPERTIES,
+    "Rd == AddWithCarry(Rn, !ASR(Rm,imm5), pre.C)",
+    prop_sbc_w_asr_result
+);
+adc_sbc_rsb_w_shift_props!(
+    SBC_W_ROR_PROPERTIES,
+    "Rd == AddWithCarry(Rn, !ROR(Rm,imm5), pre.C)",
+    prop_sbc_w_ror_result
+);
+adc_sbc_rsb_w_shift_props!(
+    RSB_W_LSR_PROPERTIES,
+    "Rd == (Rm >> imm5) - Rn (wrapping)",
+    prop_rsb_w_lsr_result
+);
+adc_sbc_rsb_w_shift_props!(
+    RSB_W_ASR_PROPERTIES,
+    "Rd == ASR(Rm, imm5) - Rn (wrapping)",
+    prop_rsb_w_asr_result
+);
+adc_sbc_rsb_w_shift_props!(
+    RSB_W_ROR_PROPERTIES,
+    "Rd == ROR(Rm, imm5) - Rn (wrapping)",
+    prop_rsb_w_ror_result
+);
+
+pub const ADC_W_LSR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ADC.W Rd, Rn, Rm, LSR #imm5 (Thumb-32, T1 shifted)",
+    encoding: Encoding {
+        base: 0x0010_EB40,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADC_SBC_RSB_W_LSL_OPERANDS,
+    setup: setup_adc_sbc_rsb_w_lsl,
+    execute: execute_thumb16,
+    properties: ADC_W_LSR_PROPERTIES,
+};
+
+pub const ADC_W_ASR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ADC.W Rd, Rn, Rm, ASR #imm5 (Thumb-32, T1 shifted)",
+    encoding: Encoding {
+        base: 0x0020_EB40,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADC_SBC_RSB_W_LSL_OPERANDS,
+    setup: setup_adc_sbc_rsb_w_lsl,
+    execute: execute_thumb16,
+    properties: ADC_W_ASR_PROPERTIES,
+};
+
+pub const ADC_W_ROR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ADC.W Rd, Rn, Rm, ROR #imm5 (Thumb-32, T1 shifted)",
+    encoding: Encoding {
+        base: 0x0030_EB40,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADC_SBC_RSB_W_LSL_OPERANDS,
+    setup: setup_adc_sbc_rsb_w_lsl,
+    execute: execute_thumb16,
+    properties: ADC_W_ROR_PROPERTIES,
+};
+
+pub const SBC_W_LSR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "SBC.W Rd, Rn, Rm, LSR #imm5 (Thumb-32, T2 shifted)",
+    encoding: Encoding {
+        base: 0x0010_EB60,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADC_SBC_RSB_W_LSL_OPERANDS,
+    setup: setup_adc_sbc_rsb_w_lsl,
+    execute: execute_thumb16,
+    properties: SBC_W_LSR_PROPERTIES,
+};
+
+pub const SBC_W_ASR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "SBC.W Rd, Rn, Rm, ASR #imm5 (Thumb-32, T2 shifted)",
+    encoding: Encoding {
+        base: 0x0020_EB60,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADC_SBC_RSB_W_LSL_OPERANDS,
+    setup: setup_adc_sbc_rsb_w_lsl,
+    execute: execute_thumb16,
+    properties: SBC_W_ASR_PROPERTIES,
+};
+
+pub const SBC_W_ROR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "SBC.W Rd, Rn, Rm, ROR #imm5 (Thumb-32, T2 shifted)",
+    encoding: Encoding {
+        base: 0x0030_EB60,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADC_SBC_RSB_W_LSL_OPERANDS,
+    setup: setup_adc_sbc_rsb_w_lsl,
+    execute: execute_thumb16,
+    properties: SBC_W_ROR_PROPERTIES,
+};
+
+pub const RSB_W_LSR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "RSB.W Rd, Rn, Rm, LSR #imm5 (Thumb-32, T1 shifted)",
+    encoding: Encoding {
+        base: 0x0010_EBC0,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADC_SBC_RSB_W_LSL_OPERANDS,
+    setup: setup_adc_sbc_rsb_w_lsl,
+    execute: execute_thumb16,
+    properties: RSB_W_LSR_PROPERTIES,
+};
+
+pub const RSB_W_ASR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "RSB.W Rd, Rn, Rm, ASR #imm5 (Thumb-32, T1 shifted)",
+    encoding: Encoding {
+        base: 0x0020_EBC0,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADC_SBC_RSB_W_LSL_OPERANDS,
+    setup: setup_adc_sbc_rsb_w_lsl,
+    execute: execute_thumb16,
+    properties: RSB_W_ASR_PROPERTIES,
+};
+
+pub const RSB_W_ROR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "RSB.W Rd, Rn, Rm, ROR #imm5 (Thumb-32, T1 shifted)",
+    encoding: Encoding {
+        base: 0x0030_EBC0,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADC_SBC_RSB_W_LSL_OPERANDS,
+    setup: setup_adc_sbc_rsb_w_lsl,
+    execute: execute_thumb16,
+    properties: RSB_W_ROR_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
