@@ -25,8 +25,8 @@ use essiun_core::isa_spec::spec_validator;
 use essiun_rp2350::cpu::state::CpuState;
 use essiun_rp2350::isa_spec::{
     ADC_IMM_W, ADC_IMM_W_ROT, ADC_W, ADCS, ADCS_IMM_W, ADCS_IMM_W_ROT, ADCS_W, ADD_IMM_W,
-    ADD_IMM_W_ROT, ADD_REG_HIGH, ADD_SP_IMM8, ADD_W, ADDS_IMM_W, ADDS_IMM_W_ROT, ADDS_IMM3,
-    ADDS_IMM8, ADDS_REG3, ADDS_W, ADDW, ADJUST_SP_ADD, ADJUST_SP_SUB, ADR, AND_IMM_W,
+    ADD_IMM_W_ROT, ADD_REG_HIGH, ADD_SP_IMM8, ADD_W, ADD_W_LSL, ADDS_IMM_W, ADDS_IMM_W_ROT,
+    ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ADDS_W, ADDW, ADJUST_SP_ADD, ADJUST_SP_SUB, ADR, AND_IMM_W,
     AND_IMM_W_ROT, AND_W, ANDS, ANDS_IMM_W, ANDS_IMM_W_ROT, ANDS_W, ASR_W_IMM, ASRS, ASRS_IMM5,
     ASRS_W_IMM, B_COND, B_COND_W, B_UNCOND, B_W, BFC, BFI, BIC_IMM_W, BIC_IMM_W_ROT, BIC_W, BICS,
     BICS_IMM_W, BICS_IMM_W_ROT, BICS_W, BL, BLX, BX, CBNZ, CBZ, CMN, CMN_IMM_W, CMN_IMM_W_ROT,
@@ -3355,4 +3355,16 @@ fn rp2350_rors_w_imm_spec_validates() {
 fn rp2350_rors_w_imm_runner_512_cases() {
     run_with(&RORS_W_IMM, RunConfig { cases: 512 }, init_rp2350_state)
         .expect("RORS_W_IMM should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_add_w_lsl_spec_validates() {
+    let errors = spec_validator::validate(&ADD_W_LSL);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_add_w_lsl_runner_512_cases() {
+    run_with(&ADD_W_LSL, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("ADD_W_LSL should pass 512 random iterations");
 }

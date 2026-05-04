@@ -24394,6 +24394,167 @@ pub const RORS_W_IMM: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: RORS_W_IMM_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 150 — ADD.W Rd, Rn, Rm, LSL #imm5 shifted-register (1 spec)
+// ---------------------------------------------------------------------------
+//
+// Companion to ADD_W (LSL #0, Step covering plain register form). Same
+// DataProcReg op4=1000 encoding with non-zero LSL shift applied to Rm.
+//
+// Encoding (T3, S=0, type=00 LSL):
+//   hw1 = 1110 1011 0000 Rn
+//   hw2 = 0 imm3 Rd imm2 00 Rm
+//
+// In u32 (hw2 << 16) | hw1:
+//   - Rn   at [3:0]
+//   - Rm   at [19:16]
+//   - imm5 split across [30:28] (imm3) and [23:22] (imm2)
+//   - type at [21:20] = 00 (LSL, baked into base)
+//   - Rd   at [27:24]
+//
+// Base: u32 = 0x0000_EB00.
+//
+// Operation: Rd = Rn + (Rm << imm5)
+// imm5 in 1..=31 (imm5=0 is the no-shift form covered by ADD_W).
+// S=0 → no flag updates.
+
+const ADD_W_LSL_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 16, width: 4 }],
+    },
+    OperandField {
+        name: "imm5",
+        bits: &[
+            BitRange { lsb: 28, width: 3 },
+            BitRange { lsb: 22, width: 2 },
+        ],
+    },
+];
+
+const ADD_W_LSL_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm5",
+        kind: OperandKind::Immediate { min: 1, max: 31 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_add_w_lsl(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    state.reg.r[rn] = ops[4] as u32;
+    state.reg.r[rm] = ops[5] as u32;
+}
+
+fn prop_add_w_lsl_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let expected = pre.reg.r[rn].wrapping_add(pre.reg.r[rm] << imm5);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ADD.W LSL Rd != Rn + (Rm << imm5) (wrapping)",
+        ))
+    }
+}
+
+fn prop_add_w_lsl_rn_rm_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    if rn != rd && post.reg.r[rn] != pre.reg.r[rn] {
+        return Err(PropFailure::new("ADD.W LSL must not modify Rn (Rd != Rn)"));
+    }
+    if rm != rd && post.reg.r[rm] != pre.reg.r[rm] {
+        return Err(PropFailure::new("ADD.W LSL must not modify Rm (Rd != Rm)"));
+    }
+    Ok(())
+}
+
+const ADD_W_LSL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rn + (Rm << imm5)",
+        check: PropertyCheck::Custom(prop_add_w_lsl_result),
+    },
+    Property {
+        name: "Rn / Rm unchanged (unless aliased to Rd)",
+        check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const ADD_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ADD.W Rd, Rn, Rm, LSL #imm5 (Thumb-32, T3 shifted register)",
+    encoding: Encoding {
+        base: 0x0000_EB00,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADD_W_LSL_OPERANDS,
+    setup: setup_add_w_lsl,
+    execute: execute_thumb16,
+    properties: ADD_W_LSL_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
