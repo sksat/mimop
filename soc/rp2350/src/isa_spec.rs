@@ -25481,6 +25481,133 @@ pub const CMN_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: CMN_W_LSL_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 156 — TST.W / TEQ.W with LSL #imm5 (2 specs)
+// ---------------------------------------------------------------------------
+//
+// Flag-only logical compare companions to AND/EOR.W LSL (Steps 151-152).
+// Same DataProcReg shape with S=1 and Rd=15 baked.
+//
+// Bases (S=1, Rd=15 in u32[27:24] = 0xF):
+//   TST.W (op4=0000): 0x0F00_EA10
+//   TEQ.W (op4=0100): 0x0F00_EA90
+//
+// Operations (imm5 in 1..=31, type=LSL):
+//   TST.W: result = Rn & (Rm << imm5)
+//   TEQ.W: result = Rn ^ (Rm << imm5)
+//
+// Flag updates:
+//   N = bit31(result), Z = (result == 0)
+//   C = (Rm >> (32 - imm5)) & 1   (LSL shifter carry_out)
+//   V unchanged
+
+fn prop_tst_w_lsl_full(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let imm5 = ops[2] as u32;
+    let shifted = pre.reg.r[rm] << imm5;
+    let result = pre.reg.r[rn] & shifted;
+    let exp_c = ((pre.reg.r[rm] >> (32 - imm5)) & 1) != 0;
+    if post.reg.apsr.n != ((result >> 31) != 0)
+        || post.reg.apsr.z != (result == 0)
+        || post.reg.apsr.c != exp_c
+    {
+        return Err(PropFailure::new(
+            "TST.W LSL NZC != bit31/==0/(Rm>>(32-imm5))",
+        ));
+    }
+    Ok(())
+}
+
+fn prop_teq_w_lsl_full(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let imm5 = ops[2] as u32;
+    let shifted = pre.reg.r[rm] << imm5;
+    let result = pre.reg.r[rn] ^ shifted;
+    let exp_c = ((pre.reg.r[rm] >> (32 - imm5)) & 1) != 0;
+    if post.reg.apsr.n != ((result >> 31) != 0)
+        || post.reg.apsr.z != (result == 0)
+        || post.reg.apsr.c != exp_c
+    {
+        return Err(PropFailure::new(
+            "TEQ.W LSL NZC != bit31/==0/(Rm>>(32-imm5))",
+        ));
+    }
+    Ok(())
+}
+
+const TST_W_LSL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "NZC == (bit31(Rn & (Rm<<imm5)), result==0, Rm[32-imm5])",
+        check: PropertyCheck::Custom(prop_tst_w_lsl_full),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rn unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "Rm unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 1 },
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const TEQ_W_LSL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "NZC == (bit31(Rn ^ (Rm<<imm5)), result==0, Rm[32-imm5])",
+        check: PropertyCheck::Custom(prop_teq_w_lsl_full),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rn unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "Rm unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 1 },
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const TST_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "TST.W Rn, Rm, LSL #imm5 (Thumb-32, T1 shifted register)",
+    encoding: Encoding {
+        base: 0x0F00_EA10,
+        width: 4,
+        operand_fields: CMP_CMN_W_LSL_FIELDS,
+    },
+    operands: CMP_CMN_W_LSL_OPERANDS,
+    setup: setup_cmp_cmn_w_lsl,
+    execute: execute_thumb16,
+    properties: TST_W_LSL_PROPERTIES,
+};
+
+pub const TEQ_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "TEQ.W Rn, Rm, LSL #imm5 (Thumb-32, T1 shifted register)",
+    encoding: Encoding {
+        base: 0x0F00_EA90,
+        width: 4,
+        operand_fields: CMP_CMN_W_LSL_FIELDS,
+    },
+    operands: CMP_CMN_W_LSL_OPERANDS,
+    setup: setup_cmp_cmn_w_lsl,
+    execute: execute_thumb16,
+    properties: TEQ_W_LSL_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;

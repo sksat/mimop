@@ -63,8 +63,8 @@ use essiun_rp2350::isa_spec::{
     STRH_POST_W, STRH_POST_W_BUS_PROPERTIES, STRH_PRE_W, STRH_PRE_W_BUS_PROPERTIES, STRH_REG,
     STRH_REG_BUS_PROPERTIES, STRH_REG_W, STRH_REG_W_BUS_PROPERTIES, STRH_W, STRH_W_BUS_PROPERTIES,
     SUB_IMM_W, SUB_IMM_W_ROT, SUB_W, SUB_W_LSL, SUBS_IMM_W, SUBS_IMM_W_ROT, SUBS_IMM3, SUBS_IMM8,
-    SUBS_REG3, SUBS_W, SUBW, SXTB, SXTH, TEQ_IMM_W, TEQ_IMM_W_ROT, TEQ_W, TST, TST_IMM_W,
-    TST_IMM_W_ROT, TST_W, UBFX, UDIV, UXTB, UXTH, WFE, WFI, YIELD,
+    SUBS_REG3, SUBS_W, SUBW, SXTB, SXTH, TEQ_IMM_W, TEQ_IMM_W_ROT, TEQ_W, TEQ_W_LSL, TST,
+    TST_IMM_W, TST_IMM_W_ROT, TST_W, TST_W_LSL, UBFX, UDIV, UXTB, UXTH, WFE, WFI, YIELD,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
@@ -3512,4 +3512,28 @@ fn rp2350_cmn_w_lsl_spec_validates() {
 fn rp2350_cmn_w_lsl_runner_512_cases() {
     run_with(&CMN_W_LSL, RunConfig { cases: 512 }, init_rp2350_state)
         .expect("CMN_W_LSL should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_tst_w_lsl_spec_validates() {
+    let errors = spec_validator::validate(&TST_W_LSL);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_tst_w_lsl_runner_512_cases() {
+    run_with(&TST_W_LSL, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("TST_W_LSL should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_teq_w_lsl_spec_validates() {
+    let errors = spec_validator::validate(&TEQ_W_LSL);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_teq_w_lsl_runner_512_cases() {
+    run_with(&TEQ_W_LSL, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("TEQ_W_LSL should pass 512 random iterations");
 }
