@@ -23732,6 +23732,152 @@ pub const LDRSH_NEG_POST_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: LDRSH_NEG_WB_W_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 147 — LSL.W Rd, Rm, #imm5 register-form shift (1 spec)
+// ---------------------------------------------------------------------------
+//
+// Thumb-32 LSL by immediate (DataProcReg op4=0010 with Rn=15, type=00,
+// imm5 in 1..=31). Same encoding base as MOV.W (Rn=15 baked) — only
+// imm3/imm2 carry a non-zero shift amount.
+//
+// Encoding (T2):
+//   hw1 = 1110 1010 0100 1111   = 0xEA4F (S=0, op4=0010, Rn=15)
+//   hw2 = 0 imm3 Rd imm2 00 Rm  (type=00 LSL)
+//
+// In u32 (hw2 << 16) | hw1:
+//   - Rd   at [27:24] (4 bits)
+//   - Rm   at [19:16] (4 bits)
+//   - imm3 at [30:28] (3 bits, high part of imm5)
+//   - imm2 at [23:22] (2 bits, low part of imm5)
+//   - type at [21:20] = 00 (LSL, baked into base)
+//
+// Base: u32 = 0x0000_EA4F.
+//
+// Operand `imm5` declared as a split field across [30:28] and [23:22]
+// so the framework concatenates the value MSB-first: imm5 = imm3:imm2.
+//
+// Operation:
+//   Rd = Rm << imm5
+// (S=0 → no flag updates.) imm5 restricted to 1..=31; imm5=0 is the
+// MOV (no-shift) form already covered by MOV_W.
+
+const LSL_W_IMM_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 16, width: 4 }],
+    },
+    OperandField {
+        name: "imm5",
+        bits: &[
+            BitRange { lsb: 28, width: 3 },
+            BitRange { lsb: 22, width: 2 },
+        ],
+    },
+];
+
+const LSL_W_IMM_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm5",
+        kind: OperandKind::Immediate { min: 1, max: 31 },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_lsl_w_imm(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rm = ops[1] as usize;
+    state.reg.r[rm] = ops[3] as u32;
+}
+
+fn prop_lsl_w_imm_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let imm5 = ops[2] as u32;
+    let expected = pre.reg.r[rm] << imm5;
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("LSL.W imm Rd != Rm << imm5"))
+    }
+}
+
+fn prop_lsl_w_imm_rm_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rm = ops[1] as usize;
+    if rd == rm {
+        return Ok(());
+    }
+    if post.reg.r[rm] == pre.reg.r[rm] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("LSL.W imm must not modify Rm (Rd != Rm)"))
+    }
+}
+
+const LSL_W_IMM_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rm << imm5",
+        check: PropertyCheck::Custom(prop_lsl_w_imm_result),
+    },
+    Property {
+        name: "Rm unchanged (unless Rd == Rm)",
+        check: PropertyCheck::Custom(prop_lsl_w_imm_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const LSL_W_IMM: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LSL.W Rd, Rm, #imm5 (Thumb-32, T2 shift-by-immediate)",
+    encoding: Encoding {
+        base: 0x0000_EA4F,
+        width: 4,
+        operand_fields: LSL_W_IMM_FIELDS,
+    },
+    operands: LSL_W_IMM_OPERANDS,
+    setup: setup_lsl_w_imm,
+    execute: execute_thumb16,
+    properties: LSL_W_IMM_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
