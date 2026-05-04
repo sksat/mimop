@@ -26617,6 +26617,196 @@ pub const SUB_W_ROR: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: SUB_W_ROR_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 163 — AND.W with LSR/ASR/ROR #imm5 shifts (3 specs)
+// ---------------------------------------------------------------------------
+//
+// Companions to AND_W_LSL (Step 151). Same DataProcReg shape with
+// op4 = 0000 (AND).
+//
+// Bases:
+//   AND.W LSR: 0x0010_EA00
+//   AND.W ASR: 0x0020_EA00
+//   AND.W ROR: 0x0030_EA00
+//
+// Operations (S=0, imm5 in 1..=31):
+//   AND.W LSR: Rd = Rn & (Rm >> imm5)
+//   AND.W ASR: Rd = Rn & (((Rm as i32) >> imm5) as u32)
+//   AND.W ROR: Rd = Rn & ROR(Rm, imm5)
+
+fn prop_and_w_lsr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let expected = pre.reg.r[rn] & (pre.reg.r[rm] >> imm5);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AND.W LSR Rd != Rn & (Rm >> imm5)"))
+    }
+}
+
+fn prop_and_w_asr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let asr_val = ((pre.reg.r[rm] as i32) >> imm5) as u32;
+    let expected = pre.reg.r[rn] & asr_val;
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "AND.W ASR Rd != Rn & ((Rm as i32) >> imm5)",
+        ))
+    }
+}
+
+fn prop_and_w_ror_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let expected = pre.reg.r[rn] & pre.reg.r[rm].rotate_right(imm5);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AND.W ROR Rd != Rn & ROR(Rm, imm5)"))
+    }
+}
+
+const AND_W_LSR_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rn & (Rm >> imm5)",
+        check: PropertyCheck::Custom(prop_and_w_lsr_result),
+    },
+    Property {
+        name: "Rn / Rm unchanged (unless aliased to Rd)",
+        check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const AND_W_ASR_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rn & ((Rm as i32) >> imm5)",
+        check: PropertyCheck::Custom(prop_and_w_asr_result),
+    },
+    Property {
+        name: "Rn / Rm unchanged (unless aliased to Rd)",
+        check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const AND_W_ROR_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rn & ROR(Rm, imm5)",
+        check: PropertyCheck::Custom(prop_and_w_ror_result),
+    },
+    Property {
+        name: "Rn / Rm unchanged (unless aliased to Rd)",
+        check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const AND_W_LSR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "AND.W Rd, Rn, Rm, LSR #imm5 (Thumb-32, T2 shifted)",
+    encoding: Encoding {
+        base: 0x0010_EA00,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADD_W_LSL_OPERANDS,
+    setup: setup_add_w_lsl,
+    execute: execute_thumb16,
+    properties: AND_W_LSR_PROPERTIES,
+};
+
+pub const AND_W_ASR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "AND.W Rd, Rn, Rm, ASR #imm5 (Thumb-32, T2 shifted)",
+    encoding: Encoding {
+        base: 0x0020_EA00,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADD_W_LSL_OPERANDS,
+    setup: setup_add_w_lsl,
+    execute: execute_thumb16,
+    properties: AND_W_ASR_PROPERTIES,
+};
+
+pub const AND_W_ROR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "AND.W Rd, Rn, Rm, ROR #imm5 (Thumb-32, T2 shifted)",
+    encoding: Encoding {
+        base: 0x0030_EA00,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADD_W_LSL_OPERANDS,
+    setup: setup_add_w_lsl,
+    execute: execute_thumb16,
+    properties: AND_W_ROR_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
