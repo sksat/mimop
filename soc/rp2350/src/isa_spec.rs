@@ -14238,6 +14238,104 @@ pub const TEQ_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: TEQ_W_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 115 — PLI imm T3 preload-instruction hint (M33-only)
+// ---------------------------------------------------------------------------
+//
+// Companion to Step 86's PLD imm T3. PLI is the "Preload Instruction"
+// hint — like PLD but with S = 1 in the encoding. The decoder maps
+// both to DecodedInsn::PreloadHint, so the executor treats them
+// identically as no-ops. The spec confirms the runner can drive the
+// PLI encoding through fetch+decode+execute without disturbing
+// architectural state.
+//
+// Encoding (T3):
+//   hw1 = 1111 1001 0001 Rn   (S=1, U=1, size=00, L=1)
+//   hw2 = 1111 imm12          (Rt=15 baked in, encoding the hint)
+//
+// In u32: Rn at [3:0], imm12 at [27:16], Rt=15 baked at u32 [31:28].
+// Base: 0xF000_F990.
+
+const PLI_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "imm12",
+        bits: &[BitRange { lsb: 16, width: 12 }],
+    },
+];
+
+const PLI_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm12",
+        kind: OperandKind::Immediate { min: 0, max: 0xFFF },
+    },
+];
+
+fn setup_pli(_state: &mut CpuState, _bus: &mut MockBus, _ops: &[u64]) {}
+
+fn prop_pli_no_state_change(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if pre.reg.r != post.reg.r {
+        return Err(PropFailure::new("PLI must not modify any GPR"));
+    }
+    if pre.reg.sp_main != post.reg.sp_main || pre.reg.sp_process != post.reg.sp_process {
+        return Err(PropFailure::new("PLI must not modify SP (either bank)"));
+    }
+    if pre.reg.lr != post.reg.lr {
+        return Err(PropFailure::new("PLI must not modify LR"));
+    }
+    Ok(())
+}
+
+const PLI_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "all GPRs/SP/LR unchanged (PLI is a hint)",
+        check: PropertyCheck::Custom(prop_pli_no_state_change),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const PLI_IMM: InstructionSpec<CpuState> = InstructionSpec {
+    name: "PLI [Rn, #imm12] (Thumb-2, T3)",
+    encoding: Encoding {
+        base: 0xF000_F990,
+        width: 4,
+        operand_fields: PLI_FIELDS,
+    },
+    operands: PLI_OPERANDS,
+    setup: setup_pli,
+    execute: execute_thumb16,
+    properties: PLI_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
