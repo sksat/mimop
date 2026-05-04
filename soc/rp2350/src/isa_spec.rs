@@ -16454,6 +16454,390 @@ pub const LDRSH_NEG_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: LDRSH_NEG_W_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 125 — STR.W / STRB.W / STRH.W T4 negative-offset (3 specs)
+// ---------------------------------------------------------------------------
+//
+// Store-side mirror of the T4 negative-offset load family
+// (LDR/LDRB/LDRH, Steps 122-123). Same hw1 shape with L=0 (store).
+//
+// Encoding (T4 store, S=0, U=0, P=1, W=0):
+//   hw1 = 1111 1000 0 0 size 0 Rn   (S=0, U=0, size, L=0)
+//   hw2 = Rt 1 1 0 0 imm8           (bit 11=1, P=1, U=0, W=0)
+//
+// Bases (u32 = (hw2 << 16) | hw1):
+//   STR.W  (size=10, word):     0x0C00_F840
+//   STRB.W (size=00, byte):     0x0C00_F800
+//   STRH.W (size=01, halfword): 0x0C00_F820
+//
+// Operations (Rn unchanged, no writeback):
+//   STR.W:  memory_word[Rn - imm8] = Rt           (imm8 word-aligned)
+//   STRB.W: memory_byte[Rn - imm8] = Rt[7:0]
+//   STRH.W: memory_halfword[Rn - imm8] = Rt[15:0] (imm8 halfword-aligned)
+// PC += 4. No flag updates.
+
+// ===== STR.W T4 negative offset =====
+
+const STR_NEG_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rt",
+        bits: &[BitRange { lsb: 28, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    // imm8_word at u32[23:18]: imm8 = imm8_word * 4 (word alignment).
+    OperandField {
+        name: "imm8_word",
+        bits: &[BitRange { lsb: 18, width: 6 }],
+    },
+];
+
+const STR_NEG_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rt",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm8_word",
+        kind: OperandKind::Immediate { min: 0, max: 63 },
+    },
+    OperandDef {
+        name: "init_Rt",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+const STR_NEG_W_RN_BASE_OFFSET: u32 = 0x1000;
+
+fn setup_str_neg_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let init_rt = ops[3] as u32;
+    state.reg.r[rt] = init_rt;
+    let rn_base = state.reg.pc.wrapping_add(STR_NEG_W_RN_BASE_OFFSET);
+    state.reg.r[rn] = rn_base;
+}
+
+fn prop_str_neg_w_mem_written(
+    pre: &CpuState,
+    _post: &CpuState,
+    post_bus: &MockBus,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let imm8 = (ops[2] as u32) * 4;
+    let rn_base = pre.reg.r[rn];
+    let addr = rn_base.wrapping_sub(imm8);
+    let expected = pre.reg.r[rt];
+    let actual = post_bus.peek_u32(addr);
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("STR.W (neg) memory_word[Rn - imm8] != Rt"))
+    }
+}
+
+const STR_NEG_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt unchanged",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "Rn unchanged",
+        check: PropertyCheck::RegUnchanged { reg_op: 1 },
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const STR_NEG_W_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
+    name: "memory_word[Rn - imm8] == Rt",
+    check: prop_str_neg_w_mem_written,
+}];
+
+pub const STR_NEG_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "STR.W Rt, [Rn, #-imm8] (Thumb-32, T4 negative offset)",
+    encoding: Encoding {
+        base: 0x0C00_F840,
+        width: 4,
+        operand_fields: STR_NEG_W_FIELDS,
+    },
+    operands: STR_NEG_W_OPERANDS,
+    setup: setup_str_neg_w,
+    execute: execute_thumb16,
+    properties: STR_NEG_W_PROPERTIES,
+};
+
+// ===== STRB.W T4 negative offset =====
+
+const STRB_NEG_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rt",
+        bits: &[BitRange { lsb: 28, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "imm8",
+        bits: &[BitRange { lsb: 16, width: 8 }],
+    },
+];
+
+const STRB_NEG_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rt",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm8",
+        kind: OperandKind::Immediate { min: 0, max: 255 },
+    },
+    OperandDef {
+        name: "init_Rt",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+const STRB_NEG_W_RN_BASE_OFFSET: u32 = 0x1000;
+
+fn setup_strb_neg_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let init_rt = ops[3] as u32;
+    state.reg.r[rt] = init_rt;
+    let rn_base = state.reg.pc.wrapping_add(STRB_NEG_W_RN_BASE_OFFSET);
+    state.reg.r[rn] = rn_base;
+}
+
+fn prop_strb_neg_w_mem_written(
+    pre: &CpuState,
+    _post: &CpuState,
+    post_bus: &MockBus,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let imm8 = ops[2] as u32;
+    let rn_base = pre.reg.r[rn];
+    let addr = rn_base.wrapping_sub(imm8);
+    let expected = pre.reg.r[rt] as u8;
+    let actual = post_bus.peek_u8(addr);
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "STRB.W (neg) memory_byte[Rn - imm8] != Rt[7:0]",
+        ))
+    }
+}
+
+const STRB_NEG_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt unchanged",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "Rn unchanged",
+        check: PropertyCheck::RegUnchanged { reg_op: 1 },
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const STRB_NEG_W_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
+    name: "memory_byte[Rn - imm8] == Rt[7:0]",
+    check: prop_strb_neg_w_mem_written,
+}];
+
+pub const STRB_NEG_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "STRB.W Rt, [Rn, #-imm8] (Thumb-32, T4 negative offset)",
+    encoding: Encoding {
+        base: 0x0C00_F800,
+        width: 4,
+        operand_fields: STRB_NEG_W_FIELDS,
+    },
+    operands: STRB_NEG_W_OPERANDS,
+    setup: setup_strb_neg_w,
+    execute: execute_thumb16,
+    properties: STRB_NEG_W_PROPERTIES,
+};
+
+// ===== STRH.W T4 negative offset =====
+
+const STRH_NEG_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rt",
+        bits: &[BitRange { lsb: 28, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    // imm8_half at u32[23:17]: imm8 = imm8_half * 2 (halfword alignment).
+    OperandField {
+        name: "imm8_half",
+        bits: &[BitRange { lsb: 17, width: 7 }],
+    },
+];
+
+const STRH_NEG_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rt",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm8_half",
+        kind: OperandKind::Immediate { min: 0, max: 127 },
+    },
+    OperandDef {
+        name: "init_Rt",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+const STRH_NEG_W_RN_BASE_OFFSET: u32 = 0x1000;
+
+fn setup_strh_neg_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let init_rt = ops[3] as u32;
+    state.reg.r[rt] = init_rt;
+    let rn_base = state.reg.pc.wrapping_add(STRH_NEG_W_RN_BASE_OFFSET);
+    state.reg.r[rn] = rn_base;
+}
+
+fn prop_strh_neg_w_mem_written(
+    pre: &CpuState,
+    _post: &CpuState,
+    post_bus: &MockBus,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let imm8 = (ops[2] as u32) * 2;
+    let rn_base = pre.reg.r[rn];
+    let addr = rn_base.wrapping_sub(imm8);
+    let expected = pre.reg.r[rt] as u16;
+    let actual = post_bus.peek_u16(addr);
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "STRH.W (neg) memory_halfword[Rn - imm8] != Rt[15:0]",
+        ))
+    }
+}
+
+const STRH_NEG_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt unchanged",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "Rn unchanged",
+        check: PropertyCheck::RegUnchanged { reg_op: 1 },
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const STRH_NEG_W_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
+    name: "memory_halfword[Rn - imm8] == Rt[15:0]",
+    check: prop_strh_neg_w_mem_written,
+}];
+
+pub const STRH_NEG_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "STRH.W Rt, [Rn, #-imm8] (Thumb-32, T4 negative offset)",
+    encoding: Encoding {
+        base: 0x0C00_F820,
+        width: 4,
+        operand_fields: STRH_NEG_W_FIELDS,
+    },
+    operands: STRH_NEG_W_OPERANDS,
+    setup: setup_strh_neg_w,
+    execute: execute_thumb16,
+    properties: STRH_NEG_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;

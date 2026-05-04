@@ -37,12 +37,13 @@ use essiun_rp2350::isa_spec::{
     MVN_IMM_W, MVN_W, MVNS, NOP, ORN_W, ORR_IMM_W, ORR_W, ORRS, ORRS_W, PLD_IMM, PLI_IMM, POP,
     POP_PC, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS,
     RSB_IMM_W, RSB_W, RSBS, SBC_IMM_W, SBC_W, SBCS, SBFX, SDIV, SEV, STM, STM_BUS_PROPERTIES,
-    STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES, STR_SP_IMM8,
-    STR_SP_IMM8_BUS_PROPERTIES, STR_W, STR_W_BUS_PROPERTIES, STRB_IMM5, STRB_IMM5_BUS_PROPERTIES,
-    STRB_REG, STRB_REG_BUS_PROPERTIES, STRB_W, STRB_W_BUS_PROPERTIES, STRH_IMM5,
-    STRH_IMM5_BUS_PROPERTIES, STRH_REG, STRH_REG_BUS_PROPERTIES, STRH_W, STRH_W_BUS_PROPERTIES,
-    SUB_IMM_W, SUB_W, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SUBS_W, SUBW, SXTB, SXTH, TEQ_IMM_W, TEQ_W,
-    TST, TST_IMM_W, TST_W, UBFX, UDIV, UXTB, UXTH, WFE, WFI, YIELD,
+    STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_NEG_W, STR_NEG_W_BUS_PROPERTIES, STR_REG,
+    STR_REG_BUS_PROPERTIES, STR_SP_IMM8, STR_SP_IMM8_BUS_PROPERTIES, STR_W, STR_W_BUS_PROPERTIES,
+    STRB_IMM5, STRB_IMM5_BUS_PROPERTIES, STRB_NEG_W, STRB_NEG_W_BUS_PROPERTIES, STRB_REG,
+    STRB_REG_BUS_PROPERTIES, STRB_W, STRB_W_BUS_PROPERTIES, STRH_IMM5, STRH_IMM5_BUS_PROPERTIES,
+    STRH_NEG_W, STRH_NEG_W_BUS_PROPERTIES, STRH_REG, STRH_REG_BUS_PROPERTIES, STRH_W,
+    STRH_W_BUS_PROPERTIES, SUB_IMM_W, SUB_W, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SUBS_W, SUBW, SXTB,
+    SXTH, TEQ_IMM_W, TEQ_W, TST, TST_IMM_W, TST_W, UBFX, UDIV, UXTB, UXTH, WFE, WFI, YIELD,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
@@ -2080,4 +2081,55 @@ fn rp2350_ldrsh_neg_w_spec_validates() {
 fn rp2350_ldrsh_neg_w_runner_256_cases() {
     run_with(&LDRSH_NEG_W, RunConfig { cases: 256 }, init_rp2350_state)
         .expect("LDRSH_NEG_W should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_str_neg_w_spec_validates() {
+    let errors = spec_validator::validate(&STR_NEG_W);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_str_neg_w_runner_256_cases() {
+    run_with_bus(
+        &STR_NEG_W,
+        STR_NEG_W_BUS_PROPERTIES,
+        RunConfig { cases: 256 },
+        init_rp2350_state,
+    )
+    .expect("STR_NEG_W should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_strb_neg_w_spec_validates() {
+    let errors = spec_validator::validate(&STRB_NEG_W);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_strb_neg_w_runner_256_cases() {
+    run_with_bus(
+        &STRB_NEG_W,
+        STRB_NEG_W_BUS_PROPERTIES,
+        RunConfig { cases: 256 },
+        init_rp2350_state,
+    )
+    .expect("STRB_NEG_W should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_strh_neg_w_spec_validates() {
+    let errors = spec_validator::validate(&STRH_NEG_W);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_strh_neg_w_runner_256_cases() {
+    run_with_bus(
+        &STRH_NEG_W,
+        STRH_NEG_W_BUS_PROPERTIES,
+        RunConfig { cases: 256 },
+        init_rp2350_state,
+    )
+    .expect("STRH_NEG_W should pass 256 random iterations");
 }
