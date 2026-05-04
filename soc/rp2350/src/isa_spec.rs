@@ -24872,6 +24872,247 @@ pub const BIC_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: BIC_W_LSL_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 153 — ADC/SBC/RSB.W with LSL #imm5 (3 specs)
+// ---------------------------------------------------------------------------
+//
+// Carry-aware companions to Step 150-152. Same DataProcReg shape with
+// op4 selecting the operation:
+//
+//   op4 = 1010 (ADC):  base 0x0000_EB40
+//   op4 = 1011 (SBC):  base 0x0000_EB60
+//   op4 = 1110 (RSB):  base 0x0000_EBC0
+//
+// Operations (S=0, imm5 in 1..=31):
+//   ADC.W: Rd = AddWithCarry(Rn, Rm << imm5, pre.C)
+//   SBC.W: Rd = AddWithCarry(Rn, !(Rm << imm5), pre.C)
+//   RSB.W: Rd = (Rm << imm5) - Rn  (= AddWithCarry(!Rn, Rm << imm5, true))
+//
+// Operands include init_C for ADC/SBC (RSB ignores it; carry_in is
+// fixed true).
+
+const ADC_SBC_RSB_W_LSL_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm5",
+        kind: OperandKind::Immediate { min: 1, max: 31 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_C",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+];
+
+fn setup_adc_sbc_rsb_w_lsl(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    state.reg.r[rn] = ops[4] as u32;
+    state.reg.r[rm] = ops[5] as u32;
+    state.reg.apsr.c = ops[6] != 0;
+}
+
+fn prop_adc_w_lsl_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let shifted = pre.reg.r[rm] << imm5;
+    let (expected, _, _) = add_with_carry_u32(pre.reg.r[rn], shifted, pre.reg.apsr.c);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ADC.W LSL Rd != AddWithCarry(Rn, Rm<<imm5, pre.C)",
+        ))
+    }
+}
+
+fn prop_sbc_w_lsl_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let shifted = pre.reg.r[rm] << imm5;
+    let (expected, _, _) = add_with_carry_u32(pre.reg.r[rn], !shifted, pre.reg.apsr.c);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "SBC.W LSL Rd != AddWithCarry(Rn, !(Rm<<imm5), pre.C)",
+        ))
+    }
+}
+
+fn prop_rsb_w_lsl_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let shifted = pre.reg.r[rm] << imm5;
+    let expected = shifted.wrapping_sub(pre.reg.r[rn]);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("RSB.W LSL Rd != (Rm << imm5) - Rn"))
+    }
+}
+
+const ADC_W_LSL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == AddWithCarry(Rn, Rm << imm5, pre.C)",
+        check: PropertyCheck::Custom(prop_adc_w_lsl_result),
+    },
+    Property {
+        name: "Rn / Rm unchanged (unless aliased to Rd)",
+        check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const SBC_W_LSL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == AddWithCarry(Rn, !(Rm << imm5), pre.C)",
+        check: PropertyCheck::Custom(prop_sbc_w_lsl_result),
+    },
+    Property {
+        name: "Rn / Rm unchanged (unless aliased to Rd)",
+        check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const RSB_W_LSL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == (Rm << imm5) - Rn (wrapping)",
+        check: PropertyCheck::Custom(prop_rsb_w_lsl_result),
+    },
+    Property {
+        name: "Rn / Rm unchanged (unless aliased to Rd)",
+        check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const ADC_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ADC.W Rd, Rn, Rm, LSL #imm5 (Thumb-32, T1 shifted register)",
+    encoding: Encoding {
+        base: 0x0000_EB40,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADC_SBC_RSB_W_LSL_OPERANDS,
+    setup: setup_adc_sbc_rsb_w_lsl,
+    execute: execute_thumb16,
+    properties: ADC_W_LSL_PROPERTIES,
+};
+
+pub const SBC_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "SBC.W Rd, Rn, Rm, LSL #imm5 (Thumb-32, T2 shifted register)",
+    encoding: Encoding {
+        base: 0x0000_EB60,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADC_SBC_RSB_W_LSL_OPERANDS,
+    setup: setup_adc_sbc_rsb_w_lsl,
+    execute: execute_thumb16,
+    properties: SBC_W_LSL_PROPERTIES,
+};
+
+pub const RSB_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "RSB.W Rd, Rn, Rm, LSL #imm5 (Thumb-32, T1 shifted register)",
+    encoding: Encoding {
+        base: 0x0000_EBC0,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADC_SBC_RSB_W_LSL_OPERANDS,
+    setup: setup_adc_sbc_rsb_w_lsl,
+    execute: execute_thumb16,
+    properties: RSB_W_LSL_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
