@@ -1,0 +1,353 @@
+//! Instruction encoding matcher derived from `InstructionSpec` data.
+//!
+//! Phase S-2 "level 1" auto-decoder: build an encoding-only mapping from
+//! a raw instruction word to the matching `InstructionSpec`, using only
+//! the spec's `encoding` and (optionally) a side-car `match_guard`
+//! predicate over the extracted operand values.
+//!
+//! Scope (intentionally narrow):
+//! - We only do *matching* and *operand extraction* — not dispatch,
+//!   not execution. The hand-written `decode.rs` stays as the canonical
+//!   semantics path; the matcher exists to *validate* that the spec set
+//!   partitions encoding space consistently with the decoder.
+//!
+//! Why `MatchEntry<S>` instead of adding a field to `InstructionSpec`:
+//! - 400+ existing specs would need migration if we changed the struct.
+//! - `match_guard` is metadata only relevant to matcher consumers; it
+//!   does not change runtime execution or proptest behaviour.
+//!
+//! ```ignore
+//! use essiun_core::isa_spec::matcher::{match_entry, MatchEntry, match_word, validate_match_set};
+//!
+//! const SPECS: &[MatchEntry<CpuState>] = &[
+//!     match_entry(&LSL_W_IMM),
+//!     match_entry(&MOV_W),                  // base-shape conflict with LSL_W_IMM
+//!     // …
+//! ];
+//!
+//! let errors = validate_match_set(SPECS);
+//! assert!(errors.is_empty(), "{:?}", errors);
+//!
+//! if let Some(matched) = match_word(0x0010_EA4F, SPECS) { … }
+//! ```
+
+use crate::isa_spec::{BitRange, InstructionSpec, OperandField};
+
+/// Acceptance predicate over extracted operand values.
+///
+/// The matcher first checks `(word & spec.mask) == spec.pattern`, then —
+/// if the spec has a `match_guard` — calls it with the operand values
+/// extracted from the encoding. The guard returns `true` to accept the
+/// match and `false` to reject (the matcher then continues searching).
+///
+/// Used to disambiguate specs that share a base + field layout but
+/// partition encoding space by operand domain (e.g., `CMP_IMM_W` with
+/// `imm12: 0..=0x3FF` vs `CMP_IMM_W_ROT` with `imm12: 0x400..=0xFFF`).
+pub type MatchGuardFn = fn(operands: &[u64]) -> bool;
+
+/// A spec paired with optional matcher metadata.
+///
+/// Construct via [`match_entry`] for guard-less specs or [`match_entry_with_guard`]
+/// for specs that share encoding shape with siblings.
+pub struct MatchEntry<S: 'static> {
+    pub spec: &'static InstructionSpec<S>,
+    pub guard: Option<MatchGuardFn>,
+}
+
+/// Construct a `MatchEntry` with no encoding guard.
+pub const fn match_entry<S: 'static>(spec: &'static InstructionSpec<S>) -> MatchEntry<S> {
+    MatchEntry { spec, guard: None }
+}
+
+/// Construct a `MatchEntry` with an encoding-acceptance guard.
+pub const fn match_entry_with_guard<S: 'static>(
+    spec: &'static InstructionSpec<S>,
+    guard: MatchGuardFn,
+) -> MatchEntry<S> {
+    MatchEntry {
+        spec,
+        guard: Some(guard),
+    }
+}
+
+/// Result of a successful encoding match.
+pub struct MatchResult<'a, S: 'static> {
+    pub spec: &'static InstructionSpec<S>,
+    /// Operand values extracted from the encoded `word`, in
+    /// `spec.encoding.operand_fields` order. Length equals the field count
+    /// (env-only operands at indices >= encoded count are not produced
+    /// here — those are runner-side concerns).
+    pub operand_values: [u64; MAX_ENCODED_OPERANDS],
+    pub operand_count: usize,
+    pub _marker: core::marker::PhantomData<&'a ()>,
+}
+
+/// Maximum number of *encoded* operand fields any spec uses.
+///
+/// Set conservatively. If a future spec exceeds this, lift the cap or
+/// switch the result to a small heap allocation.
+pub const MAX_ENCODED_OPERANDS: usize = 8;
+
+// ---------------------------------------------------------------------------
+// Encoding mask / pattern derivation
+// ---------------------------------------------------------------------------
+
+/// Computed encoding mask and pattern for a spec.
+///
+/// Cached lazily by callers (the matcher recomputes per call for
+/// simplicity; partition validators may memoize).
+#[derive(Debug, Clone, Copy)]
+pub struct EncodingMaskPattern {
+    /// Total instruction width in bytes (2 or 4).
+    pub width: u8,
+    /// Bits that the matcher treats as fixed (= base bits the spec asserts).
+    pub mask: u32,
+    /// Required value when masked: `pattern == base & mask`.
+    pub pattern: u32,
+}
+
+impl EncodingMaskPattern {
+    /// Derive the matcher mask/pattern from an encoding descriptor.
+    ///
+    /// `mask` is the bit-complement of the union of all variable-operand
+    /// bit ranges, intersected with the encoding's full-width mask
+    /// (`(1u32 << (width*8)) - 1`, or `u32::MAX` for width=4).
+    pub fn from_encoding(encoding: &crate::isa_spec::Encoding) -> Self {
+        let total_bits = (encoding.width as u32) * 8;
+        let width_mask: u32 = if total_bits >= 32 {
+            u32::MAX
+        } else {
+            (1u32 << total_bits) - 1
+        };
+
+        let mut variable_bits: u32 = 0;
+        for field in encoding.operand_fields {
+            for range in field.bits {
+                variable_bits |= bit_range_mask(range);
+            }
+        }
+
+        let mask = width_mask & !variable_bits;
+        let pattern = encoding.base & mask;
+        Self {
+            width: encoding.width,
+            mask,
+            pattern,
+        }
+    }
+}
+
+#[inline]
+fn bit_range_mask(range: &BitRange) -> u32 {
+    let lsb = range.lsb as u32;
+    let width = range.width as u32;
+    if width == 0 {
+        return 0;
+    }
+    let span: u32 = if width >= 32 {
+        u32::MAX
+    } else {
+        (1u32 << width) - 1
+    };
+    span << lsb
+}
+
+// ---------------------------------------------------------------------------
+// Operand extraction
+// ---------------------------------------------------------------------------
+
+/// Extract operand values from an encoded `word` per the spec's
+/// `operand_fields`. Each field's bit ranges are concatenated MSB-first
+/// (matching the assembler used by the proptest runner).
+fn extract_operands(
+    word: u32,
+    operand_fields: &[OperandField],
+    out: &mut [u64; MAX_ENCODED_OPERANDS],
+) -> usize {
+    let n = operand_fields.len().min(MAX_ENCODED_OPERANDS);
+    for (i, field) in operand_fields.iter().take(n).enumerate() {
+        let mut value: u64 = 0;
+        // MSB-first concatenation: first range contributes the highest bits.
+        for range in field.bits {
+            let lsb = range.lsb as u32;
+            let width = range.width as u32;
+            let chunk_mask: u32 = if width >= 32 {
+                u32::MAX
+            } else {
+                (1u32 << width) - 1
+            };
+            let chunk = (word >> lsb) & chunk_mask;
+            value = (value << width) | (chunk as u64);
+        }
+        out[i] = value;
+    }
+    n
+}
+
+// ---------------------------------------------------------------------------
+// Matching
+// ---------------------------------------------------------------------------
+
+/// Match a single instruction word against a spec set.
+///
+/// Returns the most-specific spec whose mask/pattern accepts `word` and
+/// whose `guard` (if any) accepts the extracted operand values.
+///
+/// "Most specific" = highest popcount of fixed-bit mask, tie-broken by
+/// the order the spec appears in the slice (so ambiguities are caller-
+/// detected via [`validate_match_set`] before matching).
+pub fn match_word<'a, S: 'static>(
+    word: u32,
+    specs: &'a [MatchEntry<S>],
+) -> Option<MatchResult<'a, S>> {
+    let mut best: Option<(usize, u32, MatchResult<S>)> = None;
+
+    for entry in specs {
+        let mp = EncodingMaskPattern::from_encoding(&entry.spec.encoding);
+        // Width gate: width=2 spec only matches if word fits in 16 bits;
+        // width=4 spec uses the full 32-bit word.
+        if mp.width == 2 && (word >> 16) != 0 {
+            continue;
+        }
+        if (word & mp.mask) != mp.pattern {
+            continue;
+        }
+        let mut operand_values = [0u64; MAX_ENCODED_OPERANDS];
+        let operand_count = extract_operands(
+            word,
+            entry.spec.encoding.operand_fields,
+            &mut operand_values,
+        );
+
+        if let Some(guard) = entry.guard
+            && !guard(&operand_values[..operand_count])
+        {
+            continue;
+        }
+
+        let specificity = mp.mask.count_ones();
+
+        let candidate = MatchResult {
+            spec: entry.spec,
+            operand_values,
+            operand_count,
+            _marker: core::marker::PhantomData,
+        };
+
+        match &best {
+            None => best = Some((0, specificity, candidate)),
+            Some((_, best_spec, _)) => {
+                if specificity > *best_spec {
+                    best = Some((0, specificity, candidate));
+                }
+            }
+        }
+    }
+
+    best.map(|(_, _, res)| res)
+}
+
+// ---------------------------------------------------------------------------
+// Match-set validation
+// ---------------------------------------------------------------------------
+
+/// A pair of specs whose mask/pattern + guard combination cannot be
+/// disambiguated by the matcher (i.e., would both accept some word).
+#[derive(Debug)]
+pub struct AmbiguousPair {
+    pub a_index: usize,
+    pub a_name: &'static str,
+    pub b_index: usize,
+    pub b_name: &'static str,
+    pub message: &'static str,
+}
+
+/// Validate that the spec set partitions encoding space without
+/// matcher-visible ambiguity.
+///
+/// Returns errors for spec pairs where:
+/// - both have the same mask + pattern (overlapping fixed bits)
+/// - **and** neither has a guard, or one's guard always accepts the
+///   inputs the other would also accept (we approximate this by:
+///   "if both have guards, accept; if exactly one has a guard, error").
+///
+/// This is a conservative check — guard logic is opaque to us, so we
+/// trust that two guarded specs with identical masks have been written
+/// to be mutually exclusive. The caller's encoding-round-trip tests are
+/// the authoritative check that guards are actually correct.
+pub fn validate_match_set<S: 'static>(specs: &[MatchEntry<S>]) -> Vec<AmbiguousPair> {
+    let mut errors = Vec::new();
+    let mps: Vec<EncodingMaskPattern> = specs
+        .iter()
+        .map(|e| EncodingMaskPattern::from_encoding(&e.spec.encoding))
+        .collect();
+
+    for i in 0..specs.len() {
+        for j in (i + 1)..specs.len() {
+            let mp_i = mps[i];
+            let mp_j = mps[j];
+            if mp_i.width != mp_j.width {
+                continue;
+            }
+
+            // Detect mask/pattern collision: words that satisfy both
+            // (word & mask_i == pattern_i) and (word & mask_j == pattern_j).
+            // Equivalent: (pattern_i & mask_j) == (pattern_j & mask_i)
+            // when restricted to the intersection of the masks.
+            let common = mp_i.mask & mp_j.mask;
+            if (mp_i.pattern & common) != (mp_j.pattern & common) {
+                continue; // No word can satisfy both.
+            }
+
+            let g_i = specs[i].guard.is_some();
+            let g_j = specs[j].guard.is_some();
+
+            // Subset relationship between masks. If one mask is a strict
+            // superset of the other, the more-specific spec's `match_word`
+            // specificity tie-break (popcount of mask) always wins for the
+            // subset region, so the pair is unambiguous regardless of
+            // guards.
+            let mask_i_in_j = (mp_i.mask & mp_j.mask) == mp_j.mask; // j ⊆ i
+            let mask_j_in_i = (mp_i.mask & mp_j.mask) == mp_i.mask; // i ⊆ j
+            let strict_subset = (mask_i_in_j && !mask_j_in_i) || (!mask_i_in_j && mask_j_in_i);
+            if strict_subset {
+                continue;
+            }
+
+            // If both guarded, trust the author. If neither, ambiguous.
+            // If exactly one guarded and masks are equal, the guard-less
+            // spec shadows the guarded one across the whole space.
+            let message: Option<&'static str> = match (g_i, g_j) {
+                (false, false) => Some("both specs have no guard; mask/pattern overlap"),
+                (true, false) | (false, true) => Some(
+                    "one spec has a guard while the other does not; the guard-less spec shadows the guarded one",
+                ),
+                (true, true) => None,
+            };
+
+            if let Some(message) = message {
+                errors.push(AmbiguousPair {
+                    a_index: i,
+                    a_name: specs[i].spec.name,
+                    b_index: j,
+                    b_name: specs[j].spec.name,
+                    message,
+                });
+            }
+        }
+    }
+
+    errors
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bit_range_mask_basic() {
+        assert_eq!(bit_range_mask(&BitRange { lsb: 0, width: 4 }), 0x0000_000F);
+        assert_eq!(bit_range_mask(&BitRange { lsb: 16, width: 4 }), 0x000F_0000);
+        assert_eq!(bit_range_mask(&BitRange { lsb: 28, width: 4 }), 0xF000_0000);
+    }
+}
