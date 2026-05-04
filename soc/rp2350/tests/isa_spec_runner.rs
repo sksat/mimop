@@ -31,8 +31,8 @@ use essiun_rp2350::isa_spec::{
     CPSIE, DMB, DSB, EOR_IMM_W, EOR_W, EORS, EORS_W, ISB, LDM, LDR_IMM5, LDR_LITERAL,
     LDR_LITERAL_W, LDR_NEG_W, LDR_REG, LDR_SP_IMM8, LDR_W, LDRB_IMM5, LDRB_NEG_W, LDRB_REG, LDRB_W,
     LDRH_IMM5, LDRH_NEG_W, LDRH_REG, LDRH_W, LDRSB_NEG_W, LDRSB_REG, LDRSB_W, LDRSH_NEG_W,
-    LDRSH_REG, LDRSH_W, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOV_IMM_W, MOV_REG_HIGH, MOV_W,
-    MOVS_IMM8, MOVT, MOVW, MRS_APSR, MRS_CONTROL, MRS_EPSR, MRS_IPSR, MRS_MSP, MRS_PRIMASK,
+    LDRSH_REG, LDRSH_W, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOV_IMM_W, MOV_IMM_W_ROT, MOV_REG_HIGH,
+    MOV_W, MOVS_IMM8, MOVT, MOVW, MRS_APSR, MRS_CONTROL, MRS_EPSR, MRS_IPSR, MRS_MSP, MRS_PRIMASK,
     MRS_PSP, MRS_XPSR, MSR_APSR, MSR_CONTROL, MSR_MSP, MSR_PRIMASK, MSR_PSP, MSR_XPSR, MULS,
     MVN_IMM_W, MVN_W, MVNS, NOP, ORN_W, ORR_IMM_W, ORR_W, ORRS, ORRS_W, PLD_IMM, PLI_IMM, POP,
     POP_PC, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS,
@@ -2132,4 +2132,16 @@ fn rp2350_strh_neg_w_runner_256_cases() {
         init_rp2350_state,
     )
     .expect("STRH_NEG_W should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_mov_imm_w_rot_spec_validates() {
+    let errors = spec_validator::validate(&MOV_IMM_W_ROT);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_mov_imm_w_rot_runner_512_cases() {
+    run_with(&MOV_IMM_W_ROT, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("MOV_IMM_W_ROT should pass 512 random iterations");
 }

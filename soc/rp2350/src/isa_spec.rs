@@ -16838,6 +16838,119 @@ pub const STRH_NEG_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: STRH_NEG_W_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 126 — MOV.W imm12 rotation case (1 spec)
+// ---------------------------------------------------------------------------
+//
+// Companion to MOV_IMM_W (Step 116) covering the second branch of
+// ThumbExpandImm — imm12[11:10] != 00 — where the immediate is the
+// 8-bit value `1:imm12[6:0]` rotated right by `imm12[11:7]`.
+//
+// Same encoding as MOV_IMM_W (T2, op4=0010, S=0, Rn=15), only the
+// operand domain differs:
+//   imm12 in 0x400..=0xFFF (so imm12[11:10] != 00).
+//
+// shift_n = UInt(imm12[11:7])
+// unrotated = 0x80 | imm12[6:0]   (bit 7 implicitly set)
+// result    = ROR(unrotated, shift_n)
+// (S=0 → C, N, Z, V unchanged.)
+
+const MOV_IMM_W_ROT_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "imm12",
+        bits: &[
+            BitRange { lsb: 10, width: 1 },
+            BitRange { lsb: 28, width: 3 },
+            BitRange { lsb: 16, width: 8 },
+        ],
+    },
+];
+
+const MOV_IMM_W_ROT_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm12",
+        // 0x400..=0xFFF restricts imm12[11:10] != 00, selecting the
+        // ROR(0x80 | imm12[6:0], imm12[11:7]) branch of ThumbExpandImm.
+        kind: OperandKind::Immediate {
+            min: 0x400,
+            max: 0xFFF,
+        },
+    },
+];
+
+fn setup_mov_imm_w_rot(_state: &mut CpuState, _bus: &mut MockBus, _ops: &[u64]) {}
+
+#[inline]
+fn thumb_expand_imm_rot(imm12: u32) -> u32 {
+    let unrotated = 0x80 | (imm12 & 0x7F);
+    let shift_n = (imm12 >> 7) & 0x1F;
+    unrotated.rotate_right(shift_n)
+}
+
+fn prop_mov_imm_w_rot_result(
+    _pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let imm12 = ops[1] as u32;
+    let expected = thumb_expand_imm_rot(imm12);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "MOV.W imm (rot) Rd != ROR(0x80|imm12[6:0], imm12[11:7])",
+        ))
+    }
+}
+
+const MOV_IMM_W_ROT_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == ROR(0x80 | imm12[6:0], imm12[11:7])",
+        check: PropertyCheck::Custom(prop_mov_imm_w_rot_result),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MOV_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MOV.W Rd, #imm12 (Thumb-32, T2 modified-imm rotation case)",
+    encoding: Encoding {
+        base: 0x0000_F04F,
+        width: 4,
+        operand_fields: MOV_IMM_W_ROT_FIELDS,
+    },
+    operands: MOV_IMM_W_ROT_OPERANDS,
+    setup: setup_mov_imm_w_rot,
+    execute: execute_thumb16,
+    properties: MOV_IMM_W_ROT_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
