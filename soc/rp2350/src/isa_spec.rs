@@ -17837,6 +17837,326 @@ pub const RSB_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: RSB_IMM_W_ROT_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 129 — TST/TEQ/CMN/CMP.W imm12 rotation case (4 specs)
+// ---------------------------------------------------------------------------
+//
+// Rotation-branch (imm12[11:10] != 00) companions to Step 121's
+// flag-only modified-immediate compares with Rd=15 and S=1 baked in.
+//
+//   value = ROR(0x80 | imm12[6:0], imm12[11:7])
+//
+// op4 → mnemonic:
+//   0000 → TST.W   (NZ from Rn & value; C = value[31] from ThumbExpandImm)
+//   0100 → TEQ.W   (NZ from Rn ^ value; C = value[31] from ThumbExpandImm)
+//   1000 → CMN.W   (NZCV from AddWithCarry(Rn, value, false))
+//   1101 → CMP.W   (NZCV from AddWithCarry(Rn, !value, true))
+//
+// Bases (u32, S=1, Rd=15 baked in hw2[11:8] = 1111):
+//   TST.W: 0x0F00_F010
+//   TEQ.W: 0x0F00_F090
+//   CMN.W: 0x0F00_F110
+//   CMP.W: 0x0F00_F1B0
+//
+// Differences from the byte-replication forms (Step 121):
+//   - imm12 domain is 0x400..=0xFFF (rotation branch)
+//   - For TST/TEQ, C is no longer preserved: ThumbExpandImm in the
+//     rotation branch sets carry_out = result[31], which the S=1 flag
+//     update routes into APSR.C.
+//   - V is still unchanged for TST/TEQ.
+
+#[inline]
+fn thumb_expand_imm_rot_compare(imm12: u32) -> u32 {
+    let unrotated = 0x80 | (imm12 & 0x7F);
+    let shift_n = (imm12 >> 7) & 0x1F;
+    unrotated.rotate_right(shift_n)
+}
+
+const COMPARE_IMM_W_ROT_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "imm12",
+        bits: &[
+            BitRange { lsb: 10, width: 1 },
+            BitRange { lsb: 28, width: 3 },
+            BitRange { lsb: 16, width: 8 },
+        ],
+    },
+];
+
+const COMPARE_IMM_W_ROT_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm12",
+        kind: OperandKind::Immediate {
+            min: 0x400,
+            max: 0xFFF,
+        },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_C",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+];
+
+fn setup_compare_imm_w_rot(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[0] as usize;
+    state.reg.r[rn] = ops[2] as u32;
+    state.reg.apsr.c = ops[3] != 0;
+}
+
+fn prop_tst_imm_w_rot_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let value = thumb_expand_imm_rot_compare(ops[1] as u32);
+    let result = pre.reg.r[rn] & value;
+    if post.reg.apsr.n == ((result >> 31) != 0) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("TST.W imm (rot) N != bit31(Rn & value)"))
+    }
+}
+
+fn prop_tst_imm_w_rot_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let value = thumb_expand_imm_rot_compare(ops[1] as u32);
+    let result = pre.reg.r[rn] & value;
+    if post.reg.apsr.z == (result == 0) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("TST.W imm (rot) Z != (Rn & value == 0)"))
+    }
+}
+
+fn prop_teq_imm_w_rot_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let value = thumb_expand_imm_rot_compare(ops[1] as u32);
+    let result = pre.reg.r[rn] ^ value;
+    if post.reg.apsr.n == ((result >> 31) != 0) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("TEQ.W imm (rot) N != bit31(Rn ^ value)"))
+    }
+}
+
+fn prop_teq_imm_w_rot_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let value = thumb_expand_imm_rot_compare(ops[1] as u32);
+    let result = pre.reg.r[rn] ^ value;
+    if post.reg.apsr.z == (result == 0) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("TEQ.W imm (rot) Z != (Rn ^ value == 0)"))
+    }
+}
+
+fn prop_tst_teq_imm_w_rot_c(
+    _pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let value = thumb_expand_imm_rot_compare(ops[1] as u32);
+    let expected = (value >> 31) != 0;
+    if post.reg.apsr.c == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "TST/TEQ.W imm (rot) C != ThumbExpandImm carry_out (= value[31])",
+        ))
+    }
+}
+
+fn prop_cmn_imm_w_rot_nzcv(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let value = thumb_expand_imm_rot_compare(ops[1] as u32);
+    let (r, c, v) = add_with_carry_u32(pre.reg.r[rn], value, false);
+    let exp_n = (r >> 31) != 0;
+    let exp_z = r == 0;
+    if post.reg.apsr.n != exp_n
+        || post.reg.apsr.z != exp_z
+        || post.reg.apsr.c != c
+        || post.reg.apsr.v != v
+    {
+        return Err(PropFailure::new(
+            "CMN.W imm (rot) NZCV != AddWithCarry(Rn, value, false)",
+        ));
+    }
+    Ok(())
+}
+
+fn prop_cmp_imm_w_rot_nzcv(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let value = thumb_expand_imm_rot_compare(ops[1] as u32);
+    let (r, c, v) = add_with_carry_u32(pre.reg.r[rn], !value, true);
+    let exp_n = (r >> 31) != 0;
+    let exp_z = r == 0;
+    if post.reg.apsr.n != exp_n
+        || post.reg.apsr.z != exp_z
+        || post.reg.apsr.c != c
+        || post.reg.apsr.v != v
+    {
+        return Err(PropFailure::new(
+            "CMP.W imm (rot) NZCV != AddWithCarry(Rn, !value, true)",
+        ));
+    }
+    Ok(())
+}
+
+const TST_IMM_W_ROT_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "N == bit31(Rn & ROR(value))",
+        check: PropertyCheck::Custom(prop_tst_imm_w_rot_n),
+    },
+    Property {
+        name: "Z == (Rn & ROR(value) == 0)",
+        check: PropertyCheck::Custom(prop_tst_imm_w_rot_z),
+    },
+    Property {
+        name: "C == ROR(value)[31]",
+        check: PropertyCheck::Custom(prop_tst_teq_imm_w_rot_c),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rn unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const TEQ_IMM_W_ROT_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "N == bit31(Rn ^ ROR(value))",
+        check: PropertyCheck::Custom(prop_teq_imm_w_rot_n),
+    },
+    Property {
+        name: "Z == (Rn ^ ROR(value) == 0)",
+        check: PropertyCheck::Custom(prop_teq_imm_w_rot_z),
+    },
+    Property {
+        name: "C == ROR(value)[31]",
+        check: PropertyCheck::Custom(prop_tst_teq_imm_w_rot_c),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rn unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const CMN_IMM_W_ROT_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "NZCV == AddWithCarry(Rn, ROR(value), false)",
+        check: PropertyCheck::Custom(prop_cmn_imm_w_rot_nzcv),
+    },
+    Property {
+        name: "Rn unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const CMP_IMM_W_ROT_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "NZCV == AddWithCarry(Rn, !ROR(value), true)",
+        check: PropertyCheck::Custom(prop_cmp_imm_w_rot_nzcv),
+    },
+    Property {
+        name: "Rn unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const TST_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "TST.W Rn, #imm12 (Thumb-32, T1 modified-imm rotation case)",
+    encoding: Encoding {
+        base: 0x0F00_F010,
+        width: 4,
+        operand_fields: COMPARE_IMM_W_ROT_FIELDS,
+    },
+    operands: COMPARE_IMM_W_ROT_OPERANDS,
+    setup: setup_compare_imm_w_rot,
+    execute: execute_thumb16,
+    properties: TST_IMM_W_ROT_PROPERTIES,
+};
+
+pub const TEQ_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "TEQ.W Rn, #imm12 (Thumb-32, T1 modified-imm rotation case)",
+    encoding: Encoding {
+        base: 0x0F00_F090,
+        width: 4,
+        operand_fields: COMPARE_IMM_W_ROT_FIELDS,
+    },
+    operands: COMPARE_IMM_W_ROT_OPERANDS,
+    setup: setup_compare_imm_w_rot,
+    execute: execute_thumb16,
+    properties: TEQ_IMM_W_ROT_PROPERTIES,
+};
+
+pub const CMN_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "CMN.W Rn, #imm12 (Thumb-32, T1 modified-imm rotation case)",
+    encoding: Encoding {
+        base: 0x0F00_F110,
+        width: 4,
+        operand_fields: COMPARE_IMM_W_ROT_FIELDS,
+    },
+    operands: COMPARE_IMM_W_ROT_OPERANDS,
+    setup: setup_compare_imm_w_rot,
+    execute: execute_thumb16,
+    properties: CMN_IMM_W_ROT_PROPERTIES,
+};
+
+pub const CMP_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "CMP.W Rn, #imm12 (Thumb-32, T2 modified-imm rotation case)",
+    encoding: Encoding {
+        base: 0x0F00_F1B0,
+        width: 4,
+        operand_fields: COMPARE_IMM_W_ROT_FIELDS,
+    },
+    operands: COMPARE_IMM_W_ROT_OPERANDS,
+    setup: setup_compare_imm_w_rot,
+    execute: execute_thumb16,
+    properties: CMP_IMM_W_ROT_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
