@@ -25722,6 +25722,229 @@ pub const SUBS_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: SUBS_W_LSL_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 158 — ANDS/ORRS/EORS/BICS.W with LSL #imm5 (4 specs)
+// ---------------------------------------------------------------------------
+//
+// S=1 logic family with LSL #imm5 shift applied to Rm. Same DataProcReg
+// shape as Step 152 (S=0 logic LSL) with hw1 bit 4 = 1.
+//
+// Bases (S=1):
+//   ANDS.W: 0x0000_EA10 (op4=0000)
+//   ORRS.W: 0x0000_EA50 (op4=0010)
+//   EORS.W: 0x0000_EA90 (op4=0100)
+//   BICS.W: 0x0000_EA30 (op4=0001)
+//
+// Operations (imm5 in 1..=31):
+//   ANDS: result = Rn & (Rm << imm5)
+//   ORRS: result = Rn | (Rm << imm5)
+//   EORS: result = Rn ^ (Rm << imm5)
+//   BICS: result = Rn & !(Rm << imm5)
+//
+// Flag updates:
+//   N = bit31(result), Z = (result == 0)
+//   C = (Rm >> (32 - imm5)) & 1   (LSL shifter carry_out)
+//   V unchanged
+
+#[inline]
+fn logic_w_lsl_s1_compute(op_kind: u8, rn_val: u32, shifted: u32) -> u32 {
+    match op_kind {
+        0 => rn_val & shifted,
+        1 => rn_val | shifted,
+        2 => rn_val ^ shifted,
+        3 => rn_val & !shifted,
+        _ => 0,
+    }
+}
+
+fn prop_logic_w_lsl_s1_full(
+    op_kind: u8,
+    name: &'static str,
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let shifted = pre.reg.r[rm] << imm5;
+    let result = logic_w_lsl_s1_compute(op_kind, pre.reg.r[rn], shifted);
+    let exp_c = ((pre.reg.r[rm] >> (32 - imm5)) & 1) != 0;
+    if post.reg.r[rd] != result
+        || post.reg.apsr.n != ((result >> 31) != 0)
+        || post.reg.apsr.z != (result == 0)
+        || post.reg.apsr.c != exp_c
+    {
+        return Err(PropFailure::new(name));
+    }
+    Ok(())
+}
+
+fn prop_ands_w_lsl(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_logic_w_lsl_s1_full(
+        0,
+        "ANDS.W LSL Rd/NZC != Rn&(Rm<<imm5) / NZ / Rm[32-imm5]",
+        p,
+        q,
+        o,
+    )
+}
+fn prop_orrs_w_lsl(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_logic_w_lsl_s1_full(
+        1,
+        "ORRS.W LSL Rd/NZC != Rn|(Rm<<imm5) / NZ / Rm[32-imm5]",
+        p,
+        q,
+        o,
+    )
+}
+fn prop_eors_w_lsl(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_logic_w_lsl_s1_full(
+        2,
+        "EORS.W LSL Rd/NZC != Rn^(Rm<<imm5) / NZ / Rm[32-imm5]",
+        p,
+        q,
+        o,
+    )
+}
+fn prop_bics_w_lsl(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_logic_w_lsl_s1_full(
+        3,
+        "BICS.W LSL Rd/NZC != Rn&!(Rm<<imm5) / NZ / Rm[32-imm5]",
+        p,
+        q,
+        o,
+    )
+}
+
+const ANDS_W_LSL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd/NZC == (Rn & (Rm<<imm5), NZ, Rm[32-imm5])",
+        check: PropertyCheck::Custom(prop_ands_w_lsl),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rn / Rm unchanged (unless aliased to Rd)",
+        check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const ORRS_W_LSL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd/NZC == (Rn | (Rm<<imm5), NZ, Rm[32-imm5])",
+        check: PropertyCheck::Custom(prop_orrs_w_lsl),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rn / Rm unchanged (unless aliased to Rd)",
+        check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const EORS_W_LSL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd/NZC == (Rn ^ (Rm<<imm5), NZ, Rm[32-imm5])",
+        check: PropertyCheck::Custom(prop_eors_w_lsl),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rn / Rm unchanged (unless aliased to Rd)",
+        check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const BICS_W_LSL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd/NZC == (Rn & !(Rm<<imm5), NZ, Rm[32-imm5])",
+        check: PropertyCheck::Custom(prop_bics_w_lsl),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rn / Rm unchanged (unless aliased to Rd)",
+        check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const ANDS_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ANDS.W Rd, Rn, Rm, LSL #imm5 (Thumb-32, T2 shifted, S=1)",
+    encoding: Encoding {
+        base: 0x0000_EA10,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADD_W_LSL_OPERANDS,
+    setup: setup_add_w_lsl,
+    execute: execute_thumb16,
+    properties: ANDS_W_LSL_PROPERTIES,
+};
+
+pub const ORRS_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ORRS.W Rd, Rn, Rm, LSL #imm5 (Thumb-32, T2 shifted, S=1)",
+    encoding: Encoding {
+        base: 0x0000_EA50,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADD_W_LSL_OPERANDS,
+    setup: setup_add_w_lsl,
+    execute: execute_thumb16,
+    properties: ORRS_W_LSL_PROPERTIES,
+};
+
+pub const EORS_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "EORS.W Rd, Rn, Rm, LSL #imm5 (Thumb-32, T2 shifted, S=1)",
+    encoding: Encoding {
+        base: 0x0000_EA90,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADD_W_LSL_OPERANDS,
+    setup: setup_add_w_lsl,
+    execute: execute_thumb16,
+    properties: EORS_W_LSL_PROPERTIES,
+};
+
+pub const BICS_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "BICS.W Rd, Rn, Rm, LSL #imm5 (Thumb-32, T2 shifted, S=1)",
+    encoding: Encoding {
+        base: 0x0000_EA30,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADD_W_LSL_OPERANDS,
+    setup: setup_add_w_lsl,
+    execute: execute_thumb16,
+    properties: BICS_W_LSL_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
