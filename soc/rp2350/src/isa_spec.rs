@@ -23079,6 +23079,456 @@ pub const STR_NEG_POST_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: STR_NEG_POST_W_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 145 — LDRB/LDRH/STRB/STRH.W T4 negative-offset writeback (8)
+// ---------------------------------------------------------------------------
+//
+// Negative-offset companions to Step 141 (positive-offset byte/halfword
+// writeback). hw2[11:8] = 0xD (neg-pre) or 0x9 (neg-post).
+//
+// Bases:
+//   LDRB neg-pre/post:  0x0D00_F810 / 0x0900_F810
+//   LDRH neg-pre/post:  0x0D00_F830 / 0x0900_F830
+//   STRB neg-pre/post:  0x0D00_F800 / 0x0900_F800
+//   STRH neg-pre/post:  0x0D00_F820 / 0x0900_F820
+//
+// Operations:
+//   Pre:  offset_addr = Rn - imm8; Rn ← offset_addr; access at offset_addr
+//   Post: access at Rn; Rn ← Rn - imm8
+
+// ===== LDRB neg-pre/post =====
+
+fn setup_ldrb_neg_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let imm8 = ops[2] as u32;
+    let init_mem = ops[3] as u8;
+    let rn_base = state.reg.pc.wrapping_add(WB_RN_BASE_OFFSET);
+    state.reg.r[rn] = rn_base;
+    let addr = rn_base.wrapping_sub(imm8);
+    bus.write8(&(), addr, init_mem)
+        .expect("setup_ldrb_neg_pre_w");
+}
+
+fn setup_ldrb_neg_post_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let init_mem = ops[3] as u8;
+    let rn_base = state.reg.pc.wrapping_add(WB_RN_BASE_OFFSET);
+    state.reg.r[rn] = rn_base;
+    bus.write8(&(), rn_base, init_mem)
+        .expect("setup_ldrb_neg_post_w");
+}
+
+fn prop_ldrb_h_neg_wb_rn_writeback(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let imm8 = ops[2] as u32;
+    let expected = pre.reg.r[rn].wrapping_sub(imm8);
+    if post.reg.r[rn] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("LDRB/H.W (neg writeback) Rn != Rn - imm8"))
+    }
+}
+
+const LDRB_NEG_WB_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt == zero_extend(memory_byte[addr])",
+        check: PropertyCheck::Custom(prop_ldrb_wb_rt_loaded),
+    },
+    Property {
+        name: "Rn writeback == Rn - imm8",
+        check: PropertyCheck::Custom(prop_ldrb_h_neg_wb_rn_writeback),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const LDRB_NEG_PRE_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDRB.W Rt, [Rn, #-imm8]! (Thumb-32, T4 neg-pre)",
+    encoding: Encoding {
+        base: 0x0D00_F810,
+        width: 4,
+        operand_fields: LDRB_WB_W_FIELDS,
+    },
+    operands: LDRB_WB_W_OPERANDS,
+    setup: setup_ldrb_neg_pre_w,
+    execute: execute_thumb16,
+    properties: LDRB_NEG_WB_W_PROPERTIES,
+};
+
+pub const LDRB_NEG_POST_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDRB.W Rt, [Rn], #-imm8 (Thumb-32, T4 neg-post)",
+    encoding: Encoding {
+        base: 0x0900_F810,
+        width: 4,
+        operand_fields: LDRB_WB_W_FIELDS,
+    },
+    operands: LDRB_WB_W_OPERANDS,
+    setup: setup_ldrb_neg_post_w,
+    execute: execute_thumb16,
+    properties: LDRB_NEG_WB_W_PROPERTIES,
+};
+
+// ===== LDRH neg-pre/post =====
+
+fn setup_ldrh_neg_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let imm8 = (ops[2] as u32) * 2;
+    let init_mem = ops[3] as u16;
+    let rn_base = state.reg.pc.wrapping_add(WB_RN_BASE_OFFSET);
+    state.reg.r[rn] = rn_base;
+    let addr = rn_base.wrapping_sub(imm8);
+    bus.write16(&(), addr, init_mem)
+        .expect("setup_ldrh_neg_pre_w");
+}
+
+fn setup_ldrh_neg_post_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let init_mem = ops[3] as u16;
+    let rn_base = state.reg.pc.wrapping_add(WB_RN_BASE_OFFSET);
+    state.reg.r[rn] = rn_base;
+    bus.write16(&(), rn_base, init_mem)
+        .expect("setup_ldrh_neg_post_w");
+}
+
+fn prop_ldrh_neg_wb_rn_writeback(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let imm8 = (ops[2] as u32) * 2;
+    let expected = pre.reg.r[rn].wrapping_sub(imm8);
+    if post.reg.r[rn] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("LDRH.W (neg writeback) Rn != Rn - imm8"))
+    }
+}
+
+const LDRH_NEG_WB_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt == zero_extend(memory_halfword[addr])",
+        check: PropertyCheck::Custom(prop_ldrh_wb_rt_loaded),
+    },
+    Property {
+        name: "Rn writeback == Rn - imm8",
+        check: PropertyCheck::Custom(prop_ldrh_neg_wb_rn_writeback),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const LDRH_NEG_PRE_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDRH.W Rt, [Rn, #-imm8]! (Thumb-32, T4 neg-pre)",
+    encoding: Encoding {
+        base: 0x0D00_F830,
+        width: 4,
+        operand_fields: LDRH_WB_W_FIELDS,
+    },
+    operands: LDRH_WB_W_OPERANDS,
+    setup: setup_ldrh_neg_pre_w,
+    execute: execute_thumb16,
+    properties: LDRH_NEG_WB_W_PROPERTIES,
+};
+
+pub const LDRH_NEG_POST_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDRH.W Rt, [Rn], #-imm8 (Thumb-32, T4 neg-post)",
+    encoding: Encoding {
+        base: 0x0900_F830,
+        width: 4,
+        operand_fields: LDRH_WB_W_FIELDS,
+    },
+    operands: LDRH_WB_W_OPERANDS,
+    setup: setup_ldrh_neg_post_w,
+    execute: execute_thumb16,
+    properties: LDRH_NEG_WB_W_PROPERTIES,
+};
+
+// ===== STRB neg-pre/post =====
+
+fn prop_strb_neg_pre_w_mem(
+    pre: &CpuState,
+    _post: &CpuState,
+    post_bus: &MockBus,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let imm8 = ops[2] as u32;
+    let addr = pre.reg.r[rn].wrapping_sub(imm8);
+    let expected = pre.reg.r[rt] as u8;
+    if post_bus.peek_u8(addr) == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "STRB.W (neg-pre) memory_byte[Rn - imm8] != Rt[7:0]",
+        ))
+    }
+}
+
+fn prop_strb_neg_post_w_mem(
+    pre: &CpuState,
+    _post: &CpuState,
+    post_bus: &MockBus,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let addr = pre.reg.r[rn];
+    let expected = pre.reg.r[rt] as u8;
+    if post_bus.peek_u8(addr) == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "STRB.W (neg-post) memory_byte[Rn] != Rt[7:0]",
+        ))
+    }
+}
+
+fn prop_strb_h_neg_wb_rn_writeback(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let imm8 = ops[2] as u32;
+    let expected = pre.reg.r[rn].wrapping_sub(imm8);
+    if post.reg.r[rn] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("STRB/H.W (neg writeback) Rn != Rn - imm8"))
+    }
+}
+
+const STRB_NEG_WB_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt unchanged",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "Rn writeback == Rn - imm8",
+        check: PropertyCheck::Custom(prop_strb_h_neg_wb_rn_writeback),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const STRB_NEG_PRE_W_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
+    name: "memory_byte[Rn - imm8] == Rt[7:0]",
+    check: prop_strb_neg_pre_w_mem,
+}];
+
+pub const STRB_NEG_POST_W_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
+    name: "memory_byte[Rn] == Rt[7:0]",
+    check: prop_strb_neg_post_w_mem,
+}];
+
+pub const STRB_NEG_PRE_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "STRB.W Rt, [Rn, #-imm8]! (Thumb-32, T4 neg-pre)",
+    encoding: Encoding {
+        base: 0x0D00_F800,
+        width: 4,
+        operand_fields: LDRB_WB_W_FIELDS,
+    },
+    operands: STRB_WB_W_OPERANDS,
+    setup: setup_strb_wb_w,
+    execute: execute_thumb16,
+    properties: STRB_NEG_WB_W_PROPERTIES,
+};
+
+pub const STRB_NEG_POST_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "STRB.W Rt, [Rn], #-imm8 (Thumb-32, T4 neg-post)",
+    encoding: Encoding {
+        base: 0x0900_F800,
+        width: 4,
+        operand_fields: LDRB_WB_W_FIELDS,
+    },
+    operands: STRB_WB_W_OPERANDS,
+    setup: setup_strb_wb_w,
+    execute: execute_thumb16,
+    properties: STRB_NEG_WB_W_PROPERTIES,
+};
+
+// ===== STRH neg-pre/post =====
+
+fn prop_strh_neg_pre_w_mem(
+    pre: &CpuState,
+    _post: &CpuState,
+    post_bus: &MockBus,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let imm8 = (ops[2] as u32) * 2;
+    let addr = pre.reg.r[rn].wrapping_sub(imm8);
+    let expected = pre.reg.r[rt] as u16;
+    if post_bus.peek_u16(addr) == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "STRH.W (neg-pre) memory_halfword[Rn - imm8] != Rt[15:0]",
+        ))
+    }
+}
+
+fn prop_strh_neg_post_w_mem(
+    pre: &CpuState,
+    _post: &CpuState,
+    post_bus: &MockBus,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let addr = pre.reg.r[rn];
+    let expected = pre.reg.r[rt] as u16;
+    if post_bus.peek_u16(addr) == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "STRH.W (neg-post) memory_halfword[Rn] != Rt[15:0]",
+        ))
+    }
+}
+
+fn prop_strh_neg_wb_rn_writeback(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let imm8 = (ops[2] as u32) * 2;
+    let expected = pre.reg.r[rn].wrapping_sub(imm8);
+    if post.reg.r[rn] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("STRH.W (neg writeback) Rn != Rn - imm8"))
+    }
+}
+
+const STRH_NEG_WB_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt unchanged",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "Rn writeback == Rn - imm8",
+        check: PropertyCheck::Custom(prop_strh_neg_wb_rn_writeback),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const STRH_NEG_PRE_W_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
+    name: "memory_halfword[Rn - imm8] == Rt[15:0]",
+    check: prop_strh_neg_pre_w_mem,
+}];
+
+pub const STRH_NEG_POST_W_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
+    name: "memory_halfword[Rn] == Rt[15:0]",
+    check: prop_strh_neg_post_w_mem,
+}];
+
+pub const STRH_NEG_PRE_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "STRH.W Rt, [Rn, #-imm8]! (Thumb-32, T4 neg-pre)",
+    encoding: Encoding {
+        base: 0x0D00_F820,
+        width: 4,
+        operand_fields: LDRH_WB_W_FIELDS,
+    },
+    operands: STRH_WB_W_OPERANDS,
+    setup: setup_strh_wb_w,
+    execute: execute_thumb16,
+    properties: STRH_NEG_WB_W_PROPERTIES,
+};
+
+pub const STRH_NEG_POST_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "STRH.W Rt, [Rn], #-imm8 (Thumb-32, T4 neg-post)",
+    encoding: Encoding {
+        base: 0x0900_F820,
+        width: 4,
+        operand_fields: LDRH_WB_W_FIELDS,
+    },
+    operands: STRH_WB_W_OPERANDS,
+    setup: setup_strh_wb_w,
+    execute: execute_thumb16,
+    properties: STRH_NEG_WB_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
