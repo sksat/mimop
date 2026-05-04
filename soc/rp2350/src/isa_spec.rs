@@ -22878,6 +22878,207 @@ pub const LDR_NEG_POST_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: LDR_NEG_POST_W_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 144 — STR.W T4 negative-offset writeback (2 specs)
+// ---------------------------------------------------------------------------
+//
+// Negative-offset store companions to LDR_NEG_PRE_W / LDR_NEG_POST_W
+// (Step 143). Same T4 shape with L=0.
+//
+// Bases:
+//   STR.W neg-pre  ([Rn, #-imm8]!): 0x0D00_F840 (P=1, U=0, W=1)
+//   STR.W neg-post ([Rn], #-imm8):  0x0900_F840 (P=0, U=0, W=1)
+//
+// Operations (word-aligned imm8 = imm8_word*4):
+//   Pre:  offset_addr = Rn - imm8; Rn ← offset_addr; mem32[offset_addr] = Rt
+//   Post: mem32[Rn] = Rt; Rn ← Rn - imm8
+
+fn setup_str_neg_pre_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let init_rt = ops[3] as u32;
+    state.reg.r[rt] = init_rt;
+    state.reg.r[rn] = state.reg.pc.wrapping_add(STR_WB_W_RN_BASE_OFFSET);
+}
+
+fn prop_str_neg_pre_w_mem(
+    pre: &CpuState,
+    _post: &CpuState,
+    post_bus: &MockBus,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let imm8 = (ops[2] as u32) * 4;
+    let addr = pre.reg.r[rn].wrapping_sub(imm8);
+    let expected = pre.reg.r[rt];
+    if post_bus.peek_u32(addr) == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "STR.W (neg-pre) memory_word[Rn - imm8] != Rt",
+        ))
+    }
+}
+
+fn prop_str_neg_pre_w_rn_writeback(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let imm8 = (ops[2] as u32) * 4;
+    let expected = pre.reg.r[rn].wrapping_sub(imm8);
+    if post.reg.r[rn] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "STR.W (neg-pre) Rn writeback != Rn - imm8",
+        ))
+    }
+}
+
+const STR_NEG_PRE_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt unchanged",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "Rn writeback == Rn - imm8",
+        check: PropertyCheck::Custom(prop_str_neg_pre_w_rn_writeback),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const STR_NEG_PRE_W_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
+    name: "memory_word[Rn - imm8] == Rt",
+    check: prop_str_neg_pre_w_mem,
+}];
+
+pub const STR_NEG_PRE_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "STR.W Rt, [Rn, #-imm8]! (Thumb-32, T4 neg-pre)",
+    encoding: Encoding {
+        base: 0x0D00_F840,
+        width: 4,
+        operand_fields: LDR_WB_W_FIELDS,
+    },
+    operands: STR_WB_W_OPERANDS,
+    setup: setup_str_neg_pre_w,
+    execute: execute_thumb16,
+    properties: STR_NEG_PRE_W_PROPERTIES,
+};
+
+// ===== STR neg-post =====
+
+fn setup_str_neg_post_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let init_rt = ops[3] as u32;
+    state.reg.r[rt] = init_rt;
+    state.reg.r[rn] = state.reg.pc.wrapping_add(STR_WB_W_RN_BASE_OFFSET);
+}
+
+fn prop_str_neg_post_w_mem(
+    pre: &CpuState,
+    _post: &CpuState,
+    post_bus: &MockBus,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let addr = pre.reg.r[rn]; // post-index stores at Rn (pre-writeback)
+    let expected = pre.reg.r[rt];
+    if post_bus.peek_u32(addr) == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("STR.W (neg-post) memory_word[Rn] != Rt"))
+    }
+}
+
+fn prop_str_neg_post_w_rn_writeback(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let imm8 = (ops[2] as u32) * 4;
+    let expected = pre.reg.r[rn].wrapping_sub(imm8);
+    if post.reg.r[rn] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "STR.W (neg-post) Rn writeback != Rn - imm8",
+        ))
+    }
+}
+
+const STR_NEG_POST_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt unchanged",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "Rn writeback == Rn - imm8",
+        check: PropertyCheck::Custom(prop_str_neg_post_w_rn_writeback),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const STR_NEG_POST_W_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
+    name: "memory_word[Rn] == Rt",
+    check: prop_str_neg_post_w_mem,
+}];
+
+pub const STR_NEG_POST_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "STR.W Rt, [Rn], #-imm8 (Thumb-32, T4 neg-post)",
+    encoding: Encoding {
+        base: 0x0900_F840,
+        width: 4,
+        operand_fields: LDR_WB_W_FIELDS,
+    },
+    operands: STR_WB_W_OPERANDS,
+    setup: setup_str_neg_post_w,
+    execute: execute_thumb16,
+    properties: STR_NEG_POST_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
