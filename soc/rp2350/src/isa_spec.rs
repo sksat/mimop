@@ -28909,6 +28909,391 @@ arith_s1_w_shift_spec!(
     setup_adc_sbc_rsb_w_lsl,
     RSBS_W_ROR_PROPERTIES
 );
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 170 — S=1 logic family with LSR/ASR/ROR (18 specs)
+// ---------------------------------------------------------------------------
+//
+// Companions to Step 158 (ANDS/ORRS/EORS/BICS LSL) and 160 (MVNS/ORNS LSL).
+// Shift type at u32[21:20]. For non-LSL shifts in S=1 logic ops:
+//   C = Rm[imm5-1] (shifter carry_out for LSR/ASR/ROR with imm5 in 1..=31)
+//
+// Bases (S=1):
+//   ANDS.W LSR/ASR/ROR: 0x0010_EA10 / 0x0020_EA10 / 0x0030_EA10
+//   ORRS.W LSR/ASR/ROR: 0x0010_EA50 / 0x0020_EA50 / 0x0030_EA50
+//   EORS.W LSR/ASR/ROR: 0x0010_EA90 / 0x0020_EA90 / 0x0030_EA90
+//   BICS.W LSR/ASR/ROR: 0x0010_EA30 / 0x0020_EA30 / 0x0030_EA30
+//   MVNS.W LSR/ASR/ROR: 0x0010_EA7F / 0x0020_EA7F / 0x0030_EA7F (Rn=15)
+//   ORNS.W LSR/ASR/ROR: 0x0010_EA70 / 0x0020_EA70 / 0x0030_EA70
+
+#[inline]
+fn logic_s1_other_shift_value(shift_type: u8, rm_val: u32, imm5: u32) -> u32 {
+    match shift_type {
+        1 => rm_val >> imm5,
+        2 => ((rm_val as i32) >> imm5) as u32,
+        3 => rm_val.rotate_right(imm5),
+        _ => rm_val << imm5,
+    }
+}
+
+#[inline]
+fn logic_s1_other_shift_carry(rm_val: u32, imm5: u32) -> bool {
+    // For LSR/ASR/ROR with imm5 in 1..=31, shifter carry_out = Rm[imm5-1].
+    ((rm_val >> (imm5 - 1)) & 1) != 0
+}
+
+#[inline]
+fn logic_s1_w_compute(op_kind: u8, rn_val: u32, shifted: u32) -> u32 {
+    match op_kind {
+        0 => rn_val & shifted,  // ANDS
+        1 => rn_val | shifted,  // ORRS
+        2 => rn_val ^ shifted,  // EORS
+        3 => rn_val & !shifted, // BICS
+        4 => !shifted,          // MVNS (Rn ignored)
+        5 => rn_val | !shifted, // ORNS
+        _ => 0,
+    }
+}
+
+fn prop_logic_s1_w_shift_full(
+    op_kind: u8,
+    shift_type: u8,
+    name: &'static str,
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    // Op layout: ANDS/ORRS/EORS/BICS/ORNS use [Rd, Rn, Rm, imm5, init_Rn]
+    // (ADD_W_LSL_OPERANDS); MVNS uses [Rd, Rm, imm5, init_Rm] (MVN_W_LSL_OPERANDS).
+    let (rd, rn_idx, rm_idx, imm5_idx) = if op_kind == 4 {
+        (ops[0] as usize, 0usize, ops[1] as usize, 2)
+    } else {
+        (ops[0] as usize, ops[1] as usize, ops[2] as usize, 3)
+    };
+    let imm5 = ops[imm5_idx] as u32;
+    let rn_val = if op_kind == 4 {
+        0u32
+    } else {
+        pre.reg.r[rn_idx]
+    };
+    let shifted = logic_s1_other_shift_value(shift_type, pre.reg.r[rm_idx], imm5);
+    let result = logic_s1_w_compute(op_kind, rn_val, shifted);
+    let exp_c = logic_s1_other_shift_carry(pre.reg.r[rm_idx], imm5);
+    if post.reg.r[rd] != result
+        || post.reg.apsr.n != ((result >> 31) != 0)
+        || post.reg.apsr.z != (result == 0)
+        || post.reg.apsr.c != exp_c
+    {
+        return Err(PropFailure::new(name));
+    }
+    Ok(())
+}
+
+macro_rules! logic_s1_shift_prop {
+    ($name:ident, $op:expr, $stype:expr, $msg:expr) => {
+        fn $name(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+            prop_logic_s1_w_shift_full($op, $stype, $msg, p, q, o)
+        }
+    };
+}
+
+logic_s1_shift_prop!(prop_ands_w_lsr, 0, 1, "ANDS.W LSR Rd/NZC mismatch");
+logic_s1_shift_prop!(prop_ands_w_asr, 0, 2, "ANDS.W ASR Rd/NZC mismatch");
+logic_s1_shift_prop!(prop_ands_w_ror, 0, 3, "ANDS.W ROR Rd/NZC mismatch");
+logic_s1_shift_prop!(prop_orrs_w_lsr, 1, 1, "ORRS.W LSR Rd/NZC mismatch");
+logic_s1_shift_prop!(prop_orrs_w_asr, 1, 2, "ORRS.W ASR Rd/NZC mismatch");
+logic_s1_shift_prop!(prop_orrs_w_ror, 1, 3, "ORRS.W ROR Rd/NZC mismatch");
+logic_s1_shift_prop!(prop_eors_w_lsr, 2, 1, "EORS.W LSR Rd/NZC mismatch");
+logic_s1_shift_prop!(prop_eors_w_asr, 2, 2, "EORS.W ASR Rd/NZC mismatch");
+logic_s1_shift_prop!(prop_eors_w_ror, 2, 3, "EORS.W ROR Rd/NZC mismatch");
+logic_s1_shift_prop!(prop_bics_w_lsr, 3, 1, "BICS.W LSR Rd/NZC mismatch");
+logic_s1_shift_prop!(prop_bics_w_asr, 3, 2, "BICS.W ASR Rd/NZC mismatch");
+logic_s1_shift_prop!(prop_bics_w_ror, 3, 3, "BICS.W ROR Rd/NZC mismatch");
+logic_s1_shift_prop!(prop_mvns_w_lsr, 4, 1, "MVNS.W LSR Rd/NZC mismatch");
+logic_s1_shift_prop!(prop_mvns_w_asr, 4, 2, "MVNS.W ASR Rd/NZC mismatch");
+logic_s1_shift_prop!(prop_mvns_w_ror, 4, 3, "MVNS.W ROR Rd/NZC mismatch");
+logic_s1_shift_prop!(prop_orns_w_lsr, 5, 1, "ORNS.W LSR Rd/NZC mismatch");
+logic_s1_shift_prop!(prop_orns_w_asr, 5, 2, "ORNS.W ASR Rd/NZC mismatch");
+logic_s1_shift_prop!(prop_orns_w_ror, 5, 3, "ORNS.W ROR Rd/NZC mismatch");
+
+macro_rules! logic_s1_shift_props_3op {
+    ($name:ident, $title:expr, $check:ident) => {
+        const $name: &[Property<CpuState>] = &[
+            Property {
+                name: $title,
+                check: PropertyCheck::Custom($check),
+            },
+            Property {
+                name: "V unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_V),
+            },
+            Property {
+                name: "Rn / Rm unchanged (unless aliased to Rd)",
+                check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+            },
+            Property {
+                name: "PC advances by 4",
+                check: PropertyCheck::PcAdvanceBytes(4),
+            },
+        ];
+    };
+}
+
+macro_rules! logic_s1_shift_props_2op {
+    ($name:ident, $title:expr, $check:ident) => {
+        const $name: &[Property<CpuState>] = &[
+            Property {
+                name: $title,
+                check: PropertyCheck::Custom($check),
+            },
+            Property {
+                name: "V unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_V),
+            },
+            Property {
+                name: "Rm unchanged (unless Rd == Rm)",
+                check: PropertyCheck::Custom(prop_mvn_w_lsl_rm_unchanged_unless_aliased),
+            },
+            Property {
+                name: "PC advances by 4",
+                check: PropertyCheck::PcAdvanceBytes(4),
+            },
+        ];
+    };
+}
+
+logic_s1_shift_props_3op!(
+    ANDS_W_LSR_PROPERTIES,
+    "Rd/NZC == (Rn & (Rm>>imm5), NZ, Rm[imm5-1])",
+    prop_ands_w_lsr
+);
+logic_s1_shift_props_3op!(
+    ANDS_W_ASR_PROPERTIES,
+    "Rd/NZC == (Rn & ASR(Rm,imm5), NZ, Rm[imm5-1])",
+    prop_ands_w_asr
+);
+logic_s1_shift_props_3op!(
+    ANDS_W_ROR_PROPERTIES,
+    "Rd/NZC == (Rn & ROR(Rm,imm5), NZ, Rm[imm5-1])",
+    prop_ands_w_ror
+);
+logic_s1_shift_props_3op!(
+    ORRS_W_LSR_PROPERTIES,
+    "Rd/NZC == (Rn | (Rm>>imm5), NZ, Rm[imm5-1])",
+    prop_orrs_w_lsr
+);
+logic_s1_shift_props_3op!(
+    ORRS_W_ASR_PROPERTIES,
+    "Rd/NZC == (Rn | ASR(Rm,imm5), NZ, Rm[imm5-1])",
+    prop_orrs_w_asr
+);
+logic_s1_shift_props_3op!(
+    ORRS_W_ROR_PROPERTIES,
+    "Rd/NZC == (Rn | ROR(Rm,imm5), NZ, Rm[imm5-1])",
+    prop_orrs_w_ror
+);
+logic_s1_shift_props_3op!(
+    EORS_W_LSR_PROPERTIES,
+    "Rd/NZC == (Rn ^ (Rm>>imm5), NZ, Rm[imm5-1])",
+    prop_eors_w_lsr
+);
+logic_s1_shift_props_3op!(
+    EORS_W_ASR_PROPERTIES,
+    "Rd/NZC == (Rn ^ ASR(Rm,imm5), NZ, Rm[imm5-1])",
+    prop_eors_w_asr
+);
+logic_s1_shift_props_3op!(
+    EORS_W_ROR_PROPERTIES,
+    "Rd/NZC == (Rn ^ ROR(Rm,imm5), NZ, Rm[imm5-1])",
+    prop_eors_w_ror
+);
+logic_s1_shift_props_3op!(
+    BICS_W_LSR_PROPERTIES,
+    "Rd/NZC == (Rn & !(Rm>>imm5), NZ, Rm[imm5-1])",
+    prop_bics_w_lsr
+);
+logic_s1_shift_props_3op!(
+    BICS_W_ASR_PROPERTIES,
+    "Rd/NZC == (Rn & !ASR(Rm,imm5), NZ, Rm[imm5-1])",
+    prop_bics_w_asr
+);
+logic_s1_shift_props_3op!(
+    BICS_W_ROR_PROPERTIES,
+    "Rd/NZC == (Rn & !ROR(Rm,imm5), NZ, Rm[imm5-1])",
+    prop_bics_w_ror
+);
+logic_s1_shift_props_2op!(
+    MVNS_W_LSR_PROPERTIES,
+    "Rd/NZC == (!(Rm>>imm5), NZ, Rm[imm5-1])",
+    prop_mvns_w_lsr
+);
+logic_s1_shift_props_2op!(
+    MVNS_W_ASR_PROPERTIES,
+    "Rd/NZC == (!ASR(Rm,imm5), NZ, Rm[imm5-1])",
+    prop_mvns_w_asr
+);
+logic_s1_shift_props_2op!(
+    MVNS_W_ROR_PROPERTIES,
+    "Rd/NZC == (!ROR(Rm,imm5), NZ, Rm[imm5-1])",
+    prop_mvns_w_ror
+);
+logic_s1_shift_props_3op!(
+    ORNS_W_LSR_PROPERTIES,
+    "Rd/NZC == (Rn | !(Rm>>imm5), NZ, Rm[imm5-1])",
+    prop_orns_w_lsr
+);
+logic_s1_shift_props_3op!(
+    ORNS_W_ASR_PROPERTIES,
+    "Rd/NZC == (Rn | !ASR(Rm,imm5), NZ, Rm[imm5-1])",
+    prop_orns_w_asr
+);
+logic_s1_shift_props_3op!(
+    ORNS_W_ROR_PROPERTIES,
+    "Rd/NZC == (Rn | !ROR(Rm,imm5), NZ, Rm[imm5-1])",
+    prop_orns_w_ror
+);
+
+macro_rules! logic_s1_w_3op_spec {
+    ($name:ident, $title:expr, $base:expr, $props:ident) => {
+        pub const $name: InstructionSpec<CpuState> = InstructionSpec {
+            name: $title,
+            encoding: Encoding {
+                base: $base,
+                width: 4,
+                operand_fields: ADD_W_LSL_FIELDS,
+            },
+            operands: ADD_W_LSL_OPERANDS,
+            setup: setup_add_w_lsl,
+            execute: execute_thumb16,
+            properties: $props,
+        };
+    };
+}
+
+macro_rules! logic_s1_w_2op_spec {
+    ($name:ident, $title:expr, $base:expr, $props:ident) => {
+        pub const $name: InstructionSpec<CpuState> = InstructionSpec {
+            name: $title,
+            encoding: Encoding {
+                base: $base,
+                width: 4,
+                operand_fields: MVN_W_LSL_FIELDS,
+            },
+            operands: MVN_W_LSL_OPERANDS,
+            setup: setup_mvn_w_lsl,
+            execute: execute_thumb16,
+            properties: $props,
+        };
+    };
+}
+
+logic_s1_w_3op_spec!(
+    ANDS_W_LSR,
+    "ANDS.W LSR (Thumb-32, T2 shifted, S=1)",
+    0x0010_EA10,
+    ANDS_W_LSR_PROPERTIES
+);
+logic_s1_w_3op_spec!(
+    ANDS_W_ASR,
+    "ANDS.W ASR (Thumb-32, T2 shifted, S=1)",
+    0x0020_EA10,
+    ANDS_W_ASR_PROPERTIES
+);
+logic_s1_w_3op_spec!(
+    ANDS_W_ROR,
+    "ANDS.W ROR (Thumb-32, T2 shifted, S=1)",
+    0x0030_EA10,
+    ANDS_W_ROR_PROPERTIES
+);
+logic_s1_w_3op_spec!(
+    ORRS_W_LSR,
+    "ORRS.W LSR (Thumb-32, T2 shifted, S=1)",
+    0x0010_EA50,
+    ORRS_W_LSR_PROPERTIES
+);
+logic_s1_w_3op_spec!(
+    ORRS_W_ASR,
+    "ORRS.W ASR (Thumb-32, T2 shifted, S=1)",
+    0x0020_EA50,
+    ORRS_W_ASR_PROPERTIES
+);
+logic_s1_w_3op_spec!(
+    ORRS_W_ROR,
+    "ORRS.W ROR (Thumb-32, T2 shifted, S=1)",
+    0x0030_EA50,
+    ORRS_W_ROR_PROPERTIES
+);
+logic_s1_w_3op_spec!(
+    EORS_W_LSR,
+    "EORS.W LSR (Thumb-32, T2 shifted, S=1)",
+    0x0010_EA90,
+    EORS_W_LSR_PROPERTIES
+);
+logic_s1_w_3op_spec!(
+    EORS_W_ASR,
+    "EORS.W ASR (Thumb-32, T2 shifted, S=1)",
+    0x0020_EA90,
+    EORS_W_ASR_PROPERTIES
+);
+logic_s1_w_3op_spec!(
+    EORS_W_ROR,
+    "EORS.W ROR (Thumb-32, T2 shifted, S=1)",
+    0x0030_EA90,
+    EORS_W_ROR_PROPERTIES
+);
+logic_s1_w_3op_spec!(
+    BICS_W_LSR,
+    "BICS.W LSR (Thumb-32, T2 shifted, S=1)",
+    0x0010_EA30,
+    BICS_W_LSR_PROPERTIES
+);
+logic_s1_w_3op_spec!(
+    BICS_W_ASR,
+    "BICS.W ASR (Thumb-32, T2 shifted, S=1)",
+    0x0020_EA30,
+    BICS_W_ASR_PROPERTIES
+);
+logic_s1_w_3op_spec!(
+    BICS_W_ROR,
+    "BICS.W ROR (Thumb-32, T2 shifted, S=1)",
+    0x0030_EA30,
+    BICS_W_ROR_PROPERTIES
+);
+logic_s1_w_2op_spec!(
+    MVNS_W_LSR,
+    "MVNS.W LSR (Thumb-32, T1 shifted, S=1)",
+    0x0010_EA7F,
+    MVNS_W_LSR_PROPERTIES
+);
+logic_s1_w_2op_spec!(
+    MVNS_W_ASR,
+    "MVNS.W ASR (Thumb-32, T1 shifted, S=1)",
+    0x0020_EA7F,
+    MVNS_W_ASR_PROPERTIES
+);
+logic_s1_w_2op_spec!(
+    MVNS_W_ROR,
+    "MVNS.W ROR (Thumb-32, T1 shifted, S=1)",
+    0x0030_EA7F,
+    MVNS_W_ROR_PROPERTIES
+);
+logic_s1_w_3op_spec!(
+    ORNS_W_LSR,
+    "ORNS.W LSR (Thumb-32, T2 shifted, S=1)",
+    0x0010_EA70,
+    ORNS_W_LSR_PROPERTIES
+);
+logic_s1_w_3op_spec!(
+    ORNS_W_ASR,
+    "ORNS.W ASR (Thumb-32, T2 shifted, S=1)",
+    0x0020_EA70,
+    ORNS_W_ASR_PROPERTIES
+);
+logic_s1_w_3op_spec!(
+    ORNS_W_ROR,
+    "ORNS.W ROR (Thumb-32, T2 shifted, S=1)",
+    0x0030_EA70,
+    ORNS_W_ROR_PROPERTIES
+);
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
