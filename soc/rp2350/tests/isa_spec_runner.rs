@@ -32,11 +32,11 @@ use essiun_rp2350::isa_spec::{
     BICS_IMM_W_ROT, BICS_W, BL, BLX, BX, CBNZ, CBZ, CMN, CMN_IMM_W, CMN_IMM_W_ROT, CMN_W,
     CMP_IMM_W, CMP_IMM_W_ROT, CMP_IMM8, CMP_REG, CMP_REG_HIGH, CMP_W, CPSID, CPSIE, DMB, DSB,
     EOR_IMM_W, EOR_IMM_W_ROT, EOR_W, EORS, EORS_IMM_W, EORS_IMM_W_ROT, EORS_W, ISB, LDM, LDR_IMM5,
-    LDR_LITERAL, LDR_LITERAL_W, LDR_NEG_W, LDR_REG, LDR_SP_IMM8, LDR_W, LDRB_IMM5, LDRB_NEG_W,
-    LDRB_REG, LDRB_W, LDRH_IMM5, LDRH_NEG_W, LDRH_REG, LDRH_W, LDRSB_NEG_W, LDRSB_REG, LDRSB_W,
-    LDRSH_NEG_W, LDRSH_REG, LDRSH_W, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOV_IMM_W, MOV_IMM_W_ROT,
-    MOV_REG_HIGH, MOV_W, MOVS_IMM_W, MOVS_IMM_W_ROT, MOVS_IMM8, MOVS_W, MOVT, MOVW, MRS_APSR,
-    MRS_CONTROL, MRS_EPSR, MRS_IPSR, MRS_MSP, MRS_PRIMASK, MRS_PSP, MRS_XPSR, MSR_APSR,
+    LDR_LITERAL, LDR_LITERAL_W, LDR_NEG_W, LDR_REG, LDR_REG_W, LDR_SP_IMM8, LDR_W, LDRB_IMM5,
+    LDRB_NEG_W, LDRB_REG, LDRB_W, LDRH_IMM5, LDRH_NEG_W, LDRH_REG, LDRH_W, LDRSB_NEG_W, LDRSB_REG,
+    LDRSB_W, LDRSH_NEG_W, LDRSH_REG, LDRSH_W, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOV_IMM_W,
+    MOV_IMM_W_ROT, MOV_REG_HIGH, MOV_W, MOVS_IMM_W, MOVS_IMM_W_ROT, MOVS_IMM8, MOVS_W, MOVT, MOVW,
+    MRS_APSR, MRS_CONTROL, MRS_EPSR, MRS_IPSR, MRS_MSP, MRS_PRIMASK, MRS_PSP, MRS_XPSR, MSR_APSR,
     MSR_CONTROL, MSR_MSP, MSR_PRIMASK, MSR_PSP, MSR_XPSR, MULS, MVN_IMM_W, MVN_IMM_W_ROT, MVN_W,
     MVNS, MVNS_IMM_W, MVNS_IMM_W_ROT, MVNS_W, NOP, ORN_W, ORNS_W, ORR_IMM_W, ORR_IMM_W_ROT, ORR_W,
     ORRS, ORRS_IMM_W, ORRS_IMM_W_ROT, ORRS_W, PLD_IMM, PLI_IMM, POP, POP_PC, PUSH,
@@ -2667,4 +2667,16 @@ fn rp2350_orns_w_spec_validates() {
 fn rp2350_orns_w_runner_512_cases() {
     run_with(&ORNS_W, RunConfig { cases: 512 }, init_rp2350_state)
         .expect("ORNS_W should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_ldr_reg_w_spec_validates() {
+    let errors = spec_validator::validate(&LDR_REG_W);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_ldr_reg_w_runner_256_cases() {
+    run_with(&LDR_REG_W, RunConfig { cases: 256 }, init_rp2350_state)
+        .expect("LDR_REG_W should pass 256 random iterations");
 }
