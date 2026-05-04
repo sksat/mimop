@@ -26107,6 +26107,128 @@ pub const RSBS_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: RSBS_W_LSL_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 160 — MVNS.W / ORNS.W with LSL #imm5 (2 specs)
+// ---------------------------------------------------------------------------
+//
+// S=1 companions to MVN/ORN.W LSL (Step 154). MOVS.W with non-zero LSL
+// imm5 is just LSLS.W (already covered by LSLS_W_IMM at Step 149).
+//
+// Bases (S=1):
+//   MVNS.W: 0x0000_EA7F (op4=0011, Rn=15 baked)
+//   ORNS.W: 0x0000_EA70 (op4=0011, Rn variable)
+//
+// Operations (imm5 in 1..=31):
+//   MVNS.W: result = !(Rm << imm5)
+//   ORNS.W: result = Rn | !(Rm << imm5)
+//
+// Flag updates:
+//   N = bit31(result), Z = (result == 0)
+//   C = (Rm >> (32 - imm5)) & 1   (LSL shifter carry_out)
+//   V unchanged
+
+fn prop_mvns_w_lsl_full(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let imm5 = ops[2] as u32;
+    let shifted = pre.reg.r[rm] << imm5;
+    let result = !shifted;
+    let exp_c = ((pre.reg.r[rm] >> (32 - imm5)) & 1) != 0;
+    if post.reg.r[rd] != result
+        || post.reg.apsr.n != ((result >> 31) != 0)
+        || post.reg.apsr.z != (result == 0)
+        || post.reg.apsr.c != exp_c
+    {
+        return Err(PropFailure::new(
+            "MVNS.W LSL Rd/NZC != !(Rm<<imm5) / NZ / Rm[32-imm5]",
+        ));
+    }
+    Ok(())
+}
+
+fn prop_orns_w_lsl_full(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let shifted = pre.reg.r[rm] << imm5;
+    let result = pre.reg.r[rn] | !shifted;
+    let exp_c = ((pre.reg.r[rm] >> (32 - imm5)) & 1) != 0;
+    if post.reg.r[rd] != result
+        || post.reg.apsr.n != ((result >> 31) != 0)
+        || post.reg.apsr.z != (result == 0)
+        || post.reg.apsr.c != exp_c
+    {
+        return Err(PropFailure::new(
+            "ORNS.W LSL Rd/NZC != Rn|!(Rm<<imm5) / NZ / Rm[32-imm5]",
+        ));
+    }
+    Ok(())
+}
+
+const MVNS_W_LSL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd/NZC == (!(Rm<<imm5), NZ, Rm[32-imm5])",
+        check: PropertyCheck::Custom(prop_mvns_w_lsl_full),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rm unchanged (unless Rd == Rm)",
+        check: PropertyCheck::Custom(prop_mvn_w_lsl_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const ORNS_W_LSL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd/NZC == (Rn|!(Rm<<imm5), NZ, Rm[32-imm5])",
+        check: PropertyCheck::Custom(prop_orns_w_lsl_full),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rn / Rm unchanged (unless aliased to Rd)",
+        check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MVNS_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MVNS.W Rd, Rm, LSL #imm5 (Thumb-32, T1 shifted, S=1)",
+    encoding: Encoding {
+        base: 0x0000_EA7F,
+        width: 4,
+        operand_fields: MVN_W_LSL_FIELDS,
+    },
+    operands: MVN_W_LSL_OPERANDS,
+    setup: setup_mvn_w_lsl,
+    execute: execute_thumb16,
+    properties: MVNS_W_LSL_PROPERTIES,
+};
+
+pub const ORNS_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ORNS.W Rd, Rn, Rm, LSL #imm5 (Thumb-32, T2 shifted, S=1)",
+    encoding: Encoding {
+        base: 0x0000_EA70,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADD_W_LSL_OPERANDS,
+    setup: setup_add_w_lsl,
+    execute: execute_thumb16,
+    properties: ORNS_W_LSL_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
