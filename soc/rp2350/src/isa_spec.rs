@@ -15423,6 +15423,315 @@ pub const RSB_IMM_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: RSB_IMM_W_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 121 — TST/TEQ/CMN/CMP.W imm12 modified-immediate (4 specs)
+// ---------------------------------------------------------------------------
+//
+// Flag-only compare Thumb-32 modified-immediate forms — Rd = 15
+// dispatches as TST/TEQ/CMN/CMP for op4 = 0000/0100/1000/1101 with
+// S = 1.
+//
+// op4 → mnemonic:
+//   0000 → TST.W   (result = Rn & imm; NZC update, V unchanged)
+//   0100 → TEQ.W   (result = Rn ^ imm; NZC update, V unchanged)
+//   1000 → CMN.W   (NZCV from AddWithCarry(Rn, imm, false))
+//   1101 → CMP.W   (NZCV from AddWithCarry(Rn, !imm, true))
+//
+// Bases (u32, S=1, Rd=15 baked in hw2[11:8] = 1111):
+//   TST.W imm12: 0x0F00_F010
+//   TEQ.W imm12: 0x0F00_F090
+//   CMN.W imm12: 0x0F00_F110
+//   CMP.W imm12: 0x0F00_F1B0
+//
+// Same imm12 operand-domain restriction as the rest of the modified-imm
+// family (imm12[11:10] = 00, byte-replication patterns). For TST/TEQ
+// with top2=0, ThumbExpandImm carry_out = carry_in = pre.C, so the
+// C flag is preserved.
+
+const COMPARE_IMM_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "imm12",
+        bits: &[
+            BitRange { lsb: 10, width: 1 },
+            BitRange { lsb: 28, width: 3 },
+            BitRange { lsb: 16, width: 8 },
+        ],
+    },
+];
+
+const COMPARE_IMM_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm12",
+        kind: OperandKind::Immediate { min: 0, max: 0x3FF },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_C",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+];
+
+fn setup_compare_imm_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[0] as usize;
+    state.reg.r[rn] = ops[2] as u32;
+    state.reg.apsr.c = ops[3] != 0;
+}
+
+#[inline]
+fn thumb_expand_imm_simple_cmp(imm12: u32) -> u32 {
+    let pattern = (imm12 >> 8) & 0x03;
+    let byte = imm12 & 0xFF;
+    match pattern {
+        0b00 => byte,
+        0b01 => (byte << 16) | byte,
+        0b10 => (byte << 24) | (byte << 8),
+        _ => (byte << 24) | (byte << 16) | (byte << 8) | byte,
+    }
+}
+
+fn prop_tst_imm_w_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let imm = thumb_expand_imm_simple_cmp(ops[1] as u32);
+    let result = pre.reg.r[rn] & imm;
+    if post.reg.apsr.n == ((result >> 31) != 0) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("TST.W imm N != bit31(Rn & imm)"))
+    }
+}
+
+fn prop_tst_imm_w_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let imm = thumb_expand_imm_simple_cmp(ops[1] as u32);
+    let result = pre.reg.r[rn] & imm;
+    if post.reg.apsr.z == (result == 0) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("TST.W imm Z != (Rn & imm == 0)"))
+    }
+}
+
+fn prop_teq_imm_w_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let imm = thumb_expand_imm_simple_cmp(ops[1] as u32);
+    let result = pre.reg.r[rn] ^ imm;
+    if post.reg.apsr.n == ((result >> 31) != 0) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("TEQ.W imm N != bit31(Rn ^ imm)"))
+    }
+}
+
+fn prop_teq_imm_w_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let imm = thumb_expand_imm_simple_cmp(ops[1] as u32);
+    let result = pre.reg.r[rn] ^ imm;
+    if post.reg.apsr.z == (result == 0) {
+        Ok(())
+    } else {
+        Err(PropFailure::new("TEQ.W imm Z != (Rn ^ imm == 0)"))
+    }
+}
+
+fn prop_tst_teq_imm_w_c_preserved(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.reg.apsr.c == pre.reg.apsr.c {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "TST/TEQ.W imm C != pre.C (top2=0 ThumbExpandImm preserves C)",
+        ))
+    }
+}
+
+fn prop_cmn_imm_w_nzcv(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let imm = thumb_expand_imm_simple_cmp(ops[1] as u32);
+    let (r, c, v) = add_with_carry_u32(pre.reg.r[rn], imm, false);
+    let exp_n = (r >> 31) != 0;
+    let exp_z = r == 0;
+    if post.reg.apsr.n != exp_n
+        || post.reg.apsr.z != exp_z
+        || post.reg.apsr.c != c
+        || post.reg.apsr.v != v
+    {
+        return Err(PropFailure::new(
+            "CMN.W imm NZCV != AddWithCarry(Rn, imm, false)",
+        ));
+    }
+    Ok(())
+}
+
+fn prop_cmp_imm_w_nzcv(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let imm = thumb_expand_imm_simple_cmp(ops[1] as u32);
+    let (r, c, v) = add_with_carry_u32(pre.reg.r[rn], !imm, true);
+    let exp_n = (r >> 31) != 0;
+    let exp_z = r == 0;
+    if post.reg.apsr.n != exp_n
+        || post.reg.apsr.z != exp_z
+        || post.reg.apsr.c != c
+        || post.reg.apsr.v != v
+    {
+        return Err(PropFailure::new(
+            "CMP.W imm NZCV != AddWithCarry(Rn, !imm, true)",
+        ));
+    }
+    Ok(())
+}
+
+const TST_IMM_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "N == bit31(Rn & imm)",
+        check: PropertyCheck::Custom(prop_tst_imm_w_n),
+    },
+    Property {
+        name: "Z == (Rn & imm == 0)",
+        check: PropertyCheck::Custom(prop_tst_imm_w_z),
+    },
+    Property {
+        name: "C preserved",
+        check: PropertyCheck::Custom(prop_tst_teq_imm_w_c_preserved),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rn unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const TEQ_IMM_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "N == bit31(Rn ^ imm)",
+        check: PropertyCheck::Custom(prop_teq_imm_w_n),
+    },
+    Property {
+        name: "Z == (Rn ^ imm == 0)",
+        check: PropertyCheck::Custom(prop_teq_imm_w_z),
+    },
+    Property {
+        name: "C preserved",
+        check: PropertyCheck::Custom(prop_tst_teq_imm_w_c_preserved),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rn unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const CMN_IMM_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "NZCV == AddWithCarry(Rn, imm, false)",
+        check: PropertyCheck::Custom(prop_cmn_imm_w_nzcv),
+    },
+    Property {
+        name: "Rn unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const CMP_IMM_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "NZCV == AddWithCarry(Rn, !imm, true)",
+        check: PropertyCheck::Custom(prop_cmp_imm_w_nzcv),
+    },
+    Property {
+        name: "Rn unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const TST_IMM_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "TST.W Rn, #imm12 (Thumb-32, T1 modified-immediate)",
+    encoding: Encoding {
+        base: 0x0F00_F010,
+        width: 4,
+        operand_fields: COMPARE_IMM_W_FIELDS,
+    },
+    operands: COMPARE_IMM_W_OPERANDS,
+    setup: setup_compare_imm_w,
+    execute: execute_thumb16,
+    properties: TST_IMM_W_PROPERTIES,
+};
+
+pub const TEQ_IMM_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "TEQ.W Rn, #imm12 (Thumb-32, T1 modified-immediate)",
+    encoding: Encoding {
+        base: 0x0F00_F090,
+        width: 4,
+        operand_fields: COMPARE_IMM_W_FIELDS,
+    },
+    operands: COMPARE_IMM_W_OPERANDS,
+    setup: setup_compare_imm_w,
+    execute: execute_thumb16,
+    properties: TEQ_IMM_W_PROPERTIES,
+};
+
+pub const CMN_IMM_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "CMN.W Rn, #imm12 (Thumb-32, T1 modified-immediate)",
+    encoding: Encoding {
+        base: 0x0F00_F110,
+        width: 4,
+        operand_fields: COMPARE_IMM_W_FIELDS,
+    },
+    operands: COMPARE_IMM_W_OPERANDS,
+    setup: setup_compare_imm_w,
+    execute: execute_thumb16,
+    properties: CMN_IMM_W_PROPERTIES,
+};
+
+pub const CMP_IMM_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "CMP.W Rn, #imm12 (Thumb-32, T2 modified-immediate)",
+    encoding: Encoding {
+        base: 0x0F00_F1B0,
+        width: 4,
+        operand_fields: COMPARE_IMM_W_FIELDS,
+    },
+    operands: COMPARE_IMM_W_OPERANDS,
+    setup: setup_compare_imm_w,
+    execute: execute_thumb16,
+    properties: CMP_IMM_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
