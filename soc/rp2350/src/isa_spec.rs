@@ -17318,6 +17318,525 @@ pub const EOR_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: EOR_IMM_W_ROT_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 128 — BIC/ADD/SUB/ADC/SBC/RSB.W imm12 rotation case (6 specs)
+// ---------------------------------------------------------------------------
+//
+// Rotation-branch (imm12[11:10] != 00) companions to the byte-replication
+// forms (Steps 119-120) for the arithmetic / carry-aware family. Same
+// encoding bases; only the imm12 domain (0x400..=0xFFF) and the expected
+// computation differ.
+//
+//   value = ROR(0x80 | imm12[6:0], imm12[11:7])
+//
+//   BIC.W: Rd = Rn & !value                base 0x0000_F020
+//   ADD.W: Rd = Rn + value                 base 0x0000_F100
+//   SUB.W: Rd = Rn - value                 base 0x0000_F1A0
+//   ADC.W: Rd = AddWithCarry(Rn, value, pre.C)  base 0x0000_F140
+//   SBC.W: Rd = AddWithCarry(Rn, !value, pre.C) base 0x0000_F160
+//   RSB.W: Rd = value - Rn                 base 0x0000_F1C0
+//
+// S=0 → no flag updates. PC += 4.
+
+#[inline]
+fn thumb_expand_imm_rot_arith(imm12: u32) -> u32 {
+    let unrotated = 0x80 | (imm12 & 0x7F);
+    let shift_n = (imm12 >> 7) & 0x1F;
+    unrotated.rotate_right(shift_n)
+}
+
+// ===== BIC/ADD/SUB.W (no carry dep) =====
+
+const ARITH_IMM_W_ROT_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "imm12",
+        bits: &[
+            BitRange { lsb: 10, width: 1 },
+            BitRange { lsb: 28, width: 3 },
+            BitRange { lsb: 16, width: 8 },
+        ],
+    },
+];
+
+const ARITH_IMM_W_ROT_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm12",
+        kind: OperandKind::Immediate {
+            min: 0x400,
+            max: 0xFFF,
+        },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_arith_imm_w_rot(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    state.reg.r[rn] = ops[3] as u32;
+}
+
+fn prop_bic_imm_w_rot_result(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let imm12 = ops[2] as u32;
+    let expected = pre.reg.r[rn] & !thumb_expand_imm_rot_arith(imm12);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("BIC.W imm (rot) Rd != Rn & !ROR(value)"))
+    }
+}
+
+fn prop_add_imm_w_rot_result(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let imm12 = ops[2] as u32;
+    let expected = pre.reg.r[rn].wrapping_add(thumb_expand_imm_rot_arith(imm12));
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ADD.W imm (rot) Rd != Rn + ROR(value)"))
+    }
+}
+
+fn prop_sub_imm_w_rot_result(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let imm12 = ops[2] as u32;
+    let expected = pre.reg.r[rn].wrapping_sub(thumb_expand_imm_rot_arith(imm12));
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("SUB.W imm (rot) Rd != Rn - ROR(value)"))
+    }
+}
+
+fn prop_arith_imm_w_rot_rn_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    if rd == rn {
+        return Ok(());
+    }
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "BIC/ADD/SUB.W imm (rot) must not modify Rn (Rd != Rn)",
+        ))
+    }
+}
+
+const BIC_IMM_W_ROT_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rn & !ROR(0x80|imm12[6:0], imm12[11:7])",
+        check: PropertyCheck::Custom(prop_bic_imm_w_rot_result),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_arith_imm_w_rot_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const ADD_IMM_W_ROT_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rn + ROR(0x80|imm12[6:0], imm12[11:7])",
+        check: PropertyCheck::Custom(prop_add_imm_w_rot_result),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_arith_imm_w_rot_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const SUB_IMM_W_ROT_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rn - ROR(0x80|imm12[6:0], imm12[11:7])",
+        check: PropertyCheck::Custom(prop_sub_imm_w_rot_result),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_arith_imm_w_rot_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const BIC_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "BIC.W Rd, Rn, #imm12 (Thumb-32, T1 modified-imm rotation case)",
+    encoding: Encoding {
+        base: 0x0000_F020,
+        width: 4,
+        operand_fields: ARITH_IMM_W_ROT_FIELDS,
+    },
+    operands: ARITH_IMM_W_ROT_OPERANDS,
+    setup: setup_arith_imm_w_rot,
+    execute: execute_thumb16,
+    properties: BIC_IMM_W_ROT_PROPERTIES,
+};
+
+pub const ADD_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ADD.W Rd, Rn, #imm12 (Thumb-32, T3 modified-imm rotation case)",
+    encoding: Encoding {
+        base: 0x0000_F100,
+        width: 4,
+        operand_fields: ARITH_IMM_W_ROT_FIELDS,
+    },
+    operands: ARITH_IMM_W_ROT_OPERANDS,
+    setup: setup_arith_imm_w_rot,
+    execute: execute_thumb16,
+    properties: ADD_IMM_W_ROT_PROPERTIES,
+};
+
+pub const SUB_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "SUB.W Rd, Rn, #imm12 (Thumb-32, T3 modified-imm rotation case)",
+    encoding: Encoding {
+        base: 0x0000_F1A0,
+        width: 4,
+        operand_fields: ARITH_IMM_W_ROT_FIELDS,
+    },
+    operands: ARITH_IMM_W_ROT_OPERANDS,
+    setup: setup_arith_imm_w_rot,
+    execute: execute_thumb16,
+    properties: SUB_IMM_W_ROT_PROPERTIES,
+};
+
+// ===== ADC/SBC/RSB.W (carry-aware / reversed) =====
+
+const ADC_SBC_RSB_IMM_W_ROT_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm12",
+        kind: OperandKind::Immediate {
+            min: 0x400,
+            max: 0xFFF,
+        },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_C",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+];
+
+fn setup_adc_sbc_rsb_imm_w_rot(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    state.reg.r[rn] = ops[3] as u32;
+    state.reg.apsr.c = ops[4] != 0;
+}
+
+fn prop_adc_imm_w_rot_result(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let imm12 = ops[2] as u32;
+    let value = thumb_expand_imm_rot_arith(imm12);
+    let (expected, _, _) = add_with_carry_u32(pre.reg.r[rn], value, pre.reg.apsr.c);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ADC.W imm (rot) Rd != AddWithCarry(Rn, ROR(value), pre.C)",
+        ))
+    }
+}
+
+fn prop_sbc_imm_w_rot_result(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let imm12 = ops[2] as u32;
+    let value = thumb_expand_imm_rot_arith(imm12);
+    let (expected, _, _) = add_with_carry_u32(pre.reg.r[rn], !value, pre.reg.apsr.c);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "SBC.W imm (rot) Rd != AddWithCarry(Rn, !ROR(value), pre.C)",
+        ))
+    }
+}
+
+fn prop_rsb_imm_w_rot_result(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let imm12 = ops[2] as u32;
+    let value = thumb_expand_imm_rot_arith(imm12);
+    let expected = value.wrapping_sub(pre.reg.r[rn]);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("RSB.W imm (rot) Rd != ROR(value) - Rn"))
+    }
+}
+
+fn prop_adc_sbc_rsb_imm_w_rot_rn_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    if rd == rn {
+        return Ok(());
+    }
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ADC/SBC/RSB.W imm (rot) must not modify Rn (Rd != Rn)",
+        ))
+    }
+}
+
+const ADC_IMM_W_ROT_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == AddWithCarry(Rn, ROR(value), pre.C)",
+        check: PropertyCheck::Custom(prop_adc_imm_w_rot_result),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_adc_sbc_rsb_imm_w_rot_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const SBC_IMM_W_ROT_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == AddWithCarry(Rn, !ROR(value), pre.C)",
+        check: PropertyCheck::Custom(prop_sbc_imm_w_rot_result),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_adc_sbc_rsb_imm_w_rot_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const RSB_IMM_W_ROT_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == ROR(value) - Rn (wrapping)",
+        check: PropertyCheck::Custom(prop_rsb_imm_w_rot_result),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_adc_sbc_rsb_imm_w_rot_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const ADC_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ADC.W Rd, Rn, #imm12 (Thumb-32, T1 modified-imm rotation case)",
+    encoding: Encoding {
+        base: 0x0000_F140,
+        width: 4,
+        operand_fields: ARITH_IMM_W_ROT_FIELDS,
+    },
+    operands: ADC_SBC_RSB_IMM_W_ROT_OPERANDS,
+    setup: setup_adc_sbc_rsb_imm_w_rot,
+    execute: execute_thumb16,
+    properties: ADC_IMM_W_ROT_PROPERTIES,
+};
+
+pub const SBC_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "SBC.W Rd, Rn, #imm12 (Thumb-32, T1 modified-imm rotation case)",
+    encoding: Encoding {
+        base: 0x0000_F160,
+        width: 4,
+        operand_fields: ARITH_IMM_W_ROT_FIELDS,
+    },
+    operands: ADC_SBC_RSB_IMM_W_ROT_OPERANDS,
+    setup: setup_adc_sbc_rsb_imm_w_rot,
+    execute: execute_thumb16,
+    properties: SBC_IMM_W_ROT_PROPERTIES,
+};
+
+pub const RSB_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "RSB.W Rd, Rn, #imm12 (Thumb-32, T2 modified-imm rotation case)",
+    encoding: Encoding {
+        base: 0x0000_F1C0,
+        width: 4,
+        operand_fields: ARITH_IMM_W_ROT_FIELDS,
+    },
+    operands: ADC_SBC_RSB_IMM_W_ROT_OPERANDS,
+    setup: setup_adc_sbc_rsb_imm_w_rot,
+    execute: execute_thumb16,
+    properties: RSB_IMM_W_ROT_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
