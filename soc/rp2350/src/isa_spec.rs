@@ -25308,6 +25308,179 @@ pub const ORN_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: ORN_W_LSL_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 155 — CMP.W / CMN.W with LSL #imm5 (2 specs)
+// ---------------------------------------------------------------------------
+//
+// Flag-only compare companions to ADD/SUB.W LSL (Step 150-151). Same
+// DataProcReg shape with S=1 and Rd=15 baked, dispatching the result
+// to APSR rather than a register.
+//
+// Bases (S=1, Rd=15 in hw2[11:8] = 1111 → u32[27:24] = 0xF):
+//   CMP.W (op4=1101): 0x0F00_EBB0
+//   CMN.W (op4=1000): 0x0F00_EB10
+//
+// Operations (imm5 in 1..=31):
+//   CMP.W: NZCV = AddWithCarry(Rn, !(Rm << imm5), true)
+//   CMN.W: NZCV = AddWithCarry(Rn, Rm << imm5, false)
+
+const CMP_CMN_W_LSL_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 16, width: 4 }],
+    },
+    OperandField {
+        name: "imm5",
+        bits: &[
+            BitRange { lsb: 28, width: 3 },
+            BitRange { lsb: 22, width: 2 },
+        ],
+    },
+];
+
+const CMP_CMN_W_LSL_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm5",
+        kind: OperandKind::Immediate { min: 1, max: 31 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_cmp_cmn_w_lsl(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    state.reg.r[rn] = ops[3] as u32;
+    state.reg.r[rm] = ops[4] as u32;
+}
+
+fn prop_cmp_w_lsl_nzcv(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let imm5 = ops[2] as u32;
+    let shifted = pre.reg.r[rm] << imm5;
+    let (r, c, v) = add_with_carry_u32(pre.reg.r[rn], !shifted, true);
+    let exp_n = (r >> 31) != 0;
+    let exp_z = r == 0;
+    if post.reg.apsr.n != exp_n
+        || post.reg.apsr.z != exp_z
+        || post.reg.apsr.c != c
+        || post.reg.apsr.v != v
+    {
+        return Err(PropFailure::new(
+            "CMP.W LSL NZCV != AddWithCarry(Rn, !(Rm<<imm5), true)",
+        ));
+    }
+    Ok(())
+}
+
+fn prop_cmn_w_lsl_nzcv(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let imm5 = ops[2] as u32;
+    let shifted = pre.reg.r[rm] << imm5;
+    let (r, c, v) = add_with_carry_u32(pre.reg.r[rn], shifted, false);
+    let exp_n = (r >> 31) != 0;
+    let exp_z = r == 0;
+    if post.reg.apsr.n != exp_n
+        || post.reg.apsr.z != exp_z
+        || post.reg.apsr.c != c
+        || post.reg.apsr.v != v
+    {
+        return Err(PropFailure::new(
+            "CMN.W LSL NZCV != AddWithCarry(Rn, Rm<<imm5, false)",
+        ));
+    }
+    Ok(())
+}
+
+const CMP_W_LSL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "NZCV == AddWithCarry(Rn, !(Rm << imm5), true)",
+        check: PropertyCheck::Custom(prop_cmp_w_lsl_nzcv),
+    },
+    Property {
+        name: "Rn unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "Rm unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 1 },
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const CMN_W_LSL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "NZCV == AddWithCarry(Rn, Rm << imm5, false)",
+        check: PropertyCheck::Custom(prop_cmn_w_lsl_nzcv),
+    },
+    Property {
+        name: "Rn unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "Rm unchanged (flag-only op)",
+        check: PropertyCheck::RegUnchanged { reg_op: 1 },
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const CMP_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "CMP.W Rn, Rm, LSL #imm5 (Thumb-32, T2 shifted register)",
+    encoding: Encoding {
+        base: 0x0F00_EBB0,
+        width: 4,
+        operand_fields: CMP_CMN_W_LSL_FIELDS,
+    },
+    operands: CMP_CMN_W_LSL_OPERANDS,
+    setup: setup_cmp_cmn_w_lsl,
+    execute: execute_thumb16,
+    properties: CMP_W_LSL_PROPERTIES,
+};
+
+pub const CMN_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "CMN.W Rn, Rm, LSL #imm5 (Thumb-32, T2 shifted register)",
+    encoding: Encoding {
+        base: 0x0F00_EB10,
+        width: 4,
+        operand_fields: CMP_CMN_W_LSL_FIELDS,
+    },
+    operands: CMP_CMN_W_LSL_OPERANDS,
+    setup: setup_cmp_cmn_w_lsl,
+    execute: execute_thumb16,
+    properties: CMN_W_LSL_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
