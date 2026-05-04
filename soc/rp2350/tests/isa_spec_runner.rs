@@ -35,8 +35,9 @@ use essiun_rp2350::isa_spec::{
     LDR_LITERAL, LDR_LITERAL_W, LDR_NEG_POST_W, LDR_NEG_PRE_W, LDR_NEG_W, LDR_POST_W, LDR_PRE_W,
     LDR_REG, LDR_REG_W, LDR_SP_IMM8, LDR_W, LDRB_IMM5, LDRB_NEG_POST_W, LDRB_NEG_PRE_W, LDRB_NEG_W,
     LDRB_POST_W, LDRB_PRE_W, LDRB_REG, LDRB_REG_W, LDRB_W, LDRH_IMM5, LDRH_NEG_POST_W,
-    LDRH_NEG_PRE_W, LDRH_NEG_W, LDRH_POST_W, LDRH_PRE_W, LDRH_REG, LDRH_REG_W, LDRH_W, LDRSB_NEG_W,
-    LDRSB_POST_W, LDRSB_PRE_W, LDRSB_REG, LDRSB_REG_W, LDRSB_W, LDRSH_NEG_W, LDRSH_POST_W,
+    LDRH_NEG_PRE_W, LDRH_NEG_W, LDRH_POST_W, LDRH_PRE_W, LDRH_REG, LDRH_REG_W, LDRH_W,
+    LDRSB_NEG_POST_W, LDRSB_NEG_PRE_W, LDRSB_NEG_W, LDRSB_POST_W, LDRSB_PRE_W, LDRSB_REG,
+    LDRSB_REG_W, LDRSB_W, LDRSH_NEG_POST_W, LDRSH_NEG_PRE_W, LDRSH_NEG_W, LDRSH_POST_W,
     LDRSH_PRE_W, LDRSH_REG, LDRSH_REG_W, LDRSH_W, LSLS, LSLS_IMM5, LSRS, LSRS_IMM5, MOV_IMM_W,
     MOV_IMM_W_ROT, MOV_REG_HIGH, MOV_W, MOVS_IMM_W, MOVS_IMM_W_ROT, MOVS_IMM8, MOVS_W, MOVT, MOVW,
     MRS_APSR, MRS_CONTROL, MRS_EPSR, MRS_IPSR, MRS_MSP, MRS_PRIMASK, MRS_PSP, MRS_XPSR, MSR_APSR,
@@ -3193,4 +3194,68 @@ fn rp2350_strh_neg_post_w_runner_256_cases() {
         init_rp2350_state,
     )
     .expect("STRH_NEG_POST_W should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_ldrsb_neg_pre_w_spec_validates() {
+    let errors = spec_validator::validate(&LDRSB_NEG_PRE_W);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_ldrsb_neg_pre_w_runner_256_cases() {
+    run_with(
+        &LDRSB_NEG_PRE_W,
+        RunConfig { cases: 256 },
+        init_rp2350_state,
+    )
+    .expect("LDRSB_NEG_PRE_W should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_ldrsb_neg_post_w_spec_validates() {
+    let errors = spec_validator::validate(&LDRSB_NEG_POST_W);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_ldrsb_neg_post_w_runner_256_cases() {
+    run_with(
+        &LDRSB_NEG_POST_W,
+        RunConfig { cases: 256 },
+        init_rp2350_state,
+    )
+    .expect("LDRSB_NEG_POST_W should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_ldrsh_neg_pre_w_spec_validates() {
+    let errors = spec_validator::validate(&LDRSH_NEG_PRE_W);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_ldrsh_neg_pre_w_runner_256_cases() {
+    run_with(
+        &LDRSH_NEG_PRE_W,
+        RunConfig { cases: 256 },
+        init_rp2350_state,
+    )
+    .expect("LDRSH_NEG_PRE_W should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_ldrsh_neg_post_w_spec_validates() {
+    let errors = spec_validator::validate(&LDRSH_NEG_POST_W);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_ldrsh_neg_post_w_runner_256_cases() {
+    run_with(
+        &LDRSH_NEG_POST_W,
+        RunConfig { cases: 256 },
+        init_rp2350_state,
+    )
+    .expect("LDRSH_NEG_POST_W should pass 256 random iterations");
 }
