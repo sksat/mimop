@@ -45,11 +45,12 @@ use essiun_rp2350::isa_spec::{
     LSLS_W_IMM, LSR_W_IMM, LSRS, LSRS_IMM5, LSRS_W_IMM, MOV_IMM_W, MOV_IMM_W_ROT, MOV_REG_HIGH,
     MOV_W, MOVS_IMM_W, MOVS_IMM_W_ROT, MOVS_IMM8, MOVS_W, MOVT, MOVW, MRS_APSR, MRS_CONTROL,
     MRS_EPSR, MRS_IPSR, MRS_MSP, MRS_PRIMASK, MRS_PSP, MRS_XPSR, MSR_APSR, MSR_CONTROL, MSR_MSP,
-    MSR_PRIMASK, MSR_PSP, MSR_XPSR, MULS, MVN_IMM_W, MVN_IMM_W_ROT, MVN_W, MVN_W_LSL, MVNS,
-    MVNS_IMM_W, MVNS_IMM_W_ROT, MVNS_W, MVNS_W_LSL, NOP, ORN_W, ORN_W_LSL, ORNS_W, ORNS_W_LSL,
-    ORR_IMM_W, ORR_IMM_W_ROT, ORR_W, ORR_W_ASR, ORR_W_LSL, ORR_W_LSR, ORR_W_ROR, ORRS, ORRS_IMM_W,
-    ORRS_IMM_W_ROT, ORRS_W, ORRS_W_LSL, PLD_IMM, PLI_IMM, POP, POP_PC, PUSH, PUSH_BUS_PROPERTIES,
-    PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, ROR_W_IMM, RORS, RORS_W_IMM, RSB_IMM_W,
+    MSR_PRIMASK, MSR_PSP, MSR_XPSR, MULS, MVN_IMM_W, MVN_IMM_W_ROT, MVN_W, MVN_W_ASR, MVN_W_LSL,
+    MVN_W_LSR, MVN_W_ROR, MVNS, MVNS_IMM_W, MVNS_IMM_W_ROT, MVNS_W, MVNS_W_LSL, NOP, ORN_W,
+    ORN_W_ASR, ORN_W_LSL, ORN_W_LSR, ORN_W_ROR, ORNS_W, ORNS_W_LSL, ORR_IMM_W, ORR_IMM_W_ROT,
+    ORR_W, ORR_W_ASR, ORR_W_LSL, ORR_W_LSR, ORR_W_ROR, ORRS, ORRS_IMM_W, ORRS_IMM_W_ROT, ORRS_W,
+    ORRS_W_LSL, PLD_IMM, PLI_IMM, POP, POP_PC, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR,
+    PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, ROR_W_IMM, RORS, RORS_W_IMM, RSB_IMM_W,
     RSB_IMM_W_ROT, RSB_W, RSB_W_ASR, RSB_W_LSL, RSB_W_LSR, RSB_W_ROR, RSBS, RSBS_IMM_W,
     RSBS_IMM_W_ROT, RSBS_W, RSBS_W_LSL, SBC_IMM_W, SBC_IMM_W_ROT, SBC_W, SBC_W_ASR, SBC_W_LSL,
     SBC_W_LSR, SBC_W_ROR, SBCS, SBCS_IMM_W, SBCS_IMM_W_ROT, SBCS_W, SBCS_W_LSL, SBFX, SDIV, SEV,
@@ -3997,4 +3998,76 @@ fn rp2350_rsb_w_ror_spec_validates() {
 fn rp2350_rsb_w_ror_runner_512_cases() {
     run_with(&RSB_W_ROR, RunConfig { cases: 512 }, init_rp2350_state)
         .expect("RSB_W_ROR should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_mvn_w_lsr_spec_validates() {
+    let errors = spec_validator::validate(&MVN_W_LSR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_mvn_w_lsr_runner_512_cases() {
+    run_with(&MVN_W_LSR, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("MVN_W_LSR should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_mvn_w_asr_spec_validates() {
+    let errors = spec_validator::validate(&MVN_W_ASR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_mvn_w_asr_runner_512_cases() {
+    run_with(&MVN_W_ASR, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("MVN_W_ASR should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_mvn_w_ror_spec_validates() {
+    let errors = spec_validator::validate(&MVN_W_ROR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_mvn_w_ror_runner_512_cases() {
+    run_with(&MVN_W_ROR, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("MVN_W_ROR should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_orn_w_lsr_spec_validates() {
+    let errors = spec_validator::validate(&ORN_W_LSR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_orn_w_lsr_runner_512_cases() {
+    run_with(&ORN_W_LSR, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("ORN_W_LSR should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_orn_w_asr_spec_validates() {
+    let errors = spec_validator::validate(&ORN_W_ASR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_orn_w_asr_runner_512_cases() {
+    run_with(&ORN_W_ASR, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("ORN_W_ASR should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_orn_w_ror_spec_validates() {
+    let errors = spec_validator::validate(&ORN_W_ROR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_orn_w_ror_runner_512_cases() {
+    run_with(&ORN_W_ROR, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("ORN_W_ROR should pass 512 random iterations");
 }

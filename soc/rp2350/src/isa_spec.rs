@@ -27721,6 +27721,278 @@ pub const RSB_W_ROR: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: RSB_W_ROR_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 167 — MVN.W / ORN.W with LSR/ASR/ROR #imm5 (6 specs)
+// ---------------------------------------------------------------------------
+//
+// Companions to MVN/ORN.W LSL (Step 154). Same DataProcReg shape with
+// op4 = 0011, shift type at u32[21:20].
+//
+// Bases:
+//   MVN.W LSR/ASR/ROR: 0x0010_EA6F / 0x0020_EA6F / 0x0030_EA6F (Rn=15 baked)
+//   ORN.W LSR/ASR/ROR: 0x0010_EA60 / 0x0020_EA60 / 0x0030_EA60 (Rn variable)
+//
+// Operations (S=0, imm5 in 1..=31):
+//   MVN.W: Rd = !shift(Rm, imm5)
+//   ORN.W: Rd = Rn | !shift(Rm, imm5)
+
+fn prop_mvn_w_lsr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let imm5 = ops[2] as u32;
+    let expected = !(pre.reg.r[rm] >> imm5);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MVN.W LSR Rd != !(Rm >> imm5)"))
+    }
+}
+
+fn prop_mvn_w_asr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let imm5 = ops[2] as u32;
+    let asr_val = ((pre.reg.r[rm] as i32) >> imm5) as u32;
+    let expected = !asr_val;
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MVN.W ASR Rd != !((Rm as i32) >> imm5)"))
+    }
+}
+
+fn prop_mvn_w_ror_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let imm5 = ops[2] as u32;
+    let expected = !pre.reg.r[rm].rotate_right(imm5);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MVN.W ROR Rd != !ROR(Rm, imm5)"))
+    }
+}
+
+fn prop_orn_w_lsr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let expected = pre.reg.r[rn] | !(pre.reg.r[rm] >> imm5);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ORN.W LSR Rd != Rn | !(Rm >> imm5)"))
+    }
+}
+
+fn prop_orn_w_asr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let asr_val = ((pre.reg.r[rm] as i32) >> imm5) as u32;
+    let expected = pre.reg.r[rn] | !asr_val;
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ORN.W ASR Rd != Rn | !((Rm as i32) >> imm5)",
+        ))
+    }
+}
+
+fn prop_orn_w_ror_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let expected = pre.reg.r[rn] | !pre.reg.r[rm].rotate_right(imm5);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ORN.W ROR Rd != Rn | !ROR(Rm, imm5)"))
+    }
+}
+
+macro_rules! mvn_w_shift_props {
+    ($name:ident, $title:expr, $check:ident) => {
+        const $name: &[Property<CpuState>] = &[
+            Property {
+                name: $title,
+                check: PropertyCheck::Custom($check),
+            },
+            Property {
+                name: "Rm unchanged (unless Rd == Rm)",
+                check: PropertyCheck::Custom(prop_mvn_w_lsl_rm_unchanged_unless_aliased),
+            },
+            Property {
+                name: "N unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_N),
+            },
+            Property {
+                name: "Z unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_Z),
+            },
+            Property {
+                name: "C unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_C),
+            },
+            Property {
+                name: "V unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_V),
+            },
+            Property {
+                name: "PC advances by 4",
+                check: PropertyCheck::PcAdvanceBytes(4),
+            },
+        ];
+    };
+}
+
+macro_rules! orn_w_shift_props {
+    ($name:ident, $title:expr, $check:ident) => {
+        const $name: &[Property<CpuState>] = &[
+            Property {
+                name: $title,
+                check: PropertyCheck::Custom($check),
+            },
+            Property {
+                name: "Rn / Rm unchanged (unless aliased to Rd)",
+                check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+            },
+            Property {
+                name: "N unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_N),
+            },
+            Property {
+                name: "Z unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_Z),
+            },
+            Property {
+                name: "C unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_C),
+            },
+            Property {
+                name: "V unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_V),
+            },
+            Property {
+                name: "PC advances by 4",
+                check: PropertyCheck::PcAdvanceBytes(4),
+            },
+        ];
+    };
+}
+
+mvn_w_shift_props!(
+    MVN_W_LSR_PROPERTIES,
+    "Rd == !(Rm >> imm5)",
+    prop_mvn_w_lsr_result
+);
+mvn_w_shift_props!(
+    MVN_W_ASR_PROPERTIES,
+    "Rd == !((Rm as i32) >> imm5)",
+    prop_mvn_w_asr_result
+);
+mvn_w_shift_props!(
+    MVN_W_ROR_PROPERTIES,
+    "Rd == !ROR(Rm, imm5)",
+    prop_mvn_w_ror_result
+);
+orn_w_shift_props!(
+    ORN_W_LSR_PROPERTIES,
+    "Rd == Rn | !(Rm >> imm5)",
+    prop_orn_w_lsr_result
+);
+orn_w_shift_props!(
+    ORN_W_ASR_PROPERTIES,
+    "Rd == Rn | !((Rm as i32) >> imm5)",
+    prop_orn_w_asr_result
+);
+orn_w_shift_props!(
+    ORN_W_ROR_PROPERTIES,
+    "Rd == Rn | !ROR(Rm, imm5)",
+    prop_orn_w_ror_result
+);
+
+pub const MVN_W_LSR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MVN.W Rd, Rm, LSR #imm5 (Thumb-32, T1 shifted)",
+    encoding: Encoding {
+        base: 0x0010_EA6F,
+        width: 4,
+        operand_fields: MVN_W_LSL_FIELDS,
+    },
+    operands: MVN_W_LSL_OPERANDS,
+    setup: setup_mvn_w_lsl,
+    execute: execute_thumb16,
+    properties: MVN_W_LSR_PROPERTIES,
+};
+
+pub const MVN_W_ASR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MVN.W Rd, Rm, ASR #imm5 (Thumb-32, T1 shifted)",
+    encoding: Encoding {
+        base: 0x0020_EA6F,
+        width: 4,
+        operand_fields: MVN_W_LSL_FIELDS,
+    },
+    operands: MVN_W_LSL_OPERANDS,
+    setup: setup_mvn_w_lsl,
+    execute: execute_thumb16,
+    properties: MVN_W_ASR_PROPERTIES,
+};
+
+pub const MVN_W_ROR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MVN.W Rd, Rm, ROR #imm5 (Thumb-32, T1 shifted)",
+    encoding: Encoding {
+        base: 0x0030_EA6F,
+        width: 4,
+        operand_fields: MVN_W_LSL_FIELDS,
+    },
+    operands: MVN_W_LSL_OPERANDS,
+    setup: setup_mvn_w_lsl,
+    execute: execute_thumb16,
+    properties: MVN_W_ROR_PROPERTIES,
+};
+
+pub const ORN_W_LSR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ORN.W Rd, Rn, Rm, LSR #imm5 (Thumb-32, T2 shifted)",
+    encoding: Encoding {
+        base: 0x0010_EA60,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADD_W_LSL_OPERANDS,
+    setup: setup_add_w_lsl,
+    execute: execute_thumb16,
+    properties: ORN_W_LSR_PROPERTIES,
+};
+
+pub const ORN_W_ASR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ORN.W Rd, Rn, Rm, ASR #imm5 (Thumb-32, T2 shifted)",
+    encoding: Encoding {
+        base: 0x0020_EA60,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADD_W_LSL_OPERANDS,
+    setup: setup_add_w_lsl,
+    execute: execute_thumb16,
+    properties: ORN_W_ASR_PROPERTIES,
+};
+
+pub const ORN_W_ROR: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ORN.W Rd, Rn, Rm, ROR #imm5 (Thumb-32, T2 shifted)",
+    encoding: Encoding {
+        base: 0x0030_EA60,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADD_W_LSL_OPERANDS,
+    setup: setup_add_w_lsl,
+    execute: execute_thumb16,
+    properties: ORN_W_ROR_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
