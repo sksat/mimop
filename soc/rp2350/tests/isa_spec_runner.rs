@@ -44,10 +44,11 @@ use essiun_rp2350::isa_spec::{
     PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, RORS, RSB_IMM_W, RSB_IMM_W_ROT, RSB_W, RSBS,
     RSBS_IMM_W, RSBS_IMM_W_ROT, RSBS_W, SBC_IMM_W, SBC_IMM_W_ROT, SBC_W, SBCS, SBCS_IMM_W,
     SBCS_IMM_W_ROT, SBCS_W, SBFX, SDIV, SEV, STM, STM_BUS_PROPERTIES, STR_IMM5,
-    STR_IMM5_BUS_PROPERTIES, STR_NEG_W, STR_NEG_W_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES,
-    STR_REG_W, STR_REG_W_BUS_PROPERTIES, STR_SP_IMM8, STR_SP_IMM8_BUS_PROPERTIES, STR_W,
-    STR_W_BUS_PROPERTIES, STRB_IMM5, STRB_IMM5_BUS_PROPERTIES, STRB_NEG_W,
-    STRB_NEG_W_BUS_PROPERTIES, STRB_REG, STRB_REG_BUS_PROPERTIES, STRB_REG_W,
+    STR_IMM5_BUS_PROPERTIES, STR_NEG_W, STR_NEG_W_BUS_PROPERTIES, STR_POST_W,
+    STR_POST_W_BUS_PROPERTIES, STR_PRE_W, STR_PRE_W_BUS_PROPERTIES, STR_REG,
+    STR_REG_BUS_PROPERTIES, STR_REG_W, STR_REG_W_BUS_PROPERTIES, STR_SP_IMM8,
+    STR_SP_IMM8_BUS_PROPERTIES, STR_W, STR_W_BUS_PROPERTIES, STRB_IMM5, STRB_IMM5_BUS_PROPERTIES,
+    STRB_NEG_W, STRB_NEG_W_BUS_PROPERTIES, STRB_REG, STRB_REG_BUS_PROPERTIES, STRB_REG_W,
     STRB_REG_W_BUS_PROPERTIES, STRB_W, STRB_W_BUS_PROPERTIES, STRH_IMM5, STRH_IMM5_BUS_PROPERTIES,
     STRH_NEG_W, STRH_NEG_W_BUS_PROPERTIES, STRH_REG, STRH_REG_BUS_PROPERTIES, STRH_REG_W,
     STRH_REG_W_BUS_PROPERTIES, STRH_W, STRH_W_BUS_PROPERTIES, SUB_IMM_W, SUB_IMM_W_ROT, SUB_W,
@@ -2805,4 +2806,38 @@ fn rp2350_ldr_post_w_spec_validates() {
 fn rp2350_ldr_post_w_runner_256_cases() {
     run_with(&LDR_POST_W, RunConfig { cases: 256 }, init_rp2350_state)
         .expect("LDR_POST_W should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_str_pre_w_spec_validates() {
+    let errors = spec_validator::validate(&STR_PRE_W);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_str_pre_w_runner_256_cases() {
+    run_with_bus(
+        &STR_PRE_W,
+        STR_PRE_W_BUS_PROPERTIES,
+        RunConfig { cases: 256 },
+        init_rp2350_state,
+    )
+    .expect("STR_PRE_W should pass 256 random iterations");
+}
+
+#[test]
+fn rp2350_str_post_w_spec_validates() {
+    let errors = spec_validator::validate(&STR_POST_W);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_str_post_w_runner_256_cases() {
+    run_with_bus(
+        &STR_POST_W,
+        STR_POST_W_BUS_PROPERTIES,
+        RunConfig { cases: 256 },
+        init_rp2350_state,
+    )
+    .expect("STR_POST_W should pass 256 random iterations");
 }

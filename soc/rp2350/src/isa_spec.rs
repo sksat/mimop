@@ -21562,6 +21562,236 @@ pub const LDR_POST_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: LDR_POST_W_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 140 — STR.W T4 pre-index / post-index writeback (2 specs)
+// ---------------------------------------------------------------------------
+//
+// Store companions to LDR_PRE_W / LDR_POST_W (Step 139). Same T4 shape
+// with L=0.
+//
+// Bases:
+//   STR.W pre-index  ([Rn, #imm8]!): 0x0F00_F840 (P=1, U=1, W=1)
+//   STR.W post-index ([Rn], #imm8):  0x0B00_F840 (P=0, U=1, W=1)
+//
+// Operations (U=1, word-aligned imm8 = imm8_word*4):
+//   Pre:  offset_addr = Rn + imm8; Rn ← offset_addr; mem32[offset_addr] = Rt
+//   Post: mem32[Rn] = Rt; Rn ← Rn + imm8
+//
+// Disjoint-domain trick: Rt in 0..=4, Rn in 5..=12 (decoder rejects Rt==Rn
+// for writeback forms).
+
+const STR_WB_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rt",
+        kind: OperandKind::Register { max: 4 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Immediate { min: 5, max: 12 },
+    },
+    OperandDef {
+        name: "imm8_word",
+        kind: OperandKind::Immediate { min: 0, max: 63 },
+    },
+    OperandDef {
+        name: "init_Rt",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+const STR_WB_W_RN_BASE_OFFSET: u32 = 0x1000;
+
+// ===== STR pre-index writeback =====
+
+fn setup_str_pre_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let init_rt = ops[3] as u32;
+    state.reg.r[rt] = init_rt;
+    state.reg.r[rn] = state.reg.pc.wrapping_add(STR_WB_W_RN_BASE_OFFSET);
+}
+
+fn prop_str_pre_w_mem(
+    pre: &CpuState,
+    _post: &CpuState,
+    post_bus: &MockBus,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let imm8 = (ops[2] as u32) * 4;
+    let addr = pre.reg.r[rn].wrapping_add(imm8);
+    let expected = pre.reg.r[rt];
+    if post_bus.peek_u32(addr) == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "STR.W (pre-index) memory_word[Rn + imm8] != Rt",
+        ))
+    }
+}
+
+fn prop_str_pre_w_rn_writeback(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let imm8 = (ops[2] as u32) * 4;
+    let expected = pre.reg.r[rn].wrapping_add(imm8);
+    if post.reg.r[rn] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "STR.W (pre-index) Rn writeback != Rn + imm8",
+        ))
+    }
+}
+
+const STR_PRE_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt unchanged",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "Rn writeback == Rn + imm8",
+        check: PropertyCheck::Custom(prop_str_pre_w_rn_writeback),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const STR_PRE_W_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
+    name: "memory_word[Rn + imm8] == Rt",
+    check: prop_str_pre_w_mem,
+}];
+
+pub const STR_PRE_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "STR.W Rt, [Rn, #imm8]! (Thumb-32, T4 pre-index writeback)",
+    encoding: Encoding {
+        base: 0x0F00_F840,
+        width: 4,
+        operand_fields: LDR_WB_W_FIELDS,
+    },
+    operands: STR_WB_W_OPERANDS,
+    setup: setup_str_pre_w,
+    execute: execute_thumb16,
+    properties: STR_PRE_W_PROPERTIES,
+};
+
+// ===== STR post-index writeback =====
+
+fn setup_str_post_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let init_rt = ops[3] as u32;
+    state.reg.r[rt] = init_rt;
+    state.reg.r[rn] = state.reg.pc.wrapping_add(STR_WB_W_RN_BASE_OFFSET);
+}
+
+fn prop_str_post_w_mem(
+    pre: &CpuState,
+    _post: &CpuState,
+    post_bus: &MockBus,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let addr = pre.reg.r[rn]; // post-index stores at Rn (pre-writeback)
+    let expected = pre.reg.r[rt];
+    if post_bus.peek_u32(addr) == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("STR.W (post-index) memory_word[Rn] != Rt"))
+    }
+}
+
+fn prop_str_post_w_rn_writeback(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[1] as usize;
+    let imm8 = (ops[2] as u32) * 4;
+    let expected = pre.reg.r[rn].wrapping_add(imm8);
+    if post.reg.r[rn] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "STR.W (post-index) Rn writeback != Rn + imm8",
+        ))
+    }
+}
+
+const STR_POST_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt unchanged",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "Rn writeback == Rn + imm8",
+        check: PropertyCheck::Custom(prop_str_post_w_rn_writeback),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const STR_POST_W_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
+    name: "memory_word[Rn] == Rt",
+    check: prop_str_post_w_mem,
+}];
+
+pub const STR_POST_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "STR.W Rt, [Rn], #imm8 (Thumb-32, T4 post-index writeback)",
+    encoding: Encoding {
+        base: 0x0B00_F840,
+        width: 4,
+        operand_fields: LDR_WB_W_FIELDS,
+    },
+    operands: STR_WB_W_OPERANDS,
+    setup: setup_str_post_w,
+    execute: execute_thumb16,
+    properties: STR_POST_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
