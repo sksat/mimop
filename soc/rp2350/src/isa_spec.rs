@@ -24138,6 +24138,262 @@ pub const ROR_W_IMM: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: ROR_W_IMM_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 149 — LSLS/LSRS/ASRS/RORS.W Rd, Rm, #imm5 S=1 (4 specs)
+// ---------------------------------------------------------------------------
+//
+// Flag-setting companions to Step 147-148. Same encoding with hw1 bit 4
+// = 1 (S=1). NZ from result, C from shifter carry_out, V unchanged.
+//
+// Bases (u32 = 0x0000_EA5F | (type << 20)):
+//   LSLS.W: 0x0000_EA5F  (type=00)
+//   LSRS.W: 0x0010_EA5F  (type=01)
+//   ASRS.W: 0x0020_EA5F  (type=10)
+//   RORS.W: 0x0030_EA5F  (type=11)
+//
+// Operations (imm5 in 1..=31, S=1):
+//   LSLS.W: Rd = Rm << imm5;   C = (Rm >> (32 - imm5)) & 1
+//   LSRS.W: Rd = Rm >> imm5;   C = (Rm >> (imm5 - 1)) & 1
+//   ASRS.W: Rd = (Rm as i32) >> imm5;  C = (Rm >> (imm5 - 1)) & 1
+//   RORS.W: Rd = ROR(Rm, imm5);        C = (Rm >> (imm5 - 1)) & 1
+//
+// N = bit31(Rd), Z = (Rd == 0), V unchanged.
+
+#[inline]
+fn shifts_w_imm_compute(type_kind: u8, rm_val: u32, imm5: u32) -> (u32, bool) {
+    match type_kind {
+        0 => {
+            // LSL
+            let r = rm_val << imm5;
+            let c = ((rm_val >> (32 - imm5)) & 1) != 0;
+            (r, c)
+        }
+        1 => {
+            // LSR
+            let r = rm_val >> imm5;
+            let c = ((rm_val >> (imm5 - 1)) & 1) != 0;
+            (r, c)
+        }
+        2 => {
+            // ASR
+            let r = ((rm_val as i32) >> imm5) as u32;
+            let c = ((rm_val >> (imm5 - 1)) & 1) != 0;
+            (r, c)
+        }
+        3 => {
+            // ROR
+            let r = rm_val.rotate_right(imm5);
+            let c = ((rm_val >> (imm5 - 1)) & 1) != 0;
+            (r, c)
+        }
+        _ => (0, false),
+    }
+}
+
+fn prop_shifts_w_imm_full(
+    type_kind: u8,
+    name: &'static str,
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let imm5 = ops[2] as u32;
+    let (r, c) = shifts_w_imm_compute(type_kind, pre.reg.r[rm], imm5);
+    if post.reg.r[rd] != r
+        || post.reg.apsr.n != ((r >> 31) != 0)
+        || post.reg.apsr.z != (r == 0)
+        || post.reg.apsr.c != c
+    {
+        return Err(PropFailure::new(name));
+    }
+    Ok(())
+}
+
+fn prop_lsls_w_imm(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_shifts_w_imm_full(
+        0,
+        "LSLS.W imm Rd/NZC != Rm<<imm5 / NZ / bit(32-imm5)",
+        p,
+        q,
+        o,
+    )
+}
+fn prop_lsrs_w_imm(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_shifts_w_imm_full(
+        1,
+        "LSRS.W imm Rd/NZC != Rm>>imm5 / NZ / bit(imm5-1)",
+        p,
+        q,
+        o,
+    )
+}
+fn prop_asrs_w_imm(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_shifts_w_imm_full(
+        2,
+        "ASRS.W imm Rd/NZC != (i32)Rm>>imm5 / NZ / bit(imm5-1)",
+        p,
+        q,
+        o,
+    )
+}
+fn prop_rors_w_imm(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_shifts_w_imm_full(
+        3,
+        "RORS.W imm Rd/NZC != ROR(Rm,imm5) / NZ / bit(imm5-1)",
+        p,
+        q,
+        o,
+    )
+}
+
+fn prop_shifts_w_imm_rm_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rm = ops[1] as usize;
+    if rd == rm {
+        return Ok(());
+    }
+    if post.reg.r[rm] == pre.reg.r[rm] {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "shifts S-form imm must not modify Rm (Rd != Rm)",
+        ))
+    }
+}
+
+const LSLS_W_IMM_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd, NZC == (Rm<<imm5, NZ(result), bit(32-imm5))",
+        check: PropertyCheck::Custom(prop_lsls_w_imm),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rm unchanged (unless Rd == Rm)",
+        check: PropertyCheck::Custom(prop_shifts_w_imm_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const LSRS_W_IMM_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd, NZC == (Rm>>imm5, NZ(result), bit(imm5-1))",
+        check: PropertyCheck::Custom(prop_lsrs_w_imm),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rm unchanged (unless Rd == Rm)",
+        check: PropertyCheck::Custom(prop_shifts_w_imm_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const ASRS_W_IMM_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd, NZC == ((i32)Rm>>imm5, NZ(result), bit(imm5-1))",
+        check: PropertyCheck::Custom(prop_asrs_w_imm),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rm unchanged (unless Rd == Rm)",
+        check: PropertyCheck::Custom(prop_shifts_w_imm_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const RORS_W_IMM_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd, NZC == (ROR(Rm,imm5), NZ(result), bit(imm5-1))",
+        check: PropertyCheck::Custom(prop_rors_w_imm),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rm unchanged (unless Rd == Rm)",
+        check: PropertyCheck::Custom(prop_shifts_w_imm_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const LSLS_W_IMM: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LSLS.W Rd, Rm, #imm5 (Thumb-32, T2 shift-by-imm, S=1)",
+    encoding: Encoding {
+        base: 0x0000_EA5F,
+        width: 4,
+        operand_fields: SHIFT_W_IMM_FIELDS,
+    },
+    operands: SHIFT_W_IMM_OPERANDS,
+    setup: setup_shift_w_imm,
+    execute: execute_thumb16,
+    properties: LSLS_W_IMM_PROPERTIES,
+};
+
+pub const LSRS_W_IMM: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LSRS.W Rd, Rm, #imm5 (Thumb-32, T2 shift-by-imm, S=1)",
+    encoding: Encoding {
+        base: 0x0010_EA5F,
+        width: 4,
+        operand_fields: SHIFT_W_IMM_FIELDS,
+    },
+    operands: SHIFT_W_IMM_OPERANDS,
+    setup: setup_shift_w_imm,
+    execute: execute_thumb16,
+    properties: LSRS_W_IMM_PROPERTIES,
+};
+
+pub const ASRS_W_IMM: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ASRS.W Rd, Rm, #imm5 (Thumb-32, T2 shift-by-imm, S=1)",
+    encoding: Encoding {
+        base: 0x0020_EA5F,
+        width: 4,
+        operand_fields: SHIFT_W_IMM_FIELDS,
+    },
+    operands: SHIFT_W_IMM_OPERANDS,
+    setup: setup_shift_w_imm,
+    execute: execute_thumb16,
+    properties: ASRS_W_IMM_PROPERTIES,
+};
+
+pub const RORS_W_IMM: InstructionSpec<CpuState> = InstructionSpec {
+    name: "RORS.W Rd, Rm, #imm5 (Thumb-32, T2 shift-by-imm, S=1)",
+    encoding: Encoding {
+        base: 0x0030_EA5F,
+        width: 4,
+        operand_fields: SHIFT_W_IMM_FIELDS,
+    },
+    operands: SHIFT_W_IMM_OPERANDS,
+    setup: setup_shift_w_imm,
+    execute: execute_thumb16,
+    properties: RORS_W_IMM_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
