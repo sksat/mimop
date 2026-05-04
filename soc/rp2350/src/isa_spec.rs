@@ -24555,6 +24555,137 @@ pub const ADD_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: ADD_W_LSL_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 151 — SUB.W / AND.W with LSL #imm5 shifted register (2 specs)
+// ---------------------------------------------------------------------------
+//
+// Companions to ADD_W_LSL (Step 150). Same DataProcReg shape with
+// op4 selecting the operation:
+//
+//   op4 = 1101 (SUB):  base 0x0000_EBA0
+//   op4 = 0000 (AND):  base 0x0000_EA00
+//
+// Operations (S=0, imm5 in 1..=31):
+//   SUB.W: Rd = Rn - (Rm << imm5)  (wrapping)
+//   AND.W: Rd = Rn & (Rm << imm5)
+//
+// Same operand layout / setup as ADD_W_LSL.
+
+fn prop_sub_w_lsl_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let expected = pre.reg.r[rn].wrapping_sub(pre.reg.r[rm] << imm5);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "SUB.W LSL Rd != Rn - (Rm << imm5) (wrapping)",
+        ))
+    }
+}
+
+fn prop_and_w_lsl_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let expected = pre.reg.r[rn] & (pre.reg.r[rm] << imm5);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("AND.W LSL Rd != Rn & (Rm << imm5)"))
+    }
+}
+
+const SUB_W_LSL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rn - (Rm << imm5)",
+        check: PropertyCheck::Custom(prop_sub_w_lsl_result),
+    },
+    Property {
+        name: "Rn / Rm unchanged (unless aliased to Rd)",
+        check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const AND_W_LSL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rn & (Rm << imm5)",
+        check: PropertyCheck::Custom(prop_and_w_lsl_result),
+    },
+    Property {
+        name: "Rn / Rm unchanged (unless aliased to Rd)",
+        check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const SUB_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "SUB.W Rd, Rn, Rm, LSL #imm5 (Thumb-32, T3 shifted register)",
+    encoding: Encoding {
+        base: 0x0000_EBA0,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADD_W_LSL_OPERANDS,
+    setup: setup_add_w_lsl,
+    execute: execute_thumb16,
+    properties: SUB_W_LSL_PROPERTIES,
+};
+
+pub const AND_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "AND.W Rd, Rn, Rm, LSL #imm5 (Thumb-32, T3 shifted register)",
+    encoding: Encoding {
+        base: 0x0000_EA00,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADD_W_LSL_OPERANDS,
+    setup: setup_add_w_lsl,
+    execute: execute_thumb16,
+    properties: AND_W_LSL_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
