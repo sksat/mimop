@@ -15886,6 +15886,290 @@ pub const LDR_NEG_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: LDR_NEG_W_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 123 — LDRB.W / LDRH.W T4 negative-offset (2 specs)
+// ---------------------------------------------------------------------------
+//
+// Companions to LDR_NEG_W (Step 122). Same T4 encoding shape with size
+// dictating byte (00) or halfword (01) load. Negative offset (U=0)
+// without writeback (P=1, W=0).
+//
+// Encoding (T4, P=1, U=0, W=0):
+//   hw1 = 1111 1000 0 0 size 1 Rn   (S=0, U=0, size, L=1)
+//   hw2 = Rt 1 1 0 0 imm8           (bit 11=1, P=1, U=0, W=0)
+//
+// Bases (u32 = (hw2 << 16) | hw1):
+//   LDRB.W (size=00): 0x0C00_F810
+//   LDRH.W (size=01): 0x0C00_F830
+//
+// In u32:
+//   - Rn at [3:0]      (4 bits)
+//   - imm8 at [23:16]  (8 bits; LDRH halfword-aligns via imm8_half * 2)
+//   - Rt at [31:28]    (4 bits)
+//
+// Operations:
+//   LDRB.W: Rt = zero_extend(memory_byte[Rn - imm8])
+//   LDRH.W: Rt = zero_extend(memory_halfword[Rn - imm8])  (imm8 even)
+// Rn unchanged (P=1 W=0). PC += 4. No flag updates.
+
+const LDRB_NEG_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rt",
+        bits: &[BitRange { lsb: 28, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "imm8",
+        bits: &[BitRange { lsb: 16, width: 8 }],
+    },
+];
+
+const LDRB_NEG_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rt",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm8",
+        kind: OperandKind::Immediate { min: 0, max: 255 },
+    },
+    OperandDef {
+        name: "init_mem_byte",
+        kind: OperandKind::Immediate { min: 0, max: 255 },
+    },
+];
+
+const LDRB_NEG_W_RN_BASE_OFFSET: u32 = 0x1000;
+
+fn setup_ldrb_neg_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let imm8 = ops[2] as u32;
+    let init_mem = ops[3] as u8;
+    let rn_base = state.reg.pc.wrapping_add(LDRB_NEG_W_RN_BASE_OFFSET);
+    state.reg.r[rn] = rn_base;
+    let addr = rn_base.wrapping_sub(imm8);
+    bus.write8(&(), addr, init_mem)
+        .expect("setup_ldrb_neg_w: MockBus write8 must succeed");
+}
+
+fn prop_ldrb_neg_w_result(
+    _pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let init_mem = ops[3] as u32;
+    if post.reg.r[rt] == init_mem {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDRB.W (neg) Rt != zero_extend(memory_byte[Rn - imm8])",
+        ))
+    }
+}
+
+fn prop_ldrb_neg_w_rn_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    if rt == rn {
+        return Ok(());
+    }
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDRB.W (neg) must not modify Rn (T4 P=1 W=0, unless Rt == Rn)",
+        ))
+    }
+}
+
+const LDRB_NEG_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt == zero_extend(memory_byte[Rn - imm8])",
+        check: PropertyCheck::Custom(prop_ldrb_neg_w_result),
+    },
+    Property {
+        name: "Rn unchanged (T4 P=1 W=0, unless Rt == Rn)",
+        check: PropertyCheck::Custom(prop_ldrb_neg_w_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const LDRB_NEG_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDRB.W Rt, [Rn, #-imm8] (Thumb-32, T4 negative offset)",
+    encoding: Encoding {
+        base: 0x0C00_F810,
+        width: 4,
+        operand_fields: LDRB_NEG_W_FIELDS,
+    },
+    operands: LDRB_NEG_W_OPERANDS,
+    setup: setup_ldrb_neg_w,
+    execute: execute_thumb16,
+    properties: LDRB_NEG_W_PROPERTIES,
+};
+
+// ===== LDRH.W T4 negative offset =====
+
+const LDRH_NEG_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rt",
+        bits: &[BitRange { lsb: 28, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    // imm8_half at u32[23:17]: effective imm8 = imm8_half * 2.
+    // u32[16] (low bit of imm8) stays 0 for halfword alignment.
+    OperandField {
+        name: "imm8_half",
+        bits: &[BitRange { lsb: 17, width: 7 }],
+    },
+];
+
+const LDRH_NEG_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rt",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm8_half",
+        kind: OperandKind::Immediate { min: 0, max: 127 },
+    },
+    OperandDef {
+        name: "init_mem_half",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: 0xFFFF,
+        },
+    },
+];
+
+const LDRH_NEG_W_RN_BASE_OFFSET: u32 = 0x1000;
+
+fn setup_ldrh_neg_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let imm8 = (ops[2] as u32) * 2;
+    let init_mem = ops[3] as u16;
+    let rn_base = state.reg.pc.wrapping_add(LDRH_NEG_W_RN_BASE_OFFSET);
+    state.reg.r[rn] = rn_base;
+    let addr = rn_base.wrapping_sub(imm8);
+    bus.write16(&(), addr, init_mem)
+        .expect("setup_ldrh_neg_w: MockBus write16 must succeed");
+}
+
+fn prop_ldrh_neg_w_result(
+    _pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let init_mem = ops[3] as u32;
+    if post.reg.r[rt] == init_mem {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDRH.W (neg) Rt != zero_extend(memory_halfword[Rn - imm8])",
+        ))
+    }
+}
+
+fn prop_ldrh_neg_w_rn_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    if rt == rn {
+        return Ok(());
+    }
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDRH.W (neg) must not modify Rn (T4 P=1 W=0, unless Rt == Rn)",
+        ))
+    }
+}
+
+const LDRH_NEG_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt == zero_extend(memory_halfword[Rn - imm8])",
+        check: PropertyCheck::Custom(prop_ldrh_neg_w_result),
+    },
+    Property {
+        name: "Rn unchanged (T4 P=1 W=0, unless Rt == Rn)",
+        check: PropertyCheck::Custom(prop_ldrh_neg_w_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const LDRH_NEG_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDRH.W Rt, [Rn, #-imm8] (Thumb-32, T4 negative offset)",
+    encoding: Encoding {
+        base: 0x0C00_F830,
+        width: 4,
+        operand_fields: LDRH_NEG_W_FIELDS,
+    },
+    operands: LDRH_NEG_W_OPERANDS,
+    setup: setup_ldrh_neg_w,
+    execute: execute_thumb16,
+    properties: LDRH_NEG_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
