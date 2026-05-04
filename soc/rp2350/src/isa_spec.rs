@@ -14336,6 +14336,140 @@ pub const PLI_IMM: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: PLI_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 116 — MOV (immediate) T2 wide-form (Thumb-32, M33-only)
+// ---------------------------------------------------------------------------
+//
+// First Thumb-32 DataProcModImm spec — exercises the
+// modified-immediate (ThumbExpandImm) encoding pipeline.
+//
+// MOV (immediate) T2 is encoded as ORR-immediate with Rn = 15 (the
+// decoder's data_proc_op_from_op4 dispatches op4=0010 with rn=15
+// to MOV).
+//
+// Encoding (T2):
+//   hw1 = 11110 i 0 op4 S Rn         (X=0 modified imm; S=0 no flags)
+//   hw2 = 0 imm3 Rd imm8
+//   imm12 = i : imm3 : imm8
+//
+// With op4 = 0010, S = 0, Rn = 15 baked: hw1 = 0xF04F.
+// hw2 base = 0x0000.
+// u32 base = 0x0000_F04F.
+//
+// Variable bits (operand layout):
+//   - Rd at u32 [27:24]
+//   - i at u32 bit 10        (imm12[11])
+//   - imm3 at u32 [30:28]    (imm12[10:8])
+//   - imm8 at u32 [23:16]    (imm12[7:0])
+//
+// Operand domain: imm12 in 0..=0x3FF restricts the top 2 bits to 0,
+// so ThumbExpandImm uses the byte-replication pattern (4 sub-cases by
+// imm12[9:8]):
+//   00 → byte
+//   01 → byte:0:byte:0   (= byte | (byte << 16))
+//   10 → 0:byte:0:byte   (= (byte << 8) | (byte << 24))
+//   11 → byte:byte:byte:byte
+// In all four sub-cases carry_out = carry_in (irrelevant for S=0).
+//
+// Operation:
+//   Rd = ThumbExpandImm(imm12)
+// No flag updates. PC += 4.
+
+const MOV_IMM_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "imm12",
+        // MSB-first: imm12[11] (i) → bit 10; imm12[10:8] (imm3) → [30:28];
+        // imm12[7:0] (imm8) → [23:16].
+        bits: &[
+            BitRange { lsb: 10, width: 1 },
+            BitRange { lsb: 28, width: 3 },
+            BitRange { lsb: 16, width: 8 },
+        ],
+    },
+];
+
+const MOV_IMM_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm12",
+        // 0..=0x3FF restricts imm12[11:10] = 00, giving the four
+        // byte-replication sub-cases of ThumbExpandImm.
+        kind: OperandKind::Immediate { min: 0, max: 0x3FF },
+    },
+];
+
+fn setup_mov_imm_w(_state: &mut CpuState, _bus: &mut MockBus, _ops: &[u64]) {}
+
+#[inline]
+fn thumb_expand_imm_simple(imm12: u32) -> u32 {
+    // Mirrors decode::thumb_expand_imm_c for imm12[11:10] = 00 case.
+    let pattern = (imm12 >> 8) & 0x03;
+    let byte = imm12 & 0xFF;
+    match pattern {
+        0b00 => byte,
+        0b01 => (byte << 16) | byte,
+        0b10 => (byte << 24) | (byte << 8),
+        _ => (byte << 24) | (byte << 16) | (byte << 8) | byte,
+    }
+}
+
+fn prop_mov_imm_w_result(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let imm12 = ops[1] as u32;
+    let expected = thumb_expand_imm_simple(imm12);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MOV.W imm Rd != ThumbExpandImm(imm12)"))
+    }
+}
+
+const MOV_IMM_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == ThumbExpandImm(imm12)",
+        check: PropertyCheck::Custom(prop_mov_imm_w_result),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MOV_IMM_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MOV.W Rd, #imm12 (Thumb-32, T2 modified-immediate)",
+    encoding: Encoding {
+        base: 0x0000_F04F,
+        width: 4,
+        operand_fields: MOV_IMM_W_FIELDS,
+    },
+    operands: MOV_IMM_W_OPERANDS,
+    setup: setup_mov_imm_w,
+    execute: execute_thumb16,
+    properties: MOV_IMM_W_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
