@@ -25113,6 +25113,201 @@ pub const RSB_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: RSB_W_LSL_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 154 — MVN.W / ORN.W with LSL #imm5 (2 specs)
+// ---------------------------------------------------------------------------
+//
+// Companions to AND/ORR/EOR/BIC.W LSL (Step 151-152). Same DataProcReg
+// shape with op4 = 0011 selecting MVN (Rn=15) or ORN (Rn variable).
+// Note: MOV.W with non-zero LSL imm5 is just LSL.W (already covered by
+// LSL_W_IMM at Step 147), so we skip it here.
+//
+// Bases:
+//   MVN.W: 0x0000_EA6F (op4=0011, Rn=15 baked)
+//   ORN.W: 0x0000_EA60 (op4=0011, Rn variable)
+//
+// Operations (S=0, imm5 in 1..=31):
+//   MVN.W: Rd = !(Rm << imm5)
+//   ORN.W: Rd = Rn | !(Rm << imm5)
+
+// ===== MVN.W LSL (Rn=15 baked, only Rd/Rm/imm5 are operands) =====
+
+const MVN_W_LSL_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 16, width: 4 }],
+    },
+    OperandField {
+        name: "imm5",
+        bits: &[
+            BitRange { lsb: 28, width: 3 },
+            BitRange { lsb: 22, width: 2 },
+        ],
+    },
+];
+
+const MVN_W_LSL_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "Rm",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm5",
+        kind: OperandKind::Immediate { min: 1, max: 31 },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_mvn_w_lsl(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rm = ops[1] as usize;
+    state.reg.r[rm] = ops[3] as u32;
+}
+
+fn prop_mvn_w_lsl_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rm = ops[1] as usize;
+    let imm5 = ops[2] as u32;
+    let expected = !(pre.reg.r[rm] << imm5);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MVN.W LSL Rd != !(Rm << imm5)"))
+    }
+}
+
+fn prop_mvn_w_lsl_rm_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rm = ops[1] as usize;
+    if rd == rm {
+        return Ok(());
+    }
+    if post.reg.r[rm] == pre.reg.r[rm] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MVN.W LSL must not modify Rm (Rd != Rm)"))
+    }
+}
+
+const MVN_W_LSL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == !(Rm << imm5)",
+        check: PropertyCheck::Custom(prop_mvn_w_lsl_result),
+    },
+    Property {
+        name: "Rm unchanged (unless Rd == Rm)",
+        check: PropertyCheck::Custom(prop_mvn_w_lsl_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MVN_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MVN.W Rd, Rm, LSL #imm5 (Thumb-32, T1 shifted register)",
+    encoding: Encoding {
+        base: 0x0000_EA6F,
+        width: 4,
+        operand_fields: MVN_W_LSL_FIELDS,
+    },
+    operands: MVN_W_LSL_OPERANDS,
+    setup: setup_mvn_w_lsl,
+    execute: execute_thumb16,
+    properties: MVN_W_LSL_PROPERTIES,
+};
+
+// ===== ORN.W LSL (Rn variable) =====
+
+fn prop_orn_w_lsl_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let expected = pre.reg.r[rn] | !(pre.reg.r[rm] << imm5);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("ORN.W LSL Rd != Rn | !(Rm << imm5)"))
+    }
+}
+
+const ORN_W_LSL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rn | !(Rm << imm5)",
+        check: PropertyCheck::Custom(prop_orn_w_lsl_result),
+    },
+    Property {
+        name: "Rn / Rm unchanged (unless aliased to Rd)",
+        check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const ORN_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ORN.W Rd, Rn, Rm, LSL #imm5 (Thumb-32, T2 shifted register)",
+    encoding: Encoding {
+        base: 0x0000_EA60,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADD_W_LSL_OPERANDS,
+    setup: setup_add_w_lsl,
+    execute: execute_thumb16,
+    properties: ORN_W_LSL_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
