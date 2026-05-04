@@ -781,8 +781,11 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
         return DecodedInsn::Msr { rn, sysm };
     }
 
-    // DMB / DSB / ISB: hw1 == 0xF3BF and hw2 matches barrier op
-    if hw1 == 0xF3BF {
+    // DMB / DSB / ISB: hw1 == 0xF3BF and hw2 has barrier prefix (high byte 0x8F).
+    // hw1 = 0xF3BF can also appear in B.W T4 encoding when S=0 and imm10=0x3BF;
+    // distinguish by checking hw2's high byte rather than treating any non-
+    // barrier hw2 as Undefined (which would mis-decode valid B.W T4).
+    if hw1 == 0xF3BF && (hw2 & 0xFF00) == 0x8F00 {
         return match hw2 & 0xFFF0 {
             0x8F40 => DecodedInsn::Dsb,
             0x8F50 => DecodedInsn::Dmb,
