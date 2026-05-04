@@ -46,9 +46,9 @@ use essiun_rp2350::isa_spec::{
     MRS_EPSR, MRS_IPSR, MRS_MSP, MRS_PRIMASK, MRS_PSP, MRS_XPSR, MSR_APSR, MSR_CONTROL, MSR_MSP,
     MSR_PRIMASK, MSR_PSP, MSR_XPSR, MULS, MVN_IMM_W, MVN_IMM_W_ROT, MVN_W, MVN_W_LSL, MVNS,
     MVNS_IMM_W, MVNS_IMM_W_ROT, MVNS_W, MVNS_W_LSL, NOP, ORN_W, ORN_W_LSL, ORNS_W, ORNS_W_LSL,
-    ORR_IMM_W, ORR_IMM_W_ROT, ORR_W, ORR_W_LSL, ORRS, ORRS_IMM_W, ORRS_IMM_W_ROT, ORRS_W,
-    ORRS_W_LSL, PLD_IMM, PLI_IMM, POP, POP_PC, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR,
-    PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, ROR_W_IMM, RORS, RORS_W_IMM, RSB_IMM_W,
+    ORR_IMM_W, ORR_IMM_W_ROT, ORR_W, ORR_W_ASR, ORR_W_LSL, ORR_W_LSR, ORR_W_ROR, ORRS, ORRS_IMM_W,
+    ORRS_IMM_W_ROT, ORRS_W, ORRS_W_LSL, PLD_IMM, PLI_IMM, POP, POP_PC, PUSH, PUSH_BUS_PROPERTIES,
+    PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, ROR_W_IMM, RORS, RORS_W_IMM, RSB_IMM_W,
     RSB_IMM_W_ROT, RSB_W, RSB_W_LSL, RSBS, RSBS_IMM_W, RSBS_IMM_W_ROT, RSBS_W, RSBS_W_LSL,
     SBC_IMM_W, SBC_IMM_W_ROT, SBC_W, SBC_W_LSL, SBCS, SBCS_IMM_W, SBCS_IMM_W_ROT, SBCS_W,
     SBCS_W_LSL, SBFX, SDIV, SEV, STM, STM_BUS_PROPERTIES, STR_IMM5, STR_IMM5_BUS_PROPERTIES,
@@ -3779,4 +3779,40 @@ fn rp2350_and_w_ror_spec_validates() {
 fn rp2350_and_w_ror_runner_512_cases() {
     run_with(&AND_W_ROR, RunConfig { cases: 512 }, init_rp2350_state)
         .expect("AND_W_ROR should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_orr_w_lsr_spec_validates() {
+    let errors = spec_validator::validate(&ORR_W_LSR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_orr_w_lsr_runner_512_cases() {
+    run_with(&ORR_W_LSR, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("ORR_W_LSR should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_orr_w_asr_spec_validates() {
+    let errors = spec_validator::validate(&ORR_W_ASR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_orr_w_asr_runner_512_cases() {
+    run_with(&ORR_W_ASR, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("ORR_W_ASR should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_orr_w_ror_spec_validates() {
+    let errors = spec_validator::validate(&ORR_W_ROR);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_orr_w_ror_runner_512_cases() {
+    run_with(&ORR_W_ROR, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("ORR_W_ROR should pass 512 random iterations");
 }
