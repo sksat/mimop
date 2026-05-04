@@ -25945,6 +25945,168 @@ pub const BICS_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: BICS_W_LSL_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 159 — ADCS/SBCS/RSBS.W with LSL #imm5 (3 specs)
+// ---------------------------------------------------------------------------
+//
+// S=1 carry-aware arithmetic family with LSL #imm5 shift applied to Rm.
+// Same DataProcReg shape as Step 153 (S=0) with hw1 bit 4 = 1.
+//
+// Bases (S=1):
+//   ADCS.W: 0x0000_EB50 (op4=1010)
+//   SBCS.W: 0x0000_EB70 (op4=1011)
+//   RSBS.W: 0x0000_EBD0 (op4=1110)
+//
+// Operations (imm5 in 1..=31):
+//   ADCS.W: (Rd, NZCV) = AddWithCarry(Rn, Rm << imm5, pre.C)
+//   SBCS.W: (Rd, NZCV) = AddWithCarry(Rn, !(Rm << imm5), pre.C)
+//   RSBS.W: (Rd, NZCV) = AddWithCarry(!Rn, Rm << imm5, true)
+
+#[inline]
+fn arith_s1_w_lsl_compute(op_kind: u8, rn_val: u32, shifted: u32, cin: bool) -> (u32, bool, bool) {
+    match op_kind {
+        0 => add_with_carry_u32(rn_val, shifted, cin),  // ADCS
+        1 => add_with_carry_u32(rn_val, !shifted, cin), // SBCS
+        2 => add_with_carry_u32(!rn_val, shifted, true), // RSBS
+        _ => (0, false, false),
+    }
+}
+
+fn prop_arith_s1_w_lsl_full(
+    op_kind: u8,
+    name: &'static str,
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let shifted = pre.reg.r[rm] << imm5;
+    let (r, c, v) = arith_s1_w_lsl_compute(op_kind, pre.reg.r[rn], shifted, pre.reg.apsr.c);
+    if post.reg.r[rd] != r
+        || post.reg.apsr.n != ((r >> 31) != 0)
+        || post.reg.apsr.z != (r == 0)
+        || post.reg.apsr.c != c
+        || post.reg.apsr.v != v
+    {
+        return Err(PropFailure::new(name));
+    }
+    Ok(())
+}
+
+fn prop_adcs_w_lsl(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_arith_s1_w_lsl_full(
+        0,
+        "ADCS.W LSL Rd/NZCV != AddWithCarry(Rn, Rm<<imm5, pre.C)",
+        p,
+        q,
+        o,
+    )
+}
+fn prop_sbcs_w_lsl(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_arith_s1_w_lsl_full(
+        1,
+        "SBCS.W LSL Rd/NZCV != AddWithCarry(Rn, !(Rm<<imm5), pre.C)",
+        p,
+        q,
+        o,
+    )
+}
+fn prop_rsbs_w_lsl(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_arith_s1_w_lsl_full(
+        2,
+        "RSBS.W LSL Rd/NZCV != AddWithCarry(!Rn, Rm<<imm5, true)",
+        p,
+        q,
+        o,
+    )
+}
+
+const ADCS_W_LSL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd/NZCV == AddWithCarry(Rn, Rm << imm5, pre.C)",
+        check: PropertyCheck::Custom(prop_adcs_w_lsl),
+    },
+    Property {
+        name: "Rn / Rm unchanged (unless aliased to Rd)",
+        check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const SBCS_W_LSL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd/NZCV == AddWithCarry(Rn, !(Rm << imm5), pre.C)",
+        check: PropertyCheck::Custom(prop_sbcs_w_lsl),
+    },
+    Property {
+        name: "Rn / Rm unchanged (unless aliased to Rd)",
+        check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const RSBS_W_LSL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd/NZCV == AddWithCarry(!Rn, Rm << imm5, true)",
+        check: PropertyCheck::Custom(prop_rsbs_w_lsl),
+    },
+    Property {
+        name: "Rn / Rm unchanged (unless aliased to Rd)",
+        check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const ADCS_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ADCS.W Rd, Rn, Rm, LSL #imm5 (Thumb-32, T1 shifted, S=1)",
+    encoding: Encoding {
+        base: 0x0000_EB50,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADC_SBC_RSB_W_LSL_OPERANDS,
+    setup: setup_adc_sbc_rsb_w_lsl,
+    execute: execute_thumb16,
+    properties: ADCS_W_LSL_PROPERTIES,
+};
+
+pub const SBCS_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "SBCS.W Rd, Rn, Rm, LSL #imm5 (Thumb-32, T2 shifted, S=1)",
+    encoding: Encoding {
+        base: 0x0000_EB70,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADC_SBC_RSB_W_LSL_OPERANDS,
+    setup: setup_adc_sbc_rsb_w_lsl,
+    execute: execute_thumb16,
+    properties: SBCS_W_LSL_PROPERTIES,
+};
+
+pub const RSBS_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "RSBS.W Rd, Rn, Rm, LSL #imm5 (Thumb-32, T1 shifted, S=1)",
+    encoding: Encoding {
+        base: 0x0000_EBD0,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADC_SBC_RSB_W_LSL_OPERANDS,
+    setup: setup_adc_sbc_rsb_w_lsl,
+    execute: execute_thumb16,
+    properties: RSBS_W_LSL_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
