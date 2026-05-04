@@ -25608,6 +25608,120 @@ pub const TEQ_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: TEQ_W_LSL_PROPERTIES,
 };
+// ---------------------------------------------------------------------------
+// Phase S-2 Step 157 — ADDS.W / SUBS.W with LSL #imm5 (2 specs)
+// ---------------------------------------------------------------------------
+//
+// S=1 (flag-updating) companions to ADD/SUB.W LSL (Step 150-151). Same
+// DataProcReg shape with hw1 bit 4 = 1.
+//
+// Bases (S=1):
+//   ADDS.W: 0x0000_EB10 (op4=1000; CMN when Rd=15, framework restricts Rd to 0..=12)
+//   SUBS.W: 0x0000_EBB0 (op4=1101; CMP when Rd=15)
+//
+// Operations (imm5 in 1..=31):
+//   ADDS.W: (Rd, NZCV) = AddWithCarry(Rn, Rm << imm5, false)
+//   SUBS.W: (Rd, NZCV) = AddWithCarry(Rn, !(Rm << imm5), true)
+
+fn prop_adds_w_lsl_full(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let shifted = pre.reg.r[rm] << imm5;
+    let (r, c, v) = add_with_carry_u32(pre.reg.r[rn], shifted, false);
+    let exp_n = (r >> 31) != 0;
+    let exp_z = r == 0;
+    if post.reg.r[rd] != r
+        || post.reg.apsr.n != exp_n
+        || post.reg.apsr.z != exp_z
+        || post.reg.apsr.c != c
+        || post.reg.apsr.v != v
+    {
+        return Err(PropFailure::new(
+            "ADDS.W LSL Rd/NZCV != AddWithCarry(Rn, Rm<<imm5, false)",
+        ));
+    }
+    Ok(())
+}
+
+fn prop_subs_w_lsl_full(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let rm = ops[2] as usize;
+    let imm5 = ops[3] as u32;
+    let shifted = pre.reg.r[rm] << imm5;
+    let (r, c, v) = add_with_carry_u32(pre.reg.r[rn], !shifted, true);
+    let exp_n = (r >> 31) != 0;
+    let exp_z = r == 0;
+    if post.reg.r[rd] != r
+        || post.reg.apsr.n != exp_n
+        || post.reg.apsr.z != exp_z
+        || post.reg.apsr.c != c
+        || post.reg.apsr.v != v
+    {
+        return Err(PropFailure::new(
+            "SUBS.W LSL Rd/NZCV != AddWithCarry(Rn, !(Rm<<imm5), true)",
+        ));
+    }
+    Ok(())
+}
+
+const ADDS_W_LSL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd/NZCV == AddWithCarry(Rn, Rm << imm5, false)",
+        check: PropertyCheck::Custom(prop_adds_w_lsl_full),
+    },
+    Property {
+        name: "Rn / Rm unchanged (unless aliased to Rd)",
+        check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+const SUBS_W_LSL_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd/NZCV == AddWithCarry(Rn, !(Rm << imm5), true)",
+        check: PropertyCheck::Custom(prop_subs_w_lsl_full),
+    },
+    Property {
+        name: "Rn / Rm unchanged (unless aliased to Rd)",
+        check: PropertyCheck::Custom(prop_add_w_lsl_rn_rm_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const ADDS_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ADDS.W Rd, Rn, Rm, LSL #imm5 (Thumb-32, T3 shifted register, S=1)",
+    encoding: Encoding {
+        base: 0x0000_EB10,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADD_W_LSL_OPERANDS,
+    setup: setup_add_w_lsl,
+    execute: execute_thumb16,
+    properties: ADDS_W_LSL_PROPERTIES,
+};
+
+pub const SUBS_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
+    name: "SUBS.W Rd, Rn, Rm, LSL #imm5 (Thumb-32, T3 shifted register, S=1)",
+    encoding: Encoding {
+        base: 0x0000_EBB0,
+        width: 4,
+        operand_fields: ADD_W_LSL_FIELDS,
+    },
+    operands: ADD_W_LSL_OPERANDS,
+    setup: setup_add_w_lsl,
+    execute: execute_thumb16,
+    properties: SUBS_W_LSL_PROPERTIES,
+};
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;

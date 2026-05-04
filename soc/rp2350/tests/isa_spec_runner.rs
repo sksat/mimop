@@ -26,16 +26,16 @@ use essiun_rp2350::cpu::state::CpuState;
 use essiun_rp2350::isa_spec::{
     ADC_IMM_W, ADC_IMM_W_ROT, ADC_W, ADC_W_LSL, ADCS, ADCS_IMM_W, ADCS_IMM_W_ROT, ADCS_W,
     ADD_IMM_W, ADD_IMM_W_ROT, ADD_REG_HIGH, ADD_SP_IMM8, ADD_W, ADD_W_LSL, ADDS_IMM_W,
-    ADDS_IMM_W_ROT, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ADDS_W, ADDW, ADJUST_SP_ADD, ADJUST_SP_SUB,
-    ADR, AND_IMM_W, AND_IMM_W_ROT, AND_W, AND_W_LSL, ANDS, ANDS_IMM_W, ANDS_IMM_W_ROT, ANDS_W,
-    ASR_W_IMM, ASRS, ASRS_IMM5, ASRS_W_IMM, B_COND, B_COND_W, B_UNCOND, B_W, BFC, BFI, BIC_IMM_W,
-    BIC_IMM_W_ROT, BIC_W, BIC_W_LSL, BICS, BICS_IMM_W, BICS_IMM_W_ROT, BICS_W, BL, BLX, BX, CBNZ,
-    CBZ, CMN, CMN_IMM_W, CMN_IMM_W_ROT, CMN_W, CMN_W_LSL, CMP_IMM_W, CMP_IMM_W_ROT, CMP_IMM8,
-    CMP_REG, CMP_REG_HIGH, CMP_W, CMP_W_LSL, CPSID, CPSIE, DMB, DSB, EOR_IMM_W, EOR_IMM_W_ROT,
-    EOR_W, EOR_W_LSL, EORS, EORS_IMM_W, EORS_IMM_W_ROT, EORS_W, ISB, LDM, LDR_IMM5, LDR_LITERAL,
-    LDR_LITERAL_W, LDR_NEG_POST_W, LDR_NEG_PRE_W, LDR_NEG_W, LDR_POST_W, LDR_PRE_W, LDR_REG,
-    LDR_REG_W, LDR_SP_IMM8, LDR_W, LDRB_IMM5, LDRB_NEG_POST_W, LDRB_NEG_PRE_W, LDRB_NEG_W,
-    LDRB_POST_W, LDRB_PRE_W, LDRB_REG, LDRB_REG_W, LDRB_W, LDRH_IMM5, LDRH_NEG_POST_W,
+    ADDS_IMM_W_ROT, ADDS_IMM3, ADDS_IMM8, ADDS_REG3, ADDS_W, ADDS_W_LSL, ADDW, ADJUST_SP_ADD,
+    ADJUST_SP_SUB, ADR, AND_IMM_W, AND_IMM_W_ROT, AND_W, AND_W_LSL, ANDS, ANDS_IMM_W,
+    ANDS_IMM_W_ROT, ANDS_W, ASR_W_IMM, ASRS, ASRS_IMM5, ASRS_W_IMM, B_COND, B_COND_W, B_UNCOND,
+    B_W, BFC, BFI, BIC_IMM_W, BIC_IMM_W_ROT, BIC_W, BIC_W_LSL, BICS, BICS_IMM_W, BICS_IMM_W_ROT,
+    BICS_W, BL, BLX, BX, CBNZ, CBZ, CMN, CMN_IMM_W, CMN_IMM_W_ROT, CMN_W, CMN_W_LSL, CMP_IMM_W,
+    CMP_IMM_W_ROT, CMP_IMM8, CMP_REG, CMP_REG_HIGH, CMP_W, CMP_W_LSL, CPSID, CPSIE, DMB, DSB,
+    EOR_IMM_W, EOR_IMM_W_ROT, EOR_W, EOR_W_LSL, EORS, EORS_IMM_W, EORS_IMM_W_ROT, EORS_W, ISB, LDM,
+    LDR_IMM5, LDR_LITERAL, LDR_LITERAL_W, LDR_NEG_POST_W, LDR_NEG_PRE_W, LDR_NEG_W, LDR_POST_W,
+    LDR_PRE_W, LDR_REG, LDR_REG_W, LDR_SP_IMM8, LDR_W, LDRB_IMM5, LDRB_NEG_POST_W, LDRB_NEG_PRE_W,
+    LDRB_NEG_W, LDRB_POST_W, LDRB_PRE_W, LDRB_REG, LDRB_REG_W, LDRB_W, LDRH_IMM5, LDRH_NEG_POST_W,
     LDRH_NEG_PRE_W, LDRH_NEG_W, LDRH_POST_W, LDRH_PRE_W, LDRH_REG, LDRH_REG_W, LDRH_W,
     LDRSB_NEG_POST_W, LDRSB_NEG_PRE_W, LDRSB_NEG_W, LDRSB_POST_W, LDRSB_PRE_W, LDRSB_REG,
     LDRSB_REG_W, LDRSB_W, LDRSH_NEG_POST_W, LDRSH_NEG_PRE_W, LDRSH_NEG_W, LDRSH_POST_W,
@@ -63,8 +63,8 @@ use essiun_rp2350::isa_spec::{
     STRH_POST_W, STRH_POST_W_BUS_PROPERTIES, STRH_PRE_W, STRH_PRE_W_BUS_PROPERTIES, STRH_REG,
     STRH_REG_BUS_PROPERTIES, STRH_REG_W, STRH_REG_W_BUS_PROPERTIES, STRH_W, STRH_W_BUS_PROPERTIES,
     SUB_IMM_W, SUB_IMM_W_ROT, SUB_W, SUB_W_LSL, SUBS_IMM_W, SUBS_IMM_W_ROT, SUBS_IMM3, SUBS_IMM8,
-    SUBS_REG3, SUBS_W, SUBW, SXTB, SXTH, TEQ_IMM_W, TEQ_IMM_W_ROT, TEQ_W, TEQ_W_LSL, TST,
-    TST_IMM_W, TST_IMM_W_ROT, TST_W, TST_W_LSL, UBFX, UDIV, UXTB, UXTH, WFE, WFI, YIELD,
+    SUBS_REG3, SUBS_W, SUBS_W_LSL, SUBW, SXTB, SXTH, TEQ_IMM_W, TEQ_IMM_W_ROT, TEQ_W, TEQ_W_LSL,
+    TST, TST_IMM_W, TST_IMM_W_ROT, TST_W, TST_W_LSL, UBFX, UDIV, UXTB, UXTH, WFE, WFI, YIELD,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
@@ -3536,4 +3536,28 @@ fn rp2350_teq_w_lsl_spec_validates() {
 fn rp2350_teq_w_lsl_runner_512_cases() {
     run_with(&TEQ_W_LSL, RunConfig { cases: 512 }, init_rp2350_state)
         .expect("TEQ_W_LSL should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_adds_w_lsl_spec_validates() {
+    let errors = spec_validator::validate(&ADDS_W_LSL);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_adds_w_lsl_runner_512_cases() {
+    run_with(&ADDS_W_LSL, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("ADDS_W_LSL should pass 512 random iterations");
+}
+
+#[test]
+fn rp2350_subs_w_lsl_spec_validates() {
+    let errors = spec_validator::validate(&SUBS_W_LSL);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+
+#[test]
+fn rp2350_subs_w_lsl_runner_512_cases() {
+    run_with(&SUBS_W_LSL, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("SUBS_W_LSL should pass 512 random iterations");
 }
