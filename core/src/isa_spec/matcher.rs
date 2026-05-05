@@ -489,8 +489,9 @@ pub struct AmbiguousPair {
     pub message: &'static str,
 }
 
-/// True if two specs share at least one operand position (same field
-/// bit layout) whose declared `OperandKind` ranges are disjoint.
+/// True if two specs are guaranteed to never accept the same word
+/// because their declared operand domains carve out disjoint regions
+/// of encoding space.
 ///
 /// Used by [`validate_match_set`] to recognise that a pair like
 /// `MOV.W imm12 ∈ 0..=0x3FF` vs `MOV.W imm12 ∈ 0x400..=0xFFF` is not
@@ -498,31 +499,92 @@ pub struct AmbiguousPair {
 /// operands via [`operand_values_in_domain`], so the partition is
 /// already enforced by the spec-side `OperandKind` range and no
 /// explicit `match_guard` is needed.
+///
+/// Two cases:
+///   1. **operand vs operand**: same bit layout, but the `OperandKind`
+///      ranges are disjoint (e.g. imm12 ∈ 0..=0x3FF vs 0x400..=0xFFF).
+///   2. **operand vs baked**: bits that are an operand on one spec are
+///      *fixed* on the other. If the fixed value falls outside the
+///      operand's declared range, no word can satisfy both. Example:
+///      `ORR.W` plain-register form has `Rn` as an operand
+///      (`Register { max: 12 }`), while `LSL.W` shifted form bakes
+///      Rn=15 into its `base`. The fixed 15 lies outside 0..=12.
 fn operands_have_disjoint_domains<S: 'static>(
     a: &InstructionSpec<S>,
     b: &InstructionSpec<S>,
 ) -> bool {
+    // Case 1 + 2: scan a's operands, look at b's view of the same bits.
+    if operand_fixed_disjoint_one_way(a, b) {
+        return true;
+    }
+    // Symmetric case: b's operand vs a's baked.
+    operand_fixed_disjoint_one_way(b, a)
+}
+
+fn operand_fixed_disjoint_one_way<S: 'static>(
+    a: &InstructionSpec<S>,
+    b: &InstructionSpec<S>,
+) -> bool {
     for af in a.encoding.operand_fields {
-        // Find the matching operand_field on `b` by bit layout. We
-        // compare bit ranges rather than names because aliasing names
-        // (e.g. shared operand-def consts that label CMP's first
-        // operand "Rd") would otherwise mislead.
-        for bf in b.encoding.operand_fields {
-            if !operand_fields_share_bits(af, bf) {
-                continue;
-            }
-            let Some(a_def) = a.operands.iter().find(|o| o.name == af.name) else {
-                continue;
-            };
-            let Some(b_def) = b.operands.iter().find(|o| o.name == bf.name) else {
-                continue;
-            };
-            if domains_disjoint(&a_def.kind, &b_def.kind) {
+        let Some(a_def) = a.operands.iter().find(|o| o.name == af.name) else {
+            continue;
+        };
+
+        // Try to find the same bit layout as an operand on b.
+        if let Some(bf) = b
+            .encoding
+            .operand_fields
+            .iter()
+            .find(|bf| operand_fields_share_bits(af, bf))
+        {
+            if let Some(b_def) = b.operands.iter().find(|o| o.name == bf.name)
+                && domains_disjoint(&a_def.kind, &b_def.kind)
+            {
                 return true;
             }
+            // Fall through: even if same bits map to operands on both
+            // sides, ranges might still overlap — keep scanning.
+            continue;
+        }
+
+        // Not an operand on b → those bits are fixed (part of b's mask).
+        // Extract the fixed value b assigns to af's bit layout, then
+        // check if it falls outside a_def's declared range.
+        let baked = extract_baked_value(b.encoding.base, af.bits);
+        if !operand_range_contains(&a_def.kind, baked) {
+            return true;
         }
     }
     false
+}
+
+#[inline]
+fn extract_baked_value(base: u32, bits: &[BitRange]) -> u64 {
+    // Reuse the same MSB-first concatenation as `extract_operands`, so
+    // the value matches what `match_word` would have observed had this
+    // been an operand.
+    let mut value: u64 = 0;
+    for range in bits {
+        let lsb = range.lsb as u32;
+        let width = range.width as u32;
+        let chunk_mask: u32 = if width >= 32 {
+            u32::MAX
+        } else {
+            (1u32 << width) - 1
+        };
+        let chunk = (base >> lsb) & chunk_mask;
+        value = (value << width) | (chunk as u64);
+    }
+    value
+}
+
+#[inline]
+fn operand_range_contains(kind: &OperandKind, value: u64) -> bool {
+    match kind {
+        OperandKind::Register { max } => value <= *max as u64,
+        OperandKind::Immediate { min, max } => value >= *min && value <= *max,
+        OperandKind::Flag => value <= 1,
+    }
 }
 
 #[inline]

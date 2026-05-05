@@ -1,10 +1,10 @@
-//! Diagnostic: run `validate_match_set` over the full RP2350 spec set
-//! and report the number of unguarded ambiguous pairs.
+//! CI gate: run `validate_match_set` over the full RP2350 spec set
+//! and assert zero matcher-visible ambiguity.
 //!
-//! This is intentionally non-failing: the result is logged, not
-//! asserted. As guards are added (à la the PoC's CMP_IMM_W/_ROT
-//! partition), the count should monotonically decrease. When it
-//! reaches zero, this test can be promoted to a hard CI gate.
+//! The set partitions cleanly without explicit `match_guard`s thanks
+//! to `validate_match_set` recognising disjoint `OperandKind` ranges
+//! and the operand-vs-baked-value case (e.g. plain-register `Rn`
+//! operand vs `Rn=15` baked into the shifted-register form).
 //!
 //! Out of scope: encoding-vs-decoder diff (needs RP2350 `InsnKind`
 //! enum, which doesn't exist yet).
@@ -330,22 +330,34 @@ fn match_set_size_visible() {
     );
 }
 
-/// Diagnostic: report how many spec pairs are ambiguous to the matcher
-/// without guards. Does not fail — the count is the metric we're
-/// trying to drive to zero.
+/// Hard CI gate: the full RP2350 spec set must partition encoding
+/// space without matcher-visible ambiguity.
+///
+/// Reaching zero relies on `validate_match_set` recognising both
+/// disjoint `OperandKind` ranges and the operand-vs-baked-value case
+/// (e.g. `Rn` operand on the plain-register form vs `Rn=15` baked into
+/// the shifted-register form). If a future spec lands without proper
+/// narrowing, this test fails with the offending pairs printed.
 #[test]
-fn report_full_match_set_ambiguities() {
+fn full_match_set_is_unambiguous() {
     let errors = validate_match_set(ALL_RP2350_SPECS);
-    println!("RP2350 unguarded ambiguity pairs: {}", errors.len());
     if errors.is_empty() {
-        println!("All RP2350 specs partition cleanly (matcher-visible).");
         return;
     }
-    eprintln!("First 20 ambiguous pairs:");
+    eprintln!("Found {} ambiguous spec pairs:", errors.len());
     for e in errors.iter().take(20) {
         eprintln!(
             "  [{}] {} <-> [{}] {} : {}",
             e.a_index, e.a_name, e.b_index, e.b_name, e.message
         );
     }
+    if errors.len() > 20 {
+        eprintln!("  ... and {} more", errors.len() - 20);
+    }
+    panic!(
+        "RP2350 spec set has {} ambiguous pairs (matcher-visible). \
+         Either narrow operand domains, add a `match_guard`, or extend \
+         `validate_match_set`'s disjointness reasoning.",
+        errors.len()
+    );
 }
