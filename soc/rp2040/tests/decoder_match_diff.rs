@@ -112,6 +112,13 @@ const ALL_RP2040_SPECS: &[MatchEntry<CpuState>] = &[
     match_entry(&YIELD),
     match_entry(&WFE),
     match_entry(&SEV),
+    // NOP_RESERVED claims 0xBF00..0xBFFF (251 reserved hint encodings
+    // that decode as NOP). Guard excludes the 5 named hints so each
+    // keeps its own spec.
+    match_entry_with_guard(&NOP_RESERVED, |ops: &[u64]| {
+        let hint = ops[0];
+        hint != 0x00 && hint != 0x10 && hint != 0x20 && hint != 0x30 && hint != 0x40
+    }),
     match_entry(&CPSID),
     match_entry(&CPSIE),
     match_entry(&DSB),
@@ -240,11 +247,13 @@ fn match_word_agrees_with_decoder_on_thumb16() {
         ("Breakpoint", 256),
         ("Bx", 115),
         ("CmpRegHigh", 87),
-        ("Cpsid", 15),
-        ("Cpsie", 15),
+        // Cpsid / Cpsie: closed by widening AIF mask to 4-bit operand
+        // in `system_hint.rs` (Phase S-2 follow-up).
         ("Ldm", 8),
         ("MovRegHigh", 87),
-        ("Nop", 251),
+        // Nop reserved hints: closed by `NOP_RESERVED` spec covering
+        // the 251 catch-all hint encodings in 0xBF00..0xBFFF that
+        // architecturally execute as NOP.
         ("Pop", 1),
         ("Push", 1),
         ("Stm", 8),

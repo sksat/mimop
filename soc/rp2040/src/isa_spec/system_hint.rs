@@ -394,30 +394,134 @@ pub const SEV: InstructionSpec<CpuState> = InstructionSpec {
     properties: SEV_PROPERTIES,
 };
 
-pub const CPSIE: InstructionSpec<CpuState> = InstructionSpec {
-    name: "CPSIE i (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_B662,
-        width: 2,
-        operand_fields: SYS_FIELDS_EMPTY,
+// CPSIE/CPSID encode an "AIF mask" in bits [3:0] (A: bit2, I: bit1,
+// F: bit0; bit3 is reserved). On Cortex-M0+ the A and F bits are
+// architecturally ignored — only the I bit gates PRIMASK manipulation,
+// and even setting an all-zero mask is a documented no-op encoding.
+//
+// We accept the full 4-bit mask as a variable operand. The properties
+// (`prop_cpsie_clears_primask` etc.) inspect post-state only and don't
+// depend on the mask bits, so widening doesn't change correctness.
+//
+// This closes 30 of the decoder-vs-spec snapshot mismatches (15 per side).
+
+const CPS_FIELDS: &[OperandField] = &[OperandField {
+    name: "aif_mask",
+    bits: &[BitRange { lsb: 0, width: 4 }],
+}];
+
+const CPS_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "aif_mask",
+        kind: OperandKind::Immediate { min: 0, max: 15 },
     },
-    operands: SYS_INIT_OPERANDS,
-    setup: setup_sys,
+    OperandDef {
+        name: "init_wfe_requested",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+    OperandDef {
+        name: "init_sev_requested",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+    OperandDef {
+        name: "init_primask",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+];
+
+/// Like `setup_sys` but reads env operands from offset+1 to skip the
+/// encoded `aif_mask` operand at `ops[0]`.
+fn setup_cps(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    state.wfe_requested = ops[1] != 0;
+    state.sev_requested = ops[2] != 0;
+    state.primask = ops[3] != 0;
+}
+
+pub const CPSIE: InstructionSpec<CpuState> = InstructionSpec {
+    name: "CPSIE <AIF> (Thumb-16)",
+    encoding: Encoding {
+        base: 0x0000_B660, // bits[3:0] = aif_mask, im=0 (CPSIE)
+        width: 2,
+        operand_fields: CPS_FIELDS,
+    },
+    operands: CPS_OPERANDS,
+    setup: setup_cps,
     execute: execute_thumb16,
     properties: CPSIE_PROPERTIES,
 };
 
 pub const CPSID: InstructionSpec<CpuState> = InstructionSpec {
-    name: "CPSID i (Thumb-16)",
+    name: "CPSID <AIF> (Thumb-16)",
     encoding: Encoding {
-        base: 0x0000_B672,
+        base: 0x0000_B670, // bits[3:0] = aif_mask, im=1 (CPSID)
         width: 2,
-        operand_fields: SYS_FIELDS_EMPTY,
+        operand_fields: CPS_FIELDS,
     },
-    operands: SYS_INIT_OPERANDS,
-    setup: setup_sys,
+    operands: CPS_OPERANDS,
+    setup: setup_cps,
     execute: execute_thumb16,
     properties: CPSID_PROPERTIES,
+};
+
+// Catch-all hint spec covering the 251 reserved encodings in
+// 0xBF00..=0xBFFF that are *not* one of the 5 named hints
+// (NOP/YIELD/WFE/WFI/SEV). On ARMv6-M these reserved hint encodings
+// architecturally execute as NOP, and the RP2040 decoder reflects that
+// (`_ => DecodedInsn::Nop` in decode_16bit's hint table).
+//
+// Encoding: 0xBF00 base, hint at bits[7:0] (full byte). The
+// `match_guard` excludes the 5 named-hint encodings so they keep
+// matching their own specs (NOP keeps 0xBF00 — its mask is more
+// specific so the matcher's specificity tie-break would prefer it
+// anyway, but the guard makes the intent explicit and keeps
+// `validate_match_set` clean by leaving NOP_RESERVED's encoding region
+// strict-subset-disjoint from each named hint).
+
+const NOP_RESERVED_FIELDS: &[OperandField] = &[OperandField {
+    name: "hint",
+    bits: &[BitRange { lsb: 0, width: 8 }],
+}];
+
+const NOP_RESERVED_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "hint",
+        kind: OperandKind::Immediate { min: 0, max: 255 },
+    },
+    OperandDef {
+        name: "init_wfe_requested",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+    OperandDef {
+        name: "init_sev_requested",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+    OperandDef {
+        name: "init_primask",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+];
+
+/// Setup for NOP_RESERVED: skip the `hint` operand at ops[0] and seed
+/// system state from ops[1..4].
+fn setup_nop_reserved(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    state.wfe_requested = ops[1] != 0;
+    state.sev_requested = ops[2] != 0;
+    state.primask = ops[3] != 0;
+}
+
+const NOP_RESERVED_PROPERTIES: &[Property<CpuState>] = NO_EFFECT_PROPERTIES;
+
+pub const NOP_RESERVED: InstructionSpec<CpuState> = InstructionSpec {
+    name: "NOP-equivalent reserved hint (Thumb-16)",
+    encoding: Encoding {
+        base: 0x0000_BF00,
+        width: 2,
+        operand_fields: NOP_RESERVED_FIELDS,
+    },
+    operands: NOP_RESERVED_OPERANDS,
+    setup: setup_nop_reserved,
+    execute: execute_thumb16,
+    properties: NOP_RESERVED_PROPERTIES,
 };
 
 // BKPT (0xBE00 + imm8) deferred — see header for rationale.
