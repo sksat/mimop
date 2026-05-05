@@ -11,6 +11,7 @@
 //! If it doesn't, the failures tell us exactly where the spec model
 //! and the decoder diverge — useful diagnostic data.
 
+use essiun_core::isa_spec::OperandKind;
 #[allow(unused_imports)]
 use essiun_core::isa_spec::matcher::match_entry_with_guard;
 use essiun_core::isa_spec::matcher::{
@@ -73,7 +74,9 @@ const ALL_RP2040_SPECS: &[MatchEntry<CpuState>] = &[
     match_entry_annotated(
         &CMP_REG_HIGH,
         &[
-            CoverageGapReason::RegisterDomainNarrowing { operand: "Rn" },
+            // High-register CMP shares HIGH_REG_OPERANDS with ADD/MOV;
+            // the first operand is named "Rd" (acts as Rn here).
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rd" },
             CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
         ],
     ),
@@ -297,7 +300,7 @@ fn match_word_agrees_with_decoder_on_thumb16() {
         (
             InsnKind::CmpRegHigh,
             87,
-            CoverageGapReason::RegisterDomainNarrowing { operand: "Rn|Rm" },
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rd|Rm" },
         ),
         (
             InsnKind::MovRegHigh,
@@ -429,6 +432,73 @@ fn bench_match_word_vs_lookup_table() {
         linear_hits, table_hits,
         "linear and lookup must agree on hit count"
     );
+}
+
+/// Load-bearing check on `CoverageGapReason` annotations: every annotation
+/// must correspond to a real narrowing in the spec it decorates.
+///
+/// Without this, annotations could drift silently (e.g. someone widens
+/// `Rm` from `max=12` back to `max=15` while leaving the
+/// `RegisterDomainNarrowing` annotation in place — the docstring becomes
+/// a lie).
+///
+/// Rules per variant:
+///   - `RegisterDomainNarrowing { operand }`: the named operand must exist,
+///     be a `Register`, and have `max < 15`. Otherwise no narrowing happens
+///     and the annotation is a lie.
+///   - `SeededThumbTarget { operand }`: the named operand must exist on
+///     the spec. The seed lives in the `setup` fn (opaque to us), so this
+///     test only checks the structural prerequisite.
+///   - `ExecuteUnimplemented` / `EmptyRegisterListExcluded`: free-form on
+///     `MatchEntry` (no spec-side check needed).
+#[test]
+fn annotations_match_spec_constraints() {
+    for entry in ALL_RP2040_SPECS {
+        for ann in entry.annotations {
+            match ann {
+                CoverageGapReason::RegisterDomainNarrowing { operand } => {
+                    let def = entry
+                        .spec
+                        .operands
+                        .iter()
+                        .find(|o| o.name == *operand)
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "spec {:?} has RegisterDomainNarrowing for unknown operand {:?}",
+                                entry.spec.name, operand
+                            )
+                        });
+                    match def.kind {
+                        OperandKind::Register { max } => {
+                            assert!(
+                                max < 15,
+                                "spec {:?} annotation RegisterDomainNarrowing {{ operand: {:?} }} \
+                                 is a lie — operand has max={} (no narrowing). \
+                                 Either remove the annotation or restore the narrowing.",
+                                entry.spec.name,
+                                operand,
+                                max
+                            );
+                        }
+                        ref other => panic!(
+                            "spec {:?} annotation RegisterDomainNarrowing for {:?} but operand kind is {:?}",
+                            entry.spec.name, operand, other
+                        ),
+                    }
+                }
+                CoverageGapReason::SeededThumbTarget { operand } => {
+                    assert!(
+                        entry.spec.operands.iter().any(|o| o.name == *operand),
+                        "spec {:?} has SeededThumbTarget for unknown operand {:?}",
+                        entry.spec.name,
+                        operand
+                    );
+                }
+                CoverageGapReason::ExecuteUnimplemented
+                | CoverageGapReason::EmptyRegisterListExcluded => {}
+            }
+        }
+    }
 }
 
 /// Sanity: lookup table agrees with linear scan on every word.
