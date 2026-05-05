@@ -31,7 +31,7 @@
 //! if let Some(matched) = match_word(0x0010_EA4F, SPECS) { … }
 //! ```
 
-use crate::isa_spec::{BitRange, InstructionSpec, OperandField};
+use crate::isa_spec::{BitRange, InstructionSpec, OperandDef, OperandField, OperandKind};
 
 /// Acceptance predicate over extracted operand values.
 ///
@@ -184,6 +184,30 @@ fn extract_operands(
     n
 }
 
+/// Check that each extracted operand value falls inside the `OperandKind`
+/// domain declared on the spec.
+///
+/// This converts the existing generator metadata (`Register { max }`,
+/// `Immediate { min, max }`) into an encoding-acceptance predicate, so
+/// the matcher rejects encodings whose operand bits sit outside the
+/// declared domain (e.g. `B_COND` excludes `cond=14/15`).
+fn operand_values_in_domain(operands: &[OperandDef], values: &[u64]) -> bool {
+    for (i, value) in values.iter().enumerate() {
+        let Some(def) = operands.get(i) else {
+            return false;
+        };
+        let ok = match def.kind {
+            OperandKind::Register { max } => *value <= max as u64,
+            OperandKind::Immediate { min, max } => *value >= min && *value <= max,
+            OperandKind::Flag => *value <= 1,
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
 // ---------------------------------------------------------------------------
 // Matching
 // ---------------------------------------------------------------------------
@@ -219,6 +243,13 @@ pub fn match_word<'a, S: 'static>(
             &mut operand_values,
         );
 
+        // Operand-domain check derived from `OperandKind` range constraints.
+        // This catches cases like `B_COND` where `cond` is in 0..=13 (UDF/SVC
+        // excluded) without requiring an explicit `match_guard`.
+        if !operand_values_in_domain(entry.spec.operands, &operand_values[..operand_count]) {
+            continue;
+        }
+
         if let Some(guard) = entry.guard
             && !guard(&operand_values[..operand_count])
         {
@@ -245,6 +276,98 @@ pub fn match_word<'a, S: 'static>(
     }
 
     best.map(|(_, _, res)| res)
+}
+
+// ---------------------------------------------------------------------------
+// Lookup table acceleration (Thumb-16)
+// ---------------------------------------------------------------------------
+
+/// 65536-entry lookup table mapping every 16-bit Thumb word to either
+/// the index of its matching spec (in the spec slice given at build
+/// time) or `NO_MATCH`.
+///
+/// Build cost is O(N * 65536) where N is the number of specs (one
+/// linear scan per word). Lookup cost is O(1) — a single array index
+/// plus the match-result reconstruction.
+///
+/// Memory: 128 KB (u16 × 65536). Acceptable for native and WASM.
+pub struct ThumbLookupTable<S: 'static> {
+    /// Per-word spec index. `u16::MAX` means no match.
+    table: Box<[u16; 65536]>,
+    specs: &'static [MatchEntry<S>],
+}
+
+/// Sentinel for "no spec matches this word".
+pub const NO_MATCH: u16 = u16::MAX;
+
+impl<S: 'static> ThumbLookupTable<S> {
+    /// Build the table by exhaustively running [`match_word`] over the
+    /// entire 16-bit space. One-time cost; the resulting table can be
+    /// reused for any number of subsequent lookups.
+    ///
+    /// Panics if more than 65535 specs are passed (the index is `u16`).
+    pub fn build(specs: &'static [MatchEntry<S>]) -> Self {
+        assert!(
+            specs.len() < (u16::MAX as usize),
+            "spec slice exceeds u16 index range"
+        );
+        let mut table: Box<[u16; 65536]> = vec![NO_MATCH; 65536]
+            .into_boxed_slice()
+            .try_into()
+            .expect("65536-len boxed slice");
+
+        for hw in 0u32..=0xFFFF {
+            if let Some(matched) = match_word(hw, specs) {
+                // Find spec position by pointer identity. Specs are
+                // `&'static InstructionSpec`, so address equality is
+                // sound.
+                let target = matched.spec as *const InstructionSpec<S>;
+                if let Some(idx) = specs
+                    .iter()
+                    .position(|e| std::ptr::eq(e.spec as *const _, target))
+                {
+                    table[hw as usize] = idx as u16;
+                }
+            }
+        }
+
+        Self { table, specs }
+    }
+
+    /// O(1) lookup. Returns the matching spec and re-extracted operand
+    /// values, or `None` if the word does not match any spec.
+    #[inline]
+    pub fn lookup<'a>(&'a self, word: u16) -> Option<MatchResult<'a, S>> {
+        let idx = self.table[word as usize];
+        if idx == NO_MATCH {
+            return None;
+        }
+        let entry = &self.specs[idx as usize];
+        let mut operand_values = [0u64; MAX_ENCODED_OPERANDS];
+        let operand_count = extract_operands(
+            word as u32,
+            entry.spec.encoding.operand_fields,
+            &mut operand_values,
+        );
+        Some(MatchResult {
+            spec: entry.spec,
+            operand_values,
+            operand_count,
+            _marker: core::marker::PhantomData,
+        })
+    }
+
+    /// Lower-level lookup that returns just the spec index, or
+    /// `NO_MATCH`. Useful for bulk-scan tests where the operand values
+    /// are derived later.
+    #[inline]
+    pub fn lookup_index(&self, word: u16) -> u16 {
+        self.table[word as usize]
+    }
+
+    pub fn specs(&self) -> &'static [MatchEntry<S>] {
+        self.specs
+    }
 }
 
 // ---------------------------------------------------------------------------
