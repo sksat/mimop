@@ -45,18 +45,58 @@ use crate::isa_spec::{BitRange, InstructionSpec, OperandDef, OperandField, Opera
 /// `imm12: 0..=0x3FF` vs `CMP_IMM_W_ROT` with `imm12: 0x400..=0xFFF`).
 pub type MatchGuardFn = fn(operands: &[u64]) -> bool;
 
+/// Typed reason explaining why the spec matcher does not fully cover
+/// the decoder's encoding acceptance — i.e. why some words are
+/// decoder-only and that is intentional, not a regression.
+///
+/// Recorded as sidecar annotations on [`MatchEntry`] (for specs that
+/// narrow coverage on purpose) and consumed by the CI decoder/spec gap
+/// snapshot to distinguish "explained gap" from "regression".
+///
+/// Why an enum instead of free-form strings:
+/// - exhaustive matching catches new variants at compile time
+/// - structured fields (e.g. operand name) survive grep/refactor
+/// - downstream consumers (exporter, generator) can pattern-match
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoverageGapReason {
+    /// The instruction's semantics are not yet implemented (or won't
+    /// be — supervisor / debug ops). The matcher does not include a
+    /// spec for this `InsnKind`.
+    ExecuteUnimplemented,
+    /// The spec's `OperandKind::Register { max }` for `operand`
+    /// excludes high registers (13/14/15) on purpose. The decoder
+    /// accepts those words but the matcher rejects them.
+    RegisterDomainNarrowing { operand: &'static str },
+    /// The spec's seed for `operand` is constrained so the runtime
+    /// branches to a Thumb-aligned, in-range address. Encodings whose
+    /// register pre-state would violate the seed sit outside the
+    /// spec's coverage.
+    SeededThumbTarget { operand: &'static str },
+    /// The spec excludes the empty-register-list edge case (single
+    /// 0-bit `register_list`). The decoder still decodes it; the spec
+    /// pretends it does not exist for property-test purposes.
+    EmptyRegisterListExcluded,
+}
+
 /// A spec paired with optional matcher metadata.
 ///
 /// Construct via [`match_entry`] for guard-less specs or [`match_entry_with_guard`]
-/// for specs that share encoding shape with siblings.
+/// for specs that share encoding shape with siblings. Use the
+/// `_annotated` variants to attach [`CoverageGapReason`] sidecar metadata
+/// (consumed by the CI decoder/spec snapshot test).
 pub struct MatchEntry<S: 'static> {
     pub spec: &'static InstructionSpec<S>,
     pub guard: Option<MatchGuardFn>,
+    pub annotations: &'static [CoverageGapReason],
 }
 
 /// Construct a `MatchEntry` with no encoding guard.
 pub const fn match_entry<S: 'static>(spec: &'static InstructionSpec<S>) -> MatchEntry<S> {
-    MatchEntry { spec, guard: None }
+    MatchEntry {
+        spec,
+        guard: None,
+        annotations: &[],
+    }
 }
 
 /// Construct a `MatchEntry` with an encoding-acceptance guard.
@@ -67,6 +107,34 @@ pub const fn match_entry_with_guard<S: 'static>(
     MatchEntry {
         spec,
         guard: Some(guard),
+        annotations: &[],
+    }
+}
+
+/// Construct a `MatchEntry` with sidecar annotations explaining why
+/// it intentionally narrows the decoder's coverage.
+pub const fn match_entry_annotated<S: 'static>(
+    spec: &'static InstructionSpec<S>,
+    annotations: &'static [CoverageGapReason],
+) -> MatchEntry<S> {
+    MatchEntry {
+        spec,
+        guard: None,
+        annotations,
+    }
+}
+
+/// Construct a `MatchEntry` with both an encoding guard and sidecar
+/// annotations.
+pub const fn match_entry_with_guard_annotated<S: 'static>(
+    spec: &'static InstructionSpec<S>,
+    guard: MatchGuardFn,
+    annotations: &'static [CoverageGapReason],
+) -> MatchEntry<S> {
+    MatchEntry {
+        spec,
+        guard: Some(guard),
+        annotations,
     }
 }
 

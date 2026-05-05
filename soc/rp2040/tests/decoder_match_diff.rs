@@ -14,7 +14,8 @@
 #[allow(unused_imports)]
 use essiun_core::isa_spec::matcher::match_entry_with_guard;
 use essiun_core::isa_spec::matcher::{
-    MatchEntry, ThumbLookupTable, match_entry, match_word, validate_match_set,
+    CoverageGapReason, MatchEntry, ThumbLookupTable, match_entry, match_entry_annotated,
+    match_word, validate_match_set,
 };
 use essiun_rp2040::cpu::decode::{DecodedInsn, InsnKind, decode};
 use essiun_rp2040::cpu::state::CpuState;
@@ -58,10 +59,31 @@ const ALL_RP2040_SPECS: &[MatchEntry<CpuState>] = &[
     match_entry(&CMP_IMM8),
     match_entry(&ADDS_IMM8),
     match_entry(&SUBS_IMM8),
-    // High-register variants
-    match_entry(&ADD_REG_HIGH),
-    match_entry(&CMP_REG_HIGH),
-    match_entry(&MOV_REG_HIGH),
+    // High-register variants — Rd/Rm are intentionally restricted to
+    // low registers (max=12) at the spec level. The decoder accepts
+    // SP/LR/PC; the matcher does not. Annotation makes the narrowing
+    // discoverable to CI/exporter consumers.
+    match_entry_annotated(
+        &ADD_REG_HIGH,
+        &[
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rd" },
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
+        ],
+    ),
+    match_entry_annotated(
+        &CMP_REG_HIGH,
+        &[
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rn" },
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
+        ],
+    ),
+    match_entry_annotated(
+        &MOV_REG_HIGH,
+        &[
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rd" },
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
+        ],
+    ),
     // Sign/zero extend + byte reverse
     match_entry(&SXTH),
     match_entry(&SXTB),
@@ -101,11 +123,29 @@ const ALL_RP2040_SPECS: &[MatchEntry<CpuState>] = &[
     match_entry(&PUSH_LR),
     match_entry(&POP),
     match_entry(&POP_PC),
-    // Branches
+    // Branches — BX/BLX restrict Rm to low registers and seed the Rm
+    // pre-state to a Thumb-aligned target inside SRAM (so the runtime
+    // doesn't fault). Annotation records both narrowings.
     match_entry(&B_UNCOND),
     match_entry(&B_COND),
-    match_entry(&BX),
-    match_entry(&BLX),
+    match_entry_annotated(
+        &BX,
+        &[
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
+            CoverageGapReason::SeededThumbTarget {
+                operand: "init_Rm_seed",
+            },
+        ],
+    ),
+    match_entry_annotated(
+        &BLX,
+        &[
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
+            CoverageGapReason::SeededThumbTarget {
+                operand: "init_Rm_seed",
+            },
+        ],
+    ),
     match_entry(&BL),
     // System / hint
     match_entry(&NOP),
@@ -234,41 +274,81 @@ fn match_word_agrees_with_decoder_on_thumb16() {
         }
     }
 
-    // Expected snapshot. Update this when intentionally closing a gap.
-    // Each entry is an (InsnKind, expected count).
+    // Expected snapshot. Each entry is `(InsnKind, count, CoverageGapReason)`:
+    // a typed reason that documents *why* the gap is intentional. CI
+    // fails if any decoder-only `InsnKind` lacks an entry, so a
+    // newly-added decoder variant or accidentally-shrunk spec coverage
+    // is surfaced rather than silently absorbed.
     //
-    //   - Breakpoint / Svc          : no spec yet (special-purpose 1-cycle ops)
-    //   - Bx / Blx                  : Rm in {13,14,15} excluded by spec (max=12)
-    //   - {Add,Cmp,Mov}RegHigh      : same — Rd or Rm in {13,14,15} excluded
-    //   - Ldm / Stm / Push / Pop    : empty-register-list edge cases
-    //   - Wfi                       : the single WFI encoding has no spec yet
+    // Order matches the `InsnKind` enum declaration (which is what
+    // `BTreeMap<InsnKind, _>` iterates in via the derived `Ord`).
     //
     // Closed gaps (history):
     //   - Cpsid / Cpsie : closed by widening AIF mask to 4-bit operand
     //                     in `system_hint.rs`.
     //   - Nop reserved  : closed by `NOP_RESERVED` covering the 251
     //                     catch-all hint encodings in 0xBF00..0xBFFF.
-    // Order matches the `InsnKind` enum declaration (which is what
-    // `BTreeMap<InsnKind, _>` iterates in via the derived `Ord`).
-    let expected: &[(InsnKind, usize)] = &[
-        (InsnKind::AddRegHigh, 87),
-        (InsnKind::CmpRegHigh, 87),
-        (InsnKind::MovRegHigh, 87),
-        (InsnKind::Bx, 115),
-        (InsnKind::Blx, 115),
-        (InsnKind::Push, 1),
-        (InsnKind::Pop, 1),
-        (InsnKind::Stm, 8),
-        (InsnKind::Ldm, 8),
-        (InsnKind::Svc, 256),
-        (InsnKind::Breakpoint, 256),
-        (InsnKind::Wfi, 1),
+    let expected: &[(InsnKind, usize, CoverageGapReason)] = &[
+        (
+            InsnKind::AddRegHigh,
+            87,
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rd|Rm" },
+        ),
+        (
+            InsnKind::CmpRegHigh,
+            87,
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rn|Rm" },
+        ),
+        (
+            InsnKind::MovRegHigh,
+            87,
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rd|Rm" },
+        ),
+        (
+            InsnKind::Bx,
+            115,
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
+        ),
+        (
+            InsnKind::Blx,
+            115,
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
+        ),
+        (
+            InsnKind::Push,
+            1,
+            CoverageGapReason::EmptyRegisterListExcluded,
+        ),
+        (
+            InsnKind::Pop,
+            1,
+            CoverageGapReason::EmptyRegisterListExcluded,
+        ),
+        (
+            InsnKind::Stm,
+            8,
+            CoverageGapReason::EmptyRegisterListExcluded,
+        ),
+        (
+            InsnKind::Ldm,
+            8,
+            CoverageGapReason::EmptyRegisterListExcluded,
+        ),
+        (InsnKind::Svc, 256, CoverageGapReason::ExecuteUnimplemented),
+        (
+            InsnKind::Breakpoint,
+            256,
+            CoverageGapReason::ExecuteUnimplemented,
+        ),
+        (InsnKind::Wfi, 1, CoverageGapReason::ExecuteUnimplemented),
     ];
     let actual: Vec<(InsnKind, usize)> = by_kind.iter().map(|(k, v)| (*k, *v)).collect();
+    let expected_kinds: Vec<(InsnKind, usize)> =
+        expected.iter().map(|(k, c, _)| (*k, *c)).collect();
     let total_actual: usize = actual.iter().map(|(_, c)| c).sum();
-    let total_expected: usize = expected.iter().map(|(_, c)| c).sum();
+    let total_expected: usize = expected_kinds.iter().map(|(_, c)| c).sum();
 
-    if actual != expected {
+    if actual != expected_kinds {
         eprintln!("Decoder-only coverage gap drifted from snapshot.");
         eprintln!("  expected total: {total_expected} words");
         eprintln!("  actual   total: {total_actual} words");
