@@ -16,7 +16,7 @@ use essiun_core::isa_spec::matcher::match_entry_with_guard;
 use essiun_core::isa_spec::matcher::{
     MatchEntry, ThumbLookupTable, match_entry, match_word, validate_match_set,
 };
-use essiun_rp2040::cpu::decode::{DecodedInsn, decode};
+use essiun_rp2040::cpu::decode::{DecodedInsn, InsnKind, decode};
 use essiun_rp2040::cpu::state::CpuState;
 use essiun_rp2040::isa_spec::*;
 use std::time::Instant;
@@ -219,48 +219,51 @@ fn match_word_agrees_with_decoder_on_thumb16() {
     }
 
     // Invariant 2: snapshot the (decoder-only) coverage gap.
-    let mut by_variant: std::collections::BTreeMap<&'static str, usize> =
+    //
+    // Histogram keyed on `InsnKind` (typed) — adding a new variant to
+    // `DecodedInsn` forces this match to update at compile time, and
+    // renaming a variant updates both the enum and the snapshot
+    // automatically. Previous string-keyed snapshot was vulnerable to
+    // silent breakage when `Debug` output changed.
+    let mut by_kind: std::collections::BTreeMap<InsnKind, usize> =
         std::collections::BTreeMap::new();
     for &hw in &decoder_only {
-        let variant = match decode(hw, None) {
-            Ok(insn) => decoded_insn_variant(&insn),
-            _ => "DecodeError",
-        };
-        *by_variant.entry(variant).or_default() += 1;
+        if let Ok(insn) = decode(hw, None) {
+            *by_kind.entry(insn.kind()).or_default() += 1;
+        }
     }
 
     // Expected snapshot. Update this when intentionally closing a gap.
-    // Each entry is a (DecodedInsn variant name, expected count).
+    // Each entry is an (InsnKind, expected count).
     //
     //   - Breakpoint / Svc          : no spec yet (special-purpose 1-cycle ops)
-    //   - Nop                       : 256 hint-class encodings (NOP variants)
-    //                                 of which 5 are covered (NOP/YIELD/WFE/WFI/SEV)
     //   - Bx / Blx                  : Rm in {13,14,15} excluded by spec (max=12)
     //   - {Add,Cmp,Mov}RegHigh      : same — Rd or Rm in {13,14,15} excluded
-    //   - Cpsid / Cpsie             : interrupt-mask bit variants beyond the
-    //                                 single I-only spec we ship today
     //   - Ldm / Stm / Push / Pop    : empty-register-list edge cases
     //   - Wfi                       : the single WFI encoding has no spec yet
-    let expected: &[(&str, usize)] = &[
-        ("AddRegHigh", 87),
-        ("Blx", 115),
-        ("Breakpoint", 256),
-        ("Bx", 115),
-        ("CmpRegHigh", 87),
-        // Cpsid / Cpsie: closed by widening AIF mask to 4-bit operand
-        // in `system_hint.rs` (Phase S-2 follow-up).
-        ("Ldm", 8),
-        ("MovRegHigh", 87),
-        // Nop reserved hints: closed by `NOP_RESERVED` spec covering
-        // the 251 catch-all hint encodings in 0xBF00..0xBFFF that
-        // architecturally execute as NOP.
-        ("Pop", 1),
-        ("Push", 1),
-        ("Stm", 8),
-        ("Svc", 256),
-        ("Wfi", 1),
+    //
+    // Closed gaps (history):
+    //   - Cpsid / Cpsie : closed by widening AIF mask to 4-bit operand
+    //                     in `system_hint.rs`.
+    //   - Nop reserved  : closed by `NOP_RESERVED` covering the 251
+    //                     catch-all hint encodings in 0xBF00..0xBFFF.
+    // Order matches the `InsnKind` enum declaration (which is what
+    // `BTreeMap<InsnKind, _>` iterates in via the derived `Ord`).
+    let expected: &[(InsnKind, usize)] = &[
+        (InsnKind::AddRegHigh, 87),
+        (InsnKind::CmpRegHigh, 87),
+        (InsnKind::MovRegHigh, 87),
+        (InsnKind::Bx, 115),
+        (InsnKind::Blx, 115),
+        (InsnKind::Push, 1),
+        (InsnKind::Pop, 1),
+        (InsnKind::Stm, 8),
+        (InsnKind::Ldm, 8),
+        (InsnKind::Svc, 256),
+        (InsnKind::Breakpoint, 256),
+        (InsnKind::Wfi, 1),
     ];
-    let actual: Vec<(&'static str, usize)> = by_variant.iter().map(|(k, v)| (*k, *v)).collect();
+    let actual: Vec<(InsnKind, usize)> = by_kind.iter().map(|(k, v)| (*k, *v)).collect();
     let total_actual: usize = actual.iter().map(|(_, c)| c).sum();
     let total_expected: usize = expected.iter().map(|(_, c)| c).sum();
 
@@ -358,17 +361,4 @@ fn lookup_table_matches_linear_scan() {
         let table_match = table.lookup(hw).map(|m| m.spec.name);
         assert_eq!(linear, table_match, "mismatch at word {hw:#06x}");
     }
-}
-
-/// Helper: short variant name parsed from `Debug` output.
-fn decoded_insn_variant(insn: &DecodedInsn) -> &'static str {
-    let dbg = format!("{insn:?}");
-    let leaked: &'static str = Box::leak(
-        dbg.split(|c: char| !(c.is_alphanumeric() || c == '_'))
-            .find(|s| !s.is_empty())
-            .unwrap_or("?")
-            .to_string()
-            .into_boxed_str(),
-    );
-    leaked
 }
