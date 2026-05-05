@@ -489,6 +489,67 @@ pub struct AmbiguousPair {
     pub message: &'static str,
 }
 
+/// True if two specs share at least one operand position (same field
+/// bit layout) whose declared `OperandKind` ranges are disjoint.
+///
+/// Used by [`validate_match_set`] to recognise that a pair like
+/// `MOV.W imm12 ∈ 0..=0x3FF` vs `MOV.W imm12 ∈ 0x400..=0xFFF` is not
+/// actually ambiguous — the runtime matcher rejects out-of-range
+/// operands via [`operand_values_in_domain`], so the partition is
+/// already enforced by the spec-side `OperandKind` range and no
+/// explicit `match_guard` is needed.
+fn operands_have_disjoint_domains<S: 'static>(
+    a: &InstructionSpec<S>,
+    b: &InstructionSpec<S>,
+) -> bool {
+    for af in a.encoding.operand_fields {
+        // Find the matching operand_field on `b` by bit layout. We
+        // compare bit ranges rather than names because aliasing names
+        // (e.g. shared operand-def consts that label CMP's first
+        // operand "Rd") would otherwise mislead.
+        for bf in b.encoding.operand_fields {
+            if !operand_fields_share_bits(af, bf) {
+                continue;
+            }
+            let Some(a_def) = a.operands.iter().find(|o| o.name == af.name) else {
+                continue;
+            };
+            let Some(b_def) = b.operands.iter().find(|o| o.name == bf.name) else {
+                continue;
+            };
+            if domains_disjoint(&a_def.kind, &b_def.kind) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[inline]
+fn operand_fields_share_bits(a: &OperandField, b: &OperandField) -> bool {
+    if a.bits.len() != b.bits.len() {
+        return false;
+    }
+    a.bits
+        .iter()
+        .zip(b.bits.iter())
+        .all(|(ab, bb)| ab.lsb == bb.lsb && ab.width == bb.width)
+}
+
+#[inline]
+fn domains_disjoint(a: &OperandKind, b: &OperandKind) -> bool {
+    match (a, b) {
+        (
+            OperandKind::Immediate { min: amn, max: amx },
+            OperandKind::Immediate { min: bmn, max: bmx },
+        ) => amx < bmn || bmx < amn,
+        // Register ranges always start at 0 — never disjoint.
+        // Flag is {0,1} — never disjoint with itself.
+        // Mixed kinds — can't reliably claim disjoint.
+        _ => false,
+    }
+}
+
 /// Validate that the spec set partitions encoding space without
 /// matcher-visible ambiguity.
 ///
@@ -538,6 +599,16 @@ pub fn validate_match_set<S: 'static>(specs: &[MatchEntry<S>]) -> Vec<AmbiguousP
             let mask_j_in_i = (mp_i.mask & mp_j.mask) == mp_i.mask; // i ⊆ j
             let strict_subset = (mask_i_in_j && !mask_j_in_i) || (!mask_i_in_j && mask_j_in_i);
             if strict_subset {
+                continue;
+            }
+
+            // OperandKind range partition: at runtime `match_word` calls
+            // `operand_values_in_domain`, which rejects words whose
+            // operand bits sit outside the spec's `OperandKind` range.
+            // If the two specs share an operand position whose declared
+            // ranges are disjoint, no word can satisfy both at runtime
+            // — the pair is unambiguous, no `match_guard` needed.
+            if operands_have_disjoint_domains(specs[i].spec, specs[j].spec) {
                 continue;
             }
 

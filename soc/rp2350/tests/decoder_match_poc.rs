@@ -47,18 +47,23 @@ fn match_set_is_unambiguous() {
     );
 }
 
-/// Removing the guards on ROT siblings produces a detected ambiguity.
+/// `OperandKind` range partition is recognised by `validate_match_set`
+/// without needing an explicit `match_guard`.
+///
+/// CMP_IMM_W (imm12 ∈ 0..=0x3FF) and CMP_IMM_W_ROT (imm12 ∈ 0x400..=0xFFF)
+/// share base + field layout but partition the encoding by operand
+/// domain. Because the runtime matcher rejects out-of-range operand
+/// values via `operand_values_in_domain`, the partition is enforced at
+/// the spec level — no guard is required and the validator should not
+/// flag it as ambiguous.
 #[test]
-fn match_set_detects_unguarded_partition_collision() {
-    let bad: &[MatchEntry<essiun_rp2350::cpu::state::CpuState>] =
+fn operand_domain_partition_is_unambiguous_without_guards() {
+    let pair: &[MatchEntry<essiun_rp2350::cpu::state::CpuState>] =
         &[match_entry(&CMP_IMM_W), match_entry(&CMP_IMM_W_ROT)];
-    let errors = validate_match_set(bad);
-    assert_eq!(errors.len(), 1, "expected exactly one ambiguity");
-    let err = &errors[0];
+    let errors = validate_match_set(pair);
     assert!(
-        err.message.contains("no guard"),
-        "unexpected error message: {}",
-        err.message
+        errors.is_empty(),
+        "expected no ambiguities (OperandKind ranges are disjoint), got: {errors:#?}"
     );
 }
 
