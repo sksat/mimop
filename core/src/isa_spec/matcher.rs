@@ -710,4 +710,116 @@ mod tests {
         assert_eq!(bit_range_mask(&BitRange { lsb: 16, width: 4 }), 0x000F_0000);
         assert_eq!(bit_range_mask(&BitRange { lsb: 28, width: 4 }), 0xF000_0000);
     }
+
+    #[test]
+    fn domains_disjoint_immediate_pairs() {
+        // Disjoint: [0..=0x3FF] vs [0x400..=0xFFF]
+        assert!(domains_disjoint(
+            &OperandKind::Immediate { min: 0, max: 0x3FF },
+            &OperandKind::Immediate {
+                min: 0x400,
+                max: 0xFFF,
+            },
+        ));
+        // Order-independent.
+        assert!(domains_disjoint(
+            &OperandKind::Immediate {
+                min: 0x400,
+                max: 0xFFF,
+            },
+            &OperandKind::Immediate { min: 0, max: 0x3FF },
+        ));
+        // Overlapping at the boundary: 0..=0x400 vs 0x400..=0xFFF share 0x400.
+        assert!(!domains_disjoint(
+            &OperandKind::Immediate { min: 0, max: 0x400 },
+            &OperandKind::Immediate {
+                min: 0x400,
+                max: 0xFFF,
+            },
+        ));
+    }
+
+    #[test]
+    fn domains_disjoint_register_always_overlaps() {
+        // Register ranges always start at 0; never disjoint with each other.
+        assert!(!domains_disjoint(
+            &OperandKind::Register { max: 7 },
+            &OperandKind::Register { max: 12 },
+        ));
+        assert!(!domains_disjoint(
+            &OperandKind::Register { max: 0 },
+            &OperandKind::Register { max: 15 },
+        ));
+    }
+
+    #[test]
+    fn domains_disjoint_mixed_kinds_conservative() {
+        // Mixed kinds: validator stays conservative (never claims disjoint).
+        assert!(!domains_disjoint(
+            &OperandKind::Register { max: 12 },
+            &OperandKind::Immediate { min: 13, max: 0xFF },
+        ));
+    }
+
+    #[test]
+    fn extract_baked_value_simple() {
+        // Single 4-bit field at lsb=0.
+        let bits = &[BitRange { lsb: 0, width: 4 }];
+        assert_eq!(extract_baked_value(0x0000_EA4F, bits), 0xF);
+        assert_eq!(extract_baked_value(0x0000_EA40, bits), 0x0);
+    }
+
+    #[test]
+    fn extract_baked_value_split_msb_first() {
+        // Split 5-bit field: top 3 bits at lsb=28, bottom 2 at lsb=22.
+        // MSB-first concat: hi3 << 2 | lo2.
+        let bits = &[
+            BitRange { lsb: 28, width: 3 },
+            BitRange { lsb: 22, width: 2 },
+        ];
+        // hi3 = 0b101 (5), lo2 = 0b11 (3), combined = 0b10111 = 0x17 (23).
+        let word = (0b101u32 << 28) | (0b11u32 << 22);
+        assert_eq!(extract_baked_value(word, bits), 0x17);
+    }
+
+    #[test]
+    fn operand_range_contains_basic() {
+        let reg = OperandKind::Register { max: 12 };
+        assert!(operand_range_contains(&reg, 0));
+        assert!(operand_range_contains(&reg, 12));
+        assert!(!operand_range_contains(&reg, 13));
+        assert!(!operand_range_contains(&reg, 15));
+
+        let imm = OperandKind::Immediate {
+            min: 0x400,
+            max: 0xFFF,
+        };
+        assert!(!operand_range_contains(&imm, 0x3FF));
+        assert!(operand_range_contains(&imm, 0x400));
+        assert!(operand_range_contains(&imm, 0xFFF));
+        assert!(!operand_range_contains(&imm, 0x1000));
+
+        let flag = OperandKind::Flag;
+        assert!(operand_range_contains(&flag, 0));
+        assert!(operand_range_contains(&flag, 1));
+        assert!(!operand_range_contains(&flag, 2));
+    }
+
+    #[test]
+    fn operand_fields_share_bits_basic() {
+        let a = OperandField {
+            name: "Rd",
+            bits: &[BitRange { lsb: 24, width: 4 }],
+        };
+        let b = OperandField {
+            name: "Rd_alias",
+            bits: &[BitRange { lsb: 24, width: 4 }],
+        };
+        let c = OperandField {
+            name: "Rd",
+            bits: &[BitRange { lsb: 16, width: 4 }],
+        };
+        assert!(operand_fields_share_bits(&a, &b)); // names differ but bits match
+        assert!(!operand_fields_share_bits(&a, &c)); // names match but bits differ
+    }
 }
