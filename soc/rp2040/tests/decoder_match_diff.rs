@@ -156,10 +156,20 @@ fn report_match_set_ambiguities() {
     // Don't fail yet — this test is diagnostic.
 }
 
-/// Diff over all 16-bit words. We only count *agreement on
-/// matched-vs-undefined* — a stricter check (operand value equivalence)
-/// requires mapping spec names to `DecodedInsn` variants and is
-/// deferred until this binary check passes.
+/// CI-enforced snapshot: the spec-matcher and the hand-written decoder
+/// must agree on the entire Thumb-16 encoding space (modulo a fixed,
+/// documented set of decoder-only encodings).
+///
+/// Two invariants:
+/// 1. **Spec ⊆ Decoder** — *zero* words may be matched by the spec set
+///    but rejected by the decoder. If this ever > 0, either the spec
+///    accidentally claims an UDF/SVC encoding or the matcher logic has
+///    a bug.
+/// 2. **Decoder − Spec snapshot** — the *current* set of decoder-only
+///    encodings is known and broken down per variant. A regression here
+///    means either: (a) someone added a spec that's incomplete, (b)
+///    decoder behavior changed, or (c) a spec coverage gap closed
+///    intentionally — in that case update the snapshot below.
 #[test]
 fn match_word_agrees_with_decoder_on_thumb16() {
     let specs = all_rp2040_specs();
@@ -176,7 +186,7 @@ fn match_word_agrees_with_decoder_on_thumb16() {
         let decoded = decode(hw, None).ok();
         let is_undefined = matches!(decoded, Some(DecodedInsn::Undefined { .. }) | None);
 
-        let matched = match_word(hw as u32, &specs).map(|m| m.spec.name);
+        let matched = match_word(hw as u32, specs).map(|m| m.spec.name);
 
         match (matched, is_undefined) {
             (Some(_name), true) => spec_only.push(hw),
@@ -185,19 +195,23 @@ fn match_word_agrees_with_decoder_on_thumb16() {
         }
     }
 
-    eprintln!(
-        "Spec matched but decoder Undefined: {} words",
-        spec_only.len()
-    );
+    // Invariant 1: spec must never claim a word the decoder rejects.
     if !spec_only.is_empty() {
-        eprintln!("  First 8: {:04X?}", &spec_only[..spec_only.len().min(8)]);
+        let preview: Vec<String> = spec_only
+            .iter()
+            .take(8)
+            .map(|w| format!("{w:04X}"))
+            .collect();
+        panic!(
+            "spec matched but decoder Undefined ({} words; first 8: {:?}). \
+             Either a spec is over-claiming encoding space or the matcher \
+             has a bug.",
+            spec_only.len(),
+            preview
+        );
     }
-    eprintln!(
-        "Decoder decoded but spec matched nothing: {} words",
-        decoder_only.len()
-    );
 
-    // Histogram by the DecodedInsn variant returned by decode().
+    // Invariant 2: snapshot the (decoder-only) coverage gap.
     let mut by_variant: std::collections::BTreeMap<&'static str, usize> =
         std::collections::BTreeMap::new();
     for &hw in &decoder_only {
@@ -207,12 +221,52 @@ fn match_word_agrees_with_decoder_on_thumb16() {
         };
         *by_variant.entry(variant).or_default() += 1;
     }
-    eprintln!("Mismatch breakdown by decoder variant:");
-    for (variant, count) in &by_variant {
-        eprintln!("  {:>6}  {}", count, variant);
-    }
 
-    // No assertion yet — diagnostic baseline.
+    // Expected snapshot. Update this when intentionally closing a gap.
+    // Each entry is a (DecodedInsn variant name, expected count).
+    //
+    //   - Breakpoint / Svc          : no spec yet (special-purpose 1-cycle ops)
+    //   - Nop                       : 256 hint-class encodings (NOP variants)
+    //                                 of which 5 are covered (NOP/YIELD/WFE/WFI/SEV)
+    //   - Bx / Blx                  : Rm in {13,14,15} excluded by spec (max=12)
+    //   - {Add,Cmp,Mov}RegHigh      : same — Rd or Rm in {13,14,15} excluded
+    //   - Cpsid / Cpsie             : interrupt-mask bit variants beyond the
+    //                                 single I-only spec we ship today
+    //   - Ldm / Stm / Push / Pop    : empty-register-list edge cases
+    //   - Wfi                       : the single WFI encoding has no spec yet
+    let expected: &[(&str, usize)] = &[
+        ("AddRegHigh", 87),
+        ("Blx", 115),
+        ("Breakpoint", 256),
+        ("Bx", 115),
+        ("CmpRegHigh", 87),
+        ("Cpsid", 15),
+        ("Cpsie", 15),
+        ("Ldm", 8),
+        ("MovRegHigh", 87),
+        ("Nop", 251),
+        ("Pop", 1),
+        ("Push", 1),
+        ("Stm", 8),
+        ("Svc", 256),
+        ("Wfi", 1),
+    ];
+    let actual: Vec<(&'static str, usize)> = by_variant.iter().map(|(k, v)| (*k, *v)).collect();
+    let total_actual: usize = actual.iter().map(|(_, c)| c).sum();
+    let total_expected: usize = expected.iter().map(|(_, c)| c).sum();
+
+    if actual != expected {
+        eprintln!("Decoder-only coverage gap drifted from snapshot.");
+        eprintln!("  expected total: {total_expected} words");
+        eprintln!("  actual   total: {total_actual} words");
+        eprintln!("  expected: {expected:?}");
+        eprintln!("  actual  : {actual:?}");
+        panic!(
+            "Decoder-only snapshot mismatch. If a spec coverage gap was \
+             intentionally closed, update the `expected` table in \
+             `decoder_match_diff.rs::match_word_agrees_with_decoder_on_thumb16`."
+        );
+    }
 }
 
 /// Benchmark: full 65536-word sweep, linear scan vs lookup table.

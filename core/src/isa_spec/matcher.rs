@@ -281,16 +281,52 @@ pub fn match_word<'a, S: 'static>(
 // ---------------------------------------------------------------------------
 // Lookup table acceleration (Thumb-16)
 // ---------------------------------------------------------------------------
+//
+// ## Why a 65536-entry table (technology selection rationale)
+//
+// `match_word` does a linear scan over the spec slice (one mask check
+// + operand-domain check per spec). For RP2040's 78-spec set this
+// works out to ~440 ns/word in release mode (full 65536-word sweep =
+// 28.67 ms). That's fine for one-shot validation but ~100× too slow
+// to consider as a runtime decoder replacement on a hot path.
+//
+// `ThumbLookupTable` precomputes one linear scan per 16-bit word and
+// stores the resulting spec index in an array. Lookup is then a single
+// array index plus operand re-extraction:
+//
+//     RP2040 release-mode benchmark, 78-spec set:
+//       linear:  438 ns/word, 28.67 ms / 65k sweep
+//       build:    30 ms one-time
+//       lookup:   4.8 ns/word, 0.31 ms / 65k sweep
+//       speedup:  92×
+//
+// 5 ns/word is comparable to the hand-written `decode()` (which is
+// dominated by branch-prediction and memory-load latencies of a
+// similar order). This makes the table viable as:
+//
+//   1. CI integrity checker (current use)        — speed irrelevant
+//   2. Future runtime decoder generator          — speed sufficient
+//
+// Memory cost is 128 KB (u16 × 65536) per spec set. Acceptable for
+// native binaries; the WASM build can either:
+//   - precompute the table at build time via `build.rs`
+//   - lazy-build at startup (≈30 ms one-time, behind `OnceLock`)
+//
+// Thumb-32 is *not* covered by this table — the encoding space is
+// 4 GB, far beyond memory budgets. Thumb-32 acceleration would need a
+// trie or two-stage table (top 16 bits of hw1 → secondary table). See
+// the deferred work in `matcher_thumb32.rs` (not yet implemented).
 
 /// 65536-entry lookup table mapping every 16-bit Thumb word to either
 /// the index of its matching spec (in the spec slice given at build
 /// time) or `NO_MATCH`.
 ///
-/// Build cost is O(N * 65536) where N is the number of specs (one
+/// Build cost is O(N × 65536) where N is the number of specs (one
 /// linear scan per word). Lookup cost is O(1) — a single array index
 /// plus the match-result reconstruction.
 ///
-/// Memory: 128 KB (u16 × 65536). Acceptable for native and WASM.
+/// Memory: 128 KB (u16 × 65536). See module-level rationale above for
+/// the trade-off vs `match_word` linear scan.
 pub struct ThumbLookupTable<S: 'static> {
     /// Per-word spec index. `u16::MAX` means no match.
     table: Box<[u16; 65536]>,
