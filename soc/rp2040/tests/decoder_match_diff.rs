@@ -181,18 +181,21 @@ fn match_set_size_visible() {
     assert!(specs.len() >= 60, "expected ~70 specs");
 }
 
-/// First-pass: report ambiguities so we know what guards to add.
+/// CI gate: the full RP2040 spec set must partition encoding space
+/// without matcher-visible ambiguity.
+///
+/// Mirrors the rp2350 / atmega328p tests of the same name. This is a
+/// faster, more focused check than `match_word_agrees_with_decoder_on_thumb16`
+/// (which is the stronger decoder-equivalence gate); they are
+/// complementary, not redundant.
 #[test]
-fn report_match_set_ambiguities() {
+fn full_match_set_is_unambiguous() {
     let specs = all_rp2040_specs();
     let errors = validate_match_set(specs);
-
     if errors.is_empty() {
-        println!("No ambiguous pairs detected.");
         return;
     }
-
-    eprintln!("Found {} ambiguous pairs:", errors.len());
+    eprintln!("Found {} ambiguous spec pairs:", errors.len());
     for (i, e) in errors.iter().enumerate() {
         eprintln!(
             "  {}. [{}] {} <-> [{}] {} : {}",
@@ -204,7 +207,10 @@ fn report_match_set_ambiguities() {
             e.message
         );
     }
-    // Don't fail yet — this test is diagnostic.
+    panic!(
+        "RP2040 spec set has {} ambiguous pairs (matcher-visible).",
+        errors.len()
+    );
 }
 
 /// CI-enforced snapshot: the spec-matcher and the hand-written decoder
