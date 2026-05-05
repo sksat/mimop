@@ -410,6 +410,13 @@ const CPS_FIELDS: &[OperandField] = &[OperandField {
     bits: &[BitRange { lsb: 0, width: 4 }],
 }];
 
+// CPS operand layout indices. The order here drives `setup_cps`'s ops
+// access — keep the constants and the operand list in sync.
+const CPS_OP_AIF_MASK: usize = 0;
+const CPS_OP_INIT_WFE: usize = 1;
+const CPS_OP_INIT_SEV: usize = 2;
+const CPS_OP_INIT_PRIMASK: usize = 3;
+
 const CPS_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "aif_mask",
@@ -430,11 +437,13 @@ const CPS_OPERANDS: &[OperandDef] = &[
 ];
 
 /// Like `setup_sys` but reads env operands from offset+1 to skip the
-/// encoded `aif_mask` operand at `ops[0]`.
+/// encoded `aif_mask` operand. Indices match `CPS_OP_*` constants
+/// declared next to `CPS_OPERANDS`.
 fn setup_cps(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    state.wfe_requested = ops[1] != 0;
-    state.sev_requested = ops[2] != 0;
-    state.primask = ops[3] != 0;
+    let _aif_mask = ops[CPS_OP_AIF_MASK]; // unused: PRIMASK toggle ignores AIF on M0+
+    state.wfe_requested = ops[CPS_OP_INIT_WFE] != 0;
+    state.sev_requested = ops[CPS_OP_INIT_SEV] != 0;
+    state.primask = ops[CPS_OP_INIT_PRIMASK] != 0;
 }
 
 pub const CPSIE: InstructionSpec<CpuState> = InstructionSpec {
@@ -482,6 +491,15 @@ const NOP_RESERVED_FIELDS: &[OperandField] = &[OperandField {
     bits: &[BitRange { lsb: 0, width: 8 }],
 }];
 
+// NOP_RESERVED operand layout indices. Keep these in sync with the
+// `NOP_RESERVED_OPERANDS` order below; both `setup_nop_reserved` and
+// the `match_guard` in `decoder_match_diff.rs` index ops via these
+// constants.
+pub const NOP_RESERVED_OP_HINT: usize = 0;
+const NOP_RESERVED_OP_INIT_WFE: usize = 1;
+const NOP_RESERVED_OP_INIT_SEV: usize = 2;
+const NOP_RESERVED_OP_INIT_PRIMASK: usize = 3;
+
 const NOP_RESERVED_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "hint",
@@ -501,12 +519,13 @@ const NOP_RESERVED_OPERANDS: &[OperandDef] = &[
     },
 ];
 
-/// Setup for NOP_RESERVED: skip the `hint` operand at ops[0] and seed
-/// system state from ops[1..4].
+/// Setup for NOP_RESERVED: the `hint` operand at index 0 doesn't seed
+/// any pre-state (it's just an encoding bit pattern); env operands at
+/// indices 1..4 seed the system flags via `NOP_RESERVED_OP_*`.
 fn setup_nop_reserved(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    state.wfe_requested = ops[1] != 0;
-    state.sev_requested = ops[2] != 0;
-    state.primask = ops[3] != 0;
+    state.wfe_requested = ops[NOP_RESERVED_OP_INIT_WFE] != 0;
+    state.sev_requested = ops[NOP_RESERVED_OP_INIT_SEV] != 0;
+    state.primask = ops[NOP_RESERVED_OP_INIT_PRIMASK] != 0;
 }
 
 const NOP_RESERVED_PROPERTIES: &[Property<CpuState>] = NO_EFFECT_PROPERTIES;

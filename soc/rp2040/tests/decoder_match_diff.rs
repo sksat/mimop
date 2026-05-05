@@ -114,9 +114,10 @@ const ALL_RP2040_SPECS: &[MatchEntry<CpuState>] = &[
     match_entry(&SEV),
     // NOP_RESERVED claims 0xBF00..0xBFFF (251 reserved hint encodings
     // that decode as NOP). Guard excludes the 5 named hints so each
-    // keeps its own spec.
+    // keeps its own spec. Operand index uses the spec-side constant
+    // so reordering the operand list doesn't desync the guard.
     match_entry_with_guard(&NOP_RESERVED, |ops: &[u64]| {
-        let hint = ops[0];
+        let hint = ops[essiun_rp2040::isa_spec::NOP_RESERVED_OP_HINT];
         hint != 0x00 && hint != 0x10 && hint != 0x20 && hint != 0x30 && hint != 0x40
     }),
     match_entry(&CPSID),
