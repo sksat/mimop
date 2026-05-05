@@ -141,7 +141,7 @@ fn match_set_size_visible() {
 #[test]
 fn report_match_set_ambiguities() {
     let specs = all_rp2040_specs();
-    let errors = validate_match_set(&specs);
+    let errors = validate_match_set(specs);
 
     if errors.is_empty() {
         println!("No ambiguous pairs detected.");
