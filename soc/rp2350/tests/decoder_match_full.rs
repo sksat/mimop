@@ -10,7 +10,11 @@
 //!    and the hand-written decoder either both accept or both reject;
 //!    the explained (decoder-only) gap is snapshotted by `InsnKind`.
 
-use essiun_core::isa_spec::matcher::{MatchEntry, match_entry, match_word, validate_match_set};
+use essiun_core::isa_spec::OperandKind;
+use essiun_core::isa_spec::matcher::{
+    CoverageGapReason, MatchEntry, match_entry, match_entry_annotated, match_word,
+    validate_match_set,
+};
 use essiun_rp2350::cpu::decode::{DecodedInsn, InsnKind, decode, is_32bit_prefix};
 use essiun_rp2350::cpu::state::CpuState;
 use essiun_rp2350::isa_spec::*;
@@ -50,16 +54,56 @@ const ALL_RP2350_SPECS: &[MatchEntry<CpuState>] = &[
     match_entry(&POP_PC),
     match_entry(&LDM),
     match_entry(&STM),
-    match_entry(&BX),
-    match_entry(&BLX),
+    // Branches — BX/BLX restrict Rm to low registers and seed Rm
+    // pre-state to a Thumb-aligned target inside SRAM (mirrors rp2040).
+    match_entry_annotated(
+        &BX,
+        &[
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
+            CoverageGapReason::SeededThumbTarget {
+                operand: "init_Rm_seed",
+            },
+        ],
+    ),
+    match_entry_annotated(
+        &BLX,
+        &[
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
+            CoverageGapReason::SeededThumbTarget {
+                operand: "init_Rm_seed",
+            },
+        ],
+    ),
     match_entry(&B_UNCOND),
     match_entry(&B_COND),
     match_entry(&DSB),
     match_entry(&DMB),
     match_entry(&ISB),
-    match_entry(&ADD_REG_HIGH),
-    match_entry(&CMP_REG_HIGH),
-    match_entry(&MOV_REG_HIGH),
+    // High-register variants — Rd/Rm restricted to low registers
+    // (max=12) at the spec level; decoder accepts SP/LR/PC.
+    // Shared `HIGH_REG_OPERANDS` const labels both operands "Rd"/"Rm"
+    // (CMP reuses the ADD/MOV layout).
+    match_entry_annotated(
+        &ADD_REG_HIGH,
+        &[
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rd" },
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
+        ],
+    ),
+    match_entry_annotated(
+        &CMP_REG_HIGH,
+        &[
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rd" },
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
+        ],
+    ),
+    match_entry_annotated(
+        &MOV_REG_HIGH,
+        &[
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rd" },
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
+        ],
+    ),
     match_entry(&ADR),
     match_entry(&ADJUST_SP_ADD),
     match_entry(&ADJUST_SP_SUB),
@@ -330,6 +374,58 @@ fn match_set_size_visible() {
         "expected ~300 specs, got {}",
         ALL_RP2350_SPECS.len()
     );
+}
+
+/// Load-bearing check on `CoverageGapReason` annotations: every annotation
+/// must correspond to a real narrowing in the spec it decorates. Mirror
+/// of rp2040's test of the same name.
+#[test]
+fn annotations_match_spec_constraints() {
+    for entry in ALL_RP2350_SPECS {
+        for ann in entry.annotations {
+            match ann {
+                CoverageGapReason::RegisterDomainNarrowing { operand } => {
+                    let def = entry
+                        .spec
+                        .operands
+                        .iter()
+                        .find(|o| o.name == *operand)
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "spec {:?} has RegisterDomainNarrowing for unknown operand {:?}",
+                                entry.spec.name, operand
+                            )
+                        });
+                    match def.kind {
+                        OperandKind::Register { max } => {
+                            assert!(
+                                max < 15,
+                                "spec {:?} annotation RegisterDomainNarrowing {{ operand: {:?} }} \
+                                 is a lie — operand has max={} (no narrowing).",
+                                entry.spec.name,
+                                operand,
+                                max
+                            );
+                        }
+                        ref other => panic!(
+                            "spec {:?} annotation RegisterDomainNarrowing for {:?} but operand kind is {:?}",
+                            entry.spec.name, operand, other
+                        ),
+                    }
+                }
+                CoverageGapReason::SeededThumbTarget { operand } => {
+                    assert!(
+                        entry.spec.operands.iter().any(|o| o.name == *operand),
+                        "spec {:?} has SeededThumbTarget for unknown operand {:?}",
+                        entry.spec.name,
+                        operand
+                    );
+                }
+                CoverageGapReason::ExecuteUnimplemented
+                | CoverageGapReason::EmptyRegisterListExcluded => {}
+            }
+        }
+    }
 }
 
 /// Hard CI gate: the full RP2350 spec set must partition encoding
