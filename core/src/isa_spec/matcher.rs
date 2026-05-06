@@ -84,6 +84,12 @@ pub enum CoverageGapReason {
     /// 0-bit `register_list`). The decoder still decodes it; the spec
     /// pretends it does not exist for property-test purposes.
     EmptyRegisterListExcluded,
+    /// The hand-written decoder is permissive on a reserved encoding
+    /// bit that the ISA reference fixes to 0 (e.g. AVR's BLD/BST/
+    /// BSET/BCLR/SBRC/SBRS where the decoder masks ignore reserved
+    /// bits, so the matcher's stricter spec rejects encodings the
+    /// decoder accepts). The fix is decoder-side; the spec is correct.
+    DecoderPermissive { reserved_bit: u8 },
 }
 
 /// A spec paired with optional matcher metadata.
@@ -742,6 +748,8 @@ pub struct AnnotationError {
 ///     exist on the spec. The actual seed lives in the `setup`
 ///     function (opaque), so we only check the structural
 ///     prerequisite.
+///   - `DecoderPermissive { reserved_bit }` — `reserved_bit` must
+///     fit within the spec's encoding width.
 ///   - `ExecuteUnimplemented` / `EmptyRegisterListExcluded` — free-
 ///     form on `MatchEntry`; no spec-side check required.
 pub fn verify_match_entry_annotations<S: 'static>(
@@ -771,6 +779,20 @@ fn verify_one_annotation<S: 'static>(
                 Err(AnnotationError {
                     spec_name: spec.name,
                     message: format!("SeededThumbTarget references unknown operand {operand:?}"),
+                })
+            }
+        }
+        CoverageGapReason::DecoderPermissive { reserved_bit } => {
+            let total_bits = (spec.encoding.width as u32) * 8;
+            if (*reserved_bit as u32) < total_bits {
+                Ok(())
+            } else {
+                Err(AnnotationError {
+                    spec_name: spec.name,
+                    message: format!(
+                        "DecoderPermissive::reserved_bit = {reserved_bit} is out of \
+                         encoding width ({total_bits} bits)"
+                    ),
                 })
             }
         }

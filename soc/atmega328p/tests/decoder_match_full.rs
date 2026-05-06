@@ -36,10 +36,29 @@ const ALL_AVR_SPECS: &[MatchEntry<AvrTestState>] = &[
         &AVR_LPMZINC,
         &[CoverageGapReason::RegisterDomainNarrowing { operand: "d" }],
     ),
-    match_entry(&AVR_BSET),
-    match_entry(&AVR_BCLR),
-    match_entry(&AVR_BLD),
-    match_entry(&AVR_BST),
+    // BSET/BCLR: decoder mask 0xFE0F treats bit 8 as don't-care, but
+    // the ISA reference fixes bit 8 = 0 for these mnemonics. Same
+    // decoder-permissive-on-reserved-bit pattern as BLD/BST/SBRC/SBRS.
+    match_entry_annotated(
+        &AVR_BSET,
+        &[CoverageGapReason::DecoderPermissive { reserved_bit: 8 }],
+    ),
+    match_entry_annotated(
+        &AVR_BCLR,
+        &[CoverageGapReason::DecoderPermissive { reserved_bit: 8 }],
+    ),
+    // BLD/BST: the decoder accepts encoding bit 3 = 0 *or* 1 as
+    // BLD/BST (its mask treats bit 3 as don't-care), but the ISA
+    // reference fixes bit 3 = 0. Decoder-side permissiveness on a
+    // reserved bit; the spec is correct.
+    match_entry_annotated(
+        &AVR_BLD,
+        &[CoverageGapReason::DecoderPermissive { reserved_bit: 3 }],
+    ),
+    match_entry_annotated(
+        &AVR_BST,
+        &[CoverageGapReason::DecoderPermissive { reserved_bit: 3 }],
+    ),
     match_entry(&AVR_RJMP),
     match_entry(&AVR_RCALL),
     match_entry(&AVR_RET),
@@ -49,8 +68,15 @@ const ALL_AVR_SPECS: &[MatchEntry<AvrTestState>] = &[
     match_entry(&AVR_JMP),
     match_entry(&AVR_CALL),
     match_entry(&AVR_CPSE),
-    match_entry(&AVR_SBRC),
-    match_entry(&AVR_SBRS),
+    // SBRC/SBRS: same decoder-permissive bit-3 pattern as BLD/BST.
+    match_entry_annotated(
+        &AVR_SBRC,
+        &[CoverageGapReason::DecoderPermissive { reserved_bit: 3 }],
+    ),
+    match_entry_annotated(
+        &AVR_SBRS,
+        &[CoverageGapReason::DecoderPermissive { reserved_bit: 3 }],
+    ),
     match_entry(&AVR_SBIC),
     match_entry(&AVR_SBIS),
     match_entry(&AVR_MOVW),
