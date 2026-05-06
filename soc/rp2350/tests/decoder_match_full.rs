@@ -11,8 +11,8 @@
 //!    the explained (decoder-only) gap is snapshotted by `InsnKind`.
 
 use essiun_core::isa_spec::matcher::{
-    CoverageGapReason, MatchEntry, match_entry, match_entry_annotated, match_word,
-    validate_match_set, verify_match_entry_annotations,
+    CoverageGapReason, MatchEntry, match_entry, match_entry_annotated, match_entry_with_guard,
+    match_word, validate_match_set, verify_match_entry_annotations,
 };
 use essiun_rp2350::cpu::decode::{DecodedInsn, InsnKind, decode, is_32bit_prefix};
 use essiun_rp2350::cpu::state::CpuState;
@@ -33,6 +33,15 @@ const ALL_RP2350_SPECS: &[MatchEntry<CpuState>] = &[
     match_entry(&LSRS),
     match_entry(&ASRS),
     match_entry(&RORS),
+    // NOP_RESERVED claims 0xBF50/60/.../0xBFF0 (11 reserved hint
+    // encodings the decoder fires as Nop). Guard restricts to
+    // `(hint & 0xF) == 0 && hint >= 0x50` so it doesn't claim NOP /
+    // YIELD / WFE / WFI / SEV (lower-nibble 0, hint < 0x50) or the
+    // IT block (lower-nibble != 0, 240 encodings).
+    match_entry_with_guard(&NOP_RESERVED, |ops: &[u64]| {
+        let hint = ops[essiun_rp2350::isa_spec::NOP_RESERVED_OP_HINT];
+        (hint & 0xF) == 0 && hint >= 0x50
+    }),
     match_entry(&ADDS_REG3),
     match_entry(&SUBS_REG3),
     match_entry(&ADDS_IMM3),
@@ -544,7 +553,6 @@ fn match_word_agrees_with_decoder_on_thumb16() {
         (InsnKind::Blx, 115, reg_rm),
         (InsnKind::Svc, 256, unimpl),
         (InsnKind::Bkpt, 256, unimpl),
-        (InsnKind::Nop, 11, port),
         (InsnKind::It, 240, unimpl),
         (InsnKind::Cpsie, 1, port),
         (InsnKind::Cpsid, 1, port),

@@ -2621,6 +2621,64 @@ pub const NOP: InstructionSpec<CpuState> = InstructionSpec {
     properties: NOP_LIKE_PROPERTIES,
 };
 
+// NOP_RESERVED: catch-all spec for the 0xBF00..0xBFFF hint family.
+// On M33 the IT block (0xBFXY where Y in 1..15) and the 5 named hints
+// (NOP/YIELD/WFE/WFI/SEV at 0xBF00/10/30/40 — note SEV is 0x40 here,
+// not 0x40 like rp2040) cover most of the range; what's left is 11
+// reserved hint encodings (0xBF50/60/.../0xBFF0) that the decoder
+// fires as `Nop`. The encoded `hint` operand is sidecar metadata —
+// the matcher uses a `match_guard` (in `decoder_match_full.rs`) to
+// limit this spec to those 11 encodings, mirroring rp2040's pattern.
+const NOP_RESERVED_FIELDS: &[OperandField] = &[OperandField {
+    name: "hint",
+    bits: &[BitRange { lsb: 0, width: 8 }],
+}];
+
+pub const NOP_RESERVED_OP_HINT: usize = 0;
+
+const NOP_RESERVED_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "hint",
+        kind: OperandKind::Immediate { min: 0, max: 255 },
+    },
+    OperandDef {
+        name: "init_apsr_n",
+        kind: OperandKind::Flag,
+    },
+    OperandDef {
+        name: "init_apsr_z",
+        kind: OperandKind::Flag,
+    },
+    OperandDef {
+        name: "init_apsr_c",
+        kind: OperandKind::Flag,
+    },
+    OperandDef {
+        name: "init_apsr_v",
+        kind: OperandKind::Flag,
+    },
+];
+
+fn setup_nop_reserved(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    state.reg.apsr.n = ops[1] != 0;
+    state.reg.apsr.z = ops[2] != 0;
+    state.reg.apsr.c = ops[3] != 0;
+    state.reg.apsr.v = ops[4] != 0;
+}
+
+pub const NOP_RESERVED: InstructionSpec<CpuState> = InstructionSpec {
+    name: "NOP-equivalent reserved hint (Thumb-16)",
+    encoding: Encoding {
+        base: 0x0000_BF00,
+        width: 2,
+        operand_fields: NOP_RESERVED_FIELDS,
+    },
+    operands: NOP_RESERVED_OPERANDS,
+    setup: setup_nop_reserved,
+    execute: execute_thumb16,
+    properties: NOP_LIKE_PROPERTIES,
+};
+
 pub const YIELD: InstructionSpec<CpuState> = InstructionSpec {
     name: "YIELD (Thumb-16)",
     encoding: Encoding {
