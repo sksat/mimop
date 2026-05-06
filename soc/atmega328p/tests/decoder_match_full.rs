@@ -43,6 +43,10 @@ const ALL_AVR_SPECS: &[MatchEntry<AvrTestState>] = &[
     match_entry(&AVR_FMUL),
     match_entry(&AVR_FMULS),
     match_entry(&AVR_FMULSU),
+    match_entry(&AVR_NOP),
+    match_entry(&AVR_SLEEP),
+    match_entry(&AVR_WDR),
+    match_entry(&AVR_BREAK),
 ];
 
 #[test]
@@ -188,10 +192,6 @@ fn match_word_agrees_with_decoder_on_avr16() {
         (InsnKind::Bld, 256),
         (InsnKind::Bset, 6),
         (InsnKind::Bclr, 4),
-        (InsnKind::Nop, 1),
-        (InsnKind::Sleep, 1),
-        (InsnKind::Wdr, 1),
-        (InsnKind::Break, 1),
     ];
     let actual: Vec<(InsnKind, usize)> = by_kind.iter().map(|(k, v)| (*k, *v)).collect();
     let total_actual: usize = actual.iter().map(|(_, c)| c).sum();
