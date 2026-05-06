@@ -9,12 +9,19 @@
 
 use essiun_atmega328p::cpu::decode::{DecodedInsn, InsnKind, decode};
 use essiun_atmega328p::isa_spec::*;
-use essiun_core::isa_spec::matcher::{MatchEntry, match_entry, match_word, validate_match_set};
+use essiun_core::isa_spec::matcher::{
+    CoverageGapReason, MatchEntry, match_entry, match_entry_annotated, match_word,
+    validate_match_set, verify_match_entry_annotations,
+};
 
 const ALL_AVR_SPECS: &[MatchEntry<AvrTestState>] = &[
     match_entry(&AVR_LPM),
     match_entry(&AVR_LPMZ),
-    match_entry(&AVR_LPMZINC),
+    // R30/R31 = Z itself, so writing back to them is excluded.
+    match_entry_annotated(
+        &AVR_LPMZINC,
+        &[CoverageGapReason::RegisterDomainNarrowing { operand: "d" }],
+    ),
     match_entry(&AVR_BSET),
     match_entry(&AVR_BCLR),
     match_entry(&AVR_BLD),
@@ -33,8 +40,18 @@ const ALL_AVR_SPECS: &[MatchEntry<AvrTestState>] = &[
     match_entry(&AVR_SBIC),
     match_entry(&AVR_SBIS),
     match_entry(&AVR_MOVW),
-    match_entry(&AVR_IN),
-    match_entry(&AVR_OUT),
+    // IN excludes I/O addresses 61..=63 (SPL/SPH/SREG) for
+    // property-test correctness.
+    match_entry_annotated(
+        &AVR_IN,
+        &[CoverageGapReason::ImmediateRangeNarrowing { operand: "a" }],
+    ),
+    // OUT excludes I/O addresses 0..=15 (PINx side effects) and
+    // 61..=63 (SPL/SPH/SREG) for property-test correctness.
+    match_entry_annotated(
+        &AVR_OUT,
+        &[CoverageGapReason::ImmediateRangeNarrowing { operand: "a" }],
+    ),
     match_entry(&AVR_CBI),
     match_entry(&AVR_SBI),
     match_entry(&AVR_MUL),
@@ -115,6 +132,18 @@ fn match_set_size_visible() {
         "expected at least ~20 specs, got {}",
         ALL_AVR_SPECS.len()
     );
+}
+
+/// Load-bearing check on `CoverageGapReason` annotations: every
+/// annotation must correspond to a real narrowing in the spec it
+/// decorates. Mirror of the rp2040 / rp2350 tests of the same name.
+#[test]
+fn annotations_match_spec_constraints() {
+    for entry in ALL_AVR_SPECS {
+        if let Err(e) = verify_match_entry_annotations(entry) {
+            panic!("spec {:?}: {}", e.spec_name, e.message);
+        }
+    }
 }
 
 #[test]

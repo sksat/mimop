@@ -11,12 +11,11 @@
 //! If it doesn't, the failures tell us exactly where the spec model
 //! and the decoder diverge — useful diagnostic data.
 
-use essiun_core::isa_spec::OperandKind;
 #[allow(unused_imports)]
 use essiun_core::isa_spec::matcher::match_entry_with_guard;
 use essiun_core::isa_spec::matcher::{
     CoverageGapReason, MatchEntry, ThumbLookupTable, match_entry, match_entry_annotated,
-    match_word, validate_match_set,
+    match_word, validate_match_set, verify_match_entry_annotations,
 };
 use essiun_rp2040::cpu::decode::{DecodedInsn, InsnKind, decode};
 use essiun_rp2040::cpu::state::CpuState;
@@ -440,69 +439,15 @@ fn bench_match_word_vs_lookup_table() {
     );
 }
 
-/// Load-bearing check on `CoverageGapReason` annotations: every annotation
-/// must correspond to a real narrowing in the spec it decorates.
-///
-/// Without this, annotations could drift silently (e.g. someone widens
-/// `Rm` from `max=12` back to `max=15` while leaving the
-/// `RegisterDomainNarrowing` annotation in place — the docstring becomes
-/// a lie).
-///
-/// Rules per variant:
-///   - `RegisterDomainNarrowing { operand }`: the named operand must exist,
-///     be a `Register`, and have `max < 15`. Otherwise no narrowing happens
-///     and the annotation is a lie.
-///   - `SeededThumbTarget { operand }`: the named operand must exist on
-///     the spec. The seed lives in the `setup` fn (opaque to us), so this
-///     test only checks the structural prerequisite.
-///   - `ExecuteUnimplemented` / `EmptyRegisterListExcluded`: free-form on
-///     `MatchEntry` (no spec-side check needed).
+/// Load-bearing check on `CoverageGapReason` annotations: every
+/// annotation must correspond to a real narrowing in the spec it
+/// decorates. Delegates to [`verify_match_entry_annotations`] so the
+/// rule set lives in one place across all SoCs.
 #[test]
 fn annotations_match_spec_constraints() {
     for entry in ALL_RP2040_SPECS {
-        for ann in entry.annotations {
-            match ann {
-                CoverageGapReason::RegisterDomainNarrowing { operand } => {
-                    let def = entry
-                        .spec
-                        .operands
-                        .iter()
-                        .find(|o| o.name == *operand)
-                        .unwrap_or_else(|| {
-                            panic!(
-                                "spec {:?} has RegisterDomainNarrowing for unknown operand {:?}",
-                                entry.spec.name, operand
-                            )
-                        });
-                    match def.kind {
-                        OperandKind::Register { max } => {
-                            assert!(
-                                max < 15,
-                                "spec {:?} annotation RegisterDomainNarrowing {{ operand: {:?} }} \
-                                 is a lie — operand has max={} (no narrowing). \
-                                 Either remove the annotation or restore the narrowing.",
-                                entry.spec.name,
-                                operand,
-                                max
-                            );
-                        }
-                        ref other => panic!(
-                            "spec {:?} annotation RegisterDomainNarrowing for {:?} but operand kind is {:?}",
-                            entry.spec.name, operand, other
-                        ),
-                    }
-                }
-                CoverageGapReason::SeededThumbTarget { operand } => {
-                    assert!(
-                        entry.spec.operands.iter().any(|o| o.name == *operand),
-                        "spec {:?} has SeededThumbTarget for unknown operand {:?}",
-                        entry.spec.name,
-                        operand
-                    );
-                }
-                CoverageGapReason::ExecuteUnimplemented
-                | CoverageGapReason::EmptyRegisterListExcluded => {}
-            }
+        if let Err(e) = verify_match_entry_annotations(entry) {
+            panic!("spec {:?}: {}", e.spec_name, e.message);
         }
     }
 }

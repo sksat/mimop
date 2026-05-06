@@ -10,10 +10,9 @@
 //!    and the hand-written decoder either both accept or both reject;
 //!    the explained (decoder-only) gap is snapshotted by `InsnKind`.
 
-use essiun_core::isa_spec::OperandKind;
 use essiun_core::isa_spec::matcher::{
     CoverageGapReason, MatchEntry, match_entry, match_entry_annotated, match_word,
-    validate_match_set,
+    validate_match_set, verify_match_entry_annotations,
 };
 use essiun_rp2350::cpu::decode::{DecodedInsn, InsnKind, decode, is_32bit_prefix};
 use essiun_rp2350::cpu::state::CpuState;
@@ -376,54 +375,15 @@ fn match_set_size_visible() {
     );
 }
 
-/// Load-bearing check on `CoverageGapReason` annotations: every annotation
-/// must correspond to a real narrowing in the spec it decorates. Mirror
-/// of rp2040's test of the same name.
+/// Load-bearing check on `CoverageGapReason` annotations: every
+/// annotation must correspond to a real narrowing in the spec it
+/// decorates. Delegates to [`verify_match_entry_annotations`] so the
+/// rule set lives in one place across all SoCs.
 #[test]
 fn annotations_match_spec_constraints() {
     for entry in ALL_RP2350_SPECS {
-        for ann in entry.annotations {
-            match ann {
-                CoverageGapReason::RegisterDomainNarrowing { operand } => {
-                    let def = entry
-                        .spec
-                        .operands
-                        .iter()
-                        .find(|o| o.name == *operand)
-                        .unwrap_or_else(|| {
-                            panic!(
-                                "spec {:?} has RegisterDomainNarrowing for unknown operand {:?}",
-                                entry.spec.name, operand
-                            )
-                        });
-                    match def.kind {
-                        OperandKind::Register { max } => {
-                            assert!(
-                                max < 15,
-                                "spec {:?} annotation RegisterDomainNarrowing {{ operand: {:?} }} \
-                                 is a lie — operand has max={} (no narrowing).",
-                                entry.spec.name,
-                                operand,
-                                max
-                            );
-                        }
-                        ref other => panic!(
-                            "spec {:?} annotation RegisterDomainNarrowing for {:?} but operand kind is {:?}",
-                            entry.spec.name, operand, other
-                        ),
-                    }
-                }
-                CoverageGapReason::SeededThumbTarget { operand } => {
-                    assert!(
-                        entry.spec.operands.iter().any(|o| o.name == *operand),
-                        "spec {:?} has SeededThumbTarget for unknown operand {:?}",
-                        entry.spec.name,
-                        operand
-                    );
-                }
-                CoverageGapReason::ExecuteUnimplemented
-                | CoverageGapReason::EmptyRegisterListExcluded => {}
-            }
+        if let Err(e) = verify_match_entry_annotations(entry) {
+            panic!("spec {:?}: {}", e.spec_name, e.message);
         }
     }
 }

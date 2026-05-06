@@ -63,10 +63,18 @@ pub enum CoverageGapReason {
     /// be — supervisor / debug ops). The matcher does not include a
     /// spec for this `InsnKind`.
     ExecuteUnimplemented,
-    /// The spec's `OperandKind::Register { max }` for `operand`
-    /// excludes high registers (13/14/15) on purpose. The decoder
-    /// accepts those words but the matcher rejects them.
+    /// The spec's `OperandKind::Register { max }` for `operand` is
+    /// strictly less than the value the encoding field could hold
+    /// (e.g. ARM high registers 13/14/15 excluded; AVR R30/R31 = Z
+    /// excluded for LPM Rd, Z+). The decoder accepts those words but
+    /// the matcher rejects them.
     RegisterDomainNarrowing { operand: &'static str },
+    /// The spec's `OperandKind::Immediate { min, max }` for `operand`
+    /// is strictly narrower than what the encoding field could hold
+    /// (e.g. AVR OUT excludes I/O addresses 0..=15 and 61..=63 to
+    /// avoid PINx/SPL/SPH/SREG side effects). The decoder accepts
+    /// those words but the matcher rejects them.
+    ImmediateRangeNarrowing { operand: &'static str },
     /// The spec's seed for `operand` is constrained so the runtime
     /// branches to a Thumb-aligned, in-range address. Encodings whose
     /// register pre-state would violate the seed sit outside the
@@ -698,6 +706,178 @@ pub fn validate_match_set<S: 'static>(specs: &[MatchEntry<S>]) -> Vec<AmbiguousP
     }
 
     errors
+}
+
+// ---------------------------------------------------------------------------
+// Annotation consistency verification
+// ---------------------------------------------------------------------------
+
+/// A single annotation-consistency failure raised by
+/// [`verify_match_entry_annotations`].
+#[derive(Debug)]
+pub struct AnnotationError {
+    pub spec_name: &'static str,
+    pub message: String,
+}
+
+/// Verify that every `CoverageGapReason` annotation on a match entry
+/// is backed by a real narrowing in the spec it decorates.
+///
+/// Without this load-bearing check, an annotation can drift silently
+/// — e.g. someone widens an operand's `Register { max }` back to the
+/// full encoding range while leaving the
+/// [`CoverageGapReason::RegisterDomainNarrowing`] annotation in
+/// place. The annotation becomes a lie and the CI snapshot loses its
+/// "intentional gap" justification.
+///
+/// Variant rules:
+///   - `RegisterDomainNarrowing { operand }` — the named operand must
+///     exist on the spec, be `OperandKind::Register`, and have its
+///     `max` strictly less than what the encoding field's bit width
+///     could hold.
+///   - `ImmediateRangeNarrowing { operand }` — the named operand must
+///     exist and be `OperandKind::Immediate`, with either `min > 0`
+///     or `max < (1 << field_bits) - 1`.
+///   - `SeededThumbTarget { operand }` — the named operand must
+///     exist on the spec. The actual seed lives in the `setup`
+///     function (opaque), so we only check the structural
+///     prerequisite.
+///   - `ExecuteUnimplemented` / `EmptyRegisterListExcluded` — free-
+///     form on `MatchEntry`; no spec-side check required.
+pub fn verify_match_entry_annotations<S: 'static>(
+    entry: &MatchEntry<S>,
+) -> Result<(), AnnotationError> {
+    for ann in entry.annotations {
+        verify_one_annotation(entry.spec, ann)?;
+    }
+    Ok(())
+}
+
+fn verify_one_annotation<S: 'static>(
+    spec: &InstructionSpec<S>,
+    ann: &CoverageGapReason,
+) -> Result<(), AnnotationError> {
+    match ann {
+        CoverageGapReason::RegisterDomainNarrowing { operand } => {
+            verify_register_narrowing(spec, operand)
+        }
+        CoverageGapReason::ImmediateRangeNarrowing { operand } => {
+            verify_immediate_narrowing(spec, operand)
+        }
+        CoverageGapReason::SeededThumbTarget { operand } => {
+            if spec.operands.iter().any(|o| o.name == *operand) {
+                Ok(())
+            } else {
+                Err(AnnotationError {
+                    spec_name: spec.name,
+                    message: format!("SeededThumbTarget references unknown operand {operand:?}"),
+                })
+            }
+        }
+        CoverageGapReason::ExecuteUnimplemented | CoverageGapReason::EmptyRegisterListExcluded => {
+            Ok(())
+        }
+    }
+}
+
+fn field_bit_width<S: 'static>(spec: &InstructionSpec<S>, name: &str) -> Option<u32> {
+    let field = spec
+        .encoding
+        .operand_fields
+        .iter()
+        .find(|f| f.name == name)?;
+    Some(field.bits.iter().map(|r| r.width as u32).sum())
+}
+
+fn field_max_value<S: 'static>(spec: &InstructionSpec<S>, name: &str) -> Option<u64> {
+    let bits = field_bit_width(spec, name)?;
+    if bits >= 64 {
+        Some(u64::MAX)
+    } else {
+        Some((1u64 << bits) - 1)
+    }
+}
+
+fn verify_register_narrowing<S: 'static>(
+    spec: &InstructionSpec<S>,
+    operand: &str,
+) -> Result<(), AnnotationError> {
+    let def = spec
+        .operands
+        .iter()
+        .find(|o| o.name == operand)
+        .ok_or_else(|| AnnotationError {
+            spec_name: spec.name,
+            message: format!("RegisterDomainNarrowing references unknown operand {operand:?}"),
+        })?;
+    let max = match def.kind {
+        OperandKind::Register { max } => max as u64,
+        ref other => {
+            return Err(AnnotationError {
+                spec_name: spec.name,
+                message: format!(
+                    "RegisterDomainNarrowing on {operand:?} but operand kind is {other:?}"
+                ),
+            });
+        }
+    };
+    let field_max = field_max_value(spec, operand).ok_or_else(|| AnnotationError {
+        spec_name: spec.name,
+        message: format!(
+            "RegisterDomainNarrowing on {operand:?} but operand has no encoding field"
+        ),
+    })?;
+    if max >= field_max {
+        return Err(AnnotationError {
+            spec_name: spec.name,
+            message: format!(
+                "RegisterDomainNarrowing {{ operand: {operand:?} }} is a lie — \
+                 max={max} but field allows up to {field_max} (no narrowing)"
+            ),
+        });
+    }
+    Ok(())
+}
+
+fn verify_immediate_narrowing<S: 'static>(
+    spec: &InstructionSpec<S>,
+    operand: &str,
+) -> Result<(), AnnotationError> {
+    let def = spec
+        .operands
+        .iter()
+        .find(|o| o.name == operand)
+        .ok_or_else(|| AnnotationError {
+            spec_name: spec.name,
+            message: format!("ImmediateRangeNarrowing references unknown operand {operand:?}"),
+        })?;
+    let (min, max) = match def.kind {
+        OperandKind::Immediate { min, max } => (min, max),
+        ref other => {
+            return Err(AnnotationError {
+                spec_name: spec.name,
+                message: format!(
+                    "ImmediateRangeNarrowing on {operand:?} but operand kind is {other:?}"
+                ),
+            });
+        }
+    };
+    let field_max = field_max_value(spec, operand).ok_or_else(|| AnnotationError {
+        spec_name: spec.name,
+        message: format!(
+            "ImmediateRangeNarrowing on {operand:?} but operand has no encoding field"
+        ),
+    })?;
+    if min == 0 && max >= field_max {
+        return Err(AnnotationError {
+            spec_name: spec.name,
+            message: format!(
+                "ImmediateRangeNarrowing {{ operand: {operand:?} }} is a lie — \
+                 range [{min}, {max}] equals or exceeds field range [0, {field_max}]"
+            ),
+        });
+    }
+    Ok(())
 }
 
 #[cfg(test)]
