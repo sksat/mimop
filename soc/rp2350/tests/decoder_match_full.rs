@@ -1,15 +1,17 @@
-//! CI gate: run `validate_match_set` over the full RP2350 spec set
-//! and assert zero matcher-visible ambiguity.
+//! Two CI gates over the full RP2350 spec set:
 //!
-//! The set partitions cleanly without explicit `match_guard`s thanks
-//! to `validate_match_set` recognising disjoint `OperandKind` ranges
-//! and the operand-vs-baked-value case (e.g. plain-register `Rn`
-//! operand vs `Rn=15` baked into the shifted-register form).
+//! 1. `full_match_set_is_unambiguous` — `validate_match_set` reports
+//!    zero matcher-visible ambiguity. The set partitions cleanly
+//!    without explicit `match_guard`s thanks to disjoint-domain
+//!    reasoning (operand range + operand-vs-baked-value).
 //!
-//! Out of scope: encoding-vs-decoder diff (needs RP2350 `InsnKind`
-//! enum, which doesn't exist yet).
+//! 2. `match_word_agrees_with_decoder_on_thumb16` — for every 16-bit
+//!    word that is not a Thumb-32 prefix, the spec-derived matcher
+//!    and the hand-written decoder either both accept or both reject;
+//!    the explained (decoder-only) gap is snapshotted by `InsnKind`.
 
-use essiun_core::isa_spec::matcher::{MatchEntry, match_entry, validate_match_set};
+use essiun_core::isa_spec::matcher::{MatchEntry, match_entry, match_word, validate_match_set};
+use essiun_rp2350::cpu::decode::{DecodedInsn, InsnKind, decode, is_32bit_prefix};
 use essiun_rp2350::cpu::state::CpuState;
 use essiun_rp2350::isa_spec::*;
 
@@ -360,4 +362,148 @@ fn full_match_set_is_unambiguous() {
          `validate_match_set`'s disjointness reasoning.",
         errors.len()
     );
+}
+
+/// CI snapshot: the spec-matcher and the hand-written decoder must
+/// agree on the entire Thumb-16 encoding space modulo a fixed,
+/// documented gap.
+///
+/// Two invariants:
+/// 1. **Spec ⊆ Decoder** — zero words may be matched by a spec but
+///    rejected by the decoder (would be a spec over-claim or matcher
+///    bug).
+/// 2. **Decoder − Spec snapshot** — the current decoder-only set is
+///    bucketed by `InsnKind`. Most entries are "Thumb-16 spec porting
+///    in progress" (rp2350 inherits the M0+ Thumb-16 ISA but its spec
+///    module is being ported incrementally) plus the architectural
+///    exclusions also seen on rp2040 (BX/BLX high registers,
+///    LDM/STM/PUSH/POP empty register list, BKPT/SVC).
+///
+/// When a spec lands that closes a gap, the corresponding count drops
+/// and this test fails — refresh the snapshot below; the failure is a
+/// clean diff of porting progress, not silent drift.
+#[test]
+fn match_word_agrees_with_decoder_on_thumb16() {
+    let mut spec_only: Vec<u16> = Vec::new();
+    let mut by_kind: std::collections::BTreeMap<InsnKind, usize> =
+        std::collections::BTreeMap::new();
+
+    for hw in 0u16..=0xFFFF {
+        if is_32bit_prefix(hw) {
+            continue;
+        }
+        let decoded = decode(hw, None).ok();
+        let is_undefined = matches!(decoded, Some(DecodedInsn::Undefined { .. }) | None);
+        let matched = match_word(hw as u32, ALL_RP2350_SPECS).is_some();
+
+        match (matched, is_undefined) {
+            (true, true) => spec_only.push(hw),
+            (false, false) => {
+                if let Ok(insn) = decode(hw, None) {
+                    *by_kind.entry(insn.kind()).or_default() += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if !spec_only.is_empty() {
+        let preview: Vec<String> = spec_only
+            .iter()
+            .take(8)
+            .map(|w| format!("{w:04X}"))
+            .collect();
+        panic!(
+            "spec matched but decoder Undefined ({} words; first 8: {:?}). \
+             Either a spec is over-claiming or the matcher has a bug.",
+            spec_only.len(),
+            preview
+        );
+    }
+
+    // Order matches the `InsnKind` enum declaration (= `BTreeMap`
+    // iteration order). Each entry is `(InsnKind, count)`. The leading
+    // comment on each block names *why* the gap exists.
+    //
+    // Architectural exclusions (mirrored from rp2040):
+    //   AddRegHigh / CmpRegHigh / MovRegHigh : Rd/Rm > 12 excluded
+    //   Bx / Blx                              : Rm > 12 + Thumb-target seed
+    //   Ldm / Stm / Push / Pop                : empty register list excluded
+    //   Svc / Bkpt                            : ExecuteUnimplemented
+    //
+    // Porting in progress (basic Thumb-16 specs not yet imported from rp2040):
+    //   shift-by-immediate (LslImm/LsrImm/AsrImm)
+    //   3-reg / imm3 add/sub
+    //   imm8 mov/cmp/add/sub
+    //   reg-form shift (LslReg/LsrReg/AsrReg/RorReg)
+    //   Rev16
+    //   imm5 load/stores (Str/Ldr Imm, byte/halfword/SP-rel)
+    //   AddSpImm
+    //   Cpsie/Cpsid (M33-only encodings)
+    //   It (Cortex-M33 IT block) — M33-only
+    //   Nop hint variants
+    let expected: &[(InsnKind, usize)] = &[
+        (InsnKind::LslImm, 2048),
+        (InsnKind::LsrImm, 2048),
+        (InsnKind::AsrImm, 2048),
+        (InsnKind::AddReg3, 512),
+        (InsnKind::SubReg3, 512),
+        (InsnKind::AddImm3, 512),
+        (InsnKind::SubImm3, 512),
+        (InsnKind::MovsImm8, 2048),
+        (InsnKind::CmpImm8, 2048),
+        (InsnKind::AddImm8, 2048),
+        (InsnKind::SubImm8, 2048),
+        (InsnKind::LslReg, 64),
+        (InsnKind::LsrReg, 64),
+        (InsnKind::AsrReg, 64),
+        (InsnKind::RorReg, 64),
+        (InsnKind::AddRegHigh, 87),
+        (InsnKind::CmpRegHigh, 87),
+        (InsnKind::MovRegHigh, 87),
+        (InsnKind::Rev16, 64),
+        (InsnKind::StrImm, 2048),
+        (InsnKind::LdrImm, 2048),
+        (InsnKind::StrbImm, 2048),
+        (InsnKind::LdrbImm, 2048),
+        (InsnKind::StrhImm, 2048),
+        (InsnKind::LdrhImm, 2048),
+        (InsnKind::StrSpImm, 2048),
+        (InsnKind::LdrSpImm, 2048),
+        (InsnKind::AddSpImm, 2048),
+        (InsnKind::Ldm, 8),
+        (InsnKind::Stm, 8),
+        (InsnKind::Push, 1),
+        (InsnKind::Pop, 1),
+        (InsnKind::Bx, 115),
+        (InsnKind::Blx, 115),
+        (InsnKind::Svc, 256),
+        (InsnKind::Bkpt, 256),
+        (InsnKind::Nop, 11),
+        (InsnKind::It, 240),
+        (InsnKind::Cpsie, 1),
+        (InsnKind::Cpsid, 1),
+    ];
+    let actual: Vec<(InsnKind, usize)> = by_kind.iter().map(|(k, v)| (*k, *v)).collect();
+    let total_actual: usize = actual.iter().map(|(_, c)| c).sum();
+    let total_expected: usize = expected.iter().map(|(_, c)| c).sum();
+
+    if actual != expected {
+        eprintln!("RP2350 decoder-only Thumb-16 snapshot drifted.");
+        eprintln!(
+            "  expected total: {total_expected} words across {} kinds",
+            expected.len()
+        );
+        eprintln!(
+            "  actual   total: {total_actual} words across {} kinds",
+            actual.len()
+        );
+        eprintln!("  expected: {expected:?}");
+        eprintln!("  actual  : {actual:?}");
+        panic!(
+            "RP2350 decoder-only snapshot mismatch. If a spec coverage gap \
+             closed (or a new decoder variant landed), update the `expected` \
+             table in `decoder_match_full.rs`."
+        );
+    }
 }
