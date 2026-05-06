@@ -14,6 +14,20 @@ use essiun_core::isa_spec::matcher::{
     validate_match_set, verify_match_entry_annotations,
 };
 
+/// Shared annotation used by all indirect-pointer load/store specs:
+/// `d` is narrowed to R0..R25 (excludes R26..R31 which contain X/Y/Z
+/// pointer registers themselves, avoiding aliasing).
+const PTR_LDST_ANNOTATIONS: &[CoverageGapReason] =
+    &[CoverageGapReason::RegisterDomainNarrowing { operand: "d" }];
+
+/// Convenience constructor for the LD/ST pointer specs that share
+/// the same `d` narrowing.
+const fn avr_ld_st_pointer_entry(
+    spec: &'static essiun_core::isa_spec::InstructionSpec<AvrTestState>,
+) -> MatchEntry<AvrTestState> {
+    match_entry_annotated(spec, PTR_LDST_ANNOTATIONS)
+}
+
 const ALL_AVR_SPECS: &[MatchEntry<AvrTestState>] = &[
     match_entry(&AVR_LPM),
     match_entry(&AVR_LPMZ),
@@ -54,7 +68,15 @@ const ALL_AVR_SPECS: &[MatchEntry<AvrTestState>] = &[
     ),
     match_entry(&AVR_CBI),
     match_entry(&AVR_SBI),
-    match_entry(&AVR_MUL),
+    // MUL: d/r ∈ [2, 31] excludes R0/R1 (the implicit destination
+    // register pair), avoiding destructive-output semantics.
+    match_entry_annotated(
+        &AVR_MUL,
+        &[
+            CoverageGapReason::ImmediateRangeNarrowing { operand: "d" },
+            CoverageGapReason::ImmediateRangeNarrowing { operand: "r" },
+        ],
+    ),
     match_entry(&AVR_MULS),
     match_entry(&AVR_MULSU),
     match_entry(&AVR_FMUL),
@@ -103,25 +125,27 @@ const ALL_AVR_SPECS: &[MatchEntry<AvrTestState>] = &[
     // Stack
     match_entry(&AVR_PUSH),
     match_entry(&AVR_POP),
-    // Indirect load/store (single-word forms)
-    match_entry(&AVR_LD_X),
-    match_entry(&AVR_LD_X_INC),
-    match_entry(&AVR_LD_X_DEC),
-    match_entry(&AVR_LD_Y_INC),
-    match_entry(&AVR_LD_Y_DEC),
-    match_entry(&AVR_LDD_Y),
-    match_entry(&AVR_LD_Z_INC),
-    match_entry(&AVR_LD_Z_DEC),
-    match_entry(&AVR_LDD_Z),
-    match_entry(&AVR_ST_X),
-    match_entry(&AVR_ST_X_INC),
-    match_entry(&AVR_ST_X_DEC),
-    match_entry(&AVR_ST_Y_INC),
-    match_entry(&AVR_ST_Y_DEC),
-    match_entry(&AVR_STD_Y),
-    match_entry(&AVR_ST_Z_INC),
-    match_entry(&AVR_ST_Z_DEC),
-    match_entry(&AVR_STD_Z),
+    // Indirect load/store (single-word forms). All share `d` narrowed
+    // to R0..R25 (excludes R26..R31 which contain X/Y/Z pointer regs
+    // themselves, avoiding aliasing).
+    avr_ld_st_pointer_entry(&AVR_LD_X),
+    avr_ld_st_pointer_entry(&AVR_LD_X_INC),
+    avr_ld_st_pointer_entry(&AVR_LD_X_DEC),
+    avr_ld_st_pointer_entry(&AVR_LD_Y_INC),
+    avr_ld_st_pointer_entry(&AVR_LD_Y_DEC),
+    avr_ld_st_pointer_entry(&AVR_LDD_Y),
+    avr_ld_st_pointer_entry(&AVR_LD_Z_INC),
+    avr_ld_st_pointer_entry(&AVR_LD_Z_DEC),
+    avr_ld_st_pointer_entry(&AVR_LDD_Z),
+    avr_ld_st_pointer_entry(&AVR_ST_X),
+    avr_ld_st_pointer_entry(&AVR_ST_X_INC),
+    avr_ld_st_pointer_entry(&AVR_ST_X_DEC),
+    avr_ld_st_pointer_entry(&AVR_ST_Y_INC),
+    avr_ld_st_pointer_entry(&AVR_ST_Y_DEC),
+    avr_ld_st_pointer_entry(&AVR_STD_Y),
+    avr_ld_st_pointer_entry(&AVR_ST_Z_INC),
+    avr_ld_st_pointer_entry(&AVR_ST_Z_DEC),
+    avr_ld_st_pointer_entry(&AVR_STD_Z),
 ];
 
 #[test]
