@@ -47,6 +47,52 @@ const ALL_AVR_SPECS: &[MatchEntry<AvrTestState>] = &[
     match_entry(&AVR_SLEEP),
     match_entry(&AVR_WDR),
     match_entry(&AVR_BREAK),
+    // Arithmetic (register form)
+    match_entry(&AVR_ADD),
+    match_entry(&AVR_ADC),
+    match_entry(&AVR_SUB),
+    match_entry(&AVR_SBC),
+    // Logic (register form)
+    match_entry(&AVR_AND),
+    match_entry(&AVR_OR),
+    match_entry(&AVR_EOR),
+    // Compare
+    match_entry(&AVR_CP),
+    match_entry(&AVR_CPC),
+    // Mov
+    match_entry(&AVR_MOV),
+    // Immediate-form arithmetic / logic / compare
+    match_entry(&AVR_SUBI),
+    match_entry(&AVR_SBCI),
+    match_entry(&AVR_ANDI),
+    match_entry(&AVR_ORI),
+    match_entry(&AVR_CPI),
+    match_entry(&AVR_LDI),
+    // Word-arithmetic
+    match_entry(&AVR_ADIW),
+    match_entry(&AVR_SBIW),
+    // Unary (Rd-only)
+    match_entry(&AVR_INC),
+    match_entry(&AVR_DEC),
+    match_entry(&AVR_NEG),
+    match_entry(&AVR_COM),
+    match_entry(&AVR_SWAP),
+    match_entry(&AVR_ASR),
+    match_entry(&AVR_LSR),
+    match_entry(&AVR_ROR),
+    // Conditional branches
+    match_entry(&AVR_BRBS),
+    match_entry(&AVR_BRBC),
+    // Stack
+    match_entry(&AVR_PUSH),
+    match_entry(&AVR_POP),
+    // Indirect load/store (single-word forms)
+    match_entry(&AVR_LD_X),
+    match_entry(&AVR_LDD_Y),
+    match_entry(&AVR_LDD_Z),
+    match_entry(&AVR_ST_X),
+    match_entry(&AVR_STD_Y),
+    match_entry(&AVR_STD_Z),
 ];
 
 #[test]
@@ -133,59 +179,42 @@ fn match_word_agrees_with_decoder_on_avr16() {
     // iteration order). All entries are "spec porting in progress" —
     // the AVR `isa_spec` module has 31 specs, while `tests/cpu_pbt.rs`
     // covers many more instructions in hand-written form.
+    // Remaining gaps after porting the macro-defined specs:
+    //
+    //   Mul (124): d/r ∈ [2,31] in spec, decoder accepts [0,31]² →
+    //     destructive-output narrowing (writes go to R1:R0 implicitly).
+    //   Sbrc/Sbrs (256 each): decoder is permissive on encoding bit 3
+    //     (treats both bit-3=0 and bit-3=1 as same insn); spec mandates
+    //     bit-3=0 per ISA reference. Decoder bug, separate fix.
+    //   Ld*/St* with Inc/Dec/displacement (varying): not-yet-ported
+    //     post-inc / pre-dec / displacement spec variants.
+    //   LpmZInc (2): partially-ported.
+    //   In/Out (96/608): partial coverage (operand range narrowing).
+    //   Bst/Bld (256 each): partial coverage.
+    //   Bset/Bclr (6/4): partial coverage.
     let expected: &[(InsnKind, usize)] = &[
-        (InsnKind::Add, 1024),
-        (InsnKind::Adc, 1024),
-        (InsnKind::Sub, 1024),
-        (InsnKind::Sbc, 1024),
         (InsnKind::Mul, 124),
-        (InsnKind::Subi, 4096),
-        (InsnKind::Sbci, 4096),
-        (InsnKind::Andi, 4096),
-        (InsnKind::Ori, 4096),
-        (InsnKind::Cp, 1024),
-        (InsnKind::Cpc, 1024),
-        (InsnKind::Cpi, 4096),
-        (InsnKind::Inc, 32),
-        (InsnKind::Dec, 32),
-        (InsnKind::Neg, 32),
-        (InsnKind::Com, 32),
-        (InsnKind::Adiw, 256),
-        (InsnKind::Sbiw, 256),
-        (InsnKind::And, 1024),
-        (InsnKind::Or, 1024),
-        (InsnKind::Eor, 1024),
-        (InsnKind::Lsr, 32),
-        (InsnKind::Asr, 32),
-        (InsnKind::Ror, 32),
-        (InsnKind::Swap, 32),
-        (InsnKind::Brbs, 1024),
-        (InsnKind::Brbc, 1024),
         (InsnKind::Sbrc, 256),
         (InsnKind::Sbrs, 256),
-        (InsnKind::Mov, 1024),
-        (InsnKind::Ldi, 4096),
-        (InsnKind::LdX, 32),
+        (InsnKind::LdX, 6),
         (InsnKind::LdXInc, 32),
         (InsnKind::LdXDec, 32),
         (InsnKind::LdYInc, 32),
         (InsnKind::LdYDec, 32),
-        (InsnKind::LddY, 2048),
+        (InsnKind::LddY, 384),
         (InsnKind::LdZInc, 32),
         (InsnKind::LdZDec, 32),
-        (InsnKind::LddZ, 2048),
-        (InsnKind::StX, 32),
+        (InsnKind::LddZ, 384),
+        (InsnKind::StX, 6),
         (InsnKind::StXInc, 32),
         (InsnKind::StXDec, 32),
         (InsnKind::StYInc, 32),
         (InsnKind::StYDec, 32),
-        (InsnKind::StdY, 2048),
+        (InsnKind::StdY, 384),
         (InsnKind::StZInc, 32),
         (InsnKind::StZDec, 32),
-        (InsnKind::StdZ, 2048),
+        (InsnKind::StdZ, 384),
         (InsnKind::LpmZInc, 2),
-        (InsnKind::Push, 32),
-        (InsnKind::Pop, 32),
         (InsnKind::In, 96),
         (InsnKind::Out, 608),
         (InsnKind::Bst, 256),
