@@ -29,6 +29,10 @@ const ALL_RP2350_SPECS: &[MatchEntry<CpuState>] = &[
     match_entry(&LSLS_IMM5),
     match_entry(&LSRS_IMM5),
     match_entry(&ASRS_IMM5),
+    match_entry(&LSLS),
+    match_entry(&LSRS),
+    match_entry(&ASRS),
+    match_entry(&RORS),
     match_entry(&ADDS_REG3),
     match_entry(&SUBS_REG3),
     match_entry(&ADDS_IMM3),
@@ -529,10 +533,6 @@ fn match_word_agrees_with_decoder_on_thumb16() {
     let unimpl = CoverageGapReason::ExecuteUnimplemented;
     let empty_list = CoverageGapReason::EmptyRegisterListExcluded;
     let expected: &[(InsnKind, usize, CoverageGapReason)] = &[
-        (InsnKind::LslReg, 64, port),
-        (InsnKind::LsrReg, 64, port),
-        (InsnKind::AsrReg, 64, port),
-        (InsnKind::RorReg, 64, port),
         (InsnKind::AddRegHigh, 87, reg_d_or_m),
         (InsnKind::CmpRegHigh, 87, reg_d_or_m),
         (InsnKind::MovRegHigh, 87, reg_d_or_m),
