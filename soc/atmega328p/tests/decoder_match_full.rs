@@ -267,57 +267,54 @@ fn match_word_agrees_with_decoder_on_avr16() {
     }
 
     // Order matches the `InsnKind` enum declaration (= `BTreeMap`
-    // iteration order). All entries are "spec porting in progress" —
-    // the AVR `isa_spec` module has 31 specs, while `tests/cpu_pbt.rs`
-    // covers many more instructions in hand-written form.
-    // Remaining gaps after porting the macro-defined specs:
-    //
-    //   Mul (124): d/r ∈ [2,31] in spec, decoder accepts [0,31]² →
-    //     destructive-output narrowing (writes go to R1:R0 implicitly).
-    //   Sbrc/Sbrs (256 each): decoder is permissive on encoding bit 3
-    //     (treats both bit-3=0 and bit-3=1 as same insn); spec mandates
-    //     bit-3=0 per ISA reference. Decoder bug, separate fix.
-    //   Ld*/St* with Inc/Dec/displacement (varying): not-yet-ported
-    //     post-inc / pre-dec / displacement spec variants.
-    //   LpmZInc (2): partially-ported.
-    //   In/Out (96/608): partial coverage (operand range narrowing).
-    //   Bst/Bld (256 each): partial coverage.
-    //   Bset/Bclr (6/4): partial coverage.
-    let expected: &[(InsnKind, usize)] = &[
-        (InsnKind::Mul, 124),
-        (InsnKind::Sbrc, 256),
-        (InsnKind::Sbrs, 256),
-        (InsnKind::LdX, 6),
-        (InsnKind::LdXInc, 6),
-        (InsnKind::LdXDec, 6),
-        (InsnKind::LdYInc, 6),
-        (InsnKind::LdYDec, 6),
-        (InsnKind::LddY, 384),
-        (InsnKind::LdZInc, 6),
-        (InsnKind::LdZDec, 6),
-        (InsnKind::LddZ, 384),
-        (InsnKind::StX, 6),
-        (InsnKind::StXInc, 6),
-        (InsnKind::StXDec, 6),
-        (InsnKind::StYInc, 6),
-        (InsnKind::StYDec, 6),
-        (InsnKind::StdY, 384),
-        (InsnKind::StZInc, 6),
-        (InsnKind::StZDec, 6),
-        (InsnKind::StdZ, 384),
-        (InsnKind::LpmZInc, 2),
-        (InsnKind::In, 96),
-        (InsnKind::Out, 608),
-        (InsnKind::Bst, 256),
-        (InsnKind::Bld, 256),
-        (InsnKind::Bset, 6),
-        (InsnKind::Bclr, 4),
+    // iteration order). Each entry carries a typed
+    // `CoverageGapReason` that names *why* the gap is intentional.
+    // The reason mirrors the annotations on the corresponding spec
+    // entries in `ALL_AVR_SPECS` above; only the `(kind, count)`
+    // pair is enforced by the snapshot, but the reason is part of
+    // the documentation.
+    let reg_d_narrow = CoverageGapReason::RegisterDomainNarrowing { operand: "d" };
+    let imm_a_narrow = CoverageGapReason::ImmediateRangeNarrowing { operand: "a" };
+    let imm_d_narrow = CoverageGapReason::ImmediateRangeNarrowing { operand: "d" };
+    let bit3_perm = CoverageGapReason::DecoderPermissive { reserved_bit: 3 };
+    let bit8_perm = CoverageGapReason::DecoderPermissive { reserved_bit: 8 };
+    let expected: &[(InsnKind, usize, CoverageGapReason)] = &[
+        (InsnKind::Mul, 124, imm_d_narrow),
+        (InsnKind::Sbrc, 256, bit3_perm),
+        (InsnKind::Sbrs, 256, bit3_perm),
+        (InsnKind::LdX, 6, reg_d_narrow),
+        (InsnKind::LdXInc, 6, reg_d_narrow),
+        (InsnKind::LdXDec, 6, reg_d_narrow),
+        (InsnKind::LdYInc, 6, reg_d_narrow),
+        (InsnKind::LdYDec, 6, reg_d_narrow),
+        (InsnKind::LddY, 384, reg_d_narrow),
+        (InsnKind::LdZInc, 6, reg_d_narrow),
+        (InsnKind::LdZDec, 6, reg_d_narrow),
+        (InsnKind::LddZ, 384, reg_d_narrow),
+        (InsnKind::StX, 6, reg_d_narrow),
+        (InsnKind::StXInc, 6, reg_d_narrow),
+        (InsnKind::StXDec, 6, reg_d_narrow),
+        (InsnKind::StYInc, 6, reg_d_narrow),
+        (InsnKind::StYDec, 6, reg_d_narrow),
+        (InsnKind::StdY, 384, reg_d_narrow),
+        (InsnKind::StZInc, 6, reg_d_narrow),
+        (InsnKind::StZDec, 6, reg_d_narrow),
+        (InsnKind::StdZ, 384, reg_d_narrow),
+        (InsnKind::LpmZInc, 2, reg_d_narrow),
+        (InsnKind::In, 96, imm_a_narrow),
+        (InsnKind::Out, 608, imm_a_narrow),
+        (InsnKind::Bst, 256, bit3_perm),
+        (InsnKind::Bld, 256, bit3_perm),
+        (InsnKind::Bset, 6, bit8_perm),
+        (InsnKind::Bclr, 4, bit8_perm),
     ];
     let actual: Vec<(InsnKind, usize)> = by_kind.iter().map(|(k, v)| (*k, *v)).collect();
+    let expected_kinds: Vec<(InsnKind, usize)> =
+        expected.iter().map(|(k, c, _)| (*k, *c)).collect();
     let total_actual: usize = actual.iter().map(|(_, c)| c).sum();
-    let total_expected: usize = expected.iter().map(|(_, c)| c).sum();
+    let total_expected: usize = expected_kinds.iter().map(|(_, c)| c).sum();
 
-    if actual != expected {
+    if actual != expected_kinds {
         eprintln!("AVR decoder-only snapshot drifted.");
         eprintln!(
             "  expected total: {total_expected} words across {} kinds",
