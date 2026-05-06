@@ -498,53 +498,61 @@ fn match_word_agrees_with_decoder_on_thumb16() {
     //   Cpsie/Cpsid (M33-only encodings)
     //   It (Cortex-M33 IT block) — M33-only
     //   Nop hint variants
-    let expected: &[(InsnKind, usize)] = &[
-        (InsnKind::LslImm, 2048),
-        (InsnKind::LsrImm, 2048),
-        (InsnKind::AsrImm, 2048),
-        (InsnKind::AddReg3, 512),
-        (InsnKind::SubReg3, 512),
-        (InsnKind::AddImm3, 512),
-        (InsnKind::SubImm3, 512),
-        (InsnKind::MovsImm8, 2048),
-        (InsnKind::CmpImm8, 2048),
-        (InsnKind::AddImm8, 2048),
-        (InsnKind::SubImm8, 2048),
-        (InsnKind::LslReg, 64),
-        (InsnKind::LsrReg, 64),
-        (InsnKind::AsrReg, 64),
-        (InsnKind::RorReg, 64),
-        (InsnKind::AddRegHigh, 87),
-        (InsnKind::CmpRegHigh, 87),
-        (InsnKind::MovRegHigh, 87),
-        (InsnKind::Rev16, 64),
-        (InsnKind::StrImm, 2048),
-        (InsnKind::LdrImm, 2048),
-        (InsnKind::StrbImm, 2048),
-        (InsnKind::LdrbImm, 2048),
-        (InsnKind::StrhImm, 2048),
-        (InsnKind::LdrhImm, 2048),
-        (InsnKind::StrSpImm, 2048),
-        (InsnKind::LdrSpImm, 2048),
-        (InsnKind::AddSpImm, 2048),
-        (InsnKind::Ldm, 8),
-        (InsnKind::Stm, 8),
-        (InsnKind::Push, 1),
-        (InsnKind::Pop, 1),
-        (InsnKind::Bx, 115),
-        (InsnKind::Blx, 115),
-        (InsnKind::Svc, 256),
-        (InsnKind::Bkpt, 256),
-        (InsnKind::Nop, 11),
-        (InsnKind::It, 240),
-        (InsnKind::Cpsie, 1),
-        (InsnKind::Cpsid, 1),
+    // Aliases for the typed `CoverageGapReason` reasons used below.
+    let reg_d_or_m = CoverageGapReason::RegisterDomainNarrowing { operand: "Rd|Rm" };
+    let reg_rm = CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" };
+    let port = CoverageGapReason::SpecPortingPending;
+    let unimpl = CoverageGapReason::ExecuteUnimplemented;
+    let empty_list = CoverageGapReason::EmptyRegisterListExcluded;
+    let expected: &[(InsnKind, usize, CoverageGapReason)] = &[
+        (InsnKind::LslImm, 2048, port),
+        (InsnKind::LsrImm, 2048, port),
+        (InsnKind::AsrImm, 2048, port),
+        (InsnKind::AddReg3, 512, port),
+        (InsnKind::SubReg3, 512, port),
+        (InsnKind::AddImm3, 512, port),
+        (InsnKind::SubImm3, 512, port),
+        (InsnKind::MovsImm8, 2048, port),
+        (InsnKind::CmpImm8, 2048, port),
+        (InsnKind::AddImm8, 2048, port),
+        (InsnKind::SubImm8, 2048, port),
+        (InsnKind::LslReg, 64, port),
+        (InsnKind::LsrReg, 64, port),
+        (InsnKind::AsrReg, 64, port),
+        (InsnKind::RorReg, 64, port),
+        (InsnKind::AddRegHigh, 87, reg_d_or_m),
+        (InsnKind::CmpRegHigh, 87, reg_d_or_m),
+        (InsnKind::MovRegHigh, 87, reg_d_or_m),
+        (InsnKind::Rev16, 64, port),
+        (InsnKind::StrImm, 2048, port),
+        (InsnKind::LdrImm, 2048, port),
+        (InsnKind::StrbImm, 2048, port),
+        (InsnKind::LdrbImm, 2048, port),
+        (InsnKind::StrhImm, 2048, port),
+        (InsnKind::LdrhImm, 2048, port),
+        (InsnKind::StrSpImm, 2048, port),
+        (InsnKind::LdrSpImm, 2048, port),
+        (InsnKind::AddSpImm, 2048, port),
+        (InsnKind::Ldm, 8, empty_list),
+        (InsnKind::Stm, 8, empty_list),
+        (InsnKind::Push, 1, empty_list),
+        (InsnKind::Pop, 1, empty_list),
+        (InsnKind::Bx, 115, reg_rm),
+        (InsnKind::Blx, 115, reg_rm),
+        (InsnKind::Svc, 256, unimpl),
+        (InsnKind::Bkpt, 256, unimpl),
+        (InsnKind::Nop, 11, port),
+        (InsnKind::It, 240, unimpl),
+        (InsnKind::Cpsie, 1, port),
+        (InsnKind::Cpsid, 1, port),
     ];
     let actual: Vec<(InsnKind, usize)> = by_kind.iter().map(|(k, v)| (*k, *v)).collect();
+    let expected_kinds: Vec<(InsnKind, usize)> =
+        expected.iter().map(|(k, c, _)| (*k, *c)).collect();
     let total_actual: usize = actual.iter().map(|(_, c)| c).sum();
-    let total_expected: usize = expected.iter().map(|(_, c)| c).sum();
+    let total_expected: usize = expected_kinds.iter().map(|(_, c)| c).sum();
 
-    if actual != expected {
+    if actual != expected_kinds {
         eprintln!("RP2350 decoder-only Thumb-16 snapshot drifted.");
         eprintln!(
             "  expected total: {total_expected} words across {} kinds",

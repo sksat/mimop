@@ -90,6 +90,14 @@ pub enum CoverageGapReason {
     /// bits, so the matcher's stricter spec rejects encodings the
     /// decoder accepts). The fix is decoder-side; the spec is correct.
     DecoderPermissive { reserved_bit: u8 },
+    /// The matching spec hasn't been ported into this SoC's
+    /// `isa_spec` module yet. Distinct from `ExecuteUnimplemented`:
+    /// this is "we plan to port this from the canonical spec set,
+    /// just haven't done so yet". Common on RP2350 (the Thumb-16
+    /// inheritance from M0+ is being ported incrementally) and AVR
+    /// (parts of the cpu_pbt.rs hand-written PBT have not yet been
+    /// reformulated as `InstructionSpec`s).
+    SpecPortingPending,
 }
 
 /// A spec paired with optional matcher metadata.
@@ -750,8 +758,9 @@ pub struct AnnotationError {
 ///     prerequisite.
 ///   - `DecoderPermissive { reserved_bit }` — `reserved_bit` must
 ///     fit within the spec's encoding width.
-///   - `ExecuteUnimplemented` / `EmptyRegisterListExcluded` — free-
-///     form on `MatchEntry`; no spec-side check required.
+///   - `ExecuteUnimplemented` / `EmptyRegisterListExcluded` /
+///     `SpecPortingPending` — free-form on `MatchEntry`; no spec-
+///     side check required.
 pub fn verify_match_entry_annotations<S: 'static>(
     entry: &MatchEntry<S>,
 ) -> Result<(), AnnotationError> {
@@ -796,9 +805,9 @@ fn verify_one_annotation<S: 'static>(
                 })
             }
         }
-        CoverageGapReason::ExecuteUnimplemented | CoverageGapReason::EmptyRegisterListExcluded => {
-            Ok(())
-        }
+        CoverageGapReason::ExecuteUnimplemented
+        | CoverageGapReason::EmptyRegisterListExcluded
+        | CoverageGapReason::SpecPortingPending => Ok(()),
     }
 }
 
