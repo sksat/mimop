@@ -555,6 +555,7 @@ ARM Cortex-M0+ と AVR は根本的に異なる (命令フェッチ方式、例�
 - SREG: I|T|H|S|V|N|Z|C
 - 命令セット: ~130 命令、16-bit 幅が基本。JMP, CALL, LDS, STS は 32-bit (2 ワード)。
 - サイクルカウントは条件依存: 分岐成立/不成立、skip 命令の次命令サイズ (16-bit vs 32-bit)、メモリアクセスで異なる。
+- **Decoder permissive bits**: 現状の AVR decoder は ISA reference が `0` を要求する一部の reserved bit を don't-care として扱う。具体的には BLD/BST/SBRC/SBRS の `1111_1xxd_dddd_0bbb` における bit 3 (= 0 必須)、および BSET/BCLR の `1001_0100_xsss_1000` における bit 8 (= 0 必須)。decoder mask が 0xFE0F 等で reserved bit を変数扱いするため、bit が 1 の encoding も BSET/Bset 等として fire する。spec 側は ISA に従い narrow に書かれており、matcher 側で `CoverageGapReason::DecoderPermissive { reserved_bit }` annotation により documented gap として明示する。decoder narrowing は実機チップの挙動 (一部の AVR 実装は reserved bit を ignore する) との trade-off があるため別途判断する。
 
 #### ペリフェラル (段階的実装)
 
@@ -960,6 +961,28 @@ S-0 の 3 命令ハンドコード (ADDS reg3 / UXTB / AVR ADD) の主目的は�
 - WASM ビルドは feature gate (`isa_spec`, `assert_dsl`) で opt-out 可能にする。
 - CI gate は既存 `soc/rp2040/tests/perf_regression.rs` の 2 層構造 (ratio-based + absolute floor in steps/sec) を再利用する。Phase S では以下を gate とする: (a) NOP loop baseline の absolute value を既存値から下げない、(b) blink_simple の min_ratio 0.45、pio_blink 0.08、timer_irq 0.40、dualcore_contention 0.003 等の既存 ratio 下限を一切下げない、(c) absolute floor (blink_simple 30 Msps、pio_blink 7 Msps、dualcore_contention 300 ksps 等) を既存値から下げない。既存 criterion benchmark (`soc/rp2040/benches/step.rs` の `blink_simple` / `store42` / `blink_simple_10k` / `blink_simple_100k`) は人間レビュー用の補助指標で、Phase S-0 で σ を測定して `mean − 2σ` を目安下限とする (CI gate ではなく警告レベル)。
 
+#### Matcher infrastructure (Phase S-1/S-2 実装済み、3 ISA parity)
+
+Phase S-1/S-2 の中核として、spec から派生した encoding matcher を `core/src/isa_spec/matcher.rs` に実装する。命令 word を受けて該当する `InstructionSpec<S>` を返す "level 1" auto-decoder で、RP2040 / RP2350 / AVR で同一の CI gate 構造を持つ。
+
+- `validate_match_set` — spec 集合の partition を検証する。mask/pattern の重複検出に加え、`OperandKind::Immediate` の disjoint range 認識 (e.g. `imm12 ∈ 0..=0x3FF` vs `0x400..=0xFFF`) と "operand vs baked-value" disjoint (一方が operand、他方が固定値で範囲外) を扱うため、CMP_IMM_W/CMP_IMM_W_ROT 系や ORR.W vs LSL.W#imm5 系の大半が `match_guard` 不要で partition できる。
+- `match_word` / `ThumbLookupTable` — 命令 word から spec を探索する。linear scan に加え 65536-entry の lookup table を任意で構築でき、Thumb-16 範囲なら検索が O(1) に圧縮される。
+- decoder-vs-spec snapshot — 全 16-bit 空間で hand-written decoder と spec matcher の合意を CI で hard-gate 化する (`match_word_agrees_with_decoder_*` テスト)。decoder のみが受理する "explained gap" を `(InsnKind, count, CoverageGapReason)` の self-documenting tuple として snapshot する。
+
+サイドカー annotation `CoverageGapReason` enum (7 variants) で「decoder-only word が存在する理由」を type-safe に記録する:
+
+| variant | 意味 |
+|---|---|
+| `ExecuteUnimplemented` | semantics 未実装 (BKPT/SVC/WFI 等) |
+| `RegisterDomainNarrowing { operand }` | spec の `Register { max }` が encoding field 幅未満 (ARM 高 reg 除外、AVR R30/R31 = Z 除外等) |
+| `ImmediateRangeNarrowing { operand }` | spec の `Immediate { min, max }` が field 幅未満 (AVR OUT の I/O addr narrowing 等) |
+| `SeededThumbTarget { operand }` | spec の setup が operand を Thumb-aligned 値に seed する (BX/BLX) |
+| `EmptyRegisterListExcluded` | LDM/STM/PUSH/POP の空 register list edge case |
+| `DecoderPermissive { reserved_bit }` | decoder が reserved bit を don't-care 扱いしている (AVR BLD/BST/SBRC/SBRS の bit 3、BSET/BCLR の bit 8) |
+| `SpecPortingPending` | spec module への移植が未完了 (RP2350 Thumb-16 inheritance、AVR cpu_pbt.rs 系) |
+
+`verify_match_entry_annotations` 共通 helper が "annotation が嘘でないこと" を CI で検証する (e.g. `RegisterDomainNarrowing { operand: "Rm" }` の operand が実際に encoding field 幅未満まで narrow されていること、`ImmediateRangeNarrowing` の min/max が field 範囲を超えないこと)。3 ISA で同じ helper を呼ぶため、新 variant を追加すると全 SoC で integrity check が自動的に入る。
+
 #### 既存資産の扱い
 
 - **既存 TOML fixture (RP2040: 64 cases、RP2350: 220 cases、2026-04-05 時点、`[[test]]` エントリ数)** について: 固定値 fixture 数件から `forall a b: ADDS の結果は a.wrapping_add(b)` のような一般則を復元することは情報論的に不可能 (具体例から forall 式への逆推論はできない)。したがって「性質そのもの (`Property<S>`)」は全件手動で書く必要がある。`migrate_cpu_toml.rs` の役割は限定的で、「TOML の初期状態 + 期待値ペアを、Layer 1 IR spec に対する validator test (IR spec を満たすことを具体ケースで確認する regression) として自動取り込みするコンバータ」とする。これにより既存 TOML の「人間が ARM reference manual を読んで書いた expected」情報は捨てずに保持し、Layer 1 IR spec の書き漏らしを三方比較で検出する素材として残る。TOML ファイル自体は物理的に移動せず、既存の位置 (`soc/rp2040/tests/fixtures/cpu/`、`soc/rp2350/tests/fixtures/cpu/`) のままで参照される。
@@ -1034,6 +1057,7 @@ Phase S (axiomatic property-based spec、§13.7、S-0/S-1 は全系と並行可�
 |---|---|---|---|---|
 | F | 2コア: Core struct、SIO コア間 FIFO、HW スピンロック、マルチコア boot protocol、WFE/SEV 実装済み。残り: ArbitratedBus、active exception priority tracking (nested IRQ) | B | G, W, M | WIP |
 | P | 性能最適化: ペリフェラルアイドルスキップ、デコードキャッシュ実装済み。バッチ実行・ベーシックブロックキャッシュ等を継続 | B | F, G, W, M | WIP |
+| S-1/S-2 | spec-derived encoding matcher: `validate_match_set` (operand-domain disjoint reasoning 含む)、`match_word` / `ThumbLookupTable`、decoder-vs-spec snapshot CI gate、`CoverageGapReason` 7-variant annotation system を 3 ISA (RP2040/RP2350/AVR) で完成。 命令網羅は WIP (RP2350 snapshot 36,410→1,263 words / AVR 48,204→3,484 words に削減済み) | S-0, B | S-3, S-4, S-5 | WIP |
 
 ### 14.4 未着手フェーズ
 
@@ -1062,7 +1086,7 @@ Phase S (axiomatic property-based spec、§13.7、S-0/S-1 は全系と並行可�
 | S-2 | 3 ISA 基本命令セット: RP2040 Thumb-16 / RP2350 Thumb-2 / ATmega328P AVR の各代表命令 20〜30 個を Layer 1 IR で記述 | S-1, AVR-1, R-1 | S-3, S-4, S-5 |
 | S-3 | Layer 2 assertion expression DSL: `core/src/assert_dsl/` (lexer/parser/AST/evaluator)、CLI `--assert`/`--fixture` 統合、既存 `--expect-reg` の廃止・移行、firmware test の書き換え PoC。**S-1 に依存しないため S-0 完了直後に着手可能、S-1 と並行もしくは先行で進める** | S-0 | S-1, S-2, S-4 |
 | S-4 | CpuState schema リファクタ (Encoding 検証の self-consistency 強化) + RP2040/RP2350 の全 CPU 命令網羅、既存 TOML fixture の半自動移行 | S-2 | S-6 |
-| S-5 | AVR 全命令 + `soc/atmega328p/tests/cpu_pbt.rs` (819 行、11 モジュール) の Layer 1 IR 移植・削除 | S-2, AVR-2 | S-6 |
+| S-5 | AVR 全命令 + `soc/atmega328p/tests/cpu_pbt.rs` (819 行、11 モジュール) の Layer 1 IR 移植・削除。**Layer 2 (S-3) が prerequisite**: cpu_pbt.rs にはクロス命令 sequence test (BST→BLD round-trip、BSET→BCLR sequence 等) が含まれ、これらは単一命令 spec runner で表現できないため Layer 2 firmware integration test (assertion DSL) への移行が必要 | S-2, S-3, AVR-2 | S-6 |
 | S-6 | 整理、spec validator 強化、doc 抽出 (HTML/Markdown)、開発者 guide。Coq/Lean/Sail exporter は scope 外 (Phase Formal で将来検討) | S-4, S-5 | |
 
 ### 14.5 Phase G サブフェーズ
