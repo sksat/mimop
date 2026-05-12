@@ -1033,4 +1033,171 @@ mod tests {
         assert!(operand_fields_share_bits(&a, &b)); // names differ but bits match
         assert!(!operand_fields_share_bits(&a, &c)); // names match but bits differ
     }
+
+    // ---- verify_match_entry_annotations tests ----
+
+    type DummyState = u8;
+    fn dummy_setup(_: &mut DummyState, _: &mut crate::bus::MockBus, _: &[u64]) {}
+    fn dummy_execute(_: &mut DummyState, _: &mut crate::bus::MockBus) {}
+
+    fn make_spec(
+        name: &'static str,
+        encoding_base: u32,
+        operand_fields: &'static [OperandField],
+        operands: &'static [OperandDef],
+    ) -> InstructionSpec<DummyState> {
+        InstructionSpec {
+            name,
+            encoding: crate::isa_spec::Encoding {
+                base: encoding_base,
+                width: 2,
+                operand_fields,
+            },
+            operands,
+            setup: dummy_setup,
+            execute: dummy_execute,
+            properties: &[],
+        }
+    }
+
+    #[test]
+    fn verify_register_domain_narrowing_accepts_narrowed() {
+        // Register field is 4 bits (max possible = 15); spec narrows to max = 12.
+        static FIELDS: &[OperandField] = &[OperandField {
+            name: "Rd",
+            bits: &[BitRange { lsb: 0, width: 4 }],
+        }];
+        static OPERANDS: &[OperandDef] = &[OperandDef {
+            name: "Rd",
+            kind: OperandKind::Register { max: 12 },
+        }];
+        let spec = make_spec("test", 0, FIELDS, OPERANDS);
+        let entry = MatchEntry {
+            spec: Box::leak(Box::new(spec)),
+            guard: None,
+            annotations: &[CoverageGapReason::RegisterDomainNarrowing { operand: "Rd" }],
+        };
+        assert!(verify_match_entry_annotations(&entry).is_ok());
+    }
+
+    #[test]
+    fn verify_register_domain_narrowing_rejects_full_range() {
+        // Register field is 4 bits, spec has max = 15 (no narrowing) → lie.
+        static FIELDS: &[OperandField] = &[OperandField {
+            name: "Rd",
+            bits: &[BitRange { lsb: 0, width: 4 }],
+        }];
+        static OPERANDS: &[OperandDef] = &[OperandDef {
+            name: "Rd",
+            kind: OperandKind::Register { max: 15 },
+        }];
+        let spec = make_spec("test", 0, FIELDS, OPERANDS);
+        let entry = MatchEntry {
+            spec: Box::leak(Box::new(spec)),
+            guard: None,
+            annotations: &[CoverageGapReason::RegisterDomainNarrowing { operand: "Rd" }],
+        };
+        let err = verify_match_entry_annotations(&entry).unwrap_err();
+        assert!(err.message.contains("is a lie"));
+    }
+
+    #[test]
+    fn verify_immediate_range_narrowing_accepts_min_above_zero() {
+        // Field 5 bits (max 31); spec has min=2 (narrowed by min, not max).
+        static FIELDS: &[OperandField] = &[OperandField {
+            name: "imm",
+            bits: &[BitRange { lsb: 0, width: 5 }],
+        }];
+        static OPERANDS: &[OperandDef] = &[OperandDef {
+            name: "imm",
+            kind: OperandKind::Immediate { min: 2, max: 31 },
+        }];
+        let spec = make_spec("test", 0, FIELDS, OPERANDS);
+        let entry = MatchEntry {
+            spec: Box::leak(Box::new(spec)),
+            guard: None,
+            annotations: &[CoverageGapReason::ImmediateRangeNarrowing { operand: "imm" }],
+        };
+        assert!(verify_match_entry_annotations(&entry).is_ok());
+    }
+
+    #[test]
+    fn verify_immediate_range_narrowing_rejects_full_range() {
+        // Field 5 bits, spec covers full [0, 31] — no narrowing.
+        static FIELDS: &[OperandField] = &[OperandField {
+            name: "imm",
+            bits: &[BitRange { lsb: 0, width: 5 }],
+        }];
+        static OPERANDS: &[OperandDef] = &[OperandDef {
+            name: "imm",
+            kind: OperandKind::Immediate { min: 0, max: 31 },
+        }];
+        let spec = make_spec("test", 0, FIELDS, OPERANDS);
+        let entry = MatchEntry {
+            spec: Box::leak(Box::new(spec)),
+            guard: None,
+            annotations: &[CoverageGapReason::ImmediateRangeNarrowing { operand: "imm" }],
+        };
+        let err = verify_match_entry_annotations(&entry).unwrap_err();
+        assert!(err.message.contains("is a lie"));
+    }
+
+    #[test]
+    fn verify_unknown_operand_name_rejected() {
+        static FIELDS: &[OperandField] = &[OperandField {
+            name: "Rd",
+            bits: &[BitRange { lsb: 0, width: 4 }],
+        }];
+        static OPERANDS: &[OperandDef] = &[OperandDef {
+            name: "Rd",
+            kind: OperandKind::Register { max: 12 },
+        }];
+        let spec = make_spec("test", 0, FIELDS, OPERANDS);
+        let entry = MatchEntry {
+            spec: Box::leak(Box::new(spec)),
+            guard: None,
+            annotations: &[CoverageGapReason::RegisterDomainNarrowing { operand: "Rx" }],
+        };
+        let err = verify_match_entry_annotations(&entry).unwrap_err();
+        assert!(err.message.contains("unknown operand"));
+    }
+
+    #[test]
+    fn verify_decoder_permissive_bit_in_range() {
+        let spec = make_spec("test", 0, &[], &[]);
+        let entry = MatchEntry {
+            spec: Box::leak(Box::new(spec)),
+            guard: None,
+            annotations: &[CoverageGapReason::DecoderPermissive { reserved_bit: 3 }],
+        };
+        assert!(verify_match_entry_annotations(&entry).is_ok());
+    }
+
+    #[test]
+    fn verify_decoder_permissive_bit_out_of_range() {
+        let spec = make_spec("test", 0, &[], &[]);
+        let entry = MatchEntry {
+            spec: Box::leak(Box::new(spec)),
+            guard: None,
+            // encoding.width = 2 bytes = 16 bits; bit 16 is out of range.
+            annotations: &[CoverageGapReason::DecoderPermissive { reserved_bit: 16 }],
+        };
+        let err = verify_match_entry_annotations(&entry).unwrap_err();
+        assert!(err.message.contains("out of"));
+    }
+
+    #[test]
+    fn verify_freeform_variants_always_ok() {
+        let spec = make_spec("test", 0, &[], &[]);
+        let entry = MatchEntry {
+            spec: Box::leak(Box::new(spec)),
+            guard: None,
+            annotations: &[
+                CoverageGapReason::ExecuteUnimplemented,
+                CoverageGapReason::EmptyRegisterListExcluded,
+                CoverageGapReason::SpecPortingPending,
+            ],
+        };
+        assert!(verify_match_entry_annotations(&entry).is_ok());
+    }
 }
