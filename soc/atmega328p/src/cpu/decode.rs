@@ -902,8 +902,11 @@ fn decode_1001(word1: u16, word2: u16) -> Decoded {
                 _ => {}
             }
 
-            // BSET/BCLR (1001_0100_xsss_1000) — bit 7 distinguishes BSET(0)/BCLR(1)
-            if word1 & 0xFE0F == 0x9408 {
+            // BSET/BCLR (1001_0100_xsss_1000) — bit 7 distinguishes
+            // BSET(0)/BCLR(1); bit 8 must be 0 per ISA (mask 0xFF0F
+            // includes bit 8 in the fixed pattern, narrower than the
+            // previous 0xFE0F which left bit 8 as don't-care).
+            if word1 & 0xFF0F == 0x9408 {
                 let s = ((word1 >> 4) & 0x07) as u8;
                 return if (word1 >> 7) & 1 == 0 {
                     Decoded {
@@ -1010,7 +1013,15 @@ fn decode_1111(word1: u16) -> Decoded {
             }
         }
         0b10 => {
-            // BLD / BST (1111_10xd_dddd_0bbb)
+            // BLD / BST (1111_10xd_dddd_0bbb) — bit 3 must be 0 per ISA;
+            // a 1 there is reserved/undefined so we treat it as Unknown
+            // (was previously decoded as BLD/BST regardless).
+            if (word1 >> 3) & 1 != 0 {
+                return Decoded {
+                    insn: DecodedInsn::Unknown { opcode: word1 },
+                    words: 1,
+                };
+            }
             let d = rd5(word1);
             let b = (word1 & 0x07) as u8;
             if (word1 >> 9) & 1 == 0 {
@@ -1026,7 +1037,13 @@ fn decode_1111(word1: u16) -> Decoded {
             }
         }
         0b11 => {
-            // SBRC / SBRS (1111_11xr_rrrr_0bbb)
+            // SBRC / SBRS (1111_11xr_rrrr_0bbb) — bit 3 must be 0 per ISA.
+            if (word1 >> 3) & 1 != 0 {
+                return Decoded {
+                    insn: DecodedInsn::Unknown { opcode: word1 },
+                    words: 1,
+                };
+            }
             let r = rd5(word1);
             let b = (word1 & 0x07) as u8;
             if (word1 >> 9) & 1 == 0 {

@@ -36,29 +36,10 @@ const ALL_AVR_SPECS: &[MatchEntry<AvrTestState>] = &[
         &AVR_LPMZINC,
         &[CoverageGapReason::RegisterDomainNarrowing { operand: "d" }],
     ),
-    // BSET/BCLR: decoder mask 0xFE0F treats bit 8 as don't-care, but
-    // the ISA reference fixes bit 8 = 0 for these mnemonics. Same
-    // decoder-permissive-on-reserved-bit pattern as BLD/BST/SBRC/SBRS.
-    match_entry_annotated(
-        &AVR_BSET,
-        &[CoverageGapReason::DecoderPermissive { reserved_bit: 8 }],
-    ),
-    match_entry_annotated(
-        &AVR_BCLR,
-        &[CoverageGapReason::DecoderPermissive { reserved_bit: 8 }],
-    ),
-    // BLD/BST: the decoder accepts encoding bit 3 = 0 *or* 1 as
-    // BLD/BST (its mask treats bit 3 as don't-care), but the ISA
-    // reference fixes bit 3 = 0. Decoder-side permissiveness on a
-    // reserved bit; the spec is correct.
-    match_entry_annotated(
-        &AVR_BLD,
-        &[CoverageGapReason::DecoderPermissive { reserved_bit: 3 }],
-    ),
-    match_entry_annotated(
-        &AVR_BST,
-        &[CoverageGapReason::DecoderPermissive { reserved_bit: 3 }],
-    ),
+    match_entry(&AVR_BSET),
+    match_entry(&AVR_BCLR),
+    match_entry(&AVR_BLD),
+    match_entry(&AVR_BST),
     match_entry(&AVR_RJMP),
     match_entry(&AVR_RCALL),
     match_entry(&AVR_RET),
@@ -68,15 +49,8 @@ const ALL_AVR_SPECS: &[MatchEntry<AvrTestState>] = &[
     match_entry(&AVR_JMP),
     match_entry(&AVR_CALL),
     match_entry(&AVR_CPSE),
-    // SBRC/SBRS: same decoder-permissive bit-3 pattern as BLD/BST.
-    match_entry_annotated(
-        &AVR_SBRC,
-        &[CoverageGapReason::DecoderPermissive { reserved_bit: 3 }],
-    ),
-    match_entry_annotated(
-        &AVR_SBRS,
-        &[CoverageGapReason::DecoderPermissive { reserved_bit: 3 }],
-    ),
+    match_entry(&AVR_SBRC),
+    match_entry(&AVR_SBRS),
     match_entry(&AVR_SBIC),
     match_entry(&AVR_SBIS),
     match_entry(&AVR_MOVW),
@@ -276,12 +250,8 @@ fn match_word_agrees_with_decoder_on_avr16() {
     let reg_d_narrow = CoverageGapReason::RegisterDomainNarrowing { operand: "d" };
     let imm_a_narrow = CoverageGapReason::ImmediateRangeNarrowing { operand: "a" };
     let imm_d_narrow = CoverageGapReason::ImmediateRangeNarrowing { operand: "d" };
-    let bit3_perm = CoverageGapReason::DecoderPermissive { reserved_bit: 3 };
-    let bit8_perm = CoverageGapReason::DecoderPermissive { reserved_bit: 8 };
     let expected: &[(InsnKind, usize, CoverageGapReason)] = &[
         (InsnKind::Mul, 124, imm_d_narrow),
-        (InsnKind::Sbrc, 256, bit3_perm),
-        (InsnKind::Sbrs, 256, bit3_perm),
         (InsnKind::LdX, 6, reg_d_narrow),
         (InsnKind::LdXInc, 6, reg_d_narrow),
         (InsnKind::LdXDec, 6, reg_d_narrow),
@@ -303,10 +273,6 @@ fn match_word_agrees_with_decoder_on_avr16() {
         (InsnKind::LpmZInc, 2, reg_d_narrow),
         (InsnKind::In, 96, imm_a_narrow),
         (InsnKind::Out, 608, imm_a_narrow),
-        (InsnKind::Bst, 256, bit3_perm),
-        (InsnKind::Bld, 256, bit3_perm),
-        (InsnKind::Bset, 6, bit8_perm),
-        (InsnKind::Bclr, 4, bit8_perm),
     ];
     let actual: Vec<(InsnKind, usize)> = by_kind.iter().map(|(k, v)| (*k, *v)).collect();
     let expected_kinds: Vec<(InsnKind, usize)> =
