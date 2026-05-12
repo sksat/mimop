@@ -555,7 +555,7 @@ ARM Cortex-M0+ と AVR は根本的に異なる (命令フェッチ方式、例�
 - SREG: I|T|H|S|V|N|Z|C
 - 命令セット: ~130 命令、16-bit 幅が基本。JMP, CALL, LDS, STS は 32-bit (2 ワード)。
 - サイクルカウントは条件依存: 分岐成立/不成立、skip 命令の次命令サイズ (16-bit vs 32-bit)、メモリアクセスで異なる。
-- **Decoder permissive bits**: 現状の AVR decoder は ISA reference が `0` を要求する一部の reserved bit を don't-care として扱う。具体的には BLD/BST/SBRC/SBRS の `1111_1xxd_dddd_0bbb` における bit 3 (= 0 必須)、および BSET/BCLR の `1001_0100_xsss_1000` における bit 8 (= 0 必須)。decoder mask が 0xFE0F 等で reserved bit を変数扱いするため、bit が 1 の encoding も BSET/Bset 等として fire する。spec 側は ISA に従い narrow に書かれており、matcher 側で `CoverageGapReason::DecoderPermissive { reserved_bit }` annotation により documented gap として明示する。decoder narrowing は実機チップの挙動 (一部の AVR 実装は reserved bit を ignore する) との trade-off があるため別途判断する。
+- **Decoder reserved bit narrowing**: BLD/BST/SBRC/SBRS の `1111_1xxd_dddd_0bbb` における bit 3、および BSET/BCLR の `1001_0100_xsss_1000` における bit 8 はいずれも ISA reference が `0` を要求する reserved bit。decoder mask は ISA 準拠で narrow に書かれており、bit が 1 の encoding は Unknown 扱い (decoder permissive ではない)。matcher の `CoverageGapReason::DecoderPermissive { reserved_bit }` annotation はこの種の gap を documented にするために用意されている (現状の AVR では該当 spec なし、将来 issue が出た際の枠組みとして保持)。
 
 #### ペリフェラル (段階的実装)
 
@@ -978,7 +978,7 @@ Phase S-1/S-2 の中核として、spec から派生した encoding matcher を 
 | `ImmediateRangeNarrowing { operand }` | spec の `Immediate { min, max }` が field 幅未満 (AVR OUT の I/O addr narrowing 等) |
 | `SeededThumbTarget { operand }` | spec の setup が operand を Thumb-aligned 値に seed する (BX/BLX) |
 | `EmptyRegisterListExcluded` | LDM/STM/PUSH/POP の空 register list edge case |
-| `DecoderPermissive { reserved_bit }` | decoder が reserved bit を don't-care 扱いしている (AVR BLD/BST/SBRC/SBRS の bit 3、BSET/BCLR の bit 8) |
+| `DecoderPermissive { reserved_bit }` | decoder が reserved bit を don't-care 扱いしている場合の枠組み (AVR では §10.7 の narrowing 適用後に該当 spec なし、将来用) |
 | `SpecPortingPending` | spec module への移植が未完了 (RP2350 Thumb-16 inheritance、AVR cpu_pbt.rs 系) |
 
 `verify_match_entry_annotations` 共通 helper が "annotation が嘘でないこと" を CI で検証する (e.g. `RegisterDomainNarrowing { operand: "Rm" }` の operand が実際に encoding field 幅未満まで narrow されていること、`ImmediateRangeNarrowing` の min/max が field 範囲を超えないこと)。3 ISA で同じ helper を呼ぶため、新 variant を追加すると全 SoC で integrity check が自動的に入る。
