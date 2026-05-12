@@ -31,6 +31,7 @@
 //! if let Some(matched) = match_word(0x0010_EA4F, SPECS) { … }
 //! ```
 
+use crate::isa_spec::spec_validator::{self, ValidationError};
 use crate::isa_spec::{BitRange, InstructionSpec, OperandDef, OperandField, OperandKind};
 
 /// Acceptance predicate over extracted operand values.
@@ -723,6 +724,44 @@ pub fn validate_match_set<S: 'static>(specs: &[MatchEntry<S>]) -> Vec<AmbiguousP
 }
 
 // ---------------------------------------------------------------------------
+// Combined spec set validation
+// ---------------------------------------------------------------------------
+
+/// Either kind of error [`validate_specs`] can return: a single
+/// malformed [`InstructionSpec`] (caught by
+/// [`spec_validator::validate`]) or a matcher-visible ambiguous pair
+/// (caught by [`validate_match_set`]).
+#[derive(Debug)]
+pub enum SpecSetError {
+    Malformed(ValidationError),
+    Ambiguous(AmbiguousPair),
+}
+
+/// Run both [`spec_validator::validate`] (intra-spec well-formedness)
+/// and [`validate_match_set`] (inter-spec partition) over a spec set,
+/// returning every error from either layer as a unified
+/// `Vec<SpecSetError>`.
+///
+/// Intra-spec errors are reported first; ambiguity checking still
+/// runs even when malformed specs exist, since callers typically
+/// want to see all problems at once rather than fix one and re-run.
+/// Pure ambiguity callers can keep using [`validate_match_set`]
+/// directly — this helper is for the common case where a SoC test
+/// wants a single all-clear assertion across both layers.
+pub fn validate_specs<S: 'static>(specs: &[MatchEntry<S>]) -> Vec<SpecSetError> {
+    let mut errors = Vec::new();
+    for entry in specs {
+        for e in spec_validator::validate(entry.spec) {
+            errors.push(SpecSetError::Malformed(e));
+        }
+    }
+    for e in validate_match_set(specs) {
+        errors.push(SpecSetError::Ambiguous(e));
+    }
+    errors
+}
+
+// ---------------------------------------------------------------------------
 // Annotation consistency verification
 // ---------------------------------------------------------------------------
 
@@ -1184,6 +1223,77 @@ mod tests {
         };
         let err = verify_match_entry_annotations(&entry).unwrap_err();
         assert!(err.message.contains("out of"));
+    }
+
+    // ---- validate_specs combined check tests ----
+
+    #[test]
+    fn validate_specs_clean_set_returns_empty() {
+        // Two distinct, well-formed specs at different base values.
+        static FIELDS_A: &[OperandField] = &[OperandField {
+            name: "Rd",
+            bits: &[BitRange { lsb: 0, width: 3 }],
+        }];
+        static OPS_A: &[OperandDef] = &[OperandDef {
+            name: "Rd",
+            kind: OperandKind::Register { max: 7 },
+        }];
+        static FIELDS_B: &[OperandField] = &[OperandField {
+            name: "Rn",
+            bits: &[BitRange { lsb: 0, width: 3 }],
+        }];
+        static OPS_B: &[OperandDef] = &[OperandDef {
+            name: "Rn",
+            kind: OperandKind::Register { max: 7 },
+        }];
+        let spec_a: &'static _ = Box::leak(Box::new(make_spec("a", 0x1000, FIELDS_A, OPS_A)));
+        let spec_b: &'static _ = Box::leak(Box::new(make_spec("b", 0x2000, FIELDS_B, OPS_B)));
+        let entries = vec![match_entry(spec_a), match_entry(spec_b)];
+        let errs = validate_specs(&entries);
+        assert!(errs.is_empty(), "expected no errors, got {errs:?}");
+    }
+
+    #[test]
+    fn validate_specs_surfaces_malformed_then_ambiguous() {
+        // Spec A is malformed: operand name mismatch between
+        // encoding.operand_fields and operands.
+        static FIELDS_A: &[OperandField] = &[OperandField {
+            name: "Rd",
+            bits: &[BitRange { lsb: 0, width: 3 }],
+        }];
+        static OPS_A_BAD: &[OperandDef] = &[OperandDef {
+            name: "WRONG_NAME",
+            kind: OperandKind::Register { max: 7 },
+        }];
+        // Spec B + C share the same encoding base/mask with no guard —
+        // ambiguous pair.
+        static FIELDS_BC: &[OperandField] = &[OperandField {
+            name: "Rd",
+            bits: &[BitRange { lsb: 0, width: 3 }],
+        }];
+        static OPS_BC: &[OperandDef] = &[OperandDef {
+            name: "Rd",
+            kind: OperandKind::Register { max: 7 },
+        }];
+        let spec_a: &'static _ = Box::leak(Box::new(make_spec("a", 0x1000, FIELDS_A, OPS_A_BAD)));
+        let spec_b: &'static _ = Box::leak(Box::new(make_spec("b", 0x2000, FIELDS_BC, OPS_BC)));
+        let spec_c: &'static _ = Box::leak(Box::new(make_spec("c", 0x2000, FIELDS_BC, OPS_BC)));
+        let entries = vec![
+            match_entry(spec_a),
+            match_entry(spec_b),
+            match_entry(spec_c),
+        ];
+        let errs = validate_specs(&entries);
+        let malformed = errs
+            .iter()
+            .filter(|e| matches!(e, SpecSetError::Malformed(_)))
+            .count();
+        let ambiguous = errs
+            .iter()
+            .filter(|e| matches!(e, SpecSetError::Ambiguous(_)))
+            .count();
+        assert!(malformed >= 1, "expected at least one Malformed: {errs:?}");
+        assert!(ambiguous >= 1, "expected at least one Ambiguous: {errs:?}");
     }
 
     #[test]
