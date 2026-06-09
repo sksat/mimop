@@ -499,40 +499,48 @@ fn match_word_agrees_with_decoder_on_thumb32() {
     //      permissive here: closing wants either a decoder narrowing
     //      (mirror of 6e0a907) so a single-Rm spec matches exactly, or a
     //      spec carrying `DecoderPermissive`. A design call, not pure grind.
-    //  [2] Intentional operand-domain narrowing on an already-specced insn
-    //      — the count is legitimate and should *stay*; the work is to
-    //      attach a `CoverageGapReason` annotation (like the AVR
-    //      narrowings), not to write new specs. Mrs/Msr narrow to named
-    //      SYSm fields; Dmb/Dsb/Isb bake one barrier option (gap 15 = the
-    //      other 15); Movw/Movt/Addw/Subw narrow Rd; Sdiv/Udiv and the
-    //      bitfield ops (Bfi/Bfc/Ubfx/Sbfx) narrow Rd/lsb/width.
+    //  [2] Operand-domain narrowing on an already-specced insn. Do NOT
+    //      treat the whole count as a permanent gap — audit each into:
+    //        [2a] permanent architectural narrowing — the excluded
+    //             encodings are ISA-UNPREDICTABLE (e.g. Rd = PC/SP). Keep
+    //             and annotate with `RegisterDomainNarrowing` etc.
+    //        [2b] deferred valid coverage — the excluded encodings are
+    //             ISA-*valid* but the emulator/spec does not model them
+    //             yet (e.g. Rd = LR(14); the DMB/DSB/ISB option field the
+    //             executor no-ops; Mrs/Msr BASEPRI/FAULTMASK, deferred in
+    //             execute.rs). These should be *widened later*, not frozen
+    //             as permanent — label `SpecPortingPending`, not a
+    //             narrowing. (smart-friend review, 2026-06)
+    //      Most kinds below are mixed [2a/b]: their count contains both a
+    //      permanent (PC/SP) slice and a widenable (LR / option / extra
+    //      SYSm) slice, so the bisection is per-encoding work.
     //  [3] Decoder "selector" kind — the decoder emits a generic
     //      DataProcImm/DataProcReg/LoadStore* / PreloadHint variant; specs
     //      cover specific sub-encodings and the remaining sub-ops + domain
     //      edges are not yet modelled. The biggest reducible buckets;
     //      closing = enumerate the sub-ops and spec them (fan-out grind).
     let expected: &[(InsnKind, usize)] = &[
-        (InsnKind::Mrs, 65432),               // [2] SYSm narrowing (8 MRS_* specs)
-        (InsnKind::Msr, 4018),                // [2] SYSm narrowing (6 MSR_* specs)
-        (InsnKind::Dmb, 15),                  // [2] barrier option field
-        (InsnKind::Dsb, 15),                  // [2] barrier option field
-        (InsnKind::Isb, 15),                  // [2] barrier option field
-        (InsnKind::MovwImm16, 196608),        // [2] Rd narrowing (×imm16) — MOVW
-        (InsnKind::MovtImm16, 196608),        // [2] Rd narrowing (×imm16) — MOVT
-        (InsnKind::AddwImm, 356352),          // [2] Rd narrowing — ADDW
-        (InsnKind::SubwImm, 356352),          // [2] Rd narrowing — SUBW
-        (InsnKind::DataProcImm, 8085504),     // [3] selector: unspecced modified-imm sub-ops
-        (InsnKind::DataProcReg, 6801267),     // [3] selector: unspecced shifted-reg sub-ops
-        (InsnKind::Clz, 4096),                // [1] unspecced (decoder-permissive hw2[3:0])
-        (InsnKind::Rbit, 4096),               // [1] unspecced (decoder-permissive hw2[3:0])
-        (InsnKind::Sdiv, 1899),               // [2] Rd/Rn/Rm domain — SDIV
-        (InsnKind::Udiv, 1899),               // [2] Rd/Rn/Rm domain — UDIV
-        (InsnKind::Bfi, 463616),              // [2] Rd/lsb/width narrowing — BFI
-        (InsnKind::Bfc, 30464),               // [2] Rd/lsb/width narrowing — BFC
-        (InsnKind::Ubfx, 1005312),            // [2] Rd/lsb/width narrowing — UBFX
-        (InsnKind::Sbfx, 1005312),            // [2] Rd/lsb/width narrowing — SBFX
-        (InsnKind::LoadStoreImm, 6132480),    // [3] selector: unspecced ld/st imm sub-forms
-        (InsnKind::LoadStoreReg, 112640),     // [3] selector: unspecced ld/st reg sub-forms
+        (InsnKind::Mrs, 65432), // [2a/b] SYSm: reserved (perm) + BASEPRI/FAULTMASK (deferred)
+        (InsnKind::Msr, 4018),  // [2a/b] SYSm: reserved (perm) + BASEPRI/FAULTMASK (deferred)
+        (InsnKind::Dmb, 15),    // [2b] barrier option no-op → widenable
+        (InsnKind::Dsb, 15),    // [2b] barrier option no-op → widenable
+        (InsnKind::Isb, 15),    // [2b] barrier option no-op → widenable
+        (InsnKind::MovwImm16, 196608), // [2a/b] Rd: PC/SP (perm) + LR=14 valid (deferred) ×imm16
+        (InsnKind::MovtImm16, 196608), // [2a/b] Rd: PC/SP (perm) + LR=14 valid (deferred) ×imm16
+        (InsnKind::AddwImm, 356352), // [2a/b] Rd: PC/SP (perm) + LR=14 valid (deferred)
+        (InsnKind::SubwImm, 356352), // [2a/b] Rd: PC/SP (perm) + LR=14 valid (deferred)
+        (InsnKind::DataProcImm, 8085504), // [3] selector: unspecced modified-imm sub-ops
+        (InsnKind::DataProcReg, 6801267), // [3] selector: unspecced shifted-reg sub-ops
+        (InsnKind::Clz, 4096),  // [1] unspecced (decoder-permissive hw2[3:0])
+        (InsnKind::Rbit, 4096), // [1] unspecced (decoder-permissive hw2[3:0])
+        (InsnKind::Sdiv, 1899), // [2a/b] Rd/Rn/Rm: PC/SP (perm) + LR (deferred) — SDIV
+        (InsnKind::Udiv, 1899), // [2a/b] Rd/Rn/Rm: PC/SP (perm) + LR (deferred) — UDIV
+        (InsnKind::Bfi, 463616), // [2a/b] Rd PC/SP (perm) + LR/lsb/width edges — BFI
+        (InsnKind::Bfc, 30464), // [2a/b] Rd PC/SP (perm) + LR/lsb/width edges — BFC
+        (InsnKind::Ubfx, 1005312), // [2a/b] Rd PC/SP (perm) + LR/lsb/width edges — UBFX
+        (InsnKind::Sbfx, 1005312), // [2a/b] Rd PC/SP (perm) + LR/lsb/width edges — SBFX
+        (InsnKind::LoadStoreImm, 6132480), // [3] selector: unspecced ld/st imm sub-forms
+        (InsnKind::LoadStoreReg, 112640), // [3] selector: unspecced ld/st reg sub-forms
         (InsnKind::LoadStoreLiteral, 601088), // [3] selector: unspecced ld/st literal forms
         (InsnKind::PreloadHint, 155648), // [3] selector: PLD/PLI variants beyond PLD_IMM/PLI_IMM
     ];
