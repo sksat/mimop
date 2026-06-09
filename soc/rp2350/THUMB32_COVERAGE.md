@@ -15,13 +15,15 @@ remaining work safely across parallel agents.
   fixtures + axiomatic `Property<S>` specs). See DESIGN.md §13.7.
 - **Baseline (2026-06)**: over-claim 0 words (Spec ⊆ Decoder holds);
   decoder-only gap = **25,580,736 words / 23 InsnKind**.
-- **Progress**: **22,137,361**.
+- **Progress**: **21,977,617**.
   - −2,058,927: wired S=1 LSR/ASR/ROR shifted-register specs
     (DataProcReg 6,801,267 → 4,742,340).
   - −1,384,448: authored ORN.W/ORNS.W #imm12 specs (byte-rep + rotation,
     S=0/S=1; the only modified-immediate logic op without specs). The
     Imm:Orn structural gap closed; DataProcImm 8,085,504 → 6,701,056.
     `DataProcImm` is now pure high-reg narrowing [2].
+  - −159,744: authored LDRB/LDRH/LDRSB/LDRSH_LITERAL_W specs (U=1
+    positive-offset PC-relative loads). LoadStoreLiteral 601,088 → 441,344.
 
 ## Closure categories
 
@@ -142,8 +144,9 @@ TOTAL 6,846,208
   └─ 4,212,640 (62%)  structural [3], concentrated in:
         ├─ Imm idx=1 wb=0 (plain offset form): Ldr/Str ~595k, Ldrh/Ldrsh
         │    ~411k, Ldrb/Ldrsb ~43k each — the bulk of the structural gap
-        ├─ Lit (PC-relative literal): only LDR_LITERAL_W is wired; the
-        │    Ldrb/Ldrh/Ldrsb/Ldrsh literal forms (~106k each) are unspecced
+        ├─ Lit (PC-relative literal): LDR/LDRB/LDRH/LDRSB/LDRSH_LITERAL_W
+        │    now wired (U=1 form). Remaining ~106k each = U=0 form + Rt=15
+        │    (PreloadHint) variants not yet modelled
         └─ Imm idx=0 wb=1 (post-index) & idx=1 wb=1 (pre-index): ~60–75k
              per op — pre/post forms (LDR_PRE_W/POST_W etc. exist & are
              wired, so this residual is a narrower sub-region — needs a

@@ -39,27 +39,28 @@ use essiun_rp2350::isa_spec::{
     EOR_IMM_W, EOR_IMM_W_ROT, EOR_W, EOR_W_ASR, EOR_W_LSL, EOR_W_LSR, EOR_W_ROR, EORS, EORS_IMM_W,
     EORS_IMM_W_ROT, EORS_W, EORS_W_ASR, EORS_W_LSL, EORS_W_LSR, EORS_W_ROR, ISB, LDM, LDR_IMM5,
     LDR_LITERAL, LDR_LITERAL_W, LDR_NEG_POST_W, LDR_NEG_PRE_W, LDR_NEG_W, LDR_POST_W, LDR_PRE_W,
-    LDR_REG, LDR_REG_W, LDR_SP_IMM8, LDR_W, LDRB_IMM5, LDRB_NEG_POST_W, LDRB_NEG_PRE_W, LDRB_NEG_W,
-    LDRB_POST_W, LDRB_PRE_W, LDRB_REG, LDRB_REG_W, LDRB_W, LDRH_IMM5, LDRH_NEG_POST_W,
-    LDRH_NEG_PRE_W, LDRH_NEG_W, LDRH_POST_W, LDRH_PRE_W, LDRH_REG, LDRH_REG_W, LDRH_W,
-    LDRSB_NEG_POST_W, LDRSB_NEG_PRE_W, LDRSB_NEG_W, LDRSB_POST_W, LDRSB_PRE_W, LDRSB_REG,
-    LDRSB_REG_W, LDRSB_W, LDRSH_NEG_POST_W, LDRSH_NEG_PRE_W, LDRSH_NEG_W, LDRSH_POST_W,
-    LDRSH_PRE_W, LDRSH_REG, LDRSH_REG_W, LDRSH_W, LSL_W_IMM, LSLS, LSLS_IMM5, LSLS_W_IMM,
-    LSR_W_IMM, LSRS, LSRS_IMM5, LSRS_W_IMM, MOV_IMM_W, MOV_IMM_W_ROT, MOV_REG_HIGH, MOV_W,
-    MOVS_IMM_W, MOVS_IMM_W_ROT, MOVS_IMM8, MOVS_W, MOVT, MOVW, MRS_APSR, MRS_CONTROL, MRS_EPSR,
-    MRS_IPSR, MRS_MSP, MRS_PRIMASK, MRS_PSP, MRS_XPSR, MSR_APSR, MSR_CONTROL, MSR_MSP, MSR_PRIMASK,
-    MSR_PSP, MSR_XPSR, MULS, MVN_IMM_W, MVN_IMM_W_ROT, MVN_W, MVN_W_ASR, MVN_W_LSL, MVN_W_LSR,
-    MVN_W_ROR, MVNS, MVNS_IMM_W, MVNS_IMM_W_ROT, MVNS_W, MVNS_W_ASR, MVNS_W_LSL, MVNS_W_LSR,
-    MVNS_W_ROR, NOP, ORN_IMM_W, ORN_IMM_W_ROT, ORN_W, ORN_W_ASR, ORN_W_LSL, ORN_W_LSR, ORN_W_ROR,
-    ORNS_IMM_W, ORNS_IMM_W_ROT, ORNS_W, ORNS_W_ASR, ORNS_W_LSL, ORNS_W_LSR, ORNS_W_ROR, ORR_IMM_W,
-    ORR_IMM_W_ROT, ORR_W, ORR_W_ASR, ORR_W_LSL, ORR_W_LSR, ORR_W_ROR, ORRS, ORRS_IMM_W,
-    ORRS_IMM_W_ROT, ORRS_W, ORRS_W_ASR, ORRS_W_LSL, ORRS_W_LSR, ORRS_W_ROR, PLD_IMM, PLI_IMM, POP,
-    POP_PC, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH,
-    ROR_W_IMM, RORS, RORS_W_IMM, RSB_IMM_W, RSB_IMM_W_ROT, RSB_W, RSB_W_ASR, RSB_W_LSL, RSB_W_LSR,
-    RSB_W_ROR, RSBS, RSBS_IMM_W, RSBS_IMM_W_ROT, RSBS_W, RSBS_W_ASR, RSBS_W_LSL, RSBS_W_LSR,
-    RSBS_W_ROR, SBC_IMM_W, SBC_IMM_W_ROT, SBC_W, SBC_W_ASR, SBC_W_LSL, SBC_W_LSR, SBC_W_ROR, SBCS,
-    SBCS_IMM_W, SBCS_IMM_W_ROT, SBCS_W, SBCS_W_ASR, SBCS_W_LSL, SBCS_W_LSR, SBCS_W_ROR, SBFX, SDIV,
-    SEV, STM, STM_BUS_PROPERTIES, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_NEG_POST_W,
+    LDR_REG, LDR_REG_W, LDR_SP_IMM8, LDR_W, LDRB_IMM5, LDRB_LITERAL_W, LDRB_NEG_POST_W,
+    LDRB_NEG_PRE_W, LDRB_NEG_W, LDRB_POST_W, LDRB_PRE_W, LDRB_REG, LDRB_REG_W, LDRB_W, LDRH_IMM5,
+    LDRH_LITERAL_W, LDRH_NEG_POST_W, LDRH_NEG_PRE_W, LDRH_NEG_W, LDRH_POST_W, LDRH_PRE_W, LDRH_REG,
+    LDRH_REG_W, LDRH_W, LDRSB_LITERAL_W, LDRSB_NEG_POST_W, LDRSB_NEG_PRE_W, LDRSB_NEG_W,
+    LDRSB_POST_W, LDRSB_PRE_W, LDRSB_REG, LDRSB_REG_W, LDRSB_W, LDRSH_LITERAL_W, LDRSH_NEG_POST_W,
+    LDRSH_NEG_PRE_W, LDRSH_NEG_W, LDRSH_POST_W, LDRSH_PRE_W, LDRSH_REG, LDRSH_REG_W, LDRSH_W,
+    LSL_W_IMM, LSLS, LSLS_IMM5, LSLS_W_IMM, LSR_W_IMM, LSRS, LSRS_IMM5, LSRS_W_IMM, MOV_IMM_W,
+    MOV_IMM_W_ROT, MOV_REG_HIGH, MOV_W, MOVS_IMM_W, MOVS_IMM_W_ROT, MOVS_IMM8, MOVS_W, MOVT, MOVW,
+    MRS_APSR, MRS_CONTROL, MRS_EPSR, MRS_IPSR, MRS_MSP, MRS_PRIMASK, MRS_PSP, MRS_XPSR, MSR_APSR,
+    MSR_CONTROL, MSR_MSP, MSR_PRIMASK, MSR_PSP, MSR_XPSR, MULS, MVN_IMM_W, MVN_IMM_W_ROT, MVN_W,
+    MVN_W_ASR, MVN_W_LSL, MVN_W_LSR, MVN_W_ROR, MVNS, MVNS_IMM_W, MVNS_IMM_W_ROT, MVNS_W,
+    MVNS_W_ASR, MVNS_W_LSL, MVNS_W_LSR, MVNS_W_ROR, NOP, ORN_IMM_W, ORN_IMM_W_ROT, ORN_W,
+    ORN_W_ASR, ORN_W_LSL, ORN_W_LSR, ORN_W_ROR, ORNS_IMM_W, ORNS_IMM_W_ROT, ORNS_W, ORNS_W_ASR,
+    ORNS_W_LSL, ORNS_W_LSR, ORNS_W_ROR, ORR_IMM_W, ORR_IMM_W_ROT, ORR_W, ORR_W_ASR, ORR_W_LSL,
+    ORR_W_LSR, ORR_W_ROR, ORRS, ORRS_IMM_W, ORRS_IMM_W_ROT, ORRS_W, ORRS_W_ASR, ORRS_W_LSL,
+    ORRS_W_LSR, ORRS_W_ROR, PLD_IMM, PLI_IMM, POP, POP_PC, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR,
+    PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, ROR_W_IMM, RORS, RORS_W_IMM, RSB_IMM_W,
+    RSB_IMM_W_ROT, RSB_W, RSB_W_ASR, RSB_W_LSL, RSB_W_LSR, RSB_W_ROR, RSBS, RSBS_IMM_W,
+    RSBS_IMM_W_ROT, RSBS_W, RSBS_W_ASR, RSBS_W_LSL, RSBS_W_LSR, RSBS_W_ROR, SBC_IMM_W,
+    SBC_IMM_W_ROT, SBC_W, SBC_W_ASR, SBC_W_LSL, SBC_W_LSR, SBC_W_ROR, SBCS, SBCS_IMM_W,
+    SBCS_IMM_W_ROT, SBCS_W, SBCS_W_ASR, SBCS_W_LSL, SBCS_W_LSR, SBCS_W_ROR, SBFX, SDIV, SEV, STM,
+    STM_BUS_PROPERTIES, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_NEG_POST_W,
     STR_NEG_POST_W_BUS_PROPERTIES, STR_NEG_PRE_W, STR_NEG_PRE_W_BUS_PROPERTIES, STR_NEG_W,
     STR_NEG_W_BUS_PROPERTIES, STR_POST_W, STR_POST_W_BUS_PROPERTIES, STR_PRE_W,
     STR_PRE_W_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES, STR_REG_W, STR_REG_W_BUS_PROPERTIES,
@@ -4561,4 +4562,55 @@ fn rp2350_orns_imm_w_rot_spec_validates() {
 fn rp2350_orns_imm_w_rot_runner_512_cases() {
     run_with(&ORNS_IMM_W_ROT, RunConfig { cases: 512 }, init_rp2350_state)
         .expect("ORNS_IMM_W_ROT should pass 512 random iterations");
+}
+
+// LDRB_LITERAL_W / LDRH_LITERAL_W / LDRSB_LITERAL_W / LDRSH_LITERAL_W
+// PC-relative literal byte/halfword/signed loads (Thumb-32, U=1 positive offset).
+#[test]
+fn rp2350_ldrb_literal_w_spec_validates() {
+    let errors = spec_validator::validate(&LDRB_LITERAL_W);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+#[test]
+fn rp2350_ldrb_literal_w_runner_512_cases() {
+    run_with(&LDRB_LITERAL_W, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("LDRB_LITERAL_W should pass 512 random iterations");
+}
+#[test]
+fn rp2350_ldrh_literal_w_spec_validates() {
+    let errors = spec_validator::validate(&LDRH_LITERAL_W);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+#[test]
+fn rp2350_ldrh_literal_w_runner_512_cases() {
+    run_with(&LDRH_LITERAL_W, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("LDRH_LITERAL_W should pass 512 random iterations");
+}
+#[test]
+fn rp2350_ldrsb_literal_w_spec_validates() {
+    let errors = spec_validator::validate(&LDRSB_LITERAL_W);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+#[test]
+fn rp2350_ldrsb_literal_w_runner_512_cases() {
+    run_with(
+        &LDRSB_LITERAL_W,
+        RunConfig { cases: 512 },
+        init_rp2350_state,
+    )
+    .expect("LDRSB_LITERAL_W should pass 512 random iterations");
+}
+#[test]
+fn rp2350_ldrsh_literal_w_spec_validates() {
+    let errors = spec_validator::validate(&LDRSH_LITERAL_W);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+#[test]
+fn rp2350_ldrsh_literal_w_runner_512_cases() {
+    run_with(
+        &LDRSH_LITERAL_W,
+        RunConfig { cases: 512 },
+        init_rp2350_state,
+    )
+    .expect("LDRSH_LITERAL_W should pass 512 random iterations");
 }

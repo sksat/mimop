@@ -201,6 +201,10 @@ const ALL_RP2350_SPECS: &[MatchEntry<CpuState>] = &[
     match_entry(&LDRSB_W),
     match_entry(&LDRSH_W),
     match_entry(&LDR_LITERAL_W),
+    match_entry(&LDRB_LITERAL_W),
+    match_entry(&LDRH_LITERAL_W),
+    match_entry(&LDRSB_LITERAL_W),
+    match_entry(&LDRSH_LITERAL_W),
     match_entry(&MRS_IPSR),
     match_entry(&MRS_EPSR),
     match_entry(&MRS_XPSR),
@@ -722,9 +726,10 @@ fn match_word_agrees_with_decoder_on_thumb32() {
     // Snapshot of the decoder-only Thumb-32 gap by `InsnKind`, measured
     // by a real sweep (2026-06, ALL_RP2350_SPECS = 300+ specs). Order =
     // `InsnKind` enum declaration (= `BTreeMap` iteration). Total =
-    // 22,137,361 words (25,580,736 at first measurement; −2,058,927 from
+    // 21,977,617 words (25,580,736 at first measurement; −2,058,927 from
     // wiring the S=1 LSR/ASR/ROR shifted-register specs; −1,384,448 from
-    // authoring the ORN.W/ORNS.W #imm12 specs). This is the precise
+    // authoring the ORN.W/ORNS.W #imm12 specs; −159,744 from authoring
+    // LDRB/LDRH/LDRSB/LDRSH_LITERAL_W specs). This is the precise
     // distance from Thumb-2 spec saturation; closing a gap drops a count
     // and fails the test (a clean progress diff, not silent drift).
     //
@@ -781,8 +786,8 @@ fn match_word_agrees_with_decoder_on_thumb32() {
         (InsnKind::Sbfx, 1005312),        // [2a/b] Rd PC/SP (perm) + LR/lsb/width edges — SBFX
         (InsnKind::LoadStoreImm, 6132480), // [3] selector: unspecced ld/st imm sub-forms
         (InsnKind::LoadStoreReg, 112640), // [3] selector: unspecced ld/st reg sub-forms
-        (InsnKind::LoadStoreLiteral, 601088), // [3] selector: unspecced ld/st literal forms
-        (InsnKind::PreloadHint, 155648),  // [3] selector: PLD/PLI variants beyond PLD_IMM/PLI_IMM
+        (InsnKind::LoadStoreLiteral, 441344), // [3] selector: Ldrb/Ldrh/Ldrsb/Ldrsh literal now specced (U=1); remaining = U=0 + Rt=15 variants
+        (InsnKind::PreloadHint, 155648), // [3] selector: PLD/PLI variants beyond PLD_IMM/PLI_IMM
     ];
     let actual: Vec<(InsnKind, usize)> = by_kind.iter().map(|(k, v)| (*k, *v)).collect();
     let expected_kinds: Vec<(InsnKind, usize)> = expected.to_vec();

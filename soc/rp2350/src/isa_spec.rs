@@ -12549,6 +12549,418 @@ pub const LDR_LITERAL_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: LDR_LITERAL_W_PROPERTIES,
 };
+
+// ===========================================================================
+// LDRB_LITERAL_W / LDRH_LITERAL_W / LDRSB_LITERAL_W / LDRSH_LITERAL_W
+//
+// Thumb-32 PC-relative literal loads for byte/halfword/signed-byte/signed-half.
+// These are the Rn=15 cases of decode_load_store_single for ops Ldrb/Ldrh/
+// Ldrsb/Ldrsh (U=1, positive offset only, mirroring LDR_LITERAL_W).
+//
+// hw1 layout (bits[15:9]=1111100, Rn=1111=PC):
+//   LDRB  (S=0, U=1, size=00, L=1): hw1 = 0xF89F  base u32 = 0x0000_F89F
+//   LDRH  (S=0, U=1, size=01, L=1): hw1 = 0xF8BF  base u32 = 0x0000_F8BF
+//   LDRSB (S=1, U=1, size=00, L=1): hw1 = 0xF99F  base u32 = 0x0000_F99F
+//   LDRSH (S=1, U=1, size=01, L=1): hw1 = 0xF9BF  base u32 = 0x0000_F9BF
+//
+// hw2 = Rt : imm12 (16 bits). Effective address: Align(PC,4) + imm12.
+// For halfword loads imm12 must be even; the spec encodes imm12_half at
+// u32[27:17] (11 bits, multiply by 2 in setup). Byte loads accept any imm12.
+//
+// Operations (U=1 — positive offset form):
+//   LDRB:  Rt = zero_extend(memory_byte[literal_base_pc() + imm12])
+//   LDRH:  Rt = zero_extend(memory_half[literal_base_pc() + imm12])
+//   LDRSB: Rt = sign_extend(memory_byte[literal_base_pc() + imm12])
+//   LDRSH: Rt = sign_extend(memory_half[literal_base_pc() + imm12])
+// PC += 4. No flag updates. No register-bank changes (Rn=15 is implicit PC).
+// ===========================================================================
+
+// ---------------------------------------------------------------------------
+// LDRB_LITERAL_W — zero-extend byte, PC-relative
+// ---------------------------------------------------------------------------
+
+const LDRB_LITERAL_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rt",
+        bits: &[BitRange { lsb: 28, width: 4 }],
+    },
+    OperandField {
+        name: "imm12",
+        bits: &[BitRange { lsb: 16, width: 12 }],
+    },
+];
+
+const LDRB_LITERAL_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rt",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm12",
+        kind: OperandKind::Immediate { min: 0, max: 4095 },
+    },
+    OperandDef {
+        name: "init_mem_byte",
+        kind: OperandKind::Immediate { min: 0, max: 255 },
+    },
+];
+
+fn setup_ldrb_literal_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let imm12 = ops[1] as u32;
+    let init_mem = ops[2] as u8;
+    let base = state.reg.literal_base_pc();
+    let addr = base.wrapping_add(imm12);
+    bus.write8(&(), addr, init_mem)
+        .expect("setup_ldrb_literal_w: MockBus write8 must succeed");
+}
+
+fn prop_ldrb_literal_w_result(
+    _pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let init_mem = ops[2] as u32; // zero-extended u8
+    if post.reg.r[rt] == init_mem {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDRB.W literal Rt != zero_extend(memory_byte[Align(PC,4) + imm12])",
+        ))
+    }
+}
+
+const LDRB_LITERAL_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt == zero_extend(memory_byte[Align(PC, 4) + imm12])",
+        check: PropertyCheck::Custom(prop_ldrb_literal_w_result),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const LDRB_LITERAL_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDRB.W Rt, [PC, #imm12] (Thumb-32, T1 literal, zero-extend byte)",
+    encoding: Encoding {
+        base: 0x0000_F89F,
+        width: 4,
+        operand_fields: LDRB_LITERAL_W_FIELDS,
+    },
+    operands: LDRB_LITERAL_W_OPERANDS,
+    setup: setup_ldrb_literal_w,
+    execute: execute_thumb16,
+    properties: LDRB_LITERAL_W_PROPERTIES,
+};
+
+// ---------------------------------------------------------------------------
+// LDRH_LITERAL_W — zero-extend halfword, PC-relative
+// ---------------------------------------------------------------------------
+//
+// imm12 must be halfword-aligned. Encode as imm12_half at u32[27:17] (11
+// bits); setup multiplies by 2. This mirrors the pattern in LDRH_W.
+
+const LDRH_LITERAL_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rt",
+        bits: &[BitRange { lsb: 28, width: 4 }],
+    },
+    OperandField {
+        name: "imm12_half",
+        bits: &[BitRange { lsb: 17, width: 11 }],
+    },
+];
+
+const LDRH_LITERAL_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rt",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm12_half",
+        kind: OperandKind::Immediate { min: 0, max: 2047 },
+    },
+    OperandDef {
+        name: "init_mem_half",
+        kind: OperandKind::Immediate { min: 0, max: 65535 },
+    },
+];
+
+fn setup_ldrh_literal_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let imm12 = (ops[1] as u32) * 2;
+    let init_mem = ops[2] as u16;
+    let base = state.reg.literal_base_pc();
+    let addr = base.wrapping_add(imm12);
+    bus.write16(&(), addr, init_mem)
+        .expect("setup_ldrh_literal_w: MockBus write16 must succeed");
+}
+
+fn prop_ldrh_literal_w_result(
+    _pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let init_mem = ops[2] as u32; // zero-extended u16
+    if post.reg.r[rt] == init_mem {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDRH.W literal Rt != zero_extend(memory_half[Align(PC,4) + imm12])",
+        ))
+    }
+}
+
+const LDRH_LITERAL_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt == zero_extend(memory_half[Align(PC, 4) + imm12])",
+        check: PropertyCheck::Custom(prop_ldrh_literal_w_result),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const LDRH_LITERAL_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDRH.W Rt, [PC, #imm12] (Thumb-32, T1 literal, zero-extend halfword)",
+    encoding: Encoding {
+        base: 0x0000_F8BF,
+        width: 4,
+        operand_fields: LDRH_LITERAL_W_FIELDS,
+    },
+    operands: LDRH_LITERAL_W_OPERANDS,
+    setup: setup_ldrh_literal_w,
+    execute: execute_thumb16,
+    properties: LDRH_LITERAL_W_PROPERTIES,
+};
+
+// ---------------------------------------------------------------------------
+// LDRSB_LITERAL_W — sign-extend byte, PC-relative
+// ---------------------------------------------------------------------------
+
+const LDRSB_LITERAL_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rt",
+        bits: &[BitRange { lsb: 28, width: 4 }],
+    },
+    OperandField {
+        name: "imm12",
+        bits: &[BitRange { lsb: 16, width: 12 }],
+    },
+];
+
+const LDRSB_LITERAL_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rt",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm12",
+        kind: OperandKind::Immediate { min: 0, max: 4095 },
+    },
+    OperandDef {
+        name: "init_mem_byte",
+        kind: OperandKind::Immediate { min: 0, max: 255 },
+    },
+];
+
+fn setup_ldrsb_literal_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let imm12 = ops[1] as u32;
+    let init_mem = ops[2] as u8;
+    let base = state.reg.literal_base_pc();
+    let addr = base.wrapping_add(imm12);
+    bus.write8(&(), addr, init_mem)
+        .expect("setup_ldrsb_literal_w: MockBus write8 must succeed");
+}
+
+fn prop_ldrsb_literal_w_result(
+    _pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let init_mem = ops[2] as u8 as i8 as i32 as u32; // sign-extend byte → u32
+    if post.reg.r[rt] == init_mem {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDRSB.W literal Rt != sign_extend(memory_byte[Align(PC,4) + imm12])",
+        ))
+    }
+}
+
+const LDRSB_LITERAL_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt == sign_extend(memory_byte[Align(PC, 4) + imm12])",
+        check: PropertyCheck::Custom(prop_ldrsb_literal_w_result),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const LDRSB_LITERAL_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDRSB.W Rt, [PC, #imm12] (Thumb-32, T1 literal, sign-extend byte)",
+    encoding: Encoding {
+        base: 0x0000_F99F,
+        width: 4,
+        operand_fields: LDRSB_LITERAL_W_FIELDS,
+    },
+    operands: LDRSB_LITERAL_W_OPERANDS,
+    setup: setup_ldrsb_literal_w,
+    execute: execute_thumb16,
+    properties: LDRSB_LITERAL_W_PROPERTIES,
+};
+
+// ---------------------------------------------------------------------------
+// LDRSH_LITERAL_W — sign-extend halfword, PC-relative
+// ---------------------------------------------------------------------------
+//
+// imm12 must be halfword-aligned. Encode as imm12_half at u32[27:17] (11
+// bits); setup multiplies by 2. This mirrors the pattern in LDRSH_W.
+
+const LDRSH_LITERAL_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rt",
+        bits: &[BitRange { lsb: 28, width: 4 }],
+    },
+    OperandField {
+        name: "imm12_half",
+        bits: &[BitRange { lsb: 17, width: 11 }],
+    },
+];
+
+const LDRSH_LITERAL_W_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rt",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "imm12_half",
+        kind: OperandKind::Immediate { min: 0, max: 2047 },
+    },
+    OperandDef {
+        name: "init_mem_half",
+        kind: OperandKind::Immediate { min: 0, max: 65535 },
+    },
+];
+
+fn setup_ldrsh_literal_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let imm12 = (ops[1] as u32) * 2;
+    let init_mem = ops[2] as u16;
+    let base = state.reg.literal_base_pc();
+    let addr = base.wrapping_add(imm12);
+    bus.write16(&(), addr, init_mem)
+        .expect("setup_ldrsh_literal_w: MockBus write16 must succeed");
+}
+
+fn prop_ldrsh_literal_w_result(
+    _pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let init_mem = ops[2] as u16 as i16 as i32 as u32; // sign-extend halfword → u32
+    if post.reg.r[rt] == init_mem {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDRSH.W literal Rt != sign_extend(memory_half[Align(PC,4) + imm12])",
+        ))
+    }
+}
+
+const LDRSH_LITERAL_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rt == sign_extend(memory_half[Align(PC, 4) + imm12])",
+        check: PropertyCheck::Custom(prop_ldrsh_literal_w_result),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const LDRSH_LITERAL_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDRSH.W Rt, [PC, #imm12] (Thumb-32, T1 literal, sign-extend halfword)",
+    encoding: Encoding {
+        base: 0x0000_F9BF,
+        width: 4,
+        operand_fields: LDRSH_LITERAL_W_FIELDS,
+    },
+    operands: LDRSH_LITERAL_W_OPERANDS,
+    setup: setup_ldrsh_literal_w,
+    execute: execute_thumb16,
+    properties: LDRSH_LITERAL_W_PROPERTIES,
+};
+
 // ---------------------------------------------------------------------------
 // Phase S-2 Step 106 — MRS IPSR (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
