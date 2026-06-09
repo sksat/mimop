@@ -488,41 +488,53 @@ fn match_word_agrees_with_decoder_on_thumb32() {
     // saturation; closing a gap drops a count and fails the test (a clean
     // progress diff, not silent drift).
     //
-    // The gap is a mix of three categories (classification into typed
-    // `CoverageGapReason`s is follow-up work as specs land):
-    //   * Fully unspecced opcodes — Clz/Rbit (4096 each = the whole field
-    //     space; no spec exists yet). Pure porting targets.
-    //   * Intentional operand-domain narrowings on already-specced insns —
-    //     e.g. Mrs/Msr (spec covers named SYSm values, decoder accepts
-    //     all), Sdiv/Udiv, the bitfield ops (Bfi/Bfc/Ubfx/Sbfx),
-    //     Movw/Movt (Rd domain). Legitimate, like the AVR narrowings.
-    //   * Decoder "selector" kinds — DataProcImm/DataProcReg/LoadStore* —
-    //     large buckets where specs cover specific sub-encodings and the
-    //     remainder (other ops + domain edges) is not yet modelled.
+    // Each entry is tagged with the closure category that gap belongs to.
+    // Tags reflect spec existence (grep `pub const <NAME>*: InstructionSpec`
+    // in `isa_spec.rs`) plus decoder analysis:
+    //
+    //  [1] Fully unspecced opcode — no spec const exists. Closing = write
+    //      the spec. Clz/Rbit: gap 4096 = 16³ (Rm × Rd × the hw2[3:0]
+    //      *reserved copy of Rm* the decoder ignores). Per ARM ARM
+    //      hw2[3:0] must equal Rm (else UNPREDICTABLE), so the decoder is
+    //      permissive here: closing wants either a decoder narrowing
+    //      (mirror of 6e0a907) so a single-Rm spec matches exactly, or a
+    //      spec carrying `DecoderPermissive`. A design call, not pure grind.
+    //  [2] Intentional operand-domain narrowing on an already-specced insn
+    //      — the count is legitimate and should *stay*; the work is to
+    //      attach a `CoverageGapReason` annotation (like the AVR
+    //      narrowings), not to write new specs. Mrs/Msr narrow to named
+    //      SYSm fields; Dmb/Dsb/Isb bake one barrier option (gap 15 = the
+    //      other 15); Movw/Movt/Addw/Subw narrow Rd; Sdiv/Udiv and the
+    //      bitfield ops (Bfi/Bfc/Ubfx/Sbfx) narrow Rd/lsb/width.
+    //  [3] Decoder "selector" kind — the decoder emits a generic
+    //      DataProcImm/DataProcReg/LoadStore* / PreloadHint variant; specs
+    //      cover specific sub-encodings and the remaining sub-ops + domain
+    //      edges are not yet modelled. The biggest reducible buckets;
+    //      closing = enumerate the sub-ops and spec them (fan-out grind).
     let expected: &[(InsnKind, usize)] = &[
-        (InsnKind::Mrs, 65432),
-        (InsnKind::Msr, 4018),
-        (InsnKind::Dmb, 15),
-        (InsnKind::Dsb, 15),
-        (InsnKind::Isb, 15),
-        (InsnKind::MovwImm16, 196608),
-        (InsnKind::MovtImm16, 196608),
-        (InsnKind::AddwImm, 356352),
-        (InsnKind::SubwImm, 356352),
-        (InsnKind::DataProcImm, 8085504),
-        (InsnKind::DataProcReg, 6801267),
-        (InsnKind::Clz, 4096),
-        (InsnKind::Rbit, 4096),
-        (InsnKind::Sdiv, 1899),
-        (InsnKind::Udiv, 1899),
-        (InsnKind::Bfi, 463616),
-        (InsnKind::Bfc, 30464),
-        (InsnKind::Ubfx, 1005312),
-        (InsnKind::Sbfx, 1005312),
-        (InsnKind::LoadStoreImm, 6132480),
-        (InsnKind::LoadStoreReg, 112640),
-        (InsnKind::LoadStoreLiteral, 601088),
-        (InsnKind::PreloadHint, 155648),
+        (InsnKind::Mrs, 65432),               // [2] SYSm narrowing (8 MRS_* specs)
+        (InsnKind::Msr, 4018),                // [2] SYSm narrowing (6 MSR_* specs)
+        (InsnKind::Dmb, 15),                  // [2] barrier option field
+        (InsnKind::Dsb, 15),                  // [2] barrier option field
+        (InsnKind::Isb, 15),                  // [2] barrier option field
+        (InsnKind::MovwImm16, 196608),        // [2] Rd narrowing (×imm16) — MOVW
+        (InsnKind::MovtImm16, 196608),        // [2] Rd narrowing (×imm16) — MOVT
+        (InsnKind::AddwImm, 356352),          // [2] Rd narrowing — ADDW
+        (InsnKind::SubwImm, 356352),          // [2] Rd narrowing — SUBW
+        (InsnKind::DataProcImm, 8085504),     // [3] selector: unspecced modified-imm sub-ops
+        (InsnKind::DataProcReg, 6801267),     // [3] selector: unspecced shifted-reg sub-ops
+        (InsnKind::Clz, 4096),                // [1] unspecced (decoder-permissive hw2[3:0])
+        (InsnKind::Rbit, 4096),               // [1] unspecced (decoder-permissive hw2[3:0])
+        (InsnKind::Sdiv, 1899),               // [2] Rd/Rn/Rm domain — SDIV
+        (InsnKind::Udiv, 1899),               // [2] Rd/Rn/Rm domain — UDIV
+        (InsnKind::Bfi, 463616),              // [2] Rd/lsb/width narrowing — BFI
+        (InsnKind::Bfc, 30464),               // [2] Rd/lsb/width narrowing — BFC
+        (InsnKind::Ubfx, 1005312),            // [2] Rd/lsb/width narrowing — UBFX
+        (InsnKind::Sbfx, 1005312),            // [2] Rd/lsb/width narrowing — SBFX
+        (InsnKind::LoadStoreImm, 6132480),    // [3] selector: unspecced ld/st imm sub-forms
+        (InsnKind::LoadStoreReg, 112640),     // [3] selector: unspecced ld/st reg sub-forms
+        (InsnKind::LoadStoreLiteral, 601088), // [3] selector: unspecced ld/st literal forms
+        (InsnKind::PreloadHint, 155648), // [3] selector: PLD/PLI variants beyond PLD_IMM/PLI_IMM
     ];
     let actual: Vec<(InsnKind, usize)> = by_kind.iter().map(|(k, v)| (*k, *v)).collect();
     let expected_kinds: Vec<(InsnKind, usize)> = expected.to_vec();
