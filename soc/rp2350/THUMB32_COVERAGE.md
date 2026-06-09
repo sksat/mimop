@@ -1,0 +1,119 @@
+# RP2350 Thumb-2 (32-bit) coverage manifest
+
+Working manifest for closing the **decoder-vs-spec acceptance gap** on the
+RP2350 Cortex-M33 Thumb-2 instruction set, and for partitioning the
+remaining work safely across parallel agents.
+
+## Status & framing
+
+- **Gate**: `match_word_agrees_with_decoder_on_thumb32` (in
+  `tests/decoder_match_full.rs`, `#[ignore]`, ~100s release) sweeps every
+  structurally-valid 32-bit word (6,144 prefixes × 65,536 ≈ 402M) and
+  compares the spec matcher against the hand-written decoder.
+- This is an **acceptance parity gate against the current decoder**, not
+  an ISA-correctness proof. Semantics are checked separately (TOML
+  fixtures + axiomatic `Property<S>` specs). See DESIGN.md §13.7.
+- **Baseline (2026-06)**: over-claim 0 words (Spec ⊆ Decoder holds);
+  decoder-only gap = **25,580,736 words / 23 InsnKind**.
+
+## Closure categories
+
+- **[1]** fully unspecced opcode (no spec const) — write the spec.
+- **[2]** operand-domain narrowing on an already-specced insn:
+  - **[2a]** permanent: excluded encodings are ISA-UNPREDICTABLE
+    (Rd/Rn/Rm = PC/SP). Keep & annotate with `CoverageGapReason`.
+  - **[2b]** deferred-valid: excluded encodings are ISA-*valid* but not
+    modelled yet (LR=14, barrier option, BASEPRI/FAULTMASK). Widen the
+    spec later; do **not** freeze as permanent.
+- **[3]** structural: the decoder accepts an encoding no spec models
+  (missing sub-op / shift form). Write specs.
+
+## Fan-out safety
+
+The matcher's global non-ambiguity (`validate_match_set`) is only sound on
+the **final combined** spec set; a git worktree per agent removes *textual*
+conflicts but not this semantic one. Safe recipe:
+
+1. Partition fan-out **by selector** (disjoint `hw1` opcode regions — see
+   inventory). Cross-agent ambiguity is then structurally near-impossible.
+2. Never split one selector's sub-ops across agents (they share `hw1` and
+   differ only in `hw2`/op bits — mutually ambiguous). One selector = one
+   agent/worktree; that agent owns guard-shape consistency.
+3. After merge, run a **combined** `validate_match_set` + the 32-bit sweep
+   once; confirm the per-selector count dropped and ambiguity stayed 0.
+
+## Selector inventory (decoder entry points, disjoint hw1 regions)
+
+| Selector kind | decoder fn (`cpu/decode.rs`) | hw1 discriminant | gap |
+|---|---|---|---|
+| DataProcImm | `decode_data_proc_modified_imm` | `op1==10, hw1[9]=0, hw2[15]=0` | 8,085,504 |
+| DataProcReg | `decode_data_proc_shifted_reg` | `hw1[15:9]=1110101, hw2[15]=0` | 6,801,267 |
+| LoadStoreImm/Reg/Literal | `decode_load_store_single` | `hw1[15:9]=1111100` | 6,132,480 / 112,640 / 601,088 |
+| Clz/Rbit | `decode_data_proc_reg_misc` | `hw1[15:8]=11111010, hw1[7]=1, hw2[15:12]=1111` | 4,096 / 4,096 |
+| Sdiv/Udiv | inline (`hw1 & 0xFFD0 == 0xFB90`) | divide group | 1,899 / 1,899 |
+| Mrs/Msr, Movw/Movt, Addw/Subw, Bfi/Bfc/Ubfx/Sbfx, PreloadHint | various | — | see snapshot |
+
+## op4 → op alias map (DataProcImm & DataProcReg share this)
+
+`data_proc_op_from_op4(op4, S, Rn, Rd)`:
+
+| op4 | op | alias |
+|---|---|---|
+| 0000 | AND | → TST if Rd=15 & S |
+| 0001 | BIC | |
+| 0010 | ORR | → MOV if Rn=15 |
+| 0011 | ORN | → MVN if Rn=15 |
+| 0100 | EOR | → TEQ if Rd=15 & S |
+| 1000 | ADD | → CMN if Rd=15 & S |
+| 1010 | ADC | |
+| 1011 | SBC | |
+| 1101 | SUB | → CMP if Rd=15 & S |
+| 1110 | RSB | |
+| others | — | Undefined |
+
+## DataProcReg + DataProcImm decomposition (measured)
+
+`thumb32_dataproc_gap_breakdown` (diagnostic, `#[ignore]`) buckets the gap
+by `DataProcOp` and by whether a **non-baked** register (excluding the
+alias-baked PC) reaches 13/14/15:
+
+```
+TOTAL 14,886,771 gap
+  ├─ 11,352,812 (76%)  touch a non-baked high reg → [2] register narrowing
+  └─  3,533,959 (24%)  all-low-reg → [3] structural
+        ├─ Imm:Orn      1,384,448   ← no ORN_IMM_W spec exists (clean [3])
+        ├─ Reg binary ×10  ~213,109/op ≈ 2,131,090  ← one shared structural
+        │                                              gap in the shifted-
+        │                                              register form (single
+        │                                              root cause; investigate
+        │                                              the shift_amount / imm5
+        │                                              edge — fixing it closes
+        │                                              ~2.1M across all 10 ops)
+        └─ residual (Reg:Mvn 16,393; Reg:Mov 676; alias Cmn/Cmp/Teq/Tst 338 ea)
+```
+
+**Implication**: the bulk of these two big selectors is [2] narrowing
+(annotate, do not write specs). The genuine [3] spec-writing is small and
+specific:
+
+1. **ORN immediate** — add `ORN_IMM_W` / `ORN_IMM_W_ROT` (+ S-form) specs.
+   Closes 1.38M. Self-contained.
+2. **Shared shifted-register structural gap** — investigate the uniform
+   ~213,109/op; one root cause closes ~2.1M across all 10 binary ops.
+   High leverage, do before any fan-out.
+
+## DataProcImm ops with **zero** gap (fully spec-covered)
+
+And, Add, Adc, Bic, Cmn, Cmp, Eor — every decoder-accepted modified-imm
+word for these ops is matched by a spec (their `*_IMM_W` / `*_IMM_W_ROT`
+families cover the full register + imm12 domain). Mov/Mvn/Orr/Rsb/Sbc/Sub/
+Teq/Tst gaps are pure [2] narrowing (struct=0); Orn is the only [3].
+
+## TODO (other selectors)
+
+- LoadStoreImm/Reg/Literal (6.85M): run an analogous breakdown
+  (op/size/index-mode × high-reg) before deciding [2] vs [3].
+- PreloadHint (155,648): PLD/PLI variants beyond PLD_IMM/PLI_IMM.
+- Mrs/Msr SYSm, Movw/Movt/Addw/Subw Rd, bitfield ops: bisect [2a]/[2b].
+- Clz/Rbit [1]: close via decoder narrowing (require hw2[3:0]==Rm; the
+  decoder is currently permissive there). See smart-friend review.

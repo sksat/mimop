@@ -403,6 +403,77 @@ const ALL_RP2350_SPECS: &[MatchEntry<CpuState>] = &[
     match_entry(&TEQ_W_ROR),
 ];
 
+/// Diagnostic (not a gate): break the DataProcReg / DataProcImm
+/// decoder-only gap down by `DataProcOp` and by whether a *non-baked*
+/// register operand reaches a high register (13/14/15). This answers
+/// whether these two selector buckets (≈58% of the whole Thumb-32 gap)
+/// are dominated by register-domain *narrowing* (category [2], close by
+/// annotating) or by genuinely unspecced sub-encodings (category [3],
+/// close by writing specs).
+///
+/// "Baked" PC positions are excluded from the high-reg test so aliases
+/// don't all read as high-reg: Mov/Mvn bake Rn=15, Tst/Teq/Cmn/Cmp bake
+/// Rd=15.
+#[test]
+#[ignore = "exhaustive sweep diagnostic; run with --release --ignored --nocapture"]
+fn thumb32_dataproc_gap_breakdown() {
+    use essiun_rp2350::cpu::decode::DataProcOp;
+    let prepared = prepare_matcher(ALL_RP2350_SPECS);
+    let prefixes: Vec<u16> = (0u16..=0xFFFF).filter(|&hw| is_32bit_prefix(hw)).collect();
+
+    // per op: (total gap, gap touching a non-baked high reg)
+    let mut stats: std::collections::BTreeMap<String, (usize, usize)> =
+        std::collections::BTreeMap::new();
+
+    let baked_high = |op: DataProcOp, rd: u8, rn: u8, rm: Option<u8>| -> bool {
+        let hi = |r: u8| r >= 13;
+        match op {
+            DataProcOp::Mov | DataProcOp::Mvn => hi(rd) || rm.map(hi).unwrap_or(false),
+            DataProcOp::Tst | DataProcOp::Teq | DataProcOp::Cmp | DataProcOp::Cmn => {
+                hi(rn) || rm.map(hi).unwrap_or(false)
+            }
+            _ => hi(rd) || hi(rn) || rm.map(hi).unwrap_or(false),
+        }
+    };
+
+    for &hw1 in &prefixes {
+        for hw2 in 0u16..=0xFFFF {
+            let word = ((hw2 as u32) << 16) | (hw1 as u32);
+            let Ok(decoded) = decode(hw1, Some(hw2)) else {
+                continue;
+            };
+            let (kind, op, rd, rn, rm) = match decoded {
+                DecodedInsn::DataProcImm { op, rd, rn, .. } => ("Imm", op, rd, rn, None),
+                DecodedInsn::DataProcReg { op, rd, rn, rm, .. } => ("Reg", op, rd, rn, Some(rm)),
+                _ => continue,
+            };
+            if matches_any_prepared(word, &prepared) {
+                continue; // spec covers it; not a gap
+            }
+            let key = format!("{kind}:{op:?}");
+            let e = stats.entry(key).or_default();
+            e.0 += 1;
+            if baked_high(op, rd, rn, rm) {
+                e.1 += 1;
+            }
+        }
+    }
+
+    let mut tot = 0usize;
+    let mut tot_hi = 0usize;
+    println!("DataProc gap breakdown (op: total, high-reg, structural):");
+    for (k, (total, hi)) in &stats {
+        tot += total;
+        tot_hi += hi;
+        println!("  {k:<12} {total:>9}  hi={hi:>9}  struct={:>9}", total - hi);
+    }
+    println!(
+        "TOTAL {tot} gap; {tot_hi} touch a non-baked high reg; \
+         {} are all-low-reg (structural)",
+        tot - tot_hi
+    );
+}
+
 /// Exhaustive Thumb-32 decoder-vs-spec sweep — the 32-bit analogue of
 /// [`match_word_agrees_with_decoder_on_thumb16`].
 ///
