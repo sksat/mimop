@@ -645,6 +645,62 @@ fn thumb32_loadstore_gap_breakdown() {
     );
 }
 
+/// Bisect the LoadStoreImm idx=1/wb=0 (offset, no-writeback) structural
+/// gap by the raw Thumb-2 encoding form (T3 imm12 / T4 P:U:W), for
+/// all-low-reg (rt,rn ≤ 12) decoder-only words. Pinpoints which offset
+/// encoding family has no spec. See THUMB32_COVERAGE.md.
+#[test]
+#[ignore = "exhaustive sweep diagnostic; run with --release --ignored --nocapture"]
+fn thumb32_loadstore_offset_bisect() {
+    let prepared = prepare_matcher(ALL_RP2350_SPECS);
+    let prefixes: Vec<u16> = (0u16..=0xFFFF).filter(|&hw| is_32bit_prefix(hw)).collect();
+    let mut stats: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+
+    for &hw1 in &prefixes {
+        for hw2 in 0u16..=0xFFFF {
+            let word = ((hw2 as u32) << 16) | (hw1 as u32);
+            let Ok(DecodedInsn::LoadStoreImm {
+                op,
+                rt,
+                rn,
+                index,
+                wback,
+                ..
+            }) = decode(hw1, Some(hw2))
+            else {
+                continue;
+            };
+            if !index || wback || rt > 12 || rn > 12 {
+                continue;
+            }
+            if matches_any_prepared(word, &prepared) {
+                continue;
+            }
+            // Derive the raw encoding form from the bits.
+            let u_hw1 = (hw1 >> 7) & 1; // T3 selector (U=1)
+            let t4 = (hw2 >> 11) & 1;
+            let form = if u_hw1 == 1 {
+                "T3 imm12 (+)".to_string()
+            } else if t4 == 1 {
+                let p = (hw2 >> 10) & 1;
+                let u = (hw2 >> 9) & 1;
+                let w = (hw2 >> 8) & 1;
+                format!("T4 P{p}U{u}W{w}")
+            } else {
+                "T2-or-other".to_string()
+            };
+            *stats.entry(format!("{op:?} {form}")).or_default() += 1;
+        }
+    }
+    let mut tot = 0;
+    println!("LoadStoreImm idx=1/wb=0 structural gap by form (all-low-reg):");
+    for (k, c) in &stats {
+        tot += c;
+        println!("  {k:<22} {c:>8}");
+    }
+    println!("TOTAL {tot}");
+}
+
 /// Exhaustive Thumb-32 decoder-vs-spec sweep — the 32-bit analogue of
 /// [`match_word_agrees_with_decoder_on_thumb16`].
 ///

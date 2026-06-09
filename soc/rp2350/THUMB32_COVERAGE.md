@@ -153,9 +153,40 @@ TOTAL 6,846,208
              follow-up bisect to see what's left)
 ```
 
-Unlike DataProc, LoadStore is **majority structural** (62%). Next:
-bisect the Imm offset-form and the unspecced literal byte/half/signed
-forms; decide author-vs-wire per family.
+Unlike DataProc, LoadStore is **majority structural** (62%).
+
+### Imm idx=1/wb=0 offset-form bisect (measured)
+
+`thumb32_loadstore_offset_bisect` splits the 2,552,576-word offset gap
+(all-low-reg) by raw encoding form. **Key finding: the remainder is NOT
+clean missing-instruction authoring — it is two design calls:**
+
+```
+T3 imm12 (+):  Ldr/Str 519,168, Ldrh/Ldrsh/Strh 346,112, Ldrb/Strb/Ldrsb 0
+T4 P1U1W0  :   every op 43,264 (= 256 imm8 × 13² low-reg)   → 346,112 total
+T4 P1U0W0  :   Ldr/Str 32,448, Ldrh/Ldrsh 21,632 (neg offset residual)
+```
+
+- **T3 unaligned-immediate under-modelling [2b/3].** `LDR_W` & friends
+  model imm12 with a *10-bit* field (`Immediate{0..1023}` at word bits
+  [27:18]) — i.e. only **word-aligned** offsets (low 2 imm bits forced 0);
+  halfword specs model only halfword-aligned. The gap is the unaligned
+  byte offsets (`LDRB_W`/`STRB_W` model full 12-bit → zero gap, confirming
+  this). LDR.W *does* allow any byte offset, so the fix is to **widen the
+  spec's imm field to full 12-bit** (executor is byte-addressed). Touches
+  existing working specs — verify via the runner.
+- **T4 P1U1W0 is decoder-permissive, not a missing spec [1].** Per ARMv8-M,
+  LDR(imm) T4 with `P=1,U=1,W=0` is "SEE LDR(imm) T3" — i.e. that T4 bit
+  pattern is UNDEFINED (the positive-offset no-writeback case belongs to
+  T3). The decoder currently accepts it as `LoadStoreImm{idx,!wback}`.
+  Like CLZ/RBIT, the clean fix is **decoder-side narrowing** (return
+  Undefined for T4 P1U1W0), a behaviour change to surface, not authoring.
+- **T4 P1U0W0 (negative offset)** residual: `LDR_NEG_W` likewise models an
+  aligned imm8 subset; same widen-the-imm-domain question as T3.
+
+So the LoadStore offset gap needs *decisions* (decoder-narrow T4 P1U1W0;
+widen the aligned-only imm domains), not blind spec fan-out. The cleanly
+fan-out-able LoadStore authoring (literal U=1 forms) is already done.
 
 ## TODO (other selectors)
 
