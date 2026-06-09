@@ -25,6 +25,34 @@ remaining work safely across parallel agents.
   - −159,744: authored LDRB/LDRH/LDRSB/LDRSH_LITERAL_W specs (U=1
     positive-offset PC-relative loads). LoadStoreLiteral 601,088 → 441,344.
 
+## Decoder permissiveness policy (smart-friend review, 2026-06)
+
+When the decoder accepts an encoding ARM ARM marks UNPREDICTABLE or
+"SEE <other>", the **default is to narrow the decoder to ARM-strict**
+(return `Undefined`), not to keep it permissive. Rationale: compilers
+don't emit these; a binary that depends on them is outside the ARM
+contract, so failing loudly (`Undefined`) is more debuggable than silently
+executing. `CoverageGapReason::DecoderPermissive` is reserved for the
+*exception*: a stable real-RP2350 observation we deliberately reproduce, or
+a concrete risk of breaking an existing corpus/probe workflow — and is then
+labelled "ARM-invalid but RP2350-compatible", kept separate from ordinary
+ISA coverage gaps. Mixing is allowed only by this criterion, not per-insn
+taste. These are decoder *public-contract* decisions → human-reviewed;
+agents only do the post-decision mechanical narrow + annotate + tests +
+count update.
+
+Immediate **under-modelling** (e.g. `LDR_W` modelling only word-aligned
+imm12) is the opposite case — the encoding is ISA-valid, the spec is too
+narrow. **Widen the spec** to the raw `imm12`/`imm8` domain (one family at
+a time; fix the operand field, init unaligned memory in setup, prove via
+runner proptest AND the full sweep — proptest = semantics, sweep =
+encoding-domain).
+
+Pending decisions under this policy (need a green light before applying):
+- **Decoder-narrow**: CLZ/RBIT `hw2[3:0] != Rm`; LoadStore T4 `P1U1W0`.
+- **Spec-widen**: `LDR_W`/`STR_W`/`LDRH_W`/`STRH_W`/`LDRSH_W` imm12 →
+  full 12-bit; the `_NEG_W` imm8 analogues.
+
 ## Closure categories
 
 - **[1]** fully unspecced opcode (no spec const) — write the spec.
