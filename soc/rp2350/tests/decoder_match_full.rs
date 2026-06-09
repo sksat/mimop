@@ -572,6 +572,69 @@ fn thumb32_dataproc_reg_shift_gap() {
     println!("distinct configs: {}, total {total}", cfg.len());
 }
 
+/// Characterise the LoadStoreImm / LoadStoreReg / LoadStoreLiteral gap
+/// (≈6.85M, the other big selector group): bucket by op + addressing mode
+/// and by whether `rt`/`rn`/`rm` reaches a high register, to split
+/// register-domain narrowing [2] from structural [3] (unspecced
+/// addressing modes / op variants). See THUMB32_COVERAGE.md.
+#[test]
+#[ignore = "exhaustive sweep diagnostic; run with --release --ignored --nocapture"]
+fn thumb32_loadstore_gap_breakdown() {
+    let prepared = prepare_matcher(ALL_RP2350_SPECS);
+    let prefixes: Vec<u16> = (0u16..=0xFFFF).filter(|&hw| is_32bit_prefix(hw)).collect();
+    // key -> (total, high-reg)
+    let mut stats: std::collections::BTreeMap<String, (usize, usize)> =
+        std::collections::BTreeMap::new();
+    let hi = |r: u8| r >= 13;
+
+    for &hw1 in &prefixes {
+        for hw2 in 0u16..=0xFFFF {
+            let word = ((hw2 as u32) << 16) | (hw1 as u32);
+            let Ok(decoded) = decode(hw1, Some(hw2)) else {
+                continue;
+            };
+            let (key, high) = match decoded {
+                DecodedInsn::LoadStoreImm {
+                    op,
+                    rt,
+                    rn,
+                    index,
+                    wback,
+                    ..
+                } => (
+                    format!("Imm:{op:?} idx={} wb={}", index as u8, wback as u8),
+                    hi(rt) || hi(rn),
+                ),
+                DecodedInsn::LoadStoreReg { op, rt, rn, rm, .. } => {
+                    (format!("Reg:{op:?}"), hi(rt) || hi(rn) || hi(rm))
+                }
+                DecodedInsn::LoadStoreLiteral { op, rt, .. } => (format!("Lit:{op:?}"), hi(rt)),
+                _ => continue,
+            };
+            if matches_any_prepared(word, &prepared) {
+                continue;
+            }
+            let e = stats.entry(key).or_default();
+            e.0 += 1;
+            if high {
+                e.1 += 1;
+            }
+        }
+    }
+
+    let (mut tot, mut tot_hi) = (0usize, 0usize);
+    println!("LoadStore gap (key: total, high-reg, structural):");
+    for (k, (total, h)) in &stats {
+        tot += total;
+        tot_hi += h;
+        println!("  {k:<22} {total:>8}  hi={h:>8}  struct={:>8}", total - h);
+    }
+    println!(
+        "TOTAL {tot}; {tot_hi} high-reg [2]; {} structural [3]",
+        tot - tot_hi
+    );
+}
+
 /// Exhaustive Thumb-32 decoder-vs-spec sweep — the 32-bit analogue of
 /// [`match_word_agrees_with_decoder_on_thumb16`].
 ///

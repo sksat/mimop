@@ -123,10 +123,32 @@ word for these ops is matched by a spec (their `*_IMM_W` / `*_IMM_W_ROT`
 families cover the full register + imm12 domain). Mov/Mvn/Orr/Rsb/Sbc/Sub/
 Teq/Tst gaps are pure [2] narrowing (struct=0); Orn is the only [3].
 
+## LoadStore* decomposition (measured)
+
+`thumb32_loadstore_gap_breakdown` (diagnostic) buckets the 6,846,208-word
+LoadStore gap (Imm 6,132,480 + Reg 112,640 + Lit 601,088) by op +
+addressing mode + high-reg:
+
+```
+TOTAL 6,846,208
+  ├─ 2,633,568 (38%)  high-reg → [2] narrowing
+  └─ 4,212,640 (62%)  structural [3], concentrated in:
+        ├─ Imm idx=1 wb=0 (plain offset form): Ldr/Str ~595k, Ldrh/Ldrsh
+        │    ~411k, Ldrb/Ldrsb ~43k each — the bulk of the structural gap
+        ├─ Lit (PC-relative literal): only LDR_LITERAL_W is wired; the
+        │    Ldrb/Ldrh/Ldrsb/Ldrsh literal forms (~106k each) are unspecced
+        └─ Imm idx=0 wb=1 (post-index) & idx=1 wb=1 (pre-index): ~60–75k
+             per op — pre/post forms (LDR_PRE_W/POST_W etc. exist & are
+             wired, so this residual is a narrower sub-region — needs a
+             follow-up bisect to see what's left)
+```
+
+Unlike DataProc, LoadStore is **majority structural** (62%). Next:
+bisect the Imm offset-form and the unspecced literal byte/half/signed
+forms; decide author-vs-wire per family.
+
 ## TODO (other selectors)
 
-- LoadStoreImm/Reg/Literal (6.85M): run an analogous breakdown
-  (op/size/index-mode × high-reg) before deciding [2] vs [3].
 - PreloadHint (155,648): PLD/PLI variants beyond PLD_IMM/PLI_IMM.
 - Mrs/Msr SYSm, Movw/Movt/Addw/Subw Rd, bitfield ops: bisect [2a]/[2b].
 - Clz/Rbit [1]: close via decoder narrowing (require hw2[3:0]==Rm; the
