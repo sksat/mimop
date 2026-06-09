@@ -967,7 +967,10 @@ Phase S-1/S-2 の中核として、spec から派生した encoding matcher を 
 
 - `validate_match_set` — spec 集合の partition を検証する。mask/pattern の重複検出に加え、`OperandKind::Immediate` の disjoint range 認識 (e.g. `imm12 ∈ 0..=0x3FF` vs `0x400..=0xFFF`) と "operand vs baked-value" disjoint (一方が operand、他方が固定値で範囲外) を扱うため、CMP_IMM_W/CMP_IMM_W_ROT 系や ORR.W vs LSL.W#imm5 系の大半が `match_guard` 不要で partition できる。
 - `match_word` / `ThumbLookupTable` — 命令 word から spec を探索する。linear scan に加え 65536-entry の lookup table を任意で構築でき、Thumb-16 範囲なら検索が O(1) に圧縮される。
-- decoder-vs-spec snapshot — 全 16-bit 空間で hand-written decoder と spec matcher の合意を CI で hard-gate 化する (`match_word_agrees_with_decoder_*` テスト)。decoder のみが受理する "explained gap" を `(InsnKind, count, CoverageGapReason)` の self-documenting tuple として snapshot する。
+- `match_word` / `ThumbLookupTable` / `prepare_matcher` — 命令 word から spec を探索する。linear scan に加え 65536-entry の lookup table を任意で構築でき、Thumb-16 範囲なら検索が O(1) に圧縮される。Thumb-32 (4 GB 空間で dense table 不可) 向けには `prepare_matcher` が各 spec の mask/pattern を1回だけ前計算し、`matches_any_prepared` が `match_word(..).is_some()` と等価な accept 判定を per-call 再計算なしで返す (full sweep で ~14× 高速化、等価性は core の unit test で保証)。
+- decoder-vs-spec snapshot — hand-written decoder と spec matcher の合意を CI で hard-gate 化する (`match_word_agrees_with_decoder_*` テスト)。decoder のみが受理する "explained gap" を `(InsnKind, count, CoverageGapReason)` の self-documenting tuple として snapshot する。
+  - **Thumb-16 / AVR 16-bit**: 全 65,536 word を CI で毎回 sweep (`match_word_agrees_with_decoder_on_thumb16` 等)。RP2040 は完全網羅、AVR は narrowing のみの gap、RP2350 Thumb-16 は Cpsie/Cpsid 系 2 word を残し飽和。
+  - **RP2350 Thumb-32**: 構造的に有効な 32-bit word (6,144 prefix × 65,536 = 約 4.02 億 word) を全数 sweep する `match_word_agrees_with_decoder_on_thumb32` を追加 (`#[ignore]`、release で ~100s、nightly/手動実行)。**Spec ⊆ Decoder は over-claim 0 word で成立**。decoder-only gap の測定 baseline (2026-06) は **25,580,736 word / 23 InsnKind** で、これが Thumb-2 spec 網羅までの正確な残距離。内訳は ①完全未 spec (Clz/Rbit)、②既存 spec の意図的 narrowing (Mrs SYSm 全域、Sdiv/Udiv、bitfield、Movw/Movt の Rd domain 等)、③decoder の selector kind (DataProcImm 8.0M / DataProcReg 6.8M / LoadStoreImm 6.1M、sub-encoding 未モデル化) の3カテゴリ。
 
 サイドカー annotation `CoverageGapReason` enum (7 variants) で「decoder-only word が存在する理由」を type-safe に記録する:
 
@@ -1057,7 +1060,7 @@ Phase S (axiomatic property-based spec、§13.7、S-0/S-1 は全系と並行可�
 |---|---|---|---|---|
 | F | 2コア: Core struct、SIO コア間 FIFO、HW スピンロック、マルチコア boot protocol、WFE/SEV 実装済み。残り: ArbitratedBus、active exception priority tracking (nested IRQ) | B | G, W, M | WIP |
 | P | 性能最適化: ペリフェラルアイドルスキップ、デコードキャッシュ実装済み。バッチ実行・ベーシックブロックキャッシュ等を継続 | B | F, G, W, M | WIP |
-| S-1/S-2 | spec-derived encoding matcher: `validate_match_set` (operand-domain disjoint reasoning 含む)、`match_word` / `ThumbLookupTable`、decoder-vs-spec snapshot CI gate、`CoverageGapReason` 7-variant annotation system を 3 ISA (RP2040/RP2350/AVR) で完成。 命令網羅は WIP (RP2350 snapshot 36,410→1,263 words / AVR 48,204→3,484 words に削減済み) | S-0, B | S-3, S-4, S-5 | WIP |
+| S-1/S-2 | spec-derived encoding matcher: `validate_match_set` (operand-domain disjoint reasoning 含む)、`match_word` / `ThumbLookupTable` / `prepare_matcher`、decoder-vs-spec snapshot CI gate、`CoverageGapReason` 7-variant annotation system を 3 ISA (RP2040/RP2350/AVR) で完成。16-bit 網羅は飽和 (RP2040 完全、AVR narrowing のみ、RP2350 Thumb-16 残 2 word)。**RP2350 Thumb-32 全数 sweep gate (`#[ignore]`、約4.02億 word) を追加し over-claim 0 を確認、decoder-only gap baseline = 25,580,736 word / 23 InsnKind を測定** (DESIGN §13.7)。Thumb-2 spec 網羅 (gap 縮小) は WIP | S-0, B | S-3, S-4, S-5 | WIP |
 
 ### 14.4 未着手フェーズ
 

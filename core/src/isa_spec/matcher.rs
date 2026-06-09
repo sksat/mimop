@@ -370,6 +370,81 @@ pub fn match_word<'a, S: 'static>(
 }
 
 // ---------------------------------------------------------------------------
+// Prepared matcher (exhaustive-sweep acceleration)
+// ---------------------------------------------------------------------------
+//
+// `match_word` recomputes `EncodingMaskPattern::from_encoding` for every
+// spec on every call. That's fine for the 16-bit sweep (65k words) but
+// far too slow for the full Thumb-32 space (402M valid words × ~300
+// specs): the per-call `from_encoding` dominates. The prepared form
+// caches the mask/pattern once so a sweep only pays the mask compare
+// plus the (rare) operand-domain/guard cost per word.
+//
+// Unlike `ThumbLookupTable` (a dense 65536-entry array, infeasible for
+// the 4 GB Thumb-32 space), this keeps the linear scan but removes the
+// redundant recomputation — enough to make a one-shot Thumb-32
+// decoder-vs-spec sweep practical for CI / nightly verification.
+
+/// A `MatchEntry` paired with its precomputed [`EncodingMaskPattern`].
+///
+/// Build a slice of these once via [`prepare_matcher`], then call
+/// [`matches_any_prepared`] per word. `Copy` so callers can cheaply
+/// filter the prepared set (e.g. prune by opcode prefix) before a sweep.
+#[derive(Clone, Copy)]
+pub struct PreparedEntry<'s, S: 'static> {
+    pub entry: &'s MatchEntry<S>,
+    pub mp: EncodingMaskPattern,
+}
+
+/// Precompute the mask/pattern for each spec so repeated matching does
+/// not re-derive it. Pairs with [`matches_any_prepared`].
+pub fn prepare_matcher<S: 'static>(specs: &[MatchEntry<S>]) -> Vec<PreparedEntry<'_, S>> {
+    specs
+        .iter()
+        .map(|entry| PreparedEntry {
+            entry,
+            mp: EncodingMaskPattern::from_encoding(&entry.spec.encoding),
+        })
+        .collect()
+}
+
+/// Return `true` iff some prepared spec accepts `word` — i.e. the width
+/// gate, mask/pattern, operand-domain, and guard all pass.
+///
+/// Equivalent to `match_word(word, specs).is_some()` for the same spec
+/// set, but without per-call `from_encoding` recomputation. It skips the
+/// specificity tie-break (irrelevant to a boolean accept) and
+/// short-circuits on the first fully-passing spec.
+pub fn matches_any_prepared<S: 'static>(word: u32, prepared: &[PreparedEntry<'_, S>]) -> bool {
+    for pe in prepared {
+        let mp = &pe.mp;
+        // Width gate: a 16-bit spec cannot claim a word with high bits set.
+        if mp.width == 2 && (word >> 16) != 0 {
+            continue;
+        }
+        if (word & mp.mask) != mp.pattern {
+            continue;
+        }
+        let mut operand_values = [0u64; MAX_ENCODED_OPERANDS];
+        let operand_count = extract_operands(
+            word,
+            pe.entry.spec.encoding.operand_fields,
+            &mut operand_values,
+        );
+        if !operand_values_in_domain(pe.entry.spec.operands, &operand_values[..operand_count]) {
+            continue;
+        }
+        if let Some(guard) = pe.entry.guard
+            && !guard(&operand_values[..operand_count])
+        {
+            continue;
+        }
+        return true;
+    }
+    false
+}
+
+// ---------------------------------------------------------------------------
 // Lookup table acceleration (Thumb-16)
 // ---------------------------------------------------------------------------
 //
@@ -1096,6 +1171,43 @@ mod tests {
             setup: dummy_setup,
             execute: dummy_execute,
             properties: &[],
+        }
+    }
+
+    /// `matches_any_prepared` must agree with `match_word(..).is_some()`
+    /// on every word — it is the load-bearing equivalence the Thumb-32
+    /// sweep gate relies on. Exercises the mask compare, operand-domain
+    /// narrowing (Rd max 12 vs 15), an encoding guard, and the width gate
+    /// (words with high bits set vs width-2 specs).
+    #[test]
+    fn matches_any_prepared_agrees_with_match_word() {
+        static FIELDS: &[OperandField] = &[OperandField {
+            name: "Rd",
+            bits: &[BitRange { lsb: 0, width: 4 }],
+        }];
+        static OPS_NARROW: &[OperandDef] = &[OperandDef {
+            name: "Rd",
+            kind: OperandKind::Register { max: 12 },
+        }];
+        static OPS_FULL: &[OperandDef] = &[OperandDef {
+            name: "Rd",
+            kind: OperandKind::Register { max: 15 },
+        }];
+        let spec_a = Box::leak(Box::new(make_spec("a", 0xB000, FIELDS, OPS_NARROW)));
+        let spec_b = Box::leak(Box::new(make_spec("b", 0xC000, FIELDS, OPS_FULL)));
+        let specs = vec![
+            match_entry(spec_a),
+            match_entry_with_guard(spec_b, |ops: &[u64]| ops[0] >= 4),
+        ];
+        let prepared = prepare_matcher(&specs);
+        // Sweep past 0xFFFF so the width gate (width-2 spec vs high-bit
+        // word) is exercised on both sides.
+        for w in 0u32..=0x1_FFFF {
+            assert_eq!(
+                matches_any_prepared(w, &prepared),
+                match_word(w, &specs).is_some(),
+                "disagreement at word {w:#06X}"
+            );
         }
     }
 

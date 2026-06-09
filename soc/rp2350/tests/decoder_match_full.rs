@@ -12,7 +12,8 @@
 
 use essiun_core::isa_spec::matcher::{
     CoverageGapReason, MatchEntry, match_entry, match_entry_annotated, match_entry_with_guard,
-    match_word, validate_match_set, verify_match_entry_annotations,
+    match_word, matches_any_prepared, prepare_matcher, validate_match_set,
+    verify_match_entry_annotations,
 };
 use essiun_rp2350::cpu::decode::{DecodedInsn, InsnKind, decode, is_32bit_prefix};
 use essiun_rp2350::cpu::state::CpuState;
@@ -401,6 +402,139 @@ const ALL_RP2350_SPECS: &[MatchEntry<CpuState>] = &[
     match_entry(&TEQ_W_ASR),
     match_entry(&TEQ_W_ROR),
 ];
+
+/// Exhaustive Thumb-32 decoder-vs-spec sweep — the 32-bit analogue of
+/// [`match_word_agrees_with_decoder_on_thumb16`].
+///
+/// Iterates every structurally-valid 32-bit instruction word (each of
+/// the 6144 Thumb-32 first-halfword prefixes × all 65536 second
+/// halfwords ≈ 402M words) and compares the spec-derived matcher against
+/// the hand-written decoder:
+///
+/// 1. **Spec ⊆ Decoder** — zero words may be matched by a spec but
+///    rejected by the decoder (`Undefined`); that would be a spec
+///    over-claim or matcher bug.
+/// 2. **Decoder − Spec snapshot** — the decoder-only set is bucketed by
+///    `InsnKind`, the precise measure of how far Thumb-2 spec coverage
+///    is from saturation. When a spec lands that closes a gap, the count
+///    drops and this test fails — refresh the snapshot below.
+///
+/// Marked `#[ignore]`: the sweep takes ~1–2 min in release. Run it on
+/// demand or in nightly CI:
+///   `cargo test -p essiun-rp2350 --release --test decoder_match_full \
+///        match_word_agrees_with_decoder_on_thumb32 -- --ignored --nocapture`
+#[test]
+#[ignore = "exhaustive ~402M-word Thumb-32 sweep; run with --release --ignored"]
+fn match_word_agrees_with_decoder_on_thumb32() {
+    use std::time::Instant;
+    let prepared = prepare_matcher(ALL_RP2350_SPECS);
+    let prefixes: Vec<u16> = (0u16..=0xFFFF).filter(|&hw| is_32bit_prefix(hw)).collect();
+
+    let mut spec_only_count: usize = 0;
+    let mut spec_only_preview: Vec<u32> = Vec::new();
+    let mut by_kind: std::collections::BTreeMap<InsnKind, usize> =
+        std::collections::BTreeMap::new();
+
+    let t0 = Instant::now();
+    for &hw1 in &prefixes {
+        for hw2 in 0u16..=0xFFFF {
+            let word = ((hw2 as u32) << 16) | (hw1 as u32);
+            let decoded = decode(hw1, Some(hw2)).ok();
+            let is_undefined = matches!(decoded, Some(DecodedInsn::Undefined { .. }) | None);
+            let matched = matches_any_prepared(word, &prepared);
+            match (matched, is_undefined) {
+                (true, true) => {
+                    spec_only_count += 1;
+                    if spec_only_preview.len() < 8 {
+                        spec_only_preview.push(word);
+                    }
+                }
+                (false, false) => {
+                    if let Some(insn) = decoded {
+                        *by_kind.entry(insn.kind()).or_default() += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let dt = t0.elapsed();
+    let total_gap: usize = by_kind.values().sum();
+    println!(
+        "Thumb-32 sweep done in {dt:?}: {} decoder-only words across {} kinds; \
+         {spec_only_count} spec-over-claim words",
+        total_gap,
+        by_kind.len()
+    );
+    for (k, c) in &by_kind {
+        println!("  {k:?}: {c}");
+    }
+
+    assert_eq!(
+        spec_only_count,
+        0,
+        "spec matched but decoder Undefined ({spec_only_count} words; first 8: {:?}). \
+         Either a spec is over-claiming or the matcher has a bug.",
+        spec_only_preview
+            .iter()
+            .map(|w| format!("{w:08X}"))
+            .collect::<Vec<_>>()
+    );
+
+    // Snapshot of the decoder-only Thumb-32 gap by `InsnKind`, measured
+    // by a real sweep (2026-06, ALL_RP2350_SPECS = 300+ specs). Order =
+    // `InsnKind` enum declaration (= `BTreeMap` iteration). Total =
+    // 25,580,736 words. This is the precise distance from Thumb-2 spec
+    // saturation; closing a gap drops a count and fails the test (a clean
+    // progress diff, not silent drift).
+    //
+    // The gap is a mix of three categories (classification into typed
+    // `CoverageGapReason`s is follow-up work as specs land):
+    //   * Fully unspecced opcodes — Clz/Rbit (4096 each = the whole field
+    //     space; no spec exists yet). Pure porting targets.
+    //   * Intentional operand-domain narrowings on already-specced insns —
+    //     e.g. Mrs/Msr (spec covers named SYSm values, decoder accepts
+    //     all), Sdiv/Udiv, the bitfield ops (Bfi/Bfc/Ubfx/Sbfx),
+    //     Movw/Movt (Rd domain). Legitimate, like the AVR narrowings.
+    //   * Decoder "selector" kinds — DataProcImm/DataProcReg/LoadStore* —
+    //     large buckets where specs cover specific sub-encodings and the
+    //     remainder (other ops + domain edges) is not yet modelled.
+    let expected: &[(InsnKind, usize)] = &[
+        (InsnKind::Mrs, 65432),
+        (InsnKind::Msr, 4018),
+        (InsnKind::Dmb, 15),
+        (InsnKind::Dsb, 15),
+        (InsnKind::Isb, 15),
+        (InsnKind::MovwImm16, 196608),
+        (InsnKind::MovtImm16, 196608),
+        (InsnKind::AddwImm, 356352),
+        (InsnKind::SubwImm, 356352),
+        (InsnKind::DataProcImm, 8085504),
+        (InsnKind::DataProcReg, 6801267),
+        (InsnKind::Clz, 4096),
+        (InsnKind::Rbit, 4096),
+        (InsnKind::Sdiv, 1899),
+        (InsnKind::Udiv, 1899),
+        (InsnKind::Bfi, 463616),
+        (InsnKind::Bfc, 30464),
+        (InsnKind::Ubfx, 1005312),
+        (InsnKind::Sbfx, 1005312),
+        (InsnKind::LoadStoreImm, 6132480),
+        (InsnKind::LoadStoreReg, 112640),
+        (InsnKind::LoadStoreLiteral, 601088),
+        (InsnKind::PreloadHint, 155648),
+    ];
+    let actual: Vec<(InsnKind, usize)> = by_kind.iter().map(|(k, v)| (*k, *v)).collect();
+    let expected_kinds: Vec<(InsnKind, usize)> = expected.to_vec();
+    if actual != expected_kinds {
+        eprintln!("RP2350 decoder-only Thumb-32 snapshot drifted.");
+        eprintln!("  actual: {actual:?}");
+        panic!(
+            "RP2350 Thumb-32 decoder-only snapshot mismatch. Update the \
+             `expected` table in `match_word_agrees_with_decoder_on_thumb32`."
+        );
+    }
+}
 
 #[test]
 fn match_set_size_visible() {
