@@ -15,6 +15,8 @@ remaining work safely across parallel agents.
   fixtures + axiomatic `Property<S>` specs). See DESIGN.md §13.7.
 - **Baseline (2026-06)**: over-claim 0 words (Spec ⊆ Decoder holds);
   decoder-only gap = **25,580,736 words / 23 InsnKind**.
+- **Progress**: **23,521,809** after wiring the S=1 LSR/ASR/ROR
+  shifted-register specs (−2,058,927; DataProcReg 6,801,267 → 4,742,340).
 
 ## Closure categories
 
@@ -82,15 +84,27 @@ TOTAL 14,886,771 gap
   ├─ 11,352,812 (76%)  touch a non-baked high reg → [2] register narrowing
   └─  3,533,959 (24%)  all-low-reg → [3] structural
         ├─ Imm:Orn      1,384,448   ← no ORN_IMM_W spec exists (clean [3])
-        ├─ Reg binary ×10  ~213,109/op ≈ 2,131,090  ← one shared structural
-        │                                              gap in the shifted-
-        │                                              register form (single
-        │                                              root cause; investigate
-        │                                              the shift_amount / imm5
-        │                                              edge — fixing it closes
-        │                                              ~2.1M across all 10 ops)
+        ├─ Reg binary ×11  ~213,109/op ≈ 2,058,927  ← shifted-register form;
+        │                                              root cause found =
+        │                                              97 configs/op:
+        │                                                S=1 LSR/ASR #1..32,
+        │                                                S=1 ROR #1..31 (95),
+        │                                                S=0 LSR/ASR #32 (2).
+        │                                              ✅ CLOSED the S=1 part
+        │                                              (95/97) by wiring
+        │                                              already-defined
+        │                                              {op}S_W_{LSR,ASR,ROR}
+        │                                              specs (33 specs, were
+        │                                              proptest-verified but
+        │                                              unwired). −2,058,927.
+        │                                              Remaining: S=0 LSR/ASR
+        │                                              #32 (imm5=0 ⇒ shift-32
+        │                                              special encoding).
         └─ residual (Reg:Mvn 16,393; Reg:Mov 676; alias Cmn/Cmp/Teq/Tst 338 ea)
 ```
+
+`thumb32_dataproc_reg_shift_gap` (diagnostic) pinned the per-op gap to
+exactly 97 `(S, shift_type, amount)` configs × 13³ low-reg combos.
 
 **Implication**: the bulk of these two big selectors is [2] narrowing
 (annotate, do not write specs). The genuine [3] spec-writing is small and

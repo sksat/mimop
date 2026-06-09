@@ -401,6 +401,47 @@ const ALL_RP2350_SPECS: &[MatchEntry<CpuState>] = &[
     match_entry(&TEQ_W_LSR),
     match_entry(&TEQ_W_ASR),
     match_entry(&TEQ_W_ROR),
+    // S=1 (flag-setting) shifted-register forms with LSR/ASR/ROR. These
+    // specs already exist in `isa_spec.rs` (macro-generated) and are
+    // semantically proptest-verified in `isa_spec_runner.rs`, but were
+    // never wired into this coverage list — so the decoder accepted them
+    // while the matcher did not. Wiring closes the uniform ~213,109/op
+    // S=1 LSR/ASR/ROR structural gap across all 11 binary/MVN ops
+    // (≈2.1M words). The S=1 LSL form and all S=0 shift forms were
+    // already covered. (See THUMB32_COVERAGE.md.)
+    match_entry(&ADDS_W_LSR),
+    match_entry(&ADDS_W_ASR),
+    match_entry(&ADDS_W_ROR),
+    match_entry(&SUBS_W_LSR),
+    match_entry(&SUBS_W_ASR),
+    match_entry(&SUBS_W_ROR),
+    match_entry(&ADCS_W_LSR),
+    match_entry(&ADCS_W_ASR),
+    match_entry(&ADCS_W_ROR),
+    match_entry(&SBCS_W_LSR),
+    match_entry(&SBCS_W_ASR),
+    match_entry(&SBCS_W_ROR),
+    match_entry(&RSBS_W_LSR),
+    match_entry(&RSBS_W_ASR),
+    match_entry(&RSBS_W_ROR),
+    match_entry(&ANDS_W_LSR),
+    match_entry(&ANDS_W_ASR),
+    match_entry(&ANDS_W_ROR),
+    match_entry(&ORRS_W_LSR),
+    match_entry(&ORRS_W_ASR),
+    match_entry(&ORRS_W_ROR),
+    match_entry(&EORS_W_LSR),
+    match_entry(&EORS_W_ASR),
+    match_entry(&EORS_W_ROR),
+    match_entry(&BICS_W_LSR),
+    match_entry(&BICS_W_ASR),
+    match_entry(&BICS_W_ROR),
+    match_entry(&ORNS_W_LSR),
+    match_entry(&ORNS_W_ASR),
+    match_entry(&ORNS_W_ROR),
+    match_entry(&MVNS_W_LSR),
+    match_entry(&MVNS_W_ASR),
+    match_entry(&MVNS_W_ROR),
 ];
 
 /// Diagnostic (not a gate): break the DataProcReg / DataProcImm
@@ -472,6 +513,63 @@ fn thumb32_dataproc_gap_breakdown() {
          {} are all-low-reg (structural)",
         tot - tot_hi
     );
+}
+
+/// Pin down the uniform ~213,109/op structural gap in the
+/// shifted-register data-processing form (see THUMB32_COVERAGE.md). For
+/// `op == Add` with all-low registers (rd,rn,rm ≤ 12), bucket the
+/// decoder-only words by `(setflags, shift_type, shift_amount)` to expose
+/// exactly which shift configurations no spec models.
+#[test]
+#[ignore = "exhaustive sweep diagnostic; run with --release --ignored --nocapture"]
+fn thumb32_dataproc_reg_shift_gap() {
+    use essiun_rp2350::cpu::decode::{DataProcOp, ShiftType};
+    let prepared = prepare_matcher(ALL_RP2350_SPECS);
+    let prefixes: Vec<u16> = (0u16..=0xFFFF).filter(|&hw| is_32bit_prefix(hw)).collect();
+
+    // (setflags, shift_type, shift_amount) -> count, for op=Add, all-low regs.
+    let mut cfg: std::collections::BTreeMap<(bool, String, u8), usize> =
+        std::collections::BTreeMap::new();
+
+    for &hw1 in &prefixes {
+        for hw2 in 0u16..=0xFFFF {
+            let word = ((hw2 as u32) << 16) | (hw1 as u32);
+            let Ok(DecodedInsn::DataProcReg {
+                op: DataProcOp::Add,
+                rd,
+                rn,
+                rm,
+                shift_type,
+                shift_amount,
+                setflags,
+            }) = decode(hw1, Some(hw2))
+            else {
+                continue;
+            };
+            if rd > 12 || rn > 12 || rm > 12 {
+                continue;
+            }
+            if matches_any_prepared(word, &prepared) {
+                continue;
+            }
+            let st = match shift_type {
+                ShiftType::Lsl => "LSL",
+                ShiftType::Lsr => "LSR",
+                ShiftType::Asr => "ASR",
+                ShiftType::Ror => "ROR",
+            };
+            *cfg.entry((setflags, st.to_string(), shift_amount))
+                .or_default() += 1;
+        }
+    }
+
+    let mut total = 0usize;
+    println!("Add shifted-reg structural gap by (S, type, amount):");
+    for ((s, st, amt), c) in &cfg {
+        total += c;
+        println!("  S={} {:<3} #{:<2} : {c}", *s as u8, st, amt);
+    }
+    println!("distinct configs: {}, total {total}", cfg.len());
 }
 
 /// Exhaustive Thumb-32 decoder-vs-spec sweep — the 32-bit analogue of
@@ -555,9 +653,11 @@ fn match_word_agrees_with_decoder_on_thumb32() {
     // Snapshot of the decoder-only Thumb-32 gap by `InsnKind`, measured
     // by a real sweep (2026-06, ALL_RP2350_SPECS = 300+ specs). Order =
     // `InsnKind` enum declaration (= `BTreeMap` iteration). Total =
-    // 25,580,736 words. This is the precise distance from Thumb-2 spec
-    // saturation; closing a gap drops a count and fails the test (a clean
-    // progress diff, not silent drift).
+    // 23,521,809 words (was 25,580,736 at first measurement; −2,058,927
+    // after wiring the S=1 LSR/ASR/ROR shifted-register specs). This is
+    // the precise distance from Thumb-2 spec saturation; closing a gap
+    // drops a count and fails the test (a clean progress diff, not silent
+    // drift).
     //
     // Each entry is tagged with the closure category that gap belongs to.
     // Tags reflect spec existence (grep `pub const <NAME>*: InstructionSpec`
@@ -601,19 +701,19 @@ fn match_word_agrees_with_decoder_on_thumb32() {
         (InsnKind::AddwImm, 356352), // [2a/b] Rd: PC/SP (perm) + LR=14 valid (deferred)
         (InsnKind::SubwImm, 356352), // [2a/b] Rd: PC/SP (perm) + LR=14 valid (deferred)
         (InsnKind::DataProcImm, 8085504), // [3] selector: unspecced modified-imm sub-ops
-        (InsnKind::DataProcReg, 6801267), // [3] selector: unspecced shifted-reg sub-ops
-        (InsnKind::Clz, 4096),  // [1] unspecced (decoder-permissive hw2[3:0])
-        (InsnKind::Rbit, 4096), // [1] unspecced (decoder-permissive hw2[3:0])
-        (InsnKind::Sdiv, 1899), // [2a/b] Rd/Rn/Rm: PC/SP (perm) + LR (deferred) — SDIV
-        (InsnKind::Udiv, 1899), // [2a/b] Rd/Rn/Rm: PC/SP (perm) + LR (deferred) — UDIV
-        (InsnKind::Bfi, 463616), // [2a/b] Rd PC/SP (perm) + LR/lsb/width edges — BFI
-        (InsnKind::Bfc, 30464), // [2a/b] Rd PC/SP (perm) + LR/lsb/width edges — BFC
-        (InsnKind::Ubfx, 1005312), // [2a/b] Rd PC/SP (perm) + LR/lsb/width edges — UBFX
-        (InsnKind::Sbfx, 1005312), // [2a/b] Rd PC/SP (perm) + LR/lsb/width edges — SBFX
+        (InsnKind::DataProcReg, 4742340), // [2]+[3]: mostly high-reg narrowing; struct remainder = S=0 LSR/ASR #32 + alias edges (S=1 LSR/ASR/ROR now wired)
+        (InsnKind::Clz, 4096),            // [1] unspecced (decoder-permissive hw2[3:0])
+        (InsnKind::Rbit, 4096),           // [1] unspecced (decoder-permissive hw2[3:0])
+        (InsnKind::Sdiv, 1899),           // [2a/b] Rd/Rn/Rm: PC/SP (perm) + LR (deferred) — SDIV
+        (InsnKind::Udiv, 1899),           // [2a/b] Rd/Rn/Rm: PC/SP (perm) + LR (deferred) — UDIV
+        (InsnKind::Bfi, 463616),          // [2a/b] Rd PC/SP (perm) + LR/lsb/width edges — BFI
+        (InsnKind::Bfc, 30464),           // [2a/b] Rd PC/SP (perm) + LR/lsb/width edges — BFC
+        (InsnKind::Ubfx, 1005312),        // [2a/b] Rd PC/SP (perm) + LR/lsb/width edges — UBFX
+        (InsnKind::Sbfx, 1005312),        // [2a/b] Rd PC/SP (perm) + LR/lsb/width edges — SBFX
         (InsnKind::LoadStoreImm, 6132480), // [3] selector: unspecced ld/st imm sub-forms
         (InsnKind::LoadStoreReg, 112640), // [3] selector: unspecced ld/st reg sub-forms
         (InsnKind::LoadStoreLiteral, 601088), // [3] selector: unspecced ld/st literal forms
-        (InsnKind::PreloadHint, 155648), // [3] selector: PLD/PLI variants beyond PLD_IMM/PLI_IMM
+        (InsnKind::PreloadHint, 155648),  // [3] selector: PLD/PLI variants beyond PLD_IMM/PLI_IMM
     ];
     let actual: Vec<(InsnKind, usize)> = by_kind.iter().map(|(k, v)| (*k, *v)).collect();
     let expected_kinds: Vec<(InsnKind, usize)> = expected.to_vec();
