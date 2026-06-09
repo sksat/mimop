@@ -50,16 +50,16 @@ use essiun_rp2350::isa_spec::{
     MRS_IPSR, MRS_MSP, MRS_PRIMASK, MRS_PSP, MRS_XPSR, MSR_APSR, MSR_CONTROL, MSR_MSP, MSR_PRIMASK,
     MSR_PSP, MSR_XPSR, MULS, MVN_IMM_W, MVN_IMM_W_ROT, MVN_W, MVN_W_ASR, MVN_W_LSL, MVN_W_LSR,
     MVN_W_ROR, MVNS, MVNS_IMM_W, MVNS_IMM_W_ROT, MVNS_W, MVNS_W_ASR, MVNS_W_LSL, MVNS_W_LSR,
-    MVNS_W_ROR, NOP, ORN_W, ORN_W_ASR, ORN_W_LSL, ORN_W_LSR, ORN_W_ROR, ORNS_W, ORNS_W_ASR,
-    ORNS_W_LSL, ORNS_W_LSR, ORNS_W_ROR, ORR_IMM_W, ORR_IMM_W_ROT, ORR_W, ORR_W_ASR, ORR_W_LSL,
-    ORR_W_LSR, ORR_W_ROR, ORRS, ORRS_IMM_W, ORRS_IMM_W_ROT, ORRS_W, ORRS_W_ASR, ORRS_W_LSL,
-    ORRS_W_LSR, ORRS_W_ROR, PLD_IMM, PLI_IMM, POP, POP_PC, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR,
-    PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, ROR_W_IMM, RORS, RORS_W_IMM, RSB_IMM_W,
-    RSB_IMM_W_ROT, RSB_W, RSB_W_ASR, RSB_W_LSL, RSB_W_LSR, RSB_W_ROR, RSBS, RSBS_IMM_W,
-    RSBS_IMM_W_ROT, RSBS_W, RSBS_W_ASR, RSBS_W_LSL, RSBS_W_LSR, RSBS_W_ROR, SBC_IMM_W,
-    SBC_IMM_W_ROT, SBC_W, SBC_W_ASR, SBC_W_LSL, SBC_W_LSR, SBC_W_ROR, SBCS, SBCS_IMM_W,
-    SBCS_IMM_W_ROT, SBCS_W, SBCS_W_ASR, SBCS_W_LSL, SBCS_W_LSR, SBCS_W_ROR, SBFX, SDIV, SEV, STM,
-    STM_BUS_PROPERTIES, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_NEG_POST_W,
+    MVNS_W_ROR, NOP, ORN_IMM_W, ORN_IMM_W_ROT, ORN_W, ORN_W_ASR, ORN_W_LSL, ORN_W_LSR, ORN_W_ROR,
+    ORNS_IMM_W, ORNS_IMM_W_ROT, ORNS_W, ORNS_W_ASR, ORNS_W_LSL, ORNS_W_LSR, ORNS_W_ROR, ORR_IMM_W,
+    ORR_IMM_W_ROT, ORR_W, ORR_W_ASR, ORR_W_LSL, ORR_W_LSR, ORR_W_ROR, ORRS, ORRS_IMM_W,
+    ORRS_IMM_W_ROT, ORRS_W, ORRS_W_ASR, ORRS_W_LSL, ORRS_W_LSR, ORRS_W_ROR, PLD_IMM, PLI_IMM, POP,
+    POP_PC, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH,
+    ROR_W_IMM, RORS, RORS_W_IMM, RSB_IMM_W, RSB_IMM_W_ROT, RSB_W, RSB_W_ASR, RSB_W_LSL, RSB_W_LSR,
+    RSB_W_ROR, RSBS, RSBS_IMM_W, RSBS_IMM_W_ROT, RSBS_W, RSBS_W_ASR, RSBS_W_LSL, RSBS_W_LSR,
+    RSBS_W_ROR, SBC_IMM_W, SBC_IMM_W_ROT, SBC_W, SBC_W_ASR, SBC_W_LSL, SBC_W_LSR, SBC_W_ROR, SBCS,
+    SBCS_IMM_W, SBCS_IMM_W_ROT, SBCS_W, SBCS_W_ASR, SBCS_W_LSL, SBCS_W_LSR, SBCS_W_ROR, SBFX, SDIV,
+    SEV, STM, STM_BUS_PROPERTIES, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_NEG_POST_W,
     STR_NEG_POST_W_BUS_PROPERTIES, STR_NEG_PRE_W, STR_NEG_PRE_W_BUS_PROPERTIES, STR_NEG_W,
     STR_NEG_W_BUS_PROPERTIES, STR_POST_W, STR_POST_W_BUS_PROPERTIES, STR_PRE_W,
     STR_PRE_W_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES, STR_REG_W, STR_REG_W_BUS_PROPERTIES,
@@ -4519,4 +4519,46 @@ fn rp2350_orns_w_ror_spec_validates() {
 #[test]
 fn rp2350_orns_w_ror_runner_512_cases() {
     run_with(&ORNS_W_ROR, RunConfig { cases: 512 }, init_rp2350_state).expect("ORNS_W_ROR");
+}
+
+// ORN.W / ORNS.W #imm12 (modified-immediate, byte-rep + rotation, S=0/S=1).
+#[test]
+fn rp2350_orn_imm_w_spec_validates() {
+    let errors = spec_validator::validate(&ORN_IMM_W);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+#[test]
+fn rp2350_orn_imm_w_runner_512_cases() {
+    run_with(&ORN_IMM_W, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("ORN_IMM_W should pass 512 random iterations");
+}
+#[test]
+fn rp2350_orns_imm_w_spec_validates() {
+    let errors = spec_validator::validate(&ORNS_IMM_W);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+#[test]
+fn rp2350_orns_imm_w_runner_512_cases() {
+    run_with(&ORNS_IMM_W, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("ORNS_IMM_W should pass 512 random iterations");
+}
+#[test]
+fn rp2350_orn_imm_w_rot_spec_validates() {
+    let errors = spec_validator::validate(&ORN_IMM_W_ROT);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+#[test]
+fn rp2350_orn_imm_w_rot_runner_512_cases() {
+    run_with(&ORN_IMM_W_ROT, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("ORN_IMM_W_ROT should pass 512 random iterations");
+}
+#[test]
+fn rp2350_orns_imm_w_rot_spec_validates() {
+    let errors = spec_validator::validate(&ORNS_IMM_W_ROT);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+#[test]
+fn rp2350_orns_imm_w_rot_runner_512_cases() {
+    run_with(&ORNS_IMM_W_ROT, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("ORNS_IMM_W_ROT should pass 512 random iterations");
 }

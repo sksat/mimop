@@ -18500,6 +18500,7 @@ fn logic_s_imm_w_compute(op_kind: u8, rn_val: u32, value: u32) -> u32 {
         1 => rn_val | value,  // ORR
         2 => rn_val ^ value,  // EOR
         3 => rn_val & !value, // BIC
+        4 => rn_val | !value, // ORN
         _ => 0,
     }
 }
@@ -19352,6 +19353,7 @@ fn logic_s_imm_w_rot_compute(op_kind: u8, rn_val: u32, value: u32) -> u32 {
         1 => rn_val | value,
         2 => rn_val ^ value,
         3 => rn_val & !value,
+        4 => rn_val | !value,
         _ => 0,
     }
 }
@@ -19561,6 +19563,245 @@ pub const BICS_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: BICS_IMM_W_ROT_PROPERTIES,
 };
+
+// ===========================================================================
+// ORN.W / ORNS.W #imm12 (Thumb-32 T1 modified-immediate, op4=0011, Rn != 15).
+// ORN = OR NOT: Rd = Rn | !ThumbExpandImm(imm12). The only modified-immediate
+// logic op whose specs were never authored (siblings AND/ORR/EOR/BIC exist);
+// mirrors BIC (AND NOT). Closes the Imm:Orn structural gap. Semantics are
+// proptest-verified in isa_spec_runner.rs. base F060 (S=0) / F070 (S=1).
+// ===========================================================================
+
+// --- byte-rep, non-S (base 0xF060), mirrors BIC_IMM_W ---
+fn prop_orn_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let imm12 = ops[2] as u32;
+    let expected = pre.reg.r[rn] | !thumb_expand_imm_simple_arith(imm12);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ORN.W imm Rd != Rn | !ThumbExpandImm(imm12)",
+        ))
+    }
+}
+
+const ORN_IMM_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rn | !ThumbExpandImm(imm12)",
+        check: PropertyCheck::Custom(prop_orn_imm_w_result),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_arith_imm_w_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const ORN_IMM_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ORN.W Rd, Rn, #imm12 (Thumb-32, T1 modified-immediate)",
+    encoding: Encoding {
+        base: 0x0000_F060,
+        width: 4,
+        operand_fields: ARITH_IMM_W_FIELDS,
+    },
+    operands: ARITH_IMM_W_OPERANDS,
+    setup: setup_arith_imm_w,
+    execute: execute_thumb16,
+    properties: ORN_IMM_W_PROPERTIES,
+};
+
+// --- byte-rep, S=1 (base 0xF070), mirrors BICS_IMM_W ---
+fn prop_orns_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let value = thumb_expand_imm_byterep(ops[2] as u32);
+    let expected = logic_s_imm_w_compute(4, pre.reg.r[rn], value);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ORNS.W imm Rd != Rn | !ThumbExpandImm(imm12)",
+        ))
+    }
+}
+fn prop_orns_imm_w_n(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_logic_s_imm_w_n(4, p, q, o)
+}
+fn prop_orns_imm_w_z(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_logic_s_imm_w_z(4, p, q, o)
+}
+
+const ORNS_IMM_W_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rn | !ThumbExpandImm(imm12)",
+        check: PropertyCheck::Custom(prop_orns_imm_w_result),
+    },
+    Property {
+        name: "N == bit31(result)",
+        check: PropertyCheck::Custom(prop_orns_imm_w_n),
+    },
+    Property {
+        name: "Z == (result == 0)",
+        check: PropertyCheck::Custom(prop_orns_imm_w_z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_logic_s_imm_w_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const ORNS_IMM_W: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ORNS.W Rd, Rn, #imm12 (Thumb-32, T1 modified-immediate, S=1)",
+    encoding: Encoding {
+        base: 0x0000_F070,
+        width: 4,
+        operand_fields: LOGIC_S_IMM_W_FIELDS,
+    },
+    operands: LOGIC_S_IMM_W_OPERANDS,
+    setup: setup_logic_s_imm_w,
+    execute: execute_thumb16,
+    properties: ORNS_IMM_W_PROPERTIES,
+};
+
+// --- rotation, non-S (base 0xF060), mirrors BIC_IMM_W_ROT ---
+fn prop_orn_imm_w_rot_result(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let imm12 = ops[2] as u32;
+    let expected = pre.reg.r[rn] | !thumb_expand_imm_rot_arith(imm12);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "ORN.W imm (rot) Rd != Rn | !ROR(0x80|imm12[6:0], imm12[11:7])",
+        ))
+    }
+}
+
+const ORN_IMM_W_ROT_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == Rn | !ROR(0x80|imm12[6:0], imm12[11:7])",
+        check: PropertyCheck::Custom(prop_orn_imm_w_rot_result),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_arith_imm_w_rot_rn_unchanged_unless_aliased),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const ORN_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ORN.W Rd, Rn, #imm12 (Thumb-32, T1 modified-imm rotation case)",
+    encoding: Encoding {
+        base: 0x0000_F060,
+        width: 4,
+        operand_fields: ARITH_IMM_W_ROT_FIELDS,
+    },
+    operands: ARITH_IMM_W_ROT_OPERANDS,
+    setup: setup_arith_imm_w_rot,
+    execute: execute_thumb16,
+    properties: ORN_IMM_W_ROT_PROPERTIES,
+};
+
+// --- rotation, S=1 (base 0xF070), mirrors BICS_IMM_W_ROT ---
+fn prop_orns_imm_w_rot(p: &CpuState, q: &CpuState, o: &[u64]) -> Result<(), PropFailure> {
+    prop_logic_s_imm_w_rot_full(
+        4,
+        "ORNS.W imm (rot) Rd/NZC != Rn | !ROR(value) / NZ(result) / value[31]",
+        p,
+        q,
+        o,
+    )
+}
+
+const ORNS_IMM_W_ROT_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd/NZC == (Rn | !ROR(value), bit31, ==0, value[31])",
+        check: PropertyCheck::Custom(prop_orns_imm_w_rot),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "Rn unchanged (unless Rd == Rn)",
+        check: PropertyCheck::Custom(prop_logic_s_imm_w_rot_rn_unchanged),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const ORNS_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "ORNS.W Rd, Rn, #imm12 (Thumb-32, T1 modified-imm rotation, S=1)",
+    encoding: Encoding {
+        base: 0x0000_F070,
+        width: 4,
+        operand_fields: LOGIC_S_IMM_W_ROT_FIELDS,
+    },
+    operands: LOGIC_S_IMM_W_ROT_OPERANDS,
+    setup: setup_logic_s_imm_w_rot,
+    execute: execute_thumb16,
+    properties: ORNS_IMM_W_ROT_PROPERTIES,
+};
+
 // ---------------------------------------------------------------------------
 // Phase S-2 Step 133 — ADDS/SUBS/ADCS/SBCS/RSBS.W imm12 S=1 rotation (5 specs)
 // ---------------------------------------------------------------------------

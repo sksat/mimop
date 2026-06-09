@@ -221,6 +221,12 @@ const ALL_RP2350_SPECS: &[MatchEntry<CpuState>] = &[
     match_entry(&ORR_IMM_W),
     match_entry(&EOR_IMM_W),
     match_entry(&BIC_IMM_W),
+    // ORN.W / ORNS.W #imm12 — newly authored (the only modified-immediate
+    // logic op without specs). Closes the Imm:Orn structural gap.
+    match_entry(&ORN_IMM_W),
+    match_entry(&ORN_IMM_W_ROT),
+    match_entry(&ORNS_IMM_W),
+    match_entry(&ORNS_IMM_W_ROT),
     match_entry(&ADD_IMM_W),
     match_entry(&SUB_IMM_W),
     match_entry(&ADC_IMM_W),
@@ -716,11 +722,11 @@ fn match_word_agrees_with_decoder_on_thumb32() {
     // Snapshot of the decoder-only Thumb-32 gap by `InsnKind`, measured
     // by a real sweep (2026-06, ALL_RP2350_SPECS = 300+ specs). Order =
     // `InsnKind` enum declaration (= `BTreeMap` iteration). Total =
-    // 23,521,809 words (was 25,580,736 at first measurement; −2,058,927
-    // after wiring the S=1 LSR/ASR/ROR shifted-register specs). This is
-    // the precise distance from Thumb-2 spec saturation; closing a gap
-    // drops a count and fails the test (a clean progress diff, not silent
-    // drift).
+    // 22,137,361 words (25,580,736 at first measurement; −2,058,927 from
+    // wiring the S=1 LSR/ASR/ROR shifted-register specs; −1,384,448 from
+    // authoring the ORN.W/ORNS.W #imm12 specs). This is the precise
+    // distance from Thumb-2 spec saturation; closing a gap drops a count
+    // and fails the test (a clean progress diff, not silent drift).
     //
     // Each entry is tagged with the closure category that gap belongs to.
     // Tags reflect spec existence (grep `pub const <NAME>*: InstructionSpec`
@@ -763,7 +769,7 @@ fn match_word_agrees_with_decoder_on_thumb32() {
         (InsnKind::MovtImm16, 196608), // [2a/b] Rd: PC/SP (perm) + LR=14 valid (deferred) ×imm16
         (InsnKind::AddwImm, 356352), // [2a/b] Rd: PC/SP (perm) + LR=14 valid (deferred)
         (InsnKind::SubwImm, 356352), // [2a/b] Rd: PC/SP (perm) + LR=14 valid (deferred)
-        (InsnKind::DataProcImm, 8085504), // [3] selector: unspecced modified-imm sub-ops
+        (InsnKind::DataProcImm, 6701056), // [2] now: high-reg narrowing (Orn structural closed by authoring ORN.W/ORNS.W imm)
         (InsnKind::DataProcReg, 4742340), // [2]+[3]: mostly high-reg narrowing; struct remainder = S=0 LSR/ASR #32 + alias edges (S=1 LSR/ASR/ROR now wired)
         (InsnKind::Clz, 4096),            // [1] unspecced (decoder-permissive hw2[3:0])
         (InsnKind::Rbit, 4096),           // [1] unspecced (decoder-permissive hw2[3:0])

@@ -15,8 +15,13 @@ remaining work safely across parallel agents.
   fixtures + axiomatic `Property<S>` specs). See DESIGN.md §13.7.
 - **Baseline (2026-06)**: over-claim 0 words (Spec ⊆ Decoder holds);
   decoder-only gap = **25,580,736 words / 23 InsnKind**.
-- **Progress**: **23,521,809** after wiring the S=1 LSR/ASR/ROR
-  shifted-register specs (−2,058,927; DataProcReg 6,801,267 → 4,742,340).
+- **Progress**: **22,137,361**.
+  - −2,058,927: wired S=1 LSR/ASR/ROR shifted-register specs
+    (DataProcReg 6,801,267 → 4,742,340).
+  - −1,384,448: authored ORN.W/ORNS.W #imm12 specs (byte-rep + rotation,
+    S=0/S=1; the only modified-immediate logic op without specs). The
+    Imm:Orn structural gap closed; DataProcImm 8,085,504 → 6,701,056.
+    `DataProcImm` is now pure high-reg narrowing [2].
 
 ## Closure categories
 
@@ -110,11 +115,13 @@ exactly 97 `(S, shift_type, amount)` configs × 13³ low-reg combos.
 (annotate, do not write specs). The genuine [3] spec-writing is small and
 specific:
 
-1. **ORN immediate** — add `ORN_IMM_W` / `ORN_IMM_W_ROT` (+ S-form) specs.
-   Closes 1.38M. Self-contained.
-2. **Shared shifted-register structural gap** — investigate the uniform
-   ~213,109/op; one root cause closes ~2.1M across all 10 binary ops.
-   High leverage, do before any fan-out.
+1. ✅ **ORN immediate** — authored `ORN_IMM_W` / `ORN_IMM_W_ROT` /
+   `ORNS_IMM_W` / `ORNS_IMM_W_ROT` (mirrors BIC; `logic_s_imm_w_compute`
+   extended with op_kind 4 = `Rn | !value`). Proptest-verified (8 runner
+   tests) + wired into the matcher. Closed 1,384,448.
+2. ✅ **Shared shifted-register structural gap** — root-caused to 97
+   `(S,type,amount)` configs/op; closed the 95-config S=1 part by wiring
+   the already-defined specs. −2,058,927. Remainder: S=0 LSR/ASR #32.
 
 ## DataProcImm ops with **zero** gap (fully spec-covered)
 
