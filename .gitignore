@@ -6,3 +6,14 @@ soc/rp2040/tests/firmware-defmt/target/
 # Firmware build artifacts (rebuilt from .s sources by tests)
 soc/rp2040/tests/firmware/*.o
 soc/rp2040/tests/firmware/*.elf
+
+# Working-directory scratch: UI screenshots, profiling data, tool outputs
+/*.png
+/perf*.data
+/perf*.data.old
+/rust_out
+/.codex
+/.playwright-mcp/
+/test-results/
+web/test-results/
+.claude/skills/perf-tune/perf-tune-workspace/
