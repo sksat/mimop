@@ -1127,59 +1127,45 @@ impl Rp2040System {
     /// Non-destructive peripheral register read for debugger access.
     /// Returns `None` for unmapped addresses. Does NOT pop FIFOs,
     /// clear read-clear bits, or latch timer values.
+    /// Debugger read policy over [`decode_mmio`]: full visibility but
+    /// strictly side-effect-free — no SIO spinlock acquire / FIFO pop, no
+    /// UART DR pop, no timer latch.
     fn debug_read_peripheral(&self, address: u32) -> Option<u32> {
-        // SIO (0xD0000000) — debug_read: no spinlock acquire, no FIFO pop.
-        // TODO: use selected core_id when DebugTarget::read_memory gains core parameter.
-        if (0xD0000000..0xD0000200).contains(&address) {
-            return Some(self.sio.debug_read(0, address - 0xD0000000));
-        }
-        // PPB / NVIC (0xE0000000) — read_reg is already &self.
-        // TODO: use selected core_id when DebugTarget gains core-aware memory access.
-        if address >= 0xE0000000 {
-            return self.core0.nvic.read_reg(address);
-        }
-        // PIO0 (0x50200000, 4KB block) — debug_read_reg peeks RX FIFO
-        if (0x50200000..0x50204000).contains(&address) {
-            let (offset, _write_kind) = pio_decode_alias(address, 0x50200000);
-            return Some(self.pio0.debug_read_reg(offset));
-        }
-        // PIO1 (0x50300000, 4KB block)
-        if (0x50300000..0x50304000).contains(&address) {
-            let (offset, _write_kind) = pio_decode_alias(address, 0x50300000);
-            return Some(self.pio1.debug_read_reg(offset));
-        }
-        let addr = strip_apb_alias(address);
-        // DMA (0x50000000, 4KB block)
-        if (0x50000000..0x50001000).contains(&addr) {
-            return Some(self.dma.read_reg(addr - 0x50000000));
-        }
-        // Timer (0x40054000) — debug_read: no latch side effect
-        if (0x40054000..0x40055000).contains(&addr) {
-            return Some(self.timer.debug_read(self.current_tick, addr - 0x40054000));
-        }
-        // UART0 (0x40034000) — read() is already non-destructive (peeks FIFO)
-        if (UART0_BASE..UART0_BASE + UART_SIZE).contains(&addr) {
-            return Some(self.uart0.read(addr - UART0_BASE));
-        }
-        // UART1 (0x40038000)
-        if (UART1_BASE..UART1_BASE + UART_SIZE).contains(&addr) {
-            return Some(self.uart1.read(addr - UART1_BASE));
-        }
-        // IO_BANK0
-        if self.io_bank0.contains(addr) {
-            return Some(self.io_bank0.read(addr));
-        }
-        // CLOCKS
-        if self.clocks.contains(addr) {
-            return Some(self.clocks.read(addr));
-        }
-        // Stubs
-        for stub in self.stubs.iter() {
-            if stub.contains(addr) {
-                return Some(stub.read(addr));
+        match decode_mmio(address) {
+            // TODO: use selected core_id when DebugTarget::read_memory
+            // gains a core parameter (applies to Sio and Ppb arms).
+            MmioRegion::Sio { offset } => Some(self.sio.debug_read(0, offset)),
+            MmioRegion::Ppb => self.core0.nvic.read_reg(address),
+            // debug_read_reg peeks the RX FIFO instead of popping it.
+            MmioRegion::Pio { index, offset, .. } => {
+                let pio = if index == 0 { &self.pio0 } else { &self.pio1 };
+                Some(pio.debug_read_reg(offset))
+            }
+            MmioRegion::Dma { offset, .. } => Some(self.dma.read_reg(offset)),
+            // debug_read: no latch side effect.
+            MmioRegion::Timer { offset, .. } => {
+                Some(self.timer.debug_read(self.current_tick, offset))
+            }
+            // read() is non-destructive for every offset incl. DR (peeks).
+            MmioRegion::Uart { index, offset, .. } => {
+                let uart = if index == 0 { &self.uart0 } else { &self.uart1 };
+                Some(uart.read(offset))
+            }
+            MmioRegion::Other { addr, .. } => {
+                if self.io_bank0.contains(addr) {
+                    return Some(self.io_bank0.read(addr));
+                }
+                if self.clocks.contains(addr) {
+                    return Some(self.clocks.read(addr));
+                }
+                for stub in self.stubs.iter() {
+                    if stub.contains(addr) {
+                        return Some(stub.read(addr));
+                    }
+                }
+                None
             }
         }
-        None
     }
 }
 
@@ -1619,173 +1605,158 @@ impl<'a> DmaBus<'a> {
         false
     }
 
+    /// DMA read policy over [`decode_mmio`]: SIO, PPB and the DMA
+    /// controller's own MMIO are CPU-only — invisible to DMA.
     fn route_read32(&mut self, address: u32) -> Option<u32> {
-        // DMA cannot access SIO or PPB — those are CPU-only
-        let addr = strip_apb_alias(address);
-        // PIO0 (0x50200000, 4KB block, own alias scheme)
-        if (0x50200000..0x50204000).contains(&address) {
-            let (offset, _write_kind) = pio_decode_alias(address, 0x50200000);
-            return Some(self.pio0.read_reg_mut(offset));
-        }
-        // PIO1 (0x50300000, 4KB block)
-        if (0x50300000..0x50304000).contains(&address) {
-            let (offset, _write_kind) = pio_decode_alias(address, 0x50300000);
-            return Some(self.pio1.read_reg_mut(offset));
-        }
-        // Timer
-        if (0x40054000..0x40055000).contains(&addr) {
-            return Some(self.timer.read(self.current_tick, addr - 0x40054000));
-        }
-        // UART0
-        if (UART0_BASE..UART0_BASE + UART_SIZE).contains(&addr) {
-            let offset = addr - UART0_BASE;
-            if offset == 0x000 {
-                return Some(self.uart0.read_dr());
+        match decode_mmio(address) {
+            MmioRegion::Sio { .. } | MmioRegion::Ppb | MmioRegion::Dma { .. } => None,
+            MmioRegion::Pio { index, offset, .. } => {
+                let pio = if index == 0 {
+                    &mut self.pio0
+                } else {
+                    &mut self.pio1
+                };
+                Some(pio.read_reg_mut(offset))
             }
-            return Some(self.uart0.read(offset));
-        }
-        // UART1
-        if (UART1_BASE..UART1_BASE + UART_SIZE).contains(&addr) {
-            let offset = addr - UART1_BASE;
-            if offset == 0x000 {
-                return Some(self.uart1.read_dr());
+            MmioRegion::Timer { offset, .. } => Some(self.timer.read(self.current_tick, offset)),
+            MmioRegion::Uart { index, offset, .. } => {
+                let uart = if index == 0 {
+                    &mut self.uart0
+                } else {
+                    &mut self.uart1
+                };
+                if offset == 0x000 {
+                    Some(uart.read_dr())
+                } else {
+                    Some(uart.read(offset))
+                }
             }
-            return Some(self.uart1.read(offset));
-        }
-        // IO_BANK0
-        if self.io_bank0.contains(addr) {
-            return Some(self.io_bank0.read(addr));
-        }
-        // CLOCKS
-        if self.clocks.contains(addr) {
-            return Some(self.clocks.read(addr));
-        }
-        // Stubs
-        for stub in self.stubs.iter() {
-            if stub.contains(addr) {
-                return Some(stub.read(addr));
+            MmioRegion::Other { addr, .. } => {
+                if self.io_bank0.contains(addr) {
+                    return Some(self.io_bank0.read(addr));
+                }
+                if self.clocks.contains(addr) {
+                    return Some(self.clocks.read(addr));
+                }
+                for stub in self.stubs.iter() {
+                    if stub.contains(addr) {
+                        return Some(stub.read(addr));
+                    }
+                }
+                None
             }
         }
-        None
     }
 
+    /// DMA write policy over [`decode_mmio`]: SIO, PPB and the DMA
+    /// controller's own MMIO are CPU-only — writes fail.
     fn route_write32(&mut self, address: u32, value: u32) -> bool {
-        // PIO0
-        if (0x50200000..0x50204000).contains(&address) {
-            let (offset, write_kind) = pio_decode_alias(address, 0x50200000);
-            self.pio0
-                .write_reg(offset, value, write_kind, self.current_tick);
-            return true;
-        }
-        // PIO1
-        if (0x50300000..0x50304000).contains(&address) {
-            let (offset, write_kind) = pio_decode_alias(address, 0x50300000);
-            self.pio1
-                .write_reg(offset, value, write_kind, self.current_tick);
-            return true;
-        }
-        let (write_kind, addr) = if (0x40000000..0x50200000).contains(&address) {
-            WriteKind::from_apb_address(address)
-        } else {
-            (WriteKind::Normal, address)
-        };
-        // Timer
-        if (0x40054000..0x40055000).contains(&addr) {
-            let offset = addr - 0x40054000;
-            let effective = if write_kind == WriteKind::Normal {
-                value
-            } else {
-                write_kind.apply(self.timer.read(self.current_tick, offset), value)
-            };
-            self.timer.write(self.current_tick, offset, effective);
-            return true;
-        }
-        // UART0
-        if (UART0_BASE..UART0_BASE + UART_SIZE).contains(&addr) {
-            let offset = addr - UART0_BASE;
-            let effective = if write_kind == WriteKind::Normal {
-                value
-            } else {
-                write_kind.apply(self.uart0.read(offset), value)
-            };
-            self.uart0.write(offset, effective);
-            return true;
-        }
-        // UART1
-        if (UART1_BASE..UART1_BASE + UART_SIZE).contains(&addr) {
-            let offset = addr - UART1_BASE;
-            let effective = if write_kind == WriteKind::Normal {
-                value
-            } else {
-                write_kind.apply(self.uart1.read(offset), value)
-            };
-            self.uart1.write(offset, effective);
-            return true;
-        }
-        // IO_BANK0 (FUNCSEL changes affect GPIO resolution)
-        if self.io_bank0.contains(addr) {
-            if write_kind == WriteKind::Normal {
-                self.io_bank0.write(addr, value);
-            } else {
-                self.io_bank0
-                    .write(addr, write_kind.apply(self.io_bank0.read(addr), value));
-            }
-            *self.gpio_dirty = true;
-            return true;
-        }
-        // CLOCKS
-        if self.clocks.contains(addr) {
-            if write_kind == WriteKind::Normal {
-                self.clocks.write(addr, value);
-            } else {
-                self.clocks
-                    .write(addr, write_kind.apply(self.clocks.read(addr), value));
-            }
-            return true;
-        }
-        // Stubs
-        for stub in self.stubs.iter_mut() {
-            if stub.contains(addr) {
-                if write_kind == WriteKind::Normal {
-                    stub.write(addr, value);
+        match decode_mmio(address) {
+            MmioRegion::Sio { .. } | MmioRegion::Ppb | MmioRegion::Dma { .. } => false,
+            MmioRegion::Pio {
+                index,
+                offset,
+                write_kind,
+            } => {
+                let pio = if index == 0 {
+                    &mut self.pio0
                 } else {
-                    stub.write(addr, write_kind.apply(stub.read(addr), value));
+                    &mut self.pio1
+                };
+                pio.write_reg(offset, value, write_kind, self.current_tick);
+                true
+            }
+            MmioRegion::Timer { offset, write_kind } => {
+                let effective = if write_kind == WriteKind::Normal {
+                    value
+                } else {
+                    write_kind.apply(self.timer.read(self.current_tick, offset), value)
+                };
+                self.timer.write(self.current_tick, offset, effective);
+                true
+            }
+            MmioRegion::Uart {
+                index,
+                offset,
+                write_kind,
+            } => {
+                let uart = if index == 0 {
+                    &mut self.uart0
+                } else {
+                    &mut self.uart1
+                };
+                let effective = if write_kind == WriteKind::Normal {
+                    value
+                } else {
+                    write_kind.apply(uart.read(offset), value)
+                };
+                uart.write(offset, effective);
+                true
+            }
+            MmioRegion::Other { addr, write_kind } => {
+                // IO_BANK0 (FUNCSEL changes affect GPIO resolution)
+                if self.io_bank0.contains(addr) {
+                    if write_kind == WriteKind::Normal {
+                        self.io_bank0.write(addr, value);
+                    } else {
+                        self.io_bank0
+                            .write(addr, write_kind.apply(self.io_bank0.read(addr), value));
+                    }
+                    *self.gpio_dirty = true;
+                    return true;
                 }
-                return true;
+                if self.clocks.contains(addr) {
+                    if write_kind == WriteKind::Normal {
+                        self.clocks.write(addr, value);
+                    } else {
+                        self.clocks
+                            .write(addr, write_kind.apply(self.clocks.read(addr), value));
+                    }
+                    return true;
+                }
+                for stub in self.stubs.iter_mut() {
+                    if stub.contains(addr) {
+                        if write_kind == WriteKind::Normal {
+                            stub.write(addr, value);
+                        } else {
+                            stub.write(addr, write_kind.apply(stub.read(addr), value));
+                        }
+                        return true;
+                    }
+                }
+                false
             }
         }
-        false
     }
 
     fn route_write_native(&mut self, address: u32, value: u32) -> bool {
-        let addr = strip_apb_alias(address);
-        if addr == UART0_BASE {
-            self.uart0.write(0x000, value);
-            return true;
-        }
-        if addr == UART1_BASE {
-            self.uart1.write(0x000, value);
-            return true;
-        }
-        // PIO0 TXF (0x50200010-0x5020001C)
-        if (0x50200000..0x50204000).contains(&address) {
-            let (offset, write_kind) = pio_decode_alias(address, 0x50200000);
-            if (0x010..=0x01C).contains(&offset) && (offset - 0x010) % 4 == 0 {
-                self.pio0
-                    .write_reg(offset, value, write_kind, self.current_tick);
-                return true;
+        match decode_mmio(address) {
+            MmioRegion::Uart {
+                index, offset: 0, ..
+            } => {
+                let uart = if index == 0 {
+                    &mut self.uart0
+                } else {
+                    &mut self.uart1
+                };
+                uart.write(0x000, value);
+                true
             }
-        }
-        // PIO1 TXF
-        if (0x50300000..0x50304000).contains(&address) {
-            let (offset, write_kind) = pio_decode_alias(address, 0x50300000);
-            if (0x010..=0x01C).contains(&offset) && (offset - 0x010) % 4 == 0 {
-                self.pio1
-                    .write_reg(offset, value, write_kind, self.current_tick);
-                return true;
+            MmioRegion::Pio {
+                index,
+                offset,
+                write_kind,
+            } if (0x010..=0x01C).contains(&offset) && (offset - 0x010) % 4 == 0 => {
+                let pio = if index == 0 {
+                    &mut self.pio0
+                } else {
+                    &mut self.pio1
+                };
+                pio.write_reg(offset, value, write_kind, self.current_tick);
+                true
             }
+            _ => false,
         }
-        false
     }
 }
 
@@ -1826,207 +1797,175 @@ impl<'a> SystemBus<'a> {
     /// because their read path has side effects (e.g., read_dr pops the RX FIFO).
     /// Returns `true` if the address was handled natively.
     fn route_write_native(&mut self, address: u32, value: u32) -> bool {
-        let addr = strip_apb_alias(address);
-        // UART0 DR (0x40034000)
-        if addr == UART0_BASE {
-            self.uart0.write(0x000, value);
-            return true;
-        }
-        // UART1 DR (0x40038000)
-        if addr == UART1_BASE {
-            self.uart1.write(0x000, value);
-            return true;
-        }
-        // PIO0 TXF (0x50200010-0x5020001C)
-        if (0x50200000..0x50204000).contains(&address) {
-            let (offset, write_kind) = pio_decode_alias(address, 0x50200000);
-            if (0x010..=0x01C).contains(&offset) && (offset - 0x010) % 4 == 0 {
-                self.pio0
-                    .write_reg(offset, value, write_kind, self.current_tick);
-                return true;
-            }
-        }
-        // PIO1 TXF (0x50300010-0x5030001C)
-        if (0x50300000..0x50304000).contains(&address) {
-            let (offset, write_kind) = pio_decode_alias(address, 0x50300000);
-            if (0x010..=0x01C).contains(&offset) && (offset - 0x010) % 4 == 0 {
-                self.pio1
-                    .write_reg(offset, value, write_kind, self.current_tick);
-                return true;
-            }
-        }
-        false
-    }
-
-    fn route_read32(&mut self, address: u32) -> Option<u32> {
-        // SIO (0xD0000000) — CPU only
-        if (0xD0000000..0xD0000200).contains(&address) {
-            return Some(self.sio.read(self.core_id, address - 0xD0000000));
-        }
-        // PPB / NVIC (0xE0000000) — CPU only
-        if address >= 0xE0000000 {
-            return self.nvic.read_reg(address);
-        }
-        // PIO0 (0x50200000, 4KB block, own alias scheme)
-        if (0x50200000..0x50204000).contains(&address) {
-            let (offset, _write_kind) = pio_decode_alias(address, 0x50200000);
-            return Some(self.pio0.read_reg_mut(offset));
-        }
-        // PIO1 (0x50300000, 4KB block)
-        if (0x50300000..0x50304000).contains(&address) {
-            let (offset, _write_kind) = pio_decode_alias(address, 0x50300000);
-            return Some(self.pio1.read_reg_mut(offset));
-        }
-        // Strip APB alias bits for peripheral reads
-        let addr = strip_apb_alias(address);
-        // DMA (0x50000000, 4KB block) — within APB alias range
-        if (0x50000000..0x50001000).contains(&addr) {
-            return Some(self.dma.read_reg(addr - 0x50000000));
-        }
-        // Timer (0x40054000, 4KB block)
-        if (0x40054000..0x40055000).contains(&addr) {
-            return Some(self.timer.read(self.current_tick, addr - 0x40054000));
-        }
-        // UART0 (0x40034000, 4KB block)
-        if (UART0_BASE..UART0_BASE + UART_SIZE).contains(&addr) {
-            let offset = addr - UART0_BASE;
-            if offset == 0x000 {
-                return Some(self.uart0.read_dr());
-            }
-            return Some(self.uart0.read(offset));
-        }
-        // UART1 (0x40038000, 4KB block)
-        if (UART1_BASE..UART1_BASE + UART_SIZE).contains(&addr) {
-            let offset = addr - UART1_BASE;
-            if offset == 0x000 {
-                return Some(self.uart1.read_dr());
-            }
-            return Some(self.uart1.read(offset));
-        }
-        // IO_BANK0 (0x40014000, 4KB block)
-        if self.io_bank0.contains(addr) {
-            return Some(self.io_bank0.read(addr));
-        }
-        // CLOCKS (0x40008000, 4KB block)
-        if self.clocks.contains(addr) {
-            return Some(self.clocks.read(addr));
-        }
-        // Stubs
-        for stub in self.stubs.iter() {
-            if stub.contains(addr) {
-                return Some(stub.read(addr));
-            }
-        }
-        None
-    }
-
-    fn route_write32(&mut self, address: u32, value: u32) -> bool {
-        // SIO (has its own SET/CLR/XOR offsets in register layout)
-        if (0xD0000000..0xD0000200).contains(&address) {
-            match self.sio.write(self.core_id, address - 0xD0000000, value) {
-                crate::sio::SioWriteEffect::GpioDirty => *self.gpio_dirty = true,
-                crate::sio::SioWriteEffect::FifoEvent { target_core } => {
-                    *self.sio_fifo_event = Some(target_core);
-                }
-                crate::sio::SioWriteEffect::None => {}
-            }
-            return true;
-        }
-        // PPB / NVIC
-        if address >= 0xE0000000 {
-            return self.nvic.write_reg(address, value);
-        }
-        // PIO0 (own alias scheme, outside APB range)
-        if (0x50200000..0x50204000).contains(&address) {
-            let (offset, write_kind) = pio_decode_alias(address, 0x50200000);
-            self.pio0
-                .write_reg(offset, value, write_kind, self.current_tick);
-            return true;
-        }
-        // PIO1
-        if (0x50300000..0x50304000).contains(&address) {
-            let (offset, write_kind) = pio_decode_alias(address, 0x50300000);
-            self.pio1
-                .write_reg(offset, value, write_kind, self.current_tick);
-            return true;
-        }
-        // Decode APB alias for peripheral writes
-        let (write_kind, addr) = if (0x40000000..0x50200000).contains(&address) {
-            WriteKind::from_apb_address(address)
-        } else {
-            (WriteKind::Normal, address)
-        };
-        // DMA (0x50000000, 4KB block)
-        if (0x50000000..0x50001000).contains(&addr) {
-            self.dma.write_reg(addr - 0x50000000, value, write_kind);
-            return true;
-        }
-        // Timer (0x40054000, 4KB block)
-        if (0x40054000..0x40055000).contains(&addr) {
-            let offset = addr - 0x40054000;
-            let effective = if write_kind == WriteKind::Normal {
-                value
-            } else {
-                write_kind.apply(self.timer.read(self.current_tick, offset), value)
-            };
-            self.timer.write(self.current_tick, offset, effective);
-            return true;
-        }
-        // UART0 (0x40034000, 4KB block)
-        if (UART0_BASE..UART0_BASE + UART_SIZE).contains(&addr) {
-            let offset = addr - UART0_BASE;
-            let effective = if write_kind == WriteKind::Normal {
-                value
-            } else {
-                write_kind.apply(self.uart0.read(offset), value)
-            };
-            self.uart0.write(offset, effective);
-            return true;
-        }
-        // UART1 (0x40038000, 4KB block)
-        if (UART1_BASE..UART1_BASE + UART_SIZE).contains(&addr) {
-            let offset = addr - UART1_BASE;
-            let effective = if write_kind == WriteKind::Normal {
-                value
-            } else {
-                write_kind.apply(self.uart1.read(offset), value)
-            };
-            self.uart1.write(offset, effective);
-            return true;
-        }
-        // IO_BANK0
-        if self.io_bank0.contains(addr) {
-            if write_kind == WriteKind::Normal {
-                self.io_bank0.write(addr, value);
-            } else {
-                self.io_bank0
-                    .write(addr, write_kind.apply(self.io_bank0.read(addr), value));
-            }
-            *self.gpio_dirty = true;
-            return true;
-        }
-        // CLOCKS (0x40008000, 4KB block)
-        if self.clocks.contains(addr) {
-            if write_kind == WriteKind::Normal {
-                self.clocks.write(addr, value);
-            } else {
-                self.clocks
-                    .write(addr, write_kind.apply(self.clocks.read(addr), value));
-            }
-            return true;
-        }
-        // Stubs
-        for stub in self.stubs.iter_mut() {
-            if stub.contains(addr) {
-                if write_kind == WriteKind::Normal {
-                    stub.write(addr, value);
+        match decode_mmio(address) {
+            // UART DR: write the raw value (alias write_kind is ignored,
+            // matching the pre-decode behaviour of stripping the alias).
+            MmioRegion::Uart {
+                index, offset: 0, ..
+            } => {
+                let uart = if index == 0 {
+                    &mut self.uart0
                 } else {
-                    stub.write(addr, write_kind.apply(stub.read(addr), value));
+                    &mut self.uart1
+                };
+                uart.write(0x000, value);
+                true
+            }
+            // PIO TXF0-TXF3 (0x010..=0x01C)
+            MmioRegion::Pio {
+                index,
+                offset,
+                write_kind,
+            } if (0x010..=0x01C).contains(&offset) && (offset - 0x010) % 4 == 0 => {
+                let pio = if index == 0 {
+                    &mut self.pio0
+                } else {
+                    &mut self.pio1
+                };
+                pio.write_reg(offset, value, write_kind, self.current_tick);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// CPU read policy over [`decode_mmio`]: full visibility, destructive
+    /// reads (SIO FIFO pop, UART DR pop, timer latch).
+    fn route_read32(&mut self, address: u32) -> Option<u32> {
+        match decode_mmio(address) {
+            MmioRegion::Sio { offset } => Some(self.sio.read(self.core_id, offset)),
+            MmioRegion::Ppb => self.nvic.read_reg(address),
+            MmioRegion::Pio { index, offset, .. } => {
+                let pio = if index == 0 {
+                    &mut self.pio0
+                } else {
+                    &mut self.pio1
+                };
+                Some(pio.read_reg_mut(offset))
+            }
+            MmioRegion::Dma { offset, .. } => Some(self.dma.read_reg(offset)),
+            MmioRegion::Timer { offset, .. } => Some(self.timer.read(self.current_tick, offset)),
+            MmioRegion::Uart { index, offset, .. } => {
+                let uart = if index == 0 {
+                    &mut self.uart0
+                } else {
+                    &mut self.uart1
+                };
+                if offset == 0x000 {
+                    Some(uart.read_dr())
+                } else {
+                    Some(uart.read(offset))
                 }
-                return true;
+            }
+            MmioRegion::Other { addr, .. } => {
+                if self.io_bank0.contains(addr) {
+                    return Some(self.io_bank0.read(addr));
+                }
+                if self.clocks.contains(addr) {
+                    return Some(self.clocks.read(addr));
+                }
+                for stub in self.stubs.iter() {
+                    if stub.contains(addr) {
+                        return Some(stub.read(addr));
+                    }
+                }
+                None
             }
         }
-        false
+    }
+
+    /// CPU write policy over [`decode_mmio`]: full visibility; SIO write
+    /// effects (GPIO dirty, FIFO events) propagate to the step loop.
+    fn route_write32(&mut self, address: u32, value: u32) -> bool {
+        match decode_mmio(address) {
+            MmioRegion::Sio { offset } => {
+                match self.sio.write(self.core_id, offset, value) {
+                    crate::sio::SioWriteEffect::GpioDirty => *self.gpio_dirty = true,
+                    crate::sio::SioWriteEffect::FifoEvent { target_core } => {
+                        *self.sio_fifo_event = Some(target_core);
+                    }
+                    crate::sio::SioWriteEffect::None => {}
+                }
+                true
+            }
+            MmioRegion::Ppb => self.nvic.write_reg(address, value),
+            MmioRegion::Pio {
+                index,
+                offset,
+                write_kind,
+            } => {
+                let pio = if index == 0 {
+                    &mut self.pio0
+                } else {
+                    &mut self.pio1
+                };
+                pio.write_reg(offset, value, write_kind, self.current_tick);
+                true
+            }
+            MmioRegion::Dma { offset, write_kind } => {
+                self.dma.write_reg(offset, value, write_kind);
+                true
+            }
+            MmioRegion::Timer { offset, write_kind } => {
+                let effective = if write_kind == WriteKind::Normal {
+                    value
+                } else {
+                    write_kind.apply(self.timer.read(self.current_tick, offset), value)
+                };
+                self.timer.write(self.current_tick, offset, effective);
+                true
+            }
+            MmioRegion::Uart {
+                index,
+                offset,
+                write_kind,
+            } => {
+                let uart = if index == 0 {
+                    &mut self.uart0
+                } else {
+                    &mut self.uart1
+                };
+                let effective = if write_kind == WriteKind::Normal {
+                    value
+                } else {
+                    write_kind.apply(uart.read(offset), value)
+                };
+                uart.write(offset, effective);
+                true
+            }
+            MmioRegion::Other { addr, write_kind } => {
+                if self.io_bank0.contains(addr) {
+                    if write_kind == WriteKind::Normal {
+                        self.io_bank0.write(addr, value);
+                    } else {
+                        self.io_bank0
+                            .write(addr, write_kind.apply(self.io_bank0.read(addr), value));
+                    }
+                    *self.gpio_dirty = true;
+                    return true;
+                }
+                if self.clocks.contains(addr) {
+                    if write_kind == WriteKind::Normal {
+                        self.clocks.write(addr, value);
+                    } else {
+                        self.clocks
+                            .write(addr, write_kind.apply(self.clocks.read(addr), value));
+                    }
+                    return true;
+                }
+                for stub in self.stubs.iter_mut() {
+                    if stub.contains(addr) {
+                        if write_kind == WriteKind::Normal {
+                            stub.write(addr, value);
+                        } else {
+                            stub.write(addr, write_kind.apply(stub.read(addr), value));
+                        }
+                        return true;
+                    }
+                }
+                false
+            }
+        }
     }
 }
 
@@ -2153,12 +2092,107 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
 // ---------------------------------------------------------------------------
 
 /// Strip APB SET/CLR/XOR alias bits for addresses in the APB range.
-fn strip_apb_alias(address: u32) -> u32 {
-    if (0x40000000..0x50200000).contains(&address) {
-        address & !0x3000
-    } else {
-        address
+/// Address-decode result for the RP2040 MMIO space (everything the
+/// `ArbitratedBus` memory regions don't claim).
+///
+/// The decode is shared by the three bus masters' routing paths — CPU
+/// (`SystemBus`), DMA (`DmaBus`) and the debugger
+/// (`debug_read_peripheral`) — so the address map has a single source of
+/// truth. Which regions a master may access, and whether its reads are
+/// destructive, deliberately stays in each path's `match` arms: the three
+/// paths have different *policies* over the same *map* (X-B0;
+/// smart-friend review 2026-06).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MmioRegion {
+    /// SIO (0xD0000000..0xD0000200): register offset. CPU-only; SIO has
+    /// its own SET/CLR/XOR *register offsets*, not address aliases.
+    Sio { offset: u32 },
+    /// PPB / NVIC (>= 0xE0000000). `Nvic::read_reg` decodes the full
+    /// address, so no offset is extracted. CPU-only.
+    Ppb,
+    /// PIO0/PIO1 (4KB register blocks with their own atomic-alias scheme).
+    Pio {
+        index: usize,
+        offset: u32,
+        write_kind: WriteKind,
+    },
+    /// DMA controller registers (0x50000000, 4KB). CPU/debug-only.
+    Dma { offset: u32, write_kind: WriteKind },
+    /// TIMER registers (0x40054000, 4KB).
+    Timer { offset: u32, write_kind: WriteKind },
+    /// UART0/UART1 registers. Offset 0x000 is the side-effect DR.
+    Uart {
+        index: usize,
+        offset: u32,
+        write_kind: WriteKind,
+    },
+    /// Anything else: alias-stripped address for the IO_BANK0 / CLOCKS /
+    /// stub `contains()` scans (and ultimately "unmapped").
+    Other { addr: u32, write_kind: WriteKind },
+}
+
+/// Decode an MMIO address into its region + register offset + atomic-alias
+/// write semantics. Pure address math — no peripheral access.
+fn decode_mmio(address: u32) -> MmioRegion {
+    if (0xD0000000..0xD0000200).contains(&address) {
+        return MmioRegion::Sio {
+            offset: address - 0xD0000000,
+        };
     }
+    if address >= 0xE0000000 {
+        return MmioRegion::Ppb;
+    }
+    // PIO blocks sit above the APB alias range and carry their own
+    // +0x1000/+0x2000/+0x3000 alias scheme.
+    if (0x50200000..0x50204000).contains(&address) {
+        let (offset, write_kind) = pio_decode_alias(address, 0x50200000);
+        return MmioRegion::Pio {
+            index: 0,
+            offset,
+            write_kind,
+        };
+    }
+    if (0x50300000..0x50304000).contains(&address) {
+        let (offset, write_kind) = pio_decode_alias(address, 0x50300000);
+        return MmioRegion::Pio {
+            index: 1,
+            offset,
+            write_kind,
+        };
+    }
+    // APB atomic-alias decode (XOR/SET/CLR at +0x1000/+0x2000/+0x3000).
+    let (write_kind, addr) = if (0x40000000..0x50200000).contains(&address) {
+        WriteKind::from_apb_address(address)
+    } else {
+        (WriteKind::Normal, address)
+    };
+    if (0x50000000..0x50001000).contains(&addr) {
+        return MmioRegion::Dma {
+            offset: addr - 0x50000000,
+            write_kind,
+        };
+    }
+    if (0x40054000..0x40055000).contains(&addr) {
+        return MmioRegion::Timer {
+            offset: addr - 0x40054000,
+            write_kind,
+        };
+    }
+    if (UART0_BASE..UART0_BASE + UART_SIZE).contains(&addr) {
+        return MmioRegion::Uart {
+            index: 0,
+            offset: addr - UART0_BASE,
+            write_kind,
+        };
+    }
+    if (UART1_BASE..UART1_BASE + UART_SIZE).contains(&addr) {
+        return MmioRegion::Uart {
+            index: 1,
+            offset: addr - UART1_BASE,
+            write_kind,
+        };
+    }
+    MmioRegion::Other { addr, write_kind }
 }
 
 /// Decode PIO alias address to (register_offset, WriteKind).
