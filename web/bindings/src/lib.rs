@@ -1,18 +1,18 @@
 mod bridge;
 
-use bridge::{BoardSystem, RttState};
+use bridge::{RttState, WebSystem};
 use wasm_bindgen::prelude::*;
 
 /// Browser-facing emulator bridge.
 ///
-/// Thin `#[wasm_bindgen]` wrapper over `BoardSystem` (pure Rust).
+/// Thin `#[wasm_bindgen]` wrapper over `WebSystem` (pure Rust).
 /// All logic lives in `bridge.rs`; this file only handles JS type conversion.
 ///
-/// RTT state is held alongside (not inside) `BoardSystem` because `BoardSystem`
-/// is an enum and cannot have additional fields.
+/// RTT state is held alongside `WebSystem` (RTT polling needs split borrows
+/// of the board and the poller).
 #[wasm_bindgen]
 pub struct EmulatorBridge {
-    system: BoardSystem,
+    system: WebSystem,
     rtt_state: Option<RttState>,
 }
 
@@ -24,7 +24,7 @@ impl EmulatorBridge {
     #[wasm_bindgen(constructor)]
     pub fn new(board: &str) -> Result<EmulatorBridge, JsValue> {
         console_error_panic_hook::set_once();
-        BoardSystem::new(board)
+        WebSystem::new(board)
             .map(|system| EmulatorBridge {
                 system,
                 rtt_state: None,
@@ -46,7 +46,7 @@ impl EmulatorBridge {
             .map_err(|e| JsValue::from_str(&e))?;
 
         // Initialize RTT state for RP2040 boards if the ELF has RTT/defmt markers.
-        if self.system.is_rp2040() {
+        if self.system.has_rtt() {
             self.rtt_state = RttState::from_elf(data);
         }
 
@@ -96,8 +96,8 @@ impl EmulatorBridge {
                 if let Some(ref mut rtt) = self.rtt_state
                     && current >= rtt.next_poll_tick
                 {
-                    if let Some(soc) = self.system.rp2040_soc_mut() {
-                        rtt.poll(soc);
+                    if let Some(mem) = self.system.rtt_memory() {
+                        rtt.poll(mem);
                     }
                     rtt.next_poll_tick = current + bridge::RTT_POLL_INTERVAL;
                 }
@@ -108,9 +108,9 @@ impl EmulatorBridge {
             }
             // Final poll: capture RTT data written just before halt or end-of-slice.
             if let Some(ref mut rtt) = self.rtt_state
-                && let Some(soc) = self.system.rp2040_soc_mut()
+                && let Some(mem) = self.system.rtt_memory()
             {
-                rtt.poll(soc);
+                rtt.poll(mem);
             }
         } else {
             // No RTT: single slice (no overhead).
@@ -160,9 +160,9 @@ impl EmulatorBridge {
     /// RTT data written during the step (run_slice polls automatically).
     pub fn poll_rtt(&mut self) {
         if let Some(ref mut rtt) = self.rtt_state
-            && let Some(soc) = self.system.rp2040_soc_mut()
+            && let Some(mem) = self.system.rtt_memory()
         {
-            rtt.poll(soc);
+            rtt.poll(mem);
         }
     }
 
@@ -185,7 +185,7 @@ impl EmulatorBridge {
 
     /// Whether this is an RP2040 board (RTT-capable).
     pub fn is_rp2040(&self) -> bool {
-        self.system.is_rp2040()
+        self.system.has_rtt()
     }
 
     /// Whether defmt decoding is active (ELF had defmt metadata).

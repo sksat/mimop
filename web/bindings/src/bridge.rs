@@ -1,98 +1,69 @@
+//! Board-agnostic system wrapper for the WASM bridge (pure Rust, no
+//! wasm-bindgen dependency).
+//!
+//! X-A1 (2026-06 refactor): boards are held as `Box<dyn WebBoard>` —
+//! the same trait-object pattern the CLI uses — instead of an enum with
+//! a `match` in every method. Board-specific knowledge lives in the
+//! board crates behind `BoardSystem` (LED topology via `led_states()`,
+//! firmware format detection via `load_firmware()`, RTT capability via
+//! `rtt_memory()`); this file only routes.
+
 use essiun_arduino_uno::ArduinoUnoSystem;
-use essiun_core::board::BoardSystem as BoardSystemTrait;
+use essiun_core::board::{BoardControl, BoardSystem, LedStates};
 use essiun_core::defmt_bridge::DefmtDecoder;
-use essiun_core::rtt_poller::RttPoller;
+use essiun_core::rtt_poller::{RttMemory, RttPoller};
 use essiun_rp_pico::PicoSystem;
-use essiun_rp2040::system::Rp2040System;
 use essiun_xiao_rp2040::XiaoRp2040System;
 
-/// Board identifier, parsed from string input.
-#[derive(Clone, Copy)]
-enum Board {
-    Pico,
-    XiaoRp2040,
-    ArduinoUno,
+/// Everything the web bridge needs from a board: observation
+/// (`BoardSystem`) plus input injection (`BoardControl`).
+pub(crate) trait WebBoard: BoardSystem + BoardControl {}
+impl<T: BoardSystem + BoardControl> WebBoard for T {}
+
+/// Board-agnostic system wrapper.
+pub(crate) struct WebSystem {
+    /// Canonical board name, kept so `load_elf` can reconstruct the
+    /// board for a full state reset.
+    name: String,
+    /// Cached at construction: `rtt_memory()` needs `&mut`, but hosts
+    /// want a cheap `&self` capability check.
+    rtt_capable: bool,
+    board: Box<dyn WebBoard>,
 }
 
-impl Board {
-    fn from_str(s: &str) -> Result<Self, String> {
-        match s {
-            "pico" => Ok(Board::Pico),
-            "xiao-rp2040" => Ok(Board::XiaoRp2040),
-            "arduino-uno" => Ok(Board::ArduinoUno),
+impl WebSystem {
+    pub fn new(board: &str) -> Result<Self, String> {
+        let mut created = Self::create(board)?;
+        let rtt_capable = created.rtt_memory().is_some();
+        Ok(Self {
+            name: board.to_owned(),
+            rtt_capable,
+            board: created,
+        })
+    }
+
+    /// The single board-dispatch point in the web bridge.
+    fn create(name: &str) -> Result<Box<dyn WebBoard>, String> {
+        match name {
+            "pico" => Ok(Box::new(PicoSystem::new())),
+            "xiao-rp2040" => Ok(Box::new(XiaoRp2040System::new())),
+            "arduino-uno" => Ok(Box::new(ArduinoUnoSystem::new())),
             _ => Err(format!(
-                "unknown board: \"{s}\". supported boards: \"pico\", \"xiao-rp2040\", \"arduino-uno\""
+                "unknown board: \"{name}\". supported boards: \"pico\", \"xiao-rp2040\", \"arduino-uno\""
             )),
         }
     }
-}
 
-/// Board-agnostic system wrapper (pure Rust, no wasm-bindgen dependency).
-pub(crate) enum BoardSystem {
-    Pico(PicoSystem),
-    XiaoRp2040(XiaoRp2040System),
-    ArduinoUno(ArduinoUnoSystem),
-}
-
-impl BoardSystem {
-    pub fn new(board: &str) -> Result<Self, String> {
-        let board = Board::from_str(board)?;
-        Ok(Self::from_board(board))
-    }
-
-    fn from_board(board: Board) -> Self {
-        match board {
-            Board::Pico => BoardSystem::Pico(PicoSystem::new()),
-            Board::XiaoRp2040 => BoardSystem::XiaoRp2040(XiaoRp2040System::new()),
-            Board::ArduinoUno => BoardSystem::ArduinoUno(ArduinoUnoSystem::new()),
-        }
-    }
-
-    fn board(&self) -> Board {
-        match self {
-            BoardSystem::Pico(_) => Board::Pico,
-            BoardSystem::XiaoRp2040(_) => Board::XiaoRp2040,
-            BoardSystem::ArduinoUno(_) => Board::ArduinoUno,
-        }
-    }
-
-    pub(crate) fn rp2040_soc_mut(&mut self) -> Option<&mut Rp2040System> {
-        match self {
-            BoardSystem::Pico(s) => Some(s.soc_mut()),
-            BoardSystem::XiaoRp2040(s) => Some(s.soc_mut()),
-            BoardSystem::ArduinoUno(_) => None,
-        }
-    }
-
-    pub(crate) fn is_rp2040(&self) -> bool {
-        matches!(self, BoardSystem::Pico(_) | BoardSystem::XiaoRp2040(_))
-    }
-
+    /// Load firmware with a full reset (board reconstruction), then
+    /// board-side format auto-detection (ELF everywhere; Intel HEX on
+    /// Arduino UNO).
     pub fn load_elf(&mut self, data: &[u8]) -> Result<(), String> {
-        let board = self.board();
-        *self = Self::from_board(board);
-        match self {
-            BoardSystem::Pico(s) => s.load_elf(data).map(|_| ()).map_err(|e| format!("{e:?}")),
-            BoardSystem::XiaoRp2040(s) => {
-                s.load_elf(data).map(|_| ()).map_err(|e| format!("{e:?}"))
-            }
-            BoardSystem::ArduinoUno(s) => {
-                // Auto-detect Intel HEX (starts with ':') vs ELF
-                if data.first() == Some(&b':') {
-                    load_ihex_into(s.soc_mut(), data)
-                } else {
-                    BoardSystemTrait::load_elf(s, data).map(|_| ())
-                }
-            }
-        }
+        self.board = Self::create(&self.name)?;
+        self.board.load_firmware(data).map(|_| ())
     }
 
     pub fn step_one(&mut self) -> bool {
-        match self {
-            BoardSystem::Pico(s) => s.step_one().is_some(),
-            BoardSystem::XiaoRp2040(s) => s.step_one().is_some(),
-            BoardSystem::ArduinoUno(s) => BoardSystemTrait::step_one(s),
-        }
+        self.board.step_one()
     }
 
     pub fn step_batch(&mut self, n: u32) -> u32 {
@@ -108,123 +79,64 @@ impl BoardSystem {
 
     pub fn run_slice(&mut self, max_ticks: u64) {
         let limit = essiun_core::time::Tick(self.current_tick() + max_ticks);
-        match self {
-            BoardSystem::Pico(s) => s.run_until(limit),
-            BoardSystem::XiaoRp2040(s) => s.run_until(limit),
-            BoardSystem::ArduinoUno(s) => BoardSystemTrait::run_until(s, limit),
-        }
+        self.board.run_until(limit);
     }
 
     pub fn is_halted(&self) -> bool {
-        match self {
-            BoardSystem::Pico(s) => s.is_halted(),
-            BoardSystem::XiaoRp2040(s) => s.is_halted(),
-            BoardSystem::ArduinoUno(s) => BoardSystemTrait::is_halted(s),
-        }
+        self.board.is_halted()
     }
 
     pub fn halt_reason(&self) -> Option<String> {
-        match self {
-            BoardSystem::Pico(s) => s.halt_reason().map(|s| s.to_owned()),
-            BoardSystem::XiaoRp2040(s) => s.halt_reason().map(|s| s.to_owned()),
-            BoardSystem::ArduinoUno(s) => BoardSystemTrait::halt_reason(s).map(|s| s.to_owned()),
-        }
+        self.board.halt_reason().map(|s| s.to_owned())
     }
 
     pub fn current_tick(&self) -> u64 {
-        match self {
-            BoardSystem::Pico(s) => s.soc().current_tick.0,
-            BoardSystem::XiaoRp2040(s) => s.soc().current_tick.0,
-            BoardSystem::ArduinoUno(s) => BoardSystemTrait::current_tick(s).0,
-        }
+        self.board.current_tick().0
     }
 
     pub fn sys_clk_hz(&self) -> u64 {
-        match self {
-            BoardSystem::Pico(_) | BoardSystem::XiaoRp2040(_) => 125_000_000,
-            BoardSystem::ArduinoUno(_) => 16_000_000,
-        }
+        self.board.sys_clk_hz()
     }
 
     pub fn drain_uart0_tx(&mut self) -> Vec<u8> {
-        match self {
-            BoardSystem::Pico(s) => s.soc_mut().uart0.drain_tx(),
-            BoardSystem::XiaoRp2040(s) => s.soc_mut().uart0.drain_tx(),
-            BoardSystem::ArduinoUno(s) => BoardSystemTrait::drain_uart_tx(s, 0),
-        }
+        self.board.drain_uart_tx(0)
     }
 
     pub fn push_uart0_rx(&mut self, byte: u8) {
-        use essiun_core::board::BoardControl;
-        match self {
-            BoardSystem::Pico(s) => s.push_uart_rx(0, byte),
-            BoardSystem::XiaoRp2040(s) => s.push_uart_rx(0, byte),
-            BoardSystem::ArduinoUno(s) => s.push_uart_rx(0, byte),
-        }
+        self.board.push_uart_rx(0, byte);
     }
 
     pub fn led_on(&self) -> Option<bool> {
-        match self {
-            BoardSystem::Pico(s) => Some(s.led_on()),
-            BoardSystem::XiaoRp2040(_) => None,
-            BoardSystem::ArduinoUno(s) => Some(s.led_on()),
+        match self.board.led_states() {
+            LedStates::Single { on } => Some(on),
+            _ => None,
         }
     }
 
     pub fn led_rgb(&self) -> Option<(bool, bool, bool)> {
-        match self {
-            BoardSystem::Pico(_) => None,
-            BoardSystem::XiaoRp2040(s) => Some((s.led_red_on(), s.led_green_on(), s.led_blue_on())),
-            BoardSystem::ArduinoUno(_) => None,
+        match self.board.led_states() {
+            LedStates::Rgb { red, green, blue } => Some((red, green, blue)),
+            _ => None,
         }
     }
 
     pub fn debug_summary(&self) -> String {
-        match self {
-            BoardSystem::Pico(s) => s.soc().debug_summary(),
-            BoardSystem::XiaoRp2040(s) => s.soc().debug_summary(),
-            BoardSystem::ArduinoUno(s) => BoardSystemTrait::debug_summary(s),
-        }
+        self.board.debug_summary()
     }
 
     pub fn profile_json(&self) -> String {
-        match self {
-            BoardSystem::Pico(s) => s.soc().profile.to_json(),
-            BoardSystem::XiaoRp2040(s) => s.soc().profile.to_json(),
-            BoardSystem::ArduinoUno(s) => BoardSystemTrait::profile_json(s),
-        }
+        self.board.profile_json()
     }
-}
 
-/// Load Intel HEX data into AVR flash.
-fn load_ihex_into(
-    sys: &mut essiun_atmega328p::system::Atmega328pSystem,
-    data: &[u8],
-) -> Result<(), String> {
-    let text =
-        std::str::from_utf8(data).map_err(|e| format!("HEX file is not valid UTF-8: {}", e))?;
-    let reader = ihex::Reader::new(text);
-    let mut base_addr: u32 = 0;
-
-    for result in reader {
-        let record = result.map_err(|e| format!("HEX parse error: {}", e))?;
-        match record {
-            ihex::Record::Data { offset, value } => {
-                let addr = base_addr + offset as u32;
-                sys.load_flash(addr as usize, &value);
-            }
-            ihex::Record::ExtendedLinearAddress(upper) => {
-                base_addr = (upper as u32) << 16;
-            }
-            ihex::Record::ExtendedSegmentAddress(segment) => {
-                base_addr = (segment as u32) << 4;
-            }
-            ihex::Record::EndOfFile => break,
-            _ => {}
-        }
+    /// RTT-capable memory access, if the board supports RTT polling.
+    pub fn rtt_memory(&mut self) -> Option<&mut dyn RttMemory> {
+        self.board.rtt_memory()
     }
-    sys.cpu.pc = 0;
-    Ok(())
+
+    /// Whether this board can host RTT (gates RTT state creation on load).
+    pub fn has_rtt(&self) -> bool {
+        self.rtt_capable
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -276,8 +188,8 @@ impl RttState {
     }
 
     /// Poll RTT and append decoded output to the buffer.
-    pub fn poll(&mut self, soc: &mut Rp2040System) {
-        if let Some((data, is_defmt)) = self.poller.poll(soc) {
+    pub fn poll(&mut self, mem: &mut dyn RttMemory) {
+        if let Some((data, is_defmt)) = self.poller.poll(mem) {
             self.is_defmt_active = is_defmt;
             if is_defmt && let Some(ref mut defmt) = self.defmt {
                 for line in defmt.decode(&data) {
@@ -316,7 +228,7 @@ mod tests {
 
     #[test]
     fn new_pico() {
-        let sys = BoardSystem::new("pico").unwrap();
+        let sys = WebSystem::new("pico").unwrap();
         assert!(!sys.is_halted());
         assert_eq!(sys.current_tick(), 0);
         assert_eq!(sys.led_on(), Some(false));
@@ -324,15 +236,16 @@ mod tests {
 
     #[test]
     fn new_xiao() {
-        let sys = BoardSystem::new("xiao-rp2040").unwrap();
+        let sys = WebSystem::new("xiao-rp2040").unwrap();
         assert!(!sys.is_halted());
         assert_eq!(sys.current_tick(), 0);
         assert_eq!(sys.led_on(), None);
+        assert!(sys.led_rgb().is_some());
     }
 
     #[test]
     fn new_arduino_uno() {
-        let sys = BoardSystem::new("arduino-uno").unwrap();
+        let sys = WebSystem::new("arduino-uno").unwrap();
         assert!(!sys.is_halted());
         assert_eq!(sys.current_tick(), 0);
         assert_eq!(sys.led_on(), Some(false));
@@ -340,57 +253,66 @@ mod tests {
     }
 
     #[test]
-    fn load_ihex_into_helper() {
-        // Minimal Intel HEX: 2 bytes at address 0x0000, then EOF
+    fn load_firmware_hex_arduino() {
+        // Minimal Intel HEX: 2 bytes at address 0x0000, then EOF.
+        // Routed through BoardSystem::load_firmware's auto-detection.
         let hex = b":020000000000FE\n:00000001FF\n";
-        let mut sys = essiun_atmega328p::system::Atmega328pSystem::new();
-        load_ihex_into(&mut sys, hex).unwrap();
+        let mut sys = WebSystem::new("arduino-uno").unwrap();
+        sys.load_elf(hex).unwrap();
     }
 
     #[test]
     fn unknown_board_error() {
-        let err = BoardSystem::new("unknown").err().expect("should be Err");
+        let err = WebSystem::new("unknown").err().expect("should be Err");
         assert!(err.contains("unknown board"));
     }
 
     #[test]
+    fn rtt_capability_by_board() {
+        let pico = WebSystem::new("pico").unwrap();
+        assert!(pico.has_rtt());
+        let uno = WebSystem::new("arduino-uno").unwrap();
+        assert!(!uno.has_rtt());
+    }
+
+    #[test]
     fn step_one_increments_tick() {
-        let mut sys = BoardSystem::new("pico").unwrap();
+        let mut sys = WebSystem::new("pico").unwrap();
         let result = sys.step_one();
         let _ = result;
     }
 
     #[test]
     fn run_slice_advances_tick() {
-        let mut sys = BoardSystem::new("pico").unwrap();
+        let mut sys = WebSystem::new("pico").unwrap();
         sys.run_slice(100);
         let _ = sys.current_tick();
     }
 
     #[test]
     fn run_slice_returns_led_state() {
-        let mut sys = BoardSystem::new("pico").unwrap();
+        let mut sys = WebSystem::new("pico").unwrap();
         sys.run_slice(10);
         assert!(sys.led_on().is_some());
     }
 
     #[test]
     fn step_batch_returns_count() {
-        let mut sys = BoardSystem::new("pico").unwrap();
+        let mut sys = WebSystem::new("pico").unwrap();
         let count = sys.step_batch(10);
         assert!(count <= 10);
     }
 
     #[test]
     fn drain_uart0_empty_initially() {
-        let mut sys = BoardSystem::new("pico").unwrap();
+        let mut sys = WebSystem::new("pico").unwrap();
         let tx = sys.drain_uart0_tx();
         assert!(tx.is_empty());
     }
 
     #[test]
     fn arduino_uno_drain_uart_empty() {
-        let mut sys = BoardSystem::new("arduino-uno").unwrap();
+        let mut sys = WebSystem::new("arduino-uno").unwrap();
         let tx = sys.drain_uart0_tx();
         assert!(tx.is_empty());
     }
@@ -426,7 +348,7 @@ mod tests {
     #[test]
     fn load_elf_blink() {
         let elf = require_elf!(BLINK_ELF);
-        let mut sys = BoardSystem::new("pico").unwrap();
+        let mut sys = WebSystem::new("pico").unwrap();
         sys.load_elf(elf).unwrap();
         assert!(!sys.is_halted());
         assert_eq!(sys.current_tick(), 0);
@@ -436,7 +358,7 @@ mod tests {
     #[test]
     fn load_elf_and_run_blink() {
         let elf = require_elf!(BLINK_ELF);
-        let mut sys = BoardSystem::new("pico").unwrap();
+        let mut sys = WebSystem::new("pico").unwrap();
         sys.load_elf(elf).unwrap();
         sys.step_batch(500);
         assert!(sys.current_tick() > 0);
@@ -447,7 +369,7 @@ mod tests {
     #[test]
     fn load_elf_uart_output() {
         let elf = require_elf!(DMA_UART_ELF);
-        let mut sys = BoardSystem::new("pico").unwrap();
+        let mut sys = WebSystem::new("pico").unwrap();
         sys.load_elf(elf).unwrap();
         sys.step_batch(50_000);
         let tx = sys.drain_uart0_tx();
@@ -463,7 +385,7 @@ mod tests {
     fn load_elf_resets_state() {
         let blink = require_elf!(BLINK_ELF);
         let uart = require_elf!(DMA_UART_ELF);
-        let mut sys = BoardSystem::new("pico").unwrap();
+        let mut sys = WebSystem::new("pico").unwrap();
         sys.load_elf(blink).unwrap();
         sys.step_batch(100);
         sys.load_elf(uart).unwrap();
@@ -475,7 +397,7 @@ mod tests {
 
     #[test]
     fn load_elf_invalid_data() {
-        let mut sys = BoardSystem::new("pico").unwrap();
+        let mut sys = WebSystem::new("pico").unwrap();
         let result = sys.load_elf(&[0xFF; 64]);
         assert!(result.is_err());
     }
@@ -483,7 +405,7 @@ mod tests {
     #[test]
     fn halt_reason_when_halted() {
         let elf = require_elf!(STORE42_ELF);
-        let mut sys = BoardSystem::new("pico").unwrap();
+        let mut sys = WebSystem::new("pico").unwrap();
         sys.load_elf(elf).unwrap();
         sys.step_batch(500);
         assert!(!sys.is_halted());
@@ -493,7 +415,7 @@ mod tests {
     #[test]
     fn step_batch_stops_on_halt() {
         let elf = require_elf!(STORE42_ELF);
-        let mut sys = BoardSystem::new("pico").unwrap();
+        let mut sys = WebSystem::new("pico").unwrap();
         sys.load_elf(elf).unwrap();
         let count = sys.step_batch(1_000);
         assert_eq!(
@@ -506,7 +428,7 @@ mod tests {
     #[ignore = "slow: 500ms blink delay requires ~140M steps, run with --release"]
     fn blink_toggle_led_toggles() {
         let elf = require_elf!(BLINK_TOGGLE_ELF);
-        let mut sys = BoardSystem::new("pico").unwrap();
+        let mut sys = WebSystem::new("pico").unwrap();
         sys.load_elf(elf).unwrap();
 
         sys.step_batch(500);
@@ -530,7 +452,7 @@ mod tests {
     #[test]
     fn debug_summary_contains_info() {
         let elf = require_elf!(BLINK_ELF);
-        let mut sys = BoardSystem::new("pico").unwrap();
+        let mut sys = WebSystem::new("pico").unwrap();
         sys.load_elf(elf).unwrap();
         sys.step_batch(10);
         let summary = sys.debug_summary();
