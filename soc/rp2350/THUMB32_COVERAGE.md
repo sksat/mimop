@@ -28,6 +28,13 @@ remaining work safely across parallel agents.
     unprivileged load/store — see the correction note). Byte ops fully
     covered; word/half keep the aligned-only imm domain pending the widen
     pass. LoadStoreImm 6,132,480 → 5,916,160. Total now **21,761,297**.
+  - −2,336,256: widened 15 specs to full raw imm12/imm8 domains (T3
+    positive imm12 family: LDR_W/STR_W/LDRH_W/STRH_W/LDRSH_W; T4
+    negative imm8 family: LDR_NEG_W/STR_NEG_W/LDRH_NEG_W/STRH_NEG_W/
+    LDRSH_NEG_W; LDRT family: LDRT/STRT/LDRHT/STRHT/LDRSHT). Setup uses
+    byte-wise writes; MockBus.peek_u16/u32 use peek() byte-slice (no
+    alignment check), so store property fns are fine as-is. Over-claim 0.
+    LoadStoreImm 5,916,160 → 3,579,904. Total now **19,425,041**.
 
 ## Decoder permissiveness policy (revised 2026-06)
 
