@@ -114,6 +114,14 @@ pub struct OperandDef {
 pub enum OperandKind {
     /// General-purpose register index, constrained to `[0, max]`.
     Register { max: u8 },
+    /// General-purpose register index in `[0, max]` **excluding** the
+    /// registers whose bits are set in `excluded_mask` (bit n = Rn).
+    /// Models non-contiguous architectural domains, e.g. ARM T32
+    /// "{R0..R12, LR}" (SP/PC excluded) = `{ max: 14, excluded_mask:
+    /// 1 << 13 }`, or AVR's pointer-aliasing exclusions (R30/R31 = Z).
+    /// Both the matcher's domain check and the proptest generator
+    /// honour the exclusion.
+    RegisterExcluding { max: u8, excluded_mask: u32 },
     /// Immediate value, constrained to `[min, max]`.
     Immediate { min: u64, max: u64 },
     /// Flag bit (0 or 1). Stored as `u64` in the runtime operand vector.

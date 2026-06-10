@@ -170,6 +170,45 @@ pub fn validate<S>(spec: &InstructionSpec<S>) -> Vec<ValidationError> {
                     );
                 }
             }
+            OperandKind::RegisterExcluding { max, excluded_mask } => {
+                if (max as u64) > max_repr {
+                    push(
+                        &mut errors,
+                        format!(
+                            "operand '{}' RegisterExcluding{{ max: {} }} exceeds \
+                             {}-bit field capacity {}",
+                            def.name, max, total_width, max_repr
+                        ),
+                    );
+                }
+                // Exclusion bits above `max` are dead weight (likely a typo).
+                let in_range_mask = if max >= 31 {
+                    u32::MAX
+                } else {
+                    (1u32 << (max + 1)) - 1
+                };
+                if excluded_mask & !in_range_mask != 0 {
+                    push(
+                        &mut errors,
+                        format!(
+                            "operand '{}' RegisterExcluding excluded_mask {:#x} has bits \
+                             above max {}",
+                            def.name, excluded_mask, max
+                        ),
+                    );
+                }
+                // The domain must not be empty.
+                if excluded_mask & in_range_mask == in_range_mask {
+                    push(
+                        &mut errors,
+                        format!(
+                            "operand '{}' RegisterExcluding excludes every register in \
+                             0..={} (empty domain)",
+                            def.name, max
+                        ),
+                    );
+                }
+            }
             OperandKind::Immediate { min, max } => {
                 if min > max {
                     push(

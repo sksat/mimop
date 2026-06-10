@@ -289,6 +289,9 @@ fn operand_values_in_domain(operands: &[OperandDef], values: &[u64]) -> bool {
         };
         let ok = match def.kind {
             OperandKind::Register { max } => *value <= max as u64,
+            OperandKind::RegisterExcluding { max, excluded_mask } => {
+                *value <= max as u64 && (excluded_mask >> *value) & 1 == 0
+            }
             OperandKind::Immediate { min, max } => *value >= min && *value <= max,
             OperandKind::Flag => *value <= 1,
         };
@@ -680,6 +683,9 @@ fn extract_baked_value(base: u32, bits: &[BitRange]) -> u64 {
 fn operand_range_contains(kind: &OperandKind, value: u64) -> bool {
     match kind {
         OperandKind::Register { max } => value <= *max as u64,
+        OperandKind::RegisterExcluding { max, excluded_mask } => {
+            value <= *max as u64 && (excluded_mask >> value) & 1 == 0
+        }
         OperandKind::Immediate { min, max } => value >= *min && value <= *max,
         OperandKind::Flag => value <= 1,
     }
@@ -955,8 +961,12 @@ fn verify_register_narrowing<S: 'static>(
             spec_name: spec.name,
             message: format!("RegisterDomainNarrowing references unknown operand {operand:?}"),
         })?;
-    let max = match def.kind {
-        OperandKind::Register { max } => max as u64,
+    // `excluded` participates in the narrowing test: a RegisterExcluding
+    // domain with max == field capacity but a non-empty exclusion mask is
+    // still a genuine narrowing.
+    let (max, excluded) = match def.kind {
+        OperandKind::Register { max } => (max as u64, 0u32),
+        OperandKind::RegisterExcluding { max, excluded_mask } => (max as u64, excluded_mask),
         ref other => {
             return Err(AnnotationError {
                 spec_name: spec.name,
@@ -972,7 +982,7 @@ fn verify_register_narrowing<S: 'static>(
             "RegisterDomainNarrowing on {operand:?} but operand has no encoding field"
         ),
     })?;
-    if max >= field_max {
+    if max >= field_max && excluded == 0 {
         return Err(AnnotationError {
             spec_name: spec.name,
             message: format!(
@@ -1172,6 +1182,69 @@ mod tests {
             execute: dummy_execute,
             properties: &[],
         }
+    }
+
+    /// `RegisterExcluding` domain semantics: in-range and not excluded.
+    /// {0..12, 14} (SP=13 excluded) is the canonical ARM T32 use.
+    #[test]
+    fn register_excluding_domain() {
+        let kind = OperandKind::RegisterExcluding {
+            max: 14,
+            excluded_mask: 1 << 13,
+        };
+        assert!(operand_range_contains(&kind, 0));
+        assert!(operand_range_contains(&kind, 12));
+        assert!(!operand_range_contains(&kind, 13)); // SP excluded
+        assert!(operand_range_contains(&kind, 14)); // LR allowed
+        assert!(!operand_range_contains(&kind, 15)); // above max
+    }
+
+    /// The matcher must reject a word whose operand value falls in the
+    /// excluded set, exactly like an out-of-range value.
+    #[test]
+    fn match_word_rejects_excluded_register() {
+        static FIELDS: &[OperandField] = &[OperandField {
+            name: "Rd",
+            bits: &[BitRange { lsb: 0, width: 4 }],
+        }];
+        static OPERANDS: &[OperandDef] = &[OperandDef {
+            name: "Rd",
+            kind: OperandKind::RegisterExcluding {
+                max: 14,
+                excluded_mask: 1 << 13,
+            },
+        }];
+        let spec = Box::leak(Box::new(make_spec("rex", 0xB000, FIELDS, OPERANDS)));
+        let specs = vec![match_entry(spec)];
+        assert!(match_word(0xB00C, &specs).is_some()); // Rd=12
+        assert!(match_word(0xB00D, &specs).is_none()); // Rd=13 excluded
+        assert!(match_word(0xB00E, &specs).is_some()); // Rd=14 (LR)
+        assert!(match_word(0xB00F, &specs).is_none()); // Rd=15 above max
+    }
+
+    /// `RegisterDomainNarrowing` annotation is truthful for a
+    /// `RegisterExcluding` domain whose max equals the field capacity
+    /// but which excludes at least one register.
+    #[test]
+    fn verify_register_narrowing_accepts_excluding_full_max() {
+        static FIELDS: &[OperandField] = &[OperandField {
+            name: "Rd",
+            bits: &[BitRange { lsb: 0, width: 4 }],
+        }];
+        static OPERANDS: &[OperandDef] = &[OperandDef {
+            name: "Rd",
+            kind: OperandKind::RegisterExcluding {
+                max: 15,
+                excluded_mask: 1 << 13,
+            },
+        }];
+        let spec = make_spec("rex", 0, FIELDS, OPERANDS);
+        let entry = MatchEntry {
+            spec: Box::leak(Box::new(spec)),
+            guard: None,
+            annotations: &[CoverageGapReason::RegisterDomainNarrowing { operand: "Rd" }],
+        };
+        assert!(verify_match_entry_annotations(&entry).is_ok());
     }
 
     /// `matches_any_prepared` must agree with `match_word(..).is_some()`

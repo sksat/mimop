@@ -301,6 +301,15 @@ where
 fn operand_strategy(kind: &OperandKind) -> BoxedStrategy<u64> {
     match *kind {
         OperandKind::Register { max } => (0u64..=(max as u64)).boxed(),
+        OperandKind::RegisterExcluding { max, excluded_mask } => {
+            // Enumerate the allowed registers so the generator never
+            // produces an excluded one (e.g. SP in an ARM "{R0..R12, LR}"
+            // domain). The spec_validator guarantees the set is non-empty.
+            let allowed: Vec<u64> = (0u64..=(max as u64))
+                .filter(|v| (excluded_mask >> *v) & 1 == 0)
+                .collect();
+            proptest::sample::select(allowed).boxed()
+        }
         OperandKind::Immediate { min, max } => (min..=max).boxed(),
         OperandKind::Flag => (0u64..=1u64).boxed(),
     }

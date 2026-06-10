@@ -7823,18 +7823,26 @@ const SDIV_FIELDS: &[OperandField] = &[
     },
 ];
 
+/// ARM T32 general-register domain: {R0..R12, LR}. SP (UNPREDICTABLE for
+/// SDIV/UDIV-style data ops) and PC (above max) excluded; LR is
+/// architecturally valid and included so the runner exercises it.
+const T32_REG_NO_SP: OperandKind = OperandKind::RegisterExcluding {
+    max: 14,
+    excluded_mask: 1 << 13,
+};
+
 const SDIV_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rd",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rn",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rm",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "init_Rn",
@@ -7854,20 +7862,22 @@ const SDIV_OPERANDS: &[OperandDef] = &[
 
 fn setup_sdiv_udiv(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     // Seed Rn first, Rm last so under Rn==Rm aliasing the value is well-defined.
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
-    state.reg.r[rn] = ops[3] as u32;
-    state.reg.r[rm] = ops[4] as u32;
+    // write_reg (not direct r[] indexing): the domain includes LR (r14),
+    // which lives outside the r[0..=12] array.
+    let rn = ops[1] as u8;
+    let rm = ops[2] as u8;
+    state.reg.write_reg(rn, ops[3] as u32);
+    state.reg.write_reg(rm, ops[4] as u32);
 }
 
 fn prop_sdiv_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
-    let n = pre.reg.r[rn] as i32;
-    let m = pre.reg.r[rm] as i32;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
+    let rm = ops[2] as u8;
+    let n = pre.reg.read_reg(rn) as i32;
+    let m = pre.reg.read_reg(rm) as i32;
     let expected = if m == 0 { 0 } else { n.wrapping_div(m) } as u32;
-    if post.reg.r[rd] == expected {
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -7877,13 +7887,13 @@ fn prop_sdiv_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), 
 }
 
 fn prop_udiv_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
-    let n = pre.reg.r[rn];
-    let m = pre.reg.r[rm];
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
+    let rm = ops[2] as u8;
+    let n = pre.reg.read_reg(rn);
+    let m = pre.reg.read_reg(rm);
     let expected = if m == 0 { 0 } else { n / m };
-    if post.reg.r[rd] == expected {
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -7897,12 +7907,12 @@ fn prop_div_rn_unchanged_unless_aliased(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     if rd == rn {
         return Ok(());
     }
-    if post.reg.r[rn] == pre.reg.r[rn] {
+    if post.reg.read_reg(rn) == pre.reg.read_reg(rn) {
         Ok(())
     } else {
         Err(PropFailure::new("SDIV/UDIV must not modify Rn (Rd != Rn)"))
@@ -7914,12 +7924,12 @@ fn prop_div_rm_unchanged_unless_aliased(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rm = ops[2] as usize;
+    let rd = ops[0] as u8;
+    let rm = ops[2] as u8;
     if rd == rm {
         return Ok(());
     }
-    if post.reg.r[rm] == pre.reg.r[rm] {
+    if post.reg.read_reg(rm) == pre.reg.read_reg(rm) {
         Ok(())
     } else {
         Err(PropFailure::new("SDIV/UDIV must not modify Rm (Rd != Rm)"))

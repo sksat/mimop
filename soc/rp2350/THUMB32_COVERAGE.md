@@ -42,6 +42,19 @@ remaining work safely across parallel agents.
     **19,208,977**. (Note: the executing agent's worktree was created
     from a stale base — its isa_spec diff was salvaged via 3-way apply
     and re-verified on main; lesson recorded under Fan-out safety.)
+  - −1,094: **register-domain (LR) widen PoC** — added
+    `OperandKind::RegisterExcluding { max, excluded_mask }` to core
+    (matcher domain check, validator, annotation verifier, proptest
+    generator all honour the exclusion; smart-friend-reviewed design)
+    and widened SDIV/UDIV Rd/Rn/Rm to the ARM T32 general domain
+    `{R0..R12, LR}` (`T32_REG_NO_SP`, SP/PC excluded). Setups/props for
+    widened specs must use `reg.read_reg/write_reg` (NOT `reg.r[..]`
+    indexing — r14 lives outside the 13-entry array). Sdiv/Udiv 1,899 →
+    1,352 each (−547 = 14³−13³, exact). Total now **19,207,883**.
+    Next: roll the accessor refactor + `T32_REG_NO_SP` across the
+    remaining families (small ops → DataProcReg → DataProcImm →
+    LoadStore last, per smart-friend's order); estimated ≈ −4.8M when
+    complete.
 
 ## Decoder permissiveness policy (revised 2026-06)
 
