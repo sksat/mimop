@@ -111,18 +111,15 @@ const ADD_HIGH_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const ADD_REG_HIGH: InstructionSpec<CpuState> = InstructionSpec {
-    name: "ADD (high register)",
-    encoding: Encoding {
-        base: 0x0000_4400,
-        width: 2,
-        operand_fields: HIGH_REG_FIELDS,
-    },
-    operands: HIGH_REG_OPERANDS,
-    setup: setup_reg2,
-    execute: execute_thumb16,
-    properties: ADD_HIGH_PROPERTIES,
-};
+thumb16_spec!(
+    ADD_REG_HIGH,
+    "ADD (high register)",
+    0x0000_4400,
+    HIGH_REG_FIELDS,
+    HIGH_REG_OPERANDS,
+    setup_reg2,
+    ADD_HIGH_PROPERTIES
+);
 
 fn prop_cmp_high_flag_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
     let rn = ops[0] as usize;
@@ -201,18 +198,15 @@ const CMP_HIGH_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const CMP_REG_HIGH: InstructionSpec<CpuState> = InstructionSpec {
-    name: "CMP (high register)",
-    encoding: Encoding {
-        base: 0x0000_4500,
-        width: 2,
-        operand_fields: HIGH_REG_FIELDS,
-    },
-    operands: HIGH_REG_OPERANDS,
-    setup: setup_reg2,
-    execute: execute_thumb16,
-    properties: CMP_HIGH_PROPERTIES,
-};
+thumb16_spec!(
+    CMP_REG_HIGH,
+    "CMP (high register)",
+    0x0000_4500,
+    HIGH_REG_FIELDS,
+    HIGH_REG_OPERANDS,
+    setup_reg2,
+    CMP_HIGH_PROPERTIES
+);
 
 fn prop_mov_high_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
     let rd = ops[0] as usize;
@@ -255,18 +249,15 @@ const MOV_HIGH_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const MOV_REG_HIGH: InstructionSpec<CpuState> = InstructionSpec {
-    name: "MOV (high register)",
-    encoding: Encoding {
-        base: 0x0000_4600,
-        width: 2,
-        operand_fields: HIGH_REG_FIELDS,
-    },
-    operands: HIGH_REG_OPERANDS,
-    setup: setup_reg2,
-    execute: execute_thumb16,
-    properties: MOV_HIGH_PROPERTIES,
-};
+thumb16_spec!(
+    MOV_REG_HIGH,
+    "MOV (high register)",
+    0x0000_4600,
+    HIGH_REG_FIELDS,
+    HIGH_REG_OPERANDS,
+    setup_reg2,
+    MOV_HIGH_PROPERTIES
+);
 
 /// Matcher wiring for this family. Co-located with the spec consts so a
 /// new spec without a `MatchEntry` is visible in the same diff (S-D1;

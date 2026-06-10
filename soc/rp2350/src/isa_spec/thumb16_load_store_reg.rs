@@ -216,18 +216,15 @@ const LDR_REG_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const LDR_REG: InstructionSpec<CpuState> = InstructionSpec {
-    name: "LDR (Thumb-16, register)",
-    encoding: Encoding {
-        base: 0x0000_5800,
-        width: 2,
-        operand_fields: LDST_REG_FIELDS,
-    },
-    operands: LDST_REG_OPERANDS_LOAD,
-    setup: setup_ldr_reg,
-    execute: execute_thumb16,
-    properties: LDR_REG_PROPERTIES,
-};
+thumb16_spec!(
+    LDR_REG,
+    "LDR (Thumb-16, register)",
+    0x0000_5800,
+    LDST_REG_FIELDS,
+    LDST_REG_OPERANDS_LOAD,
+    setup_ldr_reg,
+    LDR_REG_PROPERTIES
+);
 
 // ===== STR_REG =====
 
@@ -302,18 +299,15 @@ pub const STR_REG_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
     check: prop_str_reg_mem_written,
 }];
 
-pub const STR_REG: InstructionSpec<CpuState> = InstructionSpec {
-    name: "STR (Thumb-16, register)",
-    encoding: Encoding {
-        base: 0x0000_5000,
-        width: 2,
-        operand_fields: LDST_REG_FIELDS,
-    },
-    operands: LDST_REG_OPERANDS_STORE,
-    setup: setup_str_reg,
-    execute: execute_thumb16,
-    properties: STR_REG_PROPERTIES,
-};
+thumb16_spec!(
+    STR_REG,
+    "STR (Thumb-16, register)",
+    0x0000_5000,
+    LDST_REG_FIELDS,
+    LDST_REG_OPERANDS_STORE,
+    setup_str_reg,
+    STR_REG_PROPERTIES
+);
 
 // ===== LDRH_REG =====
 
@@ -371,18 +365,15 @@ const LDRH_REG_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const LDRH_REG: InstructionSpec<CpuState> = InstructionSpec {
-    name: "LDRH (Thumb-16, register)",
-    encoding: Encoding {
-        base: 0x0000_5A00,
-        width: 2,
-        operand_fields: LDST_REG_FIELDS,
-    },
-    operands: LDST_REG_OPERANDS_LOAD,
-    setup: setup_ldrh_reg,
-    execute: execute_thumb16,
-    properties: LDRH_REG_PROPERTIES,
-};
+thumb16_spec!(
+    LDRH_REG,
+    "LDRH (Thumb-16, register)",
+    0x0000_5A00,
+    LDST_REG_FIELDS,
+    LDST_REG_OPERANDS_LOAD,
+    setup_ldrh_reg,
+    LDRH_REG_PROPERTIES
+);
 
 // ===== STRH_REG =====
 
@@ -458,18 +449,15 @@ pub const STRH_REG_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
     check: prop_strh_reg_mem_written,
 }];
 
-pub const STRH_REG: InstructionSpec<CpuState> = InstructionSpec {
-    name: "STRH (Thumb-16, register)",
-    encoding: Encoding {
-        base: 0x0000_5200,
-        width: 2,
-        operand_fields: LDST_REG_FIELDS,
-    },
-    operands: LDST_REG_OPERANDS_STORE,
-    setup: setup_strh_reg,
-    execute: execute_thumb16,
-    properties: STRH_REG_PROPERTIES,
-};
+thumb16_spec!(
+    STRH_REG,
+    "STRH (Thumb-16, register)",
+    0x0000_5200,
+    LDST_REG_FIELDS,
+    LDST_REG_OPERANDS_STORE,
+    setup_strh_reg,
+    STRH_REG_PROPERTIES
+);
 
 // ===== LDRB_REG =====
 
@@ -525,18 +513,15 @@ const LDRB_REG_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const LDRB_REG: InstructionSpec<CpuState> = InstructionSpec {
-    name: "LDRB (Thumb-16, register)",
-    encoding: Encoding {
-        base: 0x0000_5C00,
-        width: 2,
-        operand_fields: LDST_REG_FIELDS,
-    },
-    operands: LDST_REG_OPERANDS_LOAD,
-    setup: setup_ldrb_reg,
-    execute: execute_thumb16,
-    properties: LDRB_REG_PROPERTIES,
-};
+thumb16_spec!(
+    LDRB_REG,
+    "LDRB (Thumb-16, register)",
+    0x0000_5C00,
+    LDST_REG_FIELDS,
+    LDST_REG_OPERANDS_LOAD,
+    setup_ldrb_reg,
+    LDRB_REG_PROPERTIES
+);
 
 // ===== STRB_REG =====
 
@@ -610,18 +595,15 @@ pub const STRB_REG_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
     check: prop_strb_reg_mem_written,
 }];
 
-pub const STRB_REG: InstructionSpec<CpuState> = InstructionSpec {
-    name: "STRB (Thumb-16, register)",
-    encoding: Encoding {
-        base: 0x0000_5400,
-        width: 2,
-        operand_fields: LDST_REG_FIELDS,
-    },
-    operands: LDST_REG_OPERANDS_STORE,
-    setup: setup_strb_reg,
-    execute: execute_thumb16,
-    properties: STRB_REG_PROPERTIES,
-};
+thumb16_spec!(
+    STRB_REG,
+    "STRB (Thumb-16, register)",
+    0x0000_5400,
+    LDST_REG_FIELDS,
+    LDST_REG_OPERANDS_STORE,
+    setup_strb_reg,
+    STRB_REG_PROPERTIES
+);
 
 // ===== LDRSB_REG =====
 
@@ -677,18 +659,15 @@ const LDRSB_REG_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const LDRSB_REG: InstructionSpec<CpuState> = InstructionSpec {
-    name: "LDRSB (Thumb-16, register)",
-    encoding: Encoding {
-        base: 0x0000_5600,
-        width: 2,
-        operand_fields: LDST_REG_FIELDS,
-    },
-    operands: LDST_REG_OPERANDS_LOAD,
-    setup: setup_ldrsb_reg,
-    execute: execute_thumb16,
-    properties: LDRSB_REG_PROPERTIES,
-};
+thumb16_spec!(
+    LDRSB_REG,
+    "LDRSB (Thumb-16, register)",
+    0x0000_5600,
+    LDST_REG_FIELDS,
+    LDST_REG_OPERANDS_LOAD,
+    setup_ldrsb_reg,
+    LDRSB_REG_PROPERTIES
+);
 
 // ===== LDRSH_REG =====
 
@@ -746,18 +725,15 @@ const LDRSH_REG_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const LDRSH_REG: InstructionSpec<CpuState> = InstructionSpec {
-    name: "LDRSH (Thumb-16, register)",
-    encoding: Encoding {
-        base: 0x0000_5E00,
-        width: 2,
-        operand_fields: LDST_REG_FIELDS,
-    },
-    operands: LDST_REG_OPERANDS_LOAD,
-    setup: setup_ldrsh_reg,
-    execute: execute_thumb16,
-    properties: LDRSH_REG_PROPERTIES,
-};
+thumb16_spec!(
+    LDRSH_REG,
+    "LDRSH (Thumb-16, register)",
+    0x0000_5E00,
+    LDST_REG_FIELDS,
+    LDST_REG_OPERANDS_LOAD,
+    setup_ldrsh_reg,
+    LDRSH_REG_PROPERTIES
+);
 
 /// Matcher wiring for this family. Co-located with the spec consts so a
 /// new spec without a `MatchEntry` is visible in the same diff (S-D1;

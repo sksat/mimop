@@ -427,6 +427,31 @@ fn execute_thumb16(state: &mut CpuState, bus: &mut MockBus) {
     execute_one(state, bus, &()).expect("execute_one should succeed on well-formed Thumb-16");
 }
 
+/// Fold the standard Thumb-16 `InstructionSpec` literal into one line.
+///
+/// Mirrors the rp2040 `reg2_spec!`/`reg3_spec!` precedent but takes the
+/// setup fn as a parameter so every width-2 / `execute_thumb16` spec can
+/// use it. Display name, base, FIELDS/OPERANDS/PROPERTIES consts and the
+/// setup fn are passed through unchanged, so the generated spec is
+/// field-for-field identical to the literal it replaces.
+macro_rules! thumb16_spec {
+    ($name:ident, $display:expr, $base:expr, $fields:ident, $operands:ident, $setup:ident, $properties:ident) => {
+        pub const $name: InstructionSpec<CpuState> = InstructionSpec {
+            name: $display,
+            encoding: Encoding {
+                base: $base,
+                width: 2,
+                operand_fields: $fields,
+            },
+            operands: $operands,
+            setup: $setup,
+            execute: execute_thumb16,
+            properties: $properties,
+        };
+    };
+}
+pub(super) use thumb16_spec;
+
 /// Matcher wiring for this family. Co-located with the spec consts so a
 /// new spec without a `MatchEntry` is visible in the same diff (S-D1;
 /// a missing wiring once hid a 2.06M-word decoder-only gap).

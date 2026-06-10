@@ -224,18 +224,15 @@ fn setup_nop_reserved(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     state.reg.apsr.v = ops[4] != 0;
 }
 
-pub const NOP_RESERVED: InstructionSpec<CpuState> = InstructionSpec {
-    name: "NOP-equivalent reserved hint (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_BF00,
-        width: 2,
-        operand_fields: NOP_RESERVED_FIELDS,
-    },
-    operands: NOP_RESERVED_OPERANDS,
-    setup: setup_nop_reserved,
-    execute: execute_thumb16,
-    properties: NOP_LIKE_PROPERTIES,
-};
+thumb16_spec!(
+    NOP_RESERVED,
+    "NOP-equivalent reserved hint (Thumb-16)",
+    0x0000_BF00,
+    NOP_RESERVED_FIELDS,
+    NOP_RESERVED_OPERANDS,
+    setup_nop_reserved,
+    NOP_LIKE_PROPERTIES
+);
 
 pub const YIELD: InstructionSpec<CpuState> = InstructionSpec {
     name: "YIELD (Thumb-16)",

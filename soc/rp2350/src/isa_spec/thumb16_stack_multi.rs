@@ -243,18 +243,15 @@ pub const PUSH_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
     check: prop_push_bus,
 }];
 
-pub const PUSH: InstructionSpec<CpuState> = InstructionSpec {
-    name: "PUSH (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_B400,
-        width: 2,
-        operand_fields: PUSHPOP_FIELDS,
-    },
-    operands: PUSH_OPERANDS,
-    setup: setup_push,
-    execute: execute_thumb16,
-    properties: PUSH_PROPERTIES,
-};
+thumb16_spec!(
+    PUSH,
+    "PUSH (Thumb-16)",
+    0x0000_B400,
+    PUSHPOP_FIELDS,
+    PUSH_OPERANDS,
+    setup_push,
+    PUSH_PROPERTIES
+);
 
 const PUSH_LR_PROPERTIES: &[Property<CpuState>] = &[
     Property {
@@ -300,18 +297,15 @@ pub const PUSH_LR_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
     check: prop_push_lr_bus,
 }];
 
-pub const PUSH_LR: InstructionSpec<CpuState> = InstructionSpec {
-    name: "PUSH (Thumb-16, with LR)",
-    encoding: Encoding {
-        base: 0x0000_B500,
-        width: 2,
-        operand_fields: PUSHPOP_FIELDS,
-    },
-    operands: PUSH_LR_OPERANDS,
-    setup: setup_push_lr,
-    execute: execute_thumb16,
-    properties: PUSH_LR_PROPERTIES,
-};
+thumb16_spec!(
+    PUSH_LR,
+    "PUSH (Thumb-16, with LR)",
+    0x0000_B500,
+    PUSHPOP_FIELDS,
+    PUSH_LR_OPERANDS,
+    setup_push_lr,
+    PUSH_LR_PROPERTIES
+);
 
 // ===== POP / POP_PC =====
 
@@ -465,18 +459,15 @@ const POP_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const POP: InstructionSpec<CpuState> = InstructionSpec {
-    name: "POP (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_BC00,
-        width: 2,
-        operand_fields: PUSHPOP_FIELDS,
-    },
-    operands: POP_OPERANDS,
-    setup: setup_pop,
-    execute: execute_thumb16,
-    properties: POP_PROPERTIES,
-};
+thumb16_spec!(
+    POP,
+    "POP (Thumb-16)",
+    0x0000_BC00,
+    PUSHPOP_FIELDS,
+    POP_OPERANDS,
+    setup_pop,
+    POP_PROPERTIES
+);
 
 fn prop_pop_pc_target(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
     let list = ops[PUSHPOP_OP_LIST] as u8;
@@ -537,18 +528,15 @@ const POP_PC_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const POP_PC: InstructionSpec<CpuState> = InstructionSpec {
-    name: "POP (Thumb-16, with PC)",
-    encoding: Encoding {
-        base: 0x0000_BD00,
-        width: 2,
-        operand_fields: PUSHPOP_FIELDS,
-    },
-    operands: POP_PC_OPERANDS,
-    setup: setup_pop,
-    execute: execute_thumb16,
-    properties: POP_PC_PROPERTIES,
-};
+thumb16_spec!(
+    POP_PC,
+    "POP (Thumb-16, with PC)",
+    0x0000_BD00,
+    PUSHPOP_FIELDS,
+    POP_PC_OPERANDS,
+    setup_pop,
+    POP_PC_PROPERTIES
+);
 // ---------------------------------------------------------------------------
 // Phase S-2 Step 67 — Thumb-16 LDM / STM (load/store multiple)
 // ---------------------------------------------------------------------------
@@ -717,18 +705,15 @@ const LDM_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const LDM: InstructionSpec<CpuState> = InstructionSpec {
-    name: "LDM Rn!, list (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_C800,
-        width: 2,
-        operand_fields: LDST_M_FIELDS,
-    },
-    operands: LDST_M_OPERANDS,
-    setup: setup_ldm,
-    execute: execute_thumb16,
-    properties: LDM_PROPERTIES,
-};
+thumb16_spec!(
+    LDM,
+    "LDM Rn!, list (Thumb-16)",
+    0x0000_C800,
+    LDST_M_FIELDS,
+    LDST_M_OPERANDS,
+    setup_ldm,
+    LDM_PROPERTIES
+);
 
 // ===== STM =====
 
@@ -845,18 +830,15 @@ pub const STM_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
     check: prop_stm_bus,
 }];
 
-pub const STM: InstructionSpec<CpuState> = InstructionSpec {
-    name: "STM Rn!, list (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_C000,
-        width: 2,
-        operand_fields: LDST_M_FIELDS,
-    },
-    operands: LDST_M_OPERANDS,
-    setup: setup_stm,
-    execute: execute_thumb16,
-    properties: STM_PROPERTIES,
-};
+thumb16_spec!(
+    STM,
+    "STM Rn!, list (Thumb-16)",
+    0x0000_C000,
+    LDST_M_FIELDS,
+    LDST_M_OPERANDS,
+    setup_stm,
+    STM_PROPERTIES
+);
 
 /// Matcher wiring for this family. Co-located with the spec consts so a
 /// new spec without a `MatchEntry` is visible in the same diff (S-D1;

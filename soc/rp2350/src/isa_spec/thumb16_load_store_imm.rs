@@ -356,18 +356,15 @@ const LDR_LITERAL_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const LDR_LITERAL: InstructionSpec<CpuState> = InstructionSpec {
-    name: "LDR (Thumb-16, literal)",
-    encoding: Encoding {
-        base: 0x0000_4800,
-        width: 2,
-        operand_fields: LDR_PC_SP_FIELDS,
-    },
-    operands: LDR_PC_SP_OPERANDS,
-    setup: setup_ldr_literal,
-    execute: execute_thumb16,
-    properties: LDR_LITERAL_PROPERTIES,
-};
+thumb16_spec!(
+    LDR_LITERAL,
+    "LDR (Thumb-16, literal)",
+    0x0000_4800,
+    LDR_PC_SP_FIELDS,
+    LDR_PC_SP_OPERANDS,
+    setup_ldr_literal,
+    LDR_LITERAL_PROPERTIES
+);
 
 // ===== LDR_SP_IMM8 =====
 
@@ -436,18 +433,15 @@ const LDR_SP_IMM8_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const LDR_SP_IMM8: InstructionSpec<CpuState> = InstructionSpec {
-    name: "LDR (Thumb-16, SP+imm8)",
-    encoding: Encoding {
-        base: 0x0000_9800,
-        width: 2,
-        operand_fields: LDR_PC_SP_FIELDS,
-    },
-    operands: LDR_PC_SP_OPERANDS,
-    setup: setup_ldr_sp_imm8,
-    execute: execute_thumb16,
-    properties: LDR_SP_IMM8_PROPERTIES,
-};
+thumb16_spec!(
+    LDR_SP_IMM8,
+    "LDR (Thumb-16, SP+imm8)",
+    0x0000_9800,
+    LDR_PC_SP_FIELDS,
+    LDR_PC_SP_OPERANDS,
+    setup_ldr_sp_imm8,
+    LDR_SP_IMM8_PROPERTIES
+);
 // ---------------------------------------------------------------------------
 // Phase S-2 Step 73 — Thumb-16 byte/halfword load/store immediate (4 specs)
 // ---------------------------------------------------------------------------
@@ -576,18 +570,15 @@ const LDRB_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const LDRB_IMM5: InstructionSpec<CpuState> = InstructionSpec {
-    name: "LDRB (Thumb-16, imm5)",
-    encoding: Encoding {
-        base: 0x0000_7800,
-        width: 2,
-        operand_fields: LDST_BH_IMM5_FIELDS,
-    },
-    operands: LDRB_IMM5_OPERANDS,
-    setup: setup_ldrb_imm5,
-    execute: execute_thumb16,
-    properties: LDRB_IMM5_PROPERTIES,
-};
+thumb16_spec!(
+    LDRB_IMM5,
+    "LDRB (Thumb-16, imm5)",
+    0x0000_7800,
+    LDST_BH_IMM5_FIELDS,
+    LDRB_IMM5_OPERANDS,
+    setup_ldrb_imm5,
+    LDRB_IMM5_PROPERTIES
+);
 
 // ===== STRB Rt, [Rn, #imm5] =====
 
@@ -678,18 +669,15 @@ pub const STRB_IMM5_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
     check: prop_strb_mem_written,
 }];
 
-pub const STRB_IMM5: InstructionSpec<CpuState> = InstructionSpec {
-    name: "STRB (Thumb-16, imm5)",
-    encoding: Encoding {
-        base: 0x0000_7000,
-        width: 2,
-        operand_fields: LDST_BH_IMM5_FIELDS,
-    },
-    operands: STRB_IMM5_OPERANDS,
-    setup: setup_strb_imm5,
-    execute: execute_thumb16,
-    properties: STRB_IMM5_PROPERTIES,
-};
+thumb16_spec!(
+    STRB_IMM5,
+    "STRB (Thumb-16, imm5)",
+    0x0000_7000,
+    LDST_BH_IMM5_FIELDS,
+    STRB_IMM5_OPERANDS,
+    setup_strb_imm5,
+    STRB_IMM5_PROPERTIES
+);
 
 // ===== LDRH Rt, [Rn, #imm5] =====
 
@@ -764,18 +752,15 @@ const LDRH_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const LDRH_IMM5: InstructionSpec<CpuState> = InstructionSpec {
-    name: "LDRH (Thumb-16, imm5)",
-    encoding: Encoding {
-        base: 0x0000_8800,
-        width: 2,
-        operand_fields: LDST_BH_IMM5_FIELDS,
-    },
-    operands: LDRH_IMM5_OPERANDS,
-    setup: setup_ldrh_imm5,
-    execute: execute_thumb16,
-    properties: LDRH_IMM5_PROPERTIES,
-};
+thumb16_spec!(
+    LDRH_IMM5,
+    "LDRH (Thumb-16, imm5)",
+    0x0000_8800,
+    LDST_BH_IMM5_FIELDS,
+    LDRH_IMM5_OPERANDS,
+    setup_ldrh_imm5,
+    LDRH_IMM5_PROPERTIES
+);
 
 // ===== STRH Rt, [Rn, #imm5] =====
 
@@ -866,18 +851,15 @@ pub const STRH_IMM5_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
     check: prop_strh_mem_written,
 }];
 
-pub const STRH_IMM5: InstructionSpec<CpuState> = InstructionSpec {
-    name: "STRH (Thumb-16, imm5)",
-    encoding: Encoding {
-        base: 0x0000_8000,
-        width: 2,
-        operand_fields: LDST_BH_IMM5_FIELDS,
-    },
-    operands: STRH_IMM5_OPERANDS,
-    setup: setup_strh_imm5,
-    execute: execute_thumb16,
-    properties: STRH_IMM5_PROPERTIES,
-};
+thumb16_spec!(
+    STRH_IMM5,
+    "STRH (Thumb-16, imm5)",
+    0x0000_8000,
+    LDST_BH_IMM5_FIELDS,
+    STRH_IMM5_OPERANDS,
+    setup_strh_imm5,
+    STRH_IMM5_PROPERTIES
+);
 
 /// Matcher wiring for this family. Co-located with the spec consts so a
 /// new spec without a `MatchEntry` is visible in the same diff (S-D1;

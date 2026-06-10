@@ -92,18 +92,15 @@ const SXTH_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const SXTH: InstructionSpec<CpuState> = InstructionSpec {
-    name: "SXTH Rd, Rm (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_B200,
-        width: 2,
-        operand_fields: EXTEND_REVERSE_FIELDS,
-    },
-    operands: EXTEND_REVERSE_OPERANDS,
-    setup: setup_extend_reverse,
-    execute: execute_thumb16,
-    properties: SXTH_PROPERTIES,
-};
+thumb16_spec!(
+    SXTH,
+    "SXTH Rd, Rm (Thumb-16)",
+    0x0000_B200,
+    EXTEND_REVERSE_FIELDS,
+    EXTEND_REVERSE_OPERANDS,
+    setup_extend_reverse,
+    SXTH_PROPERTIES
+);
 
 // =============================== SXTB ===============================
 
@@ -127,18 +124,15 @@ const SXTB_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const SXTB: InstructionSpec<CpuState> = InstructionSpec {
-    name: "SXTB Rd, Rm (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_B240,
-        width: 2,
-        operand_fields: EXTEND_REVERSE_FIELDS,
-    },
-    operands: EXTEND_REVERSE_OPERANDS,
-    setup: setup_extend_reverse,
-    execute: execute_thumb16,
-    properties: SXTB_PROPERTIES,
-};
+thumb16_spec!(
+    SXTB,
+    "SXTB Rd, Rm (Thumb-16)",
+    0x0000_B240,
+    EXTEND_REVERSE_FIELDS,
+    EXTEND_REVERSE_OPERANDS,
+    setup_extend_reverse,
+    SXTB_PROPERTIES
+);
 
 // =============================== UXTH ===============================
 
@@ -160,18 +154,15 @@ const UXTH_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const UXTH: InstructionSpec<CpuState> = InstructionSpec {
-    name: "UXTH Rd, Rm (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_B280,
-        width: 2,
-        operand_fields: EXTEND_REVERSE_FIELDS,
-    },
-    operands: EXTEND_REVERSE_OPERANDS,
-    setup: setup_extend_reverse,
-    execute: execute_thumb16,
-    properties: UXTH_PROPERTIES,
-};
+thumb16_spec!(
+    UXTH,
+    "UXTH Rd, Rm (Thumb-16)",
+    0x0000_B280,
+    EXTEND_REVERSE_FIELDS,
+    EXTEND_REVERSE_OPERANDS,
+    setup_extend_reverse,
+    UXTH_PROPERTIES
+);
 
 // =============================== REV ===============================
 //
@@ -195,18 +186,15 @@ const REV_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const REV: InstructionSpec<CpuState> = InstructionSpec {
-    name: "REV Rd, Rm (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_BA00,
-        width: 2,
-        operand_fields: EXTEND_REVERSE_FIELDS,
-    },
-    operands: EXTEND_REVERSE_OPERANDS,
-    setup: setup_extend_reverse,
-    execute: execute_thumb16,
-    properties: REV_PROPERTIES,
-};
+thumb16_spec!(
+    REV,
+    "REV Rd, Rm (Thumb-16)",
+    0x0000_BA00,
+    EXTEND_REVERSE_FIELDS,
+    EXTEND_REVERSE_OPERANDS,
+    setup_extend_reverse,
+    REV_PROPERTIES
+);
 
 // =============================== REV16 ===============================
 //
@@ -235,18 +223,15 @@ const REV16_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const REV16: InstructionSpec<CpuState> = InstructionSpec {
-    name: "REV16 Rd, Rm (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_BA40,
-        width: 2,
-        operand_fields: EXTEND_REVERSE_FIELDS,
-    },
-    operands: EXTEND_REVERSE_OPERANDS,
-    setup: setup_extend_reverse,
-    execute: execute_thumb16,
-    properties: REV16_PROPERTIES,
-};
+thumb16_spec!(
+    REV16,
+    "REV16 Rd, Rm (Thumb-16)",
+    0x0000_BA40,
+    EXTEND_REVERSE_FIELDS,
+    EXTEND_REVERSE_OPERANDS,
+    setup_extend_reverse,
+    REV16_PROPERTIES
+);
 
 // =============================== REVSH ===============================
 //
@@ -278,18 +263,15 @@ const REVSH_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const REVSH: InstructionSpec<CpuState> = InstructionSpec {
-    name: "REVSH Rd, Rm (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_BAC0,
-        width: 2,
-        operand_fields: EXTEND_REVERSE_FIELDS,
-    },
-    operands: EXTEND_REVERSE_OPERANDS,
-    setup: setup_extend_reverse,
-    execute: execute_thumb16,
-    properties: REVSH_PROPERTIES,
-};
+thumb16_spec!(
+    REVSH,
+    "REVSH Rd, Rm (Thumb-16)",
+    0x0000_BAC0,
+    EXTEND_REVERSE_FIELDS,
+    EXTEND_REVERSE_OPERANDS,
+    setup_extend_reverse,
+    REVSH_PROPERTIES
+);
 
 /// Matcher wiring for this family. Co-located with the spec consts so a
 /// new spec without a `MatchEntry` is visible in the same diff (S-D1;

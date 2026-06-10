@@ -93,18 +93,15 @@ const ADR_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const ADR: InstructionSpec<CpuState> = InstructionSpec {
-    name: "ADR (Thumb-16, T1)",
-    encoding: Encoding {
-        base: 0x0000_A000,
-        width: 2,
-        operand_fields: ADR_FIELDS,
-    },
-    operands: ADR_OPERANDS,
-    setup: setup_noop_sp_rel,
-    execute: execute_thumb16,
-    properties: ADR_PROPERTIES,
-};
+thumb16_spec!(
+    ADR,
+    "ADR (Thumb-16, T1)",
+    0x0000_A000,
+    ADR_FIELDS,
+    ADR_OPERANDS,
+    setup_noop_sp_rel,
+    ADR_PROPERTIES
+);
 
 fn prop_add_sp_imm_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
     let rd = ops[0] as usize;
@@ -148,18 +145,15 @@ const ADD_SP_IMM8_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const ADD_SP_IMM8: InstructionSpec<CpuState> = InstructionSpec {
-    name: "ADD Rd, SP, #imm8 (Thumb-16, T1)",
-    encoding: Encoding {
-        base: 0x0000_A800,
-        width: 2,
-        operand_fields: ADR_FIELDS,
-    },
-    operands: ADR_OPERANDS,
-    setup: setup_noop_sp_rel,
-    execute: execute_thumb16,
-    properties: ADD_SP_IMM8_PROPERTIES,
-};
+thumb16_spec!(
+    ADD_SP_IMM8,
+    "ADD Rd, SP, #imm8 (Thumb-16, T1)",
+    0x0000_A800,
+    ADR_FIELDS,
+    ADR_OPERANDS,
+    setup_noop_sp_rel,
+    ADD_SP_IMM8_PROPERTIES
+);
 
 const ADJUST_SP_IMM7: usize = 0;
 
@@ -278,31 +272,25 @@ const ADJUST_SP_SUB_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const ADJUST_SP_ADD: InstructionSpec<CpuState> = InstructionSpec {
-    name: "ADD SP, #imm7 (Thumb-16, T2)",
-    encoding: Encoding {
-        base: 0x0000_B000,
-        width: 2,
-        operand_fields: ADJUST_SP_FIELDS,
-    },
-    operands: ADJUST_SP_OPERANDS,
-    setup: setup_adjust_sp,
-    execute: execute_thumb16,
-    properties: ADJUST_SP_ADD_PROPERTIES,
-};
+thumb16_spec!(
+    ADJUST_SP_ADD,
+    "ADD SP, #imm7 (Thumb-16, T2)",
+    0x0000_B000,
+    ADJUST_SP_FIELDS,
+    ADJUST_SP_OPERANDS,
+    setup_adjust_sp,
+    ADJUST_SP_ADD_PROPERTIES
+);
 
-pub const ADJUST_SP_SUB: InstructionSpec<CpuState> = InstructionSpec {
-    name: "SUB SP, #imm7 (Thumb-16, T1)",
-    encoding: Encoding {
-        base: 0x0000_B080,
-        width: 2,
-        operand_fields: ADJUST_SP_FIELDS,
-    },
-    operands: ADJUST_SP_OPERANDS,
-    setup: setup_adjust_sp,
-    execute: execute_thumb16,
-    properties: ADJUST_SP_SUB_PROPERTIES,
-};
+thumb16_spec!(
+    ADJUST_SP_SUB,
+    "SUB SP, #imm7 (Thumb-16, T1)",
+    0x0000_B080,
+    ADJUST_SP_FIELDS,
+    ADJUST_SP_OPERANDS,
+    setup_adjust_sp,
+    ADJUST_SP_SUB_PROPERTIES
+);
 
 const STR_SP_OP_RT: usize = 0;
 const STR_SP_OP_IMM8: usize = 1;
@@ -400,18 +388,15 @@ pub const STR_SP_IMM8_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
     check: prop_str_sp_mem_written,
 }];
 
-pub const STR_SP_IMM8: InstructionSpec<CpuState> = InstructionSpec {
-    name: "STR Rt, [SP, #imm8] (Thumb-16, T2)",
-    encoding: Encoding {
-        base: 0x0000_9000,
-        width: 2,
-        operand_fields: STR_SP_FIELDS,
-    },
-    operands: STR_SP_OPERANDS,
-    setup: setup_str_sp,
-    execute: execute_thumb16,
-    properties: STR_SP_PROPERTIES,
-};
+thumb16_spec!(
+    STR_SP_IMM8,
+    "STR Rt, [SP, #imm8] (Thumb-16, T2)",
+    0x0000_9000,
+    STR_SP_FIELDS,
+    STR_SP_OPERANDS,
+    setup_str_sp,
+    STR_SP_PROPERTIES
+);
 
 /// Matcher wiring for this family. Co-located with the spec consts so a
 /// new spec without a `MatchEntry` is visible in the same diff (S-D1;

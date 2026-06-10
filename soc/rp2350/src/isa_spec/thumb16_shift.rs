@@ -311,18 +311,15 @@ const CMP_REG_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const CMP_REG: InstructionSpec<CpuState> = InstructionSpec {
-    name: "CMP (Thumb-16, 2-register)",
-    encoding: Encoding {
-        base: 0x0000_4280,
-        width: 2,
-        operand_fields: CMP_REG_FIELDS,
-    },
-    operands: CMP_REG_OPERANDS,
-    setup: setup_reg2,
-    execute: execute_thumb16,
-    properties: CMP_REG_PROPERTIES,
-};
+thumb16_spec!(
+    CMP_REG,
+    "CMP (Thumb-16, 2-register)",
+    0x0000_4280,
+    CMP_REG_FIELDS,
+    CMP_REG_OPERANDS,
+    setup_reg2,
+    CMP_REG_PROPERTIES
+);
 
 // =============================== MOVS Rd, #imm8 ===============================
 //
@@ -392,18 +389,15 @@ const MOVS_IMM8_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const MOVS_IMM8: InstructionSpec<CpuState> = InstructionSpec {
-    name: "MOVS Rd, #imm8 (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_2000,
-        width: 2,
-        operand_fields: MOVS_IMM8_FIELDS,
-    },
-    operands: MOVS_IMM8_OPERANDS,
-    setup: setup_movs_imm8,
-    execute: execute_thumb16,
-    properties: MOVS_IMM8_PROPERTIES,
-};
+thumb16_spec!(
+    MOVS_IMM8,
+    "MOVS Rd, #imm8 (Thumb-16)",
+    0x0000_2000,
+    MOVS_IMM8_FIELDS,
+    MOVS_IMM8_OPERANDS,
+    setup_movs_imm8,
+    MOVS_IMM8_PROPERTIES
+);
 
 // ---------------------------------------------------------------------------
 // Phase S-2 Step 75 — Thumb-16 immediate-form shifts (LSLS/LSRS/ASRS imm5)
@@ -528,18 +522,15 @@ const LSLS_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const LSLS_IMM5: InstructionSpec<CpuState> = InstructionSpec {
-    name: "LSLS (Thumb-16, immediate)",
-    encoding: Encoding {
-        base: 0x0000_0000,
-        width: 2,
-        operand_fields: SHIFT_IMM5_OPERAND_FIELDS,
-    },
-    operands: SHIFT_IMM5_OPERANDS,
-    setup: setup_shift_imm5_src,
-    execute: execute_thumb16,
-    properties: LSLS_IMM5_PROPERTIES,
-};
+thumb16_spec!(
+    LSLS_IMM5,
+    "LSLS (Thumb-16, immediate)",
+    0x0000_0000,
+    SHIFT_IMM5_OPERAND_FIELDS,
+    SHIFT_IMM5_OPERANDS,
+    setup_shift_imm5_src,
+    LSLS_IMM5_PROPERTIES
+);
 
 // ===== LSRS Rd, Rm, #imm5 =====
 
@@ -604,18 +595,15 @@ const LSRS_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const LSRS_IMM5: InstructionSpec<CpuState> = InstructionSpec {
-    name: "LSRS (Thumb-16, immediate)",
-    encoding: Encoding {
-        base: 0x0000_0800,
-        width: 2,
-        operand_fields: SHIFT_IMM5_OPERAND_FIELDS,
-    },
-    operands: SHIFT_IMM5_OPERANDS,
-    setup: setup_shift_imm5_src,
-    execute: execute_thumb16,
-    properties: LSRS_IMM5_PROPERTIES,
-};
+thumb16_spec!(
+    LSRS_IMM5,
+    "LSRS (Thumb-16, immediate)",
+    0x0000_0800,
+    SHIFT_IMM5_OPERAND_FIELDS,
+    SHIFT_IMM5_OPERANDS,
+    setup_shift_imm5_src,
+    LSRS_IMM5_PROPERTIES
+);
 
 // ===== ASRS Rd, Rm, #imm5 =====
 
@@ -680,18 +668,15 @@ const ASRS_IMM5_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const ASRS_IMM5: InstructionSpec<CpuState> = InstructionSpec {
-    name: "ASRS (Thumb-16, immediate)",
-    encoding: Encoding {
-        base: 0x0000_1000,
-        width: 2,
-        operand_fields: SHIFT_IMM5_OPERAND_FIELDS,
-    },
-    operands: SHIFT_IMM5_OPERANDS,
-    setup: setup_shift_imm5_src,
-    execute: execute_thumb16,
-    properties: ASRS_IMM5_PROPERTIES,
-};
+thumb16_spec!(
+    ASRS_IMM5,
+    "ASRS (Thumb-16, immediate)",
+    0x0000_1000,
+    SHIFT_IMM5_OPERAND_FIELDS,
+    SHIFT_IMM5_OPERANDS,
+    setup_shift_imm5_src,
+    ASRS_IMM5_PROPERTIES
+);
 // ---------------------------------------------------------------------------
 // Phase S-2 Step 76 — RSBS / CMN (2 specs)
 // ---------------------------------------------------------------------------
@@ -860,18 +845,15 @@ const CMN_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const CMN: InstructionSpec<CpuState> = InstructionSpec {
-    name: "CMN (Thumb-16, 2-register)",
-    encoding: Encoding {
-        base: 0x0000_42C0,
-        width: 2,
-        operand_fields: CMN_OPERAND_FIELDS,
-    },
-    operands: CMN_OPERANDS,
-    setup: setup_cmn,
-    execute: execute_thumb16,
-    properties: CMN_PROPERTIES,
-};
+thumb16_spec!(
+    CMN,
+    "CMN (Thumb-16, 2-register)",
+    0x0000_42C0,
+    CMN_OPERAND_FIELDS,
+    CMN_OPERANDS,
+    setup_cmn,
+    CMN_PROPERTIES
+);
 
 // ===== RSBS =====
 
@@ -930,18 +912,15 @@ const RSBS_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const RSBS: InstructionSpec<CpuState> = InstructionSpec {
-    name: "RSBS (Thumb-16, NEG)",
-    encoding: Encoding {
-        base: 0x0000_4240,
-        width: 2,
-        operand_fields: RSBS_OPERAND_FIELDS,
-    },
-    operands: RSBS_OPERANDS,
-    setup: setup_rsbs,
-    execute: execute_thumb16,
-    properties: RSBS_PROPERTIES,
-};
+thumb16_spec!(
+    RSBS,
+    "RSBS (Thumb-16, NEG)",
+    0x0000_4240,
+    RSBS_OPERAND_FIELDS,
+    RSBS_OPERANDS,
+    setup_rsbs,
+    RSBS_PROPERTIES
+);
 
 /// Matcher wiring for this family. Co-located with the spec consts so a
 /// new spec without a `MatchEntry` is visible in the same diff (S-D1;

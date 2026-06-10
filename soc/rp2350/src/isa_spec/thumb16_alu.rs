@@ -84,18 +84,15 @@ const ADDS_REG3_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const ADDS_REG3: InstructionSpec<CpuState> = InstructionSpec {
-    name: "ADDS (Thumb-16, 3-register)",
-    encoding: Encoding {
-        base: 0x0000_1800,
-        width: 2,
-        operand_fields: REG3_FIELDS,
-    },
-    operands: REG3_OPERANDS,
-    setup: setup_reg3,
-    execute: execute_thumb16,
-    properties: ADDS_REG3_PROPERTIES,
-};
+thumb16_spec!(
+    ADDS_REG3,
+    "ADDS (Thumb-16, 3-register)",
+    0x0000_1800,
+    REG3_FIELDS,
+    REG3_OPERANDS,
+    setup_reg3,
+    ADDS_REG3_PROPERTIES
+);
 
 // =============================== SUBS reg3 ===============================
 //
@@ -175,18 +172,15 @@ const SUBS_REG3_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const SUBS_REG3: InstructionSpec<CpuState> = InstructionSpec {
-    name: "SUBS (Thumb-16, 3-register)",
-    encoding: Encoding {
-        base: 0x0000_1A00,
-        width: 2,
-        operand_fields: REG3_FIELDS,
-    },
-    operands: REG3_OPERANDS,
-    setup: setup_reg3,
-    execute: execute_thumb16,
-    properties: SUBS_REG3_PROPERTIES,
-};
+thumb16_spec!(
+    SUBS_REG3,
+    "SUBS (Thumb-16, 3-register)",
+    0x0000_1A00,
+    REG3_FIELDS,
+    REG3_OPERANDS,
+    setup_reg3,
+    SUBS_REG3_PROPERTIES
+);
 
 // =============================== ANDS / EORS / ORRS ===============================
 //
@@ -235,18 +229,15 @@ const ANDS_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const ANDS: InstructionSpec<CpuState> = InstructionSpec {
-    name: "ANDS (Thumb-16, 2-register)",
-    encoding: Encoding {
-        base: 0x0000_4000,
-        width: 2,
-        operand_fields: REG2_RDN_FIELDS,
-    },
-    operands: REG2_RDN_OPERANDS,
-    setup: setup_reg2,
-    execute: execute_thumb16,
-    properties: ANDS_PROPERTIES,
-};
+thumb16_spec!(
+    ANDS,
+    "ANDS (Thumb-16, 2-register)",
+    0x0000_4000,
+    REG2_RDN_FIELDS,
+    REG2_RDN_OPERANDS,
+    setup_reg2,
+    ANDS_PROPERTIES
+);
 
 const EORS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
@@ -290,18 +281,15 @@ const EORS_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const EORS: InstructionSpec<CpuState> = InstructionSpec {
-    name: "EORS (Thumb-16, 2-register)",
-    encoding: Encoding {
-        base: 0x0000_4040,
-        width: 2,
-        operand_fields: REG2_RDN_FIELDS,
-    },
-    operands: REG2_RDN_OPERANDS,
-    setup: setup_reg2,
-    execute: execute_thumb16,
-    properties: EORS_PROPERTIES,
-};
+thumb16_spec!(
+    EORS,
+    "EORS (Thumb-16, 2-register)",
+    0x0000_4040,
+    REG2_RDN_FIELDS,
+    REG2_RDN_OPERANDS,
+    setup_reg2,
+    EORS_PROPERTIES
+);
 
 const ORRS_PROPERTIES: &[Property<CpuState>] = &[
     Property {
@@ -345,18 +333,15 @@ const ORRS_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const ORRS: InstructionSpec<CpuState> = InstructionSpec {
-    name: "ORRS (Thumb-16, 2-register)",
-    encoding: Encoding {
-        base: 0x0000_4300,
-        width: 2,
-        operand_fields: REG2_RDN_FIELDS,
-    },
-    operands: REG2_RDN_OPERANDS,
-    setup: setup_reg2,
-    execute: execute_thumb16,
-    properties: ORRS_PROPERTIES,
-};
+thumb16_spec!(
+    ORRS,
+    "ORRS (Thumb-16, 2-register)",
+    0x0000_4300,
+    REG2_RDN_FIELDS,
+    REG2_RDN_OPERANDS,
+    setup_reg2,
+    ORRS_PROPERTIES
+);
 // ===========================================================================
 // Phase S-2 Step 62 — RP2350 Thumb-16 add/sub imm + CMP imm8 + TST (6 specs)
 // ===========================================================================
@@ -464,18 +449,15 @@ const ADDS_IMM3_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const ADDS_IMM3: InstructionSpec<CpuState> = InstructionSpec {
-    name: "ADDS Rd, Rn, #imm3 (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_1C00,
-        width: 2,
-        operand_fields: REG2_IMM3_FIELDS,
-    },
-    operands: REG2_IMM3_OPERANDS,
-    setup: setup_imm3,
-    execute: execute_thumb16,
-    properties: ADDS_IMM3_PROPERTIES,
-};
+thumb16_spec!(
+    ADDS_IMM3,
+    "ADDS Rd, Rn, #imm3 (Thumb-16)",
+    0x0000_1C00,
+    REG2_IMM3_FIELDS,
+    REG2_IMM3_OPERANDS,
+    setup_imm3,
+    ADDS_IMM3_PROPERTIES
+);
 
 // =============================== SUBS Rd, Rn, #imm3 ===============================
 //
@@ -537,18 +519,15 @@ const SUBS_IMM3_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const SUBS_IMM3: InstructionSpec<CpuState> = InstructionSpec {
-    name: "SUBS Rd, Rn, #imm3 (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_1E00,
-        width: 2,
-        operand_fields: REG2_IMM3_FIELDS,
-    },
-    operands: REG2_IMM3_OPERANDS,
-    setup: setup_imm3,
-    execute: execute_thumb16,
-    properties: SUBS_IMM3_PROPERTIES,
-};
+thumb16_spec!(
+    SUBS_IMM3,
+    "SUBS Rd, Rn, #imm3 (Thumb-16)",
+    0x0000_1E00,
+    REG2_IMM3_FIELDS,
+    REG2_IMM3_OPERANDS,
+    setup_imm3,
+    SUBS_IMM3_PROPERTIES
+);
 
 // =============================== ADDS Rdn, #imm8 ===============================
 //
@@ -644,18 +623,15 @@ const ADDS_IMM8_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const ADDS_IMM8: InstructionSpec<CpuState> = InstructionSpec {
-    name: "ADDS Rdn, #imm8 (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_3000,
-        width: 2,
-        operand_fields: RDN_IMM8_FIELDS,
-    },
-    operands: RDN_IMM8_OPERANDS,
-    setup: setup_rdn_imm8,
-    execute: execute_thumb16,
-    properties: ADDS_IMM8_PROPERTIES,
-};
+thumb16_spec!(
+    ADDS_IMM8,
+    "ADDS Rdn, #imm8 (Thumb-16)",
+    0x0000_3000,
+    RDN_IMM8_FIELDS,
+    RDN_IMM8_OPERANDS,
+    setup_rdn_imm8,
+    ADDS_IMM8_PROPERTIES
+);
 
 // =============================== SUBS Rdn, #imm8 ===============================
 
@@ -715,18 +691,15 @@ const SUBS_IMM8_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const SUBS_IMM8: InstructionSpec<CpuState> = InstructionSpec {
-    name: "SUBS Rdn, #imm8 (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_3800,
-        width: 2,
-        operand_fields: RDN_IMM8_FIELDS,
-    },
-    operands: RDN_IMM8_OPERANDS,
-    setup: setup_rdn_imm8,
-    execute: execute_thumb16,
-    properties: SUBS_IMM8_PROPERTIES,
-};
+thumb16_spec!(
+    SUBS_IMM8,
+    "SUBS Rdn, #imm8 (Thumb-16)",
+    0x0000_3800,
+    RDN_IMM8_FIELDS,
+    RDN_IMM8_OPERANDS,
+    setup_rdn_imm8,
+    SUBS_IMM8_PROPERTIES
+);
 
 // =============================== CMP Rn, #imm8 ===============================
 //
@@ -817,18 +790,15 @@ const CMP_IMM8_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const CMP_IMM8: InstructionSpec<CpuState> = InstructionSpec {
-    name: "CMP Rn, #imm8 (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_2800,
-        width: 2,
-        operand_fields: RN_IMM8_FIELDS,
-    },
-    operands: RN_IMM8_OPERANDS,
-    setup: setup_rn_imm8,
-    execute: execute_thumb16,
-    properties: CMP_IMM8_PROPERTIES,
-};
+thumb16_spec!(
+    CMP_IMM8,
+    "CMP Rn, #imm8 (Thumb-16)",
+    0x0000_2800,
+    RN_IMM8_FIELDS,
+    RN_IMM8_OPERANDS,
+    setup_rn_imm8,
+    CMP_IMM8_PROPERTIES
+);
 
 // =============================== TST Rn, Rm ===============================
 //
@@ -878,18 +848,15 @@ const TST_PROPERTIES: &[Property<CpuState>] = &[
 // TST uses Rn/Rm naming (source-only) but bit layout matches REG2_RDN.
 // Reuse REG2_RDN_FIELDS — operand-name "Rdn" vs "Rn" is just a label;
 // the encoding bit positions are identical.
-pub const TST: InstructionSpec<CpuState> = InstructionSpec {
-    name: "TST Rn, Rm (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_4200,
-        width: 2,
-        operand_fields: REG2_RDN_FIELDS,
-    },
-    operands: REG2_RDN_OPERANDS,
-    setup: setup_reg2,
-    execute: execute_thumb16,
-    properties: TST_PROPERTIES,
-};
+thumb16_spec!(
+    TST,
+    "TST Rn, Rm (Thumb-16)",
+    0x0000_4200,
+    REG2_RDN_FIELDS,
+    REG2_RDN_OPERANDS,
+    setup_reg2,
+    TST_PROPERTIES
+);
 
 // ===========================================================================
 // Phase S-2 Step 63 — RP2350 ADCS / SBCS / BICS / MVNS / MULS (5 specs)
@@ -977,18 +944,15 @@ const ADCS_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const ADCS: InstructionSpec<CpuState> = InstructionSpec {
-    name: "ADCS Rdn, Rm (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_4140,
-        width: 2,
-        operand_fields: REG2_RDN_FIELDS,
-    },
-    operands: REG2_RDN_OPERANDS,
-    setup: setup_reg2,
-    execute: execute_thumb16,
-    properties: ADCS_PROPERTIES,
-};
+thumb16_spec!(
+    ADCS,
+    "ADCS Rdn, Rm (Thumb-16)",
+    0x0000_4140,
+    REG2_RDN_FIELDS,
+    REG2_RDN_OPERANDS,
+    setup_reg2,
+    ADCS_PROPERTIES
+);
 
 // =============================== SBCS Rdn, Rm ===============================
 //
@@ -1072,18 +1036,15 @@ const SBCS_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const SBCS: InstructionSpec<CpuState> = InstructionSpec {
-    name: "SBCS Rdn, Rm (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_4180,
-        width: 2,
-        operand_fields: REG2_RDN_FIELDS,
-    },
-    operands: REG2_RDN_OPERANDS,
-    setup: setup_reg2,
-    execute: execute_thumb16,
-    properties: SBCS_PROPERTIES,
-};
+thumb16_spec!(
+    SBCS,
+    "SBCS Rdn, Rm (Thumb-16)",
+    0x0000_4180,
+    REG2_RDN_FIELDS,
+    REG2_RDN_OPERANDS,
+    setup_reg2,
+    SBCS_PROPERTIES
+);
 
 // =============================== BICS Rdn, Rm ===============================
 //
@@ -1131,18 +1092,15 @@ const BICS_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const BICS: InstructionSpec<CpuState> = InstructionSpec {
-    name: "BICS Rdn, Rm (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_4380,
-        width: 2,
-        operand_fields: REG2_RDN_FIELDS,
-    },
-    operands: REG2_RDN_OPERANDS,
-    setup: setup_reg2,
-    execute: execute_thumb16,
-    properties: BICS_PROPERTIES,
-};
+thumb16_spec!(
+    BICS,
+    "BICS Rdn, Rm (Thumb-16)",
+    0x0000_4380,
+    REG2_RDN_FIELDS,
+    REG2_RDN_OPERANDS,
+    setup_reg2,
+    BICS_PROPERTIES
+);
 
 // =============================== MVNS Rd, Rm ===============================
 //
@@ -1220,18 +1178,15 @@ const MVNS_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const MVNS: InstructionSpec<CpuState> = InstructionSpec {
-    name: "MVNS Rd, Rm (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_43C0,
-        width: 2,
-        operand_fields: MVNS_FIELDS,
-    },
-    operands: MVNS_OPERANDS,
-    setup: setup_mvns,
-    execute: execute_thumb16,
-    properties: MVNS_PROPERTIES,
-};
+thumb16_spec!(
+    MVNS,
+    "MVNS Rd, Rm (Thumb-16)",
+    0x0000_43C0,
+    MVNS_FIELDS,
+    MVNS_OPERANDS,
+    setup_mvns,
+    MVNS_PROPERTIES
+);
 
 // =============================== MULS Rdm, Rn ===============================
 //
@@ -1286,18 +1241,15 @@ const MULS_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const MULS: InstructionSpec<CpuState> = InstructionSpec {
-    name: "MULS Rdm, Rn (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_4340,
-        width: 2,
-        operand_fields: REG2_RDN_FIELDS,
-    },
-    operands: REG2_RDN_OPERANDS,
-    setup: setup_reg2,
-    execute: execute_thumb16,
-    properties: MULS_PROPERTIES,
-};
+thumb16_spec!(
+    MULS,
+    "MULS Rdm, Rn (Thumb-16)",
+    0x0000_4340,
+    REG2_RDN_FIELDS,
+    REG2_RDN_OPERANDS,
+    setup_reg2,
+    MULS_PROPERTIES
+);
 
 /// Matcher wiring for this family. Co-located with the spec consts so a
 /// new spec without a `MatchEntry` is visible in the same diff (S-D1;

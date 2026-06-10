@@ -278,18 +278,15 @@ const BX_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const BX: InstructionSpec<CpuState> = InstructionSpec {
-    name: "BX (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_4700,
-        width: 2,
-        operand_fields: BX_FIELDS,
-    },
-    operands: BX_OPERANDS,
-    setup: setup_bx_blx,
-    execute: execute_thumb16,
-    properties: BX_PROPERTIES,
-};
+thumb16_spec!(
+    BX,
+    "BX (Thumb-16)",
+    0x0000_4700,
+    BX_FIELDS,
+    BX_OPERANDS,
+    setup_bx_blx,
+    BX_PROPERTIES
+);
 
 fn prop_blx_lr(pre: &CpuState, post: &CpuState, _ops: &[u64]) -> Result<(), PropFailure> {
     let expected = pre.reg.pc.wrapping_add(2) | 1;
@@ -345,18 +342,15 @@ const BLX_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const BLX: InstructionSpec<CpuState> = InstructionSpec {
-    name: "BLX (Thumb-16)",
-    encoding: Encoding {
-        base: 0x0000_4780,
-        width: 2,
-        operand_fields: BX_FIELDS,
-    },
-    operands: BX_OPERANDS,
-    setup: setup_bx_blx,
-    execute: execute_thumb16,
-    properties: BLX_PROPERTIES,
-};
+thumb16_spec!(
+    BLX,
+    "BLX (Thumb-16)",
+    0x0000_4780,
+    BX_FIELDS,
+    BX_OPERANDS,
+    setup_bx_blx,
+    BLX_PROPERTIES
+);
 
 // === B (unconditional, T2) ===
 
@@ -427,18 +421,15 @@ const B_UNCOND_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const B_UNCOND: InstructionSpec<CpuState> = InstructionSpec {
-    name: "B (Thumb-16, T2 unconditional)",
-    encoding: Encoding {
-        base: 0x0000_E000,
-        width: 2,
-        operand_fields: B_UNCOND_FIELDS,
-    },
-    operands: B_UNCOND_OPERANDS,
-    setup: setup_b_uncond,
-    execute: execute_thumb16,
-    properties: B_UNCOND_PROPERTIES,
-};
+thumb16_spec!(
+    B_UNCOND,
+    "B (Thumb-16, T2 unconditional)",
+    0x0000_E000,
+    B_UNCOND_FIELDS,
+    B_UNCOND_OPERANDS,
+    setup_b_uncond,
+    B_UNCOND_PROPERTIES
+);
 
 // === B<cond> (T1 conditional) ===
 
@@ -548,18 +539,15 @@ const B_COND_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const B_COND: InstructionSpec<CpuState> = InstructionSpec {
-    name: "B<cond> (Thumb-16, T1)",
-    encoding: Encoding {
-        base: 0x0000_D000,
-        width: 2,
-        operand_fields: B_COND_FIELDS,
-    },
-    operands: B_COND_OPERANDS,
-    setup: setup_b_cond,
-    execute: execute_thumb16,
-    properties: B_COND_PROPERTIES,
-};
+thumb16_spec!(
+    B_COND,
+    "B<cond> (Thumb-16, T1)",
+    0x0000_D000,
+    B_COND_FIELDS,
+    B_COND_OPERANDS,
+    setup_b_cond,
+    B_COND_PROPERTIES
+);
 // ---------------------------------------------------------------------------
 // Phase S-2 Step 77 — Compare and Branch on Zero (CBZ / CBNZ)
 // ---------------------------------------------------------------------------
@@ -732,31 +720,25 @@ const CBNZ_PROPERTIES: &[Property<CpuState>] = &[
     },
 ];
 
-pub const CBZ: InstructionSpec<CpuState> = InstructionSpec {
-    name: "CBZ (Thumb-16, M33+)",
-    encoding: Encoding {
-        base: 0x0000_B100,
-        width: 2,
-        operand_fields: CBZ_FIELDS,
-    },
-    operands: CBZ_OPERANDS,
-    setup: setup_cbz_cbnz,
-    execute: execute_thumb16,
-    properties: CBZ_PROPERTIES,
-};
+thumb16_spec!(
+    CBZ,
+    "CBZ (Thumb-16, M33+)",
+    0x0000_B100,
+    CBZ_FIELDS,
+    CBZ_OPERANDS,
+    setup_cbz_cbnz,
+    CBZ_PROPERTIES
+);
 
-pub const CBNZ: InstructionSpec<CpuState> = InstructionSpec {
-    name: "CBNZ (Thumb-16, M33+)",
-    encoding: Encoding {
-        base: 0x0000_B900,
-        width: 2,
-        operand_fields: CBZ_FIELDS,
-    },
-    operands: CBZ_OPERANDS,
-    setup: setup_cbz_cbnz,
-    execute: execute_thumb16,
-    properties: CBNZ_PROPERTIES,
-};
+thumb16_spec!(
+    CBNZ,
+    "CBNZ (Thumb-16, M33+)",
+    0x0000_B900,
+    CBZ_FIELDS,
+    CBZ_OPERANDS,
+    setup_cbz_cbnz,
+    CBNZ_PROPERTIES
+);
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
