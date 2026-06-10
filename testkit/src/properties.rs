@@ -304,9 +304,11 @@ fn operand_strategy(kind: &OperandKind) -> BoxedStrategy<u64> {
         OperandKind::RegisterExcluding { max, excluded_mask } => {
             // Enumerate the allowed registers so the generator never
             // produces an excluded one (e.g. SP in an ARM "{R0..R12, LR}"
-            // domain). The spec_validator guarantees the set is non-empty.
+            // domain). The spec_validator guarantees the set is non-empty
+            // and max <= 31; the v >= 32 guard keeps the shift panic-free
+            // for unvalidated specs.
             let allowed: Vec<u64> = (0u64..=(max as u64))
-                .filter(|v| (excluded_mask >> *v) & 1 == 0)
+                .filter(|v| *v >= 32 || (excluded_mask >> *v) & 1 == 0)
                 .collect();
             proptest::sample::select(allowed).boxed()
         }

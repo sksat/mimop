@@ -171,6 +171,19 @@ pub fn validate<S>(spec: &InstructionSpec<S>) -> Vec<ValidationError> {
                 }
             }
             OperandKind::RegisterExcluding { max, excluded_mask } => {
+                // The u32 exclusion mask can only express registers 0..=31;
+                // a larger max would make `excluded_mask >> value` overflow
+                // (debug panic) in the matcher/generator.
+                if max > 31 {
+                    push(
+                        &mut errors,
+                        format!(
+                            "operand '{}' RegisterExcluding{{ max: {} }} exceeds the \
+                             u32 exclusion-mask range (max must be <= 31)",
+                            def.name, max
+                        ),
+                    );
+                }
                 if (max as u64) > max_repr {
                     push(
                         &mut errors,
@@ -512,6 +525,45 @@ mod tests {
             errors
                 .iter()
                 .any(|e| e.message.contains("exceeds 3-bit field capacity")),
+            "{:?}",
+            errors
+        );
+    }
+
+    #[test]
+    fn register_excluding_max_above_mask_range_errors() {
+        // max > 31 cannot be expressed in the u32 exclusion mask — the
+        // matcher/generator shifts would overflow (code-review-gpt P2).
+        const BAD_OPERANDS: &[OperandDef] = &[
+            OperandDef {
+                name: "Rd",
+                kind: OperandKind::RegisterExcluding {
+                    max: 32,
+                    excluded_mask: 1 << 13,
+                },
+            },
+            OperandDef {
+                name: "Rn",
+                kind: OperandKind::Register { max: 7 },
+            },
+            OperandDef {
+                name: "Rm",
+                kind: OperandKind::Register { max: 7 },
+            },
+        ];
+        let spec = InstructionSpec::<DummyState> {
+            name: "REX_TOO_BIG",
+            encoding: OK_ENCODING,
+            operands: BAD_OPERANDS,
+            setup: setup_noop,
+            execute: exec_noop,
+            properties: OK_PROPERTIES,
+        };
+        let errors = validate(&spec);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("max must be <= 31")),
             "{:?}",
             errors
         );

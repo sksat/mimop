@@ -290,7 +290,10 @@ fn operand_values_in_domain(operands: &[OperandDef], values: &[u64]) -> bool {
         let ok = match def.kind {
             OperandKind::Register { max } => *value <= max as u64,
             OperandKind::RegisterExcluding { max, excluded_mask } => {
-                *value <= max as u64 && (excluded_mask >> *value) & 1 == 0
+                // Values >= 32 cannot be expressed in the u32 mask (the
+                // validator rejects max > 31); guard the shift so an
+                // unvalidated spec cannot panic here.
+                *value <= max as u64 && (*value >= 32 || (excluded_mask >> *value) & 1 == 0)
             }
             OperandKind::Immediate { min, max } => *value >= min && *value <= max,
             OperandKind::Flag => *value <= 1,
@@ -684,7 +687,8 @@ fn operand_range_contains(kind: &OperandKind, value: u64) -> bool {
     match kind {
         OperandKind::Register { max } => value <= *max as u64,
         OperandKind::RegisterExcluding { max, excluded_mask } => {
-            value <= *max as u64 && (excluded_mask >> value) & 1 == 0
+            // Shift-guard mirrors `operand_values_in_domain` — see there.
+            value <= *max as u64 && (value >= 32 || (excluded_mask >> value) & 1 == 0)
         }
         OperandKind::Immediate { min, max } => value >= *min && value <= *max,
         OperandKind::Flag => value <= 1,
@@ -1197,6 +1201,20 @@ mod tests {
         assert!(!operand_range_contains(&kind, 13)); // SP excluded
         assert!(operand_range_contains(&kind, 14)); // LR allowed
         assert!(!operand_range_contains(&kind, 15)); // above max
+    }
+
+    /// Values >= 32 must not panic the u32-mask shift even on an
+    /// (invalid, unvalidated) domain with max > 31 — they are simply
+    /// never excludable. (code-review-gpt P2 finding.)
+    #[test]
+    fn register_excluding_value_above_mask_range_no_panic() {
+        let kind = OperandKind::RegisterExcluding {
+            max: 63,
+            excluded_mask: 1 << 13,
+        };
+        assert!(operand_range_contains(&kind, 32));
+        assert!(operand_range_contains(&kind, 63));
+        assert!(!operand_range_contains(&kind, 64));
     }
 
     /// The matcher must reject a word whose operand value falls in the
