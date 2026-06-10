@@ -7452,11 +7452,11 @@ const ADDW_FIELDS: &[OperandField] = &[
 const ADDW_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rd",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rn",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm12",
@@ -7472,16 +7472,18 @@ const ADDW_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_addw_subw(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    let rn = ops[1] as usize;
-    state.reg.r[rn] = ops[3] as u32;
+    // write_reg (not direct r[] indexing): the domain includes LR (r14),
+    // which lives outside the r[0..=12] array.
+    let rn = ops[1] as u8;
+    state.reg.write_reg(rn, ops[3] as u32);
 }
 
 fn prop_addw_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let imm12 = ops[2] as u32;
-    let expected = pre.reg.r[rn].wrapping_add(imm12);
-    if post.reg.r[rd] == expected {
+    let expected = pre.reg.read_reg(rn).wrapping_add(imm12);
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new("ADDW Rd != Rn + imm12"))
@@ -7489,11 +7491,11 @@ fn prop_addw_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), 
 }
 
 fn prop_subw_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let imm12 = ops[2] as u32;
-    let expected = pre.reg.r[rn].wrapping_sub(imm12);
-    if post.reg.r[rd] == expected {
+    let expected = pre.reg.read_reg(rn).wrapping_sub(imm12);
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new("SUBW Rd != Rn - imm12"))
@@ -7505,12 +7507,12 @@ fn prop_addw_subw_rn_unchanged_unless_aliased(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     if rd == rn {
         return Ok(());
     }
-    if post.reg.r[rn] == pre.reg.r[rn] {
+    if post.reg.read_reg(rn) == pre.reg.read_reg(rn) {
         Ok(())
     } else {
         Err(PropFailure::new("ADDW/SUBW must not modify Rn (Rd != Rn)"))
@@ -7657,7 +7659,7 @@ const MOVW_FIELDS: &[OperandField] = &[
 const MOVW_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rd",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm16",
@@ -7676,14 +7678,16 @@ const MOVW_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_movw_movt(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    let rd = ops[0] as usize;
-    state.reg.r[rd] = ops[2] as u32;
+    // write_reg (not direct r[] indexing): the domain includes LR (r14),
+    // which lives outside the r[0..=12] array.
+    let rd = ops[0] as u8;
+    state.reg.write_reg(rd, ops[2] as u32);
 }
 
 fn prop_movw_result(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
+    let rd = ops[0] as u8;
     let imm16 = ops[1] as u32;
-    if post.reg.r[rd] == imm16 {
+    if post.reg.read_reg(rd) == imm16 {
         Ok(())
     } else {
         Err(PropFailure::new("MOVW Rd != ZeroExtend(imm16)"))
@@ -7691,10 +7695,12 @@ fn prop_movw_result(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(),
 }
 
 fn prop_movt_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
+    // MOVT reads Rd's PRE-value: the low halfword is preserved, so the
+    // expected value is built from pre.Rd.
+    let rd = ops[0] as u8;
     let imm16 = ops[1] as u32;
-    let expected = (pre.reg.r[rd] & 0x0000_FFFF) | (imm16 << 16);
-    if post.reg.r[rd] == expected {
+    let expected = (pre.reg.read_reg(rd) & 0x0000_FFFF) | (imm16 << 16);
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -8091,11 +8097,11 @@ const UBFX_FIELDS: &[OperandField] = &[
 const UBFX_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rd",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rn",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "lsb",
@@ -8115,8 +8121,10 @@ const UBFX_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_ubfx_sbfx(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    let rn = ops[1] as usize;
-    state.reg.r[rn] = ops[4] as u32;
+    // write_reg (not direct r[] indexing): the domain includes LR (r14),
+    // which lives outside the r[0..=12] array.
+    let rn = ops[1] as u8;
+    state.reg.write_reg(rn, ops[4] as u32);
 }
 
 #[inline]
@@ -8131,13 +8139,13 @@ fn bf_mask(width: u32) -> u32 {
 }
 
 fn prop_ubfx_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let lsb = ops[2] as u32;
     let width = (ops[3] as u32) + 1;
-    let value = pre.reg.r[rn];
+    let value = pre.reg.read_reg(rn);
     let expected = (value >> lsb) & bf_mask(width);
-    if post.reg.r[rd] == expected {
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -8147,11 +8155,11 @@ fn prop_ubfx_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), 
 }
 
 fn prop_sbfx_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let lsb = ops[2] as u32;
     let width = (ops[3] as u32) + 1;
-    let value = pre.reg.r[rn];
+    let value = pre.reg.read_reg(rn);
     let extracted = (value >> lsb) & bf_mask(width);
     let sign_bit = 1u32 << (width - 1);
     let expected = if extracted & sign_bit != 0 {
@@ -8159,7 +8167,7 @@ fn prop_sbfx_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), 
     } else {
         extracted
     };
-    if post.reg.r[rd] == expected {
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -8173,12 +8181,12 @@ fn prop_bfx_rn_unchanged_unless_aliased(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     if rd == rn {
         return Ok(());
     }
-    if post.reg.r[rn] == pre.reg.r[rn] {
+    if post.reg.read_reg(rn) == pre.reg.read_reg(rn) {
         Ok(())
     } else {
         Err(PropFailure::new("UBFX/SBFX must not modify Rn (Rd != Rn)"))
@@ -8340,11 +8348,11 @@ const BFI_FIELDS: &[OperandField] = &[
 const BFI_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rd",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rn",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "lsb",
@@ -8371,28 +8379,32 @@ const BFI_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_bfi(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    // write_reg (not direct r[] indexing): the domain includes LR (r14),
+    // which lives outside the r[0..=12] array.
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     // Seed Rd FIRST, then Rn — under Rd == Rn aliasing the Rn write
     // wins and we get a single-source-of-truth value in the shared
-    // register. The spec property reads pre.r[rn] for the source, so
+    // register. The spec property reads pre Rn for the source, so
     // aliasing is handled uniformly.
-    state.reg.r[rd] = ops[4] as u32;
-    state.reg.r[rn] = ops[5] as u32;
+    state.reg.write_reg(rd, ops[4] as u32);
+    state.reg.write_reg(rn, ops[5] as u32);
 }
 
 fn prop_bfi_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let lsb = ops[2] as u32;
     let msb = ops[3] as u32;
     let width = msb - lsb + 1;
-    let src = pre.reg.r[rn];
-    let dst = pre.reg.r[rd];
+    // BFI reads BOTH Rn (insert source) and Rd's PRE-value (bits outside
+    // [lsb..=msb] are preserved).
+    let src = pre.reg.read_reg(rn);
+    let dst = pre.reg.read_reg(rd);
     let mask = bf_mask_at(lsb, width);
     let bits = ((src & bf_mask_at(0, width)) << lsb) & mask;
     let expected = (dst & !mask) | bits;
-    if post.reg.r[rd] == expected {
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -8406,12 +8418,12 @@ fn prop_bfi_rn_unchanged_unless_aliased(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     if rd == rn {
         return Ok(());
     }
-    if post.reg.r[rn] == pre.reg.r[rn] {
+    if post.reg.read_reg(rn) == pre.reg.read_reg(rn) {
         Ok(())
     } else {
         Err(PropFailure::new("BFI must not modify Rn (Rd != Rn)"))
@@ -8485,7 +8497,7 @@ const BFC_FIELDS: &[OperandField] = &[
 const BFC_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rd",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "lsb",
@@ -8505,19 +8517,22 @@ const BFC_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_bfc(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    let rd = ops[0] as usize;
-    state.reg.r[rd] = ops[3] as u32;
+    // write_reg (not direct r[] indexing): the domain includes LR (r14),
+    // which lives outside the r[0..=12] array.
+    let rd = ops[0] as u8;
+    state.reg.write_reg(rd, ops[3] as u32);
 }
 
 fn prop_bfc_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
+    let rd = ops[0] as u8;
     let lsb = ops[1] as u32;
     let msb = ops[2] as u32;
     let width = msb - lsb + 1;
-    let dst = pre.reg.r[rd];
+    // BFC reads Rd's PRE-value: bits outside [lsb..=msb] are preserved.
+    let dst = pre.reg.read_reg(rd);
     let mask = bf_mask_at(lsb, width);
     let expected = dst & !mask;
-    if post.reg.r[rd] == expected {
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(

@@ -800,7 +800,9 @@ fn match_word_agrees_with_decoder_on_thumb32() {
     // LDRT/STRT-family T4 P1U1W0 specs; −2,336,256 from widening 15 specs
     // to full raw imm12/imm8 domains; −216,064 from widening the
     // literal/pre/post families; −1,094 from the SDIV/UDIV LR-domain
-    // widen, the RegisterExcluding PoC). Total now 19,207,883. This is
+    // widen, the RegisterExcluding PoC; −373,248 from the small-family LR
+    // widen of MOVW/MOVT/ADDW/SUBW + BFI/BFC/UBFX/SBFX). Total now
+    // 18,834,635. This is
     // the precise distance from Thumb-2 spec saturation; closing a gap
     // drops a count and fails the test (a clean progress diff, not
     // silent drift).
@@ -842,20 +844,20 @@ fn match_word_agrees_with_decoder_on_thumb32() {
         (InsnKind::Dmb, 15),    // [2b] barrier option no-op → widenable
         (InsnKind::Dsb, 15),    // [2b] barrier option no-op → widenable
         (InsnKind::Isb, 15),    // [2b] barrier option no-op → widenable
-        (InsnKind::MovwImm16, 196608), // [2a/b] Rd: PC/SP (perm) + LR=14 valid (deferred) ×imm16
-        (InsnKind::MovtImm16, 196608), // [2a/b] Rd: PC/SP (perm) + LR=14 valid (deferred) ×imm16
-        (InsnKind::AddwImm, 356352), // [2a/b] Rd: PC/SP (perm) + LR=14 valid (deferred)
-        (InsnKind::SubwImm, 356352), // [2a/b] Rd: PC/SP (perm) + LR=14 valid (deferred)
+        (InsnKind::MovwImm16, 131072), // [2a] Rd: SP/PC only (LR widened) ×imm16
+        (InsnKind::MovtImm16, 131072), // [2a] Rd: SP/PC only (LR widened) ×imm16
+        (InsnKind::AddwImm, 245760), // [2a] Rd/Rn: SP/PC only (LR widened)
+        (InsnKind::SubwImm, 245760), // [2a] Rd/Rn: SP/PC only (LR widened)
         (InsnKind::DataProcImm, 6701056), // [2] now: high-reg narrowing (Orn structural closed by authoring ORN.W/ORNS.W imm)
         (InsnKind::DataProcReg, 4742340), // [2]+[3]: mostly high-reg narrowing; struct remainder = S=0 LSR/ASR #32 + alias edges (S=1 LSR/ASR/ROR now wired)
         (InsnKind::Clz, 4096),            // [1] unspecced (decoder-permissive hw2[3:0])
         (InsnKind::Rbit, 4096),           // [1] unspecced (decoder-permissive hw2[3:0])
         (InsnKind::Sdiv, 1352), // [2a] SP/PC only (LR widened via RegisterExcluding) — SDIV
         (InsnKind::Udiv, 1352), // [2a] SP/PC only (LR widened via RegisterExcluding) — UDIV
-        (InsnKind::Bfi, 463616), // [2a/b] Rd PC/SP (perm) + LR/lsb/width edges — BFI
-        (InsnKind::Bfc, 30464), // [2a/b] Rd PC/SP (perm) + LR/lsb/width edges — BFC
-        (InsnKind::Ubfx, 1005312), // [2a/b] Rd PC/SP (perm) + LR/lsb/width edges — UBFX
-        (InsnKind::Sbfx, 1005312), // [2a/b] Rd PC/SP (perm) + LR/lsb/width edges — SBFX
+        (InsnKind::Bfi, 456704), // [2a/b] Rd/Rn SP/PC (perm) + lsb/width edges (LR widened) — BFI
+        (InsnKind::Bfc, 30208), // [2a/b] Rd SP/PC (perm) + lsb/width edges (LR widened) — BFC
+        (InsnKind::Ubfx, 998400), // [2a/b] Rd/Rn SP/PC (perm) + lsb/width edges (LR widened) — UBFX
+        (InsnKind::Sbfx, 998400), // [2a/b] Rd/Rn SP/PC (perm) + lsb/width edges (LR widened) — SBFX
         (InsnKind::LoadStoreImm, 3457024), // [2]: high-reg narrowing (offset+pre/post imm domains fully widened)
         (InsnKind::LoadStoreReg, 112640),  // [3] selector: unspecced ld/st reg sub-forms
         (InsnKind::LoadStoreLiteral, 348160), // [2]+[3]: literal imm domains widened; remaining = high-reg + U=0 forms (unauthored)

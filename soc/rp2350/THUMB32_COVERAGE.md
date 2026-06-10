@@ -55,6 +55,15 @@ remaining work safely across parallel agents.
     remaining families (small ops → DataProcReg → DataProcImm →
     LoadStore last, per smart-friend's order); estimated ≈ −4.8M when
     complete.
+  - −373,248: **small-family LR widen** — rolled `T32_REG_NO_SP` over
+    MOVW/MOVT (Rd), ADDW/SUBW (Rd, Rn), BFI (Rd, Rn), BFC (Rd),
+    UBFX/SBFX (Rd, Rn); setups/props converted to `read_reg/write_reg`
+    (BFI's Rd-then-Rn seed order preserved; MOVT/BFI/BFC pre-Rd reads
+    kept on `pre`). MovwImm16/MovtImm16 196,608 → 131,072 each (now pure
+    [2a] SP/PC ×imm16); AddwImm/SubwImm 356,352 → 245,760 each (pure
+    [2a]); Bfi 463,616 → 456,704; Bfc 30,464 → 30,208; Ubfx/Sbfx
+    1,005,312 → 998,400 each (bitfield ops keep an [2b] lsb/width-edge
+    slice). Over-claim 0. Total now **18,834,635**.
 
 ## Decoder permissiveness policy (revised 2026-06)
 
@@ -294,7 +303,8 @@ the spec-widen of the aligned-only imm domains (no behaviour change).
 ## TODO (other selectors)
 
 - PreloadHint (155,648): PLD/PLI variants beyond PLD_IMM/PLI_IMM.
-- Mrs/Msr SYSm, Movw/Movt/Addw/Subw Rd, bitfield ops: bisect [2a]/[2b].
+- Mrs/Msr SYSm: bisect [2a]/[2b]. (Movw/Movt/Addw/Subw + bitfield-op LR
+  slices widened; bitfield lsb/width edges remain [2b].)
 - Clz/Rbit: CONSTRAINED UNPREDICTABLE reserved-copy mismatch — on hold
   pending Pico 2 HIL evidence (see policy kind 2); keep permissive +
   annotate for now.
