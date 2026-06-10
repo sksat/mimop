@@ -177,6 +177,37 @@ Decision state under this policy:
 - **[3]** structural: the decoder accepts an encoding no spec models
   (missing sub-op / shift form). Write specs.
 
+## Workflow: authoring a spec after the 2026-06 infra refactor
+
+Where things live now (S-A/S-D refactor):
+
+- Specs live in **family modules** under `src/isa_spec/` (e.g.
+  `thumb32_dataproc_imm.rs`); `mod.rs` holds shared scaffolding
+  (`FLAG_*`, `T32_REG_NO_SP`, branch/LR/SP prop helpers, reg2/reg3
+  consts, `execute_thumb16`) reachable via `use super::*`.
+- Matcher wiring is **co-located**: each family ends with a
+  `pub const <FAMILY>_MATCH_ENTRIES: &[MatchEntry<CpuState>]`;
+  `mod.rs` aggregates them as `RP2350_MATCH_ENTRY_FAMILIES`.
+- Runner tests are macro-generated: one line per spec in
+  `tests/isa_spec_runner.rs`'s `spec_runner_tests!` list.
+
+New-spec checklist (everything lands in two files):
+
+1. Add the spec const (+ setup/props) to its family module.
+2. Add `match_entry(&NEW_SPEC)` (or `_with_guard`/`_annotated`) to the
+   **same file's** `*_MATCH_ENTRIES` — wiring is visible in the same diff.
+3. Add one line to `spec_runner_tests! { new_spec: NEW_SPEC, cases: 512; }`
+   (store specs: `, bus: NEW_SPEC_BUS_PROPERTIES`).
+4. Gates: `cargo test -p essiun-rp2350` (validate + runner + Thumb-16
+   sweep + non-ambiguity), then the Thumb-32 sweep:
+   `cargo test -p essiun-rp2350 --release --test decoder_match_full -- --ignored`
+
+Snapshot update recipe: when a gap closes, the sweep fails and prints a
+per-kind delta plus a **paste-ready actual table** — copy the rows into
+the `expected` table and re-attach the per-row `[1]/[2]/[3]` closure
+comments (Thumb-16: the reason fns). Record the delta in this manifest's
+Progress list.
+
 ## Fan-out safety
 
 The matcher's global non-ambiguity (`validate_match_set`) is only sound on

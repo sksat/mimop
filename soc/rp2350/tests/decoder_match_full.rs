@@ -439,11 +439,40 @@ fn match_word_agrees_with_decoder_on_thumb32() {
     let expected_kinds: Vec<(InsnKind, usize)> = expected.to_vec();
     if actual != expected_kinds {
         eprintln!("RP2350 decoder-only Thumb-32 snapshot drifted.");
-        eprintln!("  actual: {actual:?}");
+        print_snapshot_drift(&expected_kinds, &actual);
         panic!(
             "RP2350 Thumb-32 decoder-only snapshot mismatch. Update the \
-             `expected` table in `match_word_agrees_with_decoder_on_thumb32`."
+             `expected` table in `match_word_agrees_with_decoder_on_thumb32` \
+             (paste-ready rows printed above; keep the [1]/[2]/[3] closure \
+             comments from the old rows)."
         );
+    }
+}
+
+/// On snapshot drift, print a per-kind delta plus the actual table as
+/// paste-ready `(InsnKind::Xxx, N),` rows (S-D3) so updating the
+/// `expected` table is copy-paste instead of hand-transcription.
+fn print_snapshot_drift(expected: &[(InsnKind, usize)], actual: &[(InsnKind, usize)]) {
+    use std::collections::{BTreeMap, BTreeSet};
+    let exp: BTreeMap<_, _> = expected.iter().copied().collect();
+    let act: BTreeMap<_, _> = actual.iter().copied().collect();
+    eprintln!("  per-kind delta (actual - expected):");
+    for kind in exp.keys().chain(act.keys()).collect::<BTreeSet<_>>() {
+        let e = exp.get(kind).copied().unwrap_or(0);
+        let a = act.get(kind).copied().unwrap_or(0);
+        if e != a {
+            eprintln!("    {kind:?}: {e} -> {a} ({:+})", a as i64 - e as i64);
+        }
+    }
+    let total_e: usize = exp.values().sum();
+    let total_a: usize = act.values().sum();
+    eprintln!(
+        "  total: {total_e} -> {total_a} ({:+})",
+        total_a as i64 - total_e as i64
+    );
+    eprintln!("  paste-ready actual table:");
+    for (kind, count) in actual {
+        eprintln!("        (InsnKind::{kind:?}, {count}),");
     }
 }
 
@@ -617,12 +646,12 @@ fn match_word_agrees_with_decoder_on_thumb16() {
             "  actual   total: {total_actual} words across {} kinds",
             actual.len()
         );
-        eprintln!("  expected: {expected:?}");
-        eprintln!("  actual  : {actual:?}");
+        print_snapshot_drift(&expected_kinds, &actual);
         panic!(
             "RP2350 decoder-only snapshot mismatch. If a spec coverage gap \
              closed (or a new decoder variant landed), update the `expected` \
-             table in `decoder_match_full.rs`."
+             table in `decoder_match_full.rs` (paste-ready rows printed \
+             above; re-attach the per-row reason fns)."
         );
     }
 }
