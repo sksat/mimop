@@ -1,0 +1,16 @@
+//! Shared Raspberry Pi RP-family SoC building blocks.
+//!
+//! Home for fabric/peripheral logic that is Raspberry Pi *custom* IP
+//! shared between RP2040 and RP2350 — distinct from `peripheral-ip`,
+//! which hosts industry-standard IP blocks (PL011, ...) per DESIGN.md
+//! §10.10. SoC differences are absorbed via constructor parameters
+//! (e.g. [`bus::MemoryMap`]); per-SoC register-offset decode stays in
+//! the SoC crates (2026-06 refactor, X-B1).
+//!
+//! Deliberately minimal: extracted along the "RP2350 LED blink" vertical
+//! slice. `BankTracker`/`ArbitratedBus` (SRAM contention modelling) stay
+//! in `soc/rp2040` until RP2350 multicore needs them.
+
+pub mod bus;
+pub mod memory;
+pub mod write_kind;

@@ -920,6 +920,13 @@ name = "essiun-peripheral-ip"
 version = "0.1.0"
 
 [[package]]
+name = "essiun-rp-common"
+version = "0.1.0"
+dependencies = [
+ "essiun-core",
+]
+
+[[package]]
 name = "essiun-rp-pico"
 version = "0.1.0"
 dependencies = [
@@ -944,6 +951,7 @@ dependencies = [
  "criterion",
  "essiun-core",
  "essiun-peripheral-ip",
+ "essiun-rp-common",
  "essiun-testkit",
  "gdbstub",
  "object 0.38.1",

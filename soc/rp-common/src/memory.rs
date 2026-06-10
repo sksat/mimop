@@ -15,19 +15,23 @@ impl FlatMemory {
         }
     }
 
+    #[inline]
     pub fn base(&self) -> u32 {
         self.base
     }
 
+    #[inline]
     pub fn size(&self) -> usize {
         self.data.len()
     }
 
+    #[inline]
     pub fn is_read_only(&self) -> bool {
         self.read_only
     }
 
     /// Check if an address falls within this memory region.
+    #[inline]
     pub fn contains(&self, address: u32) -> bool {
         let offset = address.wrapping_sub(self.base) as usize;
         offset < self.data.len()
@@ -48,10 +52,12 @@ impl FlatMemory {
         }
     }
 
+    #[inline]
     pub fn read8(&self, address: u32) -> Option<u8> {
         self.offset(address).map(|off| self.data[off])
     }
 
+    #[inline]
     pub fn read16(&self, address: u32) -> Option<u16> {
         let off = self.offset(address)?;
         if off + 1 >= self.data.len() {
@@ -60,6 +66,7 @@ impl FlatMemory {
         Some(u16::from_le_bytes([self.data[off], self.data[off + 1]]))
     }
 
+    #[inline]
     pub fn read32(&self, address: u32) -> Option<u32> {
         let off = self.offset(address)?;
         if off + 3 >= self.data.len() {
@@ -73,6 +80,7 @@ impl FlatMemory {
         ]))
     }
 
+    #[inline]
     pub fn write8(&mut self, address: u32, value: u8) -> bool {
         if self.read_only {
             return false;
@@ -96,6 +104,7 @@ impl FlatMemory {
         }
     }
 
+    #[inline]
     pub fn write16(&mut self, address: u32, value: u16) -> bool {
         if self.read_only {
             return false;
@@ -110,6 +119,7 @@ impl FlatMemory {
         true
     }
 
+    #[inline]
     pub fn write32(&mut self, address: u32, value: u32) -> bool {
         if self.read_only {
             return false;

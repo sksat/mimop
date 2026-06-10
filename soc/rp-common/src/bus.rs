@@ -1,0 +1,240 @@
+//! Memory-region bus shared by RP-family SoCs.
+
+use essiun_core::bus::{AccessWidth, BusAccessor, BusError};
+
+use crate::memory::FlatMemory;
+
+/// Memory-region geometry for an RP-family SoC.
+///
+/// Bases are architecturally fixed across the family (ROM at
+/// 0x00000000, XIP at 0x10000000, SRAM at 0x20000000 — each in its own
+/// 256MB nibble, which [`SimpleBus`]'s dispatch relies on); sizes differ
+/// per SoC (RP2040: 16KB/2MB/264KB, RP2350: 32KB/up-to-16MB/520KB).
+#[derive(Debug, Clone, Copy)]
+pub struct MemoryMap {
+    pub rom_base: u32,
+    pub rom_size: usize,
+    pub xip_base: u32,
+    pub xip_size: usize,
+    pub sram_base: u32,
+    pub sram_size: usize,
+}
+
+/// SimpleBus: address routing for memory regions.
+/// Does NOT own peripherals — just memory and address decode.
+/// Peripherals are dispatched by the SoC's system bus.
+pub struct SimpleBus {
+    rom: FlatMemory,
+    xip: FlatMemory,
+    sram: FlatMemory,
+}
+
+impl SimpleBus {
+    /// Build the bus for the given SoC memory geometry.
+    pub fn with_map(map: &MemoryMap) -> Self {
+        Self {
+            rom: FlatMemory::new(map.rom_base, map.rom_size, true),
+            xip: FlatMemory::new(map.xip_base, map.xip_size, true),
+            sram: FlatMemory::new(map.sram_base, map.sram_size, false),
+        }
+    }
+
+    pub fn rom(&self) -> &FlatMemory {
+        &self.rom
+    }
+
+    pub fn rom_mut(&mut self) -> &mut FlatMemory {
+        &mut self.rom
+    }
+
+    pub fn xip(&self) -> &FlatMemory {
+        &self.xip
+    }
+
+    pub fn xip_mut(&mut self) -> &mut FlatMemory {
+        &mut self.xip
+    }
+
+    pub fn sram(&self) -> &FlatMemory {
+        &self.sram
+    }
+
+    pub fn sram_mut(&mut self) -> &mut FlatMemory {
+        &mut self.sram
+    }
+
+    fn find_memory(&self, address: u32) -> Option<&FlatMemory> {
+        match address >> 28 {
+            0x0 => self.rom.contains(address).then_some(&self.rom),
+            0x1 => self.xip.contains(address).then_some(&self.xip),
+            0x2 => self.sram.contains(address).then_some(&self.sram),
+            _ => None,
+        }
+    }
+
+    fn find_memory_mut(&mut self, address: u32) -> Option<&mut FlatMemory> {
+        match address >> 28 {
+            0x0 => self.rom.contains(address).then_some(&mut self.rom),
+            0x1 => self.xip.contains(address).then_some(&mut self.xip),
+            0x2 => self.sram.contains(address).then_some(&mut self.sram),
+            _ => None,
+        }
+    }
+
+    fn check_alignment(address: u32, width: AccessWidth) -> Result<(), BusError> {
+        let align = match width {
+            AccessWidth::Byte => 1,
+            AccessWidth::HalfWord => 2,
+            AccessWidth::Word => 4,
+        };
+        if !address.is_multiple_of(align) {
+            Err(BusError::Alignment { address, width })
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// Generic over the master context: SimpleBus does no arbitration, so it
+/// never inspects `ctx` (RP2040 instantiates with its `MasterId`).
+impl<Ctx> BusAccessor<Ctx> for SimpleBus {
+    fn read8(&mut self, _ctx: &Ctx, address: u32) -> Result<u8, BusError> {
+        self.find_memory(address)
+            .and_then(|m| m.read8(address))
+            .ok_or(BusError::Unmapped { address })
+    }
+
+    fn read16(&mut self, _ctx: &Ctx, address: u32) -> Result<u16, BusError> {
+        Self::check_alignment(address, AccessWidth::HalfWord)?;
+        self.find_memory(address)
+            .and_then(|m| m.read16(address))
+            .ok_or(BusError::Unmapped { address })
+    }
+
+    fn read32(&mut self, _ctx: &Ctx, address: u32) -> Result<u32, BusError> {
+        Self::check_alignment(address, AccessWidth::Word)?;
+        self.find_memory(address)
+            .and_then(|m| m.read32(address))
+            .ok_or(BusError::Unmapped { address })
+    }
+
+    fn write8(&mut self, _ctx: &Ctx, address: u32, value: u8) -> Result<(), BusError> {
+        match self.find_memory_mut(address) {
+            Some(m) if m.is_read_only() => Err(BusError::ReadOnly { address }),
+            Some(m) => {
+                m.write8(address, value);
+                Ok(())
+            }
+            None => Err(BusError::Unmapped { address }),
+        }
+    }
+
+    fn write16(&mut self, _ctx: &Ctx, address: u32, value: u16) -> Result<(), BusError> {
+        Self::check_alignment(address, AccessWidth::HalfWord)?;
+        match self.find_memory_mut(address) {
+            Some(m) if m.is_read_only() => Err(BusError::ReadOnly { address }),
+            Some(m) => {
+                m.write16(address, value);
+                Ok(())
+            }
+            None => Err(BusError::Unmapped { address }),
+        }
+    }
+
+    fn write32(&mut self, _ctx: &Ctx, address: u32, value: u32) -> Result<(), BusError> {
+        Self::check_alignment(address, AccessWidth::Word)?;
+        match self.find_memory_mut(address) {
+            Some(m) if m.is_read_only() => Err(BusError::ReadOnly { address }),
+            Some(m) => {
+                m.write32(address, value);
+                Ok(())
+            }
+            None => Err(BusError::Unmapped { address }),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// RP2040-shaped map for unit tests (ctx = unit).
+    const TEST_MAP: MemoryMap = MemoryMap {
+        rom_base: 0x0000_0000,
+        rom_size: 16 * 1024,
+        xip_base: 0x1000_0000,
+        xip_size: 2 * 1024 * 1024,
+        sram_base: 0x2000_0000,
+        sram_size: 264 * 1024,
+    };
+
+    #[test]
+    fn sram_read_write() {
+        let mut bus = SimpleBus::with_map(&TEST_MAP);
+        bus.write32(&(), 0x2000_0000, 0xDEAD_BEEF).unwrap();
+        assert_eq!(bus.read32(&(), 0x2000_0000).unwrap(), 0xDEAD_BEEF);
+    }
+
+    #[test]
+    fn rom_is_read_only() {
+        let mut bus = SimpleBus::with_map(&TEST_MAP);
+        assert!(matches!(
+            bus.write32(&(), 0x0000_0000, 1),
+            Err(BusError::ReadOnly { .. })
+        ));
+        assert_eq!(bus.read32(&(), 0x0000_0000).unwrap(), 0);
+    }
+
+    #[test]
+    fn xip_is_read_only_on_bus() {
+        let mut bus = SimpleBus::with_map(&TEST_MAP);
+        assert!(matches!(
+            bus.write32(&(), 0x1000_0000, 1),
+            Err(BusError::ReadOnly { .. })
+        ));
+    }
+
+    #[test]
+    fn unmapped_address() {
+        let mut bus = SimpleBus::with_map(&TEST_MAP);
+        assert!(matches!(
+            bus.read32(&(), 0x6000_0000),
+            Err(BusError::Unmapped { .. })
+        ));
+    }
+
+    #[test]
+    fn alignment_error() {
+        let mut bus = SimpleBus::with_map(&TEST_MAP);
+        assert!(matches!(
+            bus.read32(&(), 0x2000_0001),
+            Err(BusError::Alignment { .. })
+        ));
+        assert!(matches!(
+            bus.read16(&(), 0x2000_0001),
+            Err(BusError::Alignment { .. })
+        ));
+    }
+
+    #[test]
+    fn sram_byte_halfword_word() {
+        let mut bus = SimpleBus::with_map(&TEST_MAP);
+        bus.write8(&(), 0x2000_0000, 0x11).unwrap();
+        bus.write16(&(), 0x2000_0002, 0x2233).unwrap();
+        assert_eq!(bus.read8(&(), 0x2000_0000).unwrap(), 0x11);
+        assert_eq!(bus.read16(&(), 0x2000_0002).unwrap(), 0x2233);
+        assert_eq!(bus.read32(&(), 0x2000_0000).unwrap(), 0x2233_0011);
+    }
+
+    #[test]
+    fn sram_full_range() {
+        let mut bus = SimpleBus::with_map(&TEST_MAP);
+        let last = 0x2000_0000 + (TEST_MAP.sram_size as u32) - 4;
+        bus.write32(&(), last, 0xCAFE_F00D).unwrap();
+        assert_eq!(bus.read32(&(), last).unwrap(), 0xCAFE_F00D);
+        assert!(matches!(
+            bus.read32(&(), last + 4),
+            Err(BusError::Unmapped { .. })
+        ));
+    }
+}

@@ -4,6 +4,7 @@ members = [
     "core",
     "peripheral-ip",
     "circuit",
+    "soc/rp-common",
     "soc/rp2040",
     "soc/rp2350",
     "soc/atmega328p",
