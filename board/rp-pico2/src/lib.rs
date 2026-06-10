@@ -11,13 +11,13 @@ pub use essiun_rp2350 as rp2350;
 use essiun_core::board::{BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult};
 use essiun_rp2350::system::{ArchSel, Rp2350System};
 
-/// GPIO25 — onboard LED (same pin as Pico 1). Used in Phase R-2.
-#[allow(dead_code)]
+/// GPIO25 — onboard LED (same pin as Pico 1).
 const LED_GPIO: u8 = 25;
 
 /// Raspberry Pi Pico 2 board system.
 ///
-/// Skeleton for Phase R-0. Delegates to `Rp2350System` which is itself a stub.
+/// Phase R-2: delegates to the working single-core `Rp2350System`
+/// (LED-blink vertical slice: bus + SIO GPIO + IO_BANK0 + UART).
 pub struct Pico2System {
     pub system: Rp2350System,
 }
@@ -27,6 +27,11 @@ impl Pico2System {
         Self {
             system: Rp2350System::new(),
         }
+    }
+
+    /// LED on GPIO25: true if output-enabled and driven high.
+    pub fn led_on(&self) -> bool {
+        self.system.resolved_gpio.is_output_high(LED_GPIO)
     }
 
     pub fn with_arch(arch: ArchSel) -> Self {
@@ -52,18 +57,24 @@ impl Default for Pico2System {
 }
 
 impl BoardSystem for Pico2System {
-    fn load_elf(&mut self, _data: &[u8]) -> Result<LoadResult, String> {
-        // TODO: Phase R-1 — ELF loading with e_machine detection
-        Err("RP2350 ELF loading not yet implemented".to_string())
+    fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
+        // Full reset (tick, peripherals, halt state) before loading, per
+        // the BoardSystem contract.
+        self.system = Rp2350System::new();
+        let result = self.system.load_elf(data).map_err(|e| format!("{e}"))?;
+        Ok(LoadResult {
+            segments_loaded: result.segments_loaded,
+            bytes_loaded: result.bytes_loaded,
+            entry_point: result.entry_point,
+        })
     }
 
     fn step_one(&mut self) -> bool {
-        // TODO: Phase R-2 — delegate to Rp2350System::step_one()
-        false
+        self.system.step_one()
     }
 
-    fn run_until(&mut self, _limit: Tick) {
-        // TODO: Phase R-2
+    fn run_until(&mut self, limit: Tick) {
+        self.system.run_until(limit);
     }
 
     fn is_halted(&self) -> bool {
@@ -91,25 +102,20 @@ impl BoardSystem for Pico2System {
     }
 
     fn led_states(&self) -> LedStates {
-        // TODO: read GPIO25 from resolved GPIO state
-        LedStates::Single { on: false }
+        LedStates::Single { on: self.led_on() }
     }
 
     fn gpio_output_state(&self) -> GpioSnapshot {
-        // TODO: Phase R-2 — read from resolved GPIO
+        // R-2 slice resolves the lo bank (GPIO0-31); the hi bank reads 0.
         GpioSnapshot::<u64> {
-            output: 0,
-            output_enable: 0,
+            output: u64::from(self.system.resolved_gpio.out()),
+            output_enable: u64::from(self.system.resolved_gpio.oe()),
             pin_count: 48,
         }
     }
 
     fn debug_summary(&self) -> String {
-        format!(
-            "RP2350 Pico 2 (stub) tick={} halted={}",
-            self.system.current_tick().0,
-            self.system.is_halted(),
-        )
+        self.system.debug_summary()
     }
 
     fn profile_json(&self) -> String {
@@ -127,9 +133,8 @@ impl BoardSystem for Pico2System {
         })
     }
 
-    fn read_memory(&self, _addr: u64, _width: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
-        // TODO: Phase R-2 — route to Rp2350System memory reads.
-        None
+    fn read_memory(&self, addr: u64, width: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
+        self.system.read_memory_u64(addr, width)
     }
 }
 

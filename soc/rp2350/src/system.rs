@@ -217,6 +217,35 @@ impl Rp2350System {
         self.resolved_gpio.set_oe(oe);
     }
 
+    /// Read up to 8 bytes (little-endian) from the memory regions.
+    /// Used by the board observation API / Phase S-3 assertion DSL.
+    pub fn read_memory_u64(
+        &self,
+        addr: u64,
+        width: essiun_core::assert_dsl::MemWidth,
+    ) -> Option<u64> {
+        let base = u32::try_from(addr).ok()?;
+        let n = width.byte_count() as usize;
+        let mut buf = [0u8; 8];
+        for (i, slot) in buf.iter_mut().enumerate().take(n) {
+            *slot = self.read_mem_u8(base.checked_add(i as u32)?)?;
+        }
+        Some(u64::from_le_bytes(buf))
+    }
+
+    fn read_mem_u8(&self, addr: u32) -> Option<u8> {
+        let region = if self.bus.rom().contains(addr) {
+            self.bus.rom()
+        } else if self.bus.xip().contains(addr) {
+            self.bus.xip()
+        } else if self.bus.sram().contains(addr) {
+            self.bus.sram()
+        } else {
+            return None;
+        };
+        region.read8(addr)
+    }
+
     /// Non-destructive register dump for debugging.
     pub fn debug_summary(&self) -> String {
         match &self.core0 {
