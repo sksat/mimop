@@ -201,6 +201,17 @@ const ALL_RP2350_SPECS: &[MatchEntry<CpuState>] = &[
     match_entry(&LDRSB_W),
     match_entry(&LDRSH_W),
     match_entry(&LDR_LITERAL_W),
+    // LDRT/STRT family — T4 P1U1W0 unprivileged load/store. Real
+    // instructions (ARM "SEE LDRT"); identical semantics to the plain
+    // offset form under the privileged-only model. See THUMB32_COVERAGE.md.
+    match_entry(&LDRT),
+    match_entry(&LDRBT),
+    match_entry(&LDRHT),
+    match_entry(&LDRSBT),
+    match_entry(&LDRSHT),
+    match_entry(&STRT),
+    match_entry(&STRBT),
+    match_entry(&STRHT),
     match_entry(&LDRB_LITERAL_W),
     match_entry(&LDRH_LITERAL_W),
     match_entry(&LDRSB_LITERAL_W),
@@ -782,12 +793,13 @@ fn match_word_agrees_with_decoder_on_thumb32() {
     // Snapshot of the decoder-only Thumb-32 gap by `InsnKind`, measured
     // by a real sweep (2026-06, ALL_RP2350_SPECS = 300+ specs). Order =
     // `InsnKind` enum declaration (= `BTreeMap` iteration). Total =
-    // 21,977,617 words (25,580,736 at first measurement; −2,058,927 from
+    // 21,761,297 words (25,580,736 at first measurement; −2,058,927 from
     // wiring the S=1 LSR/ASR/ROR shifted-register specs; −1,384,448 from
     // authoring the ORN.W/ORNS.W #imm12 specs; −159,744 from authoring
-    // LDRB/LDRH/LDRSB/LDRSH_LITERAL_W specs). This is the precise
-    // distance from Thumb-2 spec saturation; closing a gap drops a count
-    // and fails the test (a clean progress diff, not silent drift).
+    // LDRB/LDRH/LDRSB/LDRSH_LITERAL_W specs; −216,320 from authoring the
+    // LDRT/STRT-family T4 P1U1W0 specs). This is the precise distance
+    // from Thumb-2 spec saturation; closing a gap drops a count and
+    // fails the test (a clean progress diff, not silent drift).
     //
     // Each entry is tagged with the closure category that gap belongs to.
     // Tags reflect spec existence (grep `pub const <NAME>*: InstructionSpec`
@@ -840,8 +852,8 @@ fn match_word_agrees_with_decoder_on_thumb32() {
         (InsnKind::Bfc, 30464),           // [2a/b] Rd PC/SP (perm) + LR/lsb/width edges — BFC
         (InsnKind::Ubfx, 1005312),        // [2a/b] Rd PC/SP (perm) + LR/lsb/width edges — UBFX
         (InsnKind::Sbfx, 1005312),        // [2a/b] Rd PC/SP (perm) + LR/lsb/width edges — SBFX
-        (InsnKind::LoadStoreImm, 6132480), // [3] selector: unspecced ld/st imm sub-forms
-        (InsnKind::LoadStoreReg, 112640), // [3] selector: unspecced ld/st reg sub-forms
+        (InsnKind::LoadStoreImm, 5916160), // [2]+[3]: high-reg narrowing + aligned-only imm domains (LDRT family now wired; widen pass pending)
+        (InsnKind::LoadStoreReg, 112640),  // [3] selector: unspecced ld/st reg sub-forms
         (InsnKind::LoadStoreLiteral, 441344), // [3] selector: Ldrb/Ldrh/Ldrsb/Ldrsh literal now specced (U=1); remaining = U=0 + Rt=15 variants
         (InsnKind::PreloadHint, 155648), // [3] selector: PLD/PLI variants beyond PLD_IMM/PLI_IMM
     ];

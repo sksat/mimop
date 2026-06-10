@@ -24,34 +24,76 @@ remaining work safely across parallel agents.
     `DataProcImm` is now pure high-reg narrowing [2].
   - −159,744: authored LDRB/LDRH/LDRSB/LDRSH_LITERAL_W specs (U=1
     positive-offset PC-relative loads). LoadStoreLiteral 601,088 → 441,344.
+  - −216,320: authored the LDRT/STRT family (8 specs, T4 P1U1W0
+    unprivileged load/store — see the correction note). Byte ops fully
+    covered; word/half keep the aligned-only imm domain pending the widen
+    pass. LoadStoreImm 6,132,480 → 5,916,160. Total now **21,761,297**.
 
-## Decoder permissiveness policy (smart-friend review, 2026-06)
+## Decoder permissiveness policy (revised 2026-06)
 
-When the decoder accepts an encoding ARM ARM marks UNPREDICTABLE or
-"SEE <other>", the **default is to narrow the decoder to ARM-strict**
-(return `Undefined`), not to keep it permissive. Rationale: compilers
-don't emit these; a binary that depends on them is outside the ARM
-contract, so failing loudly (`Undefined`) is more debuggable than silently
-executing. `CoverageGapReason::DecoderPermissive` is reserved for the
-*exception*: a stable real-RP2350 observation we deliberately reproduce, or
-a concrete risk of breaking an existing corpus/probe workflow — and is then
-labelled "ARM-invalid but RP2350-compatible", kept separate from ordinary
-ISA coverage gaps. Mixing is allowed only by this criterion, not per-insn
-taste. These are decoder *public-contract* decisions → human-reviewed;
-agents only do the post-decision mechanical narrow + annotate + tests +
-count update.
+Guiding criterion (user decision): a behaviour change to the decoder is
+acceptable **only if it makes the emulator more faithful to real
+hardware** — ARM-ARM aesthetics alone do not justify it. That splits the
+"decoder accepts something odd" cases into three distinct kinds:
+
+1. **"SEE <other-instruction>"** — the bit pattern IS another real
+   instruction (not UNDEFINED). The faithful treatment is to decode it as
+   that instruction. If the current generic decode already has identical
+   semantics under the present machine model, keep it and close the gap by
+   *authoring specs*; no decoder change. (Case in point: LoadStore T4
+   `P1U1W0` — see correction below.)
+2. **CONSTRAINED UNPREDICTABLE** (e.g. reserved-copy mismatch) — real
+   hardware may do any behaviour from the permitted set (UNDEFINED, NOP,
+   execute-ignoring-field, ...). Without real-RP2350 evidence, *neither*
+   narrowing nor keeping permissive can claim superior fidelity, so
+   **hold the current behaviour** (no unverifiable change), annotate the
+   gap (`DecoderPermissive`), and settle it later with HIL measurement on
+   a Pico 2.
+3. **Genuinely UNDEFINED / unallocated** — faithful hardware raises
+   UsageFault; the decoder should return `Undefined`. Narrowing here is a
+   fidelity *improvement* and needs no hardware evidence (e.g. the AVR
+   reserved-bit narrowing 6e0a907, `P0W0`, writeback `rt==rn` rejection).
+
+Decoder public-contract changes remain human-reviewed; agents only do the
+post-decision mechanical work.
 
 Immediate **under-modelling** (e.g. `LDR_W` modelling only word-aligned
-imm12) is the opposite case — the encoding is ISA-valid, the spec is too
-narrow. **Widen the spec** to the raw `imm12`/`imm8` domain (one family at
-a time; fix the operand field, init unaligned memory in setup, prove via
-runner proptest AND the full sweep — proptest = semantics, sweep =
-encoding-domain).
+imm12): the encoding is ISA-valid, but — **correction (2026-06)** — this
+is *not* a spec-only fix. The executor passes the raw address to the bus
+(`execute_load_store_at` → `bus.read32/16`), and `MockBus` (core) rejects
+unaligned word/half accesses with `BusError::Alignment`; the RP2350
+SystemBus doesn't exist yet (R-2). Real M33 *supports* unaligned
+LDR/LDRH/STR/STRH to normal memory (CCR.UNALIGN_TRP=0 default), so the
+emulator currently diverges from real hardware here — a genuine [2b]
+deferred-valid gap, blocked on **unaligned-access support in the bus
+layer**. Widening the spec first would just make the runner's setup
+panic. The bus contract change (MockBus + the eventual SoC buses; affects
+all ISAs' test infra) is a human-reviewed design call.
 
-Pending decisions under this policy (need a green light before applying):
-- **Decoder-narrow**: CLZ/RBIT `hw2[3:0] != Rm`; LoadStore T4 `P1U1W0`.
-- **Spec-widen**: `LDR_W`/`STR_W`/`LDRH_W`/`STRH_W`/`LDRSH_W` imm12 →
-  full 12-bit; the `_NEG_W` imm8 analogues.
+### Correction (2026-06): T4 P1U1W0 is the LDRT family, not "SEE T3"
+
+An earlier revision of this file (and commit 0312c3c's message) claimed
+LoadStore T4 `P=1,U=1,W=0` was "SEE LDR(imm) T3" i.e. UNDEFINED-ish and a
+decoder-narrow candidate. **That was wrong.** Per ARMv7-M A7.7.66 /
+ARMv8-M Mainline, that bit pattern is the *unprivileged* load/store
+family: LDRT/STRT/LDRBT/STRBT/LDRHT/STRHT/LDRSBT/LDRSHT (LDRT T1 =
+`1111 1000 0101 Rn | Rt 1110 imm8`, hw2[11:8] = 1:P:U:W = 1110). All 8
+ops have T-variants — matching the measured 8 × 43,264 exactly. Real
+M33 silicon executes them; with the current privileged-only, MPU-less
+machine model their semantics are identical to the plain offset form, so
+the decoder's current `LoadStoreImm{index,!wback}` decode is *faithful*.
+Closure = author LDRT-family specs (kind 1 above). When privilege/MPU
+modelling lands (Phase R-5), revisit with a distinct decode variant.
+
+Decision state under this policy:
+- **LoadStore T4 P1U1W0** → author LDRT-family specs (clean authoring,
+  ~346K; no decoder change).
+- **CLZ/RBIT `hw2[3:0] != Rm`** → kind 2: hold current permissive decode,
+  annotate, revisit with Pico 2 HIL evidence.
+- **Spec-widen** (`LDR_W`/`STR_W`/`LDRH_W`/`STRH_W`/`LDRSH_W` imm12 →
+  full 12-bit; `_NEG_W`/LDRT-family imm8 analogues) → **blocked on
+  unaligned-access support in the bus layer** (see the correction above);
+  needs a green light on the MockBus/BusAccessor contract change first.
 
 ## Closure categories
 
@@ -203,22 +245,23 @@ T4 P1U0W0  :   Ldr/Str 32,448, Ldrh/Ldrsh 21,632 (neg offset residual)
   this). LDR.W *does* allow any byte offset, so the fix is to **widen the
   spec's imm field to full 12-bit** (executor is byte-addressed). Touches
   existing working specs — verify via the runner.
-- **T4 P1U1W0 is decoder-permissive, not a missing spec [1].** Per ARMv8-M,
-  LDR(imm) T4 with `P=1,U=1,W=0` is "SEE LDR(imm) T3" — i.e. that T4 bit
-  pattern is UNDEFINED (the positive-offset no-writeback case belongs to
-  T3). The decoder currently accepts it as `LoadStoreImm{idx,!wback}`.
-  Like CLZ/RBIT, the clean fix is **decoder-side narrowing** (return
-  Undefined for T4 P1U1W0), a behaviour change to surface, not authoring.
+- **T4 P1U1W0 is the LDRT family — CORRECTED.** (The original bullet here
+  mis-read it as "SEE T3"/UNDEFINED and proposed decoder narrowing; see
+  the policy section's correction note.) These are the real unprivileged
+  load/stores LDRT/STRT/…/LDRSHT; the current decode is faithful under
+  the privileged-only model. Closure = **author the 8 LDRT-family specs**
+  (mirror the `_NEG_W` family shape with the `P1U1W0` base, positive
+  imm8). Clean fan-out-able authoring after all.
 - **T4 P1U0W0 (negative offset)** residual: `LDR_NEG_W` likewise models an
   aligned imm8 subset; same widen-the-imm-domain question as T3.
 
-So the LoadStore offset gap needs *decisions* (decoder-narrow T4 P1U1W0;
-widen the aligned-only imm domains), not blind spec fan-out. The cleanly
-fan-out-able LoadStore authoring (literal U=1 forms) is already done.
+So the remaining LoadStore offset gap = LDRT-family authoring (clean) +
+the spec-widen of the aligned-only imm domains (no behaviour change).
 
 ## TODO (other selectors)
 
 - PreloadHint (155,648): PLD/PLI variants beyond PLD_IMM/PLI_IMM.
 - Mrs/Msr SYSm, Movw/Movt/Addw/Subw Rd, bitfield ops: bisect [2a]/[2b].
-- Clz/Rbit [1]: close via decoder narrowing (require hw2[3:0]==Rm; the
-  decoder is currently permissive there). See smart-friend review.
+- Clz/Rbit: CONSTRAINED UNPREDICTABLE reserved-copy mismatch — on hold
+  pending Pico 2 HIL evidence (see policy kind 2); keep permissive +
+  annotate for now.

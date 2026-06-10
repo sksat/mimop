@@ -17309,6 +17309,386 @@ pub const STRH_NEG_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: STRH_NEG_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
+// LDRT/STRT family — T4 P=1,U=1,W=0 unprivileged load/store (8 specs)
+// ---------------------------------------------------------------------------
+//
+// Per ARMv7-M A7.7.66 / ARMv8-M Mainline, the T4 bit pattern with
+// P=1,U=1,W=0 is "SEE LDRT": the *unprivileged* load/store family
+// (LDRT/STRT/LDRBT/STRBT/LDRHT/STRHT/LDRSBT/LDRSHT), positive imm8
+// offset, no writeback. These are real instructions — real M33 silicon
+// executes them. Under the current privileged-only, MPU-less machine
+// model their semantics are identical to the plain offset form, and the
+// decoder maps them to `LoadStoreImm { index: true, wback: false }`,
+// which is faithful (see THUMB32_COVERAGE.md, policy kind 1). When
+// privilege/MPU modelling lands (Phase R-5), revisit with a distinct
+// decode variant.
+//
+// Encoding (T4, P=1, U=1, W=0):
+//   hw1 = 1111 100 S 0 size L Rn    (U_hw1=0 selects the T4/T2 group)
+//   hw2 = Rt 1 1 1 0 imm8           (bit 11=1, P=1, U=1, W=0)
+//
+// Bases (u32 = (hw2 << 16) | hw1) — the NEG_W bases with hw2 U=1:
+//   LDRT   (word load):   0x0E00_F850     STRT  (word store): 0x0E00_F840
+//   LDRBT  (byte load):   0x0E00_F810     STRBT (byte store): 0x0E00_F800
+//   LDRHT  (half load):   0x0E00_F830     STRHT (half store): 0x0E00_F820
+//   LDRSBT (S=1 byte):    0x0E00_F910
+//   LDRSHT (S=1 half):    0x0E00_F930
+//
+// Field/operand layouts are bit-identical to the `_NEG_W` family, so the
+// `*_NEG_W_FIELDS` / `*_NEG_W_OPERANDS` consts are reused; only the base
+// (U bit) and the offset *sign* in setup/properties differ. Word/half
+// specs keep the aligned-only imm domain the `_NEG_W` family uses (the
+// imm-widen pass will lift both families together).
+
+const LDRT_RN_BASE_OFFSET: u32 = 0x1000;
+
+fn setup_ldrt(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let imm8 = (ops[2] as u32) * 4;
+    let init_mem = ops[3] as u32;
+    let rn_base = state.reg.pc.wrapping_add(LDRT_RN_BASE_OFFSET);
+    state.reg.r[rn] = rn_base;
+    let addr = rn_base.wrapping_add(imm8);
+    bus.write32(&(), addr, init_mem)
+        .expect("setup_ldrt: MockBus write32 must succeed");
+}
+
+fn setup_ldrbt(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let imm8 = ops[2] as u32;
+    let init_mem = ops[3] as u8;
+    let rn_base = state.reg.pc.wrapping_add(LDRT_RN_BASE_OFFSET);
+    state.reg.r[rn] = rn_base;
+    let addr = rn_base.wrapping_add(imm8);
+    bus.write8(&(), addr, init_mem)
+        .expect("setup_ldrbt: MockBus write8 must succeed");
+}
+
+fn setup_ldrht(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[1] as usize;
+    let imm8 = (ops[2] as u32) * 2;
+    let init_mem = ops[3] as u16;
+    let rn_base = state.reg.pc.wrapping_add(LDRT_RN_BASE_OFFSET);
+    state.reg.r[rn] = rn_base;
+    let addr = rn_base.wrapping_add(imm8);
+    bus.write16(&(), addr, init_mem)
+        .expect("setup_ldrht: MockBus write16 must succeed");
+}
+
+/// Shared Rn-stability property for the five LDRT-family loads
+/// (T4 P=1 W=0 — no writeback).
+fn prop_ldrt_family_rn_unchanged_unless_aliased(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    if rt == rn {
+        return Ok(());
+    }
+    if post.reg.r[rn] == pre.reg.r[rn] {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDRT-family must not modify Rn (T4 P=1 W=0, unless Rt == Rn)",
+        ))
+    }
+}
+
+fn prop_ldrt_result(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let init_mem = ops[3] as u32;
+    if post.reg.r[rt] == init_mem {
+        Ok(())
+    } else {
+        Err(PropFailure::new("LDRT Rt != memory[Rn + imm8]"))
+    }
+}
+
+fn prop_ldrbt_result(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let init_mem = ops[3] as u32;
+    if post.reg.r[rt] == init_mem {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDRBT Rt != zero_extend(memory_byte[Rn + imm8])",
+        ))
+    }
+}
+
+fn prop_ldrht_result(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let init_mem = ops[3] as u32;
+    if post.reg.r[rt] == init_mem {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDRHT Rt != zero_extend(memory_halfword[Rn + imm8])",
+        ))
+    }
+}
+
+fn prop_ldrsbt_result(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let init_mem = ops[3] as u8;
+    let expected = (init_mem as i8) as i32 as u32;
+    if post.reg.r[rt] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDRSBT Rt != sign_extend(memory_byte[Rn + imm8])",
+        ))
+    }
+}
+
+fn prop_ldrsht_result(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let init_mem = ops[3] as u16;
+    let expected = (init_mem as i16) as i32 as u32;
+    if post.reg.r[rt] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDRSHT Rt != sign_extend(memory_halfword[Rn + imm8])",
+        ))
+    }
+}
+
+macro_rules! ldrt_family_load_properties {
+    ($props:ident, $result_name:expr, $result_fn:ident) => {
+        const $props: &[Property<CpuState>] = &[
+            Property {
+                name: $result_name,
+                check: PropertyCheck::Custom($result_fn),
+            },
+            Property {
+                name: "Rn unchanged (T4 P=1 W=0, unless Rt == Rn)",
+                check: PropertyCheck::Custom(prop_ldrt_family_rn_unchanged_unless_aliased),
+            },
+            Property {
+                name: "N unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_N),
+            },
+            Property {
+                name: "Z unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_Z),
+            },
+            Property {
+                name: "C unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_C),
+            },
+            Property {
+                name: "V unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_V),
+            },
+            Property {
+                name: "PC advances by 4",
+                check: PropertyCheck::PcAdvanceBytes(4),
+            },
+        ];
+    };
+}
+
+ldrt_family_load_properties!(LDRT_PROPERTIES, "Rt == memory[Rn + imm8]", prop_ldrt_result);
+ldrt_family_load_properties!(
+    LDRBT_PROPERTIES,
+    "Rt == zero_extend(memory_byte[Rn + imm8])",
+    prop_ldrbt_result
+);
+ldrt_family_load_properties!(
+    LDRHT_PROPERTIES,
+    "Rt == zero_extend(memory_halfword[Rn + imm8])",
+    prop_ldrht_result
+);
+ldrt_family_load_properties!(
+    LDRSBT_PROPERTIES,
+    "Rt == sign_extend(memory_byte[Rn + imm8])",
+    prop_ldrsbt_result
+);
+ldrt_family_load_properties!(
+    LDRSHT_PROPERTIES,
+    "Rt == sign_extend(memory_halfword[Rn + imm8])",
+    prop_ldrsht_result
+);
+
+pub const LDRT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDRT Rt, [Rn, #imm8] (Thumb-32, T4 P1U1W0 unprivileged)",
+    encoding: Encoding {
+        base: 0x0E00_F850,
+        width: 4,
+        operand_fields: LDR_NEG_W_FIELDS,
+    },
+    operands: LDR_NEG_W_OPERANDS,
+    setup: setup_ldrt,
+    execute: execute_thumb16,
+    properties: LDRT_PROPERTIES,
+};
+
+pub const LDRBT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDRBT Rt, [Rn, #imm8] (Thumb-32, T4 P1U1W0 unprivileged)",
+    encoding: Encoding {
+        base: 0x0E00_F810,
+        width: 4,
+        operand_fields: LDRB_NEG_W_FIELDS,
+    },
+    operands: LDRB_NEG_W_OPERANDS,
+    setup: setup_ldrbt,
+    execute: execute_thumb16,
+    properties: LDRBT_PROPERTIES,
+};
+
+pub const LDRHT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDRHT Rt, [Rn, #imm8] (Thumb-32, T4 P1U1W0 unprivileged)",
+    encoding: Encoding {
+        base: 0x0E00_F830,
+        width: 4,
+        operand_fields: LDRH_NEG_W_FIELDS,
+    },
+    operands: LDRH_NEG_W_OPERANDS,
+    setup: setup_ldrht,
+    execute: execute_thumb16,
+    properties: LDRHT_PROPERTIES,
+};
+
+pub const LDRSBT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDRSBT Rt, [Rn, #imm8] (Thumb-32, T4 P1U1W0 unprivileged)",
+    encoding: Encoding {
+        base: 0x0E00_F910,
+        width: 4,
+        operand_fields: LDRSB_NEG_W_FIELDS,
+    },
+    operands: LDRSB_NEG_W_OPERANDS,
+    setup: setup_ldrbt,
+    execute: execute_thumb16,
+    properties: LDRSBT_PROPERTIES,
+};
+
+pub const LDRSHT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "LDRSHT Rt, [Rn, #imm8] (Thumb-32, T4 P1U1W0 unprivileged)",
+    encoding: Encoding {
+        base: 0x0E00_F930,
+        width: 4,
+        operand_fields: LDRSH_NEG_W_FIELDS,
+    },
+    operands: LDRSH_NEG_W_OPERANDS,
+    setup: setup_ldrht,
+    execute: execute_thumb16,
+    properties: LDRSHT_PROPERTIES,
+};
+
+// --- stores: setups only seed registers, so the `_NEG_W` setups are
+// --- reused verbatim; only the bus property (addr = Rn + imm) differs.
+
+fn prop_strt_mem_written(
+    pre: &CpuState,
+    _post: &CpuState,
+    post_bus: &MockBus,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let imm8 = (ops[2] as u32) * 4;
+    let addr = pre.reg.r[rn].wrapping_add(imm8);
+    if post_bus.peek_u32(addr) == pre.reg.r[rt] {
+        Ok(())
+    } else {
+        Err(PropFailure::new("STRT memory_word[Rn + imm8] != Rt"))
+    }
+}
+
+fn prop_strbt_mem_written(
+    pre: &CpuState,
+    _post: &CpuState,
+    post_bus: &MockBus,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let imm8 = ops[2] as u32;
+    let addr = pre.reg.r[rn].wrapping_add(imm8);
+    if post_bus.peek_u8(addr) == pre.reg.r[rt] as u8 {
+        Ok(())
+    } else {
+        Err(PropFailure::new("STRBT memory_byte[Rn + imm8] != Rt[7:0]"))
+    }
+}
+
+fn prop_strht_mem_written(
+    pre: &CpuState,
+    _post: &CpuState,
+    post_bus: &MockBus,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as usize;
+    let rn = ops[1] as usize;
+    let imm8 = (ops[2] as u32) * 2;
+    let addr = pre.reg.r[rn].wrapping_add(imm8);
+    if post_bus.peek_u16(addr) == pre.reg.r[rt] as u16 {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "STRHT memory_halfword[Rn + imm8] != Rt[15:0]",
+        ))
+    }
+}
+
+pub const STRT_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
+    name: "memory_word[Rn + imm8] == Rt",
+    check: prop_strt_mem_written,
+}];
+
+pub const STRBT_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
+    name: "memory_byte[Rn + imm8] == Rt[7:0]",
+    check: prop_strbt_mem_written,
+}];
+
+pub const STRHT_BUS_PROPERTIES: &[BusProperty<CpuState>] = &[BusProperty {
+    name: "memory_halfword[Rn + imm8] == Rt[15:0]",
+    check: prop_strht_mem_written,
+}];
+
+pub const STRT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "STRT Rt, [Rn, #imm8] (Thumb-32, T4 P1U1W0 unprivileged)",
+    encoding: Encoding {
+        base: 0x0E00_F840,
+        width: 4,
+        operand_fields: STR_NEG_W_FIELDS,
+    },
+    operands: STR_NEG_W_OPERANDS,
+    setup: setup_str_neg_w,
+    execute: execute_thumb16,
+    properties: STR_NEG_W_PROPERTIES,
+};
+
+pub const STRBT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "STRBT Rt, [Rn, #imm8] (Thumb-32, T4 P1U1W0 unprivileged)",
+    encoding: Encoding {
+        base: 0x0E00_F800,
+        width: 4,
+        operand_fields: STRB_NEG_W_FIELDS,
+    },
+    operands: STRB_NEG_W_OPERANDS,
+    setup: setup_strb_neg_w,
+    execute: execute_thumb16,
+    properties: STRB_NEG_W_PROPERTIES,
+};
+
+pub const STRHT: InstructionSpec<CpuState> = InstructionSpec {
+    name: "STRHT Rt, [Rn, #imm8] (Thumb-32, T4 P1U1W0 unprivileged)",
+    encoding: Encoding {
+        base: 0x0E00_F820,
+        width: 4,
+        operand_fields: STRH_NEG_W_FIELDS,
+    },
+    operands: STRH_NEG_W_OPERANDS,
+    setup: setup_strh_neg_w,
+    execute: execute_thumb16,
+    properties: STRH_NEG_W_PROPERTIES,
+};
+
+// ---------------------------------------------------------------------------
 // Phase S-2 Step 126 — MOV.W imm12 rotation case (1 spec)
 // ---------------------------------------------------------------------------
 //

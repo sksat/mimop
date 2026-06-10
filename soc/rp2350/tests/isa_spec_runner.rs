@@ -40,27 +40,27 @@ use essiun_rp2350::isa_spec::{
     EORS_IMM_W_ROT, EORS_W, EORS_W_ASR, EORS_W_LSL, EORS_W_LSR, EORS_W_ROR, ISB, LDM, LDR_IMM5,
     LDR_LITERAL, LDR_LITERAL_W, LDR_NEG_POST_W, LDR_NEG_PRE_W, LDR_NEG_W, LDR_POST_W, LDR_PRE_W,
     LDR_REG, LDR_REG_W, LDR_SP_IMM8, LDR_W, LDRB_IMM5, LDRB_LITERAL_W, LDRB_NEG_POST_W,
-    LDRB_NEG_PRE_W, LDRB_NEG_W, LDRB_POST_W, LDRB_PRE_W, LDRB_REG, LDRB_REG_W, LDRB_W, LDRH_IMM5,
-    LDRH_LITERAL_W, LDRH_NEG_POST_W, LDRH_NEG_PRE_W, LDRH_NEG_W, LDRH_POST_W, LDRH_PRE_W, LDRH_REG,
-    LDRH_REG_W, LDRH_W, LDRSB_LITERAL_W, LDRSB_NEG_POST_W, LDRSB_NEG_PRE_W, LDRSB_NEG_W,
-    LDRSB_POST_W, LDRSB_PRE_W, LDRSB_REG, LDRSB_REG_W, LDRSB_W, LDRSH_LITERAL_W, LDRSH_NEG_POST_W,
-    LDRSH_NEG_PRE_W, LDRSH_NEG_W, LDRSH_POST_W, LDRSH_PRE_W, LDRSH_REG, LDRSH_REG_W, LDRSH_W,
-    LSL_W_IMM, LSLS, LSLS_IMM5, LSLS_W_IMM, LSR_W_IMM, LSRS, LSRS_IMM5, LSRS_W_IMM, MOV_IMM_W,
-    MOV_IMM_W_ROT, MOV_REG_HIGH, MOV_W, MOVS_IMM_W, MOVS_IMM_W_ROT, MOVS_IMM8, MOVS_W, MOVT, MOVW,
-    MRS_APSR, MRS_CONTROL, MRS_EPSR, MRS_IPSR, MRS_MSP, MRS_PRIMASK, MRS_PSP, MRS_XPSR, MSR_APSR,
-    MSR_CONTROL, MSR_MSP, MSR_PRIMASK, MSR_PSP, MSR_XPSR, MULS, MVN_IMM_W, MVN_IMM_W_ROT, MVN_W,
-    MVN_W_ASR, MVN_W_LSL, MVN_W_LSR, MVN_W_ROR, MVNS, MVNS_IMM_W, MVNS_IMM_W_ROT, MVNS_W,
-    MVNS_W_ASR, MVNS_W_LSL, MVNS_W_LSR, MVNS_W_ROR, NOP, ORN_IMM_W, ORN_IMM_W_ROT, ORN_W,
-    ORN_W_ASR, ORN_W_LSL, ORN_W_LSR, ORN_W_ROR, ORNS_IMM_W, ORNS_IMM_W_ROT, ORNS_W, ORNS_W_ASR,
-    ORNS_W_LSL, ORNS_W_LSR, ORNS_W_ROR, ORR_IMM_W, ORR_IMM_W_ROT, ORR_W, ORR_W_ASR, ORR_W_LSL,
-    ORR_W_LSR, ORR_W_ROR, ORRS, ORRS_IMM_W, ORRS_IMM_W_ROT, ORRS_W, ORRS_W_ASR, ORRS_W_LSL,
-    ORRS_W_LSR, ORRS_W_ROR, PLD_IMM, PLI_IMM, POP, POP_PC, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR,
-    PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH, ROR_W_IMM, RORS, RORS_W_IMM, RSB_IMM_W,
-    RSB_IMM_W_ROT, RSB_W, RSB_W_ASR, RSB_W_LSL, RSB_W_LSR, RSB_W_ROR, RSBS, RSBS_IMM_W,
-    RSBS_IMM_W_ROT, RSBS_W, RSBS_W_ASR, RSBS_W_LSL, RSBS_W_LSR, RSBS_W_ROR, SBC_IMM_W,
-    SBC_IMM_W_ROT, SBC_W, SBC_W_ASR, SBC_W_LSL, SBC_W_LSR, SBC_W_ROR, SBCS, SBCS_IMM_W,
-    SBCS_IMM_W_ROT, SBCS_W, SBCS_W_ASR, SBCS_W_LSL, SBCS_W_LSR, SBCS_W_ROR, SBFX, SDIV, SEV, STM,
-    STM_BUS_PROPERTIES, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_NEG_POST_W,
+    LDRB_NEG_PRE_W, LDRB_NEG_W, LDRB_POST_W, LDRB_PRE_W, LDRB_REG, LDRB_REG_W, LDRB_W, LDRBT,
+    LDRH_IMM5, LDRH_LITERAL_W, LDRH_NEG_POST_W, LDRH_NEG_PRE_W, LDRH_NEG_W, LDRH_POST_W,
+    LDRH_PRE_W, LDRH_REG, LDRH_REG_W, LDRH_W, LDRHT, LDRSB_LITERAL_W, LDRSB_NEG_POST_W,
+    LDRSB_NEG_PRE_W, LDRSB_NEG_W, LDRSB_POST_W, LDRSB_PRE_W, LDRSB_REG, LDRSB_REG_W, LDRSB_W,
+    LDRSBT, LDRSH_LITERAL_W, LDRSH_NEG_POST_W, LDRSH_NEG_PRE_W, LDRSH_NEG_W, LDRSH_POST_W,
+    LDRSH_PRE_W, LDRSH_REG, LDRSH_REG_W, LDRSH_W, LDRSHT, LDRT, LSL_W_IMM, LSLS, LSLS_IMM5,
+    LSLS_W_IMM, LSR_W_IMM, LSRS, LSRS_IMM5, LSRS_W_IMM, MOV_IMM_W, MOV_IMM_W_ROT, MOV_REG_HIGH,
+    MOV_W, MOVS_IMM_W, MOVS_IMM_W_ROT, MOVS_IMM8, MOVS_W, MOVT, MOVW, MRS_APSR, MRS_CONTROL,
+    MRS_EPSR, MRS_IPSR, MRS_MSP, MRS_PRIMASK, MRS_PSP, MRS_XPSR, MSR_APSR, MSR_CONTROL, MSR_MSP,
+    MSR_PRIMASK, MSR_PSP, MSR_XPSR, MULS, MVN_IMM_W, MVN_IMM_W_ROT, MVN_W, MVN_W_ASR, MVN_W_LSL,
+    MVN_W_LSR, MVN_W_ROR, MVNS, MVNS_IMM_W, MVNS_IMM_W_ROT, MVNS_W, MVNS_W_ASR, MVNS_W_LSL,
+    MVNS_W_LSR, MVNS_W_ROR, NOP, ORN_IMM_W, ORN_IMM_W_ROT, ORN_W, ORN_W_ASR, ORN_W_LSL, ORN_W_LSR,
+    ORN_W_ROR, ORNS_IMM_W, ORNS_IMM_W_ROT, ORNS_W, ORNS_W_ASR, ORNS_W_LSL, ORNS_W_LSR, ORNS_W_ROR,
+    ORR_IMM_W, ORR_IMM_W_ROT, ORR_W, ORR_W_ASR, ORR_W_LSL, ORR_W_LSR, ORR_W_ROR, ORRS, ORRS_IMM_W,
+    ORRS_IMM_W_ROT, ORRS_W, ORRS_W_ASR, ORRS_W_LSL, ORRS_W_LSR, ORRS_W_ROR, PLD_IMM, PLI_IMM, POP,
+    POP_PC, PUSH, PUSH_BUS_PROPERTIES, PUSH_LR, PUSH_LR_BUS_PROPERTIES, REV, REV16, REVSH,
+    ROR_W_IMM, RORS, RORS_W_IMM, RSB_IMM_W, RSB_IMM_W_ROT, RSB_W, RSB_W_ASR, RSB_W_LSL, RSB_W_LSR,
+    RSB_W_ROR, RSBS, RSBS_IMM_W, RSBS_IMM_W_ROT, RSBS_W, RSBS_W_ASR, RSBS_W_LSL, RSBS_W_LSR,
+    RSBS_W_ROR, SBC_IMM_W, SBC_IMM_W_ROT, SBC_W, SBC_W_ASR, SBC_W_LSL, SBC_W_LSR, SBC_W_ROR, SBCS,
+    SBCS_IMM_W, SBCS_IMM_W_ROT, SBCS_W, SBCS_W_ASR, SBCS_W_LSL, SBCS_W_LSR, SBCS_W_ROR, SBFX, SDIV,
+    SEV, STM, STM_BUS_PROPERTIES, STR_IMM5, STR_IMM5_BUS_PROPERTIES, STR_NEG_POST_W,
     STR_NEG_POST_W_BUS_PROPERTIES, STR_NEG_PRE_W, STR_NEG_PRE_W_BUS_PROPERTIES, STR_NEG_W,
     STR_NEG_W_BUS_PROPERTIES, STR_POST_W, STR_POST_W_BUS_PROPERTIES, STR_PRE_W,
     STR_PRE_W_BUS_PROPERTIES, STR_REG, STR_REG_BUS_PROPERTIES, STR_REG_W, STR_REG_W_BUS_PROPERTIES,
@@ -69,15 +69,16 @@ use essiun_rp2350::isa_spec::{
     STRB_NEG_PRE_W_BUS_PROPERTIES, STRB_NEG_W, STRB_NEG_W_BUS_PROPERTIES, STRB_POST_W,
     STRB_POST_W_BUS_PROPERTIES, STRB_PRE_W, STRB_PRE_W_BUS_PROPERTIES, STRB_REG,
     STRB_REG_BUS_PROPERTIES, STRB_REG_W, STRB_REG_W_BUS_PROPERTIES, STRB_W, STRB_W_BUS_PROPERTIES,
-    STRH_IMM5, STRH_IMM5_BUS_PROPERTIES, STRH_NEG_POST_W, STRH_NEG_POST_W_BUS_PROPERTIES,
-    STRH_NEG_PRE_W, STRH_NEG_PRE_W_BUS_PROPERTIES, STRH_NEG_W, STRH_NEG_W_BUS_PROPERTIES,
-    STRH_POST_W, STRH_POST_W_BUS_PROPERTIES, STRH_PRE_W, STRH_PRE_W_BUS_PROPERTIES, STRH_REG,
-    STRH_REG_BUS_PROPERTIES, STRH_REG_W, STRH_REG_W_BUS_PROPERTIES, STRH_W, STRH_W_BUS_PROPERTIES,
-    SUB_IMM_W, SUB_IMM_W_ROT, SUB_W, SUB_W_ASR, SUB_W_LSL, SUB_W_LSR, SUB_W_ROR, SUBS_IMM_W,
-    SUBS_IMM_W_ROT, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SUBS_W, SUBS_W_ASR, SUBS_W_LSL, SUBS_W_LSR,
-    SUBS_W_ROR, SUBW, SXTB, SXTH, TEQ_IMM_W, TEQ_IMM_W_ROT, TEQ_W, TEQ_W_ASR, TEQ_W_LSL, TEQ_W_LSR,
-    TEQ_W_ROR, TST, TST_IMM_W, TST_IMM_W_ROT, TST_W, TST_W_ASR, TST_W_LSL, TST_W_LSR, TST_W_ROR,
-    UBFX, UDIV, UXTB, UXTH, WFE, WFI, YIELD,
+    STRBT, STRBT_BUS_PROPERTIES, STRH_IMM5, STRH_IMM5_BUS_PROPERTIES, STRH_NEG_POST_W,
+    STRH_NEG_POST_W_BUS_PROPERTIES, STRH_NEG_PRE_W, STRH_NEG_PRE_W_BUS_PROPERTIES, STRH_NEG_W,
+    STRH_NEG_W_BUS_PROPERTIES, STRH_POST_W, STRH_POST_W_BUS_PROPERTIES, STRH_PRE_W,
+    STRH_PRE_W_BUS_PROPERTIES, STRH_REG, STRH_REG_BUS_PROPERTIES, STRH_REG_W,
+    STRH_REG_W_BUS_PROPERTIES, STRH_W, STRH_W_BUS_PROPERTIES, STRHT, STRHT_BUS_PROPERTIES, STRT,
+    STRT_BUS_PROPERTIES, SUB_IMM_W, SUB_IMM_W_ROT, SUB_W, SUB_W_ASR, SUB_W_LSL, SUB_W_LSR,
+    SUB_W_ROR, SUBS_IMM_W, SUBS_IMM_W_ROT, SUBS_IMM3, SUBS_IMM8, SUBS_REG3, SUBS_W, SUBS_W_ASR,
+    SUBS_W_LSL, SUBS_W_LSR, SUBS_W_ROR, SUBW, SXTB, SXTH, TEQ_IMM_W, TEQ_IMM_W_ROT, TEQ_W,
+    TEQ_W_ASR, TEQ_W_LSL, TEQ_W_LSR, TEQ_W_ROR, TST, TST_IMM_W, TST_IMM_W_ROT, TST_W, TST_W_ASR,
+    TST_W_LSL, TST_W_LSR, TST_W_ROR, UBFX, UDIV, UXTB, UXTH, WFE, WFI, YIELD,
 };
 use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
@@ -4613,4 +4614,103 @@ fn rp2350_ldrsh_literal_w_runner_512_cases() {
         init_rp2350_state,
     )
     .expect("LDRSH_LITERAL_W should pass 512 random iterations");
+}
+
+// LDRT/STRT family — T4 P=1,U=1,W=0 unprivileged load/store (positive
+// imm8 offset, no writeback; executes as the plain offset form under the
+// privileged-only model).
+#[test]
+fn rp2350_ldrt_spec_validates() {
+    let errors = spec_validator::validate(&LDRT);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+#[test]
+fn rp2350_ldrt_runner_512_cases() {
+    run_with(&LDRT, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("LDRT should pass 512 random iterations");
+}
+#[test]
+fn rp2350_ldrbt_spec_validates() {
+    let errors = spec_validator::validate(&LDRBT);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+#[test]
+fn rp2350_ldrbt_runner_512_cases() {
+    run_with(&LDRBT, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("LDRBT should pass 512 random iterations");
+}
+#[test]
+fn rp2350_ldrht_spec_validates() {
+    let errors = spec_validator::validate(&LDRHT);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+#[test]
+fn rp2350_ldrht_runner_512_cases() {
+    run_with(&LDRHT, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("LDRHT should pass 512 random iterations");
+}
+#[test]
+fn rp2350_ldrsbt_spec_validates() {
+    let errors = spec_validator::validate(&LDRSBT);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+#[test]
+fn rp2350_ldrsbt_runner_512_cases() {
+    run_with(&LDRSBT, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("LDRSBT should pass 512 random iterations");
+}
+#[test]
+fn rp2350_ldrsht_spec_validates() {
+    let errors = spec_validator::validate(&LDRSHT);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+#[test]
+fn rp2350_ldrsht_runner_512_cases() {
+    run_with(&LDRSHT, RunConfig { cases: 512 }, init_rp2350_state)
+        .expect("LDRSHT should pass 512 random iterations");
+}
+#[test]
+fn rp2350_strt_spec_validates() {
+    let errors = spec_validator::validate(&STRT);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+#[test]
+fn rp2350_strt_runner_512_cases() {
+    run_with_bus(
+        &STRT,
+        STRT_BUS_PROPERTIES,
+        RunConfig { cases: 512 },
+        init_rp2350_state,
+    )
+    .expect("STRT should pass 512 random iterations");
+}
+#[test]
+fn rp2350_strbt_spec_validates() {
+    let errors = spec_validator::validate(&STRBT);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+#[test]
+fn rp2350_strbt_runner_512_cases() {
+    run_with_bus(
+        &STRBT,
+        STRBT_BUS_PROPERTIES,
+        RunConfig { cases: 512 },
+        init_rp2350_state,
+    )
+    .expect("STRBT should pass 512 random iterations");
+}
+#[test]
+fn rp2350_strht_spec_validates() {
+    let errors = spec_validator::validate(&STRHT);
+    assert!(errors.is_empty(), "expected no errors, got {:?}", errors);
+}
+#[test]
+fn rp2350_strht_runner_512_cases() {
+    run_with_bus(
+        &STRHT,
+        STRHT_BUS_PROPERTIES,
+        RunConfig { cases: 512 },
+        init_rp2350_state,
+    )
+    .expect("STRHT should pass 512 random iterations");
 }
