@@ -598,8 +598,9 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
         }
     }
 
-    // Load firmware (board-specific format detection)
-    sys.load_firmware(&data, args)?;
+    // Load firmware (board-specific format detection). Fully qualified:
+    // `BoardSystem::load_firmware` (1-arg, host-independent) also exists.
+    CliBoard::load_firmware(&mut *sys, &data, args)?;
 
     // GDB server mode: if --gdb is specified, start GDB RSP server
     if let Some(gdb_port) = args.gdb {

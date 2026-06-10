@@ -120,6 +120,52 @@ impl BoardSystem for ArduinoUnoSystem {
     fn read_memory(&self, addr: u64, width: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
         self.system.read_memory_u64(addr, width)
     }
+
+    /// Arduino UNO firmware ships as Intel HEX at least as often as ELF
+    /// (avrdude convention). Auto-detect: HEX records start with `:`.
+    fn load_firmware(&mut self, data: &[u8]) -> Result<LoadResult, String> {
+        if data.first() == Some(&b':') {
+            self.system = Atmega328pSystem::new();
+            let bytes_loaded = load_ihex(&mut self.system, data)?;
+            Ok(LoadResult {
+                segments_loaded: 1,
+                bytes_loaded,
+                entry_point: 0, // AVR always starts at reset vector (flash 0x0000)
+            })
+        } else {
+            self.load_elf(data)
+        }
+    }
+}
+
+/// Load Intel HEX records into AVR flash. Returns total data bytes loaded.
+fn load_ihex(sys: &mut Atmega328pSystem, data: &[u8]) -> Result<usize, String> {
+    let text =
+        std::str::from_utf8(data).map_err(|e| format!("HEX file is not valid UTF-8: {}", e))?;
+    let reader = ihex::Reader::new(text);
+    let mut base_addr: u32 = 0;
+    let mut bytes_loaded = 0;
+
+    for result in reader {
+        let record = result.map_err(|e| format!("HEX parse error: {}", e))?;
+        match record {
+            ihex::Record::Data { offset, value } => {
+                let addr = base_addr + offset as u32;
+                bytes_loaded += value.len();
+                sys.load_flash(addr as usize, &value);
+            }
+            ihex::Record::ExtendedLinearAddress(upper) => {
+                base_addr = (upper as u32) << 16;
+            }
+            ihex::Record::ExtendedSegmentAddress(segment) => {
+                base_addr = (segment as u32) << 4;
+            }
+            ihex::Record::EndOfFile => break,
+            _ => {}
+        }
+    }
+    sys.cpu.pc = 0;
+    Ok(bytes_loaded)
 }
 
 impl BoardControl for ArduinoUnoSystem {

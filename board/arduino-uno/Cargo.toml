@@ -6,3 +6,4 @@ edition = "2024"
 [dependencies]
 essiun-core = { path = "../../core" }
 essiun-atmega328p = { path = "../../soc/atmega328p" }
+ihex = "3.0"

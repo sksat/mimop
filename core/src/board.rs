@@ -5,6 +5,7 @@
 //! See DESIGN.md §10.3.
 
 use crate::assert_dsl::MemWidth;
+use crate::rtt_poller::RttMemory;
 use crate::time::Tick;
 
 /// Board-level system trait.
@@ -79,6 +80,26 @@ pub trait BoardSystem {
     ///
     /// Not a hot path; called at most a handful of times per assertion.
     fn read_memory(&self, addr: u64, width: MemWidth) -> Option<u64>;
+
+    /// Load firmware bytes, auto-detecting board-appropriate formats.
+    ///
+    /// Default: ELF only (delegates to [`BoardSystem::load_elf`]). Boards
+    /// with additional canonical formats override this — e.g. Arduino UNO
+    /// accepts Intel HEX (`:` first byte). Host-specific formats that need
+    /// extra parameters (raw binary + `--load-addr`, UF2) stay in the CLI.
+    fn load_firmware(&mut self, data: &[u8]) -> Result<LoadResult, String> {
+        self.load_elf(data)
+    }
+
+    /// RTT-capable memory access, if this board supports RTT polling.
+    ///
+    /// Default `None` (no RTT). RP2040 boards return their SoC, which
+    /// implements [`RttMemory`] via the `DebugTarget` blanket impl. Used
+    /// by hosts (CLI `--rtt`, web bridge) instead of downcasting to a
+    /// concrete SoC type.
+    fn rtt_memory(&mut self) -> Option<&mut dyn RttMemory> {
+        None
+    }
 }
 
 /// Firmware load result. Architecture-independent.

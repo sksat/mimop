@@ -76,7 +76,7 @@ impl RttPoller {
     ///
     /// Returns `None` if no data is available (control block not found yet,
     /// no new data in ring buffer, etc.).
-    pub fn poll(&mut self, mem: &mut impl RttMemory) -> Option<(Vec<u8>, bool)> {
+    pub fn poll(&mut self, mem: &mut dyn RttMemory) -> Option<(Vec<u8>, bool)> {
         // Find control block if not yet known.
         if self.cb_addr.is_none() {
             self.discover_control_block(mem);
@@ -148,7 +148,7 @@ impl RttPoller {
     }
 
     /// Discover the RTT control block address.
-    fn discover_control_block(&mut self, mem: &impl RttMemory) {
+    fn discover_control_block(&mut self, mem: &dyn RttMemory) {
         if let Some(sym_addr) = self.symbol_addr {
             // ELF symbol known: just check magic at that address.
             let mut magic_buf = [0u8; 16];
@@ -166,7 +166,7 @@ impl RttPoller {
     }
 
     /// Parse the RTT header and cache channel 0 descriptor.
-    fn cache_channel(&mut self, cb_addr: u32, mem: &mut impl RttMemory) {
+    fn cache_channel(&mut self, cb_addr: u32, mem: &mut dyn RttMemory) {
         let mut header_buf = [0u8; 24];
         if mem.read_memory(cb_addr, &mut header_buf) < 24 {
             return;

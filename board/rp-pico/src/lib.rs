@@ -500,6 +500,11 @@ impl essiun_core::board::BoardSystem for PicoSystem {
     fn read_memory(&self, addr: u64, width: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
         self.system.read_memory_u64(addr, width)
     }
+
+    fn rtt_memory(&mut self) -> Option<&mut dyn essiun_core::rtt_poller::RttMemory> {
+        // Rp2040System implements RttMemory via the DebugTarget blanket impl.
+        Some(&mut self.system)
+    }
 }
 
 impl essiun_core::board::BoardControl for PicoSystem {
