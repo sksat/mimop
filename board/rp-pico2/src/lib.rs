@@ -59,8 +59,9 @@ impl Default for Pico2System {
 impl BoardSystem for Pico2System {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         // Full reset (tick, peripherals, halt state) before loading, per
-        // the BoardSystem contract.
-        self.system = Rp2350System::new();
+        // the BoardSystem contract — preserving the configured ArchSel
+        // (a `with_arch` board must not silently revert to ARM/ARM).
+        self.system = Rp2350System::with_arch(self.system.arch_sel());
         let result = self.system.load_elf(data).map_err(|e| format!("{e}"))?;
         Ok(LoadResult {
             segments_loaded: result.segments_loaded,
@@ -181,5 +182,18 @@ mod tests {
     fn pico2_elf_not_yet() {
         let mut sys = Pico2System::new();
         assert!(sys.load_elf(&[]).is_err());
+    }
+
+    #[test]
+    fn load_elf_preserves_arch_selection() {
+        use essiun_rp2350::system::{Arch, CpuCore};
+        let mut sys = Pico2System::with_arch(ArchSel {
+            core0: Arch::RiscV,
+            core1: Arch::Arm,
+        });
+        // Invalid ELF: load fails, but even the reset path must keep ArchSel.
+        let _ = sys.load_elf(&[]);
+        assert!(matches!(sys.system.core0, CpuCore::RiscV));
+        assert!(matches!(sys.system.core1, CpuCore::Arm(_)));
     }
 }

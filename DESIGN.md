@@ -1063,6 +1063,8 @@ Phase S (axiomatic property-based spec、§13.7、S-0/S-1 は全系と並行可�
 | S-1/S-2 | spec-derived encoding matcher: `validate_match_set` (operand-domain disjoint reasoning 含む)、`match_word` / `ThumbLookupTable` / `prepare_matcher`、decoder-vs-spec snapshot CI gate、`CoverageGapReason` 7-variant annotation system を 3 ISA (RP2040/RP2350/AVR) で完成。16-bit 網羅は飽和 (RP2040 完全、AVR narrowing のみ、RP2350 Thumb-16 残 2 word)。**RP2350 Thumb-32 全数 sweep gate (`#[ignore]`、約4.02億 word) を追加し over-claim 0 を確認、decoder-only gap baseline = 25,580,736 word / 23 InsnKind を測定** (DESIGN §13.7)。Thumb-2 spec 網羅 (gap 縮小) は WIP — **2026-06 に spec authoring を一時凍結し、RF (インフラリファクタ) 完了後に再開**。残 gap の約 78% は [2a] アノテーション会計 (spec 執筆ではない)、純執筆残は ~20-40 specs、[2b] の一部は R-2 のバス層待ち (THUMB32_COVERAGE.md 参照) | S-0, B | S-3, S-4, S-5 | 凍結中 |
 | RF | **2026-06 構造リファクタ (停滞打破)**: ①S-A: rp2350 isa_spec.rs (30.6k 行) を 21 ファミリモジュールへ機械分割 ✓ ②S-D: S-2 固定費削減 — MatchEntry をファミリ併設 (`*_MATCH_ENTRIES`)、runner テストを `spec_runner_tests!` マクロ化 (4.7k→0.5k 行)、snapshot drift の paste-ready 出力 ✓ ③S-B: `thumb16_spec!` マクロで 64 spec リテラルを折り畳み ✓ S-C: S 非依存 const (FLAG_*/REG3/REG2_RDN) を `core::isa_spec::thumb` へ ✓ ④X-A: `BoardSystem` に `rtt_memory()`/`load_firmware()` フック追加、web/bindings の enum dispatch (14 match) を `Box<dyn WebBoard>` へ、CLI の collect_result/RTT を trait default 化 ✓ (wasm +1.06% 許容) ⑤X-B: `soc/rp-common` 新設 ✓ — `FlatMemory`/`WriteKind`(verbatim)、`SimpleBus`(`MemoryMap` パラメータ化 + master ctx generic)、`GpioState`(u32 のまま = 32ピンバンク単位、RP2350 は lo/hi 2バンクで対応)、`IoBank0`(base/pin数パラメータ化)。`BankTracker`/`ArbitratedBus`/PIO は rp2040 残置(マルチコア/R-4 で再検討)。rp2040 の MMIO dispatch 3経路(CPU/DMA/debug)は `decode_mmio` に decode 統一(ポリシーは経路別、回帰テストで固定)。**副産物: APB/PIO atomic alias の decode が datasheet と逆(0x1000=SET になっていた; 正しくは XOR)だった実バグを発見・修正** (fa50d1a)。spec 執筆ワークフローは THUMB32_COVERAGE.md「Workflow」節を参照 | — | F, P | **完了** |
 
+| R-2 | **RP2350 SoC 垂直スライス完了 (2026-06)**: 単一コア (M33) が実バスファブリック上で実ファームウェアを実行。rp-common `SimpleBus` (RP2350_MEMORY_MAP: 32KB ROM / 4MB XIP / 520KB SRAM) + family-generic ELF ローダ、RP2350 SIO (CPUID + GPIO lo/hi バンク — **lo/hi インターリーブ配置で RP2040 とオフセットが異なる**: OUT_SET=0x018, OE_SET=0x038)、IO_BANK0 (0x40028000/48pin) FUNCSEL resolve、UART0/1 routing。SystemBus は X-B0 の `decode_mmio` パターン踏襲。`Pico2System` 配線済み — `essiun run blink.elf --board pico2` で LED 点灯 / UART 出力が動く。SoC E2E テスト 5 本 (tests/system_e2e.rs) | R-1 | R-3〜R-5 | スライス完了 |
+
 ### 14.4 未着手フェーズ
 
 | Phase | 内容 | 依存先 | 並行可 |
@@ -1081,7 +1083,7 @@ Phase S (axiomatic property-based spec、§13.7、S-0/S-1 は全系と並行可�
 | R-0 | 基盤: GpioSnapshot u64 化、peripheral-ip クレート (PL011)、rp2350/rp-pico2/ スケルトン | B | R-1, R-1.5 |
 | R-1 | Cortex-M33 CPU: Thumb-16/32 デコーダ、DSP 命令、ARMv8-M 例外モデル、TOML フィクスチャ | R-0 | R-1.5, R-2 |
 | R-1.5 | Hazard3 RISC-V CPU: RV32IMAC + Xh3、riscv-tests/riscv-arch-test 統合 | R-0 | R-1, R-2 |
-| R-2 | RP2350 SoC (ARM+ARM): SystemBus、SRAM 520KB、SIO、NVIC、UART、Timer、GPIO、コプロセッサ stub、SoC contract test | R-1 | R-3, R-4, R-5 |
+| R-2 (残) | RP2350 SoC 残タスク: NVIC + 例外モデル統合、TIMER0/1、ARM+ARM dual-core、コプロセッサ stub、SoC contract test、CpuRegisters (ARMv8-M スナップショット)、GPIO hi バンク resolve | R-1 | R-3, R-4, R-5 |
 | R-3 | RISC-V SoC + mixed-core: Hazard3 接続、IRQ 配線、SoC contract test (混在 ISA litmus) | R-1.5, R-2 | R-4 |
 | R-4 | 拡張ペリフェラル: PIO x3 (新命令)、DMA 16ch、FPU、HSTX、GPIOC/DCP/RCP 完全実装 | R-2 | R-5 |
 | R-5 | セキュリティ: TrustZone、MPU、OTP、ブート ROM | R-2 | |

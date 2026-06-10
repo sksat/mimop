@@ -128,6 +128,18 @@ impl Rp2350System {
         }
     }
 
+    /// The architecture selection this system was constructed with.
+    pub fn arch_sel(&self) -> ArchSel {
+        let of = |core: &CpuCore| match core {
+            CpuCore::Arm(_) => Arch::Arm,
+            CpuCore::RiscV => Arch::RiscV,
+        };
+        ArchSel {
+            core0: of(&self.core0),
+            core1: of(&self.core1),
+        }
+    }
+
     pub fn current_tick(&self) -> Tick {
         self.current_tick
     }
