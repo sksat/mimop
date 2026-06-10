@@ -15,7 +15,7 @@ remaining work safely across parallel agents.
   fixtures + axiomatic `Property<S>` specs). See DESIGN.md §13.7.
 - **Baseline (2026-06)**: over-claim 0 words (Spec ⊆ Decoder holds);
   decoder-only gap = **25,580,736 words / 23 InsnKind**.
-- **Progress**: **17,440,135**.
+- **Progress**: **15,195,527**.
   - −2,058,927: wired S=1 LSR/ASR/ROR shifted-register specs
     (DataProcReg 6,801,267 → 4,742,340).
   - −1,384,448: authored ORN.W/ORNS.W #imm12 specs (byte-rep + rotation,
@@ -75,6 +75,16 @@ remaining work safely across parallel agents.
     `PropertyCheck::RegUnchanged` can verify flag-only ops without
     panicking. DataProcReg 4,742,340 → 3,347,840 (−1,394,500). Over-claim
     0. Total now **17,440,135**.
+  - −2,244,608: **DataProcImm modified-immediate family LR-domain widen** —
+    rolled `T32_REG_NO_SP` over all 18 DataProcImm OPERANDS consts (28
+    individual register-operand slots across MOV_IMM_W / MVN_IMM_W /
+    LOGIC_IMM_W / ARITH_IMM_W / ADC_SBC_RSB_IMM_W / COMPARE_IMM_W /
+    MOV_MVN_S_IMM_W / LOGIC_S_IMM_W / ARITH_S_IMM_W and their _ROT
+    variants); all setup/prop fns converted from `reg.r[..]` indexing to
+    `read_reg`/`write_reg` with `u8` register bindings (210 lines changed).
+    No splits required — shared OPERANDS consts serve only in-family specs.
+    DataProcImm 6,701,056 → 4,456,448 (−2,244,608). Over-claim 0.
+    Total now **15,195,527**.
 
 ## Decoder permissiveness policy (revised 2026-06)
 

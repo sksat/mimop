@@ -14931,7 +14931,7 @@ const MOV_IMM_W_FIELDS: &[OperandField] = &[
 const MOV_IMM_W_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rd",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm12",
@@ -14957,10 +14957,10 @@ fn thumb_expand_imm_simple(imm12: u32) -> u32 {
 }
 
 fn prop_mov_imm_w_result(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
+    let rd = ops[0] as u8;
     let imm12 = ops[1] as u32;
     let expected = thumb_expand_imm_simple(imm12);
-    if post.reg.r[rd] == expected {
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new("MOV.W imm Rd != ThumbExpandImm(imm12)"))
@@ -15045,7 +15045,7 @@ const MVN_IMM_W_FIELDS: &[OperandField] = &[
 const MVN_IMM_W_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rd",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm12",
@@ -15068,10 +15068,10 @@ fn thumb_expand_imm_simple_mvn(imm12: u32) -> u32 {
 }
 
 fn prop_mvn_imm_w_result(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
+    let rd = ops[0] as u8;
     let imm12 = ops[1] as u32;
     let expected = !thumb_expand_imm_simple_mvn(imm12);
-    if post.reg.r[rd] == expected {
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -15174,11 +15174,11 @@ const LOGIC_IMM_W_FIELDS: &[OperandField] = &[
 const LOGIC_IMM_W_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rd",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rn",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm12",
@@ -15194,8 +15194,8 @@ const LOGIC_IMM_W_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_logic_imm_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    let rn = ops[1] as usize;
-    state.reg.r[rn] = ops[3] as u32;
+    let rn = ops[1] as u8;
+    state.reg.write_reg(rn, ops[3] as u32);
 }
 
 #[inline]
@@ -15211,11 +15211,11 @@ fn thumb_expand_imm_simple_logic(imm12: u32) -> u32 {
 }
 
 fn prop_and_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let imm12 = ops[2] as u32;
-    let expected = pre.reg.r[rn] & thumb_expand_imm_simple_logic(imm12);
-    if post.reg.r[rd] == expected {
+    let expected = pre.reg.read_reg(rn) & thumb_expand_imm_simple_logic(imm12);
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -15225,11 +15225,11 @@ fn prop_and_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result
 }
 
 fn prop_orr_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let imm12 = ops[2] as u32;
-    let expected = pre.reg.r[rn] | thumb_expand_imm_simple_logic(imm12);
-    if post.reg.r[rd] == expected {
+    let expected = pre.reg.read_reg(rn) | thumb_expand_imm_simple_logic(imm12);
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -15239,11 +15239,11 @@ fn prop_orr_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result
 }
 
 fn prop_eor_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let imm12 = ops[2] as u32;
-    let expected = pre.reg.r[rn] ^ thumb_expand_imm_simple_logic(imm12);
-    if post.reg.r[rd] == expected {
+    let expected = pre.reg.read_reg(rn) ^ thumb_expand_imm_simple_logic(imm12);
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -15257,12 +15257,12 @@ fn prop_logic_imm_w_rn_unchanged_unless_aliased(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     if rd == rn {
         return Ok(());
     }
-    if post.reg.r[rn] == pre.reg.r[rn] {
+    if post.reg.read_reg(rn) == pre.reg.read_reg(rn) {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -15453,11 +15453,11 @@ const ARITH_IMM_W_FIELDS: &[OperandField] = &[
 const ARITH_IMM_W_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rd",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rn",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm12",
@@ -15473,8 +15473,8 @@ const ARITH_IMM_W_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_arith_imm_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    let rn = ops[1] as usize;
-    state.reg.r[rn] = ops[3] as u32;
+    let rn = ops[1] as u8;
+    state.reg.write_reg(rn, ops[3] as u32);
 }
 
 #[inline]
@@ -15490,11 +15490,11 @@ fn thumb_expand_imm_simple_arith(imm12: u32) -> u32 {
 }
 
 fn prop_bic_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let imm12 = ops[2] as u32;
-    let expected = pre.reg.r[rn] & !thumb_expand_imm_simple_arith(imm12);
-    if post.reg.r[rd] == expected {
+    let expected = pre.reg.read_reg(rn) & !thumb_expand_imm_simple_arith(imm12);
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -15504,11 +15504,14 @@ fn prop_bic_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result
 }
 
 fn prop_add_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let imm12 = ops[2] as u32;
-    let expected = pre.reg.r[rn].wrapping_add(thumb_expand_imm_simple_arith(imm12));
-    if post.reg.r[rd] == expected {
+    let expected = pre
+        .reg
+        .read_reg(rn)
+        .wrapping_add(thumb_expand_imm_simple_arith(imm12));
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -15518,11 +15521,14 @@ fn prop_add_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result
 }
 
 fn prop_sub_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let imm12 = ops[2] as u32;
-    let expected = pre.reg.r[rn].wrapping_sub(thumb_expand_imm_simple_arith(imm12));
-    if post.reg.r[rd] == expected {
+    let expected = pre
+        .reg
+        .read_reg(rn)
+        .wrapping_sub(thumb_expand_imm_simple_arith(imm12));
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -15536,12 +15542,12 @@ fn prop_arith_imm_w_rn_unchanged_unless_aliased(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     if rd == rn {
         return Ok(());
     }
-    if post.reg.r[rn] == pre.reg.r[rn] {
+    if post.reg.read_reg(rn) == pre.reg.read_reg(rn) {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -15726,11 +15732,11 @@ const ADC_SBC_RSB_IMM_W_FIELDS: &[OperandField] = &[
 const ADC_SBC_RSB_IMM_W_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rd",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rn",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm12",
@@ -15750,8 +15756,8 @@ const ADC_SBC_RSB_IMM_W_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_adc_sbc_rsb_imm_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    let rn = ops[1] as usize;
-    state.reg.r[rn] = ops[3] as u32;
+    let rn = ops[1] as u8;
+    state.reg.write_reg(rn, ops[3] as u32);
     state.reg.apsr.c = ops[4] != 0;
 }
 
@@ -15768,11 +15774,11 @@ fn thumb_expand_imm_simple_arith2(imm12: u32) -> u32 {
 }
 
 fn prop_adc_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let imm = thumb_expand_imm_simple_arith2(ops[2] as u32);
-    let (expected, _, _) = add_with_carry_u32(pre.reg.r[rn], imm, pre.reg.apsr.c);
-    if post.reg.r[rd] == expected {
+    let (expected, _, _) = add_with_carry_u32(pre.reg.read_reg(rn), imm, pre.reg.apsr.c);
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -15782,11 +15788,11 @@ fn prop_adc_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result
 }
 
 fn prop_sbc_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let imm = thumb_expand_imm_simple_arith2(ops[2] as u32);
-    let (expected, _, _) = add_with_carry_u32(pre.reg.r[rn], !imm, pre.reg.apsr.c);
-    if post.reg.r[rd] == expected {
+    let (expected, _, _) = add_with_carry_u32(pre.reg.read_reg(rn), !imm, pre.reg.apsr.c);
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -15796,11 +15802,11 @@ fn prop_sbc_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result
 }
 
 fn prop_rsb_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let imm = thumb_expand_imm_simple_arith2(ops[2] as u32);
-    let expected = imm.wrapping_sub(pre.reg.r[rn]);
-    if post.reg.r[rd] == expected {
+    let expected = imm.wrapping_sub(pre.reg.read_reg(rn));
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -15814,12 +15820,12 @@ fn prop_adc_sbc_rsb_imm_w_rn_unchanged_unless_aliased(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     if rd == rn {
         return Ok(());
     }
-    if post.reg.r[rn] == pre.reg.r[rn] {
+    if post.reg.read_reg(rn) == pre.reg.read_reg(rn) {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -16002,7 +16008,7 @@ const COMPARE_IMM_W_FIELDS: &[OperandField] = &[
 const COMPARE_IMM_W_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rn",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm12",
@@ -16022,8 +16028,8 @@ const COMPARE_IMM_W_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_compare_imm_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    let rn = ops[0] as usize;
-    state.reg.r[rn] = ops[2] as u32;
+    let rn = ops[0] as u8;
+    state.reg.write_reg(rn, ops[2] as u32);
     state.reg.apsr.c = ops[3] != 0;
 }
 
@@ -16040,9 +16046,9 @@ fn thumb_expand_imm_simple_cmp(imm12: u32) -> u32 {
 }
 
 fn prop_tst_imm_w_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
+    let rn = ops[0] as u8;
     let imm = thumb_expand_imm_simple_cmp(ops[1] as u32);
-    let result = pre.reg.r[rn] & imm;
+    let result = pre.reg.read_reg(rn) & imm;
     if post.reg.apsr.n == ((result >> 31) != 0) {
         Ok(())
     } else {
@@ -16051,9 +16057,9 @@ fn prop_tst_imm_w_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), 
 }
 
 fn prop_tst_imm_w_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
+    let rn = ops[0] as u8;
     let imm = thumb_expand_imm_simple_cmp(ops[1] as u32);
-    let result = pre.reg.r[rn] & imm;
+    let result = pre.reg.read_reg(rn) & imm;
     if post.reg.apsr.z == (result == 0) {
         Ok(())
     } else {
@@ -16062,9 +16068,9 @@ fn prop_tst_imm_w_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), 
 }
 
 fn prop_teq_imm_w_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
+    let rn = ops[0] as u8;
     let imm = thumb_expand_imm_simple_cmp(ops[1] as u32);
-    let result = pre.reg.r[rn] ^ imm;
+    let result = pre.reg.read_reg(rn) ^ imm;
     if post.reg.apsr.n == ((result >> 31) != 0) {
         Ok(())
     } else {
@@ -16073,9 +16079,9 @@ fn prop_teq_imm_w_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), 
 }
 
 fn prop_teq_imm_w_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
+    let rn = ops[0] as u8;
     let imm = thumb_expand_imm_simple_cmp(ops[1] as u32);
-    let result = pre.reg.r[rn] ^ imm;
+    let result = pre.reg.read_reg(rn) ^ imm;
     if post.reg.apsr.z == (result == 0) {
         Ok(())
     } else {
@@ -16098,9 +16104,9 @@ fn prop_tst_teq_imm_w_c_preserved(
 }
 
 fn prop_cmn_imm_w_nzcv(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
+    let rn = ops[0] as u8;
     let imm = thumb_expand_imm_simple_cmp(ops[1] as u32);
-    let (r, c, v) = add_with_carry_u32(pre.reg.r[rn], imm, false);
+    let (r, c, v) = add_with_carry_u32(pre.reg.read_reg(rn), imm, false);
     let exp_n = (r >> 31) != 0;
     let exp_z = r == 0;
     if post.reg.apsr.n != exp_n
@@ -16116,9 +16122,9 @@ fn prop_cmn_imm_w_nzcv(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(
 }
 
 fn prop_cmp_imm_w_nzcv(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
+    let rn = ops[0] as u8;
     let imm = thumb_expand_imm_simple_cmp(ops[1] as u32);
-    let (r, c, v) = add_with_carry_u32(pre.reg.r[rn], !imm, true);
+    let (r, c, v) = add_with_carry_u32(pre.reg.read_reg(rn), !imm, true);
     let exp_n = (r >> 31) != 0;
     let exp_z = r == 0;
     if post.reg.apsr.n != exp_n
@@ -17801,7 +17807,7 @@ const MOV_IMM_W_ROT_FIELDS: &[OperandField] = &[
 const MOV_IMM_W_ROT_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rd",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm12",
@@ -17828,10 +17834,10 @@ fn prop_mov_imm_w_rot_result(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
+    let rd = ops[0] as u8;
     let imm12 = ops[1] as u32;
     let expected = thumb_expand_imm_rot(imm12);
-    if post.reg.r[rd] == expected {
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -17927,7 +17933,7 @@ const MVN_IMM_W_ROT_FIELDS: &[OperandField] = &[
 const MVN_IMM_W_ROT_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rd",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm12",
@@ -17945,10 +17951,10 @@ fn prop_mvn_imm_w_rot_result(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
+    let rd = ops[0] as u8;
     let imm12 = ops[1] as u32;
     let expected = !thumb_expand_imm_rot_logic(imm12);
-    if post.reg.r[rd] == expected {
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -18021,11 +18027,11 @@ const LOGIC_IMM_W_ROT_FIELDS: &[OperandField] = &[
 const LOGIC_IMM_W_ROT_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rd",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rn",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm12",
@@ -18044,8 +18050,8 @@ const LOGIC_IMM_W_ROT_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_logic_imm_w_rot(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    let rn = ops[1] as usize;
-    state.reg.r[rn] = ops[3] as u32;
+    let rn = ops[1] as u8;
+    state.reg.write_reg(rn, ops[3] as u32);
 }
 
 fn prop_and_imm_w_rot_result(
@@ -18053,11 +18059,11 @@ fn prop_and_imm_w_rot_result(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let imm12 = ops[2] as u32;
-    let expected = pre.reg.r[rn] & thumb_expand_imm_rot_logic(imm12);
-    if post.reg.r[rd] == expected {
+    let expected = pre.reg.read_reg(rn) & thumb_expand_imm_rot_logic(imm12);
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new("AND.W imm (rot) Rd != Rn & ROR(value)"))
@@ -18069,11 +18075,11 @@ fn prop_orr_imm_w_rot_result(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let imm12 = ops[2] as u32;
-    let expected = pre.reg.r[rn] | thumb_expand_imm_rot_logic(imm12);
-    if post.reg.r[rd] == expected {
+    let expected = pre.reg.read_reg(rn) | thumb_expand_imm_rot_logic(imm12);
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new("ORR.W imm (rot) Rd != Rn | ROR(value)"))
@@ -18085,11 +18091,11 @@ fn prop_eor_imm_w_rot_result(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let imm12 = ops[2] as u32;
-    let expected = pre.reg.r[rn] ^ thumb_expand_imm_rot_logic(imm12);
-    if post.reg.r[rd] == expected {
+    let expected = pre.reg.read_reg(rn) ^ thumb_expand_imm_rot_logic(imm12);
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new("EOR.W imm (rot) Rd != Rn ^ ROR(value)"))
@@ -18101,12 +18107,12 @@ fn prop_logic_imm_w_rot_rn_unchanged_unless_aliased(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     if rd == rn {
         return Ok(());
     }
-    if post.reg.r[rn] == pre.reg.r[rn] {
+    if post.reg.read_reg(rn) == pre.reg.read_reg(rn) {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -18297,11 +18303,11 @@ const ARITH_IMM_W_ROT_FIELDS: &[OperandField] = &[
 const ARITH_IMM_W_ROT_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rd",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rn",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm12",
@@ -18320,8 +18326,8 @@ const ARITH_IMM_W_ROT_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_arith_imm_w_rot(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    let rn = ops[1] as usize;
-    state.reg.r[rn] = ops[3] as u32;
+    let rn = ops[1] as u8;
+    state.reg.write_reg(rn, ops[3] as u32);
 }
 
 fn prop_bic_imm_w_rot_result(
@@ -18329,11 +18335,11 @@ fn prop_bic_imm_w_rot_result(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let imm12 = ops[2] as u32;
-    let expected = pre.reg.r[rn] & !thumb_expand_imm_rot_arith(imm12);
-    if post.reg.r[rd] == expected {
+    let expected = pre.reg.read_reg(rn) & !thumb_expand_imm_rot_arith(imm12);
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new("BIC.W imm (rot) Rd != Rn & !ROR(value)"))
@@ -18345,11 +18351,14 @@ fn prop_add_imm_w_rot_result(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let imm12 = ops[2] as u32;
-    let expected = pre.reg.r[rn].wrapping_add(thumb_expand_imm_rot_arith(imm12));
-    if post.reg.r[rd] == expected {
+    let expected = pre
+        .reg
+        .read_reg(rn)
+        .wrapping_add(thumb_expand_imm_rot_arith(imm12));
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new("ADD.W imm (rot) Rd != Rn + ROR(value)"))
@@ -18361,11 +18370,14 @@ fn prop_sub_imm_w_rot_result(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let imm12 = ops[2] as u32;
-    let expected = pre.reg.r[rn].wrapping_sub(thumb_expand_imm_rot_arith(imm12));
-    if post.reg.r[rd] == expected {
+    let expected = pre
+        .reg
+        .read_reg(rn)
+        .wrapping_sub(thumb_expand_imm_rot_arith(imm12));
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new("SUB.W imm (rot) Rd != Rn - ROR(value)"))
@@ -18377,12 +18389,12 @@ fn prop_arith_imm_w_rot_rn_unchanged_unless_aliased(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     if rd == rn {
         return Ok(());
     }
-    if post.reg.r[rn] == pre.reg.r[rn] {
+    if post.reg.read_reg(rn) == pre.reg.read_reg(rn) {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -18528,11 +18540,11 @@ pub const SUB_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
 const ADC_SBC_RSB_IMM_W_ROT_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rd",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rn",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm12",
@@ -18555,8 +18567,8 @@ const ADC_SBC_RSB_IMM_W_ROT_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_adc_sbc_rsb_imm_w_rot(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    let rn = ops[1] as usize;
-    state.reg.r[rn] = ops[3] as u32;
+    let rn = ops[1] as u8;
+    state.reg.write_reg(rn, ops[3] as u32);
     state.reg.apsr.c = ops[4] != 0;
 }
 
@@ -18565,12 +18577,12 @@ fn prop_adc_imm_w_rot_result(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let imm12 = ops[2] as u32;
     let value = thumb_expand_imm_rot_arith(imm12);
-    let (expected, _, _) = add_with_carry_u32(pre.reg.r[rn], value, pre.reg.apsr.c);
-    if post.reg.r[rd] == expected {
+    let (expected, _, _) = add_with_carry_u32(pre.reg.read_reg(rn), value, pre.reg.apsr.c);
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -18584,12 +18596,12 @@ fn prop_sbc_imm_w_rot_result(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let imm12 = ops[2] as u32;
     let value = thumb_expand_imm_rot_arith(imm12);
-    let (expected, _, _) = add_with_carry_u32(pre.reg.r[rn], !value, pre.reg.apsr.c);
-    if post.reg.r[rd] == expected {
+    let (expected, _, _) = add_with_carry_u32(pre.reg.read_reg(rn), !value, pre.reg.apsr.c);
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -18603,12 +18615,12 @@ fn prop_rsb_imm_w_rot_result(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let imm12 = ops[2] as u32;
     let value = thumb_expand_imm_rot_arith(imm12);
-    let expected = value.wrapping_sub(pre.reg.r[rn]);
-    if post.reg.r[rd] == expected {
+    let expected = value.wrapping_sub(pre.reg.read_reg(rn));
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new("RSB.W imm (rot) Rd != ROR(value) - Rn"))
@@ -18620,12 +18632,12 @@ fn prop_adc_sbc_rsb_imm_w_rot_rn_unchanged_unless_aliased(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     if rd == rn {
         return Ok(());
     }
-    if post.reg.r[rn] == pre.reg.r[rn] {
+    if post.reg.read_reg(rn) == pre.reg.read_reg(rn) {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -18818,7 +18830,7 @@ const COMPARE_IMM_W_ROT_FIELDS: &[OperandField] = &[
 const COMPARE_IMM_W_ROT_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rn",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm12",
@@ -18841,15 +18853,15 @@ const COMPARE_IMM_W_ROT_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_compare_imm_w_rot(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    let rn = ops[0] as usize;
-    state.reg.r[rn] = ops[2] as u32;
+    let rn = ops[0] as u8;
+    state.reg.write_reg(rn, ops[2] as u32);
     state.reg.apsr.c = ops[3] != 0;
 }
 
 fn prop_tst_imm_w_rot_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
+    let rn = ops[0] as u8;
     let value = thumb_expand_imm_rot_compare(ops[1] as u32);
-    let result = pre.reg.r[rn] & value;
+    let result = pre.reg.read_reg(rn) & value;
     if post.reg.apsr.n == ((result >> 31) != 0) {
         Ok(())
     } else {
@@ -18858,9 +18870,9 @@ fn prop_tst_imm_w_rot_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<
 }
 
 fn prop_tst_imm_w_rot_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
+    let rn = ops[0] as u8;
     let value = thumb_expand_imm_rot_compare(ops[1] as u32);
-    let result = pre.reg.r[rn] & value;
+    let result = pre.reg.read_reg(rn) & value;
     if post.reg.apsr.z == (result == 0) {
         Ok(())
     } else {
@@ -18869,9 +18881,9 @@ fn prop_tst_imm_w_rot_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<
 }
 
 fn prop_teq_imm_w_rot_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
+    let rn = ops[0] as u8;
     let value = thumb_expand_imm_rot_compare(ops[1] as u32);
-    let result = pre.reg.r[rn] ^ value;
+    let result = pre.reg.read_reg(rn) ^ value;
     if post.reg.apsr.n == ((result >> 31) != 0) {
         Ok(())
     } else {
@@ -18880,9 +18892,9 @@ fn prop_teq_imm_w_rot_n(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<
 }
 
 fn prop_teq_imm_w_rot_z(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
+    let rn = ops[0] as u8;
     let value = thumb_expand_imm_rot_compare(ops[1] as u32);
-    let result = pre.reg.r[rn] ^ value;
+    let result = pre.reg.read_reg(rn) ^ value;
     if post.reg.apsr.z == (result == 0) {
         Ok(())
     } else {
@@ -18911,9 +18923,9 @@ fn prop_cmn_imm_w_rot_nzcv(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
+    let rn = ops[0] as u8;
     let value = thumb_expand_imm_rot_compare(ops[1] as u32);
-    let (r, c, v) = add_with_carry_u32(pre.reg.r[rn], value, false);
+    let (r, c, v) = add_with_carry_u32(pre.reg.read_reg(rn), value, false);
     let exp_n = (r >> 31) != 0;
     let exp_z = r == 0;
     if post.reg.apsr.n != exp_n
@@ -18933,9 +18945,9 @@ fn prop_cmp_imm_w_rot_nzcv(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rn = ops[0] as usize;
+    let rn = ops[0] as u8;
     let value = thumb_expand_imm_rot_compare(ops[1] as u32);
-    let (r, c, v) = add_with_carry_u32(pre.reg.r[rn], !value, true);
+    let (r, c, v) = add_with_carry_u32(pre.reg.read_reg(rn), !value, true);
     let exp_n = (r >> 31) != 0;
     let exp_z = r == 0;
     if post.reg.apsr.n != exp_n
@@ -19146,7 +19158,7 @@ const MOV_MVN_S_IMM_W_FIELDS: &[OperandField] = &[
 const MOV_MVN_S_IMM_W_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rd",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm12",
@@ -19167,9 +19179,9 @@ fn prop_movs_imm_w_result(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
+    let rd = ops[0] as u8;
     let imm12 = ops[1] as u32;
-    if post.reg.r[rd] == thumb_expand_imm_byterep(imm12) {
+    if post.reg.read_reg(rd) == thumb_expand_imm_byterep(imm12) {
         Ok(())
     } else {
         Err(PropFailure::new("MOVS.W imm Rd != ThumbExpandImm(imm12)"))
@@ -19181,9 +19193,9 @@ fn prop_mvns_imm_w_result(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
+    let rd = ops[0] as u8;
     let imm12 = ops[1] as u32;
-    if post.reg.r[rd] == !thumb_expand_imm_byterep(imm12) {
+    if post.reg.read_reg(rd) == !thumb_expand_imm_byterep(imm12) {
         Ok(())
     } else {
         Err(PropFailure::new("MVNS.W imm Rd != !ThumbExpandImm(imm12)"))
@@ -19334,11 +19346,11 @@ const LOGIC_S_IMM_W_FIELDS: &[OperandField] = &[
 const LOGIC_S_IMM_W_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rd",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rn",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm12",
@@ -19358,8 +19370,8 @@ const LOGIC_S_IMM_W_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_logic_s_imm_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    let rn = ops[1] as usize;
-    state.reg.r[rn] = ops[3] as u32;
+    let rn = ops[1] as u8;
+    state.reg.write_reg(rn, ops[3] as u32);
     state.reg.apsr.c = ops[4] != 0;
 }
 
@@ -19376,11 +19388,11 @@ fn logic_s_imm_w_compute(op_kind: u8, rn_val: u32, value: u32) -> u32 {
 }
 
 fn prop_ands_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let value = thumb_expand_imm_byterep(ops[2] as u32);
-    let expected = logic_s_imm_w_compute(0, pre.reg.r[rn], value);
-    if post.reg.r[rd] == expected {
+    let expected = logic_s_imm_w_compute(0, pre.reg.read_reg(rn), value);
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -19390,11 +19402,11 @@ fn prop_ands_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Resul
 }
 
 fn prop_orrs_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let value = thumb_expand_imm_byterep(ops[2] as u32);
-    let expected = logic_s_imm_w_compute(1, pre.reg.r[rn], value);
-    if post.reg.r[rd] == expected {
+    let expected = logic_s_imm_w_compute(1, pre.reg.read_reg(rn), value);
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -19404,11 +19416,11 @@ fn prop_orrs_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Resul
 }
 
 fn prop_eors_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let value = thumb_expand_imm_byterep(ops[2] as u32);
-    let expected = logic_s_imm_w_compute(2, pre.reg.r[rn], value);
-    if post.reg.r[rd] == expected {
+    let expected = logic_s_imm_w_compute(2, pre.reg.read_reg(rn), value);
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -19418,11 +19430,11 @@ fn prop_eors_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Resul
 }
 
 fn prop_bics_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let value = thumb_expand_imm_byterep(ops[2] as u32);
-    let expected = logic_s_imm_w_compute(3, pre.reg.r[rn], value);
-    if post.reg.r[rd] == expected {
+    let expected = logic_s_imm_w_compute(3, pre.reg.read_reg(rn), value);
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -19437,9 +19449,9 @@ fn prop_logic_s_imm_w_n(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rn = ops[1] as usize;
+    let rn = ops[1] as u8;
     let value = thumb_expand_imm_byterep(ops[2] as u32);
-    let result = logic_s_imm_w_compute(op_kind, pre.reg.r[rn], value);
+    let result = logic_s_imm_w_compute(op_kind, pre.reg.read_reg(rn), value);
     if post.reg.apsr.n == ((result >> 31) != 0) {
         Ok(())
     } else {
@@ -19453,9 +19465,9 @@ fn prop_logic_s_imm_w_z(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rn = ops[1] as usize;
+    let rn = ops[1] as u8;
     let value = thumb_expand_imm_byterep(ops[2] as u32);
-    let result = logic_s_imm_w_compute(op_kind, pre.reg.r[rn], value);
+    let result = logic_s_imm_w_compute(op_kind, pre.reg.read_reg(rn), value);
     if post.reg.apsr.z == (result == 0) {
         Ok(())
     } else {
@@ -19493,12 +19505,12 @@ fn prop_logic_s_imm_w_rn_unchanged_unless_aliased(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     if rd == rn {
         return Ok(());
     }
-    if post.reg.r[rn] == pre.reg.r[rn] {
+    if post.reg.read_reg(rn) == pre.reg.read_reg(rn) {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -19724,11 +19736,11 @@ const ARITH_S_IMM_W_FIELDS: &[OperandField] = &[
 const ARITH_S_IMM_W_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rd",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rn",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm12",
@@ -19748,8 +19760,8 @@ const ARITH_S_IMM_W_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_arith_s_imm_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    let rn = ops[1] as usize;
-    state.reg.r[rn] = ops[3] as u32;
+    let rn = ops[1] as u8;
+    state.reg.write_reg(rn, ops[3] as u32);
     state.reg.apsr.c = ops[4] != 0;
 }
 
@@ -19784,13 +19796,13 @@ fn prop_arith_s_imm_w_full(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let value = arith_s_imm_w_byterep(ops[2] as u32);
-    let (r, c, v) = arith_s_imm_w_compute(op_kind, pre.reg.r[rn], value, pre.reg.apsr.c);
+    let (r, c, v) = arith_s_imm_w_compute(op_kind, pre.reg.read_reg(rn), value, pre.reg.apsr.c);
     let exp_n = (r >> 31) != 0;
     let exp_z = r == 0;
-    if post.reg.r[rd] != r
+    if post.reg.read_reg(rd) != r
         || post.reg.apsr.n != exp_n
         || post.reg.apsr.z != exp_z
         || post.reg.apsr.c != c
@@ -19852,12 +19864,12 @@ fn prop_arith_s_imm_w_rn_unchanged_unless_aliased(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     if rd == rn {
         return Ok(());
     }
-    if post.reg.r[rn] == pre.reg.r[rn] {
+    if post.reg.read_reg(rn) == pre.reg.read_reg(rn) {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -20055,7 +20067,7 @@ const MOV_MVN_S_IMM_W_ROT_FIELDS: &[OperandField] = &[
 const MOV_MVN_S_IMM_W_ROT_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rd",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm12",
@@ -20073,10 +20085,10 @@ fn prop_movs_imm_w_rot_full(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
+    let rd = ops[0] as u8;
     let value = thumb_expand_imm_rot_s_logic(ops[1] as u32);
     let exp_c = (value >> 31) != 0;
-    if post.reg.r[rd] != value
+    if post.reg.read_reg(rd) != value
         || post.reg.apsr.n != ((value >> 31) != 0)
         || post.reg.apsr.z != (value == 0)
         || post.reg.apsr.c != exp_c
@@ -20093,11 +20105,11 @@ fn prop_mvns_imm_w_rot_full(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
+    let rd = ops[0] as u8;
     let value = thumb_expand_imm_rot_s_logic(ops[1] as u32);
     let result = !value;
     let exp_c = (value >> 31) != 0;
-    if post.reg.r[rd] != result
+    if post.reg.read_reg(rd) != result
         || post.reg.apsr.n != ((result >> 31) != 0)
         || post.reg.apsr.z != (result == 0)
         || post.reg.apsr.c != exp_c
@@ -20189,11 +20201,11 @@ const LOGIC_S_IMM_W_ROT_FIELDS: &[OperandField] = &[
 const LOGIC_S_IMM_W_ROT_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rd",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rn",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm12",
@@ -20212,8 +20224,8 @@ const LOGIC_S_IMM_W_ROT_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_logic_s_imm_w_rot(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    let rn = ops[1] as usize;
-    state.reg.r[rn] = ops[3] as u32;
+    let rn = ops[1] as u8;
+    state.reg.write_reg(rn, ops[3] as u32);
 }
 
 #[inline]
@@ -20235,12 +20247,12 @@ fn prop_logic_s_imm_w_rot_full(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let value = thumb_expand_imm_rot_s_logic(ops[2] as u32);
-    let result = logic_s_imm_w_rot_compute(op_kind, pre.reg.r[rn], value);
+    let result = logic_s_imm_w_rot_compute(op_kind, pre.reg.read_reg(rn), value);
     let exp_c = (value >> 31) != 0;
-    if post.reg.r[rd] != result
+    if post.reg.read_reg(rd) != result
         || post.reg.apsr.n != ((result >> 31) != 0)
         || post.reg.apsr.z != (result == 0)
         || post.reg.apsr.c != exp_c
@@ -20292,12 +20304,12 @@ fn prop_logic_s_imm_w_rot_rn_unchanged(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     if rd == rn {
         return Ok(());
     }
-    if post.reg.r[rn] == pre.reg.r[rn] {
+    if post.reg.read_reg(rn) == pre.reg.read_reg(rn) {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -20444,11 +20456,11 @@ pub const BICS_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
 
 // --- byte-rep, non-S (base 0xF060), mirrors BIC_IMM_W ---
 fn prop_orn_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let imm12 = ops[2] as u32;
-    let expected = pre.reg.r[rn] | !thumb_expand_imm_simple_arith(imm12);
-    if post.reg.r[rd] == expected {
+    let expected = pre.reg.read_reg(rn) | !thumb_expand_imm_simple_arith(imm12);
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -20503,11 +20515,11 @@ pub const ORN_IMM_W: InstructionSpec<CpuState> = InstructionSpec {
 
 // --- byte-rep, S=1 (base 0xF070), mirrors BICS_IMM_W ---
 fn prop_orns_imm_w_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let value = thumb_expand_imm_byterep(ops[2] as u32);
-    let expected = logic_s_imm_w_compute(4, pre.reg.r[rn], value);
-    if post.reg.r[rd] == expected {
+    let expected = logic_s_imm_w_compute(4, pre.reg.read_reg(rn), value);
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -20572,11 +20584,11 @@ fn prop_orn_imm_w_rot_result(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let imm12 = ops[2] as u32;
-    let expected = pre.reg.r[rn] | !thumb_expand_imm_rot_arith(imm12);
-    if post.reg.r[rd] == expected {
+    let expected = pre.reg.read_reg(rn) | !thumb_expand_imm_rot_arith(imm12);
+    if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -20715,11 +20727,11 @@ const ARITH_S_IMM_W_ROT_FIELDS: &[OperandField] = &[
 const ARITH_S_IMM_W_ROT_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rd",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rn",
-        kind: OperandKind::Register { max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm12",
@@ -20742,8 +20754,8 @@ const ARITH_S_IMM_W_ROT_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_arith_s_imm_w_rot(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    let rn = ops[1] as usize;
-    state.reg.r[rn] = ops[3] as u32;
+    let rn = ops[1] as u8;
+    state.reg.write_reg(rn, ops[3] as u32);
     state.reg.apsr.c = ops[4] != 0;
 }
 
@@ -20773,13 +20785,13 @@ fn prop_arith_s_imm_w_rot_full(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     let value = arith_s_imm_w_rot_value(ops[2] as u32);
-    let (r, c, v) = arith_s_imm_w_rot_compute(op_kind, pre.reg.r[rn], value, pre.reg.apsr.c);
+    let (r, c, v) = arith_s_imm_w_rot_compute(op_kind, pre.reg.read_reg(rn), value, pre.reg.apsr.c);
     let exp_n = (r >> 31) != 0;
     let exp_z = r == 0;
-    if post.reg.r[rd] != r
+    if post.reg.read_reg(rd) != r
         || post.reg.apsr.n != exp_n
         || post.reg.apsr.z != exp_z
         || post.reg.apsr.c != c
@@ -20841,12 +20853,12 @@ fn prop_arith_s_imm_w_rot_rn_unchanged(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rd = ops[0] as usize;
-    let rn = ops[1] as usize;
+    let rd = ops[0] as u8;
+    let rn = ops[1] as u8;
     if rd == rn {
         return Ok(());
     }
-    if post.reg.r[rn] == pre.reg.r[rn] {
+    if post.reg.read_reg(rn) == pre.reg.read_reg(rn) {
         Ok(())
     } else {
         Err(PropFailure::new(
