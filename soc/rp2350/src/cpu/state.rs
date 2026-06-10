@@ -289,6 +289,8 @@ impl essiun_core::isa_spec::CpuSnapshot for CpuState {
     fn gpr(&self, index: usize) -> Option<u64> {
         if index < 13 {
             Some(self.reg.r[index] as u64)
+        } else if index == 14 {
+            Some(self.reg.lr as u64)
         } else {
             None
         }

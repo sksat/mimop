@@ -15,7 +15,7 @@ remaining work safely across parallel agents.
   fixtures + axiomatic `Property<S>` specs). See DESIGN.md §13.7.
 - **Baseline (2026-06)**: over-claim 0 words (Spec ⊆ Decoder holds);
   decoder-only gap = **25,580,736 words / 23 InsnKind**.
-- **Progress**: **21,977,617**.
+- **Progress**: **17,440,135**.
   - −2,058,927: wired S=1 LSR/ASR/ROR shifted-register specs
     (DataProcReg 6,801,267 → 4,742,340).
   - −1,384,448: authored ORN.W/ORNS.W #imm12 specs (byte-rep + rotation,
@@ -64,6 +64,17 @@ remaining work safely across parallel agents.
     [2a]); Bfi 463,616 → 456,704; Bfc 30,464 → 30,208; Ubfx/Sbfx
     1,005,312 → 998,400 each (bitfield ops keep an [2b] lsb/width-edge
     slice). Over-claim 0. Total now **18,834,635**.
+  - −1,394,500: **DataProcReg shifted-register family LR-domain widen** —
+    rolled `T32_REG_NO_SP` over all 22 DataProcReg OPERANDS consts
+    (covering the full shifted-register family: LSL/LSR/ASR/ROR #imm5
+    variants for ADD/SUB/AND/ORR/EOR/BIC/ORN/ADC/SBC/RSB.W plus their
+    S=1 forms ADDS/SUBS/ANDS/ORRS/EORS/BICS/ADCS/SBCS/RSBS.W, MVN/MVNS.W,
+    CMP/CMN/TST/TEQ.W shift variants, and LSL/LSR/ASR/ROR_W_IMM plain and
+    S=1 forms); all setup/prop fns converted to `read_reg`/`write_reg`;
+    `CpuSnapshot::gpr()` extended to also return LR (index 14) so
+    `PropertyCheck::RegUnchanged` can verify flag-only ops without
+    panicking. DataProcReg 4,742,340 → 3,347,840 (−1,394,500). Over-claim
+    0. Total now **17,440,135**.
 
 ## Decoder permissiveness policy (revised 2026-06)
 

@@ -801,8 +801,9 @@ fn match_word_agrees_with_decoder_on_thumb32() {
     // to full raw imm12/imm8 domains; −216,064 from widening the
     // literal/pre/post families; −1,094 from the SDIV/UDIV LR-domain
     // widen, the RegisterExcluding PoC; −373,248 from the small-family LR
-    // widen of MOVW/MOVT/ADDW/SUBW + BFI/BFC/UBFX/SBFX). Total now
-    // 18,834,635. This is
+    // widen of MOVW/MOVT/ADDW/SUBW + BFI/BFC/UBFX/SBFX; −1,394,500 from
+    // the DataProcReg shifted-register family LR-domain widen). Total now
+    // 17,440,135. This is
     // the precise distance from Thumb-2 spec saturation; closing a gap
     // drops a count and fails the test (a clean progress diff, not
     // silent drift).
@@ -849,7 +850,7 @@ fn match_word_agrees_with_decoder_on_thumb32() {
         (InsnKind::AddwImm, 245760), // [2a] Rd/Rn: SP/PC only (LR widened)
         (InsnKind::SubwImm, 245760), // [2a] Rd/Rn: SP/PC only (LR widened)
         (InsnKind::DataProcImm, 6701056), // [2] now: high-reg narrowing (Orn structural closed by authoring ORN.W/ORNS.W imm)
-        (InsnKind::DataProcReg, 4742340), // [2]+[3]: mostly high-reg narrowing; struct remainder = S=0 LSR/ASR #32 + alias edges (S=1 LSR/ASR/ROR now wired)
+        (InsnKind::DataProcReg, 3347840), // [2]+[3]: mostly high-reg narrowing; struct remainder = S=0 LSR/ASR #32 + alias edges (S=1 LSR/ASR/ROR now wired; LR-domain widen applied)
         (InsnKind::Clz, 4096),            // [1] unspecced (decoder-permissive hw2[3:0])
         (InsnKind::Rbit, 4096),           // [1] unspecced (decoder-permissive hw2[3:0])
         (InsnKind::Sdiv, 1352), // [2a] SP/PC only (LR widened via RegisterExcluding) — SDIV
