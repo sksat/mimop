@@ -7,6 +7,7 @@ description = "RP2350 SoC emulator (Cortex-M33 / Hazard3 RISC-V dual-architectur
 [dependencies]
 essiun-core = { path = "../../core" }
 essiun-peripheral-ip = { path = "../../peripheral-ip" }
+essiun-rp-common = { path = "../rp-common" }
 
 [dev-dependencies]
 essiun-testkit = { path = "../../testkit" }

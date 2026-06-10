@@ -924,6 +924,7 @@ name = "essiun-rp-common"
 version = "0.1.0"
 dependencies = [
  "essiun-core",
+ "object 0.38.1",
 ]
 
 [[package]]
@@ -965,6 +966,7 @@ version = "0.1.0"
 dependencies = [
  "essiun-core",
  "essiun-peripheral-ip",
+ "essiun-rp-common",
  "essiun-testkit",
  "object 0.38.1",
 ]

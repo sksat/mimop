@@ -5,5 +5,6 @@
 
 pub mod cpu;
 pub mod isa_spec;
+pub mod sio;
 pub mod system;
 pub mod uart;
