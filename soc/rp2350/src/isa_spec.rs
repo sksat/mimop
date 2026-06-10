@@ -12445,12 +12445,10 @@ pub const LDRSH_W: InstructionSpec<CpuState> = InstructionSpec {
 //   hw2 = Rt imm12
 //
 // Effective address: Align(PC, 4) + imm12 = literal_base_pc() + imm12.
-// For LDR.W word loads, the address must be word-aligned. With
-// init_rp2350_state's word-aligned PC, that requires imm12 to be a
-// multiple of 4 — encoded via a 10-bit imm12_word operand at u32 [27:18].
+// The imm12 field carries the raw 12-bit byte offset — any alignment.
 //
 // In u32 (hw2 << 16) | hw1:
-//   - imm12 at [27:16] (low 2 bits forced 0 → word-aligned)
+//   - imm12 at [27:16] (full 12-bit raw byte offset)
 //   - Rt at [31:28]
 //
 // Base: u32 = 0x0000_F8DF.
@@ -12466,8 +12464,8 @@ const LDR_LITERAL_W_FIELDS: &[OperandField] = &[
         bits: &[BitRange { lsb: 28, width: 4 }],
     },
     OperandField {
-        name: "imm12_word",
-        bits: &[BitRange { lsb: 18, width: 10 }],
+        name: "imm12",
+        bits: &[BitRange { lsb: 16, width: 12 }],
     },
 ];
 
@@ -12477,8 +12475,8 @@ const LDR_LITERAL_W_OPERANDS: &[OperandDef] = &[
         kind: OperandKind::Register { max: 12 },
     },
     OperandDef {
-        name: "imm12_word",
-        kind: OperandKind::Immediate { min: 0, max: 1023 },
+        name: "imm12",
+        kind: OperandKind::Immediate { min: 0, max: 4095 },
     },
     OperandDef {
         name: "init_mem_value",
@@ -12490,12 +12488,17 @@ const LDR_LITERAL_W_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_ldr_literal_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
-    let imm12 = (ops[1] as u32) * 4;
+    let imm12 = ops[1] as u32;
     let init_mem = ops[2] as u32;
     let base = state.reg.literal_base_pc();
     let addr = base.wrapping_add(imm12);
-    bus.write32(&(), addr, init_mem)
-        .expect("setup_ldr_literal_w: MockBus write32 must succeed");
+    // Write byte-by-byte so unaligned addresses (imm12 not ≡ 0 mod 4) work
+    // with the aligned-only MockBus (the executor uses read32_any which
+    // reassembles from byte reads).
+    for (i, b) in init_mem.to_le_bytes().iter().enumerate() {
+        bus.write8(&(), addr.wrapping_add(i as u32), *b)
+            .expect("setup_ldr_literal_w: MockBus write8 must succeed");
+    }
 }
 
 fn prop_ldr_literal_w_result(
@@ -12687,8 +12690,8 @@ const LDRH_LITERAL_W_FIELDS: &[OperandField] = &[
         bits: &[BitRange { lsb: 28, width: 4 }],
     },
     OperandField {
-        name: "imm12_half",
-        bits: &[BitRange { lsb: 17, width: 11 }],
+        name: "imm12",
+        bits: &[BitRange { lsb: 16, width: 12 }],
     },
 ];
 
@@ -12698,8 +12701,8 @@ const LDRH_LITERAL_W_OPERANDS: &[OperandDef] = &[
         kind: OperandKind::Register { max: 12 },
     },
     OperandDef {
-        name: "imm12_half",
-        kind: OperandKind::Immediate { min: 0, max: 2047 },
+        name: "imm12",
+        kind: OperandKind::Immediate { min: 0, max: 4095 },
     },
     OperandDef {
         name: "init_mem_half",
@@ -12708,12 +12711,16 @@ const LDRH_LITERAL_W_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_ldrh_literal_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
-    let imm12 = (ops[1] as u32) * 2;
+    let imm12 = ops[1] as u32;
     let init_mem = ops[2] as u16;
     let base = state.reg.literal_base_pc();
     let addr = base.wrapping_add(imm12);
-    bus.write16(&(), addr, init_mem)
-        .expect("setup_ldrh_literal_w: MockBus write16 must succeed");
+    // Byte-wise write: the address may be unaligned (full imm12 domain)
+    // and MockBus write16 is aligned-only.
+    for (i, b) in init_mem.to_le_bytes().iter().enumerate() {
+        bus.write8(&(), addr.wrapping_add(i as u32), *b)
+            .expect("setup_ldrh_literal_w: MockBus write8 must succeed");
+    }
 }
 
 fn prop_ldrh_literal_w_result(
@@ -12880,8 +12887,8 @@ const LDRSH_LITERAL_W_FIELDS: &[OperandField] = &[
         bits: &[BitRange { lsb: 28, width: 4 }],
     },
     OperandField {
-        name: "imm12_half",
-        bits: &[BitRange { lsb: 17, width: 11 }],
+        name: "imm12",
+        bits: &[BitRange { lsb: 16, width: 12 }],
     },
 ];
 
@@ -12891,8 +12898,8 @@ const LDRSH_LITERAL_W_OPERANDS: &[OperandDef] = &[
         kind: OperandKind::Register { max: 12 },
     },
     OperandDef {
-        name: "imm12_half",
-        kind: OperandKind::Immediate { min: 0, max: 2047 },
+        name: "imm12",
+        kind: OperandKind::Immediate { min: 0, max: 4095 },
     },
     OperandDef {
         name: "init_mem_half",
@@ -12901,12 +12908,16 @@ const LDRSH_LITERAL_W_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_ldrsh_literal_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
-    let imm12 = (ops[1] as u32) * 2;
+    let imm12 = ops[1] as u32;
     let init_mem = ops[2] as u16;
     let base = state.reg.literal_base_pc();
     let addr = base.wrapping_add(imm12);
-    bus.write16(&(), addr, init_mem)
-        .expect("setup_ldrsh_literal_w: MockBus write16 must succeed");
+    // Byte-wise write: the address may be unaligned (full imm12 domain)
+    // and MockBus write16 is aligned-only.
+    for (i, b) in init_mem.to_le_bytes().iter().enumerate() {
+        bus.write8(&(), addr.wrapping_add(i as u32), *b)
+            .expect("setup_ldrsh_literal_w: MockBus write8 must succeed");
+    }
 }
 
 fn prop_ldrsh_literal_w_result(
@@ -22442,7 +22453,7 @@ pub const LDRSH_REG_W: InstructionSpec<CpuState> = InstructionSpec {
 //
 // In u32:
 //   - Rn   at [3:0]   (4 bits)
-//   - imm8 at [23:16] (8 bits, word-aligned via imm8_word*4 at [23:18])
+//   - imm8 at [23:16] (8 bits, full raw byte offset)
 //   - Rt   at [31:28] (4 bits)
 //
 // Operations (U=1, positive offset):
@@ -22462,8 +22473,8 @@ const LDR_WB_W_FIELDS: &[OperandField] = &[
         bits: &[BitRange { lsb: 0, width: 4 }],
     },
     OperandField {
-        name: "imm8_word",
-        bits: &[BitRange { lsb: 18, width: 6 }],
+        name: "imm8",
+        bits: &[BitRange { lsb: 16, width: 8 }],
     },
 ];
 
@@ -22477,8 +22488,8 @@ const LDR_WB_W_OPERANDS: &[OperandDef] = &[
         kind: OperandKind::Immediate { min: 5, max: 12 },
     },
     OperandDef {
-        name: "imm8_word",
-        kind: OperandKind::Immediate { min: 0, max: 63 },
+        name: "imm8",
+        kind: OperandKind::Immediate { min: 0, max: 255 },
     },
     OperandDef {
         name: "init_mem_value",
@@ -22495,14 +22506,17 @@ const LDR_WB_W_RN_BASE_OFFSET: u32 = 0x1000;
 
 fn setup_ldr_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
-    let imm8 = (ops[2] as u32) * 4;
+    let imm8 = ops[2] as u32;
     let init_mem = ops[3] as u32;
 
     let rn_base = state.reg.pc.wrapping_add(LDR_WB_W_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     let addr = rn_base.wrapping_add(imm8); // pre-index address
-    bus.write32(&(), addr, init_mem)
-        .expect("setup_ldr_pre_w: MockBus write32 must succeed");
+    // Write byte-by-byte for unaligned-address support.
+    for (i, b) in init_mem.to_le_bytes().iter().enumerate() {
+        bus.write8(&(), addr.wrapping_add(i as u32), *b)
+            .expect("setup_ldr_pre_w: MockBus write8 must succeed");
+    }
 }
 
 fn prop_ldr_pre_w_rt_loaded(
@@ -22527,7 +22541,7 @@ fn prop_ldr_pre_w_rn_writeback(
     ops: &[u64],
 ) -> Result<(), PropFailure> {
     let rn = ops[1] as usize;
-    let imm8 = (ops[2] as u32) * 4;
+    let imm8 = ops[2] as u32;
     let expected = pre.reg.r[rn].wrapping_add(imm8);
     if post.reg.r[rn] == expected {
         Ok(())
@@ -22591,8 +22605,11 @@ fn setup_ldr_post_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn_base = state.reg.pc.wrapping_add(LDR_WB_W_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     // Post-index loads from Rn (pre-writeback), so write init_mem at rn_base.
-    bus.write32(&(), rn_base, init_mem)
-        .expect("setup_ldr_post_w: MockBus write32 must succeed");
+    // Write byte-by-byte for unaligned-address support.
+    for (i, b) in init_mem.to_le_bytes().iter().enumerate() {
+        bus.write8(&(), rn_base.wrapping_add(i as u32), *b)
+            .expect("setup_ldr_post_w: MockBus write8 must succeed");
+    }
 }
 
 fn prop_ldr_post_w_rt_loaded(
@@ -22615,7 +22632,7 @@ fn prop_ldr_post_w_rn_writeback(
     ops: &[u64],
 ) -> Result<(), PropFailure> {
     let rn = ops[1] as usize;
-    let imm8 = (ops[2] as u32) * 4;
+    let imm8 = ops[2] as u32;
     let expected = pre.reg.r[rn].wrapping_add(imm8);
     if post.reg.r[rn] == expected {
         Ok(())
@@ -22697,8 +22714,8 @@ const STR_WB_W_OPERANDS: &[OperandDef] = &[
         kind: OperandKind::Immediate { min: 5, max: 12 },
     },
     OperandDef {
-        name: "imm8_word",
-        kind: OperandKind::Immediate { min: 0, max: 63 },
+        name: "imm8",
+        kind: OperandKind::Immediate { min: 0, max: 255 },
     },
     OperandDef {
         name: "init_Rt",
@@ -22729,7 +22746,7 @@ fn prop_str_pre_w_mem(
 ) -> Result<(), PropFailure> {
     let rt = ops[0] as usize;
     let rn = ops[1] as usize;
-    let imm8 = (ops[2] as u32) * 4;
+    let imm8 = ops[2] as u32;
     let addr = pre.reg.r[rn].wrapping_add(imm8);
     let expected = pre.reg.r[rt];
     if post_bus.peek_u32(addr) == expected {
@@ -22747,7 +22764,7 @@ fn prop_str_pre_w_rn_writeback(
     ops: &[u64],
 ) -> Result<(), PropFailure> {
     let rn = ops[1] as usize;
-    let imm8 = (ops[2] as u32) * 4;
+    let imm8 = ops[2] as u32;
     let expected = pre.reg.r[rn].wrapping_add(imm8);
     if post.reg.r[rn] == expected {
         Ok(())
@@ -22840,7 +22857,7 @@ fn prop_str_post_w_rn_writeback(
     ops: &[u64],
 ) -> Result<(), PropFailure> {
     let rn = ops[1] as usize;
-    let imm8 = (ops[2] as u32) * 4;
+    let imm8 = ops[2] as u32;
     let expected = pre.reg.r[rn].wrapping_add(imm8);
     if post.reg.r[rn] == expected {
         Ok(())
@@ -23071,8 +23088,8 @@ const LDRH_WB_W_FIELDS: &[OperandField] = &[
         bits: &[BitRange { lsb: 0, width: 4 }],
     },
     OperandField {
-        name: "imm8_half",
-        bits: &[BitRange { lsb: 17, width: 7 }],
+        name: "imm8",
+        bits: &[BitRange { lsb: 16, width: 8 }],
     },
 ];
 
@@ -23086,8 +23103,8 @@ const LDRH_WB_W_OPERANDS: &[OperandDef] = &[
         kind: OperandKind::Immediate { min: 5, max: 12 },
     },
     OperandDef {
-        name: "imm8_half",
-        kind: OperandKind::Immediate { min: 0, max: 127 },
+        name: "imm8",
+        kind: OperandKind::Immediate { min: 0, max: 255 },
     },
     OperandDef {
         name: "init_mem_half",
@@ -23100,12 +23117,16 @@ const LDRH_WB_W_OPERANDS: &[OperandDef] = &[
 
 fn setup_ldrh_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
-    let imm8 = (ops[2] as u32) * 2;
+    let imm8 = ops[2] as u32;
     let init_mem = ops[3] as u16;
     let rn_base = state.reg.pc.wrapping_add(WB_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     let addr = rn_base.wrapping_add(imm8);
-    bus.write16(&(), addr, init_mem).expect("setup_ldrh_pre_w");
+    // Write byte-by-byte for unaligned-address support.
+    for (i, b) in init_mem.to_le_bytes().iter().enumerate() {
+        bus.write8(&(), addr.wrapping_add(i as u32), *b)
+            .expect("setup_ldrh_pre_w: MockBus write8 must succeed");
+    }
 }
 
 fn setup_ldrh_post_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
@@ -23113,8 +23134,11 @@ fn setup_ldrh_post_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let init_mem = ops[3] as u16;
     let rn_base = state.reg.pc.wrapping_add(WB_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
-    bus.write16(&(), rn_base, init_mem)
-        .expect("setup_ldrh_post_w");
+    // Write byte-by-byte for unaligned-address support.
+    for (i, b) in init_mem.to_le_bytes().iter().enumerate() {
+        bus.write8(&(), rn_base.wrapping_add(i as u32), *b)
+            .expect("setup_ldrh_post_w: MockBus write8 must succeed");
+    }
 }
 
 fn prop_ldrh_wb_rt_loaded(
@@ -23139,7 +23163,7 @@ fn prop_ldrh_wb_rn_writeback(
     ops: &[u64],
 ) -> Result<(), PropFailure> {
     let rn = ops[1] as usize;
-    let imm8 = (ops[2] as u32) * 2;
+    let imm8 = ops[2] as u32;
     let expected = pre.reg.r[rn].wrapping_add(imm8);
     if post.reg.r[rn] == expected {
         Ok(())
@@ -23368,8 +23392,8 @@ const STRH_WB_W_OPERANDS: &[OperandDef] = &[
         kind: OperandKind::Immediate { min: 5, max: 12 },
     },
     OperandDef {
-        name: "imm8_half",
-        kind: OperandKind::Immediate { min: 0, max: 127 },
+        name: "imm8",
+        kind: OperandKind::Immediate { min: 0, max: 255 },
     },
     OperandDef {
         name: "init_Rt",
@@ -23396,7 +23420,7 @@ fn prop_strh_pre_w_mem(
 ) -> Result<(), PropFailure> {
     let rt = ops[0] as usize;
     let rn = ops[1] as usize;
-    let imm8 = (ops[2] as u32) * 2;
+    let imm8 = ops[2] as u32;
     let addr = pre.reg.r[rn].wrapping_add(imm8);
     let expected = pre.reg.r[rt] as u16;
     if post_bus.peek_u16(addr) == expected {
@@ -23433,7 +23457,7 @@ fn prop_strh_wb_rn_writeback(
     ops: &[u64],
 ) -> Result<(), PropFailure> {
     let rn = ops[1] as usize;
-    let imm8 = (ops[2] as u32) * 2;
+    let imm8 = ops[2] as u32;
     let expected = pre.reg.r[rn].wrapping_add(imm8);
     if post.reg.r[rn] == expected {
         Ok(())
@@ -23672,8 +23696,8 @@ const LDRSH_WB_W_OPERANDS: &[OperandDef] = &[
         kind: OperandKind::Immediate { min: 5, max: 12 },
     },
     OperandDef {
-        name: "imm8_half",
-        kind: OperandKind::Immediate { min: 0, max: 127 },
+        name: "imm8",
+        kind: OperandKind::Immediate { min: 0, max: 255 },
     },
     OperandDef {
         name: "init_mem_half",
@@ -23686,12 +23710,16 @@ const LDRSH_WB_W_OPERANDS: &[OperandDef] = &[
 
 fn setup_ldrsh_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
-    let imm8 = (ops[2] as u32) * 2;
+    let imm8 = ops[2] as u32;
     let init_mem = ops[3] as u16;
     let rn_base = state.reg.pc.wrapping_add(LDRS_WB_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     let addr = rn_base.wrapping_add(imm8);
-    bus.write16(&(), addr, init_mem).expect("setup_ldrsh_pre_w");
+    // Write byte-by-byte for unaligned-address support.
+    for (i, b) in init_mem.to_le_bytes().iter().enumerate() {
+        bus.write8(&(), addr.wrapping_add(i as u32), *b)
+            .expect("setup_ldrsh_pre_w: MockBus write8 must succeed");
+    }
 }
 
 fn setup_ldrsh_post_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
@@ -23699,8 +23727,11 @@ fn setup_ldrsh_post_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let init_mem = ops[3] as u16;
     let rn_base = state.reg.pc.wrapping_add(LDRS_WB_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
-    bus.write16(&(), rn_base, init_mem)
-        .expect("setup_ldrsh_post_w");
+    // Write byte-by-byte for unaligned-address support.
+    for (i, b) in init_mem.to_le_bytes().iter().enumerate() {
+        bus.write8(&(), rn_base.wrapping_add(i as u32), *b)
+            .expect("setup_ldrsh_post_w: MockBus write8 must succeed");
+    }
 }
 
 fn prop_ldrsh_wb_rt_loaded(
@@ -23726,7 +23757,7 @@ fn prop_ldrsh_wb_rn_writeback(
     ops: &[u64],
 ) -> Result<(), PropFailure> {
     let rn = ops[1] as usize;
-    let imm8 = (ops[2] as u32) * 2;
+    let imm8 = ops[2] as u32;
     let expected = pre.reg.r[rn].wrapping_add(imm8);
     if post.reg.r[rn] == expected {
         Ok(())
@@ -23814,13 +23845,16 @@ pub const LDRSH_POST_W: InstructionSpec<CpuState> = InstructionSpec {
 
 fn setup_ldr_neg_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
-    let imm8 = (ops[2] as u32) * 4;
+    let imm8 = ops[2] as u32;
     let init_mem = ops[3] as u32;
     let rn_base = state.reg.pc.wrapping_add(LDR_WB_W_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     let addr = rn_base.wrapping_sub(imm8);
-    bus.write32(&(), addr, init_mem)
-        .expect("setup_ldr_neg_pre_w");
+    // Write byte-by-byte for unaligned-address support.
+    for (i, b) in init_mem.to_le_bytes().iter().enumerate() {
+        bus.write8(&(), addr.wrapping_add(i as u32), *b)
+            .expect("setup_ldr_neg_pre_w: MockBus write8 must succeed");
+    }
 }
 
 fn prop_ldr_neg_pre_w_rt_loaded(
@@ -23845,7 +23879,7 @@ fn prop_ldr_neg_pre_w_rn_writeback(
     ops: &[u64],
 ) -> Result<(), PropFailure> {
     let rn = ops[1] as usize;
-    let imm8 = (ops[2] as u32) * 4;
+    let imm8 = ops[2] as u32;
     let expected = pre.reg.r[rn].wrapping_sub(imm8);
     if post.reg.r[rn] == expected {
         Ok(())
@@ -23907,8 +23941,11 @@ fn setup_ldr_neg_post_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let init_mem = ops[3] as u32;
     let rn_base = state.reg.pc.wrapping_add(LDR_WB_W_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
-    bus.write32(&(), rn_base, init_mem)
-        .expect("setup_ldr_neg_post_w");
+    // Write byte-by-byte for unaligned-address support.
+    for (i, b) in init_mem.to_le_bytes().iter().enumerate() {
+        bus.write8(&(), rn_base.wrapping_add(i as u32), *b)
+            .expect("setup_ldr_neg_post_w: MockBus write8 must succeed");
+    }
 }
 
 fn prop_ldr_neg_post_w_rt_loaded(
@@ -23931,7 +23968,7 @@ fn prop_ldr_neg_post_w_rn_writeback(
     ops: &[u64],
 ) -> Result<(), PropFailure> {
     let rn = ops[1] as usize;
-    let imm8 = (ops[2] as u32) * 4;
+    let imm8 = ops[2] as u32;
     let expected = pre.reg.r[rn].wrapping_sub(imm8);
     if post.reg.r[rn] == expected {
         Ok(())
@@ -24016,7 +24053,7 @@ fn prop_str_neg_pre_w_mem(
 ) -> Result<(), PropFailure> {
     let rt = ops[0] as usize;
     let rn = ops[1] as usize;
-    let imm8 = (ops[2] as u32) * 4;
+    let imm8 = ops[2] as u32;
     let addr = pre.reg.r[rn].wrapping_sub(imm8);
     let expected = pre.reg.r[rt];
     if post_bus.peek_u32(addr) == expected {
@@ -24034,7 +24071,7 @@ fn prop_str_neg_pre_w_rn_writeback(
     ops: &[u64],
 ) -> Result<(), PropFailure> {
     let rn = ops[1] as usize;
-    let imm8 = (ops[2] as u32) * 4;
+    let imm8 = ops[2] as u32;
     let expected = pre.reg.r[rn].wrapping_sub(imm8);
     if post.reg.r[rn] == expected {
         Ok(())
@@ -24127,7 +24164,7 @@ fn prop_str_neg_post_w_rn_writeback(
     ops: &[u64],
 ) -> Result<(), PropFailure> {
     let rn = ops[1] as usize;
-    let imm8 = (ops[2] as u32) * 4;
+    let imm8 = ops[2] as u32;
     let expected = pre.reg.r[rn].wrapping_sub(imm8);
     if post.reg.r[rn] == expected {
         Ok(())
@@ -24301,13 +24338,16 @@ pub const LDRB_NEG_POST_W: InstructionSpec<CpuState> = InstructionSpec {
 
 fn setup_ldrh_neg_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
-    let imm8 = (ops[2] as u32) * 2;
+    let imm8 = ops[2] as u32;
     let init_mem = ops[3] as u16;
     let rn_base = state.reg.pc.wrapping_add(WB_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     let addr = rn_base.wrapping_sub(imm8);
-    bus.write16(&(), addr, init_mem)
-        .expect("setup_ldrh_neg_pre_w");
+    // Write byte-by-byte for unaligned-address support.
+    for (i, b) in init_mem.to_le_bytes().iter().enumerate() {
+        bus.write8(&(), addr.wrapping_add(i as u32), *b)
+            .expect("setup_ldrh_neg_pre_w: MockBus write8 must succeed");
+    }
 }
 
 fn setup_ldrh_neg_post_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
@@ -24315,8 +24355,11 @@ fn setup_ldrh_neg_post_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let init_mem = ops[3] as u16;
     let rn_base = state.reg.pc.wrapping_add(WB_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
-    bus.write16(&(), rn_base, init_mem)
-        .expect("setup_ldrh_neg_post_w");
+    // Write byte-by-byte for unaligned-address support.
+    for (i, b) in init_mem.to_le_bytes().iter().enumerate() {
+        bus.write8(&(), rn_base.wrapping_add(i as u32), *b)
+            .expect("setup_ldrh_neg_post_w: MockBus write8 must succeed");
+    }
 }
 
 fn prop_ldrh_neg_wb_rn_writeback(
@@ -24325,7 +24368,7 @@ fn prop_ldrh_neg_wb_rn_writeback(
     ops: &[u64],
 ) -> Result<(), PropFailure> {
     let rn = ops[1] as usize;
-    let imm8 = (ops[2] as u32) * 2;
+    let imm8 = ops[2] as u32;
     let expected = pre.reg.r[rn].wrapping_sub(imm8);
     if post.reg.r[rn] == expected {
         Ok(())
@@ -24524,7 +24567,7 @@ fn prop_strh_neg_pre_w_mem(
 ) -> Result<(), PropFailure> {
     let rt = ops[0] as usize;
     let rn = ops[1] as usize;
-    let imm8 = (ops[2] as u32) * 2;
+    let imm8 = ops[2] as u32;
     let addr = pre.reg.r[rn].wrapping_sub(imm8);
     let expected = pre.reg.r[rt] as u16;
     if post_bus.peek_u16(addr) == expected {
@@ -24561,7 +24604,7 @@ fn prop_strh_neg_wb_rn_writeback(
     ops: &[u64],
 ) -> Result<(), PropFailure> {
     let rn = ops[1] as usize;
-    let imm8 = (ops[2] as u32) * 2;
+    let imm8 = ops[2] as u32;
     let expected = pre.reg.r[rn].wrapping_sub(imm8);
     if post.reg.r[rn] == expected {
         Ok(())
@@ -24750,13 +24793,16 @@ pub const LDRSB_NEG_POST_W: InstructionSpec<CpuState> = InstructionSpec {
 
 fn setup_ldrsh_neg_pre_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
-    let imm8 = (ops[2] as u32) * 2;
+    let imm8 = ops[2] as u32;
     let init_mem = ops[3] as u16;
     let rn_base = state.reg.pc.wrapping_add(LDRS_WB_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
     let addr = rn_base.wrapping_sub(imm8);
-    bus.write16(&(), addr, init_mem)
-        .expect("setup_ldrsh_neg_pre_w");
+    // Write byte-by-byte for unaligned-address support.
+    for (i, b) in init_mem.to_le_bytes().iter().enumerate() {
+        bus.write8(&(), addr.wrapping_add(i as u32), *b)
+            .expect("setup_ldrsh_neg_pre_w: MockBus write8 must succeed");
+    }
 }
 
 fn setup_ldrsh_neg_post_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
@@ -24764,8 +24810,11 @@ fn setup_ldrsh_neg_post_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) 
     let init_mem = ops[3] as u16;
     let rn_base = state.reg.pc.wrapping_add(LDRS_WB_RN_BASE_OFFSET);
     state.reg.r[rn] = rn_base;
-    bus.write16(&(), rn_base, init_mem)
-        .expect("setup_ldrsh_neg_post_w");
+    // Write byte-by-byte for unaligned-address support.
+    for (i, b) in init_mem.to_le_bytes().iter().enumerate() {
+        bus.write8(&(), rn_base.wrapping_add(i as u32), *b)
+            .expect("setup_ldrsh_neg_post_w: MockBus write8 must succeed");
+    }
 }
 
 fn prop_ldrsh_neg_wb_rn_writeback(
@@ -24774,7 +24823,7 @@ fn prop_ldrsh_neg_wb_rn_writeback(
     ops: &[u64],
 ) -> Result<(), PropFailure> {
     let rn = ops[1] as usize;
-    let imm8 = (ops[2] as u32) * 2;
+    let imm8 = ops[2] as u32;
     let expected = pre.reg.r[rn].wrapping_sub(imm8);
     if post.reg.r[rn] == expected {
         Ok(())

@@ -35,6 +35,13 @@ remaining work safely across parallel agents.
     byte-wise writes; MockBus.peek_u16/u32 use peek() byte-slice (no
     alignment check), so store property fns are fine as-is. Over-claim 0.
     LoadStoreImm 5,916,160 → 3,579,904. Total now **19,425,041**.
+  - −216,064: widened the literal + pre/post families (LDR_LITERAL_W,
+    LDRH/LDRSH_LITERAL_W, and all 20 word/half PRE/POST ± NEG specs) to
+    raw imm domains, byte-wise setup writes. Over-claim 0. LoadStoreImm
+    3,579,904 → 3,457,024; LoadStoreLiteral 441,344 → 348,160. Total now
+    **19,208,977**. (Note: the executing agent's worktree was created
+    from a stale base — its isa_spec diff was salvaged via 3-way apply
+    and re-verified on main; lesson recorded under Fan-out safety.)
 
 ## Decoder permissiveness policy (revised 2026-06)
 
@@ -127,6 +134,12 @@ conflicts but not this semantic one. Safe recipe:
    agent/worktree; that agent owns guard-shape consistency.
 3. After merge, run a **combined** `validate_match_set` + the 32-bit sweep
    once; confirm the per-selector count dropped and ambiguity stayed 0.
+4. **Verify the agent's base first** (2026-06 lesson): one agent worktree
+   was created from a 15-commit-stale base — it "re-implemented" executor
+   code main already had and tested against old spec sets. Instruct
+   agents to run `git log --oneline -1` and confirm the expected HEAD
+   before working; integrators must check `git merge-base` before
+   merging, and salvage via file-scoped `git apply -3` if stale.
 
 ## Selector inventory (decoder entry points, disjoint hw1 regions)
 
