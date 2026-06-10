@@ -488,3 +488,13 @@ pub const PLI_IMM: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: PLI_PROPERTIES,
 };
+
+/// Matcher wiring for this family. Co-located with the spec consts so a
+/// new spec without a `MatchEntry` is visible in the same diff (S-D1;
+/// a missing wiring once hid a 2.06M-word decoder-only gap).
+pub const THUMB32_BRANCH_HINT_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
+    match_entry(&B_W),
+    match_entry(&B_COND_W),
+    match_entry(&PLD_IMM),
+    match_entry(&PLI_IMM),
+];

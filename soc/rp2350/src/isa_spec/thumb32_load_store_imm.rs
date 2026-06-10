@@ -3098,3 +3098,41 @@ pub const STRHT: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: STRH_NEG_W_PROPERTIES,
 };
+
+/// Matcher wiring for this family. Co-located with the spec consts so a
+/// new spec without a `MatchEntry` is visible in the same diff (S-D1;
+/// a missing wiring once hid a 2.06M-word decoder-only gap).
+pub const THUMB32_LOAD_STORE_IMM_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
+    match_entry(&LDR_W),
+    match_entry(&STR_W),
+    match_entry(&LDRB_W),
+    match_entry(&STRB_W),
+    match_entry(&LDRH_W),
+    match_entry(&STRH_W),
+    match_entry(&LDRSB_W),
+    match_entry(&LDRSH_W),
+    match_entry(&LDR_LITERAL_W),
+    // LDRT/STRT family — T4 P1U1W0 unprivileged load/store. Real
+    // instructions (ARM "SEE LDRT"); identical semantics to the plain
+    // offset form under the privileged-only model. See THUMB32_COVERAGE.md.
+    match_entry(&LDRT),
+    match_entry(&LDRBT),
+    match_entry(&LDRHT),
+    match_entry(&LDRSBT),
+    match_entry(&LDRSHT),
+    match_entry(&STRT),
+    match_entry(&STRBT),
+    match_entry(&STRHT),
+    match_entry(&LDRB_LITERAL_W),
+    match_entry(&LDRH_LITERAL_W),
+    match_entry(&LDRSB_LITERAL_W),
+    match_entry(&LDRSH_LITERAL_W),
+    match_entry(&LDR_NEG_W),
+    match_entry(&LDRB_NEG_W),
+    match_entry(&LDRH_NEG_W),
+    match_entry(&LDRSB_NEG_W),
+    match_entry(&LDRSH_NEG_W),
+    match_entry(&STR_NEG_W),
+    match_entry(&STRB_NEG_W),
+    match_entry(&STRH_NEG_W),
+];

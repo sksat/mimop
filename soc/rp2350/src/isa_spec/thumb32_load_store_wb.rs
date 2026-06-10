@@ -2463,3 +2463,41 @@ pub const LDRSH_NEG_POST_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: LDRSH_NEG_WB_W_PROPERTIES,
 };
+
+/// Matcher wiring for this family. Co-located with the spec consts so a
+/// new spec without a `MatchEntry` is visible in the same diff (S-D1;
+/// a missing wiring once hid a 2.06M-word decoder-only gap).
+pub const THUMB32_LOAD_STORE_WB_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
+    match_entry(&LDR_PRE_W),
+    match_entry(&LDR_POST_W),
+    match_entry(&STR_PRE_W),
+    match_entry(&STR_POST_W),
+    match_entry(&LDRB_PRE_W),
+    match_entry(&LDRB_POST_W),
+    match_entry(&LDRH_PRE_W),
+    match_entry(&LDRH_POST_W),
+    match_entry(&STRB_PRE_W),
+    match_entry(&STRB_POST_W),
+    match_entry(&STRH_PRE_W),
+    match_entry(&STRH_POST_W),
+    match_entry(&LDRSB_PRE_W),
+    match_entry(&LDRSB_POST_W),
+    match_entry(&LDRSH_PRE_W),
+    match_entry(&LDRSH_POST_W),
+    match_entry(&LDR_NEG_PRE_W),
+    match_entry(&LDR_NEG_POST_W),
+    match_entry(&STR_NEG_PRE_W),
+    match_entry(&STR_NEG_POST_W),
+    match_entry(&LDRB_NEG_PRE_W),
+    match_entry(&LDRB_NEG_POST_W),
+    match_entry(&LDRH_NEG_PRE_W),
+    match_entry(&LDRH_NEG_POST_W),
+    match_entry(&STRB_NEG_PRE_W),
+    match_entry(&STRB_NEG_POST_W),
+    match_entry(&STRH_NEG_PRE_W),
+    match_entry(&STRH_NEG_POST_W),
+    match_entry(&LDRSB_NEG_PRE_W),
+    match_entry(&LDRSB_NEG_POST_W),
+    match_entry(&LDRSH_NEG_PRE_W),
+    match_entry(&LDRSH_NEG_POST_W),
+];

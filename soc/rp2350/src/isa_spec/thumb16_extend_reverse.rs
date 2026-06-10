@@ -290,3 +290,15 @@ pub const REVSH: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: REVSH_PROPERTIES,
 };
+
+/// Matcher wiring for this family. Co-located with the spec consts so a
+/// new spec without a `MatchEntry` is visible in the same diff (S-D1;
+/// a missing wiring once hid a 2.06M-word decoder-only gap).
+pub const THUMB16_EXTEND_REVERSE_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
+    match_entry(&REV16),
+    match_entry(&SXTH),
+    match_entry(&SXTB),
+    match_entry(&UXTH),
+    match_entry(&REV),
+    match_entry(&REVSH),
+];

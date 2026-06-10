@@ -1298,3 +1298,25 @@ pub const MULS: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: MULS_PROPERTIES,
 };
+
+/// Matcher wiring for this family. Co-located with the spec consts so a
+/// new spec without a `MatchEntry` is visible in the same diff (S-D1;
+/// a missing wiring once hid a 2.06M-word decoder-only gap).
+pub const THUMB16_ALU_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
+    match_entry(&ADDS_REG3),
+    match_entry(&SUBS_REG3),
+    match_entry(&ADDS_IMM3),
+    match_entry(&SUBS_IMM3),
+    match_entry(&CMP_IMM8),
+    match_entry(&ADDS_IMM8),
+    match_entry(&SUBS_IMM8),
+    match_entry(&ANDS),
+    match_entry(&EORS),
+    match_entry(&ORRS),
+    match_entry(&TST),
+    match_entry(&ADCS),
+    match_entry(&SBCS),
+    match_entry(&BICS),
+    match_entry(&MVNS),
+    match_entry(&MULS),
+];

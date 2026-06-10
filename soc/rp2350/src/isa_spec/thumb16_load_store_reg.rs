@@ -758,3 +758,17 @@ pub const LDRSH_REG: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: LDRSH_REG_PROPERTIES,
 };
+
+/// Matcher wiring for this family. Co-located with the spec consts so a
+/// new spec without a `MatchEntry` is visible in the same diff (S-D1;
+/// a missing wiring once hid a 2.06M-word decoder-only gap).
+pub const THUMB16_LOAD_STORE_REG_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
+    match_entry(&LDR_REG),
+    match_entry(&STR_REG),
+    match_entry(&LDRH_REG),
+    match_entry(&STRH_REG),
+    match_entry(&LDRB_REG),
+    match_entry(&STRB_REG),
+    match_entry(&LDRSB_REG),
+    match_entry(&LDRSH_REG),
+];

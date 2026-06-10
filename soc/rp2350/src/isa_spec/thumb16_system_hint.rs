@@ -500,3 +500,25 @@ pub const CPSID: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: CPSID_PROPERTIES,
 };
+
+/// Matcher wiring for this family. Co-located with the spec consts so a
+/// new spec without a `MatchEntry` is visible in the same diff (S-D1;
+/// a missing wiring once hid a 2.06M-word decoder-only gap).
+pub const THUMB16_SYSTEM_HINT_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
+    // NOP_RESERVED claims 0xBF50/60/.../0xBFF0 (11 reserved hint
+    // encodings the decoder fires as Nop). Guard restricts to
+    // `(hint & 0xF) == 0 && hint >= 0x50` so it doesn't claim NOP /
+    // YIELD / WFE / WFI / SEV (lower-nibble 0, hint < 0x50) or the
+    // IT block (lower-nibble != 0, 240 encodings).
+    match_entry_with_guard(&NOP_RESERVED, |ops: &[u64]| {
+        let hint = ops[NOP_RESERVED_OP_HINT];
+        (hint & 0xF) == 0 && hint >= 0x50
+    }),
+    match_entry(&NOP),
+    match_entry(&YIELD),
+    match_entry(&WFI),
+    match_entry(&WFE),
+    match_entry(&SEV),
+    match_entry(&CPSIE),
+    match_entry(&CPSID),
+];

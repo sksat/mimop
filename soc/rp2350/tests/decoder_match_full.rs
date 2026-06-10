@@ -11,459 +11,23 @@
 //!    the explained (decoder-only) gap is snapshotted by `InsnKind`.
 
 use essiun_core::isa_spec::matcher::{
-    CoverageGapReason, MatchEntry, match_entry, match_entry_annotated, match_entry_with_guard,
-    match_word, matches_any_prepared, prepare_matcher, validate_match_set,
-    verify_match_entry_annotations,
+    CoverageGapReason, MatchEntry, match_word, matches_any_prepared, prepare_matcher,
+    validate_match_set, verify_match_entry_annotations,
 };
 use essiun_rp2350::cpu::decode::{DecodedInsn, InsnKind, decode, is_32bit_prefix};
 use essiun_rp2350::cpu::state::CpuState;
 use essiun_rp2350::isa_spec::*;
 
-/// Every named `InstructionSpec<CpuState>` exported by
-/// `essiun_rp2350::isa_spec`. Generated mechanically; keep alphabetised
-/// by the order produced by the source file (so additions land at the
-/// natural place in the spec module).
-const ALL_RP2350_SPECS: &[MatchEntry<CpuState>] = &[
-    // Basic Thumb-16 specs (already defined in `isa_spec.rs`, just
-    // missing from this list — closes ~34k decoder-only snapshot
-    // words covering the M0+ inheritance baseline).
-    match_entry(&LSLS_IMM5),
-    match_entry(&LSRS_IMM5),
-    match_entry(&ASRS_IMM5),
-    match_entry(&LSLS),
-    match_entry(&LSRS),
-    match_entry(&ASRS),
-    match_entry(&RORS),
-    // NOP_RESERVED claims 0xBF50/60/.../0xBFF0 (11 reserved hint
-    // encodings the decoder fires as Nop). Guard restricts to
-    // `(hint & 0xF) == 0 && hint >= 0x50` so it doesn't claim NOP /
-    // YIELD / WFE / WFI / SEV (lower-nibble 0, hint < 0x50) or the
-    // IT block (lower-nibble != 0, 240 encodings).
-    match_entry_with_guard(&NOP_RESERVED, |ops: &[u64]| {
-        let hint = ops[essiun_rp2350::isa_spec::NOP_RESERVED_OP_HINT];
-        (hint & 0xF) == 0 && hint >= 0x50
-    }),
-    match_entry(&ADDS_REG3),
-    match_entry(&SUBS_REG3),
-    match_entry(&ADDS_IMM3),
-    match_entry(&SUBS_IMM3),
-    match_entry(&MOVS_IMM8),
-    match_entry(&CMP_IMM8),
-    match_entry(&ADDS_IMM8),
-    match_entry(&SUBS_IMM8),
-    match_entry(&REV16),
-    match_entry(&LDR_IMM5),
-    match_entry(&STR_IMM5),
-    match_entry(&LDRB_IMM5),
-    match_entry(&STRB_IMM5),
-    match_entry(&LDRH_IMM5),
-    match_entry(&STRH_IMM5),
-    match_entry(&LDR_SP_IMM8),
-    match_entry(&STR_SP_IMM8),
-    match_entry(&ADD_SP_IMM8),
-    match_entry(&UXTB),
-    match_entry(&BL),
-    match_entry(&ANDS),
-    match_entry(&EORS),
-    match_entry(&ORRS),
-    match_entry(&CMP_REG),
-    match_entry(&TST),
-    match_entry(&ADCS),
-    match_entry(&SBCS),
-    match_entry(&BICS),
-    match_entry(&MVNS),
-    match_entry(&MULS),
-    match_entry(&SXTH),
-    match_entry(&SXTB),
-    match_entry(&UXTH),
-    match_entry(&REV),
-    match_entry(&REVSH),
-    match_entry(&NOP),
-    match_entry(&YIELD),
-    match_entry(&WFI),
-    match_entry(&WFE),
-    match_entry(&SEV),
-    match_entry(&CPSIE),
-    match_entry(&CPSID),
-    match_entry(&PUSH),
-    match_entry(&PUSH_LR),
-    match_entry(&POP),
-    match_entry(&POP_PC),
-    match_entry(&LDM),
-    match_entry(&STM),
-    // Branches — BX/BLX restrict Rm to low registers and seed Rm
-    // pre-state to a Thumb-aligned target inside SRAM (mirrors rp2040).
-    match_entry_annotated(
-        &BX,
-        &[
-            CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
-            CoverageGapReason::SeededThumbTarget {
-                operand: "init_Rm_seed",
-            },
-        ],
-    ),
-    match_entry_annotated(
-        &BLX,
-        &[
-            CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
-            CoverageGapReason::SeededThumbTarget {
-                operand: "init_Rm_seed",
-            },
-        ],
-    ),
-    match_entry(&B_UNCOND),
-    match_entry(&B_COND),
-    match_entry(&DSB),
-    match_entry(&DMB),
-    match_entry(&ISB),
-    // High-register variants — Rd/Rm restricted to low registers
-    // (max=12) at the spec level; decoder accepts SP/LR/PC.
-    // Shared `HIGH_REG_OPERANDS` const labels both operands "Rd"/"Rm"
-    // (CMP reuses the ADD/MOV layout).
-    match_entry_annotated(
-        &ADD_REG_HIGH,
-        &[
-            CoverageGapReason::RegisterDomainNarrowing { operand: "Rd" },
-            CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
-        ],
-    ),
-    match_entry_annotated(
-        &CMP_REG_HIGH,
-        &[
-            CoverageGapReason::RegisterDomainNarrowing { operand: "Rd" },
-            CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
-        ],
-    ),
-    match_entry_annotated(
-        &MOV_REG_HIGH,
-        &[
-            CoverageGapReason::RegisterDomainNarrowing { operand: "Rd" },
-            CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
-        ],
-    ),
-    match_entry(&ADR),
-    match_entry(&ADJUST_SP_ADD),
-    match_entry(&ADJUST_SP_SUB),
-    match_entry(&LDR_LITERAL),
-    match_entry(&LDR_REG),
-    match_entry(&STR_REG),
-    match_entry(&LDRH_REG),
-    match_entry(&STRH_REG),
-    match_entry(&LDRB_REG),
-    match_entry(&STRB_REG),
-    match_entry(&LDRSB_REG),
-    match_entry(&LDRSH_REG),
-    match_entry(&CMN),
-    match_entry(&RSBS),
-    match_entry(&CBZ),
-    match_entry(&CBNZ),
-    match_entry(&ADDW),
-    match_entry(&SUBW),
-    match_entry(&MOVW),
-    match_entry(&MOVT),
-    match_entry(&SDIV),
-    match_entry(&UDIV),
-    match_entry(&UBFX),
-    match_entry(&SBFX),
-    match_entry(&BFI),
-    match_entry(&BFC),
-    match_entry(&B_W),
-    match_entry(&B_COND_W),
-    match_entry(&PLD_IMM),
-    match_entry(&MRS_PRIMASK),
-    match_entry(&MSR_PRIMASK),
-    match_entry(&MRS_CONTROL),
-    match_entry(&MSR_CONTROL),
-    match_entry(&MRS_MSP),
-    match_entry(&MSR_MSP),
-    match_entry(&MRS_PSP),
-    match_entry(&MSR_PSP),
-    match_entry(&MRS_APSR),
-    match_entry(&MSR_APSR),
-    match_entry(&MOV_W),
-    match_entry(&MVN_W),
-    match_entry(&AND_W),
-    match_entry(&ORR_W),
-    match_entry(&EOR_W),
-    match_entry(&BIC_W),
-    match_entry(&ORN_W),
-    match_entry(&ADD_W),
-    match_entry(&SUB_W),
-    match_entry(&ADC_W),
-    match_entry(&SBC_W),
-    match_entry(&RSB_W),
-    match_entry(&LDR_W),
-    match_entry(&STR_W),
-    match_entry(&LDRB_W),
-    match_entry(&STRB_W),
-    match_entry(&LDRH_W),
-    match_entry(&STRH_W),
-    match_entry(&LDRSB_W),
-    match_entry(&LDRSH_W),
-    match_entry(&LDR_LITERAL_W),
-    // LDRT/STRT family — T4 P1U1W0 unprivileged load/store. Real
-    // instructions (ARM "SEE LDRT"); identical semantics to the plain
-    // offset form under the privileged-only model. See THUMB32_COVERAGE.md.
-    match_entry(&LDRT),
-    match_entry(&LDRBT),
-    match_entry(&LDRHT),
-    match_entry(&LDRSBT),
-    match_entry(&LDRSHT),
-    match_entry(&STRT),
-    match_entry(&STRBT),
-    match_entry(&STRHT),
-    match_entry(&LDRB_LITERAL_W),
-    match_entry(&LDRH_LITERAL_W),
-    match_entry(&LDRSB_LITERAL_W),
-    match_entry(&LDRSH_LITERAL_W),
-    match_entry(&MRS_IPSR),
-    match_entry(&MRS_EPSR),
-    match_entry(&MRS_XPSR),
-    match_entry(&MSR_XPSR),
-    match_entry(&ANDS_W),
-    match_entry(&ORRS_W),
-    match_entry(&EORS_W),
-    match_entry(&ADDS_W),
-    match_entry(&SUBS_W),
-    match_entry(&CMN_W),
-    match_entry(&CMP_W),
-    match_entry(&TST_W),
-    match_entry(&TEQ_W),
-    match_entry(&PLI_IMM),
-    match_entry(&MOV_IMM_W),
-    match_entry(&MVN_IMM_W),
-    match_entry(&AND_IMM_W),
-    match_entry(&ORR_IMM_W),
-    match_entry(&EOR_IMM_W),
-    match_entry(&BIC_IMM_W),
-    // ORN.W / ORNS.W #imm12 — newly authored (the only modified-immediate
-    // logic op without specs). Closes the Imm:Orn structural gap.
-    match_entry(&ORN_IMM_W),
-    match_entry(&ORN_IMM_W_ROT),
-    match_entry(&ORNS_IMM_W),
-    match_entry(&ORNS_IMM_W_ROT),
-    match_entry(&ADD_IMM_W),
-    match_entry(&SUB_IMM_W),
-    match_entry(&ADC_IMM_W),
-    match_entry(&SBC_IMM_W),
-    match_entry(&RSB_IMM_W),
-    match_entry(&TST_IMM_W),
-    match_entry(&TEQ_IMM_W),
-    match_entry(&CMN_IMM_W),
-    match_entry(&CMP_IMM_W),
-    match_entry(&LDR_NEG_W),
-    match_entry(&LDRB_NEG_W),
-    match_entry(&LDRH_NEG_W),
-    match_entry(&LDRSB_NEG_W),
-    match_entry(&LDRSH_NEG_W),
-    match_entry(&STR_NEG_W),
-    match_entry(&STRB_NEG_W),
-    match_entry(&STRH_NEG_W),
-    match_entry(&MOV_IMM_W_ROT),
-    match_entry(&MVN_IMM_W_ROT),
-    match_entry(&AND_IMM_W_ROT),
-    match_entry(&ORR_IMM_W_ROT),
-    match_entry(&EOR_IMM_W_ROT),
-    match_entry(&BIC_IMM_W_ROT),
-    match_entry(&ADD_IMM_W_ROT),
-    match_entry(&SUB_IMM_W_ROT),
-    match_entry(&ADC_IMM_W_ROT),
-    match_entry(&SBC_IMM_W_ROT),
-    match_entry(&RSB_IMM_W_ROT),
-    match_entry(&TST_IMM_W_ROT),
-    match_entry(&TEQ_IMM_W_ROT),
-    match_entry(&CMN_IMM_W_ROT),
-    match_entry(&CMP_IMM_W_ROT),
-    match_entry(&MOVS_IMM_W),
-    match_entry(&MVNS_IMM_W),
-    match_entry(&ANDS_IMM_W),
-    match_entry(&ORRS_IMM_W),
-    match_entry(&EORS_IMM_W),
-    match_entry(&BICS_IMM_W),
-    match_entry(&ADDS_IMM_W),
-    match_entry(&SUBS_IMM_W),
-    match_entry(&ADCS_IMM_W),
-    match_entry(&SBCS_IMM_W),
-    match_entry(&RSBS_IMM_W),
-    match_entry(&MOVS_IMM_W_ROT),
-    match_entry(&MVNS_IMM_W_ROT),
-    match_entry(&ANDS_IMM_W_ROT),
-    match_entry(&ORRS_IMM_W_ROT),
-    match_entry(&EORS_IMM_W_ROT),
-    match_entry(&BICS_IMM_W_ROT),
-    match_entry(&ADDS_IMM_W_ROT),
-    match_entry(&SUBS_IMM_W_ROT),
-    match_entry(&ADCS_IMM_W_ROT),
-    match_entry(&SBCS_IMM_W_ROT),
-    match_entry(&RSBS_IMM_W_ROT),
-    match_entry(&BICS_W),
-    match_entry(&ADCS_W),
-    match_entry(&SBCS_W),
-    match_entry(&RSBS_W),
-    match_entry(&MOVS_W),
-    match_entry(&MVNS_W),
-    match_entry(&ORNS_W),
-    match_entry(&LDR_REG_W),
-    match_entry(&STR_REG_W),
-    match_entry(&LDRB_REG_W),
-    match_entry(&LDRH_REG_W),
-    match_entry(&STRB_REG_W),
-    match_entry(&STRH_REG_W),
-    match_entry(&LDRSB_REG_W),
-    match_entry(&LDRSH_REG_W),
-    match_entry(&LDR_PRE_W),
-    match_entry(&LDR_POST_W),
-    match_entry(&STR_PRE_W),
-    match_entry(&STR_POST_W),
-    match_entry(&LDRB_PRE_W),
-    match_entry(&LDRB_POST_W),
-    match_entry(&LDRH_PRE_W),
-    match_entry(&LDRH_POST_W),
-    match_entry(&STRB_PRE_W),
-    match_entry(&STRB_POST_W),
-    match_entry(&STRH_PRE_W),
-    match_entry(&STRH_POST_W),
-    match_entry(&LDRSB_PRE_W),
-    match_entry(&LDRSB_POST_W),
-    match_entry(&LDRSH_PRE_W),
-    match_entry(&LDRSH_POST_W),
-    match_entry(&LDR_NEG_PRE_W),
-    match_entry(&LDR_NEG_POST_W),
-    match_entry(&STR_NEG_PRE_W),
-    match_entry(&STR_NEG_POST_W),
-    match_entry(&LDRB_NEG_PRE_W),
-    match_entry(&LDRB_NEG_POST_W),
-    match_entry(&LDRH_NEG_PRE_W),
-    match_entry(&LDRH_NEG_POST_W),
-    match_entry(&STRB_NEG_PRE_W),
-    match_entry(&STRB_NEG_POST_W),
-    match_entry(&STRH_NEG_PRE_W),
-    match_entry(&STRH_NEG_POST_W),
-    match_entry(&LDRSB_NEG_PRE_W),
-    match_entry(&LDRSB_NEG_POST_W),
-    match_entry(&LDRSH_NEG_PRE_W),
-    match_entry(&LDRSH_NEG_POST_W),
-    match_entry(&LSL_W_IMM),
-    match_entry(&LSR_W_IMM),
-    match_entry(&ASR_W_IMM),
-    match_entry(&ROR_W_IMM),
-    match_entry(&LSLS_W_IMM),
-    match_entry(&LSRS_W_IMM),
-    match_entry(&ASRS_W_IMM),
-    match_entry(&RORS_W_IMM),
-    match_entry(&ADD_W_LSL),
-    match_entry(&SUB_W_LSL),
-    match_entry(&AND_W_LSL),
-    match_entry(&ORR_W_LSL),
-    match_entry(&EOR_W_LSL),
-    match_entry(&BIC_W_LSL),
-    match_entry(&ADC_W_LSL),
-    match_entry(&SBC_W_LSL),
-    match_entry(&RSB_W_LSL),
-    match_entry(&MVN_W_LSL),
-    match_entry(&ORN_W_LSL),
-    match_entry(&CMP_W_LSL),
-    match_entry(&CMN_W_LSL),
-    match_entry(&TST_W_LSL),
-    match_entry(&TEQ_W_LSL),
-    match_entry(&ADDS_W_LSL),
-    match_entry(&SUBS_W_LSL),
-    match_entry(&ANDS_W_LSL),
-    match_entry(&ORRS_W_LSL),
-    match_entry(&EORS_W_LSL),
-    match_entry(&BICS_W_LSL),
-    match_entry(&ADCS_W_LSL),
-    match_entry(&SBCS_W_LSL),
-    match_entry(&RSBS_W_LSL),
-    match_entry(&MVNS_W_LSL),
-    match_entry(&ORNS_W_LSL),
-    match_entry(&ADD_W_LSR),
-    match_entry(&ADD_W_ASR),
-    match_entry(&ADD_W_ROR),
-    match_entry(&SUB_W_LSR),
-    match_entry(&SUB_W_ASR),
-    match_entry(&SUB_W_ROR),
-    match_entry(&AND_W_LSR),
-    match_entry(&AND_W_ASR),
-    match_entry(&AND_W_ROR),
-    match_entry(&ORR_W_LSR),
-    match_entry(&ORR_W_ASR),
-    match_entry(&ORR_W_ROR),
-    match_entry(&EOR_W_LSR),
-    match_entry(&EOR_W_ASR),
-    match_entry(&EOR_W_ROR),
-    match_entry(&BIC_W_LSR),
-    match_entry(&BIC_W_ASR),
-    match_entry(&BIC_W_ROR),
-    match_entry(&ADC_W_LSR),
-    match_entry(&ADC_W_ASR),
-    match_entry(&ADC_W_ROR),
-    match_entry(&SBC_W_LSR),
-    match_entry(&SBC_W_ASR),
-    match_entry(&SBC_W_ROR),
-    match_entry(&RSB_W_LSR),
-    match_entry(&RSB_W_ASR),
-    match_entry(&RSB_W_ROR),
-    match_entry(&MVN_W_LSR),
-    match_entry(&MVN_W_ASR),
-    match_entry(&MVN_W_ROR),
-    match_entry(&ORN_W_LSR),
-    match_entry(&ORN_W_ASR),
-    match_entry(&ORN_W_ROR),
-    match_entry(&CMP_W_LSR),
-    match_entry(&CMP_W_ASR),
-    match_entry(&CMP_W_ROR),
-    match_entry(&CMN_W_LSR),
-    match_entry(&CMN_W_ASR),
-    match_entry(&CMN_W_ROR),
-    match_entry(&TST_W_LSR),
-    match_entry(&TST_W_ASR),
-    match_entry(&TST_W_ROR),
-    match_entry(&TEQ_W_LSR),
-    match_entry(&TEQ_W_ASR),
-    match_entry(&TEQ_W_ROR),
-    // S=1 (flag-setting) shifted-register forms with LSR/ASR/ROR. These
-    // specs already exist in `isa_spec.rs` (macro-generated) and are
-    // semantically proptest-verified in `isa_spec_runner.rs`, but were
-    // never wired into this coverage list — so the decoder accepted them
-    // while the matcher did not. Wiring closes the uniform ~213,109/op
-    // S=1 LSR/ASR/ROR structural gap across all 11 binary/MVN ops
-    // (≈2.1M words). The S=1 LSL form and all S=0 shift forms were
-    // already covered. (See THUMB32_COVERAGE.md.)
-    match_entry(&ADDS_W_LSR),
-    match_entry(&ADDS_W_ASR),
-    match_entry(&ADDS_W_ROR),
-    match_entry(&SUBS_W_LSR),
-    match_entry(&SUBS_W_ASR),
-    match_entry(&SUBS_W_ROR),
-    match_entry(&ADCS_W_LSR),
-    match_entry(&ADCS_W_ASR),
-    match_entry(&ADCS_W_ROR),
-    match_entry(&SBCS_W_LSR),
-    match_entry(&SBCS_W_ASR),
-    match_entry(&SBCS_W_ROR),
-    match_entry(&RSBS_W_LSR),
-    match_entry(&RSBS_W_ASR),
-    match_entry(&RSBS_W_ROR),
-    match_entry(&ANDS_W_LSR),
-    match_entry(&ANDS_W_ASR),
-    match_entry(&ANDS_W_ROR),
-    match_entry(&ORRS_W_LSR),
-    match_entry(&ORRS_W_ASR),
-    match_entry(&ORRS_W_ROR),
-    match_entry(&EORS_W_LSR),
-    match_entry(&EORS_W_ASR),
-    match_entry(&EORS_W_ROR),
-    match_entry(&BICS_W_LSR),
-    match_entry(&BICS_W_ASR),
-    match_entry(&BICS_W_ROR),
-    match_entry(&ORNS_W_LSR),
-    match_entry(&ORNS_W_ASR),
-    match_entry(&ORNS_W_ROR),
-    match_entry(&MVNS_W_LSR),
-    match_entry(&MVNS_W_ASR),
-    match_entry(&MVNS_W_ROR),
-];
+/// The full RP2350 match set, flattened from the per-family
+/// `*_MATCH_ENTRIES` consts that live in `src/isa_spec/` next to their
+/// specs (S-D1) — a spec added without matcher wiring is now visible in
+/// the same file/diff as the spec itself.
+fn all_rp2350_specs() -> Vec<MatchEntry<CpuState>> {
+    RP2350_MATCH_ENTRY_FAMILIES
+        .iter()
+        .flat_map(|family| family.iter().copied())
+        .collect()
+}
 
 /// Diagnostic (not a gate): break the DataProcReg / DataProcImm
 /// decoder-only gap down by `DataProcOp` and by whether a *non-baked*
@@ -480,7 +44,8 @@ const ALL_RP2350_SPECS: &[MatchEntry<CpuState>] = &[
 #[ignore = "exhaustive sweep diagnostic; run with --release --ignored --nocapture"]
 fn thumb32_dataproc_gap_breakdown() {
     use essiun_rp2350::cpu::decode::DataProcOp;
-    let prepared = prepare_matcher(ALL_RP2350_SPECS);
+    let all = all_rp2350_specs();
+    let prepared = prepare_matcher(&all);
     let prefixes: Vec<u16> = (0u16..=0xFFFF).filter(|&hw| is_32bit_prefix(hw)).collect();
 
     // per op: (total gap, gap touching a non-baked high reg)
@@ -545,7 +110,8 @@ fn thumb32_dataproc_gap_breakdown() {
 #[ignore = "exhaustive sweep diagnostic; run with --release --ignored --nocapture"]
 fn thumb32_dataproc_reg_shift_gap() {
     use essiun_rp2350::cpu::decode::{DataProcOp, ShiftType};
-    let prepared = prepare_matcher(ALL_RP2350_SPECS);
+    let all = all_rp2350_specs();
+    let prepared = prepare_matcher(&all);
     let prefixes: Vec<u16> = (0u16..=0xFFFF).filter(|&hw| is_32bit_prefix(hw)).collect();
 
     // (setflags, shift_type, shift_amount) -> count, for op=Add, all-low regs.
@@ -601,7 +167,8 @@ fn thumb32_dataproc_reg_shift_gap() {
 #[test]
 #[ignore = "exhaustive sweep diagnostic; run with --release --ignored --nocapture"]
 fn thumb32_loadstore_gap_breakdown() {
-    let prepared = prepare_matcher(ALL_RP2350_SPECS);
+    let all = all_rp2350_specs();
+    let prepared = prepare_matcher(&all);
     let prefixes: Vec<u16> = (0u16..=0xFFFF).filter(|&hw| is_32bit_prefix(hw)).collect();
     // key -> (total, high-reg)
     let mut stats: std::collections::BTreeMap<String, (usize, usize)> =
@@ -663,7 +230,8 @@ fn thumb32_loadstore_gap_breakdown() {
 #[test]
 #[ignore = "exhaustive sweep diagnostic; run with --release --ignored --nocapture"]
 fn thumb32_loadstore_offset_bisect() {
-    let prepared = prepare_matcher(ALL_RP2350_SPECS);
+    let all = all_rp2350_specs();
+    let prepared = prepare_matcher(&all);
     let prefixes: Vec<u16> = (0u16..=0xFFFF).filter(|&hw| is_32bit_prefix(hw)).collect();
     let mut stats: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
 
@@ -736,7 +304,8 @@ fn thumb32_loadstore_offset_bisect() {
 #[ignore = "exhaustive ~402M-word Thumb-32 sweep; run with --release --ignored"]
 fn match_word_agrees_with_decoder_on_thumb32() {
     use std::time::Instant;
-    let prepared = prepare_matcher(ALL_RP2350_SPECS);
+    let all = all_rp2350_specs();
+    let prepared = prepare_matcher(&all);
     let prefixes: Vec<u16> = (0u16..=0xFFFF).filter(|&hw| is_32bit_prefix(hw)).collect();
 
     let mut spec_only_count: usize = 0;
@@ -791,7 +360,7 @@ fn match_word_agrees_with_decoder_on_thumb32() {
     );
 
     // Snapshot of the decoder-only Thumb-32 gap by `InsnKind`, measured
-    // by a real sweep (2026-06, ALL_RP2350_SPECS = 300+ specs). Order =
+    // by a real sweep (2026-06, full match set = 300+ specs). Order =
     // `InsnKind` enum declaration (= `BTreeMap` iteration). Total =
     // 19,208,977 words (25,580,736 at first measurement; −2,058,927 from
     // wiring the S=1 LSR/ASR/ROR shifted-register specs; −1,384,448 from
@@ -880,12 +449,9 @@ fn match_word_agrees_with_decoder_on_thumb32() {
 
 #[test]
 fn match_set_size_visible() {
-    println!("RP2350 spec count: {}", ALL_RP2350_SPECS.len());
-    assert!(
-        ALL_RP2350_SPECS.len() >= 200,
-        "expected ~300 specs, got {}",
-        ALL_RP2350_SPECS.len()
-    );
+    let all = all_rp2350_specs();
+    println!("RP2350 spec count: {}", all.len());
+    assert!(all.len() >= 200, "expected ~300 specs, got {}", all.len());
 }
 
 /// Load-bearing check on `CoverageGapReason` annotations: every
@@ -894,7 +460,7 @@ fn match_set_size_visible() {
 /// rule set lives in one place across all SoCs.
 #[test]
 fn annotations_match_spec_constraints() {
-    for entry in ALL_RP2350_SPECS {
+    for entry in &all_rp2350_specs() {
         if let Err(e) = verify_match_entry_annotations(entry) {
             panic!("spec {:?}: {}", e.spec_name, e.message);
         }
@@ -911,7 +477,8 @@ fn annotations_match_spec_constraints() {
 /// narrowing, this test fails with the offending pairs printed.
 #[test]
 fn full_match_set_is_unambiguous() {
-    let errors = validate_match_set(ALL_RP2350_SPECS);
+    let all = all_rp2350_specs();
+    let errors = validate_match_set(&all);
     if errors.is_empty() {
         return;
     }
@@ -953,6 +520,7 @@ fn full_match_set_is_unambiguous() {
 /// clean diff of porting progress, not silent drift.
 #[test]
 fn match_word_agrees_with_decoder_on_thumb16() {
+    let all = all_rp2350_specs();
     let mut spec_only: Vec<u16> = Vec::new();
     let mut by_kind: std::collections::BTreeMap<InsnKind, usize> =
         std::collections::BTreeMap::new();
@@ -963,7 +531,7 @@ fn match_word_agrees_with_decoder_on_thumb16() {
         }
         let decoded = decode(hw, None).ok();
         let is_undefined = matches!(decoded, Some(DecodedInsn::Undefined { .. }) | None);
-        let matched = match_word(hw as u32, ALL_RP2350_SPECS).is_some();
+        let matched = match_word(hw as u32, &all).is_some();
 
         match (matched, is_undefined) {
             (true, true) => spec_only.push(hw),

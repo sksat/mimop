@@ -1181,3 +1181,19 @@ pub const BFC: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: BFC_PROPERTIES,
 };
+
+/// Matcher wiring for this family. Co-located with the spec consts so a
+/// new spec without a `MatchEntry` is visible in the same diff (S-D1;
+/// a missing wiring once hid a 2.06M-word decoder-only gap).
+pub const THUMB32_WIDE_MISC_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
+    match_entry(&ADDW),
+    match_entry(&SUBW),
+    match_entry(&MOVW),
+    match_entry(&MOVT),
+    match_entry(&SDIV),
+    match_entry(&UDIV),
+    match_entry(&UBFX),
+    match_entry(&SBFX),
+    match_entry(&BFI),
+    match_entry(&BFC),
+];

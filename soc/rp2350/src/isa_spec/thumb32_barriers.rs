@@ -136,3 +136,9 @@ pub const ISB: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: BARRIER_PROPERTIES,
 };
+
+/// Matcher wiring for this family. Co-located with the spec consts so a
+/// new spec without a `MatchEntry` is visible in the same diff (S-D1;
+/// a missing wiring once hid a 2.06M-word decoder-only gap).
+pub const THUMB32_BARRIERS_MATCH_ENTRIES: &[MatchEntry<CpuState>] =
+    &[match_entry(&DSB), match_entry(&DMB), match_entry(&ISB)];

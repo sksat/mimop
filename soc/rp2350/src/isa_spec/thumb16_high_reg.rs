@@ -267,3 +267,34 @@ pub const MOV_REG_HIGH: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: MOV_HIGH_PROPERTIES,
 };
+
+/// Matcher wiring for this family. Co-located with the spec consts so a
+/// new spec without a `MatchEntry` is visible in the same diff (S-D1;
+/// a missing wiring once hid a 2.06M-word decoder-only gap).
+pub const THUMB16_HIGH_REG_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
+    // High-register variants — Rd/Rm restricted to low registers
+    // (max=12) at the spec level; decoder accepts SP/LR/PC.
+    // Shared `HIGH_REG_OPERANDS` const labels both operands "Rd"/"Rm"
+    // (CMP reuses the ADD/MOV layout).
+    match_entry_annotated(
+        &ADD_REG_HIGH,
+        &[
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rd" },
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
+        ],
+    ),
+    match_entry_annotated(
+        &CMP_REG_HIGH,
+        &[
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rd" },
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
+        ],
+    ),
+    match_entry_annotated(
+        &MOV_REG_HIGH,
+        &[
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rd" },
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
+        ],
+    ),
+];

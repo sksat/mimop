@@ -942,3 +942,23 @@ pub const RSBS: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: RSBS_PROPERTIES,
 };
+
+/// Matcher wiring for this family. Co-located with the spec consts so a
+/// new spec without a `MatchEntry` is visible in the same diff (S-D1;
+/// a missing wiring once hid a 2.06M-word decoder-only gap).
+pub const THUMB16_SHIFT_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
+    // Basic Thumb-16 specs (already defined in `isa_spec.rs`, just
+    // missing from this list — closes ~34k decoder-only snapshot
+    // words covering the M0+ inheritance baseline).
+    match_entry(&LSLS_IMM5),
+    match_entry(&LSRS_IMM5),
+    match_entry(&ASRS_IMM5),
+    match_entry(&LSLS),
+    match_entry(&LSRS),
+    match_entry(&ASRS),
+    match_entry(&RORS),
+    match_entry(&MOVS_IMM8),
+    match_entry(&CMP_REG),
+    match_entry(&CMN),
+    match_entry(&RSBS),
+];

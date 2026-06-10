@@ -3296,3 +3296,37 @@ pub const ORNS_W: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: ORNS_W_PROPERTIES,
 };
+
+/// Matcher wiring for this family. Co-located with the spec consts so a
+/// new spec without a `MatchEntry` is visible in the same diff (S-D1;
+/// a missing wiring once hid a 2.06M-word decoder-only gap).
+pub const THUMB32_DATAPROC_REG_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
+    match_entry(&MOV_W),
+    match_entry(&MVN_W),
+    match_entry(&AND_W),
+    match_entry(&ORR_W),
+    match_entry(&EOR_W),
+    match_entry(&BIC_W),
+    match_entry(&ORN_W),
+    match_entry(&ADD_W),
+    match_entry(&SUB_W),
+    match_entry(&ADC_W),
+    match_entry(&SBC_W),
+    match_entry(&RSB_W),
+    match_entry(&ANDS_W),
+    match_entry(&ORRS_W),
+    match_entry(&EORS_W),
+    match_entry(&ADDS_W),
+    match_entry(&SUBS_W),
+    match_entry(&CMN_W),
+    match_entry(&CMP_W),
+    match_entry(&TST_W),
+    match_entry(&TEQ_W),
+    match_entry(&BICS_W),
+    match_entry(&ADCS_W),
+    match_entry(&SBCS_W),
+    match_entry(&RSBS_W),
+    match_entry(&MOVS_W),
+    match_entry(&MVNS_W),
+    match_entry(&ORNS_W),
+];

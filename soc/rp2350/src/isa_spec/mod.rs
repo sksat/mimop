@@ -20,6 +20,9 @@
 //! Encoding (Thumb-16 T1): `1011 0010 11 Rm Rd` = `0xB2C0 | (Rm << 3) | Rd`.
 
 use essiun_core::bus::{BusAccessor, MockBus};
+use essiun_core::isa_spec::matcher::{
+    CoverageGapReason, MatchEntry, match_entry, match_entry_annotated, match_entry_with_guard,
+};
 use essiun_core::isa_spec::{
     BitRange, BusProperty, Encoding, InstructionSpec, OperandDef, OperandField, OperandKind,
     PropFailure, Property, PropertyCheck,
@@ -423,3 +426,36 @@ fn setup_reg2(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
 fn execute_thumb16(state: &mut CpuState, bus: &mut MockBus) {
     execute_one(state, bus, &()).expect("execute_one should succeed on well-formed Thumb-16");
 }
+
+/// Matcher wiring for this family. Co-located with the spec consts so a
+/// new spec without a `MatchEntry` is visible in the same diff (S-D1;
+/// a missing wiring once hid a 2.06M-word decoder-only gap).
+pub const PARENT_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[match_entry(&UXTB)];
+
+/// Every family `MATCH_ENTRIES` slice, in module order. Tests flatten this
+/// to recover the full RP2350 match set; family co-location keeps spec and
+/// wiring in the same file.
+pub const RP2350_MATCH_ENTRY_FAMILIES: &[&[MatchEntry<CpuState>]] = &[
+    thumb16_shift::THUMB16_SHIFT_MATCH_ENTRIES,
+    thumb16_system_hint::THUMB16_SYSTEM_HINT_MATCH_ENTRIES,
+    thumb16_alu::THUMB16_ALU_MATCH_ENTRIES,
+    thumb16_extend_reverse::THUMB16_EXTEND_REVERSE_MATCH_ENTRIES,
+    thumb16_load_store_imm::THUMB16_LOAD_STORE_IMM_MATCH_ENTRIES,
+    thumb16_sp_adr::THUMB16_SP_ADR_MATCH_ENTRIES,
+    PARENT_MATCH_ENTRIES,
+    thumb16_branch::THUMB16_BRANCH_MATCH_ENTRIES,
+    thumb16_stack_multi::THUMB16_STACK_MULTI_MATCH_ENTRIES,
+    thumb32_barriers::THUMB32_BARRIERS_MATCH_ENTRIES,
+    thumb16_high_reg::THUMB16_HIGH_REG_MATCH_ENTRIES,
+    thumb16_load_store_reg::THUMB16_LOAD_STORE_REG_MATCH_ENTRIES,
+    thumb32_wide_misc::THUMB32_WIDE_MISC_MATCH_ENTRIES,
+    thumb32_branch_hint::THUMB32_BRANCH_HINT_MATCH_ENTRIES,
+    thumb32_sysreg::THUMB32_SYSREG_MATCH_ENTRIES,
+    thumb32_dataproc_reg::THUMB32_DATAPROC_REG_MATCH_ENTRIES,
+    thumb32_load_store_imm::THUMB32_LOAD_STORE_IMM_MATCH_ENTRIES,
+    thumb32_dataproc_imm::THUMB32_DATAPROC_IMM_MATCH_ENTRIES,
+    thumb32_load_store_reg::THUMB32_LOAD_STORE_REG_MATCH_ENTRIES,
+    thumb32_load_store_wb::THUMB32_LOAD_STORE_WB_MATCH_ENTRIES,
+    thumb32_shift_imm::THUMB32_SHIFT_IMM_MATCH_ENTRIES,
+    thumb32_dataproc_shifted::THUMB32_DATAPROC_SHIFTED_MATCH_ENTRIES,
+];

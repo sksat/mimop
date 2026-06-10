@@ -857,3 +857,15 @@ pub const STM: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: STM_PROPERTIES,
 };
+
+/// Matcher wiring for this family. Co-located with the spec consts so a
+/// new spec without a `MatchEntry` is visible in the same diff (S-D1;
+/// a missing wiring once hid a 2.06M-word decoder-only gap).
+pub const THUMB16_STACK_MULTI_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
+    match_entry(&PUSH),
+    match_entry(&PUSH_LR),
+    match_entry(&POP),
+    match_entry(&POP_PC),
+    match_entry(&LDM),
+    match_entry(&STM),
+];

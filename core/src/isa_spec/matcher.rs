@@ -107,11 +107,25 @@ pub enum CoverageGapReason {
 /// for specs that share encoding shape with siblings. Use the
 /// `_annotated` variants to attach [`CoverageGapReason`] sidecar metadata
 /// (consumed by the CI decoder/spec snapshot test).
+///
+/// `Copy` is intentional: every field is a `'static` reference or fn
+/// pointer, and consumers flatten per-family entry slices into a single
+/// match set (see the SoC-side `*_MATCH_ENTRIES` consts).
 pub struct MatchEntry<S: 'static> {
     pub spec: &'static InstructionSpec<S>,
     pub guard: Option<MatchGuardFn>,
     pub annotations: &'static [CoverageGapReason],
 }
+
+// Manual impls instead of `#[derive(Clone, Copy)]`: the derive would add
+// an `S: Copy` bound, but `S` only appears behind `&'static` references
+// here — every field is itself `Copy` for any `S`.
+impl<S: 'static> Clone for MatchEntry<S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<S: 'static> Copy for MatchEntry<S> {}
 
 /// Construct a `MatchEntry` with no encoding guard.
 pub const fn match_entry<S: 'static>(spec: &'static InstructionSpec<S>) -> MatchEntry<S> {

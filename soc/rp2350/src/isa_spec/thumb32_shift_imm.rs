@@ -673,3 +673,17 @@ pub const RORS_W_IMM: InstructionSpec<CpuState> = InstructionSpec {
     properties: RORS_W_IMM_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
+
+/// Matcher wiring for this family. Co-located with the spec consts so a
+/// new spec without a `MatchEntry` is visible in the same diff (S-D1;
+/// a missing wiring once hid a 2.06M-word decoder-only gap).
+pub const THUMB32_SHIFT_IMM_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
+    match_entry(&LSL_W_IMM),
+    match_entry(&LSR_W_IMM),
+    match_entry(&ASR_W_IMM),
+    match_entry(&ROR_W_IMM),
+    match_entry(&LSLS_W_IMM),
+    match_entry(&LSRS_W_IMM),
+    match_entry(&ASRS_W_IMM),
+    match_entry(&RORS_W_IMM),
+];

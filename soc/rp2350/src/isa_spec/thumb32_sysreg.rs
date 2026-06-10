@@ -1461,3 +1461,23 @@ pub const MSR_XPSR: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: MSR_XPSR_PROPERTIES,
 };
+
+/// Matcher wiring for this family. Co-located with the spec consts so a
+/// new spec without a `MatchEntry` is visible in the same diff (S-D1;
+/// a missing wiring once hid a 2.06M-word decoder-only gap).
+pub const THUMB32_SYSREG_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
+    match_entry(&MRS_PRIMASK),
+    match_entry(&MSR_PRIMASK),
+    match_entry(&MRS_CONTROL),
+    match_entry(&MSR_CONTROL),
+    match_entry(&MRS_MSP),
+    match_entry(&MSR_MSP),
+    match_entry(&MRS_PSP),
+    match_entry(&MSR_PSP),
+    match_entry(&MRS_APSR),
+    match_entry(&MSR_APSR),
+    match_entry(&MRS_IPSR),
+    match_entry(&MRS_EPSR),
+    match_entry(&MRS_XPSR),
+    match_entry(&MSR_XPSR),
+];

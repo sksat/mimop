@@ -878,3 +878,17 @@ pub const STRH_IMM5: InstructionSpec<CpuState> = InstructionSpec {
     execute: execute_thumb16,
     properties: STRH_IMM5_PROPERTIES,
 };
+
+/// Matcher wiring for this family. Co-located with the spec consts so a
+/// new spec without a `MatchEntry` is visible in the same diff (S-D1;
+/// a missing wiring once hid a 2.06M-word decoder-only gap).
+pub const THUMB16_LOAD_STORE_IMM_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
+    match_entry(&LDR_IMM5),
+    match_entry(&STR_IMM5),
+    match_entry(&LDRB_IMM5),
+    match_entry(&STRB_IMM5),
+    match_entry(&LDRH_IMM5),
+    match_entry(&STRH_IMM5),
+    match_entry(&LDR_SP_IMM8),
+    match_entry(&LDR_LITERAL),
+];
