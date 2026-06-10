@@ -608,14 +608,14 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         // --- Load/Store (immediate offset) ---
         DecodedInsn::LdrImm { rt, rn, imm5 } => {
             let addr = state.read_reg(rn).wrapping_add((imm5 as u32) * 4);
-            let value = bus.read32(ctx, addr)?;
+            let value = read32_any(bus, ctx, addr)?;
             state.write_reg(rt, value);
             Ok(true)
         }
 
         DecodedInsn::StrImm { rt, rn, imm5 } => {
             let addr = state.read_reg(rn).wrapping_add((imm5 as u32) * 4);
-            bus.write32(ctx, addr, state.read_reg(rt))?;
+            write32_any(bus, ctx, addr, state.read_reg(rt))?;
             Ok(true)
         }
 
@@ -634,28 +634,28 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
 
         DecodedInsn::LdrhImm { rt, rn, imm5 } => {
             let addr = state.read_reg(rn).wrapping_add((imm5 as u32) * 2);
-            let value = bus.read16(ctx, addr)?;
+            let value = read16_any(bus, ctx, addr)?;
             state.write_reg(rt, value as u32);
             Ok(true)
         }
 
         DecodedInsn::StrhImm { rt, rn, imm5 } => {
             let addr = state.read_reg(rn).wrapping_add((imm5 as u32) * 2);
-            bus.write16(ctx, addr, state.read_reg(rt) as u16)?;
+            write16_any(bus, ctx, addr, state.read_reg(rt) as u16)?;
             Ok(true)
         }
 
         // --- Load/Store (register offset) ---
         DecodedInsn::LdrReg { rt, rn, rm } => {
             let addr = state.read_reg(rn).wrapping_add(state.read_reg(rm));
-            let value = bus.read32(ctx, addr)?;
+            let value = read32_any(bus, ctx, addr)?;
             state.write_reg(rt, value);
             Ok(true)
         }
 
         DecodedInsn::StrReg { rt, rn, rm } => {
             let addr = state.read_reg(rn).wrapping_add(state.read_reg(rm));
-            bus.write32(ctx, addr, state.read_reg(rt))?;
+            write32_any(bus, ctx, addr, state.read_reg(rt))?;
             Ok(true)
         }
 
@@ -674,14 +674,14 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
 
         DecodedInsn::LdrhReg { rt, rn, rm } => {
             let addr = state.read_reg(rn).wrapping_add(state.read_reg(rm));
-            let value = bus.read16(ctx, addr)?;
+            let value = read16_any(bus, ctx, addr)?;
             state.write_reg(rt, value as u32);
             Ok(true)
         }
 
         DecodedInsn::StrhReg { rt, rn, rm } => {
             let addr = state.read_reg(rn).wrapping_add(state.read_reg(rm));
-            bus.write16(ctx, addr, state.read_reg(rt) as u16)?;
+            write16_any(bus, ctx, addr, state.read_reg(rt) as u16)?;
             Ok(true)
         }
 
@@ -694,7 +694,7 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
 
         DecodedInsn::LdrshReg { rt, rn, rm } => {
             let addr = state.read_reg(rn).wrapping_add(state.read_reg(rm));
-            let value = bus.read16(ctx, addr)? as i16 as i32 as u32;
+            let value = read16_any(bus, ctx, addr)? as i16 as i32 as u32;
             state.write_reg(rt, value);
             Ok(true)
         }
@@ -702,21 +702,21 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         // --- Load/Store (SP-relative) ---
         DecodedInsn::LdrSpImm { rt, imm8 } => {
             let addr = state.sp().wrapping_add((imm8 as u32) * 4);
-            let value = bus.read32(ctx, addr)?;
+            let value = read32_any(bus, ctx, addr)?;
             state.write_reg(rt, value);
             Ok(true)
         }
 
         DecodedInsn::StrSpImm { rt, imm8 } => {
             let addr = state.sp().wrapping_add((imm8 as u32) * 4);
-            bus.write32(ctx, addr, state.read_reg(rt))?;
+            write32_any(bus, ctx, addr, state.read_reg(rt))?;
             Ok(true)
         }
 
         // --- LDR literal (PC-relative) ---
         DecodedInsn::LdrLiteral { rt, imm8 } => {
             let addr = state.literal_base_pc().wrapping_add((imm8 as u32) * 4);
-            let value = bus.read32(ctx, addr)?;
+            let value = read32_any(bus, ctx, addr)?;
             state.write_reg(rt, value);
             Ok(true)
         }
@@ -1169,6 +1169,89 @@ fn execute_load_store_imm<Ctx, B: BusAccessor<Ctx>>(
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Unaligned single load/store support (Cortex-M33 LSU emulation)
+// ---------------------------------------------------------------------------
+//
+// Real M33 supports unaligned word/halfword accesses to Normal memory for
+// the single load/stores (LDR/LDRH/LDRSH/STR/STRH, any addressing form)
+// when CCR.UNALIGN_TRP = 0 (the default): the load/store unit splits the
+// access into multiple bus transactions. The AHB fabric itself never sees
+// an unaligned transfer — which is why `BusAccessor` keeps its
+// aligned-only contract and the split lives here in the executor.
+//
+// LDM/STM/PUSH/POP and instruction fetch remain strict (alignment is
+// architecturally required there), and the M0+ core (rp2040) is untouched
+// (real M0+ HardFaults on any unaligned access).
+//
+// R-2 forward-plan (smart-friend review, 2026-06): once the RP2350 SoC
+// bus lands, unaligned accesses to Device/MMIO memory must fault rather
+// than be split into byte reads. The memory-map knowledge belongs in the
+// bus layer, not here — at that point these helpers should delegate to a
+// bus-side unaligned-aware data-access API instead of splitting
+// unconditionally. With the RAM-only MockBus of Phase R-1 the
+// unconditional split is faithful.
+
+fn read16_any<Ctx, B: BusAccessor<Ctx>>(
+    bus: &mut B,
+    ctx: &Ctx,
+    addr: u32,
+) -> Result<u16, essiun_core::bus::BusError> {
+    if addr.is_multiple_of(2) {
+        bus.read16(ctx, addr)
+    } else {
+        let lo = bus.read8(ctx, addr)? as u16;
+        let hi = bus.read8(ctx, addr.wrapping_add(1))? as u16;
+        Ok((hi << 8) | lo)
+    }
+}
+
+fn read32_any<Ctx, B: BusAccessor<Ctx>>(
+    bus: &mut B,
+    ctx: &Ctx,
+    addr: u32,
+) -> Result<u32, essiun_core::bus::BusError> {
+    if addr.is_multiple_of(4) {
+        bus.read32(ctx, addr)
+    } else {
+        let mut value = 0u32;
+        for i in 0..4 {
+            value |= (bus.read8(ctx, addr.wrapping_add(i))? as u32) << (8 * i);
+        }
+        Ok(value)
+    }
+}
+
+fn write16_any<Ctx, B: BusAccessor<Ctx>>(
+    bus: &mut B,
+    ctx: &Ctx,
+    addr: u32,
+    value: u16,
+) -> Result<(), essiun_core::bus::BusError> {
+    if addr.is_multiple_of(2) {
+        bus.write16(ctx, addr, value)
+    } else {
+        bus.write8(ctx, addr, value as u8)?;
+        bus.write8(ctx, addr.wrapping_add(1), (value >> 8) as u8)
+    }
+}
+
+fn write32_any<Ctx, B: BusAccessor<Ctx>>(
+    bus: &mut B,
+    ctx: &Ctx,
+    addr: u32,
+    value: u32,
+) -> Result<(), essiun_core::bus::BusError> {
+    if addr.is_multiple_of(4) {
+        bus.write32(ctx, addr, value)
+    } else {
+        for i in 0..4 {
+            bus.write8(ctx, addr.wrapping_add(i), (value >> (8 * i)) as u8)?;
+        }
+        Ok(())
+    }
+}
+
 /// Perform the actual memory access for a Thumb-2 32-bit load/store single.
 fn execute_load_store_at<Ctx, B: BusAccessor<Ctx>>(
     state: &mut CpuState,
@@ -1180,11 +1263,11 @@ fn execute_load_store_at<Ctx, B: BusAccessor<Ctx>>(
 ) -> Result<(), CpuError> {
     match op {
         LoadStoreOp::Ldr => {
-            let value = bus.read32(ctx, addr)?;
+            let value = read32_any(bus, ctx, addr)?;
             state.write_reg(rt, value);
         }
         LoadStoreOp::Str => {
-            bus.write32(ctx, addr, state.read_reg(rt))?;
+            write32_any(bus, ctx, addr, state.read_reg(rt))?;
         }
         LoadStoreOp::Ldrb => {
             let value = bus.read8(ctx, addr)?;
@@ -1194,18 +1277,18 @@ fn execute_load_store_at<Ctx, B: BusAccessor<Ctx>>(
             bus.write8(ctx, addr, state.read_reg(rt) as u8)?;
         }
         LoadStoreOp::Ldrh => {
-            let value = bus.read16(ctx, addr)?;
+            let value = read16_any(bus, ctx, addr)?;
             state.write_reg(rt, value as u32);
         }
         LoadStoreOp::Strh => {
-            bus.write16(ctx, addr, state.read_reg(rt) as u16)?;
+            write16_any(bus, ctx, addr, state.read_reg(rt) as u16)?;
         }
         LoadStoreOp::Ldrsb => {
             let value = bus.read8(ctx, addr)? as i8 as i32 as u32;
             state.write_reg(rt, value);
         }
         LoadStoreOp::Ldrsh => {
-            let value = bus.read16(ctx, addr)? as i16 as i32 as u32;
+            let value = read16_any(bus, ctx, addr)? as i16 as i32 as u32;
             state.write_reg(rt, value);
         }
     }
@@ -1367,6 +1450,73 @@ mod tests {
         let mut bus = MockBus::new(BUS_BASE, BUS_SIZE);
         bus.load(state.pc, &instruction.to_le_bytes());
         (state, bus)
+    }
+
+    // --- Unaligned single load/store (M33 LSU split emulation) ---
+    //
+    // Real M33 performs unaligned LDR/LDRH/LDRSH/STR/STRH to normal
+    // memory (CCR.UNALIGN_TRP=0). MockBus is aligned-only, so these all
+    // exercise the byte-split path in read*/write*_any.
+
+    #[test]
+    fn execute_ldr_reg_unaligned_word() {
+        // LDR R0, [R1, R2] with R1+R2 = BUS_BASE+0x101 (unaligned).
+        let (mut state, mut bus) = setup(0x5888);
+        state.r[1] = BUS_BASE + 0x100;
+        state.r[2] = 1;
+        bus.load(BUS_BASE + 0x101, &[0x11, 0x22, 0x33, 0x44]);
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[0], 0x4433_2211);
+    }
+
+    #[test]
+    fn execute_str_reg_unaligned_word() {
+        // STR R0, [R1, R2] at BUS_BASE+0x101 (unaligned).
+        let (mut state, mut bus) = setup(0x5088);
+        state.r[0] = 0xA1B2_C3D4;
+        state.r[1] = BUS_BASE + 0x100;
+        state.r[2] = 1;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        let addr = BUS_BASE + 0x101;
+        assert_eq!(bus.peek_u8(addr), 0xD4);
+        assert_eq!(bus.peek_u8(addr + 1), 0xC3);
+        assert_eq!(bus.peek_u8(addr + 2), 0xB2);
+        assert_eq!(bus.peek_u8(addr + 3), 0xA1);
+    }
+
+    #[test]
+    fn execute_ldrh_reg_unaligned_halfword() {
+        // LDRH R0, [R1, R2] at odd address.
+        let (mut state, mut bus) = setup(0x5A88);
+        state.r[1] = BUS_BASE + 0x100;
+        state.r[2] = 1;
+        bus.load(BUS_BASE + 0x101, &[0xCD, 0xAB]);
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[0], 0x0000_ABCD);
+    }
+
+    #[test]
+    fn execute_ldrsh_reg_unaligned_sign_extends() {
+        // LDRSH R0, [R1, R2] at odd address; halfword 0x8034 sign-extends.
+        let (mut state, mut bus) = setup(0x5E88);
+        state.r[1] = BUS_BASE + 0x100;
+        state.r[2] = 1;
+        bus.load(BUS_BASE + 0x101, &[0x34, 0x80]);
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[0], 0xFFFF_8034);
+    }
+
+    #[test]
+    fn execute_ldr_w_t3_unaligned_word() {
+        // Thumb-32 LDR.W R0, [R1, #1] (T3 imm12=1) at an unaligned
+        // effective address — covers the execute_load_store_at path.
+        let (mut state, mut bus) = setup(0xF8D1);
+        bus.load(state.pc + 2, &0x0001u16.to_le_bytes());
+        state.r[1] = BUS_BASE + 0x100;
+        bus.load(BUS_BASE + 0x101, &[0xEF, 0xBE, 0xAD, 0xDE]);
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[0], 0xDEAD_BEEF);
+        assert_eq!(state.pc, BUS_BASE + 4);
     }
 
     #[test]
