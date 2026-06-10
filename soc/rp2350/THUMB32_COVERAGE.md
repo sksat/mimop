@@ -15,7 +15,7 @@ remaining work safely across parallel agents.
   fixtures + axiomatic `Property<S>` specs). See DESIGN.md §13.7.
 - **Baseline (2026-06)**: over-claim 0 words (Spec ⊆ Decoder holds);
   decoder-only gap = **25,580,736 words / 23 InsnKind**.
-- **Progress**: **15,195,527**.
+- **Progress**: **14,179,719**.
   - −2,058,927: wired S=1 LSR/ASR/ROR shifted-register specs
     (DataProcReg 6,801,267 → 4,742,340).
   - −1,384,448: authored ORN.W/ORNS.W #imm12 specs (byte-rep + rotation,
@@ -85,6 +85,19 @@ remaining work safely across parallel agents.
     No splits required — shared OPERANDS consts serve only in-family specs.
     DataProcImm 6,701,056 → 4,456,448 (−2,244,608). Over-claim 0.
     Total now **15,195,527**.
+  - −1,015,808: **Thumb-32 load/store family LR-domain widen** — rolled
+    `T32_REG_NO_SP` over T3 offset OPERANDS (LDR_W/STR_W/LDRB_W/STRB_W/
+    LDRH_W/STRH_W/LDRSB_W/LDRSH_W Rt+Rn), T4 negative OPERANDS
+    (LDR_NEG_W/LDRB_NEG_W/LDRH_NEG_W/LDRSB_NEG_W/LDRSH_NEG_W/STR_NEG_W/
+    STRB_NEG_W/STRH_NEG_W Rt+Rn), literal OPERANDS (LDR/LDRB/LDRH/LDRSB/
+    LDRSH _LITERAL_W Rt only), and LDRT/STRT-family (shares NEG_W OPERANDS,
+    so widened automatically); all setup/prop fns converted to
+    `read_reg`/`write_reg`. Pre/post writeback WB OPERANDS intentionally
+    left with the disjoint-Immediate trick (Rt in 0..=4, Rn in 5..=12) to
+    preserve the structural rt≠rn invariant; register-offset OPERANDS
+    similarly left with disjoint Immediate ranges. LoadStoreImm
+    3,457,024 → 2,461,696; LoadStoreLiteral 348,160 → 327,680
+    (−1,015,808). Over-claim 0. Total now **14,179,719**.
 
 ## Decoder permissiveness policy (revised 2026-06)
 

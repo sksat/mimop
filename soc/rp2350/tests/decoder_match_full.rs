@@ -803,8 +803,9 @@ fn match_word_agrees_with_decoder_on_thumb32() {
     // widen, the RegisterExcluding PoC; −373,248 from the small-family LR
     // widen of MOVW/MOVT/ADDW/SUBW + BFI/BFC/UBFX/SBFX; −1,394,500 from
     // the DataProcReg shifted-register family LR-domain widen; −2,244,608
-    // from the DataProcImm modified-immediate family LR-domain widen). Total now
-    // 15,195,527. This is
+    // from the DataProcImm modified-immediate family LR-domain widen;
+    // −1,015,808 from the Thumb-32 load/store family LR-domain widen).
+    // Total now 14,179,719. This is
     // the precise distance from Thumb-2 spec saturation; closing a gap
     // drops a count and fails the test (a clean progress diff, not
     // silent drift).
@@ -860,9 +861,9 @@ fn match_word_agrees_with_decoder_on_thumb32() {
         (InsnKind::Bfc, 30208), // [2a/b] Rd SP/PC (perm) + lsb/width edges (LR widened) — BFC
         (InsnKind::Ubfx, 998400), // [2a/b] Rd/Rn SP/PC (perm) + lsb/width edges (LR widened) — UBFX
         (InsnKind::Sbfx, 998400), // [2a/b] Rd/Rn SP/PC (perm) + lsb/width edges (LR widened) — SBFX
-        (InsnKind::LoadStoreImm, 3457024), // [2]: high-reg narrowing (offset+pre/post imm domains fully widened)
+        (InsnKind::LoadStoreImm, 2461696), // [2]: SP/PC only (LR-domain widen applied to T3/T4-neg/LDRT/STRT families)
         (InsnKind::LoadStoreReg, 112640),  // [3] selector: unspecced ld/st reg sub-forms
-        (InsnKind::LoadStoreLiteral, 348160), // [2]+[3]: literal imm domains widened; remaining = high-reg + U=0 forms (unauthored)
+        (InsnKind::LoadStoreLiteral, 327680), // [2]+[3]: literal imm domains widened + LR-domain widen applied; remaining = SP/PC + U=0 forms (unauthored)
         (InsnKind::PreloadHint, 155648), // [3] selector: PLD/PLI variants beyond PLD_IMM/PLI_IMM
     ];
     let actual: Vec<(InsnKind, usize)> = by_kind.iter().map(|(k, v)| (*k, *v)).collect();
