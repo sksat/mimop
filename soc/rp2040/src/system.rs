@@ -110,7 +110,7 @@ impl Rp2040System {
             pio0: PioBlock::new(),
             pio1: PioBlock::new(),
             dma: DmaController::new(),
-            io_bank0: IoBank0::new(),
+            io_bank0: IoBank0::new(0x40014000, 30),
             stubs: crate::stubs::create_all_stubs(),
             clocks: ClocksStub::new(),
             current_tick: Tick::ZERO,
