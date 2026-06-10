@@ -1,20 +1,23 @@
-//! Phase S-0 hand-coded sample: RP2350 Thumb `UXTB Rd, Rm` spec.
+//! RP2350 Thumb-16/32 instruction spec module (DESIGN.md §13.7 / §17 B).
 //!
-//! This file is a Phase S-0 deliverable (DESIGN.md §13.7 / §17 B).
-//! UXTB is chosen as the RP2350 sample because it is syntactically the
-//! simplest non-trivial Thumb-16 instruction: one register-to-register
-//! zero extension, no flag update, no bus access. Its purpose in the
-//! paper design is to prove that the same [`InstructionSpec<S>`] IR can
-//! express an instruction whose `properties` list is *short* (just
-//! "result" and "PC advance"), contrasting with ADDS which has 5 flag
-//! properties.
+//! Split into family submodules (Phase S-2 spec authoring; see the
+//! `thumb16_*` / `thumb32_*` `mod` list below). Every spec is re-exported
+//! flat via `pub use family::*`, so the public paths
+//! (`essiun_rp2350::isa_spec::ADDS_REG3`, ...) are independent of the
+//! module layout.
 //!
+//! Shared scaffolding lives here in the parent module and is reached by
+//! submodules via `use super::*`:
+//! - `FLAG_*` APSR flag IDs and the `T32_REG_NO_SP` operand domain
+//! - branch helpers (`bl_offset_from_encoded`, `eval_cond_b`,
+//!   `prop_branch_*`, `prop_lr_unchanged`, `prop_inactive_sp_unchanged`)
+//! - reg2/reg3 encoding scaffolding (`REG2_*`/`REG3_*`, `setup_reg2/reg3`)
+//! - the `execute_thumb16` execute adapter (used by 16- and 32-bit specs)
+//!
+//! The `UXTB` spec below remains in this file as the original Phase S-0
+//! hand-coded sample (the simplest non-trivial Thumb-16 instruction:
+//! register-to-register zero extension, no flag update, no bus access).
 //! Encoding (Thumb-16 T1): `1011 0010 11 Rm Rd` = `0xB2C0 | (Rm << 3) | Rd`.
-//!
-//! # Phase S-0 status
-//!
-//! `UXTB` compiles as a `const` and is referenced for type-checking only.
-//! The runner is an S-1 deliverable.
 
 use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::{
