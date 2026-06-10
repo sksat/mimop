@@ -171,9 +171,9 @@ pub struct RunResult {
 pub(crate) trait CliBoard: BoardSystemTrait + BoardControlTrait {
     /// Execute one scheduler step. Returns the new tick if progress was made.
     ///
-    /// Default implementation wraps `BoardSystem::step_one()`.
-    /// PicoSystem and XiaoRp2040System override this to call their inherent
-    /// `step_one() -> Option<Tick>` which includes circuit propagation.
+    /// Wraps `BoardSystem::step_one()`. Board trait impls already route
+    /// through their circuit-propagating inherent methods, so no per-board
+    /// override is needed.
     fn cli_step_one(&mut self) -> Option<Tick> {
         if BoardSystemTrait::step_one(self) {
             Some(BoardSystemTrait::current_tick(self))
@@ -182,11 +182,8 @@ pub(crate) trait CliBoard: BoardSystemTrait + BoardControlTrait {
         }
     }
 
-    /// Run until the given tick limit.
-    ///
-    /// Default delegates to `BoardSystem::run_until()`.
-    /// PicoSystem and XiaoRp2040System override to use their inherent method
-    /// which includes circuit propagation.
+    /// Run until the given tick limit (circuit propagation included via
+    /// the board's `BoardSystem::run_until` impl).
     fn cli_run_until(&mut self, limit: Tick) {
         BoardSystemTrait::run_until(self, limit);
     }
@@ -214,11 +211,6 @@ pub(crate) trait CliBoard: BoardSystemTrait + BoardControlTrait {
         None
     }
 
-    /// Optional: downcast to RP2040 SoC (mutable).
-    fn as_rp2040_mut(&mut self) -> Option<&mut Rp2040System> {
-        None
-    }
-
     /// Optional: take ownership of the RP2040 SoC (replacing it with a fresh one).
     /// Used by GDB/BMP server modes that need to own the SoC.
     fn take_rp2040_soc(&mut self) -> Option<Rp2040System> {
@@ -231,21 +223,37 @@ pub(crate) trait CliBoard: BoardSystemTrait + BoardControlTrait {
     /// Load firmware from raw bytes. Board-specific format detection.
     fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String>;
 
+    /// Profiling counters for the result summary. Boards that track
+    /// profiling (RP2040) override this; others report empty counters.
+    fn profile_counters(&self) -> ProfileCounters {
+        ProfileCounters::default()
+    }
+
     /// Collect final results after execution.
-    fn collect_result(&mut self, circuit_devices: Vec<CircuitDeviceInfo>) -> RunResult;
+    ///
+    /// Default builds the result from `BoardSystem` observation methods —
+    /// boards only override `profile_counters` (the one field the trait
+    /// cannot supply).
+    fn collect_result(&mut self, circuit_devices: Vec<CircuitDeviceInfo>) -> RunResult {
+        let gpio = BoardSystemTrait::gpio_output_state(self);
+        RunResult {
+            uart0_tx: BoardSystemTrait::drain_uart_tx(self, 0),
+            uart1_tx: BoardSystemTrait::drain_uart_tx(self, 1),
+            gpio_out: gpio.output,
+            gpio_oe: gpio.output_enable,
+            halted: BoardSystemTrait::is_halted(self),
+            halt_reason: BoardSystemTrait::halt_reason(self).map(|s| s.to_string()),
+            final_tick: BoardSystemTrait::current_tick(self),
+            registers: BoardSystemTrait::cpu_registers(self),
+            circuit_devices,
+            profile: self.profile_counters(),
+        }
+    }
 }
 
 // --- CliBoard implementations ---
 
 impl CliBoard for PicoSystem {
-    fn cli_step_one(&mut self) -> Option<Tick> {
-        PicoSystem::step_one(self)
-    }
-
-    fn cli_run_until(&mut self, limit: Tick) {
-        PicoSystem::run_until(self, limit);
-    }
-
     fn load_circuit(&mut self, graph: &CircuitGraph) -> Result<(), String> {
         PicoSystem::load_circuit(self, graph).map_err(|e| format!("{:?}", e))
     }
@@ -266,10 +274,6 @@ impl CliBoard for PicoSystem {
         Some(self.soc())
     }
 
-    fn as_rp2040_mut(&mut self) -> Option<&mut Rp2040System> {
-        Some(self.soc_mut())
-    }
-
     fn take_rp2040_soc(&mut self) -> Option<Rp2040System> {
         Some(std::mem::replace(self.soc_mut(), Rp2040System::new()))
     }
@@ -314,32 +318,12 @@ impl CliBoard for PicoSystem {
         Ok(())
     }
 
-    fn collect_result(&mut self, circuit_devices: Vec<CircuitDeviceInfo>) -> RunResult {
-        let soc = self.soc_mut();
-        RunResult {
-            uart0_tx: soc.uart0.drain_tx(),
-            uart1_tx: soc.uart1.drain_tx(),
-            gpio_out: u64::from(soc.resolved_gpio.out()),
-            gpio_oe: u64::from(soc.resolved_gpio.oe()),
-            halted: soc.is_halted(),
-            halt_reason: soc.halt_reason().map(|s| s.to_string()),
-            final_tick: soc.current_tick,
-            registers: soc.cpu_registers(),
-            circuit_devices,
-            profile: soc.profile.clone(),
-        }
+    fn profile_counters(&self) -> ProfileCounters {
+        self.soc().profile.clone()
     }
 }
 
 impl CliBoard for XiaoRp2040System {
-    fn cli_step_one(&mut self) -> Option<Tick> {
-        XiaoRp2040System::step_one(self)
-    }
-
-    fn cli_run_until(&mut self, limit: Tick) {
-        XiaoRp2040System::run_until(self, limit);
-    }
-
     fn load_circuit(&mut self, graph: &CircuitGraph) -> Result<(), String> {
         XiaoRp2040System::load_circuit(self, graph).map_err(|e| format!("{:?}", e))
     }
@@ -360,10 +344,6 @@ impl CliBoard for XiaoRp2040System {
         Some(self.soc())
     }
 
-    fn as_rp2040_mut(&mut self) -> Option<&mut Rp2040System> {
-        Some(self.soc_mut())
-    }
-
     fn take_rp2040_soc(&mut self) -> Option<Rp2040System> {
         Some(std::mem::replace(self.soc_mut(), Rp2040System::new()))
     }
@@ -408,20 +388,8 @@ impl CliBoard for XiaoRp2040System {
         Ok(())
     }
 
-    fn collect_result(&mut self, circuit_devices: Vec<CircuitDeviceInfo>) -> RunResult {
-        let soc = self.soc_mut();
-        RunResult {
-            uart0_tx: soc.uart0.drain_tx(),
-            uart1_tx: soc.uart1.drain_tx(),
-            gpio_out: u64::from(soc.resolved_gpio.out()),
-            gpio_oe: u64::from(soc.resolved_gpio.oe()),
-            halted: soc.is_halted(),
-            halt_reason: soc.halt_reason().map(|s| s.to_string()),
-            final_tick: soc.current_tick,
-            registers: soc.cpu_registers(),
-            circuit_devices,
-            profile: soc.profile.clone(),
-        }
+    fn profile_counters(&self) -> ProfileCounters {
+        self.soc().profile.clone()
     }
 }
 
@@ -434,22 +402,6 @@ impl CliBoard for Pico2System {
         }
         Ok(())
     }
-
-    fn collect_result(&mut self, circuit_devices: Vec<CircuitDeviceInfo>) -> RunResult {
-        let gpio = BoardSystemTrait::gpio_output_state(self);
-        RunResult {
-            uart0_tx: BoardSystemTrait::drain_uart_tx(self, 0),
-            uart1_tx: BoardSystemTrait::drain_uart_tx(self, 1),
-            gpio_out: gpio.output,
-            gpio_oe: gpio.output_enable,
-            halted: BoardSystemTrait::is_halted(self),
-            halt_reason: BoardSystemTrait::halt_reason(self).map(|s| s.to_string()),
-            final_tick: BoardSystemTrait::current_tick(self),
-            registers: BoardSystemTrait::cpu_registers(self),
-            circuit_devices,
-            profile: ProfileCounters::default(),
-        }
-    }
 }
 
 impl CliBoard for XiaoRp2350System {
@@ -460,22 +412,6 @@ impl CliBoard for XiaoRp2350System {
             eprintln!("XIAO RP2350 ELF loaded: {} bytes", data.len());
         }
         Ok(())
-    }
-
-    fn collect_result(&mut self, circuit_devices: Vec<CircuitDeviceInfo>) -> RunResult {
-        let gpio = BoardSystemTrait::gpio_output_state(self);
-        RunResult {
-            uart0_tx: BoardSystemTrait::drain_uart_tx(self, 0),
-            uart1_tx: BoardSystemTrait::drain_uart_tx(self, 1),
-            gpio_out: gpio.output,
-            gpio_oe: gpio.output_enable,
-            halted: BoardSystemTrait::is_halted(self),
-            halt_reason: BoardSystemTrait::halt_reason(self).map(|s| s.to_string()),
-            final_tick: BoardSystemTrait::current_tick(self),
-            registers: BoardSystemTrait::cpu_registers(self),
-            circuit_devices,
-            profile: ProfileCounters::default(),
-        }
     }
 }
 
@@ -507,22 +443,6 @@ impl CliBoard for ArduinoUnoSystem {
             }
         }
         Ok(())
-    }
-
-    fn collect_result(&mut self, circuit_devices: Vec<CircuitDeviceInfo>) -> RunResult {
-        let gpio = BoardSystemTrait::gpio_output_state(self);
-        RunResult {
-            uart0_tx: BoardSystemTrait::drain_uart_tx(self, 0),
-            uart1_tx: Vec::new(),
-            gpio_out: gpio.output,
-            gpio_oe: gpio.output_enable,
-            halted: BoardSystemTrait::is_halted(self),
-            halt_reason: BoardSystemTrait::halt_reason(self).map(|s| s.to_string()),
-            final_tick: BoardSystemTrait::current_tick(self),
-            registers: BoardSystemTrait::cpu_registers(self),
-            circuit_devices,
-            profile: ProfileCounters::default(),
-        }
     }
 }
 
@@ -701,8 +621,8 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
             if let Some(ref mut reader) = rtt_reader {
                 let now = BoardSystemTrait::current_tick(sys.as_ref()).0;
                 if now - last_rtt_tick >= RTT_POLL_TICKS || step_count == steps {
-                    if let Some(soc) = sys.as_rp2040_mut() {
-                        reader.poll(soc);
+                    if let Some(mem) = sys.rtt_memory() {
+                        reader.poll(mem);
                     }
                     last_rtt_tick = now;
                 }
@@ -720,9 +640,9 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
             let current = BoardSystemTrait::current_tick(sys.as_ref());
             if let Some(ref mut reader) = rtt_reader
                 && current.0 - last_rtt_tick >= RTT_POLL_TICKS
-                && let Some(soc) = sys.as_rp2040_mut()
+                && let Some(mem) = sys.rtt_memory()
             {
-                reader.poll(soc);
+                reader.poll(mem);
                 last_rtt_tick = current.0;
             }
         }
@@ -738,9 +658,9 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
             sys.cli_run_until(batch_end);
 
             if let Some(ref mut reader) = rtt_reader
-                && let Some(soc) = sys.as_rp2040_mut()
+                && let Some(mem) = sys.rtt_memory()
             {
-                reader.poll(soc);
+                reader.poll(mem);
             }
         }
     } else {
@@ -749,9 +669,9 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
 
     // Final RTT poll to flush any remaining data
     if let Some(ref mut reader) = rtt_reader
-        && let Some(soc) = sys.as_rp2040_mut()
+        && let Some(mem) = sys.rtt_memory()
     {
-        reader.poll(soc);
+        reader.poll(mem);
     }
 
     // Collect circuit device states
@@ -1155,8 +1075,8 @@ impl RttReader {
     }
 
     /// Poll RTT: read control block, extract data, decode and print.
-    fn poll(&mut self, sys: &mut Rp2040System) {
-        if let Some((data, is_defmt)) = self.poller.poll(sys) {
+    fn poll(&mut self, mem: &mut dyn essiun_core::rtt_poller::RttMemory) {
+        if let Some((data, is_defmt)) = self.poller.poll(mem) {
             if is_defmt && let Some(ref mut defmt) = self.defmt {
                 for line in defmt.decode(&data) {
                     eprintln!("{}", line);
