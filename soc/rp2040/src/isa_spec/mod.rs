@@ -26,11 +26,10 @@ pub(super) use essiun_core::isa_spec::{
 pub(super) use crate::cpu::execute::execute_one;
 pub(super) use crate::cpu::state::CpuState;
 
-/// APSR flag IDs for [`essiun_core::isa_spec::CpuSnapshot::flag`].
-pub const FLAG_N: u8 = 0;
-pub const FLAG_Z: u8 = 1;
-pub const FLAG_C: u8 = 2;
-pub const FLAG_V: u8 = 3;
+pub use essiun_core::isa_spec::thumb::{FLAG_C, FLAG_N, FLAG_V, FLAG_Z};
+pub(super) use essiun_core::isa_spec::thumb::{
+    REG2_RDN_FIELDS, REG2_RDN_OPERANDS, REG3_FIELDS, REG3_OPERANDS,
+};
 
 mod arith_reg;
 mod barriers;
@@ -174,42 +173,6 @@ pub(super) fn execute_thumb16(state: &mut CpuState, bus: &mut MockBus) {
 // The 3-register format (ADDS reg3 / SUBS reg3) places Rd at [0:2],
 // Rn at [3:5], Rm at [6:8] — a single shared layout suffices.
 
-pub(super) const REG2_RDN_FIELDS: &[OperandField] = &[
-    OperandField {
-        name: "Rdn",
-        bits: &[BitRange { lsb: 0, width: 3 }],
-    },
-    OperandField {
-        name: "Rm",
-        bits: &[BitRange { lsb: 3, width: 3 }],
-    },
-];
-
-pub(super) const REG2_RDN_OPERANDS: &[OperandDef] = &[
-    OperandDef {
-        name: "Rdn",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "Rm",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "init_Rdn",
-        kind: OperandKind::Immediate {
-            min: 0,
-            max: u32::MAX as u64,
-        },
-    },
-    OperandDef {
-        name: "init_Rm",
-        kind: OperandKind::Immediate {
-            min: 0,
-            max: u32::MAX as u64,
-        },
-    },
-];
-
 pub(super) const REG2_RN_FIELDS: &[OperandField] = &[
     OperandField {
         name: "Rn",
@@ -304,50 +267,6 @@ pub(super) const REG2_DEST_ONLY_RN_OPERANDS: &[OperandDef] = &[
     },
     OperandDef {
         name: "init_Rn",
-        kind: OperandKind::Immediate {
-            min: 0,
-            max: u32::MAX as u64,
-        },
-    },
-];
-
-pub(super) const REG3_FIELDS: &[OperandField] = &[
-    OperandField {
-        name: "Rd",
-        bits: &[BitRange { lsb: 0, width: 3 }],
-    },
-    OperandField {
-        name: "Rn",
-        bits: &[BitRange { lsb: 3, width: 3 }],
-    },
-    OperandField {
-        name: "Rm",
-        bits: &[BitRange { lsb: 6, width: 3 }],
-    },
-];
-
-pub(super) const REG3_OPERANDS: &[OperandDef] = &[
-    OperandDef {
-        name: "Rd",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "Rn",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "Rm",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "init_Rn",
-        kind: OperandKind::Immediate {
-            min: 0,
-            max: u32::MAX as u64,
-        },
-    },
-    OperandDef {
-        name: "init_Rm",
         kind: OperandKind::Immediate {
             min: 0,
             max: u32::MAX as u64,

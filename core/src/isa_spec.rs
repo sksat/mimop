@@ -633,3 +633,4 @@ pub mod excluded_instructions {}
 pub mod bv;
 pub mod matcher;
 pub mod spec_validator;
+pub mod thumb;

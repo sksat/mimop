@@ -23,6 +23,9 @@ use essiun_core::bus::{BusAccessor, MockBus};
 use essiun_core::isa_spec::matcher::{
     CoverageGapReason, MatchEntry, match_entry, match_entry_annotated, match_entry_with_guard,
 };
+use essiun_core::isa_spec::thumb::{
+    FLAG_C, FLAG_N, FLAG_V, FLAG_Z, REG2_RDN_FIELDS, REG2_RDN_OPERANDS, REG3_FIELDS, REG3_OPERANDS,
+};
 use essiun_core::isa_spec::{
     BitRange, BusProperty, Encoding, InstructionSpec, OperandDef, OperandField, OperandKind,
     PropFailure, Property, PropertyCheck,
@@ -205,11 +208,6 @@ pub const UXTB: InstructionSpec<CpuState> = InstructionSpec {
 
 use essiun_core::isa_spec::bv::{add_with_carry_u32, nz_u32};
 
-const FLAG_N: u8 = 0;
-const FLAG_Z: u8 = 1;
-const FLAG_C: u8 = 2;
-const FLAG_V: u8 = 3;
-
 /// ARM T32 general-register domain: {R0..R12, LR}. SP (UNPREDICTABLE for
 /// SDIV/UDIV-style data ops) and PC (above max) excluded; LR is
 /// architecturally valid and included so the runner exercises it.
@@ -325,52 +323,6 @@ fn prop_inactive_sp_unchanged(
     Ok(())
 }
 
-// === Shared 3-register encoding fields/operands (ADDS/SUBS reg3) ===
-
-const REG3_FIELDS: &[OperandField] = &[
-    OperandField {
-        name: "Rd",
-        bits: &[BitRange { lsb: 0, width: 3 }],
-    },
-    OperandField {
-        name: "Rn",
-        bits: &[BitRange { lsb: 3, width: 3 }],
-    },
-    OperandField {
-        name: "Rm",
-        bits: &[BitRange { lsb: 6, width: 3 }],
-    },
-];
-
-const REG3_OPERANDS: &[OperandDef] = &[
-    OperandDef {
-        name: "Rd",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "Rn",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "Rm",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "init_Rn",
-        kind: OperandKind::Immediate {
-            min: 0,
-            max: u32::MAX as u64,
-        },
-    },
-    OperandDef {
-        name: "init_Rm",
-        kind: OperandKind::Immediate {
-            min: 0,
-            max: u32::MAX as u64,
-        },
-    },
-];
-
 fn setup_reg3(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[1] as usize;
     let rm = ops[2] as usize;
@@ -379,42 +331,6 @@ fn setup_reg3(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
 }
 
 // === Shared 2-register encoding fields/operands (ANDS/ORRS/EORS) ===
-
-const REG2_RDN_FIELDS: &[OperandField] = &[
-    OperandField {
-        name: "Rdn",
-        bits: &[BitRange { lsb: 0, width: 3 }],
-    },
-    OperandField {
-        name: "Rm",
-        bits: &[BitRange { lsb: 3, width: 3 }],
-    },
-];
-
-const REG2_RDN_OPERANDS: &[OperandDef] = &[
-    OperandDef {
-        name: "Rdn",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "Rm",
-        kind: OperandKind::Register { max: 7 },
-    },
-    OperandDef {
-        name: "init_Rdn",
-        kind: OperandKind::Immediate {
-            min: 0,
-            max: u32::MAX as u64,
-        },
-    },
-    OperandDef {
-        name: "init_Rm",
-        kind: OperandKind::Immediate {
-            min: 0,
-            max: u32::MAX as u64,
-        },
-    },
-];
 
 fn setup_reg2(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     let rdn = ops[0] as usize;
