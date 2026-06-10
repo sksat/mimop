@@ -2170,9 +2170,9 @@ fn pio_decode_alias(address: u32, base: u32) -> (u32, WriteKind) {
     let offset = relative % 0x1000;
     let write_kind = match alias_block {
         0 => WriteKind::Normal,
-        1 => WriteKind::Set,
-        2 => WriteKind::Clr,
-        3 => WriteKind::Xor,
+        1 => WriteKind::Xor,
+        2 => WriteKind::Set,
+        3 => WriteKind::Clr,
         _ => WriteKind::Normal,
     };
     (offset, write_kind)
@@ -2377,18 +2377,18 @@ mod tests {
         let (off, wk) = pio_decode_alias(0x50200010, 0x50200000);
         assert_eq!(off, 0x010);
         assert_eq!(wk, WriteKind::Normal);
-        // SET (+0x1000)
+        // XOR (+0x1000) — datasheet §2.1.2 / pico-sdk REG_ALIAS_XOR_BITS
         let (off, wk) = pio_decode_alias(0x50201010, 0x50200000);
         assert_eq!(off, 0x010);
-        assert_eq!(wk, WriteKind::Set);
-        // CLR (+0x2000)
+        assert_eq!(wk, WriteKind::Xor);
+        // SET (+0x2000)
         let (off, wk) = pio_decode_alias(0x50202010, 0x50200000);
         assert_eq!(off, 0x010);
-        assert_eq!(wk, WriteKind::Clr);
-        // XOR (+0x3000)
+        assert_eq!(wk, WriteKind::Set);
+        // CLR (+0x3000)
         let (off, wk) = pio_decode_alias(0x50203010, 0x50200000);
         assert_eq!(off, 0x010);
-        assert_eq!(wk, WriteKind::Xor);
+        assert_eq!(wk, WriteKind::Clr);
     }
 
     #[test]
@@ -2890,5 +2890,105 @@ mod tests {
         let sys = Rp2040System::new();
         assert_eq!(sys.core_count(), 2);
         assert_eq!(DebugTarget::current_tick(&sys), Tick::ZERO);
+    }
+
+    // --- X-B0 MMIO dispatch regression tests (added before the decode
+    // --- unification; these pin the per-master access policies) ---
+
+    /// DMA must not see SIO, PPB/NVIC, or the DMA controller's own MMIO.
+    #[test]
+    fn dma_bus_cannot_access_sio_ppb_or_dma_regs() {
+        let mut sys = Rp2040System::new();
+        let mut dma_bus = sys.make_dma_bus();
+        // SIO CPUID (CPU-only)
+        assert_eq!(dma_bus.read32(0xD000_0000), None);
+        assert!(!dma_bus.write32(0xD000_0000 + 0x100, 1)); // spinlock region
+        // PPB: NVIC ISER (CPU-only)
+        assert_eq!(dma_bus.read32(0xE000_E100), None);
+        assert!(!dma_bus.write32(0xE000_E100, 1));
+        // DMA's own register block
+        assert_eq!(dma_bus.read32(0x5000_0000), None);
+        assert!(!dma_bus.write32(0x5000_0000, 0xDEAD_BEEF));
+    }
+
+    /// Debugger reads must be side-effect-free: UART DR peek must not pop
+    /// the RX FIFO.
+    #[test]
+    fn debug_read_does_not_pop_uart_rx_fifo() {
+        let mut sys = Rp2040System::new();
+        sys.uart0.inject_rx(0xAB);
+        let _ = sys
+            .debug_read_peripheral(0x4003_4000)
+            .expect("UART0 DR mapped");
+        // The destructive read still sees the byte — debug did not pop it.
+        assert_eq!(sys.uart0.read_dr() & 0xFF, 0xAB);
+    }
+
+    /// Debugger reads must not pop the inter-core SIO FIFO.
+    #[test]
+    fn debug_read_does_not_pop_sio_fifo() {
+        let mut sys = Rp2040System::new();
+        // core1 FIFO_WR (0x054) pushes into core0's RX FIFO.
+        let _ = sys.sio.write(1, 0x054, 0x1234_5678);
+        // Debug peek at core0 FIFO_RD (0x058) must not pop.
+        let peek = sys
+            .debug_read_peripheral(0xD000_0058)
+            .expect("SIO FIFO_RD mapped");
+        assert_eq!(peek, 0x1234_5678);
+        // The real CPU read still pops the value.
+        assert_eq!(sys.sio.read(0, 0x058), 0x1234_5678);
+    }
+
+    /// CPU byte-store to UART DR must take the native sub-word path, NOT a
+    /// read-modify-write (whose read would pop the RX FIFO as a side effect).
+    #[test]
+    fn cpu_byte_write_to_uart_dr_does_not_rmw_pop_rx() {
+        let mut sys = Rp2040System::new();
+        sys.uart0.inject_rx(0xCD);
+
+        // Build the CPU's SystemBus exactly like step_cpu does.
+        let (_cpu, nvic, _cache) = sys.core0.as_parts_mut();
+        let mut code_written = false;
+        let mut sio_fifo_event: Option<u32> = None;
+        let mut sys_bus = SystemBus {
+            bus: &mut sys.bus,
+            nvic,
+            core_id: 0,
+            sio: &mut sys.sio,
+            timer: &mut sys.timer,
+            uart0: &mut sys.uart0,
+            uart1: &mut sys.uart1,
+            pio0: &mut sys.pio0,
+            pio1: &mut sys.pio1,
+            dma: &mut sys.dma,
+            io_bank0: &mut sys.io_bank0,
+            stubs: &mut sys.stubs,
+            clocks: &mut sys.clocks,
+            current_tick: sys.current_tick,
+            profile: &mut sys.profile,
+            gpio_dirty: &mut sys.gpio_dirty,
+            code_written: &mut code_written,
+            sio_fifo_event: &mut sio_fifo_event,
+        };
+        sys_bus
+            .write8(&MasterId::Cpu0, 0x4003_4000, 0x41)
+            .expect("UART0 DR byte write");
+        drop(sys_bus);
+
+        // TX got the byte; RX was not popped by an RMW read.
+        assert_eq!(sys.uart0.drain_tx(), vec![0x41]);
+        assert_eq!(sys.uart0.read_dr() & 0xFF, 0xCD);
+    }
+
+    /// APB SET alias (offset +0x2000) must still apply atomic set semantics
+    /// on peripheral registers (pinning WriteKind::from_apb_address routing).
+    #[test]
+    fn apb_set_alias_applies_to_uart_register() {
+        let mut sys = Rp2040System::new();
+        let mut dma_bus = sys.make_dma_bus();
+        // UARTCR (offset 0x030): write 0 then set bit0 (UARTEN) via +0x2000.
+        assert!(dma_bus.write32(0x4003_4030, 0));
+        assert!(dma_bus.write32(0x4003_4030 + 0x2000, 1));
+        assert_eq!(dma_bus.read32(0x4003_4030), Some(1));
     }
 }

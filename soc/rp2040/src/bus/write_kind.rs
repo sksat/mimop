@@ -1,9 +1,9 @@
 /// Write operation kind for peripheral register access.
-/// RP2040 APB peripherals support atomic SET/CLR/XOR aliases at address offsets
-/// +0x1000/+0x2000/+0x3000. The bus strips the alias bits from the address and
-/// passes the write kind to the peripheral, which handles the semantics itself.
-/// This avoids bus-level read-modify-write that would break FIFO, W1C, and
-/// other side-effect registers.
+/// RP2040 peripherals support atomic XOR/SET/CLR aliases at address offsets
+/// +0x1000/+0x2000/+0x3000 (datasheet §2.1.2; pico-sdk REG_ALIAS_{XOR,SET,CLR}_BITS).
+/// The bus strips the alias bits from the address and passes the write kind to
+/// the peripheral, which handles the semantics itself. This avoids bus-level
+/// read-modify-write that would break FIFO, W1C, and other side-effect registers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WriteKind {
     /// Normal write (overwrite the register value).
@@ -24,9 +24,9 @@ impl WriteKind {
         let base = address & !0x3000;
         let kind = match alias {
             0x0000 => WriteKind::Normal,
-            0x1000 => WriteKind::Set,
-            0x2000 => WriteKind::Clr,
-            0x3000 => WriteKind::Xor,
+            0x1000 => WriteKind::Xor,
+            0x2000 => WriteKind::Set,
+            0x3000 => WriteKind::Clr,
             _ => unreachable!(),
         };
         (kind, base)
@@ -56,29 +56,29 @@ mod tests {
     }
 
     #[test]
-    fn from_apb_address_set() {
+    fn from_apb_address_xor() {
         let (kind, base) = WriteKind::from_apb_address(0x40035000);
+        assert_eq!(kind, WriteKind::Xor);
+        assert_eq!(base, 0x40034000);
+    }
+
+    #[test]
+    fn from_apb_address_set() {
+        let (kind, base) = WriteKind::from_apb_address(0x40036000);
         assert_eq!(kind, WriteKind::Set);
         assert_eq!(base, 0x40034000);
     }
 
     #[test]
     fn from_apb_address_clr() {
-        let (kind, base) = WriteKind::from_apb_address(0x40036000);
+        let (kind, base) = WriteKind::from_apb_address(0x40037000);
         assert_eq!(kind, WriteKind::Clr);
         assert_eq!(base, 0x40034000);
     }
 
     #[test]
-    fn from_apb_address_xor() {
-        let (kind, base) = WriteKind::from_apb_address(0x40037000);
-        assert_eq!(kind, WriteKind::Xor);
-        assert_eq!(base, 0x40034000);
-    }
-
-    #[test]
     fn from_apb_address_with_register_offset() {
-        let (kind, base) = WriteKind::from_apb_address(0x40035024);
+        let (kind, base) = WriteKind::from_apb_address(0x40036024);
         assert_eq!(kind, WriteKind::Set);
         assert_eq!(base, 0x40034024);
     }
