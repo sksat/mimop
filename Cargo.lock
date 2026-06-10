@@ -860,6 +860,7 @@ version = "0.1.0"
 dependencies = [
  "essiun-atmega328p",
  "essiun-core",
+ "ihex",
 ]
 
 [[package]]
