@@ -17,3 +17,7 @@ soc/rp2040/tests/firmware/*.elf
 /test-results/
 web/test-results/
 .claude/skills/perf-tune/perf-tune-workspace/
+
+# Claude Code local state (machine-specific permissions / agent worktrees)
+.claude/settings.json
+.claude/worktrees/

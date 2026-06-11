@@ -33,19 +33,28 @@ description: |
 2. perf record で計測データを取得（`--timeout` を十分大きくしてサンプル数を確保）:
    ```bash
    perf record -F 9999 -g --call-graph dwarf -o perf.data -- \
-     target/profiling/essiun run rp2040/tests/firmware/blink_simple.elf --timeout 50000
+     target/profiling/essiun run soc/rp2040/tests/firmware/blink_simple.elf --timeout 200000000
    ```
    - `-F 9999`: サンプリング周波数を高く設定
-   - `--timeout 50000` 以上を推奨（短すぎるとサンプル数が不足する）
-   - 最低100サンプル以上を目標にする
+   - **`--timeout` は仮想 tick 数**（壁時計 ms ではない）。2億 tick ≈ 数秒の実行
+     ≈ 4万サンプル。5万 tick では 3ms で終わってしまいサンプル不足になる
+   - 最低100サンプル以上を目標にする（dwarf コールグラフは ~8KB/サンプルなので
+     perf.data のサイズにも注意）
 
 3. **perf report でインライン関数を含むホットスポットを確認**:
    ```bash
    perf report --stdio --no-children --sort=dso,sym --percent-limit=1 -i perf.data
+   # ソース行レベルの帰属（インライン箇所の特定に最も有効）:
+   perf report --stdio --no-children --sort=dso,sym,srcline --percent-limit=0.8 -i perf.data
+   # 命令レベル（lea/store 連鎖・スピルの確認）:
+   perf annotate --stdio -i perf.data -s <symbol> | sort -rn | head -25
    ```
    LTO + codegen-units=1 により関数は `step_one` にインライン化されるが、
    perf report は DWARF 情報から `(inlined)` としてインライン元を正しく表示する。
    **注意**: `--sort=sym` だけだとインライン関数が見えない。`--sort=dso,sym` を使うこと。
+   **注意**: essiun-cli は `default = ["profile"]` でプロファイルカウンタが有効。
+   CLI の perf プロファイルには ~2-3% のカウンタオーバーヘッドが乗る
+   （criterion ベンチ・perf_regression テストには乗らない）。
 
 4. flamegraph を生成（オプション）:
    ```bash
@@ -68,9 +77,14 @@ description: |
 - ホットスポットを効果が大きい順にランク付けする
 - ユーザーに最適化候補を提示し、どれから着手するか確認する
 - 1つ選んだら、そのコードを読んで最適化方針を決める
-- **nice-friend に相談**: 方針を決めたら nice-friend skill で外部レビューを受ける。
+- **smart-friend に相談**: 方針を決めたら smart-friend skill で外部レビューを受ける。
   特にデータ構造変更や分岐追加を伴う最適化は、layout 感度やサイズ肥大化の
   リスクを事前に指摘してもらう
+- **上限測定実験**: 構造的コスト（構造体の構築、関数呼び出し等）が対象の場合、
+  本命リファクタの前に `#[inline(always)]` 等の1行実験で「そのコストが消えたら
+  何%出るか」の上限を測る。上限が小さければリファクタ自体を見送れる。
+  実験コードは採用せず必ずリバートする
+  （例: SystemBus 構築 — inline 実験 -8.9% → Peripherals 構造化で -6.5% を獲得）
 
 ### Phase 3: TDD で最適化
 
@@ -99,7 +113,12 @@ description: |
    - steps/sec と realtime 比を計算
 
 4. 改善が有意（5%以上）であれば、perf regression テストの閾値更新を検討する。
-   `rp2040/tests/perf_regression.rs` の `budget_ms()` や `min_steps_per_sec()` を調整。
+   `soc/rp2040/tests/perf_regression.rs` の `budget_ms()` や `min_steps_per_sec()` を調整。
+
+5. **board/CLI 層の最適化は SoC criterion ベンチに乗らない**ことに注意
+   （ベンチは `Rp2040System` を直接呼ぶ）。その場合は CLI wall-clock で計測する:
+   `git stash` で before を3回、戻して after を3回、
+   `target/profiling/essiun run ... --timeout 1000000000`（≈20秒）の中央値を比較。
 
 ### Phase 5: リバート判断
 
@@ -201,8 +220,8 @@ web/bench_browser.sh
 | ファイル | 用途 |
 |---|---|
 | `Cargo.toml` | `[profile.profiling]` 定義 |
-| `rp2040/benches/step.rs` | criterion ベンチマーク |
-| `rp2040/tests/perf_regression.rs` | パフォーマンス回帰テスト |
+| `soc/rp2040/benches/step.rs` | criterion ベンチマーク |
+| `soc/rp2040/tests/perf_regression.rs` | パフォーマンス回帰テスト |
 | `web/bindings/build-wasm.sh` | WASM ビルドスクリプト |
 | `web/bindings/bench_wasm.mjs` | WASM ベンチマーク (Node.js) |
 | `web/bench_browser.sh` | ブラウザベンチマーク (Playwright) |
@@ -234,6 +253,13 @@ web/bench_browser.sh
 | CPU1 snapshot conditional | ~14 | ~0% (single-core ベンチには効果なし) |
 | **is_pc_modifying 除去** | **~13** | **-5〜10%** |
 
+2026-06-12 セッション（別マシン、baseline 21.4ns）:
+
+| 最適化 | step_one (ns) | 効果 |
+|---|---|---|
+| board run_until no-circuit fast path | 21.4 (SoCベンチ対象外) | CLI wall-clock -5.1% |
+| **SystemBus/DmaBus periph/effects グループ化 (19→8, 11→4 fields)** | **~20.0** | **-6.5%** (inline 上限実験 -8.9% の7割を獲得) |
+
 ### 失敗した最適化と教訓
 
 効果がなかった・逆効果だった最適化は、同じ轍を踏まないために記録する。
@@ -254,8 +280,12 @@ LTO + codegen-units=1 環境では、`step_one` へのコード追加（分岐�
 
 1. **コードを減らす方向の最適化を優先する**: 二重 dispatch 除去、不要な match arm 削除など。
    コード量が減ればレイアウト感度は改善方向に働く
-2. **データ構造のサイズを変えない**: 構造体サイズの増加はキャッシュ効率を直接悪化させる。
+2. **参照のグループ化も「コードを減らす」方向**: 毎ステップ構築されるバス view
+   （SystemBus/DmaBus）のフィールド数は、そのまま構築時の lea+store 命令数になる
+   （アウトオブライン関数に `&mut` で渡る構造体は SROA で消えない）。
+   個別の `&mut` をサブ構造体1本にまとめると構築コストが直接減る
+3. **データ構造のサイズを変えない**: 構造体サイズの増加はキャッシュ効率を直接悪化させる。
    フィールド追加は必ずサイズ影響を確認する
-3. **分岐追加は最後の手段**: `if guard { fast_path } else { slow_path }` パターンは
+4. **分岐追加は最後の手段**: `if guard { fast_path } else { slow_path }` パターンは
    アルゴリズム的には正しくても、layout shift で効果が相殺されることが多い
-4. **変更は必ず criterion で検証し、悪化したら即リバート**
+5. **変更は必ず criterion で検証し、悪化したら即リバート**
