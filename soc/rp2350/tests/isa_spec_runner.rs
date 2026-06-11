@@ -452,6 +452,11 @@ spec_runner_tests! {
     orn_imm_w_rot: ORN_IMM_W_ROT, cases: 512;
     orns_imm_w_rot: ORNS_IMM_W_ROT, cases: 512;
     ldrb_literal_w: LDRB_LITERAL_W, cases: 512;
+    ldr_literal_neg_w: LDR_LITERAL_NEG_W, cases: 512;
+    ldrb_literal_neg_w: LDRB_LITERAL_NEG_W, cases: 512;
+    ldrh_literal_neg_w: LDRH_LITERAL_NEG_W, cases: 512;
+    ldrsb_literal_neg_w: LDRSB_LITERAL_NEG_W, cases: 512;
+    ldrsh_literal_neg_w: LDRSH_LITERAL_NEG_W, cases: 512;
     ldrh_literal_w: LDRH_LITERAL_W, cases: 512;
     ldrsb_literal_w: LDRSB_LITERAL_W, cases: 512;
     ldrsh_literal_w: LDRSH_LITERAL_W, cases: 512;

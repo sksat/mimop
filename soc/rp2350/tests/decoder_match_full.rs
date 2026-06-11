@@ -432,7 +432,7 @@ fn match_word_agrees_with_decoder_on_thumb32() {
         (InsnKind::Sbfx, 998400), // [2a/b] Rd/Rn SP/PC (perm) + lsb/width edges (LR widened) — SBFX
         (InsnKind::LoadStoreImm, 2461696), // [2]: SP/PC only (LR-domain widen applied to T3/T4-neg/LDRT/STRT families)
         (InsnKind::LoadStoreReg, 112640),  // [3] selector: unspecced ld/st reg sub-forms
-        (InsnKind::LoadStoreLiteral, 327680), // [2]+[3]: literal imm domains widened + LR-domain widen applied; remaining = SP/PC + U=0 forms (unauthored)
+        (InsnKind::LoadStoreLiteral, 41520), // [2a] only: U=0 family authored (LDR{,B,H,SB,SH}_LITERAL_NEG_W). Residual = Rt=SP 40,960 + imm12<8 self-read exclusion 560 (annotated ImmediateRangeNarrowing) — fully accounted
         (InsnKind::PreloadHint, 155648), // [3] selector: PLD/PLI variants beyond PLD_IMM/PLI_IMM
     ];
     let actual: Vec<(InsnKind, usize)> = by_kind.iter().map(|(k, v)| (*k, *v)).collect();

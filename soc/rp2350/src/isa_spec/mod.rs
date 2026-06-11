@@ -368,6 +368,25 @@ macro_rules! thumb16_spec {
 }
 pub(super) use thumb16_spec;
 
+/// Thumb-32 sibling of [`thumb16_spec!`]: same fold, `width: 4`.
+macro_rules! thumb32_spec {
+    ($name:ident, $display:expr, $base:expr, $fields:ident, $operands:ident, $setup:ident, $properties:ident) => {
+        pub const $name: InstructionSpec<CpuState> = InstructionSpec {
+            name: $display,
+            encoding: Encoding {
+                base: $base,
+                width: 4,
+                operand_fields: $fields,
+            },
+            operands: $operands,
+            setup: $setup,
+            execute: execute_thumb16,
+            properties: $properties,
+        };
+    };
+}
+pub(super) use thumb32_spec;
+
 /// Matcher wiring for this family. Co-located with the spec consts so a
 /// new spec without a `MatchEntry` is visible in the same diff (S-D1;
 /// a missing wiring once hid a 2.06M-word decoder-only gap).

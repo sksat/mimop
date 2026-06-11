@@ -3099,10 +3099,333 @@ pub const STRHT: InstructionSpec<CpuState> = InstructionSpec {
     properties: STRH_NEG_W_PROPERTIES,
 };
 
+// ===========================================================================
+// LDR/LDRB/LDRH/LDRSB/LDRSH_LITERAL_NEG_W — U=0 (negative offset) literal
+//
+// The Rn=15, U=0 cases of decode_load_store_single: effective address is
+// Align(PC,4) − imm12. hw1 bases are the U=1 literal bases with bit7 (U)
+// cleared:
+//
+//   LDR   (S=0, size=10): hw1 = 0xF85F   LDRB  (S=0, size=00): 0xF81F
+//   LDRH  (S=0, size=01): hw1 = 0xF83F   LDRSB (S=1, size=00): 0xF91F
+//   LDRSH (S=1, size=01): hw1 = 0xF93F
+//
+// # Runner geometry: PC relocation
+//
+// The runner places the instruction at the RAM-window base with PC on it,
+// so a *negative* PC-relative offset would underflow the MockBus window.
+// Setup therefore relocates: it copies the 4 instruction bytes the runner
+// wrote at the window base up to base + 0x2000 and points PC there, which
+// keeps Align(PC,4) − imm12 inside the window for the whole imm12 domain.
+//
+// # imm12 domain starts at 8 (annotated)
+//
+// For imm12 in 1..8 the loaded bytes overlap the instruction's own
+// encoding (a real architectural self-read!), so setup's seeded memory
+// value would corrupt the instruction before fetch. Those 8 imm values
+// are excluded from the domain and accounted via
+// `ImmediateRangeNarrowing` on the MatchEntry.
+// ===========================================================================
+
+const LIT_NEG_W_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rt",
+        bits: &[BitRange { lsb: 28, width: 4 }],
+    },
+    OperandField {
+        name: "imm12",
+        bits: &[BitRange { lsb: 16, width: 12 }],
+    },
+];
+
+/// Copy the instruction the runner placed at the window base up to
+/// base + 0x2000 and point PC there (see the family comment). Returns
+/// the new `literal_base_pc()` for address computation.
+fn relocate_pc_for_negative_literal(state: &mut CpuState, bus: &mut MockBus) -> u32 {
+    let old_pc = state.reg.pc;
+    let new_pc = old_pc.wrapping_add(0x2000);
+    for i in 0..4u32 {
+        let b = bus
+            .read8(&(), old_pc.wrapping_add(i))
+            .expect("relocate: read instruction byte");
+        bus.write8(&(), new_pc.wrapping_add(i), b)
+            .expect("relocate: write instruction byte");
+    }
+    state.reg.pc = new_pc;
+    state.reg.literal_base_pc()
+}
+
+fn setup_ldr_literal_neg_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let imm12 = ops[1] as u32;
+    let init_mem = ops[2] as u32;
+    let base = relocate_pc_for_negative_literal(state, bus);
+    let addr = base.wrapping_sub(imm12);
+    for (i, b) in init_mem.to_le_bytes().iter().enumerate() {
+        bus.write8(&(), addr.wrapping_add(i as u32), *b)
+            .expect("setup_ldr_literal_neg_w: MockBus write8 must succeed");
+    }
+}
+
+fn setup_ldrb_literal_neg_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let imm12 = ops[1] as u32;
+    let init_mem = ops[2] as u8;
+    let base = relocate_pc_for_negative_literal(state, bus);
+    bus.write8(&(), base.wrapping_sub(imm12), init_mem)
+        .expect("setup_ldrb_literal_neg_w: MockBus write8 must succeed");
+}
+
+fn setup_ldrh_literal_neg_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
+    let imm12 = ops[1] as u32;
+    let init_mem = ops[2] as u16;
+    let base = relocate_pc_for_negative_literal(state, bus);
+    let addr = base.wrapping_sub(imm12);
+    for (i, b) in init_mem.to_le_bytes().iter().enumerate() {
+        bus.write8(&(), addr.wrapping_add(i as u32), *b)
+            .expect("setup_ldrh_literal_neg_w: MockBus write8 must succeed");
+    }
+}
+
+fn prop_ldr_literal_neg_w_result(
+    _pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as u8;
+    let init_mem = ops[2] as u32;
+    if post.reg.read_reg(rt) == init_mem {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDR.W literal Rt != memory_word[Align(PC,4) - imm12]",
+        ))
+    }
+}
+
+fn prop_ldrb_literal_neg_w_result(
+    _pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as u8;
+    let init_mem = ops[2] as u32; // zero-extended u8
+    if post.reg.read_reg(rt) == init_mem {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDRB.W literal Rt != zero_extend(memory_byte[Align(PC,4) - imm12])",
+        ))
+    }
+}
+
+fn prop_ldrh_literal_neg_w_result(
+    _pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as u8;
+    let init_mem = ops[2] as u32; // zero-extended u16
+    if post.reg.read_reg(rt) == init_mem {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDRH.W literal Rt != zero_extend(memory_half[Align(PC,4) - imm12])",
+        ))
+    }
+}
+
+fn prop_ldrsb_literal_neg_w_result(
+    _pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as u8;
+    let expected = ops[2] as u8 as i8 as i32 as u32;
+    if post.reg.read_reg(rt) == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDRSB.W literal Rt != sign_extend(memory_byte[Align(PC,4) - imm12])",
+        ))
+    }
+}
+
+fn prop_ldrsh_literal_neg_w_result(
+    _pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rt = ops[0] as u8;
+    let expected = ops[2] as u16 as i16 as i32 as u32;
+    if post.reg.read_reg(rt) == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "LDRSH.W literal Rt != sign_extend(memory_half[Align(PC,4) - imm12])",
+        ))
+    }
+}
+
+macro_rules! lit_neg_properties {
+    ($name:ident, $display:expr, $result_prop:ident) => {
+        const $name: &[Property<CpuState>] = &[
+            Property {
+                name: $display,
+                check: PropertyCheck::Custom($result_prop),
+            },
+            Property {
+                name: "N unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_N),
+            },
+            Property {
+                name: "Z unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_Z),
+            },
+            Property {
+                name: "C unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_C),
+            },
+            Property {
+                name: "V unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_V),
+            },
+            Property {
+                name: "PC advances by 4",
+                check: PropertyCheck::PcAdvanceBytes(4),
+            },
+        ];
+    };
+}
+
+lit_neg_properties!(
+    LDR_LITERAL_NEG_W_PROPERTIES,
+    "Rt == memory_word[Align(PC, 4) - imm12]",
+    prop_ldr_literal_neg_w_result
+);
+lit_neg_properties!(
+    LDRB_LITERAL_NEG_W_PROPERTIES,
+    "Rt == zero_extend(memory_byte[Align(PC, 4) - imm12])",
+    prop_ldrb_literal_neg_w_result
+);
+lit_neg_properties!(
+    LDRH_LITERAL_NEG_W_PROPERTIES,
+    "Rt == zero_extend(memory_half[Align(PC, 4) - imm12])",
+    prop_ldrh_literal_neg_w_result
+);
+lit_neg_properties!(
+    LDRSB_LITERAL_NEG_W_PROPERTIES,
+    "Rt == sign_extend(memory_byte[Align(PC, 4) - imm12])",
+    prop_ldrsb_literal_neg_w_result
+);
+lit_neg_properties!(
+    LDRSH_LITERAL_NEG_W_PROPERTIES,
+    "Rt == sign_extend(memory_half[Align(PC, 4) - imm12])",
+    prop_ldrsh_literal_neg_w_result
+);
+
+macro_rules! lit_neg_operands {
+    ($name:ident, $init_name:literal, $init_max:expr) => {
+        const $name: &[OperandDef] = &[
+            OperandDef {
+                name: "Rt",
+                kind: T32_REG_NO_SP,
+            },
+            // min 8: smaller offsets self-read the instruction encoding
+            // (see family comment); accounted via ImmediateRangeNarrowing.
+            OperandDef {
+                name: "imm12",
+                kind: OperandKind::Immediate { min: 8, max: 4095 },
+            },
+            OperandDef {
+                name: $init_name,
+                kind: OperandKind::Immediate {
+                    min: 0,
+                    max: $init_max,
+                },
+            },
+        ];
+    };
+}
+
+lit_neg_operands!(
+    LDR_LITERAL_NEG_W_OPERANDS,
+    "init_mem_value",
+    u32::MAX as u64
+);
+lit_neg_operands!(LDRB_LITERAL_NEG_W_OPERANDS, "init_mem_byte", 255);
+lit_neg_operands!(LDRH_LITERAL_NEG_W_OPERANDS, "init_mem_half", 65535);
+lit_neg_operands!(LDRSB_LITERAL_NEG_W_OPERANDS, "init_mem_byte", 255);
+lit_neg_operands!(LDRSH_LITERAL_NEG_W_OPERANDS, "init_mem_half", 65535);
+
+thumb32_spec!(
+    LDR_LITERAL_NEG_W,
+    "LDR.W Rt, [PC, #-imm12] (Thumb-32, T2 literal)",
+    0x0000_F85F,
+    LIT_NEG_W_FIELDS,
+    LDR_LITERAL_NEG_W_OPERANDS,
+    setup_ldr_literal_neg_w,
+    LDR_LITERAL_NEG_W_PROPERTIES
+);
+thumb32_spec!(
+    LDRB_LITERAL_NEG_W,
+    "LDRB.W Rt, [PC, #-imm12] (Thumb-32, T1 literal, zero-extend byte)",
+    0x0000_F81F,
+    LIT_NEG_W_FIELDS,
+    LDRB_LITERAL_NEG_W_OPERANDS,
+    setup_ldrb_literal_neg_w,
+    LDRB_LITERAL_NEG_W_PROPERTIES
+);
+thumb32_spec!(
+    LDRH_LITERAL_NEG_W,
+    "LDRH.W Rt, [PC, #-imm12] (Thumb-32, T1 literal, zero-extend half)",
+    0x0000_F83F,
+    LIT_NEG_W_FIELDS,
+    LDRH_LITERAL_NEG_W_OPERANDS,
+    setup_ldrh_literal_neg_w,
+    LDRH_LITERAL_NEG_W_PROPERTIES
+);
+thumb32_spec!(
+    LDRSB_LITERAL_NEG_W,
+    "LDRSB.W Rt, [PC, #-imm12] (Thumb-32, T1 literal, sign-extend byte)",
+    0x0000_F91F,
+    LIT_NEG_W_FIELDS,
+    LDRSB_LITERAL_NEG_W_OPERANDS,
+    setup_ldrb_literal_neg_w,
+    LDRSB_LITERAL_NEG_W_PROPERTIES
+);
+thumb32_spec!(
+    LDRSH_LITERAL_NEG_W,
+    "LDRSH.W Rt, [PC, #-imm12] (Thumb-32, T1 literal, sign-extend half)",
+    0x0000_F93F,
+    LIT_NEG_W_FIELDS,
+    LDRSH_LITERAL_NEG_W_OPERANDS,
+    setup_ldrh_literal_neg_w,
+    LDRSH_LITERAL_NEG_W_PROPERTIES
+);
+
 /// Matcher wiring for this family. Co-located with the spec consts so a
 /// new spec without a `MatchEntry` is visible in the same diff (S-D1;
 /// a missing wiring once hid a 2.06M-word decoder-only gap).
 pub const THUMB32_LOAD_STORE_IMM_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
+    match_entry_annotated(
+        &LDR_LITERAL_NEG_W,
+        &[CoverageGapReason::ImmediateRangeNarrowing { operand: "imm12" }],
+    ),
+    match_entry_annotated(
+        &LDRB_LITERAL_NEG_W,
+        &[CoverageGapReason::ImmediateRangeNarrowing { operand: "imm12" }],
+    ),
+    match_entry_annotated(
+        &LDRH_LITERAL_NEG_W,
+        &[CoverageGapReason::ImmediateRangeNarrowing { operand: "imm12" }],
+    ),
+    match_entry_annotated(
+        &LDRSB_LITERAL_NEG_W,
+        &[CoverageGapReason::ImmediateRangeNarrowing { operand: "imm12" }],
+    ),
+    match_entry_annotated(
+        &LDRSH_LITERAL_NEG_W,
+        &[CoverageGapReason::ImmediateRangeNarrowing { operand: "imm12" }],
+    ),
     match_entry(&LDR_W),
     match_entry(&STR_W),
     match_entry(&LDRB_W),
