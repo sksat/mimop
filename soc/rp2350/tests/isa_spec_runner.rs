@@ -228,6 +228,13 @@ spec_runner_tests! {
     tst_w: TST_W, cases: 512;
     teq_w: TEQ_W, cases: 512;
     pli_imm: PLI_IMM, cases: 256;
+    pld_lit: PLD_LIT, cases: 256;
+    pli_lit: PLI_LIT, cases: 256;
+    pld_neg: PLD_NEG, cases: 256;
+    pli_neg: PLI_NEG, cases: 256;
+    pld_reg: PLD_REG, cases: 256;
+    pli_reg: PLI_REG, cases: 256;
+    preload_reserved: PRELOAD_RESERVED, cases: 256;
     mov_imm_w: MOV_IMM_W, cases: 512;
     mvn_imm_w: MVN_IMM_W, cases: 512;
     and_imm_w: AND_IMM_W, cases: 512;

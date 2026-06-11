@@ -493,6 +493,201 @@ pub const PLI_IMM: InstructionSpec<CpuState> = InstructionSpec {
     properties: PLI_PROPERTIES,
 };
 
+// ===========================================================================
+// PreloadHint: remaining real forms + permissive residual (S-2 closure)
+//
+// The decoder routes every `Rt=15, L=1, size=00` load/store-single word to
+// DecodedInsn::PreloadHint (executor: architectural no-op). Beyond the T3
+// positive-imm12 forms above, the real encodings in that space are:
+//
+//   literal  (Rn=15): hw1 = 1111 1000 U001 1111, hw2 = 1111 imm12
+//   neg-imm8 (T2):    hw1 = 1111 100S 0001 Rn,   hw2 = 1111 1100 imm8
+//   register (T1):    hw1 = 1111 100S 0001 Rn,   hw2 = 1111 0000 00ii Rm
+//
+// Everything else in the U=0 half is unallocated hint space the decoder
+// accepts permissively; PRELOAD_RESERVED claims it with a guard excluding
+// the real-form hw2 patterns (NOP_RESERVED precedent). After this family
+// the only PreloadHint gap left is Rm=PC on the register form (60 words
+// per spec, annotated RegisterDomainNarrowing).
+// ===========================================================================
+
+const PLD_LIT_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "U",
+        bits: &[BitRange { lsb: 7, width: 1 }],
+    },
+    OperandField {
+        name: "imm12",
+        bits: &[BitRange { lsb: 16, width: 12 }],
+    },
+];
+
+const PLD_LIT_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "U",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+    OperandDef {
+        name: "imm12",
+        kind: OperandKind::Immediate { min: 0, max: 0xFFF },
+    },
+];
+
+thumb32_spec!(
+    PLD_LIT,
+    "PLD [PC, #+/-imm12] (Thumb-2, literal)",
+    0xF000_F81F,
+    PLD_LIT_FIELDS,
+    PLD_LIT_OPERANDS,
+    setup_pld,
+    PLD_PROPERTIES
+);
+thumb32_spec!(
+    PLI_LIT,
+    "PLI [PC, #+/-imm12] (Thumb-2, literal)",
+    0xF000_F91F,
+    PLD_LIT_FIELDS,
+    PLD_LIT_OPERANDS,
+    setup_pld,
+    PLI_PROPERTIES
+);
+
+const PLD_NEG_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "imm8",
+        bits: &[BitRange { lsb: 16, width: 8 }],
+    },
+];
+
+const PLD_NEG_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 14 },
+    },
+    OperandDef {
+        name: "imm8",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+thumb32_spec!(
+    PLD_NEG,
+    "PLD [Rn, #-imm8] (Thumb-2, T2)",
+    0xFC00_F810,
+    PLD_NEG_FIELDS,
+    PLD_NEG_OPERANDS,
+    setup_pld,
+    PLD_PROPERTIES
+);
+thumb32_spec!(
+    PLI_NEG,
+    "PLI [Rn, #-imm8] (Thumb-2, T2)",
+    0xFC00_F910,
+    PLD_NEG_FIELDS,
+    PLD_NEG_OPERANDS,
+    setup_pld,
+    PLI_PROPERTIES
+);
+
+const PLD_REG_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "imm2",
+        bits: &[BitRange { lsb: 20, width: 2 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 16, width: 4 }],
+    },
+];
+
+const PLD_REG_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 14 },
+    },
+    OperandDef {
+        name: "imm2",
+        kind: OperandKind::Immediate { min: 0, max: 3 },
+    },
+    OperandDef {
+        // Rm=15 (PC offset register) is UNPREDICTABLE — excluded and
+        // annotated RegisterDomainNarrowing on the MatchEntry.
+        name: "Rm",
+        kind: OperandKind::Register { max: 14 },
+    },
+];
+
+thumb32_spec!(
+    PLD_REG,
+    "PLD [Rn, Rm, LSL #imm2] (Thumb-2, T1 register)",
+    0xF000_F810,
+    PLD_REG_FIELDS,
+    PLD_REG_OPERANDS,
+    setup_pld,
+    PLD_PROPERTIES
+);
+thumb32_spec!(
+    PLI_REG,
+    "PLI [Rn, Rm, LSL #imm2] (Thumb-2, T1 register)",
+    0xF000_F910,
+    PLD_REG_FIELDS,
+    PLD_REG_OPERANDS,
+    setup_pld,
+    PLI_PROPERTIES
+);
+
+// --- permissive residual: unallocated hint space in the U=0 half ---
+
+const PRELOAD_RESERVED_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "S",
+        bits: &[BitRange { lsb: 8, width: 1 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "hw2_low",
+        bits: &[BitRange { lsb: 16, width: 12 }],
+    },
+];
+
+const PRELOAD_RESERVED_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "S",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 14 },
+    },
+    OperandDef {
+        name: "hw2_low",
+        kind: OperandKind::Immediate { min: 0, max: 0xFFF },
+    },
+];
+
+pub const PRELOAD_RESERVED_OP_HW2: usize = 2;
+
+thumb32_spec!(
+    PRELOAD_RESERVED,
+    "PLD/PLI unallocated hint space (U=0 residual, executes as NOP)",
+    0xF000_F810,
+    PRELOAD_RESERVED_FIELDS,
+    PRELOAD_RESERVED_OPERANDS,
+    setup_pld,
+    PLD_PROPERTIES
+);
+
 /// Matcher wiring for this family. Co-located with the spec consts so a
 /// new spec without a `MatchEntry` is visible in the same diff (S-D1;
 /// a missing wiring once hid a 2.06M-word decoder-only gap).
@@ -501,4 +696,23 @@ pub const THUMB32_BRANCH_HINT_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
     match_entry(&B_COND_W),
     match_entry(&PLD_IMM),
     match_entry(&PLI_IMM),
+    match_entry(&PLD_LIT),
+    match_entry(&PLI_LIT),
+    match_entry(&PLD_NEG),
+    match_entry(&PLI_NEG),
+    match_entry_annotated(
+        &PLD_REG,
+        &[CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" }],
+    ),
+    match_entry_annotated(
+        &PLI_REG,
+        &[CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" }],
+    ),
+    // Guard: exclude the real-form hw2 patterns (neg-imm8 block 0xCxx and
+    // the register block 0b000000_ii_mmmm) so the catch-all stays disjoint
+    // from PLD/PLI_NEG and PLD/PLI_REG.
+    match_entry_with_guard(&PRELOAD_RESERVED, |ops: &[u64]| {
+        let hw2 = ops[PRELOAD_RESERVED_OP_HW2];
+        (hw2 >> 8) & 0xF != 0b1100 && (hw2 >> 6) & 0x3F != 0
+    }),
 ];
