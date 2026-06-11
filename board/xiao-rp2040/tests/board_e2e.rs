@@ -241,7 +241,7 @@ fn xiao_external_gpio_input() {
     sys.soc_mut().write_io_bank0(0x40014004, 5); // GPIO0_CTRL = SIO
     sys.step_one();
 
-    let input = sys.soc().sio.gpio.input();
+    let input = sys.soc().periph.sio.gpio.input();
     assert!(
         input & (1 << 0) != 0,
         "external GPIO bit 0 should be visible"

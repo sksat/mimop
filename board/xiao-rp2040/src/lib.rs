@@ -365,8 +365,8 @@ impl essiun_core::board::BoardSystem for XiaoRp2040System {
 
     fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
         match index {
-            0 => self.system.uart0.drain_tx(),
-            1 => self.system.uart1.drain_tx(),
+            0 => self.system.periph.uart0.drain_tx(),
+            1 => self.system.periph.uart1.drain_tx(),
             _ => Vec::new(),
         }
     }
@@ -413,8 +413,8 @@ impl essiun_core::board::BoardSystem for XiaoRp2040System {
 impl essiun_core::board::BoardControl for XiaoRp2040System {
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
         match index {
-            0 => self.system.uart0.inject_rx(byte),
-            1 => self.system.uart1.inject_rx(byte),
+            0 => self.system.periph.uart0.inject_rx(byte),
+            1 => self.system.periph.uart1.inject_rx(byte),
             _ => {}
         }
     }

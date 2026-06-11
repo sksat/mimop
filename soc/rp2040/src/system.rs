@@ -25,6 +25,43 @@ struct BootParams {
     vtor: u32,
 }
 
+/// MMIO peripherals grouped behind a single struct so the per-step bus
+/// views (`SystemBus`, `DmaBus`) borrow ONE `&mut Peripherals` instead of
+/// ~10 individual references. This halves the pointer stores when the view
+/// is materialized in `step_cpu` (hot path; see perf notes in git history).
+///
+/// `DmaController` deliberately stays OUT of this struct: DMA is both a
+/// peripheral and a bus master, so `step_dma` must borrow `&mut dma`
+/// disjointly from the `DmaBus` view that borrows `&mut Peripherals`.
+pub struct Peripherals {
+    pub sio: Sio,
+    pub timer: Timer,
+    pub uart0: Uart,
+    pub uart1: Uart,
+    pub pio0: PioBlock,
+    pub pio1: PioBlock,
+    pub io_bank0: IoBank0,
+    pub stubs: Vec<StubPeripheral>,
+    pub clocks: ClocksStub,
+}
+
+/// Side effects of one subsystem step, propagated from the bus views back
+/// to the step loop. Grouped behind a single `&mut` for the same
+/// construction-cost reason as [`Peripherals`].
+#[derive(Default)]
+struct StepEffects {
+    /// Dirty flag for GPIO output resolution. Set when SIO/PIO/IO_BANK0
+    /// writes may have changed GPIO output or FUNCSEL configuration.
+    /// When false, `resolve_gpio()` is skipped in `step_one()`.
+    gpio_dirty: bool,
+    /// Set when a write to code memory (SRAM) succeeds, signaling decode
+    /// cache invalidation. Reset at the start of each `step_cpu`.
+    code_written: bool,
+    /// SIO FIFO write event target core, for boot protocol / inter-core
+    /// signaling. Reset at the start of each `step_cpu`.
+    sio_fifo_event: Option<u32>,
+}
+
 /// Top-level RP2040 system emulator.
 ///
 /// Owns all subsystems and coordinates scheduling using `find_earliest_due`
@@ -33,16 +70,8 @@ pub struct Rp2040System {
     pub core0: Core,
     pub core1: Core,
     pub bus: ArbitratedBus,
-    pub sio: Sio,
-    pub timer: Timer,
-    pub uart0: Uart,
-    pub uart1: Uart,
-    pub pio0: PioBlock,
-    pub pio1: PioBlock,
+    pub periph: Peripherals,
     pub dma: DmaController,
-    pub io_bank0: IoBank0,
-    pub stubs: Vec<StubPeripheral>,
-    pub clocks: ClocksStub,
     pub current_tick: Tick,
     /// Resolved physical GPIO pin state after merging all output sources
     /// (SIO, PIO0, PIO1) based on IO_BANK0 FUNCSEL per pin.
@@ -60,10 +89,8 @@ pub struct Rp2040System {
     /// Separate from external_gpio_input (test/CLI) and board_gpio_input (fixed wiring).
     /// All three layers are OR-merged in resolve_gpio().
     circuit_gpio_input: u32,
-    /// Dirty flag for GPIO output resolution. Set when SIO/PIO/IO_BANK0
-    /// writes may have changed GPIO output or FUNCSEL configuration.
-    /// When false, `resolve_gpio()` is skipped in `step_one()`.
-    gpio_dirty: bool,
+    /// Per-step bus side effects (GPIO dirty, code written, FIFO events).
+    effects: StepEffects,
     halted: bool,
     /// Reason for halt, if any. Useful for debugging E2E test failures.
     halt_reason: Option<String>,
@@ -103,23 +130,28 @@ impl Rp2040System {
             core0: Core::new(true),  // Core 0 starts running
             core1: Core::new(false), // Core 1 starts stopped
             bus: ArbitratedBus::new(),
-            sio: Sio::new(),
-            timer: Timer::new(),
-            uart0: Uart::new(),
-            uart1: Uart::new(),
-            pio0: PioBlock::new(),
-            pio1: PioBlock::new(),
+            periph: Peripherals {
+                sio: Sio::new(),
+                timer: Timer::new(),
+                uart0: Uart::new(),
+                uart1: Uart::new(),
+                pio0: PioBlock::new(),
+                pio1: PioBlock::new(),
+                io_bank0: IoBank0::new(0x40014000, 30),
+                stubs: crate::stubs::create_all_stubs(),
+                clocks: ClocksStub::new(),
+            },
             dma: DmaController::new(),
-            io_bank0: IoBank0::new(0x40014000, 30),
-            stubs: crate::stubs::create_all_stubs(),
-            clocks: ClocksStub::new(),
             current_tick: Tick::ZERO,
             resolved_gpio: GpioState::new(),
             external_gpio_input: 0,
             board_gpio_input: 0,
             profile: ProfileCounters::new(),
             circuit_gpio_input: 0,
-            gpio_dirty: true,
+            effects: StepEffects {
+                gpio_dirty: true,
+                ..StepEffects::default()
+            },
             halted: false,
             halt_reason: None,
             boot_protocol: Core1BootProtocol::new(),
@@ -217,22 +249,22 @@ impl Rp2040System {
         }
 
         // PIO0
-        if self.pio0.next_due() == Some(current_tick) {
+        if self.periph.pio0.next_due() == Some(current_tick) {
             let gpio_in = self.gpio_pin_level();
-            self.pio0.step(current_tick, gpio_in);
-            self.gpio_dirty = true;
+            self.periph.pio0.step(current_tick, gpio_in);
+            self.effects.gpio_dirty = true;
         }
 
         // PIO1
-        if self.pio1.next_due() == Some(current_tick) {
+        if self.periph.pio1.next_due() == Some(current_tick) {
             let gpio_in = self.gpio_pin_level();
-            self.pio1.step(current_tick, gpio_in);
-            self.gpio_dirty = true;
+            self.periph.pio1.step(current_tick, gpio_in);
+            self.effects.gpio_dirty = true;
         }
 
         // Timer
-        if self.timer.next_due(current_tick) == Some(current_tick) {
-            self.timer.step(current_tick);
+        if self.periph.timer.next_due(current_tick) == Some(current_tick) {
+            self.periph.timer.step(current_tick);
         }
 
         // Post-step settle: runs once after all same-tick subsystems
@@ -240,19 +272,19 @@ impl Rp2040System {
         //
         // 1. Re-step timer to catch alarms armed by CPU this tick.
         //    Skipped when no alarm is armed (timer.step is a no-op anyway).
-        if self.timer.has_armed_alarms() {
-            self.timer.step(self.current_tick);
+        if self.periph.timer.has_armed_alarms() {
+            self.periph.timer.step(self.current_tick);
             self.profile.inc_timer_settles();
         }
         // 2. Merge GPIO outputs from all sources, then propagate resolved
         //    pin levels back to SIO GPIO_IN so firmware reads see the
         //    same resolved state that PIO sees.
         //    Skipped when no SIO/PIO/IO_BANK0 write occurred this step.
-        if self.gpio_dirty {
+        if self.effects.gpio_dirty {
             self.resolve_gpio();
             let pin_levels = self.gpio_pin_level();
-            self.sio.gpio.set_input(pin_levels);
-            self.gpio_dirty = false;
+            self.periph.sio.gpio.set_input(pin_levels);
+            self.effects.gpio_dirty = false;
         }
         // 3. Disable bank contention for the settle phase. Exception stacking
         //    writes must not be suppressed — contention during exception entry
@@ -324,28 +356,18 @@ impl Rp2040System {
             self.core1.as_parts_mut()
         };
 
-        let mut code_written = false;
-        let mut sio_fifo_event: Option<u32> = None;
+        self.effects.code_written = false;
+        self.effects.sio_fifo_event = None;
         let result = {
             let mut sys_bus = SystemBus {
                 bus: &mut self.bus,
                 nvic,
                 core_id: core_id as u32,
-                sio: &mut self.sio,
-                timer: &mut self.timer,
-                uart0: &mut self.uart0,
-                uart1: &mut self.uart1,
-                pio0: &mut self.pio0,
-                pio1: &mut self.pio1,
+                periph: &mut self.periph,
                 dma: &mut self.dma,
-                io_bank0: &mut self.io_bank0,
-                stubs: &mut self.stubs,
-                clocks: &mut self.clocks,
                 current_tick: self.current_tick,
                 profile: &mut self.profile,
-                gpio_dirty: &mut self.gpio_dirty,
-                code_written: &mut code_written,
-                sio_fifo_event: &mut sio_fifo_event,
+                effects: &mut self.effects,
             };
             let pc = cpu.pc;
             if let Some((insn, width)) = decode_cache.lookup(pc) {
@@ -391,7 +413,7 @@ impl Rp2040System {
             // code_written tracks writes to SRAM code regions. If the stalled
             // instruction wrote to code memory on a non-contended bank, those
             // writes persist, so caches must still be invalidated.
-            if code_written {
+            if self.effects.code_written {
                 self.core0.invalidate_decode_cache();
                 self.core1.invalidate_decode_cache();
             }
@@ -399,7 +421,7 @@ impl Rp2040System {
         }
 
         // Invalidate BOTH decode caches if code memory was written
-        if code_written {
+        if self.effects.code_written {
             self.core0.invalidate_decode_cache();
             self.core1.invalidate_decode_cache();
         }
@@ -500,7 +522,7 @@ impl Rp2040System {
         }
 
         // FIFO WR triggers SEV-like event on receiving core
-        if let Some(target) = sio_fifo_event {
+        if let Some(target) = self.effects.sio_fifo_event {
             self.handle_fifo_event(target);
         }
 
@@ -604,42 +626,42 @@ impl Rp2040System {
 
         // PIO0 TX not full (bits 0-3)
         for sm in 0..4 {
-            if !self.pio0.fifo[sm].tx_full() {
+            if !self.periph.pio0.fifo[sm].tx_full() {
                 dreq |= 1 << sm;
             }
         }
         // PIO0 RX not empty (bits 4-7)
         for sm in 0..4 {
-            if !self.pio0.fifo[sm].rx_empty() {
+            if !self.periph.pio0.fifo[sm].rx_empty() {
                 dreq |= 1 << (4 + sm);
             }
         }
         // PIO1 TX not full (bits 8-11)
         for sm in 0..4 {
-            if !self.pio1.fifo[sm].tx_full() {
+            if !self.periph.pio1.fifo[sm].tx_full() {
                 dreq |= 1 << (8 + sm);
             }
         }
         // PIO1 RX not empty (bits 12-15)
         for sm in 0..4 {
-            if !self.pio1.fifo[sm].rx_empty() {
+            if !self.periph.pio1.fifo[sm].rx_empty() {
                 dreq |= 1 << (12 + sm);
             }
         }
         // UART0 TX (bit 20) — ready when FIFO has space
-        if self.uart0.tx_space_available() {
+        if self.periph.uart0.tx_space_available() {
             dreq |= 1 << 20;
         }
         // UART0 RX (bit 21) — has data if rx buffer not empty
-        if self.uart0.rx_available() {
+        if self.periph.uart0.rx_available() {
             dreq |= 1 << 21;
         }
         // UART1 TX (bit 22) — ready when FIFO has space
-        if self.uart1.tx_space_available() {
+        if self.periph.uart1.tx_space_available() {
             dreq |= 1 << 22;
         }
         // UART1 RX (bit 23)
-        if self.uart1.rx_available() {
+        if self.periph.uart1.rx_available() {
             dreq |= 1 << 23;
         }
 
@@ -650,16 +672,9 @@ impl Rp2040System {
     fn make_dma_bus(&mut self) -> DmaBus<'_> {
         DmaBus {
             bus: &mut self.bus,
-            timer: &mut self.timer,
-            uart0: &mut self.uart0,
-            uart1: &mut self.uart1,
-            pio0: &mut self.pio0,
-            pio1: &mut self.pio1,
-            io_bank0: &mut self.io_bank0,
-            stubs: &mut self.stubs,
-            clocks: &mut self.clocks,
+            periph: &mut self.periph,
             current_tick: self.current_tick,
-            gpio_dirty: &mut self.gpio_dirty,
+            effects: &mut self.effects,
         }
     }
 
@@ -833,19 +848,19 @@ impl Rp2040System {
     /// Reset default FUNCSEL is 0x1F (null) — treated as SIO for compatibility.
     fn resolve_gpio(&mut self) {
         self.profile.inc_gpio_resolves();
-        let sio_out = self.sio.gpio.out();
-        let sio_oe = self.sio.gpio.oe();
-        let pio0_out = self.pio0.gpio_out();
-        let pio0_oe = self.pio0.gpio_oe();
-        let pio1_out = self.pio1.gpio_out();
-        let pio1_oe = self.pio1.gpio_oe();
+        let sio_out = self.periph.sio.gpio.out();
+        let sio_oe = self.periph.sio.gpio.oe();
+        let pio0_out = self.periph.pio0.gpio_out();
+        let pio0_oe = self.periph.pio0.gpio_oe();
+        let pio1_out = self.periph.pio1.gpio_out();
+        let pio1_oe = self.periph.pio1.gpio_oe();
 
         let mut resolved_out: u32 = 0;
         let mut resolved_oe: u32 = 0;
 
         for pin in 0..30u32 {
             let mask = 1u32 << pin;
-            let funcsel = self.io_bank0.funcsel(pin as usize);
+            let funcsel = self.periph.io_bank0.funcsel(pin as usize);
             let (out_bit, oe_bit) = match funcsel {
                 6 => (pio0_out & mask, pio0_oe & mask),
                 7 => (pio1_out & mask, pio1_oe & mask),
@@ -872,10 +887,10 @@ impl Rp2040System {
     // Both NVICs see the pending signal; each core's NVIC enable register
     // determines whether it handles the IRQ. This broadcast is correct.
     fn settle_timer_irqs(&mut self) {
-        if !self.timer.has_irq_enabled() {
+        if !self.periph.timer.has_irq_enabled() {
             return;
         }
-        let ints = self.timer.read(self.current_tick, 0x40);
+        let ints = self.periph.timer.read(self.current_tick, 0x40);
         for i in 0..4u8 {
             if ints & (1 << i) != 0 {
                 // Set pending on both NVICs (shared IRQ line)
@@ -921,22 +936,22 @@ impl Rp2040System {
     // PIO IRQ lines are shared between both cores. Per-core routing is
     // controlled by each core's NVIC enable, not by the PIO block.
     fn settle_pio_irqs(&mut self) {
-        if self.pio0.has_irq_enabled() {
-            let pio0_ints0 = self.pio0.read_reg(0x134); // IRQ0_INTS
+        if self.periph.pio0.has_irq_enabled() {
+            let pio0_ints0 = self.periph.pio0.read_reg(0x134); // IRQ0_INTS
             if pio0_ints0 != 0 {
                 self.set_irq_pending_both(7);
             }
-            let pio0_ints1 = self.pio0.read_reg(0x140); // IRQ1_INTS
+            let pio0_ints1 = self.periph.pio0.read_reg(0x140); // IRQ1_INTS
             if pio0_ints1 != 0 {
                 self.set_irq_pending_both(8);
             }
         }
-        if self.pio1.has_irq_enabled() {
-            let pio1_ints0 = self.pio1.read_reg(0x134); // IRQ0_INTS
+        if self.periph.pio1.has_irq_enabled() {
+            let pio1_ints0 = self.periph.pio1.read_reg(0x134); // IRQ0_INTS
             if pio1_ints0 != 0 {
                 self.set_irq_pending_both(9);
             }
-            let pio1_ints1 = self.pio1.read_reg(0x140); // IRQ1_INTS
+            let pio1_ints1 = self.periph.pio1.read_reg(0x140); // IRQ1_INTS
             if pio1_ints1 != 0 {
                 self.set_irq_pending_both(10);
             }
@@ -959,7 +974,7 @@ impl Rp2040System {
         let merged = self.board_gpio_input | self.circuit_gpio_input | self.external_gpio_input;
         self.resolved_gpio.set_input(merged);
         let pin_levels = self.gpio_pin_level();
-        self.sio.gpio.set_input(pin_levels);
+        self.periph.sio.gpio.set_input(pin_levels);
     }
 
     /// Inject test/CLI GPIO input. This layer is for manual injection in
@@ -1013,8 +1028,8 @@ impl Rp2040System {
     /// inter-core signaling) immediately. Use this from tests when
     /// bypassing the CPU instruction bus path.
     pub fn write_sio_core(&mut self, core_id: u32, offset: u32, value: u32) {
-        match self.sio.write(core_id, offset, value) {
-            crate::sio::SioWriteEffect::GpioDirty => self.gpio_dirty = true,
+        match self.periph.sio.write(core_id, offset, value) {
+            crate::sio::SioWriteEffect::GpioDirty => self.effects.gpio_dirty = true,
             crate::sio::SioWriteEffect::FifoEvent { target_core } => {
                 self.handle_fifo_event(target_core);
             }
@@ -1026,11 +1041,11 @@ impl Rp2040System {
     fn handle_fifo_event(&mut self, target_core: u32) {
         if target_core == 1 && !self.core1.is_running() {
             // Pop the value Core 0 just pushed (it's in Core 1's RX FIFO)
-            if let Some(value) = self.sio.fifo.pop_back_rx(1) {
+            if let Some(value) = self.periph.sio.fifo.pop_back_rx(1) {
                 match self.boot_protocol.process(value) {
                     BootAction::Echo(echo) => {
                         // Push echo to Core 0's RX FIFO
-                        self.sio.fifo.push_rx(0, echo);
+                        self.periph.sio.fifo.push_rx(0, echo);
                         // Signal Core 0 so WFE-based SDK code wakes up
                         self.core0.signal_event();
                     }
@@ -1039,7 +1054,7 @@ impl Rp2040System {
                     }
                     BootAction::Reset => {
                         // Protocol reset — drain Core 1's RX FIFO
-                        self.sio.fifo.drain_rx(1);
+                        self.periph.sio.fifo.drain_rx(1);
                     }
                 }
             }
@@ -1058,8 +1073,8 @@ impl Rp2040System {
     /// FUNCSEL changes affect GPIO resolution, so this ensures the dirty
     /// flag is set for the next `step_one()` call.
     pub fn write_io_bank0(&mut self, addr: u32, value: u32) {
-        self.io_bank0.write(addr, value);
-        self.gpio_dirty = true;
+        self.periph.io_bank0.write(addr, value);
+        self.effects.gpio_dirty = true;
     }
 
     pub fn is_halted(&self) -> bool {
@@ -1134,31 +1149,39 @@ impl Rp2040System {
         match decode_mmio(address) {
             // TODO: use selected core_id when DebugTarget::read_memory
             // gains a core parameter (applies to Sio and Ppb arms).
-            MmioRegion::Sio { offset } => Some(self.sio.debug_read(0, offset)),
+            MmioRegion::Sio { offset } => Some(self.periph.sio.debug_read(0, offset)),
             MmioRegion::Ppb => self.core0.nvic.read_reg(address),
             // debug_read_reg peeks the RX FIFO instead of popping it.
             MmioRegion::Pio { index, offset, .. } => {
-                let pio = if index == 0 { &self.pio0 } else { &self.pio1 };
+                let pio = if index == 0 {
+                    &self.periph.pio0
+                } else {
+                    &self.periph.pio1
+                };
                 Some(pio.debug_read_reg(offset))
             }
             MmioRegion::Dma { offset, .. } => Some(self.dma.read_reg(offset)),
             // debug_read: no latch side effect.
             MmioRegion::Timer { offset, .. } => {
-                Some(self.timer.debug_read(self.current_tick, offset))
+                Some(self.periph.timer.debug_read(self.current_tick, offset))
             }
             // read() is non-destructive for every offset incl. DR (peeks).
             MmioRegion::Uart { index, offset, .. } => {
-                let uart = if index == 0 { &self.uart0 } else { &self.uart1 };
+                let uart = if index == 0 {
+                    &self.periph.uart0
+                } else {
+                    &self.periph.uart1
+                };
                 Some(uart.read(offset))
             }
             MmioRegion::Other { addr, .. } => {
-                if self.io_bank0.contains(addr) {
-                    return Some(self.io_bank0.read(addr));
+                if self.periph.io_bank0.contains(addr) {
+                    return Some(self.periph.io_bank0.read(addr));
                 }
-                if self.clocks.contains(addr) {
-                    return Some(self.clocks.read(addr));
+                if self.periph.clocks.contains(addr) {
+                    return Some(self.periph.clocks.read(addr));
                 }
-                for stub in self.stubs.iter() {
+                for stub in self.periph.stubs.iter() {
                     if stub.contains(addr) {
                         return Some(stub.read(addr));
                     }
@@ -1292,7 +1315,7 @@ impl DebugTarget for Rp2040System {
         // instruction after reset sees correct pin levels.
         self.resolve_gpio();
         let pin_levels = self.gpio_pin_level();
-        self.sio.gpio.set_input(pin_levels);
+        self.periph.sio.gpio.set_input(pin_levels);
     }
 
     fn is_halted(&self, core: CoreId) -> bool {
@@ -1517,17 +1540,11 @@ impl DebugTarget for Rp2040System {
 /// DmaBus excludes DMA's own MMIO and CPU-only regions (SIO, PPB/NVIC).
 pub struct DmaBus<'a> {
     bus: &'a mut ArbitratedBus,
-    timer: &'a mut Timer,
-    uart0: &'a mut Uart,
-    uart1: &'a mut Uart,
-    pio0: &'a mut PioBlock,
-    pio1: &'a mut PioBlock,
-    io_bank0: &'a mut IoBank0,
-    stubs: &'a mut Vec<StubPeripheral>,
-    clocks: &'a mut ClocksStub,
+    periph: &'a mut Peripherals,
     current_tick: Tick,
-    gpio_dirty: &'a mut bool,
-    // NOTE: No DmaController or Nvic — DMA cannot access its own MMIO or CPU-only regions.
+    effects: &'a mut StepEffects,
+    // NOTE: No DmaController or Nvic — DMA cannot access its own MMIO or CPU-only
+    // regions (`Peripherals` deliberately excludes the DMA controller).
 }
 
 impl<'a> DmaBus<'a> {
@@ -1612,18 +1629,20 @@ impl<'a> DmaBus<'a> {
             MmioRegion::Sio { .. } | MmioRegion::Ppb | MmioRegion::Dma { .. } => None,
             MmioRegion::Pio { index, offset, .. } => {
                 let pio = if index == 0 {
-                    &mut self.pio0
+                    &mut self.periph.pio0
                 } else {
-                    &mut self.pio1
+                    &mut self.periph.pio1
                 };
                 Some(pio.read_reg_mut(offset))
             }
-            MmioRegion::Timer { offset, .. } => Some(self.timer.read(self.current_tick, offset)),
+            MmioRegion::Timer { offset, .. } => {
+                Some(self.periph.timer.read(self.current_tick, offset))
+            }
             MmioRegion::Uart { index, offset, .. } => {
                 let uart = if index == 0 {
-                    &mut self.uart0
+                    &mut self.periph.uart0
                 } else {
-                    &mut self.uart1
+                    &mut self.periph.uart1
                 };
                 if offset == 0x000 {
                     Some(uart.read_dr())
@@ -1632,13 +1651,13 @@ impl<'a> DmaBus<'a> {
                 }
             }
             MmioRegion::Other { addr, .. } => {
-                if self.io_bank0.contains(addr) {
-                    return Some(self.io_bank0.read(addr));
+                if self.periph.io_bank0.contains(addr) {
+                    return Some(self.periph.io_bank0.read(addr));
                 }
-                if self.clocks.contains(addr) {
-                    return Some(self.clocks.read(addr));
+                if self.periph.clocks.contains(addr) {
+                    return Some(self.periph.clocks.read(addr));
                 }
-                for stub in self.stubs.iter() {
+                for stub in self.periph.stubs.iter() {
                     if stub.contains(addr) {
                         return Some(stub.read(addr));
                     }
@@ -1659,9 +1678,9 @@ impl<'a> DmaBus<'a> {
                 write_kind,
             } => {
                 let pio = if index == 0 {
-                    &mut self.pio0
+                    &mut self.periph.pio0
                 } else {
-                    &mut self.pio1
+                    &mut self.periph.pio1
                 };
                 pio.write_reg(offset, value, write_kind, self.current_tick);
                 true
@@ -1670,9 +1689,11 @@ impl<'a> DmaBus<'a> {
                 let effective = if write_kind == WriteKind::Normal {
                     value
                 } else {
-                    write_kind.apply(self.timer.read(self.current_tick, offset), value)
+                    write_kind.apply(self.periph.timer.read(self.current_tick, offset), value)
                 };
-                self.timer.write(self.current_tick, offset, effective);
+                self.periph
+                    .timer
+                    .write(self.current_tick, offset, effective);
                 true
             }
             MmioRegion::Uart {
@@ -1681,9 +1702,9 @@ impl<'a> DmaBus<'a> {
                 write_kind,
             } => {
                 let uart = if index == 0 {
-                    &mut self.uart0
+                    &mut self.periph.uart0
                 } else {
-                    &mut self.uart1
+                    &mut self.periph.uart1
                 };
                 let effective = if write_kind == WriteKind::Normal {
                     value
@@ -1695,26 +1716,29 @@ impl<'a> DmaBus<'a> {
             }
             MmioRegion::Other { addr, write_kind } => {
                 // IO_BANK0 (FUNCSEL changes affect GPIO resolution)
-                if self.io_bank0.contains(addr) {
+                if self.periph.io_bank0.contains(addr) {
                     if write_kind == WriteKind::Normal {
-                        self.io_bank0.write(addr, value);
+                        self.periph.io_bank0.write(addr, value);
                     } else {
-                        self.io_bank0
-                            .write(addr, write_kind.apply(self.io_bank0.read(addr), value));
+                        self.periph.io_bank0.write(
+                            addr,
+                            write_kind.apply(self.periph.io_bank0.read(addr), value),
+                        );
                     }
-                    *self.gpio_dirty = true;
+                    self.effects.gpio_dirty = true;
                     return true;
                 }
-                if self.clocks.contains(addr) {
+                if self.periph.clocks.contains(addr) {
                     if write_kind == WriteKind::Normal {
-                        self.clocks.write(addr, value);
+                        self.periph.clocks.write(addr, value);
                     } else {
-                        self.clocks
-                            .write(addr, write_kind.apply(self.clocks.read(addr), value));
+                        self.periph
+                            .clocks
+                            .write(addr, write_kind.apply(self.periph.clocks.read(addr), value));
                     }
                     return true;
                 }
-                for stub in self.stubs.iter_mut() {
+                for stub in self.periph.stubs.iter_mut() {
                     if stub.contains(addr) {
                         if write_kind == WriteKind::Normal {
                             stub.write(addr, value);
@@ -1735,9 +1759,9 @@ impl<'a> DmaBus<'a> {
                 index, offset: 0, ..
             } => {
                 let uart = if index == 0 {
-                    &mut self.uart0
+                    &mut self.periph.uart0
                 } else {
-                    &mut self.uart1
+                    &mut self.periph.uart1
                 };
                 uart.write(0x000, value);
                 true
@@ -1748,9 +1772,9 @@ impl<'a> DmaBus<'a> {
                 write_kind,
             } if (0x010..=0x01C).contains(&offset) && (offset - 0x010) % 4 == 0 => {
                 let pio = if index == 0 {
-                    &mut self.pio0
+                    &mut self.periph.pio0
                 } else {
-                    &mut self.pio1
+                    &mut self.periph.pio1
                 };
                 pio.write_reg(offset, value, write_kind, self.current_tick);
                 true
@@ -1771,23 +1795,13 @@ struct SystemBus<'a> {
     bus: &'a mut ArbitratedBus,
     nvic: &'a mut Nvic,
     core_id: u32,
-    sio: &'a mut Sio,
-    timer: &'a mut Timer,
-    uart0: &'a mut Uart,
-    uart1: &'a mut Uart,
-    pio0: &'a mut PioBlock,
-    pio1: &'a mut PioBlock,
+    periph: &'a mut Peripherals,
     dma: &'a mut DmaController,
-    io_bank0: &'a mut IoBank0,
-    stubs: &'a mut Vec<StubPeripheral>,
-    clocks: &'a mut ClocksStub,
     current_tick: Tick,
     profile: &'a mut ProfileCounters,
-    gpio_dirty: &'a mut bool,
-    /// Set when a write to code memory (SRAM) succeeds, signaling decode cache invalidation.
-    code_written: &'a mut bool,
-    /// Propagates SIO FIFO write events to step_cpu for boot protocol / inter-core signaling.
-    sio_fifo_event: &'a mut Option<u32>,
+    /// Bus side effects (GPIO dirty, code written, SIO FIFO events)
+    /// propagated back to the step loop.
+    effects: &'a mut StepEffects,
 }
 
 impl<'a> SystemBus<'a> {
@@ -1804,9 +1818,9 @@ impl<'a> SystemBus<'a> {
                 index, offset: 0, ..
             } => {
                 let uart = if index == 0 {
-                    &mut self.uart0
+                    &mut self.periph.uart0
                 } else {
-                    &mut self.uart1
+                    &mut self.periph.uart1
                 };
                 uart.write(0x000, value);
                 true
@@ -1818,9 +1832,9 @@ impl<'a> SystemBus<'a> {
                 write_kind,
             } if (0x010..=0x01C).contains(&offset) && (offset - 0x010) % 4 == 0 => {
                 let pio = if index == 0 {
-                    &mut self.pio0
+                    &mut self.periph.pio0
                 } else {
-                    &mut self.pio1
+                    &mut self.periph.pio1
                 };
                 pio.write_reg(offset, value, write_kind, self.current_tick);
                 true
@@ -1833,23 +1847,25 @@ impl<'a> SystemBus<'a> {
     /// reads (SIO FIFO pop, UART DR pop, timer latch).
     fn route_read32(&mut self, address: u32) -> Option<u32> {
         match decode_mmio(address) {
-            MmioRegion::Sio { offset } => Some(self.sio.read(self.core_id, offset)),
+            MmioRegion::Sio { offset } => Some(self.periph.sio.read(self.core_id, offset)),
             MmioRegion::Ppb => self.nvic.read_reg(address),
             MmioRegion::Pio { index, offset, .. } => {
                 let pio = if index == 0 {
-                    &mut self.pio0
+                    &mut self.periph.pio0
                 } else {
-                    &mut self.pio1
+                    &mut self.periph.pio1
                 };
                 Some(pio.read_reg_mut(offset))
             }
             MmioRegion::Dma { offset, .. } => Some(self.dma.read_reg(offset)),
-            MmioRegion::Timer { offset, .. } => Some(self.timer.read(self.current_tick, offset)),
+            MmioRegion::Timer { offset, .. } => {
+                Some(self.periph.timer.read(self.current_tick, offset))
+            }
             MmioRegion::Uart { index, offset, .. } => {
                 let uart = if index == 0 {
-                    &mut self.uart0
+                    &mut self.periph.uart0
                 } else {
-                    &mut self.uart1
+                    &mut self.periph.uart1
                 };
                 if offset == 0x000 {
                     Some(uart.read_dr())
@@ -1858,13 +1874,13 @@ impl<'a> SystemBus<'a> {
                 }
             }
             MmioRegion::Other { addr, .. } => {
-                if self.io_bank0.contains(addr) {
-                    return Some(self.io_bank0.read(addr));
+                if self.periph.io_bank0.contains(addr) {
+                    return Some(self.periph.io_bank0.read(addr));
                 }
-                if self.clocks.contains(addr) {
-                    return Some(self.clocks.read(addr));
+                if self.periph.clocks.contains(addr) {
+                    return Some(self.periph.clocks.read(addr));
                 }
-                for stub in self.stubs.iter() {
+                for stub in self.periph.stubs.iter() {
                     if stub.contains(addr) {
                         return Some(stub.read(addr));
                     }
@@ -1879,10 +1895,10 @@ impl<'a> SystemBus<'a> {
     fn route_write32(&mut self, address: u32, value: u32) -> bool {
         match decode_mmio(address) {
             MmioRegion::Sio { offset } => {
-                match self.sio.write(self.core_id, offset, value) {
-                    crate::sio::SioWriteEffect::GpioDirty => *self.gpio_dirty = true,
+                match self.periph.sio.write(self.core_id, offset, value) {
+                    crate::sio::SioWriteEffect::GpioDirty => self.effects.gpio_dirty = true,
                     crate::sio::SioWriteEffect::FifoEvent { target_core } => {
-                        *self.sio_fifo_event = Some(target_core);
+                        self.effects.sio_fifo_event = Some(target_core);
                     }
                     crate::sio::SioWriteEffect::None => {}
                 }
@@ -1895,9 +1911,9 @@ impl<'a> SystemBus<'a> {
                 write_kind,
             } => {
                 let pio = if index == 0 {
-                    &mut self.pio0
+                    &mut self.periph.pio0
                 } else {
-                    &mut self.pio1
+                    &mut self.periph.pio1
                 };
                 pio.write_reg(offset, value, write_kind, self.current_tick);
                 true
@@ -1910,9 +1926,11 @@ impl<'a> SystemBus<'a> {
                 let effective = if write_kind == WriteKind::Normal {
                     value
                 } else {
-                    write_kind.apply(self.timer.read(self.current_tick, offset), value)
+                    write_kind.apply(self.periph.timer.read(self.current_tick, offset), value)
                 };
-                self.timer.write(self.current_tick, offset, effective);
+                self.periph
+                    .timer
+                    .write(self.current_tick, offset, effective);
                 true
             }
             MmioRegion::Uart {
@@ -1921,9 +1939,9 @@ impl<'a> SystemBus<'a> {
                 write_kind,
             } => {
                 let uart = if index == 0 {
-                    &mut self.uart0
+                    &mut self.periph.uart0
                 } else {
-                    &mut self.uart1
+                    &mut self.periph.uart1
                 };
                 let effective = if write_kind == WriteKind::Normal {
                     value
@@ -1934,26 +1952,29 @@ impl<'a> SystemBus<'a> {
                 true
             }
             MmioRegion::Other { addr, write_kind } => {
-                if self.io_bank0.contains(addr) {
+                if self.periph.io_bank0.contains(addr) {
                     if write_kind == WriteKind::Normal {
-                        self.io_bank0.write(addr, value);
+                        self.periph.io_bank0.write(addr, value);
                     } else {
-                        self.io_bank0
-                            .write(addr, write_kind.apply(self.io_bank0.read(addr), value));
+                        self.periph.io_bank0.write(
+                            addr,
+                            write_kind.apply(self.periph.io_bank0.read(addr), value),
+                        );
                     }
-                    *self.gpio_dirty = true;
+                    self.effects.gpio_dirty = true;
                     return true;
                 }
-                if self.clocks.contains(addr) {
+                if self.periph.clocks.contains(addr) {
                     if write_kind == WriteKind::Normal {
-                        self.clocks.write(addr, value);
+                        self.periph.clocks.write(addr, value);
                     } else {
-                        self.clocks
-                            .write(addr, write_kind.apply(self.clocks.read(addr), value));
+                        self.periph
+                            .clocks
+                            .write(addr, write_kind.apply(self.periph.clocks.read(addr), value));
                     }
                     return true;
                 }
-                for stub in self.stubs.iter_mut() {
+                for stub in self.periph.stubs.iter_mut() {
                     if stub.contains(addr) {
                         if write_kind == WriteKind::Normal {
                             stub.write(addr, value);
@@ -2016,7 +2037,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         self.profile.inc_bus_writes();
         if self.bus.write8(ctx, address, value).is_ok() {
             if address >> 28 == 0x2 {
-                *self.code_written = true;
+                self.effects.code_written = true;
             }
             return Ok(());
         }
@@ -2046,7 +2067,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         self.profile.inc_bus_writes();
         if self.bus.write16(ctx, address, value).is_ok() {
             if address >> 28 == 0x2 {
-                *self.code_written = true;
+                self.effects.code_written = true;
             }
             return Ok(());
         }
@@ -2076,7 +2097,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         self.profile.inc_bus_writes();
         if self.bus.write32(ctx, address, value).is_ok() {
             if address >> 28 == 0x2 {
-                *self.code_written = true;
+                self.effects.code_written = true;
             }
             return Ok(());
         }
@@ -2315,11 +2336,14 @@ mod tests {
         load_instructions(&mut sys, 0x20000000, &[0xBF00, 0xE7FE]);
 
         // Set alarm0 to fire at 0us (already due at tick 0)
-        sys.timer.write(Tick::ZERO, 0x10, 0); // alarm0 = 0us
-        sys.timer.write(Tick::ZERO, 0x38, 1); // INTE = alarm0 enabled
+        sys.periph.timer.write(Tick::ZERO, 0x10, 0); // alarm0 = 0us
+        sys.periph.timer.write(Tick::ZERO, 0x38, 1); // INTE = alarm0 enabled
 
         // Timer should be due at current_tick (alarm already past)
-        assert_eq!(sys.timer.next_due(sys.current_tick), Some(Tick::ZERO));
+        assert_eq!(
+            sys.periph.timer.next_due(sys.current_tick),
+            Some(Tick::ZERO)
+        );
 
         // step_one() should drain both CPU and Timer at tick 0
         sys.step_one();
@@ -2330,7 +2354,7 @@ mod tests {
         // (but IRQ entry may have already happened in check_pending_irqs)
         // Verify alarm was processed (disarmed)
         assert_eq!(
-            sys.timer.read(sys.current_tick, 0x20),
+            sys.periph.timer.read(sys.current_tick, 0x20),
             0,
             "alarm should be disarmed"
         );
@@ -2541,18 +2565,18 @@ mod tests {
         let mut sys = Rp2040System::new();
         // NOP loop — no GPIO writes
         load_instructions(&mut sys, 0x20000000, &[0xBF00, 0xE7FE]);
-        assert!(sys.gpio_dirty, "initially dirty");
+        assert!(sys.effects.gpio_dirty, "initially dirty");
 
         sys.step_one();
         assert!(
-            !sys.gpio_dirty,
+            !sys.effects.gpio_dirty,
             "gpio_dirty must be cleared after step with no GPIO write"
         );
 
         // Second step: still no GPIO write → should stay clean
         sys.step_one();
         assert!(
-            !sys.gpio_dirty,
+            !sys.effects.gpio_dirty,
             "gpio_dirty should remain false when no GPIO output changes"
         );
     }
@@ -2576,12 +2600,12 @@ mod tests {
 
         // All peripheral fast-path guards should indicate idle
         assert_eq!(
-            sys.timer.next_due(tick),
+            sys.periph.timer.next_due(tick),
             None,
             "Timer next_due must be None when no alarms armed"
         );
         assert!(
-            !sys.timer.has_irq_enabled(),
+            !sys.periph.timer.has_irq_enabled(),
             "Timer IRQ settle must skip when inte/intf are 0"
         );
         assert_eq!(
@@ -2594,25 +2618,25 @@ mod tests {
             "DMA IRQ settle must skip when inte/intf are 0"
         );
         assert_eq!(
-            sys.pio0.next_due(),
+            sys.periph.pio0.next_due(),
             None,
             "PIO0 next_due must be None when no SMs enabled"
         );
         assert!(
-            !sys.pio0.has_irq_enabled(),
+            !sys.periph.pio0.has_irq_enabled(),
             "PIO0 IRQ settle must skip when inte/intf are 0"
         );
         assert_eq!(
-            sys.pio1.next_due(),
+            sys.periph.pio1.next_due(),
             None,
             "PIO1 next_due must be None when no SMs enabled"
         );
         assert!(
-            !sys.pio1.has_irq_enabled(),
+            !sys.periph.pio1.has_irq_enabled(),
             "PIO1 IRQ settle must skip when inte/intf are 0"
         );
         assert!(
-            !sys.gpio_dirty,
+            !sys.effects.gpio_dirty,
             "gpio_dirty must be false in steady-state NOP loop"
         );
     }
@@ -2950,12 +2974,12 @@ mod tests {
     #[test]
     fn debug_read_does_not_pop_uart_rx_fifo() {
         let mut sys = Rp2040System::new();
-        sys.uart0.inject_rx(0xAB);
+        sys.periph.uart0.inject_rx(0xAB);
         let _ = sys
             .debug_read_peripheral(0x4003_4000)
             .expect("UART0 DR mapped");
         // The destructive read still sees the byte — debug did not pop it.
-        assert_eq!(sys.uart0.read_dr() & 0xFF, 0xAB);
+        assert_eq!(sys.periph.uart0.read_dr() & 0xFF, 0xAB);
     }
 
     /// Debugger reads must not pop the inter-core SIO FIFO.
@@ -2963,14 +2987,14 @@ mod tests {
     fn debug_read_does_not_pop_sio_fifo() {
         let mut sys = Rp2040System::new();
         // core1 FIFO_WR (0x054) pushes into core0's RX FIFO.
-        let _ = sys.sio.write(1, 0x054, 0x1234_5678);
+        let _ = sys.periph.sio.write(1, 0x054, 0x1234_5678);
         // Debug peek at core0 FIFO_RD (0x058) must not pop.
         let peek = sys
             .debug_read_peripheral(0xD000_0058)
             .expect("SIO FIFO_RD mapped");
         assert_eq!(peek, 0x1234_5678);
         // The real CPU read still pops the value.
-        assert_eq!(sys.sio.read(0, 0x058), 0x1234_5678);
+        assert_eq!(sys.periph.sio.read(0, 0x058), 0x1234_5678);
     }
 
     /// CPU byte-store to UART DR must take the native sub-word path, NOT a
@@ -2978,31 +3002,19 @@ mod tests {
     #[test]
     fn cpu_byte_write_to_uart_dr_does_not_rmw_pop_rx() {
         let mut sys = Rp2040System::new();
-        sys.uart0.inject_rx(0xCD);
+        sys.periph.uart0.inject_rx(0xCD);
 
         // Build the CPU's SystemBus exactly like step_cpu does.
         let (_cpu, nvic, _cache) = sys.core0.as_parts_mut();
-        let mut code_written = false;
-        let mut sio_fifo_event: Option<u32> = None;
         let mut sys_bus = SystemBus {
             bus: &mut sys.bus,
             nvic,
             core_id: 0,
-            sio: &mut sys.sio,
-            timer: &mut sys.timer,
-            uart0: &mut sys.uart0,
-            uart1: &mut sys.uart1,
-            pio0: &mut sys.pio0,
-            pio1: &mut sys.pio1,
+            periph: &mut sys.periph,
             dma: &mut sys.dma,
-            io_bank0: &mut sys.io_bank0,
-            stubs: &mut sys.stubs,
-            clocks: &mut sys.clocks,
             current_tick: sys.current_tick,
             profile: &mut sys.profile,
-            gpio_dirty: &mut sys.gpio_dirty,
-            code_written: &mut code_written,
-            sio_fifo_event: &mut sio_fifo_event,
+            effects: &mut sys.effects,
         };
         sys_bus
             .write8(&MasterId::Cpu0, 0x4003_4000, 0x41)
@@ -3010,8 +3022,8 @@ mod tests {
         let _ = sys_bus;
 
         // TX got the byte; RX was not popped by an RMW read.
-        assert_eq!(sys.uart0.drain_tx(), vec![0x41]);
-        assert_eq!(sys.uart0.read_dr() & 0xFF, 0xCD);
+        assert_eq!(sys.periph.uart0.drain_tx(), vec![0x41]);
+        assert_eq!(sys.periph.uart0.read_dr() & 0xFF, 0xCD);
     }
 
     /// APB SET alias (offset +0x2000) must still apply atomic set semantics

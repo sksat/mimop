@@ -81,7 +81,7 @@ fn vbus_sense_reflects_usb_attached() {
     sys.step_one();
 
     // Initially USB is detached — GPIO24 input should be low
-    let input_before = sys.soc().sio.gpio.input();
+    let input_before = sys.soc().periph.sio.gpio.input();
     assert!(
         input_before & (1 << 24) == 0,
         "GPIO24 should be low when USB detached"
@@ -92,7 +92,7 @@ fn vbus_sense_reflects_usb_attached() {
     sys.step_one();
 
     // GPIO24 input should now be high
-    let input_after = sys.soc().sio.gpio.input();
+    let input_after = sys.soc().periph.sio.gpio.input();
     assert!(
         input_after & (1 << 24) != 0,
         "GPIO24 should be high when USB attached"
@@ -115,7 +115,7 @@ fn usb_attach_and_external_gpio_coexist() {
     sys.soc_mut().write_io_bank0(0x400140C4, 5); // GPIO24_CTRL = SIO
     sys.step_one();
 
-    let input = sys.soc().sio.gpio.input();
+    let input = sys.soc().periph.sio.gpio.input();
     assert!(
         input & (1 << 0) != 0,
         "external GPIO bit 0 should be visible"
@@ -129,7 +129,7 @@ fn usb_attach_and_external_gpio_coexist() {
     sys.set_usb_attached(false);
     sys.step_one();
 
-    let input_after = sys.soc().sio.gpio.input();
+    let input_after = sys.soc().periph.sio.gpio.input();
     assert!(
         input_after & (1 << 0) != 0,
         "external GPIO bit 0 should survive USB detach"
@@ -145,13 +145,28 @@ fn usb_attach_and_external_gpio_coexist() {
 fn ssi_and_usb_stubs_present() {
     let sys = PicoSystem::new();
 
-    let ssi_found = sys.soc().stubs.iter().any(|s| s.contains(0x18000000));
+    let ssi_found = sys
+        .soc()
+        .periph
+        .stubs
+        .iter()
+        .any(|s| s.contains(0x18000000));
     assert!(ssi_found, "SSI stub should be in stubs list");
 
-    let usb_dpram_found = sys.soc().stubs.iter().any(|s| s.contains(0x50100000));
+    let usb_dpram_found = sys
+        .soc()
+        .periph
+        .stubs
+        .iter()
+        .any(|s| s.contains(0x50100000));
     assert!(usb_dpram_found, "USB DPRAM stub should be in stubs list");
 
-    let usb_regs_found = sys.soc().stubs.iter().any(|s| s.contains(0x50110000));
+    let usb_regs_found = sys
+        .soc()
+        .periph
+        .stubs
+        .iter()
+        .any(|s| s.contains(0x50110000));
     assert!(usb_regs_found, "USBCTRL_REGS stub should be in stubs list");
 }
 

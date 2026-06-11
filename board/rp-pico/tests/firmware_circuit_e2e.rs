@@ -178,7 +178,7 @@ fn button_press_visible_to_firmware_via_uart() {
     );
 
     // Firmware reads GPIO[3:0] = 0001 (button pressed on GPIO0)
-    let tx_data = sys.soc_mut().uart0.drain_tx();
+    let tx_data = sys.soc_mut().periph.uart0.drain_tx();
     let output = String::from_utf8_lossy(&tx_data);
     assert!(
         output.contains("GPIO[3:0]=0001"),
@@ -218,7 +218,7 @@ fn button_not_pressed_firmware_sees_zero() {
         sys.soc().halt_reason()
     );
 
-    let tx_data = sys.soc_mut().uart0.drain_tx();
+    let tx_data = sys.soc_mut().periph.uart0.drain_tx();
     let output = String::from_utf8_lossy(&tx_data);
     assert!(
         output.contains("GPIO[3:0]=0000"),
@@ -258,7 +258,7 @@ fn button_and_led_circuit_with_firmware() {
     assert!(!sys.is_halted());
 
     // Button press → firmware reads GPIO0=1 → sets LED (GPIO25)
-    let tx_data = sys.soc_mut().uart0.drain_tx();
+    let tx_data = sys.soc_mut().periph.uart0.drain_tx();
     let output = String::from_utf8_lossy(&tx_data);
     assert!(output.contains("GPIO[3:0]=0001"));
 

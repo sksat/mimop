@@ -291,7 +291,7 @@ fn gdb_write_memory_and_verify() {
 fn gdb_read_mmio_peripheral() {
     let mut sys = Rp2040System::new();
     // Enable UART0 by writing to CR register (offset 0x030)
-    sys.uart0.write(0x030, 0x0301); // TXE | RXE | UARTEN
+    sys.periph.uart0.write(0x030, 0x0301); // TXE | RXE | UARTEN
 
     let target = GdbTarget::new(sys);
     let conn = MockConn::new();

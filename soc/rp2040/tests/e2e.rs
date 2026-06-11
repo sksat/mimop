@@ -19,7 +19,7 @@ fn assert_not_halted(sys: &Rp2040System, test_name: &str) {
 
 /// Assert that UART0 TX output matches expected bytes, with debug context.
 fn assert_uart_tx(sys: &mut Rp2040System, expected: &[u8], test_name: &str) {
-    let tx_data = sys.uart0.drain_tx();
+    let tx_data = sys.periph.uart0.drain_tx();
     assert_eq!(
         tx_data,
         expected,
@@ -196,8 +196,8 @@ fn gpio_set_via_sio() {
     sys.core0.cpu.pc = 0x20000000; // reuse STR R0, [R1, #0]
     step_n(&mut sys, 1);
 
-    assert_eq!(sys.sio.gpio.oe() & (1 << 25), 1 << 25);
-    assert_eq!(sys.sio.gpio.out() & (1 << 25), 1 << 25);
+    assert_eq!(sys.periph.sio.gpio.oe() & (1 << 25), 1 << 25);
+    assert_eq!(sys.periph.sio.gpio.out() & (1 << 25), 1 << 25);
 }
 
 // === Timer alarm + IRQ ===
@@ -231,8 +231,8 @@ fn timer_alarm_fires_irq() {
 
     // Configure Timer: set ALARM0 to fire very soon
     // Writing ALARM0 (offset 0x10) auto-arms it, ARMED register is at offset 0x20
-    sys.timer.write(sys.current_tick, 0x38, 0x01); // INTE: enable alarm0 interrupt
-    sys.timer.write(sys.current_tick, 0x10, 1); // ALARM0 target = 1us (auto-arms)
+    sys.periph.timer.write(sys.current_tick, 0x38, 0x01); // INTE: enable alarm0 interrupt
+    sys.periph.timer.write(sys.current_tick, 0x10, 1); // ALARM0 target = 1us (auto-arms)
 
     // Run for a bunch of ticks - timer should fire and handler should execute
     sys.run_until(Tick(500));
@@ -476,7 +476,7 @@ fn timer_same_tick_alarm() {
     sys.core0.nvic.write_reg(0xE000E100, 1);
 
     // Pre-configure INTE via direct write (not CPU)
-    sys.timer.write(sys.current_tick, 0x38, 0x01);
+    sys.periph.timer.write(sys.current_tick, 0x38, 0x01);
 
     // Advance time to 10us so TIMERAWL = 10
     let target_us = 10u32;
@@ -534,8 +534,8 @@ fn timer_irq_repends_without_intr_clear() {
     sys.core0.nvic.write_reg(0xE000E100, 1); // enable IRQ0
 
     // Set up timer alarm to fire at 1us
-    sys.timer.write(sys.current_tick, 0x38, 0x01); // INTE
-    sys.timer.write(sys.current_tick, 0x10, 1); // ALARM0 = 1us
+    sys.periph.timer.write(sys.current_tick, 0x38, 0x01); // INTE
+    sys.periph.timer.write(sys.current_tick, 0x10, 1); // ALARM0 = 1us
 
     sys.core0.cpu.r[7] = 0;
 
@@ -596,8 +596,8 @@ fn timer_irq_no_spurious_reentry_after_intr_clear() {
     sys.core0.nvic.write_reg(0xE000ED08, vtor);
     sys.core0.nvic.write_reg(0xE000E100, 1);
 
-    sys.timer.write(sys.current_tick, 0x38, 0x01);
-    sys.timer.write(sys.current_tick, 0x10, 1); // ALARM0 = 1us
+    sys.periph.timer.write(sys.current_tick, 0x38, 0x01);
+    sys.periph.timer.write(sys.current_tick, 0x10, 1); // ALARM0 = 1us
 
     sys.core0.cpu.r[3] = literal_addr;
     sys.core0.cpu.r[5] = 0x40054034; // TIMER INTR
@@ -749,12 +749,12 @@ fn elf_blink_simple() {
         "firmware should complete and store marker 0xAA"
     );
     assert_eq!(
-        sys.sio.gpio.out() & (1 << 25),
+        sys.periph.sio.gpio.out() & (1 << 25),
         1 << 25,
         "GPIO25 (LED) should be set high"
     );
     assert_eq!(
-        sys.sio.gpio.oe() & (1 << 25),
+        sys.periph.sio.gpio.oe() & (1 << 25),
         1 << 25,
         "GPIO25 should be configured as output"
     );
@@ -811,12 +811,12 @@ fn elf_bare_blink_c() {
         "C firmware should store marker 0xCAFE"
     );
     assert_eq!(
-        sys.sio.gpio.out() & (1 << 25),
+        sys.periph.sio.gpio.out() & (1 << 25),
         1 << 25,
         "GPIO25 should be set high"
     );
     assert_eq!(
-        sys.sio.gpio.oe() & (1 << 25),
+        sys.periph.sio.gpio.oe() & (1 << 25),
         1 << 25,
         "GPIO25 should be output"
     );
@@ -844,12 +844,12 @@ fn elf_rust_blink() {
 
     assert!(!sys.is_halted(), "Rust firmware should not halt");
     assert_eq!(
-        sys.sio.gpio.out() & (1 << 25),
+        sys.periph.sio.gpio.out() & (1 << 25),
         1 << 25,
         "GPIO25 should be set high (LED on)"
     );
     assert_eq!(
-        sys.sio.gpio.oe() & (1 << 25),
+        sys.periph.sio.gpio.oe() & (1 << 25),
         1 << 25,
         "GPIO25 should be configured as output"
     );
@@ -875,12 +875,12 @@ fn elf_rust_timer_irq() {
     assert!(!sys.is_halted(), "Rust timer_irq firmware should not halt");
     // GPIO25 was set high in main, then toggled off by the IRQ handler
     assert_eq!(
-        sys.sio.gpio.out() & (1 << 25),
+        sys.periph.sio.gpio.out() & (1 << 25),
         0,
         "GPIO25 should be toggled off by timer IRQ handler"
     );
     assert_eq!(
-        sys.sio.gpio.oe() & (1 << 25),
+        sys.periph.sio.gpio.oe() & (1 << 25),
         1 << 25,
         "GPIO25 should be configured as output"
     );
@@ -901,7 +901,7 @@ fn elf_rust_uart_hello() {
     sys.run_until(Tick(2000));
 
     assert!(!sys.is_halted(), "uart_hello should not halt");
-    let tx_data = sys.uart0.drain_tx();
+    let tx_data = sys.periph.uart0.drain_tx();
     assert_eq!(
         tx_data, b"Hello\n",
         "UART0 should have transmitted 'Hello\\n'"
@@ -925,7 +925,7 @@ fn elf_rust_timer_periodic() {
 
     assert!(!sys.is_halted(), "timer_periodic should not halt");
     assert_eq!(
-        sys.sio.gpio.oe() & (1 << 25),
+        sys.periph.sio.gpio.oe() & (1 << 25),
         1 << 25,
         "GPIO25 should be configured as output"
     );
@@ -949,27 +949,27 @@ fn elf_rust_multi_gpio() {
     assert!(!sys.is_halted(), "multi_gpio should not halt");
     let pin_mask = (1u32 << 0) | (1 << 1) | (1 << 2) | (1 << 25);
     assert_eq!(
-        sys.sio.gpio.oe() & pin_mask,
+        sys.periph.sio.gpio.oe() & pin_mask,
         pin_mask,
         "all four pins should be configured as output"
     );
     assert_eq!(
-        sys.sio.gpio.out() & (1 << 0),
+        sys.periph.sio.gpio.out() & (1 << 0),
         0,
         "GPIO0 should be low (cleared)"
     );
     assert_eq!(
-        sys.sio.gpio.out() & (1 << 1),
+        sys.periph.sio.gpio.out() & (1 << 1),
         0,
         "GPIO1 should be low (never set)"
     );
     assert_eq!(
-        sys.sio.gpio.out() & (1 << 2),
+        sys.periph.sio.gpio.out() & (1 << 2),
         1 << 2,
         "GPIO2 should be high (XOR toggled)"
     );
     assert_eq!(
-        sys.sio.gpio.out() & (1 << 25),
+        sys.periph.sio.gpio.out() & (1 << 25),
         1 << 25,
         "GPIO25 should be high"
     );
@@ -992,12 +992,12 @@ fn elf_rust_hw_divider() {
 
     assert!(!sys.is_halted(), "hw_divider should not halt");
     assert_eq!(
-        sys.sio.gpio.out() & 0xFF,
+        sys.periph.sio.gpio.out() & 0xFF,
         14,
         "GPIO[7:0] should show quotient 14 (100/7)"
     );
     assert_eq!(
-        sys.sio.gpio.out() & (1 << 25),
+        sys.periph.sio.gpio.out() & (1 << 25),
         1 << 25,
         "GPIO25 should be high (done)"
     );
@@ -1021,7 +1021,7 @@ fn elf_rust_uart_counter() {
 
     assert!(!sys.is_halted(), "uart_counter should not halt");
 
-    let tx_data = sys.uart0.drain_tx();
+    let tx_data = sys.periph.uart0.drain_tx();
     let output = String::from_utf8_lossy(&tx_data);
 
     // Should start with "start\r\n"
@@ -1070,7 +1070,7 @@ fn elf_rust_gpio_uart_status() {
     sys.run_until(Tick(2000));
 
     assert!(!sys.is_halted(), "gpio_uart_status should not halt");
-    let tx_data = sys.uart0.drain_tx();
+    let tx_data = sys.periph.uart0.drain_tx();
     let output = String::from_utf8_lossy(&tx_data);
     assert!(
         output.contains("GPIO[3:0]=0011"),
@@ -1078,7 +1078,7 @@ fn elf_rust_gpio_uart_status() {
         output
     );
     assert_eq!(
-        sys.sio.gpio.out() & (1 << 25),
+        sys.periph.sio.gpio.out() & (1 << 25),
         1 << 25,
         "LED should be ON when GPIO0=1"
     );
@@ -1091,7 +1091,7 @@ fn elf_rust_gpio_uart_status() {
     sys2.run_until(Tick(2000));
 
     assert!(!sys2.is_halted());
-    let tx_data2 = sys2.uart0.drain_tx();
+    let tx_data2 = sys2.periph.uart0.drain_tx();
     let output2 = String::from_utf8_lossy(&tx_data2);
     assert!(
         output2.contains("GPIO[3:0]=1010"),
@@ -1099,7 +1099,7 @@ fn elf_rust_gpio_uart_status() {
         output2
     );
     assert_eq!(
-        sys2.sio.gpio.out() & (1 << 25),
+        sys2.periph.sio.gpio.out() & (1 << 25),
         0,
         "LED should be OFF when GPIO0=0"
     );
@@ -1124,13 +1124,13 @@ fn elf_hal_blink() {
 
     assert_not_halted(&sys, "hal_blink");
     assert_eq!(
-        sys.sio.gpio.out() & (1 << 25),
+        sys.periph.sio.gpio.out() & (1 << 25),
         1 << 25,
         "GPIO25 should be set high (LED on) via HAL\n  {}",
         sys.debug_summary()
     );
     assert_eq!(
-        sys.sio.gpio.oe() & (1 << 25),
+        sys.periph.sio.gpio.oe() & (1 << 25),
         1 << 25,
         "GPIO25 should be output via HAL\n  {}",
         sys.debug_summary()
@@ -1176,14 +1176,14 @@ fn elf_hal_peripherals_take() {
 
     assert_not_halted(&sys, "hal_peripherals_take");
     assert_eq!(
-        sys.sio.gpio.out() & (1 << 25),
+        sys.periph.sio.gpio.out() & (1 << 25),
         1 << 25,
         "GPIO25 should be set high via Peripherals::take()\n  {}",
         sys.debug_summary()
     );
     // Verify SPINLOCK31 was released after critical section completed.
     // Peripherals::take() acquires SPINLOCK31, so it must be released afterward.
-    let spinlock_st = sys.sio.read(0, 0x05C);
+    let spinlock_st = sys.periph.sio.read(0, 0x05C);
     assert_eq!(
         spinlock_st & (1 << 31),
         0,
@@ -1203,8 +1203,8 @@ fn run_hal_gpio_input_output(elf_data: &[u8], gpio_in: u32) -> (u32, u32, Vec<u8
         &sys,
         &format!("hal_gpio_input_output(gpio_in={:#06b})", gpio_in),
     );
-    let tx = sys.uart0.drain_tx();
-    (sys.sio.gpio.out(), sys.sio.gpio.oe(), tx)
+    let tx = sys.periph.uart0.drain_tx();
+    (sys.periph.sio.gpio.out(), sys.periph.sio.gpio.oe(), tx)
 }
 
 #[test]
@@ -1307,7 +1307,7 @@ fn elf_hal_timer_read() {
 
     assert_not_halted(&sys, "hal_timer_read");
     // Firmware reads timer counter and writes "T:<us>\r\n" via UART.
-    let tx_data = sys.uart0.drain_tx();
+    let tx_data = sys.periph.uart0.drain_tx();
     let output = String::from_utf8_lossy(&tx_data);
     assert!(
         output.starts_with("T:"),
@@ -1366,7 +1366,7 @@ fn elf_dma_memcpy() {
         "dma_memcpy: firmware should not halt\n  {}",
         sys.debug_summary()
     );
-    let tx_data = sys.uart0.drain_tx();
+    let tx_data = sys.periph.uart0.drain_tx();
     let output = String::from_utf8_lossy(&tx_data);
     assert_eq!(
         output,
@@ -1397,7 +1397,7 @@ fn elf_dma_uart_tx() {
         "dma_uart_tx: firmware should not halt\n  {}",
         sys.debug_summary()
     );
-    let tx_data = sys.uart0.drain_tx();
+    let tx_data = sys.periph.uart0.drain_tx();
     let output = String::from_utf8_lossy(&tx_data);
     assert_eq!(
         output,
@@ -1495,7 +1495,7 @@ fn elf_pio_loopback() {
         "pio_loopback: firmware should not halt\n  {}",
         sys.debug_summary()
     );
-    let tx_data = sys.uart0.drain_tx();
+    let tx_data = sys.periph.uart0.drain_tx();
     let output = String::from_utf8_lossy(&tx_data);
     assert_eq!(
         output,
@@ -1538,7 +1538,7 @@ fn elf_dma_pio_tx() {
         "dma_pio_tx: firmware should not halt\n  {}",
         sys.debug_summary()
     );
-    let tx_data = sys.uart0.drain_tx();
+    let tx_data = sys.periph.uart0.drain_tx();
     let output = String::from_utf8_lossy(&tx_data);
     assert_eq!(
         output,
@@ -1824,7 +1824,7 @@ fn boot_protocol_launches_core1() {
     // Verify echo values were pushed to Core 0's RX FIFO
     // (5 echoes: 0, 0, 1, VTOR, SP — entry does not echo, it launches)
     for &expected in &[0u32, 0, 1, vtor, sp] {
-        let val = sys.sio.read(0, 0x058); // Core 0 reads FIFO_RD
+        let val = sys.periph.sio.read(0, 0x058); // Core 0 reads FIFO_RD
         assert_eq!(val, expected, "Echo mismatch");
     }
 
@@ -1967,13 +1967,13 @@ fn fifo_works_after_boot() {
     sys.step_one();
 
     // Core 1 should be able to read the value from FIFO
-    let val = sys.sio.read(1, 0x058); // FIFO_RD
+    let val = sys.periph.sio.read(1, 0x058); // FIFO_RD
     assert_eq!(val, 0xCAFE, "FIFO should work normally after boot");
 
     // Reverse direction: Core 1 pushes, Core 0 reads
     sys.write_sio_core(1, 0x054, 0xDEAD);
     sys.step_one();
-    let val = sys.sio.read(0, 0x058);
+    let val = sys.periph.sio.read(0, 0x058);
     assert_eq!(
         val, 0xDEAD,
         "FIFO Core1→Core0 should work normally after boot"
@@ -2023,8 +2023,8 @@ fn fifo_cross_push_same_tick() {
     sys.step_one();
 
     // Both values should be readable from the respective FIFO_RD
-    let core0_received = sys.sio.read(0, 0x058); // Core 0 reads from 1→0 FIFO
-    let core1_received = sys.sio.read(1, 0x058); // Core 1 reads from 0→1 FIFO
+    let core0_received = sys.periph.sio.read(0, 0x058); // Core 0 reads from 1→0 FIFO
+    let core1_received = sys.periph.sio.read(1, 0x058); // Core 1 reads from 0→1 FIFO
 
     assert_eq!(
         core0_received, 0xBBBB,
@@ -2375,7 +2375,7 @@ fn fifo_overflow_does_not_trigger_event() {
 
     // Fill FIFO (4 entries)
     for i in 0..4 {
-        let _ = sys.sio.write(0, 0x054, i);
+        let _ = sys.periph.sio.write(0, 0x054, i);
     }
 
     // Put Core 1 into WFE sleep by executing a WFE instruction
@@ -2394,7 +2394,7 @@ fn fifo_overflow_does_not_trigger_event() {
     );
 
     // 5th push: overflow, should NOT trigger event
-    let effect = sys.sio.write(0, 0x054, 999);
+    let effect = sys.periph.sio.write(0, 0x054, 999);
     assert_eq!(
         effect,
         essiun_rp2040::sio::SioWriteEffect::None,
@@ -2403,7 +2403,7 @@ fn fifo_overflow_does_not_trigger_event() {
 
     // WOF should be set
     assert_eq!(
-        sys.sio.read(0, 0x050) & 4,
+        sys.periph.sio.read(0, 0x050) & 4,
         4,
         "WOF should be set after overflow"
     );
@@ -2509,27 +2509,27 @@ fn fifo_overflow_then_recovery() {
 
     // Fill Core 1's RX FIFO (4 entries) via Core 0 writes
     for i in 0u32..4 {
-        let _ = sys.sio.write(0, 0x054, 100 + i);
+        let _ = sys.periph.sio.write(0, 0x054, 100 + i);
     }
 
     // 5th push: overflow
-    let _ = sys.sio.write(0, 0x054, 999);
-    let st = sys.sio.read(0, 0x050);
+    let _ = sys.periph.sio.write(0, 0x054, 999);
+    let st = sys.periph.sio.read(0, 0x050);
     assert_eq!(st & 4, 4, "WOF should be set after overflow");
 
     // Core 1 drains all 4 values
     for i in 0u32..4 {
-        let val = sys.sio.read(1, 0x058);
+        let val = sys.periph.sio.read(1, 0x058);
         assert_eq!(val, 100 + i, "FIFO should preserve order");
     }
 
     // Overflow value (999) was lost — FIFO is empty now
-    let st_after = sys.sio.read(1, 0x050);
+    let st_after = sys.periph.sio.read(1, 0x050);
     assert_eq!(st_after & 1, 0, "FIFO should be empty (VLD=0)");
 
     // Now push should work normally again
-    let _ = sys.sio.write(0, 0x054, 42);
-    let val = sys.sio.read(1, 0x058);
+    let _ = sys.periph.sio.write(0, 0x054, 42);
+    let val = sys.periph.sio.read(1, 0x058);
     assert_eq!(val, 42, "FIFO should work normally after recovery");
 }
 
@@ -2614,8 +2614,8 @@ fn boot_protocol_incomplete_then_retry() {
     );
 
     // Drain echoes from Core 0's RX FIFO
-    while sys.sio.read(0, 0x050) & 1 != 0 {
-        sys.sio.read(0, 0x058);
+    while sys.periph.sio.read(0, 0x050) & 1 != 0 {
+        sys.periph.sio.read(0, 0x058);
     }
 
     // Now send complete valid sequence
@@ -3250,8 +3250,8 @@ fn timer_irq_wakes_wfe_sleeping_core() {
     sys.core0.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
 
     // Configure Timer: alarm0 fires at 2us (= 250 ticks at 125MHz)
-    sys.timer.write(sys.current_tick, 0x38, 0x01); // INTE: enable alarm0
-    sys.timer.write(sys.current_tick, 0x10, 2); // ALARM0 = 2us
+    sys.periph.timer.write(sys.current_tick, 0x38, 0x01); // INTE: enable alarm0
+    sys.periph.timer.write(sys.current_tick, 0x10, 2); // ALARM0 = 2us
 
     // Step 1: WFE → sleep
     sys.step_one();
@@ -3396,8 +3396,8 @@ fn wfe_both_cores_sleeping_timer_wakes_both() {
     assert!(sys.is_wfe_sleeping(1), "Core 1 should be sleeping");
 
     // Configure Timer: alarm0 fires at 2us (= 250 ticks at 125MHz)
-    sys.timer.write(sys.current_tick, 0x38, 0x01); // INTE: enable alarm0
-    sys.timer.write(sys.current_tick, 0x10, 2); // ALARM0 = 2us
+    sys.periph.timer.write(sys.current_tick, 0x38, 0x01); // INTE: enable alarm0
+    sys.periph.timer.write(sys.current_tick, 0x10, 2); // ALARM0 = 2us
 
     // Run until timer fires — both cores should wake via shared timer IRQ
     sys.run_until(Tick(500));
@@ -3466,8 +3466,8 @@ fn timer_irq_wakes_wfe_sleeping_core1() {
     assert!(sys.is_wfe_sleeping(1), "Core 1 should WFE sleep");
 
     // Configure Timer: alarm0 fires at 2us (= 250 ticks at 125MHz)
-    sys.timer.write(sys.current_tick, 0x38, 0x01); // INTE: enable alarm0
-    sys.timer.write(sys.current_tick, 0x10, 2); // ALARM0 = 2us
+    sys.periph.timer.write(sys.current_tick, 0x38, 0x01); // INTE: enable alarm0
+    sys.periph.timer.write(sys.current_tick, 0x10, 2); // ALARM0 = 2us
 
     // Run until timer fires
     sys.run_until(Tick(500));
@@ -3489,18 +3489,18 @@ fn spinlock_release_by_other_core() {
     let mut sys = Rp2040System::new();
 
     // Core 0: acquire SPINLOCK0
-    let val = sys.sio.read(0, 0x100); // SPINLOCK0
+    let val = sys.periph.sio.read(0, 0x100); // SPINLOCK0
     assert_ne!(val, 0, "Core 0 should acquire SPINLOCK0 (was free)");
 
     // Core 1 tries to acquire same lock — should fail
-    let val = sys.sio.read(1, 0x100);
+    let val = sys.periph.sio.read(1, 0x100);
     assert_eq!(val, 0, "Core 1 should fail to acquire (held by Core 0)");
 
     // Core 1 releases the lock by writing to it
-    sys.sio.write(1, 0x100, 1);
+    sys.periph.sio.write(1, 0x100, 1);
 
     // Now Core 0 can re-acquire
-    let val = sys.sio.read(0, 0x100);
+    let val = sys.periph.sio.read(0, 0x100);
     assert_ne!(
         val, 0,
         "Core 0 should re-acquire spinlock after Core 1 released it"
@@ -3926,8 +3926,8 @@ fn irq_only_wakes_core_with_nvic_enabled() {
     assert!(sys.is_wfe_sleeping(1), "Core 1 should be sleeping");
 
     // Configure Timer: alarm0 fires at 2us
-    sys.timer.write(sys.current_tick, 0x38, 0x01); // INTE: enable alarm0
-    sys.timer.write(sys.current_tick, 0x10, 2); // ALARM0 = 2us
+    sys.periph.timer.write(sys.current_tick, 0x38, 0x01); // INTE: enable alarm0
+    sys.periph.timer.write(sys.current_tick, 0x10, 2); // ALARM0 = 2us
 
     // Run until timer fires
     sys.run_until(Tick(500));
