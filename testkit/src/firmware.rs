@@ -46,6 +46,25 @@ fn has_tool(name: &str) -> bool {
     Command::new(name).arg("--version").output().is_ok()
 }
 
+/// Per-invocation scratch directory for build artifacts (.o / .elf).
+///
+/// Artifacts used to be written next to the sources in `tests/firmware/`,
+/// which races when multiple test *binaries* build the same firmware
+/// concurrently under one `cargo test` run (observed as flaky E2E
+/// failures: one binary reads a half-written ELF). A unique
+/// pid + sequence scratch dir makes every build independent.
+fn build_scratch_dir() -> Option<PathBuf> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "essiun-fw-{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
 /// Build a Cortex-M33 C firmware ELF with a separate startup assembly.
 ///
 /// Expects `{name}.c` and `{name}_startup.s` in the M33 firmware directory.
@@ -54,11 +73,12 @@ fn has_tool(name: &str) -> bool {
 /// is not available.
 pub fn build_m33_c(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     let dir = m33_firmware_dir(manifest_dir);
+    let out = build_scratch_dir()?;
     let c_src = dir.join(format!("{name}.c"));
     let s_src = dir.join(format!("{name}_startup.s"));
-    let c_obj = dir.join(format!("{name}.o"));
-    let s_obj = dir.join(format!("{name}_startup.o"));
-    let elf = dir.join(format!("{name}.elf"));
+    let c_obj = out.join(format!("{name}.o"));
+    let s_obj = out.join(format!("{name}_startup.o"));
+    let elf = out.join(format!("{name}.elf"));
 
     if !has_tool("arm-none-eabi-gcc") || !has_tool("arm-none-eabi-ld") {
         return None;
@@ -119,9 +139,10 @@ pub fn build_m33_c(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
 /// toolchain is not available, allowing callers to skip gracefully.
 pub fn build_m33_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     let dir = m33_firmware_dir(manifest_dir);
+    let out = build_scratch_dir()?;
     let src = dir.join(format!("{name}.s"));
-    let obj = dir.join(format!("{name}.o"));
-    let elf = dir.join(format!("{name}.elf"));
+    let obj = out.join(format!("{name}.o"));
+    let elf = out.join(format!("{name}.elf"));
 
     if !has_tool("arm-none-eabi-as") || !has_tool("arm-none-eabi-ld") {
         return None;
@@ -158,9 +179,10 @@ pub fn build_m33_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
 /// Build an assembly-only firmware ELF (.s → .o → .elf).
 pub fn build_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     let dir = firmware_dir(manifest_dir);
+    let out = build_scratch_dir()?;
     let src = dir.join(format!("{name}.s"));
-    let obj = dir.join(format!("{name}.o"));
-    let elf = dir.join(format!("{name}.elf"));
+    let obj = out.join(format!("{name}.o"));
+    let elf = out.join(format!("{name}.elf"));
 
     if !has_tool("arm-none-eabi-as") {
         return None;
@@ -198,11 +220,12 @@ pub fn build_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
 /// Expects `{name}_startup.s` and `{name}.c` in the firmware directory.
 pub fn build_c(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     let dir = firmware_dir(manifest_dir);
+    let out = build_scratch_dir()?;
     let c_src = dir.join(format!("{name}.c"));
     let s_src = dir.join(format!("{name}_startup.s"));
-    let c_obj = dir.join(format!("{name}.o"));
-    let s_obj = dir.join(format!("{name}_startup.o"));
-    let elf = dir.join(format!("{name}.elf"));
+    let c_obj = out.join(format!("{name}.o"));
+    let s_obj = out.join(format!("{name}_startup.o"));
+    let elf = out.join(format!("{name}.elf"));
 
     if !has_tool("arm-none-eabi-gcc") {
         return None;
@@ -278,8 +301,9 @@ fn avr_firmware_dir(manifest_dir: &str) -> PathBuf {
 /// Panics if the toolchain is present but the build fails (to avoid silent skip).
 pub fn build_avr_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     let dir = avr_firmware_dir(manifest_dir);
+    let out = build_scratch_dir()?;
     let src = dir.join(format!("{name}.S"));
-    let elf = dir.join(format!("{name}.elf"));
+    let elf = out.join(format!("{name}.elf"));
 
     if !has_tool("clang") || !has_tool("avr-ld") {
         return None;
