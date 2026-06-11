@@ -4928,10 +4928,526 @@ logic_s1_w_3op_spec!(
     ORNS_W_ROR_PROPERTIES
 );
 
+// ===========================================================================
+// S=0 shift-by-32 family — {OP}.W Rd, Rn, Rm, LSR/ASR #32
+//
+// In the shifted-register encoding, imm5 == 0 with type = LSR/ASR encodes a
+// shift amount of 32 (ARMv8-M DecodeImmShift): LSR #32 yields 0, ASR #32
+// yields the sign fill (0 or 0xFFFF_FFFF). The S=0 specs above exclude
+// imm5 = 0 from their domains, leaving these special encodings as the last
+// structural DataProcReg gap (manifest: "S=0 LSR/ASR #32"). imm5 = 0 is
+// baked into the bases here, so each spec claims exactly the shift-32 row.
+// (The S=1 forms are LSRS/ASRS.W #32 alias territory — already covered by
+// the S=1 shifted specs' imm5=0 exclusion accounting.)
+// ===========================================================================
+
+/// LSR #32: every bit shifted out.
+fn lsr32(_x: u32) -> u32 {
+    0
+}
+
+/// ASR #32: sign-bit fill.
+fn asr32(x: u32) -> u32 {
+    (((x as i32) >> 31) as u32) as u32
+}
+
+const S0_SHIFT32_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 16, width: 4 }],
+    },
+];
+
+const S0_SHIFT32_MVN_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "Rd",
+        bits: &[BitRange { lsb: 24, width: 4 }],
+    },
+    OperandField {
+        name: "Rm",
+        bits: &[BitRange { lsb: 16, width: 4 }],
+    },
+];
+
+const S0_SHIFT32_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: T32_REG_NO_SP,
+    },
+    OperandDef {
+        name: "Rn",
+        kind: T32_REG_NO_SP,
+    },
+    OperandDef {
+        name: "Rm",
+        kind: T32_REG_NO_SP,
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+const S0_SHIFT32_C_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: T32_REG_NO_SP,
+    },
+    OperandDef {
+        name: "Rn",
+        kind: T32_REG_NO_SP,
+    },
+    OperandDef {
+        name: "Rm",
+        kind: T32_REG_NO_SP,
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_C",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+];
+
+const S0_SHIFT32_MVN_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: T32_REG_NO_SP,
+    },
+    OperandDef {
+        name: "Rm",
+        kind: T32_REG_NO_SP,
+    },
+    OperandDef {
+        name: "init_Rm",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+];
+
+fn setup_s0_shift32(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    state.reg.write_reg(ops[1] as u8, ops[3] as u32);
+    state.reg.write_reg(ops[2] as u8, ops[4] as u32);
+}
+
+fn setup_s0_shift32_c(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    state.reg.write_reg(ops[1] as u8, ops[3] as u32);
+    state.reg.write_reg(ops[2] as u8, ops[4] as u32);
+    state.reg.apsr.c = ops[5] != 0;
+}
+
+fn setup_s0_shift32_mvn(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    state.reg.write_reg(ops[1] as u8, ops[2] as u32);
+}
+
+fn prop_s0_shift32_mvn_rm_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as u8;
+    let rm = ops[1] as u8;
+    if rm != rd && pre.reg.read_reg(rm) != post.reg.read_reg(rm) {
+        return Err(PropFailure::new("Rm changed (not aliased to Rd)"));
+    }
+    Ok(())
+}
+
+/// Generate one S=0 shift-32 spec: result prop fn + property list + spec.
+/// `$combine` is `fn(&CpuState /*pre*/, u32 /*Rn val*/, u32 /*shifted Rm*/)
+/// -> u32` (Rn val is 0 for the MVN form, which has no Rn).
+macro_rules! s0_shift32_spec {
+    ($name:ident, $display:expr, $base:expr, $fields:ident, $operands:ident,
+     $setup:ident, $unchanged:ident, $props:ident, $prop_fn:ident,
+     $prop_desc:expr, $shift:ident, $combine:expr) => {
+        fn $prop_fn(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
+            let rd = ops[0] as u8;
+            let rn_val = if $operands.len() >= 5 {
+                pre.reg.read_reg(ops[1] as u8)
+            } else {
+                0
+            };
+            let rm_idx = if $operands.len() >= 5 { 2 } else { 1 };
+            let shifted = $shift(pre.reg.read_reg(ops[rm_idx] as u8));
+            let combine: fn(&CpuState, u32, u32) -> u32 = $combine;
+            let expected = combine(pre, rn_val, shifted);
+            if post.reg.read_reg(rd) == expected {
+                Ok(())
+            } else {
+                Err(PropFailure::new($prop_desc))
+            }
+        }
+
+        const $props: &[Property<CpuState>] = &[
+            Property {
+                name: $prop_desc,
+                check: PropertyCheck::Custom($prop_fn),
+            },
+            Property {
+                name: "source registers unchanged (unless aliased to Rd)",
+                check: PropertyCheck::Custom($unchanged),
+            },
+            Property {
+                name: "N unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_N),
+            },
+            Property {
+                name: "Z unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_Z),
+            },
+            Property {
+                name: "C unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_C),
+            },
+            Property {
+                name: "V unchanged",
+                check: PropertyCheck::FlagUnchanged(FLAG_V),
+            },
+            Property {
+                name: "PC advances by 4",
+                check: PropertyCheck::PcAdvanceBytes(4),
+            },
+        ];
+
+        thumb32_spec!($name, $display, $base, $fields, $operands, $setup, $props);
+    };
+}
+
+macro_rules! s0_shift32_bin {
+    ($name:ident, $display:expr, $base:expr, $props:ident, $prop_fn:ident,
+     $prop_desc:expr, $shift:ident, $combine:expr) => {
+        s0_shift32_spec!(
+            $name,
+            $display,
+            $base,
+            S0_SHIFT32_FIELDS,
+            S0_SHIFT32_OPERANDS,
+            setup_s0_shift32,
+            prop_add_w_lsl_rn_rm_unchanged_unless_aliased,
+            $props,
+            $prop_fn,
+            $prop_desc,
+            $shift,
+            $combine
+        );
+    };
+}
+
+macro_rules! s0_shift32_bin_c {
+    ($name:ident, $display:expr, $base:expr, $props:ident, $prop_fn:ident,
+     $prop_desc:expr, $shift:ident, $combine:expr) => {
+        s0_shift32_spec!(
+            $name,
+            $display,
+            $base,
+            S0_SHIFT32_FIELDS,
+            S0_SHIFT32_C_OPERANDS,
+            setup_s0_shift32_c,
+            prop_add_w_lsl_rn_rm_unchanged_unless_aliased,
+            $props,
+            $prop_fn,
+            $prop_desc,
+            $shift,
+            $combine
+        );
+    };
+}
+
+// --- plain binary ops (LSR #32 then ASR #32) ---
+
+s0_shift32_bin!(
+    ADD_W_LSR32,
+    "ADD.W Rd, Rn, Rm, LSR #32 (Thumb-32, T3 shifted)",
+    0x0010_EB00,
+    ADD_W_LSR32_PROPERTIES,
+    prop_add_w_lsr32,
+    "Rd == Rn + LSR32(Rm)",
+    lsr32,
+    |_, rn, s| rn.wrapping_add(s)
+);
+s0_shift32_bin!(
+    ADD_W_ASR32,
+    "ADD.W Rd, Rn, Rm, ASR #32 (Thumb-32, T3 shifted)",
+    0x0020_EB00,
+    ADD_W_ASR32_PROPERTIES,
+    prop_add_w_asr32,
+    "Rd == Rn + ASR32(Rm)",
+    asr32,
+    |_, rn, s| rn.wrapping_add(s)
+);
+s0_shift32_bin!(
+    SUB_W_LSR32,
+    "SUB.W Rd, Rn, Rm, LSR #32 (Thumb-32, T2 shifted)",
+    0x0010_EBA0,
+    SUB_W_LSR32_PROPERTIES,
+    prop_sub_w_lsr32,
+    "Rd == Rn - LSR32(Rm)",
+    lsr32,
+    |_, rn, s| rn.wrapping_sub(s)
+);
+s0_shift32_bin!(
+    SUB_W_ASR32,
+    "SUB.W Rd, Rn, Rm, ASR #32 (Thumb-32, T2 shifted)",
+    0x0020_EBA0,
+    SUB_W_ASR32_PROPERTIES,
+    prop_sub_w_asr32,
+    "Rd == Rn - ASR32(Rm)",
+    asr32,
+    |_, rn, s| rn.wrapping_sub(s)
+);
+s0_shift32_bin!(
+    AND_W_LSR32,
+    "AND.W Rd, Rn, Rm, LSR #32 (Thumb-32, T2 shifted)",
+    0x0010_EA00,
+    AND_W_LSR32_PROPERTIES,
+    prop_and_w_lsr32,
+    "Rd == Rn & LSR32(Rm)",
+    lsr32,
+    |_, rn, s| rn & s
+);
+s0_shift32_bin!(
+    AND_W_ASR32,
+    "AND.W Rd, Rn, Rm, ASR #32 (Thumb-32, T2 shifted)",
+    0x0020_EA00,
+    AND_W_ASR32_PROPERTIES,
+    prop_and_w_asr32,
+    "Rd == Rn & ASR32(Rm)",
+    asr32,
+    |_, rn, s| rn & s
+);
+s0_shift32_bin!(
+    ORR_W_LSR32,
+    "ORR.W Rd, Rn, Rm, LSR #32 (Thumb-32, T2 shifted)",
+    0x0010_EA40,
+    ORR_W_LSR32_PROPERTIES,
+    prop_orr_w_lsr32,
+    "Rd == Rn | LSR32(Rm)",
+    lsr32,
+    |_, rn, s| rn | s
+);
+s0_shift32_bin!(
+    ORR_W_ASR32,
+    "ORR.W Rd, Rn, Rm, ASR #32 (Thumb-32, T2 shifted)",
+    0x0020_EA40,
+    ORR_W_ASR32_PROPERTIES,
+    prop_orr_w_asr32,
+    "Rd == Rn | ASR32(Rm)",
+    asr32,
+    |_, rn, s| rn | s
+);
+s0_shift32_bin!(
+    EOR_W_LSR32,
+    "EOR.W Rd, Rn, Rm, LSR #32 (Thumb-32, T2 shifted)",
+    0x0010_EA80,
+    EOR_W_LSR32_PROPERTIES,
+    prop_eor_w_lsr32,
+    "Rd == Rn ^ LSR32(Rm)",
+    lsr32,
+    |_, rn, s| rn ^ s
+);
+s0_shift32_bin!(
+    EOR_W_ASR32,
+    "EOR.W Rd, Rn, Rm, ASR #32 (Thumb-32, T2 shifted)",
+    0x0020_EA80,
+    EOR_W_ASR32_PROPERTIES,
+    prop_eor_w_asr32,
+    "Rd == Rn ^ ASR32(Rm)",
+    asr32,
+    |_, rn, s| rn ^ s
+);
+s0_shift32_bin!(
+    BIC_W_LSR32,
+    "BIC.W Rd, Rn, Rm, LSR #32 (Thumb-32, T2 shifted)",
+    0x0010_EA20,
+    BIC_W_LSR32_PROPERTIES,
+    prop_bic_w_lsr32,
+    "Rd == Rn & !LSR32(Rm)",
+    lsr32,
+    |_, rn, s| rn & !s
+);
+s0_shift32_bin!(
+    BIC_W_ASR32,
+    "BIC.W Rd, Rn, Rm, ASR #32 (Thumb-32, T2 shifted)",
+    0x0020_EA20,
+    BIC_W_ASR32_PROPERTIES,
+    prop_bic_w_asr32,
+    "Rd == Rn & !ASR32(Rm)",
+    asr32,
+    |_, rn, s| rn & !s
+);
+s0_shift32_bin!(
+    ORN_W_LSR32,
+    "ORN.W Rd, Rn, Rm, LSR #32 (Thumb-32, T1 shifted)",
+    0x0010_EA60,
+    ORN_W_LSR32_PROPERTIES,
+    prop_orn_w_lsr32,
+    "Rd == Rn | !LSR32(Rm)",
+    lsr32,
+    |_, rn, s| rn | !s
+);
+s0_shift32_bin!(
+    ORN_W_ASR32,
+    "ORN.W Rd, Rn, Rm, ASR #32 (Thumb-32, T1 shifted)",
+    0x0020_EA60,
+    ORN_W_ASR32_PROPERTIES,
+    prop_orn_w_asr32,
+    "Rd == Rn | !ASR32(Rm)",
+    asr32,
+    |_, rn, s| rn | !s
+);
+
+// --- carry-consuming ops ---
+
+s0_shift32_bin_c!(
+    ADC_W_LSR32,
+    "ADC.W Rd, Rn, Rm, LSR #32 (Thumb-32, T2 shifted)",
+    0x0010_EB40,
+    ADC_W_LSR32_PROPERTIES,
+    prop_adc_w_lsr32,
+    "Rd == Rn + LSR32(Rm) + C",
+    lsr32,
+    |pre, rn, s| rn.wrapping_add(s).wrapping_add(pre.reg.apsr.c as u32)
+);
+s0_shift32_bin_c!(
+    ADC_W_ASR32,
+    "ADC.W Rd, Rn, Rm, ASR #32 (Thumb-32, T2 shifted)",
+    0x0020_EB40,
+    ADC_W_ASR32_PROPERTIES,
+    prop_adc_w_asr32,
+    "Rd == Rn + ASR32(Rm) + C",
+    asr32,
+    |pre, rn, s| rn.wrapping_add(s).wrapping_add(pre.reg.apsr.c as u32)
+);
+s0_shift32_bin_c!(
+    SBC_W_LSR32,
+    "SBC.W Rd, Rn, Rm, LSR #32 (Thumb-32, T2 shifted)",
+    0x0010_EB60,
+    SBC_W_LSR32_PROPERTIES,
+    prop_sbc_w_lsr32,
+    "Rd == Rn - LSR32(Rm) - !C",
+    lsr32,
+    |pre, rn, s| rn.wrapping_sub(s).wrapping_sub(1 - pre.reg.apsr.c as u32)
+);
+s0_shift32_bin_c!(
+    SBC_W_ASR32,
+    "SBC.W Rd, Rn, Rm, ASR #32 (Thumb-32, T2 shifted)",
+    0x0020_EB60,
+    SBC_W_ASR32_PROPERTIES,
+    prop_sbc_w_asr32,
+    "Rd == Rn - ASR32(Rm) - !C",
+    asr32,
+    |pre, rn, s| rn.wrapping_sub(s).wrapping_sub(1 - pre.reg.apsr.c as u32)
+);
+s0_shift32_bin_c!(
+    RSB_W_LSR32,
+    "RSB.W Rd, Rn, Rm, LSR #32 (Thumb-32, T1 shifted)",
+    0x0010_EBC0,
+    RSB_W_LSR32_PROPERTIES,
+    prop_rsb_w_lsr32,
+    "Rd == LSR32(Rm) - Rn",
+    lsr32,
+    |_, rn, s| s.wrapping_sub(rn)
+);
+s0_shift32_bin_c!(
+    RSB_W_ASR32,
+    "RSB.W Rd, Rn, Rm, ASR #32 (Thumb-32, T1 shifted)",
+    0x0020_EBC0,
+    RSB_W_ASR32_PROPERTIES,
+    prop_rsb_w_asr32,
+    "Rd == ASR32(Rm) - Rn",
+    asr32,
+    |_, rn, s| s.wrapping_sub(rn)
+);
+
+// --- MVN (unary, Rn=15 baked) ---
+
+s0_shift32_spec!(
+    MVN_W_LSR32,
+    "MVN.W Rd, Rm, LSR #32 (Thumb-32, T2 shifted)",
+    0x0010_EA6F,
+    S0_SHIFT32_MVN_FIELDS,
+    S0_SHIFT32_MVN_OPERANDS,
+    setup_s0_shift32_mvn,
+    prop_s0_shift32_mvn_rm_unchanged,
+    MVN_W_LSR32_PROPERTIES,
+    prop_mvn_w_lsr32,
+    "Rd == !LSR32(Rm)",
+    lsr32,
+    |_, _rn, s| !s
+);
+s0_shift32_spec!(
+    MVN_W_ASR32,
+    "MVN.W Rd, Rm, ASR #32 (Thumb-32, T2 shifted)",
+    0x0020_EA6F,
+    S0_SHIFT32_MVN_FIELDS,
+    S0_SHIFT32_MVN_OPERANDS,
+    setup_s0_shift32_mvn,
+    prop_s0_shift32_mvn_rm_unchanged,
+    MVN_W_ASR32_PROPERTIES,
+    prop_mvn_w_asr32,
+    "Rd == !ASR32(Rm)",
+    asr32,
+    |_, _rn, s| !s
+);
+
 /// Matcher wiring for this family. Co-located with the spec consts so a
 /// new spec without a `MatchEntry` is visible in the same diff (S-D1;
 /// a missing wiring once hid a 2.06M-word decoder-only gap).
 pub const THUMB32_DATAPROC_SHIFTED_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
+    match_entry(&ADD_W_LSR32),
+    match_entry(&ADD_W_ASR32),
+    match_entry(&SUB_W_LSR32),
+    match_entry(&SUB_W_ASR32),
+    match_entry(&AND_W_LSR32),
+    match_entry(&AND_W_ASR32),
+    match_entry(&ORR_W_LSR32),
+    match_entry(&ORR_W_ASR32),
+    match_entry(&EOR_W_LSR32),
+    match_entry(&EOR_W_ASR32),
+    match_entry(&BIC_W_LSR32),
+    match_entry(&BIC_W_ASR32),
+    match_entry(&ORN_W_LSR32),
+    match_entry(&ORN_W_ASR32),
+    match_entry(&ADC_W_LSR32),
+    match_entry(&ADC_W_ASR32),
+    match_entry(&SBC_W_LSR32),
+    match_entry(&SBC_W_ASR32),
+    match_entry(&RSB_W_LSR32),
+    match_entry(&RSB_W_ASR32),
+    match_entry(&MVN_W_LSR32),
+    match_entry(&MVN_W_ASR32),
     match_entry(&ADD_W_LSL),
     match_entry(&SUB_W_LSL),
     match_entry(&AND_W_LSL),

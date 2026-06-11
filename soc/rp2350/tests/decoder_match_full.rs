@@ -421,7 +421,7 @@ fn match_word_agrees_with_decoder_on_thumb32() {
         (InsnKind::AddwImm, 245760), // [2a] Rd/Rn: SP/PC only (LR widened)
         (InsnKind::SubwImm, 245760), // [2a] Rd/Rn: SP/PC only (LR widened)
         (InsnKind::DataProcImm, 4456448), // [2] now: SP/PC only (LR-domain widen applied to all 18 IMM_W_OPERANDS consts)
-        (InsnKind::DataProcReg, 3347840), // [2]+[3]: mostly high-reg narrowing; struct remainder = S=0 LSR/ASR #32 + alias edges (S=1 LSR/ASR/ROR now wired; LR-domain widen applied)
+        (InsnKind::DataProcReg, 3292568), // [2]+[3]: high-reg narrowing + small alias edges (S=0 LSR/ASR #32 family authored — {op}_W_{LSR,ASR}32 ×11; S=1 wired earlier; LR-domain widen applied)
         (InsnKind::Clz, 4096),            // [1] unspecced (decoder-permissive hw2[3:0])
         (InsnKind::Rbit, 4096),           // [1] unspecced (decoder-permissive hw2[3:0])
         (InsnKind::Sdiv, 1352), // [2a] SP/PC only (LR widened via RegisterExcluding) — SDIV
