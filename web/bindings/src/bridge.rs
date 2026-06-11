@@ -13,6 +13,7 @@ use essiun_core::board::{BoardControl, BoardSystem, LedStates};
 use essiun_core::defmt_bridge::DefmtDecoder;
 use essiun_core::rtt_poller::{RttMemory, RttPoller};
 use essiun_rp_pico::PicoSystem;
+use essiun_rp_pico2::Pico2System;
 use essiun_xiao_rp2040::XiaoRp2040System;
 
 /// Everything the web bridge needs from a board: observation
@@ -46,10 +47,11 @@ impl WebSystem {
     fn create(name: &str) -> Result<Box<dyn WebBoard>, String> {
         match name {
             "pico" => Ok(Box::new(PicoSystem::new())),
+            "pico2" => Ok(Box::new(Pico2System::new())),
             "xiao-rp2040" => Ok(Box::new(XiaoRp2040System::new())),
             "arduino-uno" => Ok(Box::new(ArduinoUnoSystem::new())),
             _ => Err(format!(
-                "unknown board: \"{name}\". supported boards: \"pico\", \"xiao-rp2040\", \"arduino-uno\""
+                "unknown board: \"{name}\". supported boards: \"pico\", \"pico2\", \"xiao-rp2040\", \"arduino-uno\""
             )),
         }
     }
@@ -232,6 +234,16 @@ mod tests {
         assert!(!sys.is_halted());
         assert_eq!(sys.current_tick(), 0);
         assert_eq!(sys.led_on(), Some(false));
+    }
+
+    #[test]
+    fn new_pico2() {
+        let sys = WebSystem::new("pico2").unwrap();
+        assert!(!sys.is_halted());
+        assert_eq!(sys.current_tick(), 0);
+        assert_eq!(sys.led_on(), Some(false));
+        assert_eq!(sys.sys_clk_hz(), 150_000_000);
+        assert!(!sys.has_rtt(), "RTT not wired for RP2350 yet");
     }
 
     #[test]

@@ -31,7 +31,9 @@ function Workbench({ board }: { board: Board }) {
 
       <div className="workbench-main">
         <div className="workbench-sidebar">
-          {board === "pico" ? (
+          {/* Pico 2 reuses the Pico art for now (near-identical layout,
+              LED in the same spot) — dedicated SVG is a follow-up. */}
+          {board === "pico" || board === "pico2" ? (
             <PicoBoard ledOn={emu.ledOn} />
           ) : board === "xiao-rp2040" ? (
             <XiaoBoard ledOn={emu.ledOn} ledRgb={emu.ledRgb} />

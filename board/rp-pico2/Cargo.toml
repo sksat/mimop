@@ -7,3 +7,6 @@ description = "Raspberry Pi Pico 2 board profile for essiun RP2350 emulator"
 [dependencies]
 essiun-core = { path = "../../core" }
 essiun-rp2350 = { path = "../../soc/rp2350" }
+
+[dev-dependencies]
+essiun-testkit = { path = "../../testkit" }

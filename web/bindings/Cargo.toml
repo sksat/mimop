@@ -10,6 +10,7 @@ crate-type = ["cdylib", "rlib"]
 essiun-core = { path = "../../core" }
 essiun-rp2040 = { path = "../../soc/rp2040" }
 essiun-rp-pico = { path = "../../board/rp-pico" }
+essiun-rp-pico2 = { path = "../../board/rp-pico2" }
 essiun-xiao-rp2040 = { path = "../../board/xiao-rp2040" }
 essiun-atmega328p = { path = "../../soc/atmega328p" }
 essiun-arduino-uno = { path = "../../board/arduino-uno" }

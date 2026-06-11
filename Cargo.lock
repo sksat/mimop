@@ -943,6 +943,7 @@ version = "0.1.0"
 dependencies = [
  "essiun-core",
  "essiun-rp2350",
+ "essiun-testkit",
 ]
 
 [[package]]
@@ -991,6 +992,7 @@ dependencies = [
  "essiun-circuit",
  "essiun-core",
  "essiun-rp-pico",
+ "essiun-rp-pico2",
  "essiun-rp2040",
  "essiun-testkit",
  "essiun-xiao-rp2040",
