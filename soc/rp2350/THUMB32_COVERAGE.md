@@ -15,7 +15,11 @@ remaining work safely across parallel agents.
   fixtures + axiomatic `Property<S>` specs). See DESIGN.md §13.7.
 - **Baseline (2026-06)**: over-claim 0 words (Spec ⊆ Decoder holds);
   decoder-only gap = **25,580,736 words / 23 InsnKind**.
-- **Progress**: remaining gap **13,821,903** (was 14,179,719 before the 2026-06 S-2 restart).
+- **Progress**: remaining gap **13,597,511** (was 14,179,719 before the
+  2026-06 S-2 restart). **All executable [3] structural authoring is now
+  done** — the remaining gap is [2a] accounting (derivable narrowing),
+  the [2b] deferred set (barrier options, BASEPRI/FAULTMASK, unaligned
+  design calls) and Clz/Rbit (HIL-gated).
   - −2,058,927: wired S=1 LSR/ASR/ROR shifted-register specs
     (DataProcReg 6,801,267 → 4,742,340).
   - −1,384,448: authored ORN.W/ORNS.W #imm12 specs (byte-rep + rotation,
@@ -70,6 +74,18 @@ remaining work safely across parallel agents.
     (10×2×14³ + 2×14²); structural remainder is alias edges only.
   - −16,384: **PLD/PLI Rn widened to SP/LR** (Register{max:14}; Rn=15 is
     the literal form). PreloadHint 155,648 → 139,264.
+  - −139,144: **PreloadHint space closed** — PLD/PLI literal (Rn=15, U as
+    field), T2 negative-imm8, T1 register form (Rm=PC excluded+annotated),
+    plus PRELOAD_RESERVED: a guarded catch-all over the unallocated U=0
+    hint residual (guard excludes the real-form hw2 patterns; NOP_RESERVED
+    precedent). PreloadHint 139,264 → 120 — fully accounted (Rm=PC 60×2).
+  - −85,248: **register-offset load/store widened to the T32 general
+    domain** — the 8 REG_W specs dropped their disjoint pseudo-Immediate
+    register windows for T32_REG_NO_SP + an alias-aware seeder (Rn==Rm:
+    addr = v·(1+2^imm2) with v picked mid-window; effective address taken
+    from post-seed register state so aliases stay consistent with the
+    pre-state-based props). LoadStoreReg 112,640 → 27,392 — fully
+    accounted (SP slots + Rm=PC).
   - −373,248: **small-family LR widen** — rolled `T32_REG_NO_SP` over
     MOVW/MOVT (Rd), ADDW/SUBW (Rd, Rn), BFI (Rd, Rn), BFC (Rd),
     UBFX/SBFX (Rd, Rn); setups/props converted to `read_reg/write_reg`
