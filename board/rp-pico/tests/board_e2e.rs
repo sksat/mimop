@@ -3,7 +3,15 @@
 //! These test board-specific behavior: LED observation via GPIO25,
 //! VBUS sense via GPIO24, and interaction between board and external GPIO layers.
 
+use std::sync::LazyLock;
+
+use essiun_core::board::BoardSystem;
+use essiun_core::time::Tick;
 use essiun_rp_pico::PicoSystem;
+
+static BLINK_SIMPLE_ELF: LazyLock<Option<Vec<u8>>> = LazyLock::new(|| {
+    essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "blink_simple")
+});
 
 /// Blinky: configure GPIO25 as SIO output, drive high, step, check LED.
 ///
@@ -145,4 +153,54 @@ fn ssi_and_usb_stubs_present() {
 
     let usb_regs_found = sys.soc().stubs.iter().any(|s| s.contains(0x50110000));
     assert!(usb_regs_found, "USBCTRL_REGS stub should be in stubs list");
+}
+
+/// run_until without a circuit must behave exactly like a manual step_one
+/// loop: same final tick, halt state, and GPIO output. Guards the no-circuit
+/// fast path (direct SoC run_until delegation) against semantic drift.
+#[test]
+fn run_until_no_circuit_matches_manual_stepping() {
+    let elf_data = match BLINK_SIMPLE_ELF.as_ref() {
+        Some(d) => d,
+        None => {
+            eprintln!("skipping: arm-none-eabi toolchain not available");
+            return;
+        }
+    };
+    let limit = Tick(5000);
+
+    // Reference: manual step_one loop (always takes the per-step path)
+    let mut manual = PicoSystem::new();
+    manual.load_elf(elf_data).unwrap();
+    while manual.soc().current_tick < limit && !manual.is_halted() {
+        if manual.step_one().is_none() {
+            break;
+        }
+    }
+
+    // run_until (no circuit loaded — eligible for the fast path)
+    let mut fast = PicoSystem::new();
+    fast.load_elf(elf_data).unwrap();
+    fast.run_until(limit);
+
+    assert_eq!(
+        fast.soc().current_tick,
+        manual.soc().current_tick,
+        "final tick must match"
+    );
+    assert_eq!(
+        fast.is_halted(),
+        manual.is_halted(),
+        "halt state must match"
+    );
+    let (fast_gpio, manual_gpio) = (fast.gpio_output_state(), manual.gpio_output_state());
+    assert_eq!(
+        fast_gpio.output, manual_gpio.output,
+        "GPIO output must match"
+    );
+    assert_eq!(
+        fast_gpio.output_enable, manual_gpio.output_enable,
+        "GPIO output enable must match"
+    );
+    assert_eq!(fast.led_on(), manual.led_on(), "LED state must match");
 }

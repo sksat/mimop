@@ -283,6 +283,12 @@ impl XiaoRp2040System {
     }
 
     pub fn run_until(&mut self, limit: Tick) {
+        // Fast path: no circuit to propagate — run the tight SoC loop
+        // without per-step circuit checks and Option construction.
+        if self.circuit.is_none() {
+            self.system.run_until(limit);
+            return;
+        }
         while self.system.current_tick < limit && !self.system.is_halted() {
             if self.step_one().is_none() {
                 break;
