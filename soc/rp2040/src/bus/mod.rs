@@ -246,6 +246,12 @@ impl ArbitratedBus {
 
     // --- Delegate memory region accessors to inner SimpleBus ---
 
+    /// The underlying memory-region bus (rp-common). Used by the shared
+    /// ELF loader; peripheral routing stays in SystemBus.
+    pub fn memory_mut(&mut self) -> &mut SimpleBus {
+        &mut self.inner
+    }
+
     pub fn rom(&self) -> &FlatMemory {
         self.inner.rom()
     }

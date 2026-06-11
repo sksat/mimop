@@ -1,175 +1,20 @@
-/// ELF loader for RP2040 firmware.
-///
-/// Parses ELF32 little-endian ARM binaries and loads LOAD segments
-/// into the bus memory. Supports skip-boot mode (directly sets PC
-/// from entry point).
+//! ELF loader for RP2040 firmware — thin shim over the RP-family loader.
+//!
+//! The actual segment placement + Cortex-M reset sequence lives in
+//! `essiun_rp_common::elf` (region geometry comes from the bus, shared
+//! with RP2350). This module keeps the rp2040-facing signature over
+//! `ArbitratedBus` and re-exports the result/error types at the old
+//! paths.
+
 use crate::bus::ArbitratedBus;
 
-/// Read a 32-bit word from the bus memory regions (ROM, XIP, SRAM).
-fn read_word_from_bus(bus: &ArbitratedBus, addr: u32) -> Option<u32> {
-    if addr < 0x00004000 {
-        bus.rom().read32(addr)
-    } else if (0x10000000..0x10200000).contains(&addr) {
-        bus.xip().read32(addr)
-    } else if (0x20000000..0x20042000).contains(&addr) {
-        bus.sram().read32(addr)
-    } else {
-        None
-    }
-}
+pub use essiun_rp_common::elf::{ElfError, ElfLoadResult};
 
-#[derive(Debug)]
-pub enum ElfError {
-    ParseError(String),
-    NoLoadSegments,
-}
-
-impl std::fmt::Display for ElfError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ElfError::ParseError(msg) => write!(f, "ELF parse error: {}", msg),
-            ElfError::NoLoadSegments => write!(f, "ELF contains no LOAD segments"),
-        }
-    }
-}
-
-impl std::error::Error for ElfError {}
-
-/// Result of loading an ELF file.
-#[derive(Debug)]
-pub struct ElfLoadResult {
-    /// Entry point address (reset vector, Thumb bit cleared).
-    pub entry_point: u32,
-    /// Initial stack pointer (from vector table word 0).
-    pub initial_sp: u32,
-    /// Vector table offset (VTOR) — lowest loaded segment address.
-    pub vtor: u32,
-    /// Number of segments loaded.
-    pub segments_loaded: usize,
-    /// Total bytes loaded.
-    pub bytes_loaded: usize,
-}
-
-/// Load an ELF binary into the ArbitratedBus memory regions.
-///
-/// Segments are loaded at their physical addresses (p_addr).
-/// After loading, performs Cortex-M reset sequence: reads initial SP from
-/// `[entry_point]` and reset vector from `[entry_point+4]` (the vector table).
-/// Returns the reset vector as entry_point and initial SP.
+/// Load an ELF binary into the bus memory regions and perform the
+/// Cortex-M reset sequence (SP from vector-table word 0, reset vector
+/// from word 1, Thumb bit cleared).
 pub fn load_elf(bus: &mut ArbitratedBus, elf_data: &[u8]) -> Result<ElfLoadResult, ElfError> {
-    use object::LittleEndian;
-    use object::read::elf::{ElfFile32, FileHeader};
-
-    let elf = ElfFile32::<LittleEndian>::parse(elf_data)
-        .map_err(|e| ElfError::ParseError(format!("ELF parse error: {}", e)))?;
-
-    let header = elf.elf_header();
-
-    let endian = LittleEndian;
-    let segments = header
-        .program_headers(endian, elf_data)
-        .map_err(|e| ElfError::ParseError(format!("program headers: {}", e)))?;
-
-    let mut segments_loaded = 0;
-    let mut bytes_loaded = 0;
-    let mut lowest_paddr: Option<u32> = None;
-
-    for phdr in segments {
-        // Only load PT_LOAD segments
-        if phdr.p_type.get(endian) != object::elf::PT_LOAD {
-            continue;
-        }
-
-        let paddr = phdr.p_paddr.get(endian);
-        let filesz = phdr.p_filesz.get(endian) as usize;
-        let offset = phdr.p_offset.get(endian) as usize;
-
-        if filesz == 0 {
-            continue;
-        }
-
-        if offset + filesz > elf_data.len() {
-            return Err(ElfError::ParseError(format!(
-                "segment at offset 0x{:X} extends past end of file",
-                offset
-            )));
-        }
-
-        let data = &elf_data[offset..offset + filesz];
-
-        // Determine which memory region to load into, validating end address
-        let end_addr = paddr.wrapping_add(filesz as u32);
-        if paddr < 0x00004000 {
-            if end_addr > 0x00004000 {
-                return Err(ElfError::ParseError(format!(
-                    "segment at 0x{:08X} (size 0x{:X}) exceeds ROM region",
-                    paddr, filesz
-                )));
-            }
-            bus.rom_mut().load(paddr, data);
-        } else if (0x10000000..0x10200000).contains(&paddr) {
-            if end_addr > 0x10200000 {
-                return Err(ElfError::ParseError(format!(
-                    "segment at 0x{:08X} (size 0x{:X}) exceeds XIP region",
-                    paddr, filesz
-                )));
-            }
-            bus.xip_mut().load(paddr, data);
-        } else if (0x20000000..0x20042000).contains(&paddr) {
-            if end_addr > 0x20042000 {
-                return Err(ElfError::ParseError(format!(
-                    "segment at 0x{:08X} (size 0x{:X}) exceeds SRAM region",
-                    paddr, filesz
-                )));
-            }
-            bus.sram_mut().load(paddr, data);
-        } else {
-            // Skip segments that don't map to memory we handle
-            continue;
-        }
-
-        segments_loaded += 1;
-        bytes_loaded += filesz;
-        lowest_paddr = Some(match lowest_paddr {
-            None => paddr,
-            Some(prev) => prev.min(paddr),
-        });
-    }
-
-    if segments_loaded == 0 {
-        return Err(ElfError::NoLoadSegments);
-    }
-
-    // Cortex-M reset sequence: read SP and reset vector from the vector table.
-    //
-    // The vector table is at the lowest loaded segment address (typically 0x20000000
-    // or 0x10000000). The ELF entry point may be either:
-    // - The vector table base (our assembly firmware, linker default)
-    // - The reset handler directly (cortex-m-rt sets entry = reset handler)
-    //
-    // We always read the vector table from the lowest segment to get initial SP
-    // and reset vector, regardless of the ELF entry point.
-    let vtor = lowest_paddr.ok_or(ElfError::NoLoadSegments)?;
-    let initial_sp = read_word_from_bus(bus, vtor).ok_or_else(|| {
-        ElfError::ParseError(format!(
-            "cannot read initial SP from vector table at 0x{:08X}",
-            vtor
-        ))
-    })?;
-    let reset_vector = read_word_from_bus(bus, vtor + 4).ok_or_else(|| {
-        ElfError::ParseError(format!(
-            "cannot read reset vector from vector table at 0x{:08X}",
-            vtor + 4
-        ))
-    })?;
-
-    Ok(ElfLoadResult {
-        entry_point: reset_vector & !1, // Clear Thumb bit
-        initial_sp,
-        vtor,
-        segments_loaded,
-        bytes_loaded,
-    })
+    essiun_rp_common::elf::load_elf(bus.memory_mut(), elf_data)
 }
 
 #[cfg(test)]
