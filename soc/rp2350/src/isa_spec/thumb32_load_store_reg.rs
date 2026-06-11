@@ -60,15 +60,15 @@ const LDR_REG_W_FIELDS: &[OperandField] = &[
 const LDR_REG_W_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rt",
-        kind: OperandKind::Register { max: 4 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rn",
-        kind: OperandKind::Immediate { min: 5, max: 8 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rm",
-        kind: OperandKind::Immediate { min: 9, max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm2",
@@ -87,28 +87,22 @@ const LDR_REG_W_OPERANDS: &[OperandDef] = &[
     },
 ];
 
-const LDR_REG_W_RN_BASE_OFFSET: u32 = 0x1000;
-
 fn setup_ldr_reg_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
+    let rn = ops[1] as u8;
+    let rm = ops[2] as u8;
     let imm2 = ops[3] as u32;
-    let rm_val = (ops[4] as u32) << 2; // multiple of 4 → addr word-aligned for any imm2
     let init_mem = ops[5] as u32;
-
-    let rn_base = state.reg.pc.wrapping_add(LDR_REG_W_RN_BASE_OFFSET);
-    state.reg.r[rn] = rn_base;
-    state.reg.r[rm] = rm_val;
-
-    let addr = rn_base.wrapping_add(rm_val << imm2);
-    bus.write32(&(), addr, init_mem)
-        .expect("setup_ldr_reg_w: MockBus write32 must succeed");
+    let addr = seed_reg_offset_addr(state, rn, rm, imm2, (ops[4] as u32) << 2);
+    for (i, b) in init_mem.to_le_bytes().iter().enumerate() {
+        bus.write8(&(), addr.wrapping_add(i as u32), *b)
+            .expect("setup_ldr_reg_w: MockBus write8 must succeed");
+    }
 }
 
 fn prop_ldr_reg_w_result(_pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
-    let rt = ops[0] as usize;
+    let rt = ops[0] as u8;
     let init_mem = ops[5] as u32;
-    if post.reg.r[rt] == init_mem {
+    if post.reg.read_reg(rt) == init_mem {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -122,13 +116,13 @@ fn prop_ldr_reg_w_rn_rm_unchanged(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rt = ops[0] as usize;
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
-    if rt != rn && post.reg.r[rn] != pre.reg.r[rn] {
+    let rt = ops[0] as u8;
+    let rn = ops[1] as u8;
+    let rm = ops[2] as u8;
+    if rt != rn && post.reg.read_reg(rn) != pre.reg.read_reg(rn) {
         return Err(PropFailure::new("LDR.W (reg) must not modify Rn"));
     }
-    if rt != rm && post.reg.r[rm] != pre.reg.r[rm] {
+    if rt != rm && post.reg.read_reg(rm) != pre.reg.read_reg(rm) {
         return Err(PropFailure::new("LDR.W (reg) must not modify Rm"));
     }
     Ok(())
@@ -233,15 +227,15 @@ const REG_W_T2_FIELDS: &[OperandField] = &[
 const STR_REG_W_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rt",
-        kind: OperandKind::Register { max: 4 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rn",
-        kind: OperandKind::Immediate { min: 5, max: 8 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rm",
-        kind: OperandKind::Immediate { min: 9, max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm2",
@@ -262,16 +256,42 @@ const STR_REG_W_OPERANDS: &[OperandDef] = &[
 
 const REG_W_T2_RN_BASE_OFFSET: u32 = 0x1000;
 
-fn setup_str_reg_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    let rt = ops[0] as usize;
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
-    let rm_val = (ops[4] as u32) << 2; // multiple of 4 → word-aligned
-    let init_rt = ops[5] as u32;
+/// Seed Rn (base) and Rm (scaled offset) for a register-offset access and
+/// return the effective address, handling the Rn == Rm alias: a single
+/// register then serves as both base and offset, so
+/// `addr = v + (v << imm2) = v * (1 + 2^imm2)` — pick `v` so `addr` lands
+/// mid-window (~PC + 0x1000). Computing the address from the *post-seed
+/// register state* keeps every alias combination consistent with the
+/// pre-state-based property checks.
+fn seed_reg_offset_addr(state: &mut CpuState, rn: u8, rm: u8, imm2: u32, rm_val: u32) -> u32 {
+    if rn == rm {
+        let target = state
+            .reg
+            .pc
+            .wrapping_add(REG_W_T2_RN_BASE_OFFSET + (rm_val & 0x3F0));
+        let v = target / (1 + (1u32 << imm2));
+        state.reg.write_reg(rn, v);
+    } else {
+        state.reg.write_reg(rm, rm_val);
+        state
+            .reg
+            .write_reg(rn, state.reg.pc.wrapping_add(REG_W_T2_RN_BASE_OFFSET));
+    }
+    state
+        .reg
+        .read_reg(rn)
+        .wrapping_add(state.reg.read_reg(rm) << imm2)
+}
 
-    state.reg.r[rt] = init_rt;
-    state.reg.r[rn] = state.reg.pc.wrapping_add(REG_W_T2_RN_BASE_OFFSET);
-    state.reg.r[rm] = rm_val;
+fn setup_str_reg_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rt = ops[0] as u8;
+    let rn = ops[1] as u8;
+    let rm = ops[2] as u8;
+    let imm2 = ops[3] as u32;
+    // Seed Rt first: on Rt==Rn/Rt==Rm aliases the base/offset seed wins,
+    // and the bus property derives its expectation from the pre-state.
+    state.reg.write_reg(rt, ops[5] as u32);
+    let _ = seed_reg_offset_addr(state, rn, rm, imm2, (ops[4] as u32) << 2);
 }
 
 fn prop_str_reg_w_mem(
@@ -280,12 +300,15 @@ fn prop_str_reg_w_mem(
     post_bus: &MockBus,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rt = ops[0] as usize;
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
+    let rt = ops[0] as u8;
+    let rn = ops[1] as u8;
+    let rm = ops[2] as u8;
     let imm2 = ops[3] as u32;
-    let addr = pre.reg.r[rn].wrapping_add(pre.reg.r[rm] << imm2);
-    let expected = pre.reg.r[rt];
+    let addr = pre
+        .reg
+        .read_reg(rn)
+        .wrapping_add(pre.reg.read_reg(rm) << imm2);
+    let expected = pre.reg.read_reg(rt);
     if post_bus.peek_u32(addr) == expected {
         Ok(())
     } else {
@@ -345,15 +368,15 @@ pub const STR_REG_W: InstructionSpec<CpuState> = InstructionSpec {
 const LDRB_REG_W_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rt",
-        kind: OperandKind::Register { max: 4 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rn",
-        kind: OperandKind::Immediate { min: 5, max: 8 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rm",
-        kind: OperandKind::Immediate { min: 9, max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm2",
@@ -370,16 +393,11 @@ const LDRB_REG_W_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_ldrb_reg_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
+    let rn = ops[1] as u8;
+    let rm = ops[2] as u8;
     let imm2 = ops[3] as u32;
-    let rm_val = ops[4] as u32; // any value, no alignment for byte
     let init_mem = ops[5] as u8;
-
-    let rn_base = state.reg.pc.wrapping_add(REG_W_T2_RN_BASE_OFFSET);
-    state.reg.r[rn] = rn_base;
-    state.reg.r[rm] = rm_val;
-    let addr = rn_base.wrapping_add(rm_val << imm2);
+    let addr = seed_reg_offset_addr(state, rn, rm, imm2, ops[4] as u32);
     bus.write8(&(), addr, init_mem)
         .expect("setup_ldrb_reg_w: MockBus write8 must succeed");
 }
@@ -389,9 +407,9 @@ fn prop_ldrb_reg_w_result(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rt = ops[0] as usize;
+    let rt = ops[0] as u8;
     let init_mem = ops[5] as u32;
-    if post.reg.r[rt] == init_mem {
+    if post.reg.read_reg(rt) == init_mem {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -445,15 +463,15 @@ pub const LDRB_REG_W: InstructionSpec<CpuState> = InstructionSpec {
 const LDRH_REG_W_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rt",
-        kind: OperandKind::Register { max: 4 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rn",
-        kind: OperandKind::Immediate { min: 5, max: 8 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rm",
-        kind: OperandKind::Immediate { min: 9, max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm2",
@@ -473,18 +491,15 @@ const LDRH_REG_W_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_ldrh_reg_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
+    let rn = ops[1] as u8;
+    let rm = ops[2] as u8;
     let imm2 = ops[3] as u32;
-    let rm_val = (ops[4] as u32) << 1; // multiple of 2 → halfword-aligned
     let init_mem = ops[5] as u16;
-
-    let rn_base = state.reg.pc.wrapping_add(REG_W_T2_RN_BASE_OFFSET);
-    state.reg.r[rn] = rn_base;
-    state.reg.r[rm] = rm_val;
-    let addr = rn_base.wrapping_add(rm_val << imm2);
-    bus.write16(&(), addr, init_mem)
-        .expect("setup_ldrh_reg_w: MockBus write16 must succeed");
+    let addr = seed_reg_offset_addr(state, rn, rm, imm2, (ops[4] as u32) << 1);
+    for (i, b) in init_mem.to_le_bytes().iter().enumerate() {
+        bus.write8(&(), addr.wrapping_add(i as u32), *b)
+            .expect("setup_ldrh_reg_w: MockBus write8 must succeed");
+    }
 }
 
 fn prop_ldrh_reg_w_result(
@@ -492,9 +507,9 @@ fn prop_ldrh_reg_w_result(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rt = ops[0] as usize;
+    let rt = ops[0] as u8;
     let init_mem = ops[5] as u32;
-    if post.reg.r[rt] == init_mem {
+    if post.reg.read_reg(rt) == init_mem {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -548,15 +563,15 @@ pub const LDRH_REG_W: InstructionSpec<CpuState> = InstructionSpec {
 const STRB_REG_W_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rt",
-        kind: OperandKind::Register { max: 4 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rn",
-        kind: OperandKind::Immediate { min: 5, max: 8 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rm",
-        kind: OperandKind::Immediate { min: 9, max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm2",
@@ -576,15 +591,14 @@ const STRB_REG_W_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_strb_reg_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    let rt = ops[0] as usize;
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
-    let rm_val = ops[4] as u32;
-    let init_rt = ops[5] as u32;
-
-    state.reg.r[rt] = init_rt;
-    state.reg.r[rn] = state.reg.pc.wrapping_add(REG_W_T2_RN_BASE_OFFSET);
-    state.reg.r[rm] = rm_val;
+    let rt = ops[0] as u8;
+    let rn = ops[1] as u8;
+    let rm = ops[2] as u8;
+    let imm2 = ops[3] as u32;
+    // Seed Rt first: on Rt==Rn/Rt==Rm aliases the base/offset seed wins,
+    // and the bus property derives its expectation from the pre-state.
+    state.reg.write_reg(rt, ops[5] as u32);
+    let _ = seed_reg_offset_addr(state, rn, rm, imm2, ops[4] as u32);
 }
 
 fn prop_strb_reg_w_mem(
@@ -593,12 +607,15 @@ fn prop_strb_reg_w_mem(
     post_bus: &MockBus,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rt = ops[0] as usize;
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
+    let rt = ops[0] as u8;
+    let rn = ops[1] as u8;
+    let rm = ops[2] as u8;
     let imm2 = ops[3] as u32;
-    let addr = pre.reg.r[rn].wrapping_add(pre.reg.r[rm] << imm2);
-    let expected = pre.reg.r[rt] as u8;
+    let addr = pre
+        .reg
+        .read_reg(rn)
+        .wrapping_add(pre.reg.read_reg(rm) << imm2);
+    let expected = pre.reg.read_reg(rt) as u8;
     if post_bus.peek_u8(addr) == expected {
         Ok(())
     } else {
@@ -658,15 +675,15 @@ pub const STRB_REG_W: InstructionSpec<CpuState> = InstructionSpec {
 const STRH_REG_W_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rt",
-        kind: OperandKind::Register { max: 4 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rn",
-        kind: OperandKind::Immediate { min: 5, max: 8 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rm",
-        kind: OperandKind::Immediate { min: 9, max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm2",
@@ -686,15 +703,14 @@ const STRH_REG_W_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_strh_reg_w(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    let rt = ops[0] as usize;
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
-    let rm_val = (ops[4] as u32) << 1; // multiple of 2 → halfword-aligned
-    let init_rt = ops[5] as u32;
-
-    state.reg.r[rt] = init_rt;
-    state.reg.r[rn] = state.reg.pc.wrapping_add(REG_W_T2_RN_BASE_OFFSET);
-    state.reg.r[rm] = rm_val;
+    let rt = ops[0] as u8;
+    let rn = ops[1] as u8;
+    let rm = ops[2] as u8;
+    let imm2 = ops[3] as u32;
+    // Seed Rt first: on Rt==Rn/Rt==Rm aliases the base/offset seed wins,
+    // and the bus property derives its expectation from the pre-state.
+    state.reg.write_reg(rt, ops[5] as u32);
+    let _ = seed_reg_offset_addr(state, rn, rm, imm2, (ops[4] as u32) << 1);
 }
 
 fn prop_strh_reg_w_mem(
@@ -703,12 +719,15 @@ fn prop_strh_reg_w_mem(
     post_bus: &MockBus,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rt = ops[0] as usize;
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
+    let rt = ops[0] as u8;
+    let rn = ops[1] as u8;
+    let rm = ops[2] as u8;
     let imm2 = ops[3] as u32;
-    let addr = pre.reg.r[rn].wrapping_add(pre.reg.r[rm] << imm2);
-    let expected = pre.reg.r[rt] as u16;
+    let addr = pre
+        .reg
+        .read_reg(rn)
+        .wrapping_add(pre.reg.read_reg(rm) << imm2);
+    let expected = pre.reg.read_reg(rt) as u16;
     if post_bus.peek_u16(addr) == expected {
         Ok(())
     } else {
@@ -783,15 +802,15 @@ pub const STRH_REG_W: InstructionSpec<CpuState> = InstructionSpec {
 const LDRSB_REG_W_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rt",
-        kind: OperandKind::Register { max: 4 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rn",
-        kind: OperandKind::Immediate { min: 5, max: 8 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rm",
-        kind: OperandKind::Immediate { min: 9, max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm2",
@@ -808,16 +827,11 @@ const LDRSB_REG_W_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_ldrsb_reg_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
+    let rn = ops[1] as u8;
+    let rm = ops[2] as u8;
     let imm2 = ops[3] as u32;
-    let rm_val = ops[4] as u32; // any value, no alignment for byte
     let init_mem = ops[5] as u8;
-
-    let rn_base = state.reg.pc.wrapping_add(REG_W_T2_RN_BASE_OFFSET);
-    state.reg.r[rn] = rn_base;
-    state.reg.r[rm] = rm_val;
-    let addr = rn_base.wrapping_add(rm_val << imm2);
+    let addr = seed_reg_offset_addr(state, rn, rm, imm2, ops[4] as u32);
     bus.write8(&(), addr, init_mem)
         .expect("setup_ldrsb_reg_w: MockBus write8 must succeed");
 }
@@ -827,10 +841,10 @@ fn prop_ldrsb_reg_w_result(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rt = ops[0] as usize;
+    let rt = ops[0] as u8;
     let init_mem = ops[5] as u8;
     let expected = (init_mem as i8) as i32 as u32;
-    if post.reg.r[rt] == expected {
+    if post.reg.read_reg(rt) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
@@ -884,15 +898,15 @@ pub const LDRSB_REG_W: InstructionSpec<CpuState> = InstructionSpec {
 const LDRSH_REG_W_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "Rt",
-        kind: OperandKind::Register { max: 4 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rn",
-        kind: OperandKind::Immediate { min: 5, max: 8 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "Rm",
-        kind: OperandKind::Immediate { min: 9, max: 12 },
+        kind: T32_REG_NO_SP,
     },
     OperandDef {
         name: "imm2",
@@ -912,18 +926,15 @@ const LDRSH_REG_W_OPERANDS: &[OperandDef] = &[
 ];
 
 fn setup_ldrsh_reg_w(state: &mut CpuState, bus: &mut MockBus, ops: &[u64]) {
-    let rn = ops[1] as usize;
-    let rm = ops[2] as usize;
+    let rn = ops[1] as u8;
+    let rm = ops[2] as u8;
     let imm2 = ops[3] as u32;
-    let rm_val = (ops[4] as u32) << 1; // multiple of 2 → halfword-aligned
     let init_mem = ops[5] as u16;
-
-    let rn_base = state.reg.pc.wrapping_add(REG_W_T2_RN_BASE_OFFSET);
-    state.reg.r[rn] = rn_base;
-    state.reg.r[rm] = rm_val;
-    let addr = rn_base.wrapping_add(rm_val << imm2);
-    bus.write16(&(), addr, init_mem)
-        .expect("setup_ldrsh_reg_w: MockBus write16 must succeed");
+    let addr = seed_reg_offset_addr(state, rn, rm, imm2, (ops[4] as u32) << 1);
+    for (i, b) in init_mem.to_le_bytes().iter().enumerate() {
+        bus.write8(&(), addr.wrapping_add(i as u32), *b)
+            .expect("setup_ldrsh_reg_w: MockBus write8 must succeed");
+    }
 }
 
 fn prop_ldrsh_reg_w_result(
@@ -931,10 +942,10 @@ fn prop_ldrsh_reg_w_result(
     post: &CpuState,
     ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let rt = ops[0] as usize;
+    let rt = ops[0] as u8;
     let init_mem = ops[5] as u16;
     let expected = (init_mem as i16) as i32 as u32;
-    if post.reg.r[rt] == expected {
+    if post.reg.read_reg(rt) == expected {
         Ok(())
     } else {
         Err(PropFailure::new(

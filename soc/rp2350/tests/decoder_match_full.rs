@@ -431,7 +431,7 @@ fn match_word_agrees_with_decoder_on_thumb32() {
         (InsnKind::Ubfx, 998400), // [2a/b] Rd/Rn SP/PC (perm) + lsb/width edges (LR widened) — UBFX
         (InsnKind::Sbfx, 998400), // [2a/b] Rd/Rn SP/PC (perm) + lsb/width edges (LR widened) — SBFX
         (InsnKind::LoadStoreImm, 2461696), // [2]: SP/PC only (LR-domain widen applied to T3/T4-neg/LDRT/STRT families)
-        (InsnKind::LoadStoreReg, 112640),  // [3] selector: unspecced ld/st reg sub-forms
+        (InsnKind::LoadStoreReg, 27392), // [2a] only: Rt/Rn/Rm widened to the T32 general domain with alias-aware seeding. Residual = SP in any slot + Rm=PC (856 × 4 imm2 × 8 ops) — fully accounted
         (InsnKind::LoadStoreLiteral, 41520), // [2a] only: U=0 family authored (LDR{,B,H,SB,SH}_LITERAL_NEG_W). Residual = Rt=SP 40,960 + imm12<8 self-read exclusion 560 (annotated ImmediateRangeNarrowing) — fully accounted
         (InsnKind::PreloadHint, 120), // [2a] only: literal/neg-imm8/register forms authored + PRELOAD_RESERVED guarded catch-all. Residual = Rm=PC on the register forms (60 × 2, annotated RegisterDomainNarrowing) — fully accounted
     ];
