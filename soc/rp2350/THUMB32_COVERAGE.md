@@ -15,7 +15,7 @@ remaining work safely across parallel agents.
   fixtures + axiomatic `Property<S>` specs). See DESIGN.md §13.7.
 - **Baseline (2026-06)**: over-claim 0 words (Spec ⊆ Decoder holds);
   decoder-only gap = **25,580,736 words / 23 InsnKind**.
-- **Progress**: **14,179,719**.
+- **Progress**: remaining gap **13,821,903** (was 14,179,719 before the 2026-06 S-2 restart).
   - −2,058,927: wired S=1 LSR/ASR/ROR shifted-register specs
     (DataProcReg 6,801,267 → 4,742,340).
   - −1,384,448: authored ORN.W/ORNS.W #imm12 specs (byte-rep + rotation,
@@ -55,6 +55,21 @@ remaining work safely across parallel agents.
     remaining families (small ops → DataProcReg → DataProcImm →
     LoadStore last, per smart-friend's order); estimated ≈ −4.8M when
     complete.
+  - −286,160: **U=0 literal family authored** (LDR/LDRB/LDRH/LDRSB/LDRSH
+    _LITERAL_NEG_W; first authoring on the post-refactor infra — family
+    module + co-located MatchEntry + 1-line runner tests). Runner geometry:
+    setup relocates the instruction to base+0x2000 so negative PC-relative
+    offsets stay in-window. imm12 1..8 excluded (architectural self-read of
+    the instruction encoding; annotated ImmediateRangeNarrowing, 560 words).
+    LoadStoreLiteral 327,680 → 41,520 — residual is fully accounted
+    (Rt=SP 40,960 [2a] + the 560 above).
+  - −55,272: **S=0 shift-by-32 family authored** ({op}_W_{LSR,ASR}32 ×10
+    binary + MVN ×2, imm5=0 baked; single s0_shift32_spec! macro with
+    shift-fn + combine-closure params; doubles as executor verification of
+    the LSR/ASR #32 data path). DataProcReg 3,347,840 → 3,292,568 — exact
+    (10×2×14³ + 2×14²); structural remainder is alias edges only.
+  - −16,384: **PLD/PLI Rn widened to SP/LR** (Register{max:14}; Rn=15 is
+    the literal form). PreloadHint 155,648 → 139,264.
   - −373,248: **small-family LR widen** — rolled `T32_REG_NO_SP` over
     MOVW/MOVT (Rd), ADDW/SUBW (Rd, Rn), BFI (Rd, Rn), BFC (Rd),
     UBFX/SBFX (Rd, Rn); setups/props converted to `read_reg/write_reg`
