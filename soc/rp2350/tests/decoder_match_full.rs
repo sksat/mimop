@@ -433,7 +433,7 @@ fn match_word_agrees_with_decoder_on_thumb32() {
         (InsnKind::LoadStoreImm, 2461696), // [2]: SP/PC only (LR-domain widen applied to T3/T4-neg/LDRT/STRT families)
         (InsnKind::LoadStoreReg, 112640),  // [3] selector: unspecced ld/st reg sub-forms
         (InsnKind::LoadStoreLiteral, 41520), // [2a] only: U=0 family authored (LDR{,B,H,SB,SH}_LITERAL_NEG_W). Residual = Rt=SP 40,960 + imm12<8 self-read exclusion 560 (annotated ImmediateRangeNarrowing) — fully accounted
-        (InsnKind::PreloadHint, 155648), // [3] selector: PLD/PLI variants beyond PLD_IMM/PLI_IMM
+        (InsnKind::PreloadHint, 139264), // [3] selector: PLD/PLI Rn widened to SP/LR; remaining = literal (Rn=15), U=0 forms (neg-imm8 / register), and the decoder-permissive u=0 residual
     ];
     let actual: Vec<(InsnKind, usize)> = by_kind.iter().map(|(k, v)| (*k, *v)).collect();
     let expected_kinds: Vec<(InsnKind, usize)> = expected.to_vec();

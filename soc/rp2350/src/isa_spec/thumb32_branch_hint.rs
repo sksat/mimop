@@ -323,8 +323,10 @@ const PLD_FIELDS: &[OperandField] = &[
 
 const PLD_OPERANDS: &[OperandDef] = &[
     OperandDef {
+        // Any base register including SP/LR is architecturally valid for a
+        // preload; Rn=15 is the separate literal form (PLD [PC, #±imm]).
         name: "Rn",
-        kind: OperandKind::Register { max: 12 },
+        kind: OperandKind::Register { max: 14 },
     },
     OperandDef {
         name: "imm12",
@@ -421,8 +423,10 @@ const PLI_FIELDS: &[OperandField] = &[
 
 const PLI_OPERANDS: &[OperandDef] = &[
     OperandDef {
+        // Any base register including SP/LR is architecturally valid for a
+        // preload; Rn=15 is the separate literal form (PLD [PC, #±imm]).
         name: "Rn",
-        kind: OperandKind::Register { max: 12 },
+        kind: OperandKind::Register { max: 14 },
     },
     OperandDef {
         name: "imm12",
