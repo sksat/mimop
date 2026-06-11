@@ -83,3 +83,19 @@ fn load_elf_fully_resets_board_state() {
     assert!(!led_on(&sys), "LED state must reset on reload");
     assert!(sys.drain_uart_tx(0).is_empty());
 }
+
+#[test]
+fn riscv_elf_is_rejected_until_hazard3_lands() {
+    // Take a real ARM blink ELF and flip its e_machine to EM_RISCV (243,
+    // bytes 18..20 of the ELF header) — toolchain-free stand-in for a
+    // Hazard3 binary. The board must refuse it with a message naming
+    // RISC-V and the pending phase, instead of misapplying the Cortex-M
+    // reset sequence.
+    let mut elf = require_elf!("blink_sio");
+    elf[18..20].copy_from_slice(&243u16.to_le_bytes());
+
+    let mut sys = Pico2System::new();
+    let err = sys.load_elf(&elf).expect_err("RISC-V ELF must be rejected");
+    assert!(err.contains("RISC-V"), "got: {err}");
+    assert!(err.contains("R-1.5"), "got: {err}");
+}
