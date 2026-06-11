@@ -6,10 +6,11 @@
 //! 2. **Absolute floor**: a minimum steps/sec that must be met regardless of
 //!    baseline, as a sanity check against catastrophic regressions.
 //!
-//! NOTE: Ratio thresholds are set conservatively to tolerate parallel test
-//! execution noise (each test independently measures its own baseline).
-//! The absolute floor is the primary guard against regressions.
-//! For precise ratio measurements, run with `--test-threads=1`.
+//! NOTE: tests within this binary are serialized via a Mutex — concurrent
+//! measurements steal CPU from each other and flake the floors (observed
+//! repeatedly before 2026-06). Other test *binaries* may still run in
+//! parallel under `cargo test --workspace`, so ratio thresholds stay
+//! conservative and `PERF_REPS` takes the best of N runs.
 //!
 //! Run with: `cargo test --release -p essiun-rp2040 --test perf_regression`
 //!       or: `cargo test -p essiun-rp2040 --test perf_regression` (debug, relaxed floors)
@@ -17,8 +18,18 @@
 use essiun_core::time::{Tick, TickDelta};
 use essiun_rp2040::system::Rp2040System;
 use essiun_testkit::firmware;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::Instant;
+
+/// Serialize all perf tests in this binary: overlapping measurements
+/// squeeze each other (one observed run: blink 4.84e7 → 2.84e7 sps purely
+/// from sibling perf tests running concurrently). Poison is ignored — a
+/// failed sibling must not abort the remaining measurements.
+static PERF_SERIAL: Mutex<()> = Mutex::new(());
+
+fn serialize_perf_test() -> MutexGuard<'static, ()> {
+    PERF_SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 const MANIFEST_DIR: &str = env!("CARGO_MANIFEST_DIR");
 
@@ -164,6 +175,7 @@ fn assert_perf(name: &str, actual_sps: f64, min_ratio: f64, abs_floor: f64, hint
 /// blink_simple 500k steps.
 #[test]
 fn throughput_blink_simple_500k() {
+    let _serial = serialize_perf_test();
     let Some(sps) = measure_steps_per_sec(&BLINK_SIMPLE_ELF, 500_000) else {
         eprintln!("skipping: arm-none-eabi toolchain not available");
         return;
@@ -180,6 +192,7 @@ fn throughput_blink_simple_500k() {
 /// blink_simple 2M steps: sustained throughput.
 #[test]
 fn throughput_blink_simple_2m() {
+    let _serial = serialize_perf_test();
     let Some(sps) = measure_steps_per_sec(&BLINK_SIMPLE_ELF, 2_000_000) else {
         eprintln!("skipping: arm-none-eabi toolchain not available");
         return;
@@ -201,6 +214,7 @@ fn throughput_blink_simple_2m() {
 /// Exercises gpio_dirty skip, all idle peripheral guards, IRQ settle skips.
 #[test]
 fn perf_idle_peripherals() {
+    let _serial = serialize_perf_test();
     let Some(sps) = measure_steps_per_sec(&BLINK_SIMPLE_ELF, 1_000_000) else {
         eprintln!("skipping: arm-none-eabi toolchain not available");
         return;
@@ -218,6 +232,7 @@ fn perf_idle_peripherals() {
 /// Exercises Timer next_due, settle_timer_irqs, NVIC pending check.
 #[test]
 fn perf_timer_irq_active() {
+    let _serial = serialize_perf_test();
     let Some(sps) = measure_steps_per_sec(&TIMER_IRQ_ELF, 500_000) else {
         eprintln!("skipping: arm-none-eabi toolchain not available");
         return;
@@ -237,6 +252,7 @@ fn perf_timer_irq_active() {
 /// Exercises PIO active_sm_count > 0 path, PIO step, gpio_dirty set.
 #[test]
 fn perf_pio_active() {
+    let _serial = serialize_perf_test();
     let Some(sps) = measure_steps_per_sec(&PIO_BLINK_ELF, 500_000) else {
         eprintln!("skipping: arm-none-eabi toolchain not available");
         return;
@@ -254,6 +270,7 @@ fn perf_pio_active() {
 /// Exercises DMA active_count > 0 path, step_dma, bus read/write.
 #[test]
 fn perf_dma_active() {
+    let _serial = serialize_perf_test();
     let Some(sps) = measure_steps_per_sec(&DMA_MEMCPY_ELF, 500_000) else {
         eprintln!("skipping: arm-none-eabi toolchain not available");
         return;
@@ -276,6 +293,7 @@ fn perf_dma_active() {
 /// (CPU1 snapshot is skipped).
 #[test]
 fn perf_dualcore_idle() {
+    let _serial = serialize_perf_test();
     let Some(sps) = measure_steps_per_sec(&DUALCORE_IDLE_ELF, 500_000) else {
         eprintln!("skipping: arm-none-eabi toolchain not available");
         return;
@@ -294,6 +312,7 @@ fn perf_dualcore_idle() {
 /// rollback on contention.
 #[test]
 fn perf_dualcore_contention() {
+    let _serial = serialize_perf_test();
     let Some(sps) = measure_steps_per_sec(&DUALCORE_CONTENTION_ELF, 500_000) else {
         eprintln!("skipping: arm-none-eabi toolchain not available");
         return;
@@ -316,6 +335,7 @@ fn perf_dualcore_contention() {
 /// Compared with blink_simple (100% hit), the ratio detects cache regressions.
 #[test]
 fn perf_decode_cache_thrash() {
+    let _serial = serialize_perf_test();
     let Some(sps) = measure_steps_per_sec(&DECODE_THRASH_ELF, 500_000) else {
         eprintln!("skipping: arm-none-eabi toolchain not available");
         return;
