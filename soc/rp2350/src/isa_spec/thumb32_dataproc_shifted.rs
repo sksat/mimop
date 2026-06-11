@@ -4948,7 +4948,7 @@ fn lsr32(_x: u32) -> u32 {
 
 /// ASR #32: sign-bit fill.
 fn asr32(x: u32) -> u32 {
-    (((x as i32) >> 31) as u32) as u32
+    ((x as i32) >> 31) as u32
 }
 
 const S0_SHIFT32_FIELDS: &[OperandField] = &[

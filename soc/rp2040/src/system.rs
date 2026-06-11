@@ -3007,7 +3007,7 @@ mod tests {
         sys_bus
             .write8(&MasterId::Cpu0, 0x4003_4000, 0x41)
             .expect("UART0 DR byte write");
-        drop(sys_bus);
+        let _ = sys_bus;
 
         // TX got the byte; RX was not popped by an RMW read.
         assert_eq!(sys.uart0.drain_tx(), vec![0x41]);

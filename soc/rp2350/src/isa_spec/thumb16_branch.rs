@@ -739,6 +739,38 @@ thumb16_spec!(
     setup_cbz_cbnz,
     CBNZ_PROPERTIES
 );
+
+/// Matcher wiring for this family. Co-located with the spec consts so a
+/// new spec without a `MatchEntry` is visible in the same diff (S-D1;
+/// a missing wiring once hid a 2.06M-word decoder-only gap).
+pub const THUMB16_BRANCH_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
+    match_entry(&BL),
+    // Branches — BX/BLX restrict Rm to low registers and seed Rm
+    // pre-state to a Thumb-aligned target inside SRAM (mirrors rp2040).
+    match_entry_annotated(
+        &BX,
+        &[
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
+            CoverageGapReason::SeededThumbTarget {
+                operand: "init_Rm_seed",
+            },
+        ],
+    ),
+    match_entry_annotated(
+        &BLX,
+        &[
+            CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
+            CoverageGapReason::SeededThumbTarget {
+                operand: "init_Rm_seed",
+            },
+        ],
+    ),
+    match_entry(&B_UNCOND),
+    match_entry(&B_COND),
+    match_entry(&CBZ),
+    match_entry(&CBNZ),
+];
+
 #[cfg(test)]
 mod bl_fixture_tests {
     use super::bl_offset_from_encoded;
@@ -794,34 +826,3 @@ mod bl_fixture_tests {
         assert_eq!(bl_offset_from_encoded(0x80_0000), -16_777_216);
     }
 }
-
-/// Matcher wiring for this family. Co-located with the spec consts so a
-/// new spec without a `MatchEntry` is visible in the same diff (S-D1;
-/// a missing wiring once hid a 2.06M-word decoder-only gap).
-pub const THUMB16_BRANCH_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
-    match_entry(&BL),
-    // Branches — BX/BLX restrict Rm to low registers and seed Rm
-    // pre-state to a Thumb-aligned target inside SRAM (mirrors rp2040).
-    match_entry_annotated(
-        &BX,
-        &[
-            CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
-            CoverageGapReason::SeededThumbTarget {
-                operand: "init_Rm_seed",
-            },
-        ],
-    ),
-    match_entry_annotated(
-        &BLX,
-        &[
-            CoverageGapReason::RegisterDomainNarrowing { operand: "Rm" },
-            CoverageGapReason::SeededThumbTarget {
-                operand: "init_Rm_seed",
-            },
-        ],
-    ),
-    match_entry(&B_UNCOND),
-    match_entry(&B_COND),
-    match_entry(&CBZ),
-    match_entry(&CBNZ),
-];
