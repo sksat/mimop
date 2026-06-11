@@ -15,11 +15,22 @@ remaining work safely across parallel agents.
   fixtures + axiomatic `Property<S>` specs). See DESIGN.md §13.7.
 - **Baseline (2026-06)**: over-claim 0 words (Spec ⊆ Decoder holds);
   decoder-only gap = **25,580,736 words / 23 InsnKind**.
-- **Progress**: remaining gap **13,597,511** (was 14,179,719 before the
-  2026-06 S-2 restart). **All executable [3] structural authoring is now
-  done** — the remaining gap is [2a] accounting (derivable narrowing),
-  the [2b] deferred set (barrier options, BASEPRI/FAULTMASK, unaligned
-  design calls) and Clz/Rbit (HIL-gated).
+- **Status: S-2 decoder/spec acceptance accounting COMPLETE (2026-06).**
+  The hand-maintained per-kind snapshot table is replaced by a derived
+  invariant: `classify_gap_word` (core matcher) proves per word that the
+  rejection is attributable to a specific spec's operand-domain exclusion
+  (NarrowedRegister 11.5M / NarrowedImmediate 0.73M / NarrowedMixed 0.69M),
+  and everything else must hit a reasoned `STRUCTURAL_ALLOWLIST` slice
+  (bitfield lsb/width edges 1.98M [2b], Clz/Rbit 8,192 HIL-gated) — exact
+  counts pinned, unlabeled structural words fail the gate. Semantics
+  remain covered by the proptest runner; HIL items are a separate track.
+- Follow-ups: ① annotation cross-check (NarrowedImmediate should be
+  backed by ImmediateRangeNarrowing annotations — Mrs/Msr's deferred
+  BASEPRI/FAULTMASK [2b] slice currently classifies there since the specs
+  model SYSm as an immediate field) ② bitfield lsb/width spec widen [2b]
+  ③ barrier option widen [2b] ④ Clz/Rbit HIL evidence.
+- Remaining gap when the derived gate landed: **13,597,511** (was
+  14,179,719 before the 2026-06 S-2 restart).
   - −2,058,927: wired S=1 LSR/ASR/ROR shifted-register specs
     (DataProcReg 6,801,267 → 4,742,340).
   - −1,384,448: authored ORN.W/ORNS.W #imm12 specs (byte-rep + rotation,

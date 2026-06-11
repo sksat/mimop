@@ -465,6 +465,125 @@ pub fn matches_any_prepared<S: 'static>(word: u32, prepared: &[PreparedEntry<'_,
 }
 
 // ---------------------------------------------------------------------------
+// Gap-word classification (coverage accounting)
+// ---------------------------------------------------------------------------
+
+/// Classification of a decoder-accepted word that the normal matcher
+/// rejects — the per-word primitive behind the derived coverage
+/// accounting (replaces hand-maintained per-kind snapshot numbers).
+///
+/// A word is *narrowed* only when some entry's mask/pattern and guard
+/// accept it and the rejection is attributable purely to operand-domain
+/// exclusions on that same entry — "this word fails on this spec's
+/// register domain alone", not "something matched after relaxation"
+/// (which could absorb structurally-unclaimed words into a sibling
+/// spec; smart-friend review 2026-06).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum GapClass {
+    /// Only register-kind domains (`Register` / `RegisterExcluding`)
+    /// fail on some candidate entry — accounted register narrowing
+    /// ([2a]: SP/PC exclusions and friends).
+    NarrowedRegister,
+    /// Only immediate-kind domains fail on some candidate entry —
+    /// accounted immediate narrowing (annotated exclusions such as the
+    /// literal-NEG self-read window).
+    NarrowedImmediate,
+    /// Every candidate entry fails on both register and immediate
+    /// domains simultaneously (e.g. Rt=SP *and* imm12 < 8).
+    NarrowedMixed,
+    /// No entry's mask/pattern + guard accept the word at all —
+    /// genuinely unclaimed encoding space ([1]/[2b]/[3] territory).
+    Structural,
+}
+
+/// Classify a gap word against the prepared spec set. See [`GapClass`].
+///
+/// Guard contract: guards are evaluated on operand values extracted
+/// from the raw word, which may lie outside the normal domains — guards
+/// must therefore be total over full field-capacity values (existing
+/// guards are pure bit arithmetic, satisfying this).
+pub fn classify_gap_word<S: 'static>(word: u32, prepared: &[PreparedEntry<'_, S>]) -> GapClass {
+    let mut saw_reg_only = false;
+    let mut saw_imm_only = false;
+    let mut saw_mixed = false;
+
+    for pe in prepared {
+        let mp = &pe.mp;
+        if mp.width == 2 && (word >> 16) != 0 {
+            continue;
+        }
+        if (word & mp.mask) != mp.pattern {
+            continue;
+        }
+        let mut operand_values = [0u64; MAX_ENCODED_OPERANDS];
+        let operand_count = extract_operands(
+            word,
+            pe.entry.spec.encoding.operand_fields,
+            &mut operand_values,
+        );
+        if let Some(guard) = pe.entry.guard
+            && !guard(&operand_values[..operand_count])
+        {
+            continue;
+        }
+        let mut reg_fail = false;
+        let mut imm_fail = false;
+        for (i, value) in operand_values[..operand_count].iter().enumerate() {
+            let Some(def) = pe.entry.spec.operands.get(i) else {
+                // More encoded fields than operand defs — treat as a
+                // structural mismatch for this entry.
+                reg_fail = false;
+                imm_fail = false;
+                break;
+            };
+            match def.kind {
+                OperandKind::Register { max } => {
+                    if *value > max as u64 {
+                        reg_fail = true;
+                    }
+                }
+                OperandKind::RegisterExcluding { max, excluded_mask } => {
+                    let ok = *value <= max as u64
+                        && (*value >= 32 || (excluded_mask >> *value) & 1 == 0);
+                    if !ok {
+                        reg_fail = true;
+                    }
+                }
+                OperandKind::Immediate { min, max } => {
+                    if *value < min || *value > max {
+                        imm_fail = true;
+                    }
+                }
+                OperandKind::Flag => {
+                    if *value > 1 {
+                        imm_fail = true;
+                    }
+                }
+            }
+        }
+        match (reg_fail, imm_fail) {
+            (true, false) => saw_reg_only = true,
+            (false, true) => saw_imm_only = true,
+            (true, true) => saw_mixed = true,
+            // (false, false) would mean the normal matcher accepts the
+            // word — callers only pass words it rejected, but guard
+            // against misuse by ignoring.
+            (false, false) => {}
+        }
+    }
+
+    if saw_reg_only {
+        GapClass::NarrowedRegister
+    } else if saw_imm_only {
+        GapClass::NarrowedImmediate
+    } else if saw_mixed {
+        GapClass::NarrowedMixed
+    } else {
+        GapClass::Structural
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Lookup table acceleration (Thumb-16)
 // ---------------------------------------------------------------------------
 //

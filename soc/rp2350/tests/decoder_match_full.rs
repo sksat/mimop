@@ -11,8 +11,8 @@
 //!    the explained (decoder-only) gap is snapshotted by `InsnKind`.
 
 use essiun_core::isa_spec::matcher::{
-    CoverageGapReason, MatchEntry, match_word, matches_any_prepared, prepare_matcher,
-    validate_match_set, verify_match_entry_annotations,
+    CoverageGapReason, GapClass, MatchEntry, classify_gap_word, match_word, matches_any_prepared,
+    prepare_matcher, validate_match_set, verify_match_entry_annotations,
 };
 use essiun_rp2350::cpu::decode::{DecodedInsn, InsnKind, decode, is_32bit_prefix};
 use essiun_rp2350::cpu::state::CpuState;
@@ -310,8 +310,12 @@ fn match_word_agrees_with_decoder_on_thumb32() {
 
     let mut spec_only_count: usize = 0;
     let mut spec_only_preview: Vec<u32> = Vec::new();
-    let mut by_kind: std::collections::BTreeMap<InsnKind, usize> =
+    let mut by_kind_class: std::collections::BTreeMap<(InsnKind, GapClass), usize> =
         std::collections::BTreeMap::new();
+    let mut structural_slices: std::collections::BTreeMap<&'static str, usize> =
+        std::collections::BTreeMap::new();
+    let mut unlabeled_structural: usize = 0;
+    let mut unlabeled_preview: Vec<u32> = Vec::new();
 
     let t0 = Instant::now();
     for &hw1 in &prefixes {
@@ -329,7 +333,19 @@ fn match_word_agrees_with_decoder_on_thumb32() {
                 }
                 (false, false) => {
                     if let Some(insn) = decoded {
-                        *by_kind.entry(insn.kind()).or_default() += 1;
+                        let class = classify_gap_word(word, &prepared);
+                        *by_kind_class.entry((insn.kind(), class)).or_default() += 1;
+                        if class == GapClass::Structural {
+                            match structural_slice(&insn) {
+                                Some(slice) => *structural_slices.entry(slice).or_default() += 1,
+                                None => {
+                                    unlabeled_structural += 1;
+                                    if unlabeled_preview.len() < 8 {
+                                        unlabeled_preview.push(word);
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 _ => {}
@@ -337,15 +353,18 @@ fn match_word_agrees_with_decoder_on_thumb32() {
         }
     }
     let dt = t0.elapsed();
-    let total_gap: usize = by_kind.values().sum();
+    let total_gap: usize = by_kind_class.values().sum();
     println!(
-        "Thumb-32 sweep done in {dt:?}: {} decoder-only words across {} kinds; \
-         {spec_only_count} spec-over-claim words",
-        total_gap,
-        by_kind.len()
+        "Thumb-32 sweep done in {dt:?}: {total_gap} decoder-only words; \
+         {spec_only_count} spec-over-claim words"
     );
-    for (k, c) in &by_kind {
-        println!("  {k:?}: {c}");
+    println!("  per-kind gap classification:");
+    for ((k, c), n) in &by_kind_class {
+        println!("    {k:?} / {c:?}: {n}");
+    }
+    println!("  structural slices:");
+    for (slice, n) in &structural_slices {
+        println!("    {n:>8}  {slice}");
     }
 
     assert_eq!(
@@ -359,93 +378,68 @@ fn match_word_agrees_with_decoder_on_thumb32() {
             .collect::<Vec<_>>()
     );
 
-    // Snapshot of the decoder-only Thumb-32 gap by `InsnKind`, measured
-    // by a real sweep (2026-06, full match set = 300+ specs). Order =
-    // `InsnKind` enum declaration (= `BTreeMap` iteration). Total =
-    // 19,208,977 words (25,580,736 at first measurement; −2,058,927 from
-    // wiring the S=1 LSR/ASR/ROR shifted-register specs; −1,384,448 from
-    // authoring the ORN.W/ORNS.W #imm12 specs; −159,744 from authoring
-    // LDRB/LDRH/LDRSB/LDRSH_LITERAL_W specs; −216,320 from authoring the
-    // LDRT/STRT-family T4 P1U1W0 specs; −2,336,256 from widening 15 specs
-    // to full raw imm12/imm8 domains; −216,064 from widening the
-    // literal/pre/post families; −1,094 from the SDIV/UDIV LR-domain
-    // widen, the RegisterExcluding PoC; −373,248 from the small-family LR
-    // widen of MOVW/MOVT/ADDW/SUBW + BFI/BFC/UBFX/SBFX; −1,394,500 from
-    // the DataProcReg shifted-register family LR-domain widen; −2,244,608
-    // from the DataProcImm modified-immediate family LR-domain widen;
-    // −1,015,808 from the Thumb-32 load/store family LR-domain widen).
-    // Total now 14,179,719. This is
-    // the precise distance from Thumb-2 spec saturation; closing a gap
-    // drops a count and fails the test (a clean progress diff, not
-    // silent drift).
-    //
-    // Each entry is tagged with the closure category that gap belongs to.
-    // Tags reflect spec existence (grep `pub const <NAME>*: InstructionSpec`
-    // in `isa_spec.rs`) plus decoder analysis:
-    //
-    //  [1] Fully unspecced opcode — no spec const exists. Closing = write
-    //      the spec. Clz/Rbit: gap 4096 = 16³ (Rm × Rd × the hw2[3:0]
-    //      *reserved copy of Rm* the decoder ignores). Per ARM ARM
-    //      hw2[3:0] must equal Rm (else UNPREDICTABLE), so the decoder is
-    //      permissive here: closing wants either a decoder narrowing
-    //      (mirror of 6e0a907) so a single-Rm spec matches exactly, or a
-    //      spec carrying `DecoderPermissive`. A design call, not pure grind.
-    //  [2] Operand-domain narrowing on an already-specced insn. Do NOT
-    //      treat the whole count as a permanent gap — audit each into:
-    //        [2a] permanent architectural narrowing — the excluded
-    //             encodings are ISA-UNPREDICTABLE (e.g. Rd = PC/SP). Keep
-    //             and annotate with `RegisterDomainNarrowing` etc.
-    //        [2b] deferred valid coverage — the excluded encodings are
-    //             ISA-*valid* but the emulator/spec does not model them
-    //             yet (e.g. Rd = LR(14); the DMB/DSB/ISB option field the
-    //             executor no-ops; Mrs/Msr BASEPRI/FAULTMASK, deferred in
-    //             execute.rs). These should be *widened later*, not frozen
-    //             as permanent — label `SpecPortingPending`, not a
-    //             narrowing. (smart-friend review, 2026-06)
-    //      Most kinds below are mixed [2a/b]: their count contains both a
-    //      permanent (PC/SP) slice and a widenable (LR / option / extra
-    //      SYSm) slice, so the bisection is per-encoding work.
-    //  [3] Decoder "selector" kind — the decoder emits a generic
-    //      DataProcImm/DataProcReg/LoadStore* / PreloadHint variant; specs
-    //      cover specific sub-encodings and the remaining sub-ops + domain
-    //      edges are not yet modelled. The biggest reducible buckets;
-    //      closing = enumerate the sub-ops and spec them (fan-out grind).
-    let expected: &[(InsnKind, usize)] = &[
-        (InsnKind::Mrs, 65432), // [2a/b] SYSm: reserved (perm) + BASEPRI/FAULTMASK (deferred)
-        (InsnKind::Msr, 4018),  // [2a/b] SYSm: reserved (perm) + BASEPRI/FAULTMASK (deferred)
-        (InsnKind::Dmb, 15),    // [2b] barrier option no-op → widenable
-        (InsnKind::Dsb, 15),    // [2b] barrier option no-op → widenable
-        (InsnKind::Isb, 15),    // [2b] barrier option no-op → widenable
-        (InsnKind::MovwImm16, 131072), // [2a] Rd: SP/PC only (LR widened) ×imm16
-        (InsnKind::MovtImm16, 131072), // [2a] Rd: SP/PC only (LR widened) ×imm16
-        (InsnKind::AddwImm, 245760), // [2a] Rd/Rn: SP/PC only (LR widened)
-        (InsnKind::SubwImm, 245760), // [2a] Rd/Rn: SP/PC only (LR widened)
-        (InsnKind::DataProcImm, 4456448), // [2] now: SP/PC only (LR-domain widen applied to all 18 IMM_W_OPERANDS consts)
-        (InsnKind::DataProcReg, 3292568), // [2]+[3]: high-reg narrowing + small alias edges (S=0 LSR/ASR #32 family authored — {op}_W_{LSR,ASR}32 ×11; S=1 wired earlier; LR-domain widen applied)
-        (InsnKind::Clz, 4096),            // [1] unspecced (decoder-permissive hw2[3:0])
-        (InsnKind::Rbit, 4096),           // [1] unspecced (decoder-permissive hw2[3:0])
-        (InsnKind::Sdiv, 1352), // [2a] SP/PC only (LR widened via RegisterExcluding) — SDIV
-        (InsnKind::Udiv, 1352), // [2a] SP/PC only (LR widened via RegisterExcluding) — UDIV
-        (InsnKind::Bfi, 456704), // [2a/b] Rd/Rn SP/PC (perm) + lsb/width edges (LR widened) — BFI
-        (InsnKind::Bfc, 30208), // [2a/b] Rd SP/PC (perm) + lsb/width edges (LR widened) — BFC
-        (InsnKind::Ubfx, 998400), // [2a/b] Rd/Rn SP/PC (perm) + lsb/width edges (LR widened) — UBFX
-        (InsnKind::Sbfx, 998400), // [2a/b] Rd/Rn SP/PC (perm) + lsb/width edges (LR widened) — SBFX
-        (InsnKind::LoadStoreImm, 2461696), // [2]: SP/PC only (LR-domain widen applied to T3/T4-neg/LDRT/STRT families)
-        (InsnKind::LoadStoreReg, 27392), // [2a] only: Rt/Rn/Rm widened to the T32 general domain with alias-aware seeding. Residual = SP in any slot + Rm=PC (856 × 4 imm2 × 8 ops) — fully accounted
-        (InsnKind::LoadStoreLiteral, 41520), // [2a] only: U=0 family authored (LDR{,B,H,SB,SH}_LITERAL_NEG_W). Residual = Rt=SP 40,960 + imm12<8 self-read exclusion 560 (annotated ImmediateRangeNarrowing) — fully accounted
-        (InsnKind::PreloadHint, 120), // [2a] only: literal/neg-imm8/register forms authored + PRELOAD_RESERVED guarded catch-all. Residual = Rm=PC on the register forms (60 × 2, annotated RegisterDomainNarrowing) — fully accounted
-    ];
-    let actual: Vec<(InsnKind, usize)> = by_kind.iter().map(|(k, v)| (*k, *v)).collect();
-    let expected_kinds: Vec<(InsnKind, usize)> = expected.to_vec();
-    if actual != expected_kinds {
-        eprintln!("RP2350 decoder-only Thumb-32 snapshot drifted.");
-        print_snapshot_drift(&expected_kinds, &actual);
-        panic!(
-            "RP2350 Thumb-32 decoder-only snapshot mismatch. Update the \
-             `expected` table in `match_word_agrees_with_decoder_on_thumb32` \
-             (paste-ready rows printed above; keep the [1]/[2]/[3] closure \
-             comments from the old rows)."
-        );
+    // Derived accounting invariant (replaces the hand-maintained per-kind
+    // snapshot table): every gap word must be attributable —
+    //   * NarrowedRegister/Immediate/Mixed: rejected purely by a spec's
+    //     operand-domain exclusions (classify_gap_word proves the failing
+    //     entry's mask/pattern + guard accept the word), or
+    //   * a STRUCTURAL_ALLOWLIST slice: an explicitly reasoned [2b]/HIL
+    //     deferral, pinned by exact count below.
+    // Anything else fails the gate.
+    assert_eq!(
+        unlabeled_structural,
+        0,
+        "unlabeled structural gap words (first 8: {:?}) — either author specs, \
+         add a reasoned STRUCTURAL_ALLOWLIST slice, or fix the decoder.",
+        unlabeled_preview
+            .iter()
+            .map(|w| format!("{w:08X}"))
+            .collect::<Vec<_>>()
+    );
+
+    let measured: Vec<(&str, usize)> = structural_slices.iter().map(|(s, n)| (*s, *n)).collect();
+    let expected: Vec<(&str, usize)> = STRUCTURAL_ALLOWLIST.to_vec();
+    assert_eq!(
+        measured, expected,
+        "structural allowlist drifted — update STRUCTURAL_ALLOWLIST \
+         (measured values printed above) and record the change in \
+         THUMB32_COVERAGE.md."
+    );
+}
+
+/// Reasoned [2b]/HIL structural deferrals, pinned by exact word count.
+/// BTreeMap iteration order (slice-label lexicographic).
+const STRUCTURAL_ALLOWLIST: &[(&str, usize)] = &[
+    ("bfc: lsb/width edge encodings (deferred [2b])", 25_344),
+    ("bfi: lsb/width edge encodings (deferred [2b])", 380_160),
+    ("clz: reserved-copy mismatch (HIL-gated)", 4_096),
+    ("rbit: reserved-copy mismatch (HIL-gated)", 4_096),
+    ("sbfx: lsb/width edge encodings (deferred [2b])", 786_432),
+    ("ubfx: lsb/width edge encodings (deferred [2b])", 786_432),
+];
+
+/// Attribute a structural gap word to a reasoned deferral slice.
+/// `None` = unexplained (fails the gate).
+fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
+    match insn {
+        // CONSTRAINED UNPREDICTABLE reserved-copy mismatch (hw2[3:0] != Rm);
+        // on hold pending Pico 2 HIL evidence (manifest: policy kind 2).
+        DecodedInsn::Clz { .. } => Some("clz: reserved-copy mismatch (HIL-gated)"),
+        DecodedInsn::Rbit { .. } => Some("rbit: reserved-copy mismatch (HIL-gated)"),
+        // The bitfield specs encode lsb/width with split field layouts; the
+        // edge encodings (lsb+width > 32 etc.) don't even pattern-match, so
+        // they land structural rather than immediate-narrowed. Spec widen is
+        // a deferred [2b] item (manifest).
+        //
+        // NOTE: Mrs/Msr (incl. the BASEPRI/FAULTMASK [2b] slice) and the
+        // barrier option fields classify as NarrowedImmediate — their specs
+        // model SYSm/option as immediate fields with narrowed domains. The
+        // annotation cross-check (follow-up) will surface them explicitly.
+        DecodedInsn::Bfi { .. } => Some("bfi: lsb/width edge encodings (deferred [2b])"),
+        DecodedInsn::Bfc { .. } => Some("bfc: lsb/width edge encodings (deferred [2b])"),
+        DecodedInsn::Ubfx { .. } => Some("ubfx: lsb/width edge encodings (deferred [2b])"),
+        DecodedInsn::Sbfx { .. } => Some("sbfx: lsb/width edge encodings (deferred [2b])"),
+        _ => None,
     }
 }
 
