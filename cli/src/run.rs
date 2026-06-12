@@ -921,6 +921,12 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
 
             if args.profile {
                 eprintln!("--- Profile ---");
+                if !cfg!(feature = "profile") {
+                    eprintln!(
+                        "note: built without the `profile` feature — counters are all zero. \
+                         Rebuild with `--features profile` for real counts."
+                    );
+                }
                 eprintln!("{}", result.profile);
             }
 
