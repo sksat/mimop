@@ -49,13 +49,24 @@ pub struct BankTracker {
     /// The master that was stalled (lost contention) this tick. Reset in reset().
     /// Indexed by MasterId discriminant: 0=Cpu0, 1=Cpu1, 2=Dma.
     stalled_masters: [bool; 3],
+    /// Set when `owners`/`stalled_masters` may have been mutated since the
+    /// last `reset()`. Invariant: `!dirty` implies all owners are `None`
+    /// and all stall flags are `false`, so `reset()` can skip the clears.
+    /// reset() is called twice per tick; on idle ticks (no SRAM write —
+    /// e.g. a firmware loop touching only MMIO) this avoids 2x9 bytes of
+    /// unconditional stores per tick (~6% of step_one, 2026-06 profile).
+    dirty: bool,
 }
 
 impl BankTracker {
     /// Reset all bank ownership and stall flags. Called at the start of each tick.
+    /// No-op when nothing was recorded since the last reset.
     pub fn reset(&mut self) {
-        self.owners = [None; 6];
-        self.stalled_masters = [false; 3];
+        if self.dirty {
+            self.owners = [None; 6];
+            self.stalled_masters = [false; 3];
+            self.dirty = false;
+        }
     }
 
     /// Record an access to the given address by the given master.
@@ -63,6 +74,7 @@ impl BankTracker {
     /// When contention occurs, the incoming master is marked as stalled.
     pub fn record_access(&mut self, address: u32, master: &MasterId) -> bool {
         if let Some(bank) = Self::bank_index(address) {
+            self.dirty = true;
             match self.owners[bank as usize] {
                 None => {
                     self.owners[bank as usize] = Some(*master);
@@ -125,6 +137,8 @@ impl BankTracker {
     /// Restore bank ownership state from a snapshot.
     pub fn restore_owners(&mut self, snapshot: [Option<MasterId>; 6]) {
         self.owners = snapshot;
+        // Conservatively mark dirty: the snapshot may contain owners.
+        self.dirty = true;
     }
 
     /// Convert MasterId to array index.
@@ -396,6 +410,69 @@ mod tests {
         // After reset, same bank should be free for different master
         assert!(!tracker.record_access(0x20000000, &MasterId::Cpu1));
         assert_eq!(tracker.contention_count(), 0);
+    }
+
+    // === Optimization invariant: dirty-tracked reset ===
+    // reset() may skip clearing when no mutation occurred since the last
+    // reset. These tests pin the invariant "clean tracker behaves like a
+    // freshly cleared one" across every mutation path.
+
+    #[test]
+    fn reset_idempotent_when_clean() {
+        let mut tracker = BankTracker::default();
+        tracker.reset();
+        tracker.reset(); // double reset on a clean tracker must be harmless
+        assert!(!tracker.has_prior_sram_owner());
+        assert!(!tracker.record_access(0x20000000, &MasterId::Cpu0));
+        assert!(!tracker.is_stalled(&MasterId::Cpu0));
+    }
+
+    #[test]
+    fn repeated_record_reset_cycles_stay_clean() {
+        // Verifies the dirty flag re-arms after every reset: each cycle the
+        // tracker must fully forget the previous tick's ownership.
+        let mut tracker = BankTracker::default();
+        for _ in 0..3 {
+            assert!(!tracker.record_access(0x20000000, &MasterId::Cpu0));
+            assert!(tracker.record_access(0x20000010, &MasterId::Cpu1)); // contention
+            assert!(tracker.is_stalled(&MasterId::Cpu1));
+            tracker.reset();
+            assert!(!tracker.has_prior_sram_owner());
+            assert!(!tracker.is_stalled(&MasterId::Cpu1));
+            // Bank 0 must be free again for the other master
+            assert!(!tracker.record_access(0x20000000, &MasterId::Cpu1));
+            tracker.reset();
+        }
+    }
+
+    #[test]
+    fn reset_after_restore_owners_clears_state() {
+        // restore_owners mutates ownership without going through
+        // record_access — reset must still clear it.
+        let mut tracker = BankTracker::default();
+        tracker.record_access(0x20000000, &MasterId::Cpu0);
+        let snapshot = tracker.snapshot_owners();
+        tracker.reset();
+
+        tracker.restore_owners(snapshot);
+        assert!(tracker.has_prior_sram_owner());
+        tracker.reset();
+        assert!(!tracker.has_prior_sram_owner());
+        assert!(!tracker.record_access(0x20000000, &MasterId::Cpu1));
+    }
+
+    #[test]
+    fn reset_after_clear_stalled_clears_ownership() {
+        // clear_stalled wipes stall flags but not ownership — a following
+        // reset must still clear the owners.
+        let mut tracker = BankTracker::default();
+        tracker.record_access(0x20000000, &MasterId::Cpu0);
+        tracker.record_access(0x20000010, &MasterId::Cpu1); // contention
+        tracker.clear_stalled();
+        assert!(!tracker.is_stalled(&MasterId::Cpu1));
+        tracker.reset();
+        assert!(!tracker.has_prior_sram_owner());
+        assert!(!tracker.record_access(0x20000000, &MasterId::Cpu1));
     }
 
     // === ArbitratedBus tests ===
