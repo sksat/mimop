@@ -259,6 +259,8 @@ web/bench_browser.sh
 |---|---|---|
 | board run_until no-circuit fast path | 21.4 (SoCベンチ対象外) | CLI wall-clock -5.1% |
 | **SystemBus/DmaBus periph/effects グループ化 (19→8, 11→4 fields)** | **~20.0** | **-6.5%** (inline 上限実験 -8.9% の7割を獲得) |
+| CLI profile feature opt-in 化 | ~20.0 (SoCベンチ対象外) | CLI ±0% (wall-clock はノイズ内)。主目的は計測ノイズ除去 |
+| **BankTracker dirty-tracked reset** | **~19.1** | **-4.1%** (run_until -6.9%)。store42 は +2.4% (SRAM 書き込み毎 tick の最悪ケース、許容) |
 
 ### 失敗した最適化と教訓
 
