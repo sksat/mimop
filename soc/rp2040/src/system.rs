@@ -45,6 +45,15 @@ pub struct Peripherals {
     pub clocks: ClocksStub,
 }
 
+/// Set when a write to code memory (SRAM) succeeded, signaling decode
+/// cache invalidation.
+const CPU_EFFECT_CODE_WRITTEN: u32 = 1 << 0;
+/// SIO FIFO write event targeting core 0 (boot protocol / inter-core
+/// signaling).
+const CPU_EFFECT_FIFO_CORE0: u32 = 1 << 1;
+/// SIO FIFO write event targeting core 1.
+const CPU_EFFECT_FIFO_CORE1: u32 = 1 << 2;
+
 /// Side effects of one subsystem step, propagated from the bus views back
 /// to the step loop. Grouped behind a single `&mut` for the same
 /// construction-cost reason as [`Peripherals`].
@@ -54,12 +63,10 @@ struct StepEffects {
     /// writes may have changed GPIO output or FUNCSEL configuration.
     /// When false, `resolve_gpio()` is skipped in `step_one()`.
     gpio_dirty: bool,
-    /// Set when a write to code memory (SRAM) succeeds, signaling decode
-    /// cache invalidation. Reset at the start of each `step_cpu`.
-    code_written: bool,
-    /// SIO FIFO write event target core, for boot protocol / inter-core
-    /// signaling. Reset at the start of each `step_cpu`.
-    sio_fifo_event: Option<u32>,
+    /// Per-CPU-step effect bits (`CPU_EFFECT_*`). Consumed-and-cleared by
+    /// the `step_cpu` tail (one load + branch on the hot path); never
+    /// reset at step start, so the invariant is "0 between steps".
+    cpu_flags: u32,
 }
 
 /// Top-level RP2040 system emulator.
@@ -356,8 +363,8 @@ impl Rp2040System {
             self.core1.as_parts_mut()
         };
 
-        self.effects.code_written = false;
-        self.effects.sio_fifo_event = None;
+        // NOTE: effects.cpu_flags is NOT reset here — the tail (or the
+        // rollback path) consumes and clears it, so it is 0 on entry.
         let result = {
             let mut sys_bus = SystemBus {
                 bus: &mut self.bus,
@@ -410,20 +417,18 @@ impl Rp2040System {
             self.core1.cpu = cpu_snap;
             self.core1.truncate_exception_stack(exc_depth);
             self.profile.inc_cpu_stalls();
-            // code_written tracks writes to SRAM code regions. If the stalled
+            // CODE_WRITTEN tracks writes to SRAM code regions. If the stalled
             // instruction wrote to code memory on a non-contended bank, those
             // writes persist, so caches must still be invalidated.
-            if self.effects.code_written {
+            if self.effects.cpu_flags & CPU_EFFECT_CODE_WRITTEN != 0 {
                 self.core0.invalidate_decode_cache();
                 self.core1.invalidate_decode_cache();
             }
+            // Clear ALL effect bits: a pending FIFO event is dropped on a
+            // stalled tick (the retried instruction re-fires it), matching
+            // the pre-flag behavior of resetting events at step start.
+            self.effects.cpu_flags = 0;
             return; // Skip all post-execution processing
-        }
-
-        // Invalidate BOTH decode caches if code memory was written
-        if self.effects.code_written {
-            self.core0.invalidate_decode_cache();
-            self.core1.invalidate_decode_cache();
         }
 
         // Re-borrow the correct per-core state
@@ -521,14 +526,40 @@ impl Rp2040System {
             }
         }
 
-        // FIFO WR triggers SEV-like event on receiving core
-        if let Some(target) = self.effects.sio_fifo_event {
-            self.handle_fifo_event(target);
+        // Consume per-step effect bits — one load + branch on the hot path.
+        // Decode-cache invalidation is deferred to here (it only needs to
+        // land before the next instruction fetch, i.e. the next step_cpu;
+        // exception_return above does bus reads but never fetches — keep
+        // that assumption if exception_return ever grows fetch-like work).
+        let flags = self.effects.cpu_flags;
+        if flags != 0 {
+            self.effects.cpu_flags = 0;
+            self.handle_cpu_step_effects(flags);
         }
 
         // NOTE: IRQ arbitration is NOT done here. It is deferred to step_one()
         // after all peripherals (timer, etc.) have been stepped, so that all
         // pending bits are visible before the single arbitration point.
+    }
+
+    /// Cold path for rare per-step effects: decode cache invalidation after
+    /// code writes, SIO FIFO events (boot protocol / inter-core signaling).
+    /// Kept out of line so the hot step_cpu tail stays compact.
+    #[cold]
+    #[inline(never)]
+    fn handle_cpu_step_effects(&mut self, flags: u32) {
+        // Invalidate BOTH decode caches if code memory was written
+        if flags & CPU_EFFECT_CODE_WRITTEN != 0 {
+            self.core0.invalidate_decode_cache();
+            self.core1.invalidate_decode_cache();
+        }
+        // FIFO WR triggers SEV-like event on the receiving core
+        if flags & CPU_EFFECT_FIFO_CORE0 != 0 {
+            self.handle_fifo_event(0);
+        }
+        if flags & CPU_EFFECT_FIFO_CORE1 != 0 {
+            self.handle_fifo_event(1);
+        }
     }
 
     /// Step DMA: assemble DREQ state, pre-check bank availability, execute transfer.
@@ -1898,7 +1929,8 @@ impl<'a> SystemBus<'a> {
                 match self.periph.sio.write(self.core_id, offset, value) {
                     crate::sio::SioWriteEffect::GpioDirty => self.effects.gpio_dirty = true,
                     crate::sio::SioWriteEffect::FifoEvent { target_core } => {
-                        self.effects.sio_fifo_event = Some(target_core);
+                        // target_core is 0 or 1 (SIO FIFO is a 2-core mailbox)
+                        self.effects.cpu_flags |= CPU_EFFECT_FIFO_CORE0 << target_core;
                     }
                     crate::sio::SioWriteEffect::None => {}
                 }
@@ -2037,7 +2069,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         self.profile.inc_bus_writes();
         if self.bus.write8(ctx, address, value).is_ok() {
             if address >> 28 == 0x2 {
-                self.effects.code_written = true;
+                self.effects.cpu_flags |= CPU_EFFECT_CODE_WRITTEN;
             }
             return Ok(());
         }
@@ -2067,7 +2099,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         self.profile.inc_bus_writes();
         if self.bus.write16(ctx, address, value).is_ok() {
             if address >> 28 == 0x2 {
-                self.effects.code_written = true;
+                self.effects.cpu_flags |= CPU_EFFECT_CODE_WRITTEN;
             }
             return Ok(());
         }
@@ -2097,7 +2129,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         self.profile.inc_bus_writes();
         if self.bus.write32(ctx, address, value).is_ok() {
             if address >> 28 == 0x2 {
-                self.effects.code_written = true;
+                self.effects.cpu_flags |= CPU_EFFECT_CODE_WRITTEN;
             }
             return Ok(());
         }
@@ -2579,6 +2611,43 @@ mod tests {
             !sys.effects.gpio_dirty,
             "gpio_dirty should remain false when no GPIO output changes"
         );
+    }
+
+    // -----------------------------------------------------------------------
+    // Optimization invariant: cpu_flags consumed-and-cleared each step
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn cpu_flags_stay_clear_across_idle_steps() {
+        let mut sys = Rp2040System::new();
+        // NOP loop — no SRAM code writes, no SIO FIFO writes
+        load_instructions(&mut sys, 0x20000000, &[0xBF00, 0xE7FE]);
+        for _ in 0..5 {
+            sys.step_one();
+            assert_eq!(
+                sys.effects.cpu_flags, 0,
+                "cpu_flags must be consumed/clear after every idle step"
+            );
+        }
+    }
+
+    #[test]
+    fn cpu_flags_cleared_after_code_write_step() {
+        let mut sys = Rp2040System::new();
+        // STR R1, [R0] writing into SRAM code region, then loop.
+        // R0 = 0x20000100 (code region), R1 = arbitrary value.
+        load_instructions(&mut sys, 0x20000000, &[0x6001, 0xE7FE]); // STR r1,[r0]; B .
+        sys.core0.cpu.reg.r[0] = 0x20000100;
+        sys.core0.cpu.reg.r[1] = 0xBF00;
+
+        sys.step_one(); // executes the STR — sets CODE_WRITTEN, tail must consume it
+        assert_eq!(
+            sys.effects.cpu_flags, 0,
+            "CODE_WRITTEN must be consumed by the step that produced it"
+        );
+
+        sys.step_one();
+        assert_eq!(sys.effects.cpu_flags, 0, "no leak into subsequent steps");
     }
 
     // -----------------------------------------------------------------------
