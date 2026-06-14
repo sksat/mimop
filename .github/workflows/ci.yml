@@ -140,3 +140,31 @@ jobs:
           name: playwright-report
           path: web/test-results/
           retention-days: 7
+
+  publish-dry-run:
+    name: Publish dry-run (crates.io)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - name: Read rust-toolchain.toml
+        id: rust-toolchain
+        run: |
+          channel=$(grep '^channel' rust-toolchain.toml | sed 's/.*= *"\(.*\)"/\1/')
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@v2.9.1
+      # Packages every publishable crate and verifies it builds from the
+      # packaged tarball, resolving inter-crate deps in dependency order.
+      # essiun-wasm is skipped automatically (publish = false).
+      - run: cargo publish --workspace --dry-run
+
+  cargo-deny:
+    name: cargo-deny (licenses, advisories, bans, sources)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check all
