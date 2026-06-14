@@ -27,8 +27,13 @@ allow = [
 multiple-versions = "warn"
 
 [advisories]
-# Pull from the default RustSec advisory DB; fail on unmaintained/vuln crates.
-ignore = []
+# Pull from the default RustSec advisory DB; fail on security vulnerabilities.
+ignore = [
+    # bincode 1.x is unmaintained. It is pulled in ONLY transitively via the
+    # optional `probe-rs` HIL feature (probe-rs -> serialport/... -> bincode),
+    # never in a default build. Not a security vulnerability.
+    "RUSTSEC-2025-0141",
+]
 
 [sources]
 unknown-registry = "deny"
