@@ -1,13 +1,21 @@
 [package]
 name = "essiun-atmega328p"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "ATmega328P (AVR) SoC emulator for the essiun microcontroller emulator"
+keywords = ["avr", "atmega328p", "arduino", "emulator", "embedded"]
+categories = ["emulators", "embedded"]
 
 [dependencies]
-essiun-core = { path = "../../core" }
+essiun-core = { path = "../../core", version = "0.1.0" }
 object = { version = "0.38", default-features = false, features = ["read", "elf"] }
 
 [dev-dependencies]
-essiun-testkit = { path = "../../testkit" }
+essiun-testkit = { path = "../../testkit", version = "0.1.0" }
 ihex = "3.0"
 proptest = { workspace = true }

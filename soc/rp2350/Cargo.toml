@@ -1,14 +1,21 @@
 [package]
 name = "essiun-rp2350"
-version = "0.1.0"
-edition = "2024"
-description = "RP2350 SoC emulator (Cortex-M33 / Hazard3 RISC-V dual-architecture)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "RP2350 SoC emulator (Cortex-M33 / Hazard3 RISC-V dual-architecture) for the essiun emulator"
+keywords = ["rp2350", "raspberry-pi-pico", "cortex-m33", "hazard3", "emulator"]
+categories = ["emulators", "embedded"]
 
 [dependencies]
-essiun-core = { path = "../../core" }
-essiun-peripheral-ip = { path = "../../peripheral-ip" }
-essiun-rp-common = { path = "../rp-common" }
+essiun-core = { path = "../../core", version = "0.1.0" }
+essiun-peripheral-ip = { path = "../../peripheral-ip", version = "0.1.0" }
+essiun-rp-common = { path = "../rp-common", version = "0.1.0" }
 
 [dev-dependencies]
-essiun-testkit = { path = "../../testkit" }
+essiun-testkit = { path = "../../testkit", version = "0.1.0" }
 object = { version = "0.38", default-features = false, features = ["read", "elf"] }

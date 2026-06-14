@@ -1,8 +1,16 @@
 [package]
 name = "essiun-rp-common"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Shared RP-series (RP2040/RP2350) emulation support for essiun (ELF loading, common bus pieces)"
+keywords = ["rp2040", "rp2350", "raspberry-pi-pico", "emulator", "embedded"]
+categories = ["emulators", "embedded"]
 
 [dependencies]
-essiun-core = { path = "../../core" }
+essiun-core = { path = "../../core", version = "0.1.0" }
 object = { version = "0.38", default-features = false, features = ["read", "elf", "std"] }

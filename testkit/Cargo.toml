@@ -1,10 +1,18 @@
 [package]
 name = "essiun-testkit"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Shared test helpers and fixtures for the essiun microcontroller emulator"
+keywords = ["emulator", "testing", "fixtures", "microcontroller", "embedded"]
+categories = ["emulators", "development-tools"]
 
 [dependencies]
-essiun-core = { path = "../core" }
+essiun-core = { path = "../core", version = "0.1.0" }
 proptest = { workspace = true }
 serde = { workspace = true }
 toml = { workspace = true }

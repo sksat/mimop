@@ -1,27 +1,35 @@
 [package]
 name = "essiun-wasm"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "WebAssembly / browser bindings for the essiun microcontroller emulator"
+# Consumed via wasm-pack -> npm, not published to crates.io.
+publish = false
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-essiun-core = { path = "../../core" }
-essiun-rp2040 = { path = "../../soc/rp2040" }
-essiun-rp-pico = { path = "../../board/rp-pico" }
-essiun-rp-pico2 = { path = "../../board/rp-pico2" }
-essiun-xiao-rp2040 = { path = "../../board/xiao-rp2040" }
-essiun-atmega328p = { path = "../../soc/atmega328p" }
-essiun-arduino-uno = { path = "../../board/arduino-uno" }
-essiun-circuit = { path = "../../circuit" }
+essiun-core = { path = "../../core", version = "0.1.0" }
+essiun-rp2040 = { path = "../../soc/rp2040", version = "0.1.0" }
+essiun-rp-pico = { path = "../../board/rp-pico", version = "0.1.0" }
+essiun-rp-pico2 = { path = "../../board/rp-pico2", version = "0.1.0" }
+essiun-xiao-rp2040 = { path = "../../board/xiao-rp2040", version = "0.1.0" }
+essiun-atmega328p = { path = "../../soc/atmega328p", version = "0.1.0" }
+essiun-arduino-uno = { path = "../../board/arduino-uno", version = "0.1.0" }
+essiun-circuit = { path = "../../circuit", version = "0.1.0" }
 ihex = "3.0"
 object = { version = "0.38", default-features = false, features = ["read", "elf"] }
 wasm-bindgen = "0.2"
 console_error_panic_hook = "0.1"
 
 [dev-dependencies]
-essiun-testkit = { path = "../../testkit" }
+essiun-testkit = { path = "../../testkit", version = "0.1.0" }
 wasm-bindgen-test = "0.3"
 
 [package.metadata.wasm-pack.profile.release]

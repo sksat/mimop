@@ -1,12 +1,19 @@
 [package]
 name = "essiun-rp-pico2"
-version = "0.1.0"
-edition = "2024"
-description = "Raspberry Pi Pico 2 board profile for essiun RP2350 emulator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Raspberry Pi Pico 2 board profile for the essiun RP2350 emulator"
+keywords = ["raspberry-pi-pico", "rp2350", "pico2", "emulator", "board"]
+categories = ["emulators", "embedded"]
 
 [dependencies]
-essiun-core = { path = "../../core" }
-essiun-rp2350 = { path = "../../soc/rp2350" }
+essiun-core = { path = "../../core", version = "0.1.0" }
+essiun-rp2350 = { path = "../../soc/rp2350", version = "0.1.0" }
 
 [dev-dependencies]
-essiun-testkit = { path = "../../testkit" }
+essiun-testkit = { path = "../../testkit", version = "0.1.0" }

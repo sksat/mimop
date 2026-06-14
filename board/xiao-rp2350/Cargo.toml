@@ -1,9 +1,16 @@
 [package]
 name = "essiun-xiao-rp2350"
-version = "0.1.0"
-edition = "2024"
-description = "Seeeduino XIAO RP2350 board profile for essiun RP2350 emulator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Seeeduino XIAO RP2350 board profile for the essiun RP2350 emulator"
+keywords = ["xiao", "rp2350", "seeeduino", "emulator", "board"]
+categories = ["emulators", "embedded"]
 
 [dependencies]
-essiun-core = { path = "../../core" }
-essiun-rp2350 = { path = "../../soc/rp2350" }
+essiun-core = { path = "../../core", version = "0.1.0" }
+essiun-rp2350 = { path = "../../soc/rp2350", version = "0.1.0" }

@@ -1,9 +1,17 @@
 [package]
 name = "essiun-arduino-uno"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Arduino UNO board profile for the essiun ATmega328P emulator"
+keywords = ["arduino", "arduino-uno", "avr", "emulator", "board"]
+categories = ["emulators", "embedded"]
 
 [dependencies]
-essiun-core = { path = "../../core" }
-essiun-atmega328p = { path = "../../soc/atmega328p" }
+essiun-core = { path = "../../core", version = "0.1.0" }
+essiun-atmega328p = { path = "../../soc/atmega328p", version = "0.1.0" }
 ihex = "3.0"

@@ -1,7 +1,14 @@
 [package]
 name = "essiun-peripheral-ip"
-version = "0.1.0"
-edition = "2024"
-description = "Industry-standard peripheral IP block models (PL011 UART, PL022 SSP, DW_apb_i2c)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Industry-standard peripheral IP block models (PL011 UART, PL022 SSP, DW_apb_i2c) for the essiun emulator"
+keywords = ["uart", "i2c", "spi", "peripheral", "emulator"]
+categories = ["emulators", "embedded"]
 
 [dependencies]

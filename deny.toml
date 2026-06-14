@@ -1,0 +1,35 @@
+# cargo-deny configuration — license / supply-chain gate for release.
+# Run: cargo deny check
+# All essiun crates and every dependency must resolve to a license in the
+# allow-list below. essiun itself ships under MPL-2.0.
+
+[licenses]
+# Confidence required when inferring a license from a LICENSE file.
+confidence-threshold = 0.8
+# Licenses explicitly allowed in the dependency tree. Every entry is an
+# OSI-approved permissive license, or MPL-2.0 (essiun's own license).
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "0BSD",
+    "Zlib",
+    "Unicode-3.0",
+    "BSL-1.0",
+    "Unlicense",
+    "MPL-2.0",
+]
+
+[bans]
+# Duplicate versions of the same crate are a warning, not an error.
+multiple-versions = "warn"
+
+[advisories]
+# Pull from the default RustSec advisory DB; fail on unmaintained/vuln crates.
+ignore = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

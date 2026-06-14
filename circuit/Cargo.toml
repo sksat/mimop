@@ -1,7 +1,15 @@
 [package]
 name = "essiun-circuit"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "External circuit / GPIO connection graph for the essiun microcontroller emulator"
+keywords = ["circuit", "gpio", "netlist", "emulator", "simulation"]
+categories = ["emulators", "simulation"]
 
 [dependencies]
 serde = { workspace = true }
