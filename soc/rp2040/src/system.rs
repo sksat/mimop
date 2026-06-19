@@ -689,20 +689,23 @@ impl Rp2040System {
                 dreq |= 1 << (12 + sm);
             }
         }
-        // SPI0 TX (bit 16) — ready when FIFO has space
-        if self.periph.spi0.tx_space_available() {
+        // SPI DREQ lines are gated by SSPDMACR (TXDMAE/RXDMAE): PL022 only
+        // drives the DREQ when the corresponding DMA enable bit is set, even
+        // if the FIFO condition holds (RP2040 Datasheet §4.4.3.7).
+        // SPI0 TX (bit 16) — ready when FIFO has space and TXDMAE set
+        if self.periph.spi0.tx_dma_enabled() && self.periph.spi0.tx_space_available() {
             dreq |= 1 << 16;
         }
-        // SPI0 RX (bit 17)
-        if self.periph.spi0.rx_available() {
+        // SPI0 RX (bit 17) — data available and RXDMAE set
+        if self.periph.spi0.rx_dma_enabled() && self.periph.spi0.rx_available() {
             dreq |= 1 << 17;
         }
         // SPI1 TX (bit 18)
-        if self.periph.spi1.tx_space_available() {
+        if self.periph.spi1.tx_dma_enabled() && self.periph.spi1.tx_space_available() {
             dreq |= 1 << 18;
         }
         // SPI1 RX (bit 19)
-        if self.periph.spi1.rx_available() {
+        if self.periph.spi1.rx_dma_enabled() && self.periph.spi1.rx_available() {
             dreq |= 1 << 19;
         }
         // UART0 TX (bit 20) — ready when FIFO has space
@@ -3268,5 +3271,57 @@ mod tests {
         assert!(dma_bus.write32(0x4003_4030, 0));
         assert!(dma_bus.write32(0x4003_4030 + 0x2000, 1));
         assert_eq!(dma_bus.read32(0x4003_4030), Some(1));
+    }
+
+    /// PL022 SPI DREQ lines must be gated by SSPDMACR (TXDMAE/RXDMAE).
+    /// At reset SSPDMACR=0, so even though the TX FIFO has space and (after
+    /// injecting) the RX FIFO has data, neither SPI0/SPI1 TX/RX DREQ (bits
+    /// 16-19) must be asserted. Setting the corresponding DMAE bit enables it.
+    #[test]
+    fn spi_dreq_gated_by_sspdmacr() {
+        const SPI0_TX: u64 = 1 << 16;
+        const SPI0_RX: u64 = 1 << 17;
+        const SPI1_TX: u64 = 1 << 18;
+        const SPI1_RX: u64 = 1 << 19;
+        const SPI_DREQ_MASK: u64 = SPI0_TX | SPI0_RX | SPI1_TX | SPI1_RX;
+        // SSPDMACR (0x24) bits: RXDMAE=bit0, TXDMAE=bit1.
+        const SSPDMACR: u32 = 0x24;
+        const RXDMAE: u32 = 1 << 0;
+        const TXDMAE: u32 = 1 << 1;
+
+        let mut sys = Rp2040System::new();
+        // FIFO conditions are satisfied: TX FIFO empty (space available) by
+        // reset; inject RX data so rx_available() is true for both SPIs.
+        sys.periph.spi0.inject_rx(0xAB);
+        sys.periph.spi1.inject_rx(0xCD);
+        assert!(sys.periph.spi0.tx_space_available());
+        assert!(sys.periph.spi0.rx_available());
+        assert!(sys.periph.spi1.tx_space_available());
+        assert!(sys.periph.spi1.rx_available());
+
+        // SSPDMACR=0 (reset): no SPI DREQ may be asserted despite FIFO state.
+        assert_eq!(
+            sys.assemble_dreq() & SPI_DREQ_MASK,
+            0,
+            "SPI DREQ must be gated off when SSPDMACR=0"
+        );
+
+        // Enable only SPI0 TXDMAE + RXDMAE: SPI0 TX/RX assert, SPI1 stays off.
+        sys.periph.spi0.write(SSPDMACR, TXDMAE | RXDMAE);
+        let dreq = sys.assemble_dreq();
+        assert_eq!(dreq & SPI0_TX, SPI0_TX, "SPI0 TX DREQ should assert");
+        assert_eq!(dreq & SPI0_RX, SPI0_RX, "SPI0 RX DREQ should assert");
+        assert_eq!(dreq & SPI1_TX, 0, "SPI1 TX DREQ must stay gated");
+        assert_eq!(dreq & SPI1_RX, 0, "SPI1 RX DREQ must stay gated");
+
+        // Enable only SPI1 RXDMAE: SPI1 RX asserts, SPI1 TX stays off.
+        sys.periph.spi1.write(SSPDMACR, RXDMAE);
+        let dreq = sys.assemble_dreq();
+        assert_eq!(dreq & SPI1_RX, SPI1_RX, "SPI1 RX DREQ should assert");
+        assert_eq!(
+            dreq & SPI1_TX,
+            0,
+            "SPI1 TX DREQ must stay gated without TXDMAE"
+        );
     }
 }
