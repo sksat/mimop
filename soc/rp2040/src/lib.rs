@@ -13,6 +13,7 @@ pub mod nvic;
 pub mod pio;
 pub mod sio;
 pub mod snapshot;
+pub mod spi;
 pub mod stubs;
 pub mod system;
 pub mod timer;

@@ -13,6 +13,7 @@ use crate::multicore::{BootAction, Core1BootProtocol};
 use crate::nvic::Nvic;
 use crate::pio::block::PioBlock;
 use crate::sio::{GpioState, Sio};
+use crate::spi::{SPI_SIZE, SPI0_BASE, SPI1_BASE, Spi};
 use crate::stubs::{ClocksStub, IoBank0, StubPeripheral};
 use crate::timer::Timer;
 use crate::uart::{UART_SIZE, UART0_BASE, UART1_BASE, Uart};
@@ -38,6 +39,8 @@ pub struct Peripherals {
     pub timer: Timer,
     pub uart0: Uart,
     pub uart1: Uart,
+    pub spi0: Spi,
+    pub spi1: Spi,
     pub pio0: PioBlock,
     pub pio1: PioBlock,
     pub io_bank0: IoBank0,
@@ -142,6 +145,8 @@ impl Rp2040System {
                 timer: Timer::new(),
                 uart0: Uart::new(),
                 uart1: Uart::new(),
+                spi0: Spi::new(),
+                spi1: Spi::new(),
                 pio0: PioBlock::new(),
                 pio1: PioBlock::new(),
                 io_bank0: IoBank0::new(0x40014000, 30),
@@ -303,6 +308,7 @@ impl Rp2040System {
         self.settle_timer_irqs();
         self.settle_dma_irqs();
         self.settle_pio_irqs();
+        self.settle_spi_irqs();
         self.check_pending_irqs();
         self.bus.set_contention_enabled(true);
 
@@ -648,6 +654,10 @@ impl Rp2040System {
     /// - 4-7: PIO0 RX SM0-3 (not empty)
     /// - 8-11: PIO1 TX SM0-3 (not full)
     /// - 12-15: PIO1 RX SM0-3 (not empty)
+    /// - 16: SPI0 TX (space available)
+    /// - 17: SPI0 RX (data available)
+    /// - 18: SPI1 TX (space available)
+    /// - 19: SPI1 RX (data available)
     /// - 20: UART0 TX (space available)
     /// - 21: UART0 RX (data available)
     /// - 22: UART1 TX (space available)
@@ -678,6 +688,22 @@ impl Rp2040System {
             if !self.periph.pio1.fifo[sm].rx_empty() {
                 dreq |= 1 << (12 + sm);
             }
+        }
+        // SPI0 TX (bit 16) — ready when FIFO has space
+        if self.periph.spi0.tx_space_available() {
+            dreq |= 1 << 16;
+        }
+        // SPI0 RX (bit 17)
+        if self.periph.spi0.rx_available() {
+            dreq |= 1 << 17;
+        }
+        // SPI1 TX (bit 18)
+        if self.periph.spi1.tx_space_available() {
+            dreq |= 1 << 18;
+        }
+        // SPI1 RX (bit 19)
+        if self.periph.spi1.rx_available() {
+            dreq |= 1 << 19;
         }
         // UART0 TX (bit 20) — ready when FIFO has space
         if self.periph.uart0.tx_space_available() {
@@ -989,6 +1015,21 @@ impl Rp2040System {
         }
     }
 
+    /// Sync SPI (PL022) IRQ lines to NVIC.
+    /// SPI0_IRQ = NVIC IRQ 18, SPI1_IRQ = NVIC IRQ 19 (RP2040 datasheet §2.3.2).
+    ///
+    /// The combined SSP interrupt (SSPMIS != 0) is level-triggered; the line
+    /// is high while any masked interrupt is pending. Routing across cores is
+    /// controlled by each core's NVIC enable, so the line is broadcast to both.
+    fn settle_spi_irqs(&mut self) {
+        if self.periph.spi0.has_pending_interrupt() {
+            self.set_irq_pending_both(18);
+        }
+        if self.periph.spi1.has_pending_interrupt() {
+            self.set_irq_pending_both(19);
+        }
+    }
+
     /// Set an IRQ pending on both NVICs (shared IRQ line).
     fn set_irq_pending_both(&mut self, irq: u8) {
         if !self.core0.nvic.is_active(irq) {
@@ -1204,6 +1245,15 @@ impl Rp2040System {
                     &self.periph.uart1
                 };
                 Some(uart.read(offset))
+            }
+            // read() is non-destructive (DR peeks the RX FIFO front).
+            MmioRegion::Spi { index, offset, .. } => {
+                let spi = if index == 0 {
+                    &self.periph.spi0
+                } else {
+                    &self.periph.spi1
+                };
+                Some(spi.read(offset))
             }
             MmioRegion::Other { addr, .. } => {
                 if self.periph.io_bank0.contains(addr) {
@@ -1681,6 +1731,18 @@ impl<'a> DmaBus<'a> {
                     Some(uart.read(offset))
                 }
             }
+            MmioRegion::Spi { index, offset, .. } => {
+                let spi = if index == 0 {
+                    &mut self.periph.spi0
+                } else {
+                    &mut self.periph.spi1
+                };
+                if offset == SPI_DR_OFFSET {
+                    Some(spi.read_dr())
+                } else {
+                    Some(spi.read(offset))
+                }
+            }
             MmioRegion::Other { addr, .. } => {
                 if self.periph.io_bank0.contains(addr) {
                     return Some(self.periph.io_bank0.read(addr));
@@ -1745,6 +1807,25 @@ impl<'a> DmaBus<'a> {
                 uart.write(offset, effective);
                 true
             }
+            MmioRegion::Spi {
+                index,
+                offset,
+                write_kind,
+            } => {
+                let spi = if index == 0 {
+                    &mut self.periph.spi0
+                } else {
+                    &mut self.periph.spi1
+                };
+                // DR has read side effects -> never RMW; write raw.
+                let effective = if write_kind == WriteKind::Normal || offset == SPI_DR_OFFSET {
+                    value
+                } else {
+                    write_kind.apply(spi.read(offset), value)
+                };
+                spi.write(offset, effective);
+                true
+            }
             MmioRegion::Other { addr, write_kind } => {
                 // IO_BANK0 (FUNCSEL changes affect GPIO resolution)
                 if self.periph.io_bank0.contains(addr) {
@@ -1795,6 +1876,19 @@ impl<'a> DmaBus<'a> {
                     &mut self.periph.uart1
                 };
                 uart.write(0x000, value);
+                true
+            }
+            MmioRegion::Spi {
+                index,
+                offset: SPI_DR_OFFSET,
+                ..
+            } => {
+                let spi = if index == 0 {
+                    &mut self.periph.spi0
+                } else {
+                    &mut self.periph.spi1
+                };
+                spi.write(SPI_DR_OFFSET, value);
                 true
             }
             MmioRegion::Pio {
@@ -1856,6 +1950,20 @@ impl<'a> SystemBus<'a> {
                 uart.write(0x000, value);
                 true
             }
+            // SSPDR: side-effect FIFO write (raw, no RMW).
+            MmioRegion::Spi {
+                index,
+                offset: SPI_DR_OFFSET,
+                ..
+            } => {
+                let spi = if index == 0 {
+                    &mut self.periph.spi0
+                } else {
+                    &mut self.periph.spi1
+                };
+                spi.write(SPI_DR_OFFSET, value);
+                true
+            }
             // PIO TXF0-TXF3 (0x010..=0x01C)
             MmioRegion::Pio {
                 index,
@@ -1902,6 +2010,18 @@ impl<'a> SystemBus<'a> {
                     Some(uart.read_dr())
                 } else {
                     Some(uart.read(offset))
+                }
+            }
+            MmioRegion::Spi { index, offset, .. } => {
+                let spi = if index == 0 {
+                    &mut self.periph.spi0
+                } else {
+                    &mut self.periph.spi1
+                };
+                if offset == SPI_DR_OFFSET {
+                    Some(spi.read_dr())
+                } else {
+                    Some(spi.read(offset))
                 }
             }
             MmioRegion::Other { addr, .. } => {
@@ -1981,6 +2101,25 @@ impl<'a> SystemBus<'a> {
                     write_kind.apply(uart.read(offset), value)
                 };
                 uart.write(offset, effective);
+                true
+            }
+            MmioRegion::Spi {
+                index,
+                offset,
+                write_kind,
+            } => {
+                let spi = if index == 0 {
+                    &mut self.periph.spi0
+                } else {
+                    &mut self.periph.spi1
+                };
+                // DR has read side effects -> never RMW; write raw.
+                let effective = if write_kind == WriteKind::Normal || offset == SPI_DR_OFFSET {
+                    value
+                } else {
+                    write_kind.apply(spi.read(offset), value)
+                };
+                spi.write(offset, effective);
                 true
             }
             MmioRegion::Other { addr, write_kind } => {
@@ -2179,10 +2318,20 @@ enum MmioRegion {
         offset: u32,
         write_kind: WriteKind,
     },
+    /// SPI0/SPI1 (PL022) registers. Offset 0x008 is the side-effect DR.
+    Spi {
+        index: usize,
+        offset: u32,
+        write_kind: WriteKind,
+    },
     /// Anything else: alias-stripped address for the IO_BANK0 / CLOCKS /
     /// stub `contains()` scans (and ultimately "unmapped").
     Other { addr: u32, write_kind: WriteKind },
 }
+
+/// SSPDR offset within a PL022 SPI block. Reads/writes here have FIFO
+/// side effects, so they bypass read-modify-write alias semantics.
+const SPI_DR_OFFSET: u32 = 0x008;
 
 /// Decode an MMIO address into its region + register offset + atomic-alias
 /// write semantics. Pure address math — no peripheral access.
@@ -2242,6 +2391,20 @@ fn decode_mmio(address: u32) -> MmioRegion {
         return MmioRegion::Uart {
             index: 1,
             offset: addr - UART1_BASE,
+            write_kind,
+        };
+    }
+    if (SPI0_BASE..SPI0_BASE + SPI_SIZE).contains(&addr) {
+        return MmioRegion::Spi {
+            index: 0,
+            offset: addr - SPI0_BASE,
+            write_kind,
+        };
+    }
+    if (SPI1_BASE..SPI1_BASE + SPI_SIZE).contains(&addr) {
+        return MmioRegion::Spi {
+            index: 1,
+            offset: addr - SPI1_BASE,
             write_kind,
         };
     }
