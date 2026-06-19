@@ -2628,6 +2628,88 @@ mod tests {
     }
 
     #[test]
+    fn adc_config_via_str_reaches_nvic() {
+        // Same scenario as `adc_fifo_irq_reaches_nvic`, but every ADC register
+        // (FCS, INTE, CS) is configured by a real STR instruction executed on
+        // the CPU. This exercises the CPU store -> MmioRegion::Adc decode ->
+        // WriteKind::apply -> Adc::write path, which the direct-injection tests
+        // never touch.
+        let mut sys = Rp2040System::new();
+        sys.periph.adc.set_channel_mv(0, 3300);
+
+        // R1 = ADC base, source values in R2/R3/R0.
+        //   STR R2, [R1, #0x08]  -> FCS  = EN | THRESH(1)   (0x608A)
+        //   STR R3, [R1, #0x18]  -> INTE = FIFO             (0x618B)
+        //   STR R0, [R1, #0x00]  -> CS   = EN | START_MANY  (0x6008)
+        //   B .                  -> spin                    (0xE7FE)
+        #[rustfmt::skip]
+        let code: &[u16] = &[
+            0x608A, // STR R2, [R1, #0x08]  ; FCS = EN | THRESH=1
+            0x618B, // STR R3, [R1, #0x18]  ; INTE = FIFO
+            0x6008, // STR R0, [R1, #0x00]  ; CS = EN | START_MANY
+            0xE7FE, // B .
+        ];
+        load_instructions(&mut sys, 0x20000000, code);
+        sys.core0.cpu.r[0] = 0x1 | 0x8; // CS: EN | START_MANY
+        sys.core0.cpu.r[1] = ADC_BASE; // ADC base = 0x4004c000
+        sys.core0.cpu.r[2] = 0x1 | (1 << 24); // FCS: EN | THRESH=1
+        sys.core0.cpu.r[3] = 0x1; // INTE: FIFO
+
+        // Don't enable IRQ 22 in NVIC so the pending bit stays observable.
+        sys.run_until(Tick(600));
+
+        // The STR-driven config must have landed: read CS/FCS/INTE back through
+        // the bus decode path and confirm the bits the CPU wrote are present.
+        assert_eq!(
+            sys.periph.adc.debug_read(0x18) & 0x1,
+            0x1,
+            "INTE.FIFO written via STR should be set"
+        );
+        assert_ne!(
+            sys.periph.adc.debug_read(0x08) & 0x1,
+            0,
+            "FCS.EN written via STR should be set"
+        );
+
+        assert!(
+            sys.core0.nvic.pending() & (1 << 22) != 0,
+            "ADC_IRQ_FIFO (22) should be pending after STR-configured free-run \
+             crosses the FIFO threshold"
+        );
+    }
+
+    #[test]
+    fn adc_atomic_set_alias_via_str() {
+        // Write the ADC INTE register through its atomic SET alias
+        // (base + 0x2000) using a real STR. This exercises the
+        // WriteKind::from_apb_address strip + WriteKind::Set::apply RMW path
+        // for the ADC region, which the Normal-write tests don't cover.
+        let mut sys = Rp2040System::new();
+
+        // Pre-seed INTE via a normal bus store so the SET alias has a base to
+        // RMW against; we leave it clear and let the SET alias raise bit 0.
+        // R1 = INTE SET alias = ADC_BASE + 0x2000 + 0x18.
+        //   STR R0, [R1, #0]  -> SET INTE.FIFO   (0x6008)
+        //   B .                                  (0xE7FE)
+        #[rustfmt::skip]
+        let code: &[u16] = &[
+            0x6008, // STR R0, [R1, #0]  ; atomic-SET INTE bit 0
+            0xE7FE, // B .
+        ];
+        load_instructions(&mut sys, 0x20000000, code);
+        sys.core0.cpu.r[0] = 0x1; // bits to set: INTE.FIFO
+        sys.core0.cpu.r[1] = ADC_BASE + 0x2000 + 0x18; // INTE SET alias
+
+        sys.step_one(); // execute the STR
+
+        assert_eq!(
+            sys.periph.adc.debug_read(0x18) & 0x1,
+            0x1,
+            "atomic SET alias STR should set INTE.FIFO via WriteKind::Set"
+        );
+    }
+
+    #[test]
     fn same_tick_drain_cpu_and_timer() {
         // When timer alarm is already due at current_tick, both CPU and Timer
         // should be stepped in the same step_one() call. CPU first (lower SubsystemId).
