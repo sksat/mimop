@@ -4,6 +4,7 @@
 
 use essiun_core::time::Tick;
 
+use crate::adc::AvrAdc;
 use crate::bus::{Atmega328pBus, AvrBusCtx};
 use crate::cpu::decode::{self, Decoded};
 use crate::cpu::execute::{self, ExecResult};
@@ -26,6 +27,7 @@ pub struct Atmega328pSystem {
     pub timer0: Timer8,
     pub timer1: Timer16,
     pub timer2: Timer8,
+    pub adc: AvrAdc,
     pub current_tick: Tick,
     halted: bool,
     halt_reason: Option<String>,
@@ -49,6 +51,7 @@ impl Atmega328pSystem {
             timer0: Timer8::new(),
             timer1: Timer16::new(),
             timer2: Timer8::new_timer2(),
+            adc: AvrAdc::new(),
             current_tick: Tick(0),
             halted: false,
             halt_reason: None,
@@ -146,6 +149,7 @@ impl Atmega328pSystem {
                     self.timer0.tick();
                     self.timer1.tick();
                     self.timer2.tick();
+                    self.adc.tick();
                 }
 
                 // Now sync peripheral registers (including Timer0)
@@ -172,6 +176,7 @@ impl Atmega328pSystem {
                     self.timer0.tick();
                     self.timer1.tick();
                     self.timer2.tick();
+                    self.adc.tick();
                 }
 
                 if self.halted {
@@ -238,6 +243,11 @@ impl Atmega328pSystem {
             best_source = 3;
             best_timer_irq = None;
         }
+        if self.adc.pending_irq() && crate::adc::ADC_VECT < best_vec {
+            best_vec = crate::adc::ADC_VECT;
+            best_source = 4;
+            best_timer_irq = None;
+        }
 
         if best_vec == u32::MAX {
             return;
@@ -250,6 +260,7 @@ impl Atmega328pSystem {
                     1 => self.timer1.clear_irq(best_timer_irq.unwrap()),
                     2 => self.timer2.clear_irq(best_timer_irq.unwrap()),
                     3 => { /* USART RXC: flag auto-clears when UDR0 is read */ }
+                    4 => self.adc.clear_irq(),
                     _ => unreachable!(),
                 }
                 self.current_tick = Tick(self.current_tick.0 + cycles as u64);
@@ -319,6 +330,15 @@ impl Atmega328pSystem {
         // USART0 registers (offsets from 0x20: 0xA0-0xA6)
         for addr in [0xC0, 0xC1, 0xC2, 0xC4, 0xC5, 0xC6] {
             if let Some(v) = self.usart0.io_read(addr) {
+                io[(addr - 0x20) as usize] = v;
+            }
+        }
+
+        // ADC registers: use io_read_raw() which honors the atomic-read latch
+        // without arming it. The latch is driven by ADCL/ADCH read tracking in
+        // sync_bus_to_peripherals().
+        for addr in [0x78u32, 0x79, 0x7A, 0x7B, 0x7C, 0x7E] {
+            if let Some(v) = self.adc.io_read_raw(addr) {
                 io[(addr - 0x20) as usize] = v;
             }
         }
@@ -426,6 +446,23 @@ impl Atmega328pSystem {
             if self.bus.is_io_dirty(addr) {
                 self.timer2
                     .io_write(TimerBase::Timer2, addr, io[(addr - 0x20) as usize]);
+            }
+        }
+
+        // ADC: drive the atomic-read latch from ADCL/ADCH reads.
+        // Reading ADCL arms the latch; reading ADCH releases it. Done before
+        // dirty writes so a write in the same instruction sees the updated state.
+        if self.bus.adc_result_was_read(0) {
+            self.adc.io_read(0x78); // ADCL: arm latch
+        }
+        if self.bus.adc_result_was_read(1) {
+            self.adc.io_read(0x79); // ADCH: release latch
+        }
+
+        // ADC: forward dirty register writes (ADCSRA may start a conversion).
+        for addr in [0x7Au32, 0x7B, 0x7C, 0x7E] {
+            if self.bus.is_io_dirty(addr) {
+                self.adc.io_write(addr, io[(addr - 0x20) as usize]);
             }
         }
     }
@@ -737,5 +774,160 @@ mod tests {
             "ICR1H should be latched 0x56, got 0x{:02X}",
             sys.cpu.r[19]
         );
+    }
+
+    // === ADC system integration ===
+
+    /// Encode `STS k16, Rr` as (word1, word2). Rr in 0..32.
+    fn encode_sts(addr: u16, rr: u8) -> (u16, u16) {
+        // 1001_001r_rrrr_0000
+        let word1 = 0x9200 | ((rr as u16) << 4);
+        (word1, addr)
+    }
+
+    /// Encode `LDS Rd, k16` as (word1, word2).
+    fn encode_lds(rd: u8, addr: u16) -> (u16, u16) {
+        // 1001_000d_dddd_0000
+        let word1 = 0x9000 | ((rd as u16) << 4);
+        (word1, addr)
+    }
+
+    /// Encode `LDI Rd, K` (Rd in 16..32).
+    fn encode_ldi(rd: u8, k: u8) -> u16 {
+        let d = (rd - 16) as u16;
+        0xE000 | ((k as u16 & 0xF0) << 4) | (d << 4) | (k as u16 & 0x0F)
+    }
+
+    #[test]
+    fn adc_conversion_via_bus() {
+        // Firmware: select ADC2, inject sample, start conversion, poll until done.
+        let mut sys = Atmega328pSystem::new();
+        sys.adc.set_channel_raw(2, 0x155); // 341 → ADCL=0x55, ADCH=0x01
+
+        let mut pc = 0usize;
+        let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
+            sys.load_flash(*pc, &w.to_le_bytes());
+            *pc += 2;
+        };
+
+        // LDI R16, 0x02 ; ADMUX = MUX2 (right-adjusted)
+        emit(&mut sys, &mut pc, encode_ldi(16, 0x02));
+        let (w1, w2) = encode_sts(0x7C, 16); // STS ADMUX, R16
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // LDI R16, (ADEN|ADSC)|ADPS=7 = 0x80|0x40|0x07 = 0xC7
+        emit(&mut sys, &mut pc, encode_ldi(16, 0xC7));
+        let (w1, w2) = encode_sts(0x7A, 16); // STS ADCSRA, R16
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // RJMP -1 (spin)
+        emit(&mut sys, &mut pc, 0xCFFF);
+
+        // Run the setup instructions plus enough spin cycles for a /128 * 25 conversion.
+        for _ in 0..4 {
+            sys.step_one();
+        }
+        for _ in 0..(25 * 128 + 50) {
+            sys.step_one();
+        }
+
+        assert!(
+            sys.adc.io_read_raw(0x7A).unwrap() & (1 << 4) != 0,
+            "ADIF should be set after conversion"
+        );
+        assert_eq!(sys.adc.io_read_raw(0x78), Some(0x55), "ADCL via bus");
+        assert_eq!(sys.adc.io_read_raw(0x79), Some(0x01), "ADCH via bus");
+    }
+
+    #[test]
+    fn adc_atomic_read_via_bus() {
+        // Read ADCL then ADCH across two instructions; ADCH reflects the
+        // sample latched when ADCL was read, even though no new conversion runs.
+        let mut sys = Atmega328pSystem::new();
+        // Pre-load a completed result: enable + run a conversion directly.
+        sys.adc.set_channel_raw(0, 0x2AA); // ADCL=0xAA, ADCH=0x02
+        sys.adc.io_write(0x7A, (1 << 7) | (1 << 6) | 7);
+        for _ in 0..(25 * 128 + 10) {
+            sys.adc.tick();
+        }
+
+        let mut pc = 0usize;
+        // LDS R18, ADCL(0x78)
+        let (w1, w2) = encode_lds(18, 0x78);
+        sys.load_flash(pc, &w1.to_le_bytes());
+        sys.load_flash(pc + 2, &w2.to_le_bytes());
+        pc += 4;
+        // LDS R19, ADCH(0x79)
+        let (w1, w2) = encode_lds(19, 0x79);
+        sys.load_flash(pc, &w1.to_le_bytes());
+        sys.load_flash(pc + 2, &w2.to_le_bytes());
+
+        sys.step_one(); // LDS R18, ADCL
+        assert_eq!(sys.cpu.r[18], 0xAA, "ADCL read via bus");
+        sys.step_one(); // LDS R19, ADCH
+        assert_eq!(sys.cpu.r[19], 0x02, "ADCH read via bus (latched)");
+    }
+
+    #[test]
+    fn adc_interrupt_fires() {
+        // Configure ADIE, start a conversion, and verify the ADC_vect handler
+        // (vector 21, word addr 0x2A) is entered when the conversion completes.
+        let mut sys = Atmega328pSystem::new();
+        sys.cpu.sp = 0x08FF;
+        sys.adc.set_channel_raw(0, 0x100);
+
+        // Enable global interrupts via SEI (0x9478), then start ADC with ADIE.
+        let mut pc = 0usize;
+        let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
+            sys.load_flash(*pc, &w.to_le_bytes());
+            *pc += 2;
+        };
+        emit(&mut sys, &mut pc, 0x9478); // SEI
+        // LDI R16, ADEN|ADSC|ADIE|ADPS=7 = 0x80|0x40|0x08|0x07 = 0xCF
+        emit(&mut sys, &mut pc, encode_ldi(16, 0xCF));
+        let (w1, w2) = encode_sts(0x7A, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // Spin at this PC.
+        let spin_pc = pc as u32 / 2;
+        emit(&mut sys, &mut pc, 0xCFFF); // RJMP -1
+
+        // ISR handler word address = ADC_VECT * 2. Place a SEI+RETI sequence so
+        // the test can observe the handler being entered. Use a sentinel marker:
+        // the ISR writes a value into SRAM so we can confirm it ran.
+        // Handler: LDI R20, 0xAB ; STS 0x0200, R20 ; RETI
+        let vec_word = (crate::adc::ADC_VECT * 2) as usize;
+        let vec_byte = vec_word * 2;
+        // LDI R20, 0xAB
+        sys.load_flash(vec_byte, &encode_ldi(20, 0xAB).to_le_bytes());
+        // STS 0x0200, R20
+        let (w1, w2) = encode_sts(0x0200, 20);
+        sys.load_flash(vec_byte + 2, &w1.to_le_bytes());
+        sys.load_flash(vec_byte + 4, &w2.to_le_bytes());
+        // RETI (0x9518)
+        sys.load_flash(vec_byte + 6, &0x9518u16.to_le_bytes());
+
+        // Run until the ISR has written its sentinel or the budget is exhausted.
+        let mut entered_vector = false;
+        for _ in 0..(25 * 128 + 400) {
+            sys.step_one();
+            if sys.cpu.pc as usize == vec_word {
+                entered_vector = true;
+            }
+        }
+
+        assert!(
+            entered_vector,
+            "execution should have entered the ADC vector at word {}",
+            vec_word
+        );
+        // The ISR sentinel must have been written to SRAM 0x0200.
+        assert_eq!(
+            sys.bus.peek_u8(0x0200),
+            Some(0xAB),
+            "ADC ISR should have executed and written its sentinel"
+        );
+        // After RETI, execution returns to the spin loop.
+        assert_eq!(sys.cpu.pc, spin_pc, "RETI returns to the spin loop");
     }
 }
