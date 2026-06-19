@@ -149,3 +149,90 @@ mod timer {
         }
     }
 }
+
+// === ADC: conversion, FIFO and free-running properties ===
+
+mod adc {
+    use super::*;
+    use essiun_core::time::Tick;
+    use essiun_rp2040::adc::Adc;
+
+    const TICKS_PER_CONV: u64 = 250; // 96 cycles @ 48MHz mapped to 125MHz ticks
+    const VREF_MV: u32 = 3300;
+    const MAX_CODE: u32 = 0xFFF;
+
+    // CS / FCS bits used by the tests.
+    const CS_EN: u32 = 1 << 0;
+    const CS_START_ONCE: u32 = 1 << 2;
+    const CS_START_MANY: u32 = 1 << 3;
+    const CS_AINSEL_SHIFT: u32 = 12;
+    const FCS_EN: u32 = 1 << 0;
+    const FCS_LEVEL_SHIFT: u32 = 16;
+    const FCS_LEVEL_MASK: u32 = 0xF << FCS_LEVEL_SHIFT;
+
+    fn expected_code(mv: u32) -> u32 {
+        let mv = mv.min(VREF_MV);
+        ((mv as u64 * MAX_CODE as u64) / VREF_MV as u64) as u32
+    }
+
+    proptest! {
+        /// Any injected voltage converts to the saturating linear code.
+        #[test]
+        fn voltage_converts_linearly(mv in 0u32..6000, ch in 0u8..4) {
+            let mut adc = Adc::new();
+            adc.set_channel_mv(ch as usize, mv);
+            adc.write(Tick(0), 0x00, CS_EN | CS_START_ONCE | ((ch as u32) << CS_AINSEL_SHIFT));
+            adc.step(Tick(TICKS_PER_CONV));
+            prop_assert_eq!(adc.read(0x04), expected_code(mv));
+        }
+
+        /// Result is always within the 12-bit range, regardless of input.
+        #[test]
+        fn result_within_12bit(mv in 0u32..100_000, ch in 0u8..4) {
+            let mut adc = Adc::new();
+            adc.set_channel_mv(ch as usize, mv);
+            adc.write(Tick(0), 0x00, CS_EN | CS_START_ONCE | ((ch as u32) << CS_AINSEL_SHIFT));
+            adc.step(Tick(TICKS_PER_CONV));
+            prop_assert!(adc.read(0x04) <= MAX_CODE);
+        }
+
+        /// A single conversion never completes before TICKS_PER_CONV.
+        #[test]
+        fn conversion_not_early(elapsed in 0u64..(TICKS_PER_CONV - 1)) {
+            let mut adc = Adc::new();
+            adc.set_channel_mv(0, 1650);
+            adc.write(Tick(0), 0x00, CS_EN | CS_START_ONCE);
+            adc.step(Tick(elapsed));
+            // READY (CS bit 8) must still be low.
+            prop_assert_eq!(adc.read(0x00) & (1 << 8), 0);
+        }
+
+        /// Free-running fills the FIFO by one entry per conversion interval,
+        /// capped at the depth-4 watermark.
+        #[test]
+        fn free_running_fifo_level(n in 1u64..4) {
+            let mut adc = Adc::new();
+            adc.write(Tick(0), 0x08, FCS_EN);
+            adc.set_channel_mv(0, 3300);
+            adc.write(Tick(0), 0x00, CS_EN | CS_START_MANY);
+            adc.step(Tick(n * TICKS_PER_CONV));
+            let level = (adc.read(0x08) & FCS_LEVEL_MASK) >> FCS_LEVEL_SHIFT;
+            prop_assert_eq!(level, n as u32);
+        }
+
+        /// FIFO pop returns values in push order (FIFO semantics).
+        #[test]
+        fn fifo_is_fifo_order(a in 0u32..4000, b in 0u32..4000) {
+            let mut adc = Adc::new();
+            adc.write(Tick(0), 0x08, FCS_EN);
+            adc.set_channel_mv(0, a);
+            adc.write(Tick(0), 0x00, CS_EN | CS_START_ONCE);
+            adc.step(Tick(TICKS_PER_CONV));
+            adc.set_channel_mv(0, b);
+            adc.write(Tick(0), 0x00, CS_EN | CS_START_ONCE);
+            adc.step(Tick(2 * TICKS_PER_CONV));
+            prop_assert_eq!(adc.read(0x0C), expected_code(a));
+            prop_assert_eq!(adc.read(0x0C), expected_code(b));
+        }
+    }
+}

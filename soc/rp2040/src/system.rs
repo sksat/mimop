@@ -5,6 +5,7 @@ use essiun_core::debug::{BreakpointId, CoreId, DebugTarget, RegisterId, StopReas
 use essiun_core::profile::ProfileCounters;
 use essiun_core::time::Tick;
 
+use crate::adc::{ADC_BASE, ADC_SIZE, Adc};
 use crate::bus::{ArbitratedBus, MasterId, WriteKind};
 use crate::core::Core;
 use crate::cpu::execute;
@@ -37,6 +38,7 @@ struct BootParams {
 pub struct Peripherals {
     pub sio: Sio,
     pub timer: Timer,
+    pub adc: Adc,
     pub uart0: Uart,
     pub uart1: Uart,
     pub spi0: Spi,
@@ -143,6 +145,7 @@ impl Rp2040System {
             periph: Peripherals {
                 sio: Sio::new(),
                 timer: Timer::new(),
+                adc: Adc::new(),
                 uart0: Uart::new(),
                 uart1: Uart::new(),
                 spi0: Spi::new(),
@@ -279,6 +282,13 @@ impl Rp2040System {
             self.periph.timer.step(current_tick);
         }
 
+        // ADC: due when a conversion completes at or before current_tick.
+        if let Some(due) = self.periph.adc.next_due()
+            && due.0 <= current_tick.0
+        {
+            self.periph.adc.step(current_tick);
+        }
+
         // Post-step settle: runs once after all same-tick subsystems
         // have been stepped.
         //
@@ -309,6 +319,7 @@ impl Rp2040System {
         self.settle_dma_irqs();
         self.settle_pio_irqs();
         self.settle_spi_irqs();
+        self.settle_adc_irqs();
         self.check_pending_irqs();
         self.bus.set_contention_enabled(true);
 
@@ -1033,6 +1044,20 @@ impl Rp2040System {
         }
     }
 
+    /// Sync ADC FIFO IRQ line to NVIC.
+    /// ADC_IRQ_FIFO = NVIC IRQ 22.
+    // ADC IRQ line is shared between both cores. Per-core routing is
+    // controlled by each core's NVIC enable, not by the ADC.
+    fn settle_adc_irqs(&mut self) {
+        if !self.periph.adc.has_irq_enabled() {
+            return;
+        }
+        // INTS (offset 0x20) is the masked interrupt status.
+        if self.periph.adc.debug_read(0x20) != 0 {
+            self.set_irq_pending_both(22);
+        }
+    }
+
     /// Set an IRQ pending on both NVICs (shared IRQ line).
     fn set_irq_pending_both(&mut self, irq: u8) {
         if !self.core0.nvic.is_active(irq) {
@@ -1240,6 +1265,8 @@ impl Rp2040System {
             MmioRegion::Timer { offset, .. } => {
                 Some(self.periph.timer.debug_read(self.current_tick, offset))
             }
+            // debug_read peeks the FIFO instead of popping it.
+            MmioRegion::Adc { offset, .. } => Some(self.periph.adc.debug_read(offset)),
             // read() is non-destructive for every offset incl. DR (peeks).
             MmioRegion::Uart { index, offset, .. } => {
                 let uart = if index == 0 {
@@ -1722,6 +1749,7 @@ impl<'a> DmaBus<'a> {
             MmioRegion::Timer { offset, .. } => {
                 Some(self.periph.timer.read(self.current_tick, offset))
             }
+            MmioRegion::Adc { offset, .. } => Some(self.periph.adc.read(offset)),
             MmioRegion::Uart { index, offset, .. } => {
                 let uart = if index == 0 {
                     &mut self.periph.uart0
@@ -1790,6 +1818,15 @@ impl<'a> DmaBus<'a> {
                 self.periph
                     .timer
                     .write(self.current_tick, offset, effective);
+                true
+            }
+            MmioRegion::Adc { offset, write_kind } => {
+                let effective = if write_kind == WriteKind::Normal {
+                    value
+                } else {
+                    write_kind.apply(self.periph.adc.debug_read(offset), value)
+                };
+                self.periph.adc.write(self.current_tick, offset, effective);
                 true
             }
             MmioRegion::Uart {
@@ -2003,6 +2040,7 @@ impl<'a> SystemBus<'a> {
             MmioRegion::Timer { offset, .. } => {
                 Some(self.periph.timer.read(self.current_tick, offset))
             }
+            MmioRegion::Adc { offset, .. } => Some(self.periph.adc.read(offset)),
             MmioRegion::Uart { index, offset, .. } => {
                 let uart = if index == 0 {
                     &mut self.periph.uart0
@@ -2086,6 +2124,15 @@ impl<'a> SystemBus<'a> {
                 self.periph
                     .timer
                     .write(self.current_tick, offset, effective);
+                true
+            }
+            MmioRegion::Adc { offset, write_kind } => {
+                let effective = if write_kind == WriteKind::Normal {
+                    value
+                } else {
+                    write_kind.apply(self.periph.adc.debug_read(offset), value)
+                };
+                self.periph.adc.write(self.current_tick, offset, effective);
                 true
             }
             MmioRegion::Uart {
@@ -2315,6 +2362,8 @@ enum MmioRegion {
     Dma { offset: u32, write_kind: WriteKind },
     /// TIMER registers (0x40054000, 4KB).
     Timer { offset: u32, write_kind: WriteKind },
+    /// ADC registers (0x4004c000, 4KB).
+    Adc { offset: u32, write_kind: WriteKind },
     /// UART0/UART1 registers. Offset 0x000 is the side-effect DR.
     Uart {
         index: usize,
@@ -2380,6 +2429,12 @@ fn decode_mmio(address: u32) -> MmioRegion {
     if (0x40054000..0x40055000).contains(&addr) {
         return MmioRegion::Timer {
             offset: addr - 0x40054000,
+            write_kind,
+        };
+    }
+    if (ADC_BASE..ADC_BASE + ADC_SIZE).contains(&addr) {
+        return MmioRegion::Adc {
+            offset: addr - ADC_BASE,
             write_kind,
         };
     }
@@ -2523,6 +2578,53 @@ mod tests {
 
         sys.step_one();
         assert_eq!(sys.core0.cpu.r[0], 0xFFFFFFFF);
+    }
+
+    #[test]
+    fn adc_result_via_bus() {
+        // Inject a half-Vref voltage, start a conversion via the ADC MMIO
+        // (CS) directly, run the system until the conversion completes, then
+        // read RESULT back through the CPU bus.
+        let mut sys = Rp2040System::new();
+        sys.periph.adc.set_channel_mv(0, 1650); // ~0x7FF at 12-bit/3.3V
+
+        // CPU: LDR R0,[R1] reads ADC RESULT into R0, then loops back to the
+        // LDR (B -4) so RESULT is re-read after the conversion completes.
+        load_instructions(&mut sys, 0x20000000, &[0x6808, 0xE7FD]);
+        sys.core0.cpu.r[1] = 0x4004c004; // ADC RESULT
+
+        // Start a single conversion via the CS register.
+        sys.periph.adc.write(sys.current_tick, 0x00, 0x1 | 0x4); // EN | START_ONCE
+
+        // Run long enough for the 2us conversion (250 ticks).
+        sys.run_until(Tick(400));
+        let expected = (1650u64 * 0xFFF / 3300) as u32;
+        assert_eq!(sys.core0.cpu.r[0], expected, "ADC RESULT read via bus");
+    }
+
+    #[test]
+    fn adc_fifo_irq_reaches_nvic() {
+        // With INTE+THRESH set, a free-running ADC must set NVIC IRQ 22 pending
+        // once the FIFO crosses the threshold.
+        let mut sys = Rp2040System::new();
+        sys.periph.adc.set_channel_mv(0, 3300);
+        // FCS: EN | THRESH=1
+        sys.periph
+            .adc
+            .write(sys.current_tick, 0x08, 0x1 | (1 << 24));
+        // INTE: FIFO interrupt
+        sys.periph.adc.write(sys.current_tick, 0x18, 0x1);
+        // CS: EN | START_MANY
+        sys.periph.adc.write(sys.current_tick, 0x00, 0x1 | 0x8);
+
+        // CPU just loops; don't enable IRQ in NVIC so it stays pending.
+        load_instructions(&mut sys, 0x20000000, &[0xE7FE]);
+        sys.run_until(Tick(400));
+
+        assert!(
+            sys.core0.nvic.pending() & (1 << 22) != 0,
+            "ADC_IRQ_FIFO (22) should be pending after FIFO threshold reached"
+        );
     }
 
     #[test]
