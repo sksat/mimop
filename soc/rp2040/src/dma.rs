@@ -65,6 +65,10 @@ const CTRL_BUSY: u32 = 1 << 24;
 /// TREQ_SEL value for unpaced (permanent request) transfers.
 pub const TREQ_UNPACED: u8 = 0x3F;
 
+/// DREQ index for the ADC FIFO (RP2040 Datasheet §2.5.3.1, DREQ table).
+/// A channel with `TREQ_SEL == DREQ_ADC` is paced by the ADC FIFO DREQ.
+pub const DREQ_ADC: u8 = 36;
+
 /// Writable bits in CTRL (excluding read-only BUSY/AHB_ERROR and out-of-scope fields).
 /// We store the full word but mask on write to avoid setting reserved bits.
 const CTRL_WRITABLE: u32 = CTRL_EN

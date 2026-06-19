@@ -24,6 +24,14 @@
 //! - INTE   (0x18): interrupt enable
 //! - INTF   (0x1C): interrupt force
 //! - INTS   (0x20): interrupt status after masking
+//!
+//! Known limitations:
+//! - DIV.FRAC (fractional clock divider, DIV[7:0]) is stored but NOT honored
+//!   for free-running pacing: only the integer part DIV.INT paces conversions
+//!   (see [`Adc::sample_interval_ticks`]). On real hardware FRAC dithers the
+//!   sample interval so the effective rate is `clk_adc / (INT + FRAC/256 + 1)`;
+//!   here the period is computed from INT alone. This is out of scope for the
+//!   current phase and is deferred until sub-cycle ADC pacing is needed.
 
 use essiun_core::time::Tick;
 
@@ -265,14 +273,19 @@ impl Adc {
     }
 
     /// Free-running sample interval in ticks, from DIV.
+    ///
+    /// Limitation: only the integer divider DIV.INT is honored. DIV.FRAC is
+    /// stored by [`Adc::write_div`] but not applied here, so the period is
+    /// `(INT + 1)` ADC clock cycles rather than the datasheet's fractional
+    /// `(INT + FRAC/256 + 1)`. See the module-level "Known limitations" note.
     fn sample_interval_ticks(&self) -> u64 {
         // DIV.INT == 0 means back-to-back conversions (one conversion time).
         if self.div_int == 0 {
             return TICKS_PER_CONV;
         }
-        // Sample period = (INT + FRAC/256 + 1) ADC clock cycles, but never
-        // shorter than one conversion (96 cycles). Datasheet: with DIV the
-        // ADC starts a new conversion every (INT.FRAC + 1) cycles.
+        // Sample period = (INT + 1) ADC clock cycles (FRAC ignored, see above),
+        // but never shorter than one conversion (96 cycles). Datasheet: with
+        // DIV the ADC starts a new conversion every (INT.FRAC + 1) cycles.
         let period_cycles = (self.div_int as u64 + 1).max(CYCLES_PER_CONV);
         period_cycles * SYS_CLK_HZ / ADC_CLK_HZ
     }
@@ -532,6 +545,9 @@ impl Adc {
     }
 
     fn write_div(&mut self, value: u32) {
+        // FRAC is stored for register read-back only; it is NOT applied to the
+        // free-running sample interval (integer INT pacing only). See the
+        // module-level "Known limitations" note and `sample_interval_ticks`.
         self.div_frac = (value & 0xFF) as u8;
         self.div_int = ((value >> 8) & 0xFFFF) as u16;
     }

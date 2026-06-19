@@ -673,6 +673,7 @@ impl Rp2040System {
     /// - 21: UART0 RX (data available)
     /// - 22: UART1 TX (space available)
     /// - 23: UART1 RX (data available)
+    /// - 36: ADC (FCS.DREQ_EN set and FIFO non-empty)
     fn assemble_dreq(&self) -> u64 {
         let mut dreq: u64 = 0;
 
@@ -734,6 +735,10 @@ impl Rp2040System {
         // UART1 RX (bit 23)
         if self.periph.uart1.rx_available() {
             dreq |= 1 << 23;
+        }
+        // ADC (bit 36) — FCS.DREQ_EN set and the FIFO has samples to drain.
+        if self.periph.adc.dreq_asserted() {
+            dreq |= 1 << crate::dma::DREQ_ADC;
         }
 
         dreq
@@ -2675,6 +2680,61 @@ mod tests {
             sys.core0.nvic.pending() & (1 << 22) != 0,
             "ADC_IRQ_FIFO (22) should be pending after STR-configured free-run \
              crosses the FIFO threshold"
+        );
+    }
+
+    #[test]
+    fn dma_paced_by_adc_dreq_drains_fifo() {
+        // Regression: a DMA channel with TREQ_SEL = DREQ_ADC (36) must be paced
+        // by the ADC FIFO DREQ. With FCS.DREQ_EN set and samples in the FIFO,
+        // `assemble_dreq` has to assert bit 36 so the channel transfers ADC
+        // results out of the FIFO read port. Before ADC was wired into
+        // `assemble_dreq`, this channel stalled forever and the FIFO never
+        // drained.
+        use crate::dma::DREQ_ADC;
+
+        let mut sys = Rp2040System::new();
+        sys.periph.adc.set_channel_mv(0, 3300); // full-scale -> 0xFFF
+
+        // FCS: EN | DREQ_EN | THRESH=1 so DREQ asserts once a sample lands.
+        sys.periph
+            .adc
+            .write(sys.current_tick, 0x08, 0x1 | (1 << 3) | (1 << 24));
+        // CS: EN | START_MANY -> free-running conversions fill the FIFO.
+        sys.periph.adc.write(sys.current_tick, 0x00, 0x1 | 0x8);
+
+        // DMA ch0: read the ADC FIFO read port (no incr), write to SRAM (incr),
+        // word transfers, TREQ_SEL = DREQ_ADC.
+        let adc_fifo = ADC_BASE + 0x0C;
+        let dst = 0x20001000u32;
+        sys.dma.write_reg(0x00, adc_fifo, WriteKind::Normal); // READ_ADDR
+        sys.dma.write_reg(0x04, dst, WriteKind::Normal); // WRITE_ADDR
+        sys.dma.write_reg(0x08, 1, WriteKind::Normal); // TRANS_COUNT
+        // CTRL: EN | DATA_SIZE=word | INCR_WRITE | TREQ_SEL=DREQ_ADC
+        let ctrl = 0x01 | (2 << 2) | (1 << 5) | ((DREQ_ADC as u32) << 15);
+        sys.dma.write_reg(0x0C, ctrl, WriteKind::Normal); // CTRL_TRIG
+
+        assert!(sys.dma.has_active_channels());
+
+        // CPU spins elsewhere; ADC fills the FIFO and DMA drains it in parallel.
+        load_instructions(&mut sys, 0x20010000, &[0xE7FE]);
+        sys.run_until(Tick(2000));
+
+        // The channel must have completed (FIFO DREQ paced the transfer).
+        assert!(
+            !sys.dma.has_active_channels(),
+            "DMA paced by DREQ_ADC should complete once the ADC FIFO has data"
+        );
+
+        // The transferred word is the 12-bit conversion result from the FIFO.
+        let got = {
+            let mut bus = sys.make_dma_bus();
+            bus.read32(dst).unwrap()
+        };
+        assert_eq!(
+            got & 0xFFF,
+            0xFFF,
+            "DMA should have copied the full-scale ADC sample out of the FIFO"
         );
     }
 
