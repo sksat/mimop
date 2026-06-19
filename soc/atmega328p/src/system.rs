@@ -38,6 +38,10 @@ pub struct Atmega328pSystem {
     /// Used for TEMP latch when firmware reads the low byte.
     timer1_tcnt_h_snap: u8,
     timer1_icr_h_snap: u8,
+    /// Snapshot of the ADC 10-bit result before instruction execution.
+    /// Used to arm the ADCL/ADCH atomic-read latch with the value the CPU
+    /// actually observed, even if a conversion completes during the same step.
+    adc_result_snap: u16,
 }
 
 impl Atmega328pSystem {
@@ -58,6 +62,7 @@ impl Atmega328pSystem {
             irq_inhibit: false,
             timer1_tcnt_h_snap: 0,
             timer1_icr_h_snap: 0,
+            adc_result_snap: 0,
         }
     }
 
@@ -342,6 +347,11 @@ impl Atmega328pSystem {
                 io[(addr - 0x20) as usize] = v;
             }
         }
+        // Snapshot the result observed *now* (pre-execution). If this instruction
+        // reads ADCL, the latch is armed in sync_bus_to_peripherals() from this
+        // snapshot, so a conversion completing during the post-execute ticks does
+        // not mix bytes across two different conversions.
+        self.adc_result_snap = self.adc.observable_result();
     }
 
     /// Sync bus I/O register writes back to GPIO/USART after execution.
@@ -452,11 +462,15 @@ impl Atmega328pSystem {
         // ADC: drive the atomic-read latch from ADCL/ADCH reads.
         // Reading ADCL arms the latch; reading ADCH releases it. Done before
         // dirty writes so a write in the same instruction sees the updated state.
+        // The latch is armed from the pre-execution snapshot (the value the CPU
+        // actually read for ADCL), not the possibly-newer live result, so a
+        // conversion completing during this step's ticks cannot mix the low byte
+        // (old conversion) with a later ADCH read of a new conversion.
         if self.bus.adc_result_was_read(0) {
-            self.adc.io_read(0x78); // ADCL: arm latch
+            self.adc.arm_read_latch(self.adc_result_snap); // ADCL: arm latch
         }
         if self.bus.adc_result_was_read(1) {
-            self.adc.io_read(0x79); // ADCH: release latch
+            self.adc.release_read_latch(); // ADCH: release latch
         }
 
         // ADC: forward dirty register writes (ADCSRA may start a conversion).
@@ -866,6 +880,62 @@ mod tests {
         assert_eq!(sys.cpu.r[18], 0xAA, "ADCL read via bus");
         sys.step_one(); // LDS R19, ADCH
         assert_eq!(sys.cpu.r[19], 0x02, "ADCH read via bus (latched)");
+    }
+
+    #[test]
+    fn adc_atomic_read_when_conversion_completes_mid_step() {
+        // Regression: a conversion completing during the same step that reads
+        // ADCL must not leak its high byte into a following ADCH read. The ADCL
+        // read observes the pre-step (old) result; the atomic latch must be armed
+        // from that same observed value, so ADCH returns the old conversion's
+        // high byte, not the newly-completed one.
+        let mut sys = Atmega328pSystem::new();
+
+        // Conversion A → 0x100 (ADCL=0x00, ADCH=0x01). Run it to completion so
+        // `result` holds A and no conversion is in progress.
+        sys.adc.set_channel_raw(0, 0x100);
+        sys.adc.io_write(0x7A, (1 << 7) | (1 << 6) | 7);
+        for _ in 0..(25 * 128 + 10) {
+            sys.adc.tick();
+        }
+        assert_eq!(sys.adc.observable_result(), 0x100, "A latched");
+        assert!(!sys.adc.is_converting());
+
+        // Arrange conversion B → 0x2FF (ADCL=0xFF, ADCH=0x02) to complete during
+        // the 2-cycle LDS ADCL step. Start B, then tick it down so exactly 2
+        // cycles remain (B completes inside the LDS ADCL ticks).
+        sys.adc.set_channel_raw(0, 0x2FF);
+        sys.adc.io_write(0x7A, (1 << 7) | (1 << 6) | 7);
+        // Tick B down to exactly 2 remaining cycles deterministically. The second
+        // conversion is a normal one (25 ADC clocks were already spent on A), so
+        // B takes 13*128 cycles; tick (13*128 - 2), leaving 2 for the LDS step.
+        for _ in 0..(13 * 128 - 2) {
+            assert!(!sys.adc.tick(), "B not done yet");
+        }
+        assert!(
+            sys.adc.is_converting(),
+            "B still mid-conversion (2 cycles left)"
+        );
+
+        // Program: LDS R18, ADCL ; LDS R19, ADCH
+        let mut pc = 0usize;
+        let (w1, w2) = encode_lds(18, 0x78);
+        sys.load_flash(pc, &w1.to_le_bytes());
+        sys.load_flash(pc + 2, &w2.to_le_bytes());
+        pc += 4;
+        let (w1, w2) = encode_lds(19, 0x79);
+        sys.load_flash(pc, &w1.to_le_bytes());
+        sys.load_flash(pc + 2, &w2.to_le_bytes());
+
+        sys.step_one(); // LDS R18, ADCL (B completes during this step's ticks)
+        assert_eq!(sys.cpu.r[18], 0x00, "ADCL = old conversion A low byte");
+        assert!(!sys.adc.is_converting(), "B completed during the step");
+
+        sys.step_one(); // LDS R19, ADCH
+        assert_eq!(
+            sys.cpu.r[19], 0x01,
+            "ADCH = old conversion A high byte (atomic), not new B (0x02)"
+        );
     }
 
     #[test]

@@ -203,6 +203,12 @@ impl AvrAdc {
         }
     }
 
+    /// The 10-bit result value an ADCL/ADCH read currently observes.
+    /// Honors the atomic-read latch (returns the latched value if armed).
+    pub fn observable_result(&self) -> u16 {
+        self.read_high_latch.unwrap_or(self.result)
+    }
+
     /// Read-only register read without side effects (for system sync snapshots).
     /// Does not arm the ADCL/ADCH atomic-read latch.
     pub fn io_read_raw(&self, addr: u32) -> Option<u8> {
@@ -217,6 +223,27 @@ impl AvrAdc {
             0x7E => Some(self.didr0),
             _ => None,
         }
+    }
+
+    /// Arm the atomic-read latch with an explicit 10-bit value.
+    ///
+    /// Used by the system bus sync to latch the result *as observed at bus-read
+    /// time*. The CPU reads ADCL from a pre-execution snapshot, but the ADC may
+    /// tick (and complete a new conversion) before the latch is armed during
+    /// post-execution sync. Arming with the snapshot value (rather than the
+    /// possibly-newer `self.result`) guarantees a subsequent ADCH read returns
+    /// the high byte of the *same* conversion the low byte came from.
+    pub fn arm_read_latch(&mut self, value: u16) {
+        // Honor an already-armed latch: re-arming with a stale value would
+        // break a multi-step ADCL/ADCH atomic sequence.
+        if self.read_high_latch.is_none() {
+            self.read_high_latch = Some(value);
+        }
+    }
+
+    /// Release the atomic-read latch (called when ADCH is read).
+    pub fn release_read_latch(&mut self) {
+        self.read_high_latch = None;
     }
 
     /// Handle an I/O register read with side effects.
@@ -263,6 +290,15 @@ impl AvrAdc {
                 } else {
                     // Write-1-to-clear ADIF.
                     new &= !(1 << ADIF);
+                }
+                // On real hardware ADSC stays set for the whole conversion and is
+                // auto-cleared only on completion. While a conversion is in
+                // progress, a write of ADSC=0 must not clear it (Arduino's
+                // analogRead polls ADSC for completion). Preserve ADSC here, but
+                // only while ADEN stays set: clearing ADEN aborts the conversion
+                // (handled below), in which case ADSC follows the written value.
+                if was_converting && (new & (1 << ADEN) != 0) {
+                    new |= 1 << ADSC;
                 }
                 let aden_now = new & (1 << ADEN) != 0;
                 let aden_before = self.adcsra & (1 << ADEN) != 0;
@@ -506,6 +542,59 @@ mod tests {
         // After releasing, a fresh ADCL read sees the new live result.
         let low2 = adc.io_read(0x78).unwrap();
         assert_eq!(low2, 0xFF, "ADCL now reflects new sample 0x2FF");
+    }
+
+    #[test]
+    fn adsc_held_during_conversion_when_writing_adsc_zero() {
+        // Real hardware keeps ADSC=1 until the conversion completes. Arduino's
+        // analogRead() polls ADSC to detect completion, so a write that clears
+        // ADIF (ADSC bit = 0) mid-conversion must NOT make ADSC read back as 0.
+        let mut adc = enabled_adc(7); // /128
+        adc.set_channel_raw(0, 0x100);
+        adc.io_write(0x7C, 0x00);
+        adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 7);
+        assert!(adc.is_converting());
+        assert!(adc.io_read(0x7A).unwrap() & (1 << ADSC) != 0, "ADSC set");
+
+        // Advance partway through the conversion (not complete).
+        for _ in 0..100 {
+            assert!(!adc.tick(), "conversion not done yet");
+        }
+        assert!(adc.is_converting());
+
+        // Mid-conversion write with ADSC=0 (e.g. clearing some other bit / ADIF).
+        // ADSC must remain set because the conversion is still in progress.
+        adc.io_write(0x7A, (1 << ADEN) | 7); // ADSC bit = 0
+        assert!(
+            adc.io_read(0x7A).unwrap() & (1 << ADSC) != 0,
+            "ADSC held high while conversion in progress"
+        );
+        assert!(adc.is_converting(), "conversion still running");
+
+        // The conversion must still complete and auto-clear ADSC.
+        run_until_done(&mut adc, 25 * 128 + 10);
+        assert_eq!(
+            adc.io_read(0x7A).unwrap() & (1 << ADSC),
+            0,
+            "ADSC auto-clears on completion"
+        );
+    }
+
+    #[test]
+    fn adsc_zero_write_does_not_abort_or_restart_conversion() {
+        // Writing ADSC=0 mid-conversion must neither abort the conversion nor
+        // restart its timing. Verify the conversion completes at its original
+        // deadline despite an intervening ADSC=0 write.
+        let mut adc = enabled_adc(2); // /4, first conversion = 25*4 = 100 cycles
+        adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 2);
+        // Tick 40 cycles, then write ADSC=0.
+        for _ in 0..40 {
+            assert!(!adc.tick());
+        }
+        adc.io_write(0x7A, (1 << ADEN) | 2); // ADSC=0 mid-conversion
+        // Remaining 60 cycles should complete the original conversion.
+        let remaining = run_until_done(&mut adc, 200);
+        assert_eq!(remaining, 60, "conversion completes at original deadline");
     }
 
     #[test]
