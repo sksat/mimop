@@ -236,3 +236,115 @@ mod adc {
         }
     }
 }
+
+// === PWM: counter, wrap period, duty, and divider properties ===
+
+mod pwm {
+    use super::*;
+    use essiun_core::time::Tick;
+    use essiun_rp2040::pwm::Pwm;
+
+    // Register offsets for slice 0.
+    const CSR: u32 = 0x00;
+    const DIV: u32 = 0x04;
+    const CC: u32 = 0x0C;
+    const TOP: u32 = 0x10;
+    const INTR: u32 = 0xA4;
+    const INTE: u32 = 0xA8;
+    const CSR_EN: u32 = 1 << 0;
+
+    /// Build an enabled, free-running slice-0 PWM with DIV=1.0.
+    fn enabled_div1(top: u16) -> Pwm {
+        let mut pwm = Pwm::new();
+        pwm.write(TOP, top as u32);
+        pwm.write(CSR, CSR_EN);
+        pwm
+    }
+
+    proptest! {
+        /// With DIV=1.0, a free-running slice wraps exactly every (TOP+1) ticks.
+        #[test]
+        fn wrap_period_is_top_plus_one(top in 1u16..2000, periods in 1u32..5) {
+            let mut pwm = enabled_div1(top);
+            pwm.write(INTE, 1);
+            let mut wraps = 0u32;
+            let total = (top as u32 + 1) * periods;
+            for _ in 0..total {
+                if pwm.step() {
+                    wraps += 1;
+                    pwm.write(INTR, 1); // clear so the next wrap re-asserts INTE-masked
+                }
+            }
+            prop_assert_eq!(wraps, periods,
+                "expected {} wraps over {} ticks (TOP={})", periods, total, top);
+        }
+
+        /// After N ticks (N <= TOP) at DIV=1.0, the counter equals N and the
+        /// A output is high iff N < CC.A. Verifies the observed-output model.
+        #[test]
+        fn counter_and_duty_consistency(
+            top in 16u16..1000,
+            cc_a in 0u16..1000,
+            steps in 0u16..1000,
+        ) {
+            prop_assume!(cc_a <= top);
+            prop_assume!(steps <= top);
+            let mut pwm = enabled_div1(top);
+            pwm.write(CC, cc_a as u32);
+            for _ in 0..steps {
+                pwm.step();
+            }
+            prop_assert_eq!(pwm.counter(0), steps, "counter tracks tick count");
+            // Output A is high while ctr < CC.A (no inversion).
+            prop_assert_eq!(pwm.output_a(0), steps < cc_a,
+                "A high iff ctr({}) < CC.A({})", steps, cc_a);
+        }
+
+        /// next_due predicts exactly the tick at which the counter advances by
+        /// one: stepping that many ticks produces exactly one edge.
+        #[test]
+        fn next_due_predicts_first_edge(div_int in 1u32..32, top in 1u16..500) {
+            let mut pwm = Pwm::new();
+            pwm.write(TOP, top as u32);
+            pwm.write(DIV, div_int << 4); // integer divider, FRAC=0
+            pwm.write(CSR, CSR_EN);
+
+            let start = pwm.counter(0);
+            let due = pwm.next_due(Tick(0)).expect("running slice has next_due");
+            let n = due.0;
+            prop_assert_eq!(n, div_int as u64, "integer divider edge cadence");
+
+            // Step (n-1) ticks: no edge yet.
+            for _ in 0..(n - 1) {
+                pwm.step();
+            }
+            prop_assert_eq!(pwm.counter(0), start, "no edge before next_due tick");
+            // The n-th tick produces exactly one edge.
+            pwm.step();
+            prop_assert_eq!(pwm.counter(0), start.wrapping_add(1) % (top + 1),
+                "exactly one counter edge at next_due tick");
+        }
+
+        /// Phase-correct mode produces a symmetric triangle: the counter never
+        /// exceeds TOP and the wrap period is 2*TOP edges.
+        #[test]
+        fn phase_correct_period_is_twice_top(top in 2u16..500) {
+            let mut pwm = Pwm::new();
+            pwm.write(TOP, top as u32);
+            pwm.write(INTE, 1);
+            pwm.write(CSR, CSR_EN | (1 << 1)); // PH_CORRECT
+            let mut wraps = 0u32;
+            let total = (top as u32) * 2 * 2; // two full periods
+            let mut max_ctr = 0u16;
+            for _ in 0..total {
+                if pwm.step() {
+                    wraps += 1;
+                    pwm.write(INTR, 1);
+                }
+                max_ctr = max_ctr.max(pwm.counter(0));
+            }
+            prop_assert_eq!(wraps, 2, "two wraps over two phase-correct periods");
+            prop_assert!(max_ctr <= top, "counter never exceeds TOP in PH_CORRECT");
+        }
+    }
+}

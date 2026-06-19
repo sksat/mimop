@@ -13,6 +13,7 @@ use crate::dma::{DmaController, DmaTransfer};
 use crate::multicore::{BootAction, Core1BootProtocol};
 use crate::nvic::Nvic;
 use crate::pio::block::PioBlock;
+use crate::pwm::Pwm;
 use crate::sio::{GpioState, Sio};
 use crate::spi::{SPI_SIZE, SPI0_BASE, SPI1_BASE, Spi};
 use crate::stubs::{ClocksStub, IoBank0, StubPeripheral};
@@ -45,6 +46,7 @@ pub struct Peripherals {
     pub spi1: Spi,
     pub pio0: PioBlock,
     pub pio1: PioBlock,
+    pub pwm: Pwm,
     pub io_bank0: IoBank0,
     pub stubs: Vec<StubPeripheral>,
     pub clocks: ClocksStub,
@@ -152,6 +154,7 @@ impl Rp2040System {
                 spi1: Spi::new(),
                 pio0: PioBlock::new(),
                 pio1: PioBlock::new(),
+                pwm: Pwm::new(),
                 io_bank0: IoBank0::new(0x40014000, 30),
                 stubs: crate::stubs::create_all_stubs(),
                 clocks: ClocksStub::new(),
@@ -289,6 +292,17 @@ impl Rp2040System {
             self.periph.adc.step(current_tick);
         }
 
+        // PWM: advance free-running slices on the divided clock. Stepping is
+        // the state-machine half (counter + wrap IRQ); output levels are
+        // resolved on demand in resolve_gpio(). The slice's fractional divider
+        // decides internally whether this system tick produces a counter edge,
+        // so we step every tick a free-running slice is enabled. A counter edge
+        // may change a PWM-driven pin, so mark GPIO dirty for the settle phase.
+        if self.periph.pwm.has_free_running() {
+            self.periph.pwm.step();
+            self.effects.gpio_dirty = true;
+        }
+
         // Post-step settle: runs once after all same-tick subsystems
         // have been stepped.
         //
@@ -320,6 +334,7 @@ impl Rp2040System {
         self.settle_pio_irqs();
         self.settle_spi_irqs();
         self.settle_adc_irqs();
+        self.settle_pwm_irqs();
         self.check_pending_irqs();
         self.bus.set_contention_enabled(true);
 
@@ -930,6 +945,9 @@ impl Rp2040System {
         let pio0_oe = self.periph.pio0.gpio_oe();
         let pio1_out = self.periph.pio1.gpio_out();
         let pio1_oe = self.periph.pio1.gpio_oe();
+        // PWM-driven output levels (func 4). Output generation is observed here,
+        // not produced as edge events (DESIGN.md §6.2).
+        let (pwm_out, pwm_oe) = self.periph.pwm.gpio_outputs();
 
         let mut resolved_out: u32 = 0;
         let mut resolved_oe: u32 = 0;
@@ -938,6 +956,7 @@ impl Rp2040System {
             let mask = 1u32 << pin;
             let funcsel = self.periph.io_bank0.funcsel(pin as usize);
             let (out_bit, oe_bit) = match funcsel {
+                4 => (pwm_out & mask, pwm_oe & mask),
                 6 => (pio0_out & mask, pio0_oe & mask),
                 7 => (pio1_out & mask, pio1_oe & mask),
                 // func 5 (SIO) or default (0x1F null, or any other value)
@@ -1060,6 +1079,21 @@ impl Rp2040System {
         // INTS (offset 0x20) is the masked interrupt status.
         if self.periph.adc.debug_read(0x20) != 0 {
             self.set_irq_pending_both(22);
+        }
+    }
+
+    /// Sync the PWM wrap IRQ line to NVIC.
+    ///
+    /// RP2040 has a single PWM_IRQ_WRAP line (NVIC IRQ 4) shared by all 8
+    /// slices; INTS (per-slice masked status) ORs into that one line. The line
+    /// is level-triggered, so only set pending when not already active.
+    fn settle_pwm_irqs(&mut self) {
+        if !self.periph.pwm.has_irq_enabled() {
+            return;
+        }
+        // INTS (0xB0) is non-zero when any enabled slice has a pending wrap.
+        if self.periph.pwm.read(0xB0) != 0 {
+            self.set_irq_pending_both(4);
         }
     }
 
@@ -1272,6 +1306,7 @@ impl Rp2040System {
             }
             // debug_read peeks the FIFO instead of popping it.
             MmioRegion::Adc { offset, .. } => Some(self.periph.adc.debug_read(offset)),
+            MmioRegion::Pwm { offset, .. } => Some(self.periph.pwm.debug_read(offset)),
             // read() is non-destructive for every offset incl. DR (peeks).
             MmioRegion::Uart { index, offset, .. } => {
                 let uart = if index == 0 {
@@ -1755,6 +1790,7 @@ impl<'a> DmaBus<'a> {
                 Some(self.periph.timer.read(self.current_tick, offset))
             }
             MmioRegion::Adc { offset, .. } => Some(self.periph.adc.read(offset)),
+            MmioRegion::Pwm { offset, .. } => Some(self.periph.pwm.read(offset)),
             MmioRegion::Uart { index, offset, .. } => {
                 let uart = if index == 0 {
                     &mut self.periph.uart0
@@ -1832,6 +1868,16 @@ impl<'a> DmaBus<'a> {
                     write_kind.apply(self.periph.adc.debug_read(offset), value)
                 };
                 self.periph.adc.write(self.current_tick, offset, effective);
+                true
+            }
+            MmioRegion::Pwm { offset, write_kind } => {
+                let effective = if write_kind == WriteKind::Normal {
+                    value
+                } else {
+                    write_kind.apply(self.periph.pwm.read(offset), value)
+                };
+                self.periph.pwm.write(offset, effective);
+                self.effects.gpio_dirty = true;
                 true
             }
             MmioRegion::Uart {
@@ -2046,6 +2092,7 @@ impl<'a> SystemBus<'a> {
                 Some(self.periph.timer.read(self.current_tick, offset))
             }
             MmioRegion::Adc { offset, .. } => Some(self.periph.adc.read(offset)),
+            MmioRegion::Pwm { offset, .. } => Some(self.periph.pwm.read(offset)),
             MmioRegion::Uart { index, offset, .. } => {
                 let uart = if index == 0 {
                     &mut self.periph.uart0
@@ -2138,6 +2185,17 @@ impl<'a> SystemBus<'a> {
                     write_kind.apply(self.periph.adc.debug_read(offset), value)
                 };
                 self.periph.adc.write(self.current_tick, offset, effective);
+                true
+            }
+            MmioRegion::Pwm { offset, write_kind } => {
+                let effective = if write_kind == WriteKind::Normal {
+                    value
+                } else {
+                    write_kind.apply(self.periph.pwm.read(offset), value)
+                };
+                self.periph.pwm.write(offset, effective);
+                // PWM outputs may have changed; re-resolve GPIO this step.
+                self.effects.gpio_dirty = true;
                 true
             }
             MmioRegion::Uart {
@@ -2369,6 +2427,8 @@ enum MmioRegion {
     Timer { offset: u32, write_kind: WriteKind },
     /// ADC registers (0x4004c000, 4KB).
     Adc { offset: u32, write_kind: WriteKind },
+    /// PWM registers (0x40050000, 4KB).
+    Pwm { offset: u32, write_kind: WriteKind },
     /// UART0/UART1 registers. Offset 0x000 is the side-effect DR.
     Uart {
         index: usize,
@@ -2440,6 +2500,12 @@ fn decode_mmio(address: u32) -> MmioRegion {
     if (ADC_BASE..ADC_BASE + ADC_SIZE).contains(&addr) {
         return MmioRegion::Adc {
             offset: addr - ADC_BASE,
+            write_kind,
+        };
+    }
+    if (0x40050000..0x40051000).contains(&addr) {
+        return MmioRegion::Pwm {
+            offset: addr - 0x40050000,
             write_kind,
         };
     }
@@ -2799,6 +2865,111 @@ mod tests {
             sys.periph.timer.read(sys.current_tick, 0x20),
             0,
             "alarm should be disarmed"
+        );
+    }
+
+    // --- PWM integration tests ---
+
+    /// PWM base 0x40050000 decodes to the PWM region (not unmapped / stub).
+    #[test]
+    fn pwm_mmio_decode() {
+        match decode_mmio(0x40050000) {
+            MmioRegion::Pwm { offset: 0, .. } => {}
+            other => panic!("0x40050000 should decode to PWM, got {:?}", other),
+        }
+        // Slice 3 CSR = base + 0x14*3.
+        match decode_mmio(0x40050000 + 0x14 * 3) {
+            MmioRegion::Pwm { offset, .. } => assert_eq!(offset, 0x3C),
+            other => panic!("expected PWM, got {:?}", other),
+        }
+    }
+
+    /// A free-running PWM slice wraps and raises PWM_IRQ_WRAP (NVIC IRQ 4)
+    /// after exactly TOP+1 ticks, settled through `step_one()`.
+    #[test]
+    fn pwm_wrap_irq_reaches_nvic() {
+        let mut sys = Rp2040System::new();
+        // CPU spins in an infinite loop while the PWM runs.
+        load_instructions(&mut sys, 0x20000000, &[0xE7FE]);
+
+        // Configure PWM slice 0 (offsets relative to PWM base 0x40050000).
+        sys.periph.pwm.write(0x10, 3); // CH0_TOP = 3 (period 4)
+        sys.periph.pwm.write(0xA8, 1); // INTE: slice 0
+        sys.periph.pwm.write(0x00, 0x1); // CH0_CSR: EN
+        // Enable NVIC IRQ 4 (ISER bit 4) but mask exception entry so the
+        // pending bit is observable rather than immediately taken.
+        sys.core0.nvic.write_reg(0xE000E100, 1 << 4);
+        sys.core0.cpu.primask = true;
+
+        // 3 ticks: counter 1,2,3, no wrap yet.
+        for _ in 0..3 {
+            sys.step_one();
+        }
+        assert_eq!(sys.periph.pwm.counter(0), 3, "counter at TOP before wrap");
+        assert_eq!(
+            sys.core0.nvic.pending() & (1 << 4),
+            0,
+            "no PWM IRQ before wrap"
+        );
+
+        // 4th tick: wraps to 0 and raises PWM_IRQ_WRAP.
+        sys.step_one();
+        assert_eq!(sys.periph.pwm.counter(0), 0, "wrapped to 0");
+        assert_eq!(
+            sys.periph.pwm.read(0xA4) & 1,
+            1,
+            "raw wrap interrupt latched"
+        );
+        assert_ne!(
+            sys.core0.nvic.pending() & (1 << 4),
+            0,
+            "PWM_IRQ_WRAP (IRQ 4) pending in NVIC"
+        );
+    }
+
+    /// PWM output drives a GPIO pin when IO_BANK0 FUNCSEL selects PWM (func 4).
+    #[test]
+    fn pwm_drives_gpio_via_funcsel() {
+        let mut sys = Rp2040System::new();
+        load_instructions(&mut sys, 0x20000000, &[0xE7FE]);
+
+        // Slice 0 channel A drives GPIO0. TOP=9 (period 10), CC.A=5 => 50% duty.
+        sys.periph.pwm.write(0x10, 9); // CH0_TOP
+        sys.periph.pwm.write(0x0C, 5); // CH0_CC: A=5
+        sys.periph.pwm.write(0x00, 0x1); // CH0_CSR: EN
+        // GPIO0_CTRL (IO_BANK0 0x40014004) FUNCSEL = 4 (PWM_A[0]).
+        sys.write_io_bank0(0x40014004, 4);
+
+        // At ctr=0, A is high (0 < 5). Settle GPIO and observe pin 0.
+        sys.step_one();
+        assert!(
+            sys.resolved_gpio.is_output_high(0),
+            "PWM should drive GPIO0 high at ctr<CC.A"
+        );
+
+        // Advance until ctr reaches 5; A goes low.
+        sys.run_until(Tick(6));
+        assert!(
+            !sys.resolved_gpio.is_output_high(0),
+            "PWM drives GPIO0 low once ctr>=CC.A"
+        );
+    }
+
+    /// PWM stepping is scheduled only while a free-running slice is enabled.
+    #[test]
+    fn pwm_next_due_gates_stepping() {
+        let mut sys = Rp2040System::new();
+        assert_eq!(
+            sys.periph.pwm.next_due(sys.current_tick),
+            None,
+            "idle PWM should not be scheduled"
+        );
+        sys.periph.pwm.write(0x10, 9); // CH0_TOP
+        sys.periph.pwm.write(0x00, 0x1); // CH0_CSR: EN
+        assert_eq!(
+            sys.periph.pwm.next_due(sys.current_tick),
+            Some(Tick(sys.current_tick.0 + 1)),
+            "enabled slice schedules a counter edge next tick"
         );
     }
 

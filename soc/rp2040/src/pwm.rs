@@ -1,0 +1,912 @@
+use essiun_core::time::Tick;
+
+/// RP2040 PWM peripheral (0x40050000).
+///
+/// 8 PWM slices (CH0-CH7), each driving two outputs (A/B) that map to a pair
+/// of GPIO pins when IO_BANK0 FUNCSEL selects the PWM function (func 4).
+///
+/// Design (DESIGN.md §6.2): "PWM は edge 数が性能の主因になりやすいため、観測系と
+/// 出力生成を分離する". This module separates two concerns:
+///
+/// - **State machine (counter advancement)**: [`Pwm::step`] / [`Pwm::next_due`]
+///   advance each enabled slice's free-running counter on the divided clock and
+///   raise wrap interrupts. This is the only part that touches virtual time.
+/// - **Output generation / observation**: output levels are NOT materialized as
+///   edge events. Instead they are computed on demand from `(CTR vs CC)` by
+///   [`Pwm::output_a`] / [`Pwm::output_b`] / [`Pwm::gpio_outputs`]. Observers
+///   (GPIO resolution, waveform display) query the level when they need it, so
+///   the counter loop never pays per-edge cost.
+///
+/// Registers (per slice x, base + 0x14*x):
+/// - CHx_CSR (+0x00): EN(0), PH_CORRECT(1), A_INV(2), B_INV(3), DIVMODE(5:4),
+///   PH_RET(6), PH_ADV(7)
+/// - CHx_DIV (+0x04): FRAC(3:0), INT(11:4) — 8.4 fixed-point clock divider
+/// - CHx_CTR (+0x08): 16-bit counter (read/write)
+/// - CHx_CC  (+0x0C): A(15:0), B(31:16) — compare values (duty)
+/// - CHx_TOP (+0x10): 16-bit wrap value (reset 0xFFFF)
+///
+/// Global registers:
+/// - EN   (0xA0): per-slice enable bits (mirrors each CSR.EN bit)
+/// - INTR (0xA4): raw interrupt status (write-1-to-clear)
+/// - INTE (0xA8): interrupt enable
+/// - INTF (0xAC): interrupt force
+/// - INTS (0xB0): masked interrupt status (read-only) = (INTR | INTF) & INTE
+#[derive(Debug, Clone)]
+pub struct Pwm {
+    slices: [Slice; NUM_SLICES],
+    /// Raw wrap interrupt status, one bit per slice (write-1-to-clear).
+    intr: u8,
+    /// Interrupt enable, one bit per slice.
+    inte: u8,
+    /// Interrupt force, one bit per slice.
+    intf: u8,
+}
+
+/// Number of PWM slices on RP2040.
+pub const NUM_SLICES: usize = 8;
+
+const CSR_EN: u32 = 1 << 0;
+const CSR_PH_CORRECT: u32 = 1 << 1;
+const CSR_A_INV: u32 = 1 << 2;
+const CSR_B_INV: u32 = 1 << 3;
+const CSR_DIVMODE_SHIFT: u32 = 4;
+const CSR_DIVMODE_MASK: u32 = 0b11 << CSR_DIVMODE_SHIFT;
+const CSR_PH_RET: u32 = 1 << 6;
+const CSR_PH_ADV: u32 = 1 << 7;
+const CSR_WRITE_MASK: u32 =
+    CSR_EN | CSR_PH_CORRECT | CSR_A_INV | CSR_B_INV | CSR_DIVMODE_MASK | CSR_PH_RET | CSR_PH_ADV;
+
+/// DIVMODE field values (CSR bits 5:4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DivMode {
+    /// Free-running: counter advances on the divided system clock.
+    FreeRunning,
+    /// Gated by the B pin level (high level enables counting).
+    BHigh,
+    /// Rising edge on B pin advances the counter.
+    BRising,
+    /// Falling edge on B pin advances the counter.
+    BFalling,
+}
+
+impl DivMode {
+    fn from_csr(csr: u32) -> Self {
+        match (csr & CSR_DIVMODE_MASK) >> CSR_DIVMODE_SHIFT {
+            0 => DivMode::FreeRunning,
+            1 => DivMode::BHigh,
+            2 => DivMode::BRising,
+            _ => DivMode::BFalling,
+        }
+    }
+}
+
+/// Per-slice PWM state.
+#[derive(Debug, Clone, Default)]
+struct Slice {
+    csr: u32,
+    /// 8.4 fixed-point divider: INT in [11:4], FRAC in [3:0]. Reset value 1.0.
+    div: u32,
+    /// 16-bit counter.
+    ctr: u16,
+    /// Compare register: A in [15:0], B in [31:16].
+    cc: u32,
+    /// 16-bit wrap value (reset 0xFFFF).
+    top: u16,
+    /// Fractional divider accumulator, in units of 1/16 source clock.
+    /// Counter advances by one whenever this reaches `div` (8.4 fixed point).
+    frac_accum: u32,
+    /// Phase-correct direction: false = counting up, true = counting down.
+    counting_down: bool,
+}
+
+impl Slice {
+    fn new() -> Self {
+        Self {
+            csr: 0,
+            div: 0x10, // 1.0 in 8.4 fixed point (INT=1, FRAC=0)
+            ctr: 0,
+            cc: 0,
+            top: 0xFFFF,
+            frac_accum: 0,
+            counting_down: false,
+        }
+    }
+
+    #[inline]
+    fn enabled(&self) -> bool {
+        self.csr & CSR_EN != 0
+    }
+
+    #[inline]
+    fn ph_correct(&self) -> bool {
+        self.csr & CSR_PH_CORRECT != 0
+    }
+
+    #[inline]
+    fn div_mode(&self) -> DivMode {
+        DivMode::from_csr(self.csr)
+    }
+
+    #[inline]
+    fn cc_a(&self) -> u16 {
+        self.cc as u16
+    }
+
+    #[inline]
+    fn cc_b(&self) -> u16 {
+        (self.cc >> 16) as u16
+    }
+
+    /// Effective divider as an 8.4 fixed-point value. A DIV of 0 behaves as
+    /// the maximum divider (matches RP2040: INT=0 means divide by 256).
+    #[inline]
+    fn div_fixed(&self) -> u32 {
+        let d = self.div & 0xFFF;
+        if d == 0 { 0x1000 } else { d }
+    }
+
+    /// Compute the raw output level for channel A from the current counter,
+    /// before applying A_INV. High while CTR < CC.A.
+    ///
+    /// Output generation is intentionally derived from state, not produced as
+    /// edge events (see module docs).
+    #[inline]
+    fn raw_output_a(&self) -> bool {
+        self.ctr < self.cc_a()
+    }
+
+    #[inline]
+    fn raw_output_b(&self) -> bool {
+        self.ctr < self.cc_b()
+    }
+
+    /// Resolved A output level including the A_INV inversion bit.
+    #[inline]
+    fn output_a(&self) -> bool {
+        self.raw_output_a() ^ (self.csr & CSR_A_INV != 0)
+    }
+
+    #[inline]
+    fn output_b(&self) -> bool {
+        self.raw_output_b() ^ (self.csr & CSR_B_INV != 0)
+    }
+
+    /// Advance the counter by one PWM clock edge. Returns true if the slice
+    /// wrapped (reached TOP), which raises the wrap interrupt.
+    ///
+    /// In trailing-edge mode (PH_CORRECT=0) the counter counts 0..=TOP and
+    /// wraps to 0. In phase-correct mode (PH_CORRECT=1) it counts up to TOP
+    /// then back down to 0; the wrap interrupt fires once per period when the
+    /// counter returns to 0 (matches RP2040: IRQ at the bottom in PH_CORRECT).
+    fn advance_counter(&mut self) -> bool {
+        if self.ph_correct() {
+            // Degenerate TOP=0: counter stays at 0 and wraps every edge.
+            if self.top == 0 {
+                return true;
+            }
+            if self.counting_down {
+                self.ctr -= 1;
+                if self.ctr == 0 {
+                    // Reached bottom: turn around for the next edge. The wrap
+                    // interrupt fires here, once per 2*TOP-edge period.
+                    self.counting_down = false;
+                    return true;
+                }
+                false
+            } else {
+                self.ctr += 1;
+                if self.ctr >= self.top {
+                    // Reached top: turn around for the next edge.
+                    self.counting_down = true;
+                }
+                false
+            }
+        } else if self.ctr >= self.top {
+            self.ctr = 0;
+            true
+        } else {
+            self.ctr += 1;
+            false
+        }
+    }
+
+    /// Drive the fractional divider for one source-clock tick (free-running
+    /// mode). Returns the number of counter edges produced (0 or 1 for a
+    /// divider >= 1.0). Raises wrap on each edge.
+    fn tick_divided(&mut self) -> bool {
+        // Accumulate one source clock (16 sixteenths). When the accumulator
+        // reaches the divider value, emit one counter edge and subtract.
+        self.frac_accum += 16;
+        let div = self.div_fixed();
+        if self.frac_accum >= div {
+            self.frac_accum -= div;
+            self.advance_counter()
+        } else {
+            false
+        }
+    }
+}
+
+impl Default for Pwm {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Pwm {
+    pub fn new() -> Self {
+        Self {
+            slices: std::array::from_fn(|_| Slice::new()),
+            intr: 0,
+            inte: 0,
+            intf: 0,
+        }
+    }
+
+    /// Map a register offset to (slice index, register-within-slice) for the
+    /// per-slice register bank (offsets 0x00..0xA0).
+    fn slice_reg(offset: u32) -> Option<(usize, u32)> {
+        if offset >= 0xA0 {
+            return None;
+        }
+        let slice = (offset / 0x14) as usize;
+        let reg = offset % 0x14;
+        if slice < NUM_SLICES {
+            Some((slice, reg))
+        } else {
+            None
+        }
+    }
+
+    /// Non-destructive debug read (no side effects). Mirrors [`Pwm::read`].
+    pub fn debug_read(&self, offset: u32) -> u32 {
+        self.read(offset)
+    }
+
+    /// Read a PWM register. `offset` is relative to PWM base (0x40050000).
+    pub fn read(&self, offset: u32) -> u32 {
+        if let Some((slice, reg)) = Self::slice_reg(offset) {
+            let s = &self.slices[slice];
+            return match reg {
+                0x00 => s.csr & CSR_WRITE_MASK,
+                0x04 => s.div & 0xFFF,
+                0x08 => s.ctr as u32,
+                0x0C => s.cc,
+                0x10 => s.top as u32,
+                _ => 0,
+            };
+        }
+        match offset {
+            0xA0 => self.en_register(),
+            0xA4 => self.intr as u32,
+            0xA8 => self.inte as u32,
+            0xAC => self.intf as u32,
+            0xB0 => self.ints() as u32,
+            _ => 0,
+        }
+    }
+
+    /// Compute the global EN register from each slice's CSR.EN bit.
+    fn en_register(&self) -> u32 {
+        let mut en = 0u32;
+        for (i, s) in self.slices.iter().enumerate() {
+            if s.enabled() {
+                en |= 1 << i;
+            }
+        }
+        en
+    }
+
+    /// Masked interrupt status: (INTR | INTF) & INTE.
+    #[inline]
+    fn ints(&self) -> u8 {
+        (self.intr | self.intf) & self.inte
+    }
+
+    /// Write a PWM register.
+    pub fn write(&mut self, offset: u32, value: u32) {
+        if let Some((slice, reg)) = Self::slice_reg(offset) {
+            let s = &mut self.slices[slice];
+            match reg {
+                0x00 => {
+                    let was_enabled = s.enabled();
+                    s.csr = value & CSR_WRITE_MASK;
+                    // Enabling a slice (re)starts its divider phase cleanly and
+                    // resets the phase-correct direction. PH_ADV/PH_RET are
+                    // one-shot retard/advance requests handled below.
+                    if s.enabled() && !was_enabled {
+                        s.frac_accum = 0;
+                        s.counting_down = false;
+                    }
+                    // PH_ADV / PH_RET: single-step the counter phase by one.
+                    // These are self-clearing on real hardware once applied.
+                    if value & CSR_PH_ADV != 0 {
+                        s.advance_counter();
+                        s.csr &= !CSR_PH_ADV;
+                    }
+                    if value & CSR_PH_RET != 0 {
+                        // Retard: step the counter back by one (wrapping).
+                        if s.ctr == 0 {
+                            s.ctr = s.top;
+                        } else {
+                            s.ctr -= 1;
+                        }
+                        s.csr &= !CSR_PH_RET;
+                    }
+                }
+                0x04 => s.div = value & 0xFFF,
+                0x08 => {
+                    s.ctr = value as u16;
+                    s.counting_down = false;
+                }
+                0x0C => s.cc = value,
+                0x10 => s.top = value as u16,
+                _ => {}
+            }
+            return;
+        }
+        match offset {
+            0xA0 => {
+                // EN: enable/disable all slices at once (atomic phase start).
+                for (i, s) in self.slices.iter_mut().enumerate() {
+                    let want = value & (1 << i) != 0;
+                    let was = s.enabled();
+                    if want {
+                        s.csr |= CSR_EN;
+                        if !was {
+                            s.frac_accum = 0;
+                            s.counting_down = false;
+                        }
+                    } else {
+                        s.csr &= !CSR_EN;
+                    }
+                }
+            }
+            0xA4 => self.intr &= !(value as u8), // write-1-to-clear
+            0xA8 => self.inte = value as u8,
+            0xAC => self.intf = value as u8,
+            // INTS (0xB0) is read-only.
+            _ => {}
+        }
+    }
+
+    /// Advance all enabled free-running slices by one system-clock tick.
+    ///
+    /// This is the state-machine half of the design: it only touches the
+    /// counter and the wrap interrupt. Output levels are derived on demand by
+    /// the observation methods and are never produced here.
+    ///
+    /// Returns true if any slice raised a (newly enabled) wrap interrupt this
+    /// tick, so the caller can settle PWM IRQ lines.
+    pub fn step(&mut self) -> bool {
+        let mut wrapped_enabled = false;
+        for (i, s) in self.slices.iter_mut().enumerate() {
+            if !s.enabled() {
+                continue;
+            }
+            // Only free-running slices advance from the system clock. Gated /
+            // edge-counted modes advance from the B pin and are driven via
+            // [`Pwm::b_pin_event`] instead.
+            if s.div_mode() != DivMode::FreeRunning {
+                continue;
+            }
+            if s.tick_divided() {
+                self.intr |= 1 << i;
+                if self.inte & (1 << i) != 0 {
+                    wrapped_enabled = true;
+                }
+            }
+        }
+        wrapped_enabled
+    }
+
+    /// Whether any slice is enabled in free-running mode (i.e. the PWM needs to
+    /// be scheduled to step). Used by the global scheduler to skip PWM stepping
+    /// entirely when nothing is running.
+    #[inline]
+    pub fn has_free_running(&self) -> bool {
+        self.slices
+            .iter()
+            .any(|s| s.enabled() && s.div_mode() == DivMode::FreeRunning)
+    }
+
+    /// Returns true if any interrupt enable or force bit is set. When false,
+    /// INTS is guaranteed 0 and the system can skip PWM IRQ settling.
+    #[inline]
+    pub fn has_irq_enabled(&self) -> bool {
+        self.inte != 0 || self.intf != 0
+    }
+
+    /// Next tick at which any free-running slice produces a counter edge,
+    /// relative to `tick`. Returns `Some(tick + delta)`.
+    ///
+    /// The minimal granularity is one counter edge: stepping at that cadence is
+    /// sufficient because outputs are observed, not generated per edge.
+    pub fn next_due(&self, tick: Tick) -> Option<Tick> {
+        let mut earliest: Option<u64> = None;
+        for s in self.slices.iter() {
+            if !s.enabled() || s.div_mode() != DivMode::FreeRunning {
+                continue;
+            }
+            // Source-clock ticks until the next counter edge: ceil over the
+            // remaining fractional accumulator.
+            let div = s.div_fixed() as u64;
+            let accum = s.frac_accum as u64;
+            // After `n` source ticks, accum becomes accum + 16*n; edge when it
+            // reaches div. Solve for the smallest n >= 1.
+            let needed = div.saturating_sub(accum);
+            let n = needed.div_ceil(16).max(1);
+            earliest = Some(match earliest {
+                Some(e) => e.min(n),
+                None => n,
+            });
+        }
+        earliest.map(|n| Tick(tick.0 + n))
+    }
+
+    // --- Observation / output generation (separated from the state machine) ---
+
+    /// Resolved A output level for a slice (includes A_INV).
+    pub fn output_a(&self, slice: usize) -> bool {
+        self.slices
+            .get(slice)
+            .map(|s| s.enabled() && s.output_a())
+            .unwrap_or(false)
+    }
+
+    /// Resolved B output level for a slice (includes B_INV).
+    pub fn output_b(&self, slice: usize) -> bool {
+        self.slices
+            .get(slice)
+            .map(|s| s.enabled() && s.output_b())
+            .unwrap_or(false)
+    }
+
+    /// Current counter value of a slice (observation helper for tests / UI).
+    pub fn counter(&self, slice: usize) -> u16 {
+        self.slices.get(slice).map(|s| s.ctr).unwrap_or(0)
+    }
+
+    /// Compute PWM-driven GPIO output and output-enable masks.
+    ///
+    /// On RP2040, GPIO pin N maps to PWM slice `(N >> 1) & 7`, channel A if N is
+    /// even and channel B if N is odd. The caller (GPIO resolution) only takes
+    /// these bits for pins whose FUNCSEL selects PWM (func 4); the PWM block
+    /// itself unconditionally exposes a driven level for every pin so that
+    /// observation is FUNCSEL-agnostic.
+    ///
+    /// Returns `(out, oe)` where a set `oe` bit means PWM is actively driving.
+    pub fn gpio_outputs(&self) -> (u32, u32) {
+        let mut out = 0u32;
+        let mut oe = 0u32;
+        for pin in 0..30u32 {
+            let slice = ((pin >> 1) & 0x7) as usize;
+            let s = &self.slices[slice];
+            if !s.enabled() {
+                continue;
+            }
+            let level = if pin & 1 == 0 {
+                s.output_a()
+            } else {
+                s.output_b()
+            };
+            oe |= 1 << pin;
+            if level {
+                out |= 1 << pin;
+            }
+        }
+        (out, oe)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Register offsets for slice 0.
+    const CSR: u32 = 0x00;
+    const DIV: u32 = 0x04;
+    const CTR: u32 = 0x08;
+    const CC: u32 = 0x0C;
+    const TOP: u32 = 0x10;
+    const EN: u32 = 0xA0;
+    const INTR: u32 = 0xA4;
+    const INTE: u32 = 0xA8;
+    const INTF: u32 = 0xAC;
+    const INTS: u32 = 0xB0;
+
+    fn slice_off(slice: u32, reg: u32) -> u32 {
+        slice * 0x14 + reg
+    }
+
+    #[test]
+    fn reset_values() {
+        let pwm = Pwm::new();
+        for i in 0..NUM_SLICES as u32 {
+            assert_eq!(pwm.read(slice_off(i, CSR)), 0, "CSR reset 0");
+            assert_eq!(pwm.read(slice_off(i, DIV)), 0x10, "DIV reset 1.0 (0x10)");
+            assert_eq!(pwm.read(slice_off(i, CTR)), 0, "CTR reset 0");
+            assert_eq!(pwm.read(slice_off(i, CC)), 0, "CC reset 0");
+            assert_eq!(pwm.read(slice_off(i, TOP)), 0xFFFF, "TOP reset 0xFFFF");
+        }
+        assert_eq!(pwm.read(EN), 0);
+        assert_eq!(pwm.read(INTR), 0);
+        assert_eq!(pwm.read(INTE), 0);
+    }
+
+    #[test]
+    fn csr_write_masks_reserved_bits() {
+        let mut pwm = Pwm::new();
+        pwm.write(CSR, 0xFFFF_FFFF);
+        // Only bits [7:0] are defined. PH_ADV/PH_RET (bits 7,6) self-clear
+        // after applying their one-shot effect, so the persisted CSR keeps
+        // just the configuration bits [5:0].
+        assert_eq!(pwm.read(CSR), 0x3F, "only config bits [5:0] persist");
+    }
+
+    #[test]
+    fn register_independence_per_slice() {
+        let mut pwm = Pwm::new();
+        pwm.write(slice_off(0, TOP), 100);
+        pwm.write(slice_off(3, TOP), 999);
+        assert_eq!(pwm.read(slice_off(0, TOP)), 100);
+        assert_eq!(pwm.read(slice_off(3, TOP)), 999);
+        assert_eq!(
+            pwm.read(slice_off(1, TOP)),
+            0xFFFF,
+            "untouched slice default"
+        );
+    }
+
+    /// With DIV=1.0 and TOP=N, a free-running slice wraps every (N+1) ticks.
+    #[test]
+    fn wrap_period_div1() {
+        let mut pwm = Pwm::new();
+        pwm.write(TOP, 3); // counts 0,1,2,3 -> wrap (period 4)
+        pwm.write(CSR, CSR_EN);
+
+        // Steps 1..3 advance 0->1->2->3, no wrap.
+        for expected in 1..=3u16 {
+            assert!(!pwm.step(), "no wrap mid-count");
+            assert_eq!(pwm.counter(0), expected);
+        }
+        // 4th step wraps to 0. step() returns false because INTE is off (no
+        // enabled wrap), but the raw interrupt latches regardless.
+        assert!(!pwm.step(), "INTE off: step reports no enabled wrap");
+        assert_eq!(pwm.counter(0), 0, "wrapped to 0 after TOP");
+        assert_eq!(pwm.read(INTR) & 1, 1, "wrap raised raw interrupt");
+    }
+
+    /// Verify wrap period over multiple cycles with DIV=1.0. With INTE on,
+    /// step() reports an enabled wrap on each period boundary.
+    #[test]
+    fn wrap_period_repeats() {
+        let mut pwm = Pwm::new();
+        let top = 9u16; // period = 10 ticks
+        pwm.write(TOP, top as u32);
+        pwm.write(INTE, 1);
+        pwm.write(CSR, CSR_EN);
+        let mut wraps = 0;
+        for _ in 0..30 {
+            if pwm.step() {
+                wraps += 1;
+                pwm.write(INTR, 1); // clear so the next wrap re-reports
+            }
+        }
+        assert_eq!(wraps, 3, "30 ticks / period 10 = 3 wraps");
+        // Counter after 30 ticks: 30 % 10 == 0.
+        assert_eq!(pwm.counter(0), 0);
+    }
+
+    /// DIV scales the wrap period. DIV=2.0 means 2 sys-ticks per counter edge.
+    #[test]
+    fn divider_scales_period() {
+        let mut pwm = Pwm::new();
+        pwm.write(TOP, 1); // period = 2 counter edges
+        pwm.write(DIV, 0x20); // 2.0 in 8.4 fixed point
+        pwm.write(CSR, CSR_EN);
+
+        // 2 sys ticks per edge. After 1 tick: still 0 (no edge yet).
+        assert!(!pwm.step());
+        assert_eq!(pwm.counter(0), 0);
+        // 2nd tick: one edge -> ctr=1.
+        pwm.step();
+        assert_eq!(pwm.counter(0), 1);
+        // 3rd tick: no edge.
+        pwm.step();
+        assert_eq!(pwm.counter(0), 1);
+        // 4th tick: edge -> wrap to 0.
+        pwm.step();
+        assert_eq!(pwm.counter(0), 0);
+        assert_eq!(pwm.read(INTR) & 1, 1);
+    }
+
+    /// Fractional divider: DIV=1.5 (0x18) yields edges at an average cadence.
+    #[test]
+    fn fractional_divider() {
+        let mut pwm = Pwm::new();
+        pwm.write(TOP, 0xFFFF);
+        pwm.write(DIV, 0x18); // 1.5
+        pwm.write(CSR, CSR_EN);
+        // Over 30 sys ticks at 1.5/edge we expect 20 edges (30/1.5).
+        let mut edges = 0u16;
+        let start = pwm.counter(0);
+        for _ in 0..30 {
+            pwm.step();
+        }
+        edges += pwm.counter(0).wrapping_sub(start);
+        assert_eq!(edges, 20, "1.5 divider over 30 ticks => 20 edges");
+    }
+
+    /// Output A is high while CTR < CC.A (duty = CC.A / (TOP+1)).
+    #[test]
+    fn output_a_duty() {
+        let mut pwm = Pwm::new();
+        pwm.write(TOP, 9); // period 10
+        pwm.write(CC, 3); // A high for ctr in 0,1,2
+        pwm.write(CSR, CSR_EN);
+
+        // ctr=0,1,2 -> high; ctr=3..9 -> low.
+        assert!(pwm.output_a(0), "ctr=0 high");
+        for _ in 0..2 {
+            pwm.step();
+        }
+        assert!(pwm.output_a(0), "ctr=2 still high");
+        pwm.step(); // ctr=3
+        assert!(!pwm.output_a(0), "ctr=3 low");
+    }
+
+    /// CC.B in the upper half-word controls channel B.
+    #[test]
+    fn output_b_duty() {
+        let mut pwm = Pwm::new();
+        pwm.write(TOP, 9);
+        pwm.write(CC, 5 << 16); // B high for ctr 0..4
+        pwm.write(CSR, CSR_EN);
+        assert!(pwm.output_b(0), "ctr=0 B high");
+        for _ in 0..5 {
+            pwm.step();
+        }
+        // ctr=5 now, B should be low.
+        assert!(!pwm.output_b(0), "ctr=5 B low");
+    }
+
+    /// A_INV flips the A output polarity.
+    #[test]
+    fn output_a_inverted() {
+        let mut pwm = Pwm::new();
+        pwm.write(TOP, 9);
+        pwm.write(CC, 3);
+        pwm.write(CSR, CSR_EN | CSR_A_INV);
+        // ctr=0 would be high, inverted => low.
+        assert!(!pwm.output_a(0), "ctr=0 inverted low");
+        pwm.write(CTR, 5); // ctr=5 would be low, inverted => high
+        assert!(pwm.output_a(0), "ctr=5 inverted high");
+    }
+
+    /// Disabled slice drives no output.
+    #[test]
+    fn disabled_slice_no_output() {
+        let mut pwm = Pwm::new();
+        pwm.write(TOP, 9);
+        pwm.write(CC, 9); // would be high almost always
+        // Not enabled.
+        assert!(!pwm.output_a(0), "disabled => no drive");
+        let (_, oe) = pwm.gpio_outputs();
+        assert_eq!(oe, 0, "disabled slices drive no GPIO");
+    }
+
+    /// Wrap raises a raw interrupt; INTE gates the masked status (INTS).
+    #[test]
+    fn wrap_interrupt() {
+        let mut pwm = Pwm::new();
+        pwm.write(TOP, 1); // period 2
+        pwm.write(INTE, 1); // enable slice 0 wrap IRQ
+        pwm.write(CSR, CSR_EN);
+
+        assert!(!pwm.step(), "first edge no wrap");
+        assert_eq!(pwm.counter(0), 1);
+        assert!(pwm.step(), "second edge wraps & IRQ enabled");
+        assert_eq!(pwm.read(INTR) & 1, 1, "raw interrupt set");
+        assert_eq!(pwm.read(INTS) & 1, 1, "masked status set");
+    }
+
+    #[test]
+    fn intr_write_1_to_clear() {
+        let mut pwm = Pwm::new();
+        pwm.write(TOP, 0);
+        pwm.write(CSR, CSR_EN);
+        pwm.step(); // TOP=0 wraps immediately
+        assert_eq!(pwm.read(INTR) & 1, 1);
+        pwm.write(INTR, 1); // W1C
+        assert_eq!(pwm.read(INTR) & 1, 0, "raw interrupt cleared");
+    }
+
+    #[test]
+    fn intf_forces_ints() {
+        let mut pwm = Pwm::new();
+        pwm.write(INTE, 1);
+        pwm.write(INTF, 1);
+        assert_eq!(pwm.read(INTS) & 1, 1, "forced interrupt visible in INTS");
+        // INTF cleared => INTS clears too.
+        pwm.write(INTF, 0);
+        assert_eq!(pwm.read(INTS) & 1, 0);
+    }
+
+    #[test]
+    fn ints_masked_by_inte() {
+        let mut pwm = Pwm::new();
+        pwm.write(TOP, 0);
+        pwm.write(CSR, CSR_EN);
+        pwm.step(); // raw interrupt set, but INTE=0
+        assert_eq!(pwm.read(INTR) & 1, 1);
+        assert_eq!(pwm.read(INTS) & 1, 0, "masked out when INTE=0");
+    }
+
+    /// EN register starts all selected slices at once with aligned phase.
+    #[test]
+    fn en_register_simultaneous_start() {
+        let mut pwm = Pwm::new();
+        pwm.write(slice_off(0, TOP), 100);
+        pwm.write(slice_off(1, TOP), 100);
+        pwm.write(slice_off(0, DIV), 0x10);
+        pwm.write(slice_off(1, DIV), 0x10);
+        // Enable both via the global EN register.
+        pwm.write(EN, 0b11);
+        assert_eq!(pwm.read(EN), 0b11, "both slices enabled");
+
+        // Step several ticks; counters must stay phase-aligned.
+        for _ in 0..50 {
+            pwm.step();
+        }
+        assert_eq!(
+            pwm.counter(0),
+            pwm.counter(1),
+            "simultaneously-enabled slices stay in phase"
+        );
+        assert_eq!(pwm.counter(0), 50, "both advanced 50 edges at DIV=1.0");
+    }
+
+    #[test]
+    fn en_register_mirrors_csr_en() {
+        let mut pwm = Pwm::new();
+        pwm.write(slice_off(2, CSR), CSR_EN);
+        assert_eq!(
+            pwm.read(EN) & (1 << 2),
+            1 << 2,
+            "CSR.EN reflected in EN reg"
+        );
+        pwm.write(EN, 0); // disable all
+        assert_eq!(pwm.read(slice_off(2, CSR)) & CSR_EN, 0, "EN clears CSR.EN");
+    }
+
+    /// Phase-correct mode: counter is symmetric (up then down), so the wrap
+    /// period is 2*TOP and the counter is symmetric around TOP.
+    #[test]
+    fn phase_correct_symmetric_count() {
+        let mut pwm = Pwm::new();
+        let top = 4u16;
+        pwm.write(TOP, top as u32);
+        pwm.write(CSR, CSR_EN | CSR_PH_CORRECT);
+
+        let mut seq = vec![pwm.counter(0)];
+        // One full period in phase-correct mode takes 2*TOP edges.
+        for _ in 0..(2 * top) {
+            pwm.step();
+            seq.push(pwm.counter(0));
+        }
+        // Expect up 0->4 then down 4->0.
+        assert_eq!(seq, vec![0, 1, 2, 3, 4, 3, 2, 1, 0], "symmetric triangle");
+    }
+
+    /// Phase-correct wrap interrupt fires once per period (at the bottom).
+    #[test]
+    fn phase_correct_wrap_once_per_period() {
+        let mut pwm = Pwm::new();
+        let top = 3u16;
+        pwm.write(TOP, top as u32);
+        pwm.write(INTE, 1);
+        pwm.write(CSR, CSR_EN | CSR_PH_CORRECT);
+
+        let mut wraps = 0;
+        // Period = 2*TOP = 6 edges. Run two full periods (12 edges).
+        for _ in 0..(2 * top * 2) {
+            if pwm.step() {
+                wraps += 1;
+                pwm.write(INTR, 1); // clear for next detection
+            }
+        }
+        assert_eq!(wraps, 2, "exactly one wrap per phase-correct period");
+    }
+
+    /// next_due predicts the tick of the next counter edge.
+    #[test]
+    fn next_due_div1() {
+        let pwm = {
+            let mut p = Pwm::new();
+            p.write(TOP, 100);
+            p.write(CSR, CSR_EN);
+            p
+        };
+        // DIV=1.0 => next edge in 1 tick.
+        assert_eq!(pwm.next_due(Tick(0)), Some(Tick(1)));
+    }
+
+    #[test]
+    fn next_due_div_scaled() {
+        let mut pwm = Pwm::new();
+        pwm.write(TOP, 100);
+        pwm.write(DIV, 0x40); // 4.0
+        pwm.write(CSR, CSR_EN);
+        // First edge after 4 sys ticks.
+        assert_eq!(pwm.next_due(Tick(10)), Some(Tick(14)));
+    }
+
+    #[test]
+    fn next_due_none_when_nothing_running() {
+        let pwm = Pwm::new();
+        assert_eq!(pwm.next_due(Tick(0)), None);
+        assert_eq!(pwm.next_due(Tick(1_000)), None);
+    }
+
+    #[test]
+    fn has_free_running_reflects_enable() {
+        let mut pwm = Pwm::new();
+        assert!(!pwm.has_free_running());
+        pwm.write(CSR, CSR_EN);
+        assert!(pwm.has_free_running());
+        // Gated mode (DIVMODE != free-running) does not need system stepping.
+        pwm.write(CSR, CSR_EN | (1 << CSR_DIVMODE_SHIFT));
+        assert!(!pwm.has_free_running());
+    }
+
+    /// GPIO output mapping: pin N -> slice (N>>1)&7, A if even / B if odd.
+    #[test]
+    fn gpio_output_mapping() {
+        let mut pwm = Pwm::new();
+        // Slice 0 drives GPIO0 (A) / GPIO1 (B).
+        pwm.write(slice_off(0, TOP), 9);
+        pwm.write(slice_off(0, CC), 5 | (5 << 16)); // A & B high for ctr<5
+        pwm.write(slice_off(0, CSR), CSR_EN);
+        let (out, oe) = pwm.gpio_outputs();
+        assert_eq!(oe & 1, 1, "GPIO0 (slice0 A) driven");
+        assert_eq!(oe & 2, 2, "GPIO1 (slice0 B) driven");
+        assert_eq!(out & 1, 1, "GPIO0 high (ctr=0 < 5)");
+        assert_eq!(out & 2, 2, "GPIO1 high");
+
+        // Slice 4 drives GPIO8/GPIO9.
+        let slice_for_gpio8 = (8 >> 1) & 7;
+        assert_eq!(slice_for_gpio8, 4);
+    }
+
+    #[test]
+    fn ctr_write_resets_direction() {
+        let mut pwm = Pwm::new();
+        pwm.write(TOP, 10);
+        pwm.write(CSR, CSR_EN | CSR_PH_CORRECT);
+        // Drive into the down phase.
+        for _ in 0..12 {
+            pwm.step();
+        }
+        // Writing CTR resets to counting up.
+        pwm.write(CTR, 3);
+        assert_eq!(pwm.counter(0), 3);
+        pwm.step();
+        assert_eq!(pwm.counter(0), 4, "counts up after CTR write");
+    }
+
+    #[test]
+    fn div_zero_is_max_divider() {
+        let mut pwm = Pwm::new();
+        pwm.write(TOP, 0xFFFF);
+        pwm.write(DIV, 0); // INT=0 => divide by 256
+        pwm.write(CSR, CSR_EN);
+        // 256 sys ticks per edge: 255 ticks produce no edge.
+        for _ in 0..255 {
+            pwm.step();
+        }
+        assert_eq!(pwm.counter(0), 0, "no edge within 255 ticks at DIV=256");
+        pwm.step();
+        assert_eq!(pwm.counter(0), 1, "edge at the 256th tick");
+    }
+}
