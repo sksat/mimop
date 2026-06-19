@@ -31,6 +31,18 @@ use essiun_core::time::Tick;
 /// - INTE (0xA8): interrupt enable
 /// - INTF (0xAC): interrupt force
 /// - INTS (0xB0): masked interrupt status (read-only) = (INTR | INTF) & INTE
+///
+/// # Known limitations
+///
+/// - **B-pin driven DIVMODE is decode-only.** Only `DivMode::FreeRunning`
+///   actually advances the counter (from the divided system clock via
+///   [`Pwm::step`]). The non-free-running modes (`BHigh` gated, `BRising`,
+///   `BFalling`) are decoded and stored in CSR and reported correctly by
+///   [`Pwm::has_free_running`], but their counters do **not** advance yet:
+///   driving them requires wiring a B-pin level/edge event input
+///   (SIO / GPIO resolution -> PWM) which is out of scope for this phase.
+///   Until that wiring lands, a slice configured for a B-pin mode holds its
+///   counter at the last value.
 #[derive(Debug, Clone)]
 pub struct Pwm {
     slices: [Slice; NUM_SLICES],
@@ -57,15 +69,21 @@ const CSR_WRITE_MASK: u32 =
     CSR_EN | CSR_PH_CORRECT | CSR_A_INV | CSR_B_INV | CSR_DIVMODE_MASK | CSR_PH_RET | CSR_PH_ADV;
 
 /// DIVMODE field values (CSR bits 5:4).
+///
+/// Only [`DivMode::FreeRunning`] is functionally wired; the B-pin driven modes
+/// are decode-only (see the module-level "Known limitations" note).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DivMode {
     /// Free-running: counter advances on the divided system clock.
     FreeRunning,
     /// Gated by the B pin level (high level enables counting).
+    /// Decode-only: counter advancement is not yet wired.
     BHigh,
     /// Rising edge on B pin advances the counter.
+    /// Decode-only: counter advancement is not yet wired.
     BRising,
     /// Falling edge on B pin advances the counter.
+    /// Decode-only: counter advancement is not yet wired.
     BFalling,
 }
 
@@ -192,6 +210,17 @@ impl Slice {
                     self.counting_down = false;
                     return true;
                 }
+                false
+            } else if self.ctr >= self.top {
+                // At (or above) TOP we must turn around instead of incrementing.
+                // A guest can write any 16-bit value to CTR (which resets the
+                // direction to "up"), so `ctr` may already be == TOP or even
+                // > TOP. Incrementing here would overflow `u16` (debug panic /
+                // release wrap to 0). Real hardware turns around at TOP, so we
+                // count down one step and flip direction. For ctr > TOP this
+                // safely converges back into the [0, TOP] range.
+                self.counting_down = true;
+                self.ctr -= 1;
                 false
             } else {
                 self.ctr += 1;
@@ -385,8 +414,10 @@ impl Pwm {
                 continue;
             }
             // Only free-running slices advance from the system clock. Gated /
-            // edge-counted modes advance from the B pin and are driven via
-            // [`Pwm::b_pin_event`] instead.
+            // edge-counted (B-pin driven) modes would advance from a B-pin
+            // level/edge event, but that input is not yet wired (see the
+            // "Known limitations" note in the module docs), so their counters
+            // are intentionally held here.
             if s.div_mode() != DivMode::FreeRunning {
                 continue;
             }
@@ -893,6 +924,65 @@ mod tests {
         assert_eq!(pwm.counter(0), 3);
         pwm.step();
         assert_eq!(pwm.counter(0), 4, "counts up after CTR write");
+    }
+
+    /// Regression: a guest can write any 16-bit value to CTR. Writing CTR >= TOP
+    /// (here CTR=TOP=0xFFFF) resets the phase-correct direction to "counting up".
+    /// The next phase-correct edge must NOT overflow `u16` (debug-build panic /
+    /// release wrap to 0); instead the slice must turn around toward 0.
+    #[test]
+    fn phase_correct_ctr_at_top_no_overflow() {
+        let mut pwm = Pwm::new();
+        pwm.write(TOP, 0xFFFF);
+        pwm.write(CSR, CSR_EN | CSR_PH_CORRECT);
+        // Force the counter to TOP while leaving direction = up.
+        pwm.write(CTR, 0xFFFF);
+        assert_eq!(pwm.counter(0), 0xFFFF);
+        // This edge previously did `ctr += 1` on 0xFFFF and panicked.
+        pwm.step();
+        // CTR was already at TOP, so the slice turns around and counts down.
+        assert_eq!(pwm.counter(0), 0xFFFE, "turned around toward 0");
+        pwm.step();
+        assert_eq!(pwm.counter(0), 0xFFFD, "still counting down");
+    }
+
+    /// Regression: a guest writing CTR strictly greater than TOP in phase-correct
+    /// mode must also be safe (no overflow) and must converge toward 0.
+    #[test]
+    fn phase_correct_ctr_above_top_no_overflow() {
+        let mut pwm = Pwm::new();
+        pwm.write(TOP, 10);
+        pwm.write(CSR, CSR_EN | CSR_PH_CORRECT);
+        // CTR well above TOP, direction reset to "up" by the CTR write.
+        pwm.write(CTR, 0xFFFF);
+        assert_eq!(pwm.counter(0), 0xFFFF);
+        // Must not overflow; CTR >= TOP forces a turnaround to counting down.
+        pwm.step();
+        assert_eq!(
+            pwm.counter(0),
+            0xFFFE,
+            "above TOP: counts down, no overflow"
+        );
+        // And it keeps heading toward 0 without wrapping past 0xFFFF.
+        for _ in 0..5 {
+            pwm.step();
+        }
+        assert_eq!(pwm.counter(0), 0xFFF9, "monotonic descent toward 0");
+    }
+
+    /// Regression: trailing-edge mode with CTR > TOP must wrap cleanly to 0
+    /// rather than counting further up and overflowing.
+    #[test]
+    fn trailing_edge_ctr_above_top_wraps() {
+        let mut pwm = Pwm::new();
+        pwm.write(TOP, 10);
+        pwm.write(CSR, CSR_EN); // trailing-edge (PH_CORRECT=0)
+        pwm.write(INTE, 1); // observe the wrap through step()'s return
+        pwm.write(CTR, 0xFFFF);
+        assert_eq!(pwm.counter(0), 0xFFFF);
+        // CTR >= TOP => wrap to 0 (no `ctr += 1` overflow).
+        assert!(pwm.step(), "wraps to 0 from above TOP");
+        assert_eq!(pwm.counter(0), 0);
     }
 
     #[test]
