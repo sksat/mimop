@@ -869,7 +869,6 @@ version = "0.1.0"
 dependencies = [
  "essiun-core",
  "essiun-testkit",
- "ihex",
  "object 0.38.1",
  "proptest",
 ]
@@ -898,7 +897,6 @@ dependencies = [
  "essiun-xiao-rp2040",
  "essiun-xiao-rp2350",
  "gdbstub",
- "ihex",
  "object 0.38.1",
  "serde",
  "serde_json",

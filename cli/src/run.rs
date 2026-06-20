@@ -7,6 +7,7 @@ use essiun_circuit::runtime::ExternalCircuit;
 use essiun_core::board::BoardControl as BoardControlTrait;
 use essiun_core::board::BoardSystem as BoardSystemTrait;
 use essiun_core::board::Registers;
+use essiun_core::hex as ihex_parser;
 use essiun_core::profile::ProfileCounters;
 use essiun_core::time::Tick;
 use essiun_rp_pico::PicoSystem;
@@ -299,6 +300,14 @@ impl CliBoard for PicoSystem {
             }
         } else if firmware_path.ends_with(".uf2") || is_uf2(data) {
             load_uf2(soc, data, args)?;
+        } else if firmware_path.ends_with(".hex") || is_ihex(data) {
+            let bytes = load_ihex_rp2040(soc, data)?;
+            // RP2040 ihex images typically don't carry a vector-table base, so
+            // try the same heuristic as the (boot2-less) UF2 path.
+            setup_cortex_m_reset(soc)?;
+            if args.verbose {
+                eprintln!("Intel HEX loaded: {} bytes", bytes);
+            }
         } else if firmware_path.ends_with(".bin") || args.load_addr.is_some() {
             load_raw_bin(soc, data, args)?;
         } else if is_elf(data) {
@@ -369,6 +378,14 @@ impl CliBoard for XiaoRp2040System {
             }
         } else if firmware_path.ends_with(".uf2") || is_uf2(data) {
             load_uf2(soc, data, args)?;
+        } else if firmware_path.ends_with(".hex") || is_ihex(data) {
+            let bytes = load_ihex_rp2040(soc, data)?;
+            // RP2040 ihex images typically don't carry a vector-table base, so
+            // try the same heuristic as the (boot2-less) UF2 path.
+            setup_cortex_m_reset(soc)?;
+            if args.verbose {
+                eprintln!("Intel HEX loaded: {} bytes", bytes);
+            }
         } else if firmware_path.ends_with(".bin") || args.load_addr.is_some() {
             load_raw_bin(soc, data, args)?;
         } else if is_elf(data) {
@@ -722,42 +739,42 @@ fn is_ihex(data: &[u8]) -> bool {
     data.first() == Some(&b':')
 }
 
+/// Parse Intel HEX text and dispatch each data block via `write_block`.
+/// Returns the parsed [`ihex_parser::HexImage`] on success, so callers can
+/// inspect start-address records and the total byte count.
+fn parse_ihex_with<F>(data: &[u8], mut write_block: F) -> Result<ihex_parser::HexImage, String>
+where
+    F: FnMut(u32, &[u8]) -> Result<(), String>,
+{
+    let text =
+        std::str::from_utf8(data).map_err(|e| format!("HEX file is not valid UTF-8: {}", e))?;
+    let image = ihex_parser::parse(text).map_err(|e| format!("HEX parse error: {}", e))?;
+    for block in &image.blocks {
+        write_block(block.address, &block.bytes)?;
+    }
+    Ok(image)
+}
+
 /// Load Intel HEX data into AVR flash. Returns total bytes loaded.
 fn load_ihex(
     sys: &mut essiun_atmega328p::system::Atmega328pSystem,
     data: &[u8],
 ) -> Result<usize, String> {
-    let text =
-        std::str::from_utf8(data).map_err(|e| format!("HEX file is not valid UTF-8: {}", e))?;
-    let reader = ihex::Reader::new(text);
-
-    let mut base_addr: u32 = 0;
-    let mut total_bytes: usize = 0;
-
-    for result in reader {
-        let record = result.map_err(|e| format!("HEX parse error: {}", e))?;
-        match record {
-            ihex::Record::Data { offset, value } => {
-                let addr = base_addr + offset as u32;
-                sys.load_flash(addr as usize, &value);
-                total_bytes += value.len();
-            }
-            ihex::Record::ExtendedLinearAddress(upper) => {
-                base_addr = (upper as u32) << 16;
-            }
-            ihex::Record::ExtendedSegmentAddress(segment) => {
-                base_addr = (segment as u32) << 4;
-            }
-            ihex::Record::EndOfFile => break,
-            // StartSegmentAddress / StartLinearAddress: entry point hints, ignored for AVR
-            _ => {}
-        }
-    }
-
-    // AVR starts at reset vector (flash 0x0000)
+    let image = parse_ihex_with(data, |addr, bytes| {
+        sys.load_flash(addr as usize, bytes);
+        Ok(())
+    })?;
+    // AVR starts at reset vector (flash 0x0000).
     sys.cpu.pc = 0;
+    Ok(image.total_bytes())
+}
 
-    Ok(total_bytes)
+/// Load Intel HEX data into the RP2040 address space (XIP / SRAM / ROM).
+/// Mirrors `load_uf2` for the small number of toolchains that emit hex for
+/// Cortex-M targets (e.g. arm-none-eabi-objcopy -O ihex). Returns total bytes.
+fn load_ihex_rp2040(sys: &mut Rp2040System, data: &[u8]) -> Result<usize, String> {
+    let image = parse_ihex_with(data, |addr, bytes| load_bytes_to_bus(sys, addr, bytes))?;
+    Ok(image.total_bytes())
 }
 
 fn is_uf2(data: &[u8]) -> bool {

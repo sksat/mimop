@@ -389,24 +389,9 @@ fn uart_echo_multiple_bytes() {
 /// Load Intel HEX data into an Atmega328pSystem.
 fn load_hex(sys: &mut Atmega328pSystem, hex_data: &[u8]) {
     let text = std::str::from_utf8(hex_data).expect("HEX not UTF-8");
-    let reader = ihex::Reader::new(text);
-    let mut base_addr: u32 = 0;
-    for result in reader {
-        let record = result.expect("HEX parse error");
-        match record {
-            ihex::Record::Data { offset, value } => {
-                let addr = base_addr + offset as u32;
-                sys.load_flash(addr as usize, &value);
-            }
-            ihex::Record::ExtendedLinearAddress(upper) => {
-                base_addr = (upper as u32) << 16;
-            }
-            ihex::Record::ExtendedSegmentAddress(seg) => {
-                base_addr = (seg as u32) << 4;
-            }
-            ihex::Record::EndOfFile => break,
-            _ => {}
-        }
+    let image = essiun_core::hex::parse(text).expect("HEX parse error");
+    for block in &image.blocks {
+        sys.load_flash(block.address as usize, &block.bytes);
     }
     sys.cpu.pc = 0;
 }
