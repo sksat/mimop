@@ -1,6 +1,7 @@
 pub mod adc;
 pub mod bus;
 pub mod cpu;
+pub mod eeprom;
 pub mod gpio;
 pub mod interrupt;
 pub mod isa_spec;

@@ -9,6 +9,7 @@ use crate::bus::{Atmega328pBus, AvrBusCtx};
 use crate::cpu::decode::{self, Decoded};
 use crate::cpu::execute::{self, ExecResult};
 use crate::cpu::state::AvrCpuState;
+use crate::eeprom::AvrEeprom;
 use crate::gpio::AvrGpio;
 use crate::interrupt;
 use crate::spi::AvrSpi;
@@ -32,6 +33,7 @@ pub struct Atmega328pSystem {
     pub adc: AvrAdc,
     pub spi: AvrSpi,
     pub twi: AvrTwi,
+    pub eeprom: AvrEeprom,
     /// Device model on the TWI/I2C bus. Defaults to an empty bus (all NACKs);
     /// tests inject a slave model via [`Atmega328pSystem::set_twi_bus`].
     twi_bus: Box<dyn TwiBusModel>,
@@ -69,6 +71,7 @@ impl Atmega328pSystem {
             adc: AvrAdc::new(),
             spi: AvrSpi::new(),
             twi: AvrTwi::new(),
+            eeprom: AvrEeprom::new(),
             twi_bus: Box::new(EmptyBus),
             current_tick: Tick(0),
             halted: false,
@@ -178,6 +181,7 @@ impl Atmega328pSystem {
                     self.adc.tick();
                     self.spi.tick();
                     self.twi.tick(self.twi_bus.as_mut());
+                    self.eeprom.tick();
                     self.usart0.tick();
                 }
 
@@ -208,6 +212,7 @@ impl Atmega328pSystem {
                     self.adc.tick();
                     self.spi.tick();
                     self.twi.tick(self.twi_bus.as_mut());
+                    self.eeprom.tick();
                     self.usart0.tick();
                 }
 
@@ -242,7 +247,8 @@ impl Atmega328pSystem {
         // Collect the highest-priority (lowest vector number) pending IRQ.
         // Each source returns (vector_number, clear_action).
         // clear_action: 0=timer0, 1=timer1, 2=timer2, 3=usart_rx (no flag to clear),
-        // 4=adc, 5=spi, 6=twi (TWINT cleared by firmware).
+        // 4=adc, 5=spi, 6=twi (TWINT cleared by firmware),
+        // 7=eeprom (no flag; level-cleared by firmware clearing EERIE or starting a write).
         let mut best_vec = u32::MAX;
         let mut best_source: u8 = 0;
         let mut best_timer_irq: Option<TimerIrq> = None;
@@ -291,6 +297,11 @@ impl Atmega328pSystem {
             best_source = 6;
             best_timer_irq = None;
         }
+        if self.eeprom.pending_irq() && crate::eeprom::EE_READY_VECT < best_vec {
+            best_vec = crate::eeprom::EE_READY_VECT;
+            best_source = 7;
+            best_timer_irq = None;
+        }
 
         if best_vec == u32::MAX {
             return;
@@ -306,6 +317,8 @@ impl Atmega328pSystem {
                     4 => self.adc.clear_irq(),
                     5 => self.spi.clear_irq(),
                     6 => { /* TWI: TWINT is cleared by firmware writing 1 to it */ }
+                    7 => { /* EEPROM EE_READY: level-triggered; firmware clears EERIE or starts a write */
+                    }
                     _ => unreachable!(),
                 }
                 self.current_tick = Tick(self.current_tick.0 + cycles as u64);
@@ -397,6 +410,13 @@ impl Atmega328pSystem {
         // sync_bus_to_peripherals().
         for addr in [0x78u32, 0x79, 0x7A, 0x7B, 0x7C, 0x7E] {
             if let Some(v) = self.adc.io_read_raw(addr) {
+                io[(addr - 0x20) as usize] = v;
+            }
+        }
+
+        // EEPROM registers: EECR(0x3F), EEDR(0x40), EEARL(0x41), EEARH(0x42).
+        for addr in [0x3Fu32, 0x40, 0x41, 0x42] {
+            if let Some(v) = self.eeprom.io_read_raw(addr) {
                 io[(addr - 0x20) as usize] = v;
             }
         }
@@ -566,6 +586,34 @@ impl Atmega328pSystem {
         for addr in [0x4Cu32, 0x4D, 0x4E] {
             if self.bus.is_io_dirty(addr) {
                 self.spi.io_write(addr, io[(addr - 0x20) as usize]);
+            }
+        }
+
+        // EEPROM: forward dirty register writes. Order EEDR/EEAR before EECR
+        // so an EECR write that starts a program cycle latches the freshly
+        // written address/data (only one I/O register is written per AVR
+        // instruction, but the ordering is kept for safety).
+        for addr in [0x40u32, 0x41, 0x42, 0x3F] {
+            if self.bus.is_io_dirty(addr) {
+                self.eeprom.io_write(addr, io[(addr - 0x20) as usize]);
+            }
+        }
+        // If the EECR write performed an EERE-driven cell read, the AVR halts
+        // the CPU for 4 system clocks while the cell is sensed. Drain that
+        // stall into virtual time and let every peripheral (including the
+        // EEPROM's own EEMPE window) tick through those cycles.
+        let ee_stall = self.eeprom.take_pending_cpu_stall_cycles() as u64;
+        if ee_stall > 0 {
+            self.current_tick = Tick(self.current_tick.0 + ee_stall);
+            for _ in 0..ee_stall {
+                self.timer0.tick();
+                self.timer1.tick();
+                self.timer2.tick();
+                self.adc.tick();
+                self.spi.tick();
+                self.twi.tick(self.twi_bus.as_mut());
+                self.eeprom.tick();
+                self.usart0.tick();
             }
         }
 
@@ -1455,5 +1503,202 @@ mod tests {
         assert_eq!(sys.cpu.pc, spin_pc, "RETI returns to the spin loop");
         // TWINT was cleared by the ISR, so no IRQ remains pending.
         assert!(!sys.twi.twint(), "TWINT cleared by ISR");
+    }
+
+    // === EEPROM system integration ===
+
+    #[test]
+    fn eeprom_write_via_bus() {
+        // Canonical avr-libc-style write sequence executed by firmware:
+        // load EEAR/EEDR via STS, arm EEMPE, then start with EEPE — all
+        // through the bus path so we exercise the full sync pipeline.
+        let mut sys = Atmega328pSystem::new();
+        sys.eeprom.set_write_cycles(20);
+
+        let mut pc = 0usize;
+        let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
+            sys.load_flash(*pc, &w.to_le_bytes());
+            *pc += 2;
+        };
+
+        // LDI R16, 0x05 ; STS EEARL(0x41), R16
+        emit(&mut sys, &mut pc, encode_ldi(16, 0x05));
+        let (w1, w2) = encode_sts(0x41, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // LDI R16, 0x00 ; STS EEARH(0x42), R16
+        emit(&mut sys, &mut pc, encode_ldi(16, 0x00));
+        let (w1, w2) = encode_sts(0x42, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // LDI R16, 0xC3 ; STS EEDR(0x40), R16
+        emit(&mut sys, &mut pc, encode_ldi(16, 0xC3));
+        let (w1, w2) = encode_sts(0x40, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // LDI R16, EEMPE ; STS EECR(0x3F), R16 (arm)
+        emit(&mut sys, &mut pc, encode_ldi(16, 1 << 2));
+        let (w1, w2) = encode_sts(0x3F, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // LDI R16, EEPE ; STS EECR(0x3F), R16 (start)
+        emit(&mut sys, &mut pc, encode_ldi(16, 1 << 1));
+        let (w1, w2) = encode_sts(0x3F, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // RJMP -1 (spin while EEPE is high)
+        emit(&mut sys, &mut pc, 0xCFFF);
+
+        // Execute the setup (10 instructions), then spin enough for the
+        // 20-cycle write to complete.
+        for _ in 0..10 {
+            sys.step_one();
+        }
+        for _ in 0..30 {
+            sys.step_one();
+        }
+
+        assert_eq!(sys.eeprom.cell(0x005), 0xC3, "cell programmed via firmware");
+        assert!(!sys.eeprom.is_busy(), "EEPE cleared after completion");
+        assert_eq!(
+            sys.bus.peek_u8(0x3F).unwrap() & (1 << 1),
+            0,
+            "EECR.EEPE reads back as 0 once write completes"
+        );
+    }
+
+    #[test]
+    fn eeprom_read_via_bus_charges_cpu_stall() {
+        // Reading the EEPROM costs 4 extra system clocks on top of the STS
+        // that wrote EERE=1 (the AVR halts the CPU while the cell is sensed).
+        let mut sys = Atmega328pSystem::new();
+        sys.eeprom.set_cell(0x012, 0x9E);
+
+        let mut pc = 0usize;
+        let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
+            sys.load_flash(*pc, &w.to_le_bytes());
+            *pc += 2;
+        };
+        // LDI R16, 0x12 ; STS EEARL, R16
+        emit(&mut sys, &mut pc, encode_ldi(16, 0x12));
+        let (w1, w2) = encode_sts(0x41, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // LDI R16, 0x00 ; STS EEARH, R16
+        emit(&mut sys, &mut pc, encode_ldi(16, 0x00));
+        let (w1, w2) = encode_sts(0x42, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // LDI R16, EERE ; STS EECR, R16
+        emit(&mut sys, &mut pc, encode_ldi(16, 1 << 0));
+        let (w1, w2) = encode_sts(0x3F, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // Setup: LDI + STS EEARL + LDI + STS EEARH = 4 instructions.
+        for _ in 0..4 {
+            sys.step_one();
+        }
+        let tick_before_eere = sys.current_tick.0;
+
+        sys.step_one(); // LDI R16, EERE (1 cycle)
+        sys.step_one(); // STS EECR — 2 cycles + 4-cycle EERE stall
+        let delta = sys.current_tick.0 - tick_before_eere;
+        assert_eq!(
+            delta,
+            1 + 2 + 4,
+            "LDI(1) + STS(2) + EERE stall(4) = 7 cycles"
+        );
+
+        // LDS R17, EEDR(0x40)
+        let (w1, w2) = encode_lds(17, 0x40);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        sys.step_one(); // LDS EEDR
+        assert_eq!(sys.cpu.r[17], 0x9E, "EEDR holds the read cell value");
+    }
+
+    #[test]
+    fn eeprom_interrupt_fires_on_write_complete() {
+        // Wire EERIE into the canonical write sequence; the EE_READY ISR
+        // (vector 22, word 0x2C) must run when EEPE drops.
+        let mut sys = Atmega328pSystem::new();
+        sys.cpu.sp = 0x08FF;
+        sys.eeprom.set_write_cycles(20);
+
+        let mut pc = 0usize;
+        let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
+            sys.load_flash(*pc, &w.to_le_bytes());
+            *pc += 2;
+        };
+        emit(&mut sys, &mut pc, 0x9478); // SEI
+        // LDI R16, 0x00 ; STS EEARL/EEARH ; LDI R16, 0xAB ; STS EEDR.
+        emit(&mut sys, &mut pc, encode_ldi(16, 0x00));
+        let (w1, w2) = encode_sts(0x41, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        let (w1, w2) = encode_sts(0x42, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        emit(&mut sys, &mut pc, encode_ldi(16, 0xAB));
+        let (w1, w2) = encode_sts(0x40, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // EEMPE arm.
+        emit(&mut sys, &mut pc, encode_ldi(16, 1 << 2));
+        let (w1, w2) = encode_sts(0x3F, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // EEPE | EERIE start.
+        emit(&mut sys, &mut pc, encode_ldi(16, (1 << 1) | (1 << 3)));
+        let (w1, w2) = encode_sts(0x3F, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        let spin_pc = pc as u32 / 2;
+        emit(&mut sys, &mut pc, 0xCFFF); // RJMP -1
+
+        // ISR: write sentinel into SRAM and clear EERIE so the level-IRQ
+        // deasserts (otherwise it would fire forever once idle).
+        let vec_word = (crate::eeprom::EE_READY_VECT * 2) as usize;
+        let vec_byte = vec_word * 2;
+        let mut vpc = vec_byte;
+        let vemit = |sys: &mut Atmega328pSystem, vpc: &mut usize, w: u16| {
+            sys.load_flash(*vpc, &w.to_le_bytes());
+            *vpc += 2;
+        };
+        vemit(&mut sys, &mut vpc, encode_ldi(20, 0xBE));
+        let (w1, w2) = encode_sts(0x0220, 20);
+        vemit(&mut sys, &mut vpc, w1);
+        vemit(&mut sys, &mut vpc, w2);
+        // Clear EERIE: LDI R21, 0 ; STS EECR, R21.
+        vemit(&mut sys, &mut vpc, encode_ldi(21, 0));
+        let (w1, w2) = encode_sts(0x3F, 21);
+        vemit(&mut sys, &mut vpc, w1);
+        vemit(&mut sys, &mut vpc, w2);
+        vemit(&mut sys, &mut vpc, 0x9518); // RETI
+
+        let mut entered = false;
+        for _ in 0..200 {
+            sys.step_one();
+            if sys.cpu.pc as usize == vec_word {
+                entered = true;
+            }
+        }
+
+        assert!(
+            entered,
+            "execution entered the EE_READY vector at word {}",
+            vec_word
+        );
+        assert_eq!(
+            sys.bus.peek_u8(0x0220),
+            Some(0xBE),
+            "EE_READY ISR ran and wrote its sentinel"
+        );
+        assert_eq!(sys.eeprom.cell(0), 0xAB, "cell was programmed");
+        assert_eq!(sys.cpu.pc, spin_pc, "RETI returns to the spin loop");
+        assert!(
+            !sys.eeprom.pending_irq(),
+            "ISR cleared EERIE → no further IRQs pending"
+        );
     }
 }
