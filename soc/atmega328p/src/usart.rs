@@ -28,15 +28,17 @@ const RXCIE0: u8 = 7; // RX Complete Interrupt Enable
 /// USART0 RX interrupt vector (0-indexed).
 pub const USART_RX_VECT: u32 = 18;
 
-/// Receive buffer capacity before a data overrun occurs.
+/// Number of unread frames the receive buffer can hold before a data overrun.
 ///
-/// The ATmega328P receiver has a two-level FIFO plus the receive shift
-/// register (datasheet §24.8): up to two complete frames can be buffered, and a
-/// third frame can be assembled in the shift register. DOR0 is set when a fourth
-/// frame would be needed (i.e. the shift register receives a new byte while the
-/// FIFO is already full). We model this as a fixed-capacity buffer of 3 bytes;
-/// a byte arriving when 3 are pending sets DOR0 and is discarded.
-const RX_FIFO_CAPACITY: usize = 3;
+/// The ATmega328P receiver has a two-level FIFO (datasheet §24.8): at most two
+/// completed frames can wait in the buffer to be read out of UDR0. The receive
+/// shift register is *not* an additional readable slot — it only assembles the
+/// frame currently on the wire. DOR0 is set when a new frame is fully received
+/// (the shift register would move into the buffer) while two unread frames are
+/// already buffered; that third frame is then lost. We model this as a
+/// fixed-capacity buffer of 2 frames: a frame completing when 2 are pending sets
+/// DOR0 and is discarded.
+const RX_FIFO_CAPACITY: usize = 2;
 
 /// One UART data frame, used to express RX error flags for an injected byte.
 ///
@@ -479,11 +481,11 @@ mod tests {
     #[test]
     fn fifo_preserves_order() {
         let mut usart = rx_enabled();
+        // Inject more bytes than the buffer holds, reading as we go so nothing
+        // overruns; verify they come out in injection order.
+        let mut out = Vec::new();
         for &b in b"abc" {
             usart.inject_rx(b);
-        }
-        let mut out = Vec::new();
-        while usart.ucsr0a & (1 << RXC0) != 0 {
             out.push(usart.io_read(0xC6).unwrap());
             usart.consume_rx();
         }
@@ -500,13 +502,40 @@ mod tests {
             usart.inject_rx(b);
         }
         assert!(usart.ucsr0a & (1 << DOR0) != 0, "DOR0 should be set");
-        // Only RX_FIFO_CAPACITY bytes are retained, in order; the last is dropped.
+        // Only RX_FIFO_CAPACITY bytes are retained, in order; the rest are dropped.
         let mut out = Vec::new();
-        for _ in 0..RX_FIFO_CAPACITY {
+        while usart.ucsr0a & (1 << RXC0) != 0 {
             out.push(usart.io_read(0xC6).unwrap());
             usart.consume_rx();
         }
-        assert_eq!(out, b"123");
+        let expected: Vec<u8> = b"1234".iter().take(RX_FIFO_CAPACITY).copied().collect();
+        assert_eq!(out, expected);
+    }
+
+    #[test]
+    fn two_unread_bytes_then_third_overruns() {
+        // ATmega328P has a two-level receive FIFO (datasheet §24.8): with two
+        // bytes unread in UDR0, a third completed frame finds the buffer full,
+        // so it is lost and DOR0 is set. Only the first two bytes are readable.
+        let mut usart = rx_enabled();
+        usart.inject_rx(b'1');
+        usart.inject_rx(b'2');
+        assert_eq!(
+            usart.ucsr0a & (1 << DOR0),
+            0,
+            "no overrun with two buffered"
+        );
+        usart.inject_rx(b'3'); // third frame: buffer full, lost
+        assert!(
+            usart.ucsr0a & (1 << DOR0) != 0,
+            "DOR0 should set when a third frame completes with two unread"
+        );
+        let mut out = Vec::new();
+        while usart.ucsr0a & (1 << RXC0) != 0 {
+            out.push(usart.io_read(0xC6).unwrap());
+            usart.consume_rx();
+        }
+        assert_eq!(out, b"12", "only two bytes readable; third is lost");
     }
 
     #[test]
@@ -530,12 +559,13 @@ mod tests {
     #[test]
     fn no_overrun_after_reading() {
         let mut usart = rx_enabled();
-        for &b in b"123" {
-            usart.inject_rx(b);
+        // Fill the buffer exactly to capacity.
+        for b in 0..RX_FIFO_CAPACITY as u8 {
+            usart.inject_rx(b'0' + b);
         }
-        // Make room by reading one.
+        // Make room by reading one, then inject one more: no overrun.
         usart.consume_rx();
-        usart.inject_rx(b'4');
+        usart.inject_rx(b'9');
         assert_eq!(usart.ucsr0a & (1 << DOR0), 0, "DOR0 should not be set");
     }
 
