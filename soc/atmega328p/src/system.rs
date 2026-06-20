@@ -178,6 +178,7 @@ impl Atmega328pSystem {
                     self.adc.tick();
                     self.spi.tick();
                     self.twi.tick(self.twi_bus.as_mut());
+                    self.usart0.tick();
                 }
 
                 // Now sync peripheral registers (including Timer0)
@@ -207,6 +208,7 @@ impl Atmega328pSystem {
                     self.adc.tick();
                     self.spi.tick();
                     self.twi.tick(self.twi_bus.as_mut());
+                    self.usart0.tick();
                 }
 
                 if self.halted {
@@ -315,9 +317,15 @@ impl Atmega328pSystem {
         }
     }
 
-    /// Inject a received byte into USART0's RX buffer.
+    /// Inject a received byte into USART0's RX buffer immediately.
     pub fn push_uart_rx(&mut self, byte: u8) {
         self.usart0.inject_rx(byte);
+    }
+
+    /// Inject a received byte that arrives after one full frame time at the
+    /// configured baud rate (advanced in virtual time by `step_one`).
+    pub fn push_uart_rx_timed(&mut self, byte: u8) {
+        self.usart0.inject_rx_after_frame(byte);
     }
 
     /// Sync GPIO/USART state into the bus I/O register space before execution.
