@@ -63,6 +63,9 @@ static MULS_CHAIN_ELF: LazyLock<Option<Vec<u8>>> =
 static MULSU_CHAIN_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "mulsu_chain"));
 
+static ADC_UART_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "adc_uart"));
+
 static ARDUINO_BLINK_HEX: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR));
 
@@ -1039,5 +1042,58 @@ fn mulsu_chain_mixed_sign() {
     // SREG.Z = 0
     assert_eq!(sys.cpu.sreg & 0x02, 0);
 
+    assert!(!sys.is_halted());
+}
+
+// ---------------------------------------------------------------------------
+// adc_uart — analogRead() + Serial.println(val, HEX) pattern
+// ---------------------------------------------------------------------------
+//
+// Real Arduino firmware almost always reads an analog input and reports it
+// over UART. This firmware exercises the integration between three
+// peripherals (ADC, USART0, and SRAM-mapped extended I/O regs) by:
+//   1. Enabling USART0 TX.
+//   2. Enabling ADC with prescaler /128 on channel 0 (REFS=0, right-adjusted).
+//   3. Looping 3 times: start a conversion, spin on ADSC, read ADCL→ADCH
+//      atomic pair, emit the 16-bit result as 4 ASCII hex digits +'\n'.
+//
+// The test injects 2.5V on a 5V reference, which yields the digital code
+// 2500 * 1024 / 5000 = 512 = 0x0200. Each iteration must emit exactly
+// "0200\n". After 3 iterations the firmware spins in an idle loop.
+//
+// Exercises (besides the obvious ADC + UART): the LDS/STS path to the
+// extended I/O space at 0x0078..0x00C6 (ADCL/ADCH/ADCSRA/ADMUX/UDR0), the
+// SBRC skip-on-clear instruction in the polling loop, and the
+// SP-write-via-STS path used by the prologue.
+
+#[test]
+fn adc_uart_reads_and_prints_hex() {
+    let elf = require_elf!(ADC_UART_ELF);
+    let mut sys = Atmega328pSystem::new();
+    sys.load_elf(elf).expect("ELF load failed");
+
+    // Inject 2.5V on a 5V reference → code = 2500 * 1024 / 5000 = 512 = 0x0200.
+    sys.adc.set_channel_voltage_mv(0, 2500, 5000);
+
+    // The first conversion takes 25 ADC clocks × 128 prescaler = 3200 system
+    // cycles; subsequent conversions take 13 × 128 = 1664 cycles. With
+    // setup + 3 iterations + per-iteration overhead, ~12 000 cycles is
+    // an upper bound. Each `step_one()` advances by one instruction
+    // (≈ 1-3 cycles), so 20 000 steps is comfortably enough.
+    for _ in 0..20_000 {
+        if sys.step_one().is_none() {
+            break;
+        }
+    }
+
+    let tx = sys.usart0.drain_tx();
+    let output = String::from_utf8_lossy(&tx);
+
+    assert_eq!(
+        tx, b"0200\n0200\n0200\n",
+        "Expected three '0200\\n' lines from ADC=0x200, got {output:?}"
+    );
+
+    // Firmware should be parked in its idle spin loop, not halted.
     assert!(!sys.is_halted());
 }
