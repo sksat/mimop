@@ -66,6 +66,9 @@ static MULSU_CHAIN_ELF: LazyLock<Option<Vec<u8>>> =
 static ADC_UART_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "adc_uart"));
 
+static TWI_SENSOR_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "twi_sensor"));
+
 static ARDUINO_BLINK_HEX: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR));
 
@@ -1095,5 +1098,60 @@ fn adc_uart_reads_and_prints_hex() {
     );
 
     // Firmware should be parked in its idle spin loop, not halted.
+    assert!(!sys.is_halted());
+}
+
+// ---------------------------------------------------------------------------
+// twi_sensor — E2E coverage for TWI master sensor read + UART hex dump
+// ---------------------------------------------------------------------------
+//
+// Drives a complete I2C master transaction against an injected MemSlave at
+// address 0x68 (the address shared by the DS3231 RTC and MPU-6050 IMU): a
+// write transaction selects register 0x00, then a read transaction reads
+// two bytes back (ACK on the first byte, NACK on the last). The firmware
+// then formats both bytes as ASCII hex (4 chars + newline) and ships them
+// out over USART0 TX, exactly mirroring the Arduino `Wire.requestFrom()`
+// / `Wire.read()` idiom.
+//
+// This is the first E2E exercise of the TWI peripheral combined with
+// USART, the bus-injection API (`set_twi_bus`), and a multi-phase
+// firmware that depends on TWINT polling discipline (START → SLA+W →
+// data → STOP → repeated transaction → SLA+R → ACK byte → NACK byte
+// → STOP). A bug in any TWI status code, TWINT handshake, or the
+// system-layer plumbing surfaces here as wrong / missing TX bytes.
+
+#[test]
+fn twi_sensor_reads_and_dumps_hex() {
+    use essiun_atmega328p::twi::MemSlave;
+
+    let elf = require_elf!(TWI_SENSOR_ELF);
+    let mut sys = Atmega328pSystem::new();
+    sys.load_elf(elf).expect("ELF load failed");
+
+    // Inject an I2C slave at 0x68 with two known bytes at register 0x00.
+    // Shorten the per-action TWI delay so the test finishes quickly.
+    sys.twi.set_action_cycles(2);
+    sys.set_twi_bus(Box::new(MemSlave::new(0x68, vec![0xAB, 0xCD])));
+
+    // The firmware has 9 polling spin-loops (3 in the write phase, 4 in
+    // the read phase) and 4 hex emits + newline + the final spin. With
+    // action_cycles=2 each TWI step completes in a few CPU cycles. Use a
+    // generous budget — execution will park in the final RJMP loop.
+    for _ in 0..5000 {
+        if sys.step_one().is_none() {
+            break;
+        }
+    }
+
+    let tx = sys.usart0.drain_tx();
+    let output = String::from_utf8_lossy(&tx);
+    assert!(
+        output.contains("ABCD\n"),
+        "expected UART output to contain \"ABCD\\n\" (hex dump of bytes 0xAB, 0xCD), got: {output:?} (tick={})",
+        sys.current_tick.0
+    );
+
+    // The CPU must not have halted — it should be parked in the final
+    // `rjmp done` spin loop.
     assert!(!sys.is_halted());
 }
