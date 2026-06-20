@@ -87,6 +87,9 @@ static WIRE_SENSOR_HEX: LazyLock<Option<Vec<u8>>> =
 static EEPROM_INT_HEX: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR, "eeprom_int"));
 
+static WDT_SAFETY_HEX: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR, "wdt_safety"));
+
 macro_rules! require_hex {
     ($hex:expr) => {
         match $hex.as_ref() {
@@ -1564,4 +1567,66 @@ fn arduino_wire_sensor_reads_and_prints() {
         sys.current_tick.0
     );
     assert!(!sys.is_halted());
+}
+
+// ---------------------------------------------------------------------------
+// arduino_wdt_safety — Arduino-flavoured analogue of wdt_recovery
+// ---------------------------------------------------------------------------
+//
+// The hand-written wdt_recovery.S firmware (above) exercises the WDT
+// safe-recovery pattern at the bare-metal level. This test runs the *Arduino*
+// version of the same idiom: a sketch that uses <avr/wdt.h>'s wdt_disable() /
+// wdt_enable(WDTO_15MS) macros and Serial.println() to emit BOOT / WDT REBOOT
+// banners. Together they pin both the manual register-banging path AND the
+// macro-driven path real Arduino users actually write, so a regression in the
+// WDT timed-sequence or in MCUSR latching is caught regardless of how the
+// firmware was authored.
+//
+// The sketch itself documents two real-world gotchas it has to work around:
+//   1. The Arduino core's .init3 wdt_disable+MCUSR clear destroys the reset
+//      cause before setup() runs, so we must mirror MCUSR from our own .init3
+//      hook (the canonical avr-libc `get_mcusr` recipe) into a .noinit var.
+//   2. HardwareSerial::flush() spins until USART_UDRE drains the SW ring
+//      buffer, which the emulator does not currently model. We avoid flush()
+//      and rely on the emulator transmitting each byte fast enough that every
+//      print falls into the buffer-empty fast path.
+#[test]
+fn arduino_wdt_safety_reset_loop() {
+    let hex = require_hex!(WDT_SAFETY_HEX);
+    let mut sys = Atmega328pSystem::new();
+    // Shrink every WDT prescaler bucket so multiple reset cycles fit in the
+    // step budget below. The timeout must be larger than the Arduino runtime
+    // preamble — main → init() (Timer0/USART setup, .data copy, …) → setup() —
+    // because after a WDT reset the hardware leaves the dog armed with
+    // WDP[3:0]=0 until the firmware re-runs its disable preamble. Too short a
+    // timeout therefore traps the chip in the bootloader before any banner
+    // can be printed. ~30k cycles gives the preamble headroom while still
+    // allowing >50 reset cycles per million steps.
+    for i in 0..16 {
+        sys.wdt.set_timeout_cycles(i, 200_000);
+    }
+    load_hex(&mut sys, hex);
+
+    // Arduino's runtime preamble (Timer0 init, USART setup, .data copy, ...)
+    // is much larger than the bare-metal wdt_recovery firmware, so allow a
+    // generous step budget — we need cold-boot + at least two reboots.
+    for _ in 0..2_000_000 {
+        if sys.step_one().is_none() {
+            break;
+        }
+    }
+
+    let tx = sys.usart0.drain_tx();
+    let output = String::from_utf8_lossy(&tx);
+
+    assert!(
+        output.starts_with("BOOT"),
+        "expected cold-boot banner first, got: {output:?}"
+    );
+    let reboots = output.matches("WDT REBOOT").count();
+    assert!(
+        reboots >= 2,
+        "expected >= 2 'WDT REBOOT' lines (proves repeated WDT reset \
+         recovery via avr-libc macros), got {reboots} in: {output:?}"
+    );
 }
