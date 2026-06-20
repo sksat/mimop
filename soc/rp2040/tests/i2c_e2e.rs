@@ -194,3 +194,62 @@ fn i2c_apb_atomic_alias_write() {
         "SET alias must OR into IC_TX_TL via the CPU bus"
     );
 }
+
+#[test]
+fn i2c_combined_reg_read_preserves_command_order_via_bus() {
+    // Typical I2C register-read: the firmware writes the register address, then
+    // issues a repeated-start read, then a trailing write. The single ordered
+    // hardware TX FIFO must surface these to the device model in program order:
+    // the address write is drained first, the read is serviced second (and
+    // cannot overtake the write), and the trailing write comes last.
+    const CMD_READ: u32 = 1 << 8;
+    const CMD_RESTART: u32 = 1 << 10;
+
+    let mut sys = Rp2040System::new();
+    sys.periph.i2c0.write(IC_ENABLE, 1);
+
+    // Program: three STR R0..R2 to IC_DATA_CMD, queuing addr-write, read, write.
+    //   STR R0, [R4, #0x10]   ; write register address (0xA0)
+    //   STR R1, [R4, #0x10]   ; repeated-start read command
+    //   STR R2, [R4, #0x10]   ; trailing write (0xB7)
+    //   B .
+    #[rustfmt::skip]
+    let code: &[u16] = &[
+        0x6120, // STR R0, [R4, #0x10]
+        0x6121, // STR R1, [R4, #0x10]
+        0x6122, // STR R2, [R4, #0x10]
+        0xE7FE, // B .
+    ];
+    load(&mut sys, 0x20000000, code);
+    sys.core0.cpu.r[0] = 0xA0; // write register address
+    sys.core0.cpu.r[1] = CMD_READ | CMD_RESTART; // repeated-start read
+    sys.core0.cpu.r[2] = 0xB7; // trailing write
+    sys.core0.cpu.r[4] = I2C0_BASE;
+    step_n(&mut sys, 3);
+
+    assert_eq!(sys.periph.i2c0.read(IC_TXFLR), 3, "three queued commands");
+    assert_eq!(sys.periph.i2c0.pending_reads(), 1);
+
+    // Device model drains: only the leading address write is delivered first.
+    let first = sys.periph.i2c0.drain_tx();
+    assert_eq!(
+        first.iter().map(|t| t.data).collect::<Vec<_>>(),
+        vec![0xA0],
+        "address write must be delivered before the read"
+    );
+
+    // The read is now at the head and must be serviced before the trailing
+    // write becomes drainable (order preservation).
+    assert!(
+        sys.periph.i2c0.service_read(0x42),
+        "head read serviced after the write"
+    );
+    assert_eq!(sys.periph.i2c0.read(IC_RXFLR), 1);
+
+    let rest = sys.periph.i2c0.drain_tx();
+    assert_eq!(
+        rest.iter().map(|t| t.data).collect::<Vec<_>>(),
+        vec![0xB7],
+        "trailing write must be delivered last, after the read"
+    );
+}

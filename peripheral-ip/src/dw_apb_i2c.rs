@@ -156,11 +156,13 @@ const COMP_VERSION: u32 = 0x3230_312A; // "2.01*"
 const COMP_TYPE: u32 = 0x4457_0140; // "DW" + 0x0140
 
 /// A pending read request queued via IC_DATA_CMD with CMD=read. The model
-/// resolves it against an injectable response source (see [`I2c::service`]).
+/// resolves it against an injectable response source (see [`I2c::service_read`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ReadRequest {
-    restart: bool,
-    stop: bool,
+pub struct ReadRequest {
+    /// Issue a RESTART before this read.
+    pub restart: bool,
+    /// Issue a STOP after this read.
+    pub stop: bool,
 }
 
 /// A queued TX byte (write command) carrying its STOP/RESTART flags.
@@ -174,13 +176,26 @@ pub struct TxByte {
     pub stop: bool,
 }
 
+/// A single IC_DATA_CMD entry in the (ordered) TX command FIFO. DW_apb_i2c has
+/// one hardware TX FIFO that mixes write and read commands; preserving their
+/// program order is required so that combined transfers (e.g. write register
+/// address, repeated-start read) reach the device model in the correct order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cmd {
+    /// Write command: transmit `data` with the given STOP/RESTART flags.
+    Write(TxByte),
+    /// Read command: pull one byte into the RX FIFO when serviced.
+    Read(ReadRequest),
+}
+
 /// Synopsys DW_apb_i2c register-level model (master operation).
 #[derive(Debug, Clone)]
 pub struct I2c {
-    /// TX command FIFO (write data with STOP/RESTART flags).
-    tx_fifo: VecDeque<TxByte>,
-    /// Pending read requests queued via IC_DATA_CMD CMD=read.
-    rd_fifo: VecDeque<ReadRequest>,
+    /// Ordered TX command FIFO: a single hardware FIFO mixing write and read
+    /// commands. Program order is preserved so combined transactions (write
+    /// register address -> repeated-start read) reach the device model and
+    /// scheduler in the order the firmware issued them.
+    tx_fifo: VecDeque<Cmd>,
     /// RX data FIFO (resolved read responses).
     rx_fifo: VecDeque<u8>,
     con: u32,
@@ -210,7 +225,6 @@ impl Default for I2c {
     fn default() -> Self {
         Self {
             tx_fifo: VecDeque::new(),
-            rd_fifo: VecDeque::new(),
             rx_fifo: VecDeque::new(),
             con: CON_RESET,
             tar: 0,
@@ -276,7 +290,7 @@ impl I2c {
     /// Number of entries occupying the TX FIFO (write + read commands both
     /// consume a TX FIFO slot in real hardware).
     pub fn tx_level(&self) -> usize {
-        self.tx_fifo.len() + self.rd_fifo.len()
+        self.tx_fifo.len()
     }
 
     /// Number of entries in the RX FIFO.
@@ -310,18 +324,27 @@ impl I2c {
     /// follow the FIFO occupancy; the rest are latched in `raw_latched`.
     fn dynamic_raw(&self) -> u32 {
         let mut raw = self.raw_latched;
-        // RX_FULL: RX FIFO level > RX_TL (DW_apb_i2c: asserts when level
-        // exceeds the threshold, i.e. >= RX_TL + 1).
-        if self.rx_fifo.len() > self.rx_tl as usize {
-            raw |= INT_RX_FULL;
+        // The dynamic FIFO-level interrupts (RX_FULL / TX_EMPTY) are only
+        // generated while the block is enabled. When IC_ENABLE.ENABLE=0 the
+        // FIFOs are flushed and the master FSM is idle, so an unused/disabled
+        // I2C block must not raise a spurious TX_EMPTY (or RX_FULL) interrupt
+        // (DW_apb_i2c: these statuses track the active FIFO controller).
+        if self.is_enabled() {
+            // RX_FULL: RX FIFO level > RX_TL (DW_apb_i2c: asserts when level
+            // exceeds the threshold, i.e. >= RX_TL + 1).
+            if self.rx_fifo.len() > self.rx_tl as usize {
+                raw |= INT_RX_FULL;
+            } else {
+                raw &= !INT_RX_FULL;
+            }
+            // TX_EMPTY: TX FIFO level <= TX_TL.
+            if self.tx_level() <= self.tx_tl as usize {
+                raw |= INT_TX_EMPTY;
+            } else {
+                raw &= !INT_TX_EMPTY;
+            }
         } else {
-            raw &= !INT_RX_FULL;
-        }
-        // TX_EMPTY: TX FIFO level <= TX_TL.
-        if self.tx_level() <= self.tx_tl as usize {
-            raw |= INT_TX_EMPTY;
-        } else {
-            raw &= !INT_TX_EMPTY;
+            raw &= !(INT_RX_FULL | INT_TX_EMPTY);
         }
         raw & INT_ALL_MASK
     }
@@ -515,7 +538,6 @@ impl I2c {
                 // Disabling aborts and flushes the FIFOs (DW_apb_i2c behavior).
                 if !self.is_enabled() {
                     self.tx_fifo.clear();
-                    self.rd_fifo.clear();
                     self.rx_fifo.clear();
                 }
             }
@@ -541,14 +563,17 @@ impl I2c {
         self.activity = true;
         let restart = value & CMD_RESTART != 0;
         let stop = value & CMD_STOP != 0;
+        // Push onto the single ordered command FIFO so write/read program order
+        // is preserved (a read never overtakes a preceding write).
         if value & CMD_READ != 0 {
-            self.rd_fifo.push_back(ReadRequest { restart, stop });
+            self.tx_fifo
+                .push_back(Cmd::Read(ReadRequest { restart, stop }));
         } else {
-            self.tx_fifo.push_back(TxByte {
+            self.tx_fifo.push_back(Cmd::Write(TxByte {
                 data: (value & CMD_DAT_MASK) as u8,
                 restart,
                 stop,
-            });
+            }));
         }
     }
 
@@ -576,19 +601,37 @@ impl I2c {
 
     // --- Host / test I/O (transfer model) ---
 
-    /// Drain all queued TX (write) bytes, delivering them to an external device
-    /// model. Read commands are left in the read queue for [`I2c::service`].
-    pub fn drain_tx(&mut self) -> Vec<TxByte> {
-        self.tx_fifo.drain(..).collect()
+    /// Peek the command at the head of the ordered TX FIFO without consuming it.
+    pub fn peek_cmd(&self) -> Option<Cmd> {
+        self.tx_fifo.front().copied()
     }
 
-    /// Service one outstanding read request by supplying a response byte from a
-    /// device model: pops one read request and pushes `byte` into the RX FIFO.
-    /// Returns `true` if a request was serviced. Latches RX_OVER on RX overflow.
+    /// Drain the leading run of write (TX) commands, delivering them to an
+    /// external device model in order. Draining stops at the first read command
+    /// so that a read never overtakes a write that the firmware queued after it
+    /// (single ordered hardware TX FIFO). A pending read at the head must be
+    /// resolved via [`I2c::service_read`] before the writes behind it become
+    /// drainable.
+    pub fn drain_tx(&mut self) -> Vec<TxByte> {
+        let mut out = Vec::new();
+        while let Some(Cmd::Write(_)) = self.tx_fifo.front() {
+            if let Some(Cmd::Write(b)) = self.tx_fifo.pop_front() {
+                out.push(b);
+            }
+        }
+        out
+    }
+
+    /// Service the read command at the head of the ordered TX FIFO by supplying
+    /// a response byte from a device model: pops the head read and pushes `byte`
+    /// into the RX FIFO. Returns `true` if a read was serviced. Returns `false`
+    /// if the queue is empty or its head is still a write command (which must be
+    /// drained first to preserve order). Latches RX_OVER on RX overflow.
     pub fn service_read(&mut self, byte: u8) -> bool {
-        if self.rd_fifo.pop_front().is_none() {
+        if !matches!(self.tx_fifo.front(), Some(Cmd::Read(_))) {
             return false;
         }
+        self.tx_fifo.pop_front();
         if self.rx_fifo.len() < FIFO_DEPTH {
             self.rx_fifo.push_back(byte);
         } else {
@@ -597,9 +640,12 @@ impl I2c {
         true
     }
 
-    /// Number of outstanding (unserviced) read requests.
+    /// Number of outstanding (unserviced) read commands anywhere in the TX FIFO.
     pub fn pending_reads(&self) -> usize {
-        self.rd_fifo.len()
+        self.tx_fifo
+            .iter()
+            .filter(|c| matches!(c, Cmd::Read(_)))
+            .count()
     }
 
     /// Inject a byte directly into the RX FIFO (replay / device response).
@@ -618,7 +664,6 @@ impl I2c {
         self.tx_abrt_source = source;
         self.raw_latched |= INT_TX_ABRT;
         self.tx_fifo.clear();
-        self.rd_fifo.clear();
     }
 
     /// Latch STOP_DET (transfer completed). Used by the SoC scheduler when a
@@ -749,6 +794,96 @@ mod tests {
         assert_eq!(i2c.read_data_cmd(), 0xDE);
         assert_eq!(i2c.read_data_cmd(), 0xAD);
         assert!(!i2c.rx_available());
+    }
+
+    #[test]
+    fn mixed_write_read_preserves_command_order() {
+        // Combined register-read sequence: write(addr) -> repeated-start read.
+        // The single ordered TX FIFO must deliver the address write to the
+        // device model BEFORE the read is serviced; a later write must not be
+        // returned ahead of the intervening read.
+        let mut i2c = I2c::new();
+        enable(&mut i2c);
+        i2c.write(IC_DATA_CMD, 0xA0); // write register address
+        i2c.write(IC_DATA_CMD, CMD_READ | CMD_RESTART); // repeated-start read
+        i2c.write(IC_DATA_CMD, 0xB7); // trailing write (must come after the read)
+        assert_eq!(i2c.tx_level(), 3, "all three commands occupy one FIFO");
+        assert_eq!(i2c.pending_reads(), 1);
+
+        // A read must not overtake the leading write: drain only delivers the
+        // address byte, stopping at the read at the head.
+        let first = i2c.drain_tx();
+        assert_eq!(first.len(), 1, "only the leading write drains");
+        assert_eq!(first[0].data, 0xA0, "address write delivered first");
+
+        // The read sits at the head now; servicing it consumes it in order.
+        assert!(i2c.peek_cmd().is_some());
+        assert!(matches!(i2c.peek_cmd(), Some(Cmd::Read(_))));
+        assert!(i2c.service_read(0x42), "head read serviced");
+        assert_eq!(i2c.rx_level(), 1);
+        assert_eq!(i2c.read_data_cmd(), 0x42);
+
+        // Only after the read is consumed does the trailing write become
+        // drainable -- order is preserved.
+        let rest = i2c.drain_tx();
+        assert_eq!(rest.len(), 1);
+        assert_eq!(rest[0].data, 0xB7, "trailing write delivered last");
+        assert_eq!(i2c.tx_level(), 0);
+    }
+
+    #[test]
+    fn service_read_blocked_while_write_at_head() {
+        // A read cannot be serviced while a write precedes it in the FIFO: the
+        // write must drain first. This keeps the device model from injecting a
+        // read response before the preceding write has been delivered.
+        let mut i2c = I2c::new();
+        enable(&mut i2c);
+        i2c.write(IC_DATA_CMD, 0x11); // write at head
+        i2c.write(IC_DATA_CMD, CMD_READ); // read behind it
+        assert_eq!(i2c.pending_reads(), 1);
+        assert!(
+            !i2c.service_read(0x99),
+            "read must not be serviced before the leading write drains"
+        );
+        assert_eq!(i2c.rx_level(), 0, "no RX byte injected out of order");
+        // Drain the write, then the read becomes serviceable.
+        let w = i2c.drain_tx();
+        assert_eq!(w[0].data, 0x11);
+        assert!(i2c.service_read(0x99));
+        assert_eq!(i2c.read_data_cmd(), 0x99);
+    }
+
+    #[test]
+    fn tx_empty_suppressed_while_disabled() {
+        // IC_ENABLE=0: the dynamic TX_EMPTY (and RX_FULL) interrupt must not
+        // assert, so an unused I2C block raises no spurious interrupt.
+        let mut i2c = I2c::new();
+        assert!(!i2c.is_enabled());
+        assert_eq!(
+            i2c.raw_intr_stat() & INT_TX_EMPTY,
+            0,
+            "disabled block must not assert TX_EMPTY despite empty FIFO"
+        );
+        assert!(
+            !i2c.has_pending_interrupt(),
+            "disabled block has no pending interrupt"
+        );
+        // Enabling makes TX_EMPTY visible for the empty FIFO.
+        enable(&mut i2c);
+        assert!(
+            i2c.raw_intr_stat() & INT_TX_EMPTY != 0,
+            "enabled empty FIFO -> TX_EMPTY"
+        );
+        // RX_FULL is likewise suppressed while disabled.
+        i2c.inject_rx(0x01);
+        i2c.write(IC_RX_TL, 0);
+        assert!(i2c.raw_intr_stat() & INT_RX_FULL != 0, "enabled -> RX_FULL");
+        i2c.write(IC_ENABLE, 0);
+        assert_eq!(
+            i2c.raw_intr_stat() & INT_RX_FULL,
+            0,
+            "disabled -> RX_FULL suppressed"
+        );
     }
 
     #[test]

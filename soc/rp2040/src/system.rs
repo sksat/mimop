@@ -741,20 +741,35 @@ impl Rp2040System {
         if self.periph.spi1.rx_dma_enabled() && self.periph.spi1.rx_available() {
             dreq |= 1 << 19;
         }
-        // I2C DREQ lines are gated by IC_DMA_CR (TDMAE/RDMAE): DW_apb_i2c only
-        // drives the DREQ when the corresponding DMA enable bit is set
-        // (RP2040 Datasheet §2.5.3.1, DREQ table: I2C0_TX=32, I2C0_RX=33,
-        // I2C1_TX=34, I2C1_RX=35).
-        if self.periph.i2c0.tx_dma_enabled() && self.periph.i2c0.tx_space_available() {
+        // I2C DREQ lines are gated by IC_DMA_CR (TDMAE/RDMAE) AND IC_ENABLE:
+        // DW_apb_i2c only drives the DREQ when the corresponding DMA enable bit
+        // is set and the block is enabled. A disabled block holds its TX FIFO
+        // flushed/empty, so without the enable gate it would immediately assert
+        // TX DREQ and let DMA push IC_DATA_CMD writes that write_data_cmd() then
+        // drops. (RP2040 Datasheet §2.5.3.1, DREQ table: I2C0_TX=32, I2C0_RX=33,
+        // I2C1_TX=34, I2C1_RX=35.)
+        if self.periph.i2c0.is_enabled()
+            && self.periph.i2c0.tx_dma_enabled()
+            && self.periph.i2c0.tx_space_available()
+        {
             dreq |= 1 << 32;
         }
-        if self.periph.i2c0.rx_dma_enabled() && self.periph.i2c0.rx_available() {
+        if self.periph.i2c0.is_enabled()
+            && self.periph.i2c0.rx_dma_enabled()
+            && self.periph.i2c0.rx_available()
+        {
             dreq |= 1 << 33;
         }
-        if self.periph.i2c1.tx_dma_enabled() && self.periph.i2c1.tx_space_available() {
+        if self.periph.i2c1.is_enabled()
+            && self.periph.i2c1.tx_dma_enabled()
+            && self.periph.i2c1.tx_space_available()
+        {
             dreq |= 1 << 34;
         }
-        if self.periph.i2c1.rx_dma_enabled() && self.periph.i2c1.rx_available() {
+        if self.periph.i2c1.is_enabled()
+            && self.periph.i2c1.rx_dma_enabled()
+            && self.periph.i2c1.rx_available()
+        {
             dreq |= 1 << 35;
         }
         // UART0 TX (bit 20) — ready when FIFO has space
@@ -3910,6 +3925,91 @@ mod tests {
             dreq & SPI1_TX,
             0,
             "SPI1 TX DREQ must stay gated without TXDMAE"
+        );
+    }
+
+    /// I2C TX DREQ must additionally be gated by IC_ENABLE: setting TDMAE while
+    /// the block is disabled must not assert TX DREQ (otherwise DMA would push
+    /// IC_DATA_CMD writes that write_data_cmd() drops). Enabling the block lets
+    /// the FIFO condition drive the DREQ.
+    #[test]
+    fn i2c_tx_dreq_gated_by_ic_enable() {
+        const I2C0_TX: u64 = 1 << 32;
+        const I2C0_RX: u64 = 1 << 33;
+        // IC_DMA_CR (0x88) bits: RDMAE=bit0, TDMAE=bit1. IC_ENABLE (0x6c).
+        const IC_DMA_CR: u32 = 0x88;
+        const IC_ENABLE: u32 = 0x6c;
+        const RDMAE: u32 = 1 << 0;
+        const TDMAE: u32 = 1 << 1;
+
+        let mut sys = Rp2040System::new();
+        // Disabled block, but enable TX/RX DMA: empty TX FIFO has space, so
+        // without the enable gate TX DREQ would assert. Inject RX too.
+        sys.periph.i2c0.write(IC_DMA_CR, TDMAE | RDMAE);
+        sys.periph.i2c0.inject_rx(0xAB);
+        assert!(!sys.periph.i2c0.is_enabled());
+        assert!(sys.periph.i2c0.tx_space_available());
+        assert!(sys.periph.i2c0.rx_available());
+        let dreq = sys.assemble_dreq();
+        assert_eq!(
+            dreq & I2C0_TX,
+            0,
+            "I2C0 TX DREQ must stay gated while IC_ENABLE=0"
+        );
+        assert_eq!(
+            dreq & I2C0_RX,
+            0,
+            "I2C0 RX DREQ must stay gated while IC_ENABLE=0"
+        );
+
+        // Enable the block: FIFO conditions now drive both DREQ lines. (Enable
+        // flushes the FIFOs, so re-inject RX after enabling.)
+        sys.periph.i2c0.write(IC_ENABLE, 1);
+        sys.periph.i2c0.inject_rx(0xCD);
+        let dreq = sys.assemble_dreq();
+        assert_eq!(
+            dreq & I2C0_TX,
+            I2C0_TX,
+            "enabled + TDMAE + TX space -> TX DREQ"
+        );
+        assert_eq!(
+            dreq & I2C0_RX,
+            I2C0_RX,
+            "enabled + RDMAE + RX data -> RX DREQ"
+        );
+    }
+
+    /// settle_i2c_irqs must not pend an I2C IRQ for a disabled block: the
+    /// dynamic TX_EMPTY is suppressed while IC_ENABLE=0, so a reset (disabled)
+    /// I2C block produces no spurious NVIC IRQ 23/24 on the first system step.
+    #[test]
+    fn i2c_disabled_does_not_pend_spurious_irq() {
+        let mut sys = Rp2040System::new();
+        // Both blocks come up disabled at reset with INTR_MASK=0x8FF (TX_EMPTY
+        // enabled) and empty FIFOs.
+        assert!(!sys.periph.i2c0.is_enabled());
+        assert!(!sys.periph.i2c1.is_enabled());
+        sys.settle_i2c_irqs();
+        assert_eq!(
+            sys.core0.nvic.pending() & (1 << 23),
+            0,
+            "disabled I2C0 must not pend NVIC IRQ 23"
+        );
+        assert_eq!(
+            sys.core0.nvic.pending() & (1 << 24),
+            0,
+            "disabled I2C1 must not pend NVIC IRQ 24"
+        );
+
+        // Enabling I2C0 makes TX_EMPTY visible (empty FIFO <= TX_TL) and the
+        // settle propagates IRQ 23.
+        sys.periph.i2c0.write(0x6c, 1); // IC_ENABLE
+        assert!(sys.periph.i2c0.has_pending_interrupt());
+        sys.settle_i2c_irqs();
+        assert_ne!(
+            sys.core0.nvic.pending() & (1 << 23),
+            0,
+            "enabled I2C0 with TX_EMPTY must pend NVIC IRQ 23"
         );
     }
 }
