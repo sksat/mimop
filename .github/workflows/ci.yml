@@ -29,6 +29,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi gdb-multiarch binutils-avr
       - name: Install thumbv6m-none-eabi target (for RTT/defmt test firmware)
         run: rustup target add thumbv6m-none-eabi
+      - name: Install uv (for PlatformIO-driven Arduino firmware tests)
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: latest
+      - name: Sync PlatformIO env (warm uv cache before tests)
+        run: uv sync --project soc/atmega328p/tests/firmware-pio
       - name: Install probe-rs (for BMP E2E tests)
         uses: taiki-e/install-action@v2.52.5
         with:

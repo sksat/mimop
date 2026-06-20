@@ -76,7 +76,7 @@ static WDT_RECOVERY_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "wdt_recovery"));
 
 static ARDUINO_BLINK_HEX: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR));
+    LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR, "blink"));
 
 macro_rules! require_hex {
     ($hex:expr) => {

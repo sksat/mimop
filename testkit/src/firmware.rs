@@ -355,11 +355,15 @@ pub fn build_avr_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
 /// Build an Arduino (PlatformIO) firmware, returning the .hex file contents.
 /// Returns `None` if `uv` is not available or the build fails.
 ///
-/// `manifest_dir`: the calling crate's CARGO_MANIFEST_DIR.
+/// `manifest_dir`: the calling crate's `CARGO_MANIFEST_DIR`.
+/// `env_name`: the PlatformIO env to build (matches a `[env:<env_name>]`
+///   section in `platformio.ini`, by convention the sketch file stem —
+///   e.g. `"blink"` for `src/blink.cpp`).
+///
 /// The PlatformIO project lives at `{manifest_dir}/tests/firmware-pio/`.
-/// PlatformIO version is pinned in `pyproject.toml`; `uv run pio run` handles
-/// venv creation and dependency installation automatically.
-pub fn build_pio_hex(manifest_dir: &str) -> Option<Vec<u8>> {
+/// PlatformIO version is pinned in `pyproject.toml`; `uv run pio run -e <env>`
+/// handles venv creation and dependency installation automatically.
+pub fn build_pio_hex(manifest_dir: &str, env_name: &str) -> Option<Vec<u8>> {
     let dir = Path::new(manifest_dir).join("tests/firmware-pio");
     if !dir.join("platformio.ini").exists() {
         return None;
@@ -370,20 +374,20 @@ pub fn build_pio_hex(manifest_dir: &str) -> Option<Vec<u8>> {
     }
 
     let output = Command::new("uv")
-        .args(["run", "pio", "run"])
+        .args(["run", "pio", "run", "-e", env_name])
         .current_dir(&dir)
         .output()
         .expect("failed to run uv");
 
     if !output.status.success() {
         eprintln!(
-            "PlatformIO build failed (treating as unavailable):\n{}",
+            "PlatformIO build failed for env '{env_name}' (treating as unavailable):\n{}",
             String::from_utf8_lossy(&output.stderr)
         );
         return None;
     }
 
-    let hex_path = dir.join(".pio/build/uno/firmware.hex");
+    let hex_path = dir.join(format!(".pio/build/{env_name}/firmware.hex"));
     Some(std::fs::read(&hex_path).expect("failed to read PlatformIO firmware.hex"))
 }
 
