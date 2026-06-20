@@ -25,13 +25,16 @@
 //! - INTF   (0x1C): interrupt force
 //! - INTS   (0x20): interrupt status after masking
 //!
-//! Known limitations:
-//! - DIV.FRAC (fractional clock divider, DIV[7:0]) is stored but NOT honored
-//!   for free-running pacing: only the integer part DIV.INT paces conversions
-//!   (see [`Adc::sample_interval_ticks`]). On real hardware FRAC dithers the
-//!   sample interval so the effective rate is `clk_adc / (INT + FRAC/256 + 1)`;
-//!   here the period is computed from INT alone. This is out of scope for the
-//!   current phase and is deferred until sub-cycle ADC pacing is needed.
+//! Notes:
+//! - DIV.FRAC (fractional clock divider, DIV[7:0]) is honored via dithering: a
+//!   fractional accumulator advances by FRAC each scheduled sample, and once it
+//!   reaches 256 an extra ADC clock cycle is inserted. The long-run average
+//!   sample period is therefore `(INT + FRAC/256 + 1)` ADC clock cycles, as on
+//!   real hardware. The instantaneous period varies by ±1 ADC cycle around
+//!   that average.
+//! - The minimum sample period is one conversion (CYCLES_PER_CONV = 96 ADC
+//!   cycles): if `(INT + FRAC/256 + 1)` is smaller than 96, the model paces at
+//!   96 cycles (the converter cannot be over-run).
 
 use essiun_core::time::Tick;
 
@@ -136,6 +139,16 @@ pub struct Adc {
     // --- DIV (free-running pacing) ---
     div_int: u16,
     div_frac: u8,
+    /// Fractional-cycle accumulator for DIV.FRAC dithering. Carries 0..255
+    /// 1/256-cycle units; when it reaches 256, one extra ADC clock cycle is
+    /// added to the next sample interval and 256 is subtracted, so the long-run
+    /// average period is `(INT + FRAC/256 + 1)` cycles.
+    div_frac_acc: u16,
+    /// Sub-tick phase accumulator for converting ADC cycles to sys-clock ticks
+    /// without drift. Holds the remainder of `period_cycles * SYS_CLK_HZ`
+    /// modulo ADC_CLK_HZ across calls, so the cumulative interval matches
+    /// the exact rational mapping `cycles * SYS_CLK_HZ / ADC_CLK_HZ`.
+    tick_phase_acc: u32,
 
     // --- interrupts ---
     inte: u32,
@@ -185,6 +198,8 @@ impl Adc {
             fifo_len: 0,
             div_int: 0,
             div_frac: 0,
+            div_frac_acc: 0,
+            tick_phase_acc: 0,
             inte: 0,
             intf: 0,
             conv_due: None,
@@ -262,9 +277,10 @@ impl Adc {
         self.advance_rrobin();
 
         // Free-running: schedule the next conversion. DIV pacing is applied
-        // via `sample_interval_ticks` (min = one conversion time).
+        // via `next_sample_interval_ticks` (min = one conversion time, FRAC
+        // dithering applied here).
         if self.running && self.en {
-            let interval = self.sample_interval_ticks();
+            let interval = self.next_sample_interval_ticks();
             self.conv_due = Some(Tick(now.0 + interval));
             self.ready = false;
         } else {
@@ -272,21 +288,52 @@ impl Adc {
         }
     }
 
-    /// Free-running sample interval in ticks, from DIV.
-    ///
-    /// Limitation: only the integer divider DIV.INT is honored. DIV.FRAC is
-    /// stored by [`Adc::write_div`] but not applied here, so the period is
-    /// `(INT + 1)` ADC clock cycles rather than the datasheet's fractional
-    /// `(INT + FRAC/256 + 1)`. See the module-level "Known limitations" note.
-    fn sample_interval_ticks(&self) -> u64 {
-        // DIV.INT == 0 means back-to-back conversions (one conversion time).
-        if self.div_int == 0 {
+    /// Free-running sample interval (in ticks) for the *next* sample, advancing
+    /// both the FRAC accumulator and a sys-clock phase accumulator so the
+    /// long-run average exactly matches `(INT + FRAC/256 + 1)` ADC clock
+    /// cycles. Instantaneous period is either `(INT + 1)` or `(INT + 2)`
+    /// cycles (cycle-quantum dither), with an additional ±1 tick of
+    /// sys-clock rounding spread across calls. Floors at one conversion
+    /// (96 ADC cycles) to keep the converter from being over-run.
+    fn next_sample_interval_ticks(&mut self) -> u64 {
+        // INT=0 && FRAC=0: back-to-back conversions (one conversion time).
+        if self.div_int == 0 && self.div_frac == 0 {
             return TICKS_PER_CONV;
         }
-        // Sample period = (INT + 1) ADC clock cycles (FRAC ignored, see above),
-        // but never shorter than one conversion (96 cycles). Datasheet: with
-        // DIV the ADC starts a new conversion every (INT.FRAC + 1) cycles.
-        let period_cycles = (self.div_int as u64 + 1).max(CYCLES_PER_CONV);
+        // FRAC dither: each call adds FRAC/256 cycle on average.
+        let extra = if self.div_frac != 0 {
+            self.div_frac_acc += self.div_frac as u16;
+            if self.div_frac_acc >= 256 {
+                self.div_frac_acc -= 256;
+                1
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        // Sample period = (INT + 1) + FRAC dither, floored at one conversion.
+        let base_cycles = self.div_int as u64 + 1 + extra;
+        let period_cycles = base_cycles.max(CYCLES_PER_CONV);
+        // Cycles -> ticks with sub-tick precision retained across calls so
+        // long-run drift is zero. ticks = period_cycles * SYS_CLK_HZ /
+        // ADC_CLK_HZ, with the remainder folded into `tick_phase_acc`.
+        let numer = period_cycles * SYS_CLK_HZ + self.tick_phase_acc as u64;
+        self.tick_phase_acc = (numer % ADC_CLK_HZ) as u32;
+        numer / ADC_CLK_HZ
+    }
+
+    /// Non-mutating peek of the next sample interval (no FRAC accumulator
+    /// advance). Used by tests and any read-only inspection. Reports the
+    /// *current* base interval assuming no dither carry — actual periods may
+    /// differ by ±1 ADC cycle. Floors at one conversion.
+    #[cfg(test)]
+    fn sample_interval_ticks_peek(&self) -> u64 {
+        if self.div_int == 0 && self.div_frac == 0 {
+            return TICKS_PER_CONV;
+        }
+        let base_cycles = self.div_int as u64 + 1;
+        let period_cycles = base_cycles.max(CYCLES_PER_CONV);
         period_cycles * SYS_CLK_HZ / ADC_CLK_HZ
     }
 
@@ -545,11 +592,15 @@ impl Adc {
     }
 
     fn write_div(&mut self, value: u32) {
-        // FRAC is stored for register read-back only; it is NOT applied to the
-        // free-running sample interval (integer INT pacing only). See the
-        // module-level "Known limitations" note and `sample_interval_ticks`.
+        // Both INT and FRAC are honored; FRAC dithers the per-sample interval
+        // by ±1 ADC clock cycle so the long-run average matches the datasheet
+        // formula `(INT + FRAC/256 + 1)` cycles. See the module-level note and
+        // `next_sample_interval_ticks`. Writing DIV resets the FRAC accumulator
+        // so a fresh `INT.FRAC` setting starts from a clean phase.
         self.div_frac = (value & 0xFF) as u8;
         self.div_int = ((value >> 8) & 0xFFFF) as u16;
+        self.div_frac_acc = 0;
+        self.tick_phase_acc = 0;
     }
 
     /// Whether the ADC FIFO is currently requesting DMA (DREQ).
@@ -722,7 +773,7 @@ mod tests {
         // 960 cycles / 48MHz = 20 us = 2500 ticks.
         adc.write(Tick(0), 0x10, 959 << 8);
         adc.write(Tick(0), 0x00, CS_EN | CS_START_MANY);
-        let interval = adc.sample_interval_ticks();
+        let interval = adc.sample_interval_ticks_peek();
         assert_eq!(interval, 960 * SYS_CLK_HZ / ADC_CLK_HZ);
         assert_eq!(interval, 2500);
         // First conversion completes at TICKS_PER_CONV; next scheduled `interval` later.
@@ -840,5 +891,129 @@ mod tests {
         let mut adc = Adc::new();
         adc.write(Tick(0), 0x10, (1234 << 8) | 0x55);
         assert_eq!(adc.read(0x10), (1234 << 8) | 0x55);
+    }
+
+    #[test]
+    fn div_frac_zero_equivalent_to_old_behavior() {
+        // Regression guard: with FRAC=0, the per-sample interval matches the
+        // previous integer-only behavior for any INT (no FRAC dither, no
+        // sub-tick phase accumulation since 960*SYS_CLK_HZ % ADC_CLK_HZ = 0).
+        let mut adc = Adc::new();
+        // INT=0, FRAC=0 -> back-to-back (TICKS_PER_CONV).
+        adc.write(Tick(0), 0x10, 0);
+        assert_eq!(adc.next_sample_interval_ticks(), TICKS_PER_CONV);
+        // INT=959, FRAC=0 -> 960 cycles. SYS/ADC = 125/48; 960 = 48*20, so
+        // 960 * SYS / ADC = 2500 ticks exactly, with zero remainder.
+        adc.write(Tick(0), 0x10, 959 << 8);
+        let expected_ticks = 960 * SYS_CLK_HZ / ADC_CLK_HZ;
+        assert_eq!(expected_ticks, 2500);
+        for _ in 0..4 {
+            assert_eq!(adc.next_sample_interval_ticks(), expected_ticks);
+        }
+    }
+
+    #[test]
+    fn div_frac_dithers_to_correct_average() {
+        // INT=200, FRAC=128 -> per-sample period averages
+        // (200 + 128/256 + 1) = 201.5 ADC clock cycles.
+        // Two consecutive samples sum to 403 ADC cycles exactly:
+        //   step 1: acc 0+128=128 -> no carry -> 201 cycles
+        //   step 2: acc 128+128=256 -> carry  -> 202 cycles
+        // The model converts that cumulatively to ticks with a sub-tick phase
+        // accumulator, so the two-sample sum equals exactly
+        // `403 * SYS_CLK_HZ / ADC_CLK_HZ` ticks (computed as one fraction).
+        let mut adc = Adc::new();
+        adc.write(Tick(0), 0x10, (200u32 << 8) | 128);
+        let t1 = adc.next_sample_interval_ticks();
+        let t2 = adc.next_sample_interval_ticks();
+        // The two-sample sum matches the exact rational mapping for 403 cycles.
+        assert_eq!(t1 + t2, 403 * SYS_CLK_HZ / ADC_CLK_HZ);
+        // The average sits strictly between FRAC=0/INT=200 (201 cycles) and
+        // FRAC=0/INT=201 (202 cycles) periods, demonstrating the fraction is
+        // honored. Use `2*` comparison to avoid integer-division loss.
+        let two_avg = t1 + t2;
+        assert!(two_avg > 2 * (201 * SYS_CLK_HZ / ADC_CLK_HZ));
+        assert!(two_avg < 2 * (202 * SYS_CLK_HZ / ADC_CLK_HZ));
+    }
+
+    #[test]
+    fn div_frac_long_run_average_matches_formula() {
+        // Over many samples, the running sum should equal
+        // `cycles_total * SYS_CLK_HZ / ADC_CLK_HZ` ticks exactly (no drift),
+        // where cycles_total = N*(INT+1) + (N*FRAC)/256.
+        let mut adc = Adc::new();
+        // FRAC=192 (3/4): with N multiple of 256, exactly (N*3/4) carries.
+        adc.write(Tick(0), 0x10, (200u32 << 8) | 192);
+        let n: u64 = 256;
+        let mut total_ticks = 0u64;
+        for _ in 0..n {
+            total_ticks += adc.next_sample_interval_ticks();
+        }
+        let expected_cycles = n * 201 + (n * 192) / 256;
+        assert_eq!(total_ticks, expected_cycles * SYS_CLK_HZ / ADC_CLK_HZ);
+    }
+
+    #[test]
+    fn div_frac_clamped_at_one_conversion() {
+        // INT=0, FRAC=128: nominal period 1.5 ADC cycles, but the converter
+        // cannot run faster than 96 cycles per sample. The model floors at
+        // CYCLES_PER_CONV ticks.
+        let mut adc = Adc::new();
+        adc.write(Tick(0), 0x10, 128);
+        assert_eq!(adc.next_sample_interval_ticks(), TICKS_PER_CONV);
+        // After several samples we should still be at the floor.
+        for _ in 0..8 {
+            assert_eq!(adc.next_sample_interval_ticks(), TICKS_PER_CONV);
+        }
+    }
+
+    #[test]
+    fn div_frac_write_resets_accumulator() {
+        // Sanity: writing DIV clears the FRAC accumulator so a fresh INT.FRAC
+        // setting starts in a clean phase (e.g. first sample never carries).
+        let mut adc = Adc::new();
+        adc.write(Tick(0), 0x10, (200u32 << 8) | 128);
+        // First sample should be 201 cycles (no carry yet).
+        assert_eq!(
+            adc.next_sample_interval_ticks(),
+            201 * SYS_CLK_HZ / ADC_CLK_HZ
+        );
+        // Re-write DIV -> accumulator resets.
+        adc.write(Tick(0), 0x10, (200u32 << 8) | 128);
+        // The new first sample should again be 201 cycles, not 202.
+        assert_eq!(
+            adc.next_sample_interval_ticks(),
+            201 * SYS_CLK_HZ / ADC_CLK_HZ
+        );
+    }
+
+    proptest::proptest! {
+        /// Property: with the sub-tick phase accumulator, the cumulative
+        /// per-sample tick sum equals the exact rational mapping of total
+        /// ADC cycles to sys-clock ticks. Pins the FRAC dithering to the
+        /// datasheet formula `(INT + FRAC/256 + 1)` with no long-run drift.
+        /// INT >= 200 keeps the per-sample period above the conversion floor.
+        #[test]
+        fn div_frac_no_drift(
+            int_val in 200u16..=4000u16,
+            frac in 0u8..=255u8,
+            n in 1u64..=512u64,
+        ) {
+            let mut adc = Adc::new();
+            adc.write(Tick(0), 0x10, ((int_val as u32) << 8) | (frac as u32));
+            let mut total = 0u64;
+            for _ in 0..n {
+                total += adc.next_sample_interval_ticks();
+            }
+            // Total ADC cycles = N*(INT+1) + carries, with carries equal to
+            // floor((N*FRAC + start_acc) / 256) starting from acc=0.
+            let expected_cycles = n * (int_val as u64 + 1) + (n * frac as u64) / 256;
+            // Per-call rounding remainder accumulates in `tick_phase_acc`, so
+            // the cumulative tick sum matches the exact rational mapping
+            // (cycles * SYS_CLK_HZ) / ADC_CLK_HZ (integer division of the
+            // total, not the per-step total).
+            let expected_ticks = expected_cycles * SYS_CLK_HZ / ADC_CLK_HZ;
+            proptest::prop_assert_eq!(total, expected_ticks);
+        }
     }
 }
