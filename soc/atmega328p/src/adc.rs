@@ -112,6 +112,18 @@ impl AvrAdc {
         self.set_channel_raw(channel, code);
     }
 
+    /// Whether ADCSRB.ACME (bit 6) is set. Consumed by the Analog Comparator to
+    /// decide whether its negative input comes from the ADC mux instead of AIN1.
+    pub fn acme(&self) -> bool {
+        self.adcsrb & (1 << 6) != 0
+    }
+
+    /// Whether ADCSRA.ADEN (bit 7) is set. Consumed by the Analog Comparator:
+    /// per datasheet, the ACME→ADC-mux routing only applies when ADEN=0.
+    pub fn aden(&self) -> bool {
+        self.adcsra & (1 << ADEN) != 0
+    }
+
     /// Currently selected channel index from MUX[3:0]. Returns None for the
     /// non-pin sources (temperature 0b1000, 1.1V bandgap 0b1110, GND 0b1111).
     pub fn selected_channel(&self) -> Option<usize> {

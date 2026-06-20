@@ -1,4 +1,5 @@
 pub mod adc;
+pub mod analog_comparator;
 pub mod bus;
 pub mod cpu;
 pub mod eeprom;

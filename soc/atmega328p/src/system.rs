@@ -5,6 +5,7 @@
 use essiun_core::time::Tick;
 
 use crate::adc::AvrAdc;
+use crate::analog_comparator::AvrAnalogComparator;
 use crate::bus::{Atmega328pBus, AvrBusCtx};
 use crate::cpu::decode::{self, Decoded};
 use crate::cpu::execute::{self, ExecResult};
@@ -31,6 +32,7 @@ pub struct Atmega328pSystem {
     pub timer1: Timer16,
     pub timer2: Timer8,
     pub adc: AvrAdc,
+    pub ac: AvrAnalogComparator,
     pub spi: AvrSpi,
     pub twi: AvrTwi,
     pub eeprom: AvrEeprom,
@@ -69,6 +71,7 @@ impl Atmega328pSystem {
             timer1: Timer16::new(),
             timer2: Timer8::new_timer2(),
             adc: AvrAdc::new(),
+            ac: AvrAnalogComparator::new(),
             spi: AvrSpi::new(),
             twi: AvrTwi::new(),
             eeprom: AvrEeprom::new(),
@@ -179,6 +182,7 @@ impl Atmega328pSystem {
                     self.timer1.tick();
                     self.timer2.tick();
                     self.adc.tick();
+                    self.ac.tick(self.adc.acme(), self.adc.aden());
                     self.spi.tick();
                     self.twi.tick(self.twi_bus.as_mut());
                     self.eeprom.tick();
@@ -210,6 +214,7 @@ impl Atmega328pSystem {
                     self.timer1.tick();
                     self.timer2.tick();
                     self.adc.tick();
+                    self.ac.tick(self.adc.acme(), self.adc.aden());
                     self.spi.tick();
                     self.twi.tick(self.twi_bus.as_mut());
                     self.eeprom.tick();
@@ -248,7 +253,8 @@ impl Atmega328pSystem {
         // Each source returns (vector_number, clear_action).
         // clear_action: 0=timer0, 1=timer1, 2=timer2, 3=usart_rx (no flag to clear),
         // 4=adc, 5=spi, 6=twi (TWINT cleared by firmware),
-        // 7=eeprom (no flag; level-cleared by firmware clearing EERIE or starting a write).
+        // 7=eeprom (no flag; level-cleared by firmware clearing EERIE or starting a write),
+        // 8=analog_comparator (ACI auto-cleared on entry).
         let mut best_vec = u32::MAX;
         let mut best_source: u8 = 0;
         let mut best_timer_irq: Option<TimerIrq> = None;
@@ -302,6 +308,11 @@ impl Atmega328pSystem {
             best_source = 7;
             best_timer_irq = None;
         }
+        if self.ac.pending_irq() && crate::analog_comparator::ANALOG_COMP_VECT < best_vec {
+            best_vec = crate::analog_comparator::ANALOG_COMP_VECT;
+            best_source = 8;
+            best_timer_irq = None;
+        }
 
         if best_vec == u32::MAX {
             return;
@@ -319,6 +330,7 @@ impl Atmega328pSystem {
                     6 => { /* TWI: TWINT is cleared by firmware writing 1 to it */ }
                     7 => { /* EEPROM EE_READY: level-triggered; firmware clears EERIE or starts a write */
                     }
+                    8 => self.ac.clear_irq(),
                     _ => unreachable!(),
                 }
                 self.current_tick = Tick(self.current_tick.0 + cycles as u64);
@@ -410,6 +422,18 @@ impl Atmega328pSystem {
         // sync_bus_to_peripherals().
         for addr in [0x78u32, 0x79, 0x7A, 0x7B, 0x7C, 0x7E] {
             if let Some(v) = self.adc.io_read_raw(addr) {
+                io[(addr - 0x20) as usize] = v;
+            }
+        }
+
+        // Analog Comparator registers: ACSR(0x50) reflects the live ACO bit
+        // computed from current AIN0/AIN1 (or bandgap) vs the negative input
+        // (AIN1 / ADC mux when ACME=1 && ADEN=0). DIDR1(0x7F) is the plain
+        // digital-input-disable register.
+        let acme = self.adc.acme();
+        let aden = self.adc.aden();
+        for addr in [0x50u32, 0x7F] {
+            if let Some(v) = self.ac.io_read_raw(addr, acme, aden) {
                 io[(addr - 0x20) as usize] = v;
             }
         }
@@ -567,6 +591,15 @@ impl Atmega328pSystem {
             }
         }
 
+        // Analog Comparator: forward dirty ACSR/DIDR1 writes. ACSR writes
+        // honor ACO read-only and ACI write-1-to-clear semantics inside
+        // AvrAnalogComparator::io_write.
+        for addr in [0x50u32, 0x7F] {
+            if self.bus.is_io_dirty(addr) {
+                self.ac.io_write(addr, io[(addr - 0x20) as usize]);
+            }
+        }
+
         // SPI: drive the SPIF/WCOL clear sequence from register reads.
         // Reading SPSR (with SPIF/WCOL set) arms the clear; a subsequent SPDR
         // access completes it. Done before dirty writes so a write in the same
@@ -610,6 +643,7 @@ impl Atmega328pSystem {
                 self.timer1.tick();
                 self.timer2.tick();
                 self.adc.tick();
+                self.ac.tick(self.adc.acme(), self.adc.aden());
                 self.spi.tick();
                 self.twi.tick(self.twi_bus.as_mut());
                 self.eeprom.tick();
@@ -1699,6 +1733,173 @@ mod tests {
         assert!(
             !sys.eeprom.pending_irq(),
             "ISR cleared EERIE → no further IRQs pending"
+        );
+    }
+
+    // === Analog Comparator system integration ===
+
+    #[test]
+    fn ac_aco_reads_back_via_acsr() {
+        // Inject AIN0 > AIN1 and read ACSR via LDS; ACO (bit 5) must be 1.
+        let mut sys = Atmega328pSystem::new();
+        sys.ac.set_ain0_mv(3000);
+        sys.ac.set_ain1_mv(500);
+
+        // LDS R20, ACSR(0x50)
+        let (w1, w2) = encode_lds(20, 0x50);
+        sys.load_flash(0, &w1.to_le_bytes());
+        sys.load_flash(2, &w2.to_le_bytes());
+        sys.step_one();
+        assert!(
+            sys.cpu.r[20] & (1 << 5) != 0,
+            "ACO via bus reads as 1 (AIN0 > AIN1)"
+        );
+    }
+
+    #[test]
+    fn ac_disabled_via_acd_forces_aco_zero() {
+        let mut sys = Atmega328pSystem::new();
+        sys.ac.set_ain0_mv(3000);
+        sys.ac.set_ain1_mv(500);
+
+        // LDI R16, 1<<7 (ACD) ; STS ACSR, R16
+        sys.load_flash(0, &encode_ldi(16, 1 << 7).to_le_bytes());
+        let (w1, w2) = encode_sts(0x50, 16);
+        sys.load_flash(2, &w1.to_le_bytes());
+        sys.load_flash(4, &w2.to_le_bytes());
+        // LDS R20, ACSR
+        let (w1, w2) = encode_lds(20, 0x50);
+        sys.load_flash(6, &w1.to_le_bytes());
+        sys.load_flash(8, &w2.to_le_bytes());
+
+        for _ in 0..3 {
+            sys.step_one();
+        }
+        assert!(
+            sys.cpu.r[20] & (1 << 5) == 0,
+            "ACD=1 forces ACO=0 even when AIN0 > AIN1"
+        );
+    }
+
+    #[test]
+    fn ac_interrupt_fires_on_rising_edge() {
+        // Configure ACIS=11 (rising), ACIE, enable globally, then flip the AC
+        // output by injecting a higher AIN0. The ANALOG_COMP vector (23) must run.
+        use crate::analog_comparator::ANALOG_COMP_VECT;
+
+        let mut sys = Atmega328pSystem::new();
+        sys.cpu.sp = 0x08FF;
+        // Start with AIN0 < AIN1 so ACO=0.
+        sys.ac.set_ain0_mv(100);
+        sys.ac.set_ain1_mv(2000);
+
+        let mut pc = 0usize;
+        let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
+            sys.load_flash(*pc, &w.to_le_bytes());
+            *pc += 2;
+        };
+        emit(&mut sys, &mut pc, 0x9478); // SEI
+        // LDI R16, ACIE|ACIS=11 = (1<<3) | 0b11 = 0x0B ; STS ACSR, R16.
+        emit(&mut sys, &mut pc, encode_ldi(16, (1 << 3) | 0b11));
+        let (w1, w2) = encode_sts(0x50, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // Spin while ACO stays low (no edge yet).
+        let spin_pc = pc as u32 / 2;
+        emit(&mut sys, &mut pc, 0xCFFF);
+
+        // ISR: LDI R20, 0xAC ; STS 0x0230, R20 ; RETI.
+        let vec_word = (ANALOG_COMP_VECT * 2) as usize;
+        let vec_byte = vec_word * 2;
+        sys.load_flash(vec_byte, &encode_ldi(20, 0xAC).to_le_bytes());
+        let (w1, w2) = encode_sts(0x0230, 20);
+        sys.load_flash(vec_byte + 2, &w1.to_le_bytes());
+        sys.load_flash(vec_byte + 4, &w2.to_le_bytes());
+        sys.load_flash(vec_byte + 6, &0x9518u16.to_le_bytes()); // RETI
+
+        // Run setup + a few spins; no IRQ yet because ACO is steady-low.
+        for _ in 0..10 {
+            sys.step_one();
+        }
+        assert!(
+            !sys.ac.pending_irq(),
+            "no IRQ before the rising edge is created"
+        );
+        assert_ne!(
+            sys.cpu.pc as usize, vec_word,
+            "ISR has not been entered yet"
+        );
+
+        // Inject the rising edge: AIN0 > AIN1.
+        sys.ac.set_ain0_mv(3000);
+
+        let mut entered_vector = false;
+        for _ in 0..200 {
+            sys.step_one();
+            if sys.cpu.pc as usize == vec_word {
+                entered_vector = true;
+            }
+        }
+
+        assert!(
+            entered_vector,
+            "execution should have entered the ANALOG_COMP vector at word {}",
+            vec_word
+        );
+        assert_eq!(
+            sys.bus.peek_u8(0x0230),
+            Some(0xAC),
+            "AC ISR should have executed and written its sentinel"
+        );
+        assert_eq!(sys.cpu.pc, spin_pc, "RETI returns to the spin loop");
+        // ACI was auto-cleared on entry and the ISR didn't re-edge ACO, so no
+        // further IRQ is pending.
+        assert!(!sys.ac.pending_irq(), "ACI cleared on entry");
+    }
+
+    #[test]
+    fn ac_acme_routes_adc_mux_to_negative_input() {
+        // ACME=1 with ADEN=0 routes the ADC mux voltage as the AC's negative
+        // input. With AIN0=2000mV positive and an injected mux of 3000mV, ACO=0;
+        // dropping the mux to 500mV makes ACO=1. We exercise this via the bus
+        // by writing ADCSRB.ACME and reading ACSR.
+        let mut sys = Atmega328pSystem::new();
+        sys.ac.set_ain0_mv(2000);
+        sys.ac.set_ain1_mv(0); // ignored when ACME routes to mux
+        sys.ac.set_adc_mux_mv(3000);
+
+        // LDI R16, 1<<6 (ACME) ; STS ADCSRB(0x7B), R16.
+        let mut pc = 0usize;
+        let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
+            sys.load_flash(*pc, &w.to_le_bytes());
+            *pc += 2;
+        };
+        emit(&mut sys, &mut pc, encode_ldi(16, 1 << 6));
+        let (w1, w2) = encode_sts(0x7B, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // LDS R20, ACSR
+        let (w1, w2) = encode_lds(20, 0x50);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+
+        for _ in 0..3 {
+            sys.step_one();
+        }
+        assert!(
+            sys.cpu.r[20] & (1 << 5) == 0,
+            "ACME routes mux (3000mV) to negative → ACO=0 (AIN0 2000mV < mux)"
+        );
+
+        // Now lower the mux below AIN0 and re-read.
+        sys.ac.set_adc_mux_mv(500);
+        let (w1, w2) = encode_lds(21, 0x50);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        sys.step_one();
+        assert!(
+            sys.cpu.r[21] & (1 << 5) != 0,
+            "AIN0 (2000mV) > mux (500mV) → ACO=1"
         );
     }
 }
