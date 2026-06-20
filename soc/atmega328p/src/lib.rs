@@ -7,4 +7,5 @@ pub mod isa_spec;
 pub mod spi;
 pub mod system;
 pub mod timer;
+pub mod twi;
 pub mod usart;

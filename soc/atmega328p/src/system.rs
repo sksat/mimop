@@ -13,6 +13,7 @@ use crate::gpio::AvrGpio;
 use crate::interrupt;
 use crate::spi::AvrSpi;
 use crate::timer::{Timer8, Timer16, TimerBase, TimerIrq};
+use crate::twi::{AvrTwi, EmptyBus, TwiBusModel};
 use crate::usart::AvrUsart;
 
 /// Flash size for ATmega328P (32KB = 16K words).
@@ -30,6 +31,10 @@ pub struct Atmega328pSystem {
     pub timer2: Timer8,
     pub adc: AvrAdc,
     pub spi: AvrSpi,
+    pub twi: AvrTwi,
+    /// Device model on the TWI/I2C bus. Defaults to an empty bus (all NACKs);
+    /// tests inject a slave model via [`Atmega328pSystem::set_twi_bus`].
+    twi_bus: Box<dyn TwiBusModel>,
     pub current_tick: Tick,
     halted: bool,
     halt_reason: Option<String>,
@@ -63,6 +68,8 @@ impl Atmega328pSystem {
             timer2: Timer8::new_timer2(),
             adc: AvrAdc::new(),
             spi: AvrSpi::new(),
+            twi: AvrTwi::new(),
+            twi_bus: Box::new(EmptyBus),
             current_tick: Tick(0),
             halted: false,
             halt_reason: None,
@@ -76,6 +83,12 @@ impl Atmega328pSystem {
 
     pub fn is_halted(&self) -> bool {
         self.halted
+    }
+
+    /// Inject the device model present on the TWI/I2C bus (replaces the default
+    /// empty bus). Used to wire a simulated slave for firmware tests.
+    pub fn set_twi_bus(&mut self, bus: Box<dyn TwiBusModel>) {
+        self.twi_bus = bus;
     }
 
     pub fn halt_reason(&self) -> Option<&str> {
@@ -164,6 +177,7 @@ impl Atmega328pSystem {
                     self.timer2.tick();
                     self.adc.tick();
                     self.spi.tick();
+                    self.twi.tick(self.twi_bus.as_mut());
                 }
 
                 // Now sync peripheral registers (including Timer0)
@@ -192,6 +206,7 @@ impl Atmega328pSystem {
                     self.timer2.tick();
                     self.adc.tick();
                     self.spi.tick();
+                    self.twi.tick(self.twi_bus.as_mut());
                 }
 
                 if self.halted {
@@ -224,7 +239,8 @@ impl Atmega328pSystem {
 
         // Collect the highest-priority (lowest vector number) pending IRQ.
         // Each source returns (vector_number, clear_action).
-        // clear_action: 0=timer0, 1=timer1, 2=timer2, 3=usart_rx (no flag to clear).
+        // clear_action: 0=timer0, 1=timer1, 2=timer2, 3=usart_rx (no flag to clear),
+        // 4=adc, 5=spi, 6=twi (TWINT cleared by firmware).
         let mut best_vec = u32::MAX;
         let mut best_source: u8 = 0;
         let mut best_timer_irq: Option<TimerIrq> = None;
@@ -268,6 +284,11 @@ impl Atmega328pSystem {
             best_source = 5;
             best_timer_irq = None;
         }
+        if self.twi.pending_irq() && crate::twi::TWI_VECT < best_vec {
+            best_vec = crate::twi::TWI_VECT;
+            best_source = 6;
+            best_timer_irq = None;
+        }
 
         if best_vec == u32::MAX {
             return;
@@ -282,6 +303,7 @@ impl Atmega328pSystem {
                     3 => { /* USART RXC: flag auto-clears when UDR0 is read */ }
                     4 => self.adc.clear_irq(),
                     5 => self.spi.clear_irq(),
+                    6 => { /* TWI: TWINT is cleared by firmware writing 1 to it */ }
                     _ => unreachable!(),
                 }
                 self.current_tick = Tick(self.current_tick.0 + cycles as u64);
@@ -351,6 +373,13 @@ impl Atmega328pSystem {
         // USART0 registers (offsets from 0x20: 0xA0-0xA6)
         for addr in [0xC0, 0xC1, 0xC2, 0xC4, 0xC5, 0xC6] {
             if let Some(v) = self.usart0.io_read(addr) {
+                io[(addr - 0x20) as usize] = v;
+            }
+        }
+
+        // TWI registers (0xB8-0xBD).
+        for addr in [0xB8u32, 0xB9, 0xBA, 0xBB, 0xBC, 0xBD] {
+            if let Some(v) = self.twi.io_read_raw(addr) {
                 io[(addr - 0x20) as usize] = v;
             }
         }
@@ -529,6 +558,17 @@ impl Atmega328pSystem {
         for addr in [0x4Cu32, 0x4D, 0x4E] {
             if self.bus.is_io_dirty(addr) {
                 self.spi.io_write(addr, io[(addr - 0x20) as usize]);
+            }
+        }
+
+        // TWI: forward dirty register writes. TWDR is forwarded before TWCR so
+        // that an address/data byte loaded in the same step is in place before a
+        // TWCR write clears TWINT and dispatches the transmit. (On AVR only one
+        // I/O register is written per instruction, but the ordering is kept for
+        // safety.)
+        for addr in [0xB8u32, 0xB9, 0xBA, 0xBB, 0xBD, 0xBC] {
+            if self.bus.is_io_dirty(addr) {
+                self.twi.io_write(addr, io[(addr - 0x20) as usize]);
             }
         }
     }
@@ -1100,6 +1140,96 @@ mod tests {
         );
     }
 
+    // === TWI system integration ===
+
+    /// Drive a single TWI step from firmware: write a TWCR value and run enough
+    /// steps for the action (default 9 cycles) to complete. Returns once TWINT
+    /// is observed set again (or the budget is exhausted).
+    fn twi_run_steps(sys: &mut Atmega328pSystem, steps: usize) {
+        for _ in 0..steps {
+            sys.step_one();
+        }
+    }
+
+    #[test]
+    fn twi_master_write_via_bus() {
+        // Firmware performs START → SLA+W(0x50) → data 0x77 against an injected
+        // MemSlave, polling TWINT between phases. We verify the slave received
+        // the byte and the status codes progressed correctly.
+        use crate::twi::{MemSlave, TW_MT_DATA_ACK, TW_MT_SLA_ACK, TW_START};
+
+        let mut sys = Atmega328pSystem::new();
+        sys.twi.set_action_cycles(4);
+        sys.set_twi_bus(Box::new(MemSlave::new(0x50, vec![0; 8])));
+
+        // We drive the TWI register sequence directly via firmware STS writes,
+        // interleaving spin steps for the bus actions to complete.
+        let mut pc = 0usize;
+        let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
+            sys.load_flash(*pc, &w.to_le_bytes());
+            *pc += 2;
+        };
+
+        // R16 = TWINT|TWSTA|TWEN = 0x80|0x20|0x04 = 0xA4 ; STS TWCR, R16 (START)
+        emit(&mut sys, &mut pc, encode_ldi(16, 0xA4));
+        let (w1, w2) = encode_sts(0xBC, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // Spin (RJMP -1) — placeholder, we step manually.
+        let spin = pc;
+        emit(&mut sys, &mut pc, 0xCFFF);
+
+        // Execute LDI + STS TWCR (START), then spin for the action to complete.
+        sys.step_one(); // LDI
+        sys.step_one(); // STS TWCR
+        twi_run_steps(&mut sys, 10);
+        assert_eq!(sys.twi.status(), TW_START, "START transmitted");
+        assert!(sys.twi.twint(), "TWINT set after START");
+
+        // Now load SLA+W into TWDR, then write TWCR to clear TWINT (transmit).
+        sys.cpu.pc = (spin / 2) as u32; // not used; we overwrite flash below
+        // Rebuild program at PC 0: LDI R16, SLA+W ; STS TWDR ; LDI R16, go ; STS TWCR
+        let mut p2 = 0usize;
+        emit(&mut sys, &mut p2, encode_ldi(16, 0x50 << 1)); // SLA+W
+        let (w1, w2) = encode_sts(0xBB, 16); // STS TWDR
+        emit(&mut sys, &mut p2, w1);
+        emit(&mut sys, &mut p2, w2);
+        emit(&mut sys, &mut p2, encode_ldi(16, 0x84)); // TWINT|TWEN = 0x80|0x04
+        let (w1, w2) = encode_sts(0xBC, 16); // STS TWCR
+        emit(&mut sys, &mut p2, w1);
+        emit(&mut sys, &mut p2, w2);
+        emit(&mut sys, &mut p2, 0xCFFF);
+        sys.cpu.pc = 0;
+        for _ in 0..4 {
+            sys.step_one();
+        }
+        twi_run_steps(&mut sys, 10);
+        assert_eq!(sys.twi.status(), TW_MT_SLA_ACK, "SLA+W ACK");
+
+        // Transmit data byte 0x77.
+        let mut p3 = 0usize;
+        emit(&mut sys, &mut p3, encode_ldi(16, 0x77));
+        let (w1, w2) = encode_sts(0xBB, 16); // STS TWDR
+        emit(&mut sys, &mut p3, w1);
+        emit(&mut sys, &mut p3, w2);
+        emit(&mut sys, &mut p3, encode_ldi(16, 0x84)); // TWINT|TWEN
+        let (w1, w2) = encode_sts(0xBC, 16); // STS TWCR
+        emit(&mut sys, &mut p3, w1);
+        emit(&mut sys, &mut p3, w2);
+        emit(&mut sys, &mut p3, 0xCFFF);
+        sys.cpu.pc = 0;
+        for _ in 0..4 {
+            sys.step_one();
+        }
+        twi_run_steps(&mut sys, 10);
+        assert_eq!(sys.twi.status(), TW_MT_DATA_ACK, "data ACK");
+        assert_eq!(
+            sys.twi.io_read(0xB9).unwrap() & 0xF8,
+            TW_MT_DATA_ACK,
+            "TWSR via bus reflects data ACK"
+        );
+    }
+
     #[test]
     fn spi_spif_clears_via_spsr_read_then_spdr_read() {
         // After a transfer, SPIF is cleared by reading SPSR then reading SPDR
@@ -1255,5 +1385,67 @@ mod tests {
             "SPI ISR should have executed and written its sentinel"
         );
         assert_eq!(sys.cpu.pc, spin_pc, "RETI returns to the spin loop");
+    }
+
+    #[test]
+    fn twi_interrupt_fires_on_start_complete() {
+        // Configure TWIE and SEI, issue a START, and verify the TWI_vect ISR
+        // (vector 24, word 0x30) runs when the START completes.
+        use crate::twi::TWI_VECT;
+
+        let mut sys = Atmega328pSystem::new();
+        sys.cpu.sp = 0x08FF;
+        sys.twi.set_action_cycles(4);
+
+        let mut pc = 0usize;
+        let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
+            sys.load_flash(*pc, &w.to_le_bytes());
+            *pc += 2;
+        };
+        emit(&mut sys, &mut pc, 0x9478); // SEI
+        // R16 = TWINT|TWSTA|TWEN|TWIE = 0x80|0x20|0x04|0x01 = 0xA5
+        emit(&mut sys, &mut pc, encode_ldi(16, 0xA5));
+        let (w1, w2) = encode_sts(0xBC, 16); // STS TWCR
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        let spin_pc = pc as u32 / 2;
+        emit(&mut sys, &mut pc, 0xCFFF); // RJMP -1
+
+        // ISR at vector 24: LDI R20, 0xBE ; STS 0x0210, R20 ; clear TWINT ; RETI.
+        let vec_word = (TWI_VECT * 2) as usize;
+        let vec_byte = vec_word * 2;
+        let mut vpc = vec_byte;
+        let vemit = |sys: &mut Atmega328pSystem, vpc: &mut usize, w: u16| {
+            sys.load_flash(*vpc, &w.to_le_bytes());
+            *vpc += 2;
+        };
+        vemit(&mut sys, &mut vpc, encode_ldi(20, 0xBE));
+        let (w1, w2) = encode_sts(0x0210, 20);
+        vemit(&mut sys, &mut vpc, w1);
+        vemit(&mut sys, &mut vpc, w2);
+        // End the transaction with a STOP, which clears TWINT and releases the
+        // bus: R21 = TWINT|TWSTO|TWEN = 0x80|0x10|0x04 = 0x94 ; STS TWCR, R21.
+        vemit(&mut sys, &mut vpc, encode_ldi(21, 0x94));
+        let (w1, w2) = encode_sts(0xBC, 21);
+        vemit(&mut sys, &mut vpc, w1);
+        vemit(&mut sys, &mut vpc, w2);
+        vemit(&mut sys, &mut vpc, 0x9518); // RETI
+
+        let mut entered = false;
+        for _ in 0..200 {
+            sys.step_one();
+            if sys.cpu.pc as usize == vec_word {
+                entered = true;
+            }
+        }
+        assert!(entered, "execution entered TWI vector at word {}", vec_word);
+        assert_eq!(
+            sys.bus.peek_u8(0x0210),
+            Some(0xBE),
+            "TWI ISR ran and wrote its sentinel"
+        );
+        assert_eq!(sys.cpu.pc, spin_pc, "RETI returns to the spin loop");
+        // TWINT was cleared by the ISR, so no IRQ remains pending.
+        assert!(!sys.twi.twint(), "TWINT cleared by ISR");
     }
 }

@@ -575,7 +575,7 @@ ARM Cortex-M0+ と AVR は根本的に異なる (命令フェッチ方式、例�
 | ADC (6ch) | AVR-5 | ADMUX, ADCSRA, ADCH/ADCL |
 | EEPROM | AVR-5 | EEARH/L, EEDR, EECR |
 
-GPIO、USART0、Timer0/1/2、割り込み、ADC は実装済み。ADC は `soc/atmega328p/src/adc.rs` に 10bit 逐次比較、プリスケーラ依存の変換時間、ADLAR、ADCL/ADCH の atomic read、ADC_vect 割り込みを実装する。ADATE 自動トリガ (フリーランニング) は未対応。USART0 RX、SPI、TWI、EEPROM は未着手。
+GPIO、USART0、Timer0/1/2、割り込み、ADC、TWI は実装済み。ADC は `soc/atmega328p/src/adc.rs` に 10bit 逐次比較、プリスケーラ依存の変換時間、ADLAR、ADCL/ADCH の atomic read、ADC_vect 割り込みを実装する。ADATE 自動トリガ (フリーランニング) は未対応。TWI は `soc/atmega328p/src/twi.rs` にマスタ送受信のステートマシン (START/repeated START、SLA+W/R、データ送受信、STOP、TWINT/TWSR ステータスコード、TWPS 分離、TWI_vect 割り込み) を実装する。バス上のスレーブ応答は注入可能な `TwiBusModel` で決定的にモデル化する。TWI スレーブ動作は未対応。SPI、EEPROM は未着手。
 
 #### GPIO モデル
 
