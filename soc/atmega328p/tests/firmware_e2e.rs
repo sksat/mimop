@@ -72,6 +72,9 @@ static TWI_SENSOR_ELF: LazyLock<Option<Vec<u8>>> =
 static INT0_EEPROM_COUNTER_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "int0_eeprom_counter"));
 
+static WDT_RECOVERY_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "wdt_recovery"));
+
 static ARDUINO_BLINK_HEX: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR));
 
@@ -1257,4 +1260,119 @@ fn int0_eeprom_counter_persists_across_falling_edges() {
 
     // Firmware must be running in its main spin loop, not halted.
     assert!(!sys.is_halted());
+}
+
+// === WDT system-reset + recovery ===
+//
+// The `wdt_recovery` firmware exercises the canonical safe-recovery pattern:
+//
+//   1. On boot, read MCUSR and branch on WDRF — emit "BOOT\n" on cold start,
+//      "WDT REBOOT\n" when re-entering after a WDT-triggered reset.
+//   2. Clear MCUSR and disable WDT via the WDCE timed sequence (this is
+//      mandatory: after a WDT reset the hardware leaves `WDE` forced on, so
+//      omitting this step yields an inescapable reset loop).
+//   3. Re-arm the WDT in pure reset mode with the shortest prescaler so the
+//      next timeout resets the CPU again, proving the recovery path works
+//      repeatedly: BOOT, WDT REBOOT, WDT REBOOT, ...
+//
+// The test shrinks every prescaler bucket to a small cycle count so the
+// firmware completes many reset cycles inside a tight step budget.
+
+#[test]
+fn wdt_recovery_reset_loop_emits_boot_then_reboots() {
+    let elf = require_elf!(WDT_RECOVERY_ELF);
+    let mut sys = Atmega328pSystem::new();
+    // Tiny WDT timeouts: every prescaler bucket maps to 200 cycles. This is
+    // long enough for the firmware to finish its TX writes before the dog
+    // bites, and short enough to fit several reset cycles into the budget.
+    for i in 0..16 {
+        sys.wdt.set_timeout_cycles(i, 200);
+    }
+    sys.load_elf(elf).expect("ELF load failed");
+
+    // Run long enough for at least one cold boot + two WDT resets.
+    for _ in 0..200_000 {
+        if sys.step_one().is_none() {
+            break;
+        }
+    }
+
+    let tx = sys.usart0.drain_tx();
+    let output = String::from_utf8_lossy(&tx);
+
+    // Cold boot must come first.
+    assert!(
+        output.starts_with("BOOT\n"),
+        "expected output to start with cold-boot banner, got: {output:?}"
+    );
+    // Exactly one cold boot — subsequent resets take the WDRF branch.
+    assert_eq!(
+        output.matches("BOOT\n").count() - output.matches("REBOOT\n").count(),
+        1,
+        "cold-boot banner must appear exactly once, got: {output:?}"
+    );
+    // At least two recovery banners prove the reset loop actually loops.
+    let reboots = output.matches("WDT REBOOT\n").count();
+    assert!(
+        reboots >= 2,
+        "expected >= 2 'WDT REBOOT\\n' lines (proves repeated WDT reset \
+         recovery), got {reboots} in: {output:?}"
+    );
+
+    // Sanity: every line is either BOOT or WDT REBOOT, with no garbage.
+    for line in output.lines() {
+        assert!(
+            line == "BOOT" || line == "WDT REBOOT",
+            "unexpected line {line:?} in {output:?}"
+        );
+    }
+}
+
+#[test]
+fn wdt_recovery_observes_wdrf_set_then_cleared() {
+    // Property: across the BOOT → reset → recovery cycle, MCUSR.WDRF must
+    // be observable in both states:
+    //   (a) immediately after the WDT-triggered system reset, the hardware
+    //       latches WDRF=1 (proving the reset actually happened), and
+    //   (b) after firmware runs its recovery preamble, WDRF is back to 0
+    //       (proving the firmware really did clear it before re-arming).
+    // Failing to observe (a) means no WDT reset ever fired; failing to
+    // observe (b) means the firmware left WDRF stuck (e.g. forgot the
+    // MCUSR write or wrote the wrong value).
+    let elf = require_elf!(WDT_RECOVERY_ELF);
+    let mut sys = Atmega328pSystem::new();
+    for i in 0..16 {
+        sys.wdt.set_timeout_cycles(i, 200);
+    }
+    sys.load_elf(elf).expect("ELF load failed");
+
+    let wdrf_mask = 1 << essiun_atmega328p::watchdog::MCUSR_WDRF;
+    let mut saw_wdrf_set = false;
+    let mut saw_wdrf_cleared_after_set = false;
+
+    for _ in 0..200_000 {
+        if sys.step_one().is_none() {
+            break;
+        }
+        let wdrf = sys.wdt.mcusr() & wdrf_mask != 0;
+        if wdrf {
+            saw_wdrf_set = true;
+        } else if saw_wdrf_set {
+            // We previously saw WDRF=1 (post-reset) and now see WDRF=0:
+            // firmware has cleared it. Stop here so the next reset cycle
+            // does not re-latch it.
+            saw_wdrf_cleared_after_set = true;
+            break;
+        }
+    }
+
+    assert!(
+        saw_wdrf_set,
+        "MCUSR.WDRF was never set — the WDT never actually reset the CPU"
+    );
+    assert!(
+        saw_wdrf_cleared_after_set,
+        "firmware never cleared MCUSR.WDRF after a WDT reset \
+         (this would yield an inescapable reset loop on real hardware)"
+    );
 }
