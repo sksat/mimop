@@ -217,38 +217,49 @@ impl Atmega328pSystem {
                     self.irq_inhibit = true;
                 }
 
-                // Check for pending interrupts (timer → CPU)
-                let tick_before_irq = self.current_tick.0;
-                if self.irq_inhibit {
-                    self.irq_inhibit = false;
-                } else {
-                    self.check_interrupts();
-                }
-
-                // Tick timers during interrupt entry latency (if IRQ was taken).
-                // No GPIO state changes during these cycles (peripherals don't
-                // drive pins), so a single observation after the loop is enough
-                // and keeps ordering consistent with the main tick loop above.
-                let irq_cycles = (self.current_tick.0 - tick_before_irq) as u32;
-                for _ in 0..irq_cycles {
-                    self.timer0.tick();
-                    self.timer1.tick();
-                    self.timer2.tick();
-                    self.adc.tick();
-                    let adc_mv = self.adc.selected_channel_mv();
-                    self.ac.tick(self.adc.acme(), self.adc.aden(), adc_mv);
-                    self.spi.tick();
-                    self.twi.tick(self.twi_bus.as_mut());
-                    self.eeprom.tick();
-                    self.usart0.tick();
-                    self.wdt.tick();
-                }
-
-                // Honor a pending watchdog system reset. Done after IRQ
-                // dispatch so any in-flight interrupt entry that completed
-                // first still advanced virtual time correctly.
-                if self.wdt.take_pending_reset() {
+                // A pending watchdog system reset preempts any other IRQ that
+                // might also be pending this step. Real hardware drops the
+                // CPU into the reset vector immediately; firmware never sees
+                // an ISR entry on a cycle where the WDT also fires reset, so
+                // we must NOT push a return PC onto the stack nor clear any
+                // peripheral's interrupt flag in this step.
+                let irq_cycles: u32;
+                if self.wdt.reset_pending() {
+                    self.wdt.take_pending_reset();
                     self.wdt_system_reset();
+                    irq_cycles = 0;
+                } else {
+                    // Check for pending interrupts (timer → CPU)
+                    let tick_before_irq = self.current_tick.0;
+                    if self.irq_inhibit {
+                        self.irq_inhibit = false;
+                    } else {
+                        self.check_interrupts();
+                    }
+
+                    // Tick timers during interrupt entry latency (if IRQ was taken)
+                    irq_cycles = (self.current_tick.0 - tick_before_irq) as u32;
+                    for _ in 0..irq_cycles {
+                        self.timer0.tick();
+                        self.timer1.tick();
+                        self.timer2.tick();
+                        self.adc.tick();
+                        let adc_mv = self.adc.selected_channel_mv();
+                        self.ac.tick(self.adc.acme(), self.adc.aden(), adc_mv);
+                        self.spi.tick();
+                        self.twi.tick(self.twi_bus.as_mut());
+                        self.eeprom.tick();
+                        self.usart0.tick();
+                        self.wdt.tick();
+                    }
+
+                    // The IRQ-entry ticks above can themselves latch a fresh
+                    // watchdog reset (e.g. WDT timed out during the 4-cycle
+                    // entry latency). Honor it now so we still reach the
+                    // reset vector this step.
+                    if self.wdt.take_pending_reset() {
+                        self.wdt_system_reset();
+                    }
                 }
                 if irq_cycles > 0 {
                     self.observe_extint_pins();
@@ -797,9 +808,12 @@ impl Atmega328pSystem {
     }
 
     /// Perform a watchdog system reset: re-initialise the CPU state so the
-    /// reset vector runs, set MCUSR.WDRF, and disable the watchdog (real
-    /// hardware also disables it on reset until firmware re-arms it). All
-    /// other peripheral state is intentionally preserved for now — a full
+    /// reset vector runs, set MCUSR.WDRF, and keep the watchdog ACTIVE with
+    /// `WDE` forced on. Real hardware leaves WDE set after a WDT reset; the
+    /// only escape from the reset loop is for firmware to first clear
+    /// MCUSR.WDRF and then disable WDE via the WDCE timed sequence.
+    ///
+    /// All other peripheral state is intentionally preserved for now — a full
     /// SoC reset of every peripheral is out of scope for the initial WDT
     /// implementation (documented as a known limitation).
     pub fn wdt_system_reset(&mut self) {
@@ -807,8 +821,9 @@ impl Atmega328pSystem {
         self.cpu.sreg = 0;
         self.cpu.sp = 0x08FF; // RAMEND for ATmega328P
         self.cpu.wdr_pending = false;
-        self.wdt = AvrWatchdog::new();
-        self.wdt.set_wdrf();
+        // Keep the WDT peripheral instance — preserves `timeout_cycles`
+        // overrides (test fixtures) — but force the post-reset register state.
+        self.wdt.apply_system_reset();
         self.halted = false;
         self.halt_reason = None;
         self.irq_inhibit = false;
@@ -2756,7 +2771,16 @@ mod tests {
             sys.wdt.mcusr() & (1 << crate::watchdog::MCUSR_WDRF) != 0,
             "MCUSR.WDRF set after watchdog reset"
         );
-        assert!(!sys.wdt.is_armed(), "WDT disabled after reset");
+        // Real hardware leaves WDE=1 after a WDT reset (reset-loop until
+        // firmware clears MCUSR.WDRF and then disables WDE).
+        assert!(
+            sys.wdt.is_armed(),
+            "WDT remains armed after reset (WDE forced on)"
+        );
+        assert!(
+            sys.wdt.reset_mode(),
+            "WDT still in reset mode after watchdog reset"
+        );
     }
 
     #[test]
@@ -2813,6 +2837,232 @@ mod tests {
         assert!(
             !sys.wdt.is_armed(),
             "WDE write without WDCE arming is ignored"
+        );
+    }
+
+    // === Watchdog regression tests for code-review fixes ===
+
+    /// [P1] WDR executed in the same step as a WDT tick that would have timed
+    /// out must NOT cause a system reset on this step. Real hardware feeds the
+    /// dog inside the instruction's execution, so the timeout cannot occur on a
+    /// cycle where WDR also runs. We model this by having `wdr_reset()` also
+    /// clear any latched `pending_reset` from the same step.
+    #[test]
+    fn wdr_clears_pending_reset_latched_in_same_step() {
+        let mut sys = Atmega328pSystem::new();
+        fast_wdt_timeouts(&mut sys);
+
+        // Drive countdown to exactly 1 so the next tick would time out.
+        // Arm in reset mode (timed sequence).
+        let mut pc = 0usize;
+        let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
+            sys.load_flash(*pc, &w.to_le_bytes());
+            *pc += 2;
+        };
+        // LDI R16, WDCE|WDE ; STS WDTCSR, R16
+        emit(&mut sys, &mut pc, encode_ldi(16, (1 << 4) | (1 << 3)));
+        let (w1, w2) = encode_sts(0x60, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // LDI R16, WDE ; STS WDTCSR, R16
+        emit(&mut sys, &mut pc, encode_ldi(16, 1 << 3));
+        let (w1, w2) = encode_sts(0x60, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // WDR (0x95A8)
+        emit(&mut sys, &mut pc, 0x95A8);
+        // RJMP -1 spin.
+        emit(&mut sys, &mut pc, 0xCFFF);
+
+        // Run 4 instructions to arm.
+        for _ in 0..4 {
+            sys.step_one();
+        }
+        assert!(sys.wdt.reset_mode(), "armed in reset mode");
+        // Force the countdown to 1 so the next tick (the WDR step) would time
+        // out if the dog were not fed first.
+        sys.wdt.set_countdown_for_test(1);
+
+        // Execute WDR. The step will tick the WDT once, which would naively
+        // latch pending_reset. WDR must consume/clear that pending reset.
+        let pc_before_wdr = sys.cpu.pc;
+        sys.step_one();
+        assert_ne!(
+            sys.cpu.pc, 0,
+            "WDR step must not cause reset; PC was {:#x} before, {:#x} after",
+            pc_before_wdr, sys.cpu.pc
+        );
+        assert_eq!(
+            sys.wdt.mcusr() & (1 << crate::watchdog::MCUSR_WDRF),
+            0,
+            "MCUSR.WDRF must not be set when WDR fed the dog in the same step"
+        );
+        // Countdown must have been reloaded to the full period.
+        assert_eq!(sys.wdt.countdown(), 16, "WDR reloaded countdown");
+
+        // Sanity: stepping the RJMP-1 loop long enough must eventually reset
+        // once the new period elapses without further WDRs.
+        let mut reset_seen = false;
+        for _ in 0..200 {
+            let pc_before = sys.cpu.pc;
+            sys.step_one();
+            if sys.cpu.pc == 0 && pc_before != 0 {
+                reset_seen = true;
+                break;
+            }
+        }
+        assert!(
+            reset_seen,
+            "reset still fires after the WDR re-armed period"
+        );
+    }
+
+    /// [P2] After a watchdog system reset, MCUSR.WDRF must remain set and WDE
+    /// must be forced ON until firmware clears WDRF and then clears WDE. WDIE
+    /// must be cleared so the next timeout fires the reset path (reset loop).
+    #[test]
+    fn wdt_reset_preserves_wde_and_wdrf_after_reset() {
+        let mut sys = Atmega328pSystem::new();
+        fast_wdt_timeouts(&mut sys);
+        sys.cpu.pc = 0x100;
+        // Directly install a pending reset and apply it.
+        sys.wdt.force_pending_reset_for_test();
+        sys.wdt_system_reset();
+
+        assert_eq!(sys.cpu.pc, 0, "PC reset to 0");
+        assert!(
+            sys.wdt.mcusr() & (1 << crate::watchdog::MCUSR_WDRF) != 0,
+            "MCUSR.WDRF=1 after watchdog reset"
+        );
+        assert!(
+            sys.wdt.wdtcsr() & (1 << crate::watchdog::WDE) != 0,
+            "WDE=1 after watchdog reset (reset loop until firmware clears WDRF and disables)"
+        );
+        assert_eq!(
+            sys.wdt.wdtcsr() & (1 << crate::watchdog::WDIE),
+            0,
+            "WDIE=0 after watchdog reset"
+        );
+        assert_eq!(
+            sys.wdt.wdtcsr() & (1 << crate::watchdog::WDIF),
+            0,
+            "WDIF=0 after watchdog reset"
+        );
+        assert!(sys.wdt.is_armed(), "WDT still armed after reset");
+        assert!(sys.wdt.reset_mode(), "still in reset mode after reset");
+        assert!(
+            sys.wdt.countdown() > 0,
+            "countdown reloaded after reset (was {})",
+            sys.wdt.countdown()
+        );
+    }
+
+    /// [P2] If firmware does nothing after a WDT reset, the watchdog keeps
+    /// running with WDE=1 and times out again — the canonical "watchdog reset
+    /// loop". Verify that a fresh timeout reaches `pending_reset` even after a
+    /// reset, since the peripheral is no longer wiped to defaults.
+    #[test]
+    fn wdt_reset_loop_when_firmware_does_not_clear_mcusr() {
+        let mut sys = Atmega328pSystem::new();
+        fast_wdt_timeouts(&mut sys);
+
+        // Arm in reset mode and let it fire once.
+        let mut pc = 0usize;
+        let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
+            sys.load_flash(*pc, &w.to_le_bytes());
+            *pc += 2;
+        };
+        emit(&mut sys, &mut pc, encode_ldi(16, (1 << 4) | (1 << 3)));
+        let (w1, w2) = encode_sts(0x60, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        emit(&mut sys, &mut pc, encode_ldi(16, 1 << 3));
+        let (w1, w2) = encode_sts(0x60, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        emit(&mut sys, &mut pc, 0xCFFF); // RJMP -1
+
+        // The reset vector (PC=0) is the LDI from above. The firmware never
+        // touches MCUSR, so after the reset the WDT must still be running and
+        // a second timeout must occur.
+        let mut first_reset_tick = None;
+        let mut second_reset_tick = None;
+        for _ in 0..1000 {
+            let pc_before = sys.cpu.pc;
+            sys.step_one();
+            if sys.cpu.pc == 0 && pc_before != 0 {
+                if first_reset_tick.is_none() {
+                    first_reset_tick = Some(sys.current_tick.0);
+                } else {
+                    second_reset_tick = Some(sys.current_tick.0);
+                    break;
+                }
+            }
+        }
+        assert!(first_reset_tick.is_some(), "first watchdog reset fires");
+        assert!(
+            second_reset_tick.is_some(),
+            "second reset fires because WDE/WDRF survived the first reset"
+        );
+    }
+
+    /// [P2] When a watchdog reset is pending in the same step as another IRQ
+    /// (e.g. Timer0 OVF), the reset must preempt the IRQ. We must NOT push a
+    /// return address onto the stack nor clear the timer's interrupt flag.
+    #[test]
+    fn wdt_reset_preempts_pending_irq() {
+        let mut sys = Atmega328pSystem::new();
+        fast_wdt_timeouts(&mut sys);
+        sys.cpu.sp = 0x08FF;
+        // Place a sentinel into SRAM where the IRQ entry would push the return
+        // PC (SP and SP-1). If reset preempts the IRQ, these stay untouched.
+        use essiun_core::bus::BusAccessor;
+        sys.bus.write8(&AvrBusCtx, 0x08FF, 0xAA).unwrap();
+        sys.bus.write8(&AvrBusCtx, 0x08FE, 0xBB).unwrap();
+
+        // Set SREG.I so an IRQ would be taken if not for the reset.
+        sys.cpu.set_flag(crate::cpu::state::SREG_I, true);
+
+        // Force a Timer0 OVF pending IRQ: TOIE=1, TOV=1.
+        sys.timer0.timsk = 1 << 0; // TOIE
+        sys.timer0.tifr = 1 << 0; // TOV
+        assert!(sys.timer0.pending_irq().is_some(), "timer0 IRQ pending");
+
+        // Force a watchdog pending reset latched at the same time.
+        sys.wdt.force_pending_reset_for_test();
+
+        // Put any instruction at the current PC so step_one() can run; we use a
+        // NOP, then the step finishes by checking IRQ/reset.
+        sys.cpu.pc = 0x100;
+        sys.load_flash(0x200, &0x0000u16.to_le_bytes());
+
+        sys.step_one();
+
+        assert_eq!(
+            sys.cpu.pc, 0,
+            "watchdog reset preempts IRQ — PC jumps to reset vector, not IRQ vector"
+        );
+        assert_eq!(
+            sys.cpu.sp, 0x08FF,
+            "SP must NOT have decremented (no IRQ stack frame)"
+        );
+        assert_eq!(
+            sys.bus.peek_u8(0x08FF),
+            Some(0xAA),
+            "stack sentinel preserved — no IRQ push happened"
+        );
+        assert_eq!(
+            sys.bus.peek_u8(0x08FE),
+            Some(0xBB),
+            "stack sentinel preserved — no IRQ push happened"
+        );
+        assert!(
+            sys.timer0.tifr & 1 != 0,
+            "Timer0 TOV must NOT be cleared (IRQ was not entered)"
+        );
+        assert!(
+            sys.wdt.mcusr() & (1 << crate::watchdog::MCUSR_WDRF) != 0,
+            "MCUSR.WDRF set by reset path"
         );
     }
 }

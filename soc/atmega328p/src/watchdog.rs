@@ -165,6 +165,31 @@ impl AvrWatchdog {
         self.mcusr |= 1 << MCUSR_WDRF;
     }
 
+    /// Apply the WDT-side effects of a watchdog-triggered system reset.
+    ///
+    /// Real hardware leaves the watchdog active after a WDT reset:
+    ///   - `MCUSR.WDRF` is set (sticky until firmware clears it).
+    ///   - `WDE` is forced ON. Firmware can only clear `WDE` *after* clearing
+    ///     `WDRF`; until then the dog keeps biting, producing the canonical
+    ///     reset-loop signature on unhandled WDT events.
+    ///   - `WDIE` and `WDIF` are cleared (the next timeout takes the pure
+    ///     reset path).
+    ///   - The prescaler (`WDP[3:0]`) is reset to 0 (~16 ms nominal) — the
+    ///     hardware reset value.
+    ///   - The countdown is reloaded for the new period.
+    ///   - Any latched `pending_reset` is consumed.
+    ///   - The `timeout_cycles` override table is preserved so test fixtures
+    ///     keep working across a reset.
+    pub fn apply_system_reset(&mut self) {
+        self.wdtcsr = 1 << WDE;
+        self.wdce_remaining = 0;
+        self.pending_reset = false;
+        self.mcusr |= 1 << MCUSR_WDRF;
+        // Reload the countdown for the new (default) period now that WDE is
+        // forced on. The dog is still running.
+        self.countdown = self.current_period();
+    }
+
     /// Force a specific reset-cause bit set. Used by the system layer to
     /// record power-on / external / brown-out resets when they are modeled.
     pub fn set_mcusr_bit(&mut self, bit: u8) {
@@ -224,11 +249,38 @@ impl AvrWatchdog {
         r
     }
 
+    /// Peek at the pending-reset flag without consuming it. The system layer
+    /// uses this to detect that a watchdog reset must preempt other pending
+    /// IRQs before they are dispatched.
+    pub fn reset_pending(&self) -> bool {
+        self.pending_reset
+    }
+
+    /// Force the countdown to a given value (test/debug helper).
+    #[doc(hidden)]
+    pub fn set_countdown_for_test(&mut self, value: u32) {
+        self.countdown = value;
+    }
+
+    /// Force a pending-reset latch (test/debug helper).
+    #[doc(hidden)]
+    pub fn force_pending_reset_for_test(&mut self) {
+        self.pending_reset = true;
+    }
+
     /// Reset the countdown to the full period (WDR instruction).
+    ///
+    /// Also clears any `pending_reset` latched on the same step. Real hardware
+    /// feeds the dog *inside* the WDR instruction's execution, so it is
+    /// impossible for a WDT timeout to actually occur on the same cycle the
+    /// CPU is executing WDR. In the emulator the step ticks the WDT before
+    /// invoking `wdr_reset()`, so if the countdown was 1 we would have latched
+    /// `pending_reset` first; clearing it here matches hardware semantics.
     pub fn wdr_reset(&mut self) {
         if self.is_armed() {
             self.countdown = self.current_period();
         }
+        self.pending_reset = false;
     }
 
     /// Compute the configured period in system clocks.
