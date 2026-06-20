@@ -16,7 +16,7 @@
 //!
 //! Registers (offset from base):
 //! - CLKDIV_M1   (0x00): clock divider minus 1 (16-bit)
-//! - SETUP_0     (0x04): year[27:16] / month[11:8] / day[4:0]
+//! - SETUP_0     (0x04): year[23:12] / month[11:8] / day[4:0]
 //! - SETUP_1     (0x08): dotw[26:24] / hour[20:16] / min[13:8] / sec[5:0]
 //! - CTRL        (0x0C): LOAD(4, WO), RTC_ENABLE(0, RW), RTC_ACTIVE(1, RO)
 //! - IRQ_SETUP_0 (0x10): MATCH_ACTIVE(28, RO), YEAR_ENA(26), MONTH_ENA(25),
@@ -82,9 +82,9 @@ struct DateTime {
 }
 
 impl DateTime {
-    /// Pack as SETUP_0 / RTC_1 format: year[27:16] | month[11:8] | day[4:0].
+    /// Pack as SETUP_0 / RTC_1 format: year[23:12] | month[11:8] | day[4:0].
     fn to_setup0(self) -> u32 {
-        ((self.year as u32 & 0xFFF) << 16)
+        ((self.year as u32 & 0xFFF) << 12)
             | ((self.month as u32 & 0xF) << 8)
             | (self.day as u32 & 0x1F)
     }
@@ -100,7 +100,7 @@ impl DateTime {
 
     /// Decode a SETUP_0 value into year/month/day fields.
     fn apply_setup0(&mut self, value: u32) {
-        self.year = ((value >> 16) & 0xFFF) as u16;
+        self.year = ((value >> 12) & 0xFFF) as u16;
         self.month = ((value >> 8) & 0xF) as u8;
         self.day = (value & 0x1F) as u8;
     }
@@ -443,7 +443,7 @@ impl Rtc {
                 self.clkdiv_m1 = (value & 0xFFFF) as u16;
             }
             0x04 => {
-                self.setup0_raw = value & 0x0FFF_1F1F;
+                self.setup0_raw = value & 0x00FF_FF1F;
                 self.setup_pending.apply_setup0(value);
             }
             0x08 => {
@@ -501,8 +501,9 @@ mod tests {
     use super::*;
 
     /// Build a SETUP_0 word from year/month/day.
+    /// Datasheet field layout: year[23:12] | month[11:8] | day[4:0].
     fn setup0(year: u16, month: u8, day: u8) -> u32 {
-        ((year as u32) << 16) | ((month as u32) << 8) | (day as u32)
+        ((year as u32) << 12) | ((month as u32) << 8) | (day as u32)
     }
 
     /// Build a SETUP_1 word from dotw/hour/min/sec.
@@ -587,7 +588,7 @@ mod tests {
         rtc.write(Tick(0), 0x0C, CTRL_RTC_ENABLE | CTRL_LOAD);
         // Calendar still reads 2024-01-01.
         let rtc1 = rtc.read(0x18);
-        assert_eq!((rtc1 >> 16) & 0xFFF, 2024);
+        assert_eq!((rtc1 >> 12) & 0xFFF, 2024);
     }
 
     #[test]
@@ -756,7 +757,7 @@ mod tests {
         program(&mut rtc, 0, 2024, 12, 31, 0, 23, 59, 59);
         rtc.step(Tick(1));
         let r1 = rtc.read(0x18);
-        assert_eq!((r1 >> 16) & 0xFFF, 2025);
+        assert_eq!((r1 >> 12) & 0xFFF, 2025);
         assert_eq!((r1 >> 8) & 0xF, 1);
         assert_eq!(r1 & 0x1F, 1);
     }
@@ -900,6 +901,103 @@ mod tests {
         }
         assert_eq!(a.read(0x18), b.read(0x18));
         assert_eq!(a.read(0x1C), b.read(0x1C));
+    }
+
+    // ------- regression: SETUP_0 / RTC_1 YEAR field bit-position (23:12) -------
+    //
+    // RP2040 datasheet §4.8 specifies SETUP_0 / RTC_1 layout as
+    //   year[23:12] | month[11:8] | day[4:0]
+    // The pico-sdk and PAC crates write `year << 12`, so a model that
+    // (incorrectly) used `year << 16` would ignore the firmware's year and
+    // also corrupt unused upper bits. These tests pin the layout to the
+    // datasheet so the regression cannot creep back in.
+
+    #[test]
+    fn setup0_year_uses_bits_23_to_12() {
+        // SDK-style write: year shifted into bits 23:12, month into 11:8,
+        // day into 4:0. After LOAD, RTC_1 must read back the same layout.
+        let mut rtc = Rtc::new();
+        let year: u32 = 2024;
+        let month: u32 = 12;
+        let day: u32 = 25;
+        let raw = (year << 12) | (month << 8) | day;
+        rtc.write(Tick(0), 0x04, raw);
+        rtc.write(Tick(0), 0x0C, CTRL_LOAD);
+        let rtc1 = rtc.read(0x18);
+        assert_eq!(
+            (rtc1 >> 12) & 0xFFF,
+            year,
+            "YEAR must read back from bits 23:12, not 27:16"
+        );
+        assert_eq!((rtc1 >> 8) & 0xF, month, "MONTH must read back from 11:8");
+        assert_eq!(rtc1 & 0x1F, day, "DAY must read back from 4:0");
+        // Bits above 23 are unused by the field layout; the running calendar
+        // RTC_1 read must not surface stray bits there.
+        assert_eq!(rtc1 & 0xFF00_0000, 0, "RTC_1 must not set bits above 23");
+    }
+
+    #[test]
+    fn setup0_raw_readback_masks_to_field_layout() {
+        // SETUP_0 read-back retains only the documented fields:
+        // year[23:12], month[11:8], day[4:0] → mask 0x00FF_FF1F.
+        let mut rtc = Rtc::new();
+        // Write all-ones; only mask bits should survive in the read-back.
+        rtc.write(Tick(0), 0x04, 0xFFFF_FFFF);
+        assert_eq!(rtc.read(0x04), 0x00FF_FF1F);
+    }
+
+    #[test]
+    fn year_rollover_visible_in_correct_bit_position() {
+        // Dec 31 2024 23:59:59 → Jan 1 2025, with YEAR readable at bits 23:12.
+        let mut rtc = Rtc::new();
+        // Use the SDK-style raw layout directly (don't rely on the helper)
+        // to make the bit-position contract explicit in the regression test.
+        rtc.write(Tick(0), 0x00, 0); // period = 1 tick/sec
+        rtc.write(Tick(0), 0x04, (2024u32 << 12) | (12u32 << 8) | 31);
+        rtc.write(Tick(0), 0x08, (23u32 << 16) | (59u32 << 8) | 59);
+        rtc.write(Tick(0), 0x0C, CTRL_LOAD);
+        rtc.write(Tick(0), 0x0C, CTRL_RTC_ENABLE);
+        rtc.step(Tick(1));
+        let r1 = rtc.read(0x18);
+        assert_eq!(
+            (r1 >> 12) & 0xFFF,
+            2025,
+            "year rolled over and reads at 23:12"
+        );
+        assert_eq!((r1 >> 8) & 0xF, 1, "month → 1");
+        assert_eq!(r1 & 0x1F, 1, "day → 1");
+        // Stray bits above 23 must remain clear.
+        assert_eq!(r1 & 0xFF00_0000, 0);
+    }
+
+    #[test]
+    fn year_based_alarm_match_uses_setup0_bits_23_to_12() {
+        // Program the calendar so it will roll into year=2025, then arm an
+        // alarm on year=2025 (only YEAR enable). The match must fire as soon
+        // as the running calendar's year (decoded from bits 23:12) equals
+        // the alarm's year (encoded at IRQ_SETUP_0 bits 23:12).
+        let mut rtc = Rtc::new();
+        rtc.write(Tick(0), 0x00, 0); // period = 1 tick/sec
+        // 2024-12-31 23:59:59 via SDK-style layout.
+        rtc.write(Tick(0), 0x04, (2024u32 << 12) | (12u32 << 8) | 31);
+        rtc.write(Tick(0), 0x08, (23u32 << 16) | (59u32 << 8) | 59);
+        rtc.write(Tick(0), 0x0C, CTRL_LOAD);
+        rtc.write(Tick(0), 0x0C, CTRL_RTC_ENABLE);
+
+        // Arm alarm on year=2025 only (no other enables).
+        rtc.write(Tick(0), 0x10, IRQ0_YEAR_ENA | (2025u32 << 12));
+        // Clear any spurious latch from the config window, then enable INTE.
+        rtc.write(Tick(0), 0x20, INT_RTC);
+        rtc.write(Tick(0), 0x24, INT_RTC);
+
+        // One tick → year rolls to 2025, alarm match latches.
+        let fired = rtc.step(Tick(1));
+        assert_eq!(
+            fired, INT_RTC,
+            "year-based alarm must match once the calendar's year matches the SETUP value"
+        );
+        let r1 = rtc.read(0x18);
+        assert_eq!((r1 >> 12) & 0xFFF, 2025);
     }
 
     #[test]

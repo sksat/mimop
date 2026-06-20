@@ -3244,9 +3244,10 @@ mod tests {
         // CLKDIV_M1 = 9 → period = 10 ticks per RTC second.
         sys.periph.rtc.write(sys.current_tick, 0x00, 9);
         // SETUP: 2024-01-01 23:59:58 (Monday, DOTW=1).
+        // SETUP_0 layout: year[23:12] | month[11:8] | day[4:0].
         sys.periph
             .rtc
-            .write(sys.current_tick, 0x04, (2024u32 << 16) | (1 << 8) | 1);
+            .write(sys.current_tick, 0x04, (2024u32 << 12) | (1 << 8) | 1);
         sys.periph.rtc.write(
             sys.current_tick,
             0x08,
@@ -3277,9 +3278,10 @@ mod tests {
 
         // CLKDIV_M1 = 0 → period = 1 tick. Alarm at sec=2.
         sys.periph.rtc.write(sys.current_tick, 0x00, 0);
+        // SETUP_0 layout: year[23:12] | month[11:8] | day[4:0].
         sys.periph
             .rtc
-            .write(sys.current_tick, 0x04, (2024u32 << 16) | (1 << 8) | 1);
+            .write(sys.current_tick, 0x04, (2024u32 << 12) | (1 << 8) | 1);
         sys.periph.rtc.write(sys.current_tick, 0x08, 0);
         sys.periph.rtc.write(sys.current_tick, 0x0C, 1 << 4);
         sys.periph.rtc.write(sys.current_tick, 0x0C, 1);
