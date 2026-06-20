@@ -30,7 +30,7 @@ jobs:
       - name: Install thumbv6m-none-eabi target (for RTT/defmt test firmware)
         run: rustup target add thumbv6m-none-eabi
       - name: Install uv (for PlatformIO-driven Arduino firmware tests)
-        uses: astral-sh/setup-uv@v6
+        uses: astral-sh/setup-uv@v8.2.0
         with:
           version: latest
       - name: Sync PlatformIO env (warm uv cache before tests)
@@ -171,6 +171,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6.0.2
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: EmbarkStudios/cargo-deny-action@v2.0.20
         with:
           command: check all
