@@ -69,6 +69,9 @@ static ADC_UART_ELF: LazyLock<Option<Vec<u8>>> =
 static TWI_SENSOR_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "twi_sensor"));
 
+static INT0_EEPROM_COUNTER_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "int0_eeprom_counter"));
+
 static ARDUINO_BLINK_HEX: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR));
 
@@ -1153,5 +1156,105 @@ fn twi_sensor_reads_and_dumps_hex() {
 
     // The CPU must not have halted — it should be parked in the final
     // `rjmp done` spin loop.
+    assert!(!sys.is_halted());
+}
+
+// ---------------------------------------------------------------------------
+// int0_eeprom_counter — E2E coverage for INT0 falling-edge ISR + EEPROM
+// persistence (canonical Arduino attachInterrupt + EEPROM.write idiom).
+// ---------------------------------------------------------------------------
+//
+// On boot, the firmware:
+//   1. Reads EEPROM[0x0000] and emits its value as ASCII hex + '\n' on USART0
+//      (so the test can observe the persisted boot value).
+//   2. Configures INT0 (PD2) for falling-edge trigger and enables interrupts.
+//   3. Spins in main loop.
+//
+// Each falling edge on PD2 fires int0_isr, which reads EEPROM[0x0000],
+// increments it, and writes it back using the canonical EEMPE-then-EEPE
+// arming sequence. After three high → low transitions on PD2, the cell at
+// EEPROM[0x0000] should hold (initial_value + 3).
+//
+// This exercises five subsystems in concert: USART0 TX, EEPROM read +
+// canonical write, external-interrupt edge detection (INT0 falling), vector
+// dispatch (INT0_VECT=1), and RETI / SREG restore.
+
+#[test]
+fn int0_eeprom_counter_persists_across_falling_edges() {
+    let elf = require_elf!(INT0_EEPROM_COUNTER_ELF);
+    let mut sys = Atmega328pSystem::new();
+
+    // Shorten EEPROM program/erase so the test runtime stays bounded
+    // (default 1000 cycles × 3 writes ≈ 3000 cycles plus IRQ overhead).
+    sys.eeprom.set_write_cycles(20);
+
+    // Pre-load the persisted counter: simulate the previous run's state.
+    sys.eeprom.set_cell(0x0000, 5);
+
+    sys.load_elf(elf).expect("ELF load failed");
+
+    // Hold PD2 high at boot so the very first falling edge is unambiguous.
+    sys.gpio.portd.pin_input = 1 << 2;
+
+    // --- Phase A: boot — firmware sends the initial counter as ASCII hex ---
+    //
+    // Worst case: SP init + UCSR0B + EEPROM read (~4 cycles stall) + hex
+    // formatting (RCALL × 2 + branches) + 3 UDR0 writes + INT0 config + SEI.
+    // ~50 instructions / ~100 cycles. 800 steps is comfortable headroom.
+    for _ in 0..800 {
+        if sys.step_one().is_none() {
+            break;
+        }
+    }
+
+    let tx_boot = sys.usart0.drain_tx();
+    let boot_str = String::from_utf8_lossy(&tx_boot);
+    assert!(
+        boot_str.contains("05\n"),
+        "expected boot to emit persisted counter \"05\\n\", got: {boot_str:?}"
+    );
+
+    // --- Phase B: drive three falling edges on PD2 ---
+    //
+    // Each cycle: PD2 high (no edge) → spin → PD2 low (falling edge) →
+    // ISR fires, reads EEPROM, increments, writes back (waits for EEPE
+    // to clear). With write_cycles=20 + IRQ entry/return + ~10 housekeeping
+    // instructions, a single ISR takes well under 200 cycles. Use 3000 steps
+    // per transition for generous headroom against the ISR's
+    // wait-for-EEPE spin loop.
+    for _ in 0..3 {
+        // Hold high (no edge yet) — give the extint controller a chance to
+        // observe the high level.
+        sys.gpio.portd.pin_input = 1 << 2;
+        for _ in 0..100 {
+            if sys.step_one().is_none() {
+                break;
+            }
+        }
+        // Drive PD2 low — falling edge → INT0 latches → ISR fires.
+        sys.gpio.portd.pin_input = 0;
+        for _ in 0..3000 {
+            if sys.step_one().is_none() {
+                break;
+            }
+        }
+    }
+
+    // EEPROM cell at 0x0000 should now hold 5 + 3 = 8.
+    assert_eq!(
+        sys.eeprom.cell(0x0000),
+        8,
+        "EEPROM[0x0000] should be 5 (boot) + 3 (falling edges) = 8 (tick={})",
+        sys.current_tick.0
+    );
+
+    // The boot ASCII line is emitted exactly once (the ISR never writes UART).
+    let tx_after = sys.usart0.drain_tx();
+    assert!(
+        tx_after.is_empty(),
+        "ISR must not emit UART traffic after boot, got: {tx_after:?}"
+    );
+
+    // Firmware must be running in its main spin loop, not halted.
     assert!(!sys.is_halted());
 }
