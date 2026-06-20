@@ -305,12 +305,14 @@ impl AvrWatchdog {
     pub fn io_write(&mut self, addr: u32, value: u8) -> bool {
         match addr {
             0x54 => {
-                // MCUSR: bits 0..3 are write-only-clearable (write 0 to clear).
-                // Bits 4..7 are reserved. Hardware only allows clearing the
-                // flag (write 1 to keep) — but actually the datasheet says
-                // bits 0..3 are read/write: firmware writes 0 to clear before
-                // re-enabling the WDT. We honor a direct overwrite of bits 0..3.
-                self.mcusr = value & 0x0F;
+                // MCUSR reset-cause flags (PORF, EXTRF, BORF, WDRF — bits 0..=3)
+                // are set by hardware on the corresponding reset event and
+                // can only be cleared by firmware. The datasheet semantics
+                // are: writing 0 to a bit clears it, writing 1 keeps the
+                // current value. Firmware cannot synthesize a reset flag by
+                // writing 1 to a bit that is currently 0. Reserved bits 4..=7
+                // remain 0.
+                self.mcusr &= value & 0x0F;
                 true
             }
             0x60 => {
@@ -623,6 +625,49 @@ mod tests {
         // Firmware clears MCUSR before re-enabling WDT.
         w.io_write(0x54, 0);
         assert_eq!(w.mcusr(), 0);
+    }
+
+    #[test]
+    fn mcusr_write_one_cannot_set_reset_flag() {
+        // Hardware sets MCUSR bits only on reset events. Firmware writing 1
+        // to a currently-0 bit must NOT synthesize a reset cause.
+        let mut w = AvrWatchdog::new();
+        assert_eq!(w.mcusr(), 0);
+        // Firmware writes 0xFF: no bit should turn on.
+        w.io_write(0x54, 0xFF);
+        assert_eq!(w.mcusr(), 0, "writing 1 to MCUSR must not set flags");
+    }
+
+    #[test]
+    fn mcusr_write_one_preserves_existing_flag() {
+        // Writing 1 to an MCUSR bit that is already 1 keeps it set.
+        let mut w = AvrWatchdog::new();
+        w.set_wdrf();
+        assert!(w.mcusr() & (1 << MCUSR_WDRF) != 0);
+        // Write 0xFF: WDRF stays set (write-1-to-keep), other (already 0) stay 0.
+        w.io_write(0x54, 0xFF);
+        assert_eq!(w.mcusr(), 1 << MCUSR_WDRF);
+    }
+
+    #[test]
+    fn mcusr_selective_clear_keeps_other_flags() {
+        // Multiple reset-cause flags set; firmware clears only WDRF.
+        let mut w = AvrWatchdog::new();
+        w.set_mcusr_bit(MCUSR_WDRF);
+        w.set_mcusr_bit(MCUSR_PORF);
+        assert_eq!(w.mcusr(), (1 << MCUSR_WDRF) | (1 << MCUSR_PORF));
+        // Clear WDRF (bit 3) while keeping PORF (bit 0): write 0 to bit 3, 1 to bit 0.
+        let write_val: u8 = !(1u8 << MCUSR_WDRF);
+        w.io_write(0x54, write_val);
+        assert_eq!(w.mcusr(), 1 << MCUSR_PORF, "WDRF cleared, PORF preserved");
+    }
+
+    #[test]
+    fn mcusr_reserved_bits_stay_zero() {
+        // Reserved bits 4..=7 must remain 0 regardless of writes.
+        let mut w = AvrWatchdog::new();
+        w.io_write(0x54, 0xFF);
+        assert_eq!(w.mcusr() & 0xF0, 0, "reserved bits must read as 0");
     }
 
     #[test]
