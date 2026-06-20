@@ -847,9 +847,11 @@ Coding AI Agent 前提の開発では、テストは「実装の後から追加�
 - PIO 単体テスト: 命令意味論、stall/resume、同時刻 GPIO 競合。
 - ボードプロファイルテスト: Pico 固定配線の検証。
 - Firmware integration test: 小さい ELF を流して UART / GPIO / memory を確認する。
+- Bare-asm firmware E2E: ハンドアセンブリで書いたファームウェアを実機相当のレジスタアクセスで走らせ、複数ペリフェラルを統合した振る舞いを観測する。ATmega328P 側は `soc/atmega328p/tests/firmware/*.S` を clang AVR ターゲットでビルドし、`firmware_e2e.rs` から実行する (adc_uart / twi_sensor / int0_eeprom_counter / wdt_recovery 等)。
+- Arduino C++ firmware E2E: PlatformIO でビルドした本物の Arduino sketch (`soc/atmega328p/tests/firmware-pio/src/*.cpp`) を Intel HEX で取り込み、Wire / EEPROM / attachInterrupt / `<avr/wdt.h>` 等の Arduino core 経由パスを実行する。これは Arduino 利用者が実際に書くコードがエミュレータ上で動くことを実証する層。Python 依存 (PlatformIO) は uv で管理する。
 - HIL test: 実機 Pico を使い、シミュレータとの差分を確認する。
 
-この構造により、失敗時に「どこが壊れたか」を局所化しやすくなる。
+この構造により、失敗時に「どこが壊れたか」を局所化しやすくなる。Bare-asm と Arduino C++ の二層を併走させることで、レジスタレベルの正しさと Arduino core 互換性の両方を独立に固定できる。
 
 ### 13.3 Property Based Test
 
@@ -1061,6 +1063,13 @@ Phase S (axiomatic property-based spec、§13.7、S-0/S-1 は全系と並行可�
 - Phase C: PIO を同一 worker 内の独立スケジューラとして実装。DMA をグローバルスケジューラのサブシステムとして実装。DREQ 連携。
 - Phase D: Pico ボードプロファイル。LED、flash、BOOTSEL、USB attach。
 - Phase E: 外部回路バックエンド。回路グラフモデル、接続テーブルコンパイラ、デバイスランタイム (essiun-circuit クレート)、PicoSystem 統合。
+- Phase AVR-0 / AVR-1 / AVR-2 / AVR-3 / AVR-4: core/ リファクタリング、AVR CPU コア (~130命令)、ATmega328P SoC (Harvard メモリ、GPIO、USART0 TX、割り込み、Atmega328pSystem)、Arduino UNO ボード + CLI 統合、Timer0/1/2 (8/16/8-bit + 割り込み) すべて実装済み。CLI の `--board arduino-uno` で動作。
+- Phase AVR-5: ペリフェラル拡充。ADC、USART0 RX、SPI、TWI、EEPROM、Intel HEX サポート、INT0/1 + PCINT0/1/2 外部割込、アナログコンパレータ、ウォッチドッグまで実装済み。Arduino UNO の主要ペリフェラルを網羅。
+- Phase R-0: 基盤 (GpioSnapshot u64 化、peripheral-ip クレート、rp2350/rp-pico2 スケルトン)。
+- Phase R-1: Cortex-M33 CPU (Thumb-16/32 デコーダ、DSP 命令、ARMv8-M 例外モデル、TOML フィクスチャ)。
+- Phase G: デバッグ・ログ連携 (G-1〜G-7c, G-9)。RTT / defmt 直接デコード、GDB RSP、probe-rs エコシステム接続 (BMP remote)、VSCode launch config テンプレート。残りは G-8 (probe-rs Plugin、Plugin API リリース待ち) のみ (§14.5 参照)。
+- Phase S-0: axiomatic spec API 設計 (`InstructionSpec<S>`/`Property<S>` 等の紙上設計、3 命令 PoC、criterion baseline) 完了。
+- Phase RF (2026-06): 構造リファクタ。S-A/S-B/S-C/S-D による spec 周辺の固定費削減、X-A/X-B による `soc/rp-common` 新設と `BoardSystem` 拡張。詳細は §14.3 を参照。
 
 ### 14.3 進行中フェーズ
 
@@ -1077,25 +1086,15 @@ Phase S (axiomatic property-based spec、§13.7、S-0/S-1 は全系と並行可�
 
 | Phase | 内容 | 依存先 | 並行可 |
 |---|---|---|---|
-| G | デバッグ・ログ連携: ブラウザ内 defmt/RTT、GDB/LLDB デバッグ、probe-rs エコシステム接続。§9 参照 | B | F, W, M |
 | W | Web UI: 回路エディタ、WASM ブリッジ、Sim/Hardware mode 切替 | E | F, G, M |
 | M | マルチボード RP2040: 単純な RP2040 ボード (Seeeduino XIAO RP2040 等) | D | F, G, W |
 | H | 観測系拡張: capture/export は W 非依存、waveform view は W 依存。Sim mode のみ対象 | C | I |
 | I | USB デバイスエミュレーション (CDC、HID 等)。ROM フルブートのサポート | B | H |
-| AVR-0 | core/ リファクタリング: SubsystemKey newtype、WriteKind 移動、BoardSystem trait、GPIO_COUNT パラメータ化、ProfileCounters 汎化 | E | F, G, W |
-| AVR-1 | AVR CPU コア: AvrCpuState、命令デコーダ (~130 命令)、エグゼキュータ、TOML フィクスチャテスト | AVR-0 | F, M |
-| AVR-2 | ATmega328P SoC: Harvard メモリマップ、GPIO (PORTB/C/D)、USART0 TX、割り込みエントリ/リターン、Atmega328pSystem | AVR-1 | F, M |
-| AVR-3 | Arduino UNO ボード + CLI/WASM 統合: ArduinoUnoSystem、ボード SVG、フロントエンド対応 | AVR-2, W | F, M |
-| AVR-4 | Timer: Timer0 (8-bit)、Timer1 (16-bit)、Timer2 (8-bit)、タイマー割り込み | AVR-2 | AVR-3, AVR-5 |
-| AVR-5 | ペリフェラル拡充: ADC、USART0 RX、SPI、TWI、EEPROM、Intel HEX サポートいずれも実装済み | AVR-2 | AVR-3, AVR-4 |
-| R-0 | 基盤: GpioSnapshot u64 化、peripheral-ip クレート (PL011)、rp2350/rp-pico2/ スケルトン | B | R-1, R-1.5 |
-| R-1 | Cortex-M33 CPU: Thumb-16/32 デコーダ、DSP 命令、ARMv8-M 例外モデル、TOML フィクスチャ | R-0 | R-1.5, R-2 |
 | R-1.5 | Hazard3 RISC-V CPU: RV32IMAC + Xh3、riscv-tests/riscv-arch-test 統合 | R-0 | R-1, R-2 |
 | R-2 (残) | RP2350 SoC 残タスク: NVIC + 例外モデル統合、TIMER0/1、ARM+ARM dual-core、コプロセッサ stub、SoC contract test、CpuRegisters (ARMv8-M スナップショット)、GPIO hi バンク resolve | R-1 | R-3, R-4, R-5 |
 | R-3 | RISC-V SoC + mixed-core: Hazard3 接続、IRQ 配線、SoC contract test (混在 ISA litmus) | R-1.5, R-2 | R-4 |
 | R-4 | 拡張ペリフェラル: PIO x3 (新命令)、DMA 16ch、FPU、HSTX、GPIOC/DCP/RCP 完全実装 | R-2 | R-5 |
 | R-5 | セキュリティ: TrustZone、MPU、OTP、ブート ROM | R-2 | |
-| S-0 | axiomatic spec API 設計: `InstructionSpec<S>`/`Property<S>`/`Encoding`/`OperandDef`/`CpuSnapshot` trait/`bv::*` の紙上設計、3 命令 (ADDS reg3 / UXTB / AVR ADD) のハンドコード、criterion baseline + noise floor (σ) 測定 | A | 全 Phase S サブ |
 | S-1 | Layer 1 IR 基盤実装 + ADDS reg3 PoC: `core/src/isa_spec/`、`testkit/src/properties/runner.rs`、spec_validator、proptest 統合。RP2040 手書き PBT (cpu_pbt.rs) の ADDS 相当を Layer 1 に移植して性能検証 | S-0, B | S-2, S-3 |
 | S-2 | 3 ISA 基本命令セット: RP2040 Thumb-16 / RP2350 Thumb-2 / ATmega328P AVR の各代表命令 20〜30 個を Layer 1 IR で記述 | S-1, AVR-1, R-1 | S-3, S-4, S-5 |
 | S-3 | Layer 2 assertion expression DSL: `core/src/assert_dsl/` (lexer/parser/AST/evaluator)、CLI `--assert`/`--fixture` 統合、既存 `--expect-reg` の廃止・移行、firmware test の書き換え PoC。**S-1 に依存しないため S-0 完了直後に着手可能、S-1 と並行もしくは先行で進める** | S-0 | S-1, S-2, S-4 |
@@ -1129,13 +1128,11 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 - Phase M の初期スコープは単純な RP2040 ボード。CYW43 経由 LED 等の複雑なボードは後回し。
 - Phase H の実機 waveform capture は非目標。H は Sim mode のみを対象とする。
 - Phase P はインタプリタ最適化から着手し、§12 に記載の手法を段階的に適用する。
-- AVR-0 は RP2040 フェーズと並行して着手可能。core/ のリファクタリングは既存テストを通すことを前提とする。
-- AVR-1 ～ AVR-5 は RP2040 の F/P/G/W と完全に並行可能。AVR 系と RP2040 系は独立して進められる。
-- 実装状況 (2026-06): AVR 系は CPU、ATmega328P SoC、GPIO、USART0、Timer0/1/2、割り込み、ADC まで実装済みで、CLI `--board arduino-uno` で動作する。§14.4 の AVR-1 ～ AVR-4 は未着手として記載されているが実態と乖離しており、フェーズ表の状態更新は別途行う。
-- RP2040 ペリフェラル拡充として SPI (PL022)、ADC、PWM、I2C (DW_apb_i2c)、RTC を実装済み (§6.2)。SPI と I2C は peripheral-ip の共通 IP、ADC・PWM・RTC は RP カスタムで、いずれも MMIO レジスタ、割り込み、(該当する場合は) DMA DREQ、仮想時間スケジューラ統合を含む。
+- AVR 系と RP2040 系は独立して進めてよい (歴史的経緯: AVR-0〜AVR-5 は RP2040 の F/P/G/W と並行で完了済み)。
+- 実装状況: RP2040 ペリフェラル拡充として SPI (PL022)、ADC、PWM、I2C (DW_apb_i2c)、RTC を実装済み (§6.2)。SPI と I2C は peripheral-ip の共通 IP、ADC・PWM・RTC は RP カスタムで、いずれも MMIO レジスタ、割り込み、(該当する場合は) DMA DREQ、仮想時間スケジューラ統合を含む。
 - ATmega328P 側は GPIO / USART0 (TX/RX) / Timer0/1/2 / ADC / SPI / TWI / EEPROM / 外部割込 (INT0/1) / ピンチェンジ割込 (PCINT0/1/2) / アナログコンパレータ / ウォッチドッグ までを実装済み (§10.7)。Arduino UNO で標準的に使われる主要ペリフェラルが揃っており、外部 SPI/I2C/UART/GPIO デバイスに対応するファームウェアが動かせる状態にある。
-- AVR-3 のフロントエンド統合は Phase W (Web UI) の進捗に依存する。CLI 統合は W に非依存。
-- Phase S (axiomatic property-based spec、§13.7) は Phase A の拡張であり、S-0/S-1/S-3 は全系 (RP2040/RP2350/AVR) と並行可能。S-2 以降は各 ISA 実装 (B/R-1/AVR-1) のクリティカルパスに従属する。S-0 は紙上設計 + benchmark baseline のみで、コード追加なし。**S-3 (Layer 2 assert DSL) は S-1 に依存しないため、S-0 完了直後に着手可能。目的と実装が明確で独立性が高く、先行実施を推奨する**。S-3 完了後に S-1 (Layer 1 runner) に進むことで、S-1 実装中の Layer 1 runner が Layer 2 assert DSL を直接使えるメリットもある。性能劣化を絶対に起こさないため、S-1 で既存 `soc/rp2040/tests/perf_regression.rs` の 2 層 gate (ratio 下限 + absolute floor in steps/sec) を既存値から一切下げないことを CI gate とする (詳細は §13.7 性能保証)。
+- 統合検証: ATmega328P については (1) ハンドアセンブリ firmware E2E と (2) 本物の Arduino C++ sketch を PlatformIO でビルドする E2E の二層で固定している (§13.2)。後者は uv 管理の PlatformIO で `[env:<sketch>]` ごとに sketch を分離し、Intel HEX を経由してエミュレータにロードする。これにより Arduino core / avr-libc / Arduino ライブラリ (Wire、EEPROM、`<avr/wdt.h>` 等) のパスまで含めて動作することを CI で継続的に検証する。
+- Phase S (axiomatic property-based spec、§13.7) は Phase A の拡張であり、S-0/S-1/S-3 は全系 (RP2040/RP2350/AVR) と並行可能。S-2 以降は各 ISA 実装 (B/R-1/AVR-1) のクリティカルパスに従属する。**S-3 (Layer 2 assert DSL) は S-1 に依存しないため先行可能。S-3 完了後に S-1 (Layer 1 runner) に進むと、S-1 実装中の Layer 1 runner が Layer 2 assert DSL を直接使えるメリットがある**。性能劣化を絶対に起こさないため、S-1 で既存 `soc/rp2040/tests/perf_regression.rs` の 2 層 gate (ratio 下限 + absolute floor in steps/sec) を既存値から一切下げないことを CI gate とする (詳細は §13.7 性能保証)。
 
 重要なのは、性能最適化より先に、正しさを検証できるループを閉じることである。テスト基盤が整えば、AI Agent による実装も小さな差分に分解しやすくなる。
 
