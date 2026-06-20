@@ -733,7 +733,11 @@ pub fn execute<Ctx>(
         // --- Special ---
         DecodedInsn::Nop => ok(1),
         DecodedInsn::Sleep => ok(1), // Simplified: just 1 cycle, no sleep mode
-        DecodedInsn::Wdr => ok(1),   // Simplified: no watchdog
+        DecodedInsn::Wdr => {
+            // Signal the watchdog peripheral via the system layer.
+            cpu.wdr_pending = true;
+            ok(1)
+        }
         DecodedInsn::Break => ok(1), // Simplified: no debug break
 
         // --- 32-bit branch ---

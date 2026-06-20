@@ -18,6 +18,7 @@ use crate::spi::AvrSpi;
 use crate::timer::{Timer8, Timer16, TimerBase, TimerIrq};
 use crate::twi::{AvrTwi, EmptyBus, TwiBusModel};
 use crate::usart::AvrUsart;
+use crate::watchdog::AvrWatchdog;
 
 /// Flash size for ATmega328P (32KB = 16K words).
 pub const FLASH_SIZE: usize = 32768;
@@ -38,6 +39,7 @@ pub struct Atmega328pSystem {
     pub twi: AvrTwi,
     pub eeprom: AvrEeprom,
     pub extint: AvrExtInt,
+    pub wdt: AvrWatchdog,
     /// Device model on the TWI/I2C bus. Defaults to an empty bus (all NACKs);
     /// tests inject a slave model via [`Atmega328pSystem::set_twi_bus`].
     twi_bus: Box<dyn TwiBusModel>,
@@ -78,6 +80,7 @@ impl Atmega328pSystem {
             twi: AvrTwi::new(),
             eeprom: AvrEeprom::new(),
             extint: AvrExtInt::new(),
+            wdt: AvrWatchdog::new(),
             twi_bus: Box::new(EmptyBus),
             current_tick: Tick(0),
             halted: false,
@@ -195,6 +198,7 @@ impl Atmega328pSystem {
                     self.twi.tick(self.twi_bus.as_mut());
                     self.eeprom.tick();
                     self.usart0.tick();
+                    self.wdt.tick();
                 }
 
                 // Now sync peripheral registers (including Timer0)
@@ -237,6 +241,14 @@ impl Atmega328pSystem {
                     self.twi.tick(self.twi_bus.as_mut());
                     self.eeprom.tick();
                     self.usart0.tick();
+                    self.wdt.tick();
+                }
+
+                // Honor a pending watchdog system reset. Done after IRQ
+                // dispatch so any in-flight interrupt entry that completed
+                // first still advanced virtual time correctly.
+                if self.wdt.take_pending_reset() {
+                    self.wdt_system_reset();
                 }
                 if irq_cycles > 0 {
                     self.observe_extint_pins();
@@ -276,7 +288,8 @@ impl Atmega328pSystem {
         // 4=adc, 5=spi, 6=twi (TWINT cleared by firmware),
         // 7=eeprom (no flag; level-cleared by firmware clearing EERIE or starting a write),
         // 8=analog_comparator (ACI auto-cleared on entry),
-        // 9=INT0, 10=INT1, 11=PCINT0, 12=PCINT1, 13=PCINT2.
+        // 9=INT0, 10=INT1, 11=PCINT0, 12=PCINT1, 13=PCINT2,
+        // 14=watchdog (WDIF cleared on ISR entry; in interrupt-then-reset mode WDIE also cleared).
         let mut best_vec = u32::MAX;
         let mut best_source: u8 = 0;
         let mut best_timer_irq: Option<TimerIrq> = None;
@@ -365,6 +378,11 @@ impl Atmega328pSystem {
             best_source = 8;
             best_timer_irq = None;
         }
+        if self.wdt.pending_irq() && crate::watchdog::WDT_VECT < best_vec {
+            best_vec = crate::watchdog::WDT_VECT;
+            best_source = 14;
+            best_timer_irq = None;
+        }
 
         if best_vec == u32::MAX {
             return;
@@ -388,6 +406,7 @@ impl Atmega328pSystem {
                     11 => self.extint.clear_pcif(0),
                     12 => self.extint.clear_pcif(1),
                     13 => self.extint.clear_pcif(2),
+                    14 => self.wdt.clear_irq(),
                     _ => unreachable!(),
                 }
                 self.current_tick = Tick(self.current_tick.0 + cycles as u64);
@@ -518,6 +537,13 @@ impl Atmega328pSystem {
         //   PCICR(0x68), EICRA(0x69), PCMSK0/1/2(0x6B/0x6C/0x6D).
         for addr in [0x3Bu32, 0x3C, 0x3D, 0x68, 0x69, 0x6B, 0x6C, 0x6D] {
             if let Some(v) = self.extint.io_read_raw(addr) {
+                io[(addr - 0x20) as usize] = v;
+            }
+        }
+
+        // Watchdog registers: MCUSR(0x54), WDTCSR(0x60).
+        for addr in [0x54u32, 0x60] {
+            if let Some(v) = self.wdt.io_read_raw(addr) {
                 io[(addr - 0x20) as usize] = v;
             }
         }
@@ -726,6 +752,7 @@ impl Atmega328pSystem {
                 self.twi.tick(self.twi_bus.as_mut());
                 self.eeprom.tick();
                 self.usart0.tick();
+                self.wdt.tick();
             }
             // Pins don't change during EEPROM stall (no peripheral drives GPIO);
             // a single observation at the end keeps the snapshot in sync.
@@ -753,6 +780,38 @@ impl Atmega328pSystem {
                 self.twi.io_write(addr, io[(addr - 0x20) as usize]);
             }
         }
+
+        // Watchdog: forward dirty register writes (MCUSR, WDTCSR).
+        for addr in [0x54u32, 0x60] {
+            if self.bus.is_io_dirty(addr) {
+                self.wdt.io_write(addr, io[(addr - 0x20) as usize]);
+            }
+        }
+
+        // WDR instruction: the executor sets cpu.wdr_pending; forward the
+        // event to the watchdog peripheral and clear the one-shot flag.
+        if self.cpu.wdr_pending {
+            self.wdt.wdr_reset();
+            self.cpu.wdr_pending = false;
+        }
+    }
+
+    /// Perform a watchdog system reset: re-initialise the CPU state so the
+    /// reset vector runs, set MCUSR.WDRF, and disable the watchdog (real
+    /// hardware also disables it on reset until firmware re-arms it). All
+    /// other peripheral state is intentionally preserved for now — a full
+    /// SoC reset of every peripheral is out of scope for the initial WDT
+    /// implementation (documented as a known limitation).
+    pub fn wdt_system_reset(&mut self) {
+        self.cpu.pc = 0;
+        self.cpu.sreg = 0;
+        self.cpu.sp = 0x08FF; // RAMEND for ATmega328P
+        self.cpu.wdr_pending = false;
+        self.wdt = AvrWatchdog::new();
+        self.wdt.set_wdrf();
+        self.halted = false;
+        self.halt_reason = None;
+        self.irq_inhibit = false;
     }
 
     /// Load an AVR ELF binary. Parses ELF segments and writes them into flash.
@@ -2521,6 +2580,239 @@ mod tests {
         assert!(
             sys.extint.pcint_pending(0),
             "PCIF0 must be set in the same step as the OUT that drove PB3 high"
+        );
+    }
+
+    // === Watchdog system integration ===
+
+    /// Helper: enable a tiny WDT timeout (16 cycles) for fast tests.
+    fn fast_wdt_timeouts(sys: &mut Atmega328pSystem) {
+        for i in 0..16 {
+            sys.wdt.set_timeout_cycles(i, 16);
+        }
+    }
+
+    #[test]
+    fn wdr_instruction_resets_countdown_via_bus() {
+        // Firmware: arm WDT in interrupt mode (no timed sequence needed for WDIE),
+        // run a few cycles, then execute WDR — countdown should jump back to the
+        // configured period.
+        let mut sys = Atmega328pSystem::new();
+        fast_wdt_timeouts(&mut sys);
+
+        let mut pc = 0usize;
+        let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
+            sys.load_flash(*pc, &w.to_le_bytes());
+            *pc += 2;
+        };
+        // LDI R16, (1<<WDIE) = 0x40 ; STS WDTCSR(0x60), R16
+        emit(&mut sys, &mut pc, encode_ldi(16, 1 << 6));
+        let (w1, w2) = encode_sts(0x60, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // A few NOPs to bleed countdown.
+        for _ in 0..4 {
+            emit(&mut sys, &mut pc, 0x0000);
+        }
+        // WDR (0x95A8)
+        emit(&mut sys, &mut pc, 0x95A8);
+        // Spin.
+        emit(&mut sys, &mut pc, 0xCFFF);
+
+        // Run LDI + STS to arm.
+        sys.step_one();
+        sys.step_one();
+        assert_eq!(sys.wdt.countdown(), 16, "armed by STS WDIE");
+
+        // Bleed 4 NOPs (1 cycle each).
+        for _ in 0..4 {
+            sys.step_one();
+        }
+        assert!(
+            sys.wdt.countdown() < 16,
+            "countdown advanced (now {})",
+            sys.wdt.countdown()
+        );
+
+        // Execute WDR.
+        sys.step_one();
+        assert_eq!(sys.wdt.countdown(), 16, "WDR re-armed countdown to 16");
+    }
+
+    #[test]
+    fn wdt_interrupt_fires_on_timeout() {
+        // Arm interrupt mode with SEI; the WDT_vect ISR (vector 6, word 0x0C)
+        // writes a sentinel into SRAM.
+        let mut sys = Atmega328pSystem::new();
+        fast_wdt_timeouts(&mut sys);
+        sys.cpu.sp = 0x08FF;
+
+        let mut pc = 0usize;
+        let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
+            sys.load_flash(*pc, &w.to_le_bytes());
+            *pc += 2;
+        };
+        emit(&mut sys, &mut pc, 0x9478); // SEI
+        emit(&mut sys, &mut pc, encode_ldi(16, 1 << 6)); // WDIE
+        let (w1, w2) = encode_sts(0x60, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        let spin_pc = pc as u32 / 2;
+        emit(&mut sys, &mut pc, 0xCFFF); // RJMP -1
+
+        // ISR at WDT_VECT * 2: LDI R20, 0xC9 ; STS 0x0230, R20 ; RETI.
+        let vec_word = (crate::watchdog::WDT_VECT * 2) as usize;
+        let vec_byte = vec_word * 2;
+        let mut vpc = vec_byte;
+        let vemit = |sys: &mut Atmega328pSystem, vpc: &mut usize, w: u16| {
+            sys.load_flash(*vpc, &w.to_le_bytes());
+            *vpc += 2;
+        };
+        vemit(&mut sys, &mut vpc, encode_ldi(20, 0xC9));
+        let (w1, w2) = encode_sts(0x0230, 20);
+        vemit(&mut sys, &mut vpc, w1);
+        vemit(&mut sys, &mut vpc, w2);
+        vemit(&mut sys, &mut vpc, 0x9518); // RETI
+
+        // Walk forward until we see the ISR entry. We stop as soon as the
+        // sentinel write is visible so the WDT does not re-fire and trample
+        // the spin-loop PC check below.
+        let mut entered = false;
+        for _ in 0..200 {
+            sys.step_one();
+            if sys.cpu.pc as usize == vec_word {
+                entered = true;
+            }
+            if entered && sys.bus.peek_u8(0x0230) == Some(0xC9) && sys.cpu.pc == spin_pc {
+                break;
+            }
+        }
+
+        assert!(entered, "execution entered WDT_vect at word {}", vec_word);
+        assert_eq!(
+            sys.bus.peek_u8(0x0230),
+            Some(0xC9),
+            "WDT ISR ran and wrote its sentinel"
+        );
+        assert_eq!(sys.cpu.pc, spin_pc, "RETI returns to the spin loop");
+    }
+
+    #[test]
+    fn wdt_system_reset_jumps_to_zero_and_sets_wdrf() {
+        // Arm reset mode via the timed sequence, advance enough cycles to time
+        // out, and confirm the CPU is reset (PC=0, SREG=0) with MCUSR.WDRF=1.
+        let mut sys = Atmega328pSystem::new();
+        fast_wdt_timeouts(&mut sys);
+
+        let mut pc = 0usize;
+        let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
+            sys.load_flash(*pc, &w.to_le_bytes());
+            *pc += 2;
+        };
+        // Arm WDCE|WDE in one write.
+        emit(&mut sys, &mut pc, encode_ldi(16, (1 << 4) | (1 << 3)));
+        let (w1, w2) = encode_sts(0x60, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // Within 4 cycles: write WDE alone.
+        emit(&mut sys, &mut pc, encode_ldi(16, 1 << 3));
+        let (w1, w2) = encode_sts(0x60, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // Place a marker after the arming sequence so we can confirm the reset
+        // jumped us away from this PC.
+        let marker_pc = pc as u32 / 2;
+        emit(&mut sys, &mut pc, 0xCFFF); // RJMP -1 (spin)
+
+        // Run arming sequence (4 instructions: LDI, STS, LDI, STS).
+        for _ in 0..4 {
+            sys.step_one();
+        }
+        assert!(sys.wdt.reset_mode(), "WDT in reset mode");
+        // The arming STS itself takes cycles, so countdown has already begun.
+        assert!(
+            sys.wdt.countdown() > 0 && sys.wdt.countdown() <= 16,
+            "countdown armed (now {})",
+            sys.wdt.countdown()
+        );
+        assert_ne!(sys.cpu.pc, 0, "we have advanced past the reset vector");
+        let _ = marker_pc;
+
+        // Pump enough cycles for the timeout to elapse.
+        // Each NOP/RJMP step advances at least 1 cycle; spin until reset latched.
+        let mut reset_seen = false;
+        for _ in 0..200 {
+            let pc_before = sys.cpu.pc;
+            sys.step_one();
+            if sys.cpu.pc == 0 && pc_before != 0 {
+                reset_seen = true;
+                break;
+            }
+        }
+        assert!(reset_seen, "watchdog system reset jumped PC back to 0");
+        assert_eq!(sys.cpu.sreg, 0, "SREG cleared on reset");
+        assert_eq!(sys.cpu.sp, 0x08FF, "SP restored to RAMEND");
+        assert!(
+            sys.wdt.mcusr() & (1 << crate::watchdog::MCUSR_WDRF) != 0,
+            "MCUSR.WDRF set after watchdog reset"
+        );
+        assert!(!sys.wdt.is_armed(), "WDT disabled after reset");
+    }
+
+    #[test]
+    fn wdt_mcusr_readable_via_bus() {
+        // After a watchdog reset, firmware reads MCUSR to detect the cause.
+        let mut sys = Atmega328pSystem::new();
+        sys.wdt.set_wdrf();
+
+        // LDS R18, MCUSR(0x54)
+        let (w1, w2) = encode_lds(18, 0x54);
+        sys.load_flash(0, &w1.to_le_bytes());
+        sys.load_flash(2, &w2.to_le_bytes());
+
+        sys.step_one();
+        assert_eq!(
+            sys.cpu.r[18] & (1 << crate::watchdog::MCUSR_WDRF),
+            1 << crate::watchdog::MCUSR_WDRF,
+            "MCUSR.WDRF visible to firmware"
+        );
+
+        // Firmware clears MCUSR by writing 0.
+        let mut pc = 4usize;
+        sys.load_flash(pc, &encode_ldi(16, 0).to_le_bytes());
+        pc += 2;
+        let (w1, w2) = encode_sts(0x54, 16);
+        sys.load_flash(pc, &w1.to_le_bytes());
+        sys.load_flash(pc + 2, &w2.to_le_bytes());
+
+        sys.step_one(); // LDI
+        sys.step_one(); // STS MCUSR, 0
+        assert_eq!(sys.wdt.mcusr(), 0, "MCUSR cleared by firmware");
+    }
+
+    #[test]
+    fn wdt_timed_sequence_ignored_from_firmware() {
+        // Firmware that forgets the WDCE arm step must not be able to enable
+        // WDE — this is the canonical brick-resistance check.
+        let mut sys = Atmega328pSystem::new();
+        fast_wdt_timeouts(&mut sys);
+
+        let mut pc = 0usize;
+        let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
+            sys.load_flash(*pc, &w.to_le_bytes());
+            *pc += 2;
+        };
+        // Direct write of WDE without WDCE arming.
+        emit(&mut sys, &mut pc, encode_ldi(16, 1 << 3));
+        let (w1, w2) = encode_sts(0x60, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+
+        sys.step_one();
+        sys.step_one();
+        assert!(
+            !sys.wdt.is_armed(),
+            "WDE write without WDCE arming is ignored"
         );
     }
 }

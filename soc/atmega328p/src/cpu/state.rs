@@ -24,6 +24,10 @@ pub struct AvrCpuState {
     pub sp: u16,
     /// Status register: I|T|H|S|V|N|Z|C (bit 7..0).
     pub sreg: u8,
+    /// One-shot signal raised by the WDR (Watchdog Reset) instruction.
+    /// The system layer reads and clears this after each instruction to
+    /// forward the event to the watchdog peripheral.
+    pub wdr_pending: bool,
 }
 
 impl Default for AvrCpuState {
@@ -33,6 +37,7 @@ impl Default for AvrCpuState {
             pc: 0,
             sp: 0x08FF, // Top of SRAM for ATmega328P (RAMEND)
             sreg: 0,
+            wdr_pending: false,
         }
     }
 }

@@ -12,3 +12,4 @@ pub mod system;
 pub mod timer;
 pub mod twi;
 pub mod usart;
+pub mod watchdog;
