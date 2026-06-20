@@ -81,6 +81,9 @@ static ARDUINO_BLINK_HEX: LazyLock<Option<Vec<u8>>> =
 static ANALOG_SERIAL_HEX: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR, "analog_serial"));
 
+static WIRE_SENSOR_HEX: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR, "wire_sensor"));
+
 macro_rules! require_hex {
     ($hex:expr) => {
         match $hex.as_ref() {
@@ -1433,4 +1436,55 @@ fn wdt_recovery_observes_wdrf_set_then_cleared() {
         "firmware never cleared MCUSR.WDRF after a WDT reset \
          (this would yield an inescapable reset loop on real hardware)"
     );
+}
+
+// ---------------------------------------------------------------------------
+// arduino_wire_sensor — E2E coverage for the real Arduino `Wire` library
+// driving an I2C transaction against an injected MemSlave.
+// ---------------------------------------------------------------------------
+//
+// The hand-rolled `twi_sensor_reads_and_dumps_hex` exercises the TWI
+// peripheral against a known-good assembler driver. This test instead
+// links Arduino's stock `Wire` library and verifies that the canonical
+// `Wire.beginTransmission` / `Wire.write` / `Wire.endTransmission` /
+// `Wire.requestFrom` / `Wire.read` sequence — exactly what application
+// authors actually write — drives the emulated TWI master correctly end
+// to end (START → SLA+W → data → STOP → repeated START → SLA+R → ACK →
+// NACK → STOP → USART hex emit).
+//
+// A regression in any TWI status code, TWINT handshake, ACK control, or
+// USART buffer flushing path that the Arduino core depends on surfaces
+// here as missing or corrupted "ABCD" bytes on TX.
+#[test]
+fn arduino_wire_sensor_reads_and_prints() {
+    use essiun_atmega328p::twi::MemSlave;
+
+    let hex = require_hex!(WIRE_SENSOR_HEX);
+    let mut sys = Atmega328pSystem::new();
+    load_hex(&mut sys, hex);
+
+    // Shorten the per-action TWI delay so the test finishes quickly.
+    sys.twi.set_action_cycles(2);
+    sys.set_twi_bus(Box::new(MemSlave::new(0x68, vec![0xAB, 0xCD])));
+
+    // Arduino's Wire / Serial stack is heavyweight: setup() configures
+    // USART0, calls Wire.begin() (TWBR/TWSR/pullups), and then loop()
+    // runs a multi-phase TWI transaction followed by ASCII-hex emit.
+    // 2M steps is comfortable headroom.
+    for _ in 0..2_000_000 {
+        if sys.step_one().is_none() {
+            break;
+        }
+    }
+
+    let tx = sys.usart0.drain_tx();
+    let s = String::from_utf8_lossy(&tx);
+    // Serial.print(uint8_t, HEX) is uppercase; sketch zero-pads manually
+    // so 0xAB / 0xCD render as "AB" / "CD".
+    assert!(
+        s.contains("ABCD"),
+        "expected ABCD in UART output, got: {s:?} (tick={})",
+        sys.current_tick.0
+    );
+    assert!(!sys.is_halted());
 }
