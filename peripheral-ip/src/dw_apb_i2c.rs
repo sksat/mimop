@@ -158,11 +158,14 @@ const DMA_TDMAE: u32 = 1 << 1; // transmit DMA enable
 const DMA_MASK: u32 = 0x3;
 
 // --- Identification (RP2040 values) ---
-// IC_COMP_PARAM_1: parameter register. RP2040 SVD / DW_apb_i2c reset value is
-// 0x00000002 (other fields read as 0 on this implementation). Earlier revisions
-// of this model used a synthesized 0x0044_0042, which conflicted with the
-// modeled 16-entry FIFO depths; use the datasheet/SVD reset value instead.
-const COMP_PARAM_1: u32 = 0x0000_0002;
+// IC_COMP_PARAM_1: parameter register. The generic Synopsys DW_apb_i2c IP
+// resets this to 0x0000_0002, but the RP2040 SVD documents this register as
+// "unimplemented" and it reads as 0 on real silicon. Earlier revisions of this
+// model used a synthesized 0x0044_0042 and were then "corrected" to the
+// upstream IP default 0x0000_0002; both are wrong for RP2040. Return 0 to
+// match the SVD/silicon and avoid misleading software that probes this
+// register for FIFO depth or IP capabilities.
+const COMP_PARAM_1: u32 = 0;
 const COMP_VERSION: u32 = 0x3230_312A; // "2.01*"
 const COMP_TYPE: u32 = 0x4457_0140; // "DW" + 0x0140
 
@@ -1132,13 +1135,14 @@ mod tests {
         let i2c = I2c::new();
         assert_eq!(i2c.read(IC_COMP_TYPE), COMP_TYPE);
         assert_eq!(i2c.read(IC_COMP_VERSION), COMP_VERSION);
-        // DW_apb_i2c / RP2040 SVD reset value for IC_COMP_PARAM_1 is 0x00000002.
-        // Pin the datasheet value here (rather than the constant) so an
-        // accidental change to COMP_PARAM_1 is caught by this regression test.
+        // RP2040 SVD documents IC_COMP_PARAM_1 as unimplemented (reads as 0)
+        // even though the generic Synopsys DW_apb_i2c IP defaults to 0x00000002.
+        // Pin 0 here so we don't accidentally return the upstream IP default and
+        // mislead software that probes this register on RP2040.
         assert_eq!(
             i2c.read(IC_COMP_PARAM_1),
-            0x0000_0002,
-            "IC_COMP_PARAM_1 must match RP2040 SVD reset value"
+            0,
+            "IC_COMP_PARAM_1 reads as 0 on RP2040 (unimplemented)"
         );
     }
 
