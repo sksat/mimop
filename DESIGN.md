@@ -158,6 +158,7 @@ UART、SPI、PWM、タイマ、ADC、DMA などは、CPU に従属する if 文�
 - SPI: ARM PL022 SSP を peripheral-ip クレートの共通 IP として実装済み (`peripheral-ip/src/pl022.rs`)。SPI0/SPI1 を SoC に統合し、8 段の TX/RX FIFO、4-16bit フレーム、ループバック (SSPCR1.LBM) によるデバイス非依存テスト、割り込み、SSPDMACR でゲートした DMA DREQ に対応する。ビットレベルのシリアル転送エンジンは未実装で、ループバック転送は FIFO レベルで即時完了する。
 - PWM: edge 数が性能の主因になりやすいため、観測系と出力生成を分離する。実装済み。`Pwm::step` がカウンタ状態機械のみを担い、A/B 出力レベルは CTR と CC の比較から都度導出する。8 スライス、位相補正、wrap 割り込み、IO_BANK0 FUNCSEL 経由の GPIO 出力に対応する。B-pin ゲートとエッジカウントの DIVMODE は B-pin イベント入力の配線が未了で、現状は free-running のみカウンタが進む。
 - Timer: 仮想時間ベースで次イベント時刻を持ち、壁時計に依存しない。
+- RTC: RP カスタムペリフェラルとして実装済み (`soc/rp2040/src/rtc.rs`)。SETUP_0/1 と LOAD によるカレンダ初期化、YEAR/MONTH/DAY/DOTW/HOUR/MIN/SEC のカウント、月末・うるう年対応、CLKDIV_M1 を「秒あたりの仮想時間 tick 数」として扱うモデル、IRQ_SETUP_0/1 の有効ビットで指定したフィールドの match によるアラーム割り込みをカバーする。
 - ADC: RP カスタムペリフェラルとして実装済み (`soc/rp2040/src/adc.rs`)。4 入力と温度センサ、12bit 変換、96 サイクル (2us) の変換時間、START_ONCE と START_MANY (free-running)、4 段 FIFO、閾値割り込み、DMA DREQ (DREQ_ADC=36) に対応する。入力電圧はテストから注入するモデルで決定性を保つ。DIV.FRAC の小数分周は未対応で INT 整数ペーシングのみ honor する。
 - I2C: Synopsys DW_apb_i2c を peripheral-ip クレートの共通 IP として実装済み (`peripheral-ip/src/dw_apb_i2c.rs`)。I2C0/I2C1 を SoC に統合し、16 段 TX/RX FIFO、単一順序付きコマンドキューによる mixed write/read 順序保存、IC_STATUS フラグ、IC_INTR_* / IC_CLR_*、IC_TX_ABRT_SOURCE、IC_DMA_CR (TDMAE/RDMAE)、SCL HCNT/LCNT タイミングをカバーする。CPU ポーリングのマスター動作を主対象とし、TX_EMPTY 割り込みと TX/RX DREQ は IC_ENABLE でゲートする。スレーブ動作、IC_ENABLE.ABORT、自動アボート判定、ビットレートに沿った仮想時間ステップ駆動は未対応。
 - DMA: RP2040 は 12 チャネルの DMA コントローラを持ち、PIO・SPI・UART 等の DREQ に連動してデータ転送を行う。Phase B では DMA レジスタ空間をスタブ (read → 0、write → nop) とし、DMA なしでも基本ファームウェアが動く状態にする。Phase C で PIO と同時に実装し、PIO・UART の DREQ 連携を含む基本的なチャネル制御を対象とする (SPI DREQ は SPI モジュール実装時まで延期)。チェイニング、リングバッファモード、sniff/CRC は必要になった段階で追加する。Phase C では DMA をグローバルスケジューラのサブシステムとして参加させ、CPU と仮想時間順に直列化する。同一時刻のタイブレークは CPU → DMA の固定順とし、決定性を保証する。SRAM バンクレベルの競合再現は Phase C の非目標とし、Phase F の ArbitratedBus で扱う。DMA はペリフェラル (MMIO レジスタ) かつバスマスターであるため、バスマスターとしてのアクセスには DMA 自身の MMIO を含まない専用バスアクセサ (`DmaBus`) を使用し、自己借用を回避する。DREQ の観測順序は同一 tick drain の SubsystemId 順に従う。DMA は PIO より先に step されるため、前 tick の PIO FIFO 状態を参照する。
@@ -576,7 +577,7 @@ ARM Cortex-M0+ と AVR は根本的に異なる (命令フェッチ方式、例�
 | ADC (6ch) | AVR-5 | ADMUX, ADCSRA, ADCH/ADCL |
 | EEPROM | AVR-5 | EEARH/L, EEDR, EECR |
 
-GPIO、USART0 (TX/RX)、Timer0/1/2、割り込み、ADC、SPI、TWI は実装済み。ADC は `soc/atmega328p/src/adc.rs` に 10bit 逐次比較、プリスケーラ依存の変換時間、ADLAR、ADCL/ADCH の atomic read、ADC_vect 割り込みを実装する。ADATE 自動トリガ (フリーランニング) は未対応。SPI は `soc/atmega328p/src/spi.rs` にマスタ/スレーブの SPCR/SPSR/SPDR、SPR と SPI2X による転送時間 (8 * SCK 分周のシステムクロック)、SPIF/WCOL の「SPSR 読み→SPDR アクセス」クリア手順 (pre-execution SPSR スナップショットで駆動)、SPI_STC_vect 割り込みを実装する。CPOL/CPHA/DORD はラウンドトリップ可能だが受信値への効果はモデル化外で、転送はバイト/FIFO レベルで完了する。TWI は `soc/atmega328p/src/twi.rs` にマスタ送受信のステートマシン (START/repeated START、SLA+W/R、データ送受信、STOP、TWINT/TWSR ステータスコード、TWPS 分離、TWI_vect 割り込み) を実装する。バス上のスレーブ応答は注入可能な `TwiBusModel` で決定的にモデル化する。TWI スレーブ動作は未対応。USART0 RX は受信 FIFO 2 段、DOR0 オーバーラン、FE0/UPE0 フレーム/パリティエラー、UBRR0/U2X0 に基づく仮想時間受信タイミングを実装する。EEPROM は未着手。
+GPIO、USART0 (TX/RX)、Timer0/1/2、割り込み、ADC、SPI、TWI は実装済み。ADC は `soc/atmega328p/src/adc.rs` に 10bit 逐次比較、プリスケーラ依存の変換時間、ADLAR、ADCL/ADCH の atomic read、ADC_vect 割り込みを実装する。ADATE 自動トリガ (フリーランニング) は未対応。SPI は `soc/atmega328p/src/spi.rs` にマスタ/スレーブの SPCR/SPSR/SPDR、SPR と SPI2X による転送時間 (8 * SCK 分周のシステムクロック)、SPIF/WCOL の「SPSR 読み→SPDR アクセス」クリア手順 (pre-execution SPSR スナップショットで駆動)、SPI_STC_vect 割り込みを実装する。CPOL/CPHA/DORD はラウンドトリップ可能だが受信値への効果はモデル化外で、転送はバイト/FIFO レベルで完了する。TWI は `soc/atmega328p/src/twi.rs` にマスタ送受信のステートマシン (START/repeated START、SLA+W/R、データ送受信、STOP、TWINT/TWSR ステータスコード、TWPS 分離、TWI_vect 割り込み) を実装する。バス上のスレーブ応答は注入可能な `TwiBusModel` で決定的にモデル化する。TWI スレーブ動作は未対応。USART0 RX は受信 FIFO 2 段、DOR0 オーバーラン、FE0/UPE0 フレーム/パリティエラー、UBRR0/U2X0 に基づく仮想時間受信タイミングを実装する。EEPROM は `soc/atmega328p/src/eeprom.rs` に 1 KiB の EECR/EEDR/EEARH/L、EEMPE の 4 サイクルアーミング窓と EEPE による書き込み開始 (実機どおり EEMPE+EEPE 同時書き込みは無視)、EEPM[5:4] による erase+write/erase/write の各モード、EERE の 4 サイクル CPU stall、EE_READY 割り込みを実装する。書き込み時間は決定性のため短い仮想時間 tick 数に設定可能。EEPROM 内容のディスク永続化は未対応。
 
 #### GPIO モデル
 
@@ -1086,7 +1087,7 @@ Phase S (axiomatic property-based spec、§13.7、S-0/S-1 は全系と並行可�
 | AVR-2 | ATmega328P SoC: Harvard メモリマップ、GPIO (PORTB/C/D)、USART0 TX、割り込みエントリ/リターン、Atmega328pSystem | AVR-1 | F, M |
 | AVR-3 | Arduino UNO ボード + CLI/WASM 統合: ArduinoUnoSystem、ボード SVG、フロントエンド対応 | AVR-2, W | F, M |
 | AVR-4 | Timer: Timer0 (8-bit)、Timer1 (16-bit)、Timer2 (8-bit)、タイマー割り込み | AVR-2 | AVR-3, AVR-5 |
-| AVR-5 | ペリフェラル拡充: ADC、USART0 RX、SPI、TWI 実装済み。残り EEPROM、Intel HEX サポート | AVR-2 | AVR-3, AVR-4 |
+| AVR-5 | ペリフェラル拡充: ADC、USART0 RX、SPI、TWI、EEPROM、Intel HEX サポートいずれも実装済み | AVR-2 | AVR-3, AVR-4 |
 | R-0 | 基盤: GpioSnapshot u64 化、peripheral-ip クレート (PL011)、rp2350/rp-pico2/ スケルトン | B | R-1, R-1.5 |
 | R-1 | Cortex-M33 CPU: Thumb-16/32 デコーダ、DSP 命令、ARMv8-M 例外モデル、TOML フィクスチャ | R-0 | R-1.5, R-2 |
 | R-1.5 | Hazard3 RISC-V CPU: RV32IMAC + Xh3、riscv-tests/riscv-arch-test 統合 | R-0 | R-1, R-2 |
@@ -1131,7 +1132,7 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 - AVR-0 は RP2040 フェーズと並行して着手可能。core/ のリファクタリングは既存テストを通すことを前提とする。
 - AVR-1 ～ AVR-5 は RP2040 の F/P/G/W と完全に並行可能。AVR 系と RP2040 系は独立して進められる。
 - 実装状況 (2026-06): AVR 系は CPU、ATmega328P SoC、GPIO、USART0、Timer0/1/2、割り込み、ADC まで実装済みで、CLI `--board arduino-uno` で動作する。§14.4 の AVR-1 ～ AVR-4 は未着手として記載されているが実態と乖離しており、フェーズ表の状態更新は別途行う。
-- RP2040 ペリフェラル拡充として SPI (PL022)、ADC、PWM、I2C (DW_apb_i2c) を実装済み (§6.2)。SPI と I2C は peripheral-ip の共通 IP、ADC と PWM は RP カスタムで、いずれも MMIO レジスタ、割り込み、DMA DREQ、仮想時間スケジューラ統合を含む。
+- RP2040 ペリフェラル拡充として SPI (PL022)、ADC、PWM、I2C (DW_apb_i2c)、RTC を実装済み (§6.2)。SPI と I2C は peripheral-ip の共通 IP、ADC・PWM・RTC は RP カスタムで、いずれも MMIO レジスタ、割り込み、(該当する場合は) DMA DREQ、仮想時間スケジューラ統合を含む。
 - AVR-3 のフロントエンド統合は Phase W (Web UI) の進捗に依存する。CLI 統合は W に非依存。
 - Phase S (axiomatic property-based spec、§13.7) は Phase A の拡張であり、S-0/S-1/S-3 は全系 (RP2040/RP2350/AVR) と並行可能。S-2 以降は各 ISA 実装 (B/R-1/AVR-1) のクリティカルパスに従属する。S-0 は紙上設計 + benchmark baseline のみで、コード追加なし。**S-3 (Layer 2 assert DSL) は S-1 に依存しないため、S-0 完了直後に着手可能。目的と実装が明確で独立性が高く、先行実施を推奨する**。S-3 完了後に S-1 (Layer 1 runner) に進むことで、S-1 実装中の Layer 1 runner が Layer 2 assert DSL を直接使えるメリットもある。性能劣化を絶対に起こさないため、S-1 で既存 `soc/rp2040/tests/perf_regression.rs` の 2 層 gate (ratio 下限 + absolute floor in steps/sec) を既存値から一切下げないことを CI gate とする (詳細は §13.7 性能保証)。
 
