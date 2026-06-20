@@ -14,12 +14,15 @@
 //!   layer drains after each instruction to advance virtual time.
 //!
 //!   Write: firmware loads EEAR and EEDR, then writes EEMPE=1 (with EEPE=0).
-//!   EEMPE arms the write for a 4-cycle window; within that window writing
-//!   EEPE=1 begins the program/erase cycle. Outside the window the EEPE write
-//!   is ignored and EEMPE has auto-cleared. While a program/erase is in
-//!   progress EEPE reads back as 1; on completion the EEPROM cell holds the
-//!   new value, EEPE auto-clears, and the EE_READY interrupt fires (if
-//!   EERIE is set).
+//!   EEMPE arms the write for a 4-cycle window; within that window, a SEPARATE
+//!   subsequent write of EEPE=1 begins the program/erase cycle. Per the
+//!   datasheet, EEMPE and EEPE set in the SAME EECR write are NOT a valid
+//!   start sequence — EEPE is ignored, only EEMPE arms (so a follow-up
+//!   EEPE-only write within the window is still honored). Outside the window
+//!   the EEPE write is ignored and EEMPE has auto-cleared. While a program/
+//!   erase is in progress EEPE reads back as 1; on completion the EEPROM cell
+//!   holds the new value, EEPE auto-clears, and the EE_READY interrupt fires
+//!   (if EERIE is set).
 //!
 //!   EEPM[5:4] selects the program/erase mode:
 //!     00 — atomic erase + write (default; what `avr-libc eeprom_write_byte`
@@ -306,9 +309,16 @@ impl AvrEeprom {
         // Preserve current EEMPE; we re-derive it below.
         new_eecr &= !(1 << EEMPE);
 
-        // EEMPE arming: only honored when EEPE is currently clear. The window
-        // is a 4-cycle countdown that ticks each system clock; we set EEMPE=1
-        // and start the countdown.
+        // Snapshot whether EEMPE was already armed by a PRIOR write (i.e. the
+        // 4-cycle window from an earlier EECR write is still active). This —
+        // and only this — is what gates an EEPE-start. Arming and starting in
+        // the SAME write is not a valid sequence per the datasheet: EEMPE must
+        // be set in one write, then EEPE in a different write within 4 cycles.
+        let previously_armed = self.eempe_countdown > 0;
+
+        // EEMPE arming: only honored when no program cycle is in progress.
+        // The window is a 4-cycle countdown that ticks each system clock; we
+        // set EEMPE=1 and (re)start the countdown.
         if writing_eempe && !self.is_busy() {
             self.eempe_countdown = EEMPE_WINDOW_CYCLES;
             new_eecr |= 1 << EEMPE;
@@ -317,11 +327,13 @@ impl AvrEeprom {
             new_eecr |= 1 << EEMPE;
         }
 
-        // EEPE write: starts a program cycle iff EEMPE is currently set
-        // (either because it was just written or because the window is still
-        // open from a prior arming), and no cycle is already in progress.
-        // The arming write itself (EEMPE=1 with EEPE=0) does NOT start a cycle.
-        let eempe_armed = new_eecr & (1 << EEMPE) != 0;
+        // EEPE write: starts a program cycle iff EEMPE was armed by a PRIOR
+        // write (the 4-cycle countdown is currently active) and no cycle is
+        // already in progress. Writing EEMPE and EEPE in the same EECR store
+        // does NOT start a cycle — that arming bit only takes effect for a
+        // future write. The arming write itself (EEMPE=1 with EEPE=0) of
+        // course also does not start a cycle.
+        let eempe_armed = previously_armed;
         if writing_eepe && eempe_armed && !self.is_busy() {
             self.pending = Some(PendingWrite {
                 addr: self.eear & EE_ADDR_MASK,
@@ -664,6 +676,38 @@ mod tests {
             ee.cell(2),
             0xA5,
             "atomic erase+write fully replaced cell (no stale EEPM=10 leak)"
+        );
+    }
+
+    #[test]
+    fn simultaneous_eempe_and_eepe_write_is_ignored() {
+        // Regression: per the ATmega328P datasheet, the EEMPE-arming write and
+        // the EEPE-start write must be SEPARATE I/O writes. Writing EEMPE=1 and
+        // EEPE=1 in the same EECR store must NOT start a program cycle — EEPE
+        // is only honored if EEMPE was already armed by a prior write (i.e.
+        // the 4-cycle countdown is active before this write).
+        let mut ee = AvrEeprom::new();
+        ee.set_write_cycles(10);
+        ee.io_write(0x41, 0x07);
+        ee.io_write(0x40, 0x99);
+        // Single combined write of EEMPE | EEPE — must be ignored as a start.
+        ee.io_write(0x3F, (1 << EEMPE) | (1 << EEPE));
+        assert!(
+            !ee.is_busy(),
+            "EEMPE+EEPE in one write must not start a program cycle"
+        );
+        // The EEMPE bit itself should still arm (so a follow-up EEPE-only write
+        // within the window IS honored). Verify the canonical follow-up works.
+        ee.io_write(0x3F, 1 << EEPE);
+        assert!(
+            ee.is_busy(),
+            "subsequent EEPE-only write within the 4-cycle window must start a cycle"
+        );
+        tick_n(&mut ee, 10);
+        assert_eq!(
+            ee.cell(0x007),
+            0x99,
+            "cell programmed by the proper 2-step sequence"
         );
     }
 
