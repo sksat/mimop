@@ -180,6 +180,10 @@ impl Atmega328pSystem {
 
                 // Tick timers BEFORE syncing register writes, so that writes from
                 // this instruction (e.g. OUT TCCR0B) don't affect elapsed cycles.
+                // Peripheral ticks don't touch GPIO pins, so pin-change observation
+                // is deferred until after `sync_bus_to_peripherals()` below — that
+                // way an OUT PORTx / DDRx in this same instruction is visible to
+                // the pin-change / external-interrupt sampler in the same step.
                 for _ in 0..step_cycles {
                     self.timer0.tick();
                     self.timer1.tick();
@@ -196,9 +200,10 @@ impl Atmega328pSystem {
                 // Now sync peripheral registers (including Timer0)
                 self.sync_bus_to_peripherals();
 
-                // Observe extint pins AFTER sync so that same-instruction
-                // writes to PORT/PIN/DDR are reflected in pin levels before
-                // INT/PCINT edge detection runs.
+                // Sample GPIO pins AFTER bus → GPIO sync so a same-instruction
+                // write to PORTx / DDRx that drives a PCINT- or INT-enabled pin
+                // is detected by `check_interrupts()` below, instead of being
+                // delayed by one instruction.
                 self.observe_extint_pins();
 
                 // AVR spec: if I flag was just set (SEI/RETI/OUT SREG),
@@ -216,7 +221,10 @@ impl Atmega328pSystem {
                     self.check_interrupts();
                 }
 
-                // Tick timers during interrupt entry latency (if IRQ was taken)
+                // Tick timers during interrupt entry latency (if IRQ was taken).
+                // No GPIO state changes during these cycles (peripherals don't
+                // drive pins), so a single observation after the loop is enough
+                // and keeps ordering consistent with the main tick loop above.
                 let irq_cycles = (self.current_tick.0 - tick_before_irq) as u32;
                 for _ in 0..irq_cycles {
                     self.timer0.tick();
@@ -230,10 +238,9 @@ impl Atmega328pSystem {
                     self.eeprom.tick();
                     self.usart0.tick();
                 }
-                // Re-observe after IRQ-entry latency tick loop in case the
-                // entry-time cycles bring in new pin events; this is post-sync
-                // already (sync happened before check_interrupts above).
-                self.observe_extint_pins();
+                if irq_cycles > 0 {
+                    self.observe_extint_pins();
+                }
 
                 if self.halted {
                     None
@@ -719,8 +726,10 @@ impl Atmega328pSystem {
                 self.twi.tick(self.twi_bus.as_mut());
                 self.eeprom.tick();
                 self.usart0.tick();
-                self.observe_extint_pins();
             }
+            // Pins don't change during EEPROM stall (no peripheral drives GPIO);
+            // a single observation at the end keeps the snapshot in sync.
+            self.observe_extint_pins();
         }
 
         // External / pin-change interrupt registers. Forward dirty writes so
