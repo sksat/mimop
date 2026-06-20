@@ -102,6 +102,14 @@ const CMD_RESTART: u32 = 1 << 10; // issue RESTART before this byte
 
 // --- IC_ENABLE ---
 const ENABLE_EN: u32 = 1 << 0;
+/// ABORT: software-issued bus abort request (auto-cleared by hardware when the
+/// abort completes). We model storage + read-back only; no FSM-driven abort.
+const ENABLE_ABORT: u32 = 1 << 1;
+/// TX_CMD_BLOCK: prevents the master from issuing any new I2C commands.
+/// We model storage + read-back only; the gating effect on the master FSM is
+/// not modeled (see knownLimitations).
+const ENABLE_TX_CMD_BLOCK: u32 = 1 << 2;
+const ENABLE_MASK: u32 = ENABLE_EN | ENABLE_ABORT | ENABLE_TX_CMD_BLOCK;
 
 // --- IC_STATUS fields (read-only) ---
 const STATUS_ACTIVITY: u32 = 1 << 0; // I2C activity
@@ -150,8 +158,11 @@ const DMA_TDMAE: u32 = 1 << 1; // transmit DMA enable
 const DMA_MASK: u32 = 0x3;
 
 // --- Identification (RP2040 values) ---
-// IC_COMP_PARAM_1: encodes FIFO depths etc. RP2040 reports 0x00440042.
-const COMP_PARAM_1: u32 = 0x0044_0042;
+// IC_COMP_PARAM_1: parameter register. RP2040 SVD / DW_apb_i2c reset value is
+// 0x00000002 (other fields read as 0 on this implementation). Earlier revisions
+// of this model used a synthesized 0x0044_0042, which conflicted with the
+// modeled 16-entry FIFO depths; use the datasheet/SVD reset value instead.
+const COMP_PARAM_1: u32 = 0x0000_0002;
 const COMP_VERSION: u32 = 0x3230_312A; // "2.01*"
 const COMP_TYPE: u32 = 0x4457_0140; // "DW" + 0x0140
 
@@ -415,7 +426,7 @@ impl I2c {
             | IC_CLR_RX_DONE | IC_CLR_ACTIVITY | IC_CLR_STOP_DET | IC_CLR_START_DET
             | IC_CLR_GEN_CALL => 0,
             IC_CLR_TX_ABRT => 0,
-            IC_ENABLE => self.enable,
+            IC_ENABLE => self.enable & ENABLE_MASK,
             IC_STATUS => self.status(),
             IC_TXFLR => self.tx_level() as u32,
             IC_RXFLR => self.rx_fifo.len() as u32,
@@ -442,61 +453,76 @@ impl I2c {
     }
 
     /// Read a clear-on-read interrupt register, clearing the corresponding
-    /// latched source(s). Returns the value the read yields (cleared sources
-    /// read as 0). The SoC bus path routes IC_CLR_* reads here.
+    /// latched source(s). DW_apb_i2c specifies that IC_CLR_* reads return the
+    /// PRE-clear value of the corresponding source bit (1 if it was asserted,
+    /// 0 otherwise). The SoC bus path routes IC_CLR_* reads here.
     pub fn read_clear(&mut self, offset: u32) -> u32 {
+        // Helper: compute current raw before any clearing side-effect.
+        let raw = self.dynamic_raw();
         match offset {
             IC_CLR_INTR => {
                 // Clear all software-clearable sources (everything except the
                 // dynamic FIFO-level RX_FULL / TX_EMPTY, which are not latched).
                 self.raw_latched = 0;
                 self.tx_abrt_source = 0;
+                // IC_CLR_INTR reads as 0 per DW_apb_i2c spec (it has no value
+                // field; the read merely triggers the clear-all side effect).
                 0
             }
             IC_CLR_RX_UNDER => {
+                let pre = raw & INT_RX_UNDER;
                 self.raw_latched &= !INT_RX_UNDER;
-                0
+                pre
             }
             IC_CLR_RX_OVER => {
+                let pre = (raw & INT_RX_OVER) >> 1;
                 self.raw_latched &= !INT_RX_OVER;
-                0
+                pre
             }
             IC_CLR_TX_OVER => {
+                let pre = (raw & INT_TX_OVER) >> 3;
                 self.raw_latched &= !INT_TX_OVER;
-                0
+                pre
             }
             IC_CLR_RD_REQ => {
+                let pre = (raw & INT_RD_REQ) >> 5;
                 self.raw_latched &= !INT_RD_REQ;
-                0
+                pre
             }
             IC_CLR_TX_ABRT => {
+                let pre = (raw & INT_TX_ABRT) >> 6;
                 self.raw_latched &= !INT_TX_ABRT;
                 self.tx_abrt_source = 0;
-                0
+                pre
             }
             IC_CLR_RX_DONE => {
+                let pre = (raw & INT_RX_DONE) >> 7;
                 self.raw_latched &= !INT_RX_DONE;
-                0
+                pre
             }
             IC_CLR_ACTIVITY => {
+                let pre = (raw & INT_ACTIVITY) >> 8;
                 // ACTIVITY clears only when the bus is idle.
                 if self.tx_level() == 0 {
                     self.activity = false;
                     self.raw_latched &= !INT_ACTIVITY;
                 }
-                0
+                pre
             }
             IC_CLR_STOP_DET => {
+                let pre = (raw & INT_STOP_DET) >> 9;
                 self.raw_latched &= !INT_STOP_DET;
-                0
+                pre
             }
             IC_CLR_START_DET => {
+                let pre = (raw & INT_START_DET) >> 10;
                 self.raw_latched &= !INT_START_DET;
-                0
+                pre
             }
             IC_CLR_GEN_CALL => {
+                let pre = (raw & INT_GEN_CALL) >> 11;
                 self.raw_latched &= !INT_GEN_CALL;
-                0
+                pre
             }
             // Non-clear offset: fall back to the plain read.
             _ => self.read(offset),
@@ -534,7 +560,11 @@ impl I2c {
             IC_RX_TL => self.rx_tl = value & 0xFF,
             IC_TX_TL => self.tx_tl = value & 0xFF,
             IC_ENABLE => {
-                self.enable = value & ENABLE_EN;
+                // Preserve ABORT and TX_CMD_BLOCK alongside ENABLE so firmware
+                // can read them back; full FSM effects are not modeled (see the
+                // module-level note). ABORT is a self-clearing bit in real
+                // hardware; we keep it latched until the firmware clears it.
+                self.enable = value & ENABLE_MASK;
                 // Disabling aborts and flushes the FIFOs (DW_apb_i2c behavior).
                 if !self.is_enabled() {
                     self.tx_fifo.clear();
@@ -1102,7 +1132,92 @@ mod tests {
         let i2c = I2c::new();
         assert_eq!(i2c.read(IC_COMP_TYPE), COMP_TYPE);
         assert_eq!(i2c.read(IC_COMP_VERSION), COMP_VERSION);
-        assert_eq!(i2c.read(IC_COMP_PARAM_1), COMP_PARAM_1);
+        // DW_apb_i2c / RP2040 SVD reset value for IC_COMP_PARAM_1 is 0x00000002.
+        // Pin the datasheet value here (rather than the constant) so an
+        // accidental change to COMP_PARAM_1 is caught by this regression test.
+        assert_eq!(
+            i2c.read(IC_COMP_PARAM_1),
+            0x0000_0002,
+            "IC_COMP_PARAM_1 must match RP2040 SVD reset value"
+        );
+    }
+
+    #[test]
+    fn clr_register_returns_pre_clear_value() {
+        let mut i2c = I2c::new();
+        enable(&mut i2c);
+        // Force RX_OVER by overflowing the RX FIFO.
+        for _ in 0..(FIFO_DEPTH + 1) {
+            i2c.inject_rx(0xAA);
+        }
+        assert!(i2c.raw_intr_stat() & INT_RX_OVER != 0);
+        // First IC_CLR_RX_OVER read returns 1 (the pre-clear value) and clears.
+        assert_eq!(
+            i2c.read_clear(IC_CLR_RX_OVER),
+            1,
+            "IC_CLR_RX_OVER must return 1 when the source was asserted"
+        );
+        // Second read returns 0 (already cleared).
+        assert_eq!(
+            i2c.read_clear(IC_CLR_RX_OVER),
+            0,
+            "IC_CLR_RX_OVER must return 0 once cleared"
+        );
+
+        // Same contract for IC_CLR_STOP_DET.
+        i2c.set_stop_det();
+        assert_eq!(i2c.read_clear(IC_CLR_STOP_DET), 1);
+        assert_eq!(i2c.read_clear(IC_CLR_STOP_DET), 0);
+
+        // And for IC_CLR_TX_ABRT: returns 1 when asserted, plus clears the
+        // source register.
+        i2c.set_tx_abort(1 << 0);
+        assert_eq!(i2c.read_clear(IC_CLR_TX_ABRT), 1);
+        assert_eq!(i2c.read_clear(IC_CLR_TX_ABRT), 0);
+
+        // A non-asserted source reads as 0 without side effects.
+        assert_eq!(i2c.read_clear(IC_CLR_RD_REQ), 0);
+    }
+
+    #[test]
+    fn enable_register_preserves_abort_and_tx_cmd_block() {
+        let mut i2c = I2c::new();
+        // ABORT + ENABLE set together: both must be observable.
+        i2c.write(IC_ENABLE, ENABLE_EN | ENABLE_ABORT);
+        assert!(i2c.is_enabled(), "ENABLE bit honored");
+        let v = i2c.read(IC_ENABLE);
+        assert_eq!(v & ENABLE_EN, ENABLE_EN, "EN read-back");
+        assert_eq!(v & ENABLE_ABORT, ENABLE_ABORT, "ABORT read-back");
+
+        // Add TX_CMD_BLOCK as well.
+        i2c.write(IC_ENABLE, ENABLE_EN | ENABLE_ABORT | ENABLE_TX_CMD_BLOCK);
+        let v = i2c.read(IC_ENABLE);
+        assert_eq!(
+            v & (ENABLE_EN | ENABLE_ABORT | ENABLE_TX_CMD_BLOCK),
+            ENABLE_EN | ENABLE_ABORT | ENABLE_TX_CMD_BLOCK,
+            "EN | ABORT | TX_CMD_BLOCK read-back"
+        );
+
+        // Upper bits beyond the modeled mask are not retained.
+        i2c.write(IC_ENABLE, 0xFFFF_FFFF);
+        assert_eq!(
+            i2c.read(IC_ENABLE),
+            ENABLE_MASK,
+            "only modeled bits are stored"
+        );
+
+        // Clearing ENABLE while ABORT/TX_CMD_BLOCK stay still flushes FIFOs.
+        i2c.write(IC_ENABLE, ENABLE_EN);
+        i2c.write(IC_DATA_CMD, 0x55);
+        assert_eq!(i2c.tx_level(), 1);
+        i2c.write(IC_ENABLE, ENABLE_ABORT);
+        assert!(!i2c.is_enabled(), "EN cleared -> disabled");
+        assert_eq!(i2c.tx_level(), 0, "disable flushes TX FIFO");
+        assert_eq!(
+            i2c.read(IC_ENABLE) & ENABLE_ABORT,
+            ENABLE_ABORT,
+            "ABORT still observable after EN cleared"
+        );
     }
 
     #[test]
