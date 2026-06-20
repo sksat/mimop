@@ -11,6 +11,7 @@ use crate::cpu::decode::{self, Decoded};
 use crate::cpu::execute::{self, ExecResult};
 use crate::cpu::state::AvrCpuState;
 use crate::eeprom::AvrEeprom;
+use crate::extint::AvrExtInt;
 use crate::gpio::AvrGpio;
 use crate::interrupt;
 use crate::spi::AvrSpi;
@@ -36,6 +37,7 @@ pub struct Atmega328pSystem {
     pub spi: AvrSpi,
     pub twi: AvrTwi,
     pub eeprom: AvrEeprom,
+    pub extint: AvrExtInt,
     /// Device model on the TWI/I2C bus. Defaults to an empty bus (all NACKs);
     /// tests inject a slave model via [`Atmega328pSystem::set_twi_bus`].
     twi_bus: Box<dyn TwiBusModel>,
@@ -75,6 +77,7 @@ impl Atmega328pSystem {
             spi: AvrSpi::new(),
             twi: AvrTwi::new(),
             eeprom: AvrEeprom::new(),
+            extint: AvrExtInt::new(),
             twi_bus: Box::new(EmptyBus),
             current_tick: Tick(0),
             halted: false,
@@ -193,6 +196,11 @@ impl Atmega328pSystem {
                 // Now sync peripheral registers (including Timer0)
                 self.sync_bus_to_peripherals();
 
+                // Observe extint pins AFTER sync so that same-instruction
+                // writes to PORT/PIN/DDR are reflected in pin levels before
+                // INT/PCINT edge detection runs.
+                self.observe_extint_pins();
+
                 // AVR spec: if I flag was just set (SEI/RETI/OUT SREG),
                 // interrupts are inhibited for one more instruction.
                 let i_flag_after = self.cpu.flag(crate::cpu::state::SREG_I);
@@ -222,6 +230,10 @@ impl Atmega328pSystem {
                     self.eeprom.tick();
                     self.usart0.tick();
                 }
+                // Re-observe after IRQ-entry latency tick loop in case the
+                // entry-time cycles bring in new pin events; this is post-sync
+                // already (sync happened before check_interrupts above).
+                self.observe_extint_pins();
 
                 if self.halted {
                     None
@@ -256,10 +268,41 @@ impl Atmega328pSystem {
         // clear_action: 0=timer0, 1=timer1, 2=timer2, 3=usart_rx (no flag to clear),
         // 4=adc, 5=spi, 6=twi (TWINT cleared by firmware),
         // 7=eeprom (no flag; level-cleared by firmware clearing EERIE or starting a write),
-        // 8=analog_comparator (ACI auto-cleared on entry).
+        // 8=analog_comparator (ACI auto-cleared on entry),
+        // 9=INT0, 10=INT1, 11=PCINT0, 12=PCINT1, 13=PCINT2.
         let mut best_vec = u32::MAX;
         let mut best_source: u8 = 0;
         let mut best_timer_irq: Option<TimerIrq> = None;
+
+        // External interrupts (INT0/INT1) and pin-change interrupts (PCINT0/1/2)
+        // sit at the very top of the AVR priority table (vectors 1..=5), so
+        // checking them first is harmless — the `< best_vec` guards still
+        // enforce the proper ordering against later peripherals.
+        if self.extint.int0_pending() && crate::extint::INT0_VECT < best_vec {
+            best_vec = crate::extint::INT0_VECT;
+            best_source = 9;
+            best_timer_irq = None;
+        }
+        if self.extint.int1_pending() && crate::extint::INT1_VECT < best_vec {
+            best_vec = crate::extint::INT1_VECT;
+            best_source = 10;
+            best_timer_irq = None;
+        }
+        if self.extint.pcint_pending(0) && crate::extint::PCINT0_VECT < best_vec {
+            best_vec = crate::extint::PCINT0_VECT;
+            best_source = 11;
+            best_timer_irq = None;
+        }
+        if self.extint.pcint_pending(1) && crate::extint::PCINT1_VECT < best_vec {
+            best_vec = crate::extint::PCINT1_VECT;
+            best_source = 12;
+            best_timer_irq = None;
+        }
+        if self.extint.pcint_pending(2) && crate::extint::PCINT2_VECT < best_vec {
+            best_vec = crate::extint::PCINT2_VECT;
+            best_source = 13;
+            best_timer_irq = None;
+        }
 
         if let Some(irq) = self.timer2.pending_irq() {
             let v = timer2_vector(irq);
@@ -333,6 +376,11 @@ impl Atmega328pSystem {
                     7 => { /* EEPROM EE_READY: level-triggered; firmware clears EERIE or starts a write */
                     }
                     8 => self.ac.clear_irq(),
+                    9 => self.extint.clear_intf(0),
+                    10 => self.extint.clear_intf(1),
+                    11 => self.extint.clear_pcif(0),
+                    12 => self.extint.clear_pcif(1),
+                    13 => self.extint.clear_pcif(2),
                     _ => unreachable!(),
                 }
                 self.current_tick = Tick(self.current_tick.0 + cycles as u64);
@@ -342,6 +390,16 @@ impl Atmega328pSystem {
                 self.halt_reason = Some(format!("IRQ entry bus error: {:?}", e));
             }
         }
+    }
+
+    /// Sample the live PINB/PINC/PIND values into the external interrupt
+    /// controller so it can detect edges / pin-change events. Called every
+    /// system cycle by `step_one` (timer/peripheral tick loop).
+    fn observe_extint_pins(&mut self) {
+        let pinb = self.gpio.portb.read_pin();
+        let pinc = self.gpio.portc.read_pin();
+        let pind = self.gpio.portd.read_pin();
+        self.extint.observe_ports(pinb, pinc, pind);
     }
 
     /// Inject a received byte into USART0's RX buffer immediately.
@@ -444,6 +502,15 @@ impl Atmega328pSystem {
         // EEPROM registers: EECR(0x3F), EEDR(0x40), EEARL(0x41), EEARH(0x42).
         for addr in [0x3Fu32, 0x40, 0x41, 0x42] {
             if let Some(v) = self.eeprom.io_read_raw(addr) {
+                io[(addr - 0x20) as usize] = v;
+            }
+        }
+
+        // External / pin-change interrupt registers:
+        //   PCIFR(0x3B), EIFR(0x3C), EIMSK(0x3D),
+        //   PCICR(0x68), EICRA(0x69), PCMSK0/1/2(0x6B/0x6C/0x6D).
+        for addr in [0x3Bu32, 0x3C, 0x3D, 0x68, 0x69, 0x6B, 0x6C, 0x6D] {
+            if let Some(v) = self.extint.io_read_raw(addr) {
                 io[(addr - 0x20) as usize] = v;
             }
         }
@@ -652,6 +719,18 @@ impl Atmega328pSystem {
                 self.twi.tick(self.twi_bus.as_mut());
                 self.eeprom.tick();
                 self.usart0.tick();
+                self.observe_extint_pins();
+            }
+        }
+
+        // External / pin-change interrupt registers. Forward dirty writes so
+        // EIFR/PCIFR write-1-to-clear, EIMSK/PCICR mask updates, and EICRA/
+        // PCMSKx mode changes take effect. Done before per-cycle observation
+        // (which happens in the timer/peripheral tick loop) so a write in the
+        // same instruction is honoured immediately.
+        for addr in [0x3Bu32, 0x3C, 0x3D, 0x68, 0x69, 0x6B, 0x6C, 0x6D] {
+            if self.bus.is_io_dirty(addr) {
+                self.extint.io_write(addr, io[(addr - 0x20) as usize]);
             }
         }
 
@@ -1964,6 +2043,475 @@ mod tests {
             sys.cpu.r[21] & (1 << 5) != 0,
             "ADMUX=ADC3 (500mV) < AIN0 (1500mV) → ACO=1 (must track ADMUX switch) (R21=0x{:02X})",
             sys.cpu.r[21]
+        );
+    }
+
+    // === External / pin-change interrupt system integration ===
+
+    /// Set the PD2 pin input level via the GPIO input register before any
+    /// step has run. Used by ext-int tests to drive INT0 transitions.
+    fn drive_pd_bit(sys: &mut Atmega328pSystem, bit: u8, high: bool) {
+        let mask = 1u8 << bit;
+        if high {
+            sys.gpio.portd.pin_input |= mask;
+        } else {
+            sys.gpio.portd.pin_input &= !mask;
+        }
+    }
+
+    /// Place the main program at a byte offset that lies past the vector
+    /// table so vector-1..5 ISRs don't collide with setup code. PC=0 holds
+    /// `RJMP +offset` to jump over the vectors at reset.
+    const MAIN_PC_WORD: u32 = 0x40;
+    const MAIN_PC_BYTE: usize = (MAIN_PC_WORD * 2) as usize;
+
+    /// Install a `RJMP MAIN_PC_WORD-1` at flash byte 0 so reset jumps to main.
+    fn install_reset_jump(sys: &mut Atmega328pSystem) {
+        // RJMP k: 1100_kkkk_kkkk_kkkk (signed 12-bit). Target = PC+1+k where
+        // PC is the next-PC after the RJMP word. We're at PC=0, so next-PC=1
+        // and k = MAIN_PC_WORD - 1.
+        let k = (MAIN_PC_WORD - 1) as u16 & 0x0FFF;
+        let rjmp = 0xC000 | k;
+        sys.load_flash(0, &rjmp.to_le_bytes());
+    }
+
+    #[test]
+    fn int0_any_edge_fires_isr() {
+        // Configure INT0 any-edge, enable global IRQ, and verify that toggling
+        // PD2 from low to high enters the INT0 vector (word addr 0x02).
+        let mut sys = Atmega328pSystem::new();
+        sys.cpu.sp = 0x08FF;
+        sys.gpio.portd.pin_input = 0b1111_1011; // PD2 low initially
+        install_reset_jump(&mut sys);
+
+        let mut pc = MAIN_PC_BYTE;
+        let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
+            sys.load_flash(*pc, &w.to_le_bytes());
+            *pc += 2;
+        };
+        emit(&mut sys, &mut pc, encode_ldi(16, 0x01)); // ISC0=01 any edge
+        let (w1, w2) = encode_sts(0x69, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // Clear any stale INTFx latched by the default low-level reset state.
+        let (w1, w2) = encode_sts(0x3C, 16); // STS EIFR, R16 (=0x01 → clears INTF0)
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        let (w1, w2) = encode_sts(0x3D, 16); // STS EIMSK, R16 (=0x01)
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        emit(&mut sys, &mut pc, 0x9478); // SEI — enable IRQs after EIFR cleared
+        let spin_pc = pc as u32 / 2;
+        emit(&mut sys, &mut pc, 0xCFFF); // RJMP -1
+
+        // ISR at INT0_VECT (word 0x02): LDI R20, 0xE0 ; STS 0x0250, R20 ; RETI.
+        let vec_word = (crate::extint::INT0_VECT * 2) as usize;
+        let vec_byte = vec_word * 2;
+        sys.load_flash(vec_byte, &encode_ldi(20, 0xE0).to_le_bytes());
+        let (w1, w2) = encode_sts(0x0250, 20);
+        sys.load_flash(vec_byte + 2, &w1.to_le_bytes());
+        sys.load_flash(vec_byte + 4, &w2.to_le_bytes());
+        sys.load_flash(vec_byte + 6, &0x9518u16.to_le_bytes()); // RETI
+
+        // Run RJMP-to-main + 5 setup instructions, then stimulate the edge.
+        for _ in 0..(1 + 5) {
+            sys.step_one();
+        }
+        // Sanity: any stale INTF0 from default-low-level mode must be cleared
+        // by the STS EIFR above; the ISR sentinel must still be untouched.
+        assert!(
+            !sys.extint.int0_pending(),
+            "spurious INT0 must be cleared before driving the edge"
+        );
+        assert_eq!(sys.bus.peek_u8(0x0250), Some(0x00));
+
+        drive_pd_bit(&mut sys, 2, true);
+
+        let mut entered = false;
+        for _ in 0..40 {
+            sys.step_one();
+            if sys.cpu.pc as usize == vec_word {
+                entered = true;
+            }
+        }
+        assert!(entered, "INT0 ISR should have run");
+        assert_eq!(
+            sys.bus.peek_u8(0x0250),
+            Some(0xE0),
+            "INT0 ISR wrote its sentinel"
+        );
+        assert_eq!(sys.cpu.pc, spin_pc, "RETI returns to the spin loop");
+        assert!(!sys.extint.int0_pending());
+    }
+
+    #[test]
+    fn int0_falling_mode_ignores_rising() {
+        // ISC0=10 falling. Start with PD2 high (so the default-low-level
+        // EICRA=00 reset state doesn't latch INTF0 before firmware reprograms
+        // the trigger mode). Drive a rising edge and confirm no ISR runs;
+        // then drive a falling edge and verify the ISR runs.
+        let mut sys = Atmega328pSystem::new();
+        sys.cpu.sp = 0x08FF;
+        sys.gpio.portd.pin_input = 0xFF; // PD2 high
+        install_reset_jump(&mut sys);
+
+        let mut pc = MAIN_PC_BYTE;
+        let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
+            sys.load_flash(*pc, &w.to_le_bytes());
+            *pc += 2;
+        };
+        emit(&mut sys, &mut pc, encode_ldi(16, 0b10)); // ISC0=falling
+        let (w1, w2) = encode_sts(0x69, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // Clear any stale INTFx (defensive — PD2 high at reset means none
+        // should be latched, but mirror real firmware practice).
+        emit(&mut sys, &mut pc, encode_ldi(16, 0x03));
+        let (w1, w2) = encode_sts(0x3C, 16); // STS EIFR
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        emit(&mut sys, &mut pc, encode_ldi(16, 0x01));
+        let (w1, w2) = encode_sts(0x3D, 16); // STS EIMSK
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        emit(&mut sys, &mut pc, 0x9478); // SEI
+        let spin_pc = pc as u32 / 2;
+        emit(&mut sys, &mut pc, 0xCFFF);
+
+        let vec_word = (crate::extint::INT0_VECT * 2) as usize;
+        let vec_byte = vec_word * 2;
+        sys.load_flash(vec_byte, &encode_ldi(20, 0xE0).to_le_bytes());
+        let (w1, w2) = encode_sts(0x0251, 20);
+        sys.load_flash(vec_byte + 2, &w1.to_le_bytes());
+        sys.load_flash(vec_byte + 4, &w2.to_le_bytes());
+        sys.load_flash(vec_byte + 6, &0x9518u16.to_le_bytes());
+
+        // Setup is 7 instructions: LDI EICRA, STS, LDI EIFR, STS, LDI EIMSK,
+        // STS, SEI. Plus the 1 reset RJMP.
+        for _ in 0..(1 + 7) {
+            sys.step_one();
+        }
+        assert!(
+            !sys.extint.int0_pending(),
+            "no pending INT0 before stimulus"
+        );
+
+        // PD2 is high; in falling-mode no IRQ pends. First confirm a rising
+        // edge alone is ignored. Because PD2 is already high we cannot drive
+        // "high" directly — instead we cleanly reset the previous-pin
+        // snapshot so the next observe sees the same level and detects no
+        // edge, then drive a falling edge afterwards in phase B.
+        //
+        // Concretely: prime_pins resets the snapshot to PD2=high; we then
+        // observe-via-step with PD2=high (no edge). Any rising-edge "stimulus"
+        // is a no-op against the current high level, so the absence of an ISR
+        // call demonstrates that level-only inputs do not spuriously fire.
+        sys.extint.prime_pins(
+            sys.gpio.portb.read_pin(),
+            sys.gpio.portc.read_pin(),
+            sys.gpio.portd.read_pin(),
+        );
+        for _ in 0..10 {
+            sys.step_one();
+        }
+        assert_eq!(
+            sys.bus.peek_u8(0x0251),
+            Some(0x00),
+            "no transition → no ISR in falling-mode"
+        );
+        assert_eq!(sys.cpu.pc, spin_pc);
+
+        // Phase B: drive a fresh falling edge — ISR must run.
+        drive_pd_bit(&mut sys, 2, false);
+        let mut entered = false;
+        for _ in 0..40 {
+            sys.step_one();
+            if sys.cpu.pc as usize == vec_word {
+                entered = true;
+            }
+        }
+        assert!(entered, "falling edge fires INT0");
+        assert_eq!(sys.bus.peek_u8(0x0251), Some(0xE0));
+
+        // Phase C: drive a rising edge — INTF0 must stay clear. Retarget the
+        // ISR sentinel to a fresh SRAM cell (0x0253) so we can tell whether
+        // the ISR runs in this phase without the residual 0xE0 from phase B
+        // poisoning the assertion.
+        let (w1, w2) = encode_sts(0x0253, 20);
+        sys.load_flash(vec_byte + 2, &w1.to_le_bytes());
+        sys.load_flash(vec_byte + 4, &w2.to_le_bytes());
+
+        drive_pd_bit(&mut sys, 2, true);
+        for _ in 0..10 {
+            sys.step_one();
+        }
+        assert!(
+            !sys.extint.int0_pending(),
+            "rising edge must not assert INT0 in falling-mode"
+        );
+        assert_eq!(
+            sys.bus.peek_u8(0x0253),
+            Some(0x00),
+            "rising edge: ISR must not run"
+        );
+    }
+
+    #[test]
+    fn pcint0_isr_fires_on_masked_pin_change() {
+        // PCMSK0 enables PB3 only. Toggling PB3 must enter PCINT0_vect.
+        let mut sys = Atmega328pSystem::new();
+        sys.cpu.sp = 0x08FF;
+        sys.gpio.portb.pin_input = 0xFF;
+        install_reset_jump(&mut sys);
+
+        let mut pc = MAIN_PC_BYTE;
+        let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
+            sys.load_flash(*pc, &w.to_le_bytes());
+            *pc += 2;
+        };
+        // STS PCMSK0(0x6B) = 1<<3
+        emit(&mut sys, &mut pc, encode_ldi(16, 1 << 3));
+        let (w1, w2) = encode_sts(0x6B, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // STS PCICR(0x68) = 1 (PCIE0)
+        emit(&mut sys, &mut pc, encode_ldi(16, 1));
+        let (w1, w2) = encode_sts(0x68, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        emit(&mut sys, &mut pc, 0x9478); // SEI (after mask/enable configured)
+        let spin_pc = pc as u32 / 2;
+        emit(&mut sys, &mut pc, 0xCFFF);
+
+        let vec_word = (crate::extint::PCINT0_VECT * 2) as usize;
+        let vec_byte = vec_word * 2;
+        sys.load_flash(vec_byte, &encode_ldi(20, 0xCA).to_le_bytes());
+        let (w1, w2) = encode_sts(0x0260, 20);
+        sys.load_flash(vec_byte + 2, &w1.to_le_bytes());
+        sys.load_flash(vec_byte + 4, &w2.to_le_bytes());
+        sys.load_flash(vec_byte + 6, &0x9518u16.to_le_bytes());
+
+        // Reset RJMP + 5 setup instructions (LDI/STS PCMSK0, LDI/STS PCICR, SEI).
+        for _ in 0..(1 + 5) {
+            sys.step_one();
+        }
+        sys.gpio.portb.pin_input ^= 1 << 3;
+        let mut entered = false;
+        for _ in 0..40 {
+            sys.step_one();
+            if sys.cpu.pc as usize == vec_word {
+                entered = true;
+            }
+        }
+        assert!(entered, "PCINT0 ISR should have run on PB3 change");
+        assert_eq!(sys.bus.peek_u8(0x0260), Some(0xCA));
+        assert_eq!(sys.cpu.pc, spin_pc);
+    }
+
+    #[test]
+    fn pcint0_unmasked_pin_change_is_ignored() {
+        // PCMSK0 enables PB3 only; change PB4 — no ISR.
+        let mut sys = Atmega328pSystem::new();
+        sys.cpu.sp = 0x08FF;
+        sys.gpio.portb.pin_input = 0xFF;
+        install_reset_jump(&mut sys);
+
+        let mut pc = MAIN_PC_BYTE;
+        let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
+            sys.load_flash(*pc, &w.to_le_bytes());
+            *pc += 2;
+        };
+        emit(&mut sys, &mut pc, encode_ldi(16, 1 << 3)); // PCMSK0 = PB3
+        let (w1, w2) = encode_sts(0x6B, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        emit(&mut sys, &mut pc, encode_ldi(16, 1)); // PCICR = PCIE0
+        let (w1, w2) = encode_sts(0x68, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        emit(&mut sys, &mut pc, 0x9478); // SEI
+        let spin_pc = pc as u32 / 2;
+        emit(&mut sys, &mut pc, 0xCFFF);
+
+        // Sentinel ISR — should NOT run.
+        let vec_byte = (crate::extint::PCINT0_VECT * 2 * 2) as usize;
+        sys.load_flash(vec_byte, &encode_ldi(20, 0xCA).to_le_bytes());
+        let (w1, w2) = encode_sts(0x0261, 20);
+        sys.load_flash(vec_byte + 2, &w1.to_le_bytes());
+        sys.load_flash(vec_byte + 4, &w2.to_le_bytes());
+        sys.load_flash(vec_byte + 6, &0x9518u16.to_le_bytes());
+
+        // Reset RJMP + 5 setup instructions.
+        for _ in 0..(1 + 5) {
+            sys.step_one();
+        }
+        sys.gpio.portb.pin_input ^= 1 << 4;
+        for _ in 0..40 {
+            sys.step_one();
+        }
+        assert!(
+            sys.bus.peek_u8(0x0261) != Some(0xCA),
+            "unmasked pin must not trigger PCINT0"
+        );
+        assert_eq!(sys.cpu.pc, spin_pc);
+    }
+
+    #[test]
+    fn int0_priority_higher_than_timer0() {
+        // Both INT0 (vector 1) and TIMER0_OVF (vector 16) become pending at
+        // the same step — INT0 must win because it has the lower vector
+        // number. We verify by observing which ISR sentinel lands first.
+        let mut sys = Atmega328pSystem::new();
+        sys.cpu.sp = 0x08FF;
+        sys.gpio.portd.pin_input = 0xFF; // PD2 high
+        install_reset_jump(&mut sys);
+
+        let mut pc = MAIN_PC_BYTE;
+        let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
+            sys.load_flash(*pc, &w.to_le_bytes());
+            *pc += 2;
+        };
+        // ISC0=10 falling; clear EIFR; enable EIMSK; then SEI.
+        emit(&mut sys, &mut pc, encode_ldi(16, 0b10));
+        let (w1, w2) = encode_sts(0x69, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        emit(&mut sys, &mut pc, encode_ldi(16, 0x03));
+        let (w1, w2) = encode_sts(0x3C, 16); // EIFR
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        emit(&mut sys, &mut pc, encode_ldi(16, 1));
+        let (w1, w2) = encode_sts(0x3D, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        emit(&mut sys, &mut pc, 0x9478); // SEI
+        // Spin.
+        emit(&mut sys, &mut pc, 0xCFFF);
+
+        // INT0 ISR writes 0x01 to 0x0270 then RETI.
+        let int0_vec = (crate::extint::INT0_VECT * 2 * 2) as usize;
+        sys.load_flash(int0_vec, &encode_ldi(20, 0x01).to_le_bytes());
+        let (w1, w2) = encode_sts(0x0270, 20);
+        sys.load_flash(int0_vec + 2, &w1.to_le_bytes());
+        sys.load_flash(int0_vec + 4, &w2.to_le_bytes());
+        sys.load_flash(int0_vec + 6, &0x9518u16.to_le_bytes());
+
+        // TIMER0_OVF ISR writes 0x02 to 0x0270 then RETI (will overwrite if
+        // it runs second; we check the *first* observed sentinel below).
+        let t0_vec = (crate::timer::TIMER0_OVF_VECT * 2 * 2) as usize;
+        sys.load_flash(t0_vec, &encode_ldi(20, 0x02).to_le_bytes());
+        let (w1, w2) = encode_sts(0x0270, 20);
+        sys.load_flash(t0_vec + 2, &w1.to_le_bytes());
+        sys.load_flash(t0_vec + 4, &w2.to_le_bytes());
+        sys.load_flash(t0_vec + 6, &0x9518u16.to_le_bytes());
+
+        // Set up TIMER0 OVF: enable TOIE0 and start prescaler /1, with TCNT
+        // pre-loaded to 0xFF so it overflows on the next tick.
+        // Run reset RJMP + 9 setup instructions (LDI/STS ×3 + SEI).
+        for _ in 0..(1 + 9) {
+            sys.step_one();
+        }
+        sys.timer0
+            .io_write(crate::timer::TimerBase::Timer0, 0x6E, 1); // TIMSK0 = TOIE0
+        sys.timer0.tcnt = 0xFF;
+        sys.timer0
+            .io_write(crate::timer::TimerBase::Timer0, 0x45, 1); // TCCR0B = CS=001
+
+        // Now drive a falling edge on PD2 so INT0 latches at the same time
+        // that TIMER0 will overflow on the next tick.
+        drive_pd_bit(&mut sys, 2, false);
+
+        // Track which sentinel is observed first.
+        let mut first_seen: Option<u8> = None;
+        for _ in 0..60 {
+            sys.step_one();
+            if first_seen.is_none()
+                && let Some(v) = sys.bus.peek_u8(0x0270)
+                && (v == 0x01 || v == 0x02)
+            {
+                first_seen = Some(v);
+            }
+        }
+        assert_eq!(
+            first_seen,
+            Some(0x01),
+            "INT0 (vector 1) must be serviced before TIMER0_OVF (vector 16)"
+        );
+    }
+
+    #[test]
+    fn pcint0_self_driven_pin_change_observed_same_step() {
+        // Regression: when firmware drives a PCINT-enabled pin via OUT/STS
+        // PORTx (or DDRx), the resulting edge must be visible to PCINT in the
+        // same instruction step — i.e. PCIF0 must be set by the time
+        // `check_interrupts()` runs at the end of `step_one()`. The earlier
+        // implementation observed extint pins *before* syncing the bus into
+        // GPIO, so a self-driven edge was delayed by one instruction.
+        let mut sys = Atmega328pSystem::new();
+        sys.cpu.sp = 0x08FF;
+        install_reset_jump(&mut sys);
+
+        // Set DDRB=0xFF (all output), PORTB=0x00 directly so the initial
+        // pre-snapshot inside observe_extint_pins matches a stable "all-low"
+        // state. Enable PCMSK0=PB3, PCICR=PCIE0, clear PCIFR; do NOT enable
+        // SEI — we only want to assert that PCIF0 latches in the same step
+        // as the OUT, independent of ISR entry.
+        sys.gpio.portb.ddr = 0xFF;
+        sys.gpio.portb.port = 0x00;
+        sys.gpio.portb.pin_input = 0x00;
+        // Prime the extint snapshot with the current pin levels so the first
+        // observe call after configuration won't fabricate an edge from the
+        // default "no previous sample" state.
+        sys.extint.observe_ports(
+            sys.gpio.portb.read_pin(),
+            sys.gpio.portc.read_pin(),
+            sys.gpio.portd.read_pin(),
+        );
+
+        let mut pc = MAIN_PC_BYTE;
+        let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
+            sys.load_flash(*pc, &w.to_le_bytes());
+            *pc += 2;
+        };
+        // STS PCMSK0(0x6B) = 1<<3 (enable PCINT on PB3 only).
+        emit(&mut sys, &mut pc, encode_ldi(16, 1 << 3));
+        let (w1, w2) = encode_sts(0x6B, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // STS PCICR(0x68) = 1 (enable PCIE0).
+        emit(&mut sys, &mut pc, encode_ldi(16, 1));
+        let (w1, w2) = encode_sts(0x68, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // STS PCIFR(0x3B) = 0x07 (clear any spurious flags from configuration).
+        emit(&mut sys, &mut pc, encode_ldi(16, 0x07));
+        let (w1, w2) = encode_sts(0x3B, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // LDI R16, 1<<3 (preload PB3-high value for the next OUT).
+        emit(&mut sys, &mut pc, encode_ldi(16, 1 << 3));
+        // OUT PORTB(0x05), R16 — the self-driven edge under test.
+        // OUT A, Rr → 1011_1AAr_rrrr_AAAA, A=0x05, Rr=16
+        emit(&mut sys, &mut pc, 0xB905);
+
+        // Run reset RJMP + first 7 setup instructions (LDI/STS PCMSK0,
+        // LDI/STS PCICR, LDI/STS PCIFR, LDI for the OUT value), leaving the
+        // OUT PORTB,R16 as the very next instruction.
+        for _ in 0..(1 + 7) {
+            sys.step_one();
+        }
+        assert!(
+            !sys.extint.pcint_pending(0),
+            "PCIF0 should be clear before the OUT instruction (sanity)"
+        );
+
+        // Single step: the OUT must drive PB3 high *and* PCINT0 must observe
+        // the change within the same step.
+        sys.step_one();
+        assert_eq!(sys.gpio.portb.port, 1 << 3, "OUT PORTB must update PORTB");
+        assert!(
+            sys.extint.pcint_pending(0),
+            "PCIF0 must be set in the same step as the OUT that drove PB3 high"
         );
     }
 }
