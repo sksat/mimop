@@ -78,6 +78,9 @@ static WDT_RECOVERY_ELF: LazyLock<Option<Vec<u8>>> =
 static ARDUINO_BLINK_HEX: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR, "blink"));
 
+static ANALOG_SERIAL_HEX: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR, "analog_serial"));
+
 macro_rules! require_hex {
     ($hex:expr) => {
         match $hex.as_ref() {
@@ -434,6 +437,61 @@ fn arduino_blink_sets_led() {
         "PORTB bit 5 should be HIGH (digitalWrite HIGH), tick={}",
         sys.current_tick.0
     );
+}
+
+// ---------------------------------------------------------------------------
+// arduino_analog_serial — End-to-end Arduino-core analogRead + Serial.println
+// ---------------------------------------------------------------------------
+//
+// The .S-based `adc_uart_reads_and_prints_hex` test above proves the bare
+// peripherals (ADC + USART0) cooperate at the register level. This test
+// proves the same observable behavior reaches the user when written the way
+// an actual Arduino user would write it: `analogRead(A0)` +
+// `Serial.println(v, HEX)` in `loop()`, with all of `setup()`, the Arduino
+// core init (Timer0 millis, USART buffers), `delay()`, the print/itoa
+// pipeline, and Stream's write-buffer drain going through real Arduino
+// library code compiled via PlatformIO.
+//
+// Injecting 2.5 V on a 5 V reference yields ADC code 512 = 0x200, so each
+// `Serial.println(v, HEX)` call prints the ASCII string "200" followed by
+// CR+LF (Arduino's println terminator). The assertion only requires at
+// least three "200" substrings, so it tolerates Arduino-core variations in
+// the exact line terminator (CRLF vs LF) and case of hex digits.
+
+#[test]
+fn arduino_analog_serial_prints_hex() {
+    let hex = require_hex!(ANALOG_SERIAL_HEX);
+    let mut sys = Atmega328pSystem::new();
+    load_hex(&mut sys, hex);
+
+    // 2.5 V on a 5 V reference → analogRead code = 2500 * 1024 / 5000 = 512 = 0x200.
+    sys.adc.set_channel_voltage_mv(0, 2500, 5000);
+
+    // Arduino delay(10) burns ~160 000 cycles at 16 MHz waiting on millis(),
+    // and each Serial.println(v, HEX) drains 5+ chars one transmit-complete
+    // interrupt at a time. Three iterations therefore need on the order of
+    // ~5×10^5 cycles. Cap at 2 000 000 step_one() calls to keep the worst
+    // case bounded while leaving plenty of slack for Arduino-core overhead.
+    for _ in 0..2_000_000 {
+        if sys.step_one().is_none() {
+            break;
+        }
+    }
+
+    let tx = sys.usart0.drain_tx();
+    let output = String::from_utf8_lossy(&tx);
+
+    // Tolerate case (Arduino's printNumber uses '0'..'9','A'..'F') and the
+    // exact line terminator: assert only the digit payload appears ≥3 times.
+    let count_200 = output.matches("200").count();
+    assert!(
+        count_200 >= 3,
+        "expected at least 3 '200' hex prints from analogRead=0x200, got {count_200} in {output:?} (tick={})",
+        sys.current_tick.0
+    );
+
+    // The sketch loops forever; the CPU should still be running, not halted.
+    assert!(!sys.is_halted());
 }
 
 // ---------------------------------------------------------------------------
