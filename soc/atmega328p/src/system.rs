@@ -44,6 +44,10 @@ pub struct Atmega328pSystem {
     /// Used to arm the ADCL/ADCH atomic-read latch with the value the CPU
     /// actually observed, even if a conversion completes during the same step.
     adc_result_snap: u16,
+    /// Snapshot of SPSR before instruction execution. Used to arm the
+    /// SPIF/WCOL clear latch with the status the CPU actually read, even if a
+    /// transfer completes during the same step's ticks.
+    spi_spsr_snap: u8,
 }
 
 impl Atmega328pSystem {
@@ -66,6 +70,7 @@ impl Atmega328pSystem {
             timer1_tcnt_h_snap: 0,
             timer1_icr_h_snap: 0,
             adc_result_snap: 0,
+            spi_spsr_snap: 0,
         }
     }
 
@@ -367,6 +372,11 @@ impl Atmega328pSystem {
                 io[(addr - 0x20) as usize] = v;
             }
         }
+        // Snapshot SPSR observed *now* (pre-execution). If this instruction reads
+        // SPSR, the SPIF/WCOL clear latch is armed in sync_bus_to_peripherals()
+        // from this snapshot, so a transfer completing during the post-execute
+        // ticks cannot make a following SPDR access clear a freshly-set SPIF.
+        self.spi_spsr_snap = self.spi.observable_status();
         // Snapshot the result observed *now* (pre-execution). If this instruction
         // reads ADCL, the latch is armed in sync_bus_to_peripherals() from this
         // snapshot, so a conversion completing during the post-execute ticks does
@@ -503,9 +513,12 @@ impl Atmega328pSystem {
         // SPI: drive the SPIF/WCOL clear sequence from register reads.
         // Reading SPSR (with SPIF/WCOL set) arms the clear; a subsequent SPDR
         // access completes it. Done before dirty writes so a write in the same
-        // instruction sees the post-clear state.
+        // instruction sees the post-clear state. The arm decision uses the
+        // pre-execution SPSR snapshot (the value the CPU actually read), not the
+        // possibly-newer live SPSR, so a transfer completing during this step's
+        // ticks cannot have a following SPDR access clear its freshly-set SPIF.
         if self.bus.spi_reg_was_read(0) {
-            self.spi.io_read(0x4D); // SPSR read: arm SPIF/WCOL clear
+            self.spi.arm_clear_latch(self.spi_spsr_snap); // SPSR read: arm clear
         }
         if self.bus.spi_reg_was_read(1) {
             self.spi.io_read(0x4E); // SPDR read: complete pending clear
@@ -1122,6 +1135,68 @@ mod tests {
             sys.spi.io_read_raw(0x4D).unwrap() & (1 << 7),
             0,
             "SPIF cleared after SPSR-read then SPDR-read"
+        );
+    }
+
+    #[test]
+    fn spi_spif_preserved_when_transfer_completes_during_spsr_read_instruction() {
+        // Regression: the SPIF/WCOL clear latch must be armed from the SPSR value
+        // the CPU actually read for the SPSR-read instruction, not the live SPSR.
+        //
+        // Scenario: a /4 transfer (32 cycles) is pre-advanced so it has exactly
+        // 2 cycles left — i.e. it completes during the 2 ticks of the LDS that
+        // reads SPSR. At execute time the CPU reads SPSR with SPIF *clear*. If the
+        // clear latch were armed from the live (post-tick) SPSR — which now has
+        // SPIF set — the following SPDR access would clear that freshly-set SPIF,
+        // and a polling/fixed-delay firmware would miss the completion flag.
+        //
+        // With the snapshot-based arming, SPIF read as clear → no clear armed →
+        // the newly-set SPIF survives the subsequent SPDR access.
+        let mut sys = Atmega328pSystem::new();
+        sys.spi.set_miso(0x11);
+        sys.spi.io_write(0x4C, 0x50); // SPE|MSTR, /4 (32-cycle transfer)
+        sys.spi.io_write(0x4E, 0x00); // start transfer directly
+
+        // Advance until exactly 2 system clocks remain (LDS SPSR ticks twice).
+        for _ in 0..(8 * 4 - 2) {
+            assert!(!sys.spi.tick(), "transfer must not complete during priming");
+        }
+        assert!(
+            sys.spi.io_read_raw(0x4D).unwrap() & (1 << 7) == 0,
+            "SPIF still clear just before the SPSR-read instruction runs"
+        );
+
+        let mut pc = 0usize;
+        // LDS R18, SPSR(0x4D) — CPU reads SPIF=clear; transfer completes mid-tick.
+        let (w1, w2) = encode_lds(18, 0x4D);
+        sys.load_flash(pc, &w1.to_le_bytes());
+        sys.load_flash(pc + 2, &w2.to_le_bytes());
+        pc += 4;
+        // LDS R19, SPDR(0x4E) — must NOT clear the freshly-set SPIF.
+        let (w1, w2) = encode_lds(19, 0x4E);
+        sys.load_flash(pc, &w1.to_le_bytes());
+        sys.load_flash(pc + 2, &w2.to_le_bytes());
+
+        sys.step_one(); // LDS SPSR: reads SPIF=clear, transfer completes in ticks
+        assert_eq!(
+            sys.cpu.r[18] & (1 << 7),
+            0,
+            "CPU read SPSR with SPIF clear (pre-execution value)"
+        );
+        assert!(
+            sys.spi.io_read_raw(0x4D).unwrap() & (1 << 7) != 0,
+            "transfer completed during the instruction → live SPIF is set"
+        );
+
+        sys.step_one(); // LDS SPDR: snapshot-armed latch was empty → no clear
+        assert!(
+            sys.spi.io_read_raw(0x4D).unwrap() & (1 << 7) != 0,
+            "freshly-set SPIF preserved: SPDR access did not clear it because the \
+             clear latch was armed from the SPIF=clear value the CPU read"
+        );
+        assert_eq!(
+            sys.cpu.r[19], 0x11,
+            "SPDR read still returns the received byte"
         );
     }
 

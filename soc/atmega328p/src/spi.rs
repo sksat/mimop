@@ -218,6 +218,33 @@ impl AvrSpi {
         }
     }
 
+    /// The SPSR value an SPSR read currently observes (no side effects).
+    /// Mirrors [`crate::adc::AvrAdc::observable_result`]: the system bus sync
+    /// snapshots this *before* instruction execution so the SPIF/WCOL clear
+    /// latch is armed from the value the CPU actually read, not a value a
+    /// transfer completing during the post-execute ticks may have changed.
+    pub fn observable_status(&self) -> u8 {
+        self.spsr
+    }
+
+    /// Arm the SPIF/WCOL clear latch from an explicit, pre-execution SPSR value.
+    ///
+    /// Reading SPSR while SPIF (or WCOL) is set arms a clear that completes on
+    /// the next SPDR access. The arming decision must be based on the SPSR value
+    /// the CPU read for *this* instruction. If a transfer completes during the
+    /// ticks of the very instruction that reads SPSR, the live `self.spsr` gains
+    /// SPIF *after* the read; arming from the live value would let the following
+    /// SPDR access clear that freshly-set SPIF — making polling/fixed-delay
+    /// firmware miss the completion flag. Arming from the snapshot avoids this.
+    pub fn arm_clear_latch(&mut self, spsr_snapshot: u8) {
+        if spsr_snapshot & (1 << SPIF) != 0 {
+            self.spif_clear_armed = true;
+        }
+        if spsr_snapshot & (1 << WCOL) != 0 {
+            self.wcol_clear_armed = true;
+        }
+    }
+
     /// Apply a pending SPIF/WCOL clear that was armed by an SPSR read.
     /// Called when SPDR is accessed (read or written) after SPSR was read.
     fn complete_pending_clear(&mut self) {
