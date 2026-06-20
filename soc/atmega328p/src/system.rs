@@ -11,6 +11,7 @@ use crate::cpu::execute::{self, ExecResult};
 use crate::cpu::state::AvrCpuState;
 use crate::gpio::AvrGpio;
 use crate::interrupt;
+use crate::spi::AvrSpi;
 use crate::timer::{Timer8, Timer16, TimerBase, TimerIrq};
 use crate::usart::AvrUsart;
 
@@ -28,6 +29,7 @@ pub struct Atmega328pSystem {
     pub timer1: Timer16,
     pub timer2: Timer8,
     pub adc: AvrAdc,
+    pub spi: AvrSpi,
     pub current_tick: Tick,
     halted: bool,
     halt_reason: Option<String>,
@@ -56,6 +58,7 @@ impl Atmega328pSystem {
             timer1: Timer16::new(),
             timer2: Timer8::new_timer2(),
             adc: AvrAdc::new(),
+            spi: AvrSpi::new(),
             current_tick: Tick(0),
             halted: false,
             halt_reason: None,
@@ -155,6 +158,7 @@ impl Atmega328pSystem {
                     self.timer1.tick();
                     self.timer2.tick();
                     self.adc.tick();
+                    self.spi.tick();
                 }
 
                 // Now sync peripheral registers (including Timer0)
@@ -182,6 +186,7 @@ impl Atmega328pSystem {
                     self.timer1.tick();
                     self.timer2.tick();
                     self.adc.tick();
+                    self.spi.tick();
                 }
 
                 if self.halted {
@@ -253,6 +258,11 @@ impl Atmega328pSystem {
             best_source = 4;
             best_timer_irq = None;
         }
+        if self.spi.pending_irq() && crate::spi::SPI_STC_VECT < best_vec {
+            best_vec = crate::spi::SPI_STC_VECT;
+            best_source = 5;
+            best_timer_irq = None;
+        }
 
         if best_vec == u32::MAX {
             return;
@@ -266,6 +276,7 @@ impl Atmega328pSystem {
                     2 => self.timer2.clear_irq(best_timer_irq.unwrap()),
                     3 => { /* USART RXC: flag auto-clears when UDR0 is read */ }
                     4 => self.adc.clear_irq(),
+                    5 => self.spi.clear_irq(),
                     _ => unreachable!(),
                 }
                 self.current_tick = Tick(self.current_tick.0 + cycles as u64);
@@ -344,6 +355,15 @@ impl Atmega328pSystem {
         // sync_bus_to_peripherals().
         for addr in [0x78u32, 0x79, 0x7A, 0x7B, 0x7C, 0x7E] {
             if let Some(v) = self.adc.io_read_raw(addr) {
+                io[(addr - 0x20) as usize] = v;
+            }
+        }
+
+        // SPI registers: SPCR(0x4C), SPSR(0x4D), SPDR(0x4E). Use io_read_raw()
+        // so the SPIF/WCOL clear sequence is driven by read tracking in
+        // sync_bus_to_peripherals(), not by this snapshot read.
+        for addr in [0x4Cu32, 0x4D, 0x4E] {
+            if let Some(v) = self.spi.io_read_raw(addr) {
                 io[(addr - 0x20) as usize] = v;
             }
         }
@@ -477,6 +497,25 @@ impl Atmega328pSystem {
         for addr in [0x7Au32, 0x7B, 0x7C, 0x7E] {
             if self.bus.is_io_dirty(addr) {
                 self.adc.io_write(addr, io[(addr - 0x20) as usize]);
+            }
+        }
+
+        // SPI: drive the SPIF/WCOL clear sequence from register reads.
+        // Reading SPSR (with SPIF/WCOL set) arms the clear; a subsequent SPDR
+        // access completes it. Done before dirty writes so a write in the same
+        // instruction sees the post-clear state.
+        if self.bus.spi_reg_was_read(0) {
+            self.spi.io_read(0x4D); // SPSR read: arm SPIF/WCOL clear
+        }
+        if self.bus.spi_reg_was_read(1) {
+            self.spi.io_read(0x4E); // SPDR read: complete pending clear
+        }
+
+        // SPI: forward dirty register writes. An SPDR write in master mode
+        // starts a transfer (or sets WCOL if one is already in progress).
+        for addr in [0x4Cu32, 0x4D, 0x4E] {
+            if self.bus.is_io_dirty(addr) {
+                self.spi.io_write(addr, io[(addr - 0x20) as usize]);
             }
         }
     }
@@ -998,6 +1037,148 @@ mod tests {
             "ADC ISR should have executed and written its sentinel"
         );
         // After RETI, execution returns to the spin loop.
+        assert_eq!(sys.cpu.pc, spin_pc, "RETI returns to the spin loop");
+    }
+
+    // === SPI system integration ===
+
+    #[test]
+    fn spi_master_transfer_via_bus() {
+        // Firmware: enable SPI master at /4, write SPDR to start a transfer,
+        // poll until SPIF is set, then read SPDR. The injected MISO byte must
+        // appear in the receive buffer.
+        let mut sys = Atmega328pSystem::new();
+        sys.spi.set_miso(0x5A);
+
+        let mut pc = 0usize;
+        let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
+            sys.load_flash(*pc, &w.to_le_bytes());
+            *pc += 2;
+        };
+
+        // LDI R16, SPE|MSTR = 0x40|0x10 = 0x50 ; STS SPCR(0x4C), R16
+        emit(&mut sys, &mut pc, encode_ldi(16, 0x50));
+        let (w1, w2) = encode_sts(0x4C, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // LDI R16, 0xC3 ; STS SPDR(0x4E), R16  (start transfer)
+        emit(&mut sys, &mut pc, encode_ldi(16, 0xC3));
+        let (w1, w2) = encode_sts(0x4E, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // RJMP -1 (spin while the transfer runs)
+        emit(&mut sys, &mut pc, 0xCFFF);
+
+        for _ in 0..4 {
+            sys.step_one();
+        }
+        for _ in 0..(8 * 4 + 20) {
+            sys.step_one();
+        }
+
+        assert!(
+            sys.spi.io_read_raw(0x4D).unwrap() & (1 << 7) != 0,
+            "SPIF should be set after transfer completes"
+        );
+        assert_eq!(
+            sys.spi.io_read_raw(0x4E),
+            Some(0x5A),
+            "received MISO byte readable via SPDR"
+        );
+    }
+
+    #[test]
+    fn spi_spif_clears_via_spsr_read_then_spdr_read() {
+        // After a transfer, SPIF is cleared by reading SPSR then reading SPDR
+        // across two instructions, mirroring hardware.
+        let mut sys = Atmega328pSystem::new();
+        sys.spi.set_miso(0x11);
+        sys.spi.io_write(0x4C, 0x50); // SPE|MSTR, /4
+        sys.spi.io_write(0x4E, 0x00); // start transfer directly
+        for _ in 0..(8 * 4 + 4) {
+            sys.spi.tick();
+        }
+        assert!(
+            sys.spi.io_read_raw(0x4D).unwrap() & (1 << 7) != 0,
+            "SPIF set"
+        );
+
+        let mut pc = 0usize;
+        // LDS R18, SPSR(0x4D)
+        let (w1, w2) = encode_lds(18, 0x4D);
+        sys.load_flash(pc, &w1.to_le_bytes());
+        sys.load_flash(pc + 2, &w2.to_le_bytes());
+        pc += 4;
+        // LDS R19, SPDR(0x4E)
+        let (w1, w2) = encode_lds(19, 0x4E);
+        sys.load_flash(pc, &w1.to_le_bytes());
+        sys.load_flash(pc + 2, &w2.to_le_bytes());
+
+        sys.step_one(); // LDS SPSR (arms clear)
+        assert_eq!(sys.cpu.r[18] & (1 << 7), 1 << 7, "SPSR read sees SPIF");
+        sys.step_one(); // LDS SPDR (completes clear, returns RX byte)
+        assert_eq!(sys.cpu.r[19], 0x11, "SPDR read returns received byte");
+        assert_eq!(
+            sys.spi.io_read_raw(0x4D).unwrap() & (1 << 7),
+            0,
+            "SPIF cleared after SPSR-read then SPDR-read"
+        );
+    }
+
+    #[test]
+    fn spi_interrupt_fires() {
+        // Configure SPIE, start a transfer, and verify the SPI_STC_vect handler
+        // (vector 17, word addr 0x22) is entered when the transfer completes.
+        let mut sys = Atmega328pSystem::new();
+        sys.cpu.sp = 0x08FF;
+        sys.spi.set_miso(0x42);
+
+        let mut pc = 0usize;
+        let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
+            sys.load_flash(*pc, &w.to_le_bytes());
+            *pc += 2;
+        };
+        emit(&mut sys, &mut pc, 0x9478); // SEI
+        // LDI R16, SPIE|SPE|MSTR = 0x80|0x40|0x10 = 0xD0 ; STS SPCR, R16
+        emit(&mut sys, &mut pc, encode_ldi(16, 0xD0));
+        let (w1, w2) = encode_sts(0x4C, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // LDI R16, 0x99 ; STS SPDR, R16 (start transfer)
+        emit(&mut sys, &mut pc, encode_ldi(16, 0x99));
+        let (w1, w2) = encode_sts(0x4E, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        let spin_pc = pc as u32 / 2;
+        emit(&mut sys, &mut pc, 0xCFFF); // RJMP -1
+
+        // ISR at vector word addr: LDI R20, 0xAB ; STS 0x0200, R20 ; RETI
+        let vec_word = (crate::spi::SPI_STC_VECT * 2) as usize;
+        let vec_byte = vec_word * 2;
+        sys.load_flash(vec_byte, &encode_ldi(20, 0xAB).to_le_bytes());
+        let (w1, w2) = encode_sts(0x0200, 20);
+        sys.load_flash(vec_byte + 2, &w1.to_le_bytes());
+        sys.load_flash(vec_byte + 4, &w2.to_le_bytes());
+        sys.load_flash(vec_byte + 6, &0x9518u16.to_le_bytes()); // RETI
+
+        let mut entered_vector = false;
+        for _ in 0..(8 * 4 + 100) {
+            sys.step_one();
+            if sys.cpu.pc as usize == vec_word {
+                entered_vector = true;
+            }
+        }
+
+        assert!(
+            entered_vector,
+            "execution should have entered the SPI_STC vector at word {}",
+            vec_word
+        );
+        assert_eq!(
+            sys.bus.peek_u8(0x0200),
+            Some(0xAB),
+            "SPI ISR should have executed and written its sentinel"
+        );
         assert_eq!(sys.cpu.pc, spin_pc, "RETI returns to the spin loop");
     }
 }

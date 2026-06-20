@@ -53,6 +53,10 @@ pub struct Atmega328pBus {
     /// AVR atomic-read latch triggers on ADCL read; ADCH read releases it.
     /// [0]=ADCL(0x78), [1]=ADCH(0x79).
     adc_result_read: [bool; 2],
+    /// Tracks reads of SPI status/data registers during execution.
+    /// SPIF/WCOL clear sequence: read SPSR (arms) then access SPDR (completes).
+    /// [0]=SPSR(0x4D), [1]=SPDR(0x4E).
+    spi_reg_read: [bool; 2],
 }
 
 impl Atmega328pBus {
@@ -69,6 +73,7 @@ impl Atmega328pBus {
             timer1_low_read: [false; 2],
             udr0_was_read: false,
             adc_result_read: [false; 2],
+            spi_reg_read: [false; 2],
         }
     }
 
@@ -82,6 +87,7 @@ impl Atmega328pBus {
         self.timer1_low_read = [false; 2];
         self.udr0_was_read = false;
         self.adc_result_read = [false; 2];
+        self.spi_reg_read = [false; 2];
     }
 
     /// Get PINx toggle mask. Written value is used directly as the toggle mask
@@ -128,6 +134,12 @@ impl Atmega328pBus {
     /// index: 0=ADCL(0x78), 1=ADCH(0x79).
     pub fn adc_result_was_read(&self, index: usize) -> bool {
         self.adc_result_read.get(index).copied().unwrap_or(false)
+    }
+
+    /// Check if an SPI status/data register was read during the last instruction.
+    /// index: 0=SPSR(0x4D), 1=SPDR(0x4E).
+    pub fn spi_reg_was_read(&self, index: usize) -> bool {
+        self.spi_reg_read.get(index).copied().unwrap_or(false)
     }
 
     /// Direct read of an I/O register (address 0x20-0xFF).
@@ -194,6 +206,8 @@ impl BusAccessor<AvrBusCtx> for Atmega328pBus {
             0x0020..=0x00FF => {
                 // Track Timer1 low-byte reads for TEMP latch
                 match address {
+                    0x4D => self.spi_reg_read[0] = true,    // SPSR
+                    0x4E => self.spi_reg_read[1] = true,    // SPDR
                     0x78 => self.adc_result_read[0] = true, // ADCL
                     0x79 => self.adc_result_read[1] = true, // ADCH
                     0x84 => self.timer1_low_read[0] = true, // TCNT1L

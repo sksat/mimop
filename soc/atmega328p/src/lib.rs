@@ -4,6 +4,7 @@ pub mod cpu;
 pub mod gpio;
 pub mod interrupt;
 pub mod isa_spec;
+pub mod spi;
 pub mod system;
 pub mod timer;
 pub mod usart;
