@@ -316,24 +316,44 @@ fn parse_record(line: &str, line_no: usize) -> Result<RawRecord, HexError> {
 }
 
 fn decode_hex(hex: &str, line_no: usize, col_offset: usize) -> Result<Vec<u8>, HexError> {
-    let mut out = Vec::with_capacity(hex.len() / 2);
-    let mut i = 0;
+    // Work purely at the byte level. Slicing `&hex[i..i+2]` would panic on
+    // non-char-boundary indices if the input contains multi-byte UTF-8 (a
+    // malformed but reachable case for user-supplied .hex files). We validate
+    // each byte as an ASCII hex digit individually instead.
     let bytes = hex.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    let mut i = 0;
     while i + 1 < bytes.len() {
-        let pair = &hex[i..i + 2];
-        match u8::from_str_radix(pair, 16) {
-            Ok(b) => out.push(b),
-            Err(e) => {
-                return Err(HexError::InvalidHex {
-                    line: line_no,
-                    column: col_offset + i,
-                    source: e,
-                });
-            }
-        }
+        let hi = decode_nibble(bytes[i]).ok_or_else(|| invalid_hex_err(line_no, col_offset + i))?;
+        let lo =
+            decode_nibble(bytes[i + 1]).ok_or_else(|| invalid_hex_err(line_no, col_offset + i))?;
+        out.push((hi << 4) | lo);
         i += 2;
     }
     Ok(out)
+}
+
+#[inline]
+fn decode_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(10 + (b - b'a')),
+        b'A'..=b'F' => Some(10 + (b - b'A')),
+        _ => None,
+    }
+}
+
+#[inline]
+fn invalid_hex_err(line: usize, column: usize) -> HexError {
+    // Synthesize a ParseIntError by trying to parse an empty string. We do
+    // this so the public error variant keeps its existing shape (a real
+    // `ParseIntError`) without breaking downstream matches.
+    let source = u8::from_str_radix("", 16).unwrap_err();
+    HexError::InvalidHex {
+        line,
+        column,
+        source,
+    }
 }
 
 #[cfg(test)]
@@ -545,6 +565,58 @@ mod tests {
                 ip: 0x5678,
             })
         );
+    }
+
+    #[test]
+    fn non_ascii_input_returns_error_without_panic() {
+        // Japanese characters in the middle of a record — must not panic from
+        // a non-char-boundary str slice. 'あ' is 3 bytes in UTF-8; using one
+        // 3-byte char + one 3-byte char = 6 bytes (even), so the parser will
+        // reach decode_hex and previously panicked on a non-char-boundary
+        // slice. Should now return InvalidHex.
+        let text = ":10000000あい12345678901234567800\n";
+        let err = parse(text).unwrap_err();
+        assert!(matches!(err, HexError::InvalidHex { .. }), "got {:?}", err);
+    }
+
+    #[test]
+    fn non_ascii_emoji_returns_error_without_panic() {
+        // 4-byte UTF-8 (emoji) embedded in record body.
+        let text = ":1000000012345678🎉00\n";
+        let err = parse(text).unwrap_err();
+        assert!(matches!(err, HexError::InvalidHex { .. }), "got {:?}", err);
+    }
+
+    #[test]
+    fn non_ascii_latin1_extended_returns_error_without_panic() {
+        // 2-byte UTF-8 (Latin-1 supplement, e.g. ñ = 0xC3 0xB1).
+        // After ':' strip, the byte index ends up odd-aligned vs the multibyte
+        // char boundary, which previously panicked on str slice.
+        let text = ":10000000ñ12345678901234567800\n";
+        // Either InvalidHex or InvalidLength is acceptable — important thing
+        // is no panic.
+        let res = parse(text);
+        assert!(res.is_err(), "expected error, got {:?}", res);
+    }
+
+    #[test]
+    fn utf8_bom_in_input_returns_error_without_panic() {
+        // UTF-8 BOM (EF BB BF) before content — first line starts with non-':'
+        // bytes; should produce MissingStartCode without panic.
+        let text = "\u{FEFF}:10000000DEADBEEFDEADBEEFDEADBEEFDEADBEEF20\n:00000001FF\n";
+        let res = parse(text);
+        assert!(res.is_err(), "expected error, got {:?}", res);
+    }
+
+    #[test]
+    fn multibyte_char_boundary_does_not_panic() {
+        // Construct a record whose multibyte char straddles the i..i+2 slice
+        // boundary in decode_hex. The leading 'A' makes the next char start at
+        // an odd byte offset relative to the pair scan; the 'あ' (3 bytes)
+        // then straddles a 2-byte hex pair window.
+        let text = ":A0000000A1あ\n";
+        let res = parse(text);
+        assert!(res.is_err(), "expected error, got {:?}", res);
     }
 
     #[test]
