@@ -8,6 +8,7 @@ pub mod cpu;
 pub mod debugger;
 pub mod dma;
 pub mod elf;
+pub mod i2c;
 pub mod isa_spec;
 pub mod multicore;
 pub mod nvic;

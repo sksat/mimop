@@ -10,6 +10,7 @@ use crate::bus::{ArbitratedBus, MasterId, WriteKind};
 use crate::core::Core;
 use crate::cpu::execute;
 use crate::dma::{DmaController, DmaTransfer};
+use crate::i2c::{I2C_SIZE, I2C0_BASE, I2C1_BASE, I2c, IC_DATA_CMD};
 use crate::multicore::{BootAction, Core1BootProtocol};
 use crate::nvic::Nvic;
 use crate::pio::block::PioBlock;
@@ -44,6 +45,8 @@ pub struct Peripherals {
     pub uart1: Uart,
     pub spi0: Spi,
     pub spi1: Spi,
+    pub i2c0: I2c,
+    pub i2c1: I2c,
     pub pio0: PioBlock,
     pub pio1: PioBlock,
     pub pwm: Pwm,
@@ -152,6 +155,8 @@ impl Rp2040System {
                 uart1: Uart::new(),
                 spi0: Spi::new(),
                 spi1: Spi::new(),
+                i2c0: I2c::new(),
+                i2c1: I2c::new(),
                 pio0: PioBlock::new(),
                 pio1: PioBlock::new(),
                 pwm: Pwm::new(),
@@ -333,6 +338,7 @@ impl Rp2040System {
         self.settle_dma_irqs();
         self.settle_pio_irqs();
         self.settle_spi_irqs();
+        self.settle_i2c_irqs();
         self.settle_adc_irqs();
         self.settle_pwm_irqs();
         self.check_pending_irqs();
@@ -735,6 +741,22 @@ impl Rp2040System {
         if self.periph.spi1.rx_dma_enabled() && self.periph.spi1.rx_available() {
             dreq |= 1 << 19;
         }
+        // I2C DREQ lines are gated by IC_DMA_CR (TDMAE/RDMAE): DW_apb_i2c only
+        // drives the DREQ when the corresponding DMA enable bit is set
+        // (RP2040 Datasheet §2.5.3.1, DREQ table: I2C0_TX=32, I2C0_RX=33,
+        // I2C1_TX=34, I2C1_RX=35).
+        if self.periph.i2c0.tx_dma_enabled() && self.periph.i2c0.tx_space_available() {
+            dreq |= 1 << 32;
+        }
+        if self.periph.i2c0.rx_dma_enabled() && self.periph.i2c0.rx_available() {
+            dreq |= 1 << 33;
+        }
+        if self.periph.i2c1.tx_dma_enabled() && self.periph.i2c1.tx_space_available() {
+            dreq |= 1 << 34;
+        }
+        if self.periph.i2c1.rx_dma_enabled() && self.periph.i2c1.rx_available() {
+            dreq |= 1 << 35;
+        }
         // UART0 TX (bit 20) — ready when FIFO has space
         if self.periph.uart0.tx_space_available() {
             dreq |= 1 << 20;
@@ -1068,6 +1090,21 @@ impl Rp2040System {
         }
     }
 
+    /// Sync I2C (DW_apb_i2c) IRQ lines to NVIC.
+    /// I2C0_IRQ = NVIC IRQ 23, I2C1_IRQ = NVIC IRQ 24 (RP2040 datasheet §2.3.2).
+    ///
+    /// The combined I2C interrupt (IC_INTR_STAT != 0) is level-triggered; the
+    /// line is high while any masked interrupt is pending. Routing across cores
+    /// is controlled by each core's NVIC enable, so the line is broadcast.
+    fn settle_i2c_irqs(&mut self) {
+        if self.periph.i2c0.has_pending_interrupt() {
+            self.set_irq_pending_both(23);
+        }
+        if self.periph.i2c1.has_pending_interrupt() {
+            self.set_irq_pending_both(24);
+        }
+    }
+
     /// Sync ADC FIFO IRQ line to NVIC.
     /// ADC_IRQ_FIFO = NVIC IRQ 22.
     // ADC IRQ line is shared between both cores. Per-core routing is
@@ -1324,6 +1361,16 @@ impl Rp2040System {
                     &self.periph.spi1
                 };
                 Some(spi.read(offset))
+            }
+            // read() is non-destructive (IC_DATA_CMD peeks the RX FIFO front;
+            // IC_CLR_* peeks as cleared sources).
+            MmioRegion::I2c { index, offset, .. } => {
+                let i2c = if index == 0 {
+                    &self.periph.i2c0
+                } else {
+                    &self.periph.i2c1
+                };
+                Some(i2c.read(offset))
             }
             MmioRegion::Other { addr, .. } => {
                 if self.periph.io_bank0.contains(addr) {
@@ -1815,6 +1862,20 @@ impl<'a> DmaBus<'a> {
                     Some(spi.read(offset))
                 }
             }
+            MmioRegion::I2c { index, offset, .. } => {
+                let i2c = if index == 0 {
+                    &mut self.periph.i2c0
+                } else {
+                    &mut self.periph.i2c1
+                };
+                if offset == IC_DATA_CMD {
+                    Some(i2c.read_data_cmd())
+                } else if i2c_offset_has_read_side_effect(offset) {
+                    Some(i2c.read_clear(offset))
+                } else {
+                    Some(i2c.read(offset))
+                }
+            }
             MmioRegion::Other { addr, .. } => {
                 if self.periph.io_bank0.contains(addr) {
                     return Some(self.periph.io_bank0.read(addr));
@@ -1917,6 +1978,26 @@ impl<'a> DmaBus<'a> {
                 spi.write(offset, effective);
                 true
             }
+            MmioRegion::I2c {
+                index,
+                offset,
+                write_kind,
+            } => {
+                let i2c = if index == 0 {
+                    &mut self.periph.i2c0
+                } else {
+                    &mut self.periph.i2c1
+                };
+                // IC_DATA_CMD has read side effects -> never RMW; write raw.
+                let effective =
+                    if write_kind == WriteKind::Normal || i2c_offset_has_read_side_effect(offset) {
+                        value
+                    } else {
+                        write_kind.apply(i2c.read(offset), value)
+                    };
+                i2c.write(offset, effective);
+                true
+            }
             MmioRegion::Other { addr, write_kind } => {
                 // IO_BANK0 (FUNCSEL changes affect GPIO resolution)
                 if self.periph.io_bank0.contains(addr) {
@@ -1980,6 +2061,20 @@ impl<'a> DmaBus<'a> {
                     &mut self.periph.spi1
                 };
                 spi.write(SPI_DR_OFFSET, value);
+                true
+            }
+            // IC_DATA_CMD: side-effect FIFO/command write (raw, no RMW).
+            MmioRegion::I2c {
+                index,
+                offset: IC_DATA_CMD,
+                ..
+            } => {
+                let i2c = if index == 0 {
+                    &mut self.periph.i2c0
+                } else {
+                    &mut self.periph.i2c1
+                };
+                i2c.write(IC_DATA_CMD, value);
                 true
             }
             MmioRegion::Pio {
@@ -2055,6 +2150,20 @@ impl<'a> SystemBus<'a> {
                 spi.write(SPI_DR_OFFSET, value);
                 true
             }
+            // IC_DATA_CMD: side-effect FIFO/command write (raw, no RMW).
+            MmioRegion::I2c {
+                index,
+                offset: IC_DATA_CMD,
+                ..
+            } => {
+                let i2c = if index == 0 {
+                    &mut self.periph.i2c0
+                } else {
+                    &mut self.periph.i2c1
+                };
+                i2c.write(IC_DATA_CMD, value);
+                true
+            }
             // PIO TXF0-TXF3 (0x010..=0x01C)
             MmioRegion::Pio {
                 index,
@@ -2115,6 +2224,20 @@ impl<'a> SystemBus<'a> {
                     Some(spi.read_dr())
                 } else {
                     Some(spi.read(offset))
+                }
+            }
+            MmioRegion::I2c { index, offset, .. } => {
+                let i2c = if index == 0 {
+                    &mut self.periph.i2c0
+                } else {
+                    &mut self.periph.i2c1
+                };
+                if offset == IC_DATA_CMD {
+                    Some(i2c.read_data_cmd())
+                } else if i2c_offset_has_read_side_effect(offset) {
+                    Some(i2c.read_clear(offset))
+                } else {
+                    Some(i2c.read(offset))
                 }
             }
             MmioRegion::Other { addr, .. } => {
@@ -2233,6 +2356,26 @@ impl<'a> SystemBus<'a> {
                     write_kind.apply(spi.read(offset), value)
                 };
                 spi.write(offset, effective);
+                true
+            }
+            MmioRegion::I2c {
+                index,
+                offset,
+                write_kind,
+            } => {
+                let i2c = if index == 0 {
+                    &mut self.periph.i2c0
+                } else {
+                    &mut self.periph.i2c1
+                };
+                // IC_DATA_CMD has read side effects -> never RMW; write raw.
+                let effective =
+                    if write_kind == WriteKind::Normal || i2c_offset_has_read_side_effect(offset) {
+                        value
+                    } else {
+                        write_kind.apply(i2c.read(offset), value)
+                    };
+                i2c.write(offset, effective);
                 true
             }
             MmioRegion::Other { addr, write_kind } => {
@@ -2441,6 +2584,13 @@ enum MmioRegion {
         offset: u32,
         write_kind: WriteKind,
     },
+    /// I2C0/I2C1 (DW_apb_i2c) registers. Offset 0x010 (IC_DATA_CMD) and the
+    /// IC_CLR_* registers (0x40..0x68) have read side effects.
+    I2c {
+        index: usize,
+        offset: u32,
+        write_kind: WriteKind,
+    },
     /// Anything else: alias-stripped address for the IO_BANK0 / CLOCKS /
     /// stub `contains()` scans (and ultimately "unmapped").
     Other { addr: u32, write_kind: WriteKind },
@@ -2449,6 +2599,15 @@ enum MmioRegion {
 /// SSPDR offset within a PL022 SPI block. Reads/writes here have FIFO
 /// side effects, so they bypass read-modify-write alias semantics.
 const SPI_DR_OFFSET: u32 = 0x008;
+
+/// Whether an I2C register offset has read side effects (RX FIFO pop on
+/// IC_DATA_CMD, latched-source clear on IC_CLR_*). Such reads must be routed
+/// through the destructive accessors and never participate in RMW aliasing.
+fn i2c_offset_has_read_side_effect(offset: u32) -> bool {
+    // IC_DATA_CMD (0x10): destructive RX FIFO pop.
+    // IC_CLR_INTR (0x40) .. IC_CLR_GEN_CALL (0x68): clear-on-read.
+    offset == IC_DATA_CMD || (0x40..=0x68).contains(&offset)
+}
 
 /// Decode an MMIO address into its region + register offset + atomic-alias
 /// write semantics. Pure address math — no peripheral access.
@@ -2534,6 +2693,20 @@ fn decode_mmio(address: u32) -> MmioRegion {
         return MmioRegion::Spi {
             index: 1,
             offset: addr - SPI1_BASE,
+            write_kind,
+        };
+    }
+    if (I2C0_BASE..I2C0_BASE + I2C_SIZE).contains(&addr) {
+        return MmioRegion::I2c {
+            index: 0,
+            offset: addr - I2C0_BASE,
+            write_kind,
+        };
+    }
+    if (I2C1_BASE..I2C1_BASE + I2C_SIZE).contains(&addr) {
+        return MmioRegion::I2c {
+            index: 1,
+            offset: addr - I2C1_BASE,
             write_kind,
         };
     }
