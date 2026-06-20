@@ -122,12 +122,24 @@ pub trait TwiBusModel {
 
 /// A simple register-file slave model useful for tests: a single 7-bit
 /// address, an internal byte vector, and an auto-incrementing pointer.
+///
+/// Behaves like a typical I2C register-file device (e.g. an EEPROM or sensor):
+///   * After SLA+W, the first data byte sets the register pointer; each
+///     subsequent data byte is stored at `mem[ptr]` and `ptr` post-increments.
+///   * After SLA+R, each clocked-in byte is read from `mem[ptr]` and `ptr`
+///     post-increments. SLA+R does **not** reset the pointer, so the firmware's
+///     selected register (set by a preceding write) is honoured. This models
+///     the common `SLA+W → reg-addr → repeated START → SLA+R` read sequence.
 #[derive(Debug, Clone)]
 pub struct MemSlave {
     addr: u8,
     mem: Vec<u8>,
     ptr: usize,
-    /// Bytes written by the master during the current transaction.
+    /// True until the first data byte after an SLA+W is consumed as the
+    /// register pointer. Reset on each addressed write.
+    expect_pointer: bool,
+    /// Bytes written by the master during the current transaction (including
+    /// the register-pointer byte), in order.
     pub written: Vec<u8>,
 }
 
@@ -138,8 +150,14 @@ impl MemSlave {
             addr: addr & 0x7F,
             mem,
             ptr: 0,
+            expect_pointer: false,
             written: Vec::new(),
         }
+    }
+
+    /// Read-only view of the backing memory (for test assertions).
+    pub fn mem(&self) -> &[u8] {
+        &self.mem
     }
 }
 
@@ -147,6 +165,8 @@ impl TwiBusModel for MemSlave {
     fn on_address_write(&mut self, addr: u8) -> TwiResponse {
         if addr == self.addr {
             self.written.clear();
+            // The next data byte selects the register pointer.
+            self.expect_pointer = true;
             TwiResponse::Ack
         } else {
             TwiResponse::Nack
@@ -154,8 +174,9 @@ impl TwiBusModel for MemSlave {
     }
 
     fn on_address_read(&mut self, addr: u8) -> TwiResponse {
+        // SLA+R must NOT reset the pointer: reads continue from the register
+        // selected by a preceding write, matching real register-file devices.
         if addr == self.addr {
-            self.ptr = 0;
             TwiResponse::Ack
         } else {
             TwiResponse::Nack
@@ -163,12 +184,19 @@ impl TwiBusModel for MemSlave {
     }
 
     fn on_data_write(&mut self, data: u8) -> TwiResponse {
-        // First written byte sets the read pointer (register-address style);
-        // subsequent bytes are stored.
-        if self.written.is_empty() {
-            self.ptr = data as usize;
-        }
         self.written.push(data);
+        if self.expect_pointer {
+            // First byte after SLA+W is the register pointer.
+            self.ptr = data as usize;
+            self.expect_pointer = false;
+        } else if let Some(cell) = self.mem.get_mut(self.ptr) {
+            // Subsequent bytes are stored at the pointer, which post-increments.
+            *cell = data;
+            self.ptr = self.ptr.wrapping_add(1);
+        } else {
+            // Out-of-range write: advance the pointer but drop the byte.
+            self.ptr = self.ptr.wrapping_add(1);
+        }
         TwiResponse::Ack
     }
 
@@ -785,6 +813,46 @@ mod tests {
         // A tick while disabled does nothing.
         assert!(!twi.tick(&mut bus));
         assert_eq!(twi.status(), TW_NO_INFO);
+    }
+
+    #[test]
+    fn register_write_then_read_back() {
+        // Regression: a register-file slave must store written bytes into `mem`
+        // and a subsequent register read (SLA+W → reg-addr → repeated START →
+        // SLA+R) must read back from the firmware-selected register pointer,
+        // not from mem[0].
+        let mut twi = new_enabled();
+        let mut bus = MemSlave::new(0x68, vec![0; 16]);
+
+        // Write phase: START → SLA+W → reg-addr 0x05 → data 0xCC, 0xDD.
+        do_start(&mut twi, &mut bus);
+        do_transfer(&mut twi, &mut bus, 0x68 << 1, false); // SLA+W
+        assert_eq!(twi.status(), TW_MT_SLA_ACK);
+        do_transfer(&mut twi, &mut bus, 0x05, false); // register pointer
+        assert_eq!(twi.status(), TW_MT_DATA_ACK);
+        do_transfer(&mut twi, &mut bus, 0xCC, false); // mem[5]
+        assert_eq!(twi.status(), TW_MT_DATA_ACK);
+        do_transfer(&mut twi, &mut bus, 0xDD, false); // mem[6]
+        assert_eq!(twi.status(), TW_MT_DATA_ACK);
+
+        // Read phase: select register 0x05 again, then repeated START + SLA+R.
+        do_start(&mut twi, &mut bus); // repeated START (bus still owned)
+        do_transfer(&mut twi, &mut bus, 0x68 << 1, false); // SLA+W
+        assert_eq!(twi.status(), TW_MT_SLA_ACK);
+        do_transfer(&mut twi, &mut bus, 0x05, false); // set register pointer
+        assert_eq!(twi.status(), TW_MT_DATA_ACK);
+        do_start(&mut twi, &mut bus); // repeated START
+        assert_eq!(twi.status(), TW_REP_START);
+        do_transfer(&mut twi, &mut bus, (0x68 << 1) | 1, false); // SLA+R
+        assert_eq!(twi.status(), TW_MR_SLA_ACK);
+
+        // Reading must start at the selected pointer (0x05), not at mem[0].
+        do_receive(&mut twi, &mut bus, true);
+        assert_eq!(twi.status(), TW_MR_DATA_ACK);
+        assert_eq!(twi.io_read(TWDR_ADDR), Some(0xCC), "read back mem[5]");
+        do_receive(&mut twi, &mut bus, false);
+        assert_eq!(twi.status(), TW_MR_DATA_NACK);
+        assert_eq!(twi.io_read(TWDR_ADDR), Some(0xDD), "read back mem[6]");
     }
 
     #[test]
