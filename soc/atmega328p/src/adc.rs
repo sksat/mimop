@@ -61,6 +61,15 @@ pub struct AvrAdc {
     result: u16,
     /// Injected per-channel input samples (raw 10-bit, 0..=1023) for ADC0-ADC5.
     channel_inputs: [u16; 6],
+    /// Injected per-channel input voltages in millivolts for ADC0-ADC5.
+    /// Tracked separately from `channel_inputs` so the Analog Comparator's
+    /// ACME → ADC-mux negative-input routing (which is analog, not the digital
+    /// 10-bit conversion result) can observe the same physical voltage that the
+    /// testbench injected, regardless of whether the ADC has actually converted
+    /// it. `set_channel_voltage_mv` keeps the two views consistent; tests that
+    /// only exercise the AC's ACME path may use `inject_channel_mv` to set the
+    /// mV without forcing a particular reference voltage.
+    channel_inputs_mv: [u32; 6],
     /// System-clock countdown until the in-progress conversion completes.
     /// 0 means no conversion in progress.
     convert_countdown: u32,
@@ -86,6 +95,7 @@ impl AvrAdc {
             didr0: 0,
             result: 0,
             channel_inputs: [0; 6],
+            channel_inputs_mv: [0; 6],
             convert_countdown: 0,
             first_done: false,
             read_high_latch: None,
@@ -104,12 +114,43 @@ impl AvrAdc {
     /// Computes the ideal 10-bit code `round(vin / vref * 1024)`, saturated to
     /// 0..=1023. Deterministic integer math (millivolts) is used to avoid float
     /// nondeterminism: `code = vin_mv * 1024 / vref_mv`.
+    ///
+    /// The raw mV is also recorded so the Analog Comparator's ACME path can read
+    /// back the physical voltage on the selected ADMUX channel.
     pub fn set_channel_voltage_mv(&mut self, channel: usize, vin_mv: u32, vref_mv: u32) {
         if vref_mv == 0 {
             return;
         }
         let code = (vin_mv as u64 * 1024 / vref_mv as u64).min(1023) as u16;
         self.set_channel_raw(channel, code);
+        if channel < 6 {
+            self.channel_inputs_mv[channel] = vin_mv;
+        }
+    }
+
+    /// Inject only the physical input voltage (mV) for a channel without
+    /// touching the digital 10-bit code. Used when the Analog Comparator's ACME
+    /// negative-input routing is under test and no specific ADC reference is in
+    /// play. Channels >= 6 are ignored.
+    pub fn inject_channel_mv(&mut self, channel: usize, mv: u32) {
+        if channel < 6 {
+            self.channel_inputs_mv[channel] = mv;
+        }
+    }
+
+    /// Physical input voltage (mV) currently selected by ADMUX.MUX[3:0]. For
+    /// ADC0-ADC5 the value comes from the injected per-channel mV. The internal
+    /// 1.1V bandgap (0b1110) and GND (0b1111) sources resolve to fixed values.
+    /// Other reserved encodings (e.g. the temperature sensor 0b1000) currently
+    /// return `None` — the Analog Comparator routes AIN1 in that case.
+    pub fn selected_channel_mv(&self) -> Option<u32> {
+        let mux = self.admux & MUX_MASK;
+        match mux {
+            0..=5 => Some(self.channel_inputs_mv[mux as usize]),
+            0b1110 => Some(crate::analog_comparator::BANDGAP_MV),
+            0b1111 => Some(0),
+            _ => None,
+        }
     }
 
     /// Whether ADCSRB.ACME (bit 6) is set. Consumed by the Analog Comparator to

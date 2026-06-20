@@ -182,7 +182,8 @@ impl Atmega328pSystem {
                     self.timer1.tick();
                     self.timer2.tick();
                     self.adc.tick();
-                    self.ac.tick(self.adc.acme(), self.adc.aden());
+                    let adc_mv = self.adc.selected_channel_mv();
+                    self.ac.tick(self.adc.acme(), self.adc.aden(), adc_mv);
                     self.spi.tick();
                     self.twi.tick(self.twi_bus.as_mut());
                     self.eeprom.tick();
@@ -214,7 +215,8 @@ impl Atmega328pSystem {
                     self.timer1.tick();
                     self.timer2.tick();
                     self.adc.tick();
-                    self.ac.tick(self.adc.acme(), self.adc.aden());
+                    let adc_mv = self.adc.selected_channel_mv();
+                    self.ac.tick(self.adc.acme(), self.adc.aden(), adc_mv);
                     self.spi.tick();
                     self.twi.tick(self.twi_bus.as_mut());
                     self.eeprom.tick();
@@ -432,8 +434,9 @@ impl Atmega328pSystem {
         // digital-input-disable register.
         let acme = self.adc.acme();
         let aden = self.adc.aden();
+        let adc_mv = self.adc.selected_channel_mv();
         for addr in [0x50u32, 0x7F] {
-            if let Some(v) = self.ac.io_read_raw(addr, acme, aden) {
+            if let Some(v) = self.ac.io_read_raw(addr, acme, aden, adc_mv) {
                 io[(addr - 0x20) as usize] = v;
             }
         }
@@ -643,7 +646,8 @@ impl Atmega328pSystem {
                 self.timer1.tick();
                 self.timer2.tick();
                 self.adc.tick();
-                self.ac.tick(self.adc.acme(), self.adc.aden());
+                let adc_mv = self.adc.selected_channel_mv();
+                self.ac.tick(self.adc.acme(), self.adc.aden(), adc_mv);
                 self.spi.tick();
                 self.twi.tick(self.twi_bus.as_mut());
                 self.eeprom.tick();
@@ -1860,13 +1864,15 @@ mod tests {
     #[test]
     fn ac_acme_routes_adc_mux_to_negative_input() {
         // ACME=1 with ADEN=0 routes the ADC mux voltage as the AC's negative
-        // input. With AIN0=2000mV positive and an injected mux of 3000mV, ACO=0;
-        // dropping the mux to 500mV makes ACO=1. We exercise this via the bus
-        // by writing ADCSRB.ACME and reading ACSR.
+        // input. With AIN0=2000mV positive and ADMUX=ADC0 holding 3000mV, ACO=0;
+        // re-injecting 500mV on ADC0 makes ACO=1. We exercise this via the bus
+        // by writing ADCSRB.ACME and reading ACSR. The negative-input voltage
+        // is now sourced from the ADC peripheral's per-channel injection so the
+        // wiring matches real hardware behaviour.
         let mut sys = Atmega328pSystem::new();
         sys.ac.set_ain0_mv(2000);
         sys.ac.set_ain1_mv(0); // ignored when ACME routes to mux
-        sys.ac.set_adc_mux_mv(3000);
+        sys.adc.inject_channel_mv(0, 3000); // ADMUX defaults to 0 → ADC0
 
         // LDI R16, 1<<6 (ACME) ; STS ADCSRB(0x7B), R16.
         let mut pc = 0usize;
@@ -1888,11 +1894,11 @@ mod tests {
         }
         assert!(
             sys.cpu.r[20] & (1 << 5) == 0,
-            "ACME routes mux (3000mV) to negative → ACO=0 (AIN0 2000mV < mux)"
+            "ACME routes ADC0 (3000mV) to negative → ACO=0 (AIN0 2000mV < mux)"
         );
 
         // Now lower the mux below AIN0 and re-read.
-        sys.ac.set_adc_mux_mv(500);
+        sys.adc.inject_channel_mv(0, 500);
         let (w1, w2) = encode_lds(21, 0x50);
         emit(&mut sys, &mut pc, w1);
         emit(&mut sys, &mut pc, w2);
@@ -1900,6 +1906,64 @@ mod tests {
         assert!(
             sys.cpu.r[21] & (1 << 5) != 0,
             "AIN0 (2000mV) > mux (500mV) → ACO=1"
+        );
+    }
+
+    #[test]
+    fn ac_acme_tracks_admux_channel_switch() {
+        // Regression: when ACME=1 && ADEN=0, the AC's negative input must reflect
+        // the current ADMUX MUX[3:0] selection from the ADC peripheral, not a
+        // stale AC-local snapshot. Two ADC channels are injected with distinct
+        // voltages; switching ADMUX between them must flip ACO accordingly.
+        let mut sys = Atmega328pSystem::new();
+        sys.ac.set_ain0_mv(1500);
+        sys.ac.set_ain1_mv(0); // ignored: ACME routes to mux
+
+        // ADC2 → 2500mV (above AIN0 → ACO=0), ADC3 → 500mV (below AIN0 → ACO=1).
+        sys.adc.inject_channel_mv(2, 2500);
+        sys.adc.inject_channel_mv(3, 500);
+
+        let mut pc = 0usize;
+        let emit = |sys: &mut Atmega328pSystem, pc: &mut usize, w: u16| {
+            sys.load_flash(*pc, &w.to_le_bytes());
+            *pc += 2;
+        };
+        // LDI R16, 1<<6 ; STS ADCSRB(0x7B), R16   ; set ACME, leave ADEN=0
+        emit(&mut sys, &mut pc, encode_ldi(16, 1 << 6));
+        let (w1, w2) = encode_sts(0x7B, 16);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // LDI R17, 2 ; STS ADMUX(0x7C), R17       ; MUX = 0b0010 → ADC2
+        emit(&mut sys, &mut pc, encode_ldi(17, 0b0010));
+        let (w1, w2) = encode_sts(0x7C, 17);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // LDS R20, ACSR
+        let (w1, w2) = encode_lds(20, 0x50);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // LDI R18, 3 ; STS ADMUX, R18             ; switch to ADC3
+        emit(&mut sys, &mut pc, encode_ldi(18, 0b0011));
+        let (w1, w2) = encode_sts(0x7C, 18);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+        // LDS R21, ACSR
+        let (w1, w2) = encode_lds(21, 0x50);
+        emit(&mut sys, &mut pc, w1);
+        emit(&mut sys, &mut pc, w2);
+
+        for _ in 0..8 {
+            sys.step_one();
+        }
+        assert!(
+            sys.cpu.r[20] & (1 << 5) == 0,
+            "ADMUX=ADC2 (2500mV) > AIN0 (1500mV) → ACO=0 (R20=0x{:02X})",
+            sys.cpu.r[20]
+        );
+        assert!(
+            sys.cpu.r[21] & (1 << 5) != 0,
+            "ADMUX=ADC3 (500mV) < AIN0 (1500mV) → ACO=1 (must track ADMUX switch) (R21=0x{:02X})",
+            sys.cpu.r[21]
         );
     }
 }

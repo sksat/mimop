@@ -108,9 +108,11 @@ impl AvrAnalogComparator {
         self.ain1_mv = mv;
     }
 
-    /// Inject the negative-input voltage that an ADC mux would deliver when
-    /// ACME=1 and ADEN=0. The ADC peripheral does not currently wire this for
-    /// real (see knownLimitations); tests inject it directly.
+    /// Inject a fallback negative-input voltage for ACME=1 && ADEN=0 used only
+    /// when the caller passes `None` for the ADC-supplied mV (i.e. when the AC
+    /// is being unit-tested without an `AvrAdc` wired up). When the system
+    /// wires the ADC peripheral it supplies the live `selected_channel_mv()`
+    /// each tick, and that takes precedence over this fallback.
     pub fn set_adc_mux_mv(&mut self, mv: u32) {
         self.adc_mux_mv = mv;
     }
@@ -138,20 +140,26 @@ impl AvrAnalogComparator {
     /// Compute the negative-input voltage given the ADCSRB.ACME and ADCSRA.ADEN
     /// bits provided by the ADC peripheral. ACME=1 and ADEN=0 routes the ADC mux
     /// to the negative input; otherwise AIN1 is used.
-    fn negative_mv(&self, acme: bool, aden: bool) -> u32 {
+    ///
+    /// `adc_mv` is the physical voltage currently selected by the ADC mux
+    /// (ADMUX.MUX[3:0]). When provided, it takes precedence over the
+    /// AC-internal `adc_mux_mv` fallback so that ADMUX changes on the ADC side
+    /// are observed by the comparator. `None` falls back to `adc_mux_mv` for
+    /// direct-injection tests that don't wire the ADC.
+    fn negative_mv(&self, acme: bool, aden: bool, adc_mv: Option<u32>) -> u32 {
         if acme && !aden {
-            self.adc_mux_mv
+            adc_mv.unwrap_or(self.adc_mux_mv)
         } else {
             self.ain1_mv
         }
     }
 
     /// Current comparator output.
-    pub fn compute_aco(&self, acme: bool, aden: bool) -> bool {
+    pub fn compute_aco(&self, acme: bool, aden: bool, adc_mv: Option<u32>) -> bool {
         if !self.is_enabled() {
             return false;
         }
-        self.positive_mv() > self.negative_mv(acme, aden)
+        self.positive_mv() > self.negative_mv(acme, aden, adc_mv)
     }
 
     /// Advance one system clock. Evaluates ACO, latches edges into ACI per ACIS,
@@ -159,9 +167,10 @@ impl AvrAnalogComparator {
     /// on this tick (useful for tests).
     ///
     /// The caller must pass the current ADCSRB.ACME and ADCSRA.ADEN bits so the
-    /// negative-input source is consistent with the ADC peripheral's state.
-    pub fn tick(&mut self, acme: bool, aden: bool) -> bool {
-        let aco = self.compute_aco(acme, aden);
+    /// negative-input source is consistent with the ADC peripheral's state, plus
+    /// the ADC-mux selected voltage (mV) when ACME routes it.
+    pub fn tick(&mut self, acme: bool, aden: bool, adc_mv: Option<u32>) -> bool {
+        let aco = self.compute_aco(acme, aden, adc_mv);
         let prev_aci = self.acsr & (1 << ACI) != 0;
 
         let edge_match = if !self.is_enabled() {
@@ -186,11 +195,11 @@ impl AvrAnalogComparator {
     }
 
     /// Synthesize the ACSR value with ACO recomputed live for an observer.
-    /// Uses the supplied ACME/ADEN to derive ACO so the value is consistent with
-    /// the ADC peripheral state at read time.
-    fn acsr_with_aco(&self, acme: bool, aden: bool) -> u8 {
+    /// Uses the supplied ACME/ADEN/ADC-mux mV to derive ACO so the value is
+    /// consistent with the ADC peripheral state at read time.
+    fn acsr_with_aco(&self, acme: bool, aden: bool, adc_mv: Option<u32>) -> u8 {
         let base = self.acsr & !(1 << ACO);
-        if self.compute_aco(acme, aden) {
+        if self.compute_aco(acme, aden, adc_mv) {
             base | (1 << ACO)
         } else {
             base
@@ -210,11 +219,17 @@ impl AvrAnalogComparator {
     }
 
     /// Side-effect-free read of ACSR / DIDR1 (for the bus snapshot path).
-    /// Caller supplies ACME/ADEN to compute the live ACO bit. Returns None for
-    /// unhandled addresses.
-    pub fn io_read_raw(&self, addr: u32, acme: bool, aden: bool) -> Option<u8> {
+    /// Caller supplies ACME/ADEN and the ADC-mux selected mV (when ACME routes
+    /// it) to compute the live ACO bit. Returns None for unhandled addresses.
+    pub fn io_read_raw(
+        &self,
+        addr: u32,
+        acme: bool,
+        aden: bool,
+        adc_mv: Option<u32>,
+    ) -> Option<u8> {
         match addr {
-            0x50 => Some(self.acsr_with_aco(acme, aden)),
+            0x50 => Some(self.acsr_with_aco(acme, aden, adc_mv)),
             0x7F => Some(self.didr1),
             _ => None,
         }
@@ -261,7 +276,7 @@ mod tests {
         ac.io_write(0x50, 0); // ACD=0, ACIE=0, ACIS=00
         // Seed last_aco to the current state so the first tick doesn't fire a
         // spurious edge for tests that only care about subsequent transitions.
-        let _ = ac.tick(NO_ACME, NO_ADEN);
+        let _ = ac.tick(NO_ACME, NO_ADEN, None);
         ac
     }
 
@@ -270,8 +285,8 @@ mod tests {
         let mut ac = enabled_ac();
         ac.set_ain0_mv(2000);
         ac.set_ain1_mv(1000);
-        assert!(ac.compute_aco(NO_ACME, NO_ADEN));
-        assert!(ac.io_read_raw(0x50, NO_ACME, NO_ADEN).unwrap() & (1 << 5) != 0);
+        assert!(ac.compute_aco(NO_ACME, NO_ADEN, None));
+        assert!(ac.io_read_raw(0x50, NO_ACME, NO_ADEN, None).unwrap() & (1 << 5) != 0);
     }
 
     #[test]
@@ -279,9 +294,9 @@ mod tests {
         let mut ac = enabled_ac();
         ac.set_ain0_mv(1000);
         ac.set_ain1_mv(2000);
-        assert!(!ac.compute_aco(NO_ACME, NO_ADEN));
+        assert!(!ac.compute_aco(NO_ACME, NO_ADEN, None));
         assert_eq!(
-            ac.io_read_raw(0x50, NO_ACME, NO_ADEN).unwrap() & (1 << 5),
+            ac.io_read_raw(0x50, NO_ACME, NO_ADEN, None).unwrap() & (1 << 5),
             0
         );
     }
@@ -292,7 +307,7 @@ mod tests {
         ac.set_ain0_mv(1500);
         ac.set_ain1_mv(1500);
         // Deterministic tie-break: equal voltages produce ACO=0.
-        assert!(!ac.compute_aco(NO_ACME, NO_ADEN));
+        assert!(!ac.compute_aco(NO_ACME, NO_ADEN, None));
     }
 
     #[test]
@@ -301,7 +316,10 @@ mod tests {
         ac.set_ain0_mv(3000);
         ac.set_ain1_mv(500);
         ac.io_write(0x50, 1 << 7); // ACD=1
-        assert!(!ac.compute_aco(NO_ACME, NO_ADEN), "ACD=1 forces ACO=0");
+        assert!(
+            !ac.compute_aco(NO_ACME, NO_ADEN, None),
+            "ACD=1 forces ACO=0"
+        );
         // Even with ACIE+ACI somehow set, IRQ must not be pending.
         ac.acsr |= (1 << 4) | (1 << 3); // ACI + ACIE
         assert!(!ac.pending_irq(), "disabled AC never asserts IRQ");
@@ -313,13 +331,13 @@ mod tests {
         ac.set_ain0_mv(50); // Below bandgap on purpose
         ac.set_ain1_mv(900);
         // ACBG=0 first: AIN0 (50mV) < AIN1 (900mV) → ACO=0.
-        assert!(!ac.compute_aco(NO_ACME, NO_ADEN));
+        assert!(!ac.compute_aco(NO_ACME, NO_ADEN, None));
         // Set ACBG=1: positive becomes 1100mV > 900mV → ACO=1.
         ac.io_write(0x50, 1 << 6);
-        assert!(ac.compute_aco(NO_ACME, NO_ADEN));
+        assert!(ac.compute_aco(NO_ACME, NO_ADEN, None));
         // Push AIN1 above bandgap → ACO=0.
         ac.set_ain1_mv(1200);
-        assert!(!ac.compute_aco(NO_ACME, NO_ADEN));
+        assert!(!ac.compute_aco(NO_ACME, NO_ADEN, None));
     }
 
     #[test]
@@ -329,11 +347,46 @@ mod tests {
         ac.set_ain1_mv(100); // ignored when ACME=1, ADEN=0
         ac.set_adc_mux_mv(2000);
         // With ACME=1, ADEN=0: negative = 2000mV → ACO=0.
-        assert!(!ac.compute_aco(true, false));
+        assert!(!ac.compute_aco(true, false, None));
         // With ACME=1 but ADEN=1: AIN1 is used (100mV) → ACO=1.
-        assert!(ac.compute_aco(true, true));
+        assert!(ac.compute_aco(true, true, None));
         // With ACME=0: AIN1 is used regardless → ACO=1.
-        assert!(ac.compute_aco(false, false));
+        assert!(ac.compute_aco(false, false, None));
+    }
+
+    #[test]
+    fn acme_uses_adc_provided_mv_when_supplied() {
+        // When ACME=1 && ADEN=0, an externally-supplied ADC-mux mV (e.g. from the
+        // ADC peripheral resolving its ADMUX selection) must take precedence over
+        // the AC-internal fallback. The internal `set_adc_mux_mv` value is a
+        // testbench-only direct injection; once the ADC layer is wired, ADMUX
+        // changes there must be observable here.
+        let mut ac = enabled_ac();
+        ac.set_ain0_mv(2000);
+        ac.set_ain1_mv(0); // would route through, but ACME=1 routes mux
+        ac.set_adc_mux_mv(500); // would make ACO=1; ADC-supplied value must win
+        // ADC supplies 3000mV → AIN0 (2000) < 3000 → ACO=0.
+        assert!(
+            !ac.compute_aco(true, false, Some(3000)),
+            "ADC-supplied mV overrides AC-internal adc_mux_mv"
+        );
+        // ADC supplies 500mV (matches internal); AIN0 (2000) > 500 → ACO=1.
+        assert!(ac.compute_aco(true, false, Some(500)));
+        // None falls back to the internal adc_mux_mv (500); AIN0 > 500 → ACO=1.
+        assert!(ac.compute_aco(true, false, None));
+    }
+
+    #[test]
+    fn acme_ignores_adc_mv_when_aden_set() {
+        // ADEN=1 disables the ACME → mux routing per datasheet: the negative
+        // input falls back to AIN1 regardless of any ADC-supplied mV.
+        let mut ac = enabled_ac();
+        ac.set_ain0_mv(2000);
+        ac.set_ain1_mv(100); // active path when ADEN=1
+        assert!(
+            ac.compute_aco(true, true, Some(5000)),
+            "ADEN=1 ignores ADC mux; AIN1 (100) < AIN0 (2000) → ACO=1"
+        );
     }
 
     #[test]
@@ -344,16 +397,16 @@ mod tests {
         ac.set_ain0_mv(2000);
         ac.set_ain1_mv(1000);
         // Seed last_aco=1.
-        ac.tick(NO_ACME, NO_ADEN);
+        ac.tick(NO_ACME, NO_ADEN, None);
         assert_eq!(ac.acsr & (1 << 4), 0, "ACI clear after seeding");
 
         // 1 → 1 (no edge).
-        ac.tick(NO_ACME, NO_ADEN);
+        ac.tick(NO_ACME, NO_ADEN, None);
         assert_eq!(ac.acsr & (1 << 4), 0, "no edge → ACI clear");
 
         // 1 → 0: falling edge.
         ac.set_ain1_mv(3000);
-        let fired = ac.tick(NO_ACME, NO_ADEN);
+        let fired = ac.tick(NO_ACME, NO_ADEN, None);
         assert!(fired, "falling edge sets ACI");
         assert!(ac.acsr & (1 << 4) != 0);
 
@@ -361,7 +414,7 @@ mod tests {
         ac.io_write(0x50, 0b10 | (1 << 4)); // ACIS=10, write-1-to-clear ACI
         assert_eq!(ac.acsr & (1 << 4), 0);
         ac.set_ain1_mv(500); // back to ACO=1 (rising)
-        let fired = ac.tick(NO_ACME, NO_ADEN);
+        let fired = ac.tick(NO_ACME, NO_ADEN, None);
         assert!(!fired, "rising edge ignored when ACIS=falling");
         assert_eq!(ac.acsr & (1 << 4), 0);
     }
@@ -372,23 +425,23 @@ mod tests {
         ac.io_write(0x50, 0b11); // ACIS=11 (rising)
         ac.set_ain0_mv(500);
         ac.set_ain1_mv(2000);
-        ac.tick(NO_ACME, NO_ADEN); // seed last_aco=0
+        ac.tick(NO_ACME, NO_ADEN, None); // seed last_aco=0
         assert_eq!(ac.acsr & (1 << 4), 0);
 
         // 0 → 0.
-        ac.tick(NO_ACME, NO_ADEN);
+        ac.tick(NO_ACME, NO_ADEN, None);
         assert_eq!(ac.acsr & (1 << 4), 0);
 
         // 0 → 1: rising edge.
         ac.set_ain0_mv(3000);
-        let fired = ac.tick(NO_ACME, NO_ADEN);
+        let fired = ac.tick(NO_ACME, NO_ADEN, None);
         assert!(fired);
         assert!(ac.acsr & (1 << 4) != 0);
 
         // Clear and check falling is ignored.
         ac.io_write(0x50, 0b11 | (1 << 4));
         ac.set_ain0_mv(100);
-        let fired = ac.tick(NO_ACME, NO_ADEN);
+        let fired = ac.tick(NO_ACME, NO_ADEN, None);
         assert!(!fired);
     }
 
@@ -398,17 +451,23 @@ mod tests {
         ac.io_write(0x50, 0b00); // ACIS=00 toggle
         ac.set_ain0_mv(500);
         ac.set_ain1_mv(2000); // ACO=0
-        ac.tick(NO_ACME, NO_ADEN); // seed
+        ac.tick(NO_ACME, NO_ADEN, None); // seed
 
         // Rising.
         ac.set_ain0_mv(3000);
-        assert!(ac.tick(NO_ACME, NO_ADEN), "rising fires in toggle mode");
+        assert!(
+            ac.tick(NO_ACME, NO_ADEN, None),
+            "rising fires in toggle mode"
+        );
         // Clear.
         ac.io_write(0x50, 1 << 4); // ACIS=00 toggle, write-1-to-clear ACI
 
         // Falling.
         ac.set_ain0_mv(100);
-        assert!(ac.tick(NO_ACME, NO_ADEN), "falling fires in toggle mode");
+        assert!(
+            ac.tick(NO_ACME, NO_ADEN, None),
+            "falling fires in toggle mode"
+        );
     }
 
     #[test]
@@ -417,11 +476,11 @@ mod tests {
         ac.io_write(0x50, 0b01); // ACIS=01 (reserved)
         ac.set_ain0_mv(500);
         ac.set_ain1_mv(2000);
-        ac.tick(NO_ACME, NO_ADEN); // seed
+        ac.tick(NO_ACME, NO_ADEN, None); // seed
         ac.set_ain0_mv(3000); // would-be rising edge
-        assert!(!ac.tick(NO_ACME, NO_ADEN));
+        assert!(!ac.tick(NO_ACME, NO_ADEN, None));
         ac.set_ain0_mv(100); // would-be falling edge
-        assert!(!ac.tick(NO_ACME, NO_ADEN));
+        assert!(!ac.tick(NO_ACME, NO_ADEN, None));
         assert_eq!(ac.acsr & (1 << 4), 0, "ACI stays clear for reserved ACIS");
     }
 
@@ -449,7 +508,7 @@ mod tests {
         ac.io_write(0x50, 1 << 5); // try to set ACO
         // ACO must reflect the live comparison, not the written value.
         assert_eq!(
-            ac.io_read_raw(0x50, NO_ACME, NO_ADEN).unwrap() & (1 << 5),
+            ac.io_read_raw(0x50, NO_ACME, NO_ADEN, None).unwrap() & (1 << 5),
             0,
             "ACO is read-only and reflects the live comparison"
         );
@@ -463,13 +522,13 @@ mod tests {
         ac.io_write(0x50, 1 << 3); // ACIE=1, ACIS=00 toggle, enabled
         ac.set_ain0_mv(500);
         ac.set_ain1_mv(2000);
-        ac.tick(NO_ACME, NO_ADEN); // last_aco := 0, no edge
+        ac.tick(NO_ACME, NO_ADEN, None); // last_aco := 0, no edge
         assert_eq!(ac.acsr & (1 << 4), 0, "ACI clear after seeding");
         assert!(!ac.pending_irq(), "no IRQ without an edge");
 
         // Force a 0→1 toggle.
         ac.set_ain0_mv(3000);
-        ac.tick(NO_ACME, NO_ADEN);
+        ac.tick(NO_ACME, NO_ADEN, None);
         assert!(ac.pending_irq(), "IRQ pending after edge with ACIE");
 
         // Disable interrupts: ACI still latched but no IRQ pending.
@@ -489,7 +548,7 @@ mod tests {
         let mut ac = AvrAnalogComparator::new();
         ac.io_write(0x7F, 0xFF);
         assert_eq!(
-            ac.io_read_raw(0x7F, NO_ACME, NO_ADEN),
+            ac.io_read_raw(0x7F, NO_ACME, NO_ADEN, None),
             Some(0x03),
             "DIDR1 only bits 0-1"
         );
@@ -524,7 +583,7 @@ mod tests {
             ac.io_write(0x50, 0); // enabled, ACBG=0, ACIS=00, ACIE=0
             ac.set_ain0_mv(ain0);
             ac.set_ain1_mv(ain1);
-            prop_assert_eq!(ac.compute_aco(NO_ACME, NO_ADEN), ain0 > ain1);
+            prop_assert_eq!(ac.compute_aco(NO_ACME, NO_ADEN, None), ain0 > ain1);
         }
 
         /// ACIS=11 (rising) only sets ACI on a 0→1 transition. Drive a fresh
@@ -540,14 +599,14 @@ mod tests {
             ac.io_write(0x50, 0b11); // ACIS=11, enabled
             ac.set_ain0_mv(pos_lo);
             ac.set_ain1_mv(neg);
-            ac.tick(NO_ACME, NO_ADEN); // seed: ACO=0
+            ac.tick(NO_ACME, NO_ADEN, None); // seed: ACO=0
             prop_assert_eq!(ac.acsr & (1 << 4), 0);
             // Stay low → no edge.
-            ac.tick(NO_ACME, NO_ADEN);
+            ac.tick(NO_ACME, NO_ADEN, None);
             prop_assert_eq!(ac.acsr & (1 << 4), 0);
             // Cross high → rising.
             ac.set_ain0_mv(pos_hi);
-            ac.tick(NO_ACME, NO_ADEN);
+            ac.tick(NO_ACME, NO_ADEN, None);
             prop_assert!(ac.acsr & (1 << 4) != 0);
         }
     }
