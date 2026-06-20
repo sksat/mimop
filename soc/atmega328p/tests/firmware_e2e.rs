@@ -84,6 +84,9 @@ static ANALOG_SERIAL_HEX: LazyLock<Option<Vec<u8>>> =
 static WIRE_SENSOR_HEX: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR, "wire_sensor"));
 
+static EEPROM_INT_HEX: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR, "eeprom_int"));
+
 macro_rules! require_hex {
     ($hex:expr) => {
         match $hex.as_ref() {
@@ -495,6 +498,80 @@ fn arduino_analog_serial_prints_hex() {
 
     // The sketch loops forever; the CPU should still be running, not halted.
     assert!(!sys.is_halted());
+}
+
+// ---------------------------------------------------------------------------
+// arduino_eeprom_int — Arduino C++ equivalent of int0_eeprom_counter
+// ---------------------------------------------------------------------------
+//
+// Real Arduino sketch (PlatformIO build) that combines `EEPROM.read` /
+// `EEPROM.update` with `attachInterrupt(..., FALLING)` on INT0 (D2) to
+// persist a counter across "button" presses. The boot sequence prints the
+// previously stored counter as 2-digit ASCII hex via `Serial.println`, and
+// each falling edge on PD2 fires the ISR which bumps the counter and lets
+// the main loop flush it to EEPROM.
+//
+// This mirrors the bare-asm `int0_eeprom_counter` test but exercises the
+// Arduino core (Serial.begin, attachInterrupt, EEPROM library) so we cover
+// the user-facing API surface that real Arduino sketches use.
+#[test]
+fn arduino_eeprom_int_persistent_counter() {
+    let hex = require_hex!(EEPROM_INT_HEX);
+    let mut sys = Atmega328pSystem::new();
+
+    // Shorten EEPROM write so the test runtime stays bounded.
+    sys.eeprom.set_write_cycles(20);
+    // Pre-load the persisted counter as if the previous run left 5 behind.
+    sys.eeprom.set_cell(0, 5);
+
+    load_hex(&mut sys, hex);
+
+    // --- Phase A: boot — Arduino init + Serial.println("05") ---
+    //
+    // Arduino's bootstrap (CRT, Timer0 millis setup, Serial.begin, EEPROM
+    // read, hex-print via Stream::print) is substantially larger than the
+    // bare-asm equivalent. Give it a generous step budget.
+    sys.gpio.portd.pin_input = 1 << 2; // hold PD2 high (INPUT_PULLUP)
+    for _ in 0..500_000 {
+        if sys.step_one().is_none() {
+            break;
+        }
+    }
+
+    let tx_boot = sys.usart0.drain_tx();
+    let boot_str = String::from_utf8_lossy(&tx_boot);
+    assert!(
+        boot_str.contains("05"),
+        "expected boot to print persisted counter \"05\", got: {boot_str:?}"
+    );
+
+    // --- Phase B: drive three falling edges on PD2 ---
+    //
+    // Each cycle: hold PD2 high (no edge) → spin → drop PD2 low
+    // (falling edge) → ISR bumps `counter` + sets `dirty` → loop() flushes
+    // to EEPROM (`EEPROM.update` reads first, writes only on diff).
+    for _ in 0..3 {
+        sys.gpio.portd.pin_input = 1 << 2;
+        for _ in 0..10_000 {
+            if sys.step_one().is_none() {
+                break;
+            }
+        }
+        sys.gpio.portd.pin_input = 0;
+        for _ in 0..50_000 {
+            if sys.step_one().is_none() {
+                break;
+            }
+        }
+    }
+
+    // EEPROM[0] should now hold 5 (boot) + 3 (falling edges) = 8.
+    assert_eq!(
+        sys.eeprom.cell(0),
+        8,
+        "EEPROM[0] should be 5 (boot) + 3 (falling edges) = 8 (tick={})",
+        sys.current_tick.0
+    );
 }
 
 // ---------------------------------------------------------------------------
