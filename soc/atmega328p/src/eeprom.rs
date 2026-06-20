@@ -326,7 +326,12 @@ impl AvrEeprom {
             self.pending = Some(PendingWrite {
                 addr: self.eear & EE_ADDR_MASK,
                 data: self.eedr,
-                mode: EepromMode::from_eecr(self.eecr | new_eepm),
+                // Use `new_eepm` directly: it already holds the post-write EEPM
+                // bits in their EEPM_MASK positions. ORing with `self.eecr`
+                // would leak stale EEPM bits and pick the wrong mode when the
+                // firmware switches EEPM (e.g. arming with 01, then EEPE with
+                // 00) between arming and the actual program write.
+                mode: EepromMode::from_eecr(new_eepm),
                 cycles_remaining: self.write_cycles,
             });
             new_eecr |= 1 << EEPE;
@@ -574,6 +579,92 @@ mod tests {
         ee.io_write(0x3F, (1 << EEPE) | (2 << EEPM_SHIFT));
         tick_n(&mut ee, 5);
         assert_eq!(ee.cell(0), 0xF0 & 0xCC, "write-only AND-merges with cell");
+    }
+
+    #[test]
+    fn eepm_switch_from_erase_only_to_atomic_uses_new_mode() {
+        // Regression: firmware that previously used EEPM=01 (erase only) and
+        // then switches to EEPM=00 (atomic erase+write) before the next write
+        // must see the new mode applied — not a stale OR with the old EEPM.
+        let mut ee = AvrEeprom::new();
+        ee.set_write_cycles(5);
+        // First write under EEPM=01 (erase only) to leave EEPM=01 in self.eecr.
+        ee.set_cell(0, 0x00);
+        ee.io_write(0x40, 0xFF); // EEDR (irrelevant for erase-only)
+        ee.io_write(0x3F, (1 << EEMPE) | (1 << EEPM_SHIFT));
+        ee.io_write(0x3F, (1 << EEPE) | (1 << EEPM_SHIFT));
+        tick_n(&mut ee, 5);
+        assert_eq!(ee.cell(0), 0xFF, "erase-only completed");
+
+        // Now switch to EEPM=00 (atomic erase+write) and program a real byte.
+        ee.io_write(0x41, 0x01);
+        ee.io_write(0x40, 0x5A);
+        // Arming write carries EEPM=00 — this must overwrite the prior 01.
+        ee.io_write(0x3F, 1 << EEMPE);
+        ee.io_write(0x3F, 1 << EEPE);
+        tick_n(&mut ee, 5);
+        assert_eq!(
+            ee.cell(1),
+            0x5A,
+            "atomic erase+write programmed the new byte (mode actually switched to EEPM=00)"
+        );
+    }
+
+    #[test]
+    fn eepm_switch_between_arming_and_start_uses_start_value() {
+        // Most direct regression for the OR-bug. The arming write sets EEPM=01
+        // (erase-only). The start write sets EEPE=1 with EEPM=00 (erase+write).
+        // Since the EEPM bits *on the start write* are what we should latch,
+        // the cell must be programmed with the EEDR value 0x42 — not erased to
+        // 0xFF as the bug (which ORs stale eecr bits) would do.
+        let mut ee = AvrEeprom::new();
+        ee.set_write_cycles(5);
+        ee.set_cell(3, 0x00);
+        ee.io_write(0x41, 0x03);
+        ee.io_write(0x40, 0x42);
+        // Arming with EEPM=01 (erase only).
+        ee.io_write(0x3F, (1 << EEMPE) | (1 << EEPM_SHIFT));
+        // Start with EEPM=00 (atomic erase+write).
+        ee.io_write(0x3F, 1 << EEPE);
+        tick_n(&mut ee, 5);
+        // With the bug: EepromMode::from_eecr(0x10 | 0x00) → EraseOnly → 0xFF.
+        // With the fix: EepromMode::from_eecr(0x00) → EraseAndWrite → 0x42.
+        assert_eq!(
+            ee.cell(3),
+            0x42,
+            "start-write EEPM=00 must win over stale arming EEPM=01"
+        );
+    }
+
+    #[test]
+    fn eepm_switch_from_write_only_to_atomic_uses_new_mode() {
+        // Stronger regression: write-only (EEPM=10) AND-merges, so if the stale
+        // EEPM bits leak in via OR (10 | 00 = 10) the cell would receive a
+        // bitwise AND instead of the requested atomic write.
+        let mut ee = AvrEeprom::new();
+        ee.set_write_cycles(5);
+        ee.set_cell(2, 0xF0);
+        ee.io_write(0x41, 0x02);
+        ee.io_write(0x40, 0x0F);
+        // First, do a write-only at cell 2 to leave EEPM=10 in self.eecr.
+        ee.io_write(0x3F, (1 << EEMPE) | (2 << EEPM_SHIFT));
+        ee.io_write(0x3F, (1 << EEPE) | (2 << EEPM_SHIFT));
+        tick_n(&mut ee, 5);
+        assert_eq!(ee.cell(2), 0xF0 & 0x0F, "write-only AND-merged");
+
+        // Now switch to EEPM=00 (atomic) and write 0xA5. With the bug, the
+        // stale EEPM=10 would AND-merge 0xA5 with the current cell (0x00)
+        // leaving 0x00. With the fix, the atomic mode wins and the cell
+        // becomes 0xA5.
+        ee.io_write(0x40, 0xA5);
+        ee.io_write(0x3F, 1 << EEMPE);
+        ee.io_write(0x3F, 1 << EEPE);
+        tick_n(&mut ee, 5);
+        assert_eq!(
+            ee.cell(2),
+            0xA5,
+            "atomic erase+write fully replaced cell (no stale EEPM=10 leak)"
+        );
     }
 
     #[test]
