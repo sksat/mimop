@@ -15,6 +15,7 @@ use crate::multicore::{BootAction, Core1BootProtocol};
 use crate::nvic::Nvic;
 use crate::pio::block::PioBlock;
 use crate::pwm::Pwm;
+use crate::rtc::{RTC_BASE, RTC_SIZE, Rtc};
 use crate::sio::{GpioState, Sio};
 use crate::spi::{SPI_SIZE, SPI0_BASE, SPI1_BASE, Spi};
 use crate::stubs::{ClocksStub, IoBank0, StubPeripheral};
@@ -50,6 +51,7 @@ pub struct Peripherals {
     pub pio0: PioBlock,
     pub pio1: PioBlock,
     pub pwm: Pwm,
+    pub rtc: Rtc,
     pub io_bank0: IoBank0,
     pub stubs: Vec<StubPeripheral>,
     pub clocks: ClocksStub,
@@ -160,6 +162,7 @@ impl Rp2040System {
                 pio0: PioBlock::new(),
                 pio1: PioBlock::new(),
                 pwm: Pwm::new(),
+                rtc: Rtc::new(),
                 io_bank0: IoBank0::new(0x40014000, 30),
                 stubs: crate::stubs::create_all_stubs(),
                 clocks: ClocksStub::new(),
@@ -297,6 +300,13 @@ impl Rp2040System {
             self.periph.adc.step(current_tick);
         }
 
+        // RTC: due when the next second boundary has passed.
+        if let Some(due) = self.periph.rtc.next_due()
+            && due.0 <= current_tick.0
+        {
+            self.periph.rtc.step(current_tick);
+        }
+
         // PWM: advance free-running slices on the divided clock. Stepping is
         // the state-machine half (counter + wrap IRQ); output levels are
         // resolved on demand in resolve_gpio(). The slice's fractional divider
@@ -341,6 +351,7 @@ impl Rp2040System {
         self.settle_i2c_irqs();
         self.settle_adc_irqs();
         self.settle_pwm_irqs();
+        self.settle_rtc_irqs();
         self.check_pending_irqs();
         self.bus.set_contention_enabled(true);
 
@@ -1149,6 +1160,21 @@ impl Rp2040System {
         }
     }
 
+    /// Sync the RTC IRQ line to NVIC.
+    ///
+    /// RP2040 has a single RTC_IRQ line (NVIC IRQ 25) — the alarm match. The
+    /// line is level-triggered, so we only assert pending when the RTC's
+    /// masked INTS is non-zero and the IRQ is not already active.
+    fn settle_rtc_irqs(&mut self) {
+        if !self.periph.rtc.has_irq_enabled() {
+            return;
+        }
+        // INTS (offset 0x2C) is the masked interrupt status.
+        if self.periph.rtc.debug_read(0x2C) != 0 {
+            self.set_irq_pending_both(25);
+        }
+    }
+
     /// Set an IRQ pending on both NVICs (shared IRQ line).
     fn set_irq_pending_both(&mut self, irq: u8) {
         if !self.core0.nvic.is_active(irq) {
@@ -1359,6 +1385,7 @@ impl Rp2040System {
             // debug_read peeks the FIFO instead of popping it.
             MmioRegion::Adc { offset, .. } => Some(self.periph.adc.debug_read(offset)),
             MmioRegion::Pwm { offset, .. } => Some(self.periph.pwm.debug_read(offset)),
+            MmioRegion::Rtc { offset, .. } => Some(self.periph.rtc.debug_read(offset)),
             // read() is non-destructive for every offset incl. DR (peeks).
             MmioRegion::Uart { index, offset, .. } => {
                 let uart = if index == 0 {
@@ -1853,6 +1880,7 @@ impl<'a> DmaBus<'a> {
             }
             MmioRegion::Adc { offset, .. } => Some(self.periph.adc.read(offset)),
             MmioRegion::Pwm { offset, .. } => Some(self.periph.pwm.read(offset)),
+            MmioRegion::Rtc { offset, .. } => Some(self.periph.rtc.read(offset)),
             MmioRegion::Uart { index, offset, .. } => {
                 let uart = if index == 0 {
                     &mut self.periph.uart0
@@ -1954,6 +1982,15 @@ impl<'a> DmaBus<'a> {
                 };
                 self.periph.pwm.write(offset, effective);
                 self.effects.gpio_dirty = true;
+                true
+            }
+            MmioRegion::Rtc { offset, write_kind } => {
+                let effective = if write_kind == WriteKind::Normal {
+                    value
+                } else {
+                    write_kind.apply(self.periph.rtc.read(offset), value)
+                };
+                self.periph.rtc.write(self.current_tick, offset, effective);
                 true
             }
             MmioRegion::Uart {
@@ -2217,6 +2254,7 @@ impl<'a> SystemBus<'a> {
             }
             MmioRegion::Adc { offset, .. } => Some(self.periph.adc.read(offset)),
             MmioRegion::Pwm { offset, .. } => Some(self.periph.pwm.read(offset)),
+            MmioRegion::Rtc { offset, .. } => Some(self.periph.rtc.read(offset)),
             MmioRegion::Uart { index, offset, .. } => {
                 let uart = if index == 0 {
                     &mut self.periph.uart0
@@ -2334,6 +2372,15 @@ impl<'a> SystemBus<'a> {
                 self.periph.pwm.write(offset, effective);
                 // PWM outputs may have changed; re-resolve GPIO this step.
                 self.effects.gpio_dirty = true;
+                true
+            }
+            MmioRegion::Rtc { offset, write_kind } => {
+                let effective = if write_kind == WriteKind::Normal {
+                    value
+                } else {
+                    write_kind.apply(self.periph.rtc.debug_read(offset), value)
+                };
+                self.periph.rtc.write(self.current_tick, offset, effective);
                 true
             }
             MmioRegion::Uart {
@@ -2587,6 +2634,8 @@ enum MmioRegion {
     Adc { offset: u32, write_kind: WriteKind },
     /// PWM registers (0x40050000, 4KB).
     Pwm { offset: u32, write_kind: WriteKind },
+    /// RTC registers (0x4005c000, 4KB).
+    Rtc { offset: u32, write_kind: WriteKind },
     /// UART0/UART1 registers. Offset 0x000 is the side-effect DR.
     Uart {
         index: usize,
@@ -2680,6 +2729,12 @@ fn decode_mmio(address: u32) -> MmioRegion {
     if (0x40050000..0x40051000).contains(&addr) {
         return MmioRegion::Pwm {
             offset: addr - 0x40050000,
+            write_kind,
+        };
+    }
+    if (RTC_BASE..RTC_BASE + RTC_SIZE).contains(&addr) {
+        return MmioRegion::Rtc {
+            offset: addr - RTC_BASE,
             write_kind,
         };
     }
@@ -3158,6 +3213,99 @@ mod tests {
             sys.periph.pwm.next_due(sys.current_tick),
             Some(Tick(sys.current_tick.0 + 1)),
             "enabled slice schedules a counter edge next tick"
+        );
+    }
+
+    // --- RTC integration tests ---
+
+    /// RTC base 0x4005_c000 decodes to the RTC region (not unmapped / stub).
+    #[test]
+    fn rtc_mmio_decode() {
+        match decode_mmio(0x4005_c000) {
+            MmioRegion::Rtc { offset: 0, .. } => {}
+            other => panic!("0x4005_c000 should decode to RTC, got {:?}", other),
+        }
+        // INTS register sits at +0x2C.
+        match decode_mmio(0x4005_c000 + 0x2C) {
+            MmioRegion::Rtc { offset, .. } => assert_eq!(offset, 0x2C),
+            other => panic!("expected RTC, got {:?}", other),
+        }
+    }
+
+    /// CPU writes through the bus reach the RTC: configure the calendar via
+    /// MMIO, run step_one() long enough to roll over one second, and observe
+    /// RTC_0 reflect the advance.
+    #[test]
+    fn rtc_advances_through_step_one() {
+        let mut sys = Rp2040System::new();
+        // CPU just spins so step_one() ticks the clock.
+        load_instructions(&mut sys, 0x20000000, &[0xE7FE]);
+
+        // CLKDIV_M1 = 9 → period = 10 ticks per RTC second.
+        sys.periph.rtc.write(sys.current_tick, 0x00, 9);
+        // SETUP: 2024-01-01 23:59:58 (Monday, DOTW=1).
+        sys.periph
+            .rtc
+            .write(sys.current_tick, 0x04, (2024u32 << 16) | (1 << 8) | 1);
+        sys.periph.rtc.write(
+            sys.current_tick,
+            0x08,
+            (1u32 << 24) | 23 << 16 | 59 << 8 | 58,
+        );
+        // LOAD then enable.
+        sys.periph.rtc.write(sys.current_tick, 0x0C, 1 << 4);
+        sys.periph.rtc.write(sys.current_tick, 0x0C, 1);
+
+        // Run 25 ticks: 2 seconds + a bit. Should roll past midnight.
+        for _ in 0..25 {
+            sys.step_one();
+        }
+        let r1 = sys.periph.rtc.read(0x18);
+        // Day should now be 2.
+        assert_eq!(r1 & 0x1F, 2, "RTC rolled over midnight via step_one()");
+    }
+
+    /// An RTC alarm match latches INT.RTC and the IRQ settle path pumps it
+    /// into NVIC IRQ 25 (RTC_IRQ).
+    #[test]
+    fn rtc_alarm_irq_reaches_nvic() {
+        let mut sys = Rp2040System::new();
+        // CPU spins in an infinite branch loop; mask exceptions so the
+        // pending bit is observable.
+        load_instructions(&mut sys, 0x20000000, &[0xE7FE]);
+        sys.core0.cpu.primask = true;
+
+        // CLKDIV_M1 = 0 → period = 1 tick. Alarm at sec=2.
+        sys.periph.rtc.write(sys.current_tick, 0x00, 0);
+        sys.periph
+            .rtc
+            .write(sys.current_tick, 0x04, (2024u32 << 16) | (1 << 8) | 1);
+        sys.periph.rtc.write(sys.current_tick, 0x08, 0);
+        sys.periph.rtc.write(sys.current_tick, 0x0C, 1 << 4);
+        sys.periph.rtc.write(sys.current_tick, 0x0C, 1);
+        // Arm IRQ on SEC=2 (only SEC enabled). Clear any spurious latch from
+        // the partial-config window, then enable INT.RTC and the NVIC line.
+        sys.periph
+            .rtc
+            .write(sys.current_tick, 0x14, (1u32 << 28) | 2);
+        sys.periph.rtc.write(sys.current_tick, 0x20, 1);
+        sys.periph.rtc.write(sys.current_tick, 0x24, 1);
+        // Enable NVIC IRQ 25 (ISER bit 25).
+        sys.core0.nvic.write_reg(0xE000E100, 1 << 25);
+
+        // Step enough ticks to reach sec=2; settle should mark IRQ 25 pending.
+        for _ in 0..3 {
+            sys.step_one();
+        }
+        assert_eq!(
+            sys.periph.rtc.read(0x2C) & 1,
+            1,
+            "RTC INTS asserted after alarm match"
+        );
+        assert_ne!(
+            sys.core0.nvic.pending() & (1 << 25),
+            0,
+            "RTC_IRQ (NVIC IRQ 25) pending"
         );
     }
 

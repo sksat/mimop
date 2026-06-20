@@ -1,0 +1,916 @@
+//! RP2040 RTC (real-time clock) peripheral (0x4005_c000).
+//!
+//! Calendar real-time clock with one programmable alarm. On real hardware the
+//! block runs from a divided `clk_rtc` (nominally 46.875 kHz on RP2040,
+//! datasheet §4.8): `CLKDIV_M1 + 1` ticks of the RTC reference clock advance
+//! the SEC counter by one. The emulator simplifies this to a virtual-time
+//! model — `CLKDIV_M1 + 1` *system* ticks advance the second counter — which
+//! keeps determinism without binding to a particular RTC reference frequency.
+//! Tests are free to set a small `CLKDIV_M1` to keep cases compact.
+//!
+//! This is an RP-custom peripheral (DESIGN.md §17): the register model is
+//! specific to RP2040 (RP2350 replaces the block entirely), so it lives in
+//! the RP2040 SoC crate rather than `peripheral-ip`. The structure follows
+//! the `timer.rs` / `adc.rs` flavour — a pure model advanced by virtual time,
+//! with `step` / `next_due` driven by `system.rs`.
+//!
+//! Registers (offset from base):
+//! - CLKDIV_M1   (0x00): clock divider minus 1 (16-bit)
+//! - SETUP_0     (0x04): year[27:16] / month[11:8] / day[4:0]
+//! - SETUP_1     (0x08): dotw[26:24] / hour[20:16] / min[13:8] / sec[5:0]
+//! - CTRL        (0x0C): LOAD(4, WO), RTC_ENABLE(0, RW), RTC_ACTIVE(1, RO)
+//! - IRQ_SETUP_0 (0x10): MATCH_ACTIVE(28, RO), YEAR_ENA(26), MONTH_ENA(25),
+//!   DAY_ENA(24), year[23:12], month[11:8], day[4:0]
+//! - IRQ_SETUP_1 (0x14): DOTW_ENA(31), HOUR_ENA(30), MIN_ENA(29), SEC_ENA(28),
+//!   dotw[26:24], hour[20:16], min[13:8], sec[5:0]
+//! - RTC_1       (0x18, RO): current year/month/day
+//! - RTC_0       (0x1C, RO): current dotw/hour/min/sec
+//! - INTR        (0x20, RO): raw interrupt status
+//! - INTE        (0x24): interrupt enable
+//! - INTF        (0x28): interrupt force
+//! - INTS        (0x2C, RO): interrupt status after mask
+//!
+//! Known limitations:
+//! - "1 second per (CLKDIV_M1 + 1) system ticks" is a deliberate simplification
+//!   of the real `clk_rtc / (CLKDIV_M1 + 1) == 1 Hz` derivation. The model
+//!   never claims a particular `clk_rtc` frequency. This keeps tests compact
+//!   and the model fully deterministic without needing a clock tree. Firmware
+//!   that programs CLKDIV_M1 for a particular wall-clock rate will observe a
+//!   different effective rate here.
+//! - DOTW (day of the week) does not auto-advance with the calendar. The
+//!   datasheet specifies the field is user-maintained (no on-chip rollover),
+//!   so the model preserves DOTW across SEC rollovers and only updates it via
+//!   SETUP_1 + CTRL.LOAD or an alarm match.
+
+use essiun_core::time::Tick;
+
+/// RTC base address on RP2040.
+pub const RTC_BASE: u32 = 0x4005_c000;
+/// Size of the RTC register block (4 KB APB slot).
+pub const RTC_SIZE: u32 = 0x1000;
+
+// CTRL bits.
+const CTRL_RTC_ENABLE: u32 = 1 << 0;
+const CTRL_RTC_ACTIVE: u32 = 1 << 1;
+const CTRL_LOAD: u32 = 1 << 4;
+
+// IRQ_SETUP_0 enable bits.
+const IRQ0_DAY_ENA: u32 = 1 << 24;
+const IRQ0_MONTH_ENA: u32 = 1 << 25;
+const IRQ0_YEAR_ENA: u32 = 1 << 26;
+const IRQ0_MATCH_ACTIVE: u32 = 1 << 28;
+
+// IRQ_SETUP_1 enable bits.
+const IRQ1_SEC_ENA: u32 = 1 << 28;
+const IRQ1_MIN_ENA: u32 = 1 << 29;
+const IRQ1_HOUR_ENA: u32 = 1 << 30;
+const IRQ1_DOTW_ENA: u32 = 1 << 31;
+
+/// Single interrupt source: alarm match (`INT.RTC`).
+const INT_RTC: u32 = 1 << 0;
+
+/// Calendar fields packed together for cheap copy / compare.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct DateTime {
+    year: u16,  // 0..=4095
+    month: u8,  // 1..=12
+    day: u8,    // 1..=31
+    dotw: u8,   // 0..=6 (0 = Sunday)
+    hour: u8,   // 0..=23
+    minute: u8, // 0..=59
+    second: u8, // 0..=59
+}
+
+impl DateTime {
+    /// Pack as SETUP_0 / RTC_1 format: year[27:16] | month[11:8] | day[4:0].
+    fn to_setup0(self) -> u32 {
+        ((self.year as u32 & 0xFFF) << 16)
+            | ((self.month as u32 & 0xF) << 8)
+            | (self.day as u32 & 0x1F)
+    }
+
+    /// Pack as SETUP_1 / RTC_0 format:
+    /// dotw[26:24] | hour[20:16] | min[13:8] | sec[5:0].
+    fn to_setup1(self) -> u32 {
+        ((self.dotw as u32 & 0x7) << 24)
+            | ((self.hour as u32 & 0x1F) << 16)
+            | ((self.minute as u32 & 0x3F) << 8)
+            | (self.second as u32 & 0x3F)
+    }
+
+    /// Decode a SETUP_0 value into year/month/day fields.
+    fn apply_setup0(&mut self, value: u32) {
+        self.year = ((value >> 16) & 0xFFF) as u16;
+        self.month = ((value >> 8) & 0xF) as u8;
+        self.day = (value & 0x1F) as u8;
+    }
+
+    /// Decode a SETUP_1 value into dotw/hour/min/sec fields.
+    fn apply_setup1(&mut self, value: u32) {
+        self.dotw = ((value >> 24) & 0x7) as u8;
+        self.hour = ((value >> 16) & 0x1F) as u8;
+        self.minute = ((value >> 8) & 0x3F) as u8;
+        self.second = (value & 0x3F) as u8;
+    }
+}
+
+/// Whether `(year, month)` is a Gregorian leap February (used for DAY rollover).
+fn is_leap_year(year: u16) -> bool {
+    (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400)
+}
+
+/// Days in month for the given (1-based) month and year.
+fn days_in_month(year: u16, month: u8) -> u8 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if is_leap_year(year) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 31, // defensive: invalid month → treat as 31-day to keep advancing
+    }
+}
+
+/// RP2040 RTC model.
+#[derive(Debug, Clone)]
+pub struct Rtc {
+    /// CLKDIV_M1: 1 second per (clkdiv_m1 + 1) system ticks. 16 bits.
+    clkdiv_m1: u16,
+
+    /// SETUP_0/SETUP_1 staging — values written here are latched into the
+    /// running calendar only when CTRL.LOAD is written with the RTC disabled.
+    setup_pending: DateTime,
+    /// SETUP_0 raw value for read-back.
+    setup0_raw: u32,
+    /// SETUP_1 raw value for read-back.
+    setup1_raw: u32,
+
+    /// Running calendar state (visible via RTC_0 / RTC_1).
+    now: DateTime,
+
+    /// RTC_ENABLE (CTRL bit 0).
+    enabled: bool,
+    /// RTC_ACTIVE (CTRL bit 1, RO): set one tick after enable, cleared on
+    /// disable. For the simplified model this tracks `enabled` directly —
+    /// real hardware has a synchroniser delay we don't model.
+    active: bool,
+
+    /// IRQ_SETUP_0/1 raw values.
+    irq_setup0: u32,
+    irq_setup1: u32,
+    /// MATCH_ACTIVE sticky-ish bit: high while the current calendar matches
+    /// the alarm fields (per enable mask). RO via IRQ_SETUP_0 bit 28.
+    match_active: bool,
+
+    /// Number of system ticks accumulated towards the next second.
+    /// Reset to 0 on enable and on every second rollover.
+    tick_accum: u64,
+    /// `Tick` at which `tick_accum` was last advanced. Lets `step()` catch up
+    /// after large gaps and lets `next_due` compute the next second's tick.
+    last_step_tick: Tick,
+
+    /// Raw interrupt status (set on alarm match, cleared by SW writing INTR).
+    raw_ints: u32,
+    /// Interrupt enable.
+    inte: u32,
+    /// Interrupt force.
+    intf: u32,
+}
+
+impl Default for Rtc {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Rtc {
+    pub fn new() -> Self {
+        Self {
+            clkdiv_m1: 0,
+            setup_pending: DateTime::default(),
+            setup0_raw: 0,
+            setup1_raw: 0,
+            now: DateTime::default(),
+            enabled: false,
+            active: false,
+            irq_setup0: 0,
+            irq_setup1: 0,
+            match_active: false,
+            tick_accum: 0,
+            last_step_tick: Tick::ZERO,
+            raw_ints: 0,
+            inte: 0,
+            intf: 0,
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Pacing helpers
+    // -----------------------------------------------------------------------
+
+    /// Number of system ticks per RTC second = `CLKDIV_M1 + 1`.
+    #[inline]
+    fn ticks_per_second(&self) -> u64 {
+        self.clkdiv_m1 as u64 + 1
+    }
+
+    // -----------------------------------------------------------------------
+    // Calendar advancement
+    // -----------------------------------------------------------------------
+
+    /// Advance the running calendar by exactly one second.
+    /// DOTW is intentionally NOT touched (datasheet: user-maintained).
+    fn tick_one_second(&mut self) {
+        self.now.second = self.now.second.wrapping_add(1);
+        if self.now.second >= 60 {
+            self.now.second = 0;
+            self.now.minute = self.now.minute.wrapping_add(1);
+            if self.now.minute >= 60 {
+                self.now.minute = 0;
+                self.now.hour = self.now.hour.wrapping_add(1);
+                if self.now.hour >= 24 {
+                    self.now.hour = 0;
+                    self.advance_day();
+                }
+            }
+        }
+    }
+
+    /// Advance the running calendar by one day, with month + year rollover.
+    /// Month/day are 1-based; year wraps at 4096 (12-bit field).
+    fn advance_day(&mut self) {
+        // Clamp invalid state defensively so we always make progress.
+        if self.now.month == 0 || self.now.month > 12 {
+            self.now.month = 1;
+        }
+        if self.now.day == 0 {
+            self.now.day = 1;
+        }
+
+        let dim = days_in_month(self.now.year, self.now.month);
+        self.now.day = self.now.day.wrapping_add(1);
+        if self.now.day > dim {
+            self.now.day = 1;
+            self.now.month = self.now.month.wrapping_add(1);
+            if self.now.month > 12 {
+                self.now.month = 1;
+                self.now.year = (self.now.year + 1) & 0xFFF;
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Alarm match
+    // -----------------------------------------------------------------------
+
+    /// Whether the current calendar matches the alarm fields, respecting
+    /// the per-field enable bits in IRQ_SETUP_0/1.
+    fn check_alarm_match(&self) -> bool {
+        // If no enable bits are set the alarm is effectively disabled (real
+        // hardware lets you arm "match nothing" but it would fire every
+        // second — we treat it as disabled, consistent with SDK usage).
+        let any_enable = self.irq_setup0 & (IRQ0_YEAR_ENA | IRQ0_MONTH_ENA | IRQ0_DAY_ENA) != 0
+            || self.irq_setup1 & (IRQ1_DOTW_ENA | IRQ1_HOUR_ENA | IRQ1_MIN_ENA | IRQ1_SEC_ENA) != 0;
+        if !any_enable {
+            return false;
+        }
+
+        if self.irq_setup0 & IRQ0_YEAR_ENA != 0 {
+            let year = ((self.irq_setup0 >> 12) & 0xFFF) as u16;
+            if year != self.now.year {
+                return false;
+            }
+        }
+        if self.irq_setup0 & IRQ0_MONTH_ENA != 0 {
+            let month = ((self.irq_setup0 >> 8) & 0xF) as u8;
+            if month != self.now.month {
+                return false;
+            }
+        }
+        if self.irq_setup0 & IRQ0_DAY_ENA != 0 {
+            let day = (self.irq_setup0 & 0x1F) as u8;
+            if day != self.now.day {
+                return false;
+            }
+        }
+        if self.irq_setup1 & IRQ1_DOTW_ENA != 0 {
+            let dotw = ((self.irq_setup1 >> 24) & 0x7) as u8;
+            if dotw != self.now.dotw {
+                return false;
+            }
+        }
+        if self.irq_setup1 & IRQ1_HOUR_ENA != 0 {
+            let hour = ((self.irq_setup1 >> 16) & 0x1F) as u8;
+            if hour != self.now.hour {
+                return false;
+            }
+        }
+        if self.irq_setup1 & IRQ1_MIN_ENA != 0 {
+            let min = ((self.irq_setup1 >> 8) & 0x3F) as u8;
+            if min != self.now.minute {
+                return false;
+            }
+        }
+        if self.irq_setup1 & IRQ1_SEC_ENA != 0 {
+            let sec = (self.irq_setup1 & 0x3F) as u8;
+            if sec != self.now.second {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Evaluate the alarm match; on a 0→1 edge, latch `INTR.RTC`.
+    /// Returns the updated match state.
+    fn update_alarm(&mut self) -> bool {
+        let new_match = self.check_alarm_match();
+        if new_match && !self.match_active {
+            self.raw_ints |= INT_RTC;
+        }
+        self.match_active = new_match;
+        new_match
+    }
+
+    // -----------------------------------------------------------------------
+    // Step / scheduling
+    // -----------------------------------------------------------------------
+
+    /// Advance the RTC to `tick`. Returns the masked IRQ bitmask
+    /// (bit 0 = RTC alarm) — used by `system.rs` IRQ settling.
+    pub fn step(&mut self, tick: Tick) -> u32 {
+        if !self.enabled {
+            self.last_step_tick = tick;
+            return self.masked_irq();
+        }
+
+        let delta = tick.0.saturating_sub(self.last_step_tick.0);
+        self.last_step_tick = tick;
+        let mut budget = self.tick_accum + delta;
+        let period = self.ticks_per_second();
+        while budget >= period {
+            budget -= period;
+            self.tick_one_second();
+            self.update_alarm();
+        }
+        self.tick_accum = budget;
+
+        self.masked_irq()
+    }
+
+    /// Tick at which the RTC next needs servicing (next second boundary).
+    /// Returns `None` when the RTC is disabled.
+    pub fn next_due(&self) -> Option<Tick> {
+        if !self.enabled {
+            return None;
+        }
+        let period = self.ticks_per_second();
+        let remaining = period - (self.tick_accum % period);
+        Some(Tick(self.last_step_tick.0 + remaining))
+    }
+
+    /// Whether the RTC has any interrupt-enable / force bit set. Lets
+    /// `system.rs` skip IRQ settling when the RTC can't possibly interrupt.
+    #[inline]
+    pub fn has_irq_enabled(&self) -> bool {
+        self.inte != 0 || self.intf != 0
+    }
+
+    /// Whether the RTC is currently running (CTRL.RTC_ACTIVE).
+    #[inline]
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
+    fn masked_irq(&self) -> u32 {
+        ((self.raw_ints | self.intf) & self.inte) & INT_RTC
+    }
+
+    // -----------------------------------------------------------------------
+    // Register access
+    // -----------------------------------------------------------------------
+
+    /// Non-destructive register read for the debugger.
+    pub fn debug_read(&self, offset: u32) -> u32 {
+        match offset {
+            0x00 => self.clkdiv_m1 as u32,
+            0x04 => self.setup0_raw,
+            0x08 => self.setup1_raw,
+            0x0C => {
+                let mut v = 0;
+                if self.enabled {
+                    v |= CTRL_RTC_ENABLE;
+                }
+                if self.active {
+                    v |= CTRL_RTC_ACTIVE;
+                }
+                v
+            }
+            0x10 => {
+                let mut v = self.irq_setup0;
+                if self.match_active {
+                    v |= IRQ0_MATCH_ACTIVE;
+                } else {
+                    v &= !IRQ0_MATCH_ACTIVE;
+                }
+                v
+            }
+            0x14 => self.irq_setup1,
+            0x18 => self.now.to_setup0(),
+            0x1C => self.now.to_setup1(),
+            0x20 => self.raw_ints & INT_RTC,
+            0x24 => self.inte,
+            0x28 => self.intf,
+            0x2C => self.masked_irq(),
+            _ => 0,
+        }
+    }
+
+    /// CPU read.
+    pub fn read(&self, offset: u32) -> u32 {
+        // All RTC reads are non-destructive; mirror debug_read.
+        self.debug_read(offset)
+    }
+
+    /// CPU write. `now` is the current virtual tick; used to align the
+    /// per-second pacing when CTRL.RTC_ENABLE flips.
+    pub fn write(&mut self, now: Tick, offset: u32, value: u32) {
+        match offset {
+            0x00 => {
+                self.clkdiv_m1 = (value & 0xFFFF) as u16;
+            }
+            0x04 => {
+                self.setup0_raw = value & 0x0FFF_1F1F;
+                self.setup_pending.apply_setup0(value);
+            }
+            0x08 => {
+                self.setup1_raw = value & 0x07_1F_3F_3F;
+                self.setup_pending.apply_setup1(value);
+            }
+            0x0C => {
+                // CTRL.LOAD: latch pending SETUP into running calendar.
+                // Real hardware requires the RTC to be disabled first; we
+                // honour that (LOAD while enabled is a no-op for the
+                // calendar, matching the datasheet's "MUST be disabled").
+                if value & CTRL_LOAD != 0 && !self.enabled {
+                    self.now = self.setup_pending;
+                    // Re-evaluate alarm against the freshly-loaded calendar.
+                    self.update_alarm();
+                }
+                let want_enabled = value & CTRL_RTC_ENABLE != 0;
+                if want_enabled && !self.enabled {
+                    // Restart the per-second accumulator from `now` so the
+                    // first second boundary is exactly `ticks_per_second()`
+                    // ticks from here.
+                    self.tick_accum = 0;
+                    self.last_step_tick = now;
+                }
+                self.enabled = want_enabled;
+                self.active = want_enabled;
+            }
+            0x10 => {
+                // MATCH_ACTIVE is RO; the rest is RW.
+                self.irq_setup0 = value & !IRQ0_MATCH_ACTIVE;
+                // Re-evaluate the alarm match condition.
+                self.update_alarm();
+            }
+            0x14 => {
+                self.irq_setup1 = value;
+                self.update_alarm();
+            }
+            0x18 | 0x1C => { /* RTC_0/RTC_1 are RO */ }
+            0x20 => {
+                // INTR is W1C for the alarm latch.
+                if value & INT_RTC != 0 {
+                    self.raw_ints &= !INT_RTC;
+                }
+            }
+            0x24 => self.inte = value & INT_RTC,
+            0x28 => self.intf = value & INT_RTC,
+            0x2C => { /* INTS is RO */ }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Build a SETUP_0 word from year/month/day.
+    fn setup0(year: u16, month: u8, day: u8) -> u32 {
+        ((year as u32) << 16) | ((month as u32) << 8) | (day as u32)
+    }
+
+    /// Build a SETUP_1 word from dotw/hour/min/sec.
+    fn setup1(dotw: u8, hour: u8, minute: u8, sec: u8) -> u32 {
+        ((dotw as u32) << 24) | ((hour as u32) << 16) | ((minute as u32) << 8) | (sec as u32)
+    }
+
+    /// Helper: program the calendar via SETUP_0/SETUP_1 + LOAD + ENABLE.
+    /// Calendar fields are passed positionally for compact test cases.
+    #[allow(clippy::too_many_arguments)]
+    fn program(
+        rtc: &mut Rtc,
+        clkdiv_m1: u16,
+        year: u16,
+        month: u8,
+        day: u8,
+        dotw: u8,
+        hour: u8,
+        minute: u8,
+        sec: u8,
+    ) {
+        rtc.write(Tick(0), 0x00, clkdiv_m1 as u32);
+        rtc.write(Tick(0), 0x04, setup0(year, month, day));
+        rtc.write(Tick(0), 0x08, setup1(dotw, hour, minute, sec));
+        // LOAD must precede ENABLE: the datasheet requires the RTC to be
+        // disabled when LOAD is written.
+        rtc.write(Tick(0), 0x0C, CTRL_LOAD);
+        rtc.write(Tick(0), 0x0C, CTRL_RTC_ENABLE);
+    }
+
+    // ------- basic reset / register plumbing -------
+
+    #[test]
+    fn reset_state() {
+        let rtc = Rtc::new();
+        assert!(!rtc.is_active());
+        assert!(!rtc.has_irq_enabled());
+        // Everything reads zero at reset.
+        for off in [0x00, 0x04, 0x08, 0x0C, 0x10, 0x14, 0x18, 0x1C, 0x20, 0x2C] {
+            assert_eq!(rtc.read(off), 0, "offset {:#04x} not zero at reset", off);
+        }
+    }
+
+    #[test]
+    fn clkdiv_round_trip() {
+        let mut rtc = Rtc::new();
+        rtc.write(Tick(0), 0x00, 0x1234);
+        assert_eq!(rtc.read(0x00), 0x1234);
+    }
+
+    #[test]
+    fn setup_round_trip_without_load_does_not_change_now() {
+        let mut rtc = Rtc::new();
+        rtc.write(Tick(0), 0x04, setup0(2024, 12, 25));
+        rtc.write(Tick(0), 0x08, setup1(3, 10, 30, 45));
+        // Stored in SETUP_0/SETUP_1 for read-back.
+        assert_eq!(rtc.read(0x04), setup0(2024, 12, 25));
+        assert_eq!(rtc.read(0x08), setup1(3, 10, 30, 45));
+        // But the running calendar (RTC_0/RTC_1) is untouched.
+        assert_eq!(rtc.read(0x18), 0);
+        assert_eq!(rtc.read(0x1C), 0);
+    }
+
+    #[test]
+    fn load_latches_setup_into_calendar() {
+        let mut rtc = Rtc::new();
+        rtc.write(Tick(0), 0x04, setup0(2024, 12, 25));
+        rtc.write(Tick(0), 0x08, setup1(3, 10, 30, 45));
+        rtc.write(Tick(0), 0x0C, CTRL_LOAD);
+        assert_eq!(rtc.read(0x18), setup0(2024, 12, 25));
+        assert_eq!(rtc.read(0x1C), setup1(3, 10, 30, 45));
+    }
+
+    #[test]
+    fn load_while_enabled_is_ignored() {
+        // Datasheet: LOAD requires the RTC to be disabled. Writing LOAD
+        // while enabled must not change the running calendar.
+        let mut rtc = Rtc::new();
+        program(&mut rtc, 1, 2024, 1, 1, 0, 0, 0, 0);
+        // Stage a new value, then try to LOAD while still enabled.
+        rtc.write(Tick(0), 0x04, setup0(2099, 6, 6));
+        rtc.write(Tick(0), 0x0C, CTRL_RTC_ENABLE | CTRL_LOAD);
+        // Calendar still reads 2024-01-01.
+        let rtc1 = rtc.read(0x18);
+        assert_eq!((rtc1 >> 16) & 0xFFF, 2024);
+    }
+
+    #[test]
+    fn enable_sets_active() {
+        let mut rtc = Rtc::new();
+        rtc.write(Tick(0), 0x0C, CTRL_RTC_ENABLE);
+        assert!(rtc.is_active());
+        assert_eq!(rtc.read(0x0C) & CTRL_RTC_ACTIVE, CTRL_RTC_ACTIVE);
+    }
+
+    #[test]
+    fn disable_clears_active_and_stops_advancing() {
+        let mut rtc = Rtc::new();
+        program(&mut rtc, 1, 2024, 1, 1, 0, 0, 0, 0);
+        // Advance a few seconds.
+        rtc.step(Tick(10));
+        let snap = rtc.read(0x1C);
+        assert!(snap & 0x3F > 0, "expected SEC to have advanced");
+        // Disable.
+        rtc.write(Tick(10), 0x0C, 0);
+        assert!(!rtc.is_active());
+        let before = rtc.read(0x1C);
+        // Further ticks must not advance.
+        rtc.step(Tick(10_000));
+        assert_eq!(rtc.read(0x1C), before);
+    }
+
+    // ------- per-second advancement -------
+
+    #[test]
+    fn one_second_advances_after_clkdiv_m1_plus_one_ticks() {
+        let mut rtc = Rtc::new();
+        // CLKDIV_M1 = 3 → period = 4 ticks per second.
+        program(&mut rtc, 3, 2024, 1, 1, 0, 0, 0, 0);
+        rtc.step(Tick(3));
+        assert_eq!(rtc.read(0x1C) & 0x3F, 0, "no rollover before period");
+        rtc.step(Tick(4));
+        assert_eq!(rtc.read(0x1C) & 0x3F, 1, "second after exactly period");
+    }
+
+    #[test]
+    fn clkdiv_zero_gives_one_tick_per_second() {
+        let mut rtc = Rtc::new();
+        program(&mut rtc, 0, 2024, 1, 1, 0, 0, 0, 0);
+        rtc.step(Tick(1));
+        assert_eq!(rtc.read(0x1C) & 0x3F, 1);
+        rtc.step(Tick(5));
+        assert_eq!(rtc.read(0x1C) & 0x3F, 5);
+    }
+
+    #[test]
+    fn next_due_predicts_next_second_boundary() {
+        let mut rtc = Rtc::new();
+        program(&mut rtc, 9, 2024, 1, 1, 0, 0, 0, 0); // period = 10
+        assert_eq!(rtc.next_due(), Some(Tick(10)));
+        rtc.step(Tick(3));
+        assert_eq!(rtc.next_due(), Some(Tick(10)));
+        rtc.step(Tick(10));
+        // After the rollover, next boundary is at tick 20.
+        assert_eq!(rtc.next_due(), Some(Tick(20)));
+    }
+
+    #[test]
+    fn next_due_none_when_disabled() {
+        let rtc = Rtc::new();
+        assert_eq!(rtc.next_due(), None);
+    }
+
+    // ------- roll-overs -------
+
+    #[test]
+    fn minute_rollover() {
+        let mut rtc = Rtc::new();
+        program(&mut rtc, 0, 2024, 1, 1, 0, 0, 0, 59);
+        rtc.step(Tick(1));
+        let v = rtc.read(0x1C);
+        assert_eq!(v & 0x3F, 0); // sec
+        assert_eq!((v >> 8) & 0x3F, 1); // min
+    }
+
+    #[test]
+    fn hour_rollover() {
+        let mut rtc = Rtc::new();
+        program(&mut rtc, 0, 2024, 1, 1, 0, 0, 59, 59);
+        rtc.step(Tick(1));
+        let v = rtc.read(0x1C);
+        assert_eq!(v & 0x3F, 0);
+        assert_eq!((v >> 8) & 0x3F, 0);
+        assert_eq!((v >> 16) & 0x1F, 1);
+    }
+
+    #[test]
+    fn day_rollover_31_day_month() {
+        let mut rtc = Rtc::new();
+        program(&mut rtc, 0, 2024, 1, 31, 0, 23, 59, 59);
+        rtc.step(Tick(1));
+        let r1 = rtc.read(0x18);
+        assert_eq!(r1 & 0x1F, 1, "day → 1");
+        assert_eq!((r1 >> 8) & 0xF, 2, "month → 2");
+        let r0 = rtc.read(0x1C);
+        assert_eq!(r0 & 0x3F, 0);
+        assert_eq!((r0 >> 16) & 0x1F, 0);
+    }
+
+    #[test]
+    fn day_rollover_30_day_month() {
+        let mut rtc = Rtc::new();
+        // April has 30 days.
+        program(&mut rtc, 0, 2024, 4, 30, 0, 23, 59, 59);
+        rtc.step(Tick(1));
+        let r1 = rtc.read(0x18);
+        assert_eq!(r1 & 0x1F, 1);
+        assert_eq!((r1 >> 8) & 0xF, 5);
+    }
+
+    #[test]
+    fn leap_year_february_has_29_days() {
+        // 2024 is a leap year: Feb 29 → Feb 29 23:59:59 + 1s → Mar 1.
+        let mut rtc = Rtc::new();
+        program(&mut rtc, 0, 2024, 2, 28, 0, 23, 59, 59);
+        rtc.step(Tick(1));
+        let r1 = rtc.read(0x18);
+        assert_eq!(r1 & 0x1F, 29, "leap Feb 28 → 29, not Mar 1");
+        // One more day.
+        rtc.step(Tick(60 * 60 * 24 + 1));
+        let r1 = rtc.read(0x18);
+        assert_eq!((r1 >> 8) & 0xF, 3, "Feb 29 → Mar 1");
+        assert_eq!(r1 & 0x1F, 1);
+    }
+
+    #[test]
+    fn non_leap_year_february_has_28_days() {
+        // 2023 is NOT a leap year.
+        let mut rtc = Rtc::new();
+        program(&mut rtc, 0, 2023, 2, 28, 0, 23, 59, 59);
+        rtc.step(Tick(1));
+        let r1 = rtc.read(0x18);
+        assert_eq!((r1 >> 8) & 0xF, 3);
+        assert_eq!(r1 & 0x1F, 1);
+    }
+
+    #[test]
+    fn century_non_leap_year() {
+        // 2100 is divisible by 100 but not 400 → NOT a leap year.
+        let mut rtc = Rtc::new();
+        program(&mut rtc, 0, 2100, 2, 28, 0, 23, 59, 59);
+        rtc.step(Tick(1));
+        let r1 = rtc.read(0x18);
+        assert_eq!((r1 >> 8) & 0xF, 3);
+    }
+
+    #[test]
+    fn quadricentennial_leap_year() {
+        // 2000 is divisible by 400 → leap year.
+        let mut rtc = Rtc::new();
+        program(&mut rtc, 0, 2000, 2, 28, 0, 23, 59, 59);
+        rtc.step(Tick(1));
+        let r1 = rtc.read(0x18);
+        assert_eq!(r1 & 0x1F, 29);
+    }
+
+    #[test]
+    fn year_rollover_with_12bit_wrap() {
+        let mut rtc = Rtc::new();
+        // Dec 31 2024 23:59:59 → Jan 1 2025.
+        program(&mut rtc, 0, 2024, 12, 31, 0, 23, 59, 59);
+        rtc.step(Tick(1));
+        let r1 = rtc.read(0x18);
+        assert_eq!((r1 >> 16) & 0xFFF, 2025);
+        assert_eq!((r1 >> 8) & 0xF, 1);
+        assert_eq!(r1 & 0x1F, 1);
+    }
+
+    #[test]
+    fn dotw_not_auto_advanced() {
+        // Datasheet: DOTW is user-maintained. Crossing midnight must NOT
+        // change DOTW on its own.
+        let mut rtc = Rtc::new();
+        program(&mut rtc, 0, 2024, 1, 1, 1, 23, 59, 59); // Monday
+        rtc.step(Tick(1));
+        let r0 = rtc.read(0x1C);
+        assert_eq!((r0 >> 24) & 0x7, 1, "DOTW preserved across midnight");
+    }
+
+    // ------- alarm match -------
+
+    #[test]
+    fn alarm_full_match_fires_interrupt() {
+        let mut rtc = Rtc::new();
+        program(&mut rtc, 0, 2024, 1, 1, 0, 0, 0, 0);
+        // Arm: match year=2024 month=1 day=1 dotw=0 hour=0 min=0 sec=3.
+        // Write SETUP_1 (with SEC enable) first so the partial config never
+        // momentarily matches the current time (sec=0). Then SETUP_0 (all
+        // year/month/day enables → already match), then clear any spurious
+        // latch from the partial-config interval before enabling the IRQ.
+        let irq0 = IRQ0_YEAR_ENA | IRQ0_MONTH_ENA | IRQ0_DAY_ENA | (2024 << 12) | (1 << 8) | 1;
+        let irq1 = IRQ1_DOTW_ENA | IRQ1_HOUR_ENA | IRQ1_MIN_ENA | IRQ1_SEC_ENA | 3;
+        rtc.write(Tick(0), 0x14, irq1);
+        rtc.write(Tick(0), 0x10, irq0);
+        rtc.write(Tick(0), 0x20, INT_RTC); // clear INTR latch
+        rtc.write(Tick(0), 0x24, INT_RTC); // INTE
+
+        // Not yet at 0:0:3.
+        let fired = rtc.step(Tick(2));
+        assert_eq!(fired, 0);
+        // At 0:0:3 the match latches and INT.RTC fires.
+        let fired = rtc.step(Tick(3));
+        assert_eq!(fired, INT_RTC);
+        assert_eq!(rtc.read(0x20), INT_RTC);
+        assert_eq!(rtc.read(0x2C), INT_RTC);
+        // MATCH_ACTIVE is set in IRQ_SETUP_0 while still matching.
+        assert!(rtc.read(0x10) & IRQ0_MATCH_ACTIVE != 0);
+    }
+
+    #[test]
+    fn alarm_sec_only_mask_fires_each_minute_on_target_sec() {
+        // Only SEC enable → match every minute when sec == target.
+        let mut rtc = Rtc::new();
+        program(&mut rtc, 0, 2024, 1, 1, 0, 0, 0, 0);
+        rtc.write(Tick(0), 0x14, IRQ1_SEC_ENA | 5);
+        rtc.write(Tick(0), 0x24, INT_RTC);
+
+        // First fire at sec=5.
+        rtc.step(Tick(5));
+        assert_eq!(rtc.read(0x2C), INT_RTC);
+        // Clear INTR via W1C.
+        rtc.write(Tick(5), 0x20, INT_RTC);
+        assert_eq!(rtc.read(0x2C), 0);
+        // Next match at sec=5 again → 60s later (must cross out of the
+        // match window first so the 0→1 edge re-triggers).
+        rtc.step(Tick(65));
+        assert_eq!(rtc.read(0x2C), INT_RTC, "next match at next minute's sec=5");
+    }
+
+    #[test]
+    fn alarm_no_enable_bits_never_fires() {
+        let mut rtc = Rtc::new();
+        program(&mut rtc, 0, 2024, 1, 1, 0, 0, 0, 0);
+        rtc.write(Tick(0), 0x24, INT_RTC);
+        // No enable bits set in IRQ_SETUP_0/1 → never match.
+        rtc.step(Tick(120));
+        assert_eq!(rtc.read(0x20), 0);
+        assert_eq!(rtc.read(0x2C), 0);
+    }
+
+    #[test]
+    fn alarm_match_does_not_re_latch_without_edge() {
+        let mut rtc = Rtc::new();
+        program(&mut rtc, 0, 2024, 1, 1, 0, 0, 0, 0);
+        rtc.write(Tick(0), 0x14, IRQ1_SEC_ENA | 1);
+        rtc.write(Tick(0), 0x24, INT_RTC);
+        rtc.step(Tick(1));
+        assert_eq!(rtc.read(0x20), INT_RTC);
+        // Clear it.
+        rtc.write(Tick(1), 0x20, INT_RTC);
+        assert_eq!(rtc.read(0x20), 0);
+        // Stepping again without advancing a second must NOT re-latch.
+        rtc.step(Tick(1));
+        assert_eq!(rtc.read(0x20), 0, "match level held → no spurious re-latch");
+    }
+
+    #[test]
+    fn intf_forces_interrupt() {
+        let mut rtc = Rtc::new();
+        rtc.write(Tick(0), 0x24, INT_RTC); // INTE
+        rtc.write(Tick(0), 0x28, INT_RTC); // INTF
+        assert_eq!(rtc.read(0x2C), INT_RTC);
+    }
+
+    #[test]
+    fn has_irq_enabled_reflects_inte_or_intf() {
+        let mut rtc = Rtc::new();
+        assert!(!rtc.has_irq_enabled());
+        rtc.write(Tick(0), 0x24, INT_RTC);
+        assert!(rtc.has_irq_enabled());
+        rtc.write(Tick(0), 0x24, 0);
+        assert!(!rtc.has_irq_enabled());
+        rtc.write(Tick(0), 0x28, INT_RTC);
+        assert!(rtc.has_irq_enabled());
+    }
+
+    #[test]
+    fn intr_write_1_to_clear() {
+        let mut rtc = Rtc::new();
+        program(&mut rtc, 0, 2024, 1, 1, 0, 0, 0, 0);
+        rtc.write(Tick(0), 0x14, IRQ1_SEC_ENA | 1);
+        rtc.write(Tick(0), 0x24, INT_RTC);
+        rtc.step(Tick(1));
+        assert_eq!(rtc.read(0x20), INT_RTC);
+        rtc.write(Tick(1), 0x20, INT_RTC);
+        assert_eq!(rtc.read(0x20), 0);
+    }
+
+    // ------- determinism -------
+
+    #[test]
+    fn step_in_one_call_vs_many_calls_is_identical() {
+        // The RTC must produce the same calendar regardless of how the
+        // virtual-time delta is split across step() calls.
+        let mut a = Rtc::new();
+        let mut b = Rtc::new();
+        program(&mut a, 4, 2024, 2, 27, 0, 23, 58, 30); // period = 5
+        program(&mut b, 4, 2024, 2, 27, 0, 23, 58, 30);
+
+        // Advance a in one big step.
+        a.step(Tick(5 * 4000));
+        // Advance b in many small steps.
+        for i in 1..=4000 {
+            b.step(Tick(5 * i));
+        }
+        assert_eq!(a.read(0x18), b.read(0x18));
+        assert_eq!(a.read(0x1C), b.read(0x1C));
+    }
+
+    #[test]
+    fn debug_read_matches_read() {
+        let mut rtc = Rtc::new();
+        program(&mut rtc, 0, 2024, 6, 15, 4, 12, 34, 56);
+        rtc.step(Tick(10));
+        for off in [
+            0x00, 0x04, 0x08, 0x0C, 0x10, 0x14, 0x18, 0x1C, 0x20, 0x24, 0x28, 0x2C,
+        ] {
+            assert_eq!(rtc.read(off), rtc.debug_read(off), "offset {:#04x}", off);
+        }
+    }
+}

@@ -14,6 +14,7 @@ pub mod multicore;
 pub mod nvic;
 pub mod pio;
 pub mod pwm;
+pub mod rtc;
 pub mod sio;
 pub mod snapshot;
 pub mod spi;
