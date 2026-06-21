@@ -1,0 +1,31 @@
+# Phase S-5 (b) AVR firmware fixture: ret_pops_pc.
+#
+# Replaces `cpu_pbt::branch_sequences::ret_pops_pc`. The firmware
+# (tests/firmware/ret_pops_pc.S) initialises SP to 0x08FF, sets r16
+# to a sentinel (0xEE), PUSHes the word address of `landing`
+# (high byte first, matching RCALL's call-frame layout), then
+# executes a bare RET. If RET correctly pops PCH then PCL and
+# jumps to `landing`, r16 is overwritten with 0xAA and the firmware
+# spins in `end: rjmp end`. The SP must be back at 0x08FF (both
+# pushed bytes consumed).
+#
+# What this composition verifies that single-instruction specs do not:
+#   * PUSH/PUSH/RET round-trip with a manually constructed return
+#     frame (the original proptest used a mock bus to write bytes
+#     directly; here we drive real PUSH instructions, so we also
+#     pin the PUSH-side byte ordering against RET's pop order).
+#   * SP↔io_regs mirror across hand-built call frames.
+firmware = "ret_pops_pc"
+board = "arduino-uno"
+# Init (4) + sentinel (1) + 2x (LDI + PUSH) (4) + RET (1) = 10 stepped
+# instructions before the LDI at `landing` runs. After landing's LDI we
+# spin in `end: rjmp end`. Give the loop a few extra steps for headroom.
+run_steps = 20
+
+[[assertion]]
+name = "RET jumped to landing (r16 overwritten by post-RET LDI)"
+expr = "r16 == 0xAA"
+
+[[assertion]]
+name = "SP restored after PUSH/PUSH/RET balance"
+expr = "sp == 0x08FF"

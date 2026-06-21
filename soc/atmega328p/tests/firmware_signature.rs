@@ -317,3 +317,31 @@ fn fixture_ld_z_inc() {
 fn fixture_st_y_dec() {
     run_fixture("st_y_dec");
 }
+
+/// Replaces `cpu_pbt::branch_sequences::ret_pops_pc`. The firmware
+/// PUSHes a manually-constructed return frame (the word address of a
+/// `landing` label, high byte first) and then executes a bare RET,
+/// verifying that RET picks up PCH from the higher SP slot and PCL
+/// from the lower slot — matching RCALL's frame layout.
+#[test]
+fn fixture_ret_pops_pc() {
+    run_fixture("ret_pops_pc");
+}
+
+/// Replaces `cpu_pbt::branch_sequences::ijmp_jumps_to_z`. The firmware
+/// loads Z with the word address of a `target` label and executes
+/// IJMP, verifying PC ← Z and that IJMP does not touch the stack.
+#[test]
+fn fixture_ijmp_to_z() {
+    run_fixture("ijmp_to_z");
+}
+
+/// Replaces `cpu_pbt::branch_sequences::icall_pushes_and_jumps_to_z`.
+/// The firmware loads Z with a subroutine's word address and executes
+/// ICALL. The subroutine then POPs the two stack bytes into r18 (low)
+/// and r19 (high) so the assertions can pin the exact return address
+/// ICALL pushed (proving both the jump and the call-frame contents).
+#[test]
+fn fixture_icall_to_z() {
+    run_fixture("icall_to_z");
+}

@@ -1,0 +1,45 @@
+# Phase S-5 (b) AVR firmware fixture: icall_to_z.
+#
+# Replaces `cpu_pbt::branch_sequences::icall_pushes_and_jumps_to_z`.
+# The firmware (tests/firmware/icall_to_z.S) initialises SP to
+# 0x08FF, sets r16 to a sentinel (0xEE), loads Z (r30:r31) with the
+# word address of `subroutine`, then executes ICALL. ICALL must:
+#   (a) push the post-ICALL word PC (the address of `after_icall`)
+#       onto the stack — high byte at the higher SP slot, low byte
+#       at the lower slot — and decrement SP by 2;
+#   (b) set PC ← Z.
+#
+# `subroutine` then POPs the two stack bytes into r18 (low byte
+# popped first → low byte of the return address) and r19 (high
+# byte), sets r16 = 0xAA, and spins. Disassembly of the built ELF
+# pins `after_icall` at byte address 0x10 = word address 0x08, so
+# the assertions expect r19:r18 = 0x00:0x08.
+#
+# What this composition verifies that single-instruction specs do not:
+#   * Z → PC plumbing for ICALL.
+#   * ICALL's push wrote the *correct* return address (the byte
+#     pattern is observable via the firmware, not just SP delta).
+#   * PUSH/POP byte ordering is symmetric with ICALL's frame
+#     layout (low byte ends up at the top of stack).
+firmware = "icall_to_z"
+board = "arduino-uno"
+# Init (4) + sentinel (1) + 2x LDI for Z (2) + ICALL (1) + 2x POP (2)
+# + LDI in subroutine (1) = 11 stepped instructions before the
+# `done: rjmp done` spin. Add headroom.
+run_steps = 20
+
+[[assertion]]
+name = "ICALL transferred PC to Z (r16 overwritten in subroutine)"
+expr = "r16 == 0xAA"
+
+[[assertion]]
+name = "ICALL pushed correct return-address low byte (pm_lo8(after_icall))"
+expr = "r18 == 0x08"
+
+[[assertion]]
+name = "ICALL pushed correct return-address high byte (pm_hi8(after_icall))"
+expr = "r19 == 0x00"
+
+[[assertion]]
+name = "SP back to 0x08FF after ICALL's 2 pushes + subroutine's 2 pops"
+expr = "sp == 0x08FF"

@@ -1,0 +1,28 @@
+# Phase S-5 (b) AVR firmware fixture: ijmp_to_z.
+#
+# Replaces `cpu_pbt::branch_sequences::ijmp_jumps_to_z`. The firmware
+# (tests/firmware/ijmp_to_z.S) initialises SP to 0x08FF, sets r16
+# to a sentinel (0xEE), loads Z (r30:r31) with the word address of
+# `target`, then executes IJMP. If IJMP correctly sets PC = Z,
+# control reaches `target` which overwrites r16 with 0xAA. The SP
+# must remain at 0x08FF (IJMP must not touch the stack).
+#
+# What this composition verifies that single-instruction specs do not:
+#   * Z register pair → PC plumbing through the real instruction
+#     fetch path (no mock bus).
+#   * IJMP is stack-neutral: any accidental push would surface as a
+#     `sp != 0x08FF` failure.
+firmware = "ijmp_to_z"
+board = "arduino-uno"
+# Init (4) + sentinel (1) + 2x LDI for Z (2) + IJMP (1) + LDI at target
+# (1) = 9 stepped instructions before the `end: rjmp end` loop. Add
+# headroom for the loop.
+run_steps = 20
+
+[[assertion]]
+name = "IJMP transferred PC to Z (r16 overwritten at target)"
+expr = "r16 == 0xAA"
+
+[[assertion]]
+name = "IJMP is stack-neutral"
+expr = "sp == 0x08FF"
