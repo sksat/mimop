@@ -1,5 +1,31 @@
-//! Property-based tests for AVR CPU: decoder, arithmetic/logic flags, data transfer,
-//! branches, pointer LD/ST, skip instructions, and LPM.
+//! AVR CPU integration property tests.
+//!
+//! # Phase S-5 (a) scope reduction
+//!
+//! Before Phase S-5 (a) this file held a large set of single-instruction
+//! property tests covering ADD/SUB/AND/OR/EOR/ASR/LSR/MOV/LDI/PUSH/POP/...
+//! plus their flag behaviour. All of those single-instruction properties
+//! are now expressed declaratively in `soc/atmega328p/src/isa_spec/`
+//! (see `AVR_ADD`, `AVR_SUB`, `AVR_AND`, ... and driven by
+//! `tests/isa_spec_runner.rs`). The duplication was removed here.
+//!
+//! What remains:
+//!
+//! - **Decoder robustness** (the `decoder` module). Verifies that the
+//!   `decode()` dispatch never panics on arbitrary 16-bit words and that
+//!   the reported word count is consistent. This is a structural property
+//!   of the dispatch table — not an instruction-semantics property — so
+//!   it doesn't fit the `InstructionSpec` IR and stays here.
+//!
+//! - **Multi-instruction sequence tests** (the remaining modules).
+//!   PUSH/POP round-trips, STS/LDS round-trips, BST/BLD T-flag transit,
+//!   INC/DEC inverse, SWAP involution, ADIW/SBIW round-trip, LD/ST with
+//!   pre-dec / post-inc effects observed through a second LD, etc.
+//!   These compose multiple instructions across the bus / register file
+//!   and are the correct fit for the Layer 2 (sequence DSL) S-3 effort
+//!   rather than Layer 1 single-instruction specs. They are kept here
+//!   for now as Rust-native sequence tests; the eventual migration to
+//!   the assert DSL is tracked separately.
 
 use proptest::prelude::*;
 
@@ -19,6 +45,11 @@ fn exec(cpu: &mut AvrCpuState, bus: &mut MockBus, flash: &[u8], insn: DecodedIns
 }
 
 // === Decoder properties ===
+//
+// Structural properties of the decode dispatch table. Kept here because
+// the `InstructionSpec` IR describes a single instruction's semantics;
+// these tests instead verify that the decoder never panics and reports
+// consistent word counts across the entire 16/32-bit input space.
 
 mod decoder {
     use super::*;
@@ -58,145 +89,20 @@ mod decoder {
     }
 }
 
-// === Arithmetic flag properties ===
+// === Multi-instruction sequence tests ===
+//
+// These tests compose two or more instructions to verify properties
+// that span across instructions (round-trips, post-state observed
+// through a subsequent load, etc.). They are not Layer 1 single-
+// instruction specs and would naturally migrate to the Layer 2 (S-3)
+// assert DSL. Until that migration they stay here as Rust-native
+// sequence tests.
 
-mod arithmetic {
+mod arithmetic_sequences {
     use super::*;
 
-    /// Execute a single instruction with given register values.
-    fn exec_insn(insn: DecodedInsn, r: &[(u8, u8)]) -> (AvrCpuState, ExecResult) {
-        let mut cpu = AvrCpuState::new();
-        for &(reg, val) in r {
-            cpu.r[reg as usize] = val;
-        }
-        let mut bus = avr_bus();
-        let result = execute(&mut cpu, &mut bus, &(), &[], insn).unwrap();
-        (cpu, result)
-    }
-
     proptest! {
-        /// ADD: result = Rd + Rr (mod 256)
-        #[test]
-        fn add_result(rd_val in any::<u8>(), rr_val in any::<u8>()) {
-            let (cpu, res) = exec_insn(
-                DecodedInsn::Add { d: 0, r: 1 },
-                &[(0, rd_val), (1, rr_val)],
-            );
-            let expected = rd_val.wrapping_add(rr_val);
-            prop_assert_eq!(cpu.r[0], expected);
-            prop_assert_eq!(res.cycles, 1);
-        }
-
-        /// ADD: Z flag iff result == 0
-        #[test]
-        fn add_zero_flag(rd_val in any::<u8>(), rr_val in any::<u8>()) {
-            let (cpu, _) = exec_insn(
-                DecodedInsn::Add { d: 0, r: 1 },
-                &[(0, rd_val), (1, rr_val)],
-            );
-            let result = rd_val.wrapping_add(rr_val);
-            prop_assert_eq!(cpu.z(), result == 0);
-        }
-
-        /// ADD: C flag iff unsigned overflow
-        #[test]
-        fn add_carry_flag(rd_val in any::<u8>(), rr_val in any::<u8>()) {
-            let (cpu, _) = exec_insn(
-                DecodedInsn::Add { d: 0, r: 1 },
-                &[(0, rd_val), (1, rr_val)],
-            );
-            let sum = rd_val as u16 + rr_val as u16;
-            prop_assert_eq!(cpu.c(), sum > 0xFF);
-        }
-
-        /// ADD: N flag = result bit 7
-        #[test]
-        fn add_negative_flag(rd_val in any::<u8>(), rr_val in any::<u8>()) {
-            let (cpu, _) = exec_insn(
-                DecodedInsn::Add { d: 0, r: 1 },
-                &[(0, rd_val), (1, rr_val)],
-            );
-            let result = rd_val.wrapping_add(rr_val);
-            prop_assert_eq!(cpu.n(), result & 0x80 != 0);
-        }
-
-        /// ADD: S = N xor V
-        #[test]
-        fn add_sign_flag(rd_val in any::<u8>(), rr_val in any::<u8>()) {
-            let (cpu, _) = exec_insn(
-                DecodedInsn::Add { d: 0, r: 1 },
-                &[(0, rd_val), (1, rr_val)],
-            );
-            prop_assert_eq!(cpu.s(), cpu.n() ^ cpu.v());
-        }
-
-        /// SUB: result = Rd - Rr (mod 256)
-        #[test]
-        fn sub_result(rd_val in any::<u8>(), rr_val in any::<u8>()) {
-            let (cpu, _) = exec_insn(
-                DecodedInsn::Sub { d: 0, r: 1 },
-                &[(0, rd_val), (1, rr_val)],
-            );
-            prop_assert_eq!(cpu.r[0], rd_val.wrapping_sub(rr_val));
-        }
-
-        /// SUB: C flag iff unsigned borrow
-        #[test]
-        fn sub_carry_flag(rd_val in any::<u8>(), rr_val in any::<u8>()) {
-            let (cpu, _) = exec_insn(
-                DecodedInsn::Sub { d: 0, r: 1 },
-                &[(0, rd_val), (1, rr_val)],
-            );
-            prop_assert_eq!(cpu.c(), (rd_val as u16) < (rr_val as u16));
-        }
-
-        /// CP does not modify Rd
-        #[test]
-        fn cp_preserves_rd(rd_val in any::<u8>(), rr_val in any::<u8>()) {
-            let (cpu, _) = exec_insn(
-                DecodedInsn::Cp { d: 0, r: 1 },
-                &[(0, rd_val), (1, rr_val)],
-            );
-            prop_assert_eq!(cpu.r[0], rd_val);
-        }
-
-        /// CP sets same flags as SUB
-        #[test]
-        fn cp_flags_match_sub(rd_val in any::<u8>(), rr_val in any::<u8>()) {
-            let (cpu_cp, _) = exec_insn(
-                DecodedInsn::Cp { d: 0, r: 1 },
-                &[(0, rd_val), (1, rr_val)],
-            );
-            let (cpu_sub, _) = exec_insn(
-                DecodedInsn::Sub { d: 0, r: 1 },
-                &[(0, rd_val), (1, rr_val)],
-            );
-            prop_assert_eq!(cpu_cp.sreg, cpu_sub.sreg, "CP and SUB flags should match");
-        }
-
-        /// NEG: result = 0 - Rd, C set iff result != 0
-        #[test]
-        fn neg_result_and_carry(rd_val in any::<u8>()) {
-            let (cpu, _) = exec_insn(
-                DecodedInsn::Neg { d: 0 },
-                &[(0, rd_val)],
-            );
-            prop_assert_eq!(cpu.r[0], 0u8.wrapping_sub(rd_val));
-            prop_assert_eq!(cpu.c(), rd_val != 0);
-        }
-
-        /// COM: result = !Rd, C always set
-        #[test]
-        fn com_result_and_carry(rd_val in any::<u8>()) {
-            let (cpu, _) = exec_insn(
-                DecodedInsn::Com { d: 0 },
-                &[(0, rd_val)],
-            );
-            prop_assert_eq!(cpu.r[0], !rd_val);
-            prop_assert!(cpu.c());
-        }
-
-        /// INC/DEC: INC then DEC returns to original value
+        /// INC then DEC returns to original value.
         #[test]
         fn inc_dec_roundtrip(val in any::<u8>()) {
             let mut cpu = AvrCpuState::new();
@@ -207,89 +113,49 @@ mod arithmetic {
             prop_assert_eq!(cpu.r[0], val);
         }
 
-        /// SUBI: equivalent to SUB Rd, K
+        /// SUBI K is observationally identical to SUB Rd, Rr with Rr = K.
+        /// Cross-instruction equivalence; not a property of either spec
+        /// in isolation.
         #[test]
         fn subi_matches_sub(rd_val in any::<u8>(), k in any::<u8>()) {
-            let (cpu_subi, _) = exec_insn(
-                DecodedInsn::Subi { d: 16, k },
-                &[(16, rd_val)],
-            );
-            let (cpu_sub, _) = exec_insn(
-                DecodedInsn::Sub { d: 0, r: 1 },
-                &[(0, rd_val), (1, k)],
-            );
+            let mut cpu_subi = AvrCpuState::new();
+            cpu_subi.r[16] = rd_val;
+            let mut bus = avr_bus();
+            execute(&mut cpu_subi, &mut bus, &(), &[], DecodedInsn::Subi { d: 16, k }).unwrap();
+
+            let mut cpu_sub = AvrCpuState::new();
+            cpu_sub.r[0] = rd_val;
+            cpu_sub.r[1] = k;
+            execute(&mut cpu_sub, &mut bus, &(), &[], DecodedInsn::Sub { d: 0, r: 1 }).unwrap();
+
             prop_assert_eq!(cpu_subi.r[16], cpu_sub.r[0], "SUBI result should match SUB");
             prop_assert_eq!(cpu_subi.sreg, cpu_sub.sreg, "SUBI flags should match SUB");
+        }
+
+        /// CP flags identical to SUB flags for the same operand pair.
+        #[test]
+        fn cp_flags_match_sub(rd_val in any::<u8>(), rr_val in any::<u8>()) {
+            let mut cpu_cp = AvrCpuState::new();
+            cpu_cp.r[0] = rd_val;
+            cpu_cp.r[1] = rr_val;
+            let mut bus = avr_bus();
+            execute(&mut cpu_cp, &mut bus, &(), &[], DecodedInsn::Cp { d: 0, r: 1 }).unwrap();
+
+            let mut cpu_sub = AvrCpuState::new();
+            cpu_sub.r[0] = rd_val;
+            cpu_sub.r[1] = rr_val;
+            execute(&mut cpu_sub, &mut bus, &(), &[], DecodedInsn::Sub { d: 0, r: 1 }).unwrap();
+
+            prop_assert_eq!(cpu_cp.sreg, cpu_sub.sreg, "CP and SUB flags should match");
         }
     }
 }
 
-// === Logic / Shift properties ===
-
-mod logic {
+mod logic_sequences {
     use super::*;
 
-    fn exec_one(insn: DecodedInsn, r: &[(u8, u8)]) -> AvrCpuState {
-        let mut cpu = AvrCpuState::new();
-        for &(reg, val) in r {
-            cpu.r[reg as usize] = val;
-        }
-        let mut bus = avr_bus();
-        execute(&mut cpu, &mut bus, &(), &[], insn).unwrap();
-        cpu
-    }
-
     proptest! {
-        /// AND: result = Rd & Rr, V always cleared
-        #[test]
-        fn and_result(a in any::<u8>(), b in any::<u8>()) {
-            let cpu = exec_one(DecodedInsn::And { d: 0, r: 1 }, &[(0, a), (1, b)]);
-            prop_assert_eq!(cpu.r[0], a & b);
-            prop_assert!(!cpu.v());
-        }
-
-        /// OR: result = Rd | Rr
-        #[test]
-        fn or_result(a in any::<u8>(), b in any::<u8>()) {
-            let cpu = exec_one(DecodedInsn::Or { d: 0, r: 1 }, &[(0, a), (1, b)]);
-            prop_assert_eq!(cpu.r[0], a | b);
-            prop_assert!(!cpu.v());
-        }
-
-        /// EOR: result = Rd ^ Rr, self-XOR always zero
-        #[test]
-        fn eor_result(a in any::<u8>(), b in any::<u8>()) {
-            let cpu = exec_one(DecodedInsn::Eor { d: 0, r: 1 }, &[(0, a), (1, b)]);
-            prop_assert_eq!(cpu.r[0], a ^ b);
-        }
-
-        /// EOR with self clears register
-        #[test]
-        fn eor_self_clears(val in any::<u8>()) {
-            let cpu = exec_one(DecodedInsn::Eor { d: 0, r: 0 }, &[(0, val)]);
-            prop_assert_eq!(cpu.r[0], 0);
-            prop_assert!(cpu.z());
-        }
-
-        /// LSR: result = Rd >> 1, C = old bit 0, N = 0
-        #[test]
-        fn lsr_result(val in any::<u8>()) {
-            let cpu = exec_one(DecodedInsn::Lsr { d: 0 }, &[(0, val)]);
-            prop_assert_eq!(cpu.r[0], val >> 1);
-            prop_assert_eq!(cpu.c(), val & 1 != 0);
-            prop_assert!(!cpu.n());
-        }
-
-        /// ASR: preserves sign bit
-        #[test]
-        fn asr_preserves_sign(val in any::<u8>()) {
-            let cpu = exec_one(DecodedInsn::Asr { d: 0 }, &[(0, val)]);
-            let expected = ((val as i8) >> 1) as u8;
-            prop_assert_eq!(cpu.r[0], expected);
-            prop_assert_eq!(cpu.c(), val & 1 != 0);
-        }
-
-        /// SWAP: applying twice returns original
+        /// SWAP twice returns the original byte.
         #[test]
         fn swap_involution(val in any::<u8>()) {
             let mut cpu = AvrCpuState::new();
@@ -299,31 +165,16 @@ mod logic {
             execute(&mut cpu, &mut bus, &(), &[], DecodedInsn::Swap { d: 0 }).unwrap();
             prop_assert_eq!(cpu.r[0], val);
         }
-
-        /// MOV: Rd = Rr, Rr unchanged
-        #[test]
-        fn mov_copies(src in any::<u8>()) {
-            let cpu = exec_one(DecodedInsn::Mov { d: 0, r: 1 }, &[(1, src)]);
-            prop_assert_eq!(cpu.r[0], src);
-            prop_assert_eq!(cpu.r[1], src);
-        }
-
-        /// LDI: Rd = K
-        #[test]
-        fn ldi_loads(k in any::<u8>()) {
-            let cpu = exec_one(DecodedInsn::Ldi { d: 16, k }, &[]);
-            prop_assert_eq!(cpu.r[16], k);
-        }
     }
 }
 
-// === Data transfer: bus round-trip ===
+// === Data transfer: bus round-trips ===
 
 mod data_transfer {
     use super::*;
 
     proptest! {
-        /// PUSH then POP returns original value, SP unchanged
+        /// PUSH then POP returns original value, SP unchanged.
         #[test]
         fn push_pop_roundtrip(val in any::<u8>()) {
             let mut cpu = AvrCpuState::new();
@@ -339,7 +190,7 @@ mod data_transfer {
             prop_assert_eq!(cpu.sp, initial_sp);
         }
 
-        /// STS then LDS round-trips through SRAM
+        /// STS then LDS round-trips through SRAM.
         #[test]
         fn sts_lds_roundtrip(val in any::<u8>(), addr in 0x0100u16..0x0900u16) {
             let mut cpu = AvrCpuState::new();
@@ -353,7 +204,7 @@ mod data_transfer {
             prop_assert_eq!(cpu.r[1], val);
         }
 
-        /// IN then OUT round-trips through I/O registers
+        /// OUT then IN round-trips through I/O registers.
         #[test]
         fn out_in_roundtrip(val in any::<u8>(), io_addr in 0u8..64u8) {
             let mut cpu = AvrCpuState::new();
@@ -368,23 +219,13 @@ mod data_transfer {
     }
 }
 
-// === Bit manipulation properties ===
+// === Bit manipulation sequences ===
 
-mod bit_ops {
+mod bit_ops_sequences {
     use super::*;
 
-    fn exec_one(insn: DecodedInsn, r: &[(u8, u8)]) -> AvrCpuState {
-        let mut cpu = AvrCpuState::new();
-        for &(reg, val) in r {
-            cpu.r[reg as usize] = val;
-        }
-        let mut bus = avr_bus();
-        execute(&mut cpu, &mut bus, &(), &[], insn).unwrap();
-        cpu
-    }
-
     proptest! {
-        /// BST then BLD round-trips a bit through T flag
+        /// BST then BLD round-trips a bit through the T flag.
         #[test]
         fn bst_bld_roundtrip(val in any::<u8>(), bit in 0u8..8) {
             let mut cpu = AvrCpuState::new();
@@ -402,53 +243,27 @@ mod bit_ops {
             prop_assert_eq!((cpu.r[1] >> bit) & 1, t_val as u8);
         }
 
-        /// BSET then BCLR: flag set then cleared
+        /// BSET then BCLR: flag set then cleared.
         #[test]
         fn bset_bclr_roundtrip(bit in 0u8..8) {
-            let cpu_set = exec_one(DecodedInsn::Bset { s: bit }, &[]);
-            prop_assert!(cpu_set.flag(bit));
-
-            let mut cpu = cpu_set;
+            let mut cpu = AvrCpuState::new();
             let mut bus = avr_bus();
+            execute(&mut cpu, &mut bus, &(), &[], DecodedInsn::Bset { s: bit }).unwrap();
+            prop_assert!(cpu.flag(bit));
+
             execute(&mut cpu, &mut bus, &(), &[], DecodedInsn::Bclr { s: bit }).unwrap();
             prop_assert!(!cpu.flag(bit));
         }
     }
 }
 
-// === ADIW/SBIW 16-bit properties ===
+// === ADIW/SBIW round-trip ===
 
-mod wide_arith {
+mod wide_arith_sequences {
     use super::*;
 
     proptest! {
-        /// ADIW: result = Rd+1:Rd + K
-        #[test]
-        fn adiw_result(lo in any::<u8>(), hi in any::<u8>(), k in 0u8..64) {
-            let mut cpu = AvrCpuState::new();
-            cpu.r[24] = lo;
-            cpu.r[25] = hi;
-            let mut bus = avr_bus();
-            execute(&mut cpu, &mut bus, &(), &[], DecodedInsn::Adiw { d: 24, k }).unwrap();
-            let original = u16::from_le_bytes([lo, hi]);
-            let expected = original.wrapping_add(k as u16);
-            prop_assert_eq!(cpu.reg_pair(24), expected);
-        }
-
-        /// SBIW: result = Rd+1:Rd - K
-        #[test]
-        fn sbiw_result(lo in any::<u8>(), hi in any::<u8>(), k in 0u8..64) {
-            let mut cpu = AvrCpuState::new();
-            cpu.r[24] = lo;
-            cpu.r[25] = hi;
-            let mut bus = avr_bus();
-            execute(&mut cpu, &mut bus, &(), &[], DecodedInsn::Sbiw { d: 24, k }).unwrap();
-            let original = u16::from_le_bytes([lo, hi]);
-            let expected = original.wrapping_sub(k as u16);
-            prop_assert_eq!(cpu.reg_pair(24), expected);
-        }
-
-        /// ADIW then SBIW round-trips
+        /// ADIW then SBIW round-trips the full 16-bit pair value.
         #[test]
         fn adiw_sbiw_roundtrip(lo in any::<u8>(), hi in any::<u8>(), k in 0u8..64) {
             let mut cpu = AvrCpuState::new();
@@ -463,13 +278,13 @@ mod wide_arith {
     }
 }
 
-// === Displacement LD/ST (LDD/STD Y/Z) ===
+// === Displacement LD/ST (LDD/STD Y/Z) round-trips ===
 
-mod displacement {
+mod displacement_sequences {
     use super::*;
 
     proptest! {
-        /// STD Y+q then LDD Y+q round-trips through SRAM
+        /// STD Y+q then LDD Y+q round-trips through SRAM, Y unchanged.
         #[test]
         fn std_ldd_y_roundtrip(val in any::<u8>(), q in 0u8..64) {
             let mut cpu = AvrCpuState::new();
@@ -483,11 +298,10 @@ mod displacement {
             exec(&mut cpu, &mut bus, &[], DecodedInsn::LddY { d: 1, q });
 
             prop_assert_eq!(cpu.r[1], val, "LDD Y+{} should read back STD value", q);
-            // Y pointer should be unchanged
             prop_assert_eq!(cpu.reg_pair(28), base);
         }
 
-        /// STD Z+q then LDD Z+q round-trips through SRAM
+        /// STD Z+q then LDD Z+q round-trips through SRAM, Z unchanged.
         #[test]
         fn std_ldd_z_roundtrip(val in any::<u8>(), q in 0u8..64) {
             let mut cpu = AvrCpuState::new();
@@ -506,13 +320,14 @@ mod displacement {
     }
 }
 
-// === Pointer LD/ST with pre-dec/post-inc ===
+// === Pointer LD/ST with pre-dec/post-inc, observed via a second access ===
 
-mod pointer_ldst {
+mod pointer_ldst_sequences {
     use super::*;
 
     proptest! {
-        /// ST Y+ (post-increment) stores and increments Y
+        /// ST Y+ (post-increment) stores then increments Y; verify both the
+        /// memory contents (read back through Z) and the post-state Y.
         #[test]
         fn st_y_inc(val in any::<u8>()) {
             let mut cpu = AvrCpuState::new();
@@ -530,7 +345,7 @@ mod pointer_ldst {
             prop_assert_eq!(cpu.r[1], val);
         }
 
-        /// LD Z+ (post-increment) loads and increments Z
+        /// LD Z+ (post-increment) loads from MEM[Z] and increments Z.
         #[test]
         fn ld_z_inc(val in any::<u8>()) {
             let mut cpu = AvrCpuState::new();
@@ -549,7 +364,8 @@ mod pointer_ldst {
             prop_assert_eq!(cpu.reg_pair(30), base + 1, "Z should post-increment");
         }
 
-        /// ST -Y (pre-decrement) decrements then stores
+        /// ST -Y (pre-decrement) decrements Y first, then stores at the
+        /// new address; verify the byte is at base-1, not base.
         #[test]
         fn st_y_dec(val in any::<u8>()) {
             let mut cpu = AvrCpuState::new();
@@ -566,119 +382,19 @@ mod pointer_ldst {
             exec(&mut cpu, &mut bus, &[], DecodedInsn::LddZ { d: 1, q: 0 });
             prop_assert_eq!(cpu.r[1], val);
         }
-
-        /// MOVW copies register pair
-        #[test]
-        fn movw_copies_pair(lo in any::<u8>(), hi in any::<u8>()) {
-            let mut cpu = AvrCpuState::new();
-            cpu.r[2] = lo;
-            cpu.r[3] = hi;
-            let mut bus = avr_bus();
-
-            exec(&mut cpu, &mut bus, &[], DecodedInsn::Movw { d: 0, r: 2 });
-            prop_assert_eq!(cpu.r[0], lo);
-            prop_assert_eq!(cpu.r[1], hi);
-        }
-
-        /// ROR: rotates through carry (C→bit7, bit0→C)
-        #[test]
-        fn ror_carry_chain(val in any::<u8>(), carry_in: bool) {
-            let mut cpu = AvrCpuState::new();
-            cpu.r[0] = val;
-            cpu.set_flag(SREG_C, carry_in);
-            let mut bus = avr_bus();
-
-            exec(&mut cpu, &mut bus, &[], DecodedInsn::Ror { d: 0 });
-            let expected = (val >> 1) | if carry_in { 0x80 } else { 0 };
-            prop_assert_eq!(cpu.r[0], expected);
-            prop_assert_eq!(cpu.c(), val & 1 != 0, "C should be old bit 0");
-        }
     }
 }
 
-// === Branch instructions ===
+// === Branch flow: paired RCALL/RET, IJMP/ICALL ===
 
-mod branch {
+mod branch_sequences {
     use super::*;
 
-    proptest! {
-        /// RJMP: PC = PC + k (relative jump, PC was pre-advanced by caller)
-        #[test]
-        fn rjmp_offset(start_pc in 10u32..1000, k in -10i16..10) {
-            let mut cpu = AvrCpuState::new();
-            // Caller advances PC by 1 before execute
-            cpu.pc = start_pc + 1;
-            let mut bus = avr_bus();
-
-            let res = exec(&mut cpu, &mut bus, &[], DecodedInsn::Rjmp { k });
-            prop_assert_eq!(cpu.pc as i32, (start_pc + 1) as i32 + k as i32);
-            prop_assert_eq!(res.cycles, 2);
-        }
-
-        /// RCALL pushes return address and jumps
-        #[test]
-        fn rcall_pushes_and_jumps(start_pc in 10u32..1000, k in -10i16..10) {
-            let mut cpu = AvrCpuState::new();
-            cpu.pc = start_pc + 1; // caller pre-advanced
-            let initial_sp = cpu.sp;
-            let mut bus = avr_bus();
-
-            let res = exec(&mut cpu, &mut bus, &[], DecodedInsn::Rcall { k });
-            // PC = (start_pc+1) + k
-            prop_assert_eq!(cpu.pc as i32, (start_pc + 1) as i32 + k as i32);
-            // SP decremented by 2 (return address pushed)
-            prop_assert_eq!(cpu.sp, initial_sp - 2);
-            prop_assert_eq!(res.cycles, 3);
-        }
-
-        /// BRBS: branch taken when flag set, not taken when clear
-        #[test]
-        fn brbs_flag_dependent(s in 0u8..8, k in -10i8..10) {
-            // Flag set → branch taken
-            let mut cpu = AvrCpuState::new();
-            cpu.pc = 50;
-            cpu.set_flag(s, true);
-            let mut bus = avr_bus();
-            let res = exec(&mut cpu, &mut bus, &[], DecodedInsn::Brbs { s, k });
-            prop_assert_eq!(cpu.pc as i32, 50 + k as i32);
-            prop_assert_eq!(res.cycles, 2, "taken branch = 2 cycles");
-
-            // Flag clear → not taken
-            let mut cpu2 = AvrCpuState::new();
-            cpu2.pc = 50;
-            cpu2.set_flag(s, false);
-            let res2 = exec(&mut cpu2, &mut bus, &[], DecodedInsn::Brbs { s, k });
-            prop_assert_eq!(cpu2.pc, 50, "PC unchanged when not taken");
-            prop_assert_eq!(res2.cycles, 1, "not-taken branch = 1 cycle");
-        }
-
-        /// BRBC: branch taken when flag clear (opposite of BRBS)
-        #[test]
-        fn brbc_flag_dependent(s in 0u8..8, k in -10i8..10) {
-            // Flag clear → taken
-            let mut cpu = AvrCpuState::new();
-            cpu.pc = 50;
-            cpu.set_flag(s, false);
-            let mut bus = avr_bus();
-            let res = exec(&mut cpu, &mut bus, &[], DecodedInsn::Brbc { s, k });
-            prop_assert_eq!(cpu.pc as i32, 50 + k as i32);
-            prop_assert_eq!(res.cycles, 2);
-
-            // Flag set → not taken
-            let mut cpu2 = AvrCpuState::new();
-            cpu2.pc = 50;
-            cpu2.set_flag(s, true);
-            let res2 = exec(&mut cpu2, &mut bus, &[], DecodedInsn::Brbc { s, k });
-            prop_assert_eq!(cpu2.pc, 50);
-            prop_assert_eq!(res2.cycles, 1);
-        }
-    }
-
+    /// RET restores PC from a manually-pushed return address.
     #[test]
     fn ret_pops_pc() {
         use essiun_core::bus::BusAccessor;
         let mut cpu = AvrCpuState::new();
-        // Push a return address manually
         let ret_addr: u16 = 0x0042;
         let initial_sp = cpu.sp;
         let mut bus = avr_bus();
@@ -722,89 +438,13 @@ mod branch {
     }
 }
 
-// === Skip instructions ===
-
-mod skip {
-    use super::*;
-
-    proptest! {
-        /// SBRC: skip if bit in register is clear
-        #[test]
-        fn sbrc_skips_when_clear(val in any::<u8>(), b in 0u8..8) {
-            let mut cpu = AvrCpuState::new();
-            cpu.r[0] = val;
-            let mut bus = avr_bus();
-            let res = exec(&mut cpu, &mut bus, &[], DecodedInsn::Sbrc { r: 0, b });
-            if val & (1 << b) == 0 {
-                prop_assert!(res.skip_next, "should skip when bit {} is clear in 0x{:02X}", b, val);
-            } else {
-                prop_assert!(!res.skip_next, "should not skip when bit {} is set in 0x{:02X}", b, val);
-            }
-        }
-
-        /// SBRS: skip if bit in register is set
-        #[test]
-        fn sbrs_skips_when_set(val in any::<u8>(), b in 0u8..8) {
-            let mut cpu = AvrCpuState::new();
-            cpu.r[0] = val;
-            let mut bus = avr_bus();
-            let res = exec(&mut cpu, &mut bus, &[], DecodedInsn::Sbrs { r: 0, b });
-            if val & (1 << b) != 0 {
-                prop_assert!(res.skip_next);
-            } else {
-                prop_assert!(!res.skip_next);
-            }
-        }
-
-        /// CPSE: skip if Rd == Rr
-        #[test]
-        fn cpse_skips_when_equal(a in any::<u8>(), b in any::<u8>()) {
-            let mut cpu = AvrCpuState::new();
-            cpu.r[0] = a;
-            cpu.r[1] = b;
-            let mut bus = avr_bus();
-            let res = exec(&mut cpu, &mut bus, &[], DecodedInsn::Cpse { d: 0, r: 1 });
-            prop_assert_eq!(res.skip_next, a == b);
-        }
-    }
-}
-
 // === LPM (Load Program Memory) ===
 
-mod lpm {
+mod lpm_sequences {
     use super::*;
 
-    proptest! {
-        /// LPM Z: loads byte from flash[Z] into R0
-        #[test]
-        fn lpm_z_reads_flash(val in any::<u8>(), addr in 0u16..256) {
-            let mut cpu = AvrCpuState::new();
-            cpu.set_reg_pair(30, addr); // Z
-            let mut bus = avr_bus();
-            let mut flash = vec![0u8; 512];
-            flash[addr as usize] = val;
-
-            exec(&mut cpu, &mut bus, &flash, DecodedInsn::LpmZ { d: 0 });
-            prop_assert_eq!(cpu.r[0], val, "LPM Z should load flash[0x{:04X}]", addr);
-            // Z unchanged
-            prop_assert_eq!(cpu.reg_pair(30), addr);
-        }
-
-        /// LPM Z+: loads byte and post-increments Z
-        #[test]
-        fn lpm_z_inc(val in any::<u8>(), addr in 0u16..256) {
-            let mut cpu = AvrCpuState::new();
-            cpu.set_reg_pair(30, addr);
-            let mut bus = avr_bus();
-            let mut flash = vec![0u8; 512];
-            flash[addr as usize] = val;
-
-            exec(&mut cpu, &mut bus, &flash, DecodedInsn::LpmZInc { d: 1 });
-            prop_assert_eq!(cpu.r[1], val);
-            prop_assert_eq!(cpu.reg_pair(30), addr + 1, "Z should post-increment");
-        }
-    }
-
+    /// `LPM` (bare, no operand) reads flash[Z] into R0. Covered here as
+    /// a focused regression test for the implicit-R0 destination.
     #[test]
     fn lpm_bare_reads_into_r0() {
         let mut cpu = AvrCpuState::new();
