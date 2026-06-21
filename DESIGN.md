@@ -1097,7 +1097,7 @@ Phase S (axiomatic property-based spec、§13.7、S-0/S-1 は全系と並行可�
 | R-4 | 拡張ペリフェラル: PIO x3 (新命令)、DMA 16ch、FPU、HSTX、GPIOC/DCP/RCP 完全実装 | R-2 | R-5 |
 | R-5 | セキュリティ: TrustZone、MPU、OTP、ブート ROM | R-2 | |
 | S-4 | CpuState schema リファクタ (Encoding 検証の self-consistency 強化) + RP2040/RP2350 の全 CPU 命令網羅、既存 TOML fixture の半自動移行 | S-2 | S-6 |
-| S-5 | AVR 全命令 + `soc/atmega328p/tests/cpu_pbt.rs` (819 行、11 モジュール) の Layer 1 IR 移植・削除。**Layer 2 (S-3) が prerequisite**: cpu_pbt.rs にはクロス命令 sequence test (BST→BLD round-trip、BSET→BCLR sequence 等) が含まれ、これらは単一命令 spec runner で表現できないため Layer 2 firmware integration test (assertion DSL) への移行が必要 | S-2, S-3, AVR-2 | S-6 |
+| S-5 | (a) AVR 全命令の Layer 1 IR 移植は完了 (84 specs が ATmega328P の全 83 DecodedInsn variants を網羅、isa_spec_runner.rs で実走)。(b) 残: cpu_pbt.rs の 22 sequence tests (PUSH/POP round-trip、STS/LDS round-trip、BST↔BLD via T flag、ADIW/SBIW round-trip、ポインタ post-inc/pre-dec 観測、RET/IJMP/ICALL flow、LPM bare R0、SUBI≡SUB cross-spec 等価性) を S-3 Layer 2 assertion DSL 経由の firmware integration test に移行。decoder robustness 群 (16-bit panic-free + word-count consistency) は単一命令 IR に収まらない構造特性なので cpu_pbt.rs に残置。50b8a13 で 819→459 行に縮減済み | S-2, S-3, AVR-2 | S-6 |
 | S-6 | 整理、spec validator 強化、doc 抽出 (HTML/Markdown)、開発者 guide。Coq/Lean/Sail exporter は scope 外 (Phase Formal で将来検討) | S-4, S-5 | |
 
 ### 14.5 Phase G サブフェーズ
