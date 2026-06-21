@@ -5,9 +5,10 @@
 //! See DESIGN.md §10.9.
 //!
 //! Phase R-2 vertical slice: single-core ARM execution over the real bus
-//! (rp-common `SimpleBus`), SIO GPIO, IO_BANK0 FUNCSEL resolution, and
-//! UART0/1 routing — enough to run LED-blink / UART firmware. NVIC,
-//! TIMER, DMA, PIO and the RISC-V core arrive in later R-steps.
+//! (rp-common `SimpleBus`), SIO GPIO, IO_BANK0 FUNCSEL resolution,
+//! UART0/1 routing, and TIMER0/1 (without NVIC routing) — enough to run
+//! LED-blink / UART firmware. NVIC, DMA, PIO and the RISC-V core arrive
+//! in later R-steps; TIMER IRQ wiring lands in R-2-B alongside NVIC.
 
 use essiun_core::bus::{BusAccessor, BusError};
 use essiun_core::time::Tick;
@@ -19,6 +20,7 @@ use essiun_rp_common::write_kind::WriteKind;
 
 use crate::cpu::execute::execute_one;
 use crate::sio::{Sio, SioWriteEffect};
+use crate::timer::{TIMER_SIZE, TIMER0_BASE, TIMER1_BASE, Timer};
 use crate::uart::{UART0_BASE, UART1_BASE, Uart};
 
 /// RP2350 memory-region geometry (datasheet §2.2).
@@ -90,6 +92,8 @@ pub struct Rp2350System {
     pub io_bank0: IoBank0,
     pub uart0: Uart,
     pub uart1: Uart,
+    pub timer0: Timer,
+    pub timer1: Timer,
     /// GPIO0-31 state after FUNCSEL resolution (what the pads drive).
     pub resolved_gpio: GpioState,
     /// GPIO32-47 state after FUNCSEL resolution (hi bank pads).
@@ -124,6 +128,8 @@ impl Rp2350System {
             io_bank0: IoBank0::new(IO_BANK0_BASE, GPIO_COUNT),
             uart0: Uart::new(),
             uart1: Uart::new(),
+            timer0: Timer::new(),
+            timer1: Timer::new(),
             resolved_gpio: GpioState::new(),
             resolved_gpio_hi: GpioState::new(),
             gpio_dirty: false,
@@ -188,6 +194,9 @@ impl Rp2350System {
                 io_bank0: &mut self.io_bank0,
                 uart0: &mut self.uart0,
                 uart1: &mut self.uart1,
+                timer0: &mut self.timer0,
+                timer1: &mut self.timer1,
+                tick: self.current_tick,
                 core_id: 0,
                 gpio_dirty: &mut gpio_dirty,
             };
@@ -206,6 +215,14 @@ impl Rp2350System {
         if self.gpio_dirty {
             self.resolve_gpio();
             self.gpio_dirty = false;
+        }
+        // Timer step: alarm match checks. NVIC routing is deferred to R-2-B,
+        // so the returned fired-bitmask is intentionally dropped for now.
+        if self.timer0.has_armed_alarms() {
+            let _ = self.timer0.step(self.current_tick);
+        }
+        if self.timer1.has_armed_alarms() {
+            let _ = self.timer1.step(self.current_tick);
         }
         true
     }
@@ -321,6 +338,12 @@ enum MmioRegion {
         offset: u32,
         write_kind: WriteKind,
     },
+    /// TIMER0/TIMER1.
+    Timer {
+        index: usize,
+        offset: u32,
+        write_kind: WriteKind,
+    },
     /// Anything else: alias-stripped address for the IO_BANK0 scan.
     Other { addr: u32, write_kind: WriteKind },
 }
@@ -364,6 +387,20 @@ fn decode_mmio(address: u32) -> MmioRegion {
             write_kind,
         };
     }
+    if (TIMER0_BASE..TIMER0_BASE + TIMER_SIZE).contains(&addr) {
+        return MmioRegion::Timer {
+            index: 0,
+            offset: addr - TIMER0_BASE,
+            write_kind,
+        };
+    }
+    if (TIMER1_BASE..TIMER1_BASE + TIMER_SIZE).contains(&addr) {
+        return MmioRegion::Timer {
+            index: 1,
+            offset: addr - TIMER1_BASE,
+            write_kind,
+        };
+    }
     MmioRegion::Other { addr, write_kind }
 }
 
@@ -375,6 +412,9 @@ struct SystemBus<'a> {
     io_bank0: &'a mut IoBank0,
     uart0: &'a mut Uart,
     uart1: &'a mut Uart,
+    timer0: &'a mut Timer,
+    timer1: &'a mut Timer,
+    tick: Tick,
     core_id: u32,
     gpio_dirty: &'a mut bool,
 }
@@ -396,6 +436,14 @@ impl<'a> SystemBus<'a> {
                 } else {
                     Some(uart.read(offset))
                 }
+            }
+            MmioRegion::Timer { index, offset, .. } => {
+                let timer = if index == 0 {
+                    &mut self.timer0
+                } else {
+                    &mut self.timer1
+                };
+                Some(timer.read(self.tick, offset))
             }
             MmioRegion::Other { addr, .. } => {
                 if self.io_bank0.contains(addr) {
@@ -433,6 +481,24 @@ impl<'a> SystemBus<'a> {
                     write_kind.apply(uart.read(offset), value)
                 };
                 uart.write(offset, effective);
+                true
+            }
+            MmioRegion::Timer {
+                index,
+                offset,
+                write_kind,
+            } => {
+                let timer = if index == 0 {
+                    &mut self.timer0
+                } else {
+                    &mut self.timer1
+                };
+                let effective = if write_kind == WriteKind::Normal {
+                    value
+                } else {
+                    write_kind.apply(timer.read(self.tick, offset), value)
+                };
+                timer.write(self.tick, offset, effective);
                 true
             }
             MmioRegion::Other { addr, write_kind } => {
@@ -752,5 +818,75 @@ mod tests {
                 write_kind: WriteKind::Normal,
             }
         ));
+    }
+
+    #[test]
+    fn decode_timer_regions() {
+        // TIMER0 base.
+        assert!(matches!(
+            decode_mmio(0x400b_0028),
+            MmioRegion::Timer {
+                index: 0,
+                offset: 0x028,
+                write_kind: WriteKind::Normal,
+            }
+        ));
+        // TIMER1 base.
+        assert!(matches!(
+            decode_mmio(0x400b_8028),
+            MmioRegion::Timer {
+                index: 1,
+                offset: 0x028,
+                ..
+            }
+        ));
+        // APB SET alias (+0x2000) on TIMER0 INTE.
+        assert!(matches!(
+            decode_mmio(0x400b_2038),
+            MmioRegion::Timer {
+                index: 0,
+                offset: 0x038,
+                write_kind: WriteKind::Set,
+            }
+        ));
+    }
+
+    #[test]
+    fn system_bus_routes_timer0_reads_and_writes() {
+        let mut sys = Rp2350System::new();
+        let mut dirty = false;
+        let mut sb = SystemBus {
+            bus: &mut sys.bus,
+            sio: &mut sys.sio,
+            io_bank0: &mut sys.io_bank0,
+            uart0: &mut sys.uart0,
+            uart1: &mut sys.uart1,
+            timer0: &mut sys.timer0,
+            timer1: &mut sys.timer1,
+            tick: Tick(0),
+            core_id: 0,
+            gpio_dirty: &mut dirty,
+        };
+        // Write ALARM0 at TIMER0 base + 0x10, then read it back through INTE/ARMED.
+        sb.write32(&(), 0x400b_0010, 1234).unwrap();
+        let armed = sb.read32(&(), 0x400b_0020).unwrap();
+        assert_eq!(armed & 0x0F, 0x01, "TIMER0 ALARM0 should be armed");
+        // Independent: TIMER1 ARMED must still be 0.
+        let armed1 = sb.read32(&(), 0x400b_8020).unwrap();
+        assert_eq!(armed1 & 0x0F, 0x00);
+    }
+
+    #[test]
+    fn timer0_and_timer1_are_independent() {
+        let mut sys = Rp2350System::new();
+        sys.timer0.write(Tick(0), 0x10, 100); // arm TIMER0 alarm0
+        assert!(sys.timer0.has_armed_alarms());
+        assert!(!sys.timer1.has_armed_alarms());
+        sys.timer1.write(Tick(0), 0x14, 200); // arm TIMER1 alarm1
+        assert!(sys.timer1.has_armed_alarms());
+        // Disarming TIMER0 must not affect TIMER1.
+        sys.timer0.write(Tick(0), 0x20, 0x01);
+        assert!(!sys.timer0.has_armed_alarms());
+        assert!(sys.timer1.has_armed_alarms());
     }
 }

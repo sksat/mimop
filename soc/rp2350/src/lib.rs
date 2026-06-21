@@ -8,4 +8,5 @@ pub mod isa_spec;
 pub mod sio;
 pub mod snapshot;
 pub mod system;
+pub mod timer;
 pub mod uart;
