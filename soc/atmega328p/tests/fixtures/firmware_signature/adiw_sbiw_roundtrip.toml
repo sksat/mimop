@@ -1,0 +1,42 @@
+# Phase S-5 (b) AVR firmware fixture: adiw_sbiw_roundtrip.
+#
+# Replaces `cpu_pbt::wide_arith_sequences::adiw_sbiw_roundtrip`. The
+# firmware (tests/firmware/adiw_sbiw_roundtrip.S) initialises SP to
+# 0x08FF, then drives two ADIW/SBIW round-trips:
+#
+#   * Case A: r25:r24 = 0xBEEF, K = 0x2A. ADIW carries the +1 into the
+#     high byte (0xEF+0x2A = 0x119 → low=0x19, hi+=1), SBIW borrows it
+#     back. Validates the canonical r25:r24 path the proptest hit.
+#   * Case B: r31:r30 (Z) = 0x12F0, K = 0x20. Confirms the same
+#     round-trip property on a non-r25:r24 destination pair, exercising
+#     the d∈{24,26,28,30} encoding axis the proptest never covered.
+#
+# What this composition verifies that single-instruction specs do not:
+#   * ADIW followed by SBIW with the same K is the identity on the
+#     destination pair, across pairs and across inter-byte carry/borrow.
+firmware = "adiw_sbiw_roundtrip"
+board = "arduino-uno"
+# Init SP: 4 instructions. Case A: 4 instructions. Case B: 4 instructions.
+# Then `end: rjmp end` spins — extra steps make the post-init state
+# observation unambiguous.
+run_steps = 20
+
+[[assertion]]
+name = "Case A: r24 restored after ADIW/SBIW"
+expr = "r24 == 0xEF"
+
+[[assertion]]
+name = "Case A: r25 restored after ADIW/SBIW"
+expr = "r25 == 0xBE"
+
+[[assertion]]
+name = "Case B: r30 restored after ADIW/SBIW on Z pair"
+expr = "r30 == 0xF0"
+
+[[assertion]]
+name = "Case B: r31 restored after ADIW/SBIW on Z pair"
+expr = "r31 == 0x12"
+
+[[assertion]]
+name = "SP untouched by wide arith"
+expr = "sp == 0x08FF"

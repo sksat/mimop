@@ -261,3 +261,13 @@ fn fixture_bst_bld_roundtrip() {
 fn fixture_bset_bclr_roundtrip() {
     run_fixture("bset_bclr_roundtrip");
 }
+/// Replaces `cpu_pbt::wide_arith_sequences::adiw_sbiw_roundtrip`. The
+/// firmware drives two representative round-trips: r25:r24 with K=0x2A
+/// (canonical pair, exercises inter-byte carry/borrow) and r31:r30 with
+/// K=0x20 (covers the d∈{24,26,28,30} encoding axis the proptest never
+/// hit). Both pairs must end bit-identical to their initial value, with
+/// SP untouched.
+#[test]
+fn fixture_adiw_sbiw_roundtrip() {
+    run_fixture("adiw_sbiw_roundtrip");
+}
