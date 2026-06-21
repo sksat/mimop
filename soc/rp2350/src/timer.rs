@@ -15,12 +15,19 @@
 //! - TIMERAWL (0x28) — Read low half without latching
 //! - DBGPAUSE (0x2C) — Pause counter when CPU is in debug halt (stubbed)
 //! - PAUSE    (0x30) — Pause counter (stubbed: not modeled in R-2)
-//! - INTR     (0x34) — Raw interrupt status (write-1-to-clear)
-//! - INTE     (0x38) — Interrupt enable
-//! - INTF     (0x3C) — Interrupt force
-//! - INTS     (0x40) — Masked interrupt status (read-only)
-//! - LOCKED   (0x44) — RP2350-only: latch lock (writing 1 latches)
-//! - SOURCE   (0x48) — RP2350-only: tick source select (0 = TICK reference)
+//! - LOCKED   (0x34) — RP2350-only: latch lock (writing 1 latches)
+//! - SOURCE   (0x38) — RP2350-only: tick source select (0 = TICK reference)
+//! - INTR     (0x3C) — Raw interrupt status (write-1-to-clear)
+//! - INTE     (0x40) — Interrupt enable
+//! - INTF     (0x44) — Interrupt force
+//! - INTS     (0x48) — Masked interrupt status (read-only)
+//!
+//! Register offset note: on RP2350 the two new control registers LOCKED and
+//! SOURCE were inserted *before* the interrupt block, shifting INTR/INTE/INTF/
+//! INTS by +8 bytes relative to the RP2040 layout. Verified against the
+//! official pico-sdk header
+//! `pico-sdk/src/rp2350/hardware_regs/include/hardware/regs/timer.h`.
+//! See the `register_offsets_match_rp2350_datasheet` regression test below.
 //!
 //! IRQ wiring (NVIC) is deferred to phase R-2-B. For now the peripheral
 //! reports fired alarms as a bitmask and exposes INTS for inspection.
@@ -39,6 +46,27 @@ pub const TIMER_SIZE: u32 = 0x4000;
 /// ticks at 1 MHz; we just need the integer divisor to be exact.
 const SYS_CLK_HZ: u64 = 150_000_000;
 const TICKS_PER_US: u64 = SYS_CLK_HZ / 1_000_000;
+
+// Register offsets (per RP2350 pico-sdk hardware_regs/timer.h).
+// Kept as private consts so the match arms and the regression test share
+// one source of truth.
+pub(crate) const REG_TIMEHW: u32 = 0x00;
+pub(crate) const REG_TIMELW: u32 = 0x04;
+pub(crate) const REG_TIMEHR: u32 = 0x08;
+pub(crate) const REG_TIMELR: u32 = 0x0C;
+pub(crate) const REG_ALARM0: u32 = 0x10;
+pub(crate) const REG_ALARM3: u32 = 0x1C;
+pub(crate) const REG_ARMED: u32 = 0x20;
+pub(crate) const REG_TIMERAWH: u32 = 0x24;
+pub(crate) const REG_TIMERAWL: u32 = 0x28;
+pub(crate) const REG_DBGPAUSE: u32 = 0x2C;
+pub(crate) const REG_PAUSE: u32 = 0x30;
+pub(crate) const REG_LOCKED: u32 = 0x34;
+pub(crate) const REG_SOURCE: u32 = 0x38;
+pub(crate) const REG_INTR: u32 = 0x3C;
+pub(crate) const REG_INTE: u32 = 0x40;
+pub(crate) const REG_INTF: u32 = 0x44;
+pub(crate) const REG_INTS: u32 = 0x48;
 
 /// Single TIMER instance. RP2350 has two of these (TIMER0/TIMER1) and they
 /// are entirely independent: distinct counter offsets, alarms, interrupts.
@@ -86,21 +114,21 @@ impl Timer {
     /// rather than the (possibly stale) latched value.
     pub fn debug_read(&self, tick: Tick, offset: u32) -> u32 {
         match offset {
-            0x08 => (self.current_us(tick) >> 32) as u32,
-            0x0C => self.current_us(tick) as u32,
-            0x24 => (self.current_us(tick) >> 32) as u32,
-            0x28 => self.current_us(tick) as u32,
-            0x10..=0x1C if (offset & 3) == 0 => {
-                let idx = ((offset - 0x10) / 4) as usize;
+            REG_TIMEHR => (self.current_us(tick) >> 32) as u32,
+            REG_TIMELR => self.current_us(tick) as u32,
+            REG_TIMERAWH => (self.current_us(tick) >> 32) as u32,
+            REG_TIMERAWL => self.current_us(tick) as u32,
+            REG_ALARM0..=REG_ALARM3 if (offset & 3) == 0 => {
+                let idx = ((offset - REG_ALARM0) / 4) as usize;
                 self.alarm[idx]
             }
-            0x20 => self.armed as u32,
-            0x34 => self.raw_ints as u32,
-            0x38 => self.inte as u32,
-            0x3C => self.intf as u32,
-            0x40 => ((self.raw_ints | self.intf) & self.inte) as u32,
-            0x44 => self.locked as u32,
-            0x48 => self.source,
+            REG_ARMED => self.armed as u32,
+            REG_LOCKED => self.locked as u32,
+            REG_SOURCE => self.source,
+            REG_INTR => self.raw_ints as u32,
+            REG_INTE => self.inte as u32,
+            REG_INTF => self.intf as u32,
+            REG_INTS => ((self.raw_ints | self.intf) & self.inte) as u32,
             _ => 0,
         }
     }
@@ -108,30 +136,30 @@ impl Timer {
     /// Read a TIMER register. `offset` is relative to the per-instance base.
     pub fn read(&mut self, tick: Tick, offset: u32) -> u32 {
         match offset {
-            0x08 => {
+            REG_TIMEHR => {
                 // TIMEHR: latched high (populated by the prior TIMELR read).
                 self.latched_high
             }
-            0x0C => {
+            REG_TIMELR => {
                 // TIMELR: read low half and latch high half into TIMEHR for
                 // the next read.
                 let us = self.current_us(tick);
                 self.latched_high = (us >> 32) as u32;
                 us as u32
             }
-            0x24 => (self.current_us(tick) >> 32) as u32,
-            0x28 => self.current_us(tick) as u32,
-            0x10..=0x1C if (offset & 3) == 0 => {
-                let idx = ((offset - 0x10) / 4) as usize;
+            REG_TIMERAWH => (self.current_us(tick) >> 32) as u32,
+            REG_TIMERAWL => self.current_us(tick) as u32,
+            REG_ALARM0..=REG_ALARM3 if (offset & 3) == 0 => {
+                let idx = ((offset - REG_ALARM0) / 4) as usize;
                 self.alarm[idx]
             }
-            0x20 => self.armed as u32,
-            0x34 => self.raw_ints as u32,
-            0x38 => self.inte as u32,
-            0x3C => self.intf as u32,
-            0x40 => ((self.raw_ints | self.intf) & self.inte) as u32,
-            0x44 => self.locked as u32,
-            0x48 => self.source,
+            REG_ARMED => self.armed as u32,
+            REG_LOCKED => self.locked as u32,
+            REG_SOURCE => self.source,
+            REG_INTR => self.raw_ints as u32,
+            REG_INTE => self.inte as u32,
+            REG_INTF => self.intf as u32,
+            REG_INTS => ((self.raw_ints | self.intf) & self.inte) as u32,
             _ => 0,
         }
     }
@@ -139,7 +167,7 @@ impl Timer {
     /// Write a TIMER register. `offset` is relative to the per-instance base.
     pub fn write(&mut self, tick: Tick, offset: u32, value: u32) {
         match offset {
-            0x00 => {
+            REG_TIMEHW => {
                 // TIMEHW: write high half of the offset. LOCKED gates writes.
                 if self.locked {
                     return;
@@ -148,7 +176,7 @@ impl Timer {
                 let new_time = ((value as u64) << 32) | (current_low as u64);
                 self.offset = new_time as i64 - Self::tick_to_us(tick) as i64;
             }
-            0x04 => {
+            REG_TIMELW => {
                 // TIMELW: write low half (using the prior TIMEHW).
                 if self.locked {
                     return;
@@ -157,39 +185,43 @@ impl Timer {
                 let new_time = ((current_high as u64) << 32) | (value as u64);
                 self.offset = new_time as i64 - Self::tick_to_us(tick) as i64;
             }
-            0x10..=0x1C if (offset & 3) == 0 => {
-                let idx = ((offset - 0x10) / 4) as usize;
+            REG_ALARM0..=REG_ALARM3 if (offset & 3) == 0 => {
+                let idx = ((offset - REG_ALARM0) / 4) as usize;
                 self.alarm[idx] = value;
                 self.armed |= 1 << idx;
                 // Arming clears any stale raw interrupt for the same alarm.
                 self.raw_ints &= !(1 << idx);
             }
-            0x20 => {
+            REG_ARMED => {
                 // ARMED: write-1-to-disarm.
                 self.armed &= !(value as u8 & 0x0F);
             }
-            0x2C | 0x30 => {
+            REG_DBGPAUSE | REG_PAUSE => {
                 // DBGPAUSE / PAUSE: not modeled in R-2 (deterministic virtual
                 // time has no debug halt yet, and PAUSE is mostly cosmetic).
             }
-            0x34 => {
-                // INTR: write-1-to-clear.
-                self.raw_ints &= !(value as u8 & 0x0F);
-            }
-            0x38 => self.inte = value as u8 & 0x0F,
-            0x3C => self.intf = value as u8 & 0x0F,
-            // 0x40 INTS is read-only.
-            0x44 => {
+            REG_LOCKED => {
                 // LOCKED: once set, it stays set until reset. Writing 0 is a no-op.
+                // Per pico-sdk timer.h this register's stated effect is "disables
+                // write access to timer"; we currently gate TIMEHW/TIMELW only.
+                // Tightening to all writes is a known limitation (see DESIGN.md
+                // §10.9 / phase R-2-B).
                 if value & 1 != 0 {
                     self.locked = true;
                 }
             }
-            0x48 => {
+            REG_SOURCE => {
                 // SOURCE: low bit only on real silicon. Inert in our model
                 // but kept for register round-trip.
                 self.source = value & 1;
             }
+            REG_INTR => {
+                // INTR: write-1-to-clear.
+                self.raw_ints &= !(value as u8 & 0x0F);
+            }
+            REG_INTE => self.inte = value as u8 & 0x0F,
+            REG_INTF => self.intf = value as u8 & 0x0F,
+            // REG_INTS is read-only.
             _ => {}
         }
     }
@@ -266,11 +298,11 @@ mod tests {
     fn initial_state_is_zero() {
         let mut t = Timer::new();
         let tick = Tick(0);
-        assert_eq!(t.read(tick, 0x0C), 0);
-        assert_eq!(t.read(tick, 0x08), 0);
-        assert_eq!(t.read(tick, 0x20), 0);
-        assert_eq!(t.read(tick, 0x38), 0);
-        assert_eq!(t.read(tick, 0x40), 0);
+        assert_eq!(t.read(tick, REG_TIMELR), 0);
+        assert_eq!(t.read(tick, REG_TIMEHR), 0);
+        assert_eq!(t.read(tick, REG_ARMED), 0);
+        assert_eq!(t.read(tick, REG_INTE), 0);
+        assert_eq!(t.read(tick, REG_INTS), 0);
         assert!(!t.has_armed_alarms());
         assert!(!t.has_irq_enabled());
     }
@@ -278,16 +310,16 @@ mod tests {
     #[test]
     fn counter_advances_with_tick() {
         let mut t = Timer::new();
-        assert_eq!(t.read(tick_at_us(1_000), 0x28), 1_000);
-        assert_eq!(t.read(tick_at_us(1_234_567), 0x28), 1_234_567);
+        assert_eq!(t.read(tick_at_us(1_000), REG_TIMERAWL), 1_000);
+        assert_eq!(t.read(tick_at_us(1_234_567), REG_TIMERAWL), 1_234_567);
     }
 
     #[test]
     fn timehr_latches_on_timelr_read() {
         let mut t = Timer::new();
         let tick = tick_at_us(0x1_0000_0042);
-        let low = t.read(tick, 0x0C);
-        let high = t.read(tick, 0x08);
+        let low = t.read(tick, REG_TIMELR);
+        let high = t.read(tick, REG_TIMEHR);
         assert_eq!(low, 0x0000_0042);
         assert_eq!(high, 0x0000_0001);
     }
@@ -296,136 +328,136 @@ mod tests {
     fn timerawh_does_not_latch() {
         let mut t = Timer::new();
         // Prime latched_high with a known stale value.
-        let _ = t.read(tick_at_us(0x1_0000_0000), 0x0C);
+        let _ = t.read(tick_at_us(0x1_0000_0000), REG_TIMELR);
         // Raw read at a different time must not affect TIMEHR.
-        let _ = t.read(tick_at_us(0x2_0000_0000), 0x24);
-        assert_eq!(t.read(tick_at_us(0x2_0000_0000), 0x08), 0x0000_0001);
+        let _ = t.read(tick_at_us(0x2_0000_0000), REG_TIMERAWH);
+        assert_eq!(t.read(tick_at_us(0x2_0000_0000), REG_TIMEHR), 0x0000_0001);
     }
 
     #[test]
     fn writing_alarm_arms_and_clears_raw_int() {
         let mut t = Timer::new();
         // Pre-load raw_ints[0] via a fire-then-rearm sequence.
-        t.write(Tick(0), 0x10, 100);
-        t.write(Tick(0), 0x38, 1);
+        t.write(Tick(0), REG_ALARM0, 100);
+        t.write(Tick(0), REG_INTE, 1);
         t.step(tick_at_us(100));
-        assert_eq!(t.read(Tick(0), 0x34) & 1, 1);
+        assert_eq!(t.read(Tick(0), REG_INTR) & 1, 1);
 
         // Re-arm — raw bit should clear, ARMED should re-set.
-        t.write(tick_at_us(100), 0x10, 200);
-        assert_eq!(t.read(Tick(0), 0x34) & 1, 0);
-        assert_eq!(t.read(Tick(0), 0x20) & 1, 1);
+        t.write(tick_at_us(100), REG_ALARM0, 200);
+        assert_eq!(t.read(Tick(0), REG_INTR) & 1, 0);
+        assert_eq!(t.read(Tick(0), REG_ARMED) & 1, 1);
     }
 
     #[test]
     fn alarm_fires_when_due() {
         let mut t = Timer::new();
-        t.write(Tick(0), 0x10, 100);
-        t.write(Tick(0), 0x38, 1);
+        t.write(Tick(0), REG_ALARM0, 100);
+        t.write(Tick(0), REG_INTE, 1);
 
         // Not yet.
         assert_eq!(t.step(tick_at_us(99)), 0);
-        assert_eq!(t.read(Tick(0), 0x20) & 1, 1);
+        assert_eq!(t.read(Tick(0), REG_ARMED) & 1, 1);
 
         // Fires.
         assert_eq!(t.step(tick_at_us(100)), 1);
-        assert_eq!(t.read(Tick(0), 0x20) & 1, 0);
-        assert_eq!(t.read(Tick(0), 0x34) & 1, 1);
-        assert_eq!(t.read(Tick(0), 0x40) & 1, 1);
+        assert_eq!(t.read(Tick(0), REG_ARMED) & 1, 0);
+        assert_eq!(t.read(Tick(0), REG_INTR) & 1, 1);
+        assert_eq!(t.read(Tick(0), REG_INTS) & 1, 1);
     }
 
     #[test]
     fn alarm_fire_without_inte_does_not_report_irq() {
         let mut t = Timer::new();
-        t.write(Tick(0), 0x10, 100);
+        t.write(Tick(0), REG_ALARM0, 100);
         // INTE remains 0 — fired bitmask must be empty even though raw_ints sets.
         assert_eq!(t.step(tick_at_us(100)), 0);
-        assert_eq!(t.read(Tick(0), 0x34) & 1, 1);
-        assert_eq!(t.read(Tick(0), 0x40) & 1, 0);
+        assert_eq!(t.read(Tick(0), REG_INTR) & 1, 1);
+        assert_eq!(t.read(Tick(0), REG_INTS) & 1, 0);
     }
 
     #[test]
     fn intf_forces_ints() {
         let mut t = Timer::new();
-        t.write(Tick(0), 0x38, 0x02); // INTE alarm1
-        t.write(Tick(0), 0x3C, 0x02); // INTF alarm1
-        assert_eq!(t.read(Tick(0), 0x40) & 0x02, 0x02);
+        t.write(Tick(0), REG_INTE, 0x02); // INTE alarm1
+        t.write(Tick(0), REG_INTF, 0x02); // INTF alarm1
+        assert_eq!(t.read(Tick(0), REG_INTS) & 0x02, 0x02);
         // Without INTE, INTF alone must not show through INTS.
-        t.write(Tick(0), 0x38, 0x00);
-        assert_eq!(t.read(Tick(0), 0x40) & 0x02, 0);
+        t.write(Tick(0), REG_INTE, 0x00);
+        assert_eq!(t.read(Tick(0), REG_INTS) & 0x02, 0);
     }
 
     #[test]
     fn intr_write_1_to_clear() {
         let mut t = Timer::new();
-        t.write(Tick(0), 0x10, 100);
-        t.write(Tick(0), 0x38, 0x0F);
+        t.write(Tick(0), REG_ALARM0, 100);
+        t.write(Tick(0), REG_INTE, 0x0F);
         t.step(tick_at_us(100));
-        assert_eq!(t.read(Tick(0), 0x34) & 1, 1);
+        assert_eq!(t.read(Tick(0), REG_INTR) & 1, 1);
 
         // Writing 0 to a bit must not clear it.
-        t.write(Tick(0), 0x34, 0x0E);
-        assert_eq!(t.read(Tick(0), 0x34) & 1, 1);
+        t.write(Tick(0), REG_INTR, 0x0E);
+        assert_eq!(t.read(Tick(0), REG_INTR) & 1, 1);
 
         // W1C.
-        t.write(Tick(0), 0x34, 0x01);
-        assert_eq!(t.read(Tick(0), 0x34) & 1, 0);
+        t.write(Tick(0), REG_INTR, 0x01);
+        assert_eq!(t.read(Tick(0), REG_INTR) & 1, 0);
     }
 
     #[test]
     fn manual_disarm_via_armed_w1c() {
         let mut t = Timer::new();
-        t.write(Tick(0), 0x10, 100);
+        t.write(Tick(0), REG_ALARM0, 100);
         t.write(Tick(0), 0x14, 200);
-        assert_eq!(t.read(Tick(0), 0x20) & 0x03, 0x03);
-        t.write(Tick(0), 0x20, 0x01); // disarm alarm0 only
-        assert_eq!(t.read(Tick(0), 0x20) & 0x03, 0x02);
+        assert_eq!(t.read(Tick(0), REG_ARMED) & 0x03, 0x03);
+        t.write(Tick(0), REG_ARMED, 0x01); // disarm alarm0 only
+        assert_eq!(t.read(Tick(0), REG_ARMED) & 0x03, 0x02);
     }
 
     #[test]
     fn timehw_offsets_counter() {
         let mut t = Timer::new();
         // Jump counter forward to 1,000,000us.
-        t.write(Tick(0), 0x00, 0); // high = 0
-        t.write(Tick(0), 0x04, 1_000_000); // low = 1M
-        assert_eq!(t.read(Tick(0), 0x28), 1_000_000);
+        t.write(Tick(0), REG_TIMEHW, 0); // high = 0
+        t.write(Tick(0), REG_TIMELW, 1_000_000); // low = 1M
+        assert_eq!(t.read(Tick(0), REG_TIMERAWL), 1_000_000);
         // Time still advances from there.
-        assert_eq!(t.read(tick_at_us(50), 0x28), 1_000_050);
+        assert_eq!(t.read(tick_at_us(50), REG_TIMERAWL), 1_000_050);
     }
 
     #[test]
     fn locked_register_gates_time_writes() {
         let mut t = Timer::new();
-        assert_eq!(t.read(Tick(0), 0x44), 0);
-        t.write(Tick(0), 0x44, 1);
-        assert_eq!(t.read(Tick(0), 0x44), 1);
+        assert_eq!(t.read(Tick(0), REG_LOCKED), 0);
+        t.write(Tick(0), REG_LOCKED, 1);
+        assert_eq!(t.read(Tick(0), REG_LOCKED), 1);
 
         // Writes to TIMEHW/TIMELW are now dropped.
-        t.write(Tick(0), 0x00, 0xDEAD);
-        t.write(Tick(0), 0x04, 0xBEEF);
-        assert_eq!(t.read(Tick(0), 0x28), 0);
+        t.write(Tick(0), REG_TIMEHW, 0xDEAD);
+        t.write(Tick(0), REG_TIMELW, 0xBEEF);
+        assert_eq!(t.read(Tick(0), REG_TIMERAWL), 0);
 
         // Writing 0 to LOCKED must NOT clear it.
-        t.write(Tick(0), 0x44, 0);
-        assert_eq!(t.read(Tick(0), 0x44), 1);
+        t.write(Tick(0), REG_LOCKED, 0);
+        assert_eq!(t.read(Tick(0), REG_LOCKED), 1);
     }
 
     #[test]
     fn source_register_round_trips() {
         let mut t = Timer::new();
-        assert_eq!(t.read(Tick(0), 0x48), 0);
-        t.write(Tick(0), 0x48, 1);
-        assert_eq!(t.read(Tick(0), 0x48), 1);
+        assert_eq!(t.read(Tick(0), REG_SOURCE), 0);
+        t.write(Tick(0), REG_SOURCE, 1);
+        assert_eq!(t.read(Tick(0), REG_SOURCE), 1);
         // Only the low bit is wired.
-        t.write(Tick(0), 0x48, 0xFFFF_FFFE);
-        assert_eq!(t.read(Tick(0), 0x48), 0);
+        t.write(Tick(0), REG_SOURCE, 0xFFFF_FFFE);
+        assert_eq!(t.read(Tick(0), REG_SOURCE), 0);
     }
 
     #[test]
     fn next_due_returns_alarm_tick() {
         let mut t = Timer::new();
         let now = tick_at_us(50);
-        t.write(now, 0x10, 100);
+        t.write(now, REG_ALARM0, 100);
         assert_eq!(t.next_due(now), Some(tick_at_us(100)));
     }
 
@@ -433,7 +465,7 @@ mod tests {
     fn next_due_picks_earliest() {
         let mut t = Timer::new();
         let now = tick_at_us(50);
-        t.write(now, 0x10, 1_000);
+        t.write(now, REG_ALARM0, 1_000);
         t.write(now, 0x14, 200);
         t.write(now, 0x18, 500);
         assert_eq!(t.next_due(now), Some(tick_at_us(200)));
@@ -450,7 +482,7 @@ mod tests {
     fn next_due_returns_current_tick_when_past_due() {
         let mut t = Timer::new();
         // Set alarm at us=50 with current time = us=100.
-        t.write(Tick(0), 0x10, 50);
+        t.write(Tick(0), REG_ALARM0, 50);
         let now = tick_at_us(100);
         assert_eq!(t.next_due(now), Some(now));
     }
@@ -459,30 +491,67 @@ mod tests {
     fn debug_read_matches_read_without_side_effects() {
         let mut t = Timer::new();
         // Arm and partially-prime state.
-        t.write(Tick(0), 0x10, 100);
-        t.write(Tick(0), 0x38, 1);
+        t.write(Tick(0), REG_ALARM0, 100);
+        t.write(Tick(0), REG_INTE, 1);
         t.step(tick_at_us(100));
 
         let tick = tick_at_us(200);
-        let armed_d = t.debug_read(tick, 0x20);
-        let intr_d = t.debug_read(tick, 0x34);
-        let ints_d = t.debug_read(tick, 0x40);
+        let armed_d = t.debug_read(tick, REG_ARMED);
+        let intr_d = t.debug_read(tick, REG_INTR);
+        let ints_d = t.debug_read(tick, REG_INTS);
         // No side effects — calling again must produce the same values.
-        assert_eq!(t.debug_read(tick, 0x20), armed_d);
-        assert_eq!(t.debug_read(tick, 0x34), intr_d);
-        assert_eq!(t.debug_read(tick, 0x40), ints_d);
+        assert_eq!(t.debug_read(tick, REG_ARMED), armed_d);
+        assert_eq!(t.debug_read(tick, REG_INTR), intr_d);
+        assert_eq!(t.debug_read(tick, REG_INTS), ints_d);
         // debug_read of TIMELR must not change the latched high.
         let high_before = t.latched_high;
-        let _ = t.debug_read(tick_at_us(0x1_0000_0000), 0x0C);
+        let _ = t.debug_read(tick_at_us(0x1_0000_0000), REG_TIMELR);
         assert_eq!(t.latched_high, high_before);
     }
 
     #[test]
     fn dbgpause_and_pause_are_no_ops() {
         let mut t = Timer::new();
-        t.write(Tick(0), 0x2C, 0xFFFF_FFFF);
-        t.write(Tick(0), 0x30, 0xFFFF_FFFF);
+        t.write(Tick(0), REG_DBGPAUSE, 0xFFFF_FFFF);
+        t.write(Tick(0), REG_PAUSE, 0xFFFF_FFFF);
         // Counter must still advance.
-        assert_eq!(t.read(tick_at_us(123), 0x28), 123);
+        assert_eq!(t.read(tick_at_us(123), REG_TIMERAWL), 123);
+    }
+
+    /// Regression: pin RP2350 TIMER register offsets to the values declared in
+    /// the official pico-sdk header
+    /// `pico-sdk/src/rp2350/hardware_regs/include/hardware/regs/timer.h`.
+    ///
+    /// On RP2040 the interrupt block (INTR/INTE/INTF/INTS) sits at
+    /// 0x34/0x38/0x3C/0x40 with no LOCKED/SOURCE registers. On RP2350 two new
+    /// control registers — LOCKED and SOURCE — were inserted *before* the
+    /// interrupt block at 0x34/0x38, shifting INTR/INTE/INTF/INTS by +8 bytes
+    /// to 0x3C/0x40/0x44/0x48. A previous implementation accidentally kept
+    /// the RP2040 layout and appended LOCKED/SOURCE at 0x44/0x48, which was
+    /// silicon-incompatible. This test prevents that regression.
+    #[test]
+    fn register_offsets_match_rp2350_datasheet() {
+        // The full RP2350 TIMER block layout (datasheet §12.8 / pico-sdk
+        // hardware/regs/timer.h):
+        assert_eq!(REG_TIMEHW, 0x00);
+        assert_eq!(REG_TIMELW, 0x04);
+        assert_eq!(REG_TIMEHR, 0x08);
+        assert_eq!(REG_TIMELR, 0x0C);
+        assert_eq!(REG_ALARM0, 0x10);
+        assert_eq!(REG_ALARM3, 0x1C);
+        assert_eq!(REG_ARMED, 0x20);
+        assert_eq!(REG_TIMERAWH, 0x24);
+        assert_eq!(REG_TIMERAWL, 0x28);
+        assert_eq!(REG_DBGPAUSE, 0x2C);
+        assert_eq!(REG_PAUSE, 0x30);
+        // RP2350-specific control registers (NOT present on RP2040), inserted
+        // before the interrupt block:
+        assert_eq!(REG_LOCKED, 0x34);
+        assert_eq!(REG_SOURCE, 0x38);
+        // Interrupt block — shifted by +8 vs RP2040:
+        assert_eq!(REG_INTR, 0x3C);
+        assert_eq!(REG_INTE, 0x40);
+        assert_eq!(REG_INTF, 0x44);
+        assert_eq!(REG_INTS, 0x48);
     }
 }
