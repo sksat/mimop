@@ -705,6 +705,9 @@ mod tests {
             io_bank0: &mut sys.io_bank0,
             uart0: &mut sys.uart0,
             uart1: &mut sys.uart1,
+            timer0: &mut sys.timer0,
+            timer1: &mut sys.timer1,
+            tick: sys.current_tick,
             core_id: 0,
             gpio_dirty: &mut gpio_dirty,
         };
