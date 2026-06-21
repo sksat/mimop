@@ -4664,3 +4664,202 @@ fn stall_counters_incremented() {
     assert_eq!(sys.profile.cpu_stalls, 1, "CPU1 should have 1 stall");
     assert_eq!(sys.profile.dma_stalls, 1, "DMA should have 1 stall");
 }
+
+// === Phase F-3: exception entry bank contention ===
+//
+// When both cores take an IRQ on the same tick and their stack pointers
+// point into overlapping SRAM banks, the 8-word exception frame writes
+// from one core would otherwise be silently corrupted by the other. The
+// settle-phase pre-check defers CPU1's exception entry to the next tick
+// while CPU0 stacks; this matches the regular CPU1-loses-arbitration
+// behavior already verified by `cpu1_stalled_on_sram_bank_contention`.
+
+/// Helper: place an instruction sequence at `pc` in the bus's SRAM without
+/// touching core register state. Returns nothing — callers set PC/SP/regs.
+fn load_instr_only(sys: &mut Rp2040System, pc: u32, instructions: &[u16]) {
+    for (i, &hw) in instructions.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(pc + (i as u32) * 2, &hw.to_le_bytes());
+    }
+}
+
+/// Both cores take an IRQ the same tick with SPs in striped SRAM (banks 0-3).
+/// CPU0's stacking should complete; CPU1's exception entry should defer.
+/// Next tick, CPU1's exception entry should succeed.
+#[test]
+fn dual_exception_entry_bank_contention_defers_cpu1() {
+    let mut sys = Rp2040System::new();
+
+    // Both cores: B . (spin) — exception entry triggers from pending IRQ.
+    let core0_pc = 0x20000000u32;
+    load_instr_only(&mut sys, core0_pc, &[0xE7FE]);
+    sys.core0.cpu.pc = core0_pc;
+    // SP in striped SRAM (bank addresses cover all 4 striped banks).
+    sys.core0.cpu.sp_main = 0x20002000;
+
+    let core1_pc = 0x20001000u32;
+    load_instr_only(&mut sys, core1_pc, &[0xE7FE]);
+    // SP also in striped SRAM, will land in the same banks as core 0's frame.
+    sys.launch_core1(core1_pc, 0x20003000, 0x10000000);
+
+    // Place IRQ0 handlers (Thumb bit set) in both vector tables. VTOR is the
+    // first 4 bytes of SRAM by convention here; we put a small per-core VTOR.
+    // Core 0 VTOR at 0x20010000, Core 1 VTOR at 0x20011000.
+    let core0_vtor = 0x20010000u32;
+    let core1_vtor = 0x20011000u32;
+    // Handler addresses (just B . loops at distinct PCs)
+    let core0_handler = 0x20020000u32;
+    let core1_handler = 0x20021000u32;
+    load_instr_only(&mut sys, core0_handler, &[0xE7FE]);
+    load_instr_only(&mut sys, core1_handler, &[0xE7FE]);
+    // Vector slot 16 (IRQ0) is at offset 0x40.
+    sys.bus
+        .sram_mut()
+        .load(core0_vtor + 0x40, &(core0_handler | 1).to_le_bytes());
+    sys.bus
+        .sram_mut()
+        .load(core1_vtor + 0x40, &(core1_handler | 1).to_le_bytes());
+    sys.core0.nvic.write_reg(0xE000ED08, core0_vtor);
+    sys.core1.nvic.write_reg(0xE000ED08, core1_vtor);
+
+    // Enable + set IRQ 0 pending on both NVICs.
+    sys.core0.nvic.write_reg(0xE000E100, 1);
+    sys.core1.nvic.write_reg(0xE000E100, 1);
+    sys.core0.nvic.set_pending(0);
+    sys.core1.nvic.set_pending(0);
+
+    let core0_sp_before = sys.core0.cpu.sp();
+    let core1_sp_before = sys.core1.cpu.sp();
+    let core1_pc_before = sys.core1.cpu.pc;
+
+    // Tick 1: core 0 enters handler, core 1's entry is deferred (SP frames
+    // collide on every striped bank).
+    sys.step_one();
+    assert_not_halted(&sys, "dual_exception_entry_bank_contention_defers_cpu1");
+
+    assert_eq!(
+        sys.core0.cpu.pc, core0_handler,
+        "CPU0 should have entered IRQ0 handler"
+    );
+    assert_eq!(
+        sys.core0.cpu.sp(),
+        core0_sp_before - 32,
+        "CPU0 SP should be decremented by stack frame"
+    );
+
+    assert_eq!(
+        sys.core1.cpu.pc, core1_pc_before,
+        "CPU1 PC must not advance into handler this tick (deferred)"
+    );
+    assert_eq!(
+        sys.core1.cpu.sp(),
+        core1_sp_before,
+        "CPU1 SP must be unchanged (no partial stacking)"
+    );
+    // Pending bit is still set — the IRQ remains pending for retry.
+    assert_ne!(
+        sys.core1.nvic.read_reg(0xE000E200).unwrap() & 1,
+        0,
+        "CPU1 IRQ0 should still be pending"
+    );
+    assert!(
+        !sys.core1.nvic.is_active(0),
+        "CPU1 IRQ0 must not be active yet"
+    );
+
+    // Tick 2: CPU0 is now in its handler (no further IRQ entry attempt),
+    // CPU1 pre-check passes (no other master claims banks) → enters handler.
+    sys.step_one();
+    assert_not_halted(&sys, "dual_exception_entry_bank_contention_defers_cpu1");
+    assert_eq!(
+        sys.core1.cpu.pc, core1_handler,
+        "CPU1 should have entered IRQ0 handler on retry"
+    );
+    assert_eq!(
+        sys.core1.cpu.sp(),
+        core1_sp_before - 32,
+        "CPU1 SP should be decremented after successful stacking"
+    );
+}
+
+/// Both cores take an IRQ the same tick with SPs in different non-striped
+/// banks (SRAM4 vs SRAM5). The pre-check passes for both, so both enter
+/// their handlers on the same tick.
+#[test]
+fn dual_exception_entry_disjoint_banks_both_enter() {
+    let mut sys = Rp2040System::new();
+
+    let core0_pc = 0x20000000u32;
+    load_instr_only(&mut sys, core0_pc, &[0xE7FE]);
+    sys.core0.cpu.pc = core0_pc;
+    // SP in SRAM4 (single dedicated bank).
+    sys.core0.cpu.sp_main = 0x20041000; // top of SRAM4
+
+    let core1_pc = 0x20001000u32;
+    load_instr_only(&mut sys, core1_pc, &[0xE7FE]);
+    // SP in SRAM5 (different dedicated bank from SRAM4).
+    sys.launch_core1(core1_pc, 0x20042000, 0x10000000); // top of SRAM5
+
+    let core0_vtor = 0x20010000u32;
+    let core1_vtor = 0x20011000u32;
+    let core0_handler = 0x20020000u32;
+    let core1_handler = 0x20021000u32;
+    load_instr_only(&mut sys, core0_handler, &[0xE7FE]);
+    load_instr_only(&mut sys, core1_handler, &[0xE7FE]);
+    sys.bus
+        .sram_mut()
+        .load(core0_vtor + 0x40, &(core0_handler | 1).to_le_bytes());
+    sys.bus
+        .sram_mut()
+        .load(core1_vtor + 0x40, &(core1_handler | 1).to_le_bytes());
+    sys.core0.nvic.write_reg(0xE000ED08, core0_vtor);
+    sys.core1.nvic.write_reg(0xE000ED08, core1_vtor);
+
+    sys.core0.nvic.write_reg(0xE000E100, 1);
+    sys.core1.nvic.write_reg(0xE000E100, 1);
+    sys.core0.nvic.set_pending(0);
+    sys.core1.nvic.set_pending(0);
+
+    sys.step_one();
+    assert_not_halted(&sys, "dual_exception_entry_disjoint_banks_both_enter");
+
+    assert_eq!(
+        sys.core0.cpu.pc, core0_handler,
+        "CPU0 should have entered IRQ0 handler"
+    );
+    assert_eq!(
+        sys.core1.cpu.pc, core1_handler,
+        "CPU1 should have entered IRQ0 handler (no contention)"
+    );
+}
+
+/// CPU0 alone taking an IRQ with SP in striped SRAM still works (no other
+/// master, pre-check trivially passes). Regression guard for the case where
+/// the pre-check accidentally rejects single-core stacking.
+#[test]
+fn single_core_exception_entry_succeeds() {
+    let mut sys = Rp2040System::new();
+
+    let core0_pc = 0x20000000u32;
+    load_instr_only(&mut sys, core0_pc, &[0xE7FE]);
+    sys.core0.cpu.pc = core0_pc;
+    sys.core0.cpu.sp_main = 0x20002000; // striped SRAM
+
+    let vtor = 0x20010000u32;
+    let handler = 0x20020000u32;
+    load_instr_only(&mut sys, handler, &[0xE7FE]);
+    sys.bus
+        .sram_mut()
+        .load(vtor + 0x40, &(handler | 1).to_le_bytes());
+    sys.core0.nvic.write_reg(0xE000ED08, vtor);
+    sys.core0.nvic.write_reg(0xE000E100, 1);
+    sys.core0.nvic.set_pending(0);
+
+    let sp_before = sys.core0.cpu.sp();
+
+    sys.step_one();
+    assert_not_halted(&sys, "single_core_exception_entry_succeeds");
+    assert_eq!(sys.core0.cpu.pc, handler);
+    assert_eq!(sys.core0.cpu.sp(), sp_before - 32);
+}

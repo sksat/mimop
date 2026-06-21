@@ -185,8 +185,10 @@ pub struct ArbitratedBus {
     inner: SimpleBus,
     tracker: BankTracker,
     /// When false, SRAM write suppression is bypassed (all writes proceed).
-    /// Used during the post-step settle phase where exception_entry stacking
-    /// must not be subject to bank contention (deferred to Phase F-3).
+    /// Reserved for tooling that needs to force writes through (e.g. firmware
+    /// loaders that share the bus accessor). Phase F-3 stopped using this for
+    /// exception entry; stacking now participates in bank contention with a
+    /// pre-check + defer policy (see `system.rs::enter_pending_exception`).
     contention_enabled: bool,
 }
 
@@ -207,10 +209,33 @@ impl ArbitratedBus {
 
     /// Enable or disable SRAM write contention suppression.
     /// When disabled, all writes proceed without bank checking.
-    /// Used to bypass contention during the post-step settle phase
-    /// (exception_entry stacking). Phase F-3 will add proper handling.
+    /// Reserved for tooling/loaders that need to bypass the contention
+    /// model. Phase F-3 lifted the exception-entry workaround; stacking
+    /// writes now flow through contention with the pre-check + defer policy
+    /// in `system.rs::enter_pending_exception`.
     pub fn set_contention_enabled(&mut self, enabled: bool) {
         self.contention_enabled = enabled;
+    }
+
+    /// Pre-check whether the 8-word exception stack frame (R0-R3, R12, LR,
+    /// return PC, xPSR) starting at `new_sp` can be written by `master`
+    /// without contention. Returns true when all 8 words' banks are free or
+    /// already owned by `master`. Does NOT record ownership — the caller
+    /// invokes `exception_entry` next, whose writes record ownership through
+    /// the normal `check_sram_write` path.
+    ///
+    /// Used by the post-step settle phase to defer one core's exception
+    /// entry to the next tick when both cores would stack on conflicting
+    /// banks (Phase F-3).
+    pub fn exception_stack_available(&self, new_sp: u32, master: &MasterId) -> bool {
+        // Stack frame layout: SP+0..SP+28 in 4-byte words (8 words total).
+        for word in 0..8u32 {
+            let addr = new_sp.wrapping_add(word * 4);
+            if !self.tracker.is_available(addr, master) {
+                return false;
+            }
+        }
+        true
     }
 
     /// Reset bank ownership for a new tick.

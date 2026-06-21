@@ -337,12 +337,15 @@ impl Rp2040System {
             self.periph.sio.gpio.set_input(pin_levels);
             self.effects.gpio_dirty = false;
         }
-        // 3. Disable bank contention for the settle phase. Exception stacking
-        //    writes must not be suppressed — contention during exception entry
-        //    is deferred to Phase F-3. This also prevents inter-core exception
-        //    stacking contention (both cores taking IRQs with SPs in same bank).
+        // 3. Reset bank ownership for the settle phase. Exception entry
+        //    stacking writes participate in contention against the *other*
+        //    core's stacking (both cores can take IRQs the same tick).
+        //    Phase F-3: instead of bypassing contention, `enter_pending_exception`
+        //    runs a stack-frame bank pre-check (8 words at new_sp..new_sp+28).
+        //    If any bank is already owned by another master (typically core 0's
+        //    just-completed stacking), core 1's exception entry is deferred to
+        //    the next tick — the IRQ remains pending and will be retried.
         self.bus.reset_banks();
-        self.bus.set_contention_enabled(false);
         // 4. Sync peripheral IRQ lines to NVIC, then check for pending.
         self.settle_timer_irqs();
         self.settle_dma_irqs();
@@ -353,7 +356,6 @@ impl Rp2040System {
         self.settle_pwm_irqs();
         self.settle_rtc_irqs();
         self.check_pending_irqs();
-        self.bus.set_contention_enabled(true);
 
         // Advance time by 1 tick (simplified cycle count)
         self.current_tick.advance_one();
@@ -882,9 +884,29 @@ impl Rp2040System {
         } else {
             MasterId::Cpu1
         };
-        let entered_exception = if let Some((irq, _prio)) =
-            nvic.highest_pending_irq(primask, current_priority)
-        {
+        let pending_irq = nvic.highest_pending_irq(primask, current_priority);
+        // Phase F-3: pre-check stack-frame bank availability. If another
+        // master (typically the other core that just stacked) already owns
+        // any of the 8 banks the exception frame would touch, defer this
+        // exception entry to the next tick. The IRQ remains pending and the
+        // WFE un-rewind (if any) is rolled back so the next tick can retry
+        // cleanly. Only relevant when we actually intend to stack: if
+        // `pending_irq` is None we have nothing to stack and skip the check.
+        if pending_irq.is_some() {
+            let frame_new_sp = cpu.sp().wrapping_sub(32);
+            if !self.bus.exception_stack_available(frame_new_sp, &master_id) {
+                // Roll back the WFE un-rewind so PC stays at the WFE
+                // instruction; the deferred IRQ will re-trigger the wake
+                // on the next tick. Also keep the core asleep — without
+                // exception entry there is nothing to wake into.
+                if should_wake_wfe {
+                    cpu.pc = cpu.pc.wrapping_sub(2);
+                }
+                self.profile.inc_cpu_stalls();
+                return;
+            }
+        }
+        let entered_exception = if let Some((irq, _prio)) = pending_irq {
             self.profile.inc_irq_entries();
             match crate::cpu::exception::exception_entry(cpu, &mut self.bus, &master_id, nvic, irq)
             {
