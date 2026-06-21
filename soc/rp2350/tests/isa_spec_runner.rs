@@ -193,6 +193,12 @@ spec_runner_tests! {
     msr_psp: MSR_PSP, cases: 256;
     mrs_apsr: MRS_APSR, cases: 256;
     msr_apsr: MSR_APSR, cases: 256;
+    mrs_basepri: MRS_BASEPRI, cases: 256;
+    mrs_basepri_max: MRS_BASEPRI_MAX, cases: 256;
+    msr_basepri: MSR_BASEPRI, cases: 256;
+    msr_basepri_max: MSR_BASEPRI_MAX, cases: 512;
+    mrs_faultmask: MRS_FAULTMASK, cases: 256;
+    msr_faultmask: MSR_FAULTMASK, cases: 256;
     mov_w: MOV_W, cases: 256;
     mvn_w: MVN_W, cases: 256;
     and_w: AND_W, cases: 256;

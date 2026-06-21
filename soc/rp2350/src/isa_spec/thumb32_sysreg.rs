@@ -1462,6 +1462,572 @@ pub const MSR_XPSR: InstructionSpec<CpuState> = InstructionSpec {
     properties: MSR_XPSR_PROPERTIES,
 };
 
+// ---------------------------------------------------------------------------
+// S-4 follow-up ⑤ — MRS / MSR BASEPRI (Thumb-32, M33-only)
+// ---------------------------------------------------------------------------
+//
+// BASEPRI (sysm = 17) clamps the effective execution priority. Per
+// ARMv8-M ARM B5.2.3, only the upper nibble (bits [7:4]) is implemented
+// on RP2350; the lower 4 bits are RES0. MRS returns the raw 8-bit
+// value zero-extended; MSR writes `value & 0xF0` (low nibble cleared).
+//
+// Encoding (sysm = 17):
+//   MRS u32 base = 0x8011_F3EF, Rd at u32 [27:24]
+//   MSR u32 base = 0x8811_F380, Rn at u32 [3:0]
+
+// ===== MRS BASEPRI =====
+
+const MRS_BASEPRI_FIELDS: &[OperandField] = &[OperandField {
+    name: "Rd",
+    bits: &[BitRange { lsb: 24, width: 4 }],
+}];
+
+const MRS_BASEPRI_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_basepri",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+fn setup_mrs_basepri(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    state.reg.basepri = ops[1] as u8;
+}
+
+fn prop_mrs_basepri_result(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let expected = pre.reg.basepri as u32;
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MRS Rd != pre.BASEPRI (zero-extended u8)"))
+    }
+}
+
+fn prop_mrs_basepri_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if pre.reg.basepri == post.reg.basepri {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MRS must not modify BASEPRI"))
+    }
+}
+
+const MRS_BASEPRI_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == pre.BASEPRI (zero-extended)",
+        check: PropertyCheck::Custom(prop_mrs_basepri_result),
+    },
+    Property {
+        name: "BASEPRI unchanged",
+        check: PropertyCheck::Custom(prop_mrs_basepri_unchanged),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MRS_BASEPRI: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MRS Rd, BASEPRI (Thumb-32)",
+    encoding: Encoding {
+        base: 0x8011_F3EF,
+        width: 4,
+        operand_fields: MRS_BASEPRI_FIELDS,
+    },
+    operands: MRS_BASEPRI_OPERANDS,
+    setup: setup_mrs_basepri,
+    execute: execute_thumb16,
+    properties: MRS_BASEPRI_PROPERTIES,
+};
+
+// ===== MRS BASEPRI_MAX =====
+//
+// sysm = 18 reads the same underlying basepri value (ARMv8-M ARM B5.2.3:
+// "BASEPRI_MAX is equivalent to BASEPRI for reads"). The encoding base
+// differs (0x8012_F3EF instead of 0x8011_F3EF); the prop is identical
+// to MRS BASEPRI.
+
+const MRS_BASEPRI_MAX_FIELDS: &[OperandField] = &[OperandField {
+    name: "Rd",
+    bits: &[BitRange { lsb: 24, width: 4 }],
+}];
+
+const MRS_BASEPRI_MAX_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_basepri",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+const MRS_BASEPRI_MAX_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == pre.BASEPRI (zero-extended; BASEPRI_MAX aliases BASEPRI for reads)",
+        check: PropertyCheck::Custom(prop_mrs_basepri_result),
+    },
+    Property {
+        name: "BASEPRI unchanged",
+        check: PropertyCheck::Custom(prop_mrs_basepri_unchanged),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MRS_BASEPRI_MAX: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MRS Rd, BASEPRI_MAX (Thumb-32)",
+    encoding: Encoding {
+        base: 0x8012_F3EF,
+        width: 4,
+        operand_fields: MRS_BASEPRI_MAX_FIELDS,
+    },
+    operands: MRS_BASEPRI_MAX_OPERANDS,
+    setup: setup_mrs_basepri,
+    execute: execute_thumb16,
+    properties: MRS_BASEPRI_MAX_PROPERTIES,
+};
+
+// ===== MSR BASEPRI =====
+//
+// Write the BASEPRI register. RP2350 implements bits [7:4] only;
+// bits [3:0] are RES0 (writes are discarded). PC += 4. Rn unchanged.
+
+const MSR_BASEPRI_FIELDS: &[OperandField] = &[OperandField {
+    name: "Rn",
+    bits: &[BitRange { lsb: 0, width: 4 }],
+}];
+
+const MSR_BASEPRI_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_basepri",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+fn setup_msr_basepri(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[0] as usize;
+    state.reg.r[rn] = ops[1] as u32;
+    state.reg.basepri = ops[2] as u8;
+}
+
+fn prop_msr_basepri_result(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let expected = (pre.reg.r[rn] as u8) & 0xF0;
+    if post.reg.basepri == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "MSR BASEPRI != (pre.Rn as u8) & 0xF0 (lower nibble RES0)",
+        ))
+    }
+}
+
+const MSR_BASEPRI_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "BASEPRI == (pre.Rn as u8) & 0xF0",
+        check: PropertyCheck::Custom(prop_msr_basepri_result),
+    },
+    Property {
+        name: "Rn unchanged",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MSR_BASEPRI: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MSR BASEPRI, Rn (Thumb-32)",
+    encoding: Encoding {
+        base: 0x8811_F380,
+        width: 4,
+        operand_fields: MSR_BASEPRI_FIELDS,
+    },
+    operands: MSR_BASEPRI_OPERANDS,
+    setup: setup_msr_basepri,
+    execute: execute_thumb16,
+    properties: MSR_BASEPRI_PROPERTIES,
+};
+
+// ===== MSR BASEPRI_MAX =====
+//
+// ARMv8-M ARM B5.2.3: BASEPRI_MAX writes only commit when they make the
+// priority boost *stronger*. Concretely (with values masked to 0xF0):
+//   - if new_val == 0          → no-op (write discarded)
+//   - else if cur == 0         → commit (going from "no boost" to active)
+//   - else if new_val < cur    → commit (stronger boost = lower number)
+//   - else                     → no-op
+//
+// We provoke all three commit/no-commit paths by sweeping init_basepri
+// (current value, 0..=0xFF) across init_Rn's low 8 bits (new value).
+
+const MSR_BASEPRI_MAX_FIELDS: &[OperandField] = &[OperandField {
+    name: "Rn",
+    bits: &[BitRange { lsb: 0, width: 4 }],
+}];
+
+const MSR_BASEPRI_MAX_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_basepri",
+        kind: OperandKind::Immediate { min: 0, max: 0xFF },
+    },
+];
+
+fn setup_msr_basepri_max(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[0] as usize;
+    state.reg.r[rn] = ops[1] as u32;
+    state.reg.basepri = ops[2] as u8;
+}
+
+fn prop_msr_basepri_max_result(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let new_val = (pre.reg.r[rn] as u8) & 0xF0;
+    let cur = pre.reg.basepri;
+    let expected = if new_val != 0 && (cur == 0 || new_val < cur) {
+        new_val
+    } else {
+        cur
+    };
+    if post.reg.basepri == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new(
+            "MSR BASEPRI_MAX strict-stronger rule violated",
+        ))
+    }
+}
+
+const MSR_BASEPRI_MAX_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "BASEPRI = new if strict-stronger (new!=0 && (cur==0 || new<cur)), else cur",
+        check: PropertyCheck::Custom(prop_msr_basepri_max_result),
+    },
+    Property {
+        name: "Rn unchanged",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MSR_BASEPRI_MAX: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MSR BASEPRI_MAX, Rn (Thumb-32)",
+    encoding: Encoding {
+        base: 0x8812_F380,
+        width: 4,
+        operand_fields: MSR_BASEPRI_MAX_FIELDS,
+    },
+    operands: MSR_BASEPRI_MAX_OPERANDS,
+    setup: setup_msr_basepri_max,
+    execute: execute_thumb16,
+    properties: MSR_BASEPRI_MAX_PROPERTIES,
+};
+
+// ---------------------------------------------------------------------------
+// S-4 follow-up ⑤ — MRS / MSR FAULTMASK (Thumb-32, M33-only)
+// ---------------------------------------------------------------------------
+//
+// FAULTMASK (sysm = 19) is a 1-bit mask that blocks all programmable
+// IRQs (modelled as boost-to-priority-(-1) in the NVIC). MRS returns
+// the bit zero-extended; MSR writes the low bit of Rn.
+//
+// Encoding (sysm = 19):
+//   MRS u32 base = 0x8013_F3EF, Rd at u32 [27:24]
+//   MSR u32 base = 0x8813_F380, Rn at u32 [3:0]
+
+// ===== MRS FAULTMASK =====
+
+const MRS_FAULTMASK_FIELDS: &[OperandField] = &[OperandField {
+    name: "Rd",
+    bits: &[BitRange { lsb: 24, width: 4 }],
+}];
+
+const MRS_FAULTMASK_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rd",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_faultmask",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+];
+
+fn setup_mrs_faultmask(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    state.reg.faultmask = ops[1] != 0;
+}
+
+fn prop_mrs_faultmask_result(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rd = ops[0] as usize;
+    let expected = u32::from(pre.reg.faultmask);
+    if post.reg.r[rd] == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MRS Rd != u32::from(pre.FAULTMASK)"))
+    }
+}
+
+fn prop_mrs_faultmask_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if pre.reg.faultmask == post.reg.faultmask {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MRS must not modify FAULTMASK"))
+    }
+}
+
+const MRS_FAULTMASK_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "Rd == pre.FAULTMASK (0 or 1)",
+        check: PropertyCheck::Custom(prop_mrs_faultmask_result),
+    },
+    Property {
+        name: "FAULTMASK unchanged",
+        check: PropertyCheck::Custom(prop_mrs_faultmask_unchanged),
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MRS_FAULTMASK: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MRS Rd, FAULTMASK (Thumb-32)",
+    encoding: Encoding {
+        base: 0x8013_F3EF,
+        width: 4,
+        operand_fields: MRS_FAULTMASK_FIELDS,
+    },
+    operands: MRS_FAULTMASK_OPERANDS,
+    setup: setup_mrs_faultmask,
+    execute: execute_thumb16,
+    properties: MRS_FAULTMASK_PROPERTIES,
+};
+
+// ===== MSR FAULTMASK =====
+
+const MSR_FAULTMASK_FIELDS: &[OperandField] = &[OperandField {
+    name: "Rn",
+    bits: &[BitRange { lsb: 0, width: 4 }],
+}];
+
+const MSR_FAULTMASK_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 12 },
+    },
+    OperandDef {
+        name: "init_Rn",
+        kind: OperandKind::Immediate {
+            min: 0,
+            max: u32::MAX as u64,
+        },
+    },
+    OperandDef {
+        name: "init_faultmask",
+        kind: OperandKind::Immediate { min: 0, max: 1 },
+    },
+];
+
+fn setup_msr_faultmask(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    let rn = ops[0] as usize;
+    state.reg.r[rn] = ops[1] as u32;
+    state.reg.faultmask = ops[2] != 0;
+}
+
+fn prop_msr_faultmask_result(
+    pre: &CpuState,
+    post: &CpuState,
+    ops: &[u64],
+) -> Result<(), PropFailure> {
+    let rn = ops[0] as usize;
+    let expected = (pre.reg.r[rn] & 1) != 0;
+    if post.reg.faultmask == expected {
+        Ok(())
+    } else {
+        Err(PropFailure::new("MSR FAULTMASK != (pre.Rn & 1) != 0"))
+    }
+}
+
+const MSR_FAULTMASK_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "FAULTMASK == (pre.Rn & 1) != 0",
+        check: PropertyCheck::Custom(prop_msr_faultmask_result),
+    },
+    Property {
+        name: "Rn unchanged",
+        check: PropertyCheck::RegUnchanged { reg_op: 0 },
+    },
+    Property {
+        name: "N unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_N),
+    },
+    Property {
+        name: "Z unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_Z),
+    },
+    Property {
+        name: "C unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_C),
+    },
+    Property {
+        name: "V unchanged",
+        check: PropertyCheck::FlagUnchanged(FLAG_V),
+    },
+    Property {
+        name: "PC advances by 4",
+        check: PropertyCheck::PcAdvanceBytes(4),
+    },
+];
+
+pub const MSR_FAULTMASK: InstructionSpec<CpuState> = InstructionSpec {
+    name: "MSR FAULTMASK, Rn (Thumb-32)",
+    encoding: Encoding {
+        base: 0x8813_F380,
+        width: 4,
+        operand_fields: MSR_FAULTMASK_FIELDS,
+    },
+    operands: MSR_FAULTMASK_OPERANDS,
+    setup: setup_msr_faultmask,
+    execute: execute_thumb16,
+    properties: MSR_FAULTMASK_PROPERTIES,
+};
+
 /// Matcher wiring for this family. Co-located with the spec consts so a
 /// new spec without a `MatchEntry` is visible in the same diff (S-D1;
 /// a missing wiring once hid a 2.06M-word decoder-only gap).
@@ -1480,4 +2046,10 @@ pub const THUMB32_SYSREG_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
     match_entry(&MRS_EPSR),
     match_entry(&MRS_XPSR),
     match_entry(&MSR_XPSR),
+    match_entry(&MRS_BASEPRI),
+    match_entry(&MRS_BASEPRI_MAX),
+    match_entry(&MSR_BASEPRI),
+    match_entry(&MSR_BASEPRI_MAX),
+    match_entry(&MRS_FAULTMASK),
+    match_entry(&MSR_FAULTMASK),
 ];

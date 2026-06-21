@@ -36,9 +36,7 @@ remaining work safely across parallel agents.
   the classification. B_COND_W is now annotated with
   `ImmediateRangeNarrowing { operand: "cond" }`, so the
   `annotations_match_spec_constraints` gate covers the cross-check.
-  BASEPRI/FAULTMASK executor support landed earlier (541c08e/3ca53d5)
-  but MRS/MSR BASEPRI/FAULTMASK specs are still unauthored — that's a
-  separate [3] authoring item, not an annotation question.
+  BASEPRI/FAULTMASK executor support landed earlier (541c08e/3ca53d5).
   ② ✅ **resolved 2026-06**: bitfield lsb/width spec widen [2b]
   (−163,744; UBFX/SBFX/BFI/BFC lsb/widthm1/msb domains widened to ARM
   ARM valid ranges, matcher guards reject UNPREDICTABLE lsb+widthm1>31
@@ -48,6 +46,10 @@ remaining work safely across parallel agents.
   operand; CONSTRAINED UNPREDICTABLE reserved options treated as NOPs
   matching decoder + executor behaviour).
   ④ Clz/Rbit HIL evidence.
+  ⑤ ✅ **resolved 2026-06**: MRS/MSR BASEPRI/BASEPRI_MAX/FAULTMASK
+  spec authoring [3] (−78; 6 specs added for sysm 17/18/19, MSR
+  BASEPRI_MAX implements the strict-stronger commit rule per ARMv8-M
+  ARM B5.2.3).
 - Remaining gap when the derived gate landed: **13,597,511** (was
   14,179,719 before the 2026-06 S-2 restart).
   - −2,058,927: wired S=1 LSR/ASR/ROR shifted-register specs
@@ -195,6 +197,22 @@ remaining work safely across parallel agents.
     kind 2). Dmb / NarrowedImmediate 15 → 0, Dsb / NarrowedImmediate
     15 → 0, Isb / NarrowedImmediate 15 → 0 (−45). Over-claim 0. Total
     now **14,015,930**.
+  - −78: **MRS/MSR BASEPRI/BASEPRI_MAX/FAULTMASK spec authoring [3]**
+    (S-4 follow-up ⑤) — added 6 specs for the three remaining ARMv8-M
+    Mainline exception-mask sysm values (17 BASEPRI, 18 BASEPRI_MAX,
+    19 FAULTMASK). MRS BASEPRI_MAX aliases MRS BASEPRI for reads (ARM
+    ARM B5.2.3). MSR BASEPRI clears the lower nibble (`value & 0xF0`,
+    RES0 on RP2350). MSR BASEPRI_MAX uses a custom prop mirroring the
+    executor's strict-stronger commit rule (commit iff `new_val != 0
+    && (cur == 0 || new_val < cur)`); cases=512 so the init_basepri
+    sweep covers all three commit/no-commit paths reliably. Net effect:
+    decoder accepts 3 sysm × 13 Rd × 2 ops = 78 word newly covered by
+    spec. Mrs / NarrowedImmediate 65,408 → 65,360; Msr /
+    NarrowedImmediate 4,000 → 3,952. NarrowedRegister ticks +9 each
+    (Rd/Rn ∈ {13,14,15} were previously immediate-narrowed via the
+    B_COND_W mask path, now they are register-narrowed by the new
+    specs' `Register { max: 12 }` domain — same classification policy
+    as the other sysreg specs). Over-claim 0. Total now **14,015,852**.
 
 ## Decoder permissiveness policy (revised 2026-06)
 
