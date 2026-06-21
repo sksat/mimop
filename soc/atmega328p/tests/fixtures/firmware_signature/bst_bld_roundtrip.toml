@@ -1,0 +1,48 @@
+# Phase S-5 (b) AVR firmware fixture: bst_bld_roundtrip.
+#
+# Replaces `cpu_pbt::bit_ops_sequences::bst_bld_roundtrip`. The proptest
+# randomised (val, bit) and verified that BST then BLD round-trips one
+# bit through SREG.T. This fixture pins four representative cases that
+# together exercise:
+#   * T = 1 path (set into a previously-zero target bit)
+#   * T = 0 path (clear into a previously-one target bit)
+#   * the high bit (bit 7) for both source and destination
+#   * a "different src bit, different dst bit" pair (b1 != b2)
+#
+# Source register r4 = 0xA5 = 1010_0101.
+#   case A: BST r4,0 (=1) → BLD r10[3]   ⇒ r10 = 0x08  (0x00 ∨ 1<<3)
+#   case B: BST r4,1 (=0) → BLD r11[0]   ⇒ r11 = 0xFE  (0xFF & ~1)
+#   case C: BST r4,7 (=1) → BLD r12[7]   ⇒ r12 = 0x80
+#   case D: BST r4,6 (=0) → BLD r13[4]   ⇒ r13 = 0xEF  (0xFF & ~(1<<4))
+#
+# Final SREG.T mirrors the last BST (r4[6] = 0) → SREG & 0x40 == 0.
+firmware = "bst_bld_roundtrip"
+board = "arduino-uno"
+# Init: 4 instructions (SP setup) + 2 (r4 load) = 6.
+# Per case: ldi + mov + bst + bld = 4 instructions × 4 cases = 16.
+# Then `end: rjmp end` spins — give a few extra steps.
+run_steps = 40
+
+[[assertion]]
+name = "case A: T=1 set into r10[3]"
+expr = "r10 == 0x08"
+
+[[assertion]]
+name = "case B: T=0 clear r11[0] of all-ones"
+expr = "r11 == 0xFE"
+
+[[assertion]]
+name = "case C: T=1 set into r12[7]"
+expr = "r12 == 0x80"
+
+[[assertion]]
+name = "case D: T=0 clear r13[4] of all-ones"
+expr = "r13 == 0xEF"
+
+[[assertion]]
+name = "source register r4 untouched by BST"
+expr = "r4 == 0xA5"
+
+[[assertion]]
+name = "SREG.T reflects last BST (r4[6] = 0)"
+expr = "(sreg & 0x40) == 0"

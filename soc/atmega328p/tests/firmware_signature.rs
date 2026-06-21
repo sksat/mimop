@@ -243,3 +243,21 @@ fn fixture_lds_sts() {
 fn fixture_out_in() {
     run_fixture("out_in");
 }
+
+/// Replaces `cpu_pbt::bit_ops_sequences::bst_bld_roundtrip`. The firmware
+/// pins four representative (src bit, dst bit, init Rd) cases that together
+/// cover both T-flag polarities and verify BLD preserves the untouched
+/// bits of Rd whether T is 1 or 0.
+#[test]
+fn fixture_bst_bld_roundtrip() {
+    run_fixture("bst_bld_roundtrip");
+}
+
+/// Replaces `cpu_pbt::bit_ops_sequences::bset_bclr_roundtrip`. The firmware
+/// sweeps BSET 0..7 then BCLR 0..7, snapshotting SREG into r10..r17 and
+/// r20..r27 between steps to prove monotonic progression in both phases
+/// and a full round-trip identity (SREG: 0 → 0xFF → 0).
+#[test]
+fn fixture_bset_bclr_roundtrip() {
+    run_fixture("bset_bclr_roundtrip");
+}

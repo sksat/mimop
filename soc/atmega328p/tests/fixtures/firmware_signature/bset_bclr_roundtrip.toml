@@ -1,0 +1,98 @@
+# Phase S-5 (b) AVR firmware fixture: bset_bclr_roundtrip.
+#
+# Replaces `cpu_pbt::bit_ops_sequences::bset_bclr_roundtrip`. The proptest
+# iterated `bit in 0..8` and verified BSET-then-BCLR round-trips a single
+# SREG bit. This fixture sweeps the full 8-bit space in one firmware:
+#
+#   Phase 1 (BSET 0..7): SREG climbs 0x00 → 0xFF monotonically.
+#                        Snapshot after each step into r10..r17.
+#   Phase 2 (BCLR 0..7): SREG falls 0xFF → 0x00 monotonically.
+#                        Snapshot after each step into r20..r27.
+#   Composition: SREG starts at 0 and returns to 0 — full identity.
+#
+# The 16 snapshots prove that each BSET/BCLR touches exactly its own bit
+# and leaves the others alone (otherwise the monotonic progression
+# breaks). The final `sreg == 0` assertion proves the BSET phase is the
+# inverse of the BCLR phase. Together these subsume the proptest's
+# coverage at deterministic representative points.
+firmware = "bset_bclr_roundtrip"
+board = "arduino-uno"
+# Init (SP setup): 4 instructions.
+# Phase 1: 8 × (bset + in) = 16 instructions.
+# Phase 2: 8 × (bclr + in) = 16 instructions.
+# Total = 36; add buffer for the `end: rjmp end` spin.
+run_steps = 60
+
+# --- BSET phase snapshots (SREG climbing 0x01 .. 0xFF) ---
+
+[[assertion]]
+name = "after BSET 0: SREG = 0x01"
+expr = "r10 == 0x01"
+
+[[assertion]]
+name = "after BSET 1: SREG = 0x03"
+expr = "r11 == 0x03"
+
+[[assertion]]
+name = "after BSET 2: SREG = 0x07"
+expr = "r12 == 0x07"
+
+[[assertion]]
+name = "after BSET 3: SREG = 0x0F"
+expr = "r13 == 0x0F"
+
+[[assertion]]
+name = "after BSET 4: SREG = 0x1F"
+expr = "r14 == 0x1F"
+
+[[assertion]]
+name = "after BSET 5: SREG = 0x3F"
+expr = "r15 == 0x3F"
+
+[[assertion]]
+name = "after BSET 6: SREG = 0x7F"
+expr = "r16 == 0x7F"
+
+[[assertion]]
+name = "after BSET 7: SREG = 0xFF"
+expr = "r17 == 0xFF"
+
+# --- BCLR phase snapshots (SREG falling 0xFE .. 0x00) ---
+
+[[assertion]]
+name = "after BCLR 0: SREG = 0xFE"
+expr = "r20 == 0xFE"
+
+[[assertion]]
+name = "after BCLR 1: SREG = 0xFC"
+expr = "r21 == 0xFC"
+
+[[assertion]]
+name = "after BCLR 2: SREG = 0xF8"
+expr = "r22 == 0xF8"
+
+[[assertion]]
+name = "after BCLR 3: SREG = 0xF0"
+expr = "r23 == 0xF0"
+
+[[assertion]]
+name = "after BCLR 4: SREG = 0xE0"
+expr = "r24 == 0xE0"
+
+[[assertion]]
+name = "after BCLR 5: SREG = 0xC0"
+expr = "r25 == 0xC0"
+
+[[assertion]]
+name = "after BCLR 6: SREG = 0x80"
+expr = "r26 == 0x80"
+
+[[assertion]]
+name = "after BCLR 7: SREG = 0x00"
+expr = "r27 == 0x00"
+
+# --- Composition: full round-trip identity ---
+
+[[assertion]]
+name = "SREG returned to 0 (BSET phase inverted by BCLR phase)"
+expr = "sreg == 0x00"
