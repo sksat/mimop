@@ -1648,46 +1648,116 @@ mod tests {
     /// FAULTMASK is auto-cleared by exception return (ARMv8-M B3.3.4) —
     /// since the MVP only models programmable IRQs (priority >= 0), every
     /// modelled return must clear it.
+    ///
+    /// End-to-end version: install a handler that *itself* raises FAULTMASK
+    /// via `CPSID f`, then runs `BX LR`. After the exception return the
+    /// auto-clear in [`crate::cpu::exception::exception_return`] must observe
+    /// FAULTMASK back at false. (See also the focused unit test
+    /// `return_auto_clears_faultmask` in `cpu::exception::tests`.)
     #[test]
     fn faultmask_auto_clears_on_exception_return() {
         let mut sys = Rp2350System::new();
-        install_b_dot_loop_and_handler(&mut sys);
-        // Set FAULTMASK before the IRQ fires; we'll observe it cleared
-        // after the handler returns.
+        // Thread: `B .` at 0x20000000 — keeps PC stable so we can detect the
+        // handler entry/exit by mode transitions.
+        sys.bus.sram_mut().load(0x2000_0000, &[0xFE, 0xE7]);
+        // Handler at 0x20001000 — like `install_timer0_irq0_handler` but
+        // prefixed with `CPSID f` so FAULTMASK is set during execution.
+        // The handler then W1C-clears TIMER0 INTR/INTF (so the level-sensitive
+        // INTS line drops before BX LR) and returns. After return the
+        // auto-clear path in `exception_return` must observe FAULTMASK==false.
+        //
+        // Layout (literals at +0x18/+0x1C; LDR literal_base = (PC+4) & ~3):
+        //   +0x00 B671  CPSID f
+        //   +0x02 4805  LDR R0,[PC,#20]   ; base 0x...1004 + 20 = 0x...1018
+        //   +0x04 4A05  LDR R2,[PC,#20]   ; base 0x...1008 + 20 = 0x...101C
+        //   +0x06 2101  MOVS R1,#1
+        //   +0x08 6001  STR R1,[R0]       ; INTR W1C
+        //   +0x0A 2100  MOVS R1,#0
+        //   +0x0C 6011  STR R1,[R2]       ; INTF := 0
+        //   +0x0E 4770  BX LR             ; EXC_RETURN → auto-clear FAULTMASK
+        //   +0x10..+0x16  NOPs (literal pool padding)
+        //   +0x18 0x400B_003C  TIMER0_INTR
+        //   +0x1C 0x400B_0044  TIMER0_INTF
+        let handler_words: [u16; 12] = [
+            0xB671, // CPSID f
+            0x4805, // LDR R0, [PC, #20]
+            0x4A05, // LDR R2, [PC, #20]
+            0x2101, // MOVS R1, #1
+            0x6001, // STR R1, [R0]
+            0x2100, // MOVS R1, #0
+            0x6011, // STR R1, [R2]
+            0x4770, // BX LR
+            0xBF00, // NOP (padding)
+            0xBF00, // NOP
+            0xBF00, // NOP
+            0xBF00, // NOP
+        ];
+        for (i, &hw) in handler_words.iter().enumerate() {
+            sys.bus
+                .sram_mut()
+                .load(0x2000_1000 + (i as u32) * 2, &hw.to_le_bytes());
+        }
+        sys.bus
+            .sram_mut()
+            .load(0x2000_1018, &0x400B_003Cu32.to_le_bytes()); // INTR
+        sys.bus
+            .sram_mut()
+            .load(0x2000_101C, &0x400B_0044u32.to_le_bytes()); // INTF
+        // Vector table at 0x20002000, IRQ0 vector at +0x40.
+        let handler_addr: u32 = 0x2000_1001;
+        sys.bus
+            .sram_mut()
+            .load(0x2000_2040, &handler_addr.to_le_bytes());
+        sys.scs0.write(0xD08, 0x2000_2000);
+        sys.nvic0.write_reg(0x100, 1); // enable IRQ0
+
         let CpuCore::Arm(state) = &mut sys.core0 else {
             unreachable!();
         };
-        state.reg.faultmask = true;
+        state.reg.pc = 0x2000_0000;
+        state.reg.sp_main = 0x2008_0000;
+        state.reg.lr = 0xDEAD_BEEF;
+        assert!(!state.reg.faultmask, "precondition: FAULTMASK starts clear");
 
-        sys.timer0.write(Tick(0), 0x040, 0x01);
-        sys.timer0.write(Tick(0), 0x044, 0x01);
+        // Fire TIMER0 alarm0 → IRQ0.
+        sys.timer0.write(Tick(0), 0x040, 0x01); // INTE.alarm0
+        sys.timer0.write(Tick(0), 0x010, 1); // ALARM0 target (1 us)
 
-        // Drop FAULTMASK so the IRQ can be taken at all.
-        let CpuCore::Arm(state) = &mut sys.core0 else {
-            unreachable!();
-        };
-        state.reg.faultmask = false;
-
-        // Spin until we re-enter Handler then return to Thread again.
-        let mut saw_handler = false;
+        // Step until the handler executes CPSID f and we can observe
+        // FAULTMASK == true during Handler mode. Without this checkpoint
+        // the test would not prove the handler actually raised FAULTMASK
+        // before the return, so the post-return clear could be vacuous.
+        let mut saw_faultmask_set_in_handler = false;
+        let mut saw_thread_after_handler = false;
+        let mut was_handler = false;
         for _ in 0..400 {
-            sys.step_one();
+            assert!(sys.step_one(), "halted early: {:?}", sys.halt_reason());
             let CpuCore::Arm(s) = &sys.core0 else {
                 unreachable!()
             };
             if s.mode == ExecMode::Handler {
-                saw_handler = true;
-            } else if saw_handler && s.mode == ExecMode::Thread {
+                was_handler = true;
+                if s.reg.faultmask {
+                    saw_faultmask_set_in_handler = true;
+                }
+            } else if was_handler && s.mode == ExecMode::Thread {
+                saw_thread_after_handler = true;
                 break;
             }
         }
+        assert!(
+            saw_faultmask_set_in_handler,
+            "handler must have raised FAULTMASK via CPSID f before BX LR"
+        );
+        assert!(saw_thread_after_handler, "exception return never observed");
+
         let CpuCore::Arm(s) = &sys.core0 else {
             unreachable!()
         };
         assert_eq!(s.mode, ExecMode::Thread);
         assert!(
             !s.reg.faultmask,
-            "exception return must auto-clear FAULTMASK"
+            "exception return must auto-clear FAULTMASK (ARMv8-M B3.3.4)"
         );
     }
 

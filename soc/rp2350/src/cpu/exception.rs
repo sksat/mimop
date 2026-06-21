@@ -384,6 +384,46 @@ mod tests {
         assert!(!is_exc_return(0));
     }
 
+    /// ARMv8-M ARM B3.3.4: FAULTMASK is auto-cleared on exception return
+    /// unless returning to a HardFault/NMI handler (priority < 0). The MVP
+    /// only models programmable IRQs (priority >= 0), so every modelled
+    /// return must clear FAULTMASK. This unit test exercises the clear
+    /// directly by setting FAULTMASK=true after entry and confirming the
+    /// matching `exception_return` clears it — independent of the system
+    /// dispatch loop, where mask state interacts with IRQ pending logic.
+    #[test]
+    fn return_auto_clears_faultmask() {
+        let (mut state, mut bus, mut nvic, scs) = setup_for_irq();
+        exception_entry(&mut state, &mut bus, &(), &mut nvic, &scs, 0).unwrap();
+        // Handler sets FAULTMASK (e.g. via CPSID f) while running.
+        state.faultmask = true;
+        let exc_return = state.lr;
+
+        let did = exception_return(&mut state, &mut bus, &(), &mut nvic, exc_return).unwrap();
+        assert!(did);
+        assert!(
+            !state.faultmask,
+            "exception return must auto-clear FAULTMASK (ARMv8-M B3.3.4)"
+        );
+        // Sanity: return restored Thread mode, so the auto-clear was the
+        // real return path and not an early bail-out.
+        assert_eq!(state.mode, ExecMode::Thread);
+    }
+
+    /// Companion to `return_auto_clears_faultmask`: the unstack path itself
+    /// must not depend on FAULTMASK to perform the clear — if FAULTMASK was
+    /// already false on entry to the return, it stays false.
+    #[test]
+    fn return_leaves_faultmask_false_when_already_clear() {
+        let (mut state, mut bus, mut nvic, scs) = setup_for_irq();
+        exception_entry(&mut state, &mut bus, &(), &mut nvic, &scs, 0).unwrap();
+        assert!(!state.faultmask, "precondition");
+        let exc_return = state.lr;
+
+        exception_return(&mut state, &mut bus, &(), &mut nvic, exc_return).unwrap();
+        assert!(!state.faultmask);
+    }
+
     #[test]
     fn nested_entry_marks_handler_msp_exc_return() {
         let mut bus = MockBus::new(0x2000_0000, 0x4_2000);
