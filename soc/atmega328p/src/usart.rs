@@ -21,6 +21,9 @@ const TXC0: u8 = 6; // Transmit Complete
 const RXC0: u8 = 7; // Receive Complete
 
 // UCSR0B bit positions
+const TXB80: u8 = 0; // Transmit Data Bit 8 (9-bit mode)
+const RXB80: u8 = 1; // Receive Data Bit 8 (9-bit mode)
+const UCSZ02: u8 = 2; // Character Size bit 2
 const TXEN0: u8 = 3; // Transmitter Enable
 const RXEN0: u8 = 4; // Receiver Enable
 const RXCIE0: u8 = 7; // RX Complete Interrupt Enable
@@ -44,9 +47,17 @@ const RX_FIFO_CAPACITY: usize = 2;
 ///
 /// Mirrors the per-frame status bits the hardware latches into UCSR0A alongside
 /// each received byte (FE0/UPE0). DOR0 is owned by the receiver, not the frame.
+///
+/// The optional 9th data bit (`bit9`) is exposed via UCSR0B.RXB8 when the USART
+/// is configured for 9-bit characters (UCSZ = 0b111). For shorter character
+/// sizes the bit is ignored on receive. It is also reused as the "address bit"
+/// in MPCM0 multi-processor mode: when MPCM0=1 only frames with `bit9=true`
+/// pass the address filter.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RxFrame {
     pub byte: u8,
+    /// 9th data bit (only meaningful in 9-bit mode / MPCM0 address frames).
+    pub bit9: bool,
     /// Frame error (missing stop bit).
     pub frame_error: bool,
     /// Parity error.
@@ -54,10 +65,21 @@ pub struct RxFrame {
 }
 
 impl RxFrame {
-    /// A normal, error-free frame.
+    /// A normal, error-free 8-bit frame.
     pub fn ok(byte: u8) -> Self {
         Self {
             byte,
+            bit9: false,
+            frame_error: false,
+            parity_error: false,
+        }
+    }
+
+    /// A normal, error-free 9-bit frame.
+    pub fn ok9(byte: u8, bit9: bool) -> Self {
+        Self {
+            byte,
+            bit9,
             frame_error: false,
             parity_error: false,
         }
@@ -72,6 +94,9 @@ pub struct AvrUsart {
     ucsr0c: u8,
     ubrr0: u16,
     tx_buffer: Vec<u8>,
+    /// 9th data bit for each frame in `tx_buffer` (only meaningful in 9-bit
+    /// mode). Indexed in lock-step with `tx_buffer`.
+    tx_bit9_buffer: Vec<bool>,
     /// Receive FIFO. The front frame is the one currently visible at UDR0.
     rx_buffer: VecDeque<RxFrame>,
     /// The frame most recently popped from rx_buffer (for UDR0 reads via bus snapshot).
@@ -99,6 +124,7 @@ impl Default for AvrUsart {
             ucsr0c: 0x06,
             ubrr0: 0,
             tx_buffer: Vec::new(),
+            tx_bit9_buffer: Vec::new(),
             rx_buffer: VecDeque::new(),
             rx_data: RxFrame::default(),
             rx_pending: VecDeque::new(),
@@ -128,6 +154,26 @@ impl AvrUsart {
         self.commit_rx(frame);
     }
 
+    /// Inject a 9-bit RX frame immediately. The 9th bit ends up in UCSR0B.RXB8
+    /// once the frame is at the front of the receive FIFO. In 9-bit MPCM0 mode
+    /// the 9th bit also serves as the address-vs-data discriminator.
+    pub fn inject_rx_9bit(&mut self, byte: u8, bit9: bool) {
+        self.commit_rx(RxFrame::ok9(byte, bit9));
+    }
+
+    /// Whether the USART is currently configured for 9-bit data
+    /// (UCSZ = 0b111: UCSZ02 in UCSR0B.bit2 and UCSZ0[1:0] in UCSR0C.bit[2:1]).
+    pub fn is_9bit_mode(&self) -> bool {
+        let ucsz_low = (self.ucsr0c >> 1) & 0x03;
+        let ucsz_high = (self.ucsr0b >> UCSZ02) & 0x01;
+        ((ucsz_high << 2) | ucsz_low) == 7
+    }
+
+    /// True if MPCM0 (UCSR0A.MPCM0) is asserted.
+    pub fn mpcm0(&self) -> bool {
+        self.ucsr0a & (1 << MPCM0) != 0
+    }
+
     /// Inject a received byte that arrives after one full frame time at the
     /// currently configured baud rate (UBRR0/U2X0/frame format).
     ///
@@ -153,9 +199,23 @@ impl AvrUsart {
         });
     }
 
-    /// Commit a frame to the RX FIFO, applying overrun semantics.
+    /// Commit a frame to the RX FIFO, applying overrun and MPCM0 semantics.
+    ///
+    /// MPCM0 (Multi-Processor Communication Mode) requires 9-bit data and
+    /// silently drops frames whose 9th bit is 0 ("data"); only frames with
+    /// `bit9=true` ("address") are committed. Datasheet §24.9: when MPCM0=1
+    /// frames received that do not contain address information will be ignored
+    /// and not put into the receive buffer. This emulation enforces the filter
+    /// only when 9-bit mode is selected — using MPCM0 outside 9-bit mode is
+    /// not a valid hardware configuration and falls back to plain reception
+    /// for backward compatibility with existing tests.
     fn commit_rx(&mut self, frame: RxFrame) {
         if self.ucsr0b & (1 << RXEN0) == 0 {
+            return;
+        }
+        if self.mpcm0() && self.is_9bit_mode() && !frame.bit9 {
+            // MPCM0 address filter: data frame is silently dropped (no RXC0,
+            // no DOR0, not buffered).
             return;
         }
         if self.rx_buffer.len() >= RX_FIFO_CAPACITY {
@@ -237,18 +297,28 @@ impl AvrUsart {
         self.refresh_rx_status();
     }
 
-    /// Reflect the front frame's FE0/UPE0 status into UCSR0A. These bits are
-    /// valid until the receive buffer (UDR0) is read, per the datasheet, and
-    /// always track the frame currently at the front of the FIFO. When the FIFO
-    /// is empty there is no current frame, so both bits are cleared.
+    /// Reflect the front frame's FE0/UPE0/RXB8 status into UCSR0A/UCSR0B.
+    /// These bits are valid until the receive buffer (UDR0) is read, per the
+    /// datasheet, and always track the frame currently at the front of the
+    /// FIFO. When the FIFO is empty there is no current frame, so all three
+    /// bits are cleared.
+    ///
+    /// RXB8 (UCSR0B.bit1) carries the 9th data bit for 9-bit-mode reception.
+    /// The datasheet (§24.7.1) instructs firmware to read RXB8 *before* reading
+    /// UDR0; mirroring it into UCSR0B as the front frame arrives makes the
+    /// "RXB8 → UDR0" read sequence return the same frame's 9th bit.
     fn refresh_rx_status(&mut self) {
         self.ucsr0a &= !((1 << FE0) | (1 << UPE0));
+        self.ucsr0b &= !(1 << RXB80);
         if let Some(frame) = self.rx_buffer.front() {
             if frame.frame_error {
                 self.ucsr0a |= 1 << FE0;
             }
             if frame.parity_error {
                 self.ucsr0a |= 1 << UPE0;
+            }
+            if frame.bit9 {
+                self.ucsr0b |= 1 << RXB80;
             }
         }
     }
@@ -295,13 +365,18 @@ impl AvrUsart {
             }
             0xC1 => {
                 let old = self.ucsr0b;
-                self.ucsr0b = value;
+                // RXB8 (bit 1) is read-only — it reflects the 9th data bit of
+                // the frame at the front of the receive FIFO. Preserve it
+                // across firmware writes to UCSR0B.
+                let rxb8_preserved = old & (1 << RXB80);
+                self.ucsr0b = (value & !(1 << RXB80)) | rxb8_preserved;
                 // If RXEN0 was just cleared, flush RX buffer/in-flight frames
-                // and clear the RX status flags (RXC0/DOR0/FE0/UPE0).
+                // and clear the RX status flags (RXC0/DOR0/FE0/UPE0) and RXB8.
                 if old & (1 << RXEN0) != 0 && value & (1 << RXEN0) == 0 {
                     self.rx_buffer.clear();
                     self.rx_pending.clear();
                     self.ucsr0a &= !((1 << RXC0) | (1 << DOR0) | (1 << FE0) | (1 << UPE0));
+                    self.ucsr0b &= !(1 << RXB80);
                 }
                 true
             }
@@ -318,10 +393,14 @@ impl AvrUsart {
                 true
             }
             0xC6 => {
-                // UDR0 write: transmit byte
+                // UDR0 write: transmit byte. In 9-bit mode UCSR0B.TXB8 (bit 0)
+                // becomes the 9th data bit of the outgoing frame. Per the
+                // datasheet (§24.6.2) firmware must write TXB8 *before* UDR0.
                 let txen = self.ucsr0b & (1 << TXEN0) != 0;
                 if txen {
+                    let bit9 = self.ucsr0b & (1 << TXB80) != 0;
                     self.tx_buffer.push(value);
+                    self.tx_bit9_buffer.push(bit9);
                     // Set TXC0 (transmit complete) and UDRE0 (buffer ready)
                     self.ucsr0a |= (1 << TXC0) | (1 << UDRE0);
                 }
@@ -331,9 +410,21 @@ impl AvrUsart {
         }
     }
 
-    /// Drain TX buffer, returning accumulated bytes.
+    /// Drain TX buffer, returning accumulated bytes. The companion 9th-bit
+    /// log is dropped; callers wanting the 9-bit view should use
+    /// [`drain_tx_9bit`](AvrUsart::drain_tx_9bit) instead.
     pub fn drain_tx(&mut self) -> Vec<u8> {
+        self.tx_bit9_buffer.clear();
         std::mem::take(&mut self.tx_buffer)
+    }
+
+    /// Drain TX buffer as 9-bit frames `(byte, bit9)`. Use this when the
+    /// caller cares about the TXB8 bit (9-bit / RS-485 protocols). In 8-bit
+    /// mode the `bit9` field is always `false`.
+    pub fn drain_tx_9bit(&mut self) -> Vec<(u8, bool)> {
+        let bytes = std::mem::take(&mut self.tx_buffer);
+        let bits = std::mem::take(&mut self.tx_bit9_buffer);
+        bytes.into_iter().zip(bits).collect()
     }
 }
 
@@ -576,6 +667,7 @@ mod tests {
         let mut usart = rx_enabled();
         usart.inject_rx_frame(RxFrame {
             byte: b'E',
+            bit9: false,
             frame_error: true,
             parity_error: false,
         });
@@ -591,6 +683,7 @@ mod tests {
         let mut usart = rx_enabled();
         usart.inject_rx_frame(RxFrame {
             byte: b'P',
+            bit9: false,
             frame_error: false,
             parity_error: true,
         });
@@ -603,6 +696,7 @@ mod tests {
         usart.inject_rx(b'A'); // clean
         usart.inject_rx_frame(RxFrame {
             byte: b'B',
+            bit9: false,
             frame_error: true,
             parity_error: false,
         });
@@ -710,6 +804,172 @@ mod tests {
             0,
             "in-flight frame should be dropped"
         );
+    }
+
+    // === 9-bit RX (RXB8) ===
+
+    /// Helper: enable RX and switch to 9-bit data mode (UCSZ02 + UCSZ01 + UCSZ00).
+    fn rx_enabled_9bit() -> AvrUsart {
+        let mut usart = AvrUsart::new();
+        // UCSR0B: RXEN0 + UCSZ02
+        usart.io_write(0xC1, (1 << RXEN0) | (1 << UCSZ02));
+        // UCSR0C: keep async/no-parity/1-stop (= 0x00 for those fields)
+        //   plus UCSZ01 (bit 2) + UCSZ00 (bit 1) = 0x06.
+        usart.io_write(0xC2, 0x06);
+        assert!(usart.is_9bit_mode(), "fixture should select 9-bit mode");
+        usart
+    }
+
+    #[test]
+    fn rxb8_reflects_front_frame_bit9() {
+        let mut usart = rx_enabled_9bit();
+        usart.inject_rx_9bit(b'A', true);
+        // RXB8 (UCSR0B.bit1) is set before UDR0 is read.
+        assert!(
+            usart.io_read(0xC1).unwrap() & (1 << RXB80) != 0,
+            "RXB8 set for 9-bit frame with bit9=1"
+        );
+        assert_eq!(usart.io_read(0xC6), Some(b'A'));
+    }
+
+    #[test]
+    fn rxb8_clears_for_bit9_zero_frame() {
+        let mut usart = rx_enabled_9bit();
+        usart.inject_rx_9bit(b'B', false);
+        assert_eq!(
+            usart.io_read(0xC1).unwrap() & (1 << RXB80),
+            0,
+            "RXB8 clear for 9-bit frame with bit9=0"
+        );
+    }
+
+    #[test]
+    fn rxb8_updates_as_front_frame_changes() {
+        // Two frames buffered: RXB8 first reflects the front, then the next
+        // after the front is consumed.
+        let mut usart = rx_enabled_9bit();
+        usart.inject_rx_9bit(b'X', true);
+        usart.inject_rx_9bit(b'Y', false);
+        assert!(usart.io_read(0xC1).unwrap() & (1 << RXB80) != 0);
+        usart.consume_rx(); // advance to 'Y'
+        assert_eq!(usart.io_read(0xC1).unwrap() & (1 << RXB80), 0);
+    }
+
+    #[test]
+    fn rxb8_clears_when_buffer_empty() {
+        let mut usart = rx_enabled_9bit();
+        usart.inject_rx_9bit(b'Z', true);
+        usart.consume_rx();
+        assert_eq!(
+            usart.io_read(0xC1).unwrap() & (1 << RXB80),
+            0,
+            "RXB8 cleared once FIFO is empty"
+        );
+    }
+
+    #[test]
+    fn rxb8_preserved_across_ucsr0b_writes() {
+        // Firmware reads UCSR0B (snapshotting RXB8) then writes it back with
+        // the same value, expecting RXB8 to remain valid for the subsequent
+        // UDR0 read.
+        let mut usart = rx_enabled_9bit();
+        usart.inject_rx_9bit(b'M', true);
+        let snap = usart.io_read(0xC1).unwrap();
+        usart.io_write(0xC1, snap); // write-back of the same value
+        assert!(
+            usart.io_read(0xC1).unwrap() & (1 << RXB80) != 0,
+            "RXB8 must be preserved across firmware write-back of UCSR0B"
+        );
+    }
+
+    // === 9-bit TX (TXB8) ===
+
+    #[test]
+    fn txb8_captured_into_tx_frame() {
+        let mut usart = AvrUsart::new();
+        // Enable TX + 9-bit data mode.
+        usart.io_write(0xC1, (1 << TXEN0) | (1 << UCSZ02));
+        usart.io_write(0xC2, 0x06);
+        // Frame 1: TXB8=1, byte=0xA5.
+        usart.io_write(0xC1, (1 << TXEN0) | (1 << UCSZ02) | (1 << TXB80));
+        usart.io_write(0xC6, 0xA5);
+        // Frame 2: TXB8=0, byte=0x5A.
+        usart.io_write(0xC1, (1 << TXEN0) | (1 << UCSZ02));
+        usart.io_write(0xC6, 0x5A);
+        let frames = usart.drain_tx_9bit();
+        assert_eq!(frames, vec![(0xA5, true), (0x5A, false)]);
+    }
+
+    #[test]
+    fn drain_tx_drops_bit9_log() {
+        // 8-bit drain_tx still works; using it discards the 9-bit log so a
+        // subsequent drain_tx_9bit returns an empty vec.
+        let mut usart = AvrUsart::new();
+        usart.io_write(0xC1, (1 << TXEN0) | (1 << UCSZ02) | (1 << TXB80));
+        usart.io_write(0xC2, 0x06);
+        usart.io_write(0xC6, b'Q');
+        let bytes = usart.drain_tx();
+        assert_eq!(bytes, b"Q");
+        assert!(usart.drain_tx_9bit().is_empty());
+    }
+
+    // === MPCM0 (Multi-Processor Communication Mode) ===
+
+    #[test]
+    fn mpcm0_passes_address_frame() {
+        let mut usart = rx_enabled_9bit();
+        usart.io_write(0xC0, 1 << MPCM0); // enable MPCM0
+        assert!(usart.mpcm0(), "MPCM0 should be set");
+        usart.inject_rx_9bit(0x42, true); // address frame
+        assert!(
+            usart.ucsr0a & (1 << RXC0) != 0,
+            "RXC0 should set for MPCM0 address frame"
+        );
+        assert_eq!(usart.io_read(0xC6), Some(0x42));
+    }
+
+    #[test]
+    fn mpcm0_drops_data_frame() {
+        let mut usart = rx_enabled_9bit();
+        usart.io_write(0xC0, 1 << MPCM0);
+        usart.inject_rx_9bit(0x33, false); // data frame
+        assert_eq!(
+            usart.ucsr0a & (1 << RXC0),
+            0,
+            "RXC0 must not set for MPCM0 data frame"
+        );
+        // No frame buffered, so consume_rx is a no-op on the receive side.
+        usart.consume_rx();
+    }
+
+    #[test]
+    fn mpcm0_off_passes_all_frames() {
+        let mut usart = rx_enabled_9bit();
+        // MPCM0 = 0: 9-bit data frames are all accepted regardless of bit9.
+        usart.inject_rx_9bit(0x11, false);
+        usart.inject_rx_9bit(0x22, true);
+        let mut out = Vec::new();
+        while usart.ucsr0a & (1 << RXC0) != 0 {
+            out.push(usart.io_read(0xC6).unwrap());
+            usart.consume_rx();
+        }
+        assert_eq!(out, vec![0x11, 0x22]);
+    }
+
+    #[test]
+    fn mpcm0_address_then_disable_filter() {
+        // Typical workflow: arrive in MPCM0, accept address, then firmware
+        // clears MPCM0 to accept the subsequent data frames.
+        let mut usart = rx_enabled_9bit();
+        usart.io_write(0xC0, 1 << MPCM0);
+        usart.inject_rx_9bit(0xAA, true); // address — accepted
+        usart.consume_rx();
+        // Clear MPCM0 to receive data payload.
+        usart.io_write(0xC0, 0);
+        assert!(!usart.mpcm0());
+        usart.inject_rx_9bit(0xDD, false); // data — now accepted
+        assert!(usart.ucsr0a & (1 << RXC0) != 0);
+        assert_eq!(usart.io_read(0xC6), Some(0xDD));
     }
 
     // === Property-based tests ===

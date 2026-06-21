@@ -28,10 +28,15 @@ pub const ADC_VECT: u32 = 21;
 // ADCSRA bit positions
 const ADEN: u8 = 7; // ADC Enable
 const ADSC: u8 = 6; // ADC Start Conversion
-// bit 5 = ADATE (ADC Auto Trigger Enable): auto-trigger is not yet modeled.
+const ADATE: u8 = 5; // ADC Auto Trigger Enable
 const ADIF: u8 = 4; // ADC Interrupt Flag
 const ADIE: u8 = 3; // ADC Interrupt Enable
 const ADPS_MASK: u8 = 0x07; // ADPS[2:0] prescaler select
+
+// ADCSRB bit positions
+const ADTS_MASK: u8 = 0x07; // ADTS[2:0] auto-trigger source select
+/// ADTS=0b000 selects Free Running Mode (auto-trigger on conversion complete).
+const ADTS_FREE_RUNNING: u8 = 0;
 
 // ADMUX bit positions
 const ADLAR: u8 = 5; // ADC Left Adjust Result
@@ -225,6 +230,13 @@ impl AvrAdc {
             self.first_done = true;
             self.adcsra |= 1 << ADIF; // set interrupt flag
             self.adcsra &= !(1 << ADSC); // auto-clear start bit
+            // Auto-trigger: in Free Running Mode (ADATE=1 && ADTS=0), the
+            // completion of one conversion immediately starts the next. Other
+            // ADTS sources (Timer/Comparator/External etc.) are not modeled.
+            if self.adcsra & (1 << ADATE) != 0 && (self.adcsrb & ADTS_MASK) == ADTS_FREE_RUNNING {
+                self.adcsra |= 1 << ADSC;
+                self.start_conversion();
+            }
             true
         } else {
             false
@@ -693,6 +705,128 @@ mod tests {
         let mut adc = AvrAdc::new();
         adc.io_write(0x7E, 0xFF);
         assert_eq!(adc.io_read(0x7E), Some(0x3F), "DIDR0 only bits 0-5");
+    }
+
+    // === ADATE auto-trigger (Free Running Mode) ===
+
+    /// Tick `adc` for `n` cycles, counting how many conversions completed.
+    fn tick_and_count(adc: &mut AvrAdc, n: u32) -> u32 {
+        let mut completions = 0;
+        for _ in 0..n {
+            if adc.tick() {
+                completions += 1;
+            }
+        }
+        completions
+    }
+
+    #[test]
+    fn adate_free_running_auto_starts_next_conversion() {
+        // ADATE=1, ADTS=0 (Free Running): after one ADSC write, conversions
+        // continue back-to-back without further ADSC writes.
+        let mut adc = enabled_adc(2); // /4
+        adc.set_channel_raw(0, 0x100);
+        adc.io_write(0x7C, 0x00); // MUX = ADC0
+        adc.io_write(0x7B, 0x00); // ADTS = 0 (Free Running)
+        // ADEN | ADATE | ADSC | ADPS=2
+        adc.io_write(0x7A, (1 << ADEN) | (1 << ADATE) | (1 << ADSC) | 2);
+
+        // First conversion: 25 ADC clocks * /4 = 100 cycles.
+        // Then each subsequent free-running conversion: 13 * 4 = 52 cycles.
+        // Run 100 + 52 * 3 = 256 cycles, expect 4 completions total.
+        let completions = tick_and_count(&mut adc, 100 + 52 * 3);
+        assert_eq!(completions, 4, "free-running yields 4 conversions");
+        // ADSC stays set (held high) while a conversion is in progress.
+        assert!(
+            adc.io_read(0x7A).unwrap() & (1 << ADSC) != 0,
+            "ADSC stays set during free-running operation"
+        );
+    }
+
+    #[test]
+    fn adate_free_running_periodic_adif() {
+        // ADIF should re-assert at every conversion completion in free-running
+        // mode; firmware typically clears it (write-1) after each read.
+        let mut adc = enabled_adc(2); // /4
+        adc.set_channel_raw(0, 100);
+        adc.io_write(0x7C, 0x00);
+        adc.io_write(0x7B, 0x00);
+        adc.io_write(0x7A, (1 << ADEN) | (1 << ADATE) | (1 << ADSC) | 2);
+
+        // Drive first conversion to completion.
+        run_until_done(&mut adc, 25 * 4 + 10);
+        assert!(adc.io_read(0x7A).unwrap() & (1 << ADIF) != 0);
+        // Firmware clears ADIF (write-1-to-clear), preserves ADATE/ADEN/ADPS.
+        adc.io_write(0x7A, (1 << ADEN) | (1 << ADATE) | (1 << ADIF) | 2);
+        assert_eq!(adc.io_read(0x7A).unwrap() & (1 << ADIF), 0);
+
+        // Next free-running conversion completes after 13 * 4 = 52 cycles and
+        // re-sets ADIF.
+        let cycles = run_until_done(&mut adc, 13 * 4 + 10);
+        assert_eq!(cycles, 13 * 4, "subsequent free-running = 13 ADC clocks");
+        assert!(
+            adc.io_read(0x7A).unwrap() & (1 << ADIF) != 0,
+            "ADIF re-asserts at each completion"
+        );
+    }
+
+    #[test]
+    fn clearing_adate_stops_free_running() {
+        // With ADATE=1 in free-running mode the ADC keeps converting. Once
+        // firmware clears ADATE, the in-progress conversion completes and no
+        // further conversion starts on its own.
+        let mut adc = enabled_adc(2); // /4
+        adc.set_channel_raw(0, 50);
+        adc.io_write(0x7C, 0x00);
+        adc.io_write(0x7B, 0x00);
+        adc.io_write(0x7A, (1 << ADEN) | (1 << ADATE) | (1 << ADSC) | 2);
+
+        // Complete one conversion.
+        run_until_done(&mut adc, 25 * 4 + 10);
+        // Clear ADATE (and ADIF write-1-to-clear) but keep ADEN.
+        adc.io_write(0x7A, (1 << ADEN) | (1 << ADIF) | 2);
+        // The auto-started follow-up conversion is in progress; let it finish.
+        let _ = tick_and_count(&mut adc, 13 * 4 + 10);
+        // After this, no further conversions should start.
+        let extra = tick_and_count(&mut adc, 1000);
+        assert_eq!(extra, 0, "no auto-start after ADATE cleared");
+        assert_eq!(
+            adc.io_read(0x7A).unwrap() & (1 << ADSC),
+            0,
+            "ADSC stays cleared once free-running stops"
+        );
+    }
+
+    #[test]
+    fn adts_nonzero_does_not_auto_trigger() {
+        // ADTS != 0 selects other trigger sources (Timer/Comparator/etc.) which
+        // are out of scope. With ADATE=1 but ADTS != 0, completion must NOT
+        // start a follow-up conversion (no auto-trigger source is modeled).
+        let mut adc = enabled_adc(2);
+        adc.set_channel_raw(0, 10);
+        adc.io_write(0x7C, 0x00);
+        adc.io_write(0x7B, 0x01); // ADTS = 1 (Analog Comparator) — unmodeled
+        adc.io_write(0x7A, (1 << ADEN) | (1 << ADATE) | (1 << ADSC) | 2);
+
+        run_until_done(&mut adc, 25 * 4 + 10);
+        // No follow-up: ADSC stays cleared and no more completions occur.
+        let extra = tick_and_count(&mut adc, 1000);
+        assert_eq!(extra, 0, "ADTS != 0 must not auto-trigger");
+        assert_eq!(adc.io_read(0x7A).unwrap() & (1 << ADSC), 0);
+    }
+
+    #[test]
+    fn adate_clear_with_no_adsc_does_not_start() {
+        // ADATE=0 from the start: completion must not auto-trigger anything
+        // even if ADTS happens to be 0.
+        let mut adc = enabled_adc(2);
+        adc.set_channel_raw(0, 10);
+        adc.io_write(0x7C, 0x00);
+        adc.io_write(0x7B, 0x00);
+        adc.io_write(0x7A, (1 << ADEN) | (1 << ADSC) | 2); // no ADATE
+        run_until_done(&mut adc, 25 * 4 + 10);
+        let extra = tick_and_count(&mut adc, 1000);
+        assert_eq!(extra, 0, "no auto-trigger without ADATE");
     }
 
     #[test]
