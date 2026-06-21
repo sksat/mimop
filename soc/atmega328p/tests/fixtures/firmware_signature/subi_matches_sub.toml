@@ -1,0 +1,72 @@
+# Phase S-5 (b) AVR firmware fixture: subi_matches_sub.
+#
+# Replaces `cpu_pbt::arithmetic_sequences::subi_matches_sub`. For each
+# of four representative operand pairs the firmware runs the immediate
+# form (SUBI on r16) and the register form (SUB r0, r1 with r1=k) from
+# the same operands, capturing both result bytes and both SREG bytes
+# to SRAM. The fixture asserts byte-for-byte equality, pinning the
+# observational equivalence between SUBI and SUB.
+#
+# Representative pairs (chosen over a random axis to cover flag columns):
+#   * (0x10, 0x05) — no borrow
+#   * (0x05, 0x10) — borrow (C=1, two's-complement underflow)
+#   * (0x80, 0x01) — N transition + V
+#   * (0x00, 0x00) — zero result (Z=1)
+firmware = "subi_matches_sub"
+board = "arduino-uno"
+# Each case ~ 18 instructions (init + SUBI sequence + SUB sequence with
+# SREG capture + STS). 4 cases ≈ 72 + 4 SP init + rjmp = ~80, leave
+# generous headroom for `end: rjmp end` spinning.
+run_steps = 120
+
+# --- Case 0: (0x10, 0x05) — no borrow ---
+[[assertion]]
+name = "case0: SUBI and SUB result agree"
+expr = "memory_u8[0x0200] == memory_u8[0x0201]"
+
+[[assertion]]
+name = "case0: SUBI and SUB sreg agree"
+expr = "memory_u8[0x0202] == memory_u8[0x0203]"
+
+[[assertion]]
+name = "case0: result is 0x0B"
+expr = "memory_u8[0x0200] == 0x0B"
+
+# --- Case 1: (0x05, 0x10) — borrow ---
+[[assertion]]
+name = "case1: SUBI and SUB result agree"
+expr = "memory_u8[0x0204] == memory_u8[0x0205]"
+
+[[assertion]]
+name = "case1: SUBI and SUB sreg agree"
+expr = "memory_u8[0x0206] == memory_u8[0x0207]"
+
+[[assertion]]
+name = "case1: result is 0xF5 (two's-complement of -11)"
+expr = "memory_u8[0x0204] == 0xF5"
+
+# --- Case 2: (0x80, 0x01) — N→0 + V ---
+[[assertion]]
+name = "case2: SUBI and SUB result agree"
+expr = "memory_u8[0x0208] == memory_u8[0x0209]"
+
+[[assertion]]
+name = "case2: SUBI and SUB sreg agree"
+expr = "memory_u8[0x020A] == memory_u8[0x020B]"
+
+[[assertion]]
+name = "case2: result is 0x7F"
+expr = "memory_u8[0x0208] == 0x7F"
+
+# --- Case 3: (0x00, 0x00) — zero result ---
+[[assertion]]
+name = "case3: SUBI and SUB result agree"
+expr = "memory_u8[0x020C] == memory_u8[0x020D]"
+
+[[assertion]]
+name = "case3: SUBI and SUB sreg agree"
+expr = "memory_u8[0x020E] == memory_u8[0x020F]"
+
+[[assertion]]
+name = "case3: result is 0x00"
+expr = "memory_u8[0x020C] == 0x00"

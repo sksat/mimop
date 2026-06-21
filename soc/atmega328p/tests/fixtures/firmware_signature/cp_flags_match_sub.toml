@@ -1,0 +1,41 @@
+# Phase S-5 (b) AVR firmware fixture: cp_flags_match_sub.
+#
+# Replaces `cpu_pbt::arithmetic_sequences::cp_flags_match_sub`. For
+# each representative operand pair the firmware runs CP r0, r1 and
+# then SUB r0, r1 with the same starting operands and a cleared
+# SREG, capturing the resulting SREG byte after each. The fixture
+# asserts the two SREG bytes are equal — pinning the property that
+# CP differs from SUB only in discarding the result, not in flag
+# computation.
+#
+# Representative pairs (cover flag columns):
+#   * (0x10, 0x05) — no borrow
+#   * (0x05, 0x10) — borrow (C=1, N=1)
+#   * (0x80, 0x01) — N→0 + V (signed overflow)
+#   * (0x00, 0x00) — Z=1
+firmware = "cp_flags_match_sub"
+board = "arduino-uno"
+# Each case ~ 18 instructions (CP path + SUB path with clears, loads,
+# capture, store). 4 cases ≈ 72 + 4 SP init + rjmp = ~80, leave
+# generous headroom.
+run_steps = 120
+
+# --- Case 0: (0x10, 0x05) — no borrow ---
+[[assertion]]
+name = "case0: CP and SUB sreg agree"
+expr = "memory_u8[0x0200] == memory_u8[0x0201]"
+
+# --- Case 1: (0x05, 0x10) — borrow ---
+[[assertion]]
+name = "case1: CP and SUB sreg agree"
+expr = "memory_u8[0x0202] == memory_u8[0x0203]"
+
+# --- Case 2: (0x80, 0x01) — N transition + V ---
+[[assertion]]
+name = "case2: CP and SUB sreg agree"
+expr = "memory_u8[0x0204] == memory_u8[0x0205]"
+
+# --- Case 3: (0x00, 0x00) — zero result ---
+[[assertion]]
+name = "case3: CP and SUB sreg agree"
+expr = "memory_u8[0x0206] == memory_u8[0x0207]"

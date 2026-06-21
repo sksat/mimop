@@ -1,0 +1,29 @@
+# Phase S-5 (b) AVR firmware fixture: inc_dec_roundtrip.
+#
+# Replaces `cpu_pbt::arithmetic_sequences::inc_dec_roundtrip`. The
+# firmware loads three representative bytes (0x00, 0x7F, 0xFF) into
+# r1/r2/r3, runs `inc; dec` on each, and the fixture asserts every
+# register holds its original value — confirming the round-trip
+# identity composition across two flag-modifying instructions.
+#
+# Representative cases chosen over a random byte axis:
+#   * 0x00 — zero baseline
+#   * 0x7F — INC sets N/V (signed overflow boundary), DEC clears them
+#   * 0xFF — INC wraps to 0x00 (Z=1), DEC wraps back to 0xFF
+firmware = "inc_dec_roundtrip"
+board = "arduino-uno"
+# SP init = 4 instructions. Each case = 4 instructions (ldi/mov/inc/dec).
+# 3 cases * 4 = 12 + 4 init = 16 + `rjmp end` buffer.
+run_steps = 24
+
+[[assertion]]
+name = "inc/dec of 0x00 returns 0x00"
+expr = "r1 == 0x00"
+
+[[assertion]]
+name = "inc/dec of 0x7F returns 0x7F (V/N flip cancels)"
+expr = "r2 == 0x7F"
+
+[[assertion]]
+name = "inc/dec of 0xFF returns 0xFF (wrap cancels)"
+expr = "r3 == 0xFF"

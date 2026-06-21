@@ -185,3 +185,32 @@ fn run_fixture(name: &str) {
 fn fixture_push_pop() {
     run_fixture("push_pop");
 }
+
+/// Replaces `cpu_pbt::arithmetic_sequences::inc_dec_roundtrip`. The
+/// firmware exercises three representative bytes (0x00, 0x7F, 0xFF)
+/// through `inc; dec` and asserts the value round-trips — pinning the
+/// composition identity across two flag-modifying instructions.
+#[test]
+fn fixture_inc_dec_roundtrip() {
+    run_fixture("inc_dec_roundtrip");
+}
+
+/// Replaces `cpu_pbt::arithmetic_sequences::subi_matches_sub`. For four
+/// representative operand pairs the firmware runs SUBI on r16 and SUB
+/// on r0/r1 from the same operands, capturing result + SREG to SRAM;
+/// the fixture asserts byte-for-byte equivalence between the immediate
+/// and register forms.
+#[test]
+fn fixture_subi_matches_sub() {
+    run_fixture("subi_matches_sub");
+}
+
+/// Replaces `cpu_pbt::arithmetic_sequences::cp_flags_match_sub`. For
+/// four representative operand pairs the firmware runs CP and SUB on
+/// the same operands with a cleared SREG, captures the resulting SREG
+/// byte for each, and the fixture asserts they are equal — pinning
+/// "CP differs from SUB only in discarding the result, not in flags".
+#[test]
+fn fixture_cp_flags_match_sub() {
+    run_fixture("cp_flags_match_sub");
+}
