@@ -6,6 +6,10 @@
 //! decoded (so a firmware that legitimately came from Thread+PSP still
 //! unwinds correctly), but the MVP does not exercise that path.
 //!
+//! CCR.STKALIGN (RAO/WI on ARMv8-M Mainline) is honoured: if the pre-entry
+//! SP is not 8-byte aligned an extra padding word is pushed and the stacked
+//! xPSR[9] is set so the matching return pops it back (ARMv8-M ARM B3.3.1).
+//!
 //! Scope-out (see DESIGN.md §10.9 KNOWN LIMITATIONS):
 //! - FPU stacking / FType=0 extended frames
 //! - PSP-driven Thread mode swap on entry
@@ -25,6 +29,10 @@ use crate::scs::Scs;
 pub const EXC_RETURN_HANDLER_MSP: u32 = 0xFFFF_FFF1;
 pub const EXC_RETURN_THREAD_MSP: u32 = 0xFFFF_FFF9;
 pub const EXC_RETURN_THREAD_PSP: u32 = 0xFFFF_FFFD;
+
+/// xPSR bit 9 — stack alignment flag inserted by exception entry when the
+/// pre-entry SP was not 8-byte aligned. ARMv8-M ARM B3.3.1 / CCR.STKALIGN.
+const XPSR_STKALIGN_BIT: u32 = 1 << 9;
 
 /// True if `value` is in the EXC_RETURN range (`0xFFFF_FFF0` upwards).
 ///
@@ -71,8 +79,20 @@ pub fn exception_entry<Ctx, B: BusAccessor<Ctx>>(
 
     // 8-word basic frame (low-to-high address):
     //   SP+0:R0, +4:R1, +8:R2, +12:R3, +16:R12, +20:LR, +24:ReturnPC, +28:xPSR
-    let new_sp = frame_sp.wrapping_sub(32);
+    //
+    // ARMv8-M Mainline mandates 8-byte SP alignment at exception entry
+    // (CCR.STKALIGN is RAO/WI — ARMv8-M ARM B3.3.1 / B3.5.7). If SP[2] is
+    // set we insert a single padding word so the basic frame is placed at
+    // an 8-byte aligned address, and we record this in stacked xPSR[9] so
+    // the matching exception_return pops the pad word back.
+    let needs_padding = (frame_sp & 0x4) != 0;
+    let adjustment = if needs_padding { 36 } else { 32 };
+    let new_sp = frame_sp.wrapping_sub(adjustment);
     let return_pc = state.pc;
+    let mut stacked_xpsr = state.xpsr() & !XPSR_STKALIGN_BIT;
+    if needs_padding {
+        stacked_xpsr |= XPSR_STKALIGN_BIT;
+    }
 
     bus.write32(ctx, new_sp, state.r[0])?;
     bus.write32(ctx, new_sp.wrapping_add(4), state.r[1])?;
@@ -81,7 +101,7 @@ pub fn exception_entry<Ctx, B: BusAccessor<Ctx>>(
     bus.write32(ctx, new_sp.wrapping_add(16), state.read_reg(12))?;
     bus.write32(ctx, new_sp.wrapping_add(20), state.lr)?;
     bus.write32(ctx, new_sp.wrapping_add(24), return_pc)?;
-    bus.write32(ctx, new_sp.wrapping_add(28), state.xpsr())?;
+    bus.write32(ctx, new_sp.wrapping_add(28), stacked_xpsr)?;
 
     // Commit the new stack pointer to whichever bank we just stacked on.
     if state.mode == ExecMode::Handler || state.control & 0x02 == 0 {
@@ -153,7 +173,11 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>>(
     state.pc = return_pc & !1;
     state.restore_xpsr(xpsr);
 
-    let new_sp = frame_sp.wrapping_add(32);
+    // Reverse the CCR.STKALIGN fixup: if the entry inserted a pad word the
+    // stacked xPSR[9] is 1, so add an extra word back on top of the basic
+    // frame to restore the pre-entry SP. ARMv8-M ARM B3.3.4.
+    let stkalign_pad = if xpsr & XPSR_STKALIGN_BIT != 0 { 4 } else { 0 };
+    let new_sp = frame_sp.wrapping_add(32).wrapping_add(stkalign_pad);
     if use_psp {
         state.sp_process = new_sp;
     } else {
@@ -271,6 +295,75 @@ mod tests {
         assert_eq!(state.mode, ExecMode::Thread);
         assert_eq!(state.sp(), 0x2004_0000);
         assert_eq!(state.exception_number, 0);
+    }
+
+    /// ARMv8-M ARM B3.3.1: on exception entry the implementation forces the
+    /// stack pointer to 8-byte alignment by inserting a padding word when
+    /// the pre-entry SP[2] == 1, and records that fact in stacked xPSR[9].
+    /// CCR.STKALIGN is RAO/WI on ARMv8-M Mainline, so the fixup is mandatory.
+    #[test]
+    fn entry_inserts_padding_when_sp_not_8byte_aligned() {
+        let (mut state, mut bus, mut nvic, scs) = setup_for_irq();
+        // Bias SP so it is 4-byte aligned but not 8-byte aligned.
+        state.reg.sp_main = 0x2004_0000 - 4; // bit 2 = 1
+        let old_sp = state.sp();
+        assert_eq!(old_sp & 0x4, 0x4, "test precondition: SP[2]==1");
+
+        exception_entry(&mut state, &mut bus, &(), &mut nvic, &scs, 0).unwrap();
+
+        // 32 bytes for the basic frame + 4 bytes of padding to realign.
+        let new_sp = state.sp();
+        assert_eq!(new_sp, old_sp.wrapping_sub(36));
+        assert_eq!(new_sp & 0x7, 0, "SP must be 8-byte aligned after entry");
+
+        // Stacked xPSR (at SP + 28) carries the alignment bit (xPSR[9]).
+        let stacked_xpsr = bus.read32(&(), new_sp + 28).unwrap();
+        assert_ne!(stacked_xpsr & (1 << 9), 0, "stacked xPSR[9] must be 1");
+    }
+
+    #[test]
+    fn entry_does_not_pad_when_sp_already_8byte_aligned() {
+        let (mut state, mut bus, mut nvic, scs) = setup_for_irq();
+        let old_sp = state.sp();
+        assert_eq!(old_sp & 0x7, 0, "test precondition: SP is 8-byte aligned");
+
+        exception_entry(&mut state, &mut bus, &(), &mut nvic, &scs, 0).unwrap();
+
+        let new_sp = state.sp();
+        assert_eq!(new_sp, old_sp.wrapping_sub(32));
+        let stacked_xpsr = bus.read32(&(), new_sp + 28).unwrap();
+        assert_eq!(stacked_xpsr & (1 << 9), 0, "stacked xPSR[9] must be 0");
+    }
+
+    #[test]
+    fn return_consumes_alignment_padding() {
+        let (mut state, mut bus, mut nvic, scs) = setup_for_irq();
+        // Force an unaligned entry SP so a pad word is inserted.
+        state.reg.sp_main = 0x2004_0000 - 4;
+        let pre_entry_sp = state.sp();
+
+        exception_entry(&mut state, &mut bus, &(), &mut nvic, &scs, 0).unwrap();
+        let exc_return = state.lr;
+
+        let did = exception_return(&mut state, &mut bus, &(), &mut nvic, exc_return).unwrap();
+        assert!(did);
+        // SP must be fully restored, including the alignment padding word.
+        assert_eq!(state.sp(), pre_entry_sp);
+        // xPSR[9] is the stack-alignment bit and must NOT leak into APSR or IPSR.
+        assert_eq!(state.exception_number, 0);
+    }
+
+    #[test]
+    fn return_without_padding_leaves_sp_at_basic_frame_top() {
+        let (mut state, mut bus, mut nvic, scs) = setup_for_irq();
+        let pre_entry_sp = state.sp();
+        assert_eq!(pre_entry_sp & 0x7, 0);
+
+        exception_entry(&mut state, &mut bus, &(), &mut nvic, &scs, 0).unwrap();
+        let exc_return = state.lr;
+
+        exception_return(&mut state, &mut bus, &(), &mut nvic, exc_return).unwrap();
+        assert_eq!(state.sp(), pre_entry_sp);
     }
 
     #[test]
