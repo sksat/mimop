@@ -29,7 +29,15 @@ pub struct ProfileCounters {
     /// Timer post-settle re-steps.
     #[cfg(feature = "profile")]
     pub timer_settles: u64,
-    /// CPU instructions rolled back due to SRAM bank contention.
+    /// CPU stall events. Incremented in two situations:
+    /// 1. A CPU instruction was rolled back due to losing SRAM bank
+    ///    arbitration against another master in the same tick.
+    /// 2. A CPU's exception-entry attempt was deferred to the next tick
+    ///    because the 8-word stack frame would have hit a bank already
+    ///    owned by another master (Phase F-3 dual-core IRQ stacking).
+    ///
+    /// Both cases represent "this core lost a tick of forward progress to
+    /// bus arbitration", which is the semantic the counter exists to track.
     #[cfg(feature = "profile")]
     pub cpu_stalls: u64,
     /// DMA transfers deferred due to SRAM bank contention.

@@ -4767,6 +4767,13 @@ fn dual_exception_entry_bank_contention_defers_cpu1() {
         !sys.core1.nvic.is_active(0),
         "CPU1 IRQ0 must not be active yet"
     );
+    // Deferred exception entry should bump cpu_stalls counter by 1
+    // (semantics extended: bank-contention stalls AND deferred entries).
+    #[cfg(feature = "profile")]
+    assert_eq!(
+        sys.profile.cpu_stalls, 1,
+        "deferred exception entry should bump cpu_stalls by exactly 1"
+    );
 
     // Tick 2: CPU0 is now in its handler (no further IRQ entry attempt),
     // CPU1 pre-check passes (no other master claims banks) → enters handler.
@@ -4831,6 +4838,98 @@ fn dual_exception_entry_disjoint_banks_both_enter() {
     assert_eq!(
         sys.core1.cpu.pc, core1_handler,
         "CPU1 should have entered IRQ0 handler (no contention)"
+    );
+    // No defer happened — cpu_stalls must remain 0 for symmetry with the
+    // contention test above.
+    #[cfg(feature = "profile")]
+    assert_eq!(
+        sys.profile.cpu_stalls, 0,
+        "disjoint-bank dual entry must not bump cpu_stalls"
+    );
+}
+
+/// Regression for F-3 P2 (codex): when CPU1's exception entry is deferred
+/// due to stack-frame bank contention, CPU1 must NOT execute another thread
+/// instruction on the retry tick. Real Cortex-M0+ stalls the core that has
+/// entered the exception-entry sequence until stacking completes.
+///
+/// Setup: CPU1 runs a 2-instruction loop where BOTH instructions have a
+/// visible side effect (ADDS R0, #1). If CPU1's CPU step runs on the retry
+/// tick before the IRQ is finally taken, R0 will increment twice (once on
+/// the defer tick, once on the retry tick). With the stall, R0 increments
+/// only on the defer tick.
+#[test]
+fn dual_exception_entry_defer_stalls_cpu1_until_retry() {
+    let mut sys = Rp2040System::new();
+
+    // CPU0: B . (spin) — exception entry triggers from pending IRQ.
+    let core0_pc = 0x20000000u32;
+    load_instr_only(&mut sys, core0_pc, &[0xE7FE]);
+    sys.core0.cpu.pc = core0_pc;
+    sys.core0.cpu.sp_main = 0x20002000; // striped SRAM
+
+    // CPU1: side-effecting loop on R0.
+    //   0x20001000: ADDS R0, #1    (0x3001)
+    //   0x20001002: ADDS R0, #1    (0x3001)
+    //   0x20001004: B .-4          (0xE7FC) → jumps back to 0x20001000
+    let core1_pc = 0x20001000u32;
+    load_instr_only(&mut sys, core1_pc, &[0x3001, 0x3001, 0xE7FC]);
+    sys.launch_core1(core1_pc, 0x20003000, 0x10000000); // striped SRAM SP
+    sys.core1.cpu.r[0] = 0;
+
+    let core0_vtor = 0x20010000u32;
+    let core1_vtor = 0x20011000u32;
+    let core0_handler = 0x20020000u32;
+    let core1_handler = 0x20021000u32;
+    load_instr_only(&mut sys, core0_handler, &[0xE7FE]);
+    load_instr_only(&mut sys, core1_handler, &[0xE7FE]);
+    sys.bus
+        .sram_mut()
+        .load(core0_vtor + 0x40, &(core0_handler | 1).to_le_bytes());
+    sys.bus
+        .sram_mut()
+        .load(core1_vtor + 0x40, &(core1_handler | 1).to_le_bytes());
+    sys.core0.nvic.write_reg(0xE000ED08, core0_vtor);
+    sys.core1.nvic.write_reg(0xE000ED08, core1_vtor);
+
+    sys.core0.nvic.write_reg(0xE000E100, 1);
+    sys.core1.nvic.write_reg(0xE000E100, 1);
+    sys.core0.nvic.set_pending(0);
+    sys.core1.nvic.set_pending(0);
+
+    // Tick 1: CPU1 runs ADDS R0,#1 (R0=1), then exception entry defers.
+    sys.step_one();
+    assert_not_halted(&sys, "dual_exception_entry_defer_stalls_cpu1_until_retry");
+
+    assert_eq!(
+        sys.core0.cpu.pc, core0_handler,
+        "CPU0 should have entered IRQ0 handler"
+    );
+    assert_eq!(
+        sys.core1.cpu.r[0], 1,
+        "CPU1 should have run exactly one ADDS R0,#1 on the defer tick"
+    );
+    assert_eq!(
+        sys.core1.cpu.pc, 0x20001002,
+        "CPU1 PC should sit at the next ADDS R0,#1 (deferred entry must keep PC there)"
+    );
+    #[cfg(feature = "profile")]
+    assert_eq!(
+        sys.profile.cpu_stalls, 1,
+        "exception-entry defer should bump cpu_stalls by exactly 1"
+    );
+
+    // Tick 2: CPU1 CPU step must be stalled (entered exception-entry sequence
+    // last tick), then exception entry succeeds. R0 must NOT increment again.
+    sys.step_one();
+    assert_not_halted(&sys, "dual_exception_entry_defer_stalls_cpu1_until_retry");
+    assert_eq!(
+        sys.core1.cpu.pc, core1_handler,
+        "CPU1 should have entered IRQ0 handler on retry"
+    );
+    assert_eq!(
+        sys.core1.cpu.r[0], 1,
+        "CPU1 must NOT have run a second ADDS during the deferred tick"
     );
 }
 

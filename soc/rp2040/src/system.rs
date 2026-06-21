@@ -122,6 +122,13 @@ pub struct Rp2040System {
     /// Set by `resume()` when the core is currently at a breakpoint address,
     /// so that `run_until_stop()` executes the instruction before re-checking.
     skip_bp_once: [bool; 2],
+    /// Per-core flag indicating that exception entry was attempted last tick
+    /// but deferred due to stack-frame bank contention. While set, the core's
+    /// CPU step is skipped (the core is considered to have entered the
+    /// exception-entry sequence on the original tick and must not run thread
+    /// code) until `check_pending_irqs` retries — and either succeeds (clears
+    /// the flag) or defers again (keeps the flag set). Phase F-3 P2 fix.
+    pending_exception_entry: [bool; 2],
     /// Software breakpoint address → ID mapping.
     breakpoints: HashMap<u32, BreakpointId>,
     /// Next breakpoint ID to assign.
@@ -183,6 +190,7 @@ impl Rp2040System {
             boot_protocol: Core1BootProtocol::new(),
             debug_halted: [false; 2],
             skip_bp_once: [false; 2],
+            pending_exception_entry: [false; 2],
             breakpoints: HashMap::new(),
             next_bp_id: 0,
             core_debug: [
@@ -259,13 +267,25 @@ impl Rp2040System {
         // (CPU0 → DMA → PIO0 → PIO1 → Timer).
         let current_tick = self.current_tick;
 
-        // CPU0: always due (unless WFE sleeping or debug-halted)
-        if !self.core0.is_wfe_sleeping() && !self.debug_halted[0] {
+        // CPU0: always due (unless WFE sleeping, debug-halted, or stalled
+        // mid-exception-entry from a previous tick).
+        if !self.core0.is_wfe_sleeping()
+            && !self.debug_halted[0]
+            && !self.pending_exception_entry[0]
+        {
             self.step_cpu(0);
         }
 
-        // CPU1: step if running and not sleeping or debug-halted
-        if self.core1.is_running() && !self.core1.is_wfe_sleeping() && !self.debug_halted[1] {
+        // CPU1: step if running and not sleeping, debug-halted, or stalled
+        // mid-exception-entry from a previous tick. The pending_exception_entry
+        // gate models the Cortex-M0+ behavior where a core that has begun the
+        // exception-entry sequence cannot run thread code until stacking
+        // completes; see `enter_pending_exception` for the defer policy.
+        if self.core1.is_running()
+            && !self.core1.is_wfe_sleeping()
+            && !self.debug_halted[1]
+            && !self.pending_exception_entry[1]
+        {
             self.step_cpu(1);
         }
 
@@ -902,10 +922,26 @@ impl Rp2040System {
                 if should_wake_wfe {
                     cpu.pc = cpu.pc.wrapping_sub(2);
                 }
+                // Phase F-3 P2: model the Cortex-M0+ behavior where a core
+                // that has entered the exception-entry sequence stalls until
+                // stacking completes. Setting this flag causes `step_one` to
+                // skip this core's CPU step on the retry tick(s), preventing
+                // a thread-mode instruction from sneaking in between the
+                // deferred entry and its eventual retry.
+                self.pending_exception_entry[core_id] = true;
+                // cpu_stalls semantics (extended): incremented on per-step
+                // bank-contention rollbacks in `step_cpu` AND on deferred
+                // exception entries here. See `ProfileCounters::cpu_stalls`
+                // doc for the full definition.
                 self.profile.inc_cpu_stalls();
                 return;
             }
         }
+        // We are about to actually attempt (and either succeed at, or hard-fault
+        // out of) exception entry: clear the "stalled mid-entry" gate. If entry
+        // halts the core via bus error, `halted` will be set and step_one's
+        // top-level guard short-circuits anyway.
+        self.pending_exception_entry[core_id] = false;
         let entered_exception = if let Some((irq, _prio)) = pending_irq {
             self.profile.inc_irq_entries();
             match crate::cpu::exception::exception_entry(cpu, &mut self.bus, &master_id, nvic, irq)

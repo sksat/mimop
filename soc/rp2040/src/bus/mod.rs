@@ -228,6 +228,16 @@ impl ArbitratedBus {
     /// entry to the next tick when both cores would stack on conflicting
     /// banks (Phase F-3).
     pub fn exception_stack_available(&self, new_sp: u32, master: &MasterId) -> bool {
+        // Cortex-M0+ exception entry requires a word-aligned SP. A non-aligned
+        // SP would silently pass this pre-check today but cause a HardFault
+        // (UNALIGNED) on the subsequent stack write. Catch the bug here in
+        // debug builds; release builds keep the cheap loop.
+        debug_assert_eq!(
+            new_sp & 0x3,
+            0,
+            "exception_stack_available: new_sp {:#010x} is not word-aligned",
+            new_sp
+        );
         // Stack frame layout: SP+0..SP+28 in 4-byte words (8 words total).
         for word in 0..8u32 {
             let addr = new_sp.wrapping_add(word * 4);
