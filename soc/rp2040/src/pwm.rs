@@ -32,17 +32,17 @@ use essiun_core::time::Tick;
 /// - INTF (0xAC): interrupt force
 /// - INTS (0xB0): masked interrupt status (read-only) = (INTR | INTF) & INTE
 ///
-/// # Known limitations
+/// # B-pin driven DIVMODE
 ///
-/// - **B-pin driven DIVMODE is decode-only.** Only `DivMode::FreeRunning`
-///   actually advances the counter (from the divided system clock via
-///   [`Pwm::step`]). The non-free-running modes (`BHigh` gated, `BRising`,
-///   `BFalling`) are decoded and stored in CSR and reported correctly by
-///   [`Pwm::has_free_running`], but their counters do **not** advance yet:
-///   driving them requires wiring a B-pin level/edge event input
-///   (SIO / GPIO resolution -> PWM) which is out of scope for this phase.
-///   Until that wiring lands, a slice configured for a B-pin mode holds its
-///   counter at the last value.
+/// The non-free-running modes (`BHigh` gated, `BRising`, `BFalling`) are
+/// driven by the level/edge of the B-channel input pin. The SoC integration
+/// layer (system.rs) is responsible for observing the current B-pin level
+/// (the input of the GPIO mapped to this slice's B channel) and forwarding
+/// it via [`Pwm::observe_b_pin`] before calling [`Pwm::step`] each tick.
+///
+/// - `BHigh`: counter advances on the divided clock while the B pin is high.
+/// - `BRising`: counter advances by one on each 0->1 transition.
+/// - `BFalling`: counter advances by one on each 1->0 transition.
 #[derive(Debug, Clone)]
 pub struct Pwm {
     slices: [Slice; NUM_SLICES],
@@ -70,20 +70,18 @@ const CSR_WRITE_MASK: u32 =
 
 /// DIVMODE field values (CSR bits 5:4).
 ///
-/// Only [`DivMode::FreeRunning`] is functionally wired; the B-pin driven modes
-/// are decode-only (see the module-level "Known limitations" note).
+/// All four modes are functionally wired. Non-free-running modes consume the
+/// B-pin level/edge supplied via [`Pwm::observe_b_pin`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DivMode {
     /// Free-running: counter advances on the divided system clock.
     FreeRunning,
-    /// Gated by the B pin level (high level enables counting).
-    /// Decode-only: counter advancement is not yet wired.
+    /// Gated by the B pin level (high level enables counting; uses the
+    /// divided system clock while gated open).
     BHigh,
-    /// Rising edge on B pin advances the counter.
-    /// Decode-only: counter advancement is not yet wired.
+    /// Rising edge on B pin advances the counter by one.
     BRising,
-    /// Falling edge on B pin advances the counter.
-    /// Decode-only: counter advancement is not yet wired.
+    /// Falling edge on B pin advances the counter by one.
     BFalling,
 }
 
@@ -115,6 +113,9 @@ struct Slice {
     frac_accum: u32,
     /// Phase-correct direction: false = counting up, true = counting down.
     counting_down: bool,
+    /// Last observed B-pin level (for edge detection / gating). The SoC
+    /// integration layer feeds this via [`Pwm::observe_b_pin`].
+    b_pin_high: bool,
 }
 
 impl Slice {
@@ -127,6 +128,7 @@ impl Slice {
             top: 0xFFFF,
             frac_accum: 0,
             counting_down: false,
+            b_pin_high: false,
         }
     }
 
@@ -399,11 +401,18 @@ impl Pwm {
         }
     }
 
-    /// Advance all enabled free-running slices by one system-clock tick.
+    /// Advance all enabled slices by one system-clock tick.
     ///
     /// This is the state-machine half of the design: it only touches the
     /// counter and the wrap interrupt. Output levels are derived on demand by
     /// the observation methods and are never produced here.
+    ///
+    /// - `FreeRunning`: counter advances on every divided clock edge.
+    /// - `BHigh`: counter advances on the divided clock while the B-pin is
+    ///   high (sampled from the level most recently provided to
+    ///   [`Pwm::observe_b_pin`]).
+    /// - `BRising` / `BFalling`: clock has no effect; the counter advances
+    ///   on the corresponding B-pin transition inside `observe_b_pin`.
     ///
     /// Returns true if any slice raised a (newly enabled) wrap interrupt this
     /// tick, so the caller can settle PWM IRQ lines.
@@ -413,32 +422,110 @@ impl Pwm {
             if !s.enabled() {
                 continue;
             }
-            // Only free-running slices advance from the system clock. Gated /
-            // edge-counted (B-pin driven) modes would advance from a B-pin
-            // level/edge event, but that input is not yet wired (see the
-            // "Known limitations" note in the module docs), so their counters
-            // are intentionally held here.
-            if s.div_mode() != DivMode::FreeRunning {
-                continue;
-            }
-            if s.tick_divided() {
-                self.intr |= 1 << i;
-                if self.inte & (1 << i) != 0 {
-                    wrapped_enabled = true;
+            match s.div_mode() {
+                DivMode::FreeRunning => {
+                    if s.tick_divided() {
+                        self.intr |= 1 << i;
+                        if self.inte & (1 << i) != 0 {
+                            wrapped_enabled = true;
+                        }
+                    }
+                }
+                DivMode::BHigh => {
+                    // Gated by B-pin level: divided clock only ticks while
+                    // the most recent observed B-pin sample is high.
+                    if s.b_pin_high && s.tick_divided() {
+                        self.intr |= 1 << i;
+                        if self.inte & (1 << i) != 0 {
+                            wrapped_enabled = true;
+                        }
+                    }
+                }
+                DivMode::BRising | DivMode::BFalling => {
+                    // Edge-counted modes are driven entirely from `observe_b_pin`;
+                    // the clock does not advance them here.
                 }
             }
         }
         wrapped_enabled
     }
 
-    /// Whether any slice is enabled in free-running mode (i.e. the PWM needs to
-    /// be scheduled to step). Used by the global scheduler to skip PWM stepping
-    /// entirely when nothing is running.
+    /// Observe the current B-pin input level for the given slice. Must be
+    /// called once per system tick (before [`Pwm::step`]) for any enabled
+    /// slice configured to a B-pin driven DIVMODE. Free-running slices ignore
+    /// the value; calling for them is a cheap no-op.
+    ///
+    /// In `BRising` / `BFalling` mode this is also where the counter actually
+    /// advances: a 0->1 (resp. 1->0) transition relative to the previous
+    /// observation steps the counter by one and may raise the wrap interrupt.
+    pub fn observe_b_pin(&mut self, slice: usize, high: bool) {
+        let Some(s) = self.slices.get_mut(slice) else {
+            return;
+        };
+        let prev = s.b_pin_high;
+        s.b_pin_high = high;
+        if !s.enabled() {
+            return;
+        }
+        let edge_rising = !prev && high;
+        let edge_falling = prev && !high;
+        let advance = match s.div_mode() {
+            DivMode::BRising => edge_rising,
+            DivMode::BFalling => edge_falling,
+            _ => false,
+        };
+        if advance && s.advance_counter() {
+            let bit = 1 << slice;
+            self.intr |= bit;
+        }
+    }
+
+    /// Whether any slice is enabled in free-running mode. Retained for
+    /// callers that specifically care about clock-driven advancement (e.g.
+    /// tests). Use [`Pwm::needs_stepping`] from the system scheduler.
     #[inline]
     pub fn has_free_running(&self) -> bool {
         self.slices
             .iter()
             .any(|s| s.enabled() && s.div_mode() == DivMode::FreeRunning)
+    }
+
+    /// Whether the PWM block needs to be stepped this system tick.
+    ///
+    /// Free-running slices always need stepping; B-pin gated slices need it
+    /// too because their divided clock advances while the B pin is high.
+    /// Pure edge-counted slices (`BRising` / `BFalling`) are driven
+    /// exclusively through [`Pwm::observe_b_pin`] and do not require
+    /// [`Pwm::step`].
+    #[inline]
+    pub fn needs_stepping(&self) -> bool {
+        self.slices
+            .iter()
+            .any(|s| s.enabled() && matches!(s.div_mode(), DivMode::FreeRunning | DivMode::BHigh))
+    }
+
+    /// Whether any slice is enabled (in any DIVMODE). Used by the SoC to
+    /// know whether to observe B-pin levels at all.
+    #[inline]
+    pub fn has_any_enabled(&self) -> bool {
+        self.slices.iter().any(|s| s.enabled())
+    }
+
+    /// Returns the DIVMODE of a slice as a raw 2-bit value (0..=3). Used by
+    /// the SoC integration layer to skip B-pin observation for free-running
+    /// slices.
+    #[inline]
+    pub fn slice_divmode_raw(&self, slice: usize) -> u8 {
+        self.slices
+            .get(slice)
+            .map(|s| ((s.csr & CSR_DIVMODE_MASK) >> CSR_DIVMODE_SHIFT) as u8)
+            .unwrap_or(0)
+    }
+
+    /// Returns whether a slice is enabled (CSR.EN).
+    #[inline]
+    pub fn slice_enabled(&self, slice: usize) -> bool {
+        self.slices.get(slice).map(|s| s.enabled()).unwrap_or(false)
     }
 
     /// Returns true if any interrupt enable or force bit is set. When false,
@@ -448,15 +535,19 @@ impl Pwm {
         self.inte != 0 || self.intf != 0
     }
 
-    /// Next tick at which any free-running slice produces a counter edge,
+    /// Next tick at which any clock-advanced slice produces a counter edge,
     /// relative to `tick`. Returns `Some(tick + delta)`.
     ///
-    /// The minimal granularity is one counter edge: stepping at that cadence is
-    /// sufficient because outputs are observed, not generated per edge.
+    /// Covers `FreeRunning` and `BHigh` slices. `BHigh` slices are reported
+    /// at the divided cadence regardless of the current B-pin level — the
+    /// scheduler does not know when the B pin will go high, so it conservatively
+    /// schedules at the gated cadence; if B is low at step time, `step()`
+    /// is a no-op for that slice. Pure edge-counted slices contribute no
+    /// scheduling pressure (they advance from `observe_b_pin`).
     pub fn next_due(&self, tick: Tick) -> Option<Tick> {
         let mut earliest: Option<u64> = None;
         for s in self.slices.iter() {
-            if !s.enabled() || s.div_mode() != DivMode::FreeRunning {
+            if !s.enabled() || !matches!(s.div_mode(), DivMode::FreeRunning | DivMode::BHigh) {
                 continue;
             }
             // Source-clock ticks until the next counter edge: ceil over the
@@ -983,6 +1074,172 @@ mod tests {
         // CTR >= TOP => wrap to 0 (no `ctr += 1` overflow).
         assert!(pwm.step(), "wraps to 0 from above TOP");
         assert_eq!(pwm.counter(0), 0);
+    }
+
+    /// DIVMODE=01 (B-pin high gated): counter advances on the divided clock
+    /// only while the most recently observed B-pin level is high.
+    #[test]
+    fn divmode_bhigh_gates_counter() {
+        let mut pwm = Pwm::new();
+        pwm.write(TOP, 0xFFFF);
+        // EN + DIVMODE=01 (BHigh)
+        pwm.write(CSR, CSR_EN | (1 << CSR_DIVMODE_SHIFT));
+
+        // B-pin low: stepping must not advance the counter even with
+        // free-running-equivalent divider settings.
+        pwm.observe_b_pin(0, false);
+        for _ in 0..10 {
+            pwm.step();
+        }
+        assert_eq!(pwm.counter(0), 0, "BHigh + B=low must not advance");
+
+        // B-pin high: each step advances one count.
+        pwm.observe_b_pin(0, true);
+        for _ in 0..5 {
+            pwm.step();
+        }
+        assert_eq!(pwm.counter(0), 5, "BHigh + B=high advances per tick");
+
+        // Drop B pin low again: counter freezes.
+        pwm.observe_b_pin(0, false);
+        for _ in 0..10 {
+            pwm.step();
+        }
+        assert_eq!(pwm.counter(0), 5, "BHigh + B=low freezes counter");
+    }
+
+    /// DIVMODE=10 (B-pin rising edge): counter advances once on each 0->1
+    /// transition; the clock has no effect.
+    #[test]
+    fn divmode_brising_counts_edges() {
+        let mut pwm = Pwm::new();
+        pwm.write(TOP, 0xFFFF);
+        pwm.write(CSR, CSR_EN | (2 << CSR_DIVMODE_SHIFT));
+
+        // Stepping with no edges does nothing.
+        for _ in 0..100 {
+            pwm.step();
+        }
+        assert_eq!(pwm.counter(0), 0);
+
+        // Initial sample low, then rising edge -> +1.
+        pwm.observe_b_pin(0, false);
+        pwm.observe_b_pin(0, true);
+        assert_eq!(pwm.counter(0), 1, "0->1 advances once");
+
+        // Holding high does NOT keep counting (only edges matter).
+        pwm.observe_b_pin(0, true);
+        pwm.observe_b_pin(0, true);
+        assert_eq!(pwm.counter(0), 1, "same level repeated = no edge");
+
+        // Falling edge is ignored in BRising mode.
+        pwm.observe_b_pin(0, false);
+        assert_eq!(pwm.counter(0), 1, "1->0 ignored in BRising");
+
+        // Another rising edge -> +1.
+        pwm.observe_b_pin(0, true);
+        assert_eq!(pwm.counter(0), 2);
+    }
+
+    /// DIVMODE=11 (B-pin falling edge): counter advances once on each 1->0
+    /// transition; rising edges are ignored.
+    #[test]
+    fn divmode_bfalling_counts_edges() {
+        let mut pwm = Pwm::new();
+        pwm.write(TOP, 0xFFFF);
+        pwm.write(CSR, CSR_EN | (3 << CSR_DIVMODE_SHIFT));
+
+        // Establish initial level high, then drop -> +1.
+        pwm.observe_b_pin(0, true);
+        pwm.observe_b_pin(0, false);
+        assert_eq!(pwm.counter(0), 1, "1->0 advances once");
+
+        // Rising edge ignored.
+        pwm.observe_b_pin(0, true);
+        assert_eq!(pwm.counter(0), 1, "0->1 ignored in BFalling");
+
+        // Another falling edge -> +1.
+        pwm.observe_b_pin(0, false);
+        assert_eq!(pwm.counter(0), 2);
+
+        // Stepping has no effect on edge-counted modes.
+        for _ in 0..50 {
+            pwm.step();
+        }
+        assert_eq!(pwm.counter(0), 2);
+    }
+
+    /// Edge counting respects TOP and raises the wrap interrupt.
+    #[test]
+    fn divmode_brising_wrap_irq() {
+        let mut pwm = Pwm::new();
+        pwm.write(TOP, 2); // wraps after 3 edges (0,1,2 -> wrap to 0)
+        pwm.write(INTE, 1);
+        pwm.write(CSR, CSR_EN | (2 << CSR_DIVMODE_SHIFT));
+
+        // 3 rising edges -> one wrap.
+        for _ in 0..3 {
+            pwm.observe_b_pin(0, false);
+            pwm.observe_b_pin(0, true);
+        }
+        assert_eq!(pwm.counter(0), 0, "wrapped");
+        assert_eq!(pwm.read(INTR) & 1, 1, "wrap IRQ latched");
+    }
+
+    /// needs_stepping is true for FreeRunning and BHigh modes; false for
+    /// pure edge-counted modes (they don't consume the divided clock).
+    #[test]
+    fn needs_stepping_reflects_modes() {
+        let mut pwm = Pwm::new();
+        assert!(!pwm.needs_stepping(), "nothing enabled");
+
+        pwm.write(CSR, CSR_EN); // FreeRunning
+        assert!(pwm.needs_stepping(), "free-running needs stepping");
+
+        pwm.write(CSR, CSR_EN | (1 << CSR_DIVMODE_SHIFT)); // BHigh
+        assert!(pwm.needs_stepping(), "BHigh needs stepping (gated clock)");
+
+        pwm.write(CSR, CSR_EN | (2 << CSR_DIVMODE_SHIFT)); // BRising
+        assert!(
+            !pwm.needs_stepping(),
+            "BRising does not consume system clock"
+        );
+        pwm.write(CSR, CSR_EN | (3 << CSR_DIVMODE_SHIFT)); // BFalling
+        assert!(
+            !pwm.needs_stepping(),
+            "BFalling does not consume system clock"
+        );
+    }
+
+    /// Disabling a slice via CSR.EN=0 must not advance its counter even when
+    /// an observed B-pin transition would have been counted.
+    #[test]
+    fn disabled_slice_ignores_b_pin_edges() {
+        let mut pwm = Pwm::new();
+        pwm.write(TOP, 0xFFFF);
+        // BRising configured, but NOT enabled.
+        pwm.write(CSR, 2 << CSR_DIVMODE_SHIFT);
+        pwm.observe_b_pin(0, false);
+        pwm.observe_b_pin(0, true);
+        assert_eq!(pwm.counter(0), 0, "disabled slice must not count edges");
+    }
+
+    /// observe_b_pin on a free-running slice updates the cached level but
+    /// must not perturb the free-running counter cadence.
+    #[test]
+    fn free_running_ignores_b_pin_input() {
+        let mut pwm = Pwm::new();
+        pwm.write(TOP, 0xFFFF);
+        pwm.write(CSR, CSR_EN); // FreeRunning
+        // Spam B-pin transitions: no effect.
+        for _ in 0..20 {
+            pwm.observe_b_pin(0, false);
+            pwm.observe_b_pin(0, true);
+        }
+        assert_eq!(pwm.counter(0), 0, "edges must not advance free-running");
+        // The free-running clock still works normally.
+        pwm.step();
+        assert_eq!(pwm.counter(0), 1);
     }
 
     #[test]

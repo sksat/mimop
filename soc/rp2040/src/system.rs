@@ -327,13 +327,20 @@ impl Rp2040System {
             self.periph.rtc.step(current_tick);
         }
 
-        // PWM: advance free-running slices on the divided clock. Stepping is
-        // the state-machine half (counter + wrap IRQ); output levels are
-        // resolved on demand in resolve_gpio(). The slice's fractional divider
-        // decides internally whether this system tick produces a counter edge,
-        // so we step every tick a free-running slice is enabled. A counter edge
-        // may change a PWM-driven pin, so mark GPIO dirty for the settle phase.
-        if self.periph.pwm.has_free_running() {
+        // PWM: advance enabled slices each system tick. Stepping is the
+        // state-machine half (counter + wrap IRQ); output levels are resolved
+        // on demand in resolve_gpio().
+        //
+        // For B-pin driven DIVMODEs, the SoC layer is responsible for sampling
+        // the B-channel input pin (GPIO 2*slice + 1) and forwarding it via
+        // observe_b_pin BEFORE step: in BHigh mode this gates the divided
+        // clock; in BRising/BFalling modes the transition itself advances the
+        // counter inside observe_b_pin (step is a no-op for those modes). A
+        // counter edge may change a PWM-driven output pin, so mark GPIO dirty.
+        if self.periph.pwm.has_any_enabled() {
+            self.observe_pwm_b_pins();
+        }
+        if self.periph.pwm.needs_stepping() {
             self.periph.pwm.step();
             self.effects.gpio_dirty = true;
         }
@@ -1036,6 +1043,32 @@ impl Rp2040System {
         let input = self.resolved_gpio.input();
         // Output-enabled pins see their own output; input pins see external input
         (out & oe) | (input & !oe)
+    }
+
+    /// Forward the current B-channel input pin level to each enabled,
+    /// non-free-running PWM slice. Required before [`Pwm::step`] so that
+    /// `BHigh` slices gate correctly and `BRising` / `BFalling` slices see
+    /// the transition that advances their counter.
+    ///
+    /// RP2040 mapping: slice `S` channel B corresponds to GPIO `2*S + 1`.
+    /// The B-pin level always uses the current pin level (resolved input,
+    /// matching what SIO/PIO would see), independent of IO_BANK0 FUNCSEL —
+    /// PWM samples the pad input regardless of which peripheral drives it.
+    fn observe_pwm_b_pins(&mut self) {
+        let pin_levels = self.gpio_pin_level();
+        for slice in 0..crate::pwm::NUM_SLICES {
+            if !self.periph.pwm.slice_enabled(slice) {
+                continue;
+            }
+            // Free-running mode (raw DIVMODE=0) does not consume the B pin;
+            // skip the observation to avoid pointless state updates.
+            if self.periph.pwm.slice_divmode_raw(slice) == 0 {
+                continue;
+            }
+            let b_pin = (2 * slice + 1) as u32;
+            let high = (pin_levels >> b_pin) & 1 != 0;
+            self.periph.pwm.observe_b_pin(slice, high);
+        }
     }
 
     /// Merge GPIO output sources into resolved physical pin state.
@@ -3254,6 +3287,81 @@ mod tests {
             !sys.resolved_gpio.is_output_high(0),
             "PWM drives GPIO0 low once ctr>=CC.A"
         );
+    }
+
+    /// PWM B-pin DIVMODE wiring (rising-edge mode) advances the counter from
+    /// an external GPIO input transition driven through `set_circuit_gpio_input`.
+    /// Slice 0 channel B corresponds to GPIO1.
+    #[test]
+    fn pwm_b_pin_rising_edge_advances_counter() {
+        let mut sys = Rp2040System::new();
+        load_instructions(&mut sys, 0x20000000, &[0xE7FE]);
+
+        // CH0: TOP=0xFFFF, DIVMODE=10 (BRising), EN.
+        sys.periph.pwm.write(0x10, 0xFFFF);
+        sys.periph.pwm.write(0x00, 0x1 | (2 << 4));
+        // GPIO1 is an input pin (no FUNCSEL change needed: PWM samples the
+        // pad regardless of which peripheral drives it; here nothing drives
+        // it from the SoC side, so external_gpio_input controls the level).
+        // Establish baseline LOW.
+        sys.set_gpio_input(0);
+        sys.step_one();
+        assert_eq!(sys.periph.pwm.counter(0), 0, "no edges yet");
+
+        // Drive GPIO1 high: rising edge -> counter advances.
+        sys.set_gpio_input(1 << 1);
+        sys.step_one();
+        assert_eq!(sys.periph.pwm.counter(0), 1, "0->1 edge counted once");
+
+        // Holding high does not keep counting.
+        sys.step_one();
+        sys.step_one();
+        assert_eq!(sys.periph.pwm.counter(0), 1, "same level => no edge");
+
+        // Drop GPIO1 (falling edge ignored in BRising), then rise again.
+        sys.set_gpio_input(0);
+        sys.step_one();
+        assert_eq!(sys.periph.pwm.counter(0), 1, "1->0 ignored in BRising");
+        sys.set_gpio_input(1 << 1);
+        sys.step_one();
+        assert_eq!(sys.periph.pwm.counter(0), 2, "next 0->1 edge counted");
+    }
+
+    /// BHigh mode: counter only advances on the divided clock while the B-pin
+    /// is high. Verifies the SoC wiring forwards the live GPIO level.
+    #[test]
+    fn pwm_b_pin_high_gates_counter() {
+        let mut sys = Rp2040System::new();
+        load_instructions(&mut sys, 0x20000000, &[0xE7FE]);
+
+        // CH0: TOP=0xFFFF, DIVMODE=01 (BHigh), EN.
+        sys.periph.pwm.write(0x10, 0xFFFF);
+        sys.periph.pwm.write(0x00, 0x1 | (1 << 4));
+
+        // B pin (GPIO1) low: stepping must not advance the counter.
+        sys.set_gpio_input(0);
+        for _ in 0..5 {
+            sys.step_one();
+        }
+        assert_eq!(sys.periph.pwm.counter(0), 0, "BHigh + low gates off");
+
+        // Drive B pin high: each tick advances once (DIV=1.0).
+        sys.set_gpio_input(1 << 1);
+        sys.step_one();
+        assert_eq!(sys.periph.pwm.counter(0), 1, "BHigh + high advances");
+        sys.step_one();
+        assert_eq!(sys.periph.pwm.counter(0), 2);
+
+        // Drop B pin: counter freezes.
+        sys.set_gpio_input(0);
+        sys.step_one();
+        assert_eq!(pwm_counter_unchanged(&sys, 2), 2, "gates off again");
+    }
+
+    fn pwm_counter_unchanged(sys: &Rp2040System, expected: u16) -> u16 {
+        let c = sys.periph.pwm.counter(0);
+        assert_eq!(c, expected);
+        c
     }
 
     /// PWM stepping is scheduled only while a free-running slice is enabled.
