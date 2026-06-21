@@ -493,12 +493,13 @@ impl<'a> SystemBus<'a> {
                 } else {
                     &mut self.timer1
                 };
-                let effective = if write_kind == WriteKind::Normal {
-                    value
-                } else {
-                    write_kind.apply(timer.read(self.tick, offset), value)
-                };
-                timer.write(self.tick, offset, effective);
+                if write_kind == WriteKind::Normal {
+                    timer.write(self.tick, offset, value);
+                } else if !timer.alias_write(self.tick, offset, write_kind, value) {
+                    // Plain RW registers: generic atomic RMW is correct.
+                    let effective = write_kind.apply(timer.read(self.tick, offset), value);
+                    timer.write(self.tick, offset, effective);
+                }
                 true
             }
             MmioRegion::Other { addr, write_kind } => {

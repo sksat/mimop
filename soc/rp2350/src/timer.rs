@@ -33,6 +33,7 @@
 //! reports fired alarms as a bitmask and exposes INTS for inspection.
 
 use essiun_core::time::Tick;
+use essiun_rp_common::write_kind::WriteKind;
 
 /// TIMER0 base address (RP2350 datasheet §12.8).
 pub const TIMER0_BASE: u32 = 0x400b_0000;
@@ -79,6 +80,13 @@ pub struct Timer {
     latched_high: u32,
     /// ALARM0..3 target values (low half of the microsecond counter).
     alarm: [u32; 4],
+    /// Counter-low value captured when each alarm was last armed. Used together
+    /// with the alarm target to do 32-bit wrap-modulo "fire when reached"
+    /// comparison: alarm i fires once `(current_low - armed_at_low[i])` exceeds
+    /// `(target - armed_at_low[i])` in u32 wrap arithmetic. Without this an
+    /// alarm armed at `current_low = 0xFFFF_FFF0` with `target = 0x10` would
+    /// fire immediately under a naive `current >= target` check.
+    armed_at_low: [u32; 4],
     /// Bitmask of currently armed alarms (bits 0..3).
     armed: u8,
     /// INTE mask (bits 0..3).
@@ -94,6 +102,10 @@ pub struct Timer {
     /// Functionally inert here — both sources produce the same 1 MHz tick
     /// in our virtual time model. Stored so reads round-trip exactly.
     source: u32,
+    /// Pending TIMEHW write — TIMEHW is staged: the high half buffered here is
+    /// not visible on the counter until a subsequent TIMELW write commits the
+    /// 64-bit pair atomically. Cleared on commit. See datasheet §12.8.
+    timehw_pending: Option<u32>,
 }
 
 impl Timer {
@@ -168,27 +180,36 @@ impl Timer {
     pub fn write(&mut self, tick: Tick, offset: u32, value: u32) {
         match offset {
             REG_TIMEHW => {
-                // TIMEHW: write high half of the offset. LOCKED gates writes.
+                // TIMEHW is *staged*: the new high half is buffered and only
+                // takes effect when the next TIMELW write commits the full
+                // 64-bit value atomically (datasheet §12.8). Until then,
+                // TIMEHR/LR/RAWH/RAWL must still observe the previous counter.
                 if self.locked {
                     return;
                 }
-                let current_low = self.current_us(tick) as u32;
-                let new_time = ((value as u64) << 32) | (current_low as u64);
-                self.offset = new_time as i64 - Self::tick_to_us(tick) as i64;
+                self.timehw_pending = Some(value);
             }
             REG_TIMELW => {
-                // TIMELW: write low half (using the prior TIMEHW).
+                // TIMELW: commit the (TIMEHW_pending, TIMELW) 64-bit pair.
+                // If no TIMEHW was staged, retain the current high half so
+                // that a lone TIMELW write modifies only the low half.
                 if self.locked {
                     return;
                 }
-                let current_high = (self.current_us(tick) >> 32) as u32;
-                let new_time = ((current_high as u64) << 32) | (value as u64);
+                let high = match self.timehw_pending.take() {
+                    Some(h) => h,
+                    None => (self.current_us(tick) >> 32) as u32,
+                };
+                let new_time = ((high as u64) << 32) | (value as u64);
                 self.offset = new_time as i64 - Self::tick_to_us(tick) as i64;
             }
             REG_ALARM0..=REG_ALARM3 if (offset & 3) == 0 => {
                 let idx = ((offset - REG_ALARM0) / 4) as usize;
                 self.alarm[idx] = value;
                 self.armed |= 1 << idx;
+                // Capture the counter's low half at arming time for 32-bit
+                // wrap-modulo match comparison in `step`/`next_due`.
+                self.armed_at_low[idx] = self.current_us(tick) as u32;
                 // Arming clears any stale raw interrupt for the same alarm.
                 self.raw_ints &= !(1 << idx);
             }
@@ -226,6 +247,32 @@ impl Timer {
         }
     }
 
+    /// APB atomic-alias write entry point. Most TIMER registers are plain
+    /// data and tolerate generic read-modify-write (the bus computes the
+    /// effective value and calls [`Self::write`]), but **INTR is W1C**: a
+    /// bus-level RMW would compute `current & !value` and feed that back
+    /// through a W1C write, which means the bits the caller actually wants
+    /// to clear are *not* in the written value — so the clear silently
+    /// fails. We sidestep this by interpreting the alias kind directly on
+    /// the W1C register: regardless of SET/CLR/XOR alias, the natural
+    /// "bits of interest" carried by the alias write are the value bits,
+    /// and writing them through W1C clears those bits. Returns `true` if
+    /// the write was consumed here; `false` lets the caller fall back to
+    /// the generic RMW path for non-side-effect registers.
+    pub fn alias_write(&mut self, tick: Tick, offset: u32, kind: WriteKind, value: u32) -> bool {
+        if offset == REG_INTR {
+            // For a W1C register the alias's atomic-RMW semantics collapse
+            // to "clear the bits this write is about". The SET/CLR/XOR
+            // distinction would only matter for a plain RW register; here
+            // it would always produce the wrong effective value. Treat all
+            // alias kinds as a direct W1C of the requested bits.
+            let _ = kind; // semantics identical across alias kinds for W1C
+            self.write(tick, REG_INTR, value);
+            return true;
+        }
+        false
+    }
+
     /// Advance the alarm machinery. Returns a bitmask of alarms that fired
     /// AND have INTE set — these are the IRQ lines that should be asserted
     /// once NVIC routing is wired up in R-2-B.
@@ -233,7 +280,17 @@ impl Timer {
         let current_low = self.current_us(tick) as u32;
         let mut fired = 0u8;
         for i in 0..4 {
-            if self.armed & (1 << i) != 0 && current_low >= self.alarm[i] {
+            if self.armed & (1 << i) == 0 {
+                continue;
+            }
+            // 32-bit wrap-modulo match: alarm fires once the elapsed counter
+            // delta since arming has reached/exceeded the target delta. This
+            // handles the case where (target < armed_at_low) due to expected
+            // counter wrap — a naive `current >= target` compare would fire
+            // immediately, which is the bug being fixed.
+            let elapsed = current_low.wrapping_sub(self.armed_at_low[i]);
+            let target_delta = self.alarm[i].wrapping_sub(self.armed_at_low[i]);
+            if elapsed >= target_delta {
                 self.armed &= !(1 << i);
                 self.raw_ints |= 1 << i;
                 if self.inte & (1 << i) != 0 {
@@ -263,20 +320,24 @@ impl Timer {
         if self.armed == 0 {
             return None;
         }
-        let current_us = self.current_us(tick) as u32;
+        let current_low = self.current_us(tick) as u32;
         let mut earliest_delta: Option<u32> = None;
         for i in 0..4 {
-            if self.armed & (1 << i) != 0 {
-                let target = self.alarm[i];
-                if target <= current_us {
-                    return Some(tick);
-                }
-                let delta = target - current_us;
-                match earliest_delta {
-                    None => earliest_delta = Some(delta),
-                    Some(e) if delta < e => earliest_delta = Some(delta),
-                    _ => {}
-                }
+            if self.armed & (1 << i) == 0 {
+                continue;
+            }
+            // Mirror `step`'s 32-bit wrap-modulo match: how many us remain
+            // until `elapsed >= target_delta` becomes true?
+            let elapsed = current_low.wrapping_sub(self.armed_at_low[i]);
+            let target_delta = self.alarm[i].wrapping_sub(self.armed_at_low[i]);
+            let remaining = target_delta.saturating_sub(elapsed);
+            if remaining == 0 {
+                return Some(tick);
+            }
+            match earliest_delta {
+                None => earliest_delta = Some(remaining),
+                Some(e) if remaining < e => earliest_delta = Some(remaining),
+                _ => {}
             }
         }
         earliest_delta.map(|delta_us| {
@@ -516,6 +577,139 @@ mod tests {
         t.write(Tick(0), REG_PAUSE, 0xFFFF_FFFF);
         // Counter must still advance.
         assert_eq!(t.read(tick_at_us(123), REG_TIMERAWL), 123);
+    }
+
+    /// Regression: an alarm whose target lives on the "other side" of a 32-bit
+    /// counter-low wrap must not fire immediately just because `target` is
+    /// numerically less than `current_low`. The match is a 32-bit wrap-modulo
+    /// compare relative to the counter value when the alarm was armed.
+    #[test]
+    fn alarm_uses_32bit_wrap_modulo_match() {
+        let mut t = Timer::new();
+        // Advance the counter to ~0xFFFF_FFF0 by injecting an offset via TIMELW.
+        // The 64-bit pair (high=0, low=0xFFFF_FFF0) — needs both writes because
+        // TIMEHW is staged.
+        t.write(Tick(0), REG_TIMEHW, 0);
+        t.write(Tick(0), REG_TIMELW, 0xFFFF_FFF0);
+        assert_eq!(t.read(Tick(0), REG_TIMERAWL), 0xFFFF_FFF0);
+
+        // Arm alarm0 at 0x10 — that's "wrap and then 0x10us later", i.e. 0x20us
+        // in the future, NOT immediate.
+        t.write(Tick(0), REG_ALARM0, 0x10);
+        t.write(Tick(0), REG_INTE, 1);
+
+        // Immediate step must not fire — alarm has not yet been reached.
+        assert_eq!(t.step(Tick(0)), 0);
+        assert_eq!(t.read(Tick(0), REG_ARMED) & 1, 1);
+
+        // Advance virtual time by 0x1F us — still before wrap+0x10. No fire.
+        assert_eq!(t.step(tick_at_us(0x1F)), 0);
+        assert_eq!(t.read(tick_at_us(0x1F), REG_ARMED) & 1, 1);
+
+        // Advance to wrap point + 0x10 us total => fires.
+        assert_eq!(t.step(tick_at_us(0x20)), 1);
+        assert_eq!(t.read(tick_at_us(0x20), REG_ARMED) & 1, 0);
+        assert_eq!(t.read(tick_at_us(0x20), REG_INTR) & 1, 1);
+    }
+
+    /// next_due must also use wrap-modulo arithmetic for the same reason.
+    #[test]
+    fn next_due_uses_wrap_modulo_match() {
+        let mut t = Timer::new();
+        t.write(Tick(0), REG_TIMEHW, 0);
+        t.write(Tick(0), REG_TIMELW, 0xFFFF_FFF0);
+        let now = Tick(0);
+        t.write(now, REG_ALARM0, 0x10);
+
+        // Should be 0x20 us in the future, not "immediately past-due".
+        let due = t.next_due(now).expect("alarm armed");
+        assert_eq!(due, tick_at_us(0x20));
+    }
+
+    /// Regression: TIMEHW is a *staged* write — TIMEHR/LR/RAWH/RAWL must keep
+    /// observing the previous counter until the next TIMELW commits the pair.
+    #[test]
+    fn timehw_is_staged_until_timelw_commits() {
+        let mut t = Timer::new();
+        // Start from a known counter value: high=0x1, low=0x1000.
+        t.write(Tick(0), REG_TIMEHW, 0x1);
+        t.write(Tick(0), REG_TIMELW, 0x1000);
+        assert_eq!(t.read(Tick(0), REG_TIMERAWH), 0x1);
+        assert_eq!(t.read(Tick(0), REG_TIMERAWL), 0x1000);
+
+        // Now stage a NEW high half. Until TIMELW commits, no register may
+        // expose the new high — TIMEHR/RAWH must still report 0x1.
+        t.write(Tick(0), REG_TIMEHW, 0xCAFE);
+        assert_eq!(t.read(Tick(0), REG_TIMERAWH), 0x1);
+        assert_eq!(t.read(Tick(0), REG_TIMERAWL), 0x1000);
+
+        // TIMELR latches the live high half; with TIMEHW still pending the
+        // latched value must be the old high (0x1), not 0xCAFE.
+        let _ = t.read(Tick(0), REG_TIMELR);
+        assert_eq!(t.read(Tick(0), REG_TIMEHR), 0x1);
+
+        // Now commit with TIMELW.
+        t.write(Tick(0), REG_TIMELW, 0x2000);
+        assert_eq!(t.read(Tick(0), REG_TIMERAWH), 0xCAFE);
+        assert_eq!(t.read(Tick(0), REG_TIMERAWL), 0x2000);
+    }
+
+    /// Regression: a lone TIMELW (no preceding TIMEHW) must modify only the
+    /// low half — the current high half must survive.
+    #[test]
+    fn timelw_alone_preserves_high_half() {
+        let mut t = Timer::new();
+        // Prime: high=0x42, low=0x100.
+        t.write(Tick(0), REG_TIMEHW, 0x42);
+        t.write(Tick(0), REG_TIMELW, 0x100);
+        assert_eq!(t.read(Tick(0), REG_TIMERAWH), 0x42);
+
+        // Lone TIMELW.
+        t.write(Tick(0), REG_TIMELW, 0x9999);
+        assert_eq!(t.read(Tick(0), REG_TIMERAWH), 0x42);
+        assert_eq!(t.read(Tick(0), REG_TIMERAWL), 0x9999);
+    }
+
+    /// Regression: INTR is W1C — the APB CLR alias must actually clear the
+    /// requested bit. A naive generic RMW (`read; current & !value; write`)
+    /// would feed `current & !value` through W1C, which clears the *other*
+    /// bits and leaves the requested bit set. `alias_write` short-circuits
+    /// this by treating any alias write to INTR as a direct W1C.
+    #[test]
+    fn intr_alias_clr_clears_the_requested_bit() {
+        let mut t = Timer::new();
+        // Raise raw_ints[0] via a real alarm fire.
+        t.write(Tick(0), REG_ALARM0, 100);
+        t.step(tick_at_us(100));
+        assert_eq!(t.read(Tick(0), REG_INTR) & 1, 1);
+
+        // CLR-alias write of bit 0 must clear bit 0.
+        assert!(t.alias_write(Tick(0), REG_INTR, WriteKind::Clr, 0x1));
+        assert_eq!(t.read(Tick(0), REG_INTR) & 1, 0);
+    }
+
+    /// All alias kinds on INTR collapse to W1C-of-the-value; verify SET and
+    /// XOR behave the same as CLR (clear the requested bit).
+    #[test]
+    fn intr_alias_set_and_xor_also_clear_the_requested_bit() {
+        for kind in [WriteKind::Set, WriteKind::Xor] {
+            let mut t = Timer::new();
+            t.write(Tick(0), REG_ALARM0, 100);
+            t.step(tick_at_us(100));
+            assert_eq!(t.read(Tick(0), REG_INTR) & 1, 1, "kind={kind:?}");
+            assert!(t.alias_write(Tick(0), REG_INTR, kind, 0x1));
+            assert_eq!(t.read(Tick(0), REG_INTR) & 1, 0, "kind={kind:?}");
+        }
+    }
+
+    /// alias_write must return false for non-INTR registers so the caller
+    /// falls back to the generic RMW path.
+    #[test]
+    fn alias_write_only_handles_intr() {
+        let mut t = Timer::new();
+        assert!(!t.alias_write(Tick(0), REG_ALARM0, WriteKind::Set, 0xFF));
+        assert!(!t.alias_write(Tick(0), REG_INTE, WriteKind::Set, 0xFF));
+        assert!(!t.alias_write(Tick(0), REG_ARMED, WriteKind::Clr, 0xFF));
     }
 
     /// Regression: pin RP2350 TIMER register offsets to the values declared in
