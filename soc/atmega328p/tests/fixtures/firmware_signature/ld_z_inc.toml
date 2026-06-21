@@ -1,0 +1,33 @@
+# Phase S-5 (b) AVR firmware fixture: ld_z_inc.
+#
+# Replaces `cpu_pbt::pointer_ldst_sequences::ld_z_inc`. The firmware
+# (tests/firmware/ld_z_inc.S) loads r0=0xA5, stores it at SRAM[0x0200]
+# via STS, then sets Z=0x0200 and loads via `ld Z+` (post-increment).
+#
+# What this composition verifies that single-instruction specs do not:
+#   * STS-then-LD-Z+ visibility: the byte stored via direct addressing
+#     is observed by the indirect indexed load through Z.
+#   * LD Z+ reads BEFORE Z is incremented (loaded value matches MEM[base])
+#   * Z is post-incremented (base + 1) after the load.
+firmware = "ld_z_inc"
+board = "arduino-uno"
+# SP init (4) + r0 load (2) + STS (2 words, 1 insn step)
+# + Z init (2) + LD Z+ (1) = 10 instructions.
+# Add margin for the `end: rjmp end` spin.
+run_steps = 20
+
+[[assertion]]
+name = "r0 unchanged by STS"
+expr = "r0 == 0xA5"
+
+[[assertion]]
+name = "r1 holds value loaded via LD Z+"
+expr = "r1 == 0xA5"
+
+[[assertion]]
+name = "Z post-incremented from 0x0200 to 0x0201"
+expr = "(r31 << 8) | r30 == 0x0201"
+
+[[assertion]]
+name = "SRAM[0x0200] holds STS-written byte"
+expr = "memory_u8[0x0200] == 0xA5"

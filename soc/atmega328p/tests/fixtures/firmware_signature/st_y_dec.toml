@@ -1,0 +1,36 @@
+# Phase S-5 (b) AVR firmware fixture: st_y_dec.
+#
+# Replaces `cpu_pbt::pointer_ldst_sequences::st_y_dec`. The firmware
+# (tests/firmware/st_y_dec.S) loads Y=0x0201, stores r0=0x3C via
+# `st -Y` (pre-decrement), then reads back via `ldd Z+0` with Z=0x0200.
+#
+# What this composition verifies that single-instruction specs do not:
+#   * ST -Y decrements Y FIRST, then stores (the byte is at base-1, not base)
+#   * Y holds base-1 after the store
+#   * LDD Z+0 with Z=base-1 confirms the byte ended up at the decremented
+#     address (and NOT at the original base)
+firmware = "st_y_dec"
+board = "arduino-uno"
+# SP init (4) + Y init (2) + r0 load (2) + ST -Y (1)
+# + Z init (2) + LDD Z+0 (1) = 12 instructions.
+run_steps = 20
+
+[[assertion]]
+name = "r0 unchanged by ST -Y"
+expr = "r0 == 0x3C"
+
+[[assertion]]
+name = "r1 holds value read back from decremented address"
+expr = "r1 == 0x3C"
+
+[[assertion]]
+name = "Y pre-decremented from 0x0201 to 0x0200"
+expr = "(r29 << 8) | r28 == 0x0200"
+
+[[assertion]]
+name = "SRAM[0x0200] holds stored byte (decremented address)"
+expr = "memory_u8[0x0200] == 0x3C"
+
+[[assertion]]
+name = "SRAM[0x0201] is NOT the stored byte (zero by default)"
+expr = "memory_u8[0x0201] == 0x00"

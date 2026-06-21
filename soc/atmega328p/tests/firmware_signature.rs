@@ -292,3 +292,28 @@ fn fixture_std_ldd_y_roundtrip() {
 fn fixture_std_ldd_z_roundtrip() {
     run_fixture("std_ldd_z_roundtrip");
 }
+
+/// Replaces `cpu_pbt::pointer_ldst_sequences::st_y_inc`. The firmware
+/// stores r0 via `st Y+` at Y=0x0200 and reads it back through `ldd Z+0`,
+/// verifying that Y post-increments after the store and the byte lands
+/// at the original base address.
+#[test]
+fn fixture_st_y_inc() {
+    run_fixture("st_y_inc");
+}
+
+/// Replaces `cpu_pbt::pointer_ldst_sequences::ld_z_inc`. The firmware
+/// stores r0 via STS at SRAM[0x0200] and loads it back via `ld Z+`
+/// with Z=0x0200, verifying STS↔LD-Z+ visibility and Z post-increment.
+#[test]
+fn fixture_ld_z_inc() {
+    run_fixture("ld_z_inc");
+}
+
+/// Replaces `cpu_pbt::pointer_ldst_sequences::st_y_dec`. The firmware
+/// stores r0 via `st -Y` at Y=0x0201, verifying that Y pre-decrements
+/// before the store (byte lands at SRAM[0x0200], not SRAM[0x0201]).
+#[test]
+fn fixture_st_y_dec() {
+    run_fixture("st_y_dec");
+}

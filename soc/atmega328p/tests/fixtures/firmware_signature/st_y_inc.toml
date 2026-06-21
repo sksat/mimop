@@ -1,0 +1,37 @@
+# Phase S-5 (b) AVR firmware fixture: st_y_inc.
+#
+# Replaces `cpu_pbt::pointer_ldst_sequences::st_y_inc`. The firmware
+# (tests/firmware/st_y_inc.S) loads Y=0x0200, stores r0=0x5A via
+# `st Y+` (post-increment), then reads back via `ldd Z+0` with Z=0x0200.
+#
+# What this composition verifies that single-instruction specs do not:
+#   * ST Y+ writes BEFORE Y is incremented (memory observed at base)
+#   * Y is post-incremented (base + 1) after the store
+#   * LDD Z+q with q=0 sees the byte just written via Y
+#   * Z is unchanged by LDD (no auto-update on displacement form)
+firmware = "st_y_inc"
+board = "arduino-uno"
+# SP init (4) + Y init (2) + r0 load (2) + ST Y+ (1)
+# + Z init (2) + LDD Z+0 (1) = 12 instructions.
+# A handful of `end: rjmp end` iterations gives a safe margin.
+run_steps = 20
+
+[[assertion]]
+name = "r0 unchanged by ST Y+"
+expr = "r0 == 0x5A"
+
+[[assertion]]
+name = "r1 holds value read back via LDD Z+0"
+expr = "r1 == 0x5A"
+
+[[assertion]]
+name = "Y post-incremented from 0x0200 to 0x0201"
+expr = "(r29 << 8) | r28 == 0x0201"
+
+[[assertion]]
+name = "Z unchanged by LDD"
+expr = "(r31 << 8) | r30 == 0x0200"
+
+[[assertion]]
+name = "SRAM[0x0200] holds stored byte"
+expr = "memory_u8[0x0200] == 0x5A"
