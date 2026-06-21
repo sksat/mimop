@@ -99,6 +99,80 @@ fn uart0_tx_hello() {
     assert_eq!(sys.uart0.drain_tx(), b"hi");
 }
 
+/// Build a tiny Thumb-2 stream in SRAM and point core0 at it.
+///
+/// The R-2 coprocessor stub regression tests need to run real fetched
+/// instructions through `step_one()` without depending on the
+/// `arm-none-eabi` toolchain. Loading raw halfwords directly into
+/// SRAM gives us a stable ELF-free fixture: still uses the full
+/// `SystemBus` decode + `execute_one` dispatch path.
+fn load_thumb_stream(sys: &mut Rp2350System, base: u32, halfwords: &[u16]) {
+    let mut bytes = Vec::with_capacity(halfwords.len() * 2);
+    for hw in halfwords {
+        bytes.extend_from_slice(&hw.to_le_bytes());
+    }
+    sys.bus.sram_mut().load(base, &bytes);
+    let essiun_rp2350::system::CpuCore::Arm(state) = &mut sys.core0 else {
+        panic!("ARM core required");
+    };
+    state.reg.pc = base;
+    state.reg.sp_main = 0x2008_0000;
+}
+
+#[test]
+fn coproc_stub_does_not_halt_system_step() {
+    // Stream: MCR p10,#0,r3,c1,c0,#0  ;  MRC p10,#0,r3,c1,c0,#0  ;  NOP
+    // The point is that step_one() must NOT halt or panic on the coproc
+    // encodings the toolchain emits for FPU enable + VFP touch.
+    let mut sys = Rp2350System::new();
+    load_thumb_stream(
+        &mut sys,
+        0x2000_0000,
+        &[0xEE01, 0x3A10, 0xEE11, 0x3A10, 0xBF00],
+    );
+    let essiun_rp2350::system::CpuCore::Arm(state) = &mut sys.core0 else {
+        unreachable!()
+    };
+    state.reg.r[3] = 0xDEAD_BEEF;
+    // MCR
+    assert!(sys.step_one(), "MCR halted: {:?}", sys.halt_reason());
+    // MRC — must zero r3 and not halt
+    assert!(sys.step_one(), "MRC halted: {:?}", sys.halt_reason());
+    let essiun_rp2350::system::CpuCore::Arm(state) = &sys.core0 else {
+        unreachable!()
+    };
+    assert_eq!(state.reg.r[3], 0, "MRC stub must zero Rt");
+    // NOP — sanity
+    assert!(sys.step_one(), "NOP halted: {:?}", sys.halt_reason());
+}
+
+#[test]
+fn cpacr_write_via_str_does_not_halt() {
+    // Tiny program emulating the standard "enable FPU" prelude:
+    //   MOVW r0, #0xED88       ; F240 00 88
+    //   MOVT r0, #0xE000       ; F2C0 E000 → r0 = 0xE000_ED88 (CPACR)
+    //   MOVW r1, #0x0F00       ; F240 0100 (low half) + MOVT r1, #0x00F0
+    //   MOV  r1, #0x00F00000   ← simpler: use MOVW + MOVT
+    //   STR  r1, [r0]
+    //
+    // Instead of trying to hand-assemble the whole MOVW/MOVT pair, just
+    // arrange the registers manually and execute a single STR.
+    //
+    //   STR r1, [r0] (T1 16-bit) requires Rn,Rt in r0..r7, no immediate;
+    //   r0 will be CPACR address, r1 will be the value.
+    //   Encoding STR r1,[r0,#0] = 0x6001.
+    let mut sys = Rp2350System::new();
+    load_thumb_stream(&mut sys, 0x2000_0000, &[0x6001, 0xBF00]);
+    let essiun_rp2350::system::CpuCore::Arm(state) = &mut sys.core0 else {
+        unreachable!()
+    };
+    state.reg.r[0] = 0xE000_ED88;
+    state.reg.r[1] = 0x00F0_0000;
+    assert!(sys.step_one(), "CPACR STR halted: {:?}", sys.halt_reason());
+    // NOP sanity
+    assert!(sys.step_one(), "NOP halted: {:?}", sys.halt_reason());
+}
+
 #[test]
 fn unmapped_access_halts_with_reason() {
     // No firmware loaded: PC=0 fetches from empty ROM (insn 0x0000 decodes

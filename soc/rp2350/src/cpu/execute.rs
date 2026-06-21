@@ -1139,6 +1139,18 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             Ok(true)
         }
 
+        DecodedInsn::CoprocStub { rt, rt2 } => {
+            // RP2350 coprocessor stub: silent no-op. Any ARM destination
+            // register listed by the decoder gets zero. We refuse to
+            // touch r15 (PC) so a stray decode never branches the CPU.
+            for reg in [rt, rt2].into_iter().flatten() {
+                if reg < 15 {
+                    state.write_reg(reg, 0);
+                }
+            }
+            Ok(true)
+        }
+
         DecodedInsn::Undefined { halfword } => Err(CpuError::UndefinedInstruction { halfword }),
     }
 }
@@ -1849,5 +1861,79 @@ mod tests {
         state.r[2] = 0;
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert_eq!(state.r[0], 0);
+    }
+
+    // ----- Coprocessor stub execution -------------------------------------
+    //
+    // R-2 only models a no-op stub for the entire coprocessor encoding
+    // space. These tests pin down that contract:
+    // * the executor must not panic / return an error;
+    // * PC must advance by 4 (the encoding is 32-bit);
+    // * MRC-style writes must land as zero in Rt;
+    // * MRRC-style writes must land as zero in both Rt and Rt2;
+    // * MCR-style writes must leave the source register untouched (no
+    //   pollution from a stray destination decode).
+
+    #[test]
+    fn coproc_mcr_advances_pc_and_leaves_rt_intact() {
+        // MCR p10, #0, r3, c1, c0, #0 — side-effect only.
+        let (mut state, mut bus) = setup_stream(&[0xEE01, 0x3A10]);
+        state.r[3] = 0xCAFEBABE;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(
+            state.r[3], 0xCAFEBABE,
+            "MCR source must not be modified by the stub"
+        );
+        assert_eq!(state.pc, BUS_BASE + 4);
+    }
+
+    #[test]
+    fn coproc_mrc_writes_zero_to_rt() {
+        // MRC p10, #0, r3, c1, c0, #0 — pre-load Rt with garbage to make
+        // sure the stub actually clears it.
+        let (mut state, mut bus) = setup_stream(&[0xEE11, 0x3A10]);
+        state.r[3] = 0xDEAD_BEEF;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[3], 0);
+        assert_eq!(state.pc, BUS_BASE + 4);
+    }
+
+    #[test]
+    fn coproc_vmrs_to_apsr_does_not_corrupt_pc() {
+        // VMRS APSR_nzcv, FPSCR encodes Rt=15. The stub must drop the
+        // write rather than branching the CPU to address 0.
+        let pre_apsr = (false, false, false, false);
+        let (mut state, mut bus) = setup_stream(&[0xEEF1, 0xFA10]);
+        let pc_before = state.pc;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.pc, pc_before + 4, "PC must just fall through");
+        assert_eq!(
+            (state.apsr.n, state.apsr.z, state.apsr.c, state.apsr.v),
+            pre_apsr,
+            "stub must not touch APSR"
+        );
+    }
+
+    #[test]
+    fn coproc_mrrc_writes_zero_to_both_rts() {
+        // MRRC p11, #1, r2, r4, c5 — Rt=2, Rt2=4.
+        let (mut state, mut bus) = setup_stream(&[0xEC54, 0x2B15]);
+        state.r[2] = 0xAAAA_AAAA;
+        state.r[4] = 0xBBBB_BBBB;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[2], 0);
+        assert_eq!(state.r[4], 0);
+        assert_eq!(state.pc, BUS_BASE + 4);
+    }
+
+    #[test]
+    fn coproc_stc_executes_as_nop() {
+        // STC p10, c0, [r1, #16] — must not touch memory or registers.
+        let (mut state, mut bus) = setup_stream(&[0xED81, 0x0A04]);
+        state.r[1] = BUS_BASE + 0x200;
+        let r1_before = state.r[1];
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[1], r1_before, "STC must not writeback to Rn");
+        assert_eq!(state.pc, BUS_BASE + 4);
     }
 }

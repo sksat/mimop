@@ -286,7 +286,12 @@ impl Default for Rp2350System {
 enum MmioRegion {
     /// SIO (0xD0000000, 4KB): register offset. No atomic aliases.
     Sio { offset: u32 },
-    /// PPB / NVIC (>= 0xE0000000) — not yet implemented in R-2.
+    /// System Control Space (0xE000E000-0xE000EFFF). NVIC / SysTick /
+    /// SCB live here but are unimplemented in R-2; only a small set of
+    /// silent-stub registers (e.g. `CPACR` at 0xE000ED88) are recognised
+    /// so firmware that enables the FPU does not fault.
+    Scs { offset: u32 },
+    /// PPB above the SCS (debug / FPB / etc.) — not yet implemented in R-2.
     Ppb,
     /// UART0/UART1 (PL011). Offset 0x000 is the side-effect DR.
     Uart {
@@ -303,6 +308,15 @@ fn decode_mmio(address: u32) -> MmioRegion {
     if (SIO_BASE..SIO_END).contains(&address) {
         return MmioRegion::Sio {
             offset: address - SIO_BASE,
+        };
+    }
+    // System Control Space (0xE000E000-0xE000EFFF): SCS — NVIC, SysTick,
+    // SCB. R-2 only stubs a few registers (notably CPACR @ 0xE000ED88
+    // for FPU-enable writes); everything else inside this 4KB window
+    // also lands here and is silent-stubbed (read=0, write accepted).
+    if (0xE000_E000..0xE000_F000).contains(&address) {
+        return MmioRegion::Scs {
+            offset: address - 0xE000_E000,
         };
     }
     if address >= 0xE000_0000 {
@@ -347,7 +361,8 @@ impl<'a> SystemBus<'a> {
     fn route_read32(&mut self, address: u32) -> Option<u32> {
         match decode_mmio(address) {
             MmioRegion::Sio { offset } => Some(self.sio.read(self.core_id, offset)),
-            MmioRegion::Ppb => None, // NVIC not implemented in R-2
+            MmioRegion::Scs { offset: _ } => Some(0), // SCS silent stub (R-2)
+            MmioRegion::Ppb => None,                  // NVIC not implemented in R-2
             MmioRegion::Uart { index, offset, .. } => {
                 let uart = if index == 0 {
                     &mut self.uart0
@@ -378,7 +393,8 @@ impl<'a> SystemBus<'a> {
                 }
                 true
             }
-            MmioRegion::Ppb => false, // NVIC not implemented in R-2
+            MmioRegion::Scs { offset: _ } => true, // SCS silent stub (R-2)
+            MmioRegion::Ppb => false,              // NVIC not implemented in R-2
             MmioRegion::Uart {
                 index,
                 offset,
@@ -574,6 +590,44 @@ mod tests {
         sys.io_bank0.write(IO_BANK0_BASE + 0x004 + 25 * 8, 5);
         sys.resolve_gpio();
         assert!(sys.resolved_gpio.is_output_high(25));
+    }
+
+    #[test]
+    fn decode_scs_region_covers_cpacr() {
+        // CPACR lives at 0xE000ED88; the 4KB SCS window 0xE000E000-EFFF
+        // must classify it (and any sibling SCB/NVIC/SysTick register)
+        // as `Scs`.
+        assert_eq!(decode_mmio(0xE000_ED88), MmioRegion::Scs { offset: 0xD88 });
+        assert_eq!(decode_mmio(0xE000_E000), MmioRegion::Scs { offset: 0 });
+        assert_eq!(decode_mmio(0xE000_EFFC), MmioRegion::Scs { offset: 0xFFC });
+        // Beyond the SCS window we fall back to the generic PPB bucket
+        // (e.g. ITM at 0xE000_0000).
+        assert_eq!(decode_mmio(0xE000_0000), MmioRegion::Ppb);
+        assert_eq!(decode_mmio(0xE000_F000), MmioRegion::Ppb);
+    }
+
+    #[test]
+    fn cpacr_read_write_round_trip_via_system_bus() {
+        let mut sys = Rp2350System::new();
+        let mut gpio_dirty = false;
+        let mut sys_bus = SystemBus {
+            bus: &mut sys.bus,
+            sio: &mut sys.sio,
+            io_bank0: &mut sys.io_bank0,
+            uart0: &mut sys.uart0,
+            uart1: &mut sys.uart1,
+            core_id: 0,
+            gpio_dirty: &mut gpio_dirty,
+        };
+        // Reads must return 0 and never raise BusError::Unmapped.
+        assert_eq!(sys_bus.read32(&(), 0xE000_ED88).unwrap(), 0);
+        // Writes must be accepted silently (firmware enables FPU via
+        // CPACR[20:23] = 0xF, which we discard for the R-2 stub).
+        sys_bus
+            .write32(&(), 0xE000_ED88, 0x00F0_0000)
+            .expect("CPACR write must succeed");
+        // Read-after-write remains 0 — we do not retain CPACR bits.
+        assert_eq!(sys_bus.read32(&(), 0xE000_ED88).unwrap(), 0);
     }
 
     #[test]

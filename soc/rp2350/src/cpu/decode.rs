@@ -621,6 +621,28 @@ pub enum DecodedInsn {
     /// firmware that emits the hint encodings.
     PreloadHint,
 
+    /// Coprocessor / FPU access stub (MCR/MRC/MCRR/MRRC/CDP/LDC/STC/VMSR/VMRS).
+    ///
+    /// ARMv8-M defines per-coprocessor access via `CPACR` + `NSACR`; in
+    /// real silicon, accessing a disabled coprocessor raises a `NOCP`
+    /// UsageFault. RP2350 reserves CP0=DCP, CP1=RCP, CP4=GPIOC, CP10/CP11
+    /// for FPU+SIMD (Cortex-M33 datasheet §6 / RP2350 §3).
+    ///
+    /// The R-2 emulator does not yet model NVIC/UsageFault or the FPU, so
+    /// every coprocessor access is decoded into this single stub and
+    /// executed as a silent no-op. Any destination register listed in
+    /// `rt` / `rt2` is overwritten with zero (the "no-op result" of MRC /
+    /// MRRC / VMRS). Side-effect-only encodings (MCR / MCRR / CDP /
+    /// LDC / STC / VMSR) leave both fields as `None`.
+    ///
+    /// Real Cortex-M33 would raise NOCP if CPACR has not enabled the
+    /// targeted coprocessor — see `knownLimitations` in the system
+    /// design notes.
+    CoprocStub {
+        rt: Option<u8>,
+        rt2: Option<u8>,
+    },
+
     /// Undefined / not yet decoded instruction.
     Undefined {
         halfword: u16,
@@ -743,6 +765,7 @@ pub enum InsnKind {
     LoadStoreReg,
     LoadStoreLiteral,
     PreloadHint,
+    CoprocStub,
     Undefined,
 }
 
@@ -854,6 +877,7 @@ impl DecodedInsn {
             DecodedInsn::LoadStoreReg { .. } => InsnKind::LoadStoreReg,
             DecodedInsn::LoadStoreLiteral { .. } => InsnKind::LoadStoreLiteral,
             DecodedInsn::PreloadHint => InsnKind::PreloadHint,
+            DecodedInsn::CoprocStub { .. } => InsnKind::CoprocStub,
             DecodedInsn::Undefined { .. } => InsnKind::Undefined,
         }
     }
@@ -950,7 +974,8 @@ impl DecodedInsn {
             | DecodedInsn::LoadStoreImm { .. }
             | DecodedInsn::LoadStoreReg { .. }
             | DecodedInsn::LoadStoreLiteral { .. }
-            | DecodedInsn::PreloadHint => 4,
+            | DecodedInsn::PreloadHint
+            | DecodedInsn::CoprocStub { .. } => 4,
             _ => 2,
         }
     }
@@ -1103,7 +1128,93 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
         return decode_load_store_single(hw1, hw2);
     }
 
+    // Coprocessor / FPU / Advanced SIMD instruction space (ARMv8-M ARM
+    // §A6.3.18). Covers MCR/MRC/MCRR/MRRC/CDP/LDC/STC and all FPU-style
+    // transfers (VMSR/VMRS, VMOV between core and FPU regs). The RP2350
+    // emulator does not implement NVIC/UsageFault, FPU, DCP, RCP, or
+    // GPIOC yet, so we collapse this entire space into a single silent
+    // stub (see DecodedInsn::CoprocStub for rationale).
+    //
+    // Pattern match: top byte is 0xEC..=0xEF or 0xFC..=0xFF, which is
+    // exactly `(hw1 & 0xEC00) == 0xEC00`. We've already returned for the
+    // overlapping non-coproc encodings above (BL/B.W, MRS/MSR, DMB/DSB
+    // /ISB live in 0xF3xx; data-processing modified-imm in 0xF0xx; etc.),
+    // so anything left in this bucket is genuinely a coproc-family op.
+    if (hw1 & 0xEC00) == 0xEC00 {
+        return decode_coproc_stub(hw1, hw2);
+    }
+
     DecodedInsn::Undefined { halfword: hw1 }
+}
+
+/// Decode the writeback shape of a coprocessor-space instruction.
+///
+/// Only the ARM-side destination register fields are extracted; the
+/// coprocessor number, opcodes and immediate fields are intentionally
+/// discarded — every coproc access is executed as a silent no-op.
+///
+/// The classification covers three sub-encodings:
+/// * **MCRR / MRRC** (top byte 0xEC/0xED/0xFC/0xFD, bits [8:5] = 0100/0101):
+///   `MRRC` writes both `Rt = hw2[15:12]` and `Rt2 = hw1[3:0]`. `MCRR`
+///   writes nothing.
+/// * **MCR / MRC / CDP / VMSR / VMRS** (top byte 0xEE / 0xFE,
+///   `hw2[4] = 1` for MCR/MRC, `0` for CDP/data-proc): `MRC`-family
+///   (L bit = `hw1[4]` set) writes `Rt = hw2[15:12]`. CDP and `MCR`
+///   write nothing.
+/// * **LDC / STC / other** (everything else): no ARM register is written.
+///   Real `LDC` with writeback (`W=1`) would update `Rn`; the stub
+///   intentionally does not, on the grounds that any firmware reaching
+///   this point is already running outside its supported configuration.
+fn decode_coproc_stub(hw1: u16, hw2: u16) -> DecodedInsn {
+    let top = (hw1 >> 8) as u8;
+    let is_double_xfer_byte = matches!(top, 0xEC | 0xED | 0xFC | 0xFD);
+    let is_double_xfer = is_double_xfer_byte && (hw1 & 0x00E0) == 0x0040;
+    let is_mcr_mrc_byte = matches!(top, 0xEE | 0xFE);
+
+    if is_double_xfer {
+        let l_bit = (hw1 >> 4) & 1;
+        if l_bit == 1 {
+            // MRRC / VMOV Rt,Rt2,Dm: writes Rt and Rt2.
+            let rt = ((hw2 >> 12) & 0xF) as u8;
+            let rt2 = (hw1 & 0xF) as u8;
+            return DecodedInsn::CoprocStub {
+                rt: Some(rt),
+                rt2: Some(rt2),
+            };
+        }
+        // MCRR / VMOV Dm,Rt,Rt2: side-effect only.
+        return DecodedInsn::CoprocStub {
+            rt: None,
+            rt2: None,
+        };
+    }
+
+    if is_mcr_mrc_byte && (hw2 & 0x0010) != 0 {
+        // MCR (L=0) or MRC (L=1). L bit lives at hw1[4]. VMRS Rt,FPSCR
+        // shares the MRC encoding shape, so it lands here too.
+        let l_bit = (hw1 >> 4) & 1;
+        if l_bit == 1 {
+            let rt = ((hw2 >> 12) & 0xF) as u8;
+            return DecodedInsn::CoprocStub {
+                rt: Some(rt),
+                rt2: None,
+            };
+        }
+        // MCR / VMSR: side-effect only.
+        return DecodedInsn::CoprocStub {
+            rt: None,
+            rt2: None,
+        };
+    }
+
+    // CDP, CDP2, LDC/STC, Advanced SIMD data processing, VFP data
+    // processing, VFP single-register transfers (`VMOV Sn,Rt` uses the
+    // MCR-shape above; pure-FP `VADD.F32` etc. lands here): no ARM
+    // register is written.
+    DecodedInsn::CoprocStub {
+        rt: None,
+        rt2: None,
+    }
 }
 
 /// Decode Thumb-2 32-bit load/store single data item.
@@ -2869,5 +2980,130 @@ mod tests {
     fn decode_32bit_needs_second_halfword() {
         let result = decode(0xF000, None);
         assert_eq!(result, Err(DecodeError::Need32BitHalfword));
+    }
+
+    // ----- Coprocessor / FPU stub decoding --------------------------------
+
+    /// Assemble a 32-bit Thumb-2 instruction from two halfwords and decode it.
+    fn decode_t32(hw1: u16, hw2: u16) -> DecodedInsn {
+        decode(hw1, Some(hw2)).unwrap()
+    }
+
+    #[test]
+    fn coproc_mcr_p10_is_side_effect_stub() {
+        // MCR p10, #7, r1, c1, c0, #0 → ARMv7-M ARM A8.6.92
+        // hw1: 1110_1110_0000_0001 = 0xEE01 (op1=0, CRn=1)
+        // hw2: 0001_1010_0001_0000 = 0x1A10 (Rt=1, coproc=10, op2=0)
+        let insn = decode_t32(0xEE01, 0x1A10);
+        assert_eq!(
+            insn,
+            DecodedInsn::CoprocStub {
+                rt: None,
+                rt2: None,
+            }
+        );
+        assert_eq!(insn.kind(), InsnKind::CoprocStub);
+    }
+
+    #[test]
+    fn coproc_mrc_p10_writes_rt_zero_stub() {
+        // MRC p10, #7, r3, c1, c0, #0 (L bit at hw1[4] = 1)
+        // hw1: 1110_1110_0001_0001 = 0xEE11
+        // hw2: 0011_1010_0001_0000 = 0x3A10 (Rt=3)
+        let insn = decode_t32(0xEE11, 0x3A10);
+        assert_eq!(
+            insn,
+            DecodedInsn::CoprocStub {
+                rt: Some(3),
+                rt2: None,
+            }
+        );
+    }
+
+    #[test]
+    fn coproc_vmrs_apsr_decodes_as_rt15_stub() {
+        // VMRS APSR_nzcv, FPSCR encodes Rt=15.
+        // 1110_1110_1111_0001 | 1111_1010_0001_0000 = 0xEEF1 0xFA10
+        let insn = decode_t32(0xEEF1, 0xFA10);
+        assert_eq!(
+            insn,
+            DecodedInsn::CoprocStub {
+                rt: Some(15),
+                rt2: None,
+            }
+        );
+    }
+
+    #[test]
+    fn coproc_mrrc_decodes_both_rt_and_rt2() {
+        // MRRC p11, #1, r2, r4, c5  (L=1, Rt2=hw1[3:0]=4, Rt=hw2[15:12]=2)
+        // hw1: 1110_1100_0101_0100 = 0xEC54
+        // hw2: 0010_1011_0001_0101 = 0x2B15
+        let insn = decode_t32(0xEC54, 0x2B15);
+        assert_eq!(
+            insn,
+            DecodedInsn::CoprocStub {
+                rt: Some(2),
+                rt2: Some(4),
+            }
+        );
+    }
+
+    #[test]
+    fn coproc_mcrr_decodes_as_side_effect() {
+        // MCRR p11, #1, r2, r4, c5 (L=0)
+        // hw1: 1110_1100_0100_0100 = 0xEC44
+        // hw2: 0010_1011_0001_0101 = 0x2B15
+        let insn = decode_t32(0xEC44, 0x2B15);
+        assert_eq!(
+            insn,
+            DecodedInsn::CoprocStub {
+                rt: None,
+                rt2: None,
+            }
+        );
+    }
+
+    #[test]
+    fn coproc_stc_decodes_as_side_effect() {
+        // STC p10, c0, [r1, #16] → hw1=`1110_1101_1000_0001`=0xED81
+        // hw2=`0000_1010_0000_0100`=0x0A04
+        let insn = decode_t32(0xED81, 0x0A04);
+        assert_eq!(
+            insn,
+            DecodedInsn::CoprocStub {
+                rt: None,
+                rt2: None,
+            }
+        );
+    }
+
+    #[test]
+    fn coproc_fpu_top_byte_0xfe_decodes_as_stub() {
+        // VFP single-prec data-processing VADD.F32 S0,S0,S0
+        // 1110_1110_0011_0000 0000_1010_0000_0000 = 0xEE30 0x0A00
+        // hw2[4]=0 → no Rt write.
+        let insn = decode_t32(0xEE30, 0x0A00);
+        assert_eq!(
+            insn,
+            DecodedInsn::CoprocStub {
+                rt: None,
+                rt2: None,
+            }
+        );
+    }
+
+    #[test]
+    fn coproc_64bit_vmov_from_fpu_writes_both_rts() {
+        // VMOV Rt,Rt2,Dm → MRRC-shape with coproc=11.
+        // hw1=`1110_1100_0101_0010`=0xEC52 (Rt2=2), hw2=`0001_1011_0001_0011`=0x1B13 (Rt=1, Dm)
+        let insn = decode_t32(0xEC52, 0x1B13);
+        assert_eq!(
+            insn,
+            DecodedInsn::CoprocStub {
+                rt: Some(1),
+                rt2: Some(2),
+            }
+        );
     }
 }
