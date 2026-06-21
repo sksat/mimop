@@ -618,13 +618,15 @@ impl Rp2350System {
     /// target memory regions only, so a `SimpleBusOnly` view is sufficient
     /// and avoids the double-borrow against the per-core NVIC / SCS.
     ///
-    /// WFE wake (ARMv8-M ARM B3.10) is independent of PRIMASK: a pending
-    /// IRQ above the current execution priority is a wake event even when
-    /// PRIMASK masks dispatch. We wake first (via `has_actionable_irq`,
-    /// which ignores PRIMASK), then ask `highest_pending_irq` whether the
-    /// IRQ can actually dispatch under the current PRIMASK setting.
-    /// Without this split, a `wfi`-style sleep with PRIMASK=1 (typical for
-    /// the SDK's `__wfi_in_atomic` patterns) would never wake.
+    /// WFE wake (ARMv8-M ARM B3.10) is independent of PRIMASK / BASEPRI /
+    /// FAULTMASK: a pending IRQ above the current execution priority is a
+    /// wake event even when those masks block dispatch. We wake first
+    /// (via `has_actionable_irq`, which ignores all three masks), then
+    /// ask `highest_pending_irq` whether the IRQ can actually dispatch
+    /// under the current mask state. Without this split, a `wfi`-style
+    /// sleep with PRIMASK=1 (typical for the SDK's `__wfi_in_atomic`
+    /// patterns) — or a BASEPRI-managed critical section — would never
+    /// wake.
     fn check_pending_irqs(&mut self, core_id: u32) {
         let core = if core_id == 0 {
             &mut self.core0
@@ -640,15 +642,20 @@ impl Rp2350System {
             (&mut self.nvic1, &self.scs1, &mut self.active_exceptions1)
         };
         let current_priority = nvic.execution_priority();
-        let primask = state.primask;
-        // WFE wake (PRIMASK-independent): any pending+enabled IRQ above the
-        // current execution priority is a wake event, regardless of PRIMASK.
+        let mask = crate::nvic::IrqMask {
+            primask: state.primask,
+            basepri: state.basepri,
+            faultmask: state.faultmask,
+        };
+        // WFE wake (mask-independent): any pending+enabled IRQ above the
+        // current execution priority is a wake event, regardless of
+        // PRIMASK/BASEPRI/FAULTMASK.
         if self.wfe_sleeping[core_id as usize] && nvic.has_actionable_irq(current_priority) {
             self.wfe_sleeping[core_id as usize] = false;
         }
-        // Dispatch arbitration (PRIMASK-respecting): only take exception
-        // entry if PRIMASK doesn't block the highest pending IRQ.
-        let Some((irq, _prio)) = nvic.highest_pending_irq(primask, current_priority) else {
+        // Dispatch arbitration (mask-respecting): only take exception
+        // entry if no mask blocks the highest pending IRQ.
+        let Some((irq, _prio)) = nvic.highest_pending_irq(mask, current_priority) else {
             return;
         };
         let mut bus_for_entry = SimpleBusOnly { bus: &mut self.bus };
@@ -1548,6 +1555,177 @@ mod tests {
             }
         }
         assert!(entered, "IRQ must dispatch after PRIMASK cleared");
+    }
+
+    /// BASEPRI=0x40 blocks priority-4-and-above IRQs. With IRQ0 at
+    /// priority 4 (0x40), the timer IRQ stays pending; lowering IRQ0's
+    /// priority to 3 (0x30) lets it dispatch.
+    #[test]
+    fn basepri_blocks_irq_then_priority_drop_dispatches() {
+        let mut sys = Rp2350System::new();
+        install_b_dot_loop_and_handler(&mut sys);
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!();
+        };
+        state.reg.basepri = 0x40; // block priority >= 4
+
+        // IPR0 byte 0 = IRQ0 priority. 0x40 → level 4 (== BASEPRI level).
+        sys.nvic0.write_reg(0x400, 0x40);
+
+        // Arm + fire IRQ0 via INTF (deterministic).
+        sys.timer0.write(Tick(0), 0x040, 0x01);
+        sys.timer0.write(Tick(0), 0x044, 0x01);
+
+        for _ in 0..400 {
+            sys.step_one();
+            let CpuCore::Arm(s) = &sys.core0 else {
+                unreachable!()
+            };
+            assert_eq!(s.mode, ExecMode::Thread, "BASEPRI must block dispatch");
+        }
+        assert!(
+            sys.nvic0.is_pending(0),
+            "IRQ still pending while BASEPRI blocks"
+        );
+
+        // Drop IRQ0's priority to 3 (more important than BASEPRI level 4).
+        sys.nvic0.write_reg(0x400, 0x30);
+        let mut entered = false;
+        for _ in 0..8 {
+            sys.step_one();
+            let CpuCore::Arm(s) = &sys.core0 else {
+                unreachable!()
+            };
+            if s.mode == ExecMode::Handler {
+                entered = true;
+                break;
+            }
+        }
+        assert!(entered, "lowering IRQ priority below BASEPRI must dispatch");
+    }
+
+    /// FAULTMASK=1 blocks every programmable IRQ (MVP doesn't model
+    /// HardFault/NMI). Clearing FAULTMASK re-enables dispatch.
+    #[test]
+    fn faultmask_blocks_irq_then_release_dispatches() {
+        let mut sys = Rp2350System::new();
+        install_b_dot_loop_and_handler(&mut sys);
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!();
+        };
+        state.reg.faultmask = true;
+
+        sys.timer0.write(Tick(0), 0x040, 0x01);
+        sys.timer0.write(Tick(0), 0x044, 0x01);
+
+        for _ in 0..400 {
+            sys.step_one();
+            let CpuCore::Arm(s) = &sys.core0 else {
+                unreachable!()
+            };
+            assert_eq!(s.mode, ExecMode::Thread, "FAULTMASK must block dispatch");
+        }
+        assert!(sys.nvic0.is_pending(0));
+
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!();
+        };
+        state.reg.faultmask = false;
+        let mut entered = false;
+        for _ in 0..8 {
+            sys.step_one();
+            let CpuCore::Arm(s) = &sys.core0 else {
+                unreachable!()
+            };
+            if s.mode == ExecMode::Handler {
+                entered = true;
+                break;
+            }
+        }
+        assert!(entered, "clearing FAULTMASK must dispatch");
+    }
+
+    /// FAULTMASK is auto-cleared by exception return (ARMv8-M B3.3.4) —
+    /// since the MVP only models programmable IRQs (priority >= 0), every
+    /// modelled return must clear it.
+    #[test]
+    fn faultmask_auto_clears_on_exception_return() {
+        let mut sys = Rp2350System::new();
+        install_b_dot_loop_and_handler(&mut sys);
+        // Set FAULTMASK before the IRQ fires; we'll observe it cleared
+        // after the handler returns.
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!();
+        };
+        state.reg.faultmask = true;
+
+        sys.timer0.write(Tick(0), 0x040, 0x01);
+        sys.timer0.write(Tick(0), 0x044, 0x01);
+
+        // Drop FAULTMASK so the IRQ can be taken at all.
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!();
+        };
+        state.reg.faultmask = false;
+
+        // Spin until we re-enter Handler then return to Thread again.
+        let mut saw_handler = false;
+        for _ in 0..400 {
+            sys.step_one();
+            let CpuCore::Arm(s) = &sys.core0 else {
+                unreachable!()
+            };
+            if s.mode == ExecMode::Handler {
+                saw_handler = true;
+            } else if saw_handler && s.mode == ExecMode::Thread {
+                break;
+            }
+        }
+        let CpuCore::Arm(s) = &sys.core0 else {
+            unreachable!()
+        };
+        assert_eq!(s.mode, ExecMode::Thread);
+        assert!(
+            !s.reg.faultmask,
+            "exception return must auto-clear FAULTMASK"
+        );
+    }
+
+    /// WFE wake must observe pending IRQs even when BASEPRI/FAULTMASK
+    /// would otherwise block dispatch — mirror of the PRIMASK test.
+    #[test]
+    fn wfe_wakes_with_basepri_blocking() {
+        let mut sys = Rp2350System::new();
+        install_b_dot_loop_and_handler(&mut sys);
+
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!()
+        };
+        state.reg.basepri = 0x10; // very restrictive (block everything down to prio 1)
+        sys.wfe_sleeping[0] = true;
+
+        // IRQ0 at default priority 0 — still blocked by BASEPRI=0x10
+        // (level 1 blocks any priority >= 1, but priority 0 dispatches).
+        // To pin down "blocked", raise IRQ0 priority to 1.
+        sys.nvic0.write_reg(0x400, 0x10);
+
+        sys.timer0.write(Tick(0), 0x040, 0x01);
+        sys.timer0.write(Tick(0), 0x044, 0x01);
+
+        assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        assert!(
+            !sys.wfe_sleeping[0],
+            "WFE must wake on pending IRQ even when BASEPRI blocks"
+        );
+        assert!(sys.nvic0.is_pending(0));
+        let CpuCore::Arm(s) = &sys.core0 else {
+            unreachable!()
+        };
+        assert_eq!(
+            s.mode,
+            ExecMode::Thread,
+            "BASEPRI must keep dispatch blocked"
+        );
     }
 
     /// VECTACTIVE in ICSR must mirror the running exception number.

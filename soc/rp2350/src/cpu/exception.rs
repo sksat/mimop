@@ -205,6 +205,13 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>>(
         state.exception_number = 0;
     }
 
+    // FAULTMASK auto-clear on exception return (ARMv8-M ARM B3.3.4):
+    // FAULTMASK is cleared on return *unless* the returned-to context is
+    // a HardFault/NMI handler (execution priority < 0). The MVP only
+    // models programmable IRQs (priority >= 0), so every modelled
+    // exception return clears FAULTMASK.
+    state.faultmask = false;
+
     Ok(true)
 }
 
@@ -409,7 +416,10 @@ mod tests {
 
         nvic.set_pending(1);
         // IRQ1 (prio 0) preempts IRQ0 (prio 2).
-        assert_eq!(nvic.highest_pending_irq(false, 2), Some((1, 0)));
+        assert_eq!(
+            nvic.highest_pending_irq(crate::nvic::IrqMask::default(), 2),
+            Some((1, 0))
+        );
 
         exception_entry(&mut state, &mut bus, &(), &mut nvic, &scs, 1).unwrap();
         assert_eq!(state.pc, 0x2000_3000);

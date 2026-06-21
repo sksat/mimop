@@ -449,6 +449,13 @@ pub enum DecodedInsn {
     Cpsie,
     /// CPSID i — disable interrupts (PRIMASK := 1)
     Cpsid,
+    /// CPSIE f — enable HardFault-level (FAULTMASK := 0). ARMv8-M Mainline.
+    CpsieF,
+    /// CPSID f — disable all but HardFault/NMI (FAULTMASK := 1).
+    CpsidF,
+    /// CPSIE if / CPSID if — combined I+F write. Both AIF bits set.
+    CpsieIf,
+    CpsidIf,
 
     // --- Thumb-32: System register access ---
     /// MRS Rd, <spec_reg>  (read special register)
@@ -854,6 +861,11 @@ impl DecodedInsn {
             DecodedInsn::It { .. } => InsnKind::It,
             DecodedInsn::Cpsie => InsnKind::Cpsie,
             DecodedInsn::Cpsid => InsnKind::Cpsid,
+            // FAULTMASK / combined variants share kind buckets with their
+            // PRIMASK siblings; the InsnKind discriminator is only used
+            // for ISA-spec property-check grouping, not for execution.
+            DecodedInsn::CpsieF | DecodedInsn::CpsieIf => InsnKind::Cpsie,
+            DecodedInsn::CpsidF | DecodedInsn::CpsidIf => InsnKind::Cpsid,
             DecodedInsn::Mrs { .. } => InsnKind::Mrs,
             DecodedInsn::Msr { .. } => InsnKind::Msr,
             DecodedInsn::Dmb => InsnKind::Dmb,
@@ -1881,16 +1893,27 @@ fn decode_misc_16bit(hw: u16) -> DecodedInsn {
         }
     }
 
-    // CPS (CPSIE i / CPSID i): bits [15:5] = 10110110011, bit[4] = IM, bits [2:0] = A:I:F
-    // Step 5 only supports the `i` variant (A=0, I=1, F=0). The `f` variant targets
-    // FAULTMASK which is deferred to Step 13 alongside BASEPRI. `a` and combined flags
-    // are not supported on ARMv7-M/ARMv8-M base (non-Main).
-    if hw >> 5 == 0b101_1011_0011 && hw & 0x07 == 0b010 {
-        if hw & (1 << 4) != 0 {
-            return DecodedInsn::Cpsid;
-        } else {
-            return DecodedInsn::Cpsie;
+    // CPS (CPSIE / CPSID): bits [15:5] = 10110110011, bit[4] = IM,
+    // bits [2:0] = A:I:F. RP2350 (ARMv8-M Mainline) implements the `i`,
+    // `f`, and combined `if` variants. The `a` (AsyncFault) bit and any
+    // mask containing it are still UNPREDICTABLE on RP2350 — we return
+    // Undefined to surface the firmware bug rather than silently absorb.
+    if hw >> 5 == 0b101_1011_0011 {
+        let im = hw & (1 << 4) != 0;
+        let flags = (hw & 0x07) as u8; // A:I:F
+        // A bit (bit 2) is not implemented on RP2350.
+        if flags & 0b100 != 0 || flags == 0 {
+            return DecodedInsn::Undefined { halfword: hw };
         }
+        return match (im, flags) {
+            (false, 0b010) => DecodedInsn::Cpsie,
+            (true, 0b010) => DecodedInsn::Cpsid,
+            (false, 0b001) => DecodedInsn::CpsieF,
+            (true, 0b001) => DecodedInsn::CpsidF,
+            (false, 0b011) => DecodedInsn::CpsieIf,
+            (true, 0b011) => DecodedInsn::CpsidIf,
+            _ => DecodedInsn::Undefined { halfword: hw },
+        };
     }
 
     // BKPT #imm8: top byte = 10111110
@@ -2856,11 +2879,47 @@ mod tests {
     }
 
     #[test]
-    fn decode_cpsie_f_is_undefined() {
-        // CPSIE f (0xB661, low 3 bits = 001 = F flag).
-        // Step 5 only supports `i`; f is deferred to Step 13 with FAULTMASK.
-        let insn = decode(0xB661, None).unwrap();
-        assert!(matches!(insn, DecodedInsn::Undefined { .. }));
+    fn decode_cpsie_f_decodes_faultmask_clear() {
+        // CPSIE f (0xB661, low 3 bits = 001 = F flag). ARMv8-M Mainline
+        // implements this on RP2350 — IM=0, F=1 ⇒ FAULTMASK := 0.
+        assert_eq!(decode(0xB661, None).unwrap(), DecodedInsn::CpsieF);
+    }
+
+    #[test]
+    fn decode_cpsid_f_decodes_faultmask_set() {
+        // CPSID f (0xB671): IM=1, F=1 ⇒ FAULTMASK := 1.
+        assert_eq!(decode(0xB671, None).unwrap(), DecodedInsn::CpsidF);
+    }
+
+    #[test]
+    fn decode_cpsie_if_decodes_combined_clear() {
+        // CPSIE if (0xB663): IM=0, I=F=1.
+        assert_eq!(decode(0xB663, None).unwrap(), DecodedInsn::CpsieIf);
+    }
+
+    #[test]
+    fn decode_cpsid_if_decodes_combined_set() {
+        // CPSID if (0xB673): IM=1, I=F=1.
+        assert_eq!(decode(0xB673, None).unwrap(), DecodedInsn::CpsidIf);
+    }
+
+    #[test]
+    fn decode_cps_with_a_flag_is_undefined() {
+        // CPSIE a (0xB664): bit 2 = A, not implemented on RP2350.
+        assert!(matches!(
+            decode(0xB664, None).unwrap(),
+            DecodedInsn::Undefined { .. }
+        ));
+    }
+
+    #[test]
+    fn decode_cps_with_zero_flags_is_undefined() {
+        // CPSIE/CPSID with AIF=000 is UNPREDICTABLE per the ARM ARM —
+        // the decoder surfaces it as Undefined.
+        assert!(matches!(
+            decode(0xB660, None).unwrap(),
+            DecodedInsn::Undefined { .. }
+        ));
     }
 
     // --- MRS / MSR / barriers (32-bit) ---

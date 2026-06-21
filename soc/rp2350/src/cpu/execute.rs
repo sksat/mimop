@@ -87,8 +87,10 @@ fn eval_condition(cond: u8, apsr: &Apsr) -> bool {
 
 /// Read a special register by SYSm encoding (for MRS).
 ///
-/// Step 5 covers the M0+-compatible subset: xPSR, MSP/PSP, PRIMASK, CONTROL.
-/// BASEPRI (sysm=17/18) and FAULTMASK (sysm=19) are deferred to Step 13.
+/// Covers the M0+-compatible subset (xPSR, MSP/PSP, PRIMASK, CONTROL)
+/// plus the ARMv8-M Mainline boost registers: BASEPRI (sysm=17/18) and
+/// FAULTMASK (sysm=19). BASEPRI / BASEPRI_MAX read back the *raw* 8-bit
+/// value (lower nibble RES0 on RP2350).
 fn read_special_reg(state: &CpuState, sysm: u8) -> u32 {
     // Mask each xPSR variant to only the bits the ARMv8-M ARM defines as readable.
     // APSR: N/Z/C/V (bits 31..28), Q (bit 27), GE (bits 19..16).
@@ -112,12 +114,21 @@ fn read_special_reg(state: &CpuState, sysm: u8) -> u32 {
         8 => state.sp_main,                     // MSP
         9 => state.sp_process,                  // PSP
         16 => u32::from(state.primask),         // PRIMASK
-        20 => state.control as u32,             // CONTROL
+        // BASEPRI (17) and BASEPRI_MAX (18) read the same value.
+        17 | 18 => state.basepri as u32,
+        19 => u32::from(state.faultmask), // FAULTMASK
+        20 => state.control as u32,       // CONTROL
         _ => 0,
     }
 }
 
 /// Write a special register by SYSm encoding (for MSR).
+///
+/// BASEPRI (sysm=17), BASEPRI_MAX (sysm=18), and FAULTMASK (sysm=19)
+/// follow ARMv8-M B5.2 semantics. BASEPRI_MAX is conditional: the write
+/// only takes effect if it makes BASEPRI *more* restrictive (i.e. the new
+/// value is non-zero and numerically lower than the current value, or the
+/// current value is zero). The lower 4 bits of BASEPRI are RES0 on RP2350.
 fn write_special_reg(state: &mut CpuState, sysm: u8, value: u32) {
     match sysm {
         0..=3 => {
@@ -128,6 +139,21 @@ fn write_special_reg(state: &mut CpuState, sysm: u8, value: u32) {
         8 => state.sp_main = value & !0x3, // MSP (force word-aligned)
         9 => state.sp_process = value & !0x3, // PSP
         16 => state.primask = value & 1 != 0, // PRIMASK
+        17 => {
+            // BASEPRI: full 8-bit write, lower nibble RES0 on RP2350.
+            state.basepri = (value as u8) & 0xF0;
+        }
+        18 => {
+            // BASEPRI_MAX: only writes that strictly *increase* the
+            // priority boost (i.e. shrink BASEPRI towards a lower non-
+            // zero value) are committed. ARMv8-M ARM B5.2.3.
+            let new_val = (value as u8) & 0xF0;
+            let cur = state.basepri;
+            if new_val != 0 && (cur == 0 || new_val < cur) {
+                state.basepri = new_val;
+            }
+        }
+        19 => state.faultmask = value & 1 != 0, // FAULTMASK
         20 => {
             // CONTROL: in Handler mode, SPSEL writes are ignored
             if state.mode == ExecMode::Handler {
@@ -136,7 +162,7 @@ fn write_special_reg(state: &mut CpuState, sysm: u8, value: u32) {
                 state.control = value as u8 & 0x03;
             }
         }
-        _ => {} // other sysm values are either reserved or deferred (BASEPRI/FAULTMASK)
+        _ => {}
     }
 }
 
@@ -931,7 +957,7 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             Ok(true)
         }
 
-        // --- CPS (PRIMASK) ---
+        // --- CPS (PRIMASK / FAULTMASK) ---
         DecodedInsn::Cpsie => {
             state.primask = false;
             Ok(true)
@@ -939,6 +965,36 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
 
         DecodedInsn::Cpsid => {
             state.primask = true;
+            Ok(true)
+        }
+
+        DecodedInsn::CpsieF => {
+            // FAULTMASK clear is normally restricted (CPSIE f at execution
+            // priority -1 / inside HardFault is documented as having no
+            // effect — ARMv8-M ARM B5.2.4). The MVP does not model the
+            // HardFault execution priority, so we apply the write
+            // unconditionally for privileged code. CONTROL.nPRIV is not
+            // tracked, so we treat the CPU as privileged.
+            state.faultmask = false;
+            Ok(true)
+        }
+
+        DecodedInsn::CpsidF => {
+            // CPSID f sets FAULTMASK. ARMv8-M restricts this to execution
+            // priority <= 0; we don't model the per-call check (MVP).
+            state.faultmask = true;
+            Ok(true)
+        }
+
+        DecodedInsn::CpsieIf => {
+            state.primask = false;
+            state.faultmask = false;
+            Ok(true)
+        }
+
+        DecodedInsn::CpsidIf => {
+            state.primask = true;
+            state.faultmask = true;
             Ok(true)
         }
 
@@ -1942,5 +1998,123 @@ mod tests {
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert_eq!(state.r[1], r1_before, "STC must not writeback to Rn");
         assert_eq!(state.pc, BUS_BASE + 4);
+    }
+
+    // ----- BASEPRI / FAULTMASK MRS / MSR / CPS (ARMv8-M B5.2) -------------
+
+    #[test]
+    fn cpsid_f_sets_faultmask() {
+        // CPSID f at 0xB671.
+        let (mut state, mut bus) = setup(0xB671);
+        assert!(!state.faultmask);
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert!(state.faultmask);
+        assert_eq!(state.pc, BUS_BASE + 2);
+    }
+
+    #[test]
+    fn cpsie_f_clears_faultmask() {
+        let (mut state, mut bus) = setup(0xB661);
+        state.faultmask = true;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert!(!state.faultmask);
+    }
+
+    #[test]
+    fn cpsid_if_sets_both_primask_and_faultmask() {
+        let (mut state, mut bus) = setup(0xB673);
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert!(state.primask);
+        assert!(state.faultmask);
+    }
+
+    #[test]
+    fn cpsie_if_clears_both_primask_and_faultmask() {
+        let (mut state, mut bus) = setup(0xB663);
+        state.primask = true;
+        state.faultmask = true;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert!(!state.primask);
+        assert!(!state.faultmask);
+    }
+
+    #[test]
+    fn msr_basepri_writes_upper_nibble_only() {
+        // MSR BASEPRI, R0  (sysm=17): encoding F380 8811
+        let (mut state, mut bus) = setup_stream(&[0xF380, 0x8811]);
+        state.r[0] = 0x4F; // lower nibble must be discarded
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(
+            state.basepri, 0x40,
+            "BASEPRI low nibble must be RES0 on RP2350"
+        );
+    }
+
+    #[test]
+    fn mrs_basepri_reads_back_raw_value() {
+        // MRS R0, BASEPRI  (sysm=17): encoding F3EF 8011
+        let (mut state, mut bus) = setup_stream(&[0xF3EF, 0x8011]);
+        state.basepri = 0x60;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[0], 0x60);
+    }
+
+    #[test]
+    fn msr_basepri_max_only_strengthens() {
+        // MSR BASEPRI_MAX, R0  (sysm=18): encoding F380 8812
+        let (mut state, mut bus) = setup_stream(&[0xF380, 0x8812]);
+        // Start from BASEPRI=0x40 (level 4). BASEPRI_MAX with 0x60 (level
+        // 6) is *less* restrictive → must be ignored.
+        state.basepri = 0x40;
+        state.r[0] = 0x60;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.basepri, 0x40, "BASEPRI_MAX must not relax BASEPRI");
+    }
+
+    #[test]
+    fn msr_basepri_max_strengthens_when_lower_value() {
+        let (mut state, mut bus) = setup_stream(&[0xF380, 0x8812]);
+        state.basepri = 0x40;
+        state.r[0] = 0x20; // more restrictive (level 2 < level 4)
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.basepri, 0x20);
+    }
+
+    #[test]
+    fn msr_basepri_max_writes_when_basepri_zero() {
+        let (mut state, mut bus) = setup_stream(&[0xF380, 0x8812]);
+        // BASEPRI=0 means "no boost"; any non-zero MAX strengthens it.
+        state.basepri = 0;
+        state.r[0] = 0x70;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.basepri, 0x70);
+    }
+
+    #[test]
+    fn msr_basepri_max_zero_is_noop() {
+        let (mut state, mut bus) = setup_stream(&[0xF380, 0x8812]);
+        state.basepri = 0x40;
+        state.r[0] = 0;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        // Writing 0 to BASEPRI_MAX never relaxes (would be a relaxation).
+        assert_eq!(state.basepri, 0x40);
+    }
+
+    #[test]
+    fn msr_faultmask_writes_bit0() {
+        // MSR FAULTMASK, R0 (sysm=19): encoding F380 8813
+        let (mut state, mut bus) = setup_stream(&[0xF380, 0x8813]);
+        state.r[0] = 0x1;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert!(state.faultmask);
+    }
+
+    #[test]
+    fn mrs_faultmask_reads_back_bit0() {
+        // MRS R1, FAULTMASK: F3EF 8113
+        let (mut state, mut bus) = setup_stream(&[0xF3EF, 0x8113]);
+        state.faultmask = true;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[1], 1);
     }
 }

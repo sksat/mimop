@@ -9,14 +9,15 @@
 //! - Implements 4 priority bits per IRQ (16 levels); the lower 4 bits of
 //!   each IPR byte are RES0 (write-ignored, read-zero) on RP2350.
 //! - Mirrors the M0+ "lower number wins" tie-break and the
-//!   PRIMASK/`execution_priority` semantics that are shared between
-//!   ARMv6-M and ARMv8-M (BASEPRI / FAULTMASK are scoped out — see
-//!   the MVP scope notes in DESIGN.md §10.9 / `KNOWN LIMITATIONS`).
+//!   PRIMASK/`execution_priority` semantics shared with ARMv6-M, and
+//!   layers on the ARMv8-M-specific BASEPRI / FAULTMASK boost via
+//!   [`IrqMask`] (see DESIGN.md §10.9).
 //!
-//! PRIMASK lives on `CpuState` (matching the RP2040 layout). Only
-//! external IRQ exception entry/return is wired up here; system
-//! exceptions (NMI / HardFault / PendSV / SysTick) are stubbed in
-//! [`crate::scs`].
+//! PRIMASK / BASEPRI / FAULTMASK live on `CpuState`; the dispatch path
+//! folds them into a single effective execution priority via
+//! [`IrqMask::effective_priority`]. Only external IRQ exception entry/
+//! return is wired up here; system exceptions (NMI / HardFault / PendSV /
+//! SysTick) are stubbed in [`crate::scs`].
 
 /// Number of external IRQs implemented on RP2350 (datasheet §3.2.2).
 pub const NUM_IRQS: usize = 52;
@@ -24,6 +25,73 @@ pub const NUM_IRQS: usize = 52;
 /// Sentinel "no exception active" execution priority. Larger than any
 /// programmable IRQ priority so any actionable IRQ can preempt Thread mode.
 pub const THREAD_EXECUTION_PRIORITY: u16 = 256;
+
+/// Snapshot of the CPU's exception-mask registers used by the NVIC
+/// dispatch path. Lives outside [`crate::cpu::state::CpuState`] so this
+/// crate's tests can build IRQ scenarios without needing a full CpuState.
+///
+/// ARMv8-M semantics (B5.2):
+/// - **PRIMASK**: when set, the effective execution priority is boosted
+///   to 0 (highest programmable priority). Equivalent to `BASEPRI = 1`
+///   in numeric terms — any priority value >= 0 is blocked.
+/// - **FAULTMASK**: when set, the effective execution priority is
+///   boosted to -1 (above any programmable priority). On the MVP — which
+///   only models programmable IRQs and never models NMI/HardFault — this
+///   blocks every external IRQ.
+/// - **BASEPRI**: when non-zero, the effective execution priority is
+///   clamped to BASEPRI's level. Lower numeric values mean higher
+///   priority, so BASEPRI=4 blocks IRQs at priority >= 4. The lower 4
+///   bits are RES0 on RP2350 (same nibble layout as IPR), so we right-
+///   shift by [`PRIO_SHIFT`] before comparing.
+///
+/// WFE wake (B3.10) is mask-independent: a pending IRQ above the
+/// *active-IRQ* execution priority wakes the core regardless of these
+/// fields. The mask is only consulted on the dispatch path.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct IrqMask {
+    pub primask: bool,
+    pub basepri: u8,
+    pub faultmask: bool,
+}
+
+impl IrqMask {
+    /// PRIMASK-only constructor for tests and pre-BASEPRI call sites.
+    pub fn primask_only(primask: bool) -> Self {
+        Self {
+            primask,
+            basepri: 0,
+            faultmask: false,
+        }
+    }
+
+    /// Compute the effective execution priority given a base priority
+    /// (derived from currently active IRQs). Returns an `i16` so the
+    /// FAULTMASK case can encode the architectural "-1" boost.
+    ///
+    /// An IRQ at priority `p` can dispatch iff `(p as i16) < returned`.
+    pub fn effective_priority(self, base_priority: u16) -> i16 {
+        let mut eff: i16 = base_priority.min(THREAD_EXECUTION_PRIORITY) as i16;
+        if self.primask {
+            // PRIMASK boosts to priority 0 → only sub-priority-0 (i.e.
+            // negative, like FAULTMASK or NMI/HardFault) may preempt.
+            eff = eff.min(0);
+        }
+        if self.basepri != 0 {
+            // BASEPRI uses the same nibble layout as IPR: upper 4 bits
+            // implemented, lower 4 RES0.
+            let level = (self.basepri >> PRIO_SHIFT) as i16;
+            if level != 0 {
+                eff = eff.min(level);
+            }
+        }
+        if self.faultmask {
+            // FAULTMASK boosts above any programmable priority. The
+            // architectural value is -1 (HardFault level).
+            eff = eff.min(-1);
+        }
+        eff
+    }
+}
 
 /// Number of priority bits implemented in the upper nibble of each IPR
 /// byte. RP2350 implements 4 (16 priority levels).
@@ -170,18 +238,20 @@ impl Nvic {
     }
 
     /// Used by WFE wake (ARMv8-M B3.10): wake on any pending+enabled IRQ
-    /// of higher priority than `current_priority`, even when PRIMASK
-    /// would otherwise block dispatch.
+    /// of higher priority than `current_priority`, even when
+    /// PRIMASK/BASEPRI/FAULTMASK would otherwise block dispatch.
     pub fn has_actionable_irq(&self, current_priority: u16) -> bool {
-        self.highest_pending_irq(false, current_priority).is_some()
+        // Mask-independent: use a clear mask so only the active-IRQ
+        // base priority bounds dispatch.
+        self.highest_pending_irq(IrqMask::default(), current_priority)
+            .is_some()
     }
 
     /// Find the highest-priority pending & enabled IRQ that can preempt
-    /// at the given execution priority. Returns `Some((irq, prio_level))`.
-    pub fn highest_pending_irq(&self, primask: bool, current_priority: u16) -> Option<(u8, u8)> {
-        if primask {
-            return None;
-        }
+    /// at the given execution priority *after* applying PRIMASK / BASEPRI
+    /// / FAULTMASK. Returns `Some((irq, prio_level))`.
+    pub fn highest_pending_irq(&self, mask: IrqMask, current_priority: u16) -> Option<(u8, u8)> {
+        let threshold = mask.effective_priority(current_priority);
         let mut best: Option<(u8, u8)> = None;
         for word_idx in 0..2 {
             let actionable =
@@ -195,7 +265,7 @@ impl Nvic {
                 let lane = bits.trailing_zeros() as u8;
                 let irq = (word_idx as u8) * 32 + lane;
                 let prio = self.irq_priority(irq);
-                if (prio as u16) < current_priority {
+                if (prio as i16) < threshold {
                     match best {
                         None => best = Some((irq, prio)),
                         Some((best_irq, best_prio)) => {
@@ -394,7 +464,10 @@ mod tests {
         n.write_reg(0x100, 1 << 5);
         n.set_pending(5);
         let cur = n.execution_priority();
-        assert_eq!(n.highest_pending_irq(true, cur), None);
+        assert_eq!(
+            n.highest_pending_irq(IrqMask::primask_only(true), cur),
+            None
+        );
         assert!(n.has_actionable_irq(cur));
     }
 
@@ -406,7 +479,7 @@ mod tests {
         n.write_reg(0x400, 0x00_00_10_F0);
         n.set_pending(0);
         n.set_pending(1);
-        assert_eq!(n.highest_pending_irq(false, 256), Some((1, 1)));
+        assert_eq!(n.highest_pending_irq(IrqMask::default(), 256), Some((1, 1)));
     }
 
     #[test]
@@ -417,7 +490,7 @@ mod tests {
         n.set_pending(3);
         n.set_pending(1);
         n.set_pending(2);
-        assert_eq!(n.highest_pending_irq(false, 256), Some((1, 0)));
+        assert_eq!(n.highest_pending_irq(IrqMask::default(), 256), Some((1, 0)));
     }
 
     #[test]
@@ -429,7 +502,10 @@ mod tests {
         n.set_pending(31);
         n.set_pending(32);
         // IRQ31 (lower number) wins.
-        assert_eq!(n.highest_pending_irq(false, 256), Some((31, 0)));
+        assert_eq!(
+            n.highest_pending_irq(IrqMask::default(), 256),
+            Some((31, 0))
+        );
     }
 
     #[test]
@@ -438,7 +514,7 @@ mod tests {
         n.write_reg(0x100, 1);
         n.set_pending(0);
         n.set_active(0);
-        assert_eq!(n.highest_pending_irq(false, 256), None);
+        assert_eq!(n.highest_pending_irq(IrqMask::default(), 256), None);
     }
 
     #[test]
@@ -453,13 +529,13 @@ mod tests {
         assert_eq!(cur, 2);
         n.set_pending(1);
         assert_eq!(
-            n.highest_pending_irq(false, cur),
+            n.highest_pending_irq(IrqMask::default(), cur),
             None,
             "same-priority IRQ must not preempt"
         );
         n.set_pending(2);
         assert_eq!(
-            n.highest_pending_irq(false, cur),
+            n.highest_pending_irq(IrqMask::default(), cur),
             Some((2, 0)),
             "strictly higher-priority IRQ must preempt"
         );
@@ -485,7 +561,126 @@ mod tests {
         n.write_reg(0x100, 1);
         // Priority 0 for IRQ0; current priority 0 ⇒ cannot preempt.
         n.set_pending(0);
-        assert_eq!(n.highest_pending_irq(false, 0), None);
+        assert_eq!(n.highest_pending_irq(IrqMask::default(), 0), None);
+    }
+
+    // --- BASEPRI / FAULTMASK (ARMv8-M B5.2) ---
+
+    #[test]
+    fn irq_mask_effective_priority_defaults() {
+        // No mask bits set ⇒ effective priority == base.
+        assert_eq!(IrqMask::default().effective_priority(256), 256);
+        assert_eq!(IrqMask::default().effective_priority(4), 4);
+    }
+
+    #[test]
+    fn irq_mask_primask_clamps_to_zero() {
+        // PRIMASK blocks anything at priority >= 0.
+        let m = IrqMask::primask_only(true);
+        assert_eq!(m.effective_priority(256), 0);
+        assert_eq!(m.effective_priority(0), 0);
+    }
+
+    #[test]
+    fn irq_mask_basepri_clamps_to_level() {
+        // BASEPRI uses upper-nibble layout; raw 0x40 == level 4.
+        let m = IrqMask {
+            basepri: 0x40,
+            ..Default::default()
+        };
+        assert_eq!(m.effective_priority(256), 4);
+        // BASEPRI raw lower nibble is RES0 — 0x4F also reads as level 4.
+        let m = IrqMask {
+            basepri: 0x4F,
+            ..Default::default()
+        };
+        assert_eq!(m.effective_priority(256), 4);
+        // BASEPRI=0 disables the boost.
+        let m = IrqMask::default();
+        assert_eq!(m.effective_priority(256), 256);
+    }
+
+    #[test]
+    fn irq_mask_basepri_does_not_relax_lower_priority() {
+        // Active IRQ priority 2; BASEPRI=0x80 (level 8) — effective stays 2.
+        let m = IrqMask {
+            basepri: 0x80,
+            ..Default::default()
+        };
+        assert_eq!(m.effective_priority(2), 2);
+    }
+
+    #[test]
+    fn irq_mask_faultmask_clamps_below_zero() {
+        let m = IrqMask {
+            faultmask: true,
+            ..Default::default()
+        };
+        // -1 (HardFault level) blocks every programmable priority.
+        assert_eq!(m.effective_priority(256), -1);
+        // PRIMASK + FAULTMASK: FAULTMASK still wins (more restrictive).
+        let m = IrqMask {
+            primask: true,
+            faultmask: true,
+            ..Default::default()
+        };
+        assert_eq!(m.effective_priority(256), -1);
+    }
+
+    #[test]
+    fn basepri_blocks_iso_or_lower_priority_irqs() {
+        let mut n = Nvic::new();
+        n.write_reg(0x100, 0b11); // enable IRQ0, IRQ1
+        // IRQ0 prio 3 (0x30), IRQ1 prio 5 (0x50).
+        n.write_reg(0x400, 0x00_00_50_30);
+        n.set_pending(0);
+        n.set_pending(1);
+        let cur = n.execution_priority();
+        assert_eq!(cur, THREAD_EXECUTION_PRIORITY);
+
+        // BASEPRI=0x40 (level 4) blocks priorities >= 4. IRQ0 (prio 3)
+        // dispatches; IRQ1 (prio 5) does not.
+        let mask_4 = IrqMask {
+            basepri: 0x40,
+            ..Default::default()
+        };
+        assert_eq!(n.highest_pending_irq(mask_4, cur), Some((0, 3)));
+
+        // BASEPRI=0x30 (level 3) blocks priorities >= 3 — neither IRQ
+        // can dispatch.
+        let mask_3 = IrqMask {
+            basepri: 0x30,
+            ..Default::default()
+        };
+        assert_eq!(n.highest_pending_irq(mask_3, cur), None);
+
+        // BASEPRI=0 ⇒ unmasked: highest-priority IRQ dispatches.
+        assert_eq!(n.highest_pending_irq(IrqMask::default(), cur), Some((0, 3)));
+    }
+
+    #[test]
+    fn faultmask_blocks_all_programmable_irqs() {
+        let mut n = Nvic::new();
+        n.write_reg(0x100, 1);
+        n.set_pending(0);
+        let cur = n.execution_priority();
+        let mask = IrqMask {
+            faultmask: true,
+            ..Default::default()
+        };
+        assert_eq!(n.highest_pending_irq(mask, cur), None);
+        // WFE wake still fires (mask-independent).
+        assert!(n.has_actionable_irq(cur));
+    }
+
+    #[test]
+    fn primask_basepri_faultmask_dont_affect_wfe_wake() {
+        let mut n = Nvic::new();
+        n.write_reg(0x100, 1);
+        n.set_pending(0);
+        let cur = n.execution_priority();
+        // All three masks set — wake must still fire.
+        assert!(n.has_actionable_irq(cur));
     }
 
     #[test]

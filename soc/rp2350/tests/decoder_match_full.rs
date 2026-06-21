@@ -621,8 +621,14 @@ fn match_word_agrees_with_decoder_on_thumb16() {
         (InsnKind::Svc, 256, unimpl),
         (InsnKind::Bkpt, 256, unimpl),
         (InsnKind::It, 240, unimpl),
-        (InsnKind::Cpsie, 1, port),
-        (InsnKind::Cpsid, 1, port),
+        // CPS now decodes 5 word patterns per InsnKind on RP2350:
+        //   * the original `i` variant (PRIMASK)
+        //   * the new `f` variant (FAULTMASK, ARMv8-M Mainline)
+        //   * the combined `if` variant
+        // The decoder also returns Undefined for `a`/zero AIF, so the
+        // remaining encodings stay below the spec-port radar.
+        (InsnKind::Cpsie, 5, port),
+        (InsnKind::Cpsid, 5, port),
     ];
     let actual: Vec<(InsnKind, usize)> = by_kind.iter().map(|(k, v)| (*k, *v)).collect();
     let expected_kinds: Vec<(InsnKind, usize)> =
