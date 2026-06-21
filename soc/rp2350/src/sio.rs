@@ -141,10 +141,25 @@ impl InterCoreFifo {
 
     /// Push a value directly into `core_id`'s RX FIFO. Used by the boot
     /// protocol to inject ROM echo responses.
+    ///
+    /// Debug-only: refuse to grow the FIFO past [`FIFO_CAPACITY`]. In real
+    /// firmware the SDK boot handshake drains each echo before pushing the
+    /// next, so this should never fire — if it does we have either a test
+    /// that floods echoes without draining or a logic bug in the boot
+    /// protocol driver. In release builds the value is dropped silently
+    /// rather than corrupting the FIFO ordering.
     pub fn push_rx(&mut self, core_id: u32, value: u32) {
-        match core_id {
-            0 => self.fifo_1to0.push_back(value),
-            _ => self.fifo_0to1.push_back(value),
+        let rx = match core_id {
+            0 => &mut self.fifo_1to0,
+            _ => &mut self.fifo_0to1,
+        };
+        debug_assert!(
+            rx.len() < FIFO_CAPACITY,
+            "push_rx overflow on core{core_id}: {} >= {FIFO_CAPACITY}",
+            rx.len()
+        );
+        if rx.len() < FIFO_CAPACITY {
+            rx.push_back(value);
         }
     }
 

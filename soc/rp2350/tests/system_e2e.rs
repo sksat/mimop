@@ -212,6 +212,12 @@ fn drive_boot_protocol(sys: &mut Rp2350System, vtor: u32, sp: u32, entry: u32) {
         // dummy program: 1 instruction per push. To avoid extra fixture
         // complexity, call the bus path directly via a public helper.
         sys.dispatch_sio_fifo_write_for_test(0, w);
+        // Drain the ROM echo as the real SDK boot driver would. Without
+        // this, echoes accumulate beyond the 4-deep FIFO_CAPACITY and the
+        // boot protocol's `push_rx` debug-asserts.
+        if sys.sio.fifo.has_rx(0) {
+            let _ = sys.sio.read(0, 0x058);
+        }
     }
 }
 
@@ -353,6 +359,83 @@ fn core1_dormant_does_not_step() {
         "core1 PC must not advance while dormant"
     );
     assert!(!sys.core1_is_running());
+}
+
+/// Drive the multicore boot protocol through *real* `STR Rt, [SIO_WR]`
+/// instructions rather than the `dispatch_sio_fifo_write_for_test`
+/// short-circuit. This covers the CPU bus path: each STR goes through
+/// `SystemBus::route_write32` → `Sio::write` → `SioWriteEffect::FifoEvent`
+/// → `handle_fifo_event`. If the bus-to-handler wiring regresses, this
+/// test catches it where the dispatch-helper-based tests don't.
+#[test]
+fn boot_protocol_via_real_str_instructions() {
+    let mut sys = Rp2350System::new();
+    // Core 1 thread: `B .` at 0x20003000. Vector table at 0x20002000.
+    sys.bus.sram_mut().load(0x2000_3000, &[0xFE, 0xE7]);
+    sys.bus
+        .sram_mut()
+        .load(0x2000_2004, &0x2000_3001u32.to_le_bytes());
+
+    // Core 0 program at 0x20000000: 6 × (read echo from FIFO_RD, then push
+    // next boot word to FIFO_WR). To keep the encoding tiny we use:
+    //   R0 = 0xD0000054 (FIFO_WR base)
+    //   R7 = 0xD0000058 (FIFO_RD)  ← chosen so 16-bit LDR/STR T1 encodings work
+    // After each STR Rn,[R0] we LDR Rn,[R7] to drain the echo so the
+    // protocol can advance (and we stay within FIFO_CAPACITY=4).
+    //
+    // 16-bit Thumb encodings:
+    //   STR Rn,[R0,#0]  = 0x6000 | (n)        (Rn in 0..7, Rt in 0..7)
+    //   LDR Rn,[R7,#0]  = 0x683F | (n)? — actually LDR T1: 0x6800 | (Rn<<3) | Rt
+    //                                  = 0x6800 | (7<<3) | n = 0x6838 | n
+    // Use registers R1..R6 to hold the 6 boot words.
+    let prog: [u16; 14] = [
+        0x6001, // STR R1, [R0]  ; push word0 (0)
+        0x6839, // LDR R1, [R7]  ; drain echo (reuse R1 as scratch)
+        0x6002, // STR R2, [R0]  ; push word1 (0)
+        0x683A, // LDR R2, [R7]
+        0x6003, // STR R3, [R0]  ; push word2 (1)
+        0x683B, // LDR R3, [R7]
+        0x6004, // STR R4, [R0]  ; push word3 (VTOR)
+        0x683C, // LDR R4, [R7]
+        0x6005, // STR R5, [R0]  ; push word4 (SP)
+        0x683D, // LDR R5, [R7]
+        0x6006, // STR R6, [R0]  ; push word5 (ENTRY) — Launch
+        0x683E, // LDR R6, [R7]  ; (no echo for Launch, returns 0 + ROE)
+        0xE7FE, // B .           ; park
+        0xBF00, // NOP pad
+    ];
+    let mut bytes = Vec::with_capacity(prog.len() * 2);
+    for hw in &prog {
+        bytes.extend_from_slice(&hw.to_le_bytes());
+    }
+    sys.bus.sram_mut().load(0x2000_0000, &bytes);
+
+    let essiun_rp2350::system::CpuCore::Arm(s0) = &mut sys.core0 else {
+        unreachable!()
+    };
+    s0.reg.pc = 0x2000_0000;
+    s0.reg.sp_main = 0x2008_0000;
+    s0.reg.r[0] = 0xD000_0054; // SIO FIFO_WR
+    s0.reg.r[7] = 0xD000_0058; // SIO FIFO_RD
+    s0.reg.r[1] = 0;
+    s0.reg.r[2] = 0;
+    s0.reg.r[3] = 1;
+    s0.reg.r[4] = 0x2000_2000; // VTOR
+    s0.reg.r[5] = 0x2007_8000; // SP
+    s0.reg.r[6] = 0x2000_3001; // ENTRY (Thumb bit set)
+
+    assert!(!sys.core1_is_running());
+    // 12 STR/LDR + B . — give a comfortable bound.
+    for _ in 0..40 {
+        assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        if sys.core1_is_running() {
+            break;
+        }
+    }
+    assert!(
+        sys.core1_is_running(),
+        "boot protocol via real STR sequence must launch core1"
+    );
 }
 
 #[test]

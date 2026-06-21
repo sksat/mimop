@@ -224,7 +224,7 @@ impl Rp2350System {
     /// any stale event/WFE/exception state — matching the SDK's
     /// `multicore_launch_core1()` contract.
     pub fn launch_core1(&mut self, entry: u32, sp: u32, vtor: u32) {
-        // Reset CPU0 → fresh M33 reset state with the supplied PC/SP.
+        // Reset CPU1 → fresh M33 reset state with the supplied PC/SP.
         let CpuCore::Arm(state) = &mut self.core1 else {
             self.halted = true;
             self.halt_reason = Some("launch_core1: core1 is RISC-V (unsupported in MVP)".into());
@@ -380,6 +380,7 @@ impl Rp2350System {
 
         let mut gpio_dirty = self.gpio_dirty;
         let mut fifo_event: Option<u32> = None;
+        let mut fifo_drained: bool = false;
         let result = {
             let mut sys_bus = SystemBus {
                 bus,
@@ -396,6 +397,7 @@ impl Rp2350System {
                 core_id,
                 gpio_dirty: &mut gpio_dirty,
                 fifo_event: &mut fifo_event,
+                fifo_drained: &mut fifo_drained,
             };
             execute_one(state, &mut sys_bus, &())
         };
@@ -495,6 +497,16 @@ impl Rp2350System {
         if let Some(target) = fifo_event {
             self.handle_fifo_event(core_id, target);
         }
+        // Inter-core FIFO drain side-effect: when this core popped a value
+        // from its RX FIFO, the *sender* core's TX-RDY rose and it must
+        // wake from any `multicore_fifo_push_blocking`-style WFE spin.
+        // (The SDK push-blocking primitive uses WFE between full→drain
+        // events; without this wake it would sleep forever after filling
+        // the 4-deep FIFO.)
+        if fifo_drained {
+            let sender = if core_id == 0 { 1 } else { 0 };
+            self.signal_event(sender);
+        }
 
         true
     }
@@ -542,18 +554,24 @@ impl Rp2350System {
     /// SIO inter-core FIFO → NVIC routing. Level-sensitive on VLD:
     /// "core N's own RX has data" pends SIO_IRQ_FIFO on core N's NVIC.
     /// Cleared automatically once core N drains its RX FIFO (VLD drops).
+    ///
+    /// While the handler is in flight (IABR active), the *active* bit is
+    /// left alone — that is what edge-vs-level differs on, per the
+    /// Cortex-M33 architecture: pending may re-assert while active, but
+    /// we must not touch the active bit ourselves.
     fn settle_sio_fifo_irqs(&mut self) {
-        if self.sio.fifo.has_rx(0) && !self.nvic0.is_active(SIO_IRQ_FIFO) {
-            self.nvic0.set_pending(SIO_IRQ_FIFO);
-        } else if !self.sio.fifo.has_rx(0) && !self.nvic0.is_active(SIO_IRQ_FIFO) {
-            // Level-sensitive: drop pending when source drops, but never
-            // touch the *active* bit (the handler is in flight).
-            self.nvic0.clear_pending(SIO_IRQ_FIFO);
+        if !self.nvic0.is_active(SIO_IRQ_FIFO) {
+            if self.sio.fifo.has_rx(0) {
+                self.nvic0.set_pending(SIO_IRQ_FIFO);
+            } else {
+                // Level-sensitive: drop pending when source drops.
+                self.nvic0.clear_pending(SIO_IRQ_FIFO);
+            }
         }
-        if self.core1_running {
-            if self.sio.fifo.has_rx(1) && !self.nvic1.is_active(SIO_IRQ_FIFO) {
+        if self.core1_running && !self.nvic1.is_active(SIO_IRQ_FIFO) {
+            if self.sio.fifo.has_rx(1) {
                 self.nvic1.set_pending(SIO_IRQ_FIFO);
-            } else if !self.sio.fifo.has_rx(1) && !self.nvic1.is_active(SIO_IRQ_FIFO) {
+            } else {
                 self.nvic1.clear_pending(SIO_IRQ_FIFO);
             }
         }
@@ -599,6 +617,14 @@ impl Rp2350System {
     /// Exception entry's bus accesses (8-word frame push + vector fetch)
     /// target memory regions only, so a `SimpleBusOnly` view is sufficient
     /// and avoids the double-borrow against the per-core NVIC / SCS.
+    ///
+    /// WFE wake (ARMv8-M ARM B3.10) is independent of PRIMASK: a pending
+    /// IRQ above the current execution priority is a wake event even when
+    /// PRIMASK masks dispatch. We wake first (via `has_actionable_irq`,
+    /// which ignores PRIMASK), then ask `highest_pending_irq` whether the
+    /// IRQ can actually dispatch under the current PRIMASK setting.
+    /// Without this split, a `wfi`-style sleep with PRIMASK=1 (typical for
+    /// the SDK's `__wfi_in_atomic` patterns) would never wake.
     fn check_pending_irqs(&mut self, core_id: u32) {
         let core = if core_id == 0 {
             &mut self.core0
@@ -615,6 +641,13 @@ impl Rp2350System {
         };
         let current_priority = nvic.execution_priority();
         let primask = state.primask;
+        // WFE wake (PRIMASK-independent): any pending+enabled IRQ above the
+        // current execution priority is a wake event, regardless of PRIMASK.
+        if self.wfe_sleeping[core_id as usize] && nvic.has_actionable_irq(current_priority) {
+            self.wfe_sleeping[core_id as usize] = false;
+        }
+        // Dispatch arbitration (PRIMASK-respecting): only take exception
+        // entry if PRIMASK doesn't block the highest pending IRQ.
         let Some((irq, _prio)) = nvic.highest_pending_irq(primask, current_priority) else {
             return;
         };
@@ -866,12 +899,26 @@ struct SystemBus<'a> {
     /// step pushed to SIO_WR successfully. Consumed by step_core to fan
     /// out the side effect (boot protocol drive or receiver wake-up).
     fifo_event: &'a mut Option<u32>,
+    /// True when this step drained a value from `core_id`'s own RX FIFO
+    /// via FIFO_RD. The *other* core (the FIFO sender) sees its `RDY` rise
+    /// and must be woken from any WFE waiting on a `multicore_fifo_push_blocking`-
+    /// style spin. Consumed by step_core.
+    fifo_drained: &'a mut bool,
 }
 
 impl<'a> SystemBus<'a> {
     fn route_read32(&mut self, address: u32) -> Option<u32> {
         match decode_mmio(address) {
-            MmioRegion::Sio { offset } => Some(self.sio.read(self.core_id, offset)),
+            MmioRegion::Sio { offset } => {
+                // FIFO_RD pops from the local RX FIFO. If we drained a real
+                // value (not the empty-read ROE path), the *sender* core's
+                // RDY (TX-not-full) rises and must wake from any blocking
+                // push spin. Detect by sampling has_rx before the pop.
+                if offset == 0x058 && self.sio.fifo.has_rx(self.core_id) {
+                    *self.fifo_drained = true;
+                }
+                Some(self.sio.read(self.core_id, offset))
+            }
             MmioRegion::Scs { offset } => Some(
                 // NVIC registers take precedence; anything they don't
                 // recognise falls through to the SCB / debug stub set
@@ -1165,6 +1212,7 @@ mod tests {
         let mut sys = Rp2350System::new();
         let mut gpio_dirty = false;
         let mut fifo_event = None;
+        let mut fifo_drained = false;
         let mut sys_bus = SystemBus {
             bus: &mut sys.bus,
             sio: &mut sys.sio,
@@ -1180,6 +1228,7 @@ mod tests {
             core_id: 0,
             gpio_dirty: &mut gpio_dirty,
             fifo_event: &mut fifo_event,
+            fifo_drained: &mut fifo_drained,
         };
         // Reads must return 0 and never raise BusError::Unmapped.
         assert_eq!(sys_bus.read32(&(), 0xE000_ED88).unwrap(), 0);
@@ -1330,6 +1379,7 @@ mod tests {
         let mut sys = Rp2350System::new();
         let mut dirty = false;
         let mut fifo_event = None;
+        let mut fifo_drained = false;
         let mut sb = SystemBus {
             bus: &mut sys.bus,
             sio: &mut sys.sio,
@@ -1345,6 +1395,7 @@ mod tests {
             core_id: 0,
             gpio_dirty: &mut dirty,
             fifo_event: &mut fifo_event,
+            fifo_drained: &mut fifo_drained,
         };
         // Write ALARM0 at TIMER0 base + 0x10, then read it back through INTE/ARMED.
         sb.write32(&(), 0x400b_0010, 1234).unwrap();
@@ -1732,5 +1783,159 @@ mod tests {
             entered,
             "INTF must dispatch even with all alarms disarmed (no has_armed_alarms gate)"
         );
+    }
+
+    // ------------------------------------------------------------------------
+    // P2 codex: WFE wake must fire on PRIMASK-blocked pending IRQ.
+    //
+    // ARMv8-M ARM B3.10: a pending+enabled IRQ above the current execution
+    // priority is a wake event for WFE *regardless of PRIMASK*. Dispatch is
+    // still gated by PRIMASK — but the core must come out of sleep so that
+    // the next CPSIE-style PRIMASK clear can immediately dispatch the IRQ.
+    //
+    // Mirror of RP2040 f8c6081's `primask_blocks_in_handler_but_wfe_wake_still_sees_pending`
+    // at the system level.
+    // ------------------------------------------------------------------------
+
+    /// Manually place core0 in WFE sleep with PRIMASK=1, pend an IRQ, then
+    /// confirm the post-step settle wakes the core but does NOT dispatch.
+    #[test]
+    fn wfe_wakes_on_pending_irq_even_with_primask_set() {
+        let mut sys = Rp2350System::new();
+        install_b_dot_loop_and_handler(&mut sys);
+
+        // Drop into WFE sleep on core0 with PRIMASK=1. Use the same fixture
+        // entry as the dispatch tests so the IRQ has a place to land if
+        // dispatch *were* to fire (it must not, while PRIMASK is set).
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!()
+        };
+        state.reg.primask = true;
+        // Pre-WFE state must match what the CPU would leave behind after
+        // executing WFE with no event pending: `wfe_sleeping=true`, event
+        // register clear, mode Thread, PC pinned at the loop body.
+        sys.wfe_sleeping[0] = true;
+
+        // Arm + force TIMER0 alarm0 IRQ — INTE+INTF makes INTS=1 deterministically
+        // without having to wait the alarm out.
+        sys.timer0.write(Tick(0), 0x040, 0x01);
+        sys.timer0.write(Tick(0), 0x044, 0x01);
+
+        // Single settle step: timer settle pends NVIC IRQ0, check_pending_irqs
+        // must observe the actionable IRQ and wake the core. Dispatch is
+        // still PRIMASK-blocked.
+        assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        assert!(
+            !sys.wfe_sleeping[0],
+            "WFE must wake on pending IRQ even when PRIMASK=1"
+        );
+        assert!(
+            sys.nvic0.is_pending(0),
+            "IRQ stays pending while PRIMASK blocks dispatch"
+        );
+        let CpuCore::Arm(s) = &sys.core0 else {
+            unreachable!()
+        };
+        assert_eq!(
+            s.mode,
+            ExecMode::Thread,
+            "PRIMASK must block dispatch — still in Thread mode"
+        );
+
+        // Clear PRIMASK and step again — dispatch must now fire.
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!()
+        };
+        state.reg.primask = false;
+        let mut entered = false;
+        for _ in 0..4 {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+            let CpuCore::Arm(s) = &sys.core0 else {
+                unreachable!()
+            };
+            if s.mode == ExecMode::Handler {
+                entered = true;
+                break;
+            }
+        }
+        assert!(entered, "dispatch must fire once PRIMASK clears");
+    }
+
+    // ------------------------------------------------------------------------
+    // Major: FIFO RDY rise must wake the *sender* core from WFE.
+    //
+    // The SDK's `multicore_fifo_push_blocking` writes one word at a time to
+    // FIFO_WR, spinning on `RDY` (FIFO_ST bit1 = TX not full) with WFE in
+    // between. When the FIFO fills (4 entries) the next push fails and the
+    // sender drops into WFE waiting for RDY. The receiver draining one
+    // word via FIFO_RD rises RDY on the sender — which must propagate as a
+    // wake event. Without this, dual-core firmware that round-trips many
+    // messages would hang on the 5th push forever.
+    // ------------------------------------------------------------------------
+
+    /// Receiver-side FIFO_RD pop (via the CPU bus path) must wake the
+    /// sender core if it is WFE-sleeping. Mirrors RP2040's equivalent in
+    /// `handle_inter_core_fifo_write` / drain-side wake.
+    #[test]
+    fn fifo_drain_wakes_sender_from_wfe() {
+        // Build a tiny core1 program that issues `LDR R0, [R1]` where R1
+        // points to FIFO_RD — a single instruction drains one slot via the
+        // real SystemBus path (not via dispatch_sio_fifo_write_for_test).
+        let mut sys = Rp2350System::new();
+        // core0 thread: `B .` so its PC is pinned at 0x20000000.
+        sys.bus.sram_mut().load(0x2000_0000, &[0xFE, 0xE7]);
+        // core1 thread: `LDR R0, [R1]` (T1 16-bit: 0x6808) then `B .`.
+        // 0x6808 = LDR R0, [R1, #0]
+        sys.bus.sram_mut().load(0x2000_3000, &[0x08, 0x68]); // LDR R0,[R1,#0]
+        sys.bus.sram_mut().load(0x2000_3002, &[0xFE, 0xE7]); // B .
+        // Core1 vector table entry / launch params.
+        sys.bus
+            .sram_mut()
+            .load(0x2000_2004, &0x2000_3001u32.to_le_bytes());
+
+        // Boot core1 via dispatch helper (drain echoes inline to respect
+        // FIFO capacity).
+        let CpuCore::Arm(s0) = &mut sys.core0 else {
+            unreachable!()
+        };
+        s0.reg.pc = 0x2000_0000;
+        s0.reg.sp_main = 0x2008_0000;
+        for &w in &[0u32, 0, 1, 0x2000_2000, 0x2007_8000, 0x2000_3001] {
+            sys.dispatch_sio_fifo_write_for_test(0, w);
+            if sys.sio.fifo.has_rx(0) {
+                let _ = sys.sio.read(0, 0x058);
+            }
+        }
+        assert!(sys.core1_is_running());
+
+        // Fill the core0→core1 FIFO to capacity (4 deep). Drain echoes
+        // accumulated on core0's RX are already handled above.
+        for i in 0..crate::sio::FIFO_CAPACITY as u32 {
+            sys.dispatch_sio_fifo_write_for_test(0, 0x1000 + i);
+        }
+        // Drop core0 into WFE sleep — mirrors `multicore_fifo_push_blocking`
+        // observing the 5th push failing and entering WFE on RDY=0.
+        sys.wfe_sleeping[0] = true;
+        // Sanity: core0→core1 FIFO is full from core0's side.
+        assert_eq!(sys.sio.fifo.read_st(0) & 0b10, 0, "core0 RDY must be 0");
+
+        // Point core1's R1 at FIFO_RD (its own RX). Stepping core1 issues
+        // LDR via SystemBus, which pops one word and must signal core0's
+        // event register (= wake).
+        let CpuCore::Arm(s1) = &mut sys.core1 else {
+            unreachable!()
+        };
+        s1.reg.r[1] = 0xD000_0058;
+
+        assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        assert!(
+            !sys.wfe_sleeping[0],
+            "core0 must wake from WFE when receiver drains FIFO_RD"
+        );
+        // And core1 actually got the FIFO_RD value (LDR completed).
+        let CpuCore::Arm(s1) = &sys.core1 else {
+            unreachable!()
+        };
+        assert_eq!(s1.reg.r[0], 0x1000, "core1 LDR must pop the head word");
     }
 }
