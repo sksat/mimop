@@ -1072,6 +1072,7 @@ Phase S (axiomatic property-based spec、§13.7、S-0/S-1 は全系と並行可�
 - Phase RF (2026-06): 構造リファクタ。S-A/S-B/S-C/S-D による spec 周辺の固定費削減、X-A/X-B による `soc/rp-common` 新設と `BoardSystem` 拡張。詳細は §14.3 を参照。
 - Phase F: 2 コア化。Core struct、SIO コア間 FIFO、HW スピンロック、マルチコア boot protocol、WFE/SEV、ArbitratedBus (F-1/F-2/F-3 = 通常 store/load + push rollback + exception entry stacking contention)、NVIC active exception priority tracking (nested IRQ preemption + dual-core 独立) すべて実装済み。Cortex-M0+ tail-chaining は timing only の最適化として意図的に未実装 (§14.6 補足)。
 - Phase R-2: RP2350 SoC 完成。SimpleBus + family-generic ELF ローダ、RP2350 SIO (lo/hi GPIO バンク + CPUID + inter-core FIFO + WFE/SEV)、IO_BANK0 (48 pin FUNCSEL resolve)、UART0/1、TIMER0/1 (LOCKED/SOURCE + alarm wrap + TIMEHW staged + INTR alias W1C)、NVIC + ARMv8-M Mainline 例外モデル MVP (52 IRQ / 4-bit priority / nested preemption / EXC_RETURN / CCR.STKALIGN / TIMER & SIO_IRQ_FIFO level-sensitive routing)、SCS 最低限 (ICSR/VTOR/AIRCR/SHPR1-3/CCR/CPACR)、ARMv8-M CpuSnapshot + SnapshotRecorder、コプロセッサ stub (CP10/11 + DCP/RCP/GPIOC silent)、ARM+ARM dual-core (core0/core1 deterministic step + multicore boot protocol + SIO inter-core FIFO + WFE/SEV) すべて実装済み。Pico 2 ボード (`essiun run blink.elf --board pico2`) で blink/UART/IRQ/dual-core 全動作。SoC contract test は当面 system_e2e (11 テスト + multicore 4) でカバー、専用の cross-SoC litmus test は R-3 (mixed-core) と合わせて整備予定。MVP 外: ARMv8-M HardFault/NMI/PendSV/SysTick の entry path、FPU stacking、PSP/BASEPRI/FAULTMASK、TrustZone、tail-chaining、SIO HW spinlock/doorbells/TMDS/divider/interp、RP2350 用 ArbitratedBus contention (R-3/R-4 で順次対応)。
+- Phase M: マルチボード RP2040/RP2350 ボードプロファイル。`board/xiao-rp2040` (3 色 LED on GPIO17/16/25 active-low + NeoPixel on GPIO11(power)/GPIO12(data) + BOOTSEL + 14-pin header + circuit 統合 + BoardSystem/BoardControl)、`board/xiao-rp2350` (RP2350 SoC を使う薄いプロファイル) 実装済み。CLI (`--board xiao-rp2040`/`--board xiao-rp2350`) と Web bridge ("xiao-rp2040" supported) に統合。Phase M スコープの「単純な RP2040 ボード」は満たした (XIAO RP2040 board_profile 21 + board_e2e 21 + circuit_e2e 15 = 57 テスト pass)。他の RP2040 ボード (Pimoroni Tiny 2040 等) は要望が出た時点で同じパターンで追加可能。
 
 ### 14.3 進行中フェーズ
 
@@ -1086,7 +1087,6 @@ Phase S (axiomatic property-based spec、§13.7、S-0/S-1 は全系と並行可�
 | Phase | 内容 | 依存先 | 並行可 |
 |---|---|---|---|
 | W | Web UI: 回路エディタ、WASM ブリッジ、Sim/Hardware mode 切替 | E | F, G, M |
-| M | マルチボード RP2040: 単純な RP2040 ボード (Seeeduino XIAO RP2040 等) | D | F, G, W |
 | H | 観測系拡張: capture/export は W 非依存、waveform view は W 依存。Sim mode のみ対象 | C | I |
 | I | USB デバイスエミュレーション (CDC、HID 等)。ROM フルブートのサポート | B | H |
 | R-1.5 | Hazard3 RISC-V CPU: RV32IMAC + Xh3、riscv-tests/riscv-arch-test 統合 | R-0 | R-1, R-2 |
