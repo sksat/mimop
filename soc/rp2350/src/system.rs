@@ -283,31 +283,56 @@ impl Rp2350System {
             self.gpio_dirty = false;
         }
 
-        // Timer step: alarm match checks, then NVIC routing.
+        // Timer step: advance the alarm match machinery (latches raw INTR
+        // bits) when alarms are armed, then sample each TIMER's INTS to
+        // raise NVIC pending. The two phases are deliberately decoupled:
+        //
+        //   * `Timer::step` is the only place that touches `armed`/`raw_ints`
+        //     based on the current tick, so the `has_armed_alarms()` guard
+        //     is the right short-circuit for the *step* phase.
+        //
+        //   * NVIC routing is **level-sensitive on INTS = (INTR&INTE)|INTF**
+        //     (Cortex-M33 / RP2350 datasheet §12.8). It must sample INTS
+        //     even when no alarms are armed — INTF alone, or a late INTE
+        //     enable after an unmasked alarm latched INTR, both produce a
+        //     non-zero INTS that must reach the NVIC. Routing only the
+        //     fire-mask returned by `step` (the previous behaviour) silently
+        //     dropped those cases. This mirrors RP2040's `settle_timer_irqs`.
         if self.timer0.has_armed_alarms() {
-            let fired = self.timer0.step(self.current_tick);
-            self.dispatch_timer_irqs(0, fired);
+            self.timer0.step(self.current_tick);
         }
         if self.timer1.has_armed_alarms() {
-            let fired = self.timer1.step(self.current_tick);
-            self.dispatch_timer_irqs(1, fired);
+            self.timer1.step(self.current_tick);
         }
+        self.settle_timer_irqs();
 
         // Arbitrate pending IRQs after peripherals settle.
         self.check_pending_irqs_core0();
         true
     }
 
-    /// Convert TIMERx fired-alarm bitmask into NVIC pending bits for
-    /// core0's NVIC. TIMER0_IRQ_0..3 = IRQ 0..3, TIMER1_IRQ_0..3 = IRQ 4..7.
-    fn dispatch_timer_irqs(&mut self, timer_index: usize, fired: u8) {
-        if fired == 0 {
-            return;
+    /// Sync TIMER0/TIMER1 INTS lines to the NVIC. RP2350 routes TIMER0
+    /// alarms to NVIC IRQ 0..3 and TIMER1 alarms to NVIC IRQ 4..7. The
+    /// signal is level-sensitive: INTS bit `i` non-zero ⇒ IRQ pending.
+    /// Skip already-active IRQs to avoid spurious re-entry between when the
+    /// handler clears the source (W1C on INTR) and when execution returns.
+    /// R-2 only runs core0; core1 NVIC routing lands with the multicore step.
+    fn settle_timer_irqs(&mut self) {
+        if self.timer0.has_irq_enabled() {
+            let ints = self.timer0.read(self.current_tick, 0x48);
+            for i in 0..4u8 {
+                if ints & (1 << i) != 0 && !self.nvic0.is_active(i) {
+                    self.nvic0.set_pending(i);
+                }
+            }
         }
-        let base = (timer_index * 4) as u8;
-        for i in 0..4u8 {
-            if fired & (1 << i) != 0 {
-                self.nvic0.set_pending(base + i);
+        if self.timer1.has_irq_enabled() {
+            let ints = self.timer1.read(self.current_tick, 0x48);
+            for i in 0..4u8 {
+                let irq = 4 + i;
+                if ints & (1 << i) != 0 && !self.nvic0.is_active(irq) {
+                    self.nvic0.set_pending(irq);
+                }
             }
         }
     }
@@ -1080,31 +1105,7 @@ mod tests {
     #[test]
     fn timer_irq_takes_exception_and_returns_to_thread() {
         let mut sys = Rp2350System::new();
-
-        // Thread code at 0x20000000: an infinite "B ." (branch to self,
-        // 0xE7FE) so the CPU never advances past it. This both keeps PC
-        // stable and proves the exception path swapped PC to the handler.
-        sys.bus.sram_mut().load(0x2000_0000, &[0xFE, 0xE7]);
-        // Handler at 0x20001000: BX LR (0x4770).
-        sys.bus.sram_mut().load(0x2000_1000, &[0x70, 0x47]);
-        // Vector table at 0x20002000: TIMER0_IRQ_0 is IRQ0 = exception 16,
-        // i.e. vector offset 16*4 = 64 (0x40). Handler addr Thumb-bit-set.
-        let handler_addr: u32 = 0x2000_1001;
-        sys.bus
-            .sram_mut()
-            .load(0x2000_2040, &handler_addr.to_le_bytes());
-
-        // VTOR + NVIC enable for IRQ0 (TIMER0 alarm0).
-        sys.scs0.write(0xD08, 0x2000_2000);
-        sys.nvic0.write_reg(0x100, 1);
-
-        // CPU init: PC at thread loop, SP at the top of SRAM.
-        let CpuCore::Arm(state) = &mut sys.core0 else {
-            unreachable!();
-        };
-        state.reg.pc = 0x2000_0000;
-        state.reg.sp_main = 0x2008_0000;
-        state.reg.lr = 0xDEAD_BEEF;
+        install_b_dot_loop_and_handler(&mut sys);
 
         // Arm TIMER0 alarm0 for a near-future tick. INTE bit 0 routes it
         // to IRQ0 once the alarm fires. Target = 1 us (150 ticks at
@@ -1132,7 +1133,18 @@ mod tests {
         }
         assert!(entered, "exception entry never happened");
 
-        // Step the handler's BX LR; the EXC_RETURN sentinel must unwind us.
+        // Step the handler body (LDR, LDR, MOVS, STR, MOVS, STR) then BX LR.
+        // The BX LR's EXC_RETURN sentinel unwinds us back to Thread mode.
+        // The handler also W1C-clears INTR and zeros INTF, so the level-
+        // sensitive INTS line drops to 0 before the post-step settle path.
+        for _ in 0..6 {
+            assert!(
+                sys.step_one(),
+                "handler step halted: {:?}",
+                sys.halt_reason()
+            );
+        }
+        // Final step: BX LR with EXC_RETURN.
         assert!(sys.step_one(), "BX LR step halted: {:?}", sys.halt_reason());
         let CpuCore::Arm(s) = &sys.core0 else {
             unreachable!()
@@ -1149,21 +1161,7 @@ mod tests {
     #[test]
     fn timer_irq_dispatches_only_once_per_alarm() {
         let mut sys = Rp2350System::new();
-        // B . loop + BX LR handler, same fixture layout as above.
-        sys.bus.sram_mut().load(0x2000_0000, &[0xFE, 0xE7]);
-        sys.bus.sram_mut().load(0x2000_1000, &[0x70, 0x47]);
-        let handler_addr: u32 = 0x2000_1001;
-        sys.bus
-            .sram_mut()
-            .load(0x2000_2040, &handler_addr.to_le_bytes());
-        sys.scs0.write(0xD08, 0x2000_2000);
-        sys.nvic0.write_reg(0x100, 1);
-
-        let CpuCore::Arm(state) = &mut sys.core0 else {
-            unreachable!();
-        };
-        state.reg.pc = 0x2000_0000;
-        state.reg.sp_main = 0x2008_0000;
+        install_b_dot_loop_and_handler(&mut sys);
         sys.timer0.write(Tick(0), 0x040, 0x01);
         sys.timer0.write(Tick(0), 0x010, 1);
 
@@ -1187,20 +1185,10 @@ mod tests {
     #[test]
     fn primask_blocks_timer_irq_then_releases() {
         let mut sys = Rp2350System::new();
-        sys.bus.sram_mut().load(0x2000_0000, &[0xFE, 0xE7]);
-        sys.bus.sram_mut().load(0x2000_1000, &[0x70, 0x47]);
-        let handler_addr: u32 = 0x2000_1001;
-        sys.bus
-            .sram_mut()
-            .load(0x2000_2040, &handler_addr.to_le_bytes());
-        sys.scs0.write(0xD08, 0x2000_2000);
-        sys.nvic0.write_reg(0x100, 1);
-
+        install_b_dot_loop_and_handler(&mut sys);
         let CpuCore::Arm(state) = &mut sys.core0 else {
             unreachable!();
         };
-        state.reg.pc = 0x2000_0000;
-        state.reg.sp_main = 0x2008_0000;
         state.reg.primask = true; // mask interrupts
         sys.timer0.write(Tick(0), 0x040, 0x01);
         sys.timer0.write(Tick(0), 0x010, 1);
@@ -1241,5 +1229,230 @@ mod tests {
         sys.active_exceptions0.push(17);
         let icsr = sys.scs0.read(0xD04, active_top(&sys.active_exceptions0));
         assert_eq!(icsr & 0x1FF, 17);
+    }
+
+    // ------------------------------------------------------------------------
+    // R-2-B P2 codex: TIMER → NVIC routing is INTS-based level-sensitive.
+    //
+    // The TIMER's IRQ line into the NVIC follows
+    //     INTS = (INTR & INTE) | INTF
+    // as a level-sensitive signal, not a one-shot edge. The previous step
+    // implementation forwarded only the *fire mask returned by `Timer::step`,
+    // which dropped three real cases:
+    //
+    //   1. INTE was 0 when an alarm fired (raw INTR latched but no pending),
+    //      then software set INTE=1 later — pending must now appear.
+    //   2. Software set INTF directly with no alarm — Timer::step returns 0
+    //      yet INTS becomes non-zero.
+    //   3. The same as (2) but with no alarms ever armed — the previous
+    //      `has_armed_alarms()` guard short-circuited the whole settle path.
+    //
+    // These three tests pin down the level-sensitive behaviour. They mirror
+    // RP2040's `settle_timer_irqs` (see soc/rp2040/src/system.rs).
+    // ------------------------------------------------------------------------
+
+    /// IRQ0 handler that clears TIMER0 alarm0's level-sensitive source
+    /// before returning, then BX LR. Required by the level-sensitive INTS→
+    /// NVIC routing (RP2350 datasheet §12.8): without clearing INTR (W1C)
+    /// and INTF, INTS stays high and the IRQ re-pends on exception return
+    /// — which is exactly the real-hardware behaviour the routing models.
+    ///
+    /// Encoded as Thumb halfwords with a literal pool past the BX LR:
+    ///
+    /// ```text
+    /// 0x20001000: LDR R0, [PC, #16]   ; R0 = &TIMER0_INTR (0x400B003C)
+    /// 0x20001002: LDR R2, [PC, #20]   ; R2 = &TIMER0_INTF (0x400B0044)
+    /// 0x20001004: MOVS R1, #1
+    /// 0x20001006: STR  R1, [R0]       ; *INTR = 1 (W1C clears alarm0 bit)
+    /// 0x20001008: MOVS R1, #0
+    /// 0x2000100A: STR  R1, [R2]       ; *INTF = 0
+    /// 0x2000100C: BX   LR             ; EXC_RETURN sentinel
+    /// 0x2000100E: NOP
+    /// 0x20001010: NOP                 ; pad to align literal pool
+    /// 0x20001012: NOP
+    /// 0x20001014: .word 0x400B003C    ; TIMER0_INTR
+    /// 0x20001018: .word 0x400B0044    ; TIMER0_INTF
+    /// ```
+    fn install_timer0_irq0_handler(sys: &mut Rp2350System) {
+        let handler_words: [u16; 8] = [
+            0x4804, // LDR R0, [PC, #16]
+            0x4A05, // LDR R2, [PC, #20]
+            0x2101, // MOVS R1, #1
+            0x6001, // STR R1, [R0]
+            0x2100, // MOVS R1, #0
+            0x6011, // STR R1, [R2]
+            0x4770, // BX LR
+            0xBF00, // NOP (pad)
+        ];
+        for (i, &hw) in handler_words.iter().enumerate() {
+            sys.bus
+                .sram_mut()
+                .load(0x2000_1000 + (i as u32) * 2, &hw.to_le_bytes());
+        }
+        // Literal pool aligned to 4 (next word past 0x2000100E is 0x20001010,
+        // but PC-relative load at 0x20001000 uses literal_base = 0x20001004,
+        // so target 0x20001014 = imm8 4 (= #16). Pad halfwords 0x20001010/12
+        // are NOPs above.)
+        sys.bus
+            .sram_mut()
+            .load(0x2000_1010, &0xBF00u16.to_le_bytes());
+        sys.bus
+            .sram_mut()
+            .load(0x2000_1012, &0xBF00u16.to_le_bytes());
+        sys.bus
+            .sram_mut()
+            .load(0x2000_1014, &0x400B_003Cu32.to_le_bytes()); // INTR
+        sys.bus
+            .sram_mut()
+            .load(0x2000_1018, &0x400B_0044u32.to_le_bytes()); // INTF
+    }
+
+    /// Helper: drop an infinite `B .` thread loop + an IRQ-clearing handler
+    /// for TIMER0 alarm0 at the usual fixture addresses, prime VTOR, and
+    /// enable IRQ0. The handler clears both INTR (W1C) and INTF so that the
+    /// level-sensitive INTS line drops before exception return — matching
+    /// what real firmware would do. Without the clear, the level-sensitive
+    /// routing would correctly re-pend on every step after return.
+    fn install_b_dot_loop_and_handler(sys: &mut Rp2350System) {
+        // Thread: `B .` at 0x20000000 keeps PC stable so we can confirm
+        // exception entry by observing a switch out of Thread mode.
+        sys.bus.sram_mut().load(0x2000_0000, &[0xFE, 0xE7]);
+        // IRQ-source-clearing handler at 0x20001000.
+        install_timer0_irq0_handler(sys);
+        // Vector table at 0x20002000; TIMER0_IRQ_0 = IRQ0 = exception 16,
+        // vector offset 16*4 = 0x40. Handler addr has Thumb bit set.
+        let handler_addr: u32 = 0x2000_1001;
+        sys.bus
+            .sram_mut()
+            .load(0x2000_2040, &handler_addr.to_le_bytes());
+        sys.scs0.write(0xD08, 0x2000_2000);
+        sys.nvic0.write_reg(0x100, 1); // NVIC ISER0 bit 0 == enable IRQ0
+
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!();
+        };
+        state.reg.pc = 0x2000_0000;
+        state.reg.sp_main = 0x2008_0000;
+        state.reg.lr = 0xDEAD_BEEF;
+    }
+
+    /// Case 1: INTE=0 at fire-time, then INTE=1 later. The level-sensitive
+    /// INTS becomes non-zero only after the late INTE enable, and that must
+    /// raise NVIC pending and dispatch the handler.
+    #[test]
+    fn timer_irq_dispatches_after_inte_set_post_fire() {
+        let mut sys = Rp2350System::new();
+        install_b_dot_loop_and_handler(&mut sys);
+
+        // Arm alarm0 with INTE *cleared*. The alarm will fire on its own
+        // and latch raw INTR bit 0, but INTS stays 0 → no NVIC pending.
+        sys.timer0.write(Tick(0), 0x040, 0x00); // INTE = 0
+        sys.timer0.write(Tick(0), 0x010, 1); // ALARM0 target (1 us)
+
+        // Step long enough for the alarm to elapse; PC must stay in the loop.
+        for _ in 0..400 {
+            assert!(sys.step_one(), "halted early: {:?}", sys.halt_reason());
+            let CpuCore::Arm(s) = &sys.core0 else {
+                unreachable!()
+            };
+            assert_eq!(s.mode, ExecMode::Thread, "INTE=0 must not dispatch IRQ");
+        }
+        // Raw INTR bit must be latched even though no NVIC pending was set.
+        assert_eq!(
+            sys.timer0.read(sys.current_tick, 0x3C) & 0x0F,
+            0x01,
+            "raw INTR alarm0 should be latched while INTE was 0"
+        );
+        assert!(
+            !sys.nvic0.is_pending(0),
+            "INTE=0: NVIC pending must NOT be set"
+        );
+
+        // Now enable INTE for alarm0 — INTS becomes 1 immediately, and the
+        // very next system step must observe the level-sensitive line and
+        // set NVIC pending → take exception entry.
+        sys.timer0.write(sys.current_tick, 0x040, 0x01); // INTE = 1
+        let mut entered = false;
+        for _ in 0..8 {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+            let CpuCore::Arm(s) = &sys.core0 else {
+                unreachable!()
+            };
+            if s.mode == ExecMode::Handler {
+                entered = true;
+                assert_eq!(s.pc & !1, 0x2000_1000, "handler PC");
+                break;
+            }
+        }
+        assert!(
+            entered,
+            "late INTE=1 with raw INTR latched must dispatch IRQ"
+        );
+    }
+
+    /// Case 2: INTF (force interrupt) with INTE enabled but no alarm armed.
+    /// `Timer::step` never returns a fired bit for INTF, so the old
+    /// fire-mask-only routing dropped this entirely.
+    #[test]
+    fn intf_dispatches_irq_without_alarm_fire() {
+        let mut sys = Rp2350System::new();
+        install_b_dot_loop_and_handler(&mut sys);
+
+        // INTE=1 + INTF=1 on alarm0 → INTS bit0 = 1 with no real alarm.
+        sys.timer0.write(Tick(0), 0x040, 0x01); // INTE
+        sys.timer0.write(Tick(0), 0x044, 0x01); // INTF (force)
+        assert_eq!(
+            sys.timer0.read(Tick(0), 0x048) & 0x0F,
+            0x01,
+            "INTS must reflect (INTR&INTE)|INTF"
+        );
+
+        let mut entered = false;
+        for _ in 0..8 {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+            let CpuCore::Arm(s) = &sys.core0 else {
+                unreachable!()
+            };
+            if s.mode == ExecMode::Handler {
+                entered = true;
+                assert_eq!(s.pc & !1, 0x2000_1000);
+                break;
+            }
+        }
+        assert!(entered, "INTF alone with INTE=1 must dispatch IRQ");
+    }
+
+    /// Case 3: All alarms disarmed + INTF set. This pins down that the
+    /// post-step settle path is no longer short-circuited by
+    /// `has_armed_alarms()`: the level-sensitive INTS must still be sampled
+    /// and routed to the NVIC even when no alarm machinery is active.
+    #[test]
+    fn intf_dispatches_irq_with_all_alarms_disarmed() {
+        let mut sys = Rp2350System::new();
+        install_b_dot_loop_and_handler(&mut sys);
+
+        // Sanity: no alarms armed.
+        assert!(!sys.timer0.has_armed_alarms());
+        assert_eq!(sys.timer0.read(Tick(0), 0x20) & 0x0F, 0); // ARMED == 0
+
+        // INTE + INTF on alarm0 only.
+        sys.timer0.write(Tick(0), 0x040, 0x01);
+        sys.timer0.write(Tick(0), 0x044, 0x01);
+
+        let mut entered = false;
+        for _ in 0..8 {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+            let CpuCore::Arm(s) = &sys.core0 else {
+                unreachable!()
+            };
+            if s.mode == ExecMode::Handler {
+                entered = true;
+                break;
+            }
+        }
+        assert!(
+            entered,
+            "INTF must dispatch even with all alarms disarmed (no has_armed_alarms gate)"
+        );
     }
 }
