@@ -1056,6 +1056,7 @@ impl Rp2040System {
     /// PWM samples the pad input regardless of which peripheral drives it.
     fn observe_pwm_b_pins(&mut self) {
         let pin_levels = self.gpio_pin_level();
+        let mut counter_advanced = false;
         for slice in 0..crate::pwm::NUM_SLICES {
             if !self.periph.pwm.slice_enabled(slice) {
                 continue;
@@ -1067,7 +1068,16 @@ impl Rp2040System {
             }
             let b_pin = (2 * slice + 1) as u32;
             let high = (pin_levels >> b_pin) & 1 != 0;
-            self.periph.pwm.observe_b_pin(slice, high);
+            if self.periph.pwm.observe_b_pin(slice, high) {
+                counter_advanced = true;
+            }
+        }
+        // BRising / BFalling slices advance their counter entirely inside
+        // observe_b_pin (step() is a no-op for them), so `needs_stepping()`
+        // does not cover that path. Mark GPIO dirty here so PWM-driven
+        // outputs are re-resolved when an edge moves the counter.
+        if counter_advanced {
+            self.effects.gpio_dirty = true;
         }
     }
 
@@ -3379,6 +3389,44 @@ mod tests {
             sys.periph.pwm.next_due(sys.current_tick),
             Some(Tick(sys.current_tick.0 + 1)),
             "enabled slice schedules a counter edge next tick"
+        );
+    }
+
+    /// Regression: in BRising (and BFalling) DIVMODE the counter advances
+    /// inside `observe_b_pin` rather than `step`. The SoC must still mark
+    /// GPIO dirty so that PWM-driven A-channel outputs are re-resolved when
+    /// the counter changes; otherwise the resolved GPIO level is stale.
+    #[test]
+    fn pwm_b_pin_edge_marks_gpio_dirty() {
+        let mut sys = Rp2040System::new();
+        load_instructions(&mut sys, 0x20000000, &[0xE7FE]);
+
+        // Slice 0: TOP large, CC.A = 1, DIVMODE=BRising (2), EN.
+        // - ctr=0 -> output A high (0 < 1).
+        // - ctr>=1 -> output A low.
+        sys.periph.pwm.write(0x10, 0xFFFF); // CH0_TOP
+        sys.periph.pwm.write(0x0C, 1); // CH0_CC: A=1
+        sys.periph.pwm.write(0x00, 0x1 | (2 << 4)); // CH0_CSR: EN | DIVMODE=BRising
+        // GPIO0 (channel A output) driven by PWM (func 4).
+        sys.write_io_bank0(0x40014004, 4);
+
+        // Baseline: GPIO1 (B-pin) low; ctr=0 -> A high.
+        sys.set_gpio_input(0);
+        sys.step_one();
+        assert_eq!(sys.periph.pwm.counter(0), 0, "no edges yet");
+        assert!(
+            sys.resolved_gpio.is_output_high(0),
+            "ctr=0 < CC.A=1 -> A high"
+        );
+
+        // Rising edge on GPIO1 -> counter advances to 1 inside observe_b_pin.
+        // The PWM-driven A output must follow: 1 < 1 is false, so A goes low.
+        sys.set_gpio_input(1 << 1);
+        sys.step_one();
+        assert_eq!(sys.periph.pwm.counter(0), 1, "0->1 edge counted");
+        assert!(
+            !sys.resolved_gpio.is_output_high(0),
+            "PWM output must re-resolve after BRising counter advance"
         );
     }
 

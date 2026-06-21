@@ -458,14 +458,19 @@ impl Pwm {
     /// In `BRising` / `BFalling` mode this is also where the counter actually
     /// advances: a 0->1 (resp. 1->0) transition relative to the previous
     /// observation steps the counter by one and may raise the wrap interrupt.
-    pub fn observe_b_pin(&mut self, slice: usize, high: bool) {
+    ///
+    /// Returns `true` if the counter actually advanced as a result of this
+    /// observation. The SoC integration layer uses this to mark GPIO dirty so
+    /// that PWM-driven output levels (which depend on the counter) are
+    /// re-resolved on the same tick as the edge.
+    pub fn observe_b_pin(&mut self, slice: usize, high: bool) -> bool {
         let Some(s) = self.slices.get_mut(slice) else {
-            return;
+            return false;
         };
         let prev = s.b_pin_high;
         s.b_pin_high = high;
         if !s.enabled() {
-            return;
+            return false;
         }
         let edge_rising = !prev && high;
         let edge_falling = prev && !high;
@@ -474,10 +479,14 @@ impl Pwm {
             DivMode::BFalling => edge_falling,
             _ => false,
         };
-        if advance && s.advance_counter() {
+        if !advance {
+            return false;
+        }
+        if s.advance_counter() {
             let bit = 1 << slice;
             self.intr |= bit;
         }
+        true
     }
 
     /// Whether any slice is enabled in free-running mode. Retained for
