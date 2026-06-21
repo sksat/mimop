@@ -1,0 +1,28 @@
+# Phase S-5 (b) AVR firmware fixture: lpm_bare.
+#
+# Replaces `cpu_pbt::lpm_sequences::lpm_bare_reads_into_r0`. The firmware
+# (tests/firmware/lpm_bare.S) sets Z to the byte address of a flash
+# constant table whose first byte is 0xAB, then executes the bare-form
+# `LPM` (no operand). Bare LPM has an implicit destination of r0 and
+# does NOT post-increment Z — distinct from `LPM Rd, Z+` covered by
+# lpm_table.toml/.S, which uses the post-increment variant.
+#
+# What this composition verifies that single-instruction specs do not:
+#   * Implicit-R0 destination of the no-operand LPM form
+#   * End-to-end "set Z via LDI, execute LPM, observe r0" flow on a
+#     real ELF (LPM accessing the program-memory image laid down by
+#     the loader, not a synthetic flash buffer)
+#   * Cohabits cleanly with the post-inc variant covered elsewhere
+firmware = "lpm_bare"
+board = "arduino-uno"
+# 4 SP init + 2 LDI for Z + 1 LPM + entry to `end: rjmp end` = 8
+# Give a generous spin in `end` so the observed state is unambiguous.
+run_steps = 20
+
+[[assertion]]
+name = "r0 holds flash[Z] read by bare LPM"
+expr = "r0 == 0xAB"
+
+[[assertion]]
+name = "SP at initialized 0x08FF"
+expr = "sp == 0x08FF"

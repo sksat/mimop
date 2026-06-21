@@ -345,3 +345,15 @@ fn fixture_ijmp_to_z() {
 fn fixture_icall_to_z() {
     run_fixture("icall_to_z");
 }
+
+/// Replaces `cpu_pbt::lpm_sequences::lpm_bare_reads_into_r0`. The
+/// firmware sets Z to the address of a flash byte (0xAB) and executes
+/// the bare-form `LPM` (no operand). Bare LPM has an implicit-R0
+/// destination and does NOT post-increment Z — distinct from the
+/// `LPM Rd, Z+` form exercised by `lpm_table.S`. The fixture verifies
+/// that r0 receives the flash byte end-to-end through ELF load + the
+/// real program-memory image.
+#[test]
+fn fixture_lpm_bare() {
+    run_fixture("lpm_bare");
+}
