@@ -38,9 +38,16 @@ remaining work safely across parallel agents.
   `annotations_match_spec_constraints` gate covers the cross-check.
   BASEPRI/FAULTMASK executor support landed earlier (541c08e/3ca53d5)
   but MRS/MSR BASEPRI/FAULTMASK specs are still unauthored — that's a
-  separate [3] authoring item, not an annotation question. ② bitfield
-  lsb/width spec widen [2b] ③ barrier option widen [2b] ④ Clz/Rbit HIL
-  evidence.
+  separate [3] authoring item, not an annotation question.
+  ② ✅ **resolved 2026-06**: bitfield lsb/width spec widen [2b]
+  (−163,744; UBFX/SBFX/BFI/BFC lsb/widthm1/msb domains widened to ARM
+  ARM valid ranges, matcher guards reject UNPREDICTABLE lsb+widthm1>31
+  and msb<lsb regions).
+  ③ ✅ **resolved 2026-06**: barrier option widen [2b]
+  (−45, all DMB/DSB/ISB option values 0..=15 modelled as Immediate
+  operand; CONSTRAINED UNPREDICTABLE reserved options treated as NOPs
+  matching decoder + executor behaviour).
+  ④ Clz/Rbit HIL evidence.
 - Remaining gap when the derived gate landed: **13,597,511** (was
   14,179,719 before the 2026-06 S-2 restart).
   - −2,058,927: wired S=1 LSR/ASR/ROR shifted-register specs
@@ -171,6 +178,23 @@ remaining work safely across parallel agents.
     composition is now don't-care-decoder-bits (hw1 `i` + hw2 bit 5) +
     UNPREDICTABLE guard-rejected region; closure of the don't-care
     region is policy kind 2 (HIL-gated, separate track).
+  - −45: **barrier option widen [2b]** (S-4 follow-up ③) — added an
+    `option` operand field (`Immediate { min: 0, max: 15 }`) at
+    bits[19:16] to the shared DSB/DMB/ISB encoding and zeroed the
+    option nibble in each spec's `base` (0x8F4F/0x8F5F/0x8F6F_F3BF →
+    0x8F40/0x8F50/0x8F60_F3BF). The decoder accepts every option value
+    0..15 for each barrier (it discriminates on `hw2 & 0xFFF0` alone);
+    the executor treats all three as pure NOPs regardless of option, so
+    widening to the full 4-bit domain preserves semantic correctness
+    and matches the decoder. Reserved options (DMB/DSB outside
+    {2,3,6,7,10,11,14,15}; ISB outside {15}) are CONSTRAINED
+    UNPREDICTABLE on real silicon — modelling them as NOPs matches the
+    current emulator behaviour and is the conservative
+    "act-as-named-equivalent" allowed treatment until Pico 2 HIL
+    evidence forces a narrower fidelity decision (manifest policy
+    kind 2). Dmb / NarrowedImmediate 15 → 0, Dsb / NarrowedImmediate
+    15 → 0, Isb / NarrowedImmediate 15 → 0 (−45). Over-claim 0. Total
+    now **14,015,930**.
 
 ## Decoder permissiveness policy (revised 2026-06)
 

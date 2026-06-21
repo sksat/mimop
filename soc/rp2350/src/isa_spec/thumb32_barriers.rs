@@ -10,17 +10,44 @@ use super::*;
 // ---------------------------------------------------------------------------
 //
 // DSB / DMB / ISB share the encoding
-// `1111 0011 1011 1111 1000 1111 op[3:0] option[3:0]`. ARMv8-M only
-// defines option = 0xF (SY), so the option field is baked into the
-// base instead of randomized — generating reserved values would teach
-// the conformance suite that they are valid NOPs, which they are not.
+// `1111 0011 1011 1111 1000 1111 op[3:0] option[3:0]`, where `op` is
+// 4 for DSB, 5 for DMB, 6 for ISB. The decoder discriminates the
+// barrier kind on hw2[15:4] alone (`hw2 & 0xFFF0`) and accepts **any**
+// option[3:0] value 0..15 for every barrier. ARMv8-M defines a subset
+// of options as named (DMB/DSB: SY=0xF, ST=0xE, ISH=0xB, ISHST=0xA,
+// NSH=0x7, NSHST=0x6, OSH=0x3, OSHST=0x2; ISB: SY=0xF) and labels the
+// remainder RESERVED / CONSTRAINED UNPREDICTABLE.
 //
-// All three are NOPs in single-core RP2350 execution: every register,
-// flag, and system field unchanged; PC advances by 4.
+// Coverage choice (THUMB32_COVERAGE.md Follow-up ③): widen the option
+// field to the full 4-bit immediate domain (0..15). Rationale:
+//   * The decoder already accepts all 16 values; baking option=SY in
+//     the spec base leaves 15 words per barrier (45 total) in the
+//     [2b] structural gap. Modelling the field as an immediate domain
+//     closes the gap and surfaces the executor's NOP semantics on the
+//     full encoding space the decoder admits.
+//   * The executor treats DMB/DSB/ISB identically (NOP, PC += 4)
+//     regardless of `option`, so widening preserves semantic
+//     correctness on the single-core machine model.
+//   * Reserved encodings are CONSTRAINED UNPREDICTABLE on real
+//     silicon — modelling them as NOPs matches our decoder and is the
+//     conservative "act as named-equivalent" allowed treatment until
+//     Pico 2 HIL evidence forces a narrower fidelity decision.
+//
+// All three remain NOPs in single-core RP2350 execution: every
+// register, flag, and system field unchanged; PC advances by 4.
 
-const BARRIER_FIELDS: &[OperandField] = &[];
+const BARRIER_FIELDS: &[OperandField] = &[OperandField {
+    name: "option",
+    // hw2[3:0] occupies bits [19:16] of the assembled `u32` word
+    // (hw1 in [15:0], hw2 in [31:16]).
+    bits: &[BitRange { lsb: 16, width: 4 }],
+}];
 
 const BARRIER_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "option",
+        kind: OperandKind::Immediate { min: 0, max: 15 },
+    },
     OperandDef {
         name: "init_wfe_requested",
         kind: OperandKind::Immediate { min: 0, max: 1 },
@@ -35,11 +62,14 @@ const BARRIER_OPERANDS: &[OperandDef] = &[
     },
 ];
 
-const BARRIER_OP_INIT_WFE: usize = 0;
-const BARRIER_OP_INIT_SEV: usize = 1;
-const BARRIER_OP_INIT_PRIMASK: usize = 2;
+const BARRIER_OP_INIT_WFE: usize = 1;
+const BARRIER_OP_INIT_SEV: usize = 2;
+const BARRIER_OP_INIT_PRIMASK: usize = 3;
 
 fn setup_barrier(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
+    // `option` (ops[0]) is encoded into the instruction word by the
+    // runner via the operand_field; the executor ignores it (NOP), so
+    // no setup-time state derives from it.
     state.wfe_requested = ops[BARRIER_OP_INIT_WFE] != 0;
     state.sev_requested = ops[BARRIER_OP_INIT_SEV] != 0;
     state.reg.primask = ops[BARRIER_OP_INIT_PRIMASK] != 0;
@@ -101,7 +131,9 @@ const BARRIER_PROPERTIES: &[Property<CpuState>] = &[
 pub const DSB: InstructionSpec<CpuState> = InstructionSpec {
     name: "DSB (Thumb-2)",
     encoding: Encoding {
-        base: 0x8F4F_F3BF,
+        // hw2[3:0] is the option field (variable); base zeroes those
+        // bits so the matcher's derived mask leaves them free.
+        base: 0x8F40_F3BF,
         width: 4,
         operand_fields: BARRIER_FIELDS,
     },
@@ -114,7 +146,7 @@ pub const DSB: InstructionSpec<CpuState> = InstructionSpec {
 pub const DMB: InstructionSpec<CpuState> = InstructionSpec {
     name: "DMB (Thumb-2)",
     encoding: Encoding {
-        base: 0x8F5F_F3BF,
+        base: 0x8F50_F3BF,
         width: 4,
         operand_fields: BARRIER_FIELDS,
     },
@@ -127,7 +159,7 @@ pub const DMB: InstructionSpec<CpuState> = InstructionSpec {
 pub const ISB: InstructionSpec<CpuState> = InstructionSpec {
     name: "ISB (Thumb-2)",
     encoding: Encoding {
-        base: 0x8F6F_F3BF,
+        base: 0x8F60_F3BF,
         width: 4,
         operand_fields: BARRIER_FIELDS,
     },
