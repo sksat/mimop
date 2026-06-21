@@ -1,0 +1,656 @@
+//! Point-in-time system state capture for test debugging (Phase R-2).
+//!
+//! Mirrors `essiun_rp2040::snapshot` but extends the CPU snapshot to
+//! ARMv8-M (Cortex-M33):
+//! - dual stack pointers (MSP / PSP) — already in `Registers`
+//! - full xPSR encoding (APSR + IPSR + EPSR), including Q, GE, T, ITSTATE
+//! - exception-mask register set (PRIMASK, BASEPRI, FAULTMASK)
+//! - CONTROL with nPRIV / SPSEL / FPCA / SFPA
+//! - reserved FPSCR slot for the future Cortex-M33 FPU (R-3)
+//!
+//! Secure-state shadow registers (PSP_S/PSP_NS, MSPLIM, …) belong to
+//! TrustZone-M (Phase R-5) and are intentionally **out of scope** here.
+//!
+//! The system-level snapshot understands the RP2350 dual-architecture
+//! `CpuCore` enum: each core slot is either ARM (full snapshot) or a
+//! RISC-V placeholder (R-1.5). NVIC/per-core scheduling state are not
+//! yet exposed by `Rp2350System`, so only what currently exists is
+//! captured — the structure is shaped so those fields can be added
+//! incrementally without breaking call sites.
+
+use essiun_core::time::Tick;
+use essiun_rp_common::gpio::GpioState;
+
+use crate::cpu::state::{Apsr, CpuState, ExecMode, Registers};
+use crate::system::{CpuCore, Rp2350System};
+
+/// ARMv8-M (Cortex-M33) CPU register snapshot.
+///
+/// Captures every architectural register a debugger / replay layer
+/// needs to reconstruct the visible processor state, while staying
+/// `Clone + PartialEq` so tests can compare snapshots directly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CpuSnapshot {
+    /// R0-R12 general-purpose registers.
+    pub r: [u32; 13],
+    /// Main stack pointer (banked).
+    pub sp_main: u32,
+    /// Process stack pointer (banked).
+    pub sp_process: u32,
+    /// R14 / Link Register.
+    pub lr: u32,
+    /// R15 / Program Counter (current instruction address).
+    pub pc: u32,
+    /// APSR flags (N, Z, C, V, Q, GE[3:0]).
+    pub apsr: Apsr,
+    /// Full xPSR encoding (APSR + IPSR + EPSR) as the architecture
+    /// presents it on exception entry. T bit and ITSTATE bits are
+    /// included so a snapshot uniquely identifies the EPSR view.
+    pub xpsr: u32,
+    /// ITSTATE byte (EPSR[26:25] and EPSR[15:10] joined).
+    pub it_state: u8,
+    /// PRIMASK: when set, blocks all exceptions of configurable priority.
+    pub primask: bool,
+    /// BASEPRI: blocks exceptions of priority ≥ BASEPRI (upper 4 bits
+    /// used on RP2350; 0 = disabled).
+    pub basepri: u8,
+    /// FAULTMASK: blocks all exceptions except NMI.
+    pub faultmask: bool,
+    /// CONTROL register: bit0 nPRIV, bit1 SPSEL, bit2 FPCA, bit3 SFPA.
+    pub control: u8,
+    /// Thread vs Handler mode.
+    pub mode: ExecMode,
+    /// Reserved for the Cortex-M33 FPU status register (R-3 / FPU phase).
+    /// Until the FPU is implemented this is always 0.
+    pub fpscr: u32,
+}
+
+impl CpuSnapshot {
+    /// Active stack pointer following ARMv8-M selection rules:
+    /// Handler mode → MSP; Thread mode → CONTROL.SPSEL picks PSP/MSP.
+    pub fn sp(&self) -> u32 {
+        if self.mode == ExecMode::Handler || self.control & 0x02 == 0 {
+            self.sp_main
+        } else {
+            self.sp_process
+        }
+    }
+
+    /// CONTROL.nPRIV — true when Thread mode runs unprivileged.
+    pub fn npriv(&self) -> bool {
+        self.control & 0x01 != 0
+    }
+
+    /// CONTROL.SPSEL — true when Thread mode uses the process stack.
+    pub fn spsel(&self) -> bool {
+        self.control & 0x02 != 0
+    }
+
+    /// CONTROL.FPCA — true when an FPU context is active on the stack.
+    pub fn fpca(&self) -> bool {
+        self.control & 0x04 != 0
+    }
+
+    /// IPSR exception number field (xPSR[8:0]).
+    /// Always 0 until the NVIC / exception model lands on RP2350.
+    pub fn exception_number(&self) -> u16 {
+        (self.xpsr & 0x1FF) as u16
+    }
+}
+
+impl From<&Registers> for CpuSnapshot {
+    fn from(reg: &Registers) -> Self {
+        Self {
+            r: reg.r,
+            sp_main: reg.sp_main,
+            sp_process: reg.sp_process,
+            lr: reg.lr,
+            pc: reg.pc,
+            apsr: reg.apsr,
+            xpsr: reg.xpsr(),
+            it_state: reg.it_state,
+            primask: reg.primask,
+            basepri: reg.basepri,
+            faultmask: reg.faultmask,
+            control: reg.control,
+            mode: reg.mode,
+            fpscr: 0,
+        }
+    }
+}
+
+impl From<&CpuState> for CpuSnapshot {
+    fn from(cpu: &CpuState) -> Self {
+        CpuSnapshot::from(&cpu.reg)
+    }
+}
+
+/// Per-core snapshot. RISC-V cores carry no register state yet (R-1.5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CoreSnapshot {
+    /// ARM Cortex-M33 core slot.
+    Arm {
+        cpu: CpuSnapshot,
+        wfe_requested: bool,
+        sev_requested: bool,
+    },
+    /// RISC-V Hazard3 core slot (placeholder until R-1.5).
+    RiscV,
+}
+
+impl CoreSnapshot {
+    /// Convenience accessor for the ARM CPU snapshot, if this core is ARM.
+    pub fn as_arm(&self) -> Option<&CpuSnapshot> {
+        match self {
+            CoreSnapshot::Arm { cpu, .. } => Some(cpu),
+            CoreSnapshot::RiscV => None,
+        }
+    }
+
+    fn capture(core: &CpuCore) -> Self {
+        match core {
+            CpuCore::Arm(cpu) => CoreSnapshot::Arm {
+                cpu: CpuSnapshot::from(cpu),
+                wfe_requested: cpu.wfe_requested,
+                sev_requested: cpu.sev_requested,
+            },
+            CpuCore::RiscV => CoreSnapshot::RiscV,
+        }
+    }
+}
+
+/// System-level snapshot for the RP2350.
+///
+/// Captures both core slots, resolved GPIO, halt status, and optional
+/// memory probes. NVIC / TIMER / DMA state will be added as those
+/// peripherals come online in later R-steps.
+#[derive(Debug, Clone)]
+pub struct Snapshot {
+    pub label: String,
+    pub tick: Tick,
+    pub core0: CoreSnapshot,
+    pub core1: CoreSnapshot,
+    pub gpio: GpioState,
+    pub halted: bool,
+    pub halt_reason: Option<String>,
+    /// Memory probes captured at snapshot time: `(address, value)` pairs.
+    /// `None` means the address was unreadable through the bus (e.g.,
+    /// outside SRAM / ROM / XIP).
+    pub probes: Vec<(u32, Option<u32>)>,
+}
+
+impl Snapshot {
+    /// CPU snapshot of core0 if it is ARM, otherwise `None`.
+    pub fn cpu0(&self) -> Option<&CpuSnapshot> {
+        self.core0.as_arm()
+    }
+
+    /// CPU snapshot of core1 if it is ARM, otherwise `None`.
+    pub fn cpu1(&self) -> Option<&CpuSnapshot> {
+        self.core1.as_arm()
+    }
+}
+
+/// Records snapshots during test execution.
+///
+/// Separate from `TraceRecorder` (which records external I/O events) —
+/// snapshots are a debugging aid for asserting on internal CPU state.
+#[derive(Default)]
+pub struct SnapshotRecorder {
+    snapshots: Vec<Snapshot>,
+}
+
+impl SnapshotRecorder {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Capture a snapshot of the current system state.
+    pub fn capture(&mut self, sys: &Rp2350System, label: &str) {
+        self.capture_with_probes(sys, label, &[]);
+    }
+
+    /// Capture a snapshot with memory probes.
+    ///
+    /// Each probe address is read as a little-endian 32-bit word. `None`
+    /// is recorded for addresses outside readable bus regions.
+    pub fn capture_with_probes(&mut self, sys: &Rp2350System, label: &str, probe_addrs: &[u32]) {
+        let probes: Vec<(u32, Option<u32>)> = probe_addrs
+            .iter()
+            .map(|&addr| {
+                let lo = sys.read_memory_u64(addr as u64, essiun_core::assert_dsl::MemWidth::U32);
+                (addr, lo.map(|v| v as u32))
+            })
+            .collect();
+
+        self.snapshots.push(Snapshot {
+            label: label.to_string(),
+            tick: sys.current_tick(),
+            core0: CoreSnapshot::capture(&sys.core0),
+            core1: CoreSnapshot::capture(&sys.core1),
+            gpio: sys.resolved_gpio.clone(),
+            halted: sys.is_halted(),
+            halt_reason: sys.halt_reason().map(|s| s.to_string()),
+            probes,
+        });
+    }
+
+    pub fn len(&self) -> usize {
+        self.snapshots.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.snapshots.is_empty()
+    }
+
+    pub fn all(&self) -> &[Snapshot] {
+        &self.snapshots
+    }
+
+    pub fn find_first(&self, label: &str) -> Option<&Snapshot> {
+        self.snapshots.iter().find(|s| s.label == label)
+    }
+
+    pub fn find_last(&self, label: &str) -> Option<&Snapshot> {
+        self.snapshots.iter().rev().find(|s| s.label == label)
+    }
+
+    pub fn find_all(&self, label: &str) -> Vec<&Snapshot> {
+        self.snapshots.iter().filter(|s| s.label == label).collect()
+    }
+
+    /// Human-readable dump useful for `dbg!`-style debugging.
+    pub fn dump(&self) -> String {
+        let mut out = String::new();
+        for (i, snap) in self.snapshots.iter().enumerate() {
+            out.push_str(&format!(
+                "[{}] \"{}\" tick={} halted={}\n",
+                i, snap.label, snap.tick.0, snap.halted
+            ));
+            for (name, core) in [("core0", &snap.core0), ("core1", &snap.core1)] {
+                match core {
+                    CoreSnapshot::Arm {
+                        cpu,
+                        wfe_requested,
+                        sev_requested,
+                    } => {
+                        out.push_str(&format!(
+                            "  {}: PC={:#010x} SP={:#010x} LR={:#010x} mode={:?}\n",
+                            name,
+                            cpu.pc,
+                            cpu.sp(),
+                            cpu.lr,
+                            cpu.mode,
+                        ));
+                        out.push_str(&format!(
+                            "    R0-R3: [{:#010x}, {:#010x}, {:#010x}, {:#010x}]\n",
+                            cpu.r[0], cpu.r[1], cpu.r[2], cpu.r[3]
+                        ));
+                        out.push_str(&format!(
+                            "    xPSR={:#010x} CONTROL={:#04x} PRIMASK={} BASEPRI={:#04x} FAULTMASK={}\n",
+                            cpu.xpsr, cpu.control, cpu.primask, cpu.basepri, cpu.faultmask,
+                        ));
+                        if *wfe_requested || *sev_requested {
+                            out.push_str(&format!(
+                                "    wfe_requested={} sev_requested={}\n",
+                                wfe_requested, sev_requested
+                            ));
+                        }
+                    }
+                    CoreSnapshot::RiscV => {
+                        out.push_str(&format!("  {}: RISC-V (not implemented)\n", name));
+                    }
+                }
+            }
+            out.push_str(&format!(
+                "  GPIO: out={:#010x} oe={:#010x} in={:#010x}\n",
+                snap.gpio.out(),
+                snap.gpio.oe(),
+                snap.gpio.input()
+            ));
+            for (addr, val) in &snap.probes {
+                match val {
+                    Some(v) => out.push_str(&format!("  probe[{:#010x}] = {:#010x}\n", addr, v)),
+                    None => out.push_str(&format!("  probe[{:#010x}] = <unreadable>\n", addr)),
+                }
+            }
+            if let Some(reason) = &snap.halt_reason {
+                out.push_str(&format!("  halt_reason: {}\n", reason));
+            }
+        }
+        out
+    }
+}
+
+impl std::ops::Index<usize> for SnapshotRecorder {
+    type Output = Snapshot;
+    fn index(&self, index: usize) -> &Self::Output {
+        &self.snapshots[index]
+    }
+}
+
+impl std::ops::Index<&str> for SnapshotRecorder {
+    type Output = Snapshot;
+    fn index(&self, label: &str) -> &Self::Output {
+        self.find_first(label)
+            .unwrap_or_else(|| panic!("no snapshot with label \"{}\"", label))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::system::{Arch, ArchSel};
+
+    fn arm_cpu(sys: &mut Rp2350System) -> &mut CpuState {
+        match &mut sys.core0 {
+            CpuCore::Arm(cpu) => cpu,
+            CpuCore::RiscV => panic!("core0 is RISC-V"),
+        }
+    }
+
+    // ---- CpuSnapshot conversion ----
+
+    #[test]
+    fn cpu_snapshot_from_registers_copies_all_fields() {
+        let mut reg = Registers::default();
+        for (i, r) in reg.r.iter_mut().enumerate() {
+            *r = (i as u32) * 0x11;
+        }
+        reg.sp_main = 0x2008_0000;
+        reg.sp_process = 0x2007_F000;
+        reg.lr = 0xFFFF_FFF9;
+        reg.pc = 0x1000_0100;
+        reg.apsr = Apsr {
+            n: true,
+            z: false,
+            c: true,
+            v: false,
+            q: true,
+            ge: 0b1010,
+        };
+        reg.primask = true;
+        reg.basepri = 0x20;
+        reg.faultmask = true;
+        reg.control = 0b1011; // nPRIV | SPSEL | SFPA
+        reg.mode = ExecMode::Thread;
+        reg.it_state = 0xA5;
+
+        let snap = CpuSnapshot::from(&reg);
+
+        assert_eq!(snap.r, reg.r);
+        assert_eq!(snap.sp_main, 0x2008_0000);
+        assert_eq!(snap.sp_process, 0x2007_F000);
+        assert_eq!(snap.lr, 0xFFFF_FFF9);
+        assert_eq!(snap.pc, 0x1000_0100);
+        assert_eq!(snap.apsr, reg.apsr);
+        assert_eq!(snap.xpsr, reg.xpsr());
+        assert_eq!(snap.it_state, 0xA5);
+        assert!(snap.primask);
+        assert_eq!(snap.basepri, 0x20);
+        assert!(snap.faultmask);
+        assert_eq!(snap.control, 0b1011);
+        assert_eq!(snap.mode, ExecMode::Thread);
+        assert_eq!(snap.fpscr, 0);
+    }
+
+    #[test]
+    fn cpu_snapshot_sp_thread_msp_when_spsel_clear() {
+        let mut reg = Registers {
+            sp_main: 0x2008_0000,
+            sp_process: 0x2007_0000,
+            mode: ExecMode::Thread,
+            control: 0,
+            ..Default::default()
+        };
+        assert_eq!(CpuSnapshot::from(&reg).sp(), 0x2008_0000);
+        reg.control = 0x02; // SPSEL=1 → PSP in Thread
+        assert_eq!(CpuSnapshot::from(&reg).sp(), 0x2007_0000);
+    }
+
+    #[test]
+    fn cpu_snapshot_sp_handler_ignores_spsel() {
+        let reg = Registers {
+            sp_main: 0x2008_0000,
+            sp_process: 0x2007_0000,
+            mode: ExecMode::Handler,
+            control: 0x02, // SPSEL would pick PSP, but Handler forces MSP
+            ..Default::default()
+        };
+        assert_eq!(CpuSnapshot::from(&reg).sp(), 0x2008_0000);
+    }
+
+    #[test]
+    fn xpsr_encodes_t_bit_and_flags() {
+        let reg = Registers {
+            apsr: Apsr {
+                n: true,
+                z: false,
+                c: false,
+                v: true,
+                q: true,
+                ge: 0b0101,
+            },
+            it_state: 0b1011_0111,
+            ..Default::default()
+        };
+        let snap = CpuSnapshot::from(&reg);
+        assert_ne!(snap.xpsr & (1 << 24), 0, "T bit must be set in Thumb mode");
+        assert_ne!(snap.xpsr & (1 << 31), 0, "N");
+        assert_eq!(snap.xpsr & (1 << 30), 0, "Z");
+        assert_ne!(snap.xpsr & (1 << 28), 0, "V");
+        assert_ne!(snap.xpsr & (1 << 27), 0, "Q");
+        assert_eq!((snap.xpsr >> 16) & 0xF, 0b0101, "GE");
+        // ITSTATE[1:0] → bits [26:25]; [7:2] → bits [15:10]
+        assert_eq!((snap.xpsr >> 25) & 0x03, 0b11);
+        assert_eq!((snap.xpsr >> 10) & 0x3F, 0b101101);
+    }
+
+    #[test]
+    fn control_bit_helpers() {
+        let snap = CpuSnapshot {
+            r: [0; 13],
+            sp_main: 0,
+            sp_process: 0,
+            lr: 0,
+            pc: 0,
+            apsr: Apsr::default(),
+            xpsr: 0,
+            it_state: 0,
+            primask: false,
+            basepri: 0,
+            faultmask: false,
+            control: 0b0111, // nPRIV | SPSEL | FPCA
+            mode: ExecMode::Thread,
+            fpscr: 0,
+        };
+        assert!(snap.npriv());
+        assert!(snap.spsel());
+        assert!(snap.fpca());
+    }
+
+    #[test]
+    fn exception_number_reads_ipsr_field() {
+        let mut snap = CpuSnapshot::from(&Registers::default());
+        // No IPSR yet on RP2350 — the bottom 9 bits of xPSR are 0.
+        assert_eq!(snap.exception_number(), 0);
+        // Confirm the helper masks correctly when set manually.
+        snap.xpsr |= 0x000F;
+        assert_eq!(snap.exception_number(), 0xF);
+    }
+
+    // ---- SnapshotRecorder behaviour ----
+
+    #[test]
+    fn capture_records_cpu_state_for_core0() {
+        let mut sys = Rp2350System::new();
+        {
+            let cpu = arm_cpu(&mut sys);
+            cpu.reg.r[0] = 42;
+            cpu.reg.pc = 0x2000_0100;
+            cpu.reg.sp_main = 0x2008_0000;
+        }
+
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "initial");
+
+        assert_eq!(snaps.len(), 1);
+        assert_eq!(snaps[0].label, "initial");
+        let cpu = snaps[0].cpu0().expect("core0 is ARM");
+        assert_eq!(cpu.r[0], 42);
+        assert_eq!(cpu.pc, 0x2000_0100);
+        assert_eq!(cpu.sp_main, 0x2008_0000);
+    }
+
+    #[test]
+    fn capture_records_wfe_sev_flags() {
+        let mut sys = Rp2350System::new();
+        {
+            let cpu = arm_cpu(&mut sys);
+            cpu.wfe_requested = true;
+            cpu.sev_requested = true;
+        }
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "wfe");
+        match &snaps[0].core0 {
+            CoreSnapshot::Arm {
+                wfe_requested,
+                sev_requested,
+                ..
+            } => {
+                assert!(*wfe_requested);
+                assert!(*sev_requested);
+            }
+            CoreSnapshot::RiscV => panic!("expected ARM core"),
+        }
+    }
+
+    #[test]
+    fn capture_records_riscv_core_as_placeholder() {
+        let sys = Rp2350System::with_arch(ArchSel {
+            core0: Arch::RiscV,
+            core1: Arch::RiscV,
+        });
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "rv");
+        assert!(matches!(snaps[0].core0, CoreSnapshot::RiscV));
+        assert!(matches!(snaps[0].core1, CoreSnapshot::RiscV));
+        assert!(snaps[0].cpu0().is_none());
+    }
+
+    #[test]
+    fn capture_records_gpio_state() {
+        let mut sys = Rp2350System::new();
+        sys.resolved_gpio.set_out(1 << 25);
+        sys.resolved_gpio.set_oe(1 << 25);
+        sys.resolved_gpio.set_input(0b1100);
+
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "gpio");
+        assert!(snaps[0].gpio.pin_out(25));
+        assert!(snaps[0].gpio.pin_oe(25));
+        assert!(snaps[0].gpio.pin_in(2));
+    }
+
+    #[test]
+    fn capture_with_probes_reads_sram() {
+        let mut sys = Rp2350System::new();
+        sys.bus.sram_mut().load(0x2000_0100, &42u32.to_le_bytes());
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0200, &0xDEAD_BEEFu32.to_le_bytes());
+
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture_with_probes(&sys, "probed", &[0x2000_0100, 0x2000_0200]);
+
+        assert_eq!(snaps[0].probes.len(), 2);
+        assert_eq!(snaps[0].probes[0], (0x2000_0100, Some(42)));
+        assert_eq!(snaps[0].probes[1], (0x2000_0200, Some(0xDEAD_BEEF)));
+    }
+
+    #[test]
+    fn probe_unreadable_address_records_none() {
+        let sys = Rp2350System::new();
+        let mut snaps = SnapshotRecorder::new();
+        // 0x40000000+ is APB peripheral space, not readable via memory regions.
+        snaps.capture_with_probes(&sys, "bad", &[0x4000_0000, 0x2000_0000]);
+        assert_eq!(snaps[0].probes.len(), 2);
+        assert_eq!(snaps[0].probes[0], (0x4000_0000, None));
+        assert_eq!(snaps[0].probes[1], (0x2000_0000, Some(0)));
+    }
+
+    #[test]
+    fn find_first_last_and_all() {
+        let mut sys = Rp2350System::new();
+        let mut snaps = SnapshotRecorder::new();
+        arm_cpu(&mut sys).reg.r[0] = 1;
+        snaps.capture(&sys, "step");
+        arm_cpu(&mut sys).reg.r[0] = 2;
+        snaps.capture(&sys, "step");
+        arm_cpu(&mut sys).reg.r[0] = 3;
+        snaps.capture(&sys, "step");
+
+        assert_eq!(snaps.find_first("step").unwrap().cpu0().unwrap().r[0], 1);
+        assert_eq!(snaps.find_last("step").unwrap().cpu0().unwrap().r[0], 3);
+        assert_eq!(snaps.find_all("step").len(), 3);
+        assert!(snaps.find_first("missing").is_none());
+    }
+
+    #[test]
+    fn index_by_label() {
+        let mut sys = Rp2350System::new();
+        arm_cpu(&mut sys).reg.r[0] = 99;
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "test");
+        assert_eq!(snaps["test"].cpu0().unwrap().r[0], 99);
+    }
+
+    #[test]
+    #[should_panic(expected = "no snapshot with label")]
+    fn index_by_missing_label_panics() {
+        let snaps = SnapshotRecorder::new();
+        let _ = &snaps["missing"];
+    }
+
+    #[test]
+    fn dump_includes_core_and_gpio_lines() {
+        let mut sys = Rp2350System::new();
+        {
+            let cpu = arm_cpu(&mut sys);
+            cpu.reg.pc = 0x2000_0000;
+            cpu.reg.r[0] = 0x42;
+        }
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "init");
+
+        let out = snaps.dump();
+        assert!(out.contains("\"init\""));
+        assert!(out.contains("core0:"));
+        assert!(out.contains("PC=0x20000000"));
+        assert!(out.contains("xPSR="));
+        assert!(out.contains("CONTROL="));
+        assert!(out.contains("GPIO:"));
+    }
+
+    #[test]
+    fn dump_shows_riscv_placeholder() {
+        let sys = Rp2350System::with_arch(ArchSel {
+            core0: Arch::RiscV,
+            core1: Arch::Arm,
+        });
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "rv");
+        let out = snaps.dump();
+        assert!(out.contains("core0: RISC-V"));
+        assert!(out.contains("core1: PC="));
+    }
+
+    #[test]
+    fn dump_shows_unreadable_probe() {
+        let sys = Rp2350System::new();
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture_with_probes(&sys, "p", &[0x4000_0000]);
+        let out = snaps.dump();
+        assert!(out.contains("<unreadable>"));
+    }
+}
