@@ -394,4 +394,92 @@ mod tests {
         // Active IRQ should not fire again
         assert_eq!(nvic.highest_pending_irq(false, 256), None);
     }
+
+    /// Inside a Handler running an IRQ of priority P, a new pending IRQ of
+    /// *strictly higher* priority (numerically lower) must preempt; same or
+    /// lower priority must not. Mirrors ARMv6-M B1.5.5 prioritization.
+    #[test]
+    fn nested_preempt_only_when_strictly_higher_priority() {
+        let mut nvic = Nvic::new();
+        // Enable IRQ0, IRQ1, IRQ2
+        nvic.write_reg(0xE000E100, 0x07);
+        // IRQ0=prio2 (0x80), IRQ1=prio2 (0x80), IRQ2=prio0 (0x00)
+        nvic.write_reg(0xE000E400, 0x008080);
+        // IRQ0 currently active (handler running, priority 2)
+        nvic.set_active(0);
+        let cur = nvic.execution_priority();
+        assert_eq!(cur, 2);
+
+        // Same-priority IRQ1 pending: must NOT preempt.
+        nvic.set_pending(1);
+        assert_eq!(
+            nvic.highest_pending_irq(false, cur),
+            None,
+            "same-priority IRQ must not preempt"
+        );
+
+        // Higher-priority IRQ2 pending: must preempt.
+        nvic.set_pending(2);
+        assert_eq!(
+            nvic.highest_pending_irq(false, cur),
+            Some((2, 0)),
+            "strictly-higher-priority IRQ must preempt"
+        );
+    }
+
+    /// PRIMASK blocks all IRQ dispatch even while a Handler is running.
+    /// `has_actionable_irq` (used for WFE wake) must still report the pending
+    /// IRQ — ARMv6-M B1.5.2: WFE wake ignores PRIMASK.
+    #[test]
+    fn primask_blocks_in_handler_but_wfe_wake_still_sees_pending() {
+        let mut nvic = Nvic::new();
+        nvic.write_reg(0xE000E100, 0x03); // enable IRQ0, IRQ1
+        // IRQ0=prio2 (0x80), IRQ1=prio0 (0x00)
+        nvic.write_reg(0xE000E400, 0x0080);
+        nvic.set_active(0); // in IRQ0 handler
+        nvic.set_pending(1); // higher-priority IRQ1 pending
+
+        let cur = nvic.execution_priority();
+        // PRIMASK set: dispatch blocked
+        assert_eq!(nvic.highest_pending_irq(true, cur), None);
+        // WFE wake (ignores PRIMASK): still actionable
+        assert!(nvic.has_actionable_irq(cur));
+    }
+
+    /// Thread-mode execution priority must be 256 (lowest), so ANY enabled+pending
+    /// IRQ of any priority can fire. Verifies the documented sentinel value.
+    #[test]
+    fn thread_mode_execution_priority_is_lowest() {
+        let mut nvic = Nvic::new();
+        nvic.write_reg(0xE000E100, 1);
+        // Priority 3 (lowest user priority)
+        nvic.write_reg(0xE000E400, 0xC0);
+        nvic.set_pending(0);
+        // Thread mode (no active) → execution_priority returns 256
+        assert_eq!(nvic.execution_priority(), 256);
+        // Any priority < 256 means dispatch is allowed
+        assert_eq!(nvic.highest_pending_irq(false, 256), Some((0, 3)));
+    }
+
+    /// Two nested handlers: execution_priority must reflect the *minimum* (highest)
+    /// of all active exception priorities, so the outer handler's priority does
+    /// not re-permit preemption after the inner higher-priority one returns.
+    /// Once the inner clears its active bit, the outer priority takes over again.
+    #[test]
+    fn execution_priority_falls_back_to_outer_after_inner_clears() {
+        let mut nvic = Nvic::new();
+        // IRQ0 prio 2, IRQ1 prio 0
+        nvic.write_reg(0xE000E400, 0x0080);
+        nvic.set_active(0); // outer
+        nvic.set_active(1); // inner (preempted)
+        assert_eq!(nvic.execution_priority(), 0); // inner dominates
+
+        // Inner returns → its active bit cleared
+        nvic.clear_active(1);
+        assert_eq!(nvic.execution_priority(), 2); // outer takes over
+
+        // Outer returns → back to Thread sentinel
+        nvic.clear_active(0);
+        assert_eq!(nvic.execution_priority(), 256);
+    }
 }

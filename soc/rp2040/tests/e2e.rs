@@ -4074,6 +4074,99 @@ fn nested_irq_preemption_and_return() {
     );
 }
 
+/// Same-priority IRQ must NOT preempt an active handler.
+/// Verifies the strict-less-than priority comparison in `Nvic::highest_pending_irq`
+/// via the full step_one() dispatch path.
+#[test]
+fn same_priority_irq_does_not_preempt_handler() {
+    let mut sys = Rp2040System::new();
+
+    // Vector table at SRAM base
+    let vtor = 0x20010000u32;
+    sys.core0.nvic.write_reg(0xE000ED08, vtor);
+
+    // IRQ0 handler: MOVS R5, #10; WFI (acts as NOP); MOVS R5, #20; BX LR.
+    // The WFI gives a step where check_pending_irqs evaluates IRQ1 pending.
+    let handler0_addr = 0x20020000u32;
+    let handler0_code: &[u16] = &[
+        0x250A, // MOVS R5, #10
+        0xBF30, // WFI
+        0x2514, // MOVS R5, #20
+        0x4770, // BX LR
+    ];
+    for (i, &hw) in handler0_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(handler0_addr + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.bus
+        .sram_mut()
+        .load(vtor + 0x40, &(handler0_addr | 1).to_le_bytes());
+
+    // IRQ1 handler: MOVS R6, #99; BX LR
+    let handler1_addr = 0x20021000u32;
+    let handler1_code: &[u16] = &[0x2663, 0x4770];
+    for (i, &hw) in handler1_code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(handler1_addr + (i as u32) * 2, &hw.to_le_bytes());
+    }
+    sys.bus
+        .sram_mut()
+        .load(vtor + 0x44, &(handler1_addr | 1).to_le_bytes());
+
+    let main_base = 0x20000000u32;
+    load_instructions(&mut sys, main_base, &[0xBF00, 0xE7FE]);
+
+    // Both IRQs at the SAME priority (2).
+    sys.core0.nvic.write_reg(0xE000E400, 0x8080);
+    sys.core0.nvic.write_reg(0xE000E100, 0x03);
+
+    sys.step_one(); // NOP
+    sys.core0.nvic.set_pending(0);
+    sys.step_one(); // exception_entry IRQ0
+    assert_eq!(
+        sys.core0.cpu.mode,
+        essiun_rp2040::cpu::state::ExecMode::Handler
+    );
+    sys.step_one(); // MOVS R5, #10
+    assert_eq!(sys.core0.cpu.r[5], 10);
+
+    // Pend IRQ1 at the same priority — must NOT preempt.
+    sys.core0.nvic.set_pending(1);
+    sys.step_one(); // WFI (NOP); check_pending sees IRQ1 pending but cannot preempt
+    sys.step_one(); // MOVS R5, #20 — proves we stayed in IRQ0's handler
+    assert_eq!(
+        sys.core0.cpu.r[5], 20,
+        "Outer handler must continue, no preemption at equal priority"
+    );
+    assert_eq!(
+        sys.core0.cpu.r[6], 0,
+        "Inner (IRQ1) handler must not have executed yet"
+    );
+    assert!(sys.core0.nvic.is_active(0));
+    assert!(!sys.core0.nvic.is_active(1));
+    assert!(
+        sys.core0.nvic.pending() & 0x02 != 0,
+        "IRQ1 must still be pending"
+    );
+
+    // BX LR — returns from IRQ0. Now IRQ1 (still pending) is at Thread-mode
+    // execution priority and can be taken.
+    sys.step_one(); // exception_return from IRQ0
+    assert!(!sys.core0.nvic.is_active(0));
+    sys.step_one(); // exception_entry IRQ1
+    assert_eq!(
+        sys.core0.cpu.mode,
+        essiun_rp2040::cpu::state::ExecMode::Handler
+    );
+    sys.step_one(); // MOVS R6, #99
+    assert_eq!(
+        sys.core0.cpu.r[6], 99,
+        "IRQ1 handler runs after IRQ0 returns"
+    );
+}
+
 /// WFE in Handler mode wakes when a higher-priority IRQ is pending.
 /// The higher-priority IRQ will also preempt (exception entry), but
 /// the wake itself is the key behavior being tested.
