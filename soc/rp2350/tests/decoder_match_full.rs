@@ -621,12 +621,20 @@ fn match_word_agrees_with_decoder_on_thumb16() {
         (InsnKind::Svc, 256, unimpl),
         (InsnKind::Bkpt, 256, unimpl),
         (InsnKind::It, 240, unimpl),
-        // CPS now decodes 5 word patterns per InsnKind on RP2350:
-        //   * the original `i` variant (PRIMASK)
-        //   * the new `f` variant (FAULTMASK, ARMv8-M Mainline)
-        //   * the combined `if` variant
-        // The decoder also returns Undefined for `a`/zero AIF, so the
-        // remaining encodings stay below the spec-port radar.
+        // CPS decodes to 5 word patterns per InsnKind on RP2350. The
+        // decoder matches bits [15:5] = 0b101_1011_0011 and then looks
+        // at (IM, A:I:F) only — bit 3 of the halfword is *not*
+        // constrained, so each canonical encoding has a bit-3=1
+        // shadow. For Cpsie (IM=0):
+        //   bit3=0: 0xB661 (`f`), 0xB663 (`if`)        [2 words]
+        //   bit3=1: 0xB669 (`f`), 0xB66A (`i`), 0xB66B (`if`)  [3 words]
+        // (0xB662, the canonical `i`, is matched by the imported spec
+        // and so is excluded from the decoder-only gap.) Symmetric for
+        // Cpsid with IM=1. The `a` bit (bit 2 set) and AIF=0 still
+        // return Undefined, keeping those encodings out of this bucket.
+        // The bit-3 lenience is a known decoder quirk (ARM ARM marks
+        // bit 3 SBZ) tracked separately; tightening it would drop both
+        // counts to 2. Until then the snapshot pins current behaviour.
         (InsnKind::Cpsie, 5, port),
         (InsnKind::Cpsid, 5, port),
     ];
