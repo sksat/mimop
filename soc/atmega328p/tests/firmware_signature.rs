@@ -1,0 +1,187 @@
+//! Phase S-5 (b): AVR firmware integration tests driven by TOML
+//! fixtures and the Layer 2 assertion DSL.
+//!
+//! These tests replace the multi-instruction sequence tests that used
+//! to live in `tests/cpu_pbt.rs` (PUSH/POP round-trip, STS/LDS, BST↔BLD,
+//! ADIW/SBIW, pointer post-inc/pre-dec, RET/IJMP/ICALL flow, LPM bare
+//! R0, SUBI≡SUB equivalence). Single-instruction proptest coverage is
+//! handled by the Layer 1 spec runner (`isa_spec_runner.rs`); these
+//! fixtures cover composition — multi-instruction golden paths through
+//! real AVR firmware ELFs, observed only via the SoC-pure `BoardSystem`
+//! API and the assertion DSL.
+//!
+//! Each test loads a fixture from `tests/fixtures/firmware_signature/`,
+//! builds the corresponding AVR assembly under `tests/firmware/` via
+//! `essiun_testkit::firmware::build_avr_asm` (clang `--target=avr` +
+//! `avr-ld`), runs it on a freshly constructed `Atmega328pSystem`, and
+//! evaluates the fixture's `[[assertion]]` list against a
+//! `BoardAssertContext`. Each fixture pins one composition pattern; the
+//! fixture name matches the firmware name (`push_pop.toml` ↔
+//! `push_pop.S`).
+
+use std::path::PathBuf;
+
+use essiun_atmega328p::system::Atmega328pSystem;
+use essiun_core::board::{BoardSystem, GpioSnapshot, LedStates, LoadResult, Registers};
+use essiun_core::time::Tick;
+use essiun_testkit::firmware_fixture::{
+    BoardAssertContext, FixtureFile, evaluate_all, parse_assertions,
+};
+
+// ---------------------------------------------------------------------------
+// BoardSystem shim
+// ---------------------------------------------------------------------------
+
+/// `BoardSystem` implementation for raw `Atmega328pSystem` so test
+/// bodies can reuse the testkit's fixture runner without pulling in
+/// the `essiun-arduino-uno` board crate (which would create a cyclic
+/// dev-dependency: arduino-uno depends on atmega328p).
+struct RawAtmega328p(Atmega328pSystem);
+
+impl BoardSystem for RawAtmega328p {
+    fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
+        self.0 = Atmega328pSystem::new();
+        let (segments_loaded, bytes_loaded) = self.0.load_elf(data)?;
+        Ok(LoadResult {
+            segments_loaded,
+            bytes_loaded,
+            entry_point: 0, // AVR always starts at reset vector (flash 0x0000)
+        })
+    }
+
+    fn step_one(&mut self) -> bool {
+        self.0.step_one().is_some()
+    }
+
+    fn run_until(&mut self, limit: Tick) {
+        while self.0.current_tick < limit && !self.0.is_halted() {
+            if self.0.step_one().is_none() {
+                break;
+            }
+        }
+    }
+
+    fn is_halted(&self) -> bool {
+        self.0.is_halted()
+    }
+
+    fn halt_reason(&self) -> Option<&str> {
+        self.0.halt_reason()
+    }
+
+    fn current_tick(&self) -> Tick {
+        self.0.current_tick
+    }
+
+    fn sys_clk_hz(&self) -> u64 {
+        16_000_000
+    }
+
+    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
+        match index {
+            0 => self.0.usart0.drain_tx(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn led_states(&self) -> LedStates {
+        LedStates::None
+    }
+
+    fn gpio_output_state(&self) -> GpioSnapshot {
+        GpioSnapshot::<u32> {
+            output: self.0.gpio.output_bitmask(),
+            output_enable: self.0.gpio.output_enable_bitmask(),
+            pin_count: 23,
+        }
+        .into()
+    }
+
+    fn debug_summary(&self) -> String {
+        String::new()
+    }
+
+    fn profile_json(&self) -> String {
+        "{}".to_string()
+    }
+
+    fn cpu_registers(&self) -> Box<dyn Registers> {
+        Box::new(self.0.cpu.clone())
+    }
+
+    fn read_memory(&self, addr: u64, width: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
+        self.0.read_memory_u64(addr, width)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fixture loading helpers
+// ---------------------------------------------------------------------------
+
+fn fixture_path(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("firmware_signature")
+        .join(format!("{name}.toml"))
+}
+
+fn build_firmware(name: &str) -> Option<Vec<u8>> {
+    essiun_testkit::firmware::build_avr_asm(env!("CARGO_MANIFEST_DIR"), name)
+}
+
+/// Drive a single fixture through the Phase S-3 runner:
+/// 1. Parse the TOML file.
+/// 2. Build the AVR firmware ELF (skip the test if clang `--target=avr`
+///    or avr-ld is unavailable).
+/// 3. Load + run on a fresh `Atmega328pSystem`, honoring the fixture's
+///    `run_until_tick` / `run_steps` limit.
+/// 4. Evaluate every assertion and panic on the first failure.
+fn run_fixture(name: &str) {
+    let fixture =
+        FixtureFile::from_path(fixture_path(name)).unwrap_or_else(|e| panic!("{name}.toml: {e}"));
+    let assertions = parse_assertions(&fixture).unwrap_or_else(|e| panic!("{name}.toml: {e}"));
+
+    let elf_data = match build_firmware(&fixture.firmware) {
+        Some(d) => d,
+        None => {
+            eprintln!("skipping {name}: clang --target=avr / avr-ld not available");
+            return;
+        }
+    };
+
+    let mut board = RawAtmega328p(Atmega328pSystem::new());
+    BoardSystem::load_elf(&mut board, &elf_data)
+        .unwrap_or_else(|e| panic!("{name}: load_elf failed: {e}"));
+
+    essiun_testkit::firmware_fixture::run_board_per_fixture(&mut board, &fixture)
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
+
+    let ctx = BoardAssertContext::new(&board);
+    let failures = evaluate_all(&assertions, &ctx);
+    if !failures.is_empty() {
+        let mut msg = format!("{} assertion(s) failed in {name}.toml:\n", failures.len());
+        for (a, reason) in &failures {
+            let label = a
+                .name
+                .as_deref()
+                .map(|n| format!("'{}'", n))
+                .unwrap_or_else(|| format!("'{}'", a.source));
+            msg.push_str(&format!("  [{label}] {reason} (expr: {})\n", a.source));
+        }
+        panic!("{msg}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+/// Replaces `cpu_pbt::data_transfer::push_pop_roundtrip`. The firmware
+/// runs a subroutine that PUSHes r16/r17/r18, clobbers them, then POPs
+/// them in reverse order before RET — exercising PUSH/POP round-trip,
+/// RCALL/RET flow, and SP↔io_regs balance.
+#[test]
+fn fixture_push_pop() {
+    run_fixture("push_pop");
+}

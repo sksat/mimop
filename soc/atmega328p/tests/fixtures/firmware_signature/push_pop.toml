@@ -1,0 +1,40 @@
+# Phase S-5 (b) AVR firmware fixture: push_pop.
+#
+# Replaces `cpu_pbt::data_transfer::push_pop_roundtrip`. The firmware
+# (tests/firmware/push_pop.S) initialises SP to 0x08FF, sets r16/r17/r18
+# to known values, then RCALLs a subroutine that PUSHes those registers,
+# clobbers them with a sum computation into r20, POPs the originals
+# back, and RETs. The caller spins in `end: rjmp end` afterwards.
+#
+# What this composition verifies that single-instruction specs do not:
+#   * PUSH/POP LIFO ordering across multiple registers
+#   * SP balance after the matched PUSH/POP pairs
+#   * RCALL/RET caller-register preservation through the subroutine
+firmware = "push_pop"
+board = "arduino-uno"
+# Caller-side: 7 instructions + RCALL (1) = 8.
+# Subroutine:  3 PUSH + 3 LDI + MOV + 2 ADD + 3 POP + RET = 13.
+# Then `end: rjmp end` spins — give the loop a few extra steps so the
+# final state is unambiguous (post-RET, the next stepped instruction is
+# the rjmp at `end`, observed at any point thereafter).
+run_steps = 30
+
+[[assertion]]
+name = "r16 preserved by PUSH/POP"
+expr = "r16 == 0xAA"
+
+[[assertion]]
+name = "r17 preserved by PUSH/POP"
+expr = "r17 == 0xBB"
+
+[[assertion]]
+name = "r18 preserved by PUSH/POP"
+expr = "r18 == 0xCC"
+
+[[assertion]]
+name = "r20 holds subroutine sum 0x11+0x22+0x33"
+expr = "r20 == 0x66"
+
+[[assertion]]
+name = "SP returned to initial 0x08FF (PUSH/POP balanced)"
+expr = "sp == 0x08FF"
