@@ -693,7 +693,20 @@ thumb32_spec!(
 /// a missing wiring once hid a 2.06M-word decoder-only gap).
 pub const THUMB32_BRANCH_HINT_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
     match_entry(&B_W),
-    match_entry(&B_COND_W),
+    // `cond` is the only narrowed operand: the 4-bit field holds 0..=15, but
+    // the spec restricts it to 0..=13 — cond=14 is the AL/B.W T4 alias (a
+    // distinct spec) and cond=15 is the secondary instruction class (MRS/MSR/
+    // barriers etc., also separately specced). Annotating this is the
+    // load-bearing piece for the annotation cross-check (Follow-up ① in
+    // THUMB32_COVERAGE.md): every Mrs/Msr/Dmb/Dsb/Isb gap word that
+    // `classify_gap_word` labels NarrowedImmediate is actually rejected here,
+    // by B<cond>.W's loose mask + cond-domain check — *not* by any
+    // sysm/option modeling in the sysreg/barrier specs (their sysm/option are
+    // baked into the base, not encoded operands).
+    match_entry_annotated(
+        &B_COND_W,
+        &[CoverageGapReason::ImmediateRangeNarrowing { operand: "cond" }],
+    ),
     match_entry(&PLD_IMM),
     match_entry(&PLI_IMM),
     match_entry(&PLD_LIT),

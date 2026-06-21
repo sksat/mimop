@@ -431,10 +431,15 @@ fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
         // they land structural rather than immediate-narrowed. Spec widen is
         // a deferred [2b] item (manifest).
         //
-        // NOTE: Mrs/Msr (incl. the BASEPRI/FAULTMASK [2b] slice) and the
-        // barrier option fields classify as NarrowedImmediate — their specs
-        // model SYSm/option as immediate fields with narrowed domains. The
-        // annotation cross-check (follow-up) will surface them explicitly.
+        // NOTE: Mrs/Msr/Dmb/Dsb/Isb gap words classify as NarrowedImmediate
+        // not because their specs narrow sysm/option (those are *baked into
+        // the base*, not encoded operands), but because B<cond>.W (T3) has a
+        // loose mask (0xD000_F800) that also accepts these encodings and its
+        // `cond` operand is narrowed to 0..=13 (excluding cond=14 = AL/B.W
+        // T4 alias, cond=15 = secondary-class marker). The
+        // `ImmediateRangeNarrowing { operand: "cond" }` annotation on
+        // B_COND_W backs the classification — see THUMB32_COVERAGE.md
+        // Follow-up ①.
         DecodedInsn::Bfi { .. } => Some("bfi: lsb/width edge encodings (deferred [2b])"),
         DecodedInsn::Bfc { .. } => Some("bfc: lsb/width edge encodings (deferred [2b])"),
         DecodedInsn::Ubfx { .. } => Some("ubfx: lsb/width edge encodings (deferred [2b])"),

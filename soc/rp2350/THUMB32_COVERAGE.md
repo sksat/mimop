@@ -24,11 +24,23 @@ remaining work safely across parallel agents.
   (bitfield lsb/width edges 1.98M [2b], Clz/Rbit 8,192 HIL-gated) — exact
   counts pinned, unlabeled structural words fail the gate. Semantics
   remain covered by the proptest runner; HIL items are a separate track.
-- Follow-ups: ① annotation cross-check (NarrowedImmediate should be
-  backed by ImmediateRangeNarrowing annotations — Mrs/Msr's deferred
-  BASEPRI/FAULTMASK [2b] slice currently classifies there since the specs
-  model SYSm as an immediate field) ② bitfield lsb/width spec widen [2b]
-  ③ barrier option widen [2b] ④ Clz/Rbit HIL evidence.
+- Follow-ups: ① **resolved 2026-06** (the original note was wrong about
+  the root cause). The Mrs (65,408) / Msr (4,000) / Dmb/Dsb/Isb (15
+  each) NarrowedImmediate classifications are *not* driven by sysm or
+  option being modeled as an operand — those are baked into the base
+  on every sysreg/barrier spec. They are *all* attributable to
+  **B&lt;cond&gt;.W (T3)**: its mask (`0xD000_F800`) is loose enough to
+  also accept those words, and its `cond` operand domain (`0..=13`,
+  excluding cond=14 = the AL/B.W T4 alias and cond=15 = the
+  secondary-class marker) is the immediate-domain rejection that drives
+  the classification. B_COND_W is now annotated with
+  `ImmediateRangeNarrowing { operand: "cond" }`, so the
+  `annotations_match_spec_constraints` gate covers the cross-check.
+  BASEPRI/FAULTMASK executor support landed earlier (541c08e/3ca53d5)
+  but MRS/MSR BASEPRI/FAULTMASK specs are still unauthored — that's a
+  separate [3] authoring item, not an annotation question. ② bitfield
+  lsb/width spec widen [2b] ③ barrier option widen [2b] ④ Clz/Rbit HIL
+  evidence.
 - Remaining gap when the derived gate landed: **13,597,511** (was
   14,179,719 before the 2026-06 S-2 restart).
   - −2,058,927: wired S=1 LSR/ASR/ROR shifted-register specs
