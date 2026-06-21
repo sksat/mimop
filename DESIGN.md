@@ -1076,6 +1076,7 @@ Phase S (axiomatic property-based spec、§13.7、S-0/S-1 は全系と並行可�
 - Phase S-1: Layer 1 IR 基盤完成。`core/src/isa_spec/{bv, matcher, spec_validator, thumb}.rs` (IR/型/validator)、`testkit/src/properties.rs` (550 行、`run_with`/`run_with_bus`/`run` の proptest 統合 runner)、`Cargo.toml` の `proptest` ワークスペース依存、PoC として RP2040 `soc/rp2040/src/isa_spec/arith_reg.rs:7` の `ADDS_REG3_PROPERTIES` (typed PropertyCheck) を実装。RP2040 cpu_pbt.rs は ALU/shift を全て Layer 1 spec runner (`isa_spec_runner.rs`) に移譲し、819 行 → 118 行 (decoder robustness + HW divider のみ残置) に縮小完了。
 - Phase S-2: 3 ISA 代表命令の Layer 1 IR 実装が目標を達成。`soc/*/src/isa_spec/` 配下に `pub const X: InstructionSpec<...>` を: **RP2040 (Thumb-16) 61 specs / RP2350 (Thumb-2) 274 specs / ATmega328P (AVR) 31 specs**。各 ISA で当初目標の「代表命令 20〜30 個」を満たしまたは超過。
 - Phase S-3: Layer 2 assertion DSL 完成。`core/src/assert_dsl/{lexer, parser, evaluator}.rs` (再帰下降パーサ、レジスタ・メモリ・論理演算子) と `cli/src/{assert_cmd, check}.rs` の CLI `--assert <EXPR>` / `--fixture <PATH>` 統合 (`check.rs:33,39`)。旧 `--expect-reg` は完全に削除 (リポジトリ全体で参照ゼロ)。firmware test 書き換え PoC として `soc/rp2040/tests/firmware_signature.rs` が `testkit::firmware_fixture::BoardAssertContext` を経由して fixture 駆動 (`run_board_per_fixture`)、TOML fixture は `soc/rp2350/tests/fixtures/cpu/` 等に多数。
+- Phase S-5: AVR Layer 1/Layer 2 完備。(a) 84 specs が ATmega328P の全 83 DecodedInsn variants を網羅 (`isa_spec_runner.rs` で実走)。(b) `cpu_pbt.rs` の sequence test 群 (PUSH/POP round-trip、STS/LDS、BST↔BLD、ADIW/SBIW、ポインタ post-inc/pre-dec、RET/IJMP/ICALL、LPM、SUBI≡SUB 等価性、SWAP involution、displacement LDD/STD、INC/DEC、CP-vs-SUB 等) を S-3 Layer 2 assertion DSL 経由の firmware integration test に移行 (`tests/firmware_signature.rs` の 19 fixture tests、`tests/firmware/*.S` の deterministic AVR ELF + `tests/fixtures/firmware_signature/*.toml`)。`cpu_pbt.rs` は 459 → 80 行に縮減 (decoder robustness 3 proptest のみ残置)。proptest random axis は Layer 1 spec で carries、composition は firmware fixture で representative cases pin、cyclic dev-dep 回避のため runner 内に RawAtmega328p shim を内蔵。
 
 ### 14.3 進行中フェーズ
 
@@ -1097,7 +1098,6 @@ Phase S (axiomatic property-based spec、§13.7、S-0/S-1 は全系と並行可�
 | R-4 | 拡張ペリフェラル: PIO x3 (新命令)、DMA 16ch、FPU、HSTX、GPIOC/DCP/RCP 完全実装 | R-2 | R-5 |
 | R-5 | セキュリティ: TrustZone、MPU、OTP、ブート ROM | R-2 | |
 | S-4 | CpuState schema リファクタ (Encoding 検証の self-consistency 強化) + RP2040/RP2350 の全 CPU 命令網羅、既存 TOML fixture の半自動移行 | S-2 | S-6 |
-| S-5 | (a) AVR 全命令の Layer 1 IR 移植は完了 (84 specs が ATmega328P の全 83 DecodedInsn variants を網羅、isa_spec_runner.rs で実走)。(b) 残: cpu_pbt.rs の 22 sequence tests (PUSH/POP round-trip、STS/LDS round-trip、BST↔BLD via T flag、ADIW/SBIW round-trip、ポインタ post-inc/pre-dec 観測、RET/IJMP/ICALL flow、LPM bare R0、SUBI≡SUB cross-spec 等価性) を S-3 Layer 2 assertion DSL 経由の firmware integration test に移行。decoder robustness 群 (16-bit panic-free + word-count consistency) は単一命令 IR に収まらない構造特性なので cpu_pbt.rs に残置。50b8a13 で 819→459 行に縮減済み | S-2, S-3, AVR-2 | S-6 |
 | S-6 | 整理、spec validator 強化、doc 抽出 (HTML/Markdown)、開発者 guide。Coq/Lean/Sail exporter は scope 外 (Phase Formal で将来検討) | S-4, S-5 | |
 
 ### 14.5 Phase G サブフェーズ
