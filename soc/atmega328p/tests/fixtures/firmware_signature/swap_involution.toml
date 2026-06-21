@@ -1,0 +1,73 @@
+# Phase S-5 (b) AVR firmware fixture: swap_involution.
+#
+# Replaces `cpu_pbt::logic_sequences::swap_involution` from the legacy
+# proptest module. The proptest randomised the input byte across all
+# 256 values; here we pin five representative deterministic cases that
+# together cover every interesting nibble structure:
+#
+#   * 0xAB / 0x12 — asymmetric nibbles where the swap is observably
+#                   non-identity (the meat of the involution property).
+#   * 0x00 / 0xFF — degenerate edges where one SWAP is already identity;
+#                   two must still leave the register intact.
+#   * 0x0F        — pure {0, F} pair where the single SWAP visibly
+#                   shuffles bits across the nibble boundary (0x0F→0xF0).
+#
+# Each case stores the post-first-SWAP value into a sibling register
+# (r1/r3/r5/r7/r9) so the fixture can witness the intermediate swap as
+# well as the round-trip — guarding against a buggy SWAP implementation
+# that happens to be the identity on every input.
+#
+# Single-instruction SWAP semantics (flag side-effects, addressing) are
+# already covered by the Layer 1 ISA spec runner; this fixture only
+# pins the composition that the legacy proptest asserted: that two
+# SWAPs reconstruct the original byte.
+firmware = "swap_involution"
+board = "arduino-uno"
+# Init: 4 instructions (SP setup).
+# Per case: LDI + MOV + SWAP + MOV + SWAP = 5 instructions × 5 cases = 25.
+# Trailing `end: rjmp end` spin — leave generous headroom.
+run_steps = 40
+
+[[assertion]]
+name = "case 1: r0 = 0xAB recovered after two SWAPs"
+expr = "r0 == 0xAB"
+
+[[assertion]]
+name = "case 1: r1 captured intermediate swap (0xAB -> 0xBA)"
+expr = "r1 == 0xBA"
+
+[[assertion]]
+name = "case 2: r2 = 0x12 recovered after two SWAPs"
+expr = "r2 == 0x12"
+
+[[assertion]]
+name = "case 2: r3 captured intermediate swap (0x12 -> 0x21)"
+expr = "r3 == 0x21"
+
+[[assertion]]
+name = "case 3: r4 = 0x00 stays 0x00 through two SWAPs"
+expr = "r4 == 0x00"
+
+[[assertion]]
+name = "case 3: r5 captured intermediate (0x00 -> 0x00)"
+expr = "r5 == 0x00"
+
+[[assertion]]
+name = "case 4: r6 = 0xFF stays 0xFF through two SWAPs"
+expr = "r6 == 0xFF"
+
+[[assertion]]
+name = "case 4: r7 captured intermediate (0xFF -> 0xFF)"
+expr = "r7 == 0xFF"
+
+[[assertion]]
+name = "case 5: r8 = 0x0F recovered after two SWAPs"
+expr = "r8 == 0x0F"
+
+[[assertion]]
+name = "case 5: r9 captured intermediate swap (0x0F -> 0xF0)"
+expr = "r9 == 0xF0"
+
+[[assertion]]
+name = "SP untouched (no stack ops in this firmware)"
+expr = "sp == 0x08FF"

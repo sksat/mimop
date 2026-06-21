@@ -214,3 +214,14 @@ fn fixture_subi_matches_sub() {
 fn fixture_cp_flags_match_sub() {
     run_fixture("cp_flags_match_sub");
 }
+
+/// Replaces `cpu_pbt::logic_sequences::swap_involution`. The proptest
+/// asserted that two SWAPs on any byte return the original; this
+/// fixture pins five representative cases (asymmetric, palindromic,
+/// all-zero, all-ones, {0,F}) and witnesses both the round-trip and
+/// the intermediate single-SWAP, so a buggy identity-SWAP would be
+/// caught immediately.
+#[test]
+fn fixture_swap_involution() {
+    run_fixture("swap_involution");
+}
