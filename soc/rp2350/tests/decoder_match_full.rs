@@ -409,13 +409,23 @@ fn match_word_agrees_with_decoder_on_thumb32() {
 
 /// Reasoned [2b]/HIL structural deferrals, pinned by exact word count.
 /// BTreeMap iteration order (slice-label lexicographic).
+///
+/// **Composition of the bitfield slices (S-4 follow-up ②)**: the
+/// bfi/bfc/ubfx/sbfx slices now include both the don't-care-decoder-bit
+/// region (hw1 `i` bit and hw2 bit 5 free in the decoder, must-be-zero
+/// in the spec — should-be-zero violations the decoder ignores; policy
+/// kind 2 territory) AND the matcher-guard-rejected `lsb+width > 32` /
+/// `msb < lsb` UNPREDICTABLE encodings. Bfi/Bfc only the former (the
+/// decoder rejects msb<lsb to Undefined, so they never reach the slice);
+/// Ubfx/Sbfx both (the decoder accepts UNPREDICTABLE permissively, so
+/// the guard contributes ~127k extra structural words per kind).
 const STRUCTURAL_ALLOWLIST: &[(&str, usize)] = &[
     ("bfc: lsb/width edge encodings (deferred [2b])", 25_344),
     ("bfi: lsb/width edge encodings (deferred [2b])", 380_160),
     ("clz: reserved-copy mismatch (HIL-gated)", 4_096),
     ("rbit: reserved-copy mismatch (HIL-gated)", 4_096),
-    ("sbfx: lsb/width edge encodings (deferred [2b])", 786_432),
-    ("ubfx: lsb/width edge encodings (deferred [2b])", 786_432),
+    ("sbfx: lsb/width edge encodings (deferred [2b])", 913_408),
+    ("ubfx: lsb/width edge encodings (deferred [2b])", 913_408),
 ];
 
 /// Attribute a structural gap word to a reasoned deferral slice.

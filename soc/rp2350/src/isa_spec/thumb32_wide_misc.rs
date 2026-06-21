@@ -662,15 +662,16 @@ pub const UDIV: InstructionSpec<CpuState> = InstructionSpec {
 //   UBFX: 0xF3C0 (bit 8 + 7 + 6 → 0x1C0)
 //   ⇒ u32 base SBFX = 0x0000_F340, UBFX = 0x0000_F3C0
 //
-// Operand domain: lsb is 0..=15 and widthm1 is 0..=15 to guarantee
-// `lsb + width <= 31` (ARM ARM constraint; outside this UBFX/SBFX is
-// UNPREDICTABLE). Width range becomes 1..=16 — covers sub-byte and
-// halfword extracts; full 32-bit/word extracts are not exercised.
-//
-// Operations:
-//   UBFX: Rd = (Rn >> lsb) & ((1 << width) - 1)
-//   SBFX: same value, then sign-extend from bit (width - 1)
-// No flags. PC += 4.
+// Operand domain (widened S-4 follow-up ②): lsb is 0..=31 and widthm1 is
+// 0..=31 — the full architectural field domain. ARM ARM says
+// `lsb + widthm1 > 31` is UNPREDICTABLE; the matcher rejects those
+// encodings via [`ubfx_sbfx_guard`] so the spec only claims the
+// architecturally-valid (lsb+width<=32) region. The proptest runner does
+// not consult the guard, so it will occasionally generate UNPREDICTABLE
+// (lsb, widthm1) combos — that is safe here because the prop is
+// computed against the same deterministic formula as the executor (no
+// shift-overflow risk: lsb<=31, width<=32), so the property holds for
+// every (lsb, widthm1) in 0..=31 × 0..=31.
 
 const UBFX_FIELDS: &[OperandField] = &[
     OperandField {
@@ -706,11 +707,11 @@ const UBFX_OPERANDS: &[OperandDef] = &[
     },
     OperandDef {
         name: "lsb",
-        kind: OperandKind::Immediate { min: 0, max: 15 },
+        kind: OperandKind::Immediate { min: 0, max: 31 },
     },
     OperandDef {
         name: "widthm1",
-        kind: OperandKind::Immediate { min: 0, max: 15 },
+        kind: OperandKind::Immediate { min: 0, max: 31 },
     },
     OperandDef {
         name: "init_Rn",
@@ -720,6 +721,15 @@ const UBFX_OPERANDS: &[OperandDef] = &[
         },
     },
 ];
+
+/// Matcher guard for UBFX/SBFX: rejects `lsb + widthm1 > 31` encodings
+/// (UNPREDICTABLE per ARMv8-M ARM A6.7.131/A6.7.169). Operand order:
+/// `[Rd, Rn, lsb, widthm1, ...]` — see [`UBFX_OPERANDS`].
+fn ubfx_sbfx_guard(ops: &[u64]) -> bool {
+    let lsb = ops[2];
+    let widthm1 = ops[3];
+    lsb + widthm1 <= 31
+}
 
 fn setup_ubfx_sbfx(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     // write_reg (not direct r[] indexing): the domain includes LR (r14),
@@ -904,8 +914,19 @@ pub const SBFX: InstructionSpec<CpuState> = InstructionSpec {
 //   BFI: 0x0000_F360
 //   BFC: 0x0000_F36F  (Rn = 15 baked in)
 //
-// Operand domain (msb >= lsb required by ARM ARM):
-//   lsb in 0..=15, msb in 16..=31  ⇒  width in 2..=32, lsb+width <= 32.
+// Operand domain (widened S-4 follow-up ②):
+//   lsb in 0..=31, msb in 0..=31 — the full architectural field domain.
+//   ARM ARM requires `msb >= lsb` (msb<lsb is UNPREDICTABLE); the
+//   decoder enforces this by returning Undefined for msb<lsb (see
+//   `decode_data_proc_plain_imm`), and the matcher guard
+//   [`bfi_bfc_guard`] mirrors the constraint so the spec only claims
+//   `msb >= lsb` encodings.
+//
+//   The proptest runner does not consult the matcher guard, so it can
+//   generate `msb < lsb` operand combos. To keep the runner panic-free,
+//   BFI/BFC use the [`execute_thumb16_tolerate_undefined`] adapter
+//   (advances PC on Undefined exception) and the prop functions return
+//   `Ok(())` for `msb < lsb` (no spec claim in the UNPREDICTABLE region).
 //
 // Operations:
 //   BFI: Rd[lsb..lsb+width] := Rn[0..width]; other Rd bits preserved.
@@ -920,6 +941,44 @@ fn bf_mask_at(lsb: u32, width: u32) -> u32 {
         (1u32 << width) - 1
     };
     low << lsb
+}
+
+/// Matcher guard for BFI: rejects `msb < lsb` encodings (UNPREDICTABLE
+/// per ARMv8-M ARM A6.7.7; also decoded as Undefined by
+/// `decode_data_proc_plain_imm`). Operand order:
+/// `[Rd, Rn, lsb, msb, ...]`.
+fn bfi_guard(ops: &[u64]) -> bool {
+    let lsb = ops[2];
+    let msb = ops[3];
+    msb >= lsb
+}
+
+/// Matcher guard for BFC: same as [`bfi_guard`] but the BFC operand
+/// vector omits `Rn` (Rn=15 is baked into the BFC base), so `lsb`/`msb`
+/// shift down by one index. Order: `[Rd, lsb, msb, ...]`.
+fn bfc_guard(ops: &[u64]) -> bool {
+    let lsb = ops[1];
+    let msb = ops[2];
+    msb >= lsb
+}
+
+/// Execute adapter for BFI/BFC after the lsb/msb widen: tolerates an
+/// `Undefined` decode (the runner can generate `msb < lsb` operand
+/// combos because the strategy is the cartesian product of the per-
+/// operand domains; the matcher guard rejects them but the runner
+/// doesn't see the guard). On `Undefined`, advance PC by 4 manually so
+/// the `PcAdvanceBytes(4)` property still holds; props that compute
+/// `msb - lsb + 1` must early-return `Ok` for `msb < lsb` (no spec
+/// claim in the UNPREDICTABLE region).
+fn execute_thumb16_bfi_bfc(state: &mut CpuState, bus: &mut MockBus) {
+    let pc_before = state.reg.pc;
+    match execute_one(state, bus, &()) {
+        Ok(()) => {}
+        Err(crate::cpu::execute::CpuError::UndefinedInstruction { .. }) => {
+            state.reg.pc = pc_before.wrapping_add(4);
+        }
+        Err(e) => panic!("unexpected execute error for BFI/BFC runner: {e:?}"),
+    }
 }
 
 // ===== BFI =====
@@ -957,11 +1016,11 @@ const BFI_OPERANDS: &[OperandDef] = &[
     },
     OperandDef {
         name: "lsb",
-        kind: OperandKind::Immediate { min: 0, max: 15 },
+        kind: OperandKind::Immediate { min: 0, max: 31 },
     },
     OperandDef {
         name: "msb",
-        kind: OperandKind::Immediate { min: 16, max: 31 },
+        kind: OperandKind::Immediate { min: 0, max: 31 },
     },
     OperandDef {
         name: "init_Rd",
@@ -997,6 +1056,13 @@ fn prop_bfi_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), P
     let rn = ops[1] as u8;
     let lsb = ops[2] as u32;
     let msb = ops[3] as u32;
+    // msb < lsb is UNPREDICTABLE (decoded as Undefined); the matcher
+    // guard rejects these encodings — make no spec claim here so the
+    // proptest runner can sweep the widened (lsb, msb) cartesian
+    // product safely.
+    if msb < lsb {
+        return Ok(());
+    }
     let width = msb - lsb + 1;
     // BFI reads BOTH Rn (insert source) and Rd's PRE-value (bits outside
     // [lsb..=msb] are preserved).
@@ -1071,7 +1137,7 @@ pub const BFI: InstructionSpec<CpuState> = InstructionSpec {
     },
     operands: BFI_OPERANDS,
     setup: setup_bfi,
-    execute: execute_thumb16,
+    execute: execute_thumb16_bfi_bfc,
     properties: BFI_PROPERTIES,
 };
 
@@ -1102,11 +1168,11 @@ const BFC_OPERANDS: &[OperandDef] = &[
     },
     OperandDef {
         name: "lsb",
-        kind: OperandKind::Immediate { min: 0, max: 15 },
+        kind: OperandKind::Immediate { min: 0, max: 31 },
     },
     OperandDef {
         name: "msb",
-        kind: OperandKind::Immediate { min: 16, max: 31 },
+        kind: OperandKind::Immediate { min: 0, max: 31 },
     },
     OperandDef {
         name: "init_Rd",
@@ -1128,6 +1194,10 @@ fn prop_bfc_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), P
     let rd = ops[0] as u8;
     let lsb = ops[1] as u32;
     let msb = ops[2] as u32;
+    // See `prop_bfi_result`: UNPREDICTABLE region, no claim.
+    if msb < lsb {
+        return Ok(());
+    }
     let width = msb - lsb + 1;
     // BFC reads Rd's PRE-value: bits outside [lsb..=msb] are preserved.
     let dst = pre.reg.read_reg(rd);
@@ -1178,7 +1248,7 @@ pub const BFC: InstructionSpec<CpuState> = InstructionSpec {
     },
     operands: BFC_OPERANDS,
     setup: setup_bfc,
-    execute: execute_thumb16,
+    execute: execute_thumb16_bfi_bfc,
     properties: BFC_PROPERTIES,
 };
 
@@ -1192,8 +1262,14 @@ pub const THUMB32_WIDE_MISC_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
     match_entry(&MOVT),
     match_entry(&SDIV),
     match_entry(&UDIV),
-    match_entry(&UBFX),
-    match_entry(&SBFX),
-    match_entry(&BFI),
-    match_entry(&BFC),
+    // The lsb/widthm1 fields are widened to the full 0..=31 architectural
+    // domain; the guard rejects the UNPREDICTABLE `lsb + widthm1 > 31`
+    // slice so the spec only claims the well-defined region (S-4
+    // follow-up ②).
+    match_entry_with_guard(&UBFX, ubfx_sbfx_guard),
+    match_entry_with_guard(&SBFX, ubfx_sbfx_guard),
+    // BFI/BFC: lsb and msb are widened to the full 0..=31 domain; the
+    // guard rejects `msb < lsb` (UNPREDICTABLE / Undefined per decoder).
+    match_entry_with_guard(&BFI, bfi_guard),
+    match_entry_with_guard(&BFC, bfc_guard),
 ];

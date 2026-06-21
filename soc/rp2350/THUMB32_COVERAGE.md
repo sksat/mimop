@@ -152,6 +152,25 @@ remaining work safely across parallel agents.
     similarly left with disjoint Immediate ranges. LoadStoreImm
     3,457,024 → 2,461,696; LoadStoreLiteral 348,160 → 327,680
     (−1,015,808). Over-claim 0. Total now **14,179,719**.
+  - −163,744: **bitfield lsb/width spec widen [2b]** (S-4 follow-up ②) —
+    rolled the operand domains on UBFX/SBFX/BFI/BFC to the full 5-bit
+    field range (lsb 0..=31; widthm1 0..=31 for UBFX/SBFX; msb 0..=31 for
+    BFI/BFC), and added matcher guards `lsb + widthm1 <= 31` (UBFX/SBFX)
+    and `msb >= lsb` (BFI/BFC) so the spec only claims the well-defined
+    region. For BFI/BFC the proptest runner can now generate `msb < lsb`
+    operand combos (the runner doesn't consult the matcher guard), so a
+    new `execute_thumb16_bfi_bfc` adapter tolerates the resulting
+    Undefined decode (advances PC by 4 manually) and the prop functions
+    early-return Ok for `msb < lsb`. Ubfx/Sbfx 998,400 → 945,088 each
+    (NarrowedImmediate/Mixed 196,608 → 0; NarrowedRegister 15,360 →
+    31,680; structural 786,432 → 913,408 — the structural slice grew
+    because the guard now rejects the lsb+widthm1>31 region that was
+    previously NarrowedImmediate); Bfi 456,704 → 403,392; Bfc 30,208 →
+    26,400. Over-claim 0. Total now **14,015,975**. The structural
+    allowlist slice labels still say "lsb/width edge encodings" but the
+    composition is now don't-care-decoder-bits (hw1 `i` + hw2 bit 5) +
+    UNPREDICTABLE guard-rejected region; closure of the don't-care
+    region is policy kind 2 (HIL-gated, separate track).
 
 ## Decoder permissiveness policy (revised 2026-06)
 
