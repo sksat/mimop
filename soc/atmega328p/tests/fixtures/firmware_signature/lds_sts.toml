@@ -1,0 +1,40 @@
+# Phase S-5 (b) AVR firmware fixture: lds_sts.
+#
+# Replaces `cpu_pbt::data_transfer::sts_lds_roundtrip`. The firmware
+# (tests/firmware/lds_sts.S) stores two representative bytes to two
+# SRAM cells via `STS k, Rr` (2-word, 16-bit absolute address), then
+# reads both back via `LDS Rd, k` into r20/r21.
+#
+# What this composition verifies that single-instruction specs do not:
+#   * STS → LDS round-trip through SRAM at a 16-bit absolute address
+#     (different code path from pointer-based LD/ST: no X/Y/Z register,
+#     no encoded register-pair, just the immediate-address operand)
+#   * Bus side-effects: the SRAM cell actually retains the value across
+#     intervening instructions, observable both in the register state
+#     after LDS and in the underlying memory cell.
+#
+# The proptest sampled `val in any::<u8>()` and `addr in 0x0100..0x0900`;
+# here we pin a representative case (0xDE/0xAD at 0x0150/0x0151) that
+# exercises the SRAM region the proptest would have hit and gives a
+# memory-cell assertion alongside the register-readback assertion.
+firmware = "lds_sts"
+board = "arduino-uno"
+# 4 LDIs + 2 STSs (2 words each) + 2 LDSs (2 words each) + rjmp = 9
+# instructions executed before the spin loop. Give some headroom.
+run_steps = 20
+
+[[assertion]]
+name = "LDS read-back of STS at 0x0150"
+expr = "r20 == 0xDE"
+
+[[assertion]]
+name = "LDS read-back of STS at 0x0151"
+expr = "r21 == 0xAD"
+
+[[assertion]]
+name = "SRAM[0x0150] holds value written by STS"
+expr = "memory_u8[0x0150] == 0xDE"
+
+[[assertion]]
+name = "SRAM[0x0151] holds value written by STS"
+expr = "memory_u8[0x0151] == 0xAD"

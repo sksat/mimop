@@ -225,3 +225,21 @@ fn fixture_cp_flags_match_sub() {
 fn fixture_swap_involution() {
     run_fixture("swap_involution");
 }
+
+/// Replaces `cpu_pbt::data_transfer::sts_lds_roundtrip`. The firmware
+/// stores two bytes to SRAM via `STS k, Rr` (2-word, 16-bit absolute
+/// address) and reads them back via `LDS Rd, k` — exercising the
+/// immediate-absolute-address bus path distinct from pointer LD/ST.
+#[test]
+fn fixture_lds_sts() {
+    run_fixture("lds_sts");
+}
+
+/// Replaces `cpu_pbt::data_transfer::out_in_roundtrip`. The firmware
+/// writes two bytes to PORTB / DDRB via `OUT a, Rr` and reads them
+/// back via `IN Rd, a`, then re-reads PORTB to confirm IN idempotence
+/// on the output latch — exercising the lower-I/O bus fabric path.
+#[test]
+fn fixture_out_in() {
+    run_fixture("out_in");
+}
