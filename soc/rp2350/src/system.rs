@@ -92,6 +92,10 @@ pub struct Rp2350System {
     pub uart1: Uart,
     /// GPIO0-31 state after FUNCSEL resolution (what the pads drive).
     pub resolved_gpio: GpioState,
+    /// GPIO32-47 state after FUNCSEL resolution (hi bank pads).
+    ///
+    /// Only the low 16 bits are meaningful (bit `i` = pin `32 + i`).
+    pub resolved_gpio_hi: GpioState,
     gpio_dirty: bool,
     pub current_tick: Tick,
     halted: bool,
@@ -121,6 +125,7 @@ impl Rp2350System {
             uart0: Uart::new(),
             uart1: Uart::new(),
             resolved_gpio: GpioState::new(),
+            resolved_gpio_hi: GpioState::new(),
             gpio_dirty: false,
             current_tick: Tick::ZERO,
             halted: false,
@@ -213,20 +218,37 @@ impl Rp2350System {
     /// Re-derive pad output state from SIO GPIO + IO_BANK0 FUNCSEL.
     ///
     /// R-2 slice: only FUNCSEL=SIO sources are resolved (no PIO/UART pin
-    /// muxing yet), and only the lo bank (GPIO0-31) — the Pico 2 LED is
-    /// GPIO25.
+    /// muxing yet). Both banks are resolved:
+    /// - lo bank (GPIO0-31) ← `sio.gpio`, into `resolved_gpio`.
+    ///   The Pico 2 LED is GPIO25.
+    /// - hi bank (GPIO32-47) ← `sio.gpio_hi`, into `resolved_gpio_hi`.
+    ///   Hi-bank pin `32 + i` is encoded at bit `i` of the hi `GpioState`
+    ///   (matches the SIO `GPIO_HI_*` register layout — bit 0 == GPIO32).
     fn resolve_gpio(&mut self) {
-        let mut out = 0u32;
-        let mut oe = 0u32;
+        let mut lo_out = 0u32;
+        let mut lo_oe = 0u32;
         for pin in 0..32usize {
             if self.io_bank0.funcsel(pin) == FUNCSEL_SIO {
                 let bit = 1u32 << pin;
-                out |= self.sio.gpio.out() & bit;
-                oe |= self.sio.gpio.oe() & bit;
+                lo_out |= self.sio.gpio.out() & bit;
+                lo_oe |= self.sio.gpio.oe() & bit;
             }
         }
-        self.resolved_gpio.set_out(out);
-        self.resolved_gpio.set_oe(oe);
+        self.resolved_gpio.set_out(lo_out);
+        self.resolved_gpio.set_oe(lo_oe);
+
+        let mut hi_out = 0u32;
+        let mut hi_oe = 0u32;
+        for i in 0..16usize {
+            let pin = 32 + i;
+            if self.io_bank0.funcsel(pin) == FUNCSEL_SIO {
+                let bit = 1u32 << i;
+                hi_out |= self.sio.gpio_hi.out() & bit;
+                hi_oe |= self.sio.gpio_hi.oe() & bit;
+            }
+        }
+        self.resolved_gpio_hi.set_out(hi_out);
+        self.resolved_gpio_hi.set_oe(hi_oe);
     }
 
     /// Read up to 8 bytes (little-endian) from the memory regions.
@@ -628,6 +650,74 @@ mod tests {
             .expect("CPACR write must succeed");
         // Read-after-write remains 0 — we do not retain CPACR bits.
         assert_eq!(sys_bus.read32(&(), 0xE000_ED88).unwrap(), 0);
+    }
+
+    #[test]
+    fn hi_bank_funcsel_gates_resolved_gpio() {
+        // Drive GPIO40 (hi-bank bit 8) from SIO without FUNCSEL=SIO.
+        let mut sys = Rp2350System::new();
+        sys.sio.write(0, 0x03C, 1 << 8); // GPIO_HI_OE_SET, hi bit8 == GPIO40
+        sys.sio.write(0, 0x01C, 1 << 8); // GPIO_HI_OUT_SET, hi bit8 == GPIO40
+        sys.resolve_gpio();
+        assert!(
+            !sys.resolved_gpio_hi.is_output_high(8),
+            "hi bank gated by FUNCSEL"
+        );
+
+        // Select FUNCSEL=SIO for GPIO40 via IO_BANK0 (pin 40, CTRL @ +0x004 + 40*8).
+        sys.io_bank0
+            .write(IO_BANK0_BASE + 0x004 + 40 * 8, FUNCSEL_SIO as u32);
+        sys.resolve_gpio();
+        assert!(
+            sys.resolved_gpio_hi.is_output_high(8),
+            "hi bank drives pad once FUNCSEL=SIO"
+        );
+        // Lo bank must be untouched by hi-bank traffic.
+        assert_eq!(sys.resolved_gpio.out(), 0);
+        assert_eq!(sys.resolved_gpio.oe(), 0);
+    }
+
+    #[test]
+    fn lo_and_hi_banks_are_independent() {
+        let mut sys = Rp2350System::new();
+        // Configure GPIO25 (lo bank) and GPIO32 (hi bank, hi bit0).
+        sys.io_bank0
+            .write(IO_BANK0_BASE + 0x004 + 25 * 8, FUNCSEL_SIO as u32);
+        sys.io_bank0
+            .write(IO_BANK0_BASE + 0x004 + 32 * 8, FUNCSEL_SIO as u32);
+        sys.sio.write(0, 0x038, 1 << 25); // lo OE_SET
+        sys.sio.write(0, 0x018, 1 << 25); // lo OUT_SET
+        sys.sio.write(0, 0x03C, 1 << 0); // hi OE_SET, bit 0 == GPIO32
+        sys.sio.write(0, 0x01C, 1 << 0); // hi OUT_SET, bit 0 == GPIO32
+        sys.resolve_gpio();
+        assert!(sys.resolved_gpio.is_output_high(25));
+        assert!(sys.resolved_gpio_hi.is_output_high(0));
+        // Stale bits do not leak across banks.
+        assert_eq!(sys.resolved_gpio.out() & !(1 << 25), 0);
+        assert_eq!(sys.resolved_gpio_hi.out() & !1, 0);
+
+        // Clearing the lo bank only must not disturb hi.
+        sys.sio.write(0, 0x020, 1 << 25); // lo OUT_CLR
+        sys.resolve_gpio();
+        assert!(!sys.resolved_gpio.is_output_high(25));
+        assert!(
+            sys.resolved_gpio_hi.is_output_high(0),
+            "hi bank unaffected by lo write"
+        );
+    }
+
+    #[test]
+    fn hi_bank_oe_reflected_in_resolved_state() {
+        let mut sys = Rp2350System::new();
+        sys.io_bank0
+            .write(IO_BANK0_BASE + 0x004 + 47 * 8, FUNCSEL_SIO as u32);
+        // GPIO47 == hi bit 15.
+        sys.sio.write(0, 0x034, 1 << 15); // GPIO_HI_OE
+        sys.sio.write(0, 0x014, 1 << 15); // GPIO_HI_OUT
+        sys.resolve_gpio();
+        assert!(sys.resolved_gpio_hi.pin_oe(15));
+        assert!(sys.resolved_gpio_hi.pin_out(15));
+        assert!(sys.resolved_gpio_hi.is_output_high(15));
     }
 
     #[test]
