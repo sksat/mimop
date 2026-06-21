@@ -173,6 +173,188 @@ fn cpacr_write_via_str_does_not_halt() {
     assert!(sys.step_one(), "NOP halted: {:?}", sys.halt_reason());
 }
 
+// ---------------------------------------------------------------------------
+// Multicore MVP — SIO inter-core FIFO + Core1BootProtocol + per-core step.
+// ---------------------------------------------------------------------------
+//
+// We exercise the multicore path at the system level without depending on
+// the arm-none-eabi toolchain by loading raw Thumb halfwords into SRAM for
+// each core. The minimum viable scenario:
+//
+//   * core0 starts in a `B .` tight loop (PC stable, easy to observe).
+//   * Test driver invokes the SDK boot protocol bytes directly via SIO_WR
+//     (so we don't need a hand-coded handshake routine).
+//   * The system layer's `handle_fifo_event` drives `Core1BootProtocol`
+//     through Echo×5 → Launch.
+//   * After Launch, core1 begins executing its own raw Thumb stream
+//     (a `B .` loop), and both PCs advance independently.
+//   * A FIFO round-trip core1→core0 verifies inter-core IRQ wiring and
+//     the receiver-side FIFO_RD pops the value.
+
+/// Drive the 6-word boot sequence (0, 0, 1, VTOR, SP, ENTRY) through SIO_WR
+/// from the perspective of core0. After this returns, core1 is running
+/// from ENTRY with SP set and VTOR loaded into SCS1.
+fn drive_boot_protocol(sys: &mut Rp2350System, vtor: u32, sp: u32, entry: u32) {
+    // Each write goes through `Sio::write(core_id=0, 0x054, value)` —
+    // the system layer's `handle_fifo_event` then intercepts because
+    // `core1_running == false`. We call `step_core0_dummy_write` via the
+    // raw bus path: use the public `sys.sio.write` API and manually
+    // signal the boot-protocol handler by going through a tiny program
+    // stream that issues 6 STRs to SIO_WR.
+    //
+    // Simpler: drive the boot protocol directly by going through a
+    // dedicated test entry point. The cleanest is to fabricate a Thumb
+    // program that writes the sequence and step it.
+    let words = [0u32, 0, 1, vtor, sp, entry];
+    for &w in &words {
+        // Write via SystemBus would require a CPU step. Instead, we
+        // exercise the same path the bus uses by handing the system a
+        // dummy program: 1 instruction per push. To avoid extra fixture
+        // complexity, call the bus path directly via a public helper.
+        sys.dispatch_sio_fifo_write_for_test(0, w);
+    }
+}
+
+#[test]
+fn boot_protocol_launches_core1_via_fifo_writes() {
+    let mut sys = Rp2350System::new();
+    // Core 0 thread: `B .` at 0x20000000 keeps PC stable so we can
+    // confirm both cores step independently.
+    sys.bus.sram_mut().load(0x2000_0000, &[0xFE, 0xE7]);
+    // Core 1 thread: `B .` at 0x20003000.
+    sys.bus.sram_mut().load(0x2000_3000, &[0xFE, 0xE7]);
+    // Vector table for core 1 at 0x20002000; word 0 is initial SP (unused
+    // here because launch_core1 sets SP from the boot proto), word 1 is
+    // the reset vector with Thumb bit.
+    sys.bus
+        .sram_mut()
+        .load(0x2000_2000, &0x2007_8000u32.to_le_bytes());
+    sys.bus
+        .sram_mut()
+        .load(0x2000_2004, &0x2000_3001u32.to_le_bytes());
+
+    let essiun_rp2350::system::CpuCore::Arm(s0) = &mut sys.core0 else {
+        unreachable!()
+    };
+    s0.reg.pc = 0x2000_0000;
+    s0.reg.sp_main = 0x2008_0000;
+
+    assert!(!sys.core1_is_running());
+    drive_boot_protocol(&mut sys, 0x2000_2000, 0x2007_8000, 0x2000_3001);
+    assert!(sys.core1_is_running(), "Launch must mark core1 running");
+
+    // Step both cores forward; each one's PC must stay pinned at its
+    // own `B .` loop, proving they each made forward progress.
+    for _ in 0..16 {
+        assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+    }
+    let essiun_rp2350::system::CpuCore::Arm(s0) = &sys.core0 else {
+        unreachable!()
+    };
+    let essiun_rp2350::system::CpuCore::Arm(s1) = &sys.core1 else {
+        unreachable!()
+    };
+    assert_eq!(s0.reg.pc, 0x2000_0000, "core0 stays in B .");
+    assert_eq!(s1.reg.pc, 0x2000_3000, "core1 stays in B .");
+    assert_eq!(s1.reg.sp_main, 0x2007_8000, "core1 SP from boot protocol");
+}
+
+#[test]
+fn boot_protocol_echoes_match_sdk_handshake() {
+    // The SDK's multicore_launch_core1 spins on FIFO_ST.VLD between each
+    // push, expecting an echo of the just-pushed value. The system must
+    // place the echo on core0's RX FIFO for each of the first 5 messages.
+    let mut sys = Rp2350System::new();
+    let echoes_expected = [0u32, 0, 1, 0x2000_2000, 0x2007_8000];
+    let words = [0u32, 0, 1, 0x2000_2000, 0x2007_8000, 0x2000_3001];
+    for (i, &w) in words.iter().enumerate() {
+        sys.dispatch_sio_fifo_write_for_test(0, w);
+        if i < echoes_expected.len() {
+            // Echo arrives on core0's RX FIFO immediately.
+            let echo = sys.sio.read(0, 0x058);
+            assert_eq!(echo, echoes_expected[i], "echo mismatch at step {i}");
+        }
+    }
+    assert!(sys.core1_is_running());
+}
+
+#[test]
+fn fifo_roundtrip_after_launch_pends_sio_irq() {
+    // After core1 is launched, a core1→core0 FIFO push must:
+    //   1. land in core0's RX FIFO (VLD set on core0)
+    //   2. raise SIO_IRQ_FIFO on core0's NVIC (via settle_sio_fifo_irqs)
+    //   3. clear pending automatically once core0 drains via FIFO_RD.
+    let mut sys = Rp2350System::new();
+    sys.bus.sram_mut().load(0x2000_0000, &[0xFE, 0xE7]); // core0 B .
+    sys.bus.sram_mut().load(0x2000_3000, &[0xFE, 0xE7]); // core1 B .
+    sys.bus
+        .sram_mut()
+        .load(0x2000_2004, &0x2000_3001u32.to_le_bytes());
+    let essiun_rp2350::system::CpuCore::Arm(s0) = &mut sys.core0 else {
+        unreachable!()
+    };
+    s0.reg.pc = 0x2000_0000;
+    s0.reg.sp_main = 0x2008_0000;
+    drive_boot_protocol(&mut sys, 0x2000_2000, 0x2007_8000, 0x2000_3001);
+    // Drain echoes lingering on core0 RX from the handshake.
+    while sys.sio.fifo.has_rx(0) {
+        let _ = sys.sio.read(0, 0x058);
+    }
+
+    // core1 pushes a message to core0 via SIO_WR (write from core1's view).
+    sys.dispatch_sio_fifo_write_for_test(1, 0xCAFE_BABE);
+    // Step once so settle_sio_fifo_irqs samples the level.
+    assert!(sys.step_one());
+    assert!(
+        sys.nvic0.is_pending(essiun_rp2350::sio::SIO_IRQ_FIFO),
+        "SIO_IRQ_FIFO must be pending on core0 after core1 push"
+    );
+
+    // core0 drains: pending must clear next settle (no active handler).
+    assert_eq!(sys.sio.read(0, 0x058), 0xCAFE_BABE);
+    assert!(sys.step_one());
+    assert!(
+        !sys.nvic0.is_pending(essiun_rp2350::sio::SIO_IRQ_FIFO),
+        "SIO_IRQ_FIFO must drop once FIFO drains"
+    );
+}
+
+#[test]
+fn core1_dormant_does_not_step() {
+    // Sanity: while core1 has not been launched, step_one must not advance
+    // core1's PC even when the SRAM at core1's PC contains a valid Thumb
+    // instruction stream. Point core1 at a NOP-then-BKPT trap to make any
+    // accidental execution noisy (BKPT would surface as a halt reason).
+    let mut sys = Rp2350System::new();
+    sys.bus
+        .sram_mut()
+        .load(0x2000_4000, &[0xBF, 0x00, 0x00, 0xBE]);
+    let essiun_rp2350::system::CpuCore::Arm(s1) = &mut sys.core1 else {
+        unreachable!()
+    };
+    s1.reg.pc = 0x2000_4000;
+    // Park core0 on a `B .` so the system step doesn't halt for an
+    // unrelated reason while we observe core1's PC.
+    sys.bus.sram_mut().load(0x2000_0000, &[0xFE, 0xE7]);
+    let essiun_rp2350::system::CpuCore::Arm(s0) = &mut sys.core0 else {
+        unreachable!()
+    };
+    s0.reg.pc = 0x2000_0000;
+    s0.reg.sp_main = 0x2008_0000;
+
+    for _ in 0..8 {
+        assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+    }
+    let essiun_rp2350::system::CpuCore::Arm(s1) = &sys.core1 else {
+        unreachable!()
+    };
+    assert_eq!(
+        s1.reg.pc, 0x2000_4000,
+        "core1 PC must not advance while dormant"
+    );
+    assert!(!sys.core1_is_running());
+}
+
 #[test]
 fn unmapped_access_halts_with_reason() {
     // No firmware loaded: PC=0 fetches from empty ROM (insn 0x0000 decodes

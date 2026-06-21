@@ -19,9 +19,10 @@ use essiun_rp_common::io_bank::IoBank0;
 use essiun_rp_common::write_kind::WriteKind;
 
 use crate::cpu::execute::execute_one;
+use crate::multicore::{BootAction, Core1BootProtocol};
 use crate::nvic::Nvic;
 use crate::scs::Scs;
-use crate::sio::{Sio, SioWriteEffect};
+use crate::sio::{SIO_IRQ_FIFO, Sio, SioWriteEffect};
 use crate::timer::{TIMER_SIZE, TIMER0_BASE, TIMER1_BASE, Timer};
 use crate::uart::{UART0_BASE, UART1_BASE, Uart};
 
@@ -106,9 +107,19 @@ pub struct Rp2350System {
     /// Per-core nested-exception stack: most-recent IRQ on top. Used to
     /// clear the right `IABR` bit on exception return.
     active_exceptions0: Vec<u16>,
-    // core1 is dormant until the multicore step lands.
-    #[allow(dead_code)]
     active_exceptions1: Vec<u16>,
+    /// True once core1 has been launched via the SDK multicore boot
+    /// protocol; until then core1 is dormant and is skipped in step_one.
+    core1_running: bool,
+    /// Per-core ARMv8-M event register (SEV/WFE). Set by SEV from the
+    /// *other* core or by inter-core FIFO pushes; consumed by WFE.
+    event_register: [bool; 2],
+    /// Per-core WFE sleep flag. While true, step_one skips that core
+    /// until the event register is asserted (then it executes and clears
+    /// the event register, mirroring the M33's wake-and-consume).
+    wfe_sleeping: [bool; 2],
+    /// Multicore boot protocol state machine (drives Core 1 launch).
+    boot_protocol: Core1BootProtocol,
     /// GPIO0-31 state after FUNCSEL resolution (what the pads drive).
     pub resolved_gpio: GpioState,
     /// GPIO32-47 state after FUNCSEL resolution (hi bank pads).
@@ -157,6 +168,10 @@ impl Rp2350System {
             scs1: Scs::new(),
             active_exceptions0: Vec::new(),
             active_exceptions1: Vec::new(),
+            core1_running: false,
+            event_register: [false; 2],
+            wfe_sleeping: [false; 2],
+            boot_protocol: Core1BootProtocol::new(),
             resolved_gpio: GpioState::new(),
             resolved_gpio_hi: GpioState::new(),
             gpio_dirty: false,
@@ -203,78 +218,72 @@ impl Rp2350System {
         Ok(result)
     }
 
-    /// Execute one core0 instruction. Returns `false` once halted.
+    /// Launch core1 with the given entry/SP/VTOR (multicore boot protocol
+    /// terminal step). Resets the CPU state machine, primes PC and SP
+    /// from the boot params, applies VTOR to the per-core SCS, and clears
+    /// any stale event/WFE/exception state — matching the SDK's
+    /// `multicore_launch_core1()` contract.
+    pub fn launch_core1(&mut self, entry: u32, sp: u32, vtor: u32) {
+        // Reset CPU0 → fresh M33 reset state with the supplied PC/SP.
+        let CpuCore::Arm(state) = &mut self.core1 else {
+            self.halted = true;
+            self.halt_reason = Some("launch_core1: core1 is RISC-V (unsupported in MVP)".into());
+            return;
+        };
+        *state = crate::cpu::CpuState::default();
+        state.reg.pc = entry & !1; // strip Thumb bit, PC stores instr addr
+        state.reg.sp_main = sp;
+        self.nvic1 = Nvic::new();
+        self.scs1 = Scs::default();
+        self.scs1.write(0xD08, vtor); // VTOR ← supplied vector table
+        self.active_exceptions1.clear();
+        self.event_register[1] = false;
+        self.wfe_sleeping[1] = false;
+        self.core1_running = true;
+    }
+
+    /// True once `launch_core1` has fired and core 1 is executing.
+    pub fn core1_is_running(&self) -> bool {
+        self.core1_running
+    }
+
+    /// Whether core `core_id` is currently sleeping on WFE. Exposed for
+    /// tests / debugging.
+    pub fn is_wfe_sleeping(&self, core_id: usize) -> bool {
+        self.wfe_sleeping[core_id]
+    }
+
+    /// Set the SEV-style event register on `core_id`. If the core is
+    /// currently WFE-sleeping, it wakes and consumes the event on its
+    /// next step.
+    pub fn signal_event(&mut self, core_id: u32) {
+        self.event_register[core_id as usize] = true;
+        self.wfe_sleeping[core_id as usize] = false;
+    }
+
+    /// Test-only: emulate a single `STR Rt, [SIO_WR]` from the given
+    /// core. Mirrors the CPU bus path's FifoEvent handling — used by
+    /// the multicore E2E tests to drive the boot protocol and FIFO
+    /// round-trips without hand-assembling six handshake instructions.
+    pub fn dispatch_sio_fifo_write_for_test(&mut self, core_id: u32, value: u32) {
+        let effect = self.sio.write(core_id, 0x054, value);
+        if let SioWriteEffect::FifoEvent { target_core } = effect {
+            self.handle_fifo_event(core_id, target_core);
+        }
+    }
+
+    /// Execute one tick: step core0, then (if running) core1, then run
+    /// the post-step settle phase once. core0 always wins ties — same
+    /// deterministic ordering used by the RP2040 sibling.
     pub fn step_one(&mut self) -> bool {
         if self.halted {
             return false;
         }
-        let CpuCore::Arm(state) = &mut self.core0 else {
-            self.halted = true;
-            self.halt_reason = Some("RISC-V core execution not implemented (R-1.5)".into());
+        if !self.step_core(0) {
             return false;
-        };
-        let mut gpio_dirty = self.gpio_dirty;
-        let result = {
-            let mut sys_bus = SystemBus {
-                bus: &mut self.bus,
-                sio: &mut self.sio,
-                io_bank0: &mut self.io_bank0,
-                uart0: &mut self.uart0,
-                uart1: &mut self.uart1,
-                timer0: &mut self.timer0,
-                timer1: &mut self.timer1,
-                nvic: &mut self.nvic0,
-                scs: &mut self.scs0,
-                vectactive: active_top(&self.active_exceptions0),
-                tick: self.current_tick,
-                core_id: 0,
-                gpio_dirty: &mut gpio_dirty,
-            };
-            execute_one(state, &mut sys_bus, &())
-        };
-        self.gpio_dirty = gpio_dirty;
-        match result {
-            Ok(()) => {}
-            Err(e) => {
-                self.halted = true;
-                self.halt_reason = Some(format!("cpu error: {e:?}"));
-                return false;
-            }
         }
-
-        // EXC_RETURN sentinel handling: BX / POP {PC} that landed on an
-        // EXC_RETURN value writes the sentinel into PC; system layer
-        // recognises and performs the unstacking. Exception return only
-        // performs memory reads (stack frame) — it never re-enters
-        // NVIC/SCS routing, so a `SimpleBusOnly` view suffices.
-        if crate::cpu::exception::is_exc_return(state.pc) {
-            let exc_return = state.pc;
-            let mut bus_for_return = SimpleBusOnly { bus: &mut self.bus };
-            match crate::cpu::exception::exception_return(
-                state,
-                &mut bus_for_return,
-                &(),
-                &mut self.nvic0,
-                exc_return,
-            ) {
-                Ok(true) => {
-                    if let Some(exception_number) = self.active_exceptions0.pop()
-                        && exception_number >= 16
-                    {
-                        let irq = (exception_number - 16) as u8;
-                        self.nvic0.clear_active(irq);
-                    }
-                }
-                Ok(false) => {
-                    // Pattern matched is_exc_return but exception_return
-                    // disagreed — should not happen, but be safe.
-                }
-                Err(e) => {
-                    self.halted = true;
-                    self.halt_reason = Some(format!("exception_return bus error: {e:?}"));
-                    return false;
-                }
-            }
+        if self.core1_running && !self.step_core(1) {
+            return false;
         }
 
         self.current_tick = Tick(self.current_tick.0 + 1);
@@ -305,24 +314,212 @@ impl Rp2350System {
             self.timer1.step(self.current_tick);
         }
         self.settle_timer_irqs();
+        self.settle_sio_fifo_irqs();
 
         // Arbitrate pending IRQs after peripherals settle.
-        self.check_pending_irqs_core0();
+        self.check_pending_irqs(0);
+        if self.core1_running {
+            self.check_pending_irqs(1);
+        }
         true
     }
 
-    /// Sync TIMER0/TIMER1 INTS lines to the NVIC. RP2350 routes TIMER0
-    /// alarms to NVIC IRQ 0..3 and TIMER1 alarms to NVIC IRQ 4..7. The
-    /// signal is level-sensitive: INTS bit `i` non-zero ⇒ IRQ pending.
-    /// Skip already-active IRQs to avoid spurious re-entry between when the
+    /// Execute one instruction on `core_id`, including the WFE sleep /
+    /// event-register consume dance and EXC_RETURN unstacking. Returns
+    /// `false` if a CPU error halted the system.
+    fn step_core(&mut self, core_id: u32) -> bool {
+        // WFE sleep: skip execution until the event register is set.
+        // The cycle is still consumed by the system tick — sleeping cores
+        // are dormant w.r.t. their own bus traffic but the tick advances.
+        if self.wfe_sleeping[core_id as usize] {
+            return true;
+        }
+
+        let (state, nvic, scs, active_exceptions, sio, bus, io_bank0, uart0, uart1, timer0, timer1) = {
+            // Borrow split by core_id so we hand a single mutable slot per
+            // peripheral to the SystemBus without aliasing.
+            let core = if core_id == 0 {
+                &mut self.core0
+            } else {
+                &mut self.core1
+            };
+            let CpuCore::Arm(state) = core else {
+                self.halted = true;
+                self.halt_reason = Some(format!(
+                    "core{core_id} is RISC-V (execution not implemented, R-1.5)"
+                ));
+                return false;
+            };
+            let (nvic, scs, active_exceptions) = if core_id == 0 {
+                (
+                    &mut self.nvic0,
+                    &mut self.scs0,
+                    &mut self.active_exceptions0,
+                )
+            } else {
+                (
+                    &mut self.nvic1,
+                    &mut self.scs1,
+                    &mut self.active_exceptions1,
+                )
+            };
+            (
+                state,
+                nvic,
+                scs,
+                active_exceptions,
+                &mut self.sio,
+                &mut self.bus,
+                &mut self.io_bank0,
+                &mut self.uart0,
+                &mut self.uart1,
+                &mut self.timer0,
+                &mut self.timer1,
+            )
+        };
+
+        let mut gpio_dirty = self.gpio_dirty;
+        let mut fifo_event: Option<u32> = None;
+        let result = {
+            let mut sys_bus = SystemBus {
+                bus,
+                sio,
+                io_bank0,
+                uart0,
+                uart1,
+                timer0,
+                timer1,
+                nvic,
+                scs,
+                vectactive: active_top(active_exceptions),
+                tick: self.current_tick,
+                core_id,
+                gpio_dirty: &mut gpio_dirty,
+                fifo_event: &mut fifo_event,
+            };
+            execute_one(state, &mut sys_bus, &())
+        };
+        self.gpio_dirty = gpio_dirty;
+
+        match result {
+            Ok(()) => {}
+            Err(e) => {
+                self.halted = true;
+                self.halt_reason = Some(format!("core{core_id} cpu error: {e:?}"));
+                return false;
+            }
+        }
+
+        // SEV: broadcast event to both cores (per ARMv8-M ARM B5).
+        if state.sev_requested {
+            state.sev_requested = false;
+            self.event_register[0] = true;
+            self.event_register[1] = true;
+            self.wfe_sleeping[0] = false;
+            self.wfe_sleeping[1] = false;
+        }
+
+        // WFE: if event register is set, consume it and continue running;
+        // otherwise transition into sleep (will be skipped next tick until
+        // an event arrives).
+        if state.wfe_requested {
+            state.wfe_requested = false;
+            if self.event_register[core_id as usize] {
+                self.event_register[core_id as usize] = false;
+            } else {
+                self.wfe_sleeping[core_id as usize] = true;
+            }
+        }
+
+        // EXC_RETURN sentinel handling: BX / POP {PC} that landed on an
+        // EXC_RETURN value writes the sentinel into PC; system layer
+        // recognises and performs the unstacking. Exception return only
+        // performs memory reads (stack frame) — it never re-enters
+        // NVIC/SCS routing, so a `SimpleBusOnly` view suffices.
+        if crate::cpu::exception::is_exc_return(state.pc) {
+            let exc_return = state.pc;
+            // Bus is shared between cores — `core_id` only selects which
+            // NVIC / active-exception stack to update on the return.
+            let mut bus_for_return = SimpleBusOnly { bus: &mut self.bus };
+            let nvic = if core_id == 0 {
+                &mut self.nvic0
+            } else {
+                &mut self.nvic1
+            };
+            let active = if core_id == 0 {
+                &mut self.active_exceptions0
+            } else {
+                &mut self.active_exceptions1
+            };
+            // Re-borrow `state` against the new core handle (the previous
+            // borrow scope ended when we exited the per-core borrow block).
+            let core = if core_id == 0 {
+                &mut self.core0
+            } else {
+                &mut self.core1
+            };
+            let CpuCore::Arm(state) = core else {
+                unreachable!("checked above");
+            };
+            match crate::cpu::exception::exception_return(
+                state,
+                &mut bus_for_return,
+                &(),
+                nvic,
+                exc_return,
+            ) {
+                Ok(true) => {
+                    if let Some(exception_number) = active.pop()
+                        && exception_number >= 16
+                    {
+                        let irq = (exception_number - 16) as u8;
+                        nvic.clear_active(irq);
+                    }
+                }
+                Ok(false) => {
+                    // Pattern matched is_exc_return but exception_return
+                    // disagreed — should not happen, but be safe.
+                }
+                Err(e) => {
+                    self.halted = true;
+                    self.halt_reason =
+                        Some(format!("core{core_id} exception_return bus error: {e:?}"));
+                    return false;
+                }
+            }
+        }
+
+        // Inter-core FIFO write side-effect: target core gets an event
+        // (wakes from WFE) and the SIO_IRQ_FIFO routing is sampled at
+        // settle time below.
+        if let Some(target) = fifo_event {
+            self.handle_fifo_event(core_id, target);
+        }
+
+        true
+    }
+
+    /// Sync TIMER0/TIMER1 INTS lines to **both** cores' NVICs. RP2350 routes
+    /// TIMER0 alarms to IRQ 0..3 and TIMER1 alarms to IRQ 4..7. The signal
+    /// is level-sensitive: INTS bit `i` non-zero ⇒ IRQ pending. Skip
+    /// already-active IRQs to avoid spurious re-entry between when the
     /// handler clears the source (W1C on INTR) and when execution returns.
-    /// R-2 only runs core0; core1 NVIC routing lands with the multicore step.
+    ///
+    /// In the multicore MVP, both NVIC0 and NVIC1 see the same TIMER
+    /// lines — this matches RP2350 hardware (peripheral IRQs are wired to
+    /// both cores; firmware enables ISER on the core that should service).
     fn settle_timer_irqs(&mut self) {
+        let core1_running = self.core1_running;
         if self.timer0.has_irq_enabled() {
             let ints = self.timer0.read(self.current_tick, 0x48);
             for i in 0..4u8 {
-                if ints & (1 << i) != 0 && !self.nvic0.is_active(i) {
-                    self.nvic0.set_pending(i);
+                if ints & (1 << i) != 0 {
+                    if !self.nvic0.is_active(i) {
+                        self.nvic0.set_pending(i);
+                    }
+                    if core1_running && !self.nvic1.is_active(i) {
+                        self.nvic1.set_pending(i);
+                    }
                 }
             }
         }
@@ -330,43 +527,113 @@ impl Rp2350System {
             let ints = self.timer1.read(self.current_tick, 0x48);
             for i in 0..4u8 {
                 let irq = 4 + i;
-                if ints & (1 << i) != 0 && !self.nvic0.is_active(irq) {
-                    self.nvic0.set_pending(irq);
+                if ints & (1 << i) != 0 {
+                    if !self.nvic0.is_active(irq) {
+                        self.nvic0.set_pending(irq);
+                    }
+                    if core1_running && !self.nvic1.is_active(irq) {
+                        self.nvic1.set_pending(irq);
+                    }
                 }
             }
         }
     }
 
-    /// Arbitrate pending IRQs on core0; if one can preempt, take exception entry.
-    /// Exception entry's bus accesses (8-word frame push + vector fetch) target
-    /// the memory regions only, so a `SimpleBusOnly` view is sufficient and
-    /// avoids the double-borrow against `self.nvic0`/`self.scs0`.
-    fn check_pending_irqs_core0(&mut self) {
-        let CpuCore::Arm(state) = &mut self.core0 else {
+    /// SIO inter-core FIFO → NVIC routing. Level-sensitive on VLD:
+    /// "core N's own RX has data" pends SIO_IRQ_FIFO on core N's NVIC.
+    /// Cleared automatically once core N drains its RX FIFO (VLD drops).
+    fn settle_sio_fifo_irqs(&mut self) {
+        if self.sio.fifo.has_rx(0) && !self.nvic0.is_active(SIO_IRQ_FIFO) {
+            self.nvic0.set_pending(SIO_IRQ_FIFO);
+        } else if !self.sio.fifo.has_rx(0) && !self.nvic0.is_active(SIO_IRQ_FIFO) {
+            // Level-sensitive: drop pending when source drops, but never
+            // touch the *active* bit (the handler is in flight).
+            self.nvic0.clear_pending(SIO_IRQ_FIFO);
+        }
+        if self.core1_running {
+            if self.sio.fifo.has_rx(1) && !self.nvic1.is_active(SIO_IRQ_FIFO) {
+                self.nvic1.set_pending(SIO_IRQ_FIFO);
+            } else if !self.sio.fifo.has_rx(1) && !self.nvic1.is_active(SIO_IRQ_FIFO) {
+                self.nvic1.clear_pending(SIO_IRQ_FIFO);
+            }
+        }
+    }
+
+    /// Process the side effect of one FIFO write: either feed the boot
+    /// protocol (until core1 is launched) or signal the target core's
+    /// event register so a WFE-sleeping receiver wakes up.
+    fn handle_fifo_event(&mut self, source_core: u32, target_core: u32) {
+        // Boot protocol: only intercept core0 → core1 writes while core1
+        // is still dormant. Once core1 is running, the message goes
+        // straight through to firmware.
+        if source_core == 0 && target_core == 1 && !self.core1_running {
+            if let Some(value) = self.sio.fifo.pop_back_rx(1) {
+                match self.boot_protocol.process(value) {
+                    BootAction::Echo(echo) => {
+                        // ROM echo lands on core0's RX FIFO and signals
+                        // an event so SDK-style `multicore_fifo_pop_blocking`
+                        // (which spins on WFE) makes forward progress.
+                        self.sio.fifo.push_rx(0, echo);
+                        self.signal_event(0);
+                    }
+                    BootAction::Launch { entry, sp, vtor } => {
+                        self.launch_core1(entry, sp, vtor);
+                        self.signal_event(0);
+                    }
+                    BootAction::Reset => {
+                        // Protocol abort — drain core1's RX so a fresh
+                        // sequence can begin without garbage.
+                        self.sio.fifo.drain_rx(1);
+                    }
+                }
+            }
+            return;
+        }
+        // Normal inter-core FIFO traffic: wake the receiver from WFE.
+        self.signal_event(target_core);
+    }
+
+    /// Arbitrate pending IRQs on the given core; if one can preempt, take
+    /// exception entry.
+    ///
+    /// Exception entry's bus accesses (8-word frame push + vector fetch)
+    /// target memory regions only, so a `SimpleBusOnly` view is sufficient
+    /// and avoids the double-borrow against the per-core NVIC / SCS.
+    fn check_pending_irqs(&mut self, core_id: u32) {
+        let core = if core_id == 0 {
+            &mut self.core0
+        } else {
+            &mut self.core1
+        };
+        let CpuCore::Arm(state) = core else {
             return;
         };
-        let current_priority = self.nvic0.execution_priority();
+        let (nvic, scs, active) = if core_id == 0 {
+            (&mut self.nvic0, &self.scs0, &mut self.active_exceptions0)
+        } else {
+            (&mut self.nvic1, &self.scs1, &mut self.active_exceptions1)
+        };
+        let current_priority = nvic.execution_priority();
         let primask = state.primask;
-        let Some((irq, _prio)) = self.nvic0.highest_pending_irq(primask, current_priority) else {
+        let Some((irq, _prio)) = nvic.highest_pending_irq(primask, current_priority) else {
             return;
         };
         let mut bus_for_entry = SimpleBusOnly { bus: &mut self.bus };
-        let result = crate::cpu::exception::exception_entry(
-            state,
-            &mut bus_for_entry,
-            &(),
-            &mut self.nvic0,
-            &self.scs0,
-            irq,
-        );
+        let result =
+            crate::cpu::exception::exception_entry(state, &mut bus_for_entry, &(), nvic, scs, irq);
         match result {
             Ok(()) => {
-                self.active_exceptions0
-                    .push(crate::cpu::exception::irq_to_exception_number(irq));
+                active.push(crate::cpu::exception::irq_to_exception_number(irq));
+                // Taking the exception also wakes the core from WFE
+                // (architectural behaviour: pending IRQs above current
+                // priority are wake events independent of PRIMASK).
+                self.wfe_sleeping[core_id as usize] = false;
             }
             Err(e) => {
                 self.halted = true;
-                self.halt_reason = Some(format!("exception_entry bus error: {e:?} IRQ={irq}"));
+                self.halt_reason = Some(format!(
+                    "core{core_id} exception_entry bus error: {e:?} IRQ={irq}"
+                ));
             }
         }
     }
@@ -595,6 +862,10 @@ struct SystemBus<'a> {
     tick: Tick,
     core_id: u32,
     gpio_dirty: &'a mut bool,
+    /// Optional inter-core FIFO push event: `Some(target_core)` when this
+    /// step pushed to SIO_WR successfully. Consumed by step_core to fan
+    /// out the side effect (boot protocol drive or receiver wake-up).
+    fifo_event: &'a mut Option<u32>,
 }
 
 impl<'a> SystemBus<'a> {
@@ -644,6 +915,9 @@ impl<'a> SystemBus<'a> {
             MmioRegion::Sio { offset } => {
                 match self.sio.write(self.core_id, offset, value) {
                     SioWriteEffect::GpioDirty => *self.gpio_dirty = true,
+                    SioWriteEffect::FifoEvent { target_core } => {
+                        *self.fifo_event = Some(target_core);
+                    }
                     SioWriteEffect::None => {}
                 }
                 true
@@ -890,6 +1164,7 @@ mod tests {
     fn cpacr_read_write_round_trip_via_system_bus() {
         let mut sys = Rp2350System::new();
         let mut gpio_dirty = false;
+        let mut fifo_event = None;
         let mut sys_bus = SystemBus {
             bus: &mut sys.bus,
             sio: &mut sys.sio,
@@ -904,6 +1179,7 @@ mod tests {
             tick: sys.current_tick,
             core_id: 0,
             gpio_dirty: &mut gpio_dirty,
+            fifo_event: &mut fifo_event,
         };
         // Reads must return 0 and never raise BusError::Unmapped.
         assert_eq!(sys_bus.read32(&(), 0xE000_ED88).unwrap(), 0);
@@ -1053,6 +1329,7 @@ mod tests {
     fn system_bus_routes_timer0_reads_and_writes() {
         let mut sys = Rp2350System::new();
         let mut dirty = false;
+        let mut fifo_event = None;
         let mut sb = SystemBus {
             bus: &mut sys.bus,
             sio: &mut sys.sio,
@@ -1067,6 +1344,7 @@ mod tests {
             tick: Tick(0),
             core_id: 0,
             gpio_dirty: &mut dirty,
+            fifo_event: &mut fifo_event,
         };
         // Write ALARM0 at TIMER0 base + 0x10, then read it back through INTE/ARMED.
         sb.write32(&(), 0x400b_0010, 1234).unwrap();

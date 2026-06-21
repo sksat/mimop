@@ -5,6 +5,7 @@
 
 pub mod cpu;
 pub mod isa_spec;
+pub mod multicore;
 pub mod nvic;
 pub mod scs;
 pub mod sio;

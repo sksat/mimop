@@ -1,8 +1,8 @@
-//! RP2350 SIO (single-cycle IO) — Phase R-2 vertical slice.
+//! RP2350 SIO (single-cycle IO) — Phase R-2 vertical slice + multicore MVP.
 //!
-//! Implements CPUID and the GPIO lo/hi banks. The RP2350 register layout
-//! interleaves lo/hi pairs (datasheet §3.1.11), so the SET/CLR/XOR
-//! offsets differ from RP2040:
+//! Implements CPUID, the GPIO lo/hi banks, and the inter-core FIFO. The
+//! RP2350 register layout interleaves lo/hi pairs (datasheet §3.1.11), so
+//! the SET/CLR/XOR offsets differ from RP2040:
 //!
 //! | offset | lo register   | offset | hi register      |
 //! |--------|---------------|--------|------------------|
@@ -17,11 +17,154 @@
 //! | 0x040  | GPIO_OE_CLR   | 0x044  | GPIO_HI_OE_CLR   |
 //! | 0x048  | GPIO_OE_XOR   | 0x04C  | GPIO_HI_OE_XOR   |
 //!
-//! The hi bank windows GPIO32-47 plus the QSPI/USB pins. Inter-core FIFO,
-//! spinlocks, doorbells and TMDS arrive with multicore support (the M33
-//! has hardware divide, so RP2040's SIO divider has no RP2350 counterpart).
+//! Inter-core FIFO (datasheet §3.1.4) lives in this same window:
+//!
+//! | offset | register   | semantics                                        |
+//! |--------|------------|--------------------------------------------------|
+//! | 0x050  | FIFO_ST    | bit0=VLD (own RX !empty), bit1=RDY (tx !full),   |
+//! |        |            | bit2=WOF (sticky overflow), bit3=ROE (sticky     |
+//! |        |            | read-empty). Writes are W1C against WOF/ROE.     |
+//! | 0x054  | FIFO_WR    | write: push to *other* core's RX FIFO (4-deep). |
+//! |        |            | Sets WOF if full.                                |
+//! | 0x058  | FIFO_RD    | read: pop from *own* RX FIFO. Returns 0 and     |
+//! |        |            | sets ROE on empty.                               |
+//!
+//! Spinlocks (SPINLOCK0-31), doorbells, TMDS, integer divider, and the
+//! interpolators (interp0/1) are not yet implemented — see knownLimitations
+//! in the multicore MVP work. The Cortex-M33 has hardware divide, so
+//! RP2040's SIO divider has no RP2350 counterpart at all.
 
 use essiun_rp_common::gpio::GpioState;
+
+/// Capacity of each inter-core FIFO direction. The hardware spec (and the
+/// RP2040 sibling implementation) both fix this at 4 words.
+pub const FIFO_CAPACITY: usize = 4;
+
+/// SIO FIFO IRQ number on each core's NVIC (RP2350 datasheet §3.1.4).
+/// Setting the IRQ is symmetric: when core0 pushes to FIFO_WR, the value
+/// lands in core1's RX FIFO and pends IRQ `SIO_IRQ_FIFO` on core1's NVIC
+/// (and vice versa). On RP2350 the line is `SIO_IRQ_FIFO = 25`.
+pub const SIO_IRQ_FIFO: u8 = 25;
+
+/// Inter-core FIFO — one 4-deep VecDeque per direction plus per-core sticky
+/// WOF/ROE flags.
+///
+/// Convention (matches RP2040):
+/// - core 0 FIFO_WR → push onto `fifo_0to1` (core 1 reads)
+/// - core 1 FIFO_WR → push onto `fifo_1to0` (core 0 reads)
+/// - VLD (bit 0 of FIFO_ST) for core N: "core N's own RX is non-empty"
+/// - RDY (bit 1) for core N: "the FIFO core N writes into is not full"
+/// - WOF (bit 2): sticky per-core, set when core N pushes into a full FIFO
+/// - ROE (bit 3): sticky per-core, set when core N reads an empty FIFO
+#[derive(Debug, Clone, Default)]
+pub struct InterCoreFifo {
+    fifo_0to1: std::collections::VecDeque<u32>,
+    fifo_1to0: std::collections::VecDeque<u32>,
+    wof: [bool; 2],
+    roe: [bool; 2],
+}
+
+impl InterCoreFifo {
+    /// Compose FIFO_ST for `core_id` from the current FIFO state and the
+    /// per-core sticky WOF/ROE flags.
+    pub fn read_st(&self, core_id: u32) -> u32 {
+        let (rx, tx) = match core_id {
+            0 => (&self.fifo_1to0, &self.fifo_0to1),
+            _ => (&self.fifo_0to1, &self.fifo_1to0),
+        };
+        let vld = if !rx.is_empty() { 1 } else { 0 };
+        let rdy = if tx.len() < FIFO_CAPACITY { 2 } else { 0 };
+        let wof = if self.wof[core_id as usize] { 4 } else { 0 };
+        let roe = if self.roe[core_id as usize] { 8 } else { 0 };
+        vld | rdy | wof | roe
+    }
+
+    /// Non-destructive peek (used for debug reads).
+    pub fn peek_rd(&self, core_id: u32) -> Option<u32> {
+        match core_id {
+            0 => self.fifo_1to0.front().copied(),
+            _ => self.fifo_0to1.front().copied(),
+        }
+    }
+
+    /// Pop from `core_id`'s own RX FIFO. Returns 0 and latches ROE on empty.
+    pub fn read_rd(&mut self, core_id: u32) -> u32 {
+        let rx = match core_id {
+            0 => &mut self.fifo_1to0,
+            _ => &mut self.fifo_0to1,
+        };
+        match rx.pop_front() {
+            Some(v) => v,
+            None => {
+                self.roe[core_id as usize] = true;
+                0
+            }
+        }
+    }
+
+    /// Push `value` into the *other* core's RX FIFO. Returns `true` on
+    /// success, `false` on overflow (and latches WOF in that case).
+    pub fn write_wr(&mut self, core_id: u32, value: u32) -> bool {
+        let tx = match core_id {
+            0 => &mut self.fifo_0to1,
+            _ => &mut self.fifo_1to0,
+        };
+        if tx.len() >= FIFO_CAPACITY {
+            self.wof[core_id as usize] = true;
+            false
+        } else {
+            tx.push_back(value);
+            true
+        }
+    }
+
+    /// W1C against the sticky flags. Bit 2 clears WOF, bit 3 clears ROE.
+    /// VLD/RDY are derived from FIFO contents and are not touched by writes.
+    pub fn write_st(&mut self, core_id: u32, value: u32) {
+        if value & 4 != 0 {
+            self.wof[core_id as usize] = false;
+        }
+        if value & 8 != 0 {
+            self.roe[core_id as usize] = false;
+        }
+    }
+
+    /// Pop the most-recently-pushed value from `core_id`'s RX FIFO.
+    /// Used by the boot protocol so the system layer can intercept Core 0
+    /// writes intended for the (still-dormant) Core 1 ROM stub.
+    pub fn pop_back_rx(&mut self, core_id: u32) -> Option<u32> {
+        match core_id {
+            0 => self.fifo_1to0.pop_back(),
+            _ => self.fifo_0to1.pop_back(),
+        }
+    }
+
+    /// Push a value directly into `core_id`'s RX FIFO. Used by the boot
+    /// protocol to inject ROM echo responses.
+    pub fn push_rx(&mut self, core_id: u32, value: u32) {
+        match core_id {
+            0 => self.fifo_1to0.push_back(value),
+            _ => self.fifo_0to1.push_back(value),
+        }
+    }
+
+    /// Drain a single core's RX FIFO. Used by the boot protocol on Reset.
+    pub fn drain_rx(&mut self, core_id: u32) {
+        match core_id {
+            0 => self.fifo_1to0.clear(),
+            _ => self.fifo_0to1.clear(),
+        }
+    }
+
+    /// True iff `core_id`'s own RX FIFO has data — wires `SIO_IRQ_FIFO` on
+    /// that core's NVIC (level-sensitive on VLD).
+    pub fn has_rx(&self, core_id: u32) -> bool {
+        match core_id {
+            0 => !self.fifo_1to0.is_empty(),
+            _ => !self.fifo_0to1.is_empty(),
+        }
+    }
+}
 
 /// Side effect of an SIO register write that the system loop must act on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,15 +172,22 @@ pub enum SioWriteEffect {
     None,
     /// A GPIO out/oe register changed — re-resolve pin state.
     GpioDirty,
+    /// A successful FIFO push: the *target* core should latch its
+    /// SIO_IRQ_FIFO line and (for SDK code) wake from WFE.
+    FifoEvent {
+        target_core: u32,
+    },
 }
 
-/// RP2350 SIO block (Phase R-2 subset).
+/// RP2350 SIO block (R-2 subset + multicore MVP).
 #[derive(Debug, Default)]
 pub struct Sio {
     /// GPIO0-31.
     pub gpio: GpioState,
     /// GPIO32-47 + QSPI/USB pins (hi bank window).
     pub gpio_hi: GpioState,
+    /// Inter-core 4-deep FIFOs (both directions) — see [`InterCoreFifo`].
+    pub fifo: InterCoreFifo,
 }
 
 impl Sio {
@@ -45,8 +195,9 @@ impl Sio {
         Self::default()
     }
 
-    /// Read an SIO register. Reads have no side effects in the R-2 subset.
-    pub fn read(&self, core_id: u32, offset: u32) -> u32 {
+    /// Read an SIO register. FIFO_RD pops the local RX FIFO (side-effecting);
+    /// every other read in the R-2 subset is pure.
+    pub fn read(&mut self, core_id: u32, offset: u32) -> u32 {
         match offset {
             0x000 => core_id,           // CPUID
             0x004 => self.gpio.input(), // GPIO_IN
@@ -55,12 +206,32 @@ impl Sio {
             0x014 => self.gpio_hi.out(),
             0x030 => self.gpio.oe(), // GPIO_OE
             0x034 => self.gpio_hi.oe(),
+            0x050 => self.fifo.read_st(core_id),
+            0x058 => self.fifo.read_rd(core_id),
             _ => 0,
         }
     }
 
-    /// Write an SIO register.
-    pub fn write(&mut self, _core_id: u32, offset: u32, value: u32) -> SioWriteEffect {
+    /// Non-destructive debug read — never pops the FIFO or latches sticky
+    /// flags. Mirrors `peek_rd` for FIFO_RD.
+    pub fn debug_read(&self, core_id: u32, offset: u32) -> u32 {
+        match offset {
+            0x000 => core_id,
+            0x004 => self.gpio.input(),
+            0x008 => self.gpio_hi.input(),
+            0x010 => self.gpio.out(),
+            0x014 => self.gpio_hi.out(),
+            0x030 => self.gpio.oe(),
+            0x034 => self.gpio_hi.oe(),
+            0x050 => self.fifo.read_st(core_id),
+            0x058 => self.fifo.peek_rd(core_id).unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    /// Write an SIO register. Returns the side effect the system loop must
+    /// act on (GPIO re-resolve or inter-core FIFO event).
+    pub fn write(&mut self, core_id: u32, offset: u32, value: u32) -> SioWriteEffect {
         match offset {
             0x010 => self.gpio.set_out(value),
             0x014 => self.gpio_hi.set_out(value),
@@ -78,6 +249,20 @@ impl Sio {
             0x044 => self.gpio_hi.clr_oe_bits(value),
             0x048 => self.gpio.xor_oe_bits(value),
             0x04C => self.gpio_hi.xor_oe_bits(value),
+            0x050 => {
+                self.fifo.write_st(core_id, value);
+                return SioWriteEffect::None;
+            }
+            0x054 => {
+                let target = if core_id == 0 { 1 } else { 0 };
+                return if self.fifo.write_wr(core_id, value) {
+                    SioWriteEffect::FifoEvent {
+                        target_core: target,
+                    }
+                } else {
+                    SioWriteEffect::None
+                };
+            }
             _ => return SioWriteEffect::None,
         }
         SioWriteEffect::GpioDirty
@@ -90,7 +275,7 @@ mod tests {
 
     #[test]
     fn cpuid_returns_core_id() {
-        let sio = Sio::new();
+        let mut sio = Sio::new();
         assert_eq!(sio.read(0, 0x000), 0);
         assert_eq!(sio.read(1, 0x000), 1);
     }
@@ -126,5 +311,96 @@ mod tests {
         sio.write(0, 0x01C, 1); // GPIO_HI_OUT_SET bit0 (= GPIO32)
         assert_eq!(sio.read(0, 0x014), 1);
         assert_eq!(sio.read(0, 0x010), 0, "lo bank untouched");
+    }
+
+    // ---- Inter-core FIFO -----------------------------------------------
+
+    #[test]
+    fn fifo_push_pop_core0_to_core1() {
+        let mut sio = Sio::new();
+        let eff = sio.write(0, 0x054, 0xDEAD_BEEF);
+        assert_eq!(eff, SioWriteEffect::FifoEvent { target_core: 1 });
+        // Core 1 sees VLD set, core 0 does not.
+        assert_eq!(sio.read(1, 0x050) & 1, 1, "core1 VLD");
+        assert_eq!(sio.read(0, 0x050) & 1, 0, "core0 VLD");
+        // Core 1 pops it.
+        assert_eq!(sio.read(1, 0x058), 0xDEAD_BEEF);
+        assert_eq!(sio.read(1, 0x050) & 1, 0, "VLD clears after pop");
+    }
+
+    #[test]
+    fn fifo_push_pop_core1_to_core0() {
+        let mut sio = Sio::new();
+        let eff = sio.write(1, 0x054, 0x1234);
+        assert_eq!(eff, SioWriteEffect::FifoEvent { target_core: 0 });
+        assert_eq!(sio.read(0, 0x050) & 1, 1);
+        assert_eq!(sio.read(0, 0x058), 0x1234);
+    }
+
+    #[test]
+    fn fifo_capacity_four_then_wof() {
+        let mut sio = Sio::new();
+        for i in 0..4 {
+            assert!(matches!(
+                sio.write(0, 0x054, i),
+                SioWriteEffect::FifoEvent { .. }
+            ));
+        }
+        // 5th push overflows — no event, WOF latched on the *writer*.
+        assert_eq!(sio.write(0, 0x054, 99), SioWriteEffect::None);
+        assert_eq!(sio.read(0, 0x050) & 4, 4, "core0 WOF latched");
+        // Drain on the receive side and verify ordering is preserved.
+        for expected in 0..4u32 {
+            assert_eq!(sio.read(1, 0x058), expected);
+        }
+        // W1C clears WOF.
+        sio.write(0, 0x050, 4);
+        assert_eq!(sio.read(0, 0x050) & 4, 0);
+    }
+
+    #[test]
+    fn fifo_underflow_sets_roe_w1c_clears() {
+        let mut sio = Sio::new();
+        assert_eq!(sio.read(0, 0x058), 0, "empty read returns 0");
+        assert_eq!(sio.read(0, 0x050) & 8, 8, "ROE latched");
+        sio.write(0, 0x050, 8);
+        assert_eq!(sio.read(0, 0x050) & 8, 0);
+    }
+
+    #[test]
+    fn fifo_st_rdy_reflects_tx_capacity() {
+        let mut sio = Sio::new();
+        // Empty: both RDY bits set.
+        assert_eq!(sio.read(0, 0x050) & 2, 2);
+        assert_eq!(sio.read(1, 0x050) & 2, 2);
+        // Fill the 0→1 direction: core0 RDY drops, core1 RDY stays high.
+        for _ in 0..FIFO_CAPACITY {
+            sio.write(0, 0x054, 0);
+        }
+        assert_eq!(sio.read(0, 0x050) & 2, 0, "core0 RDY clears at full");
+        assert_eq!(sio.read(1, 0x050) & 2, 2, "core1 RDY untouched");
+    }
+
+    #[test]
+    fn debug_read_does_not_pop_fifo() {
+        let mut sio = Sio::new();
+        sio.write(0, 0x054, 0xABCD);
+        assert_eq!(sio.debug_read(1, 0x058), 0xABCD);
+        assert_eq!(sio.debug_read(1, 0x058), 0xABCD, "still there");
+        // Real read pops.
+        assert_eq!(sio.read(1, 0x058), 0xABCD);
+        assert!(!sio.fifo.has_rx(1));
+    }
+
+    #[test]
+    fn fifo_helpers_boot_protocol_path() {
+        // pop_back_rx + push_rx are the primitives the boot protocol uses.
+        let mut sio = Sio::new();
+        sio.write(0, 0x054, 0x5A5A);
+        assert!(sio.fifo.has_rx(1));
+        assert_eq!(sio.fifo.pop_back_rx(1), Some(0x5A5A));
+        assert!(!sio.fifo.has_rx(1));
+        sio.fifo.push_rx(0, 0xCAFE);
+        assert_eq!(sio.read(0, 0x058), 0xCAFE);
     }
 }
