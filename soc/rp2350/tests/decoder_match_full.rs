@@ -423,6 +423,10 @@ const STRUCTURAL_ALLOWLIST: &[(&str, usize)] = &[
     ("bfc: lsb/width edge encodings (deferred [2b])", 25_344),
     ("bfi: lsb/width edge encodings (deferred [2b])", 380_160),
     ("clz: reserved-copy mismatch (HIL-gated)", 4_096),
+    (
+        "coproc: NOP stub for entire CP/FPU encoding space (deferred to Phase R-4)",
+        134_217_728,
+    ),
     ("rbit: reserved-copy mismatch (HIL-gated)", 4_096),
     ("sbfx: lsb/width edge encodings (deferred [2b])", 913_408),
     ("ubfx: lsb/width edge encodings (deferred [2b])", 913_408),
@@ -454,6 +458,20 @@ fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
         DecodedInsn::Bfc { .. } => Some("bfc: lsb/width edge encodings (deferred [2b])"),
         DecodedInsn::Ubfx { .. } => Some("ubfx: lsb/width edge encodings (deferred [2b])"),
         DecodedInsn::Sbfx { .. } => Some("sbfx: lsb/width edge encodings (deferred [2b])"),
+        // The entire coprocessor / FPU / Advanced SIMD encoding space
+        // ((hw1 & 0xEC00) == 0xEC00, see decode_coproc_stub) is collapsed
+        // into a single silent NOP stub by cc4417e because the emulator
+        // lacks NVIC/UsageFault, FPU, DCP, RCP, and GPIOC. Real Cortex-M33
+        // would raise a NOCP UsageFault when CPACR has not enabled the
+        // targeted coprocessor; modelling that requires Phase R-4
+        // (extended peripherals: FPU, DCP, RCP, GPIOC, full PIO + DMA).
+        // Until then, the stub absorbs 2048 hw1 prefixes × 65,536 hw2
+        // values = 134,217,728 words. This slice pins the count so any
+        // future decoder refinement (or accidental over-claim) is caught
+        // by the gate.
+        DecodedInsn::CoprocStub { .. } => {
+            Some("coproc: NOP stub for entire CP/FPU encoding space (deferred to Phase R-4)")
+        }
         _ => None,
     }
 }

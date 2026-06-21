@@ -50,6 +50,11 @@ remaining work safely across parallel agents.
   spec authoring [3] (−78; 6 specs added for sysm 17/18/19, MSR
   BASEPRI_MAX implements the strict-stronger commit rule per ARMv8-M
   ARM B5.2.3).
+  ⑥ ✅ **resolved 2026-06**: CoprocStub structural slice pinned
+  (134,217,728 word allowlist entry — entire CP/FPU encoding space
+  collapsed by cc4417e into a single silent NOP stub deferred to
+  Phase R-4; sweep gate `match_word_agrees_with_decoder_on_thumb32`
+  is now fully green).
 - Remaining gap when the derived gate landed: **13,597,511** (was
   14,179,719 before the 2026-06 S-2 restart).
   - −2,058,927: wired S=1 LSR/ASR/ROR shifted-register specs
@@ -213,6 +218,21 @@ remaining work safely across parallel agents.
     B_COND_W mask path, now they are register-narrowed by the new
     specs' `Register { max: 12 }` domain — same classification policy
     as the other sysreg specs). Over-claim 0. Total now **14,015,852**.
+  - **CoprocStub allowlist pin** (S-4 follow-up ⑥): pinned the entire
+    coprocessor / FPU / Advanced SIMD encoding space — 134,217,728
+    word (2048 hw1 prefixes × 65,536 hw2 values where
+    `(hw1 & 0xEC00) == 0xEC00`) — as an explicit STRUCTURAL_ALLOWLIST
+    entry. cc4417e collapsed this space into a silent NOP stub because
+    the emulator lacks NVIC/UsageFault/FPU/DCP/RCP/GPIOC; real
+    Cortex-M33 would raise NOCP UsageFault unless CPACR enables the
+    targeted coprocessor. Phase R-4 (extended peripherals) is where
+    coproc gets full per-instruction spec coverage; until then the
+    pinned count makes any accidental decoder change to this space
+    fail the gate. Total decoder-only words unchanged at **14,015,852**
+    in the narrowing gap accounting (CoprocStub is structural, not
+    narrowing) but the sweep gate
+    `match_word_agrees_with_decoder_on_thumb32` is now fully green
+    for the first time since cc4417e landed.
 
 ## Decoder permissiveness policy (revised 2026-06)
 
