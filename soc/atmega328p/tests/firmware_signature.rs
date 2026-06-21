@@ -271,3 +271,24 @@ fn fixture_bset_bclr_roundtrip() {
 fn fixture_adiw_sbiw_roundtrip() {
     run_fixture("adiw_sbiw_roundtrip");
 }
+
+/// Replaces `cpu_pbt::displacement_sequences::std_ldd_y_roundtrip`.
+/// The firmware sets Y = 0x0200, writes four distinct bytes via
+/// STD Y+q at q ∈ {0, 1, 31, 63} (boundary points of the 6-bit
+/// split-encoded displacement field), reads them back via LDD Y+q,
+/// and asserts that Y is unchanged. Verifies STD/LDD round-trip
+/// composition through SRAM and Y-invariance across displacement ops.
+#[test]
+fn fixture_std_ldd_y_roundtrip() {
+    run_fixture("std_ldd_y_roundtrip");
+}
+
+/// Replaces `cpu_pbt::displacement_sequences::std_ldd_z_roundtrip`.
+/// Same composition pattern as the Y variant but exercising the
+/// Z-pointer encoding path (STD/LDD have a dedicated opcode bit
+/// selecting Y vs Z). Y is intentionally not initialised so a
+/// pointer-select decoding bug cannot silently pass.
+#[test]
+fn fixture_std_ldd_z_roundtrip() {
+    run_fixture("std_ldd_z_roundtrip");
+}

@@ -1,0 +1,61 @@
+# Phase S-5 (b) AVR firmware fixture: std_ldd_z_roundtrip.
+#
+# Replaces `cpu_pbt::displacement_sequences::std_ldd_z_roundtrip`. The
+# firmware (tests/firmware/std_ldd_z_roundtrip.S) initialises SP to
+# 0x08FF, sets Z = 0x0300, then writes four distinct bytes via STD Z+q
+# at q ∈ {0, 1, 31, 63} (representative 6-bit displacement boundaries)
+# and reads them back via LDD Z+q into r10..r13. The caller spins in
+# `end: rjmp end` afterwards.
+#
+# What this composition verifies that single-instruction specs do not:
+#   * Round-trip integrity: STD Z+q stores a byte to SRAM, and LDD Z+q
+#     reads back the same byte (no offset miscalculation on either side).
+#   * Z unchanged: neither STD nor LDD displacement variants mutate Z,
+#     across the full 6-bit `q` range.
+#   * Pointer-select distinct from Y: the opcode bit selecting Y vs Z is
+#     decoded correctly even when Y is not initialised by this firmware.
+firmware = "std_ldd_z_roundtrip"
+board = "arduino-uno"
+# Init (SP+Z+4 ldi) = 8, STD x4 = 4, LDD x4 = 4, then rjmp end loop.
+# Allow extra steps so the post-`end` rjmp settles deterministically.
+run_steps = 30
+
+[[assertion]]
+name = "LDD Z+0 read back STD value"
+expr = "r10 == 0xA1"
+
+[[assertion]]
+name = "LDD Z+1 read back STD value"
+expr = "r11 == 0xB2"
+
+[[assertion]]
+name = "LDD Z+31 read back STD value (low-nibble saturated q)"
+expr = "r12 == 0xC3"
+
+[[assertion]]
+name = "LDD Z+63 read back STD value (max 6-bit q)"
+expr = "r13 == 0xD4"
+
+[[assertion]]
+name = "ZL (r30) unchanged by STD/LDD displacement ops"
+expr = "r30 == 0x00"
+
+[[assertion]]
+name = "ZH (r31) unchanged by STD/LDD displacement ops"
+expr = "r31 == 0x03"
+
+[[assertion]]
+name = "SRAM[Z+0] holds the STD-written byte"
+expr = "memory_u8[0x0300] == 0xA1"
+
+[[assertion]]
+name = "SRAM[Z+1] holds the STD-written byte"
+expr = "memory_u8[0x0301] == 0xB2"
+
+[[assertion]]
+name = "SRAM[Z+31] holds the STD-written byte"
+expr = "memory_u8[0x031F] == 0xC3"
+
+[[assertion]]
+name = "SRAM[Z+63] holds the STD-written byte"
+expr = "memory_u8[0x033F] == 0xD4"
