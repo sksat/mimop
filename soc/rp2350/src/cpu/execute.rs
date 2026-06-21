@@ -99,7 +99,7 @@ fn read_special_reg(state: &CpuState, sysm: u8) -> u32 {
         let x = state.xpsr();
         x & ((1 << 24) | (0x3 << 25) | (0x3F << 10))
     };
-    let ipsr_bits = 0; // exception number not tracked until Step 12
+    let ipsr_bits = (state.exception_number as u32) & 0x1FF;
 
     match sysm {
         0 => apsr_bits,                         // APSR
@@ -873,8 +873,15 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
 
         DecodedInsn::Bx { rm } => {
             let addr = state.read_reg(rm);
-            // TODO: handle EXC_RETURN sentinel values (0xFFFFFFxx) in Step 12.
-            state.pc = addr & !1;
+            // EXC_RETURN sentinel: leave the upper bits intact so the
+            // system loop (`Rp2350System::step_one`) recognises it and
+            // performs exception return. Only strip the Thumb bit for
+            // ordinary branch targets.
+            state.pc = if crate::cpu::exception::is_exc_return(addr) {
+                addr
+            } else {
+                addr & !1
+            };
             Ok(false)
         }
 

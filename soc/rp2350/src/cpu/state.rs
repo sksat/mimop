@@ -85,6 +85,10 @@ pub struct Registers {
     pub control: u8,     // bit 0: nPRIV, bit 1: SPSEL, bit 2: FPCA, bit 3: SFPA
     pub mode: ExecMode,
     pub it_state: u8, // ITSTATE from EPSR (bits 26:25, 15:10)
+    /// IPSR exception number (ARMv8-M xPSR[8:0]). 0 = Thread mode.
+    /// Updated on exception entry/return so MRS / xPSR readers see the
+    /// running exception number without depending on an out-of-band hook.
+    pub exception_number: u16,
 }
 
 impl Default for Registers {
@@ -102,6 +106,7 @@ impl Default for Registers {
             control: 0,
             mode: ExecMode::Thread,
             it_state: 0,
+            exception_number: 0,
         }
     }
 }
@@ -175,6 +180,7 @@ impl Registers {
         let it = self.it_state as u32;
         v |= (it & 0x03) << 25; // ITSTATE[1:0] → bits 26:25
         v |= ((it >> 2) & 0x3F) << 10; // ITSTATE[7:2] → bits 15:10
+        v |= (self.exception_number as u32) & 0x1FF; // IPSR[8:0]
         v
     }
 
@@ -185,6 +191,9 @@ impl Registers {
         let it_lo = (xpsr >> 25) & 0x03;
         let it_hi = (xpsr >> 10) & 0x3F;
         self.it_state = ((it_hi << 2) | it_lo) as u8;
+        // Unpack IPSR — restored from stack frame so nested-return preserves
+        // the outer exception number.
+        self.exception_number = (xpsr & 0x1FF) as u16;
     }
 }
 

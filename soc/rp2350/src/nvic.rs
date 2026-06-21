@@ -1,0 +1,509 @@
+//! Nested Vectored Interrupt Controller for the RP2350 Cortex-M33.
+//!
+//! ARMv8-M Mainline (no Security Extensions) NVIC MVP — see DESIGN.md §6.1
+//! and §10.9. Compared to the RP2040 Cortex-M0+ NVIC this:
+//!
+//! - Tracks 52 external IRQs (RP2350 datasheet §3.2.2), split across the
+//!   two `ISER0/ISER1` (and matching `ICER`/`ISPR`/`ICPR`/`IABR`) bitmasks
+//!   plus `IPR0..IPR12` priority words (4 IRQs per word, byte-packed).
+//! - Implements 4 priority bits per IRQ (16 levels); the lower 4 bits of
+//!   each IPR byte are RES0 (write-ignored, read-zero) on RP2350.
+//! - Mirrors the M0+ "lower number wins" tie-break and the
+//!   PRIMASK/`execution_priority` semantics that are shared between
+//!   ARMv6-M and ARMv8-M (BASEPRI / FAULTMASK are scoped out — see
+//!   the MVP scope notes in DESIGN.md §10.9 / `KNOWN LIMITATIONS`).
+//!
+//! PRIMASK lives on `CpuState` (matching the RP2040 layout). Only
+//! external IRQ exception entry/return is wired up here; system
+//! exceptions (NMI / HardFault / PendSV / SysTick) are stubbed in
+//! [`crate::scs`].
+
+/// Number of external IRQs implemented on RP2350 (datasheet §3.2.2).
+pub const NUM_IRQS: usize = 52;
+
+/// Sentinel "no exception active" execution priority. Larger than any
+/// programmable IRQ priority so any actionable IRQ can preempt Thread mode.
+pub const THREAD_EXECUTION_PRIORITY: u16 = 256;
+
+/// Number of priority bits implemented in the upper nibble of each IPR
+/// byte. RP2350 implements 4 (16 priority levels).
+const PRIO_BITS: u8 = 4;
+const PRIO_BYTE_MASK: u8 = 0xF0; // upper 4 bits implemented, lower nibble RES0
+const PRIO_SHIFT: u8 = 8 - PRIO_BITS; // shift to extract level from raw byte
+
+const fn irq_word(irq: u8) -> usize {
+    (irq as usize) / 32
+}
+
+const fn irq_bit(irq: u8) -> u32 {
+    1u32 << ((irq as usize) % 32)
+}
+
+/// Mask off bits above the implemented IRQ count for a given 32-bit word.
+const fn word_mask(word: usize) -> u32 {
+    let low = word * 32;
+    if low >= NUM_IRQS {
+        0
+    } else {
+        let remaining = NUM_IRQS - low;
+        if remaining >= 32 {
+            u32::MAX
+        } else {
+            (1u32 << remaining) - 1
+        }
+    }
+}
+
+/// RP2350 NVIC state (MVP).
+#[derive(Debug, Clone)]
+pub struct Nvic {
+    enabled: [u32; 2],
+    pending: [u32; 2],
+    active: [u32; 2],
+    /// Per-IRQ raw byte (only the upper nibble is meaningful).
+    priority: [u8; NUM_IRQS],
+}
+
+impl Default for Nvic {
+    fn default() -> Self {
+        Self {
+            enabled: [0; 2],
+            pending: [0; 2],
+            active: [0; 2],
+            priority: [0; NUM_IRQS],
+        }
+    }
+}
+
+impl Nvic {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    // --- State accessors (snapshot / debug) ---
+
+    pub fn enabled_word(&self, idx: usize) -> u32 {
+        self.enabled.get(idx).copied().unwrap_or(0) & word_mask(idx)
+    }
+    pub fn pending_word(&self, idx: usize) -> u32 {
+        self.pending.get(idx).copied().unwrap_or(0) & word_mask(idx)
+    }
+    pub fn active_word(&self, idx: usize) -> u32 {
+        self.active.get(idx).copied().unwrap_or(0) & word_mask(idx)
+    }
+
+    // --- Programmatic API (used by peripherals + system) ---
+
+    /// Mark an IRQ pending. Out-of-range IRQs are silently ignored
+    /// (peripherals may compute IRQ numbers dynamically).
+    pub fn set_pending(&mut self, irq: u8) {
+        if (irq as usize) < NUM_IRQS {
+            self.pending[irq_word(irq)] |= irq_bit(irq);
+        }
+    }
+
+    pub fn clear_pending(&mut self, irq: u8) {
+        if (irq as usize) < NUM_IRQS {
+            self.pending[irq_word(irq)] &= !irq_bit(irq);
+        }
+    }
+
+    pub fn is_pending(&self, irq: u8) -> bool {
+        (irq as usize) < NUM_IRQS && self.pending[irq_word(irq)] & irq_bit(irq) != 0
+    }
+
+    pub fn set_active(&mut self, irq: u8) {
+        if (irq as usize) < NUM_IRQS {
+            self.active[irq_word(irq)] |= irq_bit(irq);
+        }
+    }
+
+    pub fn clear_active(&mut self, irq: u8) {
+        if (irq as usize) < NUM_IRQS {
+            self.active[irq_word(irq)] &= !irq_bit(irq);
+        }
+    }
+
+    pub fn is_active(&self, irq: u8) -> bool {
+        (irq as usize) < NUM_IRQS && self.active[irq_word(irq)] & irq_bit(irq) != 0
+    }
+
+    pub fn is_enabled(&self, irq: u8) -> bool {
+        (irq as usize) < NUM_IRQS && self.enabled[irq_word(irq)] & irq_bit(irq) != 0
+    }
+
+    /// Priority level (0..15, lower = higher priority).
+    pub fn irq_priority(&self, irq: u8) -> u8 {
+        if (irq as usize) < NUM_IRQS {
+            self.priority[irq as usize] >> PRIO_SHIFT
+        } else {
+            0xFF
+        }
+    }
+
+    /// Lowest numeric priority among active IRQs (= highest priority).
+    /// Returns [`THREAD_EXECUTION_PRIORITY`] when no IRQ is active.
+    ///
+    /// System exceptions (NMI/HardFault/...) are not modelled in the MVP,
+    /// so this only covers external IRQs.
+    pub fn execution_priority(&self) -> u16 {
+        let mut min_prio: u16 = THREAD_EXECUTION_PRIORITY;
+        let mut any = false;
+        for word_idx in 0..2 {
+            let mut active = self.active[word_idx] & word_mask(word_idx);
+            while active != 0 {
+                let lane = active.trailing_zeros() as u8;
+                let irq = (word_idx as u8) * 32 + lane;
+                let prio = self.irq_priority(irq) as u16;
+                if prio < min_prio {
+                    min_prio = prio;
+                }
+                any = true;
+                active &= !(1u32 << lane);
+            }
+        }
+        if any {
+            min_prio
+        } else {
+            THREAD_EXECUTION_PRIORITY
+        }
+    }
+
+    /// Used by WFE wake (ARMv8-M B3.10): wake on any pending+enabled IRQ
+    /// of higher priority than `current_priority`, even when PRIMASK
+    /// would otherwise block dispatch.
+    pub fn has_actionable_irq(&self, current_priority: u16) -> bool {
+        self.highest_pending_irq(false, current_priority).is_some()
+    }
+
+    /// Find the highest-priority pending & enabled IRQ that can preempt
+    /// at the given execution priority. Returns `Some((irq, prio_level))`.
+    pub fn highest_pending_irq(&self, primask: bool, current_priority: u16) -> Option<(u8, u8)> {
+        if primask {
+            return None;
+        }
+        let mut best: Option<(u8, u8)> = None;
+        for word_idx in 0..2 {
+            let actionable =
+                (self.pending[word_idx] & self.enabled[word_idx] & !self.active[word_idx])
+                    & word_mask(word_idx);
+            if actionable == 0 {
+                continue;
+            }
+            let mut bits = actionable;
+            while bits != 0 {
+                let lane = bits.trailing_zeros() as u8;
+                let irq = (word_idx as u8) * 32 + lane;
+                let prio = self.irq_priority(irq);
+                if (prio as u16) < current_priority {
+                    match best {
+                        None => best = Some((irq, prio)),
+                        Some((best_irq, best_prio)) => {
+                            // Strictly lower priority value wins; on tie,
+                            // lower IRQ number wins (we iterate ascending,
+                            // so only update when strictly better).
+                            if prio < best_prio || (prio == best_prio && irq < best_irq) {
+                                best = Some((irq, prio));
+                            }
+                        }
+                    }
+                }
+                bits &= !(1u32 << lane);
+            }
+        }
+        best
+    }
+
+    // --- Address-decoded register access (PPB) ---
+
+    /// Read an NVIC register at offset within the SCS window
+    /// (`address - 0xE000E000`). Returns `Some(value)` if recognised.
+    pub fn read_reg(&self, offset: u32) -> Option<u32> {
+        match offset {
+            // ISER0/ISER1  @ 0x100/0x104, ICER reads as enabled
+            0x100 => Some(self.enabled_word(0)),
+            0x104 => Some(self.enabled_word(1)),
+            0x180 => Some(self.enabled_word(0)),
+            0x184 => Some(self.enabled_word(1)),
+            // ISPR/ICPR: both read as pending
+            0x200 => Some(self.pending_word(0)),
+            0x204 => Some(self.pending_word(1)),
+            0x280 => Some(self.pending_word(0)),
+            0x284 => Some(self.pending_word(1)),
+            // IABR (read-only): currently active IRQs
+            0x300 => Some(self.active_word(0)),
+            0x304 => Some(self.active_word(1)),
+            // IPR0..IPR12 — 4 IRQs per word, byte 0 = lowest IRQ in word
+            off @ 0x400..=0x430 if (off & 3) == 0 => Some(self.read_ipr_word(off)),
+            _ => None,
+        }
+    }
+
+    /// Write an NVIC register. Returns `true` if the address was handled.
+    pub fn write_reg(&mut self, offset: u32, value: u32) -> bool {
+        match offset {
+            0x100 => {
+                self.enabled[0] |= value & word_mask(0);
+                true
+            }
+            0x104 => {
+                self.enabled[1] |= value & word_mask(1);
+                true
+            }
+            0x180 => {
+                self.enabled[0] &= !(value & word_mask(0));
+                true
+            }
+            0x184 => {
+                self.enabled[1] &= !(value & word_mask(1));
+                true
+            }
+            0x200 => {
+                self.pending[0] |= value & word_mask(0);
+                true
+            }
+            0x204 => {
+                self.pending[1] |= value & word_mask(1);
+                true
+            }
+            0x280 => {
+                self.pending[0] &= !(value & word_mask(0));
+                true
+            }
+            0x284 => {
+                self.pending[1] &= !(value & word_mask(1));
+                true
+            }
+            // IABR is read-only; silently accept writes (matches Cortex-M behavior).
+            0x300 | 0x304 => true,
+            off @ 0x400..=0x430 if (off & 3) == 0 => {
+                self.write_ipr_word(off, value);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn read_ipr_word(&self, offset: u32) -> u32 {
+        let idx = ((offset - 0x400) / 4) as usize;
+        let base = idx * 4;
+        let mut val = 0u32;
+        for i in 0..4 {
+            let irq = base + i;
+            if irq < NUM_IRQS {
+                // Implemented bits live in the upper nibble of the byte.
+                val |= ((self.priority[irq] & PRIO_BYTE_MASK) as u32) << (i * 8);
+            }
+        }
+        val
+    }
+
+    fn write_ipr_word(&mut self, offset: u32, value: u32) {
+        let idx = ((offset - 0x400) / 4) as usize;
+        let base = idx * 4;
+        for i in 0..4 {
+            let irq = base + i;
+            if irq < NUM_IRQS {
+                self.priority[irq] = ((value >> (i * 8)) & 0xFF) as u8 & PRIO_BYTE_MASK;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_state_clean() {
+        let n = Nvic::new();
+        for i in 0..2 {
+            assert_eq!(n.enabled_word(i), 0);
+            assert_eq!(n.pending_word(i), 0);
+            assert_eq!(n.active_word(i), 0);
+        }
+        assert_eq!(n.execution_priority(), THREAD_EXECUTION_PRIORITY);
+    }
+
+    #[test]
+    fn iser_iser1_round_trip() {
+        let mut n = Nvic::new();
+        // Enable IRQ7 (word0), IRQ35 (word1).
+        n.write_reg(0x100, 1 << 7);
+        n.write_reg(0x104, 1 << (35 - 32));
+        assert!(n.is_enabled(7));
+        assert!(n.is_enabled(35));
+        assert_eq!(n.read_reg(0x100), Some(1 << 7));
+        assert_eq!(n.read_reg(0x104), Some(1 << 3));
+        // ICER clears.
+        n.write_reg(0x180, 1 << 7);
+        assert!(!n.is_enabled(7));
+        // Above-range bits are masked off on writes.
+        n.write_reg(0x104, 0xFFFF_FFFF);
+        // Only IRQ32..51 implemented in word1 → low 20 bits valid.
+        assert_eq!(n.read_reg(0x104), Some(word_mask(1)));
+    }
+
+    #[test]
+    fn pending_set_clear_round_trip() {
+        let mut n = Nvic::new();
+        n.set_pending(0);
+        n.set_pending(31);
+        n.set_pending(32);
+        n.set_pending(51);
+        assert_eq!(n.read_reg(0x200), Some((1 << 0) | (1 << 31)));
+        assert_eq!(n.read_reg(0x204), Some((1 << 0) | (1 << 19)));
+        // ICPR clears.
+        n.write_reg(0x280, 1 << 0);
+        assert!(!n.is_pending(0));
+        // Out-of-range IRQ is ignored.
+        n.set_pending(60);
+        assert!(!n.is_pending(60));
+    }
+
+    #[test]
+    fn priority_only_upper_4_bits_implemented() {
+        let mut n = Nvic::new();
+        // IPR0 covers IRQ0..3. Write priority byte 0x7F for IRQ0 — lower
+        // nibble must be discarded, leaving 0x70 = level 7.
+        n.write_reg(0x400, 0x0000_007F);
+        assert_eq!(n.irq_priority(0), 7);
+        assert_eq!(n.read_reg(0x400), Some(0x0000_0070));
+        // Whole word write spanning all 4 IRQs.
+        n.write_reg(0x400, 0xF0_80_40_00);
+        assert_eq!(n.irq_priority(0), 0);
+        assert_eq!(n.irq_priority(1), 4);
+        assert_eq!(n.irq_priority(2), 8);
+        assert_eq!(n.irq_priority(3), 15);
+    }
+
+    #[test]
+    fn ipr_covers_all_implemented_irqs() {
+        let mut n = Nvic::new();
+        // IRQ51 lives in IPR12, byte index 3 (51 = 12*4 + 3).
+        n.write_reg(0x430, 0xA0_00_00_00);
+        assert_eq!(n.irq_priority(51), 10);
+        // IRQ52 is out of range → write to byte 0 of IPR13 (offset 0x434)
+        // is not decoded.
+        assert!(!n.write_reg(0x434, 0));
+    }
+
+    #[test]
+    fn primask_blocks_dispatch_but_not_wfe_wake() {
+        let mut n = Nvic::new();
+        n.write_reg(0x100, 1 << 5);
+        n.set_pending(5);
+        let cur = n.execution_priority();
+        assert_eq!(n.highest_pending_irq(true, cur), None);
+        assert!(n.has_actionable_irq(cur));
+    }
+
+    #[test]
+    fn priority_ordering_lower_value_wins() {
+        let mut n = Nvic::new();
+        n.write_reg(0x100, 0b11); // enable IRQ0, IRQ1
+        // IPR0 byte0 = IRQ0 prio (0xF0 → 15), byte1 = IRQ1 prio (0x10 → 1).
+        n.write_reg(0x400, 0x00_00_10_F0);
+        n.set_pending(0);
+        n.set_pending(1);
+        assert_eq!(n.highest_pending_irq(false, 256), Some((1, 1)));
+    }
+
+    #[test]
+    fn same_priority_lower_irq_wins() {
+        let mut n = Nvic::new();
+        n.write_reg(0x100, 0b1110); // enable IRQ1..3
+        // Default priority 0 for all.
+        n.set_pending(3);
+        n.set_pending(1);
+        n.set_pending(2);
+        assert_eq!(n.highest_pending_irq(false, 256), Some((1, 0)));
+    }
+
+    #[test]
+    fn same_priority_tie_break_across_words() {
+        let mut n = Nvic::new();
+        n.write_reg(0x104, 1 << 0); // enable IRQ32
+        n.write_reg(0x100, 1 << 31); // enable IRQ31
+        // Both default priority 0.
+        n.set_pending(31);
+        n.set_pending(32);
+        // IRQ31 (lower number) wins.
+        assert_eq!(n.highest_pending_irq(false, 256), Some((31, 0)));
+    }
+
+    #[test]
+    fn active_blocks_re_entry() {
+        let mut n = Nvic::new();
+        n.write_reg(0x100, 1);
+        n.set_pending(0);
+        n.set_active(0);
+        assert_eq!(n.highest_pending_irq(false, 256), None);
+    }
+
+    #[test]
+    fn nested_preempt_only_when_strictly_higher_priority() {
+        let mut n = Nvic::new();
+        n.write_reg(0x100, 0b111); // enable IRQ0..2
+        // IPR0 byte layout: byte0=IRQ0, byte1=IRQ1, byte2=IRQ2.
+        // IRQ0 prio 2 (0x20), IRQ1 prio 2 (0x20), IRQ2 prio 0 (0x00).
+        n.write_reg(0x400, 0x20_u32 | (0x20_u32 << 8));
+        n.set_active(0);
+        let cur = n.execution_priority();
+        assert_eq!(cur, 2);
+        n.set_pending(1);
+        assert_eq!(
+            n.highest_pending_irq(false, cur),
+            None,
+            "same-priority IRQ must not preempt"
+        );
+        n.set_pending(2);
+        assert_eq!(
+            n.highest_pending_irq(false, cur),
+            Some((2, 0)),
+            "strictly higher-priority IRQ must preempt"
+        );
+    }
+
+    #[test]
+    fn execution_priority_falls_back_to_outer_after_inner_clears() {
+        let mut n = Nvic::new();
+        // IRQ0 prio 2, IRQ1 prio 0 (default-zero is fine, set IRQ0 only).
+        n.write_reg(0x400, 0x20_u32);
+        n.set_active(0); // outer
+        n.set_active(1); // inner (preempted, higher prio)
+        assert_eq!(n.execution_priority(), 0);
+        n.clear_active(1);
+        assert_eq!(n.execution_priority(), 2);
+        n.clear_active(0);
+        assert_eq!(n.execution_priority(), THREAD_EXECUTION_PRIORITY);
+    }
+
+    #[test]
+    fn current_priority_blocks_same_or_lower() {
+        let mut n = Nvic::new();
+        n.write_reg(0x100, 1);
+        // Priority 0 for IRQ0; current priority 0 ⇒ cannot preempt.
+        n.set_pending(0);
+        assert_eq!(n.highest_pending_irq(false, 0), None);
+    }
+
+    #[test]
+    fn iabr_reflects_active_state_read_only() {
+        let mut n = Nvic::new();
+        n.set_active(7);
+        n.set_active(40);
+        assert_eq!(n.read_reg(0x300), Some(1 << 7));
+        assert_eq!(n.read_reg(0x304), Some(1 << (40 - 32)));
+        // Writes to IABR are accepted but have no effect.
+        assert!(n.write_reg(0x300, 0xFFFF_FFFF));
+        assert_eq!(n.read_reg(0x300), Some(1 << 7));
+    }
+
+    #[test]
+    fn word_mask_truncates_to_implemented_irq_count() {
+        assert_eq!(word_mask(0), u32::MAX);
+        assert_eq!(word_mask(1), (1u32 << 20) - 1);
+        assert_eq!(word_mask(2), 0);
+    }
+}

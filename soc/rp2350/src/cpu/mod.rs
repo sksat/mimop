@@ -1,4 +1,5 @@
 pub mod decode;
+pub mod exception;
 pub mod execute;
 pub mod state;
 

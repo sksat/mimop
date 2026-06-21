@@ -19,6 +19,8 @@ use essiun_rp_common::io_bank::IoBank0;
 use essiun_rp_common::write_kind::WriteKind;
 
 use crate::cpu::execute::execute_one;
+use crate::nvic::Nvic;
+use crate::scs::Scs;
 use crate::sio::{Sio, SioWriteEffect};
 use crate::timer::{TIMER_SIZE, TIMER0_BASE, TIMER1_BASE, Timer};
 use crate::uart::{UART0_BASE, UART1_BASE, Uart};
@@ -94,6 +96,19 @@ pub struct Rp2350System {
     pub uart1: Uart,
     pub timer0: Timer,
     pub timer1: Timer,
+    /// Per-core NVIC (Cortex-M33 has one NVIC each). R-2 only steps core0;
+    /// `nvic1` is constructed but unused until the multicore step.
+    pub nvic0: Nvic,
+    pub nvic1: Nvic,
+    /// Per-core SCS (SCB / SysTick / debug stubs).
+    pub scs0: Scs,
+    pub scs1: Scs,
+    /// Per-core nested-exception stack: most-recent IRQ on top. Used to
+    /// clear the right `IABR` bit on exception return.
+    active_exceptions0: Vec<u16>,
+    // core1 is dormant until the multicore step lands.
+    #[allow(dead_code)]
+    active_exceptions1: Vec<u16>,
     /// GPIO0-31 state after FUNCSEL resolution (what the pads drive).
     pub resolved_gpio: GpioState,
     /// GPIO32-47 state after FUNCSEL resolution (hi bank pads).
@@ -104,6 +119,12 @@ pub struct Rp2350System {
     pub current_tick: Tick,
     halted: bool,
     halt_reason: Option<String>,
+}
+
+/// Top of the active exception stack, used to populate ICSR.VECTACTIVE.
+/// Returns 0 (Thread mode) when no exception is active.
+fn active_top(stack: &[u16]) -> u16 {
+    stack.last().copied().unwrap_or(0)
 }
 
 impl Rp2350System {
@@ -130,6 +151,12 @@ impl Rp2350System {
             uart1: Uart::new(),
             timer0: Timer::new(),
             timer1: Timer::new(),
+            nvic0: Nvic::new(),
+            nvic1: Nvic::new(),
+            scs0: Scs::new(),
+            scs1: Scs::new(),
+            active_exceptions0: Vec::new(),
+            active_exceptions1: Vec::new(),
             resolved_gpio: GpioState::new(),
             resolved_gpio_hi: GpioState::new(),
             gpio_dirty: false,
@@ -196,6 +223,9 @@ impl Rp2350System {
                 uart1: &mut self.uart1,
                 timer0: &mut self.timer0,
                 timer1: &mut self.timer1,
+                nvic: &mut self.nvic0,
+                scs: &mut self.scs0,
+                vectactive: active_top(&self.active_exceptions0),
                 tick: self.current_tick,
                 core_id: 0,
                 gpio_dirty: &mut gpio_dirty,
@@ -211,20 +241,109 @@ impl Rp2350System {
                 return false;
             }
         }
+
+        // EXC_RETURN sentinel handling: BX / POP {PC} that landed on an
+        // EXC_RETURN value writes the sentinel into PC; system layer
+        // recognises and performs the unstacking. Exception return only
+        // performs memory reads (stack frame) — it never re-enters
+        // NVIC/SCS routing, so a `SimpleBusOnly` view suffices.
+        if crate::cpu::exception::is_exc_return(state.pc) {
+            let exc_return = state.pc;
+            let mut bus_for_return = SimpleBusOnly { bus: &mut self.bus };
+            match crate::cpu::exception::exception_return(
+                state,
+                &mut bus_for_return,
+                &(),
+                &mut self.nvic0,
+                exc_return,
+            ) {
+                Ok(true) => {
+                    if let Some(exception_number) = self.active_exceptions0.pop()
+                        && exception_number >= 16
+                    {
+                        let irq = (exception_number - 16) as u8;
+                        self.nvic0.clear_active(irq);
+                    }
+                }
+                Ok(false) => {
+                    // Pattern matched is_exc_return but exception_return
+                    // disagreed — should not happen, but be safe.
+                }
+                Err(e) => {
+                    self.halted = true;
+                    self.halt_reason = Some(format!("exception_return bus error: {e:?}"));
+                    return false;
+                }
+            }
+        }
+
         self.current_tick = Tick(self.current_tick.0 + 1);
         if self.gpio_dirty {
             self.resolve_gpio();
             self.gpio_dirty = false;
         }
-        // Timer step: alarm match checks. NVIC routing is deferred to R-2-B,
-        // so the returned fired-bitmask is intentionally dropped for now.
+
+        // Timer step: alarm match checks, then NVIC routing.
         if self.timer0.has_armed_alarms() {
-            let _ = self.timer0.step(self.current_tick);
+            let fired = self.timer0.step(self.current_tick);
+            self.dispatch_timer_irqs(0, fired);
         }
         if self.timer1.has_armed_alarms() {
-            let _ = self.timer1.step(self.current_tick);
+            let fired = self.timer1.step(self.current_tick);
+            self.dispatch_timer_irqs(1, fired);
         }
+
+        // Arbitrate pending IRQs after peripherals settle.
+        self.check_pending_irqs_core0();
         true
+    }
+
+    /// Convert TIMERx fired-alarm bitmask into NVIC pending bits for
+    /// core0's NVIC. TIMER0_IRQ_0..3 = IRQ 0..3, TIMER1_IRQ_0..3 = IRQ 4..7.
+    fn dispatch_timer_irqs(&mut self, timer_index: usize, fired: u8) {
+        if fired == 0 {
+            return;
+        }
+        let base = (timer_index * 4) as u8;
+        for i in 0..4u8 {
+            if fired & (1 << i) != 0 {
+                self.nvic0.set_pending(base + i);
+            }
+        }
+    }
+
+    /// Arbitrate pending IRQs on core0; if one can preempt, take exception entry.
+    /// Exception entry's bus accesses (8-word frame push + vector fetch) target
+    /// the memory regions only, so a `SimpleBusOnly` view is sufficient and
+    /// avoids the double-borrow against `self.nvic0`/`self.scs0`.
+    fn check_pending_irqs_core0(&mut self) {
+        let CpuCore::Arm(state) = &mut self.core0 else {
+            return;
+        };
+        let current_priority = self.nvic0.execution_priority();
+        let primask = state.primask;
+        let Some((irq, _prio)) = self.nvic0.highest_pending_irq(primask, current_priority) else {
+            return;
+        };
+        let mut bus_for_entry = SimpleBusOnly { bus: &mut self.bus };
+        let result = crate::cpu::exception::exception_entry(
+            state,
+            &mut bus_for_entry,
+            &(),
+            &mut self.nvic0,
+            &self.scs0,
+            irq,
+        );
+        match result {
+            Ok(()) => {
+                self.active_exceptions0
+                    .push(crate::cpu::exception::irq_to_exception_number(irq));
+            }
+            Err(e) => {
+                self.halted = true;
+                self.halt_reason = Some(format!("exception_entry bus error: {e:?} IRQ={irq}"));
+            }
+        }
     }
 
     /// Run until the tick limit or halt.
@@ -325,12 +444,12 @@ impl Default for Rp2350System {
 enum MmioRegion {
     /// SIO (0xD0000000, 4KB): register offset. No atomic aliases.
     Sio { offset: u32 },
-    /// System Control Space (0xE000E000-0xE000EFFF). NVIC / SysTick /
-    /// SCB live here but are unimplemented in R-2; only a small set of
-    /// silent-stub registers (e.g. `CPACR` at 0xE000ED88) are recognised
-    /// so firmware that enables the FPU does not fault.
+    /// System Control Space (0xE000E000-0xE000EFFF). Host of the NVIC
+    /// (0x100-0x4FC) and the SCB / SysTick / debug registers (0xD00+).
+    /// MVP routes recognised offsets to [`Nvic`]/[`Scs`]; unknown
+    /// offsets in this window read as 0 and absorb writes.
     Scs { offset: u32 },
-    /// PPB above the SCS (debug / FPB / etc.) — not yet implemented in R-2.
+    /// PPB outside the SCS window (debug / FPB / etc.) — silent-stubbed.
     Ppb,
     /// UART0/UART1 (PL011). Offset 0x000 is the side-effect DR.
     Uart {
@@ -404,6 +523,35 @@ fn decode_mmio(address: u32) -> MmioRegion {
     MmioRegion::Other { addr, write_kind }
 }
 
+/// Minimal CPU bus view used by exception entry / return — only routes
+/// to `SimpleBus` memory regions. Sufficient because the basic 8-word
+/// frame push and the vector-table fetch never touch peripheral MMIO
+/// (the vector table lives in flash / SRAM, and the stack in SRAM).
+struct SimpleBusOnly<'a> {
+    bus: &'a mut SimpleBus,
+}
+
+impl<'a> BusAccessor<()> for SimpleBusOnly<'a> {
+    fn read8(&mut self, ctx: &(), address: u32) -> Result<u8, BusError> {
+        self.bus.read8(ctx, address)
+    }
+    fn read16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
+        self.bus.read16(ctx, address)
+    }
+    fn read32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
+        self.bus.read32(ctx, address)
+    }
+    fn write8(&mut self, ctx: &(), address: u32, value: u8) -> Result<(), BusError> {
+        self.bus.write8(ctx, address, value)
+    }
+    fn write16(&mut self, ctx: &(), address: u32, value: u16) -> Result<(), BusError> {
+        self.bus.write16(ctx, address, value)
+    }
+    fn write32(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
+        self.bus.write32(ctx, address, value)
+    }
+}
+
 /// CPU view of the RP2350 bus fabric: memory regions via `SimpleBus`,
 /// peripherals via [`decode_mmio`] routing.
 struct SystemBus<'a> {
@@ -414,6 +562,11 @@ struct SystemBus<'a> {
     uart1: &'a mut Uart,
     timer0: &'a mut Timer,
     timer1: &'a mut Timer,
+    nvic: &'a mut Nvic,
+    scs: &'a mut Scs,
+    /// Active exception number (top of the per-core active stack) for
+    /// ICSR.VECTACTIVE reads. 0 in Thread mode.
+    vectactive: u16,
     tick: Tick,
     core_id: u32,
     gpio_dirty: &'a mut bool,
@@ -423,8 +576,15 @@ impl<'a> SystemBus<'a> {
     fn route_read32(&mut self, address: u32) -> Option<u32> {
         match decode_mmio(address) {
             MmioRegion::Sio { offset } => Some(self.sio.read(self.core_id, offset)),
-            MmioRegion::Scs { offset: _ } => Some(0), // SCS silent stub (R-2)
-            MmioRegion::Ppb => None,                  // NVIC not implemented in R-2
+            MmioRegion::Scs { offset } => Some(
+                // NVIC registers take precedence; anything they don't
+                // recognise falls through to the SCB / debug stub set
+                // hosted by `Scs`.
+                self.nvic
+                    .read_reg(offset)
+                    .unwrap_or_else(|| self.scs.read(offset, self.vectactive)),
+            ),
+            MmioRegion::Ppb => Some(0), // Other PPB regions silent-stubbed
             MmioRegion::Uart { index, offset, .. } => {
                 let uart = if index == 0 {
                     &mut self.uart0
@@ -463,8 +623,13 @@ impl<'a> SystemBus<'a> {
                 }
                 true
             }
-            MmioRegion::Scs { offset: _ } => true, // SCS silent stub (R-2)
-            MmioRegion::Ppb => false,              // NVIC not implemented in R-2
+            MmioRegion::Scs { offset } => {
+                if self.nvic.write_reg(offset, value) {
+                    return true;
+                }
+                self.scs.write(offset, value)
+            }
+            MmioRegion::Ppb => true, // Other PPB regions silent-stubbed
             MmioRegion::Uart {
                 index,
                 offset,
@@ -621,6 +786,7 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cpu::state::ExecMode;
 
     #[test]
     fn default_is_arm_arm() {
@@ -707,6 +873,9 @@ mod tests {
             uart1: &mut sys.uart1,
             timer0: &mut sys.timer0,
             timer1: &mut sys.timer1,
+            nvic: &mut sys.nvic0,
+            scs: &mut sys.scs0,
+            vectactive: 0,
             tick: sys.current_tick,
             core_id: 0,
             gpio_dirty: &mut gpio_dirty,
@@ -867,6 +1036,9 @@ mod tests {
             uart1: &mut sys.uart1,
             timer0: &mut sys.timer0,
             timer1: &mut sys.timer1,
+            nvic: &mut sys.nvic0,
+            scs: &mut sys.scs0,
+            vectactive: 0,
             tick: Tick(0),
             core_id: 0,
             gpio_dirty: &mut dirty,
@@ -892,5 +1064,182 @@ mod tests {
         sys.timer0.write(Tick(0), 0x20, 0x01);
         assert!(!sys.timer0.has_armed_alarms());
         assert!(sys.timer1.has_armed_alarms());
+    }
+
+    // ------------------------------------------------------------------------
+    // R-2-B NVIC + exception integration smoke tests.
+    // ------------------------------------------------------------------------
+
+    /// Drive a complete IRQ flow without involving the toolchain:
+    /// arm TIMER0 alarm0 + enable INTE → step CPU until the timer fires →
+    /// NVIC pending → exception entry stacks frame, jumps to handler →
+    /// BX LR with EXC_RETURN unwinds back to the original thread PC.
+    ///
+    /// The fixture executes a single NOP in a tight loop, which keeps PC
+    /// stable so we can recover the pre-exception value after the return.
+    #[test]
+    fn timer_irq_takes_exception_and_returns_to_thread() {
+        let mut sys = Rp2350System::new();
+
+        // Thread code at 0x20000000: an infinite "B ." (branch to self,
+        // 0xE7FE) so the CPU never advances past it. This both keeps PC
+        // stable and proves the exception path swapped PC to the handler.
+        sys.bus.sram_mut().load(0x2000_0000, &[0xFE, 0xE7]);
+        // Handler at 0x20001000: BX LR (0x4770).
+        sys.bus.sram_mut().load(0x2000_1000, &[0x70, 0x47]);
+        // Vector table at 0x20002000: TIMER0_IRQ_0 is IRQ0 = exception 16,
+        // i.e. vector offset 16*4 = 64 (0x40). Handler addr Thumb-bit-set.
+        let handler_addr: u32 = 0x2000_1001;
+        sys.bus
+            .sram_mut()
+            .load(0x2000_2040, &handler_addr.to_le_bytes());
+
+        // VTOR + NVIC enable for IRQ0 (TIMER0 alarm0).
+        sys.scs0.write(0xD08, 0x2000_2000);
+        sys.nvic0.write_reg(0x100, 1);
+
+        // CPU init: PC at thread loop, SP at the top of SRAM.
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!();
+        };
+        state.reg.pc = 0x2000_0000;
+        state.reg.sp_main = 0x2008_0000;
+        state.reg.lr = 0xDEAD_BEEF;
+
+        // Arm TIMER0 alarm0 for a near-future tick. INTE bit 0 routes it
+        // to IRQ0 once the alarm fires. Target = 1 us (150 ticks at
+        // 150 MHz) so the test stays small but still requires the timer
+        // counter to advance past the arm point.
+        sys.timer0.write(Tick(0), 0x040, 0x01); // INTE.alarm0
+        sys.timer0.write(Tick(0), 0x010, 1); // ALARM0 target (1 us)
+
+        // Step until the IRQ takes us out of the "B ." loop. The "B ."
+        // self-branch costs 1 step per us at the 1 MHz timer rate.
+        let mut entered = false;
+        for _ in 0..400 {
+            assert!(sys.step_one(), "halted early: {:?}", sys.halt_reason());
+            let CpuCore::Arm(s) = &sys.core0 else {
+                unreachable!()
+            };
+            if s.mode == ExecMode::Handler {
+                entered = true;
+                assert_eq!(s.pc & !1, 0x2000_1000, "handler PC");
+                assert_eq!(s.exception_number, 16, "IPSR = IRQ0 exception number");
+                assert!(sys.nvic0.is_active(0), "NVIC IABR bit set during handler");
+                assert!(!sys.nvic0.is_pending(0), "pending cleared on entry");
+                break;
+            }
+        }
+        assert!(entered, "exception entry never happened");
+
+        // Step the handler's BX LR; the EXC_RETURN sentinel must unwind us.
+        assert!(sys.step_one(), "BX LR step halted: {:?}", sys.halt_reason());
+        let CpuCore::Arm(s) = &sys.core0 else {
+            unreachable!()
+        };
+        assert_eq!(s.mode, ExecMode::Thread, "back in Thread mode");
+        assert_eq!(s.exception_number, 0, "IPSR cleared on Thread return");
+        assert_eq!(s.pc, 0x2000_0000, "PC restored to the thread loop");
+        assert_eq!(s.lr, 0xDEAD_BEEF, "LR restored from stack frame");
+        assert!(!sys.nvic0.is_active(0), "NVIC active bit cleared on return");
+    }
+
+    /// Once the alarm fires the timer transitions to disarmed, so the
+    /// IRQ must dispatch exactly once even if `step_one` runs forever.
+    #[test]
+    fn timer_irq_dispatches_only_once_per_alarm() {
+        let mut sys = Rp2350System::new();
+        // B . loop + BX LR handler, same fixture layout as above.
+        sys.bus.sram_mut().load(0x2000_0000, &[0xFE, 0xE7]);
+        sys.bus.sram_mut().load(0x2000_1000, &[0x70, 0x47]);
+        let handler_addr: u32 = 0x2000_1001;
+        sys.bus
+            .sram_mut()
+            .load(0x2000_2040, &handler_addr.to_le_bytes());
+        sys.scs0.write(0xD08, 0x2000_2000);
+        sys.nvic0.write_reg(0x100, 1);
+
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!();
+        };
+        state.reg.pc = 0x2000_0000;
+        state.reg.sp_main = 0x2008_0000;
+        sys.timer0.write(Tick(0), 0x040, 0x01);
+        sys.timer0.write(Tick(0), 0x010, 1);
+
+        let mut entries = 0u32;
+        let mut last_mode = ExecMode::Thread;
+        for _ in 0..600 {
+            sys.step_one();
+            let CpuCore::Arm(s) = &sys.core0 else {
+                unreachable!()
+            };
+            if s.mode == ExecMode::Handler && last_mode == ExecMode::Thread {
+                entries += 1;
+            }
+            last_mode = s.mode;
+        }
+        assert_eq!(entries, 1, "alarm0 must IRQ exactly once after disarm");
+    }
+
+    /// PRIMASK must block IRQ dispatch even after the alarm fires and
+    /// pends the NVIC bit. Clearing PRIMASK then re-enables dispatch.
+    #[test]
+    fn primask_blocks_timer_irq_then_releases() {
+        let mut sys = Rp2350System::new();
+        sys.bus.sram_mut().load(0x2000_0000, &[0xFE, 0xE7]);
+        sys.bus.sram_mut().load(0x2000_1000, &[0x70, 0x47]);
+        let handler_addr: u32 = 0x2000_1001;
+        sys.bus
+            .sram_mut()
+            .load(0x2000_2040, &handler_addr.to_le_bytes());
+        sys.scs0.write(0xD08, 0x2000_2000);
+        sys.nvic0.write_reg(0x100, 1);
+
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!();
+        };
+        state.reg.pc = 0x2000_0000;
+        state.reg.sp_main = 0x2008_0000;
+        state.reg.primask = true; // mask interrupts
+        sys.timer0.write(Tick(0), 0x040, 0x01);
+        sys.timer0.write(Tick(0), 0x010, 1);
+
+        for _ in 0..400 {
+            sys.step_one();
+            let CpuCore::Arm(s) = &sys.core0 else {
+                unreachable!()
+            };
+            assert_eq!(s.mode, ExecMode::Thread, "PRIMASK must keep us in Thread");
+        }
+        assert!(sys.nvic0.is_pending(0), "IRQ still pending while masked");
+
+        // Drop PRIMASK; next step must take the exception.
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!();
+        };
+        state.reg.primask = false;
+        let mut entered = false;
+        for _ in 0..4 {
+            sys.step_one();
+            let CpuCore::Arm(s) = &sys.core0 else {
+                unreachable!()
+            };
+            if s.mode == ExecMode::Handler {
+                entered = true;
+                break;
+            }
+        }
+        assert!(entered, "IRQ must dispatch after PRIMASK cleared");
+    }
+
+    /// VECTACTIVE in ICSR must mirror the running exception number.
+    #[test]
+    fn icsr_vectactive_reflects_active_exception() {
+        let mut sys = Rp2350System::new();
+        // Push exception 17 (== IRQ1) onto the active stack manually.
+        sys.active_exceptions0.push(17);
+        let icsr = sys.scs0.read(0xD04, active_top(&sys.active_exceptions0));
+        assert_eq!(icsr & 0x1FF, 17);
     }
 }
