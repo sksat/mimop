@@ -201,6 +201,13 @@ impl AvrUsart {
 
     /// Commit a frame to the RX FIFO, applying overrun and MPCM0 semantics.
     ///
+    /// Returns `true` if the frame was enqueued into the receive FIFO, and
+    /// `false` when it was dropped — either because RXEN0 is clear, MPCM0
+    /// filtered it out, or the FIFO was full (overrun, DOR0 set). Callers
+    /// (most notably [`tick`](AvrUsart::tick)) use this to distinguish a
+    /// genuine "frame received" event from a drop, so a false return must
+    /// not be conflated with a successful receive.
+    ///
     /// MPCM0 (Multi-Processor Communication Mode) requires 9-bit data and
     /// silently drops frames whose 9th bit is 0 ("data"); only frames with
     /// `bit9=true` ("address") are committed. Datasheet §24.9: when MPCM0=1
@@ -209,24 +216,25 @@ impl AvrUsart {
     /// only when 9-bit mode is selected — using MPCM0 outside 9-bit mode is
     /// not a valid hardware configuration and falls back to plain reception
     /// for backward compatibility with existing tests.
-    fn commit_rx(&mut self, frame: RxFrame) {
+    fn commit_rx(&mut self, frame: RxFrame) -> bool {
         if self.ucsr0b & (1 << RXEN0) == 0 {
-            return;
+            return false;
         }
         if self.mpcm0() && self.is_9bit_mode() && !frame.bit9 {
             // MPCM0 address filter: data frame is silently dropped (no RXC0,
             // no DOR0, not buffered).
-            return;
+            return false;
         }
         if self.rx_buffer.len() >= RX_FIFO_CAPACITY {
             // Receive buffer full: new frame is lost, data overrun.
             self.ucsr0a |= 1 << DOR0;
-            return;
+            return false;
         }
         self.rx_buffer.push_back(frame);
         self.ucsr0a |= 1 << RXC0;
         // The status bits visible at UDR0 belong to the frame at the front.
         self.refresh_rx_status();
+        true
     }
 
     /// Number of system clock cycles for one complete UART frame at the current
@@ -266,7 +274,10 @@ impl AvrUsart {
     }
 
     /// Advance the receiver by one system clock cycle, delivering any in-flight
-    /// frame whose wire time has elapsed. Returns true if a frame was committed.
+    /// frame whose wire time has elapsed. Returns `true` only when a frame
+    /// was actually enqueued into the RX FIFO; frames dropped by the MPCM0
+    /// address filter or by FIFO overrun report `false` (the drop side-effects
+    /// — silent discard or DOR0 — are still applied via [`commit_rx`]).
     pub fn tick(&mut self) -> bool {
         let mut committed = false;
         // At most one frame finishes per tick under normal baud rates, but loop
@@ -277,8 +288,9 @@ impl AvrUsart {
                 break;
             }
             let frame = self.rx_pending.pop_front().unwrap().frame;
-            self.commit_rx(frame);
-            committed = true;
+            if self.commit_rx(frame) {
+                committed = true;
+            }
         }
         committed
     }
@@ -396,9 +408,14 @@ impl AvrUsart {
                 // UDR0 write: transmit byte. In 9-bit mode UCSR0B.TXB8 (bit 0)
                 // becomes the 9th data bit of the outgoing frame. Per the
                 // datasheet (§24.6.2) firmware must write TXB8 *before* UDR0.
+                //
+                // Outside 9-bit mode (UCSZ != 0b111) TXB80 has no on-wire
+                // meaning — capturing it would leak a stale control-register
+                // bit into `drain_tx_9bit()` output. Only sample TXB80 when
+                // the USART is actually configured for 9-bit data.
                 let txen = self.ucsr0b & (1 << TXEN0) != 0;
                 if txen {
-                    let bit9 = self.ucsr0b & (1 << TXB80) != 0;
+                    let bit9 = self.is_9bit_mode() && (self.ucsr0b & (1 << TXB80) != 0);
                     self.tx_buffer.push(value);
                     self.tx_bit9_buffer.push(bit9);
                     // Set TXC0 (transmit complete) and UDRE0 (buffer ready)
@@ -419,8 +436,11 @@ impl AvrUsart {
     }
 
     /// Drain TX buffer as 9-bit frames `(byte, bit9)`. Use this when the
-    /// caller cares about the TXB8 bit (9-bit / RS-485 protocols). In 8-bit
-    /// mode the `bit9` field is always `false`.
+    /// caller cares about the TXB8 bit (9-bit / RS-485 protocols).
+    ///
+    /// `bit9` is only meaningful when the USART was in 9-bit mode
+    /// (UCSZ = 0b111) at the time of the UDR0 write — outside 9-bit mode
+    /// it is always `false`, regardless of the UCSR0B.TXB80 control bit.
     pub fn drain_tx_9bit(&mut self) -> Vec<(u8, bool)> {
         let bytes = std::mem::take(&mut self.tx_buffer);
         let bits = std::mem::take(&mut self.tx_bit9_buffer);
@@ -901,6 +921,39 @@ mod tests {
     }
 
     #[test]
+    fn txb8_ignored_in_8bit_mode() {
+        // [P2 regression] In 8-bit mode (UCSZ != 0b111) the TXB80 bit in
+        // UCSR0B has no on-wire meaning. A stray 1 in TXB80 must not leak
+        // into the 9-bit drain output as `bit9=true`.
+        let mut usart = AvrUsart::new();
+        // 8-bit mode (default UCSR0C=0x06, UCSZ02=0): write TXEN0 + TXB80=1.
+        usart.io_write(0xC1, (1 << TXEN0) | (1 << TXB80));
+        assert!(!usart.is_9bit_mode(), "fixture should remain in 8-bit mode");
+        usart.io_write(0xC6, 0xAA);
+        let frames = usart.drain_tx_9bit();
+        assert_eq!(
+            frames,
+            vec![(0xAA, false)],
+            "TXB80 must be ignored when not in 9-bit mode"
+        );
+    }
+
+    #[test]
+    fn txb8_captured_only_when_mode_switches_to_9bit() {
+        // Sanity: switching from 8-bit to 9-bit mode begins capturing TXB80.
+        let mut usart = AvrUsart::new();
+        // 8-bit frame first with TXB80=1: bit9 must be false.
+        usart.io_write(0xC1, (1 << TXEN0) | (1 << TXB80));
+        usart.io_write(0xC6, 0x11);
+        // Switch to 9-bit mode: TXB80 still set, UCSZ02 set, UCSZ0[1:0] = 0b11.
+        usart.io_write(0xC1, (1 << TXEN0) | (1 << UCSZ02) | (1 << TXB80));
+        usart.io_write(0xC2, 0x06);
+        usart.io_write(0xC6, 0x22);
+        let frames = usart.drain_tx_9bit();
+        assert_eq!(frames, vec![(0x11, false), (0x22, true)]);
+    }
+
+    #[test]
     fn drain_tx_drops_bit9_log() {
         // 8-bit drain_tx still works; using it discards the 9-bit log so a
         // subsequent drain_tx_9bit returns an empty vec.
@@ -954,6 +1007,80 @@ mod tests {
             usart.consume_rx();
         }
         assert_eq!(out, vec![0x11, 0x22]);
+    }
+
+    #[test]
+    fn mpcm0_drop_reports_not_committed_from_tick() {
+        // [P2 regression] tick() must return committed=false when the
+        // in-flight frame is dropped by the MPCM0 address filter — otherwise
+        // callers using the tick() return value to detect "frame received"
+        // see a false positive.
+        let mut usart = rx_enabled_9bit();
+        usart.io_write(0xC0, 1 << MPCM0);
+        usart.io_write(0xC4, 0);
+        usart.io_write(0xC5, 0);
+        let frame = usart.frame_cycles();
+        usart.inject_rx_frame_after(RxFrame::ok9(0x55, false)); // data frame
+        let mut any_committed = false;
+        for _ in 0..frame {
+            if usart.tick() {
+                any_committed = true;
+            }
+        }
+        assert!(
+            !any_committed,
+            "tick() must report committed=false when MPCM0 drops the data frame"
+        );
+        assert_eq!(usart.ucsr0a & (1 << RXC0), 0);
+    }
+
+    #[test]
+    fn mpcm0_address_frame_reports_committed_from_tick() {
+        // Sanity counterpart: address frame must still surface committed=true.
+        let mut usart = rx_enabled_9bit();
+        usart.io_write(0xC0, 1 << MPCM0);
+        usart.io_write(0xC4, 0);
+        usart.io_write(0xC5, 0);
+        let frame = usart.frame_cycles();
+        usart.inject_rx_frame_after(RxFrame::ok9(0xAB, true)); // address frame
+        let mut committed = false;
+        for _ in 0..frame {
+            if usart.tick() {
+                committed = true;
+            }
+        }
+        assert!(committed, "address frame must commit");
+        assert!(usart.ucsr0a & (1 << RXC0) != 0);
+    }
+
+    #[test]
+    fn overrun_drop_reports_not_committed_from_tick() {
+        // [P2 regression] FIFO-overrun drop must also surface as
+        // committed=false from tick().
+        let mut usart = rx_enabled();
+        usart.io_write(0xC4, 0);
+        usart.io_write(0xC5, 0);
+        // Fill the FIFO synchronously to capacity.
+        for &b in b"12" {
+            usart.inject_rx(b);
+        }
+        // Queue one more frame in flight; it must be dropped on commit (DOR0).
+        let frame = usart.frame_cycles();
+        usart.inject_rx_after_frame(b'3');
+        let mut any_committed = false;
+        for _ in 0..frame {
+            if usart.tick() {
+                any_committed = true;
+            }
+        }
+        assert!(
+            !any_committed,
+            "tick() must report committed=false when the frame is dropped by overrun"
+        );
+        assert!(
+            usart.ucsr0a & (1 << DOR0) != 0,
+            "DOR0 must be set for the overrun drop"
+        );
     }
 
     #[test]
