@@ -217,7 +217,14 @@ impl EncodingMaskPattern {
     /// `mask` is the bit-complement of the union of all variable-operand
     /// bit ranges, intersected with the encoding's full-width mask
     /// (`(1u32 << (width*8)) - 1`, or `u32::MAX` for width=4).
-    pub fn from_encoding(encoding: &crate::isa_spec::Encoding) -> Self {
+    ///
+    /// **Const-evaluable** (Phase S-4 (a)): callers may bind the result
+    /// in a `pub const` next to the spec, so the matcher's per-spec
+    /// mask/pattern is fixed at compile time instead of being recomputed
+    /// on every `match_word` or `prepare_matcher` call. The body uses
+    /// `while` rather than `for` loops to stay inside the const-fn
+    /// subset (stable in Rust 1.83+; workspace MSRV is 1.90).
+    pub const fn from_encoding(encoding: &crate::isa_spec::Encoding) -> Self {
         let total_bits = (encoding.width as u32) * 8;
         let width_mask: u32 = if total_bits >= 32 {
             u32::MAX
@@ -226,10 +233,15 @@ impl EncodingMaskPattern {
         };
 
         let mut variable_bits: u32 = 0;
-        for field in encoding.operand_fields {
-            for range in field.bits {
-                variable_bits |= bit_range_mask(range);
+        let mut fi = 0;
+        while fi < encoding.operand_fields.len() {
+            let field = &encoding.operand_fields[fi];
+            let mut ri = 0;
+            while ri < field.bits.len() {
+                variable_bits |= bit_range_mask(&field.bits[ri]);
+                ri += 1;
             }
+            fi += 1;
         }
 
         let mask = width_mask & !variable_bits;
@@ -243,7 +255,7 @@ impl EncodingMaskPattern {
 }
 
 #[inline]
-fn bit_range_mask(range: &BitRange) -> u32 {
+const fn bit_range_mask(range: &BitRange) -> u32 {
     let lsb = range.lsb as u32;
     let width = range.width as u32;
     if width == 0 {
@@ -1645,5 +1657,74 @@ mod tests {
             ],
         };
         assert!(verify_match_entry_annotations(&entry).is_ok());
+    }
+
+    // -- Phase S-4 (a): const-eval path for EncodingMaskPattern -------------
+
+    /// ADDS Rd, Rn, Rm (Thumb-16 reg3) encoding sample for the const-eval
+    /// regression tests below.
+    const CONST_EVAL_SAMPLE_ENC: crate::isa_spec::Encoding = crate::isa_spec::Encoding {
+        base: 0x1800,
+        width: 2,
+        operand_fields: &[
+            crate::isa_spec::OperandField {
+                name: "Rd",
+                bits: &[crate::isa_spec::BitRange { lsb: 0, width: 3 }],
+            },
+            crate::isa_spec::OperandField {
+                name: "Rn",
+                bits: &[crate::isa_spec::BitRange { lsb: 3, width: 3 }],
+            },
+            crate::isa_spec::OperandField {
+                name: "Rm",
+                bits: &[crate::isa_spec::BitRange { lsb: 6, width: 3 }],
+            },
+        ],
+    };
+
+    /// **Const-evaluable** — if `from_encoding`'s signature ever regresses
+    /// away from `const fn`, this line fails to compile. That is the load-
+    /// bearing assertion of Phase S-4 (a); the per-bit checks below are
+    /// just confirmation that the const path produces the same numbers as
+    /// the runtime call.
+    const CONST_EVAL_SAMPLE_MP: EncodingMaskPattern =
+        EncodingMaskPattern::from_encoding(&CONST_EVAL_SAMPLE_ENC);
+
+    #[test]
+    fn const_eval_produces_expected_mask_and_pattern() {
+        // operand bits = [0..9), width_mask = 0xFFFF → mask = 0xFE00.
+        assert_eq!(CONST_EVAL_SAMPLE_MP.mask, 0xFE00);
+        // pattern = base & mask = 0x1800 & 0xFE00 = 0x1800.
+        assert_eq!(CONST_EVAL_SAMPLE_MP.pattern, 0x1800);
+        assert_eq!(CONST_EVAL_SAMPLE_MP.width, 2);
+    }
+
+    #[test]
+    fn const_eval_matches_runtime_call() {
+        let runtime = EncodingMaskPattern::from_encoding(&CONST_EVAL_SAMPLE_ENC);
+        assert_eq!(CONST_EVAL_SAMPLE_MP.mask, runtime.mask);
+        assert_eq!(CONST_EVAL_SAMPLE_MP.pattern, runtime.pattern);
+        assert_eq!(CONST_EVAL_SAMPLE_MP.width, runtime.width);
+    }
+
+    /// Width=4 (Thumb-32) sample: the const path must take the
+    /// `total_bits >= 32` branch and return `u32::MAX` for `width_mask`.
+    #[test]
+    fn const_eval_handles_thumb32_width_4() {
+        const T32_ENC: crate::isa_spec::Encoding = crate::isa_spec::Encoding {
+            // Arbitrary T3 B<cond>.W-shape base; details don't matter, the
+            // point is to exercise width=4.
+            base: 0x8000_F000,
+            width: 4,
+            operand_fields: &[crate::isa_spec::OperandField {
+                name: "Rd",
+                bits: &[crate::isa_spec::BitRange { lsb: 0, width: 4 }],
+            }],
+        };
+        const T32_MP: EncodingMaskPattern = EncodingMaskPattern::from_encoding(&T32_ENC);
+        // operand bits = 0x0000_000F, width_mask = u32::MAX → mask = 0xFFFF_FFF0.
+        assert_eq!(T32_MP.mask, 0xFFFF_FFF0);
+        assert_eq!(T32_MP.pattern, 0x8000_F000);
+        assert_eq!(T32_MP.width, 4);
     }
 }
