@@ -324,6 +324,41 @@ pub fn validate<S>(spec: &InstructionSpec<S>) -> Vec<ValidationError> {
         }
     }
 
+    // (intentionally no MSB-first-ordering enforcement: existing
+    // Thumb-32 modified-immediate / AVR split-encoding specs author
+    // their bit ranges in mnemonic / encoding-table order rather than
+    // strict high-to-low, and forcing a convention here would mass-
+    // invalidate ~65 specs across RP2350 + AVR. The runner relies on
+    // the spec author's documented MSB-first packing decision per
+    // field via the `OperandField` doc comment, not on a structural
+    // validator gate.)
+
+    // ---- 6d. environment operands must be Immediate or Flag, not Register ----
+    //
+    // An "environment" operand is one beyond the encoded count
+    // (`operands[i]` for `i >= operand_fields.len()`). The runner
+    // generates its value but does not embed it in the instruction
+    // word — it's a knob for `setup` (e.g. `init_Rn`, `init_apsr`,
+    // `init_basepri`). Modelling such a knob as `Register { max }` is
+    // a category mistake: the generated number isn't a register index,
+    // it's a raw value to be planted into a pre-state field. The fix
+    // is `Immediate { min, max }` or `Flag`.
+    for def in spec.operands.iter().skip(n_encoded) {
+        match def.kind {
+            OperandKind::Register { .. } | OperandKind::RegisterExcluding { .. } => {
+                push(
+                    &mut errors,
+                    format!(
+                        "environment operand '{}' has Register/RegisterExcluding \
+                         kind; env operands must be Immediate or Flag",
+                        def.name
+                    ),
+                );
+            }
+            OperandKind::Immediate { .. } | OperandKind::Flag => {}
+        }
+    }
+
     // ---- 6c. encoding.base must not set bits inside operand-field positions ----
     //
     // The matcher derives `pattern = base & mask` where `mask` is the inverse
@@ -1053,6 +1088,50 @@ mod tests {
             errors
                 .iter()
                 .any(|e| e.message.contains("duplicated within the spec")),
+            "{:?}",
+            errors
+        );
+    }
+
+    /// Env operands (trailing, beyond the encoded count) typed as
+    /// Register/RegisterExcluding are category-mistakes: env values
+    /// are not register indices.
+    #[test]
+    fn env_operand_register_kind_errors() {
+        // 1 encoded operand (Rd at bits [2:0]) + 1 env operand named
+        // "init_Rn" that wrongly says it's a Register.
+        const ENCODING: Encoding = Encoding {
+            base: 0x1800,
+            width: 2,
+            operand_fields: &[OperandField {
+                name: "Rd",
+                bits: &[BitRange { lsb: 0, width: 3 }],
+            }],
+        };
+        const BAD_OPS: &[OperandDef] = &[
+            OperandDef {
+                name: "Rd",
+                kind: OperandKind::Register { max: 7 },
+            },
+            OperandDef {
+                name: "init_Rn",
+                // Wrong: env operands cannot be Register.
+                kind: OperandKind::Register { max: 12 },
+            },
+        ];
+        let spec = InstructionSpec::<DummyState> {
+            name: "env_reg",
+            encoding: ENCODING,
+            operands: BAD_OPS,
+            setup: setup_noop,
+            execute: exec_noop,
+            properties: &[],
+        };
+        let errors = validate(&spec);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("env operands must be Immediate or Flag")),
             "{:?}",
             errors
         );
