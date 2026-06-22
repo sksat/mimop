@@ -212,6 +212,26 @@ fn full_match_set_is_unambiguous() {
     );
 }
 
+/// Phase S-6 (spec validator enhancement): every spec in the match set
+/// must have a unique `name`. Catches copy-paste typos that the matcher
+/// itself cannot see (encoding may differ but the human-facing identity
+/// collides, making diagnostics ambiguous).
+#[test]
+fn all_spec_names_are_unique() {
+    let entries = all_rp2040_specs();
+    let specs: Vec<&essiun_core::isa_spec::InstructionSpec<CpuState>> =
+        entries.iter().map(|e| e.spec).collect();
+    let errors = essiun_core::isa_spec::spec_validator::validate_unique_spec_names(&specs);
+    if errors.is_empty() {
+        return;
+    }
+    eprintln!("Duplicate spec names found in RP2040 match set:");
+    for e in &errors {
+        eprintln!("  {} - {}", e.spec_name, e.message);
+    }
+    panic!("RP2040 spec set has {} duplicate name(s).", errors.len());
+}
+
 /// CI-enforced snapshot: the spec-matcher and the hand-written decoder
 /// must agree on the entire Thumb-16 encoding space (modulo a fixed,
 /// documented set of decoder-only encodings).

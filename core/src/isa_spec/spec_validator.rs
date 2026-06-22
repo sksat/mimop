@@ -271,6 +271,72 @@ pub fn validate<S>(spec: &InstructionSpec<S>) -> Vec<ValidationError> {
         }
     }
 
+    // ---- 6. encoding.base must not set bits inside operand-field positions ----
+    //
+    // The matcher derives `pattern = base & mask` where `mask` is the inverse
+    // of all operand-field bits. If `base` accidentally has bits set in the
+    // operand region, those bits are silently dropped (`pattern` ignores them)
+    // and the runner's `setup` writes operand values via OR — meaning the
+    // intended base bit is effectively *zero* in the emitted encoding, not the
+    // value the spec author wrote. That's a silent bug; catch it here.
+    let mut operand_mask: u32 = 0;
+    for field in spec.encoding.operand_fields {
+        for r in field.bits {
+            let range_mask: u32 = if r.width >= 32 {
+                u32::MAX
+            } else {
+                ((1u32 << r.width) - 1) << r.lsb
+            };
+            operand_mask |= range_mask;
+        }
+    }
+    let overlap = spec.encoding.base & operand_mask;
+    if overlap != 0 {
+        push(
+            &mut errors,
+            format!(
+                "encoding.base = {:#010x} sets bits {:#010x} inside operand-field positions; \
+                 those bits will be silently dropped by the matcher (mask = !{:#010x})",
+                spec.encoding.base, overlap, operand_mask
+            ),
+        );
+    }
+
+    errors
+}
+
+// ---------------------------------------------------------------------------
+// Set-level validator: spec name uniqueness across a match set
+// ---------------------------------------------------------------------------
+
+/// Set-level validator: report any spec name that appears more than once
+/// in the slice. Each duplicate after the first occurrence is reported,
+/// keyed to the earliest index where the name was seen.
+///
+/// Spec names are the human-readable identity used in diagnostics, error
+/// messages, and the Markdown catalog ([`crate::isa_spec`] → testkit
+/// `spec_doc`). A duplicate name is almost always a copy-paste typo and
+/// makes a real failure ambiguous (which spec failed?). The matcher's
+/// existing `validate_match_set` catches encoding ambiguity but does not
+/// look at names — a Phase S-6 enhancement.
+///
+/// Returns an empty `Vec` if all names are unique.
+pub fn validate_unique_spec_names<S>(specs: &[&InstructionSpec<S>]) -> Vec<ValidationError> {
+    use std::collections::HashMap;
+    let mut first_seen: HashMap<&'static str, usize> = HashMap::with_capacity(specs.len());
+    let mut errors = Vec::new();
+    for (i, s) in specs.iter().enumerate() {
+        if let Some(&prev_i) = first_seen.get(s.name) {
+            errors.push(ValidationError {
+                spec_name: s.name,
+                message: format!(
+                    "duplicate spec name: also at index {prev_i} (this occurrence is at index {i})"
+                ),
+            });
+        } else {
+            first_seen.insert(s.name, i);
+        }
+    }
     errors
 }
 
@@ -283,7 +349,7 @@ mod tests {
     use super::*;
     use crate::bus::MockBus;
     use crate::isa_spec::{
-        BitRange, Encoding, InstructionSpec, OperandDef, OperandField, Property,
+        BitRange, Encoding, InstructionSpec, OperandDef, OperandField, Property, PropertyCheck,
     };
 
     // A minimal well-formed spec over an opaque state type, used as the
@@ -642,6 +708,133 @@ mod tests {
             properties: OK_PROPERTIES,
         };
         let errors = validate(&spec);
+        assert!(errors.is_empty(), "{:?}", errors);
+    }
+
+    // --- New Phase S-6 invariants ---
+
+    /// `encoding.base` setting a bit inside an operand-field position is a
+    /// silent bug (the matcher derives `pattern = base & mask` which clears
+    /// those bits). Detect it.
+    #[test]
+    fn base_overlapping_operand_bits_errors() {
+        // ADDS-like encoding with operand bits at [0..3] / [3..6] / [6..9].
+        // Set bit 1 (which belongs to Rd) in `base` — silent bug.
+        const BAD_ENCODING: Encoding = Encoding {
+            base: 0x1800 | (1 << 1),
+            width: 2,
+            operand_fields: &[
+                OperandField {
+                    name: "Rd",
+                    bits: &[BitRange { lsb: 0, width: 3 }],
+                },
+                OperandField {
+                    name: "Rn",
+                    bits: &[BitRange { lsb: 3, width: 3 }],
+                },
+                OperandField {
+                    name: "Rm",
+                    bits: &[BitRange { lsb: 6, width: 3 }],
+                },
+            ],
+        };
+        let spec = InstructionSpec::<DummyState> {
+            name: "bad_base",
+            encoding: BAD_ENCODING,
+            operands: OK_OPERANDS,
+            setup: setup_noop,
+            execute: exec_noop,
+            properties: &[],
+        };
+        let errors = validate(&spec);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("inside operand-field positions")),
+            "{:?}",
+            errors
+        );
+    }
+
+    /// Sanity: a clean spec passes the new `base & operand_mask` check.
+    #[test]
+    fn well_formed_base_does_not_trigger_overlap_check() {
+        let spec = InstructionSpec::<DummyState> {
+            name: "well_formed",
+            encoding: OK_ENCODING,
+            operands: OK_OPERANDS,
+            setup: setup_noop,
+            execute: exec_noop,
+            properties: &[],
+        };
+        let errors = validate(&spec);
+        assert!(
+            !errors
+                .iter()
+                .any(|e| e.message.contains("inside operand-field positions")),
+            "{:?}",
+            errors
+        );
+    }
+
+    /// `validate_unique_spec_names` flags duplicates and reports the
+    /// earliest index of the offending name.
+    #[test]
+    fn unique_names_flags_duplicate_with_first_index() {
+        let spec = InstructionSpec::<DummyState> {
+            name: "ADD",
+            encoding: OK_ENCODING,
+            operands: OK_OPERANDS,
+            setup: setup_noop,
+            execute: exec_noop,
+            properties: &[],
+        };
+        let other = InstructionSpec::<DummyState> {
+            name: "SUB",
+            encoding: OK_ENCODING,
+            operands: OK_OPERANDS,
+            setup: setup_noop,
+            execute: exec_noop,
+            properties: &[],
+        };
+        // Order: ADD(0), SUB(1), ADD(2) — duplicate of index 0 at index 2.
+        let specs = [&spec, &other, &spec];
+        let errors = validate_unique_spec_names(&specs);
+        assert_eq!(errors.len(), 1, "{:?}", errors);
+        assert_eq!(errors[0].spec_name, "ADD");
+        assert!(
+            errors[0].message.contains("index 0") && errors[0].message.contains("index 2"),
+            "{:?}",
+            errors
+        );
+    }
+
+    /// Sanity: all-unique input produces no errors.
+    #[test]
+    fn unique_names_accepts_distinct_specs() {
+        let spec_a = InstructionSpec::<DummyState> {
+            name: "A",
+            encoding: OK_ENCODING,
+            operands: OK_OPERANDS,
+            setup: setup_noop,
+            execute: exec_noop,
+            properties: &[],
+        };
+        let spec_b = InstructionSpec::<DummyState> {
+            name: "B",
+            encoding: OK_ENCODING,
+            operands: OK_OPERANDS,
+            setup: setup_noop,
+            execute: exec_noop,
+            properties: &[],
+        };
+        let _ = PropertyCheck::<DummyState>::PcAdvanceBytes(2); // silence import
+        let _ = Property::<DummyState> {
+            name: "no-op",
+            check: PropertyCheck::PcAdvanceBytes(2),
+        };
+        let specs = [&spec_a, &spec_b];
+        let errors = validate_unique_spec_names(&specs);
         assert!(errors.is_empty(), "{:?}", errors);
     }
 }
