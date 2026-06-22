@@ -115,6 +115,18 @@ pub struct MatchEntry<S: 'static> {
     pub spec: &'static InstructionSpec<S>,
     pub guard: Option<MatchGuardFn>,
     pub annotations: &'static [CoverageGapReason],
+    /// Precomputed `EncodingMaskPattern` for this entry's spec.
+    ///
+    /// Filled at construction time inside the `match_entry*` const-fn
+    /// constructors, so a `pub const ENTRIES: &[MatchEntry<S>] = &[
+    /// match_entry(&FOO), ... ]` literal materialises the mask/pattern
+    /// at compile time — no per-call `from_encoding` needed.
+    ///
+    /// `prepare_matcher` reads this directly; `match_word` (the
+    /// non-prepared scan, only used for ad-hoc lookups) still falls
+    /// back to a recompute for symmetry with code paths that don't go
+    /// through a `MatchEntry`.
+    pub mask_pattern: EncodingMaskPattern,
 }
 
 // Manual impls instead of `#[derive(Clone, Copy)]`: the derive would add
@@ -133,6 +145,7 @@ pub const fn match_entry<S: 'static>(spec: &'static InstructionSpec<S>) -> Match
         spec,
         guard: None,
         annotations: &[],
+        mask_pattern: EncodingMaskPattern::from_encoding(&spec.encoding),
     }
 }
 
@@ -145,6 +158,7 @@ pub const fn match_entry_with_guard<S: 'static>(
         spec,
         guard: Some(guard),
         annotations: &[],
+        mask_pattern: EncodingMaskPattern::from_encoding(&spec.encoding),
     }
 }
 
@@ -158,6 +172,7 @@ pub const fn match_entry_annotated<S: 'static>(
         spec,
         guard: None,
         annotations,
+        mask_pattern: EncodingMaskPattern::from_encoding(&spec.encoding),
     }
 }
 
@@ -172,6 +187,7 @@ pub const fn match_entry_with_guard_annotated<S: 'static>(
         spec,
         guard: Some(guard),
         annotations,
+        mask_pattern: EncodingMaskPattern::from_encoding(&spec.encoding),
     }
 }
 
@@ -430,12 +446,17 @@ pub struct PreparedEntry<'s, S: 'static> {
 
 /// Precompute the mask/pattern for each spec so repeated matching does
 /// not re-derive it. Pairs with [`matches_any_prepared`].
+///
+/// Reads `entry.mask_pattern` directly — the const-fn `match_entry*`
+/// constructors filled it at compile time, so this function just
+/// builds the `(entry, mp)` pairing and copies the precomputed value
+/// instead of recomputing `from_encoding` per spec (S-4 (a) follow-up).
 pub fn prepare_matcher<S: 'static>(specs: &[MatchEntry<S>]) -> Vec<PreparedEntry<'_, S>> {
     specs
         .iter()
         .map(|entry| PreparedEntry {
             entry,
-            mp: EncodingMaskPattern::from_encoding(&entry.spec.encoding),
+            mp: entry.mask_pattern,
         })
         .collect()
 }
@@ -1402,11 +1423,10 @@ mod tests {
             },
         }];
         let spec = make_spec("rex", 0, FIELDS, OPERANDS);
-        let entry = MatchEntry {
-            spec: Box::leak(Box::new(spec)),
-            guard: None,
-            annotations: &[CoverageGapReason::RegisterDomainNarrowing { operand: "Rd" }],
-        };
+        let entry = match_entry_annotated(
+            Box::leak(Box::new(spec)),
+            &[CoverageGapReason::RegisterDomainNarrowing { operand: "Rd" }],
+        );
         assert!(verify_match_entry_annotations(&entry).is_ok());
     }
 
@@ -1459,11 +1479,10 @@ mod tests {
             kind: OperandKind::Register { max: 12 },
         }];
         let spec = make_spec("test", 0, FIELDS, OPERANDS);
-        let entry = MatchEntry {
-            spec: Box::leak(Box::new(spec)),
-            guard: None,
-            annotations: &[CoverageGapReason::RegisterDomainNarrowing { operand: "Rd" }],
-        };
+        let entry = match_entry_annotated(
+            Box::leak(Box::new(spec)),
+            &[CoverageGapReason::RegisterDomainNarrowing { operand: "Rd" }],
+        );
         assert!(verify_match_entry_annotations(&entry).is_ok());
     }
 
@@ -1479,11 +1498,10 @@ mod tests {
             kind: OperandKind::Register { max: 15 },
         }];
         let spec = make_spec("test", 0, FIELDS, OPERANDS);
-        let entry = MatchEntry {
-            spec: Box::leak(Box::new(spec)),
-            guard: None,
-            annotations: &[CoverageGapReason::RegisterDomainNarrowing { operand: "Rd" }],
-        };
+        let entry = match_entry_annotated(
+            Box::leak(Box::new(spec)),
+            &[CoverageGapReason::RegisterDomainNarrowing { operand: "Rd" }],
+        );
         let err = verify_match_entry_annotations(&entry).unwrap_err();
         assert!(err.message.contains("is a lie"));
     }
@@ -1500,11 +1518,10 @@ mod tests {
             kind: OperandKind::Immediate { min: 2, max: 31 },
         }];
         let spec = make_spec("test", 0, FIELDS, OPERANDS);
-        let entry = MatchEntry {
-            spec: Box::leak(Box::new(spec)),
-            guard: None,
-            annotations: &[CoverageGapReason::ImmediateRangeNarrowing { operand: "imm" }],
-        };
+        let entry = match_entry_annotated(
+            Box::leak(Box::new(spec)),
+            &[CoverageGapReason::ImmediateRangeNarrowing { operand: "imm" }],
+        );
         assert!(verify_match_entry_annotations(&entry).is_ok());
     }
 
@@ -1520,11 +1537,10 @@ mod tests {
             kind: OperandKind::Immediate { min: 0, max: 31 },
         }];
         let spec = make_spec("test", 0, FIELDS, OPERANDS);
-        let entry = MatchEntry {
-            spec: Box::leak(Box::new(spec)),
-            guard: None,
-            annotations: &[CoverageGapReason::ImmediateRangeNarrowing { operand: "imm" }],
-        };
+        let entry = match_entry_annotated(
+            Box::leak(Box::new(spec)),
+            &[CoverageGapReason::ImmediateRangeNarrowing { operand: "imm" }],
+        );
         let err = verify_match_entry_annotations(&entry).unwrap_err();
         assert!(err.message.contains("is a lie"));
     }
@@ -1540,11 +1556,10 @@ mod tests {
             kind: OperandKind::Register { max: 12 },
         }];
         let spec = make_spec("test", 0, FIELDS, OPERANDS);
-        let entry = MatchEntry {
-            spec: Box::leak(Box::new(spec)),
-            guard: None,
-            annotations: &[CoverageGapReason::RegisterDomainNarrowing { operand: "Rx" }],
-        };
+        let entry = match_entry_annotated(
+            Box::leak(Box::new(spec)),
+            &[CoverageGapReason::RegisterDomainNarrowing { operand: "Rx" }],
+        );
         let err = verify_match_entry_annotations(&entry).unwrap_err();
         assert!(err.message.contains("unknown operand"));
     }
@@ -1552,23 +1567,21 @@ mod tests {
     #[test]
     fn verify_decoder_permissive_bit_in_range() {
         let spec = make_spec("test", 0, &[], &[]);
-        let entry = MatchEntry {
-            spec: Box::leak(Box::new(spec)),
-            guard: None,
-            annotations: &[CoverageGapReason::DecoderPermissive { reserved_bit: 3 }],
-        };
+        let entry = match_entry_annotated(
+            Box::leak(Box::new(spec)),
+            &[CoverageGapReason::DecoderPermissive { reserved_bit: 3 }],
+        );
         assert!(verify_match_entry_annotations(&entry).is_ok());
     }
 
     #[test]
     fn verify_decoder_permissive_bit_out_of_range() {
         let spec = make_spec("test", 0, &[], &[]);
-        let entry = MatchEntry {
-            spec: Box::leak(Box::new(spec)),
-            guard: None,
-            // encoding.width = 2 bytes = 16 bits; bit 16 is out of range.
-            annotations: &[CoverageGapReason::DecoderPermissive { reserved_bit: 16 }],
-        };
+        // encoding.width = 2 bytes = 16 bits; bit 16 is out of range.
+        let entry = match_entry_annotated(
+            Box::leak(Box::new(spec)),
+            &[CoverageGapReason::DecoderPermissive { reserved_bit: 16 }],
+        );
         let err = verify_match_entry_annotations(&entry).unwrap_err();
         assert!(err.message.contains("out of"));
     }
@@ -1647,15 +1660,14 @@ mod tests {
     #[test]
     fn verify_freeform_variants_always_ok() {
         let spec = make_spec("test", 0, &[], &[]);
-        let entry = MatchEntry {
-            spec: Box::leak(Box::new(spec)),
-            guard: None,
-            annotations: &[
+        let entry = match_entry_annotated(
+            Box::leak(Box::new(spec)),
+            &[
                 CoverageGapReason::ExecuteUnimplemented,
                 CoverageGapReason::EmptyRegisterListExcluded,
                 CoverageGapReason::SpecPortingPending,
             ],
-        };
+        );
         assert!(verify_match_entry_annotations(&entry).is_ok());
     }
 
