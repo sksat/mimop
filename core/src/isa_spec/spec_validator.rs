@@ -271,7 +271,60 @@ pub fn validate<S>(spec: &InstructionSpec<S>) -> Vec<ValidationError> {
         }
     }
 
-    // ---- 6. encoding.base must not set bits inside operand-field positions ----
+    // ---- 6a. encoding.base must fit in the declared encoding width ----
+    //
+    // A `width: 2` spec means a 16-bit instruction; setting bits above
+    // bit 15 in `base` is a silent typo (the matcher's `pattern = base &
+    // mask` happens to mask those bits off, but the spec author clearly
+    // meant something specific by writing them, so a wrong value reached
+    // a real spec). Catch it here.
+    let total_bits = (spec.encoding.width as u32) * 8;
+    let width_mask: u32 = if total_bits >= 32 {
+        u32::MAX
+    } else {
+        (1u32 << total_bits) - 1
+    };
+    if spec.encoding.base & !width_mask != 0 {
+        push(
+            &mut errors,
+            format!(
+                "encoding.base = {:#010x} has bits set above the declared width \
+                 ({} byte = {} bit); the spec author likely intended a wider \
+                 encoding",
+                spec.encoding.base, spec.encoding.width, total_bits
+            ),
+        );
+    }
+
+    // ---- 6b. operand names must be unique within a single spec ----
+    //
+    // A spec with `operands = [Rd, Rd, ...]` looks innocuous, but the
+    // runner threads operand *values* by index, not name; reusing a
+    // name silently breaks any consumer that looks the operand up by
+    // name (e.g., `verify_match_entry_annotations`, `spec_doc`). The
+    // typo case where one of the duplicates was supposed to be `Rn` /
+    // `Rm` / etc. is what this catches.
+    {
+        use std::collections::HashMap;
+        let mut first_seen: HashMap<&'static str, usize> =
+            HashMap::with_capacity(spec.operands.len());
+        for (i, op) in spec.operands.iter().enumerate() {
+            if let Some(&prev_i) = first_seen.get(op.name) {
+                push(
+                    &mut errors,
+                    format!(
+                        "operand name '{}' is duplicated within the spec (first \
+                         seen at index {prev_i}, repeated at index {i})",
+                        op.name
+                    ),
+                );
+            } else {
+                first_seen.insert(op.name, i);
+            }
+        }
+    }
+
+    // ---- 6c. encoding.base must not set bits inside operand-field positions ----
     //
     // The matcher derives `pattern = base & mask` where `mask` is the inverse
     // of all operand-field bits. If `base` accidentally has bits set in the
@@ -904,6 +957,105 @@ mod tests {
         let entries: [MatchEntry<DummyState>; 1] = [match_entry(spec)];
         let errors = validate_match_entry_mask_pattern_consistency(&entries);
         assert!(errors.is_empty(), "{:?}", errors);
+    }
+
+    // -- new per-spec invariants (S-4 (a) follow-up) -----------------------
+
+    /// `encoding.base` setting bits above the declared width is flagged.
+    #[test]
+    fn base_above_declared_width_errors() {
+        // width = 2 (16-bit) but base sets bit 16 → caught.
+        const BAD_ENCODING: Encoding = Encoding {
+            base: 0x0001_1800,
+            width: 2,
+            operand_fields: &[
+                OperandField {
+                    name: "Rd",
+                    bits: &[BitRange { lsb: 0, width: 3 }],
+                },
+                OperandField {
+                    name: "Rn",
+                    bits: &[BitRange { lsb: 3, width: 3 }],
+                },
+                OperandField {
+                    name: "Rm",
+                    bits: &[BitRange { lsb: 6, width: 3 }],
+                },
+            ],
+        };
+        let spec = InstructionSpec::<DummyState> {
+            name: "bad_width",
+            encoding: BAD_ENCODING,
+            operands: OK_OPERANDS,
+            setup: setup_noop,
+            execute: exec_noop,
+            properties: &[],
+        };
+        let errors = validate(&spec);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("above the declared width")),
+            "{:?}",
+            errors
+        );
+    }
+
+    /// Duplicate operand names within a single spec are flagged.
+    #[test]
+    fn duplicate_operand_name_within_spec_errors() {
+        // Two operands named "Rd" (the second was meant to be Rn).
+        const BAD_OPS: &[OperandDef] = &[
+            OperandDef {
+                name: "Rd",
+                kind: OperandKind::Register { max: 7 },
+            },
+            OperandDef {
+                name: "Rd",
+                kind: OperandKind::Register { max: 7 },
+            },
+            OperandDef {
+                name: "Rm",
+                kind: OperandKind::Register { max: 7 },
+            },
+        ];
+        // Use an encoding where the second operand_field name also says
+        // "Rd" so the name-parity check (invariant 2) does not fire and
+        // mask the duplicate-name diagnosis.
+        const BAD_ENCODING: Encoding = Encoding {
+            base: 0x1800,
+            width: 2,
+            operand_fields: &[
+                OperandField {
+                    name: "Rd",
+                    bits: &[BitRange { lsb: 0, width: 3 }],
+                },
+                OperandField {
+                    name: "Rd",
+                    bits: &[BitRange { lsb: 3, width: 3 }],
+                },
+                OperandField {
+                    name: "Rm",
+                    bits: &[BitRange { lsb: 6, width: 3 }],
+                },
+            ],
+        };
+        let spec = InstructionSpec::<DummyState> {
+            name: "dup_name",
+            encoding: BAD_ENCODING,
+            operands: BAD_OPS,
+            setup: setup_noop,
+            execute: exec_noop,
+            properties: &[],
+        };
+        let errors = validate(&spec);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("duplicated within the spec")),
+            "{:?}",
+            errors
+        );
     }
 
     /// A hand-built `MatchEntry` literal that supplies a wrong mask_pattern
