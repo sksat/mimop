@@ -232,6 +232,28 @@ fn all_spec_names_are_unique() {
     panic!("RP2040 spec set has {} duplicate name(s).", errors.len());
 }
 
+/// Phase S-4 (a) follow-up: every entry's embedded `mask_pattern` must
+/// agree with `EncodingMaskPattern::from_encoding(&spec.encoding)`.
+/// Production entries go through the `match_entry*` const-fn
+/// constructors so this is tautological; the gate exists to catch
+/// hand-built `MatchEntry { ... }` literals that drift.
+#[test]
+fn all_entries_have_consistent_mask_pattern() {
+    let entries = all_rp2040_specs();
+    let errors =
+        essiun_core::isa_spec::spec_validator::validate_match_entry_mask_pattern_consistency(
+            entries,
+        );
+    if errors.is_empty() {
+        return;
+    }
+    eprintln!("RP2040 mask_pattern drift detected:");
+    for e in &errors {
+        eprintln!("  {} - {}", e.spec_name, e.message);
+    }
+    panic!("RP2040 has {} mask_pattern drift error(s).", errors.len());
+}
+
 /// CI-enforced snapshot: the spec-matcher and the hand-written decoder
 /// must agree on the entire Thumb-16 encoding space (modulo a fixed,
 /// documented set of decoder-only encodings).

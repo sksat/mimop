@@ -214,6 +214,27 @@ fn all_spec_names_are_unique() {
     );
 }
 
+/// Phase S-4 (a) follow-up: every entry's embedded `mask_pattern` must
+/// agree with `EncodingMaskPattern::from_encoding(&spec.encoding)`.
+#[test]
+fn all_entries_have_consistent_mask_pattern() {
+    let errors =
+        essiun_core::isa_spec::spec_validator::validate_match_entry_mask_pattern_consistency(
+            ALL_AVR_SPECS,
+        );
+    if errors.is_empty() {
+        return;
+    }
+    eprintln!("ATmega328P mask_pattern drift detected:");
+    for e in &errors {
+        eprintln!("  {} - {}", e.spec_name, e.message);
+    }
+    panic!(
+        "ATmega328P has {} mask_pattern drift error(s).",
+        errors.len()
+    );
+}
+
 /// CI snapshot: the spec-matcher and the hand-written decoder must
 /// agree on the entire 16-bit AVR encoding space modulo a fixed,
 /// documented gap.

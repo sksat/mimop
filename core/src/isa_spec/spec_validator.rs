@@ -341,6 +341,54 @@ pub fn validate_unique_spec_names<S>(specs: &[&InstructionSpec<S>]) -> Vec<Valid
 }
 
 // ---------------------------------------------------------------------------
+// Set-level validator: MatchEntry mask_pattern self-consistency
+// ---------------------------------------------------------------------------
+
+/// Phase S-4 (a) follow-up: assert that every `MatchEntry`'s embedded
+/// `mask_pattern` agrees bit-for-bit with the one derived from its own
+/// `spec.encoding`.
+///
+/// The `match_entry*` const-fn constructors in `super::matcher` always
+/// populate `mask_pattern` via `EncodingMaskPattern::from_encoding`, so
+/// in practice this is a tautology — unless someone hand-builds a
+/// `MatchEntry { ... }` literal (typical for tests) and supplies a
+/// mismatched value, in which case the matcher's prepared form silently
+/// diverges from `match_word`'s on-the-fly recompute. That divergence
+/// is exactly the class of bug this gate catches.
+///
+/// Returns one error per inconsistent entry.
+pub fn validate_match_entry_mask_pattern_consistency<S>(
+    entries: &[super::matcher::MatchEntry<S>],
+) -> Vec<ValidationError> {
+    let mut errors = Vec::new();
+    for (i, e) in entries.iter().enumerate() {
+        let recomputed = super::matcher::EncodingMaskPattern::from_encoding(&e.spec.encoding);
+        let stored = &e.mask_pattern;
+        if stored.width != recomputed.width
+            || stored.mask != recomputed.mask
+            || stored.pattern != recomputed.pattern
+        {
+            errors.push(ValidationError {
+                spec_name: e.spec.name,
+                message: format!(
+                    "entry[{i}] mask_pattern drift: stored = (width={}, mask={:#010x}, \
+                     pattern={:#010x}), recomputed = (width={}, mask={:#010x}, \
+                     pattern={:#010x}). MatchEntry literal must use a constructor or \
+                     keep the embedded mask_pattern in sync with spec.encoding.",
+                    stored.width,
+                    stored.mask,
+                    stored.pattern,
+                    recomputed.width,
+                    recomputed.mask,
+                    recomputed.pattern
+                ),
+            });
+        }
+    }
+    errors
+}
+
+// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -836,5 +884,55 @@ mod tests {
         let specs = [&spec_a, &spec_b];
         let errors = validate_unique_spec_names(&specs);
         assert!(errors.is_empty(), "{:?}", errors);
+    }
+
+    // -- mask_pattern self-consistency (Phase S-4 (a) follow-up) ----------
+
+    /// Entries constructed via the const-fn constructors are tautologically
+    /// consistent — they call `from_encoding` themselves.
+    #[test]
+    fn mask_pattern_consistent_for_constructed_entry() {
+        use super::super::matcher::{MatchEntry, match_entry};
+        let spec: &'static InstructionSpec<DummyState> = Box::leak(Box::new(InstructionSpec {
+            name: "X",
+            encoding: OK_ENCODING,
+            operands: OK_OPERANDS,
+            setup: setup_noop,
+            execute: exec_noop,
+            properties: &[],
+        }));
+        let entries: [MatchEntry<DummyState>; 1] = [match_entry(spec)];
+        let errors = validate_match_entry_mask_pattern_consistency(&entries);
+        assert!(errors.is_empty(), "{:?}", errors);
+    }
+
+    /// A hand-built `MatchEntry` literal that supplies a wrong mask_pattern
+    /// must be flagged.
+    #[test]
+    fn mask_pattern_drift_reported() {
+        use super::super::matcher::{EncodingMaskPattern, MatchEntry};
+        let spec: &'static InstructionSpec<DummyState> = Box::leak(Box::new(InstructionSpec {
+            name: "X",
+            encoding: OK_ENCODING,
+            operands: OK_OPERANDS,
+            setup: setup_noop,
+            execute: exec_noop,
+            properties: &[],
+        }));
+        // Wrong mask_pattern: forced to all-ones, which cannot agree with
+        // the OK_ENCODING-derived value.
+        let bad: [MatchEntry<DummyState>; 1] = [MatchEntry {
+            spec,
+            guard: None,
+            annotations: &[],
+            mask_pattern: EncodingMaskPattern {
+                width: 99,
+                mask: u32::MAX,
+                pattern: u32::MAX,
+            },
+        }];
+        let errors = validate_match_entry_mask_pattern_consistency(&bad);
+        assert_eq!(errors.len(), 1, "{:?}", errors);
+        assert!(errors[0].message.contains("mask_pattern drift"));
     }
 }
