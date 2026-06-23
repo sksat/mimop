@@ -13,6 +13,7 @@
 use essiun_core::bus::{BusAccessor, BusError};
 use essiun_core::time::Tick;
 use essiun_rp_common::bus::{MemoryMap, SimpleBus};
+use essiun_rp_common::dma::DmaControllerN;
 use essiun_rp_common::elf::{ElfError, ElfLoadResult};
 use essiun_rp_common::gpio::GpioState;
 use essiun_rp_common::io_bank::IoBank0;
@@ -97,6 +98,15 @@ pub struct Rp2350System {
     pub uart1: Uart,
     pub timer0: Timer,
     pub timer1: Timer,
+    /// DMA controller (16 channels on RP2350 — vs 12 on RP2040).
+    ///
+    /// Phase R-4 PoC step 3: MMIO at 0x5000_0000..0x5000_1000 is wired
+    /// through `decode_mmio` / `mmio_read` / `mmio_write` so the CPU
+    /// can read `N_CHANNELS` (= 16) and stage transfers via CTRL_TRIG.
+    /// Bus-mastering / DREQ pacing / IRQ_2 + IRQ_3 routing are still
+    /// future-work; the current wiring is sufficient for register-
+    /// level visibility tests.
+    pub dma: DmaControllerN<16>,
     /// Per-core NVIC (Cortex-M33 has one NVIC each). R-2 only steps core0;
     /// `nvic1` is constructed but unused until the multicore step.
     pub nvic0: Nvic,
@@ -162,6 +172,7 @@ impl Rp2350System {
             uart1: Uart::new(),
             timer0: Timer::new(),
             timer1: Timer::new(),
+            dma: DmaControllerN::new(),
             nvic0: Nvic::new(),
             nvic1: Nvic::new(),
             scs0: Scs::new(),
@@ -335,7 +346,20 @@ impl Rp2350System {
             return true;
         }
 
-        let (state, nvic, scs, active_exceptions, sio, bus, io_bank0, uart0, uart1, timer0, timer1) = {
+        let (
+            state,
+            nvic,
+            scs,
+            active_exceptions,
+            sio,
+            bus,
+            io_bank0,
+            uart0,
+            uart1,
+            timer0,
+            timer1,
+            dma,
+        ) = {
             // Borrow split by core_id so we hand a single mutable slot per
             // peripheral to the SystemBus without aliasing.
             let core = if core_id == 0 {
@@ -375,6 +399,7 @@ impl Rp2350System {
                 &mut self.uart1,
                 &mut self.timer0,
                 &mut self.timer1,
+                &mut self.dma,
             )
         };
 
@@ -390,6 +415,7 @@ impl Rp2350System {
                 uart1,
                 timer0,
                 timer1,
+                dma,
                 nvic,
                 scs,
                 vectactive: active_top(active_exceptions),
@@ -795,6 +821,13 @@ enum MmioRegion {
         offset: u32,
         write_kind: WriteKind,
     },
+    /// DMA controller (0x5000_0000-0x5000_0FFF, 4KB).
+    ///
+    /// Phase R-4 PoC: register-level R/W only (no DREQ pacing / bus
+    /// mastering / IRQ wiring yet). 16-channel layout — channel
+    /// stride 0x40, channel block 0x000..0x400; global registers
+    /// 0x400..0x44C.
+    Dma { offset: u32, write_kind: WriteKind },
     /// Anything else: alias-stripped address for the IO_BANK0 scan.
     Other { addr: u32, write_kind: WriteKind },
 }
@@ -852,6 +885,15 @@ fn decode_mmio(address: u32) -> MmioRegion {
             write_kind,
         };
     }
+    // DMA controller: 0x5000_0000..0x5000_1000 (4KB). No APB atomic-
+    // alias decode for this block (the alias check above stops at
+    // 0x5000_0000), so write_kind is always Normal here.
+    if (0x5000_0000..0x5000_1000).contains(&addr) {
+        return MmioRegion::Dma {
+            offset: addr - 0x5000_0000,
+            write_kind,
+        };
+    }
     MmioRegion::Other { addr, write_kind }
 }
 
@@ -894,6 +936,10 @@ struct SystemBus<'a> {
     uart1: &'a mut Uart,
     timer0: &'a mut Timer,
     timer1: &'a mut Timer,
+    /// DMA controller (16 channels, RP2350). Phase R-4 PoC step 3:
+    /// register-level R/W only; bus-mastering / DREQ pacing / IRQ
+    /// routing are future-work.
+    dma: &'a mut DmaControllerN<16>,
     nvic: &'a mut Nvic,
     scs: &'a mut Scs,
     /// Active exception number (top of the per-core active stack) for
@@ -955,6 +1001,7 @@ impl<'a> SystemBus<'a> {
                 };
                 Some(timer.read(self.tick, offset))
             }
+            MmioRegion::Dma { offset, .. } => Some(self.dma.read_reg(offset)),
             MmioRegion::Other { addr, .. } => {
                 if self.io_bank0.contains(addr) {
                     return Some(self.io_bank0.read(addr));
@@ -1018,6 +1065,10 @@ impl<'a> SystemBus<'a> {
                     let effective = write_kind.apply(timer.read(self.tick, offset), value);
                     timer.write(self.tick, offset, effective);
                 }
+                true
+            }
+            MmioRegion::Dma { offset, write_kind } => {
+                self.dma.write_reg(offset, value, write_kind);
                 true
             }
             MmioRegion::Other { addr, write_kind } => {
@@ -1228,6 +1279,7 @@ mod tests {
             uart1: &mut sys.uart1,
             timer0: &mut sys.timer0,
             timer1: &mut sys.timer1,
+            dma: &mut sys.dma,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             vectactive: 0,
@@ -1395,6 +1447,7 @@ mod tests {
             uart1: &mut sys.uart1,
             timer0: &mut sys.timer0,
             timer1: &mut sys.timer1,
+            dma: &mut sys.dma,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             vectactive: 0,
@@ -1411,6 +1464,63 @@ mod tests {
         // Independent: TIMER1 ARMED must still be 0.
         let armed1 = sb.read32(&(), 0x400b_8020).unwrap();
         assert_eq!(armed1 & 0x0F, 0x00);
+    }
+
+    /// Phase R-4 PoC step 3: the DMA controller is wired into the
+    /// RP2350 system at MMIO 0x5000_0000-0x5000_0FFF. The N_CHANNELS
+    /// global register at offset 0x448 should report 16 (vs 12 on the
+    /// RP2040), confirming both that the mount is live and that the
+    /// const-generic `DmaControllerN<16>` materialises the 16-channel
+    /// hardware shape.
+    #[test]
+    fn dma_n_channels_reports_16_via_system_bus() {
+        let mut sys = Rp2350System::new();
+        let mut dirty = false;
+        let mut fifo_event = None;
+        let mut fifo_drained = false;
+        let mut sb = SystemBus {
+            bus: &mut sys.bus,
+            sio: &mut sys.sio,
+            io_bank0: &mut sys.io_bank0,
+            uart0: &mut sys.uart0,
+            uart1: &mut sys.uart1,
+            timer0: &mut sys.timer0,
+            timer1: &mut sys.timer1,
+            dma: &mut sys.dma,
+            nvic: &mut sys.nvic0,
+            scs: &mut sys.scs0,
+            vectactive: 0,
+            tick: Tick(0),
+            core_id: 0,
+            gpio_dirty: &mut dirty,
+            fifo_event: &mut fifo_event,
+            fifo_drained: &mut fifo_drained,
+        };
+        // DMA base = 0x5000_0000, N_CHANNELS offset = 0x448.
+        let n = sb.read32(&(), 0x5000_0448).unwrap();
+        assert_eq!(n, 16, "RP2350 DMA must report 16 channels");
+    }
+
+    /// `decode_mmio` must classify any address in the DMA window
+    /// (0x5000_0000..0x5000_1000) as `MmioRegion::Dma`, with offset
+    /// relative to the DMA base. Anything outside falls through to
+    /// the generic `Other` bucket.
+    #[test]
+    fn decode_mmio_dma_window() {
+        assert!(matches!(
+            decode_mmio(0x5000_0000),
+            MmioRegion::Dma { offset: 0, .. }
+        ));
+        assert!(matches!(
+            decode_mmio(0x5000_0448),
+            MmioRegion::Dma { offset: 0x448, .. }
+        ));
+        assert!(matches!(
+            decode_mmio(0x5000_0FFC),
+            MmioRegion::Dma { offset: 0xFFC, .. }
+        ));
+        // Just past the 4KB DMA window.
+        assert!(!matches!(decode_mmio(0x5000_1000), MmioRegion::Dma { .. }));
     }
 
     #[test]
