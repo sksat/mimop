@@ -197,11 +197,19 @@ impl DmaChannel {
 // DMA Controller
 // ---------------------------------------------------------------------------
 
+/// DMA controller with `N` channels.
+///
+/// Phase R-4 follow-up: parameterised over the channel count so the same
+/// implementation backs both RP2040 (12 channels, public alias
+/// [`DmaController`]) and RP2350 (16 channels — wired separately). All
+/// per-channel state is held inline in `[DmaChannel; N]`; the global
+/// interrupt registers remain u32 since both 12-bit and 16-bit
+/// channel-bitmaps fit there.
 #[derive(Debug, Clone)]
-pub struct DmaController {
-    channels: [DmaChannel; NUM_CHANNELS],
+pub struct DmaControllerN<const N: usize> {
+    channels: [DmaChannel; N],
     /// Number of channels with busy == true.
-    /// Maintained as a cache to avoid iterating all 12 channels in next_due().
+    /// Maintained as a cache to avoid iterating all channels in next_due().
     active_count: u8,
     /// Raw interrupt status (W1C). Bit n = channel n completed.
     intr: u32,
@@ -217,13 +225,19 @@ pub struct DmaController {
     irq_any_enabled: bool,
 }
 
-impl Default for DmaController {
+/// Public type alias for the RP2040 DMA controller (12 channels). All
+/// existing call sites continue to compile unchanged; the underlying
+/// generic [`DmaControllerN`] is `pub` so a future RP2350 wiring can
+/// instantiate `DmaControllerN<16>` from the same module.
+pub type DmaController = DmaControllerN<NUM_CHANNELS>;
+
+impl<const N: usize> Default for DmaControllerN<N> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl DmaController {
+impl<const N: usize> DmaControllerN<N> {
     pub fn new() -> Self {
         Self {
             channels: std::array::from_fn(|_| DmaChannel::new()),
@@ -257,7 +271,7 @@ impl DmaController {
     /// Returns the next ready transfer WITHOUT modifying channel state.
     /// Returns (channel_index, DmaTransfer).
     pub fn peek_transfer(&self, dreq_state: u64) -> Option<(usize, DmaTransfer)> {
-        for ch_idx in 0..NUM_CHANNELS {
+        for ch_idx in 0..N {
             let ch = &self.channels[ch_idx];
             if !ch.is_ready(dreq_state) {
                 continue;
@@ -342,7 +356,7 @@ impl DmaController {
     /// Read a DMA register. `offset` is relative to DMA base (0x50000000).
     pub fn read_reg(&self, offset: u32) -> u32 {
         // Channel registers (0x000..0x300, stride 0x40, 12 channels)
-        if offset < NUM_CHANNELS as u32 * CH_STRIDE {
+        if offset < (N as u32) * CH_STRIDE {
             let ch_idx = (offset / CH_STRIDE) as usize;
             let ch_offset = offset % CH_STRIDE;
             return self.read_ch_reg(ch_idx, ch_offset);
@@ -356,7 +370,7 @@ impl DmaController {
             INTE1 => self.inte1 & 0xFFFF,
             INTF1 => self.intf1 & 0xFFFF,
             INTS1 => self.ints1() & 0xFFFF,
-            N_CHANNELS => NUM_CHANNELS as u32,
+            N_CHANNELS => N as u32,
             _ => 0, // unimplemented registers read as 0
         }
     }
@@ -371,7 +385,7 @@ impl DmaController {
     /// `write_kind` handles APB SET/CLR/XOR aliases.
     pub fn write_reg(&mut self, offset: u32, value: u32, write_kind: WriteKind) {
         // Channel registers
-        if offset < NUM_CHANNELS as u32 * CH_STRIDE {
+        if offset < (N as u32) * CH_STRIDE {
             let ch_idx = (offset / CH_STRIDE) as usize;
             let ch_offset = offset % CH_STRIDE;
             self.write_ch_reg(ch_idx, ch_offset, value, write_kind);
