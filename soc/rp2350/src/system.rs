@@ -1501,6 +1501,67 @@ mod tests {
         assert_eq!(n, 16, "RP2350 DMA must report 16 channels");
     }
 
+    /// Phase R-4 PoC step 4: confirm the four RP2350-only DMA channels
+    /// (12, 13, 14, 15 — present in `DmaControllerN<16>` but not in
+    /// the RP2040's 12-channel build) are fully addressable through the
+    /// SystemBus MMIO routing. Round-trips a unique value through each
+    /// of ch11 (last RP2040 channel, sanity) and ch12..15 (RP2350-only)
+    /// at the per-channel READ_ADDR offset, then reads back and asserts
+    /// each channel kept its own value — proving the const-generic
+    /// `[DmaChannel; 16]` storage and the channel-stride decode both
+    /// reach the upper four slots correctly.
+    #[test]
+    fn dma_rp2350_only_channels_12_to_15_round_trip_via_system_bus() {
+        let mut sys = Rp2350System::new();
+        let mut dirty = false;
+        let mut fifo_event = None;
+        let mut fifo_drained = false;
+        let mut sb = SystemBus {
+            bus: &mut sys.bus,
+            sio: &mut sys.sio,
+            io_bank0: &mut sys.io_bank0,
+            uart0: &mut sys.uart0,
+            uart1: &mut sys.uart1,
+            timer0: &mut sys.timer0,
+            timer1: &mut sys.timer1,
+            dma: &mut sys.dma,
+            nvic: &mut sys.nvic0,
+            scs: &mut sys.scs0,
+            vectactive: 0,
+            tick: Tick(0),
+            core_id: 0,
+            gpio_dirty: &mut dirty,
+            fifo_event: &mut fifo_event,
+            fifo_drained: &mut fifo_drained,
+        };
+
+        // DMA base = 0x5000_0000, channel stride = 0x40, READ_ADDR offset = 0x00.
+        // Distinct value per channel so a stride-decode bug that
+        // collapsed channels to the same slot would surface.
+        let dma_base: u32 = 0x5000_0000;
+        let stride: u32 = 0x40;
+        let cases: &[(u32, u32)] = &[
+            (11, 0xC0DE_1111), // last RP2040 channel — sanity
+            (12, 0xC0DE_1212),
+            (13, 0xC0DE_1313),
+            (14, 0xC0DE_1414),
+            (15, 0xC0DE_1515),
+        ];
+
+        for &(ch, value) in cases {
+            let read_addr = dma_base + ch * stride;
+            sb.write32(&(), read_addr, value).unwrap();
+        }
+        for &(ch, value) in cases {
+            let read_addr = dma_base + ch * stride;
+            let got = sb.read32(&(), read_addr).unwrap();
+            assert_eq!(
+                got, value,
+                "DMA ch{ch} READ_ADDR round-trip: got {got:#010X}, want {value:#010X}"
+            );
+        }
+    }
+
     /// `decode_mmio` must classify any address in the DMA window
     /// (0x5000_0000..0x5000_1000) as `MmioRegion::Dma`, with offset
     /// relative to the DMA base. Anything outside falls through to
