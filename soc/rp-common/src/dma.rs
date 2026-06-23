@@ -49,6 +49,18 @@ const INTS0: u32 = 0x40C;
 const INTE1: u32 = 0x414;
 const INTF1: u32 = 0x418;
 const INTS1: u32 = 0x41C;
+// IRQ 2 and IRQ 3 are RP2350-only (RP2040 has DMA_IRQ_0/1 only).
+// The DmaControllerN<N> struct stores all four for simplicity; the
+// RP2040 12-channel build leaves IRQ_2/3 effectively dead because no
+// channel completion can set INTR bits 12-15 (those channels don't
+// exist). On RP2350 these four registers gate IRQs to the upper four
+// channels — wiring them to the per-core NVIC is future-work.
+const INTE2: u32 = 0x424;
+const INTF2: u32 = 0x428;
+const INTS2: u32 = 0x42C;
+const INTE3: u32 = 0x434;
+const INTF3: u32 = 0x438;
+const INTS3: u32 = 0x43C;
 const N_CHANNELS: u32 = 0x448;
 
 // CTRL bit positions
@@ -221,6 +233,14 @@ pub struct DmaControllerN<const N: usize> {
     inte1: u32,
     /// IRQ1 force bits.
     intf1: u32,
+    /// IRQ2 enable mask (RP2350-only; stub on RP2040).
+    inte2: u32,
+    /// IRQ2 force bits (RP2350-only).
+    intf2: u32,
+    /// IRQ3 enable mask (RP2350-only).
+    inte3: u32,
+    /// IRQ3 force bits (RP2350-only).
+    intf3: u32,
     /// Cached: true when any inte/intf is non-zero.
     irq_any_enabled: bool,
 }
@@ -247,6 +267,10 @@ impl<const N: usize> DmaControllerN<N> {
             intf0: 0,
             inte1: 0,
             intf1: 0,
+            inte2: 0,
+            intf2: 0,
+            inte3: 0,
+            intf3: 0,
             irq_any_enabled: false,
         }
     }
@@ -335,8 +359,14 @@ impl<const N: usize> DmaControllerN<N> {
     /// Recompute the irq_any_enabled cache. Call after inte/intf writes.
     #[inline]
     fn refresh_irq_cache(&mut self) {
-        self.irq_any_enabled =
-            self.inte0 != 0 || self.intf0 != 0 || self.inte1 != 0 || self.intf1 != 0;
+        self.irq_any_enabled = self.inte0 != 0
+            || self.intf0 != 0
+            || self.inte1 != 0
+            || self.intf1 != 0
+            || self.inte2 != 0
+            || self.intf2 != 0
+            || self.inte3 != 0
+            || self.intf3 != 0;
     }
 
     /// Compute INTS0 = (INTR | INTF0) & INTE0.
@@ -347,6 +377,16 @@ impl<const N: usize> DmaControllerN<N> {
     /// Compute INTS1 = (INTR | INTF1) & INTE1.
     pub fn ints1(&self) -> u32 {
         (self.intr | self.intf1) & self.inte1
+    }
+
+    /// Compute INTS2 = (INTR | INTF2) & INTE2 (RP2350 IRQ 2).
+    pub fn ints2(&self) -> u32 {
+        (self.intr | self.intf2) & self.inte2
+    }
+
+    /// Compute INTS3 = (INTR | INTF3) & INTE3 (RP2350 IRQ 3).
+    pub fn ints3(&self) -> u32 {
+        (self.intr | self.intf3) & self.inte3
     }
 
     // -----------------------------------------------------------------------
@@ -370,6 +410,12 @@ impl<const N: usize> DmaControllerN<N> {
             INTE1 => self.inte1 & 0xFFFF,
             INTF1 => self.intf1 & 0xFFFF,
             INTS1 => self.ints1() & 0xFFFF,
+            INTE2 => self.inte2 & 0xFFFF,
+            INTF2 => self.intf2 & 0xFFFF,
+            INTS2 => self.ints2() & 0xFFFF,
+            INTE3 => self.inte3 & 0xFFFF,
+            INTF3 => self.intf3 & 0xFFFF,
+            INTS3 => self.ints3() & 0xFFFF,
             N_CHANNELS => N as u32,
             _ => 0, // unimplemented registers read as 0
         }
@@ -420,6 +466,30 @@ impl<const N: usize> DmaControllerN<N> {
                 self.refresh_irq_cache();
             }
             INTS1 => {
+                // W1C: writing clears corresponding bits in INTR.
+                self.intr &= !(value & 0xFFFF);
+            }
+            INTE2 => {
+                self.inte2 = apply_write(self.inte2, value, write_kind) & 0xFFFF;
+                self.refresh_irq_cache();
+            }
+            INTF2 => {
+                self.intf2 = apply_write(self.intf2, value, write_kind) & 0xFFFF;
+                self.refresh_irq_cache();
+            }
+            INTS2 => {
+                // W1C: writing clears corresponding bits in INTR.
+                self.intr &= !(value & 0xFFFF);
+            }
+            INTE3 => {
+                self.inte3 = apply_write(self.inte3, value, write_kind) & 0xFFFF;
+                self.refresh_irq_cache();
+            }
+            INTF3 => {
+                self.intf3 = apply_write(self.intf3, value, write_kind) & 0xFFFF;
+                self.refresh_irq_cache();
+            }
+            INTS3 => {
                 // W1C: writing clears corresponding bits in INTR.
                 self.intr &= !(value & 0xFFFF);
             }

@@ -1562,6 +1562,56 @@ mod tests {
         }
     }
 
+    /// Phase R-4 PoC step 5: the RP2350-only IRQ 2/3 enable + force
+    /// registers (INTE2/INTF2 @ 0x424/0x428, INTE3/INTF3 @ 0x434/0x438)
+    /// must round-trip independently. INTS2 / INTS3 should equal
+    /// `(INTR | INTF) & INTE` per IRQ. Wiring to the NVIC is future
+    /// work; this test only proves the register layer is live.
+    #[test]
+    fn dma_rp2350_irq2_and_irq3_register_round_trip() {
+        let mut sys = Rp2350System::new();
+        let mut dirty = false;
+        let mut fifo_event = None;
+        let mut fifo_drained = false;
+        let mut sb = SystemBus {
+            bus: &mut sys.bus,
+            sio: &mut sys.sio,
+            io_bank0: &mut sys.io_bank0,
+            uart0: &mut sys.uart0,
+            uart1: &mut sys.uart1,
+            timer0: &mut sys.timer0,
+            timer1: &mut sys.timer1,
+            dma: &mut sys.dma,
+            nvic: &mut sys.nvic0,
+            scs: &mut sys.scs0,
+            vectactive: 0,
+            tick: Tick(0),
+            core_id: 0,
+            gpio_dirty: &mut dirty,
+            fifo_event: &mut fifo_event,
+            fifo_drained: &mut fifo_drained,
+        };
+
+        // Enable ch12/ch13 on IRQ_2; ch14/ch15 on IRQ_3.
+        sb.write32(&(), 0x5000_0424, 0x3000).unwrap(); // INTE2: bits 12,13
+        sb.write32(&(), 0x5000_0434, 0xC000).unwrap(); // INTE3: bits 14,15
+        // Force ch12 on IRQ_2 (INTF2 bit 12) and ch14 on IRQ_3 (INTF3 bit 14).
+        sb.write32(&(), 0x5000_0428, 0x1000).unwrap(); // INTF2
+        sb.write32(&(), 0x5000_0438, 0x4000).unwrap(); // INTF3
+
+        // Read back: enables and forces must reflect the writes.
+        assert_eq!(sb.read32(&(), 0x5000_0424).unwrap(), 0x3000, "INTE2");
+        assert_eq!(sb.read32(&(), 0x5000_0428).unwrap(), 0x1000, "INTF2");
+        assert_eq!(sb.read32(&(), 0x5000_0434).unwrap(), 0xC000, "INTE3");
+        assert_eq!(sb.read32(&(), 0x5000_0438).unwrap(), 0x4000, "INTF3");
+
+        // INTS2 = (INTR | INTF2) & INTE2. INTR is 0 (no real completion
+        // has happened); INTF2 forces bit 12 inside the INTE2 mask, so
+        // INTS2 = 0x1000. INTS3 = (0 | 0x4000) & 0xC000 = 0x4000.
+        assert_eq!(sb.read32(&(), 0x5000_042C).unwrap(), 0x1000, "INTS2");
+        assert_eq!(sb.read32(&(), 0x5000_043C).unwrap(), 0x4000, "INTS3");
+    }
+
     /// `decode_mmio` must classify any address in the DMA window
     /// (0x5000_0000..0x5000_1000) as `MmioRegion::Dma`, with offset
     /// relative to the DMA base. Anything outside falls through to
