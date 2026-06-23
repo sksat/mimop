@@ -81,39 +81,108 @@ fn every_toml_fixture_word_is_accepted_by_some_spec() {
         }
     }
 
-    // Expected snapshot. The current count is non-zero because some
-    // fixtures pin encodings the spec set intentionally narrows away
-    // (Clz/Rbit reserved-copy: HIL-gated; MOV_REG_HIGH excludes PC=15
-    // by design; LoadStoreImm pre/post-index `LDR.W [Rn, #imm]!` /
-    // `LDR.W [Rn], #imm` writeback variants are authored at the
-    // family level but the spec set as-wired narrows past these
-    // specific words). Each future shrink in this count is a spec
-    // coverage win to celebrate; each growth is a regression to
-    // investigate.
-    const EXPECTED_UNMATCHED_COUNT: usize = 14;
+    // Reasoned allowlist: every unique uncovered word is paired with
+    // the spec-side reason it falls outside the matcher. New rows are
+    // a "we just learned a fixture hits a known narrowing" event;
+    // removed rows are a "spec set widened, capture the win" event.
+    // Either direction is intentional; the test flags drift in EITHER
+    // direction so the next reader doesn't accidentally lose context.
+    const KNOWN_UNCOVERED_WORDS: &[(u32, &str)] = &[
+        (
+            0x0000_4478,
+            "ADD R0, PC: ADD_REG_HIGH narrows Rd/Rm out of PC=15 by design",
+        ),
+        (
+            0x0000_4578,
+            "CMP R0, PC: CMP_REG_HIGH narrows Rm out of PC=15 by design",
+        ),
+        (
+            0x0000_458F,
+            "CMP PC, R1: CMP_REG_HIGH narrows Rn out of PC=15 by design",
+        ),
+        (
+            0x0000_4678,
+            "MOV R0, PC: MOV_REG_HIGH narrows Rm out of PC=15 by design",
+        ),
+        (
+            0x0000_468F,
+            "MOV PC, R1: MOV_REG_HIGH narrows Rd out of PC=15 by design",
+        ),
+        (
+            0x0000_4770,
+            "BX LR: BX narrows Rm out of the high-register range by design",
+        ),
+        (
+            0x0004_F20F,
+            "ADDW R0, PC, #4 (ADR T3 at unaligned PC): ADDW narrows source Rn out of PC=15",
+        ),
+        (
+            0x0B04_F851,
+            "LDR.W [R1], #4 (post-index writeback): LoadStoreImm match-set narrows past this T4 form",
+        ),
+        (
+            0x0F04_F851,
+            "LDR.W [R1, #4]! (pre-index writeback): LoadStoreImm match-set narrows past this T4 form",
+        ),
+        (
+            0xF081_FAB1,
+            "CLZ R0, R1: HIL-gated reserved-copy mismatch (STRUCTURAL_ALLOWLIST)",
+        ),
+        (
+            0xF0A1_FA91,
+            "RBIT R0, R1: HIL-gated reserved-copy mismatch (STRUCTURAL_ALLOWLIST)",
+        ),
+    ];
 
-    if uncovered.len() != EXPECTED_UNMATCHED_COUNT {
+    let known_set: std::collections::HashSet<u32> =
+        KNOWN_UNCOVERED_WORDS.iter().map(|(w, _)| *w).collect();
+    let uncovered_unique: std::collections::HashSet<u32> =
+        uncovered.iter().map(|(_, _, w)| *w).collect();
+
+    // Unique-word set comparison.
+    let unexpected: Vec<&u32> = uncovered_unique.difference(&known_set).collect();
+    let recovered: Vec<&u32> = known_set.difference(&uncovered_unique).collect();
+
+    if !unexpected.is_empty() || !recovered.is_empty() {
         eprintln!(
-            "TOML fixture / spec-matcher coverage drift: expected {} \
-             uncovered word(s), got {} (out of {} total fixture words).",
-            EXPECTED_UNMATCHED_COUNT,
+            "TOML fixture / spec-matcher coverage drift detected ({} unique \
+             uncovered word(s), {} total occurrences out of {} fixture words):",
+            uncovered_unique.len(),
             uncovered.len(),
             total
         );
-        eprintln!("Current uncovered list:");
-        for (file, name, word) in uncovered.iter().take(40) {
-            eprintln!("  [{file}] {name} : word = {word:#010X}");
+        if !unexpected.is_empty() {
+            eprintln!(
+                "  NEW unexpected uncovered word(s) — investigate spec regression \
+                 or document a known narrowing:"
+            );
+            for w in &unexpected {
+                // Locate one fixture entry for this word for diagnosis.
+                let example = uncovered.iter().find(|(_, _, x)| x == *w);
+                if let Some((file, name, _)) = example {
+                    eprintln!("    {w:#010X}  [{file}] {name}");
+                } else {
+                    eprintln!("    {w:#010X}");
+                }
+            }
         }
-        if uncovered.len() > 40 {
-            eprintln!("  ... and {} more", uncovered.len() - 40);
+        if !recovered.is_empty() {
+            eprintln!(
+                "  RECOVERED word(s) — the spec set widened, remove from the \
+                 KNOWN_UNCOVERED_WORDS allowlist (this is a coverage win):"
+            );
+            for w in &recovered {
+                let reason = KNOWN_UNCOVERED_WORDS
+                    .iter()
+                    .find(|(x, _)| x == *w)
+                    .map(|(_, r)| *r)
+                    .unwrap_or("?");
+                eprintln!("    {w:#010X}  {reason}");
+            }
         }
         panic!(
-            "Update EXPECTED_UNMATCHED_COUNT to {} if the drift is \
-             intentional (e.g. you authored a missing spec, or you \
-             added a new TOML fixture that hits a known narrowing). \
-             Otherwise the spec set has regressed and needs the \
-             matching spec restored.",
-            uncovered.len()
+            "Update KNOWN_UNCOVERED_WORDS to reflect the new state \
+             (or restore the regressed spec)."
         );
     }
 }
