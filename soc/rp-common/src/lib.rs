@@ -12,6 +12,7 @@
 //! in `soc/rp2040` until RP2350 multicore needs them.
 
 pub mod bus;
+pub mod dma;
 pub mod elf;
 pub mod gpio;
 pub mod io_bank;
