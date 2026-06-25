@@ -49,19 +49,69 @@ const INTS0: u32 = 0x40C;
 const INTE1: u32 = 0x414;
 const INTF1: u32 = 0x418;
 const INTS1: u32 = 0x41C;
-// IRQ 2 and IRQ 3 are RP2350-only (RP2040 has DMA_IRQ_0/1 only).
-// The DmaControllerN<N> struct stores all four for simplicity; the
-// RP2040 12-channel build leaves IRQ_2/3 effectively dead because no
-// channel completion can set INTR bits 12-15 (those channels don't
-// exist). On RP2350 these four registers gate IRQs to the upper four
-// channels — wiring them to the per-core NVIC is future-work.
+// IRQ 2 and IRQ 3 are RP2350-only. These offsets reflect the **RP2350**
+// global-register layout (INTE2..INTS3 at 0x424..0x43C). On RP2040 the
+// same byte offsets are TIMER1/2/3 + SNIFF_CTRL/DATA, which this
+// emulator does not implement — so the RP2040 build must NOT decode them
+// as IRQ2/3. The SoC-specific [`DmaRegMap`] (keyed by channel count `N`)
+// gates these registers via `has_irq23` and relocates N_CHANNELS, so the
+// shared `read_reg`/`write_reg` stay correct for both SoCs. On RP2350
+// these four registers gate IRQs to the upper four channels — wiring
+// them to the per-core NVIC is future-work.
 const INTE2: u32 = 0x424;
 const INTF2: u32 = 0x428;
 const INTS2: u32 = 0x42C;
 const INTE3: u32 = 0x434;
 const INTF3: u32 = 0x438;
 const INTS3: u32 = 0x43C;
-const N_CHANNELS: u32 = 0x448;
+
+// ---------------------------------------------------------------------------
+// SoC-specific global register map
+// ---------------------------------------------------------------------------
+
+/// SoC-specific differences in the DMA *global* register block.
+///
+/// The per-channel block (0x000..0x400) and the common interrupt registers
+/// (INTR/INTE0-1/INTF0-1/INTS0-1) are identical across RP2040 and RP2350, so
+/// they stay as plain consts. Only two things diverge and are captured here:
+///
+/// - `has_irq23`: RP2350 adds DMA_IRQ_2/3 (INTE2..INTS3 @ 0x424..0x43C);
+///   RP2040 reuses those byte offsets for TIMER/SNIFF (unimplemented here).
+/// - `n_channels_offset`: RP2040 reports N_CHANNELS at 0x448, RP2350 at 0x468
+///   (the intervening 0x440..0x468 holds TIMER0-3 / MULTI_CHAN_TRIGGER /
+///   SNIFF_CTRL/DATA on RP2350, all unimplemented).
+///
+/// In this codebase the const-generic channel count `N` uniquely identifies
+/// the SoC (12 = RP2040, 16 = RP2350), so [`reg_map`] keys the full offset map
+/// on `N` rather than a single boolean — a boolean gate could not express the
+/// N_CHANNELS offset difference. If a future SoC ever reuses `N == 16` with a
+/// different layout, promote `reg_map` to take an explicit map argument.
+#[derive(Debug, Clone, Copy)]
+struct DmaRegMap {
+    /// True when DMA_IRQ_2/3 (INTE2..INTS3) exist as IRQ registers.
+    has_irq23: bool,
+    /// Byte offset of the read-only N_CHANNELS register.
+    n_channels_offset: u32,
+}
+
+const RP2040_DMA_MAP: DmaRegMap = DmaRegMap {
+    has_irq23: false,
+    n_channels_offset: 0x448,
+};
+const RP2350_DMA_MAP: DmaRegMap = DmaRegMap {
+    has_irq23: true,
+    n_channels_offset: 0x468,
+};
+
+/// Select the SoC-specific [`DmaRegMap`] from the channel count `N`.
+/// `const fn` so the choice folds away at monomorphisation time (zero cost).
+const fn reg_map<const N: usize>() -> DmaRegMap {
+    if N >= 16 {
+        RP2350_DMA_MAP
+    } else {
+        RP2040_DMA_MAP
+    }
+}
 
 // CTRL bit positions
 const CTRL_EN: u32 = 1 << 0;
@@ -396,13 +446,15 @@ impl<const N: usize> DmaControllerN<N> {
 
     /// Read a DMA register. `offset` is relative to DMA base (0x50000000).
     pub fn read_reg(&self, offset: u32) -> u32 {
-        // Channel registers (0x000..0x300, stride 0x40, 12 channels)
+        // Per-channel registers: `N` channels of `CH_STRIDE` each
+        // (RP2040: 12 ch → 0x000..0x300; RP2350: 16 ch → 0x000..0x400).
         if offset < (N as u32) * CH_STRIDE {
             let ch_idx = (offset / CH_STRIDE) as usize;
             let ch_offset = offset % CH_STRIDE;
             return self.read_ch_reg(ch_idx, ch_offset);
         }
 
+        let map = reg_map::<N>();
         match offset {
             INTR => self.intr & 0xFFFF,
             INTE0 => self.inte0 & 0xFFFF,
@@ -411,13 +463,17 @@ impl<const N: usize> DmaControllerN<N> {
             INTE1 => self.inte1 & 0xFFFF,
             INTF1 => self.intf1 & 0xFFFF,
             INTS1 => self.ints1() & 0xFFFF,
-            INTE2 => self.inte2 & 0xFFFF,
-            INTF2 => self.intf2 & 0xFFFF,
-            INTS2 => self.ints2() & 0xFFFF,
-            INTE3 => self.inte3 & 0xFFFF,
-            INTF3 => self.intf3 & 0xFFFF,
-            INTS3 => self.ints3() & 0xFFFF,
-            N_CHANNELS => N as u32,
+            // IRQ2/3 only exist on RP2350. On RP2040 these offsets are
+            // TIMER/SNIFF (unimplemented) and must read as 0.
+            INTE2 if map.has_irq23 => self.inte2 & 0xFFFF,
+            INTF2 if map.has_irq23 => self.intf2 & 0xFFFF,
+            INTS2 if map.has_irq23 => self.ints2() & 0xFFFF,
+            INTE3 if map.has_irq23 => self.inte3 & 0xFFFF,
+            INTF3 if map.has_irq23 => self.intf3 & 0xFFFF,
+            INTS3 if map.has_irq23 => self.ints3() & 0xFFFF,
+            // N_CHANNELS lives at a SoC-specific offset (RP2040 0x448,
+            // RP2350 0x468); match it by value rather than a const arm.
+            _ if offset == map.n_channels_offset => N as u32,
             _ => 0, // unimplemented registers read as 0
         }
     }
@@ -439,6 +495,7 @@ impl<const N: usize> DmaControllerN<N> {
             return;
         }
 
+        let map = reg_map::<N>();
         match offset {
             INTR => {
                 // W1C: writing 1 bits clears corresponding INTR bits.
@@ -470,27 +527,29 @@ impl<const N: usize> DmaControllerN<N> {
                 // W1C: writing clears corresponding bits in INTR.
                 self.intr &= !(value & 0xFFFF);
             }
-            INTE2 => {
+            // IRQ2/3 only exist on RP2350. On RP2040 these offsets are
+            // TIMER/SNIFF (unimplemented) and writes are ignored.
+            INTE2 if map.has_irq23 => {
                 self.inte2 = apply_write(self.inte2, value, write_kind) & 0xFFFF;
                 self.refresh_irq_cache();
             }
-            INTF2 => {
+            INTF2 if map.has_irq23 => {
                 self.intf2 = apply_write(self.intf2, value, write_kind) & 0xFFFF;
                 self.refresh_irq_cache();
             }
-            INTS2 => {
+            INTS2 if map.has_irq23 => {
                 // W1C: writing clears corresponding bits in INTR.
                 self.intr &= !(value & 0xFFFF);
             }
-            INTE3 => {
+            INTE3 if map.has_irq23 => {
                 self.inte3 = apply_write(self.inte3, value, write_kind) & 0xFFFF;
                 self.refresh_irq_cache();
             }
-            INTF3 => {
+            INTF3 if map.has_irq23 => {
                 self.intf3 = apply_write(self.intf3, value, write_kind) & 0xFFFF;
                 self.refresh_irq_cache();
             }
-            INTS3 => {
+            INTS3 if map.has_irq23 => {
                 // W1C: writing clears corresponding bits in INTR.
                 self.intr &= !(value & 0xFFFF);
             }
@@ -1202,6 +1261,64 @@ mod tests {
     fn n_channels_reads_12() {
         let dma = make_dma();
         assert_eq!(dma.read_reg(0x448), 12);
+    }
+
+    // --- SoC-specific register map (#3) ---
+
+    /// RP2040 (N=12): the bytes 0x424/0x428/0x42C/0x434/0x438 are
+    /// TIMER/SNIFF (unimplemented), NOT DMA_IRQ_2/3. Writes must be
+    /// no-ops and reads must return 0; the IRQ2/3 backing fields stay 0
+    /// and never get into the irq-enabled cache.
+    #[test]
+    fn rp2040_irq23_offsets_not_absorbed() {
+        let mut dma: DmaControllerN<12> = DmaControllerN::new();
+        for off in [0x424u32, 0x428, 0x42C, 0x434, 0x438] {
+            dma.write_reg(off, 0xFFFF, WriteKind::Normal);
+            assert_eq!(dma.read_reg(off), 0, "RP2040 {off:#06X} must read 0");
+        }
+        assert_eq!(dma.inte2, 0, "INTE2 backing field untouched on RP2040");
+        assert_eq!(dma.inte3, 0, "INTE3 backing field untouched on RP2040");
+        assert!(
+            !dma.has_irq_enabled(),
+            "RP2040 IRQ2/3 writes must not arm the irq cache"
+        );
+        // N_CHANNELS stays at 0x448 on RP2040.
+        assert_eq!(dma.read_reg(0x448), 12);
+    }
+
+    /// RP2350 (N=16): IRQ2/3 registers are live and round-trip, and
+    /// N_CHANNELS moves to 0x468. 0x448 is TIMER2 (unimplemented) → 0.
+    #[test]
+    fn rp2350_irq23_active_and_n_channels_at_0x468() {
+        let mut dma: DmaControllerN<16> = DmaControllerN::new();
+        dma.write_reg(INTE2, 0x3000, WriteKind::Normal);
+        dma.write_reg(INTE3, 0xC000, WriteKind::Normal);
+        assert_eq!(dma.read_reg(INTE2), 0x3000);
+        assert_eq!(dma.read_reg(INTE3), 0xC000);
+        assert!(dma.has_irq_enabled(), "RP2350 IRQ2/3 arm the irq cache");
+
+        assert_eq!(dma.read_reg(0x468), 16, "RP2350 N_CHANNELS at 0x468");
+        assert_eq!(
+            dma.read_reg(0x448),
+            0,
+            "0x448 is TIMER2 (unimplemented) on RP2350, not N_CHANNELS"
+        );
+    }
+
+    /// W1C registers (INTR/INTS) must clear the written bits regardless of
+    /// the atomic-alias write kind — an alias must not turn a W1C clear
+    /// into a sloppy OR/XOR.
+    #[test]
+    fn w1c_ignores_atomic_alias() {
+        let mut dma = make_dma();
+        dma.intr = 0x000F;
+        // Even via a SET alias, INTR is W1C: bit 0 is cleared, not OR'd.
+        dma.write_reg(INTR, 0x0001, WriteKind::Set);
+        assert_eq!(dma.intr, 0x000E, "INTR W1C must ignore SET alias");
+
+        // INTS0 W1C via a CLR alias still clears the written INTR bit.
+        dma.write_reg(INTS0, 0x0002, WriteKind::Clr);
+        assert_eq!(dma.intr, 0x000C, "INTS0 W1C must ignore CLR alias");
     }
 
     #[test]

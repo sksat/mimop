@@ -1009,12 +1009,14 @@ enum MmioRegion {
         offset: u32,
         write_kind: WriteKind,
     },
-    /// DMA controller (0x5000_0000-0x5000_0FFF, 4KB).
+    /// DMA controller. Base block 0x5000_0000..0x5000_0FFF (4KB) plus the
+    /// three peripheral atomic aliases (XOR/SET/CLR) up to 0x5000_3FFF.
+    /// `offset` is normalised into the 0x000..0xFFF base block and
+    /// `write_kind` carries the alias semantics, applied by `write_reg`.
     ///
-    /// Phase R-4 PoC: register-level R/W only (no DREQ pacing / bus
-    /// mastering / IRQ wiring yet). 16-channel layout — channel
-    /// stride 0x40, channel block 0x000..0x400; global registers
-    /// 0x400..0x44C.
+    /// 16-channel layout — channel stride 0x40, channel block
+    /// 0x000..0x400; global registers from 0x400 (INTR/INTE/INTF/INTS,
+    /// N_CHANNELS @ 0x468 on RP2350).
     Dma { offset: u32, write_kind: WriteKind },
     /// Anything else: alias-stripped address for the IO_BANK0 scan.
     Other { addr: u32, write_kind: WriteKind },
@@ -1073,13 +1075,28 @@ fn decode_mmio(address: u32) -> MmioRegion {
             write_kind,
         };
     }
-    // DMA controller: 0x5000_0000..0x5000_1000 (4KB). No APB atomic-
-    // alias decode for this block (the alias check above stops at
-    // 0x5000_0000), so write_kind is always Normal here.
-    if (0x5000_0000..0x5000_1000).contains(&addr) {
+    // DMA controller: peripheral atomic-alias region 0x5000_0000..0x5000_4000.
+    // Like every RP2350 peripheral block, the DMA's 4KB register window is
+    // mirrored by three atomic aliases at +0x1000 (XOR) / +0x2000 (SET) /
+    // +0x3000 (CLR) — the SDK's `hw_set_bits`/`hw_clear_bits` reach the DMA
+    // through these (datasheet §2.1.4 "Atomic Register Access"). This is a
+    // *peripheral* atomic alias, distinct from the APB-bus alias decoded
+    // above for 0x4000_0000..0x5000_0000; that branch leaves `addr ==
+    // address` here, so derive the DMA write-kind directly from the raw
+    // address and normalise the offset back into the 0x000..0xFFF block.
+    // The write path (`DmaControllerN::write_reg`) applies the `WriteKind`.
+    //
+    // Atomic-alias access is word-only on hardware (datasheet §2.1.4): a
+    // sub-word write to an alias address has no defined meaning. We do not
+    // special-case it — a `write8`/`write16` to a `0x5000_1xxx..0x5000_3xxx`
+    // address takes the generic RMW fallback, which is harmless for the
+    // 0xFFFF-masked interrupt registers but should not be relied on for the
+    // 32-bit per-channel registers. SDK atomic accesses are always 32-bit.
+    if (0x5000_0000..0x5000_4000).contains(&address) {
+        let (dma_kind, dma_base) = WriteKind::from_apb_address(address);
         return MmioRegion::Dma {
-            offset: addr - 0x5000_0000,
-            write_kind,
+            offset: dma_base - 0x5000_0000,
+            write_kind: dma_kind,
         };
     }
     MmioRegion::Other { addr, write_kind }
@@ -1839,10 +1856,10 @@ mod tests {
 
     /// Phase R-4 PoC step 3: the DMA controller is wired into the
     /// RP2350 system at MMIO 0x5000_0000-0x5000_0FFF. The N_CHANNELS
-    /// global register at offset 0x448 should report 16 (vs 12 on the
-    /// RP2040), confirming both that the mount is live and that the
-    /// const-generic `DmaControllerN<16>` materialises the 16-channel
-    /// hardware shape.
+    /// global register — at offset **0x468** on RP2350 (vs 0x448 on the
+    /// RP2040, where 0x448 is TIMER2) — should report 16, confirming both
+    /// that the mount is live and that the const-generic
+    /// `DmaControllerN<16>` materialises the 16-channel hardware shape.
     #[test]
     fn dma_n_channels_reports_16_via_system_bus() {
         let mut sys = Rp2350System::new();
@@ -1867,9 +1884,12 @@ mod tests {
             fifo_event: &mut fifo_event,
             fifo_drained: &mut fifo_drained,
         };
-        // DMA base = 0x5000_0000, N_CHANNELS offset = 0x448.
-        let n = sb.read32(&(), 0x5000_0448).unwrap();
+        // DMA base = 0x5000_0000, RP2350 N_CHANNELS offset = 0x468.
+        let n = sb.read32(&(), 0x5000_0468).unwrap();
         assert_eq!(n, 16, "RP2350 DMA must report 16 channels");
+        // 0x448 is TIMER2 on RP2350 (unimplemented) — must NOT be N_CHANNELS.
+        let timer2 = sb.read32(&(), 0x5000_0448).unwrap();
+        assert_eq!(timer2, 0, "0x448 is not N_CHANNELS on RP2350");
     }
 
     /// Phase R-4 PoC step 4: confirm the four RP2350-only DMA channels
@@ -2735,26 +2755,134 @@ mod tests {
         );
     }
 
-    /// `decode_mmio` must classify any address in the DMA window
-    /// (0x5000_0000..0x5000_1000) as `MmioRegion::Dma`, with offset
-    /// relative to the DMA base. Anything outside falls through to
-    /// the generic `Other` bucket.
+    /// `decode_mmio` must classify any address in the DMA window — base
+    /// block plus its three atomic aliases (0x5000_0000..0x5000_4000) —
+    /// as `MmioRegion::Dma`, normalising the offset into the 0x000..0xFFF
+    /// base block. Anything past the alias region falls through to `Other`.
     #[test]
     fn decode_mmio_dma_window() {
         assert!(matches!(
             decode_mmio(0x5000_0000),
-            MmioRegion::Dma { offset: 0, .. }
+            MmioRegion::Dma {
+                offset: 0,
+                write_kind: WriteKind::Normal
+            }
         ));
         assert!(matches!(
-            decode_mmio(0x5000_0448),
-            MmioRegion::Dma { offset: 0x448, .. }
+            decode_mmio(0x5000_0468),
+            MmioRegion::Dma {
+                offset: 0x468,
+                write_kind: WriteKind::Normal
+            }
         ));
         assert!(matches!(
             decode_mmio(0x5000_0FFC),
             MmioRegion::Dma { offset: 0xFFC, .. }
         ));
-        // Just past the 4KB DMA window.
-        assert!(!matches!(decode_mmio(0x5000_1000), MmioRegion::Dma { .. }));
+        // Atomic-alias sub-windows decode to Dma with the offset
+        // normalised back into the base block.
+        assert!(matches!(
+            decode_mmio(0x5000_1000),
+            MmioRegion::Dma {
+                offset: 0,
+                write_kind: WriteKind::Xor
+            }
+        ));
+        assert!(matches!(
+            decode_mmio(0x5000_3FFC),
+            MmioRegion::Dma {
+                offset: 0xFFC,
+                write_kind: WriteKind::Clr
+            }
+        ));
+        // Just past the 16KB DMA atomic-alias region.
+        assert!(!matches!(decode_mmio(0x5000_4000), MmioRegion::Dma { .. }));
+    }
+
+    /// #2: the DMA atomic-alias sub-windows (XOR/SET/CLR at
+    /// +0x1000/+0x2000/+0x3000) must decode to the base register offset
+    /// with the matching `WriteKind`. Example: INTE0 SET alias.
+    #[test]
+    fn decode_mmio_dma_atomic_alias() {
+        assert_eq!(
+            decode_mmio(0x5000_2404),
+            MmioRegion::Dma {
+                offset: 0x404,
+                write_kind: WriteKind::Set
+            },
+            "0x5000_2404 = INTE0 SET alias"
+        );
+        assert_eq!(
+            decode_mmio(0x5000_3404),
+            MmioRegion::Dma {
+                offset: 0x404,
+                write_kind: WriteKind::Clr
+            },
+            "0x5000_3404 = INTE0 CLR alias"
+        );
+        assert_eq!(
+            decode_mmio(0x5000_1404),
+            MmioRegion::Dma {
+                offset: 0x404,
+                write_kind: WriteKind::Xor
+            },
+            "0x5000_1404 = INTE0 XOR alias"
+        );
+    }
+
+    /// #2 end-to-end: a write through a DMA atomic-alias address via the
+    /// real `SystemBus` MMIO path must apply the alias semantics (SET=OR,
+    /// CLR=AND-NOT, XOR=toggle) to the targeted register — here INTE0.
+    /// Proves the decode extension plus the existing `write_kind` write
+    /// path combine to make `hw_set_bits`-style accesses effective.
+    #[test]
+    fn dma_atomic_alias_set_clr_xor_apply_via_system_bus() {
+        let mut sys = Rp2350System::new();
+        // Seed INTE0 = 0x0003 through the normal (base) address.
+        sysbus_write32(&mut sys, 0x5000_0404, 0x0003);
+        assert_eq!(sys.dma.read_reg(0x404), 0x0003);
+
+        // SET alias: OR in bits 2,3 → 0x000F.
+        sysbus_write32(&mut sys, 0x5000_2404, 0x000C);
+        assert_eq!(sys.dma.read_reg(0x404), 0x000F, "SET alias must OR");
+
+        // CLR alias: clear bits 0,1 → 0x000C.
+        sysbus_write32(&mut sys, 0x5000_3404, 0x0003);
+        assert_eq!(sys.dma.read_reg(0x404), 0x000C, "CLR alias must AND-NOT");
+
+        // XOR alias: toggle bit 2 → 0x0008.
+        sysbus_write32(&mut sys, 0x5000_1404, 0x0004);
+        assert_eq!(sys.dma.read_reg(0x404), 0x0008, "XOR alias must toggle");
+    }
+
+    /// The expanded atomic-alias decode must normalise *per-channel* register
+    /// offsets too, not just the global interrupt block: the SET alias of CH0
+    /// CTRL_TRIG (0x00C) lands at 0x5000_200C, and the CLR alias of CH1
+    /// READ_ADDR (0x040) at 0x5000_3040 — both must decode to the base offset
+    /// with the right `WriteKind`.
+    #[test]
+    fn decode_mmio_dma_per_channel_atomic_alias() {
+        assert!(matches!(
+            decode_mmio(0x5000_200C),
+            MmioRegion::Dma {
+                offset: 0x00C,
+                write_kind: WriteKind::Set
+            }
+        ));
+        assert!(matches!(
+            decode_mmio(0x5000_3040),
+            MmioRegion::Dma {
+                offset: 0x040,
+                write_kind: WriteKind::Clr
+            }
+        ));
+        assert!(matches!(
+            decode_mmio(0x5000_1000),
+            MmioRegion::Dma {
+                offset: 0x000,
+                write_kind: WriteKind::Xor
+            }
+        ));
     }
 
     #[test]
