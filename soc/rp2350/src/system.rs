@@ -13,7 +13,7 @@
 use essiun_core::bus::{BusAccessor, BusError};
 use essiun_core::time::Tick;
 use essiun_rp_common::bus::{MemoryMap, SimpleBus};
-use essiun_rp_common::dma::DmaControllerN;
+use essiun_rp_common::dma::{DmaControllerN, DmaTransfer};
 use essiun_rp_common::elf::{ElfError, ElfLoadResult};
 use essiun_rp_common::gpio::GpioState;
 use essiun_rp_common::io_bank::IoBank0;
@@ -326,6 +326,13 @@ impl Rp2350System {
         }
         self.settle_timer_irqs();
         self.settle_sio_fifo_irqs();
+        // Drive the autonomous DMA engine before sampling its IRQ lines, so a
+        // transfer that completes this tick latches INTR and reaches the NVIC
+        // in the *same* settle pass. The `next_due` guard keeps the hot path
+        // free when no channel is active (idle DMA == zero cost).
+        if self.dma.next_due(self.current_tick).is_some() {
+            self.step_dma();
+        }
         self.settle_dma_irqs();
 
         // Arbitrate pending IRQs after peripherals settle.
@@ -600,6 +607,84 @@ impl Rp2350System {
                 self.nvic1.set_pending(SIO_IRQ_FIFO);
             } else {
                 self.nvic1.clear_pending(SIO_IRQ_FIFO);
+            }
+        }
+    }
+
+    /// Step the autonomous DMA engine by one transfer unit.
+    ///
+    /// Phase R-4 PoC step 7: this closes the "real DMA raises an interrupt"
+    /// loop. `peek_transfer` returns the highest-priority ready channel's
+    /// descriptor without mutating state; we perform the memory move, then
+    /// `commit_transfer` advances addresses, decrements the remaining count
+    /// and — on the final unit of a non-`IRQ_QUIET` channel — latches the
+    /// channel's `INTR` bit. The subsequent `settle_dma_irqs` pass turns that
+    /// latched status into an NVIC pending bit.
+    ///
+    /// `dreq_state` is fixed at 0: the only pacing this PoC supports is
+    /// `TREQ_UNPACED` (0x3F), which `is_ready` treats as always-ready
+    /// regardless of any DREQ. Peripheral DREQ pacing (FIFO-driven transfers)
+    /// is future work and would supply a real DREQ bitmask here.
+    ///
+    /// Unlike the RP2040 sibling there is no `ArbitratedBus` bank-contention
+    /// pre-check: RP2350's `SimpleBus` has no per-bank ownership model, so a
+    /// peeked transfer is never stalled and always commits. There is likewise
+    /// no decode-cache invalidation — RP2350's `CpuCore::Arm` carries no
+    /// per-core decode cache (the RP2040 build does), so DMA writes into the
+    /// SRAM code region need no cache flush.
+    /// Advance the DMA engine by one transfer unit (Phase R-4 PoC step 7).
+    ///
+    /// Two-phase commit mirroring RP2040's `step_dma`: `peek_transfer` selects
+    /// the lowest-numbered ready channel and returns its descriptor without
+    /// mutating channel state, `execute_dma_transfer` moves the data over the
+    /// memory bus, then `commit_transfer` advances the addresses, decrements
+    /// the count, and latches `INTR` on completion (consumed by the
+    /// immediately-following `settle_dma_irqs` in the same tick).
+    ///
+    /// `dreq_state` is hardcoded to `0`: this PoC only supports
+    /// `TREQ_UNPACED` (0x3F) channels, which `is_ready` treats as always
+    /// ready regardless of the DREQ bitmask. A *paced* channel
+    /// (`TREQ_SEL != UNPACED`) is therefore never ready here and **parks** —
+    /// it stays `active` (so `next_due` keeps returning `Some` and this
+    /// method runs each tick doing a no-op peek scan) until firmware aborts
+    /// it. Modelling peripheral DREQ sources (an `assemble_dreq` equivalent)
+    /// is future work; that is where paced channels would make progress.
+    ///
+    /// Two RP2040 mechanisms are deliberately absent on RP2350: there is no
+    /// ArbitratedBus bank-contention pre-check (SimpleBus has no per-bank
+    /// ownership, so a peeked transfer always commits, never stalls), and no
+    /// decode-cache invalidation on SRAM writes (RP2350 cores carry no
+    /// per-core decode cache).
+    fn step_dma(&mut self) {
+        let Some((ch_idx, transfer)) = self.dma.peek_transfer(0) else {
+            return;
+        };
+        self.execute_dma_transfer(&transfer);
+        self.dma.commit_transfer(ch_idx);
+    }
+
+    /// Perform a single DMA transfer unit over the memory bus.
+    ///
+    /// Reads `data_size` (1/2/4) bytes from `read_addr` and writes them to
+    /// `write_addr` through `self.bus` (`SimpleBus`). For the memory-to-memory
+    /// PoC both endpoints live in `SimpleBus` memory regions (SRAM/ROM/XIP),
+    /// so the move completes entirely on the memory fabric. Unmapped reads
+    /// yield 0 and unmapped writes are dropped — mirroring the RP2040 `DmaBus`
+    /// fallback. Peripheral MMIO is unmapped on `SimpleBus`, so peripheral
+    /// DMA is a no-op for now (routing it via `SystemBus` is future work).
+    fn execute_dma_transfer(&mut self, transfer: &DmaTransfer) {
+        match transfer.data_size {
+            1 => {
+                let data = self.bus.read8(&(), transfer.read_addr).unwrap_or(0);
+                let _ = self.bus.write8(&(), transfer.write_addr, data);
+            }
+            2 => {
+                let data = self.bus.read16(&(), transfer.read_addr).unwrap_or(0);
+                let _ = self.bus.write16(&(), transfer.write_addr, data);
+            }
+            _ => {
+                let data = self.bus.read32(&(), transfer.read_addr).unwrap_or(0);
+                let _ = self.bus.write32(&(), transfer.write_addr, data);
             }
         }
     }
@@ -1789,6 +1874,332 @@ mod tests {
         assert!(
             sys.nvic0.is_pending(10),
             "step_one must run settle_dma_irqs and pend NVIC IRQ 10"
+        );
+    }
+
+    // -- Phase R-4 PoC step 7: autonomous memory-to-memory DMA engine -------
+
+    const DMA_BASE: u32 = 0x5000_0000;
+    const CH_READ_ADDR: u32 = 0x00;
+    const CH_WRITE_ADDR: u32 = 0x04;
+    const CH_TRANS_COUNT: u32 = 0x08;
+    const CH_CTRL_TRIG: u32 = 0x0C;
+
+    const CTRL_EN: u32 = 1 << 0;
+    const CTRL_DATA_SIZE_BYTE: u32 = 0 << 2;
+    const CTRL_DATA_SIZE_HALF: u32 = 1 << 2;
+    const CTRL_DATA_SIZE_WORD: u32 = 2 << 2;
+    const CTRL_INCR_READ: u32 = 1 << 4;
+    const CTRL_INCR_WRITE: u32 = 1 << 5;
+    const CTRL_TREQ_UNPACED: u32 = 0x3F << 15;
+    const CTRL_IRQ_QUIET: u32 = 1 << 21;
+
+    /// Drop a `B .` self-loop at 0x2000_0000 and park core0 there so the
+    /// step loop makes no forward bus traffic of its own — DMA is the only
+    /// active bus master. (Lighter than `install_b_dot_loop_and_handler`,
+    /// which also wires a TIMER0 handler/VTOR we don't want here.)
+    fn install_idle_b_dot_loop(sys: &mut Rp2350System) {
+        sys.bus.sram_mut().load(0x2000_0000, &[0xFE, 0xE7]); // B .
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!();
+        };
+        state.reg.pc = 0x2000_0000;
+        state.reg.sp_main = 0x2008_0000;
+        state.reg.lr = 0xDEAD_BEEF;
+    }
+
+    /// Write a 32-bit word through the real `SystemBus` MMIO decode path
+    /// (the same route a firmware `STR` to the DMA window takes), so these
+    /// tests exercise step-5's MMIO wiring end-to-end rather than poking the
+    /// controller directly.
+    fn sysbus_write32(sys: &mut Rp2350System, addr: u32, value: u32) {
+        let mut gpio_dirty = false;
+        let mut fifo_event = None;
+        let mut fifo_drained = false;
+        let mut sb = SystemBus {
+            bus: &mut sys.bus,
+            sio: &mut sys.sio,
+            io_bank0: &mut sys.io_bank0,
+            uart0: &mut sys.uart0,
+            uart1: &mut sys.uart1,
+            timer0: &mut sys.timer0,
+            timer1: &mut sys.timer1,
+            dma: &mut sys.dma,
+            nvic: &mut sys.nvic0,
+            scs: &mut sys.scs0,
+            vectactive: 0,
+            tick: sys.current_tick,
+            core_id: 0,
+            gpio_dirty: &mut gpio_dirty,
+            fifo_event: &mut fifo_event,
+            fifo_drained: &mut fifo_drained,
+        };
+        sb.write32(&(), addr, value).expect("DMA MMIO write32");
+    }
+
+    /// Program channel 0 for a memory-to-memory transfer via SystemBus MMIO.
+    fn program_ch0_m2m(
+        sys: &mut Rp2350System,
+        read_addr: u32,
+        write_addr: u32,
+        count: u32,
+        ctrl: u32,
+    ) {
+        sysbus_write32(sys, DMA_BASE + CH_READ_ADDR, read_addr);
+        sysbus_write32(sys, DMA_BASE + CH_WRITE_ADDR, write_addr);
+        sysbus_write32(sys, DMA_BASE + CH_TRANS_COUNT, count);
+        sysbus_write32(sys, DMA_BASE + CH_CTRL_TRIG, ctrl);
+    }
+
+    /// (a) Single-channel memory-to-memory word copy driven by `step_one`.
+    /// The engine must autonomously move every word from src to dst and, on
+    /// the final unit, latch `INTR` bit 0 (read back through MMIO at 0x400).
+    #[test]
+    fn dma_m2m_word_copy_via_step_one_latches_intr() {
+        let mut sys = Rp2350System::new();
+        install_idle_b_dot_loop(&mut sys);
+
+        let src = [0x1111_1111u32, 0x2222_2222, 0x3333_3333, 0x4444_4444];
+        let src_addr = 0x2000_3000u32;
+        let dst_addr = 0x2000_4000u32;
+        for (i, w) in src.iter().enumerate() {
+            sys.bus
+                .sram_mut()
+                .load(src_addr + (i as u32) * 4, &w.to_le_bytes());
+        }
+
+        program_ch0_m2m(
+            &mut sys,
+            src_addr,
+            dst_addr,
+            src.len() as u32,
+            CTRL_EN | CTRL_DATA_SIZE_WORD | CTRL_INCR_READ | CTRL_INCR_WRITE | CTRL_TREQ_UNPACED,
+        );
+        assert!(
+            sys.dma.has_active_channels(),
+            "CTRL_TRIG with EN+count must activate the channel"
+        );
+        // Nothing moved yet, no INTR.
+        assert_eq!(sys.dma.read_reg(0x400) & 1, 0, "INTR not yet latched");
+
+        // One unit per step; give a couple of idle steps of slack.
+        for _ in 0..(src.len() + 2) {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        }
+
+        for (i, w) in src.iter().enumerate() {
+            let got = sys.bus.read32(&(), dst_addr + (i as u32) * 4).unwrap();
+            assert_eq!(got, *w, "dst word {i} mismatch");
+        }
+        assert!(
+            !sys.dma.has_active_channels(),
+            "channel must go idle once TRANS_COUNT units complete"
+        );
+        assert_eq!(
+            sys.dma.read_reg(0x400) & 1,
+            1,
+            "completion must latch INTR bit 0"
+        );
+    }
+
+    /// (b) End-to-end: a real DMA transfer's `INTR` latch must propagate
+    /// through `settle_dma_irqs` to the NVIC and dispatch the DMA_IRQ_0
+    /// (NVIC IRQ 10) exception handler. This is step 7's headline result —
+    /// step 6 could only prove it with a forced INTF; here the interrupt is
+    /// raised by an actual memory-to-memory transfer completing.
+    #[test]
+    fn dma_m2m_completion_dispatches_irq10_handler() {
+        let mut sys = Rp2350System::new();
+        install_idle_b_dot_loop(&mut sys);
+
+        // Minimal handler at 0x2000_1000: `BX LR`. We only need to observe
+        // exception entry (mode → Handler), never the return.
+        sys.bus
+            .sram_mut()
+            .load(0x2000_1000, &0x4770u16.to_le_bytes());
+        // Vector table at 0x2000_2000. DMA_IRQ_0 = NVIC IRQ 10 = exception
+        // number 16 + 10 = 26, vector offset 26 * 4 = 0x68.
+        let handler_addr: u32 = 0x2000_1001; // Thumb bit set
+        sys.bus
+            .sram_mut()
+            .load(0x2000_2068, &handler_addr.to_le_bytes());
+        sys.scs0.write(0xD08, 0x2000_2000); // VTOR
+        sys.nvic0.write_reg(0x100, 1 << 10); // ISER0: enable IRQ 10
+
+        // Arm DMA_IRQ_0: INTE0 bit 0 (so the latched INTR reaches INTS0).
+        sysbus_write32(&mut sys, DMA_BASE + 0x404, 1);
+
+        // Program a tiny m2m transfer (2 words).
+        let src_addr = 0x2000_3000u32;
+        let dst_addr = 0x2000_4000u32;
+        sys.bus
+            .sram_mut()
+            .load(src_addr, &0xCAFE_F00Du32.to_le_bytes());
+        sys.bus
+            .sram_mut()
+            .load(src_addr + 4, &0x1234_5678u32.to_le_bytes());
+        program_ch0_m2m(
+            &mut sys,
+            src_addr,
+            dst_addr,
+            2,
+            CTRL_EN | CTRL_DATA_SIZE_WORD | CTRL_INCR_READ | CTRL_INCR_WRITE | CTRL_TREQ_UNPACED,
+        );
+
+        let mut entered = false;
+        for _ in 0..16 {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+            let CpuCore::Arm(s) = &sys.core0 else {
+                unreachable!()
+            };
+            if s.mode == ExecMode::Handler {
+                entered = true;
+                assert_eq!(s.pc & !1, 0x2000_1000, "vectored to the DMA_IRQ_0 handler");
+                break;
+            }
+        }
+        assert!(
+            entered,
+            "a completed m2m DMA transfer must dispatch the IRQ10 handler"
+        );
+        // The transfer really happened (both words copied before entry).
+        assert_eq!(sys.bus.read32(&(), dst_addr).unwrap(), 0xCAFE_F00D);
+        assert_eq!(sys.bus.read32(&(), dst_addr + 4).unwrap(), 0x1234_5678);
+        assert!(sys.nvic0.is_pending(10) || sys.nvic0.is_active(10));
+    }
+
+    /// (c1) INCR_READ/WRITE = 0 keeps both pointers fixed: every unit reads
+    /// the same source word and writes the same destination word, leaving
+    /// the live READ_ADDR/WRITE_ADDR registers unchanged after completion.
+    #[test]
+    fn dma_no_increment_holds_addresses_fixed() {
+        let mut sys = Rp2350System::new();
+        install_idle_b_dot_loop(&mut sys);
+
+        let src_addr = 0x2000_3000u32;
+        let dst_addr = 0x2000_4000u32;
+        sys.bus
+            .sram_mut()
+            .load(src_addr, &0xA5A5_5A5Au32.to_le_bytes());
+        // Pre-fill the *next* dst slot to prove it is never written.
+        sys.bus
+            .sram_mut()
+            .load(dst_addr + 4, &0xDEAD_DEADu32.to_le_bytes());
+
+        program_ch0_m2m(
+            &mut sys,
+            src_addr,
+            dst_addr,
+            3,
+            CTRL_EN | CTRL_DATA_SIZE_WORD | CTRL_TREQ_UNPACED, // no INCR bits
+        );
+        for _ in 0..5 {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        }
+        // dst[0] got the (always-same) source word; dst[1] untouched.
+        assert_eq!(sys.bus.read32(&(), dst_addr).unwrap(), 0xA5A5_5A5A);
+        assert_eq!(sys.bus.read32(&(), dst_addr + 4).unwrap(), 0xDEAD_DEAD);
+        // Live pointers must not have advanced.
+        assert_eq!(
+            sys.dma.read_reg(CH_READ_ADDR),
+            src_addr,
+            "READ_ADDR must stay fixed when INCR_READ=0"
+        );
+        assert_eq!(
+            sys.dma.read_reg(CH_WRITE_ADDR),
+            dst_addr,
+            "WRITE_ADDR must stay fixed when INCR_WRITE=0"
+        );
+    }
+
+    /// (c2) Incrementing transfers cover all three data sizes (1/2/4 bytes):
+    /// each unit advances the pointers by exactly `data_size` and copies the
+    /// right width. Verified by copying a byte pattern and comparing the dst
+    /// region byte-for-byte.
+    #[test]
+    fn dma_increment_covers_all_data_sizes() {
+        for &(size_bits, data_size, count) in &[
+            (CTRL_DATA_SIZE_BYTE, 1u32, 6u32),
+            (CTRL_DATA_SIZE_HALF, 2u32, 3u32),
+            (CTRL_DATA_SIZE_WORD, 4u32, 2u32),
+        ] {
+            let mut sys = Rp2350System::new();
+            install_idle_b_dot_loop(&mut sys);
+
+            let src_addr = 0x2000_3000u32;
+            let dst_addr = 0x2000_4000u32;
+            let total = (data_size * count) as usize;
+            let pattern: Vec<u8> = (0..total).map(|i| (0x10 + i) as u8).collect();
+            sys.bus.sram_mut().load(src_addr, &pattern);
+
+            program_ch0_m2m(
+                &mut sys,
+                src_addr,
+                dst_addr,
+                count,
+                CTRL_EN | size_bits | CTRL_INCR_READ | CTRL_INCR_WRITE | CTRL_TREQ_UNPACED,
+            );
+            for _ in 0..(count as usize + 2) {
+                assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+            }
+            for (i, &b) in pattern.iter().enumerate() {
+                let got = sys.bus.read8(&(), dst_addr + i as u32).unwrap();
+                assert_eq!(got, b, "data_size={data_size} byte {i} mismatch");
+            }
+            // Pointers advanced by data_size * count.
+            assert_eq!(
+                sys.dma.read_reg(CH_READ_ADDR),
+                src_addr + data_size * count,
+                "READ_ADDR end (data_size={data_size})"
+            );
+            assert_eq!(
+                sys.dma.read_reg(CH_WRITE_ADDR),
+                dst_addr + data_size * count,
+                "WRITE_ADDR end (data_size={data_size})"
+            );
+        }
+    }
+
+    /// (d) IRQ_QUIET = 1: the transfer still completes, but completion must
+    /// NOT latch `INTR` (quiet channels suppress the per-completion IRQ).
+    #[test]
+    fn dma_irq_quiet_completes_without_latching_intr() {
+        let mut sys = Rp2350System::new();
+        install_idle_b_dot_loop(&mut sys);
+
+        let src_addr = 0x2000_3000u32;
+        let dst_addr = 0x2000_4000u32;
+        sys.bus
+            .sram_mut()
+            .load(src_addr, &0xFEED_BEEFu32.to_le_bytes());
+        sys.bus
+            .sram_mut()
+            .load(src_addr + 4, &0x0BAD_C0DEu32.to_le_bytes());
+
+        program_ch0_m2m(
+            &mut sys,
+            src_addr,
+            dst_addr,
+            2,
+            CTRL_EN
+                | CTRL_DATA_SIZE_WORD
+                | CTRL_INCR_READ
+                | CTRL_INCR_WRITE
+                | CTRL_TREQ_UNPACED
+                | CTRL_IRQ_QUIET,
+        );
+        for _ in 0..4 {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        }
+        // Data moved...
+        assert_eq!(sys.bus.read32(&(), dst_addr).unwrap(), 0xFEED_BEEF);
+        assert_eq!(sys.bus.read32(&(), dst_addr + 4).unwrap(), 0x0BAD_C0DE);
+        assert!(!sys.dma.has_active_channels(), "channel completed");
+        // ...but no interrupt latched.
+        assert_eq!(
+            sys.dma.read_reg(0x400) & 1,
+            0,
+            "IRQ_QUIET completion must not latch INTR"
         );
     }
 
