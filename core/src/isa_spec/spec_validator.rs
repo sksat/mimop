@@ -370,10 +370,18 @@ pub fn validate<S>(spec: &InstructionSpec<S>) -> Vec<ValidationError> {
     let mut operand_mask: u32 = 0;
     for field in spec.encoding.operand_fields {
         for r in field.bits {
+            // Build the mask of bits this operand field occupies. A
+            // validator must never *panic* on a malformed spec — it reports
+            // it — so every shift here is overflow-safe: `r.lsb` is a u8 that
+            // a malformed spec can set well past 31, which would make a bare
+            // `<< r.lsb` panic (debug) / wrap (release). A field that lies
+            // outside the 32-bit word contributes no overlap bits; the
+            // dedicated bit-range invariant is what flags the malformation.
             let range_mask: u32 = if r.width >= 32 {
                 u32::MAX
             } else {
-                ((1u32 << r.width) - 1) << r.lsb
+                let field = (1u32 << r.width) - 1;
+                field.checked_shl(r.lsb as u32).unwrap_or(0)
             };
             operand_mask |= range_mask;
         }
@@ -910,6 +918,40 @@ mod tests {
                 .any(|e| e.message.contains("inside operand-field positions")),
             "{:?}",
             errors
+        );
+    }
+
+    /// Regression: a malformed spec whose operand field sits past the
+    /// 32-bit word (`lsb >= 32`) must be *reported*, never panic the
+    /// validator. Invariant 3+4 flags the out-of-range field, but execution
+    /// accumulates and continues to the base-overlap pass, which built
+    /// `operand_mask` with a bare `<< r.lsb` — `<< 40` panics in debug.
+    /// `checked_shl` keeps the pass report-only so the proper error survives.
+    #[test]
+    fn out_of_range_operand_lsb_is_reported_not_panicked() {
+        const MALFORMED_ENCODING: Encoding = Encoding {
+            base: 0x1800,
+            width: 2, // 16-bit instruction
+            operand_fields: &[OperandField {
+                name: "Rd",
+                bits: &[BitRange { lsb: 40, width: 3 }], // far past the word
+            }],
+        };
+        let spec = InstructionSpec::<DummyState> {
+            name: "malformed_lsb",
+            encoding: MALFORMED_ENCODING,
+            operands: OK_OPERANDS,
+            setup: setup_noop,
+            execute: exec_noop,
+            properties: &[],
+        };
+        // Must not panic; must surface the out-of-range field.
+        let errors = validate(&spec);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("exceeds encoding width")),
+            "out-of-range operand field must be reported, not panic: {errors:?}"
         );
     }
 
