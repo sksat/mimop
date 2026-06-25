@@ -60,8 +60,11 @@ pub struct CpuSnapshot {
     pub control: u8,
     /// Thread vs Handler mode.
     pub mode: ExecMode,
-    /// Reserved for the Cortex-M33 FPU status register (R-3 / FPU phase).
-    /// Until the FPU is implemented this is always 0.
+    /// FPv5-SP single-precision register file S0-S31 (raw bit-patterns).
+    /// All zero until FPU instructions write them (FPU step F1+).
+    pub s: [u32; 32],
+    /// FPSCR — floating-point status and control register. Reflects the
+    /// live `Registers.fpscr`; 0 at reset (FPU PoC step F0).
     pub fpscr: u32,
 }
 
@@ -114,7 +117,8 @@ impl From<&Registers> for CpuSnapshot {
             faultmask: reg.faultmask,
             control: reg.control,
             mode: reg.mode,
-            fpscr: 0,
+            s: reg.s,
+            fpscr: reg.fpscr,
         }
     }
 }
@@ -126,7 +130,13 @@ impl From<&CpuState> for CpuSnapshot {
 }
 
 /// Per-core snapshot. RISC-V cores carry no register state yet (R-1.5).
+///
+/// `large_enum_variant` allowed: the ARM variant carries a `CpuSnapshot`
+/// that grew past clippy's threshold once the FPv5-SP S0-S31 register file
+/// (128 bytes) was added (FPU PoC step F0). Boxing is out of scope for the
+/// FPU foundation step (mirrors the `CpuCore` decision in system.rs).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)]
 pub enum CoreSnapshot {
     /// ARM Cortex-M33 core slot.
     Arm {
@@ -375,6 +385,9 @@ mod tests {
         reg.control = 0b1011; // nPRIV | SPSEL | SFPA
         reg.mode = ExecMode::Thread;
         reg.it_state = 0xA5;
+        reg.s[0] = 0x7FC0_0001; // NaN payload — must survive bit-exact
+        reg.s[31] = 0xDEAD_BEEF;
+        reg.fpscr = 1 << 31; // FPSCR.N
 
         let snap = CpuSnapshot::from(&reg);
 
@@ -391,7 +404,34 @@ mod tests {
         assert!(snap.faultmask);
         assert_eq!(snap.control, 0b1011);
         assert_eq!(snap.mode, ExecMode::Thread);
+        assert_eq!(snap.s, reg.s);
+        assert_eq!(snap.s[0], 0x7FC0_0001);
+        assert_eq!(snap.s[31], 0xDEAD_BEEF);
+        assert_eq!(snap.fpscr, 1 << 31);
+    }
+
+    #[test]
+    fn fpu_state_defaults_to_zero_in_snapshot() {
+        let snap = CpuSnapshot::from(&Registers::default());
+        assert_eq!(snap.s, [0u32; 32]);
         assert_eq!(snap.fpscr, 0);
+    }
+
+    #[test]
+    fn fpu_state_round_trips_through_system_snapshot() {
+        let mut sys = Rp2350System::new();
+        {
+            let cpu = arm_cpu(&mut sys);
+            cpu.reg.s[5] = 0x4048_F5C3; // 3.14f32 bits
+            cpu.reg.s[31] = 0x8000_0000; // -0.0
+            cpu.reg.fpscr = (1 << 30) | (1 << 27); // FPSCR.Z | FPSCR.V
+        }
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "fpu");
+        let cpu = snaps[0].cpu0().expect("core0 is ARM");
+        assert_eq!(cpu.s[5], 0x4048_F5C3);
+        assert_eq!(cpu.s[31], 0x8000_0000);
+        assert_eq!(cpu.fpscr, (1 << 30) | (1 << 27));
     }
 
     #[test]
@@ -462,6 +502,7 @@ mod tests {
             faultmask: false,
             control: 0b0111, // nPRIV | SPSEL | FPCA
             mode: ExecMode::Thread,
+            s: [0; 32],
             fpscr: 0,
         };
         assert!(snap.npriv());

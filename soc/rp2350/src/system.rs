@@ -104,7 +104,14 @@ impl Default for ArchSel {
 ///
 /// ARM variant holds the Cortex-M33 CPU state (Phase R-1).
 /// RISC-V variant is still a placeholder (Phase R-1.5).
+///
+/// `large_enum_variant` is allowed deliberately: the ARM variant grew past
+/// clippy's threshold when the FPv5-SP S0-S31 register file (128 bytes) was
+/// added to `CpuState` in FPU PoC step F0. Boxing `CpuState` would touch
+/// every `CpuCore::Arm(..)` match site and is out of scope for the FPU
+/// foundation step; revisit if the RISC-V variant gains comparable state.
 #[derive(Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum CpuCore {
     /// ARM Cortex-M33 (ARMv8-M, Thumb-2, NVIC with 52 IRQ / 4-bit priority).
     Arm(crate::cpu::CpuState),
@@ -1677,15 +1684,16 @@ mod tests {
             fifo_event: &mut fifo_event,
             fifo_drained: &mut fifo_drained,
         };
-        // Reads must return 0 and never raise BusError::Unmapped.
+        // Reads must return 0 at reset (FPU disabled) and never raise
+        // BusError::Unmapped.
         assert_eq!(sys_bus.read32(&(), 0xE000_ED88).unwrap(), 0);
-        // Writes must be accepted silently (firmware enables FPU via
-        // CPACR[20:23] = 0xF, which we discard for the R-2 stub).
+        // Writes must be accepted (firmware enables FPU via CPACR[23:20] =
+        // 0xF). FPU PoC step F0 retains the CP10/CP11 access-control bits.
         sys_bus
             .write32(&(), 0xE000_ED88, 0x00F0_0000)
             .expect("CPACR write must succeed");
-        // Read-after-write remains 0 — we do not retain CPACR bits.
-        assert_eq!(sys_bus.read32(&(), 0xE000_ED88).unwrap(), 0);
+        // Read-after-write returns the retained CP10/CP11 enable bits.
+        assert_eq!(sys_bus.read32(&(), 0xE000_ED88).unwrap(), 0x00F0_0000);
     }
 
     #[test]

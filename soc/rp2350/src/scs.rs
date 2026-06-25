@@ -25,6 +25,12 @@ pub struct Scs {
     shpr2: u32,
     shpr3: u32,
     shcsr: u32,
+    /// CPACR coprocessor access control. Only the CP10/CP11 access-control
+    /// fields are retained (bits [23:20]); every other bit reads back as 0.
+    /// Reset value is 0 → FPU disabled. FPU PoC step F0 only needs the
+    /// enable bits to round-trip; CPACR *enforcement* (NOCP UsageFault when
+    /// the FPU is disabled) lands in F1.
+    cpacr: u32,
     /// PENDSV set-bit (programmable by ICSR.PENDSVSET / cleared by ICSR.PENDSVCLR).
     pendsv_set: bool,
     /// SysTick pending set-bit (ICSR.PENDSTSET / .PENDSTCLR).
@@ -45,6 +51,12 @@ const OFFSET_SHPR2: u32 = 0xD1C;
 const OFFSET_SHPR3: u32 = 0xD20;
 const OFFSET_SHCSR: u32 = 0xD24;
 const OFFSET_CPACR: u32 = 0xD88;
+
+// CPACR coprocessor access-control fields retained by the FPU PoC.
+// ARMv8-M ARM (D1.2.x CPACR): CP10 = bits [21:20], CP11 = bits [23:22].
+// Mask covers both → bits [23:20]. (Secure-state shadow CPACR_S / NSACR
+// gating is out of scope for the PoC; see KNOWN LIMITATIONS in the commit.)
+const CPACR_CP10_CP11_MASK: u32 = 0x00F0_0000;
 
 // ICSR bit fields (ARMv8-M ARM B3.2.4)
 const ICSR_PENDSV_SET: u32 = 1 << 28;
@@ -86,6 +98,11 @@ impl Scs {
         self.shcsr
     }
 
+    /// CPACR (retained CP10/CP11 access-control bits; reserved bits read 0).
+    pub fn cpacr(&self) -> u32 {
+        self.cpacr
+    }
+
     pub fn aircr_prigroup(&self) -> u8 {
         self.aircr_prigroup
     }
@@ -120,8 +137,9 @@ impl Scs {
             OFFSET_SHPR2 => self.shpr2,
             OFFSET_SHPR3 => self.shpr3,
             OFFSET_SHCSR => self.shcsr,
-            // CPACR stub: reads as 0 — MVP discards FPU enable bits.
-            OFFSET_CPACR => 0,
+            // CPACR: CP10/CP11 access-control bits are retained and read
+            // back; all other bits read as 0 (FPU PoC step F0).
+            OFFSET_CPACR => self.cpacr,
             _ => 0,
         }
     }
@@ -164,9 +182,10 @@ impl Scs {
             OFFSET_SHPR2 => self.shpr2 = value,
             OFFSET_SHPR3 => self.shpr3 = value,
             OFFSET_SHCSR => self.shcsr = value,
-            // CPACR stub: writes accepted, value discarded (matches the
-            // R-2 Group A `cpacr_read_write_round_trip_via_system_bus` test).
-            OFFSET_CPACR => {}
+            // CPACR: retain only the CP10/CP11 access-control fields so
+            // firmware can enable the FPU and read the bits back. Reserved
+            // bits are masked off (write-ignored). FPU PoC step F0.
+            OFFSET_CPACR => self.cpacr = value & CPACR_CP10_CP11_MASK,
             // Anything else inside the 4KB SCS window is silently absorbed.
             _ => {}
         }
@@ -258,11 +277,21 @@ mod tests {
     }
 
     #[test]
-    fn cpacr_silent_stub() {
+    fn cpacr_cp10_cp11_round_trip() {
         let mut scs = Scs::new();
-        // FPU enable pattern (CP10/CP11 full access).
-        assert!(scs.write(OFFSET_CPACR, 0x00F0_0000));
+        // Reset value: FPU disabled.
         assert_eq!(scs.read(OFFSET_CPACR, 0), 0);
+        assert_eq!(scs.cpacr(), 0);
+        // FPU enable pattern (CP10/CP11 full access = bits [23:20]).
+        assert!(scs.write(OFFSET_CPACR, 0x00F0_0000));
+        assert_eq!(scs.read(OFFSET_CPACR, 0), 0x00F0_0000);
+        assert_eq!(scs.cpacr(), 0x00F0_0000);
+        // Writing 0 disables again.
+        assert!(scs.write(OFFSET_CPACR, 0));
+        assert_eq!(scs.read(OFFSET_CPACR, 0), 0);
+        // Reserved bits outside CP10/CP11 are masked off (not retained).
+        assert!(scs.write(OFFSET_CPACR, 0xFFFF_FFFF));
+        assert_eq!(scs.read(OFFSET_CPACR, 0), 0x00F0_0000);
     }
 
     #[test]

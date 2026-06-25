@@ -89,6 +89,22 @@ pub struct Registers {
     /// Updated on exception entry/return so MRS / xPSR readers see the
     /// running exception number without depending on an out-of-band hook.
     pub exception_number: u16,
+    /// FPv5-SP single-precision register file S0-S31.
+    ///
+    /// Stored as raw `u32` bit-patterns (not `f32`) so bit-exact
+    /// load/store/VMOV preserve NaN payloads and signed zero. Arithmetic
+    /// converts via `f32::from_bits` / `f32::to_bits` only at the point of
+    /// computation (deferred to FPU step F1+). D0-D15 are not stored
+    /// separately: each Dn is the little-endian view of the pair
+    /// (S[2n], S[2n+1]) (low word = even S). Helpers for the D view land
+    /// with the first VFP double-handling instruction (F1+).
+    pub s: [u32; 32],
+    /// FPSCR — floating-point status and control register.
+    ///
+    /// Reset value 0 is assumed for the PoC (NZCV cleared, RMode = RN,
+    /// flush-to-zero off, default-NaN off). Exact ARMv8-M FPDSCR-driven
+    /// reset semantics are deferred; see KNOWN LIMITATIONS.
+    pub fpscr: u32,
 }
 
 impl Default for Registers {
@@ -107,6 +123,8 @@ impl Default for Registers {
             mode: ExecMode::Thread,
             it_state: 0,
             exception_number: 0,
+            s: [0; 32],
+            fpscr: 0,
         }
     }
 }
@@ -435,6 +453,30 @@ mod tests {
         s.reg.it_state = 0;
         s.restore_xpsr(xpsr2);
         assert_eq!(s.it_state, 0xFF);
+    }
+
+    #[test]
+    fn fpu_register_file_defaults_to_zero() {
+        let s = CpuState::default();
+        // S0-S31 all reset to 0.
+        assert_eq!(s.reg.s, [0u32; 32]);
+        // FPSCR resets to 0 (PoC assumption).
+        assert_eq!(s.reg.fpscr, 0);
+    }
+
+    #[test]
+    fn fpu_registers_hold_raw_bit_patterns() {
+        let mut s = CpuState::default();
+        // Bit-exact storage must preserve NaN payloads and signed zero
+        // (no f32 round-trip that could canonicalise NaNs or -0.0).
+        s.reg.s[0] = 0x7FC0_0001; // a signalling/payload-bearing NaN pattern
+        s.reg.s[1] = 0x8000_0000; // -0.0
+        s.reg.s[31] = 0xDEAD_BEEF;
+        s.reg.fpscr = 1 << 31; // FPSCR.N set
+        assert_eq!(s.reg.s[0], 0x7FC0_0001);
+        assert_eq!(s.reg.s[1], 0x8000_0000);
+        assert_eq!(s.reg.s[31], 0xDEAD_BEEF);
+        assert_eq!(s.reg.fpscr, 1 << 31);
     }
 
     #[test]
