@@ -49,6 +49,34 @@ const UART_SIZE: u32 = 0x1000;
 /// SIO FUNCSEL value.
 const FUNCSEL_SIO: u8 = 5;
 
+// ---------------------------------------------------------------------------
+// RP2350 system DREQ indices (Phase R-4 PoC step 8).
+//
+// These are SoC-local constants — deliberately NOT the `rp-common`
+// `DREQ_ADC = 36` (an RP2040 number). A `DmaChannel`'s `TREQ_SEL` field
+// selects one of these; `assemble_dreq` builds the matching DREQ bitmask
+// from the UART FIFO states so `peek_transfer` can pace the channel.
+//
+// Source: RP2350 Datasheet §12.6.4.1 (System DREQ table) — **verify against
+// silicon**. The PoC's *correctness* only needs `assemble_dreq` and the
+// tests to agree on these values (internal consistency); matching the real
+// hardware DREQ numbers (*fidelity*) is what still needs datasheet/silicon
+// confirmation.
+//
+// Plausibility cross-check: RP2040 places the UART DREQs at 20..23. RP2350
+// inserts a third PIO block (PIO2) whose 8 DREQs occupy 16..23, shifting the
+// downstream peripherals (incl. UART) up by 8 — which lands UART0/1 TX/RX at
+// 28..31. So these are reasoned values, not a blind guess; a datasheet
+// §12.6.4.1 lookup should *confirm* rather than *discover* them.
+/// DREQ index: UART0 TX FIFO has space (drives mem→UART0_DR transfers).
+const DREQ_UART0_TX: u8 = 28;
+/// DREQ index: UART0 RX FIFO has data (drives UART0_DR→mem transfers).
+const DREQ_UART0_RX: u8 = 29;
+/// DREQ index: UART1 TX FIFO has space.
+const DREQ_UART1_TX: u8 = 30;
+/// DREQ index: UART1 RX FIFO has data.
+const DREQ_UART1_RX: u8 = 31;
+
 /// Per-core architecture selection (OTP ARCHSEL bit0=core0, bit1=core1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Arch {
@@ -611,44 +639,29 @@ impl Rp2350System {
         }
     }
 
-    /// Step the autonomous DMA engine by one transfer unit.
-    ///
-    /// Phase R-4 PoC step 7: this closes the "real DMA raises an interrupt"
-    /// loop. `peek_transfer` returns the highest-priority ready channel's
-    /// descriptor without mutating state; we perform the memory move, then
-    /// `commit_transfer` advances addresses, decrements the remaining count
-    /// and — on the final unit of a non-`IRQ_QUIET` channel — latches the
-    /// channel's `INTR` bit. The subsequent `settle_dma_irqs` pass turns that
-    /// latched status into an NVIC pending bit.
-    ///
-    /// `dreq_state` is fixed at 0: the only pacing this PoC supports is
-    /// `TREQ_UNPACED` (0x3F), which `is_ready` treats as always-ready
-    /// regardless of any DREQ. Peripheral DREQ pacing (FIFO-driven transfers)
-    /// is future work and would supply a real DREQ bitmask here.
-    ///
-    /// Unlike the RP2040 sibling there is no `ArbitratedBus` bank-contention
-    /// pre-check: RP2350's `SimpleBus` has no per-bank ownership model, so a
-    /// peeked transfer is never stalled and always commits. There is likewise
-    /// no decode-cache invalidation — RP2350's `CpuCore::Arm` carries no
-    /// per-core decode cache (the RP2040 build does), so DMA writes into the
-    /// SRAM code region need no cache flush.
-    /// Advance the DMA engine by one transfer unit (Phase R-4 PoC step 7).
+    /// Advance the autonomous DMA engine by one transfer unit.
     ///
     /// Two-phase commit mirroring RP2040's `step_dma`: `peek_transfer` selects
     /// the lowest-numbered ready channel and returns its descriptor without
     /// mutating channel state, `execute_dma_transfer` moves the data over the
-    /// memory bus, then `commit_transfer` advances the addresses, decrements
-    /// the count, and latches `INTR` on completion (consumed by the
+    /// [`Rp2350DmaBus`], then `commit_transfer` advances the addresses,
+    /// decrements the count, and latches `INTR` on completion (consumed by the
     /// immediately-following `settle_dma_irqs` in the same tick).
     ///
-    /// `dreq_state` is hardcoded to `0`: this PoC only supports
-    /// `TREQ_UNPACED` (0x3F) channels, which `is_ready` treats as always
-    /// ready regardless of the DREQ bitmask. A *paced* channel
-    /// (`TREQ_SEL != UNPACED`) is therefore never ready here and **parks** —
-    /// it stays `active` (so `next_due` keeps returning `Some` and this
-    /// method runs each tick doing a no-op peek scan) until firmware aborts
-    /// it. Modelling peripheral DREQ sources (an `assemble_dreq` equivalent)
-    /// is future work; that is where paced channels would make progress.
+    /// Phase R-4 PoC step 8: the DREQ state is now *assembled* from the UART
+    /// FIFO levels by [`assemble_dreq`] rather than hardcoded to `0`, so a
+    /// *paced* channel (`TREQ_SEL` = one of the `DREQ_UART*` indices) makes
+    /// progress exactly while its peripheral asserts the request. An
+    /// `TREQ_UNPACED` (0x3F) channel is still always ready. A paced channel
+    /// whose DREQ is deasserted (e.g. a mem→UART_TX channel after the TX FIFO
+    /// fills) **parks**: it stays `active` so this method keeps being driven
+    /// by the `next_due` guard, doing a no-op peek scan until the DREQ
+    /// re-asserts (TX drains) or firmware aborts the channel.
+    ///
+    /// Borrow ordering keeps everything sequential (no aliasing): `peek`
+    /// borrows `self.dma`, `assemble_dreq` takes `&self` (reads the UARTs),
+    /// `execute_dma_transfer` builds an [`Rp2350DmaBus`] over `bus`+`uart0`+
+    /// `uart1`, then `commit_transfer` re-borrows `self.dma`.
     ///
     /// Two RP2040 mechanisms are deliberately absent on RP2350: there is no
     /// ArbitratedBus bank-contention pre-check (SimpleBus has no per-bank
@@ -656,35 +669,79 @@ impl Rp2350System {
     /// decode-cache invalidation on SRAM writes (RP2350 cores carry no
     /// per-core decode cache).
     fn step_dma(&mut self) {
-        let Some((ch_idx, transfer)) = self.dma.peek_transfer(0) else {
+        let dreq = self.assemble_dreq();
+        let Some((ch_idx, transfer)) = self.dma.peek_transfer(dreq) else {
             return;
         };
         self.execute_dma_transfer(&transfer);
         self.dma.commit_transfer(ch_idx);
     }
 
-    /// Perform a single DMA transfer unit over the memory bus.
+    /// Assemble the DREQ bitmask from the peripheral FIFO states.
+    ///
+    /// Phase R-4 PoC step 8 only models the UART DREQ lines (RP2350's
+    /// peripheral DMA in this PoC is UART0/1 = PL011). Bit `DREQ_UART*_TX`
+    /// is set while the TX FIFO has space; bit `DREQ_UART*_RX` while the RX
+    /// FIFO has data.
+    ///
+    /// KNOWN LIMITATION (fidelity, deferred — acknowledged from external
+    /// review): on real silicon the PL011 only asserts its DMA request when
+    /// the corresponding `UARTDMACR` enable bit (TXDMAE / RXDMAE) is set, so
+    /// firmware that gates UART DMA via `UARTDMACR` is modelled too eagerly
+    /// here (the transfer runs as soon as the FIFO is ready). This matches
+    /// the existing RP2040 `assemble_dreq` exactly — the shared
+    /// `peripheral-ip` PL011 model does not implement `UARTDMACR` at all, so
+    /// adding the gate is a cross-SoC peripheral-fidelity change (PL011 +
+    /// both RP2040/RP2350 `assemble_dreq`), out of scope for the RP2350 DMA
+    /// engine step. The PL022 SPI path *does* gate on `SSPDMACR`, which is
+    /// why SPI DREQ has `tx_dma_enabled()` and UART does not.
+    ///
+    /// Called only under `step_one`'s `next_due` guard (i.e. only when a
+    /// channel is active), so an idle DMA pays nothing for this.
+    fn assemble_dreq(&self) -> u64 {
+        let mut dreq: u64 = 0;
+        if self.uart0.tx_space_available() {
+            dreq |= 1u64 << DREQ_UART0_TX;
+        }
+        if self.uart0.rx_available() {
+            dreq |= 1u64 << DREQ_UART0_RX;
+        }
+        if self.uart1.tx_space_available() {
+            dreq |= 1u64 << DREQ_UART1_TX;
+        }
+        if self.uart1.rx_available() {
+            dreq |= 1u64 << DREQ_UART1_RX;
+        }
+        dreq
+    }
+
+    /// Perform a single DMA transfer unit over the [`Rp2350DmaBus`].
     ///
     /// Reads `data_size` (1/2/4) bytes from `read_addr` and writes them to
-    /// `write_addr` through `self.bus` (`SimpleBus`). For the memory-to-memory
-    /// PoC both endpoints live in `SimpleBus` memory regions (SRAM/ROM/XIP),
-    /// so the move completes entirely on the memory fabric. Unmapped reads
-    /// yield 0 and unmapped writes are dropped — mirroring the RP2040 `DmaBus`
-    /// fallback. Peripheral MMIO is unmapped on `SimpleBus`, so peripheral
-    /// DMA is a no-op for now (routing it via `SystemBus` is future work).
+    /// `write_addr`. The `Rp2350DmaBus` tries `SimpleBus` memory first, then
+    /// the restricted peripheral route (UART0/1 DR + registers), so a
+    /// memory-to-memory transfer still completes entirely on the memory
+    /// fabric (the `bus` try succeeds first), while a mem→UART_DR or
+    /// UART_DR→mem transfer routes through the PL011. Unmapped reads yield 0
+    /// and unmapped writes are dropped — mirroring the RP2040 `DmaBus`.
     fn execute_dma_transfer(&mut self, transfer: &DmaTransfer) {
+        let mut dma_bus = Rp2350DmaBus {
+            bus: &mut self.bus,
+            uart0: &mut self.uart0,
+            uart1: &mut self.uart1,
+        };
         match transfer.data_size {
             1 => {
-                let data = self.bus.read8(&(), transfer.read_addr).unwrap_or(0);
-                let _ = self.bus.write8(&(), transfer.write_addr, data);
+                let data = dma_bus.read8(transfer.read_addr).unwrap_or(0);
+                let _ = dma_bus.write8(transfer.write_addr, data);
             }
             2 => {
-                let data = self.bus.read16(&(), transfer.read_addr).unwrap_or(0);
-                let _ = self.bus.write16(&(), transfer.write_addr, data);
+                let data = dma_bus.read16(transfer.read_addr).unwrap_or(0);
+                let _ = dma_bus.write16(transfer.write_addr, data);
             }
             _ => {
-                let data = self.bus.read32(&(), transfer.read_addr).unwrap_or(0);
-                let _ = self.bus.write32(&(), transfer.write_addr, data);
+                let data = dma_bus.read32(transfer.read_addr).unwrap_or(0);
+                let _ = dma_bus.write32(transfer.write_addr, data);
             }
         }
     }
@@ -1054,6 +1111,189 @@ impl<'a> BusAccessor<()> for SimpleBusOnly<'a> {
     }
     fn write32(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
         self.bus.write32(ctx, address, value)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Rp2350DmaBus — bus-master view used by the DMA engine (Phase R-4 PoC step 8)
+// ---------------------------------------------------------------------------
+
+/// The DMA controller's view of the bus fabric when it acts as a bus master.
+///
+/// Modelled on the RP2040 `DmaBus`, but factoring is deliberately deferred:
+/// this is a small standalone struct borrowing only what peripheral DMA can
+/// touch in this PoC — `SimpleBus` memory plus the two PL011 UARTs. It does
+/// **not** borrow the DMA controller itself (a master cannot access its own
+/// MMIO), nor the CPU-only blocks (SIO / SCS / PPB / NVIC) or the timers; all
+/// of those are invisible to DMA here (`route_read32` → `None`, `route_write32`
+/// → `false`).
+///
+/// Each access tries `SimpleBus` memory first and falls back to the restricted
+/// peripheral route, so memory-to-memory transfers still resolve entirely on
+/// the memory fabric.
+struct Rp2350DmaBus<'a> {
+    bus: &'a mut SimpleBus,
+    uart0: &'a mut Uart,
+    uart1: &'a mut Uart,
+}
+
+impl<'a> Rp2350DmaBus<'a> {
+    fn read32(&mut self, address: u32) -> Option<u32> {
+        if let Ok(v) = self.bus.read32(&(), address) {
+            return Some(v);
+        }
+        self.route_read32(address)
+    }
+
+    fn read16(&mut self, address: u32) -> Option<u16> {
+        if let Ok(v) = self.bus.read16(&(), address) {
+            return Some(v);
+        }
+        if let Some(word) = self.route_read32(address & !3) {
+            let hw_idx = (address >> 1) & 1;
+            return Some((word >> (hw_idx * 16)) as u16);
+        }
+        None
+    }
+
+    fn read8(&mut self, address: u32) -> Option<u8> {
+        if let Ok(v) = self.bus.read8(&(), address) {
+            return Some(v);
+        }
+        if let Some(word) = self.route_read32(address & !3) {
+            let byte_idx = address & 3;
+            return Some((word >> (byte_idx * 8)) as u8);
+        }
+        None
+    }
+
+    fn write32(&mut self, address: u32, value: u32) -> bool {
+        if self.bus.write32(&(), address, value).is_ok() {
+            return true;
+        }
+        self.route_write32(address, value)
+    }
+
+    fn write16(&mut self, address: u32, value: u16) -> bool {
+        if self.bus.write16(&(), address, value).is_ok() {
+            return true;
+        }
+        // Native sub-word write for side-effect registers (UART DR) — must
+        // not RMW, since a DR read pops the RX FIFO.
+        if self.route_write_native(address, value as u32) {
+            return true;
+        }
+        let word_addr = address & !3;
+        if let Some(current) = self.route_read32(word_addr) {
+            let hw_idx = (address >> 1) & 1;
+            let mask = 0xFFFFu32 << (hw_idx * 16);
+            let new_val = (current & !mask) | ((value as u32) << (hw_idx * 16));
+            return self.route_write32(word_addr, new_val);
+        }
+        false
+    }
+
+    fn write8(&mut self, address: u32, value: u8) -> bool {
+        if self.bus.write8(&(), address, value).is_ok() {
+            return true;
+        }
+        if self.route_write_native(address, value as u32) {
+            return true;
+        }
+        let word_addr = address & !3;
+        if let Some(current) = self.route_read32(word_addr) {
+            let byte_idx = address & 3;
+            let mask = 0xFFu32 << (byte_idx * 8);
+            let new_val = (current & !mask) | ((value as u32) << (byte_idx * 8));
+            return self.route_write32(word_addr, new_val);
+        }
+        false
+    }
+
+    /// DMA read policy: only UART0/1 are reachable. The DR (offset 0x000) is
+    /// a destructive read — `read_dr` pops the RX FIFO. Everything else
+    /// (SIO / SCS / PPB / DMA / TIMER / unmapped) is invisible → `None`.
+    fn route_read32(&mut self, address: u32) -> Option<u32> {
+        match decode_mmio(address) {
+            MmioRegion::Uart { index, offset, .. } => {
+                let uart = if index == 0 {
+                    &mut self.uart0
+                } else {
+                    &mut self.uart1
+                };
+                if offset == 0x000 {
+                    Some(uart.read_dr())
+                } else {
+                    Some(uart.read(offset))
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// DMA write policy: only UART0/1 are reachable.
+    ///
+    /// - DR (offset 0..3): the byte is pushed into the TX FIFO natively — no
+    ///   RMW, and the APB atomic-alias `WriteKind` does not apply (the DR is
+    ///   FIFO data, not a bit-field register; SET/CLEAR/XOR on a FIFO push is
+    ///   meaningless).
+    /// - Any other UART register: honor the atomic-alias `WriteKind`
+    ///   (SET/CLEAR/XOR) read-modify-write, matching the CPU `SystemBus` path
+    ///   and RP2040's DMA bus. A DMA SET write to e.g. UARTCR must OR the mask
+    ///   into the current value, not replace it (`uart.read` is the
+    ///   non-destructive peek, so reading the base value is side-effect-free).
+    fn route_write32(&mut self, address: u32, value: u32) -> bool {
+        match decode_mmio(address) {
+            MmioRegion::Uart {
+                index,
+                offset,
+                write_kind,
+            } => {
+                let uart = if index == 0 {
+                    &mut self.uart0
+                } else {
+                    &mut self.uart1
+                };
+                if offset < 4 {
+                    uart.write(0x000, value);
+                } else {
+                    let effective = if write_kind == WriteKind::Normal {
+                        value
+                    } else {
+                        write_kind.apply(uart.read(offset), value)
+                    };
+                    uart.write(offset, effective);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Native sub-word write for the UART DR: byte/halfword DMA writes to the
+    /// DR must push the TX FIFO directly. Routing them through the
+    /// `route_read32` then `route_write32` RMW fallback would call `read_dr`,
+    /// destructively popping the RX FIFO — so the DR is special-cased here
+    /// (smart-friend P).
+    ///
+    /// Matched by *region*, not by an exact offset==0: any sub-word hit
+    /// anywhere inside the DR word (offset 0..3) is still a TX push, never an
+    /// RX pop. A misaligned `write_addr` (e.g. UART_BASE+1) would otherwise
+    /// decode to `offset != 0`, miss this native path, and fall back to the
+    /// RMW read of the DR — the exact destructive-pop the design forbids.
+    fn route_write_native(&mut self, address: u32, value: u32) -> bool {
+        match decode_mmio(address) {
+            MmioRegion::Uart { index, offset, .. } if offset < 4 => {
+                let uart = if index == 0 {
+                    &mut self.uart0
+                } else {
+                    &mut self.uart1
+                };
+                uart.write(0x000, value);
+                true
+            }
+            _ => false,
+        }
     }
 }
 
@@ -2200,6 +2440,298 @@ mod tests {
             sys.dma.read_reg(0x400) & 1,
             0,
             "IRQ_QUIET completion must not latch INTR"
+        );
+    }
+
+    // -- Phase R-4 PoC step 8: peripheral DMA (UART) + DREQ pacing ----------
+
+    /// Build a CTRL TREQ_SEL field (bits 15..20) for the given DREQ index.
+    fn ctrl_treq(sel: u8) -> u32 {
+        (sel as u32) << 15
+    }
+
+    /// (a) Headline TX E2E: a mem→UART0_DR channel paced by `DREQ_UART0_TX`
+    /// pushes one source byte per step into the TX FIFO; on completion it
+    /// latches `INTR` → `settle_dma_irqs` pends NVIC IRQ10 → the DMA_IRQ_0
+    /// handler is dispatched (Thread → Handler). Proves the full
+    /// DREQ-paced-transfer → INTR → NVIC → exception path.
+    #[test]
+    fn dma_tx_paced_to_uart0_dr_completes_and_dispatches_irq10() {
+        let mut sys = Rp2350System::new();
+        install_idle_b_dot_loop(&mut sys);
+
+        // DMA_IRQ_0 handler at 0x2000_1000 (`BX LR`); vector at VTOR + 0x68
+        // (exception number 16 + 10 = 26 → offset 26*4).
+        sys.bus
+            .sram_mut()
+            .load(0x2000_1000, &0x4770u16.to_le_bytes());
+        let handler_addr: u32 = 0x2000_1001;
+        sys.bus
+            .sram_mut()
+            .load(0x2000_2068, &handler_addr.to_le_bytes());
+        sys.scs0.write(0xD08, 0x2000_2000); // VTOR
+        sys.nvic0.write_reg(0x100, 1 << 10); // ISER0: enable IRQ 10
+        sysbus_write32(&mut sys, DMA_BASE + 0x404, 1); // INTE0 bit0
+
+        // Source bytes in SRAM; N = 4 (<= TX_FIFO_SIZE so DREQ never gates).
+        let payload = [0xDEu8, 0xAD, 0xBE, 0xEF];
+        let src_addr = 0x2000_3000u32;
+        sys.bus.sram_mut().load(src_addr, &payload);
+
+        // mem→UART0_DR: INCR_READ (src walks), no INCR_WRITE (DR fixed),
+        // byte size, paced by DREQ_UART0_TX.
+        program_ch0_m2m(
+            &mut sys,
+            src_addr,
+            UART0_BASE, // UARTDR @ offset 0x000
+            payload.len() as u32,
+            CTRL_EN | CTRL_DATA_SIZE_BYTE | CTRL_INCR_READ | ctrl_treq(DREQ_UART0_TX),
+        );
+
+        let mut entered = false;
+        for _ in 0..32 {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+            let CpuCore::Arm(s) = &sys.core0 else {
+                unreachable!()
+            };
+            if s.mode == ExecMode::Handler {
+                entered = true;
+                assert_eq!(s.pc & !1, 0x2000_1000, "vectored to DMA_IRQ_0 handler");
+                break;
+            }
+        }
+        assert!(
+            entered,
+            "DREQ-paced mem→UART_TX completion must dispatch the IRQ10 handler"
+        );
+        // The bytes really reached the TX FIFO, in order.
+        assert_eq!(sys.uart0.drain_tx(), payload.to_vec());
+        // Read pointer walked the whole payload; channel went idle.
+        assert_eq!(
+            sys.dma.read_reg(CH_READ_ADDR),
+            src_addr + payload.len() as u32
+        );
+        assert!(!sys.dma.has_active_channels(), "channel completed");
+        assert!(sys.nvic0.is_pending(10) || sys.nvic0.is_active(10));
+    }
+
+    /// (b) TX backpressure: with TRANS_COUNT > TX_FIFO_SIZE the channel fills
+    /// the 32-deep FIFO, then `DREQ_UART0_TX` deasserts (no host drain) and
+    /// the channel parks — remaining/read_addr freeze and no `INTR` latches.
+    #[test]
+    fn dma_tx_paced_stalls_when_fifo_full() {
+        let mut sys = Rp2350System::new();
+        install_idle_b_dot_loop(&mut sys);
+
+        const TX_FIFO_SIZE: u32 = 32;
+        let count = TX_FIFO_SIZE + 8; // 40 > FIFO depth
+        let src_addr = 0x2000_3000u32;
+        let pattern: Vec<u8> = (0..count).map(|i| i as u8).collect();
+        sys.bus.sram_mut().load(src_addr, &pattern);
+
+        program_ch0_m2m(
+            &mut sys,
+            src_addr,
+            UART0_BASE,
+            count,
+            CTRL_EN | CTRL_DATA_SIZE_BYTE | CTRL_INCR_READ | ctrl_treq(DREQ_UART0_TX),
+        );
+
+        // Run well past what would be needed if it never stalled.
+        for _ in 0..(count as usize * 2) {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        }
+
+        // Exactly TX_FIFO_SIZE bytes moved; the rest are parked.
+        assert!(sys.dma.has_active_channels(), "channel must still be busy");
+        assert_eq!(
+            sys.dma.read_reg(CH_TRANS_COUNT),
+            count - TX_FIFO_SIZE,
+            "remaining must freeze once the TX FIFO fills"
+        );
+        assert_eq!(
+            sys.dma.read_reg(CH_READ_ADDR),
+            src_addr + TX_FIFO_SIZE,
+            "read pointer must freeze on stall"
+        );
+        assert_eq!(
+            sys.dma.read_reg(0x400) & 1,
+            0,
+            "stalled channel must not latch INTR"
+        );
+        // The FIFO holds exactly the first 32 bytes.
+        assert_eq!(
+            sys.uart0.drain_tx(),
+            pattern[..TX_FIFO_SIZE as usize].to_vec()
+        );
+    }
+
+    /// (c) RX paced + destructive read: a UART0_DR→mem channel paced by
+    /// `DREQ_UART0_RX` drains the RX FIFO one byte per step (each unit pops
+    /// the FIFO via the destructive `read_dr`); once the RX FIFO empties the
+    /// DREQ deasserts and the channel parks short of completion.
+    #[test]
+    fn dma_rx_paced_drains_uart0_rx_then_stalls() {
+        let mut sys = Rp2350System::new();
+        install_idle_b_dot_loop(&mut sys);
+
+        let rx_bytes = [b'R', b'X', b'!'];
+        for &b in &rx_bytes {
+            sys.uart0.inject_rx(b);
+        }
+
+        let dst_addr = 0x2000_4000u32;
+        // Sentinel one past the bytes we expect, to prove it is never written.
+        sys.bus
+            .sram_mut()
+            .load(dst_addr + rx_bytes.len() as u32, &[0x99]);
+
+        // UART0_DR→mem: no INCR_READ (DR fixed), INCR_WRITE (dst walks),
+        // byte size, paced by DREQ_UART0_RX. COUNT deliberately exceeds the
+        // injected byte count so we observe the stall, not completion.
+        let count = rx_bytes.len() as u32 + 2;
+        program_ch0_m2m(
+            &mut sys,
+            UART0_BASE,
+            dst_addr,
+            count,
+            CTRL_EN | CTRL_DATA_SIZE_BYTE | CTRL_INCR_WRITE | ctrl_treq(DREQ_UART0_RX),
+        );
+
+        for _ in 0..16 {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        }
+
+        // The injected bytes landed in SRAM in order.
+        for (i, &b) in rx_bytes.iter().enumerate() {
+            assert_eq!(
+                sys.bus.read8(&(), dst_addr + i as u32).unwrap(),
+                b,
+                "dst byte {i}"
+            );
+        }
+        // Sentinel untouched; RX FIFO drained; channel parked (not complete).
+        assert_eq!(
+            sys.bus
+                .read8(&(), dst_addr + rx_bytes.len() as u32)
+                .unwrap(),
+            0x99,
+            "byte past the drained data must stay untouched"
+        );
+        assert!(!sys.uart0.rx_available(), "RX FIFO must be fully popped");
+        assert!(
+            sys.dma.has_active_channels(),
+            "channel must park, not complete"
+        );
+        assert_eq!(
+            sys.dma.read_reg(CH_TRANS_COUNT),
+            count - rx_bytes.len() as u32,
+            "only as many units as RX bytes may run"
+        );
+        assert_eq!(
+            sys.dma.read_reg(CH_READ_ADDR),
+            UART0_BASE,
+            "DR pointer stays fixed"
+        );
+        assert_eq!(sys.dma.read_reg(0x400) & 1, 0, "no completion → no INTR");
+    }
+
+    /// (d) Regression: the RP2040 UART DREQ numbers (20..23) must NOT pace an
+    /// RP2350 channel — those bits are never asserted by `assemble_dreq`
+    /// (which uses the RP2350 indices 28..31), so a channel programmed with
+    /// the old numbers parks forever.
+    #[test]
+    fn dma_rp2040_uart_dreq_numbers_never_pace_rp2350() {
+        for rp2040_uart_dreq in 20u8..=23 {
+            let mut sys = Rp2350System::new();
+            install_idle_b_dot_loop(&mut sys);
+
+            let src_addr = 0x2000_3000u32;
+            sys.bus.sram_mut().load(src_addr, &[0xAA, 0xBB, 0xCC, 0xDD]);
+            program_ch0_m2m(
+                &mut sys,
+                src_addr,
+                UART0_BASE,
+                4,
+                CTRL_EN | CTRL_DATA_SIZE_BYTE | CTRL_INCR_READ | ctrl_treq(rp2040_uart_dreq),
+            );
+
+            for _ in 0..16 {
+                assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+            }
+
+            assert!(
+                sys.dma.has_active_channels(),
+                "TREQ_SEL={rp2040_uart_dreq} (RP2040 number) must never become ready"
+            );
+            assert_eq!(
+                sys.dma.read_reg(CH_TRANS_COUNT),
+                4,
+                "no units may run for TREQ_SEL={rp2040_uart_dreq}"
+            );
+            assert_eq!(
+                sys.dma.read_reg(CH_READ_ADDR),
+                src_addr,
+                "read pointer frozen"
+            );
+            assert_eq!(sys.dma.read_reg(0x400) & 1, 0, "no INTR");
+            assert!(sys.uart0.drain_tx().is_empty(), "nothing pushed to TX FIFO");
+        }
+    }
+
+    /// (e) Paced liveness: a channel whose DREQ never asserts (here
+    /// `DREQ_UART0_RX` with an empty RX FIFO) makes zero progress within a
+    /// bounded number of ticks — remaining/INTR/FIFO all stay put.
+    #[test]
+    fn dma_paced_channel_without_dreq_makes_no_progress() {
+        let mut sys = Rp2350System::new();
+        install_idle_b_dot_loop(&mut sys);
+
+        let dst_addr = 0x2000_4000u32;
+        sys.bus.sram_mut().load(dst_addr, &[0x77, 0x77, 0x77]);
+        program_ch0_m2m(
+            &mut sys,
+            UART0_BASE,
+            dst_addr,
+            3,
+            CTRL_EN | CTRL_DATA_SIZE_BYTE | CTRL_INCR_WRITE | ctrl_treq(DREQ_UART0_RX),
+        );
+
+        for _ in 0..16 {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        }
+
+        assert!(sys.dma.has_active_channels(), "channel parks with no DREQ");
+        assert_eq!(sys.dma.read_reg(CH_TRANS_COUNT), 3, "no units ran");
+        assert_eq!(sys.dma.read_reg(0x400) & 1, 0, "no INTR");
+        // Destination untouched.
+        assert_eq!(sys.bus.read8(&(), dst_addr).unwrap(), 0x77);
+    }
+
+    /// A DMA write to a UART *register* (not the DR) through an APB atomic
+    /// alias must honor the decoded `WriteKind`, matching the CPU `SystemBus`
+    /// path and RP2040's DMA bus: a SET-alias write OR-s the mask into the
+    /// current value instead of replacing the register (codex P2). The DR is
+    /// exempt (it is a FIFO push), so this exercises UARTIMSC (offset 0x038);
+    /// SET alias is at base + 0x2000.
+    #[test]
+    fn dma_bus_honors_apb_alias_write_kind_on_uart_register() {
+        let mut sys = Rp2350System::new();
+        // Seed UART0 IMSC = 0x01.
+        sys.uart0.write(0x038, 0x01);
+        {
+            let mut dbus = Rp2350DmaBus {
+                bus: &mut sys.bus,
+                uart0: &mut sys.uart0,
+                uart1: &mut sys.uart1,
+            };
+            let set_alias = UART0_BASE + 0x2000 + 0x038;
+            assert!(dbus.write32(set_alias, 0x04), "UART register write routed");
+        }
+        assert_eq!(
+            sys.uart0.read(0x038),
+            0x05,
+            "DMA SET-alias write must OR (0x01 | 0x04), not replace with 0x04"
         );
     }
 
