@@ -20,12 +20,48 @@ pub enum CpuError {
     Breakpoint {
         imm8: u8,
     },
+    /// A coprocessor/FPU instruction was attempted while `CPACR` had not
+    /// granted CP10/CP11 full access. Real Cortex-M33 raises a `NOCP`
+    /// UsageFault; the PoC has no UsageFault path yet, so this halts the
+    /// core (FPU PoC step F1). See the F1 KNOWN LIMITATIONS.
+    NoCoprocessor,
 }
 
 impl From<essiun_core::bus::BusError> for CpuError {
     fn from(e: essiun_core::bus::BusError) -> Self {
         CpuError::BusError(e)
     }
+}
+
+/// CPACR MMIO address (SCB, ARMv8-M). Read through the bus so the executor
+/// stays decoupled from the SCS object — the SystemBus routes this offset to
+/// `Scs::cpacr()`. A bus that does not map the SCS (e.g. a bare `MockBus`)
+/// returns an error, which is treated as "FPU disabled".
+const CPACR_ADDR: u32 = 0xE000_ED88;
+
+/// True only when CPACR grants CP10 *and* CP11 full access (0b11 each).
+/// Partial / privileged-only access (0b01) is conservatively treated as
+/// disabled — the PoC firmware always programs full access.
+fn fpu_enabled<Ctx, B: BusAccessor<Ctx>>(bus: &mut B, ctx: &Ctx) -> bool {
+    match bus.read32(ctx, CPACR_ADDR) {
+        Ok(cpacr) => ((cpacr >> 20) & 0b11) == 0b11 && ((cpacr >> 22) & 0b11) == 0b11,
+        Err(_) => false,
+    }
+}
+
+/// Whether an instruction belongs to the FPv5-SP VFP subset that is gated by
+/// CPACR. Kept narrow so the enforcement branch never runs for ordinary
+/// (non-coprocessor) instructions.
+fn is_vfp_insn(insn: &DecodedInsn) -> bool {
+    matches!(
+        insn,
+        DecodedInsn::VmovSingleReg { .. }
+            | DecodedInsn::Vldr { .. }
+            | DecodedInsn::Vstr { .. }
+            | DecodedInsn::VaddF32 { .. }
+            | DecodedInsn::Vmrs { .. }
+            | DecodedInsn::Vmsr { .. }
+    )
 }
 
 /// ARM AddWithCarry: returns (result, carry_out, overflow).
@@ -350,6 +386,16 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
     ctx: &Ctx,
     insn: &DecodedInsn,
 ) -> Result<bool, CpuError> {
+    // CPACR enforcement (FPU PoC step F1): a VFP instruction may only run
+    // when CPACR.CP10 and CP11 are both set to full access (0b11). On real
+    // M33 a disabled coprocessor raises a NOCP UsageFault; we have no
+    // UsageFault path yet, so we surface `NoCoprocessor` and let the system
+    // layer halt. The check is gated on `is_vfp_insn` so it never touches
+    // the hot path of ordinary (non-coproc) instruction decode/execute.
+    if is_vfp_insn(insn) && !fpu_enabled(bus, ctx) {
+        return Err(CpuError::NoCoprocessor);
+    }
+
     match *insn {
         // --- Move ---
         DecodedInsn::MovsImm8 { rd, imm8 } => {
@@ -1202,6 +1248,75 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             Ok(true)
         }
 
+        // --- FPv5-SP single-precision VFP subset (FPU PoC step F1) ---
+        // CPACR enforcement already happened above. S registers are raw
+        // u32 (bit-exact); only VADD converts through f32.
+        DecodedInsn::VmovSingleReg { to_arm, sn, rt } => {
+            // Rt==15 (PC) is UNPREDICTABLE for VMOV Sn<->Rt (ARM ARM). The
+            // generic CoprocStub deliberately avoided writing PC; preserve
+            // that safety here rather than corrupting PC, matching the VMRS
+            // Rt==15 guard below.
+            if rt == 15 {
+                return Err(CpuError::Unimplemented(insn.clone()));
+            }
+            if to_arm {
+                let v = state.s[sn as usize];
+                state.write_reg(rt, v);
+            } else {
+                let v = state.read_reg(rt);
+                state.s[sn as usize] = v;
+            }
+            Ok(true)
+        }
+
+        DecodedInsn::Vldr { sd, rn, imm } => {
+            let base = if rn == 15 {
+                state.literal_base_pc()
+            } else {
+                state.read_reg(rn)
+            };
+            let addr = base.wrapping_add(imm as u32);
+            state.s[sd as usize] = read32_any(bus, ctx, addr)?;
+            Ok(true)
+        }
+
+        DecodedInsn::Vstr { sd, rn, imm } => {
+            let base = if rn == 15 {
+                state.literal_base_pc()
+            } else {
+                state.read_reg(rn)
+            };
+            let addr = base.wrapping_add(imm as u32);
+            let v = state.s[sd as usize];
+            write32_any(bus, ctx, addr, v)?;
+            Ok(true)
+        }
+
+        DecodedInsn::VaddF32 { sd, sn, sm } => {
+            // PoC fidelity: round-to-nearest only; FZ/DN/exception flags and
+            // NaN-payload quieting are NOT modelled (Rust f32 semantics).
+            let a = f32::from_bits(state.s[sn as usize]);
+            let b = f32::from_bits(state.s[sm as usize]);
+            state.s[sd as usize] = (a + b).to_bits();
+            Ok(true)
+        }
+
+        DecodedInsn::Vmrs { rt } => {
+            if rt == 15 {
+                // VMRS APSR_nzcv, FPSCR (FPSCR.NZCV -> APSR) is deferred to
+                // F3; only the FPSCR -> GPR form is implemented in F1.
+                return Err(CpuError::Unimplemented(insn.clone()));
+            }
+            let fpscr = state.fpscr;
+            state.write_reg(rt, fpscr);
+            Ok(true)
+        }
+
+        DecodedInsn::Vmsr { rt } => {
+            state.fpscr = state.read_reg(rt);
+            Ok(true)
+        }
+
         DecodedInsn::CoprocStub { rt, rt2 } => {
             // RP2350 coprocessor stub: silent no-op. Any ARM destination
             // register listed by the decoder gets zero. We refuse to
@@ -1926,10 +2041,13 @@ mod tests {
         assert_eq!(state.r[0], 0);
     }
 
-    // ----- Coprocessor stub execution -------------------------------------
+    // ----- Coprocessor stub execution (non-FPU CP0/CP1/CP4 space) ---------
     //
-    // R-2 only models a no-op stub for the entire coprocessor encoding
-    // space. These tests pin down that contract:
+    // The emulator still models a no-op stub for the *non-FPU* coprocessor
+    // encoding space (CP0=DCP, CP1=RCP, CP4=GPIOC). CP10/CP11 are now real
+    // VFP instructions (FPU PoC step F1, covered by tests/vfp_e2e.rs), so
+    // these stub-contract tests deliberately target CP4 to keep exercising
+    // the legacy path. The contract:
     // * the executor must not panic / return an error;
     // * PC must advance by 4 (the encoding is 32-bit);
     // * MRC-style writes must land as zero in Rt;
@@ -1939,8 +2057,8 @@ mod tests {
 
     #[test]
     fn coproc_mcr_advances_pc_and_leaves_rt_intact() {
-        // MCR p10, #0, r3, c1, c0, #0 — side-effect only.
-        let (mut state, mut bus) = setup_stream(&[0xEE01, 0x3A10]);
+        // MCR p4, #0, r3, c1, c0, #0 — side-effect only (coproc=0100).
+        let (mut state, mut bus) = setup_stream(&[0xEE01, 0x3410]);
         state.r[3] = 0xCAFEBABE;
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert_eq!(
@@ -1952,9 +2070,9 @@ mod tests {
 
     #[test]
     fn coproc_mrc_writes_zero_to_rt() {
-        // MRC p10, #0, r3, c1, c0, #0 — pre-load Rt with garbage to make
-        // sure the stub actually clears it.
-        let (mut state, mut bus) = setup_stream(&[0xEE11, 0x3A10]);
+        // MRC p4, #0, r3, c1, c0, #0 — pre-load Rt with garbage to make
+        // sure the stub actually clears it (coproc=0100).
+        let (mut state, mut bus) = setup_stream(&[0xEE11, 0x3410]);
         state.r[3] = 0xDEAD_BEEF;
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert_eq!(state.r[3], 0);
@@ -1962,11 +2080,11 @@ mod tests {
     }
 
     #[test]
-    fn coproc_vmrs_to_apsr_does_not_corrupt_pc() {
-        // VMRS APSR_nzcv, FPSCR encodes Rt=15. The stub must drop the
-        // write rather than branching the CPU to address 0.
+    fn coproc_mrc_rt15_does_not_corrupt_pc() {
+        // A non-FPU MRC with Rt=15 (coproc=0100) must drop the write rather
+        // than branching the CPU to address 0.
         let pre_apsr = (false, false, false, false);
-        let (mut state, mut bus) = setup_stream(&[0xEEF1, 0xFA10]);
+        let (mut state, mut bus) = setup_stream(&[0xEE11, 0xF410]);
         let pc_before = state.pc;
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert_eq!(state.pc, pc_before + 4, "PC must just fall through");
@@ -1979,8 +2097,8 @@ mod tests {
 
     #[test]
     fn coproc_mrrc_writes_zero_to_both_rts() {
-        // MRRC p11, #1, r2, r4, c5 — Rt=2, Rt2=4.
-        let (mut state, mut bus) = setup_stream(&[0xEC54, 0x2B15]);
+        // MRRC p5, #1, r2, r4, c5 — Rt=2, Rt2=4 (coproc=0101, 64-bit xfer).
+        let (mut state, mut bus) = setup_stream(&[0xEC54, 0x2515]);
         state.r[2] = 0xAAAA_AAAA;
         state.r[4] = 0xBBBB_BBBB;
         execute_one(&mut state, &mut bus, &()).unwrap();
@@ -1991,8 +2109,9 @@ mod tests {
 
     #[test]
     fn coproc_stc_executes_as_nop() {
-        // STC p10, c0, [r1, #16] — must not touch memory or registers.
-        let (mut state, mut bus) = setup_stream(&[0xED81, 0x0A04]);
+        // STC p4, c0, [r1, #16] — must not touch memory or registers
+        // (coproc=0100, non-FPU so it stays a stub).
+        let (mut state, mut bus) = setup_stream(&[0xED81, 0x0404]);
         state.r[1] = BUS_BASE + 0x200;
         let r1_before = state.r[1];
         execute_one(&mut state, &mut bus, &()).unwrap();

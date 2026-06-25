@@ -1,0 +1,428 @@
+//! FPU PoC step F1 — end-to-end VFP (FPv5-SP single-precision) execution on
+//! the full `Rp2350System`.
+//!
+//! These tests hand-assemble small VFP instruction streams into SRAM, park
+//! core0's PC at the start, and step the system. Because the program runs
+//! over the real `SystemBus`, the CPACR enforcement path is exercised exactly
+//! as a Pico 2 firmware would hit it: the firmware itself programs CPACR via
+//! an MMIO `STR` before issuing any VFP instruction.
+//!
+//! Observation is by reading the live S register file / FPSCR off core0 and
+//! reading stored words back out of SRAM — no toolchain dependency, so the
+//! suite is robust in CI (mirrors the hand-encoded system_e2e pattern).
+//!
+//! KNOWN LIMITATIONS (F1): round-to-nearest only; FZ/DN/exception flags and
+//! NaN-payload quieting are not modelled, so VADD is only checked on normal
+//! values. Bit-exact guarantees apply to VMOV/VLDR/VSTR. Double precision
+//! (CP11) is unsupported. Lazy FP stacking is not implemented — an exception
+//! taken mid-FP does not preserve S registers (CONTROL.FPCA is not set).
+
+use essiun_rp2350::system::{CpuCore, Rp2350System};
+
+const CODE_BASE: u32 = 0x2000_0000;
+const STACK_TOP: u32 = 0x2008_0000;
+const DATA_BASE: u32 = 0x2000_4000;
+
+// CPACR (SCB) MMIO address and the CP10/CP11 full-access pattern.
+const CPACR_ADDR: u32 = 0xE000_ED88;
+const CPACR_FULL: u32 = 0x00F0_0000;
+
+// --- Minimal Thumb-2 assembler (halfword pairs, little-endian) ------------
+
+fn push32(out: &mut Vec<u16>, hw1: u16, hw2: u16) {
+    out.push(hw1);
+    out.push(hw2);
+}
+
+/// MOVW Rd, #imm16 (T3).
+fn movw(out: &mut Vec<u16>, rd: u8, imm16: u16) {
+    let imm4 = (imm16 >> 12) & 0xF;
+    let i = (imm16 >> 11) & 1;
+    let imm3 = (imm16 >> 8) & 0x7;
+    let imm8 = imm16 & 0xFF;
+    let hw1 = 0xF240 | (i << 10) | imm4;
+    let hw2 = (imm3 << 12) | ((rd as u16) << 8) | imm8;
+    push32(out, hw1, hw2);
+}
+
+/// MOVT Rd, #imm16 (T1).
+fn movt(out: &mut Vec<u16>, rd: u8, imm16: u16) {
+    let imm4 = (imm16 >> 12) & 0xF;
+    let i = (imm16 >> 11) & 1;
+    let imm3 = (imm16 >> 8) & 0x7;
+    let imm8 = imm16 & 0xFF;
+    let hw1 = 0xF2C0 | (i << 10) | imm4;
+    let hw2 = (imm3 << 12) | ((rd as u16) << 8) | imm8;
+    push32(out, hw1, hw2);
+}
+
+/// Load a full 32-bit constant into Rd via MOVW + MOVT.
+fn load_imm32(out: &mut Vec<u16>, rd: u8, value: u32) {
+    movw(out, rd, (value & 0xFFFF) as u16);
+    movt(out, rd, (value >> 16) as u16);
+}
+
+/// STR Rt, [Rn, #0] (16-bit T1).
+fn str_rt_rn0(out: &mut Vec<u16>, rt: u8, rn: u8) {
+    out.push(0x6000 | ((rn as u16) << 3) | rt as u16);
+}
+
+/// VMOV Sn, Rt (core register -> single FP register).
+fn vmov_sn_rt(out: &mut Vec<u16>, sn: u8, rt: u8) {
+    let vn = (sn >> 1) as u16;
+    let n = (sn & 1) as u16;
+    let hw1 = 0xEE00 | vn;
+    let hw2 = ((rt as u16) << 12) | 0x0A10 | (n << 7);
+    push32(out, hw1, hw2);
+}
+
+/// VMOV Rt, Sn (single FP register -> core register).
+fn vmov_rt_sn(out: &mut Vec<u16>, rt: u8, sn: u8) {
+    let vn = (sn >> 1) as u16;
+    let n = (sn & 1) as u16;
+    let hw1 = 0xEE10 | vn;
+    let hw2 = ((rt as u16) << 12) | 0x0A10 | (n << 7);
+    push32(out, hw1, hw2);
+}
+
+/// VADD.F32 Sd, Sn, Sm.
+fn vadd_f32(out: &mut Vec<u16>, sd: u8, sn: u8, sm: u8) {
+    let (vd, d) = ((sd >> 1) as u16, (sd & 1) as u16);
+    let (vn, n) = ((sn >> 1) as u16, (sn & 1) as u16);
+    let (vm, m) = ((sm >> 1) as u16, (sm & 1) as u16);
+    let hw1 = 0xEE30 | (d << 6) | vn;
+    let hw2 = (vd << 12) | 0x0A00 | (n << 7) | (m << 5) | vm;
+    push32(out, hw1, hw2);
+}
+
+/// VLDR.32 Sd, [Rn, #imm] (imm is a signed byte offset, multiple of 4).
+fn vldr(out: &mut Vec<u16>, sd: u8, rn: u8, imm: i32) {
+    let (vd, d) = ((sd >> 1) as u16, (sd & 1) as u16);
+    let u = if imm >= 0 { 1u16 } else { 0u16 };
+    let imm8 = ((imm.unsigned_abs()) / 4) as u16;
+    let hw1 = 0xED10 | (u << 7) | (d << 6) | rn as u16;
+    let hw2 = (vd << 12) | 0x0A00 | imm8;
+    push32(out, hw1, hw2);
+}
+
+/// VSTR.32 Sd, [Rn, #imm].
+fn vstr(out: &mut Vec<u16>, sd: u8, rn: u8, imm: i32) {
+    let (vd, d) = ((sd >> 1) as u16, (sd & 1) as u16);
+    let u = if imm >= 0 { 1u16 } else { 0u16 };
+    let imm8 = ((imm.unsigned_abs()) / 4) as u16;
+    let hw1 = 0xED00 | (u << 7) | (d << 6) | rn as u16;
+    let hw2 = (vd << 12) | 0x0A00 | imm8;
+    push32(out, hw1, hw2);
+}
+
+/// VMRS Rt, FPSCR.
+fn vmrs(out: &mut Vec<u16>, rt: u8) {
+    push32(out, 0xEEF1, ((rt as u16) << 12) | 0x0A10);
+}
+
+/// VMSR FPSCR, Rt.
+fn vmsr(out: &mut Vec<u16>, rt: u8) {
+    push32(out, 0xEEE1, ((rt as u16) << 12) | 0x0A10);
+}
+
+/// B . (self loop, 16-bit T2) — parks the core after the program.
+fn b_dot(out: &mut Vec<u16>) {
+    out.push(0xE7FE);
+}
+
+/// Emit the firmware CPACR-enable prologue (STR 0x00F00000 -> 0xE000ED88).
+fn enable_cpacr_via_firmware(out: &mut Vec<u16>) {
+    load_imm32(out, 0, CPACR_ADDR);
+    load_imm32(out, 1, CPACR_FULL);
+    str_rt_rn0(out, 1, 0);
+}
+
+// --- Test harness ---------------------------------------------------------
+
+fn halfwords_to_bytes(hws: &[u16]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(hws.len() * 2);
+    for hw in hws {
+        bytes.extend_from_slice(&hw.to_le_bytes());
+    }
+    bytes
+}
+
+/// Load a program into SRAM at `CODE_BASE`, set PC/SP, and return the system.
+fn boot_program(hws: &[u16]) -> Rp2350System {
+    let mut sys = Rp2350System::new();
+    sys.bus.sram_mut().load(CODE_BASE, &halfwords_to_bytes(hws));
+    let CpuCore::Arm(state) = &mut sys.core0 else {
+        unreachable!("core0 is ARM");
+    };
+    state.reg.pc = CODE_BASE;
+    state.reg.sp_main = STACK_TOP;
+    state.reg.lr = 0xFFFF_FFFF;
+    sys
+}
+
+/// Enable CPACR directly (skips the firmware prologue) for tests that focus
+/// on a single VFP instruction's semantics rather than the enable path.
+fn enable_cpacr_direct(sys: &mut Rp2350System) {
+    // SCS offset 0xD88 == CPACR.
+    sys.scs0.write(0xD88, CPACR_FULL);
+}
+
+fn s_reg(sys: &Rp2350System, idx: usize) -> u32 {
+    let CpuCore::Arm(state) = &sys.core0 else {
+        unreachable!()
+    };
+    state.reg.s[idx]
+}
+
+fn gpr(sys: &Rp2350System, idx: u8) -> u32 {
+    let CpuCore::Arm(state) = &sys.core0 else {
+        unreachable!()
+    };
+    state.reg.read_reg(idx)
+}
+
+fn fpscr(sys: &Rp2350System) -> u32 {
+    let CpuCore::Arm(state) = &sys.core0 else {
+        unreachable!()
+    };
+    state.reg.fpscr
+}
+
+/// Step until the PC stops advancing (reached `B .`) or a step limit / halt.
+fn run_until_parked(sys: &mut Rp2350System, max_steps: usize) {
+    let mut last_pc = u32::MAX;
+    let mut same = 0;
+    for _ in 0..max_steps {
+        if !sys.step_one() {
+            return; // halted
+        }
+        let CpuCore::Arm(state) = &sys.core0 else {
+            unreachable!()
+        };
+        let pc = state.reg.pc;
+        if pc == last_pc {
+            same += 1;
+            if same >= 2 {
+                return;
+            }
+        } else {
+            same = 0;
+            last_pc = pc;
+        }
+    }
+}
+
+// --- Tests ----------------------------------------------------------------
+
+#[test]
+fn float_add_end_to_end_with_firmware_cpacr_enable() {
+    // The crisp PoC milestone: c = a + b computed by real VFP instructions,
+    // with the firmware enabling CPACR itself first.
+    //   a = 1.5  (0x3FC0_0000)
+    //   b = 2.25 (0x4010_0000)
+    //   c = 3.75 (0x4070_0000)
+    let a = 1.5f32.to_bits();
+    let b = 2.25f32.to_bits();
+    let c = 3.75f32.to_bits();
+
+    let mut p = Vec::new();
+    enable_cpacr_via_firmware(&mut p);
+    load_imm32(&mut p, 2, a);
+    vmov_sn_rt(&mut p, 0, 2); // S0 = a
+    load_imm32(&mut p, 3, b);
+    vmov_sn_rt(&mut p, 1, 3); // S1 = b
+    vadd_f32(&mut p, 2, 0, 1); // S2 = S0 + S1
+    load_imm32(&mut p, 5, DATA_BASE);
+    vstr(&mut p, 2, 5, 0); // [DATA_BASE] = S2
+    vmov_rt_sn(&mut p, 4, 2); // R4 = S2
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    run_until_parked(&mut sys, 200);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    assert_eq!(s_reg(&sys, 0), a, "S0 holds a");
+    assert_eq!(s_reg(&sys, 1), b, "S1 holds b");
+    assert_eq!(s_reg(&sys, 2), c, "S2 = a + b = 3.75");
+    assert_eq!(gpr(&sys, 4), c, "R4 (VMOV from S2) = 3.75 bits");
+    assert_eq!(
+        sys.bus.sram().read32(DATA_BASE),
+        Some(c),
+        "VSTR wrote 3.75 to memory"
+    );
+}
+
+#[test]
+fn vfp_instruction_halts_when_cpacr_disabled() {
+    // Default CPACR = 0 (FPU disabled). A bare VADD (no enable prologue)
+    // must halt with the NoCoprocessor error rather than silently nop.
+    let mut p = Vec::new();
+    vadd_f32(&mut p, 0, 0, 0);
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    let ran = sys.step_one();
+    assert!(!ran, "VFP with CPACR disabled must halt");
+    assert!(sys.is_halted());
+    let reason = sys.halt_reason().unwrap_or("");
+    assert!(
+        reason.contains("NoCoprocessor"),
+        "halt reason should be NoCoprocessor, got: {reason}"
+    );
+}
+
+#[test]
+fn vfp_runs_after_cpacr_enabled() {
+    // Same VADD, but with CPACR enabled first → it executes successfully.
+    let mut p = Vec::new();
+    vadd_f32(&mut p, 0, 0, 0); // 0.0 + 0.0
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    assert!(sys.step_one(), "VFP must run once CPACR is enabled");
+    assert!(!sys.is_halted());
+    assert_eq!(s_reg(&sys, 0), 0.0f32.to_bits());
+}
+
+#[test]
+fn vmov_roundtrip_is_bit_exact() {
+    // -0.0 and a payload-bearing qNaN must survive GPR -> Sn -> GPR with no
+    // canonicalisation (raw u32 storage, never an f32 round-trip).
+    let neg_zero = 0x8000_0000u32;
+    let qnan_payload = 0x7FC0_0001u32;
+
+    let mut p = Vec::new();
+    load_imm32(&mut p, 0, neg_zero);
+    vmov_sn_rt(&mut p, 4, 0); // S4 = -0.0
+    vmov_rt_sn(&mut p, 1, 4); // R1 = S4
+    load_imm32(&mut p, 2, qnan_payload);
+    vmov_sn_rt(&mut p, 17, 2); // S17 (split-bit > 15) = qNaN
+    vmov_rt_sn(&mut p, 3, 17); // R3 = S17
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    assert_eq!(s_reg(&sys, 4), neg_zero, "S4 keeps -0.0 bit pattern");
+    assert_eq!(gpr(&sys, 1), neg_zero, "R1 = S4 round-trip");
+    assert_eq!(s_reg(&sys, 17), qnan_payload, "S17 keeps qNaN payload");
+    assert_eq!(gpr(&sys, 3), qnan_payload, "R3 = S17 round-trip");
+}
+
+#[test]
+fn vldr_vstr_are_bit_exact_little_endian() {
+    // Place a known word in SRAM, VLDR it into S31 (top of the bank), then
+    // VSTR it elsewhere. Both the register and the stored word must be exact.
+    let value = 0xCAFE_F00Du32;
+    let src = DATA_BASE;
+    let dst = DATA_BASE + 0x40;
+
+    let mut p = Vec::new();
+    load_imm32(&mut p, 0, src);
+    vldr(&mut p, 31, 0, 0); // S31 = [src]
+    load_imm32(&mut p, 1, dst);
+    vstr(&mut p, 31, 1, 0); // [dst] = S31
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    sys.bus.sram_mut().load(src, &value.to_le_bytes());
+    run_until_parked(&mut sys, 100);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    assert_eq!(s_reg(&sys, 31), value, "VLDR loaded exact bits into S31");
+    assert_eq!(
+        sys.bus.sram().read32(dst),
+        Some(value),
+        "VSTR stored exact bits (little-endian)"
+    );
+}
+
+#[test]
+fn vldr_negative_offset() {
+    // Negative immediate offset path: base = src + 8, load [base, #-8].
+    let value = 0x1234_5678u32;
+    let src = DATA_BASE;
+
+    let mut p = Vec::new();
+    load_imm32(&mut p, 0, src + 8);
+    vldr(&mut p, 3, 0, -8); // S3 = [src+8 - 8] = [src]
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    sys.bus.sram_mut().load(src, &value.to_le_bytes());
+    run_until_parked(&mut sys, 100);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    assert_eq!(s_reg(&sys, 3), value);
+}
+
+#[test]
+fn vmrs_vmsr_fpscr_raw_roundtrip() {
+    // FPSCR is raw storage in F1: VMSR writes it, VMRS reads it back exactly.
+    let raw = 0x0030_0000u32; // RMode field bits — round-trips verbatim.
+
+    let mut p = Vec::new();
+    load_imm32(&mut p, 0, raw);
+    vmsr(&mut p, 0); // FPSCR = raw
+    vmrs(&mut p, 1); // R1 = FPSCR
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    assert_eq!(fpscr(&sys), raw, "FPSCR holds the raw VMSR value");
+    assert_eq!(gpr(&sys, 1), raw, "VMRS read FPSCR back exactly");
+}
+
+#[test]
+fn vmov_split_bit_boundary_registers_execute() {
+    // Exercise S16 and S31 at execution time (not just decode) to prove the
+    // split-bit reconstruction routes to the right register slot.
+    let v16 = 0xAAAA_5555u32;
+    let v31 = 0x0F0F_F0F0u32;
+
+    let mut p = Vec::new();
+    load_imm32(&mut p, 0, v16);
+    vmov_sn_rt(&mut p, 16, 0);
+    load_imm32(&mut p, 1, v31);
+    vmov_sn_rt(&mut p, 31, 1);
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    assert_eq!(s_reg(&sys, 16), v16);
+    assert_eq!(s_reg(&sys, 31), v31);
+    // Neighbours must be untouched (no aliasing into S15/S8 etc).
+    assert_eq!(s_reg(&sys, 15), 0);
+    assert_eq!(s_reg(&sys, 8), 0);
+}
+
+#[test]
+fn vmov_to_pc_halts_instead_of_corrupting_pc() {
+    // VMOV R15, S0 has Rt==15 (PC), which is UNPREDICTABLE for VMOV Sn<->Rt.
+    // The emulator must halt rather than write PC (the generic CoprocStub
+    // deliberately avoided PC writes; the VFP path must keep that safety).
+    // CPACR is enabled so we are past coprocessor-access enforcement.
+    let mut p = Vec::new();
+    vmov_rt_sn(&mut p, 15, 0); // VMOV PC, S0  (Rt==15)
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+
+    assert!(
+        sys.is_halted(),
+        "VMOV with Rt==15 must halt, not corrupt PC"
+    );
+}

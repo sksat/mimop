@@ -121,14 +121,15 @@ fn load_thumb_stream(sys: &mut Rp2350System, base: u32, halfwords: &[u16]) {
 
 #[test]
 fn coproc_stub_does_not_halt_system_step() {
-    // Stream: MCR p10,#0,r3,c1,c0,#0  ;  MRC p10,#0,r3,c1,c0,#0  ;  NOP
-    // The point is that step_one() must NOT halt or panic on the coproc
-    // encodings the toolchain emits for FPU enable + VFP touch.
+    // Stream: MCR p4,#0,r3,c1,c0,#0  ;  MRC p4,#0,r3,c1,c0,#0  ;  NOP
+    // CP4 (GPIOC) is still a silent stub — step_one() must NOT halt or panic
+    // on the non-FPU coproc space. (CP10/CP11 are now real VFP instructions
+    // gated by CPACR; see tests/vfp_e2e.rs.)
     let mut sys = Rp2350System::new();
     load_thumb_stream(
         &mut sys,
         0x2000_0000,
-        &[0xEE01, 0x3A10, 0xEE11, 0x3A10, 0xBF00],
+        &[0xEE01, 0x3410, 0xEE11, 0x3410, 0xBF00],
     );
     let essiun_rp2350::system::CpuCore::Arm(state) = &mut sys.core0 else {
         unreachable!()

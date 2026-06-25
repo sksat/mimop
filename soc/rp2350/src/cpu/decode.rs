@@ -650,6 +650,49 @@ pub enum DecodedInsn {
         rt2: Option<u8>,
     },
 
+    // --- FPv5-SP single-precision VFP subset (FPU PoC step F1) ---
+    //
+    // Only the CP10 (single-precision) encodings the PoC needs are lifted
+    // out of the generic `CoprocStub`. CP11 (double-precision) variants of
+    // the same shapes decode as `Undefined` (FPv5-SP is single-only);
+    // anything else in the coproc space stays `CoprocStub` (see
+    // `decode_vfp`). Every VFP instruction is gated on `CPACR.CP10/CP11`
+    // at execution time.
+    /// VMOV between an ARM core register and a single-precision register.
+    /// `to_arm == true`: `Rt <- Sn`; `false`: `Sn <- Rt`. Bit-exact copy.
+    VmovSingleReg {
+        to_arm: bool,
+        sn: u8,
+        rt: u8,
+    },
+    /// VLDR.32 Sd, [Rn, #+/-imm8*4] (Rn==15 → PC-relative literal).
+    Vldr {
+        sd: u8,
+        rn: u8,
+        imm: i32,
+    },
+    /// VSTR.32 Sd, [Rn, #+/-imm8*4].
+    Vstr {
+        sd: u8,
+        rn: u8,
+        imm: i32,
+    },
+    /// VADD.F32 Sd, Sn, Sm (single-precision add).
+    VaddF32 {
+        sd: u8,
+        sn: u8,
+        sm: u8,
+    },
+    /// VMRS Rt, FPSCR (raw 32-bit read of FPSCR into a core register).
+    /// `rt == 15` is the `VMRS APSR_nzcv, FPSCR` form, deferred to F3.
+    Vmrs {
+        rt: u8,
+    },
+    /// VMSR FPSCR, Rt (raw 32-bit write of a core register into FPSCR).
+    Vmsr {
+        rt: u8,
+    },
+
     /// Undefined / not yet decoded instruction.
     Undefined {
         halfword: u16,
@@ -773,6 +816,12 @@ pub enum InsnKind {
     LoadStoreLiteral,
     PreloadHint,
     CoprocStub,
+    VmovSingleReg,
+    Vldr,
+    Vstr,
+    VaddF32,
+    Vmrs,
+    Vmsr,
     Undefined,
 }
 
@@ -890,6 +939,12 @@ impl DecodedInsn {
             DecodedInsn::LoadStoreLiteral { .. } => InsnKind::LoadStoreLiteral,
             DecodedInsn::PreloadHint => InsnKind::PreloadHint,
             DecodedInsn::CoprocStub { .. } => InsnKind::CoprocStub,
+            DecodedInsn::VmovSingleReg { .. } => InsnKind::VmovSingleReg,
+            DecodedInsn::Vldr { .. } => InsnKind::Vldr,
+            DecodedInsn::Vstr { .. } => InsnKind::Vstr,
+            DecodedInsn::VaddF32 { .. } => InsnKind::VaddF32,
+            DecodedInsn::Vmrs { .. } => InsnKind::Vmrs,
+            DecodedInsn::Vmsr { .. } => InsnKind::Vmsr,
             DecodedInsn::Undefined { .. } => InsnKind::Undefined,
         }
     }
@@ -987,7 +1042,13 @@ impl DecodedInsn {
             | DecodedInsn::LoadStoreReg { .. }
             | DecodedInsn::LoadStoreLiteral { .. }
             | DecodedInsn::PreloadHint
-            | DecodedInsn::CoprocStub { .. } => 4,
+            | DecodedInsn::CoprocStub { .. }
+            | DecodedInsn::VmovSingleReg { .. }
+            | DecodedInsn::Vldr { .. }
+            | DecodedInsn::Vstr { .. }
+            | DecodedInsn::VaddF32 { .. }
+            | DecodedInsn::Vmrs { .. }
+            | DecodedInsn::Vmsr { .. } => 4,
             _ => 2,
         }
     }
@@ -1153,10 +1214,142 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
     // /ISB live in 0xF3xx; data-processing modified-imm in 0xF0xx; etc.),
     // so anything left in this bucket is genuinely a coproc-family op.
     if (hw1 & 0xEC00) == 0xEC00 {
+        // CP10/CP11 (single/double FPU) are split out to the VFP decoder
+        // (FPU PoC step F1). The coprocessor number lives in hw2[11:8] for
+        // every encoding in this space. Anything the VFP decoder does not
+        // recognise (64-bit transfers, VLDM/VSTM, CP0/1/4 DCP/RCP/GPIOC,
+        // unimplemented data-proc) falls back to the generic stub so the
+        // pre-F1 behaviour is preserved bit-for-bit.
+        let coproc = (hw2 >> 8) & 0xF;
+        if (coproc == 0b1010 || coproc == 0b1011)
+            && let Some(insn) = decode_vfp(hw1, hw2)
+        {
+            return insn;
+        }
         return decode_coproc_stub(hw1, hw2);
     }
 
     DecodedInsn::Undefined { halfword: hw1 }
+}
+
+/// Decode the FPv5-SP single-precision VFP subset implemented in FPU PoC
+/// step F1 (VMOV Rt<->Sn, VLDR/VSTR.32, VADD.F32, VMRS/VMSR FPSCR).
+///
+/// Returns `Some(insn)` only for the recognised encodings; `None` makes the
+/// caller fall back to [`decode_coproc_stub`] (64-bit transfers, VLDM/VSTM,
+/// unimplemented data-processing ops). Double-precision (CP11) variants of a
+/// recognised single shape decode as `Undefined` — FPv5-SP has no D-pipe.
+///
+/// Single-precision register numbers use the ARM ARM split-bit layout, so
+/// S16-S31 are reconstructed from the high D/N/M bit + the 4-bit V field
+/// (`Sx = (V << 1) | bit`). A naive contiguous extraction would alias the
+/// upper half of the bank.
+fn decode_vfp(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
+    let coproc = (hw2 >> 8) & 0xF;
+    let double = coproc == 0b1011;
+
+    // --- VLDR/VSTR.32 (LDC/STC-to-CP10 single-register offset form) ---
+    // hw1: 1110 110P UDWL Rn — require P=1 (hw1[8]) and W=0 (hw1[5]) so the
+    // offset form is matched while VLDM/VSTM (W=1) and the 64-bit transfer
+    // (P=0) fall through to the stub.
+    if (hw1 & 0x0E00) == 0x0C00 && (hw1 & 0x0100) != 0 && (hw1 & 0x0020) == 0 {
+        if double {
+            return Some(DecodedInsn::Undefined { halfword: hw1 });
+        }
+        let l = (hw1 >> 4) & 1;
+        let u = (hw1 >> 7) & 1;
+        let d = ((hw1 >> 6) & 1) as u8;
+        let vd = ((hw2 >> 12) & 0xF) as u8;
+        let sd = (vd << 1) | d;
+        let rn = (hw1 & 0xF) as u8;
+        let imm8 = (hw2 & 0xFF) as i32;
+        let imm = if u == 1 { imm8 * 4 } else { -(imm8 * 4) };
+        return Some(if l == 1 {
+            DecodedInsn::Vldr { sd, rn, imm }
+        } else {
+            DecodedInsn::Vstr { sd, rn, imm }
+        });
+    }
+
+    // --- Single-register transfer / data-processing (top byte 0xEE/0xFE) ---
+    // hw1[11:8] == 1110 for both 0xEE and 0xFE prefixes.
+    if (hw1 & 0x0F00) == 0x0E00 {
+        let is_transfer = (hw2 & 0x0010) != 0; // hw2[4]
+        if is_transfer {
+            let bits_23_21 = (hw1 >> 5) & 0x7;
+            let l = (hw1 >> 4) & 1;
+            let rt = ((hw2 >> 12) & 0xF) as u8;
+
+            // VMOV Sn <-> Rt: opc1 (bits[23:21]) == 000.
+            if bits_23_21 == 0b000 {
+                if double {
+                    return Some(DecodedInsn::Undefined { halfword: hw1 });
+                }
+                let vn = (hw1 & 0xF) as u8;
+                let n = ((hw2 >> 7) & 1) as u8;
+                let sn = (vn << 1) | n;
+                return Some(DecodedInsn::VmovSingleReg {
+                    to_arm: l == 1,
+                    sn,
+                    rt,
+                });
+            }
+
+            // VMRS (L=1) / VMSR (L=0) FPSCR: bits[23:21]==111, reg(hw1[3:0])==0001.
+            // VMRS/VMSR are defined only for coproc==1010 (single); the caller
+            // routes both CP10 and CP11 here, so a CP11 (double) encoding of
+            // this shape is UNDEFINED — reject it, mirroring the VMOV/VADD
+            // double→Undefined rule rather than decoding it as VMRS/VMSR.
+            if bits_23_21 == 0b111 && (hw1 & 0xF) == 0b0001 {
+                if double {
+                    return Some(DecodedInsn::Undefined { halfword: hw1 });
+                }
+                return Some(if l == 1 {
+                    DecodedInsn::Vmrs { rt }
+                } else {
+                    DecodedInsn::Vmsr { rt }
+                });
+            }
+
+            // Other system-register transfers (FPSID/FPEXC/...) stay stub.
+            return None;
+        }
+
+        // Data-processing: VADD.F32. The opcode select bits are 23/21/20
+        // (= hw1[7]/[5]/[4]) plus hw2[6]; bit22 (= hw1[6]) is the Vd high
+        // bit (D), NOT part of the opcode, so it must be masked out before
+        // comparing — otherwise VADD with a high destination (D=1) is
+        // missed. VADD: {23,21,20}=011, hw2[6]=0 (1 selects VSUB).
+        let op6 = (hw2 >> 6) & 1;
+        if (hw1 & 0x00B0) == 0x0030 && op6 == 0 {
+            if double {
+                return Some(DecodedInsn::Undefined { halfword: hw1 });
+            }
+            let d = ((hw1 >> 6) & 1) as u8;
+            let n = ((hw2 >> 7) & 1) as u8;
+            let m = ((hw2 >> 5) & 1) as u8;
+            let vd = ((hw2 >> 12) & 0xF) as u8;
+            let vn = (hw1 & 0xF) as u8;
+            let vm = (hw2 & 0xF) as u8;
+            let sd = (vd << 1) | d;
+            let sn = (vn << 1) | n;
+            let sm = (vm << 1) | m;
+            return Some(DecodedInsn::VaddF32 { sd, sn, sm });
+        }
+
+        // Other VFP data-processing ops (VMUL/VSUB/VDIV/...) are not yet
+        // implemented and fall through to the generic CoprocStub (returning
+        // None here). NOTE: this means a not-yet-implemented single-precision
+        // VFP op currently *silently no-ops* (MRC-form reads write 0) AND
+        // bypasses the CPACR enforcement that the recognised F1 ops get —
+        // because enforcement lives on the decoded Vfp* execute arms, not the
+        // stub. This is the deliberate F1 behaviour (it also keeps the 64-bit
+        // VMOV / VLDM-VSTM forms stubbed, see the decode tests); F2+ replaces
+        // each op with a real Vfp* variant that is then CPACR-enforced.
+        return None;
+    }
+
+    None
 }
 
 /// Decode the writeback shape of a coprocessor-space instruction.
@@ -3049,48 +3242,45 @@ mod tests {
     }
 
     #[test]
-    fn coproc_mcr_p10_is_side_effect_stub() {
-        // MCR p10, #7, r1, c1, c0, #0 → ARMv7-M ARM A8.6.92
-        // hw1: 1110_1110_0000_0001 = 0xEE01 (op1=0, CRn=1)
-        // hw2: 0001_1010_0001_0000 = 0x1A10 (Rt=1, coproc=10, op2=0)
+    fn coproc_cp10_vmov_to_fp_decodes_as_vmov_single_reg() {
+        // CP10 single-register transfer, op=0 (Rt -> Sn). FPU PoC step F1
+        // lifts this out of the generic stub.
+        // hw1: 1110_1110_0000_0001 = 0xEE01 (Vn=1, op=0)
+        // hw2: 0001_1010_0001_0000 = 0x1A10 (Rt=1, coproc=10, N=0 → Sn=2)
         let insn = decode_t32(0xEE01, 0x1A10);
         assert_eq!(
             insn,
-            DecodedInsn::CoprocStub {
-                rt: None,
-                rt2: None,
+            DecodedInsn::VmovSingleReg {
+                to_arm: false,
+                sn: 2,
+                rt: 1,
             }
         );
-        assert_eq!(insn.kind(), InsnKind::CoprocStub);
+        assert_eq!(insn.kind(), InsnKind::VmovSingleReg);
     }
 
     #[test]
-    fn coproc_mrc_p10_writes_rt_zero_stub() {
-        // MRC p10, #7, r3, c1, c0, #0 (L bit at hw1[4] = 1)
-        // hw1: 1110_1110_0001_0001 = 0xEE11
-        // hw2: 0011_1010_0001_0000 = 0x3A10 (Rt=3)
+    fn coproc_cp10_vmov_from_fp_decodes_as_vmov_single_reg() {
+        // CP10 single-register transfer, op=1 (Sn -> Rt; L bit at hw1[4]=1).
+        // hw1: 1110_1110_0001_0001 = 0xEE11 (Vn=1)
+        // hw2: 0011_1010_0001_0000 = 0x3A10 (Rt=3, N=0 → Sn=2)
         let insn = decode_t32(0xEE11, 0x3A10);
         assert_eq!(
             insn,
-            DecodedInsn::CoprocStub {
-                rt: Some(3),
-                rt2: None,
+            DecodedInsn::VmovSingleReg {
+                to_arm: true,
+                sn: 2,
+                rt: 3,
             }
         );
     }
 
     #[test]
-    fn coproc_vmrs_apsr_decodes_as_rt15_stub() {
-        // VMRS APSR_nzcv, FPSCR encodes Rt=15.
+    fn coproc_vmrs_apsr_decodes_as_vmrs_rt15() {
+        // VMRS APSR_nzcv, FPSCR encodes Rt=15 (executed form deferred to F3).
         // 1110_1110_1111_0001 | 1111_1010_0001_0000 = 0xEEF1 0xFA10
         let insn = decode_t32(0xEEF1, 0xFA10);
-        assert_eq!(
-            insn,
-            DecodedInsn::CoprocStub {
-                rt: Some(15),
-                rt2: None,
-            }
-        );
+        assert_eq!(insn, DecodedInsn::Vmrs { rt: 15 });
     }
 
     #[test]
@@ -3124,37 +3314,43 @@ mod tests {
     }
 
     #[test]
-    fn coproc_stc_decodes_as_side_effect() {
-        // STC p10, c0, [r1, #16] → hw1=`1110_1101_1000_0001`=0xED81
-        // hw2=`0000_1010_0000_0100`=0x0A04
+    fn coproc_cp10_stc_form_decodes_as_vstr() {
+        // The STC-to-CP10 single-register offset encoding *is* VSTR.32.
+        // STC p10, c0, [r1, #16] → VSTR.32 S0, [R1, #16].
+        // hw1=`1110_1101_1000_0001`=0xED81 (P=1,U=1,D=0,W=0,L=0,Rn=1)
+        // hw2=`0000_1010_0000_0100`=0x0A04 (Vd=0, coproc=10, imm8=4 → +16)
         let insn = decode_t32(0xED81, 0x0A04);
         assert_eq!(
             insn,
-            DecodedInsn::CoprocStub {
-                rt: None,
-                rt2: None,
+            DecodedInsn::Vstr {
+                sd: 0,
+                rn: 1,
+                imm: 16,
             }
         );
     }
 
     #[test]
-    fn coproc_fpu_top_byte_0xfe_decodes_as_stub() {
+    fn coproc_cp10_vadd_decodes_as_vadd_f32() {
         // VFP single-prec data-processing VADD.F32 S0,S0,S0
         // 1110_1110_0011_0000 0000_1010_0000_0000 = 0xEE30 0x0A00
-        // hw2[4]=0 → no Rt write.
+        // hw2[4]=0 → data-processing form.
         let insn = decode_t32(0xEE30, 0x0A00);
         assert_eq!(
             insn,
-            DecodedInsn::CoprocStub {
-                rt: None,
-                rt2: None,
+            DecodedInsn::VaddF32 {
+                sd: 0,
+                sn: 0,
+                sm: 0,
             }
         );
     }
 
     #[test]
-    fn coproc_64bit_vmov_from_fpu_writes_both_rts() {
-        // VMOV Rt,Rt2,Dm → MRRC-shape with coproc=11.
+    fn coproc_64bit_vmov_from_fpu_still_stubbed() {
+        // VMOV Rt,Rt2,Dm → MRRC-shape with coproc=11 (64-bit transfer, P=0).
+        // The VFP decoder must NOT claim this — it stays a CoprocStub so the
+        // pre-F1 register-writeback behaviour is preserved.
         // hw1=`1110_1100_0101_0010`=0xEC52 (Rt2=2), hw2=`0001_1011_0001_0011`=0x1B13 (Rt=1, Dm)
         let insn = decode_t32(0xEC52, 0x1B13);
         assert_eq!(
@@ -3164,5 +3360,168 @@ mod tests {
                 rt2: Some(2),
             }
         );
+    }
+
+    #[test]
+    fn coproc_cp0_mrc_still_stubbed() {
+        // CP0 (DCP) MRC must stay a stub: only CP10/CP11 are diverted to VFP.
+        // hw1: 1110_1110_0001_0001 = 0xEE11, hw2: 0011_0000_0001_0000 = 0x3010
+        // (coproc=0, L=1 → writes Rt=3).
+        let insn = decode_t32(0xEE11, 0x3010);
+        assert_eq!(
+            insn,
+            DecodedInsn::CoprocStub {
+                rt: Some(3),
+                rt2: None,
+            }
+        );
+    }
+
+    // ----- VFP single-precision split-bit register-number boundaries ------
+    //
+    // S0/S15/S16/S31 exercise the V-field + high-bit reconstruction; a naive
+    // contiguous extraction aliases S16-S31. VMOV Sn<->Rt is the cleanest
+    // probe because Sn is built from Vn (hw1[3:0]) + N (hw2[7]).
+
+    #[test]
+    fn vfp_vmov_register_split_bits_s0() {
+        // S0: Vn=0, N=0. VMOV S0, R0.
+        // hw1=0xEE00, hw2: Rt=0, coproc=1010, N=0, bit4=1 → 0x0A10.
+        let insn = decode_t32(0xEE00, 0x0A10);
+        assert_eq!(
+            insn,
+            DecodedInsn::VmovSingleReg {
+                to_arm: false,
+                sn: 0,
+                rt: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn vfp_vmov_register_split_bits_s15() {
+        // S15: Vn=7 (hw1[3:0]), N=1 (hw2[7]). Sn = (7<<1)|1 = 15.
+        // hw1=0xEE07, hw2: Rt=5, coproc=1010, N=1, bit4=1 → 0x5A90.
+        let insn = decode_t32(0xEE07, 0x5A90);
+        assert_eq!(
+            insn,
+            DecodedInsn::VmovSingleReg {
+                to_arm: false,
+                sn: 15,
+                rt: 5,
+            }
+        );
+    }
+
+    #[test]
+    fn vfp_vmov_register_split_bits_s16() {
+        // S16: Vn=8, N=0. Sn = (8<<1)|0 = 16 (first register that needs the
+        // high-bit path; a contiguous 5-bit extraction would yield 8).
+        // hw1=0xEE08, hw2: Rt=6, coproc=1010, N=0, bit4=1 → 0x6A10.
+        let insn = decode_t32(0xEE08, 0x6A10);
+        assert_eq!(
+            insn,
+            DecodedInsn::VmovSingleReg {
+                to_arm: false,
+                sn: 16,
+                rt: 6,
+            }
+        );
+    }
+
+    #[test]
+    fn vfp_vmov_register_split_bits_s31() {
+        // S31: Vn=15, N=1. Sn = (15<<1)|1 = 31.
+        // hw1=0xEE0F, hw2: Rt=7, coproc=1010, N=1, bit4=1 → 0x7A90.
+        let insn = decode_t32(0xEE0F, 0x7A90);
+        assert_eq!(
+            insn,
+            DecodedInsn::VmovSingleReg {
+                to_arm: false,
+                sn: 31,
+                rt: 7,
+            }
+        );
+    }
+
+    #[test]
+    fn vfp_vadd_split_bits_high_registers() {
+        // VADD.F32 S31, S30, S29 — exercises Sd/Sn/Sm high-bit assembly all
+        // at once. Sd=(Vd<<1)|D, Sn=(Vn<<1)|N, Sm=(Vm<<1)|M.
+        //   Sd=31 → Vd=15, D=1
+        //   Sn=30 → Vn=15, N=0
+        //   Sm=29 → Vm=14, M=1
+        // hw1: 1110_1110_0(D=1)11_(Vn=1111) = 1110_1110_0111_1111 = 0xEE7F
+        // hw2: (Vd=1111)(coproc=1010)(N=0)(0)(M=1)(0)(Vm=1110)
+        //      = 1111_1010_0010_1110 = 0xFA2E
+        let insn = decode_t32(0xEE7F, 0xFA2E);
+        assert_eq!(
+            insn,
+            DecodedInsn::VaddF32 {
+                sd: 31,
+                sn: 30,
+                sm: 29,
+            }
+        );
+    }
+
+    #[test]
+    fn vfp_vldr_positive_and_pc_relative() {
+        // VLDR.32 S2, [R3, #20]: P=1,U=1,D=0,W=0,L=1,Rn=3; Vd=1, imm8=5.
+        // hw1: 1110_1101_1001_0011 = 0xED93
+        // hw2: 0001_1010_0000_0101 = 0x1A05
+        let insn = decode_t32(0xED93, 0x1A05);
+        assert_eq!(
+            insn,
+            DecodedInsn::Vldr {
+                sd: 2,
+                rn: 3,
+                imm: 20,
+            }
+        );
+
+        // VLDR.32 S0, [PC, #-8]: Rn=15, U=0, imm8=2 → -8.
+        // hw1: 1110_1101_0001_1111 = 0xED1F (P=1,U=0,D=0,W=0,L=1,Rn=15)
+        // hw2: 0000_1010_0000_0010 = 0x0A02
+        let lit = decode_t32(0xED1F, 0x0A02);
+        assert_eq!(
+            lit,
+            DecodedInsn::Vldr {
+                sd: 0,
+                rn: 15,
+                imm: -8,
+            }
+        );
+    }
+
+    #[test]
+    fn vfp_vmsr_decodes() {
+        // VMSR FPSCR, R4: L=0, reg=0001. hw1=0xEEE1, hw2: Rt=4, 0xA10 → 0x4A10.
+        let insn = decode_t32(0xEEE1, 0x4A10);
+        assert_eq!(insn, DecodedInsn::Vmsr { rt: 4 });
+    }
+
+    #[test]
+    fn vfp_double_precision_is_undefined() {
+        // VADD.F64 (coproc=1011) is not supported by FPv5-SP → Undefined.
+        // hw1=0xEE30, hw2 coproc=1011 → 0x0B00.
+        assert_eq!(
+            decode_t32(0xEE30, 0x0B00),
+            DecodedInsn::Undefined { halfword: 0xEE30 }
+        );
+        // VLDR.64 (coproc=1011) likewise.
+        assert_eq!(
+            decode_t32(0xED93, 0x1B05),
+            DecodedInsn::Undefined { halfword: 0xED93 }
+        );
+        // VMRS-shaped encoding with coproc=1011 (double) is UNDEFINED — only
+        // coproc=1010 is the real VMRS. hw1=0xEEF1 (L=1, reg=0001),
+        // hw2=0x0B10 (Rt=0, coproc=1011, bit4=1). Must NOT decode as Vmrs.
+        assert_eq!(
+            decode_t32(0xEEF1, 0x0B10),
+            DecodedInsn::Undefined { halfword: 0xEEF1 }
+        );
+        // Sanity: the single-precision form (coproc=1010) still decodes Vmrs.
+        assert_eq!(decode_t32(0xEEF1, 0x0A10), DecodedInsn::Vmrs { rt: 0 });
     }
 }
