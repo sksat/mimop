@@ -350,7 +350,8 @@ impl<const N: usize> DmaControllerN<N> {
     }
 
     /// Returns true if any DMA interrupt enable or force bits are set.
-    /// When false, both INTS0 and INTS1 are guaranteed to be 0.
+    /// When false, all four masked-status aggregators (INTS0/INTS1 plus the
+    /// RP2350-only INTS2/INTS3) are guaranteed to be 0.
     #[inline]
     pub fn has_irq_enabled(&self) -> bool {
         self.irq_any_enabled

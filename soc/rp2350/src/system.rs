@@ -326,6 +326,7 @@ impl Rp2350System {
         }
         self.settle_timer_irqs();
         self.settle_sio_fifo_irqs();
+        self.settle_dma_irqs();
 
         // Arbitrate pending IRQs after peripherals settle.
         self.check_pending_irqs(0);
@@ -599,6 +600,51 @@ impl Rp2350System {
                 self.nvic1.set_pending(SIO_IRQ_FIFO);
             } else {
                 self.nvic1.clear_pending(SIO_IRQ_FIFO);
+            }
+        }
+    }
+
+    /// Sync the four DMA IRQ lines to the per-core NVIC.
+    ///
+    /// RP2350 routes DMA_IRQ_0..3 to NVIC IRQ 10/11/12/13 respectively.
+    /// (IRQ 2 and 3 are RP2350-only; the RP2040 build only wires 0 and 1.)
+    /// Each line is level-asserted while its masked status
+    /// `INTS = (INTR | INTF) & INTE` is non-zero.
+    ///
+    /// Routing is **set-only**: DMA `INTR` is a latching status register that
+    /// firmware clears via a W1C write to `INTR`. We therefore never
+    /// `clear_pending` here — dropping the NVIC pending bit would race the
+    /// firmware's own acknowledge sequence (this matches RP2040's
+    /// `settle_dma_irqs`, the canonical pattern for this same DMA IP).
+    ///
+    /// The DMA IRQ lines are shared by both cores; per-core delivery is
+    /// gated by each core's own NVIC enable. While a handler is in flight
+    /// (IABR active) we leave that core's line alone, exactly like the
+    /// timer / SIO settle paths.
+    ///
+    /// `has_irq_enabled()` short-circuits the common case (no DMA interrupt
+    /// armed) so this stays near-zero-cost on the `step_one` hot path.
+    fn settle_dma_irqs(&mut self) {
+        if !self.dma.has_irq_enabled() {
+            return;
+        }
+        let core1_running = self.core1_running;
+        // (DMA_IRQ index → NVIC IRQ number, masked status).
+        let lines = [
+            (10u8, self.dma.ints0()),
+            (11u8, self.dma.ints1()),
+            (12u8, self.dma.ints2()),
+            (13u8, self.dma.ints3()),
+        ];
+        for (irq, ints) in lines {
+            if ints == 0 {
+                continue;
+            }
+            if !self.nvic0.is_active(irq) {
+                self.nvic0.set_pending(irq);
+            }
+            if core1_running && !self.nvic1.is_active(irq) {
+                self.nvic1.set_pending(irq);
             }
         }
     }
@@ -1610,6 +1656,140 @@ mod tests {
         // INTS2 = 0x1000. INTS3 = (0 | 0x4000) & 0xC000 = 0x4000.
         assert_eq!(sb.read32(&(), 0x5000_042C).unwrap(), 0x1000, "INTS2");
         assert_eq!(sb.read32(&(), 0x5000_043C).unwrap(), 0x4000, "INTS3");
+    }
+
+    /// Phase R-4 PoC step 6: `settle_dma_irqs` wires the four DMA IRQ lines
+    /// to per-core NVIC IRQs 10/11/12/13. Force each line independently
+    /// (INTE | INTF on a distinct channel bit) and confirm the matching
+    /// NVIC IRQ — and only that one — goes pending after the settle pass.
+    #[test]
+    fn dma_irq_0_to_3_each_pend_their_nvic_line() {
+        // (INTE offset, INTF offset, channel bit, expected NVIC IRQ).
+        let cases: &[(u32, u32, u32, u8)] = &[
+            (0x404, 0x408, 1 << 0, 10),  // DMA_IRQ_0
+            (0x414, 0x418, 1 << 3, 11),  // DMA_IRQ_1
+            (0x424, 0x428, 1 << 12, 12), // DMA_IRQ_2 (RP2350-only)
+            (0x434, 0x438, 1 << 14, 13), // DMA_IRQ_3 (RP2350-only)
+        ];
+        for &(inte, intf, bit, irq) in cases {
+            let mut sys = Rp2350System::new();
+            // INTE arms the line; INTF forces the channel bit so INTS != 0
+            // without needing a real transfer to latch INTR.
+            sys.dma.write_reg(inte, bit, WriteKind::Normal);
+            sys.dma.write_reg(intf, bit, WriteKind::Normal);
+
+            sys.settle_dma_irqs();
+
+            assert!(
+                sys.nvic0.is_pending(irq),
+                "DMA line for NVIC IRQ {irq} must be pending after settle"
+            );
+            // No other DMA line should have been raised.
+            for &(_, _, _, other) in cases {
+                if other != irq {
+                    assert!(
+                        !sys.nvic0.is_pending(other),
+                        "IRQ {other} must stay clear when only IRQ {irq} fired"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A line that is forced (INTF) but **not enabled** (INTE = 0) yields
+    /// INTS = (INTR | INTF) & INTE = 0, so it must not pend the NVIC.
+    /// Likewise a fully idle controller (`has_irq_enabled` false) is a
+    /// no-op — the short-circuit guard keeps the hot path cheap.
+    #[test]
+    fn dma_irq_unenabled_line_does_not_pend() {
+        // INTF set, INTE clear → masked status is zero.
+        let mut sys = Rp2350System::new();
+        sys.dma.write_reg(0x408, 1 << 0, WriteKind::Normal); // INTF0 only
+        sys.settle_dma_irqs();
+        assert!(
+            !sys.nvic0.is_pending(10),
+            "INTE=0 line must not reach the NVIC even with INTF set"
+        );
+
+        // Completely idle controller: nothing armed anywhere.
+        let mut idle = Rp2350System::new();
+        assert!(!idle.dma.has_irq_enabled());
+        idle.settle_dma_irqs();
+        for irq in 10..=13u8 {
+            assert!(
+                !idle.nvic0.is_pending(irq),
+                "idle DMA must not pend IRQ {irq}"
+            );
+        }
+    }
+
+    /// `is_active` guard (edge-vs-level): while a DMA handler is in flight
+    /// (the NVIC IABR active bit is set) the settle pass must not re-assert
+    /// the pending bit for that same line.
+    #[test]
+    fn dma_irq_active_line_is_not_re_set() {
+        let mut sys = Rp2350System::new();
+        sys.dma.write_reg(0x404, 1 << 0, WriteKind::Normal); // INTE0
+        sys.dma.write_reg(0x408, 1 << 0, WriteKind::Normal); // INTF0 → INTS0 != 0
+
+        // Simulate "handler running": IRQ10 is active, pending already taken.
+        sys.nvic0.set_active(10);
+        assert!(!sys.nvic0.is_pending(10));
+
+        sys.settle_dma_irqs();
+
+        assert!(
+            !sys.nvic0.is_pending(10),
+            "active line must not be re-pended while its handler runs"
+        );
+    }
+
+    /// Dual-core: when core1 is running, a shared DMA line pends on *both*
+    /// per-core NVICs (delivery is then gated by each core's own enable).
+    /// Before core1 launches, only core0's NVIC is touched.
+    #[test]
+    fn dma_irq_pends_both_cores_when_core1_running() {
+        // Single-core: core1 NVIC must stay untouched.
+        let mut sys = Rp2350System::new();
+        sys.dma.write_reg(0x404, 1 << 0, WriteKind::Normal); // INTE0
+        sys.dma.write_reg(0x408, 1 << 0, WriteKind::Normal); // INTF0
+        sys.settle_dma_irqs();
+        assert!(sys.nvic0.is_pending(10), "core0 must pend");
+        assert!(
+            !sys.nvic1.is_pending(10),
+            "core1 NVIC must not be touched while dormant"
+        );
+
+        // Dual-core: launch core1, then the same line pends on both NVICs.
+        let mut dual = Rp2350System::new();
+        dual.launch_core1(0x2000_0000, 0x2008_0000, 0x2000_2000);
+        assert!(dual.core1_running);
+        dual.dma.write_reg(0x404, 1 << 0, WriteKind::Normal);
+        dual.dma.write_reg(0x408, 1 << 0, WriteKind::Normal);
+        dual.settle_dma_irqs();
+        assert!(dual.nvic0.is_pending(10), "core0 must pend (dual)");
+        assert!(dual.nvic1.is_pending(10), "core1 must pend when running");
+    }
+
+    /// End-to-end through `step_one`: arm a DMA line, run one system step,
+    /// and confirm the post-step settle pass raised the NVIC pending bit.
+    /// Proves the wiring is reachable from the real execution loop, not
+    /// just by calling `settle_dma_irqs` directly.
+    #[test]
+    fn dma_irq_pends_via_step_one() {
+        let mut sys = Rp2350System::new();
+        // `B .` self-loop keeps PC stable; we only care about the settle pass.
+        install_b_dot_loop_and_handler(&mut sys);
+        // Arm DMA_IRQ_0 (NVIC IRQ 10) via INTE0 | INTF0 on channel 0.
+        sys.dma.write_reg(0x404, 1 << 0, WriteKind::Normal);
+        sys.dma.write_reg(0x408, 1 << 0, WriteKind::Normal);
+
+        assert!(!sys.nvic0.is_pending(10), "precondition: not yet pending");
+        assert!(sys.step_one(), "step halted: {:?}", sys.halt_reason());
+        assert!(
+            sys.nvic0.is_pending(10),
+            "step_one must run settle_dma_irqs and pend NVIC IRQ 10"
+        );
     }
 
     /// `decode_mmio` must classify any address in the DMA window
