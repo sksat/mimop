@@ -185,6 +185,39 @@ fn vcmp_zero_f32(out: &mut Vec<u16>, sd: u8) {
     vcmp_common(out, 0x5, 0, sd, 0);
 }
 
+/// Common encoder for VCVT integer↔float (two-register "other" group).
+/// `opc2_low` is hw1[3:0] (0x8 = to-float, 0xC = to-uint, 0xD = to-sint) and
+/// `op` is hw2[7] (to-float: 1 = signed source / 0 = unsigned; to-integer:
+/// 1 = round-toward-zero (the only form decoded)). Encodings cross-checked
+/// against arm-none-eabi-as: e.g. `vcvt.s32.f32 s0,s0` = EEBD 0AC0.
+fn vcvt_common(out: &mut Vec<u16>, opc2_low: u16, op: u16, sd: u8, sm: u8) {
+    let (vd, d) = ((sd >> 1) as u16, (sd & 1) as u16);
+    let (vm, m) = ((sm >> 1) as u16, (sm & 1) as u16);
+    let hw1 = 0xEEB0 | (d << 6) | opc2_low;
+    let hw2 = (vd << 12) | 0x0A40 | (op << 7) | (m << 5) | vm;
+    push32(out, hw1, hw2);
+}
+
+/// VCVT.S32.F32 Sd, Sm (float → signed int, round-toward-zero).
+fn vcvt_s32_f32(out: &mut Vec<u16>, sd: u8, sm: u8) {
+    vcvt_common(out, 0xD, 1, sd, sm);
+}
+
+/// VCVT.U32.F32 Sd, Sm (float → unsigned int, round-toward-zero).
+fn vcvt_u32_f32(out: &mut Vec<u16>, sd: u8, sm: u8) {
+    vcvt_common(out, 0xC, 1, sd, sm);
+}
+
+/// VCVT.F32.S32 Sd, Sm (signed int → float, round-to-nearest).
+fn vcvt_f32_s32(out: &mut Vec<u16>, sd: u8, sm: u8) {
+    vcvt_common(out, 0x8, 1, sd, sm);
+}
+
+/// VCVT.F32.U32 Sd, Sm (unsigned int → float, round-to-nearest).
+fn vcvt_f32_u32(out: &mut Vec<u16>, sd: u8, sm: u8) {
+    vcvt_common(out, 0x8, 0, sd, sm);
+}
+
 /// MOVS Rd, #imm8 (16-bit T1).
 fn movs_imm8(out: &mut Vec<u16>, rd: u8, imm8: u8) {
     out.push(0x2000 | ((rd as u16) << 8) | imm8 as u16);
@@ -867,6 +900,172 @@ fn vcmp_halts_when_cpacr_disabled() {
     let mut sys = boot_program(&p);
     let ran = sys.step_one();
     assert!(!ran, "VCMP with CPACR disabled must halt");
+    assert!(sys.is_halted());
+    assert!(
+        sys.halt_reason().unwrap_or("").contains("NoCoprocessor"),
+        "halt reason should be NoCoprocessor, got: {:?}",
+        sys.halt_reason()
+    );
+}
+
+// --- F4: VCVT integer ↔ float conversion (final FPU PoC step) -------------
+//
+// All conversions execute on the real system. The to-integer forms use
+// round-toward-zero with saturation and NaN→0 (delegated to Rust's `as` cast,
+// which is bit-identical to ARM VCVT(RTZ)); the to-float forms round to
+// nearest. KNOWN LIMITATIONS (F4): VCVTR (FPSCR-rounded to-integer) is not
+// implemented, FPSCR exception flags (IXC/IOC) are unmodelled, and
+// VABS/VNEG/VSQRT/VMOV-reg remain unimplemented.
+
+/// Load `src_bits` into S0, run one VCVT (encoded by `emit`) writing S1, and
+/// return the raw bits of S1.
+fn run_vcvt(src_bits: u32, emit: impl Fn(&mut Vec<u16>, u8, u8)) -> u32 {
+    let mut p = Vec::new();
+    load_imm32(&mut p, 0, src_bits);
+    vmov_sn_rt(&mut p, 0, 0); // S0 = src
+    emit(&mut p, 1, 0); // S1 = VCVT(S0)
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    s_reg(&sys, 1)
+}
+
+#[test]
+fn vcvt_f32_to_s32_truncates_and_saturates() {
+    // Round-toward-zero (not nearest): 2.9 → 2, -2.9 → -2.
+    assert_eq!(
+        run_vcvt(2.9f32.to_bits(), vcvt_s32_f32),
+        2i32 as u32,
+        "2.9 → 2"
+    );
+    assert_eq!(
+        run_vcvt((-2.9f32).to_bits(), vcvt_s32_f32),
+        (-2i32) as u32,
+        "-2.9 → -2 (toward zero)"
+    );
+    // Saturation: out-of-range floats clamp to i32::MAX / i32::MIN.
+    assert_eq!(
+        run_vcvt(3e9f32.to_bits(), vcvt_s32_f32),
+        i32::MAX as u32,
+        "3e9 saturates to i32::MAX"
+    );
+    assert_eq!(
+        run_vcvt((-3e9f32).to_bits(), vcvt_s32_f32),
+        i32::MIN as u32,
+        "-3e9 saturates to i32::MIN"
+    );
+    // NaN converts to 0.
+    assert_eq!(run_vcvt(f32::NAN.to_bits(), vcvt_s32_f32), 0, "NaN → 0");
+}
+
+#[test]
+fn vcvt_f32_to_u32_truncates_and_saturates() {
+    assert_eq!(run_vcvt(2.9f32.to_bits(), vcvt_u32_f32), 2, "2.9 → 2");
+    assert_eq!(
+        run_vcvt(5e9f32.to_bits(), vcvt_u32_f32),
+        u32::MAX,
+        "5e9 saturates to u32::MAX"
+    );
+    // Negative floats clamp to 0 for an unsigned destination.
+    assert_eq!(run_vcvt((-1.5f32).to_bits(), vcvt_u32_f32), 0, "-1.5 → 0");
+    assert_eq!(run_vcvt(f32::NAN.to_bits(), vcvt_u32_f32), 0, "NaN → 0");
+}
+
+#[test]
+fn vcvt_s32_to_f32_is_exact_for_small_integers() {
+    // 42 and -7 are exactly representable, so the result is bit-exact.
+    assert_eq!(
+        run_vcvt(42u32, vcvt_f32_s32),
+        42.0f32.to_bits(),
+        "42 → 42.0"
+    );
+    assert_eq!(
+        run_vcvt((-7i32) as u32, vcvt_f32_s32),
+        (-7.0f32).to_bits(),
+        "-7 → -7.0"
+    );
+}
+
+#[test]
+fn vcvt_u32_to_f32_rounds_to_nearest() {
+    // 0xFFFFFFFF is not exactly representable in f32; it rounds to nearest
+    // (4294967295.0 → 4294967296.0 == 2^32), matching `u32 as f32`. Signed
+    // interpretation of the same bits would (wrongly) give -1.0, so this also
+    // proves the unsigned source path.
+    assert_eq!(
+        run_vcvt(0xFFFF_FFFF, vcvt_f32_u32),
+        (u32::MAX as f32).to_bits(),
+        "0xFFFFFFFF → 4294967296.0 (round-to-nearest)"
+    );
+    assert_eq!(
+        run_vcvt(0xFFFF_FFFF, vcvt_f32_u32),
+        4294967295.0f32.to_bits(),
+        "literal 4294967295.0 rounds to the same f32"
+    );
+}
+
+#[test]
+fn vcvt_int_float_int_round_trip() {
+    // The F4 milestone: 42 → 42.0 → 42, computed entirely by real VCVT
+    // instructions on the system bus.
+    //   S0 = 42 (int), S1 = VCVT.F32.S32 S0 = 42.0, S2 = VCVT.S32.F32 S1 = 42.
+    let mut p = Vec::new();
+    movs_imm8(&mut p, 0, 42);
+    vmov_sn_rt(&mut p, 0, 0); // S0 = 42 (integer bit pattern)
+    vcvt_f32_s32(&mut p, 1, 0); // S1 = (f32) 42
+    vcvt_s32_f32(&mut p, 2, 1); // S2 = (i32) 42.0
+    vmov_rt_sn(&mut p, 1, 2); // R1 = S2
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    assert_eq!(s_reg(&sys, 0), 42, "S0 holds integer 42");
+    assert_eq!(s_reg(&sys, 1), 42.0f32.to_bits(), "S1 = (f32) 42 = 42.0");
+    assert_eq!(s_reg(&sys, 2), 42, "S2 = (i32) 42.0 = 42 (round-trip)");
+    assert_eq!(gpr(&sys, 1), 42, "R1 (VMOV from S2) = 42");
+}
+
+#[test]
+fn vcvt_float_arith_then_to_int() {
+    // A float computation whose result is observed as an integer: with
+    // a=1.5, b=2.5 → a*b=3.75, VCVT.S32.F32 truncates 3.75 → 3.
+    let mut p = Vec::new();
+    load_imm32(&mut p, 0, 1.5f32.to_bits());
+    vmov_sn_rt(&mut p, 0, 0); // S0 = 1.5
+    load_imm32(&mut p, 1, 2.5f32.to_bits());
+    vmov_sn_rt(&mut p, 1, 1); // S1 = 2.5
+    vmul_f32(&mut p, 2, 0, 1); // S2 = 3.75
+    vcvt_s32_f32(&mut p, 3, 2); // S3 = (i32) 3.75 = 3
+    vmov_rt_sn(&mut p, 2, 3); // R2 = S3
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    assert_eq!(s_reg(&sys, 2), 3.75f32.to_bits(), "S2 = 1.5 * 2.5 = 3.75");
+    assert_eq!(s_reg(&sys, 3), 3, "S3 = (i32) 3.75 = 3 (toward zero)");
+    assert_eq!(gpr(&sys, 2), 3, "R2 = 3");
+}
+
+#[test]
+fn vcvt_halts_when_cpacr_disabled() {
+    // VCVT is a VFP instruction: with CPACR disabled it must halt with
+    // NoCoprocessor rather than silently no-op.
+    let mut p = Vec::new();
+    vcvt_s32_f32(&mut p, 0, 0);
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    let ran = sys.step_one();
+    assert!(!ran, "VCVT with CPACR disabled must halt");
     assert!(sys.is_halted());
     assert!(
         sys.halt_reason().unwrap_or("").contains("NoCoprocessor"),

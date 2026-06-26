@@ -728,6 +728,25 @@ pub enum DecodedInsn {
         with_zero: bool,
         signaling: bool,
     },
+    /// VCVT.S32.F32 / VCVT.U32.F32 Sd, Sm — convert the f32 in `sm` to an
+    /// integer stored (as a bit pattern) in `sd`, round-toward-zero,
+    /// saturating, NaN→0. `signed` selects i32 (true) vs u32 (false). Only the
+    /// RTZ form (VCVT, op=1) is decoded here; the FPSCR-rounded form (VCVTR,
+    /// op=0) is a distinct, not-yet-implemented instruction that stays stubbed.
+    /// FPSCR exception flags (IXC/IOC) are unmodelled (KNOWN LIMITATION).
+    VcvtF32ToInt {
+        sd: u8,
+        sm: u8,
+        signed: bool,
+    },
+    /// VCVT.F32.S32 / VCVT.F32.U32 Sd, Sm — convert the integer bit pattern in
+    /// `sm` to an f32 in `sd`, round-to-nearest. `signed` selects i32 (true)
+    /// vs u32 (false) interpretation of the source.
+    VcvtIntToF32 {
+        sd: u8,
+        sm: u8,
+        signed: bool,
+    },
 
     /// Undefined / not yet decoded instruction.
     Undefined {
@@ -863,6 +882,8 @@ pub enum InsnKind {
     Vmrs,
     Vmsr,
     VcmpF32,
+    VcvtF32ToInt,
+    VcvtIntToF32,
     Undefined,
 }
 
@@ -991,6 +1012,8 @@ impl DecodedInsn {
             DecodedInsn::Vmrs { .. } => InsnKind::Vmrs,
             DecodedInsn::Vmsr { .. } => InsnKind::Vmsr,
             DecodedInsn::VcmpF32 { .. } => InsnKind::VcmpF32,
+            DecodedInsn::VcvtF32ToInt { .. } => InsnKind::VcvtF32ToInt,
+            DecodedInsn::VcvtIntToF32 { .. } => InsnKind::VcvtIntToF32,
             DecodedInsn::Undefined { .. } => InsnKind::Undefined,
         }
     }
@@ -1099,7 +1122,9 @@ impl DecodedInsn {
             | DecodedInsn::VmovImmF32 { .. }
             | DecodedInsn::Vmrs { .. }
             | DecodedInsn::Vmsr { .. }
-            | DecodedInsn::VcmpF32 { .. } => 4,
+            | DecodedInsn::VcmpF32 { .. }
+            | DecodedInsn::VcvtF32ToInt { .. }
+            | DecodedInsn::VcvtIntToF32 { .. } => 4,
             _ => 2,
         }
     }
@@ -1454,9 +1479,11 @@ fn decode_vfp(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
         // The operation within the group is selected by opc2 = hw1[3:0]
         // (full-word bits[19:16]); VCMP/VCMPE are opc2==0100 (register form)
         // and opc2==0101 (compare against +0.0). The E bit (VCMP vs VCMPE)
-        // lives at hw2[7]. The remaining members of this group
-        // (VABS/VNEG/VMOV-reg/VSQRT/VCVT, opc2 ∈ {0000,0001,0111,1xxx,...})
-        // stay stubbed (fall through to None) until F4.
+        // lives at hw2[7]. VCVT between floating-point and integer (F4) is
+        // opc2 ∈ {1000 (int→float), 1100/1101 (float→int)}. The remaining
+        // members of this group (VABS/VNEG/VMOV-reg/VSQRT, the half-precision
+        // and fixed-point VCVT forms, VCVTR, and the F64↔F32 VCVT at opc2=0111)
+        // stay stubbed (fall through to None).
         if opc == 0x00B0 && op6 == 1 {
             let opc2 = hw1 & 0xF;
             if opc2 == 0b0100 || opc2 == 0b0101 {
@@ -1487,11 +1514,62 @@ fn decode_vfp(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
                     signaling,
                 });
             }
+            // VCVT between floating-point and integer.
+            //   opc2 == 1000        → integer → float (VCVT.F32.<S32|U32>);
+            //                         op (hw2[7]) selects signed (1) / unsigned
+            //                         (0) source. Both halves are real VCVTs.
+            //   opc2 == 1100 / 1101 → float → integer (VCVT.<U32|S32>.F32);
+            //                         opc2[0] selects signed (1101) / unsigned
+            //                         (1100). op (hw2[7]) selects round-toward-
+            //                         zero (1, VCVT) vs FPSCR RMode (0, VCVTR).
+            //                         Only the RTZ form is implemented; VCVTR
+            //                         falls through to the stub so it stays
+            //                         distinct from VCVT.
+            // CP11 (double) is UNDEFINED on FPv5-SP, matching the other VFP ops.
+            if opc2 == 0b1000 || opc2 == 0b1100 || opc2 == 0b1101 {
+                let op = (hw2 >> 7) & 1;
+                let d = ((hw1 >> 6) & 1) as u8;
+                let vd = ((hw2 >> 12) & 0xF) as u8;
+                let sd = (vd << 1) | d;
+                let m = ((hw2 >> 5) & 1) as u8;
+                let vm = (hw2 & 0xF) as u8;
+                let sm = (vm << 1) | m;
+                if opc2 == 0b1000 {
+                    // integer → float
+                    if double {
+                        return Some(DecodedInsn::Undefined { halfword: hw1 });
+                    }
+                    return Some(DecodedInsn::VcvtIntToF32 {
+                        sd,
+                        sm,
+                        signed: op == 1,
+                    });
+                }
+                // float → integer (opc2 1100/1101). CP11 (double) is
+                // UNDEFINED for BOTH the RTZ (VCVT, op==1) and FPSCR-rounded
+                // (VCVTR, op==0) forms, so check it before the op split — a
+                // double VCVTR must trap as Undefined like every other CP11
+                // VFP shape, not silently fall through to the stub.
+                if double {
+                    return Some(DecodedInsn::Undefined { halfword: hw1 });
+                }
+                // Only RTZ (op==1, VCVT) is implemented.
+                if op == 1 {
+                    return Some(DecodedInsn::VcvtF32ToInt {
+                        sd,
+                        sm,
+                        signed: opc2 == 0b1101,
+                    });
+                }
+                // op == 0 → VCVTR (single, FPSCR-rounded): a valid but
+                // unimplemented form, fall through to the stub.
+            }
             // Other two-register ops not yet decoded — fall through.
         }
 
         // Remaining VFP data-processing ops (VMLA/VMLS, VNMUL/VNMLA/VNMLS,
-        // VABS/VNEG/VMOV-reg/VSQRT/VCVT, the rest of the two-register "other"
+        // VABS/VNEG/VMOV-reg/VSQRT, VCVTR and the half-precision / fixed-point
+        // / F64↔F32 VCVT forms, the rest of the two-register "other"
         // group) are not yet implemented and fall through to the generic
         // CoprocStub (returning None here). NOTE: such a not-yet-implemented op
         // currently *silently no-ops* (MRC-form reads write 0) AND bypasses the
@@ -4008,6 +4086,145 @@ mod tests {
         // VSQRT.F32 S0,S0: opc2=0001, hw2[7:6]=11 → 0xEEB1 / 0x0AC0.
         assert!(!matches!(
             decode_t32(0xEEB1, 0x0AC0),
+            DecodedInsn::VcmpF32 { .. }
+        ));
+    }
+
+    // ----- F4: VCVT integer ↔ float decode ------------------------------
+    //
+    // Encodings cross-checked against arm-none-eabi-as (-mcpu=cortex-m33
+    // -mfpu=fpv5-sp-d16): `vcvt.s32.f32 s0,s0` = EEBD 0AC0, etc.
+
+    #[test]
+    fn vfp_vcvt_s32_f32_decodes() {
+        // VCVT.S32.F32 S0, S0 (float→signed int, RTZ): opc2=1101, op=1.
+        let insn = decode_t32(0xEEBD, 0x0AC0);
+        assert_eq!(
+            insn,
+            DecodedInsn::VcvtF32ToInt {
+                sd: 0,
+                sm: 0,
+                signed: true,
+            }
+        );
+        assert_eq!(insn.kind(), InsnKind::VcvtF32ToInt);
+    }
+
+    #[test]
+    fn vfp_vcvt_u32_f32_decodes() {
+        // VCVT.U32.F32 S0, S0 (float→unsigned int, RTZ): opc2=1100, op=1.
+        let insn = decode_t32(0xEEBC, 0x0AC0);
+        assert_eq!(
+            insn,
+            DecodedInsn::VcvtF32ToInt {
+                sd: 0,
+                sm: 0,
+                signed: false,
+            }
+        );
+    }
+
+    #[test]
+    fn vfp_vcvt_f32_s32_decodes() {
+        // VCVT.F32.S32 S0, S0 (signed int→float): opc2=1000, op=1 (signed).
+        let insn = decode_t32(0xEEB8, 0x0AC0);
+        assert_eq!(
+            insn,
+            DecodedInsn::VcvtIntToF32 {
+                sd: 0,
+                sm: 0,
+                signed: true,
+            }
+        );
+        assert_eq!(insn.kind(), InsnKind::VcvtIntToF32);
+    }
+
+    #[test]
+    fn vfp_vcvt_f32_u32_decodes() {
+        // VCVT.F32.U32 S0, S0 (unsigned int→float): opc2=1000, op=0 (unsigned).
+        let insn = decode_t32(0xEEB8, 0x0A40);
+        assert_eq!(
+            insn,
+            DecodedInsn::VcvtIntToF32 {
+                sd: 0,
+                sm: 0,
+                signed: false,
+            }
+        );
+    }
+
+    #[test]
+    fn vfp_vcvt_split_bit_registers_decode() {
+        // VCVT.S32.F32 S1, S2: Sd=1 → Vd=0,D=1 (hw1=0xEEFD); Sm=2 → Vm=1,M=0
+        // (hw2=0x0AC1). Confirmed against arm-none-eabi-as (EEFD 0AC1).
+        assert_eq!(
+            decode_t32(0xEEFD, 0x0AC1),
+            DecodedInsn::VcvtF32ToInt {
+                sd: 1,
+                sm: 2,
+                signed: true,
+            }
+        );
+    }
+
+    #[test]
+    fn vfp_vcvtr_to_integer_is_not_vcvt() {
+        // VCVTR.S32.F32 S0,S0 (FPSCR-rounded, op=0): EEBD 0A40. This is a
+        // *distinct* instruction from VCVT (RTZ, op=1) and is not implemented,
+        // so it must NOT decode as VcvtF32ToInt — it stays a CoprocStub.
+        let insn = decode_t32(0xEEBD, 0x0A40);
+        assert!(!matches!(insn, DecodedInsn::VcvtF32ToInt { .. }));
+        assert_eq!(insn.kind(), InsnKind::CoprocStub);
+        // Same for the unsigned VCVTR (op=0, opc2=1100): EEBC 0A40.
+        assert!(!matches!(
+            decode_t32(0xEEBC, 0x0A40),
+            DecodedInsn::VcvtF32ToInt { .. }
+        ));
+    }
+
+    #[test]
+    fn vfp_vcvt_double_precision_is_undefined() {
+        // CP11 (coproc=1011) VCVT shapes are UNDEFINED on FPv5-SP. The float→
+        // int form (opc2=1101, op=1) and the int→float form (opc2=1000) both
+        // trap as Undefined rather than silently decoding.
+        assert_eq!(
+            decode_t32(0xEEBD, 0x0BC0), // VCVT.S32.F32 with CP11
+            DecodedInsn::Undefined { halfword: 0xEEBD }
+        );
+        assert_eq!(
+            decode_t32(0xEEB8, 0x0BC0), // VCVT.F32.S32 with CP11
+            DecodedInsn::Undefined { halfword: 0xEEB8 }
+        );
+        // The FPSCR-rounded float→int form (VCVTR, op=0) is unimplemented in
+        // single precision (CoprocStub), but its CP11 (double) shape must
+        // still trap as Undefined — not fall through to the stub — to stay
+        // consistent with every other CP11 VFP encoding.
+        assert_eq!(
+            decode_t32(0xEEBD, 0x0B40), // VCVTR.S32.F32 with CP11
+            DecodedInsn::Undefined { halfword: 0xEEBD }
+        );
+        assert_eq!(
+            decode_t32(0xEEBC, 0x0B40), // VCVTR.U32.F32 with CP11
+            DecodedInsn::Undefined { halfword: 0xEEBC }
+        );
+    }
+
+    #[test]
+    fn vfp_vcvt_is_not_confused_with_vcmp_or_arith() {
+        // The two-register group neighbours must not collide with VCVT.
+        // VCMP.F32 S0,S1 (opc2=0100) stays VcmpF32, not a VCVT.
+        assert!(matches!(
+            decode_t32(0xEEB4, 0x0A60),
+            DecodedInsn::VcmpF32 { .. }
+        ));
+        // VADD.F32 S0,S0,S0 (opc≠0x00B0) stays VaddF32.
+        assert!(matches!(
+            decode_t32(0xEE30, 0x0A00),
+            DecodedInsn::VaddF32 { .. }
+        ));
+        // The float→int VCVT (opc2=1101) is not a VcmpF32.
+        assert!(!matches!(
+            decode_t32(0xEEBD, 0x0AC0),
             DecodedInsn::VcmpF32 { .. }
         ));
     }

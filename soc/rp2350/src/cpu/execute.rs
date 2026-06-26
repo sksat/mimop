@@ -66,6 +66,8 @@ fn is_vfp_insn(insn: &DecodedInsn) -> bool {
             | DecodedInsn::Vmrs { .. }
             | DecodedInsn::Vmsr { .. }
             | DecodedInsn::VcmpF32 { .. }
+            | DecodedInsn::VcvtF32ToInt { .. }
+            | DecodedInsn::VcvtIntToF32 { .. }
     )
 }
 
@@ -1394,6 +1396,41 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             fpscr |= (c as u32) << 29;
             fpscr |= (v as u32) << 28;
             state.fpscr = fpscr;
+            Ok(true)
+        }
+
+        DecodedInsn::VcvtF32ToInt { sd, sm, signed } => {
+            // float → integer, round-toward-zero (VCVT, not VCVTR). Rust's
+            // `as` cast on f32→i32/u32 matches ARM VCVT(RTZ) exactly: it
+            // saturates (i32::MAX/MIN, u32::MAX, negative→0), maps NaN→0, and
+            // truncates toward zero. The saturation/NaN/RTZ behaviour is
+            // therefore delegated to Rust rather than reimplemented here.
+            // FPSCR exception flags (IXC/IOC) are not set (KNOWN LIMITATION).
+            let f = f32::from_bits(state.s[sm as usize]);
+            state.s[sd as usize] = if signed { (f as i32) as u32 } else { f as u32 };
+            Ok(true)
+        }
+
+        DecodedInsn::VcvtIntToF32 { sd, sm, signed } => {
+            // integer → float. Rust's `i32 as f32` / `u32 as f32` round to
+            // nearest (ties to even). The source S register holds the integer
+            // as a raw bit pattern.
+            //
+            // KNOWN LIMITATION (fidelity, deferred): this is hard-wired to
+            // round-to-nearest and does NOT honor a non-default FPSCR.RMode
+            // set via VMSR. That only changes a result when the integer has
+            // >24 significant bits (smaller ints convert exactly under any
+            // mode), and it is consistent with the arithmetic ops (VADD/VSUB/
+            // VMUL/VDIV) which are also fixed at round-to-nearest. Modelling
+            // the FPSCR rounding mode across all VFP ops is future work (an
+            // "F5: FPSCR fidelity" step), not part of the F4 VCVT subset.
+            let bits = state.s[sm as usize];
+            let f = if signed {
+                (bits as i32) as f32
+            } else {
+                bits as f32
+            };
+            state.s[sd as usize] = f.to_bits();
             Ok(true)
         }
 
