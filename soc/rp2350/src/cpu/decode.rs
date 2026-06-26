@@ -708,13 +708,25 @@ pub enum DecodedInsn {
         imm32: u32,
     },
     /// VMRS Rt, FPSCR (raw 32-bit read of FPSCR into a core register).
-    /// `rt == 15` is the `VMRS APSR_nzcv, FPSCR` form, deferred to F3.
+    /// `rt == 15` is the `VMRS APSR_nzcv, FPSCR` form (F3): execute transfers
+    /// FPSCR.NZCV into the APSR condition flags instead of writing a GPR.
     Vmrs {
         rt: u8,
     },
     /// VMSR FPSCR, Rt (raw 32-bit write of a core register into FPSCR).
     Vmsr {
         rt: u8,
+    },
+    /// VCMP{E}.F32 — compare Sd against Sm (or +0.0 when `with_zero`),
+    /// updating FPSCR.NZCV. `signaling` distinguishes VCMPE (E=1), which on
+    /// real hardware raises the Invalid Operation exception for quiet NaNs;
+    /// FPSCR exception flags are unmodelled (PoC), so VCMP and VCMPE produce
+    /// identical NZCV (KNOWN LIMITATION).
+    VcmpF32 {
+        sd: u8,
+        sm: u8,
+        with_zero: bool,
+        signaling: bool,
     },
 
     /// Undefined / not yet decoded instruction.
@@ -850,6 +862,7 @@ pub enum InsnKind {
     VmovImmF32,
     Vmrs,
     Vmsr,
+    VcmpF32,
     Undefined,
 }
 
@@ -977,6 +990,7 @@ impl DecodedInsn {
             DecodedInsn::VmovImmF32 { .. } => InsnKind::VmovImmF32,
             DecodedInsn::Vmrs { .. } => InsnKind::Vmrs,
             DecodedInsn::Vmsr { .. } => InsnKind::Vmsr,
+            DecodedInsn::VcmpF32 { .. } => InsnKind::VcmpF32,
             DecodedInsn::Undefined { .. } => InsnKind::Undefined,
         }
     }
@@ -1084,7 +1098,8 @@ impl DecodedInsn {
             | DecodedInsn::VdivF32 { .. }
             | DecodedInsn::VmovImmF32 { .. }
             | DecodedInsn::Vmrs { .. }
-            | DecodedInsn::Vmsr { .. } => 4,
+            | DecodedInsn::Vmsr { .. }
+            | DecodedInsn::VcmpF32 { .. } => 4,
             _ => 2,
         }
     }
@@ -1409,8 +1424,9 @@ fn decode_vfp(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
 
         // VMOV (immediate): {23,21,20}=111, op6=0. Loads an 8-bit VFP modified
         // immediate (abcdefgh) into Sd. op6=1 with the same opcode select is
-        // the two-register "other" group (VABS/VNEG/VMOV-reg/VSQRT/VCMP/VCVT),
-        // which stays stubbed (None) for now.
+        // the two-register "other" group (VABS/VNEG/VMOV-reg/VSQRT/VCMP/VCVT);
+        // VCMP/VCMPE from that group are decoded just below, the rest stay
+        // stubbed (None) until F4.
         if opc == 0x00B0 && op6 == 0 {
             if double {
                 return Some(DecodedInsn::Undefined { halfword: hw1 });
@@ -1434,14 +1450,54 @@ fn decode_vfp(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
             });
         }
 
+        // Two-register "other" group: {23,21,20}=111 (opc==0x00B0), op6=1.
+        // The operation within the group is selected by opc2 = hw1[3:0]
+        // (full-word bits[19:16]); VCMP/VCMPE are opc2==0100 (register form)
+        // and opc2==0101 (compare against +0.0). The E bit (VCMP vs VCMPE)
+        // lives at hw2[7]. The remaining members of this group
+        // (VABS/VNEG/VMOV-reg/VSQRT/VCVT, opc2 ∈ {0000,0001,0111,1xxx,...})
+        // stay stubbed (fall through to None) until F4.
+        if opc == 0x00B0 && op6 == 1 {
+            let opc2 = hw1 & 0xF;
+            if opc2 == 0b0100 || opc2 == 0b0101 {
+                if double {
+                    return Some(DecodedInsn::Undefined { halfword: hw1 });
+                }
+                let with_zero = opc2 == 0b0101;
+                let signaling = (hw2 >> 7) & 1 == 1;
+                let d = ((hw1 >> 6) & 1) as u8;
+                let vd = ((hw2 >> 12) & 0xF) as u8;
+                let sd = (vd << 1) | d;
+                let m = ((hw2 >> 5) & 1) as u8;
+                let vm = (hw2 & 0xF) as u8;
+                // VCMP #0.0: M:Vm are SBZ. A nonzero source field is a
+                // malformed encoding (UNPREDICTABLE); reject it as Undefined
+                // rather than silently comparing against zero — consistent
+                // with the other VFP fixed-field checks (e.g. VMOV-imm). Real
+                // compilers always emit Vm=0/M=0, so this rejects only
+                // hand-crafted/garbage encodings.
+                if with_zero && (m != 0 || vm != 0) {
+                    return Some(DecodedInsn::Undefined { halfword: hw1 });
+                }
+                let sm = if with_zero { 0 } else { (vm << 1) | m };
+                return Some(DecodedInsn::VcmpF32 {
+                    sd,
+                    sm,
+                    with_zero,
+                    signaling,
+                });
+            }
+            // Other two-register ops not yet decoded — fall through.
+        }
+
         // Remaining VFP data-processing ops (VMLA/VMLS, VNMUL/VNMLA/VNMLS,
-        // VABS/VNEG/VSQRT/VCMP/VCVT, the two-register "other" group) are not
-        // yet implemented and fall through to the generic CoprocStub
-        // (returning None here). NOTE: such a not-yet-implemented op currently
-        // *silently no-ops* (MRC-form reads write 0) AND bypasses the CPACR
-        // enforcement that the recognised ops get — enforcement lives on the
-        // decoded Vfp* execute arms, not the stub. This also keeps the 64-bit
-        // VMOV / VLDM-VSTM forms stubbed (see the decode tests).
+        // VABS/VNEG/VMOV-reg/VSQRT/VCVT, the rest of the two-register "other"
+        // group) are not yet implemented and fall through to the generic
+        // CoprocStub (returning None here). NOTE: such a not-yet-implemented op
+        // currently *silently no-ops* (MRC-form reads write 0) AND bypasses the
+        // CPACR enforcement that the recognised ops get — enforcement lives on
+        // the decoded Vfp* execute arms, not the stub. This also keeps the
+        // 64-bit VMOV / VLDM-VSTM forms stubbed (see the decode tests).
         return None;
     }
 
@@ -3373,7 +3429,7 @@ mod tests {
 
     #[test]
     fn coproc_vmrs_apsr_decodes_as_vmrs_rt15() {
-        // VMRS APSR_nzcv, FPSCR encodes Rt=15 (executed form deferred to F3).
+        // VMRS APSR_nzcv, FPSCR encodes Rt=15 (executed form: APSR transfer).
         // 1110_1110_1111_0001 | 1111_1010_0001_0000 = 0xEEF1 0xFA10
         let insn = decode_t32(0xEEF1, 0xFA10);
         assert_eq!(insn, DecodedInsn::Vmrs { rt: 15 });
@@ -3839,5 +3895,120 @@ mod tests {
         );
         // Sanity: the single-precision form (coproc=1010) still decodes Vmrs.
         assert_eq!(decode_t32(0xEEF1, 0x0A10), DecodedInsn::Vmrs { rt: 0 });
+    }
+
+    // ----- F3: VCMP / VCMPE decode --------------------------------------
+
+    #[test]
+    fn vfp_vcmp_register_decodes() {
+        // VCMP.F32 S0, S1: opc2=0100 (register), E=0.
+        // hw1: 1110_1110_1011_0100 = 0xEEB4 (D=0)
+        // hw2: Vd=0, 101 sz=0, E=0, bit6=1, M=1, Vm=0 → 0x0A40 | (1<<5) = 0x0A60
+        let insn = decode_t32(0xEEB4, 0x0A60);
+        assert_eq!(
+            insn,
+            DecodedInsn::VcmpF32 {
+                sd: 0,
+                sm: 1,
+                with_zero: false,
+                signaling: false,
+            }
+        );
+        assert_eq!(insn.kind(), InsnKind::VcmpF32);
+    }
+
+    #[test]
+    fn vfp_vcmpe_register_decodes() {
+        // VCMPE.F32 S2, S3: opc2=0100, E=1 (signaling). Sd=2 → Vd=1,D=0;
+        // Sm=3 → Vm=1,M=1.
+        // hw1: 0xEEB4; hw2: (1<<12)|0x0A40|(1<<7)|(1<<5)|1 = 0x1AE1
+        let insn = decode_t32(0xEEB4, 0x1AE1);
+        assert_eq!(
+            insn,
+            DecodedInsn::VcmpF32 {
+                sd: 2,
+                sm: 3,
+                with_zero: false,
+                signaling: true,
+            }
+        );
+    }
+
+    #[test]
+    fn vfp_vcmp_with_zero_decodes() {
+        // VCMP.F32 S5, #0.0: opc2=0101 (compare with zero), E=0.
+        // Sd=5 → Vd=2,D=1. hw1: 0xEEB5 | (1<<6) = 0xEEF5; hw2: (2<<12)|0x0A40.
+        let insn = decode_t32(0xEEF5, 0x2A40);
+        assert_eq!(
+            insn,
+            DecodedInsn::VcmpF32 {
+                sd: 5,
+                sm: 0,
+                with_zero: true,
+                signaling: false,
+            }
+        );
+    }
+
+    #[test]
+    fn vfp_vcmp_with_zero_nonzero_source_field_is_undefined() {
+        // VCMP #0.0 has M:Vm SBZ. A nonzero Vm (0x2A41) or M (0x2A60) is a
+        // malformed encoding and must decode as Undefined, not VcmpF32.
+        assert_eq!(
+            decode_t32(0xEEF5, 0x2A41), // Vm=1
+            DecodedInsn::Undefined { halfword: 0xEEF5 }
+        );
+        assert_eq!(
+            decode_t32(0xEEF5, 0x2A60), // M=1 (bit5)
+            DecodedInsn::Undefined { halfword: 0xEEF5 }
+        );
+    }
+
+    #[test]
+    fn vfp_vcmpe_with_zero_decodes() {
+        // VCMPE.F32 S0, #0.0: opc2=0101, E=1.
+        // hw1: 0xEEB5; hw2: 0x0A40 | (1<<7) = 0x0AC0.
+        let insn = decode_t32(0xEEB5, 0x0AC0);
+        assert_eq!(
+            insn,
+            DecodedInsn::VcmpF32 {
+                sd: 0,
+                sm: 0,
+                with_zero: true,
+                signaling: true,
+            }
+        );
+    }
+
+    #[test]
+    fn vfp_vcmp_double_precision_is_undefined() {
+        // CP11 (coproc=1011) VCMP shape is UNDEFINED on FPv5-SP.
+        // hw1: 0xEEB4; hw2 coproc=1011 → 0x0B40.
+        assert_eq!(
+            decode_t32(0xEEB4, 0x0B40),
+            DecodedInsn::Undefined { halfword: 0xEEB4 }
+        );
+    }
+
+    #[test]
+    fn vfp_two_register_group_non_vcmp_stays_stubbed() {
+        // The rest of the two-register "other" group (opc2 ∈
+        // {0000:VABS/VMOV-reg, 0001:VNEG/VSQRT, 0111:VCVT.F64.F32, ...}) is
+        // not yet decoded — it must NOT become a VcmpF32 (stays CoprocStub).
+        // VABS.F32 S0,S0: opc2=0000, hw2[7:6]=11 → 0xEEB0 / 0x0AC0.
+        assert!(!matches!(
+            decode_t32(0xEEB0, 0x0AC0),
+            DecodedInsn::VcmpF32 { .. }
+        ));
+        // VNEG.F32 S0,S0: opc2=0001, hw2[7:6]=01 → 0xEEB1 / 0x0A40.
+        assert!(!matches!(
+            decode_t32(0xEEB1, 0x0A40),
+            DecodedInsn::VcmpF32 { .. }
+        ));
+        // VSQRT.F32 S0,S0: opc2=0001, hw2[7:6]=11 → 0xEEB1 / 0x0AC0.
+        assert!(!matches!(
+            decode_t32(0xEEB1, 0x0AC0),
+            DecodedInsn::VcmpF32 { .. }
+        ));
     }
 }

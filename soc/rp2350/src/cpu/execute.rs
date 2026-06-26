@@ -65,6 +65,7 @@ fn is_vfp_insn(insn: &DecodedInsn) -> bool {
             | DecodedInsn::VmovImmF32 { .. }
             | DecodedInsn::Vmrs { .. }
             | DecodedInsn::Vmsr { .. }
+            | DecodedInsn::VcmpF32 { .. }
     )
 }
 
@@ -1339,9 +1340,15 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
 
         DecodedInsn::Vmrs { rt } => {
             if rt == 15 {
-                // VMRS APSR_nzcv, FPSCR (FPSCR.NZCV -> APSR) is deferred to
-                // F3; only the FPSCR -> GPR form is implemented in F1.
-                return Err(CpuError::Unimplemented(insn.clone()));
+                // VMRS APSR_nzcv, FPSCR: transfer FPSCR[31:28] (N/Z/C/V) into
+                // the APSR condition flags so a following Bcc can branch on a
+                // float comparison. Other APSR bits (Q, GE) are untouched.
+                let f = state.fpscr;
+                state.apsr.n = f & (1 << 31) != 0;
+                state.apsr.z = f & (1 << 30) != 0;
+                state.apsr.c = f & (1 << 29) != 0;
+                state.apsr.v = f & (1 << 28) != 0;
+                return Ok(true);
             }
             let fpscr = state.fpscr;
             state.write_reg(rt, fpscr);
@@ -1350,6 +1357,43 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
 
         DecodedInsn::Vmsr { rt } => {
             state.fpscr = state.read_reg(rt);
+            Ok(true)
+        }
+
+        DecodedInsn::VcmpF32 {
+            sd,
+            sm,
+            with_zero,
+            // VCMPE only differs from VCMP by raising the Invalid Operation
+            // exception on quiet NaNs. FPSCR exception flags are unmodelled
+            // (KNOWN LIMITATION), so the resulting NZCV is identical.
+            signaling: _,
+        } => {
+            // PoC fidelity: exact f32 IEEE compare (a comparison applies no
+            // rounding mode). FPSCR exception flags (IOC) are not set, so a
+            // signalling NaN is treated like a quiet NaN. NaN on either
+            // operand → unordered.
+            let a = f32::from_bits(state.s[sd as usize]);
+            let b = if with_zero {
+                0.0f32
+            } else {
+                f32::from_bits(state.s[sm as usize])
+            };
+            // ARM ARM FPCompare → FPSCR.NZCV:
+            //   LT: 1000  EQ: 0110  GT: 0010  unordered(NaN): 0011
+            // (-0.0 == +0.0 by IEEE, so partial_cmp gives Equal there.)
+            let (n, z, c, v) = match a.partial_cmp(&b) {
+                Some(core::cmp::Ordering::Less) => (true, false, false, false),
+                Some(core::cmp::Ordering::Equal) => (false, true, true, false),
+                Some(core::cmp::Ordering::Greater) => (false, false, true, false),
+                None => (false, false, true, true),
+            };
+            let mut fpscr = state.fpscr & !0xF000_0000;
+            fpscr |= (n as u32) << 31;
+            fpscr |= (z as u32) << 30;
+            fpscr |= (c as u32) << 29;
+            fpscr |= (v as u32) << 28;
+            state.fpscr = fpscr;
             Ok(true)
         }
 

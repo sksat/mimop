@@ -159,6 +159,44 @@ fn vmsr(out: &mut Vec<u16>, rt: u8) {
     push32(out, 0xEEE1, ((rt as u16) << 12) | 0x0A10);
 }
 
+/// Common encoder for VCMP/VCMPE.F32 (two-register "other" group).
+/// `opc2_low` selects the form (0x4 register / 0x5 compare-with-zero) and
+/// `e` selects VCMPE (signaling). For the with-zero form `sm` is SBZ.
+fn vcmp_common(out: &mut Vec<u16>, opc2_low: u16, e: u16, sd: u8, sm: u8) {
+    let (vd, d) = ((sd >> 1) as u16, (sd & 1) as u16);
+    let (vm, m) = ((sm >> 1) as u16, (sm & 1) as u16);
+    let hw1 = 0xEEB0 | (d << 6) | opc2_low;
+    let hw2 = (vd << 12) | 0x0A40 | (e << 7) | (m << 5) | vm;
+    push32(out, hw1, hw2);
+}
+
+/// VCMP.F32 Sd, Sm.
+fn vcmp_f32(out: &mut Vec<u16>, sd: u8, sm: u8) {
+    vcmp_common(out, 0x4, 0, sd, sm);
+}
+
+/// VCMPE.F32 Sd, Sm (signaling).
+fn vcmpe_f32(out: &mut Vec<u16>, sd: u8, sm: u8) {
+    vcmp_common(out, 0x4, 1, sd, sm);
+}
+
+/// VCMP.F32 Sd, #0.0.
+fn vcmp_zero_f32(out: &mut Vec<u16>, sd: u8) {
+    vcmp_common(out, 0x5, 0, sd, 0);
+}
+
+/// MOVS Rd, #imm8 (16-bit T1).
+fn movs_imm8(out: &mut Vec<u16>, rd: u8, imm8: u8) {
+    out.push(0x2000 | ((rd as u16) << 8) | imm8 as u16);
+}
+
+/// B<cond> with a signed byte offset relative to (addr_of_branch + 4)
+/// (16-bit T1). `offset` must be even and within +/-256.
+fn bcc(out: &mut Vec<u16>, cond: u8, offset: i32) {
+    let raw = ((offset >> 1) & 0xFF) as u16;
+    out.push(0xD000 | ((cond as u16) << 8) | raw);
+}
+
 /// B . (self loop, 16-bit T2) — parks the core after the program.
 fn b_dot(out: &mut Vec<u16>) {
     out.push(0xE7FE);
@@ -601,5 +639,238 @@ fn vmov_to_pc_halts_instead_of_corrupting_pc() {
     assert!(
         sys.is_halted(),
         "VMOV with Rt==15 must halt, not corrupt PC"
+    );
+}
+
+// --- F3: VCMP / VCMPE.F32 → FPSCR.NZCV, VMRS APSR_nzcv, float branch ------
+//
+// KNOWN LIMITATIONS (F3): FPSCR exception flags (IOC/Invalid) are unmodelled,
+// so VCMPE and VCMP set identical NZCV (the signaling-NaN distinction is not
+// observable). VSQRT/VABS/VNEG/VMOV-reg/VCVT remain unimplemented (VCVT lands
+// in F4). Lazy FP stacking is still unsupported.
+
+/// Run `VCMP S0, S1` over the real system with S0=a, S1=b and return the
+/// resulting FPSCR.NZCV nibble (bits[31:28]).
+fn run_vcmp_nzcv(a: u32, b: u32) -> u32 {
+    let mut p = Vec::new();
+    load_imm32(&mut p, 0, a);
+    vmov_sn_rt(&mut p, 0, 0); // S0 = a
+    load_imm32(&mut p, 1, b);
+    vmov_sn_rt(&mut p, 1, 1); // S1 = b
+    vcmp_f32(&mut p, 0, 1);
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    fpscr(&sys) >> 28
+}
+
+#[test]
+fn vcmp_nzcv_less_equal_greater_unordered() {
+    // ARM ARM FPCompare → FPSCR.NZCV:
+    //   LT 1000 (0x8), EQ 0110 (0x6), GT 0010 (0x2), unordered 0011 (0x3).
+    let one = 1.0f32.to_bits();
+    let two = 2.0f32.to_bits();
+    let nan = f32::NAN.to_bits();
+
+    assert_eq!(run_vcmp_nzcv(one, two), 0b1000, "1.0 < 2.0 → N set");
+    assert_eq!(run_vcmp_nzcv(two, two), 0b0110, "2.0 == 2.0 → Z,C set");
+    assert_eq!(run_vcmp_nzcv(two, one), 0b0010, "2.0 > 1.0 → C set");
+    assert_eq!(run_vcmp_nzcv(nan, one), 0b0011, "NaN unordered → C,V set");
+    // NaN on the other operand is equally unordered.
+    assert_eq!(run_vcmp_nzcv(one, nan), 0b0011, "operand-b NaN unordered");
+}
+
+#[test]
+fn vcmp_negative_zero_equals_positive_zero() {
+    // IEEE-754: -0.0 compares equal to +0.0 (NZCV = 0110), not less-than.
+    let neg_zero = 0x8000_0000u32;
+    let pos_zero = 0.0f32.to_bits();
+    assert_eq!(run_vcmp_nzcv(neg_zero, pos_zero), 0b0110, "-0.0 == +0.0");
+    assert_eq!(run_vcmp_nzcv(pos_zero, neg_zero), 0b0110, "+0.0 == -0.0");
+}
+
+#[test]
+fn vcmp_with_zero_form_sets_nzcv() {
+    // VCMP.F32 Sd, #0.0 compares Sd against +0.0 (no second register read).
+    let run = |v: u32| -> u32 {
+        let mut p = Vec::new();
+        load_imm32(&mut p, 0, v);
+        vmov_sn_rt(&mut p, 3, 0); // S3 = v
+        vcmp_zero_f32(&mut p, 3); // VCMP.F32 S3, #0.0
+        b_dot(&mut p);
+        let mut sys = boot_program(&p);
+        enable_cpacr_direct(&mut sys);
+        run_until_parked(&mut sys, 100);
+        assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+        fpscr(&sys) >> 28
+    };
+
+    assert_eq!(run((-1.0f32).to_bits()), 0b1000, "-1.0 < 0 → N");
+    assert_eq!(run(0.0f32.to_bits()), 0b0110, "0.0 == 0 → Z,C");
+    assert_eq!(run(1.0f32.to_bits()), 0b0010, "1.0 > 0 → C");
+    assert_eq!(run(f32::NAN.to_bits()), 0b0011, "NaN unordered → C,V");
+}
+
+#[test]
+fn vcmpe_matches_vcmp_nzcv() {
+    // VCMPE differs from VCMP only by raising the Invalid exception on quiet
+    // NaNs; FPSCR exception flags are unmodelled, so NZCV is identical —
+    // including the unordered case (KNOWN LIMITATION).
+    let run_vcmpe = |a: u32, b: u32| -> u32 {
+        let mut p = Vec::new();
+        load_imm32(&mut p, 0, a);
+        vmov_sn_rt(&mut p, 0, 0);
+        load_imm32(&mut p, 1, b);
+        vmov_sn_rt(&mut p, 1, 1);
+        vcmpe_f32(&mut p, 0, 1);
+        b_dot(&mut p);
+        let mut sys = boot_program(&p);
+        enable_cpacr_direct(&mut sys);
+        run_until_parked(&mut sys, 100);
+        assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+        fpscr(&sys) >> 28
+    };
+
+    let one = 1.0f32.to_bits();
+    let two = 2.0f32.to_bits();
+    let nan = f32::NAN.to_bits();
+    assert_eq!(run_vcmpe(one, two), run_vcmp_nzcv(one, two));
+    assert_eq!(run_vcmpe(two, one), run_vcmp_nzcv(two, one));
+    assert_eq!(run_vcmpe(nan, one), run_vcmp_nzcv(nan, one), "unordered");
+}
+
+#[test]
+fn vmrs_apsr_nzcv_transfers_fpscr_flags() {
+    // VMRS APSR_nzcv, FPSCR copies FPSCR[31:28] into APSR N/Z/C/V and leaves
+    // the other APSR bits (Q, GE) untouched.
+    let raw_fpscr = 0xA000_0000u32; // N=1, Z=0, C=1, V=0
+    let mut p = Vec::new();
+    load_imm32(&mut p, 0, raw_fpscr);
+    vmsr(&mut p, 0); // FPSCR = 0xA0000000
+    vmrs(&mut p, 15); // VMRS APSR_nzcv, FPSCR (rt==15)
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    // Preset unrelated APSR bits to prove they survive the transfer.
+    {
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!()
+        };
+        state.reg.apsr.q = true;
+        state.reg.apsr.ge = 0x5;
+    }
+    run_until_parked(&mut sys, 100);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    let CpuCore::Arm(state) = &sys.core0 else {
+        unreachable!()
+    };
+    assert!(state.reg.apsr.n, "N copied from FPSCR[31]");
+    assert!(!state.reg.apsr.z, "Z copied from FPSCR[30]");
+    assert!(state.reg.apsr.c, "C copied from FPSCR[29]");
+    assert!(!state.reg.apsr.v, "V copied from FPSCR[28]");
+    assert!(state.reg.apsr.q, "Q flag untouched by VMRS APSR_nzcv");
+    assert_eq!(state.reg.apsr.ge, 0x5, "GE field untouched");
+}
+
+/// Build a `VCMP S0,S1 → VMRS APSR_nzcv → BGT` program that writes
+/// `GREATER_VAL` into R4 when a > b and `LESS_VAL` otherwise, then parks.
+fn vcmp_branch_bgt(a: u32, b: u32) -> Rp2350System {
+    const LESS_VAL: u8 = 0x11;
+    const GREATER_VAL: u8 = 0x22;
+
+    let mut p = Vec::new();
+    load_imm32(&mut p, 0, a);
+    vmov_sn_rt(&mut p, 0, 0); // S0 = a
+    load_imm32(&mut p, 1, b);
+    vmov_sn_rt(&mut p, 1, 1); // S1 = b
+    // R4 = LESS default *before* the compare: MOVS sets N/Z, so it must run
+    // before VMRS installs the float-comparison flags or it would clobber them.
+    movs_imm8(&mut p, 4, LESS_VAL); // R4 = LESS (default / a<=b)
+    vcmp_f32(&mut p, 0, 1); // FPSCR.NZCV = compare(a, b)
+    vmrs(&mut p, 15); // APSR.NZCV <- FPSCR.NZCV
+    // BGT skips to the GREATER assignment. The branch sits 4 bytes before its
+    // target: architectural_pc (branch_addr+4) lands exactly on L_greater, so
+    // the byte offset relative to (branch_addr+4) is 0.
+    bcc(&mut p, 0b1100, 0); // BGT L_greater
+    b_dot(&mut p); // a<=b path parks here with R4=LESS
+    movs_imm8(&mut p, 4, GREATER_VAL); // L_greater: R4 = GREATER
+    b_dot(&mut p); // a>b path parks here
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 200);
+    sys
+}
+
+#[test]
+fn float_compare_drives_conditional_branch_bgt() {
+    // The F3 milestone: a float comparison steers a real Bcc end-to-end.
+    // a > b → BGT taken → R4 = GREATER; a < b → not taken → R4 = LESS.
+    let sys_gt = vcmp_branch_bgt(2.0f32.to_bits(), 1.0f32.to_bits());
+    assert!(!sys_gt.is_halted(), "halted: {:?}", sys_gt.halt_reason());
+    assert_eq!(gpr(&sys_gt, 4), 0x22, "2.0 > 1.0: BGT taken → GREATER");
+
+    let sys_lt = vcmp_branch_bgt(1.0f32.to_bits(), 2.0f32.to_bits());
+    assert!(!sys_lt.is_halted(), "halted: {:?}", sys_lt.halt_reason());
+    assert_eq!(gpr(&sys_lt, 4), 0x11, "1.0 < 2.0: BGT not taken → LESS");
+}
+
+#[test]
+fn float_compare_drives_conditional_branch_blt() {
+    // The mirror condition via BLT: a < b → taken, a > b → not taken. Proves
+    // both branch directions are driven by the float compare, not just BGT.
+    const LESS_VAL: u8 = 0x33;
+    const GE_VAL: u8 = 0x44;
+
+    let build = |a: u32, b: u32| -> Rp2350System {
+        let mut p = Vec::new();
+        load_imm32(&mut p, 0, a);
+        vmov_sn_rt(&mut p, 0, 0);
+        load_imm32(&mut p, 1, b);
+        vmov_sn_rt(&mut p, 1, 1);
+        // R5 = GE default before the compare (MOVS sets N/Z; see BGT helper).
+        movs_imm8(&mut p, 5, GE_VAL); // R5 = GE (default / a>=b)
+        vcmp_f32(&mut p, 0, 1);
+        vmrs(&mut p, 15);
+        bcc(&mut p, 0b1011, 0); // BLT L_less
+        b_dot(&mut p); // a>=b parks here with R5=GE
+        movs_imm8(&mut p, 5, LESS_VAL); // L_less: R5 = LESS
+        b_dot(&mut p);
+        let mut sys = boot_program(&p);
+        enable_cpacr_direct(&mut sys);
+        run_until_parked(&mut sys, 200);
+        sys
+    };
+
+    let sys_lt = build(1.0f32.to_bits(), 2.0f32.to_bits());
+    assert!(!sys_lt.is_halted(), "halted: {:?}", sys_lt.halt_reason());
+    assert_eq!(gpr(&sys_lt, 5), 0x33, "1.0 < 2.0: BLT taken → LESS");
+
+    let sys_gt = build(2.0f32.to_bits(), 1.0f32.to_bits());
+    assert!(!sys_gt.is_halted(), "halted: {:?}", sys_gt.halt_reason());
+    assert_eq!(gpr(&sys_gt, 5), 0x44, "2.0 > 1.0: BLT not taken → GE");
+}
+
+#[test]
+fn vcmp_halts_when_cpacr_disabled() {
+    // VCMP is a VFP instruction: with CPACR disabled it must halt with
+    // NoCoprocessor rather than silently set FPSCR.
+    let mut p = Vec::new();
+    vcmp_f32(&mut p, 0, 1);
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    let ran = sys.step_one();
+    assert!(!ran, "VCMP with CPACR disabled must halt");
+    assert!(sys.is_halted());
+    assert!(
+        sys.halt_reason().unwrap_or("").contains("NoCoprocessor"),
+        "halt reason should be NoCoprocessor, got: {:?}",
+        sys.halt_reason()
     );
 }
