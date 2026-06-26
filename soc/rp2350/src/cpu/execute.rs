@@ -59,6 +59,10 @@ fn is_vfp_insn(insn: &DecodedInsn) -> bool {
             | DecodedInsn::Vldr { .. }
             | DecodedInsn::Vstr { .. }
             | DecodedInsn::VaddF32 { .. }
+            | DecodedInsn::VsubF32 { .. }
+            | DecodedInsn::VmulF32 { .. }
+            | DecodedInsn::VdivF32 { .. }
+            | DecodedInsn::VmovImmF32 { .. }
             | DecodedInsn::Vmrs { .. }
             | DecodedInsn::Vmsr { .. }
     )
@@ -1298,6 +1302,38 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             let a = f32::from_bits(state.s[sn as usize]);
             let b = f32::from_bits(state.s[sm as usize]);
             state.s[sd as usize] = (a + b).to_bits();
+            Ok(true)
+        }
+
+        DecodedInsn::VsubF32 { sd, sn, sm } => {
+            // Same PoC fidelity caveats as VADD (Rust f32 round-to-nearest).
+            let a = f32::from_bits(state.s[sn as usize]);
+            let b = f32::from_bits(state.s[sm as usize]);
+            state.s[sd as usize] = (a - b).to_bits();
+            Ok(true)
+        }
+
+        DecodedInsn::VmulF32 { sd, sn, sm } => {
+            let a = f32::from_bits(state.s[sn as usize]);
+            let b = f32::from_bits(state.s[sm as usize]);
+            state.s[sd as usize] = (a * b).to_bits();
+            Ok(true)
+        }
+
+        DecodedInsn::VdivF32 { sd, sn, sm } => {
+            // Divide-by-zero / invalid raise FPSCR exception flags on real
+            // hardware; those flags are NOT modelled (KNOWN LIMITATION). The
+            // numeric result still follows IEEE-754 (inf / NaN as Rust f32).
+            let a = f32::from_bits(state.s[sn as usize]);
+            let b = f32::from_bits(state.s[sm as usize]);
+            state.s[sd as usize] = (a / b).to_bits();
+            Ok(true)
+        }
+
+        DecodedInsn::VmovImmF32 { sd, imm32 } => {
+            // The decoder already expanded the VFP modified immediate to its
+            // 32-bit bit pattern; just load it verbatim.
+            state.s[sd as usize] = imm32;
             Ok(true)
         }
 

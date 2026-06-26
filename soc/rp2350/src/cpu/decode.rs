@@ -683,6 +683,30 @@ pub enum DecodedInsn {
         sn: u8,
         sm: u8,
     },
+    /// VSUB.F32 Sd, Sn, Sm (single-precision subtract).
+    VsubF32 {
+        sd: u8,
+        sn: u8,
+        sm: u8,
+    },
+    /// VMUL.F32 Sd, Sn, Sm (single-precision multiply).
+    VmulF32 {
+        sd: u8,
+        sn: u8,
+        sm: u8,
+    },
+    /// VDIV.F32 Sd, Sn, Sm (single-precision divide).
+    VdivF32 {
+        sd: u8,
+        sn: u8,
+        sm: u8,
+    },
+    /// VMOV.F32 Sd, #imm — VFP modified immediate already expanded to its
+    /// 32-bit bit pattern by [`vfp_expand_imm32`].
+    VmovImmF32 {
+        sd: u8,
+        imm32: u32,
+    },
     /// VMRS Rt, FPSCR (raw 32-bit read of FPSCR into a core register).
     /// `rt == 15` is the `VMRS APSR_nzcv, FPSCR` form, deferred to F3.
     Vmrs {
@@ -820,6 +844,10 @@ pub enum InsnKind {
     Vldr,
     Vstr,
     VaddF32,
+    VsubF32,
+    VmulF32,
+    VdivF32,
+    VmovImmF32,
     Vmrs,
     Vmsr,
     Undefined,
@@ -943,6 +971,10 @@ impl DecodedInsn {
             DecodedInsn::Vldr { .. } => InsnKind::Vldr,
             DecodedInsn::Vstr { .. } => InsnKind::Vstr,
             DecodedInsn::VaddF32 { .. } => InsnKind::VaddF32,
+            DecodedInsn::VsubF32 { .. } => InsnKind::VsubF32,
+            DecodedInsn::VmulF32 { .. } => InsnKind::VmulF32,
+            DecodedInsn::VdivF32 { .. } => InsnKind::VdivF32,
+            DecodedInsn::VmovImmF32 { .. } => InsnKind::VmovImmF32,
             DecodedInsn::Vmrs { .. } => InsnKind::Vmrs,
             DecodedInsn::Vmsr { .. } => InsnKind::Vmsr,
             DecodedInsn::Undefined { .. } => InsnKind::Undefined,
@@ -1047,6 +1079,10 @@ impl DecodedInsn {
             | DecodedInsn::Vldr { .. }
             | DecodedInsn::Vstr { .. }
             | DecodedInsn::VaddF32 { .. }
+            | DecodedInsn::VsubF32 { .. }
+            | DecodedInsn::VmulF32 { .. }
+            | DecodedInsn::VdivF32 { .. }
+            | DecodedInsn::VmovImmF32 { .. }
             | DecodedInsn::Vmrs { .. }
             | DecodedInsn::Vmsr { .. } => 4,
             _ => 2,
@@ -1244,6 +1280,24 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
 /// S16-S31 are reconstructed from the high D/N/M bit + the 4-bit V field
 /// (`Sx = (V << 1) | bit`). A naive contiguous extraction would alias the
 /// upper half of the bank.
+/// `VFPExpandImm` for single precision (ARM ARM, "Floating-point modified
+/// immediate constants"): expands the 8-bit immediate `abcdefgh` to the
+/// 32-bit pattern `a NOT(b) bbbbb cdefgh 0…0` (sign, inverted exponent MSB,
+/// five copies of `b`, the low six immediate bits, then 19 zero mantissa
+/// bits). Every value produced is an exactly-representable normal `f32`.
+fn vfp_expand_imm32(imm8: u8) -> u32 {
+    let a = ((imm8 >> 7) & 1) as u32;
+    let b = ((imm8 >> 6) & 1) as u32;
+    let cdefgh = (imm8 & 0x3F) as u32;
+    let mut v = a << 31;
+    v |= (b ^ 1) << 30;
+    if b == 1 {
+        v |= 0x1F << 25; // replicate b into bits 29..25
+    }
+    v |= cdefgh << 19;
+    v
+}
+
 fn decode_vfp(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
     let coproc = (hw2 >> 8) & 0xF;
     let double = coproc == 0b1011;
@@ -1315,13 +1369,21 @@ fn decode_vfp(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
             return None;
         }
 
-        // Data-processing: VADD.F32. The opcode select bits are 23/21/20
-        // (= hw1[7]/[5]/[4]) plus hw2[6]; bit22 (= hw1[6]) is the Vd high
-        // bit (D), NOT part of the opcode, so it must be masked out before
-        // comparing — otherwise VADD with a high destination (D=1) is
-        // missed. VADD: {23,21,20}=011, hw2[6]=0 (1 selects VSUB).
+        // Data-processing three-register arithmetic. The opcode select bits
+        // are 23/21/20 (= hw1[7]/[5]/[4]) plus hw2[6] (op6); bit22 (= hw1[6])
+        // is the Vd high bit (D), NOT part of the opcode, so it must be masked
+        // out before comparing — otherwise an op with a high destination
+        // (D=1) is missed. All three-register single-precision ops share the
+        // Sd/Sn/Sm split-bit field layout, so they are extracted once.
+        //   {23,21,20}=011: VADD (op6=0) / VSUB (op6=1)
+        //   {23,21,20}=010, op6=0: VMUL  (op6=1 → VNMUL, still stubbed below)
+        //   {23,21,20}=100, op6=0: VDIV  (op6=1 is UNDEFINED, still stubbed)
         let op6 = (hw2 >> 6) & 1;
-        if (hw1 & 0x00B0) == 0x0030 && op6 == 0 {
+        let opc = hw1 & 0x00B0;
+        let is_add_sub = opc == 0x0030;
+        let is_mul = opc == 0x0020 && op6 == 0;
+        let is_div = opc == 0x0080 && op6 == 0;
+        if is_add_sub || is_mul || is_div {
             if double {
                 return Some(DecodedInsn::Undefined { halfword: hw1 });
             }
@@ -1334,18 +1396,52 @@ fn decode_vfp(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
             let sd = (vd << 1) | d;
             let sn = (vn << 1) | n;
             let sm = (vm << 1) | m;
-            return Some(DecodedInsn::VaddF32 { sd, sn, sm });
+            return Some(if is_mul {
+                DecodedInsn::VmulF32 { sd, sn, sm }
+            } else if is_div {
+                DecodedInsn::VdivF32 { sd, sn, sm }
+            } else if op6 == 0 {
+                DecodedInsn::VaddF32 { sd, sn, sm }
+            } else {
+                DecodedInsn::VsubF32 { sd, sn, sm }
+            });
         }
 
-        // Other VFP data-processing ops (VMUL/VSUB/VDIV/...) are not yet
-        // implemented and fall through to the generic CoprocStub (returning
-        // None here). NOTE: this means a not-yet-implemented single-precision
-        // VFP op currently *silently no-ops* (MRC-form reads write 0) AND
-        // bypasses the CPACR enforcement that the recognised F1 ops get —
-        // because enforcement lives on the decoded Vfp* execute arms, not the
-        // stub. This is the deliberate F1 behaviour (it also keeps the 64-bit
-        // VMOV / VLDM-VSTM forms stubbed, see the decode tests); F2+ replaces
-        // each op with a real Vfp* variant that is then CPACR-enforced.
+        // VMOV (immediate): {23,21,20}=111, op6=0. Loads an 8-bit VFP modified
+        // immediate (abcdefgh) into Sd. op6=1 with the same opcode select is
+        // the two-register "other" group (VABS/VNEG/VMOV-reg/VSQRT/VCMP/VCVT),
+        // which stays stubbed (None) for now.
+        if opc == 0x00B0 && op6 == 0 {
+            if double {
+                return Some(DecodedInsn::Undefined { halfword: hw1 });
+            }
+            // hw2 bits 7 and 5 are fixed-zero in the VMOV (immediate)
+            // encoding (`...101 sz (0)0(0)0 imm4L`). A set bit makes the word
+            // UNDEFINED (ARM ARM), so it must trap rather than execute as a
+            // register write.
+            if (hw2 & 0x00A0) != 0 {
+                return Some(DecodedInsn::Undefined { halfword: hw1 });
+            }
+            let d = ((hw1 >> 6) & 1) as u8;
+            let vd = ((hw2 >> 12) & 0xF) as u8;
+            let sd = (vd << 1) | d;
+            let imm4h = (hw1 & 0xF) as u32;
+            let imm4l = (hw2 & 0xF) as u32;
+            let imm8 = ((imm4h << 4) | imm4l) as u8;
+            return Some(DecodedInsn::VmovImmF32 {
+                sd,
+                imm32: vfp_expand_imm32(imm8),
+            });
+        }
+
+        // Remaining VFP data-processing ops (VMLA/VMLS, VNMUL/VNMLA/VNMLS,
+        // VABS/VNEG/VSQRT/VCMP/VCVT, the two-register "other" group) are not
+        // yet implemented and fall through to the generic CoprocStub
+        // (returning None here). NOTE: such a not-yet-implemented op currently
+        // *silently no-ops* (MRC-form reads write 0) AND bypasses the CPACR
+        // enforcement that the recognised ops get — enforcement lives on the
+        // decoded Vfp* execute arms, not the stub. This also keeps the 64-bit
+        // VMOV / VLDM-VSTM forms stubbed (see the decode tests).
         return None;
     }
 
@@ -3463,6 +3559,226 @@ mod tests {
                 sm: 29,
             }
         );
+    }
+
+    // ----- F2: VSUB/VMUL/VDIV/VMOV-imm decode --------------------------------
+    //
+    // All three-register arithmetic ops share VADD's shape; only the
+    // {23,21,20}/op6 opcode select differs. These tests pin each opcode to its
+    // own variant and prove they are not confused with one another or VADD.
+
+    #[test]
+    fn coproc_cp10_vsub_decodes_as_vsub_f32() {
+        // VSUB.F32 S0,S0,S0 — same {23,21,20}=011 as VADD but op6(hw2[6])=1.
+        // hw1=0xEE30, hw2=0x0A40 (coproc=1010, op6=1).
+        let insn = decode_t32(0xEE30, 0x0A40);
+        assert_eq!(
+            insn,
+            DecodedInsn::VsubF32 {
+                sd: 0,
+                sn: 0,
+                sm: 0,
+            }
+        );
+        // The op6=0 sibling at the same opcode is still VADD, not VSUB.
+        assert_eq!(
+            decode_t32(0xEE30, 0x0A00),
+            DecodedInsn::VaddF32 {
+                sd: 0,
+                sn: 0,
+                sm: 0
+            }
+        );
+    }
+
+    #[test]
+    fn coproc_cp10_vmul_decodes_as_vmul_f32() {
+        // VMUL.F32 S0,S0,S0 — {23,21,20}=010 (hw1[5] set only), op6=0.
+        // hw1=0xEE20, hw2=0x0A00.
+        let insn = decode_t32(0xEE20, 0x0A00);
+        assert_eq!(
+            insn,
+            DecodedInsn::VmulF32 {
+                sd: 0,
+                sn: 0,
+                sm: 0,
+            }
+        );
+        // op6=1 at the same opcode is VNMUL — not yet implemented, must stay a
+        // stub (None → CoprocStub) rather than mis-decode as VMUL.
+        assert!(!matches!(
+            decode_t32(0xEE20, 0x0A40),
+            DecodedInsn::VmulF32 { .. }
+        ));
+    }
+
+    #[test]
+    fn coproc_cp10_vdiv_decodes_as_vdiv_f32() {
+        // VDIV.F32 S0,S0,S0 — {23,21,20}=100 (hw1[7] set only), op6=0.
+        // hw1=0xEE80, hw2=0x0A00.
+        let insn = decode_t32(0xEE80, 0x0A00);
+        assert_eq!(
+            insn,
+            DecodedInsn::VdivF32 {
+                sd: 0,
+                sn: 0,
+                sm: 0,
+            }
+        );
+        // op6=1 at the VDIV opcode is UNDEFINED in the arch — keep it stubbed,
+        // not decoded as VDIV.
+        assert!(!matches!(
+            decode_t32(0xEE80, 0x0A40),
+            DecodedInsn::VdivF32 { .. }
+        ));
+    }
+
+    #[test]
+    fn vfp_arith_opcodes_are_not_confused() {
+        // The four opcode selects must each land on their own variant.
+        assert!(matches!(
+            decode_t32(0xEE30, 0x0A00),
+            DecodedInsn::VaddF32 { .. }
+        ));
+        assert!(matches!(
+            decode_t32(0xEE30, 0x0A40),
+            DecodedInsn::VsubF32 { .. }
+        ));
+        assert!(matches!(
+            decode_t32(0xEE20, 0x0A00),
+            DecodedInsn::VmulF32 { .. }
+        ));
+        assert!(matches!(
+            decode_t32(0xEE80, 0x0A00),
+            DecodedInsn::VdivF32 { .. }
+        ));
+    }
+
+    #[test]
+    fn vfp_vsub_vmul_vdiv_split_bits_high_registers() {
+        // Reuse the VADD high-register encoding (Sd=31, Sn=30, Sm=29 →
+        // hw1[3:0]=1111/D=1, Vd=1111, N=0, M=1, Vm=1110) but flip the opcode
+        // select per instruction; the split-bit assembly must be identical.
+        //   VSUB: hw1=0xEE7F, hw2 = VADD's 0xFA2E with op6=1 → 0xFA6E.
+        assert_eq!(
+            decode_t32(0xEE7F, 0xFA6E),
+            DecodedInsn::VsubF32 {
+                sd: 31,
+                sn: 30,
+                sm: 29
+            }
+        );
+        //   VMUL: opcode {23,21,20}=010 → hw1[5] set, [7]/[4] clear. With
+        //   D=1 (hw1[6]) and Vn=1111: hw1 = 1110_1110_0(1)(1)(0)_1111 = 0xEE6F.
+        assert_eq!(
+            decode_t32(0xEE6F, 0xFA2E),
+            DecodedInsn::VmulF32 {
+                sd: 31,
+                sn: 30,
+                sm: 29
+            }
+        );
+        //   VDIV: {23,21,20}=100 → hw1[7] set. D=1, Vn=1111:
+        //   hw1 = 1110_1110_1(1)(0)(0)_1111 = 0xEECF.
+        assert_eq!(
+            decode_t32(0xEECF, 0xFA2E),
+            DecodedInsn::VdivF32 {
+                sd: 31,
+                sn: 30,
+                sm: 29
+            }
+        );
+    }
+
+    #[test]
+    fn vfp_arith_double_precision_is_undefined() {
+        // CP11 (coproc=1011) variants of VSUB/VMUL/VDIV are UNDEFINED on
+        // FPv5-SP, exactly like VADD.
+        assert_eq!(
+            decode_t32(0xEE30, 0x0B40),
+            DecodedInsn::Undefined { halfword: 0xEE30 }
+        );
+        assert_eq!(
+            decode_t32(0xEE20, 0x0B00),
+            DecodedInsn::Undefined { halfword: 0xEE20 }
+        );
+        assert_eq!(
+            decode_t32(0xEE80, 0x0B00),
+            DecodedInsn::Undefined { halfword: 0xEE80 }
+        );
+    }
+
+    #[test]
+    fn vfp_expand_imm32_known_values() {
+        // ARM ARM VFPExpandImm reference points.
+        assert_eq!(vfp_expand_imm32(0x00), 2.0f32.to_bits()); // 0x4000_0000
+        assert_eq!(vfp_expand_imm32(0x70), 1.0f32.to_bits()); // 0x3F80_0000
+        assert_eq!(vfp_expand_imm32(0x80), (-2.0f32).to_bits()); // sign bit set
+        assert_eq!(vfp_expand_imm32(0xF0), (-1.0f32).to_bits());
+    }
+
+    #[test]
+    fn coproc_cp10_vmov_immediate_decodes() {
+        // VMOV.F32 S0, #2.0 — {23,21,20}=111, op6=0, imm8=0x00.
+        // hw1 = 1110_1110_1011_0000 = 0xEEB0 (D=0, imm4H=0).
+        // hw2 = Vd=0, coproc=1010, op6=0, imm4L=0 → 0x0A00.
+        assert_eq!(
+            decode_t32(0xEEB0, 0x0A00),
+            DecodedInsn::VmovImmF32 {
+                sd: 0,
+                imm32: 2.0f32.to_bits(),
+            }
+        );
+        // VMOV.F32 S31, #1.0 — Sd=31 → Vd=1111, D=1; imm8=0x70 → imm4H=7,
+        // imm4L=0. hw1 = 1110_1110_1(D=1)(1)(1)_(imm4H=0111) = 0xEEF7.
+        // hw2 = (Vd=1111)<<12 | 0x0A00 | imm4L=0 = 0xFA00.
+        assert_eq!(
+            decode_t32(0xEEF7, 0xFA00),
+            DecodedInsn::VmovImmF32 {
+                sd: 31,
+                imm32: 1.0f32.to_bits(),
+            }
+        );
+    }
+
+    #[test]
+    fn vfp_vmov_immediate_op6_set_is_not_immediate() {
+        // {23,21,20}=111 with op6=1 is the 2-register "other" group
+        // (VABS/VNEG/VMOV-reg/VSQRT/VCMP/VCVT), which is still stubbed — it
+        // must NOT decode as VMOV immediate.
+        assert!(!matches!(
+            decode_t32(0xEEB0, 0x0A40),
+            DecodedInsn::VmovImmF32 { .. }
+        ));
+    }
+
+    #[test]
+    fn vfp_vmov_immediate_double_precision_is_undefined() {
+        // CP11 (coproc=1011) VMOV-imm shape is UNDEFINED on FPv5-SP.
+        assert_eq!(
+            decode_t32(0xEEB0, 0x0B00),
+            DecodedInsn::Undefined { halfword: 0xEEB0 }
+        );
+    }
+
+    #[test]
+    fn vfp_vmov_immediate_fixed_zero_bits_set_is_undefined() {
+        // hw2 bits 7 and 5 are fixed-zero in VMOV (immediate). A set bit is
+        // UNDEFINED and must NOT decode as VmovImmF32 (else an undefined word
+        // would execute as a register write).
+        assert_eq!(
+            decode_t32(0xEEB0, 0x0A20), // bit5 set
+            DecodedInsn::Undefined { halfword: 0xEEB0 }
+        );
+        assert_eq!(
+            decode_t32(0xEEB0, 0x0A80), // bit7 set
+            DecodedInsn::Undefined { halfword: 0xEEB0 }
+        );
+        // Sanity: the clean encoding (bits 7,5 = 0) still decodes VMOV-imm.
+        assert!(matches!(
+            decode_t32(0xEEB0, 0x0A00),
+            DecodedInsn::VmovImmF32 { .. }
+        ));
     }
 
     #[test]

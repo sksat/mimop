@@ -11,9 +11,11 @@
 //! reading stored words back out of SRAM — no toolchain dependency, so the
 //! suite is robust in CI (mirrors the hand-encoded system_e2e pattern).
 //!
-//! KNOWN LIMITATIONS (F1): round-to-nearest only; FZ/DN/exception flags and
-//! NaN-payload quieting are not modelled, so VADD is only checked on normal
-//! values. Bit-exact guarantees apply to VMOV/VLDR/VSTR. Double precision
+//! KNOWN LIMITATIONS (F1/F2): round-to-nearest only; FZ/DN/exception flags and
+//! NaN-payload quieting are not modelled, so VADD/VSUB/VMUL/VDIV are only
+//! checked on exactly-representable operands/results (divide-by-zero and NaN
+//! never set FPSCR exception flags). Bit-exact guarantees apply to
+//! VMOV/VLDR/VSTR and the VMOV modified immediate. Double precision
 //! (CP11) is unsupported. Lazy FP stacking is not implemented — an exception
 //! taken mid-FP does not preserve S registers (CONTROL.FPCA is not set).
 
@@ -85,13 +87,45 @@ fn vmov_rt_sn(out: &mut Vec<u16>, rt: u8, sn: u8) {
     push32(out, hw1, hw2);
 }
 
-/// VADD.F32 Sd, Sn, Sm.
-fn vadd_f32(out: &mut Vec<u16>, sd: u8, sn: u8, sm: u8) {
+/// Common encoder for the VFP three-register arithmetic ops; `op_hi` is the
+/// {23,21,20} opcode bits already positioned in hw1 (0xEE30 VADD/VSUB, 0xEE20
+/// VMUL, 0xEE80 VDIV) and `op6` selects the VADD/VSUB sibling (hw2[6]).
+fn vfp_arith(out: &mut Vec<u16>, op_hi: u16, op6: u16, sd: u8, sn: u8, sm: u8) {
     let (vd, d) = ((sd >> 1) as u16, (sd & 1) as u16);
     let (vn, n) = ((sn >> 1) as u16, (sn & 1) as u16);
     let (vm, m) = ((sm >> 1) as u16, (sm & 1) as u16);
-    let hw1 = 0xEE30 | (d << 6) | vn;
-    let hw2 = (vd << 12) | 0x0A00 | (n << 7) | (m << 5) | vm;
+    let hw1 = op_hi | (d << 6) | vn;
+    let hw2 = (vd << 12) | 0x0A00 | (n << 7) | (op6 << 6) | (m << 5) | vm;
+    push32(out, hw1, hw2);
+}
+
+/// VADD.F32 Sd, Sn, Sm.
+fn vadd_f32(out: &mut Vec<u16>, sd: u8, sn: u8, sm: u8) {
+    vfp_arith(out, 0xEE30, 0, sd, sn, sm);
+}
+
+/// VSUB.F32 Sd, Sn, Sm.
+fn vsub_f32(out: &mut Vec<u16>, sd: u8, sn: u8, sm: u8) {
+    vfp_arith(out, 0xEE30, 1, sd, sn, sm);
+}
+
+/// VMUL.F32 Sd, Sn, Sm.
+fn vmul_f32(out: &mut Vec<u16>, sd: u8, sn: u8, sm: u8) {
+    vfp_arith(out, 0xEE20, 0, sd, sn, sm);
+}
+
+/// VDIV.F32 Sd, Sn, Sm.
+fn vdiv_f32(out: &mut Vec<u16>, sd: u8, sn: u8, sm: u8) {
+    vfp_arith(out, 0xEE80, 0, sd, sn, sm);
+}
+
+/// VMOV.F32 Sd, #imm8 (VFP modified immediate).
+fn vmov_imm_f32(out: &mut Vec<u16>, sd: u8, imm8: u8) {
+    let (vd, d) = ((sd >> 1) as u16, (sd & 1) as u16);
+    let imm4h = ((imm8 >> 4) & 0xF) as u16;
+    let imm4l = (imm8 & 0xF) as u16;
+    let hw1 = 0xEEB0 | (d << 6) | imm4h;
+    let hw2 = (vd << 12) | 0x0A00 | imm4l;
     push32(out, hw1, hw2);
 }
 
@@ -405,6 +439,149 @@ fn vmov_split_bit_boundary_registers_execute() {
     // Neighbours must be untouched (no aliasing into S15/S8 etc).
     assert_eq!(s_reg(&sys, 15), 0);
     assert_eq!(s_reg(&sys, 8), 0);
+}
+
+// --- F2: VSUB / VMUL / VDIV / VMOV-imm end-to-end -------------------------
+//
+// All operands are exactly representable f32 values whose result is also
+// exact, so the assertions are bit-exact despite the round-to-nearest-only
+// fidelity. FZ/DN/exception flags remain unmodelled (KNOWN LIMITATION).
+
+#[test]
+fn vsub_f32_end_to_end_bit_exact() {
+    // 3.75 - 1.5 = 2.25, all exact in f32.
+    let minuend = 3.75f32.to_bits();
+    let subtrahend = 1.5f32.to_bits();
+    let expected = 2.25f32.to_bits();
+
+    let mut p = Vec::new();
+    load_imm32(&mut p, 0, minuend);
+    vmov_sn_rt(&mut p, 0, 0); // S0 = 3.75
+    load_imm32(&mut p, 1, subtrahend);
+    vmov_sn_rt(&mut p, 1, 1); // S1 = 1.5
+    vsub_f32(&mut p, 2, 0, 1); // S2 = S0 - S1
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    assert_eq!(s_reg(&sys, 2), expected, "S2 = 3.75 - 1.5 = 2.25");
+}
+
+#[test]
+fn vmul_f32_end_to_end_bit_exact() {
+    // 1.5 * 2.5 = 3.75, all exact in f32.
+    let a = 1.5f32.to_bits();
+    let b = 2.5f32.to_bits();
+    let expected = 3.75f32.to_bits();
+
+    let mut p = Vec::new();
+    load_imm32(&mut p, 0, a);
+    vmov_sn_rt(&mut p, 0, 0);
+    load_imm32(&mut p, 1, b);
+    vmov_sn_rt(&mut p, 1, 1);
+    vmul_f32(&mut p, 2, 0, 1); // S2 = S0 * S1
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    assert_eq!(s_reg(&sys, 2), expected, "S2 = 1.5 * 2.5 = 3.75");
+}
+
+#[test]
+fn vdiv_f32_end_to_end_bit_exact() {
+    // 3.75 / 1.5 = 2.5, all exact in f32.
+    let num = 3.75f32.to_bits();
+    let den = 1.5f32.to_bits();
+    let expected = 2.5f32.to_bits();
+
+    let mut p = Vec::new();
+    load_imm32(&mut p, 0, num);
+    vmov_sn_rt(&mut p, 0, 0);
+    load_imm32(&mut p, 1, den);
+    vmov_sn_rt(&mut p, 1, 1);
+    vdiv_f32(&mut p, 2, 0, 1); // S2 = S0 / S1
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    assert_eq!(s_reg(&sys, 2), expected, "S2 = 3.75 / 1.5 = 2.5");
+}
+
+#[test]
+fn vmov_immediate_loads_exact_f32() {
+    // VFP modified immediates expand to exactly-representable values.
+    let mut p = Vec::new();
+    vmov_imm_f32(&mut p, 0, 0x00); // S0 = 2.0
+    vmov_imm_f32(&mut p, 31, 0x70); // S31 = 1.0 (split-bit destination)
+    vmov_imm_f32(&mut p, 4, 0x80); // S4 = -2.0 (sign bit)
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    assert_eq!(s_reg(&sys, 0), 2.0f32.to_bits(), "S0 = #2.0");
+    assert_eq!(s_reg(&sys, 31), 1.0f32.to_bits(), "S31 = #1.0");
+    assert_eq!(s_reg(&sys, 4), (-2.0f32).to_bits(), "S4 = #-2.0");
+}
+
+#[test]
+fn multi_op_float_expression_end_to_end() {
+    // The F2 milestone: a multi-op expression computed entirely by real VFP
+    // instructions, observed by snapshot. Compute
+    //   d = (a * b) - (e / f)
+    // with a=1.5, b=2.5 → a*b=3.75; e=4.5, f=1.5 → e/f=3.0; d=0.75 (exact).
+    // Also store d to memory via VSTR to prove the value flows through the
+    // real SystemBus. (The VMOV #imm encoder is exercised separately by
+    // vmov_immediate_loads_exact_f32; here every operand is loaded via
+    // load_imm32 + VMOV Sn,Rt so the focus stays on VMUL/VDIV/VSUB.)
+    let a = 1.5f32.to_bits();
+    let b = 2.5f32.to_bits();
+    let e = 4.5f32.to_bits();
+    let f = 1.5f32.to_bits();
+    let expected = 0.75f32.to_bits();
+
+    let mut p = Vec::new();
+    load_imm32(&mut p, 0, a);
+    vmov_sn_rt(&mut p, 0, 0); // S0 = a
+    load_imm32(&mut p, 1, b);
+    vmov_sn_rt(&mut p, 1, 1); // S1 = b
+    load_imm32(&mut p, 2, e);
+    vmov_sn_rt(&mut p, 2, 2); // S2 = e
+    load_imm32(&mut p, 3, f);
+    vmov_sn_rt(&mut p, 3, 3); // S3 = f
+    vmul_f32(&mut p, 4, 0, 1); // S4 = a * b = 3.75
+    vdiv_f32(&mut p, 5, 2, 3); // S5 = e / f = 3.0
+    vsub_f32(&mut p, 6, 4, 5); // S6 = 3.75 - 3.0 = 0.75
+    load_imm32(&mut p, 7, DATA_BASE);
+    vstr(&mut p, 6, 7, 0); // [DATA_BASE] = S6
+    vmov_rt_sn(&mut p, 8, 6); // R8 = S6
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 300);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    assert_eq!(s_reg(&sys, 4), 3.75f32.to_bits(), "S4 = a*b");
+    assert_eq!(s_reg(&sys, 5), 3.0f32.to_bits(), "S5 = e/f");
+    assert_eq!(s_reg(&sys, 6), expected, "S6 = (a*b) - (e/f) = 0.75");
+    assert_eq!(gpr(&sys, 8), expected, "R8 (VMOV from S6) = 0.75 bits");
+    assert_eq!(
+        sys.bus.sram().read32(DATA_BASE),
+        Some(expected),
+        "VSTR wrote 0.75 to memory"
+    );
 }
 
 #[test]
