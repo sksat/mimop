@@ -202,11 +202,19 @@ fn write_special_reg(state: &mut CpuState, sysm: u8, value: u32) {
         }
         19 => state.faultmask = value & 1 != 0, // FAULTMASK
         20 => {
-            // CONTROL: in Handler mode, SPSEL writes are ignored
+            // CONTROL. Per ARMv8-M (MSR pseudocode): nPRIV (bit0) is written
+            // in any mode; SPSEL (bit1) only in Thread mode; FPCA (bit2) IS
+            // writable from Rn when the FP extension is present (software uses
+            // this to set/clear the active FP context). SFPA (bit3) is Secure
+            // and, with no TrustZone, is preserved. So FPCA must follow Rn<2>,
+            // NOT be clobbered (the old `& 0x03` always-clear) nor preserved
+            // (which would prevent firmware from clearing it).
             if state.mode == ExecMode::Handler {
-                state.control = (state.control & 0x02) | (value as u8 & 0x01);
+                // SPSEL write ignored in Handler; write nPRIV+FPCA, keep SPSEL/SFPA.
+                state.control = (state.control & 0x0A) | (value as u8 & 0x05);
             } else {
-                state.control = value as u8 & 0x03;
+                // Thread mode: write nPRIV/SPSEL/FPCA (bits 0-2), keep SFPA.
+                state.control = (state.control & 0x08) | (value as u8 & 0x07);
             }
         }
         _ => {}
@@ -403,8 +411,19 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
     // UsageFault path yet, so we surface `NoCoprocessor` and let the system
     // layer halt. The check is gated on `is_vfp_insn` so it never touches
     // the hot path of ordinary (non-coproc) instruction decode/execute.
-    if is_vfp_insn(insn) && !fpu_enabled(bus, ctx) {
-        return Err(CpuError::NoCoprocessor);
+    if is_vfp_insn(insn) {
+        if !fpu_enabled(bus, ctx) {
+            return Err(CpuError::NoCoprocessor);
+        }
+        // Eager FP context stacking (FPU exception-safety): executing any
+        // VFP instruction marks the FP context active by setting
+        // CONTROL.FPCA (bit 2). A subsequent exception entry consults FPCA
+        // to decide whether to push the extended (FType=0) frame so that
+        // S0-S15/FPSCR survive the handler. Set conservatively for every
+        // is_vfp_insn (including read-only VMRS) — ARMv8-M ARM B3.3.2.
+        // SFPA (bit 3, Secure) is irrelevant without TrustZone. MSR CONTROL
+        // never writes FPCA, so this is the only producer of the bit.
+        state.control |= 0x04;
     }
 
     match *insn {
@@ -2322,6 +2341,27 @@ mod tests {
             state.basepri, 0x40,
             "BASEPRI low nibble must be RES0 on RP2350"
         );
+    }
+
+    #[test]
+    fn msr_control_writes_fpca_from_source() {
+        // MSR CONTROL, R0 (sysm=20): encoding F380 8814. Per ARMv8-M, FPCA
+        // (bit2) IS writable from Rn<2> (software manages the FP context):
+        // Rn<2>=1 sets it, Rn<2>=0 clears it. The old code clobbered FPCA
+        // unconditionally (always-clear), which was wrong in both directions.
+        // Source bit2=1 → FPCA set.
+        let (mut state, mut bus) = setup_stream(&[0xF380, 0x8814]);
+        state.control = 0x00;
+        state.r[0] = 0x05; // nPRIV + FPCA
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.control & 0x04, 0x04, "FPCA set from Rn<2>=1");
+        assert_eq!(state.control & 0x01, 0x01, "nPRIV written");
+        // Source bit2=0 → FPCA cleared (firmware clearing the FP context).
+        let (mut state, mut bus) = setup_stream(&[0xF380, 0x8814]);
+        state.control = 0x04; // FPCA active
+        state.r[0] = 0x01; // nPRIV, FPCA bit clear
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.control & 0x04, 0x00, "FPCA cleared from Rn<2>=0");
     }
 
     #[test]

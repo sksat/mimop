@@ -16,9 +16,13 @@
 //! checked on exactly-representable operands/results (divide-by-zero and NaN
 //! never set FPSCR exception flags). Bit-exact guarantees apply to
 //! VMOV/VLDR/VSTR and the VMOV modified immediate. Double precision
-//! (CP11) is unsupported. Lazy FP stacking is not implemented — an exception
-//! taken mid-FP does not preserve S registers (CONTROL.FPCA is not set).
+//! (CP11) is unsupported. *True-lazy* FP stacking (FPCCR.LSPACT / FPCAR) is
+//! not implemented, but *eager* FP context stacking IS: executing any VFP
+//! instruction sets CONTROL.FPCA, so an exception taken mid-FP pushes the
+//! extended (FType=0) frame and S0-S15/FPSCR survive the handler. See
+//! `fp_context_preserved_across_timer_irq` below.
 
+use essiun_core::time::Tick;
 use essiun_rp2350::system::{CpuCore, Rp2350System};
 
 const CODE_BASE: u32 = 0x2000_0000;
@@ -1305,5 +1309,142 @@ fn vsqrt_halts_when_cpacr_disabled() {
         sys.halt_reason().unwrap_or("").contains("NoCoprocessor"),
         "halt reason should be NoCoprocessor, got: {:?}",
         sys.halt_reason()
+    );
+}
+
+// --- FPU eager FP context stacking across an exception (R-4) --------------
+
+/// End-to-end proof of FPU exception safety: a Thread that is using the FP
+/// unit (CONTROL.FPCA set by a VFP instruction) takes a TIMER0 IRQ; the
+/// handler clobbers S0-S15/FPSCR *and* S16-S31 with its own VFP work, then
+/// `BX LR`. After the return the caller-visible FP context (S0-S15 + FPSCR)
+/// must be exactly what it was before the interrupt — the extended (FType=0)
+/// exception frame stacked and unstacked them. S16-S31 are callee-saved and
+/// are NOT stacked, so they keep the handler's clobbered values.
+#[test]
+fn fp_context_preserved_across_timer_irq() {
+    const HANDLER_BASE: u32 = 0x2000_1000;
+    const VTOR_BASE: u32 = 0x2000_2000;
+    const S_CLOBBER: u32 = 0xC0DE_C0DE;
+    const ORIG_FPSCR: u32 = 0x8000_0000; // FPSCR.N set — a recognisable value
+    const FPSCR_CLOBBER: u32 = 0x1000_0000;
+
+    // Thread program: enable CPACR, touch the FP unit (sets CONTROL.FPCA so
+    // the next exception entry stacks the extended frame), then park in `B .`.
+    let mut thread = Vec::new();
+    enable_cpacr_via_firmware(&mut thread);
+    vmov_reg_f32(&mut thread, 0, 0); // VMOV S0, S0 — no-op value-wise, sets FPCA
+    b_dot(&mut thread);
+
+    // Handler: clobber a representative span of the FP register file plus
+    // FPSCR, clear the TIMER0 IRQ source (INTR W1C + INTF), then BX LR.
+    let mut handler = Vec::new();
+    load_imm32(&mut handler, 0, S_CLOBBER);
+    for &sn in &[0u8, 1, 15, 16, 17, 31] {
+        vmov_sn_rt(&mut handler, sn, 0);
+    }
+    load_imm32(&mut handler, 1, FPSCR_CLOBBER);
+    vmsr(&mut handler, 1); // FPSCR = clobber
+    load_imm32(&mut handler, 0, 0x400B_003C); // TIMER0 INTR
+    movs_imm8(&mut handler, 1, 1);
+    str_rt_rn0(&mut handler, 1, 0); // W1C alarm0
+    load_imm32(&mut handler, 0, 0x400B_0044); // TIMER0 INTF
+    movs_imm8(&mut handler, 1, 0);
+    str_rt_rn0(&mut handler, 1, 0);
+    handler.push(0x4770); // BX LR (EXC_RETURN)
+
+    let mut sys = boot_program(&thread);
+    sys.bus
+        .sram_mut()
+        .load(HANDLER_BASE, &halfwords_to_bytes(&handler));
+    // Vector table: TIMER0_IRQ_0 = IRQ0 = exception 16 → offset 0x40.
+    let handler_vec: u32 = HANDLER_BASE | 1; // Thumb bit
+    sys.bus
+        .sram_mut()
+        .load(VTOR_BASE + 0x40, &handler_vec.to_le_bytes());
+    sys.scs0.write(0xD08, VTOR_BASE); // VTOR
+    sys.nvic0.write_reg(0x100, 1); // NVIC ISER0 — enable IRQ0
+
+    // Seed the caller's FP register file + FPSCR with distinct sentinels.
+    {
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!()
+        };
+        for i in 0..32 {
+            state.reg.s[i] = 0xA000_0000 + i as u32;
+        }
+        state.reg.fpscr = ORIG_FPSCR;
+    }
+
+    // Arm TIMER0 alarm0 for 1 us so the IRQ fires while the thread is parked.
+    sys.timer0.write(Tick(0), 0x040, 0x01); // INTE.alarm0
+    sys.timer0.write(Tick(0), 0x010, 1); // ALARM0 target
+
+    // Step until we observe a full Thread → Handler → Thread round trip.
+    let mut entered_handler = false;
+    let mut returned = false;
+    for _ in 0..600 {
+        assert!(sys.step_one(), "halted early: {:?}", sys.halt_reason());
+        let CpuCore::Arm(state) = &sys.core0 else {
+            unreachable!()
+        };
+        match state.reg.mode {
+            essiun_rp2350::cpu::state::ExecMode::Handler => entered_handler = true,
+            essiun_rp2350::cpu::state::ExecMode::Thread if entered_handler => {
+                returned = true;
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert!(entered_handler, "TIMER0 IRQ never entered the handler");
+    assert!(returned, "handler never returned to Thread mode");
+
+    // S0-S15 and FPSCR must be exactly the pre-interrupt values: the extended
+    // frame round-tripped them across the handler's clobbering.
+    for i in 0..16 {
+        assert_eq!(
+            s_reg(&sys, i),
+            0xA000_0000 + i as u32,
+            "S{i} must be restored across the IRQ"
+        );
+    }
+    assert_eq!(
+        fpscr(&sys),
+        ORIG_FPSCR,
+        "FPSCR must be restored across the IRQ"
+    );
+
+    // S16-S31 are callee-saved (never stacked): the ones the handler wrote keep
+    // the clobber value; the untouched ones keep their original sentinel.
+    assert_eq!(
+        s_reg(&sys, 16),
+        S_CLOBBER,
+        "S16 is NOT restored (callee-saved)"
+    );
+    assert_eq!(
+        s_reg(&sys, 17),
+        S_CLOBBER,
+        "S17 is NOT restored (callee-saved)"
+    );
+    assert_eq!(
+        s_reg(&sys, 31),
+        S_CLOBBER,
+        "S31 is NOT restored (callee-saved)"
+    );
+    assert_eq!(
+        s_reg(&sys, 20),
+        0xA000_0000 + 20,
+        "S20 untouched by handler stays at its sentinel"
+    );
+
+    // FPCA must be active again after the extended-frame return.
+    let CpuCore::Arm(state) = &sys.core0 else {
+        unreachable!()
+    };
+    assert_ne!(
+        state.reg.control & 0x04,
+        0,
+        "CONTROL.FPCA re-activated on extended-frame return"
     );
 }

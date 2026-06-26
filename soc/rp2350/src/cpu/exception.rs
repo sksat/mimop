@@ -1,17 +1,28 @@
 //! ARMv8-M exception entry / return for the RP2350 Cortex-M33.
 //!
-//! MVP scope: external IRQ entry only — basic 8-word stack frame (no FPU
-//! stacking), `EXC_RETURN` semantics for Thread+MSP and Handler+MSP returns,
-//! IPSR.exception_number updated, mode switched to Handler. PSP returns are
-//! decoded (so a firmware that legitimately came from Thread+PSP still
-//! unwinds correctly), but the MVP does not exercise that path.
+//! Scope: external IRQ entry only — basic 8-word stack frame (plus the FP
+//! extended frame, see below), `EXC_RETURN` semantics for Thread+MSP and
+//! Handler+MSP returns, IPSR.exception_number updated, mode switched to
+//! Handler. PSP returns are decoded (so a firmware that legitimately came from
+//! Thread+PSP still unwinds correctly), but the MVP does not exercise that
+//! path.
 //!
 //! CCR.STKALIGN (RAO/WI on ARMv8-M Mainline) is honoured: if the pre-entry
 //! SP is not 8-byte aligned an extra padding word is pushed and the stacked
 //! xPSR[9] is set so the matching return pops it back (ARMv8-M ARM B3.3.1).
 //!
+//! FPU eager FP context stacking IS supported: if CONTROL.FPCA is set at
+//! entry (any VFP instruction was executed in the interrupted context — see
+//! [`crate::cpu::execute`]) the *extended* FType=0 frame is pushed, which adds
+//! S0-S15 (SP+0x20..+0x5C), FPSCR (SP+0x60) and a reserved word (SP+0x64)
+//! *above* the basic integer frame for a 104-byte total (ARMv8-M ARM B3.19).
+//! The matching return restores S0-S15/FPSCR (S16-S31 are callee-saved and not
+//! stacked). Frame shape on return is decided by EXC_RETURN.FType, never the
+//! live FPCA, so nested FP/non-FP exceptions interleave correctly.
+//!
 //! Scope-out (see DESIGN.md §10.9 KNOWN LIMITATIONS):
-//! - FPU stacking / FType=0 extended frames
+//! - True-lazy FP stacking (FPCCR.LSPEN/LSPACT, FPCAR, deferred push) — this
+//!   is *eager* stacking only; FPCCR.ASPEN detail is likewise deferred
 //! - PSP-driven Thread mode swap on entry
 //! - System exceptions (NMI / HardFault / PendSV / SysTick) entry path —
 //!   PENDSV/PENDST set-bits live in [`crate::scs::Scs`] but their handlers
@@ -26,23 +37,47 @@ use crate::nvic::Nvic;
 use crate::scs::Scs;
 
 /// EXC_RETURN magic values (ARMv8-M, no Security Extensions, FType=1).
+///
+/// FType (bit 4) == 1 means the stacked frame is the *basic* 8-word integer
+/// frame (no FP context). These are the values used when CONTROL.FPCA was 0
+/// at exception entry.
 pub const EXC_RETURN_HANDLER_MSP: u32 = 0xFFFF_FFF1;
 pub const EXC_RETURN_THREAD_MSP: u32 = 0xFFFF_FFF9;
 pub const EXC_RETURN_THREAD_PSP: u32 = 0xFFFF_FFFD;
+
+/// EXC_RETURN magic values with FType (bit 4) == 0 — the *extended* frame that
+/// also carries S0-S15 + FPSCR (ARMv8-M ARM B3.3 / B3.19). Emitted when
+/// CONTROL.FPCA was 1 at exception entry. These differ from the basic values
+/// only in bit 4 being cleared.
+pub const EXC_RETURN_HANDLER_MSP_FP: u32 = 0xFFFF_FFE1;
+pub const EXC_RETURN_THREAD_MSP_FP: u32 = 0xFFFF_FFE9;
+pub const EXC_RETURN_THREAD_PSP_FP: u32 = 0xFFFF_FFED;
+
+/// EXC_RETURN bit 4: FType. 1 = basic frame, 0 = extended (FP) frame.
+const EXC_RETURN_FTYPE_BIT: u32 = 1 << 4;
+
+/// CONTROL bit 2: FPCA (floating-point context active).
+const CONTROL_FPCA_BIT: u8 = 0x04;
 
 /// xPSR bit 9 — stack alignment flag inserted by exception entry when the
 /// pre-entry SP was not 8-byte aligned. ARMv8-M ARM B3.3.1 / CCR.STKALIGN.
 const XPSR_STKALIGN_BIT: u32 = 1 << 9;
 
-/// True if `value` is in the EXC_RETURN range (`0xFFFF_FFF0` upwards).
+/// True if `value` is in the EXC_RETURN range (`0xFFFF_FFE0` upwards).
 ///
-/// Matches the broad 28-bit prefix check the RP2040 implementation uses —
-/// firmware-emitted EXC_RETURN values typically have bit 0 set (Thumb),
-/// but a POP `{..., PC}` will strip bit 0 in [`crate::cpu::execute`]; the
-/// prefix check still classifies the stripped value correctly so the
-/// system loop performs the unstacking.
+/// The prefix is `0xFFFF_FFE0` (bits[31:5] all ones) rather than the narrower
+/// `0xFFFF_FFF0` so the FType=0 *extended-frame* EXC_RETURN values
+/// (0xFFFF_FFE1 / E9 / ED) are also recognised — clearing bit 4 (FType) drops
+/// the value out of the old 0xFFFF_FFF0 window. Bit 5 (DCRS) is RES1 in our
+/// non-secure subset, so 0xFFFF_FFE0 is the tightest prefix covering both the
+/// basic (0xF1/F9/FD) and extended (0xE1/E9/ED) values.
+///
+/// Firmware-emitted EXC_RETURN values typically have bit 0 set (Thumb), but a
+/// POP `{..., PC}` will strip bit 0 in [`crate::cpu::execute`]; the prefix
+/// check still classifies the stripped value correctly so the system loop
+/// performs the unstacking.
 pub fn is_exc_return(value: u32) -> bool {
-    value & 0xFFFF_FFF0 == 0xFFFF_FFF0
+    value & 0xFFFF_FFE0 == 0xFFFF_FFE0
 }
 
 /// External IRQ N → ARM exception number N + 16.
@@ -69,24 +104,45 @@ pub fn exception_entry<Ctx, B: BusAccessor<Ctx>>(
     let exception_number = irq_to_exception_number(irq);
 
     let frame_sp = state.sp();
-    let exc_return = if state.mode == ExecMode::Handler {
-        EXC_RETURN_HANDLER_MSP
-    } else if state.control & 0x02 != 0 {
-        EXC_RETURN_THREAD_PSP
-    } else {
-        EXC_RETURN_THREAD_MSP
+
+    // Eager FP context stacking: if the interrupted context had an active FP
+    // context (CONTROL.FPCA == 1, set by [`crate::cpu::execute`] on any VFP
+    // instruction) we push the *extended* frame (FType=0) which also carries
+    // S0-S15 + FPSCR, so the handler may freely clobber them. Otherwise the
+    // classic basic frame (FType=1) is pushed unchanged.
+    let fp_active = state.control & CONTROL_FPCA_BIT != 0;
+
+    let exc_return = match (state.mode, state.control & 0x02 != 0, fp_active) {
+        (ExecMode::Handler, _, false) => EXC_RETURN_HANDLER_MSP,
+        (ExecMode::Handler, _, true) => EXC_RETURN_HANDLER_MSP_FP,
+        (_, true, false) => EXC_RETURN_THREAD_PSP,
+        (_, true, true) => EXC_RETURN_THREAD_PSP_FP,
+        (_, false, false) => EXC_RETURN_THREAD_MSP,
+        (_, false, true) => EXC_RETURN_THREAD_MSP_FP,
     };
 
-    // 8-word basic frame (low-to-high address):
+    // Basic 8-word integer frame (low-to-high address):
     //   SP+0:R0, +4:R1, +8:R2, +12:R3, +16:R12, +20:LR, +24:ReturnPC, +28:xPSR
+    // The extended frame (FType=0) appends, *above* the integer part
+    // (ARMv8-M ARM B3.19 PushStack / FPCAR default = frameptr+0x20):
+    //   SP+0x20..+0x5C: S0..S15, SP+0x60: FPSCR, SP+0x64: reserved word
+    // for a total of 26 words = 104 bytes. R0 always sits at the lowest
+    // (final-SP) address — the FP registers are stacked *higher*, never below
+    // the integer frame.
     //
     // ARMv8-M Mainline mandates 8-byte SP alignment at exception entry
     // (CCR.STKALIGN is RAO/WI — ARMv8-M ARM B3.3.1 / B3.5.7). If SP[2] is
-    // set we insert a single padding word so the basic frame is placed at
-    // an 8-byte aligned address, and we record this in stacked xPSR[9] so
-    // the matching exception_return pops the pad word back.
+    // set we insert a single padding word so the frame is placed at an
+    // 8-byte aligned address, and we record this in stacked xPSR[9] so the
+    // matching exception_return pops the pad word back. Both 32 and 104 are
+    // multiples of 8, so the alignment decision is independent of frame size.
+    let base_size: u32 = if fp_active { 104 } else { 32 };
     let needs_padding = (frame_sp & 0x4) != 0;
-    let adjustment = if needs_padding { 36 } else { 32 };
+    let adjustment = if needs_padding {
+        base_size + 4
+    } else {
+        base_size
+    };
     let new_sp = frame_sp.wrapping_sub(adjustment);
     let return_pc = state.pc;
     let mut stacked_xpsr = state.xpsr() & !XPSR_STKALIGN_BIT;
@@ -103,6 +159,24 @@ pub fn exception_entry<Ctx, B: BusAccessor<Ctx>>(
     bus.write32(ctx, new_sp.wrapping_add(24), return_pc)?;
     bus.write32(ctx, new_sp.wrapping_add(28), stacked_xpsr)?;
 
+    if fp_active {
+        // Extended FP frame (ARMv8-M ARM B3.19 / Fig B1-3): the integer
+        // frame (R0..xPSR) occupies the LOW addresses (SP+0x00..+0x1C) and
+        // the FP registers sit ABOVE it:
+        //   S0-S15  at SP+0x20..+0x5C
+        //   FPSCR   at SP+0x60
+        //   reserved at SP+0x64
+        // Total 0x68 = 104 bytes (26 words). This layout is confirmed by
+        // FPCAR defaulting to frameptr+0x20 (the base of the FP area) and
+        // ensures fault/RTOS handlers can read stacked PC (SP+0x18) and
+        // xPSR (SP+0x1C) at the same offsets as a basic frame.
+        for i in 0..16 {
+            bus.write32(ctx, new_sp.wrapping_add(0x20 + i * 4), state.s[i as usize])?;
+        }
+        bus.write32(ctx, new_sp.wrapping_add(0x60), state.fpscr)?;
+        bus.write32(ctx, new_sp.wrapping_add(0x64), 0)?; // reserved
+    }
+
     // Commit the new stack pointer to whichever bank we just stacked on.
     if state.mode == ExecMode::Handler || state.control & 0x02 == 0 {
         state.sp_main = new_sp;
@@ -111,6 +185,11 @@ pub fn exception_entry<Ctx, B: BusAccessor<Ctx>>(
     }
 
     state.lr = exc_return;
+
+    // The handler runs with no active FP context until it itself touches a
+    // VFP instruction; the interrupted context's FP-active state is now
+    // recorded purely in EXC_RETURN.FType. ARMv8-M ARM B3.19.
+    state.control &= !CONTROL_FPCA_BIT;
 
     // Fetch the handler PC from VTOR + 4*exception_number.
     let vector_addr = scs.vtor().wrapping_add((exception_number as u32) * 4);
@@ -149,6 +228,11 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>>(
 
     let use_psp = exc_return & 0x04 != 0; // bit 2: 0=MSP, 1=PSP
     let return_to_handler = exc_return & 0x08 == 0; // bit 3: 0=Handler, 1=Thread
+    // FType (bit 4): 0 = extended (FP) frame, 1 = basic frame. The frame
+    // shape MUST be derived from the EXC_RETURN value, NOT the current
+    // CONTROL.FPCA — entry clears FPCA, and nested exceptions can interleave
+    // FP and non-FP contexts, so only the LR carries the correct shape.
+    let extended = exc_return & EXC_RETURN_FTYPE_BIT == 0;
     let frame_sp = if use_psp {
         state.sp_process
     } else {
@@ -173,15 +257,36 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>>(
     state.pc = return_pc & !1;
     state.restore_xpsr(xpsr);
 
+    if extended {
+        // Restore S0-S15 from SP+0x20..+0x5C and FPSCR from SP+0x60. S16-S31
+        // are callee-saved and were never stacked, so they are intentionally
+        // left untouched (the handler "owns" them across the return).
+        for i in 0..16 {
+            state.s[i as usize] = bus.read32(ctx, frame_sp.wrapping_add(0x20 + i * 4))?;
+        }
+        state.fpscr = bus.read32(ctx, frame_sp.wrapping_add(0x60))?;
+    }
+
     // Reverse the CCR.STKALIGN fixup: if the entry inserted a pad word the
-    // stacked xPSR[9] is 1, so add an extra word back on top of the basic
-    // frame to restore the pre-entry SP. ARMv8-M ARM B3.3.4.
+    // stacked xPSR[9] is 1, so add an extra word back on top of the frame to
+    // restore the pre-entry SP. ARMv8-M ARM B3.3.4. The base frame size is
+    // 104 for the extended frame, 32 for the basic frame.
+    let base_size = if extended { 104 } else { 32 };
     let stkalign_pad = if xpsr & XPSR_STKALIGN_BIT != 0 { 4 } else { 0 };
-    let new_sp = frame_sp.wrapping_add(32).wrapping_add(stkalign_pad);
+    let new_sp = frame_sp.wrapping_add(base_size).wrapping_add(stkalign_pad);
     if use_psp {
         state.sp_process = new_sp;
     } else {
         state.sp_main = new_sp;
+    }
+
+    // CONTROL.FPCA follows EXC_RETURN.FType on return: an extended-frame
+    // return re-activates the FP context (so a further VFP use re-stacks),
+    // a basic-frame return clears it. ARMv8-M ARM B3.19 (ExceptionReturn).
+    if extended {
+        state.control |= CONTROL_FPCA_BIT;
+    } else {
+        state.control &= !CONTROL_FPCA_BIT;
     }
 
     state.mode = if return_to_handler {
@@ -378,8 +483,13 @@ mod tests {
         assert!(is_exc_return(EXC_RETURN_HANDLER_MSP));
         assert!(is_exc_return(EXC_RETURN_THREAD_MSP));
         assert!(is_exc_return(EXC_RETURN_THREAD_PSP));
+        // FType=0 extended-frame EXC_RETURN values must also be recognised.
+        assert!(is_exc_return(EXC_RETURN_HANDLER_MSP_FP));
+        assert!(is_exc_return(EXC_RETURN_THREAD_MSP_FP));
+        assert!(is_exc_return(EXC_RETURN_THREAD_PSP_FP));
         // POP {PC} strips bit 0; the prefix check must still classify it.
         assert!(is_exc_return(EXC_RETURN_THREAD_MSP & !1));
+        assert!(is_exc_return(EXC_RETURN_THREAD_MSP_FP & !1));
         assert!(!is_exc_return(0x2000_0001));
         assert!(!is_exc_return(0));
     }
@@ -466,5 +576,204 @@ mod tests {
         assert_eq!(state.lr, EXC_RETURN_HANDLER_MSP);
         assert!(state.sp() < sp_after_irq0);
         assert_eq!(state.exception_number, 17);
+    }
+
+    // ----- FPU eager FP context stacking (FType=0 extended frame) ----------
+
+    /// FPCA == 0 → the basic integer frame is unchanged and the EXC_RETURN
+    /// keeps FType (bit 4) set. Regression guard so the FP path never leaks
+    /// into the non-FP case.
+    #[test]
+    fn entry_without_fpca_uses_basic_frame_ftype1() {
+        let (mut state, mut bus, mut nvic, scs) = setup_for_irq();
+        assert_eq!(state.control & 0x04, 0, "precondition: FPCA clear");
+        let old_sp = state.sp();
+
+        exception_entry(&mut state, &mut bus, &(), &mut nvic, &scs, 0).unwrap();
+
+        assert_eq!(state.lr, EXC_RETURN_THREAD_MSP, "basic frame → FType=1");
+        assert_ne!(state.lr & EXC_RETURN_FTYPE_BIT, 0, "bit 4 set");
+        assert_eq!(state.sp(), old_sp - 32, "basic frame is 32 bytes");
+    }
+
+    /// FPCA == 1 → extended FType=0 frame. Verify the exact ARM ARM (B3.19)
+    /// layout: basic integer frame at SP+0..+0x1C, S0-S15 at SP+0x20..+0x5C,
+    /// FPSCR at SP+0x60, reserved word at SP+0x64 (104 bytes total). The
+    /// EXC_RETURN gains FType=0 and CONTROL.FPCA is cleared for the handler.
+    #[test]
+    fn entry_with_fpca_builds_extended_frame() {
+        let (mut state, mut bus, mut nvic, scs) = setup_for_irq();
+        state.control |= 0x04; // FPCA
+        // Distinct sentinel values in S0-S31 and FPSCR.
+        for i in 0..32 {
+            state.s[i] = 0x5000_0000 + i as u32;
+        }
+        state.fpscr = 0xABCD_0000;
+        let old_sp = state.sp();
+        let old_pc = state.pc;
+        let old_lr = state.lr;
+
+        exception_entry(&mut state, &mut bus, &(), &mut nvic, &scs, 0).unwrap();
+
+        assert_eq!(state.lr, EXC_RETURN_THREAD_MSP_FP, "extended → FType=0");
+        assert_eq!(state.lr & EXC_RETURN_FTYPE_BIT, 0, "bit 4 cleared");
+        assert_eq!(state.sp(), old_sp - 104, "extended frame is 104 bytes");
+        assert_eq!(state.control & 0x04, 0, "FPCA cleared for the handler");
+
+        let fp = state.sp();
+        // Basic integer frame at the low addresses (R0 at the final SP).
+        assert_eq!(bus.read32(&(), fp).unwrap(), 0x11, "R0 at SP+0");
+        assert_eq!(bus.read32(&(), fp + 4).unwrap(), 0x22);
+        assert_eq!(bus.read32(&(), fp + 8).unwrap(), 0x33);
+        assert_eq!(bus.read32(&(), fp + 12).unwrap(), 0x44);
+        assert_eq!(bus.read32(&(), fp + 20).unwrap(), old_lr, "LR at SP+0x14");
+        assert_eq!(bus.read32(&(), fp + 24).unwrap(), old_pc, "PC at SP+0x18");
+        // S0-S15 at SP+0x20..+0x5C.
+        for i in 0..16u32 {
+            assert_eq!(
+                bus.read32(&(), fp + 0x20 + i * 4).unwrap(),
+                0x5000_0000 + i,
+                "S{i} at SP+{:#x}",
+                0x20 + i * 4
+            );
+        }
+        // FPSCR at SP+0x60, reserved at SP+0x64.
+        assert_eq!(bus.read32(&(), fp + 0x60).unwrap(), 0xABCD_0000, "FPSCR");
+        assert_eq!(bus.read32(&(), fp + 0x64).unwrap(), 0, "reserved word");
+    }
+
+    /// Round-trip: a handler that clobbers S0-S15/FPSCR and S16-S31 must, on
+    /// return, see S0-S15/FPSCR restored from the extended frame while
+    /// S16-S31 keep the clobbered values (callee-saved, never stacked).
+    #[test]
+    fn return_restores_s0_s15_and_fpscr_but_not_s16_s31() {
+        let (mut state, mut bus, mut nvic, scs) = setup_for_irq();
+        state.control |= 0x04; // FPCA
+        for i in 0..32 {
+            state.s[i] = 0x1000_0000 + i as u32;
+        }
+        state.fpscr = 0x0000_BEEF;
+        let pre_entry_sp = state.sp();
+
+        exception_entry(&mut state, &mut bus, &(), &mut nvic, &scs, 0).unwrap();
+        let exc_return = state.lr;
+        assert_eq!(state.control & 0x04, 0, "FPCA cleared on entry");
+
+        // Handler scribbles over the entire FP register file + FPSCR.
+        for i in 0..32 {
+            state.s[i] = 0xDEAD_0000 + i as u32;
+        }
+        state.fpscr = 0xFFFF_FFFF;
+
+        let did = exception_return(&mut state, &mut bus, &(), &mut nvic, exc_return).unwrap();
+        assert!(did);
+        // S0-S15 and FPSCR restored from the stacked frame.
+        for i in 0..16 {
+            assert_eq!(state.s[i], 0x1000_0000 + i as u32, "S{i} restored");
+        }
+        assert_eq!(state.fpscr, 0x0000_BEEF, "FPSCR restored");
+        // S16-S31 keep the handler's clobbered values.
+        for i in 16..32 {
+            assert_eq!(state.s[i], 0xDEAD_0000 + i as u32, "S{i} NOT restored");
+        }
+        // FPCA re-activated, SP fully unwound.
+        assert_ne!(state.control & 0x04, 0, "FPCA restored on extended return");
+        assert_eq!(state.sp(), pre_entry_sp, "SP fully restored");
+    }
+
+    /// Padding interacts with the extended frame: an unaligned entry SP makes
+    /// the frame 104 + 4 bytes, and the return consumes the pad word too.
+    #[test]
+    fn extended_frame_consumes_alignment_padding() {
+        let (mut state, mut bus, mut nvic, scs) = setup_for_irq();
+        state.control |= 0x04;
+        state.reg.sp_main = 0x2004_0000 - 4; // SP[2] == 1
+        let pre_entry_sp = state.sp();
+
+        exception_entry(&mut state, &mut bus, &(), &mut nvic, &scs, 0).unwrap();
+        assert_eq!(
+            state.sp(),
+            pre_entry_sp.wrapping_sub(108),
+            "104 frame + 4 pad"
+        );
+        assert_eq!(state.sp() & 0x7, 0, "frame is 8-byte aligned");
+
+        let exc_return = state.lr;
+        exception_return(&mut state, &mut bus, &(), &mut nvic, exc_return).unwrap();
+        assert_eq!(state.sp(), pre_entry_sp, "SP restored incl. pad word");
+    }
+
+    /// Nested FP/non-FP exceptions: the OUTER context is FP (extended frame),
+    /// an INNER non-FP exception preempts it (basic frame, FPCA was cleared by
+    /// the outer entry). Returning from the inner exception must use the basic
+    /// shape (its LR.FType==1) and returning from the outer must use the
+    /// extended shape (its LR.FType==0) — driven by the LR value, not the live
+    /// FPCA. Verifies S registers survive the whole nest.
+    #[test]
+    fn nested_return_shape_follows_lr_ftype_not_live_fpca() {
+        let mut bus = MockBus::new(0x2000_0000, 0x4_2000);
+        let mut state = CpuState {
+            reg: Registers {
+                pc: 0x2000_1000,
+                sp_main: 0x2004_0000,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut nvic = Nvic::new();
+        let mut scs = Scs::new();
+        scs.write(0xD08, 0x2000_0000);
+        let handler0: u32 = 0x2000_2001;
+        let handler1: u32 = 0x2000_3001;
+        bus.load(0x2000_0040, &handler0.to_le_bytes());
+        bus.load(0x2000_0044, &handler1.to_le_bytes());
+        nvic.write_reg(0x100, 0b11);
+
+        // Outer (Thread) context is FP-active with sentinel S registers.
+        state.control |= 0x04;
+        for i in 0..16 {
+            state.s[i] = 0x7000_0000 + i as u32;
+        }
+        let thread_fpscr = 0x0042_0000;
+        state.fpscr = thread_fpscr;
+
+        // Outer exception (IRQ0): extended frame, FType=0.
+        nvic.set_pending(0);
+        exception_entry(&mut state, &mut bus, &(), &mut nvic, &scs, 0).unwrap();
+        let outer_lr = state.lr;
+        assert_eq!(
+            outer_lr, EXC_RETURN_THREAD_MSP_FP,
+            "outer from Thread+MSP+FP"
+        );
+        assert_eq!(outer_lr & EXC_RETURN_FTYPE_BIT, 0, "outer is extended");
+        assert_eq!(state.control & 0x04, 0, "FPCA cleared in handler0");
+
+        // Inner exception (IRQ1) preempts WITHOUT any FP use → basic frame.
+        nvic.set_pending(1);
+        exception_entry(&mut state, &mut bus, &(), &mut nvic, &scs, 1).unwrap();
+        let inner_lr = state.lr;
+        assert_eq!(inner_lr, EXC_RETURN_HANDLER_MSP, "inner is basic FType=1");
+        assert_ne!(inner_lr & EXC_RETURN_FTYPE_BIT, 0);
+
+        // Inner handler clobbers S registers (it is allowed to — they belong
+        // to the outer FP context which was already stacked).
+        for i in 0..32 {
+            state.s[i] = 0xBAD0_0000 + i as u32;
+        }
+
+        // Return from inner: basic shape (LR.FType==1) even though the FP
+        // context "morally" exists below it. FPCA must end up cleared.
+        exception_return(&mut state, &mut bus, &(), &mut nvic, inner_lr).unwrap();
+        assert_eq!(state.lr, outer_lr, "inner return restored outer LR");
+        assert_eq!(state.control & 0x04, 0, "basic return clears FPCA");
+
+        // Return from outer: extended shape (LR.FType==0) restores S0-S15.
+        exception_return(&mut state, &mut bus, &(), &mut nvic, outer_lr).unwrap();
+        assert_ne!(state.control & 0x04, 0, "extended return restores FPCA");
+        for i in 0..16 {
+            assert_eq!(state.s[i], 0x7000_0000 + i as u32, "outer S{i} restored");
+        }
+        assert_eq!(state.fpscr, thread_fpscr, "outer FPSCR restored");
+        assert_eq!(state.mode, ExecMode::Thread, "back to Thread");
     }
 }
