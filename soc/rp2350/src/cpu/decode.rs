@@ -747,6 +747,36 @@ pub enum DecodedInsn {
         sm: u8,
         signed: bool,
     },
+    /// VMOV.F32 Sd, Sm (register copy) — two-register "other" group, opc2=0000,
+    /// op=0. A bit-exact copy of the source S register (no f32 round-trip), so
+    /// NaN payloads and -0.0 survive intact.
+    VmovRegF32 {
+        sd: u8,
+        sm: u8,
+    },
+    /// VABS.F32 Sd, Sm — two-register "other" group, opc2=0000, op=1. Clears
+    /// the sign bit (`Sm & 0x7FFF_FFFF`). Implemented as a pure bit operation,
+    /// NOT `f32::abs()`, so a NaN payload is preserved verbatim (KNOWN
+    /// LIMITATION of `f32::abs` is canonicalisation, which this avoids).
+    VabsF32 {
+        sd: u8,
+        sm: u8,
+    },
+    /// VNEG.F32 Sd, Sm — two-register "other" group, opc2=0001, op=0. Flips the
+    /// sign bit (`Sm ^ 0x8000_0000`). Pure bit operation (not `f32::neg()`), so
+    /// NaN payloads and the +0.0↔-0.0 distinction are preserved bit-exactly.
+    VnegF32 {
+        sd: u8,
+        sm: u8,
+    },
+    /// VSQRT.F32 Sd, Sm — two-register "other" group, opc2=0001, op=1. Computes
+    /// `sqrt(Sm)` via `f32::sqrt` (round-to-nearest, matching ARM's default
+    /// RMode). A negative operand yields NaN (value matches; FPSCR Invalid flag
+    /// is unmodelled — KNOWN LIMITATION).
+    VsqrtF32 {
+        sd: u8,
+        sm: u8,
+    },
 
     /// Undefined / not yet decoded instruction.
     Undefined {
@@ -884,6 +914,10 @@ pub enum InsnKind {
     VcmpF32,
     VcvtF32ToInt,
     VcvtIntToF32,
+    VmovRegF32,
+    VabsF32,
+    VnegF32,
+    VsqrtF32,
     Undefined,
 }
 
@@ -1014,6 +1048,10 @@ impl DecodedInsn {
             DecodedInsn::VcmpF32 { .. } => InsnKind::VcmpF32,
             DecodedInsn::VcvtF32ToInt { .. } => InsnKind::VcvtF32ToInt,
             DecodedInsn::VcvtIntToF32 { .. } => InsnKind::VcvtIntToF32,
+            DecodedInsn::VmovRegF32 { .. } => InsnKind::VmovRegF32,
+            DecodedInsn::VabsF32 { .. } => InsnKind::VabsF32,
+            DecodedInsn::VnegF32 { .. } => InsnKind::VnegF32,
+            DecodedInsn::VsqrtF32 { .. } => InsnKind::VsqrtF32,
             DecodedInsn::Undefined { .. } => InsnKind::Undefined,
         }
     }
@@ -1124,7 +1162,11 @@ impl DecodedInsn {
             | DecodedInsn::Vmsr { .. }
             | DecodedInsn::VcmpF32 { .. }
             | DecodedInsn::VcvtF32ToInt { .. }
-            | DecodedInsn::VcvtIntToF32 { .. } => 4,
+            | DecodedInsn::VcvtIntToF32 { .. }
+            | DecodedInsn::VmovRegF32 { .. }
+            | DecodedInsn::VabsF32 { .. }
+            | DecodedInsn::VnegF32 { .. }
+            | DecodedInsn::VsqrtF32 { .. } => 4,
             _ => 2,
         }
     }
@@ -1449,9 +1491,8 @@ fn decode_vfp(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
 
         // VMOV (immediate): {23,21,20}=111, op6=0. Loads an 8-bit VFP modified
         // immediate (abcdefgh) into Sd. op6=1 with the same opcode select is
-        // the two-register "other" group (VABS/VNEG/VMOV-reg/VSQRT/VCMP/VCVT);
-        // VCMP/VCMPE from that group are decoded just below, the rest stay
-        // stubbed (None) until F4.
+        // the two-register "other" group (VABS/VNEG/VMOV-reg/VSQRT/VCMP/VCVT),
+        // all decoded just below.
         if opc == 0x00B0 && op6 == 0 {
             if double {
                 return Some(DecodedInsn::Undefined { halfword: hw1 });
@@ -1477,12 +1518,13 @@ fn decode_vfp(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
 
         // Two-register "other" group: {23,21,20}=111 (opc==0x00B0), op6=1.
         // The operation within the group is selected by opc2 = hw1[3:0]
-        // (full-word bits[19:16]); VCMP/VCMPE are opc2==0100 (register form)
-        // and opc2==0101 (compare against +0.0). The E bit (VCMP vs VCMPE)
-        // lives at hw2[7]. VCVT between floating-point and integer (F4) is
-        // opc2 ∈ {1000 (int→float), 1100/1101 (float→int)}. The remaining
-        // members of this group (VABS/VNEG/VMOV-reg/VSQRT, the half-precision
-        // and fixed-point VCVT forms, VCVTR, and the F64↔F32 VCVT at opc2=0111)
+        // (full-word bits[19:16]):
+        //   opc2 == 0000 → VMOV-reg (op=0) / VABS  (op=1)
+        //   opc2 == 0001 → VNEG     (op=0) / VSQRT (op=1)
+        //   opc2 == 0100 → VCMP register / 0101 → VCMP #0.0 (E = hw2[7])
+        //   opc2 ∈ {1000 int→float, 1100/1101 float→int} → VCVT
+        // where op = hw2[7]. The remaining members (the half-precision and
+        // fixed-point VCVT forms, VCVTR, and the F64↔F32 VCVT at opc2=0111)
         // stay stubbed (fall through to None).
         if opc == 0x00B0 && op6 == 1 {
             let opc2 = hw1 & 0xF;
@@ -1512,6 +1554,35 @@ fn decode_vfp(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
                     sm,
                     with_zero,
                     signaling,
+                });
+            }
+            // Two-register copy / unary group:
+            //   opc2 == 0000 → VMOV-reg (op=0) / VABS (op=1)
+            //   opc2 == 0001 → VNEG    (op=0) / VSQRT (op=1)
+            // where op = hw2[7]. All four share the Sd/Sm split-bit layout
+            // (D=hw1[6], Vd=hw2[15:12], M=hw2[5], Vm=hw2[3:0]); Sn is unused.
+            // CP11 (double) is UNDEFINED on FPv5-SP, matching the other VFP ops.
+            if opc2 == 0b0000 || opc2 == 0b0001 {
+                if double {
+                    return Some(DecodedInsn::Undefined { halfword: hw1 });
+                }
+                let op = (hw2 >> 7) & 1;
+                let d = ((hw1 >> 6) & 1) as u8;
+                let vd = ((hw2 >> 12) & 0xF) as u8;
+                let sd = (vd << 1) | d;
+                let m = ((hw2 >> 5) & 1) as u8;
+                let vm = (hw2 & 0xF) as u8;
+                let sm = (vm << 1) | m;
+                return Some(if opc2 == 0b0000 {
+                    if op == 0 {
+                        DecodedInsn::VmovRegF32 { sd, sm }
+                    } else {
+                        DecodedInsn::VabsF32 { sd, sm }
+                    }
+                } else if op == 0 {
+                    DecodedInsn::VnegF32 { sd, sm }
+                } else {
+                    DecodedInsn::VsqrtF32 { sd, sm }
                 });
             }
             // VCVT between floating-point and integer.
@@ -1568,9 +1639,9 @@ fn decode_vfp(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
         }
 
         // Remaining VFP data-processing ops (VMLA/VMLS, VNMUL/VNMLA/VNMLS,
-        // VABS/VNEG/VMOV-reg/VSQRT, VCVTR and the half-precision / fixed-point
-        // / F64↔F32 VCVT forms, the rest of the two-register "other"
-        // group) are not yet implemented and fall through to the generic
+        // VCVTR and the half-precision / fixed-point / F64↔F32 VCVT forms,
+        // the rest of the two-register "other" group) are not yet implemented
+        // and fall through to the generic
         // CoprocStub (returning None here). NOTE: such a not-yet-implemented op
         // currently *silently no-ops* (MRC-form reads write 0) AND bypasses the
         // CPACR enforcement that the recognised ops get — enforcement lives on
@@ -4069,10 +4140,10 @@ mod tests {
     }
 
     #[test]
-    fn vfp_two_register_group_non_vcmp_stays_stubbed() {
-        // The rest of the two-register "other" group (opc2 ∈
-        // {0000:VABS/VMOV-reg, 0001:VNEG/VSQRT, 0111:VCVT.F64.F32, ...}) is
-        // not yet decoded — it must NOT become a VcmpF32 (stays CoprocStub).
+    fn vfp_two_register_group_members_are_not_vcmp() {
+        // The copy/unary members of the two-register "other" group (opc2 ∈
+        // {0000:VMOV-reg/VABS, 0001:VNEG/VSQRT}) must decode to their own
+        // variants, never collide with VcmpF32 (opc2=0100/0101).
         // VABS.F32 S0,S0: opc2=0000, hw2[7:6]=11 → 0xEEB0 / 0x0AC0.
         assert!(!matches!(
             decode_t32(0xEEB0, 0x0AC0),
@@ -4088,6 +4159,12 @@ mod tests {
             decode_t32(0xEEB1, 0x0AC0),
             DecodedInsn::VcmpF32 { .. }
         ));
+        // opc2=0111 (VCVT.F64.F32) is still unimplemented and must stay a stub.
+        assert_eq!(
+            decode_t32(0xEEB7, 0x0AC0).kind(),
+            InsnKind::CoprocStub,
+            "opc2=0111 (VCVTB/F64.F32) stays stubbed"
+        );
     }
 
     // ----- F4: VCVT integer ↔ float decode ------------------------------
@@ -4226,6 +4303,133 @@ mod tests {
         assert!(!matches!(
             decode_t32(0xEEBD, 0x0AC0),
             DecodedInsn::VcmpF32 { .. }
+        ));
+    }
+
+    // ----- VMOV-reg / VABS / VNEG / VSQRT (two-register copy/unary) ------
+    //
+    // Encodings cross-checked against arm-none-eabi-as (-mcpu=cortex-m33
+    // -mfpu=fpv5-sp-d16): `vmov.f32 s0,s1` = EEB0 0A60, `vabs.f32 s0,s1` =
+    // EEB0 0AE0, `vneg.f32 s0,s1` = EEB1 0A60, `vsqrt.f32 s0,s1` = EEB1 0AE0.
+    // opc2 = hw1[3:0]; op = hw2[7]:
+    //   opc2=0000 op=0 → VMOV-reg, op=1 → VABS
+    //   opc2=0001 op=0 → VNEG,     op=1 → VSQRT
+
+    #[test]
+    fn vfp_vmov_register_decodes() {
+        // VMOV.F32 S0, S1: opc2=0000, op=0.
+        let insn = decode_t32(0xEEB0, 0x0A60);
+        assert_eq!(insn, DecodedInsn::VmovRegF32 { sd: 0, sm: 1 });
+        assert_eq!(insn.kind(), InsnKind::VmovRegF32);
+        assert_eq!(insn.width(), 4);
+    }
+
+    #[test]
+    fn vfp_vabs_decodes() {
+        // VABS.F32 S0, S1: opc2=0000, op=1.
+        let insn = decode_t32(0xEEB0, 0x0AE0);
+        assert_eq!(insn, DecodedInsn::VabsF32 { sd: 0, sm: 1 });
+        assert_eq!(insn.kind(), InsnKind::VabsF32);
+    }
+
+    #[test]
+    fn vfp_vneg_decodes() {
+        // VNEG.F32 S0, S1: opc2=0001, op=0.
+        let insn = decode_t32(0xEEB1, 0x0A60);
+        assert_eq!(insn, DecodedInsn::VnegF32 { sd: 0, sm: 1 });
+        assert_eq!(insn.kind(), InsnKind::VnegF32);
+    }
+
+    #[test]
+    fn vfp_vsqrt_decodes() {
+        // VSQRT.F32 S0, S1: opc2=0001, op=1.
+        let insn = decode_t32(0xEEB1, 0x0AE0);
+        assert_eq!(insn, DecodedInsn::VsqrtF32 { sd: 0, sm: 1 });
+        assert_eq!(insn.kind(), InsnKind::VsqrtF32);
+    }
+
+    #[test]
+    fn vfp_two_register_op_bit_is_not_confused() {
+        // Within opc2=0000, the op bit (hw2[7]) must split VMOV-reg (op=0)
+        // from VABS (op=1) — never swap them.
+        assert!(matches!(
+            decode_t32(0xEEB0, 0x0A60),
+            DecodedInsn::VmovRegF32 { .. }
+        ));
+        assert!(matches!(
+            decode_t32(0xEEB0, 0x0AE0),
+            DecodedInsn::VabsF32 { .. }
+        ));
+        // Within opc2=0001, op splits VNEG (op=0) from VSQRT (op=1).
+        assert!(matches!(
+            decode_t32(0xEEB1, 0x0A60),
+            DecodedInsn::VnegF32 { .. }
+        ));
+        assert!(matches!(
+            decode_t32(0xEEB1, 0x0AE0),
+            DecodedInsn::VsqrtF32 { .. }
+        ));
+    }
+
+    #[test]
+    fn vfp_two_register_split_bit_registers_decode() {
+        // VABS.F32 S17, S16: Sd=17 → Vd=8,D=1 (hw1=0xEEF0); Sm=16 → Vm=8,M=0
+        // (hw2=0x8AC8). Confirmed against arm-none-eabi-as (EEF0 8AC8).
+        assert_eq!(
+            decode_t32(0xEEF0, 0x8AC8),
+            DecodedInsn::VabsF32 { sd: 17, sm: 16 }
+        );
+        // VNEG.F32 S31, S30: EEF1 FA4F (Sd=31 → Vd=15,D=1; Sm=30 → Vm=15,M=0).
+        assert_eq!(
+            decode_t32(0xEEF1, 0xFA4F),
+            DecodedInsn::VnegF32 { sd: 31, sm: 30 }
+        );
+        // VSQRT.F32 S20, S21: EEB1 AAEA (Sd=20 → Vd=10,D=0; Sm=21 → Vm=10,M=1).
+        assert_eq!(
+            decode_t32(0xEEB1, 0xAAEA),
+            DecodedInsn::VsqrtF32 { sd: 20, sm: 21 }
+        );
+    }
+
+    #[test]
+    fn vfp_two_register_double_precision_is_undefined() {
+        // CP11 (coproc=1011) copy/unary shapes are UNDEFINED on FPv5-SP.
+        // op is hw2[7]: VMOV.F64 D0,D1 = EEB0 0B41; VABS.F64 = EEB0 0BC1;
+        // VNEG.F64 = EEB1 0B41; VSQRT.F64 D0,D1 = EEB1 0BC1.
+        assert_eq!(
+            decode_t32(0xEEB0, 0x0B41), // VMOV.F64
+            DecodedInsn::Undefined { halfword: 0xEEB0 }
+        );
+        assert_eq!(
+            decode_t32(0xEEB0, 0x0BC1), // VABS.F64
+            DecodedInsn::Undefined { halfword: 0xEEB0 }
+        );
+        assert_eq!(
+            decode_t32(0xEEB1, 0x0B41), // VNEG.F64
+            DecodedInsn::Undefined { halfword: 0xEEB1 }
+        );
+        assert_eq!(
+            decode_t32(0xEEB1, 0x0BC1), // VSQRT.F64
+            DecodedInsn::Undefined { halfword: 0xEEB1 }
+        );
+    }
+
+    #[test]
+    fn vfp_two_register_does_not_collide_with_vcvt_or_arith() {
+        // The copy/unary group (opc2=0000/0001) must not be confused with
+        // VCVT (opc2 ∈ {1000,1100,1101}) or the three-register arith ops.
+        assert!(matches!(
+            decode_t32(0xEEB1, 0x0AE0), // VSQRT
+            DecodedInsn::VsqrtF32 { .. }
+        ));
+        assert!(!matches!(
+            decode_t32(0xEEB1, 0x0AE0),
+            DecodedInsn::VcvtF32ToInt { .. } | DecodedInsn::VcvtIntToF32 { .. }
+        ));
+        // VADD.F32 S0,S0,S0 (opc≠0x00B0) stays VaddF32, not a unary op.
+        assert!(matches!(
+            decode_t32(0xEE30, 0x0A00),
+            DecodedInsn::VaddF32 { .. }
         ));
     }
 }

@@ -218,6 +218,39 @@ fn vcvt_f32_u32(out: &mut Vec<u16>, sd: u8, sm: u8) {
     vcvt_common(out, 0x8, 0, sd, sm);
 }
 
+/// Common encoder for the two-register copy/unary "other" group (VMOV-reg /
+/// VABS / VNEG / VSQRT). `opc2_low` is hw1[3:0] (0x0 for VMOV-reg/VABS,
+/// 0x1 for VNEG/VSQRT) and `op` is hw2[7] (0 = VMOV-reg/VNEG, 1 = VABS/VSQRT).
+/// Encodings cross-checked against arm-none-eabi-as: `vsqrt.f32 s0,s1` =
+/// EEB1 0AE0, `vabs.f32 s0,s1` = EEB0 0AE0.
+fn vfp_unary(out: &mut Vec<u16>, opc2_low: u16, op: u16, sd: u8, sm: u8) {
+    let (vd, d) = ((sd >> 1) as u16, (sd & 1) as u16);
+    let (vm, m) = ((sm >> 1) as u16, (sm & 1) as u16);
+    let hw1 = 0xEEB0 | (d << 6) | opc2_low;
+    let hw2 = (vd << 12) | 0x0A40 | (op << 7) | (m << 5) | vm;
+    push32(out, hw1, hw2);
+}
+
+/// VMOV.F32 Sd, Sm (register copy).
+fn vmov_reg_f32(out: &mut Vec<u16>, sd: u8, sm: u8) {
+    vfp_unary(out, 0x0, 0, sd, sm);
+}
+
+/// VABS.F32 Sd, Sm.
+fn vabs_f32(out: &mut Vec<u16>, sd: u8, sm: u8) {
+    vfp_unary(out, 0x0, 1, sd, sm);
+}
+
+/// VNEG.F32 Sd, Sm.
+fn vneg_f32(out: &mut Vec<u16>, sd: u8, sm: u8) {
+    vfp_unary(out, 0x1, 0, sd, sm);
+}
+
+/// VSQRT.F32 Sd, Sm.
+fn vsqrt_f32(out: &mut Vec<u16>, sd: u8, sm: u8) {
+    vfp_unary(out, 0x1, 1, sd, sm);
+}
+
 /// MOVS Rd, #imm8 (16-bit T1).
 fn movs_imm8(out: &mut Vec<u16>, rd: u8, imm8: u8) {
     out.push(0x2000 | ((rd as u16) << 8) | imm8 as u16);
@@ -679,8 +712,8 @@ fn vmov_to_pc_halts_instead_of_corrupting_pc() {
 //
 // KNOWN LIMITATIONS (F3): FPSCR exception flags (IOC/Invalid) are unmodelled,
 // so VCMPE and VCMP set identical NZCV (the signaling-NaN distinction is not
-// observable). VSQRT/VABS/VNEG/VMOV-reg/VCVT remain unimplemented (VCVT lands
-// in F4). Lazy FP stacking is still unsupported.
+// observable). Lazy FP stacking is still unsupported. (VCVT lands in F4;
+// VSQRT/VABS/VNEG/VMOV-reg in the two-register copy/unary group below.)
 
 /// Run `VCMP S0, S1` over the real system with S0=a, S1=b and return the
 /// resulting FPSCR.NZCV nibble (bits[31:28]).
@@ -914,8 +947,8 @@ fn vcmp_halts_when_cpacr_disabled() {
 // round-toward-zero with saturation and NaN→0 (delegated to Rust's `as` cast,
 // which is bit-identical to ARM VCVT(RTZ)); the to-float forms round to
 // nearest. KNOWN LIMITATIONS (F4): VCVTR (FPSCR-rounded to-integer) is not
-// implemented, FPSCR exception flags (IXC/IOC) are unmodelled, and
-// VABS/VNEG/VSQRT/VMOV-reg remain unimplemented.
+// implemented and FPSCR exception flags (IXC/IOC) are unmodelled.
+// (VABS/VNEG/VSQRT/VMOV-reg are implemented in the section that follows.)
 
 /// Load `src_bits` into S0, run one VCVT (encoded by `emit`) writing S1, and
 /// return the raw bits of S1.
@@ -1066,6 +1099,207 @@ fn vcvt_halts_when_cpacr_disabled() {
     let mut sys = boot_program(&p);
     let ran = sys.step_one();
     assert!(!ran, "VCVT with CPACR disabled must halt");
+    assert!(sys.is_halted());
+    assert!(
+        sys.halt_reason().unwrap_or("").contains("NoCoprocessor"),
+        "halt reason should be NoCoprocessor, got: {:?}",
+        sys.halt_reason()
+    );
+}
+
+// --- VMOV-reg / VABS / VNEG / VSQRT.F32 (two-register copy/unary group) ---
+//
+// VMOV-reg/VABS/VNEG are BIT-EXACT: the emulator implements VABS as a sign
+// clear (& 0x7FFFFFFF) and VNEG as a sign flip (^ 0x80000000) — pure bit ops,
+// NOT f32::abs/neg — so NaN payloads and -0.0 survive verbatim (proven below).
+// VSQRT is f32::sqrt (round-to-nearest, ARM's default RMode); a negative
+// operand yields NaN. KNOWN LIMITATIONS: FPSCR exception flags (IOC on
+// VSQRT(-x), VCMPE NaN) and FPSCR.RMode are unmodelled; VCVTR, half-precision
+// / fixed-point / F64↔F32 VCVT remain unimplemented; lazy FP stacking absent.
+
+/// Load `src_bits` into S0, run one unary op (encoded by `emit`) writing S1,
+/// and return the raw bits of S1.
+fn run_unary(src_bits: u32, emit: impl Fn(&mut Vec<u16>, u8, u8)) -> u32 {
+    let mut p = Vec::new();
+    load_imm32(&mut p, 0, src_bits);
+    vmov_sn_rt(&mut p, 0, 0); // S0 = src (raw bits, no f32 round-trip)
+    emit(&mut p, 1, 0); // S1 = op(S0)
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    s_reg(&sys, 1)
+}
+
+#[test]
+fn vabs_is_bit_exact_sign_clear() {
+    // -3.5 → 3.5 (numeric), and the sign bit is cleared regardless of payload.
+    assert_eq!(
+        run_unary((-3.5f32).to_bits(), vabs_f32),
+        3.5f32.to_bits(),
+        "VABS(-3.5) = 3.5"
+    );
+    assert_eq!(
+        run_unary(3.5f32.to_bits(), vabs_f32),
+        3.5f32.to_bits(),
+        "VABS(3.5) = 3.5 (already positive)"
+    );
+    // -0.0 → +0.0 (sign bit cleared).
+    assert_eq!(
+        run_unary(0x8000_0000, vabs_f32),
+        0x0000_0000,
+        "VABS(-0.0) = +0.0"
+    );
+    // A signed NaN with a payload: only the sign bit changes, payload preserved
+    // (f32::abs would be allowed to canonicalise — the bit op must not).
+    let neg_nan_payload = 0xFFC0_1234u32;
+    assert_eq!(
+        run_unary(neg_nan_payload, vabs_f32),
+        0x7FC0_1234,
+        "VABS clears only the sign bit of a payload NaN"
+    );
+}
+
+#[test]
+fn vneg_is_bit_exact_sign_flip() {
+    // 1.5 → -1.5 and back.
+    assert_eq!(
+        run_unary(1.5f32.to_bits(), vneg_f32),
+        (-1.5f32).to_bits(),
+        "VNEG(1.5) = -1.5"
+    );
+    assert_eq!(
+        run_unary((-1.5f32).to_bits(), vneg_f32),
+        1.5f32.to_bits(),
+        "VNEG(-1.5) = 1.5"
+    );
+    // +0.0 → -0.0 (sign bit toggled, not canonicalised away).
+    assert_eq!(
+        run_unary(0x0000_0000, vneg_f32),
+        0x8000_0000,
+        "VNEG(+0.0) = -0.0"
+    );
+    // NaN payload preserved, only the sign bit flips.
+    let qnan_payload = 0x7FC0_00ABu32;
+    assert_eq!(
+        run_unary(qnan_payload, vneg_f32),
+        0xFFC0_00AB,
+        "VNEG flips only the sign bit of a payload NaN"
+    );
+}
+
+#[test]
+fn vmov_register_copy_is_bit_exact() {
+    // VMOV.F32 Sd, Sm is a raw register copy: -0.0 and a payload NaN survive.
+    assert_eq!(
+        run_unary(0x8000_0000, vmov_reg_f32),
+        0x8000_0000,
+        "VMOV-reg keeps -0.0"
+    );
+    assert_eq!(
+        run_unary(0x7F80_0001, vmov_reg_f32),
+        0x7F80_0001,
+        "VMOV-reg keeps an sNaN payload verbatim"
+    );
+    assert_eq!(
+        run_unary(0xDEAD_BEEF, vmov_reg_f32),
+        0xDEAD_BEEF,
+        "VMOV-reg copies arbitrary bits"
+    );
+}
+
+#[test]
+fn vsqrt_computes_square_root() {
+    // Exactly-representable results are bit-exact under round-to-nearest.
+    assert_eq!(
+        run_unary(4.0f32.to_bits(), vsqrt_f32),
+        2.0f32.to_bits(),
+        "VSQRT(4.0) = 2.0"
+    );
+    assert_eq!(
+        run_unary(2.0f32.to_bits(), vsqrt_f32),
+        2.0f32.sqrt().to_bits(),
+        "VSQRT(2.0) = 1.41421... (matches f32::sqrt round-to-nearest)"
+    );
+    // A negative operand yields NaN (the FPSCR Invalid flag is unmodelled).
+    let r = run_unary((-4.0f32).to_bits(), vsqrt_f32);
+    assert!(
+        f32::from_bits(r).is_nan(),
+        "VSQRT(-4.0) is NaN, got {:#010X}",
+        r
+    );
+}
+
+#[test]
+fn vsqrt_vabs_compose_end_to_end() {
+    // The milestone: VSQRT(VABS(-4.0)) = 2.0, computed entirely by real VFP
+    // instructions and observed off the live S register file / memory.
+    //   S0 = -4.0; S1 = VABS S0 = 4.0; S2 = VSQRT S1 = 2.0; [DATA_BASE] = S2.
+    let mut p = Vec::new();
+    load_imm32(&mut p, 0, (-4.0f32).to_bits());
+    vmov_sn_rt(&mut p, 0, 0); // S0 = -4.0
+    vabs_f32(&mut p, 1, 0); // S1 = |S0| = 4.0
+    vsqrt_f32(&mut p, 2, 1); // S2 = sqrt(S1) = 2.0
+    vneg_f32(&mut p, 3, 2); // S3 = -S2 = -2.0
+    load_imm32(&mut p, 5, DATA_BASE);
+    vstr(&mut p, 2, 5, 0); // [DATA_BASE] = S2
+    vmov_rt_sn(&mut p, 4, 2); // R4 = S2
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 200);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    assert_eq!(s_reg(&sys, 1), 4.0f32.to_bits(), "S1 = |−4.0| = 4.0");
+    assert_eq!(s_reg(&sys, 2), 2.0f32.to_bits(), "S2 = sqrt(4.0) = 2.0");
+    assert_eq!(s_reg(&sys, 3), (-2.0f32).to_bits(), "S3 = -S2 = -2.0");
+    assert_eq!(
+        gpr(&sys, 4),
+        2.0f32.to_bits(),
+        "R4 (VMOV from S2) = 2.0 bits"
+    );
+    assert_eq!(
+        sys.bus.sram().read32(DATA_BASE),
+        Some(2.0f32.to_bits()),
+        "VSTR wrote 2.0 to memory"
+    );
+}
+
+#[test]
+fn vsqrt_split_bit_registers_execute() {
+    // Exercise S16/S31 at execution time so the split-bit reconstruction is
+    // proven for the unary group, not just decode.
+    let mut p = Vec::new();
+    load_imm32(&mut p, 0, 9.0f32.to_bits());
+    vmov_sn_rt(&mut p, 16, 0); // S16 = 9.0
+    vsqrt_f32(&mut p, 31, 16); // S31 = sqrt(S16) = 3.0
+    vabs_f32(&mut p, 30, 31); // S30 = |S31| = 3.0
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    assert_eq!(s_reg(&sys, 31), 3.0f32.to_bits(), "S31 = sqrt(9.0) = 3.0");
+    assert_eq!(s_reg(&sys, 30), 3.0f32.to_bits(), "S30 = |S31| = 3.0");
+}
+
+#[test]
+fn vsqrt_halts_when_cpacr_disabled() {
+    // VSQRT is a VFP instruction: with CPACR disabled it must halt with
+    // NoCoprocessor rather than silently no-op (proves the new unary arms are
+    // gated like the rest of the VFP subset).
+    let mut p = Vec::new();
+    vsqrt_f32(&mut p, 0, 0);
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    let ran = sys.step_one();
+    assert!(!ran, "VSQRT with CPACR disabled must halt");
     assert!(sys.is_halted());
     assert!(
         sys.halt_reason().unwrap_or("").contains("NoCoprocessor"),

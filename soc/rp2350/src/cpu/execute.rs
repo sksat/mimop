@@ -68,6 +68,10 @@ fn is_vfp_insn(insn: &DecodedInsn) -> bool {
             | DecodedInsn::VcmpF32 { .. }
             | DecodedInsn::VcvtF32ToInt { .. }
             | DecodedInsn::VcvtIntToF32 { .. }
+            | DecodedInsn::VmovRegF32 { .. }
+            | DecodedInsn::VabsF32 { .. }
+            | DecodedInsn::VnegF32 { .. }
+            | DecodedInsn::VsqrtF32 { .. }
     )
 }
 
@@ -1431,6 +1435,40 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
                 bits as f32
             };
             state.s[sd as usize] = f.to_bits();
+            Ok(true)
+        }
+
+        DecodedInsn::VmovRegF32 { sd, sm } => {
+            // Register copy: bit-exact (raw u32 move, never an f32 round-trip),
+            // so NaN payloads and -0.0 are preserved like VMOV Sn<->Rt.
+            state.s[sd as usize] = state.s[sm as usize];
+            Ok(true)
+        }
+
+        DecodedInsn::VabsF32 { sd, sm } => {
+            // VABS = clear the sign bit. Implemented as a pure bit op (NOT
+            // f32::abs, which could canonicalise a NaN payload), so a
+            // signalling/payload-bearing NaN and the magnitude bits survive
+            // exactly. FPSCR is untouched (no exception flags modelled).
+            state.s[sd as usize] = state.s[sm as usize] & 0x7FFF_FFFF;
+            Ok(true)
+        }
+
+        DecodedInsn::VnegF32 { sd, sm } => {
+            // VNEG = flip the sign bit. Pure bit op (NOT f32::neg), so
+            // +0.0↔-0.0 and NaN payloads are preserved bit-exactly.
+            state.s[sd as usize] = state.s[sm as usize] ^ 0x8000_0000;
+            Ok(true)
+        }
+
+        DecodedInsn::VsqrtF32 { sd, sm } => {
+            // VSQRT via f32::sqrt (round-to-nearest, matching ARM's default
+            // FPSCR.RMode). A negative operand yields NaN (value matches ARM;
+            // the FPSCR Invalid Operation flag is unmodelled — KNOWN
+            // LIMITATION, consistent with VDIV/VCVT). FPSCR.RMode is not
+            // honoured (fixed round-to-nearest), as with the arithmetic ops.
+            let v = f32::from_bits(state.s[sm as usize]);
+            state.s[sd as usize] = v.sqrt().to_bits();
             Ok(true)
         }
 
