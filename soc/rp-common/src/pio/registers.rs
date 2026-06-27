@@ -1,16 +1,19 @@
 /// PIO register interface (MMIO).
 ///
 /// Maps PIO register offsets to PioBlock operations.
-/// Each PIO block (PIO0 at 0x50200000, PIO1 at 0x50300000) has an identical
-/// register layout spanning 0x000..0x144.
+/// Each PIO block (PIO0 at 0x50200000, PIO1 at 0x50300000 on RP2040;
+/// PIO0/1/2 at 0x5020_0000/0x5030_0000/0x5040_0000 on RP2350) has an
+/// identical *layout shape* — the only divergence is the INTR family
+/// offsets, captured in [`super::PioRegMap`] and consumed below via
+/// the `PioBlock::regmap` field.
 ///
 /// PIO blocks handle their own +0x1000/+0x2000/+0x3000 SET/CLR/XOR aliases
 /// (they are outside the normal APB alias range 0x40000000-0x50200000).
 ///
-/// Reference: RP2040 Datasheet §3.7
+/// Reference: RP2040 Datasheet §3.7; RP2350 Datasheet §11.7.
 use essiun_core::time::Tick;
 
-use crate::bus::WriteKind;
+use crate::write_kind::WriteKind;
 
 use super::block::PioBlock;
 use super::execute::GpioPending;
@@ -44,14 +47,8 @@ const SM_SHIFTCTRL: u32 = 0x08;
 const SM_ADDR: u32 = 0x0C;
 const SM_INSTR: u32 = 0x10;
 const SM_PINCTRL: u32 = 0x14;
-// Interrupt registers
-const INTR: u32 = 0x128;
-const IRQ0_INTE: u32 = 0x12C;
-const IRQ0_INTF: u32 = 0x130;
-const IRQ0_INTS: u32 = 0x134;
-const IRQ1_INTE: u32 = 0x138;
-const IRQ1_INTF: u32 = 0x13C;
-const IRQ1_INTS: u32 = 0x140;
+// Interrupt registers — offsets are SoC-specific (RP2040 vs RP2350)
+// and resolved through `PioBlock::regmap` rather than as `const`s.
 
 impl PioBlock {
     /// Read a PIO register. `offset` is relative to PIO base (0x000..0x144).
@@ -94,14 +91,26 @@ impl PioBlock {
                 let reg = sm_offset % SM_STRIDE;
                 self.read_sm_reg(sm_idx, reg)
             }
-            INTR => self.read_intr(),
-            IRQ0_INTE => self.irq_inte[0],
-            IRQ0_INTF => self.irq_intf[0],
-            IRQ0_INTS => self.read_intr() & self.irq_inte[0] | self.irq_intf[0],
-            IRQ1_INTE => self.irq_inte[1],
-            IRQ1_INTF => self.irq_intf[1],
-            IRQ1_INTS => self.read_intr() & self.irq_inte[1] | self.irq_intf[1],
-            _ => 0,
+            o => {
+                let map = self.regmap;
+                if o == map.intr {
+                    self.read_intr()
+                } else if o == map.irq0_inte {
+                    self.irq_inte[0]
+                } else if o == map.irq0_intf {
+                    self.irq_intf[0]
+                } else if o == map.irq0_ints {
+                    self.read_intr() & self.irq_inte[0] | self.irq_intf[0]
+                } else if o == map.irq1_inte {
+                    self.irq_inte[1]
+                } else if o == map.irq1_intf {
+                    self.irq_intf[1]
+                } else if o == map.irq1_ints {
+                    self.read_intr() & self.irq_inte[1] | self.irq_intf[1]
+                } else {
+                    0
+                }
+            }
         }
     }
 
@@ -206,24 +215,25 @@ impl PioBlock {
                 let reg = sm_offset % SM_STRIDE;
                 self.write_sm_reg(sm_idx, reg, value, write_kind, current_tick);
             }
-            INTR => {} // Read-only
-            IRQ0_INTE => {
-                self.irq_inte[0] = effective(self.irq_inte[0]) & 0xFFF;
-                self.refresh_irq_cache();
+            o => {
+                let map = self.regmap;
+                if o == map.intr || o == map.irq0_ints || o == map.irq1_ints {
+                    // INTR / IRQ*_INTS are read-only — absorb writes.
+                } else if o == map.irq0_inte {
+                    self.irq_inte[0] = effective(self.irq_inte[0]) & 0xFFF;
+                    self.refresh_irq_cache();
+                } else if o == map.irq0_intf {
+                    self.irq_intf[0] = effective(self.irq_intf[0]) & 0xFFF;
+                    self.refresh_irq_cache();
+                } else if o == map.irq1_inte {
+                    self.irq_inte[1] = effective(self.irq_inte[1]) & 0xFFF;
+                    self.refresh_irq_cache();
+                } else if o == map.irq1_intf {
+                    self.irq_intf[1] = effective(self.irq_intf[1]) & 0xFFF;
+                    self.refresh_irq_cache();
+                }
+                // Unknown offsets — silently ignored (matches prior fallthrough).
             }
-            IRQ0_INTF => {
-                self.irq_intf[0] = effective(self.irq_intf[0]) & 0xFFF;
-                self.refresh_irq_cache();
-            }
-            IRQ1_INTE => {
-                self.irq_inte[1] = effective(self.irq_inte[1]) & 0xFFF;
-                self.refresh_irq_cache();
-            }
-            IRQ1_INTF => {
-                self.irq_intf[1] = effective(self.irq_intf[1]) & 0xFFF;
-                self.refresh_irq_cache();
-            }
-            _ => {}
         }
     }
 
@@ -564,9 +574,21 @@ impl PioBlock {
 #[cfg(test)]
 mod tests {
     use super::super::instruction::*;
+    use super::super::{RP2040_PIO_MAP, RP2350_PIO_MAP};
     use super::*;
-    use crate::bus::WriteKind;
+    use crate::write_kind::WriteKind;
     use essiun_core::time::Tick;
+
+    // Test-only aliases for the RP2040 INTR/IRQ* offsets. The PIO impl
+    // resolves these through `PioBlock::regmap`, but the tests below
+    // exercise the RP2040 default block and want to refer to the
+    // *concrete* RP2040 offsets — equivalent to the pre-hoist consts.
+    const INTR: u32 = RP2040_PIO_MAP.intr;
+    const IRQ0_INTE: u32 = RP2040_PIO_MAP.irq0_inte;
+    const IRQ0_INTF: u32 = RP2040_PIO_MAP.irq0_intf;
+    const IRQ0_INTS: u32 = RP2040_PIO_MAP.irq0_ints;
+    const IRQ1_INTE: u32 = RP2040_PIO_MAP.irq1_inte;
+    const IRQ1_INTF: u32 = RP2040_PIO_MAP.irq1_intf;
 
     fn normal_write(pio: &mut PioBlock, offset: u32, value: u32) {
         pio.write_reg(offset, value, WriteKind::Normal, Tick::ZERO);
@@ -1435,5 +1457,72 @@ mod tests {
         // XOR alias to toggle on
         pio.write_reg(IRQ0_INTE, 0x001, WriteKind::Xor, Tick(0));
         assert!(pio.has_irq_enabled(), "XOR should update cache");
+    }
+
+    // -----------------------------------------------------------------------
+    // PioRegMap — SoC-specific INTR/IRQ* offset divergence (P0)
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn rp2040_and_rp2350_intr_offsets_diverge() {
+        // The shape (7 contiguous u32 registers) is the same on both
+        // SoCs, but RP2350 inserts the RXFx_PUTGETy/GPIOBASE block
+        // ahead of INTR.
+        assert_eq!(RP2040_PIO_MAP.intr, 0x128);
+        assert_eq!(RP2350_PIO_MAP.intr, 0x16C);
+        assert_eq!(RP2350_PIO_MAP.intr - RP2040_PIO_MAP.intr, 0x44);
+        // All seven INTR-family registers shift by the same delta.
+        let pairs = [
+            (RP2040_PIO_MAP.irq0_inte, RP2350_PIO_MAP.irq0_inte),
+            (RP2040_PIO_MAP.irq0_intf, RP2350_PIO_MAP.irq0_intf),
+            (RP2040_PIO_MAP.irq0_ints, RP2350_PIO_MAP.irq0_ints),
+            (RP2040_PIO_MAP.irq1_inte, RP2350_PIO_MAP.irq1_inte),
+            (RP2040_PIO_MAP.irq1_intf, RP2350_PIO_MAP.irq1_intf),
+            (RP2040_PIO_MAP.irq1_ints, RP2350_PIO_MAP.irq1_ints),
+        ];
+        for (rp2040, rp2350) in pairs {
+            assert_eq!(rp2350 - rp2040, 0x44);
+        }
+        // GPIOBASE is RP2350-only and lives just below INTR.
+        assert_eq!(RP2350_PIO_MAP.gpiobase, Some(0x168));
+        assert_eq!(RP2040_PIO_MAP.gpiobase, None);
+    }
+
+    #[test]
+    fn rp2350_block_intr_uses_2350_offsets() {
+        let mut pio = PioBlock::with_regmap(&RP2350_PIO_MAP);
+        // INTR write absorbed; reads compose from FIFO/IRQ state.
+        // Reset state has all four TX FIFOs not-full → TXNFULL bits[7:4]=0xF.
+        assert_eq!(pio.read_reg(RP2350_PIO_MAP.intr) & 0xF0, 0xF0);
+        // RP2040 offset must NOT alias to the same register on a 2350 block.
+        assert_eq!(pio.read_reg(RP2040_PIO_MAP.intr), 0);
+
+        // IRQ0_INTE round-trips at the RP2350 offset (0x170).
+        pio.write_reg(RP2350_PIO_MAP.irq0_inte, 0x00F, WriteKind::Normal, Tick(0));
+        assert_eq!(pio.read_reg(RP2350_PIO_MAP.irq0_inte), 0x00F);
+        assert!(pio.has_irq_enabled());
+
+        // Writing to the RP2040 INTE offset on a 2350 block must NOT
+        // touch IRQ0_INTE — it falls into the unmapped-write bucket.
+        pio.write_reg(RP2040_PIO_MAP.irq0_inte, 0x0F0, WriteKind::Normal, Tick(0));
+        assert_eq!(
+            pio.read_reg(RP2350_PIO_MAP.irq0_inte),
+            0x00F,
+            "RP2040 offset must not clobber RP2350 INTE"
+        );
+
+        // IRQ0_INTS computes from INTR & INTE | INTF at the RP2350 offset.
+        // TXNFULL[0..3] (bits 4..7) are asserted; with INTE=0x00F only
+        // RXNEMPTY bits are enabled — none asserted at reset.
+        assert_eq!(pio.read_reg(RP2350_PIO_MAP.irq0_ints), 0);
+    }
+
+    #[test]
+    fn rp2350_block_irq1_intf_force_visible_in_ints() {
+        let mut pio = PioBlock::with_regmap(&RP2350_PIO_MAP);
+        pio.write_reg(RP2350_PIO_MAP.irq1_intf, 0x005, WriteKind::Normal, Tick(0));
+        assert_eq!(pio.read_reg(RP2350_PIO_MAP.irq1_intf), 0x005);
+        // INTF bits appear directly in INTS without INTE gating.
+        assert_ne!(pio.read_reg(RP2350_PIO_MAP.irq1_ints) & 0x005, 0);
     }
 }

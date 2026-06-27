@@ -1,6 +1,7 @@
 /// PIO block: 4 state machines + shared instruction memory + local scheduler.
 ///
-/// Each RP2040 has two PIO blocks (PIO0, PIO1), each containing:
+/// Each RP2040 has two PIO blocks (PIO0, PIO1); RP2350 adds a third
+/// (PIO2). Each block contains:
 /// - 32-entry shared instruction memory
 /// - 4 state machines with independent clocking
 /// - 8 IRQ flags (shared among SMs)
@@ -10,11 +11,16 @@
 /// GPIO changes atomically after all have executed. This matches hardware
 /// behavior where pin changes are visible simultaneously.
 ///
-/// Reference: RP2040 Datasheet §3
+/// The SoC-specific INTR family register offsets live in [`PioRegMap`];
+/// each `PioBlock` stores a reference to its map (RP2040 default, or
+/// `RP2350_PIO_MAP` via [`PioBlock::with_regmap`]).
+///
+/// Reference: RP2040 Datasheet §3; RP2350 Datasheet §11.
 use essiun_core::time::Tick;
 
 use super::execute::{ExecResult, GpioPending, PioFifo, SmConfig, SmState, StallReason};
 use super::instruction::decode;
+use super::{PioRegMap, RP2040_PIO_MAP};
 
 // ---------------------------------------------------------------------------
 // Clock divider
@@ -135,6 +141,12 @@ pub struct PioBlock {
     /// Hardware SIDE_EN bit per SM from EXECCTRL (may differ from
     /// SmConfig.side_set.optional when SIDESET_COUNT=0).
     pub side_en_hw: [bool; 4],
+
+    /// SoC-specific INTR-family register layout. Consumed by
+    /// [`super::registers`] to decode INTR / IRQ0_INT* / IRQ1_INT*.
+    /// Defaults to [`RP2040_PIO_MAP`]; RP2350 mounts pass
+    /// [`super::RP2350_PIO_MAP`] via [`Self::with_regmap`].
+    pub regmap: &'static PioRegMap,
 }
 
 impl Default for PioBlock {
@@ -144,7 +156,15 @@ impl Default for PioBlock {
 }
 
 impl PioBlock {
+    /// Construct a PIO block with the RP2040 INTR register layout.
+    /// Backwards-compatible default — RP2040 call sites stay unchanged.
     pub fn new() -> Self {
+        Self::with_regmap(&RP2040_PIO_MAP)
+    }
+
+    /// Construct a PIO block bound to `regmap`. RP2350 PIO0/1/2 pass
+    /// [`super::RP2350_PIO_MAP`]; RP2040 PIO0/1 use [`Self::new`].
+    pub fn with_regmap(regmap: &'static PioRegMap) -> Self {
         Self {
             instr_mem: [0; 32],
             sm: Default::default(),
@@ -165,6 +185,7 @@ impl PioBlock {
             last_gpio_in: 0,
             sideset_count_hw: [0; 4],
             side_en_hw: [false; 4],
+            regmap,
         }
     }
 
