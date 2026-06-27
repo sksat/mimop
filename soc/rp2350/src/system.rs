@@ -78,6 +78,45 @@ const DREQ_UART1_TX: u8 = 30;
 /// DREQ index: UART1 RX FIFO has data.
 const DREQ_UART1_RX: u8 = 31;
 
+// PIO DREQ table (Phase R-4 PIO P2). RP2350 wires each PIO block's four
+// state-machine TX/RX FIFOs to dedicated DREQ indices. The mapping mirrors
+// the RP2040 PIO0/1 layout (0..15) and extends with PIO2 at 16..23.
+//
+//   PIO0 TX SM0..3 = 0..3      PIO0 RX SM0..3 = 4..7
+//   PIO1 TX SM0..3 = 8..11     PIO1 RX SM0..3 = 12..15
+//   PIO2 TX SM0..3 = 16..19    PIO2 RX SM0..3 = 20..23
+//
+// Source: RP2350 Datasheet §12.6.4.1 (System DREQ table) — internal
+// consistency between `assemble_dreq` and PIO-paced DMA tests is the PoC
+// correctness requirement; matching silicon DREQ numbers (fidelity) is a
+// datasheet confirm-pass.
+//
+// `assemble_dreq` does NOT gate on `sm_enabled`: a common firmware pattern
+// is to pre-fill the TX FIFO via DMA *before* enabling the SM, which would
+// otherwise stall forever waiting on a DREQ that only asserts after SM
+// enable. The DREQ tracks pure FIFO state (TX not full / RX not empty)
+// exactly as the silicon does (Datasheet §3.5.4.1).
+/// PIO0 TX SM0 (FIFO not full).
+const DREQ_PIO0_TX_SM0: u8 = 0;
+/// PIO0 RX SM0 (FIFO not empty).
+const DREQ_PIO0_RX_SM0: u8 = 4;
+/// PIO1 TX SM0.
+const DREQ_PIO1_TX_SM0: u8 = 8;
+/// PIO1 RX SM0.
+const DREQ_PIO1_RX_SM0: u8 = 12;
+/// PIO2 TX SM0.
+const DREQ_PIO2_TX_SM0: u8 = 16;
+/// PIO2 RX SM0.
+const DREQ_PIO2_RX_SM0: u8 = 20;
+
+// PIO TXFx / RXFx offsets inside the 4 KB PIO MMIO window. Kept private to
+// `Rp2350DmaBus`'s route policy: DMA may push TXF and pop RXF, nothing else
+// inside the PIO window is bus-master-visible.
+const PIO_TXF0: u32 = 0x010;
+const PIO_TXF3: u32 = 0x01C;
+const PIO_RXF0: u32 = 0x020;
+const PIO_RXF3: u32 = 0x02C;
+
 /// Per-core architecture selection (OTP ARCHSEL bit0=core0, bit1=core1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Arch {
@@ -350,6 +389,20 @@ impl Rp2350System {
 
         self.current_tick = Tick(self.current_tick.0 + 1);
 
+        // Subsystem order (Phase R-4 PIO P2): DMA → PIO. Reversed from P1
+        // because PIO P2 wires DMA bus-master traffic to PIO TXF/RXF — a
+        // mem→TXF push must happen *before* the consumer SM steps in the
+        // same tick, otherwise a typical 1-deep-FIFO PIO program would
+        // observe an empty TX FIFO and stall for one extra tick per word.
+        // Mirrors `soc/rp2040/src/system.rs` (CPU0 → DMA → PIO).
+        //
+        // The `next_due` guard keeps the DMA hot path free when no channel
+        // is active (idle DMA == zero cost); `assemble_dreq` is reached
+        // only via `step_dma`.
+        if self.dma.next_due(self.current_tick).is_some() {
+            self.step_dma();
+        }
+
         // PIO0/1/2: drive state-machine execution for any block whose
         // earliest SM next_due lands on the current tick. The `next_due()`
         // guard keeps the hot path near-zero-cost when no SM is enabled
@@ -363,12 +416,6 @@ impl Rp2350System {
         // pad re-resolution happens *after* all three step). The single-
         // shot snapshot also avoids three `gpio_pin_level()` calls on the
         // hot path.
-        //
-        // NOTE (P2 申し送り): PIO step は今ここ (DMA より前) で走るが、これは
-        // P1 で DMA↔PIO 結合がまだ無いから許される配置である。P2 で DMA DREQ
-        // pacing と TX FIFO への push が入った瞬間、「同 tick で DMA push → PIO
-        // 消費」を成り立たせるには順序を反転する必要がある (RP2040 precedent:
-        // soc/rp2040/src/system.rs の step_one では DMA → PIO の順)。
         let tick = self.current_tick;
         let pio0_due = self.pio0.next_due() == Some(tick);
         let pio1_due = self.pio1.next_due() == Some(tick);
@@ -377,11 +424,17 @@ impl Rp2350System {
             // 入力 snapshot は実際に step する PIO が一つでも在るときだけ作る。
             // idle 時 (どの SM も未起動) は Option 比較三つで抜けてゼロコスト。
             //
-            // 同 step_one 内で CPU が SIO GPIO_OUT/OE や IO_BANK0 FUNCSEL を
-            // 書いていると gpio_dirty が立ったまま resolved_gpio が古いので、
-            // ここで先に解決してから snapshot を取る。P3 で IN/MOV PINS/WAIT
-            // PIN を実装した瞬間に「CPU の書き込みが PIO で 1 tick 遅れる」
-            // バグが顕在化するのを future-proof で防ぐ。
+            // 同 step_one 内で CPU か DMA が SIO GPIO_OUT/OE や IO_BANK0
+            // FUNCSEL を書いていると gpio_dirty が立ったまま resolved_gpio
+            // が古いので、ここで先に解決してから snapshot を取る。P3 で IN/
+            // MOV PINS/WAIT PIN を実装した瞬間に「CPU/DMA の書き込みが PIO で
+            // 1 tick 遅れる」バグが顕在化するのを future-proof で防ぐ。
+            //
+            // この pre-resolve は PIO が due のときだけ走る。PIO が due でない
+            // 同 tick の DMA→GPIO 経路は (P2 時点では存在しないが) 末尾の
+            // unconditional resolve_gpio に拾われるので、observer 側からは
+            // 1 tick 遅れない (PIO snapshot 用 fast path だけここで早出し)。
+            // 現状 P2 では DMA が GPIO に触る経路はない。
             if self.gpio_dirty {
                 self.resolve_gpio();
                 self.gpio_dirty = false;
@@ -429,13 +482,12 @@ impl Rp2350System {
         }
         self.settle_timer_irqs();
         self.settle_sio_fifo_irqs();
-        // Drive the autonomous DMA engine before sampling its IRQ lines, so a
-        // transfer that completes this tick latches INTR and reaches the NVIC
-        // in the *same* settle pass. The `next_due` guard keeps the hot path
-        // free when no channel is active (idle DMA == zero cost).
-        if self.dma.next_due(self.current_tick).is_some() {
-            self.step_dma();
-        }
+        // DMA IRQ settle runs alongside the other peripheral IRQ samplers
+        // at the end of the settle phase. step_dma already latched INTR at
+        // the top of this tick under the DMA→PIO reorder, so sampling here
+        // simply preserves the existing "sample after all peripherals
+        // settled" ordering; PIO's later consumption of pushed words does
+        // not touch DMA INTR/INTE/INTF.
         self.settle_dma_irqs();
 
         // Arbitrate pending IRQs after peripherals settle.
@@ -763,10 +815,12 @@ impl Rp2350System {
 
     /// Assemble the DREQ bitmask from the peripheral FIFO states.
     ///
-    /// Phase R-4 PoC step 8 only models the UART DREQ lines (RP2350's
-    /// peripheral DMA in this PoC is UART0/1 = PL011). Bit `DREQ_UART*_TX`
-    /// is set while the TX FIFO has space; bit `DREQ_UART*_RX` while the RX
-    /// FIFO has data.
+    /// Phase R-4 PoC step 8 modelled the UART DREQ lines; PIO P2 extends
+    /// the bitmask with the 24 PIO FIFO lines (PIO0/1/2 × {TX,RX} × 4 SMs).
+    /// TX DREQ asserts while the TX FIFO has space; RX DREQ while the RX
+    /// FIFO has data. This is intentionally NOT gated on `sm_enabled` — a
+    /// common pattern (DMA-pre-fill, then enable the SM) requires the TX
+    /// DREQ to assert before the consumer is running, matching silicon.
     ///
     /// KNOWN LIMITATION (fidelity, deferred — acknowledged from external
     /// review): on real silicon the PL011 only asserts its DMA request when
@@ -784,6 +838,27 @@ impl Rp2350System {
     /// channel is active), so an idle DMA pays nothing for this.
     fn assemble_dreq(&self) -> u64 {
         let mut dreq: u64 = 0;
+        // PIO0/1/2 TX (not full) and RX (not empty) — 24 bits at indices 0..23.
+        for sm in 0..4u8 {
+            if !self.pio0.fifo[sm as usize].tx_full() {
+                dreq |= 1u64 << (DREQ_PIO0_TX_SM0 + sm);
+            }
+            if !self.pio0.fifo[sm as usize].rx_empty() {
+                dreq |= 1u64 << (DREQ_PIO0_RX_SM0 + sm);
+            }
+            if !self.pio1.fifo[sm as usize].tx_full() {
+                dreq |= 1u64 << (DREQ_PIO1_TX_SM0 + sm);
+            }
+            if !self.pio1.fifo[sm as usize].rx_empty() {
+                dreq |= 1u64 << (DREQ_PIO1_RX_SM0 + sm);
+            }
+            if !self.pio2.fifo[sm as usize].tx_full() {
+                dreq |= 1u64 << (DREQ_PIO2_TX_SM0 + sm);
+            }
+            if !self.pio2.fifo[sm as usize].rx_empty() {
+                dreq |= 1u64 << (DREQ_PIO2_RX_SM0 + sm);
+            }
+        }
         if self.uart0.tx_space_available() {
             dreq |= 1u64 << DREQ_UART0_TX;
         }
@@ -813,6 +888,10 @@ impl Rp2350System {
             bus: &mut self.bus,
             uart0: &mut self.uart0,
             uart1: &mut self.uart1,
+            pio0: &mut self.pio0,
+            pio1: &mut self.pio1,
+            pio2: &mut self.pio2,
+            tick: self.current_tick,
         };
         match transfer.data_size {
             1 => {
@@ -1313,6 +1392,18 @@ struct Rp2350DmaBus<'a> {
     bus: &'a mut SimpleBus,
     uart0: &'a mut Uart,
     uart1: &'a mut Uart,
+    /// PIO blocks: DMA may push to `TXFx` (offsets 0x010..0x01C) and pop
+    /// `RXFx` (0x020..0x02C). Everything else inside the PIO MMIO window
+    /// (CTRL / INSTR_MEM / SMx_* / IRQ family) is invisible to DMA — the
+    /// route methods explicitly only allow the FIFO offsets and reject
+    /// the rest with `None` / `false`, matching the RP2040 DMA bus policy
+    /// for PIO.
+    pio0: &'a mut PioBlock,
+    pio1: &'a mut PioBlock,
+    pio2: &'a mut PioBlock,
+    /// Current tick — PIO `write_reg` needs it for the CTRL path; for the
+    /// TXF window it is unused but the API requires a value.
+    tick: Tick,
 }
 
 impl<'a> Rp2350DmaBus<'a> {
@@ -1388,9 +1479,15 @@ impl<'a> Rp2350DmaBus<'a> {
         false
     }
 
-    /// DMA read policy: only UART0/1 are reachable. The DR (offset 0x000) is
-    /// a destructive read — `read_dr` pops the RX FIFO. Everything else
-    /// (SIO / SCS / PPB / DMA / TIMER / unmapped) is invisible → `None`.
+    /// DMA read policy: only UART0/1 and PIO RXF FIFOs are reachable.
+    ///
+    /// - UART DR (offset 0x000): destructive `read_dr` (pops RX FIFO).
+    /// - PIO RXFx (offsets 0x020..0x02C): destructive RX pop via
+    ///   `read_reg_mut`. Any other PIO offset (CTRL / INSTR_MEM / FSTAT /
+    ///   SMx_*) is *invisible* to DMA — masters never read those over the
+    ///   bus on real silicon either.
+    /// - Everything else (SIO / SCS / PPB / DMA / TIMER / unmapped) is
+    ///   invisible → `None`.
     fn route_read32(&mut self, address: u32) -> Option<u32> {
         match decode_mmio(address) {
             MmioRegion::Uart { index, offset, .. } => {
@@ -1404,6 +1501,23 @@ impl<'a> Rp2350DmaBus<'a> {
                 } else {
                     Some(uart.read(offset))
                 }
+            }
+            MmioRegion::Pio { index, offset, .. } => {
+                // DMA-as-master can only pop the RXF window. Any other
+                // offset is silently invisible — matches the RP2040 DMA
+                // bus, which exposes only the FIFO mailboxes to the DMA.
+                // (Word-aligned check is defensive; DMA reads always come
+                // in word-aligned because read_addr is u32 and the bus
+                // dispatcher only routes 32-bit reads here.)
+                if !(PIO_RXF0..=PIO_RXF3).contains(&offset) || !offset.is_multiple_of(4) {
+                    return None;
+                }
+                let pio = match index {
+                    0 => &mut *self.pio0,
+                    1 => &mut *self.pio1,
+                    _ => &mut *self.pio2,
+                };
+                Some(pio.read_reg_mut(offset))
             }
             _ => None,
         }
@@ -1444,6 +1558,30 @@ impl<'a> Rp2350DmaBus<'a> {
                 }
                 true
             }
+            MmioRegion::Pio {
+                index,
+                offset,
+                write_kind,
+            } => {
+                // DMA-as-master can only push the TXF window. Any other
+                // PIO offset (CTRL / INSTR_MEM / SMx_* / IRQ family) is
+                // dropped — those are CPU-only on real silicon and giving
+                // DMA permission to poke them would be a footgun. The
+                // `WriteKind` is forced to `Normal`: TXF is FIFO data, not
+                // a bit-field register, so SET/CLR/XOR aliases are
+                // meaningless (same call shape as UART DR above).
+                if !(PIO_TXF0..=PIO_TXF3).contains(&offset) || !offset.is_multiple_of(4) {
+                    return false;
+                }
+                let _ = write_kind; // explicitly ignored for FIFO data
+                let pio = match index {
+                    0 => &mut *self.pio0,
+                    1 => &mut *self.pio1,
+                    _ => &mut *self.pio2,
+                };
+                pio.write_reg(offset, value, WriteKind::Normal, self.tick);
+                true
+            }
             _ => false,
         }
     }
@@ -1468,6 +1606,23 @@ impl<'a> Rp2350DmaBus<'a> {
                     &mut self.uart1
                 };
                 uart.write(0x000, value);
+                true
+            }
+            // PIO TXF (each is one 32-bit FIFO slot): same shape as the UART
+            // DR — FIFO data, atomic-alias `WriteKind` is meaningless. A
+            // byte/halfword DMA write anywhere inside a TXF word must push
+            // the value natively rather than fall back to the RMW path
+            // (which would route through a non-existent peripheral read).
+            MmioRegion::Pio { index, offset, .. } if (PIO_TXF0..PIO_TXF3 + 4).contains(&offset) => {
+                let pio = match index {
+                    0 => &mut *self.pio0,
+                    1 => &mut *self.pio1,
+                    _ => &mut *self.pio2,
+                };
+                // Round down to the word base so byte/halfword writes still
+                // target the correct TXF slot.
+                let txf_word = offset & !0x3;
+                pio.write_reg(txf_word, value, WriteKind::Normal, self.tick);
                 true
             }
             _ => false,
@@ -2959,6 +3114,10 @@ mod tests {
                 bus: &mut sys.bus,
                 uart0: &mut sys.uart0,
                 uart1: &mut sys.uart1,
+                pio0: &mut sys.pio0,
+                pio1: &mut sys.pio1,
+                pio2: &mut sys.pio2,
+                tick: sys.current_tick,
             };
             let set_alias = UART0_BASE + 0x2000 + 0x038;
             assert!(dbus.write32(set_alias, 0x04), "UART register write routed");
@@ -4511,5 +4670,502 @@ mod tests {
         assert_eq!(sys.pio0.next_due(), None);
         assert_eq!(sys.pio1.next_due(), None);
         assert_eq!(sys.pio2.next_due(), None);
+    }
+
+    // -----------------------------------------------------------------------
+    // Phase R-4 PIO P2: FIFO + IN/OUT/PUSH/PULL + DMA DREQ integration
+    //
+    // P2 wires three things end-to-end:
+    //   (a) CPU MMIO write → TXFx → SM PULL+OUT → resolved_gpio
+    //   (b) DMA channel mem→TXFx paced by `DREQ_PIOn_TX_SMx` → FIFO level moves
+    //   (c) DMA → TXFx → SM PULL+OUT → resolved_gpio (headline P2 E2E)
+    // plus liveness/regression tests around DREQ index assignment, FIFO-full
+    // stalls, and the subsystem order reversal.
+    // -----------------------------------------------------------------------
+
+    /// Encode `SET PINDIRS, data` (no side-set, no delay).
+    /// opcode=0xE000, destination=Pindirs(4), data (5 bits).
+    fn pio_set_pindirs(data: u8) -> u16 {
+        0xE000 | ((4u16) << 5) | ((data as u16) & 0x1F)
+    }
+
+    /// Encode `PULL block` (no IfE, BLOCK=1). opcode=0x8000 (Push/Pull),
+    /// bit7=1 → PULL, bit5=1 → BLOCK.
+    fn pio_pull_block() -> u16 {
+        0x8000 | (1 << 7) | (1 << 5)
+    }
+
+    /// Encode `OUT PINS, count` (no side-set, no delay). opcode=0x6000,
+    /// destination=Pins(0). `count` is 5-bit (32 encoded as 0).
+    fn pio_out_pins(count: u8) -> u16 {
+        let c = if count == 32 { 0 } else { count & 0x1F };
+        // destination = Pins(0) → upper bits of operand byte are 0; only
+        // bit-count contributes.
+        0x6000 | (c as u16)
+    }
+
+    /// Encode `JMP <addr>` (always, no side-set/delay).
+    fn pio_jmp(addr: u8) -> u16 {
+        // opcode = 0x0000, condition = Always (0).
+        addr as u16 & 0x1F
+    }
+
+    /// Load a "PULL+OUT loop" into `block` SM0: SET PINDIRS,1 once, then
+    /// loop `PULL block ; OUT PINS,1 ; JMP 1`. After this returns, the SM
+    /// is enabled and will stall on PULL until something fills TXF0.
+    /// `pin` is wired by the caller via `set_funcsel(.., FUNCSEL_PIOn)`.
+    fn arm_pio_pull_out_loop_sm0(block: &mut PioBlock, pin: u8) {
+        block.instr_mem[0] = pio_set_pindirs(1);
+        block.instr_mem[1] = pio_pull_block();
+        block.instr_mem[2] = pio_out_pins(1);
+        block.instr_mem[3] = pio_jmp(1);
+        block.sm_config[0].set_base = pin;
+        block.sm_config[0].set_count = 1;
+        block.sm_config[0].out_base = pin;
+        block.sm_config[0].out_count = 1;
+        // Explicit defaults — autopull off so PULL is the only path.
+        block.sm_config[0].autopull = false;
+        block.sm_config[0].out_shift_right = true;
+        block.sm_config[0].pull_threshold = 32;
+        block.set_ctrl(0x1, Tick(0)); // SM0 enable
+    }
+
+    /// (a) CPU TXF E2E: a CPU MMIO write to `PIO0_TXF0` reaches the SM,
+    /// which `PULL`s the word and `OUT PINS, 1` drives `resolved_gpio[0]`.
+    /// Proves the full CPU-side path is wired:
+    /// CPU `STR` → `SystemBus` → `pio0.write_reg(TXF0)` → FIFO → `exec_pull`
+    /// → `exec_out` → `gpio_out` → `resolve_gpio` → `resolved_gpio`.
+    #[test]
+    fn pio0_cpu_txf_pull_out_drives_resolved_gpio_via_step_one() {
+        let mut sys = Rp2350System::new();
+        park_core0_b_dot(&mut sys);
+
+        arm_pio_pull_out_loop_sm0(&mut sys.pio0, /*pin=*/ 0);
+        set_funcsel(&mut sys, 0, FUNCSEL_PIO0);
+
+        // Step a few ticks. With TXF empty the SM stalls on PULL after the
+        // PINDIRS prologue — `resolved_gpio[0]` must stay LOW.
+        for _ in 0..8 {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        }
+        assert_eq!(
+            sys.resolved_gpio.out() & 1,
+            0,
+            "SM must stall on empty PULL; pin 0 stays low"
+        );
+        assert_ne!(
+            sys.resolved_gpio.oe() & 1,
+            0,
+            "SET PINDIRS,1 must have completed once before PULL stalls"
+        );
+
+        // CPU writes 1 to TXF0 → PULL unblocks, OUT PINS,1 drives pin 0 high.
+        sysbus_write32(&mut sys, PIO0_BASE + PIO_TXF0, 1);
+        for _ in 0..6 {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        }
+        assert_ne!(
+            sys.resolved_gpio.out() & 1,
+            0,
+            "CPU TXF write must drive pin 0 high via PULL+OUT"
+        );
+
+        // CPU writes 0 to TXF0 → OUT PINS,0 drives pin 0 low (no toggle of OE).
+        sysbus_write32(&mut sys, PIO0_BASE + PIO_TXF0, 0);
+        for _ in 0..8 {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        }
+        assert_eq!(
+            sys.resolved_gpio.out() & 1,
+            0,
+            "CPU TXF write of 0 must drive pin 0 low"
+        );
+    }
+
+    /// `assemble_dreq` must place PIO TX/RX bits at the SoC-local indices
+    /// 0..23 (PIO0_TX 0..3, PIO0_RX 4..7, PIO1_TX 8..11, PIO1_RX 12..15,
+    /// PIO2_TX 16..19, PIO2_RX 20..23). Without any FIFO push, all four TX
+    /// bits per block must be set (TX FIFO has space at reset) and all four
+    /// RX bits must be clear (RX FIFO empty at reset). UART bits stay where
+    /// they were (28..31).
+    #[test]
+    fn assemble_dreq_pio_indices_match_p2_layout() {
+        let sys = Rp2350System::new();
+        let dreq = sys.assemble_dreq();
+        // PIO0/1/2 TX SMs: all 4 SMs have FIFO space → bits 0..3, 8..11, 16..19 set.
+        for sm in 0..4u8 {
+            assert_ne!(
+                dreq & (1u64 << (DREQ_PIO0_TX_SM0 + sm)),
+                0,
+                "PIO0_TX_SM{sm} must be set at reset"
+            );
+            assert_ne!(
+                dreq & (1u64 << (DREQ_PIO1_TX_SM0 + sm)),
+                0,
+                "PIO1_TX_SM{sm} must be set at reset"
+            );
+            assert_ne!(
+                dreq & (1u64 << (DREQ_PIO2_TX_SM0 + sm)),
+                0,
+                "PIO2_TX_SM{sm} must be set at reset"
+            );
+            // RX FIFOs empty → bits 4..7, 12..15, 20..23 clear.
+            assert_eq!(
+                dreq & (1u64 << (DREQ_PIO0_RX_SM0 + sm)),
+                0,
+                "PIO0_RX_SM{sm} must be clear at reset"
+            );
+            assert_eq!(
+                dreq & (1u64 << (DREQ_PIO1_RX_SM0 + sm)),
+                0,
+                "PIO1_RX_SM{sm} must be clear at reset"
+            );
+            assert_eq!(
+                dreq & (1u64 << (DREQ_PIO2_RX_SM0 + sm)),
+                0,
+                "PIO2_RX_SM{sm} must be clear at reset"
+            );
+        }
+        // UART bits did not move.
+        assert_ne!(dreq & (1u64 << DREQ_UART0_TX), 0);
+        assert_ne!(dreq & (1u64 << DREQ_UART1_TX), 0);
+        // No spurious upper bits.
+        assert_eq!(dreq >> 32, 0, "no DREQ above 31 should be set");
+    }
+
+    /// Filling PIO0 SM0 TX FIFO must drop bit 0 of `assemble_dreq`. PIO0
+    /// SM1..3 stay asserted because their FIFOs are still empty.
+    #[test]
+    fn assemble_dreq_pio0_tx_deasserts_when_fifo_full() {
+        let mut sys = Rp2350System::new();
+        // Default TX FIFO depth is 4 — push 4 words via the SM-level FIFO.
+        for _ in 0..4 {
+            assert!(sys.pio0.fifo[0].tx_push(0xDEAD_BEEF));
+        }
+        assert!(sys.pio0.fifo[0].tx_full());
+
+        let dreq = sys.assemble_dreq();
+        assert_eq!(
+            dreq & (1u64 << DREQ_PIO0_TX_SM0),
+            0,
+            "PIO0_TX_SM0 must deassert when TX FIFO is full"
+        );
+        // Neighboring SMs unaffected.
+        assert_ne!(dreq & (1u64 << (DREQ_PIO0_TX_SM0 + 1)), 0);
+        assert_ne!(dreq & (1u64 << (DREQ_PIO0_TX_SM0 + 2)), 0);
+        assert_ne!(dreq & (1u64 << (DREQ_PIO0_TX_SM0 + 3)), 0);
+    }
+
+    /// Pushing into the PIO0 SM0 RX FIFO must assert bit 4 (`PIO0_RX_SM0`).
+    #[test]
+    fn assemble_dreq_pio0_rx_asserts_when_fifo_has_data() {
+        let mut sys = Rp2350System::new();
+        assert!(sys.pio0.fifo[0].rx_push(0x1234_5678));
+        let dreq = sys.assemble_dreq();
+        assert_ne!(
+            dreq & (1u64 << DREQ_PIO0_RX_SM0),
+            0,
+            "PIO0_RX_SM0 must assert when RX FIFO has data"
+        );
+    }
+
+    /// (b) DMA DREQ pacing: a `mem→PIO0_TXF0` channel paced by
+    /// `DREQ_PIO0_TX_SM0` pushes one word per tick until the consumer SM
+    /// can keep up; the TXF level + DMA `TRANS_COUNT` advance in lock-step.
+    /// This isolates the DMA→TXF wiring from the SM execution side: with
+    /// no SM enabled, the channel fills the 4-deep TX FIFO and then parks.
+    #[test]
+    fn dma_mem_to_pio0_txf_paced_by_dreq_pushes_until_fifo_full() {
+        let mut sys = Rp2350System::new();
+        install_idle_b_dot_loop(&mut sys);
+
+        // Source = 8 words; PIO0 SM0 is NOT enabled, so only the FIFO
+        // depth (4) limits how many transfers complete before the channel
+        // parks.
+        const FIFO_DEPTH: u32 = 4;
+        const COUNT: u32 = 8;
+        let src_addr = 0x2000_3000u32;
+        let pattern: [u32; COUNT as usize] = [
+            0x1111_1111,
+            0x2222_2222,
+            0x3333_3333,
+            0x4444_4444,
+            0x5555_5555,
+            0x6666_6666,
+            0x7777_7777,
+            0x8888_8888,
+        ];
+        for (i, w) in pattern.iter().enumerate() {
+            sys.bus
+                .sram_mut()
+                .load(src_addr + (i as u32) * 4, &w.to_le_bytes());
+        }
+
+        program_ch0_m2m(
+            &mut sys,
+            src_addr,
+            PIO0_BASE + PIO_TXF0,
+            COUNT,
+            CTRL_EN | CTRL_DATA_SIZE_WORD | CTRL_INCR_READ | ctrl_treq(DREQ_PIO0_TX_SM0),
+        );
+
+        // Run well past COUNT — without an SM consumer the FIFO fills at 4.
+        for _ in 0..(COUNT as usize * 4) {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        }
+
+        assert!(
+            sys.dma.has_active_channels(),
+            "channel must park while TXF is full (no consumer)"
+        );
+        assert_eq!(
+            sys.dma.read_reg(CH_TRANS_COUNT),
+            COUNT - FIFO_DEPTH,
+            "exactly FIFO_DEPTH units may run before DREQ deasserts"
+        );
+        assert_eq!(
+            sys.dma.read_reg(CH_READ_ADDR),
+            src_addr + FIFO_DEPTH * 4,
+            "read pointer advances by FIFO_DEPTH * 4 bytes"
+        );
+        assert!(sys.pio0.fifo[0].tx_full(), "PIO0 SM0 TX FIFO must be full");
+        // The first 4 words landed in the TXF in order.
+        for (i, want) in pattern[..FIFO_DEPTH as usize].iter().enumerate() {
+            let got = sys.pio0.fifo[0]
+                .tx_pop()
+                .unwrap_or_else(|| panic!("TXF entry {i} missing"));
+            assert_eq!(got, *want, "TXF entry {i}");
+        }
+    }
+
+    /// (c) **Integrated E2E (P2 headline)**: SRAM `[0, 1, 0, 1]` → DMA
+    /// (paced by `DREQ_PIO0_TX_SM0`) → PIO0 TXF0 → SM0 `PULL`/`OUT PINS,1`
+    /// → `resolved_gpio[0]`. Every source word must be observed on the pad
+    /// in order before the channel completes.
+    #[test]
+    fn dma_to_pio0_to_resolved_gpio_full_chain_p2_headline() {
+        let mut sys = Rp2350System::new();
+        install_idle_b_dot_loop(&mut sys);
+
+        // 1) Configure PIO0 SM0 with PULL+OUT loop on GPIO0.
+        arm_pio_pull_out_loop_sm0(&mut sys.pio0, /*pin=*/ 0);
+        set_funcsel(&mut sys, 0, FUNCSEL_PIO0);
+
+        // 2) Source pattern in SRAM. Word-sized so OUT PINS,1 uses bit 0.
+        let pattern: [u32; 4] = [0, 1, 0, 1];
+        let src_addr = 0x2000_3000u32;
+        for (i, w) in pattern.iter().enumerate() {
+            sys.bus
+                .sram_mut()
+                .load(src_addr + (i as u32) * 4, &w.to_le_bytes());
+        }
+
+        // 3) Program DMA channel 0 mem→PIO0_TXF0 paced by PIO0_TX_SM0.
+        program_ch0_m2m(
+            &mut sys,
+            src_addr,
+            PIO0_BASE + PIO_TXF0,
+            pattern.len() as u32,
+            CTRL_EN | CTRL_DATA_SIZE_WORD | CTRL_INCR_READ | ctrl_treq(DREQ_PIO0_TX_SM0),
+        );
+
+        // 4) Step long enough to drain the pattern; capture per-tick pin0
+        //    history. Bound iterations strictly — TX FIFO depth (4) plus
+        //    the per-instruction stride (3 instr: PULL, OUT, JMP) means
+        //    one word = ~3 ticks of SM work, so 64 is a comfortable cap.
+        let mut history = Vec::with_capacity(128);
+        for _ in 0..128 {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+            history.push(sys.resolved_gpio.out() & 1);
+            // Early exit once *both* the DMA has completed and the SM
+            // has consumed every word it queued — the latter requires
+            // the TX FIFO to be empty AND the OSR to be re-stalled on
+            // PULL (osr_shift_count back at the threshold). Easiest
+            // sufficient proxy: channel inactive AND TXF empty AND we've
+            // already seen at least 4 transitions in the recorded
+            // history (one per source word).
+            let transitions_so_far = history.windows(2).filter(|w| w[0] != w[1]).count();
+            if !sys.dma.has_active_channels()
+                && sys.pio0.fifo[0].tx_empty()
+                && transitions_so_far >= 4
+            {
+                break;
+            }
+        }
+
+        assert!(
+            !sys.dma.has_active_channels(),
+            "DMA must complete within the tick budget"
+        );
+
+        // Verify the *sequence* of pin transitions: a 0→1→0→1 pattern must
+        // appear in order. Coalesce consecutive identical samples first
+        // (the SM holds each value for a few ticks), then check the
+        // ordered prefix.
+        let mut transitions: Vec<u32> = Vec::new();
+        for &lvl in &history {
+            if transitions.last().copied() != Some(lvl) {
+                transitions.push(lvl);
+            }
+        }
+        // First transition is the initial rise from reset (0). Drop the
+        // leading 0 if present so the remaining sequence is just rises and
+        // falls — we expect the four observed source words to manifest as
+        // some prefix of [0,1,0,1] within `transitions`.
+        // Smart-friend P: assert *containment in order*, not exact equality,
+        // because the pre-loop SET PINDIRS phase + PULL stall may insert a
+        // few quiet ticks at level 0 before the first data word lands.
+        let expected: [u32; 4] = [0, 1, 0, 1];
+        let mut want_idx = 0;
+        for &t in &transitions {
+            if want_idx < expected.len() && t == expected[want_idx] {
+                want_idx += 1;
+            }
+        }
+        assert_eq!(
+            want_idx,
+            expected.len(),
+            "pin 0 history must contain the source pattern 0,1,0,1 in order; \
+             saw transitions={transitions:?}"
+        );
+        // Final settled level matches the last source word (1).
+        assert_eq!(
+            sys.resolved_gpio.out() & 1,
+            1,
+            "post-completion pin 0 must reflect last source word (1)"
+        );
+        assert_eq!(
+            sys.dma.read_reg(CH_READ_ADDR),
+            src_addr + (pattern.len() as u32) * 4
+        );
+    }
+
+    /// Regression: the RP2040 UART DREQ numbers (20..23) overlap with
+    /// RP2350's PIO2_RX SM0..3 range. A channel programmed with one of
+    /// those indices must therefore be paced by **PIO2 RX FIFO** state,
+    /// NOT by UART FIFO state. Verifies the new DREQ table assignment.
+    #[test]
+    fn dma_rp2040_uart_dreq_indices_now_track_pio2_rx_on_rp2350() {
+        // PIO2 RX SM0 = DREQ index 20 (same as old RP2040 UART0_TX).
+        // With PIO2 RX FIFO empty and PIO2 not running, the channel must
+        // never make progress — even though UART0 TX is wide open.
+        let mut sys = Rp2350System::new();
+        install_idle_b_dot_loop(&mut sys);
+
+        let dst_addr = 0x2000_4000u32;
+        sys.bus.sram_mut().load(dst_addr, &[0xAB, 0xAB, 0xAB, 0xAB]);
+
+        // Synthesize a UART0_DR→mem channel paced by index 20 (which on
+        // RP2350 is PIO2 RX SM0, NOT UART0 TX). Since PIO2 RX is empty
+        // and PIO2 SM0 is idle, this must park indefinitely.
+        program_ch0_m2m(
+            &mut sys,
+            UART0_BASE,
+            dst_addr,
+            4,
+            CTRL_EN | CTRL_DATA_SIZE_BYTE | CTRL_INCR_WRITE | ctrl_treq(20),
+        );
+        for _ in 0..16 {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        }
+        assert!(
+            sys.dma.has_active_channels(),
+            "TREQ=20 (PIO2_RX_SM0) must not be paced by UART"
+        );
+        assert_eq!(sys.dma.read_reg(CH_TRANS_COUNT), 4);
+        assert_eq!(sys.bus.read8(&(), dst_addr).unwrap(), 0xAB);
+    }
+
+    /// `Rp2350DmaBus` allows TXF push but rejects CTRL / INSTR_MEM /
+    /// SMx_* writes. Catches accidental MMIO-wide DMA exposure.
+    #[test]
+    fn dma_bus_to_pio_only_allows_txf_push() {
+        let mut sys = Rp2350System::new();
+        let tick = sys.current_tick;
+        {
+            let mut dbus = Rp2350DmaBus {
+                bus: &mut sys.bus,
+                uart0: &mut sys.uart0,
+                uart1: &mut sys.uart1,
+                pio0: &mut sys.pio0,
+                pio1: &mut sys.pio1,
+                pio2: &mut sys.pio2,
+                tick,
+            };
+            // TXF push allowed.
+            assert!(
+                dbus.write32(PIO0_BASE + PIO_TXF0, 0xDEAD_BEEF),
+                "TXF0 write must succeed"
+            );
+            // CTRL write disallowed.
+            assert!(
+                !dbus.write32(PIO0_BASE, 0x1),
+                "CTRL write from DMA must be rejected"
+            );
+            // INSTR_MEM write disallowed.
+            assert!(
+                !dbus.write32(PIO0_BASE + 0x048, 0xE001),
+                "INSTR_MEM write from DMA must be rejected"
+            );
+            // FSTAT read returns None (CTRL/FSTAT not in the DMA route).
+            assert!(
+                dbus.read32(PIO0_BASE + 0x004).is_none(),
+                "FSTAT read from DMA must be rejected"
+            );
+        }
+        // Confirm the TXF push really landed in PIO0 SM0 FIFO.
+        assert_eq!(sys.pio0.fifo[0].tx_pop(), Some(0xDEAD_BEEF));
+    }
+
+    /// `Rp2350DmaBus` allows RXF pop but rejects everything else for reads
+    /// (e.g. CTRL/FSTAT/SMx_*). Pushes a value into RXF via the block API
+    /// and confirms the DMA bus pops it destructively.
+    #[test]
+    fn dma_bus_from_pio_only_allows_rxf_pop() {
+        let mut sys = Rp2350System::new();
+        sys.pio0.fifo[1].rx_push(0xC0FFEE00);
+        let tick = sys.current_tick;
+        {
+            let mut dbus = Rp2350DmaBus {
+                bus: &mut sys.bus,
+                uart0: &mut sys.uart0,
+                uart1: &mut sys.uart1,
+                pio0: &mut sys.pio0,
+                pio1: &mut sys.pio1,
+                pio2: &mut sys.pio2,
+                tick,
+            };
+            let got = dbus.read32(PIO0_BASE + PIO_RXF0 + 4).expect("RXF1 read OK");
+            assert_eq!(got, 0xC0FFEE00, "DMA RXF pop must return pushed value");
+        }
+        // The FIFO entry was destructively popped.
+        assert!(sys.pio0.fifo[1].rx_empty(), "DMA RXF read must pop");
+    }
+
+    /// Subsystem order reversal (DMA → PIO) must preserve P1 behavior: an
+    /// existing PIO-only test (SET PINS without DMA traffic) still drives
+    /// pin 0 high within the same tick budget. Catches accidental
+    /// regressions where the order change broke pure-PIO programs.
+    #[test]
+    fn p1_set_pins_unchanged_under_p2_subsystem_order() {
+        let mut sys = Rp2350System::new();
+        park_core0_b_dot(&mut sys);
+
+        sys.pio0.instr_mem[0] = 0xE081; // SET PINDIRS,1
+        sys.pio0.instr_mem[1] = 0xE001; // SET PINS,1
+        sys.pio0.instr_mem[2] = 0x0001; // JMP 1
+        sys.pio0.sm_config[0].set_base = 0;
+        sys.pio0.sm_config[0].set_count = 1;
+        sys.pio0.set_ctrl(0x1, Tick(0));
+        set_funcsel(&mut sys, 0, FUNCSEL_PIO0);
+
+        for _ in 0..4 {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        }
+        assert_ne!(
+            sys.resolved_gpio.out() & 1,
+            0,
+            "P1 SET PINS path must still drive pin 0 under DMA→PIO order"
+        );
     }
 }
