@@ -10,6 +10,16 @@ use std::collections::HashMap;
 /// - 5 = SIO (default after reset)
 /// - 6 = PIO0
 /// - 7 = PIO1
+/// - 8 = PIO2 (RP2350 only)
+///
+/// These constants are SoC-agnostic; an RP2040 IO_BANK0 will simply never
+/// see FUNCSEL=8 in practice because RP2040 has no PIO2.
+/// Source: RP2350 datasheet §9.5 (GPIO function table), RP2040 datasheet §2.19.
+pub const FUNCSEL_SIO: u8 = 5;
+pub const FUNCSEL_PIO0: u8 = 6;
+pub const FUNCSEL_PIO1: u8 = 7;
+pub const FUNCSEL_PIO2: u8 = 8;
+
 #[derive(Debug, Clone)]
 pub struct IoBank0 {
     /// MMIO base address of the 4KB register block.

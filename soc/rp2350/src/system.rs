@@ -16,7 +16,7 @@ use essiun_rp_common::bus::{MemoryMap, SimpleBus};
 use essiun_rp_common::dma::{DmaControllerN, DmaTransfer};
 use essiun_rp_common::elf::{ElfError, ElfLoadResult};
 use essiun_rp_common::gpio::GpioState;
-use essiun_rp_common::io_bank::IoBank0;
+use essiun_rp_common::io_bank::{FUNCSEL_PIO0, FUNCSEL_PIO1, FUNCSEL_PIO2, FUNCSEL_SIO, IoBank0};
 use essiun_rp_common::pio::{RP2350_PIO_MAP, block::PioBlock};
 use essiun_rp_common::write_kind::WriteKind;
 
@@ -47,8 +47,8 @@ const SIO_BASE: u32 = 0xD000_0000;
 const SIO_END: u32 = 0xD000_1000;
 /// PL011 register block size.
 const UART_SIZE: u32 = 0x1000;
-/// SIO FUNCSEL value.
-const FUNCSEL_SIO: u8 = 5;
+// FUNCSEL_SIO / FUNCSEL_PIO0/1/2 come from `essiun_rp_common::io_bank` so the
+// values stay consistent between RP2040 and RP2350.
 
 // ---------------------------------------------------------------------------
 // RP2350 system DREQ indices (Phase R-4 PoC step 8).
@@ -349,6 +349,58 @@ impl Rp2350System {
         }
 
         self.current_tick = Tick(self.current_tick.0 + 1);
+
+        // PIO0/1/2: drive state-machine execution for any block whose
+        // earliest SM next_due lands on the current tick. The `next_due()`
+        // guard keeps the hot path near-zero-cost when no SM is enabled
+        // (idle PIO == one Option load, no step). Each fired step marks
+        // `gpio_dirty` so the FUNCSEL-merging `resolve_gpio()` below
+        // observes the new `gpio_out`/`gpio_oe` in the same tick.
+        //
+        // `gpio_in` is sampled once and shared by all three blocks: PIO
+        // input sampling is a per-tick snapshot of the pad inputs, and
+        // PIO0 cannot influence what PIO1/2 sees on the same tick (the
+        // pad re-resolution happens *after* all three step). The single-
+        // shot snapshot also avoids three `gpio_pin_level()` calls on the
+        // hot path.
+        //
+        // NOTE (P2 申し送り): PIO step は今ここ (DMA より前) で走るが、これは
+        // P1 で DMA↔PIO 結合がまだ無いから許される配置である。P2 で DMA DREQ
+        // pacing と TX FIFO への push が入った瞬間、「同 tick で DMA push → PIO
+        // 消費」を成り立たせるには順序を反転する必要がある (RP2040 precedent:
+        // soc/rp2040/src/system.rs の step_one では DMA → PIO の順)。
+        let tick = self.current_tick;
+        let pio0_due = self.pio0.next_due() == Some(tick);
+        let pio1_due = self.pio1.next_due() == Some(tick);
+        let pio2_due = self.pio2.next_due() == Some(tick);
+        if pio0_due || pio1_due || pio2_due {
+            // 入力 snapshot は実際に step する PIO が一つでも在るときだけ作る。
+            // idle 時 (どの SM も未起動) は Option 比較三つで抜けてゼロコスト。
+            //
+            // 同 step_one 内で CPU が SIO GPIO_OUT/OE や IO_BANK0 FUNCSEL を
+            // 書いていると gpio_dirty が立ったまま resolved_gpio が古いので、
+            // ここで先に解決してから snapshot を取る。P3 で IN/MOV PINS/WAIT
+            // PIN を実装した瞬間に「CPU の書き込みが PIO で 1 tick 遅れる」
+            // バグが顕在化するのを future-proof で防ぐ。
+            if self.gpio_dirty {
+                self.resolve_gpio();
+                self.gpio_dirty = false;
+            }
+            let pio_gpio_in = self.gpio_pin_level_lo();
+            if pio0_due {
+                self.pio0.step(tick, pio_gpio_in);
+                self.gpio_dirty = true;
+            }
+            if pio1_due {
+                self.pio1.step(tick, pio_gpio_in);
+                self.gpio_dirty = true;
+            }
+            if pio2_due {
+                self.pio2.step(tick, pio_gpio_in);
+                self.gpio_dirty = true;
+            }
+        }
+
         if self.gpio_dirty {
             self.resolve_gpio();
             self.gpio_dirty = false;
@@ -929,28 +981,56 @@ impl Rp2350System {
         while self.current_tick < limit && self.step_one() {}
     }
 
-    /// Re-derive pad output state from SIO GPIO + IO_BANK0 FUNCSEL.
+    /// Re-derive pad output state from SIO GPIO + PIO0/1/2 + IO_BANK0 FUNCSEL.
     ///
-    /// R-2 slice: only FUNCSEL=SIO sources are resolved (no PIO/UART pin
-    /// muxing yet). Both banks are resolved:
-    /// - lo bank (GPIO0-31) ← `sio.gpio`, into `resolved_gpio`.
-    ///   The Pico 2 LED is GPIO25.
-    /// - hi bank (GPIO32-47) ← `sio.gpio_hi`, into `resolved_gpio_hi`.
-    ///   Hi-bank pin `32 + i` is encoded at bit `i` of the hi `GpioState`
-    ///   (matches the SIO `GPIO_HI_*` register layout — bit 0 == GPIO32).
+    /// Per-pin: the IO_BANK0 FUNCSEL field selects exactly one peripheral
+    /// to drive the pad (FUNCSEL is 1-pin-1-source on real silicon — no
+    /// OR-merge between SIO and PIO on the same pin).
+    /// - FUNCSEL=SIO (5)  → `sio.gpio` / `sio.gpio_hi`.
+    /// - FUNCSEL=PIO0 (6) → `pio0.gpio_out()`/`gpio_oe()`.
+    /// - FUNCSEL=PIO1 (7) → `pio1.gpio_out()`/`gpio_oe()`.
+    /// - FUNCSEL=PIO2 (8) → `pio2.gpio_out()`/`gpio_oe()`.
+    /// - anything else (NULL=0x1F, UART, SPI, PWM, …) → undriven (P2+).
+    ///
+    /// Both banks are resolved:
+    /// - lo bank (GPIO0-31) → `resolved_gpio`. The Pico 2 LED is GPIO25.
+    /// - hi bank (GPIO32-47) → `resolved_gpio_hi`. Hi-bank pin `32 + i`
+    ///   is encoded at bit `i` of the hi `GpioState` (matches the SIO
+    ///   `GPIO_HI_*` register layout — bit 0 == GPIO32).
+    ///
+    /// PIO P1 limitation: PIO views only the lo bank (GPIO0-31). With
+    /// the default `GPIOBASE=0`, the 32 PIO pin slots map 1:1 to
+    /// GPIO0-31. FUNCSEL=PIO* on a hi-bank pin is currently ignored
+    /// (left undriven) — wiring PIO through `GPIOBASE` lands in P4.
     fn resolve_gpio(&mut self) {
+        let sio_out = self.sio.gpio.out();
+        let sio_oe = self.sio.gpio.oe();
+        let pio0_out = self.pio0.gpio_out();
+        let pio0_oe = self.pio0.gpio_oe();
+        let pio1_out = self.pio1.gpio_out();
+        let pio1_oe = self.pio1.gpio_oe();
+        let pio2_out = self.pio2.gpio_out();
+        let pio2_oe = self.pio2.gpio_oe();
+
         let mut lo_out = 0u32;
         let mut lo_oe = 0u32;
         for pin in 0..32usize {
-            if self.io_bank0.funcsel(pin) == FUNCSEL_SIO {
-                let bit = 1u32 << pin;
-                lo_out |= self.sio.gpio.out() & bit;
-                lo_oe |= self.sio.gpio.oe() & bit;
-            }
+            let bit = 1u32 << pin;
+            let (out_bit, oe_bit) = match self.io_bank0.funcsel(pin) {
+                FUNCSEL_SIO => (sio_out & bit, sio_oe & bit),
+                FUNCSEL_PIO0 => (pio0_out & bit, pio0_oe & bit),
+                FUNCSEL_PIO1 => (pio1_out & bit, pio1_oe & bit),
+                FUNCSEL_PIO2 => (pio2_out & bit, pio2_oe & bit),
+                _ => (0, 0),
+            };
+            lo_out |= out_bit;
+            lo_oe |= oe_bit;
         }
         self.resolved_gpio.set_out(lo_out);
         self.resolved_gpio.set_oe(lo_oe);
 
+        // Hi bank: SIO-only for now. FUNCSEL=PIO0/1/2 on hi-bank pins is
+        // a no-op until PIO P4 wires GPIOBASE.
         let mut hi_out = 0u32;
         let mut hi_oe = 0u32;
         for i in 0..16usize {
@@ -963,6 +1043,19 @@ impl Rp2350System {
         }
         self.resolved_gpio_hi.set_out(hi_out);
         self.resolved_gpio_hi.set_oe(hi_oe);
+    }
+
+    /// Sample the lo-bank pad level for PIO step input.
+    ///
+    /// Output-enabled pins see their own output bit; non-OE pins see the
+    /// external input layer. Matches the RP2040 `gpio_pin_level()` recipe
+    /// (which has only one bank) restricted to GPIO0-31, the PIO view
+    /// under the default `GPIOBASE=0`.
+    fn gpio_pin_level_lo(&self) -> u32 {
+        let oe = self.resolved_gpio.oe();
+        let out = self.resolved_gpio.out();
+        let input = self.resolved_gpio.input();
+        (out & oe) | (input & !oe)
     }
 
     /// Read up to 8 bytes (little-endian) from the memory regions.
@@ -1554,6 +1647,12 @@ impl<'a> SystemBus<'a> {
                     _ => &mut *self.pio2,
                 };
                 pio.write_reg(offset, value, write_kind, self.tick);
+                // PIO writes can change gpio_out / gpio_oe immediately
+                // (forced exec via SMx_INSTR, PINCTRL changes, CTRL.SM_DISABLE
+                // dropping outputs). Be conservative and mark dirty until
+                // PioBlock returns a fine-grained effect; a false positive
+                // costs at most one extra resolve_gpio on the next step.
+                *self.gpio_dirty = true;
                 true
             }
             MmioRegion::Other { addr, write_kind } => {
@@ -4086,5 +4185,331 @@ mod tests {
         // out three PIO blocks — must compile and run without
         // panicking the bus.
         let _ = sys.step_one();
+    }
+
+    // -----------------------------------------------------------------------
+    // Phase R-4 PIO P1: state-machine execution from step_one + FUNCSEL
+    // routing into resolved_gpio.
+    //
+    // These tests exercise the full integration path:
+    //   set_ctrl → next_due → step_one → step → resolve_gpio
+    // and pin a FUNCSEL=PIO0/1/2 IO_BANK0 write to a specific pad bit in
+    // `resolved_gpio`. They explicitly do NOT use direct `block.step()`
+    // calls; the assertion is that `Rp2350System::step_one` is the one
+    // driving the SMs.
+    // -----------------------------------------------------------------------
+
+    /// Park core0 on `B .` at 0x2000_0000 so that each `step_one()` makes
+    /// exactly one tick of progress without doing any bus traffic of its
+    /// own — leaves PIO as the sole source of GPIO change. Reuses the
+    /// idle-loop helper already used by the DMA E2E tests.
+    fn park_core0_b_dot(sys: &mut Rp2350System) {
+        sys.bus.sram_mut().load(0x2000_0000, &[0xFE, 0xE7]); // B .
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!();
+        };
+        state.reg.pc = 0x2000_0000;
+        state.reg.sp_main = 0x2008_0000;
+        state.reg.lr = 0xDEAD_BEEF;
+    }
+
+    /// Set IO_BANK0 GPIOx_CTRL.FUNCSEL for `pin` (lo bank, GPIO0-31).
+    fn set_funcsel(sys: &mut Rp2350System, pin: u32, funcsel: u8) {
+        sys.io_bank0
+            .write(IO_BANK0_BASE + 0x004 + pin * 8, funcsel as u32);
+    }
+
+    /// Configure SM0 of `block` to run a tight `SET PINS, <data>` /
+    /// `JMP 0` loop driving `set_count` consecutive pins starting at
+    /// `set_base`. Default clkdiv is 1 (period_ticks=1), so each tick
+    /// advances one instruction.
+    fn arm_pio_set_pins_loop(
+        block: &mut PioBlock,
+        set_base: u8,
+        set_count: u8,
+        data: u8,
+        tick: Tick,
+    ) {
+        // SET PINS, <data> (no side-set, no delay):
+        // opcode=111, delay/sideset=00000, dst=000 (PINS), data=<data>
+        let set_pins = 0xE000u16 | ((data as u16) & 0x1F);
+        block.instr_mem[0] = set_pins;
+        block.instr_mem[1] = 0x0000; // JMP 0 (always)
+        block.sm_config[0].set_base = set_base;
+        block.sm_config[0].set_count = set_count;
+        block.set_ctrl(0x1, tick); // SM0 enable
+    }
+
+    /// PIO0 SET PINS,1 drives `resolved_gpio` bit 0 high when
+    /// FUNCSEL=PIO0 is selected for GPIO0 — the headline P1 integration
+    /// test.
+    #[test]
+    fn pio0_set_pins_drives_resolved_gpio_via_step_one() {
+        let mut sys = Rp2350System::new();
+        park_core0_b_dot(&mut sys);
+
+        // First arm PINDIRS, then SET PINS. Two-instruction prologue at
+        // addresses 0 (SET PINDIRS,1) and 1 (SET PINS,1), then loop.
+        // SET PINDIRS, 1: opcode=111, dst=100 (pindirs), data=00001 → 0xE081.
+        sys.pio0.instr_mem[0] = 0xE081;
+        sys.pio0.instr_mem[1] = 0xE001;
+        sys.pio0.instr_mem[2] = 0x0001; // JMP 1 (loops on SET PINS,1)
+        sys.pio0.sm_config[0].set_base = 0;
+        sys.pio0.sm_config[0].set_count = 1;
+        sys.pio0.set_ctrl(0x1, Tick(0)); // SM0 enable; next_due → Tick(1)
+
+        // GPIO0 → FUNCSEL=PIO0.
+        set_funcsel(&mut sys, 0, FUNCSEL_PIO0);
+
+        // Step a few ticks: tick 1 = SET PINDIRS,1, tick 2 = SET PINS,1.
+        for _ in 0..4 {
+            assert!(sys.step_one(), "step_one must not halt while parked on B .");
+        }
+
+        assert_ne!(
+            sys.resolved_gpio.out() & 1,
+            0,
+            "GPIO0 must be driven high by PIO0 SET PINS,1"
+        );
+        assert_ne!(
+            sys.resolved_gpio.oe() & 1,
+            0,
+            "GPIO0 OE must be set by PIO0 SET PINDIRS,1"
+        );
+    }
+
+    /// FUNCSEL=SIO on the same pin must isolate PIO0's output —
+    /// `resolved_gpio` bit 0 must stay low even when PIO0 is driving its
+    /// own gpio_out high. Proves the FUNCSEL branch in `resolve_gpio`
+    /// actually gates and is not an OR-merge.
+    #[test]
+    fn pio_output_gated_by_funcsel_sio() {
+        let mut sys = Rp2350System::new();
+        park_core0_b_dot(&mut sys);
+
+        sys.pio0.instr_mem[0] = 0xE081; // SET PINDIRS,1
+        sys.pio0.instr_mem[1] = 0xE001; // SET PINS,1
+        sys.pio0.instr_mem[2] = 0x0001; // JMP 1
+        sys.pio0.sm_config[0].set_base = 0;
+        sys.pio0.sm_config[0].set_count = 1;
+        sys.pio0.set_ctrl(0x1, Tick(0));
+
+        // Leave GPIO0 at FUNCSEL=SIO (the reset value here, after the
+        // explicit write — *not* the default 0x1F NULL which would also
+        // gate the pad).
+        set_funcsel(&mut sys, 0, FUNCSEL_SIO);
+
+        for _ in 0..4 {
+            assert!(sys.step_one());
+        }
+
+        // PIO0 itself must have driven its internal gpio_out bit (proves
+        // the SM did execute), but FUNCSEL gating must keep the pad low.
+        assert_ne!(
+            sys.pio0.gpio_out() & 1,
+            0,
+            "PIO0 SM must have driven its internal gpio_out (sanity)"
+        );
+        assert_eq!(
+            sys.resolved_gpio.out() & 1,
+            0,
+            "FUNCSEL=SIO must gate PIO0 output from reaching the pad"
+        );
+    }
+
+    /// PIO0/1/2 are independent: PIO1 with FUNCSEL=PIO1 on GPIO10 must
+    /// drive GPIO10 without touching GPIO0 (FUNCSEL=PIO0). Catches any
+    /// accidental aliasing in the borrow-split or the resolve_gpio
+    /// match arms.
+    #[test]
+    fn pio0_pio1_pio2_resolve_to_independent_pins() {
+        let mut sys = Rp2350System::new();
+        park_core0_b_dot(&mut sys);
+
+        // PIO0 → GPIO0
+        arm_pio_set_pins_loop(
+            &mut sys.pio0,
+            /*set_base=*/ 0,
+            /*count=*/ 1,
+            /*data=*/ 1,
+            Tick(0),
+        );
+        sys.pio0.instr_mem[0] = 0xE081; // SET PINDIRS,1 → enable pin 0 OE
+        sys.pio0.instr_mem[1] = 0xE001; // SET PINS,1
+        sys.pio0.instr_mem[2] = 0x0001; // loop on idx 1
+        set_funcsel(&mut sys, 0, FUNCSEL_PIO0);
+
+        // PIO1 → GPIO10
+        arm_pio_set_pins_loop(
+            &mut sys.pio1,
+            /*set_base=*/ 10,
+            /*count=*/ 1,
+            1,
+            Tick(0),
+        );
+        sys.pio1.instr_mem[0] = 0xE081;
+        sys.pio1.instr_mem[1] = 0xE001;
+        sys.pio1.instr_mem[2] = 0x0001;
+        set_funcsel(&mut sys, 10, FUNCSEL_PIO1);
+
+        // PIO2 → GPIO20
+        arm_pio_set_pins_loop(
+            &mut sys.pio2,
+            /*set_base=*/ 20,
+            /*count=*/ 1,
+            1,
+            Tick(0),
+        );
+        sys.pio2.instr_mem[0] = 0xE081;
+        sys.pio2.instr_mem[1] = 0xE001;
+        sys.pio2.instr_mem[2] = 0x0001;
+        set_funcsel(&mut sys, 20, FUNCSEL_PIO2);
+
+        for _ in 0..4 {
+            assert!(sys.step_one());
+        }
+
+        let out = sys.resolved_gpio.out();
+        assert_ne!(out & (1 << 0), 0, "PIO0 must drive GPIO0");
+        assert_ne!(out & (1 << 10), 0, "PIO1 must drive GPIO10");
+        assert_ne!(out & (1 << 20), 0, "PIO2 must drive GPIO20");
+        // No leakage to neighbouring pins.
+        assert_eq!(
+            out & !((1 << 0) | (1 << 10) | (1 << 20)),
+            0,
+            "no other pin must be driven"
+        );
+    }
+
+    /// Side-set drives an additional pin in the same instruction. Set
+    /// PIO0 SM0 with sideset_count=1, sideset_base=5; execute
+    /// `SET PINS, 1  side 1`. After PINDIRS prologues for both GPIO0
+    /// and GPIO5, both pads must go high in the same tick.
+    #[test]
+    fn pio0_side_set_drives_additional_pin() {
+        use essiun_rp_common::pio::instruction::SideSetConfig;
+
+        let mut sys = Rp2350System::new();
+        park_core0_b_dot(&mut sys);
+
+        // Configure side-set: 1 bit non-optional on pin 5.
+        sys.pio0.sm_config[0].side_set = SideSetConfig {
+            count: 1,
+            optional: false,
+        };
+        sys.pio0.sm_config[0].sideset_base = 5;
+        // Mirror to the *_hw fields (PINCTRL.SIDESET_COUNT readback path).
+        sys.pio0.sideset_count_hw[0] = 1;
+        sys.pio0.side_en_hw[0] = false;
+
+        sys.pio0.sm_config[0].set_base = 0;
+        sys.pio0.sm_config[0].set_count = 1;
+
+        // Program (no side-set on the prologue PINDIRS — we just need OE
+        // up. Side-set encoding only affects SET PINS,1 at idx 2).
+        //
+        // Encoding of SET PINS,1 with side=1, delay=0, sideset_count=1
+        // non-optional:
+        //   delay_bits = 5 - 1 = 4
+        //   ds_field   = (ss << 4) | delay = (1 << 4) | 0 = 0x10
+        //   raw        = 0xE000 | (0x10 << 8) | (000 << 5) | 0x01
+        //              = 0xE000 | 0x1000 | 0x01 = 0xF001
+        //
+        // PINDIRS for pin 5: temporarily reconfigure set_base/count via
+        // two passes is unwieldy — instead use a wider PINDIRS write
+        // that covers both pins. SET PINDIRS, 0b00011 (data=3) with
+        // set_base=0, set_count=6 lights OE for pins 0 and 5. But here
+        // set_count=1 is already wired; simplest is two separate
+        // PINDIRS via PIO_SM_INSTR forced exec, or reconfigure set_base
+        // per instruction. Cleanest: hand-set OE manually before the
+        // loop (this isolates the side-set semantics).
+        // No: that bypasses what we're testing. Use SET PINDIRS with a
+        // run of bits and a temporarily widened set_base/set_count for
+        // the PINDIRS phase: program addr 0 = SET PINDIRS,1 (pin 0,
+        // count 1), addr 1 = SET PINDIRS,1 (pin 5, count 1) — but
+        // SmConfig only carries one set_base. So drive OE directly via
+        // `pio0.gpio_oe`-style setter? `commit_gpio` is private.
+        //
+        // Simplest robust path: pre-enable OE by forcing two SET PINDIRS
+        // instructions via SMx_INSTR (the forced-exec path bypasses the
+        // FIFO/PC), one for each pin, while temporarily flipping
+        // set_base. This still goes through `commit_gpio` so we exercise
+        // the same OE accounting the SM would.
+        // Easier still: configure set_count=6 covering pins 0..5 and use
+        // SET PINDIRS, 0b100001 (=33, but data is only 5 bits ⇒ 0b00001
+        // wraps). Pins 0..5 with count=6 and data=0b100001 isn't
+        // expressible — SET data is 5 bits.
+        //
+        // Use the manual gpio_oe pre-poke via a public helper: there is
+        // none. Fall back to two pre-loop SM_INSTR pokes (forced exec).
+        // SET PINDIRS,1 with set_base=0 then set_base=5.
+        sys.pio0.instr_mem[0] = 0xF001; // SET PINS,1 side 1 (drives pin 0 + pin 5)
+        sys.pio0.instr_mem[1] = 0x0000; // JMP 0 (loop)
+
+        // Pre-loop: force-exec SET PINDIRS,1 for pin 0 then pin 5 by
+        // flipping set_base across two forced executions. The forced
+        // instruction is written through `pio0.write_reg` to the
+        // SM0_INSTR register so it takes the same OE accounting path.
+        // SM0_INSTR offset = SM_BASE (0xC8) + SM_INSTR (0x10) = 0xD8.
+        sys.pio0.sm_config[0].set_base = 0;
+        sys.pio0.write_reg(
+            0xD8,
+            0xE081, // SET PINDIRS,1
+            WriteKind::Normal,
+            Tick(0),
+        );
+        sys.pio0.sm_config[0].set_base = 5;
+        sys.pio0.write_reg(0xD8, 0xE081, WriteKind::Normal, Tick(0));
+        // Restore set_base for the SM loop (drives pin 0).
+        sys.pio0.sm_config[0].set_base = 0;
+
+        sys.pio0.set_ctrl(0x1, Tick(0));
+
+        set_funcsel(&mut sys, 0, FUNCSEL_PIO0);
+        set_funcsel(&mut sys, 5, FUNCSEL_PIO0);
+
+        for _ in 0..3 {
+            assert!(sys.step_one());
+        }
+
+        let out = sys.resolved_gpio.out();
+        assert_ne!(
+            out & (1 << 0),
+            0,
+            "SET PINS,1 must drive GPIO0 (main destination)"
+        );
+        assert_ne!(
+            out & (1 << 5),
+            0,
+            "side-set must drive GPIO5 in the same tick"
+        );
+    }
+
+    /// Idle PIO: a freshly-constructed `Rp2350System` whose PIO blocks
+    /// have no SM enabled must report `next_due() == None` on all three
+    /// blocks, so the `step_one` PIO guards short-circuit (zero-cost
+    /// hot path). Indirect proof: after many ticks the resolved_gpio
+    /// stays at its post-reset value (all zeros) when no PIO is armed.
+    #[test]
+    fn idle_pio_next_due_is_none_and_resolved_gpio_quiet() {
+        let mut sys = Rp2350System::new();
+        park_core0_b_dot(&mut sys);
+
+        assert_eq!(sys.pio0.next_due(), None);
+        assert_eq!(sys.pio1.next_due(), None);
+        assert_eq!(sys.pio2.next_due(), None);
+
+        for _ in 0..16 {
+            assert!(sys.step_one());
+        }
+
+        // PIO never fired → no FUNCSEL=PIO* on any pin → resolved_gpio
+        // mirrors only the (zero) SIO state.
+        assert_eq!(sys.resolved_gpio.out(), 0);
+        assert_eq!(sys.resolved_gpio.oe(), 0);
+        // PIO blocks remained idle.
+        assert_eq!(sys.pio0.next_due(), None);
+        assert_eq!(sys.pio1.next_due(), None);
+        assert_eq!(sys.pio2.next_due(), None);
     }
 }
