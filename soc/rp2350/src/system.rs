@@ -17,6 +17,7 @@ use essiun_rp_common::dma::{DmaControllerN, DmaTransfer};
 use essiun_rp_common::elf::{ElfError, ElfLoadResult};
 use essiun_rp_common::gpio::GpioState;
 use essiun_rp_common::io_bank::IoBank0;
+use essiun_rp_common::pio::{RP2350_PIO_MAP, block::PioBlock};
 use essiun_rp_common::write_kind::WriteKind;
 
 use crate::cpu::execute::execute_one;
@@ -142,6 +143,18 @@ pub struct Rp2350System {
     /// future-work; the current wiring is sufficient for register-
     /// level visibility tests.
     pub dma: DmaControllerN<16>,
+    /// PIO blocks 0/1/2 (RP2350 has three; RP2040 has two).
+    ///
+    /// Phase R-4 PIO P0 step 2: register-level R/W only — MMIO at
+    /// 0x5020_0000 / 0x5030_0000 / 0x5040_0000 (each 4 KB block plus
+    /// the three peripheral atomic aliases at +0x1000 / +0x2000 /
+    /// +0x3000) is wired through `decode_mmio` so CPU writes reach
+    /// CTRL, INSTR_MEM, TXFx, INTR/IRQ family etc. State-machine
+    /// execution, GPIO output merge, DREQ pacing and IRQ→NVIC routing
+    /// are future work (PIO P1+); `step_one` does not drive PIO yet.
+    pub pio0: PioBlock,
+    pub pio1: PioBlock,
+    pub pio2: PioBlock,
     /// Per-core NVIC (Cortex-M33 has one NVIC each). R-2 only steps core0;
     /// `nvic1` is constructed but unused until the multicore step.
     pub nvic0: Nvic,
@@ -208,6 +221,9 @@ impl Rp2350System {
             timer0: Timer::new(),
             timer1: Timer::new(),
             dma: DmaControllerN::new(),
+            pio0: PioBlock::with_regmap(&RP2350_PIO_MAP),
+            pio1: PioBlock::with_regmap(&RP2350_PIO_MAP),
+            pio2: PioBlock::with_regmap(&RP2350_PIO_MAP),
             nvic0: Nvic::new(),
             nvic1: Nvic::new(),
             scs0: Scs::new(),
@@ -402,6 +418,9 @@ impl Rp2350System {
             timer0,
             timer1,
             dma,
+            pio0,
+            pio1,
+            pio2,
         ) = {
             // Borrow split by core_id so we hand a single mutable slot per
             // peripheral to the SystemBus without aliasing.
@@ -443,6 +462,9 @@ impl Rp2350System {
                 &mut self.timer0,
                 &mut self.timer1,
                 &mut self.dma,
+                &mut self.pio0,
+                &mut self.pio1,
+                &mut self.pio2,
             )
         };
 
@@ -459,6 +481,9 @@ impl Rp2350System {
                 timer0,
                 timer1,
                 dma,
+                pio0,
+                pio1,
+                pio2,
                 nvic,
                 scs,
                 vectactive: active_top(active_exceptions),
@@ -1025,9 +1050,28 @@ enum MmioRegion {
     /// 0x000..0x400; global registers from 0x400 (INTR/INTE/INTF/INTS,
     /// N_CHANNELS @ 0x468 on RP2350).
     Dma { offset: u32, write_kind: WriteKind },
+    /// PIO block (PIO0/1/2). Each block is a 4 KB register window with
+    /// three peripheral atomic aliases (XOR/SET/CLR) at +0x1000 /
+    /// +0x2000 / +0x3000, totalling a 16 KB region per block. `index`
+    /// selects 0/1/2, `offset` is normalised into 0x000..0xFFF, and
+    /// `write_kind` carries the atomic-alias semantics; `write_reg`
+    /// applies the RMW.
+    Pio {
+        index: usize,
+        offset: u32,
+        write_kind: WriteKind,
+    },
     /// Anything else: alias-stripped address for the IO_BANK0 scan.
     Other { addr: u32, write_kind: WriteKind },
 }
+
+/// RP2350 PIO base addresses (datasheet §11.2): PIO0/1/2 occupy three
+/// consecutive 16 KB windows starting at 0x5020_0000. Each window
+/// covers the 4 KB register block plus three atomic aliases.
+const PIO0_BASE: u32 = 0x5020_0000;
+const PIO1_BASE: u32 = 0x5030_0000;
+const PIO2_BASE: u32 = 0x5040_0000;
+const PIO_WINDOW: u32 = 0x4000; // 4 KB block + 3 × 4 KB aliases
 
 /// Decode an MMIO address into region + offset + atomic-alias semantics.
 fn decode_mmio(address: u32) -> MmioRegion {
@@ -1105,6 +1149,23 @@ fn decode_mmio(address: u32) -> MmioRegion {
             offset: dma_base - 0x5000_0000,
             write_kind: dma_kind,
         };
+    }
+    // PIO0/1/2. Same peripheral atomic-alias scheme as the DMA — the
+    // 4 KB register block has XOR/SET/CLR mirrors at +0x1000/+0x2000/
+    // +0x3000, and PIO::write_reg applies the atomic via WriteKind
+    // (existing RP2040 behavior, preserved by the rp-common hoist).
+    // Order matters: PIO0 (0x5020_0000) sits inside the broader APB
+    // address space but is decoded as its own peripheral, not the
+    // upstream `Other` bucket.
+    for (idx, base) in [(0usize, PIO0_BASE), (1, PIO1_BASE), (2, PIO2_BASE)] {
+        if (base..base + PIO_WINDOW).contains(&address) {
+            let (pio_kind, pio_block_addr) = WriteKind::from_apb_address(address);
+            return MmioRegion::Pio {
+                index: idx,
+                offset: pio_block_addr - base,
+                write_kind: pio_kind,
+            };
+        }
     }
     MmioRegion::Other { addr, write_kind }
 }
@@ -1335,6 +1396,12 @@ struct SystemBus<'a> {
     /// register-level R/W only; bus-mastering / DREQ pacing / IRQ
     /// routing are future-work.
     dma: &'a mut DmaControllerN<16>,
+    /// PIO blocks (RP2350 has three). Phase R-4 PIO P0 step 2:
+    /// register-level R/W only; SM execution is not driven from
+    /// `step_one`.
+    pio0: &'a mut PioBlock,
+    pio1: &'a mut PioBlock,
+    pio2: &'a mut PioBlock,
     nvic: &'a mut Nvic,
     scs: &'a mut Scs,
     /// Active exception number (top of the per-core active stack) for
@@ -1397,6 +1464,16 @@ impl<'a> SystemBus<'a> {
                 Some(timer.read(self.tick, offset))
             }
             MmioRegion::Dma { offset, .. } => Some(self.dma.read_reg(offset)),
+            MmioRegion::Pio { index, offset, .. } => {
+                // CPU-side reads use `read_reg_mut` so RXFx pops drain
+                // the corresponding RX FIFO (matches RP2040 SystemBus).
+                let pio = match index {
+                    0 => &mut *self.pio0,
+                    1 => &mut *self.pio1,
+                    _ => &mut *self.pio2,
+                };
+                Some(pio.read_reg_mut(offset))
+            }
             MmioRegion::Other { addr, .. } => {
                 if self.io_bank0.contains(addr) {
                     return Some(self.io_bank0.read(addr));
@@ -1464,6 +1541,19 @@ impl<'a> SystemBus<'a> {
             }
             MmioRegion::Dma { offset, write_kind } => {
                 self.dma.write_reg(offset, value, write_kind);
+                true
+            }
+            MmioRegion::Pio {
+                index,
+                offset,
+                write_kind,
+            } => {
+                let pio = match index {
+                    0 => &mut *self.pio0,
+                    1 => &mut *self.pio1,
+                    _ => &mut *self.pio2,
+                };
+                pio.write_reg(offset, value, write_kind, self.tick);
                 true
             }
             MmioRegion::Other { addr, write_kind } => {
@@ -1675,6 +1765,9 @@ mod tests {
             timer0: &mut sys.timer0,
             timer1: &mut sys.timer1,
             dma: &mut sys.dma,
+            pio0: &mut sys.pio0,
+            pio1: &mut sys.pio1,
+            pio2: &mut sys.pio2,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             vectactive: 0,
@@ -1844,6 +1937,9 @@ mod tests {
             timer0: &mut sys.timer0,
             timer1: &mut sys.timer1,
             dma: &mut sys.dma,
+            pio0: &mut sys.pio0,
+            pio1: &mut sys.pio1,
+            pio2: &mut sys.pio2,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             vectactive: 0,
@@ -1883,6 +1979,9 @@ mod tests {
             timer0: &mut sys.timer0,
             timer1: &mut sys.timer1,
             dma: &mut sys.dma,
+            pio0: &mut sys.pio0,
+            pio1: &mut sys.pio1,
+            pio2: &mut sys.pio2,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             vectactive: 0,
@@ -1924,6 +2023,9 @@ mod tests {
             timer0: &mut sys.timer0,
             timer1: &mut sys.timer1,
             dma: &mut sys.dma,
+            pio0: &mut sys.pio0,
+            pio1: &mut sys.pio1,
+            pio2: &mut sys.pio2,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             vectactive: 0,
@@ -1981,6 +2083,9 @@ mod tests {
             timer0: &mut sys.timer0,
             timer1: &mut sys.timer1,
             dma: &mut sys.dma,
+            pio0: &mut sys.pio0,
+            pio1: &mut sys.pio1,
+            pio2: &mut sys.pio2,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             vectactive: 0,
@@ -2193,6 +2298,9 @@ mod tests {
             timer0: &mut sys.timer0,
             timer1: &mut sys.timer1,
             dma: &mut sys.dma,
+            pio0: &mut sys.pio0,
+            pio1: &mut sys.pio1,
+            pio2: &mut sys.pio2,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             vectactive: 0,
@@ -3665,5 +3773,318 @@ mod tests {
             unreachable!()
         };
         assert_eq!(s1.reg.r[0], 0x1000, "core1 LDR must pop the head word");
+    }
+
+    // -----------------------------------------------------------------------
+    // Phase R-4 PIO P0 step 2: PIO0/1/2 register-level R/W via SystemBus.
+    //
+    // These tests prove the mount only — PIO state-machine execution,
+    // GPIO output merge, DREQ pacing and IRQ→NVIC routing land in P1+.
+    // -----------------------------------------------------------------------
+
+    /// `decode_mmio` must classify each PIO block (base, +0x1000 XOR,
+    /// +0x2000 SET, +0x3000 CLR) and must not let PIO addresses leak
+    /// through to the `Other` fallback bucket.
+    #[test]
+    fn decode_mmio_classifies_pio_blocks_and_aliases() {
+        for (idx, base) in [(0usize, PIO0_BASE), (1, PIO1_BASE), (2, PIO2_BASE)] {
+            // Base block — CTRL @ 0x000.
+            assert_eq!(
+                decode_mmio(base),
+                MmioRegion::Pio {
+                    index: idx,
+                    offset: 0x000,
+                    write_kind: WriteKind::Normal,
+                }
+            );
+            // INTR @ RP2350 offset 0x16C, no alias.
+            assert_eq!(
+                decode_mmio(base + 0x16C),
+                MmioRegion::Pio {
+                    index: idx,
+                    offset: 0x16C,
+                    write_kind: WriteKind::Normal,
+                }
+            );
+            // CTRL via the three atomic aliases.
+            for (alias_offset, expected) in [
+                (0x1000u32, WriteKind::Xor),
+                (0x2000, WriteKind::Set),
+                (0x3000, WriteKind::Clr),
+            ] {
+                assert_eq!(
+                    decode_mmio(base + alias_offset),
+                    MmioRegion::Pio {
+                        index: idx,
+                        offset: 0x000,
+                        write_kind: expected,
+                    },
+                    "PIO{idx} alias {alias_offset:#X}"
+                );
+            }
+        }
+        // One past the last alias should NOT decode as PIO.
+        assert!(!matches!(
+            decode_mmio(PIO0_BASE + 0x4000),
+            MmioRegion::Pio { .. }
+        ));
+    }
+
+    /// CTRL, INSTR_MEM[0] and TXF0 round-trip through SystemBus reads
+    /// and writes — and writing TXF0 raises the corresponding FLEVEL
+    /// counter (proof that the call lands in the actual `PioBlock` and
+    /// not a stub).
+    #[test]
+    fn pio0_ctrl_instr_mem_and_txf_round_trip_via_system_bus() {
+        let mut sys = Rp2350System::new();
+        let mut dirty = false;
+        let mut fifo_event = None;
+        let mut fifo_drained = false;
+        let mut sb = SystemBus {
+            bus: &mut sys.bus,
+            sio: &mut sys.sio,
+            io_bank0: &mut sys.io_bank0,
+            uart0: &mut sys.uart0,
+            uart1: &mut sys.uart1,
+            timer0: &mut sys.timer0,
+            timer1: &mut sys.timer1,
+            dma: &mut sys.dma,
+            pio0: &mut sys.pio0,
+            pio1: &mut sys.pio1,
+            pio2: &mut sys.pio2,
+            nvic: &mut sys.nvic0,
+            scs: &mut sys.scs0,
+            vectactive: 0,
+            tick: Tick(0),
+            core_id: 0,
+            gpio_dirty: &mut dirty,
+            fifo_event: &mut fifo_event,
+            fifo_drained: &mut fifo_drained,
+        };
+
+        // CTRL @ PIO0+0x000: enable SM0+SM2.
+        sb.write32(&(), PIO0_BASE /* CTRL */, 0x05).unwrap();
+        assert_eq!(sb.read32(&(), PIO0_BASE /* CTRL */).unwrap() & 0xF, 0x05);
+
+        // INSTR_MEM[0] @ PIO0+0x048: write a SET PINS, 1 (0xE001).
+        sb.write32(&(), PIO0_BASE + 0x048, 0xE001).unwrap();
+        assert_eq!(sb.read32(&(), PIO0_BASE + 0x048).unwrap(), 0xE001);
+
+        // TXF0 @ PIO0+0x010: pushing a word must drop the corresponding
+        // FSTAT.TXEMPTY bit and bump FLEVEL[3:0] to 1.
+        sb.write32(&(), PIO0_BASE + 0x010, 0xDEAD_BEEF).unwrap();
+        let fstat = sb.read32(&(), PIO0_BASE + 0x004).unwrap();
+        assert_eq!(fstat & (1 << 24), 0, "FSTAT.TXEMPTY[0] must clear");
+        let flevel = sb.read32(&(), PIO0_BASE + 0x00C).unwrap();
+        assert_eq!(flevel & 0xF, 1, "FLEVEL TX0 = 1");
+    }
+
+    /// PIO0/1/2 must each have their own state — writes to one block
+    /// must not leak into another.
+    #[test]
+    fn pio0_pio1_pio2_are_independent_via_system_bus() {
+        let mut sys = Rp2350System::new();
+        let mut dirty = false;
+        let mut fifo_event = None;
+        let mut fifo_drained = false;
+        let mut sb = SystemBus {
+            bus: &mut sys.bus,
+            sio: &mut sys.sio,
+            io_bank0: &mut sys.io_bank0,
+            uart0: &mut sys.uart0,
+            uart1: &mut sys.uart1,
+            timer0: &mut sys.timer0,
+            timer1: &mut sys.timer1,
+            dma: &mut sys.dma,
+            pio0: &mut sys.pio0,
+            pio1: &mut sys.pio1,
+            pio2: &mut sys.pio2,
+            nvic: &mut sys.nvic0,
+            scs: &mut sys.scs0,
+            vectactive: 0,
+            tick: Tick(0),
+            core_id: 0,
+            gpio_dirty: &mut dirty,
+            fifo_event: &mut fifo_event,
+            fifo_drained: &mut fifo_drained,
+        };
+
+        // Write a distinct INSTR_MEM[0] to each block.
+        for (base, val) in [
+            (PIO0_BASE, 0xE000u32),
+            (PIO1_BASE, 0xE111),
+            (PIO2_BASE, 0xE222),
+        ] {
+            sb.write32(&(), base + 0x048, val).unwrap();
+        }
+        for (base, val) in [
+            (PIO0_BASE, 0xE000u32),
+            (PIO1_BASE, 0xE111),
+            (PIO2_BASE, 0xE222),
+        ] {
+            let got = sb.read32(&(), base + 0x048).unwrap();
+            assert_eq!(got, val, "PIO @ {base:#X} INSTR_MEM[0] independence");
+        }
+    }
+
+    /// PIO INTR / IRQ family registers live at the RP2350 offsets
+    /// (INTR @ 0x16C, IRQ0_INTE @ 0x170, ...). Writing to the *RP2040*
+    /// offsets on an RP2350 PIO block must NOT touch the IRQ registers
+    /// — `PioRegMap` gates them off.
+    #[test]
+    fn pio_intr_family_uses_rp2350_offsets_via_system_bus() {
+        let mut sys = Rp2350System::new();
+        let mut dirty = false;
+        let mut fifo_event = None;
+        let mut fifo_drained = false;
+        let mut sb = SystemBus {
+            bus: &mut sys.bus,
+            sio: &mut sys.sio,
+            io_bank0: &mut sys.io_bank0,
+            uart0: &mut sys.uart0,
+            uart1: &mut sys.uart1,
+            timer0: &mut sys.timer0,
+            timer1: &mut sys.timer1,
+            dma: &mut sys.dma,
+            pio0: &mut sys.pio0,
+            pio1: &mut sys.pio1,
+            pio2: &mut sys.pio2,
+            nvic: &mut sys.nvic0,
+            scs: &mut sys.scs0,
+            vectactive: 0,
+            tick: Tick(0),
+            core_id: 0,
+            gpio_dirty: &mut dirty,
+            fifo_event: &mut fifo_event,
+            fifo_drained: &mut fifo_drained,
+        };
+
+        // IRQ0_INTE @ RP2350 offset 0x170.
+        sb.write32(&(), PIO0_BASE + 0x170, 0x00F).unwrap();
+        assert_eq!(sb.read32(&(), PIO0_BASE + 0x170).unwrap(), 0x00F);
+
+        // Writing to the RP2040 IRQ0_INTE offset (0x12C) must NOT
+        // touch the IRQ register — it falls through the unmapped
+        // bucket. Read-back at 0x170 must still be 0x00F.
+        sb.write32(&(), PIO0_BASE + 0x12C, 0x0F0).unwrap();
+        assert_eq!(
+            sb.read32(&(), PIO0_BASE + 0x170).unwrap(),
+            0x00F,
+            "RP2040 INTE offset must NOT alias to RP2350 INTE"
+        );
+    }
+
+    /// The RP2350-only register windows (RXFx_PUTGETy at 0x128..0x164 and
+    /// `GPIOBASE` at 0x168) are not wired in P0: writes are silently
+    /// absorbed and reads return 0. Pin that contract so future PIO work
+    /// (PUT/GET in P4, GPIOBASE wiring) starts from a known baseline rather
+    /// than from accidentally-aliased behaviour.
+    #[test]
+    fn rp2350_putget_and_gpiobase_absorb_writes_and_read_zero() {
+        let mut sys = Rp2350System::new();
+        let mut dirty = false;
+        let mut fifo_event = None;
+        let mut fifo_drained = false;
+        let mut sb = SystemBus {
+            bus: &mut sys.bus,
+            sio: &mut sys.sio,
+            io_bank0: &mut sys.io_bank0,
+            uart0: &mut sys.uart0,
+            uart1: &mut sys.uart1,
+            timer0: &mut sys.timer0,
+            timer1: &mut sys.timer1,
+            dma: &mut sys.dma,
+            pio0: &mut sys.pio0,
+            pio1: &mut sys.pio1,
+            pio2: &mut sys.pio2,
+            nvic: &mut sys.nvic0,
+            scs: &mut sys.scs0,
+            vectactive: 0,
+            tick: Tick(0),
+            core_id: 0,
+            gpio_dirty: &mut dirty,
+            fifo_event: &mut fifo_event,
+            fifo_drained: &mut fifo_drained,
+        };
+
+        // RXFx_PUTGETy window: pick four offsets across the 0x128..0x164
+        // range. Writes do not fault; reads return 0.
+        for off in [0x128_u32, 0x140, 0x150, 0x164] {
+            sb.write32(&(), PIO0_BASE + off, 0xDEAD_BEEF).unwrap();
+            assert_eq!(
+                sb.read32(&(), PIO0_BASE + off).unwrap(),
+                0,
+                "PUTGET word at +{off:#X} must absorb writes and read 0 in P0"
+            );
+        }
+        // GPIOBASE at 0x168 has the same absorb-and-zero contract until P4.
+        sb.write32(&(), PIO0_BASE + 0x168, 16).unwrap();
+        assert_eq!(sb.read32(&(), PIO0_BASE + 0x168).unwrap(), 0);
+    }
+
+    /// CTRL writes via the SET alias (`base + 0x2000`) must OR into the
+    /// existing CTRL value — proves the atomic-alias path reaches the
+    /// PIO write_reg with WriteKind::Set.
+    #[test]
+    fn pio_ctrl_set_alias_via_system_bus() {
+        let mut sys = Rp2350System::new();
+        let mut dirty = false;
+        let mut fifo_event = None;
+        let mut fifo_drained = false;
+        let mut sb = SystemBus {
+            bus: &mut sys.bus,
+            sio: &mut sys.sio,
+            io_bank0: &mut sys.io_bank0,
+            uart0: &mut sys.uart0,
+            uart1: &mut sys.uart1,
+            timer0: &mut sys.timer0,
+            timer1: &mut sys.timer1,
+            dma: &mut sys.dma,
+            pio0: &mut sys.pio0,
+            pio1: &mut sys.pio1,
+            pio2: &mut sys.pio2,
+            nvic: &mut sys.nvic0,
+            scs: &mut sys.scs0,
+            vectactive: 0,
+            tick: Tick(0),
+            core_id: 0,
+            gpio_dirty: &mut dirty,
+            fifo_event: &mut fifo_event,
+            fifo_drained: &mut fifo_drained,
+        };
+
+        // Normal CTRL write enables SM0 only.
+        sb.write32(&(), PIO0_BASE /* CTRL */, 0x01).unwrap();
+        assert_eq!(sb.read32(&(), PIO0_BASE /* CTRL */).unwrap() & 0xF, 0x01);
+
+        // SET alias adds SM2.
+        sb.write32(&(), PIO0_BASE + 0x2000, 0x04).unwrap();
+        assert_eq!(
+            sb.read32(&(), PIO0_BASE /* CTRL */).unwrap() & 0xF,
+            0x05,
+            "SET alias must OR into CTRL"
+        );
+
+        // CLR alias removes SM0.
+        sb.write32(&(), PIO0_BASE + 0x3000, 0x01).unwrap();
+        assert_eq!(
+            sb.read32(&(), PIO0_BASE /* CTRL */).unwrap() & 0xF,
+            0x04,
+            "CLR alias must clear CTRL bits"
+        );
+    }
+
+    /// PIO mount must not affect `step_one` — the SM execution and
+    /// next_due wiring are scheduled in P1; a freshly-constructed
+    /// system must still step cleanly with the (unused) PIO blocks.
+    #[test]
+    fn step_one_succeeds_with_pio_mounted() {
+        let mut sys = Rp2350System::new();
+        // No firmware loaded: core0 will fetch from address 0 (ROM
+        // stub at 0 in the memory map). Whatever it does, the step
+        // call shape — and especially the borrow split that now hands
+        // out three PIO blocks — must compile and run without
+        // panicking the bus.
+        let _ = sys.step_one();
     }
 }

@@ -76,7 +76,13 @@ impl PioBlock {
             DBG_PADOE => self.gpio_oe(),
             DBG_CFGINFO => {
                 // bits[31:16] = IMEM_SIZE (32), bits[11:8] = SM_COUNT (4),
-                // bits[5:0] = FIFO_DEPTH (4 per direction when not joined)
+                // bits[5:0] = FIFO_DEPTH (4 per direction when not joined).
+                // NOTE: RP2350 DBG_CFGINFO also encodes a VERSION field that
+                // firmware uses to detect PIO v1 extensions, but its exact
+                // bit position is not yet pinned against the datasheet here
+                // (PioRegMap.version exists for when this is added). Returning
+                // the same value on both SoCs keeps the snapshot unchanged
+                // until VERSION's exact layout is verified.
                 (32 << 16) | (4 << 8) | 4
             }
             o if (INSTR_MEM_BASE..=INSTR_MEM_END).contains(&o)
