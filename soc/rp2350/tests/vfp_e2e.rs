@@ -123,6 +123,52 @@ fn vdiv_f32(out: &mut Vec<u16>, sd: u8, sn: u8, sm: u8) {
     vfp_arith(out, 0xEE80, 0, sd, sn, sm);
 }
 
+/// VMLA.F32 Sd, Sn, Sm — non-fused: Sd = Sd + Sn*Sm. opc=0x00, op6=0.
+fn vmla_f32(out: &mut Vec<u16>, sd: u8, sn: u8, sm: u8) {
+    vfp_arith(out, 0xEE00, 0, sd, sn, sm);
+}
+
+/// VMLS.F32 Sd, Sn, Sm — non-fused: Sd = Sd - Sn*Sm. opc=0x00, op6=1.
+fn vmls_f32(out: &mut Vec<u16>, sd: u8, sn: u8, sm: u8) {
+    vfp_arith(out, 0xEE00, 1, sd, sn, sm);
+}
+
+/// VNMUL.F32 Sd, Sn, Sm — non-fused: Sd = -(Sn*Sm). opc=0x20, op6=1.
+fn vnmul_f32(out: &mut Vec<u16>, sd: u8, sn: u8, sm: u8) {
+    vfp_arith(out, 0xEE20, 1, sd, sn, sm);
+}
+
+/// VNMLA.F32 Sd, Sn, Sm — non-fused: Sd = -Sd - Sn*Sm. opc=0x10, op6=1.
+/// Note the op6 polarity is OPPOSITE VMLA/VMLS (NMLS gets op6=0, NMLA op6=1).
+fn vnmla_f32(out: &mut Vec<u16>, sd: u8, sn: u8, sm: u8) {
+    vfp_arith(out, 0xEE10, 1, sd, sn, sm);
+}
+
+/// VNMLS.F32 Sd, Sn, Sm — non-fused: Sd = -Sd + Sn*Sm. opc=0x10, op6=0.
+fn vnmls_f32(out: &mut Vec<u16>, sd: u8, sn: u8, sm: u8) {
+    vfp_arith(out, 0xEE10, 0, sd, sn, sm);
+}
+
+/// VFMA.F32 Sd, Sn, Sm — fused: Sd = mul_add(Sn, Sm, Sd). opc=0xA0, op6=0.
+fn vfma_f32(out: &mut Vec<u16>, sd: u8, sn: u8, sm: u8) {
+    vfp_arith(out, 0xEEA0, 0, sd, sn, sm);
+}
+
+/// VFMS.F32 Sd, Sn, Sm — fused: Sd = mul_add(-Sn, Sm, Sd). opc=0xA0, op6=1.
+fn vfms_f32(out: &mut Vec<u16>, sd: u8, sn: u8, sm: u8) {
+    vfp_arith(out, 0xEEA0, 1, sd, sn, sm);
+}
+
+/// VFNMA.F32 Sd, Sn, Sm — fused: Sd = mul_add(-Sn, Sm, -Sd). opc=0x90, op6=1.
+fn vfnma_f32(out: &mut Vec<u16>, sd: u8, sn: u8, sm: u8) {
+    vfp_arith(out, 0xEE90, 1, sd, sn, sm);
+}
+
+/// VFNMS.F32 Sd, Sn, Sm — fused: Sd = mul_add(Sn, Sm, -Sd). opc=0x90, op6=0.
+fn vfnms_f32(out: &mut Vec<u16>, sd: u8, sn: u8, sm: u8) {
+    vfp_arith(out, 0xEE90, 0, sd, sn, sm);
+}
+
 /// VMOV.F32 Sd, #imm8 (VFP modified immediate).
 fn vmov_imm_f32(out: &mut Vec<u16>, sd: u8, imm8: u8) {
     let (vd, d) = ((sd >> 1) as u16, (sd & 1) as u16);
@@ -1446,5 +1492,369 @@ fn fp_context_preserved_across_timer_irq() {
         state.reg.control & 0x04,
         0,
         "CONTROL.FPCA re-activated on extended-frame return"
+    );
+}
+
+// --- F5: three-register multiply-accumulate group end-to-end --------------
+//
+// Inputs are picked so the algebra is exact in f32 (small integers fit
+// without rounding), which makes the non-fused arms (VMLA/VMLS/VNMUL/
+// VNMLA/VNMLS) bit-exact against the closed-form expectation. The fused
+// family (VFMA/VFMS/VFNMA/VFNMS) is checked against `f32::mul_add` on the
+// host — Rust's `mul_add` matches the ARM `FPMulAdd` contract (single
+// rounding), so it is a valid oracle. A dedicated test below pins one
+// (a,b,c) triple where the fused and non-fused results actually differ,
+// to prove the implementation is NOT silently the same on both paths.
+
+/// Three-operand VFP test boilerplate: enable CPACR, load three f32 bit
+/// patterns into S0/S1/S2 (Sd/Sn/Sm), then return the program prefix.
+/// Caller appends the instruction-under-test and `b_dot` and runs.
+fn three_arg_prologue(sd_bits: u32, sn_bits: u32, sm_bits: u32) -> Vec<u16> {
+    let mut p = Vec::new();
+    load_imm32(&mut p, 0, sd_bits);
+    vmov_sn_rt(&mut p, 0, 0); // S0 = Sd seed
+    load_imm32(&mut p, 1, sn_bits);
+    vmov_sn_rt(&mut p, 1, 1); // S1 = Sn
+    load_imm32(&mut p, 2, sm_bits);
+    vmov_sn_rt(&mut p, 2, 2); // S2 = Sm
+    p
+}
+
+#[test]
+fn vmla_f32_end_to_end_non_fused() {
+    // 2.0 + (3.0 * 4.0) = 14.0. All operands and result exact in f32.
+    let mut p = three_arg_prologue(2.0f32.to_bits(), 3.0f32.to_bits(), 4.0f32.to_bits());
+    vmla_f32(&mut p, 0, 1, 2);
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    assert_eq!(s_reg(&sys, 0), 14.0f32.to_bits(), "S0 = Sd + Sn*Sm");
+}
+
+#[test]
+fn vmls_f32_end_to_end_non_fused() {
+    // 14.0 - (3.0 * 4.0) = 2.0.
+    let mut p = three_arg_prologue(14.0f32.to_bits(), 3.0f32.to_bits(), 4.0f32.to_bits());
+    vmls_f32(&mut p, 0, 1, 2);
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    assert_eq!(s_reg(&sys, 0), 2.0f32.to_bits(), "S0 = Sd - Sn*Sm");
+}
+
+#[test]
+fn vnmul_f32_end_to_end_non_fused() {
+    // -(3.0 * 4.0) = -12.0. Sd is overwritten, not read, so its seed does not
+    // affect the result — pin it anyway to a sentinel to catch a stray read.
+    let mut p = three_arg_prologue(0xDEAD_BEEFu32, 3.0f32.to_bits(), 4.0f32.to_bits());
+    vnmul_f32(&mut p, 0, 1, 2);
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    assert_eq!(s_reg(&sys, 0), (-12.0f32).to_bits(), "S0 = -(Sn*Sm)");
+}
+
+#[test]
+fn vnmla_f32_end_to_end_non_fused() {
+    // -2.0 - (3.0 * 4.0) = -14.0.  (== -(Sd + Sn*Sm))
+    let mut p = three_arg_prologue(2.0f32.to_bits(), 3.0f32.to_bits(), 4.0f32.to_bits());
+    vnmla_f32(&mut p, 0, 1, 2);
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    assert_eq!(s_reg(&sys, 0), (-14.0f32).to_bits(), "S0 = -Sd - Sn*Sm");
+}
+
+#[test]
+fn vnmls_f32_end_to_end_non_fused() {
+    // -2.0 + (3.0 * 4.0) = 10.0.
+    let mut p = three_arg_prologue(2.0f32.to_bits(), 3.0f32.to_bits(), 4.0f32.to_bits());
+    vnmls_f32(&mut p, 0, 1, 2);
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    assert_eq!(s_reg(&sys, 0), 10.0f32.to_bits(), "S0 = -Sd + Sn*Sm");
+}
+
+#[test]
+fn vfma_f32_end_to_end_fused() {
+    // Easy small-integer case (also exact under non-fused). Real fused-vs-
+    // non-fused divergence is pinned in `fused_vs_nonfused_results_differ`.
+    let mut p = three_arg_prologue(2.0f32.to_bits(), 3.0f32.to_bits(), 4.0f32.to_bits());
+    vfma_f32(&mut p, 0, 1, 2);
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    let expected = 3.0f32.mul_add(4.0, 2.0).to_bits();
+    assert_eq!(s_reg(&sys, 0), expected, "S0 = mul_add(Sn, Sm, Sd)");
+    assert_eq!(expected, 14.0f32.to_bits());
+}
+
+#[test]
+fn vfms_f32_end_to_end_fused() {
+    // mul_add(-Sn, Sm, Sd) = 2 + (-3)*4 = -10.
+    let mut p = three_arg_prologue(2.0f32.to_bits(), 3.0f32.to_bits(), 4.0f32.to_bits());
+    vfms_f32(&mut p, 0, 1, 2);
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    let expected = (-3.0f32).mul_add(4.0, 2.0).to_bits();
+    assert_eq!(s_reg(&sys, 0), expected, "S0 = mul_add(-Sn, Sm, Sd)");
+    assert_eq!(expected, (-10.0f32).to_bits());
+}
+
+#[test]
+fn vfnma_f32_end_to_end_fused() {
+    // mul_add(-Sn, Sm, -Sd) = -2 + (-3)*4 = -14.
+    let mut p = three_arg_prologue(2.0f32.to_bits(), 3.0f32.to_bits(), 4.0f32.to_bits());
+    vfnma_f32(&mut p, 0, 1, 2);
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    let expected = (-3.0f32).mul_add(4.0, -2.0).to_bits();
+    assert_eq!(s_reg(&sys, 0), expected, "S0 = mul_add(-Sn, Sm, -Sd)");
+    assert_eq!(expected, (-14.0f32).to_bits());
+}
+
+#[test]
+fn vfnms_f32_end_to_end_fused() {
+    // mul_add(Sn, Sm, -Sd) = -2 + 3*4 = 10.
+    let mut p = three_arg_prologue(2.0f32.to_bits(), 3.0f32.to_bits(), 4.0f32.to_bits());
+    vfnms_f32(&mut p, 0, 1, 2);
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    let expected = 3.0f32.mul_add(4.0, -2.0).to_bits();
+    assert_eq!(s_reg(&sys, 0), expected, "S0 = mul_add(Sn, Sm, -Sd)");
+    assert_eq!(expected, 10.0f32.to_bits());
+}
+
+/// The whole point of having a separate fused family: a real input triple
+/// where VFMA and VMLA produce DIFFERENT bit patterns. If this test ever
+/// regresses to "equal", the VFMA arm has silently collapsed to the
+/// non-fused path (e.g. someone wrote `a*b + c` instead of `mul_add`).
+///
+/// Construction: a = 1 + 2^-23 (smallest f32 > 1), b = a, c = -(1 + 2^-22).
+///   Exact a*b   = 1 + 2^-22 + 2^-46.
+///   f32 a*b rounds to 1 + 2^-22 (ulp at 1 is 2^-23; 2^-46 is far below
+///                                 half-ulp, so it rounds down).
+///   Non-fused (a*b)+c = (1+2^-22) + (-(1+2^-22)) = +0.0.
+///   Fused mul_add(a,b,c) = (1+2^-22+2^-46) - (1+2^-22) = 2^-46 ≠ 0.
+/// Same construction is reusable for VFMS/VFNMA/VFNMS by toggling signs;
+/// the principle is identical, so one pinned triple suffices.
+#[test]
+fn vfma_vs_vmla_results_differ_proof_of_fused() {
+    let a_bits: u32 = 0x3F80_0001; // 1.0 + 2^-23
+    let b_bits: u32 = 0x3F80_0001;
+    let c_bits: u32 = 0xBF80_0002; // -(1.0 + 2^-22)
+    let a = f32::from_bits(a_bits);
+    let b = f32::from_bits(b_bits);
+    let c = f32::from_bits(c_bits);
+
+    // Host-side sanity: the two paths *must* differ on this input. If they
+    // do not (e.g. an exotic Rust target with an aggressive fma rewrite),
+    // the proof is meaningless and the test should fail loudly.
+    let host_nonfused_bits = (a * b + c).to_bits();
+    let host_fused_bits = a.mul_add(b, c).to_bits();
+    assert_ne!(
+        host_nonfused_bits, host_fused_bits,
+        "test input no longer distinguishes fused from non-fused on this host"
+    );
+    // Pin the expected values so a host that quietly changes f32 rounding
+    // would surface here, not silently re-pass.
+    assert_eq!(host_nonfused_bits, 0x0000_0000, "non-fused = +0.0");
+    assert_eq!(host_fused_bits, 0x2880_0000, "fused = 2^-46");
+
+    // Run VMLA on the emulator: should match host non-fused.
+    let mut p = three_arg_prologue(c_bits, a_bits, b_bits);
+    vmla_f32(&mut p, 0, 1, 2); // S0 = c + a*b (non-fused)
+    b_dot(&mut p);
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    assert_eq!(
+        s_reg(&sys, 0),
+        host_nonfused_bits,
+        "VMLA must match non-fused (a*b + c)"
+    );
+
+    // Run VFMA with the same inputs: must match host fused — different bits.
+    let mut p = three_arg_prologue(c_bits, a_bits, b_bits);
+    vfma_f32(&mut p, 0, 1, 2); // S0 = mul_add(a, b, c)
+    b_dot(&mut p);
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    assert_eq!(
+        s_reg(&sys, 0),
+        host_fused_bits,
+        "VFMA must match fused mul_add(a, b, c) — distinct from VMLA above"
+    );
+
+    // Closing cross-check: emulator-VFMA and emulator-VMLA truly differ.
+    assert_ne!(host_fused_bits, host_nonfused_bits);
+}
+
+/// Companion regression to `vfma_vs_vmla_results_differ_proof_of_fused`: cover
+/// the other three fused/non-fused pairs (VFMS↔VMLS, VFNMA↔VNMLA, VFNMS↔VNMLS)
+/// on inputs where the two paths bit-exactly differ, so that silently
+/// rewriting any of the fused arms back to `(sn*sm)±sd` is caught immediately.
+///
+/// Each pair needs the c that makes `c ± a*b` cancel near zero (otherwise the
+/// fused/non-fused difference vanishes in the higher-magnitude operand). With
+/// a=b=1+2^-23 (so a*b = 1+2^-22 non-fused):
+///   - VMLA  / VFMA : Sd + Sn*Sm cancels when c = -(1+2^-22)
+///   - VMLS  / VFMS : Sd - Sn*Sm cancels when c = +(1+2^-22)
+///   - VNMLA / VFNMA: -(Sd + Sn*Sm) cancels when c = -(1+2^-22)
+///   - VNMLS / VFNMS: -Sd + Sn*Sm cancels when c = +(1+2^-22)
+#[test]
+fn fused_variants_each_differ_from_their_non_fused_sibling() {
+    let a_bits: u32 = 0x3F80_0001; // 1.0 + 2^-23
+    let b_bits: u32 = 0x3F80_0001;
+    let c_neg_bits: u32 = 0xBF80_0002; // -(1.0 + 2^-22)
+    let c_pos_bits: u32 = 0x3F80_0002; // +(1.0 + 2^-22)
+    let a = f32::from_bits(a_bits);
+    let b = f32::from_bits(b_bits);
+    let c_neg = f32::from_bits(c_neg_bits);
+    let c_pos = f32::from_bits(c_pos_bits);
+
+    // Helper: run a single instruction with (Sd, S1, S2) = (init_sd, a, b),
+    // returning post Sd bits.
+    let run = |init_sd: u32, encode: &dyn Fn(&mut Vec<u16>)| -> u32 {
+        let mut p = three_arg_prologue(init_sd, a_bits, b_bits);
+        encode(&mut p);
+        b_dot(&mut p);
+        let mut sys = boot_program(&p);
+        enable_cpacr_direct(&mut sys);
+        run_until_parked(&mut sys, 100);
+        assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+        s_reg(&sys, 0)
+    };
+
+    // --- VMLS (c=+, cancels) / VFMS: Sd = Sd - Sn*Sm vs fma(-Sn, Sm, Sd).
+    let vmls = run(c_pos_bits, &|p| vmls_f32(p, 0, 1, 2));
+    let vfms = run(c_pos_bits, &|p| vfms_f32(p, 0, 1, 2));
+    assert_eq!(vmls, (c_pos - a * b).to_bits(), "VMLS = c - a*b non-fused");
+    assert_eq!(
+        vfms,
+        (-a).mul_add(b, c_pos).to_bits(),
+        "VFMS = fma(-a, b, c)"
+    );
+    assert_ne!(vmls, vfms, "VFMS must NOT silently match VMLS");
+
+    // --- VNMLA (c=-, cancels) / VFNMA: Sd = -(Sd + Sn*Sm) vs fma(-Sn, Sm, -Sd).
+    let vnmla = run(c_neg_bits, &|p| vnmla_f32(p, 0, 1, 2));
+    let vfnma = run(c_neg_bits, &|p| vfnma_f32(p, 0, 1, 2));
+    assert_eq!(
+        vnmla,
+        (-(c_neg + a * b)).to_bits(),
+        "VNMLA = -(c + a*b) non-fused"
+    );
+    assert_eq!(
+        vfnma,
+        (-a).mul_add(b, -c_neg).to_bits(),
+        "VFNMA = fma(-a, b, -c)"
+    );
+    assert_ne!(vnmla, vfnma, "VFNMA must NOT silently match VNMLA");
+
+    // --- VNMLS (c=+, cancels) / VFNMS: ARM ARM VNMLS = FPNeg(D - N*M).
+    // Algebraically -D + N*M, but the negation wraps the sub so a cancelling
+    // inner sum (+0.0) becomes -0.0, not +0.0.
+    let vnmls = run(c_pos_bits, &|p| vnmls_f32(p, 0, 1, 2));
+    let vfnms = run(c_pos_bits, &|p| vfnms_f32(p, 0, 1, 2));
+    assert_eq!(
+        vnmls,
+        (-(c_pos - a * b)).to_bits(),
+        "VNMLS = -(c - a*b) non-fused"
+    );
+    assert_eq!(
+        vfnms,
+        a.mul_add(b, -c_pos).to_bits(),
+        "VFNMS = fma(a, b, -c)"
+    );
+    assert_ne!(vnmls, vfnms, "VFNMS must NOT silently match VNMLS");
+}
+
+#[test]
+fn vfp_three_reg_arith_high_split_registers_execute() {
+    // Exercise Sd=31, Sn=30, Sm=29 to prove the split-bit reconstruction in
+    // the decoder routes correctly all the way through execute.
+    // VMLA: S31 = S31 + S30*S29 with S31=2, S30=3, S29=4 → 14.
+    let mut p = Vec::new();
+    load_imm32(&mut p, 0, 2.0f32.to_bits());
+    vmov_sn_rt(&mut p, 31, 0);
+    load_imm32(&mut p, 1, 3.0f32.to_bits());
+    vmov_sn_rt(&mut p, 30, 1);
+    load_imm32(&mut p, 2, 4.0f32.to_bits());
+    vmov_sn_rt(&mut p, 29, 2);
+    vmla_f32(&mut p, 31, 30, 29);
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    enable_cpacr_direct(&mut sys);
+    run_until_parked(&mut sys, 100);
+
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    assert_eq!(s_reg(&sys, 31), 14.0f32.to_bits());
+    // Neighbours must be untouched (no aliasing into the low half).
+    assert_eq!(s_reg(&sys, 15), 0);
+    assert_eq!(s_reg(&sys, 0), 0, "S0 must not alias S31/S30/S29");
+}
+
+#[test]
+fn vfma_disabled_without_cpacr_halts_like_vadd() {
+    // The new fused arm must obey the same CPACR gate as VADD: bare VFMA
+    // without enabling the FPU halts with NoCoprocessor, never silently
+    // no-ops. Mirrors `vfp_instruction_halts_when_cpacr_disabled`.
+    let mut p = Vec::new();
+    vfma_f32(&mut p, 0, 1, 2);
+    b_dot(&mut p);
+
+    let mut sys = boot_program(&p);
+    let ran = sys.step_one();
+    assert!(!ran, "VFMA with CPACR disabled must halt");
+    assert!(sys.is_halted());
+    let reason = sys.halt_reason().unwrap_or("");
+    assert!(
+        reason.contains("NoCoprocessor"),
+        "halt reason should be NoCoprocessor, got: {reason}"
     );
 }

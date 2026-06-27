@@ -778,6 +778,79 @@ pub enum DecodedInsn {
         sm: u8,
     },
 
+    // --- F5: three-register multiply-accumulate group --------------------
+    //
+    // Within the FP three-register data-processing T2 group the opcode
+    // bits {23,21,20} (= hw1 & 0x00B0) and op6 (= hw2[6]) select between
+    // the *non-fused* family (VMLA/VMLS/VNMUL/VNMLA/VNMLS — product is
+    // rounded, then combined with Sd) and the *fused* family
+    // (VFMA/VFMS/VFNMA/VFNMS — single rounding via `f32::mul_add`).
+    // The execute arms implement the two families differently on purpose
+    // (see `execute.rs`): writing the fused arms as `(sn*sm)+sd` would
+    // collapse to the non-fused result and lose the distinguishing bit-
+    // exact behaviour that real Cortex-M33 firmware relies on.
+    /// VMLA.F32 Sd, Sn, Sm (non-fused multiply-accumulate). `Sd = Sd + Sn*Sm`.
+    VmlaF32 {
+        sd: u8,
+        sn: u8,
+        sm: u8,
+    },
+    /// VMLS.F32 Sd, Sn, Sm (non-fused multiply-subtract). `Sd = Sd - Sn*Sm`.
+    VmlsF32 {
+        sd: u8,
+        sn: u8,
+        sm: u8,
+    },
+    /// VNMUL.F32 Sd, Sn, Sm (negated multiply). `Sd = -(Sn*Sm)`.
+    VnmulF32 {
+        sd: u8,
+        sn: u8,
+        sm: u8,
+    },
+    /// VNMLA.F32 Sd, Sn, Sm (negated multiply-accumulate). `Sd = -Sd - Sn*Sm`,
+    /// equivalent to `-(Sd + Sn*Sm)`. Non-fused: the product is rounded first.
+    VnmlaF32 {
+        sd: u8,
+        sn: u8,
+        sm: u8,
+    },
+    /// VNMLS.F32 Sd, Sn, Sm (negated multiply-subtract). `Sd = -Sd + Sn*Sm`.
+    /// Non-fused.
+    VnmlsF32 {
+        sd: u8,
+        sn: u8,
+        sm: u8,
+    },
+    /// VFMA.F32 Sd, Sn, Sm (fused multiply-accumulate). `Sd = Sd + Sn*Sm` with
+    /// a single IEEE-754 rounding via `f32::mul_add` — distinct from VMLA.
+    VfmaF32 {
+        sd: u8,
+        sn: u8,
+        sm: u8,
+    },
+    /// VFMS.F32 Sd, Sn, Sm (fused multiply-subtract). `Sd = Sd - Sn*Sm` fused;
+    /// the sign flip happens on Sn before the fused product, per ARM ARM
+    /// `FPMulAdd(Sd, FPNeg(Sn), Sm)`.
+    VfmsF32 {
+        sd: u8,
+        sn: u8,
+        sm: u8,
+    },
+    /// VFNMA.F32 Sd, Sn, Sm (negated fused multiply-accumulate).
+    /// `Sd = -Sd - Sn*Sm` fused, i.e. `FPMulAdd(-Sd, -Sn, Sm)`.
+    VfnmaF32 {
+        sd: u8,
+        sn: u8,
+        sm: u8,
+    },
+    /// VFNMS.F32 Sd, Sn, Sm (negated fused multiply-subtract).
+    /// `Sd = -Sd + Sn*Sm` fused, i.e. `FPMulAdd(-Sd, Sn, Sm)`.
+    VfnmsF32 {
+        sd: u8,
+        sn: u8,
+        sm: u8,
+    },
+
     /// Undefined / not yet decoded instruction.
     Undefined {
         halfword: u16,
@@ -918,6 +991,15 @@ pub enum InsnKind {
     VabsF32,
     VnegF32,
     VsqrtF32,
+    VmlaF32,
+    VmlsF32,
+    VnmulF32,
+    VnmlaF32,
+    VnmlsF32,
+    VfmaF32,
+    VfmsF32,
+    VfnmaF32,
+    VfnmsF32,
     Undefined,
 }
 
@@ -1052,6 +1134,15 @@ impl DecodedInsn {
             DecodedInsn::VabsF32 { .. } => InsnKind::VabsF32,
             DecodedInsn::VnegF32 { .. } => InsnKind::VnegF32,
             DecodedInsn::VsqrtF32 { .. } => InsnKind::VsqrtF32,
+            DecodedInsn::VmlaF32 { .. } => InsnKind::VmlaF32,
+            DecodedInsn::VmlsF32 { .. } => InsnKind::VmlsF32,
+            DecodedInsn::VnmulF32 { .. } => InsnKind::VnmulF32,
+            DecodedInsn::VnmlaF32 { .. } => InsnKind::VnmlaF32,
+            DecodedInsn::VnmlsF32 { .. } => InsnKind::VnmlsF32,
+            DecodedInsn::VfmaF32 { .. } => InsnKind::VfmaF32,
+            DecodedInsn::VfmsF32 { .. } => InsnKind::VfmsF32,
+            DecodedInsn::VfnmaF32 { .. } => InsnKind::VfnmaF32,
+            DecodedInsn::VfnmsF32 { .. } => InsnKind::VfnmsF32,
             DecodedInsn::Undefined { .. } => InsnKind::Undefined,
         }
     }
@@ -1166,7 +1257,16 @@ impl DecodedInsn {
             | DecodedInsn::VmovRegF32 { .. }
             | DecodedInsn::VabsF32 { .. }
             | DecodedInsn::VnegF32 { .. }
-            | DecodedInsn::VsqrtF32 { .. } => 4,
+            | DecodedInsn::VsqrtF32 { .. }
+            | DecodedInsn::VmlaF32 { .. }
+            | DecodedInsn::VmlsF32 { .. }
+            | DecodedInsn::VnmulF32 { .. }
+            | DecodedInsn::VnmlaF32 { .. }
+            | DecodedInsn::VnmlsF32 { .. }
+            | DecodedInsn::VfmaF32 { .. }
+            | DecodedInsn::VfmsF32 { .. }
+            | DecodedInsn::VfnmaF32 { .. }
+            | DecodedInsn::VfnmsF32 { .. } => 4,
             _ => 2,
         }
     }
@@ -1458,14 +1558,32 @@ fn decode_vfp(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
         // (D=1) is missed. All three-register single-precision ops share the
         // Sd/Sn/Sm split-bit field layout, so they are extracted once.
         //   {23,21,20}=011: VADD (op6=0) / VSUB (op6=1)
-        //   {23,21,20}=010, op6=0: VMUL  (op6=1 → VNMUL, still stubbed below)
-        //   {23,21,20}=100, op6=0: VDIV  (op6=1 is UNDEFINED, still stubbed)
+        //   {23,21,20}=010, op6=0: VMUL  (op6=1 → VNMUL, decoded below)
+        //   {23,21,20}=100, op6=0: VDIV  (op6=1 is UNDEFINED, stays stubbed)
+        //   {23,21,20}=000: VMLA (op6=0) / VMLS (op6=1)  — non-fused
+        //   {23,21,20}=001: VNMLS(op6=0) / VNMLA(op6=1)  — non-fused
+        //   {23,21,20}=010, op6=1: VNMUL                  — non-fused
+        //   {23,21,20}=101: VFNMS(op6=0) / VFNMA(op6=1)  — fused (mul_add)
+        //   {23,21,20}=110: VFMA (op6=0) / VFMS (op6=1)  — fused (mul_add)
         let op6 = (hw2 >> 6) & 1;
         let opc = hw1 & 0x00B0;
         let is_add_sub = opc == 0x0030;
         let is_mul = opc == 0x0020 && op6 == 0;
+        let is_nmul = opc == 0x0020 && op6 == 1;
         let is_div = opc == 0x0080 && op6 == 0;
-        if is_add_sub || is_mul || is_div {
+        let is_mla_mls = opc == 0x0000;
+        let is_nml = opc == 0x0010; // VNMLA (op6=1) / VNMLS (op6=0)
+        let is_fma_fms = opc == 0x00A0; // fused VFMA (op6=0) / VFMS (op6=1)
+        let is_fnma_fnms = opc == 0x0090; // fused VFNMS (op6=0) / VFNMA (op6=1)
+        let is_three_reg_arith = is_add_sub
+            || is_mul
+            || is_div
+            || is_nmul
+            || is_mla_mls
+            || is_nml
+            || is_fma_fms
+            || is_fnma_fnms;
+        if is_three_reg_arith {
             if double {
                 return Some(DecodedInsn::Undefined { halfword: hw1 });
             }
@@ -1480,12 +1598,56 @@ fn decode_vfp(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
             let sm = (vm << 1) | m;
             return Some(if is_mul {
                 DecodedInsn::VmulF32 { sd, sn, sm }
+            } else if is_nmul {
+                DecodedInsn::VnmulF32 { sd, sn, sm }
             } else if is_div {
                 DecodedInsn::VdivF32 { sd, sn, sm }
-            } else if op6 == 0 {
-                DecodedInsn::VaddF32 { sd, sn, sm }
+            } else if is_add_sub {
+                if op6 == 0 {
+                    DecodedInsn::VaddF32 { sd, sn, sm }
+                } else {
+                    DecodedInsn::VsubF32 { sd, sn, sm }
+                }
+            } else if is_mla_mls {
+                // opc=0x00, op6=0 → VMLA, op6=1 → VMLS.
+                if op6 == 0 {
+                    DecodedInsn::VmlaF32 { sd, sn, sm }
+                } else {
+                    DecodedInsn::VmlsF32 { sd, sn, sm }
+                }
+            } else if is_nml {
+                // opc=0x10, op6=0 → VNMLS, op6=1 → VNMLA.
+                // Note the op6 polarity is the OPPOSITE of VMLA/VMLS — easy to
+                // mix up, so encoded explicitly here and pinned in the decode
+                // tests below against arm-none-eabi-as output (EE10 _A81 / _AC1).
+                if op6 == 0 {
+                    DecodedInsn::VnmlsF32 { sd, sn, sm }
+                } else {
+                    DecodedInsn::VnmlaF32 { sd, sn, sm }
+                }
+            } else if is_fma_fms {
+                // opc=0xA0, op6=0 → VFMA, op6=1 → VFMS.
+                if op6 == 0 {
+                    DecodedInsn::VfmaF32 { sd, sn, sm }
+                } else {
+                    DecodedInsn::VfmsF32 { sd, sn, sm }
+                }
+            } else if is_fnma_fnms {
+                // opc=0x90, op6=0 → VFNMS, op6=1 → VFNMA. Same polarity flip
+                // as VNMLA/VNMLS — cross-checked against arm-none-eabi-as.
+                if op6 == 0 {
+                    DecodedInsn::VfnmsF32 { sd, sn, sm }
+                } else {
+                    DecodedInsn::VfnmaF32 { sd, sn, sm }
+                }
             } else {
-                DecodedInsn::VsubF32 { sd, sn, sm }
+                // is_three_reg_arith is the OR of all is_* members above; a
+                // future opc added to that gate without a matching arm would
+                // otherwise silently mis-decode as one of the existing
+                // variants. Fail loudly so the maintainer extends dispatch.
+                unreachable!(
+                    "is_three_reg_arith member with no dispatch arm: opc={opc:#06x} op6={op6}"
+                )
             });
         }
 
@@ -1638,15 +1800,15 @@ fn decode_vfp(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
             // Other two-register ops not yet decoded — fall through.
         }
 
-        // Remaining VFP data-processing ops (VMLA/VMLS, VNMUL/VNMLA/VNMLS,
-        // VCVTR and the half-precision / fixed-point / F64↔F32 VCVT forms,
-        // the rest of the two-register "other" group) are not yet implemented
-        // and fall through to the generic
-        // CoprocStub (returning None here). NOTE: such a not-yet-implemented op
-        // currently *silently no-ops* (MRC-form reads write 0) AND bypasses the
-        // CPACR enforcement that the recognised ops get — enforcement lives on
-        // the decoded Vfp* execute arms, not the stub. This also keeps the
-        // 64-bit VMOV / VLDM-VSTM forms stubbed (see the decode tests).
+        // Remaining VFP data-processing ops (VCVTR, the half-precision /
+        // fixed-point / F64↔F32 VCVT forms, the rest of the two-register
+        // "other" group) are not yet implemented and fall through to the
+        // generic CoprocStub (returning None here). NOTE: such a not-yet-
+        // implemented op currently *silently no-ops* (MRC-form reads write 0)
+        // AND bypasses the CPACR enforcement that the recognised ops get —
+        // enforcement lives on the decoded Vfp* execute arms, not the stub.
+        // This also keeps the 64-bit VMOV / VLDM-VSTM forms stubbed (see the
+        // decode tests).
         return None;
     }
 
@@ -3809,11 +3971,15 @@ mod tests {
                 sm: 0,
             }
         );
-        // op6=1 at the same opcode is VNMUL — not yet implemented, must stay a
-        // stub (None → CoprocStub) rather than mis-decode as VMUL.
+        // op6=1 at the same opcode is VNMUL (decoded separately in F5);
+        // crucially it must NOT mis-decode as VMUL.
         assert!(!matches!(
             decode_t32(0xEE20, 0x0A40),
             DecodedInsn::VmulF32 { .. }
+        ));
+        assert!(matches!(
+            decode_t32(0xEE20, 0x0A40),
+            DecodedInsn::VnmulF32 { .. }
         ));
     }
 
@@ -4431,5 +4597,243 @@ mod tests {
             decode_t32(0xEE30, 0x0A00),
             DecodedInsn::VaddF32 { .. }
         ));
+    }
+
+    // ----- F5: three-register multiply-accumulate group -----------------
+    //
+    // Every encoding below was cross-checked against arm-none-eabi-as
+    // (-mcpu=cortex-m33 -mfpu=fpv5-sp-d16). For S0,S1,S2 the assembler
+    // emits:
+    //   vmla.f32  s0,s1,s2 = EE00 0A81   vmls.f32  s0,s1,s2 = EE00 0AC1
+    //   vnmul.f32 s0,s1,s2 = EE20 0AC1   vnmla.f32 s0,s1,s2 = EE10 0AC1
+    //   vnmls.f32 s0,s1,s2 = EE10 0A81
+    //   vfma.f32  s0,s1,s2 = EEA0 0A81   vfms.f32  s0,s1,s2 = EEA0 0AC1
+    //   vfnma.f32 s0,s1,s2 = EE90 0AC1   vfnms.f32 s0,s1,s2 = EE90 0A81
+
+    #[test]
+    fn vfp_vmla_decodes() {
+        // Sd=0, Sn=1, Sm=2: D=0/Vd=0, N=1/Vn=0, M=0/Vm=1.
+        let insn = decode_t32(0xEE00, 0x0A81);
+        assert_eq!(
+            insn,
+            DecodedInsn::VmlaF32 {
+                sd: 0,
+                sn: 1,
+                sm: 2
+            }
+        );
+        assert_eq!(insn.kind(), InsnKind::VmlaF32);
+        assert_eq!(insn.width(), 4);
+    }
+
+    #[test]
+    fn vfp_vmls_decodes() {
+        let insn = decode_t32(0xEE00, 0x0AC1);
+        assert_eq!(
+            insn,
+            DecodedInsn::VmlsF32 {
+                sd: 0,
+                sn: 1,
+                sm: 2
+            }
+        );
+        assert_eq!(insn.kind(), InsnKind::VmlsF32);
+    }
+
+    #[test]
+    fn vfp_vnmul_decodes() {
+        let insn = decode_t32(0xEE20, 0x0AC1);
+        assert_eq!(
+            insn,
+            DecodedInsn::VnmulF32 {
+                sd: 0,
+                sn: 1,
+                sm: 2
+            }
+        );
+        assert_eq!(insn.kind(), InsnKind::VnmulF32);
+    }
+
+    #[test]
+    fn vfp_vnmla_decodes() {
+        let insn = decode_t32(0xEE10, 0x0AC1);
+        assert_eq!(
+            insn,
+            DecodedInsn::VnmlaF32 {
+                sd: 0,
+                sn: 1,
+                sm: 2
+            }
+        );
+        assert_eq!(insn.kind(), InsnKind::VnmlaF32);
+    }
+
+    #[test]
+    fn vfp_vnmls_decodes() {
+        let insn = decode_t32(0xEE10, 0x0A81);
+        assert_eq!(
+            insn,
+            DecodedInsn::VnmlsF32 {
+                sd: 0,
+                sn: 1,
+                sm: 2
+            }
+        );
+        assert_eq!(insn.kind(), InsnKind::VnmlsF32);
+    }
+
+    #[test]
+    fn vfp_vfma_decodes() {
+        let insn = decode_t32(0xEEA0, 0x0A81);
+        assert_eq!(
+            insn,
+            DecodedInsn::VfmaF32 {
+                sd: 0,
+                sn: 1,
+                sm: 2
+            }
+        );
+        assert_eq!(insn.kind(), InsnKind::VfmaF32);
+    }
+
+    #[test]
+    fn vfp_vfms_decodes() {
+        let insn = decode_t32(0xEEA0, 0x0AC1);
+        assert_eq!(
+            insn,
+            DecodedInsn::VfmsF32 {
+                sd: 0,
+                sn: 1,
+                sm: 2
+            }
+        );
+        assert_eq!(insn.kind(), InsnKind::VfmsF32);
+    }
+
+    #[test]
+    fn vfp_vfnma_decodes() {
+        let insn = decode_t32(0xEE90, 0x0AC1);
+        assert_eq!(
+            insn,
+            DecodedInsn::VfnmaF32 {
+                sd: 0,
+                sn: 1,
+                sm: 2
+            }
+        );
+        assert_eq!(insn.kind(), InsnKind::VfnmaF32);
+    }
+
+    #[test]
+    fn vfp_vfnms_decodes() {
+        let insn = decode_t32(0xEE90, 0x0A81);
+        assert_eq!(
+            insn,
+            DecodedInsn::VfnmsF32 {
+                sd: 0,
+                sn: 1,
+                sm: 2
+            }
+        );
+        assert_eq!(insn.kind(), InsnKind::VfnmsF32);
+    }
+
+    #[test]
+    fn vfp_three_reg_arith_opcodes_are_not_confused() {
+        // The op6 polarity is OPPOSITE between the MLA/MLS pair and the NMLA/
+        // NMLS pair (and likewise FMA/FMS vs FNMA/FNMS). Pin every (opc,op6)
+        // cell to catch a copy-paste swap.
+        assert!(matches!(
+            decode_t32(0xEE00, 0x0A81),
+            DecodedInsn::VmlaF32 { .. }
+        ));
+        assert!(matches!(
+            decode_t32(0xEE00, 0x0AC1),
+            DecodedInsn::VmlsF32 { .. }
+        ));
+        // Same opc=0x10 split but op6 flips meaning vs MLA/MLS.
+        assert!(matches!(
+            decode_t32(0xEE10, 0x0A81),
+            DecodedInsn::VnmlsF32 { .. }
+        ));
+        assert!(matches!(
+            decode_t32(0xEE10, 0x0AC1),
+            DecodedInsn::VnmlaF32 { .. }
+        ));
+        // Fused family.
+        assert!(matches!(
+            decode_t32(0xEEA0, 0x0A81),
+            DecodedInsn::VfmaF32 { .. }
+        ));
+        assert!(matches!(
+            decode_t32(0xEEA0, 0x0AC1),
+            DecodedInsn::VfmsF32 { .. }
+        ));
+        assert!(matches!(
+            decode_t32(0xEE90, 0x0A81),
+            DecodedInsn::VfnmsF32 { .. }
+        ));
+        assert!(matches!(
+            decode_t32(0xEE90, 0x0AC1),
+            DecodedInsn::VfnmaF32 { .. }
+        ));
+        // Cross-check VNMUL (opc=0x20, op6=1) — siblings of VMUL.
+        assert!(matches!(
+            decode_t32(0xEE20, 0x0AC1),
+            DecodedInsn::VnmulF32 { .. }
+        ));
+        // And confirm the original ADD/SUB/MUL/DIV slots still resolve.
+        assert!(matches!(
+            decode_t32(0xEE30, 0x0A81),
+            DecodedInsn::VaddF32 { .. }
+        ));
+        assert!(matches!(
+            decode_t32(0xEE20, 0x0A81),
+            DecodedInsn::VmulF32 { .. }
+        ));
+    }
+
+    #[test]
+    fn vfp_three_reg_arith_split_bit_high_registers() {
+        // vmla.f32 s31,s30,s29 = EE4F FA2E (Sd=31→Vd=15,D=1;
+        // Sn=30→Vn=15,N=0; Sm=29→Vm=14,M=1).
+        assert_eq!(
+            decode_t32(0xEE4F, 0xFA2E),
+            DecodedInsn::VmlaF32 {
+                sd: 31,
+                sn: 30,
+                sm: 29,
+            }
+        );
+        // Same Sd/Sn/Sm layout under VFMA (opc=0xA0): EEEF FA2E. Confirms
+        // the split-bit assembly is identical across non-fused and fused
+        // siblings — only opc/op6 differ.
+        assert_eq!(
+            decode_t32(0xEEEF, 0xFA2E),
+            DecodedInsn::VfmaF32 {
+                sd: 31,
+                sn: 30,
+                sm: 29,
+            }
+        );
+    }
+
+    #[test]
+    fn vfp_three_reg_arith_double_precision_is_undefined() {
+        // CP11 (coproc=1011, hw2 bits[11:8]=1011) variants of the multiply-
+        // accumulate group are UNDEFINED on FPv5-SP, matching the existing
+        // policy for VADD/VMUL/VDIV. Spot-check one from each family.
+        assert_eq!(
+            decode_t32(0xEE00, 0x0B81), // VMLA.F64
+            DecodedInsn::Undefined { halfword: 0xEE00 }
+        );
+        assert_eq!(
+            decode_t32(0xEEA0, 0x0B81), // VFMA.F64
+            DecodedInsn::Undefined { halfword: 0xEEA0 }
+        );
+        assert_eq!(
+            decode_t32(0xEE10, 0x0BC1), // VNMLA.F64
+            DecodedInsn::Undefined { halfword: 0xEE10 }
+        );
     }
 }

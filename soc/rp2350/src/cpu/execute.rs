@@ -72,6 +72,15 @@ fn is_vfp_insn(insn: &DecodedInsn) -> bool {
             | DecodedInsn::VabsF32 { .. }
             | DecodedInsn::VnegF32 { .. }
             | DecodedInsn::VsqrtF32 { .. }
+            | DecodedInsn::VmlaF32 { .. }
+            | DecodedInsn::VmlsF32 { .. }
+            | DecodedInsn::VnmulF32 { .. }
+            | DecodedInsn::VnmlaF32 { .. }
+            | DecodedInsn::VnmlsF32 { .. }
+            | DecodedInsn::VfmaF32 { .. }
+            | DecodedInsn::VfmsF32 { .. }
+            | DecodedInsn::VfnmaF32 { .. }
+            | DecodedInsn::VfnmsF32 { .. }
     )
 }
 
@@ -1488,6 +1497,124 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             // honoured (fixed round-to-nearest), as with the arithmetic ops.
             let v = f32::from_bits(state.s[sm as usize]);
             state.s[sd as usize] = v.sqrt().to_bits();
+            Ok(true)
+        }
+
+        // ===== F5: three-register multiply-accumulate family ============
+        //
+        // The non-fused arms (VMLA/VMLS/VNMUL/VNMLA/VNMLS) deliberately
+        // compute `sn*sm` as an f32 expression and then combine with `sd`
+        // — this is the architecturally-mandated *two-rounding* behaviour
+        // and produces a result that can differ in the last bits from the
+        // fused arms (see `fused_vs_nonfused_results_differ` in vfp_e2e).
+        //
+        // The fused arms (VFMA/VFMS/VFNMA/VFNMS) call `f32::mul_add`
+        // *explicitly*. Writing them as `(sn*sm)+sd` would collapse to the
+        // non-fused result on every Rust target (the optimiser is not
+        // allowed to contract f32 multiplies into FMAs), which would
+        // silently violate the ARM ARM contract and make
+        // FPMulAdd-dependent firmware (DSP / matrix kernels) wrong by
+        // single-ulp amounts. Keep the `mul_add` call site obvious.
+        DecodedInsn::VmlaF32 { sd, sn, sm } => {
+            // Non-fused: Sd = Sd + (Sn * Sm), with the product rounded first.
+            let a = f32::from_bits(state.s[sn as usize]);
+            let b = f32::from_bits(state.s[sm as usize]);
+            let d = f32::from_bits(state.s[sd as usize]);
+            state.s[sd as usize] = (d + a * b).to_bits();
+            Ok(true)
+        }
+
+        DecodedInsn::VmlsF32 { sd, sn, sm } => {
+            // Non-fused: Sd = Sd - (Sn * Sm).
+            let a = f32::from_bits(state.s[sn as usize]);
+            let b = f32::from_bits(state.s[sm as usize]);
+            let d = f32::from_bits(state.s[sd as usize]);
+            state.s[sd as usize] = (d - a * b).to_bits();
+            Ok(true)
+        }
+
+        DecodedInsn::VnmulF32 { sd, sn, sm } => {
+            // Non-fused: Sd = -(Sn * Sm). The negation acts on the *rounded*
+            // product, which is bit-equivalent to flipping the sign bit on
+            // the f32 result for every finite value, and to a NaN whose
+            // sign matches what real ARM produces for -(NaN). FPSCR
+            // Invalid is not raised (KNOWN LIMITATION).
+            let a = f32::from_bits(state.s[sn as usize]);
+            let b = f32::from_bits(state.s[sm as usize]);
+            state.s[sd as usize] = (-(a * b)).to_bits();
+            Ok(true)
+        }
+
+        DecodedInsn::VnmlaF32 { sd, sn, sm } => {
+            // Non-fused: ARM ARM pseudocode is
+            //   result = FPNeg(FPAdd(D, FPMul(N, M)))  i.e. -(D + N*M).
+            // The negation MUST wrap the full sum, not be distributed as
+            // `-D - N*M`: when D and N*M exactly cancel, the inner sum is
+            // +0.0 and FPNeg(+0.0) = -0.0, whereas `-D - N*M` would yield
+            // +0.0 in the cancelling case. IEEE distinguishes the two.
+            let a = f32::from_bits(state.s[sn as usize]);
+            let b = f32::from_bits(state.s[sm as usize]);
+            let d = f32::from_bits(state.s[sd as usize]);
+            state.s[sd as usize] = (-(d + a * b)).to_bits();
+            Ok(true)
+        }
+
+        DecodedInsn::VnmlsF32 { sd, sn, sm } => {
+            // Non-fused: ARM ARM pseudocode is
+            //   result = FPNeg(FPSub(D, FPMul(N, M)))  i.e. -(D - N*M),
+            //   which is algebraically -D + N*M but the cancellation-sign
+            //   behaviour comes from negating the full sub. `-d + a*b` would
+            //   diverge on the +0/-0 boundary just like VNMLA above.
+            let a = f32::from_bits(state.s[sn as usize]);
+            let b = f32::from_bits(state.s[sm as usize]);
+            let d = f32::from_bits(state.s[sd as usize]);
+            state.s[sd as usize] = (-(d - a * b)).to_bits();
+            Ok(true)
+        }
+
+        DecodedInsn::VfmaF32 { sd, sn, sm } => {
+            // Fused: Sd = FPMulAdd(Sd, Sn, Sm) = Sd + Sn*Sm with a SINGLE
+            // IEEE-754 rounding. Must be written as `f32::mul_add`; the
+            // compiler will not infer FMA contraction from `*+` for f32.
+            let a = f32::from_bits(state.s[sn as usize]);
+            let b = f32::from_bits(state.s[sm as usize]);
+            let d = f32::from_bits(state.s[sd as usize]);
+            state.s[sd as usize] = a.mul_add(b, d).to_bits();
+            Ok(true)
+        }
+
+        DecodedInsn::VfmsF32 { sd, sn, sm } => {
+            // Fused: Sd = FPMulAdd(Sd, -Sn, Sm) = Sd - Sn*Sm with a SINGLE
+            // rounding. The ARM ARM applies FPNeg to the *first* operand
+            // (Sn) before the fused multiply-add, NOT to the product —
+            // semantically equivalent for finite values but matters for
+            // NaN sign propagation. Mirror that here.
+            let a = f32::from_bits(state.s[sn as usize]);
+            let b = f32::from_bits(state.s[sm as usize]);
+            let d = f32::from_bits(state.s[sd as usize]);
+            state.s[sd as usize] = (-a).mul_add(b, d).to_bits();
+            Ok(true)
+        }
+
+        DecodedInsn::VfnmaF32 { sd, sn, sm } => {
+            // Fused: Sd = FPMulAdd(-Sd, -Sn, Sm) = -Sd - Sn*Sm with a SINGLE
+            // rounding. Both Sd and Sn are negated before entering the
+            // mul_add per ARM ARM (FPNeg on the addend and the first product
+            // operand).
+            let a = f32::from_bits(state.s[sn as usize]);
+            let b = f32::from_bits(state.s[sm as usize]);
+            let d = f32::from_bits(state.s[sd as usize]);
+            state.s[sd as usize] = (-a).mul_add(b, -d).to_bits();
+            Ok(true)
+        }
+
+        DecodedInsn::VfnmsF32 { sd, sn, sm } => {
+            // Fused: Sd = FPMulAdd(-Sd, Sn, Sm) = -Sd + Sn*Sm with a SINGLE
+            // rounding.
+            let a = f32::from_bits(state.s[sn as usize]);
+            let b = f32::from_bits(state.s[sm as usize]);
+            let d = f32::from_bits(state.s[sd as usize]);
+            state.s[sd as usize] = a.mul_add(b, -d).to_bits();
             Ok(true)
         }
 
