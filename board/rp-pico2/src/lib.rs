@@ -130,14 +130,12 @@ impl BoardSystem for Pico2System {
     }
 
     fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
-        // Phase R-1 will provide a real `ArmV8MRegisters` here. Until
-        // then we return an empty stub so the Phase S-3 assertion DSL
-        // can run against `--board pico2` without panicking. Any
-        // `--assert 'r0 == 42'` against this board will fail with
-        // "unknown variable 'r0'", not a process abort.
-        Box::new(essiun_core::board::UnimplementedRegisters {
-            arch_name: "ARMv8-M (stub)",
-        })
+        // Phase UI-1: delegate to the SoC's real Cortex-M33 register
+        // snapshot (r0-r12 / sp / lr / pc / xpsr / primask / basepri /
+        // faultmask / control / s0-s31 / fpscr). RISC-V core 0 still
+        // returns an empty stub at the SoC layer; see
+        // [`Rp2350System::cpu_registers`].
+        self.system.cpu_registers()
     }
 
     fn read_memory(&self, addr: u64, width: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
@@ -188,6 +186,66 @@ mod tests {
     fn pico2_elf_not_yet() {
         let mut sys = Pico2System::new();
         assert!(sys.load_elf(&[]).is_err());
+    }
+
+    #[test]
+    fn pico2_cpu_registers_exposes_real_arm_schema() {
+        use essiun_core::board::{BoardSystem, RegValue};
+        let mut sys = Pico2System::new();
+        // Seed a few core/FPU registers so we can verify bit-exact pass-through.
+        if let essiun_rp2350::system::CpuCore::Arm(state) = &mut sys.system.core0 {
+            state.reg.r[0] = 0x1234_5678;
+            state.reg.sp_main = 0x2004_0000;
+            state.reg.pc = 0x2000_1000;
+            state.reg.primask = true;
+            state.reg.basepri = 0xC0;
+            state.reg.s[0] = 0x1234_5678;
+            state.reg.s[31] = 0xCAFE_BABE;
+            state.reg.fpscr = 0xDEAD_BEEF;
+        }
+
+        let regs = sys.cpu_registers();
+        // UI-1 requirement: arch_name is the real ARMv8-M file, not a stub,
+        // and is distinct from the RP2040 Cortex-M0+ "ARM".
+        assert_eq!(regs.arch_name(), "ARMv8-M");
+        assert_eq!(regs.get("r0"), Some(RegValue::U32(0x1234_5678)));
+        assert_eq!(regs.get("R0"), Some(RegValue::U32(0x1234_5678)));
+        assert_eq!(regs.get("sp"), Some(RegValue::U32(0x2004_0000)));
+        assert_eq!(regs.get("pc"), Some(RegValue::U32(0x2000_1000)));
+        assert!(regs.get("xpsr").is_some());
+        assert_eq!(regs.get("primask"), Some(RegValue::U32(1)));
+        assert_eq!(regs.get("basepri"), Some(RegValue::U32(0xC0)));
+        assert_eq!(regs.get("faultmask"), Some(RegValue::U32(0)));
+        assert_eq!(regs.get("control"), Some(RegValue::U32(0)));
+        assert_eq!(regs.get("s0"), Some(RegValue::U32(0x1234_5678)));
+        assert_eq!(regs.get("s31"), Some(RegValue::U32(0xCAFE_BABE)));
+        assert_eq!(regs.get("fpscr"), Some(RegValue::U32(0xDEAD_BEEF)));
+        assert_eq!(regs.get("not-a-reg"), None);
+
+        // Schema includes FPU regs.
+        let names: Vec<&'static str> = regs.iter_entries().iter().map(|e| e.name).collect();
+        assert!(names.contains(&"s0"));
+        assert!(names.contains(&"s31"));
+        assert!(names.contains(&"fpscr"));
+        assert!(names.contains(&"primask"));
+        // 13 GPRs + sp/lr/pc/xpsr + 4 masks + it_state + 32 FPU + fpscr = 55
+        assert_eq!(names.len(), 55);
+    }
+
+    #[test]
+    fn pico2_cpu_registers_riscv_core0_is_stub() {
+        use essiun_core::board::BoardSystem;
+        use essiun_rp2350::system::{Arch, ArchSel};
+        let sys = Pico2System::with_arch(ArchSel {
+            core0: Arch::RiscV,
+            core1: Arch::Arm,
+        });
+        let regs = sys.cpu_registers();
+        // RISC-V core 0 still falls back to the stub (UI-1 keeps RISC-V
+        // unimplemented; only ARM is wired through).
+        assert_eq!(regs.arch_name(), "RISC-V Hazard3 (stub)");
+        assert!(regs.get("r0").is_none());
+        assert!(regs.iter_entries().is_empty());
     }
 
     #[test]

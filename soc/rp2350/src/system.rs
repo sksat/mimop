@@ -1176,6 +1176,23 @@ impl Rp2350System {
             CpuCore::RiscV => "core0: RISC-V (not implemented)".to_string(),
         }
     }
+
+    /// CPU register snapshot (core 0) for CLI / debug / Web UI.
+    ///
+    /// Returns the ARM register file when core 0 is configured for Cortex-M33
+    /// (the only architecture currently implemented). RISC-V core 0 falls
+    /// back to [`essiun_core::board::UnimplementedRegisters`] — the
+    /// Phase S-3 assertion DSL can still run against a RISC-V board, just
+    /// without any matching variables. Not a hot path; called once per
+    /// snapshot fetch.
+    pub fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
+        match &self.core0 {
+            CpuCore::Arm(state) => Box::new(state.reg.clone()),
+            CpuCore::RiscV => Box::new(essiun_core::board::UnimplementedRegisters {
+                arch_name: "RISC-V Hazard3 (stub)",
+            }),
+        }
+    }
 }
 
 impl Default for Rp2350System {

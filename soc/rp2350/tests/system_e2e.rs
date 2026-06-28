@@ -440,6 +440,61 @@ fn boot_protocol_via_real_str_instructions() {
 }
 
 #[test]
+fn cpu_registers_returns_arm_snapshot_with_full_schema() {
+    use essiun_core::board::RegValue;
+    use essiun_rp2350::system::CpuCore;
+    let mut sys = Rp2350System::new();
+    if let CpuCore::Arm(state) = &mut sys.core0 {
+        state.reg.r[1] = 0x1111_1111;
+        state.reg.pc = 0x2000_0010;
+        state.reg.sp_main = 0x2004_0000;
+        state.reg.primask = true;
+        state.reg.basepri = 0x80;
+        state.reg.faultmask = true;
+        // Bit 3 (SFPA), bit 0 (nPRIV). Deliberately NOT setting SPSEL
+        // (bit 1) so sp() resolves to sp_main and the bit-exact check below
+        // stays meaningful.
+        state.reg.control = 0b1001;
+        state.reg.s[2] = 0x4040_4040;
+        state.reg.fpscr = 0x7FC0_0001;
+    }
+    let regs = sys.cpu_registers();
+    assert_eq!(regs.arch_name(), "ARMv8-M");
+    // Bit-exact pass-through (clone, not aliasing).
+    assert_eq!(regs.get("r1"), Some(RegValue::U32(0x1111_1111)));
+    assert_eq!(regs.get("R1"), Some(RegValue::U32(0x1111_1111)));
+    assert_eq!(regs.get("pc"), Some(RegValue::U32(0x2000_0010)));
+    assert_eq!(regs.get("sp"), Some(RegValue::U32(0x2004_0000)));
+    assert_eq!(regs.get("primask"), Some(RegValue::U32(1)));
+    assert_eq!(regs.get("basepri"), Some(RegValue::U32(0x80)));
+    assert_eq!(regs.get("faultmask"), Some(RegValue::U32(1)));
+    assert_eq!(regs.get("control"), Some(RegValue::U32(0b1001)));
+    assert_eq!(regs.get("s2"), Some(RegValue::U32(0x4040_4040)));
+    assert_eq!(regs.get("fpscr"), Some(RegValue::U32(0x7FC0_0001)));
+    assert_eq!(regs.pc_byte_addr(), 0x2000_0010);
+
+    // Mutating the SoC after taking the snapshot must not affect the
+    // returned dyn Registers (the helper clones).
+    if let CpuCore::Arm(state) = &mut sys.core0 {
+        state.reg.r[1] = 0xDEAD_BEEF;
+    }
+    assert_eq!(regs.get("r1"), Some(RegValue::U32(0x1111_1111)));
+}
+
+#[test]
+fn cpu_registers_riscv_core0_falls_back_to_stub() {
+    use essiun_rp2350::system::{Arch, ArchSel, Rp2350System};
+    let sys = Rp2350System::with_arch(ArchSel {
+        core0: Arch::RiscV,
+        core1: Arch::Arm,
+    });
+    let regs = sys.cpu_registers();
+    assert_eq!(regs.arch_name(), "RISC-V Hazard3 (stub)");
+    assert!(regs.iter_entries().is_empty());
+    assert!(regs.get("r0").is_none());
+}
+
+#[test]
 fn unmapped_access_halts_with_reason() {
     // No firmware loaded: PC=0 fetches from empty ROM (insn 0x0000 decodes
     // as MOVS r0, r0 — fine), so instead point the CPU at an unmapped

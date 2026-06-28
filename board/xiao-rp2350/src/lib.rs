@@ -109,12 +109,11 @@ impl BoardSystem for XiaoRp2350System {
     }
 
     fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
-        // See `rp-pico2` for rationale: empty stub so the Phase S-3
-        // assertion DSL can run against this board until Phase R-1
-        // lands real Cortex-M33 registers.
-        Box::new(essiun_core::board::UnimplementedRegisters {
-            arch_name: "ARMv8-M (stub)",
-        })
+        // Phase UI-1: delegate to the SoC's real Cortex-M33 register
+        // snapshot. Shares `Rp2350System` with rp-pico2 so the same
+        // r0-r12 / sp / lr / pc / xpsr / mask-regs / s0-s31 / fpscr
+        // schema is exposed here.
+        self.system.cpu_registers()
     }
 
     fn read_memory(&self, _addr: u64, _width: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
@@ -150,6 +149,24 @@ mod tests {
         let sys = XiaoRp2350System::new();
         let snap = sys.gpio_output_state();
         assert_eq!(snap.pin_count, 48);
+    }
+
+    #[test]
+    fn cpu_registers_exposes_real_arm_schema() {
+        use essiun_core::board::{BoardSystem, RegValue};
+        let mut sys = XiaoRp2350System::new();
+        if let essiun_rp2350::system::CpuCore::Arm(state) = &mut sys.system.core0 {
+            state.reg.r[3] = 0xAABB_CCDD;
+            state.reg.s[5] = 0x1234_5678;
+            state.reg.fpscr = 0xFEED_FACE;
+            state.reg.faultmask = true;
+        }
+        let regs = sys.cpu_registers();
+        assert_eq!(regs.arch_name(), "ARMv8-M");
+        assert_eq!(regs.get("r3"), Some(RegValue::U32(0xAABB_CCDD)));
+        assert_eq!(regs.get("s5"), Some(RegValue::U32(0x1234_5678)));
+        assert_eq!(regs.get("fpscr"), Some(RegValue::U32(0xFEED_FACE)));
+        assert_eq!(regs.get("faultmask"), Some(RegValue::U32(1)));
     }
 
     #[test]

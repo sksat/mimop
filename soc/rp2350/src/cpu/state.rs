@@ -190,7 +190,7 @@ impl Registers {
     ///   [24]    T (always 1 in Thumb)
     ///   [19:16] GE[3:0]
     ///   [15:10] ITSTATE[7:2]
-    ///   [8:0]   exception number (not tracked in R-1)
+    ///   [8:0]   exception number (IPSR — packed in from `self.exception_number`)
     pub fn xpsr(&self) -> u32 {
         let mut v = self.apsr.to_xpsr_bits();
         v |= 1 << 24; // T bit always set
@@ -221,6 +221,14 @@ const REG_NAMES: [&str; 13] = [
     "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12",
 ];
 
+/// Names for S0..S31. Defined as a runtime constant so `iter_entries()` can
+/// hand out the same `&'static str` table without per-call formatting.
+const FPU_REG_NAMES: [&str; 32] = [
+    "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "s12", "s13", "s14",
+    "s15", "s16", "s17", "s18", "s19", "s20", "s21", "s22", "s23", "s24", "s25", "s26", "s27",
+    "s28", "s29", "s30", "s31",
+];
+
 impl essiun_core::board::Registers for Registers {
     fn get(&self, name: &str) -> Option<essiun_core::board::RegValue> {
         use essiun_core::board::RegValue;
@@ -230,7 +238,22 @@ impl essiun_core::board::Registers for Registers {
             "lr" | "r14" => Some(RegValue::U32(self.lr)),
             "pc" | "r15" => Some(RegValue::U32(self.pc)),
             "xpsr" => Some(RegValue::U32(self.xpsr())),
+            "primask" => Some(RegValue::U32(u32::from(self.primask))),
+            "basepri" => Some(RegValue::U32(u32::from(self.basepri))),
+            "faultmask" => Some(RegValue::U32(u32::from(self.faultmask))),
+            "control" => Some(RegValue::U32(u32::from(self.control))),
+            "it_state" | "itstate" => Some(RegValue::U32(u32::from(self.it_state))),
+            "fpscr" => Some(RegValue::U32(self.fpscr)),
             _ => {
+                // S0..S31 (FPv5-SP single-precision registers).
+                if let Some(idx_str) = name.strip_prefix('s') {
+                    let idx = idx_str.parse::<usize>().ok()?;
+                    if idx < 32 {
+                        return Some(RegValue::U32(self.s[idx]));
+                    }
+                    return None;
+                }
+                // R0..R12.
                 let idx = name.strip_prefix('r')?.parse::<usize>().ok()?;
                 if idx < 13 {
                     Some(RegValue::U32(self.r[idx]))
@@ -243,7 +266,8 @@ impl essiun_core::board::Registers for Registers {
 
     fn iter_entries(&self) -> Vec<essiun_core::board::RegEntry> {
         use essiun_core::board::{RegEntry, RegValue};
-        let mut entries = Vec::with_capacity(17);
+        // 13 GPRs + sp/lr/pc/xpsr + primask/basepri/faultmask/control/it_state + 32 FPU + fpscr = 55
+        let mut entries = Vec::with_capacity(55);
         for (i, name) in REG_NAMES.iter().enumerate() {
             entries.push(RegEntry {
                 name,
@@ -266,11 +290,44 @@ impl essiun_core::board::Registers for Registers {
             name: "xpsr",
             value: RegValue::U32(self.xpsr()),
         });
+        entries.push(RegEntry {
+            name: "primask",
+            value: RegValue::U32(u32::from(self.primask)),
+        });
+        entries.push(RegEntry {
+            name: "basepri",
+            value: RegValue::U32(u32::from(self.basepri)),
+        });
+        entries.push(RegEntry {
+            name: "faultmask",
+            value: RegValue::U32(u32::from(self.faultmask)),
+        });
+        entries.push(RegEntry {
+            name: "control",
+            value: RegValue::U32(u32::from(self.control)),
+        });
+        entries.push(RegEntry {
+            name: "it_state",
+            value: RegValue::U32(u32::from(self.it_state)),
+        });
+        for (i, name) in FPU_REG_NAMES.iter().enumerate() {
+            entries.push(RegEntry {
+                name,
+                value: RegValue::U32(self.s[i]),
+            });
+        }
+        entries.push(RegEntry {
+            name: "fpscr",
+            value: RegValue::U32(self.fpscr),
+        });
         entries
     }
 
     fn arch_name(&self) -> &'static str {
-        "ARM"
+        // Distinct from the RP2040 Cortex-M0+ ("ARM") so consumers (Web UI,
+        // CLI assertion DSL, snapshot diagnostics) can tell a Cortex-M33 +
+        // FPv5-SP snapshot apart from a Cortex-M0+ one by string alone.
+        "ARMv8-M"
     }
 
     fn pc_byte_addr(&self) -> u32 {
@@ -477,6 +534,186 @@ mod tests {
         assert_eq!(s.reg.s[1], 0x8000_0000);
         assert_eq!(s.reg.s[31], 0xDEAD_BEEF);
         assert_eq!(s.reg.fpscr, 1 << 31);
+    }
+
+    #[test]
+    fn registers_trait_get_gprs_case_insensitive() {
+        use essiun_core::board::{RegValue, Registers as _};
+        let mut s = CpuState::default();
+        s.reg.r[0] = 0x1111_2222;
+        s.reg.r[7] = 0xAABB_CCDD;
+        s.reg.r[12] = 0xDEAD_BEEF;
+        s.reg.sp_main = 0x2004_0000;
+        s.reg.lr = 0x0000_BEEF;
+        s.reg.pc = 0x2000_1234;
+
+        // Lower-case and upper-case both resolve.
+        assert_eq!(s.reg.get("r0"), Some(RegValue::U32(0x1111_2222)));
+        assert_eq!(s.reg.get("R0"), Some(RegValue::U32(0x1111_2222)));
+        assert_eq!(s.reg.get("r7"), Some(RegValue::U32(0xAABB_CCDD)));
+        assert_eq!(s.reg.get("R12"), Some(RegValue::U32(0xDEAD_BEEF)));
+        assert_eq!(s.reg.get("sp"), Some(RegValue::U32(0x2004_0000)));
+        assert_eq!(s.reg.get("SP"), Some(RegValue::U32(0x2004_0000)));
+        assert_eq!(s.reg.get("r13"), Some(RegValue::U32(0x2004_0000)));
+        assert_eq!(s.reg.get("lr"), Some(RegValue::U32(0x0000_BEEF)));
+        assert_eq!(s.reg.get("pc"), Some(RegValue::U32(0x2000_1234)));
+        assert_eq!(s.reg.get("xpsr"), Some(RegValue::U32(s.reg.xpsr())));
+        assert_eq!(s.reg.get("XPSR"), Some(RegValue::U32(s.reg.xpsr())));
+
+        // Unknown register is None.
+        assert_eq!(s.reg.get("nope"), None);
+        assert_eq!(s.reg.get("r13_no"), None);
+        assert_eq!(s.reg.get("r99"), None);
+    }
+
+    #[test]
+    fn registers_trait_get_masks_and_control() {
+        use essiun_core::board::{RegValue, Registers as _};
+        let mut s = CpuState::default();
+        s.reg.primask = true;
+        s.reg.basepri = 0xF0;
+        s.reg.faultmask = true;
+        s.reg.control = 0b1011;
+        s.reg.it_state = 0xCA; // Arbitrary ITSTATE byte.
+
+        assert_eq!(s.reg.get("primask"), Some(RegValue::U32(1)));
+        assert_eq!(s.reg.get("PRIMASK"), Some(RegValue::U32(1)));
+        assert_eq!(s.reg.get("basepri"), Some(RegValue::U32(0xF0)));
+        assert_eq!(s.reg.get("BasePri"), Some(RegValue::U32(0xF0)));
+        assert_eq!(s.reg.get("faultmask"), Some(RegValue::U32(1)));
+        assert_eq!(s.reg.get("control"), Some(RegValue::U32(0b1011)));
+        // it_state has both snake_case and concatenated spellings.
+        assert_eq!(s.reg.get("it_state"), Some(RegValue::U32(0xCA)));
+        assert_eq!(s.reg.get("itstate"), Some(RegValue::U32(0xCA)));
+        assert_eq!(s.reg.get("IT_STATE"), Some(RegValue::U32(0xCA)));
+
+        // Defaults are zero, not "absent".
+        let z = CpuState::default();
+        assert_eq!(z.reg.get("primask"), Some(RegValue::U32(0)));
+        assert_eq!(z.reg.get("faultmask"), Some(RegValue::U32(0)));
+        assert_eq!(z.reg.get("basepri"), Some(RegValue::U32(0)));
+        assert_eq!(z.reg.get("control"), Some(RegValue::U32(0)));
+        assert_eq!(z.reg.get("it_state"), Some(RegValue::U32(0)));
+    }
+
+    #[test]
+    fn registers_trait_get_fpu_bit_exact() {
+        use essiun_core::board::{RegValue, Registers as _};
+        let mut s = CpuState::default();
+        // Bit-exact storage — NaN payload, -0.0 preserved.
+        s.reg.s[0] = 0x1234_5678;
+        s.reg.s[1] = 0x7FC0_0001; // qNaN with payload
+        s.reg.s[16] = 0x8000_0000; // -0.0
+        s.reg.s[31] = 0xCAFE_BABE;
+        s.reg.fpscr = 0x1234_5678;
+
+        assert_eq!(s.reg.get("s0"), Some(RegValue::U32(0x1234_5678)));
+        assert_eq!(s.reg.get("S0"), Some(RegValue::U32(0x1234_5678)));
+        assert_eq!(s.reg.get("s1"), Some(RegValue::U32(0x7FC0_0001)));
+        assert_eq!(s.reg.get("s16"), Some(RegValue::U32(0x8000_0000)));
+        assert_eq!(s.reg.get("s31"), Some(RegValue::U32(0xCAFE_BABE)));
+        assert_eq!(s.reg.get("S31"), Some(RegValue::U32(0xCAFE_BABE)));
+        assert_eq!(s.reg.get("fpscr"), Some(RegValue::U32(0x1234_5678)));
+        assert_eq!(s.reg.get("FPSCR"), Some(RegValue::U32(0x1234_5678)));
+
+        // Out of range and non-numeric suffix.
+        assert_eq!(s.reg.get("s32"), None);
+        assert_eq!(s.reg.get("sX"), None);
+    }
+
+    #[test]
+    fn registers_trait_iter_entries_schema_pinned() {
+        use essiun_core::board::Registers as _;
+        let s = CpuState::default();
+        let names: Vec<&'static str> = s.reg.iter_entries().iter().map(|e| e.name).collect();
+        // Fixed schema for future drift detection. Order matters: web UI /
+        // CLI consumers may rely on it.
+        let expected = [
+            "r0",
+            "r1",
+            "r2",
+            "r3",
+            "r4",
+            "r5",
+            "r6",
+            "r7",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "r12",
+            "sp",
+            "lr",
+            "pc",
+            "xpsr",
+            "primask",
+            "basepri",
+            "faultmask",
+            "control",
+            "it_state",
+            "s0",
+            "s1",
+            "s2",
+            "s3",
+            "s4",
+            "s5",
+            "s6",
+            "s7",
+            "s8",
+            "s9",
+            "s10",
+            "s11",
+            "s12",
+            "s13",
+            "s14",
+            "s15",
+            "s16",
+            "s17",
+            "s18",
+            "s19",
+            "s20",
+            "s21",
+            "s22",
+            "s23",
+            "s24",
+            "s25",
+            "s26",
+            "s27",
+            "s28",
+            "s29",
+            "s30",
+            "s31",
+            "fpscr",
+        ];
+        assert_eq!(names, expected);
+    }
+
+    #[test]
+    fn registers_trait_iter_entries_values_match_get() {
+        use essiun_core::board::Registers as _;
+        let mut s = CpuState::default();
+        s.reg.r[5] = 0x55_5555;
+        s.reg.lr = 0xAA_AAAA;
+        s.reg.pc = 0xBB_BBBB;
+        s.reg.primask = true;
+        s.reg.basepri = 0x40;
+        s.reg.s[3] = 0xDEAD_BEEF;
+        s.reg.fpscr = 0xFEED_FACE;
+
+        for entry in s.reg.iter_entries() {
+            let got = s
+                .reg
+                .get(entry.name)
+                .expect("schema entry should be gettable");
+            assert_eq!(got, entry.value, "mismatch on {}", entry.name);
+        }
+    }
+
+    #[test]
+    fn registers_trait_arch_name_is_arm() {
+        use essiun_core::board::Registers as _;
+        let s = CpuState::default();
+        assert_eq!(s.reg.arch_name(), "ARMv8-M");
     }
 
     #[test]
