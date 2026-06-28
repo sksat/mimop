@@ -38,15 +38,17 @@ const DBG_PADOE: u32 = 0x040;
 const DBG_CFGINFO: u32 = 0x044;
 const INSTR_MEM_BASE: u32 = 0x048;
 const INSTR_MEM_END: u32 = 0x0C4; // 0x048 + 31*4 = 0x0C4 (inclusive)
-const SM0_BASE: u32 = 0x0C8;
-const SM_STRIDE: u32 = 0x18; // 6 registers * 4 bytes
+// SM register offsets are `pub(crate)` so PioBlock::sm_snapshot in block.rs
+// can use the single source of truth (avoids divergence-on-relocate bugs).
+pub(crate) const SM0_BASE: u32 = 0x0C8;
+pub(crate) const SM_STRIDE: u32 = 0x18; // 6 registers * 4 bytes
 // Per-SM register offsets within the SM block
-const SM_CLKDIV: u32 = 0x00;
-const SM_EXECCTRL: u32 = 0x04;
-const SM_SHIFTCTRL: u32 = 0x08;
+pub(crate) const SM_CLKDIV: u32 = 0x00;
+pub(crate) const SM_EXECCTRL: u32 = 0x04;
+pub(crate) const SM_SHIFTCTRL: u32 = 0x08;
 const SM_ADDR: u32 = 0x0C;
 const SM_INSTR: u32 = 0x10;
-const SM_PINCTRL: u32 = 0x14;
+pub(crate) const SM_PINCTRL: u32 = 0x14;
 // Interrupt registers — offsets are SoC-specific (RP2040 vs RP2350)
 // and resolved through `PioBlock::regmap` rather than as `const`s.
 

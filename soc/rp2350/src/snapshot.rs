@@ -19,7 +19,9 @@
 //! incrementally without breaking call sites.
 
 use essiun_core::time::Tick;
+use essiun_rp_common::dma::DmaChannelSnapshot;
 use essiun_rp_common::gpio::GpioState;
+use essiun_rp_common::pio::block::{PioBlock, PioSmSnapshot};
 
 use crate::cpu::state::{Apsr, CpuState, ExecMode, Registers};
 use crate::system::{CpuCore, Rp2350System};
@@ -169,11 +171,110 @@ impl CoreSnapshot {
     }
 }
 
+/// Compact, read-only DMA controller snapshot for RP2350 (16 channels).
+///
+/// UI-2 captures the per-channel state plus the four IRQ masked-status
+/// registers (INTS0/1/2/3) and the raw INTR vector so a recorder can
+/// diff a tick-by-tick view of DMA activity. Bulky DMA TIMER0..3 / SNIFF
+/// registers are intentionally excluded — they live behind dedicated
+/// MMIO reads when needed and rarely change per tick.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DmaSnapshot {
+    /// Per-channel state (channel 0..16).
+    pub channels: [DmaChannelSnapshot; 16],
+    /// Raw INTR (W1C, per-channel completion flags).
+    pub intr: u32,
+    /// Masked status for IRQ 0..3 (`[INTS0, INTS1, INTS2, INTS3]`).
+    pub ints: [u32; 4],
+}
+
+/// Per-PIO-block snapshot used inside [`PioSnapshot`].
+///
+/// CTRL/FSTAT/FLEVEL/INTR/IRQ0_INTS/IRQ1_INTS are read through the
+/// public `PioBlock::read_reg` so the encoding matches the MMIO view
+/// firmware would see. `gpio_out` / `gpio_oe` are the **PIO-only**
+/// pre-FUNCSEL outputs (distinct from `Snapshot::gpio` which is the
+/// resolved post-mux view).
+///
+/// Deliberately omitted from this compact view (read directly via
+/// `PioBlock::read_reg` when needed): the RP2350-only `GPIOBASE` (0x168)
+/// and `RXFx_PUTGETy` mailbox (0x128..0x164), and `INSTR_MEM` (32 × u16
+/// per block — see `PioSnapshot` for the latter's rationale). These are
+/// rare-touch state whose per-tick cost in `SnapshotRecorder` would dwarf
+/// the rest of the snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PioBlockSnapshot {
+    /// `CTRL` register (SM_ENABLE bits + restart bits seen as 0 on read).
+    pub ctrl: u32,
+    /// `FSTAT` register (TX/RX full/empty flags per SM).
+    pub fstat: u32,
+    /// `FLEVEL` register (TX/RX levels per SM packed nibble).
+    pub flevel: u32,
+    /// `INTR` raw interrupt status (8 IRQ flags + SM IRQ bits).
+    pub intr: u32,
+    /// `IRQ0_INTS` masked status (INTR & INTE0 | INTF0).
+    pub ints0: u32,
+    /// `IRQ1_INTS` masked status.
+    pub ints1: u32,
+    /// Per-SM snapshots (SM0..SM3).
+    pub sms: [PioSmSnapshot; 4],
+    /// Pre-FUNCSEL GPIO output values driven by this block.
+    pub gpio_out: u32,
+    /// Pre-FUNCSEL GPIO output enables driven by this block.
+    pub gpio_oe: u32,
+}
+
+impl PioBlockSnapshot {
+    fn capture(block: &PioBlock) -> Self {
+        let map = block.regmap;
+        Self {
+            // CTRL/FSTAT/FLEVEL live at fixed offsets shared by RP2040/RP2350.
+            ctrl: block.read_reg(0x000),
+            fstat: block.read_reg(0x004),
+            flevel: block.read_reg(0x00C),
+            // INTR family offsets shift on RP2350; consult the regmap.
+            intr: block.read_reg(map.intr),
+            ints0: block.read_reg(map.irq0_ints),
+            ints1: block.read_reg(map.irq1_ints),
+            sms: [
+                block.sm_snapshot(0),
+                block.sm_snapshot(1),
+                block.sm_snapshot(2),
+                block.sm_snapshot(3),
+            ],
+            gpio_out: block.gpio_out(),
+            gpio_oe: block.gpio_oe(),
+        }
+    }
+}
+
+/// Compact PIO snapshot for the three RP2350 PIO blocks (PIO0/1/2).
+///
+/// `instr_mem` (32×u16 per block) is **not** captured here to keep the
+/// per-tick Snapshot size bounded; firmware that needs the program can
+/// read it on demand via the regular MMIO path or a future UI-3+ probe.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PioSnapshot {
+    pub blocks: [PioBlockSnapshot; 3],
+}
+
+impl PioSnapshot {
+    fn capture(sys: &Rp2350System) -> Self {
+        Self {
+            blocks: [
+                PioBlockSnapshot::capture(&sys.pio0),
+                PioBlockSnapshot::capture(&sys.pio1),
+                PioBlockSnapshot::capture(&sys.pio2),
+            ],
+        }
+    }
+}
+
 /// System-level snapshot for the RP2350.
 ///
-/// Captures both core slots, resolved GPIO, halt status, and optional
-/// memory probes. NVIC / TIMER / DMA state will be added as those
-/// peripherals come online in later R-steps.
+/// Captures both core slots, resolved GPIO, halt status, optional
+/// memory probes, and compact DMA + PIO peripheral state. NVIC / TIMER
+/// state remains future work for later R-steps.
 #[derive(Debug, Clone)]
 pub struct Snapshot {
     pub label: String,
@@ -187,6 +288,11 @@ pub struct Snapshot {
     /// `None` means the address was unreadable through the bus (e.g.,
     /// outside SRAM / ROM / XIP).
     pub probes: Vec<(u32, Option<u32>)>,
+    /// DMA controller state (16 channels + IRQ vectors). See
+    /// [`DmaSnapshot`] for what is included.
+    pub dma: DmaSnapshot,
+    /// PIO0/1/2 block + per-SM state. See [`PioSnapshot`] for scope.
+    pub pio: PioSnapshot,
 }
 
 impl Snapshot {
@@ -198,6 +304,22 @@ impl Snapshot {
     /// CPU snapshot of core1 if it is ARM, otherwise `None`.
     pub fn cpu1(&self) -> Option<&CpuSnapshot> {
         self.core1.as_arm()
+    }
+}
+
+/// Capture the DMA controller state into a [`DmaSnapshot`].
+///
+/// Free function rather than `impl DmaSnapshot::capture` because it needs
+/// the const-generic `DmaControllerN<16>` channel count baked into the
+/// `[DmaChannelSnapshot; 16]` array literal, which is awkward to express
+/// generically.
+fn capture_dma(sys: &Rp2350System) -> DmaSnapshot {
+    let dma = &sys.dma;
+    let channels = std::array::from_fn(|i| dma.channel_snapshot(i));
+    DmaSnapshot {
+        channels,
+        intr: dma.intr_raw(),
+        ints: [dma.ints0(), dma.ints1(), dma.ints2(), dma.ints3()],
     }
 }
 
@@ -242,6 +364,8 @@ impl SnapshotRecorder {
             halted: sys.is_halted(),
             halt_reason: sys.halt_reason().map(|s| s.to_string()),
             probes,
+            dma: capture_dma(sys),
+            pio: PioSnapshot::capture(sys),
         });
     }
 
@@ -693,5 +817,244 @@ mod tests {
         snaps.capture_with_probes(&sys, "p", &[0x4000_0000]);
         let out = snaps.dump();
         assert!(out.contains("<unreadable>"));
+    }
+
+    // ---- DMA snapshot ----
+
+    #[test]
+    fn dma_snapshot_defaults_to_zero() {
+        let sys = Rp2350System::new();
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "idle");
+
+        let dma = &snaps[0].dma;
+        // All 16 channels visible (RP2350 channel count).
+        assert_eq!(dma.channels.len(), 16);
+        for (idx, ch) in dma.channels.iter().enumerate() {
+            assert_eq!(*ch, DmaChannelSnapshot::default(), "ch{idx} at reset");
+        }
+        assert_eq!(dma.intr, 0);
+        assert_eq!(dma.ints, [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn dma_snapshot_captures_channel_addr_writes() {
+        use essiun_rp_common::write_kind::WriteKind;
+
+        let mut sys = Rp2350System::new();
+        // Channel 0: program READ_ADDR/WRITE_ADDR/TRANS_COUNT via the
+        // controller's MMIO interface directly. This stays decoupled from
+        // SystemBus routing — the snapshot accessor itself is the unit
+        // under test, not the bus wiring (already covered elsewhere).
+        let ch0_read_addr = 0x00;
+        let ch0_write_addr = 0x04;
+        let ch0_trans_count = 0x08;
+        sys.dma
+            .write_reg(ch0_read_addr, 0x2000_0100, WriteKind::Normal);
+        sys.dma
+            .write_reg(ch0_write_addr, 0x2000_0200, WriteKind::Normal);
+        sys.dma.write_reg(ch0_trans_count, 42, WriteKind::Normal);
+        // Channel 12 (RP2350-only) gets a distinct WRITE_ADDR so a stride
+        // bug would surface in the snapshot.
+        sys.dma
+            .write_reg(12 * 0x40 + ch0_write_addr, 0xDEAD_BEEF, WriteKind::Normal);
+
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "programmed");
+
+        let ch0 = snaps[0].dma.channels[0];
+        assert_eq!(ch0.read_addr, 0x2000_0100);
+        assert_eq!(ch0.write_addr, 0x2000_0200);
+        assert_eq!(ch0.trans_count, 42, "reload value visible while idle");
+        assert!(!ch0.busy);
+        assert!(!ch0.en);
+        assert_eq!(ch0.remaining, 0);
+
+        let ch12 = snaps[0].dma.channels[12];
+        assert_eq!(
+            ch12.write_addr, 0xDEAD_BEEF,
+            "RP2350-only channel 12 reachable via snapshot"
+        );
+    }
+
+    #[test]
+    fn dma_snapshot_captures_busy_after_trigger() {
+        use essiun_rp_common::write_kind::WriteKind;
+
+        let mut sys = Rp2350System::new();
+        // Program ch0 then trigger via CTRL_TRIG. TREQ_SEL=0x3F (unpaced),
+        // EN=1, no increments, no IRQ_QUIET — single byte transfer.
+        let ctrl_trig = 0x0C;
+        sys.dma.write_reg(0x00, 0x2000_0100, WriteKind::Normal);
+        sys.dma.write_reg(0x04, 0x2000_0200, WriteKind::Normal);
+        sys.dma.write_reg(0x08, 4, WriteKind::Normal);
+        let ctrl = 1 | (0x3F << 15); // EN | TREQ_UNPACED
+        sys.dma.write_reg(ctrl_trig, ctrl, WriteKind::Normal);
+
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "running");
+
+        let ch0 = snaps[0].dma.channels[0];
+        assert!(ch0.busy, "BUSY visible after CTRL_TRIG");
+        assert!(ch0.en);
+        assert_eq!(ch0.remaining, 4, "live remaining counter");
+        assert_eq!(
+            ch0.trans_count, 4,
+            "trans_count snapshots remaining while busy"
+        );
+        assert_ne!(ch0.ctrl & 1, 0, "EN bit reflected in raw ctrl");
+    }
+
+    #[test]
+    fn dma_snapshot_captures_intr_and_ints() {
+        use essiun_rp_common::write_kind::WriteKind;
+
+        let mut sys = Rp2350System::new();
+        // Single-step a channel to completion so INTR sets bit 0.
+        sys.dma.write_reg(0x00, 0x2000_0100, WriteKind::Normal);
+        sys.dma.write_reg(0x04, 0x2000_0200, WriteKind::Normal);
+        sys.dma.write_reg(0x08, 1, WriteKind::Normal);
+        sys.dma.write_reg(0x0C, 1 | (0x3F << 15), WriteKind::Normal);
+        let _ = sys.dma.step(0);
+
+        // Enable IRQ0 on ch0, IRQ3 on ch12.
+        sys.dma.write_reg(0x404, 0x0001, WriteKind::Normal); // INTE0
+        sys.dma.write_reg(0x434, 0x1000, WriteKind::Normal); // INTE3
+        sys.dma.write_reg(0x438, 0x1000, WriteKind::Normal); // INTF3 force ch12
+
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "irq");
+
+        let dma = &snaps[0].dma;
+        assert_eq!(dma.intr & 1, 1, "ch0 completion bit visible in INTR");
+        assert_eq!(dma.ints[0], 0x0001, "INTS0 = INTR & INTE0 (ch0)");
+        assert_eq!(
+            dma.ints[3], 0x1000,
+            "INTS3 = (INTR | INTF3) & INTE3 (ch12 forced)"
+        );
+        // ch0 finished → no longer busy.
+        assert!(!dma.channels[0].busy);
+    }
+
+    // ---- PIO snapshot ----
+
+    #[test]
+    fn pio_snapshot_defaults_to_zero() {
+        let sys = Rp2350System::new();
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "idle");
+
+        let pio = &snaps[0].pio;
+        for (block_idx, block) in pio.blocks.iter().enumerate() {
+            assert_eq!(block.ctrl, 0, "PIO{block_idx} CTRL at reset");
+            // INTR reset value: TXNFULL bits[7:4] are 1 for all four empty
+            // TX FIFOs (0xF0). SM IRQ bits and RXNEMPTY bits are 0.
+            assert_eq!(block.intr, 0xF0, "PIO{block_idx} INTR reset");
+            // INTE0 / INTE1 are zero at reset → masked status is 0.
+            assert_eq!(block.ints0, 0);
+            assert_eq!(block.ints1, 0);
+            assert_eq!(block.gpio_out, 0);
+            assert_eq!(block.gpio_oe, 0);
+            for (sm_idx, sm) in block.sms.iter().enumerate() {
+                assert!(!sm.enabled, "PIO{block_idx} SM{sm_idx} disabled at reset");
+                assert_eq!(sm.pc, 0);
+                assert_eq!(sm.tx_level, 0);
+                assert_eq!(sm.rx_level, 0);
+                // RP2350 PIO reset CLKDIV is 1.0 (int=1, frac=0):
+                // raw register = 1<<16.
+                assert_eq!(sm.clkdiv, 1 << 16);
+            }
+        }
+    }
+
+    #[test]
+    fn pio_snapshot_captures_sm_enable_and_pc() {
+        use essiun_core::time::Tick;
+        use essiun_rp_common::write_kind::WriteKind;
+
+        let mut sys = Rp2350System::new();
+        // Move SM0's PC to a known value via wrap_bottom (forces PC=4 on
+        // restart). Simpler: write directly into the SmState via the pub
+        // field, which is the public surface we already rely on elsewhere.
+        sys.pio0.sm[0].pc = 7;
+        sys.pio0.sm[2].pc = 19;
+        // Enable PIO0 SM0 + SM2 via CTRL.
+        sys.pio0.set_ctrl(0b0101, Tick(0));
+        // Push a couple of TX entries on SM1 so tx_level shows non-zero.
+        sys.pio0.fifo[1].tx_push(0xAA);
+        sys.pio0.fifo[1].tx_push(0xBB);
+        // Touch PIO1 / PIO2 too so all three blocks are exercised.
+        sys.pio1.set_ctrl(0b0010, Tick(0));
+        sys.pio2
+            .write_reg(0x000, 0b1000, WriteKind::Normal, Tick(0));
+
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "live");
+
+        let blk0 = &snaps[0].pio.blocks[0];
+        assert!(blk0.sms[0].enabled);
+        assert!(!blk0.sms[1].enabled);
+        assert!(blk0.sms[2].enabled);
+        assert_eq!(blk0.sms[0].pc, 7);
+        assert_eq!(blk0.sms[2].pc, 19);
+        assert_eq!(blk0.sms[1].tx_level, 2, "SM1 TX FIFO holds two words");
+        assert_eq!(blk0.ctrl & 0xF, 0b0101);
+
+        // PIO1 SM1 enabled.
+        assert!(snaps[0].pio.blocks[1].sms[1].enabled);
+        // PIO2 SM3 enabled via write_reg path.
+        assert!(snaps[0].pio.blocks[2].sms[3].enabled);
+    }
+
+    #[test]
+    fn pio_snapshot_clkdiv_round_trip() {
+        use essiun_core::time::Tick;
+        use essiun_rp_common::write_kind::WriteKind;
+
+        let mut sys = Rp2350System::new();
+        // SM0_CLKDIV at offset 0xC8: int=125, frac=0x40.
+        let clkdiv = (125u32 << 16) | (0x40 << 8);
+        sys.pio0
+            .write_reg(0x0C8, clkdiv, WriteKind::Normal, Tick(0));
+
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "clkdiv");
+
+        let sm0 = snaps[0].pio.blocks[0].sms[0];
+        assert_eq!(sm0.clkdiv, clkdiv);
+    }
+
+    // ---- Time-series & equality ----
+
+    #[test]
+    fn dma_pio_snapshots_advance_over_time() {
+        use essiun_rp_common::write_kind::WriteKind;
+
+        let mut sys = Rp2350System::new();
+        // Program ch0 with 3 unpaced word transfers, then step DMA twice
+        // between captures so `remaining` decreases monotonically.
+        sys.dma.write_reg(0x00, 0x2000_0100, WriteKind::Normal);
+        sys.dma.write_reg(0x04, 0x2000_0200, WriteKind::Normal);
+        sys.dma.write_reg(0x08, 3, WriteKind::Normal);
+        sys.dma.write_reg(0x0C, 1 | (0x3F << 15), WriteKind::Normal);
+
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "t0");
+
+        let _ = sys.dma.step(0);
+        snaps.capture(&sys, "t1");
+
+        let _ = sys.dma.step(0);
+        snaps.capture(&sys, "t2");
+
+        let r0 = snaps[0].dma.channels[0].remaining;
+        let r1 = snaps[1].dma.channels[0].remaining;
+        let r2 = snaps[2].dma.channels[0].remaining;
+        assert_eq!((r0, r1, r2), (3, 2, 1));
+
+        // Snapshot equality: each tick's DMA differs because remaining
+        // moved. PIO sub-snapshot stays identical (no PIO activity).
+        assert_ne!(snaps[0].dma, snaps[1].dma);
+        assert_eq!(snaps[0].pio, snaps[1].pio);
     }
 }

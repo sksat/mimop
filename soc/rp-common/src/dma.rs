@@ -440,6 +440,40 @@ impl<const N: usize> DmaControllerN<N> {
         (self.intr | self.intf3) & self.inte3
     }
 
+    /// Raw INTR (W1C, per-channel "completed" flags). Useful for snapshot
+    /// recorders that want the raw status without the INTE/INTF mask. Masked
+    /// to the architecturally-visible low 16 bits so the snapshot value
+    /// matches what firmware reads at the MMIO offset (`read_reg(INTR)`),
+    /// rather than internal book-keeping bits beyond ch15.
+    #[inline]
+    pub fn intr_raw(&self) -> u32 {
+        self.intr & 0xFFFF
+    }
+
+    /// Read-only point-in-time snapshot of a single DMA channel.
+    ///
+    /// Built for debug / test code (e.g. RP2350 `SnapshotRecorder` in UI-2)
+    /// that needs the live channel state without making the underlying
+    /// [`DmaChannel`] fields `pub`. The returned struct is `Copy + Eq` so
+    /// callers can diff snapshots cheaply.
+    ///
+    /// Panics if `idx >= N` (mirrors `[T; N]` indexing).
+    pub fn channel_snapshot(&self, idx: usize) -> DmaChannelSnapshot {
+        let ch = &self.channels[idx];
+        DmaChannelSnapshot {
+            read_addr: ch.read_addr,
+            write_addr: ch.write_addr,
+            // TRANS_COUNT semantic: while busy, the live counter is the
+            // "remaining transfers" view (matches `read_trans_count()`);
+            // otherwise it is the reload value last written by firmware.
+            trans_count: ch.read_trans_count(),
+            ctrl: ch.read_ctrl(),
+            busy: ch.busy,
+            en: ch.enabled(),
+            remaining: ch.remaining,
+        }
+    }
+
     // -----------------------------------------------------------------------
     // Register interface (MMIO)
     // -----------------------------------------------------------------------
@@ -690,6 +724,35 @@ pub struct DmaTransfer {
     pub data_size: u32,
     pub incr_read: bool,
     pub incr_write: bool,
+}
+
+/// Compact, read-only snapshot of one DMA channel.
+///
+/// Returned by [`DmaControllerN::channel_snapshot`]. Designed for the
+/// system-level `SnapshotRecorder` (debug / replay) so the recorder does
+/// not need access to the private [`DmaChannel`] fields. Mirrors what a
+/// developer would see in a single peripheral inspector row.
+///
+/// Compact-by-design: only fields that change during normal DMA operation
+/// are included. Chain target, ring, sniff and other Phase-C-out-of-scope
+/// fields stay encoded in `ctrl` rather than exploded into structs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DmaChannelSnapshot {
+    /// Live `READ_ADDR` pointer (advances during transfer if `INCR_READ`).
+    pub read_addr: u32,
+    /// Live `WRITE_ADDR` pointer (advances during transfer if `INCR_WRITE`).
+    pub write_addr: u32,
+    /// `TRANS_COUNT` value as the firmware would read it: while `busy`
+    /// this is the remaining count, otherwise the last reload value.
+    pub trans_count: u32,
+    /// `CTRL_TRIG` value (with BUSY bit reflected; W1C/RO bits visible).
+    pub ctrl: u32,
+    /// True while a transfer is in progress (also paused with `EN=0`).
+    pub busy: bool,
+    /// Convenience cache of `CTRL.EN`.
+    pub en: bool,
+    /// Remaining transfer count (independent of busy — 0 when idle).
+    pub remaining: u32,
 }
 
 // ---------------------------------------------------------------------------

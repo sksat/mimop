@@ -298,6 +298,37 @@ impl PioBlock {
         self.ctrl
     }
 
+    /// Compact, read-only snapshot of one state machine.
+    ///
+    /// Captures the register-visible view of `SMx` that a debugger or the
+    /// system-level `SnapshotRecorder` (UI-2) needs without exposing the
+    /// inner [`super::execute::SmState`] / [`super::execute::SmConfig`]
+    /// fields beyond what `read_reg` already returns.
+    ///
+    /// `clkdiv`/`execctrl`/`shiftctrl`/`pinctrl` are taken via the public
+    /// register-read path so the encoding matches what firmware would
+    /// observe at the MMIO offsets — keeping the snapshot identical to
+    /// what a probe-rs reader would see.
+    pub fn sm_snapshot(&self, sm_idx: usize) -> PioSmSnapshot {
+        // Per-SM register offsets come from the single source of truth in
+        // `registers.rs` (pub(crate) constants) so a future relocation
+        // there cannot silently diverge from the snapshot view.
+        use super::registers::{
+            SM_CLKDIV, SM_EXECCTRL, SM_PINCTRL, SM_SHIFTCTRL, SM_STRIDE, SM0_BASE,
+        };
+        let base = SM0_BASE + (sm_idx as u32) * SM_STRIDE;
+        PioSmSnapshot {
+            pc: self.sm[sm_idx].pc,
+            clkdiv: self.read_reg(base + SM_CLKDIV),
+            execctrl: self.read_reg(base + SM_EXECCTRL),
+            shiftctrl: self.read_reg(base + SM_SHIFTCTRL),
+            pinctrl: self.read_reg(base + SM_PINCTRL),
+            enabled: self.sm_enabled(sm_idx),
+            tx_level: self.fifo[sm_idx].tx_level() as u8,
+            rx_level: self.fifo[sm_idx].rx_level() as u8,
+        }
+    }
+
     /// Next due tick for this PIO block (earliest across all enabled SMs).
     pub fn next_due(&self) -> Option<Tick> {
         if self.active_sm_count == 0 {
@@ -544,6 +575,38 @@ impl PioBlock {
         self.gpio_oe =
             (self.gpio_oe & !pending.pindir_mask) | (pending.pindir_values & pending.pindir_mask);
     }
+}
+
+// ---------------------------------------------------------------------------
+// PioSmSnapshot — compact, read-only per-SM view
+// ---------------------------------------------------------------------------
+
+/// Compact, read-only snapshot of one PIO state machine.
+///
+/// Returned by [`PioBlock::sm_snapshot`]. Captures the register-visible
+/// view used by the system-level `SnapshotRecorder` (UI-2) — only fields
+/// that change during normal SM operation. The bulky `instr_mem` (32×u16
+/// per block) is **not** included so a per-tick recorder stays cheap;
+/// callers that need the program can read it through the regular MMIO
+/// path on demand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PioSmSnapshot {
+    /// Program counter (0..32).
+    pub pc: u8,
+    /// `SMx_CLKDIV` register value (int<<16 | frac<<8).
+    pub clkdiv: u32,
+    /// `SMx_EXECCTRL` register value.
+    pub execctrl: u32,
+    /// `SMx_SHIFTCTRL` register value.
+    pub shiftctrl: u32,
+    /// `SMx_PINCTRL` register value.
+    pub pinctrl: u32,
+    /// True if CTRL.SM_ENABLE for this SM is set.
+    pub enabled: bool,
+    /// TX FIFO occupancy (0..=8 when joined).
+    pub tx_level: u8,
+    /// RX FIFO occupancy (0..=8 when joined).
+    pub rx_level: u8,
 }
 
 // ===========================================================================
