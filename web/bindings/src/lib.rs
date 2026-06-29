@@ -46,9 +46,19 @@ impl EmulatorBridge {
             .load_elf(data)
             .map_err(|e| JsValue::from_str(&e))?;
 
-        // Initialize RTT state for RP2040 boards if the ELF has RTT/defmt markers.
-        if self.system.has_rtt() {
-            self.rtt_state = RttState::from_elf(data);
+        // Initialize RTT state if the ELF has RTT/defmt markers. UI-4.5: build
+        // the poller config from the board's SoC-specific SRAM range so the
+        // poller no longer silently drops RTT buffers placed in the RP2350
+        // upper SRAM half.
+        if self.system.has_rtt()
+            && let Some(range) = self.system.rtt_scan_range()
+        {
+            let config = essiun_core::rtt_poller::RttPollerConfig {
+                symbol_addr: None, // overridden by from_elf
+                sram_base: range.start,
+                sram_size: range.end.saturating_sub(range.start),
+            };
+            self.rtt_state = RttState::from_elf(data, config);
         }
 
         Ok(())

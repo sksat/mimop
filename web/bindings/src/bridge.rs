@@ -11,7 +11,7 @@
 use essiun_arduino_uno::ArduinoUnoSystem;
 use essiun_core::board::{BoardControl, BoardSystem, LedStates};
 use essiun_core::defmt_bridge::DefmtDecoder;
-use essiun_core::rtt_poller::{RttMemory, RttPoller};
+use essiun_core::rtt_poller::{RttMemory, RttPoller, RttPollerConfig};
 use essiun_rp_pico::PicoSystem;
 use essiun_rp_pico2::Pico2System;
 use essiun_xiao_rp2040::XiaoRp2040System;
@@ -149,6 +149,14 @@ impl WebSystem {
     pub fn has_rtt(&self) -> bool {
         self.rtt_capable
     }
+
+    /// SRAM range the RTT poller should validate / scan against on this
+    /// board, taken from [`BoardSystem::rtt_scan_range`]. Used by
+    /// [`RttState::from_elf`] callers to build an [`RttPollerConfig`]
+    /// that matches the SoC geometry (RP2040: 264 KB, RP2350: 520 KB).
+    pub fn rtt_scan_range(&self) -> Option<core::ops::Range<u32>> {
+        self.board.rtt_scan_range()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -169,12 +177,18 @@ pub(crate) struct RttState {
 }
 
 impl RttState {
-    /// Create RTT state for an RP2040 ELF.
+    /// Create RTT state for an ELF, using the supplied SoC-parametric
+    /// [`RttPollerConfig`] (UI-4.5).
     ///
-    /// Returns `None` if the ELF has neither a `_SEGGER_RTT` symbol nor defmt
-    /// metadata — no point polling RTT (and scanning 264KB SRAM) for firmware
-    /// that doesn't use it.
-    pub fn from_elf(elf_data: &[u8]) -> Option<Self> {
+    /// The caller fills `config.sram_base` / `config.sram_size` from
+    /// [`super::WebSystem::rtt_scan_range`]; the `config.symbol_addr`
+    /// field is overridden here with the `_SEGGER_RTT` lookup result so
+    /// callers do not need to parse the ELF twice.
+    ///
+    /// Returns `None` if the ELF has neither a `_SEGGER_RTT` symbol nor
+    /// defmt metadata — no point polling RTT (and scanning SRAM) for
+    /// firmware that doesn't use it.
+    pub fn from_elf(elf_data: &[u8], config: RttPollerConfig) -> Option<Self> {
         let symbol_addr = find_rtt_symbol(elf_data);
         let defmt = DefmtDecoder::from_elf(elf_data);
 
@@ -183,8 +197,12 @@ impl RttState {
             return None;
         }
 
+        let config = RttPollerConfig {
+            symbol_addr,
+            ..config
+        };
         Some(RttState {
-            poller: RttPoller::new(symbol_addr),
+            poller: RttPoller::with_config(config),
             defmt,
             output_buffer: String::new(),
             next_poll_tick: RTT_POLL_INTERVAL,

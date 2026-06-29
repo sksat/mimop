@@ -408,6 +408,14 @@ impl essiun_core::board::BoardSystem for XiaoRp2040System {
         // Rp2040System implements RttMemory via the DebugTarget blanket impl.
         Some(&mut self.system)
     }
+
+    fn rtt_scan_range(&self) -> Option<core::ops::Range<u32>> {
+        // XIAO RP2040 inherits the RP2040 SRAM geometry (264 KB at 0x2000_0000).
+        Some(
+            essiun_core::rtt_poller::RP2040_DEFAULT_RTT_SRAM_BASE
+                ..essiun_core::rtt_poller::RP2040_DEFAULT_RTT_SRAM_END,
+        )
+    }
 }
 
 impl essiun_core::board::BoardControl for XiaoRp2040System {

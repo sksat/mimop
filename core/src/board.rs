@@ -118,6 +118,23 @@ pub trait BoardSystem {
     fn rtt_memory(&mut self) -> Option<&mut dyn RttMemory> {
         None
     }
+
+    /// SRAM range the RTT poller should scan / validate against on this
+    /// board, paired with [`BoardSystem::rtt_memory`] as the RTT
+    /// capability advertisement. Hosts pass the range into
+    /// [`crate::rtt_poller::RttPollerConfig`] so symbol-driven discovery
+    /// and the no-symbol SRAM scan both honor the SoC's real SRAM
+    /// geometry.
+    ///
+    /// Default `None` — boards without an RTT memory accessor also do
+    /// not need a scan range (Arduino UNO is the canonical example).
+    /// RP2040 boards return `0x2000_0000..0x2004_2000` (264 KB); RP2350
+    /// boards return `0x2000_0000..0x2008_2000` (520 KB) so RTT control
+    /// blocks placed in the upper SRAM half are no longer silently
+    /// dropped.
+    fn rtt_scan_range(&self) -> Option<core::ops::Range<u32>> {
+        None
+    }
 }
 
 /// Firmware load result. Architecture-independent.

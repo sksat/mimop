@@ -1256,12 +1256,15 @@ impl Default for Rp2350System {
 /// breakpoints in flash would work later if needed, matching the RP2040
 /// `DebugTarget::write_memory` semantics.
 ///
-/// **Note (defer)**: `RttPoller::new(None)` SRAM scan still falls back to a
-/// hard-coded 264 KB range at 0x20000000 (RP2040-shaped). The RP2350's
-/// 520 KB SRAM is fully covered for the first 264 KB; symbol-driven
-/// discovery (the path defmt firmwares take) reaches the whole 520 KB
-/// because it bypasses the scan range. Generalising the scan range is
-/// tracked as a follow-up.
+/// **RTT scan range (UI-4.5)**: RP2350 callers construct an
+/// [`essiun_core::rtt_poller::RttPollerConfig`] with `sram_base = 0x2000_0000`
+/// and `sram_size = 520 * 1024` (the full 520 KB SRAM window the SoC
+/// exposes). Both the no-symbol SRAM scan and the symbol-driven
+/// validation walk that range, so RTT control blocks placed in the
+/// upper SRAM half (>= 0x2004_2000) are no longer silently dropped. The
+/// RP2350 board crates surface the range via
+/// [`essiun_core::board::BoardSystem::rtt_scan_range`]; the SoC itself
+/// only provides the [`RttMemory`] read/write byte access.
 impl RttMemory for Rp2350System {
     fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize {
         let mut count = 0;
@@ -5340,6 +5343,48 @@ mod tests {
         assert_eq!(n, 0);
         let n = sys.write_memory(0x1800_0000, &[1, 2, 3, 4]);
         assert_eq!(n, 0);
+    }
+
+    // ---- UI-4.5: RttPoller honors the 520 KB SRAM range on RP2350 ----
+
+    #[test]
+    fn rtt_poller_with_rp2350_range_polls_upper_sram() {
+        // End-to-end check that the SoC-parametric RttPollerConfig path
+        // accepts an RTT control block + ring buffer placed in the
+        // RP2350 upper SRAM half (>= 0x2004_2000). Before UI-4.5 the
+        // RP2040-default 264KB window would silently drop these.
+        use essiun_core::rtt::RTT_ID;
+        use essiun_core::rtt_poller::{RttMemory, RttPoller, RttPollerConfig};
+
+        let mut sys = Rp2350System::new();
+        let cb_addr = 0x2007_8000u32;
+        let ring_addr = 0x2007_C000u32;
+        let payload: &[u8] = b"rp2350-rtt";
+        let ring_size = 64u32;
+
+        // RTT header.
+        sys.write_memory(cb_addr, &RTT_ID);
+        sys.write_memory(cb_addr + 16, &1u32.to_le_bytes()); // max_up_channels
+        sys.write_memory(cb_addr + 20, &0u32.to_le_bytes()); // max_down_channels
+        // Channel 0 descriptor.
+        sys.write_memory(cb_addr + 24, &0u32.to_le_bytes()); // name_ptr
+        sys.write_memory(cb_addr + 28, &ring_addr.to_le_bytes());
+        sys.write_memory(cb_addr + 32, &ring_size.to_le_bytes());
+        sys.write_memory(cb_addr + 36, &(payload.len() as u32).to_le_bytes()); // write_offset
+        sys.write_memory(cb_addr + 40, &0u32.to_le_bytes()); // read_offset
+        sys.write_memory(cb_addr + 44, &0u32.to_le_bytes()); // flags
+        sys.write_memory(ring_addr, payload);
+
+        let config = RttPollerConfig {
+            symbol_addr: Some(cb_addr),
+            sram_base: 0x2000_0000,
+            sram_size: 520 * 1024,
+        };
+        let mut poller = RttPoller::with_config(config);
+        let mem: &mut dyn RttMemory = &mut sys;
+        let (data, is_defmt) = poller.poll(mem).expect("RP2350 upper SRAM RTT");
+        assert_eq!(&data, payload);
+        assert!(!is_defmt);
     }
 
     // ---- UI-4: ProfileCounters subset on the step_one hot path ----

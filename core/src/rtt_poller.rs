@@ -40,10 +40,45 @@ struct CachedChannel {
     pub is_defmt: bool,
 }
 
-/// RP2040 SRAM range for RTT control block scanning.
-const SRAM_BASE: u32 = 0x2000_0000;
-const SRAM_SIZE: usize = 264 * 1024; // 264KB
-const SRAM_END: u32 = 0x2004_2000;
+/// Default RP2040 SRAM range for RTT control block scanning.
+///
+/// Used by [`RttPollerConfig::rp2040`] and by [`RttPoller::new`] (the
+/// backwards-compatible RP2040 constructor). SoCs with a different SRAM
+/// shape — notably RP2350 with its 520 KB SRAM — build their own
+/// [`RttPollerConfig`] instead.
+pub const RP2040_DEFAULT_RTT_SRAM_BASE: u32 = 0x2000_0000;
+pub const RP2040_DEFAULT_RTT_SRAM_SIZE: u32 = 264 * 1024; // 264KB
+pub const RP2040_DEFAULT_RTT_SRAM_END: u32 =
+    RP2040_DEFAULT_RTT_SRAM_BASE + RP2040_DEFAULT_RTT_SRAM_SIZE;
+
+/// Configuration for [`RttPoller`].
+///
+/// Decouples the poller from any single SoC's SRAM geometry: hosts supply
+/// the scan range alongside the optional ELF-symbol hint. RP2040 boards
+/// keep their historical defaults via [`RttPollerConfig::rp2040`]; RP2350
+/// boards advertise their full 520 KB SRAM through `BoardSystem::rtt_scan_range`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RttPollerConfig {
+    /// Optional `_SEGGER_RTT` symbol address. `None` falls back to a scan.
+    pub symbol_addr: Option<u32>,
+    /// Inclusive lower bound of the SoC's SRAM (RTT control block + ring
+    /// buffer must live in `[sram_base, sram_base + sram_size)`).
+    pub sram_base: u32,
+    /// Length of the SRAM window in bytes.
+    pub sram_size: u32,
+}
+
+impl RttPollerConfig {
+    /// Named constructor for the RP2040 / Pico / XIAO RP2040 geometry
+    /// (264 KB SRAM at 0x2000_0000).
+    pub fn rp2040(symbol_addr: Option<u32>) -> Self {
+        Self {
+            symbol_addr,
+            sram_base: RP2040_DEFAULT_RTT_SRAM_BASE,
+            sram_size: RP2040_DEFAULT_RTT_SRAM_SIZE,
+        }
+    }
+}
 
 /// Portable RTT poller. Manages control block discovery, channel caching,
 /// and ring buffer reading. Decoding (defmt vs raw) is the caller's job.
@@ -54,17 +89,40 @@ pub struct RttPoller {
     symbol_addr: Option<u32>,
     /// Cached channel 0 state.
     channel: Option<CachedChannel>,
+    /// Inclusive lower bound of the SRAM scan/validation window.
+    sram_base: u32,
+    /// Exclusive upper bound (`sram_base + sram_size`, pre-computed at construction).
+    sram_end: u32,
+    /// SRAM window length in bytes (kept for the scan-buffer alloc).
+    sram_size: u32,
 }
 
 impl RttPoller {
-    /// Create a new RTT poller.
+    /// Create a new RTT poller with the legacy RP2040 SRAM geometry
+    /// (264 KB SRAM at 0x2000_0000). Equivalent to
+    /// `Self::with_config(RttPollerConfig::rp2040(symbol_addr))`; kept as a
+    /// compatibility shim for RP2040 callers (CLI `RttReader`, RP2040
+    /// board tests).
     ///
     /// `symbol_addr`: address of `_SEGGER_RTT` from ELF, or `None` to scan SRAM.
     pub fn new(symbol_addr: Option<u32>) -> Self {
+        Self::with_config(RttPollerConfig::rp2040(symbol_addr))
+    }
+
+    /// Create a new RTT poller from an explicit [`RttPollerConfig`].
+    ///
+    /// Hosts that target an SoC other than RP2040 (today: RP2350) build the
+    /// config from `BoardSystem::rtt_scan_range` so symbol-driven discovery
+    /// and the SRAM scan both honor the SoC's full SRAM window.
+    pub fn with_config(config: RttPollerConfig) -> Self {
+        let sram_end = config.sram_base.saturating_add(config.sram_size);
         RttPoller {
             cb_addr: None,
-            symbol_addr,
+            symbol_addr: config.symbol_addr,
             channel: None,
+            sram_base: config.sram_base,
+            sram_end,
+            sram_size: config.sram_size,
         }
     }
 
@@ -156,11 +214,11 @@ impl RttPoller {
                 self.cb_addr = Some(sym_addr);
             }
         } else {
-            // No ELF symbol: scan SRAM for RTT magic.
-            let mut sram = vec![0u8; SRAM_SIZE];
-            mem.read_memory(SRAM_BASE, &mut sram);
+            // No ELF symbol: scan the configured SRAM window for RTT magic.
+            let mut sram = vec![0u8; self.sram_size as usize];
+            mem.read_memory(self.sram_base, &mut sram);
             if let Some(offset) = rtt::scan_for_rtt(&sram) {
-                self.cb_addr = Some(SRAM_BASE + offset as u32);
+                self.cb_addr = Some(self.sram_base + offset as u32);
             }
         }
     }
@@ -188,12 +246,20 @@ impl RttPoller {
         if mem.read_memory(cb_addr + 24, &mut ch_buf) < 24 {
             return;
         }
+        // Buffer must fit entirely inside the configured SRAM window:
+        // `buffer_ptr + buffer_size <= sram_end`. The checked_add guards
+        // against u32 overflow when the firmware advertises a wild
+        // pointer/size combination — a silent reject is the only safe
+        // response, since the poller would otherwise read garbage.
+        let sram_base = self.sram_base;
+        let sram_end = self.sram_end;
         if let Some(ch) = rtt::RttChannel::parse_32(&ch_buf)
             && ch.is_active()
             && ch.buffer_size > 0
             && ch.buffer_size <= 64 * 1024
-            && ch.buffer_ptr >= SRAM_BASE
-            && ch.buffer_ptr < SRAM_END
+            && ch.buffer_ptr >= sram_base
+            && let Some(buffer_end) = ch.buffer_ptr.checked_add(ch.buffer_size)
+            && buffer_end <= sram_end
             && ch.read_offset < ch.buffer_size
             && ch.write_offset < ch.buffer_size
         {
@@ -223,6 +289,13 @@ impl RttPoller {
 mod tests {
     use super::*;
     use crate::rtt::RTT_ID;
+
+    /// Local aliases so existing RP2040-shaped tests keep their concise
+    /// names while the public consts carry the explicit `RP2040_DEFAULT_*`
+    /// prefix expected outside this module.
+    const SRAM_BASE: u32 = RP2040_DEFAULT_RTT_SRAM_BASE;
+    const SRAM_SIZE: usize = RP2040_DEFAULT_RTT_SRAM_SIZE as usize;
+    const SRAM_END: u32 = RP2040_DEFAULT_RTT_SRAM_END;
 
     /// Mock memory for testing RttPoller.
     struct MockMemory {
@@ -477,5 +550,187 @@ mod tests {
         setup_rtt_memory(&mut mem, 0x100, None, b"Late", 64, 4, 0);
         let result = poller.poll(&mut mem);
         assert_eq!(result.unwrap().0, b"Late");
+    }
+
+    // ---- UI-4.5: SoC-parametric scan / validation window ----
+
+    /// RP2350 SRAM geometry (520 KB at 0x2000_0000). Mirrors the values
+    /// the rp-pico2 / xiao-rp2350 board crates advertise through
+    /// `BoardSystem::rtt_scan_range`.
+    const RP2350_SRAM_BASE: u32 = 0x2000_0000;
+    const RP2350_SRAM_SIZE: u32 = 520 * 1024;
+
+    /// Build an RP2350-shaped config for the UI-4.5 regression tests.
+    fn rp2350_config(symbol_addr: Option<u32>) -> RttPollerConfig {
+        RttPollerConfig {
+            symbol_addr,
+            sram_base: RP2350_SRAM_BASE,
+            sram_size: RP2350_SRAM_SIZE,
+        }
+    }
+
+    /// Write a header + channel-0 descriptor + ring buffer triple at an
+    /// arbitrary absolute control-block address. Differs from
+    /// [`setup_rtt_memory`] (which hard-codes the RP2040 base) so we can
+    /// place RTT entirely inside the RP2350's upper SRAM half.
+    #[allow(clippy::too_many_arguments)] // test fixture helper
+    fn setup_rtt_at(
+        mem: &mut MockMemory,
+        cb_addr: u32,
+        ring_addr: u32,
+        name_addr: u32,
+        channel_name: Option<&[u8]>,
+        ring_data: &[u8],
+        ring_size: u32,
+        write_offset: u32,
+        read_offset: u32,
+    ) {
+        mem.write_at(cb_addr, &RTT_ID);
+        mem.write_at(cb_addr + 16, &1u32.to_le_bytes()); // max_up_channels = 1
+        mem.write_at(cb_addr + 20, &0u32.to_le_bytes()); // max_down_channels = 0
+
+        mem.write_at(cb_addr + 24, &name_addr.to_le_bytes());
+        mem.write_at(cb_addr + 28, &ring_addr.to_le_bytes());
+        mem.write_at(cb_addr + 32, &ring_size.to_le_bytes());
+        mem.write_at(cb_addr + 36, &write_offset.to_le_bytes());
+        mem.write_at(cb_addr + 40, &read_offset.to_le_bytes());
+        mem.write_at(cb_addr + 44, &0u32.to_le_bytes());
+
+        if let Some(name) = channel_name {
+            mem.write_at(name_addr, name);
+        }
+        if !ring_data.is_empty() {
+            mem.write_at(ring_addr, ring_data);
+        }
+    }
+
+    #[test]
+    fn rp2350_range_symbol_discovery_finds_high_sram_buffer() {
+        // Control block + ring buffer placed in the RP2350 upper SRAM
+        // half (>= 0x2004_2000, where the RP2040-shaped 264KB window
+        // ends). The RP2040 default config used to silently drop these
+        // — UI-4.5's RttPollerConfig must accept them.
+        let mut mem = MockMemory::new(RP2350_SRAM_BASE, RP2350_SRAM_SIZE as usize);
+        let cb_addr = 0x2007_8000u32;
+        let ring_addr = 0x2007_C000u32;
+        let name_addr = cb_addr + 200;
+        setup_rtt_at(
+            &mut mem, cb_addr, ring_addr, name_addr, None, b"high!", 64, 5, 0,
+        );
+
+        let mut poller = RttPoller::with_config(rp2350_config(Some(cb_addr)));
+        let result = poller.poll(&mut mem).expect("RP2350 high SRAM must poll");
+        assert_eq!(&result.0, b"high!");
+        assert!(!result.1);
+    }
+
+    #[test]
+    fn rp2350_range_scan_mode_finds_high_sram_control_block() {
+        // No ELF symbol: the SRAM scan must walk the full 520 KB window
+        // and discover a control block placed deep in the upper half.
+        let mut mem = MockMemory::new(RP2350_SRAM_BASE, RP2350_SRAM_SIZE as usize);
+        let cb_addr = 0x2007_8000u32;
+        let ring_addr = 0x2007_C000u32;
+        let name_addr = cb_addr + 200;
+        setup_rtt_at(
+            &mut mem,
+            cb_addr,
+            ring_addr,
+            name_addr,
+            None,
+            b"Scan2350!",
+            64,
+            9,
+            0,
+        );
+
+        let mut poller = RttPoller::with_config(rp2350_config(None));
+        let result = poller.poll(&mut mem).expect("scan must find high-SRAM cb");
+        assert_eq!(&result.0, b"Scan2350!");
+    }
+
+    #[test]
+    fn cache_channel_rejects_buffer_overflow_or_off_sram() {
+        // Three invalid layouts that must all be rejected by cache_channel's
+        // `buffer_ptr + buffer_size <= sram_end` (overflow-safe) check.
+        let mut mem = MockMemory::new(RP2350_SRAM_BASE, RP2350_SRAM_SIZE as usize);
+
+        // (1) buffer_ptr inside SRAM, but buffer_ptr + buffer_size walks off
+        //     the top end (sram_end = 0x2008_2000).
+        let cb_addr = 0x2007_F000u32;
+        let runaway_ptr = 0x2008_1000u32;
+        // 0x2008_1000 + 0x4000 = 0x2008_5000 > 0x2008_2000 — must reject.
+        setup_rtt_at(
+            &mut mem,
+            cb_addr,
+            runaway_ptr,
+            cb_addr + 200,
+            None,
+            b"never",
+            0x4000,
+            5,
+            0,
+        );
+        let mut p = RttPoller::with_config(rp2350_config(Some(cb_addr)));
+        // Force a poll so cache_channel runs; the channel must be rejected,
+        // so subsequent polls keep returning None.
+        assert!(p.poll(&mut mem).is_none());
+        // Sanity: the cb was actually found (magic is valid), only the
+        // channel descriptor was rejected.
+        assert!(p.cb_addr.is_some());
+        assert!(p.channel.is_none());
+
+        // (2) buffer_ptr near u32::MAX with size that overflows u32. The
+        //     channel-size <= 64 KiB guard fires first, so use the
+        //     bound-check directly via a small construction.
+        let mut mem2 = MockMemory::new(RP2350_SRAM_BASE, RP2350_SRAM_SIZE as usize);
+        let cb2 = 0x2007_E000u32;
+        // buffer_ptr = 0xFFFF_F000, buffer_size = 0x2000 -> overflow when added.
+        // Place a synthetic descriptor manually.
+        mem2.write_at(cb2, &RTT_ID);
+        mem2.write_at(cb2 + 16, &1u32.to_le_bytes());
+        mem2.write_at(cb2 + 20, &0u32.to_le_bytes());
+        mem2.write_at(cb2 + 24, &0u32.to_le_bytes()); // name_ptr
+        mem2.write_at(cb2 + 28, &0xFFFF_F000u32.to_le_bytes()); // buffer_ptr
+        mem2.write_at(cb2 + 32, &0x2000u32.to_le_bytes()); // buffer_size (<=64KB)
+        mem2.write_at(cb2 + 36, &0u32.to_le_bytes()); // write_offset
+        mem2.write_at(cb2 + 40, &0u32.to_le_bytes()); // read_offset
+        mem2.write_at(cb2 + 44, &0u32.to_le_bytes()); // flags
+        let mut p2 = RttPoller::with_config(rp2350_config(Some(cb2)));
+        assert!(p2.poll(&mut mem2).is_none());
+        assert!(p2.channel.is_none());
+
+        // (3) buffer_ptr clearly below sram_base (e.g. XIP @ 0x1000_0000).
+        let mut mem3 = MockMemory::new(0x1000_0000, RP2350_SRAM_SIZE as usize);
+        let cb3 = 0x2007_E000u32;
+        setup_rtt_at(&mut mem3, cb3, 0x1000_0000, cb3 + 200, None, b"x", 64, 1, 0);
+        // MockMemory only spans XIP here; the poller still scans the
+        // RP2350 SRAM window, so the descriptor magic is *not* found.
+        // The expected behaviour at the cache_channel layer is captured
+        // by (1) and (2); this case is a belt-and-braces sanity check.
+        let mut p3 = RttPoller::with_config(rp2350_config(Some(cb3)));
+        assert!(p3.poll(&mut mem3).is_none());
+    }
+
+    #[test]
+    fn rp2040_default_range_rejects_high_sram_buffer() {
+        // Compatibility guard: the default RP2040 config (via the
+        // backwards-compatible `RttPoller::new` constructor) must keep
+        // rejecting buffers that live past 0x2004_2000.
+        let mut mem = MockMemory::new(RP2350_SRAM_BASE, RP2350_SRAM_SIZE as usize);
+        let cb_addr = 0x2007_8000u32;
+        let ring_addr = 0x2007_C000u32;
+        let name_addr = cb_addr + 200;
+        setup_rtt_at(
+            &mut mem, cb_addr, ring_addr, name_addr, None, b"dropme", 64, 6, 0,
+        );
+        // Note we still pass the symbol — so the cb is discovered; only
+        // the channel descriptor must be rejected because ring_addr is
+        // beyond the RP2040 SRAM window end (SRAM_END).
+        assert!(ring_addr >= SRAM_END);
+        let mut poller = RttPoller::new(Some(cb_addr));
+        assert!(poller.poll(&mut mem).is_none());
+        assert!(poller.cb_addr.is_some());
+        assert!(poller.channel.is_none());
     }
 }

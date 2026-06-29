@@ -618,7 +618,15 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
                 eprintln!("RTT: no ELF symbol, will scan SRAM each poll");
             }
         }
-        let reader = RttReader::new(&data);
+        // UI-4.5: explicitly pass the RP2040 SRAM range (264KB @ 0x2000_0000).
+        // The `--rtt` flag is validated for RP2040 boards earlier; routing a
+        // board-derived range here is a follow-up once non-RP2040 boards
+        // support RTT in the CLI.
+        let reader = RttReader::new(
+            &data,
+            essiun_core::rtt_poller::RP2040_DEFAULT_RTT_SRAM_BASE,
+            essiun_core::rtt_poller::RP2040_DEFAULT_RTT_SRAM_SIZE,
+        );
         if args.verbose && reader.defmt.is_some() {
             eprintln!("RTT: defmt decoder active");
         }
@@ -1087,11 +1095,22 @@ struct RttReader {
 impl RttReader {
     /// Create a new RTT reader. Tries to find _SEGGER_RTT from ELF symbols.
     /// If the ELF contains defmt metadata, also creates a defmt decoder.
-    fn new(elf_data: &[u8]) -> Self {
+    ///
+    /// UI-4.5: `sram_base` / `sram_size` parameterise the SRAM range the
+    /// poller walks during no-symbol scans and validates buffer pointers
+    /// against. The CLI currently passes the RP2040 defaults (264 KB @
+    /// 0x2000_0000); once `--rtt` is wired for RP2350 boards these can
+    /// come from `BoardSystem::rtt_scan_range`.
+    fn new(elf_data: &[u8], sram_base: u32, sram_size: u32) -> Self {
         let symbol_addr = Self::find_rtt_symbol(elf_data);
         let defmt = essiun_core::defmt_bridge::DefmtDecoder::from_elf(elf_data);
+        let config = essiun_core::rtt_poller::RttPollerConfig {
+            symbol_addr,
+            sram_base,
+            sram_size,
+        };
         RttReader {
-            poller: essiun_core::rtt_poller::RttPoller::new(symbol_addr),
+            poller: essiun_core::rtt_poller::RttPoller::with_config(config),
             defmt,
         }
     }
