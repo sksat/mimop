@@ -20,7 +20,13 @@ path = "src/main.rs"
 # distort perf profiles. Enable with `--features profile` when you need
 # the `--profile` flag to report real counts.
 default = []
-profile = ["essiun-core/profile", "essiun-rp-pico/profile", "essiun-xiao-rp2040/profile"]
+profile = [
+    "essiun-core/profile",
+    "essiun-rp-pico/profile",
+    "essiun-xiao-rp2040/profile",
+    "essiun-rp-pico2/profile",
+    "essiun-xiao-rp2350/profile",
+]
 
 [dependencies]
 essiun-core = { path = "../core", version = "0.1.0" }

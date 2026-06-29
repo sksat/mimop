@@ -11,6 +11,10 @@ description = "Seeeduino XIAO RP2350 board profile for the essiun RP2350 emulato
 keywords = ["xiao", "rp2350", "seeeduino", "emulator", "board"]
 categories = ["emulators", "embedded"]
 
+[features]
+# Forward to `essiun-rp2350/profile`; same rationale as `essiun-rp-pico2`.
+profile = ["essiun-rp2350/profile"]
+
 [dependencies]
 essiun-core = { path = "../../core", version = "0.1.0" }
 essiun-rp2350 = { path = "../../soc/rp2350", version = "0.1.0" }

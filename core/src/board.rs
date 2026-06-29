@@ -111,10 +111,10 @@ pub trait BoardSystem {
 
     /// RTT-capable memory access, if this board supports RTT polling.
     ///
-    /// Default `None` (no RTT). RP2040 boards return their SoC, which
-    /// implements [`RttMemory`] via the `DebugTarget` blanket impl. Used
-    /// by hosts (CLI `--rtt`, web bridge) instead of downcasting to a
-    /// concrete SoC type.
+    /// Default `None` (no RTT). RP2040 boards reuse their `DebugTarget`
+    /// blanket impl; RP2350 boards return `&mut Rp2350System` which
+    /// implements [`RttMemory`] directly. Used by hosts (CLI `--rtt`,
+    /// web bridge) instead of downcasting to a concrete SoC type.
     fn rtt_memory(&mut self) -> Option<&mut dyn RttMemory> {
         None
     }

@@ -15,6 +15,7 @@ use essiun_core::rtt_poller::{RttMemory, RttPoller};
 use essiun_rp_pico::PicoSystem;
 use essiun_rp_pico2::Pico2System;
 use essiun_xiao_rp2040::XiaoRp2040System;
+use essiun_xiao_rp2350::XiaoRp2350System;
 
 /// Everything the web bridge needs from a board: observation
 /// (`BoardSystem`) plus input injection (`BoardControl`).
@@ -49,9 +50,10 @@ impl WebSystem {
             "pico" => Ok(Box::new(PicoSystem::new())),
             "pico2" => Ok(Box::new(Pico2System::new())),
             "xiao-rp2040" => Ok(Box::new(XiaoRp2040System::new())),
+            "xiao-rp2350" => Ok(Box::new(XiaoRp2350System::new())),
             "arduino-uno" => Ok(Box::new(ArduinoUnoSystem::new())),
             _ => Err(format!(
-                "unknown board: \"{name}\". supported boards: \"pico\", \"pico2\", \"xiao-rp2040\", \"arduino-uno\""
+                "unknown board: \"{name}\". supported boards: \"pico\", \"pico2\", \"xiao-rp2040\", \"xiao-rp2350\", \"arduino-uno\""
             )),
         }
     }
@@ -296,6 +298,10 @@ mod tests {
         assert!(pico.has_rtt());
         let uno = WebSystem::new("arduino-uno").unwrap();
         assert!(!uno.has_rtt());
+        let pico2 = WebSystem::new("pico2").unwrap();
+        assert!(pico2.has_rtt());
+        let xiao_rp2350 = WebSystem::new("xiao-rp2350").unwrap();
+        assert!(xiao_rp2350.has_rtt());
     }
 
     #[test]

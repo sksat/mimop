@@ -20,7 +20,8 @@ pub struct EmulatorBridge {
 impl EmulatorBridge {
     /// Create a new emulator for the given board.
     ///
-    /// Accepted board names: `"pico"`, `"xiao-rp2040"`, `"arduino-uno"`.
+    /// Accepted board names: `"pico"`, `"pico2"`, `"xiao-rp2040"`,
+    /// `"xiao-rp2350"`, `"arduino-uno"`.
     #[wasm_bindgen(constructor)]
     pub fn new(board: &str) -> Result<EmulatorBridge, JsValue> {
         console_error_panic_hook::set_once();

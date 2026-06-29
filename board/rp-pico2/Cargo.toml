@@ -11,6 +11,12 @@ description = "Raspberry Pi Pico 2 board profile for the essiun RP2350 emulator"
 keywords = ["raspberry-pi-pico", "rp2350", "pico2", "emulator", "board"]
 categories = ["emulators", "embedded"]
 
+[features]
+# Forward to `essiun-rp2350/profile` so the documented `--features
+# profile` consumer path lights up RP2350 ProfileCounters too (mirrors
+# `essiun-rp-pico`'s wiring for the RP2040 path).
+profile = ["essiun-rp2350/profile"]
+
 [dependencies]
 essiun-core = { path = "../../core", version = "0.1.0" }
 essiun-rp2350 = { path = "../../soc/rp2350", version = "0.1.0" }

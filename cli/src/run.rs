@@ -419,6 +419,13 @@ impl CliBoard for Pico2System {
         }
         Ok(())
     }
+
+    fn profile_counters(&self) -> ProfileCounters {
+        // UI-4 follow-up: surface the RP2350 SoC's `ProfileCounters` so
+        // `--features profile` lights up `--profile` output here too
+        // (mirrors the RP2040 boards above).
+        self.soc().profile.clone()
+    }
 }
 
 impl CliBoard for XiaoRp2350System {
@@ -429,6 +436,10 @@ impl CliBoard for XiaoRp2350System {
             eprintln!("XIAO RP2350 ELF loaded: {} bytes", data.len());
         }
         Ok(())
+    }
+
+    fn profile_counters(&self) -> ProfileCounters {
+        self.soc().profile.clone()
     }
 }
 

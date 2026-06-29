@@ -391,8 +391,10 @@ impl Rp2350System {
         if self.halted {
             return false;
         }
-        // Profile: count every successful entry into step_one. Mirrors the
-        // RP2040 placement (top of step_one, after the halt early-out).
+        // Profile: count every `step_one` entry that proceeds past the
+        // halt early-out (matches the RP2040 placement). Note that a
+        // mid-step `step_core` halt still ticks this counter once — the
+        // bump happens before either core executes.
         self.profile.inc_total_steps();
         if !self.step_core(0) {
             return false;
@@ -1110,6 +1112,12 @@ impl Rp2350System {
     /// the default `GPIOBASE=0`, the 32 PIO pin slots map 1:1 to
     /// GPIO0-31. FUNCSEL=PIO* on a hi-bank pin is currently ignored
     /// (left undriven) — wiring PIO through `GPIOBASE` lands in P4.
+    ///
+    /// Note: a single `step_one` tick may invoke this up to twice when a
+    /// PIO block is due AND CPU/DMA has dirtied the SIO bank in the same
+    /// tick (pre-resolve for the PIO input snapshot, plus the
+    /// unconditional post-PIO re-resolve). The `gpio_resolves` profile
+    /// counter therefore can exceed `total_steps`.
     fn resolve_gpio(&mut self) {
         // Profile: every full FUNCSEL→pad resolve pass (48 pins). Mirrors
         // RP2040's `resolve_gpio` placement.
@@ -1280,6 +1288,9 @@ impl RttMemory for Rp2350System {
         for (i, &byte) in data.iter().enumerate() {
             let a = addr.wrapping_add(i as u32);
             // Debug writes bypass read-only (matches RP2040 DebugTarget).
+            // RTT writes inherit DebugTarget semantics; the RTT control
+            // block lives in SRAM, but allowing ROM/XIP `debug_write8`
+            // here mirrors RP2040 use for future SW breakpoint patching.
             if self.bus.rom_mut().debug_write8(a, byte)
                 || self.bus.xip_mut().debug_write8(a, byte)
                 || self.bus.sram_mut().debug_write8(a, byte)
@@ -5394,6 +5405,77 @@ mod tests {
         assert_eq!(
             sys.profile.irq_entries, 0,
             "no NVIC source pending ⇒ no exception entry"
+        );
+    }
+
+    /// Dual-core variant of the above: with both cores parked on a `B .`
+    /// loop, each `step_one` retires one instruction on core0 *and* core1,
+    /// so `cpu_steps == 2 * total_steps`. Locks the smart-friend §C
+    /// per-core counting contract through the real `step_one` path.
+    #[cfg(feature = "profile")]
+    #[test]
+    fn profile_cpu_steps_counts_both_cores_when_core1_running() {
+        let mut sys = Rp2350System::new();
+        let pc = 0x2000_0000u32;
+        // Single `B .` halfword reused by both cores — they execute in
+        // place from the same SRAM slot, no aliasing concerns (read-only).
+        sys.bus.sram_mut().load(pc, &0xE7FEu16.to_le_bytes());
+        let CpuCore::Arm(state0) = &mut sys.core0 else {
+            unreachable!("default arch is ARM/ARM");
+        };
+        state0.reg.pc = pc;
+        state0.reg.sp_main = 0x2008_0000;
+
+        // launch_core1 also installs PC/SP and clears WFE/event/exception
+        // state on core1 — exactly what the SDK contract documents.
+        sys.launch_core1(pc, 0x2007_0000, 0x2000_2000);
+        assert!(sys.core1_running);
+
+        let n = 30u64;
+        for _ in 0..n {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        }
+        assert_eq!(sys.profile.total_steps, n);
+        assert_eq!(
+            sys.profile.cpu_steps,
+            2 * n,
+            "both cores retire one instruction per step_one"
+        );
+    }
+
+    /// WFE corner of the dual-core contract: a core sleeping on WFE
+    /// short-circuits `step_core` before `inc_cpu_steps`, so only the
+    /// awake core contributes to `cpu_steps`. We force core1 to sleep by
+    /// flipping `wfe_sleeping[1]` directly (the same hook the WFE-wake
+    /// tests at L3741/L4031 use) so the test stays focused on the
+    /// counter contract, not on issuing a WFE instruction.
+    #[cfg(feature = "profile")]
+    #[test]
+    fn profile_cpu_steps_skips_wfe_sleeping_core() {
+        let mut sys = Rp2350System::new();
+        let pc = 0x2000_0000u32;
+        sys.bus.sram_mut().load(pc, &0xE7FEu16.to_le_bytes());
+        let CpuCore::Arm(state0) = &mut sys.core0 else {
+            unreachable!("default arch is ARM/ARM");
+        };
+        state0.reg.pc = pc;
+        state0.reg.sp_main = 0x2008_0000;
+
+        sys.launch_core1(pc, 0x2007_0000, 0x2000_2000);
+        // Put core1 to sleep on WFE *after* launch (launch clears the flag).
+        // Nothing in this idle loop ever sets the event register, so core1
+        // stays asleep for the whole test.
+        sys.wfe_sleeping[1] = true;
+
+        let n = 30u64;
+        for _ in 0..n {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        }
+        assert!(sys.is_wfe_sleeping(1), "core1 must remain WFE-sleeping");
+        assert_eq!(sys.profile.total_steps, n);
+        assert_eq!(
+            sys.profile.cpu_steps, n,
+            "core1 WFE-sleeping ⇒ only core0 contributes to cpu_steps"
         );
     }
 }

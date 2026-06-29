@@ -997,6 +997,7 @@ dependencies = [
  "essiun-rp2040",
  "essiun-testkit",
  "essiun-xiao-rp2040",
+ "essiun-xiao-rp2350",
  "ihex",
  "object 0.38.1",
  "wasm-bindgen",
