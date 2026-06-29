@@ -251,7 +251,10 @@ mod tests {
         assert_eq!(sys.current_tick(), 0);
         assert_eq!(sys.led_on(), Some(false));
         assert_eq!(sys.sys_clk_hz(), 150_000_000);
-        assert!(!sys.has_rtt(), "RTT not wired for RP2350 yet");
+        // Phase UI-4: RP2350 boards now wire `rtt_memory()` directly to the
+        // SoC's `impl RttMemory`. Note: `has_defmt()` stays governed by ELF
+        // metadata + a successful defmt-tagged poll, so it remains independent.
+        assert!(sys.has_rtt(), "RTT wired for RP2350 (UI-4)");
     }
 
     #[test]

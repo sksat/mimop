@@ -11,6 +11,13 @@ description = "RP2350 SoC emulator (Cortex-M33 / Hazard3 RISC-V dual-architectur
 keywords = ["rp2350", "raspberry-pi-pico", "cortex-m33", "hazard3", "emulator"]
 categories = ["emulators", "embedded"]
 
+[features]
+# Enable instruction-level ProfileCounters increments on the step_one
+# hot path. Off by default — the counters always exist and `profile_json`
+# always returns a populated schema, but the per-step increments compile
+# to no-ops without this feature. Mirrors `essiun-rp2040`.
+profile = ["essiun-core/profile"]
+
 [dependencies]
 essiun-core = { path = "../../core", version = "0.1.0" }
 essiun-peripheral-ip = { path = "../../peripheral-ip", version = "0.1.0" }

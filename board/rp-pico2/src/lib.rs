@@ -126,7 +126,11 @@ impl BoardSystem for Pico2System {
     }
 
     fn profile_json(&self) -> String {
-        "{}".to_string()
+        // Phase UI-4: stop returning the empty `"{}"` placeholder and surface
+        // the full ProfileCounters schema. Without the `essiun-rp2350/profile`
+        // feature the increments compile to no-ops, so the JSON is the canonical
+        // all-zero baseline; with the feature on it carries live counts.
+        self.system.profile.to_json()
     }
 
     fn dma_snapshot_json(&self) -> String {
@@ -148,6 +152,12 @@ impl BoardSystem for Pico2System {
 
     fn read_memory(&self, addr: u64, width: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
         self.system.read_memory_u64(addr, width)
+    }
+
+    fn rtt_memory(&mut self) -> Option<&mut dyn essiun_core::rtt_poller::RttMemory> {
+        // Phase UI-4: `Rp2350System` now implements `RttMemory` directly
+        // (not via the `DebugTarget` blanket, see soc/rp2350/src/system.rs).
+        Some(&mut self.system)
     }
 }
 
@@ -376,6 +386,56 @@ mod tests {
             serde_json::from_str(&board.pio_snapshot_json()).expect("pio JSON");
         assert_eq!(dma["channels"].as_array().unwrap().len(), 16);
         assert_eq!(pio["blocks"].as_array().unwrap().len(), 3);
+    }
+
+    // ---- UI-4: RTT wiring + ProfileCounters routing ----
+
+    #[test]
+    fn rtt_memory_is_wired_and_round_trips_sram() {
+        use essiun_core::board::BoardSystem;
+        let mut sys = Pico2System::new();
+        let rtt = sys
+            .rtt_memory()
+            .expect("UI-4: Pico2 must surface RttMemory");
+
+        let addr = 0x2000_2000u32;
+        let payload: &[u8] = b"defmt-cb";
+        assert_eq!(rtt.write_memory(addr, payload), payload.len());
+        let mut buf = [0u8; 8];
+        assert_eq!(rtt.read_memory(addr, &mut buf), payload.len());
+        assert_eq!(&buf, payload);
+    }
+
+    #[test]
+    fn profile_json_is_no_longer_empty_dict() {
+        use essiun_core::board::BoardSystem;
+        let sys = Pico2System::new();
+        let json = sys.profile_json();
+        assert_ne!(
+            json, "{}",
+            "UI-4: profile_json must surface the full schema, not a placeholder"
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+        assert!(
+            parsed["total_steps"].is_number(),
+            "schema must include total_steps"
+        );
+        assert!(parsed["cpu_steps"].is_number());
+        assert!(parsed["gpio_resolves"].is_number());
+        assert!(parsed["irq_checks"].is_number());
+        assert!(parsed["irq_entries"].is_number());
+        assert!(parsed["timer_settles"].is_number());
+    }
+
+    #[test]
+    fn rtt_memory_callable_through_board_system_trait_object() {
+        // The web bridge / CLI hold a `&mut dyn BoardSystem`; protect
+        // against any future inherent shadowing that would hide the trait
+        // method from trait-object callers.
+        use essiun_core::board::BoardSystem;
+        let mut sys = Pico2System::new();
+        let board: &mut dyn BoardSystem = &mut sys;
+        assert!(board.rtt_memory().is_some());
     }
 
     #[test]

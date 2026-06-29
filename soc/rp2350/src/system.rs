@@ -11,6 +11,8 @@
 //! in later R-steps; TIMER IRQ wiring lands in R-2-B alongside NVIC.
 
 use essiun_core::bus::{BusAccessor, BusError};
+use essiun_core::profile::ProfileCounters;
+use essiun_core::rtt_poller::RttMemory;
 use essiun_core::time::Tick;
 use essiun_rp_common::bus::{MemoryMap, SimpleBus};
 use essiun_rp_common::dma::{DmaControllerN, DmaTransfer};
@@ -227,6 +229,14 @@ pub struct Rp2350System {
     pub current_tick: Tick,
     halted: bool,
     halt_reason: Option<String>,
+    /// Low-overhead instruction-level profiling counters.
+    ///
+    /// Always present (size ≈ 80 bytes); per-step `inc_*` calls compile to
+    /// no-ops unless the crate is built with `--features profile`. Exposed
+    /// as `pub` so the Pico 2 / XIAO RP2350 board crates can route
+    /// `profile_json()` through `self.system.profile.to_json()` without
+    /// extra accessors. Mirrors `essiun_rp2040::system::Rp2040System::profile`.
+    pub profile: ProfileCounters,
 }
 
 /// Top of the active exception stack, used to populate ICSR.VECTACTIVE.
@@ -279,6 +289,7 @@ impl Rp2350System {
             current_tick: Tick::ZERO,
             halted: false,
             halt_reason: None,
+            profile: ProfileCounters::new(),
         }
     }
 
@@ -380,6 +391,9 @@ impl Rp2350System {
         if self.halted {
             return false;
         }
+        // Profile: count every successful entry into step_one. Mirrors the
+        // RP2040 placement (top of step_one, after the halt early-out).
+        self.profile.inc_total_steps();
         if !self.step_core(0) {
             return false;
         }
@@ -602,7 +616,12 @@ impl Rp2350System {
         self.gpio_dirty = gpio_dirty;
 
         match result {
-            Ok(()) => {}
+            Ok(()) => {
+                // Profile: one CPU instruction successfully retired on this
+                // core. In dual-core mode this fires up to twice per
+                // step_one (CPU0 + CPU1) — mirrors RP2040 step_cpu counting.
+                self.profile.inc_cpu_steps();
+            }
             Err(e) => {
                 self.halted = true;
                 self.halt_reason = Some(format!("core{core_id} cpu error: {e:?}"));
@@ -719,6 +738,11 @@ impl Rp2350System {
     /// lines — this matches RP2350 hardware (peripheral IRQs are wired to
     /// both cores; firmware enables ISER on the core that should service).
     fn settle_timer_irqs(&mut self) {
+        // Profile: every settle pass counts, even if neither timer has
+        // armed alarms — the settle phase is the "did any timer route an
+        // INTS into NVIC" pulse on the schedule. Matches the rp2040
+        // baseline (one settle bump per step_one).
+        self.profile.inc_timer_settles();
         let core1_running = self.core1_running;
         if self.timer0.has_irq_enabled() {
             let ints = self.timer0.read(self.current_tick, 0x48);
@@ -1005,6 +1029,9 @@ impl Rp2350System {
     /// patterns) — or a BASEPRI-managed critical section — would never
     /// wake.
     fn check_pending_irqs(&mut self, core_id: u32) {
+        // Profile: count every per-core IRQ-arbitration probe, even when
+        // it returns early (RISC-V core or no pending IRQ). Mirrors RP2040.
+        self.profile.inc_irq_checks();
         let core = if core_id == 0 {
             &mut self.core0
         } else {
@@ -1045,6 +1072,8 @@ impl Rp2350System {
                 // (architectural behaviour: pending IRQs above current
                 // priority are wake events independent of PRIMASK).
                 self.wfe_sleeping[core_id as usize] = false;
+                // Profile: one full exception-entry stack frame committed.
+                self.profile.inc_irq_entries();
             }
             Err(e) => {
                 self.halted = true;
@@ -1082,6 +1111,9 @@ impl Rp2350System {
     /// GPIO0-31. FUNCSEL=PIO* on a hi-bank pin is currently ignored
     /// (left undriven) — wiring PIO through `GPIOBASE` lands in P4.
     fn resolve_gpio(&mut self) {
+        // Profile: every full FUNCSEL→pad resolve pass (48 pins). Mirrors
+        // RP2040's `resolve_gpio` placement.
+        self.profile.inc_gpio_resolves();
         let sio_out = self.sio.gpio.out();
         let sio_oe = self.sio.gpio.oe();
         let pio0_out = self.pio0.gpio_out();
@@ -1198,6 +1230,66 @@ impl Rp2350System {
 impl Default for Rp2350System {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// RTT control-block memory access for the RP2350.
+///
+/// Implemented directly (not via the `DebugTarget` blanket impl) because the
+/// Phase-G `DebugTarget` surface requires halt/register/breakpoint/reset
+/// semantics that RP2350 has not implemented yet — exposing those as
+/// silent-stubs through a blanket would be misleading for any future
+/// `DebugTarget`-based caller (smart-friend review, UI-4).
+///
+/// Reads/writes are byte-granular and walk the [`SimpleBus`] memory regions
+/// (ROM / XIP / SRAM). Only memory-backed accesses succeed — MMIO is
+/// out of scope for the RTT poller, which only ever touches the SRAM
+/// control block + ring buffer. Writes use `debug_write8` so software
+/// breakpoints in flash would work later if needed, matching the RP2040
+/// `DebugTarget::write_memory` semantics.
+///
+/// **Note (defer)**: `RttPoller::new(None)` SRAM scan still falls back to a
+/// hard-coded 264 KB range at 0x20000000 (RP2040-shaped). The RP2350's
+/// 520 KB SRAM is fully covered for the first 264 KB; symbol-driven
+/// discovery (the path defmt firmwares take) reaches the whole 520 KB
+/// because it bypasses the scan range. Generalising the scan range is
+/// tracked as a follow-up.
+impl RttMemory for Rp2350System {
+    fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize {
+        let mut count = 0;
+        for (i, byte) in buf.iter_mut().enumerate() {
+            let a = addr.wrapping_add(i as u32);
+            if let Some(v) = self
+                .bus
+                .rom()
+                .read8(a)
+                .or_else(|| self.bus.xip().read8(a))
+                .or_else(|| self.bus.sram().read8(a))
+            {
+                *byte = v;
+                count += 1;
+            } else {
+                break;
+            }
+        }
+        count
+    }
+
+    fn write_memory(&mut self, addr: u32, data: &[u8]) -> usize {
+        let mut count = 0;
+        for (i, &byte) in data.iter().enumerate() {
+            let a = addr.wrapping_add(i as u32);
+            // Debug writes bypass read-only (matches RP2040 DebugTarget).
+            if self.bus.rom_mut().debug_write8(a, byte)
+                || self.bus.xip_mut().debug_write8(a, byte)
+                || self.bus.sram_mut().debug_write8(a, byte)
+            {
+                count += 1;
+            } else {
+                break;
+            }
+        }
+        count
     }
 }
 
@@ -5183,6 +5275,125 @@ mod tests {
             sys.resolved_gpio.out() & 1,
             0,
             "P1 SET PINS path must still drive pin 0 under DMA→PIO order"
+        );
+    }
+
+    // ---- UI-4: impl RttMemory for Rp2350System ----
+
+    #[test]
+    fn rtt_memory_round_trip_sram() {
+        // The RTT control block lives in SRAM. UI-4 requires the SoC's
+        // RttMemory impl to round-trip arbitrary byte sequences against the
+        // canonical SRAM range (0x2000_0000..0x2008_2000 for RP2350's 520KB).
+        use essiun_core::rtt_poller::RttMemory;
+        let mut sys = Rp2350System::new();
+
+        let addr = 0x2000_1000u32;
+        let payload: &[u8] = b"\xDE\xAD\xBE\xEF rtt-cb";
+        let n = sys.write_memory(addr, payload);
+        assert_eq!(n, payload.len(), "all bytes accepted into SRAM");
+
+        let mut readback = vec![0u8; payload.len()];
+        let m = sys.read_memory(addr, &mut readback);
+        assert_eq!(m, payload.len(), "all bytes read back from SRAM");
+        assert_eq!(readback, payload);
+    }
+
+    #[test]
+    fn rtt_memory_partial_at_sram_end() {
+        // RP2350 SRAM ends at 0x2008_2000 (520KB). A write straddling the
+        // top boundary must short-circuit cleanly — RttPoller relies on a
+        // partial return count (no panic).
+        use essiun_core::rtt_poller::RttMemory;
+        let mut sys = Rp2350System::new();
+
+        // Last 4 bytes of SRAM start at 0x2008_2000 - 4 = 0x2008_1FFC.
+        let addr = 0x2008_1FFCu32;
+        let payload = [0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF];
+        let n = sys.write_memory(addr, &payload);
+        assert_eq!(n, 4, "only the in-range bytes are written");
+
+        let mut readback = [0u8; 6];
+        let m = sys.read_memory(addr, &mut readback);
+        assert_eq!(m, 4, "read also stops at the SRAM boundary");
+        assert_eq!(&readback[..4], &payload[..4]);
+    }
+
+    #[test]
+    fn rtt_memory_unmapped_returns_zero() {
+        use essiun_core::rtt_poller::RttMemory;
+        let mut sys = Rp2350System::new();
+        // A gap between XIP and SRAM (e.g. 0x1800_0000) is unmapped.
+        let mut buf = [0u8; 4];
+        let n = sys.read_memory(0x1800_0000, &mut buf);
+        assert_eq!(n, 0);
+        let n = sys.write_memory(0x1800_0000, &[1, 2, 3, 4]);
+        assert_eq!(n, 0);
+    }
+
+    // ---- UI-4: ProfileCounters subset on the step_one hot path ----
+
+    #[test]
+    fn profile_json_returns_full_schema_not_empty_dict() {
+        let sys = Rp2350System::new();
+        let json = sys.profile.to_json();
+        // The schema must always include the full set of fields, even when
+        // the `profile` feature is off (UI-4 stops returning `"{}"`).
+        for field in [
+            "total_steps",
+            "cpu_steps",
+            "gpio_resolves",
+            "irq_checks",
+            "irq_entries",
+            "timer_settles",
+        ] {
+            assert!(json.contains(field), "field {field} missing from {json}");
+        }
+        // serde_json sanity-parse so callers can rely on JSON shape.
+        let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+        assert!(parsed["total_steps"].is_number());
+    }
+
+    /// With the `profile` feature on, `step_one` increments the subset of
+    /// counters wired in UI-4. We park core0 in a tight `B .` loop so
+    /// progress is deterministic and SoC-internal (no UART/PIO/Timer noise).
+    #[cfg(feature = "profile")]
+    #[test]
+    fn profile_total_steps_matches_step_one_call_count() {
+        let mut sys = Rp2350System::new();
+        // Park core0 on a `B .` (0xE7FE) in SRAM, single-core so cpu_steps
+        // increments by exactly one per step_one.
+        let pc = 0x2000_0000u32;
+        sys.bus.sram_mut().load(pc, &0xE7FEu16.to_le_bytes());
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!("default arch is ARM/ARM");
+        };
+        state.reg.pc = pc;
+        state.reg.sp_main = 0x2008_0000;
+
+        let n = 50u64;
+        for _ in 0..n {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        }
+        assert_eq!(sys.profile.total_steps, n, "one bump per step_one");
+        assert_eq!(
+            sys.profile.cpu_steps, n,
+            "single-core ⇒ one CPU retire per step_one"
+        );
+        assert_eq!(
+            sys.profile.timer_settles, n,
+            "settle_timer_irqs runs every tick"
+        );
+        // IRQ checks: one per core per step_one. core1 dormant ⇒ exactly n.
+        assert_eq!(sys.profile.irq_checks, n);
+        // No IO_BANK0 / SIO / PIO touched ⇒ no GPIO dirty pulse ⇒ no resolve.
+        assert_eq!(
+            sys.profile.gpio_resolves, 0,
+            "idle CPU loop does not flip gpio_dirty"
+        );
+        assert_eq!(
+            sys.profile.irq_entries, 0,
+            "no NVIC source pending ⇒ no exception entry"
         );
     }
 }

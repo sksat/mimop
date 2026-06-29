@@ -105,7 +105,11 @@ impl BoardSystem for XiaoRp2350System {
     }
 
     fn profile_json(&self) -> String {
-        "{}".to_string()
+        // Phase UI-4: route through the SoC's ProfileCounters so the JSON
+        // schema (total_steps/cpu_steps/…) is always populated. Without the
+        // `essiun-rp2350/profile` feature all fields are zero; with the
+        // feature they reflect live activity on the step_one hot path.
+        self.system.profile.to_json()
     }
 
     fn dma_snapshot_json(&self) -> String {
@@ -127,6 +131,12 @@ impl BoardSystem for XiaoRp2350System {
     fn read_memory(&self, _addr: u64, _width: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
         // TODO: Phase R-2 — route to Rp2350System memory reads.
         None
+    }
+
+    fn rtt_memory(&mut self) -> Option<&mut dyn essiun_core::rtt_poller::RttMemory> {
+        // Phase UI-4: same wiring as the Pico 2 — both RP2350 boards share
+        // the SoC-level `impl RttMemory for Rp2350System`.
+        Some(&mut self.system)
     }
 }
 
@@ -175,6 +185,31 @@ mod tests {
         assert_eq!(regs.get("s5"), Some(RegValue::U32(0x1234_5678)));
         assert_eq!(regs.get("fpscr"), Some(RegValue::U32(0xFEED_FACE)));
         assert_eq!(regs.get("faultmask"), Some(RegValue::U32(1)));
+    }
+
+    #[test]
+    fn rtt_memory_is_wired_for_xiao_rp2350() {
+        // UI-4: both RP2350 boards must surface RttMemory via the shared
+        // SoC impl; round-trip a tag through SRAM to prove the path.
+        use essiun_core::board::BoardSystem;
+        let mut sys = XiaoRp2350System::new();
+        let rtt = sys
+            .rtt_memory()
+            .expect("XIAO RP2350 must surface RttMemory");
+        let addr = 0x2000_3000u32;
+        assert_eq!(rtt.write_memory(addr, b"xiao"), 4);
+        let mut buf = [0u8; 4];
+        assert_eq!(rtt.read_memory(addr, &mut buf), 4);
+        assert_eq!(&buf, b"xiao");
+    }
+
+    #[test]
+    fn profile_json_includes_total_steps_field() {
+        use essiun_core::board::BoardSystem;
+        let sys = XiaoRp2350System::new();
+        let json = sys.profile_json();
+        assert_ne!(json, "{}", "UI-4: stop returning empty dict");
+        assert!(json.contains("total_steps"));
     }
 
     #[test]
