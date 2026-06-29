@@ -108,6 +108,14 @@ impl BoardSystem for XiaoRp2350System {
         "{}".to_string()
     }
 
+    fn dma_snapshot_json(&self) -> String {
+        essiun_rp2350::snapshot::dma_snapshot_json(&self.system)
+    }
+
+    fn pio_snapshot_json(&self) -> String {
+        essiun_rp2350::snapshot::pio_snapshot_json(&self.system)
+    }
+
     fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
         // Phase UI-1: delegate to the SoC's real Cortex-M33 register
         // snapshot. Shares `Rp2350System` with rp-pico2 so the same

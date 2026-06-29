@@ -58,6 +58,24 @@ pub trait BoardSystem {
     /// Profiling counters as a JSON string. Format is SoC-dependent.
     fn profile_json(&self) -> String;
 
+    /// DMA controller state as a JSON string. Default: empty `"{}"` for
+    /// boards without a DMA snapshot exporter (AVR, RP2040 today, RP2350
+    /// stubs). RP2350 boards override to expose the 16-channel + IRQ view
+    /// defined by [`essiun_rp2350::snapshot::dma_snapshot_json`].
+    ///
+    /// Not a hot path — called ad hoc by Web UI / CLI inspectors.
+    fn dma_snapshot_json(&self) -> String {
+        "{}".to_string()
+    }
+
+    /// PIO state as a JSON string. Default: empty `"{}"`. RP2350 boards
+    /// override to expose the 3 blocks × 4 SM view defined by
+    /// [`essiun_rp2350::snapshot::pio_snapshot_json`]. Bulky `instr_mem`
+    /// is intentionally excluded from the per-call snapshot.
+    fn pio_snapshot_json(&self) -> String {
+        "{}".to_string()
+    }
+
     /// CPU register snapshot as a trait object.
     ///
     /// Each architecture returns its own `Registers` implementation with

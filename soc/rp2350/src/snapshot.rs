@@ -323,6 +323,82 @@ fn capture_dma(sys: &Rp2350System) -> DmaSnapshot {
     }
 }
 
+/// Capture the DMA controller state and serialise it to a compact JSON
+/// string for host-side consumers (Web UI, CLI inspector).
+///
+/// UI-3 chose `serde_json::json!` over a hand-written formatter so the
+/// hierarchical schema (`channels[16] / intr / ints[4]`) stays free of
+/// escape/comma drift and bool-vs-number bugs. The shape follows
+/// `DmaSnapshot` field-for-field with snake_case keys — Web UIs are
+/// responsible for any hex formatting / pretty-printing.
+pub fn dma_snapshot_json(sys: &Rp2350System) -> String {
+    let snap = capture_dma(sys);
+    let channels: Vec<serde_json::Value> = snap
+        .channels
+        .iter()
+        .map(|ch| {
+            serde_json::json!({
+                "read_addr": ch.read_addr,
+                "write_addr": ch.write_addr,
+                "trans_count": ch.trans_count,
+                "ctrl": ch.ctrl,
+                "busy": ch.busy,
+                "en": ch.en,
+                "remaining": ch.remaining,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "channels": channels,
+        "intr": snap.intr,
+        "ints": snap.ints,
+    })
+    .to_string()
+}
+
+/// Capture the PIO0/1/2 block + per-SM state and serialise it to JSON.
+///
+/// Mirrors [`PioSnapshot`] (3 blocks, 4 SMs each). `instr_mem` is
+/// intentionally omitted, matching the in-memory snapshot scope; a
+/// future `pio_program_json(block)` endpoint can expose it on demand.
+pub fn pio_snapshot_json(sys: &Rp2350System) -> String {
+    let snap = PioSnapshot::capture(sys);
+    let blocks: Vec<serde_json::Value> = snap
+        .blocks
+        .iter()
+        .map(|blk| {
+            let sms: Vec<serde_json::Value> = blk
+                .sms
+                .iter()
+                .map(|sm| {
+                    serde_json::json!({
+                        "pc": sm.pc,
+                        "clkdiv": sm.clkdiv,
+                        "execctrl": sm.execctrl,
+                        "shiftctrl": sm.shiftctrl,
+                        "pinctrl": sm.pinctrl,
+                        "enabled": sm.enabled,
+                        "tx_level": sm.tx_level,
+                        "rx_level": sm.rx_level,
+                    })
+                })
+                .collect();
+            serde_json::json!({
+                "ctrl": blk.ctrl,
+                "fstat": blk.fstat,
+                "flevel": blk.flevel,
+                "intr": blk.intr,
+                "ints0": blk.ints0,
+                "ints1": blk.ints1,
+                "gpio_out": blk.gpio_out,
+                "gpio_oe": blk.gpio_oe,
+                "sms": sms,
+            })
+        })
+        .collect();
+    serde_json::json!({ "blocks": blocks }).to_string()
+}
+
 /// Records snapshots during test execution.
 ///
 /// Separate from `TraceRecorder` (which records external I/O events) —
@@ -1025,6 +1101,164 @@ mod tests {
     }
 
     // ---- Time-series & equality ----
+
+    // ---- UI-3: JSON exporters ----
+
+    #[test]
+    fn dma_snapshot_json_serialises_default_shape() {
+        let sys = Rp2350System::new();
+        let json = dma_snapshot_json(&sys);
+        let v: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+        assert_eq!(v["channels"].as_array().unwrap().len(), 16);
+        assert_eq!(v["ints"].as_array().unwrap().len(), 4);
+        assert_eq!(v["intr"].as_u64(), Some(0));
+        // Every per-channel field with its expected JSON type.
+        let ch0 = &v["channels"][0];
+        assert_eq!(ch0["read_addr"].as_u64(), Some(0));
+        assert_eq!(ch0["busy"].as_bool(), Some(false));
+        assert_eq!(ch0["en"].as_bool(), Some(false));
+        assert_eq!(ch0["remaining"].as_u64(), Some(0));
+    }
+
+    #[test]
+    fn dma_snapshot_json_round_trips_ch0_after_write() {
+        use essiun_rp_common::write_kind::WriteKind;
+        let mut sys = Rp2350System::new();
+        sys.dma.write_reg(0x00, 0xDEAD_BEEF, WriteKind::Normal); // ch0 READ_ADDR
+        sys.dma.write_reg(0x04, 0x2000_0200, WriteKind::Normal); // ch0 WRITE_ADDR
+        sys.dma.write_reg(0x08, 42, WriteKind::Normal); // ch0 TRANS_COUNT
+
+        let json = dma_snapshot_json(&sys);
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["channels"][0]["read_addr"].as_u64(), Some(0xDEAD_BEEF));
+        assert_eq!(v["channels"][0]["write_addr"].as_u64(), Some(0x2000_0200));
+        assert_eq!(v["channels"][0]["trans_count"].as_u64(), Some(42));
+    }
+
+    #[test]
+    fn pio_snapshot_json_serialises_default_shape() {
+        let sys = Rp2350System::new();
+        let json = pio_snapshot_json(&sys);
+        let v: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+        let blocks = v["blocks"].as_array().expect("blocks array");
+        assert_eq!(blocks.len(), 3);
+        for blk in blocks {
+            // INTR reset value is 0xF0 (TXNFULL bits[7:4] set per UI-2 test).
+            assert_eq!(blk["intr"].as_u64(), Some(0xF0));
+            assert_eq!(blk["sms"].as_array().unwrap().len(), 4);
+            // Default CLKDIV = 1<<16 (int=1.0).
+            assert_eq!(blk["sms"][0]["clkdiv"].as_u64(), Some(1 << 16));
+            assert_eq!(blk["sms"][0]["enabled"].as_bool(), Some(false));
+            assert_eq!(blk["sms"][0]["pc"].as_u64(), Some(0));
+        }
+    }
+
+    #[test]
+    fn pio_snapshot_json_reflects_pc_and_enable() {
+        use essiun_core::time::Tick;
+        let mut sys = Rp2350System::new();
+        sys.pio0.sm[1].pc = 7;
+        sys.pio0.set_ctrl(0b0010, Tick(0));
+
+        let json = pio_snapshot_json(&sys);
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["blocks"][0]["sms"][1]["pc"].as_u64(), Some(7));
+        assert_eq!(v["blocks"][0]["sms"][1]["enabled"].as_bool(), Some(true));
+    }
+
+    /// Pin the exact JSON key set of dma_snapshot_json's public contract.
+    ///
+    /// The Web UI parses these keys; silently adding or removing one is a
+    /// schema break that this test catches in CI. Keys appear here in the
+    /// order serde_json's default `BTreeMap`-backed `Object` produces them
+    /// (alphabetical), and that order is also fixed: if a transitive dep
+    /// ever flips `serde_json/preserve_order` on, this test fails loudly so
+    /// the change is intentional, not a silent contract drift.
+    #[test]
+    fn dma_snapshot_json_key_set_is_pinned() {
+        let sys = Rp2350System::new();
+        let json = dma_snapshot_json(&sys);
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+
+        let top: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(top, ["channels", "intr", "ints"]);
+
+        let ch_keys: Vec<&str> = v["channels"][0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            ch_keys,
+            [
+                "busy",
+                "ctrl",
+                "en",
+                "read_addr",
+                "remaining",
+                "trans_count",
+                "write_addr",
+            ]
+        );
+
+        // Also pin the bytewise prefix so dep-flip preserve_order would
+        // surface here instead of a JS runtime parse failure.
+        assert!(
+            json.starts_with(
+                r#"{"channels":[{"busy":false,"ctrl":0,"en":false,"read_addr":0,"remaining":0,"trans_count":0,"write_addr":0},"#
+            ),
+            "dma_snapshot_json prefix drifted: {json}"
+        );
+    }
+
+    /// Pin the exact JSON key set of pio_snapshot_json's public contract
+    /// at every nesting level (top / block / sm). See
+    /// `dma_snapshot_json_key_set_is_pinned` for the rationale.
+    #[test]
+    fn pio_snapshot_json_key_set_is_pinned() {
+        let sys = Rp2350System::new();
+        let json = pio_snapshot_json(&sys);
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+
+        let top: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(top, ["blocks"]);
+
+        let blk_keys: Vec<&str> = v["blocks"][0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        // BTreeMap alphabetical: "intr" < "ints0" < "ints1" (3-char prefix
+        // wins over 4-char prefix, common confusion).
+        assert_eq!(
+            blk_keys,
+            [
+                "ctrl", "flevel", "fstat", "gpio_oe", "gpio_out", "intr", "ints0", "ints1", "sms",
+            ]
+        );
+
+        let sm_keys: Vec<&str> = v["blocks"][0]["sms"][0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            sm_keys,
+            [
+                "clkdiv",
+                "enabled",
+                "execctrl",
+                "pc",
+                "pinctrl",
+                "rx_level",
+                "shiftctrl",
+                "tx_level",
+            ]
+        );
+    }
 
     #[test]
     fn dma_pio_snapshots_advance_over_time() {

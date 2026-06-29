@@ -231,4 +231,18 @@ impl EmulatorBridge {
     pub fn profile_json(&self) -> String {
         self.system.profile_json()
     }
+
+    /// DMA controller state as a JSON string. Default `"{}"` for boards
+    /// without a DMA exporter (AVR, RP2040 today). RP2350 boards return
+    /// the 16-channel + IRQ schema; consumers parse with `JSON.parse`.
+    pub fn dma_snapshot_json(&self) -> String {
+        self.system.dma_snapshot_json()
+    }
+
+    /// PIO state as a JSON string. Default `"{}"` for boards without a
+    /// PIO exporter. RP2350 boards return the 3 blocks × 4 SM schema;
+    /// `instr_mem` is intentionally not included.
+    pub fn pio_snapshot_json(&self) -> String {
+        self.system.pio_snapshot_json()
+    }
 }

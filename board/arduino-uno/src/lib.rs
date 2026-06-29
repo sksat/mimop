@@ -237,4 +237,13 @@ mod tests {
         let tx = sys.drain_uart_tx(0);
         assert_eq!(tx, b"A");
     }
+
+    // UI-3: BoardSystem default impls of dma_snapshot_json / pio_snapshot_json
+    // return "{}" for non-RP2350 boards (AVR has no DMA / PIO surface).
+    #[test]
+    fn dma_pio_snapshot_json_defaults_to_empty_object_on_avr() {
+        let sys = ArduinoUnoSystem::new();
+        assert_eq!(sys.dma_snapshot_json(), "{}");
+        assert_eq!(sys.pio_snapshot_json(), "{}");
+    }
 }

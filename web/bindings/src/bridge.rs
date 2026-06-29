@@ -130,6 +130,14 @@ impl WebSystem {
         self.board.profile_json()
     }
 
+    pub fn dma_snapshot_json(&self) -> String {
+        self.board.dma_snapshot_json()
+    }
+
+    pub fn pio_snapshot_json(&self) -> String {
+        self.board.pio_snapshot_json()
+    }
+
     /// RTT-capable memory access, if the board supports RTT polling.
     pub fn rtt_memory(&mut self) -> Option<&mut dyn RttMemory> {
         self.board.rtt_memory()

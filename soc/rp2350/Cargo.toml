@@ -15,6 +15,7 @@ categories = ["emulators", "embedded"]
 essiun-core = { path = "../../core", version = "0.1.0" }
 essiun-peripheral-ip = { path = "../../peripheral-ip", version = "0.1.0" }
 essiun-rp-common = { path = "../rp-common", version = "0.1.0" }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 essiun-testkit = { path = "../../testkit", version = "0.1.0" }

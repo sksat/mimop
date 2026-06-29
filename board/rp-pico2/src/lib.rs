@@ -129,6 +129,14 @@ impl BoardSystem for Pico2System {
         "{}".to_string()
     }
 
+    fn dma_snapshot_json(&self) -> String {
+        essiun_rp2350::snapshot::dma_snapshot_json(&self.system)
+    }
+
+    fn pio_snapshot_json(&self) -> String {
+        essiun_rp2350::snapshot::pio_snapshot_json(&self.system)
+    }
+
     fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
         // Phase UI-1: delegate to the SoC's real Cortex-M33 register
         // snapshot (r0-r12 / sp / lr / pc / xpsr / primask / basepri /
@@ -246,6 +254,128 @@ mod tests {
         assert_eq!(regs.arch_name(), "RISC-V Hazard3 (stub)");
         assert!(regs.get("r0").is_none());
         assert!(regs.iter_entries().is_empty());
+    }
+
+    // ---- UI-3: DMA + PIO snapshot JSON exporters ----
+
+    #[test]
+    fn dma_snapshot_json_parses_with_expected_shape() {
+        let sys = Pico2System::new();
+        let json = sys.dma_snapshot_json();
+        let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+        let channels = parsed["channels"].as_array().expect("channels is array");
+        assert_eq!(channels.len(), 16, "RP2350 has 16 DMA channels");
+        // Every channel slot present with all required fields.
+        for (idx, ch) in channels.iter().enumerate() {
+            assert!(ch["read_addr"].is_number(), "ch{idx}.read_addr");
+            assert!(ch["write_addr"].is_number(), "ch{idx}.write_addr");
+            assert!(ch["trans_count"].is_number(), "ch{idx}.trans_count");
+            assert!(ch["ctrl"].is_number(), "ch{idx}.ctrl");
+            assert!(ch["busy"].is_boolean(), "ch{idx}.busy");
+            assert!(ch["en"].is_boolean(), "ch{idx}.en");
+            assert!(ch["remaining"].is_number(), "ch{idx}.remaining");
+        }
+        assert!(parsed["intr"].is_number(), "intr");
+        let ints = parsed["ints"].as_array().expect("ints is array");
+        assert_eq!(ints.len(), 4, "INTS0..3 (4 IRQ lines)");
+    }
+
+    #[test]
+    fn dma_snapshot_json_reflects_register_writes() {
+        use essiun_rp_common::write_kind::WriteKind;
+        let mut sys = Pico2System::new();
+        // Channel 0 READ_ADDR = 0xDEAD_BEEF — must surface through the
+        // BoardSystem JSON path.
+        sys.system
+            .dma
+            .write_reg(0x00, 0xDEAD_BEEF, WriteKind::Normal);
+        // Channel 12 (RP2350-only) WRITE_ADDR for stride coverage.
+        sys.system
+            .dma
+            .write_reg(12 * 0x40 + 0x04, 0xCAFE_BABE, WriteKind::Normal);
+
+        let json = sys.dma_snapshot_json();
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            parsed["channels"][0]["read_addr"].as_u64(),
+            Some(0xDEAD_BEEF)
+        );
+        assert_eq!(
+            parsed["channels"][12]["write_addr"].as_u64(),
+            Some(0xCAFE_BABE)
+        );
+    }
+
+    #[test]
+    fn pio_snapshot_json_parses_with_expected_shape() {
+        let sys = Pico2System::new();
+        let json = sys.pio_snapshot_json();
+        let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+        let blocks = parsed["blocks"].as_array().expect("blocks is array");
+        assert_eq!(blocks.len(), 3, "PIO0/1/2");
+        for (b_idx, blk) in blocks.iter().enumerate() {
+            for field in [
+                "ctrl", "fstat", "flevel", "intr", "ints0", "ints1", "gpio_out", "gpio_oe",
+            ] {
+                assert!(blk[field].is_number(), "block{b_idx}.{field}");
+            }
+            let sms = blk["sms"].as_array().expect("sms is array");
+            assert_eq!(sms.len(), 4, "block{b_idx} has 4 state machines");
+            for (s_idx, sm) in sms.iter().enumerate() {
+                assert!(sm["pc"].is_number(), "block{b_idx}.sm{s_idx}.pc");
+                assert!(sm["clkdiv"].is_number(), "block{b_idx}.sm{s_idx}.clkdiv");
+                assert!(
+                    sm["execctrl"].is_number(),
+                    "block{b_idx}.sm{s_idx}.execctrl"
+                );
+                assert!(sm["shiftctrl"].is_number());
+                assert!(sm["pinctrl"].is_number());
+                assert!(sm["enabled"].is_boolean());
+                assert!(sm["tx_level"].is_number());
+                assert!(sm["rx_level"].is_number());
+            }
+        }
+    }
+
+    #[test]
+    fn pio_snapshot_json_reflects_sm_enable_and_pc() {
+        use essiun_core::time::Tick;
+        let mut sys = Pico2System::new();
+        sys.system.pio0.sm[2].pc = 19;
+        sys.system.pio0.set_ctrl(0b0100, Tick(0)); // enable SM2
+        sys.system.pio1.set_ctrl(0b1000, Tick(0)); // enable SM3
+
+        let json = sys.pio_snapshot_json();
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["blocks"][0]["sms"][2]["pc"].as_u64(), Some(19));
+        assert_eq!(
+            parsed["blocks"][0]["sms"][2]["enabled"].as_bool(),
+            Some(true)
+        );
+        assert_eq!(
+            parsed["blocks"][0]["sms"][0]["enabled"].as_bool(),
+            Some(false)
+        );
+        assert_eq!(
+            parsed["blocks"][1]["sms"][3]["enabled"].as_bool(),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn snapshot_json_callable_through_board_system_trait() {
+        // Bind to the trait object so the trait method (not an inherent
+        // shadow) is the call site — protects against accidental future
+        // shadowing in `impl Pico2System`.
+        use essiun_core::board::BoardSystem;
+        let sys = Pico2System::new();
+        let board: &dyn BoardSystem = &sys;
+        let dma: serde_json::Value =
+            serde_json::from_str(&board.dma_snapshot_json()).expect("dma JSON");
+        let pio: serde_json::Value =
+            serde_json::from_str(&board.pio_snapshot_json()).expect("pio JSON");
+        assert_eq!(dma["channels"].as_array().unwrap().len(), 16);
+        assert_eq!(pio["blocks"].as_array().unwrap().len(), 3);
     }
 
     #[test]

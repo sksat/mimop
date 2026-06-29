@@ -940,8 +940,10 @@ name = "essiun-rp-pico2"
 version = "0.1.0"
 dependencies = [
  "essiun-core",
+ "essiun-rp-common",
  "essiun-rp2350",
  "essiun-testkit",
+ "serde_json",
 ]
 
 [[package]]
@@ -968,6 +970,7 @@ dependencies = [
  "essiun-rp-common",
  "essiun-testkit",
  "object 0.38.1",
+ "serde_json",
 ]
 
 [[package]]
