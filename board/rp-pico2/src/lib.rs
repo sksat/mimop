@@ -163,8 +163,10 @@ impl BoardSystem for Pico2System {
     fn rtt_scan_range(&self) -> Option<core::ops::Range<u32>> {
         // RP2350 SRAM: 520 KB at 0x2000_0000 (datasheet §2.2). UI-4.5
         // fixes the previous silent drop of RTT control blocks placed
-        // beyond the RP2040-shaped 264 KB window.
-        Some(0x2000_0000..0x2008_2000)
+        // beyond the RP2040-shaped 264 KB window. Use the canonical
+        // consts so all RP2350 boards stay in lockstep with the poller.
+        use essiun_core::rtt_poller::{RP2350_DEFAULT_RTT_SRAM_BASE, RP2350_DEFAULT_RTT_SRAM_END};
+        Some(RP2350_DEFAULT_RTT_SRAM_BASE..RP2350_DEFAULT_RTT_SRAM_END)
     }
 }
 

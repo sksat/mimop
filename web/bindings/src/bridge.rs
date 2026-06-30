@@ -154,7 +154,13 @@ impl WebSystem {
     /// board, taken from [`BoardSystem::rtt_scan_range`]. Used by
     /// [`RttState::from_elf`] callers to build an [`RttPollerConfig`]
     /// that matches the SoC geometry (RP2040: 264 KB, RP2350: 520 KB).
-    pub fn rtt_scan_range(&self) -> Option<core::ops::Range<u32>> {
+    ///
+    /// `pub(crate)`: `core::ops::Range<u32>` does not cross the
+    /// wasm-bindgen boundary, so this can never be called from JS — it
+    /// is consumed only by the in-crate `RttState::from_elf` path in
+    /// `lib.rs`. Keeping it crate-private prevents it from showing up as
+    /// reachable dead API in the public surface.
+    pub(crate) fn rtt_scan_range(&self) -> Option<core::ops::Range<u32>> {
         self.board.rtt_scan_range()
     }
 }

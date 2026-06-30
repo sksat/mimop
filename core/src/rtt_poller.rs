@@ -46,10 +46,29 @@ struct CachedChannel {
 /// backwards-compatible RP2040 constructor). SoCs with a different SRAM
 /// shape — notably RP2350 with its 520 KB SRAM — build their own
 /// [`RttPollerConfig`] instead.
+///
+/// 型は `u32` を採用 (Cortex-M / RP2350 とも 32-bit addressing で、
+/// [`RttPollerConfig::sram_size`] が `u32` であることに合わせる;
+/// `sram_size: usize` だと `buffer_ptr.checked_add` のような u32
+/// アドレス境界計算で overflow 検査の意味が薄れるため避ける)。
 pub const RP2040_DEFAULT_RTT_SRAM_BASE: u32 = 0x2000_0000;
 pub const RP2040_DEFAULT_RTT_SRAM_SIZE: u32 = 264 * 1024; // 264KB
 pub const RP2040_DEFAULT_RTT_SRAM_END: u32 =
     RP2040_DEFAULT_RTT_SRAM_BASE + RP2040_DEFAULT_RTT_SRAM_SIZE;
+
+/// Default RP2350 SRAM range for RTT control block scanning (520 KB at
+/// 0x2000_0000; datasheet §2.2). Shared by Pico 2 and XIAO RP2350 board
+/// crates through [`crate::board::BoardSystem::rtt_scan_range`], and by
+/// [`RttPollerConfig::rp2350`] for direct CLI/test construction.
+///
+/// 型は `u32` を採用 (Cortex-M33 / Hazard3 とも 32-bit addressing で、
+/// [`RttPollerConfig::sram_size`] が `u32` であることに合わせる;
+/// `sram_size: usize` だと `buffer_ptr.checked_add` のような u32
+/// アドレス境界計算で overflow 検査の意味が薄れるため避ける)。
+pub const RP2350_DEFAULT_RTT_SRAM_BASE: u32 = 0x2000_0000;
+pub const RP2350_DEFAULT_RTT_SRAM_SIZE: u32 = 520 * 1024; // 520KB
+pub const RP2350_DEFAULT_RTT_SRAM_END: u32 =
+    RP2350_DEFAULT_RTT_SRAM_BASE + RP2350_DEFAULT_RTT_SRAM_SIZE;
 
 /// Configuration for [`RttPoller`].
 ///
@@ -76,6 +95,18 @@ impl RttPollerConfig {
             symbol_addr,
             sram_base: RP2040_DEFAULT_RTT_SRAM_BASE,
             sram_size: RP2040_DEFAULT_RTT_SRAM_SIZE,
+        }
+    }
+
+    /// Named constructor for the RP2350 / Pico 2 / XIAO RP2350 geometry
+    /// (520 KB SRAM at 0x2000_0000). Mirrors
+    /// `BoardSystem::rtt_scan_range` for those boards, so CLI and direct
+    /// callers can build a matching config without restating the literals.
+    pub fn rp2350(symbol_addr: Option<u32>) -> Self {
+        Self {
+            symbol_addr,
+            sram_base: RP2350_DEFAULT_RTT_SRAM_BASE,
+            sram_size: RP2350_DEFAULT_RTT_SRAM_SIZE,
         }
     }
 }
