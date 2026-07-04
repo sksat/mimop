@@ -23,6 +23,7 @@ interface MockBridge {
   sys_clk_hz: ReturnType<typeof vi.fn>;
   free: ReturnType<typeof vi.fn>;
   debug_summary: ReturnType<typeof vi.fn>;
+  snapshot_all_json: ReturnType<typeof vi.fn>;
 }
 
 function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
@@ -47,6 +48,7 @@ function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
     sys_clk_hz: vi.fn(() => 125_000_000),
     free: vi.fn(),
     debug_summary: vi.fn(() => ""),
+    snapshot_all_json: vi.fn(() => "{\"schema_version\":1,\"board\":\"mock\"}"),
     ...overrides,
   };
 }
@@ -300,6 +302,128 @@ describe("emulator worker message handler", () => {
       handler({ type: "run" });
 
       expect(posted).toContainEqual({ type: "uart", data: "final output" });
+    });
+  });
+
+  // ---- UI-5: debug snapshot subscription ----
+  describe("debug snapshot subscription", () => {
+    it("does not call snapshot_all_json when unsubscribed", () => {
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      posted.length = 0;
+      mockBridge.snapshot_all_json.mockClear();
+
+      handler({ type: "step" });
+      handler({ type: "pause" });
+
+      expect(mockBridge.snapshot_all_json).not.toHaveBeenCalled();
+      expect(posted.filter((e) => e.type === "debug_snapshot")).toHaveLength(0);
+    });
+
+    it("emits one snapshot immediately on subscribe", () => {
+      mockBridge.snapshot_all_json.mockReturnValue(
+        JSON.stringify({ schema_version: 1, board: "pico", tick: 7 }),
+      );
+      mockBridge.current_tick.mockReturnValue(7);
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      posted.length = 0;
+
+      handler({ type: "subscribe_debug_snapshot" });
+
+      const snaps = posted.filter((e) => e.type === "debug_snapshot");
+      expect(snaps).toHaveLength(1);
+      expect(snaps[0]).toMatchObject({
+        type: "debug_snapshot",
+        tick: 7,
+      });
+      expect(mockBridge.snapshot_all_json).toHaveBeenCalledTimes(1);
+    });
+
+    it("stops emitting snapshots after unsubscribe", () => {
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      handler({ type: "subscribe_debug_snapshot" });
+      posted.length = 0;
+      mockBridge.snapshot_all_json.mockClear();
+
+      handler({ type: "unsubscribe_debug_snapshot" });
+      handler({ type: "step" });
+      handler({ type: "pause" });
+
+      expect(mockBridge.snapshot_all_json).not.toHaveBeenCalled();
+      expect(posted.filter((e) => e.type === "debug_snapshot")).toHaveLength(0);
+    });
+
+    it("request emits one snapshot regardless of subscription state", () => {
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      posted.length = 0;
+      mockBridge.snapshot_all_json.mockClear();
+
+      handler({ type: "request_debug_snapshot" });
+
+      expect(mockBridge.snapshot_all_json).toHaveBeenCalledTimes(1);
+      expect(posted.filter((e) => e.type === "debug_snapshot")).toHaveLength(1);
+    });
+
+    it("subscribed step emits a fresh snapshot alongside step_done", () => {
+      mockBridge.current_tick.mockReturnValue(42);
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      handler({ type: "subscribe_debug_snapshot" });
+      posted.length = 0;
+      mockBridge.snapshot_all_json.mockClear();
+
+      handler({ type: "step" });
+
+      expect(mockBridge.snapshot_all_json).toHaveBeenCalledTimes(1);
+      const snaps = posted.filter((e) => e.type === "debug_snapshot");
+      expect(snaps).toHaveLength(1);
+      expect(posted.some((e) => e.type === "step_done")).toBe(true);
+    });
+
+    it("subscribed pause emits a fresh snapshot alongside state", () => {
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      handler({ type: "subscribe_debug_snapshot" });
+      posted.length = 0;
+      mockBridge.snapshot_all_json.mockClear();
+
+      handler({ type: "pause" });
+
+      expect(mockBridge.snapshot_all_json).toHaveBeenCalledTimes(1);
+      expect(posted.filter((e) => e.type === "debug_snapshot")).toHaveLength(1);
+    });
+
+    it("interval guard suppresses snapshot on rapid run iterations", () => {
+      // First run: snapshot_all_json invoked because lastDebugSnapshotWallTime
+      // was reset to 0 by the previous subscribe. Immediately after,
+      // performance.now() has barely advanced, so the guard must skip.
+      mockBridge.run_slice.mockReturnValue(500_000);
+      // Halt on the second iteration to keep this test bounded.
+      mockBridge.is_halted.mockReturnValueOnce(false).mockReturnValueOnce(true);
+
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      handler({ type: "load_elf", data: new Uint8Array([1]) });
+      handler({ type: "subscribe_debug_snapshot", intervalMs: 10_000 });
+      // After subscribe, one immediate emit already fired. The next
+      // in-loop maybeEmit calls must be gated by the 10s interval.
+      const initialCallCount = mockBridge.snapshot_all_json.mock.calls.length;
+      expect(initialCallCount).toBeGreaterThanOrEqual(1);
+
+      handler({ type: "run" });
+
+      // The run iteration should not have added another snapshot
+      // (interval guard hasn't elapsed). Halt path may add one final
+      // snapshot but with a large intervalMs the run iteration itself
+      // must not.
+      const inLoopCalls =
+        mockBridge.snapshot_all_json.mock.calls.length - initialCallCount;
+      // Halt path adds one snapshot; run-loop interval guard must NOT
+      // add any additional ones between subscribe and halt.
+      expect(inLoopCalls).toBeLessThanOrEqual(1);
     });
   });
 });

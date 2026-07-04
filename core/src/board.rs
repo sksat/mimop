@@ -76,6 +76,66 @@ pub trait BoardSystem {
         "{}".to_string()
     }
 
+    /// Canonical board name used in the debug snapshot envelope
+    /// ([`BoardSystem::snapshot_all_json`]). Default `"unknown"`; each
+    /// board overrides to return its selector string (`"pico"`,
+    /// `"pico2"`, `"xiao-rp2040"`, `"xiao-rp2350"`, `"arduino-uno"`).
+    fn board_name(&self) -> &'static str {
+        "unknown"
+    }
+
+    /// Board capability descriptor packed into the debug snapshot
+    /// envelope under `capabilities`. Default `"{}"` — boards that host
+    /// SoC-specific peripherals worth advertising (RP2350 DMA/PIO
+    /// counts) override to return a JSON object literal.
+    ///
+    /// Kept as `String` rather than a typed struct so `essiun-core`
+    /// stays free of a `serde_json` dependency; the value must be a
+    /// syntactically-valid JSON object body embedded verbatim in the
+    /// envelope by [`BoardSystem::snapshot_all_json`].
+    fn snapshot_capabilities_json(&self) -> String {
+        "{}".to_string()
+    }
+
+    /// Integrated debug snapshot envelope (UI-5).
+    ///
+    /// Produces a single JSON document combining every board-visible
+    /// diagnostic surface: `board`, `capabilities`, `cpu`, `dma`, `pio`,
+    /// `profile`, `schema_version`, `tick`. Keys are emitted in
+    /// alphabetical order to match a `BTreeMap`-backed serialiser and
+    /// keep byte-level golden tests stable; `schema_version` starts at
+    /// `1` and future sections are added as optional fields.
+    ///
+    /// Not a hot path — hosts throttle calls (Web UI: 4 Hz via
+    /// [`crate::rtt_poller`]-style interval-guard). The default
+    /// composes existing accessors (`profile_json`,
+    /// `dma_snapshot_json`, `pio_snapshot_json`, `cpu_registers`,
+    /// `current_tick`, `board_name`, `snapshot_capabilities_json`) so
+    /// no board needs to reimplement it just to get the envelope.
+    fn snapshot_all_json(&self) -> String {
+        let regs = self.cpu_registers();
+        let cpu_json = cpu_registers_to_json(regs.as_ref());
+        let mut s = String::with_capacity(256);
+        s.push('{');
+        // Alphabetical key order (matches serde_json's BTreeMap-backed Value).
+        s.push_str("\"board\":\"");
+        push_json_str_escaped(&mut s, self.board_name());
+        s.push_str("\",\"capabilities\":");
+        s.push_str(&self.snapshot_capabilities_json());
+        s.push_str(",\"cpu\":");
+        s.push_str(&cpu_json);
+        s.push_str(",\"dma\":");
+        s.push_str(&self.dma_snapshot_json());
+        s.push_str(",\"pio\":");
+        s.push_str(&self.pio_snapshot_json());
+        s.push_str(",\"profile\":");
+        s.push_str(&self.profile_json());
+        s.push_str(",\"schema_version\":1,\"tick\":");
+        s.push_str(&self.current_tick().0.to_string());
+        s.push('}');
+        s
+    }
+
     /// CPU register snapshot as a trait object.
     ///
     /// Each architecture returns its own `Registers` implementation with
@@ -292,6 +352,57 @@ impl Registers for UnimplementedRegisters {
     }
 }
 
+/// Escape a string into a JSON string body (no surrounding quotes).
+///
+/// Board / register names are ASCII identifiers, but we still handle the
+/// mandatory JSON escapes so a hostile string can't split the envelope.
+fn push_json_str_escaped(out: &mut String, s: &str) {
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+}
+
+/// Serialise a [`Registers`] trait object to the CPU section of the
+/// UI-5 snapshot envelope: `{ "arch_name": …, "pc_byte_addr": …,
+/// "registers": [ { "bit_width": …, "name": …, "value": … }, … ] }`.
+///
+/// Keys inside each register entry are alphabetical to match the
+/// envelope's global ordering rule.
+fn cpu_registers_to_json(regs: &dyn Registers) -> String {
+    let mut s = String::with_capacity(64);
+    s.push('{');
+    s.push_str("\"arch_name\":\"");
+    push_json_str_escaped(&mut s, regs.arch_name());
+    s.push_str("\",\"pc_byte_addr\":");
+    s.push_str(&regs.pc_byte_addr().to_string());
+    s.push_str(",\"registers\":[");
+    let entries = regs.iter_entries();
+    for (i, entry) in entries.iter().enumerate() {
+        if i > 0 {
+            s.push(',');
+        }
+        s.push_str("{\"bit_width\":");
+        s.push_str(&entry.value.bit_width().to_string());
+        s.push_str(",\"name\":\"");
+        push_json_str_escaped(&mut s, entry.name);
+        s.push_str("\",\"value\":");
+        s.push_str(&entry.value.as_u64().to_string());
+        s.push('}');
+    }
+    s.push_str("]}");
+    s
+}
+
 /// LED state. Represents board-specific LED configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LedStates {
@@ -301,4 +412,213 @@ pub enum LedStates {
     Single { on: bool },
     /// RGB LED, each channel on/off (XIAO RP2040: GPIO17/16/25, active-low).
     Rgb { red: bool, green: bool, blue: bool },
+}
+
+#[cfg(test)]
+mod tests {
+    //! UI-5: schema pin tests for the integrated debug snapshot envelope
+    //! default implementation. Board-specific overrides are covered in
+    //! their own crates.
+    use super::*;
+    use crate::assert_dsl::MemWidth;
+    use crate::time::Tick;
+
+    /// Minimal `Registers` stub returning a fixed two-entry set for
+    /// exercising `cpu_registers_to_json` and the CPU section shape.
+    #[derive(Debug)]
+    struct TinyRegs;
+
+    impl Registers for TinyRegs {
+        fn get(&self, name: &str) -> Option<RegValue> {
+            match name.to_ascii_lowercase().as_str() {
+                "r0" => Some(RegValue::U32(0x11)),
+                "sp" => Some(RegValue::U8(0x22)),
+                _ => None,
+            }
+        }
+        fn iter_entries(&self) -> Vec<RegEntry> {
+            vec![
+                RegEntry {
+                    name: "r0",
+                    value: RegValue::U32(0x11),
+                },
+                RegEntry {
+                    name: "sp",
+                    value: RegValue::U8(0x22),
+                },
+            ]
+        }
+        fn arch_name(&self) -> &'static str {
+            "TinyISA"
+        }
+        fn pc_byte_addr(&self) -> u32 {
+            0x2000_0100
+        }
+    }
+
+    /// Minimal `BoardSystem` stub that lets us drive only the default
+    /// `snapshot_all_json`.
+    struct DummyBoard {
+        tick: Tick,
+        board: &'static str,
+        profile: String,
+        dma: String,
+        pio: String,
+        caps: String,
+    }
+
+    impl BoardSystem for DummyBoard {
+        fn load_elf(&mut self, _data: &[u8]) -> Result<LoadResult, String> {
+            Err("stub".into())
+        }
+        fn step_one(&mut self) -> bool {
+            false
+        }
+        fn run_until(&mut self, _limit: Tick) {}
+        fn is_halted(&self) -> bool {
+            false
+        }
+        fn halt_reason(&self) -> Option<&str> {
+            None
+        }
+        fn current_tick(&self) -> Tick {
+            self.tick
+        }
+        fn sys_clk_hz(&self) -> u64 {
+            1
+        }
+        fn drain_uart_tx(&mut self, _index: u8) -> Vec<u8> {
+            Vec::new()
+        }
+        fn led_states(&self) -> LedStates {
+            LedStates::None
+        }
+        fn gpio_output_state(&self) -> GpioSnapshot {
+            GpioSnapshot {
+                output: 0,
+                output_enable: 0,
+                pin_count: 0,
+            }
+        }
+        fn debug_summary(&self) -> String {
+            String::new()
+        }
+        fn profile_json(&self) -> String {
+            self.profile.clone()
+        }
+        fn dma_snapshot_json(&self) -> String {
+            self.dma.clone()
+        }
+        fn pio_snapshot_json(&self) -> String {
+            self.pio.clone()
+        }
+        fn board_name(&self) -> &'static str {
+            self.board
+        }
+        fn snapshot_capabilities_json(&self) -> String {
+            self.caps.clone()
+        }
+        fn cpu_registers(&self) -> Box<dyn Registers> {
+            Box::new(TinyRegs)
+        }
+        fn read_memory(&self, _addr: u64, _width: MemWidth) -> Option<u64> {
+            None
+        }
+    }
+
+    fn dummy(board: &'static str, tick: u64) -> DummyBoard {
+        DummyBoard {
+            tick: Tick(tick),
+            board,
+            profile: "{\"total_steps\":0}".into(),
+            dma: "{}".into(),
+            pio: "{}".into(),
+            caps: "{}".into(),
+        }
+    }
+
+    #[test]
+    fn snapshot_all_json_default_keys_are_alphabetical() {
+        let sys = dummy("stubby", 7);
+        let json = sys.snapshot_all_json();
+        // Byte-prefix golden: locks the alphabetical BTreeMap-style order
+        // so any accidental reorder (or optional field removal) shows up
+        // here loudly. Sections use the stubbed values above.
+        assert!(
+            json.starts_with(
+                r#"{"board":"stubby","capabilities":{},"cpu":{"arch_name":"TinyISA","pc_byte_addr":536871168,"registers":[{"bit_width":32,"name":"r0","value":17},{"bit_width":8,"name":"sp","value":34}]},"dma":{},"pio":{},"profile":{"total_steps":0},"schema_version":1,"tick":7"#
+            ),
+            "UI-5 envelope prefix drifted: {json}"
+        );
+        assert!(json.ends_with("}"), "envelope must be a single object");
+    }
+
+    #[test]
+    fn snapshot_all_json_default_envelope_is_valid_json() {
+        // No serde_json in core, so validate via a tiny hand-rolled
+        // balance check — braces / quotes must round-trip.
+        let sys = dummy("pico", 0);
+        let json = sys.snapshot_all_json();
+        let mut depth: i32 = 0;
+        let mut in_str = false;
+        let mut escape = false;
+        for c in json.chars() {
+            if escape {
+                escape = false;
+                continue;
+            }
+            if in_str {
+                match c {
+                    '\\' => escape = true,
+                    '"' => in_str = false,
+                    _ => {}
+                }
+                continue;
+            }
+            match c {
+                '"' => in_str = true,
+                '{' | '[' => depth += 1,
+                '}' | ']' => depth -= 1,
+                _ => {}
+            }
+            assert!(depth >= 0, "brace underflow at {c:?}: {json}");
+        }
+        assert_eq!(depth, 0, "unbalanced envelope: {json}");
+    }
+
+    #[test]
+    fn cpu_section_wraps_bit_width_and_pc() {
+        let sys = dummy("uno", 3);
+        let json = sys.snapshot_all_json();
+        assert!(json.contains(r#""arch_name":"TinyISA""#));
+        assert!(json.contains(r#""pc_byte_addr":536871168"#));
+        assert!(json.contains(r#""bit_width":32"#));
+        assert!(json.contains(r#""bit_width":8"#));
+        assert!(json.contains(r#""name":"r0""#));
+        assert!(json.contains(r#""name":"sp""#));
+    }
+
+    #[test]
+    fn board_name_escapes_special_chars() {
+        // Board names are static in production, but the escape path must
+        // still be exercised so a hostile future name can't split JSON.
+        let mut sys = dummy("safe", 0);
+        sys.board = "with\"quote";
+        let json = sys.snapshot_all_json();
+        assert!(
+            json.contains(r#""board":"with\"quote""#),
+            "quote must be escaped: {json}"
+        );
+    }
+
+    #[test]
+    fn capabilities_section_embeds_verbatim() {
+        let mut sys = dummy("pico2", 0);
+        sys.caps = r#"{"dma_channels":16,"pio_blocks":3}"#.into();
+        let json = sys.snapshot_all_json();
+        assert!(
+            json.contains(r#""capabilities":{"dma_channels":16,"pio_blocks":3}"#),
+            "capabilities embedded verbatim: {json}"
+        );
+    }
 }

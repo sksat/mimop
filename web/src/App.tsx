@@ -6,6 +6,7 @@ import { ElfLoader } from "./components/ElfLoader";
 import { Controls } from "./components/Controls";
 import { UartTerminal } from "./components/UartTerminal";
 import { StatusBar } from "./components/StatusBar";
+import { DebugDrawer } from "./components/DebugDrawer";
 import { BoardSelector } from "./components/board/Selector";
 import { PicoBoard } from "./components/board/Pico";
 import { XiaoBoard } from "./components/board/Xiao";
@@ -14,6 +15,7 @@ import { useEmulatorWorker } from "./hooks/useEmulatorWorker";
 
 function Workbench({ board }: { board: Board }) {
   const emu = useEmulatorWorker(board);
+  const [debugDrawerOpen, setDebugDrawerOpen] = useState(false);
 
   if (!emu.wasmReady) {
     return <div className="loading-screen">Initializing emulator</div>;
@@ -27,6 +29,25 @@ function Workbench({ board }: { board: Board }) {
         haltReason={emu.haltReason}
         running={emu.running}
         error={emu.error}
+      />
+
+      <div className="workbench-toolbar">
+        <button
+          type="button"
+          className="debug-drawer-toggle"
+          onClick={() => setDebugDrawerOpen((v) => !v)}
+          aria-expanded={debugDrawerOpen}
+        >
+          {debugDrawerOpen ? "Hide" : "Show"} Debug Snapshot
+        </button>
+      </div>
+
+      <DebugDrawer
+        open={debugDrawerOpen}
+        onClose={() => setDebugDrawerOpen(false)}
+        debugSnapshotRaw={emu.debugSnapshotRaw}
+        subscribeDebugSnapshot={emu.subscribeDebugSnapshot}
+        unsubscribeDebugSnapshot={emu.unsubscribeDebugSnapshot}
       />
 
       <div className="workbench-main">

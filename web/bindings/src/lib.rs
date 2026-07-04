@@ -256,4 +256,14 @@ impl EmulatorBridge {
     pub fn pio_snapshot_json(&self) -> String {
         self.system.pio_snapshot_json()
     }
+
+    /// UI-5: integrated debug snapshot envelope as a JSON string. The
+    /// envelope merges `profile` + `dma` + `pio` + `cpu` +
+    /// `capabilities` under a `schema_version` gate, produced by
+    /// `essiun_core::board::BoardSystem::snapshot_all_json`. Worker
+    /// throttles calls via a subscribe/unsubscribe protocol; it is not
+    /// a hot path.
+    pub fn snapshot_all_json(&self) -> String {
+        self.system.snapshot_all_json()
+    }
 }

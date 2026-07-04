@@ -15,3 +15,6 @@ categories = ["emulators", "embedded"]
 essiun-core = { path = "../../core", version = "0.1.0" }
 essiun-atmega328p = { path = "../../soc/atmega328p", version = "0.1.0" }
 ihex = "3.0"
+
+[dev-dependencies]
+serde_json = { workspace = true }

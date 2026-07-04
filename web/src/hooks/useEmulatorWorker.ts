@@ -20,6 +20,14 @@ export function useEmulatorWorker(board: Board) {
   const [ledRgb, setLedRgb] = useState<LedRgb | undefined>(undefined);
   const [warning, setWarning] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * UI-5: latest integrated debug snapshot envelope (raw JSON string).
+   * Kept unparsed here so the hook stays cheap; the DebugDrawer lazily
+   * parses it when the user has the panel open.
+   */
+  const [debugSnapshotRaw, setDebugSnapshotRaw] = useState<string | null>(
+    null,
+  );
 
   const workerRef = useRef<InstanceType<typeof EmulatorWorker> | null>(null);
 
@@ -82,6 +90,10 @@ export function useEmulatorWorker(board: Board) {
           setHalted(event.halted);
           setHaltReason(event.haltReason);
           break;
+        case "debug_snapshot":
+          // UI-5: keep the raw envelope string; DebugDrawer parses it.
+          setDebugSnapshotRaw(event.data);
+          break;
       }
     };
 
@@ -117,6 +129,18 @@ export function useEmulatorWorker(board: Board) {
     send({ type: "set_speed", target });
   }, []);
 
+  const subscribeDebugSnapshot = useCallback((intervalMs?: number) => {
+    send({ type: "subscribe_debug_snapshot", intervalMs });
+  }, []);
+
+  const unsubscribeDebugSnapshot = useCallback(() => {
+    send({ type: "unsubscribe_debug_snapshot" });
+  }, []);
+
+  const requestDebugSnapshot = useCallback(() => {
+    send({ type: "request_debug_snapshot" });
+  }, []);
+
   return {
     wasmReady,
     loaded,
@@ -139,5 +163,9 @@ export function useEmulatorWorker(board: Board) {
     pause,
     step,
     setTargetSpeed,
+    debugSnapshotRaw,
+    subscribeDebugSnapshot,
+    unsubscribeDebugSnapshot,
+    requestDebugSnapshot,
   };
 }

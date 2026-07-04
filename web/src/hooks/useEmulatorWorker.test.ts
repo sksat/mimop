@@ -216,4 +216,76 @@ describe("useEmulatorWorker", () => {
     unmount();
     expect(mockWorker.terminate).toHaveBeenCalled();
   });
+
+  // ---- UI-5: debug snapshot subscription ----
+
+  it("subscribeDebugSnapshot forwards intervalMs to the worker", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    act(() => result.current.subscribeDebugSnapshot(500));
+
+    expect(mockWorker.postMessage).toHaveBeenCalledWith({
+      type: "subscribe_debug_snapshot",
+      intervalMs: 500,
+    });
+  });
+
+  it("subscribeDebugSnapshot with no arg omits intervalMs", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    act(() => result.current.subscribeDebugSnapshot());
+
+    // Undefined → worker falls back to its default. Ensure the shape is
+    // still emitted verbatim so the worker can distinguish "no arg" from
+    // "arg=undefined".
+    expect(mockWorker.postMessage).toHaveBeenCalledWith({
+      type: "subscribe_debug_snapshot",
+      intervalMs: undefined,
+    });
+  });
+
+  it("unsubscribeDebugSnapshot sends the corresponding command", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    act(() => result.current.unsubscribeDebugSnapshot());
+
+    expect(mockWorker.postMessage).toHaveBeenCalledWith({
+      type: "unsubscribe_debug_snapshot",
+    });
+  });
+
+  it("requestDebugSnapshot sends the one-shot command", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    act(() => result.current.requestDebugSnapshot());
+
+    expect(mockWorker.postMessage).toHaveBeenCalledWith({
+      type: "request_debug_snapshot",
+    });
+  });
+
+  it("stores the raw envelope from debug_snapshot events", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    expect(result.current.debugSnapshotRaw).toBeNull();
+
+    const payload = JSON.stringify({
+      schema_version: 1,
+      board: "pico",
+      tick: 42,
+    });
+    simulateEvent({ type: "debug_snapshot", tick: 42, data: payload });
+
+    expect(result.current.debugSnapshotRaw).toBe(payload);
+  });
 });

@@ -499,6 +499,11 @@ impl essiun_core::board::BoardSystem for PicoSystem {
         self.system.profile.to_json()
     }
 
+    fn board_name(&self) -> &'static str {
+        // UI-5: canonical selector string matching WebSystem::create.
+        "pico"
+    }
+
     fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
         self.system.cpu_registers()
     }

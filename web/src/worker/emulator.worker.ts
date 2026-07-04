@@ -23,6 +23,8 @@ export interface EmulatorBridgeLike {
   led_green_on(): boolean | undefined;
   led_blue_on(): boolean | undefined;
   sys_clk_hz(): number;
+  /** UI-5: integrated debug snapshot envelope (JSON string). */
+  snapshot_all_json(): string;
   free(): void;
 }
 
@@ -30,6 +32,12 @@ type CreateEmulator = (board: string) => EmulatorBridgeLike;
 
 const DEFAULT_BATCH_SIZE = 500_000;
 const STATE_INTERVAL_MS = 50; // ~20Hz state updates
+/**
+ * UI-5: default subscription cadence for the debug snapshot envelope.
+ * 250ms → 4Hz — kept well below the 20Hz state cadence so the JSON
+ * build cost stays negligible even in unlimited speed mode.
+ */
+const DEBUG_SNAPSHOT_INTERVAL_MS_DEFAULT = 250;
 
 /**
  * Create a message handler for the emulator worker.
@@ -57,6 +65,43 @@ export function createHandler(
   let lastIterationTick = 0;
   // Cached sysClkHz — immutable after init, no need to cross boundary repeatedly
   let cachedSysClkHz = 125_000_000;
+
+  // UI-5: debug snapshot subscription state. Gate everything behind
+  // `subscribed` so the hot path pays zero cost when the drawer is
+  // closed. `lastWallTime = 0` on subscribe forces an immediate emit.
+  let debugSnapshotSubscribed = false;
+  let debugSnapshotIntervalMs = DEBUG_SNAPSHOT_INTERVAL_MS_DEFAULT;
+  let lastDebugSnapshotWallTime = 0;
+
+  /**
+   * UI-5: emit one debug snapshot immediately (no interval guard).
+   * Used by subscribe (fresh initial view), one-shot requests, and
+   * step/pause fan-outs that must surface a coherent envelope after
+   * discrete state changes.
+   */
+  function emitDebugSnapshotNow() {
+    if (!emu) return;
+    const data = emu.snapshot_all_json();
+    const tick = emu.current_tick();
+    lastDebugSnapshotWallTime = performance.now();
+    post({ type: "debug_snapshot", tick, data });
+  }
+
+  /**
+   * UI-5: throttled emit from inside the run loop. No-op unless the
+   * caller has subscribed AND the interval has elapsed since the last
+   * push. Cheap fast-path (one flag + one subtract) when idle.
+   */
+  function maybeEmitDebugSnapshot(now: number) {
+    if (!debugSnapshotSubscribed || !emu) return;
+    if (now - lastDebugSnapshotWallTime < debugSnapshotIntervalMs) return;
+    lastDebugSnapshotWallTime = now;
+    post({
+      type: "debug_snapshot",
+      tick: emu.current_tick(),
+      data: emu.snapshot_all_json(),
+    });
+  }
 
   function readLedRgb() {
     const r = emu!.led_red_on();
@@ -135,6 +180,9 @@ export function createHandler(
         speed,
         targetSpeed,
       });
+      // UI-5: surface a fresh envelope on the stall boundary so a
+      // debugger looking at "why did it stop" sees consistent state.
+      if (debugSnapshotSubscribed) emitDebugSnapshotNow();
       return;
     }
 
@@ -154,6 +202,8 @@ export function createHandler(
         speed,
         targetSpeed,
       });
+      // UI-5: halt snapshot for post-mortem inspection.
+      if (debugSnapshotSubscribed) emitDebugSnapshotNow();
       return;
     }
 
@@ -175,6 +225,11 @@ export function createHandler(
       });
       lastStateWallTime = wallAfter;
     }
+
+    // UI-5: interval-guarded debug snapshot emit. Kept off the `state`
+    // event so existing consumers stay unaffected; runs at its own
+    // (slower) cadence.
+    maybeEmitDebugSnapshot(wallAfter);
 
     // Schedule next iteration with pacing
     const next = computeNextBatch({
@@ -279,6 +334,8 @@ export function createHandler(
             speed: undefined,
             targetSpeed,
           });
+          // UI-5: pause → deterministic idle state, ideal snapshot moment.
+          if (debugSnapshotSubscribed) emitDebugSnapshotNow();
         }
         break;
       }
@@ -293,11 +350,40 @@ export function createHandler(
         drainUart();
         drainRtt();
         post({ type: "step_done", ...readState() });
+        // UI-5: single-step advances one instruction — the drawer wants
+        // the freshest register view without waiting for the interval.
+        if (debugSnapshotSubscribed) emitDebugSnapshotNow();
         break;
       }
 
       case "set_speed": {
         targetSpeed = cmd.target;
+        break;
+      }
+
+      case "subscribe_debug_snapshot": {
+        debugSnapshotSubscribed = true;
+        if (typeof cmd.intervalMs === "number" && cmd.intervalMs > 0) {
+          debugSnapshotIntervalMs = cmd.intervalMs;
+        } else {
+          debugSnapshotIntervalMs = DEBUG_SNAPSHOT_INTERVAL_MS_DEFAULT;
+        }
+        // Fresh snapshot on subscribe so the UI never renders an empty
+        // panel while waiting for the first interval to elapse.
+        if (emu) emitDebugSnapshotNow();
+        break;
+      }
+
+      case "unsubscribe_debug_snapshot": {
+        debugSnapshotSubscribed = false;
+        // Reset the wall clock so a re-subscribe emits immediately
+        // (the guard compares against `lastDebugSnapshotWallTime`).
+        lastDebugSnapshotWallTime = 0;
+        break;
+      }
+
+      case "request_debug_snapshot": {
+        if (emu) emitDebugSnapshotNow();
         break;
       }
     }

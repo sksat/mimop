@@ -113,6 +113,11 @@ impl BoardSystem for ArduinoUnoSystem {
         "{}".to_string()
     }
 
+    fn board_name(&self) -> &'static str {
+        // UI-5: canonical selector string matching WebSystem::create.
+        "arduino-uno"
+    }
+
     fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
         Box::new(self.system.cpu.clone())
     }
@@ -245,5 +250,39 @@ mod tests {
         let sys = ArduinoUnoSystem::new();
         assert_eq!(sys.dma_snapshot_json(), "{}");
         assert_eq!(sys.pio_snapshot_json(), "{}");
+    }
+
+    // ---- UI-5: integrated debug snapshot envelope ----
+
+    #[test]
+    fn snapshot_all_json_reports_arduino_uno_board_with_avr_cpu() {
+        let sys = ArduinoUnoSystem::new();
+        let json = sys.snapshot_all_json();
+        let v: serde_json::Value = serde_json::from_str(&json).expect("valid envelope JSON");
+
+        assert_eq!(v["board"].as_str(), Some("arduino-uno"));
+        assert_eq!(v["schema_version"].as_u64(), Some(1));
+        assert_eq!(v["tick"].as_u64(), Some(0));
+        // AVR has no DMA / PIO — sections stay at the trait default `{}`.
+        assert_eq!(v["dma"], serde_json::json!({}));
+        assert_eq!(v["pio"], serde_json::json!({}));
+        // Capabilities also default to `{}` (no advertised counts).
+        assert_eq!(v["capabilities"], serde_json::json!({}));
+        // CPU section: AVR arch_name + at least the r0..r31 GPR set.
+        let arch = v["cpu"]["arch_name"].as_str().unwrap();
+        assert!(arch.contains("AVR"), "expected AVR arch_name, got {arch:?}");
+        let regs = v["cpu"]["registers"].as_array().unwrap();
+        assert!(
+            !regs.is_empty(),
+            "AVR must expose at least r0..r31 through snapshot_all_json"
+        );
+        let names: Vec<&str> = regs.iter().map(|e| e["name"].as_str().unwrap()).collect();
+        assert!(names.iter().any(|n| n.eq_ignore_ascii_case("r0")));
+        // AVR GPRs are 8-bit; the envelope must preserve the width.
+        let r0 = regs
+            .iter()
+            .find(|e| e["name"].as_str().unwrap().eq_ignore_ascii_case("r0"))
+            .expect("r0 entry");
+        assert_eq!(r0["bit_width"].as_u64(), Some(8));
     }
 }

@@ -120,6 +120,18 @@ impl BoardSystem for XiaoRp2350System {
         essiun_rp2350::snapshot::pio_snapshot_json(&self.system)
     }
 
+    fn board_name(&self) -> &'static str {
+        // UI-5: canonical selector string matching WebSystem::create.
+        "xiao-rp2350"
+    }
+
+    fn snapshot_capabilities_json(&self) -> String {
+        // UI-5: same RP2350 peripheral shape as Pico 2 (both wrap
+        // `Rp2350System`); DebugDrawer sizes its DMA + PIO Tabs from
+        // these counts without hard-coding board names.
+        r#"{"dma_channels":16,"pio_blocks":3,"pio_sms_per_block":4}"#.to_string()
+    }
+
     fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
         // Phase UI-1: delegate to the SoC's real Cortex-M33 register
         // snapshot. Shares `Rp2350System` with rp-pico2 so the same
@@ -218,6 +230,24 @@ mod tests {
         let json = sys.profile_json();
         assert_ne!(json, "{}", "UI-4: stop returning empty dict");
         assert!(json.contains("total_steps"));
+    }
+
+    // ---- UI-5: integrated debug snapshot envelope ----
+
+    #[test]
+    fn snapshot_all_json_reports_xiao_rp2350_board() {
+        use essiun_core::board::BoardSystem;
+        let sys = XiaoRp2350System::new();
+        let json = sys.snapshot_all_json();
+        let v: serde_json::Value = serde_json::from_str(&json).expect("valid envelope JSON");
+
+        assert_eq!(v["board"].as_str(), Some("xiao-rp2350"));
+        assert_eq!(v["schema_version"].as_u64(), Some(1));
+        assert_eq!(v["capabilities"]["dma_channels"].as_u64(), Some(16));
+        assert_eq!(v["capabilities"]["pio_blocks"].as_u64(), Some(3));
+        assert_eq!(v["cpu"]["arch_name"].as_str(), Some("ARMv8-M"));
+        assert_eq!(v["dma"]["channels"].as_array().unwrap().len(), 16);
+        assert_eq!(v["pio"]["blocks"].as_array().unwrap().len(), 3);
     }
 
     #[test]

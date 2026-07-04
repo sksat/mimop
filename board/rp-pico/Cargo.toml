@@ -21,3 +21,4 @@ essiun-circuit = { path = "../../circuit", version = "0.1.0" }
 
 [dev-dependencies]
 essiun-testkit = { path = "../../testkit", version = "0.1.0" }
+serde_json = { workspace = true }

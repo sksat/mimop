@@ -140,6 +140,12 @@ impl WebSystem {
         self.board.pio_snapshot_json()
     }
 
+    /// Integrated debug snapshot envelope (UI-5). See
+    /// [`BoardSystem::snapshot_all_json`] for the schema.
+    pub fn snapshot_all_json(&self) -> String {
+        self.board.snapshot_all_json()
+    }
+
     /// RTT-capable memory access, if the board supports RTT polling.
     pub fn rtt_memory(&mut self) -> Option<&mut dyn RttMemory> {
         self.board.rtt_memory()

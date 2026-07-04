@@ -141,6 +141,18 @@ impl BoardSystem for Pico2System {
         essiun_rp2350::snapshot::pio_snapshot_json(&self.system)
     }
 
+    fn board_name(&self) -> &'static str {
+        // UI-5: canonical selector string matching WebSystem::create.
+        "pico2"
+    }
+
+    fn snapshot_capabilities_json(&self) -> String {
+        // UI-5: advertise RP2350 peripheral shapes so the Web UI can size
+        // its Tabs (16 DMA channels, 3 PIO blocks × 4 SMs each) without
+        // hard-coding board names. Keys alphabetical to match the envelope.
+        r#"{"dma_channels":16,"pio_blocks":3,"pio_sms_per_block":4}"#.to_string()
+    }
+
     fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
         // Phase UI-1: delegate to the SoC's real Cortex-M33 register
         // snapshot (r0-r12 / sp / lr / pc / xpsr / primask / basepri /
@@ -445,6 +457,92 @@ mod tests {
         let mut sys = Pico2System::new();
         let board: &mut dyn BoardSystem = &mut sys;
         assert!(board.rtt_memory().is_some());
+    }
+
+    // ---- UI-5: integrated debug snapshot envelope ----
+
+    #[test]
+    fn snapshot_all_json_envelope_shape_for_pico2() {
+        use essiun_core::board::BoardSystem;
+        let sys = Pico2System::new();
+        let json = sys.snapshot_all_json();
+        let v: serde_json::Value = serde_json::from_str(&json).expect("valid envelope JSON");
+
+        // Top-level key set + alphabetical order (BTreeMap-backed).
+        let top: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(
+            top,
+            [
+                "board",
+                "capabilities",
+                "cpu",
+                "dma",
+                "pio",
+                "profile",
+                "schema_version",
+                "tick",
+            ]
+        );
+
+        assert_eq!(v["schema_version"].as_u64(), Some(1));
+        assert_eq!(v["board"].as_str(), Some("pico2"));
+        assert_eq!(v["tick"].as_u64(), Some(0));
+
+        // Capabilities advertise RP2350 shape.
+        assert_eq!(v["capabilities"]["dma_channels"].as_u64(), Some(16));
+        assert_eq!(v["capabilities"]["pio_blocks"].as_u64(), Some(3));
+        assert_eq!(v["capabilities"]["pio_sms_per_block"].as_u64(), Some(4));
+
+        // DMA/PIO sub-envelopes.
+        assert_eq!(v["dma"]["channels"].as_array().unwrap().len(), 16);
+        assert_eq!(v["pio"]["blocks"].as_array().unwrap().len(), 3);
+        for blk in v["pio"]["blocks"].as_array().unwrap() {
+            assert_eq!(blk["sms"].as_array().unwrap().len(), 4);
+        }
+
+        // CPU section: ARMv8-M schema pinned in UI-1 (55 entries).
+        assert_eq!(v["cpu"]["arch_name"].as_str(), Some("ARMv8-M"));
+        assert!(v["cpu"]["pc_byte_addr"].is_number());
+        let regs = v["cpu"]["registers"].as_array().unwrap();
+        assert_eq!(regs.len(), 55, "UI-1 pins ARMv8-M schema at 55 entries");
+        // Every entry carries all three fields with the expected shape.
+        for entry in regs {
+            assert!(entry["bit_width"].is_number());
+            assert!(entry["name"].is_string());
+            assert!(entry["value"].is_number());
+        }
+
+        // Profile section: the full RP2350 counters schema, not "{}".
+        assert!(v["profile"]["total_steps"].is_number());
+    }
+
+    #[test]
+    fn snapshot_all_json_envelope_byte_prefix_pinned() {
+        // UI-5: byte-prefix golden so a preserve_order flip surfaces here
+        // instead of silently drifting the wire schema. Pico2 at reset:
+        // tick=0, all DMA/PIO/CPU sections identity-shaped.
+        use essiun_core::board::BoardSystem;
+        let sys = Pico2System::new();
+        let json = sys.snapshot_all_json();
+        assert!(
+            json.starts_with(
+                r#"{"board":"pico2","capabilities":{"dma_channels":16,"pio_blocks":3,"pio_sms_per_block":4},"cpu":{"arch_name":"ARMv8-M","#
+            ),
+            "envelope prefix drifted: {json}"
+        );
+    }
+
+    #[test]
+    fn snapshot_all_json_callable_via_trait_object() {
+        // Web bridge stores boards behind `Box<dyn WebBoard>` — protect
+        // against future inherent shadowing that would hide the trait
+        // impl from trait-object callers.
+        use essiun_core::board::BoardSystem;
+        let sys = Pico2System::new();
+        let board: &dyn BoardSystem = &sys;
+        let v: serde_json::Value =
+            serde_json::from_str(&board.snapshot_all_json()).expect("envelope");
+        assert_eq!(v["board"].as_str(), Some("pico2"));
     }
 
     #[test]
