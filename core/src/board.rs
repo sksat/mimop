@@ -332,9 +332,21 @@ pub trait Registers: std::fmt::Debug {
 /// Phase S-3 assertion DSL can run against them without panicking — a
 /// `--assert 'r0 == 42'` will fail with "unknown variable 'r0'" rather
 /// than crashing the process.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub struct UnimplementedRegisters {
     pub arch_name: &'static str,
+}
+
+impl Default for UnimplementedRegisters {
+    /// Falls back to a non-empty `"Unimplemented"` `arch_name` so the UI-5
+    /// snapshot CPU section always has a human-readable architecture
+    /// label. Board wrappers should override with a more specific string
+    /// (e.g. `"RISC-V Hazard3 (stub)"`) when the CPU family is known.
+    fn default() -> Self {
+        Self {
+            arch_name: "Unimplemented",
+        }
+    }
 }
 
 impl Registers for UnimplementedRegisters {
@@ -609,6 +621,26 @@ mod tests {
             json.contains(r#""board":"with\"quote""#),
             "quote must be escaped: {json}"
         );
+    }
+
+    #[test]
+    fn unimplemented_registers_default_has_non_empty_arch_name() {
+        // Regression: `UnimplementedRegisters::default()` used to derive
+        // `Default`, which left `arch_name` as `""`. UI-5 snapshots need a
+        // human-readable label even for boards without a real register
+        // file, so the manual `Default` impl now fills it with
+        // `"Unimplemented"`.
+        let regs = UnimplementedRegisters::default();
+        assert!(
+            !regs.arch_name().is_empty(),
+            "UnimplementedRegisters::default().arch_name() must be non-empty"
+        );
+        assert_eq!(regs.arch_name(), "Unimplemented");
+        // Explicit override path still works (used by RP2350 RISC-V stub).
+        let overridden = UnimplementedRegisters {
+            arch_name: "RISC-V Hazard3 (stub)",
+        };
+        assert_eq!(overridden.arch_name(), "RISC-V Hazard3 (stub)");
     }
 
     #[test]

@@ -128,7 +128,8 @@ export interface DebugSnapshotEnvelope {
       bit_width: 8 | 16 | 32;
     }>;
   };
-  capabilities?: {
+  // Rust 側は常に emit する (default で {})、TS 側は required。
+  capabilities: {
     dma_channels?: number;
     pio_blocks?: number;
     pio_sms_per_block?: number;

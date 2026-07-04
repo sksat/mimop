@@ -12,6 +12,13 @@ interface ControlsProps {
   onPause: () => void;
   onStep: () => void;
   onSetTargetSpeed: (target: SpeedTarget) => void;
+  /**
+   * UI-5 follow-up: the DebugDrawer toggle now lives here (next to Run /
+   * Pause / Step) instead of its own toolbar bar so the primary
+   * controls stay in one visual group.
+   */
+  debugDrawerOpen: boolean;
+  onToggleDebugDrawer: () => void;
 }
 
 const SPEED_OPTIONS: { label: string; value: string }[] = [
@@ -50,6 +57,8 @@ export function Controls({
   onPause,
   onStep,
   onSetTargetSpeed,
+  debugDrawerOpen,
+  onToggleDebugDrawer,
 }: ControlsProps) {
   const selectValue = targetSpeed === "unlimited" ? "unlimited" : String(targetSpeed);
 
@@ -84,6 +93,15 @@ export function Controls({
             ))}
           </select>
         </label>
+        <button
+          type="button"
+          className="btn debug-drawer-toggle"
+          onClick={onToggleDebugDrawer}
+          aria-expanded={debugDrawerOpen}
+          style={{ marginLeft: "auto" }}
+        >
+          {debugDrawerOpen ? "Hide" : "Show"} Debug Snapshot
+        </button>
       </div>
       <div className="tick-display">
         <span className="tick-value">{tick.toLocaleString()}</span> ticks ({formatTime(tick, sysClkHz)})

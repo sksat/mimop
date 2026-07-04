@@ -52,10 +52,14 @@ export function DebugDrawer({
     };
   }, [open, subscribeDebugSnapshot, unsubscribeDebugSnapshot]);
 
+  // UI-5 follow-up: gate parsing on `open` too. When the drawer is
+  // closed we never render the parsed sections, so paying the JSON.parse
+  // cost is pure waste (and a stale envelope should re-parse on next
+  // open anyway).
   const envelope = useMemo<DebugSnapshotEnvelope | null>(() => {
-    if (!debugSnapshotRaw) return null;
+    if (!open || !debugSnapshotRaw) return null;
     return parseDebugSnapshot(debugSnapshotRaw);
-  }, [debugSnapshotRaw]);
+  }, [open, debugSnapshotRaw]);
 
   if (!open) return null;
 
@@ -84,7 +88,9 @@ export function DebugDrawer({
             key={tab}
             type="button"
             role="tab"
+            id={`debug-drawer-tab-${tab}`}
             aria-selected={activeTab === tab}
+            aria-controls={`debug-drawer-tabpanel-${tab}`}
             className={
               activeTab === tab
                 ? "debug-drawer-tab debug-drawer-tab-active"
@@ -96,7 +102,12 @@ export function DebugDrawer({
           </button>
         ))}
       </nav>
-      <div className="debug-drawer-body">
+      <div
+        className="debug-drawer-body"
+        role="tabpanel"
+        id={`debug-drawer-tabpanel-${activeTab}`}
+        aria-labelledby={`debug-drawer-tab-${activeTab}`}
+      >
         {envelope === null ? (
           <div className="debug-drawer-empty">
             {debugSnapshotRaw === null

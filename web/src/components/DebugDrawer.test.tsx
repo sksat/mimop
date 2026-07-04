@@ -1,5 +1,6 @@
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { useState } from "react";
 import { DebugDrawer } from "./DebugDrawer";
 import { parseDebugSnapshot } from "./debugSnapshot";
 import type { DebugSnapshotEnvelope } from "../worker/protocol";
@@ -100,6 +101,74 @@ describe("DebugDrawer", () => {
       />,
     );
     expect(screen.getByText(/Waiting for first snapshot/i)).toBeTruthy();
+  });
+
+  it("wires workbench-main data-drawer-open to the drawer open state", () => {
+    // UI-5 follow-up: the drawer is fixed-position, so the workbench
+    // grid must reflow when it opens. Verify the App-level coordination
+    // pattern (workbench data-drawer-open flips true/false with the
+    // drawer state) using a small harness mirroring App's wiring.
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button onClick={() => setOpen((v) => !v)}>toggle</button>
+          <div className="workbench-main" data-drawer-open={open}>
+            main
+          </div>
+          <DebugDrawer
+            debugSnapshotRaw={null}
+            subscribeDebugSnapshot={vi.fn()}
+            unsubscribeDebugSnapshot={vi.fn()}
+            open={open}
+            onClose={() => setOpen(false)}
+          />
+        </>
+      );
+    }
+    render(<Harness />);
+    const workbench = document.querySelector(
+      ".workbench-main",
+    ) as HTMLElement;
+    expect(workbench.getAttribute("data-drawer-open")).toBe("false");
+
+    fireEvent.click(screen.getByText("toggle"));
+    expect(workbench.getAttribute("data-drawer-open")).toBe("true");
+
+    fireEvent.click(screen.getByText("toggle"));
+    expect(workbench.getAttribute("data-drawer-open")).toBe("false");
+  });
+
+  it("exposes a single tabpanel role wired to the active tab (ARIA)", () => {
+    // UI-5 follow-up: verify tabs/tabpanel are correctly linked via
+    // id/aria-controls/aria-labelledby so screen readers announce the
+    // active section.
+    render(
+      <DebugDrawer
+        debugSnapshotRaw={null}
+        subscribeDebugSnapshot={vi.fn()}
+        unsubscribeDebugSnapshot={vi.fn()}
+        open={true}
+        onClose={() => {}}
+      />,
+    );
+    const panel = screen.getByRole("tabpanel");
+    expect(panel).toBeTruthy();
+    // Default active tab is "profile".
+    expect(panel.getAttribute("aria-labelledby")).toBe(
+      "debug-drawer-tab-profile",
+    );
+    expect(panel.getAttribute("id")).toBe("debug-drawer-tabpanel-profile");
+    const profileTab = screen.getByRole("tab", { name: /profile/i });
+    expect(profileTab.getAttribute("aria-controls")).toBe(
+      "debug-drawer-tabpanel-profile",
+    );
+    // Switching tab moves aria-labelledby.
+    fireEvent.click(screen.getByRole("tab", { name: /cpu/i }));
+    const panel2 = screen.getByRole("tabpanel");
+    expect(panel2.getAttribute("aria-labelledby")).toBe(
+      "debug-drawer-tab-cpu",
+    );
   });
 
   it("falls back gracefully on malformed envelope JSON", () => {

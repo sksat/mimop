@@ -109,6 +109,11 @@ export function useEmulatorWorker(board: Board) {
     setHasDefmt(false);
     setWarning(null);
     setError(null);
+    // UI-5 follow-up: discard the previous firmware's snapshot immediately
+    // so the DebugDrawer never renders a stale envelope while the new ELF
+    // is loading. A fresh envelope arrives right after `load_done` when a
+    // subscription is active (see the worker's load_elf handler).
+    setDebugSnapshotRaw(null);
     send({ type: "load_elf", data });
   }, []);
 

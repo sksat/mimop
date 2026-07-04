@@ -15,6 +15,8 @@ const defaultProps = {
   onPause: vi.fn(),
   onStep: vi.fn(),
   onSetTargetSpeed: vi.fn(),
+  debugDrawerOpen: false,
+  onToggleDebugDrawer: vi.fn(),
 };
 
 describe("Controls", () => {
@@ -143,6 +145,44 @@ describe("Controls", () => {
     it("shows target speed label when not unlimited", () => {
       render(<Controls {...defaultProps} targetSpeed={1} speed={0.8} tick={1000} />);
       expect(screen.getByText(/realtime/)).toBeInTheDocument();
+    });
+  });
+
+  describe("debug drawer toggle", () => {
+    it("shows 'Show Debug Snapshot' when drawer is closed", () => {
+      render(<Controls {...defaultProps} debugDrawerOpen={false} />);
+      expect(screen.getByText(/show debug snapshot/i)).toBeInTheDocument();
+    });
+
+    it("shows 'Hide Debug Snapshot' when drawer is open", () => {
+      render(<Controls {...defaultProps} debugDrawerOpen={true} />);
+      expect(screen.getByText(/hide debug snapshot/i)).toBeInTheDocument();
+    });
+
+    it("calls onToggleDebugDrawer when clicked", () => {
+      const onToggleDebugDrawer = vi.fn();
+      render(
+        <Controls
+          {...defaultProps}
+          debugDrawerOpen={false}
+          onToggleDebugDrawer={onToggleDebugDrawer}
+        />,
+      );
+      fireEvent.click(screen.getByText(/show debug snapshot/i));
+      expect(onToggleDebugDrawer).toHaveBeenCalledOnce();
+    });
+
+    it("aria-expanded reflects drawer state", () => {
+      const { rerender } = render(
+        <Controls {...defaultProps} debugDrawerOpen={false} />,
+      );
+      expect(
+        screen.getByRole("button", { name: /show debug snapshot/i }),
+      ).toHaveAttribute("aria-expanded", "false");
+      rerender(<Controls {...defaultProps} debugDrawerOpen={true} />);
+      expect(
+        screen.getByRole("button", { name: /hide debug snapshot/i }),
+      ).toHaveAttribute("aria-expanded", "true");
     });
   });
 });

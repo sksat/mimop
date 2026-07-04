@@ -31,17 +31,6 @@ function Workbench({ board }: { board: Board }) {
         error={emu.error}
       />
 
-      <div className="workbench-toolbar">
-        <button
-          type="button"
-          className="debug-drawer-toggle"
-          onClick={() => setDebugDrawerOpen((v) => !v)}
-          aria-expanded={debugDrawerOpen}
-        >
-          {debugDrawerOpen ? "Hide" : "Show"} Debug Snapshot
-        </button>
-      </div>
-
       <DebugDrawer
         open={debugDrawerOpen}
         onClose={() => setDebugDrawerOpen(false)}
@@ -50,7 +39,7 @@ function Workbench({ board }: { board: Board }) {
         unsubscribeDebugSnapshot={emu.unsubscribeDebugSnapshot}
       />
 
-      <div className="workbench-main">
+      <div className="workbench-main" data-drawer-open={debugDrawerOpen}>
         <div className="workbench-sidebar">
           {/* Pico 2 reuses the Pico art for now (near-identical layout,
               LED in the same spot) — dedicated SVG is a follow-up. */}
@@ -81,6 +70,8 @@ function Workbench({ board }: { board: Board }) {
             onPause={emu.pause}
             onStep={emu.step}
             onSetTargetSpeed={emu.setTargetSpeed}
+            debugDrawerOpen={debugDrawerOpen}
+            onToggleDebugDrawer={() => setDebugDrawerOpen((v) => !v)}
           />
 
           <div className="uart-container">

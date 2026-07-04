@@ -298,6 +298,11 @@ export function createHandler(
             speed: undefined,
             targetSpeed,
           });
+          // UI-5 follow-up: previous firmware's envelope is now stale
+          // (registers/DMA/PIO all reset). Push one fresh snapshot so the
+          // DebugDrawer replaces it immediately instead of waiting for the
+          // next interval tick or the first run/step.
+          if (debugSnapshotSubscribed) emitDebugSnapshotNow();
         } catch (e) {
           post({ type: "error", message: String(e) });
         }

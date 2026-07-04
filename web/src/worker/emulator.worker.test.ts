@@ -396,6 +396,50 @@ describe("emulator worker message handler", () => {
       expect(posted.filter((e) => e.type === "debug_snapshot")).toHaveLength(1);
     });
 
+    it("subscribed load_elf emits one fresh snapshot after load_done + state", () => {
+      // UI-5 follow-up: registers / DMA / PIO all reset on load_elf, so
+      // the previous envelope is stale from the moment the new ELF hits
+      // the worker. Verify the worker pushes a fresh snapshot right
+      // after the load_done / initial state pair — otherwise the drawer
+      // paints stale state until the next interval elapses.
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      handler({ type: "subscribe_debug_snapshot", intervalMs: 10_000 });
+      // Drop the immediate subscribe snapshot from the counter.
+      posted.length = 0;
+      mockBridge.snapshot_all_json.mockClear();
+
+      handler({ type: "load_elf", data: new Uint8Array([1, 2, 3]) });
+
+      // Exactly one fresh snapshot for the new firmware.
+      const snaps = posted.filter((e) => e.type === "debug_snapshot");
+      expect(snaps).toHaveLength(1);
+      expect(mockBridge.snapshot_all_json).toHaveBeenCalledTimes(1);
+
+      // And it must arrive AFTER load_done + state so the previous
+      // envelope is definitely superseded on the frontend.
+      const loadDoneIdx = posted.findIndex((e) => e.type === "load_done");
+      const stateIdx = posted.findIndex((e) => e.type === "state");
+      const snapIdx = posted.findIndex((e) => e.type === "debug_snapshot");
+      expect(loadDoneIdx).toBeGreaterThanOrEqual(0);
+      expect(stateIdx).toBeGreaterThan(loadDoneIdx);
+      expect(snapIdx).toBeGreaterThan(stateIdx);
+    });
+
+    it("does NOT emit a snapshot on load_elf when unsubscribed", () => {
+      // Symmetric guard: closed drawer must not pay the JSON build cost
+      // just because a new ELF was loaded.
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      posted.length = 0;
+      mockBridge.snapshot_all_json.mockClear();
+
+      handler({ type: "load_elf", data: new Uint8Array([1, 2, 3]) });
+
+      expect(mockBridge.snapshot_all_json).not.toHaveBeenCalled();
+      expect(posted.filter((e) => e.type === "debug_snapshot")).toHaveLength(0);
+    });
+
     it("interval guard suppresses snapshot on rapid run iterations", () => {
       // First run: snapshot_all_json invoked because lastDebugSnapshotWallTime
       // was reset to 0 by the previous subscribe. Immediately after,

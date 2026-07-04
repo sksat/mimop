@@ -272,6 +272,27 @@ describe("useEmulatorWorker", () => {
     });
   });
 
+  it("resets debugSnapshotRaw to null on loadElf (stale envelope guard)", () => {
+    // UI-5 follow-up: the previous firmware's snapshot is stale the
+    // moment we load a new one — the hook must drop it before the worker
+    // even acknowledges the load so the DebugDrawer never paints stale
+    // register / DMA state during the load window.
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    const payload = JSON.stringify({
+      schema_version: 1,
+      board: "pico",
+      tick: 7,
+    });
+    simulateEvent({ type: "debug_snapshot", tick: 7, data: payload });
+    expect(result.current.debugSnapshotRaw).toBe(payload);
+
+    act(() => result.current.loadElf(new Uint8Array([1])));
+    expect(result.current.debugSnapshotRaw).toBeNull();
+  });
+
   it("stores the raw envelope from debug_snapshot events", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });

@@ -380,13 +380,6 @@ body {
 }
 
 /* ── UI-5: Debug Snapshot Drawer ── */
-.workbench-toolbar {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 4px;
-}
-
 .debug-drawer-toggle {
   background: var(--bg-panel);
   color: var(--text-primary);
@@ -400,6 +393,25 @@ body {
 
 .debug-drawer-toggle:hover {
   border-color: var(--accent-green);
+}
+
+/*
+ * UI-5 follow-up: when the drawer is open, reflow the main workbench
+ * grid so the right column (Controls / UART / RTT) is no longer
+ * occluded by the fixed-position drawer. Mobile viewports (<=520px)
+ * fall through to the modal-style fullscreen path below — that layout
+ * is intentional and there's no room to reflow around it.
+ */
+.workbench-main[data-drawer-open="true"] {
+  padding-right: min(520px, 100vw);
+}
+
+@media (max-width: 520px) {
+  /* Mobile: drawer covers the viewport as a modal, so skip the reflow
+     padding (the grid is already single-column below 720px). */
+  .workbench-main[data-drawer-open="true"] {
+    padding-right: 0;
+  }
 }
 
 .debug-drawer {
