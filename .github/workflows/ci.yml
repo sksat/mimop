@@ -38,7 +38,12 @@ jobs:
       - name: Install probe-rs (for BMP E2E tests)
         uses: taiki-e/install-action@v2.52.5
         with:
-          tool: probe-rs-tools
+          # Pin: 0.32.0+ broke chip auto-detect in `probe-rs info`, causing
+          # soc/rp2040/tests/bmp_e2e.rs::probe_rs_info_discovers_dp_and_ap
+          # to panic with "Unable to load specification for chip" (CI failure
+          # on 2026-08-01 with probe-rs-tools 0.32.0, last-known-good = 0.31.0).
+          # Un-pin when bmp_e2e is updated for probe-rs 0.32+.
+          tool: probe-rs-tools@0.31.0
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings -A clippy::too_many_arguments
       - run: cargo test --workspace
