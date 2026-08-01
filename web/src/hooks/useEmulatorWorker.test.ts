@@ -404,6 +404,63 @@ describe("useEmulatorWorker", () => {
     });
   });
 
+  // ---- UI-7: pushUartRx ----
+
+  it("pushUartRx encodes strings as UTF-8 bytes", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    mockWorker.postMessage.mockClear();
+
+    act(() => result.current.pushUartRx(0, "hi\n"));
+
+    expect(mockWorker.postMessage).toHaveBeenCalledTimes(1);
+    const cmd = mockWorker.postMessage.mock.calls[0][0];
+    expect(cmd.type).toBe("push_uart_rx");
+    expect(cmd.port).toBe(0);
+    expect(Array.from(cmd.data as Uint8Array)).toEqual([0x68, 0x69, 0x0a]);
+  });
+
+  it("pushUartRx accepts a Uint8Array directly and forwards to the worker", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    mockWorker.postMessage.mockClear();
+
+    const raw = new Uint8Array([0x00, 0xff, 0x42]);
+    act(() => result.current.pushUartRx(1, raw));
+
+    const cmd = mockWorker.postMessage.mock.calls[0][0];
+    expect(cmd.port).toBe(1);
+    expect(cmd.data).toBe(raw);
+  });
+
+  it("pushUartRx with empty string is a no-op", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    mockWorker.postMessage.mockClear();
+
+    act(() => result.current.pushUartRx(0, ""));
+    act(() => result.current.pushUartRx(0, new Uint8Array()));
+
+    expect(mockWorker.postMessage).not.toHaveBeenCalled();
+  });
+
+  it("pushUartRx after unmount is silently dropped (stale worker guard)", () => {
+    const { result, unmount } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    const pushUartRx = result.current.pushUartRx;
+    unmount();
+    // Snapshot the postMessage mock from the (now-terminated) worker.
+    const postCallsBefore = mockWorker.postMessage.mock.calls.length;
+    expect(() => pushUartRx(0, "x")).not.toThrow();
+    // No new command reached the stale worker instance.
+    expect(mockWorker.postMessage.mock.calls.length).toBe(postCallsBefore);
+  });
+
   it("stores the raw envelope from debug_snapshot events", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });

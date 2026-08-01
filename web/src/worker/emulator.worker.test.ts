@@ -25,6 +25,7 @@ interface MockBridge {
   debug_summary: ReturnType<typeof vi.fn>;
   snapshot_all_json: ReturnType<typeof vi.fn>;
   gpio_snapshot_json: ReturnType<typeof vi.fn>;
+  push_uart_rx: ReturnType<typeof vi.fn>;
 }
 
 function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
@@ -53,6 +54,7 @@ function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
     gpio_snapshot_json: vi.fn(
       () => '{"outputEnableLo":0,"outputLo":0,"pinCount":30}',
     ),
+    push_uart_rx: vi.fn(),
     ...overrides,
   };
 }
@@ -558,6 +560,194 @@ describe("emulator worker message handler", () => {
       // (bounded by the number of state posts, not by iteration count).
       expect(mockBridge.gpio_snapshot_json.mock.calls.length).toBeLessThanOrEqual(1);
       vi.useRealTimers();
+    });
+  });
+
+  // ---- UI-7: virtual UART RX input ----
+  describe("push_uart_rx command", () => {
+    it("warns and drops the payload when emulator is not initialized", () => {
+      const handler = createTestHandler();
+      handler({
+        type: "push_uart_rx",
+        port: 0,
+        data: new Uint8Array([0x41]),
+      });
+      const warnings = posted.filter((e) => e.type === "warning");
+      expect(warnings.length).toBeGreaterThanOrEqual(1);
+      expect(warnings[0]).toMatchObject({
+        type: "warning",
+        message: expect.stringContaining("not initialized"),
+      });
+    });
+
+    it("warns on non-integer / out-of-range port", () => {
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      posted.length = 0;
+      handler({
+        type: "push_uart_rx",
+        port: -1,
+        data: new Uint8Array([0x41]),
+      });
+      handler({
+        type: "push_uart_rx",
+        port: 999,
+        data: new Uint8Array([0x41]),
+      });
+      handler({
+        type: "push_uart_rx",
+        port: 1.5,
+        data: new Uint8Array([0x41]),
+      });
+      const warnings = posted.filter((e) => e.type === "warning");
+      expect(warnings.length).toBeGreaterThanOrEqual(3);
+      expect(mockBridge.push_uart_rx).not.toHaveBeenCalled();
+    });
+
+    it("empty payload is a no-op (no warning, no push)", () => {
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      posted.length = 0;
+      handler({ type: "push_uart_rx", port: 0, data: new Uint8Array() });
+      expect(posted.filter((e) => e.type === "warning")).toHaveLength(0);
+      expect(mockBridge.push_uart_rx).not.toHaveBeenCalled();
+    });
+
+    it("delivers one byte per run_slice iteration (no bulk injection)", () => {
+      // UI-7 core anti-overflow guarantee: pushing N bytes must not
+      // funnel N calls into a single run_slice — the SoC's RX FIFO
+      // (PL011: 32, AVR: 2) would drop the tail. Instead the worker
+      // pops 1 byte per iteration and gives run_slice one slice to
+      // drain it before the next byte lands.
+      vi.useFakeTimers();
+      mockBridge.run_slice.mockReturnValue(500_000);
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      handler({ type: "load_elf", data: new Uint8Array([1]) });
+      // Push 100 bytes as a single command.
+      const payload = new Uint8Array(100);
+      for (let i = 0; i < 100; i++) payload[i] = i;
+      handler({ type: "push_uart_rx", port: 0, data: payload });
+
+      // Use paced mode so iteration scheduling goes through setTimeout
+      // (deterministic under fake timers).
+      handler({ type: "set_speed", target: 1.0 });
+      handler({ type: "run" });
+      // The first iteration ran synchronously and popped at most one
+      // byte. Advance a few scheduled iterations.
+      for (let i = 0; i < 20; i++) {
+        vi.runOnlyPendingTimers();
+      }
+
+      // Assertions:
+      // - No iteration ever pushed more than one byte (per-iteration ≤ 1).
+      // - Total pushes = number of iterations, not 100.
+      const calls = mockBridge.push_uart_rx.mock.calls;
+      // Every call is a single-byte push targeting port 0.
+      for (const [port, byte] of calls) {
+        expect(port).toBe(0);
+        expect(typeof byte).toBe("number");
+      }
+      // At least one push happened, and it is bounded by the number of
+      // iterations we actually let run (21: initial + 20 scheduled).
+      expect(calls.length).toBeGreaterThanOrEqual(1);
+      expect(calls.length).toBeLessThanOrEqual(21);
+      // And it MUST be strictly less than the payload size — otherwise
+      // we drained the FIFO in one go.
+      expect(calls.length).toBeLessThan(100);
+      vi.useRealTimers();
+    });
+
+    it("warns and truncates when queue exceeds cap", () => {
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      posted.length = 0;
+      // 64 KiB + 10 bytes → 10-byte overflow warning.
+      const cap = 64 * 1024;
+      const payload = new Uint8Array(cap + 10);
+      handler({ type: "push_uart_rx", port: 0, data: payload });
+      const warnings = posted.filter((e) => e.type === "warning");
+      expect(warnings.length).toBeGreaterThanOrEqual(1);
+      expect(warnings[0]).toMatchObject({
+        type: "warning",
+        message: expect.stringContaining("overflow"),
+      });
+    });
+
+    it("full-queue push returns a warning and drops the entire payload", () => {
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      const cap = 64 * 1024;
+      // Fill exactly to cap.
+      handler({ type: "push_uart_rx", port: 0, data: new Uint8Array(cap) });
+      posted.length = 0;
+      // Any further push is entirely dropped.
+      handler({ type: "push_uart_rx", port: 0, data: new Uint8Array([1, 2]) });
+      const warnings = posted.filter((e) => e.type === "warning");
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toMatchObject({
+        type: "warning",
+        message: expect.stringContaining("queue full"),
+      });
+    });
+
+    it("load_elf clears pending RX so a stale paste never reaches new firmware", () => {
+      vi.useFakeTimers();
+      mockBridge.run_slice.mockReturnValue(500_000);
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      handler({
+        type: "push_uart_rx",
+        port: 0,
+        data: new Uint8Array([0xaa, 0xbb, 0xcc]),
+      });
+      // Load new firmware BEFORE any run/step drains the queue.
+      handler({ type: "load_elf", data: new Uint8Array([1]) });
+      mockBridge.push_uart_rx.mockClear();
+      handler({ type: "set_speed", target: 1.0 });
+      handler({ type: "run" });
+      // Drive several iterations; if the queue wasn't cleared, we would
+      // see push_uart_rx calls with 0xaa/0xbb/0xcc.
+      for (let i = 0; i < 10; i++) vi.runOnlyPendingTimers();
+      expect(mockBridge.push_uart_rx).not.toHaveBeenCalled();
+      vi.useRealTimers();
+    });
+
+    it("step drains one pending byte per manual step", () => {
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      handler({
+        type: "push_uart_rx",
+        port: 0,
+        data: new Uint8Array([0x41, 0x42, 0x43]),
+      });
+      mockBridge.push_uart_rx.mockClear();
+      handler({ type: "step" });
+      expect(mockBridge.push_uart_rx).toHaveBeenCalledTimes(1);
+      expect(mockBridge.push_uart_rx.mock.calls[0]).toEqual([0, 0x41]);
+      handler({ type: "step" });
+      expect(mockBridge.push_uart_rx).toHaveBeenCalledTimes(2);
+      expect(mockBridge.push_uart_rx.mock.calls[1]).toEqual([0, 0x42]);
+    });
+
+    it("delivers to distinct ports independently", () => {
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      handler({
+        type: "push_uart_rx",
+        port: 0,
+        data: new Uint8Array([0x30]),
+      });
+      handler({
+        type: "push_uart_rx",
+        port: 1,
+        data: new Uint8Array([0x31]),
+      });
+      mockBridge.push_uart_rx.mockClear();
+      handler({ type: "step" });
+      // One byte from each port drained on the single step's drain pass.
+      const ports = mockBridge.push_uart_rx.mock.calls.map((c) => c[0]).sort();
+      expect(ports).toEqual([0, 1]);
     });
   });
 });

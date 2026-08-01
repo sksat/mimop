@@ -165,6 +165,26 @@ export function useEmulatorWorker(board: Board) {
     send({ type: "request_debug_snapshot" });
   }, []);
 
+  /**
+   * UI-7: inject bytes into a virtual UART's RX FIFO.
+   *
+   * Strings are UTF-8 encoded here so the worker protocol stays
+   * text-agnostic (see `WorkerCommand.push_uart_rx` in
+   * `worker/protocol.ts`). `send()` already guards a stale worker via
+   * the `workerRef` null check installed by the cleanup effect on
+   * unmount — a call arriving after the component unmounted is a
+   * silent no-op, not a `null.postMessage()` crash.
+   */
+  const pushUartRx = useCallback(
+    (port: number, data: Uint8Array | string) => {
+      const bytes =
+        typeof data === "string" ? new TextEncoder().encode(data) : data;
+      if (bytes.length === 0) return;
+      send({ type: "push_uart_rx", port, data: bytes });
+    },
+    [],
+  );
+
   return {
     wasmReady,
     loaded,
@@ -192,5 +212,6 @@ export function useEmulatorWorker(board: Board) {
     subscribeDebugSnapshot,
     unsubscribeDebugSnapshot,
     requestDebugSnapshot,
+    pushUartRx,
   };
 }

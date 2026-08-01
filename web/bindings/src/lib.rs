@@ -156,8 +156,26 @@ impl EmulatorBridge {
     }
 
     /// Inject a byte into UART0 RX (for terminal input).
+    ///
+    /// Kept as a back-compat wrapper on top of the general
+    /// [`Self::push_uart_rx`] added in UI-7 so existing callers keep
+    /// working while new consumers can address UART1 (and future ports).
     pub fn push_uart0_rx(&mut self, byte: u8) {
-        self.system.push_uart0_rx(byte);
+        self.system.push_uart_rx(0, byte);
+    }
+
+    /// UI-7: inject a byte into the specified UART's RX FIFO.
+    ///
+    /// `port` is a u8 (Rust) exposed as `u32` on the JS boundary because
+    /// wasm-bindgen prefers 32-bit ints. Out-of-`u8`-range values from
+    /// JS are silently ignored so the worker layer stays authoritative
+    /// about validation/warning surfacing. Board-level dispatch (see
+    /// `BoardControl::push_uart_rx`) also silently drops unknown ports
+    /// — matches the "no-panic, no-crash" contract for external input.
+    pub fn push_uart_rx(&mut self, port: u32, byte: u8) {
+        if let Ok(p) = u8::try_from(port) {
+            self.system.push_uart_rx(p, byte);
+        }
     }
 
     /// Drain UART0 TX buffer as a UTF-8 string (lossy conversion).

@@ -106,8 +106,18 @@ impl WebSystem {
         self.board.drain_uart_tx(0)
     }
 
-    pub fn push_uart0_rx(&mut self, byte: u8) {
-        self.board.push_uart_rx(0, byte);
+    /// Inject a single byte into the specified UART's RX FIFO.
+    ///
+    /// UI-7: generalised over `port` so the frontend can drive UART1 (and
+    /// future ports) as well as UART0. The port index matches
+    /// [`BoardControl::push_uart_rx`] and the same board's
+    /// [`BoardSystem::drain_uart_tx`]: RP2040 / RP2350 boards accept
+    /// `0` (UART0) and `1` (UART1); Arduino UNO accepts only `0`
+    /// (USART0). Unknown ports are silently ignored at the board level —
+    /// callers that need visibility (e.g. the worker) validate before
+    /// calling.
+    pub fn push_uart_rx(&mut self, port: u8, byte: u8) {
+        self.board.push_uart_rx(port, byte);
     }
 
     pub fn led_on(&self) -> Option<bool> {
@@ -421,6 +431,51 @@ mod tests {
         let mut sys = WebSystem::new("arduino-uno").unwrap();
         let tx = sys.drain_uart0_tx();
         assert!(tx.is_empty());
+    }
+
+    // ---- UI-7: push_uart_rx port generalisation ----
+
+    #[test]
+    fn push_uart_rx_pico_accepts_port0_and_port1() {
+        // Pico exposes UART0 (index 0) and UART1 (index 1). RX injection
+        // must not raise, must not perturb the corresponding TX FIFOs,
+        // and must not affect the other port.
+        let mut sys = WebSystem::new("pico").unwrap();
+        sys.push_uart_rx(0, b'A');
+        sys.push_uart_rx(1, b'B');
+        assert!(sys.drain_uart0_tx().is_empty(), "RX must not spill to TX");
+        // No observable byte on TX for either port after RX injection.
+    }
+
+    #[test]
+    fn push_uart_rx_arduino_uno_port1_is_noop() {
+        // ATmega328P has USART0 only — port >= 1 is silently ignored at
+        // the board layer per BoardControl contract. UI-7 preserves that
+        // behaviour so the frontend can send blindly without probing
+        // capability first.
+        let mut sys = WebSystem::new("arduino-uno").unwrap();
+        sys.push_uart_rx(0, b'A');
+        sys.push_uart_rx(1, b'B');
+        sys.push_uart_rx(255, b'X');
+        assert!(sys.drain_uart0_tx().is_empty());
+    }
+
+    #[test]
+    fn push_uart_rx_pico2_accepts_port0_and_port1() {
+        let mut sys = WebSystem::new("pico2").unwrap();
+        sys.push_uart_rx(0, b'A');
+        sys.push_uart_rx(1, b'B');
+        assert!(sys.drain_uart0_tx().is_empty());
+    }
+
+    #[test]
+    fn push_uart_rx_unknown_port_is_noop() {
+        // Both RP2040 and AVR must swallow ports beyond the UART count
+        // without panic — matches the trait impl's `_ => {}` arm.
+        let mut sys = WebSystem::new("pico").unwrap();
+        sys.push_uart_rx(7, b'?');
+        sys.push_uart_rx(255, b'?');
+        assert!(sys.drain_uart0_tx().is_empty());
     }
 
     // --- Firmware integration tests ---

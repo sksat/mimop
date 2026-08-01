@@ -26,7 +26,21 @@ export type WorkerCommand =
    * UI-5: request a one-shot snapshot regardless of subscription
    * state. Used by the UI to force-refresh after a manual event.
    */
-  | { type: "request_debug_snapshot" };
+  | { type: "request_debug_snapshot" }
+  /**
+   * UI-7: inject bytes into a virtual UART's RX FIFO (device sees them
+   * as if a host had transmitted). `port` matches the board's
+   * `drain_uart_tx` / `push_uart_rx` index (RP2040/RP2350: 0=UART0,
+   * 1=UART1; Arduino UNO: 0=USART0, others no-op at the board layer).
+   *
+   * The worker validates `port` (finite non-negative u8 range) and
+   * bounds a per-port queue, then drains one byte per `run_slice`
+   * iteration so the hardware FIFO (PL011: 32 bytes, AVR: 2 bytes)
+   * cannot overflow from a bulk paste. `data` is a raw byte buffer —
+   * UTF-8 encoding happens on the UI side so this transport stays
+   * text-agnostic.
+   */
+  | { type: "push_uart_rx"; port: number; data: Uint8Array };
 
 /** RGB LED state for boards with multiple LEDs (e.g. XIAO RP2040). */
 export interface LedRgb {

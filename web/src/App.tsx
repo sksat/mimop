@@ -75,7 +75,17 @@ function Workbench({ board }: { board: Board }) {
           />
 
           <div className="uart-container">
-            <UartTerminal output={emu.uartOutput} />
+            {/*
+              UI-7: UART0 gets the RX input (device sees keystrokes as
+              incoming bytes via `push_uart_rx`). RTT / defmt terminals
+              are host-side observation only — the device has no
+              symmetric receive path, so we deliberately do not pass
+              `onSend`.
+            */}
+            <UartTerminal
+              output={emu.uartOutput}
+              onSend={(data) => emu.pushUartRx(0, data)}
+            />
             {emu.rttOutput && (
               <UartTerminal
                 output={emu.rttOutput}

@@ -27,6 +27,13 @@ export interface EmulatorBridgeLike {
   snapshot_all_json(): string;
   /** UI-6: GPIO output snapshot (JSON string, split-word). */
   gpio_snapshot_json(): string;
+  /**
+   * UI-7: inject one byte into the specified UART's RX FIFO. The
+   * worker drains its per-port pending queue one byte at a time to
+   * respect the underlying hardware FIFO depths (PL011: 32, AVR: 2).
+   * Unknown ports are silently ignored at the board layer.
+   */
+  push_uart_rx(port: number, byte: number): void;
   free(): void;
 }
 
@@ -34,6 +41,14 @@ type CreateEmulator = (board: string) => EmulatorBridgeLike;
 
 const DEFAULT_BATCH_SIZE = 500_000;
 const STATE_INTERVAL_MS = 50; // ~20Hz state updates
+/**
+ * UI-7: per-port cap on the pending UART RX byte queue. 64 KiB is
+ * generous for interactive paste scenarios yet firmly bounded so a
+ * misbehaving UI can't force unbounded worker growth. When exceeded,
+ * additional bytes from the offending command are dropped and one
+ * warning is posted.
+ */
+const UART_RX_QUEUE_MAX_BYTES = 64 * 1024;
 /**
  * UI-5: default subscription cadence for the debug snapshot envelope.
  * 250ms → 4Hz — kept well below the 20Hz state cadence so the JSON
@@ -74,6 +89,69 @@ export function createHandler(
   let debugSnapshotSubscribed = false;
   let debugSnapshotIntervalMs = DEBUG_SNAPSHOT_INTERVAL_MS_DEFAULT;
   let lastDebugSnapshotWallTime = 0;
+
+  /**
+   * UI-7: pending UART RX bytes, keyed by port. Stored as chunks
+   * (Uint8Array) with a per-port cursor pointing at the next byte to
+   * ship. We consume one byte per `run_slice` iteration (or per step /
+   * pending drain) so the SoC's RX FIFO never overflows from a bulk
+   * paste. `pendingUartRxSize` is the total buffered byte count per
+   * port used to enforce `UART_RX_QUEUE_MAX_BYTES`.
+   */
+  const pendingUartRx: Map<
+    number,
+    { chunks: Uint8Array[]; head: number }
+  > = new Map();
+  const pendingUartRxSize: Map<number, number> = new Map();
+
+  /** UI-7: reset every port's pending RX queue (called on load_elf). */
+  function clearPendingUartRx() {
+    pendingUartRx.clear();
+    pendingUartRxSize.clear();
+  }
+
+  /**
+   * UI-7: pop one pending RX byte for `port` (returns undefined when
+   * the queue is empty). Advances the head cursor, keeps
+   * `pendingUartRxSize` in sync, and drops fully drained chunks / map
+   * entries so the queue does not accumulate indefinitely.
+   */
+  function popPendingUartRxByte(port: number): number | undefined {
+    const q = pendingUartRx.get(port);
+    if (!q || q.chunks.length === 0) return undefined;
+    const first = q.chunks[0];
+    const byte = first[q.head++];
+    const remaining = (pendingUartRxSize.get(port) ?? 1) - 1;
+    if (q.head >= first.length) {
+      q.chunks.shift();
+      q.head = 0;
+    }
+    if (q.chunks.length === 0) {
+      pendingUartRx.delete(port);
+      pendingUartRxSize.delete(port);
+    } else {
+      pendingUartRxSize.set(port, remaining);
+    }
+    return byte;
+  }
+
+  /**
+   * UI-7: attempt to drain one pending RX byte for every port with a
+   * non-empty queue. Called from the run loop (once per iteration) and
+   * the step handler so a paste of N bytes takes at least N ticks to
+   * settle. `Array.from(...)` freezes the port list before we mutate
+   * the map so we don't tickle the "delete during iteration" edge.
+   * No-op when the emulator has not been created yet (the caller
+   * `runIteration` also guards `!emu`).
+   */
+  function drainPendingUartRxOneByte() {
+    if (!emu || pendingUartRx.size === 0) return;
+    const ports = Array.from(pendingUartRx.keys());
+    for (const port of ports) {
+      const byte = popPendingUartRxByte(port);
+      if (byte !== undefined) emu.push_uart_rx(port, byte);
+    }
+  }
 
   /**
    * UI-5: emit one debug snapshot immediately (no interval guard).
@@ -164,6 +242,14 @@ export function createHandler(
 
   function runIteration() {
     if (!emu || !running) return;
+
+    // UI-7: staged 1-byte-per-iteration RX delivery. Doing this before
+    // `run_slice` gives the SoC's UART peripheral one full slice to
+    // consume the byte, matching the "drain-as-you-go" pattern of
+    // real hardware. Wall-clock rate limiting is deliberately avoided
+    // (non-deterministic across tabs); the tick-based cadence is set
+    // by the caller's batch/slice size.
+    drainPendingUartRxOneByte();
 
     const wallBefore = performance.now();
     const tickAfter = emu.run_slice(batchSize);
@@ -308,6 +394,10 @@ export function createHandler(
         // the frontend has already cleared its terminals in loadElf()).
         emu.drain_uart0_tx_string();
         emu.drain_rtt_string();
+        // UI-7: pending RX bytes were addressed to the previous
+        // firmware — dropping them prevents a stale paste from being
+        // injected into a fresh boot.
+        clearPendingUartRx();
         try {
           emu.load_elf(cmd.data);
           post({ type: "load_done" });
@@ -380,6 +470,10 @@ export function createHandler(
           post({ type: "error", message: "emulator not initialized" });
           break;
         }
+        // UI-7: step also honours the 1-byte staged delivery so a paste
+        // buffered while the emulator was paused surfaces one byte per
+        // manual step.
+        drainPendingUartRxOneByte();
         emu.step_one();
         emu.poll_rtt();
         drainUart();
@@ -419,6 +513,68 @@ export function createHandler(
 
       case "request_debug_snapshot": {
         if (emu) emitDebugSnapshotNow();
+        break;
+      }
+
+      case "push_uart_rx": {
+        // UI-7: validate first so a bogus main-thread command surfaces
+        // as a warning instead of silently disappearing (the Rust
+        // bridge / board layer would also drop it, but silently).
+        if (
+          typeof cmd.port !== "number" ||
+          !Number.isInteger(cmd.port) ||
+          cmd.port < 0 ||
+          cmd.port > 255
+        ) {
+          post({
+            type: "warning",
+            message: `push_uart_rx: invalid port ${String(cmd.port)} (expected integer 0..255)`,
+          });
+          break;
+        }
+        if (!(cmd.data instanceof Uint8Array) || cmd.data.length === 0) {
+          // Empty buffer is a no-op — sending an "empty line" is
+          // permitted via the line-ending selector but arrives as at
+          // least one byte (e.g. \n), never a zero-length Uint8Array.
+          break;
+        }
+        if (!emu) {
+          post({
+            type: "warning",
+            message: "push_uart_rx: emulator not initialized (dropped)",
+          });
+          break;
+        }
+        const port = cmd.port;
+        const current = pendingUartRxSize.get(port) ?? 0;
+        const remaining = UART_RX_QUEUE_MAX_BYTES - current;
+        if (remaining <= 0) {
+          post({
+            type: "warning",
+            message: `push_uart_rx: port ${port} queue full (${UART_RX_QUEUE_MAX_BYTES} B cap), ${cmd.data.length} B dropped`,
+          });
+          break;
+        }
+        // Trim on overflow rather than reject the whole chunk — a
+        // paste that just barely exceeds the cap still delivers the
+        // leading bytes so the user's intent is not entirely lost.
+        const accepted =
+          cmd.data.length <= remaining
+            ? cmd.data
+            : cmd.data.subarray(0, remaining);
+        let entry = pendingUartRx.get(port);
+        if (!entry) {
+          entry = { chunks: [], head: 0 };
+          pendingUartRx.set(port, entry);
+        }
+        entry.chunks.push(accepted);
+        pendingUartRxSize.set(port, current + accepted.length);
+        if (accepted.length < cmd.data.length) {
+          post({
+            type: "warning",
+            message: `push_uart_rx: port ${port} queue overflow (${cmd.data.length - accepted.length} B dropped, ${UART_RX_QUEUE_MAX_BYTES} B cap)`,
+          });
+        }
         break;
       }
     }
