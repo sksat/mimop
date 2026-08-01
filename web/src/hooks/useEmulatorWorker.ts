@@ -30,8 +30,45 @@ export function useEmulatorWorker(board: Board) {
    * live output-high / output-enable state.
    */
   const [gpio, setGpio] = useState<GpioSnapshot | undefined>(undefined);
-  const [warning, setWarning] = useState<string | null>(null);
+  const [warning, setWarningState] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  /**
+   * UI-7 follow-up: warnings auto-dismiss after 5 s so the banner
+   * always reflects the most recent operation. A fresh warning cancels
+   * any pending clear and starts a new 5 s window. Explicit clears
+   * (loadElf, dismissWarning, unmount) also cancel the timer.
+   */
+  const warningTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearWarningTimer = useCallback(() => {
+    if (warningTimerRef.current !== null) {
+      clearTimeout(warningTimerRef.current);
+      warningTimerRef.current = null;
+    }
+  }, []);
+  const setWarning = useCallback(
+    (message: string | null) => {
+      clearWarningTimer();
+      setWarningState(message);
+      if (message !== null) {
+        warningTimerRef.current = setTimeout(() => {
+          warningTimerRef.current = null;
+          setWarningState(null);
+        }, 5000);
+      }
+    },
+    [clearWarningTimer],
+  );
+  const dismissWarning = useCallback(() => {
+    clearWarningTimer();
+    setWarningState(null);
+  }, [clearWarningTimer]);
+  useEffect(
+    () => () => {
+      clearWarningTimer();
+    },
+    [clearWarningTimer],
+  );
   /**
    * UI-5: latest integrated debug snapshot envelope (raw JSON string).
    * Kept unparsed here so the hook stays cheap; the DebugDrawer lazily
@@ -115,7 +152,7 @@ export function useEmulatorWorker(board: Board) {
       workerRef.current = null;
       worker.terminate();
     };
-  }, [board]);
+  }, [board, setWarning]);
 
   const loadElf = useCallback((data: Uint8Array) => {
     setUartOutput("");
@@ -134,7 +171,7 @@ export function useEmulatorWorker(board: Board) {
     // worker posts right after `load_done`.
     setGpio(undefined);
     send({ type: "load_elf", data });
-  }, []);
+  }, [setWarning]);
 
   const run = useCallback(() => {
     send({ type: "run" });
@@ -213,5 +250,6 @@ export function useEmulatorWorker(board: Board) {
     unsubscribeDebugSnapshot,
     requestDebugSnapshot,
     pushUartRx,
+    dismissWarning,
   };
 }

@@ -93,7 +93,17 @@ function Workbench({ board }: { board: Board }) {
               />
             )}
             {emu.warning && (
-              <div className="warning-banner">{emu.warning}</div>
+              <div className="warning-banner" role="status">
+                <span className="warning-banner-text">{emu.warning}</span>
+                <button
+                  type="button"
+                  className="warning-banner-dismiss"
+                  aria-label="Dismiss warning"
+                  onClick={emu.dismissWarning}
+                >
+                  ×
+                </button>
+              </div>
             )}
           </div>
         </div>

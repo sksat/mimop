@@ -461,6 +461,86 @@ describe("useEmulatorWorker", () => {
     expect(mockWorker.postMessage.mock.calls.length).toBe(postCallsBefore);
   });
 
+  // ---- UI-7 follow-up: warning auto-clear + dismiss ----
+
+  it("warning auto-clears after 5 seconds", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    simulateEvent({ type: "warning", message: "queue overflow" });
+    expect(result.current.warning).toBe("queue overflow");
+
+    act(() => {
+      vi.advanceTimersByTime(4999);
+    });
+    expect(result.current.warning).toBe("queue overflow");
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(result.current.warning).toBeNull();
+  });
+
+  it("a new warning resets the auto-clear timer", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    simulateEvent({ type: "warning", message: "first" });
+    act(() => {
+      vi.advanceTimersByTime(4000);
+    });
+    // Still showing first, but only 1 s left on its timer.
+    expect(result.current.warning).toBe("first");
+
+    simulateEvent({ type: "warning", message: "second" });
+    // The new warning should not evaporate at t=5000 (which was the
+    // original first-warning deadline) — the timer must have reset.
+    act(() => {
+      vi.advanceTimersByTime(4999);
+    });
+    expect(result.current.warning).toBe("second");
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(result.current.warning).toBeNull();
+  });
+
+  it("dismissWarning clears the warning immediately", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    simulateEvent({ type: "warning", message: "port out of range" });
+    expect(result.current.warning).toBe("port out of range");
+
+    act(() => result.current.dismissWarning());
+    expect(result.current.warning).toBeNull();
+  });
+
+  it("unmount cancels the pending warning-clear timer", () => {
+    // Regression: without the cleanup, the setTimeout callback would
+    // still fire on a torn-down hook and call setState on an unmounted
+    // component (React 18 will warn / 19 will silently drop it).
+    const { result, unmount } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    simulateEvent({ type: "warning", message: "x" });
+    expect(result.current.warning).toBe("x");
+
+    unmount();
+    // Advancing past the deadline must not throw / warn — the timer
+    // was cleared on unmount.
+    expect(() => {
+      act(() => {
+        vi.advanceTimersByTime(10_000);
+      });
+    }).not.toThrow();
+  });
+
   it("stores the raw envelope from debug_snapshot events", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });

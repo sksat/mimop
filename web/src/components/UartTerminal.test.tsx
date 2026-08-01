@@ -160,6 +160,22 @@ describe("UartTerminal", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
+  it("Send button click is a no-op while IME composition is active", () => {
+    // Symmetric with the Enter-keydown guard: clicking Send mid-
+    // composition (mouse click during Kanji candidate selection) would
+    // otherwise transmit the pre-conversion input plus terminator.
+    const onSend = vi.fn();
+    render(<UartTerminal output="" onSend={onSend} />);
+    const input = screen.getByLabelText("UART0 Output (RX input)");
+    fireEvent.change(input, { target: { value: "にほんご" } });
+    fireEvent.compositionStart(input);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.compositionEnd(input);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
   it("Shift+Enter does not send", () => {
     const onSend = vi.fn();
     render(<UartTerminal output="" onSend={onSend} />);

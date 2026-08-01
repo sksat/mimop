@@ -294,6 +294,29 @@ body {
   border: 1px solid rgba(240, 173, 78, 0.3);
   border-radius: 4px;
   padding: 6px 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.warning-banner-text {
+  flex: 1;
+}
+
+.warning-banner-dismiss {
+  background: transparent;
+  border: none;
+  color: inherit;
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 4px;
+  opacity: 0.7;
+}
+
+.warning-banner-dismiss:hover {
+  opacity: 1;
 }
 
 .uart-terminal {

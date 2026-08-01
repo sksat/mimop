@@ -126,6 +126,11 @@ function UartRxInput({ label, lineEnding, onSend }: UartRxInputProps) {
   const inputAriaLabel = `${label} (RX input)`;
 
   const handleSend = () => {
+    // Symmetric IME guard: the Enter keydown path already gates on
+    // composingRef, but the Send button's onClick would otherwise fire
+    // mid-composition (mouse click during Kanji candidate selection),
+    // sending the pre-conversion input plus terminator.
+    if (composingRef.current) return;
     const payload = text + LINE_ENDING_LITERAL[ending];
     if (payload.length === 0) return;
     onSend(new TextEncoder().encode(payload));

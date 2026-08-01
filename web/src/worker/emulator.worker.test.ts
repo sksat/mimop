@@ -620,7 +620,16 @@ describe("emulator worker message handler", () => {
       // pops 1 byte per iteration and gives run_slice one slice to
       // drain it before the next byte lands.
       vi.useFakeTimers();
-      mockBridge.run_slice.mockReturnValue(500_000);
+      // Increasing-tick mock: each run_slice call advances virtual
+      // time by 500_000 ticks. A constant return would leave
+      // `ticksExecuted = tickAfter - lastIterationTick = 0` from
+      // iteration 2 onward and trip the worker's no-progress guard,
+      // masking the cadence we actually want to pin.
+      let virtualTick = 0;
+      mockBridge.run_slice.mockImplementation(() => {
+        virtualTick += 500_000;
+        return virtualTick;
+      });
       const handler = createTestHandler();
       handler({ type: "init", board: "pico" });
       handler({ type: "load_elf", data: new Uint8Array([1]) });
@@ -633,28 +642,28 @@ describe("emulator worker message handler", () => {
       // (deterministic under fake timers).
       handler({ type: "set_speed", target: 1.0 });
       handler({ type: "run" });
-      // The first iteration ran synchronously and popped at most one
-      // byte. Advance a few scheduled iterations.
+      // The first iteration ran synchronously and popped exactly one
+      // byte. Advance 20 scheduled iterations → 20 more single-byte
+      // pushes.
       for (let i = 0; i < 20; i++) {
         vi.runOnlyPendingTimers();
       }
 
       // Assertions:
-      // - No iteration ever pushed more than one byte (per-iteration ≤ 1).
-      // - Total pushes = number of iterations, not 100.
+      // - Every call is a single-byte push targeting port 0.
+      // - Exactly 21 pushes (initial iteration + 20 scheduled ones),
+      //   NOT 100 (a bulk injection would have flushed the whole
+      //   payload in the first iteration and overrun the FIFO).
+      // - The bytes drained are the first 21 of the payload, in order.
       const calls = mockBridge.push_uart_rx.mock.calls;
-      // Every call is a single-byte push targeting port 0.
       for (const [port, byte] of calls) {
         expect(port).toBe(0);
         expect(typeof byte).toBe("number");
       }
-      // At least one push happened, and it is bounded by the number of
-      // iterations we actually let run (21: initial + 20 scheduled).
-      expect(calls.length).toBeGreaterThanOrEqual(1);
-      expect(calls.length).toBeLessThanOrEqual(21);
-      // And it MUST be strictly less than the payload size — otherwise
-      // we drained the FIFO in one go.
-      expect(calls.length).toBeLessThan(100);
+      expect(calls.length).toBe(21);
+      const bytes = calls.map((c) => c[1] as number);
+      const expected = Array.from(payload.slice(0, 21));
+      expect(bytes).toEqual(expected);
       vi.useRealTimers();
     });
 
