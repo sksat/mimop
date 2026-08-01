@@ -96,8 +96,9 @@ test.describe("Emulator Web UI", () => {
 
     await page.getByRole("button", { name: "Run" }).click();
 
-    // Wait for UART output to appear
-    const textarea = page.getByRole("textbox");
+    // Wait for UART output to appear.
+    // UI-7 added an RX input textbox — target the output textarea by its accessible name.
+    const textarea = page.getByRole("textbox", { name: "UART0 Output (output)" });
     await expect(textarea).toHaveValue(/hello/, { timeout: 5000 });
   });
 

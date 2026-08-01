@@ -95,8 +95,9 @@ test.describe("Board Selection", () => {
 
     await page.getByRole("button", { name: "Run" }).click();
 
-    // UART output should appear
-    const textarea = page.getByRole("textbox");
+    // UART output should appear.
+    // UI-7 added an RX input textbox — target the output textarea by its accessible name.
+    const textarea = page.getByRole("textbox", { name: "UART0 Output (output)" });
     await expect(textarea).toHaveValue(/hello/, { timeout: 5000 });
   });
 

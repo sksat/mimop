@@ -82,7 +82,8 @@ test.describe("XIAO RP2040 Emulator", () => {
 
     await page.getByRole("button", { name: "Run" }).click();
 
-    const textarea = page.getByRole("textbox");
+    // UI-7 added an RX input textbox — target the output textarea by its accessible name.
+    const textarea = page.getByRole("textbox", { name: "UART0 Output (output)" });
     await expect(textarea).toHaveValue(/hello/, { timeout: 5000 });
   });
 
@@ -93,7 +94,9 @@ test.describe("XIAO RP2040 Emulator", () => {
     let fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
     await page.getByRole("button", { name: "Run" }).click();
-    await expect(page.getByRole("textbox")).toHaveValue(/hello/, {
+    await expect(
+      page.getByRole("textbox", { name: "UART0 Output (output)" })
+    ).toHaveValue(/hello/, {
       timeout: 5000,
     });
     await page.getByRole("button", { name: "Pause" }).click();
