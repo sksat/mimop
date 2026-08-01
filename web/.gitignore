@@ -12,6 +12,11 @@ dist
 dist-ssr
 *.local
 
+# wasm-pack build output (regenerated via web/bindings/build-wasm.sh, not tracked in git).
+# Committing 500KB+ .wasm blobs would bloat the repo and drift from the Rust source.
+bindings/pkg/
+bindings/pkg-node/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
