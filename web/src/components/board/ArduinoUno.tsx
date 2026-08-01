@@ -1,8 +1,31 @@
+import type { GpioSnapshot } from "../../worker/protocol";
+
 interface ArduinoUnoBoardProps {
   ledOn: boolean | undefined;
+  /** UI-6: linear MCU pin output snapshot (PB=0..7, PC=8..14, PD=15..22). */
+  gpio?: GpioSnapshot;
 }
 
-export function ArduinoUnoBoard({ ledOn }: ArduinoUnoBoardProps) {
+/**
+ * UI-6: Arduino UNO Dx / Ax → linear MCU pin numbers as computed by
+ * `AvrGpio::output_bitmask` (PB=0..7, PC=8..14, PD=15..22).
+ *
+ *  - D0..D7  → PD0..PD7 → 15..22
+ *  - D8..D13 → PB0..PB5 → 0..5
+ *  - A0..A5  → PC0..PC5 → 8..13
+ */
+const D_PINS_LOW = [15, 16, 17, 18, 19, 20, 21, 22]; // D0..D7
+const D_PINS_HIGH = [0, 1, 2, 3, 4, 5]; // D8..D13 (D13 → PB5 → LED)
+const A_PINS = [8, 9, 10, 11, 12, 13]; // A0..A5
+
+function pinActive(gpio: GpioSnapshot | undefined, mcuPin: number): boolean {
+  if (!gpio) return false;
+  if (mcuPin >= gpio.pinCount) return false;
+  const bit = 1 << mcuPin;
+  return (gpio.outputLo & bit) !== 0 && (gpio.outputEnableLo & bit) !== 0;
+}
+
+export function ArduinoUnoBoard({ ledOn, gpio }: ArduinoUnoBoardProps) {
   return (
     <div className="panel">
       <div className="panel-label">Board</div>
@@ -35,48 +58,63 @@ export function ArduinoUnoBoard({ ledOn }: ArduinoUnoBoardProps) {
           <circle cx="138" cy="24" r="9" fill="#444" stroke="#333" />
 
           {/* Pin headers - left side (digital D0-D7) */}
-          {Array.from({ length: 8 }, (_, i) => (
-            <rect
-              key={`dl${i}`}
-              x="8"
-              y={50 + i * 16}
-              width="12"
-              height="9"
-              rx="1"
-              fill="#222"
-              stroke="#555"
-              strokeWidth="0.5"
-            />
-          ))}
+          {Array.from({ length: 8 }, (_, i) => {
+            const active = pinActive(gpio, D_PINS_LOW[i]);
+            return (
+              <rect
+                key={`dl${i}`}
+                data-pin-label={`D${i}`}
+                data-gpio-active={active || undefined}
+                x="8"
+                y={50 + i * 16}
+                width="12"
+                height="9"
+                rx="1"
+                fill={active ? "#ffd23a" : "#222"}
+                stroke={active ? "#ffd23a" : "#555"}
+                strokeWidth={active ? "1" : "0.5"}
+              />
+            );
+          })}
           {/* Pin headers - left side (digital D8-D13) */}
-          {Array.from({ length: 6 }, (_, i) => (
-            <rect
-              key={`dh${i}`}
-              x="8"
-              y={190 + i * 14}
-              width="12"
-              height="9"
-              rx="1"
-              fill="#222"
-              stroke="#555"
-              strokeWidth="0.5"
-            />
-          ))}
+          {Array.from({ length: 6 }, (_, i) => {
+            const active = pinActive(gpio, D_PINS_HIGH[i]);
+            return (
+              <rect
+                key={`dh${i}`}
+                data-pin-label={`D${8 + i}`}
+                data-gpio-active={active || undefined}
+                x="8"
+                y={190 + i * 14}
+                width="12"
+                height="9"
+                rx="1"
+                fill={active ? "#ffd23a" : "#222"}
+                stroke={active ? "#ffd23a" : "#555"}
+                strokeWidth={active ? "1" : "0.5"}
+              />
+            );
+          })}
 
           {/* Pin headers - right side (analog A0-A5) */}
-          {Array.from({ length: 6 }, (_, i) => (
-            <rect
-              key={`a${i}`}
-              x="140"
-              y={140 + i * 16}
-              width="12"
-              height="9"
-              rx="1"
-              fill="#222"
-              stroke="#555"
-              strokeWidth="0.5"
-            />
-          ))}
+          {Array.from({ length: 6 }, (_, i) => {
+            const active = pinActive(gpio, A_PINS[i]);
+            return (
+              <rect
+                key={`a${i}`}
+                data-pin-label={`A${i}`}
+                data-gpio-active={active || undefined}
+                x="140"
+                y={140 + i * 16}
+                width="12"
+                height="9"
+                rx="1"
+                fill={active ? "#ffd23a" : "#222"}
+                stroke={active ? "#ffd23a" : "#555"}
+                strokeWidth={active ? "1" : "0.5"}
+              />
+            );
+          })}
           {/* Pin headers - right side (power) */}
           {Array.from({ length: 6 }, (_, i) => (
             <rect

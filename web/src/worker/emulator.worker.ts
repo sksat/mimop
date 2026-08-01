@@ -1,4 +1,4 @@
-import type { WorkerCommand, WorkerEvent, SpeedTarget } from "./protocol";
+import type { GpioSnapshot, WorkerCommand, WorkerEvent, SpeedTarget } from "./protocol";
 import { computeNextBatch } from "./speed-control";
 import type { Scheduler } from "./scheduler";
 import { createMessageChannelScheduler } from "./scheduler";
@@ -25,6 +25,8 @@ export interface EmulatorBridgeLike {
   sys_clk_hz(): number;
   /** UI-5: integrated debug snapshot envelope (JSON string). */
   snapshot_all_json(): string;
+  /** UI-6: GPIO output snapshot (JSON string, split-word). */
+  gpio_snapshot_json(): string;
   free(): void;
 }
 
@@ -109,6 +111,27 @@ export function createHandler(
     return { r, g: emu!.led_green_on()!, b: emu!.led_blue_on()! };
   }
 
+  /**
+   * UI-6: read a GPIO snapshot for the current state/step_done post.
+   *
+   * Called only when we're about to send a state/step_done event
+   * (~20 Hz max — the run loop's own STATE_INTERVAL_MS gate keeps this
+   * off the hot path, so unlimited speed still doesn't pay for JSON
+   * building every iteration). Returns `undefined` if the bridge
+   * doesn't advertise a snapshot method (older test mocks) or the JSON
+   * fails to parse — never throws.
+   */
+  function readGpioSnapshot(): GpioSnapshot | undefined {
+    if (!emu || typeof emu.gpio_snapshot_json !== "function") return undefined;
+    const raw = emu.gpio_snapshot_json();
+    if (!raw) return undefined;
+    try {
+      return JSON.parse(raw) as GpioSnapshot;
+    } catch {
+      return undefined;
+    }
+  }
+
   function readState() {
     return {
       tick: emu!.current_tick(),
@@ -116,6 +139,7 @@ export function createHandler(
       ledRgb: readLedRgb(),
       halted: emu!.is_halted(),
       haltReason: emu!.halt_reason(),
+      gpio: readGpioSnapshot(),
     };
   }
 
@@ -179,6 +203,7 @@ export function createHandler(
         running: false,
         speed,
         targetSpeed,
+        gpio: readGpioSnapshot(),
       });
       // UI-5: surface a fresh envelope on the stall boundary so a
       // debugger looking at "why did it stop" sees consistent state.
@@ -201,6 +226,7 @@ export function createHandler(
         running: false,
         speed,
         targetSpeed,
+        gpio: readGpioSnapshot(),
       });
       // UI-5: halt snapshot for post-mortem inspection.
       if (debugSnapshotSubscribed) emitDebugSnapshotNow();
@@ -222,6 +248,10 @@ export function createHandler(
         running: true,
         speed,
         targetSpeed,
+        // UI-6: build the GPIO snapshot only on the ~20Hz state cadence,
+        // never on every run_slice iteration — unlimited speed mode
+        // otherwise pays the JSON build cost thousands of times/sec.
+        gpio: readGpioSnapshot(),
       });
       lastStateWallTime = wallAfter;
     }

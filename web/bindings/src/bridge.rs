@@ -146,6 +146,53 @@ impl WebSystem {
         self.board.snapshot_all_json()
     }
 
+    /// UI-6: GPIO output snapshot as a JSON object, so the frontend can
+    /// highlight active pins on the board renderer.
+    ///
+    /// The GPIO bitmask is a `u64` (RP2350: 48 pins), but JS bitwise
+    /// operators are 32-bit — send the mask as `outputLo` (bits 0..32)
+    /// and, when `pin_count > 32`, `outputHi` (bits 32..64). Same for
+    /// `output_enable`. Keys are emitted in alphabetical order (matches
+    /// the [`BoardSystem::snapshot_all_json`] envelope convention).
+    ///
+    /// Optional `inputLo` / `inputHi` are reserved for a future input
+    /// visualisation step; not populated in UI-6.
+    ///
+    /// Not a hot path — the worker calls this only when it is about to
+    /// post a `state` / `step_done` event (~20 Hz max), so the JSON
+    /// build cost stays negligible even in unlimited speed mode.
+    pub fn gpio_snapshot_json(&self) -> String {
+        let snap = self.board.gpio_output_state();
+        let pin_count = snap.pin_count;
+        let output_lo = (snap.output & 0xFFFF_FFFF) as u32;
+        let oe_lo = (snap.output_enable & 0xFFFF_FFFF) as u32;
+        let mut s = String::with_capacity(96);
+        s.push('{');
+        // Alphabetical order: outputEnableHi, outputEnableLo, outputHi,
+        // outputLo, pinCount. Hi fields elided when pin_count <= 32.
+        if pin_count > 32 {
+            let output_hi = (snap.output >> 32) as u32;
+            let oe_hi = (snap.output_enable >> 32) as u32;
+            s.push_str("\"outputEnableHi\":");
+            s.push_str(&oe_hi.to_string());
+            s.push_str(",\"outputEnableLo\":");
+            s.push_str(&oe_lo.to_string());
+            s.push_str(",\"outputHi\":");
+            s.push_str(&output_hi.to_string());
+            s.push_str(",\"outputLo\":");
+            s.push_str(&output_lo.to_string());
+        } else {
+            s.push_str("\"outputEnableLo\":");
+            s.push_str(&oe_lo.to_string());
+            s.push_str(",\"outputLo\":");
+            s.push_str(&output_lo.to_string());
+        }
+        s.push_str(",\"pinCount\":");
+        s.push_str(&pin_count.to_string());
+        s.push('}');
+        s
+    }
+
     /// RTT-capable memory access, if the board supports RTT polling.
     pub fn rtt_memory(&mut self) -> Option<&mut dyn RttMemory> {
         self.board.rtt_memory()
@@ -506,6 +553,84 @@ mod tests {
             Some(true),
             "LED should toggle back ON after second XOR"
         );
+    }
+
+    // ---- UI-6: gpio snapshot JSON ----
+
+    #[test]
+    fn gpio_snapshot_json_pico_has_lo_only_keys() {
+        // Pico (RP2040, 30 pins): pin_count <= 32, so no hi-bank fields.
+        // Keys are alphabetical: outputEnableLo, outputLo, pinCount.
+        let sys = WebSystem::new("pico").unwrap();
+        let json = sys.gpio_snapshot_json();
+        assert_eq!(
+            json, r#"{"outputEnableLo":0,"outputLo":0,"pinCount":30}"#,
+            "UI-6 initial-state JSON for pico drifted: {json}"
+        );
+    }
+
+    #[test]
+    fn gpio_snapshot_json_arduino_has_lo_only_keys() {
+        // ATmega328P (23 pins): also lo-only, alphabetical.
+        let sys = WebSystem::new("arduino-uno").unwrap();
+        let json = sys.gpio_snapshot_json();
+        assert_eq!(json, r#"{"outputEnableLo":0,"outputLo":0,"pinCount":23}"#,);
+    }
+
+    #[test]
+    fn gpio_snapshot_json_pico2_has_hi_and_lo_keys() {
+        // RP2350 (48 pins): pin_count > 32 → hi-bank fields present.
+        // Alphabetical: outputEnableHi, outputEnableLo, outputHi, outputLo, pinCount.
+        let sys = WebSystem::new("pico2").unwrap();
+        let json = sys.gpio_snapshot_json();
+        assert_eq!(
+            json,
+            r#"{"outputEnableHi":0,"outputEnableLo":0,"outputHi":0,"outputLo":0,"pinCount":48}"#,
+        );
+    }
+
+    #[test]
+    fn gpio_snapshot_json_xiao_rp2350_has_hi_and_lo_keys() {
+        // xiao-rp2350: same 48-pin RP2350 shape (UI-6 also fixed the
+        // hard-coded 0 return so it now mirrors the SoC).
+        let sys = WebSystem::new("xiao-rp2350").unwrap();
+        let json = sys.gpio_snapshot_json();
+        assert_eq!(
+            json,
+            r#"{"outputEnableHi":0,"outputEnableLo":0,"outputHi":0,"outputLo":0,"pinCount":48}"#,
+        );
+    }
+
+    #[test]
+    fn gpio_snapshot_json_is_valid_json_for_all_boards() {
+        // Sanity: every board's JSON is parseable and carries alphabetical
+        // key ordering (matches the UI-5 envelope convention).
+        for board in ["pico", "pico2", "xiao-rp2040", "xiao-rp2350", "arduino-uno"] {
+            let sys = WebSystem::new(board).unwrap();
+            let json = sys.gpio_snapshot_json();
+            let v: serde_json::Value = serde_json::from_str(&json)
+                .unwrap_or_else(|e| panic!("board {board}: {e}: {json}"));
+            let obj = v.as_object().unwrap();
+            assert!(obj.contains_key("outputLo"), "board {board}: outputLo");
+            assert!(
+                obj.contains_key("outputEnableLo"),
+                "board {board}: outputEnableLo"
+            );
+            assert!(obj.contains_key("pinCount"), "board {board}: pinCount");
+            let pin_count = obj["pinCount"].as_u64().unwrap();
+            if pin_count > 32 {
+                assert!(obj.contains_key("outputHi"), "board {board}: outputHi");
+                assert!(
+                    obj.contains_key("outputEnableHi"),
+                    "board {board}: outputEnableHi"
+                );
+            } else {
+                assert!(
+                    !obj.contains_key("outputHi"),
+                    "board {board}: outputHi should be elided for pin_count <= 32"
+                );
+            }
+        }
     }
 
     #[test]

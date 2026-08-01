@@ -266,4 +266,15 @@ impl EmulatorBridge {
     pub fn snapshot_all_json(&self) -> String {
         self.system.snapshot_all_json()
     }
+
+    /// UI-6: GPIO output snapshot as a JSON string. See
+    /// [`crate::bridge::WebSystem::gpio_snapshot_json`] for the schema.
+    ///
+    /// Split-word (`outputLo` / `outputHi`) because JS bitwise operators
+    /// are 32-bit. The worker calls this only when it's about to post a
+    /// `state` / `step_done` event (~20 Hz max), so the JSON build cost
+    /// stays negligible even in unlimited speed mode.
+    pub fn gpio_snapshot_json(&self) -> String {
+        self.system.gpio_snapshot_json()
+    }
 }

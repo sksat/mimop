@@ -35,6 +35,30 @@ export interface LedRgb {
   b: boolean;
 }
 
+/**
+ * UI-6: GPIO output snapshot piggybacked on `state` / `step_done` events
+ * so the BoardRenderer can highlight active pins in real time.
+ *
+ * Split-word: JS bitwise operators are 32-bit but RP2350 has 48 GPIOs.
+ * Consumers pick the right word from the pin's linear MCU number:
+ *   const bit = gpio.pinNumber < 32
+ *     ? (snap.outputLo >>> gpio.pinNumber) & 1
+ *     : ((snap.outputHi ?? 0) >>> (gpio.pinNumber - 32)) & 1;
+ *
+ * `outputHi` / `outputEnableHi` are elided when `pinCount <= 32` (Pico,
+ * XIAO RP2040, Arduino UNO). `inputLo` / `inputHi` are reserved for a
+ * future input-visualisation step and are always absent in UI-6.
+ */
+export interface GpioSnapshot {
+  pinCount: number;
+  outputLo: number;
+  outputHi?: number;
+  outputEnableLo: number;
+  outputEnableHi?: number;
+  inputLo?: number;
+  inputHi?: number;
+}
+
 /** Events sent from the emulator worker back to the main thread. */
 export type WorkerEvent =
   | { type: "ready" }
@@ -52,6 +76,8 @@ export type WorkerEvent =
       running: boolean;
       speed: number | undefined;
       targetSpeed: SpeedTarget;
+      /** UI-6: GPIO output snapshot (addition-only; optional for backcompat). */
+      gpio?: GpioSnapshot;
     }
   | { type: "uart"; data: string }
   | { type: "rtt"; data: string; format: "defmt" | "raw" }
@@ -62,6 +88,8 @@ export type WorkerEvent =
       ledRgb?: LedRgb;
       halted: boolean;
       haltReason: string | undefined;
+      /** UI-6: GPIO output snapshot (addition-only; optional for backcompat). */
+      gpio?: GpioSnapshot;
     }
   /**
    * UI-5: integrated debug snapshot envelope. `data` is the JSON

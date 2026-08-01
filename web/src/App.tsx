@@ -44,11 +44,11 @@ function Workbench({ board }: { board: Board }) {
           {/* Pico 2 reuses the Pico art for now (near-identical layout,
               LED in the same spot) — dedicated SVG is a follow-up. */}
           {board === "pico" || board === "pico2" ? (
-            <PicoBoard ledOn={emu.ledOn} />
+            <PicoBoard ledOn={emu.ledOn} gpio={emu.gpio} />
           ) : board === "xiao-rp2040" ? (
-            <XiaoBoard ledOn={emu.ledOn} ledRgb={emu.ledRgb} />
+            <XiaoBoard ledOn={emu.ledOn} ledRgb={emu.ledRgb} gpio={emu.gpio} />
           ) : (
-            <ArduinoUnoBoard ledOn={emu.ledOn} />
+            <ArduinoUnoBoard ledOn={emu.ledOn} gpio={emu.gpio} />
           )}
 
           <div className="panel">

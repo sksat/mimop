@@ -1,4 +1,5 @@
 import { useState, useMemo, useCallback } from "react";
+import type { GpioSnapshot } from "../../worker/protocol";
 
 type PinColor = "gpio" | "gnd" | "pwr" | "adc" | "sys" | "debug" | "spi" | "i2c" | "uart";
 
@@ -6,6 +7,14 @@ interface PinDef {
   pin: number;
   label: string;
   color: PinColor;
+  /**
+   * UI-6: linear MCU pin number for GPIO state lookup, distinct from
+   * `pin` (which is the physical header pin number like 1..40 on Pico).
+   * Undefined for non-GPIO pins (GND / power / debug). RP2040 boards
+   * use 0..29, RP2350 boards 0..47, AVR uses 0..22 (PB=0..7, PC=8..14,
+   * PD=15..22 to match `AvrGpio::output_bitmask`).
+   */
+  gpio?: number;
 }
 
 interface PinLayout {
@@ -41,6 +50,41 @@ export interface BoardConfig {
 interface BoardRendererProps {
   ledOn: boolean | undefined;
   config: BoardConfig;
+  /**
+   * UI-6: latest GPIO output snapshot from the emulator. When present,
+   * each pin whose `PinDef.gpio` bit is set in `outputEnable` gets a
+   * highlight overlay (thick yellow border for input mode, brighter
+   * fill for output-high). Undefined preserves the pre-UI-6 look.
+   */
+  gpio?: GpioSnapshot;
+}
+
+/**
+ * UI-6: read a single pin's output-high / output-enable bits from a
+ * split-word GPIO snapshot. Uses `Number` arithmetic (not bigint) so
+ * this stays cheap on every re-render — pin numbers are always < 64.
+ *
+ * Returns `{ out: false, oe: false }` when the pin is out of range
+ * (pinCount) or the pin is not GPIO (no `gpio` in the PinDef).
+ */
+function readPinState(
+  gpio: GpioSnapshot | undefined,
+  gpioNum: number | undefined,
+): { out: boolean; oe: boolean } {
+  if (gpio === undefined || gpioNum === undefined) return { out: false, oe: false };
+  if (gpioNum >= gpio.pinCount) return { out: false, oe: false };
+  if (gpioNum < 32) {
+    const bit = 1 << gpioNum;
+    return {
+      out: (gpio.outputLo & bit) !== 0,
+      oe: (gpio.outputEnableLo & bit) !== 0,
+    };
+  }
+  const bit = 1 << (gpioNum - 32);
+  return {
+    out: ((gpio.outputHi ?? 0) & bit) !== 0,
+    oe: ((gpio.outputEnableHi ?? 0) & bit) !== 0,
+  };
 }
 
 const PIN_COLORS: Record<PinColor, string> = {
@@ -67,7 +111,7 @@ const PIN_TEXT_COLORS: Record<PinColor, string> = {
   uart: "#fff",
 };
 
-export function BoardRenderer({ ledOn, config }: BoardRendererProps) {
+export function BoardRenderer({ ledOn, config, gpio }: BoardRendererProps) {
   const [showLabels, setShowLabels] = useState(true);
   const layout = config.pinLayout;
 
@@ -100,8 +144,12 @@ export function BoardRenderer({ ledOn, config }: BoardRendererProps) {
             {/* Left pin labels */}
             {config.leftPins.map((p, i) => {
               const y = layout.startY + i * layout.spacing;
+              const pinState = readPinState(gpio, p.gpio);
+              // UI-6: output-high wins over output-mode-only; both raise
+              // the rect above the static color with a bright overlay.
+              const active = pinState.out && pinState.oe;
               return (
-                <g key={`l${i}`}>
+                <g key={`l${i}`} data-pin-label={p.label} data-gpio-active={active || undefined}>
                   <rect
                     x={layout.left.x}
                     y={y - halfLabelH}
@@ -111,6 +159,20 @@ export function BoardRenderer({ ledOn, config }: BoardRendererProps) {
                     fill={PIN_COLORS[p.color]}
                     opacity="0.9"
                   />
+                  {active && (
+                    <rect
+                      className="pico-board-gpio-active"
+                      x={layout.left.x}
+                      y={y - halfLabelH}
+                      width={layout.left.width}
+                      height={layout.labelHeight}
+                      rx="4"
+                      fill="rgba(255, 220, 60, 0.55)"
+                      stroke="#ffd23a"
+                      strokeWidth="2"
+                      pointerEvents="none"
+                    />
+                  )}
                   <text
                     x={layout.left.x + layout.left.width / 2}
                     y={y + 1}
@@ -144,8 +206,10 @@ export function BoardRenderer({ ledOn, config }: BoardRendererProps) {
             {/* Right pin labels */}
             {config.rightPins.map((p, i) => {
               const y = layout.startY + i * layout.spacing;
+              const pinState = readPinState(gpio, p.gpio);
+              const active = pinState.out && pinState.oe;
               return (
-                <g key={`r${i}`}>
+                <g key={`r${i}`} data-pin-label={p.label} data-gpio-active={active || undefined}>
                   <rect
                     x={layout.right.x}
                     y={y - halfLabelH}
@@ -155,6 +219,20 @@ export function BoardRenderer({ ledOn, config }: BoardRendererProps) {
                     fill={PIN_COLORS[p.color]}
                     opacity="0.9"
                   />
+                  {active && (
+                    <rect
+                      className="pico-board-gpio-active"
+                      x={layout.right.x}
+                      y={y - halfLabelH}
+                      width={layout.right.width}
+                      height={layout.labelHeight}
+                      rx="4"
+                      fill="rgba(255, 220, 60, 0.55)"
+                      stroke="#ffd23a"
+                      strokeWidth="2"
+                      pointerEvents="none"
+                    />
+                  )}
                   <text
                     x={layout.right.x + layout.right.width / 2}
                     y={y + 1}

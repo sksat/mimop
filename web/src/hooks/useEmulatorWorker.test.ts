@@ -293,6 +293,117 @@ describe("useEmulatorWorker", () => {
     expect(result.current.debugSnapshotRaw).toBeNull();
   });
 
+  // ---- UI-6: GPIO snapshot state on state / step_done ----
+  it("updates gpio state from state event", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    expect(result.current.gpio).toBeUndefined();
+
+    simulateEvent({
+      type: "state",
+      tick: 100,
+      ledOn: false,
+      halted: false,
+      haltReason: undefined,
+      running: true,
+      speed: undefined,
+      targetSpeed: "unlimited",
+      gpio: { pinCount: 30, outputLo: 0x2000000, outputEnableLo: 0x2000000 },
+    });
+
+    expect(result.current.gpio).toEqual({
+      pinCount: 30,
+      outputLo: 0x2000000,
+      outputEnableLo: 0x2000000,
+    });
+  });
+
+  it("updates gpio state from step_done event", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico2"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 150_000_000 });
+
+    simulateEvent({
+      type: "step_done",
+      tick: 1,
+      ledOn: false,
+      halted: false,
+      haltReason: undefined,
+      gpio: {
+        pinCount: 48,
+        outputLo: 0x2000000,
+        outputHi: 1,
+        outputEnableLo: 0x2000000,
+        outputEnableHi: 1,
+      },
+    });
+
+    expect(result.current.gpio).toEqual({
+      pinCount: 48,
+      outputLo: 0x2000000,
+      outputHi: 1,
+      outputEnableLo: 0x2000000,
+      outputEnableHi: 1,
+    });
+  });
+
+  it("resets gpio to undefined on loadElf (stale snapshot guard)", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    simulateEvent({
+      type: "step_done",
+      tick: 1,
+      ledOn: false,
+      halted: false,
+      haltReason: undefined,
+      gpio: { pinCount: 30, outputLo: 1, outputEnableLo: 1 },
+    });
+    expect(result.current.gpio).toBeDefined();
+
+    act(() => result.current.loadElf(new Uint8Array([1])));
+    expect(result.current.gpio).toBeUndefined();
+  });
+
+  it("does not clobber gpio when event omits the field", () => {
+    // Backcompat: older test paths / stale events may lack gpio;
+    // the hook must not overwrite the last known snapshot with undefined.
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    simulateEvent({
+      type: "state",
+      tick: 100,
+      ledOn: false,
+      halted: false,
+      haltReason: undefined,
+      running: true,
+      speed: undefined,
+      targetSpeed: "unlimited",
+      gpio: { pinCount: 30, outputLo: 5, outputEnableLo: 5 },
+    });
+    simulateEvent({
+      type: "state",
+      tick: 200,
+      ledOn: false,
+      halted: false,
+      haltReason: undefined,
+      running: true,
+      speed: undefined,
+      targetSpeed: "unlimited",
+      // no gpio field
+    });
+    expect(result.current.gpio).toEqual({
+      pinCount: 30,
+      outputLo: 5,
+      outputEnableLo: 5,
+    });
+  });
+
   it("stores the raw envelope from debug_snapshot events", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });

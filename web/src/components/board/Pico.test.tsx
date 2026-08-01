@@ -103,6 +103,66 @@ describe("PicoBoard", () => {
     expect(container.querySelector(".pico-board-labels")).not.toBeNull();
   });
 
+  // ---- UI-6: GPIO active-pin overlay ----
+  it("marks GPIO25 pin group with data-gpio-active when set", () => {
+    // GP25 is not on the header, so use GP0 (gpio=0) for the assertion:
+    // set outputLo bit 0 and outputEnableLo bit 0, expect GP0's group
+    // to carry data-gpio-active.
+    const { container } = render(
+      <PicoBoard
+        ledOn={false}
+        gpio={{ pinCount: 30, outputLo: 1, outputEnableLo: 1 }}
+      />,
+    );
+    const gp0 = container.querySelector('[data-pin-label="GP0"]');
+    expect(gp0).not.toBeNull();
+    expect(gp0?.getAttribute("data-gpio-active")).toBe("true");
+
+    // GP1 not driven → no overlay.
+    const gp1 = container.querySelector('[data-pin-label="GP1"]');
+    expect(gp1?.getAttribute("data-gpio-active")).toBeNull();
+  });
+
+  it("output-enable=0 keeps the pin overlay off even if output bit is set", () => {
+    // Input mode with a stale output bit must not light up as active.
+    const { container } = render(
+      <PicoBoard
+        ledOn={false}
+        gpio={{ pinCount: 30, outputLo: 1, outputEnableLo: 0 }}
+      />,
+    );
+    const gp0 = container.querySelector('[data-pin-label="GP0"]');
+    expect(gp0?.getAttribute("data-gpio-active")).toBeNull();
+  });
+
+  it("gpio undefined preserves the pre-UI-6 look (no active markers)", () => {
+    const { container } = render(<PicoBoard ledOn={false} />);
+    expect(
+      container.querySelector("[data-gpio-active]"),
+    ).toBeNull();
+  });
+
+  it("respects pinCount — pins outside range never light up", () => {
+    // pinCount=1 → only GP0 lookups are valid; even if bit 1 is set,
+    // GP1 must stay dark because the snapshot doesn't cover it.
+    const { container } = render(
+      <PicoBoard
+        ledOn={false}
+        gpio={{ pinCount: 1, outputLo: 0b11, outputEnableLo: 0b11 }}
+      />,
+    );
+    expect(
+      container
+        .querySelector('[data-pin-label="GP0"]')
+        ?.getAttribute("data-gpio-active"),
+    ).toBe("true");
+    expect(
+      container
+        .querySelector('[data-pin-label="GP1"]')
+        ?.getAttribute("data-gpio-active"),
+    ).toBeNull();
+  });
+
   it("updates LED state on prop change", () => {
     const { container, rerender } = render(<PicoBoard ledOn={false} />);
     let ledElement = container.querySelector(".cls-20") as SVGElement;

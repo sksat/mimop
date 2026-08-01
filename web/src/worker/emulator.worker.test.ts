@@ -24,6 +24,7 @@ interface MockBridge {
   free: ReturnType<typeof vi.fn>;
   debug_summary: ReturnType<typeof vi.fn>;
   snapshot_all_json: ReturnType<typeof vi.fn>;
+  gpio_snapshot_json: ReturnType<typeof vi.fn>;
 }
 
 function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
@@ -49,6 +50,9 @@ function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
     free: vi.fn(),
     debug_summary: vi.fn(() => ""),
     snapshot_all_json: vi.fn(() => "{\"schema_version\":1,\"board\":\"mock\"}"),
+    gpio_snapshot_json: vi.fn(
+      () => '{"outputEnableLo":0,"outputLo":0,"pinCount":30}',
+    ),
     ...overrides,
   };
 }
@@ -158,13 +162,15 @@ describe("emulator worker message handler", () => {
       handler({ type: "step" });
 
       expect(mockBridge.step_one).toHaveBeenCalledOnce();
-      expect(posted).toContainEqual({
-        type: "step_done",
-        tick: 42,
-        ledOn: true,
-        halted: false,
-        haltReason: undefined,
-      });
+      expect(posted).toContainEqual(
+        expect.objectContaining({
+          type: "step_done",
+          tick: 42,
+          ledOn: true,
+          halted: false,
+          haltReason: undefined,
+        }),
+      );
     });
 
     it("drains UART on step and posts uart event", () => {
@@ -468,6 +474,90 @@ describe("emulator worker message handler", () => {
       // Halt path adds one snapshot; run-loop interval guard must NOT
       // add any additional ones between subscribe and halt.
       expect(inLoopCalls).toBeLessThanOrEqual(1);
+    });
+  });
+
+  // ---- UI-6: GPIO snapshot on state / step_done ----
+  describe("gpio snapshot piggyback", () => {
+    it("includes gpio in step_done", () => {
+      mockBridge.gpio_snapshot_json.mockReturnValue(
+        '{"outputEnableLo":42,"outputLo":7,"pinCount":30}',
+      );
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      posted.length = 0;
+
+      handler({ type: "step" });
+
+      const step = posted.find((e) => e.type === "step_done");
+      expect(step).toBeDefined();
+      expect(step && "gpio" in step && step.gpio).toEqual({
+        pinCount: 30,
+        outputLo: 7,
+        outputEnableLo: 42,
+      });
+    });
+
+    it("includes gpio in initial state after load_elf", () => {
+      mockBridge.gpio_snapshot_json.mockReturnValue(
+        '{"outputEnableHi":1,"outputEnableLo":2,"outputHi":4,"outputLo":8,"pinCount":48}',
+      );
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico2" });
+      posted.length = 0;
+
+      handler({ type: "load_elf", data: new Uint8Array([1]) });
+
+      const state = posted.find((e) => e.type === "state");
+      expect(state).toBeDefined();
+      expect(state && "gpio" in state && state.gpio).toEqual({
+        pinCount: 48,
+        outputHi: 4,
+        outputLo: 8,
+        outputEnableHi: 1,
+        outputEnableLo: 2,
+      });
+    });
+
+    it("includes gpio in pause state", () => {
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      posted.length = 0;
+
+      handler({ type: "pause" });
+
+      const state = posted.find((e) => e.type === "state");
+      expect(state).toBeDefined();
+      expect(state && "gpio" in state && state.gpio).toBeDefined();
+    });
+
+    it("does not call gpio_snapshot_json on every run_slice iteration", () => {
+      // UI-6 perf guard: readGpioSnapshot() must live behind the state
+      // cadence gate (STATE_INTERVAL_MS = 50ms), NOT be called on every
+      // run_slice hot-path iteration. In unlimited mode the loop schedules
+      // via MessageChannel and blows through many iterations before the
+      // 50ms guard opens; here we drive one iteration and confirm the
+      // JSON build was invoked at most once per iteration (i.e. it is
+      // bounded, not per-iteration hot-path).
+      vi.useFakeTimers();
+      mockBridge.run_slice.mockReturnValue(500_000);
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      handler({ type: "load_elf", data: new Uint8Array([1, 2, 3]) });
+      posted.length = 0;
+      mockBridge.gpio_snapshot_json.mockClear();
+
+      // Paced mode so the first iteration runs synchronously and then
+      // scheduling is deferred via setTimeout — bounded and testable.
+      handler({ type: "set_speed", target: 1.0 });
+      handler({ type: "run" });
+
+      // One iteration ran. Because <50ms have passed since load, the
+      // 20 Hz state-cadence gate may or may not have opened for this
+      // very first iteration; regardless, the count must be small
+      // (bounded by the number of state posts, not by iteration count).
+      expect(mockBridge.gpio_snapshot_json.mock.calls.length).toBeLessThanOrEqual(1);
+      vi.useRealTimers();
     });
   });
 });

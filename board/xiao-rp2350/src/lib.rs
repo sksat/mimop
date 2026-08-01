@@ -89,9 +89,18 @@ impl BoardSystem for XiaoRp2350System {
     }
 
     fn gpio_output_state(&self) -> GpioSnapshot {
+        // UI-6: previously hard-coded to 0, so the XIAO RP2350 board never
+        // surfaced any GPIO activity in the Web UI. Route through the SoC's
+        // resolved lo/hi GPIO banks — same wiring as Pico 2 (both wrap
+        // `Rp2350System`). Hi bank bit `i` is placed at u64 bit `32 + i`
+        // so consumers can slice `output & (1 << gpio)` uniformly.
+        let lo_out = u64::from(self.system.resolved_gpio.out());
+        let lo_oe = u64::from(self.system.resolved_gpio.oe());
+        let hi_out = u64::from(self.system.resolved_gpio_hi.out() & 0xFFFF) << 32;
+        let hi_oe = u64::from(self.system.resolved_gpio_hi.oe() & 0xFFFF) << 32;
         GpioSnapshot::<u64> {
-            output: 0,
-            output_enable: 0,
+            output: lo_out | hi_out,
+            output_enable: lo_oe | hi_oe,
             pin_count: 48,
         }
     }
@@ -187,6 +196,23 @@ mod tests {
         let sys = XiaoRp2350System::new();
         let snap = sys.gpio_output_state();
         assert_eq!(snap.pin_count, 48);
+    }
+
+    #[test]
+    fn gpio_snapshot_reflects_resolved_lo_and_hi_banks() {
+        // UI-6 regression: `gpio_output_state()` used to hard-code 0. Prove
+        // it now mirrors the SoC's resolved GPIO state on both banks.
+        let mut sys = XiaoRp2350System::new();
+        sys.system.resolved_gpio.set_out(1 << 25);
+        sys.system.resolved_gpio.set_oe(1 << 25);
+        sys.system.resolved_gpio_hi.set_out(1 << 8); // hi bit 8 → GPIO40
+        sys.system.resolved_gpio_hi.set_oe(1 << 8);
+        let snap = sys.gpio_output_state();
+        assert_eq!(snap.pin_count, 48);
+        assert_eq!(snap.output & (1u64 << 25), 1u64 << 25, "lo bank GPIO25");
+        assert_eq!(snap.output & (1u64 << 40), 1u64 << 40, "hi bank GPIO40");
+        assert_eq!(snap.output_enable & (1u64 << 25), 1u64 << 25);
+        assert_eq!(snap.output_enable & (1u64 << 40), 1u64 << 40);
     }
 
     #[test]

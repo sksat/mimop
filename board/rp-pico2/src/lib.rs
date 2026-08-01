@@ -212,6 +212,23 @@ mod tests {
     }
 
     #[test]
+    fn pico2_gpio_snapshot_separates_lo_and_hi_banks() {
+        // UI-6: the u64 snapshot must slice lo (GPIO0-31) and hi
+        // (GPIO32-47) into their canonical bit positions so the frontend
+        // can `(output & (1 << gpio))` uniformly across banks.
+        let mut sys = Pico2System::new();
+        sys.system.resolved_gpio.set_out(1 << 25); // GPIO25 (LED)
+        sys.system.resolved_gpio.set_oe(1 << 25);
+        sys.system.resolved_gpio_hi.set_out(1 << 0); // hi bit 0 → GPIO32
+        sys.system.resolved_gpio_hi.set_oe(1 << 0);
+        let snap = sys.gpio_output_state();
+        assert_eq!(snap.output & (1u64 << 25), 1u64 << 25, "GPIO25 lo bank");
+        assert_eq!(snap.output & (1u64 << 32), 1u64 << 32, "GPIO32 hi bank");
+        assert_eq!(snap.output_enable & (1u64 << 25), 1u64 << 25);
+        assert_eq!(snap.output_enable & (1u64 << 32), 1u64 << 32);
+    }
+
+    #[test]
     fn pico2_uart_drain() {
         let mut sys = Pico2System::new();
         sys.system.uart0.inject_rx(b'A');

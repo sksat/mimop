@@ -1002,6 +1002,7 @@ dependencies = [
  "essiun-xiao-rp2350",
  "ihex",
  "object 0.38.1",
+ "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-test",
 ]

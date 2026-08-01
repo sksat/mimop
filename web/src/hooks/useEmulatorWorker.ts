@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Board } from "../wasm";
-import type { LedRgb, SpeedTarget, WorkerCommand, WorkerEvent } from "../worker/protocol";
+import type {
+  GpioSnapshot,
+  LedRgb,
+  SpeedTarget,
+  WorkerCommand,
+  WorkerEvent,
+} from "../worker/protocol";
 import EmulatorWorker from "../worker/emulator.worker?worker";
 
 export function useEmulatorWorker(board: Board) {
@@ -18,6 +24,12 @@ export function useEmulatorWorker(board: Board) {
   const [hasDefmt, setHasDefmt] = useState(false);
   const [ledOn, setLedOn] = useState<boolean | undefined>(undefined);
   const [ledRgb, setLedRgb] = useState<LedRgb | undefined>(undefined);
+  /**
+   * UI-6: latest GPIO output snapshot, updated on every `state` /
+   * `step_done` event. Feeds `BoardRenderer` so pin labels overlay
+   * live output-high / output-enable state.
+   */
+  const [gpio, setGpio] = useState<GpioSnapshot | undefined>(undefined);
   const [warning, setWarning] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   /**
@@ -75,6 +87,7 @@ export function useEmulatorWorker(board: Board) {
             setSpeed(undefined);
           }
           setTargetSpeedState(event.targetSpeed);
+          if (event.gpio !== undefined) setGpio(event.gpio);
           break;
         case "uart":
           setUartOutput((prev) => prev + event.data);
@@ -89,6 +102,7 @@ export function useEmulatorWorker(board: Board) {
           setLedRgb(event.ledRgb);
           setHalted(event.halted);
           setHaltReason(event.haltReason);
+          if (event.gpio !== undefined) setGpio(event.gpio);
           break;
         case "debug_snapshot":
           // UI-5: keep the raw envelope string; DebugDrawer parses it.
@@ -114,6 +128,11 @@ export function useEmulatorWorker(board: Board) {
     // is loading. A fresh envelope arrives right after `load_done` when a
     // subscription is active (see the worker's load_elf handler).
     setDebugSnapshotRaw(null);
+    // UI-6: drop the previous firmware's GPIO snapshot immediately so the
+    // BoardRenderer never paints stale pin state during the load window.
+    // A fresh snapshot arrives with the initial `state` event that the
+    // worker posts right after `load_done`.
+    setGpio(undefined);
     send({ type: "load_elf", data });
   }, []);
 
@@ -162,6 +181,7 @@ export function useEmulatorWorker(board: Board) {
     warning,
     ledOn,
     ledRgb,
+    gpio,
     error,
     loadElf,
     run,

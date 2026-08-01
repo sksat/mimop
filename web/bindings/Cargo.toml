@@ -32,6 +32,10 @@ console_error_panic_hook = "0.1"
 [dev-dependencies]
 essiun-testkit = { path = "../../testkit", version = "0.1.0" }
 wasm-bindgen-test = "0.3"
+# UI-6: gpio_snapshot_json shape tests parse the emitted JSON to guard
+# against key-order drift. Kept dev-only to avoid inflating the WASM
+# payload (the runtime uses a hand-rolled builder, no serde on the hot path).
+serde_json = "1"
 
 [package.metadata.wasm-pack.profile.release]
 # --enable-bulk-memory-opt and --enable-nontrapping-float-to-int require
