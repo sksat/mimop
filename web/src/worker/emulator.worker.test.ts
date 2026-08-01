@@ -722,6 +722,36 @@ describe("emulator worker message handler", () => {
       vi.useRealTimers();
     });
 
+    it("load_elf FAILURE leaves pending RX intact for the still-running old firmware (UI-8 nit 8)", () => {
+      // UI-8 nit (8): the SUCCESS path above clears the queue so a
+      // buffered paste addressed to the previous firmware never leaks
+      // into the fresh boot. The FAILURE path is symmetric: if
+      // parsing throws, the previous firmware is still what's
+      // running, so the buffered bytes remain legitimately addressed
+      // to it and must survive.
+      mockBridge.load_elf.mockImplementationOnce(() => {
+        throw new Error("bad elf");
+      });
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      handler({
+        type: "push_uart_rx",
+        port: 0,
+        data: new Uint8Array([0x51, 0x52, 0x53]),
+      });
+      handler({ type: "load_elf", data: new Uint8Array([0xff]) });
+      // Sanity: load_elf error was posted (queue was NOT cleared as a
+      // side-effect of the failed load).
+      const errors = posted.filter((e) => e.type === "error");
+      expect(errors.length).toBeGreaterThanOrEqual(1);
+      mockBridge.push_uart_rx.mockClear();
+      // Step drains one pending byte from the still-present queue —
+      // proves the queue survived the failed load_elf.
+      handler({ type: "step" });
+      expect(mockBridge.push_uart_rx).toHaveBeenCalledTimes(1);
+      expect(mockBridge.push_uart_rx.mock.calls[0]).toEqual([0, 0x51]);
+    });
+
     it("step drains one pending byte per manual step", () => {
       const handler = createTestHandler();
       handler({ type: "init", board: "pico" });

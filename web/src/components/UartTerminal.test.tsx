@@ -87,7 +87,7 @@ describe("UartTerminal", () => {
 
   it("sends payload with CR terminator when lineEnding='cr'", () => {
     const onSend = vi.fn();
-    render(<UartTerminal output="" onSend={onSend} lineEnding="cr" />);
+    render(<UartTerminal output="" onSend={onSend} defaultLineEnding="cr" />);
     const input = screen.getByLabelText("UART0 Output (RX input)");
     fireEvent.change(input, { target: { value: "hi" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -98,7 +98,7 @@ describe("UartTerminal", () => {
 
   it("sends payload with CRLF terminator when lineEnding='crlf'", () => {
     const onSend = vi.fn();
-    render(<UartTerminal output="" onSend={onSend} lineEnding="crlf" />);
+    render(<UartTerminal output="" onSend={onSend} defaultLineEnding="crlf" />);
     const input = screen.getByLabelText("UART0 Output (RX input)");
     fireEvent.change(input, { target: { value: "hi" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -109,7 +109,7 @@ describe("UartTerminal", () => {
 
   it("sends payload with no terminator when lineEnding='none'", () => {
     const onSend = vi.fn();
-    render(<UartTerminal output="" onSend={onSend} lineEnding="none" />);
+    render(<UartTerminal output="" onSend={onSend} defaultLineEnding="none" />);
     const input = screen.getByLabelText("UART0 Output (RX input)");
     fireEvent.change(input, { target: { value: "hi" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -120,7 +120,7 @@ describe("UartTerminal", () => {
 
   it("does not send when input is empty and lineEnding='none'", () => {
     const onSend = vi.fn();
-    render(<UartTerminal output="" onSend={onSend} lineEnding="none" />);
+    render(<UartTerminal output="" onSend={onSend} defaultLineEnding="none" />);
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(onSend).not.toHaveBeenCalled();
   });
@@ -129,7 +129,7 @@ describe("UartTerminal", () => {
     // UI-7 spec: empty input with LF selected = send a lone \n (allow
     // firmware line-based protocols to receive blank lines).
     const onSend = vi.fn();
-    render(<UartTerminal output="" onSend={onSend} lineEnding="lf" />);
+    render(<UartTerminal output="" onSend={onSend} defaultLineEnding="lf" />);
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(Array.from(onSend.mock.calls[0][0] as Uint8Array)).toEqual([0x0a]);
   });

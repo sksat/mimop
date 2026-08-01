@@ -28,18 +28,23 @@ interface UartTerminalProps {
    */
   onSend?: (data: Uint8Array) => void;
   /**
-   * UI-7: line terminator appended before encoding. Default `"lf"`
-   * matches typical UNIX-line firmware; switch to `"crlf"` for many
-   * classic Arduino sketches that expect DOS line endings.
+   * UI-7: initial line terminator appended before encoding. Default
+   * `"lf"` matches typical UNIX-line firmware; switch to `"crlf"` for
+   * many classic Arduino sketches that expect DOS line endings.
+   *
+   * UI-8 nit (9): named `default*` to signal that this is a
+   * mount-time snapshot only. The `UartRxInput` selector owns the
+   * live value from mount onwards, so parent updates to this prop
+   * mid-session are intentionally ignored.
    */
-  lineEnding?: UartLineEnding;
+  defaultLineEnding?: UartLineEnding;
 }
 
 export function UartTerminal({
   output,
   label = "UART0 Output",
   onSend,
-  lineEnding = "lf",
+  defaultLineEnding = "lf",
 }: UartTerminalProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -85,7 +90,7 @@ export function UartTerminal({
       {onSend && (
         <UartRxInput
           label={label}
-          lineEnding={lineEnding}
+          defaultLineEnding={defaultLineEnding}
           onSend={onSend}
         />
       )}
@@ -104,7 +109,8 @@ function labelId(label: string): string {
 
 interface UartRxInputProps {
   label: string;
-  lineEnding: UartLineEnding;
+  /** UI-8 nit (9): initial-only snapshot; subsequent changes ignored. */
+  defaultLineEnding: UartLineEnding;
   onSend: (data: Uint8Array) => void;
 }
 
@@ -119,9 +125,9 @@ interface UartRxInputProps {
  * called with at least one byte, which matches the worker's
  * empty-buffer no-op).
  */
-function UartRxInput({ label, lineEnding, onSend }: UartRxInputProps) {
+function UartRxInput({ label, defaultLineEnding, onSend }: UartRxInputProps) {
   const [text, setText] = useState("");
-  const [ending, setEnding] = useState<UartLineEnding>(lineEnding);
+  const [ending, setEnding] = useState<UartLineEnding>(defaultLineEnding);
   const composingRef = useRef(false);
   const inputAriaLabel = `${label} (RX input)`;
 

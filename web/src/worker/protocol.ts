@@ -15,6 +15,10 @@ export type WorkerCommand =
    * (default 250ms → 4 Hz) so the JSON envelope build stays off the
    * hot path even in unlimited speed mode. On subscribe the worker
    * always sends one fresh snapshot immediately.
+   *
+   * `intervalMs` omitted (or non-positive) → resets to the built-in
+   * default (250ms). The worker does NOT preserve the previous
+   * subscription's interval across a resubscribe.
    */
   | { type: "subscribe_debug_snapshot"; intervalMs?: number }
   /**
@@ -25,6 +29,13 @@ export type WorkerCommand =
   /**
    * UI-5: request a one-shot snapshot regardless of subscription
    * state. Used by the UI to force-refresh after a manual event.
+   *
+   * Silent no-op when the emulator has not yet been initialized
+   * (differs from `load_elf` / `step`, which post an `error` event
+   * on the same precondition). The rationale: `request_debug_snapshot`
+   * is a display-refresh nudge, not a state-changing command, and a
+   * "no emulator" error would be indistinguishable from a valid
+   * empty snapshot on the UI side.
    */
   | { type: "request_debug_snapshot" }
   /**
@@ -60,8 +71,14 @@ export interface LedRgb {
  *     : ((snap.outputHi ?? 0) >>> (gpio.pinNumber - 32)) & 1;
  *
  * `outputHi` / `outputEnableHi` are elided when `pinCount <= 32` (Pico,
- * XIAO RP2040, Arduino UNO). `inputLo` / `inputHi` are reserved for a
- * future input-visualisation step and are always absent in UI-6.
+ * XIAO RP2040, Arduino UNO).
+ *
+ * UI-8 nit (6): the Rust emitter (`WebSystem::gpio_snapshot_json`) does
+ * NOT populate any `input*` field today, so we deliberately omit
+ * `inputLo` / `inputHi` from the TS shape to keep the type honest.
+ * The future input-visualisation step must reintroduce these fields
+ * together with the Rust emitter change so the TS surface never
+ * advertises data the worker cannot produce.
  */
 export interface GpioSnapshot {
   pinCount: number;
@@ -69,8 +86,6 @@ export interface GpioSnapshot {
   outputHi?: number;
   outputEnableLo: number;
   outputEnableHi?: number;
-  inputLo?: number;
-  inputHi?: number;
 }
 
 /** Events sent from the emulator worker back to the main thread. */
@@ -167,6 +182,14 @@ export interface DebugSnapshotEnvelope {
     registers: Array<{
       name: string;
       value: number;
+      /**
+       * UI-8 nit (5): adding new bit widths (e.g. 64 for RV64 / AArch64)
+       * requires bumping `schema_version` — the renderer's hex-digit
+       * padding derives from this field, so a wider register would
+       * silently truncate the display without a matched frontend
+       * update. Keep the union closed until the envelope version
+       * gains a bump.
+       */
       bit_width: 8 | 16 | 32;
     }>;
   };

@@ -394,12 +394,16 @@ export function createHandler(
         // the frontend has already cleared its terminals in loadElf()).
         emu.drain_uart0_tx_string();
         emu.drain_rtt_string();
-        // UI-7: pending RX bytes were addressed to the previous
-        // firmware — dropping them prevents a stale paste from being
-        // injected into a fresh boot.
-        clearPendingUartRx();
         try {
           emu.load_elf(cmd.data);
+          // UI-8 nit (8): clear pending RX only after load_elf
+          // succeeds. If parsing fails the previous firmware keeps
+          // running, so a buffered paste is still legitimately
+          // addressed to it — dropping it on a failed load would
+          // silently discard user input for no reason. On success
+          // the buffered bytes were addressed to the previous
+          // firmware and must not leak into the freshly booted one.
+          clearPendingUartRx();
           post({ type: "load_done" });
           // Warn if RTT not detected for RP2040 firmware.
           // Posted after load_done so the hook clears stale warnings first.
@@ -505,9 +509,12 @@ export function createHandler(
 
       case "unsubscribe_debug_snapshot": {
         debugSnapshotSubscribed = false;
-        // Reset the wall clock so a re-subscribe emits immediately
-        // (the guard compares against `lastDebugSnapshotWallTime`).
-        lastDebugSnapshotWallTime = 0;
+        // UI-8 nit (2): no need to reset `lastDebugSnapshotWallTime`
+        // here — the subscribe handler always calls
+        // `emitDebugSnapshotNow()` explicitly (which sets the wall
+        // time), and `maybeEmitDebugSnapshot` is gated on
+        // `debugSnapshotSubscribed` so a stale value can never leak
+        // an unwanted emit while unsubscribed.
         break;
       }
 

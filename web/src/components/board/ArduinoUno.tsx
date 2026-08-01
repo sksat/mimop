@@ -21,7 +21,11 @@ const A_PINS = [8, 9, 10, 11, 12, 13]; // A0..A5
 function pinActive(gpio: GpioSnapshot | undefined, mcuPin: number): boolean {
   if (!gpio) return false;
   if (mcuPin >= gpio.pinCount) return false;
-  const bit = 1 << mcuPin;
+  // UI-8 nit (7): `>>> 0` coerce mirrors Renderer.readPinState so both
+  // paths interpret the mask as u32. AVR only reaches pin 22 today so
+  // this can never actually hit bit 31, but keeping the same shape
+  // means future pin-count growth doesn't reintroduce the sign trap.
+  const bit = (1 << mcuPin) >>> 0;
   return (gpio.outputLo & bit) !== 0 && (gpio.outputEnableLo & bit) !== 0;
 }
 

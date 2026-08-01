@@ -345,7 +345,14 @@ mod tests {
         }
 
         fn write_at(&mut self, addr: u32, data: &[u8]) {
-            let offset = (addr - self.base) as usize;
+            // UI-8 nit (1): guard against `addr < self.base` so tests
+            // can freely reference addresses outside the mock's window
+            // (e.g. a buffer_ptr in the XIP region below SRAM). The
+            // debug-build subtraction previously panicked with
+            // "attempt to subtract with overflow".
+            let Some(offset) = (addr as usize).checked_sub(self.base as usize) else {
+                return;
+            };
             if offset + data.len() <= self.data.len() {
                 self.data[offset..offset + data.len()].copy_from_slice(data);
             }
@@ -741,6 +748,47 @@ mod tests {
         // by (1) and (2); this case is a belt-and-braces sanity check.
         let mut p3 = RttPoller::with_config(rp2350_config(Some(cb3)));
         assert!(p3.poll(&mut mem3).is_none());
+    }
+
+    #[test]
+    fn cache_channel_rejects_buffer_below_sram_base() {
+        // UI-8 nit (1): specifically exercise the `ch.buffer_ptr >=
+        // sram_base` lower-bound guard. Prior UI-4.5 regressions only
+        // covered upper-end overflow / off-SRAM cases; this pins the
+        // "buffer_ptr points below SRAM" branch (e.g. firmware advertising
+        // a ring buffer in the XIP region at 0x1000_0000).
+        //
+        // MockMemory is anchored at RP2350 SRAM base so the CB + magic
+        // are legitimately findable, but buffer_ptr is set to the XIP
+        // region well below sram_base. The guard must reject the
+        // channel while keeping `cb_addr` populated (magic was valid).
+        let mut mem = MockMemory::new(RP2350_SRAM_BASE, RP2350_SRAM_SIZE as usize);
+        let cb_addr = 0x2007_E000u32;
+        let ring_addr_below_sram = 0x1000_0000u32; // XIP — clearly < sram_base
+        // ring_data write to XIP is silently dropped by MockMemory
+        // (offset underflow ≫ data.len()); we only need the descriptor
+        // fields to fire the guard.
+        setup_rtt_at(
+            &mut mem,
+            cb_addr,
+            ring_addr_below_sram,
+            cb_addr + 200,
+            None,
+            b"x",
+            64,
+            1,
+            0,
+        );
+
+        let mut poller = RttPoller::with_config(rp2350_config(Some(cb_addr)));
+        assert!(poller.poll(&mut mem).is_none());
+        // Sanity: cb was found (magic is valid), only the channel
+        // descriptor was rejected by the lower-bound check.
+        assert!(poller.cb_addr.is_some());
+        assert!(
+            poller.channel.is_none(),
+            "buffer_ptr < sram_base must not be cached",
+        );
     }
 
     #[test]

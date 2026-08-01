@@ -274,7 +274,10 @@ function toHex(value: number, padTo: number): string {
 }
 
 function widthHexDigits(bitWidth: number): number {
-  if (bitWidth === 8) return 2;
-  if (bitWidth === 16) return 4;
-  return 8;
+  // UI-8 nit (5): generalised `Math.ceil(bitWidth / 4)` so a future
+  // 64-bit register (RV64 / AArch64) pads to 16 nibbles automatically
+  // once schema_version is bumped and the union in protocol.ts widens.
+  // `Math.max(2, ...)` keeps at least the 8-bit AVR two-digit floor
+  // even for pathological bit_width values (0 / NaN / negative).
+  return Math.max(2, Math.ceil(bitWidth / 4));
 }
