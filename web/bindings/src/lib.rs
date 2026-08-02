@@ -1,6 +1,7 @@
 mod bridge;
 
 use bridge::{RttState, WebSystem};
+use essiun_core::rtt_poller::RttScanRange;
 use wasm_bindgen::prelude::*;
 
 /// Browser-facing emulator bridge.
@@ -46,19 +47,15 @@ impl EmulatorBridge {
             .load_elf(data)
             .map_err(|e| JsValue::from_str(&e))?;
 
-        // Initialize RTT state if the ELF has RTT/defmt markers. UI-4.5: build
-        // the poller config from the board's SoC-specific SRAM range so the
-        // poller no longer silently drops RTT buffers placed in the RP2350
-        // upper SRAM half.
+        // Initialize RTT state if the ELF has RTT/defmt markers. UI-4.5: hand
+        // `from_elf` the board's SoC-specific SRAM window so the poller no
+        // longer silently drops RTT buffers placed in the RP2350 upper SRAM
+        // half. UI-4.5 (b): the window is an `RttScanRange`, so the
+        // `_SEGGER_RTT` address stays `from_elf`'s business.
         if self.system.has_rtt()
             && let Some(range) = self.system.rtt_scan_range()
         {
-            let config = essiun_core::rtt_poller::RttPollerConfig {
-                symbol_addr: None, // overridden by from_elf
-                sram_base: range.start,
-                sram_size: range.end.saturating_sub(range.start),
-            };
-            self.rtt_state = RttState::from_elf(data, config);
+            self.rtt_state = RttState::from_elf(data, RttScanRange::from(range));
         }
 
         Ok(())

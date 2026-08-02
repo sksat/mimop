@@ -11,7 +11,7 @@
 use essiun_arduino_uno::ArduinoUnoSystem;
 use essiun_core::board::{BoardControl, BoardSystem, LedStates};
 use essiun_core::defmt_bridge::DefmtDecoder;
-use essiun_core::rtt_poller::{RttMemory, RttPoller, RttPollerConfig};
+use essiun_core::rtt_poller::{RttMemory, RttPoller, RttPollerConfig, RttScanRange};
 use essiun_rp_pico::PicoSystem;
 use essiun_rp_pico2::Pico2System;
 use essiun_xiao_rp2040::XiaoRp2040System;
@@ -215,7 +215,7 @@ impl WebSystem {
 
     /// SRAM range the RTT poller should validate / scan against on this
     /// board, taken from [`BoardSystem::rtt_scan_range`]. Used by
-    /// [`RttState::from_elf`] callers to build an [`RttPollerConfig`]
+    /// [`RttState::from_elf`] callers to build an [`RttScanRange`]
     /// that matches the SoC geometry (RP2040: 264 KB, RP2350: 520 KB).
     ///
     /// `pub(crate)`: `core::ops::Range<u32>` does not cross the
@@ -246,18 +246,19 @@ pub(crate) struct RttState {
 }
 
 impl RttState {
-    /// Create RTT state for an ELF, using the supplied SoC-parametric
-    /// [`RttPollerConfig`] (UI-4.5).
+    /// Create RTT state for an ELF, scanning the SoC-parametric SRAM
+    /// window the caller supplies (UI-4.5).
     ///
-    /// The caller fills `config.sram_base` / `config.sram_size` from
-    /// [`super::WebSystem::rtt_scan_range`]; the `config.symbol_addr`
-    /// field is overridden here with the `_SEGGER_RTT` lookup result so
-    /// callers do not need to parse the ELF twice.
+    /// The caller passes only the window — typically
+    /// `RttScanRange::from(WebSystem::rtt_scan_range()?)`. The
+    /// `_SEGGER_RTT` address is resolved here from the same ELF, so
+    /// callers neither parse the ELF twice nor get to supply a
+    /// `symbol_addr` that this function would then discard (UI-4.5 (b)).
     ///
     /// Returns `None` if the ELF has neither a `_SEGGER_RTT` symbol nor
     /// defmt metadata — no point polling RTT (and scanning SRAM) for
     /// firmware that doesn't use it.
-    pub fn from_elf(elf_data: &[u8], config: RttPollerConfig) -> Option<Self> {
+    pub fn from_elf(elf_data: &[u8], range: RttScanRange) -> Option<Self> {
         let symbol_addr = find_rtt_symbol(elf_data);
         let defmt = DefmtDecoder::from_elf(elf_data);
 
@@ -268,7 +269,8 @@ impl RttState {
 
         let config = RttPollerConfig {
             symbol_addr,
-            ..config
+            sram_base: range.sram_base,
+            sram_size: range.sram_size,
         };
         Some(RttState {
             poller: RttPoller::with_config(config),
@@ -696,5 +698,36 @@ mod tests {
         sys.step_batch(10);
         let summary = sys.debug_summary();
         assert!(!summary.is_empty());
+    }
+
+    // ---- UI-4.5 (b): RttState::from_elf takes an RttScanRange ----
+
+    #[test]
+    fn rtt_state_from_elf_without_markers_is_none() {
+        // Smoke test for the post-UI-4.5(b) signature: callers hand over
+        // only the SRAM window; `symbol_addr` is resolved inside
+        // `from_elf`, so there is no field for a caller to supply (and
+        // hence none for `from_elf` to silently overwrite).
+        assert!(RttState::from_elf(&[], RttScanRange::rp2040()).is_none());
+
+        let mut elf = vec![0u8; 128];
+        elf[0..4].copy_from_slice(&[0x7f, b'E', b'L', b'F']);
+        assert!(RttState::from_elf(&elf, RttScanRange::rp2350()).is_none());
+    }
+
+    #[test]
+    fn board_scan_range_converts_to_rtt_scan_range() {
+        // The `lib.rs` load_elf path feeds `WebSystem::rtt_scan_range()`
+        // straight into `RttScanRange`; check the conversion keeps the
+        // SoC geometry (RP2040 264 KB vs RP2350 520 KB).
+        let pico = WebSystem::new("pico").unwrap();
+        let pico_range = RttScanRange::from(pico.rtt_scan_range().expect("pico advertises RTT"));
+        assert_eq!(pico_range.sram_base, RttScanRange::rp2040().sram_base);
+        assert_eq!(pico_range.sram_size, RttScanRange::rp2040().sram_size);
+
+        let pico2 = WebSystem::new("pico2").unwrap();
+        let pico2_range = RttScanRange::from(pico2.rtt_scan_range().expect("pico2 advertises RTT"));
+        assert_eq!(pico2_range.sram_base, RttScanRange::rp2350().sram_base);
+        assert_eq!(pico2_range.sram_size, RttScanRange::rp2350().sram_size);
     }
 }

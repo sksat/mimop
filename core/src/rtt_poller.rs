@@ -76,6 +76,11 @@ pub const RP2350_DEFAULT_RTT_SRAM_END: u32 =
 /// the scan range alongside the optional ELF-symbol hint. RP2040 boards
 /// keep their historical defaults via [`RttPollerConfig::rp2040`]; RP2350
 /// boards advertise their full 520 KB SRAM through `BoardSystem::rtt_scan_range`.
+///
+/// Callers that only know the SRAM geometry — because symbol resolution
+/// happens further down (e.g. `essiun-wasm`'s `RttState::from_elf`) —
+/// should pass an [`RttScanRange`] instead, so they are never handed a
+/// `symbol_addr` field whose value would be discarded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RttPollerConfig {
     /// Optional `_SEGGER_RTT` symbol address. `None` falls back to a scan.
@@ -107,6 +112,58 @@ impl RttPollerConfig {
             symbol_addr,
             sram_base: RP2350_DEFAULT_RTT_SRAM_BASE,
             sram_size: RP2350_DEFAULT_RTT_SRAM_SIZE,
+        }
+    }
+}
+
+/// SRAM window a host supplies for RTT control-block scanning and
+/// descriptor validation.
+///
+/// Deliberately *excludes* `symbol_addr`: resolving `_SEGGER_RTT` from the
+/// ELF is the responsibility of whoever parses the ELF (today
+/// `essiun-wasm`'s `RttState::from_elf`), not of the host that only knows
+/// the board's SRAM geometry. Passing an [`RttPollerConfig`] there instead
+/// let callers hand over a `symbol_addr` that was then silently
+/// overwritten — a type-level lie this struct removes (UI-4.5 (b)).
+///
+/// [`RttPollerConfig`] is still the input to [`RttPoller::with_config`],
+/// for callers that genuinely own both halves (CLI `RttReader`, tests).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RttScanRange {
+    /// Inclusive lower bound of the SoC's SRAM.
+    pub sram_base: u32,
+    /// Length of the SRAM window in bytes.
+    pub sram_size: u32,
+}
+
+impl RttScanRange {
+    /// RP2040 / Pico / XIAO RP2040 geometry (264 KB SRAM at 0x2000_0000).
+    pub fn rp2040() -> Self {
+        Self {
+            sram_base: RP2040_DEFAULT_RTT_SRAM_BASE,
+            sram_size: RP2040_DEFAULT_RTT_SRAM_SIZE,
+        }
+    }
+
+    /// RP2350 / Pico 2 / XIAO RP2350 geometry (520 KB SRAM at 0x2000_0000).
+    pub fn rp2350() -> Self {
+        Self {
+            sram_base: RP2350_DEFAULT_RTT_SRAM_BASE,
+            sram_size: RP2350_DEFAULT_RTT_SRAM_SIZE,
+        }
+    }
+}
+
+/// Convert the half-open range advertised by
+/// [`crate::board::BoardSystem::rtt_scan_range`] into a base + length
+/// window. An inverted or degenerate range saturates to length 0 rather
+/// than underflowing into a window that spans (almost) the whole address
+/// space.
+impl From<core::ops::Range<u32>> for RttScanRange {
+    fn from(range: core::ops::Range<u32>) -> Self {
+        Self {
+            sram_base: range.start,
+            sram_size: range.end.saturating_sub(range.start),
         }
     }
 }
@@ -811,5 +868,89 @@ mod tests {
         assert!(poller.poll(&mut mem).is_none());
         assert!(poller.cb_addr.is_some());
         assert!(poller.channel.is_none());
+    }
+
+    // ---- UI-4.5 (b): RttScanRange ----
+
+    #[test]
+    fn scan_range_rp2040_matches_defaults() {
+        let range = RttScanRange::rp2040();
+        assert_eq!(range.sram_base, RP2040_DEFAULT_RTT_SRAM_BASE);
+        assert_eq!(range.sram_size, RP2040_DEFAULT_RTT_SRAM_SIZE);
+        assert_eq!(
+            range.sram_base + range.sram_size,
+            RP2040_DEFAULT_RTT_SRAM_END
+        );
+    }
+
+    #[test]
+    fn scan_range_rp2350_matches_defaults() {
+        let range = RttScanRange::rp2350();
+        assert_eq!(range.sram_base, RP2350_DEFAULT_RTT_SRAM_BASE);
+        assert_eq!(range.sram_size, RP2350_DEFAULT_RTT_SRAM_SIZE);
+        assert_eq!(
+            range.sram_base + range.sram_size,
+            RP2350_DEFAULT_RTT_SRAM_END
+        );
+    }
+
+    #[test]
+    fn scan_range_from_board_range_uses_start_and_length() {
+        // `BoardSystem::rtt_scan_range` hands back a half-open
+        // `Range<u32>`; the conversion must turn `end` into a *length*,
+        // not carry it through as an address.
+        let range = RttScanRange::from(RP2350_DEFAULT_RTT_SRAM_BASE..RP2350_DEFAULT_RTT_SRAM_END);
+        assert_eq!(range.sram_base, RP2350_DEFAULT_RTT_SRAM_BASE);
+        assert_eq!(range.sram_size, RP2350_DEFAULT_RTT_SRAM_SIZE);
+    }
+
+    #[test]
+    fn scan_range_from_inverted_board_range_is_empty() {
+        // Defensive: an inverted/degenerate range must saturate to a
+        // zero-length window rather than underflow into a huge one.
+        // (Bounds come from bindings so clippy's `reversed_empty_ranges`
+        // literal check doesn't fire on this deliberately-empty range.)
+        let start = 0x2000_1000u32;
+        let end = 0x2000_0000u32;
+        let range = RttScanRange::from(start..end);
+        assert_eq!(range.sram_base, start);
+        assert_eq!(range.sram_size, 0);
+
+        // Equal bounds are the boundary case of the same rule.
+        let empty = RttScanRange::from(start..start);
+        assert_eq!(empty.sram_size, 0);
+    }
+
+    #[test]
+    fn scan_range_rp2350_drives_high_sram_discovery() {
+        // Behavioural link: a config built from `RttScanRange::rp2350()`
+        // plus a symbol hint must accept the upper-SRAM control block
+        // that the RP2040 window rejects.
+        let mut mem = MockMemory::new(RP2350_SRAM_BASE, RP2350_SRAM_SIZE as usize);
+        let cb_addr = 0x2007_8000u32;
+        let ring_addr = 0x2007_C000u32;
+        let name_addr = cb_addr + 200;
+        setup_rtt_at(
+            &mut mem,
+            cb_addr,
+            ring_addr,
+            name_addr,
+            None,
+            b"scanrange",
+            64,
+            9,
+            0,
+        );
+
+        let scan = RttScanRange::rp2350();
+        let mut poller = RttPoller::with_config(RttPollerConfig {
+            symbol_addr: Some(cb_addr),
+            sram_base: scan.sram_base,
+            sram_size: scan.sram_size,
+        });
+        let result = poller
+            .poll(&mut mem)
+            .expect("RttScanRange::rp2350 must poll");
+        assert_eq!(&result.0, b"scanrange");
     }
 }
