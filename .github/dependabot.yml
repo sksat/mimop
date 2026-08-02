@@ -1,0 +1,23 @@
+version: 2
+
+# Counterpart to the version pinning in .github/workflows/: every `uses:` is
+# pinned to minor.patch (or a commit SHA), which is only safe if something keeps
+# proposing the bumps. Dependabot opens those PRs so pinning does not turn into
+# silently running years-old actions. (memory: feedback_github_actions_pinning)
+#
+# Caveat: Dependabot only understands `uses:` references. The tool versions
+# carried in `with:` blocks — taiki-e/install-action `tool:`, astral-sh/setup-uv
+# `version:`, pnpm/action-setup `version:` — and the binaryen tarball URL +
+# SHA-256 are not tracked here and must be bumped by hand.
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      # One PR per week for routine action bumps; majors stay separate so they
+      # get reviewed on their own.
+      actions-minor-patch:
+        update-types:
+          - minor
+          - patch
