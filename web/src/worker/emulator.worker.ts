@@ -394,16 +394,16 @@ export function createHandler(
         // the frontend has already cleared its terminals in loadElf()).
         emu.drain_uart0_tx_string();
         emu.drain_rtt_string();
+        // UI-8 follow-up: pre-clear pending RX unconditionally. The
+        // Rust bridge (`EmulatorBridge::load_elf`) re-creates the
+        // board BEFORE parsing the firmware, so even a parse failure
+        // leaves the emulator state blank-reset — any queued bytes
+        // were addressed to the previous firmware and must never leak
+        // into the freshly booted (or blank) one. This matches the
+        // stale-input leak guard UI-7 established.
+        clearPendingUartRx();
         try {
           emu.load_elf(cmd.data);
-          // UI-8 nit (8): clear pending RX only after load_elf
-          // succeeds. If parsing fails the previous firmware keeps
-          // running, so a buffered paste is still legitimately
-          // addressed to it — dropping it on a failed load would
-          // silently discard user input for no reason. On success
-          // the buffered bytes were addressed to the previous
-          // firmware and must not leak into the freshly booted one.
-          clearPendingUartRx();
           post({ type: "load_done" });
           // Warn if RTT not detected for RP2040 firmware.
           // Posted after load_done so the hook clears stale warnings first.

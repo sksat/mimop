@@ -278,6 +278,8 @@ function widthHexDigits(bitWidth: number): number {
   // 64-bit register (RV64 / AArch64) pads to 16 nibbles automatically
   // once schema_version is bumped and the union in protocol.ts widens.
   // `Math.max(2, ...)` keeps at least the 8-bit AVR two-digit floor
-  // even for pathological bit_width values (0 / NaN / negative).
+  // even for pathological bit_width values (0 / negative). NaN is not
+  // handled here (Math.max(2, NaN) === NaN) — the TS union in
+  // protocol.ts keeps NaN unreachable in practice.
   return Math.max(2, Math.ceil(bitWidth / 4));
 }

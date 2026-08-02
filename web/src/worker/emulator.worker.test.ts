@@ -722,13 +722,14 @@ describe("emulator worker message handler", () => {
       vi.useRealTimers();
     });
 
-    it("load_elf FAILURE leaves pending RX intact for the still-running old firmware (UI-8 nit 8)", () => {
-      // UI-8 nit (8): the SUCCESS path above clears the queue so a
-      // buffered paste addressed to the previous firmware never leaks
-      // into the fresh boot. The FAILURE path is symmetric: if
-      // parsing throws, the previous firmware is still what's
-      // running, so the buffered bytes remain legitimately addressed
-      // to it and must survive.
+    it("load_elf FAILURE also clears pending RX (bridge re-creates board pre-parse, stale-input leak guard)", () => {
+      // UI-8 follow-up: the Rust bridge's `EmulatorBridge::load_elf`
+      // reconstructs the board BEFORE parsing the firmware, so a
+      // parse failure still leaves the emulator state blank-reset.
+      // Any queued RX bytes were addressed to the previous firmware
+      // and must be discarded — otherwise they would leak into the
+      // freshly reset (empty) board on the next step, exactly the
+      // stale-input leak UI-7 was written to prevent.
       mockBridge.load_elf.mockImplementationOnce(() => {
         throw new Error("bad elf");
       });
@@ -740,16 +741,14 @@ describe("emulator worker message handler", () => {
         data: new Uint8Array([0x51, 0x52, 0x53]),
       });
       handler({ type: "load_elf", data: new Uint8Array([0xff]) });
-      // Sanity: load_elf error was posted (queue was NOT cleared as a
-      // side-effect of the failed load).
+      // Sanity: load_elf error was posted.
       const errors = posted.filter((e) => e.type === "error");
       expect(errors.length).toBeGreaterThanOrEqual(1);
       mockBridge.push_uart_rx.mockClear();
-      // Step drains one pending byte from the still-present queue —
-      // proves the queue survived the failed load_elf.
+      // Step must NOT drain any byte — the queue was pre-cleared
+      // before load_elf ran, so nothing survives the failed load.
       handler({ type: "step" });
-      expect(mockBridge.push_uart_rx).toHaveBeenCalledTimes(1);
-      expect(mockBridge.push_uart_rx.mock.calls[0]).toEqual([0, 0x51]);
+      expect(mockBridge.push_uart_rx).not.toHaveBeenCalled();
     });
 
     it("step drains one pending byte per manual step", () => {
