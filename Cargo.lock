@@ -1023,6 +1023,7 @@ version = "0.1.0"
 dependencies = [
  "essiun-core",
  "essiun-rp2350",
+ "essiun-testkit",
  "serde_json",
 ]
 

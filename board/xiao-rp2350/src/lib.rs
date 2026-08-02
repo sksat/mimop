@@ -1,17 +1,113 @@
 //! Seeeduino XIAO RP2350 board profile for the essiun RP2350 emulator.
 //!
-//! Skeleton for Phase R-0. XIAO RP2350 uses the RP2350 SoC with
-//! RGB LED, NeoPixel, and a compact 14-pin header.
+//! Thin board wrapper around `Rp2350System` with XIAO-specific fixed wiring:
+//! a single yellow user LED on GP25 (active-low, like every XIAO), an onboard
+//! WS2812 "NeoPixel" on GP22 with its power switch on GP23, and the 14-pin
+//! XIAO header (D0-D10 + 3V3 / GND / 5V).
+//!
+//! Pin data follows the Seeed Studio XIAO RP2350 pinout (cross-checked against
+//! the TinyGo and NuttX board definitions): D0-D2 are the only analog-capable
+//! pins (GPIO26-28 → ADC0-2), and D3 is GPIO5 — this is where the XIAO RP2350
+//! diverges from the XIAO RP2040, whose D3 is GPIO29/ADC3.
 
 pub use essiun_core::time::Tick;
 pub use essiun_rp2350 as rp2350;
 
-use essiun_core::board::{BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult};
+use essiun_core::board::{
+    BoardControl, BoardMeta, BoardSystem, GpioSnapshot, LedStates, LoadResult, PinFunction,
+    PinMapping,
+};
 use essiun_rp2350::system::{ArchSel, Rp2350System};
+
+// --- XIAO RP2350 constants ---
+
+/// User LED (yellow) — GP25, **active-low** (LOW = lit), same convention as
+/// the rest of the XIAO family.
+const LED_USER_GPIO: u8 = 25;
+/// Onboard WS2812 (NeoPixel) data line.
+const NEOPIXEL_DATA_GPIO: u8 = 22;
+/// Onboard WS2812 power switch (active-high).
+const NEOPIXEL_POWER_GPIO: u8 = 23;
+
+// --- XiaoRp2350Meta: static board metadata ---
+
+/// Static metadata for the Seeeduino XIAO RP2350 board.
+pub struct XiaoRp2350Meta;
+
+impl BoardMeta for XiaoRp2350Meta {
+    const NAME: &'static str = "Seeeduino XIAO RP2350";
+    const FLASH_SIZE: usize = 2 * 1024 * 1024; // 2MB
+
+    /// XIAO RP2350 14-pin header mapping. Physical pins 1-14: D0-D10 (GPIO),
+    /// then 3V3, GND, 5V — the same physical layout as the XIAO RP2040, but
+    /// with an RP2350-specific GPIO assignment for D3 (GPIO5, no ADC).
+    ///
+    /// Onboard-only nets (GP25 user LED, GP22/GP23 WS2812) are deliberately
+    /// absent: this map describes what a user can wire to.
+    const PIN_MAP: &'static [PinMapping] = &[
+        PinMapping {
+            physical_pin: 1,
+            function: PinFunction::GpioAdc(26, 0),
+        }, // D0/A0
+        PinMapping {
+            physical_pin: 2,
+            function: PinFunction::GpioAdc(27, 1),
+        }, // D1/A1
+        PinMapping {
+            physical_pin: 3,
+            function: PinFunction::GpioAdc(28, 2),
+        }, // D2/A2
+        PinMapping {
+            physical_pin: 4,
+            function: PinFunction::Gpio(5),
+        }, // D3 (digital only — RP2350 ADC is GPIO26-29)
+        PinMapping {
+            physical_pin: 5,
+            function: PinFunction::Gpio(6),
+        }, // D4/SDA
+        PinMapping {
+            physical_pin: 6,
+            function: PinFunction::Gpio(7),
+        }, // D5/SCL
+        PinMapping {
+            physical_pin: 7,
+            function: PinFunction::Gpio(0),
+        }, // D6/TX
+        PinMapping {
+            physical_pin: 8,
+            function: PinFunction::Gpio(1),
+        }, // D7/RX
+        PinMapping {
+            physical_pin: 9,
+            function: PinFunction::Gpio(2),
+        }, // D8/SCK
+        PinMapping {
+            physical_pin: 10,
+            function: PinFunction::Gpio(4),
+        }, // D9/MISO
+        PinMapping {
+            physical_pin: 11,
+            function: PinFunction::Gpio(3),
+        }, // D10/MOSI
+        PinMapping {
+            physical_pin: 12,
+            function: PinFunction::Power3v3,
+        },
+        PinMapping {
+            physical_pin: 13,
+            function: PinFunction::Gnd,
+        },
+        PinMapping {
+            physical_pin: 14,
+            function: PinFunction::Vbus,
+        }, // 5V (USB VBUS)
+    ];
+}
 
 /// Seeeduino XIAO RP2350 board system.
 ///
-/// Skeleton for Phase R-0. Delegates to `Rp2350System` which is itself a stub.
+/// Delegates execution to `Rp2350System` (same SoC wrapper as the Pico 2) and
+/// adds the XIAO-specific observation surface.
 pub struct XiaoRp2350System {
     pub system: Rp2350System,
 }
@@ -27,6 +123,26 @@ impl XiaoRp2350System {
         Self {
             system: Rp2350System::with_arch(arch),
         }
+    }
+
+    /// User LED (GP25) state. Active-low: lit when the pin is output-enabled
+    /// and driven LOW. A floating (not output-enabled) pin reads as OFF.
+    pub fn led_user_on(&self) -> bool {
+        let gpio = &self.system.resolved_gpio;
+        gpio.pin_oe(LED_USER_GPIO) && !gpio.pin_out(LED_USER_GPIO)
+    }
+
+    /// WS2812 power switch (GP23) state. Active-high.
+    pub fn neopixel_power_on(&self) -> bool {
+        self.system
+            .resolved_gpio
+            .is_output_high(NEOPIXEL_POWER_GPIO)
+    }
+
+    /// WS2812 data line (GP22) level. The serial pixel protocol itself is not
+    /// decoded — this is raw line observation, same as the XIAO RP2040.
+    pub fn neopixel_data_high(&self) -> bool {
+        self.system.resolved_gpio.is_output_high(NEOPIXEL_DATA_GPIO)
     }
 
     pub fn soc(&self) -> &Rp2350System {
@@ -45,15 +161,27 @@ impl Default for XiaoRp2350System {
 }
 
 impl BoardSystem for XiaoRp2350System {
-    fn load_elf(&mut self, _data: &[u8]) -> Result<LoadResult, String> {
-        Err("RP2350 ELF loading not yet implemented".to_string())
+    fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
+        // UI-10: delegate to the SoC (was a hard-coded `Err`, which left the
+        // whole board un-runnable). Full reset (tick, peripherals, halt state)
+        // before loading per the BoardSystem contract, preserving the
+        // configured ArchSel — same wiring as `Pico2System`.
+        self.system = Rp2350System::with_arch(self.system.arch_sel());
+        let result = self.system.load_elf(data).map_err(|e| format!("{e}"))?;
+        Ok(LoadResult {
+            segments_loaded: result.segments_loaded,
+            bytes_loaded: result.bytes_loaded,
+            entry_point: result.entry_point,
+        })
     }
 
     fn step_one(&mut self) -> bool {
-        false
+        self.system.step_one()
     }
 
-    fn run_until(&mut self, _limit: Tick) {}
+    fn run_until(&mut self, limit: Tick) {
+        self.system.run_until(limit);
+    }
 
     fn is_halted(&self) -> bool {
         self.system.is_halted()
@@ -80,11 +208,13 @@ impl BoardSystem for XiaoRp2350System {
     }
 
     fn led_states(&self) -> LedStates {
-        // TODO: RGB LED on GPIO17/16/25 (active-low, same as XIAO RP2040)
-        LedStates::Rgb {
-            red: false,
-            green: false,
-            blue: false,
+        // UI-10: the previous `Rgb` placeholder mis-described the hardware —
+        // the XIAO RP2350's only directly-observable LED is the yellow user
+        // LED on GP25 (active-low). The onboard WS2812 is a serial pixel on
+        // GP22 and cannot be reduced to three on/off channels; it is exposed
+        // separately via `neopixel_power_on` / `neopixel_data_high`.
+        LedStates::Single {
+            on: self.led_user_on(),
         }
     }
 
@@ -106,11 +236,9 @@ impl BoardSystem for XiaoRp2350System {
     }
 
     fn debug_summary(&self) -> String {
-        format!(
-            "RP2350 XIAO RP2350 (stub) tick={} halted={}",
-            self.system.current_tick().0,
-            self.system.is_halted(),
-        )
+        // UI-10: the CPU actually runs on this board now, so surface the SoC's
+        // live register dump instead of the old "(stub)" tick/halt line.
+        self.system.debug_summary()
     }
 
     fn profile_json(&self) -> String {
@@ -149,9 +277,10 @@ impl BoardSystem for XiaoRp2350System {
         self.system.cpu_registers()
     }
 
-    fn read_memory(&self, _addr: u64, _width: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
-        // TODO: Phase R-2 — route to Rp2350System memory reads.
-        None
+    fn read_memory(&self, addr: u64, width: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
+        // UI-10: route to the SoC's ROM/XIP/SRAM reads (was `None`, which made
+        // every `memory_u32[…]` assertion unusable on this board).
+        self.system.read_memory_u64(addr, width)
     }
 
     fn rtt_memory(&mut self) -> Option<&mut dyn essiun_core::rtt_poller::RttMemory> {
@@ -276,16 +405,179 @@ mod tests {
         assert_eq!(v["pio"]["blocks"].as_array().unwrap().len(), 3);
     }
 
+    // ---- UI-10: user LED (GP25, active-low) + PIN_MAP + delegation ----
+
     #[test]
-    fn rgb_led_default_off() {
+    fn user_led_default_off() {
+        // At reset GPIO25 is not output-enabled, so the active-low user LED
+        // reads OFF (an un-driven pin must never look lit).
         let sys = XiaoRp2350System::new();
-        assert_eq!(
-            sys.led_states(),
-            LedStates::Rgb {
-                red: false,
-                green: false,
-                blue: false,
+        assert_eq!(sys.led_states(), LedStates::Single { on: false });
+    }
+
+    #[test]
+    fn led_states_reflects_gpio25_active_low() {
+        let mut sys = XiaoRp2350System::new();
+        // Output-enabled and driven LOW → LED ON (active-low).
+        sys.system.resolved_gpio.set_oe(1 << 25);
+        sys.system.resolved_gpio.set_out(0);
+        assert_eq!(sys.led_states(), LedStates::Single { on: true });
+        assert!(sys.led_user_on());
+
+        // Driven HIGH → LED OFF.
+        sys.system.resolved_gpio.set_out(1 << 25);
+        assert_eq!(sys.led_states(), LedStates::Single { on: false });
+
+        // Not output-enabled (input / Hi-Z) → OFF regardless of OUT.
+        sys.system.resolved_gpio.set_oe(0);
+        sys.system.resolved_gpio.set_out(0);
+        assert_eq!(sys.led_states(), LedStates::Single { on: false });
+    }
+
+    #[test]
+    fn neopixel_power_and_data_observation() {
+        let mut sys = XiaoRp2350System::new();
+        assert!(!sys.neopixel_power_on());
+        assert!(!sys.neopixel_data_high());
+        // GP23 = NeoPixel power (active-high), GP22 = WS2812 data line.
+        sys.system.resolved_gpio.set_oe((1 << 23) | (1 << 22));
+        sys.system.resolved_gpio.set_out((1 << 23) | (1 << 22));
+        assert!(sys.neopixel_power_on());
+        assert!(sys.neopixel_data_high());
+    }
+
+    #[test]
+    fn pin_map_maps_all_digital_pins() {
+        use essiun_core::board::{BoardMeta, PinFunction};
+
+        // 14-pin XIAO header: D0-D10 + 3V3 + GND + 5V.
+        assert_eq!(XiaoRp2350Meta::PIN_MAP.len(), 14);
+        assert_eq!(XiaoRp2350Meta::NAME, "Seeeduino XIAO RP2350");
+
+        // Physical pins are 1..=14, contiguous and in order.
+        let physical: Vec<u8> = XiaoRp2350Meta::PIN_MAP
+            .iter()
+            .map(|p| p.physical_pin)
+            .collect();
+        assert_eq!(physical, (1..=14).collect::<Vec<u8>>());
+
+        // D0..D10 GPIO numbers, per the Seeed XIAO RP2350 pinout.
+        let gpios: Vec<u8> = XiaoRp2350Meta::PIN_MAP
+            .iter()
+            .filter_map(|p| match p.function {
+                PinFunction::Gpio(n) | PinFunction::GpioAdc(n, _) => Some(n),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(gpios, vec![26, 27, 28, 5, 6, 7, 0, 1, 2, 4, 3]);
+
+        // Every GPIO number is inside the RP2350A bank and appears once.
+        let mut sorted = gpios.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), gpios.len(), "duplicate GPIO in PIN_MAP");
+        assert!(gpios.iter().all(|&n| n < 48), "GPIO out of RP2350 range");
+
+        // Only D0/D1/D2 are analog-capable (Seeed: "19 GPIOs, 3 analog").
+        let adc: Vec<(u8, u8)> = XiaoRp2350Meta::PIN_MAP
+            .iter()
+            .filter_map(|p| match p.function {
+                PinFunction::GpioAdc(gpio, ch) => Some((gpio, ch)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(adc, vec![(26, 0), (27, 1), (28, 2)]);
+
+        // Power rails on the last three physical pins.
+        assert!(matches!(
+            XiaoRp2350Meta::PIN_MAP[11].function,
+            PinFunction::Power3v3
+        ));
+        assert!(matches!(
+            XiaoRp2350Meta::PIN_MAP[12].function,
+            PinFunction::Gnd
+        ));
+        assert!(matches!(
+            XiaoRp2350Meta::PIN_MAP[13].function,
+            PinFunction::Vbus
+        ));
+    }
+
+    #[test]
+    fn pin_map_does_not_expose_onboard_led_pins() {
+        // GP25 (user LED), GP22/GP23 (WS2812 data/power) are board-internal
+        // and must not be published as header pins.
+        use essiun_core::board::{BoardMeta, PinFunction};
+        for pin in XiaoRp2350Meta::PIN_MAP {
+            if let PinFunction::Gpio(n) | PinFunction::GpioAdc(n, _) = pin.function {
+                assert!(
+                    !matches!(n, 22 | 23 | 25),
+                    "onboard-only GPIO{n} leaked into the header map"
+                );
             }
+        }
+    }
+
+    #[test]
+    fn read_memory_reads_sram() {
+        use essiun_core::assert_dsl::MemWidth;
+        let mut sys = XiaoRp2350System::new();
+        // Seed SRAM through the RTT memory accessor (same SoC memory).
+        let addr = 0x2000_1000u32;
+        sys.rtt_memory()
+            .unwrap()
+            .write_memory(addr, &0xDEAD_BEEFu32.to_le_bytes());
+
+        assert_eq!(
+            sys.read_memory(u64::from(addr), MemWidth::U32),
+            Some(0xDEAD_BEEF)
+        );
+        assert_eq!(sys.read_memory(u64::from(addr), MemWidth::U8), Some(0xEF));
+        // Unmapped address stays `None` rather than reading as zero.
+        assert_eq!(sys.read_memory(0x0100_0000, MemWidth::U32), None);
+    }
+
+    #[test]
+    fn load_elf_preserves_arch_selection() {
+        use essiun_rp2350::system::{Arch, CpuCore};
+        let mut sys = XiaoRp2350System::with_arch(ArchSel {
+            core0: Arch::RiscV,
+            core1: Arch::Arm,
+        });
+        // Invalid ELF: the load fails, but the reset path must keep ArchSel.
+        let _ = sys.load_elf(&[]);
+        assert!(matches!(sys.system.core0, CpuCore::RiscV));
+        assert!(matches!(sys.system.core1, CpuCore::Arm(_)));
+    }
+
+    #[test]
+    fn push_uart_rx_routes_to_the_selected_port() {
+        // UI-7 generalised the UART wiring, but with a dead CPU it was
+        // unreachable. Pin the index routing now that firmware can run.
+        let mut sys = XiaoRp2350System::new();
+        sys.push_uart_rx(0, b'A');
+        assert!(sys.system.uart0.rx_available());
+        assert!(!sys.system.uart1.rx_available());
+
+        sys.push_uart_rx(1, b'B');
+        assert!(sys.system.uart1.rx_available());
+
+        // Out-of-range index is a no-op on both directions.
+        sys.push_uart_rx(7, b'C');
+        assert!(sys.drain_uart_tx(7).is_empty());
+    }
+
+    #[test]
+    fn load_elf_rejects_garbage_with_an_error() {
+        let mut sys = XiaoRp2350System::new();
+        let err = sys
+            .load_elf(b"not an elf")
+            .expect_err("must reject garbage");
+        assert!(!err.is_empty());
+        // UI-10 regression: the old skeleton always returned this string.
+        assert!(
+            !err.contains("not yet implemented"),
+            "load_elf must delegate to Rp2350System, got: {err}"
         );
     }
 }

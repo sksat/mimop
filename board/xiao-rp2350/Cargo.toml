@@ -20,4 +20,5 @@ essiun-core = { path = "../../core", version = "0.1.0" }
 essiun-rp2350 = { path = "../../soc/rp2350", version = "0.1.0" }
 
 [dev-dependencies]
+essiun-testkit = { path = "../../testkit", version = "0.1.0" }
 serde_json = { workspace = true }
