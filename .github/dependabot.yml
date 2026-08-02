@@ -9,6 +9,14 @@ version: 2
 # carried in `with:` blocks — taiki-e/install-action `tool:`, astral-sh/setup-uv
 # `version:`, pnpm/action-setup `version:` — and the binaryen tarball URL +
 # SHA-256 are not tracked here and must be bumped by hand.
+#
+# The same gap covers `runs-on:`. Dependabot has no native support for runner
+# images, so the `ubuntu-24.04` pin in .github/workflows/ci.yml will never show
+# up as a PR here. Operating rule: treat the runner image as a manual dependency
+# and re-check it when Ubuntu 24.04 nears EOL (~2029-04) or when GitHub announces
+# a deprecation for that label — whichever comes first. A bump means changing
+# every `runs-on:` in ci.yml together and re-verifying the apt package names and
+# the setup-uv `python-version` pin against the new image.
 updates:
   - package-ecosystem: github-actions
     directory: /

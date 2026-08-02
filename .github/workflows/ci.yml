@@ -9,10 +9,25 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+# Runner image pin: every job below says `ubuntu-24.04`, not `ubuntu-latest`.
+# `ubuntu-latest` is a moving label — GitHub repoints it at the next LTS image
+# (24.04 -> 26.04 -> ...) on their own schedule, and that swap changes the whole
+# toolchain underneath this workflow at once: the apt packages the `rust` job
+# installs (binutils-arm-none-eabi, gcc-arm-none-eabi, gdb-multiarch,
+# binutils-avr) feed the firmware ELF builds and the gdb-backed tests, and the
+# system CPython that `uv sync` picks up moves with the image too. Pinning turns
+# "CI broke this morning and nothing in the repo changed" into an explicit,
+# reviewable bump. Same reasoning as the `uses:` pins below.
+# (memory: feedback_github_actions_pinning)
+#
+# Maintenance: ubuntu-24.04 hits EOL around 2029-04 and GitHub retires the image
+# label before that; Dependabot does NOT track runner images (it only reads
+# `uses:`), so this bump is manual. When bumping, re-verify the apt package names
+# above and the `python-version` pin in the `rust` job still resolve.
 jobs:
   rust:
     name: Rust (fmt, clippy, test)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
     steps:
       - uses: actions/checkout@v6.0.2
       - name: Read rust-toolchain.toml
@@ -38,6 +53,15 @@ jobs:
           # workflow actually installed on its last green run, so pinning it is
           # behaviour-preserving. (memory: feedback_github_actions_pinning)
           version: "0.12.1"
+          # Pin the interpreter too, not just uv: without this, `uv sync` below
+          # adopts whatever system CPython the runner image ships (3.12.3 on
+          # ubuntu-24.04), so the Python version was an implicit property of the
+          # image rather than of this repo. setup-uv installs a managed 3.12
+          # instead, which keeps the resolved interpreter stable across a future
+          # runner-image bump. This does not change which packages get installed
+          # — firmware-pio/uv.lock already pins those exactly — it pins the
+          # interpreter those packages run on.
+          python-version: "3.12"
       - name: Sync PlatformIO env (warm uv cache before tests)
         run: uv sync --project soc/atmega328p/tests/firmware-pio
       - name: Install probe-rs (for BMP E2E tests)
@@ -69,7 +93,7 @@ jobs:
 
   wasm-build:
     name: WASM build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
     steps:
       - uses: actions/checkout@v6.0.2
       - name: Read rust-toolchain.toml
@@ -116,7 +140,7 @@ jobs:
   # they must stay on the same version — update them together.
   frontend:
     name: Frontend (lint, vitest)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
     needs: [wasm-build]
     defaults:
       run:
@@ -146,7 +170,7 @@ jobs:
 
   playwright:
     name: Playwright E2E
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
     needs: [wasm-build, rust]
     defaults:
       run:
@@ -187,7 +211,7 @@ jobs:
 
   publish-dry-run:
     name: Publish dry-run (crates.io)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
     steps:
       - uses: actions/checkout@v6.0.2
       - name: Read rust-toolchain.toml
@@ -206,7 +230,7 @@ jobs:
 
   cargo-deny:
     name: cargo-deny (licenses, advisories, bans, sources)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
     steps:
       - uses: actions/checkout@v6.0.2
       - uses: EmbarkStudios/cargo-deny-action@v2.0.20
