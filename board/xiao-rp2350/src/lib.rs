@@ -407,6 +407,41 @@ mod tests {
 
     // ---- UI-10: user LED (GP25, active-low) + PIN_MAP + delegation ----
 
+    /// GPIO count of the RP2350A (QFN-60) — the package the XIAO RP2350
+    /// carries, and the real upper bound on its header pins.
+    ///
+    /// Deliberately not 48. That is the RP2350B (QFN-80), and it is also what
+    /// `Rp2350System` models, because the SoC crate backs both packages. So a
+    /// header pin mistakenly claiming GPIO30-47 would still resolve to a live
+    /// register and behave plausibly at runtime — `PIN_MAP` is the only place
+    /// the package boundary is written down, which is what makes checking it
+    /// here worth doing.
+    const RP2350A_GPIO_COUNT: u8 = 30;
+
+    /// GPIO numbers in `gpios` that a bank of `bank_size` pins cannot bond out.
+    fn gpios_outside_bank(gpios: &[u8], bank_size: u8) -> Vec<u8> {
+        gpios.iter().copied().filter(|&n| n >= bank_size).collect()
+    }
+
+    #[test]
+    fn bank_check_rejects_gpios_only_the_rp2350b_bonds_out() {
+        // WF-A boundary case. `pin_map_maps_all_digital_pins` used to bound
+        // the header GPIOs by `< 48`, which is the RP2350B's bank, so every
+        // GPIO the wider package exposes was accepted on a 30-pin part and a
+        // D-pin typo'd into GPIO30-47 sailed through. Pin the edge itself:
+        // 29 is the last real RP2350A GPIO, 30 is the first one that is not.
+        assert!(gpios_outside_bank(&[0, 29], RP2350A_GPIO_COUNT).is_empty());
+        assert_eq!(gpios_outside_bank(&[30], RP2350A_GPIO_COUNT), vec![30]);
+        assert_eq!(
+            gpios_outside_bank(&[29, 30, 47, 48], RP2350A_GPIO_COUNT),
+            vec![30, 47, 48]
+        );
+
+        // And confirm the old bound was the hole, not a stricter check that
+        // happened to be written oddly: under `< 48` those same pins pass.
+        assert!(gpios_outside_bank(&[30, 47], 48).is_empty());
+    }
+
     #[test]
     fn user_led_default_off() {
         // At reset GPIO25 is not output-enabled, so the active-low user LED
@@ -476,7 +511,12 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), gpios.len(), "duplicate GPIO in PIN_MAP");
-        assert!(gpios.iter().all(|&n| n < 48), "GPIO out of RP2350 range");
+        assert_eq!(
+            gpios_outside_bank(&gpios, RP2350A_GPIO_COUNT),
+            Vec::<u8>::new(),
+            "header GPIO outside the RP2350A bank (0-{})",
+            RP2350A_GPIO_COUNT - 1
+        );
 
         // Only D0/D1/D2 are analog-capable (Seeed: "19 GPIOs, 3 analog").
         let adc: Vec<(u8, u8)> = XiaoRp2350Meta::PIN_MAP

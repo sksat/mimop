@@ -2,6 +2,7 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import App from "./App";
 import { BOARDS } from "./boards";
+import type { Board } from "./wasm";
 
 // The real hook spins up a Web Worker and instantiates the WASM module,
 // neither of which exists under jsdom. Routing is the subject here, so
@@ -141,6 +142,49 @@ describe("App board routing", () => {
       const { container, unmount } = render(<App />);
       expect(container.querySelector(".workbench-sidebar")?.children.length)
         .toBeGreaterThan(1);
+      unmount();
+    }
+  });
+
+  it("routes every Board id to its own art", () => {
+    // WF-A: the runtime half of the `never` guard in `BoardArt`. The
+    // guard makes a new `Board` id a compile error; this `Record<Board,
+    // ...>` makes it a compile error here too, so whoever adds the id
+    // has to state which art it renders — and the loop then proves the
+    // switch really routes it there rather than to a neighbour's art or
+    // to nothing at all. "renders without crashing" above cannot tell
+    // those apart: an empty render crashes nothing.
+    const expectedArt: Record<Board, string | null> = {
+      pico: "rp-pico",
+      pico2: "rp-pico2",
+      "xiao-rp2040": "xiao-rp2040",
+      "xiao-rp2350": "xiao-rp2350",
+      // The UNO has hand-rolled markup with no BoardRenderer, so it
+      // carries no data-board-art attribute; its D13 pin stands in.
+      "arduino-uno": null,
+    };
+
+    // The map keys are `Board`, the picker offers `BOARDS` — a board in
+    // one and not the other is unreachable in the UI either way.
+    expect(Object.keys(expectedArt).sort()).toEqual(
+      BOARDS.map((b) => b.id).sort(),
+    );
+
+    for (const [id, art] of Object.entries(expectedArt) as [
+      Board,
+      string | null,
+    ][]) {
+      localStorage.setItem(STORAGE_KEY, id);
+      const { container, unmount } = render(<App />);
+      expect(boardArt(container), `board art for ${id}`).toBe(art);
+      if (art === null) {
+        // No data-board-art to match on, so prove the UNO's own markup
+        // rendered rather than an empty sidebar.
+        expect(
+          container.querySelector('[data-pin-label="D13"]'),
+          `${id} rendered its own markup`,
+        ).not.toBeNull();
+      }
       unmount();
     }
   });

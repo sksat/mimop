@@ -30,6 +30,13 @@ interface BoardArtProps {
  * catch-all. The old chain fell through to the Arduino UNO art for any
  * unrecognised id, so a routing gap showed the wrong board instead of
  * failing visibly, and the Pico 2 deliberately shared the Pico 1 art.
+ *
+ * WF-A: "exhaustive" was only exhaustive by inspection. A `switch` whose
+ * cases happen to cover the union still compiles when the union grows —
+ * it just falls off the end and returns `undefined`, which JSX renders
+ * as nothing. So a new board reached the workbench as a blank sidebar
+ * with a green build. The `never` binding below makes that a type error
+ * at the point the `Board` union gains a member.
  */
 function BoardArt({ board, ledOn, ledRgb, gpio }: BoardArtProps) {
   switch (board) {
@@ -47,6 +54,14 @@ function BoardArt({ board, ledOn, ledRgb, gpio }: BoardArtProps) {
       // Its single GP25 user LED goes through `ledOn`, not `ledRgb` —
       // only the RP2040 sibling has three discrete R/G/B dies.
       return <XiaoRp2350Board ledOn={ledOn} gpio={gpio} />;
+    default: {
+      // Unreachable while the cases above cover `Board`. Assigning the
+      // narrowed `board` to `never` is what enforces that: add an id to
+      // the union without a case and this line stops compiling.
+      const unhandledBoard: never = board;
+      void unhandledBoard;
+      return null;
+    }
   }
 }
 
