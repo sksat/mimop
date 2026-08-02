@@ -37,6 +37,14 @@ interface PinLayout {
 
 export interface BoardConfig {
   svgRaw: string;
+  /**
+   * UI-9: stable identifier for *which board art* is on screen, surfaced
+   * as `data-board-art` on the container. Boards that share a renderer
+   * but not a picture (Pico 1 vs Pico 2) are otherwise indistinguishable
+   * from the outside, which makes routing untestable without matching
+   * on SVG internals. Optional so ad-hoc configs (tests) can omit it.
+   */
+  artId?: string;
   ledLabel: string;
   leftPins: PinDef[];
   rightPins: PinDef[];
@@ -135,7 +143,7 @@ export function BoardRenderer({ ledOn, config, gpio }: BoardRendererProps) {
   const pinNumFontSize = Math.round(layout.fontSize * 0.78);
 
   return (
-    <div className="pico-board-container">
+    <div className="pico-board-container" data-board-art={config.artId}>
       <div className="pico-board-svg-wrapper">
         <div
           className="pico-board-svg"

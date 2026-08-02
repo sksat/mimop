@@ -9,9 +9,43 @@ import { StatusBar } from "./components/StatusBar";
 import { DebugDrawer } from "./components/DebugDrawer";
 import { BoardSelector } from "./components/board/Selector";
 import { PicoBoard } from "./components/board/Pico";
+import { Pico2Board } from "./components/board/Pico2";
 import { XiaoBoard } from "./components/board/Xiao";
 import { ArduinoUnoBoard } from "./components/board/ArduinoUno";
 import { useEmulatorWorker } from "./hooks/useEmulatorWorker";
+import type { GpioSnapshot, LedRgb } from "./worker/protocol";
+
+interface BoardArtProps {
+  board: Board;
+  ledOn: boolean | undefined;
+  ledRgb: LedRgb | undefined;
+  gpio: GpioSnapshot | undefined;
+}
+
+/**
+ * Board picture + pin overlay for the selected board.
+ *
+ * UI-9: an exhaustive `switch` rather than a ternary chain with a
+ * catch-all. The old chain fell through to the Arduino UNO art for any
+ * unrecognised id, so a routing gap showed the wrong board instead of
+ * failing visibly, and the Pico 2 deliberately shared the Pico 1 art.
+ */
+function BoardArt({ board, ledOn, ledRgb, gpio }: BoardArtProps) {
+  switch (board) {
+    case "pico":
+      return <PicoBoard ledOn={ledOn} gpio={gpio} />;
+    case "pico2":
+      return <Pico2Board ledOn={ledOn} gpio={gpio} />;
+    case "xiao-rp2040":
+      return <XiaoBoard ledOn={ledOn} ledRgb={ledRgb} gpio={gpio} />;
+    case "arduino-uno":
+      return <ArduinoUnoBoard ledOn={ledOn} gpio={gpio} />;
+    case "xiao-rp2350":
+      // Reachable through the WASM bridge but absent from BOARDS, so the
+      // picker can never select it — see the deferral note in boards.ts.
+      return null;
+  }
+}
 
 function Workbench({ board }: { board: Board }) {
   const emu = useEmulatorWorker(board);
@@ -41,15 +75,12 @@ function Workbench({ board }: { board: Board }) {
 
       <div className="workbench-main" data-drawer-open={debugDrawerOpen}>
         <div className="workbench-sidebar">
-          {/* Pico 2 reuses the Pico art for now (near-identical layout,
-              LED in the same spot) — dedicated SVG is a follow-up. */}
-          {board === "pico" || board === "pico2" ? (
-            <PicoBoard ledOn={emu.ledOn} gpio={emu.gpio} />
-          ) : board === "xiao-rp2040" ? (
-            <XiaoBoard ledOn={emu.ledOn} ledRgb={emu.ledRgb} gpio={emu.gpio} />
-          ) : (
-            <ArduinoUnoBoard ledOn={emu.ledOn} gpio={emu.gpio} />
-          )}
+          <BoardArt
+            board={board}
+            ledOn={emu.ledOn}
+            ledRgb={emu.ledRgb}
+            gpio={emu.gpio}
+          />
 
           <div className="panel">
             <div className="panel-label">Load Firmware</div>
