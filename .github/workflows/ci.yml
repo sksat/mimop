@@ -45,7 +45,7 @@ jobs:
       - name: Install thumbv6m-none-eabi target (for RTT/defmt test firmware)
         run: rustup target add thumbv6m-none-eabi
       - name: Install uv (for PlatformIO-driven Arduino firmware tests)
-        uses: astral-sh/setup-uv@v8.2.0
+        uses: astral-sh/setup-uv@v9.0.0
         with:
           # Pin: `version: latest` resolved the newest uv on every run, i.e. the
           # same "upstream release lands, CI breaks the same day" pattern that
