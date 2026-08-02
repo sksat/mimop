@@ -18,6 +18,24 @@ describe("BOARDS registry", () => {
       expect(getBoardInfo(b.id)).toEqual(b);
     }
   });
+
+  it("lists every board the WASM bridge can construct", () => {
+    // UI-10: the picker is the only way to reach a board, so a `Board`
+    // id the bridge accepts but the picker omits is unreachable. The
+    // `Record<Board, true>` makes TypeScript itself enforce the left
+    // side (a new union member fails to compile until it is listed);
+    // the assertion enforces the right side (BOARDS must cover it).
+    const everyBoard: Record<Board, true> = {
+      pico: true,
+      pico2: true,
+      "xiao-rp2040": true,
+      "xiao-rp2350": true,
+      "arduino-uno": true,
+    };
+    expect(BOARDS.map((b) => b.id).sort()).toEqual(
+      Object.keys(everyBoard).sort(),
+    );
+  });
 });
 
 describe("loadSavedBoard", () => {
@@ -39,17 +57,17 @@ describe("loadSavedBoard", () => {
     }
   });
 
-  it("rejects a board id that is not in BOARDS", () => {
-    // `xiao-rp2350` is a valid `Board` for the WASM bridge but is
-    // deliberately absent from the picker (see boards.ts). Restoring it
-    // would make getBoardInfo() return undefined and crash the next
-    // render. When the XIAO RP2350 profile stops being skeletal and the
-    // board joins BOARDS, the first assertion here fires and this test
-    // must be updated together with boards.ts.
-    const hidden: Board = "xiao-rp2350";
-    expect(BOARDS.some((b) => b.id === hidden)).toBe(false);
-    localStorage.setItem(STORAGE_KEY, hidden);
-    expect(loadSavedBoard()).toBe("pico");
+  it("restores xiao-rp2350 now that the picker lists it", () => {
+    // UI-10 inverts the UI-9 invariant: `xiao-rp2350` used to be hidden
+    // from the picker because `XiaoRp2350System` could not load or run
+    // firmware. It now delegates to `Rp2350System` like the Pico 2, so
+    // the board is selectable and must survive a reload. If the board is
+    // ever pulled back out of BOARDS this fails loudly instead of
+    // silently regressing the picker.
+    const board: Board = "xiao-rp2350";
+    expect(BOARDS.some((b) => b.id === board)).toBe(true);
+    localStorage.setItem(STORAGE_KEY, board);
+    expect(loadSavedBoard()).toBe(board);
   });
 
   it("rejects garbage persisted values", () => {

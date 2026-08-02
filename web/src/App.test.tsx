@@ -74,6 +74,29 @@ describe("App board routing", () => {
     expect(boardArt(container)).toBe("xiao-rp2040");
   });
 
+  it("renders the dedicated XIAO RP2350 art, not the XIAO RP2040 art", () => {
+    // UI-10: `xiao-rp2350` used to route to `null` because the board
+    // profile could not run firmware, leaving the sidebar empty.
+    localStorage.setItem(STORAGE_KEY, "xiao-rp2350");
+    const { container } = render(<App />);
+    expect(boardArt(container)).toBe("xiao-rp2350");
+    expect(container.querySelector(".pico-board-svg")?.textContent).toContain(
+      "XIAO-RP2350",
+    );
+    // The RP2350 D3 is GPIO5 with no ADC, so its label must not be the
+    // RP2040's "D3/A3" — proof the RP2350 pin table is in play.
+    expect(container.querySelector('[data-pin-label="D3"]')).not.toBeNull();
+    expect(container.querySelector('[data-pin-label="D3/A3"]')).toBeNull();
+  });
+
+  it("offers xiao-rp2350 in the picker and swaps to its art", () => {
+    const { container } = render(<App />);
+    fireEvent.change(screen.getByLabelText("Select board"), {
+      target: { value: "xiao-rp2350" },
+    });
+    expect(boardArt(container)).toBe("xiao-rp2350");
+  });
+
   it("renders the Arduino UNO art for arduino-uno", () => {
     localStorage.setItem(STORAGE_KEY, "arduino-uno");
     const { container } = render(<App />);

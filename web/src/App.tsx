@@ -11,6 +11,7 @@ import { BoardSelector } from "./components/board/Selector";
 import { PicoBoard } from "./components/board/Pico";
 import { Pico2Board } from "./components/board/Pico2";
 import { XiaoBoard } from "./components/board/Xiao";
+import { XiaoRp2350Board } from "./components/board/XiaoRp2350";
 import { ArduinoUnoBoard } from "./components/board/ArduinoUno";
 import { useEmulatorWorker } from "./hooks/useEmulatorWorker";
 import type { GpioSnapshot, LedRgb } from "./worker/protocol";
@@ -41,9 +42,11 @@ function BoardArt({ board, ledOn, ledRgb, gpio }: BoardArtProps) {
     case "arduino-uno":
       return <ArduinoUnoBoard ledOn={ledOn} gpio={gpio} />;
     case "xiao-rp2350":
-      // Reachable through the WASM bridge but absent from BOARDS, so the
-      // picker can never select it — see the deferral note in boards.ts.
-      return null;
+      // UI-10: the XIAO RP2350 runs firmware now, so it has a picker
+      // entry and dedicated art instead of the old `null` placeholder.
+      // Its single GP25 user LED goes through `ledOn`, not `ledRgb` —
+      // only the RP2040 sibling has three discrete R/G/B dies.
+      return <XiaoRp2350Board ledOn={ledOn} gpio={gpio} />;
   }
 }
 

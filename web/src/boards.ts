@@ -9,14 +9,7 @@ export const BOARDS: BoardInfo[] = [
   { id: "pico", displayName: "Raspberry Pi Pico" },
   { id: "pico2", displayName: "Raspberry Pi Pico 2" },
   { id: "xiao-rp2040", displayName: "Seeeduino XIAO RP2040" },
-  // `xiao-rp2350` is callable through the WASM bridge (UI-4 follow-up
-  // anchors the RTT capability regression there) and UI-6 wired up its
-  // GPIO snapshot, but the board profile still cannot *run* anything:
-  // `XiaoRp2350System::load_elf` returns
-  // "RP2350 ELF loading not yet implemented" and `step_one` / `run_until`
-  // are no-ops, so a user who picked it would get a static picture and a
-  // load error. It stays out of the picker until those delegate to
-  // `Rp2350System` the way `Pico2System` already does.
+  { id: "xiao-rp2350", displayName: "Seeeduino XIAO RP2350" },
   { id: "arduino-uno", displayName: "Arduino UNO" },
 ];
 

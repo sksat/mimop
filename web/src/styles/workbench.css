@@ -191,6 +191,18 @@ body {
   transition: color 0.1s, text-shadow 0.1s;
 }
 
+/* ── Board name badge (UI-10) ──
+   Boards that share a silhouette with a sibling (XIAO RP2040 vs
+   RP2350) name themselves in the footer, since the silkscreen is not
+   legible at sidebar size. */
+.board-badge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.5px;
+  color: var(--text-secondary);
+  opacity: 0.85;
+}
+
 /* ── Styled Buttons ── */
 .btn {
   font-family: var(--font-mono);
