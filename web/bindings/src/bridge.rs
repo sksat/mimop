@@ -105,8 +105,18 @@ impl WebSystem {
         self.board.sys_clk_hz()
     }
 
-    pub fn drain_uart0_tx(&mut self) -> Vec<u8> {
-        self.board.drain_uart_tx(0)
+    /// Drain the specified UART's TX buffer.
+    ///
+    /// WF-D: generalised over `port` — the mirror image of
+    /// [`Self::push_uart_rx`], so a host that can send on a port can
+    /// also receive from it. The port index is the same one both
+    /// directions use ([`BoardSystem::drain_uart_tx`] /
+    /// [`BoardControl::push_uart_rx`]): RP2040 / RP2350 boards expose
+    /// `0` (UART0) and `1` (UART1); Arduino UNO exposes only `0`
+    /// (USART0). Unknown ports yield an empty buffer at the board level
+    /// rather than panicking, so a host may drain blindly.
+    pub fn drain_uart_tx(&mut self, port: u8) -> Vec<u8> {
+        self.board.drain_uart_tx(port)
     }
 
     /// Inject a single byte into the specified UART's RX FIFO.
@@ -428,17 +438,55 @@ mod tests {
     }
 
     #[test]
-    fn drain_uart0_empty_initially() {
+    fn drain_uart_tx_port0_empty_initially() {
         let mut sys = WebSystem::new("pico").unwrap();
-        let tx = sys.drain_uart0_tx();
+        let tx = sys.drain_uart_tx(0);
         assert!(tx.is_empty());
     }
 
     #[test]
     fn arduino_uno_drain_uart_empty() {
         let mut sys = WebSystem::new("arduino-uno").unwrap();
-        let tx = sys.drain_uart0_tx();
+        let tx = sys.drain_uart_tx(0);
         assert!(tx.is_empty());
+    }
+
+    // ---- WF-D: drain_uart_tx port generalisation ----
+
+    #[test]
+    fn drain_uart_tx_rp_boards_accept_port0_and_port1() {
+        // Every RP2040 / RP2350 board exposes UART0 and UART1, so both
+        // ports must be drainable regardless of what the breakout's
+        // silkscreen labels: firmware is free to route either UART to
+        // any GPIO.
+        for board in ["pico", "pico2", "xiao-rp2040", "xiao-rp2350"] {
+            let mut sys = WebSystem::new(board).unwrap();
+            assert!(
+                sys.drain_uart_tx(0).is_empty(),
+                "{board}: UART0 must start empty"
+            );
+            assert!(
+                sys.drain_uart_tx(1).is_empty(),
+                "{board}: UART1 must start empty"
+            );
+        }
+    }
+
+    #[test]
+    fn drain_uart_tx_arduino_uno_port1_is_empty() {
+        // ATmega328P has USART0 only — port >= 1 drains to nothing
+        // instead of panicking, mirroring push_uart_rx's silent-drop
+        // contract so a host can drain blindly.
+        let mut sys = WebSystem::new("arduino-uno").unwrap();
+        assert!(sys.drain_uart_tx(0).is_empty());
+        assert!(sys.drain_uart_tx(1).is_empty());
+    }
+
+    #[test]
+    fn drain_uart_tx_unknown_port_is_empty() {
+        let mut sys = WebSystem::new("pico").unwrap();
+        assert!(sys.drain_uart_tx(7).is_empty());
+        assert!(sys.drain_uart_tx(255).is_empty());
     }
 
     // ---- UI-7: push_uart_rx port generalisation ----
@@ -451,7 +499,7 @@ mod tests {
         let mut sys = WebSystem::new("pico").unwrap();
         sys.push_uart_rx(0, b'A');
         sys.push_uart_rx(1, b'B');
-        assert!(sys.drain_uart0_tx().is_empty(), "RX must not spill to TX");
+        assert!(sys.drain_uart_tx(0).is_empty(), "RX must not spill to TX");
         // No observable byte on TX for either port after RX injection.
     }
 
@@ -465,7 +513,7 @@ mod tests {
         sys.push_uart_rx(0, b'A');
         sys.push_uart_rx(1, b'B');
         sys.push_uart_rx(255, b'X');
-        assert!(sys.drain_uart0_tx().is_empty());
+        assert!(sys.drain_uart_tx(0).is_empty());
     }
 
     #[test]
@@ -473,7 +521,7 @@ mod tests {
         let mut sys = WebSystem::new("pico2").unwrap();
         sys.push_uart_rx(0, b'A');
         sys.push_uart_rx(1, b'B');
-        assert!(sys.drain_uart0_tx().is_empty());
+        assert!(sys.drain_uart_tx(0).is_empty());
     }
 
     #[test]
@@ -483,7 +531,7 @@ mod tests {
         let mut sys = WebSystem::new("pico").unwrap();
         sys.push_uart_rx(7, b'?');
         sys.push_uart_rx(255, b'?');
-        assert!(sys.drain_uart0_tx().is_empty());
+        assert!(sys.drain_uart_tx(0).is_empty());
     }
 
     // --- Firmware integration tests ---
@@ -541,12 +589,37 @@ mod tests {
         let mut sys = WebSystem::new("pico").unwrap();
         sys.load_elf(elf).unwrap();
         sys.step_batch(50_000);
-        let tx = sys.drain_uart0_tx();
+        let tx = sys.drain_uart_tx(0);
         assert!(!tx.is_empty());
         let output = String::from_utf8_lossy(&tx);
         assert!(
             output.contains("hello"),
             "expected UART output to contain \"hello\", got: {output:?}"
+        );
+    }
+
+    #[test]
+    fn drain_uart_tx_ports_are_isolated_and_destructive() {
+        // WF-D: the firmware writes to UART0 only. Draining port 1 must
+        // not steal port 0's bytes (misrouting), and a drain must empty
+        // the port it drained — otherwise the frontend would re-post the
+        // same output on every 20 Hz state tick.
+        let elf = require_elf!(DMA_UART_ELF);
+        let mut sys = WebSystem::new("pico").unwrap();
+        sys.load_elf(elf).unwrap();
+        sys.step_batch(50_000);
+
+        assert!(
+            sys.drain_uart_tx(1).is_empty(),
+            "UART1 must stay empty while firmware writes UART0 only"
+        );
+        assert!(
+            !sys.drain_uart_tx(0).is_empty(),
+            "UART0 output must survive the UART1 drain"
+        );
+        assert!(
+            sys.drain_uart_tx(0).is_empty(),
+            "a drained port must come back empty"
         );
     }
 
@@ -560,7 +633,7 @@ mod tests {
         sys.load_elf(uart).unwrap();
         assert_eq!(sys.current_tick(), 0);
         assert!(!sys.is_halted());
-        assert!(sys.drain_uart0_tx().is_empty());
+        assert!(sys.drain_uart_tx(0).is_empty());
         assert_eq!(sys.led_on(), Some(false));
     }
 

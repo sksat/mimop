@@ -10,7 +10,7 @@ interface MockBridge {
   is_halted: ReturnType<typeof vi.fn>;
   halt_reason: ReturnType<typeof vi.fn>;
   current_tick: ReturnType<typeof vi.fn>;
-  drain_uart0_tx_string: ReturnType<typeof vi.fn>;
+  drain_uart_tx_string: ReturnType<typeof vi.fn>;
   poll_rtt: ReturnType<typeof vi.fn>;
   drain_rtt_string: ReturnType<typeof vi.fn>;
   has_rtt: ReturnType<typeof vi.fn>;
@@ -37,7 +37,9 @@ function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
     is_halted: vi.fn(() => false),
     halt_reason: vi.fn(() => undefined as string | undefined),
     current_tick: vi.fn(() => 0),
-    drain_uart0_tx_string: vi.fn(() => ""),
+    // WF-D: takes a required `port`; the default mock ignores it and
+    // reports "no output" for every port.
+    drain_uart_tx_string: vi.fn(() => ""),
     poll_rtt: vi.fn(),
     drain_rtt_string: vi.fn(() => ""),
     has_rtt: vi.fn(() => false),
@@ -176,7 +178,7 @@ describe("emulator worker message handler", () => {
     });
 
     it("drains UART on step and posts uart event", () => {
-      mockBridge.drain_uart0_tx_string.mockReturnValue("hello");
+      mockBridge.drain_uart_tx_string.mockReturnValue("hello");
 
       const handler = createTestHandler();
       handler({ type: "init", board: "pico" });
@@ -187,8 +189,20 @@ describe("emulator worker message handler", () => {
       expect(posted).toContainEqual({ type: "uart", data: "hello" });
     });
 
+    it("drains UART with an explicit port argument", () => {
+      // WF-D: the bridge's TX drain takes a required port. Passing it
+      // implicitly (or not at all) would let UART1 output land in the
+      // UART0 terminal with nothing to catch it.
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+
+      handler({ type: "step" });
+
+      expect(mockBridge.drain_uart_tx_string).toHaveBeenCalledWith(0);
+    });
+
     it("does not post uart event when empty", () => {
-      mockBridge.drain_uart0_tx_string.mockReturnValue("");
+      mockBridge.drain_uart_tx_string.mockReturnValue("");
 
       const handler = createTestHandler();
       handler({ type: "init", board: "pico" });
@@ -302,7 +316,7 @@ describe("emulator worker message handler", () => {
     it("drains UART on halt", () => {
       mockBridge.run_slice.mockReturnValue(100);
       mockBridge.is_halted.mockReturnValue(true);
-      mockBridge.drain_uart0_tx_string.mockReturnValue("final output");
+      mockBridge.drain_uart_tx_string.mockReturnValue("final output");
 
       const handler = createTestHandler();
       initAndLoad(handler);

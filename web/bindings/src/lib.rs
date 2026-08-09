@@ -151,11 +151,6 @@ impl EmulatorBridge {
         self.system.current_tick() as f64
     }
 
-    /// Drain UART0 TX buffer, returning accumulated bytes as Uint8Array.
-    pub fn drain_uart0_tx(&mut self) -> Vec<u8> {
-        self.system.drain_uart0_tx()
-    }
-
     /// Inject a byte into UART0 RX (for terminal input).
     ///
     /// Kept as a back-compat wrapper on top of the general
@@ -179,11 +174,32 @@ impl EmulatorBridge {
         }
     }
 
-    /// Drain UART0 TX buffer as a UTF-8 string (lossy conversion).
+    /// WF-D: drain the specified UART's TX buffer as a UTF-8 string
+    /// (lossy conversion — non-UTF-8 bytes become U+FFFD).
     ///
-    /// Non-UTF-8 bytes are replaced with U+FFFD.
-    pub fn drain_uart0_tx_string(&mut self) -> String {
-        String::from_utf8_lossy(&self.system.drain_uart0_tx()).into_owned()
+    /// `port` is required, not defaulted: a TX drain that silently fell
+    /// back to UART0 would misroute another port's output into the
+    /// UART0 terminal with no error anywhere.
+    ///
+    /// The boundary type mirrors [`Self::push_uart_rx`]: `u32` on the JS
+    /// side, narrowed with `u8::try_from`. A bare `u8` parameter would
+    /// let a JS `256` wrap to port `0` — silent misrouting, exactly what
+    /// the required-port rule exists to prevent — whereas `u32` catches
+    /// everything in `256..=u32::MAX` and drains nothing. It is not a
+    /// full validation layer: the JS→wasm call converts the argument
+    /// with `ToInt32` before Rust sees it, so values outside the i32
+    /// range (`2^32`), `NaN`, and fractions still land on some port.
+    /// The worker layer therefore stays authoritative about validating
+    /// port numbers; in-tree it only ever passes literals from the
+    /// board's port table.
+    ///
+    /// Ports the board does not have (UART1 on Arduino UNO) return an
+    /// empty string — see `BoardSystem::drain_uart_tx`.
+    pub fn drain_uart_tx_string(&mut self, port: u32) -> String {
+        let Ok(p) = u8::try_from(port) else {
+            return String::new();
+        };
+        String::from_utf8_lossy(&self.system.drain_uart_tx(p)).into_owned()
     }
 
     /// Explicitly poll RTT. Call after step_one() / step_batch() to capture
@@ -295,5 +311,40 @@ impl EmulatorBridge {
     /// stays negligible even in unlimited speed mode.
     pub fn gpio_snapshot_json(&self) -> String {
         self.system.gpio_snapshot_json()
+    }
+}
+
+/// Host-side tests for the wasm-bindgen shim itself. `EmulatorBridge`
+/// compiles natively (only the `JsValue` error path is wasm-only), so
+/// the JS-facing signatures can be exercised without a browser.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drain_uart_tx_string_accepts_both_rp_ports() {
+        // WF-D: the shim must reach UART1, not just UART0. Nothing has
+        // run, so both ports are empty — this pins the signature and the
+        // port routing; `bridge::tests` covers byte-level isolation once
+        // firmware has produced output.
+        let mut bridge = EmulatorBridge::new("pico").unwrap();
+        assert_eq!(bridge.drain_uart_tx_string(0), "");
+        assert_eq!(bridge.drain_uart_tx_string(1), "");
+    }
+
+    #[test]
+    fn drain_uart_tx_string_arduino_uno_port1_is_empty() {
+        let mut bridge = EmulatorBridge::new("arduino-uno").unwrap();
+        assert_eq!(bridge.drain_uart_tx_string(0), "");
+        assert_eq!(bridge.drain_uart_tx_string(1), "");
+    }
+
+    #[test]
+    fn drain_uart_tx_string_out_of_u8_range_port_drains_nothing() {
+        // A JS caller passing 256 must not wrap onto port 0 and steal
+        // UART0's output — that is why the boundary type is u32.
+        let mut bridge = EmulatorBridge::new("pico").unwrap();
+        assert_eq!(bridge.drain_uart_tx_string(256), "");
+        assert_eq!(bridge.drain_uart_tx_string(u32::MAX), "");
     }
 }

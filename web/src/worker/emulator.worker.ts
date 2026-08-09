@@ -12,7 +12,14 @@ export interface EmulatorBridgeLike {
   is_halted(): boolean;
   halt_reason(): string | undefined;
   current_tick(): number;
-  drain_uart0_tx_string(): string;
+  /**
+   * WF-D: drain the specified UART's TX buffer as a string. `port` is
+   * required — a defaulted port would silently route UART1 output into
+   * the UART0 terminal. Mirrors {@link push_uart_rx}: RP2040 / RP2350
+   * boards expose 0 and 1, Arduino UNO only 0, and any other port
+   * drains to `""` instead of throwing.
+   */
+  drain_uart_tx_string(port: number): string;
   poll_rtt(): void;
   drain_rtt_string(): string;
   has_rtt(): boolean;
@@ -222,7 +229,7 @@ export function createHandler(
   }
 
   function drainUart() {
-    const uart = emu!.drain_uart0_tx_string();
+    const uart = emu!.drain_uart_tx_string(0);
     if (uart.length > 0) {
       post({ type: "uart", data: uart });
     }
@@ -392,7 +399,7 @@ export function createHandler(
         zeroDelayScheduler.cancel();
         // Discard remaining output from previous firmware (don't post —
         // the frontend has already cleared its terminals in loadElf()).
-        emu.drain_uart0_tx_string();
+        emu.drain_uart_tx_string(0);
         emu.drain_rtt_string();
         // UI-8 follow-up: pre-clear pending RX unconditionally. The
         // Rust bridge (`EmulatorBridge::load_elf`) re-creates the
