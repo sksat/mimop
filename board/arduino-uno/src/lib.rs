@@ -186,6 +186,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rtt_capability_is_none_for_a_non_rtt_board() {
+        // UI-4.5 (c): the AVR board has no RTT at all, so the single
+        // capability method must stay `None` (the trait default). This is
+        // the negative half of the "both-or-neither" invariant — the
+        // positive half lives in the RP2040 / RP2350 board crates.
+        let mut sys = ArduinoUnoSystem::new();
+        assert!(sys.rtt_capability().is_none());
+
+        // Also through a trait object, which is how the CLI / web bridge
+        // hold boards.
+        let board: &mut dyn BoardSystem = &mut sys;
+        assert!(board.rtt_capability().is_none());
+    }
+
+    #[test]
     fn new_system() {
         let sys = ArduinoUnoSystem::new();
         assert!(!sys.is_halted());

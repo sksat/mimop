@@ -283,18 +283,15 @@ impl BoardSystem for XiaoRp2350System {
         self.system.read_memory_u64(addr, width)
     }
 
-    fn rtt_memory(&mut self) -> Option<&mut dyn essiun_core::rtt_poller::RttMemory> {
-        // Phase UI-4: same wiring as the Pico 2 — both RP2350 boards share
-        // the SoC-level `impl RttMemory for Rp2350System`.
-        Some(&mut self.system)
-    }
-
-    fn rtt_scan_range(&self) -> Option<core::ops::Range<u32>> {
-        // RP2350 SRAM: 520 KB at 0x2000_0000. Shared with the Pico 2 —
-        // use the canonical consts so all RP2350 boards stay in lockstep
-        // with the poller.
-        use essiun_core::rtt_poller::{RP2350_DEFAULT_RTT_SRAM_BASE, RP2350_DEFAULT_RTT_SRAM_END};
-        Some(RP2350_DEFAULT_RTT_SRAM_BASE..RP2350_DEFAULT_RTT_SRAM_END)
+    fn rtt_capability(&mut self) -> Option<essiun_core::rtt_poller::RttCapability<'_>> {
+        // UI-4.5 (c): same wiring as the Pico 2 — both RP2350 boards share
+        // the SoC-level `impl RttMemory for Rp2350System` (Phase UI-4) and
+        // the canonical 520 KB @ 0x2000_0000 window, advertised together
+        // so neither half can go missing on its own.
+        Some(essiun_core::rtt_poller::RttCapability {
+            scan_range: essiun_core::rtt_poller::RttScanRange::rp2350(),
+            memory: &mut self.system,
+        })
     }
 }
 
@@ -363,18 +360,26 @@ mod tests {
     }
 
     #[test]
-    fn rtt_memory_is_wired_for_xiao_rp2350() {
+    fn rtt_capability_is_wired_for_xiao_rp2350() {
         // UI-4: both RP2350 boards must surface RttMemory via the shared
         // SoC impl; round-trip a tag through SRAM to prove the path.
+        // UI-4.5 (c): the SRAM window rides along in the same value, so
+        // the two halves can no longer drift apart.
         use essiun_core::board::BoardSystem;
+        use essiun_core::rtt_poller::RttScanRange;
         let mut sys = XiaoRp2350System::new();
-        let rtt = sys
-            .rtt_memory()
-            .expect("XIAO RP2350 must surface RttMemory");
+        let cap = sys
+            .rtt_capability()
+            .expect("XIAO RP2350 must surface an RTT capability");
+        assert_eq!(
+            cap.scan_range,
+            RttScanRange::rp2350(),
+            "XIAO RP2350 must advertise the same 520 KB window as the Pico 2"
+        );
         let addr = 0x2000_3000u32;
-        assert_eq!(rtt.write_memory(addr, b"xiao"), 4);
+        assert_eq!(cap.memory.write_memory(addr, b"xiao"), 4);
         let mut buf = [0u8; 4];
-        assert_eq!(rtt.read_memory(addr, &mut buf), 4);
+        assert_eq!(cap.memory.read_memory(addr, &mut buf), 4);
         assert_eq!(&buf, b"xiao");
     }
 
@@ -564,8 +569,9 @@ mod tests {
         let mut sys = XiaoRp2350System::new();
         // Seed SRAM through the RTT memory accessor (same SoC memory).
         let addr = 0x2000_1000u32;
-        sys.rtt_memory()
+        sys.rtt_capability()
             .unwrap()
+            .memory
             .write_memory(addr, &0xDEAD_BEEFu32.to_le_bytes());
 
         assert_eq!(

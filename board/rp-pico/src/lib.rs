@@ -512,17 +512,14 @@ impl essiun_core::board::BoardSystem for PicoSystem {
         self.system.read_memory_u64(addr, width)
     }
 
-    fn rtt_memory(&mut self) -> Option<&mut dyn essiun_core::rtt_poller::RttMemory> {
-        // Rp2040System implements RttMemory via the DebugTarget blanket impl.
-        Some(&mut self.system)
-    }
-
-    fn rtt_scan_range(&self) -> Option<core::ops::Range<u32>> {
-        // RP2040 SRAM: 264 KB at 0x2000_0000 (datasheet §2.1).
-        Some(
-            essiun_core::rtt_poller::RP2040_DEFAULT_RTT_SRAM_BASE
-                ..essiun_core::rtt_poller::RP2040_DEFAULT_RTT_SRAM_END,
-        )
+    fn rtt_capability(&mut self) -> Option<essiun_core::rtt_poller::RttCapability<'_>> {
+        // UI-4.5 (c): scan window + accessor advertised together.
+        // RP2040 SRAM: 264 KB at 0x2000_0000 (datasheet §2.1);
+        // `Rp2040System` implements RttMemory via the DebugTarget blanket impl.
+        Some(essiun_core::rtt_poller::RttCapability {
+            scan_range: essiun_core::rtt_poller::RttScanRange::rp2040(),
+            memory: &mut self.system,
+        })
     }
 }
 

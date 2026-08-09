@@ -166,19 +166,21 @@ impl BoardSystem for Pico2System {
         self.system.read_memory_u64(addr, width)
     }
 
-    fn rtt_memory(&mut self) -> Option<&mut dyn essiun_core::rtt_poller::RttMemory> {
-        // Phase UI-4: `Rp2350System` now implements `RttMemory` directly
-        // (not via the `DebugTarget` blanket, see soc/rp2350/src/system.rs).
-        Some(&mut self.system)
-    }
-
-    fn rtt_scan_range(&self) -> Option<core::ops::Range<u32>> {
-        // RP2350 SRAM: 520 KB at 0x2000_0000 (datasheet §2.2). UI-4.5
-        // fixes the previous silent drop of RTT control blocks placed
-        // beyond the RP2040-shaped 264 KB window. Use the canonical
-        // consts so all RP2350 boards stay in lockstep with the poller.
-        use essiun_core::rtt_poller::{RP2350_DEFAULT_RTT_SRAM_BASE, RP2350_DEFAULT_RTT_SRAM_END};
-        Some(RP2350_DEFAULT_RTT_SRAM_BASE..RP2350_DEFAULT_RTT_SRAM_END)
+    fn rtt_capability(&mut self) -> Option<essiun_core::rtt_poller::RttCapability<'_>> {
+        // UI-4.5 (c): scan window + accessor advertised together, so the
+        // bridge can never report "RTT available" while one half is
+        // missing.
+        //
+        // RP2350 SRAM: 520 KB at 0x2000_0000 (datasheet §2.2) via the
+        // canonical `RttScanRange::rp2350()` so all RP2350 boards stay in
+        // lockstep with the poller — UI-4.5 fixed the earlier silent drop
+        // of control blocks beyond the RP2040-shaped 264 KB window.
+        // Phase UI-4: `Rp2350System` implements `RttMemory` directly (not
+        // via the `DebugTarget` blanket, see soc/rp2350/src/system.rs).
+        Some(essiun_core::rtt_poller::RttCapability {
+            scan_range: essiun_core::rtt_poller::RttScanRange::rp2350(),
+            memory: &mut self.system,
+        })
     }
 }
 
@@ -429,19 +431,40 @@ mod tests {
     // ---- UI-4: RTT wiring + ProfileCounters routing ----
 
     #[test]
-    fn rtt_memory_is_wired_and_round_trips_sram() {
+    fn rtt_capability_is_wired_and_round_trips_sram() {
         use essiun_core::board::BoardSystem;
+        use essiun_core::rtt_poller::RttScanRange;
         let mut sys = Pico2System::new();
-        let rtt = sys
-            .rtt_memory()
-            .expect("UI-4: Pico2 must surface RttMemory");
+        let cap = sys
+            .rtt_capability()
+            .expect("UI-4: Pico2 must surface an RTT capability");
+
+        // UI-4.5 (c): the window travels with the accessor, so a board
+        // cannot advertise memory access without the matching geometry.
+        assert_eq!(cap.scan_range, RttScanRange::rp2350());
 
         let addr = 0x2000_2000u32;
         let payload: &[u8] = b"defmt-cb";
-        assert_eq!(rtt.write_memory(addr, payload), payload.len());
+        assert_eq!(cap.memory.write_memory(addr, payload), payload.len());
         let mut buf = [0u8; 8];
-        assert_eq!(rtt.read_memory(addr, &mut buf), payload.len());
+        assert_eq!(cap.memory.read_memory(addr, &mut buf), payload.len());
         assert_eq!(&buf, payload);
+    }
+
+    #[test]
+    fn rtt_capability_covers_the_full_rp2350_sram() {
+        // Regression for the UI-4.5 silent-drop bug: the advertised window
+        // must reach the upper SRAM half (0x2004_0000+), not stop at the
+        // RP2040-shaped 264 KB boundary.
+        use essiun_core::board::BoardSystem;
+        let mut sys = Pico2System::new();
+        let range = sys
+            .rtt_capability()
+            .map(|cap| cap.scan_range)
+            .expect("Pico2 advertises RTT");
+        assert_eq!(range.sram_base, 0x2000_0000);
+        assert_eq!(range.sram_size, 520 * 1024);
+        assert!(range.sram_base + range.sram_size > 0x2004_2000);
     }
 
     #[test]
@@ -466,14 +489,14 @@ mod tests {
     }
 
     #[test]
-    fn rtt_memory_callable_through_board_system_trait_object() {
+    fn rtt_capability_callable_through_board_system_trait_object() {
         // The web bridge / CLI hold a `&mut dyn BoardSystem`; protect
         // against any future inherent shadowing that would hide the trait
         // method from trait-object callers.
         use essiun_core::board::BoardSystem;
         let mut sys = Pico2System::new();
         let board: &mut dyn BoardSystem = &mut sys;
-        assert!(board.rtt_memory().is_some());
+        assert!(board.rtt_capability().is_some());
     }
 
     // ---- UI-5: integrated debug snapshot envelope ----

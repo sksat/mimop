@@ -1,7 +1,6 @@
 mod bridge;
 
 use bridge::{RttState, WebSystem};
-use essiun_core::rtt_poller::RttScanRange;
 use wasm_bindgen::prelude::*;
 
 /// Browser-facing emulator bridge.
@@ -52,10 +51,15 @@ impl EmulatorBridge {
         // longer silently drops RTT buffers placed in the RP2350 upper SRAM
         // half. UI-4.5 (b): the window is an `RttScanRange`, so the
         // `_SEGGER_RTT` address stays `from_elf`'s business.
-        if self.system.has_rtt()
-            && let Some(range) = self.system.rtt_scan_range()
-        {
-            self.rtt_state = RttState::from_elf(data, RttScanRange::from(range));
+        //
+        // UI-4.5 (c): the window comes from the board's single RTT
+        // capability, so "the board says it has RTT but we skipped the
+        // poller anyway" is no longer reachable. `scan_range` is `Copy`,
+        // so the capability's `&mut` borrow of `self.system` ends on this
+        // statement and the accessor half (unused at load time) is dropped.
+        let scan_range = self.system.rtt_capability().map(|cap| cap.scan_range);
+        if let Some(range) = scan_range {
+            self.rtt_state = RttState::from_elf(data, range);
         }
 
         Ok(())

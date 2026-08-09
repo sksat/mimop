@@ -6,12 +6,12 @@
 //! a `match` in every method. Board-specific knowledge lives in the
 //! board crates behind `BoardSystem` (LED topology via `led_states()`,
 //! firmware format detection via `load_firmware()`, RTT capability via
-//! `rtt_memory()`); this file only routes.
+//! `rtt_capability()`); this file only routes.
 
 use essiun_arduino_uno::ArduinoUnoSystem;
 use essiun_core::board::{BoardControl, BoardSystem, LedStates};
 use essiun_core::defmt_bridge::DefmtDecoder;
-use essiun_core::rtt_poller::{RttMemory, RttPoller, RttPollerConfig, RttScanRange};
+use essiun_core::rtt_poller::{RttCapability, RttMemory, RttPoller, RttPollerConfig, RttScanRange};
 use essiun_rp_pico::PicoSystem;
 use essiun_rp_pico2::Pico2System;
 use essiun_xiao_rp2040::XiaoRp2040System;
@@ -27,8 +27,11 @@ pub(crate) struct WebSystem {
     /// Canonical board name, kept so `load_elf` can reconstruct the
     /// board for a full state reset.
     name: String,
-    /// Cached at construction: `rtt_memory()` needs `&mut`, but hosts
-    /// want a cheap `&self` capability check.
+    /// Cached at construction: `rtt_capability()` needs `&mut` (the
+    /// accessor it hands out must be able to write `read_offset` back),
+    /// but hosts want a cheap `&self` capability check. Board RTT support
+    /// is a static property of the board type, so caching once is sound —
+    /// `load_elf` rebuilds the same board kind via [`WebSystem::create`].
     rtt_capable: bool,
     board: Box<dyn WebBoard>,
 }
@@ -36,7 +39,7 @@ pub(crate) struct WebSystem {
 impl WebSystem {
     pub fn new(board: &str) -> Result<Self, String> {
         let mut created = Self::create(board)?;
-        let rtt_capable = created.rtt_memory().is_some();
+        let rtt_capable = created.rtt_capability().is_some();
         Ok(Self {
             name: board.to_owned(),
             rtt_capable,
@@ -203,28 +206,31 @@ impl WebSystem {
         s
     }
 
+    /// The board's RTT capability — scan window plus memory accessor —
+    /// or `None` if this board has no RTT (UI-4.5 (c)).
+    ///
+    /// `pub(crate)`: [`RttCapability`] holds a borrowed trait object and
+    /// cannot cross the wasm-bindgen boundary; it is consumed only by
+    /// `lib.rs`'s `load_elf` (for [`RttScanRange`]) and by
+    /// [`WebSystem::rtt_memory`] (for the polling loops).
+    pub(crate) fn rtt_capability(&mut self) -> Option<RttCapability<'_>> {
+        self.board.rtt_capability()
+    }
+
     /// RTT-capable memory access, if the board supports RTT polling.
+    ///
+    /// Convenience shim over [`WebSystem::rtt_capability`] so the polling
+    /// loops in `lib.rs` keep their tight `if let Some(mem) = …` shape.
+    /// Deliberately an *inherent* method: [`BoardSystem`] itself exposes
+    /// only the unified capability, so no board can advertise a memory
+    /// accessor without the matching scan range.
     pub fn rtt_memory(&mut self) -> Option<&mut dyn RttMemory> {
-        self.board.rtt_memory()
+        self.rtt_capability().map(|cap| cap.memory)
     }
 
     /// Whether this board can host RTT (gates RTT state creation on load).
     pub fn has_rtt(&self) -> bool {
         self.rtt_capable
-    }
-
-    /// SRAM range the RTT poller should validate / scan against on this
-    /// board, taken from [`BoardSystem::rtt_scan_range`]. Used by
-    /// [`RttState::from_elf`] callers to build an [`RttScanRange`]
-    /// that matches the SoC geometry (RP2040: 264 KB, RP2350: 520 KB).
-    ///
-    /// `pub(crate)`: `core::ops::Range<u32>` does not cross the
-    /// wasm-bindgen boundary, so this can never be called from JS — it
-    /// is consumed only by the in-crate `RttState::from_elf` path in
-    /// `lib.rs`. Keeping it crate-private prevents it from showing up as
-    /// reachable dead API in the public surface.
-    pub(crate) fn rtt_scan_range(&self) -> Option<core::ops::Range<u32>> {
-        self.board.rtt_scan_range()
     }
 }
 
@@ -250,7 +256,7 @@ impl RttState {
     /// window the caller supplies (UI-4.5).
     ///
     /// The caller passes only the window — typically
-    /// `RttScanRange::from(WebSystem::rtt_scan_range()?)`. The
+    /// `WebSystem::rtt_capability()?.scan_range`. The
     /// `_SEGGER_RTT` address is resolved here from the same ELF, so
     /// callers neither parse the ELF twice nor get to supply a
     /// `symbol_addr` that this function would then discard (UI-4.5 (b)).
@@ -342,7 +348,7 @@ mod tests {
         assert_eq!(sys.current_tick(), 0);
         assert_eq!(sys.led_on(), Some(false));
         assert_eq!(sys.sys_clk_hz(), 150_000_000);
-        // Phase UI-4: RP2350 boards now wire `rtt_memory()` directly to the
+        // Phase UI-4: RP2350 boards wire `rtt_capability()` directly to the
         // SoC's `impl RttMemory`. Note: `has_defmt()` stays governed by ELF
         // metadata + a successful defmt-tagged poll, so it remains independent.
         assert!(sys.has_rtt(), "RTT wired for RP2350 (UI-4)");
@@ -716,18 +722,61 @@ mod tests {
     }
 
     #[test]
-    fn board_scan_range_converts_to_rtt_scan_range() {
-        // The `lib.rs` load_elf path feeds `WebSystem::rtt_scan_range()`
-        // straight into `RttScanRange`; check the conversion keeps the
-        // SoC geometry (RP2040 264 KB vs RP2350 520 KB).
-        let pico = WebSystem::new("pico").unwrap();
-        let pico_range = RttScanRange::from(pico.rtt_scan_range().expect("pico advertises RTT"));
-        assert_eq!(pico_range.sram_base, RttScanRange::rp2040().sram_base);
-        assert_eq!(pico_range.sram_size, RttScanRange::rp2040().sram_size);
+    fn board_capability_carries_the_soc_scan_range() {
+        // The `lib.rs` load_elf path pulls `cap.scan_range` straight out of
+        // the capability; check it keeps the SoC geometry (RP2040 264 KB
+        // vs RP2350 520 KB).
+        let mut pico = WebSystem::new("pico").unwrap();
+        let pico_range = pico
+            .rtt_capability()
+            .map(|cap| cap.scan_range)
+            .expect("pico advertises RTT");
+        assert_eq!(pico_range, RttScanRange::rp2040());
 
-        let pico2 = WebSystem::new("pico2").unwrap();
-        let pico2_range = RttScanRange::from(pico2.rtt_scan_range().expect("pico2 advertises RTT"));
-        assert_eq!(pico2_range.sram_base, RttScanRange::rp2350().sram_base);
-        assert_eq!(pico2_range.sram_size, RttScanRange::rp2350().sram_size);
+        let mut pico2 = WebSystem::new("pico2").unwrap();
+        let pico2_range = pico2
+            .rtt_capability()
+            .map(|cap| cap.scan_range)
+            .expect("pico2 advertises RTT");
+        assert_eq!(pico2_range, RttScanRange::rp2350());
+
+        let mut xiao_rp2350 = WebSystem::new("xiao-rp2350").unwrap();
+        assert_eq!(
+            xiao_rp2350
+                .rtt_capability()
+                .map(|cap| cap.scan_range)
+                .expect("xiao-rp2350 advertises RTT"),
+            RttScanRange::rp2350()
+        );
+    }
+
+    // ---- UI-4.5 (c): capability is all-or-nothing ----
+
+    #[test]
+    fn has_rtt_agrees_with_rtt_capability_for_every_board() {
+        // The cached `&self` flag and the live `&mut` query must never
+        // disagree — that split is exactly what UI-4.5 (c) removes. A
+        // board either advertises both halves or neither; `arduino-uno`
+        // is the canonical `None` case (Trap F).
+        for board in ["pico", "pico2", "xiao-rp2040", "xiao-rp2350", "arduino-uno"] {
+            let mut sys = WebSystem::new(board).unwrap();
+            let live = sys.rtt_capability().is_some();
+            assert_eq!(
+                sys.has_rtt(),
+                live,
+                "{board}: cached has_rtt() disagrees with rtt_capability()"
+            );
+            // And the memory shim must agree with both.
+            assert_eq!(
+                sys.rtt_memory().is_some(),
+                live,
+                "{board}: rtt_memory() shim disagrees with rtt_capability()"
+            );
+        }
+
+        assert!(
+            !WebSystem::new("arduino-uno").unwrap().has_rtt(),
+            "arduino-uno must stay a non-RTT board"
+        );
     }
 }

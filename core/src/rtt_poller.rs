@@ -58,7 +58,7 @@ pub const RP2040_DEFAULT_RTT_SRAM_END: u32 =
 
 /// Default RP2350 SRAM range for RTT control block scanning (520 KB at
 /// 0x2000_0000; datasheet §2.2). Shared by Pico 2 and XIAO RP2350 board
-/// crates through [`crate::board::BoardSystem::rtt_scan_range`], and by
+/// crates through [`crate::board::BoardSystem::rtt_capability`], and by
 /// [`RttPollerConfig::rp2350`] for direct CLI/test construction.
 ///
 /// 型は `u32` を採用 (Cortex-M33 / Hazard3 とも 32-bit addressing で、
@@ -75,7 +75,7 @@ pub const RP2350_DEFAULT_RTT_SRAM_END: u32 =
 /// Decouples the poller from any single SoC's SRAM geometry: hosts supply
 /// the scan range alongside the optional ELF-symbol hint. RP2040 boards
 /// keep their historical defaults via [`RttPollerConfig::rp2040`]; RP2350
-/// boards advertise their full 520 KB SRAM through `BoardSystem::rtt_scan_range`.
+/// boards advertise their full 520 KB SRAM through `BoardSystem::rtt_capability`.
 ///
 /// Callers that only know the SRAM geometry — because symbol resolution
 /// happens further down (e.g. `essiun-wasm`'s `RttState::from_elf`) —
@@ -105,7 +105,7 @@ impl RttPollerConfig {
 
     /// Named constructor for the RP2350 / Pico 2 / XIAO RP2350 geometry
     /// (520 KB SRAM at 0x2000_0000). Mirrors
-    /// `BoardSystem::rtt_scan_range` for those boards, so CLI and direct
+    /// `BoardSystem::rtt_capability` for those boards, so CLI and direct
     /// callers can build a matching config without restating the literals.
     pub fn rp2350(symbol_addr: Option<u32>) -> Self {
         Self {
@@ -154,11 +154,16 @@ impl RttScanRange {
     }
 }
 
-/// Convert the half-open range advertised by
-/// [`crate::board::BoardSystem::rtt_scan_range`] into a base + length
+/// Convert a half-open `base..end` address range into a base + length
 /// window. An inverted or degenerate range saturates to length 0 rather
 /// than underflowing into a window that spans (almost) the whole address
 /// space.
+///
+/// Kept as the generic "I know the window as a range" entry point — the
+/// `RP2040_DEFAULT_RTT_SRAM_BASE..RP2040_DEFAULT_RTT_SRAM_END` pair is the
+/// natural way to spell an SRAM window — even though board crates now
+/// advertise [`RttScanRange`] directly through
+/// [`crate::board::BoardSystem::rtt_capability`] (UI-4.5 (c)).
 impl From<core::ops::Range<u32>> for RttScanRange {
     fn from(range: core::ops::Range<u32>) -> Self {
         Self {
@@ -166,6 +171,38 @@ impl From<core::ops::Range<u32>> for RttScanRange {
             sram_size: range.end.saturating_sub(range.start),
         }
     }
+}
+
+/// A board's RTT capability: the SRAM window to scan **and** the memory
+/// accessor to scan it with, advertised as one indivisible value.
+///
+/// UI-4.5 (c). Before this struct, [`crate::board::BoardSystem`] carried
+/// two independent methods — `rtt_memory()` and `rtt_scan_range()` — and a
+/// board that overrode only one produced a host-side silent no-op: the
+/// bridge advertised RTT (`has_rtt() == true`) while `load_elf` quietly
+/// skipped poller construction because the other half was `None`. That is
+/// the same "advertised but doesn't work" failure shape UI-4 fixed at the
+/// SoC layer. Bundling both halves into a single `Option` makes the
+/// half-configured state unrepresentable: a board either advertises RTT
+/// completely or not at all.
+///
+/// A named struct rather than a tuple so call sites read `cap.scan_range`
+/// / `cap.memory`, and so future additions (a down-channel handle, a
+/// per-board poll interval) are additive fields instead of tuple-arity
+/// breakage.
+///
+/// [`scan_range`](Self::scan_range) is `Copy`, so callers that only need
+/// the geometry can destructure it and drop the borrow immediately:
+///
+/// ```ignore
+/// let range = board.rtt_capability().map(|cap| cap.scan_range);
+/// ```
+pub struct RttCapability<'a> {
+    /// SRAM window the poller scans / validates buffer pointers against.
+    pub scan_range: RttScanRange,
+    /// Memory accessor the poller reads the control block and ring buffer
+    /// through (and writes `read_offset` back to).
+    pub memory: &'a mut dyn RttMemory,
 }
 
 /// Portable RTT poller. Manages control block discovery, channel caching,
@@ -200,7 +237,7 @@ impl RttPoller {
     /// Create a new RTT poller from an explicit [`RttPollerConfig`].
     ///
     /// Hosts that target an SoC other than RP2040 (today: RP2350) build the
-    /// config from `BoardSystem::rtt_scan_range` so symbol-driven discovery
+    /// config from `BoardSystem::rtt_capability` so symbol-driven discovery
     /// and the SRAM scan both honor the SoC's full SRAM window.
     pub fn with_config(config: RttPollerConfig) -> Self {
         let sram_end = config.sram_base.saturating_add(config.sram_size);
@@ -651,7 +688,7 @@ mod tests {
 
     /// RP2350 SRAM geometry (520 KB at 0x2000_0000). Mirrors the values
     /// the rp-pico2 / xiao-rp2350 board crates advertise through
-    /// `BoardSystem::rtt_scan_range`.
+    /// `BoardSystem::rtt_capability`.
     const RP2350_SRAM_BASE: u32 = 0x2000_0000;
     const RP2350_SRAM_SIZE: u32 = 520 * 1024;
 
@@ -896,9 +933,9 @@ mod tests {
 
     #[test]
     fn scan_range_from_board_range_uses_start_and_length() {
-        // `BoardSystem::rtt_scan_range` hands back a half-open
-        // `Range<u32>`; the conversion must turn `end` into a *length*,
-        // not carry it through as an address.
+        // A half-open `base..end` `Range<u32>` is the natural way to
+        // spell an SRAM window; the conversion must turn `end` into a
+        // *length*, not carry it through as an address.
         let range = RttScanRange::from(RP2350_DEFAULT_RTT_SRAM_BASE..RP2350_DEFAULT_RTT_SRAM_END);
         assert_eq!(range.sram_base, RP2350_DEFAULT_RTT_SRAM_BASE);
         assert_eq!(range.sram_size, RP2350_DEFAULT_RTT_SRAM_SIZE);
@@ -952,5 +989,62 @@ mod tests {
             .poll(&mut mem)
             .expect("RttScanRange::rp2350 must poll");
         assert_eq!(&result.0, b"scanrange");
+    }
+
+    // ---- UI-4.5 (c): RttCapability bundles both halves ----
+
+    #[test]
+    fn rtt_capability_carries_range_and_memory_together() {
+        // Shape lock: the struct owns a `Copy` range plus a borrowed
+        // accessor, so a board physically cannot advertise one without
+        // the other.
+        let mut mem = MockMemory::new(RP2350_SRAM_BASE, 1024);
+        let cap = RttCapability {
+            scan_range: RttScanRange::rp2350(),
+            memory: &mut mem,
+        };
+
+        assert_eq!(cap.scan_range, RttScanRange::rp2350());
+
+        let addr = RP2350_SRAM_BASE + 0x40;
+        assert_eq!(cap.memory.write_memory(addr, b"cap"), 3);
+        let mut buf = [0u8; 3];
+        assert_eq!(cap.memory.read_memory(addr, &mut buf), 3);
+        assert_eq!(&buf, b"cap");
+    }
+
+    #[test]
+    fn rtt_capability_drives_a_full_poll() {
+        // End-to-end through the capability: build the poller from
+        // `cap.scan_range` (Copy, so the borrow of `cap` is not extended)
+        // and poll through `cap.memory`.
+        let mut mem = MockMemory::new(RP2350_SRAM_BASE, RP2350_SRAM_SIZE as usize);
+        let cb_addr = 0x2007_0000u32;
+        setup_rtt_at(
+            &mut mem,
+            cb_addr,
+            cb_addr + 0x400,
+            cb_addr + 200,
+            None,
+            b"via-cap",
+            64,
+            7,
+            0,
+        );
+
+        let cap = RttCapability {
+            scan_range: RttScanRange::rp2350(),
+            memory: &mut mem,
+        };
+
+        let range = cap.scan_range;
+        let mut poller = RttPoller::with_config(RttPollerConfig {
+            symbol_addr: Some(cb_addr),
+            sram_base: range.sram_base,
+            sram_size: range.sram_size,
+        });
+        let (data, is_defmt) = poller.poll(cap.memory).expect("capability must poll");
+        assert_eq!(&data, b"via-cap");
+        assert!(!is_defmt);
     }
 }

@@ -267,3 +267,25 @@ fn snapshot_all_json_reports_xiao_rp2040_board_with_default_dma_pio() {
     let regs = v["cpu"]["registers"].as_array().unwrap();
     assert!(!regs.is_empty(), "cpu register list must not be empty");
 }
+
+// ---- UI-4.5 (c): unified RTT capability advertisement ----
+
+#[test]
+fn rtt_capability_advertises_rp2040_window_and_working_memory() {
+    use essiun_core::board::BoardSystem;
+    use essiun_core::rtt_poller::RttScanRange;
+
+    let mut sys = XiaoRp2040System::new();
+    let cap = sys
+        .rtt_capability()
+        .expect("XIAO RP2040 must advertise an RTT capability");
+
+    // Same SoC geometry as the Pico — both are RP2040 boards.
+    assert_eq!(cap.scan_range, RttScanRange::rp2040());
+
+    let addr = 0x2000_1500u32;
+    assert_eq!(cap.memory.write_memory(addr, b"xiao"), 4);
+    let mut buf = [0u8; 4];
+    assert_eq!(cap.memory.read_memory(addr, &mut buf), 4);
+    assert_eq!(&buf, b"xiao");
+}

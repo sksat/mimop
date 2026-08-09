@@ -618,15 +618,23 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
                 eprintln!("RTT: no ELF symbol, will scan SRAM each poll");
             }
         }
-        // UI-4.5: explicitly pass the RP2040 SRAM range (264KB @ 0x2000_0000).
-        // The `--rtt` flag is validated for RP2040 boards earlier; routing a
-        // board-derived range here is a follow-up once non-RP2040 boards
-        // support RTT in the CLI.
-        let reader = RttReader::new(
-            &data,
-            essiun_core::rtt_poller::RP2040_DEFAULT_RTT_SRAM_BASE,
-            essiun_core::rtt_poller::RP2040_DEFAULT_RTT_SRAM_SIZE,
-        );
+        // UI-4.5 (c): take the SRAM window from the board's own RTT
+        // capability instead of restating the RP2040 literals here. The
+        // capability bundles the scan range with the memory accessor, so
+        // the range can no longer drift away from the board that will be
+        // polled. `scan_range` is `Copy`, so the `&mut sys` borrow ends on
+        // this statement.
+        //
+        // `--rtt` is already gated to RP2040 boards above, so this is
+        // `Some` in practice; the explicit error keeps the failure loud
+        // (rather than a silently wrong window) if that gate ever moves.
+        let scan_range = sys
+            .rtt_capability()
+            .map(|cap| cap.scan_range)
+            .ok_or_else(|| {
+                "--rtt requested but this board advertises no RTT capability".to_string()
+            })?;
+        let reader = RttReader::new(&data, scan_range.sram_base, scan_range.sram_size);
         if args.verbose && reader.defmt.is_some() {
             eprintln!("RTT: defmt decoder active");
         }
@@ -657,8 +665,11 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
             if let Some(ref mut reader) = rtt_reader {
                 let now = BoardSystemTrait::current_tick(sys.as_ref()).0;
                 if now - last_rtt_tick >= RTT_POLL_TICKS || step_count == steps {
-                    if let Some(mem) = sys.rtt_memory() {
-                        reader.poll(mem);
+                    // `now` is read before acquiring the capability: the
+                    // capability holds `sys` mutably for its whole scope,
+                    // so any `&self` read must happen first (UI-4.5 (c)).
+                    if let Some(cap) = sys.rtt_capability() {
+                        reader.poll(cap.memory);
                     }
                     last_rtt_tick = now;
                 }
@@ -674,11 +685,13 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
             }
             sys.print_trace_line(args.trace_regs);
             let current = BoardSystemTrait::current_tick(sys.as_ref());
+            // Tick check first, capability last: `rtt_capability()` takes
+            // `&mut sys` and holds it for the rest of the let-chain.
             if let Some(ref mut reader) = rtt_reader
                 && current.0 - last_rtt_tick >= RTT_POLL_TICKS
-                && let Some(mem) = sys.rtt_memory()
+                && let Some(cap) = sys.rtt_capability()
             {
-                reader.poll(mem);
+                reader.poll(cap.memory);
                 last_rtt_tick = current.0;
             }
         }
@@ -694,9 +707,9 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
             sys.cli_run_until(batch_end);
 
             if let Some(ref mut reader) = rtt_reader
-                && let Some(mem) = sys.rtt_memory()
+                && let Some(cap) = sys.rtt_capability()
             {
-                reader.poll(mem);
+                reader.poll(cap.memory);
             }
         }
     } else {
@@ -705,9 +718,9 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
 
     // Final RTT poll to flush any remaining data
     if let Some(ref mut reader) = rtt_reader
-        && let Some(mem) = sys.rtt_memory()
+        && let Some(cap) = sys.rtt_capability()
     {
-        reader.poll(mem);
+        reader.poll(cap.memory);
     }
 
     // Collect circuit device states
@@ -1098,9 +1111,10 @@ impl RttReader {
     ///
     /// UI-4.5: `sram_base` / `sram_size` parameterise the SRAM range the
     /// poller walks during no-symbol scans and validates buffer pointers
-    /// against. The CLI currently passes the RP2040 defaults (264 KB @
-    /// 0x2000_0000); once `--rtt` is wired for RP2350 boards these can
-    /// come from `BoardSystem::rtt_scan_range`.
+    /// against. UI-4.5 (c): the caller sources them from
+    /// `BoardSystem::rtt_capability`, so the window always matches the
+    /// board being polled (RP2040 264 KB today; RP2350 520 KB once
+    /// `--rtt` is un-gated for those boards).
     fn new(elf_data: &[u8], sram_base: u32, sram_size: u32) -> Self {
         let symbol_addr = Self::find_rtt_symbol(elf_data);
         let defmt = essiun_core::defmt_bridge::DefmtDecoder::from_elf(elf_data);

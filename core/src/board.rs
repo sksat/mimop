@@ -5,7 +5,7 @@
 //! See DESIGN.md §10.3.
 
 use crate::assert_dsl::MemWidth;
-use crate::rtt_poller::RttMemory;
+use crate::rtt_poller::RttCapability;
 use crate::time::Tick;
 
 /// Board-level system trait.
@@ -169,30 +169,38 @@ pub trait BoardSystem {
         self.load_elf(data)
     }
 
-    /// RTT-capable memory access, if this board supports RTT polling.
+    /// This board's RTT capability: the SRAM scan window **and** the
+    /// memory accessor, advertised together (UI-4.5 (c)).
     ///
-    /// Default `None` (no RTT). RP2040 boards reuse their `DebugTarget`
-    /// blanket impl; RP2350 boards return `&mut Rp2350System` which
-    /// implements [`RttMemory`] directly. Used by hosts (CLI `--rtt`,
-    /// web bridge) instead of downcasting to a concrete SoC type.
-    fn rtt_memory(&mut self) -> Option<&mut dyn RttMemory> {
-        None
-    }
-
-    /// SRAM range the RTT poller should scan / validate against on this
-    /// board, paired with [`BoardSystem::rtt_memory`] as the RTT
-    /// capability advertisement. Hosts pass the range into
-    /// [`crate::rtt_poller::RttPollerConfig`] so symbol-driven discovery
-    /// and the no-symbol SRAM scan both honor the SoC's real SRAM
-    /// geometry.
+    /// Default `None` — the board does not support RTT (Arduino UNO is
+    /// the canonical example). Boards that do support it return both
+    /// halves in one [`RttCapability`]:
     ///
-    /// Default `None` — boards without an RTT memory accessor also do
-    /// not need a scan range (Arduino UNO is the canonical example).
-    /// RP2040 boards return `0x2000_0000..0x2004_2000` (264 KB); RP2350
-    /// boards return `0x2000_0000..0x2008_2000` (520 KB) so RTT control
-    /// blocks placed in the upper SRAM half are no longer silently
-    /// dropped.
-    fn rtt_scan_range(&self) -> Option<core::ops::Range<u32>> {
+    /// - RP2040 boards: [`RttScanRange::rp2040`](crate::rtt_poller::RttScanRange::rp2040)
+    ///   (264 KB @ `0x2000_0000`) plus `&mut Rp2040System`, which
+    ///   implements [`RttMemory`](crate::rtt_poller::RttMemory) via the
+    ///   `DebugTarget` blanket impl.
+    /// - RP2350 boards: [`RttScanRange::rp2350`](crate::rtt_poller::RttScanRange::rp2350)
+    ///   (520 KB @ `0x2000_0000`, so control blocks in the upper SRAM half
+    ///   are not silently dropped) plus `&mut Rp2350System`, which
+    ///   implements `RttMemory` directly.
+    ///
+    /// **Why one method instead of two.** This used to be a pair —
+    /// `rtt_memory()` and `rtt_scan_range()` — which let a board override
+    /// one and forget the other. The web bridge then advertised RTT
+    /// (`has_rtt() == true`) while `load_elf` silently skipped poller
+    /// construction: the exact "advertised but doesn't work" failure UI-4
+    /// fixed one layer down. With a single method the half-configured
+    /// state is unrepresentable.
+    ///
+    /// Takes `&mut self` because
+    /// [`RttMemory::write_memory`](crate::rtt_poller::RttMemory::write_memory)
+    /// (`read_offset` writeback) needs it; hosts that only want a cheap `&self`
+    /// capability check should cache the answer once at construction (see
+    /// `WebSystem::has_rtt`). Callers that need only the geometry can
+    /// destructure the `Copy` range and drop the borrow immediately:
+    /// `board.rtt_capability().map(|cap| cap.scan_range)`.
+    fn rtt_capability(&mut self) -> Option<RttCapability<'_>> {
         None
     }
 }
