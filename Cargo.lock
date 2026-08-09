@@ -923,6 +923,7 @@ name = "essiun-rp-common"
 version = "0.1.0"
 dependencies = [
  "essiun-core",
+ "essiun-peripheral-ip",
  "object 0.38.1",
 ]
 

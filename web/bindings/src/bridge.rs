@@ -9,7 +9,7 @@
 //! `rtt_capability()`); this file only routes.
 
 use essiun_arduino_uno::ArduinoUnoSystem;
-use essiun_core::board::{BoardControl, BoardSystem, LedStates};
+use essiun_core::board::{BoardControl, BoardSystem, LedStates, UartRxAccept};
 use essiun_core::defmt_bridge::DefmtDecoder;
 use essiun_core::rtt_poller::{RttCapability, RttMemory, RttPoller, RttPollerConfig, RttScanRange};
 use essiun_rp_pico::PicoSystem;
@@ -21,6 +21,60 @@ use essiun_xiao_rp2350::XiaoRp2350System;
 /// (`BoardSystem`) plus input injection (`BoardControl`).
 pub(crate) trait WebBoard: BoardSystem + BoardControl {}
 impl<T: BoardSystem + BoardControl> WebBoard for T {}
+
+/// Result of a bulk paced UART RX push ([`WebSystem::push_uart_rx_bytes`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct UartRxPushSummary {
+    /// Bytes queued on the virtual wire.
+    pub accepted: usize,
+    /// Bytes the emulator refused (the tail of the chunk, order preserved).
+    pub rejected: usize,
+    /// Why the first rejection happened, if any.
+    pub reason: Option<&'static str>,
+    /// For a full wire queue: the tick at which a slot frees up.
+    pub retry_tick: Option<u64>,
+    /// Whether re-pushing the rejected tail later can succeed.
+    ///
+    /// Only a full wire queue is transient. A disabled receiver or an
+    /// unprogrammed baud generator means the firmware is not listening at
+    /// all, and holding the bytes until it happens to be would make their
+    /// arrival tick depend on when the host retried — exactly the
+    /// wall-clock coupling WF-E removes. Those are dropped instead.
+    pub retryable: bool,
+}
+
+impl UartRxPushSummary {
+    /// Serialise to the JSON shape the worker consumes. Hand-rolled to keep
+    /// `serde_json` out of the WASM payload (same policy as
+    /// `gpio_snapshot_json`).
+    pub fn to_json(self) -> String {
+        let mut s = String::with_capacity(96);
+        s.push_str("{\"accepted\":");
+        s.push_str(&self.accepted.to_string());
+        s.push_str(",\"rejected\":");
+        s.push_str(&self.rejected.to_string());
+        s.push_str(",\"reason\":");
+        match self.reason {
+            // Reasons are fixed `&'static str` literals from
+            // `UartRxAccept::reject_reason` — no escaping needed.
+            Some(r) => {
+                s.push('"');
+                s.push_str(r);
+                s.push('"');
+            }
+            None => s.push_str("null"),
+        }
+        s.push_str(",\"retryTick\":");
+        match self.retry_tick {
+            Some(t) => s.push_str(&t.to_string()),
+            None => s.push_str("null"),
+        }
+        s.push_str(",\"retryable\":");
+        s.push_str(if self.retryable { "true" } else { "false" });
+        s.push('}');
+        s
+    }
+}
 
 /// Board-agnostic system wrapper.
 pub(crate) struct WebSystem {
@@ -131,6 +185,48 @@ impl WebSystem {
     /// calling.
     pub fn push_uart_rx(&mut self, port: u8, byte: u8) {
         self.board.push_uart_rx(port, byte);
+    }
+
+    /// WF-E: hand a chunk of bytes to the UART's virtual RX wire, paced at
+    /// the baud rate the firmware programmed.
+    ///
+    /// This replaces UI-7's "one byte per `run_slice` iteration" throttle in
+    /// the worker: the whole chunk crosses the JS↔WASM boundary once, and
+    /// the emulator spreads the arrivals over virtual time itself. Pacing is
+    /// therefore a property of the emulated system (deterministic, replayable)
+    /// rather than of how the host happened to slice execution.
+    ///
+    /// Bytes are queued in order and stop at the first rejection — a wire
+    /// that just filled up (or a receiver that is off) rejects everything
+    /// after that point too, and preserving order matters more than
+    /// squeezing in later bytes.
+    pub fn push_uart_rx_bytes(&mut self, port: u8, data: &[u8]) -> UartRxPushSummary {
+        let mut summary = UartRxPushSummary::default();
+        for (i, byte) in data.iter().enumerate() {
+            let result = self.board.push_uart_rx_paced(port, *byte);
+            if result.is_accepted() {
+                summary.accepted += 1;
+                continue;
+            }
+            summary.rejected = data.len() - i;
+            summary.reason = result.reject_reason();
+            if let UartRxAccept::QueueFull { retry_tick } = result {
+                summary.retry_tick = Some(retry_tick);
+                summary.retryable = true;
+            }
+            break;
+        }
+        summary
+    }
+
+    /// Pin a UART's paced RX arrival rate to `baud`, independently of what
+    /// the firmware programs (`None` restores register-derived pacing).
+    ///
+    /// Exposed for fixtures and deterministic replay, where the arrival
+    /// cadence should be part of the scenario rather than of the firmware.
+    /// Boards without a paced UART model ignore the request.
+    pub fn set_uart_rx_baud_override(&mut self, port: u8, baud: Option<u32>) {
+        self.board.set_uart_rx_baud_override(port, baud);
     }
 
     pub fn led_on(&self) -> Option<bool> {
@@ -532,6 +628,88 @@ mod tests {
         sys.push_uart_rx(7, b'?');
         sys.push_uart_rx(255, b'?');
         assert!(sys.drain_uart_tx(0).is_empty());
+    }
+
+    // ---- WF-E: bulk paced RX push ----
+
+    /// A cold-booted board has not run `uart_init`, so the receiver is off.
+    /// The whole chunk is refused — and, crucially, refused *with a reason*
+    /// so the worker can tell the user why their paste vanished.
+    #[test]
+    fn push_uart_rx_bytes_rejects_a_cold_boot_paste_with_a_reason() {
+        let mut sys = WebSystem::new("pico").unwrap();
+        let summary = sys.push_uart_rx_bytes(0, b"hello");
+        assert_eq!(summary.accepted, 0);
+        assert_eq!(summary.rejected, 5);
+        assert!(summary.reason.is_some());
+        assert!(
+            !summary.retryable,
+            "a disabled receiver is not a transient condition"
+        );
+    }
+
+    /// Rejection stops at the first refused byte and reports the tail
+    /// length, so the host knows exactly how much of its chunk survived —
+    /// order is never broken by letting later bytes through.
+    #[test]
+    fn push_uart_rx_bytes_rejects_the_whole_tail_not_scattered_bytes() {
+        let mut sys = WebSystem::new("pico").unwrap();
+        let summary = sys.push_uart_rx_bytes(0, b"abcdefgh");
+        assert_eq!(summary.accepted + summary.rejected, 8);
+        assert_eq!(summary.accepted, 0);
+    }
+
+    /// An unknown port is reported rather than silently swallowed: a bulk
+    /// push is worth a diagnostic even though the single-byte
+    /// [`WebSystem::push_uart_rx`] path stays quietly forgiving.
+    #[test]
+    fn push_uart_rx_bytes_unknown_port_is_reported() {
+        let mut sys = WebSystem::new("arduino-uno").unwrap();
+        let summary = sys.push_uart_rx_bytes(1, b"ab");
+        assert_eq!(summary.accepted, 0);
+        assert_eq!(summary.rejected, 2);
+        assert_eq!(summary.reason, UartRxAccept::UnknownPort.reject_reason());
+        assert!(!summary.retryable);
+    }
+
+    #[test]
+    fn uart_rx_push_summary_json_shape() {
+        let json = UartRxPushSummary {
+            accepted: 3,
+            rejected: 2,
+            reason: Some("nope"),
+            retry_tick: Some(99),
+            retryable: true,
+        }
+        .to_json();
+        assert_eq!(
+            json,
+            r#"{"accepted":3,"rejected":2,"reason":"nope","retryTick":99,"retryable":true}"#
+        );
+        let clean = UartRxPushSummary {
+            accepted: 1,
+            ..Default::default()
+        }
+        .to_json();
+        assert_eq!(
+            clean,
+            r#"{"accepted":1,"rejected":0,"reason":null,"retryTick":null,"retryable":false}"#
+        );
+    }
+
+    /// The baud override is accepted for every board and never panics, even
+    /// on ports a board does not have — it is a fixture/replay knob, so it
+    /// must be safe to set blindly before the firmware has configured
+    /// anything. (Its pacing effect is covered where the UART registers are
+    /// reachable: `soc/rp2040/tests/e2e.rs` and `peripheral-ip/src/pl011.rs`.)
+    #[test]
+    fn set_uart_rx_baud_override_is_safe_on_every_board_and_port() {
+        for board in ["pico", "pico2", "xiao-rp2040", "xiao-rp2350", "arduino-uno"] {
+            let mut sys = WebSystem::new(board).unwrap();
+            sys.set_uart_rx_baud_override(0, Some(9600));
+            sys.set_uart_rx_baud_override(1, Some(115_200));
+            sys.set_uart_rx_baud_override(255, None);
+        }
     }
 
     // --- Firmware integration tests ---

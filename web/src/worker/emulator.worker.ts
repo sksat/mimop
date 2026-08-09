@@ -36,13 +36,30 @@ export interface EmulatorBridgeLike {
   /** UI-6: GPIO output snapshot (JSON string, split-word). */
   gpio_snapshot_json(): string;
   /**
-   * UI-7: inject one byte into the specified UART's RX FIFO. The
-   * worker drains its per-port pending queue one byte at a time to
-   * respect the underlying hardware FIFO depths (PL011: 32, AVR: 2).
-   * Unknown ports are silently ignored at the board layer.
+   * WF-E: hand a chunk of RX bytes to the UART's virtual wire. The
+   * emulator spreads their arrival over virtual time at the baud rate
+   * the firmware programmed, so the worker no longer has to throttle.
+   * Returns a JSON `UartRxPushSummary`.
    */
-  push_uart_rx(port: number, byte: number): void;
+  push_uart_rx_bytes(port: number, data: Uint8Array): string;
   free(): void;
+}
+
+/**
+ * WF-E: parsed form of the JSON summary `push_uart_rx_bytes` returns.
+ * Mirrors `UartRxPushSummary` in `web/bindings/src/bridge.rs`.
+ */
+interface UartRxPushSummary {
+  /** Bytes queued on the wire. */
+  accepted: number;
+  /** Bytes refused — always the tail of the chunk, order preserved. */
+  rejected: number;
+  /** Human-readable cause of the refusal, or null when all were taken. */
+  reason: string | null;
+  /** For a full wire queue: the virtual tick a slot frees up at. */
+  retryTick: number | null;
+  /** Whether re-offering the refused tail later can succeed. */
+  retryable: boolean;
 }
 
 type CreateEmulator = (board: string) => EmulatorBridgeLike;
@@ -57,6 +74,15 @@ const STATE_INTERVAL_MS = 50; // ~20Hz state updates
  * warning is posted.
  */
 const UART_RX_QUEUE_MAX_BYTES = 64 * 1024;
+/**
+ * WF-E: how many bytes to offer the emulator's RX wire per drain pass.
+ * Matches `pl011::RX_PENDING_CAP`, the depth of the wire queue on the
+ * other side — offering more would only be copied across the boundary
+ * to be refused. The 64 KiB worker-side queue above still absorbs a
+ * larger paste; it is handed over a wire-load at a time as the emulator
+ * clocks the bytes in.
+ */
+const UART_RX_WIRE_CHUNK_BYTES = 512;
 /**
  * UI-5: default subscription cadence for the debug snapshot envelope.
  * 250ms → 4Hz — kept well below the 20Hz state cadence so the JSON
@@ -108,12 +134,16 @@ export function createHandler(
   let lastDebugSnapshotWallTime = 0;
 
   /**
-   * UI-7: pending UART RX bytes, keyed by port. Stored as chunks
+   * UI-7 / WF-E: pending UART RX bytes, keyed by port. Stored as chunks
    * (Uint8Array) with a per-port cursor pointing at the next byte to
-   * ship. We consume one byte per `run_slice` iteration (or per step /
-   * pending drain) so the SoC's RX FIFO never overflows from a bulk
-   * paste. `pendingUartRxSize` is the total buffered byte count per
-   * port used to enforce `UART_RX_QUEUE_MAX_BYTES`.
+   * ship. `pendingUartRxSize` is the total buffered byte count per port,
+   * used to enforce `UART_RX_QUEUE_MAX_BYTES`.
+   *
+   * UI-7 drained this one byte per `run_slice` iteration, which made the
+   * effective RX rate a function of the host's slice size (~4 ms/byte
+   * paced, seconds per byte unlimited). WF-E moves the pacing into the
+   * emulator, so this queue is now only a staging buffer for whatever
+   * exceeds the wire's own depth.
    */
   const pendingUartRx: Map<
     number,
@@ -128,45 +158,125 @@ export function createHandler(
   }
 
   /**
-   * UI-7: pop one pending RX byte for `port` (returns undefined when
-   * the queue is empty). Advances the head cursor, keeps
-   * `pendingUartRxSize` in sync, and drops fully drained chunks / map
-   * entries so the queue does not accumulate indefinitely.
+   * WF-E: view the next contiguous run of pending bytes for `port`,
+   * without consuming them (up to `max`). Contiguous because the queue
+   * stores the original command payloads verbatim — a view into the
+   * head chunk avoids copying on the common single-chunk path.
    */
-  function popPendingUartRxByte(port: number): number | undefined {
+  function peekPendingUartRx(port: number, max: number): Uint8Array | undefined {
     const q = pendingUartRx.get(port);
     if (!q || q.chunks.length === 0) return undefined;
     const first = q.chunks[0];
-    const byte = first[q.head++];
-    const remaining = (pendingUartRxSize.get(port) ?? 1) - 1;
-    if (q.head >= first.length) {
+    return first.subarray(q.head, Math.min(first.length, q.head + max));
+  }
+
+  /**
+   * WF-E: consume `n` bytes from the head of `port`'s queue, dropping
+   * fully drained chunks and map entries so the queue does not
+   * accumulate indefinitely.
+   */
+  function consumePendingUartRx(port: number, n: number) {
+    const q = pendingUartRx.get(port);
+    if (!q || n <= 0) return;
+    q.head += n;
+    const remaining = (pendingUartRxSize.get(port) ?? n) - n;
+    if (q.chunks.length > 0 && q.head >= q.chunks[0].length) {
       q.chunks.shift();
       q.head = 0;
     }
-    if (q.chunks.length === 0) {
+    if (q.chunks.length === 0 || remaining <= 0) {
       pendingUartRx.delete(port);
       pendingUartRxSize.delete(port);
     } else {
       pendingUartRxSize.set(port, remaining);
     }
-    return byte;
+  }
+
+  /** Discard every pending RX byte for `port`. */
+  function dropPendingUartRx(port: number) {
+    pendingUartRx.delete(port);
+    pendingUartRxSize.delete(port);
   }
 
   /**
-   * UI-7: attempt to drain one pending RX byte for every port with a
-   * non-empty queue. Called from the run loop (once per iteration) and
-   * the step handler so a paste of N bytes takes at least N ticks to
-   * settle. `Array.from(...)` freezes the port list before we mutate
-   * the map so we don't tickle the "delete during iteration" edge.
-   * No-op when the emulator has not been created yet (the caller
-   * `runIteration` also guards `!emu`).
+   * WF-E: parse the JSON summary `push_uart_rx_bytes` returns. A bridge
+   * that fails to produce a parseable summary is treated as "took
+   * nothing, permanently" so a malformed response can never spin the
+   * drain loop forever on the same bytes.
    */
-  function drainPendingUartRxOneByte() {
+  function parseUartRxSummary(raw: string, chunkLen: number): UartRxPushSummary {
+    try {
+      const parsed = JSON.parse(raw) as Partial<UartRxPushSummary>;
+      if (typeof parsed.accepted === "number") {
+        // Clamp before it reaches the queue cursor: an out-of-range count
+        // would desynchronise `head` from `pendingUartRxSize` and corrupt
+        // every later hand-over, which is far worse than the bad count.
+        const accepted = Math.min(Math.max(parsed.accepted, 0), chunkLen);
+        return {
+          accepted,
+          rejected: chunkLen - accepted,
+          reason: parsed.reason ?? null,
+          retryTick: parsed.retryTick ?? null,
+          retryable: parsed.retryable === true,
+        };
+      }
+    } catch {
+      // fall through
+    }
+    return {
+      accepted: 0,
+      rejected: chunkLen,
+      reason: "UART RX push returned an unreadable summary",
+      retryTick: null,
+      retryable: false,
+    };
+  }
+
+  /**
+   * WF-E: hand every port's pending bytes to the emulator's RX wire.
+   *
+   * Called once per run-loop iteration and per manual step, exactly
+   * where UI-7's one-byte drain used to sit — but the whole chunk goes
+   * over at once now, because the emulator paces the arrivals itself in
+   * virtual time. `batchSize` no longer sets the line rate.
+   *
+   * A refusal is either transient (the wire queue is full — keep the
+   * tail and re-offer it next pass) or permanent (the receiver is off,
+   * the baud generator is unprogrammed, the port does not exist). A
+   * permanent refusal drops the port's queue and warns: holding the
+   * bytes until the firmware happened to enable its UART would make
+   * their arrival tick depend on host timing, which is precisely what
+   * WF-E removes.
+   *
+   * Residual host coupling, stated honestly: within one wire-load the
+   * spacing is pure virtual time, but the *seam* between consecutive
+   * wire-loads of a >512 B paste still falls wherever the run loop
+   * happens to iterate. Raising the wire depth would shrink that seam
+   * at the cost of a longer virtual-time arrival tail that a paused
+   * emulator would hold indefinitely; 512 B (16 × the PL011 RX FIFO)
+   * is the chosen balance. Pastes at or below that size — every
+   * interactive one — are entirely host-independent.
+   *
+   * `Array.from(...)` freezes the port list before the map is mutated.
+   */
+  function drainPendingUartRx() {
     if (!emu || pendingUartRx.size === 0) return;
-    const ports = Array.from(pendingUartRx.keys());
-    for (const port of ports) {
-      const byte = popPendingUartRxByte(port);
-      if (byte !== undefined) emu.push_uart_rx(port, byte);
+    for (const port of Array.from(pendingUartRx.keys())) {
+      const chunk = peekPendingUartRx(port, UART_RX_WIRE_CHUNK_BYTES);
+      if (!chunk || chunk.length === 0) continue;
+      const summary = parseUartRxSummary(
+        emu.push_uart_rx_bytes(port, chunk),
+        chunk.length,
+      );
+      consumePendingUartRx(port, summary.accepted);
+      if (summary.rejected > 0 && !summary.retryable) {
+        const dropped = pendingUartRxSize.get(port) ?? 0;
+        dropPendingUartRx(port);
+        post({
+          type: "warning",
+          message: `push_uart_rx: port ${port} rejected ${dropped} B — ${summary.reason ?? "unknown reason"}`,
+        });
+      }
     }
   }
 
@@ -288,13 +398,12 @@ export function createHandler(
   function runIteration() {
     if (!emu || !running) return;
 
-    // UI-7: staged 1-byte-per-iteration RX delivery. Doing this before
-    // `run_slice` gives the SoC's UART peripheral one full slice to
-    // consume the byte, matching the "drain-as-you-go" pattern of
-    // real hardware. Wall-clock rate limiting is deliberately avoided
-    // (non-deterministic across tabs); the tick-based cadence is set
-    // by the caller's batch/slice size.
-    drainPendingUartRxOneByte();
+    // WF-E: offer the pending RX bytes before `run_slice`, so the slice
+    // we are about to execute is the one that clocks them in. The
+    // emulator spaces the arrivals one frame time apart at the
+    // firmware-programmed baud — the cadence is no longer a function of
+    // `batchSize` (UI-7's one-byte-per-iteration throttle made it one).
+    drainPendingUartRx();
 
     const wallBefore = performance.now();
     const tickAfter = emu.run_slice(batchSize);
@@ -523,10 +632,10 @@ export function createHandler(
           post({ type: "error", message: "emulator not initialized" });
           break;
         }
-        // UI-7: step also honours the 1-byte staged delivery so a paste
-        // buffered while the emulator was paused surfaces one byte per
-        // manual step.
-        drainPendingUartRxOneByte();
+        // WF-E: a paste buffered while the emulator was paused is put on
+        // the wire here; single-stepping then advances virtual time
+        // towards the arrival ticks the emulator assigned.
+        drainPendingUartRx();
         emu.step_one();
         emu.poll_rtt();
         drainUart();

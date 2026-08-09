@@ -5028,3 +5028,139 @@ fn single_core_exception_entry_succeeds() {
     assert_eq!(sys.core0.cpu.pc, handler);
     assert_eq!(sys.core0.cpu.sp(), sp_before - 32);
 }
+
+// --- WF-E: baud-rate paced UART RX ---
+
+/// Configure UART0 for 8N1 @ ~115200 baud on the 48 MHz clk_peri, enabled
+/// for receive. Same divisors the RP2040 SDK's `uart_init` computes.
+fn init_uart0_115200(sys: &mut Rp2040System) {
+    sys.periph.uart0.write(0x024, 26); // UARTIBRD
+    sys.periph.uart0.write(0x028, 3); // UARTFBRD
+    sys.periph.uart0.write(0x02C, 0b11 << 5); // UARTLCR_H: 8 data bits
+    sys.periph.uart0.write(0x030, 1 | (1 << 8) | (1 << 9)); // UARTEN|TXE|RXE
+}
+
+/// A paced byte is invisible to firmware until one full frame time has
+/// elapsed in virtual time, and `step_one` is what makes it appear.
+#[test]
+fn paced_uart_rx_becomes_visible_after_one_frame_time() {
+    let mut sys = Rp2040System::new();
+    load_instructions(&mut sys, 0x20000000, &[0xE7FE]); // B .
+    init_uart0_115200(&mut sys);
+
+    let accept = sys.push_uart_rx_paced(0, b'Z');
+    let due = match accept {
+        essiun_core::board::UartRxAccept::Accepted { due_tick } => due_tick.unwrap(),
+        other => panic!("byte should have been accepted, got {other:?}"),
+    };
+    // ~86.8 µs at 115200 baud, expressed in 125 MHz ticks.
+    assert_eq!(due, 10852);
+
+    // `step_one` commits at `current_tick` and then advances, so capture the
+    // tick each step ran at and find the one the byte appeared on.
+    let mut arrived_at = None;
+    while arrived_at.is_none() {
+        let tick = sys.current_tick.0;
+        assert!(tick <= due, "byte never arrived by its due tick");
+        sys.step_one();
+        if sys.periph.uart0.rx_available() {
+            arrived_at = Some(tick);
+        }
+    }
+    assert_not_halted(&sys, "paced_uart_rx_becomes_visible_after_one_frame_time");
+    assert_eq!(
+        arrived_at,
+        Some(due),
+        "byte must arrive exactly on the promised tick"
+    );
+    assert_eq!(sys.periph.uart0.read_dr() & 0xFF, b'Z' as u32);
+}
+
+/// A bulk paste is spread across the wire instead of filling the RX FIFO at
+/// once — which is the whole point of WF-E: firmware sees the same arrival
+/// cadence a real 115200-baud terminal would produce.
+#[test]
+fn paced_uart_rx_bulk_push_arrives_one_frame_apart() {
+    let mut sys = Rp2040System::new();
+    load_instructions(&mut sys, 0x20000000, &[0xE7FE]); // B .
+    init_uart0_115200(&mut sys);
+
+    for b in b"hi!" {
+        assert!(sys.push_uart_rx_paced(0, *b).is_accepted());
+    }
+    // At the enqueue tick nothing has arrived yet.
+    assert!(!sys.periph.uart0.rx_available());
+
+    let mut arrivals = Vec::new();
+    while arrivals.len() < 3 {
+        let tick = sys.current_tick.0;
+        assert!(tick < 100_000, "bytes never arrived");
+        sys.step_one();
+        while sys.periph.uart0.rx_available() {
+            let byte = (sys.periph.uart0.read_dr() & 0xFF) as u8;
+            arrivals.push((tick, byte));
+        }
+    }
+    assert_eq!(
+        arrivals.iter().map(|(_, b)| *b).collect::<Vec<_>>(),
+        b"hi!".to_vec()
+    );
+    // One frame time between consecutive arrivals (±1 tick of sub-tick phase).
+    for pair in arrivals.windows(2) {
+        let gap = pair[1].0 - pair[0].0;
+        assert!(
+            (10852..=10853).contains(&gap),
+            "unexpected inter-byte gap {gap}"
+        );
+    }
+}
+
+/// Injecting before the firmware has run `uart_init` is dropped with a
+/// reportable reason instead of silently vanishing.
+#[test]
+fn paced_uart_rx_reports_why_a_cold_boot_paste_is_dropped() {
+    use essiun_core::board::UartRxAccept;
+
+    let mut sys = Rp2040System::new();
+    // Nothing configured at all: the receiver is off.
+    assert_eq!(
+        sys.push_uart_rx_paced(0, b'A'),
+        UartRxAccept::ReceiverDisabled
+    );
+    // Enabled, but the baud generator is still at its reset value.
+    sys.periph.uart0.write(0x030, 1 | (1 << 9));
+    assert_eq!(
+        sys.push_uart_rx_paced(0, b'A'),
+        UartRxAccept::BaudUnconfigured
+    );
+    // A port this SoC does not have.
+    assert_eq!(sys.push_uart_rx_paced(7, b'A'), UartRxAccept::UnknownPort);
+    assert!(!sys.periph.uart0.rx_available());
+}
+
+/// The immediate `inject_rx` path is untouched by WF-E: fixtures that push a
+/// byte and read it on the next step keep working.
+#[test]
+fn immediate_uart_rx_injection_is_still_same_tick() {
+    let mut sys = Rp2040System::new();
+    init_uart0_115200(&mut sys);
+    sys.periph.uart0.inject_rx(b'Q');
+    assert!(sys.periph.uart0.rx_available());
+    assert_eq!(sys.periph.uart0.read_dr() & 0xFF, b'Q' as u32);
+}
+
+/// A fixture can pin the arrival cadence independently of what the firmware
+/// programs into UARTIBRD/UARTFBRD.
+#[test]
+fn paced_uart_rx_honours_the_baud_override() {
+    let mut sys = Rp2040System::new();
+    init_uart0_115200(&mut sys);
+    sys.set_uart_rx_baud_override(0, Some(9600));
+    let accept = sys.push_uart_rx_paced(0, b'A');
+    let due = match accept {
+        essiun_core::board::UartRxAccept::Accepted { due_tick } => due_tick.unwrap(),
+        other => panic!("byte should have been accepted, got {other:?}"),
+    };
+    // 10 bits at 9600 baud on a 125 MHz tick clock.
+    assert_eq!(due, 10 * 125_000_000 / 9600);
+}

@@ -2,6 +2,7 @@
 //!
 //! Owns CPU, flash, data bus, GPIO, and USART. Provides step_one() scheduler.
 
+use essiun_core::board::UartRxAccept;
 use essiun_core::time::Tick;
 
 use crate::adc::AvrAdc;
@@ -17,7 +18,7 @@ use crate::interrupt;
 use crate::spi::AvrSpi;
 use crate::timer::{Timer8, Timer16, TimerBase, TimerIrq};
 use crate::twi::{AvrTwi, EmptyBus, TwiBusModel};
-use crate::usart::AvrUsart;
+use crate::usart::{AvrUsart, RxEnqueue};
 use crate::watchdog::AvrWatchdog;
 
 /// Flash size for ATmega328P (32KB = 16K words).
@@ -446,8 +447,21 @@ impl Atmega328pSystem {
 
     /// Inject a received byte that arrives after one full frame time at the
     /// configured baud rate (advanced in virtual time by `step_one`).
-    pub fn push_uart_rx_timed(&mut self, byte: u8) {
-        self.usart0.inject_rx_after_frame(byte);
+    ///
+    /// This is the paced host path (WF-E): a bulk paste is delivered at the
+    /// emulated line rate instead of landing in the 2-deep RX buffer all at
+    /// once (which would drop all but the first two bytes).
+    pub fn push_uart_rx_timed(&mut self, byte: u8) -> UartRxAccept {
+        match self.usart0.inject_rx_after_frame(byte) {
+            RxEnqueue::Accepted => UartRxAccept::Accepted { due_tick: None },
+            RxEnqueue::ReceiverDisabled => UartRxAccept::ReceiverDisabled,
+            // The AVR wire model counts down per frame rather than tracking
+            // absolute due ticks, so the earliest free slot is one frame
+            // after the head — approximate it as "now + one frame".
+            RxEnqueue::QueueFull => UartRxAccept::QueueFull {
+                retry_tick: self.current_tick.0 + self.usart0.frame_cycles(),
+            },
+        }
     }
 
     /// Sync GPIO/USART state into the bus I/O register space before execution.

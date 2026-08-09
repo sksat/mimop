@@ -25,7 +25,24 @@ interface MockBridge {
   debug_summary: ReturnType<typeof vi.fn>;
   snapshot_all_json: ReturnType<typeof vi.fn>;
   gpio_snapshot_json: ReturnType<typeof vi.fn>;
-  push_uart_rx: ReturnType<typeof vi.fn>;
+  push_uart_rx_bytes: ReturnType<typeof vi.fn>;
+}
+
+/** Build the JSON summary shape `push_uart_rx_bytes` returns. */
+function rxSummary(fields: {
+  accepted: number;
+  rejected?: number;
+  reason?: string | null;
+  retryTick?: number | null;
+  retryable?: boolean;
+}): string {
+  return JSON.stringify({
+    accepted: fields.accepted,
+    rejected: fields.rejected ?? 0,
+    reason: fields.reason ?? null,
+    retryTick: fields.retryTick ?? null,
+    retryable: fields.retryable ?? false,
+  });
 }
 
 function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
@@ -56,7 +73,10 @@ function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
     gpio_snapshot_json: vi.fn(
       () => '{"outputEnableLo":0,"outputLo":0,"pinCount":30}',
     ),
-    push_uart_rx: vi.fn(),
+    // Default: a configured, idle UART that takes everything offered.
+    push_uart_rx_bytes: vi.fn((_port: number, data: Uint8Array) =>
+      rxSummary({ accepted: data.length }),
+    ),
     ...overrides,
   };
 }
@@ -724,7 +744,7 @@ describe("emulator worker message handler", () => {
       });
       const warnings = posted.filter((e) => e.type === "warning");
       expect(warnings.length).toBeGreaterThanOrEqual(3);
-      expect(mockBridge.push_uart_rx).not.toHaveBeenCalled();
+      expect(mockBridge.push_uart_rx_bytes).not.toHaveBeenCalled();
     });
 
     it("empty payload is a no-op (no warning, no push)", () => {
@@ -733,21 +753,21 @@ describe("emulator worker message handler", () => {
       posted.length = 0;
       handler({ type: "push_uart_rx", port: 0, data: new Uint8Array() });
       expect(posted.filter((e) => e.type === "warning")).toHaveLength(0);
-      expect(mockBridge.push_uart_rx).not.toHaveBeenCalled();
+      expect(mockBridge.push_uart_rx_bytes).not.toHaveBeenCalled();
     });
 
-    it("delivers one byte per run_slice iteration (no bulk injection)", () => {
-      // UI-7 core anti-overflow guarantee: pushing N bytes must not
-      // funnel N calls into a single run_slice — the SoC's RX FIFO
-      // (PL011: 32, AVR: 2) would drop the tail. Instead the worker
-      // pops 1 byte per iteration and gives run_slice one slice to
-      // drain it before the next byte lands.
+    it("WF-E: hands the whole payload over in one call, in order", () => {
+      // UI-7 shipped one byte per run_slice iteration, which made the
+      // effective line rate a function of `batchSize` (~4 ms/byte paced,
+      // seconds per byte unlimited). WF-E moves the pacing inside the
+      // emulator, so the worker's job is now just to hand the bytes over
+      // — the whole paste crosses the boundary in a single call and the
+      // wire spaces the arrivals in virtual time.
       vi.useFakeTimers();
-      // Increasing-tick mock: each run_slice call advances virtual
-      // time by 500_000 ticks. A constant return would leave
+      // Increasing-tick mock: each run_slice call advances virtual time
+      // by 500_000 ticks. A constant return would leave
       // `ticksExecuted = tickAfter - lastIterationTick = 0` from
-      // iteration 2 onward and trip the worker's no-progress guard,
-      // masking the cadence we actually want to pin.
+      // iteration 2 onward and trip the worker's no-progress guard.
       let virtualTick = 0;
       mockBridge.run_slice.mockImplementation(() => {
         virtualTick += 500_000;
@@ -756,38 +776,140 @@ describe("emulator worker message handler", () => {
       const handler = createTestHandler();
       handler({ type: "init", board: "pico" });
       handler({ type: "load_elf", data: new Uint8Array([1]) });
-      // Push 100 bytes as a single command.
       const payload = new Uint8Array(100);
       for (let i = 0; i < 100; i++) payload[i] = i;
       handler({ type: "push_uart_rx", port: 0, data: payload });
 
-      // Use paced mode so iteration scheduling goes through setTimeout
+      // Paced mode so iteration scheduling goes through setTimeout
       // (deterministic under fake timers).
       handler({ type: "set_speed", target: 1.0 });
       handler({ type: "run" });
-      // The first iteration ran synchronously and popped exactly one
-      // byte. Advance 20 scheduled iterations → 20 more single-byte
-      // pushes.
       for (let i = 0; i < 20; i++) {
         vi.runOnlyPendingTimers();
       }
 
-      // Assertions:
-      // - Every call is a single-byte push targeting port 0.
-      // - Exactly 21 pushes (initial iteration + 20 scheduled ones),
-      //   NOT 100 (a bulk injection would have flushed the whole
-      //   payload in the first iteration and overrun the FIFO).
-      // - The bytes drained are the first 21 of the payload, in order.
-      const calls = mockBridge.push_uart_rx.mock.calls;
-      for (const [port, byte] of calls) {
-        expect(port).toBe(0);
-        expect(typeof byte).toBe("number");
-      }
-      expect(calls.length).toBe(21);
-      const bytes = calls.map((c) => c[1] as number);
-      const expected = Array.from(payload.slice(0, 21));
-      expect(bytes).toEqual(expected);
+      // Exactly one push — the first iteration emptied the queue, and
+      // the 20 iterations after it had nothing left to offer.
+      const calls = mockBridge.push_uart_rx_bytes.mock.calls;
+      expect(calls.length).toBe(1);
+      const [port, data] = calls[0] as [number, Uint8Array];
+      expect(port).toBe(0);
+      expect(Array.from(data)).toEqual(Array.from(payload));
       vi.useRealTimers();
+    });
+
+    it("WF-E: caps a single hand-over at the wire depth and re-offers the tail", () => {
+      // The emulator's wire queue is 512 deep; a longer paste is handed
+      // over a wire-load at a time as earlier bytes clock in. The tail
+      // must be re-offered from exactly where the previous pass stopped
+      // — no gaps, no repeats.
+      vi.useFakeTimers();
+      let virtualTick = 0;
+      mockBridge.run_slice.mockImplementation(() => {
+        virtualTick += 500_000;
+        return virtualTick;
+      });
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      handler({ type: "load_elf", data: new Uint8Array([1]) });
+      const payload = new Uint8Array(1200);
+      for (let i = 0; i < payload.length; i++) payload[i] = i & 0xff;
+      handler({ type: "push_uart_rx", port: 0, data: payload });
+      handler({ type: "set_speed", target: 1.0 });
+      handler({ type: "run" });
+      for (let i = 0; i < 5; i++) vi.runOnlyPendingTimers();
+
+      const calls = mockBridge.push_uart_rx_bytes.mock.calls as [
+        number,
+        Uint8Array,
+      ][];
+      expect(calls.map((c) => c[1].length)).toEqual([512, 512, 176]);
+      const seen = calls.flatMap((c) => Array.from(c[1]));
+      expect(seen).toEqual(Array.from(payload));
+      vi.useRealTimers();
+    });
+
+    it("WF-E: a full wire keeps the tail and re-offers it on the next pass", () => {
+      // `retryable` marks the one transient rejection. The refused tail
+      // stays queued and is offered again, so a paste larger than the
+      // wire is delivered as the emulator drains it.
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      mockBridge.push_uart_rx_bytes.mockImplementationOnce(
+        (_port: number, data: Uint8Array) =>
+          rxSummary({
+            accepted: 2,
+            rejected: data.length - 2,
+            reason: "UART RX wire queue full",
+            retryTick: 4242,
+            retryable: true,
+          }),
+      );
+      handler({
+        type: "push_uart_rx",
+        port: 0,
+        data: new Uint8Array([1, 2, 3, 4, 5]),
+      });
+      posted.length = 0;
+      handler({ type: "step" });
+      // Transient rejection must NOT warn — nothing was lost.
+      expect(posted.filter((e) => e.type === "warning")).toHaveLength(0);
+      handler({ type: "step" });
+      const calls = mockBridge.push_uart_rx_bytes.mock.calls as [
+        number,
+        Uint8Array,
+      ][];
+      expect(Array.from(calls[0][1])).toEqual([1, 2, 3, 4, 5]);
+      expect(Array.from(calls[1][1])).toEqual([3, 4, 5]);
+    });
+
+    it("WF-E: a cold-boot paste is dropped with a diagnostic, not held", () => {
+      // The receiver is off until the firmware runs `uart_init`. Holding
+      // the bytes until it does would make their arrival tick depend on
+      // host timing — exactly the wall-clock coupling WF-E removes — so
+      // they are dropped, but never silently.
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      mockBridge.push_uart_rx_bytes.mockImplementation(
+        (_port: number, data: Uint8Array) =>
+          rxSummary({
+            accepted: 0,
+            rejected: data.length,
+            reason: "UART receiver disabled (firmware has not enabled UARTEN/RXE)",
+          }),
+      );
+      handler({
+        type: "push_uart_rx",
+        port: 0,
+        data: new Uint8Array([1, 2, 3]),
+      });
+      posted.length = 0;
+      handler({ type: "step" });
+      const warnings = posted.filter((e) => e.type === "warning");
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toMatchObject({
+        message: expect.stringContaining("receiver disabled"),
+      });
+      // Dropped for good: a later step must not re-offer them.
+      mockBridge.push_uart_rx_bytes.mockClear();
+      handler({ type: "step" });
+      expect(mockBridge.push_uart_rx_bytes).not.toHaveBeenCalled();
+    });
+
+    it("WF-E: an unreadable summary drops the queue instead of spinning", () => {
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      mockBridge.push_uart_rx_bytes.mockImplementation(() => "not json");
+      handler({
+        type: "push_uart_rx",
+        port: 0,
+        data: new Uint8Array([1, 2, 3]),
+      });
+      handler({ type: "step" });
+      expect(posted.filter((e) => e.type === "warning")).toHaveLength(1);
+      mockBridge.push_uart_rx_bytes.mockClear();
+      handler({ type: "step" });
+      expect(mockBridge.push_uart_rx_bytes).not.toHaveBeenCalled();
     });
 
     it("warns and truncates when queue exceeds cap", () => {
@@ -835,13 +957,13 @@ describe("emulator worker message handler", () => {
       });
       // Load new firmware BEFORE any run/step drains the queue.
       handler({ type: "load_elf", data: new Uint8Array([1]) });
-      mockBridge.push_uart_rx.mockClear();
+      mockBridge.push_uart_rx_bytes.mockClear();
       handler({ type: "set_speed", target: 1.0 });
       handler({ type: "run" });
       // Drive several iterations; if the queue wasn't cleared, we would
-      // see push_uart_rx calls with 0xaa/0xbb/0xcc.
+      // see a push with 0xaa/0xbb/0xcc.
       for (let i = 0; i < 10; i++) vi.runOnlyPendingTimers();
-      expect(mockBridge.push_uart_rx).not.toHaveBeenCalled();
+      expect(mockBridge.push_uart_rx_bytes).not.toHaveBeenCalled();
       vi.useRealTimers();
     });
 
@@ -867,14 +989,14 @@ describe("emulator worker message handler", () => {
       // Sanity: load_elf error was posted.
       const errors = posted.filter((e) => e.type === "error");
       expect(errors.length).toBeGreaterThanOrEqual(1);
-      mockBridge.push_uart_rx.mockClear();
+      mockBridge.push_uart_rx_bytes.mockClear();
       // Step must NOT drain any byte — the queue was pre-cleared
       // before load_elf ran, so nothing survives the failed load.
       handler({ type: "step" });
-      expect(mockBridge.push_uart_rx).not.toHaveBeenCalled();
+      expect(mockBridge.push_uart_rx_bytes).not.toHaveBeenCalled();
     });
 
-    it("step drains one pending byte per manual step", () => {
+    it("step puts the buffered paste on the wire, once", () => {
       const handler = createTestHandler();
       handler({ type: "init", board: "pico" });
       handler({
@@ -882,13 +1004,18 @@ describe("emulator worker message handler", () => {
         port: 0,
         data: new Uint8Array([0x41, 0x42, 0x43]),
       });
-      mockBridge.push_uart_rx.mockClear();
+      mockBridge.push_uart_rx_bytes.mockClear();
       handler({ type: "step" });
-      expect(mockBridge.push_uart_rx).toHaveBeenCalledTimes(1);
-      expect(mockBridge.push_uart_rx.mock.calls[0]).toEqual([0, 0x41]);
+      expect(mockBridge.push_uart_rx_bytes).toHaveBeenCalledTimes(1);
+      const [port, data] = mockBridge.push_uart_rx_bytes.mock.calls[0] as [
+        number,
+        Uint8Array,
+      ];
+      expect(port).toBe(0);
+      expect(Array.from(data)).toEqual([0x41, 0x42, 0x43]);
+      // Queue is empty now; further steps have nothing to hand over.
       handler({ type: "step" });
-      expect(mockBridge.push_uart_rx).toHaveBeenCalledTimes(2);
-      expect(mockBridge.push_uart_rx.mock.calls[1]).toEqual([0, 0x42]);
+      expect(mockBridge.push_uart_rx_bytes).toHaveBeenCalledTimes(1);
     });
 
     it("delivers to distinct ports independently", () => {
@@ -904,10 +1031,12 @@ describe("emulator worker message handler", () => {
         port: 1,
         data: new Uint8Array([0x31]),
       });
-      mockBridge.push_uart_rx.mockClear();
+      mockBridge.push_uart_rx_bytes.mockClear();
       handler({ type: "step" });
-      // One byte from each port drained on the single step's drain pass.
-      const ports = mockBridge.push_uart_rx.mock.calls.map((c) => c[0]).sort();
+      // Each port's queue is handed over on the single step's drain pass.
+      const ports = mockBridge.push_uart_rx_bytes.mock.calls
+        .map((c) => c[0])
+        .sort();
       expect(ports).toEqual([0, 1]);
     });
   });

@@ -45,7 +45,11 @@ pub const TIMER_SIZE: u32 = 0x4000;
 /// RP2350 system clock used by the virtual-time → microsecond conversion.
 /// 150 MHz on Pico 2 (RP2350 datasheet §8.1). The microsecond counter still
 /// ticks at 1 MHz; we just need the integer divisor to be exact.
-const SYS_CLK_HZ: u64 = 150_000_000;
+/// RP2350 default system clock (datasheet §8.1: 150 MHz after `clocks_init`).
+///
+/// Also the unit of `Tick`, so peripherals converting wire time to ticks
+/// (e.g. the PL011 paced RX path) share it.
+pub const SYS_CLK_HZ: u64 = 150_000_000;
 const TICKS_PER_US: u64 = SYS_CLK_HZ / 1_000_000;
 
 // Register offsets (per RP2350 pico-sdk hardware_regs/timer.h).

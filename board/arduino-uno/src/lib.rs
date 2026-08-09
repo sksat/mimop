@@ -5,7 +5,9 @@
 //! 16 MHz clock, and Arduino pin mapping.
 
 use essiun_atmega328p::system::Atmega328pSystem;
-use essiun_core::board::{BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult};
+use essiun_core::board::{
+    BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
+};
 use essiun_core::time::Tick;
 
 /// Arduino UNO D13 LED pin: PB5 = linear pin 5.
@@ -177,6 +179,14 @@ impl BoardControl for ArduinoUnoSystem {
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
         if index == 0 {
             self.system.push_uart_rx(byte);
+        }
+    }
+
+    fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
+        if index == 0 {
+            self.system.push_uart_rx_timed(byte)
+        } else {
+            UartRxAccept::UnknownPort
         }
     }
 }

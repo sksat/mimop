@@ -505,6 +505,27 @@ pub enum LedStates {
 }
 ```
 
+#### BoardControl: UART RX の入力経路 (即時 / ボーレート整合)
+
+`BoardControl` は観測ではなく**入力注入**の API であり、UART RX には性格の異なる 2 経路を持つ。
+
+| メソッド | 到達タイミング | 用途 |
+|---|---|---|
+| `push_uart_rx(index, byte)` | 即時 (次の read で見える) | フィクスチャ、ユニットテスト、リプレイ |
+| `push_uart_rx_paced(index, byte)` | ファームウェアが設定したボーレートで 1 フレーム時間後 | Web worker、CLI ターミナルなど対話的ホスト |
+
+対話的ホストが即時経路を使うと、貼り付けた N バイトが同一 tick で RX FIFO に殺到し、FIFO 深度 (PL011: 32、AVR: 2) を超えた分が落ちる。かといってホスト側で流量を絞ると、到達時刻がホストの実行スライス幅に依存してしまい、決定性が壊れる。そこでペーシングはエミュレータ内部に置く。
+
+- バイトは「仮想的な信号線上」を表す per-peripheral のキュー (`rx_pending`) に積まれ、絶対 tick で表した到着時刻を持つ。
+- フレーム時間は**エンキュー時点**のボーレートレジスタから計算して凍結する。既に線上にあるバイトを、後からファームウェアがボーレートを変更しても再計時しない (物理的にも正しく、決定性の要件でもある)。
+  - PL011: `bit_time = 16 * IBRD + FBRD/4` [clk_peri cycle]、`frame_bits = start + data(LCR_H.WLEN) + parity(PEN) + stop(STP2)`。`clk_peri` は RP2040/RP2350 とも既定 48MHz。sys_clk との非整数比 (125/48, 150/48) は per-queue の位相アキュムレータで吸収し、長時間のドリフトをゼロにする。
+  - ATmega328P USART: 既存の `PendingRx { frame, cycles_left }` 方式をそのまま使う。
+- 受信器が無効 (PL011 `UARTEN`/`RXE` clear、AVR `RXEN0` clear) の場合、線上のバイトは破棄する。実機で信号線がアイドルに戻るのと同じ挙動。
+- ボーレート未設定 (IBRD=FBRD=0) は「まだ設定されていない」として破棄する。既定値を捏造するとファームウェアが誤読する。
+- ホストが線の深度を超えて押し込んだ場合は、受理数と再試行可能な tick を返し、残りをホスト側キューに留める。
+
+これはグローバルスケジューラのサブシステムとしてではなく、ペリフェラル自身が持つローカルスケジューリング (§4) として実装する。`Rp2040System::step_one` / `Rp2350System::step_one` は CPU ホットパスの仮想呼び出しを避けるため順序固定のディスパッチを手書きしており、UART をそこに `Box<dyn Subsystem>` として足すとその形が崩れるためである。代わりに DMA/Timer と同じ `next_rx_due(now)` 形のアクセサを持たせ、`rx_pending` が空なら 1 回の空判定で抜ける。
+
 #### 責務境界
 
 | 層 | 責務 | 例 |
@@ -514,6 +535,7 @@ pub enum LedStates {
 | ボードクレート | ボード固有の配線・LED マッピング | `ArduinoUnoSystem::led_states()` → PB5 を参照 |
 | circuit/ | 外部回路モデル (MCU ピン番号ベース) | `GpioConnectionTable::compile(gpio_count: 23)` |
 | CLI / WASM bridge | ユーザーインターフェース | BoardSystem trait 経由でアクセス |
+| peripheral-ip/ | ベンダ非依存の IP モデル | `pl011::Uart` (RP2040/RP2350 共通)、RX ペーシングもここに 1 箇所 |
 
 ### 10.4 ピン番号の扱い
 

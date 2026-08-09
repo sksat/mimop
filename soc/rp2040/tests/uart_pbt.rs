@@ -159,11 +159,18 @@ proptest! {
         for &b in &extra_bytes {
             uart.inject_rx(b);
         }
+        // WF-E: dropping a byte on a full FIFO raises the overrun error
+        // (UARTRSR.OE / UARTRIS.OEIS), which UARTDR reports in bit 11.
+        prop_assert!(uart.read(0x004) & (1 << 3) != 0, "OE should be set by the overrun");
 
         // Read all — should get original 32
         for i in 0..32u8 {
             prop_assert_eq!(uart.read_dr() as u8, i);
         }
-        prop_assert_eq!(uart.read_dr(), 0, "RX should be empty after 32 reads");
+        prop_assert_eq!(
+            uart.read_dr() & 0xFF,
+            0,
+            "RX should be empty after 32 reads"
+        );
     }
 }

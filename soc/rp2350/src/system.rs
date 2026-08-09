@@ -10,6 +10,7 @@
 //! LED-blink / UART firmware. NVIC, DMA, PIO and the RISC-V core arrive
 //! in later R-steps; TIMER IRQ wiring lands in R-2-B alongside NVIC.
 
+use essiun_core::board::UartRxAccept;
 use essiun_core::bus::{BusAccessor, BusError};
 use essiun_core::profile::ProfileCounters;
 use essiun_core::rtt_poller::RttMemory;
@@ -20,6 +21,7 @@ use essiun_rp_common::elf::{ElfError, ElfLoadResult};
 use essiun_rp_common::gpio::GpioState;
 use essiun_rp_common::io_bank::{FUNCSEL_PIO0, FUNCSEL_PIO1, FUNCSEL_PIO2, FUNCSEL_SIO, IoBank0};
 use essiun_rp_common::pio::{RP2350_PIO_MAP, block::PioBlock};
+use essiun_rp_common::uart::rx_enqueue_to_accept as uart_enqueue_to_accept;
 use essiun_rp_common::write_kind::WriteKind;
 
 use crate::cpu::execute::execute_one;
@@ -265,8 +267,8 @@ impl Rp2350System {
             bus: SimpleBus::with_map(&RP2350_MEMORY_MAP),
             sio: Sio::new(),
             io_bank0: IoBank0::new(IO_BANK0_BASE, GPIO_COUNT),
-            uart0: Uart::new(),
-            uart1: Uart::new(),
+            uart0: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ),
+            uart1: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ),
             timer0: Timer::new(),
             timer1: Timer::new(),
             dma: DmaControllerN::new(),
@@ -307,6 +309,31 @@ impl Rp2350System {
 
     pub fn current_tick(&self) -> Tick {
         self.current_tick
+    }
+
+    /// Queue a byte on UART `index`'s RX wire, paced at the firmware-
+    /// programmed baud rate (WF-E). See [`BoardControl::push_uart_rx_paced`].
+    ///
+    /// [`BoardControl::push_uart_rx_paced`]: essiun_core::board::BoardControl::push_uart_rx_paced
+    pub fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
+        let now = self.current_tick.0;
+        let uart = match index {
+            0 => &mut self.uart0,
+            1 => &mut self.uart1,
+            _ => return UartRxAccept::UnknownPort,
+        };
+        uart_enqueue_to_accept(uart.enqueue_rx_paced(byte, now))
+    }
+
+    /// Pin UART `index`'s paced RX arrival rate to `baud`, ignoring the
+    /// firmware-programmed divisors (`None` restores register-derived
+    /// pacing). Intended for fixtures and replay.
+    pub fn set_uart_rx_baud_override(&mut self, index: u8, baud: Option<u32>) {
+        match index {
+            0 => self.uart0.set_rx_baud_override(baud),
+            1 => self.uart1.set_rx_baud_override(baud),
+            _ => {}
+        }
     }
 
     pub fn is_halted(&self) -> bool {
@@ -496,6 +523,19 @@ impl Rp2350System {
         if self.timer1.has_armed_alarms() {
             self.timer1.step(self.current_tick);
         }
+
+        // UART RX wire (WF-E): host-injected bytes become visible in the RX
+        // FIFO only once a full frame time at the programmed baud rate has
+        // elapsed. `has_pending_rx()` is a single emptiness check, so an
+        // idle UART stays free on the hot path. Placed right after the
+        // timers, matching the RP2040 sibling's ordering.
+        if self.uart0.has_pending_rx() {
+            self.uart0.commit_due_rx(self.current_tick.0);
+        }
+        if self.uart1.has_pending_rx() {
+            self.uart1.commit_due_rx(self.current_tick.0);
+        }
+
         self.settle_timer_irqs();
         self.settle_sio_fifo_irqs();
         // DMA IRQ settle runs alongside the other peripheral IRQ samplers
@@ -5523,5 +5563,75 @@ mod tests {
             sys.profile.cpu_steps, n,
             "core1 WFE-sleeping ⇒ only core0 contributes to cpu_steps"
         );
+    }
+
+    // --- WF-E: baud-rate paced UART RX ---
+
+    /// Configure UART0 for 8N1 @ ~115200 baud on the 48 MHz clk_peri.
+    /// The divisors are identical to RP2040's — only the tick clock differs
+    /// (150 MHz here), which is exactly what the pacing maths must absorb.
+    fn init_uart0_115200(sys: &mut Rp2350System) {
+        sys.uart0.write(0x024, 26); // UARTIBRD
+        sys.uart0.write(0x028, 3); // UARTFBRD
+        sys.uart0.write(0x02C, 0b11 << 5); // UARTLCR_H: 8 data bits
+        sys.uart0.write(0x030, 1 | (1 << 8) | (1 << 9)); // UARTEN|TXE|RXE
+    }
+
+    #[test]
+    fn paced_uart_rx_becomes_visible_after_one_frame_time() {
+        let mut sys = Rp2350System::new();
+        install_idle_b_dot_loop(&mut sys);
+        init_uart0_115200(&mut sys);
+
+        let due = match sys.push_uart_rx_paced(0, b'Z') {
+            UartRxAccept::Accepted { due_tick } => due_tick.unwrap(),
+            other => panic!("byte should have been accepted, got {other:?}"),
+        };
+        // Same 86.8 µs of wire time as RP2040, in 150 MHz ticks.
+        assert_eq!(due, 13023);
+
+        // RP2350's `step_one` advances the tick *before* dispatching
+        // peripherals, so the commit happens on the step that lands on `due`.
+        let mut arrived_at = None;
+        while arrived_at.is_none() {
+            let tick = sys.current_tick.0;
+            assert!(tick <= due, "byte never arrived by its due tick");
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+            if sys.uart0.rx_available() {
+                arrived_at = Some(sys.current_tick.0);
+            }
+        }
+        assert_eq!(arrived_at, Some(due));
+        assert_eq!(sys.uart0.read_dr() & 0xFF, b'Z' as u32);
+    }
+
+    #[test]
+    fn paced_uart_rx_reports_why_a_cold_boot_paste_is_dropped() {
+        let mut sys = Rp2350System::new();
+        assert_eq!(
+            sys.push_uart_rx_paced(0, b'A'),
+            UartRxAccept::ReceiverDisabled
+        );
+        sys.uart0.write(0x030, 1 | (1 << 9));
+        assert_eq!(
+            sys.push_uart_rx_paced(0, b'A'),
+            UartRxAccept::BaudUnconfigured
+        );
+        assert_eq!(sys.push_uart_rx_paced(9, b'A'), UartRxAccept::UnknownPort);
+        assert!(!sys.uart0.rx_available());
+    }
+
+    #[test]
+    fn uart1_paced_rx_is_independent_of_uart0() {
+        let mut sys = Rp2350System::new();
+        init_uart0_115200(&mut sys);
+        sys.uart1.write(0x024, 26);
+        sys.uart1.write(0x028, 3);
+        sys.uart1.write(0x02C, 0b11 << 5);
+        sys.uart1.write(0x030, 1 | (1 << 9));
+
+        assert!(sys.push_uart_rx_paced(1, b'B').is_accepted());
+        assert!(!sys.uart0.has_pending_rx(), "UART0 wire must stay idle");
+        assert!(sys.uart1.has_pending_rx());
     }
 }

@@ -531,4 +531,12 @@ impl essiun_core::board::BoardControl for PicoSystem {
             _ => {}
         }
     }
+
+    fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> essiun_core::board::UartRxAccept {
+        self.system.push_uart_rx_paced(index, byte)
+    }
+
+    fn set_uart_rx_baud_override(&mut self, index: u8, baud: Option<u32>) {
+        self.system.set_uart_rx_baud_override(index, baud);
+    }
 }

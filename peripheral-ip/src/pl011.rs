@@ -9,6 +9,7 @@
 //!
 //! Implemented registers:
 //! - UARTDR (0x000): Data register (TX write / RX read)
+//! - UARTRSR/UARTECR (0x004): Receive status / error clear (OE)
 //! - UARTFR (0x018): Flag register (TXFE, RXFF, TXFF, RXFE, BUSY)
 //! - UARTIBRD (0x024): Integer baud rate divisor
 //! - UARTFBRD (0x028): Fractional baud rate divisor
@@ -18,11 +19,44 @@
 //! - UARTRIS (0x03C): Raw interrupt status
 //! - UARTMIS (0x040): Masked interrupt status
 //! - UARTICR (0x044): Interrupt clear
+//!
+//! # Baud-rate paced receive (WF-E)
+//!
+//! Besides the immediate [`Uart::inject_rx`] test/replay path, the model
+//! offers a *paced* receive path ([`Uart::enqueue_rx_paced`]) that places
+//! bytes "on the wire" and delivers them into the RX FIFO one frame time
+//! apart, derived from the firmware-programmed baud divisors. All pacing
+//! state is expressed in virtual ticks — no wall clock is involved, so a
+//! replay of the same (tick, byte) push sequence produces a byte-identical
+//! commit trace regardless of how the host partitions execution slices.
 use std::collections::VecDeque;
 
 use crate::{DreqSource, InterruptSource, MmioRegisterBlock};
 
-#[derive(Debug, Clone, Default)]
+/// PL011 baud reference clock (`clk_peri`) in Hz.
+///
+/// RP2040 and RP2350 both leave `clk_peri` on the 48 MHz USB PLL branch
+/// after reset, and neither the clocks block nor RESUS is modelled yet.
+///
+/// TODO(phase clocks): derive this from the CLOCKS block once `clk_peri`
+/// selection/dividers are emulated, instead of hard-coding the reset value.
+pub const UART_REF_CLK_HZ: u64 = 48_000_000;
+
+/// Default system clock used for wire-time → tick conversion.
+///
+/// Matches the RP2040 default (125 MHz). SoCs running at another frequency
+/// (RP2350: 150 MHz) construct via [`Uart::with_sys_clk_hz`].
+pub const DEFAULT_SYS_CLK_HZ: u64 = 125_000_000;
+
+/// Maximum number of bytes that may be in flight on the virtual RX wire.
+///
+/// 512 = 16 × the 32-entry PL011 RX FIFO. Deep enough that an interactive
+/// paste is never chopped up by the emulator, shallow enough that a runaway
+/// producer cannot build a multi-second virtual-time arrival tail (which a
+/// *paused* emulator would hold indefinitely).
+pub const RX_PENDING_CAP: usize = 512;
+
+#[derive(Debug, Clone)]
 pub struct Uart {
     /// TX FIFO
     tx_fifo: VecDeque<u8>,
@@ -40,6 +74,66 @@ pub struct Uart {
     imsc: u32,
     /// Raw interrupt status
     ris: u32,
+    /// Receive status register (sticky FE/PE/BE/OE). Only OE is modelled.
+    rsr: u32,
+    /// System clock in Hz — the unit of the `Tick` values handed to
+    /// [`Uart::enqueue_rx_paced`] / [`Uart::commit_due_rx`].
+    sys_clk_hz: u64,
+    /// Bytes on the virtual RX wire, ordered by absolute commit tick.
+    rx_pending: VecDeque<PendingRx>,
+    /// Sub-tick remainder carried between consecutive paced enqueues so a
+    /// long back-to-back burst accumulates zero rounding drift.
+    rx_frame_phase_acc: u64,
+    /// Test/replay override: pace RX at this baud instead of the
+    /// firmware-programmed divisors. `None` (default) = use the registers.
+    rx_baud_override: Option<u32>,
+}
+
+/// A byte in flight on the RX wire, committed to the RX FIFO at `due`.
+///
+/// `due` is an absolute virtual tick frozen at enqueue time: the frame is
+/// already on the wire, so a later reprogramming of UARTIBRD/UARTFBRD must
+/// not retime it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PendingRx {
+    byte: u8,
+    due: u64,
+}
+
+/// Outcome of [`Uart::enqueue_rx_paced`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RxEnqueue {
+    /// Byte accepted; it lands in the RX FIFO at tick `due`.
+    Accepted { due: u64 },
+    /// UARTEN or CR.RXE is clear — the receiver is off, so the byte is
+    /// dropped exactly as it would be on real hardware.
+    ReceiverDisabled,
+    /// IBRD = FBRD = 0: the baud generator is not programmed (PL011 spec
+    /// leaves the divisor undefined). Dropped rather than guessing a baud.
+    BaudUnconfigured,
+    /// The wire queue is at [`RX_PENDING_CAP`]; `retry_tick` is the tick at
+    /// which the oldest in-flight byte frees a slot.
+    QueueFull { retry_tick: u64 },
+}
+
+impl Default for Uart {
+    fn default() -> Self {
+        Self {
+            tx_fifo: VecDeque::new(),
+            rx_fifo: VecDeque::new(),
+            cr: 0,
+            lcr_h: 0,
+            ibrd: 0,
+            fbrd: 0,
+            imsc: 0,
+            ris: 0,
+            rsr: 0,
+            sys_clk_hz: DEFAULT_SYS_CLK_HZ,
+            rx_pending: VecDeque::new(),
+            rx_frame_phase_acc: 0,
+            rx_baud_override: None,
+        }
+    }
 }
 
 // Flag register bits
@@ -51,6 +145,16 @@ const FR_RXFE: u32 = 1 << 4; // RX FIFO empty
 // Interrupt bits
 const INT_TX: u32 = 1 << 5; // TX interrupt
 const INT_RX: u32 = 1 << 4; // RX interrupt
+const INT_OE: u32 = 1 << 10; // Overrun error interrupt (OEIS/OEIM/OEIC)
+
+// UARTRSR bits (also mirrored into UARTDR[11:8] on read)
+const RSR_OE: u32 = 1 << 3; // Overrun error
+const DR_OE: u32 = 1 << 11; // Overrun error, as reported in UARTDR
+
+// UARTLCR_H bits
+const LCR_H_PEN: u32 = 1 << 1; // Parity enable
+const LCR_H_STP2: u32 = 1 << 3; // Two stop bits
+const LCR_H_WLEN_SHIFT: u32 = 5; // Word length: 5 + WLEN data bits
 
 const TX_FIFO_SIZE: usize = 32;
 const RX_FIFO_SIZE: usize = 32;
@@ -58,6 +162,20 @@ const RX_FIFO_SIZE: usize = 32;
 impl Uart {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Construct with an explicit system clock (the unit of the ticks used
+    /// by the paced RX path). RP2040: 125 MHz (the default), RP2350: 150 MHz.
+    pub fn with_sys_clk_hz(sys_clk_hz: u64) -> Self {
+        Self {
+            sys_clk_hz,
+            ..Self::default()
+        }
+    }
+
+    /// System clock in Hz assumed by the paced RX path.
+    pub fn sys_clk_hz(&self) -> u64 {
+        self.sys_clk_hz
     }
 
     /// Check if UART is enabled.
@@ -92,8 +210,9 @@ impl Uart {
                 // UARTDR: read from RX FIFO (non-destructive read for register read)
                 // Actual FIFO pop happens on read — but we need &mut self for that.
                 // This read just peeks; the &mut version is read_dr().
-                self.rx_fifo.front().copied().unwrap_or(0) as u32
+                self.rx_fifo.front().copied().unwrap_or(0) as u32 | self.dr_error_bits()
             }
+            0x004 => self.rsr,
             0x018 => {
                 // UARTFR
                 let mut flags = 0u32;
@@ -123,8 +242,21 @@ impl Uart {
     }
 
     /// Read UARTDR, popping from RX FIFO.
+    ///
+    /// The returned word carries the receive error bits in UARTDR[11:8] —
+    /// currently only OE (bit 11), which stays asserted until firmware
+    /// clears it through UARTECR (0x004). See [`Self::dr_error_bits`].
     pub fn read_dr(&mut self) -> u32 {
-        self.rx_fifo.pop_front().unwrap_or(0) as u32
+        self.rx_fifo.pop_front().unwrap_or(0) as u32 | self.dr_error_bits()
+    }
+
+    /// Receive error bits as reported in UARTDR[11:8].
+    ///
+    /// The overrun condition is a property of the receiver (not of an
+    /// individual FIFO entry), so it is mirrored from UARTRSR rather than
+    /// stored per byte.
+    fn dr_error_bits(&self) -> u32 {
+        if self.rsr & RSR_OE != 0 { DR_OE } else { 0 }
     }
 
     /// Write a UART register.
@@ -141,6 +273,11 @@ impl Uart {
                 self.ris |= INT_TX;
                 Some(byte)
             }
+            0x004 => {
+                // UARTECR: any write clears the sticky receive error bits.
+                self.rsr = 0;
+                None
+            }
             0x024 => {
                 self.ibrd = value & 0xFFFF;
                 None
@@ -151,10 +288,31 @@ impl Uart {
             }
             0x02C => {
                 self.lcr_h = value & 0xFF;
+                // TODO(pl011 fidelity): the real part flushes both FIFOs on a
+                // UARTLCR_H write, and with LCR_H.FEN clear the RX path is a
+                // 1-deep holding register rather than the 32-entry FIFO this
+                // model always uses. `rx_pending` would deliberately survive
+                // either — it models the wire, not the FIFO. Left alone here
+                // because both changes alter behaviour every existing RX test
+                // depends on (they inject with LCR_H at its reset value); it
+                // is a separate, test-led change. Baud pacing makes the RX
+                // FIFO genuinely fill for the first time, so this now has
+                // observable consequences: with FEN clear, a real part would
+                // overrun after one byte where this model buffers 32.
                 None
             }
             0x030 => {
+                let was_receiving = self.is_enabled() && self.is_rx_enabled();
                 self.cr = value;
+                // Turning the receiver off takes the wire idle: bytes that
+                // were still in flight never arrive. (The *visible* RX FIFO
+                // is deliberately left alone — the PL011 spec only flushes
+                // it on a UARTLCR_H write, and firmware may legitimately
+                // disable the UART and then drain what was already
+                // received.)
+                if was_receiving && !(self.is_enabled() && self.is_rx_enabled()) {
+                    self.flush_rx_pending();
+                }
                 None
             }
             0x038 => {
@@ -175,17 +333,187 @@ impl Uart {
         self.tx_fifo.drain(..).collect()
     }
 
-    /// Inject a byte into the RX FIFO (for test/replay).
+    /// Inject a byte into the RX FIFO immediately (test/replay path).
+    ///
+    /// Deliberately unchanged in semantics and timing: the byte is visible
+    /// at UARTDR on the very next read. The baud-paced counterpart is
+    /// [`Self::enqueue_rx_paced`].
+    ///
+    /// If the RX FIFO is full the byte is lost and the overrun condition
+    /// (UARTRSR.OE + UARTRIS.OEIS) is raised, as on real hardware.
     pub fn inject_rx(&mut self, byte: u8) {
+        self.commit_rx_byte(byte);
+    }
+
+    /// Move one byte into the RX FIFO, applying overrun semantics.
+    /// Returns `false` when the byte was dropped by an overrun.
+    fn commit_rx_byte(&mut self, byte: u8) -> bool {
         if self.rx_fifo.len() < RX_FIFO_SIZE {
             self.rx_fifo.push_back(byte);
             self.ris |= INT_RX;
+            true
+        } else {
+            self.rsr |= RSR_OE;
+            self.ris |= INT_OE;
+            false
         }
     }
 
     /// Check if there are masked interrupts pending.
     pub fn has_pending_interrupt(&self) -> bool {
         (self.ris & self.imsc) != 0
+    }
+
+    // --- Baud-rate paced receive (WF-E) ---
+
+    /// Pin the paced RX path to a fixed baud, ignoring UARTIBRD/UARTFBRD.
+    ///
+    /// Intended for fixtures and replay, where the arrival cadence should be
+    /// independent of what the firmware happens to program. `None` (the
+    /// default) restores register-derived pacing. A `Some(0)` override is
+    /// treated as "no override".
+    pub fn set_rx_baud_override(&mut self, baud: Option<u32>) {
+        self.rx_baud_override = baud.filter(|b| *b > 0);
+    }
+
+    /// The currently active paced-RX baud override, if any.
+    pub fn rx_baud_override(&self) -> Option<u32> {
+        self.rx_baud_override
+    }
+
+    /// Number of bits on the wire per RX frame: start + data + parity + stop.
+    fn rx_frame_bits(&self) -> u64 {
+        let data_bits = 5 + ((self.lcr_h >> LCR_H_WLEN_SHIFT) & 0x3) as u64;
+        let parity = u64::from(self.lcr_h & LCR_H_PEN != 0);
+        let stop = if self.lcr_h & LCR_H_STP2 != 0 { 2 } else { 1 };
+        1 + data_bits + parity + stop
+    }
+
+    /// One RX frame's wire time in system ticks, as an exact rational
+    /// `numerator / denominator` pair (no rounding applied).
+    ///
+    /// PL011 bit time is `16 * IBRD + FBRD / 4` reference-clock cycles
+    /// (datasheet Table 3-11), so the numerator is scaled by 4 to keep the
+    /// Q6 fractional divisor exact. Returns `None` when the baud generator
+    /// has not been programmed.
+    fn rx_frame_ticks_ratio(&self) -> Option<(u64, u64)> {
+        let frame_bits = self.rx_frame_bits();
+        if let Some(baud) = self.rx_baud_override {
+            return Some((frame_bits * self.sys_clk_hz, u64::from(baud)));
+        }
+        if self.ibrd == 0 && self.fbrd == 0 {
+            return None;
+        }
+        // 4 * bit_time_in_ref_cycles == 64 * IBRD + FBRD
+        let quarter_bit_time = 64 * u64::from(self.ibrd) + u64::from(self.fbrd);
+        Some((
+            frame_bits * quarter_bit_time * self.sys_clk_hz,
+            4 * UART_REF_CLK_HZ,
+        ))
+    }
+
+    /// One RX frame's wire time in system ticks, rounded down, ignoring the
+    /// sub-tick phase accumulator. Read-only companion of the enqueue path,
+    /// useful for tests and diagnostics. `None` = baud not configured.
+    pub fn rx_frame_ticks(&self) -> Option<u64> {
+        self.rx_frame_ticks_ratio()
+            .map(|(numer, denom)| (numer / denom).max(1))
+    }
+
+    /// Consume one frame time, folding the division remainder into the phase
+    /// accumulator so a long burst has zero cumulative drift.
+    fn take_rx_frame_ticks(&mut self) -> Option<u64> {
+        let (numer, denom) = self.rx_frame_ticks_ratio()?;
+        let numer = numer + self.rx_frame_phase_acc;
+        self.rx_frame_phase_acc = numer % denom;
+        // Floor at one tick: a degenerate configuration must still advance
+        // time, otherwise a whole burst would land on a single tick.
+        Some((numer / denom).max(1))
+    }
+
+    /// Queue a byte on the virtual RX wire, to arrive one frame time after
+    /// the byte ahead of it (or after `now` when the wire is idle).
+    ///
+    /// The frame time is computed — and frozen — here, from the baud
+    /// divisors in force at this instant. Firmware that reprograms
+    /// UARTIBRD/UARTFBRD afterwards does not retime bytes already on the
+    /// wire, which is both physically correct and a determinism requirement.
+    ///
+    /// `now` is the current virtual tick (system-clock units).
+    pub fn enqueue_rx_paced(&mut self, byte: u8, now: u64) -> RxEnqueue {
+        if !self.is_enabled() || !self.is_rx_enabled() {
+            return RxEnqueue::ReceiverDisabled;
+        }
+        if self.rx_pending.len() >= RX_PENDING_CAP {
+            let retry_tick = self.rx_pending.front().map_or(now, |p| p.due);
+            return RxEnqueue::QueueFull { retry_tick };
+        }
+        if self.rx_pending.is_empty() {
+            // Wire was idle: start the next frame on a clean phase so a
+            // lone byte always has the same, reproducible arrival offset.
+            self.rx_frame_phase_acc = 0;
+        }
+        let Some(frame_ticks) = self.take_rx_frame_ticks() else {
+            return RxEnqueue::BaudUnconfigured;
+        };
+        // Schedule relative to the last byte already queued (queue-based, so
+        // byte N of a bulk push lands at enqueue_tick + N * frame_ticks with
+        // no floating baseline). `max(now)` guards the pathological case of
+        // an overdue queue that has not been committed yet.
+        let base = self.rx_pending.back().map_or(now, |p| p.due.max(now));
+        let due = base.saturating_add(frame_ticks);
+        self.rx_pending.push_back(PendingRx { byte, due });
+        RxEnqueue::Accepted { due }
+    }
+
+    /// Whether any byte is in flight on the RX wire. Cheap fast-path guard
+    /// for the per-tick dispatch in the SoC's `step_one`.
+    #[inline]
+    pub fn has_pending_rx(&self) -> bool {
+        !self.rx_pending.is_empty()
+    }
+
+    /// Number of bytes currently in flight on the RX wire.
+    pub fn pending_rx_len(&self) -> usize {
+        self.rx_pending.len()
+    }
+
+    /// Tick at which the next in-flight byte lands in the RX FIFO.
+    ///
+    /// Pure function of the queue head (never a scan), so the accessor keeps
+    /// the shape a global scheduler — or the future batch-execution
+    /// break-point search — would need. Already-overdue heads clamp to `now`
+    /// so a caller comparing `== Some(now)` never loses a byte.
+    #[inline]
+    pub fn next_rx_due(&self, now: u64) -> Option<u64> {
+        self.rx_pending.front().map(|p| p.due.max(now))
+    }
+
+    /// Commit every in-flight byte whose arrival tick has been reached.
+    /// Returns how many bytes moved into the RX FIFO (dropped overruns are
+    /// not counted, but their OE side effect is applied).
+    pub fn commit_due_rx(&mut self, now: u64) -> usize {
+        let mut committed = 0;
+        while let Some(front) = self.rx_pending.front() {
+            if front.due > now {
+                break;
+            }
+            let byte = self
+                .rx_pending
+                .pop_front()
+                .expect("front() just matched")
+                .byte;
+            if self.commit_rx_byte(byte) {
+                committed += 1;
+            }
+        }
+        committed
+    }
+
+    /// Drop every byte still in flight and reset the pacing phase.
+    pub fn flush_rx_pending(&mut self) {
+        self.rx_pending.clear();
+        self.rx_frame_phase_acc = 0;
     }
 }
 
@@ -325,6 +653,246 @@ mod tests {
         assert_eq!(uart.pending_irq_bits(), INT_TX);
         uart.inject_rx(b'B'); // triggers RX
         assert_eq!(uart.pending_irq_bits(), INT_TX | INT_RX);
+    }
+
+    // --- WF-E: baud-rate paced receive ---
+
+    /// One 8N1 frame at ~115200 baud, in RP2040 ticks (125 MHz).
+    const FRAME_TICKS_115200: u64 = 10852;
+
+    /// Enable UART + RX and program 115200 baud on a 48 MHz clk_peri
+    /// (IBRD=26, FBRD=3 — the divisors the RP2040 SDK computes).
+    fn uart_115200() -> Uart {
+        let mut uart = Uart::new();
+        uart.write(0x024, 26); // IBRD
+        uart.write(0x028, 3); // FBRD
+        uart.write(0x02C, 0b11 << 5); // LCR_H: 8 data bits, 1 stop, no parity
+        uart.write(0x030, 1 | (1 << 9)); // UARTEN | RXE
+        uart
+    }
+
+    #[test]
+    fn frame_ticks_matches_115200_baud_on_rp2040() {
+        let uart = uart_115200();
+        // Divisor-exact: 10 bits * (64*26+3)/4 ref cycles * 125e6 / 48e6
+        // = 10852 ticks = 86.8 µs — one frame at ~115200 baud.
+        assert_eq!(uart.rx_frame_ticks(), Some(FRAME_TICKS_115200));
+    }
+
+    #[test]
+    fn frame_ticks_scales_with_sys_clk() {
+        let mut uart = Uart::with_sys_clk_hz(150_000_000);
+        uart.write(0x024, 26);
+        uart.write(0x028, 3);
+        uart.write(0x02C, 0b11 << 5);
+        uart.write(0x030, 1 | (1 << 9));
+        // Same wire time, expressed in the faster clock's ticks.
+        assert_eq!(uart.rx_frame_ticks(), Some(13023));
+        assert_eq!(
+            uart.rx_frame_ticks(),
+            Some(10 * 1667 * 150_000_000 / (4 * UART_REF_CLK_HZ))
+        );
+    }
+
+    #[test]
+    fn frame_ticks_counts_parity_and_two_stop_bits() {
+        let mut uart = uart_115200();
+        assert_eq!(uart.rx_frame_ticks(), Some(FRAME_TICKS_115200));
+        // PEN + STP2 → 12 bits on the wire instead of 10.
+        uart.write(0x02C, (0b11 << 5) | LCR_H_PEN | LCR_H_STP2);
+        assert_eq!(
+            uart.rx_frame_ticks(),
+            Some(12 * 1667 * 125_000_000 / (4 * UART_REF_CLK_HZ))
+        );
+    }
+
+    #[test]
+    fn paced_rx_is_not_visible_before_its_due_tick() {
+        let mut uart = uart_115200();
+        let RxEnqueue::Accepted { due } = uart.enqueue_rx_paced(b'A', 0) else {
+            panic!("expected acceptance");
+        };
+        assert_eq!(due, FRAME_TICKS_115200);
+        assert_eq!(uart.next_rx_due(0), Some(FRAME_TICKS_115200));
+
+        uart.commit_due_rx(due - 1);
+        assert!(
+            uart.read(0x018) & FR_RXFE != 0,
+            "RX FIFO must still be empty"
+        );
+        uart.commit_due_rx(due);
+        assert!(uart.read(0x018) & FR_RXFE == 0);
+        assert_eq!(uart.read_dr() & 0xFF, b'A' as u32);
+        assert!(!uart.has_pending_rx());
+    }
+
+    #[test]
+    fn bulk_push_is_spread_one_frame_apart() {
+        let mut uart = uart_115200();
+        let mut dues = Vec::new();
+        for b in b"hello" {
+            match uart.enqueue_rx_paced(*b, 100) {
+                RxEnqueue::Accepted { due } => dues.push(due),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        // Byte N lands at enqueue_tick + N frame times, computed on the exact
+        // rational frame length (not on the rounded per-byte value), so the
+        // burst does not drift.
+        let numer = 10 * 1667 * 125_000_000u64;
+        let denom = 4 * UART_REF_CLK_HZ;
+        for (i, due) in dues.iter().enumerate() {
+            let n = i as u64 + 1;
+            assert_eq!(*due, 100 + n * numer / denom, "byte {i}");
+        }
+        // Nothing arrives at the enqueue tick itself.
+        assert_eq!(uart.commit_due_rx(100), 0);
+        assert_eq!(uart.commit_due_rx(dues[2]), 3);
+        assert_eq!(uart.pending_rx_len(), 2);
+    }
+
+    #[test]
+    fn phase_accumulator_removes_long_run_drift() {
+        // IBRD=1, FBRD=1 → 4*bit_time = 65 ref cycles, deliberately not a
+        // whole number of ticks per frame.
+        let mut uart = Uart::new();
+        uart.write(0x024, 1);
+        uart.write(0x028, 1);
+        uart.write(0x02C, 0b11 << 5);
+        uart.write(0x030, 1 | (1 << 9));
+        let mut last = 0u64;
+        for i in 0..RX_PENDING_CAP as u64 {
+            let RxEnqueue::Accepted { due } = uart.enqueue_rx_paced(b'x', 0) else {
+                panic!("expected acceptance");
+            };
+            last = due;
+            let _ = i;
+        }
+        // Exact expectation: N frames of 10 * 65 * 125e6 / (4 * 48e6) ticks.
+        let n = RX_PENDING_CAP as u64;
+        let expected = n * 10 * 65 * 125_000_000 / (4 * 48_000_000);
+        assert_eq!(last, expected, "cumulative arrival must not drift");
+    }
+
+    #[test]
+    fn paced_rx_dropped_when_receiver_disabled() {
+        let mut uart = Uart::new();
+        uart.write(0x024, 26);
+        uart.write(0x028, 3);
+        // UARTEN clear.
+        assert_eq!(uart.enqueue_rx_paced(b'A', 0), RxEnqueue::ReceiverDisabled);
+        // UARTEN set but RXE clear.
+        uart.write(0x030, 1);
+        assert_eq!(uart.enqueue_rx_paced(b'A', 0), RxEnqueue::ReceiverDisabled);
+        assert!(!uart.has_pending_rx());
+    }
+
+    #[test]
+    fn paced_rx_dropped_when_baud_unconfigured() {
+        let mut uart = Uart::new();
+        uart.write(0x030, 1 | (1 << 9));
+        assert_eq!(uart.enqueue_rx_paced(b'A', 0), RxEnqueue::BaudUnconfigured);
+        assert!(!uart.has_pending_rx());
+        assert_eq!(uart.rx_frame_ticks(), None);
+    }
+
+    #[test]
+    fn paced_rx_queue_is_capped() {
+        let mut uart = uart_115200();
+        for _ in 0..RX_PENDING_CAP {
+            assert!(matches!(
+                uart.enqueue_rx_paced(b'x', 0),
+                RxEnqueue::Accepted { .. }
+            ));
+        }
+        let head_due = uart.next_rx_due(0).unwrap();
+        assert_eq!(
+            uart.enqueue_rx_paced(b'y', 0),
+            RxEnqueue::QueueFull {
+                retry_tick: head_due
+            }
+        );
+        assert_eq!(uart.pending_rx_len(), RX_PENDING_CAP);
+    }
+
+    #[test]
+    fn disabling_receiver_flushes_the_wire() {
+        let mut uart = uart_115200();
+        uart.enqueue_rx_paced(b'A', 0);
+        assert!(uart.has_pending_rx());
+        uart.write(0x030, 1); // clear RXE
+        assert!(
+            !uart.has_pending_rx(),
+            "in-flight bytes must not survive an RX disable"
+        );
+        // Re-enabling must not resurrect them.
+        uart.write(0x030, 1 | (1 << 9));
+        uart.commit_due_rx(u64::MAX);
+        assert!(uart.read(0x018) & FR_RXFE != 0);
+    }
+
+    #[test]
+    fn reprogramming_baud_does_not_retime_bytes_already_on_the_wire() {
+        let mut uart = uart_115200();
+        let RxEnqueue::Accepted { due: first } = uart.enqueue_rx_paced(b'A', 0) else {
+            panic!("expected acceptance");
+        };
+        // Switch to a much slower baud (bigger divisor) mid-flight.
+        uart.write(0x024, 260);
+        let RxEnqueue::Accepted { due: second } = uart.enqueue_rx_paced(b'B', 0) else {
+            panic!("expected acceptance");
+        };
+        assert_eq!(
+            uart.next_rx_due(0),
+            Some(first),
+            "first byte keeps its slot"
+        );
+        assert!(
+            second - first > 8 * first,
+            "second byte must use the newly programmed (10x slower) baud"
+        );
+    }
+
+    #[test]
+    fn baud_override_replaces_register_derived_pacing() {
+        let mut uart = uart_115200();
+        uart.set_rx_baud_override(Some(9600));
+        // 10 bits @ 9600 baud @ 125 MHz.
+        assert_eq!(uart.rx_frame_ticks(), Some(10 * 125_000_000 / 9600));
+        uart.set_rx_baud_override(None);
+        assert_eq!(uart.rx_frame_ticks(), Some(FRAME_TICKS_115200));
+        // A zero override is ignored rather than dividing by zero.
+        uart.set_rx_baud_override(Some(0));
+        assert_eq!(uart.rx_baud_override(), None);
+        assert_eq!(uart.rx_frame_ticks(), Some(FRAME_TICKS_115200));
+    }
+
+    #[test]
+    fn baud_override_paces_without_programmed_divisors() {
+        let mut uart = Uart::new();
+        uart.write(0x02C, 0b11 << 5);
+        uart.write(0x030, 1 | (1 << 9));
+        uart.set_rx_baud_override(Some(115_200));
+        assert!(matches!(
+            uart.enqueue_rx_paced(b'A', 0),
+            RxEnqueue::Accepted { .. }
+        ));
+    }
+
+    #[test]
+    fn rx_overrun_sets_oe_and_is_cleared_via_ecr() {
+        let mut uart = Uart::new();
+        for i in 0..RX_FIFO_SIZE as u8 {
+            uart.inject_rx(i);
+        }
+        assert_eq!(uart.read(0x004) & RSR_OE, 0, "no overrun yet");
+        uart.inject_rx(0xFF);
+        assert_eq!(uart.read(0x004) & RSR_OE, RSR_OE);
+        assert_eq!(uart.read(0x03C) & INT_OE, INT_OE, "OEIS raised");
+        assert_eq!(uart.read_dr() & DR_OE, DR_OE, "OE mirrored into UARTDR");
+        uart.write(0x004, 0); // UARTECR
+        assert_eq!(uart.read(0x004), 0);
+        assert_eq!(uart.read_dr() & DR_OE, 0);
     }
 
     #[test]

@@ -303,7 +303,77 @@ impl From<GpioSnapshot<u32>> for GpioSnapshot<u64> {
 /// CLI and WASM bridge use this to inject UART RX data, button presses, etc.
 pub trait BoardControl {
     /// Inject a byte into UART RX. `index` selects the port (same as `drain_uart_tx`).
+    ///
+    /// The byte lands in the RX FIFO immediately and is visible to the very
+    /// next firmware read. This is the deterministic, timing-free path used
+    /// by fixtures and unit tests. Interactive hosts (web worker, CLI
+    /// terminal) should prefer [`Self::push_uart_rx_paced`].
     fn push_uart_rx(&mut self, index: u8, byte: u8);
+
+    /// Inject a byte into UART RX *at the configured line rate* (WF-E).
+    ///
+    /// The byte is placed on the peripheral's virtual RX wire and arrives in
+    /// the RX FIFO one frame time later, computed from the baud registers the
+    /// firmware programmed. Bytes pushed back-to-back are spaced one frame
+    /// apart, so a bulk paste is delivered at the emulated line rate instead
+    /// of all at once — all in virtual time, with no wall-clock involvement.
+    ///
+    /// The default implementation falls back to the immediate
+    /// [`Self::push_uart_rx`], so boards without a paced model keep working.
+    fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
+        self.push_uart_rx(index, byte);
+        UartRxAccept::Accepted { due_tick: None }
+    }
+
+    /// Pin UART `index`'s paced RX arrival rate to `baud`, ignoring whatever
+    /// the firmware programmed (`None` restores register-derived pacing).
+    ///
+    /// Intended for fixtures and deterministic replay, where the arrival
+    /// cadence belongs to the scenario rather than to the firmware. Boards
+    /// without a paced UART model ignore it (the default implementation).
+    fn set_uart_rx_baud_override(&mut self, _index: u8, _baud: Option<u32>) {}
+}
+
+/// Outcome of [`BoardControl::push_uart_rx_paced`].
+///
+/// Hosts use this to surface *why* a byte never reached the firmware —
+/// pasting into a cold-booted board (before `uart_init` runs) is otherwise
+/// an invisible failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UartRxAccept {
+    /// Byte queued on the wire. `due_tick` is the virtual tick at which it
+    /// enters the RX FIFO, or `None` for boards using the immediate path.
+    Accepted { due_tick: Option<u64> },
+    /// The receiver is disabled (PL011 UARTEN/RXE clear, AVR RXEN0 clear).
+    ReceiverDisabled,
+    /// The baud generator has not been programmed yet (PL011 IBRD=FBRD=0).
+    BaudUnconfigured,
+    /// The in-flight queue is full; `retry_tick` is when a slot frees up.
+    QueueFull { retry_tick: u64 },
+    /// No such UART port on this board.
+    UnknownPort,
+}
+
+impl UartRxAccept {
+    /// Whether the byte was taken by the emulator.
+    pub fn is_accepted(self) -> bool {
+        matches!(self, UartRxAccept::Accepted { .. })
+    }
+
+    /// Short, host-facing reason for a rejection (`None` when accepted).
+    pub fn reject_reason(self) -> Option<&'static str> {
+        match self {
+            UartRxAccept::Accepted { .. } => None,
+            UartRxAccept::ReceiverDisabled => {
+                Some("UART receiver disabled (firmware has not enabled UARTEN/RXE)")
+            }
+            UartRxAccept::BaudUnconfigured => {
+                Some("UART baud rate not configured yet (firmware has not programmed the divisors)")
+            }
+            UartRxAccept::QueueFull { .. } => Some("UART RX wire queue full"),
+            UartRxAccept::UnknownPort => Some("no such UART port on this board"),
+        }
+    }
 }
 
 /// Register value with preserved width.

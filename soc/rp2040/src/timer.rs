@@ -31,7 +31,11 @@ pub struct Timer {
     raw_ints: u8,
 }
 
-const SYS_CLK_HZ: u64 = 125_000_000;
+/// RP2040 default system clock (125 MHz), which is also the unit of `Tick`.
+///
+/// Shared with peripherals that convert wire time to ticks (e.g. the PL011
+/// paced RX path).
+pub const SYS_CLK_HZ: u64 = 125_000_000;
 
 impl Timer {
     pub fn new() -> Self {

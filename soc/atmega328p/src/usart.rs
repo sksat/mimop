@@ -43,6 +43,25 @@ pub const USART_RX_VECT: u32 = 18;
 /// DOR0 and is discarded.
 const RX_FIFO_CAPACITY: usize = 2;
 
+/// Maximum number of frames that may be in flight on the virtual RX wire.
+///
+/// The wire model is unbounded in principle, but a host that pastes faster
+/// than the emulated baud rate can drain would otherwise build an arbitrarily
+/// long virtual-time arrival tail (which a *paused* emulator holds forever).
+/// Kept in lockstep with the PL011 side (`pl011::RX_PENDING_CAP`).
+const RX_PENDING_CAP: usize = 512;
+
+/// Outcome of a paced RX injection ([`AvrUsart::inject_rx_after_frame`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RxEnqueue {
+    /// Frame queued on the wire.
+    Accepted,
+    /// RXEN0 is clear — the receiver is off and the frame is discarded.
+    ReceiverDisabled,
+    /// The wire queue is at [`RX_PENDING_CAP`].
+    QueueFull,
+}
+
 /// One UART data frame, used to express RX error flags for an injected byte.
 ///
 /// Mirrors the per-frame status bits the hardware latches into UCSR0A alongside
@@ -182,21 +201,30 @@ impl AvrUsart {
     /// dependent receive timing in virtual time. Ignored if RXEN0 is not set.
     ///
     /// [`tick`]: AvrUsart::tick
-    pub fn inject_rx_after_frame(&mut self, byte: u8) {
-        self.inject_rx_frame_after(RxFrame::ok(byte));
+    pub fn inject_rx_after_frame(&mut self, byte: u8) -> RxEnqueue {
+        self.inject_rx_frame_after(RxFrame::ok(byte))
     }
 
     /// Like [`inject_rx_after_frame`] but with explicit frame error flags.
     ///
     /// [`inject_rx_after_frame`]: AvrUsart::inject_rx_after_frame
-    pub fn inject_rx_frame_after(&mut self, frame: RxFrame) {
+    pub fn inject_rx_frame_after(&mut self, frame: RxFrame) -> RxEnqueue {
         if self.ucsr0b & (1 << RXEN0) == 0 {
-            return;
+            return RxEnqueue::ReceiverDisabled;
+        }
+        if self.rx_pending.len() >= RX_PENDING_CAP {
+            return RxEnqueue::QueueFull;
         }
         self.rx_pending.push_back(PendingRx {
             frame,
             cycles_left: self.frame_cycles(),
         });
+        RxEnqueue::Accepted
+    }
+
+    /// Number of frames currently in flight on the RX wire.
+    pub fn pending_rx_len(&self) -> usize {
+        self.rx_pending.len()
     }
 
     /// Commit a frame to the RX FIFO, applying overrun and MPCM0 semantics.

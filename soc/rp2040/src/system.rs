@@ -1,9 +1,11 @@
 use std::collections::HashMap;
 
+use essiun_core::board::UartRxAccept;
 use essiun_core::bus::BusAccessor;
 use essiun_core::debug::{BreakpointId, CoreId, DebugTarget, RegisterId, StopReason};
 use essiun_core::profile::ProfileCounters;
 use essiun_core::time::Tick;
+use essiun_rp_common::uart::rx_enqueue_to_accept as uart_enqueue_to_accept;
 
 use crate::adc::{ADC_BASE, ADC_SIZE, Adc};
 use crate::bus::{ArbitratedBus, MasterId, WriteKind};
@@ -160,8 +162,8 @@ impl Rp2040System {
                 sio: Sio::new(),
                 timer: Timer::new(),
                 adc: Adc::new(),
-                uart0: Uart::new(),
-                uart1: Uart::new(),
+                uart0: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ),
+                uart1: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ),
                 spi0: Spi::new(),
                 spi1: Spi::new(),
                 i2c0: I2c::new(),
@@ -311,6 +313,19 @@ impl Rp2040System {
         // Timer
         if self.periph.timer.next_due(current_tick) == Some(current_tick) {
             self.periph.timer.step(current_tick);
+        }
+
+        // UART RX wire (WF-E): deliver host-injected bytes that have
+        // finished clocking in at the firmware-programmed baud rate. The
+        // `has_pending_rx` guard is a single emptiness check, so an idle
+        // UART costs nothing on the hot path. UART IRQ lines are not routed
+        // to the NVIC on RP2040 yet, so there is no settle step to pair
+        // with this — `commit_due_rx` only raises UARTRIS.
+        if self.periph.uart0.has_pending_rx() {
+            self.periph.uart0.commit_due_rx(current_tick.0);
+        }
+        if self.periph.uart1.has_pending_rx() {
+            self.periph.uart1.commit_due_rx(current_tick.0);
         }
 
         // ADC: due when a conversion completes at or before current_tick.
@@ -1293,6 +1308,31 @@ impl Rp2040System {
         self.resolved_gpio.set_input(merged);
         let pin_levels = self.gpio_pin_level();
         self.periph.sio.gpio.set_input(pin_levels);
+    }
+
+    /// Queue a byte on UART `index`'s RX wire, paced at the firmware-
+    /// programmed baud rate (WF-E). See [`BoardControl::push_uart_rx_paced`].
+    ///
+    /// [`BoardControl::push_uart_rx_paced`]: essiun_core::board::BoardControl::push_uart_rx_paced
+    pub fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
+        let now = self.current_tick.0;
+        let uart = match index {
+            0 => &mut self.periph.uart0,
+            1 => &mut self.periph.uart1,
+            _ => return UartRxAccept::UnknownPort,
+        };
+        uart_enqueue_to_accept(uart.enqueue_rx_paced(byte, now))
+    }
+
+    /// Pin UART `index`'s paced RX arrival rate to `baud`, ignoring the
+    /// firmware-programmed divisors (`None` restores register-derived
+    /// pacing). Intended for fixtures and replay.
+    pub fn set_uart_rx_baud_override(&mut self, index: u8, baud: Option<u32>) {
+        match index {
+            0 => self.periph.uart0.set_rx_baud_override(baud),
+            1 => self.periph.uart1.set_rx_baud_override(baud),
+            _ => {}
+        }
     }
 
     /// Inject test/CLI GPIO input. This layer is for manual injection in

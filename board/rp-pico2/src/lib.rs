@@ -8,7 +8,9 @@
 pub use essiun_core::time::Tick;
 pub use essiun_rp2350 as rp2350;
 
-use essiun_core::board::{BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult};
+use essiun_core::board::{
+    BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
+};
 use essiun_rp2350::system::{ArchSel, Rp2350System};
 
 /// GPIO25 — onboard LED (same pin as Pico 1).
@@ -191,6 +193,14 @@ impl BoardControl for Pico2System {
             1 => self.system.uart1.inject_rx(byte),
             _ => {}
         }
+    }
+
+    fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
+        self.system.push_uart_rx_paced(index, byte)
+    }
+
+    fn set_uart_rx_baud_override(&mut self, index: u8, baud: Option<u32>) {
+        self.system.set_uart_rx_baud_override(index, baud);
     }
 }
 
