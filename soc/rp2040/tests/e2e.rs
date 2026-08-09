@@ -1409,6 +1409,72 @@ fn elf_dma_uart_tx() {
 }
 
 #[test]
+fn elf_uart_dual_echo() {
+    // WF-D: banner on both UARTs, then per-port echo. This firmware backs
+    // the web UI's per-port terminal e2e, where "the UART1 pane is empty"
+    // is ambiguous between a broken UI and a broken firmware. Pinning the
+    // firmware's behaviour here settles that: if this test passes and the
+    // browser still shows nothing on UART1, the bug is in the UI.
+    let elf_data = match build_firmware_c("uart_dual_echo") {
+        Some(d) => d,
+        None => {
+            eprintln!("skipping: arm-none-eabi-gcc not available");
+            return;
+        }
+    };
+    let mut sys = Rp2040System::new();
+    sys.load_elf(&elf_data).unwrap();
+
+    sys.run_until(Tick(5000));
+
+    assert!(
+        !sys.is_halted(),
+        "uart_dual_echo: firmware should not halt\n  {}",
+        sys.debug_summary()
+    );
+
+    // Distinct banners: a firmware that wrote the same text to both, or
+    // wrote both to UART0, could not distinguish a port-routing bug in
+    // the UI from correct behaviour.
+    let uart0 = String::from_utf8_lossy(&sys.periph.uart0.drain_tx()).into_owned();
+    let uart1 = String::from_utf8_lossy(&sys.periph.uart1.drain_tx()).into_owned();
+    assert_eq!(
+        uart0,
+        "port0 ready\r\n",
+        "uart_dual_echo: UART0 banner\n  {}",
+        sys.debug_summary()
+    );
+    assert_eq!(
+        uart1,
+        "port1 ready\r\n",
+        "uart_dual_echo: UART1 banner\n  {}",
+        sys.debug_summary()
+    );
+
+    // Echo stays on the port the byte arrived on. Injecting a different
+    // byte per port catches a firmware that echoed both to one UART as
+    // well as one that crossed them.
+    sys.periph.uart0.inject_rx(b'A');
+    sys.periph.uart1.inject_rx(b'B');
+    sys.run_until(Tick(10_000));
+
+    let echo0 = String::from_utf8_lossy(&sys.periph.uart0.drain_tx()).into_owned();
+    let echo1 = String::from_utf8_lossy(&sys.periph.uart1.drain_tx()).into_owned();
+    assert_eq!(
+        echo0,
+        "A",
+        "uart_dual_echo: UART0 echo\n  {}",
+        sys.debug_summary()
+    );
+    assert_eq!(
+        echo1,
+        "B",
+        "uart_dual_echo: UART1 echo\n  {}",
+        sys.debug_summary()
+    );
+}
+
+#[test]
 fn elf_pio_blink() {
     // PIO0 SM0 toggles GPIO25 every tick (clkdiv=1, SET PINS 1/0 loop).
     // Observe resolved_gpio for toggling pattern after SM enable.

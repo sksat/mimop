@@ -1,6 +1,14 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import type { Board } from "./wasm";
-import { BOARDS, getBoardInfo, loadSavedBoard, saveBoard } from "./boards";
+import {
+  BOARDS,
+  BOARD_UART_PORTS,
+  MAX_UART_PORTS,
+  getBoardInfo,
+  loadSavedBoard,
+  saveBoard,
+  uartPortsForBoard,
+} from "./boards";
 
 const STORAGE_KEY = "essiun:board";
 
@@ -35,6 +43,95 @@ describe("BOARDS registry", () => {
     expect(BOARDS.map((b) => b.id).sort()).toEqual(
       Object.keys(everyBoard).sort(),
     );
+  });
+});
+
+describe("BOARD_UART_PORTS", () => {
+  it("gives each board the port list its SoC actually has", () => {
+    // The `Record<Board, ...>` annotation on BOARD_UART_PORTS makes a
+    // new board id a compile error there; restating the table here
+    // makes changing an existing board's list a deliberate act rather
+    // than a silent edit.
+    expect(BOARD_UART_PORTS).toEqual({
+      pico: [0, 1],
+      pico2: [0, 1],
+      "xiao-rp2040": [0, 1],
+      "xiao-rp2350": [0, 1],
+      "arduino-uno": [0],
+    });
+  });
+
+  it("gives the XIAO RP2040 both ports despite its silkscreen", () => {
+    // The Seeed breakout labels one UART pair, but the port list is a
+    // property of the RP2040 die, not of the silkscreen: firmware can
+    // point UART1 at any GPIO through the function-select mux. Cutting
+    // the list to [0] would leave the worker never draining UART1, so
+    // that firmware's output would vanish with no error anywhere —
+    // and the board's own `drain_uart_tx` would still be handing it
+    // out. Same reasoning for the RP2350 sibling.
+    expect(BOARD_UART_PORTS["xiao-rp2040"]).toEqual([0, 1]);
+    expect(BOARD_UART_PORTS["xiao-rp2350"]).toEqual([0, 1]);
+  });
+
+  it("covers exactly the boards the picker offers", () => {
+    expect(Object.keys(BOARD_UART_PORTS).sort()).toEqual(
+      BOARDS.map((b) => b.id).sort(),
+    );
+  });
+
+  it("keeps every port within the hook's discrete state slots", () => {
+    // `useEmulatorWorker` holds one useState per port up to
+    // MAX_UART_PORTS. A board listing a port at or beyond that bound
+    // would be drained by the worker and then dropped by the hook,
+    // which is the silent-output-loss failure this whole table exists
+    // to avoid. Adding a third UART means adding a slot first.
+    for (const [board, ports] of Object.entries(BOARD_UART_PORTS)) {
+      expect(ports.length, `${board} port count`).toBeGreaterThan(0);
+      for (const port of ports) {
+        expect(Number.isInteger(port), `${board} port ${port} is an integer`)
+          .toBe(true);
+        expect(port, `${board} port ${port} within slots`)
+          .toBeLessThan(MAX_UART_PORTS);
+        expect(port, `${board} port ${port} non-negative`)
+          .toBeGreaterThanOrEqual(0);
+      }
+      // Duplicates would drain the same port twice per state tick and
+      // render two panes fighting over one stream.
+      expect(new Set(ports).size, `${board} ports unique`).toBe(ports.length);
+    }
+  });
+
+  it("starts every board's list at port 0", () => {
+    // The frontend indexes `uartOutputs` by port number, and the worker
+    // seeds its port list with [0] before init — both assume UART0 is
+    // universally present.
+    for (const ports of Object.values(BOARD_UART_PORTS)) {
+      expect(ports[0]).toBe(0);
+    }
+  });
+});
+
+describe("uartPortsForBoard", () => {
+  it("returns the table entry for every known board", () => {
+    for (const b of BOARDS) {
+      expect(uartPortsForBoard(b.id)).toBe(BOARD_UART_PORTS[b.id]);
+    }
+  });
+
+  it("falls back to UART0 only for an unknown id", () => {
+    // The worker receives `board` as a bare string over postMessage, so
+    // this is the shape an unvalidated id takes. A `undefined` return
+    // would make the drain loop throw instead.
+    expect(uartPortsForBoard("not-a-board")).toEqual([0]);
+    expect(uartPortsForBoard("")).toEqual([0]);
+  });
+
+  it("does not resolve inherited Object properties as boards", () => {
+    // `BOARD_UART_PORTS` is an object literal, so a lookup of
+    // "constructor" or "toString" would otherwise hand the drain loop a
+    // Function to iterate.
+    expect(uartPortsForBoard("constructor")).toEqual([0]);
+    expect(uartPortsForBoard("toString")).toEqual([0]);
   });
 });
 

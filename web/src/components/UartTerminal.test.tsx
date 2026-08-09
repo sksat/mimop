@@ -184,4 +184,67 @@ describe("UartTerminal", () => {
     fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
     expect(onSend).not.toHaveBeenCalled();
   });
+
+  // ---- WF-D: stacked panes ----
+
+  it("defaults the output box to 200px", () => {
+    render(<UartTerminal output="" />);
+    expect(screen.getByLabelText("UART0 Output (output)")).toHaveStyle({
+      height: "200px",
+    });
+  });
+
+  it("honours an explicit height so stacked panes fit one column", () => {
+    render(<UartTerminal output="" height={150} />);
+    expect(screen.getByLabelText("UART0 Output (output)")).toHaveStyle({
+      height: "150px",
+    });
+  });
+
+  it("labels every aria hook from the port-specific label", () => {
+    // WF-D: with two panes mounted at once, "UART0 Output (output)" is
+    // the only thing separating them for a screen reader or a
+    // Playwright locator. A hardcoded label would make both panes
+    // ambiguous.
+    const onSend = vi.fn();
+    render(<UartTerminal output="" label="UART1 Output" onSend={onSend} />);
+    expect(screen.getByLabelText("UART1 Output (output)")).toBeInTheDocument();
+    expect(screen.getByLabelText("UART1 Output (RX input)")).toBeInTheDocument();
+    expect(screen.getByLabelText("UART1 Output line ending")).toBeInTheDocument();
+  });
+
+  it("still shows new output through the memo boundary", () => {
+    // WF-D: the component is wrapped in `memo`. The regression that
+    // buys is a terminal frozen on stale text — e.g. if someone ever
+    // adds a custom comparator that forgets `output`. Cheap to assert,
+    // catastrophic to miss.
+    const { rerender } = render(<UartTerminal output="first" />);
+    expect(screen.getByLabelText("UART0 Output (output)")).toHaveValue("first");
+
+    rerender(<UartTerminal output="first second" />);
+    expect(screen.getByLabelText("UART0 Output (output)")).toHaveValue(
+      "first second",
+    );
+  });
+
+  it("keeps the RX input draft across a parent re-render", () => {
+    // The other half of the memo bargain: a byte arriving on a
+    // *different* UART re-renders the workbench, and the user's
+    // half-typed line in this pane must survive it. (This asserts the
+    // state is preserved, not that React bailed out — the bail-out
+    // itself is not observable from the DOM.)
+    const onSend = vi.fn();
+    const { rerender } = render(
+      <UartTerminal output="steady" onSend={onSend} />,
+    );
+    fireEvent.change(screen.getByLabelText("UART0 Output (RX input)"), {
+      target: { value: "draft" },
+    });
+
+    rerender(<UartTerminal output="steady" onSend={onSend} />);
+
+    expect(screen.getByLabelText("UART0 Output (RX input)")).toHaveValue(
+      "draft",
+    );
+  });
 });

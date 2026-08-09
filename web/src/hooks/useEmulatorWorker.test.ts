@@ -1,6 +1,7 @@
 import { renderHook, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { WorkerEvent } from "../worker/protocol";
+import { MAX_UART_PORTS } from "../boards";
 
 // Mock the Worker constructor
 let mockWorker: {
@@ -141,11 +142,86 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
 
-    simulateEvent({ type: "uart", data: "hello" });
-    expect(result.current.uartOutput).toBe("hello");
+    simulateEvent({ type: "uart", port: 0, data: "hello" });
+    expect(result.current.uartOutputs[0]).toBe("hello");
 
-    simulateEvent({ type: "uart", data: " world" });
-    expect(result.current.uartOutput).toBe("hello world");
+    simulateEvent({ type: "uart", port: 0, data: " world" });
+    expect(result.current.uartOutputs[0]).toBe("hello world");
+  });
+
+  // ---- WF-D: per-port UART output ----
+
+  it("exposes exactly MAX_UART_PORTS output slots", () => {
+    // The hook's discrete `useState` slots are the physical realisation
+    // of MAX_UART_PORTS, and boards.test.ts validates BOARD_UART_PORTS
+    // against that same constant. Without this assertion, raising the
+    // constant to admit a third UART would let boards.test.ts bless a
+    // port the hook has nowhere to store — output drained by the worker
+    // and then silently dropped.
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    expect(result.current.uartOutputs).toHaveLength(MAX_UART_PORTS);
+  });
+
+  it("accumulates UART1 output in its own slot", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    simulateEvent({ type: "uart", port: 1, data: "one" });
+    simulateEvent({ type: "uart", port: 1, data: "-two" });
+
+    expect(result.current.uartOutputs[1]).toBe("one-two");
+  });
+
+  it("keeps ports isolated — UART1 traffic never lands in UART0", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    simulateEvent({ type: "uart", port: 0, data: "zero" });
+    simulateEvent({ type: "uart", port: 1, data: "one" });
+
+    expect(result.current.uartOutputs[0]).toBe("zero");
+    expect(result.current.uartOutputs[1]).toBe("one");
+  });
+
+  it("leaves the other port's string referentially identical", () => {
+    // WF-D: the reason for discrete useState per port rather than a
+    // Record/array in state. A record would be rebuilt on every append,
+    // handing the untouched port's terminal a new prop identity and
+    // re-rendering it — which is exactly what memoising UartTerminal is
+    // supposed to avoid.
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    simulateEvent({ type: "uart", port: 0, data: "stable" });
+    const port0Before = result.current.uartOutputs[0];
+
+    simulateEvent({ type: "uart", port: 1, data: "churn" });
+
+    expect(result.current.uartOutputs[0]).toBe(port0Before);
+  });
+
+  it("warns instead of silently dropping output for an unhandled port", () => {
+    // Unreachable while the worker only drains BOARD_UART_PORTS, but
+    // "the device's output vanished" is the hardest symptom to diagnose
+    // from a bug report, so the one path that could cause it says so.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { result } = renderHook(() => useEmulatorWorker("pico"));
+      simulateEvent({ type: "ready" });
+      simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+      simulateEvent({ type: "uart", port: 7, data: "nowhere" });
+
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("port 7"));
+      // And it must not have been misrouted into a real port's pane.
+      expect(result.current.uartOutputs[0]).toBe("");
+      expect(result.current.uartOutputs[1]).toBe("");
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("updates state on step_done", () => {
@@ -192,7 +268,8 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
 
     // Simulate some state
-    simulateEvent({ type: "uart", data: "old output" });
+    simulateEvent({ type: "uart", port: 0, data: "old output" });
+    simulateEvent({ type: "uart", port: 1, data: "old uart1 output" });
     simulateEvent({
       type: "state",
       tick: 1000,
@@ -207,8 +284,11 @@ describe("useEmulatorWorker", () => {
     // Load new ELF
     act(() => result.current.loadElf(new Uint8Array([1])));
 
-    // UART should be cleared immediately on load
-    expect(result.current.uartOutput).toBe("");
+    // WF-D: every port's terminal clears, not just UART0 — a stale
+    // UART1 tail surviving the load would look like the new firmware
+    // printing something it never printed.
+    expect(result.current.uartOutputs[0]).toBe("");
+    expect(result.current.uartOutputs[1]).toBe("");
   });
 
   it("terminates worker on unmount", () => {

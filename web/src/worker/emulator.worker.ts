@@ -1,4 +1,5 @@
 import type { GpioSnapshot, WorkerCommand, WorkerEvent, SpeedTarget } from "./protocol";
+import { uartPortsForBoard } from "../boards";
 import { computeNextBatch } from "./speed-control";
 import type { Scheduler } from "./scheduler";
 import { createMessageChannelScheduler } from "./scheduler";
@@ -89,6 +90,15 @@ export function createHandler(
   let lastIterationTick = 0;
   // Cached sysClkHz — immutable after init, no need to cross boundary repeatedly
   let cachedSysClkHz = 125_000_000;
+  /**
+   * WF-D: UART ports to drain, resolved once from the board id at
+   * `init`. Resolving per drain would mean a table lookup on the
+   * ~20 Hz state path for no benefit — the board cannot change without
+   * a fresh worker (`useEmulatorWorker` keys its effect on `board`).
+   * The `[0]` seed only ever applies before `init`, when `emu` is null
+   * and nothing drains anyway.
+   */
+  let uartPorts: readonly number[] = [0];
 
   // UI-5: debug snapshot subscription state. Gate everything behind
   // `subscribed` so the hot path pays zero cost when the drawer is
@@ -228,10 +238,38 @@ export function createHandler(
     };
   }
 
+  /**
+   * WF-D: drain every UART the board exposes and post one `uart` event
+   * per port that produced bytes.
+   *
+   * One boundary crossing per port per drain — `drain_uart_tx_string`
+   * has no "which ports have data" query, so there is nothing to skip
+   * on the wasm side. What we do skip is the `postMessage`: an empty
+   * drain posts nothing, so an idle UART1 costs a string compare rather
+   * than a structured-clone round trip on every 20 Hz state tick.
+   */
   function drainUart() {
-    const uart = emu!.drain_uart_tx_string(0);
-    if (uart.length > 0) {
-      post({ type: "uart", data: uart });
+    for (const port of uartPorts) {
+      const uart = emu!.drain_uart_tx_string(port);
+      if (uart.length > 0) {
+        post({ type: "uart", port, data: uart });
+      }
+    }
+  }
+
+  /**
+   * WF-D: discard buffered TX on every port without posting it.
+   *
+   * Used by `load_elf`, where the leftover bytes belong to the previous
+   * firmware and the frontend has already cleared its terminals. This
+   * must cover all ports, not just UART0: a stale UART1 tail would
+   * otherwise survive the reload and prepend itself to the new
+   * firmware's first output. Symmetric with `clearPendingUartRx()` on
+   * the RX side.
+   */
+  function discardAllUartTx() {
+    for (const port of uartPorts) {
+      emu!.drain_uart_tx_string(port);
     }
   }
 
@@ -377,6 +415,10 @@ export function createHandler(
       case "init": {
         try {
           emu = createEmulator(cmd.board);
+          // WF-D: resolve the board's UART port list before anything can
+          // drain. Only reached when construction succeeded, so a bogus
+          // board id never installs a port list.
+          uartPorts = uartPortsForBoard(cmd.board);
           cachedSysClkHz = emu.sys_clk_hz();
           post({ type: "init_done", sysClkHz: cachedSysClkHz });
         } catch (e) {
@@ -399,7 +441,7 @@ export function createHandler(
         zeroDelayScheduler.cancel();
         // Discard remaining output from previous firmware (don't post —
         // the frontend has already cleared its terminals in loadElf()).
-        emu.drain_uart_tx_string(0);
+        discardAllUartTx();
         emu.drain_rtt_string();
         // UI-8 follow-up: pre-clear pending RX unconditionally. The
         // Rust bridge (`EmulatorBridge::load_elf`) re-creates the

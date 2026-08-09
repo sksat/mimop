@@ -1,7 +1,12 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useMemo } from "react";
 import "./styles/workbench.css";
 import type { Board } from "./wasm";
-import { getBoardInfo, loadSavedBoard, saveBoard } from "./boards";
+import {
+  BOARD_UART_PORTS,
+  getBoardInfo,
+  loadSavedBoard,
+  saveBoard,
+} from "./boards";
 import { ElfLoader } from "./components/ElfLoader";
 import { Controls } from "./components/Controls";
 import { UartTerminal } from "./components/UartTerminal";
@@ -65,9 +70,40 @@ function BoardArt({ board, ledOn, ledRgb, gpio }: BoardArtProps) {
   }
 }
 
+/**
+ * WF-D: output box height for the stacked terminals. A single-UART
+ * board keeps the historical 200px; two UARTs plus a possible RTT pane
+ * do not fit the column at that size, so each box gives up 50px.
+ */
+const UART_HEIGHT_SINGLE = 200;
+const UART_HEIGHT_STACKED = 150;
+
 function Workbench({ board }: { board: Board }) {
   const emu = useEmulatorWorker(board);
   const [debugDrawerOpen, setDebugDrawerOpen] = useState(false);
+
+  const uartPorts = BOARD_UART_PORTS[board];
+  const uartHeight =
+    uartPorts.length > 1 ? UART_HEIGHT_STACKED : UART_HEIGHT_SINGLE;
+
+  const { pushUartRx } = emu;
+  /**
+   * WF-D: one RX sender per port, built once per board.
+   *
+   * `port` is a fresh binding on each `for…of` iteration, so every
+   * closure captures its own value — the classic single-`let` loop
+   * variable would leave all of them writing to the last port. Building
+   * them here rather than inline in the JSX also keeps each callback
+   * referentially stable, without which the memoised `UartTerminal`
+   * would re-render on every parent update anyway.
+   */
+  const sendToPort = useMemo(() => {
+    const senders = new Map<number, (data: Uint8Array) => void>();
+    for (const port of uartPorts) {
+      senders.set(port, (data: Uint8Array) => pushUartRx(port, data));
+    }
+    return senders;
+  }, [uartPorts, pushUartRx]);
 
   if (!emu.wasmReady) {
     return <div className="loading-screen">Initializing emulator</div>;
@@ -125,19 +161,32 @@ function Workbench({ board }: { board: Board }) {
 
           <div className="uart-container">
             {/*
-              UI-7: UART0 gets the RX input (device sees keystrokes as
-              incoming bytes via `push_uart_rx`). RTT / defmt terminals
-              are host-side observation only — the device has no
-              symmetric receive path, so we deliberately do not pass
-              `onSend`.
+              WF-D: one always-mounted pane per UART the board exposes,
+              stacked in this column. Not tabs and not a port selector:
+              both hide a port that is actively printing, and "my output
+              never showed up" is indistinguishable from a firmware bug
+              from the user's side. Stacking costs vertical space, which
+              `uartHeight` pays for.
+
+              UI-7: every UART pane gets the RX input (the device sees
+              keystrokes as incoming bytes via `push_uart_rx`). RTT /
+              defmt terminals are host-side observation only — the
+              device has no symmetric receive path, so they deliberately
+              get no `onSend`.
             */}
-            <UartTerminal
-              output={emu.uartOutput}
-              onSend={(data) => emu.pushUartRx(0, data)}
-            />
+            {uartPorts.map((port) => (
+              <UartTerminal
+                key={port}
+                label={`UART${port} Output`}
+                output={emu.uartOutputs[port] ?? ""}
+                height={uartHeight}
+                onSend={sendToPort.get(port)}
+              />
+            ))}
             {emu.rttOutput && (
               <UartTerminal
                 output={emu.rttOutput}
+                height={uartHeight}
                 label={emu.hasDefmt ? "defmt Output" : "RTT Output"}
               />
             )}

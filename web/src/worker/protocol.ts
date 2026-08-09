@@ -108,7 +108,20 @@ export type WorkerEvent =
       /** UI-6: GPIO output snapshot (addition-only; optional for backcompat). */
       gpio?: GpioSnapshot;
     }
-  | { type: "uart"; data: string }
+  /**
+   * WF-D: UART TX output, tagged with the port it came from.
+   *
+   * `port` is required, mirroring `push_uart_rx` on the command side —
+   * TX and RX describe the same physical UART and must agree on how it
+   * is named. An optional `port` defaulting to 0 would let a producer
+   * that forgot to tag its event silently dump UART1's output into the
+   * UART0 pane, and nothing downstream could tell that apart from
+   * genuine UART0 traffic.
+   *
+   * Valid values are the board's entry in `BOARD_UART_PORTS`; the
+   * worker only ever emits ports from that table.
+   */
+  | { type: "uart"; port: number; data: string }
   | { type: "rtt"; data: string; format: "defmt" | "raw" }
   | {
       type: "step_done";

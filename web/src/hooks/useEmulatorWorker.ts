@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Board } from "../wasm";
 import type {
   GpioSnapshot,
@@ -19,7 +19,22 @@ export function useEmulatorWorker(board: Board) {
   const [sysClkHz, setSysClkHz] = useState(125_000_000);
   const [speed, setSpeed] = useState<number | undefined>(undefined);
   const [targetSpeed, setTargetSpeedState] = useState<SpeedTarget>("unlimited");
-  const [uartOutput, setUartOutput] = useState("");
+  /**
+   * WF-D: one discrete `useState` per UART port, deliberately not a
+   * `Record<number, string>` or a single array in state.
+   *
+   * A record/array would be replaced wholesale on every append, so a
+   * byte arriving on UART1 would hand UART0's terminal a new prop
+   * identity too and re-render it. With separate slots the untouched
+   * port's string is referentially identical across the update, which
+   * is what lets the memoised `UartTerminal` skip the render.
+   *
+   * The slot count is `MAX_UART_PORTS`; `boards.test.ts` pins
+   * `BOARD_UART_PORTS` below it so no board can ask for a port that has
+   * nowhere to land.
+   */
+  const [uart0Output, setUart0Output] = useState("");
+  const [uart1Output, setUart1Output] = useState("");
   const [rttOutput, setRttOutput] = useState("");
   const [hasDefmt, setHasDefmt] = useState(false);
   const [ledOn, setLedOn] = useState<boolean | undefined>(undefined);
@@ -78,6 +93,55 @@ export function useEmulatorWorker(board: Board) {
     null,
   );
 
+  /**
+   * WF-D: port-indexed view of the discrete per-port state. `port` is
+   * the index, so `uartOutputs[1]` is UART1 regardless of which ports
+   * the current board exposes; a board without UART1 simply never
+   * produces events for that slot and it stays `""`.
+   *
+   * Memoised so the array identity only changes when one of the strings
+   * does — a consumer that spreads it into a dependency list does not
+   * re-run on every unrelated state update of the hook.
+   */
+  const uartOutputs = useMemo<readonly string[]>(
+    () => [uart0Output, uart1Output],
+    [uart0Output, uart1Output],
+  );
+
+  /**
+   * WF-D: route one `uart` event to its port's state slot.
+   *
+   * The `default` arm warns instead of dropping quietly. It is
+   * unreachable while the worker only drains `BOARD_UART_PORTS` (all
+   * entries `< MAX_UART_PORTS`), but "device output disappeared" is the
+   * single hardest symptom to diagnose from a screenshot, so the one
+   * case that could cause it says so on the console.
+   */
+  const appendUartOutput = useCallback((port: number, data: string) => {
+    switch (port) {
+      case 0:
+        setUart0Output((prev) => prev + data);
+        break;
+      case 1:
+        setUart1Output((prev) => prev + data);
+        break;
+      default:
+        console.warn(
+          `useEmulatorWorker: dropped ${data.length} B of UART output for unhandled port ${port}`,
+        );
+    }
+  }, []);
+
+  /**
+   * WF-D: clear every port's terminal. Used by `loadElf` — the previous
+   * firmware's output must not bleed into the next one on any port, the
+   * mirror image of the worker's `discardAllUartTx()` / RX-queue reset.
+   */
+  const resetAllUartOutput = useCallback(() => {
+    setUart0Output("");
+    setUart1Output("");
+  }, []);
+
   const workerRef = useRef<InstanceType<typeof EmulatorWorker> | null>(null);
 
   function send(cmd: WorkerCommand) {
@@ -127,7 +191,7 @@ export function useEmulatorWorker(board: Board) {
           if (event.gpio !== undefined) setGpio(event.gpio);
           break;
         case "uart":
-          setUartOutput((prev) => prev + event.data);
+          appendUartOutput(event.port, event.data);
           break;
         case "rtt":
           setRttOutput((prev) => prev + event.data);
@@ -152,10 +216,10 @@ export function useEmulatorWorker(board: Board) {
       workerRef.current = null;
       worker.terminate();
     };
-  }, [board, setWarning]);
+  }, [board, setWarning, appendUartOutput]);
 
   const loadElf = useCallback((data: Uint8Array) => {
-    setUartOutput("");
+    resetAllUartOutput();
     setRttOutput("");
     setHasDefmt(false);
     setWarning(null);
@@ -171,7 +235,7 @@ export function useEmulatorWorker(board: Board) {
     // worker posts right after `load_done`.
     setGpio(undefined);
     send({ type: "load_elf", data });
-  }, [setWarning]);
+  }, [setWarning, resetAllUartOutput]);
 
   const run = useCallback(() => {
     send({ type: "run" });
@@ -232,7 +296,8 @@ export function useEmulatorWorker(board: Board) {
     sysClkHz,
     speed,
     targetSpeed,
-    uartOutput,
+    /** WF-D: per-port UART TX output, indexed by port number. */
+    uartOutputs,
     rttOutput,
     hasDefmt,
     warning,

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 const MAX_LENGTH = 100_000;
 
@@ -38,13 +38,24 @@ interface UartTerminalProps {
    * mid-session are intentionally ignored.
    */
   defaultLineEnding?: UartLineEnding;
+  /**
+   * WF-D: output box height in CSS pixels. The workbench stacks one
+   * pane per UART plus an optional RTT pane in a single column, so a
+   * two-UART board shrinks each box (200 → 150) to keep the stack on
+   * screen without scrolling. Kept a prop rather than a CSS rule so the
+   * caller that knows the port count owns the decision.
+   */
+  height?: number;
 }
 
-export function UartTerminal({
+const DEFAULT_HEIGHT = 200;
+
+function UartTerminalImpl({
   output,
   label = "UART0 Output",
   onSend,
   defaultLineEnding = "lf",
+  height = DEFAULT_HEIGHT,
 }: UartTerminalProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -74,7 +85,7 @@ export function UartTerminal({
         aria-label={outputAriaLabel}
         style={{
           width: "100%",
-          height: 200,
+          height,
           fontFamily: "monospace",
           fontSize: 13,
           backgroundColor: "#1a1a1a",
@@ -97,6 +108,20 @@ export function UartTerminal({
     </div>
   );
 }
+
+/**
+ * WF-D: memoised so a byte arriving on one UART does not re-render the
+ * other port's terminal.
+ *
+ * This is only worth anything because the surrounding wiring keeps the
+ * props referentially stable: `useEmulatorWorker` holds discrete state
+ * per port (an untouched port's `output` string is identical across the
+ * update) and the workbench builds one `onSend` closure per port once,
+ * outside render. Either of those regressing to a fresh identity per
+ * render would make `memo` a pure cost — see the isolation test in
+ * `UartTerminal.test.tsx`.
+ */
+export const UartTerminal = memo(UartTerminalImpl);
 
 /**
  * UI-7: lowercase / kebab-friendly identifier suffix for aria/id

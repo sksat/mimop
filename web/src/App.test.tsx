@@ -1,8 +1,20 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import App from "./App";
-import { BOARDS } from "./boards";
+import { BOARDS, BOARD_UART_PORTS } from "./boards";
 import type { Board } from "./wasm";
+
+/**
+ * WF-D: the emulator hook is stubbed, but tests need to reach into the
+ * stub — to see which port a terminal's `onSend` targets, and to feed
+ * per-port output. `hookState` is the mutable handle; `beforeEach`
+ * resets it so a test's overrides never leak into the next one.
+ */
+const hookState = {
+  uartOutputs: ["", ""] as readonly string[],
+  rttOutput: "",
+  pushUartRx: vi.fn(),
+};
 
 // The real hook spins up a Web Worker and instantiates the WASM module,
 // neither of which exists under jsdom. Routing is the subject here, so
@@ -18,8 +30,8 @@ vi.mock("./hooks/useEmulatorWorker", () => ({
     sysClkHz: 125_000_000,
     speed: undefined,
     targetSpeed: "unlimited" as const,
-    uartOutput: "",
-    rttOutput: "",
+    uartOutputs: hookState.uartOutputs,
+    rttOutput: hookState.rttOutput,
     hasDefmt: false,
     ledOn: false,
     ledRgb: undefined,
@@ -32,7 +44,7 @@ vi.mock("./hooks/useEmulatorWorker", () => ({
     pause: vi.fn(),
     step: vi.fn(),
     setTargetSpeed: vi.fn(),
-    pushUartRx: vi.fn(),
+    pushUartRx: hookState.pushUartRx,
     dismissWarning: vi.fn(),
     subscribeDebugSnapshot: vi.fn(),
     unsubscribeDebugSnapshot: vi.fn(),
@@ -47,6 +59,12 @@ function boardArt(container: HTMLElement): string | null {
     null
   );
 }
+
+beforeEach(() => {
+  hookState.uartOutputs = ["", ""];
+  hookState.rttOutput = "";
+  hookState.pushUartRx = vi.fn();
+});
 
 describe("App board routing", () => {
   beforeEach(() => {
@@ -187,5 +205,145 @@ describe("App board routing", () => {
       }
       unmount();
     }
+  });
+});
+
+describe("WF-D: stacked UART panes", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  function paneLabels(): string[] {
+    return screen
+      .getAllByRole("textbox")
+      .map((el) => el.getAttribute("aria-label") ?? "")
+      .filter((name) => name.endsWith("(output)"));
+  }
+
+  it("mounts one always-visible pane per UART the board has", () => {
+    // M3: stacked panes, not tabs and not a port selector. Both of the
+    // rejected shapes leave a printing UART hidden behind a click, and
+    // "nothing was printed" is indistinguishable from a firmware bug.
+    localStorage.setItem(STORAGE_KEY, "pico");
+    render(<App />);
+    expect(paneLabels()).toEqual([
+      "UART0 Output (output)",
+      "UART1 Output (output)",
+    ]);
+  });
+
+  it("mounts only UART0 on a single-USART board", () => {
+    localStorage.setItem(STORAGE_KEY, "arduino-uno");
+    render(<App />);
+    expect(paneLabels()).toEqual(["UART0 Output (output)"]);
+  });
+
+  it("mounts a pane for every port in BOARD_UART_PORTS, on every board", () => {
+    // Ties the rendered panes to the table rather than to a hardcoded
+    // count, so adding a port to a board cannot leave its output with
+    // nowhere to display.
+    for (const b of BOARDS) {
+      localStorage.setItem(STORAGE_KEY, b.id);
+      const { unmount } = render(<App />);
+      expect(paneLabels(), `panes for ${b.id}`).toEqual(
+        BOARD_UART_PORTS[b.id].map((p) => `UART${p} Output (output)`),
+      );
+      unmount();
+    }
+  });
+
+  it("routes each port's output to its own pane", () => {
+    localStorage.setItem(STORAGE_KEY, "pico");
+    hookState.uartOutputs = ["zero-side", "one-side"];
+    render(<App />);
+    expect(screen.getByLabelText("UART0 Output (output)")).toHaveValue(
+      "zero-side",
+    );
+    expect(screen.getByLabelText("UART1 Output (output)")).toHaveValue(
+      "one-side",
+    );
+  });
+
+  it("gives every UART pane an RX input", () => {
+    localStorage.setItem(STORAGE_KEY, "pico");
+    render(<App />);
+    expect(screen.getByLabelText("UART0 Output (RX input)")).toBeInTheDocument();
+    expect(screen.getByLabelText("UART1 Output (RX input)")).toBeInTheDocument();
+  });
+
+  it("sends UART1 input to port 1, not port 0", () => {
+    // The closure-capture trap: building `onSend` inline in the JSX
+    // with a shared loop variable, or reusing one hardcoded
+    // `pushUartRx(0, …)` for every pane, both make typing into the
+    // UART1 pane inject into UART0's RX FIFO — silently, since the
+    // firmware just sees bytes on the wrong port.
+    localStorage.setItem(STORAGE_KEY, "pico");
+    render(<App />);
+
+    fireEvent.change(screen.getByLabelText("UART1 Output (RX input)"), {
+      target: { value: "to-one" },
+    });
+    fireEvent.keyDown(screen.getByLabelText("UART1 Output (RX input)"), {
+      key: "Enter",
+    });
+
+    expect(hookState.pushUartRx).toHaveBeenCalledTimes(1);
+    const [port, bytes] = hookState.pushUartRx.mock.calls[0] as [
+      number,
+      Uint8Array,
+    ];
+    expect(port).toBe(1);
+    expect(new TextDecoder().decode(bytes)).toBe("to-one\n");
+  });
+
+  it("sends UART0 input to port 0", () => {
+    localStorage.setItem(STORAGE_KEY, "pico");
+    render(<App />);
+
+    fireEvent.change(screen.getByLabelText("UART0 Output (RX input)"), {
+      target: { value: "to-zero" },
+    });
+    fireEvent.keyDown(screen.getByLabelText("UART0 Output (RX input)"), {
+      key: "Enter",
+    });
+
+    expect(hookState.pushUartRx.mock.calls[0][0]).toBe(0);
+  });
+
+  it("shrinks the output boxes when two UARTs share the column", () => {
+    localStorage.setItem(STORAGE_KEY, "pico");
+    const { unmount } = render(<App />);
+    for (const name of ["UART0 Output (output)", "UART1 Output (output)"]) {
+      expect(screen.getByLabelText(name), name).toHaveStyle({
+        height: "150px",
+      });
+    }
+    unmount();
+
+    // A single-UART board keeps the historical 200px — the shrink is
+    // there to fit the stack, not a blanket restyle.
+    localStorage.setItem(STORAGE_KEY, "arduino-uno");
+    render(<App />);
+    expect(screen.getByLabelText("UART0 Output (output)")).toHaveStyle({
+      height: "200px",
+    });
+  });
+
+  it("keeps the RTT pane read-only alongside the UART panes", () => {
+    // RTT is host-side observation; the device has no symmetric receive
+    // path, so it must not sprout a Send box just because its
+    // neighbours have one.
+    localStorage.setItem(STORAGE_KEY, "pico");
+    hookState.rttOutput = "rtt says hi";
+    render(<App />);
+
+    expect(screen.getByLabelText("RTT Output (output)")).toHaveValue(
+      "rtt says hi",
+    );
+    expect(
+      screen.queryByLabelText("RTT Output (RX input)"),
+    ).not.toBeInTheDocument();
+    // Two UART panes still present, each with its own input.
+    expect(screen.getAllByRole("button", { name: "Send" })).toHaveLength(2);
   });
 });

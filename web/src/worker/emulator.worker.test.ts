@@ -127,6 +127,31 @@ describe("emulator worker message handler", () => {
       );
     });
 
+    it("discards buffered TX on every port without posting it", () => {
+      // WF-D: the frontend clears all its terminals in loadElf(), so any
+      // bytes still buffered belong to the previous firmware. Draining
+      // port 0 only (the pre-WF-D behaviour) left UART1's tail in the
+      // FIFO to prepend itself to the next firmware's first output.
+      mockBridge.drain_uart_tx_string.mockImplementation(
+        (port: number) => `stale${port}`,
+      );
+
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      mockBridge.drain_uart_tx_string.mockClear();
+      posted.length = 0;
+
+      handler({ type: "load_elf", data: new Uint8Array([1, 2, 3]) });
+
+      const drained = mockBridge.drain_uart_tx_string.mock.calls.map(
+        (c) => c[0],
+      );
+      expect(drained).toContain(0);
+      expect(drained).toContain(1);
+      // Discarded, not forwarded: no terminal should receive the tail.
+      expect(posted.filter((e) => e.type === "uart")).toHaveLength(0);
+    });
+
     it("posts error when load_elf fails", () => {
       mockBridge.load_elf.mockImplementation(() => {
         throw new Error("bad elf");
@@ -177,8 +202,10 @@ describe("emulator worker message handler", () => {
       );
     });
 
-    it("drains UART on step and posts uart event", () => {
-      mockBridge.drain_uart_tx_string.mockReturnValue("hello");
+    it("drains UART on step and posts a port-tagged uart event", () => {
+      mockBridge.drain_uart_tx_string.mockImplementation((port: number) =>
+        port === 0 ? "hello" : "",
+      );
 
       const handler = createTestHandler();
       handler({ type: "init", board: "pico" });
@@ -186,7 +213,7 @@ describe("emulator worker message handler", () => {
 
       handler({ type: "step" });
 
-      expect(posted).toContainEqual({ type: "uart", data: "hello" });
+      expect(posted).toContainEqual({ type: "uart", port: 0, data: "hello" });
     });
 
     it("drains UART with an explicit port argument", () => {
@@ -199,6 +226,60 @@ describe("emulator worker message handler", () => {
       handler({ type: "step" });
 
       expect(mockBridge.drain_uart_tx_string).toHaveBeenCalledWith(0);
+    });
+
+    it("drains every port the board exposes, tagging each event", () => {
+      // WF-D: the whole point of the port table. Before it, the worker
+      // drained port 0 only, so a firmware printing on UART1 looked
+      // like a firmware that printed nothing.
+      mockBridge.drain_uart_tx_string.mockImplementation(
+        (port: number) => `from${port}`,
+      );
+
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      posted.length = 0;
+
+      handler({ type: "step" });
+
+      expect(mockBridge.drain_uart_tx_string).toHaveBeenCalledWith(0);
+      expect(mockBridge.drain_uart_tx_string).toHaveBeenCalledWith(1);
+      expect(posted).toContainEqual({ type: "uart", port: 0, data: "from0" });
+      expect(posted).toContainEqual({ type: "uart", port: 1, data: "from1" });
+    });
+
+    it("posts a uart event for UART1 alone when only UART1 has output", () => {
+      // The failure this guards is a drain loop that tags every event
+      // with the first port, or that stops after port 0 produces "".
+      mockBridge.drain_uart_tx_string.mockImplementation((port: number) =>
+        port === 1 ? "only-one" : "",
+      );
+
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      posted.length = 0;
+
+      handler({ type: "step" });
+
+      expect(posted.filter((e) => e.type === "uart")).toEqual([
+        { type: "uart", port: 1, data: "only-one" },
+      ]);
+    });
+
+    it("drains only port 0 on a single-UART board", () => {
+      // Arduino UNO's ATmega328P has one USART; draining a port the
+      // board does not have costs a boundary crossing per state tick
+      // for a guaranteed-empty string.
+      mockBridge.drain_uart_tx_string.mockReturnValue("");
+
+      const handler = createTestHandler();
+      handler({ type: "init", board: "arduino-uno" });
+      mockBridge.drain_uart_tx_string.mockClear();
+
+      handler({ type: "step" });
+
+      const ports = mockBridge.drain_uart_tx_string.mock.calls.map((c) => c[0]);
+      expect(new Set(ports)).toEqual(new Set([0]));
     });
 
     it("does not post uart event when empty", () => {
@@ -316,14 +397,42 @@ describe("emulator worker message handler", () => {
     it("drains UART on halt", () => {
       mockBridge.run_slice.mockReturnValue(100);
       mockBridge.is_halted.mockReturnValue(true);
-      mockBridge.drain_uart_tx_string.mockReturnValue("final output");
+      mockBridge.drain_uart_tx_string.mockImplementation((port: number) =>
+        port === 0 ? "final output" : "",
+      );
 
       const handler = createTestHandler();
       initAndLoad(handler);
 
       handler({ type: "run" });
 
-      expect(posted).toContainEqual({ type: "uart", data: "final output" });
+      expect(posted).toContainEqual({
+        type: "uart",
+        port: 0,
+        data: "final output",
+      });
+    });
+
+    it("drains UART1 on halt too, not just UART0", () => {
+      // The halt path has its own drain call; an early version of the
+      // port loop only reached the ~20Hz state path, so a firmware that
+      // printed on UART1 and then halted lost its last output.
+      mockBridge.run_slice.mockReturnValue(100);
+      mockBridge.is_halted.mockReturnValue(true);
+      mockBridge.drain_uart_tx_string.mockImplementation((port: number) =>
+        port === 1 ? "uart1 tail" : "",
+      );
+
+      const handler = createTestHandler();
+      initAndLoad(handler);
+
+      handler({ type: "run" });
+
+      expect(posted).toContainEqual({
+        type: "uart",
+        port: 1,
+        data: "uart1 tail",
+      });
     });
   });
 
