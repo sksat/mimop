@@ -20,9 +20,25 @@
 #define UART0_BASE 0x40034000
 #define UART1_BASE 0x40038000
 
-#define UART_DR(base) (*(volatile uint32_t *)((base) + 0x00))
-#define UART_FR(base) (*(volatile uint32_t *)((base) + 0x18))
-#define UART_CR(base) (*(volatile uint32_t *)((base) + 0x30))
+#define UART_DR(base)    (*(volatile uint32_t *)((base) + 0x00))
+#define UART_FR(base)    (*(volatile uint32_t *)((base) + 0x18))
+#define UART_IBRD(base)  (*(volatile uint32_t *)((base) + 0x24))
+#define UART_FBRD(base)  (*(volatile uint32_t *)((base) + 0x28))
+#define UART_LCR_H(base) (*(volatile uint32_t *)((base) + 0x2c))
+#define UART_CR(base)    (*(volatile uint32_t *)((base) + 0x30))
+
+// 115200 baud @ 48 MHz clk_peri: 48_000_000 / (16 * 115200) = 26.04166...
+// IBRD = 26 (integer part), FBRD = round(0.04166 * 64) = 3.
+// WF-E made the paced RX path reject pushes with IBRD=0 && FBRD=0
+// (BaudUnconfigured), so this fixture must program divisors before
+// the host can inject anything into either UART's RX FIFO.
+#define UART_IBRD_115200 26
+#define UART_FBRD_115200 3
+
+// LCR_H WLEN field: 8 data bits = 0b11, in bits[6:5]. FEN (FIFO enable)
+// is bit 4. Writing LCR_H is what commits the queued IBRD/FBRD values
+// into the baud divider — required by the PL011 programming model.
+#define LCR_H_8N1_FIFO ((3u << 5) | (1u << 4))
 
 #define FR_RXFE (1u << 4) // RX FIFO empty
 #define FR_TXFF (1u << 5) // TX FIFO full
@@ -60,6 +76,19 @@ void reset_handler(void) {
     // Wait for peripherals to come out of reset.
     while (~RESETS_RESET_DONE)
         ;
+
+    // Program baud divisors and commit via LCR_H before enabling the
+    // UARTs, mirroring what a real Pico SDK uart_init() does. Without
+    // this, WF-E's paced RX path treats a host paste as arriving on an
+    // unconfigured line and drops it (BaudUnconfigured), so the echo
+    // e2e test would only ever see the startup banner.
+    UART_IBRD(UART0_BASE) = UART_IBRD_115200;
+    UART_FBRD(UART0_BASE) = UART_FBRD_115200;
+    UART_LCR_H(UART0_BASE) = LCR_H_8N1_FIFO;
+
+    UART_IBRD(UART1_BASE) = UART_IBRD_115200;
+    UART_FBRD(UART1_BASE) = UART_FBRD_115200;
+    UART_LCR_H(UART1_BASE) = LCR_H_8N1_FIFO;
 
     UART_CR(UART0_BASE) = CR_UARTEN | CR_TXE | CR_RXE;
     UART_CR(UART1_BASE) = CR_UARTEN | CR_TXE | CR_RXE;
