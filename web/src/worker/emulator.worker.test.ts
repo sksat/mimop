@@ -875,7 +875,9 @@ describe("emulator worker message handler", () => {
           rxSummary({
             accepted: 0,
             rejected: data.length,
-            reason: "UART receiver disabled (firmware has not enabled UARTEN/RXE)",
+            reason:
+              "UART receiver disabled (firmware has not enabled UARTEN/RXE) " +
+              "— wait until the firmware has initialized the UART, then send again",
           }),
       );
       handler({
@@ -890,11 +892,82 @@ describe("emulator worker message handler", () => {
       expect(warnings[0]).toMatchObject({
         message: expect.stringContaining("receiver disabled"),
       });
+      // The worker forwards the bridge's reason verbatim, including the
+      // "what do I do now" half. Dropping a pre-init paste is by design
+      // (DESIGN.md §10.3 "既知の制限: 初期化前の入力は破棄される"), so the
+      // banner has to be actionable or it reads as a dead terminal.
+      expect(warnings[0]).toMatchObject({
+        message: expect.stringContaining(
+          "wait until the firmware has initialized the UART",
+        ),
+      });
       // Dropped for good: a later step must not re-offer them.
       mockBridge.push_uart_rx_bytes.mockClear();
       handler({ type: "step" });
       expect(mockBridge.push_uart_rx_bytes).not.toHaveBeenCalled();
     });
+
+    // `retryable: true` on every row is load-bearing, not decoration.
+    // Without it the pre-fix code fell into the "non-retryable rejection"
+    // branch and dropped the port queue anyway, which laundered the cursor
+    // corruption and let these rows pass against the very bug they exist to
+    // catch. With it, the old `typeof === "number"` guard fails all three:
+    //   1.5   → cursor lands mid-chunk; byte 2 is re-offered and delivered twice
+    //   -4    → clamps to 0, so the chunk is kept and re-offered forever
+    //   1e999 → clamps to chunkLen, silently swallowing bytes the emulator
+    //           never took, with no warning at all
+    // (`"3"` and `null` are deliberately absent: they fail the old guard
+    // too, so they only re-exercise the adjacent "unreadable summary" test.)
+    it.each([
+      ["fractional", '{"accepted":1.5,"retryable":true}'],
+      ["negative", '{"accepted":-4,"retryable":true}'],
+      // JSON has no Infinity literal, but an out-of-range exponent parses
+      // to one — this is how it actually reaches us.
+      ["Infinity", '{"accepted":1e999,"retryable":true}'],
+    ])(
+      "WF-E: a non-integer `accepted` (%s) never wedges the port",
+      (_label, raw) => {
+        // The clamp the old guard leaned on does not survive contact with
+        // any of these: `Math.min(1.5, n)` is 1.5, `Math.max(-4, 0)` is 0,
+        // `Math.min(Infinity, n)` is n. (`NaN` would poison the cursor
+        // outright — every later comparison against it is false — but JSON
+        // cannot express NaN, so that one is unreachable here and the guard
+        // covers it only defensively.) Anything that is not a non-negative
+        // integer is now treated like an unparseable summary: nothing was
+        // taken, the queue is dropped once with a diagnostic, and the port
+        // is immediately usable again.
+        const handler = createTestHandler();
+        handler({ type: "init", board: "pico" });
+        mockBridge.push_uart_rx_bytes.mockImplementationOnce(() => raw);
+        handler({
+          type: "push_uart_rx",
+          port: 0,
+          data: new Uint8Array([1, 2, 3]),
+        });
+        posted.length = 0;
+        handler({ type: "step" });
+        expect(posted.filter((e) => e.type === "warning")).toHaveLength(1);
+
+        // No spinning: the rejected bytes are not re-offered...
+        mockBridge.push_uart_rx_bytes.mockClear();
+        handler({ type: "step" });
+        expect(mockBridge.push_uart_rx_bytes).not.toHaveBeenCalled();
+
+        // ...and the port still works — the cursor was never corrupted.
+        handler({
+          type: "push_uart_rx",
+          port: 0,
+          data: new Uint8Array([7, 8, 9]),
+        });
+        handler({ type: "step" });
+        const calls = mockBridge.push_uart_rx_bytes.mock.calls as [
+          number,
+          Uint8Array,
+        ][];
+        expect(calls).toHaveLength(1);
+        expect(Array.from(calls[0][1])).toEqual([7, 8, 9]);
+      },
+    );
 
     it("WF-E: an unreadable summary drops the queue instead of spinning", () => {
       const handler = createTestHandler();

@@ -207,14 +207,27 @@ export function createHandler(
   function parseUartRxSummary(raw: string, chunkLen: number): UartRxPushSummary {
     try {
       const parsed = JSON.parse(raw) as Partial<UartRxPushSummary>;
-      if (typeof parsed.accepted === "number") {
-        // Clamp before it reaches the queue cursor: an out-of-range count
-        // would desynchronise `head` from `pendingUartRxSize` and corrupt
-        // every later hand-over, which is far worse than the bad count.
-        const accepted = Math.min(Math.max(parsed.accepted, 0), chunkLen);
+      // A `typeof === "number"` test is not enough, because the clamp that
+      // was meant to contain a bad value does not survive contact with the
+      // interesting ones: `Math.min(Math.max(NaN, 0), n)` is NaN, which
+      // poisons `head`/`pendingUartRxSize` in `consumePendingUartRx` and
+      // wedges the port for the rest of the session (every later
+      // comparison against a NaN cursor is false); `Math.min(1.5, n)` is
+      // 1.5, which slides the cursor off a byte boundary; and `Infinity`
+      // clamps to `chunkLen`, silently swallowing a whole chunk the
+      // emulator never took. Only a non-negative integer is a count.
+      const accepted = parsed.accepted;
+      if (
+        typeof accepted === "number" &&
+        Number.isInteger(accepted) &&
+        accepted >= 0
+      ) {
+        // The upper end still needs clamping: a bridge claiming it took
+        // more than it was offered would desynchronise the cursor too.
+        const takenCount = Math.min(accepted, chunkLen);
         return {
-          accepted,
-          rejected: chunkLen - accepted,
+          accepted: takenCount,
+          rejected: chunkLen - takenCount,
           reason: parsed.reason ?? null,
           retryTick: parsed.retryTick ?? null,
           retryable: parsed.retryable === true,

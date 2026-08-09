@@ -192,14 +192,11 @@ impl EmulatorBridge {
     /// silently swallowed — a bulk push is worth a diagnostic.
     pub fn push_uart_rx_bytes(&mut self, port: u32, data: &[u8]) -> String {
         let Ok(p) = u8::try_from(port) else {
-            return crate::bridge::UartRxPushSummary {
-                accepted: 0,
-                rejected: data.len(),
-                reason: Some("no such UART port on this board"),
-                retry_tick: None,
-                retryable: false,
-            }
-            .to_json();
+            // Shared constructor, not a second copy of the literal: this
+            // path is unreachable from a native test (it sits behind
+            // `#[wasm_bindgen]`), so a hand-written string here would be
+            // the one rejection reason nothing pins.
+            return crate::bridge::UartRxPushSummary::unknown_port(data.len()).to_json();
         };
         self.system.push_uart_rx_bytes(p, data).to_json()
     }
@@ -207,11 +204,20 @@ impl EmulatorBridge {
     /// WF-E: pin a UART's paced RX arrival rate to `baud`, independently of
     /// what the firmware programs. Pass `0` to restore register-derived
     /// pacing. Intended for fixtures and deterministic replay.
-    pub fn set_uart_rx_baud_override(&mut self, port: u32, baud: u32) {
-        if let Ok(p) = u8::try_from(port) {
-            self.system
-                .set_uart_rx_baud_override(p, (baud > 0).then_some(baud));
-        }
+    ///
+    /// Returns whether the port index was in range. Like
+    /// [`Self::push_uart_rx_bytes`], an out-of-range `port` is reported
+    /// rather than swallowed: a fixture that pins the wrong port would
+    /// otherwise run at the firmware's cadence and fail somewhere far from
+    /// the cause. (A *known* port with no paced model still returns `true`
+    /// and is ignored board-side — that is the trait default's business.)
+    pub fn set_uart_rx_baud_override(&mut self, port: u32, baud: u32) -> bool {
+        let Ok(p) = u8::try_from(port) else {
+            return false;
+        };
+        self.system
+            .set_uart_rx_baud_override(p, (baud > 0).then_some(baud));
+        true
     }
 
     /// WF-D: drain the specified UART's TX buffer as a UTF-8 string

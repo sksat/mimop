@@ -51,6 +51,20 @@ const RX_FIFO_CAPACITY: usize = 2;
 /// Kept in lockstep with the PL011 side (`pl011::RX_PENDING_CAP`).
 const RX_PENDING_CAP: usize = 512;
 
+/// System clock the USART's cycle counts are expressed in.
+///
+/// UBRR0-derived frame times are already in system clocks, so this constant
+/// is only needed by the baud *override* path, which starts from a bit rate
+/// in Hz. Matches `ArduinoUnoSystem::sys_clk_hz()`.
+///
+/// Hard-coded rather than plumbed per instance (PL011 carries its own
+/// `sys_clk_hz` because RP2040 and RP2350 differ): every ATmega328P board
+/// modelled today runs at 16 MHz. A board at another crystal — an 8 MHz
+/// 3.3 V variant is the realistic one — would need this threaded through
+/// from the board, or its overridden RX would pace at 2× the requested
+/// rate. Register-derived pacing is unaffected either way.
+const SYS_CLK_HZ: u64 = 16_000_000;
+
 /// Outcome of a paced RX injection ([`AvrUsart::inject_rx_after_frame`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RxEnqueue {
@@ -60,6 +74,9 @@ pub enum RxEnqueue {
     ReceiverDisabled,
     /// The wire queue is at [`RX_PENDING_CAP`].
     QueueFull,
+    /// Firmware has not programmed UBRR0 yet, so there is no line rate to
+    /// pace against. Mirrors `pl011::RxEnqueue::BaudUnconfigured`.
+    BaudUnconfigured,
 }
 
 /// One UART data frame, used to express RX error flags for an injected byte.
@@ -124,6 +141,18 @@ pub struct AvrUsart {
     /// Each entry counts down `cycles_left` system clocks before it is committed
     /// to `rx_buffer`. This models baud-rate-dependent receive timing.
     rx_pending: VecDeque<PendingRx>,
+    /// Whether firmware has written UBRR0H/UBRR0L at least once.
+    ///
+    /// UBRR0's reset value is 0, which is *also* a legal setting (1 Mbaud at
+    /// 16 MHz), so the register alone cannot distinguish "untouched" from
+    /// "deliberately set to the fastest rate". Tracking the write lets the
+    /// paced RX path refuse to invent a line rate without penalising
+    /// firmware that genuinely wants UBRR0 = 0.
+    ubrr0_programmed: bool,
+    /// Test/replay override: pace the RX wire at this baud instead of
+    /// deriving it from UBRR0/U2X0. `None` (default) = use the registers.
+    /// Mirrors `pl011::Uart::rx_baud_override`.
+    rx_baud_override: Option<u32>,
 }
 
 /// A frame in flight on the RX wire, delivered after `cycles_left` system clocks.
@@ -147,6 +176,8 @@ impl Default for AvrUsart {
             rx_buffer: VecDeque::new(),
             rx_data: RxFrame::default(),
             rx_pending: VecDeque::new(),
+            ubrr0_programmed: false,
+            rx_baud_override: None,
         }
     }
 }
@@ -215,11 +246,57 @@ impl AvrUsart {
         if self.rx_pending.len() >= RX_PENDING_CAP {
             return RxEnqueue::QueueFull;
         }
+        if !self.is_rx_baud_configured() {
+            return RxEnqueue::BaudUnconfigured;
+        }
         self.rx_pending.push_back(PendingRx {
             frame,
-            cycles_left: self.frame_cycles(),
+            cycles_left: self.rx_frame_cycles(),
         });
         RxEnqueue::Accepted
+    }
+
+    /// Whether the paced RX path has a line rate to work from.
+    ///
+    /// False only in the reset state: RXEN0 may legally be set before
+    /// UBRR0 is written, and pacing that window off the reset value would
+    /// clock bytes in at F_CPU/16 (1 Mbaud — 104× a 9600-baud firmware's
+    /// intent). The 2-deep receive buffer then turns the burst into a
+    /// silent DOR0 drop, so the paced path refuses instead and lets the
+    /// host say why. The immediate [`inject_rx`](AvrUsart::inject_rx) path
+    /// and [`set_rx_baud_override`](AvrUsart::set_rx_baud_override) both
+    /// bypass this.
+    fn is_rx_baud_configured(&self) -> bool {
+        self.rx_baud_override.is_some() || self.ubrr0_programmed
+    }
+
+    /// Pin the paced RX path to a fixed baud, ignoring UBRR0/U2X0.
+    ///
+    /// Intended for fixtures and deterministic replay, where the arrival
+    /// cadence belongs to the scenario rather than to the firmware. `None`
+    /// (the default) restores register-derived pacing; `Some(0)` is treated
+    /// as "no override" rather than dividing by zero. Counterpart of
+    /// `pl011::Uart::set_rx_baud_override`.
+    pub fn set_rx_baud_override(&mut self, baud: Option<u32>) {
+        self.rx_baud_override = baud.filter(|b| *b > 0);
+    }
+
+    /// The currently active paced-RX baud override, if any.
+    pub fn rx_baud_override(&self) -> Option<u32> {
+        self.rx_baud_override
+    }
+
+    /// Frame time used by the paced RX wire, in system clock cycles.
+    ///
+    /// Equal to [`frame_cycles`](AvrUsart::frame_cycles) unless a baud
+    /// override is in force, in which case the bit time comes from the
+    /// override instead of UBRR0. Floored at one cycle so a degenerate
+    /// override still advances virtual time.
+    pub fn rx_frame_cycles(&self) -> u64 {
+        match self.rx_baud_override {
+            Some(baud) => (SYS_CLK_HZ * self.frame_bits() / u64::from(baud)).max(1),
+            None => self.frame_cycles(),
+        }
     }
 
     /// Number of frames currently in flight on the RX wire.
@@ -426,10 +503,12 @@ impl AvrUsart {
             }
             0xC4 => {
                 self.ubrr0 = (self.ubrr0 & 0x0F00) | value as u16;
+                self.ubrr0_programmed = true;
                 true
             }
             0xC5 => {
                 self.ubrr0 = (self.ubrr0 & 0x00FF) | ((value as u16 & 0x0F) << 8);
+                self.ubrr0_programmed = true;
                 true
             }
             0xC6 => {
@@ -805,6 +884,93 @@ mod tests {
         assert!(usart.tick(), "frame should commit on the final cycle");
         assert!(usart.ucsr0a & (1 << RXC0) != 0);
         assert_eq!(usart.io_read(0xC6), Some(b'Q'));
+    }
+
+    #[test]
+    fn timed_rx_rejected_until_ubrr0_is_programmed() {
+        // [WF-E follow-up] A legal init order is "RXEN0 first, UBRR0
+        // second". Pacing that window off UBRR0's reset value of 0 means
+        // 16 cycles/bit — 1 Mbaud, 104× a 9600-baud firmware's intent — and
+        // the 2-deep receive buffer turns the burst into a silent DOR0
+        // drop. Refuse explicitly instead, so the host can say why.
+        let mut usart = rx_enabled();
+        assert_eq!(
+            usart.inject_rx_after_frame(b'Q'),
+            RxEnqueue::BaudUnconfigured
+        );
+        assert_eq!(usart.pending_rx_len(), 0, "nothing may reach the wire");
+        for _ in 0..10_000 {
+            usart.tick();
+        }
+        assert_eq!(usart.ucsr0a & (1 << RXC0), 0, "no byte received");
+        assert_eq!(
+            usart.ucsr0a & (1 << DOR0),
+            0,
+            "an explicit refusal must not look like a hardware overrun"
+        );
+
+        // Once firmware programs the baud generator, the same push lands.
+        usart.io_write(0xC4, 103); // 9600 baud @ 16 MHz
+        usart.io_write(0xC5, 0);
+        assert_eq!(usart.inject_rx_after_frame(b'Q'), RxEnqueue::Accepted);
+        // Pins the "104×" in the comment above: reset-value pacing would
+        // have been 16 cycles/bit against this firmware's 1664.
+        assert_eq!(usart.rx_frame_cycles() / (16 * 10), 104);
+    }
+
+    #[test]
+    fn explicit_ubrr0_zero_is_a_configured_baud_rate() {
+        // UBRR0 = 0 is a legal 1 Mbaud setting, not just the reset value —
+        // the refusal above keys off "has firmware written UBRR0?", never
+        // off the register being zero.
+        let mut usart = rx_enabled();
+        usart.io_write(0xC4, 0);
+        usart.io_write(0xC5, 0);
+        assert_eq!(usart.inject_rx_after_frame(b'F'), RxEnqueue::Accepted);
+        assert_eq!(usart.rx_frame_cycles(), 16 * 10);
+    }
+
+    #[test]
+    fn rx_baud_override_paces_without_programmed_ubrr0() {
+        // The override is the escape hatch for both the unconfigured case
+        // and for a fixture that wants a cadence of its own: it makes the
+        // arrival rate a property of the scenario, not of the firmware.
+        let mut usart = rx_enabled();
+        usart.set_rx_baud_override(Some(9600));
+        assert_eq!(usart.rx_baud_override(), Some(9600));
+        // 10 bits @ 9600 baud @ 16 MHz.
+        assert_eq!(usart.rx_frame_cycles(), 16_000_000 * 10 / 9600);
+        assert_eq!(usart.inject_rx_after_frame(b'Z'), RxEnqueue::Accepted);
+
+        let frame = usart.rx_frame_cycles();
+        for _ in 0..(frame - 1) {
+            assert!(!usart.tick(), "delivered before the override frame time");
+        }
+        assert!(usart.tick(), "must commit exactly on the override boundary");
+        assert_eq!(usart.io_read(0xC6), Some(b'Z'));
+    }
+
+    #[test]
+    fn rx_baud_override_wins_over_ubrr0_and_is_reversible() {
+        let mut usart = rx_enabled();
+        usart.io_write(0xC4, 103); // 9600 baud
+        usart.io_write(0xC5, 0);
+        let register_frame = usart.frame_cycles();
+        assert_eq!(usart.rx_frame_cycles(), register_frame);
+
+        usart.set_rx_baud_override(Some(115_200));
+        assert_eq!(usart.rx_frame_cycles(), 16_000_000 * 10 / 115_200);
+        assert_ne!(usart.rx_frame_cycles(), register_frame);
+        // The register-derived frame time itself is untouched: the override
+        // is a property of the RX wire, not of the baud generator.
+        assert_eq!(usart.frame_cycles(), register_frame);
+
+        usart.set_rx_baud_override(None);
+        assert_eq!(usart.rx_frame_cycles(), register_frame);
+        // A zero override is ignored rather than dividing by zero.
+        usart.set_rx_baud_override(Some(0));
+        assert_eq!(usart.rx_baud_override(), None);
+        assert_eq!(usart.rx_frame_cycles(), register_frame);
     }
 
     #[test]

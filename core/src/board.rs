@@ -331,6 +331,14 @@ pub trait BoardControl {
     /// Intended for fixtures and deterministic replay, where the arrival
     /// cadence belongs to the scenario rather than to the firmware. Boards
     /// without a paced UART model ignore it (the default implementation).
+    ///
+    /// The override lives in peripheral state, and whether it survives
+    /// [`BoardSystem::load_elf`] is **board-dependent**: the RP2350 boards
+    /// and Arduino UNO replace the whole SoC there (so the override is
+    /// lost), while the RP2040 boards load into the existing one (so it
+    /// persists). The web bridge reconstructs for every board. Rather than
+    /// rely on which side a board falls on, **set the override after
+    /// loading firmware, not before.**
     fn set_uart_rx_baud_override(&mut self, _index: u8, _baud: Option<u32>) {}
 }
 
@@ -361,15 +369,31 @@ impl UartRxAccept {
     }
 
     /// Short, host-facing reason for a rejection (`None` when accepted).
+    ///
+    /// This is the single definition of these strings: hosts forward them
+    /// verbatim rather than composing their own, so the wording cannot
+    /// drift between call sites. Today the only host that does is the web
+    /// worker's warning banner (via `UartRxPushSummary`) — the CLI has no
+    /// UART RX input path yet.
+    ///
+    /// The two "firmware has not initialised the UART yet" cases carry an
+    /// explicit next step. Dropping a pre-`uart_init` paste is a deliberate
+    /// design choice — holding the bytes would make their arrival tick
+    /// depend on host timing, which is exactly the coupling WF-E removes —
+    /// but from the user's seat it looks like typing into a dead terminal,
+    /// so the message has to say what to do about it. See DESIGN.md §10.3
+    /// "既知の制限: 初期化前の入力は破棄される".
     pub fn reject_reason(self) -> Option<&'static str> {
         match self {
             UartRxAccept::Accepted { .. } => None,
-            UartRxAccept::ReceiverDisabled => {
-                Some("UART receiver disabled (firmware has not enabled UARTEN/RXE)")
-            }
-            UartRxAccept::BaudUnconfigured => {
-                Some("UART baud rate not configured yet (firmware has not programmed the divisors)")
-            }
+            UartRxAccept::ReceiverDisabled => Some(
+                "UART receiver disabled (firmware has not enabled UARTEN/RXE) \
+                 — wait until the firmware has initialized the UART, then send again",
+            ),
+            UartRxAccept::BaudUnconfigured => Some(
+                "UART baud rate not configured yet (firmware has not programmed the divisors) \
+                 — wait until the firmware has initialized the UART, then send again",
+            ),
             UartRxAccept::QueueFull { .. } => Some("UART RX wire queue full"),
             UartRxAccept::UnknownPort => Some("no such UART port on this board"),
         }

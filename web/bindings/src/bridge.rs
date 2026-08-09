@@ -44,6 +44,22 @@ pub(crate) struct UartRxPushSummary {
 }
 
 impl UartRxPushSummary {
+    /// The whole chunk refused because the port index does not exist.
+    ///
+    /// Lives here, next to the only other producer of this summary, so the
+    /// JS-facing wrapper in `lib.rs` cannot grow a second copy of the
+    /// reason literal that drifts from `UartRxAccept::reject_reason` (which
+    /// is what the bridge tests pin).
+    pub fn unknown_port(len: usize) -> Self {
+        Self {
+            accepted: 0,
+            rejected: len,
+            reason: UartRxAccept::UnknownPort.reject_reason(),
+            retry_tick: None,
+            retryable: false,
+        }
+    }
+
     /// Serialise to the JSON shape the worker consumes. Hand-rolled to keep
     /// `serde_json` out of the WASM payload (same policy as
     /// `gpio_snapshot_json`).
@@ -670,6 +686,69 @@ mod tests {
         assert_eq!(summary.rejected, 2);
         assert_eq!(summary.reason, UartRxAccept::UnknownPort.reject_reason());
         assert!(!summary.retryable);
+    }
+
+    /// The JS-facing wrapper rejects an out-of-`u8` port before it ever
+    /// reaches a board, and must report it with the *same* wording as the
+    /// board-level rejection above. Both now come from
+    /// `UartRxAccept::UnknownPort`, so the two cannot drift apart.
+    #[test]
+    fn unknown_port_summary_matches_the_board_level_rejection() {
+        let out_of_range = UartRxPushSummary::unknown_port(2);
+        let mut sys = WebSystem::new("arduino-uno").unwrap();
+        let board_level = sys.push_uart_rx_bytes(1, b"ab");
+        assert_eq!(out_of_range.reason, board_level.reason);
+        assert_eq!(out_of_range.to_json(), board_level.to_json());
+        assert!(!out_of_range.retryable);
+    }
+
+    /// Every "the firmware has not initialized the UART yet" rejection must
+    /// tell the user what to do about it — the paste is dropped by design
+    /// (UI-7 buffered it; WF-E cannot, without reintroducing host-timing
+    /// dependence), so a bare cause would read as a dead terminal.
+    #[test]
+    fn pre_init_rejections_carry_an_actionable_next_step() {
+        for accept in [
+            UartRxAccept::ReceiverDisabled,
+            UartRxAccept::BaudUnconfigured,
+        ] {
+            let reason = accept.reject_reason().expect("a rejection has a reason");
+            assert!(
+                reason.contains("wait until the firmware has initialized the UART"),
+                "{accept:?} reason lacks a next step: {reason}"
+            );
+        }
+    }
+
+    /// A baud override does not paper over a disabled receiver: the
+    /// refusals are ordered, and `ReceiverDisabled` wins.
+    ///
+    /// Worth pinning because the override is documented as bypassing the
+    /// *baud* check, and it would be easy to read that as "bypasses the
+    /// refusals" — supplying a line rate must not make a cold-booted board
+    /// start accepting bytes its firmware cannot receive.
+    ///
+    /// This says nothing about whether the override is wired up on the AVR;
+    /// that is pinned by `baud_override_is_honoured_and_scoped_to_port_0`
+    /// in `board/arduino-uno`, which observes the resulting frame time.
+    #[test]
+    fn a_baud_override_does_not_override_a_disabled_receiver() {
+        let mut sys = WebSystem::new("arduino-uno").unwrap();
+        // Cold boot: RXEN0 clear.
+        let summary = sys.push_uart_rx_bytes(0, b"ab");
+        assert_eq!(summary.accepted, 0);
+        assert_eq!(
+            summary.reason,
+            UartRxAccept::ReceiverDisabled.reject_reason()
+        );
+        sys.set_uart_rx_baud_override(0, Some(9600));
+        let summary = sys.push_uart_rx_bytes(0, b"ab");
+        assert_eq!(summary.accepted, 0);
+        assert_eq!(
+            summary.reason,
+            UartRxAccept::ReceiverDisabled.reject_reason(),
+            "an override supplies a line rate, not permission to receive"
+        );
     }
 
     #[test]

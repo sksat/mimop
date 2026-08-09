@@ -455,13 +455,22 @@ impl Atmega328pSystem {
         match self.usart0.inject_rx_after_frame(byte) {
             RxEnqueue::Accepted => UartRxAccept::Accepted { due_tick: None },
             RxEnqueue::ReceiverDisabled => UartRxAccept::ReceiverDisabled,
+            RxEnqueue::BaudUnconfigured => UartRxAccept::BaudUnconfigured,
             // The AVR wire model counts down per frame rather than tracking
             // absolute due ticks, so the earliest free slot is one frame
             // after the head — approximate it as "now + one frame".
             RxEnqueue::QueueFull => UartRxAccept::QueueFull {
-                retry_tick: self.current_tick.0 + self.usart0.frame_cycles(),
+                retry_tick: self.current_tick.0 + self.usart0.rx_frame_cycles(),
             },
         }
+    }
+
+    /// Pin USART0's paced RX arrival rate to `baud`, ignoring UBRR0/U2X0.
+    ///
+    /// `None` restores register-derived pacing. Intended for fixtures and
+    /// deterministic replay; see [`AvrUsart::set_rx_baud_override`].
+    pub fn set_uart_rx_baud_override(&mut self, baud: Option<u32>) {
+        self.usart0.set_rx_baud_override(baud);
     }
 
     /// Sync GPIO/USART state into the bus I/O register space before execution.

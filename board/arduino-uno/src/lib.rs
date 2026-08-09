@@ -189,11 +189,71 @@ impl BoardControl for ArduinoUnoSystem {
             UartRxAccept::UnknownPort
         }
     }
+
+    /// ATmega328P has a single USART, so only port 0 is addressable; a
+    /// request for any other index is a no-op rather than a silent
+    /// mis-application to USART0.
+    fn set_uart_rx_baud_override(&mut self, index: u8, baud: Option<u32>) {
+        if index == 0 {
+            self.system.set_uart_rx_baud_override(baud);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// UCSR0B (0xC1) bit 4 = RXEN0.
+    fn enable_rx(sys: &mut ArduinoUnoSystem) {
+        sys.system.usart0.io_write(0xC1, 1 << 4);
+    }
+
+    #[test]
+    fn paced_rx_reports_why_a_cold_boot_paste_is_refused() {
+        // [WF-E follow-up] Both refusals must be distinguishable, so the
+        // host can tell "firmware has not enabled the receiver" from
+        // "firmware has not programmed the baud generator".
+        let mut sys = ArduinoUnoSystem::new();
+        assert_eq!(
+            sys.push_uart_rx_paced(0, b'A'),
+            UartRxAccept::ReceiverDisabled
+        );
+        enable_rx(&mut sys);
+        assert_eq!(
+            sys.push_uart_rx_paced(0, b'A'),
+            UartRxAccept::BaudUnconfigured
+        );
+        // UBRR0L = 103 → 9600 baud @ 16 MHz.
+        sys.system.usart0.io_write(0xC4, 103);
+        assert!(sys.push_uart_rx_paced(0, b'A').is_accepted());
+        // Single-USART part: any other port is unknown, not USART0.
+        assert_eq!(sys.push_uart_rx_paced(1, b'A'), UartRxAccept::UnknownPort);
+    }
+
+    #[test]
+    fn baud_override_is_honoured_and_scoped_to_port_0() {
+        // The AVR has a paced RX model, so the override must actually pin
+        // the cadence rather than being silently ignored by the trait
+        // default — including as the escape hatch for a firmware that has
+        // not (yet) programmed UBRR0.
+        let mut sys = ArduinoUnoSystem::new();
+        enable_rx(&mut sys);
+        sys.set_uart_rx_baud_override(0, Some(9600));
+        assert_eq!(sys.system.usart0.rx_baud_override(), Some(9600));
+        assert!(
+            sys.push_uart_rx_paced(0, b'A').is_accepted(),
+            "an override supplies the missing line rate"
+        );
+        assert_eq!(sys.system.usart0.rx_frame_cycles(), 16_000_000 * 10 / 9600);
+
+        // A non-existent port must not be redirected onto USART0.
+        sys.set_uart_rx_baud_override(1, Some(115_200));
+        assert_eq!(sys.system.usart0.rx_baud_override(), Some(9600));
+
+        sys.set_uart_rx_baud_override(0, None);
+        assert_eq!(sys.system.usart0.rx_baud_override(), None);
+    }
 
     #[test]
     fn rtt_capability_is_none_for_a_non_rtt_board() {

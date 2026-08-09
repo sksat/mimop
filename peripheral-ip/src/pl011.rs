@@ -76,6 +76,10 @@ pub struct Uart {
     ris: u32,
     /// Receive status register (sticky FE/PE/BE/OE). Only OE is modelled.
     rsr: u32,
+    /// UARTDR[11] (OE), which is *not* sticky — see [`Uart::dr_error_bits`].
+    /// Set when a byte is dropped by a full RX FIFO, cleared as soon as the
+    /// FIFO has room again.
+    dr_oe: bool,
     /// System clock in Hz — the unit of the `Tick` values handed to
     /// [`Uart::enqueue_rx_paced`] / [`Uart::commit_due_rx`].
     sys_clk_hz: u64,
@@ -128,6 +132,7 @@ impl Default for Uart {
             imsc: 0,
             ris: 0,
             rsr: 0,
+            dr_oe: false,
             sys_clk_hz: DEFAULT_SYS_CLK_HZ,
             rx_pending: VecDeque::new(),
             rx_frame_phase_acc: 0,
@@ -244,19 +249,47 @@ impl Uart {
     /// Read UARTDR, popping from RX FIFO.
     ///
     /// The returned word carries the receive error bits in UARTDR[11:8] —
-    /// currently only OE (bit 11), which stays asserted until firmware
-    /// clears it through UARTECR (0x004). See [`Self::dr_error_bits`].
+    /// currently only OE (bit 11). See [`Self::dr_error_bits`] for why that
+    /// bit does *not* share UARTRSR.OE's lifetime.
     pub fn read_dr(&mut self) -> u32 {
-        self.rx_fifo.pop_front().unwrap_or(0) as u32 | self.dr_error_bits()
+        // Sample the error bits *before* the pop, then let the pop clear
+        // them. The read that drains a full FIFO is the only read that can
+        // report the overrun (sampling after would already see a free
+        // slot), and the slot it frees is exactly what the TRM says clears
+        // DR[11] for every read after it.
+        let errors = self.dr_error_bits();
+        let byte = self.rx_fifo.pop_front().unwrap_or(0) as u32;
+        if self.rx_fifo.len() < RX_FIFO_SIZE {
+            self.dr_oe = false;
+        }
+        byte | errors
     }
 
     /// Receive error bits as reported in UARTDR[11:8].
     ///
-    /// The overrun condition is a property of the receiver (not of an
-    /// individual FIFO entry), so it is mirrored from UARTRSR rather than
-    /// stored per byte.
+    /// The overrun condition is a property of the receiver rather than of
+    /// an individual FIFO entry, so it is not stored per byte — but it is
+    /// deliberately *not* read out of `rsr` either, because the two OE bits
+    /// have different lifetimes:
+    ///
+    /// - UARTRSR[3] (OE) is sticky: "cleared to 0 by a write to UARTECR"
+    ///   (PL011 TRM, UARTRSR/UARTECR).
+    /// - UARTDR[11] (OE) is not: "cleared to 0 once there is an empty space
+    ///   in the FIFO and a new character can be written to it" (PL011 TRM,
+    ///   UARTDR).
+    ///
+    /// The driver idiom this protects is the per-byte error check,
+    /// `if (uart->dr & (1u << 11)) error();`, which never writes UARTECR —
+    /// so anything derived from `rsr` stays latched for the whole session.
+    /// Mirroring `rsr` outright flagged every later byte; mirroring it
+    /// *while the FIFO is full* still flags a clean byte every time a paced
+    /// burst refills the FIFO to capacity, which under WF-E pacing happens
+    /// continuously while firmware drains a paste. Hence a separate
+    /// non-sticky latch, set only by an actual drop
+    /// ([`Self::commit_rx_byte`]) and cleared by the space
+    /// ([`Self::read_dr`]).
     fn dr_error_bits(&self) -> u32 {
-        if self.rsr & RSR_OE != 0 { DR_OE } else { 0 }
+        if self.dr_oe { DR_OE } else { 0 }
     }
 
     /// Write a UART register.
@@ -354,6 +387,7 @@ impl Uart {
             true
         } else {
             self.rsr |= RSR_OE;
+            self.dr_oe = true;
             self.ris |= INT_OE;
             false
         }
@@ -889,10 +923,92 @@ mod tests {
         uart.inject_rx(0xFF);
         assert_eq!(uart.read(0x004) & RSR_OE, RSR_OE);
         assert_eq!(uart.read(0x03C) & INT_OE, INT_OE, "OEIS raised");
-        assert_eq!(uart.read_dr() & DR_OE, DR_OE, "OE mirrored into UARTDR");
+        // The FIFO is still full here, so the first UARTDR read reports OE.
+        assert_eq!(
+            uart.read_dr() & DR_OE,
+            DR_OE,
+            "OE visible in UARTDR while the FIFO is still full"
+        );
         uart.write(0x004, 0); // UARTECR
         assert_eq!(uart.read(0x004), 0);
         assert_eq!(uart.read_dr() & DR_OE, 0);
+    }
+
+    #[test]
+    fn dr_oe_clears_once_the_rx_fifo_has_space() {
+        // [WF-E follow-up] UARTDR[11] and UARTRSR.OE have different
+        // lifetimes: the TRM clears DR[11] "once there is an empty space in
+        // the FIFO", while RSR.OE survives until a UARTECR write. Mirroring
+        // RSR into DR unconditionally meant that one oversized paste left
+        // *every* later byte flagged, so a driver doing a per-byte
+        // `dr & (1<<11)` check never recovered.
+        let mut uart = Uart::new();
+        // 40 bytes into a 32-deep FIFO: 8 are lost to overrun.
+        for i in 0..40u8 {
+            uart.inject_rx(i);
+        }
+        assert_eq!(uart.read(0x004) & RSR_OE, RSR_OE, "overrun recorded");
+
+        // First read drains a full FIFO → still flagged.
+        assert_eq!(uart.read_dr() & DR_OE, DR_OE);
+        // Every subsequent read sees a FIFO with space → clean data words,
+        // even though UARTRSR.OE is deliberately still asserted.
+        for expected in 1..RX_FIFO_SIZE as u32 {
+            let dr = uart.read_dr();
+            assert_eq!(dr & DR_OE, 0, "stale OE on byte {expected}");
+            assert_eq!(dr & 0xFF, expected, "FIFO contents must be intact");
+        }
+        assert_eq!(
+            uart.read(0x004) & RSR_OE,
+            RSR_OE,
+            "UARTRSR.OE stays sticky until UARTECR — only DR[11] is transient"
+        );
+
+        // A clean byte arriving after the drain is not retroactively flagged.
+        uart.inject_rx(0xA5);
+        let dr = uart.read_dr();
+        assert_eq!(dr & 0xFF, 0xA5);
+        assert_eq!(dr & DR_OE, 0);
+    }
+
+    #[test]
+    fn dr_oe_does_not_return_when_the_fifo_merely_refills() {
+        // [WF-E follow-up, round 2] Deriving DR[11] from the sticky
+        // UARTRSR.OE — even AND-ed with "FIFO currently full" — is still
+        // wrong. The driver idiom this protects (`dr & (1<<11)` per byte)
+        // never writes UARTECR, so RSR.OE stays latched for the whole
+        // session and the flag comes back every time the FIFO happens to
+        // sit at capacity. Under WF-E pacing that is the normal state
+        // during a bulk paste: bytes land as fast as firmware drains them.
+        // DR[11] must be a non-sticky latch set only by an actual drop.
+        let mut uart = Uart::new();
+        for i in 0..RX_FIFO_SIZE as u8 {
+            uart.inject_rx(i);
+        }
+        uart.inject_rx(0xFF); // genuine overrun: this byte is lost
+        assert_eq!(uart.read(0x004) & RSR_OE, RSR_OE);
+        assert_eq!(uart.read_dr() & DR_OE, DR_OE, "the drop is reported once");
+
+        // Firmware does not write UARTECR (the per-byte idiom never does),
+        // so UARTRSR.OE is still asserted from here on.
+        // One byte in, one byte out per pass — the steady state of a paced
+        // paste, which parks the FIFO right at capacity.
+        for expected in 1..=4u32 {
+            uart.inject_rx(0xC0);
+            assert_eq!(uart.rx_fifo.len(), RX_FIFO_SIZE, "FIFO back at capacity");
+            assert_eq!(
+                uart.read(0x004) & RSR_OE,
+                RSR_OE,
+                "UARTRSR.OE is still latched — that is what makes this a trap"
+            );
+            let dr = uart.read_dr();
+            assert_eq!(dr & 0xFF, expected, "next queued byte, undamaged");
+            assert_eq!(
+                dr & DR_OE,
+                0,
+                "a full FIFO is not an overrun: nothing was dropped"
+            );
+        }
     }
 
     #[test]
