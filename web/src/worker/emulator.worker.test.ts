@@ -233,7 +233,9 @@ describe("emulator worker message handler", () => {
 
       handler({ type: "step" });
 
-      expect(posted).toContainEqual({ type: "uart", port: 0, data: "hello" });
+      expect(posted).toContainEqual(
+        expect.objectContaining({ type: "uart", port: 0, data: "hello" }),
+      );
     });
 
     it("drains UART with an explicit port argument", () => {
@@ -264,8 +266,12 @@ describe("emulator worker message handler", () => {
 
       expect(mockBridge.drain_uart_tx_string).toHaveBeenCalledWith(0);
       expect(mockBridge.drain_uart_tx_string).toHaveBeenCalledWith(1);
-      expect(posted).toContainEqual({ type: "uart", port: 0, data: "from0" });
-      expect(posted).toContainEqual({ type: "uart", port: 1, data: "from1" });
+      expect(posted).toContainEqual(
+        expect.objectContaining({ type: "uart", port: 0, data: "from0" }),
+      );
+      expect(posted).toContainEqual(
+        expect.objectContaining({ type: "uart", port: 1, data: "from1" }),
+      );
     });
 
     it("posts a uart event for UART1 alone when only UART1 has output", () => {
@@ -282,7 +288,7 @@ describe("emulator worker message handler", () => {
       handler({ type: "step" });
 
       expect(posted.filter((e) => e.type === "uart")).toEqual([
-        { type: "uart", port: 1, data: "only-one" },
+        expect.objectContaining({ type: "uart", port: 1, data: "only-one" }),
       ]);
     });
 
@@ -426,11 +432,13 @@ describe("emulator worker message handler", () => {
 
       handler({ type: "run" });
 
-      expect(posted).toContainEqual({
-        type: "uart",
-        port: 0,
-        data: "final output",
-      });
+      expect(posted).toContainEqual(
+        expect.objectContaining({
+          type: "uart",
+          port: 0,
+          data: "final output",
+        }),
+      );
     });
 
     it("drains UART1 on halt too, not just UART0", () => {
@@ -448,11 +456,13 @@ describe("emulator worker message handler", () => {
 
       handler({ type: "run" });
 
-      expect(posted).toContainEqual({
-        type: "uart",
-        port: 1,
-        data: "uart1 tail",
-      });
+      expect(posted).toContainEqual(
+        expect.objectContaining({
+          type: "uart",
+          port: 1,
+          data: "uart1 tail",
+        }),
+      );
     });
   });
 
@@ -706,6 +716,87 @@ describe("emulator worker message handler", () => {
     });
   });
 
+  // ---- WF-G: UART event load generation ----
+  describe("uart event epoch", () => {
+    it("tags uart events with 0 before any firmware load", () => {
+      mockBridge.drain_uart_tx_string.mockImplementation((port: number) =>
+        port === 0 ? "boot" : "",
+      );
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      posted.length = 0;
+
+      handler({ type: "step" });
+
+      expect(posted.filter((e) => e.type === "uart")).toEqual([
+        { type: "uart", port: 0, data: "boot", epoch: 0 },
+      ]);
+    });
+
+    it("bumps the epoch on every load_elf", () => {
+      mockBridge.drain_uart_tx_string.mockImplementation((port: number) =>
+        port === 0 ? "out" : "",
+      );
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+
+      handler({ type: "load_elf", data: new Uint8Array([1]) });
+      posted.length = 0;
+      handler({ type: "step" });
+      expect(posted.filter((e) => e.type === "uart")).toEqual([
+        { type: "uart", port: 0, data: "out", epoch: 1 },
+      ]);
+
+      handler({ type: "load_elf", data: new Uint8Array([2]) });
+      posted.length = 0;
+      handler({ type: "step" });
+      expect(posted.filter((e) => e.type === "uart")).toEqual([
+        { type: "uart", port: 0, data: "out", epoch: 2 },
+      ]);
+    });
+
+    it("bumps the epoch even when load_elf fails", () => {
+      // The hook counts commands it sent, not loads that succeeded. A
+      // worker that only bumped on success would fall one generation
+      // behind after a bad ELF and the hook would then discard every
+      // byte the next firmware printed.
+      mockBridge.drain_uart_tx_string.mockImplementation((port: number) =>
+        port === 0 ? "after" : "",
+      );
+      mockBridge.load_elf.mockImplementation(() => {
+        throw new Error("bad ELF");
+      });
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+
+      handler({ type: "load_elf", data: new Uint8Array([1]) });
+      posted.length = 0;
+      handler({ type: "step" });
+
+      expect(posted.filter((e) => e.type === "uart")).toEqual([
+        { type: "uart", port: 0, data: "after", epoch: 1 },
+      ]);
+    });
+
+    it("bumps the epoch when load_elf arrives before init", () => {
+      // Same reasoning as the failed-load case: the command was sent, so
+      // the hook has already advanced its own expectation.
+      mockBridge.drain_uart_tx_string.mockImplementation((port: number) =>
+        port === 0 ? "late" : "",
+      );
+      const handler = createTestHandler();
+      handler({ type: "load_elf", data: new Uint8Array([1]) });
+      handler({ type: "init", board: "pico" });
+      posted.length = 0;
+
+      handler({ type: "step" });
+
+      expect(posted.filter((e) => e.type === "uart")).toEqual([
+        { type: "uart", port: 0, data: "late", epoch: 1 },
+      ]);
+    });
+  });
+
   // ---- UI-7: virtual UART RX input ----
   describe("push_uart_rx command", () => {
     it("warns and drops the payload when emulator is not initialized", () => {
@@ -745,6 +836,56 @@ describe("emulator worker message handler", () => {
       const warnings = posted.filter((e) => e.type === "warning");
       expect(warnings.length).toBeGreaterThanOrEqual(3);
       expect(mockBridge.push_uart_rx_bytes).not.toHaveBeenCalled();
+    });
+
+    it("WF-G: warns and drops a push to a port the board does not expose", () => {
+      // The TX side drains exactly BOARD_UART_PORTS; the RX side used to
+      // accept any u8. On a Pico that meant port 2 was queued, shipped
+      // across the boundary and refused there — a bridge-level rejection
+      // reported one drain pass later, for a command the worker already
+      // had every reason to reject on arrival.
+      const handler = createTestHandler();
+      handler({ type: "init", board: "pico" });
+      posted.length = 0;
+
+      handler({
+        type: "push_uart_rx",
+        port: 2,
+        data: new Uint8Array([0x41]),
+      });
+
+      const warnings = posted.filter((e) => e.type === "warning");
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toMatchObject({
+        message: expect.stringContaining("port 2"),
+      });
+      // Dropped, not queued: nothing reaches the bridge on a later drain.
+      handler({ type: "step" });
+      expect(mockBridge.push_uart_rx_bytes).not.toHaveBeenCalled();
+    });
+
+    it("WF-G: rejects UART1 on a single-UART board but accepts it on a dual", () => {
+      // The check is per-board, not a fixed bound — Arduino UNO's
+      // ATmega328P has one USART, the RP2040 has two, and the same port
+      // number must be answered differently.
+      const unoHandler = createTestHandler();
+      unoHandler({ type: "init", board: "arduino-uno" });
+      posted.length = 0;
+      unoHandler({ type: "push_uart_rx", port: 1, data: new Uint8Array([1]) });
+      unoHandler({ type: "step" });
+      expect(posted.filter((e) => e.type === "warning")).toHaveLength(1);
+      expect(mockBridge.push_uart_rx_bytes).not.toHaveBeenCalled();
+
+      const picoHandler = createTestHandler();
+      picoHandler({ type: "init", board: "pico" });
+      posted.length = 0;
+      picoHandler({ type: "push_uart_rx", port: 1, data: new Uint8Array([1]) });
+      picoHandler({ type: "step" });
+      expect(posted.filter((e) => e.type === "warning")).toHaveLength(0);
+      expect(mockBridge.push_uart_rx_bytes).toHaveBeenCalledWith(
+        1,
+        expect.any(Uint8Array),
+      );
     });
 
     it("empty payload is a no-op (no warning, no push)", () => {

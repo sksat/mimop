@@ -125,6 +125,26 @@ export function createHandler(
    * and nothing drains anyway.
    */
   let uartPorts: readonly number[] = [0];
+  /**
+   * WF-G: generation counter for UART TX events, bumped on every
+   * `load_elf` command.
+   *
+   * `useEmulatorWorker.loadElf()` clears its terminals synchronously and
+   * then posts `load_elf`, but any `uart` event this worker had already
+   * handed to `postMessage` is still in flight: it lands on the main
+   * thread *after* the clear and appends the previous firmware's tail to
+   * a terminal that is supposed to be empty. Stamping each event with
+   * the generation it was produced in lets the hook drop exactly those
+   * — it counts `load_elf` calls itself, so anything tagged with an
+   * older generation is by definition pre-reset.
+   *
+   * The bump happens before the `!emu` guard in the handler, so the
+   * count tracks commands *sent*, not loads that succeeded: an
+   * uninitialised worker that answers `load_elf` with an error must
+   * still end up on the same generation as the hook, or every later byte
+   * would be discarded as stale.
+   */
+  let uartEpoch = 0;
 
   // UI-5: debug snapshot subscription state. Gate everything behind
   // `subscribed` so the hot path pays zero cost when the drawer is
@@ -375,7 +395,10 @@ export function createHandler(
     for (const port of uartPorts) {
       const uart = emu!.drain_uart_tx_string(port);
       if (uart.length > 0) {
-        post({ type: "uart", port, data: uart });
+        // WF-G: `epoch` is the load generation these bytes were drained
+        // in; the hook discards anything older than the load it last
+        // requested. See `uartEpoch`.
+        post({ type: "uart", port, data: uart, epoch: uartEpoch });
       }
     }
   }
@@ -550,6 +573,12 @@ export function createHandler(
       }
 
       case "load_elf": {
+        // WF-G: open the new UART generation first — before the `!emu`
+        // guard, before the TX discard. Everything already posted
+        // belongs to the previous firmware, and the hook counts
+        // `load_elf` commands rather than successes, so this bump must
+        // be unconditional to stay in step with it.
+        uartEpoch += 1;
         if (!emu) {
           post({ type: "error", message: "emulator not initialized" });
           break;
@@ -720,6 +749,22 @@ export function createHandler(
           post({
             type: "warning",
             message: "push_uart_rx: emulator not initialized (dropped)",
+          });
+          break;
+        }
+        // WF-G: the TX side drains exactly `uartPorts`; the RX side only
+        // checked the u8 range, so a push to a port the board does not
+        // have was queued, handed to the bridge, refused there, and
+        // reported as a bridge-level rejection ("port does not exist")
+        // one drain pass later — or, before WF-E, dropped in silence.
+        // Rejecting it here keeps the two directions describing the same
+        // set of UARTs and names the real cause. Checked after the `emu`
+        // guard because `uartPorts` is only meaningful once `init` has
+        // resolved the board.
+        if (!uartPorts.includes(cmd.port)) {
+          post({
+            type: "warning",
+            message: `push_uart_rx: port ${cmd.port} not available on this board (has ${uartPorts.join(", ")})`,
           });
           break;
         }

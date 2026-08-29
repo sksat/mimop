@@ -1,6 +1,7 @@
 import { renderHook, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { WorkerEvent } from "../worker/protocol";
+import type { Board } from "../wasm";
 import { MAX_UART_PORTS } from "../boards";
 
 // Mock the Worker constructor
@@ -142,10 +143,10 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
 
-    simulateEvent({ type: "uart", port: 0, data: "hello" });
+    simulateEvent({ type: "uart", port: 0, data: "hello", epoch: 0 });
     expect(result.current.uartOutputs[0]).toBe("hello");
 
-    simulateEvent({ type: "uart", port: 0, data: " world" });
+    simulateEvent({ type: "uart", port: 0, data: " world", epoch: 0 });
     expect(result.current.uartOutputs[0]).toBe("hello world");
   });
 
@@ -167,8 +168,8 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
 
-    simulateEvent({ type: "uart", port: 1, data: "one" });
-    simulateEvent({ type: "uart", port: 1, data: "-two" });
+    simulateEvent({ type: "uart", port: 1, data: "one", epoch: 0 });
+    simulateEvent({ type: "uart", port: 1, data: "-two", epoch: 0 });
 
     expect(result.current.uartOutputs[1]).toBe("one-two");
   });
@@ -178,8 +179,8 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
 
-    simulateEvent({ type: "uart", port: 0, data: "zero" });
-    simulateEvent({ type: "uart", port: 1, data: "one" });
+    simulateEvent({ type: "uart", port: 0, data: "zero", epoch: 0 });
+    simulateEvent({ type: "uart", port: 1, data: "one", epoch: 0 });
 
     expect(result.current.uartOutputs[0]).toBe("zero");
     expect(result.current.uartOutputs[1]).toBe("one");
@@ -195,10 +196,10 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
 
-    simulateEvent({ type: "uart", port: 0, data: "stable" });
+    simulateEvent({ type: "uart", port: 0, data: "stable", epoch: 0 });
     const port0Before = result.current.uartOutputs[0];
 
-    simulateEvent({ type: "uart", port: 1, data: "churn" });
+    simulateEvent({ type: "uart", port: 1, data: "churn", epoch: 0 });
 
     expect(result.current.uartOutputs[0]).toBe(port0Before);
   });
@@ -213,7 +214,7 @@ describe("useEmulatorWorker", () => {
       simulateEvent({ type: "ready" });
       simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
 
-      simulateEvent({ type: "uart", port: 7, data: "nowhere" });
+      simulateEvent({ type: "uart", port: 7, data: "nowhere", epoch: 0 });
 
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("port 7"));
       // And it must not have been misrouted into a real port's pane.
@@ -268,8 +269,8 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
 
     // Simulate some state
-    simulateEvent({ type: "uart", port: 0, data: "old output" });
-    simulateEvent({ type: "uart", port: 1, data: "old uart1 output" });
+    simulateEvent({ type: "uart", port: 0, data: "old output", epoch: 0 });
+    simulateEvent({ type: "uart", port: 1, data: "old uart1 output", epoch: 0 });
     simulateEvent({
       type: "state",
       tick: 1000,
@@ -289,6 +290,72 @@ describe("useEmulatorWorker", () => {
     // printing something it never printed.
     expect(result.current.uartOutputs[0]).toBe("");
     expect(result.current.uartOutputs[1]).toBe("");
+  });
+
+  // ---- WF-G: stale UART events across a firmware reload ----
+
+  it("drops uart events left in flight from before loadElf", () => {
+    // `loadElf` clears the terminals synchronously, but an event the
+    // worker posted just before the reload is still queued on the main
+    // thread and arrives afterwards. Without the generation tag it lands
+    // in a terminal the user just watched empty, reading as the new
+    // firmware's first output.
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    simulateEvent({ type: "uart", port: 0, data: "old output", epoch: 0 });
+
+    act(() => result.current.loadElf(new Uint8Array([1])));
+
+    // In flight when the reset happened — tagged with the closed
+    // generation, so it must not reappear.
+    simulateEvent({ type: "uart", port: 0, data: "stale tail", epoch: 0 });
+    simulateEvent({ type: "uart", port: 1, data: "stale uart1", epoch: 0 });
+
+    expect(result.current.uartOutputs[0]).toBe("");
+    expect(result.current.uartOutputs[1]).toBe("");
+
+    // Post-reload output carries the new generation and is kept.
+    simulateEvent({ type: "uart", port: 0, data: "fresh", epoch: 1 });
+    expect(result.current.uartOutputs[0]).toBe("fresh");
+  });
+
+  it("keeps accepting output after two consecutive loads", () => {
+    // Guards an off-by-one in the generation comparison: the second
+    // load's events must not be judged against the first load's number.
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+
+    act(() => result.current.loadElf(new Uint8Array([1])));
+    act(() => result.current.loadElf(new Uint8Array([2])));
+
+    simulateEvent({ type: "uart", port: 0, data: "first load", epoch: 1 });
+    expect(result.current.uartOutputs[0]).toBe("");
+
+    simulateEvent({ type: "uart", port: 0, data: "second load", epoch: 2 });
+    expect(result.current.uartOutputs[0]).toBe("second load");
+  });
+
+  it("resets the expected generation when the worker is replaced", () => {
+    // Switching boards tears the worker down and starts a fresh one,
+    // which counts from 0 again. A carried-over expectation would
+    // discard every byte the new board ever printed.
+    const { result, rerender } = renderHook(
+      ({ board }: { board: Board }) => useEmulatorWorker(board),
+      { initialProps: { board: "pico" as Board } },
+    );
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    act(() => result.current.loadElf(new Uint8Array([1])));
+
+    rerender({ board: "arduino-uno" as Board });
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 16_000_000 });
+
+    simulateEvent({ type: "uart", port: 0, data: "new board", epoch: 0 });
+    expect(result.current.uartOutputs[0]).toBe("new board");
   });
 
   it("terminates worker on unmount", () => {

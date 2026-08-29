@@ -2,6 +2,25 @@
 //!
 //! Tests that probe-rs can connect to essiun's BMP server and
 //! enumerate the emulated ARM debug port and access ports.
+//!
+//! # Serialization scope (WF-G, deliberate limitation)
+//!
+//! [`TEST_MUTEX`] serializes these tests **within one test binary only**.
+//! Two `cargo test` processes running this binary concurrently (a
+//! developer's shell alongside a CI job on the same runner, or two CI
+//! jobs sharing a machine) are not coordinated by it.
+//!
+//! What that costs is bounded: the listen port is asked of the OS per
+//! attempt and the server is retried on early exit
+//! ([`start_bmp_server_with_firmware`]), so a cross-process port
+//! collision self-heals rather than failing the test. What remains
+//! uncovered is CPU contention — two concurrent runs can push a
+//! `probe-rs` client past its `timeout` budget.
+//!
+//! A cross-process lock is future work: it needs either a new dependency
+//! (`fs2` / `fd-lock`) or a hand-rolled `OpenOptions` + `flock` dance
+//! with its own stale-lock handling, which is more machinery than the
+//! observed flake rate justifies.
 
 use std::net::TcpListener;
 use std::process::{Command, Stdio};
@@ -89,17 +108,35 @@ fn start_bmp_server_with_firmware(
         return None;
     }
 
-    // Find essiun binary — it's in target/debug/ (sibling of target/debug/deps/)
+    // Find essiun binary — it's in target/<profile>/ (sibling of
+    // target/<profile>/deps/, where this test binary lives).
     let test_exe = std::env::current_exe().ok()?;
-    let target_dir = test_exe.parent()?.parent()?; // target/debug/
+    let target_dir = test_exe.parent()?.parent()?; // target/debug/ or target/release/
     let essiun = target_dir.join("essiun");
     if !essiun.exists() {
-        // Pin the working directory: the test harness' cwd is not guaranteed to
-        // be inside the workspace, and an inherited cwd would pick up a
-        // different (or no) workspace root.
+        // WF-G: build into the same profile directory we are about to look in.
+        // `cargo build -p essiun-cli` always writes target/debug/essiun, so
+        // under `cargo test --release` the fallback built a binary the check
+        // below could never find — the tests then silently skipped instead of
+        // running.
+        //
+        // Only the two built-in profiles are recognised. A custom profile
+        // (`--profile ci` → target/ci/) falls through to the debug build, does
+        // not produce target/ci/essiun, and the `exists()` check below turns
+        // that into a skip rather than a confusing failure.
+        let mut args = vec!["build", "-p", "essiun-cli"];
+        if target_dir.file_name().is_some_and(|name| name == "release") {
+            args.push("--release");
+        }
+        // Pin the working directory to the workspace root rather than this
+        // crate's manifest dir: `cargo` would otherwise walk up from
+        // soc/rp2040 to find the workspace, which works today only because
+        // this crate happens to be a member. Naming the root directly removes
+        // that dependency (the test harness' own cwd is not guaranteed to be
+        // inside the workspace at all).
         Command::new("cargo")
-            .args(["build", "-p", "essiun-cli"])
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args(&args)
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
@@ -114,10 +151,18 @@ fn start_bmp_server_with_firmware(
 
     for attempt in 1..=PORT_RETRIES {
         let port = alloc_free_port()?;
+        // WF-G: discard the server's output instead of piping it. Nothing
+        // drains these pipes while the server runs — it outlives this
+        // function and is only killed at the end of the test — so a chatty
+        // build would fill the ~64 KiB pipe buffer and wedge the server
+        // mid-session, with the failure showing up as an unexplained
+        // probe-rs timeout. A reader thread per stream would fix that, but
+        // it is a lot of machinery for output no assertion looks at; to see
+        // it, run the same `essiun run --bmp <port>` command by hand.
         let mut child = Command::new(&essiun)
             .args(["run", elf_path.to_str()?, "--bmp", &port.to_string()])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .spawn()
             .ok()?;
 
@@ -130,16 +175,13 @@ fn start_bmp_server_with_firmware(
         match child.try_wait().ok().flatten() {
             None => return Some((child, port)),
             Some(status) => {
+                // WF-G: the server's stderr is no longer captured (see the
+                // spawn above), so the exit status is all we can report here.
                 eprintln!(
-                    "BMP server on port {} exited early with status: {:?} (attempt {}/{})",
+                    "BMP server on port {} exited early with status: {:?} (attempt {}/{}); \
+                     rerun `essiun run <elf> --bmp <port>` by hand to see its output",
                     port, status, attempt, PORT_RETRIES
                 );
-                if let Some(mut stderr) = child.stderr.take() {
-                    let mut s = String::new();
-                    use std::io::Read;
-                    let _ = stderr.read_to_string(&mut s);
-                    eprintln!("Server stderr: {}", s);
-                }
             }
         }
     }

@@ -44,12 +44,16 @@ export type WorkerCommand =
    * `drain_uart_tx` / `push_uart_rx` index (RP2040/RP2350: 0=UART0,
    * 1=UART1; Arduino UNO: 0=USART0, others no-op at the board layer).
    *
-   * The worker validates `port` (finite non-negative u8 range) and
-   * bounds a per-port queue, then drains one byte per `run_slice`
-   * iteration so the hardware FIFO (PL011: 32 bytes, AVR: 2 bytes)
-   * cannot overflow from a bulk paste. `data` is a raw byte buffer —
-   * UTF-8 encoding happens on the UI side so this transport stays
-   * text-agnostic.
+   * WF-G: the worker validates `port` twice — first as a shape (finite
+   * non-negative u8), then against the board's own `BOARD_UART_PORTS`
+   * entry, the same list the TX drain walks. A port outside that list is
+   * warned about and dropped here rather than queued for a bridge that
+   * can only refuse it. Accepted bytes go into a bounded per-port queue
+   * and are handed to the emulator's RX wire a wire-load at a time; the
+   * emulator spaces their arrival at the firmware-programmed baud, so
+   * the hardware FIFO (PL011: 32 bytes, AVR: 2 bytes) cannot overflow
+   * from a bulk paste. `data` is a raw byte buffer — UTF-8 encoding
+   * happens on the UI side so this transport stays text-agnostic.
    */
   | { type: "push_uart_rx"; port: number; data: Uint8Array };
 
@@ -120,8 +124,22 @@ export type WorkerEvent =
    *
    * Valid values are the board's entry in `BOARD_UART_PORTS`; the
    * worker only ever emits ports from that table.
+   *
+   * WF-G: `epoch` is the firmware-load generation the bytes were drained
+   * in — 0 before any `load_elf`, incremented by the worker on each one.
+   * `postMessage` delivery is asynchronous, so an event drained just
+   * before a reload can arrive after the hook has cleared its terminals;
+   * the hook counts its own `load_elf` sends and discards any event
+   * carrying an older generation. Required, not optional: an untagged
+   * event would have to be assumed current, which is precisely the
+   * stale case this exists to catch.
+   *
+   * The `rtt` event below shares the same in-flight window and is NOT
+   * epoch-tagged; RTT output is polled rather than FIFO-buffered, so the
+   * exposure is narrower, and widening the tag to it is deliberately
+   * left to the change that needs it.
    */
-  | { type: "uart"; port: number; data: string }
+  | { type: "uart"; port: number; data: string; epoch: number }
   | { type: "rtt"; data: string; format: "defmt" | "raw" }
   | {
       type: "step_done";

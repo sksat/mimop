@@ -142,6 +142,24 @@ export function useEmulatorWorker(board: Board) {
     setUart1Output("");
   }, []);
 
+  /**
+   * WF-G: the UART generation this hook expects to see on `uart` events.
+   *
+   * `loadElf` clears the terminals synchronously and then posts
+   * `load_elf`, but events the worker had already posted are still in
+   * flight and land *after* that clear — appending the old firmware's
+   * tail to a terminal the user just watched empty. Incrementing here
+   * and dropping any event tagged with a smaller generation closes that
+   * window without needing an ack round trip: the worker bumps its own
+   * counter unconditionally on every `load_elf` command it receives, so
+   * the two stay in step even when the load itself fails.
+   *
+   * Reset to 0 when the worker is (re)created — a fresh worker starts
+   * counting from 0, and a carried-over expectation would discard every
+   * byte the new board ever produces.
+   */
+  const uartEpochRef = useRef(0);
+
   const workerRef = useRef<InstanceType<typeof EmulatorWorker> | null>(null);
 
   function send(cmd: WorkerCommand) {
@@ -151,6 +169,8 @@ export function useEmulatorWorker(board: Board) {
   useEffect(() => {
     const worker = new EmulatorWorker();
     workerRef.current = worker;
+    // WF-G: a new worker's UART generation starts at 0 (see uartEpochRef).
+    uartEpochRef.current = 0;
 
     worker.onmessage = (e: MessageEvent<WorkerEvent>) => {
       const event = e.data;
@@ -191,6 +211,11 @@ export function useEmulatorWorker(board: Board) {
           if (event.gpio !== undefined) setGpio(event.gpio);
           break;
         case "uart":
+          // WF-G: drop bytes drained before the most recent load_elf —
+          // they were in flight while `loadElf` cleared the terminals
+          // and would otherwise reappear as the new firmware's first
+          // output. See `uartEpochRef`.
+          if (event.epoch < uartEpochRef.current) break;
           appendUartOutput(event.port, event.data);
           break;
         case "rtt":
@@ -219,6 +244,9 @@ export function useEmulatorWorker(board: Board) {
   }, [board, setWarning, appendUartOutput]);
 
   const loadElf = useCallback((data: Uint8Array) => {
+    // WF-G: close the previous UART generation before clearing, so any
+    // event still in flight from it is recognisably stale on arrival.
+    uartEpochRef.current += 1;
     resetAllUartOutput();
     setRttOutput("");
     setHasDefmt(false);

@@ -112,6 +112,21 @@ pub trait BoardSystem {
     /// `dma_snapshot_json`, `pio_snapshot_json`, `cpu_registers`,
     /// `current_tick`, `board_name`, `snapshot_capabilities_json`) so
     /// no board needs to reimplement it just to get the envelope.
+    ///
+    /// # Sub-JSON validity is a convention, not a type (WF-G)
+    ///
+    /// The sections composed here (`snapshot_capabilities_json`,
+    /// `dma_snapshot_json`, `pio_snapshot_json`, `profile_json`) are
+    /// `String`s spliced in verbatim, so an override returning malformed
+    /// JSON corrupts the whole envelope with nothing to stop it at the
+    /// type level. That is guarded by golden tests over the assembled
+    /// document rather than by the trait.
+    ///
+    /// Enforcing it structurally — returning a validated JSON value type
+    /// instead of `String` — would mean pulling a JSON serialiser into
+    /// `essiun-core`, which is deliberately kept free of `serde_json`
+    /// (see [`BoardSystem::snapshot_capabilities_json`]). Revisit only if
+    /// that dependency policy changes.
     fn snapshot_all_json(&self) -> String {
         let regs = self.cpu_registers();
         let cpu_json = cpu_registers_to_json(regs.as_ref());
