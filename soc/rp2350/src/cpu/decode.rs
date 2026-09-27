@@ -1831,12 +1831,13 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
 
     // MSR spec_reg, Rn: 11110011 1000 nnnn 10(0)0 mask(2) (0)(0) ssssssss.
     // mask = 00 is UNPREDICTABLE, as is mask != 10 outside the APSR
-    // forms (SYSm 0..=3); both stay Undefined.
+    // forms (SYSm 0..=3); both stay Undefined. `n IN {13, 15}` is
+    // UNPREDICTABLE for every form and is refused as well.
     if (combined >> 20) == 0xF38 && (hw2 & 0xF300) == 0x8000 {
         let rn = (hw1 & 0xF) as u8;
         let sysm = (hw2 & 0xFF) as u8;
         let mask = ((hw2 >> 10) & 0x3) as u8;
-        if mask == 0 || (mask != 0b10 && sysm > 3) {
+        if rn == 13 || rn == 15 || mask == 0 || (mask != 0b10 && sysm > 3) {
             return DecodedInsn::Undefined { halfword: hw1 };
         }
         return DecodedInsn::Msr { rn, sysm, mask };

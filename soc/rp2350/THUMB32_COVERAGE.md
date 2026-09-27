@@ -334,13 +334,14 @@ remaining work safely across parallel agents.
     SMLAL<x><y> **389,648**, dual multiplies **307,328**, SMMUL family
     **159,152** (DSP total 1,215,200). MSR now decodes the mask field:
     `APSR_g` / `APSR_nzcvqg` (mask 01/11, SYSm 0..=3) are accepted
-    (+128 words, Narrowed* via B<cond>.W's loose mask: Msr
-    NarrowedImmediate 4,080 / NarrowedRegister 27), mask = 00 and
-    mask != 10 on non-APSR SYSm stay `Undefined`; the executor writes
+    (Narrowed* via B<cond>.W's loose mask: Msr NarrowedImmediate 3,570 /
+    NarrowedRegister 9), mask = 00, mask != 10 on non-APSR SYSm, and
+    `Rn` = SP/PC (UNPREDICTABLE for every MSR form; previously accepted
+    for mask = 10, -528 words) stay `Undefined`; the executor writes
     NZCVQ and GE per mask (previously `MSR APSR_nzcvq` clobbered GE, and
     the `MSR_APSR` / `MSR_XPSR` specs encoded that bug — fixed to "GE
-    preserved"). Decoder-only total **145,781,434**, Narrowed* sum
-    **11,365,229**, over-claim 0, gate green. Semantics: proptests vs an
+    preserved"). Decoder-only total **145,780,906**, Narrowed* sum
+    **11,364,701**, over-claim 0, gate green. Semantics: proptests vs an
     independent ARM-ARM-pseudocode model (`tests/dsp_isa.rs`,
     `tests/support/dsp_ref.rs`), `cpu_spec_pending/dsp_32.toml`, and the
     gcc `arm_acle.h` E2E `tests/dsp_e2e.rs`.

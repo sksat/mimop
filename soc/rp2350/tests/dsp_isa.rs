@@ -893,6 +893,24 @@ fn msr_unpredictable_masks_are_undefined() {
     }
 }
 
+#[test]
+fn msr_sp_or_pc_source_is_undefined() {
+    // MSR <spec_reg>, Rn with n IN {13, 15} is UNPREDICTABLE for every
+    // mask/SYSm, including the APSR_g / APSR_nzcvqg forms.
+    for (hw1, hw2) in [
+        (0xF38Du16, 0x8400u16), // msr APSR_g, sp
+        (0xF38F, 0x8C00),       // msr APSR_nzcvqg, pc
+        (0xF38D, 0x8800),       // msr APSR_nzcvq, sp
+        (0xF38F, 0x8808),       // msr MSP, pc
+    ] {
+        let insn = decode(hw1, Some(hw2)).unwrap();
+        assert!(
+            matches!(insn, DecodedInsn::Undefined { .. }),
+            "{hw1:04X} {hw2:04X} decoded as {insn:?}"
+        );
+    }
+}
+
 // --- Decoder refusals ----------------------------------------------------------
 
 /// UNPREDICTABLE register choices (SP/PC operands, Ra = SP, RdLo == RdHi,
