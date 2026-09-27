@@ -25,6 +25,9 @@ const MOVS_R1_3: [u16; 1] = [0x2103]; // movs r1, #3 (CP0 = 0b11)
 const MOVS_R1_1: [u16; 1] = [0x2101]; // movs r1, #1 (CP0 = 0b01)
 const MOV_R1_ONES: [u16; 2] = [0xF04F, 0x31FF]; // mov.w r1, #0xFFFFFFFF
 const MOV_R1_FPU_PRIV: [u16; 2] = [0xF44F, 0x01A0]; // mov.w r1, #0x00500000
+const MOV_R1_CP10_FULL: [u16; 2] = [0xF44F, 0x1140]; // mov.w r1, #0x00300000
+const MOV_R1_CP11_FULL: [u16; 2] = [0xF44F, 0x0140]; // mov.w r1, #0x00C00000
+const MOV_R1_CP10_PRIV_CP11_FULL: [u16; 2] = [0xF44F, 0x0150]; // mov.w r1, #0x00D00000
 const STR_R1_R0: [u16; 1] = [0x6001]; // str r1, [r0, #0]
 // movs r2, #1 ; msr CONTROL, r2 ; isb  → Thread mode, nPRIV = 1
 const DROP_PRIVILEGE: [u16; 5] = [0x2201, 0xF382, 0x8814, 0xF3BF, 0x8F6F];
@@ -32,6 +35,8 @@ const MRC_P0_R3: [u16; 2] = [0xEE10, 0x3018]; // mrc p0, #0, r3, c0, c8
 const MRC_P1_R3: [u16; 2] = [0xEE10, 0x3110]; // mrc p1, #0, r3, c0, c0
 const MCRR_P0_R1_R2: [u16; 2] = [0xEC42, 0x1040]; // mcrr p0, #4, r1, r2, c0
 const VADD_S0: [u16; 2] = [0xEE30, 0x0A00]; // vadd.f32 s0, s0, s0
+const VMOV_S0_ONE: [u16; 2] = [0xEEB7, 0x0A00]; // vmov.f32 s0, #1.0
+const VMOV_R3_S0: [u16; 2] = [0xEE10, 0x3A10]; // vmov r3, s0
 const B_DOT: [u16; 1] = [0xE7FE]; // b .
 
 fn program(parts: &[&[u16]]) -> Vec<u16> {
@@ -171,6 +176,71 @@ fn privileged_only_fpu_follows_npriv() {
     let p = program(&[
         &R0_EQ_CPACR,
         &MOV_R1_FPU_PRIV,
+        &STR_R1_R0,
+        &DROP_PRIVILEGE,
+        &VADD_S0,
+        &B_DOT,
+    ]);
+    let mut sys = boot(&p);
+    run_to(&mut sys, park_addr(&p));
+    assert_nocp(&sys);
+}
+
+// ARMv8-M decides FP access on CPACR.CP10 alone; CP11 must be programmed
+// to the same value but is not consulted (ARMv8-M ARM, CPACR). The
+// firmware below sets the fields independently to pin that.
+
+#[test]
+fn fpu_runs_with_only_cp10_enabled() {
+    // CPACR = CP10 full, CP11 = 0b00: 1.0 + 1.0 = 2.0 (0x4000_0000).
+    let p = program(&[
+        &R0_EQ_CPACR,
+        &MOV_R1_CP10_FULL,
+        &STR_R1_R0,
+        &VMOV_S0_ONE,
+        &VADD_S0,
+        &VMOV_R3_S0,
+        &B_DOT,
+    ]);
+    let mut sys = boot(&p);
+    run_to(&mut sys, park_addr(&p));
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+    assert_eq!(sys.scs0.cpacr(), 0x0030_0000, "CP10 retained, CP11 clear");
+    assert_eq!(r3(&sys), 2.0f32.to_bits());
+}
+
+#[test]
+fn fpu_is_denied_with_only_cp11_enabled() {
+    let p = program(&[
+        &R0_EQ_CPACR,
+        &MOV_R1_CP11_FULL,
+        &STR_R1_R0,
+        &VADD_S0,
+        &B_DOT,
+    ]);
+    let mut sys = boot(&p);
+    run_to(&mut sys, park_addr(&p));
+    assert_nocp(&sys);
+}
+
+#[test]
+fn fpu_privilege_follows_cp10_not_cp11() {
+    // CP10 = 0b01 (privileged only), CP11 = 0b11 (full): unprivileged
+    // Thread mode is denied because CP10 decides.
+    let p = program(&[
+        &R0_EQ_CPACR,
+        &MOV_R1_CP10_PRIV_CP11_FULL,
+        &STR_R1_R0,
+        &VADD_S0,
+        &B_DOT,
+    ]);
+    let mut sys = boot(&p);
+    run_to(&mut sys, park_addr(&p));
+    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+
+    let p = program(&[
+        &R0_EQ_CPACR,
+        &MOV_R1_CP10_PRIV_CP11_FULL,
         &STR_R1_R0,
         &DROP_PRIVILEGE,
         &VADD_S0,

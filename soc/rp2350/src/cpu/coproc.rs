@@ -22,7 +22,8 @@
 //!    (for coprocessors that are a fast path onto an MMIO block, e.g.
 //!    GPIOC → SIO), so either kind plugs in as one more `match` arm.
 //! 3. **Writeback** of MRC/MRRC results, including the `MRC APSR_nzcv`
-//!    form (`Rt == 15` transfers bits [31:28] into APSR.NZCV).
+//!    form (`Rt == 15` transfers bits [31:28] into APSR.NZCV; a stubbed
+//!    coprocessor has no value to transfer and leaves APSR unchanged).
 //!
 //! Implemented coprocessors: CP0 = GPIOC ([`super::gpioc`], Step 1), which
 //! maps onto the SIO GPIO registers through the bus. A coprocessor that
@@ -30,8 +31,9 @@
 //! [`CpuError::UndefinedInstruction`] carrying the first halfword — real
 //! silicon takes an UNDEFINSTR UsageFault, not modelled yet (halt). Every
 //! other accepted access (CP4/CP5 DCP, CP7 RCP) is still served by the
-//! silent stub (writes ignored, reads return 0), i.e. the pre-Step-0
-//! behaviour, behind the CPACR gate.
+//! silent stub (writes ignored, reads return 0 into general registers,
+//! `MRC APSR_nzcv` leaves APSR unchanged), i.e. the pre-Step-0 behaviour,
+//! behind the CPACR gate.
 //!
 //! Out of scope (KNOWN LIMITATIONS): Secure/Non-secure CPACR banking and
 //! NSACR (the emulator runs everything as Secure), NOCP / UNDEFINSTR
@@ -116,12 +118,20 @@ pub enum CoprocRequest {
 }
 
 /// A coprocessor handler's reply. `Word` answers `Mrc`, `Pair` answers
-/// `Mrrc`, `Done` answers the write / data-processing requests.
+/// `Mrrc`, `Done` answers the write / data-processing requests. `Stub`
+/// answers any request to a coprocessor that is not modelled yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CoprocResponse {
     Done,
     Word(u32),
-    Pair { lo: u32, hi: u32 },
+    Pair {
+        lo: u32,
+        hi: u32,
+    },
+    /// Silent stub (pre-Step-0 `CoprocStub` contract): no transfer value
+    /// exists. MRC/MRRC general-register destinations are written with 0,
+    /// `MRC APSR_nzcv` leaves APSR unchanged, and writes / CDP do nothing.
+    Stub,
 }
 
 /// Why a coprocessor handler did not complete a request.
@@ -157,19 +167,7 @@ pub fn dispatch<Ctx, B: BusAccessor<Ctx>>(
 ) -> Result<CoprocResponse, CoprocFault> {
     match coproc {
         0 => Ok(gpioc::execute(bus, ctx, &request)?),
-        _ => Ok(stub_response(&request)),
-    }
-}
-
-/// Silent stub (pre-Step-0 behaviour): writes and CDP are ignored, reads
-/// return zero.
-fn stub_response(request: &CoprocRequest) -> CoprocResponse {
-    match request {
-        CoprocRequest::Mrc { .. } => CoprocResponse::Word(0),
-        CoprocRequest::Mrrc { .. } => CoprocResponse::Pair { lo: 0, hi: 0 },
-        CoprocRequest::Mcr { .. } | CoprocRequest::Mcrr { .. } | CoprocRequest::Cdp { .. } => {
-            CoprocResponse::Done
-        }
+        _ => Ok(CoprocResponse::Stub),
     }
 }
 
@@ -323,6 +321,16 @@ pub(crate) fn build_request(state: &CpuState, insn: &DecodedInsn) -> (u8, Coproc
 
 /// Commit a coprocessor answer to the core registers.
 fn write_back(state: &mut CpuState, insn: &DecodedInsn, response: CoprocResponse) {
+    // A stubbed coprocessor reads as zero into general registers, but has
+    // no value to move into APSR: `MRC APSR_nzcv` keeps the flags, as the
+    // pre-Step-0 `CoprocStub` did (it never wrote APSR or PC).
+    let response = match (insn, response) {
+        (DecodedInsn::Mrc { rt: 15, .. }, CoprocResponse::Stub) => return,
+        (DecodedInsn::Mrc { .. }, CoprocResponse::Stub) => CoprocResponse::Word(0),
+        (DecodedInsn::Mrrc { .. }, CoprocResponse::Stub) => CoprocResponse::Pair { lo: 0, hi: 0 },
+        (_, CoprocResponse::Stub) => CoprocResponse::Done,
+        (_, response) => response,
+    };
     match (insn, response) {
         (DecodedInsn::Mrc { rt: 15, .. }, CoprocResponse::Word(value)) => {
             // MRC APSR_nzcv: value[31:28] → N Z C V; Q/GE untouched.
@@ -601,25 +609,30 @@ mod tests {
     }
 
     #[test]
-    fn mrc_apsr_nzcv_transfers_value_top_nibble() {
-        // `mrc p4, ..., APSR_nzcv, ...` moves value[31:28] into NZCV. The
-        // stub answers 0, so set flags must all be cleared; Q/GE and PC
-        // are untouched.
-        let (mut state, mut bus) = setup(MRC_P4_APSR.0, MRC_P4_APSR.1, CPACR_ALL_FULL);
-        state.apsr.n = true;
-        state.apsr.z = true;
-        state.apsr.c = true;
-        state.apsr.v = true;
-        state.apsr.q = true;
-        state.apsr.ge = 0b1010;
-        execute_one(&mut state, &mut bus, &()).unwrap();
-        assert_eq!(state.pc, BUS_BASE + 4, "Rt=15 must not branch");
-        assert_eq!(
-            (state.apsr.n, state.apsr.z, state.apsr.c, state.apsr.v),
-            (false, false, false, false)
-        );
-        assert!(state.apsr.q);
-        assert_eq!(state.apsr.ge, 0b1010);
+    fn mrc_apsr_nzcv_on_stub_coprocessor_leaves_apsr_unchanged() {
+        // `mrc p4, ..., APSR_nzcv, ...` on a stubbed coprocessor (CP4, DCP
+        // not modelled): the stub has no value to transfer, so NZCV keep
+        // their previous values (the pre-Step-0 `CoprocStub` never touched
+        // APSR) instead of being cleared by a fake zero read. Both flag
+        // patterns guard against "cleared" and "set" regressions. PC is
+        // not written. (Implemented coprocessors transfer value[31:28] —
+        // see `gpioc::tests::mrc_apsr_nzcv_takes_the_top_nibble_of_gpio_in`.)
+        for flags in [(true, true, true, true), (true, false, true, false)] {
+            let (mut state, mut bus) = setup(MRC_P4_APSR.0, MRC_P4_APSR.1, CPACR_ALL_FULL);
+            (state.apsr.n, state.apsr.z, state.apsr.c, state.apsr.v) = flags;
+            state.apsr.q = true;
+            state.apsr.ge = 0b1010;
+            let regs = state.r;
+            execute_one(&mut state, &mut bus, &()).unwrap();
+            assert_eq!(state.pc, BUS_BASE + 4, "Rt=15 must not branch");
+            assert_eq!(
+                (state.apsr.n, state.apsr.z, state.apsr.c, state.apsr.v),
+                flags
+            );
+            assert!(state.apsr.q);
+            assert_eq!(state.apsr.ge, 0b1010);
+            assert_eq!(state.r, regs, "no general register is written");
+        }
     }
 
     #[test]

@@ -23,7 +23,7 @@ pub enum CpuError {
     },
     /// A coprocessor/FPU instruction was attempted while `CPACR` did not
     /// grant the current privilege level access to the targeted
-    /// coprocessor (CP10+CP11 for VFP, CPn for MCR/MRC/MCRR/MRRC/CDP —
+    /// coprocessor (CP10 for VFP, CPn for MCR/MRC/MCRR/MRRC/CDP —
     /// see `cpu::coproc`). Real Cortex-M33 raises a `NOCP` UsageFault; the
     /// emulator has no UsageFault path yet, so this halts the core
     /// (provisional behaviour, FPU PoC step F1 / R-4 coproc Step 0).
@@ -36,15 +36,16 @@ impl From<essiun_core::bus::BusError> for CpuError {
     }
 }
 
-/// True only when CPACR grants the current privilege level access to CP10
-/// *and* CP11 (ARM requires the two fields to match; requiring both is the
-/// conservative reading of a mismatch). `0b11` is full access, `0b01` is
-/// privileged-only (Handler mode or `CONTROL.nPRIV == 0`), anything else
-/// denies. A bus without the SCS (bare `MockBus`) reads as "FPU disabled".
+/// True when CPACR.CP10 grants the current privilege level access to the
+/// FPU. ARMv8-M decides floating-point access on CP10 alone: software must
+/// program CP11 to the same value, but the check never reads it (a
+/// mismatched CP11 does not change the outcome). `0b11` is full access,
+/// `0b01` is privileged-only (Handler mode or `CONTROL.nPRIV == 0`),
+/// anything else denies. A bus without the SCS (bare `MockBus`) reads as
+/// "FPU disabled".
 fn fpu_enabled<Ctx, B: BusAccessor<Ctx>>(state: &CpuState, bus: &mut B, ctx: &Ctx) -> bool {
     let cpacr = coproc::read_cpacr(bus, ctx);
-    let privileged = coproc::is_privileged(state);
-    coproc::cp_enabled(cpacr, 10, privileged) && coproc::cp_enabled(cpacr, 11, privileged)
+    coproc::cp_enabled(cpacr, 10, coproc::is_privileged(state))
 }
 
 /// Whether an instruction belongs to the FPv5-SP VFP subset that is gated by
@@ -413,8 +414,8 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
     insn: &DecodedInsn,
 ) -> Result<bool, CpuError> {
     // CPACR enforcement (FPU PoC step F1): a VFP instruction may only run
-    // when CPACR.CP10 and CP11 both grant access at the current privilege
-    // level (0b11, or 0b01 while privileged). On real
+    // when CPACR.CP10 grants access at the current privilege level (0b11,
+    // or 0b01 while privileged; CP11 is not consulted). On real
     // M33 a disabled coprocessor raises a NOCP UsageFault; we have no
     // UsageFault path yet, so we surface `NoCoprocessor` and let the system
     // layer halt. The check is gated on `is_vfp_insn` so it never touches

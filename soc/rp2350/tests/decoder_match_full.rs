@@ -429,14 +429,14 @@ const STRUCTURAL_ALLOWLIST: &[(&str, usize)] = &[
     ),
     (
         "coproc: residual stub — LDC/STC, reserved op1 rows, unrecognised FP forms (Phase R-4)",
-        96_923_648,
+        91_715_584,
     ),
     ("rbit: reserved-copy mismatch (HIL-gated)", 4_096),
     ("sbfx: lsb/width edge encodings (deferred [2b])", 913_408),
     ("ubfx: lsb/width edge encodings (deferred [2b])", 913_408),
     (
         "vfp: FPv5-SP single-precision decode, spec pending (FPU PoC)",
-        2_076_800,
+        1_038_400,
     ),
 ];
 
@@ -468,9 +468,13 @@ fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
         DecodedInsn::Sbfx { .. } => Some("sbfx: lsb/width edge encodings (deferred [2b])"),
         // Coprocessor / FPU / Advanced SIMD encoding space
         // ((hw1 & 0xEC00) == 0xEC00: 2048 hw1 prefixes × 65,536 hw2 =
-        // 134,217,728 words) has no isa_spec coverage yet; it is split into
-        // three pinned slices so any decoder refinement moves an exact
-        // count:
+        // 134,217,728 words) has no isa_spec coverage yet. The words the
+        // decoder accepts are split into three pinned slices so any
+        // decoder refinement moves an exact count; the remaining
+        // 8,433,600 words decode as `Undefined` and are not gap words:
+        //
+        //   33,030,144 lossless + 91,715,584 stub + 1,038,400 vfp
+        //     + 8,433,600 Undefined = 134,217,728
         //
         // * Non-FP (coproc ∉ {10, 11}) MCR/MRC/MCRR/MRRC/CDP and their `2`
         //   forms decode losslessly since Phase R-4 coproc Step 0 and run
@@ -478,14 +482,19 @@ fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
         //   prefixes) × 14 non-FP coprocessor numbers × 4,096 = 33,030,144.
         //   Per-instruction specs are the remaining R-4 item.
         // * The residual silent CoprocStub: LDC/STC (every coprocessor),
-        //   the reserved op1 = 00000x / 11xxxx rows, and the CP10/CP11
+        //   the reserved op1 = 00000x / 11xxxx rows, the T = 0 CP10/CP11
         //   shapes the VFP decoder does not recognise (64-bit VMOV,
-        //   VLDM/VSTM, VCVTR, other system registers).
+        //   VLDM/VSTM, VCVTR, other system registers), and the T = 1
+        //   CP10/CP11 data-processing shape (VSEL/VMAXNM/VMINNM/VRINT/
+        //   VCVT{A,N,P,M}: 256 hw1 prefixes × 2 coprocessors × 2,048 =
+        //   1,048,576).
         // * The FPv5-SP instructions the FPU PoC decodes (F1-F4 + the
-        //   2/3-register groups). This slice was missing from the
-        //   allowlist since the FPU PoC landed (the gate reported 2,076,800
-        //   unlabeled words and the coproc slice drifted to 129,953,792);
-        //   pinned here to restore the gate.
+        //   2/3-register groups), T = 0 (0xEx prefix) only. This slice was
+        //   missing from the allowlist since the FPU PoC landed; Step 0
+        //   pinned it at 2,076,800, which counted the T = 1 (0xFx) aliases
+        //   the VFP decoder then accepted by ignoring hw1[12]. Those
+        //   1,038,400 words now decode as the stub (data-processing shape)
+        //   or `Undefined` (every other T = 1 CP10/CP11 shape).
         DecodedInsn::Mcr { .. }
         | DecodedInsn::Mrc { .. }
         | DecodedInsn::Mcrr { .. }

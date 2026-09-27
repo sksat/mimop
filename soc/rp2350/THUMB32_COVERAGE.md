@@ -242,11 +242,24 @@ remaining work safely across parallel agents.
     pinned slices: lossless coproc transfers **33,030,144** ((64 + 512)
     hw1 prefixes × 14 non-FP coprocessor numbers × 4,096), residual
     `CoprocStub` **96,923,648** (LDC/STC, reserved op1 rows,
-    unrecognised FP forms) and FPv5-SP `Vfp*` **2,076,800**. Sum is
-    unchanged at 134,217,728; no decode acceptance changed (the only
-    decode fix — LDC/STC `P=1 U=0 D=1 W=0` rows no longer misread as
-    MRRC — stays inside `CoprocStub`). Gate green again; per-instruction
-    coproc / VFP specs remain the R-4 follow-up.
+    unrecognised FP forms) and FPv5-SP `Vfp*` **2,076,800**. No decode
+    acceptance changed (the only decode fix — LDC/STC `P=1 U=0 D=1 W=0`
+    rows no longer misread as MRRC — stays inside `CoprocStub`). Gate
+    green again; per-instruction coproc / VFP specs remain the R-4
+    follow-up. (Correction: the three slices sum to 132,030,592, not
+    134,217,728 as first written here; the other 2,187,136 words of the
+    coproc space already decoded as `Undefined`.)
+  - **CP10/CP11 T = 1 fix (R-4 Step 0/1 verify, 2026-09)**: the VFP
+    decoder ignored hw1[12], so the 0xFx (T = 1) CP10/CP11 words decoded
+    as their T = 0 twins (e.g. `VMAXNM.F32` as `VDIV.F32`, `VSEL` as
+    `VADD`/`VMLA`, `VRINTA` as `VCVT`). T = 1 CP10/CP11 now bypasses the
+    VFP decoder: the data-processing shape (0xFE prefix, hw2[4] = 0 —
+    VSEL/VMAXNM/VMINNM/VRINT/VCVT{A,N,P,M}, valid FPv5 but unimplemented)
+    is `CoprocStub`, every other shape (MCR2/MRC2/MCRR2/MRRC2/LDC2/STC2
+    p10/p11) is `Undefined`. Slices: lossless **33,030,144** (unchanged),
+    `CoprocStub` 96,923,648 → **91,715,584**, `Vfp*` 2,076,800 →
+    **1,038,400**; `Undefined` 2,187,136 → 8,433,600. The four sum to
+    134,217,728. Over-claim 0, gate green.
   - **GPIOC (Phase R-4 coproc Step 1, 2026-09)**: execute-side only. CP0
     transfers keep decoding as the lossless `Mcr`/`Mrc`/`Mcrr`/`Mrrc`/
     `Cdp` kinds; which CP0 encodings exist (the 55 pico-sdk
