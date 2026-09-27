@@ -219,7 +219,8 @@ impl fmt::Display for FaultCause {
 /// Map an executor error to an architectural exception cause. `None` means
 /// the error is an emulator/debug stop (halt as before): `Breakpoint`,
 /// `Unimplemented` (incl. DCP ops the emulator does not model),
-/// `DecodeError` (decoder-internal), `RcpFault` (NMI in F3) and `BusError`
+/// `UnmodelledInstruction` (defined encodings such as the DSP extension that
+/// the emulator does not implement — never UNDEFINSTR), `DecodeError` (decoder-internal), `RcpFault` (NMI in F3) and `BusError`
 /// (precise BusFault in F2).
 pub fn classify(err: &CpuError) -> Option<FaultCause> {
     match err {
@@ -230,6 +231,7 @@ pub fn classify(err: &CpuError) -> Option<FaultCause> {
         CpuError::BusError(_)
         | CpuError::DecodeError(_)
         | CpuError::Unimplemented(_)
+        | CpuError::UnmodelledInstruction { .. }
         | CpuError::Breakpoint { .. }
         | CpuError::RcpFault { .. } => None,
     }
@@ -423,11 +425,27 @@ pub fn highest_pending(state: &CpuState, scs: &Scs, nvic: &Nvic) -> Option<Excep
 }
 
 /// WFE / WFI wake test (mask-independent, ARMv8-M B3.10): any pending,
-/// enabled IRQ whose priority beats the *active-exception* priority wakes
-/// the core even when PRIMASK / BASEPRI / FAULTMASK block its dispatch.
+/// enabled IRQ — or system exception pended through SHCSR (with its enable
+/// bit set, where it has one) — whose priority beats the *active-exception*
+/// priority wakes the core even when PRIMASK / BASEPRI / FAULTMASK block
+/// its dispatch.
 pub fn has_wake_event(scs: &Scs, nvic: &Nvic) -> bool {
     let base = base_priority(scs, nvic);
-    base >= 0 && nvic.has_actionable_irq(base as u16)
+    let system_pending = [
+        Exception::MemManage,
+        Exception::BusFault,
+        Exception::UsageFault,
+        Exception::SvCall,
+    ]
+    .into_iter()
+    .any(|exc| {
+        shcsr_pend_bits(exc).is_some_and(|(pended, enable)| {
+            scs.shcsr_bit(pended)
+                && enable.is_none_or(|e| scs.shcsr_bit(e))
+                && exception_priority(exc, scs, nvic) < base
+        })
+    });
+    system_pending || (base >= 0 && nvic.has_actionable_irq(base as u16))
 }
 
 #[cfg(test)]
@@ -560,6 +578,13 @@ mod tests {
             classify(&CpuError::Unimplemented(
                 crate::cpu::decode::DecodedInsn::Nop
             )),
+            None
+        );
+        assert_eq!(
+            classify(&CpuError::UnmodelledInstruction {
+                hw1: 0xFA90,
+                hw2: 0xF000
+            }),
             None
         );
     }
@@ -868,6 +893,26 @@ mod tests {
             highest_pending(&state, &scs, &nvic),
             Some(Exception::UsageFault)
         );
+    }
+
+    #[test]
+    fn shcsr_pended_system_exception_is_a_wake_event() {
+        let (_, _, _, mut scs) = setup();
+        let nvic = Nvic::new();
+        assert!(!has_wake_event(&scs, &nvic));
+        scs.set_shcsr_bit(shcsr::SVCALLPENDED, true);
+        assert!(has_wake_event(&scs, &nvic), "pended SVCall wakes");
+        // Not above the active-exception priority: no wake.
+        scs.write(0xD1C, 0x4000_0000); // SVCall priority 0x40
+        scs.push_active(11);
+        assert!(!has_wake_event(&scs, &nvic));
+        scs.pop_active();
+        scs.set_shcsr_bit(shcsr::SVCALLPENDED, false);
+        // A pended UsageFault only wakes while enabled.
+        scs.set_shcsr_bit(shcsr::USGFAULTPENDED, true);
+        assert!(!has_wake_event(&scs, &nvic));
+        scs.set_shcsr_bit(shcsr::USGFAULTENA, true);
+        assert!(has_wake_event(&scs, &nvic));
     }
 
     #[test]

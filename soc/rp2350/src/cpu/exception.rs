@@ -127,7 +127,8 @@ pub fn exception_entry<Ctx, B: BusAccessor<Ctx>>(
 /// handler's first instruction then faults with INVSTATE, exactly like
 /// silicon.
 ///
-/// CPU state (SP, LR, PC, mode, CONTROL, IPSR) is only committed after
+/// CPU state (SP, LR, PC, EPSR.T/IT, mode, CONTROL, IPSR, the local
+/// exclusive monitor) is only committed after
 /// every frame word was written; on a stacking bus error the CPU is left
 /// as it was (the words already written are not rolled back).
 pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>>(
@@ -137,10 +138,6 @@ pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>>(
     exception_number: u16,
     vector: u32,
 ) -> Result<(), essiun_core::bus::BusError> {
-    // ARMv8-M ExceptionEntry: ClearExclusiveLocal() — an interrupted
-    // LDREX/STREX sequence must fail its store-exclusive and retry.
-    state.local_monitor = None;
-
     let frame_sp = state.sp();
 
     // Eager FP context stacking: if the interrupted context had an active FP
@@ -214,6 +211,15 @@ pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>>(
         bus.write32(ctx, new_sp.wrapping_add(0x60), state.fpscr)?;
         bus.write32(ctx, new_sp.wrapping_add(0x64), 0)?; // reserved
     }
+
+    // ARMv8-M ExceptionEntry: ClearExclusiveLocal() — an interrupted
+    // LDREX/STREX sequence must fail its store-exclusive and retry.
+    state.local_monitor = None;
+
+    // ExceptionTaken: EPSR.IT = 0. The interrupted IT state lives only in
+    // the stacked xPSR (restored on return); the handler's first
+    // instructions must not be predicated by it.
+    state.it_state = 0;
 
     // Commit the new stack pointer to whichever bank we just stacked on.
     if state.mode == ExecMode::Handler || state.control & 0x02 == 0 {

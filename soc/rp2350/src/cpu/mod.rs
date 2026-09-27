@@ -10,5 +10,6 @@ pub mod fp;
 pub mod gpioc;
 pub mod rcp;
 pub mod state;
+pub mod unmodelled;
 
 pub use state::{Apsr, CpuState, ExecMode, Registers};

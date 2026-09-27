@@ -15,6 +15,15 @@ pub enum CpuError {
     UndefinedInstruction {
         halfword: u16,
     },
+    /// An architecturally *defined* Thumb-32 encoding the emulator does not
+    /// model yet (DSP extension, LDRH/LDRSH-to-PC memory hints — see
+    /// [`crate::cpu::unmodelled`]). An emulator stop (halt), never delivered
+    /// as UNDEFINSTR: real silicon would execute it. The instruction does
+    /// not retire.
+    UnmodelledInstruction {
+        hw1: u16,
+        hw2: u16,
+    },
     /// SVC instruction. Unlike every other variant this is returned *after*
     /// the SVC retired: PC already points at the next instruction and
     /// ITSTATE has advanced, so the system layer stacks the correct return
@@ -262,7 +271,13 @@ fn write_special_reg(state: &mut CpuState, sysm: u8, mask: u8, value: u32) {
                 state.basepri = new_val;
             }
         }
-        19 => state.faultmask = value & 1 != 0, // FAULTMASK
+        // FAULTMASK: setting it is ignored at execution priority -1 or
+        // below (HardFault / NMI handler), clearing is always allowed.
+        19 => {
+            if value & 1 == 0 || faultmask_settable(state) {
+                state.faultmask = value & 1 != 0;
+            }
+        }
         20 => {
             // CONTROL. Per ARMv8-M (MSR pseudocode): nPRIV (bit0) is written
             // in any mode; SPSEL (bit1) only in Thread mode; FPCA (bit2) IS
@@ -359,16 +374,19 @@ pub(super) fn apply_shift_c(
     }
 }
 
-/// ARMv8-M `BXWritePC` / `LoadWritePC` for the interworking loads added in
-/// R-4 (LDR.W PC, LDM/POP.W with PC). An EXC_RETURN value is written
-/// verbatim so the system layer performs the exception return (same
-/// convention as `BX`). Otherwise bit 0 is the target's T bit: M-profile
-/// only has Thumb state, so bit 0 = 0 is an INVSTATE UsageFault on the
-/// next instruction; with no UsageFault path yet the emulator halts with
-/// [`CpuError::InvalidState`] instead of branching.
+/// ARMv8-M `BXWritePC` / `LoadWritePC` (BX, POP {PC}, LDR PC, LDM with
+/// PC). In Handler mode an EXC_RETURN value is written verbatim so the
+/// system layer performs the exception return. Otherwise bit 0 is the
+/// target's T bit: M-profile only has Thumb state, so bit 0 = 0 is an
+/// INVSTATE UsageFault ([`CpuError::InvalidState`], delivered by the system
+/// layer; the branch does not retire).
+///
+/// In Thread mode an EXC_RETURN-shaped value is *not* an exception return
+/// (ARMv8-M B3.3): it is an ordinary branch to `0xFxxxxxxx`, which then
+/// fails on instruction fetch.
 pub(super) fn bx_write_pc(state: &mut CpuState, value: u32) -> Result<(), CpuError> {
-    check_interworking_target(value)?;
-    state.pc = if crate::cpu::exception::is_exc_return(value) {
+    check_interworking_target(state, value)?;
+    state.pc = if is_exc_return_branch(state, value) {
         value
     } else {
         value & !1
@@ -376,16 +394,31 @@ pub(super) fn bx_write_pc(state: &mut CpuState, value: u32) -> Result<(), CpuErr
     Ok(())
 }
 
+/// `true` if writing `value` to PC starts an exception return: only in
+/// Handler mode (the system layer checks the same condition on the
+/// resulting PC).
+fn is_exc_return_branch(state: &CpuState, value: u32) -> bool {
+    state.mode == ExecMode::Handler && crate::cpu::exception::is_exc_return(value)
+}
+
 /// Validate an interworking branch target *before* the instruction commits
-/// any state: EXC_RETURN values are accepted (the system layer unstacks),
-/// otherwise bit 0 must be 1 (Thumb). Instructions that write registers,
-/// base writeback or LR alongside the branch call this first so an
-/// INVSTATE fault leaves no partial architectural state.
-pub(super) fn check_interworking_target(value: u32) -> Result<(), CpuError> {
-    if !crate::cpu::exception::is_exc_return(value) && value & 1 == 0 {
+/// any state: EXC_RETURN values are accepted in Handler mode (the system
+/// layer unstacks), otherwise bit 0 must be 1 (Thumb). Instructions that
+/// write registers, base writeback or LR alongside the branch call this
+/// first so an INVSTATE fault leaves no partial architectural state.
+pub(super) fn check_interworking_target(state: &CpuState, value: u32) -> Result<(), CpuError> {
+    if !is_exc_return_branch(state, value) && value & 1 == 0 {
         return Err(CpuError::InvalidState { target: value });
     }
     Ok(())
+}
+
+/// `ExecutionPriority() > -1` as far as FAULTMASK writes are concerned
+/// (ARMv8-M CPS / MSR pseudocode): setting FAULTMASK is ignored while the
+/// HardFault (3) or NMI (2) handler runs. When FAULTMASK is already set the
+/// write is a no-op either way, so only the active exception matters.
+fn faultmask_settable(state: &CpuState) -> bool {
+    !(state.mode == ExecMode::Handler && matches!(state.exception_number, 2 | 3))
 }
 
 /// Shared semantics of the 16- and 32-bit hint instructions.
@@ -488,7 +521,6 @@ pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>>(
 
     // Decode
     let insn = decode::decode(hw1, hw2).map_err(CpuError::DecodeError)?;
-
     // IT block: determine whether this instruction should be executed.
     // The IT instruction itself is never conditionally skipped (nested IT is
     // UNPREDICTABLE per ARMv8-M — we treat it as "starts a new block"). For
@@ -504,6 +536,13 @@ pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>>(
     };
 
     if should_execute {
+        // A defined encoding the emulator does not model: stop instead of
+        // delivering UNDEFINSTR (`crate::cpu::unmodelled`).
+        if let (DecodedInsn::Undefined { .. }, Some(hw2)) = (&insn, hw2)
+            && crate::cpu::unmodelled::is_unmodelled_defined(hw1, hw2)
+        {
+            return Err(CpuError::UnmodelledInstruction { hw1, hw2 });
+        }
         let pc_advanced = match execute_insn(state, bus, ctx, ports, &insn) {
             Ok(advanced) => advanced,
             Err(CpuError::SvcCall { imm8 }) => {
@@ -1051,7 +1090,7 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             }
             let new_pc = if pc {
                 let value = bus.read32(ctx, addr)?;
-                check_interworking_target(value)?;
+                check_interworking_target(state, value)?;
                 addr = addr.wrapping_add(4);
                 Some(value)
             } else {
@@ -1209,20 +1248,19 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         }
 
         DecodedInsn::CpsieF => {
-            // FAULTMASK clear is normally restricted (CPSIE f at execution
-            // priority -1 / inside HardFault is documented as having no
-            // effect — ARMv8-M ARM B5.2.4). The MVP does not model the
-            // HardFault execution priority, so we apply the write
-            // unconditionally for privileged code. CONTROL.nPRIV is not
-            // tracked, so we treat the CPU as privileged.
+            // Clearing FAULTMASK is always permitted (ARMv8-M CPS
+            // pseudocode). CONTROL.nPRIV is not tracked, so we treat the
+            // CPU as privileged.
             state.faultmask = false;
             Ok(true)
         }
 
         DecodedInsn::CpsidF => {
-            // CPSID f sets FAULTMASK. ARMv8-M restricts this to execution
-            // priority <= 0; we don't model the per-call check (MVP).
-            state.faultmask = true;
+            // CPSID f sets FAULTMASK only when ExecutionPriority() > -1:
+            // it has no effect in the HardFault / NMI handlers.
+            if faultmask_settable(state) {
+                state.faultmask = true;
+            }
             Ok(true)
         }
 
@@ -1234,7 +1272,9 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
 
         DecodedInsn::CpsidIf => {
             state.primask = true;
-            state.faultmask = true;
+            if faultmask_settable(state) {
+                state.faultmask = true;
+            }
             Ok(true)
         }
 
@@ -1423,7 +1463,7 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             let value = bus.read32(ctx, addr)?;
             // Validate before the base writeback commits (no partial
             // retire on INVSTATE).
-            check_interworking_target(value)?;
+            check_interworking_target(state, value)?;
             if wback {
                 state.write_reg(rn, offset_addr);
             }

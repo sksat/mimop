@@ -18,7 +18,7 @@
 
 use essiun_core::bus::MockBus;
 use essiun_rp2350::cpu::execute::{CpuError, execute_one};
-use essiun_rp2350::cpu::state::{CpuState, Registers};
+use essiun_rp2350::cpu::state::{CpuState, ExecMode, Registers};
 
 const BASE: u32 = 0x2000_0000;
 const DATA: u32 = 0x2000_1000;
@@ -73,9 +73,24 @@ fn bx16_odd_target_and_exc_return_still_branch() {
     execute_one(&mut s, &mut bus, &()).unwrap();
     assert_eq!(s.pc, 0x2000_0100);
     let (mut s, mut bus) = setup(&[0x4700]);
+    s.mode = ExecMode::Handler;
     s.r[0] = 0xFFFF_FFF9;
     execute_one(&mut s, &mut bus, &()).unwrap();
-    assert_eq!(s.pc, 0xFFFF_FFF9, "EXC_RETURN kept verbatim");
+    assert_eq!(s.pc, 0xFFFF_FFF9, "Handler mode: EXC_RETURN kept verbatim");
+    // Thread mode: an EXC_RETURN-shaped value is an ordinary branch.
+    let (mut s, mut bus) = setup(&[0x4700]);
+    s.r[0] = 0xFFFF_FFF9;
+    execute_one(&mut s, &mut bus, &()).unwrap();
+    assert_eq!(s.pc, 0xFFFF_FFF8, "Thread mode: plain branch");
+    let (mut s, mut bus) = setup(&[0x4700]);
+    s.r[0] = 0xFFFF_FFF8;
+    assert_eq!(
+        execute_one(&mut s, &mut bus, &()).unwrap_err(),
+        CpuError::InvalidState {
+            target: 0xFFFF_FFF8
+        },
+        "Thread mode: even EXC_RETURN-shaped target is INVSTATE"
+    );
 }
 
 #[test]
@@ -108,6 +123,7 @@ fn pop16_pc_odd_and_exc_return_targets() {
         (0xAAAA_AAAA, 0x2000_0300, DATA + 8)
     );
     let (mut s, mut bus) = setup(&[0xBD10]);
+    s.mode = ExecMode::Handler;
     s.sp_main = DATA;
     words(&mut bus, DATA, &[1, 0xFFFF_FFF9]);
     execute_one(&mut s, &mut bus, &()).unwrap();

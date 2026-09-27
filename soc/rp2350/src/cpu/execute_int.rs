@@ -144,7 +144,7 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
             }
             let new_pc = if register_list & 0x8000 != 0 {
                 let value = bus.read32(ctx, addr)?;
-                check_interworking_target(value)?;
+                check_interworking_target(state, value)?;
                 Some(value)
             } else {
                 None

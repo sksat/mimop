@@ -713,6 +713,10 @@ impl Rp2350System {
         let mut gpio_dirty = self.gpio_dirty;
         let mut fifo_event: Option<u32> = None;
         let mut fifo_drained: bool = false;
+        // Pre-execution PC / ITSTATE: `FaultPolicy::HaltBeforeDelivery`
+        // rewinds an SVC (which retires before `SvcCall` is returned) so
+        // the halt leaves PC on the SVC, as before fault delivery existed.
+        let (pc_before, it_before) = (state.pc, state.it_state);
         let result = {
             let mut sys_bus = SystemBus {
                 bus,
@@ -755,11 +759,23 @@ impl Rp2350System {
             Err(e) => {
                 let cause = match self.fault_policy {
                     FaultPolicy::Deliver => crate::sysexc::classify(&e),
-                    FaultPolicy::HaltBeforeDelivery => None,
+                    FaultPolicy::HaltBeforeDelivery => {
+                        if matches!(e, crate::cpu::execute::CpuError::SvcCall { .. }) {
+                            state.pc = pc_before;
+                            state.it_state = it_before;
+                        }
+                        None
+                    }
                 };
+                // A faulting instruction does not retire, but its bus reads
+                // may already have had side effects (e.g. an LDM / POP that
+                // popped the SIO RX FIFO before its INVSTATE check): signal
+                // the inter-core FIFO events either way.
+                self.handle_fifo_side_effects(core_id, fifo_event, fifo_drained);
                 let Some(cause) = cause else {
+                    let context = self.fault_context_suffix(core_id);
                     self.halted = true;
-                    self.halt_reason = Some(format!("core{core_id} cpu error: {e:?}"));
+                    self.halt_reason = Some(format!("core{core_id} cpu error: {e:?}{context}"));
                     return false;
                 };
                 // Architectural fault: the faulting instruction did not
@@ -795,7 +811,11 @@ impl Rp2350System {
         // recognises and performs the unstacking. Exception return only
         // performs memory reads (stack frame) — it never re-enters
         // NVIC/SCS routing, so a `SimpleBusOnly` view suffices.
-        if crate::cpu::exception::is_exc_return(state.pc) {
+        // Only Handler mode branches verbatim to an EXC_RETURN value
+        // (`bx_write_pc`); in Thread mode it is an ordinary branch.
+        if state.mode == crate::cpu::ExecMode::Handler
+            && crate::cpu::exception::is_exc_return(state.pc)
+        {
             let exc_return = state.pc;
             // Bus is shared between cores — `core_id` only selects which
             // NVIC / active-exception stack to update on the return.
@@ -843,6 +863,18 @@ impl Rp2350System {
             }
         }
 
+        self.handle_fifo_side_effects(core_id, fifo_event, fifo_drained);
+
+        true
+    }
+
+    /// Inter-core FIFO side effects of one instruction's bus accesses.
+    fn handle_fifo_side_effects(
+        &mut self,
+        core_id: u32,
+        fifo_event: Option<u32>,
+        fifo_drained: bool,
+    ) {
         // Inter-core FIFO write side-effect: target core gets an event
         // (wakes from WFE) and the SIO_IRQ_FIFO routing is sampled at
         // settle time below.
@@ -859,8 +891,23 @@ impl Rp2350System {
             let sender = if core_id == 0 { 1 } else { 0 };
             self.signal_event(sender);
         }
+    }
 
-        true
+    /// Fault-status context appended to a cpu-error halt raised while a
+    /// fault handler runs (e.g. pico-sdk's default `isr_hardfault` is
+    /// `bkpt #0`), so the original CFSR / HFSR stay visible in the halt
+    /// reason. Empty outside fault handlers.
+    fn fault_context_suffix(&self, core_id: u32) -> String {
+        let scs = if core_id == 0 { &self.scs0 } else { &self.scs1 };
+        let active = scs.vectactive();
+        if !(2..=6).contains(&active) {
+            return String::new();
+        }
+        format!(
+            " (in exception {active}, CFSR={:#010x} HFSR={:#010x})",
+            scs.cfsr(),
+            scs.hfsr()
+        )
     }
 
     /// Sync TIMER0/TIMER1 INTS lines to **both** cores' NVICs. RP2350 routes

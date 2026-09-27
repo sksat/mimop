@@ -196,8 +196,9 @@ pub const BL: InstructionSpec<CpuState> = InstructionSpec {
 //
 // | Mnemonic | Base   | Operation                                       |
 // |----------|--------|-------------------------------------------------|
-// | BX  Rm   | 0x4700 | PC = Rm & !1                                    |
+// | BX  Rm   | 0x4700 | PC = Rm & !1 (Rm[0] = 0: INVSTATE, no retire)   |
 // | BLX Rm   | 0x4780 | LR = (pre.PC + 2) | 1; PC = Rm & !1             |
+// |          |        | (Rm[0] = 0: INVSTATE, LR/PC unchanged)          |
 // | B uncond | 0xE000 | PC = pre.PC + 4 + sign_extend(imm11, 11) * 2    |
 // | B<cond>  | 0xD000 | taken: PC = pre.PC + 4 + sext(imm8) * 2,        |
 // |          |        | else  : PC = pre.PC + 2                         |

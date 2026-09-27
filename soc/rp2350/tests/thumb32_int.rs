@@ -10,7 +10,7 @@
 use essiun_core::bus::{BusError, MockBus};
 use essiun_rp2350::cpu::decode::{DecodedInsn, decode};
 use essiun_rp2350::cpu::execute::{CpuError, execute_one};
-use essiun_rp2350::cpu::state::{CpuState, ExclusiveTag, Registers};
+use essiun_rp2350::cpu::state::{CpuState, ExclusiveTag, ExecMode, Registers};
 
 const BASE: u32 = 0x2000_0000;
 const DATA: u32 = 0x2000_1000;
@@ -273,7 +273,9 @@ fn ldr_w_pc_with_bit0_clear_halts_invalid_state() {
 
 #[test]
 fn pop_w_pc_exc_return_is_written_verbatim() {
+    // Handler mode only: in Thread mode it is an ordinary branch.
     let (mut s, mut bus) = setup(&[0xE8BD, 0x8010]); // POP.W {R4, PC}
+    s.mode = ExecMode::Handler;
     s.sp_main = DATA;
     bus.load(DATA, &[4, 0, 0, 0]);
     bus.load(DATA + 4, &0xFFFF_FFF9u32.to_le_bytes());
