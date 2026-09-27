@@ -973,6 +973,7 @@ dependencies = [
  "essiun-rp-common",
  "essiun-testkit",
  "object 0.38.1",
+ "proptest",
  "serde_json",
 ]
 

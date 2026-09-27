@@ -628,26 +628,89 @@ pub enum DecodedInsn {
     /// firmware that emits the hint encodings.
     PreloadHint,
 
-    /// Coprocessor / FPU access stub (MCR/MRC/MCRR/MRRC/CDP/LDC/STC/VMSR/VMRS).
+    /// Residual coprocessor-space stub: LDC/STC (any coprocessor), the
+    /// `op1 = 00000x` / `11xxxx` rows of the coprocessor space, and the
+    /// CP10/CP11 (FP) encodings the VFP decoder does not recognise yet
+    /// (64-bit VMOV, VLDM/VSTM, VCVTR, FPSID/FPEXC transfers, ...).
     ///
-    /// ARMv8-M defines per-coprocessor access via `CPACR` + `NSACR`; in
-    /// real silicon, accessing a disabled coprocessor raises a `NOCP`
-    /// UsageFault. RP2350 reserves CP0=DCP, CP1=RCP, CP4=GPIOC, CP10/CP11
-    /// for FPU+SIMD (Cortex-M33 datasheet §6 / RP2350 §3).
+    /// Register transfers / data processing on the *non-FP* coprocessors
+    /// (MCR/MRC/MCRR/MRRC/CDP and their `2` forms) are decoded losslessly
+    /// into [`DecodedInsn::Mcr`] and friends instead (Phase R-4 coproc
+    /// Step 0). RP2350 assigns CP0 = GPIOC, CP4/CP5 = DCP (Secure /
+    /// Non-secure), CP7 = RCP and CP10/CP11 = FPU (RP2350 datasheet §3.6).
     ///
-    /// The R-2 emulator does not yet model NVIC/UsageFault or the FPU, so
-    /// every coprocessor access is decoded into this single stub and
-    /// executed as a silent no-op. Any destination register listed in
-    /// `rt` / `rt2` is overwritten with zero (the "no-op result" of MRC /
-    /// MRRC / VMRS). Side-effect-only encodings (MCR / MCRR / CDP /
-    /// LDC / STC / VMSR) leave both fields as `None`.
-    ///
-    /// Real Cortex-M33 would raise NOCP if CPACR has not enabled the
-    /// targeted coprocessor — see `knownLimitations` in the system
-    /// design notes.
+    /// Execution is a silent no-op: any destination register listed in
+    /// `rt` / `rt2` is overwritten with zero (the "no-op result" of the
+    /// MRRC/MRC-shaped FP forms). Side-effect-only encodings leave both
+    /// fields as `None`. The stub is **not** gated on CPACR (KNOWN
+    /// LIMITATION, unchanged from R-2): real Cortex-M33 raises NOCP for a
+    /// disabled coprocessor and UNDEFINSTR for LDC/STC to a non-FP
+    /// coprocessor (the M33 coprocessor interface has no LDC/STC).
     CoprocStub {
         rt: Option<u8>,
         rt2: Option<u8>,
+    },
+
+    // --- Coprocessor register transfer / data processing (non-FP CPs) ---
+    //
+    // Lossless decode of the ARMv8-M coprocessor instructions routed to
+    // the Cortex-M33 external coprocessor interface. Every encoded field
+    // is kept so the executor can dispatch by `coproc` number (see
+    // `cpu::coproc`). `two` is the encoding's hw1[12] bit: `false` for
+    // MCR/MRC/MCRR/MRRC/CDP (0xEx prefix), `true` for the `2` variants
+    // MCR2/MRC2/MCRR2/MRRC2/CDP2 (0xFx prefix). CP10/CP11 never decode
+    // into these variants — that space belongs to the FPU (`decode_vfp`,
+    // falling back to `CoprocStub`).
+    /// MCR{2} p<coproc>, #opc1, Rt, CRn, CRm, #opc2 — core register → CP.
+    Mcr {
+        two: bool,
+        coproc: u8,
+        opc1: u8, // 3 bits
+        crn: u8,
+        rt: u8,
+        opc2: u8, // 3 bits
+        crm: u8,
+    },
+    /// MRC{2} p<coproc>, #opc1, Rt, CRn, CRm, #opc2 — CP → core register.
+    /// `rt == 15` is the `APSR_nzcv` form: bits [31:28] of the transferred
+    /// value are written to APSR.NZCV instead of a general register.
+    Mrc {
+        two: bool,
+        coproc: u8,
+        opc1: u8, // 3 bits
+        crn: u8,
+        rt: u8,
+        opc2: u8, // 3 bits
+        crm: u8,
+    },
+    /// MCRR{2} p<coproc>, #opc1, Rt, Rt2, CRm — two core registers → CP.
+    Mcrr {
+        two: bool,
+        coproc: u8,
+        opc1: u8, // 4 bits
+        rt: u8,
+        rt2: u8,
+        crm: u8,
+    },
+    /// MRRC{2} p<coproc>, #opc1, Rt, Rt2, CRm — CP → two core registers.
+    Mrrc {
+        two: bool,
+        coproc: u8,
+        opc1: u8, // 4 bits
+        rt: u8,
+        rt2: u8,
+        crm: u8,
+    },
+    /// CDP{2} p<coproc>, #opc1, CRd, CRn, CRm, #opc2 — CP-internal data
+    /// processing; no core register is read or written.
+    Cdp {
+        two: bool,
+        coproc: u8,
+        opc1: u8, // 4 bits
+        crd: u8,
+        crn: u8,
+        crm: u8,
+        opc2: u8, // 3 bits
     },
 
     // --- FPv5-SP single-precision VFP subset (FPU PoC step F1) ---
@@ -974,6 +1037,11 @@ pub enum InsnKind {
     LoadStoreLiteral,
     PreloadHint,
     CoprocStub,
+    Mcr,
+    Mrc,
+    Mcrr,
+    Mrrc,
+    Cdp,
     VmovSingleReg,
     Vldr,
     Vstr,
@@ -1117,6 +1185,11 @@ impl DecodedInsn {
             DecodedInsn::LoadStoreLiteral { .. } => InsnKind::LoadStoreLiteral,
             DecodedInsn::PreloadHint => InsnKind::PreloadHint,
             DecodedInsn::CoprocStub { .. } => InsnKind::CoprocStub,
+            DecodedInsn::Mcr { .. } => InsnKind::Mcr,
+            DecodedInsn::Mrc { .. } => InsnKind::Mrc,
+            DecodedInsn::Mcrr { .. } => InsnKind::Mcrr,
+            DecodedInsn::Mrrc { .. } => InsnKind::Mrrc,
+            DecodedInsn::Cdp { .. } => InsnKind::Cdp,
             DecodedInsn::VmovSingleReg { .. } => InsnKind::VmovSingleReg,
             DecodedInsn::Vldr { .. } => InsnKind::Vldr,
             DecodedInsn::Vstr { .. } => InsnKind::Vstr,
@@ -1241,6 +1314,11 @@ impl DecodedInsn {
             | DecodedInsn::LoadStoreLiteral { .. }
             | DecodedInsn::PreloadHint
             | DecodedInsn::CoprocStub { .. }
+            | DecodedInsn::Mcr { .. }
+            | DecodedInsn::Mrc { .. }
+            | DecodedInsn::Mcrr { .. }
+            | DecodedInsn::Mrrc { .. }
+            | DecodedInsn::Cdp { .. }
             | DecodedInsn::VmovSingleReg { .. }
             | DecodedInsn::Vldr { .. }
             | DecodedInsn::Vstr { .. }
@@ -1421,10 +1499,7 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
 
     // Coprocessor / FPU / Advanced SIMD instruction space (ARMv8-M ARM
     // §A6.3.18). Covers MCR/MRC/MCRR/MRRC/CDP/LDC/STC and all FPU-style
-    // transfers (VMSR/VMRS, VMOV between core and FPU regs). The RP2350
-    // emulator does not implement NVIC/UsageFault, FPU, DCP, RCP, or
-    // GPIOC yet, so we collapse this entire space into a single silent
-    // stub (see DecodedInsn::CoprocStub for rationale).
+    // transfers (VMSR/VMRS, VMOV between core and FPU regs).
     //
     // Pattern match: top byte is 0xEC..=0xEF or 0xFC..=0xFF, which is
     // exactly `(hw1 & 0xEC00) == 0xEC00`. We've already returned for the
@@ -1432,19 +1507,23 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
     // /ISB live in 0xF3xx; data-processing modified-imm in 0xF0xx; etc.),
     // so anything left in this bucket is genuinely a coproc-family op.
     if (hw1 & 0xEC00) == 0xEC00 {
-        // CP10/CP11 (single/double FPU) are split out to the VFP decoder
-        // (FPU PoC step F1). The coprocessor number lives in hw2[11:8] for
-        // every encoding in this space. Anything the VFP decoder does not
-        // recognise (64-bit transfers, VLDM/VSTM, CP0/1/4 DCP/RCP/GPIOC,
-        // unimplemented data-proc) falls back to the generic stub so the
-        // pre-F1 behaviour is preserved bit-for-bit.
+        // The coprocessor number lives in hw2[11:8] for every encoding in
+        // this space.
         let coproc = (hw2 >> 8) & 0xF;
-        if (coproc == 0b1010 || coproc == 0b1011)
-            && let Some(insn) = decode_vfp(hw1, hw2)
-        {
-            return insn;
+        if coproc == 0b1010 || coproc == 0b1011 {
+            // CP10/CP11 (single/double FPU) belong to the VFP decoder (FPU
+            // PoC step F1). Anything it does not recognise (64-bit
+            // transfers, VLDM/VSTM, unimplemented data-proc) falls back to
+            // the generic stub so the pre-F1 behaviour is preserved.
+            if let Some(insn) = decode_vfp(hw1, hw2) {
+                return insn;
+            }
+            return decode_coproc_stub(hw1, hw2);
         }
-        return decode_coproc_stub(hw1, hw2);
+        // Non-FP coprocessors (RP2350: CP0 GPIOC, CP4/5 DCP, CP7 RCP):
+        // lossless MCR/MRC/MCRR/MRRC/CDP decode, LDC/STC & reserved rows
+        // stay on the stub.
+        return decode_coproc_insn(hw1, hw2).unwrap_or_else(|| decode_coproc_stub(hw1, hw2));
     }
 
     DecodedInsn::Undefined { halfword: hw1 }
@@ -1815,16 +1894,113 @@ fn decode_vfp(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
     None
 }
 
-/// Decode the writeback shape of a coprocessor-space instruction.
+/// Lossless decode of the coprocessor register-transfer / data-processing
+/// rows (ARMv8-M ARM "Coprocessor instructions", T32 `111x 11xx` space):
+///
+/// | op1 = hw1[9:4] | hw2[4] | instruction          |
+/// |----------------|--------|----------------------|
+/// | `00010L`       | x      | MCRR (L=0) / MRRC (L=1) |
+/// | `10xxxL`       | 1      | MCR (L=0) / MRC (L=1) |
+/// | `10xxxx`       | 0      | CDP                  |
+///
+/// hw1[12] selects the `2` variant (0xFx prefix). Returns `None` for the
+/// remaining rows (LDC/STC `0xxxxx`, reserved `00000x`, `11xxxx`), which
+/// the caller keeps on [`decode_coproc_stub`]. Field layout:
+///
+/// * MCR/MRC: `hw1 = 111T 1110 opc1:3 L CRn`, `hw2 = Rt coproc opc2:3 1 CRm`
+/// * MCRR/MRRC: `hw1 = 111T 1100 010L Rt2`, `hw2 = Rt coproc opc1:4 CRm`
+/// * CDP: `hw1 = 111T 1110 opc1:4 CRn`, `hw2 = CRd coproc opc2:3 0 CRm`
+///
+/// The decoder is permissive about UNPREDICTABLE register choices (Rt/Rt2
+/// = SP/PC, MRRC Rt == Rt2); the executor handles `Rt == 15` for MRC
+/// (APSR_nzcv) and never writes PC from a coprocessor transfer.
+fn decode_coproc_insn(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
+    let two = (hw1 & 0x1000) != 0;
+    let coproc = ((hw2 >> 8) & 0xF) as u8;
+    let op1 = (hw1 >> 4) & 0x3F;
+    let l_bit = (op1 & 1) != 0;
+    let rt = ((hw2 >> 12) & 0xF) as u8;
+    let crm = (hw2 & 0xF) as u8;
+
+    if (op1 & 0b11_1110) == 0b00_0100 {
+        let rt2 = (hw1 & 0xF) as u8;
+        let opc1 = ((hw2 >> 4) & 0xF) as u8;
+        return Some(if l_bit {
+            DecodedInsn::Mrrc {
+                two,
+                coproc,
+                opc1,
+                rt,
+                rt2,
+                crm,
+            }
+        } else {
+            DecodedInsn::Mcrr {
+                two,
+                coproc,
+                opc1,
+                rt,
+                rt2,
+                crm,
+            }
+        });
+    }
+
+    if (op1 & 0b11_0000) == 0b10_0000 {
+        let crn = (hw1 & 0xF) as u8;
+        let opc2 = ((hw2 >> 5) & 0x7) as u8;
+        if (hw2 & 0x0010) == 0 {
+            return Some(DecodedInsn::Cdp {
+                two,
+                coproc,
+                opc1: (op1 & 0xF) as u8,
+                crd: rt,
+                crn,
+                crm,
+                opc2,
+            });
+        }
+        let opc1 = ((op1 >> 1) & 0x7) as u8;
+        return Some(if l_bit {
+            DecodedInsn::Mrc {
+                two,
+                coproc,
+                opc1,
+                crn,
+                rt,
+                opc2,
+                crm,
+            }
+        } else {
+            DecodedInsn::Mcr {
+                two,
+                coproc,
+                opc1,
+                crn,
+                rt,
+                opc2,
+                crm,
+            }
+        });
+    }
+
+    None
+}
+
+/// Decode the writeback shape of a residual coprocessor-space instruction
+/// (see [`DecodedInsn::CoprocStub`] for what still lands here).
 ///
 /// Only the ARM-side destination register fields are extracted; the
 /// coprocessor number, opcodes and immediate fields are intentionally
-/// discarded — every coproc access is executed as a silent no-op.
+/// discarded — every stubbed access is executed as a silent no-op.
 ///
 /// The classification covers three sub-encodings:
-/// * **MCRR / MRRC** (top byte 0xEC/0xED/0xFC/0xFD, bits [8:5] = 0100/0101):
-///   `MRRC` writes both `Rt = hw2[15:12]` and `Rt2 = hw1[3:0]`. `MCRR`
-///   writes nothing.
+/// * **MCRR / MRRC** shape (`hw1 = 111x 1100 010L Rt2`, i.e. op1 =
+///   `00010L`): `MRRC` (e.g. the CP11 64-bit `VMOV Rt,Rt2,Dm`) writes
+///   both `Rt = hw2[15:12]` and `Rt2 = hw1[3:0]`. `MCRR` writes nothing.
+///   (Before Phase R-4 coproc Step 0 the P bit hw1[8] was not checked, so
+///   the `P=1 U=0 D=1 W=0` LDC/STC rows were misread as MRRC and zeroed
+///   two unrelated registers.)
 /// * **MCR / MRC / CDP / VMSR / VMRS** (top byte 0xEE / 0xFE,
 ///   `hw2[4] = 1` for MCR/MRC, `0` for CDP/data-proc): `MRC`-family
 ///   (L bit = `hw1[4]` set) writes `Rt = hw2[15:12]`. CDP and `MCR`
@@ -1835,8 +2011,8 @@ fn decode_vfp(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
 ///   this point is already running outside its supported configuration.
 fn decode_coproc_stub(hw1: u16, hw2: u16) -> DecodedInsn {
     let top = (hw1 >> 8) as u8;
-    let is_double_xfer_byte = matches!(top, 0xEC | 0xED | 0xFC | 0xFD);
-    let is_double_xfer = is_double_xfer_byte && (hw1 & 0x00E0) == 0x0040;
+    // op1 = hw1[9:4] == 00010L (hw1[9:5] == 00010).
+    let is_double_xfer = (hw1 & 0x03E0) == 0x0040;
     let is_mcr_mrc_byte = matches!(top, 0xEE | 0xFE);
 
     if is_double_xfer {
@@ -3825,19 +4001,333 @@ mod tests {
         );
     }
 
+    // ----- Lossless non-FP coprocessor decode (Phase R-4 coproc Step 0) ---
+    //
+    // Every halfword pair below was produced by
+    // `arm-none-eabi-as -mcpu=cortex-m33 -mthumb` from the mnemonic in the
+    // comment — no hand-assembled words.
+
     #[test]
-    fn coproc_cp0_mrc_still_stubbed() {
-        // CP0 (DCP) MRC must stay a stub: only CP10/CP11 are diverted to VFP.
-        // hw1: 1110_1110_0001_0001 = 0xEE11, hw2: 0011_0000_0001_0000 = 0x3010
-        // (coproc=0, L=1 → writes Rt=3).
+    fn coproc_cp0_mrc_decodes_losslessly() {
+        // mrc p0, #0, r3, c1, c0, #0 → EE11 3010. Before Step 0 this was a
+        // field-dropping CoprocStub; CP0 (GPIOC) now keeps every field.
         let insn = decode_t32(0xEE11, 0x3010);
         assert_eq!(
             insn,
+            DecodedInsn::Mrc {
+                two: false,
+                coproc: 0,
+                opc1: 0,
+                crn: 1,
+                rt: 3,
+                opc2: 0,
+                crm: 0,
+            }
+        );
+        assert_eq!(insn.kind(), InsnKind::Mrc);
+        assert_eq!(insn.width(), 4);
+    }
+
+    #[test]
+    fn coproc_mcr_mrc_assembler_vectors() {
+        let mcr = |two, coproc, opc1, crn, rt, opc2, crm| DecodedInsn::Mcr {
+            two,
+            coproc,
+            opc1,
+            crn,
+            rt,
+            opc2,
+            crm,
+        };
+        let mrc = |two, coproc, opc1, crn, rt, opc2, crm| DecodedInsn::Mrc {
+            two,
+            coproc,
+            opc1,
+            crn,
+            rt,
+            opc2,
+            crm,
+        };
+        let cases: &[(u16, u16, DecodedInsn)] = &[
+            // mcr p0, #0, r3, c0, c0
+            (0xEE00, 0x3010, mcr(false, 0, 0, 0, 3, 0, 0)),
+            // mcr p0, #7, r12, c15, c14, #5
+            (0xEEEF, 0xC0BE, mcr(false, 0, 7, 15, 12, 5, 14)),
+            // mcr p4, #0, r3, c1, c0, #0
+            (0xEE01, 0x3410, mcr(false, 4, 0, 1, 3, 0, 0)),
+            // mrc p0, #0, r3, c0, c8
+            (0xEE10, 0x3018, mrc(false, 0, 0, 0, 3, 0, 8)),
+            // mrc p7, #2, r9, c3, c4, #6
+            (0xEE53, 0x97D4, mrc(false, 7, 2, 3, 9, 6, 4)),
+            // mrc p0, #0, APSR_nzcv, c0, c8
+            (0xEE10, 0xF018, mrc(false, 0, 0, 0, 15, 0, 8)),
+            // mrc p1, #0, r3, c0, c0 (unassigned CP still decodes)
+            (0xEE10, 0x3110, mrc(false, 1, 0, 0, 3, 0, 0)),
+            // mcr2 p0, #1, r5, c2, c3, #4
+            (0xFE22, 0x5093, mcr(true, 0, 1, 2, 5, 4, 3)),
+            // mrc2 p7, #0, r6, c1, c2, #3
+            (0xFE11, 0x6772, mrc(true, 7, 0, 1, 6, 3, 2)),
+        ];
+        for &(hw1, hw2, ref want) in cases {
+            assert_eq!(&decode_t32(hw1, hw2), want, "{hw1:04X} {hw2:04X}");
+        }
+    }
+
+    #[test]
+    fn coproc_mcrr_mrrc_assembler_vectors() {
+        let mcrr = |two, coproc, opc1, rt, rt2, crm| DecodedInsn::Mcrr {
+            two,
+            coproc,
+            opc1,
+            rt,
+            rt2,
+            crm,
+        };
+        let mrrc = |two, coproc, opc1, rt, rt2, crm| DecodedInsn::Mrrc {
+            two,
+            coproc,
+            opc1,
+            rt,
+            rt2,
+            crm,
+        };
+        let cases: &[(u16, u16, DecodedInsn)] = &[
+            // mcrr p0, #4, r1, r2, c0
+            (0xEC42, 0x1040, mcrr(false, 0, 4, 1, 2, 0)),
+            // mcrr p4, #15, r10, r11, c9
+            (0xEC4B, 0xA4F9, mcrr(false, 4, 15, 10, 11, 9)),
+            // mrrc p0, #0, r2, r4, c8
+            (0xEC54, 0x2008, mrrc(false, 0, 0, 2, 4, 8)),
+            // mrrc p5, #1, r2, r4, c5
+            (0xEC54, 0x2515, mrrc(false, 5, 1, 2, 4, 5)),
+            // mcrr2 p4, #2, r7, r8, c6
+            (0xFC48, 0x7426, mcrr(true, 4, 2, 7, 8, 6)),
+            // mrrc2 p5, #3, r9, r10, c7
+            (0xFC5A, 0x9537, mrrc(true, 5, 3, 9, 10, 7)),
+        ];
+        for &(hw1, hw2, ref want) in cases {
+            assert_eq!(&decode_t32(hw1, hw2), want, "{hw1:04X} {hw2:04X}");
+        }
+    }
+
+    #[test]
+    fn coproc_cdp_assembler_vectors() {
+        let cdp = |two, coproc, opc1, crd, crn, crm, opc2| DecodedInsn::Cdp {
+            two,
+            coproc,
+            opc1,
+            crd,
+            crn,
+            crm,
+            opc2,
+        };
+        let cases: &[(u16, u16, DecodedInsn)] = &[
+            // cdp p4, #3, c1, c2, c3, #4
+            (0xEE32, 0x1483, cdp(false, 4, 3, 1, 2, 3, 4)),
+            // cdp p7, #15, c15, c14, c13, #7
+            (0xEEFE, 0xF7ED, cdp(false, 7, 15, 15, 14, 13, 7)),
+            // cdp2 p5, #1, c2, c3, c4, #5
+            (0xFE13, 0x25A4, cdp(true, 5, 1, 2, 3, 4, 5)),
+        ];
+        for &(hw1, hw2, ref want) in cases {
+            let insn = decode_t32(hw1, hw2);
+            assert_eq!(&insn, want, "{hw1:04X} {hw2:04X}");
+            assert_eq!(insn.kind(), InsnKind::Cdp);
+        }
+    }
+
+    #[test]
+    fn coproc_ldc_stc_non_fp_stay_stub_without_writeback() {
+        // stc p4, c0, [r1, #16] → ED81 0404; ldc p4, c0, [r1, #-16] →
+        // ED11 0404. LDC/STC are not register transfers: stub, no writes.
+        for (hw1, hw2) in [(0xED81, 0x0404), (0xED11, 0x0404)] {
+            assert_eq!(
+                decode_t32(hw1, hw2),
+                DecodedInsn::CoprocStub {
+                    rt: None,
+                    rt2: None,
+                }
+            );
+        }
+        // ldcl p4, c2, [r4, #-16] → ED54 2404 (P=1 U=0 D=1 W=0 L=1). This is
+        // LDC, not MRRC: the pre-Step-0 stub ignored the P bit and zeroed
+        // r2 / r4 here.
+        assert_eq!(
+            decode_t32(0xED54, 0x2404),
             DecodedInsn::CoprocStub {
-                rt: Some(3),
+                rt: None,
                 rt2: None,
             }
         );
+    }
+
+    #[test]
+    fn coproc_fp_space_never_decodes_as_lossless_coproc() {
+        // CP10/CP11 MCR/MRC/MCRR/MRRC/CDP shapes stay with the FP decoder
+        // (or its stub fallback).
+        for (hw1, hw2) in [
+            (0xEE11, 0x3A10), // vmov r3, s2 (CP10 MRC shape)
+            (0xEC54, 0x2B15), // CP11 MRRC shape (64-bit VMOV)
+            (0xEC44, 0x2B15), // CP11 MCRR shape
+            (0xEEB7, 0x0AC0), // CP10 CDP shape, unimplemented VCVT
+            (0xEEF0, 0x3A10), // vmrs r3, fpsid (MRC shape, unrecognised)
+        ] {
+            let kind = decode_t32(hw1, hw2).kind();
+            assert!(
+                !matches!(
+                    kind,
+                    InsnKind::Mcr | InsnKind::Mrc | InsnKind::Mcrr | InsnKind::Mrrc | InsnKind::Cdp
+                ),
+                "{hw1:04X} {hw2:04X} decoded as {kind:?}"
+            );
+        }
+    }
+
+    /// Reference encoder for the round-trip proptest, written from the
+    /// ARMv8-M ARM encoding diagrams (independent of `decode_coproc_insn`'s
+    /// bit extraction) and anchored by the assembler vectors above.
+    fn encode_coproc(insn: &DecodedInsn) -> (u16, u16) {
+        let t = |two: bool| if two { 0x1000u16 } else { 0 };
+        match *insn {
+            DecodedInsn::Mcr {
+                two,
+                coproc,
+                opc1,
+                crn,
+                rt,
+                opc2,
+                crm,
+            }
+            | DecodedInsn::Mrc {
+                two,
+                coproc,
+                opc1,
+                crn,
+                rt,
+                opc2,
+                crm,
+            } => {
+                let l = matches!(insn, DecodedInsn::Mrc { .. }) as u16;
+                (
+                    0xEE00 | t(two) | (opc1 as u16) << 5 | l << 4 | crn as u16,
+                    (rt as u16) << 12
+                        | (coproc as u16) << 8
+                        | (opc2 as u16) << 5
+                        | 0x10
+                        | crm as u16,
+                )
+            }
+            DecodedInsn::Mcrr {
+                two,
+                coproc,
+                opc1,
+                rt,
+                rt2,
+                crm,
+            }
+            | DecodedInsn::Mrrc {
+                two,
+                coproc,
+                opc1,
+                rt,
+                rt2,
+                crm,
+            } => {
+                let l = matches!(insn, DecodedInsn::Mrrc { .. }) as u16;
+                (
+                    0xEC40 | t(two) | l << 4 | rt2 as u16,
+                    (rt as u16) << 12 | (coproc as u16) << 8 | (opc1 as u16) << 4 | crm as u16,
+                )
+            }
+            DecodedInsn::Cdp {
+                two,
+                coproc,
+                opc1,
+                crd,
+                crn,
+                crm,
+                opc2,
+            } => (
+                0xEE00 | t(two) | (opc1 as u16) << 4 | crn as u16,
+                (crd as u16) << 12 | (coproc as u16) << 8 | (opc2 as u16) << 5 | crm as u16,
+            ),
+            _ => unreachable!("not a coprocessor transfer"),
+        }
+    }
+
+    fn arb_coproc_insn() -> impl proptest::strategy::Strategy<Value = DecodedInsn> {
+        use proptest::prelude::*;
+        // Every non-FP coprocessor number (CP10/CP11 belong to the FPU).
+        let cp = prop_oneof![0u8..=9, 12u8..=15];
+        (
+            0u8..5,
+            any::<bool>(),
+            cp,
+            0u8..16,
+            0u8..16,
+            0u8..16,
+            0u8..16,
+            0u8..16,
+            0u8..8,
+        )
+            .prop_map(|(sel, two, coproc, a, b, c, d, opc1_4, opc2)| {
+                let opc1_3 = opc1_4 & 7;
+                match sel {
+                    0 => DecodedInsn::Mcr {
+                        two,
+                        coproc,
+                        opc1: opc1_3,
+                        crn: a,
+                        rt: b,
+                        opc2,
+                        crm: c,
+                    },
+                    1 => DecodedInsn::Mrc {
+                        two,
+                        coproc,
+                        opc1: opc1_3,
+                        crn: a,
+                        rt: b,
+                        opc2,
+                        crm: c,
+                    },
+                    2 => DecodedInsn::Mcrr {
+                        two,
+                        coproc,
+                        opc1: opc1_4,
+                        rt: a,
+                        rt2: b,
+                        crm: c,
+                    },
+                    3 => DecodedInsn::Mrrc {
+                        two,
+                        coproc,
+                        opc1: opc1_4,
+                        rt: a,
+                        rt2: b,
+                        crm: c,
+                    },
+                    _ => DecodedInsn::Cdp {
+                        two,
+                        coproc,
+                        opc1: opc1_4,
+                        crd: d,
+                        crn: a,
+                        crm: c,
+                        opc2,
+                    },
+                }
+            })
+    }
+
+    proptest::proptest! {
+        /// encode → decode is the identity on every non-FP coprocessor
+        /// transfer / CDP (lossless decode, Phase R-4 coproc Step 0).
+        #[test]
+        fn coproc_decode_round_trips(insn in arb_coproc_insn()) {
+            let (hw1, hw2) = encode_coproc(&insn);
+            proptest::prop_assert_eq!(decode_t32(hw1, hw2), insn);
+        }
     }
 
     // ----- VFP single-precision split-bit register-number boundaries ------

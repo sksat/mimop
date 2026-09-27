@@ -3,8 +3,8 @@
 //! Hosts the small subset of SCB / SysTick / debug registers the MVP
 //! cares about: ICSR (for VECTACTIVE / PENDSV / PENDST set-bits),
 //! VTOR (vector table base), AIRCR (PRIGROUP / SYSRESETREQ scoreboard),
-//! CCR, SHPR1-3 (system handler priorities), SHCSR, and the FPU-enable
-//! CPACR stub that the original R-2 SystemBus already accepted.
+//! CCR, SHPR1-3 (system handler priorities), SHCSR, and CPACR (the
+//! coprocessor / FPU access-control fields the executor enforces).
 //!
 //! Anything else inside the 0xE000E000-0xE000EFFF window reads as 0 and
 //! accepts writes silently — the upstream silent-stub policy R-2 used
@@ -25,11 +25,12 @@ pub struct Scs {
     shpr2: u32,
     shpr3: u32,
     shcsr: u32,
-    /// CPACR coprocessor access control. Only the CP10/CP11 access-control
-    /// fields are retained (bits [23:20]); every other bit reads back as 0.
-    /// Reset value is 0 → FPU disabled. FPU PoC step F0 only needs the
-    /// enable bits to round-trip; CPACR *enforcement* (NOCP UsageFault when
-    /// the FPU is disabled) lands in F1.
+    /// CPACR coprocessor access control. Only the fields of coprocessors
+    /// that exist on RP2350 are retained — CP0 (GPIOC), CP4/CP5 (DCP),
+    /// CP7 (RCP) and CP10/CP11 (FPU); every other bit is RAZ/WI, so an
+    /// unassigned coprocessor always reads as "access denied". Reset value
+    /// is 0 → every coprocessor disabled. Enforcement (NOCP) lives in the
+    /// executor (`cpu::coproc::cp_enabled`, VFP gate in `cpu::execute`).
     cpacr: u32,
     /// PENDSV set-bit (programmable by ICSR.PENDSVSET / cleared by ICSR.PENDSVCLR).
     pendsv_set: bool,
@@ -52,11 +53,12 @@ const OFFSET_SHPR3: u32 = 0xD20;
 const OFFSET_SHCSR: u32 = 0xD24;
 const OFFSET_CPACR: u32 = 0xD88;
 
-// CPACR coprocessor access-control fields retained by the FPU PoC.
-// ARMv8-M ARM (D1.2.x CPACR): CP10 = bits [21:20], CP11 = bits [23:22].
-// Mask covers both → bits [23:20]. (Secure-state shadow CPACR_S / NSACR
-// gating is out of scope for the PoC; see KNOWN LIMITATIONS in the commit.)
-const CPACR_CP10_CP11_MASK: u32 = 0x00F0_0000;
+// CPACR coprocessor access-control fields implemented on RP2350.
+// ARMv8-M ARM (D1.2.x CPACR): CPn = bits [2n+1:2n]. RP2350 attaches CP0
+// (GPIOC, [1:0]), CP4/CP5 (DCP, [11:8]), CP7 (RCP, [15:14]) and the FPU
+// CP10/CP11 ([23:20]); the other fields are RAZ/WI. (Secure-state shadow
+// CPACR_S / NSACR gating is out of scope; see KNOWN LIMITATIONS.)
+const CPACR_IMPLEMENTED_MASK: u32 = 0x00F0_CF03;
 
 // ICSR bit fields (ARMv8-M ARM B3.2.4)
 const ICSR_PENDSV_SET: u32 = 1 << 28;
@@ -98,7 +100,7 @@ impl Scs {
         self.shcsr
     }
 
-    /// CPACR (retained CP10/CP11 access-control bits; reserved bits read 0).
+    /// CPACR (retained CP0/4/5/7/10/11 access-control fields; others read 0).
     pub fn cpacr(&self) -> u32 {
         self.cpacr
     }
@@ -137,7 +139,7 @@ impl Scs {
             OFFSET_SHPR2 => self.shpr2,
             OFFSET_SHPR3 => self.shpr3,
             OFFSET_SHCSR => self.shcsr,
-            // CPACR: CP10/CP11 access-control bits are retained and read
+            // CPACR: implemented access-control fields are retained and read
             // back; all other bits read as 0 (FPU PoC step F0).
             OFFSET_CPACR => self.cpacr,
             _ => 0,
@@ -182,10 +184,10 @@ impl Scs {
             OFFSET_SHPR2 => self.shpr2 = value,
             OFFSET_SHPR3 => self.shpr3 = value,
             OFFSET_SHCSR => self.shcsr = value,
-            // CPACR: retain only the CP10/CP11 access-control fields so
-            // firmware can enable the FPU and read the bits back. Reserved
-            // bits are masked off (write-ignored). FPU PoC step F0.
-            OFFSET_CPACR => self.cpacr = value & CPACR_CP10_CP11_MASK,
+            // CPACR: retain only the fields of coprocessors RP2350
+            // implements (CP0/4/5/7/10/11) so firmware can enable them and
+            // read the bits back. Unassigned fields are RAZ/WI.
+            OFFSET_CPACR => self.cpacr = value & CPACR_IMPLEMENTED_MASK,
             // Anything else inside the 4KB SCS window is silently absorbed.
             _ => {}
         }
@@ -289,9 +291,27 @@ mod tests {
         // Writing 0 disables again.
         assert!(scs.write(OFFSET_CPACR, 0));
         assert_eq!(scs.read(OFFSET_CPACR, 0), 0);
-        // Reserved bits outside CP10/CP11 are masked off (not retained).
+        // Fields of unassigned coprocessors are RAZ/WI; CP0/4/5/7 and
+        // CP10/CP11 are retained.
         assert!(scs.write(OFFSET_CPACR, 0xFFFF_FFFF));
-        assert_eq!(scs.read(OFFSET_CPACR, 0), 0x00F0_0000);
+        assert_eq!(scs.read(OFFSET_CPACR, 0), 0x00F0_CF03);
+    }
+
+    #[test]
+    fn cpacr_retains_rp2350_coprocessor_fields_independently() {
+        let mut scs = Scs::new();
+        // CP0 GPIOC, CP4/CP5 DCP, CP7 RCP: each field round-trips alone.
+        for cp in [0u32, 4, 5, 7] {
+            for val in [0b00u32, 0b01, 0b10, 0b11] {
+                assert!(scs.write(OFFSET_CPACR, val << (2 * cp)));
+                assert_eq!(scs.cpacr(), val << (2 * cp), "CP{cp} = {val:02b}");
+            }
+        }
+        // Unassigned coprocessors (CP1-3, CP6, CP8, CP9, CP12-15) are RAZ/WI.
+        for cp in [1u32, 2, 3, 6, 8, 9, 12, 13, 14, 15] {
+            assert!(scs.write(OFFSET_CPACR, 0b11 << (2 * cp)));
+            assert_eq!(scs.cpacr(), 0, "CP{cp} must be RAZ/WI");
+        }
     }
 
     #[test]

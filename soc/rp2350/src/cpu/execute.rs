@@ -1,5 +1,6 @@
 use essiun_core::bus::BusAccessor;
 
+use super::coproc;
 use super::decode::{self, DataProcOp, DecodedInsn, LoadStoreOp, ShiftType, thumb_expand_imm_c};
 use super::state::{Apsr, CpuState, ExecMode};
 
@@ -20,10 +21,12 @@ pub enum CpuError {
     Breakpoint {
         imm8: u8,
     },
-    /// A coprocessor/FPU instruction was attempted while `CPACR` had not
-    /// granted CP10/CP11 full access. Real Cortex-M33 raises a `NOCP`
-    /// UsageFault; the PoC has no UsageFault path yet, so this halts the
-    /// core (FPU PoC step F1). See the F1 KNOWN LIMITATIONS.
+    /// A coprocessor/FPU instruction was attempted while `CPACR` did not
+    /// grant the current privilege level access to the targeted
+    /// coprocessor (CP10+CP11 for VFP, CPn for MCR/MRC/MCRR/MRRC/CDP —
+    /// see `cpu::coproc`). Real Cortex-M33 raises a `NOCP` UsageFault; the
+    /// emulator has no UsageFault path yet, so this halts the core
+    /// (provisional behaviour, FPU PoC step F1 / R-4 coproc Step 0).
     NoCoprocessor,
 }
 
@@ -33,20 +36,15 @@ impl From<essiun_core::bus::BusError> for CpuError {
     }
 }
 
-/// CPACR MMIO address (SCB, ARMv8-M). Read through the bus so the executor
-/// stays decoupled from the SCS object — the SystemBus routes this offset to
-/// `Scs::cpacr()`. A bus that does not map the SCS (e.g. a bare `MockBus`)
-/// returns an error, which is treated as "FPU disabled".
-const CPACR_ADDR: u32 = 0xE000_ED88;
-
-/// True only when CPACR grants CP10 *and* CP11 full access (0b11 each).
-/// Partial / privileged-only access (0b01) is conservatively treated as
-/// disabled — the PoC firmware always programs full access.
-fn fpu_enabled<Ctx, B: BusAccessor<Ctx>>(bus: &mut B, ctx: &Ctx) -> bool {
-    match bus.read32(ctx, CPACR_ADDR) {
-        Ok(cpacr) => ((cpacr >> 20) & 0b11) == 0b11 && ((cpacr >> 22) & 0b11) == 0b11,
-        Err(_) => false,
-    }
+/// True only when CPACR grants the current privilege level access to CP10
+/// *and* CP11 (ARM requires the two fields to match; requiring both is the
+/// conservative reading of a mismatch). `0b11` is full access, `0b01` is
+/// privileged-only (Handler mode or `CONTROL.nPRIV == 0`), anything else
+/// denies. A bus without the SCS (bare `MockBus`) reads as "FPU disabled".
+fn fpu_enabled<Ctx, B: BusAccessor<Ctx>>(state: &CpuState, bus: &mut B, ctx: &Ctx) -> bool {
+    let cpacr = coproc::read_cpacr(bus, ctx);
+    let privileged = coproc::is_privileged(state);
+    coproc::cp_enabled(cpacr, 10, privileged) && coproc::cp_enabled(cpacr, 11, privileged)
 }
 
 /// Whether an instruction belongs to the FPv5-SP VFP subset that is gated by
@@ -415,13 +413,14 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
     insn: &DecodedInsn,
 ) -> Result<bool, CpuError> {
     // CPACR enforcement (FPU PoC step F1): a VFP instruction may only run
-    // when CPACR.CP10 and CP11 are both set to full access (0b11). On real
+    // when CPACR.CP10 and CP11 both grant access at the current privilege
+    // level (0b11, or 0b01 while privileged). On real
     // M33 a disabled coprocessor raises a NOCP UsageFault; we have no
     // UsageFault path yet, so we surface `NoCoprocessor` and let the system
     // layer halt. The check is gated on `is_vfp_insn` so it never touches
     // the hot path of ordinary (non-coproc) instruction decode/execute.
     if is_vfp_insn(insn) {
-        if !fpu_enabled(bus, ctx) {
+        if !fpu_enabled(state, bus, ctx) {
             return Err(CpuError::NoCoprocessor);
         }
         // Eager FP context stacking (FPU exception-safety): executing any
@@ -1618,6 +1617,14 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             Ok(true)
         }
 
+        // Non-FP coprocessor transfers / CDP: CPACR gate + dispatch by
+        // coprocessor number (Phase R-4 coproc Step 0, see `cpu::coproc`).
+        DecodedInsn::Mcr { .. }
+        | DecodedInsn::Mrc { .. }
+        | DecodedInsn::Mcrr { .. }
+        | DecodedInsn::Mrrc { .. }
+        | DecodedInsn::Cdp { .. } => coproc::execute(state, bus, ctx, insn),
+
         DecodedInsn::CoprocStub { rt, rt2 } => {
             // RP2350 coprocessor stub: silent no-op. Any ARM destination
             // register listed by the decoder gets zero. We refuse to
@@ -2342,71 +2349,11 @@ mod tests {
         assert_eq!(state.r[0], 0);
     }
 
-    // ----- Coprocessor stub execution (non-FPU CP0/CP1/CP4 space) ---------
+    // ----- Residual coprocessor stub (LDC/STC space) ----------------------
     //
-    // The emulator still models a no-op stub for the *non-FPU* coprocessor
-    // encoding space (CP0=DCP, CP1=RCP, CP4=GPIOC). CP10/CP11 are now real
-    // VFP instructions (FPU PoC step F1, covered by tests/vfp_e2e.rs), so
-    // these stub-contract tests deliberately target CP4 to keep exercising
-    // the legacy path. The contract:
-    // * the executor must not panic / return an error;
-    // * PC must advance by 4 (the encoding is 32-bit);
-    // * MRC-style writes must land as zero in Rt;
-    // * MRRC-style writes must land as zero in both Rt and Rt2;
-    // * MCR-style writes must leave the source register untouched (no
-    //   pollution from a stray destination decode).
-
-    #[test]
-    fn coproc_mcr_advances_pc_and_leaves_rt_intact() {
-        // MCR p4, #0, r3, c1, c0, #0 — side-effect only (coproc=0100).
-        let (mut state, mut bus) = setup_stream(&[0xEE01, 0x3410]);
-        state.r[3] = 0xCAFEBABE;
-        execute_one(&mut state, &mut bus, &()).unwrap();
-        assert_eq!(
-            state.r[3], 0xCAFEBABE,
-            "MCR source must not be modified by the stub"
-        );
-        assert_eq!(state.pc, BUS_BASE + 4);
-    }
-
-    #[test]
-    fn coproc_mrc_writes_zero_to_rt() {
-        // MRC p4, #0, r3, c1, c0, #0 — pre-load Rt with garbage to make
-        // sure the stub actually clears it (coproc=0100).
-        let (mut state, mut bus) = setup_stream(&[0xEE11, 0x3410]);
-        state.r[3] = 0xDEAD_BEEF;
-        execute_one(&mut state, &mut bus, &()).unwrap();
-        assert_eq!(state.r[3], 0);
-        assert_eq!(state.pc, BUS_BASE + 4);
-    }
-
-    #[test]
-    fn coproc_mrc_rt15_does_not_corrupt_pc() {
-        // A non-FPU MRC with Rt=15 (coproc=0100) must drop the write rather
-        // than branching the CPU to address 0.
-        let pre_apsr = (false, false, false, false);
-        let (mut state, mut bus) = setup_stream(&[0xEE11, 0xF410]);
-        let pc_before = state.pc;
-        execute_one(&mut state, &mut bus, &()).unwrap();
-        assert_eq!(state.pc, pc_before + 4, "PC must just fall through");
-        assert_eq!(
-            (state.apsr.n, state.apsr.z, state.apsr.c, state.apsr.v),
-            pre_apsr,
-            "stub must not touch APSR"
-        );
-    }
-
-    #[test]
-    fn coproc_mrrc_writes_zero_to_both_rts() {
-        // MRRC p5, #1, r2, r4, c5 — Rt=2, Rt2=4 (coproc=0101, 64-bit xfer).
-        let (mut state, mut bus) = setup_stream(&[0xEC54, 0x2515]);
-        state.r[2] = 0xAAAA_AAAA;
-        state.r[4] = 0xBBBB_BBBB;
-        execute_one(&mut state, &mut bus, &()).unwrap();
-        assert_eq!(state.r[2], 0);
-        assert_eq!(state.r[4], 0);
-        assert_eq!(state.pc, BUS_BASE + 4);
-    }
+    // MCR/MRC/MCRR/MRRC/CDP on the non-FP coprocessors are no longer the
+    // stub: they decode losslessly and run behind the CPACR gate (tests in
+    // `cpu::coproc`). LDC/STC stays a silent, ungated stub.
 
     #[test]
     fn coproc_stc_executes_as_nop() {

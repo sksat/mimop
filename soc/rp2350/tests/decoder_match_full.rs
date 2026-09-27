@@ -424,12 +424,20 @@ const STRUCTURAL_ALLOWLIST: &[(&str, usize)] = &[
     ("bfi: lsb/width edge encodings (deferred [2b])", 380_160),
     ("clz: reserved-copy mismatch (HIL-gated)", 4_096),
     (
-        "coproc: NOP stub for entire CP/FPU encoding space (deferred to Phase R-4)",
-        134_217_728,
+        "coproc: MCR/MRC/MCRR/MRRC/CDP{2} lossless decode, spec pending (Phase R-4)",
+        33_030_144,
+    ),
+    (
+        "coproc: residual stub — LDC/STC, reserved op1 rows, unrecognised FP forms (Phase R-4)",
+        96_923_648,
     ),
     ("rbit: reserved-copy mismatch (HIL-gated)", 4_096),
     ("sbfx: lsb/width edge encodings (deferred [2b])", 913_408),
     ("ubfx: lsb/width edge encodings (deferred [2b])", 913_408),
+    (
+        "vfp: FPv5-SP single-precision decode, spec pending (FPU PoC)",
+        2_076_800,
+    ),
 ];
 
 /// Attribute a structural gap word to a reasoned deferral slice.
@@ -458,19 +466,63 @@ fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
         DecodedInsn::Bfc { .. } => Some("bfc: lsb/width edge encodings (deferred [2b])"),
         DecodedInsn::Ubfx { .. } => Some("ubfx: lsb/width edge encodings (deferred [2b])"),
         DecodedInsn::Sbfx { .. } => Some("sbfx: lsb/width edge encodings (deferred [2b])"),
-        // The entire coprocessor / FPU / Advanced SIMD encoding space
-        // ((hw1 & 0xEC00) == 0xEC00, see decode_coproc_stub) is collapsed
-        // into a single silent NOP stub by cc4417e because the emulator
-        // lacks NVIC/UsageFault, FPU, DCP, RCP, and GPIOC. Real Cortex-M33
-        // would raise a NOCP UsageFault when CPACR has not enabled the
-        // targeted coprocessor; modelling that requires Phase R-4
-        // (extended peripherals: FPU, DCP, RCP, GPIOC, full PIO + DMA).
-        // Until then, the stub absorbs 2048 hw1 prefixes × 65,536 hw2
-        // values = 134,217,728 words. This slice pins the count so any
-        // future decoder refinement (or accidental over-claim) is caught
-        // by the gate.
-        DecodedInsn::CoprocStub { .. } => {
-            Some("coproc: NOP stub for entire CP/FPU encoding space (deferred to Phase R-4)")
+        // Coprocessor / FPU / Advanced SIMD encoding space
+        // ((hw1 & 0xEC00) == 0xEC00: 2048 hw1 prefixes × 65,536 hw2 =
+        // 134,217,728 words) has no isa_spec coverage yet; it is split into
+        // three pinned slices so any decoder refinement moves an exact
+        // count:
+        //
+        // * Non-FP (coproc ∉ {10, 11}) MCR/MRC/MCRR/MRRC/CDP and their `2`
+        //   forms decode losslessly since Phase R-4 coproc Step 0 and run
+        //   behind the CPACR gate: (64 MCRR/MRRC + 512 MCR/MRC/CDP hw1
+        //   prefixes) × 14 non-FP coprocessor numbers × 4,096 = 33,030,144.
+        //   Per-instruction specs are the remaining R-4 item.
+        // * The residual silent CoprocStub: LDC/STC (every coprocessor),
+        //   the reserved op1 = 00000x / 11xxxx rows, and the CP10/CP11
+        //   shapes the VFP decoder does not recognise (64-bit VMOV,
+        //   VLDM/VSTM, VCVTR, other system registers).
+        // * The FPv5-SP instructions the FPU PoC decodes (F1-F4 + the
+        //   2/3-register groups). This slice was missing from the
+        //   allowlist since the FPU PoC landed (the gate reported 2,076,800
+        //   unlabeled words and the coproc slice drifted to 129,953,792);
+        //   pinned here to restore the gate.
+        DecodedInsn::Mcr { .. }
+        | DecodedInsn::Mrc { .. }
+        | DecodedInsn::Mcrr { .. }
+        | DecodedInsn::Mrrc { .. }
+        | DecodedInsn::Cdp { .. } => {
+            Some("coproc: MCR/MRC/MCRR/MRRC/CDP{2} lossless decode, spec pending (Phase R-4)")
+        }
+        DecodedInsn::CoprocStub { .. } => Some(
+            "coproc: residual stub — LDC/STC, reserved op1 rows, unrecognised FP forms (Phase R-4)",
+        ),
+        DecodedInsn::VmovSingleReg { .. }
+        | DecodedInsn::Vldr { .. }
+        | DecodedInsn::Vstr { .. }
+        | DecodedInsn::VaddF32 { .. }
+        | DecodedInsn::VsubF32 { .. }
+        | DecodedInsn::VmulF32 { .. }
+        | DecodedInsn::VdivF32 { .. }
+        | DecodedInsn::VmovImmF32 { .. }
+        | DecodedInsn::Vmrs { .. }
+        | DecodedInsn::Vmsr { .. }
+        | DecodedInsn::VcmpF32 { .. }
+        | DecodedInsn::VcvtF32ToInt { .. }
+        | DecodedInsn::VcvtIntToF32 { .. }
+        | DecodedInsn::VmovRegF32 { .. }
+        | DecodedInsn::VabsF32 { .. }
+        | DecodedInsn::VnegF32 { .. }
+        | DecodedInsn::VsqrtF32 { .. }
+        | DecodedInsn::VmlaF32 { .. }
+        | DecodedInsn::VmlsF32 { .. }
+        | DecodedInsn::VnmulF32 { .. }
+        | DecodedInsn::VnmlaF32 { .. }
+        | DecodedInsn::VnmlsF32 { .. }
+        | DecodedInsn::VfmaF32 { .. }
+        | DecodedInsn::VfmsF32 { .. }
+        | DecodedInsn::VfnmaF32 { .. }
+        | DecodedInsn::VfnmsF32 { .. } => {
+            Some("vfp: FPv5-SP single-precision decode, spec pending (FPU PoC)")
         }
         _ => None,
     }

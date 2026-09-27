@@ -122,10 +122,13 @@ fn load_thumb_stream(sys: &mut Rp2350System, base: u32, halfwords: &[u16]) {
 #[test]
 fn coproc_stub_does_not_halt_system_step() {
     // Stream: MCR p4,#0,r3,c1,c0,#0  ;  MRC p4,#0,r3,c1,c0,#0  ;  NOP
-    // CP4 (GPIOC) is still a silent stub — step_one() must NOT halt or panic
-    // on the non-FPU coproc space. (CP10/CP11 are now real VFP instructions
-    // gated by CPACR; see tests/vfp_e2e.rs.)
+    // CP4 (DCP) is still a silent stub — once CPACR grants access,
+    // step_one() must NOT halt or panic on the non-FPU coproc space. Since
+    // Phase R-4 coproc Step 0 these accesses are CPACR-gated like VFP
+    // (reset CPACR = 0 → NOCP halt; see tests/coproc_e2e.rs), so the
+    // fixture enables CP4 (CPACR[9:8] = 0b11) the way firmware would.
     let mut sys = Rp2350System::new();
+    sys.scs0.write(0xD88, 0b11 << 8);
     load_thumb_stream(
         &mut sys,
         0x2000_0000,

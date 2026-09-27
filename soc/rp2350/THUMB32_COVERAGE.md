@@ -233,6 +233,20 @@ remaining work safely across parallel agents.
     narrowing) but the sweep gate
     `match_word_agrees_with_decoder_on_thumb32` is now fully green
     for the first time since cc4417e landed.
+  - **Coproc slice split (Phase R-4 coproc Step 0, 2026-09)**: the FPU
+    PoC had lifted 2,076,800 CP10 words out of `CoprocStub` into the
+    `Vfp*` kinds without an allowlist entry, so the gate was red
+    (unlabeled structural 2,076,800; coproc slice drifted to
+    129,953,792). Step 0 then decoded the non-FP MCR/MRC/MCRR/MRRC/CDP
+    (+`2`) rows losslessly. The single coproc entry is replaced by three
+    pinned slices: lossless coproc transfers **33,030,144** ((64 + 512)
+    hw1 prefixes × 14 non-FP coprocessor numbers × 4,096), residual
+    `CoprocStub` **96,923,648** (LDC/STC, reserved op1 rows,
+    unrecognised FP forms) and FPv5-SP `Vfp*` **2,076,800**. Sum is
+    unchanged at 134,217,728; no decode acceptance changed (the only
+    decode fix — LDC/STC `P=1 U=0 D=1 W=0` rows no longer misread as
+    MRRC — stays inside `CoprocStub`). Gate green again; per-instruction
+    coproc / VFP specs remain the R-4 follow-up.
 
 ## Decoder permissiveness policy (revised 2026-06)
 

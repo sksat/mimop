@@ -1,0 +1,689 @@
+//! Coprocessor access control and dispatch for the Cortex-M33 external
+//! coprocessor interface (Phase R-4 coproc Step 0).
+//!
+//! RP2350 attaches three coprocessors to each Cortex-M33 (RP2350 datasheet
+//! §3.6): CP0 = GPIO coprocessor (GPIOC), CP4 / CP5 = double-precision
+//! coprocessor (DCP, Secure / Non-secure instance), CP7 = redundancy
+//! coprocessor (RCP). CP10 / CP11 are the FPU and are handled by the VFP
+//! decode/execute path, never by this module.
+//!
+//! Execution of an `MCR`/`MRC`/`MCRR`/`MRRC`/`CDP` (and `2` forms) is:
+//!
+//! 1. **CPACR check** ([`cp_enabled`]): the `CPn` field decides access —
+//!    `0b00` deny, `0b01` privileged only (Handler mode or
+//!    `CONTROL.nPRIV == 0`), `0b11` full, `0b10` reserved (treated as deny).
+//!    A denied access surfaces [`CpuError::NoCoprocessor`] — real silicon
+//!    takes a NOCP UsageFault, which the emulator does not model yet, so
+//!    the system layer halts (provisional, same as the VFP gate).
+//! 2. **Dispatch** ([`dispatch`]) by coprocessor number to a handler that
+//!    receives a [`CoprocRequest`] (register values already read) and
+//!    returns a [`CoprocResponse`]. Handlers get both `&mut CpuState` (for
+//!    per-core coprocessor state such as DCP/RCP registers) and the bus
+//!    (for coprocessors that are a fast path onto an MMIO block, e.g.
+//!    GPIOC → SIO), so either kind plugs in as one more `match` arm.
+//! 3. **Writeback** of MRC/MRRC results, including the `MRC APSR_nzcv`
+//!    form (`Rt == 15` transfers bits [31:28] into APSR.NZCV).
+//!
+//! No coprocessor is implemented yet: every accepted access is served by
+//! the silent stub (writes ignored, reads return 0), i.e. the pre-Step-0
+//! behaviour, now behind the CPACR gate.
+//!
+//! Out of scope (KNOWN LIMITATIONS): Secure/Non-secure CPACR banking and
+//! NSACR (the emulator runs everything as Secure), NOCP / UNDEFINSTR
+//! UsageFault delivery.
+
+use essiun_core::bus::BusAccessor;
+
+use super::decode::DecodedInsn;
+use super::execute::CpuError;
+use super::state::{CpuState, ExecMode};
+
+/// CPACR MMIO address (SCB, ARMv8-M). Read through the bus so the executor
+/// stays decoupled from the SCS object — the SystemBus routes this offset to
+/// `Scs`. A bus that does not map the SCS (e.g. a bare `MockBus`) returns an
+/// error, which is treated as "every coprocessor disabled".
+pub const CPACR_ADDR: u32 = 0xE000_ED88;
+
+/// Current CPACR value, or 0 (all access denied) when the bus has no SCS.
+pub fn read_cpacr<Ctx, B: BusAccessor<Ctx>>(bus: &mut B, ctx: &Ctx) -> u32 {
+    bus.read32(ctx, CPACR_ADDR).unwrap_or(0)
+}
+
+/// ARMv8-M privilege: Handler mode is always privileged; Thread mode is
+/// privileged unless `CONTROL.nPRIV` (bit 0) is set.
+pub fn is_privileged(state: &CpuState) -> bool {
+    state.mode == ExecMode::Handler || state.control & 0x01 == 0
+}
+
+/// Whether CPACR grants access to coprocessor `coproc` (0..=15) at the
+/// given privilege level. `CPn` occupies CPACR bits `[2n+1:2n]` (so CP10 =
+/// `[21:20]`, CP11 = `[23:22]`).
+pub fn cp_enabled(cpacr: u32, coproc: u8, privileged: bool) -> bool {
+    match (cpacr >> (2 * (coproc as u32 & 0xF))) & 0b11 {
+        0b01 => privileged,
+        0b11 => true,
+        // 0b00 = access denied, 0b10 = reserved (UNPREDICTABLE; deny).
+        _ => false,
+    }
+}
+
+/// Operation presented to a coprocessor handler, with the core-register
+/// operands already read. `two` distinguishes the `MCR2`/`MRC2`/... forms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoprocRequest {
+    /// MCR: `value` (Rt) → coprocessor.
+    Mcr {
+        two: bool,
+        opc1: u8,
+        crn: u8,
+        crm: u8,
+        opc2: u8,
+        value: u32,
+    },
+    /// MRC: coprocessor → one word.
+    Mrc {
+        two: bool,
+        opc1: u8,
+        crn: u8,
+        crm: u8,
+        opc2: u8,
+    },
+    /// MCRR: `lo` (Rt) and `hi` (Rt2) → coprocessor, as one operation.
+    Mcrr {
+        two: bool,
+        opc1: u8,
+        crm: u8,
+        lo: u32,
+        hi: u32,
+    },
+    /// MRRC: coprocessor → two words (`lo` → Rt, `hi` → Rt2).
+    Mrrc { two: bool, opc1: u8, crm: u8 },
+    /// CDP: coprocessor-internal data processing.
+    Cdp {
+        two: bool,
+        opc1: u8,
+        crd: u8,
+        crn: u8,
+        crm: u8,
+        opc2: u8,
+    },
+}
+
+/// A coprocessor handler's reply. `Word` answers `Mrc`, `Pair` answers
+/// `Mrrc`, `Done` answers the write / data-processing requests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoprocResponse {
+    Done,
+    Word(u32),
+    Pair { lo: u32, hi: u32 },
+}
+
+/// Route a CPACR-approved request to coprocessor `coproc`.
+///
+/// Extension points (later R-4 steps): CP0 (GPIOC) maps onto the SIO GPIO
+/// registers through `bus`; CP4/CP5 (DCP) and CP7 (RCP) will keep per-core
+/// state in `state`. Until then every coprocessor is the silent stub.
+pub fn dispatch<Ctx, B: BusAccessor<Ctx>>(
+    coproc: u8,
+    _state: &mut CpuState,
+    _bus: &mut B,
+    _ctx: &Ctx,
+    request: CoprocRequest,
+) -> Result<CoprocResponse, CpuError> {
+    let _ = coproc;
+    Ok(stub_response(&request))
+}
+
+/// Silent stub (pre-Step-0 behaviour): writes and CDP are ignored, reads
+/// return zero.
+fn stub_response(request: &CoprocRequest) -> CoprocResponse {
+    match request {
+        CoprocRequest::Mrc { .. } => CoprocResponse::Word(0),
+        CoprocRequest::Mrrc { .. } => CoprocResponse::Pair { lo: 0, hi: 0 },
+        CoprocRequest::Mcr { .. } | CoprocRequest::Mcrr { .. } | CoprocRequest::Cdp { .. } => {
+            CoprocResponse::Done
+        }
+    }
+}
+
+/// Core-register operand read for MCR/MCRR. `Rt == 15` is UNPREDICTABLE;
+/// the architectural PC (instruction address + 4) is supplied, matching the
+/// other "read PC as operand" paths.
+fn operand(state: &CpuState, reg: u8) -> u32 {
+    if reg == 15 {
+        state.architectural_pc()
+    } else {
+        state.read_reg(reg)
+    }
+}
+
+/// Execute one decoded `Mcr`/`Mrc`/`Mcrr`/`Mrrc`/`Cdp`. Returns `Ok(true)`
+/// (fall through to the next instruction) on success.
+pub fn execute<Ctx, B: BusAccessor<Ctx>>(
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    insn: &DecodedInsn,
+) -> Result<bool, CpuError> {
+    let (coproc, request) = build_request(state, insn);
+
+    // ExecuteCPCheck: CPACR gates the access before the coprocessor sees it.
+    if !cp_enabled(read_cpacr(bus, ctx), coproc, is_privileged(state)) {
+        return Err(CpuError::NoCoprocessor);
+    }
+
+    let response = dispatch(coproc, state, bus, ctx, request)?;
+    write_back(state, insn, response);
+    Ok(true)
+}
+
+/// Split a decoded coprocessor instruction into its target coprocessor
+/// number and the request (with MCR/MCRR source registers already read).
+fn build_request(state: &CpuState, insn: &DecodedInsn) -> (u8, CoprocRequest) {
+    match *insn {
+        DecodedInsn::Mcr {
+            two,
+            coproc,
+            opc1,
+            crn,
+            rt,
+            opc2,
+            crm,
+        } => (
+            coproc,
+            CoprocRequest::Mcr {
+                two,
+                opc1,
+                crn,
+                crm,
+                opc2,
+                value: operand(state, rt),
+            },
+        ),
+        DecodedInsn::Mrc {
+            two,
+            coproc,
+            opc1,
+            crn,
+            opc2,
+            crm,
+            ..
+        } => (
+            coproc,
+            CoprocRequest::Mrc {
+                two,
+                opc1,
+                crn,
+                crm,
+                opc2,
+            },
+        ),
+        DecodedInsn::Mcrr {
+            two,
+            coproc,
+            opc1,
+            rt,
+            rt2,
+            crm,
+        } => (
+            coproc,
+            CoprocRequest::Mcrr {
+                two,
+                opc1,
+                crm,
+                lo: operand(state, rt),
+                hi: operand(state, rt2),
+            },
+        ),
+        DecodedInsn::Mrrc {
+            two,
+            coproc,
+            opc1,
+            crm,
+            ..
+        } => (coproc, CoprocRequest::Mrrc { two, opc1, crm }),
+        DecodedInsn::Cdp {
+            two,
+            coproc,
+            opc1,
+            crd,
+            crn,
+            crm,
+            opc2,
+        } => (
+            coproc,
+            CoprocRequest::Cdp {
+                two,
+                opc1,
+                crd,
+                crn,
+                crm,
+                opc2,
+            },
+        ),
+        _ => unreachable!("coproc::build_request called with {insn:?}"),
+    }
+}
+
+/// Commit a coprocessor answer to the core registers.
+fn write_back(state: &mut CpuState, insn: &DecodedInsn, response: CoprocResponse) {
+    match (insn, response) {
+        (DecodedInsn::Mrc { rt: 15, .. }, CoprocResponse::Word(value)) => {
+            // MRC APSR_nzcv: value[31:28] → N Z C V; Q/GE untouched.
+            state.apsr.n = value & (1 << 31) != 0;
+            state.apsr.z = value & (1 << 30) != 0;
+            state.apsr.c = value & (1 << 29) != 0;
+            state.apsr.v = value & (1 << 28) != 0;
+        }
+        (&DecodedInsn::Mrc { rt, .. }, CoprocResponse::Word(value)) => {
+            state.write_reg(rt, value);
+        }
+        (&DecodedInsn::Mrrc { rt, rt2, .. }, CoprocResponse::Pair { lo, hi }) => {
+            // Rt/Rt2 == 15 is UNPREDICTABLE: never let a coprocessor
+            // transfer branch the CPU (the pre-Step-0 stub contract).
+            if rt < 15 {
+                state.write_reg(rt, lo);
+            }
+            if rt2 < 15 {
+                state.write_reg(rt2, hi);
+            }
+        }
+        (
+            DecodedInsn::Mcr { .. } | DecodedInsn::Mcrr { .. } | DecodedInsn::Cdp { .. },
+            CoprocResponse::Done,
+        ) => {}
+        (insn, response) => {
+            unreachable!("coprocessor answered {insn:?} with {response:?}")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cpu::execute::execute_one;
+    use crate::cpu::state::Registers;
+    use essiun_core::bus::{BusError, MockBus};
+
+    const BUS_BASE: u32 = 0x2000_0000;
+
+    /// MockBus RAM plus a CPACR register at 0xE000_ED88, so the CPACR gate
+    /// can be exercised without the full SystemBus.
+    struct CpacrBus {
+        ram: MockBus,
+        cpacr: u32,
+    }
+
+    impl BusAccessor<()> for CpacrBus {
+        fn read8(&mut self, ctx: &(), address: u32) -> Result<u8, BusError> {
+            self.ram.read8(ctx, address)
+        }
+        fn read16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
+            self.ram.read16(ctx, address)
+        }
+        fn read32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
+            if address == CPACR_ADDR {
+                return Ok(self.cpacr);
+            }
+            self.ram.read32(ctx, address)
+        }
+        fn write8(&mut self, ctx: &(), address: u32, value: u8) -> Result<(), BusError> {
+            self.ram.write8(ctx, address, value)
+        }
+        fn write16(&mut self, ctx: &(), address: u32, value: u16) -> Result<(), BusError> {
+            self.ram.write16(ctx, address, value)
+        }
+        fn write32(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
+            self.ram.write32(ctx, address, value)
+        }
+    }
+
+    /// CPACR with full access (0b11) on every RP2350 coprocessor
+    /// (CP0, CP4, CP5, CP7) and on the FPU (CP10/CP11).
+    const CPACR_ALL_FULL: u32 = 0x00F0_CF03;
+
+    fn setup(hw1: u16, hw2: u16, cpacr: u32) -> (CpuState, CpacrBus) {
+        let state = CpuState {
+            reg: Registers {
+                pc: BUS_BASE,
+                sp_main: 0x2004_0000,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut ram = MockBus::new(BUS_BASE, 0x100);
+        ram.load(BUS_BASE, &hw1.to_le_bytes());
+        ram.load(BUS_BASE + 2, &hw2.to_le_bytes());
+        (state, CpacrBus { ram, cpacr })
+    }
+
+    // Encodings below come from `arm-none-eabi-as -mcpu=cortex-m33 -mthumb`.
+    const MCR_P4_R3: (u16, u16) = (0xEE01, 0x3410); // mcr p4, #0, r3, c1, c0, #0
+    const MRC_P4_R3: (u16, u16) = (0xEE11, 0x3410); // mrc p4, #0, r3, c1, c0, #0
+    const MRC_P4_APSR: (u16, u16) = (0xEE11, 0xF410); // mrc p4, #0, APSR_nzcv, c1, c0, #0
+    const MRRC_P5_R2_R4: (u16, u16) = (0xEC54, 0x2515); // mrrc p5, #1, r2, r4, c5
+    const MCRR_P0_R1_R2: (u16, u16) = (0xEC42, 0x1040); // mcrr p0, #4, r1, r2, c0
+    const CDP_P7: (u16, u16) = (0xEEFE, 0xF7ED); // cdp p7, #15, c15, c14, c13, #7
+    const MRC_P0_R3: (u16, u16) = (0xEE10, 0x3018); // mrc p0, #0, r3, c0, c8
+    const MRC_P1_R3: (u16, u16) = (0xEE10, 0x3110); // mrc p1, #0, r3, c0, c0
+    const MRC2_P7_R6: (u16, u16) = (0xFE11, 0x6772); // mrc2 p7, #0, r6, c1, c2, #3
+    const MRC_P7_R9: (u16, u16) = (0xEE53, 0x97D4); // mrc p7, #2, r9, c3, c4, #6
+
+    // ----- CPACR field decoding ---------------------------------------
+
+    #[test]
+    fn cp_enabled_field_semantics() {
+        for cp in 0u8..16 {
+            let shift = 2 * cp as u32;
+            for privileged in [false, true] {
+                assert!(!cp_enabled(0b00 << shift, cp, privileged), "CP{cp} 0b00");
+                assert_eq!(cp_enabled(0b01 << shift, cp, privileged), privileged);
+                assert!(!cp_enabled(0b10 << shift, cp, privileged), "CP{cp} 0b10");
+                assert!(cp_enabled(0b11 << shift, cp, privileged), "CP{cp} 0b11");
+            }
+        }
+        // Fields are independent: enabling CP4 does not enable CP5.
+        assert!(!cp_enabled(0b11 << 8, 5, true));
+    }
+
+    #[test]
+    fn privilege_follows_mode_and_npriv() {
+        let mut state = CpuState::default();
+        assert!(is_privileged(&state), "reset Thread mode is privileged");
+        state.control |= 0x01; // nPRIV
+        assert!(!is_privileged(&state));
+        state.mode = ExecMode::Handler;
+        assert!(is_privileged(&state), "Handler mode ignores nPRIV");
+    }
+
+    // ----- CPACR gate on execution -------------------------------------
+
+    #[test]
+    fn disabled_coprocessor_raises_no_coprocessor() {
+        for (hw1, hw2) in [
+            MCR_P4_R3,
+            MRC_P4_R3,
+            MRRC_P5_R2_R4,
+            MCRR_P0_R1_R2,
+            CDP_P7,
+            MRC2_P7_R6,
+        ] {
+            let (mut state, mut bus) = setup(hw1, hw2, 0);
+            state.r[3] = 0x1234_5678;
+            let err = execute_one(&mut state, &mut bus, &()).unwrap_err();
+            assert_eq!(err, CpuError::NoCoprocessor, "{hw1:04X} {hw2:04X}");
+            assert_eq!(state.pc, BUS_BASE, "faulting insn must not retire");
+            assert_eq!(state.r[3], 0x1234_5678);
+        }
+    }
+
+    #[test]
+    fn bus_without_scs_denies_every_coprocessor() {
+        // A bare MockBus has no CPACR → treated as 0 → denied.
+        let mut ram = MockBus::new(BUS_BASE, 0x100);
+        ram.load(BUS_BASE, &MRC_P0_R3.0.to_le_bytes());
+        ram.load(BUS_BASE + 2, &MRC_P0_R3.1.to_le_bytes());
+        let mut state = CpuState {
+            reg: Registers {
+                pc: BUS_BASE,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            execute_one(&mut state, &mut ram, &()).unwrap_err(),
+            CpuError::NoCoprocessor
+        );
+    }
+
+    #[test]
+    fn gate_uses_the_targeted_coprocessor_field() {
+        // Only CP4 enabled: p4 runs, p0 / p5 / p7 fault.
+        let cp4_only = 0b11 << 8;
+        let (mut state, mut bus) = setup(MRC_P4_R3.0, MRC_P4_R3.1, cp4_only);
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        for (hw1, hw2) in [MRC_P0_R3, MRRC_P5_R2_R4, MRC_P7_R9] {
+            let (mut state, mut bus) = setup(hw1, hw2, cp4_only);
+            assert_eq!(
+                execute_one(&mut state, &mut bus, &()).unwrap_err(),
+                CpuError::NoCoprocessor,
+                "{hw1:04X} {hw2:04X}"
+            );
+        }
+        // FPU enable alone (CP10/CP11) does not open the non-FP coprocessors.
+        let (mut state, mut bus) = setup(MRC_P0_R3.0, MRC_P0_R3.1, 0x00F0_0000);
+        assert_eq!(
+            execute_one(&mut state, &mut bus, &()).unwrap_err(),
+            CpuError::NoCoprocessor
+        );
+    }
+
+    #[test]
+    fn unassigned_coprocessor_is_denied_even_with_all_fields_set() {
+        // CP1 has no coprocessor on RP2350; its CPACR field is RAZ in the
+        // SCS model, so the architectural answer is NOCP. With a raw
+        // all-ones CPACR (bus without the SCS mask) the gate itself would
+        // open — the RAZ behaviour lives in `Scs` (see scs.rs tests).
+        let (mut state, mut bus) = setup(MRC_P1_R3.0, MRC_P1_R3.1, CPACR_ALL_FULL);
+        assert_eq!(
+            execute_one(&mut state, &mut bus, &()).unwrap_err(),
+            CpuError::NoCoprocessor
+        );
+    }
+
+    #[test]
+    fn privileged_only_field_checks_npriv() {
+        let cp4_priv = 0b01 << 8;
+        // Privileged Thread mode (nPRIV=0): allowed.
+        let (mut state, mut bus) = setup(MRC_P4_R3.0, MRC_P4_R3.1, cp4_priv);
+        state.r[3] = 0xFFFF_FFFF;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[3], 0);
+        // Unprivileged Thread mode (nPRIV=1): NOCP.
+        let (mut state, mut bus) = setup(MRC_P4_R3.0, MRC_P4_R3.1, cp4_priv);
+        state.control |= 0x01;
+        assert_eq!(
+            execute_one(&mut state, &mut bus, &()).unwrap_err(),
+            CpuError::NoCoprocessor
+        );
+        // Handler mode is privileged regardless of nPRIV.
+        let (mut state, mut bus) = setup(MRC_P4_R3.0, MRC_P4_R3.1, cp4_priv);
+        state.control |= 0x01;
+        state.mode = ExecMode::Handler;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        // Full access (0b11) ignores privilege.
+        let (mut state, mut bus) = setup(MRC_P4_R3.0, MRC_P4_R3.1, 0b11 << 8);
+        state.control |= 0x01;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+    }
+
+    // ----- Stub contract behind an open gate (unchanged from R-2) ------
+
+    #[test]
+    fn mcr_is_side_effect_only() {
+        let (mut state, mut bus) = setup(MCR_P4_R3.0, MCR_P4_R3.1, CPACR_ALL_FULL);
+        state.r[3] = 0xCAFE_BABE;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[3], 0xCAFE_BABE);
+        assert_eq!(state.pc, BUS_BASE + 4);
+    }
+
+    #[test]
+    fn mrc_stub_writes_zero() {
+        let (mut state, mut bus) = setup(MRC_P4_R3.0, MRC_P4_R3.1, CPACR_ALL_FULL);
+        state.r[3] = 0xDEAD_BEEF;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[3], 0);
+        assert_eq!(state.pc, BUS_BASE + 4);
+    }
+
+    #[test]
+    fn mrrc_stub_writes_zero_to_both() {
+        let (mut state, mut bus) = setup(MRRC_P5_R2_R4.0, MRRC_P5_R2_R4.1, CPACR_ALL_FULL);
+        state.r[2] = 0xAAAA_AAAA;
+        state.r[4] = 0xBBBB_BBBB;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!((state.r[2], state.r[4]), (0, 0));
+        assert_eq!(state.pc, BUS_BASE + 4);
+    }
+
+    #[test]
+    fn mcrr_and_cdp_touch_no_core_register() {
+        for (hw1, hw2) in [MCRR_P0_R1_R2, CDP_P7] {
+            let (mut state, mut bus) = setup(hw1, hw2, CPACR_ALL_FULL);
+            for r in 0..13 {
+                state.r[r] = 0x1000 + r as u32;
+            }
+            let before = state.r;
+            execute_one(&mut state, &mut bus, &()).unwrap();
+            assert_eq!(state.r, before, "{hw1:04X} {hw2:04X}");
+            assert_eq!(state.pc, BUS_BASE + 4);
+        }
+    }
+
+    #[test]
+    fn mrc_apsr_nzcv_transfers_value_top_nibble() {
+        // `mrc p4, ..., APSR_nzcv, ...` moves value[31:28] into NZCV. The
+        // stub answers 0, so set flags must all be cleared; Q/GE and PC
+        // are untouched.
+        let (mut state, mut bus) = setup(MRC_P4_APSR.0, MRC_P4_APSR.1, CPACR_ALL_FULL);
+        state.apsr.n = true;
+        state.apsr.z = true;
+        state.apsr.c = true;
+        state.apsr.v = true;
+        state.apsr.q = true;
+        state.apsr.ge = 0b1010;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.pc, BUS_BASE + 4, "Rt=15 must not branch");
+        assert_eq!(
+            (state.apsr.n, state.apsr.z, state.apsr.c, state.apsr.v),
+            (false, false, false, false)
+        );
+        assert!(state.apsr.q);
+        assert_eq!(state.apsr.ge, 0b1010);
+    }
+
+    #[test]
+    fn mrc_apsr_nzcv_writeback_maps_each_bit() {
+        // Exercise the writeback helper with a non-zero coprocessor answer
+        // (no real coprocessor yet, so drive the match arm directly).
+        let insn = DecodedInsn::Mrc {
+            two: false,
+            coproc: 4,
+            opc1: 0,
+            crn: 1,
+            rt: 15,
+            opc2: 0,
+            crm: 0,
+        };
+        for nibble in 0u32..16 {
+            let mut state = CpuState::default();
+            state.apsr.q = true;
+            write_back(
+                &mut state,
+                &insn,
+                CoprocResponse::Word(nibble << 28 | 0x0FFF_FFFF),
+            );
+            assert_eq!(
+                (state.apsr.n, state.apsr.z, state.apsr.c, state.apsr.v),
+                (
+                    nibble & 8 != 0,
+                    nibble & 4 != 0,
+                    nibble & 2 != 0,
+                    nibble & 1 != 0
+                ),
+                "nibble {nibble:04b}"
+            );
+            assert!(state.apsr.q, "Q is not part of APSR_nzcv");
+            assert_eq!(state.pc, 0);
+        }
+    }
+
+    #[test]
+    fn mrrc_writeback_never_targets_pc() {
+        let insn = DecodedInsn::Mrrc {
+            two: false,
+            coproc: 5,
+            opc1: 0,
+            rt: 15,
+            rt2: 15,
+            crm: 0,
+        };
+        let mut state = CpuState {
+            reg: Registers {
+                pc: 0x1000,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        write_back(&mut state, &insn, CoprocResponse::Pair { lo: 1, hi: 2 });
+        assert_eq!(state.pc, 0x1000);
+    }
+
+    #[test]
+    fn mcr_mcrr_operands_reach_the_coprocessor() {
+        // The request built for dispatch carries the register values.
+        let mut state = CpuState::default();
+        state.r[1] = 0x1111_1111;
+        state.r[2] = 0x2222_2222;
+        let (_, req) = build_request(
+            &state,
+            &DecodedInsn::Mcrr {
+                two: false,
+                coproc: 0,
+                opc1: 4,
+                rt: 1,
+                rt2: 2,
+                crm: 0,
+            },
+        );
+        assert_eq!(
+            req,
+            CoprocRequest::Mcrr {
+                two: false,
+                opc1: 4,
+                crm: 0,
+                lo: 0x1111_1111,
+                hi: 0x2222_2222,
+            }
+        );
+        let (cp, req) = build_request(
+            &state,
+            &DecodedInsn::Mcr {
+                two: true,
+                coproc: 7,
+                opc1: 1,
+                crn: 2,
+                rt: 2,
+                opc2: 3,
+                crm: 4,
+            },
+        );
+        assert_eq!(cp, 7);
+        assert_eq!(
+            req,
+            CoprocRequest::Mcr {
+                two: true,
+                opc1: 1,
+                crn: 2,
+                crm: 4,
+                opc2: 3,
+                value: 0x2222_2222,
+            }
+        );
+    }
+
+    #[test]
+    fn coproc_insn_skipped_by_it_block_does_not_check_cpacr() {
+        // A coprocessor instruction whose IT condition fails is not
+        // executed, so CPACR is never consulted (no NOCP).
+        let (mut state, mut bus) = setup(MRC_P4_R3.0, MRC_P4_R3.1, 0);
+        // ITSTATE for "IT EQ" with Z clear: firstcond=EQ(0000), mask=1000.
+        state.it_state = 0x08;
+        state.apsr.z = false;
+        state.r[3] = 0x55;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[3], 0x55);
+        assert_eq!(state.pc, BUS_BASE + 4);
+    }
+}
