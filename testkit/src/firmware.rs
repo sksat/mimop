@@ -76,6 +76,10 @@ const M33_HARDFP_FLAGS: [&str; 5] = [
 /// hard-float objects; that is a missing toolchain component, not a
 /// broken source, so it must be detected up front and reported as `None`.
 fn has_hardfp_multilib() -> bool {
+    // The GCC driver assembles and links through binutils.
+    if !has_tools(&["arm-none-eabi-gcc", "arm-none-eabi-as", "arm-none-eabi-ld"]) {
+        return false;
+    }
     let Ok(out) = Command::new("arm-none-eabi-gcc")
         .args(M33_HARDFP_FLAGS)
         .arg("-print-multi-directory")
