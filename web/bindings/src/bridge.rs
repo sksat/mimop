@@ -1026,6 +1026,68 @@ mod tests {
         }
     }
 
+    // ---- WF-H: snapshot_all_json envelope validity across boards ----
+
+    #[test]
+    fn snapshot_all_json_is_valid_json_for_all_boards() {
+        // `BoardSystem::snapshot_all_json` splices each board's
+        // `snapshot_capabilities_json` / `dma_snapshot_json` /
+        // `pio_snapshot_json` / `profile_json` into the envelope verbatim
+        // as `String`s; `essiun-core` has no JSON parser to check them
+        // with (see the trait doc). This is the one place every board's
+        // envelope goes through a real parser, so a board-level override
+        // that emits malformed JSON fails here rather than as a silent
+        // `JSON.parse` error in the Web UI's DebugDrawer. The board list
+        // mirrors `WebSystem::create`; extend it when a board is added.
+        const KEYS: [&str; 8] = [
+            "board",
+            "capabilities",
+            "cpu",
+            "dma",
+            "pio",
+            "profile",
+            "schema_version",
+            "tick",
+        ];
+        for board in ["pico", "pico2", "xiao-rp2040", "xiao-rp2350", "arduino-uno"] {
+            let mut sys = WebSystem::new(board).unwrap();
+            // Check both the reset state and a state with some ticks on
+            // the clock, so a section whose shape changes once the core
+            // has run is not only seen in its initial form.
+            for phase in ["reset", "stepped"] {
+                if phase == "stepped" {
+                    sys.step_batch(16);
+                }
+                let json = sys.snapshot_all_json();
+                let v: serde_json::Value = serde_json::from_str(&json)
+                    .unwrap_or_else(|e| panic!("board {board} ({phase}): {e}: {json}"));
+                let obj = v
+                    .as_object()
+                    .unwrap_or_else(|| panic!("board {board} ({phase}): not an object: {json}"));
+                for key in KEYS {
+                    assert!(
+                        obj.contains_key(key),
+                        "board {board} ({phase}): missing `{key}`: {json}"
+                    );
+                }
+                // Exact key set, not just presence: an override that adds a
+                // stray top-level section must fail here too.
+                assert_eq!(
+                    obj.len(),
+                    KEYS.len(),
+                    "board {board} ({phase}): unexpected top-level keys: {json}"
+                );
+                assert_eq!(obj["board"], board, "board {board} ({phase})");
+                assert_eq!(obj["schema_version"], 1, "board {board} ({phase})");
+                assert_eq!(
+                    obj["tick"].as_u64(),
+                    Some(sys.current_tick()),
+                    "board {board} ({phase})"
+                );
+            }
+        }
+    }
+
     #[test]
     fn debug_summary_contains_info() {
         let elf = require_elf!(BLINK_ELF);

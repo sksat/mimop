@@ -156,7 +156,9 @@ export function useEmulatorWorker(board: Board) {
    *
    * Reset to 0 when the worker is (re)created — a fresh worker starts
    * counting from 0, and a carried-over expectation would discard every
-   * byte the new board ever produces.
+   * byte the new board ever produces. The reset alone would let the old
+   * worker's in-flight epoch-0 events through again; WF-H's worker
+   * identity check at the top of `onmessage` is what rejects those.
    */
   const uartEpochRef = useRef(0);
 
@@ -173,6 +175,15 @@ export function useEmulatorWorker(board: Board) {
     uartEpochRef.current = 0;
 
     worker.onmessage = (e: MessageEvent<WorkerEvent>) => {
+      // WF-H: drop anything from a worker this hook has retired. A board
+      // switch reruns this effect, and `terminate()` does not recall
+      // messages the old worker already dispatched — so without this an
+      // old epoch-0 `uart` event would pass the (just reset) epoch check
+      // and land in the new board's terminal, and `rtt` / `ready` /
+      // `error` etc. have no epoch to check at all. Identity against
+      // `workerRef` covers every event type at once, and unmount (which
+      // nulls the ref) as well.
+      if (workerRef.current !== worker) return;
       const event = e.data;
       switch (event.type) {
         case "ready":

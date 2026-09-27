@@ -3,42 +3,137 @@
 //! Tests that probe-rs can connect to essiun's BMP server and
 //! enumerate the emulated ARM debug port and access ports.
 //!
-//! # Serialization scope (WF-G, deliberate limitation)
+//! # Serialization scope (WF-H)
 //!
-//! [`TEST_MUTEX`] serializes these tests **within one test binary only**.
-//! Two `cargo test` processes running this binary concurrently (a
-//! developer's shell alongside a CI job on the same runner, or two CI
-//! jobs sharing a machine) are not coordinated by it.
+//! [`serialize`] runs these tests one at a time **across processes**, not
+//! just within this test binary. Each test gives its `probe-rs` client a
+//! hard wall-clock budget (`timeout ...`), and two `cargo test` runs of
+//! this binary side by side (a developer's shell next to a CI job, two
+//! CI jobs on one runner, or two git worktrees of this repo being tested
+//! at once) contend for CPU enough to blow that budget.
 //!
-//! What that costs is bounded: the listen port is asked of the OS per
-//! attempt and the server is retried on early exit
-//! ([`start_bmp_server_with_firmware`]), so a cross-process port
-//! collision self-heals rather than failing the test. What remains
-//! uncovered is CPU contention — two concurrent runs can push a
-//! `probe-rs` client past its `timeout` budget.
+//! It takes two locks, in this order:
 //!
-//! A cross-process lock is future work: it needs either a new dependency
-//! (`fs2` / `fd-lock`) or a hand-rolled `OpenOptions` + `flock` dance
-//! with its own stale-lock handling, which is more machinery than the
-//! observed flake rate justifies.
+//! 1. [`TEST_MUTEX`], an in-process `Mutex`, which orders the test
+//!    threads of this binary among themselves.
+//! 2. An OS file lock ([`std::fs::File::lock`], stable since Rust 1.89)
+//!    on [`bmp_e2e_lock_path`], which orders this process against every
+//!    other one.
+//!
+//! The mutex comes first because a file lock's behaviour between two
+//! handles *in the same process* is platform-dependent (per open file
+//! description on Linux `flock`, but not guaranteed elsewhere); with the
+//! mutex held, only one thread per process ever reaches the file lock, so
+//! the file lock is only ever contended between processes, where its
+//! semantics are uniform.
+//!
+//! The lock file lives in the system temp dir rather than under `target/`
+//! so that checkouts with separate target dirs (git worktrees) are also
+//! serialized — they share the CPU as much as two runs in one checkout
+//! do. No stale-lock handling is needed: the OS drops the lock when the
+//! holding process exits, however it exits. The file itself is left
+//! behind (empty) on purpose; deleting it would race with a process that
+//! has just opened it.
+//!
+//! If the lock file cannot be opened or locked, the test proceeds with
+//! only the in-process mutex and says so on stderr: a missing lock costs
+//! at most the flake it prevents, not a spurious failure.
+//!
+//! Listen ports are asked of the OS per attempt and the server is retried
+//! on early exit ([`start_bmp_server_with_firmware`]), so a port collision
+//! with an unrelated process self-heals independently of this lock.
 
+use std::fs::{File, OpenOptions};
 use std::net::TcpListener;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-/// Serializes the BMP E2E tests within this test binary.
-///
-/// Each test spawns an essiun BMP server plus a `probe-rs` client and gives the
-/// client a hard wall-clock budget (`timeout ...`). Running them concurrently
-/// makes them contend for CPU and blows that budget, so they are run one at a
-/// time even under the default test parallelism.
+/// Serializes the BMP E2E tests within this test binary (the first of the
+/// two locks taken by [`serialize`]; see the module doc).
 static TEST_MUTEX: Mutex<()> = Mutex::new(());
 
-/// Lock [`TEST_MUTEX`], ignoring poisoning so that one failing test does not
-/// cascade into spurious failures in the others.
-fn serialize() -> std::sync::MutexGuard<'static, ()> {
-    TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner())
+/// Path of the cross-process lock file taken by [`serialize`].
+fn bmp_e2e_lock_path() -> PathBuf {
+    std::env::temp_dir().join("essiun-bmp_e2e.lock")
+}
+
+/// Held for the duration of one BMP E2E test; see [`serialize`].
+///
+/// Fields drop in declaration order, so the file lock is released before
+/// the mutex — the reverse of acquisition.
+struct SerialGuard {
+    _file_lock: Option<File>,
+    _mutex: MutexGuard<'static, ()>,
+}
+
+/// Take the in-process mutex, then the cross-process file lock (see the
+/// module doc for why in that order).
+///
+/// Mutex poisoning is ignored so that one failing test does not cascade
+/// into spurious failures in the others.
+fn serialize() -> SerialGuard {
+    let mutex = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+    SerialGuard {
+        _file_lock: lock_across_processes(),
+        _mutex: mutex,
+    }
+}
+
+/// Open [`bmp_e2e_lock_path`] and block until it is exclusively locked.
+///
+/// Returns `None` (after a note on stderr) if that is not possible, so the
+/// caller degrades to in-process serialization rather than failing.
+fn lock_across_processes() -> Option<File> {
+    let path = bmp_e2e_lock_path();
+    // Read-only fallback: the file may already exist, created by another
+    // user on a shared machine, and an exclusive lock does not need write
+    // access.
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .or_else(|_| File::open(&path));
+    let file = match file {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!(
+                "warning: cannot open {}: {e}; BMP E2E tests are serialized in-process only",
+                path.display()
+            );
+            return None;
+        }
+    };
+    if let Err(e) = file.lock() {
+        eprintln!(
+            "warning: cannot lock {}: {e}; BMP E2E tests are serialized in-process only",
+            path.display()
+        );
+        return None;
+    }
+    Some(file)
+}
+
+/// `cargo` arguments that build `essiun` into `target/<profile_dir>/`,
+/// where `profile_dir` is the directory this test binary was built into.
+///
+/// Cargo names each profile's output directory after the profile, except
+/// that `dev` (and `test`, which inherits from it) write to `debug/`. So
+/// the directory name maps back to a profile name for every profile,
+/// custom ones (`--profile ci` → `target/ci/`) included. Returns `None`
+/// for a non-UTF-8 directory name, which no cargo profile can produce.
+fn essiun_build_args(profile_dir: &std::ffi::OsStr) -> Option<Vec<String>> {
+    let profile = match profile_dir.to_str()? {
+        "debug" => "dev",
+        other => other,
+    };
+    Some(
+        ["build", "-p", "essiun-cli", "--profile", profile]
+            .map(String::from)
+            .to_vec(),
+    )
 }
 
 /// Ask the OS for a free TCP port on loopback.
@@ -114,20 +209,12 @@ fn start_bmp_server_with_firmware(
     let target_dir = test_exe.parent()?.parent()?; // target/debug/ or target/release/
     let essiun = target_dir.join("essiun");
     if !essiun.exists() {
-        // WF-G: build into the same profile directory we are about to look in.
-        // `cargo build -p essiun-cli` always writes target/debug/essiun, so
-        // under `cargo test --release` the fallback built a binary the check
-        // below could never find — the tests then silently skipped instead of
-        // running.
-        //
-        // Only the two built-in profiles are recognised. A custom profile
-        // (`--profile ci` → target/ci/) falls through to the debug build, does
-        // not produce target/ci/essiun, and the `exists()` check below turns
-        // that into a skip rather than a confusing failure.
-        let mut args = vec!["build", "-p", "essiun-cli"];
-        if target_dir.file_name().is_some_and(|name| name == "release") {
-            args.push("--release");
-        }
+        // WF-G/WF-H: build into the same profile directory we are about to
+        // look in. A bare `cargo build -p essiun-cli` always writes
+        // target/debug/essiun, so under `cargo test --release` or a custom
+        // `--profile` the fallback built a binary the check below could
+        // never find, and the tests silently skipped instead of running.
+        let args = essiun_build_args(target_dir.file_name()?)?;
         // Pin the working directory to the workspace root rather than this
         // crate's manifest dir: `cargo` would otherwise walk up from
         // soc/rp2040 to find the workspace, which works today only because
@@ -186,6 +273,47 @@ fn start_bmp_server_with_firmware(
         }
     }
     None
+}
+
+/// WF-H: the fallback `essiun` build targets the profile this test binary
+/// was built with, so the binary lands in the directory we look in.
+#[test]
+fn essiun_build_args_follow_the_test_profile_dir() {
+    let args = |dir: &str| essiun_build_args(std::ffi::OsStr::new(dir));
+    let expected = |profile: &str| {
+        Some(
+            ["build", "-p", "essiun-cli", "--profile", profile]
+                .map(String::from)
+                .to_vec(),
+        )
+    };
+    // target/debug/ is the `dev` profile's output directory (and the
+    // `test` profile's, which inherits from it).
+    assert_eq!(args("debug"), expected("dev"));
+    assert_eq!(args("release"), expected("release"));
+    // A custom profile's directory is named after the profile itself;
+    // this is the case the old debug/release switch got wrong.
+    assert_eq!(args("ci"), expected("ci"));
+}
+
+/// WF-H: [`serialize`] also holds an OS file lock, so a second handle —
+/// standing in for another `cargo test` process — cannot take it.
+///
+/// Linux-only: `std::fs::File::lock` is `flock(2)` there, whose locks
+/// belong to the open file description, so two handles in one process
+/// exclude each other exactly as two processes would. Other platforms'
+/// same-process semantics differ and are not what this test is about.
+#[cfg(target_os = "linux")]
+#[test]
+fn serialize_holds_a_cross_process_file_lock() {
+    let _guard = serialize();
+    let other = std::fs::File::open(bmp_e2e_lock_path())
+        .expect("serialize() should have created the lock file");
+    match other.try_lock() {
+        Err(std::fs::TryLockError::WouldBlock) => {}
+        Ok(()) => panic!("lock file was not held while serialize() guard is alive"),
+        Err(std::fs::TryLockError::Error(e)) => panic!("try_lock failed: {e}"),
+    }
 }
 
 /// probe-rs info connects and sees the DP + AP.

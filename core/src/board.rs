@@ -119,8 +119,14 @@ pub trait BoardSystem {
     /// `dma_snapshot_json`, `pio_snapshot_json`, `profile_json`) are
     /// `String`s spliced in verbatim, so an override returning malformed
     /// JSON corrupts the whole envelope with nothing to stop it at the
-    /// type level. That is guarded by golden tests over the assembled
-    /// document rather than by the trait.
+    /// type level. That is guarded by tests over the assembled document
+    /// rather than by the trait: per-board golden tests pin each board's
+    /// envelope bytes, and (WF-H)
+    /// `snapshot_all_json_is_valid_json_for_all_boards` in
+    /// `web/bindings/src/bridge.rs` runs every board the Web UI can select
+    /// through `serde_json` and asserts the top-level key set. That test
+    /// lists the boards by name, so a new board must be added to its list
+    /// (alongside the other per-board loops in that module) to be covered.
     ///
     /// Enforcing it structurally — returning a validated JSON value type
     /// instead of `String` — would mean pulling a JSON serialiser into

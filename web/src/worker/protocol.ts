@@ -138,6 +138,12 @@ export type WorkerEvent =
    * epoch-tagged; RTT output is polled rather than FIFO-buffered, so the
    * exposure is narrower, and widening the tag to it is deliberately
    * left to the change that needs it.
+   *
+   * WF-H: the epoch only separates firmware loads within one worker.
+   * Across a board switch the worker itself is replaced and a fresh one
+   * counts from 0 again, so the old worker's late events (of every type,
+   * `uart` and `rtt` alike) are instead rejected by the hook's
+   * worker-identity check in `onmessage`.
    */
   | { type: "uart"; port: number; data: string; epoch: number }
   | { type: "rtt"; data: string; format: "defmt" | "raw" }

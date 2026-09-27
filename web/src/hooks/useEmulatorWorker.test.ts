@@ -358,6 +358,54 @@ describe("useEmulatorWorker", () => {
     expect(result.current.uartOutputs[0]).toBe("new board");
   });
 
+  it("ignores events from the replaced worker after a board switch", () => {
+    // WF-H: `terminate()` does not recall messages the old worker had
+    // already dispatched. Once the board switch resets the expected UART
+    // generation to 0, an old epoch-0 `uart` event would pass the epoch
+    // check and land in the new board's terminal; `rtt` has no epoch at
+    // all. The handler must recognise it belongs to a retired worker.
+    const { result, rerender } = renderHook(
+      ({ board }: { board: Board }) => useEmulatorWorker(board),
+      { initialProps: { board: "pico" as Board } },
+    );
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    const oldWorker = mockWorker;
+
+    rerender({ board: "arduino-uno" as Board });
+    expect(mockWorker).not.toBe(oldWorker);
+    expect(oldWorker.terminate).toHaveBeenCalled();
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 16_000_000 });
+    mockWorker.postMessage.mockClear();
+
+    // Late deliveries from the retired worker.
+    const late = (event: WorkerEvent) =>
+      act(() => {
+        oldWorker.onmessage?.(new MessageEvent("message", { data: event }));
+      });
+    late({ type: "uart", port: 0, data: "old pico tail", epoch: 0 });
+    late({ type: "uart", port: 1, data: "old pico uart1", epoch: 0 });
+    late({ type: "rtt", data: "old rtt", format: "defmt" });
+    late({ type: "error", message: "old worker error" });
+    late({ type: "ready" });
+
+    expect(result.current.uartOutputs[0]).toBe("");
+    expect(result.current.uartOutputs[1]).toBe("");
+    expect(result.current.rttOutput).toBe("");
+    expect(result.current.hasDefmt).toBe(false);
+    expect(result.current.error).toBeNull();
+    expect(result.current.sysClkHz).toBe(16_000_000);
+    // A stale `ready` must not re-init the new worker with the old board.
+    expect(mockWorker.postMessage).not.toHaveBeenCalled();
+
+    // The live worker is unaffected by the guard.
+    simulateEvent({ type: "uart", port: 0, data: "uno", epoch: 0 });
+    simulateEvent({ type: "rtt", data: "uno rtt", format: "raw" });
+    expect(result.current.uartOutputs[0]).toBe("uno");
+    expect(result.current.rttOutput).toBe("uno rtt");
+  });
+
   it("terminates worker on unmount", () => {
     const { unmount } = renderHook(() => useEmulatorWorker("pico"));
     unmount();
