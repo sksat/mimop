@@ -268,6 +268,21 @@ remaining work safely across parallel agents.
     as on silicon, where the core forwards the transfer and the
     coprocessor rejects it. Decoder output and all sweep counts are
     unchanged.
+  - **FPv5-SP-D16 completeness (R-4 FPU, 2026-09)**: the libc/libgcc
+    decode audit found FP words that were `Undefined` (VLDR/VSTR.64) or
+    silent no-ops (VLDM/VSTM/VPUSH/VPOP/FLDMX/FSTMX, 64-bit VMOV,
+    fixed-point VCVT, VCVTR, VSEL/VMAXNM/VRINT*/VCVT{A,N,P,M} via
+    `FpStub`). The CP10/CP11 decoder is now total (`cpu::fp`): every word
+    is a VFP kind or `Undefined`, except VLSTM/VLLDM (131,072 words,
+    Secure lazy state, not modelled) which stay on `CoprocStub`; `FpStub`
+    is removed. Slices: lossless **33,030,144** (unchanged), `CoprocStub`
+    91,715,584 → **84,541,440** (= 1,472 non-FP LDC/STC + reserved-row
+    hw1 prefixes × 14 coprocessors × 4,096 + VLSTM/VLLDM), `Vfp*`
+    1,038,400 → **1,633,757** (+578,973 in the 12 new kinds, +16,384
+    CP11 scalar `VMOV.32 Dd[x]` words that decode as `VmovSingleReg`);
+    `Undefined` 8,433,600 → 15,012,387 (reserved shapes and every
+    double-precision data-processing / D16-D31 form). Sum 134,217,728,
+    over-claim 0, gate green.
 
 ## Decoder permissiveness policy (revised 2026-06)
 

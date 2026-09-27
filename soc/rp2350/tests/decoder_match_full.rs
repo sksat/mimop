@@ -428,15 +428,15 @@ const STRUCTURAL_ALLOWLIST: &[(&str, usize)] = &[
         33_030_144,
     ),
     (
-        "coproc: residual stub — LDC/STC, reserved op1 rows, unrecognised FP forms (Phase R-4)",
-        91_715_584,
+        "coproc: residual stub — LDC/STC, reserved op1 rows, VLSTM/VLLDM (Phase R-4)",
+        84_541_440,
     ),
     ("rbit: reserved-copy mismatch (HIL-gated)", 4_096),
     ("sbfx: lsb/width edge encodings (deferred [2b])", 913_408),
     ("ubfx: lsb/width edge encodings (deferred [2b])", 913_408),
     (
         "vfp: FPv5-SP single-precision decode, spec pending (FPU PoC)",
-        1_038_400,
+        1_633_757,
     ),
 ];
 
@@ -471,31 +471,32 @@ fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
         // 134,217,728 words) has no isa_spec coverage yet. The words the
         // decoder accepts are split into three pinned slices so any
         // decoder refinement moves an exact count; the remaining
-        // 8,433,600 words decode as `Undefined` and are not gap words:
+        // 15,012,387 words decode as `Undefined` and are not gap words:
         //
-        //   33,030,144 lossless + 91,715,584 stub + 1,038,400 vfp
-        //     + 8,433,600 Undefined = 134,217,728
+        //   33,030,144 lossless + 84,541,440 stub + 1,633,757 vfp
+        //     + 15,012,387 Undefined = 134,217,728
         //
         // * Non-FP (coproc ∉ {10, 11}) MCR/MRC/MCRR/MRRC/CDP and their `2`
         //   forms decode losslessly since Phase R-4 coproc Step 0 and run
         //   behind the CPACR gate: (64 MCRR/MRRC + 512 MCR/MRC/CDP hw1
         //   prefixes) × 14 non-FP coprocessor numbers × 4,096 = 33,030,144.
         //   Per-instruction specs are the remaining R-4 item.
-        // * The residual silent CoprocStub: LDC/STC (every coprocessor),
-        //   the reserved op1 = 00000x / 11xxxx rows, the T = 0 CP10/CP11
-        //   shapes the VFP decoder does not recognise (64-bit VMOV,
-        //   VLDM/VSTM, VCVTR, other system registers), and the T = 1
-        //   CP10/CP11 data-processing shape (VSEL/VMAXNM/VMINNM/VRINT/
-        //   VCVT{A,N,P,M}: 256 hw1 prefixes × 2 coprocessors × 2,048 =
-        //   1,048,576), which decodes as `FpStub` so it is CPACR.CP10
-        //   gated but is counted in this same slice.
-        // * The FPv5-SP instructions the FPU PoC decodes (F1-F4 + the
-        //   2/3-register groups), T = 0 (0xEx prefix) only. This slice was
-        //   missing from the allowlist since the FPU PoC landed; Step 0
-        //   pinned it at 2,076,800, which counted the T = 1 (0xFx) aliases
-        //   the VFP decoder then accepted by ignoring hw1[12]. Those
-        //   1,038,400 words now decode as the stub (data-processing shape)
-        //   or `Undefined` (every other T = 1 CP10/CP11 shape).
+        // * The residual silent CoprocStub, non-FP coprocessors only:
+        //   LDC/STC (op1 = 0xxxxx minus MCRR/MRRC, incl. the reserved
+        //   00000x row: 30 op1 values) and the reserved op1 = 11xxxx row
+        //   (16 values): (30 + 16) × 16 × 2 (T) = 1,472 hw1 prefixes × 14
+        //   coprocessors × 4,096 = 84,410,368, plus VLSTM/VLLDM (hw1 =
+        //   EC2x/EC3x, CP10: 32 × 4,096 = 131,072) — Secure lazy FP state
+        //   handling is not modelled. Since the FPv5-SP-D16 completeness
+        //   work every other CP10/CP11 word is a VFP variant or `Undefined`
+        //   (the T = 1 FpStub is gone).
+        // * The FPv5-SP-D16 instructions (F1-F5, the 2/3-register groups
+        //   and `cpu::fp`: VLDR/VSTR.64, VLDM/VSTM/VPUSH/VPOP/FLDMX/FSTMX,
+        //   64-bit and scalar VMOV, fixed-point VCVT, VCVTR, VCVTB/VCVTT,
+        //   VRINT*, VCVT{A,N,P,M}, VSEL, VMAXNM/VMINNM). Measured per kind
+        //   by the sweep; the completeness work moved it from 1,038,400 to
+        //   1,633,757 (+578,973 new kinds, +16,384 scalar VMOV words that
+        //   decode as VmovSingleReg).
         DecodedInsn::Mcr { .. }
         | DecodedInsn::Mrc { .. }
         | DecodedInsn::Mcrr { .. }
@@ -503,9 +504,9 @@ fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
         | DecodedInsn::Cdp { .. } => {
             Some("coproc: MCR/MRC/MCRR/MRRC/CDP{2} lossless decode, spec pending (Phase R-4)")
         }
-        DecodedInsn::CoprocStub { .. } | DecodedInsn::FpStub => Some(
-            "coproc: residual stub — LDC/STC, reserved op1 rows, unrecognised FP forms (Phase R-4)",
-        ),
+        DecodedInsn::CoprocStub { .. } => {
+            Some("coproc: residual stub — LDC/STC, reserved op1 rows, VLSTM/VLLDM (Phase R-4)")
+        }
         DecodedInsn::VmovSingleReg { .. }
         | DecodedInsn::Vldr { .. }
         | DecodedInsn::Vstr { .. }
@@ -531,7 +532,19 @@ fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
         | DecodedInsn::VfmaF32 { .. }
         | DecodedInsn::VfmsF32 { .. }
         | DecodedInsn::VfnmaF32 { .. }
-        | DecodedInsn::VfnmsF32 { .. } => {
+        | DecodedInsn::VfnmsF32 { .. }
+        | DecodedInsn::Vldr64 { .. }
+        | DecodedInsn::Vstr64 { .. }
+        | DecodedInsn::Vldm { .. }
+        | DecodedInsn::Vstm { .. }
+        | DecodedInsn::Vmov2 { .. }
+        | DecodedInsn::VcvtFixed { .. }
+        | DecodedInsn::VcvtF32ToIntRm { .. }
+        | DecodedInsn::VrintF32 { .. }
+        | DecodedInsn::VcvtHalf { .. }
+        | DecodedInsn::VselF32 { .. }
+        | DecodedInsn::VmaxnmF32 { .. }
+        | DecodedInsn::VminnmF32 { .. } => {
             Some("vfp: FPv5-SP single-precision decode, spec pending (FPU PoC)")
         }
         _ => None,

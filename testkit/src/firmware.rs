@@ -132,6 +132,71 @@ pub fn build_m33_c(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     std::fs::read(&elf).ok()
 }
 
+/// Build a Cortex-M33 C firmware ELF for the hard-float FPv5-SP-D16 ABI.
+///
+/// Like [`build_m33_c`] (`{name}.c` + `{name}_startup.s`, `-O2`,
+/// freestanding), but compiled with `-mfloat-abi=hard -mfpu=fpv5-sp-d16
+/// -mfp16-format=ieee -fno-math-errno` so GCC emits the FPv5 instructions
+/// (VRINT*, VSEL, VMAXNM, fixed-point / half-precision VCVT, VPUSH/VPOP,
+/// ...), and linked through the GCC driver against the matching hard-float
+/// `libgcc` (soft-float double helpers). The startup file must enable
+/// CPACR.CP10/CP11. Returns `None` if the toolchain (or its hard-float
+/// multilib) is not available.
+pub fn build_m33_c_hardfp(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
+    const FLAGS: [&str; 5] = [
+        "-mcpu=cortex-m33",
+        "-mthumb",
+        "-mfloat-abi=hard",
+        "-mfpu=fpv5-sp-d16",
+        "-mfp16-format=ieee",
+    ];
+    let dir = m33_firmware_dir(manifest_dir);
+    let out = build_scratch_dir()?;
+    let c_src = dir.join(format!("{name}.c"));
+    let s_src = dir.join(format!("{name}_startup.s"));
+    let c_obj = out.join(format!("{name}.o"));
+    let s_obj = out.join(format!("{name}_startup.o"));
+    let elf = out.join(format!("{name}.elf"));
+
+    if !has_tool("arm-none-eabi-gcc") {
+        return None;
+    }
+
+    let ok = |cmd: &mut Command| cmd.status().ok().is_some_and(|s| s.success());
+    if !ok(Command::new("arm-none-eabi-gcc")
+        .args(FLAGS)
+        .args(["-O2", "-ffreestanding", "-fno-math-errno", "-c"])
+        .arg(&c_src)
+        .arg("-o")
+        .arg(&c_obj))
+    {
+        return None;
+    }
+    if !ok(Command::new("arm-none-eabi-gcc")
+        .args(FLAGS)
+        .arg("-c")
+        .arg(&s_src)
+        .arg("-o")
+        .arg(&s_obj))
+    {
+        return None;
+    }
+    if !ok(Command::new("arm-none-eabi-gcc")
+        .args(FLAGS)
+        .args(["-nostdlib", "-T"])
+        .arg(dir.join("minimal.ld"))
+        .arg(&s_obj)
+        .arg(&c_obj)
+        .arg("-lgcc")
+        .arg("-o")
+        .arg(&elf))
+    {
+        return None;
+    }
+
+    std::fs::read(&elf).ok()
+}
+
 /// Build a Cortex-M33 assembly firmware ELF (.s → .o → .elf).
 ///
 /// Uses `arm-none-eabi-as -mcpu=cortex-m33 -mthumb` (with the firmware

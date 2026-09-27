@@ -628,12 +628,12 @@ pub enum DecodedInsn {
     /// firmware that emits the hint encodings.
     PreloadHint,
 
-    /// Residual coprocessor-space stub: LDC/STC (any coprocessor), the
-    /// `op1 = 00000x` / `11xxxx` rows of the coprocessor space, and the
-    /// CP10/CP11 (FP) encodings the VFP decoder does not recognise yet
-    /// (64-bit VMOV, VLDM/VSTM, VCVTR, FPSID/FPEXC transfers, ..., and the
-    /// T = 1 ARMv8 FP data-processing extension VSEL/VMAXNM/VMINNM/VRINT/
-    /// VCVT{A,N,P,M}). The other T = 1 CP10/CP11 shapes are `Undefined`.
+    /// Residual coprocessor-space stub: LDC/STC on the non-FP
+    /// coprocessors, the `op1 = 00000x` / `11xxxx` rows of the non-FP
+    /// coprocessor space, and — the only CP10/CP11 words left — VLSTM /
+    /// VLLDM (Secure lazy FP state save/restore; no Security Extension
+    /// model). Every other CP10/CP11 word decodes to a VFP variant or
+    /// `Undefined` (see `cpu::fp`).
     ///
     /// Register transfers / data processing on the *non-FP* coprocessors
     /// (MCR/MRC/MCRR/MRRC/CDP and their `2` forms) are decoded losslessly
@@ -653,15 +653,6 @@ pub enum DecodedInsn {
         rt2: Option<u8>,
     },
 
-    /// A valid but unimplemented ARMv8 FP data-processing instruction in
-    /// the T = 1 CP10/CP11 space (`VSEL`, `VMAXNM`/`VMINNM`,
-    /// `VRINT{A,N,P,M}`, `VCVT{A,N,P,M}`). Executes as a no-op like
-    /// [`DecodedInsn::CoprocStub`], but unlike it this *is* an FP
-    /// instruction, so it goes through the CPACR.CP10 gate and faults
-    /// with `NoCoprocessor` while the FPU is disabled. Classified as
-    /// [`InsnKind::CoprocStub`] so coverage accounting is unchanged.
-    FpStub,
-
     // --- Coprocessor register transfer / data processing (non-FP CPs) ---
     //
     // Lossless decode of the ARMv8-M coprocessor instructions routed to
@@ -671,8 +662,7 @@ pub enum DecodedInsn {
     // MCR/MRC/MCRR/MRRC/CDP (0xEx prefix), `true` for the `2` variants
     // MCR2/MRC2/MCRR2/MRRC2/CDP2 (0xFx prefix). CP10/CP11 never decode
     // into these variants — that space belongs to the FPU (`decode_vfp`
-    // for T = 0, `decode_fp_t1` for T = 1, falling back to `CoprocStub` /
-    // `Undefined`).
+    // for T = 0, `fp::decode_t1` for T = 1).
     /// MCR{2} p<coproc>, #opc1, Rt, CRn, CRm, #opc2 — core register → CP.
     Mcr {
         two: bool,
@@ -926,11 +916,115 @@ pub enum DecodedInsn {
         sm: u8,
     },
 
+    // --- FPv5-SP-D16 completeness (see `cpu::fp`) -----------------------
+    //
+    // D registers only exist as S-register pairs (D<n> = S<2n+1>:S<2n>), so
+    // every D-register operand is stored as its S-register index.
+    /// VLDR.64 Dd, [Rn, #+/-imm8*4] (Rn == 15 → literal). Low word → S(2d).
+    Vldr64 {
+        dd: u8,
+        rn: u8,
+        imm: i32,
+    },
+    /// VSTR.64 Dd, [Rn, #+/-imm8*4].
+    Vstr64 {
+        dd: u8,
+        rn: u8,
+        imm: i32,
+    },
+    /// VLDM{IA,DB} Rn{!}, {list} (VPOP = VLDMIA SP!, FLDMX when `fx`).
+    /// `sd`/`count` are the first S register and the number of S registers
+    /// (a D list is stored as its S pairs). `add` = IA, else DB. `fx` adds
+    /// the FLDMX/FSTMX format word to the base update (never transferred).
+    Vldm {
+        rn: u8,
+        sd: u8,
+        count: u8,
+        add: bool,
+        wback: bool,
+        fx: bool,
+    },
+    /// VSTM{IA,DB} Rn{!}, {list} (VPUSH = VSTMDB SP!, FSTMX when `fx`).
+    Vstm {
+        rn: u8,
+        sd: u8,
+        count: u8,
+        add: bool,
+        wback: bool,
+        fx: bool,
+    },
+    /// VMOV Rt, Rt2, Dm / VMOV Rt, Rt2, Sm, Sm1 (`to_arm`) and the reverse.
+    /// `sm` is the first S register (Dm → S(2m)); Rt ↔ S(sm), Rt2 ↔ S(sm+1).
+    Vmov2 {
+        to_arm: bool,
+        rt: u8,
+        rt2: u8,
+        sm: u8,
+    },
+    /// VCVT between single precision and fixed point, in place on `sd`.
+    /// `to_fixed`: float → fixed (round towards zero, saturating); else
+    /// fixed → float (round to nearest). `size` is 16 or 32 (the low `size`
+    /// bits are the fixed-point operand / result, extended to 32 bits).
+    VcvtFixed {
+        sd: u8,
+        to_fixed: bool,
+        unsigned: bool,
+        size: u8,
+        fbits: u8,
+    },
+    /// Float → 32-bit integer with an explicit rounding mode: VCVTR
+    /// (`FpRounding::Fpscr`) and VCVT{A,N,P,M}. Saturating, NaN → 0.
+    VcvtF32ToIntRm {
+        sd: u8,
+        sm: u8,
+        signed: bool,
+        rmode: FpRounding,
+    },
+    /// VRINT{R,Z,X,A,N,P,M}.F32 — round to integral in floating point.
+    /// `exact` marks VRINTX (differs only by the unmodelled Inexact flag).
+    VrintF32 {
+        sd: u8,
+        sm: u8,
+        rmode: FpRounding,
+        exact: bool,
+    },
+    /// VCVTB/VCVTT between single and IEEE half precision. `to_half`:
+    /// F32 → F16 into Sd's bottom/`top` half (other half kept); else the
+    /// bottom/`top` half of Sm → F32.
+    VcvtHalf {
+        sd: u8,
+        sm: u8,
+        to_half: bool,
+        top: bool,
+    },
+    /// VSEL<cond>.F32 Sd, Sn, Sm — `Sd = cond ? Sn : Sm` (bit-exact copy).
+    /// `cond` is the ARM condition code (EQ/VS/GE/GT).
+    VselF32 {
+        sd: u8,
+        sn: u8,
+        sm: u8,
+        cond: u8,
+    },
+    /// VMAXNM.F32 (IEEE 754-2008 maxNum).
+    VmaxnmF32 {
+        sd: u8,
+        sn: u8,
+        sm: u8,
+    },
+    /// VMINNM.F32 (IEEE 754-2008 minNum).
+    VminnmF32 {
+        sd: u8,
+        sn: u8,
+        sm: u8,
+    },
+
     /// Undefined / not yet decoded instruction.
     Undefined {
         halfword: u16,
     },
 }
+
+pub use super::fp::FpRounding;
 
 /// Lightweight discriminator for `DecodedInsn` variants.
 ///
@@ -1080,6 +1174,18 @@ pub enum InsnKind {
     VfmsF32,
     VfnmaF32,
     VfnmsF32,
+    Vldr64,
+    Vstr64,
+    Vldm,
+    Vstm,
+    Vmov2,
+    VcvtFixed,
+    VcvtF32ToIntRm,
+    VrintF32,
+    VcvtHalf,
+    VselF32,
+    VmaxnmF32,
+    VminnmF32,
     Undefined,
 }
 
@@ -1196,7 +1302,7 @@ impl DecodedInsn {
             DecodedInsn::LoadStoreReg { .. } => InsnKind::LoadStoreReg,
             DecodedInsn::LoadStoreLiteral { .. } => InsnKind::LoadStoreLiteral,
             DecodedInsn::PreloadHint => InsnKind::PreloadHint,
-            DecodedInsn::CoprocStub { .. } | DecodedInsn::FpStub => InsnKind::CoprocStub,
+            DecodedInsn::CoprocStub { .. } => InsnKind::CoprocStub,
             DecodedInsn::Mcr { .. } => InsnKind::Mcr,
             DecodedInsn::Mrc { .. } => InsnKind::Mrc,
             DecodedInsn::Mcrr { .. } => InsnKind::Mcrr,
@@ -1228,6 +1334,18 @@ impl DecodedInsn {
             DecodedInsn::VfmsF32 { .. } => InsnKind::VfmsF32,
             DecodedInsn::VfnmaF32 { .. } => InsnKind::VfnmaF32,
             DecodedInsn::VfnmsF32 { .. } => InsnKind::VfnmsF32,
+            DecodedInsn::Vldr64 { .. } => InsnKind::Vldr64,
+            DecodedInsn::Vstr64 { .. } => InsnKind::Vstr64,
+            DecodedInsn::Vldm { .. } => InsnKind::Vldm,
+            DecodedInsn::Vstm { .. } => InsnKind::Vstm,
+            DecodedInsn::Vmov2 { .. } => InsnKind::Vmov2,
+            DecodedInsn::VcvtFixed { .. } => InsnKind::VcvtFixed,
+            DecodedInsn::VcvtF32ToIntRm { .. } => InsnKind::VcvtF32ToIntRm,
+            DecodedInsn::VrintF32 { .. } => InsnKind::VrintF32,
+            DecodedInsn::VcvtHalf { .. } => InsnKind::VcvtHalf,
+            DecodedInsn::VselF32 { .. } => InsnKind::VselF32,
+            DecodedInsn::VmaxnmF32 { .. } => InsnKind::VmaxnmF32,
+            DecodedInsn::VminnmF32 { .. } => InsnKind::VminnmF32,
             DecodedInsn::Undefined { .. } => InsnKind::Undefined,
         }
     }
@@ -1326,7 +1444,6 @@ impl DecodedInsn {
             | DecodedInsn::LoadStoreLiteral { .. }
             | DecodedInsn::PreloadHint
             | DecodedInsn::CoprocStub { .. }
-            | DecodedInsn::FpStub
             | DecodedInsn::Mcr { .. }
             | DecodedInsn::Mrc { .. }
             | DecodedInsn::Mcrr { .. }
@@ -1357,7 +1474,19 @@ impl DecodedInsn {
             | DecodedInsn::VfmaF32 { .. }
             | DecodedInsn::VfmsF32 { .. }
             | DecodedInsn::VfnmaF32 { .. }
-            | DecodedInsn::VfnmsF32 { .. } => 4,
+            | DecodedInsn::VfnmsF32 { .. }
+            | DecodedInsn::Vldr64 { .. }
+            | DecodedInsn::Vstr64 { .. }
+            | DecodedInsn::Vldm { .. }
+            | DecodedInsn::Vstm { .. }
+            | DecodedInsn::Vmov2 { .. }
+            | DecodedInsn::VcvtFixed { .. }
+            | DecodedInsn::VcvtF32ToIntRm { .. }
+            | DecodedInsn::VrintF32 { .. }
+            | DecodedInsn::VcvtHalf { .. }
+            | DecodedInsn::VselF32 { .. }
+            | DecodedInsn::VmaxnmF32 { .. }
+            | DecodedInsn::VminnmF32 { .. } => 4,
             _ => 2,
         }
     }
@@ -1524,19 +1653,15 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
         // this space.
         let coproc = (hw2 >> 8) & 0xF;
         if coproc == 0b1010 || coproc == 0b1011 {
-            // hw1[12] (T) = 1: not the VFP encodings `decode_vfp` knows
-            // (those are all T = 0); see `decode_fp_t1`.
+            // hw1[12] (T) = 1: the ARMv8 FP data-processing extension
+            // (VSEL/VMAXNM/VRINT*/VCVT*) or UNDEFINED; see `fp::decode_t1`.
             if hw1 & 0x1000 != 0 {
-                return decode_fp_t1(hw1, hw2);
+                return super::fp::decode_t1(hw1, hw2);
             }
-            // CP10/CP11 (single/double FPU) with T = 0 belong to the VFP
-            // decoder (FPU PoC step F1). Anything it does not recognise
-            // (64-bit transfers, VLDM/VSTM, unimplemented data-proc) falls
-            // back to the generic stub so the pre-F1 behaviour is preserved.
-            if let Some(insn) = decode_vfp(hw1, hw2) {
-                return insn;
-            }
-            return decode_coproc_stub(hw1, hw2);
+            // CP10/CP11 (single/double FPU) with T = 0: the VFP decoder is
+            // total over this space (every word is a VFP variant,
+            // `Undefined`, or — VLSTM/VLLDM only — the residual stub).
+            return decode_vfp(hw1, hw2);
         }
         // Non-FP coprocessors (RP2350: CP0 GPIOC, CP4/5 DCP, CP7 RCP):
         // lossless MCR/MRC/MCRR/MRRC/CDP decode, LDC/STC & reserved rows
@@ -1547,38 +1672,11 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
     DecodedInsn::Undefined { halfword: hw1 }
 }
 
-/// CP10/CP11 encodings with hw1[12] (T) = 1 (0xFC..=0xFF prefix).
-///
-/// Every VFP instruction `decode_vfp` implements is a T = 0 encoding; its
-/// field checks ignore hw1[12], so a T = 1 word must never reach it (it
-/// would alias the T = 0 instruction, e.g. `VMAXNM.F32` as `VDIV.F32`).
-/// In ARMv8-M the T = 1 CP10/CP11 space contains only the ARMv8 FP
-/// data-processing extension — `VSEL`, `VMAXNM`/`VMINNM`,
-/// `VRINT{A,N,P,M}`, `VCVT{A,N,P,M}` — in the data-processing shape
-/// (hw1[11:8] = 1110, hw2[4] = 0). Those are valid FPv5 instructions that
-/// are not implemented yet, so they decode as [`FpStub`]: a no-op that
-/// (unlike [`CoprocStub`]) is still gated on CPACR.CP10, so with the FPU
-/// disabled they fault instead of silently advancing PC. Every other T = 1 CP10/CP11 shape (MCR2/MRC2/MCRR2/MRRC2/
-/// LDC2/STC2 rows) is UNDEFINED (ARMv8-M ARM) and decodes as such.
-///
-/// [`CoprocStub`]: DecodedInsn::CoprocStub
-/// [`FpStub`]: DecodedInsn::FpStub
-fn decode_fp_t1(hw1: u16, hw2: u16) -> DecodedInsn {
-    debug_assert!(hw1 & 0x1000 != 0);
-    if hw1 & 0x0F00 == 0x0E00 && hw2 & 0x0010 == 0 {
-        DecodedInsn::FpStub
-    } else {
-        DecodedInsn::Undefined { halfword: hw1 }
-    }
-}
-
-/// Decode the FPv5-SP single-precision VFP subset implemented in FPU PoC
-/// step F1 (VMOV Rt<->Sn, VLDR/VSTR.32, VADD.F32, VMRS/VMSR FPSCR).
-///
-/// Returns `Some(insn)` only for the recognised encodings; `None` makes the
-/// caller fall back to [`decode_coproc_stub`] (64-bit transfers, VLDM/VSTM,
-/// unimplemented data-processing ops). Double-precision (CP11) variants of a
-/// recognised single shape decode as `Undefined` — FPv5-SP has no D-pipe.
+/// Decode a T = 0 CP10/CP11 word (FPv5-SP-D16). Total over that space:
+/// the F1-F5 single-precision core is decoded here, the load/store space,
+/// the CP11 scalar transfers and the remaining two-register group members
+/// are delegated to `cpu::fp`, and every reserved / double-precision data-
+/// processing shape is `Undefined` (FPv5-SP has no D-pipe).
 ///
 /// Single-precision register numbers use the ARM ARM split-bit layout, so
 /// S16-S31 are reconstructed from the high D/N/M bit + the 4-bit V field
@@ -1602,34 +1700,23 @@ fn vfp_expand_imm32(imm8: u8) -> u32 {
     v
 }
 
-fn decode_vfp(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
+fn decode_vfp(hw1: u16, hw2: u16) -> DecodedInsn {
+    decode_vfp_core(hw1, hw2).unwrap_or(DecodedInsn::Undefined { halfword: hw1 })
+}
+
+/// The F1-F5 core of [`decode_vfp`]; `None` = UNDEFINED.
+fn decode_vfp_core(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
     // T = 0 (0xEx prefix) only: the field checks below ignore hw1[12], so
     // the caller routes T = 1 CP10/CP11 words to `decode_fp_t1` instead.
     debug_assert!(hw1 & 0x1000 == 0);
     let coproc = (hw2 >> 8) & 0xF;
     let double = coproc == 0b1011;
 
-    // --- VLDR/VSTR.32 (LDC/STC-to-CP10 single-register offset form) ---
-    // hw1: 1110 110P UDWL Rn — require P=1 (hw1[8]) and W=0 (hw1[5]) so the
-    // offset form is matched while VLDM/VSTM (W=1) and the 64-bit transfer
-    // (P=0) fall through to the stub.
-    if (hw1 & 0x0E00) == 0x0C00 && (hw1 & 0x0100) != 0 && (hw1 & 0x0020) == 0 {
-        if double {
-            return Some(DecodedInsn::Undefined { halfword: hw1 });
-        }
-        let l = (hw1 >> 4) & 1;
-        let u = (hw1 >> 7) & 1;
-        let d = ((hw1 >> 6) & 1) as u8;
-        let vd = ((hw2 >> 12) & 0xF) as u8;
-        let sd = (vd << 1) | d;
-        let rn = (hw1 & 0xF) as u8;
-        let imm8 = (hw2 & 0xFF) as i32;
-        let imm = if u == 1 { imm8 * 4 } else { -(imm8 * 4) };
-        return Some(if l == 1 {
-            DecodedInsn::Vldr { sd, rn, imm }
-        } else {
-            DecodedInsn::Vstr { sd, rn, imm }
-        });
+    // --- Extension register load/store (hw1 = 1110 110P UDWL Rn) ---
+    // VLDR/VSTR (.32/.64), VLDM/VSTM/VPUSH/VPOP/FLDMX/FSTMX, 64-bit VMOV,
+    // VLSTM/VLLDM: see `fp::decode_ldst`.
+    if (hw1 & 0x0E00) == 0x0C00 {
+        return Some(super::fp::decode_ldst(hw1, hw2));
     }
 
     // --- Single-register transfer / data-processing (top byte 0xEE) ---
@@ -1637,15 +1724,16 @@ fn decode_vfp(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
     if (hw1 & 0x0F00) == 0x0E00 {
         let is_transfer = (hw2 & 0x0010) != 0; // hw2[4]
         if is_transfer {
+            // CP11 (C = 1): only VMOV.32 Dd[x] <-> Rt exists (fp.rs).
+            if double {
+                return Some(super::fp::decode_scalar_transfer(hw1, hw2));
+            }
             let bits_23_21 = (hw1 >> 5) & 0x7;
             let l = (hw1 >> 4) & 1;
             let rt = ((hw2 >> 12) & 0xF) as u8;
 
             // VMOV Sn <-> Rt: opc1 (bits[23:21]) == 000.
             if bits_23_21 == 0b000 {
-                if double {
-                    return Some(DecodedInsn::Undefined { halfword: hw1 });
-                }
                 let vn = (hw1 & 0xF) as u8;
                 let n = ((hw2 >> 7) & 1) as u8;
                 let sn = (vn << 1) | n;
@@ -1657,14 +1745,9 @@ fn decode_vfp(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
             }
 
             // VMRS (L=1) / VMSR (L=0) FPSCR: bits[23:21]==111, reg(hw1[3:0])==0001.
-            // VMRS/VMSR are defined only for coproc==1010 (single); the caller
-            // routes both CP10 and CP11 here, so a CP11 (double) encoding of
-            // this shape is UNDEFINED — reject it, mirroring the VMOV/VADD
-            // double→Undefined rule rather than decoding it as VMRS/VMSR.
+            // VMRS/VMSR are defined only for coproc==1010 (single); CP11
+            // transfers were routed to the scalar decoder above.
             if bits_23_21 == 0b111 && (hw1 & 0xF) == 0b0001 {
-                if double {
-                    return Some(DecodedInsn::Undefined { halfword: hw1 });
-                }
                 return Some(if l == 1 {
                     DecodedInsn::Vmrs { rt }
                 } else {
@@ -1672,7 +1755,9 @@ fn decode_vfp(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
                 });
             }
 
-            // Other system-register transfers (FPSID/FPEXC/...) stay stub.
+            // ARMv8-M VMRS/VMSR only name FPSCR (FPSID/FPEXC do not exist;
+            // MVFR0-2 are memory-mapped in the SCS), and the other opc1
+            // values are unallocated: UNDEFINED.
             return None;
         }
 
@@ -1919,24 +2004,19 @@ fn decode_vfp(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
                         signed: opc2 == 0b1101,
                     });
                 }
-                // op == 0 → VCVTR (single, FPSCR-rounded): a valid but
-                // unimplemented form, fall through to the stub.
+                // op == 0 → VCVTR (single, FPSCR-rounded): fp.rs below.
             }
-            // Other two-register ops not yet decoded — fall through.
+            // VCVTR, VCVTB/VCVTT, VRINTR/Z/X, fixed-point VCVT and the
+            // reserved members of the group.
+            return Some(super::fp::decode_other_2reg(hw1, hw2));
         }
 
-        // Remaining VFP data-processing ops (VCVTR, the half-precision /
-        // fixed-point / F64↔F32 VCVT forms, the rest of the two-register
-        // "other" group) are not yet implemented and fall through to the
-        // generic CoprocStub (returning None here). NOTE: such a not-yet-
-        // implemented op currently *silently no-ops* (MRC-form reads write 0)
-        // AND bypasses the CPACR enforcement that the recognised ops get —
-        // enforcement lives on the decoded Vfp* execute arms, not the stub.
-        // This also keeps the 64-bit VMOV / VLDM-VSTM forms stubbed (see the
-        // decode tests).
+        // Only {23,21,20} = 100 with op6 = 1 is left: UNDEFINED.
         return None;
     }
 
+    // hw1[11:8] = 1111 (0xEF prefix): Advanced SIMD space, absent on
+    // ARMv8-M FP → UNDEFINED.
     None
 }
 
@@ -3969,31 +4049,36 @@ mod tests {
     }
 
     #[test]
-    fn coproc_mrrc_decodes_both_rt_and_rt2() {
-        // MRRC p11, #1, r2, r4, c5  (L=1, Rt2=hw1[3:0]=4, Rt=hw2[15:12]=2)
+    fn coproc_cp11_mrrc_shape_is_vmov_to_two_core_registers() {
+        // MRRC p11, #1, r2, r4, c5 (L=1, Rt2=hw1[3:0]=4, Rt=hw2[15:12]=2)
+        // is the 64-bit transfer VMOV r2, r4, d5.
         // hw1: 1110_1100_0101_0100 = 0xEC54
         // hw2: 0010_1011_0001_0101 = 0x2B15
         let insn = decode_t32(0xEC54, 0x2B15);
         assert_eq!(
             insn,
-            DecodedInsn::CoprocStub {
-                rt: Some(2),
-                rt2: Some(4),
+            DecodedInsn::Vmov2 {
+                to_arm: true,
+                rt: 2,
+                rt2: 4,
+                sm: 10,
             }
         );
     }
 
     #[test]
-    fn coproc_mcrr_decodes_as_side_effect() {
-        // MCRR p11, #1, r2, r4, c5 (L=0)
+    fn coproc_cp11_mcrr_shape_is_vmov_from_two_core_registers() {
+        // MCRR p11, #1, r2, r4, c5 (L=0) = VMOV d5, r2, r4.
         // hw1: 1110_1100_0100_0100 = 0xEC44
         // hw2: 0010_1011_0001_0101 = 0x2B15
         let insn = decode_t32(0xEC44, 0x2B15);
         assert_eq!(
             insn,
-            DecodedInsn::CoprocStub {
-                rt: None,
-                rt2: None,
+            DecodedInsn::Vmov2 {
+                to_arm: false,
+                rt: 2,
+                rt2: 4,
+                sm: 10,
             }
         );
     }
@@ -4032,17 +4117,19 @@ mod tests {
     }
 
     #[test]
-    fn coproc_64bit_vmov_from_fpu_still_stubbed() {
-        // VMOV Rt,Rt2,Dm → MRRC-shape with coproc=11 (64-bit transfer, P=0).
-        // The VFP decoder must NOT claim this — it stays a CoprocStub so the
-        // pre-F1 register-writeback behaviour is preserved.
-        // hw1=`1110_1100_0101_0010`=0xEC52 (Rt2=2), hw2=`0001_1011_0001_0011`=0x1B13 (Rt=1, Dm)
+    fn coproc_64bit_vmov_from_fpu_decodes() {
+        // VMOV r1, r2, d3 → MRRC-shape with coproc=11 (64-bit transfer, P=0).
+        // Before the FPv5 completeness work this was a silent CoprocStub
+        // that zeroed r1/r2.
+        // hw1=`1110_1100_0101_0010`=0xEC52 (Rt2=2), hw2=`0001_1011_0001_0011`=0x1B13 (Rt=1, D3)
         let insn = decode_t32(0xEC52, 0x1B13);
         assert_eq!(
             insn,
-            DecodedInsn::CoprocStub {
-                rt: Some(1),
-                rt2: Some(2),
+            DecodedInsn::Vmov2 {
+                to_arm: true,
+                rt: 1,
+                rt2: 2,
+                sm: 6,
             }
         );
     }
@@ -4231,30 +4318,37 @@ mod tests {
 
     // ----- CP10/CP11 with hw1[12] (T) = 1 (0xFx prefix) --------------------
     //
-    // The FPv5 instructions the VFP decoder implements are all T = 0
-    // (0xEx prefix). With T = 1 the CP10/CP11 space holds only the ARMv8
-    // FP data-processing extension (VSEL, VMAXNM/VMINNM, VRINT{A,N,P,M},
-    // VCVT{A,N,P,M}); every other T = 1 shape (the MCR2/MRC2/MCRR2/MRRC2/
-    // LDC2/STC2 rows) is UNDEFINED. Vectors from
-    // `arm-none-eabi-as -mcpu=cortex-m33 -mfpu=fpv5-sp-d16`.
+    // The F1-F5 VFP instructions are all T = 0 (0xEx prefix). With T = 1
+    // the CP10/CP11 space holds only the ARMv8 FP data-processing extension
+    // (VSEL, VMAXNM/VMINNM, VRINT{A,N,P,M}, VCVT{A,N,P,M}, decoded by
+    // `fp::decode_t1`); every other T = 1 shape (the MCR2/MRC2/MCRR2/
+    // MRRC2/LDC2/STC2 rows) is UNDEFINED. Vectors from
+    // `arm-none-eabi-as -mcpu=cortex-m33 -mfpu=fpv5-sp-d16`; the full
+    // per-field decode is pinned in `tests/vfp_fpv5.rs`.
 
     #[test]
-    fn fp_t1_data_processing_is_stubbed_not_misdecoded() {
-        for (hw1, hw2, t0_alias) in [
-            (0xFE30, 0x0A81, InsnKind::VaddF32),      // vselgt.f32 s0, s1, s2
-            (0xFE42, 0x1A22, InsnKind::VmlaF32),      // vseleq.f32 s3, s4, s5
-            (0xFE80, 0x0A81, InsnKind::VdivF32),      // vmaxnm.f32 s0, s1, s2
-            (0xFE80, 0x0AC1, InsnKind::CoprocStub),   // vminnm.f32 s0, s1, s2
-            (0xFEB8, 0x0A60, InsnKind::VcvtIntToF32), // vrinta.f32 s0, s1
-            (0xFEBB, 0x0A60, InsnKind::CoprocStub),   // vrintm.f32 s0, s1
-            (0xFEBC, 0x0AE0, InsnKind::VcvtF32ToInt), // vcvta.s32.f32 s0, s1
-            (0xFEBF, 0x0A60, InsnKind::CoprocStub),   // vcvtm.u32.f32 s0, s1
+    fn fp_t1_data_processing_is_not_misdecoded_as_its_t0_twin() {
+        for (hw1, hw2, kind, t0_alias) in [
+            (0xFE30, 0x0A81, InsnKind::VselF32, InsnKind::VaddF32), // vselgt.f32 s0, s1, s2
+            (0xFE42, 0x1A22, InsnKind::VselF32, InsnKind::VmlaF32), // vseleq.f32 s3, s4, s5
+            (0xFE80, 0x0A81, InsnKind::VmaxnmF32, InsnKind::VdivF32), // vmaxnm.f32 s0, s1, s2
+            (0xFE80, 0x0AC1, InsnKind::VminnmF32, InsnKind::Undefined), // vminnm.f32 s0, s1, s2
+            (0xFEB8, 0x0A60, InsnKind::VrintF32, InsnKind::VcvtIntToF32), // vrinta.f32 s0, s1
+            (0xFEBB, 0x0A60, InsnKind::VrintF32, InsnKind::VcvtFixed), // vrintm.f32 s0, s1
+            (
+                0xFEBC,
+                0x0AE0,
+                InsnKind::VcvtF32ToIntRm,
+                InsnKind::VcvtF32ToInt,
+            ), // vcvta.s32.f32 s0, s1
+            (
+                0xFEBF,
+                0x0A60,
+                InsnKind::VcvtF32ToIntRm,
+                InsnKind::VcvtFixed,
+            ), // vcvtm.u32.f32 s0, s1
         ] {
-            assert_eq!(
-                decode_t32(hw1, hw2),
-                DecodedInsn::FpStub,
-                "{hw1:04X} {hw2:04X}"
-            );
+            assert_eq!(decode_t32(hw1, hw2).kind(), kind, "{hw1:04X} {hw2:04X}");
             // The T = 0 twin is a different (implemented) instruction —
             // what the word used to be misdecoded as.
             assert_eq!(
@@ -4284,23 +4378,34 @@ mod tests {
     }
 
     #[test]
-    fn fp_t1_space_never_decodes_as_vfp() {
+    fn fp_t1_space_never_decodes_as_t0_vfp() {
         // Every T = 1 coprocessor-space prefix × CP10/CP11 × all low-byte
-        // and Rt/Vd-nibble extremes: only the data-processing shape
-        // (0xFE, hw2[4] = 0) is a stub, everything else is Undefined.
+        // and Rt/Vd-nibble extremes: only the single-precision data-
+        // processing shape (0xFE, CP10, hw2[4] = 0) decodes, and only to
+        // the T = 1 instructions; everything else is Undefined.
         for hw1 in (0xFC00u16..=0xFFFF).filter(|hw1| hw1 & 0xEC00 == 0xEC00) {
             for cp in [0x0A00u16, 0x0B00] {
                 for hi in [0x0000u16, 0x7000, 0xF000] {
                     for lo in 0u16..=0xFF {
                         let hw2 = hi | cp | lo;
-                        let insn = decode_t32(hw1, hw2);
-                        let dp_shape = hw1 & 0x0F00 == 0x0E00 && hw2 & 0x0010 == 0;
-                        let expected = if dp_shape {
-                            DecodedInsn::FpStub
+                        let kind = decode_t32(hw1, hw2).kind();
+                        let dp_shape = hw1 & 0x0F00 == 0x0E00 && hw2 & 0x0010 == 0 && cp == 0x0A00;
+                        if dp_shape {
+                            assert!(
+                                matches!(
+                                    kind,
+                                    InsnKind::VselF32
+                                        | InsnKind::VmaxnmF32
+                                        | InsnKind::VminnmF32
+                                        | InsnKind::VrintF32
+                                        | InsnKind::VcvtF32ToIntRm
+                                        | InsnKind::Undefined
+                                ),
+                                "{hw1:04X} {hw2:04X} decoded as {kind:?}"
+                            );
                         } else {
-                            DecodedInsn::Undefined { halfword: hw1 }
-                        };
-                        assert_eq!(insn, expected, "{hw1:04X} {hw2:04X}");
+                            assert_eq!(kind, InsnKind::Undefined, "{hw1:04X} {hw2:04X}");
+                        }
                     }
                 }
             }
@@ -4810,10 +4915,15 @@ mod tests {
             decode_t32(0xEE30, 0x0B00),
             DecodedInsn::Undefined { halfword: 0xEE30 }
         );
-        // VLDR.64 (coproc=1011) likewise.
+        // VLDR.64 (coproc=1011) is a plain two-word load on the D16 bank
+        // (no double arithmetic involved), so it does decode.
         assert_eq!(
             decode_t32(0xED93, 0x1B05),
-            DecodedInsn::Undefined { halfword: 0xED93 }
+            DecodedInsn::Vldr64 {
+                dd: 1,
+                rn: 3,
+                imm: 20,
+            }
         );
         // VMRS-shaped encoding with coproc=1011 (double) is UNDEFINED — only
         // coproc=1010 is the real VMRS. hw1=0xEEF1 (L=1, reg=0001),
@@ -4939,11 +5049,11 @@ mod tests {
             decode_t32(0xEEB1, 0x0AC0),
             DecodedInsn::VcmpF32 { .. }
         ));
-        // opc2=0111 (VCVT.F64.F32) is still unimplemented and must stay a stub.
+        // opc2=0111 op=1 (VCVT.F64.F32) needs double precision: UNDEFINED.
         assert_eq!(
             decode_t32(0xEEB7, 0x0AC0).kind(),
-            InsnKind::CoprocStub,
-            "opc2=0111 (VCVTB/F64.F32) stays stubbed"
+            InsnKind::Undefined,
+            "opc2=0111 (VCVT.F64.F32) is UNDEFINED on FPv5-SP"
         );
     }
 
@@ -5027,11 +5137,19 @@ mod tests {
     #[test]
     fn vfp_vcvtr_to_integer_is_not_vcvt() {
         // VCVTR.S32.F32 S0,S0 (FPSCR-rounded, op=0): EEBD 0A40. This is a
-        // *distinct* instruction from VCVT (RTZ, op=1) and is not implemented,
-        // so it must NOT decode as VcvtF32ToInt — it stays a CoprocStub.
+        // *distinct* instruction from VCVT (RTZ, op=1), so it must NOT decode
+        // as VcvtF32ToInt — it is VcvtF32ToIntRm with FPSCR rounding.
         let insn = decode_t32(0xEEBD, 0x0A40);
         assert!(!matches!(insn, DecodedInsn::VcvtF32ToInt { .. }));
-        assert_eq!(insn.kind(), InsnKind::CoprocStub);
+        assert_eq!(
+            insn,
+            DecodedInsn::VcvtF32ToIntRm {
+                sd: 0,
+                sm: 0,
+                signed: true,
+                rmode: FpRounding::Fpscr,
+            }
+        );
         // Same for the unsigned VCVTR (op=0, opc2=1100): EEBC 0A40.
         assert!(!matches!(
             decode_t32(0xEEBC, 0x0A40),

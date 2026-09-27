@@ -251,8 +251,8 @@ fn fpu_privilege_follows_cp10_not_cp11() {
     assert_nocp(&sys);
 }
 
-// Valid-but-unimplemented T = 1 ARMv8 FP data-processing ops decode as
-// `FpStub`: still an FP instruction, so the CPACR.CP10 gate applies.
+// The T = 1 ARMv8 FP data-processing ops (here VMINNM) are FP
+// instructions, so the CPACR.CP10 gate applies to them too.
 // Encoding from arm-none-eabi-as -mcpu=cortex-m33 -mfpu=fpv5-sp-d16.
 const VMINNM_S0_S1_S2: [u16; 2] = [0xFE80, 0x0AC1];
 
@@ -265,7 +265,7 @@ fn t1_fp_data_processing_faults_with_fpu_disabled() {
 }
 
 #[test]
-fn t1_fp_data_processing_is_a_no_op_with_fpu_enabled() {
+fn t1_fp_data_processing_runs_with_fpu_enabled() {
     let p = program(&[
         &R0_EQ_CPACR,
         &MOV_R1_CP10_FULL,

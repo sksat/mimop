@@ -62,7 +62,6 @@ fn is_vfp_insn(insn: &DecodedInsn) -> bool {
     matches!(
         insn,
         DecodedInsn::VmovSingleReg { .. }
-            | DecodedInsn::FpStub
             | DecodedInsn::Vldr { .. }
             | DecodedInsn::Vstr { .. }
             | DecodedInsn::VaddF32 { .. }
@@ -88,6 +87,25 @@ fn is_vfp_insn(insn: &DecodedInsn) -> bool {
             | DecodedInsn::VfmsF32 { .. }
             | DecodedInsn::VfnmaF32 { .. }
             | DecodedInsn::VfnmsF32 { .. }
+    ) || is_fp_ext_insn(insn)
+}
+
+/// The FPv5-SP-D16 completeness instructions executed by `cpu::fp`.
+fn is_fp_ext_insn(insn: &DecodedInsn) -> bool {
+    matches!(
+        insn,
+        DecodedInsn::Vldr64 { .. }
+            | DecodedInsn::Vstr64 { .. }
+            | DecodedInsn::Vldm { .. }
+            | DecodedInsn::Vstm { .. }
+            | DecodedInsn::Vmov2 { .. }
+            | DecodedInsn::VcvtFixed { .. }
+            | DecodedInsn::VcvtF32ToIntRm { .. }
+            | DecodedInsn::VrintF32 { .. }
+            | DecodedInsn::VcvtHalf { .. }
+            | DecodedInsn::VselF32 { .. }
+            | DecodedInsn::VmaxnmF32 { .. }
+            | DecodedInsn::VminnmF32 { .. }
     )
 }
 
@@ -127,7 +145,7 @@ fn read_reg_or_pc(state: &CpuState, reg: u8) -> u32 {
 }
 
 /// Evaluate an ARM condition code (4 bits) against the APSR flags.
-fn eval_condition(cond: u8, apsr: &Apsr) -> bool {
+pub(super) fn eval_condition(cond: u8, apsr: &Apsr) -> bool {
     match cond {
         0b0000 => apsr.z,                        // EQ
         0b0001 => !apsr.z,                       // NE
@@ -1647,9 +1665,20 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         | DecodedInsn::Mrrc { .. }
         | DecodedInsn::Cdp { .. } => coproc::execute(state, bus, ctx, ports, insn),
 
-        // Unimplemented T = 1 FP data-processing op: CPACR already checked
-        // above (is_vfp_insn); no architectural effect is modelled yet.
-        DecodedInsn::FpStub => Ok(true),
+        // FPv5-SP-D16 completeness instructions (CPACR already checked
+        // above via is_vfp_insn).
+        DecodedInsn::Vldr64 { .. }
+        | DecodedInsn::Vstr64 { .. }
+        | DecodedInsn::Vldm { .. }
+        | DecodedInsn::Vstm { .. }
+        | DecodedInsn::Vmov2 { .. }
+        | DecodedInsn::VcvtFixed { .. }
+        | DecodedInsn::VcvtF32ToIntRm { .. }
+        | DecodedInsn::VrintF32 { .. }
+        | DecodedInsn::VcvtHalf { .. }
+        | DecodedInsn::VselF32 { .. }
+        | DecodedInsn::VmaxnmF32 { .. }
+        | DecodedInsn::VminnmF32 { .. } => super::fp::execute(state, bus, ctx, insn),
 
         DecodedInsn::CoprocStub { rt, rt2 } => {
             // RP2350 coprocessor stub: silent no-op. Any ARM destination
@@ -1730,7 +1759,7 @@ fn read16_any<Ctx, B: BusAccessor<Ctx>>(
     }
 }
 
-fn read32_any<Ctx, B: BusAccessor<Ctx>>(
+pub(super) fn read32_any<Ctx, B: BusAccessor<Ctx>>(
     bus: &mut B,
     ctx: &Ctx,
     addr: u32,
@@ -1760,7 +1789,7 @@ fn write16_any<Ctx, B: BusAccessor<Ctx>>(
     }
 }
 
-fn write32_any<Ctx, B: BusAccessor<Ctx>>(
+pub(super) fn write32_any<Ctx, B: BusAccessor<Ctx>>(
     bus: &mut B,
     ctx: &Ctx,
     addr: u32,
