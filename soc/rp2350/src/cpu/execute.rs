@@ -55,6 +55,7 @@ fn is_vfp_insn(insn: &DecodedInsn) -> bool {
     matches!(
         insn,
         DecodedInsn::VmovSingleReg { .. }
+            | DecodedInsn::FpStub
             | DecodedInsn::Vldr { .. }
             | DecodedInsn::Vstr { .. }
             | DecodedInsn::VaddF32 { .. }
@@ -1625,6 +1626,10 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         | DecodedInsn::Mcrr { .. }
         | DecodedInsn::Mrrc { .. }
         | DecodedInsn::Cdp { .. } => coproc::execute(state, bus, ctx, insn),
+
+        // Unimplemented T = 1 FP data-processing op: CPACR already checked
+        // above (is_vfp_insn); no architectural effect is modelled yet.
+        DecodedInsn::FpStub => Ok(true),
 
         DecodedInsn::CoprocStub { rt, rt2 } => {
             // RP2350 coprocessor stub: silent no-op. Any ARM destination

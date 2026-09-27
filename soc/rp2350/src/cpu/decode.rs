@@ -653,6 +653,15 @@ pub enum DecodedInsn {
         rt2: Option<u8>,
     },
 
+    /// A valid but unimplemented ARMv8 FP data-processing instruction in
+    /// the T = 1 CP10/CP11 space (`VSEL`, `VMAXNM`/`VMINNM`,
+    /// `VRINT{A,N,P,M}`, `VCVT{A,N,P,M}`). Executes as a no-op like
+    /// [`DecodedInsn::CoprocStub`], but unlike it this *is* an FP
+    /// instruction, so it goes through the CPACR.CP10 gate and faults
+    /// with `NoCoprocessor` while the FPU is disabled. Classified as
+    /// [`InsnKind::CoprocStub`] so coverage accounting is unchanged.
+    FpStub,
+
     // --- Coprocessor register transfer / data processing (non-FP CPs) ---
     //
     // Lossless decode of the ARMv8-M coprocessor instructions routed to
@@ -1187,7 +1196,7 @@ impl DecodedInsn {
             DecodedInsn::LoadStoreReg { .. } => InsnKind::LoadStoreReg,
             DecodedInsn::LoadStoreLiteral { .. } => InsnKind::LoadStoreLiteral,
             DecodedInsn::PreloadHint => InsnKind::PreloadHint,
-            DecodedInsn::CoprocStub { .. } => InsnKind::CoprocStub,
+            DecodedInsn::CoprocStub { .. } | DecodedInsn::FpStub => InsnKind::CoprocStub,
             DecodedInsn::Mcr { .. } => InsnKind::Mcr,
             DecodedInsn::Mrc { .. } => InsnKind::Mrc,
             DecodedInsn::Mcrr { .. } => InsnKind::Mcrr,
@@ -1317,6 +1326,7 @@ impl DecodedInsn {
             | DecodedInsn::LoadStoreLiteral { .. }
             | DecodedInsn::PreloadHint
             | DecodedInsn::CoprocStub { .. }
+            | DecodedInsn::FpStub
             | DecodedInsn::Mcr { .. }
             | DecodedInsn::Mrc { .. }
             | DecodedInsn::Mcrr { .. }
@@ -1546,19 +1556,17 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
 /// data-processing extension — `VSEL`, `VMAXNM`/`VMINNM`,
 /// `VRINT{A,N,P,M}`, `VCVT{A,N,P,M}` — in the data-processing shape
 /// (hw1[11:8] = 1110, hw2[4] = 0). Those are valid FPv5 instructions that
-/// are not implemented yet, so they take the same silent [`CoprocStub`]
-/// path as the other unrecognised T = 0 FP forms (no core register is
-/// written). Every other T = 1 CP10/CP11 shape (MCR2/MRC2/MCRR2/MRRC2/
+/// are not implemented yet, so they decode as [`FpStub`]: a no-op that
+/// (unlike [`CoprocStub`]) is still gated on CPACR.CP10, so with the FPU
+/// disabled they fault instead of silently advancing PC. Every other T = 1 CP10/CP11 shape (MCR2/MRC2/MCRR2/MRRC2/
 /// LDC2/STC2 rows) is UNDEFINED (ARMv8-M ARM) and decodes as such.
 ///
 /// [`CoprocStub`]: DecodedInsn::CoprocStub
+/// [`FpStub`]: DecodedInsn::FpStub
 fn decode_fp_t1(hw1: u16, hw2: u16) -> DecodedInsn {
     debug_assert!(hw1 & 0x1000 != 0);
     if hw1 & 0x0F00 == 0x0E00 && hw2 & 0x0010 == 0 {
-        DecodedInsn::CoprocStub {
-            rt: None,
-            rt2: None,
-        }
+        DecodedInsn::FpStub
     } else {
         DecodedInsn::Undefined { halfword: hw1 }
     }
@@ -4244,10 +4252,7 @@ mod tests {
         ] {
             assert_eq!(
                 decode_t32(hw1, hw2),
-                DecodedInsn::CoprocStub {
-                    rt: None,
-                    rt2: None,
-                },
+                DecodedInsn::FpStub,
                 "{hw1:04X} {hw2:04X}"
             );
             // The T = 0 twin is a different (implemented) instruction —
@@ -4291,10 +4296,7 @@ mod tests {
                         let insn = decode_t32(hw1, hw2);
                         let dp_shape = hw1 & 0x0F00 == 0x0E00 && hw2 & 0x0010 == 0;
                         let expected = if dp_shape {
-                            DecodedInsn::CoprocStub {
-                                rt: None,
-                                rt2: None,
-                            }
+                            DecodedInsn::FpStub
                         } else {
                             DecodedInsn::Undefined { halfword: hw1 }
                         };

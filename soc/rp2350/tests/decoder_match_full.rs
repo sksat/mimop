@@ -487,7 +487,8 @@ fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
         //   VLDM/VSTM, VCVTR, other system registers), and the T = 1
         //   CP10/CP11 data-processing shape (VSEL/VMAXNM/VMINNM/VRINT/
         //   VCVT{A,N,P,M}: 256 hw1 prefixes × 2 coprocessors × 2,048 =
-        //   1,048,576).
+        //   1,048,576), which decodes as `FpStub` so it is CPACR.CP10
+        //   gated but is counted in this same slice.
         // * The FPv5-SP instructions the FPU PoC decodes (F1-F4 + the
         //   2/3-register groups), T = 0 (0xEx prefix) only. This slice was
         //   missing from the allowlist since the FPU PoC landed; Step 0
@@ -502,7 +503,7 @@ fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
         | DecodedInsn::Cdp { .. } => {
             Some("coproc: MCR/MRC/MCRR/MRRC/CDP{2} lossless decode, spec pending (Phase R-4)")
         }
-        DecodedInsn::CoprocStub { .. } => Some(
+        DecodedInsn::CoprocStub { .. } | DecodedInsn::FpStub => Some(
             "coproc: residual stub — LDC/STC, reserved op1 rows, unrecognised FP forms (Phase R-4)",
         ),
         DecodedInsn::VmovSingleReg { .. }
