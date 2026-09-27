@@ -7,12 +7,20 @@
 //!   SysTick clock edge; from 0 it reloads `SYST_RVR` on the next edge.
 //!   The 1 → 0 transition sets `COUNTFLAG` and, with `TICKINT`, pends the
 //!   SysTick exception. A reload value of 0 therefore never fires.
-//! - `COUNTFLAG` clears when `SYST_CSR` is read (software read — bus
-//!   `probe` / debugger peeks do not clear it) and when `SYST_CVR` is
-//!   written. Any write to `SYST_CVR` clears the counter to 0.
+//! - `COUNTFLAG` clears when `SYST_CSR` is read by software and when
+//!   `SYST_CVR` is written. Any write to `SYST_CVR` clears the counter to 0.
+//!   Debugger / probe peeks ([`SysTick::peek`], `Scs::read`) are
+//!   side-effect free and do not clear it. This follows the ARMv8-M ARM
+//!   (a debugger read does not change COUNTFLAG) and keeps observation
+//!   from perturbing the run; the RP2350 register table (Table 189) says
+//!   "Clears on read by application or debugger" — a deliberate deviation
+//!   until HIL shows otherwise. Peeks also show the state as of the last
+//!   lazy advance, so SYST_CVR / COUNTFLAG may be stale by up to a period.
 //! - `SYST_CALIB` reads as `0x0000_0000` per the register table (Table 192:
 //!   NOREF = 0, SKEW = 0, TENMS = 0). The datasheet prose (§8.5.1) mentions
-//!   a hardwired 100,000 — the table's reset value is used (HIL-unverified).
+//!   a hardwired 100,000 — the table's reset value is used (HIL-unverified;
+//!   switch [`SYST_CALIB_VALUE`] if silicon reads TENMS = 100,000 — CMSIS
+//!   code scaling from TENMS gets a reload of 0 here, which never fires).
 //!
 //! Clock sources, in the virtual-time model (1 [`essiun_core::time::Tick`]
 //! = one `clk_sys` cycle):

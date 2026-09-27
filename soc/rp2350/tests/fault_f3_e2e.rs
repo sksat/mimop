@@ -131,16 +131,76 @@ fn asm_firmware_two_task_context_switch() {
     let sym = symbols(&elf);
     let pendsv = sym["pendsv_handler"];
 
+    let systick = sym["systick_handler"];
+    let svc = sym["svc_handler"];
+
     let mut sys = Rp2350System::new();
     sys.load_elf(&elf).expect("ELF load");
     let mut switch_ticks = Vec::new();
+    // TCB[0] (outgoing task) at each PendSV entry.
+    let mut outgoing = Vec::new();
+    let mut systick_ticks = Vec::new();
+    // Scheduled SysTick 1 -> 0 ticks (distinct `next_fire` values).
+    let mut fires: Vec<u64> = Vec::new();
     for _ in 0..20_000 {
+        let nf = sys.scs0.systick.next_fire();
+        if nf != u64::MAX && fires.last() != Some(&nf) {
+            fires.push(nf);
+        }
         let before = arm(&sys).reg.pc;
         assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
-        if before != pendsv && arm(&sys).reg.pc == pendsv {
+        let pc = arm(&sys).reg.pc;
+        let stack = sys.scs0.active_stack().to_vec();
+        // PendSV is only ever the outermost active exception: it never
+        // preempts SysTick (0x80) or SVCall (0x00), though SysTick may
+        // preempt it.
+        assert!(
+            stack.iter().skip(1).all(|&e| e != 14),
+            "PendSV nested inside {stack:?}"
+        );
+        assert!(stack.len() <= 2, "{stack:?}");
+        if before != pendsv && pc == pendsv {
+            // Lowest priority: PendSV runs only once SysTick / SVCall
+            // returned (tail-chained or from Thread), never nested.
+            assert_eq!(stack, vec![14], "PendSV entered nested");
             switch_ticks.push(sys.current_tick().0);
+            outgoing.push(mem(&sys, TCB));
+        }
+        if before != systick && pc == systick {
+            assert!(
+                stack == vec![15] || stack == vec![14, 15],
+                "SysTick preempts Thread or PendSV only: {stack:?}"
+            );
+            systick_ticks.push(sys.current_tick().0);
+        }
+        if before != svc && pc == svc {
+            assert_eq!(stack, vec![11], "SVC from Thread mode only");
         }
     }
+    // Switches strictly alternate A -> B -> A ...
+    assert_eq!(
+        outgoing,
+        (0..outgoing.len() as u32)
+            .map(|i| i % 2)
+            .collect::<Vec<_>>(),
+        "switch sequence"
+    );
+    // SysTick fires on the RVR + 1 = 500-tick grid of the enable, and
+    // each fire is taken a few ticks later at most (exception entry, or
+    // waiting for a higher-priority SVCall to return).
+    assert!(systick_ticks.len() >= 2, "{systick_ticks:?}");
+    assert!(
+        fires.windows(2).all(|w| w[1] - w[0] == 500),
+        "SysTick fire ticks {fires:?}"
+    );
+    for (k, &t) in systick_ticks.iter().enumerate() {
+        let fire = fires[k];
+        assert!(
+            (fire..fire + 20).contains(&t),
+            "SysTick entry {k} at {t}, fire at {fire}"
+        );
+    }
+    assert_eq!(systick_ticks.len() as u32, mem(&sys, TCB + 20));
     assert_eq!(mem(&sys, CORRUPT), 0, "a task saw a corrupted r6");
     let switches = mem(&sys, TCB + 12);
     let yields = mem(&sys, TCB + 16);
@@ -169,7 +229,5 @@ fn asm_firmware_two_task_context_switch() {
     );
     assert_eq!(sys.scs0.vectactive(), 0);
     assert!(!sys.scs0.pendsv_set());
-    // PendSV (0xF0) never preempted SysTick (0x80) / SVCall (0x00): it
-    // only runs once they returned, so no nesting ever showed on the stack.
     assert!(sys.scs0.active_stack().is_empty());
 }

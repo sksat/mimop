@@ -414,6 +414,35 @@ fn rcp_fault_pends_nmi_on_both_cores_and_a_retry_stalls() {
     assert!(sys.lockup().is_none(), "a stall is not a lockup");
 }
 
+/// An RCP fault while core 1 is still parked pends its NMI; the NMI is
+/// latched until reset, so launching core 1 afterwards takes it.
+#[test]
+fn rcp_fault_nmi_survives_a_later_core1_launch() {
+    let init = crt0_rcp_init();
+    let fault_pc = CODE_BASE + 2 * init.len() as u32;
+    let mut sys = boot(&program(&[&init, &MCR_COUNT_CHECK_0X42, &B_DOT]));
+    sys.bus
+        .sram_mut()
+        .load(VTOR0 + 8, &(NMI0 | 1).to_le_bytes());
+    sys.bus
+        .sram_mut()
+        .load(VTOR1 + 8, &(NMI1 | 1).to_le_bytes());
+    load(&mut sys, NMI0, &B_DOT);
+    load(&mut sys, NMI1, &B_DOT);
+    sys.scs0.write(0xD08, VTOR0);
+    run_to(&mut sys, fault_pc);
+    assert!(sys.step_one(), "{:?}", sys.halt_reason());
+    assert_eq!(sys.scs0.vectactive(), 2);
+    assert!(!sys.core1_is_running());
+    assert!(sys.scs1.nmi_pending(), "pended on the parked core");
+    load(&mut sys, CORE1_BASE, &B_DOT);
+    sys.launch_core1(CORE1_BASE | 1, STACK_TOP - 0x1000, VTOR1);
+    assert!(sys.scs1.nmi_pending(), "launch is not a warm reset");
+    assert!(sys.step_one(), "{:?}", sys.halt_reason());
+    assert_eq!(sys.scs1.vectactive(), 2);
+    assert_eq!(core1(&mut sys).reg.pc, NMI1);
+}
+
 #[test]
 fn bootrom_style_rcp_panic_nmi_handler_stalls() {
     let (mut sys, _) = boot_nmi(&CDP_PANIC, &CDP_PANIC);

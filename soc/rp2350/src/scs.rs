@@ -554,8 +554,10 @@ impl Scs {
             OFFSET_HFSR => self.hfsr,
             OFFSET_MMFAR => self.mmfar,
             OFFSET_BFAR => self.bfar,
-            // SysTick: side-effect-free view as of the last advance (the
-            // CPU bus routes software reads through `systick_read`).
+            // SysTick: side-effect-free view as of the last lazy advance
+            // (a register access or the 1 -> 0 transition), so SYST_CVR /
+            // COUNTFLAG may be stale by up to one period. The CPU bus
+            // routes software reads through `systick_read`.
             crate::systick::SYST_CSR..=crate::systick::SYST_CALIB => self.systick.peek(offset),
             // CPACR: implemented access-control fields are retained and read
             // back; all other bits read as 0 (FPU PoC step F0).
@@ -614,11 +616,12 @@ impl Scs {
             OFFSET_HFSR => self.hfsr &= !(value & hfsr::DEFINED),
             OFFSET_MMFAR => self.mmfar = value,
             OFFSET_BFAR => self.bfar = value,
-            // SysTick without a tick (unit tests / debugger): applied at
-            // the last advance point. The CPU bus uses `systick_write`.
-            crate::systick::SYST_CSR | crate::systick::SYST_RVR | crate::systick::SYST_CVR => {
-                self.systick.write(offset, value)
-            }
+            // SysTick writes need the virtual time of the write (the
+            // counter is evaluated lazily from its last advance point), so
+            // this tickless path ignores them rather than applying them at
+            // a stale base; use `systick_write(offset, value, now)` (the
+            // CPU bus path does).
+            crate::systick::SYST_CSR | crate::systick::SYST_RVR | crate::systick::SYST_CVR => {}
             // CPACR: retain only the fields of coprocessors RP2350
             // implements (CP0/4/5/7/10/11) so firmware can enable them and
             // read the bits back. Unassigned fields are RAZ/WI.
@@ -1038,5 +1041,18 @@ mod tests {
         scs.write(OFFSET_ICSR, ICSR_PENDST_CLR);
         assert!(!scs.pendst_set());
         assert_eq!(scs.systick_read(SYST_CVR, 12), 3);
+    }
+
+    #[test]
+    fn tickless_systick_writes_are_ignored() {
+        use crate::systick::{SYST_CSR, SYST_RVR, csr};
+        let mut scs = Scs::new();
+        // No virtual time for the write: applying it at the last advance
+        // point (tick 0) would count ticks from before the enable.
+        scs.write(SYST_RVR, 9);
+        scs.write(SYST_CSR, csr::ENABLE | csr::TICKINT | csr::CLKSOURCE);
+        assert_eq!(scs.read(SYST_RVR), 0);
+        assert_eq!(scs.read(SYST_CSR), 0);
+        assert_eq!(scs.systick.next_fire(), crate::systick::NEVER);
     }
 }

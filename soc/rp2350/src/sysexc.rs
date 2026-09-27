@@ -2030,6 +2030,29 @@ mod tests {
     }
 
     #[test]
+    fn prigroup_subpriority_ranks_an_irq_against_a_system_exception() {
+        // PRIGROUP 5: group = prio[3:2], sub = prio[1:0] (4-bit levels).
+        for (irq_prio, expect) in [
+            (6u32, Exception::SysTick), // same group 1, SysTick sub 1 < 2
+            (5, Exception::SysTick),    // full tie: lower number (15) wins
+            (4, Exception::Irq(0)),     // same group, IRQ sub 0 < 1
+        ] {
+            let (state, _, mut nvic, mut scs) = setup();
+            nvic.write_reg(0x100, 1);
+            nvic.write_reg(0x400, irq_prio << 4);
+            nvic.set_pending(0);
+            scs.write(0xD20, 0x5000_0000); // SysTick = 5
+            scs.set_pendst(true);
+            scs.write(0xD0C, 0x05FA_0500);
+            assert_eq!(
+                highest_pending(&state, &scs, &nvic),
+                Some(expect),
+                "IRQ prio {irq_prio}"
+            );
+        }
+    }
+
+    #[test]
     fn basepri_is_reduced_to_its_group_priority() {
         let (mut state, _, mut nvic, mut scs) = setup();
         nvic.write_reg(0x100, 1);

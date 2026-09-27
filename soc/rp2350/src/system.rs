@@ -445,7 +445,11 @@ impl Rp2350System {
         state.reg.pc = entry & !1; // strip Thumb bit, PC stores instr addr
         state.reg.sp_main = sp;
         self.nvic1 = Nvic::new();
+        // An RCP-fault NMI pended on a not-yet-launched core1 stays latched
+        // (datasheet §3.6.3: asserted until warm reset; launch is not one).
+        let nmi_latched = self.scs1.nmi_pending() || self.rcp.fault.is_some();
         self.scs1 = Scs::default();
+        self.scs1.set_nmi_pending(nmi_latched);
         self.scs1.write(0xD08, vtor); // VTOR ← supplied vector table
         self.event_register[1] = false;
         self.wfe_sleeping[1] = false;
@@ -1843,7 +1847,13 @@ fn decode_mmio(address: u32) -> MmioRegion {
 /// core's NMI_MASK0/1 and that are pending in its NVIC pend NMI; their
 /// NVIC pending bit is cleared so they are not also dispatched as IRQs
 /// (simplification: on silicon the IRQ line also still reaches the NVIC).
+///
+/// Known limitation: the routing samples the NVIC pending bit, not the raw
+/// peripheral IRQ line, so a *software* pend of a masked IRQ through
+/// NVIC_ISPR is also turned into an NMI; on silicon NMI_MASK gates only the
+/// IRQ input lines and an ISPR pend stays an ordinary IRQ.
 fn route_nmi_mask(scs: &mut Scs, nvic: &mut Nvic) {
+    let nmi_active = scs.active_stack().contains(&2);
     for word in 0..2 {
         let mask = scs.nmi_mask(word);
         if mask == 0 {
@@ -1853,7 +1863,15 @@ fn route_nmi_mask(scs: &mut Scs, nvic: &mut Nvic) {
         if routed == 0 {
             continue;
         }
-        scs.set_nmi_pending(true);
+        // While NMI is already active a routed line does not re-pend it
+        // (mirrors the NVIC IRQ settle path, which re-pends a level IRQ
+        // only when it is not active): the bits are consumed, and a source
+        // still asserted after the handler returns re-pends the NVIC bit on
+        // the next settle and is routed again then. A source the handler
+        // cleared therefore causes no second entry.
+        if !nmi_active {
+            scs.set_nmi_pending(true);
+        }
         while routed != 0 {
             let bit = routed.trailing_zeros();
             nvic.clear_pending((word as u32 * 32 + bit) as u8);
@@ -6856,6 +6874,103 @@ mod tests {
         assert!(taken.is_some(), "routed IRQ must be taken as NMI");
         assert!(!sys.nvic0.is_pending(0), "consumed by the NMI routing");
         assert_eq!(sys.nvic0.active_word(0), 0);
+    }
+
+    #[test]
+    fn nmi_mask_source_cleared_in_the_handler_is_taken_once() {
+        let mut sys = f3_boot();
+        const NMI_H: u32 = 0x2000_1900;
+        sys.bus.sram_mut().load(NMI_H, &[0x00, 0xBF, 0x70, 0x47]); // nop; bx lr
+        sys.bus
+            .sram_mut()
+            .load(F3_VTOR + 8, &(NMI_H | 1).to_le_bytes());
+        sysbus_write32(&mut sys, 0xE008_0000, 1); // NMI_MASK0: IRQ0
+        sys.timer0.write(Tick(0), 0x040, 0x01);
+        sys.timer0.write(Tick(0), 0x010, 1);
+        let mut entries = 0;
+        let mut ticks_in_nmi = 0;
+        for _ in 0..400 {
+            assert!(sys.step_one(), "{:?}", sys.halt_reason());
+            if f3_state(&sys).reg.pc == NMI_H {
+                entries += 1;
+            }
+            if sys.scs0.vectactive() == 2 {
+                ticks_in_nmi += 1;
+                if ticks_in_nmi == 2 {
+                    // The handler clears the alarm (INTR W1C) mid-way; the
+                    // source was re-sampled while NMI was active.
+                    let t = sys.current_tick;
+                    sys.timer0.write(t, 0x03C, 1);
+                }
+            }
+        }
+        assert_eq!(entries, 1, "no spurious NMI re-entry");
+        assert!(!sys.scs0.nmi_pending());
+        assert_eq!(sys.scs0.vectactive(), 0);
+    }
+
+    #[test]
+    fn nmi_mask_source_still_asserted_after_return_re_enters() {
+        let mut sys = f3_boot();
+        sysbus_write32(&mut sys, 0xE008_0000, 1); // NMI_MASK0: IRQ0
+        sys.timer0.write(Tick(0), 0x040, 0x01);
+        sys.timer0.write(Tick(0), 0x010, 1);
+        let mut entries = 0;
+        for _ in 0..400 {
+            assert!(sys.step_one(), "{:?}", sys.halt_reason());
+            // Return + re-entry can happen within one tick, so count
+            // arrivals at the handler rather than VECTACTIVE edges.
+            if sys.scs0.vectactive() == 2 && f3_state(&sys).reg.pc == F3_HANDLER {
+                entries += 1;
+            }
+        }
+        // Level source never cleared: NMI is taken again after each return.
+        assert!(entries > 1, "entries = {entries}");
+    }
+
+    /// Core 1 programs its own SysTick through its SystemBus (the SCS is
+    /// core-local): entries every RVR + 1 ticks on core 1, core 0's
+    /// SysTick untouched.
+    #[test]
+    fn core1_systick_is_per_core() {
+        let mut sys = f3_boot();
+        const C1: u32 = 0x2000_0100;
+        let code: [u16; 8] = [
+            0x4803, // ldr r0, [pc, #12]   (-> 0x2000_0110)
+            0x2109, // movs r1, #9
+            0x6041, // str r1, [r0, #4]    SYST_RVR
+            0x2107, // movs r1, #7
+            0x6001, // str r1, [r0]        SYST_CSR = ENABLE|TICKINT|CLKSOURCE
+            0xE7FE, // b .
+            0xBF00, 0xBF00,
+        ];
+        let bytes: Vec<u8> = code.iter().flat_map(|h| h.to_le_bytes()).collect();
+        sys.bus.sram_mut().load(C1, &bytes);
+        sys.bus
+            .sram_mut()
+            .load(C1 + 0x10, &0xE000_E010u32.to_le_bytes());
+        sys.launch_core1(C1 | 1, 0x2007_0000, F3_VTOR);
+        let mut enabled_at = None;
+        let mut entries = Vec::new();
+        for _ in 0..40 {
+            let before = sys.scs1.vectactive();
+            let store_tick = sys.current_tick.0;
+            assert!(sys.step_one(), "{:?}", sys.halt_reason());
+            if enabled_at.is_none() && sys.scs1.read(SYST_CSR) & systick_csr::ENABLE != 0 {
+                enabled_at = Some(store_tick);
+            }
+            if before != 15 && sys.scs1.vectactive() == 15 {
+                entries.push(sys.current_tick.0);
+            }
+            assert_eq!(sys.scs0.vectactive(), 0, "core 0 never takes SysTick");
+        }
+        let t0 = enabled_at.expect("core 1 enabled its SysTick");
+        assert_eq!(entries, vec![t0 + 10, t0 + 20, t0 + 30]);
+        assert_eq!(sys.scs1.read(SYST_RVR), 9);
+        assert_eq!(sys.scs0.read(SYST_CSR), 0);
+        assert_eq!(sys.scs0.read(SYST_RVR), 0);
+        assert_eq!(sys.scs0.systick.next_fire(), crate::systick::NEVER);
+        assert!(!sys.scs0.pendst_set());
     }
 
     #[test]
