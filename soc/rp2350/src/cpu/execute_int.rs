@@ -297,17 +297,7 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
             };
             // Alignment is checked before the monitor (an unaligned
             // store-exclusive faults whatever the monitor state).
-            if !addr.is_multiple_of(size.bytes()) {
-                let width = match size {
-                    AccessSize::Byte => AccessWidth::Byte,
-                    AccessSize::Half => AccessWidth::HalfWord,
-                    AccessSize::Word => AccessWidth::Word,
-                };
-                return Err(CpuError::BusError(BusError::Alignment {
-                    address: addr,
-                    width,
-                }));
-            }
+            check_mema_alignment(size, addr)?;
             let pass = state.local_monitor == Some(tag);
             state.local_monitor = None;
             if pass {
@@ -446,12 +436,34 @@ fn tt_response(state: &CpuState, address: u32, alt: bool, unpriv: bool) -> u32 {
     if ppb && !query_privileged { 0 } else { R | RW }
 }
 
+/// MemA alignment for the exclusive / acquire-release families: an
+/// unaligned address is UsageFault UNALIGNED whatever CCR.UNALIGN_TRP says.
+/// Checked by the executor rather than left to the bus, because
+/// `SystemBus` routes an unaligned access to an MMIO window without an
+/// alignment error.
+fn check_mema_alignment(size: AccessSize, addr: u32) -> Result<(), CpuError> {
+    if addr.is_multiple_of(size.bytes()) {
+        return Ok(());
+    }
+    let width = match size {
+        AccessSize::Byte => AccessWidth::Byte,
+        AccessSize::Half => AccessWidth::HalfWord,
+        AccessSize::Word => AccessWidth::Word,
+    };
+    Err(CpuError::BusError(BusError::Alignment {
+        address: addr,
+        width,
+    }))
+}
+
+/// MemA load (LDREX* / LDA*): alignment-checked before any bus access.
 fn load_sized<Ctx, B: BusAccessor<Ctx>>(
     bus: &mut B,
     ctx: &Ctx,
     size: AccessSize,
     addr: u32,
 ) -> Result<u32, CpuError> {
+    check_mema_alignment(size, addr)?;
     Ok(match size {
         AccessSize::Byte => bus.read8(ctx, addr)? as u32,
         AccessSize::Half => bus.read16(ctx, addr)? as u32,
@@ -459,6 +471,7 @@ fn load_sized<Ctx, B: BusAccessor<Ctx>>(
     })
 }
 
+/// MemA store (STREX* / STL*): alignment-checked before any bus access.
 fn store_sized<Ctx, B: BusAccessor<Ctx>>(
     bus: &mut B,
     ctx: &Ctx,
@@ -466,6 +479,7 @@ fn store_sized<Ctx, B: BusAccessor<Ctx>>(
     addr: u32,
     value: u32,
 ) -> Result<(), CpuError> {
+    check_mema_alignment(size, addr)?;
     match size {
         AccessSize::Byte => bus.write8(ctx, addr, value as u8)?,
         AccessSize::Half => bus.write16(ctx, addr, value as u16)?,

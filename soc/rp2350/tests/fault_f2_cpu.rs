@@ -43,6 +43,17 @@ struct ScbBus {
     mem: MockBus,
     ccr: u32,
     cpacr: u32,
+    /// Accesses that reached the MMIO window (`MMIO..MMIO + 0x100`).
+    mmio_log: Vec<(BusAccessKind, u32)>,
+}
+
+/// A device window that, like `SystemBus` routing to a peripheral, accepts
+/// word accesses at *any* offset (it does not check alignment itself), so
+/// only the executor's own MemA check can raise UNALIGNED there.
+const MMIO: u32 = 0xD000_0000;
+
+fn in_mmio(address: u32) -> bool {
+    (MMIO..MMIO + 0x100).contains(&address)
 }
 
 impl ScbBus {
@@ -63,6 +74,10 @@ impl BusAccessor<()> for ScbBus {
         self.mem.read16(ctx, address)
     }
     fn read32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
+        if in_mmio(address) {
+            self.mmio_log.push((BusAccessKind::Read, address));
+            return Ok(0x1234_5678);
+        }
         match self.scb(address) {
             Some(v) => Ok(v),
             None => self.mem.read32(ctx, address),
@@ -75,6 +90,10 @@ impl BusAccessor<()> for ScbBus {
         self.mem.write16(ctx, address, value)
     }
     fn write32(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
+        if in_mmio(address) {
+            self.mmio_log.push((BusAccessKind::Write, address));
+            return Ok(());
+        }
         self.mem.write32(ctx, address, value)
     }
     fn probe(
@@ -84,6 +103,9 @@ impl BusAccessor<()> for ScbBus {
         width: AccessWidth,
         kind: BusAccessKind,
     ) -> Result<(), BusError> {
+        if in_mmio(address) {
+            return Ok(());
+        }
         self.mem.probe(ctx, address, width, kind)
     }
 }
@@ -106,6 +128,7 @@ fn setup(halfwords: &[u16]) -> (CpuState, ScbBus) {
         mem,
         ccr: 0x0000_0201,
         cpacr: 0x00F0_0000,
+        mmio_log: Vec::new(),
     };
     (state, bus)
 }
@@ -367,6 +390,72 @@ fn always_aligned_instructions_fault_without_unalign_trp() {
         assert_eq!(s.reg.s, before.s, "{name}");
         assert_eq!(data_accesses(&bus), vec![], "{name}: memory touched");
     }
+}
+
+#[test]
+fn vfp_single_word_accesses_check_alignment_before_reaching_a_device() {
+    // VLDR / VSTR (single and double) are MemA: an unaligned address is
+    // UNALIGNED even when the target (an MMIO window) would accept the
+    // access, and the device must not see it.
+    for (code, name) in [
+        (&[0xED91u16, 0x0A00][..], "vldr s0, [r1]"),
+        (&[0xED81, 0x0A00][..], "vstr s0, [r1]"),
+        (&[0xED91, 0x0B00][..], "vldr d0, [r1]"),
+        (&[0xED81, 0x0B00][..], "vstr d0, [r1]"),
+    ] {
+        let (mut s, mut bus) = setup(code);
+        s.r[1] = MMIO + 1;
+        s.s[0] = 0xAAAA_AAAA;
+        let before = s.reg.clone();
+        let err = execute_one(&mut s, &mut bus, &()).unwrap_err();
+        assert!(
+            matches!(err, CpuError::BusError(BusError::Alignment { address, .. }) if address == MMIO + 1),
+            "{name}: {err:?}"
+        );
+        assert_eq!(s.reg.s, before.s, "{name}");
+        assert_eq!(bus.mmio_log, vec![], "{name}: device touched");
+    }
+    // Aligned, the same instructions do reach the device.
+    let (mut s, mut bus) = setup(&[0xED91, 0x0A00]);
+    s.r[1] = MMIO + 4;
+    execute_one(&mut s, &mut bus, &()).unwrap();
+    assert_eq!(s.s[0], 0x1234_5678);
+    assert_eq!(bus.mmio_log, vec![(BusAccessKind::Read, MMIO + 4)]);
+}
+
+#[test]
+fn exclusive_and_acquire_release_accesses_check_alignment_before_reaching_a_device() {
+    // LDREX / STREX / LDA / STL are MemA as well.
+    for (code, name) in [
+        (&[0xE851u16, 0x0F00][..], "ldrex r0, [r1]"),
+        (&[0xE841, 0x0200][..], "strex r2, r0, [r1]"),
+        (&[0xE8D1, 0x0FAF][..], "lda r0, [r1]"),
+        (&[0xE8C1, 0x0FAF][..], "stl r0, [r1]"),
+    ] {
+        let (mut s, mut bus) = setup(code);
+        s.r[1] = MMIO + 2;
+        let before = s.reg.clone();
+        let err = execute_one(&mut s, &mut bus, &()).unwrap_err();
+        assert!(
+            matches!(err, CpuError::BusError(BusError::Alignment { address, .. }) if address == MMIO + 2),
+            "{name}: {err:?}"
+        );
+        assert_eq!(s.reg.r, before.r, "{name}: registers changed");
+        assert_eq!(bus.mmio_log, vec![], "{name}: device touched");
+    }
+    // Aligned LDA / STL do reach the device.
+    let (mut s, mut bus) = setup(&[0xE8D1, 0x0FAF, 0xE8C1, 0x0FAF]);
+    s.r[1] = MMIO + 8;
+    execute_one(&mut s, &mut bus, &()).unwrap();
+    execute_one(&mut s, &mut bus, &()).unwrap();
+    assert_eq!(s.r[0], 0x1234_5678);
+    assert_eq!(
+        bus.mmio_log,
+        vec![
+            (BusAccessKind::Read, MMIO + 8),
+            (BusAccessKind::Write, MMIO + 8)
+        ]
+    );
 }
 
 // ---------------------------------------------------------------------------

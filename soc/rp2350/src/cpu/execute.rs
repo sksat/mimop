@@ -1762,6 +1762,9 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             };
             let addr = base.wrapping_add(imm as u32);
             // VLDR is MemA: word alignment required (UNALIGNED otherwise).
+            // Checked here, not left to the bus: `SystemBus` routes an
+            // unaligned word to an MMIO window without an alignment error.
+            preflight_words(bus, ctx, addr, 1, BusAccessKind::Read)?;
             state.s[sd as usize] = bus.read32(ctx, addr)?;
             Ok(true)
         }
@@ -1774,7 +1777,9 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             };
             let addr = base.wrapping_add(imm as u32);
             let v = state.s[sd as usize];
-            // VSTR is MemA: word alignment required (UNALIGNED otherwise).
+            // VSTR is MemA: word alignment required (UNALIGNED otherwise);
+            // see VLDR for why this is not left to the bus.
+            preflight_words(bus, ctx, addr, 1, BusAccessKind::Write)?;
             bus.write32(ctx, addr, v)?;
             Ok(true)
         }
