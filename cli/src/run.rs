@@ -7,6 +7,7 @@ use essiun_circuit::runtime::ExternalCircuit;
 use essiun_core::board::BoardControl as BoardControlTrait;
 use essiun_core::board::BoardSystem as BoardSystemTrait;
 use essiun_core::board::Registers;
+use essiun_core::board::{FaultPolicy, LockupReport};
 use essiun_core::hex as ihex_parser;
 use essiun_core::profile::ProfileCounters;
 use essiun_core::time::Tick;
@@ -37,6 +38,26 @@ pub enum Board {
     /// Arduino UNO (ATmega328P)
     #[value(name = "arduino-uno")]
     ArduinoUno,
+}
+
+/// `--fault-policy` values (boards with architectural fault delivery,
+/// currently the RP2350 boards).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum FaultPolicyArg {
+    /// Deliver faults to the firmware's handlers (UsageFault / BusFault /
+    /// MemManage / HardFault / NMI); halt only on lockup.
+    Deliver,
+    /// Halt before delivering, reporting the raw CPU error.
+    Halt,
+}
+
+impl From<FaultPolicyArg> for FaultPolicy {
+    fn from(arg: FaultPolicyArg) -> Self {
+        match arg {
+            FaultPolicyArg::Deliver => FaultPolicy::Deliver,
+            FaultPolicyArg::Halt => FaultPolicy::HaltBeforeDelivery,
+        }
+    }
 }
 
 #[derive(Args, Clone)]
@@ -112,6 +133,12 @@ pub struct RunArgs {
     ///   probe-rs run --probe 1d50:6018:127.0.0.1:<PORT> firmware.elf
     #[arg(long)]
     pub bmp: Option<u16>,
+
+    /// CPU fault handling (RP2350 boards): `deliver` (default) vectors
+    /// faults to the firmware's handlers and halts only on lockup; `halt`
+    /// stops before delivery with the raw CPU error.
+    #[arg(long, value_enum)]
+    pub fault_policy: Option<FaultPolicyArg>,
 }
 
 pub fn parse_hex_u32(s: &str) -> Result<u32, String> {
@@ -158,6 +185,8 @@ pub struct RunResult {
     pub registers: Box<dyn Registers>,
     pub circuit_devices: Vec<CircuitDeviceInfo>,
     pub profile: ProfileCounters,
+    /// Structured lockup report when the halt was a core lockup.
+    pub lockup: Option<LockupReport>,
 }
 
 // --- CliBoard: CLI-local board abstraction ---
@@ -248,6 +277,7 @@ pub(crate) trait CliBoard: BoardSystemTrait + BoardControlTrait {
             registers: BoardSystemTrait::cpu_registers(self),
             circuit_devices,
             profile: self.profile_counters(),
+            lockup: BoardSystemTrait::lockup_report(self),
         }
     }
 }
@@ -550,6 +580,14 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
     // `BoardSystem::load_firmware` (1-arg, host-independent) also exists.
     CliBoard::load_firmware(&mut *sys, &data, args)?;
 
+    // Fault policy after loading (a reload must not reset it; RP2350
+    // boards keep it across `load_elf` anyway). Boards without fault
+    // delivery reject an explicit choice rather than silently ignoring it.
+    if let Some(policy) = args.fault_policy {
+        BoardSystemTrait::set_fault_policy(sys.as_mut(), policy.into())
+            .map_err(|e| format!("--fault-policy: {e}"))?;
+    }
+
     // GDB server mode: if --gdb is specified, start GDB RSP server
     if let Some(gdb_port) = args.gdb {
         if sys.as_rp2040().is_none() {
@@ -596,6 +634,7 @@ pub fn execute(args: &RunArgs) -> Result<(Box<dyn CliBoard>, RunResult), String>
             registers: final_soc.cpu_registers(),
             circuit_devices: Vec::new(),
             profile: final_soc.profile.clone(),
+            lockup: None,
         };
         // BMP server mode returns the SoC to its own board wrapper; we
         // drop the cli board here and construct a fresh Pico wrapper
@@ -983,6 +1022,7 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
                 if let Some(reason) = &result.halt_reason {
                     eprintln!("HALTED: {}", reason);
                 }
+                output::print_lockup(&result);
                 1
             } else {
                 0
@@ -1082,6 +1122,7 @@ fn run_gdb_server(sys: Rp2040System, port: u16) -> Result<(Box<dyn CliBoard>, Ru
                 registers: soc.cpu_registers(),
                 circuit_devices: Vec::new(),
                 profile: soc.profile.clone(),
+                lockup: None,
             };
             let board = Box::new(PicoSystem::from_soc(target.sys));
             Ok((board, result))

@@ -39,8 +39,9 @@
 //! - True-lazy FP stacking (FPCCR.LSPEN/LSPACT, FPCAR, deferred push) — this
 //!   is *eager* stacking only; FPCCR.ASPEN detail is likewise deferred
 //! - PSP-driven Thread mode swap on entry
-//! - NMI / PendSV / SysTick entry — PENDSV/PENDST set-bits live in
-//!   [`crate::scs::Scs`] but their handlers are not invoked (F3)
+//! - (NMI / PendSV / SysTick entry is arbitrated in `crate::sysexc`
+//!   since fault step F3 and uses this module's entry path like any
+//!   other exception)
 //! - TrustZone secure / non-secure stacking and FNC_RETURN handling
 //! - Tail-chaining and late arrival optimisations
 
@@ -478,9 +479,10 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>>(
     }
 
     // FAULTMASK auto-clear on exception return: FAULTMASK is cleared on
-    // return from every exception except NMI. NMI is not delivered yet
-    // (fault step F3), so every modelled exception return — including
-    // from HardFault — clears FAULTMASK.
+    // return from every exception except NMI. This function does not know
+    // which exception is returning (the active stack lives in `Scs`), so
+    // it always clears; `Rp2350System::step_core` restores FAULTMASK for
+    // an NMI return (fault step F3).
     state.faultmask = false;
 
     Ok(true)
@@ -661,8 +663,8 @@ mod tests {
     }
 
     /// FAULTMASK is auto-cleared on return from every exception except
-    /// NMI, which is not delivered yet, so every modelled return must
-    /// clear FAULTMASK. This unit test exercises the clear
+    /// NMI; `exception_return` always clears it (the system layer restores
+    /// it for an NMI return). This unit test exercises the clear
     /// directly by setting FAULTMASK=true after entry and confirming the
     /// matching `exception_return` clears it — independent of the system
     /// dispatch loop, where mask state interacts with IRQ pending logic.

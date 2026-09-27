@@ -67,15 +67,24 @@
 //! # Faults
 //!
 //! Silicon asserts NMI on both cores and stalls further RCP instructions.
-//! The emulator surfaces `CpuError::RcpFault { kind }` and the system halts
-//! as a whole (MVP): the faulting instruction does not retire (PC not
-//! advanced, no register writeback, no RCP state change).
+//! The executor surfaces `CpuError::RcpFault { kind }`; the faulting
+//! instruction does not retire (PC not advanced, no register writeback, no
+//! RCP state change). Under `FaultPolicy::Deliver` (fault step F3) the
+//! system latches [`Rcp::fault`] and pends NMI on both cores; the NMI
+//! handler then runs (stacked PC = the faulting RCP instruction). Any RCP
+//! instruction executed after that — including the faulting one when the
+//! handler returns, and the bootrom-style `rcp_panic` NMI handler — stalls
+//! the port: [`RcpFaultKind::PortStalled`], which the system reports as a
+//! "RCP port stalled" halt (the stall is uninterruptible on silicon).
+//! Under `FaultPolicy::HaltBeforeDelivery` every RCP fault halts as before.
 //!
 //! # Known limitations
 //!
 //! * No pseudorandom delay cycles; no Non-secure behaviour (masking,
 //!   no-op writes, UNDEFINSTR on invalid encodings).
-//! * NMI is not delivered: every RCP fault halts the system.
+//! * The RCP NMI is modelled as a single pend on each core (ICSR.PENDNMISET)
+//!   rather than a line held asserted until reset: clearing it with
+//!   PENDNMICLR before it is taken drops it.
 //! * A salt write executed on core 1 is treated as an RCP fault
 //!   ([`RcpFaultKind::SaltWriteFromCore1`]) — the datasheet only says core
 //!   0's port writes the salts; HIL-unverified.
@@ -126,6 +135,10 @@ pub enum RcpFaultKind {
     IntegerMismatch,
     /// `rcp_count_check`: tag does not match the sequence counter.
     CountMismatch,
+    /// Any RCP instruction after an RCP fault was latched ([`Rcp::fault`]):
+    /// the coprocessor port stalls until a warm reset (datasheet §3.6.3).
+    /// The emulator reports it as a halt, never as another fault.
+    PortStalled,
 }
 
 /// One core's RCP instance.
@@ -145,6 +158,11 @@ pub struct RcpCoreState {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Rcp {
     pub cores: [RcpCoreState; 2],
+    /// First RCP fault, latched by the system when it delivers the fault
+    /// as NMI on both cores (fault step F3). While set, every RCP
+    /// instruction on either core returns [`RcpFaultKind::PortStalled`]
+    /// (the two instances are linked; the stall lasts until reset).
+    pub fault: Option<RcpFaultKind>,
 }
 
 /// The RCP as seen by one executing core.
@@ -365,6 +383,9 @@ pub fn execute(
     port: &mut RcpPort<'_>,
     request: &CoprocRequest,
 ) -> Result<CoprocResponse, RcpFaultKind> {
+    if port.rcp.fault.is_some() {
+        return Err(RcpFaultKind::PortStalled);
+    }
     let op = RcpOp::decode(request).ok_or(RcpFaultKind::InvalidInstruction)?;
     let core_id = port.core_id;
     let me = port.rcp.cores[core_id];
@@ -569,6 +590,21 @@ mod tests {
         let b2 = sb(1) ^ (sb(4) & !tag);
         let b3 = sb(2) ^ tag;
         u32::from_be_bytes([b3, b2, b1, 0])
+    }
+
+    #[test]
+    fn latched_fault_stalls_every_instruction_on_both_cores() {
+        let mut rcp = salted(0x1234_5678_9ABC_DEF0);
+        let status = mrc(false, 1, 0, 0, 0);
+        assert!(run(&mut rcp, 0, status).is_ok());
+        rcp.fault = Some(RcpFaultKind::CanaryMismatch);
+        for core in 0..2 {
+            assert_eq!(
+                run_checked(&mut rcp, core, status),
+                Err(RcpFaultKind::PortStalled),
+                "core {core}"
+            );
+        }
     }
 
     #[test]

@@ -171,6 +171,7 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
                 f.check, f.expected, f.actual
             );
         }
+        output::print_lockup(&result);
         if args.run_args.verbose {
             output::print_summary(&result);
         }

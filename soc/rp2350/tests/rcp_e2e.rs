@@ -9,7 +9,7 @@
 
 use essiun_rp2350::cpu::CpuState;
 use essiun_rp2350::cpu::rcp::{RCP_FALSE, RCP_TRUE, RcpCoreState, prng_output, prng_step};
-use essiun_rp2350::system::{CpuCore, Rp2350System};
+use essiun_rp2350::system::{CpuCore, FaultPolicy, Rp2350System};
 
 const CODE_BASE: u32 = 0x2000_0000;
 const STACK_TOP: u32 = 0x2008_0000;
@@ -65,6 +65,14 @@ fn boot(hws: &[u16]) -> Rp2350System {
     let s = core0(&mut sys);
     s.reg.pc = CODE_BASE;
     s.reg.sp_main = STACK_TOP;
+    sys
+}
+
+/// [`boot`] with `FaultPolicy::HaltBeforeDelivery`: an RCP fault halts with
+/// the raw `RcpFault { kind }` instead of pending NMI (pre-F3 behaviour).
+fn boot_halting(hws: &[u16]) -> Rp2350System {
+    let mut sys = boot(hws);
+    sys.set_fault_policy(FaultPolicy::HaltBeforeDelivery);
     sys
 }
 
@@ -182,7 +190,7 @@ fn cp7_disabled_is_no_coprocessor_even_with_salt_invalid() {
 fn expect_fault_after_init(tail: &[u16], kind: &str) {
     let init = crt0_rcp_init();
     let fault_pc = CODE_BASE + 2 * init.len() as u32;
-    let mut sys = boot(&program(&[&init, tail, &B_DOT]));
+    let mut sys = boot_halting(&program(&[&init, tail, &B_DOT]));
     run_to(&mut sys, fault_pc);
     // Architectural + RCP state just before the faulting instruction.
     let before = core0(&mut sys).clone();
@@ -218,7 +226,7 @@ fn panic_halts_with_pc_on_the_panic() {
 fn btrue_fault_leaves_pc_on_the_assertion() {
     let init = crt0_rcp_init();
     let fault_pc = CODE_BASE + 2 * (init.len() as u32 + 2);
-    let mut sys = boot(&program(&[&init, &MOV_R2_FALSE, &MCR_BTRUE_R2, &B_DOT]));
+    let mut sys = boot_halting(&program(&[&init, &MOV_R2_FALSE, &MCR_BTRUE_R2, &B_DOT]));
     for _ in 0..50 {
         if !sys.step_one() {
             break;
@@ -248,7 +256,7 @@ fn uninitialised_salt_faults_everything_but_status_and_salt() {
         &MRC_CANARY_GET_0X42_R4,
         &B_DOT,
     ]);
-    let mut sys = boot(&prog);
+    let mut sys = boot_halting(&prog);
     for _ in 0..10 {
         if !sys.step_one() {
             break;
@@ -318,7 +326,7 @@ fn core1_sees_the_salt_core0_wrote() {
 #[test]
 fn salt_write_from_core1_halts() {
     // Core 0 parks with nothing salted; core 1 tries to write its salt.
-    let mut sys = boot(&B_DOT);
+    let mut sys = boot_halting(&B_DOT);
     let c1 = program(&[
         &R0_EQ_CPACR,
         &MOV_R1_CP7_FULL,
@@ -337,6 +345,105 @@ fn salt_write_from_core1_halts() {
     assert!(reason.contains("SaltWriteFromCore1"), "{reason}");
     assert_eq!(core1(&mut sys).reg.pc, CORE1_BASE + 14);
     assert!(!sys.rcp.cores[1].salt_valid);
+}
+
+// ----- fault step F3: RCP fault -> NMI on both cores --------------------
+
+const VTOR0: u32 = 0x2000_2000;
+const VTOR1: u32 = 0x2000_3000;
+const NMI0: u32 = 0x2000_2100;
+const NMI1: u32 = 0x2000_3100;
+const BX_LR: [u16; 1] = [0x4770]; // bx lr
+
+/// Core 0 runs crt0 then `tail` under `FaultPolicy::Deliver` with its NMI
+/// vector at `NMI0` (running `nmi0`); core 1 parks in `b .` with its NMI
+/// vector at `NMI1` (`b .`). Returns the system and the fault PC.
+fn boot_nmi(tail: &[u16], nmi0: &[u16]) -> (Rp2350System, u32) {
+    let init = crt0_rcp_init();
+    let fault_pc = CODE_BASE + 2 * init.len() as u32;
+    let mut sys = boot(&program(&[&init, tail, &B_DOT]));
+    assert_eq!(sys.fault_policy(), FaultPolicy::Deliver, "default");
+    sys.bus
+        .sram_mut()
+        .load(VTOR0 + 8, &(NMI0 | 1).to_le_bytes());
+    sys.bus
+        .sram_mut()
+        .load(VTOR1 + 8, &(NMI1 | 1).to_le_bytes());
+    load(&mut sys, NMI0, nmi0);
+    load(&mut sys, NMI1, &B_DOT);
+    sys.scs0.write(0xD08, VTOR0);
+    load(&mut sys, CORE1_BASE, &B_DOT);
+    sys.launch_core1(CORE1_BASE | 1, STACK_TOP - 0x1000, VTOR1);
+    run_to(&mut sys, fault_pc);
+    (sys, fault_pc)
+}
+
+#[test]
+fn rcp_fault_pends_nmi_on_both_cores_and_a_retry_stalls() {
+    let (mut sys, fault_pc) = boot_nmi(&MCR_COUNT_CHECK_0X42, &BX_LR);
+    let before = core0(&mut sys).clone();
+    let rcp_cores = sys.rcp.cores;
+    assert!(sys.step_one(), "{:?}", sys.halt_reason());
+    // Both cores entered NMI in the same tick.
+    assert_eq!(sys.scs0.vectactive(), 2);
+    assert_eq!(sys.scs1.vectactive(), 2);
+    assert_eq!(core0(&mut sys).reg.pc, NMI0);
+    assert_eq!(core1(&mut sys).reg.pc, NMI1);
+    assert!(!sys.scs0.nmi_pending() && !sys.scs1.nmi_pending());
+    // The faulting instruction did not retire; it is the stacked PC.
+    let sp = core0(&mut sys).reg.sp_main;
+    assert_eq!(sys.bus.sram().read32(sp + 24), Some(fault_pc));
+    assert_eq!(sys.bus.sram().read32(sp), Some(before.reg.r[0]));
+    assert_eq!(sys.rcp.cores, rcp_cores, "RCP state unchanged");
+    assert_eq!(
+        sys.rcp.fault,
+        Some(essiun_rp2350::cpu::rcp::RcpFaultKind::CountMismatch)
+    );
+    // No fault status: NMI is not a fault exception.
+    assert_eq!((sys.scs0.cfsr(), sys.scs0.hfsr()), (0, 0));
+    // NMI returns to the faulting instruction, which now stalls the port.
+    assert!(sys.step_one(), "{:?}", sys.halt_reason());
+    assert_eq!(core0(&mut sys).reg.pc, fault_pc);
+    assert_eq!(sys.scs0.vectactive(), 0);
+    assert!(!sys.step_one());
+    let reason = sys.halt_reason().unwrap();
+    assert!(reason.starts_with("core0 RCP port stalled"), "{reason}");
+    assert!(reason.contains("CountMismatch"), "{reason}");
+    assert!(reason.contains(&format!("{fault_pc:#010x}")), "{reason}");
+    assert_eq!(core0(&mut sys).reg.pc, fault_pc, "stalled insn not retired");
+    assert!(sys.lockup().is_none(), "a stall is not a lockup");
+}
+
+#[test]
+fn bootrom_style_rcp_panic_nmi_handler_stalls() {
+    let (mut sys, _) = boot_nmi(&CDP_PANIC, &CDP_PANIC);
+    assert!(sys.step_one(), "{:?}", sys.halt_reason());
+    assert_eq!(sys.scs0.vectactive(), 2);
+    assert_eq!(
+        sys.rcp.fault,
+        Some(essiun_rp2350::cpu::rcp::RcpFaultKind::Panic)
+    );
+    assert!(!sys.step_one());
+    let reason = sys.halt_reason().unwrap();
+    assert!(reason.starts_with("core0 RCP port stalled"), "{reason}");
+    assert!(reason.contains("in exception 2"), "{reason}");
+    assert_eq!(core0(&mut sys).reg.pc, NMI0);
+}
+
+#[test]
+fn rcp_nmi_ignores_primask_and_faultmask() {
+    let (mut sys, _) = boot_nmi(&MCR_COUNT_CHECK_0X42, &BX_LR);
+    core0(&mut sys).primask = true;
+    core0(&mut sys).faultmask = true;
+    assert!(sys.step_one(), "{:?}", sys.halt_reason());
+    assert_eq!(sys.scs0.vectactive(), 2, "NMI taken despite FAULTMASK");
+    // NMI return keeps FAULTMASK (cleared on every other return).
+    assert!(sys.step_one(), "{:?}", sys.halt_reason());
+    assert_eq!(sys.scs0.vectactive(), 0);
+    assert!(
+        core0(&mut sys).faultmask,
+        "FAULTMASK survives the NMI return"
+    );
 }
 
 // ----- firmware ------------------------------------------------------

@@ -22,13 +22,22 @@
 //! CCR over the bus (like CPACR) when it needs UNALIGN_TRP / DIV_0_TRP /
 //! STKOFHFNMIGN.
 //!
+//! Fault step F3 adds ICSR.PENDNMISET / PENDNMICLR (NMI pending state,
+//! read back in bit 31), the per-core SysTick timer
+//! ([`crate::systick::SysTick`] at 0x010-0x01C; the CPU bus advances it to
+//! the access tick), the RP2350 EPPB NMI_MASK0/1 registers (0xE008_0000,
+//! core-local IRQ → NMI routing) and [`Scs::group_priority`] for
+//! AIRCR.PRIGROUP (VECTKEY 0x05FA write protection, VECTKEYSTAT 0xFA05 and
+//! ENDIANNESS = 0 on read were already modelled). ICSR.VECTPENDING /
+//! ISRPENDING / RETTOBASE / ISRPREEMPT still read 0.
+//!
 //! Anything else inside the 0xE000E000-0xE000EFFF window reads as 0 and
 //! accepts writes silently — the upstream silent-stub policy R-2 used
 //! is preserved for unimplemented registers.
 //!
-//! See DESIGN.md §6.1 / §10.9 for the MVP scope; PSP-driven Thread mode,
-//! NMI / PendSV / SysTick entry, and TrustZone secure/non-secure shadow
-//! banks are explicit non-goals here and live behind `KNOWN LIMITATIONS`.
+//! See DESIGN.md §6.1 / §10.9 for the MVP scope; TrustZone secure /
+//! non-secure shadow banks (incl. the second SysTick) are explicit
+//! non-goals here and live behind `KNOWN LIMITATIONS`.
 
 /// System Control Space register set (MVP).
 #[derive(Debug, Clone)]
@@ -64,8 +73,17 @@ pub struct Scs {
     cpacr: u32,
     /// PENDSV set-bit (programmable by ICSR.PENDSVSET / cleared by ICSR.PENDSVCLR).
     pendsv_set: bool,
-    /// SysTick pending set-bit (ICSR.PENDSTSET / .PENDSTCLR).
+    /// SysTick pending set-bit (ICSR.PENDSTSET / .PENDSTCLR, and the
+    /// SysTick timer's 1 -> 0 transition with TICKINT).
     pendst_set: bool,
+    /// NMI pending (ICSR.PENDNMISET / PENDNMICLR, RCP fault, EPPB
+    /// NMI_MASK-routed IRQs). Fault step F3.
+    nmi_pending: bool,
+    /// SysTick timer (SYST_CSR / RVR / CVR / CALIB at 0x010-0x01C).
+    pub systick: crate::systick::SysTick,
+    /// EPPB NMI_MASK0 / NMI_MASK1 (0xE008_0000 / 0xE008_0004): IRQs routed
+    /// to this core's NMI input. Core-local like the rest of the SCS.
+    nmi_mask: [u32; 2],
     /// Latched SYSRESETREQ — caller (system layer) may observe this to halt
     /// the emulator if it wants to model a reset (out of MVP scope).
     pub sysresetreq: bool,
@@ -217,6 +235,8 @@ const OFFSET_CPACR: u32 = 0xD88;
 const CPACR_IMPLEMENTED_MASK: u32 = 0x00F0_CF03;
 
 // ICSR bit fields (ARMv8-M ARM B3.2.4)
+const ICSR_PENDNMI_SET: u32 = 1 << 31;
+const ICSR_PENDNMI_CLR: u32 = 1 << 30;
 const ICSR_PENDSV_SET: u32 = 1 << 28;
 const ICSR_PENDSV_CLR: u32 = 1 << 27;
 const ICSR_PENDST_SET: u32 = 1 << 26;
@@ -247,6 +267,9 @@ impl Default for Scs {
             cpacr: 0,
             pendsv_set: false,
             pendst_set: false,
+            nmi_pending: false,
+            systick: crate::systick::SysTick::new(),
+            nmi_mask: [0; 2],
             sysresetreq: false,
         }
     }
@@ -400,11 +423,118 @@ impl Scs {
         self.pendst_set
     }
 
+    /// True when any system exception has pending state: NMI, PendSV,
+    /// SysTick or an SHCSR *PENDED bit. Cheap pre-check for the per-tick
+    /// arbitration (enable bits are not consulted).
+    #[inline]
+    pub fn any_system_exception_pending(&self) -> bool {
+        self.nmi_pending
+            || self.pendsv_set
+            || self.pendst_set
+            || self.shcsr
+                & (shcsr::USGFAULTPENDED
+                    | shcsr::MEMFAULTPENDED
+                    | shcsr::BUSFAULTPENDED
+                    | shcsr::SVCALLPENDED)
+                != 0
+    }
+
+    /// NMI pending state (ICSR.PENDNMISET).
+    pub fn nmi_pending(&self) -> bool {
+        self.nmi_pending
+    }
+
+    /// Pend / unpend NMI (RCP fault, NMI_MASK routing, exception entry).
+    pub fn set_nmi_pending(&mut self, value: bool) {
+        self.nmi_pending = value;
+    }
+
+    /// Pend / unpend PendSV (exception entry clears it).
+    pub fn set_pendsv(&mut self, value: bool) {
+        self.pendsv_set = value;
+    }
+
+    /// Pend / unpend SysTick (exception entry clears it).
+    pub fn set_pendst(&mut self, value: bool) {
+        self.pendst_set = value;
+    }
+
+    /// Group (preemption) priority of `priority` under AIRCR.PRIGROUP
+    /// (ARMv8-M B3.9 ExecutionPriority / ComputeGroupPriority). `priority`
+    /// is a 4-bit level (the implemented upper nibble of the 8-bit
+    /// priority byte, RP2350) or a fixed negative priority (NMI / HardFault,
+    /// returned unchanged). PRIGROUP = n splits the byte into group bits
+    /// [7:n+1] and subpriority bits [n:0]; with 4 implemented bits,
+    /// PRIGROUP 0-3 leaves every level a group priority, 4-6 fold 1-3
+    /// low bits into the subpriority, and 7 makes every configurable
+    /// priority group 0 (configurable exceptions never preempt each
+    /// other).
+    pub fn group_priority(&self, priority: i16) -> i16 {
+        if priority < 0 {
+            return priority;
+        }
+        let byte = (priority as u32) << 4;
+        let sub_mask = (2u32 << self.aircr_prigroup) - 1;
+        ((byte & !sub_mask & 0xFF) >> 4) as i16
+    }
+
+    // --- SysTick (per core) ---
+
+    /// Advance SysTick to `now`, pending the SysTick exception for a
+    /// 1 -> 0 transition with TICKINT set.
+    pub fn systick_advance(&mut self, now: u64) {
+        if self.systick.advance(now) > 0 && self.systick.tickint() {
+            self.pendst_set = true;
+        }
+    }
+
+    /// Software read of a SysTick register at tick `now` (clears
+    /// COUNTFLAG on SYST_CSR).
+    pub fn systick_read(&mut self, offset: u32, now: u64) -> u32 {
+        self.systick_advance(now);
+        self.systick.read(offset)
+    }
+
+    /// Software write of a SysTick register at tick `now`.
+    pub fn systick_write(&mut self, offset: u32, value: u32, now: u64) {
+        self.systick_advance(now);
+        self.systick.write(offset, value);
+    }
+
+    // --- EPPB NMI_MASK (RP2350 §3.2.1, 0xE008_0000) ---
+
+    /// NMI_MASK0 (IRQ 0-31) / NMI_MASK1 (IRQ 32-51).
+    pub fn nmi_mask(&self, word: usize) -> u32 {
+        self.nmi_mask.get(word).copied().unwrap_or(0)
+    }
+
+    /// Read an EPPB register at `offset` (relative to 0xE008_0000).
+    /// NMI_MASK0/1 are implemented; SLEEPCTRL and the rest read 0.
+    pub fn eppb_read(&self, offset: u32) -> u32 {
+        match offset {
+            0x0 => self.nmi_mask[0],
+            0x4 => self.nmi_mask[1],
+            _ => 0,
+        }
+    }
+
+    /// Write an EPPB register. NMI_MASK1 keeps bits [19:0] (IRQ 32-51).
+    pub fn eppb_write(&mut self, offset: u32, value: u32) {
+        match offset {
+            0x0 => self.nmi_mask[0] = value,
+            0x4 => self.nmi_mask[1] = value & 0x000F_FFFF,
+            _ => {}
+        }
+    }
+
     /// Read SCS register at `offset` (relative to 0xE000E000).
     pub fn read(&self, offset: u32) -> u32 {
         match offset {
             OFFSET_ICSR => {
                 let mut v = (self.vectactive() as u32) & 0x1FF;
+                if self.nmi_pending {
+                    v |= ICSR_PENDNMI_SET;
+                }
                 if self.pendsv_set {
                     v |= ICSR_PENDSV_SET;
                 }
@@ -424,6 +554,9 @@ impl Scs {
             OFFSET_HFSR => self.hfsr,
             OFFSET_MMFAR => self.mmfar,
             OFFSET_BFAR => self.bfar,
+            // SysTick: side-effect-free view as of the last advance (the
+            // CPU bus routes software reads through `systick_read`).
+            crate::systick::SYST_CSR..=crate::systick::SYST_CALIB => self.systick.peek(offset),
             // CPACR: implemented access-control fields are retained and read
             // back; all other bits read as 0 (FPU PoC step F0).
             OFFSET_CPACR => self.cpacr,
@@ -437,7 +570,13 @@ impl Scs {
     pub fn write(&mut self, offset: u32, value: u32) -> bool {
         match offset {
             OFFSET_ICSR => {
-                // PENDSV / PENDST set/clr bits — set has priority if both 1.
+                // PENDNMI / PENDSV / PENDST set/clr bits — set has priority
+                // if both are 1.
+                if value & ICSR_PENDNMI_SET != 0 {
+                    self.nmi_pending = true;
+                } else if value & ICSR_PENDNMI_CLR != 0 {
+                    self.nmi_pending = false;
+                }
                 if value & ICSR_PENDSV_SET != 0 {
                     self.pendsv_set = true;
                 } else if value & ICSR_PENDSV_CLR != 0 {
@@ -475,6 +614,11 @@ impl Scs {
             OFFSET_HFSR => self.hfsr &= !(value & hfsr::DEFINED),
             OFFSET_MMFAR => self.mmfar = value,
             OFFSET_BFAR => self.bfar = value,
+            // SysTick without a tick (unit tests / debugger): applied at
+            // the last advance point. The CPU bus uses `systick_write`.
+            crate::systick::SYST_CSR | crate::systick::SYST_RVR | crate::systick::SYST_CVR => {
+                self.systick.write(offset, value)
+            }
             // CPACR: retain only the fields of coprocessors RP2350
             // implements (CP0/4/5/7/10/11) so firmware can enable them and
             // read the bits back. Unassigned fields are RAZ/WI.
@@ -769,8 +913,130 @@ mod tests {
     #[test]
     fn unknown_offsets_are_silently_absorbed() {
         let mut scs = Scs::new();
-        // SYST_CSR @ 0x010 — not modelled by MVP.
-        assert!(scs.write(0x010, 0x7));
-        assert_eq!(scs.read(0x010), 0);
+        // ACTLR @ 0x008 — not modelled.
+        assert!(scs.write(0x008, 0x7));
+        assert_eq!(scs.read(0x008), 0);
+    }
+
+    #[test]
+    fn icsr_pendnmi_set_and_clear() {
+        let mut scs = Scs::new();
+        assert!(!scs.nmi_pending());
+        scs.write(OFFSET_ICSR, ICSR_PENDNMI_SET);
+        assert!(scs.nmi_pending());
+        assert_ne!(scs.read(OFFSET_ICSR) & ICSR_PENDNMI_SET, 0);
+        // PENDNMICLR reads as 0 (write-only action).
+        assert_eq!(scs.read(OFFSET_ICSR) & ICSR_PENDNMI_CLR, 0);
+        // Set wins over clear in the same write.
+        scs.write(OFFSET_ICSR, ICSR_PENDNMI_SET | ICSR_PENDNMI_CLR);
+        assert!(scs.nmi_pending());
+        scs.write(OFFSET_ICSR, ICSR_PENDNMI_CLR);
+        assert!(!scs.nmi_pending());
+        // Writing 0 changes nothing.
+        scs.set_nmi_pending(true);
+        scs.write(OFFSET_ICSR, 0);
+        assert!(scs.nmi_pending());
+    }
+
+    #[test]
+    fn aircr_read_value_and_endianness() {
+        let mut scs = Scs::new();
+        // VECTKEYSTAT 0xFA05, ENDIANNESS (bit 15) = 0 little endian.
+        assert_eq!(scs.read(OFFSET_AIRCR), 0xFA05_0000);
+        scs.write(OFFSET_AIRCR, AIRCR_VECTKEY_WRITE | (3 << 8) | (1 << 15));
+        assert_eq!(scs.read(OFFSET_AIRCR), 0xFA05_0300);
+        // A write with the read key (0xFA05) is ignored too.
+        scs.write(OFFSET_AIRCR, 0xFA05_0700);
+        assert_eq!(scs.aircr_prigroup(), 3);
+    }
+
+    #[test]
+    fn group_priority_follows_prigroup_with_four_implemented_bits() {
+        let mut scs = Scs::new();
+        let set = |scs: &mut Scs, g: u32| scs.write(OFFSET_AIRCR, AIRCR_VECTKEY_WRITE | (g << 8));
+        for g in 0..=3 {
+            set(&mut scs, g);
+            for p in 0..16 {
+                assert_eq!(
+                    scs.group_priority(p),
+                    p,
+                    "PRIGROUP {g}: no subpriority bits"
+                );
+            }
+        }
+        set(&mut scs, 4); // group [7:5], sub [4]
+        assert_eq!(scs.group_priority(0b0011), 0b0010);
+        assert_eq!(scs.group_priority(0b1111), 0b1110);
+        set(&mut scs, 5); // group [7:6]
+        assert_eq!(scs.group_priority(0b0111), 0b0100);
+        set(&mut scs, 6); // group [7]
+        assert_eq!(scs.group_priority(0b0111), 0);
+        assert_eq!(scs.group_priority(0b1001), 0b1000);
+        set(&mut scs, 7); // no group bits
+        assert_eq!(scs.group_priority(15), 0);
+        // Fixed negative priorities are untouched.
+        assert_eq!(scs.group_priority(-1), -1);
+        assert_eq!(scs.group_priority(-2), -2);
+    }
+
+    #[test]
+    fn any_system_exception_pending_covers_every_pend_source() {
+        let mut scs = Scs::new();
+        assert!(!scs.any_system_exception_pending());
+        scs.write(OFFSET_SHCSR, shcsr::USGFAULTENA | shcsr::MEMFAULTENA);
+        assert!(!scs.any_system_exception_pending(), "enable bits only");
+        for pend in [ICSR_PENDNMI_SET, ICSR_PENDSV_SET, ICSR_PENDST_SET] {
+            scs.write(OFFSET_ICSR, pend);
+            assert!(scs.any_system_exception_pending(), "{pend:#x}");
+            scs.set_nmi_pending(false);
+            scs.set_pendsv(false);
+            scs.set_pendst(false);
+            assert!(!scs.any_system_exception_pending());
+        }
+        for pended in [
+            shcsr::USGFAULTPENDED,
+            shcsr::MEMFAULTPENDED,
+            shcsr::BUSFAULTPENDED,
+            shcsr::SVCALLPENDED,
+        ] {
+            scs.set_shcsr_bit(pended, true);
+            assert!(scs.any_system_exception_pending(), "{pended:#x}");
+            scs.set_shcsr_bit(pended, false);
+        }
+    }
+
+    #[test]
+    fn eppb_nmi_mask_round_trip() {
+        let mut scs = Scs::new();
+        scs.eppb_write(0x0, 0xFFFF_FFFF);
+        scs.eppb_write(0x4, 0xFFFF_FFFF);
+        assert_eq!(scs.eppb_read(0x0), 0xFFFF_FFFF);
+        assert_eq!(scs.eppb_read(0x4), 0x000F_FFFF, "IRQ 32-51 only");
+        assert_eq!(scs.nmi_mask(1), 0x000F_FFFF);
+        scs.eppb_write(0x8, 0x1234); // SLEEPCTRL: not modelled
+        assert_eq!(scs.eppb_read(0x8), 0);
+    }
+
+    #[test]
+    fn systick_registers_through_scs_and_tickint_pends() {
+        use crate::systick::{SYST_CALIB, SYST_CSR, SYST_CVR, SYST_RVR, csr};
+        let mut scs = Scs::new();
+        scs.systick_write(SYST_RVR, 4, 0);
+        scs.systick_write(SYST_CSR, csr::ENABLE | csr::CLKSOURCE, 0);
+        assert_eq!(scs.read(SYST_RVR), 4);
+        assert_eq!(scs.read(SYST_CALIB), crate::systick::SYST_CALIB_VALUE);
+        // 1 -> 0 at tick 5 without TICKINT: COUNTFLAG only.
+        scs.systick_advance(5);
+        assert!(!scs.pendst_set());
+        assert_ne!(scs.systick_read(SYST_CSR, 5) & csr::COUNTFLAG, 0);
+        assert_eq!(scs.systick_read(SYST_CSR, 5) & csr::COUNTFLAG, 0);
+        scs.systick_write(SYST_CSR, csr::ENABLE | csr::TICKINT | csr::CLKSOURCE, 5);
+        assert_eq!(scs.systick.next_fire(), 10);
+        scs.systick_advance(10);
+        assert!(scs.pendst_set(), "TICKINT pends SysTick");
+        assert_ne!(scs.read(OFFSET_ICSR) & ICSR_PENDST_SET, 0);
+        scs.write(OFFSET_ICSR, ICSR_PENDST_CLR);
+        assert!(!scs.pendst_set());
+        assert_eq!(scs.systick_read(SYST_CVR, 12), 3);
     }
 }

@@ -13,5 +13,6 @@ pub mod sio;
 pub mod snapshot;
 pub mod sysexc;
 pub mod system;
+pub mod systick;
 pub mod timer;
 pub mod uart;

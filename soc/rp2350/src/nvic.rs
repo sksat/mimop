@@ -186,6 +186,13 @@ impl Nvic {
         }
     }
 
+    /// True when any IRQ is pending (enabled or not). Cheap pre-check for
+    /// the per-tick arbitration.
+    #[inline]
+    pub fn any_pending(&self) -> bool {
+        (self.pending[0] | self.pending[1]) != 0
+    }
+
     pub fn is_pending(&self, irq: u8) -> bool {
         (irq as usize) < NUM_IRQS && self.pending[irq_word(irq)] & irq_bit(irq) != 0
     }
@@ -222,8 +229,9 @@ impl Nvic {
     /// Lowest numeric priority among active IRQs (= highest priority).
     /// Returns [`THREAD_EXECUTION_PRIORITY`] when no IRQ is active.
     ///
-    /// System exceptions (NMI/HardFault/...) are not modelled in the MVP,
-    /// so this only covers external IRQs.
+    /// Only covers external IRQs and ignores AIRCR.PRIGROUP; the
+    /// system-exception arbiter uses `crate::sysexc::execution_priority`
+    /// (active stack incl. NMI / HardFault / ..., group priorities).
     pub fn execution_priority(&self) -> u16 {
         let mut min_prio: u16 = THREAD_EXECUTION_PRIORITY;
         let mut any = false;
@@ -261,7 +269,14 @@ impl Nvic {
     /// at the given execution priority *after* applying PRIMASK / BASEPRI
     /// / FAULTMASK. Returns `Some((irq, prio_level))`.
     pub fn highest_pending_irq(&self, mask: IrqMask, current_priority: u16) -> Option<(u8, u8)> {
-        let threshold = mask.effective_priority(current_priority);
+        self.highest_pending_irq_below(mask.effective_priority(current_priority))
+    }
+
+    /// Highest-priority pending & enabled, non-active IRQ whose priority
+    /// level is strictly below `threshold` (an already-boosted execution
+    /// priority, e.g. from [`crate::sysexc::execution_priority`], which
+    /// also applies AIRCR.PRIGROUP). Ties go to the lower IRQ number.
+    pub fn highest_pending_irq_below(&self, threshold: i16) -> Option<(u8, u8)> {
         let mut best: Option<(u8, u8)> = None;
         for word_idx in 0..2 {
             let actionable =

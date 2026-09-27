@@ -83,6 +83,26 @@ pub fn print_summary(result: &RunResult) {
     }
 }
 
+/// Print the structured lockup report (cause, CFSR / HFSR, BFAR / MMFAR)
+/// when the run ended in a core lockup.
+pub fn print_lockup(result: &RunResult) {
+    if let Some(lockup) = &result.lockup {
+        eprintln!(
+            "LOCKUP: core{} in {} (exception {})",
+            lockup.core, lockup.active_name, lockup.active_exception
+        );
+        eprintln!("  cause: {} at pc=0x{:08X}", lockup.cause, lockup.pc);
+        let mut regs = format!("  CFSR=0x{:08X} HFSR=0x{:08X}", lockup.cfsr, lockup.hfsr);
+        if let Some(bfar) = lockup.bfar {
+            regs.push_str(&format!(" BFAR=0x{bfar:08X}"));
+        }
+        if let Some(mmfar) = lockup.mmfar {
+            regs.push_str(&format!(" MMFAR=0x{mmfar:08X}"));
+        }
+        eprintln!("{regs}");
+    }
+}
+
 /// Print circuit device states.
 pub fn print_circuit_devices(devices: &[CircuitDeviceInfo]) {
     eprintln!("Circuit devices:");

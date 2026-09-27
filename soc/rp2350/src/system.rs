@@ -263,21 +263,16 @@ pub struct Rp2350System {
 
 /// How [`Rp2350System`] handles an architectural fault raised by an
 /// instruction (UsageFault UNDEFINSTR / INVSTATE / NOCP / UNALIGNED /
-/// DIVBYZERO / STKOF, precise BusFault, SVCall — see
-/// [`crate::sysexc::classify`]) or by an exception return (UNSTKERR).
-/// Emulator stops (BKPT, unimplemented instructions, bus errors at
-/// addresses silicon would answer, RCP faults) always halt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum FaultPolicy {
-    /// Deliver the exception architecturally (vector through VTOR,
-    /// escalate to HardFault, lock up when nothing can be taken).
-    #[default]
-    Deliver,
-    /// Halt *before* delivering, with the classic
-    /// `"core{n} cpu error: {err:?}"` reason — for CPU-level diagnostics
-    /// and tests that want to observe the raw executor error.
-    HaltBeforeDelivery,
-}
+/// DIVBYZERO / STKOF, precise BusFault, MemManage IACCVIOL, SVCall — see
+/// [`crate::sysexc::classify`]), by an exception return (UNSTKERR), or by
+/// the RCP (NMI on both cores). Emulator stops (BKPT, unimplemented
+/// instructions, bus errors at addresses silicon would answer, a stalled
+/// RCP port) always halt.
+///
+/// The type is shared with the board layer
+/// ([`essiun_core::board::FaultPolicy`]) so board crates and the CLI
+/// (`--fault-policy`) select it through `BoardSystem::set_fault_policy`.
+pub use essiun_core::board::FaultPolicy;
 
 impl Rp2350System {
     pub fn new() -> Self {
@@ -382,6 +377,35 @@ impl Rp2350System {
     /// locked up (see [`crate::sysexc::Lockup`]).
     pub fn lockup(&self) -> Option<&Lockup> {
         self.lockup.as_ref()
+    }
+
+    /// Board-level [`essiun_core::board::LockupReport`] of [`Self::lockup`]:
+    /// the cause plus the locked-up core's CFSR / HFSR and, when their
+    /// VALID bits are set, BFAR / MMFAR.
+    pub fn lockup_report(&self) -> Option<essiun_core::board::LockupReport> {
+        use crate::scs::cfsr;
+        let lockup = self.lockup.as_ref()?;
+        let scs = if lockup.core == 0 {
+            &self.scs0
+        } else {
+            &self.scs1
+        };
+        let active_name = match crate::sysexc::Exception::from_number(lockup.active_exception) {
+            None => "Thread mode".to_string(),
+            Some(crate::sysexc::Exception::Irq(n)) => format!("IRQ{n}"),
+            Some(e) => e.name().to_string(),
+        };
+        Some(essiun_core::board::LockupReport {
+            core: lockup.core,
+            cause: lockup.cause.to_string(),
+            active_exception: lockup.active_exception,
+            active_name,
+            pc: lockup.pc,
+            cfsr: scs.cfsr(),
+            hfsr: scs.hfsr(),
+            bfar: (scs.cfsr() & cfsr::BFARVALID != 0).then(|| scs.bfar()),
+            mmfar: (scs.cfsr() & cfsr::MMARVALID != 0).then(|| scs.mmfar()),
+        })
     }
 
     pub fn fault_policy(&self) -> FaultPolicy {
@@ -602,6 +626,16 @@ impl Rp2350System {
             self.uart1.commit_due_rx(self.current_tick.0);
         }
 
+        // SysTick (fault step F3): one compare per core per tick; the
+        // counter itself is evaluated lazily (`crate::systick`).
+        let now = self.current_tick.0;
+        if now >= self.scs0.systick.next_fire() {
+            self.scs0.systick_advance(now);
+        }
+        if self.core1_running && now >= self.scs1.systick.next_fire() {
+            self.scs1.systick_advance(now);
+        }
+
         self.settle_timer_irqs();
         self.settle_sio_fifo_irqs();
         // DMA IRQ settle runs alongside the other peripheral IRQ samplers
@@ -774,6 +808,11 @@ impl Rp2350System {
                 // popped the SIO RX FIFO before its INVSTATE check): signal
                 // the inter-core FIFO events either way.
                 self.handle_fifo_side_effects(core_id, fifo_event, fifo_drained);
+                if self.fault_policy == FaultPolicy::Deliver
+                    && let crate::cpu::execute::CpuError::RcpFault { kind } = e
+                {
+                    return self.deliver_rcp_fault(core_id, pc_before, kind);
+                }
                 let Some(cause) = cause else {
                     let context = self.fault_context_suffix(core_id);
                     self.halted = true;
@@ -837,6 +876,11 @@ impl Rp2350System {
             let CpuCore::Arm(state) = core else {
                 unreachable!("checked above");
             };
+            // FAULTMASK is cleared on return from every exception except
+            // NMI (ARMv8-M ExceptionReturn); `exception_return` clears it
+            // unconditionally, so restore it for an NMI return.
+            let faultmask_before = state.faultmask;
+            let returning_from_nmi = scs.vectactive() == crate::sysexc::Exception::Nmi.number();
             match crate::cpu::exception::exception_return(
                 state,
                 &mut bus_for_return,
@@ -845,6 +889,9 @@ impl Rp2350System {
                 exc_return,
             ) {
                 Ok(true) => {
+                    if returning_from_nmi {
+                        state.faultmask = faultmask_before;
+                    }
                     if let Some(exception_number) = scs.pop_active()
                         && exception_number >= 16
                     {
@@ -1259,6 +1306,15 @@ impl Rp2350System {
         } else {
             (&mut self.nvic1, &mut self.scs1)
         };
+        // Fast path: nothing pending anywhere (the common case on every
+        // tick) means no NMI routing, no wake and no dispatch.
+        if !nvic.any_pending() && !scs.any_system_exception_pending() {
+            return;
+        }
+        // EPPB NMI_MASK: a pending IRQ routed to NMI becomes an NMI pend
+        // instead of an NVIC dispatch (the NVIC pending bit is consumed;
+        // level sources re-pend it every tick while asserted).
+        route_nmi_mask(scs, nvic);
         // WFE wake (mask-independent): any pending+enabled IRQ above the
         // active-exception priority is a wake event, regardless of
         // PRIMASK/BASEPRI/FAULTMASK.
@@ -1289,6 +1345,41 @@ impl Rp2350System {
             }
             Err(lockup) => self.enter_lockup(lockup),
         }
+    }
+
+    /// RCP fault under [`FaultPolicy::Deliver`] (datasheet §3.6.3): the
+    /// faulting RCP instruction did not retire; the first fault latches
+    /// [`crate::cpu::rcp::Rcp::fault`] and pends NMI on *both* cores (the
+    /// two RCP instances are linked). The NMI is taken by the normal
+    /// arbitration at the end of the tick. An RCP instruction after the
+    /// fault ([`RcpFaultKind::PortStalled`]) stalls the coprocessor port
+    /// forever — reported as a halt.
+    ///
+    /// [`RcpFaultKind::PortStalled`]: crate::cpu::rcp::RcpFaultKind::PortStalled
+    fn deliver_rcp_fault(
+        &mut self,
+        core_id: u32,
+        pc: u32,
+        kind: crate::cpu::rcp::RcpFaultKind,
+    ) -> bool {
+        use crate::cpu::rcp::RcpFaultKind;
+        if kind == RcpFaultKind::PortStalled {
+            let first = self
+                .rcp
+                .fault
+                .map_or_else(|| "unknown".to_string(), |k| format!("{k:?}"));
+            let context = self.fault_context_suffix(core_id);
+            self.halted = true;
+            self.halt_reason = Some(format!(
+                "core{core_id} RCP port stalled: RCP instruction at pc={pc:#010x} after an \
+                 RCP fault ({first}); the coprocessor port stalls until reset{context}"
+            ));
+            return false;
+        }
+        self.rcp.fault.get_or_insert(kind);
+        self.scs0.set_nmi_pending(true);
+        self.scs1.set_nmi_pending(true);
+        true
     }
 
     /// Deliver a synchronous fault raised by `core_id`'s last instruction.
@@ -1576,6 +1667,9 @@ enum MmioRegion {
     /// MVP routes recognised offsets to [`Nvic`]/[`Scs`]; unknown
     /// offsets in this window read as 0 and absorb writes.
     Scs { offset: u32 },
+    /// RP2350 EPPB (0xE008_0000, 4 KB, core-local): NMI_MASK0/1 are
+    /// modelled in the per-core [`Scs`]; the rest reads 0.
+    Eppb { offset: u32 },
     /// PPB outside the SCS window (debug / FPB / etc.) — silent-stubbed.
     Ppb,
     /// UART0/UART1 (PL011). Offset 0x000 is the side-effect DR.
@@ -1627,6 +1721,9 @@ const PIO1_BASE: u32 = 0x5030_0000;
 const PIO2_BASE: u32 = 0x5040_0000;
 const PIO_WINDOW: u32 = 0x4000; // 4 KB block + 3 × 4 KB aliases
 
+/// RP2350 EPPB base (datasheet §3.7.5, `EPPB_BASE` in the SDK).
+const EPPB_BASE: u32 = 0xE008_0000;
+
 /// Decode an MMIO address into region + offset + atomic-alias semantics.
 fn decode_mmio(address: u32) -> MmioRegion {
     if (SIO_BASE..SIO_END).contains(&address) {
@@ -1641,6 +1738,11 @@ fn decode_mmio(address: u32) -> MmioRegion {
     if (0xE000_E000..0xE000_F000).contains(&address) {
         return MmioRegion::Scs {
             offset: address - 0xE000_E000,
+        };
+    }
+    if (EPPB_BASE..EPPB_BASE + 0x1000).contains(&address) {
+        return MmioRegion::Eppb {
+            offset: address - EPPB_BASE,
         };
     }
     if address >= 0xE000_0000 {
@@ -1735,6 +1837,29 @@ fn decode_mmio(address: u32) -> MmioRegion {
         };
     }
     MmioRegion::Other { addr, write_kind }
+}
+
+/// EPPB NMI_MASK routing (RP2350 §3.2.1): IRQs whose bit is set in this
+/// core's NMI_MASK0/1 and that are pending in its NVIC pend NMI; their
+/// NVIC pending bit is cleared so they are not also dispatched as IRQs
+/// (simplification: on silicon the IRQ line also still reaches the NVIC).
+fn route_nmi_mask(scs: &mut Scs, nvic: &mut Nvic) {
+    for word in 0..2 {
+        let mask = scs.nmi_mask(word);
+        if mask == 0 {
+            continue;
+        }
+        let mut routed = nvic.pending_word(word) & mask;
+        if routed == 0 {
+            continue;
+        }
+        scs.set_nmi_pending(true);
+        while routed != 0 {
+            let bit = routed.trailing_zeros();
+            nvic.clear_pending((word as u32 * 32 + bit) as u8);
+            routed &= routed - 1;
+        }
+    }
 }
 
 /// ` BFAR=...` when CFSR.BFARVALID is set (halt-reason decoration).
@@ -2125,6 +2250,11 @@ impl<'a> SystemBus<'a> {
                 }
                 Some(self.sio.read(self.core_id, offset))
             }
+            // SysTick: reads advance the counter to the current tick and
+            // SYST_CSR clears COUNTFLAG.
+            MmioRegion::Scs {
+                offset: offset @ crate::systick::SYST_CSR..=crate::systick::SYST_CALIB,
+            } => Some(self.scs.systick_read(offset & !3, self.tick.0)),
             MmioRegion::Scs { offset } => Some(
                 // NVIC registers take precedence; anything they don't
                 // recognise falls through to the SCB / debug stub set
@@ -2133,6 +2263,7 @@ impl<'a> SystemBus<'a> {
                     .read_reg(offset)
                     .unwrap_or_else(|| self.scs.read(offset)),
             ),
+            MmioRegion::Eppb { offset } => Some(self.scs.eppb_read(offset & !3)),
             MmioRegion::Ppb => Some(0), // Other PPB regions silent-stubbed
             MmioRegion::Uart { index, offset, .. } => {
                 let uart = if index == 0 {
@@ -2188,11 +2319,21 @@ impl<'a> SystemBus<'a> {
                 }
                 true
             }
+            MmioRegion::Scs {
+                offset: offset @ crate::systick::SYST_CSR..=crate::systick::SYST_CALIB,
+            } => {
+                self.scs.systick_write(offset & !3, value, self.tick.0);
+                true
+            }
             MmioRegion::Scs { offset } => {
                 if self.nvic.write_reg(offset, value) {
                     return true;
                 }
                 self.scs.write(offset, value)
+            }
+            MmioRegion::Eppb { offset } => {
+                self.scs.eppb_write(offset & !3, value);
+                true
             }
             MmioRegion::Ppb => true, // Other PPB regions silent-stubbed
             MmioRegion::Uart {
@@ -6547,5 +6688,250 @@ mod tests {
         );
         assert_eq!((a.pad_p, a.pad_n), (b.pad_p, b.pad_n));
         assert_ne!(a, b, "queued FIFO word differs");
+    }
+
+    // ----- fault step F3: SysTick / NMI / NMI_MASK / IACCVIOL -----------
+
+    use crate::systick::{SYST_CSR, SYST_CVR, SYST_RVR, csr as systick_csr};
+
+    const F3_VTOR: u32 = 0x2000_2000;
+    const F3_HANDLER: u32 = 0x2000_1800;
+
+    /// `B .` thread loop at 0x2000_0000, vector table at `F3_VTOR` with
+    /// every system handler (2..=15) and IRQ0 pointing at a `BX LR`
+    /// handler at `F3_HANDLER`.
+    fn f3_boot() -> Rp2350System {
+        let mut sys = Rp2350System::new();
+        install_idle_b_dot_loop(&mut sys);
+        sys.bus.sram_mut().load(F3_HANDLER, &[0x70, 0x47]); // bx lr
+        for n in 2..=16u32 {
+            sys.bus
+                .sram_mut()
+                .load(F3_VTOR + 4 * n, &(F3_HANDLER | 1).to_le_bytes());
+        }
+        sys.scs0.write(0xD08, F3_VTOR);
+        sys
+    }
+
+    fn f3_state(sys: &Rp2350System) -> &crate::cpu::CpuState {
+        let CpuCore::Arm(state) = &sys.core0 else {
+            unreachable!()
+        };
+        state
+    }
+
+    #[test]
+    fn decode_mmio_eppb_window() {
+        assert_eq!(decode_mmio(0xE008_0000), MmioRegion::Eppb { offset: 0 });
+        assert_eq!(decode_mmio(0xE008_0004), MmioRegion::Eppb { offset: 4 });
+        assert_eq!(decode_mmio(0xE007_FFFC), MmioRegion::Ppb);
+        assert_eq!(decode_mmio(0xE008_1000), MmioRegion::Ppb);
+    }
+
+    #[test]
+    fn systick_exception_fires_at_the_exact_tick_and_periodically() {
+        let mut sys = f3_boot();
+        sysbus_write32(&mut sys, 0xE000_E000 + SYST_RVR, 9);
+        sysbus_write32(&mut sys, 0xE000_E000 + SYST_CVR, 0);
+        sysbus_write32(
+            &mut sys,
+            0xE000_E000 + SYST_CSR,
+            systick_csr::ENABLE | systick_csr::TICKINT | systick_csr::CLKSOURCE,
+        );
+        let mut entries = Vec::new();
+        for _ in 0..35 {
+            let before = sys.scs0.vectactive();
+            assert!(sys.step_one(), "{:?}", sys.halt_reason());
+            if before != 15 && sys.scs0.vectactive() == 15 {
+                entries.push(sys.current_tick.0);
+            }
+        }
+        assert_eq!(entries, vec![10, 20, 30], "one entry per 10 ticks");
+        assert_eq!(f3_state(&sys).mode, ExecMode::Thread);
+        assert!(!sys.scs0.pendst_set());
+    }
+
+    #[test]
+    fn systick_countflag_and_counter_via_the_bus() {
+        let mut sys = f3_boot();
+        sysbus_write32(&mut sys, 0xE000_E000 + SYST_RVR, 4);
+        sysbus_write32(
+            &mut sys,
+            0xE000_E000 + SYST_CSR,
+            systick_csr::ENABLE | systick_csr::CLKSOURCE,
+        );
+        for _ in 0..3 {
+            assert!(sys.step_one());
+        }
+        // tick 3: reloaded to 4 at tick 1 -> 2.
+        assert_eq!(sysbus_read32(&mut sys, 0xE000_E000 + SYST_CVR), 2);
+        for _ in 0..3 {
+            assert!(sys.step_one());
+        }
+        let v = sysbus_read32(&mut sys, 0xE000_E000 + SYST_CSR);
+        assert_ne!(v & systick_csr::COUNTFLAG, 0, "counted to 0 at tick 5");
+        let v = sysbus_read32(&mut sys, 0xE000_E000 + SYST_CSR);
+        assert_eq!(v & systick_csr::COUNTFLAG, 0, "cleared by the read");
+        assert!(!sys.scs0.pendst_set(), "TICKINT = 0: no exception");
+        assert_eq!(sys.scs0.vectactive(), 0);
+    }
+
+    #[test]
+    fn systick_external_reference_is_a_1us_timebase() {
+        let mut sys = f3_boot();
+        sysbus_write32(&mut sys, 0xE000_E000 + SYST_RVR, 1);
+        sysbus_write32(
+            &mut sys,
+            0xE000_E000 + SYST_CSR,
+            systick_csr::ENABLE | systick_csr::TICKINT,
+        );
+        let mut first = None;
+        for _ in 0..400 {
+            assert!(sys.step_one());
+            if first.is_none() && sys.scs0.vectactive() == 15 {
+                first = Some(sys.current_tick.0);
+            }
+        }
+        // Edges at 150 (reload) and 300 (1 -> 0).
+        assert_eq!(first, Some(300));
+    }
+
+    #[test]
+    fn systick_wakes_a_wfe_sleeper_with_primask_set() {
+        let mut sys = f3_boot();
+        if let CpuCore::Arm(state) = &mut sys.core0 {
+            state.primask = true;
+        }
+        sysbus_write32(&mut sys, 0xE000_E000 + SYST_RVR, 4);
+        sysbus_write32(
+            &mut sys,
+            0xE000_E000 + SYST_CSR,
+            systick_csr::ENABLE | systick_csr::TICKINT | systick_csr::CLKSOURCE,
+        );
+        sys.wfe_sleeping[0] = true;
+        for _ in 0..4 {
+            assert!(sys.step_one());
+            assert!(sys.wfe_sleeping[0], "asleep until SysTick pends");
+        }
+        assert!(sys.step_one());
+        assert!(!sys.wfe_sleeping[0], "SysTick pend is a wake event");
+        assert!(sys.scs0.pendst_set(), "PRIMASK blocks dispatch");
+        assert_eq!(sys.scs0.vectactive(), 0);
+    }
+
+    #[test]
+    fn icsr_pendnmiset_store_takes_nmi_under_primask() {
+        let mut sys = f3_boot();
+        if let CpuCore::Arm(state) = &mut sys.core0 {
+            state.primask = true;
+        }
+        sysbus_write32(&mut sys, 0xE000_ED04, 1 << 31);
+        assert_ne!(sysbus_read32(&mut sys, 0xE000_ED04) & (1 << 31), 0);
+        assert!(sys.step_one());
+        assert_eq!(sys.scs0.vectactive(), 2);
+        assert_eq!(f3_state(&sys).pc, F3_HANDLER);
+        assert_eq!(sysbus_read32(&mut sys, 0xE000_ED04) & (1 << 31), 0);
+        assert_ne!(sysbus_read32(&mut sys, 0xE000_ED24) & (1 << 5), 0, "NMIACT");
+    }
+
+    #[test]
+    fn nmi_mask_routes_a_timer_irq_to_nmi() {
+        let mut sys = f3_boot();
+        sysbus_write32(&mut sys, 0xE008_0000, 1); // NMI_MASK0: IRQ0
+        assert_eq!(sysbus_read32(&mut sys, 0xE008_0000), 1);
+        if let CpuCore::Arm(state) = &mut sys.core0 {
+            state.primask = true;
+        }
+        // TIMER0 alarm 0 at 1 us, INTE0; IRQ0 not even enabled in the NVIC.
+        sys.timer0.write(Tick(0), 0x040, 0x01);
+        sys.timer0.write(Tick(0), 0x010, 1);
+        let mut taken = None;
+        for _ in 0..200 {
+            assert!(sys.step_one(), "{:?}", sys.halt_reason());
+            if sys.scs0.vectactive() == 2 {
+                taken = Some(sys.current_tick.0);
+                break;
+            }
+        }
+        assert!(taken.is_some(), "routed IRQ must be taken as NMI");
+        assert!(!sys.nvic0.is_pending(0), "consumed by the NMI routing");
+        assert_eq!(sys.nvic0.active_word(0), 0);
+    }
+
+    #[test]
+    fn execute_never_fetch_is_memmanage_iaccviol() {
+        for (target, xn) in [
+            (0x4000_0000u32, true),
+            (0x5FFF_FFF0, true),
+            (0xA000_0000, true),
+            (0xD000_0000, true),
+            (0xE000_ED00, true),
+            (0xFFFF_FFF0, true),
+            (0x6000_0000, false),
+        ] {
+            let mut sys = f3_boot();
+            sys.scs0.write(0xD24, crate::scs::shcsr::MEMFAULTENA);
+            if let CpuCore::Arm(state) = &mut sys.core0 {
+                state.reg.pc = target;
+            }
+            assert!(sys.step_one(), "{target:#x}: {:?}", sys.halt_reason());
+            let sp = f3_state(&sys).reg.sp_main;
+            if xn {
+                assert_eq!(sys.scs0.vectactive(), 4, "{target:#x}");
+                assert_eq!(sys.scs0.cfsr(), crate::scs::cfsr::IACCVIOL, "{target:#x}");
+                assert_eq!(sys.bus.sram().read32(sp + 24), Some(target));
+            } else {
+                // Executable but no slave: IBUSERR (BusFault disabled ->
+                // HardFault), not IACCVIOL.
+                assert_eq!(sys.scs0.cfsr(), crate::scs::cfsr::IBUSERR, "{target:#x}");
+            }
+        }
+    }
+
+    #[test]
+    fn execute_never_escalates_and_halts_before_delivery() {
+        let mut sys = f3_boot();
+        if let CpuCore::Arm(state) = &mut sys.core0 {
+            state.reg.pc = 0xE000_0000;
+        }
+        assert!(sys.step_one());
+        assert_eq!(sys.scs0.vectactive(), 3, "MEMFAULTENA = 0 -> HardFault");
+        assert_eq!(sys.scs0.hfsr(), crate::scs::hfsr::FORCED);
+        assert_eq!(sys.scs0.mmfar(), 0, "MMARVALID not set, MMFAR untouched");
+
+        let mut sys = f3_boot();
+        sys.set_fault_policy(FaultPolicy::HaltBeforeDelivery);
+        if let CpuCore::Arm(state) = &mut sys.core0 {
+            state.reg.pc = 0x4000_0000;
+        }
+        assert!(!sys.step_one());
+        assert!(
+            sys.halt_reason().unwrap().contains("ExecuteNever"),
+            "{:?}",
+            sys.halt_reason()
+        );
+        assert_eq!(sys.scs0.cfsr(), 0);
+    }
+
+    #[test]
+    fn lockup_report_carries_fault_status() {
+        let mut sys = f3_boot();
+        // HardFault handler itself executes from XN space: lockup.
+        sys.bus
+            .sram_mut()
+            .load(F3_VTOR + 12, &0x4000_0001u32.to_le_bytes());
+        if let CpuCore::Arm(state) = &mut sys.core0 {
+            state.reg.pc = 0xE000_0000;
+        }
+        assert!(sys.step_one());
+        assert!(!sys.step_one());
+        let r = sys.lockup_report().expect("lockup");
+        assert_eq!(r.active_exception, 3);
+        assert_eq!(r.active_name, "HardFault");
+        assert!(r.cause.contains("IACCVIOL"), "{}", r.cause);
+        assert_eq!(r.pc, 0x4000_0000);
+        assert_eq!(r.cfsr, crate::scs::cfsr::IACCVIOL);
+        assert_eq!(r.hfsr, crate::scs::hfsr::FORCED);
+        assert_eq!((r.bfar, r.mmfar), (None, None));
     }
 }

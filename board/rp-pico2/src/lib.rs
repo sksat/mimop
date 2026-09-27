@@ -63,7 +63,10 @@ impl BoardSystem for Pico2System {
         // Full reset (tick, peripherals, halt state) before loading, per
         // the BoardSystem contract — preserving the configured ArchSel
         // (a `with_arch` board must not silently revert to ARM/ARM).
+        // The fault policy is host configuration, not SoC state: keep it.
+        let fault_policy = self.system.fault_policy();
         self.system = Rp2350System::with_arch(self.system.arch_sel());
+        self.system.set_fault_policy(fault_policy);
         let result = self.system.load_elf(data).map_err(|e| format!("{e}"))?;
         Ok(LoadResult {
             segments_loaded: result.segments_loaded,
@@ -86,6 +89,19 @@ impl BoardSystem for Pico2System {
 
     fn halt_reason(&self) -> Option<&str> {
         self.system.halt_reason()
+    }
+
+    fn set_fault_policy(&mut self, policy: essiun_core::board::FaultPolicy) -> Result<(), String> {
+        self.system.set_fault_policy(policy);
+        Ok(())
+    }
+
+    fn fault_policy(&self) -> Option<essiun_core::board::FaultPolicy> {
+        Some(self.system.fault_policy())
+    }
+
+    fn lockup_report(&self) -> Option<essiun_core::board::LockupReport> {
+        self.system.lockup_report()
     }
 
     fn current_tick(&self) -> Tick {
@@ -606,5 +622,54 @@ mod tests {
         let _ = sys.load_elf(&[]);
         assert!(matches!(sys.system.core0, CpuCore::RiscV));
         assert!(matches!(sys.system.core1, CpuCore::Arm(_)));
+    }
+
+    #[test]
+    fn fault_policy_is_selectable_and_survives_load_elf() {
+        use essiun_core::board::{BoardSystem, FaultPolicy};
+        let mut sys = Pico2System::new();
+        let board: &mut dyn BoardSystem = &mut sys;
+        assert_eq!(board.fault_policy(), Some(FaultPolicy::Deliver));
+        board
+            .set_fault_policy(FaultPolicy::HaltBeforeDelivery)
+            .unwrap();
+        let _ = board.load_elf(&[]);
+        assert_eq!(board.fault_policy(), Some(FaultPolicy::HaltBeforeDelivery));
+        assert_eq!(sys.system.fault_policy(), FaultPolicy::HaltBeforeDelivery);
+    }
+
+    #[test]
+    fn lockup_report_through_the_trait() {
+        use essiun_core::board::BoardSystem;
+        use essiun_rp2350::system::CpuCore;
+        let mut sys = Pico2System::new();
+        // UDF in SRAM; VTOR = 0 (zeroed boot ROM): the escalated HardFault
+        // enters vector 0 with T = 0 and locks up on INVSTATE.
+        sys.system
+            .bus
+            .sram_mut()
+            .load(0x2000_0000, &0xDE00u16.to_le_bytes());
+        if let CpuCore::Arm(state) = &mut sys.system.core0 {
+            state.reg.pc = 0x2000_0000;
+            state.reg.sp_main = 0x2004_0000;
+        }
+        let board: &mut dyn BoardSystem = &mut sys;
+        assert!(board.lockup_report().is_none());
+        for _ in 0..4 {
+            if !board.step_one() {
+                break;
+            }
+        }
+        assert!(board.is_halted());
+        let r = board.lockup_report().expect("lockup report");
+        assert_eq!(r.core, 0);
+        assert_eq!(r.active_exception, 3);
+        assert_eq!(r.active_name, "HardFault");
+        assert_eq!(r.cause, "UsageFault(INVSTATE)");
+        assert_eq!(r.pc, 0);
+        assert_eq!(r.cfsr, (1 << 16) | (1 << 17), "UNDEFINSTR | INVSTATE");
+        assert_eq!(r.hfsr, 1 << 30, "FORCED");
+        assert_eq!((r.bfar, r.mmfar), (None, None));
+        assert!(r.to_string().contains("core0 lockup in HardFault"), "{r}");
     }
 }

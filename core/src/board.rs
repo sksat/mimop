@@ -224,6 +224,87 @@ pub trait BoardSystem {
     fn rtt_capability(&mut self) -> Option<RttCapability<'_>> {
         None
     }
+
+    /// Select how architectural CPU faults are handled
+    /// ([`FaultPolicy`]). Default: unsupported — boards whose SoC has no
+    /// selectable fault delivery (RP2040, AVR) return `Err` and keep their
+    /// fixed behaviour. RP2350 boards forward it to the SoC.
+    fn set_fault_policy(&mut self, _policy: FaultPolicy) -> Result<(), String> {
+        Err("fault policy selection is not supported on this board".to_string())
+    }
+
+    /// The active [`FaultPolicy`], or `None` when the board has no
+    /// selectable fault delivery.
+    fn fault_policy(&self) -> Option<FaultPolicy> {
+        None
+    }
+
+    /// Structured report of a core lockup (a fault that could not be
+    /// taken), when the board halted because of one. Default `None`.
+    fn lockup_report(&self) -> Option<LockupReport> {
+        None
+    }
+}
+
+/// How a board with architectural fault delivery (RP2350 Cortex-M33)
+/// handles a CPU fault (UsageFault / BusFault / MemManage / SVCall /
+/// RCP NMI).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FaultPolicy {
+    /// Deliver the exception architecturally (vector through VTOR,
+    /// escalate to HardFault, lock up — halt — when nothing can be taken).
+    #[default]
+    Deliver,
+    /// Halt *before* delivering, with the raw CPU error as the halt
+    /// reason (diagnostics, CPU-level tests).
+    HaltBeforeDelivery,
+}
+
+/// Structured lockup information (see [`BoardSystem::lockup_report`]).
+/// Architecture-neutral strings plus the Cortex-M fault status registers
+/// of the locked-up core.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockupReport {
+    /// Core that locked up.
+    pub core: u32,
+    /// Human-readable cause (e.g. `UsageFault(UNDEFINSTR)`).
+    pub cause: String,
+    /// Active exception number when the lockup happened (0 = Thread).
+    pub active_exception: u16,
+    /// Name of the active exception (`Thread mode`, `HardFault`, `NMI` ...).
+    pub active_name: String,
+    /// PC of the faulting context.
+    pub pc: u32,
+    /// CFSR / HFSR of the locked-up core.
+    pub cfsr: u32,
+    pub hfsr: u32,
+    /// BFAR when CFSR.BFARVALID is set.
+    pub bfar: Option<u32>,
+    /// MMFAR when CFSR.MMARVALID is set.
+    pub mmfar: Option<u32>,
+}
+
+impl std::fmt::Display for LockupReport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "core{} lockup in {} (exception {}): {} at pc={:#010x} CFSR={:#010x} HFSR={:#010x}",
+            self.core,
+            self.active_name,
+            self.active_exception,
+            self.cause,
+            self.pc,
+            self.cfsr,
+            self.hfsr
+        )?;
+        if let Some(bfar) = self.bfar {
+            write!(f, " BFAR={bfar:#010x}")?;
+        }
+        if let Some(mmfar) = self.mmfar {
+            write!(f, " MMFAR={mmfar:#010x}")?;
+        }
+        Ok(())
+    }
 }
 
 /// Static board metadata: name, flash size, pin mapping.
@@ -723,6 +804,38 @@ mod tests {
             pio: "{}".into(),
             caps: "{}".into(),
         }
+    }
+
+    #[test]
+    fn fault_policy_defaults_to_unsupported() {
+        let mut sys = dummy("stubby", 0);
+        assert_eq!(sys.fault_policy(), None);
+        assert!(sys.set_fault_policy(FaultPolicy::Deliver).is_err());
+        assert!(sys.lockup_report().is_none());
+        assert_eq!(FaultPolicy::default(), FaultPolicy::Deliver);
+    }
+
+    #[test]
+    fn lockup_report_display_includes_valid_fault_addresses() {
+        let mut r = LockupReport {
+            core: 1,
+            cause: "BusFault(PRECISERR, BFAR=0x30000000)".into(),
+            active_exception: 3,
+            active_name: "HardFault".into(),
+            pc: 0x2000_0100,
+            cfsr: 0x8200,
+            hfsr: 0x4000_0000,
+            bfar: Some(0x3000_0000),
+            mmfar: None,
+        };
+        assert_eq!(
+            r.to_string(),
+            "core1 lockup in HardFault (exception 3): BusFault(PRECISERR, BFAR=0x30000000) \
+             at pc=0x20000100 CFSR=0x00008200 HFSR=0x40000000 BFAR=0x30000000"
+        );
+        r.bfar = None;
+        r.mmfar = Some(0x1234);
+        assert!(r.to_string().ends_with("HFSR=0x40000000 MMFAR=0x00001234"));
     }
 
     #[test]

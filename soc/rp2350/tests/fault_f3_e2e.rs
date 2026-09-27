@@ -1,0 +1,175 @@
+//! Fault step F3 — NMI, PendSV, SysTick, MemManage IACCVIOL and
+//! AIRCR.PRIGROUP on the full `Rp2350System`, driven by assembly firmware
+//! built at test time (skipped when the arm-none-eabi toolchain is
+//! missing):
+//!
+//! * `fault_f3.s`: SysTick periodic count (entry spacing = RVR + 1 ticks),
+//!   NMI via ICSR.PENDNMISET preempting a PRIMASK + FAULTMASK context
+//!   (FAULTMASK survives the NMI return), PRIGROUP 0 vs 5 deciding whether
+//!   a pended higher-priority IRQ nests, IACCVIOL through MemManage and its
+//!   HardFault escalation.
+//! * `ctxsw_f3.s`: a two-task preemptive kernel — SVC starts the first
+//!   task on PSP, SysTick pends PendSV, a task yields with SVC, and PendSV
+//!   switches r4-r11 / PSP.
+//!
+//! The RCP-fault → NMI-on-both-cores path is covered with hand-assembled
+//! streams in `rcp_e2e.rs`.
+
+use essiun_rp2350::scs::{cfsr, hfsr, shcsr};
+use essiun_rp2350::system::{CpuCore, Rp2350System};
+use object::{Object, ObjectSymbol};
+use std::collections::HashMap;
+
+const REC: u32 = 0x2003_E000;
+const LOG0: u32 = 0x2003_E100;
+const LOG1: u32 = 0x2003_E120;
+
+fn arm(sys: &Rp2350System) -> &essiun_rp2350::cpu::CpuState {
+    let CpuCore::Arm(state) = &sys.core0 else {
+        unreachable!("core0 is ARM")
+    };
+    state
+}
+
+fn mem(sys: &Rp2350System, addr: u32) -> u32 {
+    sys.bus.sram().read32(addr).expect("SRAM address")
+}
+
+fn symbols(elf: &[u8]) -> HashMap<String, u32> {
+    let file = object::File::parse(elf).expect("ELF parse");
+    file.symbols()
+        .filter_map(|s| Some((s.name().ok()?.to_string(), s.address() as u32 & !1)))
+        .collect()
+}
+
+#[test]
+fn asm_firmware_f3_scenarios() {
+    let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "fault_f3")
+    else {
+        eprintln!("skipping: arm-none-eabi toolchain not available");
+        return;
+    };
+    let sym = symbols(&elf);
+    let at = |name: &str| *sym.get(name).unwrap_or_else(|| panic!("symbol {name}"));
+
+    let mut sys = Rp2350System::new();
+    sys.load_elf(&elf).expect("ELF load");
+    let done = at("all_done");
+    let mut systick_entries = Vec::new();
+    let mut enable_tick = None;
+    let mut steps = 0;
+    while arm(&sys).reg.pc != done {
+        if arm(&sys).reg.pc == at("s1_enable") {
+            enable_tick = Some(sys.current_tick().0);
+        }
+        let before = sys.scs0.vectactive();
+        assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        if before != 15 && sys.scs0.vectactive() == 15 {
+            systick_entries.push(sys.current_tick().0);
+        }
+        steps += 1;
+        assert!(steps < 20_000, "firmware did not finish");
+    }
+    assert_eq!(mem(&sys, REC + 0x60), 0x600D_600D, "all scenarios ran");
+
+    // --- S1: SysTick every RVR + 1 = 1000 ticks, exactly five entries.
+    let t0 = enable_tick.expect("SysTick enabled");
+    assert_eq!(mem(&sys, REC), 5);
+    assert_eq!(
+        systick_entries,
+        (1..=5).map(|k| t0 + 1000 * k).collect::<Vec<_>>(),
+        "entry k at the enabling store's tick + 1000 k"
+    );
+    assert_eq!(mem(&sys, REC + 0x04), 15, "IPSR = SysTick");
+    assert_ne!(mem(&sys, REC + 0x08) & shcsr::SYSTICKACT, 0);
+    assert!(!sys.scs0.pendst_set());
+    assert_eq!(sys.scs0.systick.next_fire(), u64::MAX, "stopped");
+
+    // --- S2: NMI with PRIMASK and FAULTMASK set.
+    assert_eq!(mem(&sys, REC + 0x10), 2, "IPSR = NMI");
+    assert_eq!(mem(&sys, REC + 0x14), 1, "PRIMASK still set in NMI");
+    assert_eq!(mem(&sys, REC + 0x18), 1, "FAULTMASK still set in NMI");
+    assert_eq!(mem(&sys, REC + 0x1C), at("s2_after"), "stacked PC");
+    assert_eq!(mem(&sys, REC + 0x20), 1, "FAULTMASK survives NMI return");
+    let icsr = mem(&sys, REC + 0x24);
+    assert_eq!(icsr & 0x1FF, 2, "VECTACTIVE");
+    assert_eq!(icsr & (1 << 31), 0, "PENDNMISET cleared by entry");
+
+    // --- S3: PRIGROUP 0 nests IRQ1 inside IRQ0; PRIGROUP 5 does not.
+    let log = |base: u32| (0..3).map(|i| mem(&sys, base + 4 * i)).collect::<Vec<_>>();
+    assert_eq!(log(LOG0), vec![0x10, 0x11, 0x1F], "PRIGROUP 0: nested");
+    assert_eq!(
+        log(LOG1),
+        vec![0x10, 0x1F, 0x11],
+        "PRIGROUP 5: after return"
+    );
+    assert_eq!(sys.scs0.aircr_prigroup(), 0, "restored");
+
+    // --- S4: IACCVIOL.
+    assert_eq!(mem(&sys, REC + 0x40), cfsr::IACCVIOL, "no MMARVALID");
+    assert_eq!(mem(&sys, REC + 0x44), 0x4000_0000, "stacked PC = XN target");
+    assert_eq!(mem(&sys, REC + 0x48), 4, "IPSR = MemManage");
+    assert_eq!(mem(&sys, REC + 0x4C), 0, "MMFAR not written");
+    assert_eq!(mem(&sys, REC + 0x50), cfsr::IACCVIOL);
+    assert_eq!(mem(&sys, REC + 0x54), hfsr::FORCED);
+    assert_eq!(mem(&sys, REC + 0x58), 0xE000_0000);
+    assert_eq!(sys.scs0.cfsr(), 0, "handlers W1C'd CFSR");
+    assert_eq!(sys.scs0.vectactive(), 0);
+}
+
+#[test]
+fn asm_firmware_two_task_context_switch() {
+    let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "ctxsw_f3")
+    else {
+        eprintln!("skipping: arm-none-eabi toolchain not available");
+        return;
+    };
+    const TCB: u32 = 0x2003_E000;
+    const CNT_A: u32 = 0x2003_E020;
+    const CNT_B: u32 = 0x2003_E024;
+    const CORRUPT: u32 = 0x2003_E028;
+    let sym = symbols(&elf);
+    let pendsv = sym["pendsv_handler"];
+
+    let mut sys = Rp2350System::new();
+    sys.load_elf(&elf).expect("ELF load");
+    let mut switch_ticks = Vec::new();
+    for _ in 0..20_000 {
+        let before = arm(&sys).reg.pc;
+        assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        if before != pendsv && arm(&sys).reg.pc == pendsv {
+            switch_ticks.push(sys.current_tick().0);
+        }
+    }
+    assert_eq!(mem(&sys, CORRUPT), 0, "a task saw a corrupted r6");
+    let switches = mem(&sys, TCB + 12);
+    let yields = mem(&sys, TCB + 16);
+    let systicks = mem(&sys, TCB + 20);
+    assert!(switches >= 8, "switches = {switches}");
+    assert_eq!(switches as usize, switch_ticks.len());
+    assert!(yields >= 1, "task B yielded via SVC");
+    assert!(systicks >= 1, "SysTick drove at least one switch");
+    // PENDSVSET is a single pending bit: a SysTick that pends PendSV while
+    // a yield's pend is still outstanding coalesces into one switch.
+    assert!(
+        switches <= yields + systicks,
+        "switches {switches} > yields {yields} + SysTicks {systicks}"
+    );
+    assert!(
+        mem(&sys, CNT_A) > 0 && mem(&sys, CNT_B) > 0,
+        "both tasks ran"
+    );
+    // Thread mode on the process stack, inside one of the task stacks.
+    let s = arm(&sys);
+    assert_eq!(s.control & 0x2, 0x2, "CONTROL.SPSEL = PSP");
+    assert!(
+        (0x2002_F000..0x2003_1000).contains(&s.reg.sp_process),
+        "PSP = {:#x}",
+        s.reg.sp_process
+    );
+    assert_eq!(sys.scs0.vectactive(), 0);
+    assert!(!sys.scs0.pendsv_set());
+    // PendSV (0xF0) never preempted SysTick (0x80) / SVCall (0x00): it
+    // only runs once they returned, so no nesting ever showed on the stack.
+    assert!(sys.scs0.active_stack().is_empty());
+}

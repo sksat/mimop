@@ -48,8 +48,11 @@ pub enum CpuError {
     NoCoprocessor,
     /// The redundancy coprocessor (CP7) raised an RCP fault (see
     /// `cpu::rcp`). Silicon asserts NMI on both cores and stalls the
-    /// coprocessor port; the emulator halts the whole system (MVP). The
-    /// faulting instruction does not retire.
+    /// coprocessor port; the system layer pends NMI on both cores and
+    /// latches the stall (`FaultPolicy::Deliver`, fault step F3), or halts
+    /// (`HaltBeforeDelivery`). `RcpFaultKind::PortStalled` (an RCP
+    /// instruction after the fault) always halts. The faulting
+    /// instruction does not retire.
     RcpFault {
         kind: crate::cpu::rcp::RcpFaultKind,
     },
@@ -72,6 +75,14 @@ pub enum CpuError {
     /// failures are [`CpuError::BusError`] (precise BusFault PRECISERR
     /// with BFAR, or UsageFault UNALIGNED for `BusError::Alignment`).
     FetchError(BusError),
+    /// Instruction fetch from an Execute-Never region of the ARMv8-M
+    /// default memory map ([`is_execute_never`]: Device / PPB / vendor
+    /// system space). Checked before the fetch, so no bus access happens.
+    /// Delivered as MemManage IACCVIOL (no MMFAR) by the system layer; no
+    /// MPU is modelled, so this is the only IACCVIOL source.
+    ExecuteNever {
+        address: u32,
+    },
     /// SDIV / UDIV by zero with CCR.DIV_0_TRP = 1 (UsageFault DIVBYZERO).
     /// Rd is not written.
     DivideByZero,
@@ -90,6 +101,17 @@ impl From<BusError> for CpuError {
     fn from(e: BusError) -> Self {
         CpuError::BusError(e)
     }
+}
+
+/// True when `address` lies in an Execute-Never region of the ARMv8-M
+/// default memory map (ARMv8-M ARM B8.1, no MPU): Peripheral
+/// `0x4000_0000..=0x5FFF_FFFF`, the Device regions
+/// `0xA000_0000..=0xDFFF_FFFF`, and the PPB / vendor System space
+/// `0xE000_0000..=0xFFFF_FFFF`. Code, SRAM and the RAM regions
+/// `0x6000_0000..=0x9FFF_FFFF` are executable.
+#[inline]
+pub fn is_execute_never(address: u32) -> bool {
+    address >= 0x4000_0000 && !(0x6000_0000..0xA000_0000).contains(&address)
 }
 
 /// CCR (SCB) address: the executor reads UNALIGN_TRP / DIV_0_TRP /
@@ -640,15 +662,22 @@ pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>>(
         return Err(CpuError::InvalidState { target: state.pc });
     }
 
+    // Execute-Never regions of the default memory map (MemManage
+    // IACCVIOL) are rejected before any bus access.
+    if is_execute_never(state.pc) {
+        return Err(CpuError::ExecuteNever { address: state.pc });
+    }
+
     // Fetch first halfword
     let hw1 = bus.read16(ctx, state.pc).map_err(CpuError::FetchError)?;
 
     // Fetch second halfword if 32-bit prefix
     let hw2 = if decode::is_32bit_prefix(hw1) {
-        Some(
-            bus.read16(ctx, state.pc.wrapping_add(2))
-                .map_err(CpuError::FetchError)?,
-        )
+        let addr = state.pc.wrapping_add(2);
+        if is_execute_never(addr) {
+            return Err(CpuError::ExecuteNever { address: addr });
+        }
+        Some(bus.read16(ctx, addr).map_err(CpuError::FetchError)?)
     } else {
         None
     };

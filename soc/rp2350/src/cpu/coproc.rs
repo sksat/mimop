@@ -37,7 +37,8 @@
 //! ([`CoprocFault::Undefined`]) surfaces [`CpuError::UndefinedInstruction`]
 //! carrying the first halfword, delivered as an UNDEFINSTR UsageFault by
 //! the system layer. An RCP fault ([`CoprocFault::Rcp`]) surfaces
-//! [`CpuError::RcpFault`] (halt; NMI delivery is fault step F3). A listed instruction the
+//! [`CpuError::RcpFault`] (NMI on both cores under `FaultPolicy::Deliver`,
+//! see `cpu::rcp`; halt otherwise). A listed instruction the
 //! emulator does not model yet ([`CoprocFault::Unimplemented`], e.g. DCP
 //! dmul) surfaces [`CpuError::Unimplemented`] (halt). CP7 when no RCP is
 //! attached (bare CPU harness) is still served by the silent stub (writes
