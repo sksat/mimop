@@ -10,9 +10,9 @@
 //!
 //! Every instruction halfword below was produced by
 //! `arm-none-eabi-as -mcpu=cortex-m33 -mfpu=fpv5-sp-d16 -mthumb` from the
-//! mnemonic in the adjacent comment (no hand-assembled words). No
-//! coprocessor is implemented yet, so an accepted access is the silent
-//! stub (reads return 0).
+//! mnemonic in the adjacent comment (no hand-assembled words). CP0 is the
+//! GPIO coprocessor since Step 1 (see tests/gpioc_e2e.rs): `mrc p0, ..., c8`
+//! samples GPIO_IN, which is 0 here because no pad input is driven.
 
 use essiun_rp2350::system::{CpuCore, Rp2350System};
 
@@ -103,7 +103,7 @@ fn cp0_access_runs_after_firmware_enables_cpacr() {
     assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
     assert_eq!(pc(&sys), park_addr(&p));
     assert_eq!(sys.scs0.cpacr(), 0b11, "CP0 field retained by the SCS");
-    assert_eq!(r3(&sys), 0, "stub MRC answers 0");
+    assert_eq!(r3(&sys), 0, "GPIOC lo_in_get: no pad input driven");
 }
 
 #[test]

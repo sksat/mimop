@@ -24,18 +24,24 @@
 //! 3. **Writeback** of MRC/MRRC results, including the `MRC APSR_nzcv`
 //!    form (`Rt == 15` transfers bits [31:28] into APSR.NZCV).
 //!
-//! No coprocessor is implemented yet: every accepted access is served by
-//! the silent stub (writes ignored, reads return 0), i.e. the pre-Step-0
-//! behaviour, now behind the CPACR gate.
+//! Implemented coprocessors: CP0 = GPIOC ([`super::gpioc`], Step 1), which
+//! maps onto the SIO GPIO registers through the bus. A coprocessor that
+//! rejects an encoding ([`CoprocFault::Undefined`]) surfaces
+//! [`CpuError::UndefinedInstruction`] carrying the first halfword — real
+//! silicon takes an UNDEFINSTR UsageFault, not modelled yet (halt). Every
+//! other accepted access (CP4/CP5 DCP, CP7 RCP) is still served by the
+//! silent stub (writes ignored, reads return 0), i.e. the pre-Step-0
+//! behaviour, behind the CPACR gate.
 //!
 //! Out of scope (KNOWN LIMITATIONS): Secure/Non-secure CPACR banking and
 //! NSACR (the emulator runs everything as Secure), NOCP / UNDEFINSTR
 //! UsageFault delivery.
 
-use essiun_core::bus::BusAccessor;
+use essiun_core::bus::{BusAccessor, BusError};
 
 use super::decode::DecodedInsn;
 use super::execute::CpuError;
+use super::gpioc;
 use super::state::{CpuState, ExecMode};
 
 /// CPACR MMIO address (SCB, ARMv8-M). Read through the bus so the executor
@@ -118,20 +124,41 @@ pub enum CoprocResponse {
     Pair { lo: u32, hi: u32 },
 }
 
+/// Why a coprocessor handler did not complete a request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CoprocFault {
+    /// The coprocessor rejects this encoding (UNDEFINED → UNDEFINSTR).
+    Undefined,
+    /// A bus access made on the coprocessor's behalf failed.
+    Bus(BusError),
+}
+
+impl From<gpioc::GpiocFault> for CoprocFault {
+    fn from(fault: gpioc::GpiocFault) -> Self {
+        match fault {
+            gpioc::GpiocFault::Undefined => Self::Undefined,
+            gpioc::GpiocFault::Bus(e) => Self::Bus(e),
+        }
+    }
+}
+
 /// Route a CPACR-approved request to coprocessor `coproc`.
 ///
-/// Extension points (later R-4 steps): CP0 (GPIOC) maps onto the SIO GPIO
-/// registers through `bus`; CP4/CP5 (DCP) and CP7 (RCP) will keep per-core
-/// state in `state`. Until then every coprocessor is the silent stub.
+/// * CP0 — GPIOC, a fast path onto the SIO GPIO registers through `bus`
+///   (joins the system GPIO resolve via `SioWriteEffect::GpioDirty`).
+/// * everything else — silent stub. Extension points (later R-4 steps):
+///   CP4/CP5 (DCP) and CP7 (RCP) will keep per-core state in `state`.
 pub fn dispatch<Ctx, B: BusAccessor<Ctx>>(
     coproc: u8,
     _state: &mut CpuState,
-    _bus: &mut B,
-    _ctx: &Ctx,
+    bus: &mut B,
+    ctx: &Ctx,
     request: CoprocRequest,
-) -> Result<CoprocResponse, CpuError> {
-    let _ = coproc;
-    Ok(stub_response(&request))
+) -> Result<CoprocResponse, CoprocFault> {
+    match coproc {
+        0 => Ok(gpioc::execute(bus, ctx, &request)?),
+        _ => Ok(stub_response(&request)),
+    }
 }
 
 /// Silent stub (pre-Step-0 behaviour): writes and CDP are ignored, reads
@@ -172,14 +199,43 @@ pub fn execute<Ctx, B: BusAccessor<Ctx>>(
         return Err(CpuError::NoCoprocessor);
     }
 
-    let response = dispatch(coproc, state, bus, ctx, request)?;
+    let response = match dispatch(coproc, state, bus, ctx, request) {
+        Ok(response) => response,
+        Err(CoprocFault::Undefined) => {
+            return Err(CpuError::UndefinedInstruction {
+                halfword: first_halfword(insn),
+            });
+        }
+        Err(CoprocFault::Bus(e)) => return Err(CpuError::BusError(e)),
+    };
     write_back(state, insn, response);
     Ok(true)
 }
 
+/// Re-encode the first halfword of a decoded coprocessor instruction (for
+/// [`CpuError::UndefinedInstruction`]; every field of hw1 is retained by
+/// the lossless decode). Layouts as in `decode::decode_coproc_insn`.
+fn first_halfword(insn: &DecodedInsn) -> u16 {
+    let t = |two: bool| if two { 0x1000u16 } else { 0 };
+    match *insn {
+        DecodedInsn::Mcr { two, opc1, crn, .. } => {
+            0xEE00 | t(two) | (opc1 as u16) << 5 | crn as u16
+        }
+        DecodedInsn::Mrc { two, opc1, crn, .. } => {
+            0xEE10 | t(two) | (opc1 as u16) << 5 | crn as u16
+        }
+        DecodedInsn::Mcrr { two, rt2, .. } => 0xEC40 | t(two) | rt2 as u16,
+        DecodedInsn::Mrrc { two, rt2, .. } => 0xEC50 | t(two) | rt2 as u16,
+        DecodedInsn::Cdp { two, opc1, crn, .. } => {
+            0xEE00 | t(two) | (opc1 as u16) << 4 | crn as u16
+        }
+        _ => unreachable!("coproc::first_halfword called with {insn:?}"),
+    }
+}
+
 /// Split a decoded coprocessor instruction into its target coprocessor
 /// number and the request (with MCR/MCRR source registers already read).
-fn build_request(state: &CpuState, insn: &DecodedInsn) -> (u8, CoprocRequest) {
+pub(crate) fn build_request(state: &CpuState, insn: &DecodedInsn) -> (u8, CoprocRequest) {
     match *insn {
         DecodedInsn::Mcr {
             two,
@@ -363,6 +419,7 @@ mod tests {
     const MRC_P4_APSR: (u16, u16) = (0xEE11, 0xF410); // mrc p4, #0, APSR_nzcv, c1, c0, #0
     const MRRC_P5_R2_R4: (u16, u16) = (0xEC54, 0x2515); // mrrc p5, #1, r2, r4, c5
     const MCRR_P0_R1_R2: (u16, u16) = (0xEC42, 0x1040); // mcrr p0, #4, r1, r2, c0
+    const MCRR_P5_R1_R2: (u16, u16) = (0xEC42, 0x1540); // mcrr p5, #4, r1, r2, c0
     const CDP_P7: (u16, u16) = (0xEEFE, 0xF7ED); // cdp p7, #15, c15, c14, c13, #7
     const MRC_P0_R3: (u16, u16) = (0xEE10, 0x3018); // mrc p0, #0, r3, c0, c8
     const MRC_P1_R3: (u16, u16) = (0xEE10, 0x3110); // mrc p1, #0, r3, c0, c0
@@ -529,7 +586,9 @@ mod tests {
 
     #[test]
     fn mcrr_and_cdp_touch_no_core_register() {
-        for (hw1, hw2) in [MCRR_P0_R1_R2, CDP_P7] {
+        // (CP0 is GPIOC since Step 1 and needs SIO on the bus — see
+        // cpu::gpioc tests; CP5 is still the silent stub.)
+        for (hw1, hw2) in [MCRR_P5_R1_R2, CDP_P7] {
             let (mut state, mut bus) = setup(hw1, hw2, CPACR_ALL_FULL);
             for r in 0..13 {
                 state.r[r] = 0x1000 + r as u32;
@@ -671,6 +730,30 @@ mod tests {
                 value: 0x2222_2222,
             }
         );
+    }
+
+    #[test]
+    fn first_halfword_reencodes_the_fetched_hw1() {
+        // Assembler vectors (arm-none-eabi-as -mcpu=cortex-m33) covering
+        // every form, both `2` variants and non-zero hw1 fields.
+        for (hw1, hw2) in [
+            MCR_P4_R3,
+            MRC_P4_R3,
+            MRC_P4_APSR,
+            MRRC_P5_R2_R4,
+            MCRR_P0_R1_R2,
+            CDP_P7,
+            MRC2_P7_R6,
+            MRC_P7_R9,
+            (0xFEEF, 0x93B2), // mcr2 p3, #7, r9, c15, c2, #5
+            (0xFE74, 0x0C3E), // mrc2 p12, #3, r0, c4, c14, #1
+            (0xFC4E, 0xC9F7), // mcrr2 p9, #15, r12, r14, c7
+            (0xEC5B, 0x5D93), // mrrc p13, #9, r5, r11, c3
+            (0xFEA2, 0x1683), // cdp2 p6, #10, c1, c2, c3, #4
+        ] {
+            let insn = crate::cpu::decode::decode(hw1, Some(hw2)).unwrap();
+            assert_eq!(first_halfword(&insn), hw1, "{insn:?}");
+        }
     }
 
     #[test]

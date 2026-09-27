@@ -247,6 +247,14 @@ remaining work safely across parallel agents.
     decode fix — LDC/STC `P=1 U=0 D=1 W=0` rows no longer misread as
     MRRC — stays inside `CoprocStub`). Gate green again; per-instruction
     coproc / VFP specs remain the R-4 follow-up.
+  - **GPIOC (Phase R-4 coproc Step 1, 2026-09)**: execute-side only. CP0
+    transfers keep decoding as the lossless `Mcr`/`Mrc`/`Mcrr`/`Mrrc`/
+    `Cdp` kinds; which CP0 encodings exist (the 55 pico-sdk
+    `gpio_coproc.h` forms) is decided by the coprocessor at execute time
+    (`cpu::gpioc`), and the rest raise `UndefinedInstruction` there —
+    as on silicon, where the core forwards the transfer and the
+    coprocessor rejects it. Decoder output and all sweep counts are
+    unchanged.
 
 ## Decoder permissiveness policy (revised 2026-06)
 

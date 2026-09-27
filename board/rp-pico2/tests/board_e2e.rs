@@ -99,3 +99,44 @@ fn riscv_elf_is_rejected_until_hazard3_lands() {
     assert!(err.contains("RISC-V"), "got: {err}");
     assert!(err.contains("R-1.5"), "got: {err}");
 }
+
+/// Run a `gpioc_ops`-style firmware to its `done` loop (r0 = 0x600D600D)
+/// through the board API and return the `gpio_output_state` snapshot.
+fn run_gpioc_firmware(name: &str) -> Option<(essiun_core::board::GpioSnapshot, bool)> {
+    let elf = build(name)?;
+    let mut sys = Pico2System::new();
+    sys.load_elf(&elf).expect("ELF load via BoardSystem");
+    let done = |sys: &Pico2System| match &sys.soc().core0 {
+        essiun_rp_pico2::rp2350::system::CpuCore::Arm(state) => state.reg.r[0] == 0x600D_600D,
+        _ => unreachable!("core0 is ARM"),
+    };
+    for _ in 0..400 {
+        if done(&sys) {
+            break;
+        }
+        assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+    }
+    assert!(done(&sys), "{name} did not reach its done loop");
+    Some((sys.gpio_output_state(), led_on(&sys)))
+}
+
+#[test]
+fn gpioc_firmware_output_matches_sio_twin_through_board_api() {
+    // Phase R-4 coproc Step 1: the GPIO coprocessor (CP0) drives the same
+    // pins as the equivalent SIO MMIO firmware, observed through the
+    // BoardSystem snapshot the CLI / web bridge consume.
+    let (Some((via_gpioc, led_gpioc)), Some((via_sio, led_sio))) = (
+        run_gpioc_firmware("gpioc_ops"),
+        run_gpioc_firmware("gpioc_ops_sio"),
+    ) else {
+        eprintln!("skipping: arm-none-eabi toolchain not available");
+        return;
+    };
+    assert_eq!(via_gpioc.output, via_sio.output);
+    assert_eq!(via_gpioc.output_enable, via_sio.output_enable);
+    // FUNCSEL = SIO on GPIO0-7, 25 and 32-35 (see gpioc_ops.s).
+    assert_eq!(via_gpioc.output, 0x0200_0084 | 0xB << 32);
+    assert_eq!(via_gpioc.output_enable, 0x0200_00B7 | 0xF << 32);
+    assert_eq!(via_gpioc.pin_count, 48);
+    assert!(led_gpioc && led_sio, "GPIO25 (LED) driven high by both");
+}
