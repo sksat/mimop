@@ -1768,7 +1768,11 @@ impl<'a> Rp2350DmaBus<'a> {
         }
     }
 
-    /// DMA write policy: only UART0/1 are reachable.
+    /// DMA write policy (emulator model limitation, not hardware): only
+    /// UART0/1 (all registers), the PIO TXF registers and the HSTX FIFO
+    /// data register are reachable. On silicon the DMA is a full bus master
+    /// and could also write e.g. HSTX_CTRL; here such writes are a DMA bus
+    /// error.
     ///
     /// - DR (offset 0..3): the byte is pushed into the TX FIFO natively — no
     ///   RMW, and the APB atomic-alias `WriteKind` does not apply (the DR is
@@ -5926,6 +5930,8 @@ mod tests {
             assert!(dbus.write32(HSTX_FIFO_WR, 0xDEAD_BEEF));
             assert!(dbus.write8(HSTX_FIFO_WR, 0xA5), "byte → one push");
             assert!(dbus.write16(HSTX_FIFO_WR + 2, 0x1234), "half → one push");
+            // Emulator DMA-bus policy (model limitation — silicon DMA is a
+            // full bus master): only the FIFO data register is reachable.
             assert!(!dbus.write32(HSTX_CSR, 1), "CTRL not DMA-writable");
             assert!(
                 !dbus.write32(HSTX_FIFO_STAT, 1 << 10),
@@ -6018,6 +6024,45 @@ mod tests {
         );
         assert_eq!(words_from_samples(&trace), buf);
         assert!(!sys.hstx.is_active(), "idle after the buffer drains");
+    }
+
+    /// Subsystem order CPU -> DMA -> HSTX: with HSTX enabled and starved, a
+    /// word the DMA pushes in tick T is shifted out in the same tick T.
+    #[test]
+    fn dma_push_reaches_hstx_shifter_in_the_same_tick() {
+        let mut sys = Rp2350System::new();
+        install_idle_b_dot_loop(&mut sys);
+        sys.hstx.enable_trace(64);
+        let src = 0x2000_3000u32;
+        sys.bus.sram_mut().load(src, &0x0403_0201u32.to_le_bytes());
+        for i in 0..8 {
+            sysbus_write32(&mut sys, hstx_bit(i), i | ((i + 8) << 8));
+        }
+        sysbus_write32(&mut sys, HSTX_CSR, hstx_csr(true, 16, 2));
+        program_ch0_m2m(
+            &mut sys,
+            src,
+            HSTX_FIFO_WR,
+            1,
+            CTRL_EN | CTRL_DATA_SIZE_WORD | CTRL_INCR_READ | ctrl_treq(DREQ_HSTX),
+        );
+        assert!(sys.dma.has_active_channels());
+        assert_eq!(sys.hstx.fifo_level(), 0, "HSTX starved before the DMA");
+        let mut write_tick = None;
+        for _ in 0..20 {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+            if !sys.dma.has_active_channels() {
+                write_tick = Some(sys.current_tick.0);
+                break;
+            }
+        }
+        let write_tick = write_tick.expect("DMA transferred the word");
+        let trace = sys.hstx.take_trace();
+        assert_eq!(trace.len(), 1, "shifted in the DMA write tick");
+        assert!(trace[0].shifted);
+        assert_eq!(trace[0].tick.0, write_tick);
+        assert_eq!((trace[0].p, trace[0].n), (0x01, 0x02));
+        assert_eq!(sys.hstx.fifo_level(), 0);
     }
 
     /// HSTX output on GPIO12..19 via FUNCSEL 0: the pad shows the
@@ -6148,5 +6193,30 @@ mod tests {
         assert_eq!(snap.fifo_stat, 1);
         assert_eq!(snap.expander, crate::hstx::ExpanderState::NeedCommand);
         assert_eq!((snap.pad_p, snap.pad_n), (0, 0));
+        assert_eq!(snap.datapath.fifo_level, 1);
+        assert_eq!(snap.datapath.fifo[0], 7);
+        assert_eq!(snap.datapath.clk_phase, 0, "held at CLKPHASE while EN=0");
+
+        // Mid-flight datapath differences that are invisible through CSR /
+        // STAT / expander state / pads must still show up in the snapshot.
+        let mk = |second: u32| {
+            let mut sys = Rp2350System::new();
+            park_core0_b_dot(&mut sys);
+            sysbus_write32(&mut sys, hstx_bit(0), 0);
+            sysbus_write32(&mut sys, HSTX_FIFO_WR, 0);
+            sysbus_write32(&mut sys, HSTX_FIFO_WR, second);
+            sysbus_write32(&mut sys, HSTX_CSR, hstx_csr(true, 0, 1));
+            assert!(sys.step_one());
+            let mut rec = crate::snapshot::SnapshotRecorder::new();
+            rec.capture(&sys, "hstx");
+            rec.all()[0].hstx
+        };
+        let (a, b) = (mk(0x10), mk(0x20));
+        assert_eq!(
+            (a.csr, a.fifo_stat, a.expander),
+            (b.csr, b.fifo_stat, b.expander)
+        );
+        assert_eq!((a.pad_p, a.pad_n), (b.pad_p, b.pad_n));
+        assert_ne!(a, b, "queued FIFO word differs");
     }
 }

@@ -270,10 +270,12 @@ impl PioSnapshot {
     }
 }
 
-/// Compact HSTX state (R-4 HSTX step A): the MMIO-visible CSR and FIFO
-/// STAT, the expander state and the current pad levels. BITx /
-/// EXPAND_* are rare-touch configuration and are read through MMIO when
-/// needed; the per-cycle output stream is the opt-in `Hstx` sample trace.
+/// HSTX state (R-4 HSTX step A): the MMIO-visible CSR and FIFO STAT, the
+/// expander state, the current pad levels and the full internal datapath
+/// (BITx / EXPAND_*, FIFO contents, output shift register, clock
+/// generator phase, expander registers), so two systems whose HSTX
+/// datapaths differ mid-flight produce different snapshots. The per-cycle
+/// output stream is the opt-in `Hstx` sample trace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HstxSnapshot {
     /// `HSTX_CTRL.CSR`.
@@ -286,6 +288,8 @@ pub struct HstxSnapshot {
     pub pad_p: u8,
     /// End-of-cycle output byte (what the pads show).
     pub pad_n: u8,
+    /// Full internal datapath state.
+    pub datapath: crate::hstx::HstxDatapathState,
 }
 
 impl HstxSnapshot {
@@ -296,6 +300,7 @@ impl HstxSnapshot {
             expander: h.expander_state(),
             pad_p: h.pad_p(),
             pad_n: h.pad_n(),
+            datapath: h.datapath_state(),
         }
     }
 }

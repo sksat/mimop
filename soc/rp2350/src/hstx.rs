@@ -46,7 +46,12 @@
 //! not consistent with that description (CLKPHASE=2 is out of range, and
 //! CLKPHASE=1 puts the rising edge on the cycle boundary): we pin their
 //! waveforms as-is and only guarantee what the datasheet also states, that
-//! the two settings are inverses of each other. Not HIL-verified.
+//! the two settings are inverses of each other. Concretely, under this
+//! model the §12.11.4.1 "active rising edge" setting (CLKDIV=1,
+//! CLKPHASE=1) gives P=high, N=low, i.e. a *falling* edge at the data
+//! centre; the centre-aligned rising-edge SDR clock is CLKDIV=1,
+//! CLKPHASE=0 (P=low, N=high). Firmware that copies the §12.11.4.1 values
+//! therefore sees an inverted clock here. Not HIL-verified.
 //!
 //! ## Command expander (§12.11.5)
 //!
@@ -62,7 +67,15 @@
 //!   by `RAW_SHIFT` per output word (RAW_N_SHIFTS ignored).
 //! * `NOP` (0xf): no data.
 //! * The count is the number of words delivered to the output shifter.
-//! * The cycle that pops a command delivers no word (bubble).
+//! * The cycle that pops a command delivers no word (bubble). A command is
+//!   popped either on a refill request (the shifter is empty → a visible
+//!   bubble) or ahead of time on a cycle where the shifter is busy for the
+//!   whole cycle and so takes nothing from the expander (look-ahead; hides
+//!   the bubble when `CSR.N_SHIFTS > 1`). A cycle on which the expander
+//!   hands a word to the shifter never also pops a command, whether that
+//!   word came from the FIFO or from the expansion register (RAW_REPEAT /
+//!   RAW with `RAW_N_SHIFTS > 1`), so with `N_SHIFTS = 1` every command
+//!   costs one bubble cycle.
 //! * **TODO (TMDS step)**: `TMDS` (0x2), `TMDS_REPEAT` (0x3) and the
 //!   reserved opcodes are not implemented. Popping one moves the expander
 //!   to [`ExpanderState::Unsupported`]: it stops consuming the FIFO and
@@ -146,6 +159,28 @@ pub struct HstxSample {
     pub p: u8,
     pub n: u8,
     pub shifted: bool,
+}
+
+/// Internal HSTX datapath state (see [`Hstx::datapath_state`]). `fifo`
+/// holds the queued words oldest first; entries at and above `fifo_level`
+/// are 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HstxDatapathState {
+    pub bit: [u32; HSTX_PIN_COUNT],
+    pub expand_shift: u32,
+    pub expand_tmds: u32,
+    pub fifo: [u32; HSTX_FIFO_DEPTH],
+    pub fifo_level: u8,
+    pub shreg: u32,
+    pub shreg_valid: bool,
+    pub shreg_count: u8,
+    pub clk_phase: u8,
+    pub exp_repeat: bool,
+    /// `None` = infinite count.
+    pub exp_remaining: Option<u16>,
+    pub exp_data: u32,
+    pub exp_data_valid: bool,
+    pub exp_used: u8,
 }
 
 /// Command expander state (§12.11.5).
@@ -482,9 +517,14 @@ impl Hstx {
             return false;
         }
         let mut popped = false;
+        // Whether the shifter asked for a word this cycle. The expander
+        // cannot both deliver a word to the shifter and pop a command in
+        // the same cycle (§12.11.5), so look-ahead (step 3) is only allowed
+        // on cycles where the shifter was busy for the whole cycle.
+        let refill_cycle = !self.shreg_valid;
 
         // 1. Refill.
-        if !self.shreg_valid {
+        if refill_cycle {
             let word = if self.expand_en() {
                 self.expander_produce(&mut popped)
             } else {
@@ -505,8 +545,11 @@ impl Hstx {
             self.emit();
         }
 
-        // 3. Expander command look-ahead (one FIFO pop per cycle).
+        // 3. Expander command look-ahead: only while the shifter was busy
+        //    for the whole cycle (so the expander delivered nothing) and at
+        //    most one FIFO pop per cycle.
         if self.expand_en()
+            && !refill_cycle
             && !popped
             && self.exp.state == ExpanderState::NeedCommand
             && let Some(cmd) = self.fifo.pop_front()
@@ -620,6 +663,32 @@ impl Hstx {
     /// Current N (second half-cycle, i.e. end-of-cycle) output byte.
     pub fn pad_n(&self) -> u8 {
         self.pad_n
+    }
+
+    /// Full internal datapath state (configuration, FIFO contents, output
+    /// shift register, clock generator, expander registers) for snapshots
+    /// and determinism diffs. The trace buffer is not included.
+    pub fn datapath_state(&self) -> HstxDatapathState {
+        let mut fifo = [0u32; HSTX_FIFO_DEPTH];
+        for (dst, &w) in fifo.iter_mut().zip(&self.fifo) {
+            *dst = w;
+        }
+        HstxDatapathState {
+            bit: self.bit,
+            expand_shift: self.expand_shift,
+            expand_tmds: self.expand_tmds,
+            fifo,
+            fifo_level: self.fifo.len() as u8,
+            shreg: self.shreg,
+            shreg_valid: self.shreg_valid,
+            shreg_count: self.shreg_count,
+            clk_phase: self.clk_phase,
+            exp_repeat: self.exp.repeat,
+            exp_remaining: self.exp.remaining,
+            exp_data: self.exp.data,
+            exp_data_valid: self.exp.data_valid,
+            exp_used: self.exp.used,
+        }
     }
 
     pub fn expander_state(&self) -> ExpanderState {

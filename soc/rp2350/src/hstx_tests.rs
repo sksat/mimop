@@ -195,6 +195,28 @@ fn fifo_write_when_full_discards_and_sets_sticky_wof_cleared_by_w1c() {
 }
 
 #[test]
+fn wof_survives_the_hstx_draining_the_fifo() {
+    let mut h = Hstx::new();
+    for n in 0..9u32 {
+        h.push_fifo(n); // 9th write overflows
+    }
+    assert_ne!(h.read_fifo(FIFO_STAT) & (1 << 10), 0);
+    wr(&mut h, bit_reg(0), bitcfg(0, 0, false, false));
+    wr(&mut h, CSR, csr(true, false, 0, 1, 1, 0));
+    for t in 0..3 {
+        assert!(h.step_cycle(Tick(t)));
+    }
+    assert_eq!(h.fifo_level(), 5);
+    assert_eq!(
+        h.read_fifo(FIFO_STAT),
+        5 | (1 << 10),
+        "draining does not clear WOF"
+    );
+    h.write_fifo(FIFO_STAT, 1 << 10, WriteKind::Normal);
+    assert_eq!(h.read_fifo(FIFO_STAT), 5);
+}
+
+#[test]
 fn fifo_register_reads_zero_without_side_effect() {
     let mut h = Hstx::new();
     h.push_fifo(0x1234_5678);
@@ -474,6 +496,24 @@ fn en_low_flushes_shifter_but_keeps_fifo() {
     assert_eq!(s.iter().map(|x| x.p).collect::<Vec<_>>(), [0x55; 4]);
 }
 
+#[test]
+fn en_low_holds_data_pads_but_returns_clock_to_initial_phase() {
+    let mut h = traced();
+    h.push_fifo(0x0000_00a5);
+    for i in 0..7 {
+        wr(&mut h, bit_reg(i), bitcfg(i, i, false, false));
+    }
+    wr(&mut h, bit_reg(7), bitcfg(0, 0, false, true)); // CLK on pin 7
+    // CLKDIV=1, CLKPHASE=0: clock P low, N high on the first cycle.
+    wr(&mut h, CSR, csr(true, false, 0, 4, 1, 0));
+    run(&mut h, 0, 1);
+    assert_eq!((h.pad_p(), h.pad_n()), (0x25, 0xa5));
+    wr(&mut h, CSR, csr(false, false, 0, 4, 1, 0));
+    // Data pins 0..6 hold their last driven value; the clock pin returns
+    // to the level of the initial phase (low).
+    assert_eq!((h.pad_p(), h.pad_n()), (0x25, 0x25));
+}
+
 // ---------------------------------------------------------------------------
 // Clock generator
 // ---------------------------------------------------------------------------
@@ -732,7 +772,9 @@ fn expander_raw_n_shifts_and_raw_shift_reuse_each_data_word() {
 #[test]
 fn expander_raw_count_ending_mid_data_word_discards_the_remainder() {
     // RAW_N_SHIFTS=2 but count=1: the second half of the data word is
-    // dropped and the next FIFO word is decoded as a command.
+    // dropped and the next FIFO word is decoded as a command. The command
+    // pop is a bubble (same rule as RAW_REPEAT and the expansion-register
+    // path, see `expander_every_command_costs_one_bubble_at_n_shifts_1`).
     let mut h = expander(1, raw_shift(2, 8), &[RAW | 1, 0x0000_2211, RAW | 1, 0x55]);
     let s = run(&mut h, 0, 8);
     assert_eq!(view(&s), [None, Some(0x11), None, Some(0x55)]);
@@ -762,12 +804,45 @@ fn expander_raw_repeat_pops_exactly_one_data_word() {
     let mut h = expander(1, raw_shift(1, 0), &[RAW_REPEAT | 3, 0x77, RAW | 1, 0x88]);
     let s = run(&mut h, 0, 4);
     assert_eq!(view(&s), [None, Some(0x77), Some(0x77), Some(0x77)]);
-    // The last repeat cycle did not pop, so the next command was fetched
-    // ahead in the same cycle (one FIFO pop per cycle).
-    assert_eq!(h.fifo_level(), 1, "only 0x88 is left");
-    assert_eq!(h.expander_state(), ExpanderState::NeedInitialData);
-    assert_eq!(view(&run(&mut h, 4, 2)), [Some(0x88)], "no bubble");
+    // The last repeat word came from the expansion register (no FIFO
+    // pop), but the expander delivered it to the shifter in that cycle, so
+    // it could not also pop the next command (§12.11.5).
+    assert_eq!(h.fifo_level(), 2, "RAW|1 and 0x88 are left");
+    assert_eq!(h.expander_state(), ExpanderState::NeedCommand);
+    assert_eq!(
+        view(&run(&mut h, 4, 3)),
+        [None, Some(0x88)],
+        "command pop costs a bubble at N_SHIFTS=1"
+    );
     assert_eq!(h.fifo_level(), 0);
+}
+
+/// §12.11.5: "the command expander cannot output data on the cycle where
+/// it pops a command from the FIFO". With N_SHIFTS=1 the shifter takes a
+/// word from the expander on every cycle, so each command costs exactly
+/// one bubble regardless of where the command's last word came from (a
+/// FIFO data pop, the RAW expansion register, or RAW_REPEAT recirculation).
+#[test]
+fn expander_every_command_costs_one_bubble_at_n_shifts_1() {
+    // Last word from a FIFO data pop (RAW, RAW_N_SHIFTS=1).
+    let mut h = expander(1, raw_shift(1, 0), &[RAW | 1, 0x11, RAW | 1, 0x22]);
+    assert_eq!(
+        view(&run(&mut h, 0, 6)),
+        [None, Some(0x11), None, Some(0x22)]
+    );
+    // Last word from the RAW expansion register (RAW_N_SHIFTS=2, count
+    // ends on the second half of the data word — no discard involved).
+    let mut h = expander(1, raw_shift(2, 8), &[RAW | 2, 0x2211, RAW | 1, 0x33]);
+    assert_eq!(
+        view(&run(&mut h, 0, 6)),
+        [None, Some(0x11), Some(0x22), None, Some(0x33)]
+    );
+    // Last word from RAW_REPEAT recirculation.
+    let mut h = expander(1, raw_shift(1, 0), &[RAW_REPEAT | 2, 0x44, RAW | 1, 0x55]);
+    assert_eq!(
+        view(&run(&mut h, 0, 6)),
+        [None, Some(0x44), Some(0x44), None, Some(0x55)]
+    );
 }
 
 #[test]
