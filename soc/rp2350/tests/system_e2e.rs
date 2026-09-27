@@ -120,32 +120,35 @@ fn load_thumb_stream(sys: &mut Rp2350System, base: u32, halfwords: &[u16]) {
 }
 
 #[test]
-fn coproc_stub_does_not_halt_system_step() {
-    // Stream: MCR p4,#0,r3,c1,c0,#0  ;  MRC p4,#0,r3,c1,c0,#0  ;  NOP
-    // CP4 (DCP) is still a silent stub — once CPACR grants access,
-    // step_one() must NOT halt or panic on the non-FPU coproc space. Since
-    // Phase R-4 coproc Step 0 these accesses are CPACR-gated like VFP
-    // (reset CPACR = 0 → NOCP halt; see tests/coproc_e2e.rs), so the
-    // fixture enables CP4 (CPACR[9:8] = 0b11) the way firmware would.
+fn dcp_access_does_not_halt_system_step() {
+    // Stream: MCRR p4,#1,r3,r3,c0 (WXUP) ; MRC p4,#0,r3,c0,c0,#0 (RXVD) ; NOP
+    // (arm-none-eabi-as). CP4 was a silent stub until R-4 coproc Step 3 (DCP)
+    // — the full `step_one()` path must run DCP instructions without halting
+    // once CPACR grants access. Since Step 0 these accesses are CPACR-gated
+    // like VFP (reset CPACR = 0 → NOCP halt; see tests/coproc_e2e.rs), so
+    // the fixture enables CP4 (CPACR[9:8] = 0b11) the way firmware would.
     let mut sys = Rp2350System::new();
     sys.scs0.write(0xD88, 0b11 << 8);
     load_thumb_stream(
         &mut sys,
         0x2000_0000,
-        &[0xEE01, 0x3410, 0xEE11, 0x3410, 0xBF00],
+        &[0xEC43, 0x3410, 0xEE10, 0x3410, 0xBF00],
     );
     let essiun_rp2350::system::CpuCore::Arm(state) = &mut sys.core0 else {
         unreachable!()
     };
     state.reg.r[3] = 0xDEAD_BEEF;
-    // MCR
-    assert!(sys.step_one(), "MCR halted: {:?}", sys.halt_reason());
-    // MRC — must zero r3 and not halt
-    assert!(sys.step_one(), "MRC halted: {:?}", sys.halt_reason());
+    // WXUP r3,r3: unpack 0xDEADBEEF_DEADBEEF (a negative normal).
+    assert!(sys.step_one(), "WXUP halted: {:?}", sys.halt_reason());
+    // RXVD r3: X flags in r3[31:28] = sign only.
+    assert!(sys.step_one(), "RXVD halted: {:?}", sys.halt_reason());
     let essiun_rp2350::system::CpuCore::Arm(state) = &sys.core0 else {
         unreachable!()
     };
-    assert_eq!(state.reg.r[3], 0, "MRC stub must zero Rt");
+    assert_eq!(
+        state.reg.r[3], 0x8000_0000,
+        "RXVD: negative, not zero/inf/NaN"
+    );
     // NOP — sanity
     assert!(sys.step_one(), "NOP halted: {:?}", sys.halt_reason());
 }

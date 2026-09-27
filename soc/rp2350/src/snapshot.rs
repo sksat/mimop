@@ -145,6 +145,9 @@ pub enum CoreSnapshot {
         cpu: CpuSnapshot,
         wfe_requested: bool,
         sev_requested: bool,
+        /// Double-precision coprocessor registers: `[0]` = CP4 (Secure)
+        /// instance, `[1]` = CP5 (Non-secure) instance (`cpu::dcp`).
+        dcp: [crate::cpu::dcp::DcpState; 2],
     },
     /// RISC-V Hazard3 core slot (placeholder until R-1.5).
     RiscV,
@@ -165,6 +168,7 @@ impl CoreSnapshot {
                 cpu: CpuSnapshot::from(cpu),
                 wfe_requested: cpu.wfe_requested,
                 sev_requested: cpu.sev_requested,
+                dcp: cpu.dcp,
             },
             CpuCore::RiscV => CoreSnapshot::RiscV,
         }
@@ -549,6 +553,7 @@ impl SnapshotRecorder {
                         cpu,
                         wfe_requested,
                         sev_requested,
+                        ..
                     } => {
                         out.push_str(&format!(
                             "  {}: PC={:#010x} SP={:#010x} LR={:#010x} mode={:?}\n",
@@ -827,6 +832,26 @@ mod tests {
             } => {
                 assert!(*wfe_requested);
                 assert!(*sev_requested);
+            }
+            CoreSnapshot::RiscV => panic!("expected ARM core"),
+        }
+    }
+
+    #[test]
+    fn capture_records_both_dcp_instances() {
+        let mut sys = Rp2350System::new();
+        {
+            let cpu = arm_cpu(&mut sys);
+            cpu.dcp[0].xm = 0x1234;
+            cpu.dcp[1].status = crate::cpu::dcp::STATUS_ENGAGED;
+        }
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "dcp");
+        match &snaps[0].core0 {
+            CoreSnapshot::Arm { dcp, .. } => {
+                assert_eq!(dcp[0].xm, 0x1234);
+                assert!(!dcp[0].engaged());
+                assert!(dcp[1].engaged());
             }
             CoreSnapshot::RiscV => panic!("expected ARM core"),
         }

@@ -346,6 +346,11 @@ pub struct CpuState {
     pub wfe_requested: bool,
     /// Set by SEV instruction, consumed by system-level handler.
     pub sev_requested: bool,
+    /// Double-precision coprocessor instances of this core (DCP is per
+    /// core, not shared): `[0]` = Secure instance, reached through CP4 (the
+    /// emulator runs everything as Secure, so CP4 always selects it);
+    /// `[1]` = Non-secure instance, reached through CP5. See `cpu::dcp`.
+    pub dcp: [super::dcp::DcpState; 2],
 }
 
 impl std::ops::Deref for CpuState {

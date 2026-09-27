@@ -134,9 +134,11 @@ pub fn build_m33_c(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
 
 /// Build a Cortex-M33 assembly firmware ELF (.s → .o → .elf).
 ///
-/// Uses `arm-none-eabi-as -mcpu=cortex-m33 -mthumb` and the linker script
-/// at `soc/rp2350/tests/firmware/minimal.ld`. Returns `None` if the
-/// toolchain is not available, allowing callers to skip gracefully.
+/// Uses `arm-none-eabi-as -mcpu=cortex-m33 -mthumb` (with the firmware
+/// directory on the `.include` path, e.g. for the vendored pico-sdk DCP
+/// macros) and the linker script at `soc/rp2350/tests/firmware/minimal.ld`.
+/// Returns `None` if the toolchain is not available, allowing callers to
+/// skip gracefully.
 pub fn build_m33_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     let dir = m33_firmware_dir(manifest_dir);
     let out = build_scratch_dir()?;
@@ -150,6 +152,8 @@ pub fn build_m33_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
 
     if !Command::new("arm-none-eabi-as")
         .args(["-mcpu=cortex-m33", "-mthumb"])
+        .arg("-I")
+        .arg(&dir)
         .arg(&src)
         .arg("-o")
         .arg(&obj)

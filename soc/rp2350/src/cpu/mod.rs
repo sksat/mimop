@@ -1,4 +1,5 @@
 pub mod coproc;
+pub mod dcp;
 pub mod decode;
 pub mod exception;
 pub mod execute;

@@ -29,17 +29,20 @@
 //!    coprocessor has no value to transfer and leaves APSR unchanged).
 //!
 //! Implemented coprocessors: CP0 = GPIOC ([`super::gpioc`], Step 1), which
-//! maps onto the SIO GPIO registers through the bus, and CP7 = RCP
+//! maps onto the SIO GPIO registers through the bus, CP7 = RCP
 //! ([`super::rcp`], Step 2), whose system-owned state reaches the handler
-//! through the [`CoprocPorts`] side-band context. A coprocessor that
-//! rejects an encoding ([`CoprocFault::Undefined`]) surfaces
-//! [`CpuError::UndefinedInstruction`] carrying the first halfword — real
-//! silicon takes an UNDEFINSTR UsageFault, not modelled yet (halt). An RCP
-//! fault ([`CoprocFault::Rcp`]) surfaces [`CpuError::RcpFault`] (halt).
-//! CP4/CP5 (DCP) — and CP7 when no RCP is attached (bare CPU harness) —
-//! are still served by the silent stub (writes ignored, reads return 0
-//! into general registers, `MRC APSR_nzcv` leaves APSR unchanged), i.e.
-//! the pre-Step-0 behaviour, behind the CPACR gate.
+//! through the [`CoprocPorts`] side-band context, and CP4 / CP5 = DCP
+//! ([`super::dcp`], Step 3), whose per-core instances live in
+//! `CpuState::dcp`. A coprocessor that rejects an encoding
+//! ([`CoprocFault::Undefined`]) surfaces [`CpuError::UndefinedInstruction`]
+//! carrying the first halfword — real silicon takes an UNDEFINSTR
+//! UsageFault, not modelled yet (halt). An RCP fault ([`CoprocFault::Rcp`])
+//! surfaces [`CpuError::RcpFault`] (halt). A listed instruction the
+//! emulator does not model yet ([`CoprocFault::Unimplemented`], e.g. DCP
+//! dmul) surfaces [`CpuError::Unimplemented`] (halt). CP7 when no RCP is
+//! attached (bare CPU harness) is still served by the silent stub (writes
+//! ignored, reads return 0 into general registers, `MRC APSR_nzcv` leaves
+//! APSR unchanged), i.e. the pre-Step-0 behaviour, behind the CPACR gate.
 //!
 //! Out of scope (KNOWN LIMITATIONS): Secure/Non-secure CPACR banking and
 //! NSACR (the emulator runs everything as Secure), NOCP / UNDEFINSTR
@@ -47,6 +50,7 @@
 
 use essiun_core::bus::{BusAccessor, BusError};
 
+use super::dcp;
 use super::decode::DecodedInsn;
 use super::execute::CpuError;
 use super::gpioc;
@@ -150,6 +154,8 @@ pub enum CoprocFault {
     Bus(BusError),
     /// The redundancy coprocessor (CP7) raised an RCP fault.
     Rcp(RcpFaultKind),
+    /// A listed coprocessor instruction the emulator does not model yet.
+    Unimplemented,
 }
 
 /// Coprocessor side-band context: per-system coprocessor state that is not
@@ -178,11 +184,13 @@ impl From<gpioc::GpiocFault> for CoprocFault {
 /// * CP7 — RCP ([`super::rcp`]) through `ports.rcp`. Without an attached
 ///   RCP (bare CPU harness, no `Rp2350System`) CP7 keeps the Step 0 silent
 ///   stub, since there is no RCP state to act on.
-/// * everything else — silent stub. Extension point (later R-4 step):
-///   CP4/CP5 (DCP) will keep per-core state in `state`.
+/// * CP4 / CP5 — DCP ([`super::dcp`]) on the executing core's
+///   `state.dcp[0]` (CP4: the instance of the current security state, always
+///   Secure here) / `state.dcp[1]` (CP5: the Non-secure instance).
+/// * everything else — silent stub.
 pub fn dispatch<Ctx, B: BusAccessor<Ctx>>(
     coproc: u8,
-    _state: &mut CpuState,
+    state: &mut CpuState,
     bus: &mut B,
     ctx: &Ctx,
     ports: &mut CoprocPorts<'_>,
@@ -190,6 +198,10 @@ pub fn dispatch<Ctx, B: BusAccessor<Ctx>>(
 ) -> Result<CoprocResponse, CoprocFault> {
     match coproc {
         0 => Ok(gpioc::execute(bus, ctx, &request)?),
+        4 | 5 => dcp::execute(&mut state.dcp[coproc as usize - 4], &request).map_err(|f| match f {
+            dcp::DcpFault::Undefined => CoprocFault::Undefined,
+            dcp::DcpFault::Unimplemented => CoprocFault::Unimplemented,
+        }),
         7 => match ports.rcp.as_mut() {
             Some(port) => rcp::execute(port, &request).map_err(CoprocFault::Rcp),
             None => Ok(CoprocResponse::Stub),
@@ -234,6 +246,7 @@ pub fn execute<Ctx, B: BusAccessor<Ctx>>(
         }
         Err(CoprocFault::Bus(e)) => return Err(CpuError::BusError(e)),
         Err(CoprocFault::Rcp(kind)) => return Err(CpuError::RcpFault { kind }),
+        Err(CoprocFault::Unimplemented) => return Err(CpuError::Unimplemented(insn.clone())),
     };
     write_back(state, insn, response);
     Ok(true)
@@ -452,8 +465,14 @@ mod tests {
 
     // Encodings below come from `arm-none-eabi-as -mcpu=cortex-m33 -mthumb`.
     const MCR_P4_R3: (u16, u16) = (0xEE01, 0x3410); // mcr p4, #0, r3, c1, c0, #0
-    const MRC_P4_R3: (u16, u16) = (0xEE11, 0x3410); // mrc p4, #0, r3, c1, c0, #0
+    const MRC_P4_R3: (u16, u16) = (0xEE10, 0x3410); // mrc p4, #0, r3, c0, c0, #0 (DCP RXVD)
     const MRC_P4_APSR: (u16, u16) = (0xEE11, 0xF410); // mrc p4, #0, APSR_nzcv, c1, c0, #0
+    // CP7 without an attached RCP (bare `execute_one`) is the silent stub.
+    const MCR_P7_R3: (u16, u16) = (0xEE01, 0x3710); // mcr p7, #0, r3, c1, c0, #0
+    const MRC_P7_R3: (u16, u16) = (0xEE11, 0x3710); // mrc p7, #0, r3, c1, c0, #0
+    const MRC_P7_APSR: (u16, u16) = (0xEE11, 0xF710); // mrc p7, #0, APSR_nzcv, c1, c0, #0
+    const MRRC_P7_R2_R4: (u16, u16) = (0xEC54, 0x2715); // mrrc p7, #1, r2, r4, c5
+    const MCRR_P7_R1_R2: (u16, u16) = (0xEC42, 0x1740); // mcrr p7, #4, r1, r2, c0
     const MRRC_P5_R2_R4: (u16, u16) = (0xEC54, 0x2515); // mrrc p5, #1, r2, r4, c5
     const MCRR_P0_R1_R2: (u16, u16) = (0xEC42, 0x1040); // mcrr p0, #4, r1, r2, c0
     const MCRR_P5_R1_R2: (u16, u16) = (0xEC42, 0x1540); // mcrr p5, #4, r1, r2, c0
@@ -498,6 +517,7 @@ mod tests {
             MCR_P4_R3,
             MRC_P4_R3,
             MRRC_P5_R2_R4,
+            MCRR_P5_R1_R2,
             MCRR_P0_R1_R2,
             CDP_P7,
             MRC2_P7_R6,
@@ -592,10 +612,12 @@ mod tests {
     }
 
     // ----- Stub contract behind an open gate (unchanged from R-2) ------
+    // (CP4/CP5 are the DCP since Step 3; the stub is exercised on CP7,
+    // which is the stub here only because `execute_one` attaches no RCP.)
 
     #[test]
     fn mcr_is_side_effect_only() {
-        let (mut state, mut bus) = setup(MCR_P4_R3.0, MCR_P4_R3.1, CPACR_ALL_FULL);
+        let (mut state, mut bus) = setup(MCR_P7_R3.0, MCR_P7_R3.1, CPACR_ALL_FULL);
         state.r[3] = 0xCAFE_BABE;
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert_eq!(state.r[3], 0xCAFE_BABE);
@@ -604,7 +626,7 @@ mod tests {
 
     #[test]
     fn mrc_stub_writes_zero() {
-        let (mut state, mut bus) = setup(MRC_P4_R3.0, MRC_P4_R3.1, CPACR_ALL_FULL);
+        let (mut state, mut bus) = setup(MRC_P7_R3.0, MRC_P7_R3.1, CPACR_ALL_FULL);
         state.r[3] = 0xDEAD_BEEF;
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert_eq!(state.r[3], 0);
@@ -613,7 +635,7 @@ mod tests {
 
     #[test]
     fn mrrc_stub_writes_zero_to_both() {
-        let (mut state, mut bus) = setup(MRRC_P5_R2_R4.0, MRRC_P5_R2_R4.1, CPACR_ALL_FULL);
+        let (mut state, mut bus) = setup(MRRC_P7_R2_R4.0, MRRC_P7_R2_R4.1, CPACR_ALL_FULL);
         state.r[2] = 0xAAAA_AAAA;
         state.r[4] = 0xBBBB_BBBB;
         execute_one(&mut state, &mut bus, &()).unwrap();
@@ -624,9 +646,8 @@ mod tests {
     #[test]
     fn mcrr_and_cdp_touch_no_core_register() {
         // (CP0 is GPIOC since Step 1 and needs SIO on the bus — see
-        // cpu::gpioc tests; CP5 is still the silent stub, and CP7 is the
-        // stub here only because `execute_one` attaches no RCP.)
-        for (hw1, hw2) in [MCRR_P5_R1_R2, CDP_P7] {
+        // cpu::gpioc tests; CP4/CP5 are the DCP since Step 3.)
+        for (hw1, hw2) in [MCRR_P7_R1_R2, CDP_P7] {
             let (mut state, mut bus) = setup(hw1, hw2, CPACR_ALL_FULL);
             for r in 0..13 {
                 state.r[r] = 0x1000 + r as u32;
@@ -640,15 +661,15 @@ mod tests {
 
     #[test]
     fn mrc_apsr_nzcv_on_stub_coprocessor_leaves_apsr_unchanged() {
-        // `mrc p4, ..., APSR_nzcv, ...` on a stubbed coprocessor (CP4, DCP
-        // not modelled): the stub has no value to transfer, so NZCV keep
+        // `mrc p7, ..., APSR_nzcv, ...` on a stubbed coprocessor (CP7, no
+        // RCP attached): the stub has no value to transfer, so NZCV keep
         // their previous values (the pre-Step-0 `CoprocStub` never touched
         // APSR) instead of being cleared by a fake zero read. Both flag
         // patterns guard against "cleared" and "set" regressions. PC is
         // not written. (Implemented coprocessors transfer value[31:28] —
         // see `gpioc::tests::mrc_apsr_nzcv_takes_the_top_nibble_of_gpio_in`.)
         for flags in [(true, true, true, true), (true, false, true, false)] {
-            let (mut state, mut bus) = setup(MRC_P4_APSR.0, MRC_P4_APSR.1, CPACR_ALL_FULL);
+            let (mut state, mut bus) = setup(MRC_P7_APSR.0, MRC_P7_APSR.1, CPACR_ALL_FULL);
             (state.apsr.n, state.apsr.z, state.apsr.c, state.apsr.v) = flags;
             state.apsr.q = true;
             state.apsr.ge = 0b1010;
@@ -811,6 +832,112 @@ mod tests {
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert_eq!(state.r[3], 0x55);
         assert_eq!(state.pc, BUS_BASE + 4);
+    }
+
+    // ----- CP4 / CP5 routing (Step 3, DCP) -----------------------------
+
+    // arm-none-eabi-as -mcpu=cortex-m33 -mthumb.
+    const WXUP_P4_R1_R2: (u16, u16) = (0xEC42, 0x1410); // mcrr p4, #1, r1, r2, c0
+    const WXUP_P5_R1_R2: (u16, u16) = (0xEC42, 0x1510); // mcrr p5, #1, r1, r2, c0
+    const REFD_P4_R3_R4: (u16, u16) = (0xEC54, 0x340A); // mrrc p4, #0, r3, r4, c10
+    const REFD_P5_R3_R4: (u16, u16) = (0xEC54, 0x350A); // mrrc p5, #0, r3, r4, c10
+    const RXVD_P5_APSR: (u16, u16) = (0xEE10, 0xF510); // mrc p5, #0, APSR_nzcv, c0, c0, #0
+    // PCMP apsr_nzcv. binutils 2.47 rejects `mrc2 ..., apsr_nzcv`; the
+    // encoding is identical to `mrc2 p4, #0, r15, c0, c0, #1`.
+    const PCMP_P4_APSR: (u16, u16) = (0xFE10, 0xF430);
+    const CDP2_P4: (u16, u16) = (0xFE00, 0x0401); // cdp2 p4, #0, c0, c0, c1, #0
+    const RDDD_P4_R1_R2: (u16, u16) = (0xEC52, 0x1470); // mrrc p4, #7, r1, r2, c0
+
+    fn step(state: &mut CpuState, bus: &mut CpacrBus, insn: (u16, u16)) -> Result<(), CpuError> {
+        bus.ram.load(BUS_BASE, &insn.0.to_le_bytes());
+        bus.ram.load(BUS_BASE + 2, &insn.1.to_le_bytes());
+        state.pc = BUS_BASE;
+        execute_one(state, bus, &())
+    }
+
+    #[test]
+    fn cp4_and_cp5_reach_separate_dcp_instances() {
+        let (mut state, mut bus) = setup(0, 0, CPACR_ALL_FULL);
+        // -2.0 into CP4 X, +inf into CP5 X.
+        state.r[1] = 0;
+        state.r[2] = 0xC000_0000;
+        step(&mut state, &mut bus, WXUP_P4_R1_R2).unwrap();
+        state.r[2] = 0x7FF0_0000;
+        step(&mut state, &mut bus, WXUP_P5_R1_R2).unwrap();
+        assert_eq!(state.dcp[0].xf, crate::cpu::dcp::FLAG_SIGN);
+        assert_eq!(state.dcp[0].xe, 0x400);
+        assert_eq!(state.dcp[1].xf, crate::cpu::dcp::FLAG_INF);
+        assert_eq!(state.dcp[1].xe, 0x7FF);
+        step(&mut state, &mut bus, REFD_P4_R3_R4).unwrap();
+        assert_eq!((state.r[3], state.r[4]), state.dcp[0].refd());
+        assert_eq!(state.r[3] >> 28, 0b1000, "CP4 flags: negative");
+        step(&mut state, &mut bus, REFD_P5_R3_R4).unwrap();
+        assert_eq!(state.r[3] >> 28, 0b0010, "CP5 flags: infinity");
+        // RXVD APSR_nzcv on CP5: C = inf; and it ends CP5's sequence only.
+        step(&mut state, &mut bus, RXVD_P5_APSR).unwrap();
+        let a = state.apsr;
+        assert_eq!((a.n, a.z, a.c, a.v), (false, false, true, false));
+        assert!(!state.dcp[1].engaged());
+        assert!(state.dcp[0].engaged());
+        // PCMP APSR_nzcv on CP4: N = engaged, and the peek keeps it set.
+        step(&mut state, &mut bus, PCMP_P4_APSR).unwrap();
+        assert!(state.apsr.n);
+        assert!(state.dcp[0].engaged());
+        assert_eq!(state.pc, BUS_BASE + 4, "Rt=15 must not branch");
+    }
+
+    #[test]
+    fn dcp_rejects_unlisted_encodings_as_undefined() {
+        for insn in [MCR_P4_R3, MRC_P4_APSR, CDP2_P4] {
+            let (mut state, mut bus) = setup(insn.0, insn.1, CPACR_ALL_FULL);
+            state.r[3] = 0x55;
+            assert_eq!(
+                execute_one(&mut state, &mut bus, &()).unwrap_err(),
+                CpuError::UndefinedInstruction { halfword: insn.0 }
+            );
+            assert_eq!(state.pc, BUS_BASE);
+            assert_eq!(state.r[3], 0x55);
+            assert_eq!(state.dcp, [crate::cpu::dcp::DcpState::default(); 2]);
+        }
+    }
+
+    #[test]
+    fn out_of_scope_dcp_instruction_halts_as_unimplemented() {
+        // RDDD (ddiv's terminal read) is listed but not modelled yet.
+        let (mut state, mut bus) = setup(RDDD_P4_R1_R2.0, RDDD_P4_R1_R2.1, CPACR_ALL_FULL);
+        state.r[1] = 0x11;
+        let err = execute_one(&mut state, &mut bus, &()).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                CpuError::Unimplemented(DecodedInsn::Mrrc {
+                    coproc: 4,
+                    opc1: 7,
+                    ..
+                })
+            ),
+            "{err:?}"
+        );
+        assert_eq!(state.pc, BUS_BASE);
+        assert_eq!(state.r[1], 0x11);
+    }
+
+    #[test]
+    fn cpacr_gate_precedes_the_dcp() {
+        for insn in [WXUP_P4_R1_R2, MCR_P4_R3, RDDD_P4_R1_R2] {
+            let (mut state, mut bus) = setup(insn.0, insn.1, CPACR_ALL_FULL & !(0b11 << 8));
+            assert_eq!(
+                execute_one(&mut state, &mut bus, &()).unwrap_err(),
+                CpuError::NoCoprocessor
+            );
+            assert_eq!(state.dcp, [crate::cpu::dcp::DcpState::default(); 2]);
+        }
+        // CP5 has its own field.
+        let (mut state, mut bus) = setup(WXUP_P5_R1_R2.0, WXUP_P5_R1_R2.1, 0b11 << 8);
+        assert_eq!(
+            execute_one(&mut state, &mut bus, &()).unwrap_err(),
+            CpuError::NoCoprocessor
+        );
     }
 
     // ----- CP7 routing (Step 2) ----------------------------------------
