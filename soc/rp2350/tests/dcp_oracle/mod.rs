@@ -262,6 +262,15 @@ pub fn specials() -> Vec<u64> {
         0x7FF8 << 48,          // quiet NaN
         0x7FF << 52 | 1,       // signalling NaN
         0x7FF << 52 | FRAC,    // NaN, all payload bits
+        // Effective-add carry-out meeting a sticky-only tie: x just below
+        // 2.0 plus an addend 11..50 binades down whose only bit below the
+        // post-carry guard is its lsb (review-found; kills a NRDD mutant
+        // that drops the sticky bit in the carry-out shift).
+        0x3FFF_FFFF_FFFF_FFFF,
+        0x3FFF_FFFF_FFFF_FFFC,
+        0x3CD8_0000_0000_0001,
+        0x3D80_0100_0000_0001,
+        0x3D70_0100_0000_0001,
     ];
     let neg: Vec<u64> = v.iter().map(|x| x | 1 << 63).collect();
     v.extend(neg);

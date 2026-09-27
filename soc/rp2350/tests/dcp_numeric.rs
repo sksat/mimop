@@ -83,6 +83,41 @@ fn sequence(op: Op, a: u64, b: u64) -> Vec<Step> {
     }
 }
 
+/// Guard: `sequence()` is a hand transcription of the SDK macros, so check
+/// it against the vendored `dcp_canned.inc.S` (byte-identical to pico-sdk)
+/// — this layer must not silently drift from the SDK when the toolchain
+/// (and hence `dcp_e2e`) is unavailable.
+#[test]
+fn sequence_matches_vendored_sdk_canned_macros() {
+    let src = include_str!("firmware/pico_sdk_dcp/dcp_canned.inc.S");
+    let body = |name: &str| -> Vec<String> {
+        let start = src
+            .lines()
+            .position(|l| l.starts_with(&format!(".macro {name} ")))
+            .unwrap_or_else(|| panic!("{name} not found"));
+        src.lines()
+            .skip(start + 1)
+            .take_while(|l| l.trim() != ".endm")
+            .map(|l| l.split_whitespace().next().unwrap().to_string())
+            .collect()
+    };
+    for (name, op) in [
+        ("dcp_dadd_m", Op::Add),
+        ("dcp_dsub_m", Op::Sub),
+        ("dcp_dcmp_m", Op::Cmp),
+        ("dcp_dclassify_m", Op::Classify),
+    ] {
+        let ours: Vec<String> = sequence(op, 0, 0)
+            .iter()
+            .map(|Step(insn, _)| {
+                assert!(!insn.peek, "canned sequences use R forms only");
+                format!("{:?}", insn.op).to_uppercase()
+            })
+            .collect();
+        assert_eq!(ours, body(name), "{name}");
+    }
+}
+
 /// Run a whole sequence; the terminal read's value.
 fn canned(d: &mut DcpState, op: Op, a: u64, b: u64) -> u64 {
     let mut last = 0;
@@ -275,6 +310,16 @@ fn operand_pair() -> impl Strategy<Value = (u64, u64)> {
             let e = ((a >> 52) & 0x7FF).saturating_sub(d);
             (a, (s as u64) << 63 | e << 52 | f)
         }),
+        // Effective-add carry-out meeting a sticky-only tie: x in the top
+        // few ulps of its binade plus a same-sign addend 1..60 binades down
+        // with a sparse fraction whose lsb is set (the sticky bit must
+        // survive NRDD's carry-out shift).
+        2 => (any::<bool>(), 1..0x7FEu64, 0..8u64, 1..=60u64, 0..512u64, any::<bool>())
+            .prop_map(|(s, e, k, d, hi, flip)| {
+                let a = (s as u64) << 63 | e << 52 | (FRAC - k);
+                let b = (s as u64) << 63 | e.saturating_sub(d) << 52 | hi << 43 | 1;
+                if flip { (b, a) } else { (a, b) }
+            }),
         // ±k ulp neighbours with either sign: cancellation, near-ties.
         3 => (operand(), -4i64..=4, any::<bool>()).prop_map(|(a, k, flip)| {
             let b = (a as i64).wrapping_add(k) as u64;

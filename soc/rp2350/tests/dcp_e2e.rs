@@ -194,31 +194,14 @@ fn dcp_firmware_matches_the_oracle() {
         .collect();
     pairs.extend(extra_pairs(1000));
 
-    // Code < IN_BASE < inputs < OUT_BASE < records < stack (top 0x2008_0000).
-    assert!(IN_BASE + 16 + 16 * pairs.len() as u32 <= OUT_BASE);
-    assert!(OUT_BASE + (4 * RECORD_WORDS * pairs.len()) as u32 <= 0x2007_0000);
-    let mut sys = Rp2350System::new();
-    sys.load_elf(&elf).expect("ELF load");
-    let mut input = Vec::with_capacity(16 + 16 * pairs.len());
-    input.extend_from_slice(&(pairs.len() as u32).to_le_bytes());
-    input.resize(16, 0);
-    for &(a, b) in &pairs {
-        input.extend_from_slice(&a.to_le_bytes());
-        input.extend_from_slice(&b.to_le_bytes());
-    }
-    sys.bus.sram_mut().load(IN_BASE, &input);
-
+    // The record area holds ~2,800 pairs, so run the firmware on fresh
+    // systems in chunks and concatenate the records.
+    let mut out = Vec::with_capacity(4 * RECORD_WORDS * pairs.len());
     let mut steps = 0u64;
-    while core(&mut sys, 0).reg.r[11] != DONE {
-        assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
-        steps += 1;
-        assert!(steps < 20_000_000, "firmware did not finish");
+    for chunk in pairs.chunks(CHUNK_PAIRS) {
+        steps += run_chunk(&elf, chunk, &mut out);
     }
 
-    let mut out = vec![0u8; 4 * RECORD_WORDS * pairs.len()];
-    for (i, byte) in out.iter_mut().enumerate() {
-        *byte = sys.bus.sram_mut().read8(OUT_BASE + i as u32).unwrap();
-    }
     let word = |rec: usize, w: usize| {
         let o = 4 * (RECORD_WORDS * rec + w);
         u32::from_le_bytes(out[o..o + 4].try_into().unwrap())
@@ -288,7 +271,39 @@ fn dcp_firmware_matches_the_oracle() {
         };
         assert_eq!(word(i, 31), rcmp << 28, "dcmp pre-empted after ADD0 {ctx}");
     }
-    let d = core(&mut sys, 0).dcp;
-    assert!(!d[0].engaged());
     eprintln!("{} pairs, {steps} steps", pairs.len());
+}
+
+/// Pairs per firmware run (the record area between OUT_BASE and the stack
+/// holds a little over 2,800).
+const CHUNK_PAIRS: usize = 2048;
+
+/// Run `dcp_ops` over `pairs` on a fresh system, append the records to
+/// `out`; returns the step count.
+fn run_chunk(elf: &[u8], pairs: &[(u64, u64)], out: &mut Vec<u8>) -> u64 {
+    // Code < IN_BASE < inputs < OUT_BASE < records < stack (top 0x2008_0000).
+    assert!(IN_BASE + 16 + 16 * pairs.len() as u32 <= OUT_BASE);
+    assert!(OUT_BASE + (4 * RECORD_WORDS * pairs.len()) as u32 <= 0x2007_0000);
+    let mut sys = Rp2350System::new();
+    sys.load_elf(elf).expect("ELF load");
+    let mut input = Vec::with_capacity(16 + 16 * pairs.len());
+    input.extend_from_slice(&(pairs.len() as u32).to_le_bytes());
+    input.resize(16, 0);
+    for &(a, b) in pairs {
+        input.extend_from_slice(&a.to_le_bytes());
+        input.extend_from_slice(&b.to_le_bytes());
+    }
+    sys.bus.sram_mut().load(IN_BASE, &input);
+
+    let mut steps = 0u64;
+    while core(&mut sys, 0).reg.r[11] != DONE {
+        assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        steps += 1;
+        assert!(steps < 20_000_000, "firmware did not finish");
+    }
+    for i in 0..(4 * RECORD_WORDS * pairs.len()) as u32 {
+        out.push(sys.bus.sram_mut().read8(OUT_BASE + i).unwrap());
+    }
+    assert!(!core(&mut sys, 0).dcp[0].engaged());
+    steps
 }

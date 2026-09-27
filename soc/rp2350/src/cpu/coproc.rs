@@ -18,7 +18,7 @@
 //! 2. **Dispatch** ([`dispatch`]) by coprocessor number to a handler that
 //!    receives a [`CoprocRequest`] (register values already read) and
 //!    returns a [`CoprocResponse`]. Handlers get `&mut CpuState` (for
-//!    purely per-core coprocessor state such as future DCP registers), the
+//!    purely per-core coprocessor state such as the DCP registers), the
 //!    bus (for coprocessors that are a fast path onto an MMIO block, e.g.
 //!    GPIOC → SIO) and the [`CoprocPorts`] side-band context (for
 //!    system-owned coprocessor state shared between cores, e.g. the RCP,

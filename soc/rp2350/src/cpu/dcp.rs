@@ -98,7 +98,10 @@ pub const EXP_MASK: u16 = 0x3FFF;
 
 /// REFD / WEFD word layout (Inferred apart from the flag nibble):
 /// `lo = xf << 28 | status << 14 | xe`, `hi = yf << 28 | ye`. The other
-/// bits read as zero and are ignored by WEFD.
+/// bits read as zero and are ignored by WEFD. Deliberate choice: carrying
+/// them through a save/restore would need storage outside the documented
+/// registers, and no SDK code observes them (HIL-unverified; revisit if a
+/// HIL diff shows REFD returning non-zero there).
 pub const REFD_FLAG_SHIFT: u32 = 28;
 pub const REFD_STATUS_SHIFT: u32 = 14;
 
@@ -1441,6 +1444,26 @@ mod tests {
                 (1.0 - f64::EPSILON / 2.0).to_bits(),
             ),
             (1.0, 1e-300, false, 1.0f64.to_bits()),
+            // Carry-out (x ≈ 2) + sticky-only tie: the sticky bit shifted
+            // out by NRDD's carry-out normalisation must survive.
+            (
+                f64::from_bits(0x3FFF_FFFF_FFFF_FFFF),
+                f64::from_bits(0x3CD8_0000_0000_0001),
+                false,
+                0x4000_0000_0000_0003, // host f64 agrees (no FTZ/NaN involvement)
+            ),
+            (
+                f64::from_bits(0x3FFF_FFFF_FFFF_FFFF),
+                f64::from_bits(0x3D80_0100_0000_0001),
+                false,
+                0x4000_0000_0000_1001, // host f64 agrees (no FTZ/NaN involvement)
+            ),
+            (
+                f64::from_bits(0x3FFF_FFFF_FFFF_FFFC),
+                f64::from_bits(0x3D70_0100_0000_0001),
+                false,
+                0x4000_0000_0000_07FF, // host f64 agrees (no FTZ/NaN involvement)
+            ),
         ];
         for &(x, y, sub, expect) in cases {
             assert_eq!(
