@@ -13,9 +13,10 @@
 @   Copyright (c) 2024 Raspberry Pi (Trading) Ltd.
 @   SPDX-License-Identifier: BSD-3-Clause
 @
-@ LDRD/STRD and POP.W are written as LDR/STR sequences with the same effect
-@ throughout (the RP2350 decoder does not implement them yet; marked
-@ `essiun:` inside the SDK excerpt).
+@ The excerpt is otherwise verbatim, including the STRD / POP.W state
+@ save/restore sequences (executed whenever a wrapper pre-empts an engaged
+@ DCP). The one assembler workaround is the `PCMP apsr_nzcv` redefinition
+@ below.
 @
 @ It also pre-empts in-flight canned sequences with calls to the saving
 @ wrappers (the SDK's engaged-flag protocol, as an interrupt handler would).
@@ -274,20 +275,15 @@ regular_func \opt_label2
 double_section __rp2350_dcp_engaged_state_save_restore
 .thumb_func
 generic_save_state:
-  @ essiun: each `strd r0, r1, [sp, #8 + n]` of the SDK is written as two
-  @ `str` (same memory effect) — the RP2350 decoder has no LDRD/STRD yet.
   sub sp, #24
   push {r0, r1}
   // do save here
   PXMD r0, r1
-  str r0, [sp, #8 + 0]
-  str r1, [sp, #8 + 0 + 4]
+  strd r0, r1, [sp, #8 + 0]
   PYMD r0, r1
-  str r0, [sp, #8 + 8]
-  str r1, [sp, #8 + 8 + 4]
+  strd r0, r1, [sp, #8 + 8]
   REFD r0, r1
-  str r0, [sp, #8 + 16]
-  str r1, [sp, #8 + 16 + 4]
+  strd r0, r1, [sp, #8 + 16]
   pop {r0, r1}
   blx lr
   // <- wrapped function returns here
@@ -295,17 +291,11 @@ generic_save_state:
 .thumb_func
 generic_restore_state:
   // do restore here
-  @ essiun: each SDK `pop {r12, r14}` (POP.W) is written as two
-  @ post-indexed LDR.W (same effect) — the RP2350 decoder has no 32-bit
-  @ LDM/POP yet.
-  ldr r12, [sp], #4
-  ldr r14, [sp], #4
+  pop {r12, r14}
   WXMD r12, r14
-  ldr r12, [sp], #4
-  ldr r14, [sp], #4
+  pop {r12, r14}
   WYMD r12, r14
-  ldr r12, [sp], #4
-  ldr r14, [sp], #4
+  pop {r12, r14}
   WEFD r12, r14
   pop {pc}
 

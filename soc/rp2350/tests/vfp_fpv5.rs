@@ -220,6 +220,15 @@ fn decode_vmov_two_core_registers() {
     undef(0xEC51, 0x1B10); // vmov r1, r1, d0 (Rt == Rt2 on a read)
     undef(0xEC5F, 0x0B10); // Rt2 = PC
     undef(0xEC51, 0xFB10); // Rt = PC
+    // Rt / Rt2 = SP is UNPREDICTABLE in T32 (ARMv8-M ARM VMOV two core
+    // registers: `t == 13 || t2 == 13`), both directions, CP10 and CP11.
+    undef(0xEC5D, 0x0B10); // vmov r0, sp, d0
+    undef(0xEC51, 0xDB10); // vmov sp, r1, d0
+    undef(0xEC43, 0xDB1F); // vmov d15, sp, r3
+    undef(0xEC4D, 0x2B1F); // vmov d15, r2, sp
+    undef(0xEC5D, 0x4A10); // vmov r4, sp, s0, s1
+    undef(0xEC47, 0xDA1F); // vmov s30, s31, sp, r7
+    undef(0xEC4D, 0xDA1F); // vmov s30, s31, sp, sp
     undef(0xEC51, 0x0B50); // op bits hw2[7:6] != 00
     undef(0xEC51, 0x0B00); // hw2[4] = 0
 }
@@ -780,8 +789,30 @@ fn exec_vcvt_fixed_to_float() {
         2,
         &[(0xABCD_8000, f(-0.5)), (0xFFFF_4000, f(0.25))],
     );
-    // vcvt.f32.u16 s3, s3, #1
-    check_unary((0xEEFB, 0x1A67), 3, 3, &[(0xFFFF_0003, f(1.5))]);
+    // vcvt.f32.u16 s3, s3, #1. Operands with bit 15 set pin the unsigned
+    // zero-extension (a signed/unsigned mix-up would sign-extend them to a
+    // negative value).
+    check_unary(
+        (0xEEFB, 0x1A67),
+        3,
+        3,
+        &[
+            (0xFFFF_0003, f(1.5)),
+            (0x0000_8001, f(16_384.5)),
+            (0xABCD_FFFF, f(32_767.5)),
+            (0x0000_8000, f(16_384.0)),
+        ],
+    );
+    // vcvt.f32.s16 s2, s2, #16 with the same bit-15 operands → negative.
+    check_unary(
+        (0xEEBA, 0x1A40),
+        2,
+        2,
+        &[
+            (0x0000_8001, f(-32_767.0 / 65_536.0)),
+            (0x0000_FFFF, f(-1.0 / 65_536.0)),
+        ],
+    );
     // 0x0100_0001 (2^24 + 1) with 0 frac bits → ties-to-even at f32
     // precision: vcvt.f32.s32 s0, s0, #32 scales by 2^-32 exactly, so
     // check an odd 25-bit value rounds to even: (2^24+1)·2^-32 → 2^-8.
@@ -1141,28 +1172,116 @@ fn exec_vmaxnm_vminnm_ieee754_2008() {
 }
 
 // ---------------------------------------------------------------------------
+// IT blocks
+// ---------------------------------------------------------------------------
+
+/// The T = 1 ARMv8 FP instructions are UNPREDICTABLE inside an IT block.
+/// Pin the emulator's documented choice (`cpu::fp` module docs): they are
+/// not trapped but follow the IT condition like any other instruction.
+#[test]
+fn t1_fp_in_it_block_follows_the_it_condition() {
+    // it eq ; vmaxnm.f32 s0, s1, s2 ; nop — packed as halfwords.
+    let prog = [(0xBF08, 0xFE80), (0x0A81, 0xBF00)];
+    for (z, want) in [(true, f(2.0)), (false, 0xDEAD_BEEF)] {
+        let mut sys = boot(&prog);
+        sys.scs0.write(0xD88, CPACR_FULL);
+        let st = state_mut(&mut sys);
+        st.reg.s[0] = 0xDEAD_BEEF;
+        st.reg.s[1] = f(1.0);
+        st.reg.s[2] = f(2.0);
+        st.reg.apsr.z = z;
+        for _ in 0..3 {
+            assert!(sys.step_one(), "{:?}", sys.halt_reason());
+        }
+        assert_eq!(s(&sys, 0), want, "Z = {z}");
+        assert_eq!(state(&sys).reg.pc, CODE_BASE + 8);
+        assert_eq!(state(&sys).reg.it_state, 0, "IT block finished");
+    }
+}
+
+// ---------------------------------------------------------------------------
 // CPACR gate
 // ---------------------------------------------------------------------------
 
 #[test]
 fn new_fp_instructions_fault_with_fpu_disabled() {
-    for insn in [
-        (0xED2D, 0x8B10), // vpush {d8-d15}
-        (0xED91, 0x0B00), // vldr d0, [r1]
-        (0xEC51, 0x0B10), // vmov r0, r1, d0
-        (0xEE00, 0x1B10), // vmov.32 d0[0], r1
-        (0xEEBA, 0x0AC8), // vcvt.f32.s32 s0, s0, #16
-        (0xEEB2, 0x0A60), // vcvtb.f32.f16 s0, s1
-        (0xFE00, 0x0A81), // vseleq.f32 s0, s1, s2
-        (0xFE80, 0x0A81), // vmaxnm.f32 s0, s1, s2
-        (0xFEB8, 0x0A60), // vrinta.f32 s0, s1
-    ] {
+    use std::collections::BTreeSet;
+    // One (or more) word per FPv5-SP-D16 completeness kind, including every
+    // addressing / rounding sub-form that takes a different execute path.
+    let cases: &[((u16, u16), InsnKind)] = &[
+        ((0xED91, 0x0B00), InsnKind::Vldr64),         // vldr d0, [r1]
+        ((0xED9F, 0x1B02), InsnKind::Vldr64),         // vldr d1, [pc, #8]
+        ((0xED81, 0x0B00), InsnKind::Vstr64),         // vstr d0, [r1]
+        ((0xEC91, 0x0A04), InsnKind::Vldm),           // vldmia r1, {s0-s3}
+        ((0xECB1, 0x0B04), InsnKind::Vldm),           // vldmia r1!, {d0-d1}
+        ((0xED31, 0x1B04), InsnKind::Vldm),           // vldmdb r1!, {d1-d2}
+        ((0xECBD, 0x8B02), InsnKind::Vldm),           // vpop {d8}
+        ((0xECBD, 0x0A01), InsnKind::Vldm),           // vpop {s0}
+        ((0xEC91, 0x0B21), InsnKind::Vldm),           // fldmiax r1, {d0-d15}
+        ((0xECC1, 0x0A02), InsnKind::Vstm),           // vstmia r1, {s1-s2}
+        ((0xED2D, 0x8B10), InsnKind::Vstm),           // vpush {d8-d15}
+        ((0xED2D, 0x8A10), InsnKind::Vstm),           // vpush {s16-s31}
+        ((0xECA1, 0x2B05), InsnKind::Vstm),           // fstmiax r1!, {d2-d3}
+        ((0xEC51, 0x0B10), InsnKind::Vmov2),          // vmov r0, r1, d0
+        ((0xEC47, 0x6A1F), InsnKind::Vmov2),          // vmov s30, s31, r6, r7
+        ((0xEE00, 0x1B10), InsnKind::VmovSingleReg),  // vmov.32 d0[0], r1
+        ((0xEE30, 0x3B10), InsnKind::VmovSingleReg),  // vmov.32 r3, d0[1]
+        ((0xEEBA, 0x0AC8), InsnKind::VcvtFixed),      // vcvt.f32.s32 s0, s0, #16
+        ((0xEEFF, 0x2ACC), InsnKind::VcvtFixed),      // vcvt.u32.f32 s5, s5, #8
+        ((0xEEBD, 0x0A60), InsnKind::VcvtF32ToIntRm), // vcvtr.s32.f32 s0, s1
+        ((0xEEFC, 0xFA40), InsnKind::VcvtF32ToIntRm), // vcvtr.u32.f32 s31, s0
+        ((0xFEBC, 0x0AE0), InsnKind::VcvtF32ToIntRm), // vcvta.s32.f32 s0, s1
+        ((0xFEBD, 0x1A61), InsnKind::VcvtF32ToIntRm), // vcvtn.u32.f32 s2, s3
+        ((0xFEBE, 0x2AEF), InsnKind::VcvtF32ToIntRm), // vcvtp.s32.f32 s4, s31
+        ((0xFEFF, 0xFA62), InsnKind::VcvtF32ToIntRm), // vcvtm.u32.f32 s31, s5
+        ((0xEEB6, 0x0A60), InsnKind::VrintF32),       // vrintr.f32 s0, s1
+        ((0xEEB6, 0x1AE1), InsnKind::VrintF32),       // vrintz.f32 s2, s3
+        ((0xEEB7, 0x2A62), InsnKind::VrintF32),       // vrintx.f32 s4, s5
+        ((0xFEB8, 0x0A60), InsnKind::VrintF32),       // vrinta.f32 s0, s1
+        ((0xFEBB, 0x2A62), InsnKind::VrintF32),       // vrintm.f32 s4, s5
+        ((0xEEB2, 0x0A60), InsnKind::VcvtHalf),       // vcvtb.f32.f16 s0, s1
+        ((0xEEF3, 0xFACF), InsnKind::VcvtHalf),       // vcvtt.f16.f32 s31, s30
+        ((0xFE00, 0x0A81), InsnKind::VselF32),        // vseleq.f32 s0, s1, s2
+        ((0xFE80, 0x0A81), InsnKind::VmaxnmF32),      // vmaxnm.f32 s0, s1, s2
+        ((0xFECF, 0xFA6E), InsnKind::VminnmF32),      // vminnm.f32 s31, s30, s29
+    ];
+    // Every kind the FPv5-SP-D16 completeness work added is covered.
+    let want: BTreeSet<InsnKind> = [
+        InsnKind::Vldr64,
+        InsnKind::Vstr64,
+        InsnKind::Vldm,
+        InsnKind::Vstm,
+        InsnKind::Vmov2,
+        InsnKind::VmovSingleReg,
+        InsnKind::VcvtFixed,
+        InsnKind::VcvtF32ToIntRm,
+        InsnKind::VrintF32,
+        InsnKind::VcvtHalf,
+        InsnKind::VselF32,
+        InsnKind::VmaxnmF32,
+        InsnKind::VminnmF32,
+    ]
+    .into();
+    let covered: BTreeSet<InsnKind> = cases.iter().map(|&(_, k)| k).collect();
+    assert_eq!(covered, want);
+    for &(insn, kind) in cases {
+        assert_eq!(d(insn.0, insn.1).kind(), kind, "{insn:04X?}");
         let mut sys = boot(&[insn]);
-        state_mut(&mut sys).reg.r[1] = DATA;
+        let st = state_mut(&mut sys);
+        st.reg.r[1] = DATA;
+        for i in 0..32 {
+            st.reg.s[i] = 0x1111_1111 * (i as u32 % 15 + 1);
+        }
+        let before = state(&sys).clone();
         assert!(!sys.step_one(), "{insn:04X?} must fault");
         let reason = sys.halt_reason().unwrap_or("");
         assert!(reason.contains("NoCoprocessor"), "{insn:04X?}: {reason}");
-        assert_eq!(state(&sys).reg.sp_main, STACK_TOP, "no partial VPUSH");
+        let after = state(&sys);
+        assert_eq!(after.reg.sp_main, STACK_TOP, "{insn:04X?}: SP moved");
+        assert_eq!(after.reg.r, before.reg.r, "{insn:04X?}: core regs changed");
+        assert_eq!(after.reg.s, before.reg.s, "{insn:04X?}: S regs changed");
+        assert_eq!(mem(&sys, DATA), 0, "{insn:04X?}: memory written");
+        assert_eq!(mem(&sys, STACK_TOP - 4), 0, "{insn:04X?}: stack written");
     }
 }
 

@@ -285,6 +285,11 @@ remaining work safely across parallel agents.
     `Undefined` 8,433,600 → 15,027,747 (reserved shapes and every
     double-precision data-processing / D16-D31 form). Sum 134,217,728,
     over-claim 0, gate green.
+  - **R-4 residual sweep (2026-09)**: 64-bit `VMOV` with Rt or Rt2 = SP
+    (UNPREDICTABLE in T32) now decodes as `Undefined` like the PC case:
+    `Vfp*` 1,618,397 → **1,615,718** (−2,679 = (29 write + 28 read
+    Rt/Rt2 pairs involving SP) × 47 Dm / Sm:Sm1 operands), `Undefined`
+    15,027,747 → 15,030,426. Other slices unchanged, sum 134,217,728.
   - **Integer ISA completion (Phase R-4, 2026-09)**: the decoder gained
     the ARMv8-M Mainline integer groups gcc emits (`cpu/decode_int.rs`):
     register shifts, (accumulating) extends, REV.W family, MUL/MLA/MLS,

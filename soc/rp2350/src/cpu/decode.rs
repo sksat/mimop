@@ -866,12 +866,12 @@ pub enum DecodedInsn {
 
     // --- FPv5-SP single-precision VFP subset (FPU PoC step F1) ---
     //
-    // Only the CP10 (single-precision) encodings the PoC needs are lifted
-    // out of the generic `CoprocStub`. CP11 (double-precision) variants of
-    // the same shapes decode as `Undefined` (FPv5-SP is single-only);
-    // anything else in the coproc space stays `CoprocStub` (see
-    // `decode_vfp`). Every VFP instruction is gated on `CPACR.CP10`
-    // at execution time.
+    // The F1-F5 single-precision core. CP11 (double-precision) variants of
+    // the same shapes decode as `Undefined` (FPv5-SP is single-only); the
+    // FPv5-SP-D16 completeness variants follow further down, and the only
+    // CP10/CP11 words left on `CoprocStub` are VLSTM/VLLDM (see
+    // `decode_vfp` / `cpu::fp`). Every VFP instruction is gated on
+    // `CPACR.CP10` at execution time.
     /// VMOV between an ARM core register and a single-precision register.
     /// `to_arm == true`: `Rt <- Sn`; `false`: `Sn <- Rt`. Bit-exact copy.
     VmovSingleReg {
@@ -946,7 +946,7 @@ pub enum DecodedInsn {
     /// integer stored (as a bit pattern) in `sd`, round-toward-zero,
     /// saturating, NaN→0. `signed` selects i32 (true) vs u32 (false). Only the
     /// RTZ form (VCVT, op=1) is decoded here; the FPSCR-rounded form (VCVTR,
-    /// op=0) is a distinct, not-yet-implemented instruction that stays stubbed.
+    /// op=0) is the distinct [`DecodedInsn::VcvtF32ToIntRm`].
     /// FPSCR exception flags (IXC/IOC) are unmodelled (KNOWN LIMITATION).
     VcvtF32ToInt {
         sd: u8,
@@ -1104,6 +1104,8 @@ pub enum DecodedInsn {
     },
     /// VMOV Rt, Rt2, Dm / VMOV Rt, Rt2, Sm, Sm1 (`to_arm`) and the reverse.
     /// `sm` is the first S register (Dm → S(2m)); Rt ↔ S(sm), Rt2 ↔ S(sm+1).
+    /// Rt / Rt2 are never SP or PC (UNPREDICTABLE in T32, decoded as
+    /// `Undefined`), and differ when `to_arm`.
     Vmov2 {
         to_arm: bool,
         rt: u8,
@@ -2011,7 +2013,13 @@ fn decode_vfp(hw1: u16, hw2: u16) -> DecodedInsn {
     decode_vfp_core(hw1, hw2).unwrap_or(DecodedInsn::Undefined { halfword: hw1 })
 }
 
-/// The F1-F5 core of [`decode_vfp`]; `None` = UNDEFINED.
+/// T = 0 CP10/CP11 decoder behind [`decode_vfp`]; `None` = UNDEFINED.
+///
+/// Handles the F1-F5 single-precision core inline and routes the
+/// FPv5-SP-D16 completeness shapes (extension register load/store, 64-bit
+/// and scalar VMOV, VCVTR / VCVTB / VCVTT / VRINT* / fixed-point VCVT) to
+/// `cpu::fp`. It is total: every T = 0 CP10/CP11 word becomes a VFP
+/// variant or `Undefined`, except VLSTM/VLLDM which stay on `CoprocStub`.
 fn decode_vfp_core(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
     // T = 0 (0xEx prefix) only: the field checks below ignore hw1[12], so
     // the caller routes T = 1 CP10/CP11 words to `decode_fp_t1` instead.
@@ -2076,7 +2084,7 @@ fn decode_vfp_core(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
         // Sd/Sn/Sm split-bit field layout, so they are extracted once.
         //   {23,21,20}=011: VADD (op6=0) / VSUB (op6=1)
         //   {23,21,20}=010, op6=0: VMUL  (op6=1 → VNMUL, decoded below)
-        //   {23,21,20}=100, op6=0: VDIV  (op6=1 is UNDEFINED, stays stubbed)
+        //   {23,21,20}=100, op6=0: VDIV  (op6=1 is UNDEFINED)
         //   {23,21,20}=000: VMLA (op6=0) / VMLS (op6=1)  — non-fused
         //   {23,21,20}=001: VNMLS(op6=0) / VNMLA(op6=1)  — non-fused
         //   {23,21,20}=010, op6=1: VNMUL                  — non-fused
@@ -2202,9 +2210,9 @@ fn decode_vfp_core(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
         //   opc2 == 0001 → VNEG     (op=0) / VSQRT (op=1)
         //   opc2 == 0100 → VCMP register / 0101 → VCMP #0.0 (E = hw2[7])
         //   opc2 ∈ {1000 int→float, 1100/1101 float→int} → VCVT
-        // where op = hw2[7]. The remaining members (the half-precision and
-        // fixed-point VCVT forms, VCVTR, and the F64↔F32 VCVT at opc2=0111)
-        // stay stubbed (fall through to None).
+        // where op = hw2[7]. The remaining members (VCVTR, VCVTB/VCVTT,
+        // VRINTR/Z/X, the fixed-point VCVT forms and the reserved rows such
+        // as the F64↔F32 VCVT at opc2=0111) go to `fp::decode_other_2reg`.
         if opc == 0x00B0 && op6 == 1 {
             let opc2 = hw1 & 0xF;
             if opc2 == 0b0100 || opc2 == 0b0101 {
@@ -2272,9 +2280,9 @@ fn decode_vfp_core(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
             //                         opc2[0] selects signed (1101) / unsigned
             //                         (1100). op (hw2[7]) selects round-toward-
             //                         zero (1, VCVT) vs FPSCR RMode (0, VCVTR).
-            //                         Only the RTZ form is implemented; VCVTR
-            //                         falls through to the stub so it stays
-            //                         distinct from VCVT.
+            //                         The RTZ form is `VcvtF32ToInt`; VCVTR
+            //                         goes to `fp::decode_other_2reg`
+            //                         (`VcvtF32ToIntRm`).
             // CP11 (double) is UNDEFINED on FPv5-SP, matching the other VFP ops.
             if opc2 == 0b1000 || opc2 == 0b1100 || opc2 == 0b1101 {
                 let op = (hw2 >> 7) & 1;
@@ -2299,11 +2307,11 @@ fn decode_vfp_core(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
                 // UNDEFINED for BOTH the RTZ (VCVT, op==1) and FPSCR-rounded
                 // (VCVTR, op==0) forms, so check it before the op split — a
                 // double VCVTR must trap as Undefined like every other CP11
-                // VFP shape, not silently fall through to the stub.
+                // VFP shape.
                 if double {
                     return Some(DecodedInsn::Undefined { halfword: hw1 });
                 }
-                // Only RTZ (op==1, VCVT) is implemented.
+                // RTZ (op==1, VCVT) is decoded here; VCVTR below.
                 if op == 1 {
                     return Some(DecodedInsn::VcvtF32ToInt {
                         sd,
@@ -5040,8 +5048,8 @@ mod tests {
                 sm: 0,
             }
         );
-        // op6=1 at the VDIV opcode is UNDEFINED in the arch — keep it stubbed,
-        // not decoded as VDIV.
+        // op6=1 at the VDIV opcode is UNDEFINED in the arch — not decoded
+        // as VDIV.
         assert!(!matches!(
             decode_t32(0xEE80, 0x0A40),
             DecodedInsn::VdivF32 { .. }
@@ -5159,8 +5167,8 @@ mod tests {
     #[test]
     fn vfp_vmov_immediate_op6_set_is_not_immediate() {
         // {23,21,20}=111 with op6=1 is the 2-register "other" group
-        // (VABS/VNEG/VMOV-reg/VSQRT/VCMP/VCVT), which is still stubbed — it
-        // must NOT decode as VMOV immediate.
+        // (VABS/VNEG/VMOV-reg/VSQRT/VCMP/VCVT) — it must NOT decode as VMOV
+        // immediate.
         assert!(!matches!(
             decode_t32(0xEEB0, 0x0A40),
             DecodedInsn::VmovImmF32 { .. }
@@ -5495,10 +5503,10 @@ mod tests {
             decode_t32(0xEEB8, 0x0BC0), // VCVT.F32.S32 with CP11
             DecodedInsn::Undefined { halfword: 0xEEB8 }
         );
-        // The FPSCR-rounded float→int form (VCVTR, op=0) is unimplemented in
-        // single precision (CoprocStub), but its CP11 (double) shape must
-        // still trap as Undefined — not fall through to the stub — to stay
-        // consistent with every other CP11 VFP encoding.
+        // The FPSCR-rounded float→int form (VCVTR, op=0) is
+        // `VcvtF32ToIntRm` in single precision, but its CP11 (double) shape
+        // must trap as Undefined, consistent with every other CP11 VFP
+        // encoding.
         assert_eq!(
             decode_t32(0xEEBD, 0x0B40), // VCVTR.S32.F32 with CP11
             DecodedInsn::Undefined { halfword: 0xEEBD }

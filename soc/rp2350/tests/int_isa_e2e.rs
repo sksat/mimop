@@ -119,14 +119,48 @@ fn symbols(elf: &[u8]) -> HashMap<String, u32> {
         .collect()
 }
 
-/// Mnemonics gcc must have emitted for this test to mean anything
-/// (asserted when arm-none-eabi-objdump is available).
-const REQUIRED_MNEMONICS: &[&str] = &[
+/// Mnemonics the firmware is written to make gcc emit (arm-none-eabi-gcc
+/// 16.2 does). This is a *coverage* report, not a correctness check: the
+/// result comparison below is what the test asserts, and every one of
+/// these encodings is also pinned by the decode / execute unit tests
+/// (`thumb32_int.rs`). Another gcc version (e.g. CI's) may pick different
+/// but equivalent code, so a missing mnemonic is only reported.
+const EXPECTED_MNEMONICS: &[&str] = &[
     "umull", "smull", "umlal", "smlal", "mla", "mls", "mul.w", "lsl.w", "lsr.w", "tbb", "tbh",
     "ldrd", "strd", "ldmia.w", "stmia.w", "stmdb", "ldrex", "strex", "ldaex", "stlex", "uxtah",
 ];
 
-fn check_mnemonics(elf: &[u8]) {
+/// Mnemonics from [`EXPECTED_MNEMONICS`] absent in `objdump -d` output,
+/// plus whether a 32-bit `{.., pc}` epilogue (objdump prints POP.W as
+/// `ldmia.w sp!, {..}` or `pop.w {..}` depending on binutils) is present.
+fn codegen_coverage(disasm: &str) -> (Vec<&'static str>, bool) {
+    let present: std::collections::HashSet<&str> = disasm
+        .lines()
+        .filter_map(|l| l.split('\t').nth(2))
+        .filter_map(|m| m.split_whitespace().next())
+        .collect();
+    let missing = EXPECTED_MNEMONICS
+        .iter()
+        .copied()
+        .filter(|m| !present.contains(m))
+        .collect();
+    let pop_w_pc = disasm.lines().any(|l| {
+        (l.contains("\tldmia.w\tsp!, {") || l.contains("\tpop.w\t{")) && l.contains(", pc}")
+    });
+    (missing, pop_w_pc)
+}
+
+#[test]
+fn codegen_coverage_is_tolerant_of_objdump_spelling() {
+    let ldmia = "  10:\te8bd 81f0 \tldmia.w\tsp!, {r4, r5, r6, r7, r8, pc}\n";
+    let pop = "  10:\te8bd 81f0 \tpop.w\t{r4, r5, r6, r7, r8, pc}\n";
+    assert!(codegen_coverage(ldmia).1);
+    assert!(codegen_coverage(pop).1);
+    assert!(!codegen_coverage("  10:\tbdf0      \tpop\t{r4, r5, r6, r7, pc}\n").1);
+    assert!(codegen_coverage(pop).0.contains(&"umull"));
+}
+
+fn report_codegen_coverage(elf: &[u8]) {
     let path = std::env::temp_dir().join(format!("essiun-int-isa-{}.elf", std::process::id()));
     std::fs::write(&path, elf).expect("write temp ELF");
     let out = std::process::Command::new("arm-none-eabi-objdump")
@@ -135,27 +169,22 @@ fn check_mnemonics(elf: &[u8]) {
         .output();
     let _ = std::fs::remove_file(&path);
     let Ok(out) = out else {
-        eprintln!("objdump unavailable: skipping mnemonic check");
+        eprintln!("objdump unavailable: skipping codegen coverage report");
         return;
     };
-    let text = String::from_utf8_lossy(&out.stdout);
-    let present: std::collections::HashSet<&str> = text
-        .lines()
-        .filter_map(|l| l.split('\t').nth(2))
-        .filter_map(|m| m.split_whitespace().next())
-        .collect();
-    let missing: Vec<_> = REQUIRED_MNEMONICS
-        .iter()
-        .filter(|m| !present.contains(**m))
-        .collect();
-    assert!(
-        missing.is_empty(),
-        "gcc no longer emits {missing:?}; adjust int_isa_c.c"
-    );
-    assert!(
-        text.contains("ldmia.w\tsp!") && text.contains(", pc}"),
-        "expected a POP.W {{.., pc}} epilogue"
-    );
+    let (missing, pop_w_pc) = codegen_coverage(&String::from_utf8_lossy(&out.stdout));
+    if !missing.is_empty() || !pop_w_pc {
+        eprintln!(
+            "note: this arm-none-eabi-gcc did not emit {missing:?}{} for int_isa_c.c; \
+             the E2E run still checks results, but those encodings are only \
+             covered by the unit tests with this compiler",
+            if pop_w_pc {
+                ""
+            } else {
+                " / a POP.W {.., pc} epilogue"
+            }
+        );
+    }
 }
 
 #[test]
@@ -165,7 +194,7 @@ fn gcc_o2_integer_code_runs_on_rp2350() {
         eprintln!("skipping: arm-none-eabi toolchain not available");
         return;
     };
-    check_mnemonics(&elf);
+    report_codegen_coverage(&elf);
     let sym = symbols(&elf);
     let addr = |name: &str| *sym.get(name).unwrap_or_else(|| panic!("symbol {name}"));
 

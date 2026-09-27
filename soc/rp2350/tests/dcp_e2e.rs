@@ -180,6 +180,42 @@ fn nzcv(apsr: u32) -> u32 {
     apsr >> 28
 }
 
+/// The SDK `generic_save_state` / `generic_restore_state` excerpt in
+/// `dcp_ops.s` is verbatim again (STRD + POP.W, no LDR/STR replacement
+/// sequences), so the oracle run below exercises the SDK's own state
+/// save/restore instructions.
+#[test]
+fn dcp_firmware_uses_the_sdk_verbatim_save_restore() {
+    let src = std::fs::read_to_string(firmware_dir().join("dcp_ops.s")).unwrap();
+    for line in [
+        "  strd r0, r1, [sp, #8 + 0]",
+        "  strd r0, r1, [sp, #8 + 8]",
+        "  strd r0, r1, [sp, #8 + 16]",
+        "  pop {r12, r14}\n  WXMD r12, r14\n  pop {r12, r14}\n  WYMD r12, r14\n  pop {r12, r14}\n  WEFD r12, r14\n  pop {pc}",
+    ] {
+        assert!(src.contains(line), "dcp_ops.s lacks SDK sequence {line:?}");
+    }
+    assert!(
+        !src.contains("@ essiun:"),
+        "dcp_ops.s still carries an `essiun:` replacement inside the SDK excerpt"
+    );
+    let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "dcp_ops")
+    else {
+        eprintln!("skipping ELF check: arm-none-eabi toolchain not available");
+        return;
+    };
+    // strd r0, r1, [sp, #8] = E9CD 0102; pop.w {r12, r14} = E8BD 5000.
+    for (what, bytes) in [
+        ("STRD", [0xCD, 0xE9, 0x02, 0x01]),
+        ("POP.W {r12, r14}", [0xBD, 0xE8, 0x00, 0x50]),
+    ] {
+        assert!(
+            elf.windows(4).any(|w| w == bytes),
+            "{what} not assembled into dcp_ops"
+        );
+    }
+}
+
 #[test]
 fn dcp_firmware_matches_the_oracle() {
     let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "dcp_ops")

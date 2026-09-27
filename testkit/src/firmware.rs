@@ -1,7 +1,16 @@
 //! Firmware build utilities for tests and benchmarks.
 //!
 //! Builds assembly and C firmware ELFs using arm-none-eabi toolchain.
-//! Returns `None` if the toolchain is not available, allowing callers to skip gracefully.
+//!
+//! Contract of every assembly / C helper (ARM and AVR):
+//!
+//! * Toolchain **absent** (a required binary is not on `PATH`, or a
+//!   required multilib is not installed) → `None`, so callers can skip
+//!   gracefully ("toolchain unavailable; skipping").
+//! * Toolchain **present but the build fails** (compile, assemble or link
+//!   error) → **panic** with the failing command and the tool's stderr. A
+//!   broken firmware source must fail the test, never silently pass as a
+//!   skip.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -46,6 +55,61 @@ fn has_tool(name: &str) -> bool {
     Command::new(name).arg("--version").output().is_ok()
 }
 
+fn has_tools(names: &[&str]) -> bool {
+    names.iter().all(|n| has_tool(n))
+}
+
+/// Target flags of the hard-float FPv5-SP-D16 Cortex-M33 multilib.
+const M33_HARDFP_FLAGS: [&str; 5] = [
+    "-mcpu=cortex-m33",
+    "-mthumb",
+    "-mfloat-abi=hard",
+    "-mfpu=fpv5-sp-d16",
+    "-mfp16-format=ieee",
+];
+
+/// `arm-none-eabi-gcc` is installed *and* ships the hard-float
+/// `v8-m.main+fp/hard` multilib [`build_m33_c_hardfp`] links against.
+///
+/// Without a matching multilib gcc silently falls back to the default
+/// (soft-float) one, whose `libgcc.a` then fails to link against
+/// hard-float objects; that is a missing toolchain component, not a
+/// broken source, so it must be detected up front and reported as `None`.
+fn has_hardfp_multilib() -> bool {
+    let Ok(out) = Command::new("arm-none-eabi-gcc")
+        .args(M33_HARDFP_FLAGS)
+        .arg("-print-multi-directory")
+        .output()
+    else {
+        return false;
+    };
+    let dir = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    out.status.success() && !dir.is_empty() && dir != "."
+}
+
+/// Run one toolchain step. A tool that cannot be spawned or exits with a
+/// failure status panics with the command line and its stdout / stderr
+/// (the callers have already established that the toolchain is present).
+#[track_caller]
+fn run_step(cmd: &mut Command) {
+    let out = cmd
+        .output()
+        .unwrap_or_else(|e| panic!("firmware build: failed to run {cmd:?}: {e}"));
+    if !out.status.success() {
+        panic!(
+            "firmware build failed ({}): {cmd:?}\n--- stderr ---\n{}--- stdout ---\n{}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr),
+            String::from_utf8_lossy(&out.stdout),
+        );
+    }
+}
+
+#[track_caller]
+fn read_elf(elf: &Path) -> Vec<u8> {
+    std::fs::read(elf).unwrap_or_else(|e| panic!("failed to read built ELF {elf:?}: {e}"))
+}
+
 /// Per-invocation scratch directory for build artifacts (.o / .elf).
 ///
 /// Artifacts used to be written next to the sources in `tests/firmware/`,
@@ -53,7 +117,7 @@ fn has_tool(name: &str) -> bool {
 /// concurrently under one `cargo test` run (observed as flaky E2E
 /// failures: one binary reads a half-written ELF). A unique
 /// pid + sequence scratch dir makes every build independent.
-fn build_scratch_dir() -> Option<PathBuf> {
+fn build_scratch_dir() -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!(
@@ -61,8 +125,9 @@ fn build_scratch_dir() -> Option<PathBuf> {
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));
-    std::fs::create_dir_all(&dir).ok()?;
-    Some(dir)
+    std::fs::create_dir_all(&dir)
+        .unwrap_or_else(|e| panic!("failed to create build scratch dir {dir:?}: {e}"));
+    dir
 }
 
 /// Build a Cortex-M33 C firmware ELF with a separate startup assembly.
@@ -70,66 +135,50 @@ fn build_scratch_dir() -> Option<PathBuf> {
 /// Expects `{name}.c` and `{name}_startup.s` in the M33 firmware directory.
 /// Compiles with `-mcpu=cortex-m33 -mthumb -O2 -nostdlib -ffreestanding` to
 /// exercise realistic GCC code generation. Returns `None` if the toolchain
-/// is not available.
+/// is not available; panics if it is and the build fails.
 pub fn build_m33_c(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
+    if !has_tools(&["arm-none-eabi-gcc", "arm-none-eabi-as", "arm-none-eabi-ld"]) {
+        return None;
+    }
     let dir = m33_firmware_dir(manifest_dir);
-    let out = build_scratch_dir()?;
+    let out = build_scratch_dir();
     let c_src = dir.join(format!("{name}.c"));
     let s_src = dir.join(format!("{name}_startup.s"));
     let c_obj = out.join(format!("{name}.o"));
     let s_obj = out.join(format!("{name}_startup.o"));
     let elf = out.join(format!("{name}.elf"));
 
-    if !has_tool("arm-none-eabi-gcc") || !has_tool("arm-none-eabi-ld") {
-        return None;
-    }
-
-    if !Command::new("arm-none-eabi-gcc")
-        .args([
-            "-mcpu=cortex-m33",
-            "-mthumb",
-            "-nostdlib",
-            "-ffreestanding",
-            "-O2",
-            "-c",
-        ])
-        .arg(&c_src)
-        .arg("-o")
-        .arg(&c_obj)
-        .status()
-        .ok()?
-        .success()
-    {
-        return None;
-    }
-
-    if !Command::new("arm-none-eabi-as")
-        .args(["-mcpu=cortex-m33", "-mthumb"])
-        .arg(&s_src)
-        .arg("-o")
-        .arg(&s_obj)
-        .status()
-        .ok()?
-        .success()
-    {
-        return None;
-    }
-
-    if !Command::new("arm-none-eabi-ld")
-        .arg("-T")
-        .arg(dir.join("minimal.ld"))
-        .arg(&s_obj)
-        .arg(&c_obj)
-        .arg("-o")
-        .arg(&elf)
-        .status()
-        .ok()?
-        .success()
-    {
-        return None;
-    }
-
-    std::fs::read(&elf).ok()
+    run_step(
+        Command::new("arm-none-eabi-gcc")
+            .args([
+                "-mcpu=cortex-m33",
+                "-mthumb",
+                "-nostdlib",
+                "-ffreestanding",
+                "-O2",
+                "-c",
+            ])
+            .arg(&c_src)
+            .arg("-o")
+            .arg(&c_obj),
+    );
+    run_step(
+        Command::new("arm-none-eabi-as")
+            .args(["-mcpu=cortex-m33", "-mthumb"])
+            .arg(&s_src)
+            .arg("-o")
+            .arg(&s_obj),
+    );
+    run_step(
+        Command::new("arm-none-eabi-ld")
+            .arg("-T")
+            .arg(dir.join("minimal.ld"))
+            .arg(&s_obj)
+            .arg(&c_obj)
+            .arg("-o")
+            .arg(&elf),
+    );
+    Some(read_elf(&elf))
 }
 
 /// Build a Cortex-M33 C firmware ELF for the hard-float FPv5-SP-D16 ABI.
@@ -140,61 +189,48 @@ pub fn build_m33_c(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
 /// (VRINT*, VSEL, VMAXNM, fixed-point / half-precision VCVT, VPUSH/VPOP,
 /// ...), and linked through the GCC driver against the matching hard-float
 /// `libgcc` (soft-float double helpers). The startup file must enable
-/// CPACR.CP10/CP11. Returns `None` if the toolchain (or its hard-float
-/// multilib) is not available.
+/// CPACR.CP10/CP11. Returns `None` if the toolchain or its hard-float
+/// multilib is not available; panics if they are and the build fails.
 pub fn build_m33_c_hardfp(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
-    const FLAGS: [&str; 5] = [
-        "-mcpu=cortex-m33",
-        "-mthumb",
-        "-mfloat-abi=hard",
-        "-mfpu=fpv5-sp-d16",
-        "-mfp16-format=ieee",
-    ];
+    if !has_hardfp_multilib() {
+        return None;
+    }
     let dir = m33_firmware_dir(manifest_dir);
-    let out = build_scratch_dir()?;
+    let out = build_scratch_dir();
     let c_src = dir.join(format!("{name}.c"));
     let s_src = dir.join(format!("{name}_startup.s"));
     let c_obj = out.join(format!("{name}.o"));
     let s_obj = out.join(format!("{name}_startup.o"));
     let elf = out.join(format!("{name}.elf"));
 
-    if !has_tool("arm-none-eabi-gcc") {
-        return None;
-    }
-
-    let ok = |cmd: &mut Command| cmd.status().ok().is_some_and(|s| s.success());
-    if !ok(Command::new("arm-none-eabi-gcc")
-        .args(FLAGS)
-        .args(["-O2", "-ffreestanding", "-fno-math-errno", "-c"])
-        .arg(&c_src)
-        .arg("-o")
-        .arg(&c_obj))
-    {
-        return None;
-    }
-    if !ok(Command::new("arm-none-eabi-gcc")
-        .args(FLAGS)
-        .arg("-c")
-        .arg(&s_src)
-        .arg("-o")
-        .arg(&s_obj))
-    {
-        return None;
-    }
-    if !ok(Command::new("arm-none-eabi-gcc")
-        .args(FLAGS)
-        .args(["-nostdlib", "-T"])
-        .arg(dir.join("minimal.ld"))
-        .arg(&s_obj)
-        .arg(&c_obj)
-        .arg("-lgcc")
-        .arg("-o")
-        .arg(&elf))
-    {
-        return None;
-    }
-
-    std::fs::read(&elf).ok()
+    run_step(
+        Command::new("arm-none-eabi-gcc")
+            .args(M33_HARDFP_FLAGS)
+            .args(["-O2", "-ffreestanding", "-fno-math-errno", "-c"])
+            .arg(&c_src)
+            .arg("-o")
+            .arg(&c_obj),
+    );
+    run_step(
+        Command::new("arm-none-eabi-gcc")
+            .args(M33_HARDFP_FLAGS)
+            .arg("-c")
+            .arg(&s_src)
+            .arg("-o")
+            .arg(&s_obj),
+    );
+    run_step(
+        Command::new("arm-none-eabi-gcc")
+            .args(M33_HARDFP_FLAGS)
+            .args(["-nostdlib", "-T"])
+            .arg(dir.join("minimal.ld"))
+            .arg(&s_obj)
+            .arg(&c_obj)
+            .arg("-lgcc")
+            .arg("-o")
+            .arg(&elf),
+    );
+    Some(read_elf(&elf))
 }
 
 /// Build a Cortex-M33 assembly firmware ELF (.s → .o → .elf).
@@ -203,149 +239,115 @@ pub fn build_m33_c_hardfp(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
 /// directory on the `.include` path, e.g. for the vendored pico-sdk DCP
 /// macros) and the linker script at `soc/rp2350/tests/firmware/minimal.ld`.
 /// Returns `None` if the toolchain is not available, allowing callers to
-/// skip gracefully.
+/// skip gracefully; panics if it is and the build fails.
 pub fn build_m33_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
+    if !has_tools(&["arm-none-eabi-as", "arm-none-eabi-ld"]) {
+        return None;
+    }
     let dir = m33_firmware_dir(manifest_dir);
-    let out = build_scratch_dir()?;
+    let out = build_scratch_dir();
     let src = dir.join(format!("{name}.s"));
     let obj = out.join(format!("{name}.o"));
     let elf = out.join(format!("{name}.elf"));
 
-    if !has_tool("arm-none-eabi-as") || !has_tool("arm-none-eabi-ld") {
-        return None;
-    }
-
-    if !Command::new("arm-none-eabi-as")
-        .args(["-mcpu=cortex-m33", "-mthumb"])
-        .arg("-I")
-        .arg(&dir)
-        .arg(&src)
-        .arg("-o")
-        .arg(&obj)
-        .status()
-        .ok()?
-        .success()
-    {
-        return None;
-    }
-
-    if !Command::new("arm-none-eabi-ld")
-        .arg("-T")
-        .arg(dir.join("minimal.ld"))
-        .arg(&obj)
-        .arg("-o")
-        .arg(&elf)
-        .status()
-        .ok()?
-        .success()
-    {
-        return None;
-    }
-
-    std::fs::read(&elf).ok()
+    run_step(
+        Command::new("arm-none-eabi-as")
+            .args(["-mcpu=cortex-m33", "-mthumb"])
+            .arg("-I")
+            .arg(&dir)
+            .arg(&src)
+            .arg("-o")
+            .arg(&obj),
+    );
+    run_step(
+        Command::new("arm-none-eabi-ld")
+            .arg("-T")
+            .arg(dir.join("minimal.ld"))
+            .arg(&obj)
+            .arg("-o")
+            .arg(&elf),
+    );
+    Some(read_elf(&elf))
 }
 
-/// Build an assembly-only firmware ELF (.s → .o → .elf).
+/// Build an assembly-only Cortex-M0+ firmware ELF (.s → .o → .elf).
+/// Returns `None` if the toolchain is not available; panics if it is and
+/// the build fails.
 pub fn build_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
+    if !has_tools(&["arm-none-eabi-as", "arm-none-eabi-ld"]) {
+        return None;
+    }
     let dir = firmware_dir(manifest_dir);
-    let out = build_scratch_dir()?;
+    let out = build_scratch_dir();
     let src = dir.join(format!("{name}.s"));
     let obj = out.join(format!("{name}.o"));
     let elf = out.join(format!("{name}.elf"));
 
-    if !has_tool("arm-none-eabi-as") {
-        return None;
-    }
-
-    if !Command::new("arm-none-eabi-as")
-        .args(["-mcpu=cortex-m0plus", "-mthumb"])
-        .arg(&src)
-        .arg("-o")
-        .arg(&obj)
-        .status()
-        .ok()?
-        .success()
-    {
-        return None;
-    }
-
-    if !Command::new("arm-none-eabi-ld")
-        .arg("-T")
-        .arg(dir.join("minimal.ld"))
-        .arg(&obj)
-        .arg("-o")
-        .arg(&elf)
-        .status()
-        .ok()?
-        .success()
-    {
-        return None;
-    }
-
-    std::fs::read(&elf).ok()
+    run_step(
+        Command::new("arm-none-eabi-as")
+            .args(["-mcpu=cortex-m0plus", "-mthumb"])
+            .arg(&src)
+            .arg("-o")
+            .arg(&obj),
+    );
+    run_step(
+        Command::new("arm-none-eabi-ld")
+            .arg("-T")
+            .arg(dir.join("minimal.ld"))
+            .arg(&obj)
+            .arg("-o")
+            .arg(&elf),
+    );
+    Some(read_elf(&elf))
 }
 
-/// Build a C firmware ELF with a separate startup assembly file.
+/// Build a Cortex-M0+ C firmware ELF with a separate startup assembly file.
 /// Expects `{name}_startup.s` and `{name}.c` in the firmware directory.
+/// Returns `None` if the toolchain is not available; panics if it is and
+/// the build fails.
 pub fn build_c(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
+    if !has_tools(&["arm-none-eabi-gcc", "arm-none-eabi-as", "arm-none-eabi-ld"]) {
+        return None;
+    }
     let dir = firmware_dir(manifest_dir);
-    let out = build_scratch_dir()?;
+    let out = build_scratch_dir();
     let c_src = dir.join(format!("{name}.c"));
     let s_src = dir.join(format!("{name}_startup.s"));
     let c_obj = out.join(format!("{name}.o"));
     let s_obj = out.join(format!("{name}_startup.o"));
     let elf = out.join(format!("{name}.elf"));
 
-    if !has_tool("arm-none-eabi-gcc") {
-        return None;
-    }
-
-    if !Command::new("arm-none-eabi-gcc")
-        .args([
-            "-mcpu=cortex-m0plus",
-            "-mthumb",
-            "-nostdlib",
-            "-ffreestanding",
-            "-Os",
-            "-c",
-        ])
-        .arg(&c_src)
-        .arg("-o")
-        .arg(&c_obj)
-        .status()
-        .ok()?
-        .success()
-    {
-        return None;
-    }
-
-    if !Command::new("arm-none-eabi-as")
-        .args(["-mcpu=cortex-m0plus", "-mthumb"])
-        .arg(&s_src)
-        .arg("-o")
-        .arg(&s_obj)
-        .status()
-        .ok()?
-        .success()
-    {
-        return None;
-    }
-
-    if !Command::new("arm-none-eabi-ld")
-        .arg("-T")
-        .arg(dir.join("minimal.ld"))
-        .arg(&s_obj)
-        .arg(&c_obj)
-        .arg("-o")
-        .arg(&elf)
-        .status()
-        .ok()?
-        .success()
-    {
-        return None;
-    }
-
-    std::fs::read(&elf).ok()
+    run_step(
+        Command::new("arm-none-eabi-gcc")
+            .args([
+                "-mcpu=cortex-m0plus",
+                "-mthumb",
+                "-nostdlib",
+                "-ffreestanding",
+                "-Os",
+                "-c",
+            ])
+            .arg(&c_src)
+            .arg("-o")
+            .arg(&c_obj),
+    );
+    run_step(
+        Command::new("arm-none-eabi-as")
+            .args(["-mcpu=cortex-m0plus", "-mthumb"])
+            .arg(&s_src)
+            .arg("-o")
+            .arg(&s_obj),
+    );
+    run_step(
+        Command::new("arm-none-eabi-ld")
+            .arg("-T")
+            .arg(dir.join("minimal.ld"))
+            .arg(&s_obj)
+            .arg(&c_obj)
+            .arg("-o")
+            .arg(&elf),
+    );
+    Some(read_elf(&elf))
 }
 
 // === AVR firmware build (clang-based, no avr-gcc needed) ===
@@ -370,7 +372,7 @@ fn avr_firmware_dir(manifest_dir: &str) -> PathBuf {
 /// Panics if the toolchain is present but the build fails (to avoid silent skip).
 pub fn build_avr_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     let dir = avr_firmware_dir(manifest_dir);
-    let out = build_scratch_dir()?;
+    let out = build_scratch_dir();
     let src = dir.join(format!("{name}.S"));
     let elf = out.join(format!("{name}.elf"));
 
@@ -496,4 +498,143 @@ pub fn build_rs(manifest_dir: &str, bin_name: &str) -> Option<Vec<u8>> {
 
     let elf_path = dir.join(format!("target/thumbv6m-none-eabi/release/{bin_name}"));
     std::fs::read(&elf_path).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    //! Contract of the ARM build helpers: a missing toolchain is a skip
+    //! (`None`), but a toolchain that is present and rejects the sources
+    //! must fail loudly (panic carrying the tool's stderr) so a broken
+    //! firmware source can never pass as "toolchain unavailable".
+
+    use super::*;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    const ARM_ASM: [&str; 2] = ["arm-none-eabi-as", "arm-none-eabi-ld"];
+    const ARM_C: [&str; 3] = ["arm-none-eabi-gcc", "arm-none-eabi-as", "arm-none-eabi-ld"];
+
+    /// A throwaway "crate" whose `tests/firmware/` holds the given files
+    /// plus the real RP2350 linker script (both firmware-dir resolvers
+    /// accept any directory containing `minimal.ld`).
+    fn fake_manifest(files: &[(&str, &str)]) -> String {
+        let root = build_scratch_dir().join("manifest");
+        let fw = root.join("tests/firmware");
+        std::fs::create_dir_all(&fw).unwrap();
+        let ld = m33_firmware_dir(env!("CARGO_MANIFEST_DIR")).join("minimal.ld");
+        std::fs::copy(ld, fw.join("minimal.ld")).unwrap();
+        for (name, body) in files {
+            std::fs::write(fw.join(name), body).unwrap();
+        }
+        root.to_str().unwrap().to_string()
+    }
+
+    /// Run `build`, expecting a panic whose message contains `needle`.
+    #[track_caller]
+    fn expect_build_panic(what: &str, needle: &str, build: impl FnOnce() -> Option<Vec<u8>>) {
+        let err = catch_unwind(AssertUnwindSafe(build))
+            .expect_err(&format!("{what}: a failing build must panic, not skip"));
+        let msg = err
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| err.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_default();
+        assert!(
+            msg.contains(needle),
+            "{what}: panic message lacks the tool output ({needle:?}):\n{msg}"
+        );
+    }
+
+    const BAD_ASM: &str = ".syntax unified\n.thumb\n    this_is_not_an_insn r0\n";
+    const BAD_C: &str = "int main(void) { return this_is_not_declared; }\n";
+    const GOOD_C: &str = "int main(void) { return 0; }\n";
+    const GOOD_ASM: &str = ".syntax unified\n.thumb\n.global _start\n_start:\n    b .\n";
+    /// Assembles fine, fails at link time (undefined symbol).
+    const LINK_FAIL_ASM: &str =
+        ".syntax unified\n.thumb\n.global _start\n_start:\n    bl no_such_symbol\n";
+
+    #[test]
+    fn asm_assemble_failure_panics_with_stderr() {
+        let m = fake_manifest(&[("bad.s", BAD_ASM)]);
+        if !has_tools(&ARM_ASM) {
+            assert!(build_m33_asm(&m, "bad").is_none());
+            assert!(build_asm(&m, "bad").is_none());
+            return;
+        }
+        expect_build_panic("build_m33_asm", "this_is_not_an_insn", || {
+            build_m33_asm(&m, "bad")
+        });
+        expect_build_panic("build_asm", "this_is_not_an_insn", || build_asm(&m, "bad"));
+    }
+
+    #[test]
+    fn asm_link_failure_panics_with_stderr() {
+        if !has_tools(&ARM_ASM) {
+            return;
+        }
+        let m = fake_manifest(&[("linkfail.s", LINK_FAIL_ASM)]);
+        expect_build_panic("build_m33_asm", "no_such_symbol", || {
+            build_m33_asm(&m, "linkfail")
+        });
+        expect_build_panic("build_asm", "no_such_symbol", || build_asm(&m, "linkfail"));
+    }
+
+    #[test]
+    fn c_compile_failure_panics_with_stderr() {
+        let m = fake_manifest(&[("bad.c", BAD_C), ("bad_startup.s", GOOD_ASM)]);
+        if has_tools(&ARM_C) {
+            expect_build_panic("build_m33_c", "this_is_not_declared", || {
+                build_m33_c(&m, "bad")
+            });
+            expect_build_panic("build_c", "this_is_not_declared", || build_c(&m, "bad"));
+        } else {
+            assert!(build_m33_c(&m, "bad").is_none());
+            assert!(build_c(&m, "bad").is_none());
+        }
+        if has_hardfp_multilib() {
+            expect_build_panic("build_m33_c_hardfp", "this_is_not_declared", || {
+                build_m33_c_hardfp(&m, "bad")
+            });
+        } else {
+            assert!(build_m33_c_hardfp(&m, "bad").is_none());
+        }
+    }
+
+    #[test]
+    fn c_startup_failure_panics_with_stderr() {
+        let m = fake_manifest(&[("ok.c", GOOD_C), ("ok_startup.s", BAD_ASM)]);
+        if has_tools(&ARM_C) {
+            expect_build_panic("build_m33_c", "this_is_not_an_insn", || {
+                build_m33_c(&m, "ok")
+            });
+            expect_build_panic("build_c", "this_is_not_an_insn", || build_c(&m, "ok"));
+        }
+        if has_hardfp_multilib() {
+            expect_build_panic("build_m33_c_hardfp", "this_is_not_an_insn", || {
+                build_m33_c_hardfp(&m, "ok")
+            });
+        }
+    }
+
+    #[test]
+    fn good_sources_still_build() {
+        let m = fake_manifest(&[
+            ("good.s", GOOD_ASM),
+            ("good.c", GOOD_C),
+            ("good_startup.s", GOOD_ASM),
+        ]);
+        if has_tools(&ARM_C) {
+            for elf in [
+                build_m33_asm(&m, "good"),
+                build_asm(&m, "good"),
+                build_m33_c(&m, "good"),
+                build_c(&m, "good"),
+            ] {
+                assert_eq!(&elf.expect("builds")[..4], b"\x7fELF");
+            }
+        }
+        if has_hardfp_multilib() {
+            let elf = build_m33_c_hardfp(&m, "good").expect("builds");
+            assert_eq!(&elf[..4], b"\x7fELF");
+        }
+    }
 }

@@ -24,6 +24,16 @@
 //! * T = 1 (FPv5 / ARMv8) data processing: VSEL, VMAXNM/VMINNM,
 //!   VRINT{A,N,P,M}, VCVT{A,N,P,M}.
 //!
+//! IT blocks: the T = 1 ARMv8 FP instructions (VSEL, VMAXNM/VMINNM,
+//! VRINT{A,N,P,M}, VCVT{A,N,P,M}) are UNPREDICTABLE inside an IT block
+//! (ARMv8-M ARM: `if InITBlock() then UNPREDICTABLE`). The emulator does not
+//! trap them: like every other instruction they are skipped when the
+//! current IT condition fails and executed normally (VSEL still evaluating
+//! its own `cond`) when it passes, and ITSTATE advances as usual. Real
+//! silicon may behave differently; compilers never emit these words inside
+//! an IT block. The T = 0 FP instructions are ordinary conditional
+//! instructions in an IT block.
+//!
 //! Double-precision (CP11 `sz = 1`) data processing is UNDEFINED on
 //! FPv5-SP. D registers only exist as S-register pairs (`D<n> = S<2n+1>:
 //! S<2n>`), so 64-bit loads, stores and moves are plain two-word copies.
@@ -212,8 +222,10 @@ fn decode_vmov2(hw1: u16, hw2: u16, double: bool) -> DecodedInsn {
         }
         sm
     };
-    // Rt/Rt2 = PC, or Rt == Rt2 on a read, are UNPREDICTABLE.
-    if rt == 15 || rt2 == 15 || (to_arm && rt == rt2) {
+    // Rt/Rt2 = SP or PC (T32 `t IN {13,15} || t2 IN {13,15}`), or
+    // Rt == Rt2 on a read, are UNPREDICTABLE: decode them as UNDEFINED so
+    // they trap instead of guessing.
+    if matches!(rt, 13 | 15) || matches!(rt2, 13 | 15) || (to_arm && rt == rt2) {
         return undef(hw1);
     }
     DecodedInsn::Vmov2 {
@@ -318,6 +330,10 @@ pub(super) fn decode_other_2reg(hw1: u16, hw2: u16) -> DecodedInsn {
 /// hw2[4] = 0), single precision only. Every other T = 1 CP10/CP11 shape
 /// (the MCR2/MRC2/MCRR2/MRRC2/LDC2/STC2 rows), every double-precision
 /// (`sz = 1`) twin and every reserved field combination is UNDEFINED.
+///
+/// These instructions are UNPREDICTABLE inside an IT block. The decoder has
+/// no ITSTATE, so it cannot reject them there; the executor treats them as
+/// ordinary IT-conditional instructions (see the module docs).
 pub(super) fn decode_t1(hw1: u16, hw2: u16) -> DecodedInsn {
     debug_assert!(hw1 & 0x1000 != 0);
     if hw1 & 0x0F00 != 0x0E00 || hw2 & 0x0010 != 0 || hw2 & 0x0100 != 0 {

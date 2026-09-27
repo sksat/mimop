@@ -3,7 +3,13 @@
 //! hard-float Cortex-M33 multilib `libc.a`, `libm.a` and `libgcc.a` must
 //! decode to an implemented VFP variant — never `Undefined` or the silent
 //! `CoprocStub` (the only CP10/CP11 words allowed on the stub are VLSTM /
-//! VLLDM, which newlib/libgcc do not contain).
+//! VLLDM, which the hard-float multilib does not contain; the soft-float
+//! libgcc's `__gnu_cmse_nonsecure_call` does, and `libc_decode_audit.rs`
+//! allows exactly those there).
+//!
+//! `libc_decode_audit.rs` guards the same libraries word-by-word regardless
+//! of mnemonic (every `Undefined` / `CoprocStub` outside a documented
+//! allowlist fails); this audit adds libm and the per-mnemonic report.
 //!
 //! The one exception is [`D16_TO_D31`]: libgcc's unwinder carries
 //! `__gnu_Unwind_{Save,Restore}_VFP_D_16_to_31` for VFPv3-D32 frames. D16-
