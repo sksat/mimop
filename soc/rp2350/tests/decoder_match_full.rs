@@ -436,7 +436,7 @@ const STRUCTURAL_ALLOWLIST: &[(&str, usize)] = &[
     ("ubfx: lsb/width edge encodings (deferred [2b])", 913_408),
     (
         "vfp: FPv5-SP single-precision decode, spec pending (FPU PoC)",
-        1_633_757,
+        1_618_397,
     ),
 ];
 
@@ -471,10 +471,10 @@ fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
         // 134,217,728 words) has no isa_spec coverage yet. The words the
         // decoder accepts are split into three pinned slices so any
         // decoder refinement moves an exact count; the remaining
-        // 15,012,387 words decode as `Undefined` and are not gap words:
+        // 15,027,747 words decode as `Undefined` and are not gap words:
         //
-        //   33,030,144 lossless + 84,541,440 stub + 1,633,757 vfp
-        //     + 15,012,387 Undefined = 134,217,728
+        //   33,030,144 lossless + 84,541,440 stub + 1,618,397 vfp
+        //     + 15,027,747 Undefined = 134,217,728
         //
         // * Non-FP (coproc ∉ {10, 11}) MCR/MRC/MCRR/MRRC/CDP and their `2`
         //   forms decode losslessly since Phase R-4 coproc Step 0 and run
@@ -495,8 +495,8 @@ fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
         //   64-bit and scalar VMOV, fixed-point VCVT, VCVTR, VCVTB/VCVTT,
         //   VRINT*, VCVT{A,N,P,M}, VSEL, VMAXNM/VMINNM). Measured per kind
         //   by the sweep; the completeness work moved it from 1,038,400 to
-        //   1,633,757 (+578,973 new kinds, +16,384 scalar VMOV words that
-        //   decode as VmovSingleReg).
+        //   1,618,397 (+578,973 new kinds, +1,024 CP11 scalar VMOV words
+        //   that decode as VmovSingleReg: 64 hw1 × 16 Rt, hw2[3:0] SBZ).
         DecodedInsn::Mcr { .. }
         | DecodedInsn::Mrc { .. }
         | DecodedInsn::Mcrr { .. }

@@ -278,9 +278,11 @@ remaining work safely across parallel agents.
     is removed. Slices: lossless **33,030,144** (unchanged), `CoprocStub`
     91,715,584 → **84,541,440** (= 1,472 non-FP LDC/STC + reserved-row
     hw1 prefixes × 14 coprocessors × 4,096 + VLSTM/VLLDM), `Vfp*`
-    1,038,400 → **1,633,757** (+578,973 in the 12 new kinds, +16,384
-    CP11 scalar `VMOV.32 Dd[x]` words that decode as `VmovSingleReg`);
-    `Undefined` 8,433,600 → 15,012,387 (reserved shapes and every
+    1,038,400 → **1,618,397** (+578,973 in the 12 new kinds, +1,024
+    CP11 scalar `VMOV.32 Dd[x]` words that decode as `VmovSingleReg`;
+    a nonzero SBZ `hw2[3:0]` is `Undefined`, following the VFP
+    fixed-field convention of VCMP #0.0);
+    `Undefined` 8,433,600 → 15,027,747 (reserved shapes and every
     double-precision data-processing / D16-D31 form). Sum 134,217,728,
     over-claim 0, gate green.
 

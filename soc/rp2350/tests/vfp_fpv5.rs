@@ -261,6 +261,11 @@ fn decode_vmov_scalar_maps_to_single_register_transfer() {
     undef(0xEE40, 0x1B10); // vmov.8 d0[0], r1
     undef(0xEE00, 0x1B30); // vmov.16 d0[0], r1
     undef(0xEE90, 0x3B10); // vmov.u8 r3, d0[0]
+    // Hand-edited: hw2[3:0] is the SBZ `(0)(0)(0)(0)` field → malformed
+    // (UNPREDICTABLE), rejected as Undefined.
+    undef(0xEE00, 0x1B11);
+    undef(0xEE30, 0x3B18);
+    undef(0xEE2F, 0x2B1F);
 }
 
 #[test]

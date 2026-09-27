@@ -230,7 +230,10 @@ fn decode_vmov2(hw1: u16, hw2: u16, double: bool) -> DecodedInsn {
 pub(super) fn decode_scalar_transfer(hw1: u16, hw2: u16) -> DecodedInsn {
     // hw1[7:6] = 00 (U = 0 / opc1<1> = 0) and hw2[6:5] = opc2 = 00 select
     // the 32-bit scalar; hw2[7] = D must be 0 (D16+ do not exist).
-    if hw1 & 0x00C0 != 0 || hw2 & 0x00E0 != 0 {
+    // hw2[3:0] is the `(0)(0)(0)(0)` SBZ field: a nonzero value is
+    // CONSTRAINED UNPREDICTABLE (UNDEFINED is a permitted outcome); follow
+    // the VFP decoder's fixed-field convention (VCMP #0.0 M:Vm) and reject.
+    if hw1 & 0x00C0 != 0 || hw2 & 0x00EF != 0 {
         return undef(hw1);
     }
     let x = (hw1 >> 5) & 1;
