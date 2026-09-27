@@ -124,20 +124,33 @@ fn data_accesses(bus: &ScbBus) -> Vec<(BusAccessKind, u32)> {
 /// Execute one instruction expecting `err`; assert that it did not retire
 /// (registers identical) and made no data access at all.
 fn expect_fault_no_side_effects(state: &mut CpuState, bus: &mut ScbBus, err: CpuError) {
+    expect_named_fault_no_side_effects(state, bus, err, "");
+}
+
+/// [`expect_fault_no_side_effects`] naming the case in every assert.
+fn expect_named_fault_no_side_effects(
+    state: &mut CpuState,
+    bus: &mut ScbBus,
+    err: CpuError,
+    name: &str,
+) {
     let before = state.reg.clone();
     bus.mem.clear_log();
-    assert_eq!(execute_one(state, bus, &()).unwrap_err(), err);
-    assert_eq!(state.reg.r, before.r, "core registers changed");
-    assert_eq!(state.reg.sp_main, before.sp_main, "MSP changed");
-    assert_eq!(state.reg.sp_process, before.sp_process, "PSP changed");
-    assert_eq!(state.reg.lr, before.lr, "LR changed");
-    assert_eq!(state.reg.pc, before.pc, "PC moved");
-    assert_eq!(state.reg.s, before.s, "S registers changed");
-    assert_eq!(state.reg.control, before.control, "CONTROL changed");
+    assert_eq!(execute_one(state, bus, &()).unwrap_err(), err, "{name}");
+    assert_eq!(state.reg.r, before.r, "{name}: core registers changed");
+    assert_eq!(state.reg.sp_main, before.sp_main, "{name}: MSP changed");
+    assert_eq!(
+        state.reg.sp_process, before.sp_process,
+        "{name}: PSP changed"
+    );
+    assert_eq!(state.reg.lr, before.lr, "{name}: LR changed");
+    assert_eq!(state.reg.pc, before.pc, "{name}: PC moved");
+    assert_eq!(state.reg.s, before.s, "{name}: S registers changed");
+    assert_eq!(state.reg.control, before.control, "{name}: CONTROL changed");
     assert_eq!(
         data_accesses(bus),
         vec![],
-        "a faulting instruction touched memory"
+        "{name}: a faulting instruction touched memory"
     );
 }
 
@@ -213,6 +226,28 @@ fn vldm_whose_last_word_is_unmapped_keeps_s_registers_and_base() {
     s.r[0] = END - 12;
     bus.mem.load(END - 12, &0x4000_0000u32.to_le_bytes());
     expect_fault_no_side_effects(&mut s, &mut bus, unmapped(END));
+}
+
+#[test]
+fn multi_word_loads_and_stores_crossing_the_end_touch_nothing() {
+    for (code, name, reg, addr) in [
+        (&[0xED80u16, 0x0B00][..], "vstr d0, [r0]", 0u8, END - 4),
+        (&[0xED90, 0x0B00][..], "vldr d0, [r0]", 0, END - 4),
+        (&[0xE890, 0x000E][..], "ldmia.w r0, {r1-r3}", 0, END - 8),
+        (&[0xBC0F][..], "pop {r0-r3}", 13, END - 8),
+        (&[0xE9D0, 0x2300][..], "ldrd r2, r3, [r0]", 0, END - 4),
+    ] {
+        let (mut s, mut bus) = setup(code);
+        if reg == 13 {
+            s.sp_main = addr;
+        } else {
+            s.r[reg as usize] = addr;
+        }
+        s.s[0] = 0x3F80_0000;
+        s.s[1] = 0x4000_0000;
+        expect_named_fault_no_side_effects(&mut s, &mut bus, unmapped(END), name);
+        assert_eq!(bus.mem.peek_u32(END - 4), 0, "{name}: partial store");
+    }
 }
 
 #[test]
@@ -415,12 +450,34 @@ fn sp_writeback_stores_below_the_limit_store_nothing() {
         (&[0xF84Du16, 0x0D04][..], "str.w r0, [sp, #-4]!", SP - 4),
         (&[0xE92D, 0x4FF0][..], "push.w {r4-r11, lr}", SP - 36),
         (&[0xED2D, 0x0A04][..], "vpush {s0-s3}", SP - 16),
+        (&[0xE96D, 0x0102][..], "strd r0, r1, [sp, #-8]!", SP - 8),
     ] {
         let (mut s, mut bus) = setup(code);
         s.msplim = SP;
         s.r[0] = 0x77;
-        expect_fault_no_side_effects(&mut s, &mut bus, stkof(sp_after, SP));
-        let _ = name;
+        expect_named_fault_no_side_effects(&mut s, &mut bus, stkof(sp_after, SP), name);
+    }
+}
+
+#[test]
+fn sp_writeback_below_the_limit_is_checked_before_any_access() {
+    // SP already below the limit: even an SP-*incrementing* writeback
+    // (POP, LDM SP!, VSTMIA SP!) or a decrementing load (LDMDB SP!) faults
+    // STKOF before touching memory (no store, no read side effect).
+    const LIM: u32 = SP + 0x100;
+    for (code, name, sp_after, limit) in [
+        (&[0xBC03u16][..], "pop {r0, r1}", SP + 8, LIM),
+        (&[0xE8BD, 0x0003][..], "ldmia.w sp!, {r0, r1}", SP + 8, LIM),
+        (&[0xECAD, 0x0A02][..], "vstmia sp!, {s0-s1}", SP + 8, LIM),
+        (&[0xECBD, 0x0A02][..], "vpop {s0-s1}", SP + 8, LIM),
+        (&[0xE93D, 0x0003][..], "ldmdb sp!, {r0, r1}", SP - 8, SP),
+    ] {
+        let (mut s, mut bus) = setup(code);
+        s.msplim = limit;
+        s.s[0] = 0x77;
+        bus.mem.load(SP, &0x55u32.to_le_bytes());
+        expect_named_fault_no_side_effects(&mut s, &mut bus, stkof(sp_after, limit), name);
+        assert_eq!(bus.mem.peek_u32(SP), 0x55, "{name}: stored");
     }
 }
 

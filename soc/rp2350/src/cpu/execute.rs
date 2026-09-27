@@ -1258,15 +1258,13 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         DecodedInsn::Pop { register_list, pc } => {
             // Load every word first and validate the PC target (LoadWritePC
             // = BXWritePC: bit 0 = 0 is INVSTATE) before committing any
-            // register or SP, so a faulting POP does not retire.
+            // register or SP, so a faulting POP does not retire. A new SP
+            // below the stack limit (SP was already below it) is a STKOF
+            // raised before any read.
             let mut addr = state.sp();
-            preflight_words(
-                bus,
-                ctx,
-                addr,
-                register_list.count_ones() + pc as u32,
-                BusAccessKind::Read,
-            )?;
+            let count = register_list.count_ones() + pc as u32;
+            check_sp_writeback(state, bus, ctx, 13, addr.wrapping_add(4 * count))?;
+            preflight_words(bus, ctx, addr, count, BusAccessKind::Read)?;
             let mut values = [0u32; 8];
             for (i, slot) in values.iter_mut().enumerate() {
                 if register_list & (1 << i) != 0 {

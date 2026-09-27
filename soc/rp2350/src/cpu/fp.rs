@@ -642,10 +642,16 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
             } else {
                 rn_val.wrapping_sub(span)
             };
-            // VPUSH / VSTMDB SP!: a new SP below the stack limit stores
-            // nothing (STKOF).
-            if wback && rn == 13 && !add {
-                check_sp_limit(state, bus, ctx, state.sp_is_main(), start)?;
+            let new_base = if add {
+                rn_val.wrapping_add(span)
+            } else {
+                start
+            };
+            // VPUSH / VPOP / VLDM / VSTM with SP writeback: a new SP below
+            // the stack limit is a STKOF raised before any access (no store,
+            // no read side effect), whichever direction SP moves.
+            if wback && rn == 13 {
+                check_sp_limit(state, bus, ctx, state.sp_is_main(), new_base)?;
             }
             let kind = if load {
                 BusAccessKind::Read
@@ -663,12 +669,7 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
                 }
             }
             if wback {
-                let new = if add {
-                    rn_val.wrapping_add(span)
-                } else {
-                    start
-                };
-                state.write_reg(rn, new);
+                state.write_reg(rn, new_base);
             }
         }
         DecodedInsn::Vmov2 {

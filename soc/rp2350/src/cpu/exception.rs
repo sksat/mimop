@@ -130,6 +130,17 @@ pub struct StackingFailure {
     pub exc_return: u32,
 }
 
+/// Why [`exception_entry`] failed. Nothing was committed in either case.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EntryError {
+    /// The vector-table read failed (architecturally HFSR.VECTTBL, not a
+    /// stacking fault; the system path latches it in
+    /// `sysexc::fetch_vector`).
+    VectorFetch(BusError),
+    /// The frame push failed (STKERR / STKOF).
+    Stacking(StackingFailure),
+}
+
 /// External-IRQ entry: fetch the vector, push the frame
 /// ([`push_exception_frame`]) and move the IRQ from pending to active in
 /// the NVIC. The caller (system layer) records the active exception on the
@@ -142,17 +153,13 @@ pub fn exception_entry<Ctx, B: BusAccessor<Ctx>>(
     nvic: &mut Nvic,
     scs: &Scs,
     irq: u8,
-) -> Result<(), StackingFailure> {
+) -> Result<(), EntryError> {
     let exception_number = irq_to_exception_number(irq);
     let vector = bus
         .read32(ctx, vector_address(scs, exception_number))
-        .map_err(|e| StackingFailure {
-            fault: StackingFault::Bus(e),
-            sp: state.sp(),
-            on_main: state.sp_is_main(),
-            exc_return: exc_return_for(state),
-        })?;
-    push_exception_frame(state, bus, ctx, exception_number, vector)?;
+        .map_err(EntryError::VectorFetch)?;
+    push_exception_frame(state, bus, ctx, exception_number, vector)
+        .map_err(EntryError::Stacking)?;
     nvic.clear_pending(irq);
     nvic.set_active(irq);
     Ok(())
@@ -954,5 +961,89 @@ mod tests {
         }
         assert_eq!(state.fpscr, thread_fpscr, "outer FPSCR restored");
         assert_eq!(state.mode, ExecMode::Thread, "back to Thread");
+    }
+
+    const MOCK_END: u32 = 0x2004_2000;
+
+    /// Push with an extended (FP) frame whose FP area alone crosses the end
+    /// of memory: nothing is written (not even R0..xPSR) and the CPU state
+    /// is untouched.
+    #[test]
+    fn extended_frame_push_is_atomic_when_only_the_fp_area_faults() {
+        let (mut state, mut bus, _, _) = setup_for_irq();
+        state.control |= 0x04; // FPCA
+        state.s[0] = 0x3F80_0000;
+        // Frame = MOCK_END - 0x28 .. MOCK_END + 0x40: the integer part
+        // (+0x00..+0x1C) is mapped, the FP words from +0x28 are not.
+        state.sp_main = MOCK_END + 0x40;
+        let before = state.reg.clone();
+        bus.clear_log();
+        let failure = push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001).unwrap_err();
+        assert_eq!(
+            failure.fault,
+            StackingFault::Bus(BusError::Unmapped { address: MOCK_END })
+        );
+        assert_eq!(failure.sp, MOCK_END - 0x28, "extended frame address");
+        assert_eq!(failure.exc_return, EXC_RETURN_THREAD_MSP_FP);
+        assert!(bus.access_log().is_empty(), "no frame word written");
+        assert_eq!(state.reg, before, "CPU state untouched");
+    }
+
+    /// The stack limit is checked against the full 104-byte extended frame.
+    #[test]
+    fn extended_frame_push_is_limit_checked_against_104_bytes() {
+        let (mut state, mut bus, _, _) = setup_for_irq();
+        state.control |= 0x04;
+        let sp = state.sp_main;
+        state.msplim = sp - 64; // a basic frame would fit, an extended not
+        bus.clear_log();
+        let failure = push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001).unwrap_err();
+        assert_eq!(failure.fault, StackingFault::Limit { limit: sp - 64 });
+        assert_eq!(failure.sp, sp - 64);
+        assert!(bus.access_log().is_empty());
+        // Without FPCA the same limit admits the basic frame.
+        state.control &= !0x04;
+        push_exception_frame(&mut state, &mut bus, &(), 16, 0x2000_2001).unwrap();
+        assert_eq!(state.sp_main, sp - 32);
+    }
+
+    /// Unstacking a frame whose tail is unmapped reads nothing (no read
+    /// side effect) and commits nothing, for both frame shapes.
+    #[test]
+    fn unstacking_a_straddling_frame_reads_and_commits_nothing() {
+        for (exc_return, size) in [(EXC_RETURN_THREAD_MSP, 32), (EXC_RETURN_THREAD_MSP_FP, 104)] {
+            let (mut state, mut bus, mut nvic, _) = setup_for_irq();
+            state.mode = ExecMode::Handler;
+            state.exception_number = 16;
+            state.sp_main = MOCK_END - size + 4;
+            let before = state.reg.clone();
+            bus.clear_log();
+            let err =
+                exception_return(&mut state, &mut bus, &(), &mut nvic, exc_return).unwrap_err();
+            assert_eq!(
+                err,
+                BusError::Unmapped { address: MOCK_END },
+                "{exc_return:#x}"
+            );
+            assert!(bus.access_log().is_empty(), "{exc_return:#x}: frame read");
+            assert_eq!(state.reg, before, "{exc_return:#x}: state committed");
+            assert_eq!(state.mode, ExecMode::Handler);
+        }
+    }
+
+    /// A failed vector fetch is not a stacking fault (HFSR.VECTTBL, not
+    /// STKERR).
+    #[test]
+    fn exception_entry_reports_a_vector_fetch_failure_as_such() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup_for_irq();
+        scs.write(0xD08, 0x3000_0000); // VTOR over nothing
+        let err = exception_entry(&mut state, &mut bus, &(), &mut nvic, &scs, 0).unwrap_err();
+        assert_eq!(
+            err,
+            EntryError::VectorFetch(BusError::Unmapped {
+                address: 0x3000_0040
+            })
+        );
+        assert!(nvic.is_pending(0));
     }
 }

@@ -137,7 +137,11 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
             // and validate the PC target before committing anything: an
             // INVSTATE (PC bit 0 = 0), UNALIGNED or bus fault leaves the
             // registers and the base untouched and consumes no read side
-            // effect (the LDM does not retire).
+            // effect (the LDM does not retire). An SP writeback below the
+            // stack limit is a STKOF raised before any read.
+            if wback && rn == 13 {
+                check_sp_limit(state, bus, ctx, state.sp_is_main(), new_base)?;
+            }
             preflight_words(
                 bus,
                 ctx,

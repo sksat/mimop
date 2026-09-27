@@ -448,3 +448,42 @@ fn irq_entry_stacking_failure_is_derived_or_halts_before_delivery() {
         }
     }
 }
+
+#[test]
+fn stack_in_space_silicon_answers_halts_instead_of_stkerr_or_unstkerr() {
+    // The stack in the XIP window (a bus slave exists on RP2350, but the
+    // emulator's exception bus view cannot write it): an emulator gap, not a
+    // firmware BusFault — same attribution as a data access there.
+    let mut sys = boot(&[B_DOT]);
+    sys.scs0.write(0xD24, FAULTS_ENA);
+    sys.nvic0.write_reg(0x100, 1);
+    sys.nvic0.set_pending(0);
+    arm_mut(&mut sys).reg.sp_main = 0x1000_0100;
+    sys.step_one();
+    assert!(sys.is_halted());
+    assert_eq!(sys.scs0.cfsr(), 0, "no STKERR latched");
+    assert!(sys.scs0.active_stack().is_empty());
+    assert!(sys.nvic0.is_pending(0));
+    assert_eq!(arm(&sys).reg.sp_main, 0x1000_0100);
+
+    let mut sys = boot(&[0x4770]); // bx lr (Handler mode, SVCall active)
+    sys.scs0.write(0xD24, FAULTS_ENA);
+    sys.scs0.push_active(11);
+    {
+        let s = arm_mut(&mut sys);
+        s.reg.mode = essiun_rp2350::cpu::ExecMode::Handler;
+        s.reg.exception_number = 11;
+        s.reg.lr = EXC_RETURN_THREAD_MSP;
+        s.reg.sp_main = 0x1070_0000; // XIP beyond the flash image
+    }
+    assert!(!sys.step_one());
+    assert!(
+        sys.halt_reason()
+            .unwrap()
+            .contains("exception_return bus error"),
+        "{:?}",
+        sys.halt_reason()
+    );
+    assert_eq!(sys.scs0.cfsr(), 0, "no UNSTKERR latched");
+    assert_eq!(sys.scs0.active_stack(), &[11]);
+}

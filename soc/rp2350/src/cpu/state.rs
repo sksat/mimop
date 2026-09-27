@@ -71,7 +71,7 @@ impl Apsr {
 /// - CONTROL has 4 bits (nPRIV, SPSEL, FPCA, SFPA)
 /// - Apsr includes Q flag and GE[3:0]
 /// - ITSTATE tracks If-Then block progress
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Registers {
     pub r: [u32; 13], // R0-R12
     pub sp_main: u32,

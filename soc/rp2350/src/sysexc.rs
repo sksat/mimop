@@ -338,10 +338,14 @@ pub fn classify(err: &CpuError) -> Option<FaultCause> {
         CpuError::BusError(BusError::Alignment { address, .. }) => {
             Some(FaultCause::Unaligned { address })
         }
-        CpuError::BusError(BusError::Unmapped { address }) if address_has_no_slave(address) => {
+        CpuError::BusError(ref e @ BusError::Unmapped { address })
+            if bus_error_is_architectural(e) =>
+        {
             Some(FaultCause::PreciseBus { address })
         }
-        CpuError::FetchError(BusError::Unmapped { address }) if address_has_no_slave(address) => {
+        CpuError::FetchError(ref e @ BusError::Unmapped { address })
+            if bus_error_is_architectural(e) =>
+        {
             Some(FaultCause::InstrBus { address })
         }
         CpuError::BusError(_)
@@ -560,10 +564,33 @@ fn take_exception_inner<Ctx, B: BusAccessor<Ctx>>(
             activate(scs, nvic, target);
             Ok(target)
         }
-        Err(failure) if derive => derived_stacking_fault(
-            core, state, bus, ctx, nvic, scs, exec, target, vector, failure,
-        ),
+        Err(failure) if derive && stacking_failure_is_architectural(&failure) => {
+            derived_stacking_fault(
+                core, state, bus, ctx, nvic, scs, exec, target, vector, failure,
+            )
+        }
         Err(failure) => Err(lockup(core, state, scs, stacking_cause(target, &failure))),
+    }
+}
+
+/// True when the emulator attributes bus error `error` to the firmware:
+/// an unmapped access to an address where RP2350 has no bus slave
+/// ([`address_has_no_slave`]). Anything else (`ReadOnly`, or an address
+/// silicon would answer but the emulator does not model) is an emulator
+/// gap and must stop the emulator instead of becoming a firmware-visible
+/// BusFault. Applied alike to data accesses ([`classify`]), exception
+/// stacking and exception unstacking.
+pub fn bus_error_is_architectural(error: &BusError) -> bool {
+    matches!(*error, BusError::Unmapped { address } if address_has_no_slave(address))
+}
+
+/// A failed frame push that is delivered as a derived exception: every
+/// stack-limit violation, and bus errors the emulator attributes to the
+/// firmware ([`bus_error_is_architectural`]).
+fn stacking_failure_is_architectural(failure: &StackingFailure) -> bool {
+    match failure.fault {
+        StackingFault::Limit { .. } => true,
+        StackingFault::Bus(ref error) => bus_error_is_architectural(error),
     }
 }
 
@@ -768,7 +795,10 @@ mod tests {
     /// Bus with a full vector table (every handler odd = Thumb), core in
     /// Thread mode at PC, SP = SP.
     fn setup() -> (CpuState, MockBus, Nvic, Scs) {
-        let mut bus = MockBus::new(0x2000_0000, 0x4_2000);
+        // SRAM-sized so a frame crossing its end hits an address with no
+        // slave on RP2350 (an architectural bus error, see
+        // `address_has_no_slave`).
+        let mut bus = MockBus::new(0x2000_0000, 0x8_2000);
         for n in 1..64u16 {
             bus.load(VTOR + 4 * n as u32, &(handler(n) | 1).to_le_bytes());
         }
@@ -1123,7 +1153,7 @@ mod tests {
     #[test]
     fn hardfault_stacking_failure_with_busfault_disabled_locks_up_without_committing() {
         let (mut state, mut bus, mut nvic, mut scs) = setup();
-        state.sp_main = 0x1000_0000; // unmapped
+        state.sp_main = 0x3000_0000; // no slave
         let err = deliver_sync_fault(
             0,
             &mut state,
@@ -1139,7 +1169,7 @@ mod tests {
             FaultCause::StackingBus { exception: 3, .. }
         ));
         assert_eq!(state.pc, PC);
-        assert_eq!(state.sp_main, 0x1000_0000);
+        assert_eq!(state.sp_main, 0x3000_0000);
         assert_eq!(state.mode, ExecMode::Thread);
         assert!(scs.active_stack().is_empty());
         assert_eq!(scs.cfsr(), cfsr::UNDEFINSTR | cfsr::STKERR);
@@ -1336,7 +1366,7 @@ mod tests {
     /// Bus with the vector table at VTOR and memory ending at
     /// `0x2004_2000`; an SP just above that makes the top frame words
     /// unmapped while the lower ones are mapped.
-    const MEM_END: u32 = 0x2004_2000;
+    const MEM_END: u32 = 0x2008_2000;
 
     #[test]
     fn irq_stacking_bus_error_takes_busfault_and_leaves_the_irq_pending() {
@@ -1400,6 +1430,90 @@ mod tests {
         assert_eq!(scs.cfsr(), cfsr::STKERR);
         // BusFault (15) cannot preempt IRQ0 (0); after it returns it can.
         assert_eq!(highest_pending(&state, &scs, &nvic), None);
+    }
+
+    #[test]
+    fn extended_frame_stacking_error_in_the_fp_area_writes_nothing() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup();
+        scs.write(0xD24, shcsr::BUSFAULTENA);
+        nvic.write_reg(0x100, 1);
+        nvic.write_reg(0x400, 0x80); // IRQ0 = 8, BusFault = 0
+        nvic.set_pending(0);
+        state.control |= 0x04; // FPCA: 104-byte extended frame
+        state.sp_main = MEM_END + 0x40; // only the FP words cross MEM_END
+        let taken = take_exception(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            Exception::Irq(0),
+        )
+        .unwrap();
+        assert_eq!(taken, Exception::BusFault);
+        assert_eq!(scs.cfsr(), cfsr::STKERR);
+        assert!(nvic.is_pending(0));
+        assert_eq!(state.sp_main, MEM_END - 0x28, "extended frame allocated");
+        assert_eq!(state.lr, 0xFFFF_FFE9, "EXC_RETURN keeps FType = 0");
+        for a in (MEM_END - 0x28..MEM_END).step_by(4) {
+            assert_eq!(bus.peek_u32(a), 0, "no frame word written at {a:#x}");
+        }
+    }
+
+    #[test]
+    fn extended_frame_below_msplim_is_a_derived_stkof() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup();
+        scs.write(0xD24, shcsr::USGFAULTENA);
+        state.control |= 0x04;
+        state.msplim = SP - 64; // a basic frame fits, the extended one not
+        let taken = deliver_sync_fault(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            FaultCause::Svc,
+        )
+        .unwrap();
+        assert_eq!(taken, Exception::UsageFault);
+        assert_eq!(scs.cfsr(), cfsr::STKOF);
+        assert_eq!(state.sp_main, SP - 64, "SP set to the limit");
+        for a in (SP - 104..SP).step_by(4) {
+            assert_eq!(bus.peek_u32(a), 0, "nothing stacked at {a:#x}");
+        }
+    }
+
+    #[test]
+    fn stacking_error_at_an_address_silicon_answers_halts_without_delivery() {
+        // XIP (0x1xxx_xxxx) has a slave on RP2350: a stacking error there is
+        // an emulator gap, reported like the F1 stacking stop (Lockup with
+        // the stacking cause) with no CFSR bit and nothing committed.
+        let (mut state, mut bus, mut nvic, mut scs) = setup();
+        scs.write(0xD24, shcsr::BUSFAULTENA);
+        nvic.write_reg(0x100, 1);
+        nvic.set_pending(0);
+        state.sp_main = 0x1000_0100;
+        let err = take_exception(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            Exception::Irq(0),
+        )
+        .unwrap_err();
+        assert!(matches!(
+            err.cause,
+            FaultCause::StackingBus { exception: 16, .. }
+        ));
+        assert_eq!(scs.cfsr(), 0, "no STKERR for an emulator gap");
+        assert!(nvic.is_pending(0));
+        assert_eq!(state.sp_main, 0x1000_0100);
+        assert_eq!(state.pc, PC);
+        assert!(scs.active_stack().is_empty());
     }
 
     #[test]

@@ -857,8 +857,13 @@ impl Rp2350System {
                     // disagreed — should not happen, but be safe.
                 }
                 Err(e) => {
-                    // Nothing was unstacked (atomic exception return).
-                    if self.fault_policy == FaultPolicy::HaltBeforeDelivery {
+                    // Nothing was unstacked (atomic exception return). A
+                    // bus error the emulator cannot attribute to the
+                    // firmware (an address silicon answers) halts like the
+                    // pre-F2 behaviour instead of becoming UNSTKERR.
+                    if self.fault_policy == FaultPolicy::HaltBeforeDelivery
+                        || !crate::sysexc::bus_error_is_architectural(&e)
+                    {
                         self.halted = true;
                         self.halt_reason =
                             Some(format!("core{core_id} exception_return bus error: {e:?}"));
