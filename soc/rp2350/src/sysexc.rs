@@ -219,8 +219,8 @@ impl fmt::Display for FaultCause {
 /// Map an executor error to an architectural exception cause. `None` means
 /// the error is an emulator/debug stop (halt as before): `Breakpoint`,
 /// `Unimplemented` (incl. DCP ops the emulator does not model),
-/// `UnmodelledInstruction` (defined encodings such as the DSP extension that
-/// the emulator does not implement — never UNDEFINSTR), `DecodeError` (decoder-internal), `RcpFault` (NMI in F3) and `BusError`
+/// `UnmodelledInstruction` (defined encodings the emulator does not
+/// implement, currently the LDRH/LDRSH Rt=PC memory hints — never UNDEFINSTR), `DecodeError` (decoder-internal), `RcpFault` (NMI in F3) and `BusError`
 /// (precise BusFault in F2).
 pub fn classify(err: &CpuError) -> Option<FaultCause> {
     match err {

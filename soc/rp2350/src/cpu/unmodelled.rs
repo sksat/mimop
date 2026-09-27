@@ -12,28 +12,19 @@
 //! [`CpuError::UnmodelledInstruction`](super::execute::CpuError) (an
 //! emulator halt, never delivered) instead.
 //!
+//! The DSP extension used to be listed here; it is now decoded
+//! (`cpu::dsp`), so a DSP-space word that still decodes as `Undefined` is an
+//! UNPREDICTABLE register choice or a should-be-zero violation and is
+//! delivered as UNDEFINSTR like any other refused encoding.
+//!
 //! The classification is only consulted *after* the decoder produced
 //! `Undefined`, so it is harmless for it to also cover encodings the decoder
 //! already implements (they never reach it). It errs on the side of
 //! halting: an UNPREDICTABLE / reserved sub-encoding inside a covered space
 //! halts rather than faults.
 //!
-//! Covered spaces (ARMv8-M ARM C2.3, "DSP extension" and the unallocated
-//! memory hints):
+//! Covered spaces (ARMv8-M ARM C2.3, unallocated memory hints):
 //!
-//! * DSP data processing (register), `hw1 = 1111 1010 op1 Rn`,
-//!   `hw2 = 1111 Rd op2 Rm`: parallel add/subtract (op1 = 1xxx,
-//!   op2 = 0xxx), QADD/QDADD/QSUB/QDSUB (op1 = 1000, op2 = 10xx), SEL
-//!   (op1 = 1010, op2 = 10xx), SXTAB16/SXTB16/UXTAB16/UXTB16
-//!   (op1 = 001x, op2 = 1xxx).
-//! * DSP multiply / multiply-accumulate, `hw1 = 1111 1011 0 op1 Rn`,
-//!   op1 != 000, `hw2[7:6] = 00`: SMLA<x><y>, SMLAD, SMLAW, SMLSD, SMMLA,
-//!   SMMLS, USADA8 and their non-accumulating forms.
-//! * DSP long multiply, `hw1 = 1111 1011 1 op1 Rn`: SMLAL<x><y>
-//!   (op1 = 100, op2 = 10xx), SMLALD (100, 110x), SMLSLD (101, 110x),
-//!   UMAAL (110, 0110).
-//! * SSAT16 / USAT16 (plain binary immediate, `hw1 = 11110 0 11 x010 Rn`,
-//!   `hw2 = 0 000 Rd 00 xx imm4`).
 //! * LDRH / LDRSH with Rt = PC: "unallocated memory hints", which execute
 //!   as NOP on silicon but are deliberately left undecoded
 //!   (`decode_load_store_single`).
@@ -41,42 +32,7 @@
 /// `true` if the 32-bit encoding `hw1:hw2` lies in an architecturally
 /// defined space the emulator does not model (see the module docs).
 pub fn is_unmodelled_defined(hw1: u16, hw2: u16) -> bool {
-    is_dsp(hw1, hw2) || is_halfword_load_hint(hw1, hw2)
-}
-
-fn is_dsp(hw1: u16, hw2: u16) -> bool {
-    let op1 = (hw1 >> 4) & 0xF;
-    match hw1 & 0xFF80 {
-        // Data processing (register): hw2[15:12] must be 1111.
-        0xFA00 | 0xFA80 => {
-            if hw2 & 0xF000 != 0xF000 {
-                return false;
-            }
-            let op2 = (hw2 >> 4) & 0xF;
-            let parallel = op1 & 0x8 != 0 && op2 & 0x8 == 0;
-            let sat_or_sel = (op1 == 0b1000 || op1 == 0b1010) && op2 & 0xC == 0x8;
-            let extend16 = (op1 == 0b0010 || op1 == 0b0011) && op2 & 0x8 != 0;
-            parallel || sat_or_sel || extend16
-        }
-        // Multiply, multiply accumulate, absolute difference.
-        0xFB00 => (op1 & 0x7) != 0 && hw2 & 0x00C0 == 0,
-        // Long multiply, long multiply accumulate, divide.
-        0xFB80 => {
-            let op2 = (hw2 >> 4) & 0xF;
-            match op1 & 0x7 {
-                0b100 => op2 & 0xC == 0x8 || op2 & 0xE == 0xC,
-                0b101 => op2 & 0xE == 0xC,
-                0b110 => op2 == 0b0110,
-                _ => false,
-            }
-        }
-        _ => is_sat16(hw1, hw2),
-    }
-}
-
-fn is_sat16(hw1: u16, hw2: u16) -> bool {
-    let op = hw1 & 0xFBF0;
-    (op == 0xF320 || op == 0xF3A0) && hw2 & 0x8000 == 0 && hw2 & 0x70C0 == 0
+    is_halfword_load_hint(hw1, hw2)
 }
 
 fn is_halfword_load_hint(hw1: u16, hw2: u16) -> bool {
@@ -89,7 +45,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dsp_encodings_are_unmodelled() {
+    fn dsp_encodings_are_not_unmodelled() {
+        // Decoded by `cpu::dsp`; only refused (UNPREDICTABLE) DSP words reach
+        // the classifier, and those must be UNDEFINSTR, not an emulator halt.
         for (hw1, hw2, name) in [
             (0xFA90, 0xF000, "sadd16 r0, r0, r0"),
             (0xFAC1, 0xF052, "uqsub8 r0, r1, r2"),
@@ -108,7 +66,7 @@ mod tests {
             (0xF321, 0x0007, "ssat16 r0, #8, r1"),
             (0xF3A1, 0x0007, "usat16 r0, #7, r1"),
         ] {
-            assert!(is_unmodelled_defined(hw1, hw2), "{name}");
+            assert!(!is_unmodelled_defined(hw1, hw2), "{name}");
         }
     }
 
@@ -128,7 +86,7 @@ mod tests {
     }
 
     #[test]
-    fn non_dsp_and_undefined_encodings_are_not_unmodelled() {
+    fn other_and_undefined_encodings_are_not_unmodelled() {
         for (hw1, hw2, name) in [
             (0xF7F0, 0xA000, "udf.w #0"),
             (0xFB01, 0xF002, "mul.w r0, r1, r2"),

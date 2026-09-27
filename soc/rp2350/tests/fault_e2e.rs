@@ -500,9 +500,8 @@ fn nocp_inside_it_block_enters_handler_with_itstate_cleared() {
 #[test]
 fn unmodelled_defined_encodings_halt_instead_of_undefinstr() {
     for (code, name) in [
-        (&[0xFA90u16, 0xF000][..], "sadd16 r0, r0, r0 (DSP)"),
-        (&[0xFB11, 0xF002][..], "smulbb r0, r1, r2 (DSP)"),
-        (&[0xF8B0, 0xF000][..], "ldrh.w pc, [r0] (memory hint)"),
+        (&[0xF8B0u16, 0xF000][..], "ldrh.w pc, [r0] (memory hint)"),
+        (&[0xF9B0, 0xF000][..], "ldrsh.w pc, [r0] (memory hint)"),
     ] {
         let mut sys = boot(code);
         sys.scs0.write(0xD24, shcsr::USGFAULTENA);
@@ -514,6 +513,23 @@ fn unmodelled_defined_encodings_halt_instead_of_undefinstr() {
         assert_eq!(sys.scs0.vectactive(), 0, "{name}");
         assert_eq!(arm(&sys).reg.pc, CODE, "{name}: did not retire");
     }
+}
+
+/// The DSP extension is decoded (`cpu::dsp`), so a DSP-space word the
+/// decoder refuses (here `sadd16 sp, r0, r0`: Rd = SP is UNPREDICTABLE) is
+/// an ordinary refused encoding and is delivered as UNDEFINSTR, not treated
+/// as an unmodelled emulator gap.
+#[test]
+fn refused_dsp_encoding_is_delivered_as_undefinstr() {
+    let mut sys = boot(&[0xFA90, 0xFD00]);
+    sys.scs0.write(0xD24, shcsr::USGFAULTENA);
+    sys.step_one();
+    assert!(
+        sys.halt_reason()
+            .map_or(true, |r| !r.contains("UnmodelledInstruction"))
+    );
+    assert_eq!(sys.scs0.cfsr(), cfsr::UNDEFINSTR);
+    assert_eq!(sys.scs0.vectactive(), 6, "UsageFault active");
 }
 
 #[test]
