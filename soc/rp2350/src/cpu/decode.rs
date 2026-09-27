@@ -1,4 +1,5 @@
 use super::decode_int;
+use super::dsp;
 
 /// Decode error.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -465,10 +466,14 @@ pub enum DecodedInsn {
         rd: u8,
         sysm: u8,
     },
-    /// MSR <spec_reg>, Rn  (write special register)
+    /// MSR <spec_reg>, Rn  (write special register). `mask` is hw2[11:10]
+    /// (bit 1 = `nzcvq`, bit 0 = `g`); it is `0b10` for every register
+    /// except the APSR forms (SYSm 0..=3), where `APSR_g` (01) and
+    /// `APSR_nzcvqg` (11) are valid with the DSP extension.
     Msr {
         rn: u8,
         sysm: u8,
+        mask: u8,
     },
 
     // --- Thumb-32: Memory barriers (NOP on single-core emulator) ---
@@ -776,6 +781,10 @@ pub enum DecodedInsn {
         shift_type: ShiftType,
         shift_amount: u8,
     },
+    /// DSP extension instruction (parallel add/subtract, saturating
+    /// arithmetic, SEL/USAD8/PKH/SXTB16 family and the DSP multiplies);
+    /// see `cpu::dsp`.
+    Dsp(super::dsp::DspInsn),
 
     /// Residual coprocessor-space stub: LDC/STC on the non-FP
     /// coprocessors, the `op1 = 00000x` / `11xxxx` rows of the non-FP
@@ -1312,6 +1321,7 @@ pub enum InsnKind {
     HintW,
     Ssat,
     Usat,
+    Dsp,
     CoprocStub,
     Mcr,
     Mrc,
@@ -1491,6 +1501,7 @@ impl DecodedInsn {
             DecodedInsn::HintW { .. } => InsnKind::HintW,
             DecodedInsn::Ssat { .. } => InsnKind::Ssat,
             DecodedInsn::Usat { .. } => InsnKind::Usat,
+            DecodedInsn::Dsp(_) => InsnKind::Dsp,
             DecodedInsn::CoprocStub { .. } => InsnKind::CoprocStub,
             DecodedInsn::Mcr { .. } => InsnKind::Mcr,
             DecodedInsn::Mrc { .. } => InsnKind::Mrc,
@@ -1718,6 +1729,7 @@ impl DecodedInsn {
             | DecodedInsn::HintW { .. }
             | DecodedInsn::Ssat { .. }
             | DecodedInsn::Usat { .. }
+            | DecodedInsn::Dsp(_)
             | DecodedInsn::CoprocStub { .. }
             | DecodedInsn::Mcr { .. }
             | DecodedInsn::Mrc { .. }
@@ -1817,11 +1829,17 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
         return DecodedInsn::Mrs { rd, sysm };
     }
 
-    // MSR spec_reg, Rn: 11110011 1000 nnnn 1000 1000 ssssssss
-    if (combined >> 20) == 0xF38 && (hw2 & 0xFF00) == 0x8800 {
+    // MSR spec_reg, Rn: 11110011 1000 nnnn 10(0)0 mask(2) (0)(0) ssssssss.
+    // mask = 00 is UNPREDICTABLE, as is mask != 10 outside the APSR
+    // forms (SYSm 0..=3); both stay Undefined.
+    if (combined >> 20) == 0xF38 && (hw2 & 0xF300) == 0x8000 {
         let rn = (hw1 & 0xF) as u8;
         let sysm = (hw2 & 0xFF) as u8;
-        return DecodedInsn::Msr { rn, sysm };
+        let mask = ((hw2 >> 10) & 0x3) as u8;
+        if mask == 0 || (mask != 0b10 && sysm > 3) {
+            return DecodedInsn::Undefined { halfword: hw1 };
+        }
+        return DecodedInsn::Msr { rn, sysm, mask };
     }
 
     // DMB / DSB / ISB: hw1 == 0xF3BF and hw2 has barrier prefix (high byte 0x8F).
@@ -1883,6 +1901,15 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
         }
     }
 
+    // SSAT16/USAT16 (DSP) inside the plain binary immediate group.
+    if op1 == 0b10
+        && (hw2 & 0x8000) == 0
+        && (hw1 & 0x0200) != 0
+        && let Some(insn) = dsp::decode_sat16(hw1, hw2)
+    {
+        return insn;
+    }
+
     // Data processing: 11110 i X op4 S Rn | 0 imm3 Rd imm8
     // X=0: modified immediate, X=1: plain binary immediate
     // hw2 bit 15 must be 0 for these groups.
@@ -1898,11 +1925,17 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
     // Data processing (shifted register): 11101 01 op4 S Rn | 0 imm3 Rd imm2 type Rm
     // hw1 bits [15:9] = 1110101, hw2 bit 15 = 0
     if (hw1 >> 9) == 0b111_0101 && (hw2 & 0x8000) == 0 {
+        if let Some(insn) = dsp::decode_pkh(hw1, hw2) {
+            return insn;
+        }
         return decode_data_proc_shifted_reg(hw1, hw2);
     }
 
     // Data processing (register): 11111010 1xxx Rm | 1111 Rd mmmm Rm (CLZ, RBIT, etc.)
     if (hw1 >> 8) == 0b1111_1010 && (hw1 & 0x80) != 0 && (hw2 & 0xF000) == 0xF000 {
+        if let Some(insn) = dsp::decode_reg_misc(hw1, hw2) {
+            return insn;
+        }
         if let Some(insn) = decode_int::decode_reverse(hw1, hw2) {
             return insn;
         }
@@ -1912,6 +1945,9 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
     // Data processing (register): 11111010 0xxx Rn | 1111 ... — register
     // shifts (LSL/LSR/ASR/ROR.W) and (accumulating) extends.
     if (hw1 >> 8) == 0b1111_1010 && (hw1 & 0x80) == 0 && (hw2 & 0xF000) == 0xF000 {
+        if let Some(insn) = dsp::decode_extend16(hw1, hw2) {
+            return insn;
+        }
         return decode_int::decode_shift_extend_reg(hw1, hw2);
     }
 
@@ -1931,10 +1967,16 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
 
     // Multiply / multiply-accumulate: 11111011 0xxx Rn.
     if (hw1 >> 7) == 0b1_1111_0110 {
+        if let Some(insn) = dsp::decode_mul(hw1, hw2) {
+            return insn;
+        }
         return decode_int::decode_mul_acc(hw1, hw2);
     }
     // Long multiply (SDIV/UDIV matched above): 11111011 1xxx Rn.
     if (hw1 >> 7) == 0b1_1111_0111 {
+        if let Some(insn) = dsp::decode_long_mul(hw1, hw2) {
+            return insn;
+        }
         return decode_int::decode_long_mul(hw1, hw2);
     }
 
@@ -4226,7 +4268,14 @@ mod tests {
     fn decode_msr_primask() {
         // MSR PRIMASK, R0: F380 8810 (rn=0, sysm=0x10)
         let insn = decode(0xF380, Some(0x8810)).unwrap();
-        assert_eq!(insn, DecodedInsn::Msr { rn: 0, sysm: 16 });
+        assert_eq!(
+            insn,
+            DecodedInsn::Msr {
+                rn: 0,
+                sysm: 16,
+                mask: 0b10
+            }
+        );
     }
 
     #[test]

@@ -15,6 +15,7 @@ use essiun_core::isa_spec::matcher::{
     prepare_matcher, validate_match_set, verify_match_entry_annotations,
 };
 use essiun_rp2350::cpu::decode::{DecodedInsn, InsnKind, decode, is_32bit_prefix};
+use essiun_rp2350::cpu::dsp::DspInsn;
 use essiun_rp2350::cpu::state::CpuState;
 use essiun_rp2350::isa_spec::*;
 
@@ -432,6 +433,34 @@ const STRUCTURAL_ALLOWLIST: &[(&str, usize)] = &[
         "coproc: residual stub — LDC/STC, reserved op1 rows, VLSTM/VLLDM (Phase R-4)",
         84_541_440,
     ),
+    (
+        "dsp: PKHBT/PKHTB + SXT(A)B16/UXT(A)B16, decode-only, spec pending (R-4)",
+        199_136,
+    ),
+    (
+        "dsp: QADD/QSUB/QDADD/QDSUB + SSAT16/USAT16, decode-only, spec pending (R-4)",
+        17_248,
+    ),
+    (
+        "dsp: SEL / USAD8 / USADA8, decode-only, spec pending (R-4)",
+        43_904,
+    ),
+    (
+        "dsp: SMMUL/SMMLA/SMMLS{R}, decode-only, spec pending (R-4)",
+        159_152,
+    ),
+    (
+        "dsp: SMUAD/SMUSD/SMLAD/SMLSD/SMLALD/SMLSLD, decode-only, spec pending (R-4)",
+        307_328,
+    ),
+    (
+        "dsp: SMUL/SMLA<x><y>, SMULW/SMLAW<y>, SMLAL<x><y>, decode-only, spec pending (R-4)",
+        389_648,
+    ),
+    (
+        "dsp: parallel add/subtract, decode-only, spec pending (R-4)",
+        98_784,
+    ),
     ("rbit: reserved-copy mismatch (HIL-gated)", 4_096),
     ("sbfx: lsb/width edge encodings (deferred [2b])", 913_408),
     (
@@ -580,6 +609,45 @@ fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
         DecodedInsn::Ssat { .. } | DecodedInsn::Usat { .. } => {
             Some("t32-int: SSAT/USAT, decode-only, spec pending (R-4)")
         }
+        // DSP extension (Phase R-4, `cpu::dsp`): decoded and executed
+        // (tests/dsp_isa.rs proptests against an ARM ARM pseudocode model,
+        // tests/fixtures/cpu_spec_pending/dsp_32.toml, tests/dsp_e2e.rs)
+        // but no isa_spec yet. Same guarantees as the t32-int slices: SP/PC
+        // operands, Ra = SP, RdLo == RdHi, SMMLS Ra = PC, unallocated rows
+        // and SBZ violations are `Undefined`, so every word here is a
+        // canonical encoding (14 = R0-R12 + LR choices per register):
+        //   parallel      36 ops x 14^3                          =  98,784
+        //   Q-arith       4 x 14^3 + SSAT16/USAT16 2 x 16 x 14^2 =  17,248
+        //   SEL/USAD8     14^3 + 14^3 + USADA8 14^4              =  43,904
+        //   PKH / XTB16   2 x 32 x 14^3 + 2 x 4 x 15 x 14^2       = 199,136
+        //   half/word mul (4 + 2) x 15 x 14^3 + SMLALxy 4 x 14 x 13 x 14^2
+        //                                                        = 389,648
+        //   dual mul      2 x 2 x 15 x 14^3 + 2 x 2 x 14 x 13 x 14^2
+        //                                                        = 307,328
+        //   SMMUL family  2 x 15 x 14^3 + SMMLS 2 x 14 x 14^3    = 159,152
+        DecodedInsn::Dsp(dsp) => Some(match dsp {
+            DspInsn::Parallel { .. } => {
+                "dsp: parallel add/subtract, decode-only, spec pending (R-4)"
+            }
+            DspInsn::SatArith { .. } | DspInsn::Sat16 { .. } => {
+                "dsp: QADD/QSUB/QDADD/QDSUB + SSAT16/USAT16, decode-only, spec pending (R-4)"
+            }
+            DspInsn::Sel { .. } | DspInsn::Usad8 { .. } => {
+                "dsp: SEL / USAD8 / USADA8, decode-only, spec pending (R-4)"
+            }
+            DspInsn::Pkh { .. } | DspInsn::Extend16 { .. } => {
+                "dsp: PKHBT/PKHTB + SXT(A)B16/UXT(A)B16, decode-only, spec pending (R-4)"
+            }
+            DspInsn::MulHalf { .. } | DspInsn::MulWord { .. } | DspInsn::MulHalfLong { .. } => {
+                "dsp: SMUL/SMLA<x><y>, SMULW/SMLAW<y>, SMLAL<x><y>, decode-only, spec pending (R-4)"
+            }
+            DspInsn::DualMul { .. } | DspInsn::DualMulLong { .. } => {
+                "dsp: SMUAD/SMUSD/SMLAD/SMLSD/SMLALD/SMLSLD, decode-only, spec pending (R-4)"
+            }
+            DspInsn::MostSigMul { .. } => {
+                "dsp: SMMUL/SMMLA/SMMLS{R}, decode-only, spec pending (R-4)"
+            }
+        }),
         DecodedInsn::VmovSingleReg { .. }
         | DecodedInsn::Vldr { .. }
         | DecodedInsn::Vstr { .. }

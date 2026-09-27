@@ -5,9 +5,11 @@
 //! branch" group, 32-bit hints and SSAT/USAT.
 //!
 //! Kept in its own file so the (large) main decoder only gains dispatch
-//! lines. Every function returns `Undefined` for encodings that are
-//! UNDEFINED, belong to the (unimplemented) DSP extension, or are
-//! UNPREDICTABLE (by register choice or register-list size; ARMv8-M ARM,
+//! lines. The DSP-extension rows sharing these encoding groups (SXTB16
+//! family, SMLA<x><y>/SMLAD/SMMUL/USAD8, SMLAL<x><y>/SMLALD/SMLSLD,
+//! SSAT16/USAT16) are decoded by `cpu::dsp`, which `decode.rs` consults
+//! first. Every function here returns `Undefined` for encodings that are
+//! UNDEFINED or UNPREDICTABLE (by register choice or register-list size; ARMv8-M ARM,
 //! DDI0553): the decoder's policy is to refuse UNPREDICTABLE forms rather
 //! than pick a behaviour. Should-be-one / should-be-zero bits are
 //! enforced too: every word these decoders accept was `Undefined` before
@@ -74,7 +76,8 @@ pub(super) fn decode_shift_extend_reg(hw1: u16, hw2: u16) -> DecodedInsn {
     let op = match (hw1 >> 4) & 0x7 {
         0b000 => ExtendOp::Sxth,
         0b001 => ExtendOp::Uxth,
-        // 0b010 SXTB16/SXTAB16, 0b011 UXTB16/UXTAB16: DSP extension.
+        // 0b010 SXTB16/SXTAB16, 0b011 UXTB16/UXTAB16: decoded by
+        // `dsp::decode_extend16` before this function is reached.
         0b100 => ExtendOp::Sxtb,
         0b101 => ExtendOp::Uxtb,
         _ => return undef(hw1),
@@ -118,7 +121,8 @@ pub(super) fn decode_reverse(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
 
 /// Multiply / multiply-accumulate, hw1 = 1111 1011 0 op1(3) Rn,
 /// hw2 = Ra Rd op2(4) Rm. Only op1 = 000 (MUL/MLA/MLS) is base Mainline;
-/// the rest of the row (SMLA<x><y>, SMLAD, SMMUL, USAD8, ...) is DSP.
+/// the rest of the row (SMLA<x><y>, SMLAD, SMMUL, USAD8, ...) is DSP and
+/// is decoded by `dsp::decode_mul` first.
 pub(super) fn decode_mul_acc(hw1: u16, hw2: u16) -> DecodedInsn {
     let op1 = (hw1 >> 4) & 0x7;
     let op2 = (hw2 >> 4) & 0xF;
@@ -154,7 +158,8 @@ pub(super) fn decode_long_mul(hw1: u16, hw2: u16) -> DecodedInsn {
         // UMAAL is architecturally part of the DSP extension, which the
         // RP2350 Cortex-M33 implements; it is cheap and compilers emit it.
         (0b110, 0b0110) => LongMulOp::Umaal,
-        // SMLAL<x><y>, SMLALD, SMLSLD: DSP extension (not implemented).
+        // SMLAL<x><y>, SMLALD, SMLSLD: `dsp::decode_long_mul` (dispatched
+        // first).
         _ => return undef(hw1),
     };
     let rn = (hw1 & 0xF) as u8;
@@ -435,8 +440,9 @@ pub(super) fn decode_hint(hw2: u16) -> DecodedInsn {
 
 /// SSAT / USAT from the plain-binary-immediate group: hw1 = 11110 (0) 11
 /// U 0 sh 0 Rn, hw2 = 0 imm3 Rd imm2 (0) sat_imm(5). `sh = 1` with
-/// imm3:imm2 = 0 is SSAT16/USAT16 (DSP extension) and is refused, as are
-/// words with the should-be-zero hw1[10] / hw2[5] set.
+/// imm3:imm2 = 0 is SSAT16/USAT16, decoded by `dsp::decode_sat16` before
+/// this function is reached (refused here defensively). Words with the
+/// should-be-zero hw1[10] / hw2[5] set are refused.
 pub(super) fn decode_sat(hw1: u16, hw2: u16) -> DecodedInsn {
     if hw1 & 0x0400 != 0 || hw2 & 0x0020 != 0 {
         return undef(hw1);
@@ -448,7 +454,7 @@ pub(super) fn decode_sat(hw1: u16, hw2: u16) -> DecodedInsn {
     let imm5 = ((((hw2 >> 12) & 0x7) << 2) | ((hw2 >> 6) & 0x3)) as u8;
     let sat_imm = (hw2 & 0x1F) as u8;
     if sh == 1 && imm5 == 0 {
-        return undef(hw1); // SSAT16 / USAT16 (DSP)
+        return undef(hw1); // SSAT16 / USAT16: handled by cpu::dsp
     }
     if bad(rd) || bad(rn) {
         return undef(hw1);

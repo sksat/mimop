@@ -1,0 +1,509 @@
+# DSP extension (R-4): flag / lane edge cases for the Thumb-32 DSP
+# instructions. Encodings from arm-none-eabi-as -mcpu=cortex-m33;
+# expected values computed by hand from the ARMv8-M ARM pseudocode.
+# Q is sticky (only ever set), GE is written only by the S/U parallel
+# add/subtract forms (and MSR APSR_g). No DSP instruction touches NZCV.
+# Spec pending — see shift_extend_32.toml header.
+
+# --- Parallel add / subtract -------------------------------------------------
+
+[[test]]
+name = "SADD16 R0, R1, R2 (lane overflow wraps, GE per halfword sign)"
+instruction = [0xFA91, 0xF002]
+[test.initial]
+pc = 0x20000000
+r1 = 0x7FFF8000
+r2 = 0x00018000
+[test.initial.flags]
+n = true
+c = true
+[test.expected]
+r0 = 0x80000000
+pc = 0x20000004
+[test.expected.flags]
+n = true
+z = false
+c = true
+v = false
+q = false
+ge = 0b1100
+
+[[test]]
+name = "UADD16 R0, R1, R2 (carry out of both halfwords sets GE)"
+instruction = [0xFA91, 0xF042]
+[test.initial]
+pc = 0x20000000
+r1 = 0xFFFF0001
+r2 = 0x0001FFFF
+[test.expected]
+r0 = 0x00000000
+[test.expected.flags]
+ge = 0b1111
+
+[[test]]
+name = "UADD16 R0, R1, R2 (no carry clears incoming GE)"
+instruction = [0xFA91, 0xF042]
+[test.initial]
+pc = 0x20000000
+r1 = 0x00010002
+r2 = 0x00030004
+[test.initial.flags]
+ge = 0b1111
+[test.expected]
+r0 = 0x00040006
+[test.expected.flags]
+ge = 0b0000
+
+[[test]]
+name = "QADD16 R0, R1, R2 (saturates both ways, Q and GE untouched)"
+instruction = [0xFA91, 0xF012]
+[test.initial]
+pc = 0x20000000
+r1 = 0x7FFF8000
+r2 = 0x0001FFFF
+[test.initial.flags]
+ge = 0b0101
+[test.expected]
+r0 = 0x7FFF8000
+[test.expected.flags]
+q = false
+ge = 0b0101
+
+[[test]]
+name = "UQSUB8 R0, R1, R2 (unsigned saturation to zero)"
+instruction = [0xFAC1, 0xF052]
+[test.initial]
+pc = 0x20000000
+r1 = 0x10203040
+r2 = 0x20104030
+[test.expected]
+r0 = 0x00100010
+[test.expected.flags]
+q = false
+ge = 0
+
+[[test]]
+name = "SHADD8 R0, R1, R2 (halving keeps the ninth bit)"
+instruction = [0xFA81, 0xF022]
+[test.initial]
+pc = 0x20000000
+r1 = 0x807F01FF
+r2 = 0x807F01FF
+[test.expected]
+r0 = 0x807F01FF
+
+[[test]]
+name = "UHSUB16 R0, R1, R2 (negative difference halves to 0xFFFF)"
+instruction = [0xFAD1, 0xF062]
+[test.initial]
+pc = 0x20000000
+r1 = 0x00000003
+r2 = 0x00010001
+[test.expected]
+r0 = 0xFFFF0001
+
+[[test]]
+name = "SASX R0, R1, R2 (lo = n.lo - m.hi, hi = n.hi + m.lo)"
+instruction = [0xFAA1, 0xF002]
+[test.initial]
+pc = 0x20000000
+r1 = 0x00050000
+r2 = 0x00010002
+[test.expected]
+r0 = 0x0007FFFF
+[test.expected.flags]
+ge = 0b1100
+
+[[test]]
+name = "USAX R0, R1, R2 (lo = n.lo + m.hi no carry, hi = n.hi - m.lo = 0)"
+instruction = [0xFAE1, 0xF042]
+[test.initial]
+pc = 0x20000000
+r1 = 0xFFFF0001
+r2 = 0x0002FFFF
+[test.expected]
+r0 = 0x00000003
+[test.expected.flags]
+ge = 0b1100
+
+[[test]]
+name = "SSUB8 R0, R1, R2 (per-byte GE, lane wrap)"
+instruction = [0xFAC1, 0xF002]
+[test.initial]
+pc = 0x20000000
+r1 = 0x0100807F
+r2 = 0x020001FF
+[test.expected]
+r0 = 0xFF007F80
+[test.expected.flags]
+ge = 0b0101
+
+# --- Saturating arithmetic ---------------------------------------------------
+
+[[test]]
+name = "QADD R0, R1, R2 (positive saturation sets Q)"
+instruction = [0xFA82, 0xF081]
+[test.initial]
+pc = 0x20000000
+r1 = 0x7FFFFFFF
+r2 = 0x00000001
+[test.expected]
+r0 = 0x7FFFFFFF
+[test.expected.flags]
+n = false
+z = false
+c = false
+v = false
+q = true
+
+[[test]]
+name = "QSUB R0, R1, R2 (R1 - R2, negative saturation)"
+instruction = [0xFA82, 0xF0A1]
+[test.initial]
+pc = 0x20000000
+r1 = 0x80000000
+r2 = 0x00000001
+[test.expected]
+r0 = 0x80000000
+[test.expected.flags]
+q = true
+
+[[test]]
+name = "QDADD R0, R1, R2 (doubling saturates, sets Q)"
+instruction = [0xFA82, 0xF091]
+[test.initial]
+pc = 0x20000000
+r1 = 0x00000000
+r2 = 0x40000000
+[test.expected]
+r0 = 0x7FFFFFFF
+[test.expected.flags]
+q = true
+
+[[test]]
+name = "QDSUB R0, R1, R2 (no saturation keeps sticky Q)"
+instruction = [0xFA82, 0xF0B1]
+[test.initial]
+pc = 0x20000000
+r1 = 10
+r2 = 3
+[test.initial.flags]
+q = true
+[test.expected]
+r0 = 4
+[test.expected.flags]
+q = true
+
+[[test]]
+name = "SSAT16 R0, #8, R1 (both halves saturate)"
+instruction = [0xF321, 0x0007]
+[test.initial]
+pc = 0x20000000
+r1 = 0x0100FF00
+[test.expected]
+r0 = 0x007FFF80
+[test.expected.flags]
+q = true
+
+[[test]]
+name = "USAT16 R0, #8, R1 (256 -> 255, -1 -> 0)"
+instruction = [0xF3A1, 0x0008]
+[test.initial]
+pc = 0x20000000
+r1 = 0x0100FFFF
+[test.expected]
+r0 = 0x00FF0000
+[test.expected.flags]
+q = true
+
+[[test]]
+name = "USAT16 R0, #15, R1 (in range, Q clear)"
+instruction = [0xF3A1, 0x000F]
+[test.initial]
+pc = 0x20000000
+r1 = 0x7FFF0000
+[test.expected]
+r0 = 0x7FFF0000
+[test.expected.flags]
+q = false
+
+# --- SEL / USAD8 / packing / extends ---------------------------------------------
+
+[[test]]
+name = "SEL R0, R1, R2 (GE = 1010 picks R1 bytes 1 and 3)"
+instruction = [0xFAA1, 0xF082]
+[test.initial]
+pc = 0x20000000
+r1 = 0x11223344
+r2 = 0xAABBCCDD
+[test.initial.flags]
+ge = 0b1010
+[test.expected]
+r0 = 0x11BB33DD
+[test.expected.flags]
+ge = 0b1010
+
+[[test]]
+name = "USAD8 R0, R1, R2"
+instruction = [0xFB71, 0xF002]
+[test.initial]
+pc = 0x20000000
+r1 = 0x00FF1005
+r2 = 0xFF000510
+[test.expected]
+r0 = 0x00000214
+
+[[test]]
+name = "USADA8 R0, R1, R2, R3 (accumulator wraps)"
+instruction = [0xFB71, 0x3002]
+[test.initial]
+pc = 0x20000000
+r1 = 0x00FF1005
+r2 = 0xFF000510
+r3 = 0xFFFFFFFF
+[test.expected]
+r0 = 0x00000213
+
+[[test]]
+name = "PKHBT R0, R1, R2, LSL #5"
+instruction = [0xEAC1, 0x1042]
+[test.initial]
+pc = 0x20000000
+r1 = 0x12345678
+r2 = 0x0000ABCD
+[test.expected]
+r0 = 0x00155678
+
+[[test]]
+name = "PKHTB R0, R1, R2, ASR #32 (imm5 = 0 fills with the sign)"
+instruction = [0xEAC1, 0x0022]
+[test.initial]
+pc = 0x20000000
+r1 = 0x12345678
+r2 = 0x80000000
+[test.expected]
+r0 = 0x1234FFFF
+
+[[test]]
+name = "SXTB16 R0, R1, ROR #8"
+instruction = [0xFA2F, 0xF091]
+[test.initial]
+pc = 0x20000000
+r1 = 0x807F01FE
+[test.expected]
+r0 = 0xFF800001
+
+[[test]]
+name = "UXTAB16 R0, R1, R2 (per-halfword add wraps)"
+instruction = [0xFA31, 0xF082]
+[test.initial]
+pc = 0x20000000
+r1 = 0xFFFF0001
+r2 = 0x000200FF
+[test.expected]
+r0 = 0x00010100
+
+# --- Multiplies ----------------------------------------------------------------
+
+[[test]]
+name = "SMULTB R0, R1, R2 (-32768 * -32768)"
+instruction = [0xFB11, 0xF022]
+[test.initial]
+pc = 0x20000000
+r1 = 0x80000000
+r2 = 0x00008000
+[test.expected]
+r0 = 0x40000000
+[test.expected.flags]
+q = false
+
+[[test]]
+name = "SMLABB R0, R1, R2, R3 (accumulate overflow sets Q)"
+instruction = [0xFB11, 0x3002]
+[test.initial]
+pc = 0x20000000
+r1 = 0x00008000
+r2 = 0x00008000
+r3 = 0x40000000
+[test.expected]
+r0 = 0x80000000
+[test.expected.flags]
+q = true
+
+[[test]]
+name = "SMULWB R0, R1, R2 (bits [47:16] of the 48-bit product)"
+instruction = [0xFB31, 0xF002]
+[test.initial]
+pc = 0x20000000
+r1 = 0x80000000
+r2 = 0x00008000
+[test.expected]
+r0 = 0x40000000
+[test.expected.flags]
+q = false
+
+[[test]]
+name = "SMLAWT R0, R1, R2, R3 (overflow sets Q)"
+instruction = [0xFB31, 0x3012]
+[test.initial]
+pc = 0x20000000
+r1 = 0x7FFFFFFF
+r2 = 0x7FFF0000
+r3 = 0x7FFFFFFF
+[test.expected]
+r0 = 0xBFFF7FFE
+[test.expected.flags]
+q = true
+
+[[test]]
+name = "SMLALBB R0, R1, R2, R3 (64-bit carry into RdHi)"
+instruction = [0xFBC2, 0x0183]
+[test.initial]
+pc = 0x20000000
+r0 = 0xFFFFFFFF
+r1 = 0x00000000
+r2 = 0x00007FFF
+r3 = 0x00007FFF
+[test.expected]
+r0 = 0x3FFF0000
+r1 = 0x00000001
+
+[[test]]
+name = "SMUAD R0, R1, R2 (2^31 overflows, sets Q)"
+instruction = [0xFB21, 0xF002]
+[test.initial]
+pc = 0x20000000
+r1 = 0x80008000
+r2 = 0x80008000
+[test.expected]
+r0 = 0x80000000
+[test.expected.flags]
+q = true
+
+[[test]]
+name = "SMUSDX R0, R1, R2"
+instruction = [0xFB41, 0xF012]
+[test.initial]
+pc = 0x20000000
+r1 = 0x00030002
+r2 = 0x00050007
+[test.expected]
+r0 = 0xFFFFFFF5
+[test.expected.flags]
+q = false
+
+[[test]]
+name = "SMLSD R0, R1, R2, R3"
+instruction = [0xFB41, 0x3002]
+[test.initial]
+pc = 0x20000000
+r1 = 0x00010002
+r2 = 0x00030004
+r3 = 100
+[test.expected]
+r0 = 105
+
+[[test]]
+name = "SMLALDX R0, R1, R2, R3"
+instruction = [0xFBC2, 0x01D3]
+[test.initial]
+pc = 0x20000000
+r0 = 0x00000000
+r1 = 0x80000000
+r2 = 0x7FFF7FFF
+r3 = 0x7FFF7FFF
+[test.expected]
+r0 = 0x7FFE0002
+r1 = 0x80000000
+[test.expected.flags]
+q = false
+
+[[test]]
+name = "SMLSLD R0, R1, R2, R3 (negative result sign-extends)"
+instruction = [0xFBD2, 0x01C3]
+[test.initial]
+pc = 0x20000000
+r0 = 0
+r1 = 0
+r2 = 0x00010000
+r3 = 0x00010000
+[test.expected]
+r0 = 0xFFFFFFFF
+r1 = 0xFFFFFFFF
+
+[[test]]
+name = "SMMUL R0, R1, R2 (-1 * 1 truncates to -1)"
+instruction = [0xFB51, 0xF002]
+[test.initial]
+pc = 0x20000000
+r1 = 0xFFFFFFFF
+r2 = 0x00000001
+[test.expected]
+r0 = 0xFFFFFFFF
+
+[[test]]
+name = "SMMULR R0, R1, R2 (-1 * 1 rounds to 0)"
+instruction = [0xFB51, 0xF012]
+[test.initial]
+pc = 0x20000000
+r1 = 0xFFFFFFFF
+r2 = 0x00000001
+[test.expected]
+r0 = 0x00000000
+
+[[test]]
+name = "SMMLAR R0, R1, R2, R3"
+instruction = [0xFB51, 0x3012]
+[test.initial]
+pc = 0x20000000
+r1 = 0x40000000
+r2 = 4
+r3 = 1
+[test.expected]
+r0 = 2
+
+[[test]]
+name = "SMMLS R0, R1, R2, R3 ((1 << 32) - 6)"
+instruction = [0xFB61, 0x3002]
+[test.initial]
+pc = 0x20000000
+r1 = 2
+r2 = 3
+r3 = 1
+[test.expected]
+r0 = 0
+
+# --- MSR APSR masks ----------------------------------------------------------
+
+[[test]]
+name = "MSR APSR_g, R0 (writes GE only)"
+instruction = [0xF380, 0x8400]
+[test.initial]
+pc = 0x20000000
+r0 = 0xF80F0000
+[test.initial.flags]
+z = true
+[test.expected]
+pc = 0x20000004
+[test.expected.flags]
+n = false
+z = true
+c = false
+v = false
+q = false
+ge = 0b1111
+
+[[test]]
+name = "MSR APSR_nzcvqg, R0 (writes NZCVQ and GE)"
+instruction = [0xF380, 0x8C00]
+[test.initial]
+pc = 0x20000000
+r0 = 0xA8050000
+[test.expected]
+[test.expected.flags]
+n = true
+z = false
+c = true
+v = false
+q = true
+ge = 0b0101

@@ -218,12 +218,23 @@ fn read_special_reg(state: &CpuState, sysm: u8) -> u32 {
 /// only takes effect if it makes BASEPRI *more* restrictive (i.e. the new
 /// value is non-zero and numerically lower than the current value, or the
 /// current value is zero). The lower 4 bits of BASEPRI are RES0 on RP2350.
-fn write_special_reg(state: &mut CpuState, sysm: u8, value: u32) {
+fn write_special_reg(state: &mut CpuState, sysm: u8, mask: u8, value: u32) {
     match sysm {
         0..=3 => {
-            // Write APSR (N/Z/C/V/Q/GE). Other xPSR bits ignored here.
+            // APSR forms (IPSR/EPSR bits are not writable). mask<1>
+            // (`nzcvq`) writes N/Z/C/V/Q from Rn[31:27], mask<0> (`g`,
+            // DSP extension) writes GE from Rn[19:16]; the other field
+            // is preserved.
             let new_apsr = Apsr::from_xpsr_bits(value);
-            state.apsr = new_apsr;
+            if mask & 0b10 != 0 {
+                state.apsr = Apsr {
+                    ge: state.apsr.ge,
+                    ..new_apsr
+                };
+            }
+            if mask & 0b01 != 0 {
+                state.apsr.ge = new_apsr.ge;
+            }
         }
         8 => state.sp_main = value & !0x3, // MSP (force word-aligned)
         9 => state.sp_process = value & !0x3, // PSP
@@ -1179,9 +1190,9 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             Ok(true)
         }
 
-        DecodedInsn::Msr { rn, sysm } => {
+        DecodedInsn::Msr { rn, sysm, mask } => {
             let value = state.read_reg(rn);
-            write_special_reg(state, sysm, value);
+            write_special_reg(state, sysm, mask, value);
             Ok(true)
         }
 
@@ -1430,6 +1441,9 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         | DecodedInsn::HintW { .. }
         | DecodedInsn::Ssat { .. }
         | DecodedInsn::Usat { .. } => super::execute_int::execute(state, bus, ctx, insn),
+
+        // --- DSP extension (Phase R-4) ---
+        DecodedInsn::Dsp(ref dsp) => Ok(super::dsp::execute(state, dsp)),
 
         // --- FPv5-SP single-precision VFP subset (FPU PoC step F1) ---
         // CPACR enforcement already happened above. S registers are raw

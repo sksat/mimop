@@ -9,7 +9,10 @@
 //! * any **coprocessor/FP** word that decodes as `Undefined`, except the
 //!   documented [`is_d16_to_d31`] unwinder words;
 //! * any word that decodes as the silent no-op `CoprocStub`, except the
-//!   documented [`is_vlstm_vlldm`] and [`is_iwmmxt_unwinder`] words.
+//!   documented [`is_vlstm_vlldm`] and [`is_iwmmxt_unwinder`] words;
+//! * any disagreement between objdump's DSP-extension mnemonics
+//!   ([`DSP_MNEMONICS`]) and the decoder's `Dsp` variant (both
+//!   directions). The DSP words found are printed per mnemonic.
 //!
 //! The allowed words are printed (run with `--nocapture`). The FP half is
 //! also guarded mnemonic-by-mnemonic (incl. libm) by `vfp_libc_audit.rs`.
@@ -218,12 +221,55 @@ fn allowlist_predicates_match_only_the_documented_words() {
     }
 }
 
+/// DSP-extension mnemonics as objdump prints them (an IT-block condition
+/// suffix may follow). UMAAL, architecturally DSP, decodes with the long
+/// multiplies (`LongMul`) and is not listed.
+const DSP_MNEMONICS: &[&str] = &[
+    "sadd16", "sasx", "ssax", "ssub16", "sadd8", "ssub8", "qadd16", "qasx", "qsax", "qsub16",
+    "qadd8", "qsub8", "shadd16", "shasx", "shsax", "shsub16", "shadd8", "shsub8", "uadd16", "uasx",
+    "usax", "usub16", "uadd8", "usub8", "uqadd16", "uqasx", "uqsax", "uqsub16", "uqadd8", "uqsub8",
+    "uhadd16", "uhasx", "uhsax", "uhsub16", "uhadd8", "uhsub8", "qadd", "qsub", "qdadd", "qdsub",
+    "ssat16", "usat16", "sel", "usad8", "usada8", "pkhbt", "pkhtb", "sxtb16", "sxtab16", "uxtb16",
+    "uxtab16", "smulbb", "smulbt", "smultb", "smultt", "smlabb", "smlabt", "smlatb", "smlatt",
+    "smulwb", "smulwt", "smlawb", "smlawt", "smlalbb", "smlalbt", "smlaltb", "smlaltt", "smuad",
+    "smuadx", "smusd", "smusdx", "smlad", "smladx", "smlsd", "smlsdx", "smlald", "smlaldx",
+    "smlsld", "smlsldx", "smmul", "smmulr", "smmla", "smmlar", "smmls", "smmlsr",
+];
+
+/// Condition suffixes objdump appends inside IT blocks.
+const CONDS: &[&str] = &[
+    "", "eq", "ne", "cs", "cc", "hs", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt",
+    "le", "al",
+];
+
+fn is_dsp_mnemonic(m: &str) -> bool {
+    DSP_MNEMONICS
+        .iter()
+        .any(|d| m.strip_prefix(d).is_some_and(|rest| CONDS.contains(&rest)))
+}
+
+#[test]
+fn dsp_mnemonic_predicate_is_exact() {
+    for m in [
+        "qadd", "qaddeq", "smlaltt", "sel", "sxtb16", "uhsub8ne", "smmlsr",
+    ] {
+        assert!(is_dsp_mnemonic(m), "{m}");
+    }
+    // Base-ISA neighbours sharing a prefix are not DSP.
+    for m in [
+        "smull", "smlal", "umaal", "sxtb", "sxtb.w", "uxtab", "ssat", "usat", "mul", "qadd16x",
+    ] {
+        assert!(!is_dsp_mnemonic(m), "{m}");
+    }
+}
+
 #[test]
 fn libc_and_libgcc_words_all_decode() {
     let mut audited = 0usize;
     let mut skipped_grouping = 0usize;
     let mut failures: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let mut allowed: BTreeMap<String, usize> = BTreeMap::new();
+    let mut dsp_words: BTreeMap<String, usize> = BTreeMap::new();
 
     for (label, flags) in MULTILIBS {
         let (Some(libc), Some(libgcc)) = (
@@ -263,6 +309,20 @@ fn libc_and_libgcc_words_all_decode() {
                 Some(hw2) => format!("{hw1:04x} {hw2:04x}"),
                 None => format!("{hw1:04x}"),
             };
+            // DSP extension (R-4): objdump's DSP mnemonics and the
+            // decoder's `Dsp` variant must agree in both directions.
+            let is_dsp = matches!(insn, DecodedInsn::Dsp(_));
+            if is_dsp {
+                *dsp_words.entry(format!("{label}: {mnemonic}")).or_default() += 1;
+            }
+            if is_dsp != is_dsp_mnemonic(&mnemonic) {
+                failures
+                    .entry(format!(
+                        "{label}: DSP-mismatch {mnemonic} decoded as {insn:?}"
+                    ))
+                    .or_insert((0, word.clone()))
+                    .0 += 1;
+            }
             let mut fail = |what: &str| {
                 let e = failures
                     .entry(format!("{label}: {what} {mnemonic}"))
@@ -303,13 +363,20 @@ fn libc_and_libgcc_words_all_decode() {
         "audited {audited} instruction words \
          ({skipped_grouping} skipped: objdump grouping disagrees with the width rule)"
     );
+    println!("DSP-extension words (decode as `Dsp`):");
+    if dsp_words.is_empty() {
+        println!("  (none: newlib / libgcc are built without DSP instructions)");
+    }
+    for (k, n) in &dsp_words {
+        println!("  {k} x{n}");
+    }
     println!("documented Undefined / CoprocStub words:");
     for (k, n) in &allowed {
         println!("  {k} x{n}");
     }
     assert!(
         failures.is_empty(),
-        "words decoding as Undefined / silent CoprocStub:\n{}",
+        "words decoding as Undefined / silent CoprocStub, or DSP mismatches:\n{}",
         failures
             .iter()
             .map(|(k, (n, w))| format!("  {k} x{n} (e.g. {w})"))

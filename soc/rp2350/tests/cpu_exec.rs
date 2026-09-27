@@ -272,3 +272,4 @@ fixture_test!(
     "load_store_dual_excl_32.toml"
 );
 fixture_test!(exec_misc_32, SPEC_PENDING, "misc_32.toml");
+fixture_test!(exec_dsp_32, SPEC_PENDING, "dsp_32.toml");

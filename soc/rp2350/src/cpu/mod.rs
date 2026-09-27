@@ -2,6 +2,7 @@ pub mod coproc;
 pub mod dcp;
 pub mod decode;
 mod decode_int;
+pub mod dsp;
 pub mod exception;
 pub mod execute;
 mod execute_int;

@@ -318,6 +318,32 @@ remaining work safely across parallel agents.
     fixtures for these families live in `tests/fixtures/cpu_spec_pending/`
     (checked by `toml_spec_coverage.rs` to decode and to have no spec;
     promote them to `tests/fixtures/cpu/` when a spec lands).
+  - **DSP extension (Phase R-4, 2026-09)**: `cpu/dsp.rs` decodes and
+    executes every Thumb-32 DSP instruction (parallel add/subtract x36,
+    QADD/QSUB/QDADD/QDSUB, SSAT16/USAT16, SEL, USAD8/USADA8, PKHBT/PKHTB,
+    SXT(A)B16/UXT(A)B16, SMUL/SMLA<x><y>, SMULW/SMLAW<y>, SMLAL<x><y>,
+    SMUAD/SMUSD/SMLAD/SMLSD{X}, SMLALD/SMLSLD{X}, SMMUL/SMMLA/SMMLS{R})
+    as `DecodedInsn::Dsp`. Same contract as the integer families: SP/PC
+    operands, Ra = SP, RdLo == RdHi, SMMLS Ra = PC, unallocated rows and
+    SBZ violations (SSAT16/USAT16 hw1[10]/hw2[5:4], XTB16 hw2[6], PKH
+    S/hw2[4]) stay `Undefined`, so the slices hold canonical encodings
+    only. Pinned slices (each equals the analytic count with 14 register
+    choices R0-R12/LR): parallel add/subtract **98,784** (36 x 14^3),
+    QADD family + SSAT16/USAT16 **17,248**, SEL/USAD8/USADA8 **43,904**,
+    PKH + XTB16 family **199,136**, halfword/word multiplies incl.
+    SMLAL<x><y> **389,648**, dual multiplies **307,328**, SMMUL family
+    **159,152** (DSP total 1,215,200). MSR now decodes the mask field:
+    `APSR_g` / `APSR_nzcvqg` (mask 01/11, SYSm 0..=3) are accepted
+    (+128 words, Narrowed* via B<cond>.W's loose mask: Msr
+    NarrowedImmediate 4,080 / NarrowedRegister 27), mask = 00 and
+    mask != 10 on non-APSR SYSm stay `Undefined`; the executor writes
+    NZCVQ and GE per mask (previously `MSR APSR_nzcvq` clobbered GE, and
+    the `MSR_APSR` / `MSR_XPSR` specs encoded that bug — fixed to "GE
+    preserved"). Decoder-only total **145,781,434**, Narrowed* sum
+    **11,365,229**, over-claim 0, gate green. Semantics: proptests vs an
+    independent ARM-ARM-pseudocode model (`tests/dsp_isa.rs`,
+    `tests/support/dsp_ref.rs`), `cpu_spec_pending/dsp_32.toml`, and the
+    gcc `arm_acle.h` E2E `tests/dsp_e2e.rs`.
 
 ## Decoder permissiveness policy (revised 2026-06)
 
@@ -348,8 +374,8 @@ Decoder public-contract changes remain human-reviewed; agents only do the
 post-decision mechanical work.
 
 **R-4 integer families (2026-09).** Every word the R-4 integer decoders
-(`cpu/decode_int.rs`, CLREX, the F3AF hints) accept was `Undefined`
-before R-4. A word that violates a should-be-one / should-be-zero bit of
+(`cpu/decode_int.rs`, CLREX, the F3AF hints; and the DSP decoders in
+`cpu/dsp.rs`) accept was `Undefined` before R-4. A word that violates a should-be-one / should-be-zero bit of
 these encodings (LDREX-family hw2[11:8]/hw2[3:0], TBB/TBH hw2[15:8],
 TT hw2[5:0], extend hw2[6], SSAT/USAT hw1[10]/hw2[5], hint hw2[13]/[11],
 CLREX hw2[3:0], REV.W Rm copies) or is UNPREDICTABLE by register choice
@@ -601,8 +627,9 @@ the spec-widen of the aligned-only imm domains (no behaviour change).
 ## TODO (other selectors)
 
 - R-4 integer families (LDM/STM.W, LDRD/STRD, exclusives, multiplies,
-  reg shift/extend, TBB/TBH/TT, SSAT/USAT, SG): author specs and retire
-  the "decode-only, spec pending (R-4)" slices.
+  reg shift/extend, TBB/TBH/TT, SSAT/USAT, SG) and the DSP extension
+  (7 `dsp:` slices): author specs and retire the "decode-only, spec
+  pending (R-4)" slices.
 - PreloadHint (155,648): PLD/PLI variants beyond PLD_IMM/PLI_IMM.
 - Mrs/Msr SYSm: bisect [2a]/[2b]. (Movw/Movt/Addw/Subw + bitfield-op LR
   slices widened; bitfield lsb/width edges remain [2b].)

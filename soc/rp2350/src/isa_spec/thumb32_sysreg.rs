@@ -851,12 +851,14 @@ pub const MSR_PSP: InstructionSpec<CpuState> = InstructionSpec {
 // MRS APSR: Rd = state.apsr.to_xpsr_bits(). With Q/GE at default 0,
 // the result is just (N<<31) | (Z<<30) | (C<<29) | (V<<28).
 //
-// MSR APSR: state.apsr = Apsr::from_xpsr_bits(pre.Rn) for sysm 0..=3
-// (the executor merges APSR/IAPSR/EAPSR/xPSR write masks; sysm=0 is
-// the simplest entry point). The property checks each flag bit of
-// post.apsr against the corresponding bit of pre.Rn.
+// MSR APSR: the encoding below has mask = 10, i.e. `MSR APSR_nzcvq, Rn`
+// (the assembler's plain `MSR APSR, Rn`): N/Z/C/V/Q come from
+// Rn[31:27] and GE is preserved (GE is only written by the DSP
+// extension's `APSR_g` / `APSR_nzcvqg` masks, which have no spec yet —
+// see cpu::dsp). The setup randomises the incoming GE so preservation
+// is checked. sysm 0..=3 share the APSR write path.
 //
-// Encoding (sysm = 0):
+// Encoding (sysm = 0, mask = 10):
 //   MRS u32 base = 0x8000_F3EF, Rd at u32 [27:24]
 //   MSR u32 base = 0x8800_F380, Rn at u32 [3:0]
 
@@ -982,11 +984,16 @@ const MSR_APSR_OPERANDS: &[OperandDef] = &[
             max: u32::MAX as u64,
         },
     },
+    OperandDef {
+        name: "init_GE",
+        kind: OperandKind::Immediate { min: 0, max: 15 },
+    },
 ];
 
 fn setup_msr_apsr(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[0] as usize;
     state.reg.r[rn] = ops[1] as u32;
+    state.reg.apsr.ge = ops[2] as u8;
 }
 
 fn prop_msr_apsr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
@@ -997,7 +1004,8 @@ fn prop_msr_apsr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<
     let exp_c = v & (1 << 29) != 0;
     let exp_v = v & (1 << 28) != 0;
     let exp_q = v & (1 << 27) != 0;
-    let exp_ge = ((v >> 16) & 0xF) as u8;
+    // mask = 10 (nzcvq): GE is preserved.
+    let exp_ge = pre.reg.apsr.ge;
     if post.reg.apsr.n != exp_n
         || post.reg.apsr.z != exp_z
         || post.reg.apsr.c != exp_c
@@ -1005,14 +1013,16 @@ fn prop_msr_apsr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<
         || post.reg.apsr.q != exp_q
         || post.reg.apsr.ge != exp_ge
     {
-        return Err(PropFailure::new("MSR APSR != Apsr::from_xpsr_bits(pre.Rn)"));
+        return Err(PropFailure::new(
+            "MSR APSR_nzcvq: NZCVQ != pre.Rn[31:27] or GE not preserved",
+        ));
     }
     Ok(())
 }
 
 const MSR_APSR_PROPERTIES: &[Property<CpuState>] = &[
     Property {
-        name: "post.APSR == Apsr::from_xpsr_bits(pre.Rn)",
+        name: "post.NZCVQ == pre.Rn[31:27], post.GE == pre.GE",
         check: PropertyCheck::Custom(prop_msr_apsr_result),
     },
     Property {
@@ -1375,9 +1385,10 @@ pub const MRS_XPSR: InstructionSpec<CpuState> = InstructionSpec {
 //
 // Write APSR via the xPSR sysm encoding (sysm = 3). Per the
 // executor's write_special_reg, sysm = 0..=3 all map to a single
-// APSR write path (Apsr::from_xpsr_bits). EPSR and IPSR portions of
+// APSR write path. EPSR and IPSR portions of
 // the value are ignored. So MSR xPSR / MSR EAPSR / MSR IAPSR have
-// identical observable effect to MSR APSR.
+// identical observable effect to MSR APSR (mask = 10: NZCVQ written,
+// GE preserved).
 //
 // This spec exists to confirm the runner correctly threads the
 // sysm = 3 encoding through to the same APSR-write semantics, and
@@ -1386,8 +1397,8 @@ pub const MRS_XPSR: InstructionSpec<CpuState> = InstructionSpec {
 // Encoding (sysm = 3):
 //   Base u32 = 0x8803_F380, Rn at u32 [3:0]
 //
-// Operation:
-//   post.APSR = Apsr::from_xpsr_bits(pre.Rn)
+// Operation (mask = 10, nzcvq):
+//   post.NZCVQ = pre.Rn[31:27], post.GE = pre.GE
 // PC += 4. Rn unchanged. ITSTATE / EPSR / IPSR untouched.
 
 const MSR_XPSR_FIELDS: &[OperandField] = &[OperandField {
@@ -1407,11 +1418,16 @@ const MSR_XPSR_OPERANDS: &[OperandDef] = &[
             max: u32::MAX as u64,
         },
     },
+    OperandDef {
+        name: "init_GE",
+        kind: OperandKind::Immediate { min: 0, max: 15 },
+    },
 ];
 
 fn setup_msr_xpsr(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     let rn = ops[0] as usize;
     state.reg.r[rn] = ops[1] as u32;
+    state.reg.apsr.ge = ops[2] as u8;
 }
 
 fn prop_msr_xpsr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), PropFailure> {
@@ -1422,7 +1438,8 @@ fn prop_msr_xpsr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<
     let exp_c = v & (1 << 29) != 0;
     let exp_v = v & (1 << 28) != 0;
     let exp_q = v & (1 << 27) != 0;
-    let exp_ge = ((v >> 16) & 0xF) as u8;
+    // mask = 10 (nzcvq): GE is preserved.
+    let exp_ge = pre.reg.apsr.ge;
     if post.reg.apsr.n != exp_n
         || post.reg.apsr.z != exp_z
         || post.reg.apsr.c != exp_c
@@ -1431,7 +1448,7 @@ fn prop_msr_xpsr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<
         || post.reg.apsr.ge != exp_ge
     {
         return Err(PropFailure::new(
-            "MSR xPSR APSR != Apsr::from_xpsr_bits(pre.Rn)",
+            "MSR xPSR_nzcvq: NZCVQ != pre.Rn[31:27] or GE not preserved",
         ));
     }
     Ok(())
@@ -1439,7 +1456,7 @@ fn prop_msr_xpsr_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<
 
 const MSR_XPSR_PROPERTIES: &[Property<CpuState>] = &[
     Property {
-        name: "post.APSR == Apsr::from_xpsr_bits(pre.Rn)",
+        name: "post.NZCVQ == pre.Rn[31:27], post.GE == pre.GE",
         check: PropertyCheck::Custom(prop_msr_xpsr_result),
     },
     Property {

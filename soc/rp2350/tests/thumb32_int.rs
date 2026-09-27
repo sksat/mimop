@@ -2,7 +2,7 @@
 //! single-instruction TOML fixture cannot express — multi-instruction
 //! exclusive-monitor sequences, IT-block conditional execution of the new
 //! 32-bit forms, faulting interworking loads, and the decoder's refusal of
-//! UNPREDICTABLE / DSP encodings. Single-instruction semantics live in
+//! UNPREDICTABLE encodings (DSP: `tests/dsp_isa.rs`). Single-instruction semantics live in
 //! `tests/fixtures/cpu_spec_pending/*.toml` (run by `cpu_exec.rs`).
 //!
 //! All encodings were produced with `arm-none-eabi-as -mcpu=cortex-m33`.
@@ -314,11 +314,11 @@ fn ldrd_misaligned_faults_even_though_ldr_would_not() {
 
 // --- Decoder refusals ----------------------------------------------------
 
-/// UNPREDICTABLE register choices and DSP-extension encodings decode as
-/// `Undefined` (the decoder refuses to pick an UNPREDICTABLE behaviour; the
-/// DSP extension is not implemented).
+/// UNPREDICTABLE register choices decode as `Undefined` (the decoder
+/// refuses to pick an UNPREDICTABLE behaviour). The DSP extension's
+/// refusals are in `tests/dsp_isa.rs`.
 #[test]
-fn unpredictable_and_dsp_encodings_are_undefined() {
+fn unpredictable_encodings_are_undefined() {
     let cases: &[(&str, u16, u16)] = &[
         ("LDM with SP in list", 0xE890, 0x2002),
         ("LDM with PC and LR", 0xE890, 0xC001),
@@ -350,16 +350,9 @@ fn unpredictable_and_dsp_encodings_are_undefined() {
         ("unallocated E8D op3=0010", 0xE8D0, 0x1F2F),
         ("LSL.W Rd = PC", 0xFA01, 0xFF02),
         ("reg-shift row, hw2[6:4] != 0", 0xFA01, 0xF012),
-        ("SXTB16 (DSP)", 0xFA2F, 0xF081),
-        ("UXTAB16 (DSP)", 0xFA31, 0xF082),
         ("SXTAB Rn = SP", 0xFA4D, 0xF082),
         ("REV.W Rd = SP", 0xFA91, 0xFD81),
-        ("SSAT16 (DSP)", 0xF320, 0x0007),
-        ("USAT16 (DSP)", 0xF3A0, 0x0007),
         ("SSAT Rd = PC", 0xF301, 0x0F07),
-        ("SMLABB (DSP)", 0xFB10, 0x3002),
-        ("SMLALBB (DSP)", 0xFBC2, 0x0183),
-        ("UADD8 (DSP)", 0xFA81, 0xF042),
         ("STR.W Rt = PC", 0xF8C0, 0xF004),
         ("LDRH.W Rt = PC (unallocated hint)", 0xF8B0, 0xF004),
         ("32-bit CPS (not in M-profile)", 0xF3AF, 0x8600),
