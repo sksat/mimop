@@ -258,6 +258,10 @@ pub enum RcpOp {
 /// Parity rule as observed in the §3.6.3.7 listing: `popcount(opc1) +
 /// parity bit` is odd (see the module docs for the prose discrepancy).
 /// Parity bit = opc2[0] for MCR/MRC/CDP, CRm[3] for MCRR.
+///
+/// Documentation only: acceptance is decided by the exact listing match in
+/// `RcpOp::decode` (every listed encoding has good parity, so a parity
+/// failure is always also "not listed"); `decode` only `debug_assert!`s it.
 pub fn parity_ok(request: &CoprocRequest) -> bool {
     let (opc1, parity) = match *request {
         CoprocRequest::Mcr { opc1, opc2, .. }
@@ -901,6 +905,26 @@ mod tests {
         }
     }
 
+    /// With the salt invalid, `rcp_panic` reports `SaltUninitialized`: the
+    /// salt gate (§3.6.3.1: everything but status/salt faults) runs before
+    /// the op. Both are RCP faults that halt; only the reported kind differs.
+    #[test]
+    fn panic_with_salt_invalid_reports_salt_uninitialized() {
+        let mut rcp = Rcp::default();
+        let req = CoprocRequest::Cdp {
+            two: false,
+            opc1: 0,
+            crd: 0,
+            crn: 0,
+            crm: 0,
+            opc2: 1,
+        };
+        assert_eq!(
+            run_checked(&mut rcp, 0, req),
+            Err(RcpFaultKind::SaltUninitialized)
+        );
+    }
+
     // ----- validation -------------------------------------------------
 
     /// Independent transcription of the §3.6.3.7 listing (opc1, opc2 or CRm,
@@ -1160,6 +1184,131 @@ mod tests {
         // Bits 9 + 12: bit 7 majority (9,12,21) = 1; bit 1 XOR 9; bit 2 XOR 12
         // (majority 7,22,9 has one vote); bit 3 XOR 12.
         assert_eq!(prng_output(1 << 9 | 1 << 12), 0x8e);
+    }
+
+    /// §3.6.3.6 LFSR list, transcribed again: (lsb, width, taps).
+    #[test]
+    fn lfsr_table_matches_datasheet() {
+        assert_eq!(
+            LFSRS,
+            [(20, 4, 0xc), (15, 5, 0x14), (8, 7, 0x60), (0, 8, 0xb4)]
+        );
+    }
+
+    /// Golden `prng_step` vectors. Produced by a Python script that
+    /// transcribes the §3.6.3.6 prose independently of this module
+    /// (0x123456 → 0x24e9ac also re-derived by hand: fields 0x1/0x04/0x34/
+    /// 0x56 → 0x2/0x09/0x69/0xac).
+    #[test]
+    fn prng_step_golden_vectors() {
+        for (state, next) in [
+            (0x12_3456, 0x24_e9ac),
+            (0xab_cdef, 0x57_1bdf),
+            (0x80_0080, 0x10_8101),
+            (0xff_ffff, 0xef_7efe),
+            (0x0f_0f0f, 0x1e_1e1f),
+        ] {
+            assert_eq!(prng_step(state), next, "state {state:#08x}");
+        }
+    }
+
+    /// Golden `prng_output` bytes from the same independent script.
+    #[test]
+    fn prng_output_golden_vectors() {
+        for (state, out) in [
+            (0x12_3456, 0xcd),
+            (0xab_cdef, 0x94),
+            (0x80_0080, 0xb0),
+            (0xff_ffff, 0xff),
+            (0x0f_0f0f, 0x95),
+        ] {
+            assert_eq!(prng_output(state), out, "state {state:#08x}");
+        }
+    }
+
+    /// Second transcription of the §3.6.3.6 output table in a different
+    /// shape (XOR taps as a bitmask, majority taps as a list), indexed by
+    /// output bit 0..=7.
+    fn prng_output_reference(state: u32) -> u8 {
+        const fn m(bits: [u32; 6]) -> u32 {
+            (1 << bits[0])
+                | (1 << bits[1])
+                | (1 << bits[2])
+                | (1 << bits[3])
+                | (1 << bits[4])
+                | (1 << bits[5])
+        }
+        const XOR_MASK: [u32; 8] = [
+            m([11, 3, 4, 19, 10, 14]),  // bit 0
+            m([4, 16, 11, 18, 9, 6]),   // bit 1
+            m([15, 13, 20, 21, 8, 12]), // bit 2
+            m([23, 12, 7, 16, 14, 5]),  // bit 3
+            m([4, 19, 17, 0, 18, 7]),   // bit 4
+            m([7, 5, 2, 18, 11, 1]),    // bit 5
+            m([14, 21, 19, 6, 16, 13]), // bit 6
+            m([7, 17, 6, 16, 13, 8]),   // bit 7
+        ];
+        const MAJ: [[u32; 3]; 8] = [
+            [1, 2, 9],    // bit 0
+            [14, 21, 16], // bit 1
+            [7, 22, 9],   // bit 2
+            [17, 3, 15],  // bit 3
+            [18, 11, 3],  // bit 4
+            [18, 14, 7],  // bit 5
+            [4, 14, 6],   // bit 6
+            [9, 12, 21],  // bit 7
+        ];
+        let mut out = 0u8;
+        for b in 0..8 {
+            let x = (state & XOR_MASK[b]).count_ones() & 1;
+            let votes: u32 = MAJ[b].iter().map(|&n| state >> n & 1).sum();
+            let maj = u32::from(votes >= 2);
+            out |= ((x ^ maj) as u8) << b;
+        }
+        out
+    }
+
+    #[test]
+    fn prng_output_matches_second_transcription() {
+        // Every single-bit and two-bit state pins each XOR tap and every
+        // majority pair; a strided sweep covers mixed states.
+        for i in 0..24 {
+            assert_eq!(prng_output(1 << i), prng_output_reference(1 << i));
+            for j in 0..i {
+                let s = 1 << i | 1 << j;
+                assert_eq!(prng_output(s), prng_output_reference(s), "{s:#x}");
+            }
+        }
+        for s in (0..1u32 << 24).step_by(4099) {
+            assert_eq!(prng_output(s), prng_output_reference(s), "{s:#x}");
+        }
+    }
+
+    /// Golden `rcp_random_byte` sequence for salt 0x0123456789abcdef
+    /// (seed 0x012345), from the independent script. The "before" sequence
+    /// is the "after" sequence shifted by one, so this also pins
+    /// `PRNG_OUTPUT_BEFORE_STEP`.
+    #[test]
+    fn random_byte_golden_sequence() {
+        let mut rcp = salted(0x0123_4567_89ab_cdef);
+        let got: Vec<u32> = (0..16)
+            .map(|_| match run(&mut rcp, 0, mrc(true, 2, 0, 0, 0)).unwrap() {
+                CoprocResponse::Word(w) => w,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        let want: [u32; 16] = if PRNG_OUTPUT_BEFORE_STEP {
+            [
+                0x7b, 0xfe, 0x44, 0x0b, 0xda, 0xe2, 0xe3, 0x34, 0x69, 0xa6, 0x59, 0xd2, 0x9d, 0x6c,
+                0x16, 0xe3,
+            ]
+        } else {
+            [
+                0xfe, 0x44, 0x0b, 0xda, 0xe2, 0xe3, 0x34, 0x69, 0xa6, 0x59, 0xd2, 0x9d, 0x6c, 0x16,
+                0xe3, 0x3f,
+            ]
+        };
+        assert_eq!(got, want);
     }
 
     #[test]

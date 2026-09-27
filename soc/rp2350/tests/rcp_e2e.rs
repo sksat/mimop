@@ -179,11 +179,11 @@ fn expect_fault_after_init(tail: &[u16], kind: &str) {
     let init = crt0_rcp_init();
     let fault_pc = CODE_BASE + 2 * init.len() as u32;
     let mut sys = boot(&program(&[&init, tail, &B_DOT]));
-    for _ in 0..50 {
-        if !sys.step_one() {
-            break;
-        }
-    }
+    run_to(&mut sys, fault_pc);
+    // Architectural + RCP state just before the faulting instruction.
+    let before = core0(&mut sys).clone();
+    let rcp_before = sys.rcp.cores;
+    assert!(!sys.step_one(), "expected an RCP fault ({kind})");
     assert!(sys.is_halted(), "expected an RCP fault ({kind})");
     let reason = sys.halt_reason().unwrap();
     assert!(
@@ -191,11 +191,18 @@ fn expect_fault_after_init(tail: &[u16], kind: &str) {
         "{reason}"
     );
     assert!(reason.starts_with("core0"), "{reason}");
+    let after = core0(&mut sys).clone();
+    assert_eq!(after.reg.pc, fault_pc, "faulting insn must not retire");
     assert_eq!(
-        core0(&mut sys).reg.pc,
-        fault_pc,
-        "faulting insn must not retire"
+        after.reg.r, before.reg.r,
+        "no register writeback on a fault"
     );
+    assert_eq!(
+        (after.apsr.n, after.apsr.z, after.apsr.c, after.apsr.v),
+        (before.apsr.n, before.apsr.z, before.apsr.c, before.apsr.v),
+        "no flag writeback on a fault"
+    );
+    assert_eq!(sys.rcp.cores, rcp_before, "RCP state unchanged on a fault");
 }
 
 #[test]

@@ -273,6 +273,9 @@ impl PioSnapshot {
 /// Per-core redundancy coprocessor (RCP, CP7) state. The salt value itself
 /// is deliberately not captured (only whether it is valid): snapshots end
 /// up in dumps and fixtures, and the salt is the one secret the RCP holds.
+/// Note `prng` is seeded from salt[63:40] on the salt write, so right after
+/// salting it reveals those 24 bits (the delay seed, not the canary bits
+/// salt[39:0]); it then diverges as the PRNG steps.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RcpSnapshot {
     pub salt_valid: bool,
