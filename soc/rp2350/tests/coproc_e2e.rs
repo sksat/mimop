@@ -13,11 +13,21 @@
 //! mnemonic in the adjacent comment (no hand-assembled words). CP0 is the
 //! GPIO coprocessor since Step 1 (see tests/gpioc_e2e.rs): `mrc p0, ..., c8`
 //! samples GPIO_IN, which is 0 here because no pad input is driven.
+//!
+//! A denied access is a NOCP UsageFault (fault step F1). UsageFault is
+//! disabled at reset (SHCSR.USGFAULTENA = 0), so it escalates to HardFault:
+//! the harness installs a vector table whose HardFault handler is a `B .`
+//! and the tests assert CFSR.NOCP, HFSR.FORCED and the stacked PC of the
+//! faulting instruction.
 
+use essiun_rp2350::scs::{cfsr, hfsr};
 use essiun_rp2350::system::{CpuCore, Rp2350System};
 
 const CODE_BASE: u32 = 0x2000_0000;
 const STACK_TOP: u32 = 0x2008_0000;
+/// Vector table + HardFault handler (`B .`) placed away from the code.
+const VTOR: u32 = 0x2001_0000;
+const HARDFAULT_HANDLER: u32 = 0x2001_0100;
 
 // movw r0, #0xED88 ; movt r0, #0xE000  → r0 = &CPACR
 const R0_EQ_CPACR: [u16; 4] = [0xF64E, 0x5088, 0xF2CE, 0x0000];
@@ -47,6 +57,13 @@ fn boot(hws: &[u16]) -> Rp2350System {
     let bytes: Vec<u8> = hws.iter().flat_map(|hw| hw.to_le_bytes()).collect();
     let mut sys = Rp2350System::new();
     sys.bus.sram_mut().load(CODE_BASE, &bytes);
+    sys.bus
+        .sram_mut()
+        .load(VTOR + 12, &(HARDFAULT_HANDLER | 1).to_le_bytes());
+    sys.bus
+        .sram_mut()
+        .load(HARDFAULT_HANDLER, &B_DOT[0].to_le_bytes());
+    sys.scs0.write(0xD08, VTOR);
     let CpuCore::Arm(state) = &mut sys.core0 else {
         unreachable!("core0 is ARM");
     };
@@ -84,13 +101,26 @@ fn park_addr(hws: &[u16]) -> u32 {
     CODE_BASE + (hws.len() as u32 - 1) * 2
 }
 
+/// Stacked return address of the exception frame on MSP (basic frame).
+fn stacked_pc(sys: &Rp2350System) -> u32 {
+    let CpuCore::Arm(state) = &sys.core0 else {
+        unreachable!()
+    };
+    sys.bus.sram().read32(state.reg.sp_main + 24).unwrap()
+}
+
+/// The NOCP UsageFault was delivered: escalated to the HardFault handler
+/// (UsageFault disabled at reset) with CFSR.NOCP and HFSR.FORCED latched.
 fn assert_nocp(sys: &Rp2350System) {
-    assert!(sys.is_halted(), "expected a NOCP halt");
-    let reason = sys.halt_reason().unwrap_or("");
     assert!(
-        reason.contains("NoCoprocessor"),
-        "halt reason should be NoCoprocessor, got: {reason}"
+        !sys.is_halted(),
+        "NOCP must be delivered, got halt: {:?}",
+        sys.halt_reason()
     );
+    assert_eq!(sys.scs0.cfsr(), cfsr::NOCP, "CFSR.NOCP");
+    assert_eq!(sys.scs0.hfsr(), hfsr::FORCED, "escalated to HardFault");
+    assert_eq!(sys.scs0.vectactive(), 3, "in the HardFault handler");
+    assert_eq!(pc(sys), HARDFAULT_HANDLER);
 }
 
 #[test]
@@ -112,11 +142,12 @@ fn cp0_access_runs_after_firmware_enables_cpacr() {
 }
 
 #[test]
-fn cp0_access_halts_with_cpacr_at_reset() {
+fn cp0_access_faults_with_cpacr_at_reset() {
     let p = program(&[&MRC_P0_R3, &B_DOT]);
     let mut sys = boot(&p);
-    assert!(!sys.step_one(), "MRC p0 with CPACR = 0 must halt");
+    assert!(sys.step_one(), "MRC p0 with CPACR = 0 faults (NOCP)");
     assert_nocp(&sys);
+    assert_eq!(stacked_pc(&sys), CODE_BASE, "stacked PC = the MRC");
     assert_eq!(r3(&sys), 0xDEAD_BEEF, "faulting MRC must not write Rt");
 }
 
@@ -137,7 +168,7 @@ fn unassigned_coprocessor_stays_denied_with_all_ones_cpacr() {
     assert_nocp(&sys);
     assert_eq!(sys.scs0.cpacr(), 0x00F0_CF03);
     assert_eq!(r3(&sys), 0, "the CP0 MRC before the CP1 one ran");
-    assert_eq!(pc(&sys), CODE_BASE + 18, "halted on the CP1 MRC");
+    assert_eq!(stacked_pc(&sys), CODE_BASE + 18, "faulted on the CP1 MRC");
 }
 
 #[test]

@@ -17,7 +17,9 @@
 use essiun_core::bus::{AccessWidth, BusAccessor, BusError};
 
 use super::decode::{AccessSize, DecodedInsn, ExtendOp, LongMulOp, MulOp, ReverseOp, ShiftType};
-use super::execute::{CpuError, apply_shift_c, bx_write_pc, eval_hint, read16_any, ror_c};
+use super::execute::{
+    CpuError, apply_shift_c, bx_write_pc, check_interworking_target, eval_hint, read16_any, ror_c,
+};
 use super::state::{CpuState, ExclusiveTag};
 
 /// Execute one of the R-4 integer instructions. Returns `true` when the PC
@@ -130,18 +132,28 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
             } else {
                 (base, base.wrapping_add(span))
             };
-            for i in 0..15u8 {
+            // Load every word and validate the PC target before committing
+            // anything: an INVSTATE (PC bit 0 = 0) or bus fault leaves the
+            // registers and the base untouched (the LDM does not retire).
+            let mut values = [0u32; 15];
+            for (i, slot) in values.iter_mut().enumerate() {
                 if register_list & (1 << i) != 0 {
-                    let value = bus.read32(ctx, addr)?;
-                    state.write_reg(i, value);
+                    *slot = bus.read32(ctx, addr)?;
                     addr = addr.wrapping_add(4);
                 }
             }
             let new_pc = if register_list & 0x8000 != 0 {
-                Some(bus.read32(ctx, addr)?)
+                let value = bus.read32(ctx, addr)?;
+                check_interworking_target(value)?;
+                Some(value)
             } else {
                 None
             };
+            for (i, &value) in values.iter().enumerate() {
+                if register_list & (1 << i) != 0 {
+                    state.write_reg(i as u8, value);
+                }
+            }
             // The decoder refuses writeback with Rn in the list, so the
             // writeback never clobbers a loaded value.
             if wback {

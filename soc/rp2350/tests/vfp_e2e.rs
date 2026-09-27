@@ -348,6 +348,32 @@ fn boot_program(hws: &[u16]) -> Rp2350System {
     sys
 }
 
+/// A VFP instruction executed with CPACR.CP10 denying access raises a NOCP
+/// UsageFault (fault step F1). UsageFault is disabled at reset, so it
+/// escalates to HardFault; with no vector table installed the handler
+/// address is 0 (bit 0 clear) and the next step locks up. The instruction
+/// must not retire: the stacked PC is the VFP instruction itself.
+fn assert_nocp_delivered(sys: &mut Rp2350System, what: &str) {
+    assert!(sys.step_one(), "{what}: the NOCP fault itself is delivered");
+    assert_eq!(
+        sys.scs0.cfsr(),
+        essiun_rp2350::scs::cfsr::NOCP,
+        "{what}: CFSR.NOCP"
+    );
+    assert_eq!(sys.scs0.vectactive(), 3, "{what}: escalated to HardFault");
+    let CpuCore::Arm(state) = &sys.core0 else {
+        unreachable!()
+    };
+    let sp = state.reg.sp_main;
+    assert_eq!(
+        sys.bus.sram().read32(sp + 24),
+        Some(CODE_BASE),
+        "{what}: stacked PC = the faulting VFP instruction"
+    );
+    assert!(!sys.step_one(), "{what}: vector 0 → INVSTATE in HardFault");
+    assert!(sys.lockup().is_some(), "{what}: lockup");
+}
+
 /// Enable CPACR directly (skips the firmware prologue) for tests that focus
 /// on a single VFP instruction's semantics rather than the enable path.
 fn enable_cpacr_direct(sys: &mut Rp2350System) {
@@ -441,22 +467,15 @@ fn float_add_end_to_end_with_firmware_cpacr_enable() {
 }
 
 #[test]
-fn vfp_instruction_halts_when_cpacr_disabled() {
+fn vfp_instruction_faults_when_cpacr_disabled() {
     // Default CPACR = 0 (FPU disabled). A bare VADD (no enable prologue)
-    // must halt with the NoCoprocessor error rather than silently nop.
+    // must raise a NOCP UsageFault rather than silently nop.
     let mut p = Vec::new();
     vadd_f32(&mut p, 0, 0, 0);
     b_dot(&mut p);
 
     let mut sys = boot_program(&p);
-    let ran = sys.step_one();
-    assert!(!ran, "VFP with CPACR disabled must halt");
-    assert!(sys.is_halted());
-    let reason = sys.halt_reason().unwrap_or("");
-    assert!(
-        reason.contains("NoCoprocessor"),
-        "halt reason should be NoCoprocessor, got: {reason}"
-    );
+    assert_nocp_delivered(&mut sys, "VFP");
 }
 
 #[test]
@@ -973,22 +992,15 @@ fn float_compare_drives_conditional_branch_blt() {
 }
 
 #[test]
-fn vcmp_halts_when_cpacr_disabled() {
-    // VCMP is a VFP instruction: with CPACR disabled it must halt with
-    // NoCoprocessor rather than silently set FPSCR.
+fn vcmp_faults_when_cpacr_disabled() {
+    // VCMP is a VFP instruction: with CPACR disabled it must raise NOCP
+    // rather than silently set FPSCR.
     let mut p = Vec::new();
     vcmp_f32(&mut p, 0, 1);
     b_dot(&mut p);
 
     let mut sys = boot_program(&p);
-    let ran = sys.step_one();
-    assert!(!ran, "VCMP with CPACR disabled must halt");
-    assert!(sys.is_halted());
-    assert!(
-        sys.halt_reason().unwrap_or("").contains("NoCoprocessor"),
-        "halt reason should be NoCoprocessor, got: {:?}",
-        sys.halt_reason()
-    );
+    assert_nocp_delivered(&mut sys, "VCMP");
 }
 
 // --- F4: VCVT integer ↔ float conversion (final FPU PoC step) -------------
@@ -1139,22 +1151,15 @@ fn vcvt_float_arith_then_to_int() {
 }
 
 #[test]
-fn vcvt_halts_when_cpacr_disabled() {
-    // VCVT is a VFP instruction: with CPACR disabled it must halt with
-    // NoCoprocessor rather than silently no-op.
+fn vcvt_faults_when_cpacr_disabled() {
+    // VCVT is a VFP instruction: with CPACR disabled it must raise NOCP
+    // rather than silently no-op.
     let mut p = Vec::new();
     vcvt_s32_f32(&mut p, 0, 0);
     b_dot(&mut p);
 
     let mut sys = boot_program(&p);
-    let ran = sys.step_one();
-    assert!(!ran, "VCVT with CPACR disabled must halt");
-    assert!(sys.is_halted());
-    assert!(
-        sys.halt_reason().unwrap_or("").contains("NoCoprocessor"),
-        "halt reason should be NoCoprocessor, got: {:?}",
-        sys.halt_reason()
-    );
+    assert_nocp_delivered(&mut sys, "VCVT");
 }
 
 // --- VMOV-reg / VABS / VNEG / VSQRT.F32 (two-register copy/unary group) ---
@@ -1339,8 +1344,8 @@ fn vsqrt_split_bit_registers_execute() {
 }
 
 #[test]
-fn vsqrt_halts_when_cpacr_disabled() {
-    // VSQRT is a VFP instruction: with CPACR disabled it must halt with
+fn vsqrt_faults_when_cpacr_disabled() {
+    // VSQRT is a VFP instruction: with CPACR disabled it must raise
     // NoCoprocessor rather than silently no-op (proves the new unary arms are
     // gated like the rest of the VFP subset).
     let mut p = Vec::new();
@@ -1348,14 +1353,7 @@ fn vsqrt_halts_when_cpacr_disabled() {
     b_dot(&mut p);
 
     let mut sys = boot_program(&p);
-    let ran = sys.step_one();
-    assert!(!ran, "VSQRT with CPACR disabled must halt");
-    assert!(sys.is_halted());
-    assert!(
-        sys.halt_reason().unwrap_or("").contains("NoCoprocessor"),
-        "halt reason should be NoCoprocessor, got: {:?}",
-        sys.halt_reason()
-    );
+    assert_nocp_delivered(&mut sys, "VSQRT");
 }
 
 // --- FPU eager FP context stacking across an exception (R-4) --------------
@@ -1840,21 +1838,14 @@ fn vfp_three_reg_arith_high_split_registers_execute() {
 }
 
 #[test]
-fn vfma_disabled_without_cpacr_halts_like_vadd() {
+fn vfma_disabled_without_cpacr_faults_like_vadd() {
     // The new fused arm must obey the same CPACR gate as VADD: bare VFMA
-    // without enabling the FPU halts with NoCoprocessor, never silently
-    // no-ops. Mirrors `vfp_instruction_halts_when_cpacr_disabled`.
+    // without enabling the FPU raises NOCP, never silently
+    // no-ops. Mirrors `vfp_instruction_faults_when_cpacr_disabled`.
     let mut p = Vec::new();
     vfma_f32(&mut p, 0, 1, 2);
     b_dot(&mut p);
 
     let mut sys = boot_program(&p);
-    let ran = sys.step_one();
-    assert!(!ran, "VFMA with CPACR disabled must halt");
-    assert!(sys.is_halted());
-    let reason = sys.halt_reason().unwrap_or("");
-    assert!(
-        reason.contains("NoCoprocessor"),
-        "halt reason should be NoCoprocessor, got: {reason}"
-    );
+    assert_nocp_delivered(&mut sys, "VFMA");
 }

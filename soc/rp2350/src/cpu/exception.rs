@@ -1,6 +1,9 @@
 //! ARMv8-M exception entry / return for the RP2350 Cortex-M33.
 //!
-//! Scope: external IRQ entry only — basic 8-word stack frame (plus the FP
+//! Scope: the stack-frame mechanics shared by every exception — external
+//! IRQs and (fault step F1) the synchronous system exceptions HardFault /
+//! UsageFault / SVCall, whose arbitration, priority and escalation live in
+//! [`crate::sysexc`] — basic 8-word stack frame (plus the FP
 //! extended frame, see below), `EXC_RETURN` semantics for Thread+MSP and
 //! Handler+MSP returns, IPSR.exception_number updated, mode switched to
 //! Handler. PSP returns are decoded (so a firmware that legitimately came from
@@ -24,9 +27,11 @@
 //! - True-lazy FP stacking (FPCCR.LSPEN/LSPACT, FPCAR, deferred push) — this
 //!   is *eager* stacking only; FPCCR.ASPEN detail is likewise deferred
 //! - PSP-driven Thread mode swap on entry
-//! - System exceptions (NMI / HardFault / PendSV / SysTick) entry path —
-//!   PENDSV/PENDST set-bits live in [`crate::scs::Scs`] but their handlers
-//!   are not invoked
+//! - NMI / PendSV / SysTick entry — PENDSV/PENDST set-bits live in
+//!   [`crate::scs::Scs`] but their handlers are not invoked (F3)
+//! - Stacking / unstacking faults (STKERR / UNSTKERR): a failed frame push
+//!   is reported to the caller, which locks the core up in F1 (F2 adds
+//!   atomic stacking); the partially written frame is not rolled back
 //! - TrustZone secure / non-secure stacking and FNC_RETURN handling
 //! - Tail-chaining and late arrival optimisations
 
@@ -85,14 +90,16 @@ pub fn irq_to_exception_number(irq: u8) -> u16 {
     (irq as u16) + 16
 }
 
-/// Push the basic 8-word exception frame, switch to Handler mode, set
-/// PC to the IRQ handler from the VTOR table, and update NVIC state.
-///
-/// MVP: only external IRQs (exception number = irq + 16). The Cortex-M33
-/// extension over M0+ here is that we store the exception number into
-/// `state.exception_number` so IPSR queries (MRS / xPSR fetch) reflect
-/// the running exception, and we update `CONTROL.SPSEL` to 0 (Handler
-/// mode always uses MSP — ARMv8-M ARM B3.3.4).
+/// Vector-table slot address of `exception_number` (VTOR + 4n).
+pub fn vector_address(scs: &Scs, exception_number: u16) -> u32 {
+    scs.vtor().wrapping_add((exception_number as u32) * 4)
+}
+
+/// External-IRQ entry: fetch the vector, push the frame
+/// ([`push_exception_frame`]) and move the IRQ from pending to active in
+/// the NVIC. The caller (system layer) records the active exception on the
+/// per-core stack. The vector is read *before* anything is stacked, so a
+/// failed vector fetch leaves the CPU untouched.
 pub fn exception_entry<Ctx, B: BusAccessor<Ctx>>(
     state: &mut CpuState,
     bus: &mut B,
@@ -102,7 +109,34 @@ pub fn exception_entry<Ctx, B: BusAccessor<Ctx>>(
     irq: u8,
 ) -> Result<(), essiun_core::bus::BusError> {
     let exception_number = irq_to_exception_number(irq);
+    let vector = bus.read32(ctx, vector_address(scs, exception_number))?;
+    push_exception_frame(state, bus, ctx, exception_number, vector)?;
+    nvic.clear_pending(irq);
+    nvic.set_active(irq);
+    Ok(())
+}
 
+/// Push the exception frame for `exception_number`, switch to Handler
+/// mode and branch to `vector` (the already-fetched vector-table entry).
+///
+/// The Cortex-M33 extension over M0+ here is that we store the exception
+/// number into `state.exception_number` so IPSR queries (MRS / xPSR
+/// fetch) reflect the running exception, and we update `CONTROL.SPSEL` to
+/// 0 (Handler mode always uses MSP — ARMv8-M ARM B3.3.4). EPSR.T is loaded
+/// from `vector[0]`: an even handler address is *not* special-cased — the
+/// handler's first instruction then faults with INVSTATE, exactly like
+/// silicon.
+///
+/// CPU state (SP, LR, PC, mode, CONTROL, IPSR) is only committed after
+/// every frame word was written; on a stacking bus error the CPU is left
+/// as it was (the words already written are not rolled back).
+pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>>(
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    exception_number: u16,
+    vector: u32,
+) -> Result<(), essiun_core::bus::BusError> {
     // ARMv8-M ExceptionEntry: ClearExclusiveLocal() — an interrupted
     // LDREX/STREX sequence must fail its store-exclusive and retry.
     state.local_monitor = None;
@@ -195,18 +229,14 @@ pub fn exception_entry<Ctx, B: BusAccessor<Ctx>>(
     // recorded purely in EXC_RETURN.FType. ARMv8-M ARM B3.19.
     state.control &= !CONTROL_FPCA_BIT;
 
-    // Fetch the handler PC from VTOR + 4*exception_number.
-    let vector_addr = scs.vtor().wrapping_add((exception_number as u32) * 4);
-    let vector = bus.read32(ctx, vector_addr)?;
-    state.pc = vector & !1; // drop Thumb bit
+    // Branch to the handler; EPSR.T comes from the vector's bit 0.
+    state.pc = vector & !1;
+    state.epsr_t = vector & 1 != 0;
 
     // Handler mode: always uses MSP (SPSEL forced to 0 on entry — ARMv8-M B3.3.4).
     state.mode = ExecMode::Handler;
     state.control &= !0x02;
     state.exception_number = exception_number;
-
-    nvic.clear_pending(irq);
-    nvic.set_active(irq);
 
     Ok(())
 }
@@ -217,8 +247,9 @@ pub fn exception_entry<Ctx, B: BusAccessor<Ctx>>(
 /// can treat `exc_return` as a normal branch target.
 ///
 /// MVP supports Thread+MSP, Thread+PSP, and Handler+MSP returns. The
-/// active-exception bookkeeping is performed by the system layer using
-/// its per-core active-exception stack — see `Rp2350System::step_one`.
+/// active-exception bookkeeping is performed by the system layer on the
+/// per-core active-exception stack held in [`Scs`] — see
+/// `Rp2350System::step_core`.
 pub fn exception_return<Ctx, B: BusAccessor<Ctx>>(
     state: &mut CpuState,
     bus: &mut B,
@@ -317,11 +348,10 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>>(
         state.exception_number = 0;
     }
 
-    // FAULTMASK auto-clear on exception return (ARMv8-M ARM B3.3.4):
-    // FAULTMASK is cleared on return *unless* the returned-to context is
-    // a HardFault/NMI handler (execution priority < 0). The MVP only
-    // models programmable IRQs (priority >= 0), so every modelled
-    // exception return clears FAULTMASK.
+    // FAULTMASK auto-clear on exception return: FAULTMASK is cleared on
+    // return from every exception except NMI. NMI is not delivered yet
+    // (fault step F3), so every modelled exception return — including
+    // from HardFault — clears FAULTMASK.
     state.faultmask = false;
 
     Ok(true)
@@ -501,10 +531,9 @@ mod tests {
         assert!(!is_exc_return(0));
     }
 
-    /// ARMv8-M ARM B3.3.4: FAULTMASK is auto-cleared on exception return
-    /// unless returning to a HardFault/NMI handler (priority < 0). The MVP
-    /// only models programmable IRQs (priority >= 0), so every modelled
-    /// return must clear FAULTMASK. This unit test exercises the clear
+    /// FAULTMASK is auto-cleared on return from every exception except
+    /// NMI, which is not delivered yet, so every modelled return must
+    /// clear FAULTMASK. This unit test exercises the clear
     /// directly by setting FAULTMASK=true after entry and confirming the
     /// matching `exception_return` clears it — independent of the system
     /// dispatch loop, where mask state interacts with IRQ pending logic.

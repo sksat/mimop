@@ -89,6 +89,12 @@ pub struct Registers {
     /// Updated on exception entry/return so MRS / xPSR readers see the
     /// running exception number without depending on an out-of-band hook.
     pub exception_number: u16,
+    /// EPSR.T (Thumb state). M-profile only executes Thumb code, so this is
+    /// 1 in every sane state; it becomes 0 only when exception entry
+    /// vectors to a handler address with bit 0 clear, or an exception
+    /// return unstacks an xPSR with T=0. Executing any instruction with
+    /// T=0 raises an INVSTATE UsageFault (see `cpu::execute`).
+    pub epsr_t: bool,
     /// FPv5-SP single-precision register file S0-S31.
     ///
     /// Stored as raw `u32` bit-patterns (not `f32`) so bit-exact
@@ -123,6 +129,7 @@ impl Default for Registers {
             mode: ExecMode::Thread,
             it_state: 0,
             exception_number: 0,
+            epsr_t: true,
             s: [0; 32],
             fpscr: 0,
         }
@@ -187,13 +194,15 @@ impl Registers {
     ///   [31:28] NZCV
     ///   [27]    Q
     ///   [26:25] ITSTATE[1:0]
-    ///   [24]    T (always 1 in Thumb)
+    ///   [24]    T (EPSR.T, `epsr_t`)
     ///   [19:16] GE[3:0]
     ///   [15:10] ITSTATE[7:2]
     ///   [8:0]   exception number (IPSR — packed in from `self.exception_number`)
     pub fn xpsr(&self) -> u32 {
         let mut v = self.apsr.to_xpsr_bits();
-        v |= 1 << 24; // T bit always set
+        if self.epsr_t {
+            v |= 1 << 24; // EPSR.T
+        }
         // Pack ITSTATE: bits [1:0] → xPSR[26:25], bits [7:2] → xPSR[15:10]
         let it = self.it_state as u32;
         v |= (it & 0x03) << 25; // ITSTATE[1:0] → bits 26:25
@@ -212,6 +221,9 @@ impl Registers {
         // Unpack IPSR — restored from stack frame so nested-return preserves
         // the outer exception number.
         self.exception_number = (xpsr & 0x1FF) as u16;
+        // EPSR.T: a stacked T=0 makes the returned-to instruction raise
+        // INVSTATE (ARMv8-M ExceptionReturn restores EPSR verbatim).
+        self.epsr_t = xpsr & (1 << 24) != 0;
     }
 }
 

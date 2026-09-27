@@ -15,9 +15,10 @@
 //!
 //! PRIMASK / BASEPRI / FAULTMASK live on `CpuState`; the dispatch path
 //! folds them into a single effective execution priority via
-//! [`IrqMask::effective_priority`]. Only external IRQ exception entry/
-//! return is wired up here; system exceptions (NMI / HardFault / PendSV /
-//! SysTick) are stubbed in [`crate::scs`].
+//! [`IrqMask::effective_priority`] / [`IrqMask::boost`]. This module only
+//! tracks the external IRQs; arbitration against the system exceptions
+//! (HardFault / UsageFault / SVCall ... with their fixed or SHPR
+//! priorities) lives in [`crate::sysexc`].
 
 /// Number of external IRQs implemented on RP2350 (datasheet §3.2.2).
 pub const NUM_IRQS: usize = 52;
@@ -35,9 +36,10 @@ pub const THREAD_EXECUTION_PRIORITY: u16 = 256;
 ///   to 0 (highest programmable priority). Equivalent to `BASEPRI = 1`
 ///   in numeric terms — any priority value >= 0 is blocked.
 /// - **FAULTMASK**: when set, the effective execution priority is
-///   boosted to -1 (above any programmable priority). On the MVP — which
-///   only models programmable IRQs and never models NMI/HardFault — this
-///   blocks every external IRQ.
+///   boosted to -1 (the HardFault level): it blocks every external IRQ
+///   and every configurable system exception, and turns a synchronous
+///   fault into a lockup (see `crate::sysexc`). Only NMI (-2) could
+///   still preempt.
 /// - **BASEPRI**: when non-zero, the effective execution priority is
 ///   clamped to BASEPRI's level. Lower numeric values mean higher
 ///   priority, so BASEPRI=4 blocks IRQs at priority >= 4. The lower 4
@@ -70,7 +72,15 @@ impl IrqMask {
     ///
     /// An IRQ at priority `p` can dispatch iff `(p as i16) < returned`.
     pub fn effective_priority(self, base_priority: u16) -> i16 {
-        let mut eff: i16 = base_priority.min(THREAD_EXECUTION_PRIORITY) as i16;
+        self.boost(base_priority.min(THREAD_EXECUTION_PRIORITY) as i16)
+    }
+
+    /// Apply the PRIMASK / BASEPRI / FAULTMASK boosts to a signed base
+    /// priority (the active-exception priority, which may already be
+    /// negative when HardFault (-1) or NMI (-2) is active). Used by the
+    /// system-exception arbiter (`crate::sysexc`).
+    pub fn boost(self, base_priority: i16) -> i16 {
+        let mut eff = base_priority;
         if self.primask {
             // PRIMASK boosts to priority 0 → only sub-priority-0 (i.e.
             // negative, like FAULTMASK or NMI/HardFault) may preempt.

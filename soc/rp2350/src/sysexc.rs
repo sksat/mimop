@@ -1,0 +1,887 @@
+//! System-exception arbiter and synchronous fault delivery for the RP2350
+//! Cortex-M33 (fault step F1).
+//!
+//! One exception type ([`Exception`]) covers both the system exceptions
+//! (NMI, HardFault, MemManage, BusFault, UsageFault, SVCall, DebugMonitor,
+//! PendSV, SysTick) and the external IRQs, so a single priority / mask rule
+//! decides whether anything can be taken:
+//!
+//! - priority: NMI = -2 and HardFault = -1 are fixed; the configurable
+//!   system handlers take their level from SHPR1-3 ([`Scs`]) and IRQs from
+//!   the NVIC IPR bytes. Lower value = higher priority.
+//! - the *base* priority is the minimum over the per-core active-exception
+//!   stack (kept in [`Scs`], the same source as ICSR.VECTACTIVE and
+//!   SHCSR.*ACT); PRIMASK boosts it to 0, BASEPRI to its level, FAULTMASK
+//!   to -1 ([`crate::nvic::IrqMask::boost`]). FAULTMASK therefore blocks
+//!   everything but NMI; PRIMASK/BASEPRI only block the configurable
+//!   priorities (>= 0).
+//! - an exception preempts iff its priority is strictly lower than the
+//!   boosted execution priority. Ties between pending candidates go to the
+//!   lower exception number.
+//!
+//! Synchronous faults ([`deliver_sync_fault`]) come from the executor's
+//! [`CpuError`] via [`classify`]: `UndefinedInstruction` → UsageFault
+//! UNDEFINSTR, `InvalidState` → UsageFault INVSTATE, `NoCoprocessor` →
+//! UsageFault NOCP, `SvcCall` → SVCall. Everything else (`Breakpoint`,
+//! `Unimplemented`, `DecodeError`, `RcpFault`, `BusError`) stays an
+//! emulator stop in F1 (`RcpFault` → NMI is F3, precise BusFault is F2).
+//! The UFSR cause bit is latched first; if UsageFault is disabled
+//! (SHCSR.USGFAULTENA = 0) or cannot preempt, the fault escalates to
+//! HardFault with HFSR.FORCED = 1 (the CFSR cause is kept); a fault that
+//! cannot even take HardFault (execution priority <= -1: already in
+//! HardFault / NMI, or FAULTMASK set) is a *lockup* — the system halts with
+//! a structured [`Lockup`] reason.
+//!
+//! Vector fetch failures latch HFSR.VECTTBL and fall back to HardFault;
+//! failing that (or failing to push the frame) also locks up in F1.
+
+use std::fmt;
+
+use essiun_core::bus::{BusAccessor, BusError};
+
+use crate::cpu::CpuState;
+use crate::cpu::exception::{push_exception_frame, vector_address};
+use crate::cpu::execute::CpuError;
+use crate::nvic::{IrqMask, Nvic, THREAD_EXECUTION_PRIORITY};
+use crate::scs::{Scs, cfsr, hfsr, shcsr};
+
+/// An ARMv8-M exception (system exception or external IRQ).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Exception {
+    Nmi,
+    HardFault,
+    MemManage,
+    BusFault,
+    UsageFault,
+    SvCall,
+    DebugMonitor,
+    PendSv,
+    SysTick,
+    /// External interrupt N (exception number N + 16).
+    Irq(u8),
+}
+
+impl Exception {
+    /// Architectural exception number (IPSR / ICSR.VECTACTIVE value).
+    pub const fn number(self) -> u16 {
+        match self {
+            Exception::Nmi => 2,
+            Exception::HardFault => 3,
+            Exception::MemManage => 4,
+            Exception::BusFault => 5,
+            Exception::UsageFault => 6,
+            Exception::SvCall => 11,
+            Exception::DebugMonitor => 12,
+            Exception::PendSv => 14,
+            Exception::SysTick => 15,
+            Exception::Irq(n) => 16 + n as u16,
+        }
+    }
+
+    /// Inverse of [`Self::number`]; `None` for reserved numbers (0, 1, 7-10,
+    /// 13) and numbers beyond IRQ 255.
+    pub const fn from_number(n: u16) -> Option<Self> {
+        Some(match n {
+            2 => Exception::Nmi,
+            3 => Exception::HardFault,
+            4 => Exception::MemManage,
+            5 => Exception::BusFault,
+            6 => Exception::UsageFault,
+            11 => Exception::SvCall,
+            12 => Exception::DebugMonitor,
+            14 => Exception::PendSv,
+            15 => Exception::SysTick,
+            16..=271 => Exception::Irq((n - 16) as u8),
+            _ => return None,
+        })
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Exception::Nmi => "NMI",
+            Exception::HardFault => "HardFault",
+            Exception::MemManage => "MemManage",
+            Exception::BusFault => "BusFault",
+            Exception::UsageFault => "UsageFault",
+            Exception::SvCall => "SVCall",
+            Exception::DebugMonitor => "DebugMonitor",
+            Exception::PendSv => "PendSV",
+            Exception::SysTick => "SysTick",
+            Exception::Irq(_) => "IRQ",
+        }
+    }
+}
+
+/// Priority of `exc`: -2 / -1 for NMI / HardFault, the SHPR level for the
+/// configurable system handlers, the NVIC IPR level for IRQs.
+pub fn exception_priority(exc: Exception, scs: &Scs, nvic: &Nvic) -> i16 {
+    match exc {
+        Exception::Nmi => -2,
+        Exception::HardFault => -1,
+        Exception::Irq(n) => nvic.irq_priority(n) as i16,
+        other => scs.system_handler_priority(other.number()) as i16,
+    }
+}
+
+/// Priority of the active exceptions (minimum over the active stack), or
+/// [`THREAD_EXECUTION_PRIORITY`] when none is active. No mask boost.
+pub fn base_priority(scs: &Scs, nvic: &Nvic) -> i16 {
+    scs.active_stack()
+        .iter()
+        .filter_map(|&n| Exception::from_number(n))
+        .map(|e| exception_priority(e, scs, nvic))
+        .min()
+        .unwrap_or(THREAD_EXECUTION_PRIORITY as i16)
+}
+
+fn mask_of(state: &CpuState) -> IrqMask {
+    IrqMask {
+        primask: state.primask,
+        basepri: state.basepri,
+        faultmask: state.faultmask,
+    }
+}
+
+/// Current execution priority: [`base_priority`] boosted by PRIMASK /
+/// BASEPRI / FAULTMASK. An exception can preempt iff its priority is
+/// strictly lower than this.
+pub fn execution_priority(state: &CpuState, scs: &Scs, nvic: &Nvic) -> i16 {
+    mask_of(state).boost(base_priority(scs, nvic))
+}
+
+/// Why a synchronous exception (or a lockup) happened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FaultCause {
+    /// UsageFault UNDEFINSTR (architecturally undefined encoding / UDF).
+    UndefInstr,
+    /// UsageFault INVSTATE (interworking to bit 0 = 0, or EPSR.T = 0).
+    InvState,
+    /// UsageFault NOCP (coprocessor / FPU access denied by CPACR).
+    NoCp,
+    /// SVC instruction (SVCall).
+    Svc,
+    /// Vector-table fetch for `exception` failed (HFSR.VECTTBL).
+    VectorRead {
+        exception: u16,
+        address: u32,
+        error: BusError,
+    },
+    /// Pushing the exception frame for `exception` failed. F1 has no
+    /// STKERR/MSTKERR delivery yet: this always locks up.
+    Stacking { exception: u16, error: BusError },
+}
+
+impl FaultCause {
+    /// CFSR bits latched when this cause is detected.
+    pub fn cfsr_bits(&self) -> u32 {
+        match self {
+            FaultCause::UndefInstr => cfsr::UNDEFINSTR,
+            FaultCause::InvState => cfsr::INVSTATE,
+            FaultCause::NoCp => cfsr::NOCP,
+            _ => 0,
+        }
+    }
+
+    /// The exception this cause is delivered to before any escalation.
+    pub fn primary_exception(&self) -> Exception {
+        match self {
+            FaultCause::UndefInstr | FaultCause::InvState | FaultCause::NoCp => {
+                Exception::UsageFault
+            }
+            FaultCause::Svc => Exception::SvCall,
+            FaultCause::VectorRead { .. } | FaultCause::Stacking { .. } => Exception::HardFault,
+        }
+    }
+}
+
+impl fmt::Display for FaultCause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            FaultCause::UndefInstr => write!(f, "UsageFault(UNDEFINSTR)"),
+            FaultCause::InvState => write!(f, "UsageFault(INVSTATE)"),
+            FaultCause::NoCp => write!(f, "UsageFault(NOCP)"),
+            FaultCause::Svc => write!(f, "SVCall"),
+            FaultCause::VectorRead {
+                exception,
+                address,
+                error,
+            } => write!(
+                f,
+                "vector fetch for exception {exception} at {address:#010x} failed ({error:?})"
+            ),
+            FaultCause::Stacking { exception, error } => {
+                write!(f, "stacking for exception {exception} failed ({error:?})")
+            }
+        }
+    }
+}
+
+/// Map an executor error to an architectural exception cause. `None` means
+/// the error is an emulator/debug stop (halt as before): `Breakpoint`,
+/// `Unimplemented` (incl. DCP ops the emulator does not model),
+/// `DecodeError` (decoder-internal), `RcpFault` (NMI in F3) and `BusError`
+/// (precise BusFault in F2).
+pub fn classify(err: &CpuError) -> Option<FaultCause> {
+    match err {
+        CpuError::UndefinedInstruction { .. } => Some(FaultCause::UndefInstr),
+        CpuError::InvalidState { .. } => Some(FaultCause::InvState),
+        CpuError::NoCoprocessor => Some(FaultCause::NoCp),
+        CpuError::SvcCall { .. } => Some(FaultCause::Svc),
+        CpuError::BusError(_)
+        | CpuError::DecodeError(_)
+        | CpuError::Unimplemented(_)
+        | CpuError::Breakpoint { .. }
+        | CpuError::RcpFault { .. } => None,
+    }
+}
+
+/// A core locked up: a fault occurred that could not be taken (execution
+/// priority already <= -1) or the exception entry itself failed. The
+/// emulator halts with this as the structured reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lockup {
+    pub core: u32,
+    /// ICSR.VECTACTIVE at the time of the lockup (0 = Thread mode).
+    pub active_exception: u16,
+    pub cause: FaultCause,
+    /// PC of the faulting context (the faulting instruction, or the next
+    /// instruction for SVC).
+    pub pc: u32,
+}
+
+impl fmt::Display for Lockup {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let context = match Exception::from_number(self.active_exception) {
+            None => "Thread mode".to_string(),
+            Some(e) => format!("{} (exception {})", e.name(), self.active_exception),
+        };
+        write!(
+            f,
+            "core{} lockup: {} at pc={:#010x} while in {}",
+            self.core, self.cause, self.pc, context
+        )
+    }
+}
+
+fn lockup(core: u32, state: &CpuState, scs: &Scs, cause: FaultCause) -> Lockup {
+    Lockup {
+        core,
+        active_exception: scs.vectactive(),
+        cause,
+        pc: state.pc,
+    }
+}
+
+/// SHCSR pended / enable bits of the configurable system exceptions that
+/// software can pend through SHCSR.
+fn shcsr_pend_bits(exc: Exception) -> Option<(u32, Option<u32>)> {
+    match exc {
+        Exception::MemManage => Some((shcsr::MEMFAULTPENDED, Some(shcsr::MEMFAULTENA))),
+        Exception::BusFault => Some((shcsr::BUSFAULTPENDED, Some(shcsr::BUSFAULTENA))),
+        Exception::UsageFault => Some((shcsr::USGFAULTPENDED, Some(shcsr::USGFAULTENA))),
+        Exception::SvCall => Some((shcsr::SVCALLPENDED, None)),
+        _ => None,
+    }
+}
+
+/// Take exception `exc` now (the caller has already decided it preempts):
+/// fetch its vector, push the frame, record it active and clear its pending
+/// state. Returns the exception actually entered — HardFault when the
+/// vector fetch failed (HFSR.VECTTBL) — or a [`Lockup`].
+pub fn take_exception<Ctx, B: BusAccessor<Ctx>>(
+    core: u32,
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    nvic: &mut Nvic,
+    scs: &mut Scs,
+    exc: Exception,
+) -> Result<Exception, Lockup> {
+    let exec = execution_priority(state, scs, nvic);
+    let mut target = exc;
+    let addr = vector_address(scs, target.number());
+    let vector = match bus.read32(ctx, addr) {
+        Ok(v) => v,
+        Err(error) => {
+            scs.latch_hfsr(hfsr::VECTTBL);
+            let cause = FaultCause::VectorRead {
+                exception: target.number(),
+                address: addr,
+                error,
+            };
+            if target == Exception::HardFault || exec <= -1 {
+                return Err(lockup(core, state, scs, cause));
+            }
+            target = Exception::HardFault;
+            let hf_addr = vector_address(scs, target.number());
+            match bus.read32(ctx, hf_addr) {
+                Ok(v) => v,
+                Err(error) => {
+                    let cause = FaultCause::VectorRead {
+                        exception: target.number(),
+                        address: hf_addr,
+                        error,
+                    };
+                    return Err(lockup(core, state, scs, cause));
+                }
+            }
+        }
+    };
+    if let Err(error) = push_exception_frame(state, bus, ctx, target.number(), vector) {
+        let cause = FaultCause::Stacking {
+            exception: target.number(),
+            error,
+        };
+        return Err(lockup(core, state, scs, cause));
+    }
+    scs.push_active(target.number());
+    match target {
+        Exception::Irq(n) => {
+            nvic.clear_pending(n);
+            nvic.set_active(n);
+        }
+        other => {
+            if let Some((pended, _)) = shcsr_pend_bits(other) {
+                scs.set_shcsr_bit(pended, false);
+            }
+        }
+    }
+    Ok(target)
+}
+
+/// Deliver a synchronous fault / SVC raised by the instruction at
+/// `state.pc` (for SVC, `state.pc` already points at the next instruction —
+/// see [`CpuError::SvcCall`]). Latches the CFSR cause, then takes the
+/// primary exception if it is enabled and can preempt, otherwise escalates
+/// to HardFault (HFSR.FORCED), otherwise locks up.
+pub fn deliver_sync_fault<Ctx, B: BusAccessor<Ctx>>(
+    core: u32,
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    nvic: &mut Nvic,
+    scs: &mut Scs,
+    cause: FaultCause,
+) -> Result<Exception, Lockup> {
+    let exec = execution_priority(state, scs, nvic);
+    scs.latch_cfsr(cause.cfsr_bits());
+    let primary = cause.primary_exception();
+    let enabled = match primary {
+        Exception::UsageFault => scs.shcsr_bit(shcsr::USGFAULTENA),
+        Exception::BusFault => scs.shcsr_bit(shcsr::BUSFAULTENA),
+        Exception::MemManage => scs.shcsr_bit(shcsr::MEMFAULTENA),
+        _ => true,
+    };
+    let target = if enabled && exception_priority(primary, scs, nvic) < exec {
+        primary
+    } else if exception_priority(Exception::HardFault, scs, nvic) < exec {
+        if primary != Exception::HardFault {
+            scs.latch_hfsr(hfsr::FORCED);
+        }
+        Exception::HardFault
+    } else {
+        return Err(lockup(core, state, scs, cause));
+    };
+    take_exception(core, state, bus, ctx, nvic, scs, target)
+}
+
+/// Highest-priority pending exception that can preempt now: NVIC IRQs
+/// (pending, enabled, not active) and the configurable system exceptions
+/// pended through SHCSR (MemManage / BusFault / UsageFault only while
+/// their SHCSR enable bit is set; SVCall always). Ties go to the lower
+/// exception number.
+pub fn highest_pending(state: &CpuState, scs: &Scs, nvic: &Nvic) -> Option<Exception> {
+    let mask = mask_of(state);
+    let base = base_priority(scs, nvic);
+    let exec = mask.boost(base);
+    let mut best: Option<(i16, u16, Exception)> = None;
+    let mut consider = |prio: i16, exc: Exception| {
+        let key = (prio, exc.number());
+        if prio < exec && best.is_none_or(|(p, n, _)| key < (p, n)) {
+            best = Some((prio, exc.number(), exc));
+        }
+    };
+    for exc in [
+        Exception::MemManage,
+        Exception::BusFault,
+        Exception::UsageFault,
+        Exception::SvCall,
+    ] {
+        let Some((pended, enable)) = shcsr_pend_bits(exc) else {
+            continue;
+        };
+        if scs.shcsr_bit(pended) && enable.is_none_or(|e| scs.shcsr_bit(e)) {
+            consider(exception_priority(exc, scs, nvic), exc);
+        }
+    }
+    if base >= 0
+        && let Some((irq, prio)) = nvic.highest_pending_irq(mask, base as u16)
+    {
+        consider(prio as i16, Exception::Irq(irq));
+    }
+    best.map(|(_, _, e)| e)
+}
+
+/// WFE / WFI wake test (mask-independent, ARMv8-M B3.10): any pending,
+/// enabled IRQ whose priority beats the *active-exception* priority wakes
+/// the core even when PRIMASK / BASEPRI / FAULTMASK block its dispatch.
+pub fn has_wake_event(scs: &Scs, nvic: &Nvic) -> bool {
+    let base = base_priority(scs, nvic);
+    base >= 0 && nvic.has_actionable_irq(base as u16)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cpu::exception::{EXC_RETURN_HANDLER_MSP, EXC_RETURN_THREAD_MSP};
+    use crate::cpu::state::{ExecMode, Registers};
+    use essiun_core::bus::MockBus;
+
+    const VTOR: u32 = 0x2000_0000;
+    const SP: u32 = 0x2004_0000;
+    const PC: u32 = 0x2000_1000;
+
+    fn handler(exc: u16) -> u32 {
+        0x2000_2000 + (exc as u32) * 0x10
+    }
+
+    /// Bus with a full vector table (every handler odd = Thumb), core in
+    /// Thread mode at PC, SP = SP.
+    fn setup() -> (CpuState, MockBus, Nvic, Scs) {
+        let mut bus = MockBus::new(0x2000_0000, 0x4_2000);
+        for n in 1..64u16 {
+            bus.load(VTOR + 4 * n as u32, &(handler(n) | 1).to_le_bytes());
+        }
+        let state = CpuState {
+            reg: Registers {
+                pc: PC,
+                sp_main: SP,
+                lr: 0x1234_5679,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut scs = Scs::new();
+        scs.write(0xD08, VTOR);
+        (state, bus, Nvic::new(), scs)
+    }
+
+    fn stacked(bus: &mut MockBus, sp: u32, word: u32) -> u32 {
+        bus.read32(&(), sp + 4 * word).unwrap()
+    }
+
+    #[test]
+    fn exception_numbers_round_trip() {
+        for e in [
+            Exception::Nmi,
+            Exception::HardFault,
+            Exception::MemManage,
+            Exception::BusFault,
+            Exception::UsageFault,
+            Exception::SvCall,
+            Exception::DebugMonitor,
+            Exception::PendSv,
+            Exception::SysTick,
+            Exception::Irq(0),
+            Exception::Irq(51),
+        ] {
+            assert_eq!(Exception::from_number(e.number()), Some(e));
+        }
+        for reserved in [0u16, 1, 7, 8, 9, 10, 13] {
+            assert_eq!(Exception::from_number(reserved), None);
+        }
+    }
+
+    #[test]
+    fn fixed_and_configurable_priorities() {
+        let (_, _, mut nvic, mut scs) = setup();
+        scs.write(0xD18, 0x0030_2010); // MemManage=1 BusFault=2 UsageFault=3
+        scs.write(0xD1C, 0x4000_0000); // SVCall=4
+        nvic.write_reg(0x400, 0x0000_0050); // IRQ0 = 5
+        assert_eq!(exception_priority(Exception::Nmi, &scs, &nvic), -2);
+        assert_eq!(exception_priority(Exception::HardFault, &scs, &nvic), -1);
+        assert_eq!(exception_priority(Exception::MemManage, &scs, &nvic), 1);
+        assert_eq!(exception_priority(Exception::BusFault, &scs, &nvic), 2);
+        assert_eq!(exception_priority(Exception::UsageFault, &scs, &nvic), 3);
+        assert_eq!(exception_priority(Exception::SvCall, &scs, &nvic), 4);
+        assert_eq!(exception_priority(Exception::Irq(0), &scs, &nvic), 5);
+    }
+
+    #[test]
+    fn execution_priority_tracks_active_stack_and_masks() {
+        let (mut state, _, nvic, mut scs) = setup();
+        scs.write(0xD1C, 0x8000_0000); // SVCall = 8
+        assert_eq!(
+            execution_priority(&state, &scs, &nvic),
+            THREAD_EXECUTION_PRIORITY as i16
+        );
+        scs.push_active(11);
+        assert_eq!(execution_priority(&state, &scs, &nvic), 8);
+        state.basepri = 0x40;
+        assert_eq!(execution_priority(&state, &scs, &nvic), 4);
+        state.primask = true;
+        assert_eq!(execution_priority(&state, &scs, &nvic), 0);
+        state.faultmask = true;
+        assert_eq!(execution_priority(&state, &scs, &nvic), -1);
+        scs.push_active(3);
+        state.faultmask = false;
+        state.primask = false;
+        state.basepri = 0;
+        assert_eq!(execution_priority(&state, &scs, &nvic), -1);
+    }
+
+    #[test]
+    fn classify_splits_architectural_faults_from_emulator_stops() {
+        assert_eq!(
+            classify(&CpuError::UndefinedInstruction { halfword: 0xDE00 }),
+            Some(FaultCause::UndefInstr)
+        );
+        assert_eq!(
+            classify(&CpuError::InvalidState { target: 0x100 }),
+            Some(FaultCause::InvState)
+        );
+        assert_eq!(classify(&CpuError::NoCoprocessor), Some(FaultCause::NoCp));
+        assert_eq!(
+            classify(&CpuError::SvcCall { imm8: 3 }),
+            Some(FaultCause::Svc)
+        );
+        assert_eq!(classify(&CpuError::Breakpoint { imm8: 0 }), None);
+        assert_eq!(
+            classify(&CpuError::BusError(BusError::Unmapped { address: 0 })),
+            None
+        );
+        assert_eq!(
+            classify(&CpuError::DecodeError(
+                crate::cpu::decode::DecodeError::Need32BitHalfword
+            )),
+            None
+        );
+        assert_eq!(
+            classify(&CpuError::Unimplemented(
+                crate::cpu::decode::DecodedInsn::Nop
+            )),
+            None
+        );
+    }
+
+    #[test]
+    fn enabled_usage_fault_is_taken_directly() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup();
+        scs.write(0xD24, shcsr::USGFAULTENA);
+        state.r[0] = 0xAAAA_0000;
+        let taken = deliver_sync_fault(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            FaultCause::UndefInstr,
+        )
+        .unwrap();
+        assert_eq!(taken, Exception::UsageFault);
+        assert_eq!(state.pc, handler(6));
+        assert!(state.epsr_t);
+        assert_eq!(state.mode, ExecMode::Handler);
+        assert_eq!(state.exception_number, 6);
+        assert_eq!(state.lr, EXC_RETURN_THREAD_MSP);
+        let sp = state.sp_main;
+        assert_eq!(sp, SP - 32);
+        assert_eq!(stacked(&mut bus, sp, 0), 0xAAAA_0000);
+        assert_eq!(stacked(&mut bus, sp, 5), 0x1234_5679);
+        assert_eq!(stacked(&mut bus, sp, 6), PC, "stacked PC = faulting insn");
+        assert_eq!(stacked(&mut bus, sp, 7) & (1 << 24), 1 << 24, "T bit");
+        assert_eq!(scs.cfsr(), cfsr::UNDEFINSTR);
+        assert_eq!(scs.hfsr(), 0);
+        assert_eq!(scs.vectactive(), 6);
+        assert!(scs.shcsr() & shcsr::USGFAULTACT != 0);
+    }
+
+    #[test]
+    fn disabled_usage_fault_escalates_to_hardfault_keeping_cfsr() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup();
+        let taken = deliver_sync_fault(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            FaultCause::NoCp,
+        )
+        .unwrap();
+        assert_eq!(taken, Exception::HardFault);
+        assert_eq!(state.pc, handler(3));
+        assert_eq!(state.exception_number, 3);
+        assert_eq!(scs.cfsr(), cfsr::NOCP);
+        assert_eq!(scs.hfsr(), hfsr::FORCED);
+        assert!(scs.shcsr() & shcsr::HARDFAULTACT != 0);
+        assert!(scs.shcsr() & shcsr::USGFAULTACT == 0);
+    }
+
+    #[test]
+    fn usage_fault_that_cannot_preempt_escalates() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup();
+        scs.write(0xD24, shcsr::USGFAULTENA);
+        scs.write(0xD18, 0x0080_0000); // UsageFault = 8
+        // Already in an IRQ handler at priority 4.
+        nvic.write_reg(0x400, 0x40);
+        scs.push_active(16);
+        nvic.set_active(0);
+        state.mode = ExecMode::Handler;
+        let taken = deliver_sync_fault(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            FaultCause::InvState,
+        )
+        .unwrap();
+        assert_eq!(taken, Exception::HardFault);
+        assert_eq!(state.lr, EXC_RETURN_HANDLER_MSP);
+        assert_eq!(scs.hfsr(), hfsr::FORCED);
+        assert_eq!(scs.cfsr(), cfsr::INVSTATE);
+        assert_eq!(scs.active_stack(), &[16, 3]);
+    }
+
+    #[test]
+    fn primask_escalates_usage_fault_to_hardfault() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup();
+        scs.write(0xD24, shcsr::USGFAULTENA);
+        state.primask = true;
+        let taken = deliver_sync_fault(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            FaultCause::UndefInstr,
+        )
+        .unwrap();
+        assert_eq!(taken, Exception::HardFault);
+        assert_eq!(scs.hfsr(), hfsr::FORCED);
+    }
+
+    #[test]
+    fn faultmask_turns_a_fault_into_lockup() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup();
+        scs.write(0xD24, shcsr::USGFAULTENA);
+        state.faultmask = true;
+        let before_sp = state.sp_main;
+        let err = deliver_sync_fault(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            FaultCause::UndefInstr,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            Lockup {
+                core: 0,
+                active_exception: 0,
+                cause: FaultCause::UndefInstr,
+                pc: PC,
+            }
+        );
+        assert_eq!(state.sp_main, before_sp, "nothing stacked");
+        assert_eq!(scs.cfsr(), cfsr::UNDEFINSTR, "cause still latched");
+    }
+
+    #[test]
+    fn fault_inside_hardfault_locks_up() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup();
+        scs.push_active(3);
+        state.mode = ExecMode::Handler;
+        let err = deliver_sync_fault(
+            1,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            FaultCause::InvState,
+        )
+        .unwrap_err();
+        assert_eq!(err.core, 1);
+        assert_eq!(err.active_exception, 3);
+        assert_eq!(err.cause, FaultCause::InvState);
+        assert!(err.to_string().contains("lockup"), "{err}");
+        assert!(err.to_string().contains("HardFault"), "{err}");
+    }
+
+    #[test]
+    fn svc_uses_shpr2_priority_and_escalates_when_insufficient() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup();
+        scs.write(0xD1C, 0x4000_0000); // SVCall = 4
+        let taken = deliver_sync_fault(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            FaultCause::Svc,
+        )
+        .unwrap();
+        assert_eq!(taken, Exception::SvCall);
+        assert_eq!(scs.cfsr(), 0);
+        // SVC again from within the SVCall handler (priority 4 == 4): cannot
+        // preempt itself → HardFault FORCED.
+        let taken = deliver_sync_fault(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            FaultCause::Svc,
+        )
+        .unwrap();
+        assert_eq!(taken, Exception::HardFault);
+        assert_eq!(scs.hfsr(), hfsr::FORCED);
+        assert_eq!(scs.active_stack(), &[11, 3]);
+    }
+
+    #[test]
+    fn even_vector_enters_with_t_clear() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup();
+        bus.load(VTOR + 4 * 3, &0x2000_3000u32.to_le_bytes());
+        deliver_sync_fault(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            FaultCause::UndefInstr,
+        )
+        .unwrap();
+        assert_eq!(state.pc, 0x2000_3000);
+        assert!(!state.epsr_t, "EPSR.T follows vector bit 0");
+    }
+
+    #[test]
+    fn vector_fetch_failure_falls_back_to_hardfault_with_vecttbl() {
+        let (mut state, _, mut nvic, mut scs) = setup();
+        scs.write(0xD24, shcsr::USGFAULTENA);
+        // A bus that ends right after the HardFault slot: the UsageFault
+        // slot (VTOR + 24) is unmapped, HardFault's (VTOR + 12) is not.
+        let vtor = 0x2004_1F80;
+        scs.write(0xD08, vtor);
+        let mut small = MockBus::new(0x2000_0000, (vtor + 16 - 0x2000_0000) as usize);
+        small.load(vtor + 12, &(handler(3) | 1).to_le_bytes());
+        state.sp_main = vtor - 0x100;
+        let taken = deliver_sync_fault(
+            0,
+            &mut state,
+            &mut small,
+            &(),
+            &mut nvic,
+            &mut scs,
+            FaultCause::UndefInstr,
+        )
+        .unwrap();
+        assert_eq!(taken, Exception::HardFault);
+        assert_eq!(scs.hfsr(), hfsr::VECTTBL);
+        assert_eq!(state.pc, handler(3));
+    }
+
+    #[test]
+    fn stacking_failure_locks_up_without_committing_cpu_state() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup();
+        state.sp_main = 0x1000_0000; // unmapped
+        let err = deliver_sync_fault(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            FaultCause::UndefInstr,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            err.cause,
+            FaultCause::Stacking { exception: 3, .. }
+        ));
+        assert_eq!(state.pc, PC);
+        assert_eq!(state.sp_main, 0x1000_0000);
+        assert_eq!(state.mode, ExecMode::Thread);
+        assert!(scs.active_stack().is_empty());
+    }
+
+    #[test]
+    fn pended_svcall_is_arbitrated_against_irqs() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup();
+        scs.write(0xD1C, 0x4000_0000); // SVCall = 4
+        nvic.write_reg(0x100, 1); // enable IRQ0
+        nvic.write_reg(0x400, 0x20); // IRQ0 = 2
+        nvic.set_pending(0);
+        scs.set_shcsr_bit(shcsr::SVCALLPENDED, true);
+        assert_eq!(
+            highest_pending(&state, &scs, &nvic),
+            Some(Exception::Irq(0))
+        );
+        let e = take_exception(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            Exception::Irq(0),
+        )
+        .unwrap();
+        assert_eq!(e, Exception::Irq(0));
+        // IRQ0 (2) active: SVCall (4) cannot preempt.
+        assert_eq!(highest_pending(&state, &scs, &nvic), None);
+        scs.pop_active();
+        nvic.clear_active(0);
+        assert_eq!(
+            highest_pending(&state, &scs, &nvic),
+            Some(Exception::SvCall)
+        );
+        take_exception(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            Exception::SvCall,
+        )
+        .unwrap();
+        assert!(!scs.shcsr_bit(shcsr::SVCALLPENDED), "entry clears PENDED");
+        // A pended UsageFault is only taken while enabled.
+        let (state, _, nvic, mut scs) = setup();
+        scs.set_shcsr_bit(shcsr::USGFAULTPENDED, true);
+        assert_eq!(highest_pending(&state, &scs, &nvic), None);
+        scs.set_shcsr_bit(shcsr::USGFAULTENA, true);
+        assert_eq!(
+            highest_pending(&state, &scs, &nvic),
+            Some(Exception::UsageFault)
+        );
+    }
+
+    #[test]
+    fn hardfault_active_blocks_every_irq_but_wfe_wake_ignores_masks_only() {
+        let (mut state, _, mut nvic, mut scs) = setup();
+        nvic.write_reg(0x100, 1);
+        nvic.set_pending(0);
+        assert!(has_wake_event(&scs, &nvic));
+        state.primask = true;
+        assert_eq!(highest_pending(&state, &scs, &nvic), None);
+        assert!(has_wake_event(&scs, &nvic), "PRIMASK does not block wake");
+        state.primask = false;
+        scs.push_active(3);
+        assert_eq!(highest_pending(&state, &scs, &nvic), None);
+        assert!(!has_wake_event(&scs, &nvic));
+    }
+}

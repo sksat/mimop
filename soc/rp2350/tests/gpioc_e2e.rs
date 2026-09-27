@@ -233,16 +233,29 @@ fn single_bit_writes_drive_the_led_pin() {
 }
 
 #[test]
-fn reserved_gpioc_opcode_halts_as_undefined() {
+fn reserved_gpioc_opcode_faults_as_undefined() {
     // mcr p0, #4, r1, c0, c0 — opc1 4 exists only as MCRR (bit put).
     let mut sys = boot_stream(&[0xEE80, 0x1010, 0xE7FE], &[]);
     arm_mut(&mut sys).reg.r[1] = 0xFFFF_FFFF;
-    assert!(!sys.step_one(), "reserved GPIOC opcode must halt");
-    let reason = sys.halt_reason().unwrap_or("");
-    assert!(
-        reason.contains("UndefinedInstruction"),
-        "halt reason should be UndefinedInstruction, got: {reason}"
+    // UNDEFINSTR UsageFault → (UsageFault disabled) HardFault. With no
+    // vector table installed (VTOR = 0, boot ROM reads as zeros) the
+    // HardFault handler address is 0 with bit 0 clear, so its first
+    // instruction raises INVSTATE inside HardFault → lockup.
+    assert!(sys.step_one(), "the UNDEFINSTR fault itself is delivered");
+    assert_eq!(sys.scs0.vectactive(), 3);
+    assert!(!sys.step_one(), "INVSTATE in HardFault locks up");
+    let lockup = sys.lockup().expect("structured lockup reason");
+    assert_eq!(lockup.active_exception, 3);
+    assert_eq!(lockup.cause, essiun_rp2350::sysexc::FaultCause::InvState);
+    let cfsr = sys.scs0.cfsr();
+    assert_eq!(
+        cfsr,
+        essiun_rp2350::scs::cfsr::UNDEFINSTR | essiun_rp2350::scs::cfsr::INVSTATE
     );
+    let reason = sys.halt_reason().unwrap_or("");
+    assert!(reason.contains("lockup"), "got: {reason}");
     assert_eq!(sys.sio.gpio.out(), 0, "no SIO side effect");
-    assert_eq!(arm(&sys).reg.pc, CODE_BASE);
+    // The stacked PC of the original fault is the MCR itself.
+    let sp = arm(&sys).reg.sp_main;
+    assert_eq!(sys.bus.sram().read32(sp + 24), Some(CODE_BASE));
 }

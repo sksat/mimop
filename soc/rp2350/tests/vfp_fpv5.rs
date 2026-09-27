@@ -13,7 +13,7 @@
 
 use essiun_rp2350::cpu::CpuState;
 use essiun_rp2350::cpu::decode::{DecodedInsn, FpRounding, InsnKind, decode};
-use essiun_rp2350::system::{CpuCore, Rp2350System};
+use essiun_rp2350::system::{CpuCore, FaultPolicy, Rp2350System};
 
 const CODE_BASE: u32 = 0x2000_0000;
 const STACK_TOP: u32 = 0x2008_0000;
@@ -1267,6 +1267,10 @@ fn new_fp_instructions_fault_with_fpu_disabled() {
     for &(insn, kind) in cases {
         assert_eq!(d(insn.0, insn.1).kind(), kind, "{insn:04X?}");
         let mut sys = boot(&[insn]);
+        // This test pins *non-retirement* of the faulting instruction, so
+        // stop before the NOCP UsageFault is delivered (delivery would
+        // stack a frame and move SP by design).
+        sys.set_fault_policy(FaultPolicy::HaltBeforeDelivery);
         let st = state_mut(&mut sys);
         st.reg.r[1] = DATA;
         for i in 0..32 {

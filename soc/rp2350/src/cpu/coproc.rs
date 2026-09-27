@@ -12,9 +12,9 @@
 //! 1. **CPACR check** ([`cp_enabled`]): the `CPn` field decides access —
 //!    `0b00` deny, `0b01` privileged only (Handler mode or
 //!    `CONTROL.nPRIV == 0`), `0b11` full, `0b10` reserved (treated as deny).
-//!    A denied access surfaces [`CpuError::NoCoprocessor`] — real silicon
-//!    takes a NOCP UsageFault, which the emulator does not model yet, so
-//!    the system layer halts (provisional, same as the VFP gate).
+//!    A denied access surfaces [`CpuError::NoCoprocessor`], which the
+//!    system layer delivers as a NOCP UsageFault (`crate::sysexc`, same as
+//!    the VFP gate); the instruction does not retire.
 //! 2. **Dispatch** ([`dispatch`]) by coprocessor number to a handler that
 //!    receives a [`CoprocRequest`] (register values already read) and
 //!    returns a [`CoprocResponse`]. Handlers get `&mut CpuState` (for
@@ -35,9 +35,9 @@
 //! ([`super::dcp`], Step 3), whose per-core instances live in
 //! `CpuState::dcp`. A coprocessor that rejects an encoding
 //! ([`CoprocFault::Undefined`]) surfaces [`CpuError::UndefinedInstruction`]
-//! carrying the first halfword — real silicon takes an UNDEFINSTR
-//! UsageFault, not modelled yet (halt). An RCP fault ([`CoprocFault::Rcp`])
-//! surfaces [`CpuError::RcpFault`] (halt). A listed instruction the
+//! carrying the first halfword, delivered as an UNDEFINSTR UsageFault by
+//! the system layer. An RCP fault ([`CoprocFault::Rcp`]) surfaces
+//! [`CpuError::RcpFault`] (halt; NMI delivery is fault step F3). A listed instruction the
 //! emulator does not model yet ([`CoprocFault::Unimplemented`], e.g. DCP
 //! dmul) surfaces [`CpuError::Unimplemented`] (halt). CP7 when no RCP is
 //! attached (bare CPU harness) is still served by the silent stub (writes

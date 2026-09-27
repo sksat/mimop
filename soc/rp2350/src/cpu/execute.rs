@@ -15,7 +15,10 @@ pub enum CpuError {
     UndefinedInstruction {
         halfword: u16,
     },
-    /// SVC instruction — will be handled by exception logic in a later step.
+    /// SVC instruction. Unlike every other variant this is returned *after*
+    /// the SVC retired: PC already points at the next instruction and
+    /// ITSTATE has advanced, so the system layer stacks the correct return
+    /// address when it takes the SVCall exception (`crate::sysexc`).
     SvcCall {
         imm8: u8,
     },
@@ -26,9 +29,8 @@ pub enum CpuError {
     /// A coprocessor/FPU instruction was attempted while `CPACR` did not
     /// grant the current privilege level access to the targeted
     /// coprocessor (CP10 for VFP, CPn for MCR/MRC/MCRR/MRRC/CDP —
-    /// see `cpu::coproc`). Real Cortex-M33 raises a `NOCP` UsageFault; the
-    /// emulator has no UsageFault path yet, so this halts the core
-    /// (provisional behaviour, FPU PoC step F1 / R-4 coproc Step 0).
+    /// see `cpu::coproc`). The system layer delivers it as a `NOCP`
+    /// UsageFault (`crate::sysexc`); the instruction does not retire.
     NoCoprocessor,
     /// The redundancy coprocessor (CP7) raised an RCP fault (see
     /// `cpu::rcp`). Silicon asserts NMI on both cores and stalls the
@@ -37,9 +39,16 @@ pub enum CpuError {
     RcpFault {
         kind: crate::cpu::rcp::RcpFaultKind,
     },
-    /// An interworking load (LDR.W PC / LDM / POP.W with PC) loaded a
-    /// target with bit 0 clear. Real Cortex-M33 clears EPSR.T and raises
-    /// an INVSTATE UsageFault; with no UsageFault path the emulator halts.
+    /// INVSTATE: an interworking branch (BX / BLX / POP {PC} / LDR PC /
+    /// LDM with PC) targeted an address with bit 0 clear, or an
+    /// instruction was about to execute with EPSR.T = 0 (`target` is then
+    /// the PC). Delivered as an INVSTATE UsageFault by the system layer.
+    ///
+    /// Stacked-PC convention (documented simplification): real silicon
+    /// completes the branch with EPSR.T = 0 and faults on the *target*;
+    /// the emulator instead faults on the branch/load instruction itself,
+    /// without retiring it (no register, writeback or LR update), so the
+    /// stacked PC is the re-executable branch address.
     InvalidState {
         target: u32,
     },
@@ -358,14 +367,24 @@ pub(super) fn apply_shift_c(
 /// next instruction; with no UsageFault path yet the emulator halts with
 /// [`CpuError::InvalidState`] instead of branching.
 pub(super) fn bx_write_pc(state: &mut CpuState, value: u32) -> Result<(), CpuError> {
-    if crate::cpu::exception::is_exc_return(value) {
-        state.pc = value;
-        return Ok(());
-    }
-    if value & 1 == 0 {
+    check_interworking_target(value)?;
+    state.pc = if crate::cpu::exception::is_exc_return(value) {
+        value
+    } else {
+        value & !1
+    };
+    Ok(())
+}
+
+/// Validate an interworking branch target *before* the instruction commits
+/// any state: EXC_RETURN values are accepted (the system layer unstacks),
+/// otherwise bit 0 must be 1 (Thumb). Instructions that write registers,
+/// base writeback or LR alongside the branch call this first so an
+/// INVSTATE fault leaves no partial architectural state.
+pub(super) fn check_interworking_target(value: u32) -> Result<(), CpuError> {
+    if !crate::cpu::exception::is_exc_return(value) && value & 1 == 0 {
         return Err(CpuError::InvalidState { target: value });
     }
-    state.pc = value & !1;
     Ok(())
 }
 
@@ -447,6 +466,13 @@ pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>>(
     ctx: &Ctx,
     ports: &mut CoprocPorts<'_>,
 ) -> Result<(), CpuError> {
+    // EPSR.T = 0 (exception entry to an even vector, or an exception return
+    // that unstacked T = 0): every instruction faults with INVSTATE before
+    // it is even fetched (ARMv8-M ARM ExecuteInstruction / B3.3).
+    if !state.epsr_t {
+        return Err(CpuError::InvalidState { target: state.pc });
+    }
+
     // Fetch first halfword
     let hw1 = bus.read16(ctx, state.pc).map_err(CpuError::BusError)?;
 
@@ -478,7 +504,20 @@ pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>>(
     };
 
     if should_execute {
-        let pc_advanced = execute_insn(state, bus, ctx, ports, &insn)?;
+        let pc_advanced = match execute_insn(state, bus, ctx, ports, &insn) {
+            Ok(advanced) => advanced,
+            Err(CpuError::SvcCall { imm8 }) => {
+                // SVC retires before the SVCall exception is taken: the
+                // stacked return address is the next instruction and an SVC
+                // inside an IT block advances ITSTATE.
+                state.pc = state.pc.wrapping_add(insn.width());
+                if was_in_it {
+                    it_advance(state);
+                }
+                return Err(CpuError::SvcCall { imm8 });
+            }
+            Err(e) => return Err(e),
+        };
         if pc_advanced {
             state.pc = state.pc.wrapping_add(insn.width());
         }
@@ -509,10 +548,10 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
 ) -> Result<bool, CpuError> {
     // CPACR enforcement (FPU PoC step F1): a VFP instruction may only run
     // when CPACR.CP10 grants access at the current privilege level (0b11,
-    // or 0b01 while privileged; CP11 is not consulted). On real
-    // M33 a disabled coprocessor raises a NOCP UsageFault; we have no
-    // UsageFault path yet, so we surface `NoCoprocessor` and let the system
-    // layer halt. The check is gated on `is_vfp_insn` so it never touches
+    // or 0b01 while privileged; CP11 is not consulted). A disabled
+    // coprocessor raises a NOCP UsageFault: we surface `NoCoprocessor`
+    // before touching any state and the system layer delivers it. The
+    // check is gated on `is_vfp_insn` so it never touches
     // the hot path of ordinary (non-coproc) instruction decode/execute.
     if is_vfp_insn(insn) {
         if !fpu_enabled(state, bus, ctx) {
@@ -999,22 +1038,39 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         }
 
         DecodedInsn::Pop { register_list, pc } => {
+            // Load every word first and validate the PC target (LoadWritePC
+            // = BXWritePC: bit 0 = 0 is INVSTATE) before committing any
+            // register or SP, so a faulting POP does not retire.
             let mut addr = state.sp();
-            for i in 0..8u8 {
+            let mut values = [0u32; 8];
+            for (i, slot) in values.iter_mut().enumerate() {
                 if register_list & (1 << i) != 0 {
-                    let value = bus.read32(ctx, addr)?;
-                    state.write_reg(i, value);
+                    *slot = bus.read32(ctx, addr)?;
                     addr = addr.wrapping_add(4);
                 }
             }
-            if pc {
+            let new_pc = if pc {
                 let value = bus.read32(ctx, addr)?;
-                state.pc = value & !1;
+                check_interworking_target(value)?;
                 addr = addr.wrapping_add(4);
+                Some(value)
+            } else {
+                None
+            };
+            for (i, &value) in values.iter().enumerate() {
+                if register_list & (1 << i) != 0 {
+                    state.write_reg(i as u8, value);
+                }
             }
             state.set_sp(addr);
-            // If PC was popped, the instruction set PC directly — don't advance.
-            Ok(!pc)
+            match new_pc {
+                // If PC was popped, the instruction set PC directly.
+                Some(value) => {
+                    bx_write_pc(state, value)?;
+                    Ok(false)
+                }
+                None => Ok(true),
+            }
         }
 
         // --- Branch ---
@@ -1077,24 +1133,23 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         }
 
         DecodedInsn::Bx { rm } => {
+            // BXWritePC: an EXC_RETURN value is kept intact so the system
+            // loop (`Rp2350System::step_one`) performs exception return;
+            // otherwise bit 0 = 0 is INVSTATE (no silent Thumb-bit clear).
             let addr = state.read_reg(rm);
-            // EXC_RETURN sentinel: leave the upper bits intact so the
-            // system loop (`Rp2350System::step_one`) recognises it and
-            // performs exception return. Only strip the Thumb bit for
-            // ordinary branch targets.
-            state.pc = if crate::cpu::exception::is_exc_return(addr) {
-                addr
-            } else {
-                addr & !1
-            };
+            bx_write_pc(state, addr)?;
             Ok(false)
         }
 
         DecodedInsn::Blx { rm } => {
-            // LR = address of next instruction (+2 for this 16-bit insn) | 1
-            let next = state.pc.wrapping_add(2) | 1;
+            // BLXWritePC: validate the target before LR is written, so an
+            // INVSTATE fault does not retire the BLX (LR unchanged).
             let addr = state.read_reg(rm);
-            state.lr = next;
+            if addr & 1 == 0 {
+                return Err(CpuError::InvalidState { target: addr });
+            }
+            // LR = address of next instruction (+2 for this 16-bit insn) | 1
+            state.lr = state.pc.wrapping_add(2) | 1;
             state.pc = addr & !1;
             Ok(false)
         }
@@ -1366,6 +1421,9 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             // LoadWritePC: an unaligned address is UNPREDICTABLE (ARM
             // ARM LDR pseudocode); fault like LDM/POP {PC}.
             let value = bus.read32(ctx, addr)?;
+            // Validate before the base writeback commits (no partial
+            // retire on INVSTATE).
+            check_interworking_target(value)?;
             if wback {
                 state.write_reg(rn, offset_addr);
             }

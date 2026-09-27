@@ -6,14 +6,21 @@
 //! CCR, SHPR1-3 (system handler priorities), SHCSR, and CPACR (the
 //! coprocessor / FPU access-control fields the executor enforces).
 //!
+//! Fault step F1 adds the fault status registers CFSR / HFSR (W1C on the
+//! architecturally defined bits), MMFAR / BFAR (plain R/W storage; nothing
+//! latches them yet — BusFault/MemManage land in F2), and reworks SHCSR:
+//! the enable and pended bits are software-writable storage, while the
+//! `*ACT` bits are a read-only reflection of the per-core active-exception
+//! stack, which now lives here (`active`) so ICSR.VECTACTIVE and
+//! SHCSR.*ACT share one source of truth.
+//!
 //! Anything else inside the 0xE000E000-0xE000EFFF window reads as 0 and
 //! accepts writes silently — the upstream silent-stub policy R-2 used
 //! is preserved for unimplemented registers.
 //!
 //! See DESIGN.md §6.1 / §10.9 for the MVP scope; PSP-driven Thread mode,
-//! BASEPRI, FAULTMASK, SHCSR-visible state, FPU stacking, NMI/HardFault
-//! entry, and TrustZone secure/non-secure shadow banks are explicit
-//! non-goals here and live behind `KNOWN LIMITATIONS`.
+//! NMI / PendSV / SysTick entry, and TrustZone secure/non-secure shadow
+//! banks are explicit non-goals here and live behind `KNOWN LIMITATIONS`.
 
 /// System Control Space register set (MVP).
 #[derive(Debug, Clone, Default)]
@@ -24,7 +31,21 @@ pub struct Scs {
     shpr1: u32,
     shpr2: u32,
     shpr3: u32,
+    /// SHCSR software-writable state: the enable (`*ENA`) and pended
+    /// (`*PENDED`) bits only ([`SHCSR_WRITABLE`]). The `*ACT` bits are
+    /// derived from [`Self::active`] on read.
     shcsr: u32,
+    /// Configurable Fault Status Register (MMFSR | BFSR << 8 | UFSR << 16).
+    /// Latched by fault delivery; W1C on the defined bits.
+    cfsr: u32,
+    /// HardFault Status Register (VECTTBL / FORCED / DEBUGEVT), W1C.
+    hfsr: u32,
+    /// MemManage / BusFault address registers: plain R/W storage in F1.
+    mmfar: u32,
+    bfar: u32,
+    /// Per-core nested active-exception stack (exception numbers, most
+    /// recent on top). Source of ICSR.VECTACTIVE and SHCSR.*ACT.
+    active: Vec<u16>,
     /// CPACR coprocessor access control. Only the fields of coprocessors
     /// that exist on RP2350 are retained — CP0 (GPIOC), CP4/CP5 (DCP),
     /// CP7 (RCP) and CP10/CP11 (FPU); every other bit is RAZ/WI, so an
@@ -51,6 +72,108 @@ const OFFSET_SHPR1: u32 = 0xD18;
 const OFFSET_SHPR2: u32 = 0xD1C;
 const OFFSET_SHPR3: u32 = 0xD20;
 const OFFSET_SHCSR: u32 = 0xD24;
+const OFFSET_CFSR: u32 = 0xD28;
+const OFFSET_HFSR: u32 = 0xD2C;
+const OFFSET_MMFAR: u32 = 0xD34;
+const OFFSET_BFAR: u32 = 0xD38;
+
+/// CFSR bit definitions (ARMv8-M ARM D1.2.7 CFSR: MMFSR [7:0], BFSR [15:8],
+/// UFSR [31:16]). F1 latches only the UFSR UNDEFINSTR / INVSTATE / NOCP
+/// bits; the rest are defined so they W1C correctly and so F2/F3 can set
+/// them.
+pub mod cfsr {
+    pub const IACCVIOL: u32 = 1 << 0;
+    pub const DACCVIOL: u32 = 1 << 1;
+    pub const MUNSTKERR: u32 = 1 << 3;
+    pub const MSTKERR: u32 = 1 << 4;
+    pub const MLSPERR: u32 = 1 << 5;
+    pub const MMARVALID: u32 = 1 << 7;
+    pub const IBUSERR: u32 = 1 << 8;
+    pub const PRECISERR: u32 = 1 << 9;
+    pub const IMPRECISERR: u32 = 1 << 10;
+    pub const UNSTKERR: u32 = 1 << 11;
+    pub const STKERR: u32 = 1 << 12;
+    pub const LSPERR: u32 = 1 << 13;
+    pub const BFARVALID: u32 = 1 << 15;
+    pub const UNDEFINSTR: u32 = 1 << 16;
+    pub const INVSTATE: u32 = 1 << 17;
+    pub const INVPC: u32 = 1 << 18;
+    pub const NOCP: u32 = 1 << 19;
+    pub const STKOF: u32 = 1 << 20;
+    pub const UNALIGNED: u32 = 1 << 24;
+    pub const DIVBYZERO: u32 = 1 << 25;
+    /// Every architecturally defined CFSR bit (the W1C set). Reserved bits
+    /// are RAZ/WI.
+    pub const DEFINED: u32 = IACCVIOL
+        | DACCVIOL
+        | MUNSTKERR
+        | MSTKERR
+        | MLSPERR
+        | MMARVALID
+        | IBUSERR
+        | PRECISERR
+        | IMPRECISERR
+        | UNSTKERR
+        | STKERR
+        | LSPERR
+        | BFARVALID
+        | UNDEFINSTR
+        | INVSTATE
+        | INVPC
+        | NOCP
+        | STKOF
+        | UNALIGNED
+        | DIVBYZERO;
+}
+
+/// HFSR bit definitions (ARMv8-M ARM HFSR). All W1C.
+pub mod hfsr {
+    pub const VECTTBL: u32 = 1 << 1;
+    pub const FORCED: u32 = 1 << 30;
+    pub const DEBUGEVT: u32 = 1 << 31;
+    pub const DEFINED: u32 = VECTTBL | FORCED | DEBUGEVT;
+}
+
+/// SHCSR bit definitions (ARMv8-M ARM SHCSR; no Security Extension is
+/// modelled, so the SecureFault / HARDFAULTPENDED bits are RAZ/WI).
+pub mod shcsr {
+    pub const MEMFAULTACT: u32 = 1 << 0;
+    pub const BUSFAULTACT: u32 = 1 << 1;
+    pub const HARDFAULTACT: u32 = 1 << 2;
+    pub const USGFAULTACT: u32 = 1 << 3;
+    pub const NMIACT: u32 = 1 << 5;
+    pub const SVCALLACT: u32 = 1 << 7;
+    pub const MONITORACT: u32 = 1 << 8;
+    pub const PENDSVACT: u32 = 1 << 10;
+    pub const SYSTICKACT: u32 = 1 << 11;
+    pub const USGFAULTPENDED: u32 = 1 << 12;
+    pub const MEMFAULTPENDED: u32 = 1 << 13;
+    pub const BUSFAULTPENDED: u32 = 1 << 14;
+    pub const SVCALLPENDED: u32 = 1 << 15;
+    pub const MEMFAULTENA: u32 = 1 << 16;
+    pub const BUSFAULTENA: u32 = 1 << 17;
+    pub const USGFAULTENA: u32 = 1 << 18;
+}
+
+/// SHCSR bits software can write: the enable and pended bits. The `*ACT`
+/// bits are a read-only reflection of the active-exception stack (a
+/// deliberate simplification: ARMv8-M lets software write them, with
+/// UNPREDICTABLE results when they disagree with the real active state).
+pub const SHCSR_WRITABLE: u32 = shcsr::USGFAULTPENDED
+    | shcsr::MEMFAULTPENDED
+    | shcsr::BUSFAULTPENDED
+    | shcsr::SVCALLPENDED
+    | shcsr::MEMFAULTENA
+    | shcsr::BUSFAULTENA
+    | shcsr::USGFAULTENA;
+
+/// SHPR implemented-bit masks: each priority byte keeps its upper nibble
+/// (4 priority bits on RP2350, same as NVIC IPR); reserved bytes (SHPR1
+/// SecureFault without Security Extension, SHPR2[23:0], SHPR3[15:8]) are
+/// RAZ/WI.
+const SHPR1_MASK: u32 = 0x00F0_F0F0;
+const SHPR2_MASK: u32 = 0xF000_0000;
+const SHPR3_MASK: u32 = 0xF0F0_00F0;
 const OFFSET_CPACR: u32 = 0xD88;
 
 // CPACR coprocessor access-control fields implemented on RP2350.
@@ -96,8 +219,104 @@ impl Scs {
         self.shpr3
     }
 
+    /// Full SHCSR read value: the stored enable / pended bits plus the
+    /// `*ACT` bits derived from the active-exception stack.
     pub fn shcsr(&self) -> u32 {
-        self.shcsr
+        let mut v = self.shcsr;
+        for &n in &self.active {
+            v |= match n {
+                2 => shcsr::NMIACT,
+                3 => shcsr::HARDFAULTACT,
+                4 => shcsr::MEMFAULTACT,
+                5 => shcsr::BUSFAULTACT,
+                6 => shcsr::USGFAULTACT,
+                11 => shcsr::SVCALLACT,
+                12 => shcsr::MONITORACT,
+                14 => shcsr::PENDSVACT,
+                15 => shcsr::SYSTICKACT,
+                _ => 0,
+            };
+        }
+        v
+    }
+
+    /// True when the given SHCSR enable/pended bit is set (software-owned
+    /// storage; see [`SHCSR_WRITABLE`]).
+    pub fn shcsr_bit(&self, bit: u32) -> bool {
+        self.shcsr & bit & SHCSR_WRITABLE != 0
+    }
+
+    /// Set or clear an SHCSR enable/pended bit (exception entry clears the
+    /// pended state of the exception it takes).
+    pub fn set_shcsr_bit(&mut self, bit: u32, value: bool) {
+        let bit = bit & SHCSR_WRITABLE;
+        if value {
+            self.shcsr |= bit;
+        } else {
+            self.shcsr &= !bit;
+        }
+    }
+
+    pub fn cfsr(&self) -> u32 {
+        self.cfsr
+    }
+
+    pub fn hfsr(&self) -> u32 {
+        self.hfsr
+    }
+
+    pub fn mmfar(&self) -> u32 {
+        self.mmfar
+    }
+
+    pub fn bfar(&self) -> u32 {
+        self.bfar
+    }
+
+    /// Latch CFSR fault-cause bits (sticky until software W1Cs them).
+    pub fn latch_cfsr(&mut self, bits: u32) {
+        self.cfsr |= bits & cfsr::DEFINED;
+    }
+
+    /// Latch HFSR bits (sticky until software W1Cs them).
+    pub fn latch_hfsr(&mut self, bits: u32) {
+        self.hfsr |= bits & hfsr::DEFINED;
+    }
+
+    /// Priority level (0..15, the implemented upper nibble) of the
+    /// configurable system exception `exception_number` (4..=15) from
+    /// SHPR1-3. Reserved slots and numbers outside 4..=15 read as 0.
+    pub fn system_handler_priority(&self, exception_number: u16) -> u8 {
+        if !(4..=15).contains(&exception_number) {
+            return 0;
+        }
+        let idx = (exception_number - 4) as u32;
+        let word = match idx / 4 {
+            0 => self.shpr1,
+            1 => self.shpr2,
+            _ => self.shpr3,
+        };
+        ((word >> ((idx % 4) * 8)) as u8) >> 4
+    }
+
+    // --- Active-exception stack (per core) ---
+
+    /// Exception numbers currently active, outermost first.
+    pub fn active_stack(&self) -> &[u16] {
+        &self.active
+    }
+
+    /// Top of the active stack (ICSR.VECTACTIVE); 0 in Thread mode.
+    pub fn vectactive(&self) -> u16 {
+        self.active.last().copied().unwrap_or(0)
+    }
+
+    pub fn push_active(&mut self, exception_number: u16) {
+        self.active.push(exception_number);
+    }
+
+    pub fn pop_active(&mut self) -> Option<u16> {
+        self.active.pop()
     }
 
     /// CPACR (retained CP0/4/5/7/10/11 access-control fields; others read 0).
@@ -117,13 +336,11 @@ impl Scs {
         self.pendst_set
     }
 
-    /// Read SCS register at `offset` (relative to 0xE000E000). The current
-    /// VECTACTIVE field is supplied by the caller (system layer) because
-    /// the SCS itself does not own the exception-active stack.
-    pub fn read(&self, offset: u32, vectactive: u16) -> u32 {
+    /// Read SCS register at `offset` (relative to 0xE000E000).
+    pub fn read(&self, offset: u32) -> u32 {
         match offset {
             OFFSET_ICSR => {
-                let mut v = (vectactive as u32) & 0x1FF;
+                let mut v = (self.vectactive() as u32) & 0x1FF;
                 if self.pendsv_set {
                     v |= ICSR_PENDSV_SET;
                 }
@@ -138,7 +355,11 @@ impl Scs {
             OFFSET_SHPR1 => self.shpr1,
             OFFSET_SHPR2 => self.shpr2,
             OFFSET_SHPR3 => self.shpr3,
-            OFFSET_SHCSR => self.shcsr,
+            OFFSET_SHCSR => self.shcsr(),
+            OFFSET_CFSR => self.cfsr,
+            OFFSET_HFSR => self.hfsr,
+            OFFSET_MMFAR => self.mmfar,
+            OFFSET_BFAR => self.bfar,
             // CPACR: implemented access-control fields are retained and read
             // back; all other bits read as 0 (FPU PoC step F0).
             OFFSET_CPACR => self.cpacr,
@@ -180,10 +401,16 @@ impl Scs {
                 }
             }
             OFFSET_CCR => self.ccr = value,
-            OFFSET_SHPR1 => self.shpr1 = value,
-            OFFSET_SHPR2 => self.shpr2 = value,
-            OFFSET_SHPR3 => self.shpr3 = value,
-            OFFSET_SHCSR => self.shcsr = value,
+            OFFSET_SHPR1 => self.shpr1 = value & SHPR1_MASK,
+            OFFSET_SHPR2 => self.shpr2 = value & SHPR2_MASK,
+            OFFSET_SHPR3 => self.shpr3 = value & SHPR3_MASK,
+            // Enable / pended bits only; *ACT bits are derived (WI here).
+            OFFSET_SHCSR => self.shcsr = value & SHCSR_WRITABLE,
+            // Fault status registers: write-one-to-clear.
+            OFFSET_CFSR => self.cfsr &= !(value & cfsr::DEFINED),
+            OFFSET_HFSR => self.hfsr &= !(value & hfsr::DEFINED),
+            OFFSET_MMFAR => self.mmfar = value,
+            OFFSET_BFAR => self.bfar = value,
             // CPACR: retain only the fields of coprocessors RP2350
             // implements (CP0/4/5/7/10/11) so firmware can enable them and
             // read the bits back. Unassigned fields are RAZ/WI.
@@ -214,16 +441,22 @@ mod tests {
     fn vtor_alignment_is_128_bytes() {
         let mut scs = Scs::new();
         scs.write(OFFSET_VTOR, 0x2000_0180);
-        assert_eq!(scs.read(OFFSET_VTOR, 0), 0x2000_0180);
+        assert_eq!(scs.read(OFFSET_VTOR), 0x2000_0180);
         // Unaligned bits masked off (128-byte alignment, low 7 bits).
         scs.write(OFFSET_VTOR, 0x2000_017F);
-        assert_eq!(scs.read(OFFSET_VTOR, 0), 0x2000_0100);
+        assert_eq!(scs.read(OFFSET_VTOR), 0x2000_0100);
     }
 
     #[test]
-    fn icsr_reports_vectactive_via_caller() {
-        let scs = Scs::new();
-        assert_eq!(scs.read(OFFSET_ICSR, 16) & 0x1FF, 16);
+    fn icsr_reports_vectactive_from_active_stack() {
+        let mut scs = Scs::new();
+        assert_eq!(scs.read(OFFSET_ICSR) & 0x1FF, 0);
+        scs.push_active(16);
+        assert_eq!(scs.read(OFFSET_ICSR) & 0x1FF, 16);
+        scs.push_active(3);
+        assert_eq!(scs.read(OFFSET_ICSR) & 0x1FF, 3);
+        scs.pop_active();
+        assert_eq!(scs.read(OFFSET_ICSR) & 0x1FF, 16);
     }
 
     #[test]
@@ -231,7 +464,7 @@ mod tests {
         let mut scs = Scs::new();
         scs.write(OFFSET_ICSR, ICSR_PENDSV_SET);
         assert!(scs.pendsv_set());
-        assert!(scs.read(OFFSET_ICSR, 0) & ICSR_PENDSV_SET != 0);
+        assert!(scs.read(OFFSET_ICSR) & ICSR_PENDSV_SET != 0);
         scs.write(OFFSET_ICSR, ICSR_PENDSV_CLR);
         assert!(!scs.pendsv_set());
     }
@@ -255,7 +488,7 @@ mod tests {
         scs.write(OFFSET_AIRCR, AIRCR_VECTKEY_WRITE | (0x5 << 8));
         assert_eq!(scs.aircr_prigroup(), 5);
         // Read-back exposes VECTKEY read pattern + PRIGROUP.
-        let v = scs.read(OFFSET_AIRCR, 0);
+        let v = scs.read(OFFSET_AIRCR);
         assert_eq!(v & AIRCR_VECTKEY_MASK, AIRCR_VECTKEY_READ);
         assert_eq!((v >> 8) & 0x7, 0x5);
     }
@@ -270,31 +503,145 @@ mod tests {
     #[test]
     fn shpr_round_trip() {
         let mut scs = Scs::new();
-        scs.write(OFFSET_SHPR1, 0x0102_0304);
-        scs.write(OFFSET_SHPR2, 0xAABB_CCDD);
-        scs.write(OFFSET_SHPR3, 0xDEAD_BEEF);
-        assert_eq!(scs.read(OFFSET_SHPR1, 0), 0x0102_0304);
-        assert_eq!(scs.read(OFFSET_SHPR2, 0), 0xAABB_CCDD);
-        assert_eq!(scs.read(OFFSET_SHPR3, 0), 0xDEAD_BEEF);
+        scs.write(OFFSET_SHPR1, 0x0010_2030);
+        scs.write(OFFSET_SHPR2, 0xA000_0000);
+        scs.write(OFFSET_SHPR3, 0xD0E0_00B0);
+        assert_eq!(scs.read(OFFSET_SHPR1), 0x0010_2030);
+        assert_eq!(scs.read(OFFSET_SHPR2), 0xA000_0000);
+        assert_eq!(scs.read(OFFSET_SHPR3), 0xD0E0_00B0);
+    }
+
+    #[test]
+    fn shpr_low_nibbles_and_reserved_bytes_are_raz_wi() {
+        let mut scs = Scs::new();
+        scs.write(OFFSET_SHPR1, 0xFFFF_FFFF);
+        scs.write(OFFSET_SHPR2, 0xFFFF_FFFF);
+        scs.write(OFFSET_SHPR3, 0xFFFF_FFFF);
+        // SHPR1: MemManage/BusFault/UsageFault upper nibbles; SecureFault
+        // byte RAZ (no Security Extension modelled).
+        assert_eq!(scs.read(OFFSET_SHPR1), 0x00F0_F0F0);
+        // SHPR2: only SVCall [31:24].
+        assert_eq!(scs.read(OFFSET_SHPR2), 0xF000_0000);
+        // SHPR3: DebugMonitor [7:0], PendSV [23:16], SysTick [31:24].
+        assert_eq!(scs.read(OFFSET_SHPR3), 0xF0F0_00F0);
+    }
+
+    #[test]
+    fn system_handler_priority_maps_exception_numbers_to_shpr_bytes() {
+        let mut scs = Scs::new();
+        scs.write(OFFSET_SHPR1, 0x0030_2010); // MemManage=1 BusFault=2 UsageFault=3
+        scs.write(OFFSET_SHPR2, 0x4000_0000); // SVCall=4
+        scs.write(OFFSET_SHPR3, 0x7060_0050); // DebugMon=5 PendSV=6 SysTick=7
+        assert_eq!(scs.system_handler_priority(4), 1);
+        assert_eq!(scs.system_handler_priority(5), 2);
+        assert_eq!(scs.system_handler_priority(6), 3);
+        assert_eq!(scs.system_handler_priority(11), 4);
+        assert_eq!(scs.system_handler_priority(12), 5);
+        assert_eq!(scs.system_handler_priority(14), 6);
+        assert_eq!(scs.system_handler_priority(15), 7);
+        // Fixed-priority / out-of-range numbers are not SHPR-backed.
+        assert_eq!(scs.system_handler_priority(3), 0);
+        assert_eq!(scs.system_handler_priority(16), 0);
+    }
+
+    #[test]
+    fn cfsr_latches_and_clears_w1c() {
+        let mut scs = Scs::new();
+        scs.latch_cfsr(cfsr::UNDEFINSTR | cfsr::NOCP);
+        assert_eq!(scs.read(OFFSET_CFSR), cfsr::UNDEFINSTR | cfsr::NOCP);
+        // Writing 0 changes nothing; ordinary writes cannot set bits.
+        scs.write(OFFSET_CFSR, 0);
+        assert_eq!(scs.cfsr(), cfsr::UNDEFINSTR | cfsr::NOCP);
+        // W1C clears exactly the written bits.
+        scs.write(OFFSET_CFSR, cfsr::NOCP | cfsr::INVSTATE);
+        assert_eq!(scs.cfsr(), cfsr::UNDEFINSTR);
+        scs.write(OFFSET_CFSR, 0xFFFF_FFFF);
+        assert_eq!(scs.cfsr(), 0);
+        // Reserved bits never latch.
+        scs.latch_cfsr((1 << 2) | (1 << 21));
+        assert_eq!(scs.cfsr(), 0);
+    }
+
+    #[test]
+    fn hfsr_latches_and_clears_w1c() {
+        let mut scs = Scs::new();
+        scs.latch_hfsr(hfsr::FORCED | hfsr::VECTTBL);
+        assert_eq!(scs.read(OFFSET_HFSR), hfsr::FORCED | hfsr::VECTTBL);
+        scs.write(OFFSET_HFSR, hfsr::VECTTBL);
+        assert_eq!(scs.hfsr(), hfsr::FORCED);
+        scs.write(OFFSET_HFSR, 0);
+        assert_eq!(scs.hfsr(), hfsr::FORCED);
+        scs.write(OFFSET_HFSR, hfsr::FORCED);
+        assert_eq!(scs.hfsr(), 0);
+    }
+
+    #[test]
+    fn mmfar_bfar_are_plain_rw() {
+        let mut scs = Scs::new();
+        scs.write(OFFSET_MMFAR, 0x1234_5678);
+        scs.write(OFFSET_BFAR, 0x8765_4321);
+        assert_eq!(scs.read(OFFSET_MMFAR), 0x1234_5678);
+        assert_eq!(scs.read(OFFSET_BFAR), 0x8765_4321);
+    }
+
+    #[test]
+    fn shcsr_enable_and_pended_bits_are_writable_act_bits_are_not() {
+        let mut scs = Scs::new();
+        scs.write(OFFSET_SHCSR, 0xFFFF_FFFF);
+        assert_eq!(scs.read(OFFSET_SHCSR), SHCSR_WRITABLE);
+        assert!(scs.shcsr_bit(shcsr::USGFAULTENA));
+        assert!(scs.shcsr_bit(shcsr::SVCALLPENDED));
+        scs.write(OFFSET_SHCSR, shcsr::USGFAULTENA);
+        assert_eq!(scs.read(OFFSET_SHCSR), shcsr::USGFAULTENA);
+        scs.set_shcsr_bit(shcsr::SVCALLPENDED, true);
+        assert!(scs.shcsr_bit(shcsr::SVCALLPENDED));
+        scs.set_shcsr_bit(shcsr::SVCALLPENDED, false);
+        assert!(!scs.shcsr_bit(shcsr::SVCALLPENDED));
+    }
+
+    #[test]
+    fn shcsr_act_bits_reflect_the_active_stack() {
+        let mut scs = Scs::new();
+        scs.write(OFFSET_SHCSR, shcsr::USGFAULTENA);
+        scs.push_active(16); // an IRQ: no SHCSR bit
+        assert_eq!(scs.read(OFFSET_SHCSR), shcsr::USGFAULTENA);
+        scs.push_active(11);
+        scs.push_active(6);
+        scs.push_active(3);
+        assert_eq!(
+            scs.read(OFFSET_SHCSR),
+            shcsr::USGFAULTENA | shcsr::SVCALLACT | shcsr::USGFAULTACT | shcsr::HARDFAULTACT
+        );
+        // Software writes to ACT bits are ignored (derived state).
+        scs.write(OFFSET_SHCSR, shcsr::USGFAULTENA);
+        assert!(scs.read(OFFSET_SHCSR) & shcsr::HARDFAULTACT != 0);
+        scs.pop_active();
+        scs.pop_active();
+        assert_eq!(
+            scs.read(OFFSET_SHCSR),
+            shcsr::USGFAULTENA | shcsr::SVCALLACT
+        );
+        // ICSR.VECTACTIVE agrees with the same stack.
+        assert_eq!(scs.read(OFFSET_ICSR) & 0x1FF, 11);
     }
 
     #[test]
     fn cpacr_cp10_cp11_round_trip() {
         let mut scs = Scs::new();
         // Reset value: FPU disabled.
-        assert_eq!(scs.read(OFFSET_CPACR, 0), 0);
+        assert_eq!(scs.read(OFFSET_CPACR), 0);
         assert_eq!(scs.cpacr(), 0);
         // FPU enable pattern (CP10/CP11 full access = bits [23:20]).
         assert!(scs.write(OFFSET_CPACR, 0x00F0_0000));
-        assert_eq!(scs.read(OFFSET_CPACR, 0), 0x00F0_0000);
+        assert_eq!(scs.read(OFFSET_CPACR), 0x00F0_0000);
         assert_eq!(scs.cpacr(), 0x00F0_0000);
         // Writing 0 disables again.
         assert!(scs.write(OFFSET_CPACR, 0));
-        assert_eq!(scs.read(OFFSET_CPACR, 0), 0);
+        assert_eq!(scs.read(OFFSET_CPACR), 0);
         // Fields of unassigned coprocessors are RAZ/WI; CP0/4/5/7 and
         // CP10/CP11 are retained.
         assert!(scs.write(OFFSET_CPACR, 0xFFFF_FFFF));
-        assert_eq!(scs.read(OFFSET_CPACR, 0), 0x00F0_CF03);
+        assert_eq!(scs.read(OFFSET_CPACR), 0x00F0_CF03);
     }
 
     #[test]
@@ -319,6 +666,6 @@ mod tests {
         let mut scs = Scs::new();
         // SYST_CSR @ 0x010 — not modelled by MVP.
         assert!(scs.write(0x010, 0x7));
-        assert_eq!(scs.read(0x010, 0), 0);
+        assert_eq!(scs.read(0x010), 0);
     }
 }

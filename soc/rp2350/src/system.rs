@@ -34,6 +34,7 @@ use crate::multicore::{BootAction, Core1BootProtocol};
 use crate::nvic::Nvic;
 use crate::scs::Scs;
 use crate::sio::{SIO_IRQ_FIFO, Sio, SioWriteEffect};
+use crate::sysexc::Lockup;
 use crate::timer::{TIMER_SIZE, TIMER0_BASE, TIMER1_BASE, Timer};
 use crate::uart::{UART0_BASE, UART1_BASE, Uart};
 
@@ -215,10 +216,13 @@ pub struct Rp2350System {
     /// Per-core SCS (SCB / SysTick / debug stubs).
     pub scs0: Scs,
     pub scs1: Scs,
-    /// Per-core nested-exception stack: most-recent IRQ on top. Used to
-    /// clear the right `IABR` bit on exception return.
-    active_exceptions0: Vec<u16>,
-    active_exceptions1: Vec<u16>,
+    /// What to do with an architectural fault (UsageFault / SVCall / ...)
+    /// raised by the executor. Default [`FaultPolicy::Deliver`].
+    fault_policy: FaultPolicy,
+    /// Structured lockup reason when a core locked up (fault that could
+    /// not be taken, or a failed exception entry). Set together with
+    /// `halted` / `halt_reason`.
+    lockup: Option<Lockup>,
     /// True once core1 has been launched via the SDK multicore boot
     /// protocol; until then core1 is dormant and is skipped in step_one.
     core1_running: bool,
@@ -257,10 +261,20 @@ pub struct Rp2350System {
     pub profile: ProfileCounters,
 }
 
-/// Top of the active exception stack, used to populate ICSR.VECTACTIVE.
-/// Returns 0 (Thread mode) when no exception is active.
-fn active_top(stack: &[u16]) -> u16 {
-    stack.last().copied().unwrap_or(0)
+/// How [`Rp2350System`] handles an architectural fault raised by an
+/// instruction (UsageFault UNDEFINSTR / INVSTATE / NOCP, SVCall — see
+/// [`crate::sysexc::classify`]). Emulator stops (BKPT, unimplemented
+/// instructions, bus errors in F1, RCP faults) always halt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FaultPolicy {
+    /// Deliver the exception architecturally (vector through VTOR,
+    /// escalate to HardFault, lock up when nothing can be taken).
+    #[default]
+    Deliver,
+    /// Halt *before* delivering, with the classic
+    /// `"core{n} cpu error: {err:?}"` reason — for CPU-level diagnostics
+    /// and tests that want to observe the raw executor error.
+    HaltBeforeDelivery,
 }
 
 impl Rp2350System {
@@ -296,8 +310,8 @@ impl Rp2350System {
             nvic1: Nvic::new(),
             scs0: Scs::new(),
             scs1: Scs::new(),
-            active_exceptions0: Vec::new(),
-            active_exceptions1: Vec::new(),
+            fault_policy: FaultPolicy::default(),
+            lockup: None,
             core1_running: false,
             event_register: [false; 2],
             wfe_sleeping: [false; 2],
@@ -362,6 +376,20 @@ impl Rp2350System {
         self.halt_reason.as_deref()
     }
 
+    /// Structured lockup reason, if the system halted because a core
+    /// locked up (see [`crate::sysexc::Lockup`]).
+    pub fn lockup(&self) -> Option<&Lockup> {
+        self.lockup.as_ref()
+    }
+
+    pub fn fault_policy(&self) -> FaultPolicy {
+        self.fault_policy
+    }
+
+    pub fn set_fault_policy(&mut self, policy: FaultPolicy) {
+        self.fault_policy = policy;
+    }
+
     /// Load an ELF and perform the Cortex-M reset sequence on core0.
     pub fn load_elf(&mut self, elf_data: &[u8]) -> Result<ElfLoadResult, ElfError> {
         let result = essiun_rp_common::elf::load_elf(&mut self.bus, elf_data)?;
@@ -393,7 +421,6 @@ impl Rp2350System {
         self.nvic1 = Nvic::new();
         self.scs1 = Scs::default();
         self.scs1.write(0xD08, vtor); // VTOR ← supplied vector table
-        self.active_exceptions1.clear();
         self.event_register[1] = false;
         self.wfe_sleeping[1] = false;
         self.core1_running = true;
@@ -630,7 +657,6 @@ impl Rp2350System {
             state,
             nvic,
             scs,
-            active_exceptions,
             sio,
             bus,
             io_bank0,
@@ -659,24 +685,15 @@ impl Rp2350System {
                 ));
                 return false;
             };
-            let (nvic, scs, active_exceptions) = if core_id == 0 {
-                (
-                    &mut self.nvic0,
-                    &mut self.scs0,
-                    &mut self.active_exceptions0,
-                )
+            let (nvic, scs) = if core_id == 0 {
+                (&mut self.nvic0, &mut self.scs0)
             } else {
-                (
-                    &mut self.nvic1,
-                    &mut self.scs1,
-                    &mut self.active_exceptions1,
-                )
+                (&mut self.nvic1, &mut self.scs1)
             };
             (
                 state,
                 nvic,
                 scs,
-                active_exceptions,
                 &mut self.sio,
                 &mut self.bus,
                 &mut self.io_bank0,
@@ -712,7 +729,6 @@ impl Rp2350System {
                 hstx,
                 nvic,
                 scs,
-                vectactive: active_top(active_exceptions),
                 tick: self.current_tick,
                 core_id,
                 gpio_dirty: &mut gpio_dirty,
@@ -737,9 +753,19 @@ impl Rp2350System {
                 self.profile.inc_cpu_steps();
             }
             Err(e) => {
-                self.halted = true;
-                self.halt_reason = Some(format!("core{core_id} cpu error: {e:?}"));
-                return false;
+                let cause = match self.fault_policy {
+                    FaultPolicy::Deliver => crate::sysexc::classify(&e),
+                    FaultPolicy::HaltBeforeDelivery => None,
+                };
+                let Some(cause) = cause else {
+                    self.halted = true;
+                    self.halt_reason = Some(format!("core{core_id} cpu error: {e:?}"));
+                    return false;
+                };
+                // Architectural fault: the faulting instruction did not
+                // retire (SVC did — PC already points past it). Deliver
+                // through the common system-exception entry path.
+                return self.deliver_sync_fault(core_id, cause);
             }
         }
 
@@ -774,15 +800,10 @@ impl Rp2350System {
             // Bus is shared between cores — `core_id` only selects which
             // NVIC / active-exception stack to update on the return.
             let mut bus_for_return = SimpleBusOnly { bus: &mut self.bus };
-            let nvic = if core_id == 0 {
-                &mut self.nvic0
+            let (nvic, scs) = if core_id == 0 {
+                (&mut self.nvic0, &mut self.scs0)
             } else {
-                &mut self.nvic1
-            };
-            let active = if core_id == 0 {
-                &mut self.active_exceptions0
-            } else {
-                &mut self.active_exceptions1
+                (&mut self.nvic1, &mut self.scs1)
             };
             // Re-borrow `state` against the new core handle (the previous
             // borrow scope ended when we exited the per-core borrow block).
@@ -802,7 +823,7 @@ impl Rp2350System {
                 exc_return,
             ) {
                 Ok(true) => {
-                    if let Some(exception_number) = active.pop()
+                    if let Some(exception_number) = scs.pop_active()
                         && exception_number >= 16
                     {
                         let irq = (exception_number - 16) as u8;
@@ -1160,34 +1181,27 @@ impl Rp2350System {
         let CpuCore::Arm(state) = core else {
             return;
         };
-        let (nvic, scs, active) = if core_id == 0 {
-            (&mut self.nvic0, &self.scs0, &mut self.active_exceptions0)
+        let (nvic, scs) = if core_id == 0 {
+            (&mut self.nvic0, &mut self.scs0)
         } else {
-            (&mut self.nvic1, &self.scs1, &mut self.active_exceptions1)
-        };
-        let current_priority = nvic.execution_priority();
-        let mask = crate::nvic::IrqMask {
-            primask: state.primask,
-            basepri: state.basepri,
-            faultmask: state.faultmask,
+            (&mut self.nvic1, &mut self.scs1)
         };
         // WFE wake (mask-independent): any pending+enabled IRQ above the
-        // current execution priority is a wake event, regardless of
+        // active-exception priority is a wake event, regardless of
         // PRIMASK/BASEPRI/FAULTMASK.
-        if self.wfe_sleeping[core_id as usize] && nvic.has_actionable_irq(current_priority) {
+        if self.wfe_sleeping[core_id as usize] && crate::sysexc::has_wake_event(scs, nvic) {
             self.wfe_sleeping[core_id as usize] = false;
         }
-        // Dispatch arbitration (mask-respecting): only take exception
-        // entry if no mask blocks the highest pending IRQ.
-        let Some((irq, _prio)) = nvic.highest_pending_irq(mask, current_priority) else {
+        // Dispatch arbitration (mask-respecting) over IRQs and the
+        // SHCSR-pended system exceptions (`crate::sysexc`).
+        let Some(exc) = crate::sysexc::highest_pending(state, scs, nvic) else {
             return;
         };
         let mut bus_for_entry = SimpleBusOnly { bus: &mut self.bus };
         let result =
-            crate::cpu::exception::exception_entry(state, &mut bus_for_entry, &(), nvic, scs, irq);
+            crate::sysexc::take_exception(core_id, state, &mut bus_for_entry, &(), nvic, scs, exc);
         match result {
-            Ok(()) => {
-                active.push(crate::cpu::exception::irq_to_exception_number(irq));
+            Ok(_) => {
                 // Taking the exception also wakes the core from WFE
                 // (architectural behaviour: pending IRQs above current
                 // priority are wake events independent of PRIMASK).
@@ -1195,13 +1209,47 @@ impl Rp2350System {
                 // Profile: one full exception-entry stack frame committed.
                 self.profile.inc_irq_entries();
             }
-            Err(e) => {
-                self.halted = true;
-                self.halt_reason = Some(format!(
-                    "core{core_id} exception_entry bus error: {e:?} IRQ={irq}"
-                ));
+            Err(lockup) => self.enter_lockup(lockup),
+        }
+    }
+
+    /// Deliver a synchronous fault raised by `core_id`'s last instruction.
+    /// Returns `false` (system halted) on lockup.
+    fn deliver_sync_fault(&mut self, core_id: u32, cause: crate::sysexc::FaultCause) -> bool {
+        let (core, nvic, scs) = if core_id == 0 {
+            (&mut self.core0, &mut self.nvic0, &mut self.scs0)
+        } else {
+            (&mut self.core1, &mut self.nvic1, &mut self.scs1)
+        };
+        let CpuCore::Arm(state) = core else {
+            unreachable!("faults are only raised by an ARM core");
+        };
+        let mut bus = SimpleBusOnly { bus: &mut self.bus };
+        match crate::sysexc::deliver_sync_fault(core_id, state, &mut bus, &(), nvic, scs, cause) {
+            Ok(_) => true,
+            Err(lockup) => {
+                self.enter_lockup(lockup);
+                false
             }
         }
+    }
+
+    /// Halt the system because a core locked up. The reason string carries
+    /// the lockup summary plus the core's CFSR/HFSR so the first fault in
+    /// an escalation chain stays visible.
+    fn enter_lockup(&mut self, lockup: Lockup) {
+        let scs = if lockup.core == 0 {
+            &self.scs0
+        } else {
+            &self.scs1
+        };
+        self.halted = true;
+        self.halt_reason = Some(format!(
+            "{lockup} (CFSR={:#010x} HFSR={:#010x})",
+            scs.cfsr(),
+            scs.hfsr()
+        ));
+        self.lockup = Some(lockup);
     }
 
     /// Run until the tick limit or halt.
@@ -1942,9 +1990,6 @@ struct SystemBus<'a> {
     hstx: &'a mut Hstx,
     nvic: &'a mut Nvic,
     scs: &'a mut Scs,
-    /// Active exception number (top of the per-core active stack) for
-    /// ICSR.VECTACTIVE reads. 0 in Thread mode.
-    vectactive: u16,
     tick: Tick,
     core_id: u32,
     gpio_dirty: &'a mut bool,
@@ -1978,7 +2023,7 @@ impl<'a> SystemBus<'a> {
                 // hosted by `Scs`.
                 self.nvic
                     .read_reg(offset)
-                    .unwrap_or_else(|| self.scs.read(offset, self.vectactive)),
+                    .unwrap_or_else(|| self.scs.read(offset)),
             ),
             MmioRegion::Ppb => Some(0), // Other PPB regions silent-stubbed
             MmioRegion::Uart { index, offset, .. } => {
@@ -2150,6 +2195,17 @@ impl<'a> SystemBus<'a> {
                 write_kind,
             } => {
                 self.hstx.write_fifo(4, value, write_kind);
+                true
+            }
+            // CFSR / HFSR sub-word store (e.g. `strh` to UFSR at 0xED2A):
+            // these are W1C, so place the value on its lane with zeros
+            // elsewhere. The generic RMW fallback would write back the
+            // other lanes' set bits and clear them by accident.
+            MmioRegion::Scs {
+                offset: 0xD28..=0xD2F,
+            } => {
+                self.scs
+                    .write(address & 0xFFC, value << ((address & 3) * 8));
                 true
             }
             // STAT sub-word store: place the value on its byte lane and
@@ -2357,7 +2413,6 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
-            vectactive: 0,
             tick: sys.current_tick,
             core_id: 0,
             gpio_dirty: &mut gpio_dirty,
@@ -2530,7 +2585,6 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
-            vectactive: 0,
             tick: Tick(0),
             core_id: 0,
             gpio_dirty: &mut dirty,
@@ -2573,7 +2627,6 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
-            vectactive: 0,
             tick: Tick(0),
             core_id: 0,
             gpio_dirty: &mut dirty,
@@ -2618,7 +2671,6 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
-            vectactive: 0,
             tick: Tick(0),
             core_id: 0,
             gpio_dirty: &mut dirty,
@@ -2679,7 +2731,6 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
-            vectactive: 0,
             tick: Tick(0),
             core_id: 0,
             gpio_dirty: &mut dirty,
@@ -2895,7 +2946,6 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
-            vectactive: 0,
             tick: sys.current_tick,
             core_id: 0,
             gpio_dirty: &mut gpio_dirty,
@@ -3988,8 +4038,8 @@ mod tests {
     fn icsr_vectactive_reflects_active_exception() {
         let mut sys = Rp2350System::new();
         // Push exception 17 (== IRQ1) onto the active stack manually.
-        sys.active_exceptions0.push(17);
-        let icsr = sys.scs0.read(0xD04, active_top(&sys.active_exceptions0));
+        sys.scs0.push_active(17);
+        let icsr = sys.scs0.read(0xD04);
         assert_eq!(icsr & 0x1FF, 17);
     }
 
@@ -4478,7 +4528,6 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
-            vectactive: 0,
             tick: Tick(0),
             core_id: 0,
             gpio_dirty: &mut dirty,
@@ -4526,7 +4575,6 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
-            vectactive: 0,
             tick: Tick(0),
             core_id: 0,
             gpio_dirty: &mut dirty,
@@ -4577,7 +4625,6 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
-            vectactive: 0,
             tick: Tick(0),
             core_id: 0,
             gpio_dirty: &mut dirty,
@@ -4626,7 +4673,6 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
-            vectactive: 0,
             tick: Tick(0),
             core_id: 0,
             gpio_dirty: &mut dirty,
@@ -4673,7 +4719,6 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
-            vectactive: 0,
             tick: Tick(0),
             core_id: 0,
             gpio_dirty: &mut dirty,
@@ -5884,7 +5929,6 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
-            vectactive: 0,
             tick: sys.current_tick,
             core_id: 0,
             gpio_dirty: &mut gpio_dirty,
@@ -6210,7 +6254,6 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
-            vectactive: 0,
             tick: sys.current_tick,
             core_id: 0,
             gpio_dirty: &mut gpio_dirty,

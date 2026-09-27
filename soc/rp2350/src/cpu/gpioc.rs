@@ -37,9 +37,9 @@
 //!
 //! Every other CP0 encoding — `MCR #4`, other opc1/CRm/CRn/opc2 values,
 //! `CDP`, and all `MCR2`/`MRC2`/`MCRR2`/`MRRC2` forms — is rejected by the
-//! coprocessor, which on silicon is an UNDEFINSTR UsageFault. The emulator
-//! has no UsageFault delivery yet, so it surfaces
-//! `CpuError::UndefinedInstruction` and halts (see `cpu::coproc`).
+//! coprocessor, which is an UNDEFINSTR UsageFault: the executor surfaces
+//! `CpuError::UndefinedInstruction` and the system layer delivers it (see
+//! `cpu::coproc`, `crate::sysexc`).
 //!
 //! Modelling choices for inputs the SDK leaves undefined (not verified on
 //! hardware):

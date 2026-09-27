@@ -164,13 +164,17 @@ fn canary_status_reads_true_false_patterns() {
 #[test]
 fn cp7_disabled_is_no_coprocessor_even_with_salt_invalid() {
     let mut sys = boot(&program(&[&MCR_COUNT_CHECK_0X42, &B_DOT]));
-    assert!(!sys.step_one());
-    assert!(
-        sys.halt_reason().unwrap().contains("NoCoprocessor"),
-        "{:?}",
-        sys.halt_reason()
+    // NOCP UsageFault (escalated to HardFault: UsageFault is disabled at
+    // reset) rather than an RCP fault: the access check comes first.
+    assert!(sys.step_one(), "{:?}", sys.halt_reason());
+    assert_eq!(sys.scs0.cfsr(), essiun_rp2350::scs::cfsr::NOCP);
+    assert_eq!(sys.scs0.vectactive(), 3, "HardFault taken");
+    let sp = core0(&mut sys).reg.sp_main;
+    assert_eq!(
+        sys.bus.sram().read32(sp + 24),
+        Some(CODE_BASE),
+        "stacked PC = the faulting MCR"
     );
-    assert_eq!(core0(&mut sys).reg.pc, CODE_BASE);
 }
 
 /// Run `init` (crt0), then `tail`; expect a halt on the first `tail`
