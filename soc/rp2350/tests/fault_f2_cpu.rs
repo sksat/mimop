@@ -1,0 +1,497 @@
+//! Fault step F2 — CPU-level guarantees behind precise BusFault / UNALIGNED
+//! / DIVBYZERO / STKOF.
+//!
+//! These tests drive `execute_one` on a `MockBus` wrapped by [`ScbBus`]
+//! (which answers the two SCB registers the executor reads over the bus:
+//! CCR for UNALIGN_TRP / DIV_0_TRP / STKOFHFNMIGN and CPACR for the FPU
+//! gate) and pin:
+//!
+//! * no partial commit: a multi-access instruction (STM / PUSH / STRD /
+//!   LDM / VPUSH / VSTM / split unaligned STR) whose *later* access faults
+//!   performs **no** bus access at all (every access is preflighted with
+//!   `BusAccessor::probe`), and leaves registers / base / SP untouched;
+//! * UNALIGNED: always-aligned instructions (LDRD / LDM / LDREX / VLDR)
+//!   report `BusError::Alignment` regardless of CCR.UNALIGN_TRP; plain
+//!   LDR / STRH split when UNALIGN_TRP = 0 and trap when it is 1;
+//! * DIVBYZERO: SDIV / UDIV by zero give 0 with DIV_0_TRP = 0 and fault
+//!   (without writing Rd) with DIV_0_TRP = 1;
+//! * STKOF: MSPLIM / PSPLIM via MRS / MSR; an SP write below the active
+//!   limit faults without retiring (SP unchanged, nothing stored); MSR MSP
+//!   is not limit-checked;
+//! * instruction-fetch bus errors are reported as `FetchError`.
+//!
+//! Encodings from `arm-none-eabi-as -mcpu=cortex-m33 -mthumb`.
+
+use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, MockBus};
+use essiun_rp2350::cpu::execute::{CpuError, execute_one};
+use essiun_rp2350::cpu::state::{CpuState, ExecMode, Registers};
+
+const BASE: u32 = 0x2000_0000;
+const SIZE: u32 = 0x4_2000;
+const END: u32 = BASE + SIZE;
+const SP: u32 = 0x2004_0000;
+const DATA: u32 = 0x2000_1000;
+
+const CCR: u32 = 0xE000_ED14;
+const CPACR: u32 = 0xE000_ED88;
+const UNALIGN_TRP: u32 = 1 << 3;
+const DIV_0_TRP: u32 = 1 << 4;
+const STKOFHFNMIGN: u32 = 1 << 10;
+
+/// `MockBus` plus the SCB registers the executor reads over the bus.
+struct ScbBus {
+    mem: MockBus,
+    ccr: u32,
+    cpacr: u32,
+}
+
+impl ScbBus {
+    fn scb(&self, address: u32) -> Option<u32> {
+        match address {
+            CCR => Some(self.ccr),
+            CPACR => Some(self.cpacr),
+            _ => None,
+        }
+    }
+}
+
+impl BusAccessor<()> for ScbBus {
+    fn read8(&mut self, ctx: &(), address: u32) -> Result<u8, BusError> {
+        self.mem.read8(ctx, address)
+    }
+    fn read16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
+        self.mem.read16(ctx, address)
+    }
+    fn read32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
+        match self.scb(address) {
+            Some(v) => Ok(v),
+            None => self.mem.read32(ctx, address),
+        }
+    }
+    fn write8(&mut self, ctx: &(), address: u32, value: u8) -> Result<(), BusError> {
+        self.mem.write8(ctx, address, value)
+    }
+    fn write16(&mut self, ctx: &(), address: u32, value: u16) -> Result<(), BusError> {
+        self.mem.write16(ctx, address, value)
+    }
+    fn write32(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
+        self.mem.write32(ctx, address, value)
+    }
+    fn probe(
+        &self,
+        ctx: &(),
+        address: u32,
+        width: AccessWidth,
+        kind: BusAccessKind,
+    ) -> Result<(), BusError> {
+        self.mem.probe(ctx, address, width, kind)
+    }
+}
+
+fn setup(halfwords: &[u16]) -> (CpuState, ScbBus) {
+    let mut mem = MockBus::new(BASE, SIZE as usize);
+    for (i, hw) in halfwords.iter().enumerate() {
+        mem.load(BASE + 2 * i as u32, &hw.to_le_bytes());
+    }
+    let state = CpuState {
+        reg: Registers {
+            pc: BASE,
+            sp_main: SP,
+            lr: 0x1111_1111,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let bus = ScbBus {
+        mem,
+        ccr: 0x0000_0201,
+        cpacr: 0x00F0_0000,
+    };
+    (state, bus)
+}
+
+/// Data accesses (anything but the instruction fetch at `BASE..BASE+0x100`)
+/// the last `execute_one` performed.
+fn data_accesses(bus: &ScbBus) -> Vec<(BusAccessKind, u32)> {
+    bus.mem
+        .access_log()
+        .iter()
+        .filter(|a| !(BASE..BASE + 0x100).contains(&a.address))
+        .map(|a| (a.kind, a.address))
+        .collect()
+}
+
+/// Execute one instruction expecting `err`; assert that it did not retire
+/// (registers identical) and made no data access at all.
+fn expect_fault_no_side_effects(state: &mut CpuState, bus: &mut ScbBus, err: CpuError) {
+    let before = state.reg.clone();
+    bus.mem.clear_log();
+    assert_eq!(execute_one(state, bus, &()).unwrap_err(), err);
+    assert_eq!(state.reg.r, before.r, "core registers changed");
+    assert_eq!(state.reg.sp_main, before.sp_main, "MSP changed");
+    assert_eq!(state.reg.sp_process, before.sp_process, "PSP changed");
+    assert_eq!(state.reg.lr, before.lr, "LR changed");
+    assert_eq!(state.reg.pc, before.pc, "PC moved");
+    assert_eq!(state.reg.s, before.s, "S registers changed");
+    assert_eq!(state.reg.control, before.control, "CONTROL changed");
+    assert_eq!(
+        data_accesses(bus),
+        vec![],
+        "a faulting instruction touched memory"
+    );
+}
+
+fn unmapped(address: u32) -> CpuError {
+    CpuError::BusError(BusError::Unmapped { address })
+}
+
+fn misaligned(address: u32, width: AccessWidth) -> CpuError {
+    CpuError::BusError(BusError::Alignment { address, width })
+}
+
+// ---------------------------------------------------------------------------
+// Precise BusFault: no partial commit
+// ---------------------------------------------------------------------------
+
+#[test]
+fn stm_whose_third_word_is_unmapped_writes_nothing() {
+    let (mut s, mut bus) = setup(&[0xC00E]); // stmia r0!, {r1, r2, r3}
+    s.r[0] = END - 8;
+    s.r[1] = 0xAA;
+    s.r[2] = 0xBB;
+    s.r[3] = 0xCC;
+    expect_fault_no_side_effects(&mut s, &mut bus, unmapped(END));
+    assert_eq!(bus.mem.peek_u32(END - 8), 0);
+    assert_eq!(bus.mem.peek_u32(END - 4), 0);
+}
+
+#[test]
+fn push_crossing_the_end_of_memory_writes_nothing() {
+    let (mut s, mut bus) = setup(&[0xB40F]); // push {r0, r1, r2, r3}
+    s.sp_main = END + 8;
+    s.r[0] = 1;
+    expect_fault_no_side_effects(&mut s, &mut bus, unmapped(END));
+    assert_eq!(bus.mem.peek_u32(END - 8), 0);
+}
+
+#[test]
+fn push_w_crossing_the_end_of_memory_writes_nothing() {
+    let (mut s, mut bus) = setup(&[0xE92D, 0x4FF0]); // push.w {r4-r11, lr}
+    s.sp_main = END + 4;
+    expect_fault_no_side_effects(&mut s, &mut bus, unmapped(END));
+}
+
+#[test]
+fn strd_whose_second_word_is_unmapped_writes_nothing() {
+    let (mut s, mut bus) = setup(&[0xE9C0, 0x1200]); // strd r1, r2, [r0]
+    s.r[0] = END - 4;
+    s.r[1] = 0x1234;
+    expect_fault_no_side_effects(&mut s, &mut bus, unmapped(END));
+    assert_eq!(bus.mem.peek_u32(END - 4), 0);
+}
+
+#[test]
+fn ldm_whose_third_word_is_unmapped_reads_nothing_and_keeps_the_base() {
+    let (mut s, mut bus) = setup(&[0xC80E]); // ldmia r0!, {r1, r2, r3}
+    s.r[0] = END - 8;
+    bus.mem.load(END - 8, &0x55u32.to_le_bytes());
+    expect_fault_no_side_effects(&mut s, &mut bus, unmapped(END));
+}
+
+#[test]
+fn vpush_crossing_the_end_of_memory_writes_nothing() {
+    let (mut s, mut bus) = setup(&[0xED2D, 0x0A04]); // vpush {s0-s3}
+    s.sp_main = END + 8;
+    s.s[0] = 0x3F80_0000;
+    expect_fault_no_side_effects(&mut s, &mut bus, unmapped(END));
+    assert_eq!(s.control & 0x04, 0, "FPCA not set by a faulting VPUSH");
+}
+
+#[test]
+fn vldm_whose_last_word_is_unmapped_keeps_s_registers_and_base() {
+    let (mut s, mut bus) = setup(&[0xECB0, 0x0A04]); // vldmia r0!, {s0-s3}
+    s.r[0] = END - 12;
+    bus.mem.load(END - 12, &0x4000_0000u32.to_le_bytes());
+    expect_fault_no_side_effects(&mut s, &mut bus, unmapped(END));
+}
+
+#[test]
+fn split_unaligned_str_crossing_the_end_writes_nothing() {
+    let (mut s, mut bus) = setup(&[0x6008]); // str r0, [r1]
+    s.r[0] = 0xDDCC_BBAA;
+    s.r[1] = END - 2;
+    expect_fault_no_side_effects(&mut s, &mut bus, unmapped(END));
+    assert_eq!(bus.mem.peek_u16(END - 2), 0);
+}
+
+#[test]
+fn split_unaligned_ldr_crossing_the_end_reads_nothing() {
+    let (mut s, mut bus) = setup(&[0x6808]); // ldr r0, [r1]
+    s.r[1] = END - 1;
+    expect_fault_no_side_effects(&mut s, &mut bus, unmapped(END));
+}
+
+#[test]
+fn single_store_to_unmapped_address_reports_it() {
+    let (mut s, mut bus) = setup(&[0x6008]); // str r0, [r1]
+    s.r[1] = 0x3000_0000;
+    expect_fault_no_side_effects(&mut s, &mut bus, unmapped(0x3000_0000));
+}
+
+#[test]
+fn instruction_fetch_bus_error_is_a_fetch_error() {
+    let (mut s, mut bus) = setup(&[]);
+    s.pc = 0x3000_0000;
+    let err = execute_one(&mut s, &mut bus, &()).unwrap_err();
+    assert_eq!(
+        err,
+        CpuError::FetchError(BusError::Unmapped {
+            address: 0x3000_0000
+        })
+    );
+    // Second halfword of a 32-bit instruction straddling the end.
+    let (mut s, mut bus) = setup(&[]);
+    bus.mem.load(END - 2, &0xF8D1u16.to_le_bytes()); // ldr.w prefix
+    s.pc = END - 2;
+    let err = execute_one(&mut s, &mut bus, &()).unwrap_err();
+    assert_eq!(
+        err,
+        CpuError::FetchError(BusError::Unmapped { address: END })
+    );
+    assert_eq!(s.pc, END - 2);
+}
+
+// ---------------------------------------------------------------------------
+// UNALIGNED
+// ---------------------------------------------------------------------------
+
+#[test]
+fn unaligned_ldr_splits_without_trap_and_faults_with_unalign_trp() {
+    let (mut s, mut bus) = setup(&[0x6808]); // ldr r0, [r1]
+    bus.mem.load(DATA, &[0x11, 0x22, 0x33, 0x44, 0x55]);
+    s.r[1] = DATA + 1;
+    execute_one(&mut s, &mut bus, &()).unwrap();
+    assert_eq!(s.r[0], 0x5544_3322);
+
+    let (mut s, mut bus) = setup(&[0x6808]);
+    bus.ccr |= UNALIGN_TRP;
+    s.r[1] = DATA + 1;
+    expect_fault_no_side_effects(&mut s, &mut bus, misaligned(DATA + 1, AccessWidth::Word));
+    // Aligned accesses are unaffected by the trap.
+    let (mut s, mut bus) = setup(&[0x6808]);
+    bus.ccr |= UNALIGN_TRP;
+    s.r[1] = DATA;
+    execute_one(&mut s, &mut bus, &()).unwrap();
+}
+
+#[test]
+fn unalign_trp_traps_halfword_stores_but_not_bytes() {
+    let (mut s, mut bus) = setup(&[0x8008]); // strh r0, [r1]
+    bus.ccr |= UNALIGN_TRP;
+    s.r[1] = DATA + 1;
+    expect_fault_no_side_effects(
+        &mut s,
+        &mut bus,
+        misaligned(DATA + 1, AccessWidth::HalfWord),
+    );
+    let (mut s, mut bus) = setup(&[0x7808]); // ldrb r0, [r1]
+    bus.ccr |= UNALIGN_TRP;
+    s.r[1] = DATA + 1;
+    execute_one(&mut s, &mut bus, &()).unwrap();
+}
+
+#[test]
+fn ldr_w_unaligned_traps_with_unalign_trp() {
+    let (mut s, mut bus) = setup(&[0xF8D1, 0x0000]); // ldr.w r0, [r1]
+    bus.ccr |= UNALIGN_TRP;
+    s.r[1] = DATA + 2;
+    expect_fault_no_side_effects(&mut s, &mut bus, misaligned(DATA + 2, AccessWidth::Word));
+}
+
+#[test]
+fn always_aligned_instructions_fault_without_unalign_trp() {
+    for (code, name, reg, addr) in [
+        (&[0xE9D0u16, 0x2300][..], "ldrd r2, r3, [r0]", 0u8, DATA + 2),
+        (&[0xC80E][..], "ldmia r0!, {r1-r3}", 0, DATA + 1),
+        (&[0xE851, 0x0F00][..], "ldrex r0, [r1]", 1, DATA + 2),
+        (&[0xED91, 0x0A00][..], "vldr s0, [r1]", 1, DATA + 2),
+        (&[0xED91, 0x0B00][..], "vldr d0, [r1]", 1, DATA + 2),
+        (&[0xECB0, 0x0A04][..], "vldmia r0!, {s0-s3}", 0, DATA + 2),
+        (&[0xE9C0, 0x1200][..], "strd r1, r2, [r0]", 0, DATA + 2),
+    ] {
+        let (mut s, mut bus) = setup(code);
+        s.r[reg as usize] = addr;
+        let before = s.reg.clone();
+        bus.mem.clear_log();
+        let err = execute_one(&mut s, &mut bus, &()).unwrap_err();
+        assert!(
+            matches!(err, CpuError::BusError(BusError::Alignment { address, .. }) if address == addr),
+            "{name}: {err:?}"
+        );
+        assert_eq!(s.reg.r, before.r, "{name}: registers changed");
+        assert_eq!(s.reg.s, before.s, "{name}");
+        assert_eq!(data_accesses(&bus), vec![], "{name}: memory touched");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// DIVBYZERO
+// ---------------------------------------------------------------------------
+
+#[test]
+fn divide_by_zero_returns_zero_unless_div_0_trp() {
+    for (code, name) in [
+        (&[0xFB90u16, 0xF2F1][..], "sdiv r2, r0, r1"),
+        (&[0xFBB0, 0xF2F1][..], "udiv r2, r0, r1"),
+    ] {
+        let (mut s, mut bus) = setup(code);
+        s.r[0] = 100;
+        s.r[2] = 0xDEAD;
+        execute_one(&mut s, &mut bus, &()).unwrap();
+        assert_eq!(s.r[2], 0, "{name}: result 0 without the trap");
+
+        let (mut s, mut bus) = setup(code);
+        bus.ccr |= DIV_0_TRP;
+        s.r[0] = 100;
+        s.r[2] = 0xDEAD;
+        expect_fault_no_side_effects(&mut s, &mut bus, CpuError::DivideByZero);
+        assert_eq!(s.r[2], 0xDEAD, "{name}");
+
+        // Non-zero divisor with the trap enabled divides normally.
+        let (mut s, mut bus) = setup(code);
+        bus.ccr |= DIV_0_TRP;
+        s.r[0] = 100;
+        s.r[1] = 7;
+        execute_one(&mut s, &mut bus, &()).unwrap();
+        assert_eq!(s.r[2], 14, "{name}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// STKOF
+// ---------------------------------------------------------------------------
+
+#[test]
+fn msplim_and_psplim_are_readable_and_writable_with_res0_low_bits() {
+    // msr msplim, r0 ; mrs r1, msplim ; msr psplim, r0 ; mrs r2, psplim
+    let (mut s, mut bus) = setup(&[
+        0xF380, 0x880A, 0xF3EF, 0x810A, 0xF380, 0x880B, 0xF3EF, 0x820B,
+    ]);
+    s.r[0] = 0x2003_0007;
+    for _ in 0..4 {
+        execute_one(&mut s, &mut bus, &()).unwrap();
+    }
+    assert_eq!(s.msplim, 0x2003_0000);
+    assert_eq!(s.psplim, 0x2003_0000);
+    assert_eq!(s.r[1], 0x2003_0000);
+    assert_eq!(s.r[2], 0x2003_0000);
+}
+
+fn stkof(sp: u32, limit: u32) -> CpuError {
+    CpuError::StackLimit { sp, limit }
+}
+
+#[test]
+fn sub_sp_below_msplim_faults_without_moving_sp() {
+    let (mut s, mut bus) = setup(&[0xB082, 0xB082]); // sub sp, #8 ; sub sp, #8
+    s.msplim = SP - 8;
+    execute_one(&mut s, &mut bus, &()).unwrap();
+    assert_eq!(s.sp_main, SP - 8, "reaching the limit exactly is fine");
+    expect_fault_no_side_effects(&mut s, &mut bus, stkof(SP - 16, SP - 8));
+}
+
+#[test]
+fn push_below_msplim_faults_and_stores_nothing() {
+    let (mut s, mut bus) = setup(&[0xB40F]); // push {r0-r3}
+    s.msplim = SP - 8;
+    s.r[0] = 0x77;
+    expect_fault_no_side_effects(&mut s, &mut bus, stkof(SP - 16, SP - 8));
+    assert_eq!(bus.mem.peek_u32(SP - 8), 0);
+}
+
+#[test]
+fn sp_writeback_stores_below_the_limit_store_nothing() {
+    for (code, name, sp_after) in [
+        (&[0xF84Du16, 0x0D04][..], "str.w r0, [sp, #-4]!", SP - 4),
+        (&[0xE92D, 0x4FF0][..], "push.w {r4-r11, lr}", SP - 36),
+        (&[0xED2D, 0x0A04][..], "vpush {s0-s3}", SP - 16),
+    ] {
+        let (mut s, mut bus) = setup(code);
+        s.msplim = SP;
+        s.r[0] = 0x77;
+        expect_fault_no_side_effects(&mut s, &mut bus, stkof(sp_after, SP));
+        let _ = name;
+    }
+}
+
+#[test]
+fn register_sp_writes_are_limit_checked() {
+    // mov sp, r0
+    let (mut s, mut bus) = setup(&[0x4685]);
+    s.msplim = 0x2003_0000;
+    s.r[0] = 0x2002_FFF8;
+    expect_fault_no_side_effects(&mut s, &mut bus, stkof(0x2002_FFF8, 0x2003_0000));
+    // add sp, r1 with a "negative" r1
+    let (mut s, mut bus) = setup(&[0x448D]);
+    s.msplim = SP - 4;
+    s.r[1] = (-8i32) as u32;
+    expect_fault_no_side_effects(&mut s, &mut bus, stkof(SP - 8, SP - 4));
+    // ldr.w r0, [sp], #-16 (post-indexed SP writeback)
+    let (mut s, mut bus) = setup(&[0xF85D, 0x0910]);
+    s.msplim = SP - 8;
+    let before = s.reg.clone();
+    let err = execute_one(&mut s, &mut bus, &()).unwrap_err();
+    assert_eq!(err, stkof(SP - 16, SP - 8));
+    assert_eq!(s.reg.r, before.r, "the load did not retire");
+    assert_eq!(s.sp_main, SP);
+}
+
+#[test]
+fn msr_msp_is_not_limit_checked() {
+    let (mut s, mut bus) = setup(&[0xF380, 0x8808]); // msr msp, r0
+    s.msplim = SP;
+    s.r[0] = SP - 0x100;
+    execute_one(&mut s, &mut bus, &()).unwrap();
+    assert_eq!(s.sp_main, SP - 0x100);
+}
+
+#[test]
+fn psplim_applies_to_thread_mode_on_psp_and_msplim_to_handler_mode() {
+    // sub sp, #8 on PSP (Thread, SPSEL = 1): PSPLIM applies, MSPLIM not.
+    let (mut s, mut bus) = setup(&[0xB082]);
+    s.control = 0x02;
+    s.sp_process = 0x2003_0000;
+    s.psplim = 0x2003_0000;
+    s.msplim = 0x2004_0000; // would fail if (wrongly) consulted
+    expect_fault_no_side_effects(&mut s, &mut bus, stkof(0x2002_FFF8, 0x2003_0000));
+    // Handler mode always uses MSP / MSPLIM.
+    let (mut s, mut bus) = setup(&[0xB082]);
+    s.mode = ExecMode::Handler;
+    s.control = 0x02;
+    s.psplim = 0x2004_0000;
+    execute_one(&mut s, &mut bus, &()).unwrap();
+    assert_eq!(s.sp_main, SP - 8);
+}
+
+#[test]
+fn stkofhfnmign_lets_hardfault_handlers_ignore_the_limit() {
+    let (mut s, mut bus) = setup(&[0xB082]); // sub sp, #8
+    s.mode = ExecMode::Handler;
+    s.exception_number = 3;
+    s.msplim = SP;
+    expect_fault_no_side_effects(&mut s, &mut bus, stkof(SP - 8, SP));
+    let (mut s, mut bus) = setup(&[0xB082]);
+    bus.ccr |= STKOFHFNMIGN;
+    s.mode = ExecMode::Handler;
+    s.exception_number = 3;
+    s.msplim = SP;
+    execute_one(&mut s, &mut bus, &()).unwrap();
+    assert_eq!(s.sp_main, SP - 8, "ignored at priority -1");
+    // ... but not in an ordinary handler.
+    let (mut s, mut bus) = setup(&[0xB082]);
+    bus.ccr |= STKOFHFNMIGN;
+    s.mode = ExecMode::Handler;
+    s.exception_number = 16;
+    s.msplim = SP;
+    expect_fault_no_side_effects(&mut s, &mut bus, stkof(SP - 8, SP));
+}

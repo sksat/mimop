@@ -48,10 +48,10 @@
 //! Memory accesses go through the same unaligned-tolerant helpers as
 //! VLDR.32 (real hardware takes an alignment UsageFault; KNOWN LIMITATION).
 
-use essiun_core::bus::BusAccessor;
+use essiun_core::bus::{BusAccessKind, BusAccessor};
 
 use super::decode::DecodedInsn;
-use super::execute::{CpuError, eval_condition, read32_any, write32_any};
+use super::execute::{CpuError, check_sp_limit, eval_condition, preflight_words};
 use super::state::CpuState;
 
 /// Rounding selection for the round-to-integral / to-integer / to-half
@@ -600,17 +600,22 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
     insn: &DecodedInsn,
 ) -> Result<bool, CpuError> {
     match *insn {
+        // VLDR / VSTR / VLDM / VSTM are MemA (word alignment required,
+        // UNALIGNED otherwise, whatever CCR.UNALIGN_TRP says) and every
+        // word is preflighted before the first transfer (fault step F2).
         DecodedInsn::Vldr64 { dd, rn, imm } => {
             let addr = base(state, rn).wrapping_add(imm as u32);
-            let lo = read32_any(bus, ctx, addr)?;
-            let hi = read32_any(bus, ctx, addr.wrapping_add(4))?;
+            preflight_words(bus, ctx, addr, 2, BusAccessKind::Read)?;
+            let lo = bus.read32(ctx, addr)?;
+            let hi = bus.read32(ctx, addr.wrapping_add(4))?;
             state.s[2 * dd as usize] = lo;
             state.s[2 * dd as usize + 1] = hi;
         }
         DecodedInsn::Vstr64 { dd, rn, imm } => {
             let addr = base(state, rn).wrapping_add(imm as u32);
-            write32_any(bus, ctx, addr, state.s[2 * dd as usize])?;
-            write32_any(bus, ctx, addr.wrapping_add(4), state.s[2 * dd as usize + 1])?;
+            preflight_words(bus, ctx, addr, 2, BusAccessKind::Write)?;
+            bus.write32(ctx, addr, state.s[2 * dd as usize])?;
+            bus.write32(ctx, addr.wrapping_add(4), state.s[2 * dd as usize + 1])?;
         }
         DecodedInsn::Vldm {
             rn,
@@ -636,14 +641,24 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
             } else {
                 rn_val.wrapping_sub(span)
             };
-            // Transfer everything first so a bus fault leaves Rn intact.
+            // VPUSH / VSTMDB SP!: a new SP below the stack limit stores
+            // nothing (STKOF).
+            if wback && rn == 13 && !add {
+                check_sp_limit(state, bus, ctx, state.sp_is_main(), start)?;
+            }
+            let kind = if load {
+                BusAccessKind::Read
+            } else {
+                BusAccessKind::Write
+            };
+            preflight_words(bus, ctx, start, count as u32, kind)?;
             for i in 0..count as usize {
                 let addr = start.wrapping_add(4 * i as u32);
                 let reg = sd as usize + i;
                 if load {
-                    state.s[reg] = read32_any(bus, ctx, addr)?;
+                    state.s[reg] = bus.read32(ctx, addr)?;
                 } else {
-                    write32_any(bus, ctx, addr, state.s[reg])?;
+                    bus.write32(ctx, addr, state.s[reg])?;
                 }
             }
             if wback {

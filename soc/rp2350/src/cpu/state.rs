@@ -111,6 +111,14 @@ pub struct Registers {
     /// flush-to-zero off, default-NaN off). Exact ARMv8-M FPDSCR-driven
     /// reset semantics are deferred; see KNOWN LIMITATIONS.
     pub fpscr: u32,
+    /// MSPLIM / PSPLIM stack-limit registers (ARMv8-M Mainline, fault step
+    /// F2). Bits [2:0] are RES0. An SP write (instruction or exception
+    /// stacking) that would take the MSP / PSP below its limit raises a
+    /// UsageFault STKOF. With the Security Extension these are banked
+    /// Secure / Non-secure; the emulator runs everything Secure and models
+    /// one (the Secure) pair. Reset value 0 = no effective limit.
+    pub msplim: u32,
+    pub psplim: u32,
 }
 
 impl Default for Registers {
@@ -132,6 +140,8 @@ impl Default for Registers {
             epsr_t: true,
             s: [0; 32],
             fpscr: 0,
+            msplim: 0,
+            psplim: 0,
         }
     }
 }
@@ -144,6 +154,17 @@ impl Registers {
         } else {
             self.sp_process
         }
+    }
+
+    /// True when the active stack pointer is MSP (Handler mode, or Thread
+    /// mode with CONTROL.SPSEL = 0).
+    pub fn sp_is_main(&self) -> bool {
+        self.mode == ExecMode::Handler || self.control & 0x02 == 0
+    }
+
+    /// Stack limit guarding the MSP (`main`) or the PSP.
+    pub fn sp_limit(&self, main: bool) -> u32 {
+        if main { self.msplim } else { self.psplim }
     }
 
     /// Set the active stack pointer value.

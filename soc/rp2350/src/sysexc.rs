@@ -1,5 +1,5 @@
 //! System-exception arbiter and synchronous fault delivery for the RP2350
-//! Cortex-M33 (fault step F1).
+//! Cortex-M33 (fault steps F1 / F2).
 //!
 //! One exception type ([`Exception`]) covers both the system exceptions
 //! (NMI, HardFault, MemManage, BusFault, UsageFault, SVCall, DebugMonitor,
@@ -21,26 +21,45 @@
 //!
 //! Synchronous faults ([`deliver_sync_fault`]) come from the executor's
 //! [`CpuError`] via [`classify`]: `UndefinedInstruction` → UsageFault
-//! UNDEFINSTR, `InvalidState` → UsageFault INVSTATE, `NoCoprocessor` →
-//! UsageFault NOCP, `SvcCall` → SVCall. Everything else (`Breakpoint`,
-//! `Unimplemented`, `DecodeError`, `RcpFault`, `BusError`) stays an
-//! emulator stop in F1 (`RcpFault` → NMI is F3, precise BusFault is F2).
-//! The UFSR cause bit is latched first; if UsageFault is disabled
-//! (SHCSR.USGFAULTENA = 0) or cannot preempt, the fault escalates to
-//! HardFault with HFSR.FORCED = 1 (the CFSR cause is kept); a fault that
-//! cannot even take HardFault (execution priority <= -1: already in
-//! HardFault / NMI, or FAULTMASK set) is a *lockup* — the system halts with
-//! a structured [`Lockup`] reason.
+//! UNDEFINSTR, `InvalidState` → INVSTATE, `NoCoprocessor` → NOCP,
+//! `SvcCall` → SVCall (F1); F2 adds `BusError(Alignment)` → UsageFault
+//! UNALIGNED, `DivideByZero` → DIVBYZERO, `StackLimit` → STKOF, and a data
+//! / fetch `BusError(Unmapped)` at an address with no bus slave on the
+//! RP2350 ([`address_has_no_slave`]) → precise BusFault PRECISERR (+ BFAR,
+//! BFARVALID) / IBUSERR. A bus error at an address where silicon *does*
+//! respond but the emulator has no model (unmodelled peripherals, XIP
+//! beyond the flash image, SIO aliases), and `ReadOnly`, stay emulator
+//! stops, as do `Breakpoint`, `Unimplemented`, `UnmodelledInstruction`,
+//! `DecodeError` and `RcpFault` (NMI is F3). The CFSR cause bit is latched
+//! first; if the primary handler is disabled (SHCSR.*ENA = 0) or cannot
+//! preempt, the fault escalates to HardFault with HFSR.FORCED = 1 (the
+//! CFSR cause is kept); a fault that cannot even take HardFault (execution
+//! priority <= -1: already in HardFault / NMI, or FAULTMASK set) is a
+//! *lockup* — the system halts with a structured [`Lockup`] reason.
 //!
-//! Vector fetch failures latch HFSR.VECTTBL and fall back to HardFault;
-//! failing that (or failing to push the frame) also locks up in F1.
+//! Vector fetch failures latch HFSR.VECTTBL and fall back to HardFault
+//! (lockup when that fails too). Stacking is atomic
+//! ([`crate::cpu::exception::push_exception_frame`]); a failed push is a
+//! *derived* exception (F2, [`take_exception`]): STKERR (BusFault) or STKOF
+//! (UsageFault) is latched, escalated like any fault against the pre-entry
+//! execution priority, and then either the derived exception (if it
+//! outranks the original: priority, then exception number) or the original
+//! one is entered **without stacking** while the other is left pending
+//! (IRQ: NVIC pending, configurable system exception: SHCSR.*PENDED). When
+//! the one to be left pending is HardFault (no pending state is modelled)
+//! the core locks up. A failed exception return ([`deliver_unstacking_fault`])
+//! deactivates the returning exception, latches UNSTKERR and tail-chains
+//! into BusFault / HardFault with the unread frame left in place.
 
 use std::fmt;
 
 use essiun_core::bus::{BusAccessor, BusError};
 
 use crate::cpu::CpuState;
-use crate::cpu::exception::{push_exception_frame, vector_address};
+use crate::cpu::exception::{
+    StackingFailure, StackingFault, enter_after_failed_stacking, enter_tail_chained,
+    push_exception_frame, vector_address,
+};
 use crate::cpu::execute::CpuError;
 use crate::nvic::{IrqMask, Nvic, THREAD_EXECUTION_PRIORITY};
 use crate::scs::{Scs, cfsr, hfsr, shcsr};
@@ -160,15 +179,34 @@ pub enum FaultCause {
     NoCp,
     /// SVC instruction (SVCall).
     Svc,
+    /// Precise data BusFault (PRECISERR + BFAR / BFARVALID): a load or
+    /// store to an address with no bus slave.
+    PreciseBus { address: u32 },
+    /// Instruction-fetch BusFault (IBUSERR, no BFAR).
+    InstrBus { address: u32 },
+    /// UsageFault UNALIGNED: an always-aligned access (LDM / LDRD /
+    /// exclusive / VLDR ...) or any unaligned access with CCR.UNALIGN_TRP.
+    Unaligned { address: u32 },
+    /// UsageFault DIVBYZERO (SDIV / UDIV by 0 with CCR.DIV_0_TRP).
+    DivByZero,
+    /// UsageFault STKOF raised by an instruction writing SP below its
+    /// MSPLIM / PSPLIM.
+    StackOverflow { sp: u32, limit: u32 },
     /// Vector-table fetch for `exception` failed (HFSR.VECTTBL).
     VectorRead {
         exception: u16,
         address: u32,
         error: BusError,
     },
-    /// Pushing the exception frame for `exception` failed. F1 has no
-    /// STKERR/MSTKERR delivery yet: this always locks up.
-    Stacking { exception: u16, error: BusError },
+    /// Pushing the exception frame for `exception` failed on the bus
+    /// (derived BusFault STKERR, no BFAR).
+    StackingBus { exception: u16, error: BusError },
+    /// The exception frame for `exception` would go below the stack limit
+    /// (derived UsageFault STKOF).
+    StackingLimit { exception: u16, limit: u32 },
+    /// Exception return (`exc_return`) could not read the frame (BusFault
+    /// UNSTKERR).
+    Unstacking { exc_return: u32, error: BusError },
 }
 
 impl FaultCause {
@@ -178,18 +216,33 @@ impl FaultCause {
             FaultCause::UndefInstr => cfsr::UNDEFINSTR,
             FaultCause::InvState => cfsr::INVSTATE,
             FaultCause::NoCp => cfsr::NOCP,
-            _ => 0,
+            FaultCause::PreciseBus { .. } => cfsr::PRECISERR | cfsr::BFARVALID,
+            FaultCause::InstrBus { .. } => cfsr::IBUSERR,
+            FaultCause::Unaligned { .. } => cfsr::UNALIGNED,
+            FaultCause::DivByZero => cfsr::DIVBYZERO,
+            FaultCause::StackOverflow { .. } | FaultCause::StackingLimit { .. } => cfsr::STKOF,
+            FaultCause::StackingBus { .. } => cfsr::STKERR,
+            FaultCause::Unstacking { .. } => cfsr::UNSTKERR,
+            FaultCause::Svc | FaultCause::VectorRead { .. } => 0,
         }
     }
 
     /// The exception this cause is delivered to before any escalation.
     pub fn primary_exception(&self) -> Exception {
         match self {
-            FaultCause::UndefInstr | FaultCause::InvState | FaultCause::NoCp => {
-                Exception::UsageFault
-            }
+            FaultCause::UndefInstr
+            | FaultCause::InvState
+            | FaultCause::NoCp
+            | FaultCause::Unaligned { .. }
+            | FaultCause::DivByZero
+            | FaultCause::StackOverflow { .. }
+            | FaultCause::StackingLimit { .. } => Exception::UsageFault,
+            FaultCause::PreciseBus { .. }
+            | FaultCause::InstrBus { .. }
+            | FaultCause::StackingBus { .. }
+            | FaultCause::Unstacking { .. } => Exception::BusFault,
             FaultCause::Svc => Exception::SvCall,
-            FaultCause::VectorRead { .. } | FaultCause::Stacking { .. } => Exception::HardFault,
+            FaultCause::VectorRead { .. } => Exception::HardFault,
         }
     }
 }
@@ -201,6 +254,18 @@ impl fmt::Display for FaultCause {
             FaultCause::InvState => write!(f, "UsageFault(INVSTATE)"),
             FaultCause::NoCp => write!(f, "UsageFault(NOCP)"),
             FaultCause::Svc => write!(f, "SVCall"),
+            FaultCause::PreciseBus { address } => {
+                write!(f, "BusFault(PRECISERR, BFAR={address:#010x})")
+            }
+            FaultCause::InstrBus { address } => write!(f, "BusFault(IBUSERR at {address:#010x})"),
+            FaultCause::Unaligned { address } => {
+                write!(f, "UsageFault(UNALIGNED at {address:#010x})")
+            }
+            FaultCause::DivByZero => write!(f, "UsageFault(DIVBYZERO)"),
+            FaultCause::StackOverflow { sp, limit } => write!(
+                f,
+                "UsageFault(STKOF: SP {sp:#010x} below limit {limit:#010x})"
+            ),
             FaultCause::VectorRead {
                 exception,
                 address,
@@ -209,26 +274,78 @@ impl fmt::Display for FaultCause {
                 f,
                 "vector fetch for exception {exception} at {address:#010x} failed ({error:?})"
             ),
-            FaultCause::Stacking { exception, error } => {
-                write!(f, "stacking for exception {exception} failed ({error:?})")
-            }
+            FaultCause::StackingBus { exception, error } => write!(
+                f,
+                "BusFault(STKERR: stacking for exception {exception} failed, {error:?})"
+            ),
+            FaultCause::StackingLimit { exception, limit } => write!(
+                f,
+                "UsageFault(STKOF: frame for exception {exception} below limit {limit:#010x})"
+            ),
+            FaultCause::Unstacking { exc_return, error } => write!(
+                f,
+                "BusFault(UNSTKERR: return {exc_return:#010x} could not unstack, {error:?})"
+            ),
         }
     }
+}
+
+/// True when `address` has no bus slave on the RP2350, so an access there
+/// gets an AHB error response on silicon (precise BusFault). Regions where
+/// silicon *does* respond are excluded even when the emulator does not
+/// model them — a bus error there is an emulator gap, not a firmware
+/// fault, and stays a halt:
+///
+/// - `0x0000_0000..0x0000_8000` boot ROM (modelled; writes → `ReadOnly`)
+/// - `0x1000_0000..0x2000_0000` XIP / QMI / XIP SRAM windows (partly
+///   modelled: only the flash image)
+/// - `0x2000_0000..0x2008_2000` SRAM0-9 (modelled)
+/// - `0x4000_0000..0x6000_0000` APB / AHB peripherals (partly modelled)
+/// - `0xD000_0000..0xE000_0000` SIO and its aliases (partly modelled)
+/// - `0xE000_0000..` PPB / vendor system space (never a bus error in the
+///   emulator; XN / MemManage is step F3)
+///
+/// Everything else — ROM space above 32 KiB, SRAM space above 520 KiB,
+/// `0x3xxx_xxxx`, `0x6000_0000..0xD000_0000` — is unmapped on silicon.
+pub fn address_has_no_slave(address: u32) -> bool {
+    !matches!(
+        address,
+        0x0000_0000..=0x0000_7FFF
+            | 0x1000_0000..=0x1FFF_FFFF
+            | 0x2000_0000..=0x2008_1FFF
+            | 0x4000_0000..=0x5FFF_FFFF
+            | 0xD000_0000..=0xFFFF_FFFF
+    )
 }
 
 /// Map an executor error to an architectural exception cause. `None` means
 /// the error is an emulator/debug stop (halt as before): `Breakpoint`,
 /// `Unimplemented` (incl. DCP ops the emulator does not model),
 /// `UnmodelledInstruction` (defined encodings the emulator does not
-/// implement, currently the LDRH/LDRSH Rt=PC memory hints — never UNDEFINSTR), `DecodeError` (decoder-internal), `RcpFault` (NMI in F3) and `BusError`
-/// (precise BusFault in F2).
+/// implement, currently the LDRH/LDRSH Rt=PC memory hints — never
+/// UNDEFINSTR), `DecodeError` (decoder-internal), `RcpFault` (NMI in F3),
+/// and bus errors the emulator cannot attribute to the firmware (an
+/// address silicon would answer — see [`address_has_no_slave`] — or
+/// `ReadOnly`).
 pub fn classify(err: &CpuError) -> Option<FaultCause> {
-    match err {
+    match *err {
         CpuError::UndefinedInstruction { .. } => Some(FaultCause::UndefInstr),
         CpuError::InvalidState { .. } => Some(FaultCause::InvState),
         CpuError::NoCoprocessor => Some(FaultCause::NoCp),
         CpuError::SvcCall { .. } => Some(FaultCause::Svc),
+        CpuError::DivideByZero => Some(FaultCause::DivByZero),
+        CpuError::StackLimit { sp, limit } => Some(FaultCause::StackOverflow { sp, limit }),
+        CpuError::BusError(BusError::Alignment { address, .. }) => {
+            Some(FaultCause::Unaligned { address })
+        }
+        CpuError::BusError(BusError::Unmapped { address }) if address_has_no_slave(address) => {
+            Some(FaultCause::PreciseBus { address })
+        }
+        CpuError::FetchError(BusError::Unmapped { address }) if address_has_no_slave(address) => {
+            Some(FaultCause::InstrBus { address })
+        }
         CpuError::BusError(_)
+        | CpuError::FetchError(_)
         | CpuError::DecodeError(_)
         | CpuError::Unimplemented(_)
         | CpuError::UnmodelledInstruction { .. }
@@ -246,8 +363,9 @@ pub struct Lockup {
     /// ICSR.VECTACTIVE at the time of the lockup (0 = Thread mode).
     pub active_exception: u16,
     pub cause: FaultCause,
-    /// PC of the faulting context (the faulting instruction, or the next
-    /// instruction for SVC).
+    /// PC of the faulting context (the faulting instruction, the next
+    /// instruction for SVC, or the EXC_RETURN value for an unstacking
+    /// fault).
     pub pc: u32,
 }
 
@@ -286,58 +404,38 @@ fn shcsr_pend_bits(exc: Exception) -> Option<(u32, Option<u32>)> {
     }
 }
 
-/// Take exception `exc` now (the caller has already decided it preempts):
-/// fetch its vector, push the frame, record it active and clear its pending
-/// state. Returns the exception actually entered — HardFault when the
-/// vector fetch failed (HFSR.VECTTBL) — or a [`Lockup`].
-pub fn take_exception<Ctx, B: BusAccessor<Ctx>>(
-    core: u32,
-    state: &mut CpuState,
-    bus: &mut B,
-    ctx: &Ctx,
-    nvic: &mut Nvic,
-    scs: &mut Scs,
-    exc: Exception,
-) -> Result<Exception, Lockup> {
-    let exec = execution_priority(state, scs, nvic);
-    let mut target = exc;
-    let addr = vector_address(scs, target.number());
-    let vector = match bus.read32(ctx, addr) {
-        Ok(v) => v,
-        Err(error) => {
-            scs.latch_hfsr(hfsr::VECTTBL);
-            let cause = FaultCause::VectorRead {
-                exception: target.number(),
-                address: addr,
-                error,
-            };
-            if target == Exception::HardFault || exec <= -1 {
-                return Err(lockup(core, state, scs, cause));
-            }
-            target = Exception::HardFault;
-            let hf_addr = vector_address(scs, target.number());
-            match bus.read32(ctx, hf_addr) {
-                Ok(v) => v,
-                Err(error) => {
-                    let cause = FaultCause::VectorRead {
-                        exception: target.number(),
-                        address: hf_addr,
-                        error,
-                    };
-                    return Err(lockup(core, state, scs, cause));
-                }
-            }
-        }
-    };
-    if let Err(error) = push_exception_frame(state, bus, ctx, target.number(), vector) {
-        let cause = FaultCause::Stacking {
-            exception: target.number(),
-            error,
-        };
-        return Err(lockup(core, state, scs, cause));
+/// SHCSR enable state of a configurable fault handler (always "enabled"
+/// for exceptions without an enable bit).
+fn handler_enabled(scs: &Scs, exc: Exception) -> bool {
+    match exc {
+        Exception::UsageFault => scs.shcsr_bit(shcsr::USGFAULTENA),
+        Exception::BusFault => scs.shcsr_bit(shcsr::BUSFAULTENA),
+        Exception::MemManage => scs.shcsr_bit(shcsr::MEMFAULTENA),
+        _ => true,
     }
-    scs.push_active(target.number());
-    match target {
+}
+
+/// Where a fault whose primary handler is `primary` goes when the
+/// execution priority is `exec`: `primary` if enabled and able to
+/// preempt, else HardFault (latching HFSR.FORCED) if HardFault can
+/// preempt, else `None` (lockup).
+fn escalate(scs: &mut Scs, nvic: &Nvic, primary: Exception, exec: i16) -> Option<Exception> {
+    if handler_enabled(scs, primary) && exception_priority(primary, scs, nvic) < exec {
+        Some(primary)
+    } else if exception_priority(Exception::HardFault, scs, nvic) < exec {
+        if primary != Exception::HardFault {
+            scs.latch_hfsr(hfsr::FORCED);
+        }
+        Some(Exception::HardFault)
+    } else {
+        None
+    }
+}
+
+/// Record `exc` active and clear its pending state (entry bookkeeping).
+fn activate(scs: &mut Scs, nvic: &mut Nvic, exc: Exception) {
+    scs.push_active(exc.number());
+    match exc {
         Exception::Irq(n) => {
             nvic.clear_pending(n);
             nvic.set_active(n);
@@ -348,14 +446,191 @@ pub fn take_exception<Ctx, B: BusAccessor<Ctx>>(
             }
         }
     }
-    Ok(target)
+}
+
+/// Leave `exc` pending (derived-exception arbitration). `false` when it
+/// has no modelled pending state (HardFault, NMI, PendSV / SysTick).
+fn set_pending(scs: &mut Scs, nvic: &mut Nvic, exc: Exception) -> bool {
+    match exc {
+        Exception::Irq(n) => {
+            nvic.set_pending(n);
+            true
+        }
+        other => match shcsr_pend_bits(other) {
+            Some((pended, _)) => {
+                scs.set_shcsr_bit(pended, true);
+                true
+            }
+            None => false,
+        },
+    }
+}
+
+/// Fetch the vector of `exc`; on failure latch HFSR.VECTTBL and fall back
+/// to HardFault (if HardFault can still be taken at `exec`), else lock up.
+fn fetch_vector<Ctx, B: BusAccessor<Ctx>>(
+    core: u32,
+    state: &CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    scs: &mut Scs,
+    exc: Exception,
+    exec: i16,
+) -> Result<(Exception, u32), Lockup> {
+    let addr = vector_address(scs, exc.number());
+    let error = match bus.read32(ctx, addr) {
+        Ok(v) => return Ok((exc, v)),
+        Err(error) => error,
+    };
+    scs.latch_hfsr(hfsr::VECTTBL);
+    let cause = FaultCause::VectorRead {
+        exception: exc.number(),
+        address: addr,
+        error,
+    };
+    if exc == Exception::HardFault || exec <= -1 {
+        return Err(lockup(core, state, scs, cause));
+    }
+    let hf_addr = vector_address(scs, Exception::HardFault.number());
+    match bus.read32(ctx, hf_addr) {
+        Ok(v) => Ok((Exception::HardFault, v)),
+        Err(error) => Err(lockup(
+            core,
+            state,
+            scs,
+            FaultCause::VectorRead {
+                exception: Exception::HardFault.number(),
+                address: hf_addr,
+                error,
+            },
+        )),
+    }
+}
+
+/// Take exception `exc` now (the caller has already decided it preempts):
+/// fetch its vector, push the frame, record it active and clear its pending
+/// state. Returns the exception actually entered — HardFault when the
+/// vector fetch failed (HFSR.VECTTBL), or the derived exception when
+/// stacking failed — or a [`Lockup`].
+pub fn take_exception<Ctx, B: BusAccessor<Ctx>>(
+    core: u32,
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    nvic: &mut Nvic,
+    scs: &mut Scs,
+    exc: Exception,
+) -> Result<Exception, Lockup> {
+    take_exception_inner(core, state, bus, ctx, nvic, scs, exc, true)
+}
+
+/// [`take_exception`] without derived-exception delivery: a failed frame
+/// push is reported as a [`Lockup`] carrying the stacking cause, with no
+/// CFSR bit latched and nothing committed (the F1 behaviour).
+/// `FaultPolicy::HaltBeforeDelivery` uses it so the STKERR / STKOF of an
+/// interrupt entry halts *before* being delivered, like every other
+/// architectural fault under that policy.
+pub fn take_exception_halting_on_stacking_fault<Ctx, B: BusAccessor<Ctx>>(
+    core: u32,
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    nvic: &mut Nvic,
+    scs: &mut Scs,
+    exc: Exception,
+) -> Result<Exception, Lockup> {
+    take_exception_inner(core, state, bus, ctx, nvic, scs, exc, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn take_exception_inner<Ctx, B: BusAccessor<Ctx>>(
+    core: u32,
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    nvic: &mut Nvic,
+    scs: &mut Scs,
+    exc: Exception,
+    derive: bool,
+) -> Result<Exception, Lockup> {
+    let exec = execution_priority(state, scs, nvic);
+    let (target, vector) = fetch_vector(core, state, bus, ctx, scs, exc, exec)?;
+    match push_exception_frame(state, bus, ctx, target.number(), vector) {
+        Ok(()) => {
+            activate(scs, nvic, target);
+            Ok(target)
+        }
+        Err(failure) if derive => derived_stacking_fault(
+            core, state, bus, ctx, nvic, scs, exec, target, vector, failure,
+        ),
+        Err(failure) => Err(lockup(core, state, scs, stacking_cause(target, &failure))),
+    }
+}
+
+fn stacking_cause(original: Exception, failure: &StackingFailure) -> FaultCause {
+    match failure.fault {
+        StackingFault::Limit { limit } => FaultCause::StackingLimit {
+            exception: original.number(),
+            limit,
+        },
+        StackingFault::Bus(ref error) => FaultCause::StackingBus {
+            exception: original.number(),
+            error: error.clone(),
+        },
+    }
+}
+
+/// A failed frame push while entering `original` (ARMv8-M
+/// DerivedLateArrival, simplified): latch STKERR / STKOF, escalate the
+/// derived fault against the pre-entry execution priority `exec`, then
+/// enter whichever of the derived / original exception ranks higher
+/// (priority, then exception number) *without stacking* and leave the
+/// other one pending. Leaving HardFault pending is impossible (no pending
+/// state is modelled) and locks up — e.g. HardFault's own stacking failing
+/// with BusFault disabled.
+#[allow(clippy::too_many_arguments)]
+fn derived_stacking_fault<Ctx, B: BusAccessor<Ctx>>(
+    core: u32,
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    nvic: &mut Nvic,
+    scs: &mut Scs,
+    exec: i16,
+    original: Exception,
+    original_vector: u32,
+    failure: StackingFailure,
+) -> Result<Exception, Lockup> {
+    let cause = stacking_cause(original, &failure);
+    scs.latch_cfsr(cause.cfsr_bits());
+    let Some(derived) = escalate(scs, nvic, cause.primary_exception(), exec) else {
+        return Err(lockup(core, state, scs, cause));
+    };
+    let rank = |e: Exception, scs: &Scs| (exception_priority(e, scs, nvic), e.number());
+    let (enter, pend) = if rank(derived, scs) < rank(original, scs) {
+        (derived, original)
+    } else {
+        (original, derived)
+    };
+    if !set_pending(scs, nvic, pend) {
+        return Err(lockup(core, state, scs, cause));
+    }
+    let (enter, vector) = if enter == original {
+        (original, original_vector)
+    } else {
+        fetch_vector(core, state, bus, ctx, scs, enter, exec)?
+    };
+    enter_after_failed_stacking(state, &failure, enter.number(), vector);
+    activate(scs, nvic, enter);
+    Ok(enter)
 }
 
 /// Deliver a synchronous fault / SVC raised by the instruction at
 /// `state.pc` (for SVC, `state.pc` already points at the next instruction —
-/// see [`CpuError::SvcCall`]). Latches the CFSR cause, then takes the
-/// primary exception if it is enabled and can preempt, otherwise escalates
-/// to HardFault (HFSR.FORCED), otherwise locks up.
+/// see [`CpuError::SvcCall`]). Latches the CFSR cause (and BFAR for a
+/// precise data BusFault), then takes the primary exception if it is
+/// enabled and can preempt, otherwise escalates to HardFault
+/// (HFSR.FORCED), otherwise locks up.
 pub fn deliver_sync_fault<Ctx, B: BusAccessor<Ctx>>(
     core: u32,
     state: &mut CpuState,
@@ -367,24 +642,51 @@ pub fn deliver_sync_fault<Ctx, B: BusAccessor<Ctx>>(
 ) -> Result<Exception, Lockup> {
     let exec = execution_priority(state, scs, nvic);
     scs.latch_cfsr(cause.cfsr_bits());
-    let primary = cause.primary_exception();
-    let enabled = match primary {
-        Exception::UsageFault => scs.shcsr_bit(shcsr::USGFAULTENA),
-        Exception::BusFault => scs.shcsr_bit(shcsr::BUSFAULTENA),
-        Exception::MemManage => scs.shcsr_bit(shcsr::MEMFAULTENA),
-        _ => true,
-    };
-    let target = if enabled && exception_priority(primary, scs, nvic) < exec {
-        primary
-    } else if exception_priority(Exception::HardFault, scs, nvic) < exec {
-        if primary != Exception::HardFault {
-            scs.latch_hfsr(hfsr::FORCED);
-        }
-        Exception::HardFault
-    } else {
+    if let FaultCause::PreciseBus { address } = cause {
+        scs.latch_bfar(address);
+    }
+    let Some(target) = escalate(scs, nvic, cause.primary_exception(), exec) else {
         return Err(lockup(core, state, scs, cause));
     };
     take_exception(core, state, bus, ctx, nvic, scs, target)
+}
+
+/// Deliver an unstacking failure (BusFault UNSTKERR) for the exception
+/// return `exc_return` whose frame read failed with `error`
+/// ([`crate::cpu::exception::exception_return`] committed nothing). As in
+/// ARMv8-M ExceptionReturn, the returning exception is deactivated first
+/// (active stack popped, NVIC active cleared, FAULTMASK cleared — NMI is
+/// not modelled); the fault is then escalated against the priority of the
+/// context being returned to and taken by tail-chaining: no frame is
+/// pushed, the unread frame stays on the stack and the handler's LR is the
+/// same `exc_return`.
+#[allow(clippy::too_many_arguments)]
+pub fn deliver_unstacking_fault<Ctx, B: BusAccessor<Ctx>>(
+    core: u32,
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    nvic: &mut Nvic,
+    scs: &mut Scs,
+    exc_return: u32,
+    error: BusError,
+) -> Result<Exception, Lockup> {
+    if let Some(n) = scs.pop_active()
+        && n >= 16
+    {
+        nvic.clear_active((n - 16) as u8);
+    }
+    state.faultmask = false;
+    let cause = FaultCause::Unstacking { exc_return, error };
+    scs.latch_cfsr(cause.cfsr_bits());
+    let exec = execution_priority(state, scs, nvic);
+    let Some(target) = escalate(scs, nvic, cause.primary_exception(), exec) else {
+        return Err(lockup(core, state, scs, cause));
+    };
+    let (target, vector) = fetch_vector(core, state, bus, ctx, scs, target, exec)?;
+    enter_tail_chained(state, target.number(), vector, exc_return);
+    activate(scs, nvic, target);
+    Ok(target)
 }
 
 /// Highest-priority pending exception that can preempt now: NVIC IRQs
@@ -819,7 +1121,7 @@ mod tests {
     }
 
     #[test]
-    fn stacking_failure_locks_up_without_committing_cpu_state() {
+    fn hardfault_stacking_failure_with_busfault_disabled_locks_up_without_committing() {
         let (mut state, mut bus, mut nvic, mut scs) = setup();
         state.sp_main = 0x1000_0000; // unmapped
         let err = deliver_sync_fault(
@@ -834,12 +1136,439 @@ mod tests {
         .unwrap_err();
         assert!(matches!(
             err.cause,
-            FaultCause::Stacking { exception: 3, .. }
+            FaultCause::StackingBus { exception: 3, .. }
         ));
         assert_eq!(state.pc, PC);
         assert_eq!(state.sp_main, 0x1000_0000);
         assert_eq!(state.mode, ExecMode::Thread);
         assert!(scs.active_stack().is_empty());
+        assert_eq!(scs.cfsr(), cfsr::UNDEFINSTR | cfsr::STKERR);
+    }
+
+    // ----- fault step F2 -----------------------------------------------
+
+    #[test]
+    fn classify_maps_f2_errors() {
+        use essiun_core::bus::AccessWidth;
+        let unmapped = |address| BusError::Unmapped { address };
+        assert_eq!(
+            classify(&CpuError::BusError(BusError::Alignment {
+                address: 0x2000_0002,
+                width: AccessWidth::Word
+            })),
+            Some(FaultCause::Unaligned {
+                address: 0x2000_0002
+            })
+        );
+        assert_eq!(
+            classify(&CpuError::BusError(unmapped(0x3000_0000))),
+            Some(FaultCause::PreciseBus {
+                address: 0x3000_0000
+            })
+        );
+        assert_eq!(
+            classify(&CpuError::FetchError(unmapped(0x2008_2000))),
+            Some(FaultCause::InstrBus {
+                address: 0x2008_2000
+            })
+        );
+        // Silicon answers there; the emulator just has no model: halt.
+        for addr in [0x4001_0000, 0x1040_0000, 0xD002_0000, 0x5010_0000] {
+            assert_eq!(
+                classify(&CpuError::BusError(unmapped(addr))),
+                None,
+                "{addr:#x}"
+            );
+            assert_eq!(
+                classify(&CpuError::FetchError(unmapped(addr))),
+                None,
+                "{addr:#x}"
+            );
+        }
+        assert_eq!(
+            classify(&CpuError::BusError(BusError::ReadOnly { address: 0 })),
+            None
+        );
+        assert_eq!(
+            classify(&CpuError::DivideByZero),
+            Some(FaultCause::DivByZero)
+        );
+        assert_eq!(
+            classify(&CpuError::StackLimit {
+                sp: 0x2000_0FF8,
+                limit: 0x2000_1000
+            }),
+            Some(FaultCause::StackOverflow {
+                sp: 0x2000_0FF8,
+                limit: 0x2000_1000
+            })
+        );
+    }
+
+    #[test]
+    fn rp2350_address_map_edges() {
+        for (addr, no_slave) in [
+            (0x0000_7FFF, false),
+            (0x0000_8000, true),
+            (0x0FFF_FFFF, true),
+            (0x1000_0000, false),
+            (0x1FFF_FFFF, false),
+            (0x2008_1FFF, false),
+            (0x2008_2000, true),
+            (0x3000_0000, true),
+            (0x3FFF_FFFF, true),
+            (0x4000_0000, false),
+            (0x5FFF_FFFF, false),
+            (0x6000_0000, true),
+            (0xCFFF_FFFF, true),
+            (0xD000_0000, false),
+            (0xE000_ED28, false),
+            (0xFFFF_FFFF, false),
+        ] {
+            assert_eq!(address_has_no_slave(addr), no_slave, "{addr:#x}");
+        }
+    }
+
+    #[test]
+    fn precise_busfault_is_taken_with_bfar_when_enabled() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup();
+        scs.write(0xD24, shcsr::BUSFAULTENA);
+        let taken = deliver_sync_fault(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            FaultCause::PreciseBus {
+                address: 0x3000_0010,
+            },
+        )
+        .unwrap();
+        assert_eq!(taken, Exception::BusFault);
+        assert_eq!(state.pc, handler(5));
+        assert_eq!(scs.cfsr(), cfsr::PRECISERR | cfsr::BFARVALID);
+        assert_eq!(scs.bfar(), 0x3000_0010);
+        assert_eq!(scs.hfsr(), 0);
+        assert!(scs.shcsr() & shcsr::BUSFAULTACT != 0);
+        assert_eq!(stacked(&mut bus, state.sp_main, 6), PC);
+    }
+
+    #[test]
+    fn disabled_busfault_escalates_keeping_bfar() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup();
+        let taken = deliver_sync_fault(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            FaultCause::PreciseBus {
+                address: 0x6000_0000,
+            },
+        )
+        .unwrap();
+        assert_eq!(taken, Exception::HardFault);
+        assert_eq!(scs.hfsr(), hfsr::FORCED);
+        assert_eq!(scs.cfsr(), cfsr::PRECISERR | cfsr::BFARVALID);
+        assert_eq!(scs.bfar(), 0x6000_0000);
+    }
+
+    #[test]
+    fn busfault_that_cannot_preempt_escalates() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup();
+        scs.write(0xD24, shcsr::BUSFAULTENA);
+        scs.write(0xD18, 0x0000_8000); // BusFault = 8
+        state.basepri = 0x40;
+        let taken = deliver_sync_fault(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            FaultCause::InstrBus {
+                address: 0x3000_0000,
+            },
+        )
+        .unwrap();
+        assert_eq!(taken, Exception::HardFault);
+        assert_eq!(scs.cfsr(), cfsr::IBUSERR, "IBUSERR has no BFAR");
+        assert_eq!(scs.hfsr(), hfsr::FORCED);
+    }
+
+    #[test]
+    fn f2_usage_fault_causes_latch_their_ufsr_bits() {
+        for (cause, bit) in [
+            (
+                FaultCause::Unaligned {
+                    address: 0x2000_0001,
+                },
+                cfsr::UNALIGNED,
+            ),
+            (FaultCause::DivByZero, cfsr::DIVBYZERO),
+            (
+                FaultCause::StackOverflow {
+                    sp: 0x2003_FFF8,
+                    limit: 0x2004_0000,
+                },
+                cfsr::STKOF,
+            ),
+        ] {
+            let (mut state, mut bus, mut nvic, mut scs) = setup();
+            scs.write(0xD24, shcsr::USGFAULTENA);
+            let taken = deliver_sync_fault(
+                0,
+                &mut state,
+                &mut bus,
+                &(),
+                &mut nvic,
+                &mut scs,
+                cause.clone(),
+            )
+            .unwrap();
+            assert_eq!(taken, Exception::UsageFault, "{cause}");
+            assert_eq!(scs.cfsr(), bit, "{cause}");
+        }
+    }
+
+    /// Bus with the vector table at VTOR and memory ending at
+    /// `0x2004_2000`; an SP just above that makes the top frame words
+    /// unmapped while the lower ones are mapped.
+    const MEM_END: u32 = 0x2004_2000;
+
+    #[test]
+    fn irq_stacking_bus_error_takes_busfault_and_leaves_the_irq_pending() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup();
+        scs.write(0xD24, shcsr::BUSFAULTENA);
+        nvic.write_reg(0x100, 1);
+        nvic.write_reg(0x400, 0x80); // IRQ0 = 8, BusFault = 0
+        nvic.set_pending(0);
+        state.sp_main = MEM_END + 8; // frame = MEM_END - 24 .. MEM_END + 8
+        let taken = take_exception(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            Exception::Irq(0),
+        )
+        .unwrap();
+        assert_eq!(taken, Exception::BusFault);
+        assert_eq!(scs.cfsr(), cfsr::STKERR, "no BFARVALID for STKERR");
+        assert_eq!(scs.hfsr(), 0);
+        assert!(nvic.is_pending(0), "the original IRQ stays pending");
+        assert!(!nvic.is_active(0));
+        assert_eq!(scs.active_stack(), &[5]);
+        assert_eq!(state.pc, handler(5));
+        assert_eq!(state.mode, ExecMode::Handler);
+        assert_eq!(state.lr, EXC_RETURN_THREAD_MSP);
+        assert_eq!(state.sp_main, MEM_END - 24, "frame allocated");
+        for a in (MEM_END - 24..MEM_END).step_by(4) {
+            assert_eq!(bus.peek_u32(a), 0, "no frame word written at {a:#x}");
+        }
+    }
+
+    #[test]
+    fn stacking_error_with_low_priority_busfault_enters_the_original_and_pends_busfault() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup();
+        scs.write(0xD24, shcsr::BUSFAULTENA);
+        scs.write(0xD18, 0x0000_F000); // BusFault = 15
+        nvic.write_reg(0x100, 1);
+        nvic.set_pending(0); // IRQ0 = 0
+        state.sp_main = MEM_END + 8;
+        let taken = take_exception(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            Exception::Irq(0),
+        )
+        .unwrap();
+        assert_eq!(taken, Exception::Irq(0));
+        assert!(nvic.is_active(0));
+        assert!(!nvic.is_pending(0));
+        assert!(
+            scs.shcsr_bit(shcsr::BUSFAULTPENDED),
+            "derived BusFault pended"
+        );
+        assert_eq!(state.pc, handler(16));
+        assert_eq!(scs.cfsr(), cfsr::STKERR);
+        // BusFault (15) cannot preempt IRQ0 (0); after it returns it can.
+        assert_eq!(highest_pending(&state, &scs, &nvic), None);
+    }
+
+    #[test]
+    fn frame_below_msplim_is_a_derived_stkof_with_sp_at_the_limit() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup();
+        scs.write(0xD24, shcsr::USGFAULTENA);
+        state.msplim = SP - 16;
+        state.r[0] = 0xAAAA_0000;
+        // SVC (priority 0) from Thread: its frame (SP - 32) violates MSPLIM.
+        let taken = deliver_sync_fault(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            FaultCause::Svc,
+        )
+        .unwrap();
+        assert_eq!(
+            taken,
+            Exception::UsageFault,
+            "UsageFault(6) outranks SVCall(11)"
+        );
+        assert_eq!(scs.cfsr(), cfsr::STKOF);
+        assert!(scs.shcsr_bit(shcsr::SVCALLPENDED), "SVCall left pending");
+        assert_eq!(state.sp_main, SP - 16, "SP set to the limit");
+        assert_eq!(state.pc, handler(6));
+        for a in (SP - 32..SP).step_by(4) {
+            assert_eq!(bus.peek_u32(a), 0, "nothing stacked at {a:#x}");
+        }
+    }
+
+    #[test]
+    fn psp_frame_uses_psplim() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup();
+        state.control = 0x02; // Thread on PSP
+        state.sp_process = 0x2003_0000;
+        state.psplim = 0x2003_0000;
+        state.msplim = 0x2004_0000; // not consulted for a PSP frame
+        let taken = deliver_sync_fault(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            FaultCause::UndefInstr,
+        );
+        // UsageFault disabled → HardFault FORCED; the HardFault frame on
+        // PSP violates PSPLIM → derived UsageFault (disabled) → HardFault,
+        // which cannot be left pending → lockup.
+        let err = taken.unwrap_err();
+        assert!(matches!(
+            err.cause,
+            FaultCause::StackingLimit {
+                exception: 3,
+                limit: 0x2003_0000
+            }
+        ));
+        assert_eq!(scs.cfsr(), cfsr::UNDEFINSTR | cfsr::STKOF);
+        assert_eq!(state.sp_process, 0x2003_0000, "nothing committed");
+        let _ = bus;
+    }
+
+    #[test]
+    fn unstacking_failure_tail_chains_into_hardfault_with_unstkerr() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup();
+        nvic.write_reg(0x100, 1);
+        nvic.set_pending(0);
+        take_exception(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            Exception::Irq(0),
+        )
+        .unwrap();
+        // The handler moved MSP onto unmapped memory before returning.
+        state.sp_main = 0x3000_0000;
+        state.faultmask = true;
+        let exc_return = state.lr;
+        let err = crate::cpu::exception::exception_return(
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            exc_return,
+        )
+        .unwrap_err();
+        assert_eq!(state.sp_main, 0x3000_0000, "nothing unstacked");
+        let taken = deliver_unstacking_fault(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            exc_return,
+            err,
+        )
+        .unwrap();
+        assert_eq!(taken, Exception::HardFault);
+        assert_eq!(scs.cfsr(), cfsr::UNSTKERR);
+        assert_eq!(scs.hfsr(), hfsr::FORCED);
+        assert_eq!(
+            scs.active_stack(),
+            &[3],
+            "IRQ0 deactivated, HardFault active"
+        );
+        assert!(!nvic.is_active(0));
+        assert!(!state.faultmask, "the return cleared FAULTMASK");
+        assert_eq!(state.lr, exc_return, "tail-chained: same EXC_RETURN");
+        assert_eq!(state.sp_main, 0x3000_0000, "frame left in place");
+        assert_eq!(state.pc, handler(3));
+        assert_eq!(state.exception_number, 3);
+    }
+
+    #[test]
+    fn unstacking_failure_with_busfault_enabled_takes_busfault() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup();
+        scs.write(0xD24, shcsr::BUSFAULTENA);
+        scs.push_active(11);
+        state.mode = ExecMode::Handler;
+        state.exception_number = 11;
+        let taken = deliver_unstacking_fault(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            EXC_RETURN_THREAD_MSP,
+            BusError::Unmapped {
+                address: 0x3000_0000,
+            },
+        )
+        .unwrap();
+        assert_eq!(taken, Exception::BusFault);
+        assert_eq!(scs.active_stack(), &[5]);
+        assert_eq!(scs.cfsr(), cfsr::UNSTKERR);
+        assert_eq!(scs.hfsr(), 0);
+    }
+
+    #[test]
+    fn unstacking_failure_inside_hardfault_locks_up() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup();
+        scs.push_active(3);
+        scs.push_active(16);
+        nvic.set_active(0);
+        state.mode = ExecMode::Handler;
+        let err = deliver_unstacking_fault(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            EXC_RETURN_HANDLER_MSP,
+            BusError::Unmapped {
+                address: 0x3000_0000,
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(err.cause, FaultCause::Unstacking { .. }));
+        assert_eq!(err.active_exception, 3);
+        assert!(err.to_string().contains("UNSTKERR"), "{err}");
     }
 
     #[test]

@@ -14,11 +14,12 @@
 //! exclusive across cores. Plain stores do not clear another core's
 //! monitor (no full global monitor).
 
-use essiun_core::bus::{AccessWidth, BusAccessor, BusError};
+use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 
 use super::decode::{AccessSize, DecodedInsn, ExtendOp, LongMulOp, MulOp, ReverseOp, ShiftType};
 use super::execute::{
-    CpuError, apply_shift_c, bx_write_pc, check_interworking_target, eval_hint, read16_any, ror_c,
+    CpuError, apply_shift_c, bx_write_pc, check_interworking_target, check_sp_limit, eval_hint,
+    preflight_words, read16_any, ror_c,
 };
 use super::state::{CpuState, ExclusiveTag};
 
@@ -132,9 +133,18 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
             } else {
                 (base, base.wrapping_add(span))
             };
-            // Load every word and validate the PC target before committing
-            // anything: an INVSTATE (PC bit 0 = 0) or bus fault leaves the
-            // registers and the base untouched (the LDM does not retire).
+            // Preflight every word (alignment + bus), then load every word
+            // and validate the PC target before committing anything: an
+            // INVSTATE (PC bit 0 = 0), UNALIGNED or bus fault leaves the
+            // registers and the base untouched and consumes no read side
+            // effect (the LDM does not retire).
+            preflight_words(
+                bus,
+                ctx,
+                addr,
+                register_list.count_ones(),
+                BusAccessKind::Read,
+            )?;
             let mut values = [0u32; 15];
             for (i, slot) in values.iter_mut().enumerate() {
                 if register_list & (1 << i) != 0 {
@@ -181,6 +191,19 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
             } else {
                 (base, base.wrapping_add(span))
             };
+            // PUSH.W / STMDB SP!: a new SP below the stack limit stores
+            // nothing (STKOF); then every word is preflighted so a later
+            // bus fault leaves no partial store.
+            if wback && rn == 13 {
+                check_sp_limit(state, bus, ctx, state.sp_is_main(), new_base)?;
+            }
+            preflight_words(
+                bus,
+                ctx,
+                addr,
+                register_list.count_ones(),
+                BusAccessKind::Write,
+            )?;
             for i in 0..15u8 {
                 if register_list & (1 << i) != 0 {
                     bus.write32(ctx, addr, state.read_reg(i))?;
@@ -205,8 +228,18 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
             let base = state.read_reg(rn);
             let offset_addr = base.wrapping_add(imm as u32);
             let addr = if index { offset_addr } else { base };
-            // LDRD/STRD need word alignment even with CCR.UNALIGN_TRP = 0,
-            // so the strict (aligned-only) bus accessors are used.
+            // LDRD/STRD need word alignment even with CCR.UNALIGN_TRP = 0
+            // (UNALIGNED otherwise); both words are preflighted so a fault
+            // on the second leaves no partial store.
+            if wback && rn == 13 {
+                check_sp_limit(state, bus, ctx, state.sp_is_main(), offset_addr)?;
+            }
+            let kind = if load {
+                BusAccessKind::Read
+            } else {
+                BusAccessKind::Write
+            };
+            preflight_words(bus, ctx, addr, 2, kind)?;
             if load {
                 let v1 = bus.read32(ctx, addr)?;
                 let v2 = bus.read32(ctx, addr.wrapping_add(4))?;
@@ -224,6 +257,7 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
 
         DecodedInsn::LdrdLiteral { rt, rt2, imm } => {
             let addr = state.literal_base_pc().wrapping_add(imm as u32);
+            preflight_words(bus, ctx, addr, 2, BusAccessKind::Read)?;
             let v1 = bus.read32(ctx, addr)?;
             let v2 = bus.read32(ctx, addr.wrapping_add(4))?;
             state.write_reg(rt, v1);

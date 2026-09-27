@@ -1,4 +1,4 @@
-use essiun_core::bus::BusAccessor;
+use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 
 use super::coproc::{self, CoprocPorts};
 use super::decode::{
@@ -8,6 +8,11 @@ use super::state::{Apsr, CpuState, ExecMode};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CpuError {
+    /// A data access failed. `Alignment` is a UsageFault UNALIGNED;
+    /// `Unmapped` at an address with no bus slave is a precise BusFault
+    /// (`crate::sysexc::classify`), anything else an emulator stop. The
+    /// instruction does not retire and — thanks to the preflight
+    /// (`preflight_words`, split-access probing) — performed no bus access.
     BusError(essiun_core::bus::BusError),
     DecodeError(decode::DecodeError),
     /// Instruction not yet implemented.
@@ -61,11 +66,134 @@ pub enum CpuError {
     InvalidState {
         target: u32,
     },
+    /// The instruction fetch at `PC` (or the second halfword of a 32-bit
+    /// instruction) failed on the bus. Delivered as BusFault IBUSERR (no
+    /// BFAR) when the address is architecturally unmapped; data-access
+    /// failures are [`CpuError::BusError`] (precise BusFault PRECISERR
+    /// with BFAR, or UsageFault UNALIGNED for `BusError::Alignment`).
+    FetchError(BusError),
+    /// SDIV / UDIV by zero with CCR.DIV_0_TRP = 1 (UsageFault DIVBYZERO).
+    /// Rd is not written.
+    DivideByZero,
+    /// An SP write would take the active stack pointer below its MSPLIM /
+    /// PSPLIM (UsageFault STKOF). The instruction does not retire: SP keeps
+    /// its old value and stores that would have used the new SP are not
+    /// performed (ARMv8-M only suppresses the accesses below the limit;
+    /// the emulator suppresses the whole instruction).
+    StackLimit {
+        sp: u32,
+        limit: u32,
+    },
 }
 
-impl From<essiun_core::bus::BusError> for CpuError {
-    fn from(e: essiun_core::bus::BusError) -> Self {
+impl From<BusError> for CpuError {
+    fn from(e: BusError) -> Self {
         CpuError::BusError(e)
+    }
+}
+
+/// CCR (SCB) address: the executor reads UNALIGN_TRP / DIV_0_TRP /
+/// STKOFHFNMIGN over the bus, like CPACR (`coproc::read_cpacr`). A bus
+/// without the SCS (bare `MockBus`) reads as 0 (no traps).
+const CCR_ADDR: u32 = 0xE000_ED14;
+const CCR_UNALIGN_TRP: u32 = 1 << 3;
+const CCR_DIV_0_TRP: u32 = 1 << 4;
+const CCR_STKOFHFNMIGN: u32 = 1 << 10;
+
+fn read_ccr<Ctx, B: BusAccessor<Ctx>>(bus: &mut B, ctx: &Ctx) -> u32 {
+    bus.read32(ctx, CCR_ADDR).unwrap_or(0)
+}
+
+/// Preflight `count` consecutive word accesses starting at `addr` for an
+/// instruction that architecturally requires word alignment (MemA: LDM /
+/// STM / PUSH / POP / LDRD / STRD / VLDM / VSTM / VLDR / VSTR / exception
+/// stacking). Alignment is checked first (UsageFault UNALIGNED regardless
+/// of CCR.UNALIGN_TRP), then every word is probed in access order, so the
+/// first failing address is the one silicon would report in BFAR. Nothing
+/// touches the bus: a fault found here leaves memory and peripheral read
+/// side effects (FIFO pops) untouched.
+pub(crate) fn preflight_words<Ctx, B: BusAccessor<Ctx>>(
+    bus: &B,
+    ctx: &Ctx,
+    addr: u32,
+    count: u32,
+    kind: BusAccessKind,
+) -> Result<(), BusError> {
+    if !addr.is_multiple_of(4) {
+        return Err(BusError::Alignment {
+            address: addr,
+            width: AccessWidth::Word,
+        });
+    }
+    for i in 0..count {
+        bus.probe(ctx, addr.wrapping_add(4 * i), AccessWidth::Word, kind)?;
+    }
+    Ok(())
+}
+
+/// Unaligned MemU access of `bytes` bytes at `addr` (LDR / STR / LDRH /
+/// STRH / LDRSH / TBH): with CCR.UNALIGN_TRP = 1 it is a UsageFault
+/// UNALIGNED (`BusError::Alignment`); otherwise every byte of the split is
+/// probed before any is performed.
+fn check_unaligned<Ctx, B: BusAccessor<Ctx>>(
+    bus: &mut B,
+    ctx: &Ctx,
+    addr: u32,
+    width: AccessWidth,
+    kind: BusAccessKind,
+) -> Result<(), BusError> {
+    if read_ccr(bus, ctx) & CCR_UNALIGN_TRP != 0 {
+        return Err(BusError::Alignment {
+            address: addr,
+            width,
+        });
+    }
+    let bytes = essiun_core::bus::width_bytes(width);
+    for i in 0..bytes {
+        bus.probe(ctx, addr.wrapping_add(i), AccessWidth::Byte, kind)?;
+    }
+    Ok(())
+}
+
+/// Stack-limit check for writing `value` to the MSP (`main`) or PSP:
+/// `value < limit` is a STKOF violation, unless CCR.STKOFHFNMIGN is set
+/// and the execution priority is negative (HardFault / NMI handler, or
+/// FAULTMASK set). MSR MSP / PSP and exception return are not checked
+/// (ARMv8-M); exception stacking checks its frame in `cpu::exception`.
+pub(super) fn check_sp_limit<Ctx, B: BusAccessor<Ctx>>(
+    state: &CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    main: bool,
+    value: u32,
+) -> Result<(), CpuError> {
+    let limit = state.sp_limit(main);
+    if value >= limit {
+        return Ok(());
+    }
+    let negative_priority = state.faultmask
+        || (state.mode == ExecMode::Handler && matches!(state.exception_number, 2 | 3));
+    if negative_priority && read_ccr(bus, ctx) & CCR_STKOFHFNMIGN != 0 {
+        return Ok(());
+    }
+    Err(CpuError::StackLimit { sp: value, limit })
+}
+
+/// [`check_sp_limit`] for an instruction that writes `new_base` back to
+/// `rn`: only an SP (`rn == 13`) writeback is limit-checked. Store
+/// instructions call this *before* their memory accesses so a violating
+/// push stores nothing.
+fn check_sp_writeback<Ctx, B: BusAccessor<Ctx>>(
+    state: &CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    rn: u8,
+    new_base: u32,
+) -> Result<(), CpuError> {
+    if rn == 13 {
+        check_sp_limit(state, bus, ctx, state.sp_is_main(), new_base)
+    } else {
+        Ok(())
     }
 }
 
@@ -220,6 +348,8 @@ fn read_special_reg(state: &CpuState, sysm: u8) -> u32 {
         7 => epsr_bits | ipsr_bits,             // IEPSR
         8 => state.sp_main,                     // MSP
         9 => state.sp_process,                  // PSP
+        10 => state.msplim,                     // MSPLIM
+        11 => state.psplim,                     // PSPLIM
         16 => u32::from(state.primask),         // PRIMASK
         // BASEPRI (17) and BASEPRI_MAX (18) read the same value.
         17 | 18 => state.basepri as u32,
@@ -256,6 +386,10 @@ fn write_special_reg(state: &mut CpuState, sysm: u8, mask: u8, value: u32) {
         }
         8 => state.sp_main = value & !0x3, // MSP (force word-aligned)
         9 => state.sp_process = value & !0x3, // PSP
+        // MSPLIM / PSPLIM: bits [2:0] RES0. Writing a limit never faults,
+        // even when the current SP is already below it (ARMv8-M).
+        10 => state.msplim = value & !0x7,
+        11 => state.psplim = value & !0x7,
         16 => state.primask = value & 1 != 0, // PRIMASK
         17 => {
             // BASEPRI: full 8-bit write, lower nibble RES0 on RP2350.
@@ -507,13 +641,13 @@ pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>>(
     }
 
     // Fetch first halfword
-    let hw1 = bus.read16(ctx, state.pc).map_err(CpuError::BusError)?;
+    let hw1 = bus.read16(ctx, state.pc).map_err(CpuError::FetchError)?;
 
     // Fetch second halfword if 32-bit prefix
     let hw2 = if decode::is_32bit_prefix(hw1) {
         Some(
             bus.read16(ctx, state.pc.wrapping_add(2))
-                .map_err(CpuError::BusError)?,
+                .map_err(CpuError::FetchError)?,
         )
     } else {
         None
@@ -543,7 +677,32 @@ pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>>(
         {
             return Err(CpuError::UnmodelledInstruction { hw1, hw2 });
         }
-        let pc_advanced = match execute_insn(state, bus, ctx, ports, &insn) {
+        // Commit-on-success (fault step F2): every architectural fault
+        // leaves the register file exactly as it was, whatever the
+        // executor had already written (LDM register loads, writeback,
+        // FPCA, ...). Memory is protected separately: multi-access
+        // instructions preflight every access (`preflight_words`,
+        // `check_unaligned`) and SP-writeback stores check the stack limit
+        // before storing, so a faulting instruction performs no bus access
+        // at all. The DCP state (`CpuState::dcp`) is not rolled back — its
+        // only failure is the `Unimplemented` emulator stop.
+        let saved_reg = state.reg.clone();
+        let saved_monitor = (state.local_monitor, state.exclusive_committed);
+        let result = execute_insn(state, bus, ctx, ports, &insn).and_then(|advanced| {
+            // SP writes by ordinary instructions (ADD / SUB / MOV SP, LDR
+            // / LDM writeback, POP, ...) are limit-checked after the fact
+            // and rolled back; MSR MSP / PSP is exempt (ARMv8-M).
+            if !matches!(insn, DecodedInsn::Msr { .. }) {
+                if state.sp_main != saved_reg.sp_main {
+                    check_sp_limit(state, bus, ctx, true, state.sp_main)?;
+                }
+                if state.sp_process != saved_reg.sp_process {
+                    check_sp_limit(state, bus, ctx, false, state.sp_process)?;
+                }
+            }
+            Ok(advanced)
+        });
+        let pc_advanced = match result {
             Ok(advanced) => advanced,
             Err(CpuError::SvcCall { imm8 }) => {
                 // SVC retires before the SVCall exception is taken: the
@@ -555,7 +714,11 @@ pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>>(
                 }
                 return Err(CpuError::SvcCall { imm8 });
             }
-            Err(e) => return Err(e),
+            Err(e) => {
+                state.reg = saved_reg;
+                (state.local_monitor, state.exclusive_committed) = saved_monitor;
+                return Err(e);
+            }
         };
         if pc_advanced {
             state.pc = state.pc.wrapping_add(insn.width());
@@ -1032,6 +1195,13 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         // --- Load/Store Multiple ---
         DecodedInsn::Ldm { rn, register_list } => {
             let mut addr = state.read_reg(rn);
+            preflight_words(
+                bus,
+                ctx,
+                addr,
+                register_list.count_ones(),
+                BusAccessKind::Read,
+            )?;
             for i in 0..8u8 {
                 if register_list & (1 << i) != 0 {
                     let value = bus.read32(ctx, addr)?;
@@ -1049,6 +1219,13 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
 
         DecodedInsn::Stm { rn, register_list } => {
             let mut addr = state.read_reg(rn);
+            preflight_words(
+                bus,
+                ctx,
+                addr,
+                register_list.count_ones(),
+                BusAccessKind::Write,
+            )?;
             for i in 0..8u8 {
                 if register_list & (1 << i) != 0 {
                     bus.write32(ctx, addr, state.read_reg(i))?;
@@ -1063,6 +1240,8 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         DecodedInsn::Push { register_list, lr } => {
             let count = register_list.count_ones() + lr as u32;
             let mut addr = state.sp().wrapping_sub(count * 4);
+            check_sp_writeback(state, bus, ctx, 13, addr)?;
+            preflight_words(bus, ctx, addr, count, BusAccessKind::Write)?;
             state.set_sp(addr);
             for i in 0..8u8 {
                 if register_list & (1 << i) != 0 {
@@ -1081,6 +1260,13 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             // = BXWritePC: bit 0 = 0 is INVSTATE) before committing any
             // register or SP, so a faulting POP does not retire.
             let mut addr = state.sp();
+            preflight_words(
+                bus,
+                ctx,
+                addr,
+                register_list.count_ones() + pc as u32,
+                BusAccessKind::Read,
+            )?;
             let mut values = [0u32; 8];
             for (i, slot) in values.iter_mut().enumerate() {
                 if register_list & (1 << i) != 0 {
@@ -1381,11 +1567,14 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         }
 
         DecodedInsn::Sdiv { rd, rn, rm } => {
-            // Signed integer division, truncates toward zero.
-            // Division by zero returns 0 per ARMv8-M (unless CCR.DIV_0_TRP,
-            // which we don't yet model — that would raise a UsageFault).
+            // Signed integer division, truncates toward zero. Division by
+            // zero returns 0, or raises UsageFault DIVBYZERO when
+            // CCR.DIV_0_TRP = 1.
             let n = state.read_reg(rn) as i32;
             let m = state.read_reg(rm) as i32;
+            if m == 0 && read_ccr(bus, ctx) & CCR_DIV_0_TRP != 0 {
+                return Err(CpuError::DivideByZero);
+            }
             let result = if m == 0 {
                 0
             } else {
@@ -1399,6 +1588,9 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         DecodedInsn::Udiv { rd, rn, rm } => {
             let n = state.read_reg(rn);
             let m = state.read_reg(rm);
+            if m == 0 && read_ccr(bus, ctx) & CCR_DIV_0_TRP != 0 {
+                return Err(CpuError::DivideByZero);
+            }
             let result = if m == 0 { 0 } else { n / m };
             state.write_reg(rd, result);
             Ok(true)
@@ -1571,7 +1763,8 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
                 state.read_reg(rn)
             };
             let addr = base.wrapping_add(imm as u32);
-            state.s[sd as usize] = read32_any(bus, ctx, addr)?;
+            // VLDR is MemA: word alignment required (UNALIGNED otherwise).
+            state.s[sd as usize] = bus.read32(ctx, addr)?;
             Ok(true)
         }
 
@@ -1583,7 +1776,8 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             };
             let addr = base.wrapping_add(imm as u32);
             let v = state.s[sd as usize];
-            write32_any(bus, ctx, addr, v)?;
+            // VSTR is MemA: word alignment required (UNALIGNED otherwise).
+            bus.write32(ctx, addr, v)?;
             Ok(true)
         }
 
@@ -1930,6 +2124,11 @@ fn execute_load_store_imm<Ctx, B: BusAccessor<Ctx>>(
     let base = state.read_reg(rn);
     let offset_addr = base.wrapping_add(imm as u32);
     let access_addr = if index { offset_addr } else { base };
+    if wback {
+        // `str rX, [sp, #-4]!` must not store when the new SP violates the
+        // stack limit.
+        check_sp_writeback(state, bus, ctx, rn, offset_addr)?;
+    }
 
     execute_load_store_at(state, bus, ctx, op, rt, access_addr)?;
 
@@ -1945,13 +2144,19 @@ fn execute_load_store_imm<Ctx, B: BusAccessor<Ctx>>(
 //
 // Real M33 supports unaligned word/halfword accesses to Normal memory for
 // the single load/stores (LDR/LDRH/LDRSH/STR/STRH, any addressing form)
-// when CCR.UNALIGN_TRP = 0 (the default): the load/store unit splits the
+// when CCR.UNALIGN_TRP = 0 (the default; with UNALIGN_TRP = 1 they raise
+// UsageFault UNALIGNED, fault step F2): the load/store unit splits the
 // access into multiple bus transactions. The AHB fabric itself never sees
 // an unaligned transfer — which is why `BusAccessor` keeps its
 // aligned-only contract and the split lives here in the executor.
 //
-// LDM/STM/PUSH/POP and instruction fetch remain strict (alignment is
-// architecturally required there), and the M0+ core (rp2040) is untouched
+// Every byte of a split access is probed before the first is performed
+// (fault step F2), so a split access crossing into unmapped memory faults
+// without a partial store or a consumed read side effect.
+//
+// LDM/STM/PUSH/POP, LDRD/STRD, exclusives, VLDR/VSTR/VLDM/VSTM and
+// instruction fetch remain strict (alignment is architecturally required
+// there: UNALIGNED regardless of UNALIGN_TRP), and the M0+ core (rp2040) is untouched
 // (real M0+ HardFaults on any unaligned access).
 //
 // R-2 forward-plan (smart-friend review, 2026-06): once the RP2350 SoC
@@ -1966,10 +2171,11 @@ pub(super) fn read16_any<Ctx, B: BusAccessor<Ctx>>(
     bus: &mut B,
     ctx: &Ctx,
     addr: u32,
-) -> Result<u16, essiun_core::bus::BusError> {
+) -> Result<u16, BusError> {
     if addr.is_multiple_of(2) {
         bus.read16(ctx, addr)
     } else {
+        check_unaligned(bus, ctx, addr, AccessWidth::HalfWord, BusAccessKind::Read)?;
         let lo = bus.read8(ctx, addr)? as u16;
         let hi = bus.read8(ctx, addr.wrapping_add(1))? as u16;
         Ok((hi << 8) | lo)
@@ -1980,10 +2186,11 @@ pub(super) fn read32_any<Ctx, B: BusAccessor<Ctx>>(
     bus: &mut B,
     ctx: &Ctx,
     addr: u32,
-) -> Result<u32, essiun_core::bus::BusError> {
+) -> Result<u32, BusError> {
     if addr.is_multiple_of(4) {
         bus.read32(ctx, addr)
     } else {
+        check_unaligned(bus, ctx, addr, AccessWidth::Word, BusAccessKind::Read)?;
         let mut value = 0u32;
         for i in 0..4 {
             value |= (bus.read8(ctx, addr.wrapping_add(i))? as u32) << (8 * i);
@@ -1997,10 +2204,11 @@ fn write16_any<Ctx, B: BusAccessor<Ctx>>(
     ctx: &Ctx,
     addr: u32,
     value: u16,
-) -> Result<(), essiun_core::bus::BusError> {
+) -> Result<(), BusError> {
     if addr.is_multiple_of(2) {
         bus.write16(ctx, addr, value)
     } else {
+        check_unaligned(bus, ctx, addr, AccessWidth::HalfWord, BusAccessKind::Write)?;
         bus.write8(ctx, addr, value as u8)?;
         bus.write8(ctx, addr.wrapping_add(1), (value >> 8) as u8)
     }
@@ -2011,10 +2219,11 @@ pub(super) fn write32_any<Ctx, B: BusAccessor<Ctx>>(
     ctx: &Ctx,
     addr: u32,
     value: u32,
-) -> Result<(), essiun_core::bus::BusError> {
+) -> Result<(), BusError> {
     if addr.is_multiple_of(4) {
         bus.write32(ctx, addr, value)
     } else {
+        check_unaligned(bus, ctx, addr, AccessWidth::Word, BusAccessKind::Write)?;
         for i in 0..4 {
             bus.write8(ctx, addr.wrapping_add(i), (value >> (8 * i)) as u8)?;
         }

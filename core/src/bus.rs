@@ -24,6 +24,36 @@ pub trait BusAccessor<Ctx> {
     fn write8(&mut self, ctx: &Ctx, address: u32, value: u8) -> Result<(), BusError>;
     fn write16(&mut self, ctx: &Ctx, address: u32, value: u16) -> Result<(), BusError>;
     fn write32(&mut self, ctx: &Ctx, address: u32, value: u32) -> Result<(), BusError>;
+
+    /// Side-effect-free check of whether a `kind` access of `width` at
+    /// `address` would succeed (alignment, mapping, writability), returning
+    /// the error the real access would report. Executors use it to validate
+    /// every access of a multi-access instruction (LDM/STM, exception
+    /// stacking, split unaligned accesses) before performing any of them,
+    /// so a precise fault never leaves a partial memory update or a
+    /// consumed read side effect behind.
+    ///
+    /// The default reports success, i.e. *no* preflight guarantee: the
+    /// real access can still fail. Buses that back fault-precise cores
+    /// (RP2350 `SystemBus`, `SimpleBus`, [`MockBus`]) override it.
+    fn probe(
+        &self,
+        _ctx: &Ctx,
+        _address: u32,
+        _width: AccessWidth,
+        _kind: BusAccessKind,
+    ) -> Result<(), BusError> {
+        Ok(())
+    }
+}
+
+/// Byte size of an access width.
+pub const fn width_bytes(width: AccessWidth) -> u32 {
+    match width {
+        AccessWidth::Byte => 1,
+        AccessWidth::HalfWord => 2,
+        AccessWidth::Word => 4,
+    }
 }
 
 /// Record of a single bus access (for test assertions).
@@ -124,6 +154,21 @@ impl MockBus {
 
 /// MockBus accepts any context type — it ignores the context.
 impl<Ctx> BusAccessor<Ctx> for MockBus {
+    fn probe(
+        &self,
+        _ctx: &Ctx,
+        address: u32,
+        width: AccessWidth,
+        _kind: BusAccessKind,
+    ) -> Result<(), BusError> {
+        Self::check_alignment(address, width)?;
+        let offset = self.offset(address)?;
+        if offset + width_bytes(width) as usize > self.memory.len() {
+            return Err(BusError::Unmapped { address });
+        }
+        Ok(())
+    }
+
     fn read8(&mut self, _ctx: &Ctx, address: u32) -> Result<u8, BusError> {
         let offset = self.offset(address)?;
         let value = self.memory[offset];
@@ -293,6 +338,31 @@ mod tests {
     }
 
     #[test]
+    fn probe_reports_the_error_of_the_real_access_without_logging() {
+        let bus = MockBus::new(BASE, SIZE);
+        let probe = |a, w| BusAccessor::<()>::probe(&bus, &(), a, w, BusAccessKind::Write);
+        assert_eq!(probe(BASE, AccessWidth::Word), Ok(()));
+        assert!(matches!(
+            probe(BASE + 2, AccessWidth::Word),
+            Err(BusError::Alignment { .. })
+        ));
+        assert_eq!(
+            probe(BASE + SIZE as u32 - 2, AccessWidth::Word),
+            Err(BusError::Alignment {
+                address: BASE + SIZE as u32 - 2,
+                width: AccessWidth::Word
+            })
+        );
+        assert_eq!(
+            probe(BASE + SIZE as u32, AccessWidth::Byte),
+            Err(BusError::Unmapped {
+                address: BASE + SIZE as u32
+            })
+        );
+        assert!(bus.access_log().is_empty(), "probe must not log");
+    }
+
+    #[test]
     fn load_and_peek() {
         let mut bus = MockBus::new(BASE, SIZE);
         bus.load(BASE + 10, &[0xAA, 0xBB, 0xCC]);
@@ -321,6 +391,28 @@ mod proptests {
             let mut bus = MockBus::new(BASE, SIZE);
             bus.write16(&(), BASE + offset, value).unwrap();
             prop_assert_eq!(bus.read16(&(), BASE + offset).unwrap(), value);
+        }
+
+        /// `probe` predicts exactly what the real access reports.
+        #[test]
+        fn probe_agrees_with_access(
+            address in (BASE - 8)..(BASE + SIZE as u32 + 8),
+            w in 0u8..3,
+            write in any::<bool>(),
+        ) {
+            let width = [AccessWidth::Byte, AccessWidth::HalfWord, AccessWidth::Word][w as usize];
+            let mut bus = MockBus::new(BASE, SIZE);
+            let kind = if write { BusAccessKind::Write } else { BusAccessKind::Read };
+            let probed = BusAccessor::<()>::probe(&bus, &(), address, width, kind);
+            let real = match (width, write) {
+                (AccessWidth::Byte, false) => bus.read8(&(), address).map(|_| ()),
+                (AccessWidth::HalfWord, false) => bus.read16(&(), address).map(|_| ()),
+                (AccessWidth::Word, false) => bus.read32(&(), address).map(|_| ()),
+                (AccessWidth::Byte, true) => bus.write8(&(), address, 0),
+                (AccessWidth::HalfWord, true) => bus.write16(&(), address, 0),
+                (AccessWidth::Word, true) => bus.write32(&(), address, 0),
+            };
+            prop_assert_eq!(probed, real);
         }
 
         #[test]

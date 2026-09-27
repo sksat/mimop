@@ -14,6 +14,14 @@
 //! stack, which now lives here (`active`) so ICSR.VECTACTIVE and
 //! SHCSR.*ACT share one source of truth.
 //!
+//! Fault step F2 latches the BusFault causes (PRECISERR + BFAR/BFARVALID,
+//! IBUSERR, STKERR, UNSTKERR) and the UsageFault UNALIGNED / DIVBYZERO /
+//! STKOF bits, and gives CCR its ARMv8-M shape: reset value 0x0000_0201
+//! (bit 0 and STKALIGN are RES1), software-writable USERSETMPEND /
+//! UNALIGN_TRP / DIV_0_TRP / BFHFNMIGN / STKOFHFNMIGN. The executor reads
+//! CCR over the bus (like CPACR) when it needs UNALIGN_TRP / DIV_0_TRP /
+//! STKOFHFNMIGN.
+//!
 //! Anything else inside the 0xE000E000-0xE000EFFF window reads as 0 and
 //! accepts writes silently — the upstream silent-stub policy R-2 used
 //! is preserved for unimplemented registers.
@@ -23,7 +31,7 @@
 //! banks are explicit non-goals here and live behind `KNOWN LIMITATIONS`.
 
 /// System Control Space register set (MVP).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Scs {
     vtor: u32,
     aircr_prigroup: u8,
@@ -40,7 +48,8 @@ pub struct Scs {
     cfsr: u32,
     /// HardFault Status Register (VECTTBL / FORCED / DEBUGEVT), W1C.
     hfsr: u32,
-    /// MemManage / BusFault address registers: plain R/W storage in F1.
+    /// MemManage / BusFault address registers. BFAR is latched by precise
+    /// data BusFaults (F2, [`Self::latch_bfar`]); both stay software R/W.
     mmfar: u32,
     bfar: u32,
     /// Per-core nested active-exception stack (exception numbers, most
@@ -78,9 +87,10 @@ const OFFSET_MMFAR: u32 = 0xD34;
 const OFFSET_BFAR: u32 = 0xD38;
 
 /// CFSR bit definitions (ARMv8-M ARM D1.2.7 CFSR: MMFSR [7:0], BFSR [15:8],
-/// UFSR [31:16]). F1 latches only the UFSR UNDEFINSTR / INVSTATE / NOCP
-/// bits; the rest are defined so they W1C correctly and so F2/F3 can set
-/// them.
+/// UFSR [31:16]). F1 latches UNDEFINSTR / INVSTATE / NOCP; F2 adds
+/// PRECISERR / BFARVALID / IBUSERR / STKERR / UNSTKERR / UNALIGNED /
+/// DIVBYZERO / STKOF. The MemManage bits, IMPRECISERR, LSPERR / MLSPERR
+/// and INVPC are defined (W1C) but never latched yet.
 pub mod cfsr {
     pub const IACCVIOL: u32 = 1 << 0;
     pub const DACCVIOL: u32 = 1 << 1;
@@ -124,6 +134,29 @@ pub mod cfsr {
         | STKOF
         | UNALIGNED
         | DIVBYZERO;
+}
+
+/// CCR bit definitions (ARMv8-M ARM CCR, Mainline without caches: DC / IC
+/// / BP are RAZ/WI on the Cortex-M33).
+pub mod ccr {
+    /// Bit 0 (formerly NONBASETHRDENA) is RES1 on ARMv8-M.
+    pub const RES1_BIT0: u32 = 1 << 0;
+    pub const USERSETMPEND: u32 = 1 << 1;
+    /// Trap every unaligned word / halfword access (UsageFault UNALIGNED).
+    pub const UNALIGN_TRP: u32 = 1 << 3;
+    /// Trap SDIV / UDIV by zero (UsageFault DIVBYZERO).
+    pub const DIV_0_TRP: u32 = 1 << 4;
+    /// Ignore precise data BusFaults at priority -1 / -2 (not modelled:
+    /// storage only).
+    pub const BFHFNMIGN: u32 = 1 << 8;
+    /// STKALIGN, RES1 on ARMv8-M.
+    pub const STKALIGN: u32 = 1 << 9;
+    /// Ignore stack-limit violations at priority -1 / -2.
+    pub const STKOFHFNMIGN: u32 = 1 << 10;
+    /// Reset value: the RES1 bits only.
+    pub const RESET: u32 = RES1_BIT0 | STKALIGN;
+    /// Software-writable bits.
+    pub const WRITABLE: u32 = USERSETMPEND | UNALIGN_TRP | DIV_0_TRP | BFHFNMIGN | STKOFHFNMIGN;
 }
 
 /// HFSR bit definitions (ARMv8-M ARM HFSR). All W1C.
@@ -195,6 +228,29 @@ const AIRCR_VECTKEY_WRITE: u32 = 0x05FA_0000;
 const AIRCR_VECTKEY_MASK: u32 = 0xFFFF_0000;
 const AIRCR_SYSRESETREQ: u32 = 1 << 2;
 const AIRCR_PRIGROUP_MASK: u32 = 0x7 << 8;
+
+impl Default for Scs {
+    fn default() -> Self {
+        Self {
+            vtor: 0,
+            aircr_prigroup: 0,
+            ccr: ccr::RESET,
+            shpr1: 0,
+            shpr2: 0,
+            shpr3: 0,
+            shcsr: 0,
+            cfsr: 0,
+            hfsr: 0,
+            mmfar: 0,
+            bfar: 0,
+            active: Vec::new(),
+            cpacr: 0,
+            pendsv_set: false,
+            pendst_set: false,
+            sysresetreq: false,
+        }
+    }
+}
 
 impl Scs {
     pub fn new() -> Self {
@@ -276,6 +332,14 @@ impl Scs {
     /// Latch CFSR fault-cause bits (sticky until software W1Cs them).
     pub fn latch_cfsr(&mut self, bits: u32) {
         self.cfsr |= bits & cfsr::DEFINED;
+    }
+
+    /// Latch a precise data BusFault address: BFAR = `address` and
+    /// CFSR.BFARVALID. BFAR keeps its value when software W1Cs BFARVALID
+    /// (the address is then just stale, as on silicon).
+    pub fn latch_bfar(&mut self, address: u32) {
+        self.bfar = address;
+        self.cfsr |= cfsr::BFARVALID;
     }
 
     /// Latch HFSR bits (sticky until software W1Cs them).
@@ -400,7 +464,7 @@ impl Scs {
                     self.sysresetreq = true;
                 }
             }
-            OFFSET_CCR => self.ccr = value,
+            OFFSET_CCR => self.ccr = ccr::RESET | (value & ccr::WRITABLE),
             OFFSET_SHPR1 => self.shpr1 = value & SHPR1_MASK,
             OFFSET_SHPR2 => self.shpr2 = value & SHPR2_MASK,
             OFFSET_SHPR3 => self.shpr3 = value & SHPR3_MASK,
@@ -430,7 +494,7 @@ mod tests {
     fn defaults_are_zero() {
         let scs = Scs::new();
         assert_eq!(scs.vtor(), 0);
-        assert_eq!(scs.ccr(), 0);
+        assert_eq!(scs.ccr(), ccr::RESET);
         assert_eq!(scs.shpr1(), 0);
         assert!(!scs.pendsv_set());
         assert!(!scs.pendst_set());
@@ -573,6 +637,47 @@ mod tests {
         assert_eq!(scs.hfsr(), hfsr::FORCED);
         scs.write(OFFSET_HFSR, hfsr::FORCED);
         assert_eq!(scs.hfsr(), 0);
+    }
+
+    #[test]
+    fn ccr_resets_to_res1_bits_and_keeps_only_writable_bits() {
+        let mut scs = Scs::new();
+        assert_eq!(scs.read(OFFSET_CCR), 0x0000_0201, "Cortex-M33 CCR reset");
+        scs.write(OFFSET_CCR, 0);
+        assert_eq!(scs.read(OFFSET_CCR), 0x0000_0201, "RES1 bits stay set");
+        scs.write(OFFSET_CCR, 0xFFFF_FFFF);
+        assert_eq!(
+            scs.read(OFFSET_CCR),
+            0x0000_0201
+                | ccr::USERSETMPEND
+                | ccr::UNALIGN_TRP
+                | ccr::DIV_0_TRP
+                | ccr::BFHFNMIGN
+                | ccr::STKOFHFNMIGN,
+            "DC/IC/BP (no caches) and reserved bits are RAZ/WI"
+        );
+        scs.write(OFFSET_CCR, ccr::DIV_0_TRP);
+        assert_eq!(
+            scs.ccr() & (ccr::DIV_0_TRP | ccr::UNALIGN_TRP),
+            ccr::DIV_0_TRP
+        );
+    }
+
+    #[test]
+    fn precise_busfault_latches_bfar_and_bfarvalid() {
+        let mut scs = Scs::new();
+        scs.latch_cfsr(cfsr::PRECISERR);
+        scs.latch_bfar(0x3000_0004);
+        assert_eq!(scs.read(OFFSET_BFAR), 0x3000_0004);
+        assert_eq!(scs.cfsr(), cfsr::PRECISERR | cfsr::BFARVALID);
+        // W1C of BFARVALID leaves the (now stale) address in BFAR.
+        scs.write(OFFSET_CFSR, cfsr::BFARVALID);
+        assert_eq!(scs.cfsr(), cfsr::PRECISERR);
+        assert_eq!(scs.bfar(), 0x3000_0004);
+        // A later precise fault overwrites BFAR.
+        scs.latch_bfar(0x3000_0100);
+        assert_eq!(scs.bfar(), 0x3000_0100);
+        assert!(scs.cfsr() & cfsr::BFARVALID != 0);
     }
 
     #[test]

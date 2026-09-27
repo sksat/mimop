@@ -23,20 +23,30 @@
 //! stacked). Frame shape on return is decided by EXC_RETURN.FType, never the
 //! live FPCA, so nested FP/non-FP exceptions interleave correctly.
 //!
+//! Atomic stacking / unstacking (fault step F2): [`push_exception_frame`]
+//! first checks the frame against the stack limit (MSPLIM / PSPLIM → STKOF)
+//! and preflights every frame word with `BusAccessor::probe` (→ STKERR);
+//! only then does it write the frame and commit the CPU state, so a failed
+//! push writes nothing and changes nothing. The caller ([`crate::sysexc`])
+//! then decides between the original and the derived exception and enters
+//! it *without* stacking via [`enter_after_failed_stacking`] (silicon also
+//! does not re-stack for a derived exception; the frame content is
+//! UNKNOWN). [`exception_return`] reads the whole frame before committing
+//! anything; on a bus error the caller delivers UNSTKERR by tail-chaining
+//! ([`enter_tail_chained`]).
+//!
 //! Scope-out (see DESIGN.md §10.9 KNOWN LIMITATIONS):
 //! - True-lazy FP stacking (FPCCR.LSPEN/LSPACT, FPCAR, deferred push) — this
 //!   is *eager* stacking only; FPCCR.ASPEN detail is likewise deferred
 //! - PSP-driven Thread mode swap on entry
 //! - NMI / PendSV / SysTick entry — PENDSV/PENDST set-bits live in
 //!   [`crate::scs::Scs`] but their handlers are not invoked (F3)
-//! - Stacking / unstacking faults (STKERR / UNSTKERR): a failed frame push
-//!   is reported to the caller, which locks the core up in F1 (F2 adds
-//!   atomic stacking); the partially written frame is not rolled back
 //! - TrustZone secure / non-secure stacking and FNC_RETURN handling
 //! - Tail-chaining and late arrival optimisations
 
-use essiun_core::bus::BusAccessor;
+use essiun_core::bus::{BusAccessKind, BusAccessor, BusError};
 
+use super::execute::preflight_words;
 use super::state::{CpuState, ExecMode};
 use crate::nvic::Nvic;
 use crate::scs::Scs;
@@ -95,6 +105,31 @@ pub fn vector_address(scs: &Scs, exception_number: u16) -> u32 {
     scs.vtor().wrapping_add((exception_number as u32) * 4)
 }
 
+/// Why [`push_exception_frame`] could not stack. Nothing was written and
+/// the CPU state is unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StackingFault {
+    /// The frame would go below MSPLIM / PSPLIM (UsageFault STKOF).
+    Limit { limit: u32 },
+    /// A frame word cannot be written (BusFault STKERR, no BFAR).
+    Bus(BusError),
+}
+
+/// A failed exception-frame push, with what an entry that proceeds anyway
+/// (derived exception, see [`crate::sysexc`]) must commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackingFailure {
+    pub fault: StackingFault,
+    /// SP the failed push leaves behind: the frame address for a bus
+    /// error (the frame is allocated, its content UNKNOWN), the stack limit
+    /// for STKOF (ARMv8-M sets SP to the limit; no word is written).
+    pub sp: u32,
+    /// The frame belonged on the MSP (else the PSP).
+    pub on_main: bool,
+    /// EXC_RETURN describing the interrupted context.
+    pub exc_return: u32,
+}
+
 /// External-IRQ entry: fetch the vector, push the frame
 /// ([`push_exception_frame`]) and move the IRQ from pending to active in
 /// the NVIC. The caller (system layer) records the active exception on the
@@ -107,13 +142,34 @@ pub fn exception_entry<Ctx, B: BusAccessor<Ctx>>(
     nvic: &mut Nvic,
     scs: &Scs,
     irq: u8,
-) -> Result<(), essiun_core::bus::BusError> {
+) -> Result<(), StackingFailure> {
     let exception_number = irq_to_exception_number(irq);
-    let vector = bus.read32(ctx, vector_address(scs, exception_number))?;
+    let vector = bus
+        .read32(ctx, vector_address(scs, exception_number))
+        .map_err(|e| StackingFailure {
+            fault: StackingFault::Bus(e),
+            sp: state.sp(),
+            on_main: state.sp_is_main(),
+            exc_return: exc_return_for(state),
+        })?;
     push_exception_frame(state, bus, ctx, exception_number, vector)?;
     nvic.clear_pending(irq);
     nvic.set_active(irq);
     Ok(())
+}
+
+/// EXC_RETURN for an exception taken from the current context: Handler
+/// or Thread (+ MSP / PSP), basic or extended (CONTROL.FPCA) frame.
+pub fn exc_return_for(state: &CpuState) -> u32 {
+    let fp_active = state.control & CONTROL_FPCA_BIT != 0;
+    match (state.mode, state.control & 0x02 != 0, fp_active) {
+        (ExecMode::Handler, _, false) => EXC_RETURN_HANDLER_MSP,
+        (ExecMode::Handler, _, true) => EXC_RETURN_HANDLER_MSP_FP,
+        (_, true, false) => EXC_RETURN_THREAD_PSP,
+        (_, true, true) => EXC_RETURN_THREAD_PSP_FP,
+        (_, false, false) => EXC_RETURN_THREAD_MSP,
+        (_, false, true) => EXC_RETURN_THREAD_MSP_FP,
+    }
 }
 
 /// Push the exception frame for `exception_number`, switch to Handler
@@ -127,18 +183,21 @@ pub fn exception_entry<Ctx, B: BusAccessor<Ctx>>(
 /// handler's first instruction then faults with INVSTATE, exactly like
 /// silicon.
 ///
-/// CPU state (SP, LR, PC, EPSR.T/IT, mode, CONTROL, IPSR, the local
-/// exclusive monitor) is only committed after
-/// every frame word was written; on a stacking bus error the CPU is left
-/// as it was (the words already written are not rolled back).
+/// Atomic (fault step F2): the frame is checked against the stack limit
+/// (MSPLIM / PSPLIM of the stack it goes on) and every word is preflighted
+/// with `BusAccessor::probe` before the first write. On failure nothing is
+/// written and the CPU state is untouched; the returned
+/// [`StackingFailure`] says what a derived entry must commit
+/// ([`enter_after_failed_stacking`]).
 pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>>(
     state: &mut CpuState,
     bus: &mut B,
     ctx: &Ctx,
     exception_number: u16,
     vector: u32,
-) -> Result<(), essiun_core::bus::BusError> {
+) -> Result<(), StackingFailure> {
     let frame_sp = state.sp();
+    let on_main = state.sp_is_main();
 
     // Eager FP context stacking: if the interrupted context had an active FP
     // context (CONTROL.FPCA == 1, set by [`crate::cpu::execute`] on any VFP
@@ -146,15 +205,7 @@ pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>>(
     // S0-S15 + FPSCR, so the handler may freely clobber them. Otherwise the
     // classic basic frame (FType=1) is pushed unchanged.
     let fp_active = state.control & CONTROL_FPCA_BIT != 0;
-
-    let exc_return = match (state.mode, state.control & 0x02 != 0, fp_active) {
-        (ExecMode::Handler, _, false) => EXC_RETURN_HANDLER_MSP,
-        (ExecMode::Handler, _, true) => EXC_RETURN_HANDLER_MSP_FP,
-        (_, true, false) => EXC_RETURN_THREAD_PSP,
-        (_, true, true) => EXC_RETURN_THREAD_PSP_FP,
-        (_, false, false) => EXC_RETURN_THREAD_MSP,
-        (_, false, true) => EXC_RETURN_THREAD_MSP_FP,
-    };
+    let exc_return = exc_return_for(state);
 
     // Basic 8-word integer frame (low-to-high address):
     //   SP+0:R0, +4:R1, +8:R2, +12:R3, +16:R12, +20:LR, +24:ReturnPC, +28:xPSR
@@ -185,15 +236,39 @@ pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>>(
         stacked_xpsr |= XPSR_STKALIGN_BIT;
     }
 
-    bus.write32(ctx, new_sp, state.r[0])?;
-    bus.write32(ctx, new_sp.wrapping_add(4), state.r[1])?;
-    bus.write32(ctx, new_sp.wrapping_add(8), state.r[2])?;
-    bus.write32(ctx, new_sp.wrapping_add(12), state.r[3])?;
-    bus.write32(ctx, new_sp.wrapping_add(16), state.read_reg(12))?;
-    bus.write32(ctx, new_sp.wrapping_add(20), state.lr)?;
-    bus.write32(ctx, new_sp.wrapping_add(24), return_pc)?;
-    bus.write32(ctx, new_sp.wrapping_add(28), stacked_xpsr)?;
+    // Stack limit (ARMv8-M PushStack): a frame below MSPLIM / PSPLIM is a
+    // STKOF. SP is set to the limit and nothing is stacked (silicon may
+    // write the words at or above the limit; the emulator writes none).
+    let limit = state.sp_limit(on_main);
+    if new_sp < limit {
+        return Err(StackingFailure {
+            fault: StackingFault::Limit { limit },
+            sp: limit,
+            on_main,
+            exc_return,
+        });
+    }
+    let fail = |e| StackingFailure {
+        fault: StackingFault::Bus(e),
+        sp: new_sp,
+        on_main,
+        exc_return,
+    };
+    // Preflight every frame word so a bus error part-way through the frame
+    // writes nothing (STKERR).
+    preflight_words(bus, ctx, new_sp, base_size / 4, BusAccessKind::Write).map_err(fail)?;
 
+    let mut words = [0u32; 26];
+    words[..8].copy_from_slice(&[
+        state.r[0],
+        state.r[1],
+        state.r[2],
+        state.r[3],
+        state.read_reg(12),
+        state.lr,
+        return_pc,
+        stacked_xpsr,
+    ]);
     if fp_active {
         // Extended FP frame (ARMv8-M ARM B3.19 / Fig B1-3): the integer
         // frame (R0..xPSR) occupies the LOW addresses (SP+0x00..+0x1C) and
@@ -205,13 +280,29 @@ pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>>(
         // FPCAR defaulting to frameptr+0x20 (the base of the FP area) and
         // ensures fault/RTOS handlers can read stacked PC (SP+0x18) and
         // xPSR (SP+0x1C) at the same offsets as a basic frame.
-        for i in 0..16 {
-            bus.write32(ctx, new_sp.wrapping_add(0x20 + i * 4), state.s[i as usize])?;
-        }
-        bus.write32(ctx, new_sp.wrapping_add(0x60), state.fpscr)?;
-        bus.write32(ctx, new_sp.wrapping_add(0x64), 0)?; // reserved
+        words[8..24].copy_from_slice(&state.s[..16]);
+        words[24] = state.fpscr;
+        words[25] = 0; // reserved
+    }
+    for (i, &w) in words[..(base_size / 4) as usize].iter().enumerate() {
+        bus.write32(ctx, new_sp.wrapping_add(4 * i as u32), w)
+            .map_err(fail)?;
     }
 
+    // Commit the new stack pointer to whichever bank we just stacked on.
+    if on_main {
+        state.sp_main = new_sp;
+    } else {
+        state.sp_process = new_sp;
+    }
+    commit_handler_entry(state, exception_number, vector, exc_return);
+    Ok(())
+}
+
+/// CPU-side half of exception entry (everything but the frame and SP):
+/// LR = EXC_RETURN, Handler mode on MSP, IPSR, EPSR.T from the vector,
+/// EPSR.IT = 0, CONTROL.FPCA = 0, local monitor cleared, PC = handler.
+fn commit_handler_entry(state: &mut CpuState, exception_number: u16, vector: u32, exc_return: u32) {
     // ARMv8-M ExceptionEntry: ClearExclusiveLocal() — an interrupted
     // LDREX/STREX sequence must fail its store-exclusive and retry.
     state.local_monitor = None;
@@ -220,13 +311,6 @@ pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>>(
     // the stacked xPSR (restored on return); the handler's first
     // instructions must not be predicated by it.
     state.it_state = 0;
-
-    // Commit the new stack pointer to whichever bank we just stacked on.
-    if state.mode == ExecMode::Handler || state.control & 0x02 == 0 {
-        state.sp_main = new_sp;
-    } else {
-        state.sp_process = new_sp;
-    }
 
     state.lr = exc_return;
 
@@ -243,8 +327,39 @@ pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>>(
     state.mode = ExecMode::Handler;
     state.control &= !0x02;
     state.exception_number = exception_number;
+}
 
-    Ok(())
+/// Enter `exception_number`'s handler after [`push_exception_frame`]
+/// failed (a derived exception decided by [`crate::sysexc`]): commit the SP
+/// the failed push leaves behind (frame address, or the limit for STKOF)
+/// and the handler state, writing no memory. The interrupted context's
+/// EXC_RETURN is kept, so the stacked frame is the (UNKNOWN) one that
+/// failed — returning from such a handler is not expected to work.
+pub fn enter_after_failed_stacking(
+    state: &mut CpuState,
+    failure: &StackingFailure,
+    exception_number: u16,
+    vector: u32,
+) {
+    if failure.on_main {
+        state.sp_main = failure.sp;
+    } else {
+        state.sp_process = failure.sp;
+    }
+    commit_handler_entry(state, exception_number, vector, failure.exc_return);
+}
+
+/// Tail-chain into `exception_number` from a failed exception return
+/// (UNSTKERR, fault step F2): no frame is pushed or popped — the frame the
+/// return could not read stays where it is and the handler's LR is the
+/// same `exc_return`, so a later return retries the same unstacking.
+pub fn enter_tail_chained(
+    state: &mut CpuState,
+    exception_number: u16,
+    vector: u32,
+    exc_return: u32,
+) {
+    commit_handler_entry(state, exception_number, vector, exc_return);
 }
 
 /// Return-from-exception triggered when a BX / POP-PC writes an EXC_RETURN
@@ -262,13 +377,10 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>>(
     ctx: &Ctx,
     _nvic: &mut Nvic,
     exc_return: u32,
-) -> Result<bool, essiun_core::bus::BusError> {
+) -> Result<bool, BusError> {
     if !is_exc_return(exc_return) {
         return Ok(false);
     }
-
-    // ARMv8-M ExceptionReturn: ClearExclusiveLocal().
-    state.local_monitor = None;
 
     let use_psp = exc_return & 0x04 != 0; // bit 2: 0=MSP, 1=PSP
     let return_to_handler = exc_return & 0x08 == 0; // bit 3: 0=Handler, 1=Thread
@@ -283,14 +395,21 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>>(
         state.sp_main
     };
 
-    let r0 = bus.read32(ctx, frame_sp)?;
-    let r1 = bus.read32(ctx, frame_sp.wrapping_add(4))?;
-    let r2 = bus.read32(ctx, frame_sp.wrapping_add(8))?;
-    let r3 = bus.read32(ctx, frame_sp.wrapping_add(12))?;
-    let r12 = bus.read32(ctx, frame_sp.wrapping_add(16))?;
-    let lr = bus.read32(ctx, frame_sp.wrapping_add(20))?;
-    let return_pc = bus.read32(ctx, frame_sp.wrapping_add(24))?;
-    let xpsr = bus.read32(ctx, frame_sp.wrapping_add(28))?;
+    // Atomic unstacking (fault step F2): preflight and read the whole
+    // frame before committing anything, so an UNSTKERR leaves every
+    // register, SP and the local monitor as they were.
+    let base_size: u32 = if extended { 104 } else { 32 };
+    preflight_words(bus, ctx, frame_sp, base_size / 4, BusAccessKind::Read)?;
+    let mut words = [0u32; 26];
+    for (i, w) in words[..(base_size / 4) as usize].iter_mut().enumerate() {
+        *w = bus.read32(ctx, frame_sp.wrapping_add(4 * i as u32))?;
+    }
+    let [r0, r1, r2, r3, r12, lr, return_pc, xpsr] = [
+        words[0], words[1], words[2], words[3], words[4], words[5], words[6], words[7],
+    ];
+
+    // ARMv8-M ExceptionReturn: ClearExclusiveLocal().
+    state.local_monitor = None;
 
     state.r[0] = r0;
     state.r[1] = r1;
@@ -305,17 +424,14 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>>(
         // Restore S0-S15 from SP+0x20..+0x5C and FPSCR from SP+0x60. S16-S31
         // are callee-saved and were never stacked, so they are intentionally
         // left untouched (the handler "owns" them across the return).
-        for i in 0..16 {
-            state.s[i as usize] = bus.read32(ctx, frame_sp.wrapping_add(0x20 + i * 4))?;
-        }
-        state.fpscr = bus.read32(ctx, frame_sp.wrapping_add(0x60))?;
+        state.s[..16].copy_from_slice(&words[8..24]);
+        state.fpscr = words[24];
     }
 
     // Reverse the CCR.STKALIGN fixup: if the entry inserted a pad word the
     // stacked xPSR[9] is 1, so add an extra word back on top of the frame to
     // restore the pre-entry SP. ARMv8-M ARM B3.3.4. The base frame size is
     // 104 for the extended frame, 32 for the basic frame.
-    let base_size = if extended { 104 } else { 32 };
     let stkalign_pad = if xpsr & XPSR_STKALIGN_BIT != 0 { 4 } else { 0 };
     let new_sp = frame_sp.wrapping_add(base_size).wrapping_add(stkalign_pad);
     if use_psp {

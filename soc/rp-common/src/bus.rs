@@ -1,6 +1,6 @@
 //! Memory-region bus shared by RP-family SoCs.
 
-use essiun_core::bus::{AccessWidth, BusAccessor, BusError};
+use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, width_bytes};
 
 use crate::memory::FlatMemory;
 
@@ -98,6 +98,29 @@ impl SimpleBus {
 /// Generic over the master context: SimpleBus does no arbitration, so it
 /// never inspects `ctx` (RP2040 instantiates with its `MasterId`).
 impl<Ctx> BusAccessor<Ctx> for SimpleBus {
+    fn probe(
+        &self,
+        _ctx: &Ctx,
+        address: u32,
+        width: AccessWidth,
+        kind: BusAccessKind,
+    ) -> Result<(), BusError> {
+        if width != AccessWidth::Byte {
+            Self::check_alignment(address, width)?;
+        }
+        let last = address.wrapping_add(width_bytes(width) - 1);
+        match self.find_memory(address) {
+            Some(m) if m.contains(last) => {
+                if kind == BusAccessKind::Write && m.is_read_only() {
+                    Err(BusError::ReadOnly { address })
+                } else {
+                    Ok(())
+                }
+            }
+            _ => Err(BusError::Unmapped { address }),
+        }
+    }
+
     fn read8(&mut self, _ctx: &Ctx, address: u32) -> Result<u8, BusError> {
         self.find_memory(address)
             .and_then(|m| m.read8(address))
@@ -224,6 +247,37 @@ mod tests {
         assert_eq!(bus.read8(&(), 0x2000_0000).unwrap(), 0x11);
         assert_eq!(bus.read16(&(), 0x2000_0002).unwrap(), 0x2233);
         assert_eq!(bus.read32(&(), 0x2000_0000).unwrap(), 0x2233_0011);
+    }
+
+    /// `probe` predicts the outcome of the real access for every region
+    /// edge (ROM / XIP read-only, SRAM end, alignment, unmapped).
+    #[test]
+    fn probe_agrees_with_access() {
+        let sram_end = 0x2000_0000 + TEST_MAP.sram_size as u32;
+        let rom_end = TEST_MAP.rom_size as u32;
+        let mut addrs = vec![0x6000_0000, 0x1000_0000, 0x2000_0000];
+        for edge in [sram_end, rom_end] {
+            addrs.extend((edge - 6)..(edge + 3));
+        }
+        for &a in &addrs {
+            for width in [AccessWidth::Byte, AccessWidth::HalfWord, AccessWidth::Word] {
+                for kind in [BusAccessKind::Read, BusAccessKind::Write] {
+                    let mut bus = SimpleBus::with_map(&TEST_MAP);
+                    let probed = BusAccessor::<()>::probe(&bus, &(), a, width, kind);
+                    let real = match (width, kind) {
+                        (AccessWidth::Byte, BusAccessKind::Read) => bus.read8(&(), a).map(|_| ()),
+                        (AccessWidth::HalfWord, BusAccessKind::Read) => {
+                            bus.read16(&(), a).map(|_| ())
+                        }
+                        (AccessWidth::Word, BusAccessKind::Read) => bus.read32(&(), a).map(|_| ()),
+                        (AccessWidth::Byte, BusAccessKind::Write) => bus.write8(&(), a, 0),
+                        (AccessWidth::HalfWord, BusAccessKind::Write) => bus.write16(&(), a, 0),
+                        (AccessWidth::Word, BusAccessKind::Write) => bus.write32(&(), a, 0),
+                    };
+                    assert_eq!(probed, real, "{a:#x} {width:?} {kind:?}");
+                }
+            }
+        }
     }
 
     #[test]

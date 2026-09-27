@@ -11,7 +11,7 @@
 //! in later R-steps; TIMER IRQ wiring lands in R-2-B alongside NVIC.
 
 use essiun_core::board::UartRxAccept;
-use essiun_core::bus::{BusAccessor, BusError};
+use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 use essiun_core::profile::ProfileCounters;
 use essiun_core::rtt_poller::RttMemory;
 use essiun_core::time::Tick;
@@ -262,9 +262,11 @@ pub struct Rp2350System {
 }
 
 /// How [`Rp2350System`] handles an architectural fault raised by an
-/// instruction (UsageFault UNDEFINSTR / INVSTATE / NOCP, SVCall — see
-/// [`crate::sysexc::classify`]). Emulator stops (BKPT, unimplemented
-/// instructions, bus errors in F1, RCP faults) always halt.
+/// instruction (UsageFault UNDEFINSTR / INVSTATE / NOCP / UNALIGNED /
+/// DIVBYZERO / STKOF, precise BusFault, SVCall — see
+/// [`crate::sysexc::classify`]) or by an exception return (UNSTKERR).
+/// Emulator stops (BKPT, unimplemented instructions, bus errors at
+/// addresses silicon would answer, RCP faults) always halt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FaultPolicy {
     /// Deliver the exception architecturally (vector through VTOR,
@@ -855,10 +857,28 @@ impl Rp2350System {
                     // disagreed — should not happen, but be safe.
                 }
                 Err(e) => {
-                    self.halted = true;
-                    self.halt_reason =
-                        Some(format!("core{core_id} exception_return bus error: {e:?}"));
-                    return false;
+                    // Nothing was unstacked (atomic exception return).
+                    if self.fault_policy == FaultPolicy::HaltBeforeDelivery {
+                        self.halted = true;
+                        self.halt_reason =
+                            Some(format!("core{core_id} exception_return bus error: {e:?}"));
+                        return false;
+                    }
+                    // UNSTKERR: tail-chain into BusFault / HardFault.
+                    let mut bus = SimpleBusOnly { bus: &mut self.bus };
+                    if let Err(lockup) = crate::sysexc::deliver_unstacking_fault(
+                        core_id,
+                        state,
+                        &mut bus,
+                        &(),
+                        nvic,
+                        scs,
+                        exc_return,
+                        e,
+                    ) {
+                        self.enter_lockup(lockup);
+                        return false;
+                    }
                 }
             }
         }
@@ -904,9 +924,10 @@ impl Rp2350System {
             return String::new();
         }
         format!(
-            " (in exception {active}, CFSR={:#010x} HFSR={:#010x})",
+            " (in exception {active}, CFSR={:#010x} HFSR={:#010x}{})",
             scs.cfsr(),
-            scs.hfsr()
+            scs.hfsr(),
+            bfar_suffix(scs)
         )
     }
 
@@ -1245,8 +1266,13 @@ impl Rp2350System {
             return;
         };
         let mut bus_for_entry = SimpleBusOnly { bus: &mut self.bus };
-        let result =
-            crate::sysexc::take_exception(core_id, state, &mut bus_for_entry, &(), nvic, scs, exc);
+        let take = match self.fault_policy {
+            FaultPolicy::Deliver => crate::sysexc::take_exception,
+            FaultPolicy::HaltBeforeDelivery => {
+                crate::sysexc::take_exception_halting_on_stacking_fault
+            }
+        };
+        let result = take(core_id, state, &mut bus_for_entry, &(), nvic, scs, exc);
         match result {
             Ok(_) => {
                 // Taking the exception also wakes the core from WFE
@@ -1292,9 +1318,10 @@ impl Rp2350System {
         };
         self.halted = true;
         self.halt_reason = Some(format!(
-            "{lockup} (CFSR={:#010x} HFSR={:#010x})",
+            "{lockup} (CFSR={:#010x} HFSR={:#010x}{})",
             scs.cfsr(),
-            scs.hfsr()
+            scs.hfsr(),
+            bfar_suffix(scs)
         ));
         self.lockup = Some(lockup);
     }
@@ -1705,6 +1732,15 @@ fn decode_mmio(address: u32) -> MmioRegion {
     MmioRegion::Other { addr, write_kind }
 }
 
+/// ` BFAR=...` when CFSR.BFARVALID is set (halt-reason decoration).
+fn bfar_suffix(scs: &Scs) -> String {
+    if scs.cfsr() & crate::scs::cfsr::BFARVALID != 0 {
+        format!(" BFAR={:#010x}", scs.bfar())
+    } else {
+        String::new()
+    }
+}
+
 /// Minimal CPU bus view used by exception entry / return — only routes
 /// to `SimpleBus` memory regions. Sufficient because the basic 8-word
 /// frame push and the vector-table fetch never touch peripheral MMIO
@@ -1731,6 +1767,15 @@ impl<'a> BusAccessor<()> for SimpleBusOnly<'a> {
     }
     fn write32(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
         self.bus.write32(ctx, address, value)
+    }
+    fn probe(
+        &self,
+        ctx: &(),
+        address: u32,
+        width: AccessWidth,
+        kind: BusAccessKind,
+    ) -> Result<(), BusError> {
+        BusAccessor::<()>::probe(&*self.bus, ctx, address, width, kind)
     }
 }
 
@@ -2052,6 +2097,17 @@ struct SystemBus<'a> {
 }
 
 impl<'a> SystemBus<'a> {
+    /// Side-effect-free twin of the MMIO routing: `true` when
+    /// `route_read32` / `route_write32` (and the sub-word native / RMW
+    /// paths built on them) would accept the word at `word_addr`. Every
+    /// decoded region answers except an `Other` address outside IO_BANK0.
+    fn mmio_routable(&self, word_addr: u32) -> bool {
+        match decode_mmio(word_addr) {
+            MmioRegion::Other { addr, .. } => self.io_bank0.contains(addr),
+            _ => true,
+        }
+    }
+
     fn route_read32(&mut self, address: u32) -> Option<u32> {
         match decode_mmio(address) {
             MmioRegion::Sio { offset } => {
@@ -2272,6 +2328,27 @@ impl<'a> SystemBus<'a> {
 }
 
 impl<'a> BusAccessor<()> for SystemBus<'a> {
+    /// Mirrors the access paths below: memory first (an alignment error
+    /// there is final), then MMIO routing of the containing word.
+    fn probe(
+        &self,
+        ctx: &(),
+        address: u32,
+        width: AccessWidth,
+        kind: BusAccessKind,
+    ) -> Result<(), BusError> {
+        match BusAccessor::<()>::probe(&*self.bus, ctx, address, width, kind) {
+            Ok(()) => return Ok(()),
+            Err(e @ BusError::Alignment { .. }) => return Err(e),
+            Err(_) => {}
+        }
+        if self.mmio_routable(address & !3) {
+            Ok(())
+        } else {
+            Err(BusError::Unmapped { address })
+        }
+    }
+
     fn read8(&mut self, ctx: &(), address: u32) -> Result<u8, BusError> {
         if let Ok(v) = self.bus.read8(ctx, address) {
             return Ok(v);
@@ -4172,10 +4249,92 @@ mod tests {
     /// level-sensitive INTS line drops before exception return — matching
     /// what real firmware would do. Without the clear, the level-sensitive
     /// routing would correctly re-pend on every step after return.
+    /// `SystemBus::probe` must predict every CPU access exactly (it is the
+    /// preflight behind fault step F2's no-partial-commit guarantee): same
+    /// Ok / error for memory, MMIO, silent stubs and unmapped space, for
+    /// every width and direction.
+    #[test]
+    fn system_bus_probe_agrees_with_real_accesses() {
+        let addrs = [
+            0x0000_0000,
+            0x0000_7FFC,
+            0x0000_8000,
+            0x1000_0000,
+            0x1040_0000,
+            0x2000_0000,
+            0x2008_1FFC,
+            0x2008_1FFE,
+            0x2008_2000,
+            0x3000_0000,
+            0x4001_0000, // unmodelled APB peripheral
+            IO_BANK0_BASE,
+            UART0_BASE + 0x18, // UARTFR (no read side effect)
+            TIMER0_BASE + 0x0C,
+            0x5000_0000, // DMA
+            0x6000_0000,
+            SIO_BASE + 0x004,
+            0xD000_2000,
+            0xE000_ED28,
+            0xE000_1000, // PPB silent stub
+        ];
+        for &base in &addrs {
+            for addr in [base, base + 1, base + 2] {
+                for width in [AccessWidth::Byte, AccessWidth::HalfWord, AccessWidth::Word] {
+                    for kind in [BusAccessKind::Read, BusAccessKind::Write] {
+                        let mut sys = Rp2350System::new();
+                        let mut gpio_dirty = false;
+                        let mut fifo_event = None;
+                        let mut fifo_drained = false;
+                        let mut sb = SystemBus {
+                            bus: &mut sys.bus,
+                            sio: &mut sys.sio,
+                            io_bank0: &mut sys.io_bank0,
+                            uart0: &mut sys.uart0,
+                            uart1: &mut sys.uart1,
+                            timer0: &mut sys.timer0,
+                            timer1: &mut sys.timer1,
+                            dma: &mut sys.dma,
+                            pio0: &mut sys.pio0,
+                            pio1: &mut sys.pio1,
+                            pio2: &mut sys.pio2,
+                            hstx: &mut sys.hstx,
+                            nvic: &mut sys.nvic0,
+                            scs: &mut sys.scs0,
+                            tick: Tick::ZERO,
+                            core_id: 0,
+                            gpio_dirty: &mut gpio_dirty,
+                            fifo_event: &mut fifo_event,
+                            fifo_drained: &mut fifo_drained,
+                        };
+                        let probed = sb.probe(&(), addr, width, kind);
+                        let real = match (width, kind) {
+                            (AccessWidth::Byte, BusAccessKind::Read) => {
+                                sb.read8(&(), addr).map(|_| ())
+                            }
+                            (AccessWidth::HalfWord, BusAccessKind::Read) => {
+                                sb.read16(&(), addr).map(|_| ())
+                            }
+                            (AccessWidth::Word, BusAccessKind::Read) => {
+                                sb.read32(&(), addr).map(|_| ())
+                            }
+                            (AccessWidth::Byte, BusAccessKind::Write) => sb.write8(&(), addr, 0),
+                            (AccessWidth::HalfWord, BusAccessKind::Write) => {
+                                sb.write16(&(), addr, 0)
+                            }
+                            (AccessWidth::Word, BusAccessKind::Write) => sb.write32(&(), addr, 0),
+                        };
+                        assert_eq!(probed, real, "{addr:#x} {width:?} {kind:?}");
+                    }
+                }
+            }
+        }
+    }
+
     /// A strict-alignment access (LDRD / LDM / LDREX / halfword+word
     /// STR* forms that do not use `MemU`) at a misaligned SRAM address must
-    /// halt with the bus's `Alignment` error, not fall back to MMIO routing
-    /// and report `Unmapped` (or succeed inside an MMIO window).
+    /// report the bus's `Alignment` error, not fall back to MMIO routing
+    /// and report `Unmapped` (or succeed inside an MMIO window); fault step
+    /// F2 delivers it as UsageFault UNALIGNED.
     #[test]
     fn misaligned_strict_access_halts_with_alignment_error() {
         for (name, insn) in [
@@ -4183,18 +4342,31 @@ mod tests {
             ("LDMIA.W R0, {R1, R2}", [0xE890, 0x0006]),
             ("STRD R2, R3, [R0]", [0xE9C0, 0x2300]),
         ] {
-            let mut sys = Rp2350System::new();
-            let bytes: Vec<u8> = insn.iter().flat_map(|h| h.to_le_bytes()).collect();
-            sys.bus.sram_mut().load(0x2000_0000, &bytes);
-            let CpuCore::Arm(state) = &mut sys.core0 else {
-                unreachable!();
+            let boot = |policy| {
+                let mut sys = Rp2350System::new();
+                let bytes: Vec<u8> = insn.iter().flat_map(|h| h.to_le_bytes()).collect();
+                sys.bus.sram_mut().load(0x2000_0000, &bytes);
+                let CpuCore::Arm(state) = &mut sys.core0 else {
+                    unreachable!();
+                };
+                state.reg.pc = 0x2000_0000;
+                state.reg.sp_main = 0x2008_0000;
+                state.r[0] = 0x2000_1002;
+                sys.set_fault_policy(policy);
+                sys
             };
-            state.reg.pc = 0x2000_0000;
-            state.reg.sp_main = 0x2008_0000;
-            state.r[0] = 0x2000_1002;
-            assert!(!sys.step_one(), "{name} must halt");
-            let reason = sys.halt_reason().unwrap();
+            // The raw executor error is `Alignment` (not `Unmapped`)...
+            let mut raw = boot(FaultPolicy::HaltBeforeDelivery);
+            assert!(!raw.step_one(), "{name} must halt before delivery");
+            let reason = raw.halt_reason().unwrap();
             assert!(reason.contains("Alignment"), "{name}: {reason}");
+            // ... which is delivered as UsageFault UNALIGNED (escalated:
+            // UsageFault is disabled at reset).
+            let mut sys = boot(FaultPolicy::Deliver);
+            assert!(sys.step_one(), "{name}: {:?}", sys.halt_reason());
+            assert_eq!(sys.scs0.cfsr(), crate::scs::cfsr::UNALIGNED, "{name}");
+            assert_eq!(sys.scs0.hfsr(), crate::scs::hfsr::FORCED, "{name}");
+            assert_eq!(sys.scs0.vectactive(), 3, "{name}");
         }
     }
 
