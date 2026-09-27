@@ -52,12 +52,12 @@ fn is_d16_to_d31(hw1: u16, hw2: u16) -> bool {
     matches!((hw1, hw2), (0xECD0, 0x0B20) | (0xECC0, 0x0B20))
 }
 
-/// VLSTM / VLLDM (`1110 1100 001L Rn | 0000 1010 0000 0000`; SBZ bits
-/// ignored): Secure lazy FP state save/restore in the soft-float libgcc's
+/// VLSTM / VLLDM (`1110 1100 001L Rn | 0000 1010 0000 0000`, exact
+/// hw2; the decoder itself ignores the SBZ bits): Secure lazy FP state save/restore in the soft-float libgcc's
 /// `__gnu_cmse_nonsecure_call`. No Security Extension model, so they stay
 /// on the residual stub (see `DecodedInsn::CoprocStub`).
 fn is_vlstm_vlldm(hw1: u16, hw2: u16) -> bool {
-    hw1 & 0xFFE0 == 0xEC20 && hw2 & 0x0F00 == 0x0A00
+    hw1 & 0xFFE0 == 0xEC20 && hw2 == 0x0A00
 }
 
 /// iWMMXt LDC/STC{L,2} on coprocessor 1 (`wldrd`/`wstrd`/`wldrw`/`wstrw`,
@@ -66,9 +66,17 @@ fn is_vlstm_vlldm(hw1: u16, hw2: u16) -> bool {
 /// Cortex-M33, and RP2350 has no CP1. LDC/STC on non-FP coprocessors are
 /// the residual stub's documented territory (a real M33 would raise
 /// UNDEFINSTR / NOCP; KNOWN LIMITATION).
+///
+/// Exactly the unwinder's shapes: `ldcl/stcl p1, cr<n>, [r0], #8`
+/// (`wldrd`/`wstrd wR0-wR15`, ECF0/ECE0 n102) and `ldc2/stc2 p1, cr<n>,
+/// [r0], #4` for n = 8..11 (`wldrw`/`wstrw wCGR0-3`, FCB0/FCA0 n101).
 fn is_iwmmxt_unwinder(hw1: u16, hw2: u16) -> bool {
-    let ldc_stc = hw1 & 0xEE00 == 0xEC00 && hw1 & 0x01A0 != 0; // op1 0xxxxx, not 00x0x0
-    ldc_stc && hw1 & 0xF == 0 && (hw2 >> 8) & 0xF == 1
+    let crd = hw2 >> 12;
+    match hw1 {
+        0xECF0 | 0xECE0 => hw2 & 0x0FFF == 0x0102,
+        0xFCB0 | 0xFCA0 => hw2 & 0x0FFF == 0x0101 && (8..=11).contains(&crd),
+        _ => false,
+    }
 }
 
 /// Mnemonic recorded for words objdump itself cannot disassemble
@@ -192,6 +200,10 @@ fn allowlist_predicates_match_only_the_documented_words() {
         (0xEC51, 0x0100),
         (0xECF0, 0xF702),
         (0xECF1, 0xF102),
+        (0xECF0, 0xF104), // other offset
+        (0xECB0, 0xF102), // other P/U/D/W
+        (0xFCB0, 0x7101), // wCGR range is cr8-cr11
+        (0xFCB0, 0xC101),
     ] {
         assert!(!is_iwmmxt_unwinder(hw1, hw2), "{hw1:04x} {hw2:04x}");
     }
