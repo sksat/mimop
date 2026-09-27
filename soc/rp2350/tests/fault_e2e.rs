@@ -526,7 +526,7 @@ fn refused_dsp_encoding_is_delivered_as_undefinstr() {
     sys.step_one();
     assert!(
         sys.halt_reason()
-            .map_or(true, |r| !r.contains("UnmodelledInstruction"))
+            .is_none_or(|r| !r.contains("UnmodelledInstruction"))
     );
     assert_eq!(sys.scs0.cfsr(), cfsr::UNDEFINSTR);
     assert_eq!(sys.scs0.vectactive(), 6, "UsageFault active");
