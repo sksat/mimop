@@ -4,6 +4,7 @@
 //! See DESIGN.md §10.9 for architecture overview.
 
 pub mod cpu;
+pub mod hstx;
 pub mod isa_spec;
 pub mod multicore;
 pub mod nvic;

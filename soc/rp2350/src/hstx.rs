@@ -1,0 +1,654 @@
+//! RP2350 HSTX — high-speed serial transmit (datasheet §12.11).
+//!
+//! # Model
+//!
+//! [`Hstx`] is a self-contained state machine. [`Hstx::step_cycle`] advances
+//! exactly **one HSTX clock cycle**; it knows nothing about `clk_sys`. The
+//! system (`Rp2350System::step_one`) currently calls it at most once per
+//! system tick, i.e. `clk_hstx == clk_sys`. `CLK_HSTX_CTRL` (clock source /
+//! divider) is **not modelled**; a future clock-ratio model only has to
+//! change how often the system calls `step_cycle`.
+//!
+//! Per HSTX cycle, in order:
+//!
+//! 1. **Refill**: if the output shift register is empty it pulls one 32-bit
+//!    word — directly from the FIFO (`CSR.EXPAND_EN=0`) or from the command
+//!    expander. Refill and first output happen in the same cycle, so a
+//!    continuous data supply produces no bubble (§12.11.2).
+//! 2. **Shift**: if the shift register holds data, the bit crossbar derives
+//!    the P (first half-cycle) and N (second half-cycle) value of each of
+//!    the 8 outputs from the *current* register value (`SEL_P` / `SEL_N` /
+//!    `INV`, or the clock generator for `CLK=1`), the clock generator
+//!    advances by one HSTX cycle, the register is right-rotated by
+//!    `CSR.SHIFT`, and the shift count increments. After `N_SHIFTS` (0 means
+//!    32) shifts the register is empty.
+//! 3. **Expander look-ahead**: if the expander is waiting for a command and
+//!    did not pop the FIFO this cycle, it pops (decodes) the next command.
+//!    This is what lets `N_SHIFTS > 1` hide the command bubble (§12.11.5).
+//!
+//! With no data available the register stays empty: nothing shifts, the
+//! clock generator does not advance, and the pads **hold** their last
+//! values.
+//!
+//! ## Clock generator (§12.11.4, CSR.CLKDIV/CLKPHASE)
+//!
+//! A half-cycle counter `h` with period `2 * CLKDIV` (CLKDIV 0 → 16). The
+//! generated clock is low while `h < CLKDIV` (first half of the period) and
+//! high otherwise. On a shifted cycle P takes the level at `h`, N the level
+//! at `h + 1`, and `h` advances by 2. While `CSR.EN` is low the counter is
+//! held at `CLKPHASE` (reduced modulo the period — values `>= 2*CLKDIV`
+//! are documented as undefined) and the clock outputs show that level.
+//!
+//! This follows the CSR.CLKPHASE register description, whose worked example
+//! (CLKDIV=2, CLKPHASE=1: first rising edge 0.5 cycles, first falling edge
+//! 1.5 cycles after the first data) it reproduces. The §12.11.4.1 SDR
+//! settings (CLKDIV=1 with CLKPHASE=1 "rising" / CLKPHASE=2 "falling") are
+//! not consistent with that description (CLKPHASE=2 is out of range, and
+//! CLKPHASE=1 puts the rising edge on the cycle boundary): we pin their
+//! waveforms as-is and only guarantee what the datasheet also states, that
+//! the two settings are inverses of each other. Not HIL-verified.
+//!
+//! ## Command expander (§12.11.5)
+//!
+//! Explicit state machine [`ExpanderState`]: `NeedCommand` →
+//! `NeedInitialData` → `Emitting` → … Commands occupy the low 16 bits of a
+//! FIFO word (opcode `[15:12]`, count `[11:0]`, 0 = infinite; the upper 16
+//! bits are ignored). The expander pops the FIFO at most once per cycle.
+//!
+//! * `RAW` (0x0): each data word yields `RAW_N_SHIFTS` (0 → 32) output
+//!   words, rotating right by `RAW_SHIFT` after each; then a fresh word is
+//!   popped. A count that ends mid data word discards the remainder.
+//! * `RAW_REPEAT` (0x1): pops one data word, then recirculates it rotating
+//!   by `RAW_SHIFT` per output word (RAW_N_SHIFTS ignored).
+//! * `NOP` (0xf): no data.
+//! * The count is the number of words delivered to the output shifter.
+//! * The cycle that pops a command delivers no word (bubble).
+//! * **TODO (TMDS step)**: `TMDS` (0x2), `TMDS_REPEAT` (0x3) and the
+//!   reserved opcodes are not implemented. Popping one moves the expander
+//!   to [`ExpanderState::Unsupported`]: it stops consuming the FIFO and
+//!   produces nothing until `CSR.EN` is cleared (a deterministic, idle
+//!   stall — following data words are never misread as commands).
+//!   `EXPAND_TMDS` and the `ENC_*` fields of `EXPAND_SHIFT` are R/W only.
+//!
+//! ## Not modelled
+//!
+//! * PIO-to-HSTX coupled mode (`CSR.COUPLED_MODE`/`COUPLED_SEL` are R/W
+//!   only; crossbar indices 24–31 always select shift-register bits).
+//! * `CLK_HSTX_CTRL`, asynchronous-crossing latency of the control
+//!   registers, and pad output level of data pins before the first shift /
+//!   after `EN` drops (they hold the last driven value, initially 0).
+//!
+//! ## Observation
+//!
+//! The canonical output is a trace of [`HstxSample`]s, recorded only when
+//! enabled via [`Hstx::enable_trace`] (bounded ring). A sample is recorded
+//! for every cycle in which the HSTX *made progress* — it shifted, or the
+//! expander consumed a FIFO word (`shifted = false`: a bubble). Pure stall
+//! cycles record nothing, so the system's idle fast path (skipping
+//! `step_cycle` while [`Hstx::is_active`] is false) is observationally
+//! equivalent to stepping every cycle.
+
+use std::collections::VecDeque;
+
+use essiun_core::time::Tick;
+use essiun_rp_common::write_kind::WriteKind;
+
+/// HSTX_CTRL register block (APB, with the usual atomic aliases).
+pub const HSTX_CTRL_BASE: u32 = 0x400C_0000;
+/// HSTX_FIFO register block (AHB FASTPERI).
+pub const HSTX_FIFO_BASE: u32 = 0x5060_0000;
+/// FIFO depth in 32-bit words (§12.11.1).
+pub const HSTX_FIFO_DEPTH: usize = 8;
+/// System DREQ index (pico-sdk `DREQ_HSTX`).
+pub const DREQ_HSTX: u8 = 52;
+/// HSTX output bit 0 appears on GPIO12 … bit 7 on GPIO19.
+pub const HSTX_FIRST_GPIO: usize = 12;
+/// Number of HSTX outputs.
+pub const HSTX_PIN_COUNT: usize = 8;
+/// IO_BANK0 FUNCSEL value selecting HSTX on GPIO12..19
+/// (pico-sdk `GPIO_FUNC_HSTX`).
+pub const FUNCSEL_HSTX: u8 = 0;
+
+// Register offsets / masks / reset values (pico-sdk hstx_ctrl.h / hstx_fifo.h).
+const CSR: u32 = 0x00;
+const BIT0: u32 = 0x04;
+const BIT7: u32 = 0x20;
+const EXPAND_SHIFT: u32 = 0x24;
+const EXPAND_TMDS: u32 = 0x28;
+const CSR_MASK: u32 = 0xff1f_1f73;
+const CSR_RESET: u32 = 0x1005_0600;
+const BIT_MASK: u32 = 0x0003_1f1f;
+const EXPAND_SHIFT_MASK: u32 = 0x1f1f_1f1f;
+const EXPAND_SHIFT_RESET: u32 = 0x0100_0100;
+const EXPAND_TMDS_MASK: u32 = 0x00ff_ffff;
+
+const FIFO_STAT: u32 = 0x0;
+const FIFO_FIFO: u32 = 0x4;
+const STAT_FULL: u32 = 1 << 8;
+const STAT_EMPTY: u32 = 1 << 9;
+const STAT_WOF: u32 = 1 << 10;
+
+const CSR_EN: u32 = 1 << 0;
+const CSR_EXPAND_EN: u32 = 1 << 1;
+const BIT_INV: u32 = 1 << 16;
+const BIT_CLK: u32 = 1 << 17;
+
+const OP_RAW: u16 = 0x0;
+const OP_RAW_REPEAT: u16 = 0x1;
+const OP_NOP: u16 = 0xf;
+
+/// One recorded HSTX cycle. Bit `i` of `p` / `n` is output `i` (GPIO
+/// `12 + i`) during the first / second half of the cycle. On a bubble
+/// (`shifted = false`) `p` / `n` are the held pad values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HstxSample {
+    pub tick: Tick,
+    pub p: u8,
+    pub n: u8,
+    pub shifted: bool,
+}
+
+/// Command expander state (§12.11.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExpanderState {
+    /// Next FIFO word is a command.
+    NeedCommand,
+    /// A RAW / RAW_REPEAT command was decoded; its first data word has
+    /// not been popped yet.
+    NeedInitialData,
+    /// Delivering words for the current command.
+    Emitting,
+    /// An unimplemented opcode (TMDS / TMDS_REPEAT / reserved) was popped;
+    /// stalled until `CSR.EN` is cleared. TODO(TMDS step).
+    Unsupported,
+}
+
+#[derive(Debug, Clone)]
+struct Expander {
+    state: ExpanderState,
+    /// Current command is RAW_REPEAT (vs RAW).
+    repeat: bool,
+    /// Words still to deliver; `None` = infinite (count field 0).
+    remaining: Option<u16>,
+    /// Expansion shift register contents.
+    data: u32,
+    /// Expansion shift register holds usable data.
+    data_valid: bool,
+    /// RAW: outputs already taken from the current data word.
+    used: u8,
+}
+
+impl Expander {
+    fn new() -> Self {
+        Self {
+            state: ExpanderState::NeedCommand,
+            repeat: false,
+            remaining: None,
+            data: 0,
+            data_valid: false,
+            used: 0,
+        }
+    }
+
+    fn decode(&mut self, word: u32) {
+        let cmd = word as u16;
+        let op = cmd >> 12;
+        let count = cmd & 0x0fff;
+        self.data_valid = false;
+        self.used = 0;
+        self.state = match op {
+            OP_RAW | OP_RAW_REPEAT => {
+                self.repeat = op == OP_RAW_REPEAT;
+                self.remaining = (count != 0).then_some(count);
+                ExpanderState::NeedInitialData
+            }
+            OP_NOP => ExpanderState::NeedCommand,
+            _ => ExpanderState::Unsupported,
+        };
+    }
+
+    /// Can deliver a word without touching the FIFO.
+    fn has_buffered_word(&self) -> bool {
+        self.state == ExpanderState::Emitting && self.data_valid
+    }
+}
+
+/// Bounded sample ring (opt-in).
+#[derive(Debug, Clone)]
+struct Trace {
+    cap: usize,
+    buf: VecDeque<HstxSample>,
+}
+
+/// RP2350 HSTX peripheral.
+#[derive(Debug, Clone)]
+pub struct Hstx {
+    csr: u32,
+    bit: [u32; HSTX_PIN_COUNT],
+    expand_shift: u32,
+    expand_tmds: u32,
+
+    fifo: VecDeque<u32>,
+    wof: bool,
+
+    /// Output shift register.
+    shreg: u32,
+    shreg_valid: bool,
+    shreg_count: u8,
+
+    /// Clock generator half-cycle counter.
+    clk_phase: u8,
+
+    exp: Expander,
+
+    pad_p: u8,
+    pad_n: u8,
+
+    trace: Option<Trace>,
+}
+
+impl Default for Hstx {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Hstx {
+    /// Power-on / reset state.
+    pub fn new() -> Self {
+        let mut h = Self {
+            csr: CSR_RESET,
+            bit: [0; HSTX_PIN_COUNT],
+            expand_shift: EXPAND_SHIFT_RESET,
+            expand_tmds: 0,
+            fifo: VecDeque::with_capacity(HSTX_FIFO_DEPTH),
+            wof: false,
+            shreg: 0,
+            shreg_valid: false,
+            shreg_count: 0,
+            clk_phase: 0,
+            exp: Expander::new(),
+            pad_p: 0,
+            pad_n: 0,
+            trace: None,
+        };
+        h.reset_datapath();
+        h
+    }
+
+    // -- CSR field accessors ------------------------------------------------
+
+    fn en(&self) -> bool {
+        self.csr & CSR_EN != 0
+    }
+
+    fn expand_en(&self) -> bool {
+        self.csr & CSR_EXPAND_EN != 0
+    }
+
+    fn shift(&self) -> u32 {
+        (self.csr >> 8) & 0x1f
+    }
+
+    fn n_shifts(&self) -> u8 {
+        match (self.csr >> 16) & 0x1f {
+            0 => 32,
+            n => n as u8,
+        }
+    }
+
+    /// Clock period in HSTX cycles (1..=16).
+    fn clkdiv(&self) -> u8 {
+        match self.csr >> 28 {
+            0 => 16,
+            d => d as u8,
+        }
+    }
+
+    fn clkphase(&self) -> u8 {
+        ((self.csr >> 24) & 0xf) as u8
+    }
+
+    fn raw_shift(&self) -> u32 {
+        self.expand_shift & 0x1f
+    }
+
+    fn raw_n_shifts(&self) -> u8 {
+        match (self.expand_shift >> 8) & 0x1f {
+            0 => 32,
+            n => n as u8,
+        }
+    }
+
+    // -- MMIO ---------------------------------------------------------------
+
+    /// Read an HSTX_CTRL register (`offset` within the 4 KB block).
+    pub fn read_ctrl(&self, offset: u32) -> u32 {
+        match offset {
+            CSR => self.csr,
+            BIT0..=BIT7 if offset.is_multiple_of(4) => self.bit[((offset - BIT0) / 4) as usize],
+            EXPAND_SHIFT => self.expand_shift,
+            EXPAND_TMDS => self.expand_tmds,
+            _ => 0,
+        }
+    }
+
+    /// Write an HSTX_CTRL register. All fields are plain RW, so the atomic
+    /// aliases are a read-modify-write of the stored value.
+    pub fn write_ctrl(&mut self, offset: u32, value: u32, kind: WriteKind) {
+        let was_en = self.en();
+        let v = kind.apply(self.read_ctrl(offset), value);
+        match offset {
+            CSR => self.csr = v & CSR_MASK,
+            BIT0..=BIT7 if offset.is_multiple_of(4) => {
+                self.bit[((offset - BIT0) / 4) as usize] = v & BIT_MASK;
+            }
+            EXPAND_SHIFT => self.expand_shift = v & EXPAND_SHIFT_MASK,
+            EXPAND_TMDS => self.expand_tmds = v & EXPAND_TMDS_MASK,
+            _ => return,
+        }
+        // "The shift counter and clock generator are also reset to their
+        // initial state for as long as EN is low" — re-apply after every
+        // configuration write while disabled so CLKPHASE / BITx changes
+        // are reflected on the idle clock outputs. The write that raises EN
+        // may also change CLKPHASE/CLKDIV ("safe to modify them in the same
+        // register write that sets EN from low to high"), so it too starts
+        // from the freshly configured initial state.
+        if !was_en || !self.en() {
+            self.reset_datapath();
+        }
+    }
+
+    /// Read an HSTX_FIFO register. `FIFO` is write-only and reads 0 with no
+    /// side effect.
+    pub fn read_fifo(&self, offset: u32) -> u32 {
+        match offset {
+            FIFO_STAT => self.stat(),
+            _ => 0,
+        }
+    }
+
+    /// Write an HSTX_FIFO register.
+    ///
+    /// * `FIFO`: pushes `value` (atomic-alias kind ignored — FIFO data, like
+    ///   PIO TXF). Pushing when full discards the word and sets `WOF`.
+    /// * `STAT`: `WOF` is write-one-to-clear. A normal or SET-alias write
+    ///   with bit 10 set clears it; CLR / XOR alias writes do not (the
+    ///   alias semantics on a WC field are not documented — our choice).
+    pub fn write_fifo(&mut self, offset: u32, value: u32, kind: WriteKind) {
+        match offset {
+            FIFO_FIFO => self.push_fifo(value),
+            FIFO_STAT => {
+                if matches!(kind, WriteKind::Normal | WriteKind::Set) && value & STAT_WOF != 0 {
+                    self.wof = false;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn stat(&self) -> u32 {
+        let level = self.fifo.len() as u32;
+        let mut s = level;
+        if self.fifo_full() {
+            s |= STAT_FULL;
+        }
+        if self.fifo.is_empty() {
+            s |= STAT_EMPTY;
+        }
+        if self.wof {
+            s |= STAT_WOF;
+        }
+        s
+    }
+
+    /// Push one word into the FIFO (CPU or DMA write to `FIFO`).
+    pub fn push_fifo(&mut self, word: u32) {
+        if self.fifo_full() {
+            self.wof = true;
+        } else {
+            self.fifo.push_back(word);
+        }
+    }
+
+    pub fn fifo_level(&self) -> usize {
+        self.fifo.len()
+    }
+
+    pub fn fifo_full(&self) -> bool {
+        self.fifo.len() >= HSTX_FIFO_DEPTH
+    }
+
+    /// DREQ_HSTX: asserted while the FIFO has space. Independent of `EN`
+    /// and the expander so DMA can prefill before enabling.
+    pub fn dreq(&self) -> bool {
+        !self.fifo_full()
+    }
+
+    // -- Datapath -----------------------------------------------------------
+
+    /// Hold state for `EN` low: flush the shifter, reset the expander, put
+    /// the clock generator at `CLKPHASE` and drive its idle level onto the
+    /// clock outputs. Data outputs hold. The FIFO is untouched.
+    fn reset_datapath(&mut self) {
+        self.shreg = 0;
+        self.shreg_valid = false;
+        self.shreg_count = 0;
+        self.exp = Expander::new();
+        let period = 2 * self.clkdiv();
+        self.clk_phase = self.clkphase() % period;
+        let lvl = self.clk_level(self.clk_phase);
+        for i in 0..HSTX_PIN_COUNT {
+            let cfg = self.bit[i];
+            if cfg & BIT_CLK != 0 {
+                let v = lvl ^ (cfg & BIT_INV != 0);
+                let m = 1u8 << i;
+                self.pad_p = (self.pad_p & !m) | ((v as u8) << i);
+                self.pad_n = (self.pad_n & !m) | ((v as u8) << i);
+            }
+        }
+    }
+
+    /// Clock generator level at half-cycle count `h`.
+    fn clk_level(&self, h: u8) -> bool {
+        h >= self.clkdiv()
+    }
+
+    /// True when a call to [`Self::step_cycle`] could make progress. When
+    /// false, stepping is a no-op and may be skipped (idle fast path).
+    /// Derived purely from state: re-arms automatically on a FIFO push or
+    /// on `EN` rising.
+    pub fn is_active(&self) -> bool {
+        if !self.en() {
+            return false;
+        }
+        if self.shreg_valid {
+            return true;
+        }
+        if self.expand_en() {
+            match self.exp.state {
+                ExpanderState::Unsupported => false,
+                _ => !self.fifo.is_empty() || self.exp.has_buffered_word(),
+            }
+        } else {
+            !self.fifo.is_empty()
+        }
+    }
+
+    /// Advance exactly one HSTX cycle. `tick` only labels trace samples.
+    /// Returns whether the cycle made progress (shifted or consumed FIFO).
+    pub fn step_cycle(&mut self, tick: Tick) -> bool {
+        if !self.en() {
+            return false;
+        }
+        let mut popped = false;
+
+        // 1. Refill.
+        if !self.shreg_valid {
+            let word = if self.expand_en() {
+                self.expander_produce(&mut popped)
+            } else {
+                let w = self.fifo.pop_front();
+                popped = w.is_some();
+                w
+            };
+            if let Some(w) = word {
+                self.shreg = w;
+                self.shreg_valid = true;
+                self.shreg_count = 0;
+            }
+        }
+
+        // 2. Shift.
+        let shifted = self.shreg_valid;
+        if shifted {
+            self.emit();
+        }
+
+        // 3. Expander command look-ahead (one FIFO pop per cycle).
+        if self.expand_en()
+            && !popped
+            && self.exp.state == ExpanderState::NeedCommand
+            && let Some(cmd) = self.fifo.pop_front()
+        {
+            popped = true;
+            self.exp.decode(cmd);
+        }
+
+        let progressed = shifted || popped;
+        if progressed && let Some(tr) = &mut self.trace {
+            if tr.buf.len() == tr.cap {
+                tr.buf.pop_front();
+            }
+            tr.buf.push_back(HstxSample {
+                tick,
+                p: self.pad_p,
+                n: self.pad_n,
+                shifted,
+            });
+        }
+        progressed
+    }
+
+    /// Drive the pads from the current shift register value and clock
+    /// generator, then rotate / count / advance the clock.
+    fn emit(&mut self) {
+        let period = 2 * self.clkdiv();
+        let clk_p = self.clk_level(self.clk_phase);
+        let clk_n = self.clk_level((self.clk_phase + 1) % period);
+        let mut p = 0u8;
+        let mut n = 0u8;
+        for (i, &cfg) in self.bit.iter().enumerate() {
+            let inv = cfg & BIT_INV != 0;
+            let (bp, bn) = if cfg & BIT_CLK != 0 {
+                (clk_p, clk_n)
+            } else {
+                let sel_p = cfg & 0x1f;
+                let sel_n = (cfg >> 8) & 0x1f;
+                (
+                    (self.shreg >> sel_p) & 1 != 0,
+                    (self.shreg >> sel_n) & 1 != 0,
+                )
+            };
+            p |= ((bp ^ inv) as u8) << i;
+            n |= ((bn ^ inv) as u8) << i;
+        }
+        self.pad_p = p;
+        self.pad_n = n;
+
+        self.clk_phase = (self.clk_phase + 2) % period;
+        self.shreg = self.shreg.rotate_right(self.shift());
+        self.shreg_count += 1;
+        if self.shreg_count >= self.n_shifts() {
+            self.shreg_valid = false;
+        }
+    }
+
+    /// Ask the expander for the next word for the output shifter.
+    fn expander_produce(&mut self, popped: &mut bool) -> Option<u32> {
+        match self.exp.state {
+            ExpanderState::NeedCommand => {
+                let cmd = self.fifo.pop_front()?;
+                *popped = true;
+                self.exp.decode(cmd);
+                None // command pop cycle: no output word (bubble)
+            }
+            ExpanderState::NeedInitialData | ExpanderState::Emitting => {
+                if !self.exp.data_valid {
+                    let d = self.fifo.pop_front()?;
+                    *popped = true;
+                    self.exp.data = d;
+                    self.exp.data_valid = true;
+                    self.exp.used = 0;
+                    self.exp.state = ExpanderState::Emitting;
+                }
+                Some(self.expander_take_word())
+            }
+            ExpanderState::Unsupported => None,
+        }
+    }
+
+    fn expander_take_word(&mut self) -> u32 {
+        let raw_shift = self.raw_shift();
+        let raw_n_shifts = self.raw_n_shifts();
+        let e = &mut self.exp;
+        let w = e.data;
+        e.data = e.data.rotate_right(raw_shift);
+        if !e.repeat {
+            e.used += 1;
+            if e.used >= raw_n_shifts {
+                e.data_valid = false;
+            }
+        }
+        if let Some(r) = &mut e.remaining {
+            *r -= 1;
+            if *r == 0 {
+                e.state = ExpanderState::NeedCommand;
+                e.data_valid = false;
+            }
+        }
+        w
+    }
+
+    // -- Observation --------------------------------------------------------
+
+    /// Current P (first half-cycle) output byte; bit `i` = GPIO `12 + i`.
+    pub fn pad_p(&self) -> u8 {
+        self.pad_p
+    }
+
+    /// Current N (second half-cycle, i.e. end-of-cycle) output byte.
+    pub fn pad_n(&self) -> u8 {
+        self.pad_n
+    }
+
+    pub fn expander_state(&self) -> ExpanderState {
+        self.exp.state
+    }
+
+    /// Enable sample recording into a ring of `capacity` samples (oldest
+    /// dropped). Replaces any existing trace.
+    pub fn enable_trace(&mut self, capacity: usize) {
+        self.trace = Some(Trace {
+            cap: capacity.max(1),
+            buf: VecDeque::with_capacity(capacity.min(4096)),
+        });
+    }
+
+    /// Stop recording and drop the buffer.
+    pub fn disable_trace(&mut self) {
+        self.trace = None;
+    }
+
+    /// Drain recorded samples (empty if tracing is disabled).
+    pub fn take_trace(&mut self) -> Vec<HstxSample> {
+        match &mut self.trace {
+            Some(tr) => tr.buf.drain(..).collect(),
+            None => Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "hstx_tests.rs"]
+mod tests;

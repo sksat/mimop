@@ -270,6 +270,36 @@ impl PioSnapshot {
     }
 }
 
+/// Compact HSTX state (R-4 HSTX step A): the MMIO-visible CSR and FIFO
+/// STAT, the expander state and the current pad levels. BITx /
+/// EXPAND_* are rare-touch configuration and are read through MMIO when
+/// needed; the per-cycle output stream is the opt-in `Hstx` sample trace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HstxSnapshot {
+    /// `HSTX_CTRL.CSR`.
+    pub csr: u32,
+    /// `HSTX_FIFO.STAT` (LEVEL / FULL / EMPTY / WOF).
+    pub fifo_stat: u32,
+    /// Command expander state.
+    pub expander: crate::hstx::ExpanderState,
+    /// First-half-cycle output byte (bit i = GPIO 12+i).
+    pub pad_p: u8,
+    /// End-of-cycle output byte (what the pads show).
+    pub pad_n: u8,
+}
+
+impl HstxSnapshot {
+    fn capture(h: &crate::hstx::Hstx) -> Self {
+        Self {
+            csr: h.read_ctrl(0x00),
+            fifo_stat: h.read_fifo(0x0),
+            expander: h.expander_state(),
+            pad_p: h.pad_p(),
+            pad_n: h.pad_n(),
+        }
+    }
+}
+
 /// Per-core redundancy coprocessor (RCP, CP7) state. The salt value itself
 /// is deliberately not captured (only whether it is valid): snapshots end
 /// up in dumps and fixtures, and the salt is the one secret the RCP holds.
@@ -320,6 +350,8 @@ pub struct Snapshot {
     pub pio: PioSnapshot,
     /// RCP state of core 0 / core 1 (salt value excluded).
     pub rcp: [RcpSnapshot; 2],
+    /// HSTX state. See [`HstxSnapshot`] for scope.
+    pub hstx: HstxSnapshot,
 }
 
 impl Snapshot {
@@ -470,6 +502,7 @@ impl SnapshotRecorder {
             dma: capture_dma(sys),
             pio: PioSnapshot::capture(sys),
             rcp: sys.rcp.cores.each_ref().map(RcpSnapshot::capture),
+            hstx: HstxSnapshot::capture(&sys.hstx),
         });
     }
 

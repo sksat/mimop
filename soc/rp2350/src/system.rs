@@ -27,6 +27,9 @@ use essiun_rp_common::write_kind::WriteKind;
 use crate::cpu::coproc::CoprocPorts;
 use crate::cpu::execute::execute_one_with_coproc;
 use crate::cpu::rcp::{Rcp, RcpPort};
+use crate::hstx::{
+    DREQ_HSTX, FUNCSEL_HSTX, HSTX_CTRL_BASE, HSTX_FIFO_BASE, HSTX_FIRST_GPIO, HSTX_PIN_COUNT, Hstx,
+};
 use crate::multicore::{BootAction, Core1BootProtocol};
 use crate::nvic::Nvic;
 use crate::scs::Scs;
@@ -200,6 +203,11 @@ pub struct Rp2350System {
     pub pio0: PioBlock,
     pub pio1: PioBlock,
     pub pio2: PioBlock,
+    /// HSTX (Phase R-4 HSTX step A, raw path). Control registers at
+    /// `HSTX_CTRL_BASE`, FIFO at `HSTX_FIFO_BASE` (CPU + DMA), DREQ 52,
+    /// output on GPIO12..19 via FUNCSEL 0. Stepped once per tick
+    /// (clk_hstx == clk_sys) — see `crate::hstx`.
+    pub hstx: Hstx,
     /// Per-core NVIC (Cortex-M33 has one NVIC each). R-2 only steps core0;
     /// `nvic1` is constructed but unused until the multicore step.
     pub nvic0: Nvic,
@@ -283,6 +291,7 @@ impl Rp2350System {
             pio0: PioBlock::with_regmap(&RP2350_PIO_MAP),
             pio1: PioBlock::with_regmap(&RP2350_PIO_MAP),
             pio2: PioBlock::with_regmap(&RP2350_PIO_MAP),
+            hstx: Hstx::new(),
             nvic0: Nvic::new(),
             nvic1: Nvic::new(),
             scs0: Scs::new(),
@@ -455,6 +464,23 @@ impl Rp2350System {
             self.step_dma();
         }
 
+        // HSTX (R-4 HSTX step A): CPU → DMA → HSTX → PIO → GPIO resolve.
+        // After DMA so a DREQ-paced FIFO push is visible to the shifter in
+        // the same tick. MVP clock model: clk_hstx == clk_sys, one HSTX
+        // cycle per tick. `is_active()` is derived from HSTX state (EN,
+        // shifter, expander, FIFO) so the idle path costs one check and
+        // re-arms by itself on a FIFO write or EN rising. Stall cycles are
+        // not observable (no trace sample, pads hold), so skipping them is
+        // exact. Pads only change on a shifted cycle → mark GPIO dirty only
+        // when the end-of-cycle level actually moved.
+        if self.hstx.is_active() {
+            let before = self.hstx.pad_n();
+            self.hstx.step_cycle(self.current_tick);
+            if self.hstx.pad_n() != before {
+                self.gpio_dirty = true;
+            }
+        }
+
         // PIO0/1/2: drive state-machine execution for any block whose
         // earliest SM next_due lands on the current tick. The `next_due()`
         // guard keeps the hot path near-zero-cost when no SM is enabled
@@ -590,6 +616,7 @@ impl Rp2350System {
             pio0,
             pio1,
             pio2,
+            hstx,
             rcp,
         ) = {
             // Borrow split by core_id so we hand a single mutable slot per
@@ -635,6 +662,7 @@ impl Rp2350System {
                 &mut self.pio0,
                 &mut self.pio1,
                 &mut self.pio2,
+                &mut self.hstx,
                 &mut self.rcp,
             )
         };
@@ -655,6 +683,7 @@ impl Rp2350System {
                 pio0,
                 pio1,
                 pio2,
+                hstx,
                 nvic,
                 scs,
                 vectactive: active_top(active_exceptions),
@@ -954,6 +983,11 @@ impl Rp2350System {
         if self.uart1.rx_available() {
             dreq |= 1u64 << DREQ_UART1_RX;
         }
+        // HSTX: FIFO not full, regardless of CSR.EN / expander (DMA may
+        // prefill before enabling).
+        if self.hstx.dreq() {
+            dreq |= 1u64 << DREQ_HSTX;
+        }
         dreq
     }
 
@@ -974,6 +1008,7 @@ impl Rp2350System {
             pio0: &mut self.pio0,
             pio1: &mut self.pio1,
             pio2: &mut self.pio2,
+            hstx: &mut self.hstx,
             tick: self.current_tick,
         };
         match transfer.data_size {
@@ -1157,6 +1192,8 @@ impl Rp2350System {
     /// - FUNCSEL=PIO0 (6) → `pio0.gpio_out()`/`gpio_oe()`.
     /// - FUNCSEL=PIO1 (7) → `pio1.gpio_out()`/`gpio_oe()`.
     /// - FUNCSEL=PIO2 (8) → `pio2.gpio_out()`/`gpio_oe()`.
+    /// - FUNCSEL=HSTX (0) on GPIO12..19 → HSTX output `pin - 12`, end-of-
+    ///   cycle (N) level, OE forced on. FUNCSEL 0 on other pins: undriven.
     /// - anything else (NULL=0x1F, UART, SPI, PWM, …) → undriven (P2+).
     ///
     /// Both banks are resolved:
@@ -1187,6 +1224,9 @@ impl Rp2350System {
         let pio1_oe = self.pio1.gpio_oe();
         let pio2_out = self.pio2.gpio_out();
         let pio2_oe = self.pio2.gpio_oe();
+        // HSTX drives the end-of-cycle (N) level; OE forced on.
+        let hstx_out = (self.hstx.pad_n() as u32) << HSTX_FIRST_GPIO;
+        let hstx_pins = ((1u32 << HSTX_PIN_COUNT) - 1) << HSTX_FIRST_GPIO;
 
         let mut lo_out = 0u32;
         let mut lo_oe = 0u32;
@@ -1197,6 +1237,9 @@ impl Rp2350System {
                 FUNCSEL_PIO0 => (pio0_out & bit, pio0_oe & bit),
                 FUNCSEL_PIO1 => (pio1_out & bit, pio1_oe & bit),
                 FUNCSEL_PIO2 => (pio2_out & bit, pio2_oe & bit),
+                // FUNCSEL 0 is HSTX only on GPIO12..19; elsewhere it is
+                // another (unmodelled) function and leaves the pad undriven.
+                FUNCSEL_HSTX if hstx_pins & bit != 0 => (hstx_out & bit, bit),
                 _ => (0, 0),
             };
             lo_out |= out_bit;
@@ -1414,6 +1457,11 @@ enum MmioRegion {
         offset: u32,
         write_kind: WriteKind,
     },
+    /// HSTX_CTRL (APB, 0x400C_0000): `offset` alias-stripped.
+    HstxCtrl { offset: u32, write_kind: WriteKind },
+    /// HSTX_FIFO (AHB FASTPERI, 0x5060_0000): STAT @0, FIFO @4. Decoded
+    /// with the same XOR/SET/CLR alias window as the DMA/PIO blocks.
+    HstxFifo { offset: u32, write_kind: WriteKind },
     /// Anything else: alias-stripped address for the IO_BANK0 scan.
     Other { addr: u32, write_kind: WriteKind },
 }
@@ -1472,6 +1520,12 @@ fn decode_mmio(address: u32) -> MmioRegion {
             write_kind,
         };
     }
+    if (HSTX_CTRL_BASE..HSTX_CTRL_BASE + 0x1000).contains(&addr) {
+        return MmioRegion::HstxCtrl {
+            offset: addr - HSTX_CTRL_BASE,
+            write_kind,
+        };
+    }
     if (TIMER1_BASE..TIMER1_BASE + TIMER_SIZE).contains(&addr) {
         return MmioRegion::Timer {
             index: 1,
@@ -1519,6 +1573,13 @@ fn decode_mmio(address: u32) -> MmioRegion {
                 write_kind: pio_kind,
             };
         }
+    }
+    if (HSTX_FIFO_BASE..HSTX_FIFO_BASE + 0x4000).contains(&address) {
+        let (kind, block_addr) = WriteKind::from_apb_address(address);
+        return MmioRegion::HstxFifo {
+            offset: block_addr - HSTX_FIFO_BASE,
+            write_kind: kind,
+        };
     }
     MmioRegion::Other { addr, write_kind }
 }
@@ -1582,6 +1643,9 @@ struct Rp2350DmaBus<'a> {
     pio0: &'a mut PioBlock,
     pio1: &'a mut PioBlock,
     pio2: &'a mut PioBlock,
+    /// HSTX: DMA may only push the FIFO register (HSTX_FIFO + 4). STAT and
+    /// the control registers are invisible to DMA.
+    hstx: &'a mut Hstx,
     /// Current tick — PIO `write_reg` needs it for the CTRL path; for the
     /// TXF window it is unused but the API requires a value.
     tick: Tick,
@@ -1763,6 +1827,11 @@ impl<'a> Rp2350DmaBus<'a> {
                 pio.write_reg(offset, value, WriteKind::Normal, self.tick);
                 true
             }
+            // HSTX FIFO data register: FIFO data, alias kind ignored.
+            MmioRegion::HstxFifo { offset: 4, .. } => {
+                self.hstx.push_fifo(value);
+                true
+            }
             _ => false,
         }
     }
@@ -1806,6 +1875,14 @@ impl<'a> Rp2350DmaBus<'a> {
                 pio.write_reg(txf_word, value, WriteKind::Normal, self.tick);
                 true
             }
+            // HSTX FIFO: a byte/halfword DMA write anywhere in the FIFO word
+            // pushes the transferred value as one entry (no RMW), like PIO
+            // TXF. (Silicon replicates narrow data across AHB byte lanes;
+            // not modelled — document in DESIGN.md.)
+            MmioRegion::HstxFifo { offset: 4..=7, .. } => {
+                self.hstx.push_fifo(value);
+                true
+            }
             _ => false,
         }
     }
@@ -1831,6 +1908,8 @@ struct SystemBus<'a> {
     pio0: &'a mut PioBlock,
     pio1: &'a mut PioBlock,
     pio2: &'a mut PioBlock,
+    /// HSTX control registers + FIFO.
+    hstx: &'a mut Hstx,
     nvic: &'a mut Nvic,
     scs: &'a mut Scs,
     /// Active exception number (top of the per-core active stack) for
@@ -1903,6 +1982,8 @@ impl<'a> SystemBus<'a> {
                 };
                 Some(pio.read_reg_mut(offset))
             }
+            MmioRegion::HstxCtrl { offset, .. } => Some(self.hstx.read_ctrl(offset)),
+            MmioRegion::HstxFifo { offset, .. } => Some(self.hstx.read_fifo(offset)),
             MmioRegion::Other { addr, .. } => {
                 if self.io_bank0.contains(addr) {
                     return Some(self.io_bank0.read(addr));
@@ -1991,6 +2072,16 @@ impl<'a> SystemBus<'a> {
                 *self.gpio_dirty = true;
                 true
             }
+            MmioRegion::HstxCtrl { offset, write_kind } => {
+                self.hstx.write_ctrl(offset, value, write_kind);
+                // EN low / BITx changes can move the idle clock outputs.
+                *self.gpio_dirty = true;
+                true
+            }
+            MmioRegion::HstxFifo { offset, write_kind } => {
+                self.hstx.write_fifo(offset, value, write_kind);
+                true
+            }
             MmioRegion::Other { addr, write_kind } => {
                 if self.io_bank0.contains(addr) {
                     if write_kind == WriteKind::Normal {
@@ -2020,6 +2111,26 @@ impl<'a> SystemBus<'a> {
                     &mut self.uart1
                 };
                 uart.write(0x000, value);
+                true
+            }
+            // HSTX FIFO sub-word CPU store: one push of the stored value
+            // (no RMW), same policy as the DMA path.
+            MmioRegion::HstxFifo {
+                offset: 4..=7,
+                write_kind,
+            } => {
+                self.hstx.write_fifo(4, value, write_kind);
+                true
+            }
+            // STAT sub-word store: place the value on its byte lane and
+            // apply W1C directly. The generic RMW fallback would read WOF=1
+            // back and write it, clearing WOF on an unrelated byte store.
+            MmioRegion::HstxFifo {
+                offset: 0..=3,
+                write_kind,
+            } => {
+                self.hstx
+                    .write_fifo(0, value << ((address & 3) * 8), write_kind);
                 true
             }
             _ => false,
@@ -2203,6 +2314,7 @@ mod tests {
             pio0: &mut sys.pio0,
             pio1: &mut sys.pio1,
             pio2: &mut sys.pio2,
+            hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             vectactive: 0,
@@ -2375,6 +2487,7 @@ mod tests {
             pio0: &mut sys.pio0,
             pio1: &mut sys.pio1,
             pio2: &mut sys.pio2,
+            hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             vectactive: 0,
@@ -2417,6 +2530,7 @@ mod tests {
             pio0: &mut sys.pio0,
             pio1: &mut sys.pio1,
             pio2: &mut sys.pio2,
+            hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             vectactive: 0,
@@ -2461,6 +2575,7 @@ mod tests {
             pio0: &mut sys.pio0,
             pio1: &mut sys.pio1,
             pio2: &mut sys.pio2,
+            hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             vectactive: 0,
@@ -2521,6 +2636,7 @@ mod tests {
             pio0: &mut sys.pio0,
             pio1: &mut sys.pio1,
             pio2: &mut sys.pio2,
+            hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             vectactive: 0,
@@ -2736,6 +2852,7 @@ mod tests {
             pio0: &mut sys.pio0,
             pio1: &mut sys.pio1,
             pio2: &mut sys.pio2,
+            hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             vectactive: 0,
@@ -3298,6 +3415,7 @@ mod tests {
                 pio0: &mut sys.pio0,
                 pio1: &mut sys.pio1,
                 pio2: &mut sys.pio2,
+                hstx: &mut sys.hstx,
                 tick: sys.current_tick,
             };
             let set_alias = UART0_BASE + 0x2000 + 0x038;
@@ -4291,6 +4409,7 @@ mod tests {
             pio0: &mut sys.pio0,
             pio1: &mut sys.pio1,
             pio2: &mut sys.pio2,
+            hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             vectactive: 0,
@@ -4338,6 +4457,7 @@ mod tests {
             pio0: &mut sys.pio0,
             pio1: &mut sys.pio1,
             pio2: &mut sys.pio2,
+            hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             vectactive: 0,
@@ -4388,6 +4508,7 @@ mod tests {
             pio0: &mut sys.pio0,
             pio1: &mut sys.pio1,
             pio2: &mut sys.pio2,
+            hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             vectactive: 0,
@@ -4436,6 +4557,7 @@ mod tests {
             pio0: &mut sys.pio0,
             pio1: &mut sys.pio1,
             pio2: &mut sys.pio2,
+            hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             vectactive: 0,
@@ -4482,6 +4604,7 @@ mod tests {
             pio0: &mut sys.pio0,
             pio1: &mut sys.pio1,
             pio2: &mut sys.pio2,
+            hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             vectactive: 0,
@@ -5010,8 +5133,13 @@ mod tests {
         // UART bits did not move.
         assert_ne!(dreq & (1u64 << DREQ_UART0_TX), 0);
         assert_ne!(dreq & (1u64 << DREQ_UART1_TX), 0);
-        // No spurious upper bits.
-        assert_eq!(dreq >> 32, 0, "no DREQ above 31 should be set");
+        // No spurious upper bits: the only DREQ above 31 is HSTX (52), which
+        // is asserted at reset because its FIFO is empty (R-4 HSTX step A).
+        assert_eq!(
+            dreq >> 32,
+            1u64 << (DREQ_HSTX - 32),
+            "only DREQ_HSTX may be set above 31"
+        );
     }
 
     /// Filling PIO0 SM0 TX FIFO must drop bit 0 of `assemble_dreq`. PIO0
@@ -5271,6 +5399,7 @@ mod tests {
                 pio0: &mut sys.pio0,
                 pio1: &mut sys.pio1,
                 pio2: &mut sys.pio2,
+                hstx: &mut sys.hstx,
                 tick,
             };
             // TXF push allowed.
@@ -5314,6 +5443,7 @@ mod tests {
                 pio0: &mut sys.pio0,
                 pio1: &mut sys.pio1,
                 pio2: &mut sys.pio2,
+                hstx: &mut sys.hstx,
                 tick,
             };
             let got = dbus.read32(PIO0_BASE + PIO_RXF0 + 4).expect("RXF1 read OK");
@@ -5650,5 +5780,373 @@ mod tests {
         assert!(sys.push_uart_rx_paced(1, b'B').is_accepted());
         assert!(!sys.uart0.has_pending_rx(), "UART0 wire must stay idle");
         assert!(sys.uart1.has_pending_rx());
+    }
+
+    // -- Phase R-4 HSTX step A: raw path ------------------------------------
+
+    use crate::hstx::{DREQ_HSTX, FUNCSEL_HSTX, HSTX_CTRL_BASE, HSTX_FIFO_BASE, HstxSample};
+
+    const HSTX_CSR: u32 = HSTX_CTRL_BASE;
+    const HSTX_FIFO_STAT: u32 = HSTX_FIFO_BASE;
+    const HSTX_FIFO_WR: u32 = HSTX_FIFO_BASE + 4;
+
+    fn hstx_bit(i: u32) -> u32 {
+        HSTX_CTRL_BASE + 0x04 + 4 * i
+    }
+
+    /// CSR: EN, SHIFT, N_SHIFTS, CLKDIV=1, CLKPHASE=0, EXPAND_EN=0.
+    fn hstx_csr(en: bool, shift: u32, n_shifts: u32) -> u32 {
+        (en as u32) | (shift << 8) | (n_shifts << 16) | (1 << 28)
+    }
+
+    fn sysbus_read32(sys: &mut Rp2350System, addr: u32) -> u32 {
+        let mut gpio_dirty = false;
+        let mut fifo_event = None;
+        let mut fifo_drained = false;
+        let mut sb = SystemBus {
+            bus: &mut sys.bus,
+            sio: &mut sys.sio,
+            io_bank0: &mut sys.io_bank0,
+            uart0: &mut sys.uart0,
+            uart1: &mut sys.uart1,
+            timer0: &mut sys.timer0,
+            timer1: &mut sys.timer1,
+            dma: &mut sys.dma,
+            pio0: &mut sys.pio0,
+            pio1: &mut sys.pio1,
+            pio2: &mut sys.pio2,
+            hstx: &mut sys.hstx,
+            nvic: &mut sys.nvic0,
+            scs: &mut sys.scs0,
+            vectactive: 0,
+            tick: sys.current_tick,
+            core_id: 0,
+            gpio_dirty: &mut gpio_dirty,
+            fifo_event: &mut fifo_event,
+            fifo_drained: &mut fifo_drained,
+        };
+        sb.read32(&(), addr).expect("MMIO read32")
+    }
+
+    #[test]
+    fn decode_mmio_classifies_hstx_ctrl_and_fifo() {
+        assert_eq!(
+            decode_mmio(HSTX_CTRL_BASE + 0x24),
+            MmioRegion::HstxCtrl {
+                offset: 0x24,
+                write_kind: WriteKind::Normal
+            }
+        );
+        assert_eq!(
+            decode_mmio(HSTX_CTRL_BASE + 0x2000),
+            MmioRegion::HstxCtrl {
+                offset: 0,
+                write_kind: WriteKind::Set
+            }
+        );
+        assert_eq!(
+            decode_mmio(HSTX_FIFO_BASE + 4),
+            MmioRegion::HstxFifo {
+                offset: 4,
+                write_kind: WriteKind::Normal
+            }
+        );
+        assert_eq!(
+            decode_mmio(HSTX_FIFO_BASE + 0x3000),
+            MmioRegion::HstxFifo {
+                offset: 0,
+                write_kind: WriteKind::Clr
+            }
+        );
+        assert!(!matches!(
+            decode_mmio(HSTX_FIFO_BASE + 0x4000),
+            MmioRegion::HstxFifo { .. }
+        ));
+        assert!(!matches!(
+            decode_mmio(HSTX_CTRL_BASE + 0x4000),
+            MmioRegion::HstxCtrl { .. }
+        ));
+    }
+
+    #[test]
+    fn hstx_mmio_round_trip_via_system_bus() {
+        let mut sys = Rp2350System::new();
+        assert_eq!(sysbus_read32(&mut sys, HSTX_CSR), 0x1005_0600, "CSR reset");
+        assert_eq!(sysbus_read32(&mut sys, HSTX_CTRL_BASE + 0x24), 0x0100_0100);
+        // SET / CLR alias on BIT2 (APB atomic alias handled by the bus decode).
+        sysbus_write32(&mut sys, hstx_bit(2), 0x0000_0102);
+        sysbus_write32(&mut sys, hstx_bit(2) + 0x2000, 0x0001_0000);
+        assert_eq!(sysbus_read32(&mut sys, hstx_bit(2)), 0x0001_0102);
+        sysbus_write32(&mut sys, hstx_bit(2) + 0x3000, 0x0000_0100);
+        assert_eq!(sysbus_read32(&mut sys, hstx_bit(2)), 0x0001_0002);
+
+        // FIFO: STAT empty, push, FIFO reads 0, overflow → WOF, W1C.
+        assert_eq!(sysbus_read32(&mut sys, HSTX_FIFO_STAT), 1 << 9);
+        for i in 0..9 {
+            sysbus_write32(&mut sys, HSTX_FIFO_WR, i);
+        }
+        assert_eq!(sysbus_read32(&mut sys, HSTX_FIFO_WR), 0);
+        assert_eq!(
+            sysbus_read32(&mut sys, HSTX_FIFO_STAT),
+            8 | (1 << 8) | (1 << 10)
+        );
+        sysbus_write32(&mut sys, HSTX_FIFO_STAT, 1 << 10);
+        assert_eq!(sysbus_read32(&mut sys, HSTX_FIFO_STAT), 8 | (1 << 8));
+        assert_eq!(sys.hstx.fifo_level(), 8);
+    }
+
+    #[test]
+    fn assemble_dreq_hstx_is_fifo_not_full() {
+        assert_eq!(DREQ_HSTX, 52, "pico-sdk dreq.h DREQ_HSTX");
+        let mut sys = Rp2350System::new();
+        assert_ne!(sys.assemble_dreq() & (1u64 << 52), 0, "empty → asserted");
+        for i in 0..7 {
+            sys.hstx.push_fifo(i);
+        }
+        assert_ne!(sys.assemble_dreq() & (1u64 << 52), 0, "7/8 → asserted");
+        sys.hstx.push_fifo(7);
+        assert_eq!(sys.assemble_dreq() & (1u64 << 52), 0, "full → deasserted");
+    }
+
+    #[test]
+    fn dma_bus_hstx_fifo_write_only_and_subword_pushes_one_entry() {
+        let mut sys = Rp2350System::new();
+        let tick = sys.current_tick;
+        {
+            let mut dbus = Rp2350DmaBus {
+                bus: &mut sys.bus,
+                uart0: &mut sys.uart0,
+                uart1: &mut sys.uart1,
+                pio0: &mut sys.pio0,
+                pio1: &mut sys.pio1,
+                pio2: &mut sys.pio2,
+                hstx: &mut sys.hstx,
+                tick,
+            };
+            assert!(dbus.write32(HSTX_FIFO_WR, 0xDEAD_BEEF));
+            assert!(dbus.write8(HSTX_FIFO_WR, 0xA5), "byte → one push");
+            assert!(dbus.write16(HSTX_FIFO_WR + 2, 0x1234), "half → one push");
+            assert!(!dbus.write32(HSTX_CSR, 1), "CTRL not DMA-writable");
+            assert!(
+                !dbus.write32(HSTX_FIFO_STAT, 1 << 10),
+                "STAT not DMA-writable"
+            );
+            assert!(dbus.read32(HSTX_FIFO_STAT).is_none(), "no DMA reads");
+        }
+        assert_eq!(sys.hstx.fifo_level(), 3);
+        assert_eq!(sys.hstx.read_ctrl(0), 0x1005_0600, "CSR untouched");
+        // Drain through the shifter: 8 pins = byte lanes, N_SHIFTS=2,
+        // SHIFT=16 → (P,N) = (b0,b1) then (b2,b3).
+        sys.hstx.enable_trace(64);
+        for i in 0..8 {
+            sys.hstx
+                .write_ctrl(0x04 + 4 * i, i | ((i + 8) << 8), WriteKind::Normal);
+        }
+        sys.hstx
+            .write_ctrl(0, hstx_csr(true, 16, 2), WriteKind::Normal);
+        for t in 0..8 {
+            sys.hstx.step_cycle(Tick(t));
+        }
+        let got = words_from_samples(&sys.hstx.take_trace());
+        assert_eq!(got, [0xDEAD_BEEF, 0xA5, 0x1234]);
+    }
+
+    /// Reassemble 32-bit words from byte-lane samples (N_SHIFTS=2,
+    /// SHIFT=16, BITi.SEL_P=i / SEL_N=i+8).
+    fn words_from_samples(s: &[HstxSample]) -> Vec<u32> {
+        let sh: Vec<_> = s.iter().filter(|x| x.shifted).collect();
+        sh.chunks(2)
+            .map(|c| {
+                c[0].p as u32
+                    | ((c[0].n as u32) << 8)
+                    | ((c[1].p as u32) << 16)
+                    | ((c[1].n as u32) << 24)
+            })
+            .collect()
+    }
+
+    /// Headline E2E: SRAM buffer → DMA (paced by DREQ 52) → HSTX FIFO →
+    /// output shifter → (P,N) samples. Phase 1 prefills with EN=0 and the
+    /// channel parks when the FIFO is full (DREQ drops); phase 2 enables the
+    /// HSTX via MMIO and the whole buffer streams out in order, no bubbles.
+    #[test]
+    fn dma_paced_by_dreq_hstx_streams_buffer_to_output_samples() {
+        let mut sys = Rp2350System::new();
+        install_idle_b_dot_loop(&mut sys);
+        sys.hstx.enable_trace(1024);
+
+        const N: u32 = 24;
+        let src = 0x2000_3000u32;
+        let buf: Vec<u32> = (0..N)
+            .map(|i| 0x0101_0101u32.wrapping_mul(i + 1) ^ 0xA5C3_0F96)
+            .collect();
+        for (i, w) in buf.iter().enumerate() {
+            sys.bus
+                .sram_mut()
+                .load(src + 4 * i as u32, &w.to_le_bytes());
+        }
+        for i in 0..8 {
+            sysbus_write32(&mut sys, hstx_bit(i), i | ((i + 8) << 8));
+        }
+        program_ch0_m2m(
+            &mut sys,
+            src,
+            HSTX_FIFO_WR,
+            N,
+            CTRL_EN | CTRL_DATA_SIZE_WORD | CTRL_INCR_READ | ctrl_treq(DREQ_HSTX),
+        );
+
+        for _ in 0..40 {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        }
+        assert!(sys.hstx.fifo_full(), "prefill fills the FIFO with EN=0");
+        assert_eq!(sys.assemble_dreq() & (1u64 << DREQ_HSTX), 0, "DREQ low");
+        assert_eq!(sys.dma.read_reg(CH_TRANS_COUNT), N - 8, "channel parked");
+        assert!(sys.hstx.take_trace().is_empty(), "nothing shifted yet");
+
+        sysbus_write32(&mut sys, HSTX_CSR, hstx_csr(true, 16, 2));
+        for _ in 0..(2 * N + 20) {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        }
+        assert!(!sys.dma.has_active_channels(), "channel completed");
+        let trace = sys.hstx.take_trace();
+        assert!(trace.iter().all(|s| s.shifted));
+        let ticks: Vec<u64> = trace.iter().map(|s| s.tick.0).collect();
+        assert!(
+            ticks.windows(2).all(|w| w[1] == w[0] + 1),
+            "continuous output: DMA keeps up with one word per 2 cycles"
+        );
+        assert_eq!(words_from_samples(&trace), buf);
+        assert!(!sys.hstx.is_active(), "idle after the buffer drains");
+    }
+
+    /// HSTX output on GPIO12..19 via FUNCSEL 0: the pad shows the
+    /// end-of-cycle (N) value with OE forced on. FUNCSEL 0 on a non-HSTX
+    /// pin (GPIO0, GPIO20) must not connect to HSTX.
+    #[test]
+    fn hstx_funcsel_drives_gpio12_to_19_with_end_of_cycle_n_level() {
+        let mut sys = Rp2350System::new();
+        park_core0_b_dot(&mut sys);
+        for pin in 12..20 {
+            set_funcsel(&mut sys, pin, FUNCSEL_HSTX);
+        }
+        set_funcsel(&mut sys, 0, FUNCSEL_HSTX);
+        set_funcsel(&mut sys, 20, FUNCSEL_HSTX);
+        // BITi: P = bit i, N = bit i+8 (so P and N differ).
+        for i in 0..8 {
+            sysbus_write32(&mut sys, hstx_bit(i), i | ((i + 8) << 8));
+        }
+        sysbus_write32(&mut sys, HSTX_CSR, hstx_csr(true, 16, 2));
+        sysbus_write32(&mut sys, HSTX_FIFO_WR, 0x3C5A_0FF0);
+        assert!(sys.step_one());
+        let out = sys.resolved_gpio.out();
+        let oe = sys.resolved_gpio.oe();
+        assert_eq!((out >> 12) & 0xff, 0x0F, "N of cycle 0 = byte1");
+        assert_eq!((oe >> 12) & 0xff, 0xff, "OE forced on");
+        assert_eq!(oe & !(0xff << 12), 0, "GPIO0/20 FUNCSEL 0 not driven");
+        assert!(sys.step_one());
+        assert_eq!((sys.resolved_gpio.out() >> 12) & 0xff, 0x3C, "cycle 1 N");
+        // Underflow: pads hold.
+        for _ in 0..4 {
+            assert!(sys.step_one());
+        }
+        assert_eq!((sys.resolved_gpio.out() >> 12) & 0xff, 0x3C, "hold");
+        // Switching GPIO13 back to SIO (via the IO_BANK0 MMIO path) releases it.
+        sysbus_write32(&mut sys, IO_BANK0_BASE + 0x004 + 13 * 8, FUNCSEL_SIO as u32);
+        sys.gpio_dirty = true;
+        assert!(sys.step_one());
+        assert_eq!((sys.resolved_gpio.oe() >> 13) & 1, 0);
+    }
+
+    #[test]
+    fn hstx_idle_fast_path_rearms_on_fifo_write_and_en_rise() {
+        let mut sys = Rp2350System::new();
+        park_core0_b_dot(&mut sys);
+        sys.hstx.enable_trace(64);
+        sysbus_write32(&mut sys, HSTX_FIFO_WR, 0x1);
+        for _ in 0..5 {
+            assert!(sys.step_one());
+        }
+        assert!(sys.hstx.take_trace().is_empty(), "EN=0: FIFO not popped");
+        assert_eq!(sys.hstx.fifo_level(), 1);
+        sysbus_write32(&mut sys, HSTX_CSR, hstx_csr(true, 0, 1));
+        let t0 = sys.current_tick.0;
+        assert!(sys.step_one());
+        let s = sys.hstx.take_trace();
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].tick.0, t0 + 1, "stepped in the tick after EN rise");
+        for _ in 0..5 {
+            assert!(sys.step_one());
+        }
+        assert!(sys.hstx.take_trace().is_empty(), "idle while empty");
+        sysbus_write32(&mut sys, HSTX_FIFO_WR, 0x2);
+        assert!(sys.step_one());
+        assert_eq!(sys.hstx.take_trace().len(), 1, "FIFO write re-arms");
+    }
+
+    fn sysbus_write8(sys: &mut Rp2350System, addr: u32, value: u8) {
+        let mut gpio_dirty = false;
+        let mut fifo_event = None;
+        let mut fifo_drained = false;
+        let mut sb = SystemBus {
+            bus: &mut sys.bus,
+            sio: &mut sys.sio,
+            io_bank0: &mut sys.io_bank0,
+            uart0: &mut sys.uart0,
+            uart1: &mut sys.uart1,
+            timer0: &mut sys.timer0,
+            timer1: &mut sys.timer1,
+            dma: &mut sys.dma,
+            pio0: &mut sys.pio0,
+            pio1: &mut sys.pio1,
+            pio2: &mut sys.pio2,
+            hstx: &mut sys.hstx,
+            nvic: &mut sys.nvic0,
+            scs: &mut sys.scs0,
+            vectactive: 0,
+            tick: sys.current_tick,
+            core_id: 0,
+            gpio_dirty: &mut gpio_dirty,
+            fifo_event: &mut fifo_event,
+            fifo_drained: &mut fifo_drained,
+        };
+        sb.write8(&(), addr, value).expect("MMIO write8");
+    }
+
+    /// CPU byte stores: one FIFO push per store (no RMW), and a byte store
+    /// to STAT only clears WOF when bit 10 is actually written as 1.
+    #[test]
+    fn hstx_cpu_byte_stores_to_fifo_block() {
+        let mut sys = Rp2350System::new();
+        sysbus_write8(&mut sys, HSTX_FIFO_WR + 1, 0x5A);
+        assert_eq!(sys.hstx.fifo_level(), 1, "byte store = one push");
+        for i in 0..8 {
+            sysbus_write32(&mut sys, HSTX_FIFO_WR, i); // 7 fit, 1 overflows
+        }
+        let wof = 1 << 10;
+        assert_ne!(sysbus_read32(&mut sys, HSTX_FIFO_STAT) & wof, 0);
+        sysbus_write8(&mut sys, HSTX_FIFO_STAT, 0x00);
+        sysbus_write8(&mut sys, HSTX_FIFO_STAT + 1, 0x00);
+        assert_ne!(
+            sysbus_read32(&mut sys, HSTX_FIFO_STAT) & wof,
+            0,
+            "writing 0 to the WOF byte (or another byte) keeps WOF"
+        );
+        sysbus_write8(&mut sys, HSTX_FIFO_STAT + 1, 0x04);
+        assert_eq!(sysbus_read32(&mut sys, HSTX_FIFO_STAT) & wof, 0);
+    }
+
+    #[test]
+    fn snapshot_captures_hstx_state() {
+        let mut sys = Rp2350System::new();
+        sys.hstx.push_fifo(7);
+        sysbus_write32(&mut sys, HSTX_CSR, hstx_csr(false, 1, 4));
+        let mut rec = crate::snapshot::SnapshotRecorder::new();
+        rec.capture(&sys, "hstx");
+        let snap = &rec.all()[0].hstx;
+        assert_eq!(snap.csr, hstx_csr(false, 1, 4));
+        assert_eq!(snap.fifo_stat, 1);
+        assert_eq!(snap.expander, crate::hstx::ExpanderState::NeedCommand);
+        assert_eq!((snap.pad_p, snap.pad_n), (0, 0));
     }
 }
