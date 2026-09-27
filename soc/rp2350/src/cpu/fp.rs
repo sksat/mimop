@@ -45,8 +45,9 @@
 //! float→fixed VCVT) use it regardless of FPSCR. NaN operands are
 //! propagated with the quiet bit set (FPProcessNaN without DN).
 //!
-//! Memory accesses go through the same unaligned-tolerant helpers as
-//! VLDR.32 (real hardware takes an alignment UsageFault; KNOWN LIMITATION).
+//! Memory accesses are MemA like VLDR.32: word alignment is required
+//! (UsageFault UNALIGNED otherwise) and every word is preflighted before
+//! the first transfer (fault step F2).
 
 use essiun_core::bus::{BusAccessKind, BusAccessor};
 
