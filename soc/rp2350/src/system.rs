@@ -444,9 +444,11 @@ impl Rp2350System {
         if !self.step_core(0) {
             return false;
         }
+        self.propagate_exclusive_commit(0);
         if self.core1_running && !self.step_core(1) {
             return false;
         }
+        self.propagate_exclusive_commit(1);
 
         self.current_tick = Tick(self.current_tick.0 + 1);
 
@@ -587,6 +589,30 @@ impl Rp2350System {
             self.check_pending_irqs(1);
         }
         true
+    }
+
+    /// Minimal global exclusive monitor (R-4 integer ISA): a successful
+    /// store-exclusive on `core_id` clears the *other* core's local
+    /// monitor when it tags an overlapping address, so two cores racing an
+    /// LDREX/STREX (or LDAEX/STLEX) sequence on the same location cannot
+    /// both succeed. Plain stores are not snooped (documented limitation).
+    fn propagate_exclusive_commit(&mut self, core_id: u32) {
+        let (this, other) = if core_id == 0 {
+            (&mut self.core0, &mut self.core1)
+        } else {
+            (&mut self.core1, &mut self.core0)
+        };
+        let CpuCore::Arm(this) = this else {
+            return;
+        };
+        let Some(tag) = this.exclusive_committed.take() else {
+            return;
+        };
+        if let CpuCore::Arm(other) = other
+            && other.local_monitor.is_some_and(|t| t.overlaps(&tag))
+        {
+            other.local_monitor = None;
+        }
     }
 
     /// Execute one instruction on `core_id`, including the WFE sleep /
@@ -2155,8 +2181,12 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
     }
 
     fn read16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
-        if let Ok(v) = self.bus.read16(ctx, address) {
-            return Ok(v);
+        match self.bus.read16(ctx, address) {
+            Ok(v) => return Ok(v),
+            // A strict access to a misaligned address faults; MMIO routing
+            // must not paper over it (`read16_any` splits MemU accesses).
+            Err(e @ BusError::Alignment { .. }) => return Err(e),
+            Err(_) => {}
         }
         if let Some(word) = self.route_read32(address & !3) {
             let hw_idx = (address >> 1) & 1;
@@ -2166,8 +2196,10 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
     }
 
     fn read32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
-        if let Ok(v) = self.bus.read32(ctx, address) {
-            return Ok(v);
+        match self.bus.read32(ctx, address) {
+            Ok(v) => return Ok(v),
+            Err(e @ BusError::Alignment { .. }) => return Err(e),
+            Err(_) => {}
         }
         self.route_read32(address)
             .ok_or(BusError::Unmapped { address })
@@ -2193,8 +2225,10 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
     }
 
     fn write16(&mut self, ctx: &(), address: u32, value: u16) -> Result<(), BusError> {
-        if self.bus.write16(ctx, address, value).is_ok() {
-            return Ok(());
+        match self.bus.write16(ctx, address, value) {
+            Ok(()) => return Ok(()),
+            Err(e @ BusError::Alignment { .. }) => return Err(e),
+            Err(_) => {}
         }
         if self.route_write_native(address, value as u32) {
             return Ok(());
@@ -2212,8 +2246,10 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
     }
 
     fn write32(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
-        if self.bus.write32(ctx, address, value).is_ok() {
-            return Ok(());
+        match self.bus.write32(ctx, address, value) {
+            Ok(()) => return Ok(()),
+            Err(e @ BusError::Alignment { .. }) => return Err(e),
+            Err(_) => {}
         }
         if self.route_write32(address, value) {
             return Ok(());
@@ -4039,6 +4075,32 @@ mod tests {
     /// level-sensitive INTS line drops before exception return — matching
     /// what real firmware would do. Without the clear, the level-sensitive
     /// routing would correctly re-pend on every step after return.
+    /// A strict-alignment access (LDRD / LDM / LDREX / halfword+word
+    /// STR* forms that do not use `MemU`) at a misaligned SRAM address must
+    /// halt with the bus's `Alignment` error, not fall back to MMIO routing
+    /// and report `Unmapped` (or succeed inside an MMIO window).
+    #[test]
+    fn misaligned_strict_access_halts_with_alignment_error() {
+        for (name, insn) in [
+            ("LDRD R2, R3, [R0]", [0xE9D0u16, 0x2300]),
+            ("LDMIA.W R0, {R1, R2}", [0xE890, 0x0006]),
+            ("STRD R2, R3, [R0]", [0xE9C0, 0x2300]),
+        ] {
+            let mut sys = Rp2350System::new();
+            let bytes: Vec<u8> = insn.iter().flat_map(|h| h.to_le_bytes()).collect();
+            sys.bus.sram_mut().load(0x2000_0000, &bytes);
+            let CpuCore::Arm(state) = &mut sys.core0 else {
+                unreachable!();
+            };
+            state.reg.pc = 0x2000_0000;
+            state.reg.sp_main = 0x2008_0000;
+            state.r[0] = 0x2000_1002;
+            assert!(!sys.step_one(), "{name} must halt");
+            let reason = sys.halt_reason().unwrap();
+            assert!(reason.contains("Alignment"), "{name}: {reason}");
+        }
+    }
+
     fn install_b_dot_loop_and_handler(sys: &mut Rp2350System) {
         // Thread: `B .` at 0x20000000 keeps PC stable so we can confirm
         // exception entry by observing a switch out of Thread mode.

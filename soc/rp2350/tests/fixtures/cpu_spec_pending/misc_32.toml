@@ -1,0 +1,124 @@
+# Thumb-32 integer ISA completion (R-4): 32-bit hints and LDR.W with
+# Rt = PC (LoadWritePC: interworking branch, bit 0 must be 1).
+# Encodings from arm-none-eabi-as -mcpu=cortex-m33.
+# Spec pending — see shift_extend_32.toml header.
+
+[[test]]
+name = "NOP.W"
+instruction = [0xF3AF, 0x8000]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+pc = 0x20000004
+
+[[test]]
+name = "YIELD.W"
+instruction = [0xF3AF, 0x8001]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+pc = 0x20000004
+
+[[test]]
+name = "WFE.W"
+instruction = [0xF3AF, 0x8002]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+pc = 0x20000004
+
+[[test]]
+name = "WFI.W"
+instruction = [0xF3AF, 0x8003]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+pc = 0x20000004
+
+[[test]]
+name = "SEV.W"
+instruction = [0xF3AF, 0x8004]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+pc = 0x20000004
+
+[[test]]
+name = "unallocated 32-bit hint #0x20 executes as NOP"
+instruction = [0xF3AF, 0x8020]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+pc = 0x20000004
+
+[[test]]
+name = "SG (Secure Gateway) executes as NOP.W"
+instruction = [0xE97F, 0xE97F]
+[test.initial]
+pc = 0x20000000
+r0 = 0x11
+[test.expected]
+r0 = 0x11
+pc = 0x20000004
+
+[[test]]
+name = "LDR.W PC, [R0, #4]"
+instruction = [0xF8D0, 0xF004]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+[[test.initial.memory]]
+address = 0x20001004
+data = "01020020"
+[test.expected]
+pc = 0x20000200
+
+[[test]]
+name = "LDR.W PC, [R0, R1, LSL #2] (jump table)"
+instruction = [0xF850, 0xF021]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+r1 = 2
+[[test.initial.memory]]
+address = 0x20001008
+data = "31030020"
+[test.expected]
+pc = 0x20000330
+
+[[test]]
+name = "LDR.W PC, [SP], #4 (single-register POP {pc})"
+instruction = [0xF85D, 0xFB04]
+[test.initial]
+pc = 0x20000000
+sp = 0x20002000
+[[test.initial.memory]]
+address = 0x20002000
+data = "41000020"
+[test.expected]
+sp = 0x20002004
+pc = 0x20000040
+
+[[test]]
+name = "LDR.W PC, [R0, #-4]"
+instruction = [0xF850, 0xFC04]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001004
+[[test.initial.memory]]
+address = 0x20001000
+data = "81000020"
+[test.expected]
+r0 = 0x20001004
+pc = 0x20000080
+
+[[test]]
+name = "LDR.W PC, [PC, #4] (literal)"
+instruction = [0xF8DF, 0xF004]
+[test.initial]
+pc = 0x20000000
+[[test.initial.memory]]
+address = 0x20000008
+data = "C1000020"
+[test.expected]
+pc = 0x200000C0

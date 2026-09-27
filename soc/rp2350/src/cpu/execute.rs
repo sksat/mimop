@@ -1,7 +1,9 @@
 use essiun_core::bus::BusAccessor;
 
 use super::coproc::{self, CoprocPorts};
-use super::decode::{self, DataProcOp, DecodedInsn, LoadStoreOp, ShiftType, thumb_expand_imm_c};
+use super::decode::{
+    self, DataProcOp, DecodedInsn, HintOp, LoadStoreOp, ShiftType, thumb_expand_imm_c,
+};
 use super::state::{Apsr, CpuState, ExecMode};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +36,12 @@ pub enum CpuError {
     /// faulting instruction does not retire.
     RcpFault {
         kind: crate::cpu::rcp::RcpFaultKind,
+    },
+    /// An interworking load (LDR.W PC / LDM / POP.W with PC) loaded a
+    /// target with bit 0 clear. Real Cortex-M33 clears EPSR.T and raises
+    /// an INVSTATE UsageFault; with no UsageFault path the emulator halts.
+    InvalidState {
+        target: u32,
     },
 }
 
@@ -313,14 +321,50 @@ fn asr_c(value: u32, shift: u32, carry_in: bool) -> (u32, bool) {
 }
 
 /// Apply a `ShiftType` with the given amount using the barrel-shifter
-/// helpers. `carry_in` is used for shift amount 0 in LSR/ASR/ROR (though
-/// by ARM decode rules those cases should not appear for the register form).
-fn apply_shift_c(shift_type: ShiftType, value: u32, amount: u32, carry_in: bool) -> (u32, bool) {
+/// helpers. `carry_in` is returned unchanged for amount 0 (register-shift
+/// semantics: `Shift_C` with amount 0). RRX ignores `amount` and rotates
+/// `carry_in` into bit 31, carrying out bit 0.
+pub(super) fn apply_shift_c(
+    shift_type: ShiftType,
+    value: u32,
+    amount: u32,
+    carry_in: bool,
+) -> (u32, bool) {
     match shift_type {
         ShiftType::Lsl => lsl_c(value, amount, carry_in),
         ShiftType::Lsr => lsr_c(value, amount, carry_in),
         ShiftType::Asr => asr_c(value, amount, carry_in),
         ShiftType::Ror => ror_c(value, amount, carry_in),
+        ShiftType::Rrx => (((carry_in as u32) << 31) | (value >> 1), value & 1 != 0),
+    }
+}
+
+/// ARMv8-M `BXWritePC` / `LoadWritePC` for the interworking loads added in
+/// R-4 (LDR.W PC, LDM/POP.W with PC). An EXC_RETURN value is written
+/// verbatim so the system layer performs the exception return (same
+/// convention as `BX`). Otherwise bit 0 is the target's T bit: M-profile
+/// only has Thumb state, so bit 0 = 0 is an INVSTATE UsageFault on the
+/// next instruction; with no UsageFault path yet the emulator halts with
+/// [`CpuError::InvalidState`] instead of branching.
+pub(super) fn bx_write_pc(state: &mut CpuState, value: u32) -> Result<(), CpuError> {
+    if crate::cpu::exception::is_exc_return(value) {
+        state.pc = value;
+        return Ok(());
+    }
+    if value & 1 == 0 {
+        return Err(CpuError::InvalidState { target: value });
+    }
+    state.pc = value & !1;
+    Ok(())
+}
+
+/// Shared semantics of the 16- and 32-bit hint instructions.
+pub(super) fn eval_hint(state: &mut CpuState, op: HintOp) {
+    match op {
+        // No-ops. WFI wake semantics are handled at system level.
+        HintOp::Nop | HintOp::Yield | HintOp::Wfi => {}
+        HintOp::Wfe => state.wfe_requested = true,
+        HintOp::Sev => state.sev_requested = true,
     }
 }
 
@@ -339,7 +383,7 @@ fn bitfield_mask(lsb: u8, width: u8) -> u32 {
 }
 
 /// ROR with carry-out. Shift of 0 means no rotation; effective shift is `shift & 31`.
-fn ror_c(value: u32, shift: u32, carry_in: bool) -> (u32, bool) {
+pub(super) fn ror_c(value: u32, shift: u32, carry_in: bool) -> (u32, bool) {
     if shift == 0 {
         (value, carry_in)
     } else {
@@ -1057,18 +1101,24 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         }
 
         // --- Hints (mostly no-ops) ---
-        DecodedInsn::Nop | DecodedInsn::Yield | DecodedInsn::Wfi => {
-            // No-op for now. WFI/WFE wake semantics are handled at system level.
+        DecodedInsn::Nop => {
+            eval_hint(state, HintOp::Nop);
             Ok(true)
         }
-
+        DecodedInsn::Yield => {
+            eval_hint(state, HintOp::Yield);
+            Ok(true)
+        }
+        DecodedInsn::Wfi => {
+            eval_hint(state, HintOp::Wfi);
+            Ok(true)
+        }
         DecodedInsn::Wfe => {
-            state.wfe_requested = true;
+            eval_hint(state, HintOp::Wfe);
             Ok(true)
         }
-
         DecodedInsn::Sev => {
-            state.sev_requested = true;
+            eval_hint(state, HintOp::Sev);
             Ok(true)
         }
 
@@ -1288,6 +1338,30 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         }
 
         // --- Thumb-32 load/store single ---
+        // LDR.W with Rt = PC (the decoder only lets Rt = 15 through for
+        // word loads) is LoadWritePC: base writeback first, then an
+        // interworking branch.
+        DecodedInsn::LoadStoreImm {
+            op: LoadStoreOp::Ldr,
+            rt: 15,
+            rn,
+            imm,
+            index,
+            wback,
+        } => {
+            let base = state.read_reg(rn);
+            let offset_addr = base.wrapping_add(imm as u32);
+            let addr = if index { offset_addr } else { base };
+            // LoadWritePC: an unaligned address is UNPREDICTABLE (ARM
+            // ARM LDR pseudocode); fault like LDM/POP {PC}.
+            let value = bus.read32(ctx, addr)?;
+            if wback {
+                state.write_reg(rn, offset_addr);
+            }
+            bx_write_pc(state, value)?;
+            Ok(false)
+        }
+
         DecodedInsn::LoadStoreImm {
             op,
             rt,
@@ -1310,6 +1384,11 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             let base = state.read_reg(rn);
             let offset = state.read_reg(rm) << shift;
             let addr = base.wrapping_add(offset);
+            if op == LoadStoreOp::Ldr && rt == 15 {
+                let value = bus.read32(ctx, addr)?; // aligned: LoadWritePC
+                bx_write_pc(state, value)?;
+                return Ok(false);
+            }
             execute_load_store_at(state, bus, ctx, op, rt, addr)?;
             Ok(true)
         }
@@ -1317,6 +1396,11 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         DecodedInsn::LoadStoreLiteral { op, rt, imm } => {
             // Base is Align(PC, 4) per ARMv8-M; reuse literal_base_pc helper.
             let addr = state.literal_base_pc().wrapping_add(imm as u32);
+            if op == LoadStoreOp::Ldr && rt == 15 {
+                let value = bus.read32(ctx, addr)?; // aligned: LoadWritePC
+                bx_write_pc(state, value)?;
+                return Ok(false);
+            }
             execute_load_store_at(state, bus, ctx, op, rt, addr)?;
             Ok(true)
         }
@@ -1325,6 +1409,27 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             // PLD/PLI are hints; no architectural effect on the emulator.
             Ok(true)
         }
+
+        // --- Thumb-32 integer ISA completion (Phase R-4) ---
+        DecodedInsn::ShiftRegW { .. }
+        | DecodedInsn::ExtendW { .. }
+        | DecodedInsn::ReverseW { .. }
+        | DecodedInsn::MulW { .. }
+        | DecodedInsn::LongMul { .. }
+        | DecodedInsn::LdmW { .. }
+        | DecodedInsn::StmW { .. }
+        | DecodedInsn::LoadStoreDual { .. }
+        | DecodedInsn::LdrdLiteral { .. }
+        | DecodedInsn::LoadExclusive { .. }
+        | DecodedInsn::StoreExclusive { .. }
+        | DecodedInsn::LoadAcquire { .. }
+        | DecodedInsn::StoreRelease { .. }
+        | DecodedInsn::Clrex
+        | DecodedInsn::TableBranch { .. }
+        | DecodedInsn::Tt { .. }
+        | DecodedInsn::HintW { .. }
+        | DecodedInsn::Ssat { .. }
+        | DecodedInsn::Usat { .. } => super::execute_int::execute(state, bus, ctx, insn),
 
         // --- FPv5-SP single-precision VFP subset (FPU PoC step F1) ---
         // CPACR enforcement already happened above. S registers are raw
@@ -1745,7 +1850,7 @@ fn execute_load_store_imm<Ctx, B: BusAccessor<Ctx>>(
 // unconditionally. With the RAM-only MockBus of Phase R-1 the
 // unconditional split is faithful.
 
-fn read16_any<Ctx, B: BusAccessor<Ctx>>(
+pub(super) fn read16_any<Ctx, B: BusAccessor<Ctx>>(
     bus: &mut B,
     ctx: &Ctx,
     addr: u32,

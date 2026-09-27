@@ -1,3 +1,5 @@
+use super::decode_int;
+
 /// Decode error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecodeError {
@@ -628,6 +630,153 @@ pub enum DecodedInsn {
     /// firmware that emits the hint encodings.
     PreloadHint,
 
+    // --- Thumb-32: integer ISA completion (Phase R-4) ---
+    //
+    // UNPREDICTABLE register choices (SP/PC where the ARMv8-M ARM says
+    // UNPREDICTABLE, overlapping destinations, ...) decode as `Undefined`,
+    // like the existing T4 load/store `Rt == Rn` writeback rule.
+    /// LSL/LSR/ASR/ROR{S}.W Rd, Rn, Rm — shift amount is Rm[7:0].
+    ShiftRegW {
+        shift_type: ShiftType,
+        rd: u8,
+        rn: u8,
+        rm: u8,
+        setflags: bool,
+    },
+    /// SXTB/SXTH/UXTB/UXTH.W Rd, Rm{, ROR #rot} (`rn == None`) and the
+    /// accumulating SXTAB/SXTAH/UXTAB/UXTAH Rd, Rn, Rm{, ROR #rot}.
+    /// `rotation` is in bits (0/8/16/24).
+    ExtendW {
+        op: ExtendOp,
+        rd: u8,
+        rn: Option<u8>,
+        rm: u8,
+        rotation: u8,
+    },
+    /// REV.W / REV16.W / REVSH.W Rd, Rm.
+    ReverseW {
+        op: ReverseOp,
+        rd: u8,
+        rm: u8,
+    },
+    /// MUL.W / MLA / MLS (32-bit result, never sets flags).
+    MulW {
+        op: MulOp,
+        rd: u8,
+        rn: u8,
+        rm: u8,
+        /// Accumulator (unused for MUL, where it is encoded as 15).
+        ra: u8,
+    },
+    /// SMULL / UMULL / SMLAL / UMLAL / UMAAL (64-bit result in RdHi:RdLo).
+    LongMul {
+        op: LongMulOp,
+        rdlo: u8,
+        rdhi: u8,
+        rn: u8,
+        rm: u8,
+    },
+    /// LDM{IA,DB}.W Rn{!}, {list} — includes POP.W (LDMIA SP!). A PC in
+    /// the list is an interworking branch (LoadWritePC).
+    LdmW {
+        rn: u8,
+        register_list: u16,
+        wback: bool,
+        decrement_before: bool,
+    },
+    /// STM{IA,DB}.W Rn{!}, {list} — includes PUSH.W (STMDB SP!).
+    StmW {
+        rn: u8,
+        register_list: u16,
+        wback: bool,
+        decrement_before: bool,
+    },
+    /// LDRD / STRD (immediate). `imm` is the signed byte offset
+    /// (imm8 * 4 with U applied); addressing as for [`DecodedInsn::LoadStoreImm`].
+    LoadStoreDual {
+        load: bool,
+        rt: u8,
+        rt2: u8,
+        rn: u8,
+        imm: i32,
+        index: bool,
+        wback: bool,
+    },
+    /// LDRD Rt, Rt2, [PC, #±imm] — base is Align(PC, 4).
+    LdrdLiteral {
+        rt: u8,
+        rt2: u8,
+        imm: i32,
+    },
+    /// LDREX{B,H} / LDAEX{B,H}: load and mark the address exclusive in the
+    /// local monitor. `imm` (word form only) is the byte offset.
+    LoadExclusive {
+        size: AccessSize,
+        rt: u8,
+        rn: u8,
+        imm: u16,
+        acquire: bool,
+    },
+    /// STREX{B,H} / STLEX{B,H}: store if the local monitor holds the
+    /// address; Rd = 0 on success, 1 on failure.
+    StoreExclusive {
+        size: AccessSize,
+        rd: u8,
+        rt: u8,
+        rn: u8,
+        imm: u16,
+        release: bool,
+    },
+    /// LDA / LDAB / LDAH (load-acquire; a plain load in this model).
+    LoadAcquire {
+        size: AccessSize,
+        rt: u8,
+        rn: u8,
+    },
+    /// STL / STLB / STLH (store-release; a plain store in this model).
+    StoreRelease {
+        size: AccessSize,
+        rt: u8,
+        rn: u8,
+    },
+    /// CLREX — clear the local exclusive monitor.
+    Clrex,
+    /// TBB [Rn, Rm] / TBH [Rn, Rm, LSL #1].
+    TableBranch {
+        half: bool,
+        rn: u8,
+        rm: u8,
+    },
+    /// TT / TTT / TTA / TTAT Rd, Rn (Test Target). `unpriv` = T bit,
+    /// `alt` = A bit.
+    Tt {
+        rd: u8,
+        rn: u8,
+        unpriv: bool,
+        alt: bool,
+    },
+    /// 32-bit hint (NOP.W / YIELD.W / WFE.W / WFI.W / SEV.W; unallocated
+    /// hint numbers execute as NOP.W).
+    HintW {
+        op: HintOp,
+    },
+    /// SSAT Rd, #sat, Rn{, shift} (`sat` = 1..=32).
+    Ssat {
+        rd: u8,
+        rn: u8,
+        sat: u8,
+        shift_type: ShiftType,
+        shift_amount: u8,
+    },
+    /// USAT Rd, #sat, Rn{, shift} (`sat` = 0..=31).
+    Usat {
+        rd: u8,
+        rn: u8,
+        sat: u8,
+        shift_type: ShiftType,
+        shift_amount: u8,
+    },
+
     /// Residual coprocessor-space stub: LDC/STC on the non-FP
     /// coprocessors, the `op1 = 00000x` / `11xxxx` rows of the non-FP
     /// coprocessor space, and — the only CP10/CP11 words left — VLSTM /
@@ -1142,6 +1291,25 @@ pub enum InsnKind {
     LoadStoreReg,
     LoadStoreLiteral,
     PreloadHint,
+    ShiftRegW,
+    ExtendW,
+    ReverseW,
+    MulW,
+    LongMul,
+    LdmW,
+    StmW,
+    LoadStoreDual,
+    LdrdLiteral,
+    LoadExclusive,
+    StoreExclusive,
+    LoadAcquire,
+    StoreRelease,
+    Clrex,
+    TableBranch,
+    Tt,
+    HintW,
+    Ssat,
+    Usat,
     CoprocStub,
     Mcr,
     Mrc,
@@ -1302,6 +1470,25 @@ impl DecodedInsn {
             DecodedInsn::LoadStoreReg { .. } => InsnKind::LoadStoreReg,
             DecodedInsn::LoadStoreLiteral { .. } => InsnKind::LoadStoreLiteral,
             DecodedInsn::PreloadHint => InsnKind::PreloadHint,
+            DecodedInsn::ShiftRegW { .. } => InsnKind::ShiftRegW,
+            DecodedInsn::ExtendW { .. } => InsnKind::ExtendW,
+            DecodedInsn::ReverseW { .. } => InsnKind::ReverseW,
+            DecodedInsn::MulW { .. } => InsnKind::MulW,
+            DecodedInsn::LongMul { .. } => InsnKind::LongMul,
+            DecodedInsn::LdmW { .. } => InsnKind::LdmW,
+            DecodedInsn::StmW { .. } => InsnKind::StmW,
+            DecodedInsn::LoadStoreDual { .. } => InsnKind::LoadStoreDual,
+            DecodedInsn::LdrdLiteral { .. } => InsnKind::LdrdLiteral,
+            DecodedInsn::LoadExclusive { .. } => InsnKind::LoadExclusive,
+            DecodedInsn::StoreExclusive { .. } => InsnKind::StoreExclusive,
+            DecodedInsn::LoadAcquire { .. } => InsnKind::LoadAcquire,
+            DecodedInsn::StoreRelease { .. } => InsnKind::StoreRelease,
+            DecodedInsn::Clrex => InsnKind::Clrex,
+            DecodedInsn::TableBranch { .. } => InsnKind::TableBranch,
+            DecodedInsn::Tt { .. } => InsnKind::Tt,
+            DecodedInsn::HintW { .. } => InsnKind::HintW,
+            DecodedInsn::Ssat { .. } => InsnKind::Ssat,
+            DecodedInsn::Usat { .. } => InsnKind::Usat,
             DecodedInsn::CoprocStub { .. } => InsnKind::CoprocStub,
             DecodedInsn::Mcr { .. } => InsnKind::Mcr,
             DecodedInsn::Mrc { .. } => InsnKind::Mrc,
@@ -1373,14 +1560,80 @@ pub enum DataProcOp {
 }
 
 /// Shift operation for Thumb-2 shifted-register data processing and
-/// shift-immediate instructions. RRX (ROR with shift=0) is not yet
-/// supported — callers that would need it currently decode as Undefined.
+/// shift-immediate instructions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShiftType {
     Lsl,
     Lsr,
     Asr,
     Ror,
+    /// Rotate right with extend by one bit (C -> bit 31, bit 0 -> C).
+    /// Only produced by `DecodeImmShift(0b11, 0)`; the amount is ignored.
+    Rrx,
+}
+
+/// Extend operation for [`DecodedInsn::ExtendW`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtendOp {
+    Sxtb,
+    Sxth,
+    Uxtb,
+    Uxth,
+}
+
+/// Byte-reverse operation for [`DecodedInsn::ReverseW`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReverseOp {
+    Rev,
+    Rev16,
+    Revsh,
+}
+
+/// 32-bit multiply operation for [`DecodedInsn::MulW`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MulOp {
+    Mul,
+    Mla,
+    Mls,
+}
+
+/// Long multiply operation for [`DecodedInsn::LongMul`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LongMulOp {
+    Smull,
+    Umull,
+    Smlal,
+    Umlal,
+    Umaal,
+}
+
+/// Access size of the exclusive / acquire-release loads and stores.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccessSize {
+    Byte,
+    Half,
+    Word,
+}
+
+impl AccessSize {
+    /// Size in bytes.
+    pub fn bytes(self) -> u32 {
+        match self {
+            AccessSize::Byte => 1,
+            AccessSize::Half => 2,
+            AccessSize::Word => 4,
+        }
+    }
+}
+
+/// Hint selector for [`DecodedInsn::HintW`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HintOp {
+    Nop,
+    Yield,
+    Wfe,
+    Wfi,
+    Sev,
 }
 
 /// Load/store operation selector for Thumb-2 32-bit load/store single.
@@ -1401,13 +1654,14 @@ pub enum LoadStoreOp {
 /// ARMv8-M `DecodeImmShift(type, imm5)` pseudocode.
 ///
 /// Returns `(ShiftType, actual shift amount)`. The imm5 == 0 special cases
-/// are applied: LSL #0 keeps shift 0, LSR/ASR #0 become 32, ROR #0 remains 0
-/// (which encodes RRX; callers must handle that separately if needed).
+/// are applied: LSL #0 keeps shift 0, LSR/ASR #0 become 32, ROR #0 is
+/// RRX (amount 1).
 pub fn decode_imm_shift(type_bits: u8, imm5: u8) -> (ShiftType, u8) {
     match type_bits & 0x3 {
         0b00 => (ShiftType::Lsl, imm5),
         0b01 => (ShiftType::Lsr, if imm5 == 0 { 32 } else { imm5 }),
         0b10 => (ShiftType::Asr, if imm5 == 0 { 32 } else { imm5 }),
+        0b11 if imm5 == 0 => (ShiftType::Rrx, 1),
         0b11 => (ShiftType::Ror, imm5),
         _ => unreachable!(),
     }
@@ -1443,6 +1697,25 @@ impl DecodedInsn {
             | DecodedInsn::LoadStoreReg { .. }
             | DecodedInsn::LoadStoreLiteral { .. }
             | DecodedInsn::PreloadHint
+            | DecodedInsn::ShiftRegW { .. }
+            | DecodedInsn::ExtendW { .. }
+            | DecodedInsn::ReverseW { .. }
+            | DecodedInsn::MulW { .. }
+            | DecodedInsn::LongMul { .. }
+            | DecodedInsn::LdmW { .. }
+            | DecodedInsn::StmW { .. }
+            | DecodedInsn::LoadStoreDual { .. }
+            | DecodedInsn::LdrdLiteral { .. }
+            | DecodedInsn::LoadExclusive { .. }
+            | DecodedInsn::StoreExclusive { .. }
+            | DecodedInsn::LoadAcquire { .. }
+            | DecodedInsn::StoreRelease { .. }
+            | DecodedInsn::Clrex
+            | DecodedInsn::TableBranch { .. }
+            | DecodedInsn::Tt { .. }
+            | DecodedInsn::HintW { .. }
+            | DecodedInsn::Ssat { .. }
+            | DecodedInsn::Usat { .. }
             | DecodedInsn::CoprocStub { .. }
             | DecodedInsn::Mcr { .. }
             | DecodedInsn::Mrc { .. }
@@ -1558,8 +1831,19 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
             0x8F40 => DecodedInsn::Dsb,
             0x8F50 => DecodedInsn::Dmb,
             0x8F60 => DecodedInsn::Isb,
+            // CLREX: hw2 = 1000 1111 0010 (1)(1)(1)(1); the SBO nibble is
+            // enforced (the word was Undefined before R-4).
+            0x8F20 if hw2 == 0x8F2F => DecodedInsn::Clrex,
             _ => DecodedInsn::Undefined { halfword: hw1 },
         };
+    }
+
+    // 32-bit hints (NOP.W/YIELD.W/WFE.W/WFI.W/SEV.W): hw1 = 0xF3AF,
+    // hw2 = 10(0)0 (0)000 hint (SBZ bits enforced). Must precede the B.W
+    // match, which sees a conditional branch with the reserved cond = 1110
+    // (Undefined) for everything else, including SBZ-violating hints.
+    if hw1 == 0xF3AF && (hw2 & 0xFF00) == 0x8000 {
+        return decode_int::decode_hint(hw2);
     }
 
     // B.W (wide branch): op1 == 0b10, hw2 bit [15] == 1 and bits [14:12] select
@@ -1617,7 +1901,16 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
 
     // Data processing (register): 11111010 1xxx Rm | 1111 Rd mmmm Rm (CLZ, RBIT, etc.)
     if (hw1 >> 8) == 0b1111_1010 && (hw1 & 0x80) != 0 && (hw2 & 0xF000) == 0xF000 {
+        if let Some(insn) = decode_int::decode_reverse(hw1, hw2) {
+            return insn;
+        }
         return decode_data_proc_reg_misc(hw1, hw2);
+    }
+
+    // Data processing (register): 11111010 0xxx Rn | 1111 ... — register
+    // shifts (LSL/LSR/ASR/ROR.W) and (accumulating) extends.
+    if (hw1 >> 8) == 0b1111_1010 && (hw1 & 0x80) == 0 && (hw2 & 0xF000) == 0xF000 {
+        return decode_int::decode_shift_extend_reg(hw1, hw2);
     }
 
     // Integer divide: 11111011 10x1 Rn | 1111 Rd 1111 Rm
@@ -1632,6 +1925,20 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
         } else {
             DecodedInsn::Udiv { rd, rn, rm }
         };
+    }
+
+    // Multiply / multiply-accumulate: 11111011 0xxx Rn.
+    if (hw1 >> 7) == 0b1_1111_0110 {
+        return decode_int::decode_mul_acc(hw1, hw2);
+    }
+    // Long multiply (SDIV/UDIV matched above): 11111011 1xxx Rn.
+    if (hw1 >> 7) == 0b1_1111_0111 {
+        return decode_int::decode_long_mul(hw1, hw2);
+    }
+
+    // Load/store multiple, dual, exclusive, table branch: 1110100x xxxx.
+    if (hw1 >> 9) == 0b111_0100 {
+        return decode_int::decode_ldm_stm_dual_excl(hw1, hw2);
     }
 
     // Load/store single data item: 11111 00 S U size L Rn (bits [15:9] = 111_1100)
@@ -2216,9 +2523,17 @@ fn decode_load_store_single(hw1: u16, hw2: u16) -> DecodedInsn {
         return DecodedInsn::PreloadHint;
     }
 
-    // Any other Rt=15 is reserved (halfword/word load-to-PC is LoadWritePC
-    // which we don't yet support; store-with-Rt=15 is also reserved).
-    if rt == 15 {
+    // Rt=15 is only valid for a word load (LDR.W PC, ... = LoadWritePC, an
+    // interworking branch; the executor handles `op == Ldr && rt == 15`),
+    // except LDRT (T4 with P:U:W = 110), where t == 15 is UNPREDICTABLE.
+    // Stores with Rt=15 are UNPREDICTABLE. LDRH/LDRSH with Rt=15 are
+    // "unallocated memory hints" in the ARM ARM (execute as NOP); they are
+    // deliberately left Undefined here, as before R-4 (no compiler emits
+    // them; decoding them would change pre-R-4 decoder behaviour without
+    // hardware evidence, THUMB32_COVERAGE.md policy kind 2).
+    let word_load = s_bit == 0 && size == 0b10 && l_bit == 1;
+    let ldrt = rn != 15 && u_bit == 0 && (hw2 & 0x0F00) == 0x0E00;
+    if rt == 15 && (!word_load || ldrt) {
         return DecodedInsn::Undefined { halfword: hw1 };
     }
 
@@ -2391,11 +2706,7 @@ fn decode_data_proc_shifted_reg(hw1: u16, hw2: u16) -> DecodedInsn {
         return DecodedInsn::Undefined { halfword: hw1 };
     };
 
-    // ROR #0 would encode RRX which is not yet supported.
-    if type_bits == 0b11 && imm5 == 0 {
-        return DecodedInsn::Undefined { halfword: hw1 };
-    }
-
+    // ROR #0 encodes RRX (decode_imm_shift maps it to ShiftType::Rrx).
     let (shift_type, shift_amount) = decode_imm_shift(type_bits, imm5);
 
     DecodedInsn::DataProcReg {
@@ -2521,6 +2832,7 @@ fn decode_data_proc_plain_imm(hw1: u16, hw2: u16) -> DecodedInsn {
                 DecodedInsn::Bfi { rd, rn, lsb, width }
             }
         }
+        0b10000 | 0b10010 | 0b11000 | 0b11010 => decode_int::decode_sat(hw1, hw2),
         0b11100 => {
             // UBFX Rd, Rn, #lsb, #width
             let lsb = (imm3 << 2 | ((hw2 >> 6) & 0x03)) as u8;
@@ -3279,11 +3591,24 @@ mod tests {
     }
 
     #[test]
-    fn decode_ldr_t3_word_rt_pc_is_reserved() {
-        // LDR.W with Rt=15 and size=word (0b10) is reserved per ARMv8-M —
-        // PLD/PLI are only defined in the byte (size=00) encoding space.
-        // hw1 = 0xF8D1 (size=10 word, L=1), hw2 = Rt=15:imm12=0 = 0xF000.
+    fn decode_ldr_t3_word_rt_pc_is_load_write_pc() {
+        // LDR.W PC, [R1] (Rt=15, size=word) is LoadWritePC — an
+        // interworking branch, not a preload hint (PLD/PLI only exist in
+        // the byte space). hw1 = 0xF8D1 (size=10 word, L=1), hw2 = 0xF000.
         let insn = decode(0xF8D1, Some(0xF000)).unwrap();
+        assert_eq!(
+            insn,
+            DecodedInsn::LoadStoreImm {
+                op: LoadStoreOp::Ldr,
+                rt: 15,
+                rn: 1,
+                imm: 0,
+                index: true,
+                wback: false,
+            }
+        );
+        // STR.W with Rt=15 stays reserved.
+        let insn = decode(0xF8C1, Some(0xF000)).unwrap();
         assert!(matches!(insn, DecodedInsn::Undefined { .. }));
     }
 

@@ -144,6 +144,7 @@ fn thumb32_dataproc_reg_shift_gap() {
                 ShiftType::Lsr => "LSR",
                 ShiftType::Asr => "ASR",
                 ShiftType::Ror => "ROR",
+                ShiftType::Rrx => "RRX",
             };
             *cfg.entry((setflags, st.to_string(), shift_amount))
                 .or_default() += 1;
@@ -433,6 +434,35 @@ const STRUCTURAL_ALLOWLIST: &[(&str, usize)] = &[
     ),
     ("rbit: reserved-copy mismatch (HIL-gated)", 4_096),
     ("sbfx: lsb/width edge encodings (deferred [2b])", 913_408),
+    (
+        "t32-int: LDM/STM.W incl. PUSH.W/POP.W, decode-only, spec pending (R-4)",
+        1_890_548,
+    ),
+    (
+        "t32-int: LDRD/STRD imm + LDRD literal, decode-only, spec pending (R-4)",
+        8_042_496,
+    ),
+    (
+        "t32-int: MUL/MLA/MLS + long multiply, decode-only, spec pending (R-4)",
+        257_936,
+    ),
+    ("t32-int: SG as NOP.W, decode-only, spec pending (R-4)", 1),
+    (
+        "t32-int: SSAT/USAT, decode-only, spec pending (R-4)",
+        790_272,
+    ),
+    (
+        "t32-int: TBB/TBH + TT, decode-only, spec pending (R-4)",
+        1_260,
+    ),
+    (
+        "t32-int: exclusives + acquire/release, decode-only, spec pending (R-4)",
+        721_098,
+    ),
+    (
+        "t32-int: reg shift / extend / REV.W, decode-only, spec pending (R-4)",
+        69_580,
+    ),
     ("ubfx: lsb/width edge encodings (deferred [2b])", 913_408),
     (
         "vfp: FPv5-SP single-precision decode, spec pending (FPU PoC)",
@@ -506,6 +536,45 @@ fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
         }
         DecodedInsn::CoprocStub { .. } => {
             Some("coproc: residual stub — LDC/STC, reserved op1 rows, VLSTM/VLLDM (Phase R-4)")
+        }
+        // Thumb-32 integer ISA completion (Phase R-4): families the decoder
+        // now implements (and executes; tests/fixtures/cpu_spec_pending +
+        // tests/thumb32_int.rs + tests/int_isa_e2e.rs) but that have no
+        // isa_spec entry yet. Pinned per family so spec authoring moves an
+        // exact count. The decoder enforces SBO/SBZ bits and refuses
+        // UNPREDICTABLE register choices for these families, so every word
+        // in these slices is a canonical encoding and a faithful spec can
+        // retire the whole slice (no DecoderPermissive residue). RRX (DataProcReg), LDR.W PC (LoadStore*), CLREX and
+        // the 32-bit hints classify as Narrowed* (an existing spec's mask
+        // accepts them) and need no slice.
+        DecodedInsn::ShiftRegW { .. }
+        | DecodedInsn::ExtendW { .. }
+        | DecodedInsn::ReverseW { .. } => {
+            Some("t32-int: reg shift / extend / REV.W, decode-only, spec pending (R-4)")
+        }
+        DecodedInsn::MulW { .. } | DecodedInsn::LongMul { .. } => {
+            Some("t32-int: MUL/MLA/MLS + long multiply, decode-only, spec pending (R-4)")
+        }
+        DecodedInsn::LdmW { .. } | DecodedInsn::StmW { .. } => {
+            Some("t32-int: LDM/STM.W incl. PUSH.W/POP.W, decode-only, spec pending (R-4)")
+        }
+        DecodedInsn::LoadStoreDual { .. } | DecodedInsn::LdrdLiteral { .. } => {
+            Some("t32-int: LDRD/STRD imm + LDRD literal, decode-only, spec pending (R-4)")
+        }
+        DecodedInsn::LoadExclusive { .. }
+        | DecodedInsn::StoreExclusive { .. }
+        | DecodedInsn::LoadAcquire { .. }
+        | DecodedInsn::StoreRelease { .. } => {
+            Some("t32-int: exclusives + acquire/release, decode-only, spec pending (R-4)")
+        }
+        DecodedInsn::TableBranch { .. } | DecodedInsn::Tt { .. } => {
+            Some("t32-int: TBB/TBH + TT, decode-only, spec pending (R-4)")
+        }
+        // Only SG (E97F E97F) reaches here as structural; the F3AF hints
+        // classify as NarrowedImmediate via B<cond>.W's loose mask.
+        DecodedInsn::HintW { .. } => Some("t32-int: SG as NOP.W, decode-only, spec pending (R-4)"),
+        DecodedInsn::Ssat { .. } | DecodedInsn::Usat { .. } => {
+            Some("t32-int: SSAT/USAT, decode-only, spec pending (R-4)")
         }
         DecodedInsn::VmovSingleReg { .. }
         | DecodedInsn::Vldr { .. }

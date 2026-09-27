@@ -285,6 +285,34 @@ remaining work safely across parallel agents.
     `Undefined` 8,433,600 → 15,027,747 (reserved shapes and every
     double-precision data-processing / D16-D31 form). Sum 134,217,728,
     over-claim 0, gate green.
+  - **Integer ISA completion (Phase R-4, 2026-09)**: the decoder gained
+    the ARMv8-M Mainline integer groups gcc emits (`cpu/decode_int.rs`):
+    register shifts, (accumulating) extends, REV.W family, MUL/MLA/MLS,
+    long multiplies (incl. UMAAL), LDM/STM.W (PUSH.W/POP.W), LDRD/STRD,
+    exclusives + acquire/release, TBB/TBH, TT, 32-bit hints, SG, SSAT/USAT,
+    RRX and LDR.W with Rt = PC. These decoders enforce every
+    should-be-one / should-be-zero bit and refuse UNPREDICTABLE register
+    choices and `BitCount(registers) < 2` LDM/STM lists (see the
+    "R-4 integer families" note in the permissiveness policy below), so
+    they accept canonical encodings only. None has an isa_spec yet, so
+    each family is pinned by a "decode-only, spec pending (R-4)"
+    STRUCTURAL_ALLOWLIST slice that a faithful spec can retire in full:
+    reg shift/extend/REV.W **69,580**, MUL/MLA/MLS + long multiply
+    **257,936**, LDM/STM.W **1,890,548**, LDRD/STRD + literal
+    **8,042,496**, exclusives + acquire/release **721,098**, TBB/TBH + TT
+    **1,260**, SSAT/USAT **790,272**, SG **1**. RRX (DataProcReg,
+    **81,920** words), LDR.W PC (LoadStoreImm **80,640** / LoadStoreReg
+    **960** / LoadStoreLiteral **8,192**; LDRT PC is refused), CLREX
+    (**1**) and the F3AF hints (**256**) are accepted by an existing
+    spec's operand mask and so classify as Narrowed*. That label only
+    means "an existing spec's mask covers the word": the spec does not
+    model RRX or the interworking branch, so these words need a
+    semantic spec extension (not just a domain widen) to retire.
+    Decoder-only total **144,568,785** after merging with the FPv5-SP-D16 completeness change (151,162,932 on the integer branch alone), Narrowed* sum **11,365,101**,
+    over-claim 0, gate green. The single-instruction
+    fixtures for these families live in `tests/fixtures/cpu_spec_pending/`
+    (checked by `toml_spec_coverage.rs` to decode and to have no spec;
+    promote them to `tests/fixtures/cpu/` when a spec lands).
 
 ## Decoder permissiveness policy (revised 2026-06)
 
@@ -313,6 +341,19 @@ hardware** — ARM-ARM aesthetics alone do not justify it. That splits the
 
 Decoder public-contract changes remain human-reviewed; agents only do the
 post-decision mechanical work.
+
+**R-4 integer families (2026-09).** Every word the R-4 integer decoders
+(`cpu/decode_int.rs`, CLREX, the F3AF hints) accept was `Undefined`
+before R-4. A word that violates a should-be-one / should-be-zero bit of
+these encodings (LDREX-family hw2[11:8]/hw2[3:0], TBB/TBH hw2[15:8],
+TT hw2[5:0], extend hw2[6], SSAT/USAT hw1[10]/hw2[5], hint hw2[13]/[11],
+CLREX hw2[3:0], REV.W Rm copies) or is UNPREDICTABLE by register choice
+or list size is kind 2 or 3 above; for kind 2 "hold the current
+behaviour" means *stay `Undefined`*, so the decoder enforces them (an
+earlier draft ignored SBO/SBZ bits, which put ~4.8M non-canonical words in
+the allowlist slices; objdump flags them `<UNDEFINED>`). The slices
+therefore hold canonical encodings only. Flagged for human sign-off
+together with the R-4 decoder contract change.
 
 Immediate **under-modelling** (e.g. `LDR_W` modelling only word-aligned
 imm12): the encoding is ISA-valid, but — **correction (2026-06)** — this
@@ -554,6 +595,9 @@ the spec-widen of the aligned-only imm domains (no behaviour change).
 
 ## TODO (other selectors)
 
+- R-4 integer families (LDM/STM.W, LDRD/STRD, exclusives, multiplies,
+  reg shift/extend, TBB/TBH/TT, SSAT/USAT, SG): author specs and retire
+  the "decode-only, spec pending (R-4)" slices.
 - PreloadHint (155,648): PLD/PLI variants beyond PLD_IMM/PLI_IMM.
 - Mrs/Msr SYSm: bisect [2a]/[2b]. (Movw/Movt/Addw/Subw + bitfield-op LR
   slices widened; bitfield lsb/width edges remain [2b].)

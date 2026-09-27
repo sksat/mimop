@@ -1,0 +1,157 @@
+# Thumb-32 integer ISA completion (R-4): 32-bit and long multiplies.
+# Encodings from arm-none-eabi-as -mcpu=cortex-m33. None of these update
+# the APSR (the Thumb-32 forms have no S bit on M-profile).
+# Spec pending — see shift_extend_32.toml header.
+
+[[test]]
+name = "MUL.W R0, R1, R2"
+instruction = [0xFB01, 0xF002]
+[test.initial]
+pc = 0x20000000
+r1 = 7
+r2 = 6
+[test.initial.flags]
+n = true
+z = true
+c = true
+v = true
+[test.expected]
+r0 = 42
+pc = 0x20000004
+[test.expected.flags]
+n = true
+z = true
+c = true
+v = true
+
+[[test]]
+name = "MUL.W R0, R1, R2 (low 32 bits only)"
+instruction = [0xFB01, 0xF002]
+[test.initial]
+pc = 0x20000000
+r1 = 0x00010000
+r2 = 0x00010001
+[test.expected]
+r0 = 0x00010000
+
+[[test]]
+name = "MLA R0, R1, R2, R3"
+instruction = [0xFB01, 0x3002]
+[test.initial]
+pc = 0x20000000
+r1 = 3
+r2 = 4
+r3 = 5
+[test.expected]
+r0 = 17
+pc = 0x20000004
+
+[[test]]
+name = "MLS R0, R1, R2, R3"
+instruction = [0xFB01, 0x3012]
+[test.initial]
+pc = 0x20000000
+r1 = 3
+r2 = 4
+r3 = 5
+[test.expected]
+r0 = 0xFFFFFFF9  # 5 - 12
+
+[[test]]
+name = "UMULL R0, R1, R2, R3 (max * max)"
+instruction = [0xFBA2, 0x0103]
+[test.initial]
+pc = 0x20000000
+r2 = 0xFFFFFFFF
+r3 = 0xFFFFFFFF
+[test.expected]
+r0 = 0x00000001
+r1 = 0xFFFFFFFE
+pc = 0x20000004
+
+[[test]]
+name = "SMULL R0, R1, R2, R3 (-1 * 2)"
+instruction = [0xFB82, 0x0103]
+[test.initial]
+pc = 0x20000000
+r2 = 0xFFFFFFFF
+r3 = 2
+[test.expected]
+r0 = 0xFFFFFFFE
+r1 = 0xFFFFFFFF
+
+[[test]]
+name = "SMULL R0, R1, R2, R3 (INT_MIN * INT_MIN)"
+instruction = [0xFB82, 0x0103]
+[test.initial]
+pc = 0x20000000
+r2 = 0x80000000
+r3 = 0x80000000
+[test.expected]
+r0 = 0
+r1 = 0x40000000
+
+[[test]]
+name = "UMLAL R0, R1, R2, R3 (carry into high word)"
+instruction = [0xFBE2, 0x0103]
+[test.initial]
+pc = 0x20000000
+r0 = 0xFFFFFFFF
+r1 = 0
+r2 = 1
+r3 = 1
+[test.expected]
+r0 = 0
+r1 = 1
+
+[[test]]
+name = "SMLAL R0, R1, R2, R3 (-3 * 5 + 0)"
+instruction = [0xFBC2, 0x0103]
+[test.initial]
+pc = 0x20000000
+r0 = 0
+r1 = 0
+r2 = 0xFFFFFFFD
+r3 = 5
+[test.expected]
+r0 = 0xFFFFFFF1
+r1 = 0xFFFFFFFF
+
+[[test]]
+name = "SMLAL R0, R1, R2, R3 (-3 * 5 + 16)"
+instruction = [0xFBC2, 0x0103]
+[test.initial]
+pc = 0x20000000
+r0 = 16
+r1 = 0
+r2 = 0xFFFFFFFD
+r3 = 5
+[test.expected]
+r0 = 1
+r1 = 0
+
+[[test]]
+name = "UMAAL R0, R1, R2, R3 (max: fits exactly in 64 bits)"
+instruction = [0xFBE2, 0x0163]
+[test.initial]
+pc = 0x20000000
+r0 = 0xFFFFFFFF
+r1 = 0xFFFFFFFF
+r2 = 0xFFFFFFFF
+r3 = 0xFFFFFFFF
+[test.expected]
+r0 = 0xFFFFFFFF
+r1 = 0xFFFFFFFF
+
+[[test]]
+name = "UMAAL R0, R1, R2, R3 (3 * 4 + 1 + 2)"
+instruction = [0xFBE2, 0x0163]
+[test.initial]
+pc = 0x20000000
+r0 = 1
+r1 = 2
+r2 = 3
+r3 = 4
+[test.expected]
+r0 = 15
+r1 = 0

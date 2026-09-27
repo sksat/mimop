@@ -1,0 +1,455 @@
+# Thumb-32 integer ISA completion (R-4): register-controlled shifts,
+# extends (with rotation / accumulate), REV family .W, RRX, SSAT/USAT.
+#
+# Every encoding below was produced by `arm-none-eabi-as -mcpu=cortex-m33`
+# (GNU as 2.46 / gcc 16.2) and pasted verbatim.
+#
+# These fixtures live in `cpu_spec_pending/` (not `cpu/`) because the
+# instruction families have no isa_spec entry yet ("decode-only, spec
+# pending" in the Thumb-32 sweep gate). `toml_spec_coverage.rs` requires
+# every word here to be decoded and flags any word a spec starts to cover
+# (promote the fixture to `cpu/` then).
+
+# --- LSL/LSR/ASR/ROR{S}.W Rd, Rn, Rm (shift amount = Rm[7:0]) ---
+[[test]]
+name = "LSL.W R0, R1, R2 (#4)"
+instruction = [0xFA01, 0xF002]
+[test.initial]
+pc = 0x20000000
+r1 = 0x000000FF
+r2 = 4
+[test.initial.flags]
+n = true
+c = true
+[test.expected]
+r0 = 0x00000FF0
+pc = 0x20000004
+[test.expected.flags]
+n = true   # S=0: flags untouched
+c = true
+
+[[test]]
+name = "LSLS.W R0, R1, R2 (shift 32: result 0, C = bit0)"
+instruction = [0xFA11, 0xF002]
+[test.initial]
+pc = 0x20000000
+r1 = 0x00000001
+r2 = 32
+[test.expected]
+r0 = 0
+pc = 0x20000004
+[test.expected.flags]
+n = false
+z = true
+c = true
+
+[[test]]
+name = "LSLS.W R0, R1, R2 (shift 33: result 0, C = 0)"
+instruction = [0xFA11, 0xF002]
+[test.initial]
+pc = 0x20000000
+r1 = 0xFFFFFFFF
+r2 = 33
+[test.initial.flags]
+c = true
+[test.expected]
+r0 = 0
+[test.expected.flags]
+z = true
+c = false
+
+[[test]]
+name = "LSLS.W R0, R1, R2 (Rm[7:0] = 0 -> no shift, C preserved)"
+instruction = [0xFA11, 0xF002]
+[test.initial]
+pc = 0x20000000
+r1 = 0x80000000
+r2 = 0x00000100  # only the low byte counts
+[test.initial.flags]
+c = true
+v = true
+[test.expected]
+r0 = 0x80000000
+[test.expected.flags]
+n = true
+z = false
+c = true
+v = true   # V never touched by shifts
+
+[[test]]
+name = "LSR.W R0, R1, R2 (#31)"
+instruction = [0xFA21, 0xF002]
+[test.initial]
+pc = 0x20000000
+r1 = 0x80000000
+r2 = 31
+[test.expected]
+r0 = 1
+
+[[test]]
+name = "LSRS.W R0, R1, R2 (#1, C = shifted-out bit)"
+instruction = [0xFA31, 0xF002]
+[test.initial]
+pc = 0x20000000
+r1 = 0x80000001
+r2 = 1
+[test.expected]
+r0 = 0x40000000
+[test.expected.flags]
+n = false
+z = false
+c = true
+
+[[test]]
+name = "ASR.W R0, R1, R2 (#4, sign fill)"
+instruction = [0xFA41, 0xF002]
+[test.initial]
+pc = 0x20000000
+r1 = 0x80000000
+r2 = 4
+[test.expected]
+r0 = 0xF8000000
+
+[[test]]
+name = "ASRS.W R0, R1, R2 (#40 >= 32: all sign bits, C = sign)"
+instruction = [0xFA51, 0xF002]
+[test.initial]
+pc = 0x20000000
+r1 = 0x80000000
+r2 = 40
+[test.expected]
+r0 = 0xFFFFFFFF
+[test.expected.flags]
+n = true
+z = false
+c = true
+
+[[test]]
+name = "ROR.W R0, R1, R2 (#8)"
+instruction = [0xFA61, 0xF002]
+[test.initial]
+pc = 0x20000000
+r1 = 0x12345678
+r2 = 8
+[test.expected]
+r0 = 0x78123456
+
+[[test]]
+name = "RORS.W R0, R1, R2 (#1, C = result bit 31)"
+instruction = [0xFA71, 0xF002]
+[test.initial]
+pc = 0x20000000
+r1 = 0x80000001
+r2 = 1
+[test.expected]
+r0 = 0xC0000000
+[test.expected.flags]
+n = true
+c = true
+
+[[test]]
+name = "RORS.W R0, R1, R2 (#32: value unchanged, C = bit 31)"
+instruction = [0xFA71, 0xF002]
+[test.initial]
+pc = 0x20000000
+r1 = 0x80000001
+r2 = 32
+[test.expected]
+r0 = 0x80000001
+[test.expected.flags]
+n = true
+c = true
+
+[[test]]
+name = "LSL.W R8, R9, R10 (high registers)"
+instruction = [0xFA09, 0xF80A]
+[test.initial]
+pc = 0x20000000
+r9 = 3
+r10 = 2
+[test.expected]
+r8 = 12
+pc = 0x20000004
+
+# --- SXTB/SXTH/UXTB/UXTH.W with rotation ---
+[[test]]
+name = "SXTB.W R0, R1"
+instruction = [0xFA4F, 0xF081]
+[test.initial]
+pc = 0x20000000
+r1 = 0x12345680
+[test.expected]
+r0 = 0xFFFFFF80
+pc = 0x20000004
+
+[[test]]
+name = "SXTB.W R0, R1, ROR #8"
+instruction = [0xFA4F, 0xF091]
+[test.initial]
+pc = 0x20000000
+r1 = 0x12347F80
+[test.expected]
+r0 = 0x0000007F
+
+[[test]]
+name = "SXTH.W R0, R1, ROR #16"
+instruction = [0xFA0F, 0xF0A1]
+[test.initial]
+pc = 0x20000000
+r1 = 0x80011234
+[test.expected]
+r0 = 0xFFFF8001
+
+[[test]]
+name = "UXTB.W R0, R1, ROR #24"
+instruction = [0xFA5F, 0xF0B1]
+[test.initial]
+pc = 0x20000000
+r1 = 0x123456AB
+[test.expected]
+r0 = 0x00000012
+
+[[test]]
+name = "UXTH.W R0, R1"
+instruction = [0xFA1F, 0xF081]
+[test.initial]
+pc = 0x20000000
+r1 = 0xDEADBEEF
+[test.expected]
+r0 = 0x0000BEEF
+
+# --- SXTAB/SXTAH/UXTAB/UXTAH ---
+[[test]]
+name = "SXTAB R0, R1, R2"
+instruction = [0xFA41, 0xF082]
+[test.initial]
+pc = 0x20000000
+r1 = 100
+r2 = 0x000000FF
+[test.expected]
+r0 = 99
+
+[[test]]
+name = "SXTAH R0, R1, R2, ROR #8"
+instruction = [0xFA01, 0xF092]
+[test.initial]
+pc = 0x20000000
+r1 = 0x10
+r2 = 0x00FFFE00
+[test.expected]
+r0 = 0x0E
+
+[[test]]
+name = "UXTAB R0, R1, R2, ROR #16 (wraps)"
+instruction = [0xFA51, 0xF0A2]
+[test.initial]
+pc = 0x20000000
+r1 = 0xFFFFFFFF
+r2 = 0x00020000
+[test.expected]
+r0 = 1
+
+[[test]]
+name = "UXTAH R0, R1, R2"
+instruction = [0xFA11, 0xF082]
+[test.initial]
+pc = 0x20000000
+r1 = 0x00010000
+r2 = 0xFFFF8000
+[test.expected]
+r0 = 0x00018000
+
+# --- REV/REV16/REVSH.W ---
+[[test]]
+name = "REV.W R0, R1"
+instruction = [0xFA91, 0xF081]
+[test.initial]
+pc = 0x20000000
+r1 = 0x12345678
+[test.expected]
+r0 = 0x78563412
+pc = 0x20000004
+
+[[test]]
+name = "REV16.W R0, R1"
+instruction = [0xFA91, 0xF091]
+[test.initial]
+pc = 0x20000000
+r1 = 0x12345678
+[test.expected]
+r0 = 0x34127856
+
+[[test]]
+name = "REVSH.W R0, R1"
+instruction = [0xFA91, 0xF0B1]
+[test.initial]
+pc = 0x20000000
+r1 = 0x000012F0
+[test.expected]
+r0 = 0xFFFFF012
+
+[[test]]
+name = "REV.W R8, R9"
+instruction = [0xFA99, 0xF889]
+[test.initial]
+pc = 0x20000000
+r9 = 0xAABBCCDD
+[test.expected]
+r8 = 0xDDCCBBAA
+
+# --- RRX (shifted-register type=ROR, imm5=0) ---
+[[test]]
+name = "MOV.W R0, R1, RRX (C in, flags untouched)"
+instruction = [0xEA4F, 0x0031]
+[test.initial]
+pc = 0x20000000
+r1 = 0x00000003
+[test.initial.flags]
+c = true
+[test.expected]
+r0 = 0x80000001
+pc = 0x20000004
+[test.expected.flags]
+c = true
+n = false
+
+[[test]]
+name = "MOVS.W R0, R1, RRX (C out = bit0)"
+instruction = [0xEA5F, 0x0031]
+[test.initial]
+pc = 0x20000000
+r1 = 0x00000003
+[test.initial.flags]
+c = false
+[test.expected]
+r0 = 0x00000001
+[test.expected.flags]
+n = false
+z = false
+c = true
+
+[[test]]
+name = "ADD.W R0, R2, R1, RRX"
+instruction = [0xEB02, 0x0031]
+[test.initial]
+pc = 0x20000000
+r1 = 0x00000004
+r2 = 10
+[test.initial.flags]
+c = true
+[test.expected]
+r0 = 0x8000000C
+
+# --- SSAT / USAT (Q flag is sticky: set on saturation, never cleared) ---
+[[test]]
+name = "SSAT R0, #8, R1 (saturates high)"
+instruction = [0xF301, 0x0007]
+[test.initial]
+pc = 0x20000000
+r1 = 200
+[test.expected]
+r0 = 127
+pc = 0x20000004
+[test.expected.flags]
+q = true
+
+[[test]]
+name = "SSAT R0, #8, R1 (in range, Q unchanged)"
+instruction = [0xF301, 0x0007]
+[test.initial]
+pc = 0x20000000
+r1 = 0xFFFFFF9C  # -100
+[test.expected]
+r0 = 0xFFFFFF9C
+[test.expected.flags]
+q = false
+
+[[test]]
+name = "SSAT R0, #8, R1 (saturates low)"
+instruction = [0xF301, 0x0007]
+[test.initial]
+pc = 0x20000000
+r1 = 0x80000000
+[test.expected]
+r0 = 0xFFFFFF80
+[test.expected.flags]
+q = true
+
+[[test]]
+name = "SSAT R0, #16, R1, LSL #4"
+instruction = [0xF301, 0x100F]
+[test.initial]
+pc = 0x20000000
+r1 = 0x1000
+[test.expected]
+r0 = 0x7FFF
+[test.expected.flags]
+q = true
+
+[[test]]
+name = "SSAT R0, #1, R1, ASR #3"
+instruction = [0xF321, 0x00C0]
+[test.initial]
+pc = 0x20000000
+r1 = 0xFFFFFFF0  # -16 >> 3 = -2 -> clamps to -1
+[test.expected]
+r0 = 0xFFFFFFFF
+[test.expected.flags]
+q = true
+
+[[test]]
+name = "USAT R0, #8, R1 (saturates high)"
+instruction = [0xF381, 0x0008]
+[test.initial]
+pc = 0x20000000
+r1 = 300
+[test.expected]
+r0 = 255
+[test.expected.flags]
+q = true
+
+[[test]]
+name = "USAT R0, #8, R1 (negative -> 0)"
+instruction = [0xF381, 0x0008]
+[test.initial]
+pc = 0x20000000
+r1 = 0xFFFFFFFB
+[test.expected]
+r0 = 0
+[test.expected.flags]
+q = true
+
+[[test]]
+name = "USAT R0, #8, R1 (in range)"
+instruction = [0xF381, 0x0008]
+[test.initial]
+pc = 0x20000000
+r1 = 255
+[test.initial.flags]
+q = true
+[test.expected]
+r0 = 255
+[test.expected.flags]
+q = true   # sticky
+
+[[test]]
+name = "USAT R0, #0, R1"
+instruction = [0xF381, 0x0000]
+[test.initial]
+pc = 0x20000000
+r1 = 5
+[test.expected]
+r0 = 0
+[test.expected.flags]
+q = true
+
+[[test]]
+name = "USAT R0, #31, R1, ASR #31"
+instruction = [0xF3A1, 0x70DF]
+[test.initial]
+pc = 0x20000000
+r1 = 0x80000000
+[test.expected]
+r0 = 0
+[test.expected.flags]
+q = true

@@ -1,8 +1,10 @@
 pub mod coproc;
 pub mod dcp;
 pub mod decode;
+mod decode_int;
 pub mod exception;
 pub mod execute;
+mod execute_int;
 pub mod fp;
 pub mod gpioc;
 pub mod rcp;

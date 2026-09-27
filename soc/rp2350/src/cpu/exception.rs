@@ -103,6 +103,10 @@ pub fn exception_entry<Ctx, B: BusAccessor<Ctx>>(
 ) -> Result<(), essiun_core::bus::BusError> {
     let exception_number = irq_to_exception_number(irq);
 
+    // ARMv8-M ExceptionEntry: ClearExclusiveLocal() — an interrupted
+    // LDREX/STREX sequence must fail its store-exclusive and retry.
+    state.local_monitor = None;
+
     let frame_sp = state.sp();
 
     // Eager FP context stacking: if the interrupted context had an active FP
@@ -225,6 +229,9 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>>(
     if !is_exc_return(exc_return) {
         return Ok(false);
     }
+
+    // ARMv8-M ExceptionReturn: ClearExclusiveLocal().
+    state.local_monitor = None;
 
     let use_psp = exc_return & 0x04 != 0; // bit 2: 0=MSP, 1=PSP
     let return_to_handler = exc_return & 0x08 == 0; // bit 3: 0=Handler, 1=Thread
@@ -532,6 +539,27 @@ mod tests {
 
         exception_return(&mut state, &mut bus, &(), &mut nvic, exc_return).unwrap();
         assert!(!state.faultmask);
+    }
+
+    /// ARMv8-M ExceptionEntry / ExceptionReturn both perform
+    /// ClearExclusiveLocal(): an LDREX interrupted by an exception must see
+    /// its STREX fail, and a handler's LDREX must not leak to the thread.
+    #[test]
+    fn entry_and_return_clear_the_local_exclusive_monitor() {
+        use crate::cpu::state::ExclusiveTag;
+        let tag = ExclusiveTag {
+            addr: 0x2000_1000,
+            size: 4,
+        };
+        let (mut state, mut bus, mut nvic, scs) = setup_for_irq();
+        state.local_monitor = Some(tag);
+        exception_entry(&mut state, &mut bus, &(), &mut nvic, &scs, 0).unwrap();
+        assert_eq!(state.local_monitor, None, "entry clears");
+
+        state.local_monitor = Some(tag); // handler LDREX
+        let exc_return = state.lr;
+        exception_return(&mut state, &mut bus, &(), &mut nvic, exc_return).unwrap();
+        assert_eq!(state.local_monitor, None, "return clears");
     }
 
     #[test]

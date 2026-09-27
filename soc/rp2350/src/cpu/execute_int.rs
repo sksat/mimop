@@ -1,0 +1,425 @@
+//! Executors for the Thumb-32 integer ISA completion (Phase R-4); see
+//! `decode_int.rs` for the decode side. Semantics follow the ARMv8-M ARM
+//! (DDI0553) pseudocode of each instruction.
+//!
+//! Exclusive monitor model: each core has a *local* monitor
+//! ([`CpuState::local_monitor`]) holding the address + size of the last
+//! load-exclusive. A store-exclusive succeeds only on an exact tag match
+//! (the ARM ARM leaves a mismatching address IMPLEMENTATION DEFINED; the
+//! exact match is the strict choice), and always leaves the monitor Open.
+//! CLREX and exception entry/return clear it. A successful store-exclusive
+//! records [`CpuState::exclusive_committed`] so the system layer can clear
+//! the *other* core's monitor for an overlapping tag — enough for
+//! LDREX/STREX (and LDAEX/STREX) lock and atomic sequences to be mutually
+//! exclusive across cores. Plain stores do not clear another core's
+//! monitor (no full global monitor).
+
+use essiun_core::bus::{AccessWidth, BusAccessor, BusError};
+
+use super::decode::{AccessSize, DecodedInsn, ExtendOp, LongMulOp, MulOp, ReverseOp, ShiftType};
+use super::execute::{CpuError, apply_shift_c, bx_write_pc, eval_hint, read16_any, ror_c};
+use super::state::{CpuState, ExclusiveTag};
+
+/// Execute one of the R-4 integer instructions. Returns `true` when the PC
+/// should advance by the instruction width (same contract as
+/// `execute_insn`).
+pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    insn: &DecodedInsn,
+) -> Result<bool, CpuError> {
+    match *insn {
+        DecodedInsn::ShiftRegW {
+            shift_type,
+            rd,
+            rn,
+            rm,
+            setflags,
+        } => {
+            let amount = state.read_reg(rm) & 0xFF;
+            let (result, carry) =
+                apply_shift_c(shift_type, state.read_reg(rn), amount, state.apsr.c);
+            state.write_reg(rd, result);
+            if setflags {
+                state.apsr.update_nz(result);
+                state.apsr.c = carry;
+            }
+            Ok(true)
+        }
+
+        DecodedInsn::ExtendW {
+            op,
+            rd,
+            rn,
+            rm,
+            rotation,
+        } => {
+            let (rotated, _) = ror_c(state.read_reg(rm), rotation as u32, false);
+            let ext = match op {
+                ExtendOp::Sxtb => rotated as u8 as i8 as i32 as u32,
+                ExtendOp::Sxth => rotated as u16 as i16 as i32 as u32,
+                ExtendOp::Uxtb => rotated & 0xFF,
+                ExtendOp::Uxth => rotated & 0xFFFF,
+            };
+            let result = match rn {
+                Some(rn) => state.read_reg(rn).wrapping_add(ext),
+                None => ext,
+            };
+            state.write_reg(rd, result);
+            Ok(true)
+        }
+
+        DecodedInsn::ReverseW { op, rd, rm } => {
+            let v = state.read_reg(rm);
+            let result = match op {
+                ReverseOp::Rev => v.swap_bytes(),
+                ReverseOp::Rev16 => ((v & 0x00FF_00FF) << 8) | ((v >> 8) & 0x00FF_00FF),
+                ReverseOp::Revsh => (v as u16).swap_bytes() as i16 as i32 as u32,
+            };
+            state.write_reg(rd, result);
+            Ok(true)
+        }
+
+        DecodedInsn::MulW { op, rd, rn, rm, ra } => {
+            let product = state.read_reg(rn).wrapping_mul(state.read_reg(rm));
+            let result = match op {
+                MulOp::Mul => product,
+                MulOp::Mla => state.read_reg(ra).wrapping_add(product),
+                MulOp::Mls => state.read_reg(ra).wrapping_sub(product),
+            };
+            state.write_reg(rd, result);
+            Ok(true)
+        }
+
+        DecodedInsn::LongMul {
+            op,
+            rdlo,
+            rdhi,
+            rn,
+            rm,
+        } => {
+            let n = state.read_reg(rn);
+            let m = state.read_reg(rm);
+            let lo = state.read_reg(rdlo) as u64;
+            let hi = state.read_reg(rdhi) as u64;
+            let acc = (hi << 32) | lo;
+            let result: u64 = match op {
+                LongMulOp::Umull => n as u64 * m as u64,
+                LongMulOp::Smull => (n as i32 as i64 * m as i32 as i64) as u64,
+                LongMulOp::Umlal => (n as u64 * m as u64).wrapping_add(acc),
+                LongMulOp::Smlal => ((n as i32 as i64 * m as i32 as i64) as u64).wrapping_add(acc),
+                // (2^32-1)^2 + 2*(2^32-1) = 2^64-1: never overflows.
+                LongMulOp::Umaal => n as u64 * m as u64 + hi + lo,
+            };
+            state.write_reg(rdlo, result as u32);
+            state.write_reg(rdhi, (result >> 32) as u32);
+            Ok(true)
+        }
+
+        DecodedInsn::LdmW {
+            rn,
+            register_list,
+            wback,
+            decrement_before,
+        } => {
+            let base = state.read_reg(rn);
+            let span = 4 * register_list.count_ones();
+            let (mut addr, new_base) = if decrement_before {
+                (base.wrapping_sub(span), base.wrapping_sub(span))
+            } else {
+                (base, base.wrapping_add(span))
+            };
+            for i in 0..15u8 {
+                if register_list & (1 << i) != 0 {
+                    let value = bus.read32(ctx, addr)?;
+                    state.write_reg(i, value);
+                    addr = addr.wrapping_add(4);
+                }
+            }
+            let new_pc = if register_list & 0x8000 != 0 {
+                Some(bus.read32(ctx, addr)?)
+            } else {
+                None
+            };
+            // The decoder refuses writeback with Rn in the list, so the
+            // writeback never clobbers a loaded value.
+            if wback {
+                state.write_reg(rn, new_base);
+            }
+            match new_pc {
+                Some(value) => {
+                    bx_write_pc(state, value)?;
+                    Ok(false)
+                }
+                None => Ok(true),
+            }
+        }
+
+        DecodedInsn::StmW {
+            rn,
+            register_list,
+            wback,
+            decrement_before,
+        } => {
+            let base = state.read_reg(rn);
+            let span = 4 * register_list.count_ones();
+            let (mut addr, new_base) = if decrement_before {
+                (base.wrapping_sub(span), base.wrapping_sub(span))
+            } else {
+                (base, base.wrapping_add(span))
+            };
+            for i in 0..15u8 {
+                if register_list & (1 << i) != 0 {
+                    bus.write32(ctx, addr, state.read_reg(i))?;
+                    addr = addr.wrapping_add(4);
+                }
+            }
+            if wback {
+                state.write_reg(rn, new_base);
+            }
+            Ok(true)
+        }
+
+        DecodedInsn::LoadStoreDual {
+            load,
+            rt,
+            rt2,
+            rn,
+            imm,
+            index,
+            wback,
+        } => {
+            let base = state.read_reg(rn);
+            let offset_addr = base.wrapping_add(imm as u32);
+            let addr = if index { offset_addr } else { base };
+            // LDRD/STRD need word alignment even with CCR.UNALIGN_TRP = 0,
+            // so the strict (aligned-only) bus accessors are used.
+            if load {
+                let v1 = bus.read32(ctx, addr)?;
+                let v2 = bus.read32(ctx, addr.wrapping_add(4))?;
+                state.write_reg(rt, v1);
+                state.write_reg(rt2, v2);
+            } else {
+                bus.write32(ctx, addr, state.read_reg(rt))?;
+                bus.write32(ctx, addr.wrapping_add(4), state.read_reg(rt2))?;
+            }
+            if wback {
+                state.write_reg(rn, offset_addr);
+            }
+            Ok(true)
+        }
+
+        DecodedInsn::LdrdLiteral { rt, rt2, imm } => {
+            let addr = state.literal_base_pc().wrapping_add(imm as u32);
+            let v1 = bus.read32(ctx, addr)?;
+            let v2 = bus.read32(ctx, addr.wrapping_add(4))?;
+            state.write_reg(rt, v1);
+            state.write_reg(rt2, v2);
+            Ok(true)
+        }
+
+        DecodedInsn::LoadExclusive {
+            size, rt, rn, imm, ..
+        } => {
+            let addr = state.read_reg(rn).wrapping_add(imm as u32);
+            let value = load_sized(bus, ctx, size, addr)?;
+            state.local_monitor = Some(ExclusiveTag {
+                addr,
+                size: size.bytes() as u8,
+            });
+            state.write_reg(rt, value);
+            Ok(true)
+        }
+
+        DecodedInsn::StoreExclusive {
+            size,
+            rd,
+            rt,
+            rn,
+            imm,
+            ..
+        } => {
+            let addr = state.read_reg(rn).wrapping_add(imm as u32);
+            let tag = ExclusiveTag {
+                addr,
+                size: size.bytes() as u8,
+            };
+            // Alignment is checked before the monitor (an unaligned
+            // store-exclusive faults whatever the monitor state).
+            if !addr.is_multiple_of(size.bytes()) {
+                let width = match size {
+                    AccessSize::Byte => AccessWidth::Byte,
+                    AccessSize::Half => AccessWidth::HalfWord,
+                    AccessSize::Word => AccessWidth::Word,
+                };
+                return Err(CpuError::BusError(BusError::Alignment {
+                    address: addr,
+                    width,
+                }));
+            }
+            let pass = state.local_monitor == Some(tag);
+            state.local_monitor = None;
+            if pass {
+                store_sized(bus, ctx, size, addr, state.read_reg(rt))?;
+                state.exclusive_committed = Some(tag);
+                state.write_reg(rd, 0);
+            } else {
+                state.write_reg(rd, 1);
+            }
+            Ok(true)
+        }
+
+        DecodedInsn::LoadAcquire { size, rt, rn } => {
+            let addr = state.read_reg(rn);
+            let value = load_sized(bus, ctx, size, addr)?;
+            state.write_reg(rt, value);
+            Ok(true)
+        }
+
+        DecodedInsn::StoreRelease { size, rt, rn } => {
+            let addr = state.read_reg(rn);
+            store_sized(bus, ctx, size, addr, state.read_reg(rt))?;
+            Ok(true)
+        }
+
+        DecodedInsn::Clrex => {
+            state.local_monitor = None;
+            Ok(true)
+        }
+
+        DecodedInsn::TableBranch { half, rn, rm } => {
+            // Rn = PC reads the architectural PC (this instruction + 4).
+            let base = if rn == 15 {
+                state.architectural_pc()
+            } else {
+                state.read_reg(rn)
+            };
+            let index = state.read_reg(rm);
+            // TBH reads with MemU (unaligned permitted, CCR.UNALIGN_TRP = 0).
+            let entry = if half {
+                read16_any(bus, ctx, base.wrapping_add(index << 1))? as u32
+            } else {
+                bus.read8(ctx, base.wrapping_add(index))? as u32
+            };
+            state.pc = state.architectural_pc().wrapping_add(entry * 2);
+            Ok(false)
+        }
+
+        DecodedInsn::Tt {
+            rd,
+            rn,
+            alt,
+            unpriv,
+        } => {
+            let address = state.read_reg(rn);
+            let resp = tt_response(state, address, alt, unpriv);
+            state.write_reg(rd, resp);
+            Ok(true)
+        }
+
+        DecodedInsn::HintW { op } => {
+            eval_hint(state, op);
+            Ok(true)
+        }
+
+        DecodedInsn::Ssat {
+            rd,
+            rn,
+            sat,
+            shift_type,
+            shift_amount,
+        } => {
+            let operand = shifted(state, rn, shift_type, shift_amount) as i32 as i64;
+            let max = (1i64 << (sat - 1)) - 1;
+            let min = -(1i64 << (sat - 1));
+            let result = operand.clamp(min, max);
+            if result != operand {
+                state.apsr.q = true;
+            }
+            state.write_reg(rd, result as i32 as u32);
+            Ok(true)
+        }
+
+        DecodedInsn::Usat {
+            rd,
+            rn,
+            sat,
+            shift_type,
+            shift_amount,
+        } => {
+            let operand = shifted(state, rn, shift_type, shift_amount) as i32 as i64;
+            let max = (1i64 << sat) - 1;
+            let result = operand.clamp(0, max);
+            if result != operand {
+                state.apsr.q = true;
+            }
+            state.write_reg(rd, result as u32);
+            Ok(true)
+        }
+
+        _ => unreachable!("execute_int::execute called with {insn:?}"),
+    }
+}
+
+/// `Shift(R[n], type, amount, APSR.C)` (carry discarded).
+fn shifted(state: &CpuState, rn: u8, shift_type: ShiftType, amount: u8) -> u32 {
+    apply_shift_c(shift_type, state.read_reg(rn), amount as u32, state.apsr.c).0
+}
+
+/// TT_RESP for an emulator without an MPU (MPU_TYPE.DREGION = 0) or a
+/// modelled Security Extension (SAU/IDAU):
+///
+/// * MREGION = 0, MRVALID = 0 (no MPU region can match);
+/// * R (bit 18) / RW (bit 19): the ARM ARM `TTResp()` computes access
+///   permissions only when the PE is privileged or A = 1, otherwise they
+///   read 0. With no MPU the default memory map decides: every address is
+///   readable and writable, except the PPB (0xE000_0000..0xE010_0000),
+///   which is privileged-only. The query is unprivileged for TTT/TTAT
+///   (forced) or when the PE itself is unprivileged (TTA), so the PPB then
+///   reports R = RW = 0. Execute-never is not a TT permission;
+/// * S, SREGION, SRVALID, IREGION, IRVALID, NSR, NSRW = 0.
+///
+/// TTA/TTAT are architecturally UNDEFINED without the Security Extension
+/// (and Secure-only with it). The RP2350 M33 implements TrustZone but the
+/// emulator models neither SAU nor security states, so A is accepted and
+/// only affects the privilege gate above (never halts).
+fn tt_response(state: &CpuState, address: u32, alt: bool, unpriv: bool) -> u32 {
+    const R: u32 = 1 << 18;
+    const RW: u32 = 1 << 19;
+    let privileged = super::coproc::is_privileged(state);
+    if !alt && !privileged {
+        return 0;
+    }
+    let query_privileged = privileged && !unpriv;
+    let ppb = (0xE000_0000..0xE010_0000).contains(&address);
+    if ppb && !query_privileged { 0 } else { R | RW }
+}
+
+fn load_sized<Ctx, B: BusAccessor<Ctx>>(
+    bus: &mut B,
+    ctx: &Ctx,
+    size: AccessSize,
+    addr: u32,
+) -> Result<u32, CpuError> {
+    Ok(match size {
+        AccessSize::Byte => bus.read8(ctx, addr)? as u32,
+        AccessSize::Half => bus.read16(ctx, addr)? as u32,
+        AccessSize::Word => bus.read32(ctx, addr)?,
+    })
+}
+
+fn store_sized<Ctx, B: BusAccessor<Ctx>>(
+    bus: &mut B,
+    ctx: &Ctx,
+    size: AccessSize,
+    addr: u32,
+    value: u32,
+) -> Result<(), CpuError> {
+    match size {
+        AccessSize::Byte => bus.write8(ctx, addr, value as u8)?,
+        AccessSize::Half => bus.write16(ctx, addr, value as u16)?,
+        AccessSize::Word => bus.write32(ctx, addr, value)?,
+    }
+    Ok(())
+}

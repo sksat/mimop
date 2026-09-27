@@ -1,0 +1,189 @@
+# Thumb-32 integer ISA completion (R-4): LDM/LDMDB/STM/STMDB .W,
+# PUSH.W (= STMDB SP!) and POP.W (= LDMIA SP!), including PC in the list
+# (interworking load: PC = value with bit 0 cleared, bit 0 must be 1).
+# Encodings from arm-none-eabi-as -mcpu=cortex-m33.
+# Spec pending — see shift_extend_32.toml header.
+
+[[test]]
+name = "LDMIA.W R0, {R1, R2, R8}"
+instruction = [0xE890, 0x0106]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+[[test.initial.memory]]
+address = 0x20001000
+data = "111111112222222288888888"
+[test.expected]
+r0 = 0x20001000
+r1 = 0x11111111
+r2 = 0x22222222
+r8 = 0x88888888
+pc = 0x20000004
+
+[[test]]
+name = "LDMIA.W R0!, {R1, R2, R8}"
+instruction = [0xE8B0, 0x0106]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+[[test.initial.memory]]
+address = 0x20001000
+data = "111111112222222288888888"
+[test.expected]
+r0 = 0x2000100C
+r1 = 0x11111111
+r2 = 0x22222222
+r8 = 0x88888888
+
+[[test]]
+name = "LDMDB R0!, {R1, R2, R8}"
+instruction = [0xE930, 0x0106]
+[test.initial]
+pc = 0x20000000
+r0 = 0x2000100C
+[[test.initial.memory]]
+address = 0x20001000
+data = "111111112222222288888888"
+[test.expected]
+r0 = 0x20001000
+r1 = 0x11111111
+r2 = 0x22222222
+r8 = 0x88888888
+
+[[test]]
+name = "LDMDB R0, {R1, R2}"
+instruction = [0xE910, 0x0006]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001008
+[[test.initial.memory]]
+address = 0x20001000
+data = "1111111122222222"
+[test.expected]
+r0 = 0x20001008
+r1 = 0x11111111
+r2 = 0x22222222
+
+[[test]]
+name = "LDMIA.W R0, {R0, R1} (no writeback: loaded Rn wins)"
+instruction = [0xE890, 0x0003]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+[[test.initial.memory]]
+address = 0x20001000
+data = "1111111122222222"
+[test.expected]
+r0 = 0x11111111
+r1 = 0x22222222
+
+[[test]]
+name = "STMIA.W R0!, {R1, R2, R8}"
+instruction = [0xE8A0, 0x0106]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+r1 = 0xA1
+r2 = 0xA2
+r8 = 0xA8
+[test.expected]
+r0 = 0x2000100C
+pc = 0x20000004
+[[test.expected.memory]]
+address = 0x20001000
+data = "A1000000A2000000A8000000"
+
+[[test]]
+name = "STMIA.W R0, {R1, R2}"
+instruction = [0xE880, 0x0006]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+r1 = 0xA1
+r2 = 0xA2
+[test.expected]
+r0 = 0x20001000
+[[test.expected.memory]]
+address = 0x20001000
+data = "A1000000A2000000"
+
+[[test]]
+name = "STMDB R0!, {R1, R2, R8}"
+instruction = [0xE920, 0x0106]
+[test.initial]
+pc = 0x20000000
+r0 = 0x2000100C
+r1 = 0xA1
+r2 = 0xA2
+r8 = 0xA8
+[test.expected]
+r0 = 0x20001000
+[[test.expected.memory]]
+address = 0x20001000
+data = "A1000000A2000000A8000000"
+
+[[test]]
+name = "PUSH.W {R4-R8, LR}"
+instruction = [0xE92D, 0x41F0]
+[test.initial]
+pc = 0x20000000
+sp = 0x20002000
+r4 = 4
+r5 = 5
+r6 = 6
+r7 = 7
+r8 = 8
+lr = 0x08001235
+[test.expected]
+sp = 0x20001FE8
+pc = 0x20000004
+[[test.expected.memory]]
+address = 0x20001FE8
+data = "040000000500000006000000070000000800000035120008"
+
+[[test]]
+name = "POP.W {R4-R8, PC} (interworking return)"
+instruction = [0xE8BD, 0x81F0]
+[test.initial]
+pc = 0x20000000
+sp = 0x20001FE8
+[[test.initial.memory]]
+address = 0x20001FE8
+data = "040000000500000006000000070000000800000001010020"
+[test.expected]
+r4 = 4
+r5 = 5
+r6 = 6
+r7 = 7
+r8 = 8
+sp = 0x20002000
+pc = 0x20000100
+
+[[test]]
+name = "POP.W {R4-R8, LR}"
+instruction = [0xE8BD, 0x41F0]
+[test.initial]
+pc = 0x20000000
+sp = 0x20001FE8
+[[test.initial.memory]]
+address = 0x20001FE8
+data = "040000000500000006000000070000000800000035120008"
+[test.expected]
+r8 = 8
+lr = 0x08001235
+sp = 0x20002000
+pc = 0x20000004
+
+[[test]]
+name = "LDMIA.W R0, {R1, PC}"
+instruction = [0xE890, 0x8002]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+[[test.initial.memory]]
+address = 0x20001000
+data = "1111111151000020"
+[test.expected]
+r0 = 0x20001000
+r1 = 0x11111111
+pc = 0x20000050

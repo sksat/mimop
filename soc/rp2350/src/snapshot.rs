@@ -148,6 +148,13 @@ pub enum CoreSnapshot {
         /// Double-precision coprocessor registers: `[0]` = CP4 (Secure)
         /// instance, `[1]` = CP5 (Non-secure) instance (`cpu::dcp`).
         dcp: [crate::cpu::dcp::DcpState; 2],
+        /// Local exclusive monitor (`Some` = Exclusive Access state with
+        /// the tagged address + size). Architectural hidden state: two
+        /// systems differing only here diverge on the next STREX.
+        /// (`CpuState::exclusive_committed` is not captured: it is a
+        /// within-step hand-off that the system layer always drains before
+        /// a snapshot can be taken.)
+        local_monitor: Option<crate::cpu::state::ExclusiveTag>,
     },
     /// RISC-V Hazard3 core slot (placeholder until R-1.5).
     RiscV,
@@ -169,6 +176,7 @@ impl CoreSnapshot {
                 wfe_requested: cpu.wfe_requested,
                 sev_requested: cpu.sev_requested,
                 dcp: cpu.dcp,
+                local_monitor: cpu.local_monitor,
             },
             CpuCore::RiscV => CoreSnapshot::RiscV,
         }
@@ -852,6 +860,26 @@ mod tests {
                 assert_eq!(dcp[0].xm, 0x1234);
                 assert!(!dcp[0].engaged());
                 assert!(dcp[1].engaged());
+            }
+            CoreSnapshot::RiscV => panic!("expected ARM core"),
+        }
+    }
+
+    #[test]
+    fn capture_records_the_local_exclusive_monitor() {
+        let mut sys = Rp2350System::new();
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "open");
+        let tag = crate::cpu::state::ExclusiveTag {
+            addr: 0x2000_1000,
+            size: 4,
+        };
+        arm_cpu(&mut sys).local_monitor = Some(tag);
+        snaps.capture(&sys, "exclusive");
+        assert_ne!(snaps[0].core0, snaps[1].core0, "reservation is visible");
+        match &snaps[1].core0 {
+            CoreSnapshot::Arm { local_monitor, .. } => {
+                assert_eq!(*local_monitor, Some(tag))
             }
             CoreSnapshot::RiscV => panic!("expected ARM core"),
         }

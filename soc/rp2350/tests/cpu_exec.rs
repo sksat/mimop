@@ -218,11 +218,12 @@ fn run_fixture_file(path: &Path) -> (usize, usize, Vec<String>) {
 
 macro_rules! fixture_test {
     ($name:ident, $file:expr) => {
+        fixture_test!($name, "tests/fixtures/cpu", $file);
+    };
+    ($name:ident, $dir:expr, $file:expr) => {
         #[test]
         fn $name() {
-            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/cpu")
-                .join($file);
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join($dir).join($file);
             let (passed, failed, errors) = run_fixture_file(&path);
             if failed > 0 {
                 panic!(
@@ -253,3 +254,21 @@ fixture_test!(exec_data_proc_reg, "data_proc_reg.toml");
 fixture_test!(exec_load_store_32, "load_store_32.toml");
 fixture_test!(exec_branch_wide, "branch_wide.toml");
 fixture_test!(exec_divide, "divide.toml");
+
+// Thumb-32 integer ISA completion (R-4). These fixtures live in
+// `cpu_spec_pending/` because their instruction families have no isa_spec
+// entry yet; `toml_spec_coverage.rs` tracks them separately.
+const SPEC_PENDING: &str = "tests/fixtures/cpu_spec_pending";
+fixture_test!(exec_shift_extend_32, SPEC_PENDING, "shift_extend_32.toml");
+fixture_test!(exec_multiply_32, SPEC_PENDING, "multiply_32.toml");
+fixture_test!(
+    exec_load_store_multiple_32,
+    SPEC_PENDING,
+    "load_store_multiple_32.toml"
+);
+fixture_test!(
+    exec_load_store_dual_excl_32,
+    SPEC_PENDING,
+    "load_store_dual_excl_32.toml"
+);
+fixture_test!(exec_misc_32, SPEC_PENDING, "misc_32.toml");

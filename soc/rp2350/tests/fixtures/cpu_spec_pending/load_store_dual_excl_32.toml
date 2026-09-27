@@ -1,0 +1,609 @@
+# Thumb-32 integer ISA completion (R-4): the "load/store dual or
+# exclusive, table branch" group (hw1 = 0xE84x..0xE8Fx / 0xE94x..0xE9Fx):
+# LDRD/STRD (all P/U/W forms + literal), LDREX/STREX{B,H}, CLREX,
+# LDA/STL{B,H}, LDAEX/STLEX{B,H}, TBB/TBH and TT/TTT/TTA/TTAT.
+# Encodings from arm-none-eabi-as -mcpu=cortex-m33.
+# Spec pending — see shift_extend_32.toml header.
+#
+# A single-instruction fixture starts with the local exclusive monitor
+# in the Open Access state, so every store-exclusive here fails (Rd = 1,
+# memory untouched). The LDREX -> STREX success path, CLREX and the
+# exception-entry clear are covered by Rust tests (tests/thumb32_int.rs).
+
+# --- STRD ---
+[[test]]
+name = "STRD R2, R3, [R0]"
+instruction = [0xE9C0, 0x2300]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+r2 = 0x11223344
+r3 = 0x55667788
+[test.expected]
+r0 = 0x20001000
+pc = 0x20000004
+[[test.expected.memory]]
+address = 0x20001000
+data = "4433221188776655"
+
+[[test]]
+name = "STRD R2, R3, [R0, #8]"
+instruction = [0xE9C0, 0x2302]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+r2 = 0x11223344
+r3 = 0x55667788
+[test.expected]
+r0 = 0x20001000
+[[test.expected.memory]]
+address = 0x20001008
+data = "4433221188776655"
+
+[[test]]
+name = "STRD R2, R3, [R0, #-8]"
+instruction = [0xE940, 0x2302]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001010
+r2 = 0x11223344
+r3 = 0x55667788
+[test.expected]
+r0 = 0x20001010
+[[test.expected.memory]]
+address = 0x20001008
+data = "4433221188776655"
+
+[[test]]
+name = "STRD R2, R3, [R0, #8]! (pre-index)"
+instruction = [0xE9E0, 0x2302]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+r2 = 0x11223344
+r3 = 0x55667788
+[test.expected]
+r0 = 0x20001008
+[[test.expected.memory]]
+address = 0x20001008
+data = "4433221188776655"
+
+[[test]]
+name = "STRD R2, R3, [R0], #-8 (post-index)"
+instruction = [0xE860, 0x2302]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001010
+r2 = 0x11223344
+r3 = 0x55667788
+[test.expected]
+r0 = 0x20001008
+[[test.expected.memory]]
+address = 0x20001010
+data = "4433221188776655"
+
+# --- LDRD ---
+[[test]]
+name = "LDRD R2, R3, [R0]"
+instruction = [0xE9D0, 0x2300]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+[[test.initial.memory]]
+address = 0x20001000
+data = "4433221188776655"
+[test.expected]
+r0 = 0x20001000
+r2 = 0x11223344
+r3 = 0x55667788
+pc = 0x20000004
+
+[[test]]
+name = "LDRD R2, R3, [R0, #8]"
+instruction = [0xE9D0, 0x2302]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+[[test.initial.memory]]
+address = 0x20001008
+data = "4433221188776655"
+[test.expected]
+r2 = 0x11223344
+r3 = 0x55667788
+
+[[test]]
+name = "LDRD R2, R3, [R0, #-8]! (pre-index)"
+instruction = [0xE970, 0x2302]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001010
+[[test.initial.memory]]
+address = 0x20001008
+data = "4433221188776655"
+[test.expected]
+r0 = 0x20001008
+r2 = 0x11223344
+r3 = 0x55667788
+
+[[test]]
+name = "LDRD R2, R3, [R0], #8 (post-index)"
+instruction = [0xE8F0, 0x2302]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+[[test.initial.memory]]
+address = 0x20001000
+data = "4433221188776655"
+[test.expected]
+r0 = 0x20001008
+r2 = 0x11223344
+r3 = 0x55667788
+
+[[test]]
+name = "LDRD R2, R3, [PC, #8] (literal, base = Align(PC+4, 4))"
+instruction = [0xE9DF, 0x2302]
+[test.initial]
+pc = 0x20000000
+[[test.initial.memory]]
+address = 0x2000000C
+data = "4433221188776655"
+[test.expected]
+r2 = 0x11223344
+r3 = 0x55667788
+pc = 0x20000004
+
+[[test]]
+name = "LDRD R2, R3, [PC, #8] (literal at PC % 4 == 2)"
+instruction = [0xE9DF, 0x2302]
+[test.initial]
+pc = 0x20000002
+[[test.initial.memory]]
+address = 0x2000000C
+data = "4433221188776655"
+[test.expected]
+r2 = 0x11223344
+r3 = 0x55667788
+pc = 0x20000006
+
+[[test]]
+name = "LDRD R2, R3, [PC, #-16] (literal, negative)"
+instruction = [0xE95F, 0x2304]
+[test.initial]
+pc = 0x20000100
+[[test.initial.memory]]
+address = 0x200000F4
+data = "4433221188776655"
+[test.expected]
+r2 = 0x11223344
+r3 = 0x55667788
+
+[[test]]
+name = "LDRD R2, R3, [SP, #16]"
+instruction = [0xE9DD, 0x2304]
+[test.initial]
+pc = 0x20000000
+sp = 0x20002000
+[[test.initial.memory]]
+address = 0x20002010
+data = "4433221188776655"
+[test.expected]
+r2 = 0x11223344
+r3 = 0x55667788
+sp = 0x20002000
+
+# --- Exclusives (monitor starts Open) ---
+[[test]]
+name = "STREX R2, R1, [R0] without LDREX fails"
+instruction = [0xE840, 0x1200]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+r1 = 0xAA
+r2 = 0x55
+[[test.initial.memory]]
+address = 0x20001000
+data = "00000000"
+[test.expected]
+r2 = 1
+pc = 0x20000004
+[[test.expected.memory]]
+address = 0x20001000
+data = "00000000"
+
+[[test]]
+name = "STREX R2, R1, [R0, #8] without LDREX fails"
+instruction = [0xE840, 0x1202]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+r1 = 0xAA
+[[test.initial.memory]]
+address = 0x20001008
+data = "00000000"
+[test.expected]
+r2 = 1
+[[test.expected.memory]]
+address = 0x20001008
+data = "00000000"
+
+[[test]]
+name = "LDREX R1, [R0]"
+instruction = [0xE850, 0x1F00]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+[[test.initial.memory]]
+address = 0x20001000
+data = "78563412"
+[test.expected]
+r1 = 0x12345678
+pc = 0x20000004
+
+[[test]]
+name = "LDREX R1, [R0, #8]"
+instruction = [0xE850, 0x1F02]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+[[test.initial.memory]]
+address = 0x20001008
+data = "78563412"
+[test.expected]
+r1 = 0x12345678
+
+[[test]]
+name = "LDREXB R1, [R0]"
+instruction = [0xE8D0, 0x1F4F]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+r1 = 0xFFFFFFFF
+[[test.initial.memory]]
+address = 0x20001000
+data = "F0EEDDCC"
+[test.expected]
+r1 = 0xF0
+
+[[test]]
+name = "LDREXH R1, [R0]"
+instruction = [0xE8D0, 0x1F5F]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+[[test.initial.memory]]
+address = 0x20001000
+data = "FFEEDDCC"
+[test.expected]
+r1 = 0xEEFF
+
+[[test]]
+name = "STREXB R2, R1, [R0] without LDREXB fails"
+instruction = [0xE8C0, 0x1F42]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+r1 = 0xAA
+[[test.initial.memory]]
+address = 0x20001000
+data = "00000000"
+[test.expected]
+r2 = 1
+[[test.expected.memory]]
+address = 0x20001000
+data = "00000000"
+
+[[test]]
+name = "STREXH R2, R1, [R0] without LDREXH fails"
+instruction = [0xE8C0, 0x1F52]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+r1 = 0xAAAA
+[[test.initial.memory]]
+address = 0x20001000
+data = "00000000"
+[test.expected]
+r2 = 1
+[[test.expected.memory]]
+address = 0x20001000
+data = "00000000"
+
+[[test]]
+name = "CLREX"
+instruction = [0xF3BF, 0x8F2F]
+[test.initial]
+pc = 0x20000000
+[test.expected]
+pc = 0x20000004
+
+# --- Load-acquire / store-release (plain accesses on this model) ---
+[[test]]
+name = "LDA R1, [R0]"
+instruction = [0xE8D0, 0x1FAF]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+[[test.initial.memory]]
+address = 0x20001000
+data = "78563412"
+[test.expected]
+r1 = 0x12345678
+pc = 0x20000004
+
+[[test]]
+name = "LDAB R1, [R0]"
+instruction = [0xE8D0, 0x1F8F]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+[[test.initial.memory]]
+address = 0x20001000
+data = "78563412"
+[test.expected]
+r1 = 0x78
+
+[[test]]
+name = "LDAH R1, [R0]"
+instruction = [0xE8D0, 0x1F9F]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+[[test.initial.memory]]
+address = 0x20001000
+data = "78563412"
+[test.expected]
+r1 = 0x5678
+
+[[test]]
+name = "STL R1, [R0]"
+instruction = [0xE8C0, 0x1FAF]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+r1 = 0xDEADBEEF
+[test.expected]
+pc = 0x20000004
+[[test.expected.memory]]
+address = 0x20001000
+data = "EFBEADDE"
+
+[[test]]
+name = "STLB R1, [R0]"
+instruction = [0xE8C0, 0x1F8F]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+r1 = 0xDEADBEEF
+[[test.initial.memory]]
+address = 0x20001000
+data = "00000000"
+[test.expected]
+[[test.expected.memory]]
+address = 0x20001000
+data = "EF000000"
+
+[[test]]
+name = "STLH R1, [R0]"
+instruction = [0xE8C0, 0x1F9F]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+r1 = 0xDEADBEEF
+[[test.initial.memory]]
+address = 0x20001000
+data = "00000000"
+[test.expected]
+[[test.expected.memory]]
+address = 0x20001000
+data = "EFBE0000"
+
+[[test]]
+name = "LDAEX R1, [R0]"
+instruction = [0xE8D0, 0x1FEF]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+[[test.initial.memory]]
+address = 0x20001000
+data = "78563412"
+[test.expected]
+r1 = 0x12345678
+
+[[test]]
+name = "LDAEXB R1, [R0]"
+instruction = [0xE8D0, 0x1FCF]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+[[test.initial.memory]]
+address = 0x20001000
+data = "78563412"
+[test.expected]
+r1 = 0x78
+
+[[test]]
+name = "LDAEXH R1, [R0]"
+instruction = [0xE8D0, 0x1FDF]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+[[test.initial.memory]]
+address = 0x20001000
+data = "78563412"
+[test.expected]
+r1 = 0x5678
+
+[[test]]
+name = "STLEX R2, R1, [R0] without LDAEX fails"
+instruction = [0xE8C0, 0x1FE2]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+r1 = 0xAA
+[[test.initial.memory]]
+address = 0x20001000
+data = "00000000"
+[test.expected]
+r2 = 1
+[[test.expected.memory]]
+address = 0x20001000
+data = "00000000"
+
+[[test]]
+name = "STLEXB R2, R1, [R0] without LDAEXB fails"
+instruction = [0xE8C0, 0x1FC2]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+r1 = 0xAA
+[test.expected]
+r2 = 1
+
+[[test]]
+name = "STLEXH R2, R1, [R0] without LDAEXH fails"
+instruction = [0xE8C0, 0x1FD2]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+r1 = 0xAA
+[test.expected]
+r2 = 1
+
+# --- TBB / TBH (target = PC + 4 + 2 * entry) ---
+[[test]]
+name = "TBB [R0, R1]"
+instruction = [0xE8D0, 0xF001]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+r1 = 2
+[[test.initial.memory]]
+address = 0x20001000
+data = "01020304"
+[test.expected]
+pc = 0x2000000A
+
+[[test]]
+name = "TBB [R0, R1] (entry 0xFF: unsigned)"
+instruction = [0xE8D0, 0xF001]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+r1 = 3
+[[test.initial.memory]]
+address = 0x20001000
+data = "010203FF"
+[test.expected]
+pc = 0x20000202
+
+[[test]]
+name = "TBH [R0, R1, LSL #1]"
+instruction = [0xE8D0, 0xF011]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+r1 = 1
+[[test.initial.memory]]
+address = 0x20001000
+data = "01000001"
+[test.expected]
+pc = 0x20000204
+
+[[test]]
+name = "TBB [PC, R1] (table follows the instruction)"
+instruction = [0xE8DF, 0xF001]
+[test.initial]
+pc = 0x20000000
+r1 = 1
+[[test.initial.memory]]
+address = 0x20000004
+data = "0510"
+[test.expected]
+pc = 0x20000024
+
+[[test]]
+name = "TBH [PC, R1, LSL #1]"
+instruction = [0xE8DF, 0xF011]
+[test.initial]
+pc = 0x20000000
+r1 = 0
+[[test.initial.memory]]
+address = 0x20000004
+data = "0800"
+[test.expected]
+pc = 0x20000014
+
+# --- TT / TTT / TTA / TTAT (no MPU / SAU modelled) ---
+# MPU "not present" (MPU_TYPE.DREGION = 0): MREGION = 0, MRVALID = 0.
+# R/RW report the default-memory-map permissions (read/write) when the
+# query is made privileged or with A = 1, and 0 otherwise (the ARM ARM
+# `TTResp()` only computes permissions when privileged or alt). All
+# security fields (S, SREGION, SRVALID, IREGION, IRVALID, NSR, NSRW) = 0.
+[[test]]
+name = "TT R1, R0 (privileged thread): R=1 RW=1"
+instruction = [0xE840, 0xF100]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+r1 = 0xFFFFFFFF
+[test.expected]
+r1 = 0x000C0000
+pc = 0x20000004
+
+[[test]]
+name = "TTT R1, R0 on the PPB (forced unprivileged query): privileged-only region, R=0 RW=0"
+instruction = [0xE840, 0xF140]
+[test.initial]
+pc = 0x20000000
+r0 = 0xE000ED00
+r1 = 0xFFFFFFFF
+[test.expected]
+r1 = 0x00000000
+
+[[test]]
+name = "TTT R1, R0 on SRAM (forced unprivileged query): R=1 RW=1"
+instruction = [0xE840, 0xF140]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+[test.expected]
+r1 = 0x000C0000
+
+[[test]]
+name = "TT R1, R0 on the PPB (privileged): R=1 RW=1"
+instruction = [0xE840, 0xF100]
+[test.initial]
+pc = 0x20000000
+r0 = 0xE000ED00
+[test.expected]
+r1 = 0x000C0000
+
+[[test]]
+name = "TT R1, R0 (unprivileged thread): no permission info"
+instruction = [0xE840, 0xF100]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+r1 = 0xFFFFFFFF
+control = 1
+[test.expected]
+r1 = 0
+
+[[test]]
+name = "TTA R1, R0 (unprivileged, alt domain): R=1 RW=1"
+instruction = [0xE840, 0xF180]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+control = 1
+[test.expected]
+r1 = 0x000C0000
+
+[[test]]
+name = "TTAT R1, R0"
+instruction = [0xE840, 0xF1C0]
+[test.initial]
+pc = 0x20000000
+r0 = 0x20001000
+[test.expected]
+r1 = 0x000C0000
