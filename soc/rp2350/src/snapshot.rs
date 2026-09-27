@@ -270,6 +270,28 @@ impl PioSnapshot {
     }
 }
 
+/// Per-core redundancy coprocessor (RCP, CP7) state. The salt value itself
+/// is deliberately not captured (only whether it is valid): snapshots end
+/// up in dumps and fixtures, and the salt is the one secret the RCP holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RcpSnapshot {
+    pub salt_valid: bool,
+    /// 8-bit sequence counter.
+    pub count: u8,
+    /// 24-bit delay PRNG state.
+    pub prng: u32,
+}
+
+impl RcpSnapshot {
+    fn capture(core: &crate::cpu::rcp::RcpCoreState) -> Self {
+        Self {
+            salt_valid: core.salt_valid,
+            count: core.count,
+            prng: core.prng,
+        }
+    }
+}
+
 /// System-level snapshot for the RP2350.
 ///
 /// Captures both core slots, resolved GPIO, halt status, optional
@@ -293,6 +315,8 @@ pub struct Snapshot {
     pub dma: DmaSnapshot,
     /// PIO0/1/2 block + per-SM state. See [`PioSnapshot`] for scope.
     pub pio: PioSnapshot,
+    /// RCP state of core 0 / core 1 (salt value excluded).
+    pub rcp: [RcpSnapshot; 2],
 }
 
 impl Snapshot {
@@ -442,6 +466,7 @@ impl SnapshotRecorder {
             probes,
             dma: capture_dma(sys),
             pio: PioSnapshot::capture(sys),
+            rcp: sys.rcp.cores.each_ref().map(RcpSnapshot::capture),
         });
     }
 
@@ -764,6 +789,32 @@ mod tests {
             }
             CoreSnapshot::RiscV => panic!("expected ARM core"),
         }
+    }
+
+    #[test]
+    fn capture_records_rcp_state_without_the_salt() {
+        let mut sys = Rp2350System::new();
+        let mut rec = SnapshotRecorder::new();
+        rec.capture(&sys, "reset");
+        assert_eq!(rec[0].rcp, [RcpSnapshot::default(); 2]);
+        sys.rcp.cores[1] = crate::cpu::rcp::RcpCoreState {
+            salt: 0x1234_5678_9abc_def0,
+            salt_valid: true,
+            count: 7,
+            prng: 0x12_3456,
+        };
+        rec.capture(&sys, "salted");
+        assert_eq!(
+            rec[1].rcp[1],
+            RcpSnapshot {
+                salt_valid: true,
+                count: 7,
+                prng: 0x12_3456
+            }
+        );
+        assert_eq!(rec[1].rcp[0], RcpSnapshot::default());
+        let salt_dec = 0x1234_5678_9abc_def0u64.to_string();
+        assert!(!format!("{:?}", rec[1]).contains(&salt_dec));
     }
 
     #[test]

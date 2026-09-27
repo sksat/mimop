@@ -24,7 +24,9 @@ use essiun_rp_common::pio::{RP2350_PIO_MAP, block::PioBlock};
 use essiun_rp_common::uart::rx_enqueue_to_accept as uart_enqueue_to_accept;
 use essiun_rp_common::write_kind::WriteKind;
 
-use crate::cpu::execute::execute_one;
+use crate::cpu::coproc::CoprocPorts;
+use crate::cpu::execute::execute_one_with_coproc;
+use crate::cpu::rcp::{Rcp, RcpPort};
 use crate::multicore::{BootAction, Core1BootProtocol};
 use crate::nvic::Nvic;
 use crate::scs::Scs;
@@ -221,6 +223,12 @@ pub struct Rp2350System {
     wfe_sleeping: [bool; 2],
     /// Multicore boot protocol state machine (drives Core 1 launch).
     boot_protocol: Core1BootProtocol,
+    /// Redundancy coprocessor (CP7) instances of both cores (R-4 coproc
+    /// Step 2). Owned here rather than in each `CpuState` because core 0's
+    /// coprocessor port writes both cores' salts; the executing core gets
+    /// an `RcpPort` through `CoprocPorts` (see `cpu::rcp`). System reset
+    /// (= reconstruction) leaves both salts invalid.
+    pub rcp: Rcp,
     /// GPIO0-31 state after FUNCSEL resolution (what the pads drive).
     pub resolved_gpio: GpioState,
     /// GPIO32-47 state after FUNCSEL resolution (hi bank pads).
@@ -285,6 +293,7 @@ impl Rp2350System {
             event_register: [false; 2],
             wfe_sleeping: [false; 2],
             boot_protocol: Core1BootProtocol::new(),
+            rcp: Rcp::default(),
             resolved_gpio: GpioState::new(),
             resolved_gpio_hi: GpioState::new(),
             gpio_dirty: false,
@@ -581,6 +590,7 @@ impl Rp2350System {
             pio0,
             pio1,
             pio2,
+            rcp,
         ) = {
             // Borrow split by core_id so we hand a single mutable slot per
             // peripheral to the SystemBus without aliasing.
@@ -625,6 +635,7 @@ impl Rp2350System {
                 &mut self.pio0,
                 &mut self.pio1,
                 &mut self.pio2,
+                &mut self.rcp,
             )
         };
 
@@ -653,7 +664,13 @@ impl Rp2350System {
                 fifo_event: &mut fifo_event,
                 fifo_drained: &mut fifo_drained,
             };
-            execute_one(state, &mut sys_bus, &())
+            let mut ports = CoprocPorts {
+                rcp: Some(RcpPort {
+                    rcp,
+                    core_id: core_id as usize,
+                }),
+            };
+            execute_one_with_coproc(state, &mut sys_bus, &(), &mut ports)
         };
         self.gpio_dirty = gpio_dirty;
 

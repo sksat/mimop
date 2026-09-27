@@ -17,23 +17,29 @@
 //!    the system layer halts (provisional, same as the VFP gate).
 //! 2. **Dispatch** ([`dispatch`]) by coprocessor number to a handler that
 //!    receives a [`CoprocRequest`] (register values already read) and
-//!    returns a [`CoprocResponse`]. Handlers get both `&mut CpuState` (for
-//!    per-core coprocessor state such as DCP/RCP registers) and the bus
-//!    (for coprocessors that are a fast path onto an MMIO block, e.g.
-//!    GPIOC → SIO), so either kind plugs in as one more `match` arm.
+//!    returns a [`CoprocResponse`]. Handlers get `&mut CpuState` (for
+//!    purely per-core coprocessor state such as future DCP registers), the
+//!    bus (for coprocessors that are a fast path onto an MMIO block, e.g.
+//!    GPIOC → SIO) and the [`CoprocPorts`] side-band context (for
+//!    system-owned coprocessor state shared between cores, e.g. the RCP,
+//!    whose core 0 port writes both salts), so each kind plugs in as one
+//!    more `match` arm.
 //! 3. **Writeback** of MRC/MRRC results, including the `MRC APSR_nzcv`
 //!    form (`Rt == 15` transfers bits [31:28] into APSR.NZCV; a stubbed
 //!    coprocessor has no value to transfer and leaves APSR unchanged).
 //!
 //! Implemented coprocessors: CP0 = GPIOC ([`super::gpioc`], Step 1), which
-//! maps onto the SIO GPIO registers through the bus. A coprocessor that
+//! maps onto the SIO GPIO registers through the bus, and CP7 = RCP
+//! ([`super::rcp`], Step 2), whose system-owned state reaches the handler
+//! through the [`CoprocPorts`] side-band context. A coprocessor that
 //! rejects an encoding ([`CoprocFault::Undefined`]) surfaces
 //! [`CpuError::UndefinedInstruction`] carrying the first halfword — real
-//! silicon takes an UNDEFINSTR UsageFault, not modelled yet (halt). Every
-//! other accepted access (CP4/CP5 DCP, CP7 RCP) is still served by the
-//! silent stub (writes ignored, reads return 0 into general registers,
-//! `MRC APSR_nzcv` leaves APSR unchanged), i.e. the pre-Step-0 behaviour,
-//! behind the CPACR gate.
+//! silicon takes an UNDEFINSTR UsageFault, not modelled yet (halt). An RCP
+//! fault ([`CoprocFault::Rcp`]) surfaces [`CpuError::RcpFault`] (halt).
+//! CP4/CP5 (DCP) — and CP7 when no RCP is attached (bare CPU harness) —
+//! are still served by the silent stub (writes ignored, reads return 0
+//! into general registers, `MRC APSR_nzcv` leaves APSR unchanged), i.e.
+//! the pre-Step-0 behaviour, behind the CPACR gate.
 //!
 //! Out of scope (KNOWN LIMITATIONS): Secure/Non-secure CPACR banking and
 //! NSACR (the emulator runs everything as Secure), NOCP / UNDEFINSTR
@@ -44,6 +50,7 @@ use essiun_core::bus::{BusAccessor, BusError};
 use super::decode::DecodedInsn;
 use super::execute::CpuError;
 use super::gpioc;
+use super::rcp::{self, RcpFaultKind, RcpPort};
 use super::state::{CpuState, ExecMode};
 
 /// CPACR MMIO address (SCB, ARMv8-M). Read through the bus so the executor
@@ -141,6 +148,18 @@ pub enum CoprocFault {
     Undefined,
     /// A bus access made on the coprocessor's behalf failed.
     Bus(BusError),
+    /// The redundancy coprocessor (CP7) raised an RCP fault.
+    Rcp(RcpFaultKind),
+}
+
+/// Coprocessor side-band context: per-system coprocessor state that is not
+/// reachable through the bus and not owned by the executing core's
+/// `CpuState`. Today only the RCP (whose core 0 port writes both cores'
+/// salts, see [`super::rcp`]). `Default` = nothing attached (bare CPU
+/// harness).
+#[derive(Default)]
+pub struct CoprocPorts<'a> {
+    pub rcp: Option<RcpPort<'a>>,
 }
 
 impl From<gpioc::GpiocFault> for CoprocFault {
@@ -156,17 +175,25 @@ impl From<gpioc::GpiocFault> for CoprocFault {
 ///
 /// * CP0 — GPIOC, a fast path onto the SIO GPIO registers through `bus`
 ///   (joins the system GPIO resolve via `SioWriteEffect::GpioDirty`).
-/// * everything else — silent stub. Extension points (later R-4 steps):
-///   CP4/CP5 (DCP) and CP7 (RCP) will keep per-core state in `state`.
+/// * CP7 — RCP ([`super::rcp`]) through `ports.rcp`. Without an attached
+///   RCP (bare CPU harness, no `Rp2350System`) CP7 keeps the Step 0 silent
+///   stub, since there is no RCP state to act on.
+/// * everything else — silent stub. Extension point (later R-4 step):
+///   CP4/CP5 (DCP) will keep per-core state in `state`.
 pub fn dispatch<Ctx, B: BusAccessor<Ctx>>(
     coproc: u8,
     _state: &mut CpuState,
     bus: &mut B,
     ctx: &Ctx,
+    ports: &mut CoprocPorts<'_>,
     request: CoprocRequest,
 ) -> Result<CoprocResponse, CoprocFault> {
     match coproc {
         0 => Ok(gpioc::execute(bus, ctx, &request)?),
+        7 => match ports.rcp.as_mut() {
+            Some(port) => rcp::execute(port, &request).map_err(CoprocFault::Rcp),
+            None => Ok(CoprocResponse::Stub),
+        },
         _ => Ok(CoprocResponse::Stub),
     }
 }
@@ -188,6 +215,7 @@ pub fn execute<Ctx, B: BusAccessor<Ctx>>(
     state: &mut CpuState,
     bus: &mut B,
     ctx: &Ctx,
+    ports: &mut CoprocPorts<'_>,
     insn: &DecodedInsn,
 ) -> Result<bool, CpuError> {
     let (coproc, request) = build_request(state, insn);
@@ -197,7 +225,7 @@ pub fn execute<Ctx, B: BusAccessor<Ctx>>(
         return Err(CpuError::NoCoprocessor);
     }
 
-    let response = match dispatch(coproc, state, bus, ctx, request) {
+    let response = match dispatch(coproc, state, bus, ctx, ports, request) {
         Ok(response) => response,
         Err(CoprocFault::Undefined) => {
             return Err(CpuError::UndefinedInstruction {
@@ -205,6 +233,7 @@ pub fn execute<Ctx, B: BusAccessor<Ctx>>(
             });
         }
         Err(CoprocFault::Bus(e)) => return Err(CpuError::BusError(e)),
+        Err(CoprocFault::Rcp(kind)) => return Err(CpuError::RcpFault { kind }),
     };
     write_back(state, insn, response);
     Ok(true)
@@ -595,7 +624,8 @@ mod tests {
     #[test]
     fn mcrr_and_cdp_touch_no_core_register() {
         // (CP0 is GPIOC since Step 1 and needs SIO on the bus — see
-        // cpu::gpioc tests; CP5 is still the silent stub.)
+        // cpu::gpioc tests; CP5 is still the silent stub, and CP7 is the
+        // stub here only because `execute_one` attaches no RCP.)
         for (hw1, hw2) in [MCRR_P5_R1_R2, CDP_P7] {
             let (mut state, mut bus) = setup(hw1, hw2, CPACR_ALL_FULL);
             for r in 0..13 {
@@ -781,5 +811,73 @@ mod tests {
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert_eq!(state.r[3], 0x55);
         assert_eq!(state.pc, BUS_BASE + 4);
+    }
+
+    // ----- CP7 routing (Step 2) ----------------------------------------
+
+    use crate::cpu::execute::execute_one_with_coproc;
+    use crate::cpu::rcp::{Rcp, RcpFaultKind, RcpPort};
+
+    // mrc p7, #1, r3, c0, c0, #0 (rcp_canary_status) — arm-none-eabi-as.
+    const MRC_P7_STATUS_R3: (u16, u16) = (0xEE30, 0x3710);
+
+    fn run_with_rcp(
+        state: &mut CpuState,
+        bus: &mut CpacrBus,
+        rcp: &mut Rcp,
+        core_id: usize,
+    ) -> Result<(), CpuError> {
+        let mut ports = CoprocPorts {
+            rcp: Some(RcpPort { rcp, core_id }),
+        };
+        execute_one_with_coproc(state, bus, &(), &mut ports)
+    }
+
+    #[test]
+    fn cp7_without_attached_rcp_is_the_silent_stub() {
+        let (mut state, mut bus) = setup(MRC_P7_STATUS_R3.0, MRC_P7_STATUS_R3.1, CPACR_ALL_FULL);
+        state.r[3] = 0xDEAD_BEEF;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[3], 0);
+    }
+
+    #[test]
+    fn cp7_with_attached_rcp_reaches_the_rcp() {
+        let (mut state, mut bus) = setup(MRC_P7_STATUS_R3.0, MRC_P7_STATUS_R3.1, CPACR_ALL_FULL);
+        let mut rcp = Rcp::default();
+        run_with_rcp(&mut state, &mut bus, &mut rcp, 0).unwrap();
+        assert_eq!(state.r[3], crate::cpu::rcp::RCP_FALSE);
+        assert_eq!(state.pc, BUS_BASE + 4);
+    }
+
+    #[test]
+    fn rcp_fault_does_not_retire_or_write_back() {
+        // mrc p7, #2, r9, c3, c4, #6: not a listed RCP encoding.
+        let (mut state, mut bus) = setup(MRC_P7_R9.0, MRC_P7_R9.1, CPACR_ALL_FULL);
+        state.r[9] = 0x1234_5678;
+        let mut rcp = Rcp::default();
+        assert_eq!(
+            run_with_rcp(&mut state, &mut bus, &mut rcp, 0).unwrap_err(),
+            CpuError::RcpFault {
+                kind: RcpFaultKind::InvalidInstruction
+            }
+        );
+        assert_eq!(state.pc, BUS_BASE);
+        assert_eq!(state.r[9], 0x1234_5678);
+    }
+
+    #[test]
+    fn cpacr_gate_precedes_the_rcp() {
+        // CP7 denied -> NOCP even though the salt is invalid (which would
+        // otherwise fault) and even for an invalid encoding.
+        for (hw1, hw2) in [MRC_P7_STATUS_R3, MRC_P7_R9, CDP_P7] {
+            let (mut state, mut bus) = setup(hw1, hw2, CPACR_ALL_FULL & !(0b11 << 14));
+            let mut rcp = Rcp::default();
+            assert_eq!(
+                run_with_rcp(&mut state, &mut bus, &mut rcp, 0).unwrap_err(),
+                CpuError::NoCoprocessor
+            );
+            assert_eq!(rcp, Rcp::default());
+        }
     }
 }

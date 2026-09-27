@@ -1,6 +1,6 @@
 use essiun_core::bus::BusAccessor;
 
-use super::coproc;
+use super::coproc::{self, CoprocPorts};
 use super::decode::{self, DataProcOp, DecodedInsn, LoadStoreOp, ShiftType, thumb_expand_imm_c};
 use super::state::{Apsr, CpuState, ExecMode};
 
@@ -28,6 +28,13 @@ pub enum CpuError {
     /// emulator has no UsageFault path yet, so this halts the core
     /// (provisional behaviour, FPU PoC step F1 / R-4 coproc Step 0).
     NoCoprocessor,
+    /// The redundancy coprocessor (CP7) raised an RCP fault (see
+    /// `cpu::rcp`). Silicon asserts NMI on both cores and stalls the
+    /// coprocessor port; the emulator halts the whole system (MVP). The
+    /// faulting instruction does not retire.
+    RcpFault {
+        kind: crate::cpu::rcp::RcpFaultKind,
+    },
 }
 
 impl From<essiun_core::bus::BusError> for CpuError {
@@ -355,6 +362,18 @@ pub fn execute_one<Ctx, B: BusAccessor<Ctx>>(
     bus: &mut B,
     ctx: &Ctx,
 ) -> Result<(), CpuError> {
+    execute_one_with_coproc(state, bus, ctx, &mut CoprocPorts::default())
+}
+
+/// [`execute_one`] with the coprocessor side-band context attached (the
+/// RCP, which is system-owned state — see `cpu::rcp`). `Rp2350System`
+/// uses this; bare CPU harnesses use [`execute_one`] (no RCP attached).
+pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>>(
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    ports: &mut CoprocPorts<'_>,
+) -> Result<(), CpuError> {
     // Fetch first halfword
     let hw1 = bus.read16(ctx, state.pc).map_err(CpuError::BusError)?;
 
@@ -386,7 +405,7 @@ pub fn execute_one<Ctx, B: BusAccessor<Ctx>>(
     };
 
     if should_execute {
-        let pc_advanced = execute_insn(state, bus, ctx, &insn)?;
+        let pc_advanced = execute_insn(state, bus, ctx, ports, &insn)?;
         if pc_advanced {
             state.pc = state.pc.wrapping_add(insn.width());
         }
@@ -412,6 +431,7 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
     state: &mut CpuState,
     bus: &mut B,
     ctx: &Ctx,
+    ports: &mut CoprocPorts<'_>,
     insn: &DecodedInsn,
 ) -> Result<bool, CpuError> {
     // CPACR enforcement (FPU PoC step F1): a VFP instruction may only run
@@ -1625,7 +1645,7 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         | DecodedInsn::Mrc { .. }
         | DecodedInsn::Mcrr { .. }
         | DecodedInsn::Mrrc { .. }
-        | DecodedInsn::Cdp { .. } => coproc::execute(state, bus, ctx, insn),
+        | DecodedInsn::Cdp { .. } => coproc::execute(state, bus, ctx, ports, insn),
 
         // Unimplemented T = 1 FP data-processing op: CPACR already checked
         // above (is_vfp_insn); no architectural effect is modelled yet.
