@@ -236,6 +236,12 @@ const CPACR_IMPLEMENTED_MASK: u32 = 0x00F0_CF03;
 
 // ICSR bit fields (ARMv8-M ARM B3.2.4)
 const ICSR_PENDNMI_SET: u32 = 1 << 31;
+// PENDNMICLR is architectural in ARMv8-M (unlike ARMv7-M, where bit 30 is
+// reserved) and is listed in the RP2350 datasheet (M33: ICSR, Table 201,
+// bit 30 "Allows the NMI exception pend state to be cleared"). Clearing an
+// RCP-fault NMI pend this way is a documented approximation (DESIGN.md
+// §14.3 R-4, F3): the RCP NMI is modelled as a one-shot pend per core, not
+// as a level held until warm reset.
 const ICSR_PENDNMI_CLR: u32 = 1 << 30;
 const ICSR_PENDSV_SET: u32 = 1 << 28;
 const ICSR_PENDSV_CLR: u32 = 1 << 27;
