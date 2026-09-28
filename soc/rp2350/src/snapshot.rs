@@ -150,10 +150,8 @@ pub enum CoreSnapshot {
         dcp: [crate::cpu::dcp::DcpState; 2],
         /// Local exclusive monitor (`Some` = Exclusive Access state with
         /// the tagged address + size). Architectural hidden state: two
-        /// systems differing only here diverge on the next STREX.
-        /// (`CpuState::exclusive_committed` is not captured: it is a
-        /// within-step hand-off that the system layer always drains before
-        /// a snapshot can be taken.)
+        /// systems differing only here diverge on the next STREX. The
+        /// global monitor lives in [`Snapshot::global_monitor`].
         local_monitor: Option<crate::cpu::state::ExclusiveTag>,
     },
     /// RISC-V Hazard3 core slot (placeholder until R-1.5).
@@ -369,6 +367,11 @@ pub struct Snapshot {
     pub rcp: [RcpSnapshot; 2],
     /// HSTX state. See [`HstxSnapshot`] for scope.
     pub hstx: HstxSnapshot,
+    /// Global exclusive monitor reservations (hidden state: two systems
+    /// differing only here diverge on the next STREX).
+    pub global_monitor: crate::exclusive::GlobalMonitor,
+    /// SIO SPINLOCK_ST (bit n = spinlock n claimed).
+    pub spinlocks: u32,
 }
 
 impl Snapshot {
@@ -520,6 +523,8 @@ impl SnapshotRecorder {
             pio: PioSnapshot::capture(sys),
             rcp: sys.rcp.cores.each_ref().map(RcpSnapshot::capture),
             hstx: HstxSnapshot::capture(&sys.hstx),
+            global_monitor: sys.global_monitor.clone(),
+            spinlocks: sys.sio.spinlock_state(),
         });
     }
 
@@ -863,6 +868,27 @@ mod tests {
             }
             CoreSnapshot::RiscV => panic!("expected ARM core"),
         }
+    }
+
+    #[test]
+    fn capture_records_global_monitor_and_spinlocks() {
+        let mut sys = Rp2350System::new();
+        let mut snaps = SnapshotRecorder::new();
+        snaps.capture(&sys, "idle");
+        sys.global_monitor.exclusive_read(1, 0x2000_0104, 2);
+        sys.sio.read(0, crate::sio::SPINLOCK0 + 4 * 30);
+        snaps.capture(&sys, "held");
+        let (idle, held) = (&snaps.all()[0], &snaps.all()[1]);
+        assert_eq!(idle.global_monitor.reservation(1), None);
+        assert_eq!(idle.spinlocks, 0);
+        assert_eq!(
+            held.global_monitor.reservation(1),
+            Some(crate::exclusive::Reservation {
+                granule: 0x2000_0100,
+                size: 2
+            })
+        );
+        assert_eq!(held.spinlocks, 1 << 30);
     }
 
     #[test]

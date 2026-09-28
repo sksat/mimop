@@ -45,6 +45,44 @@ pub trait BusAccessor<Ctx> {
     ) -> Result<(), BusError> {
         Ok(())
     }
+
+    /// Exclusive read (AHB5 `HEXCL` read: LDREX / LDAEX family). Returns
+    /// the loaded value zero-extended to 32 bits. A bus fabric with a
+    /// global exclusive monitor overrides it to also record the issuing
+    /// manager's reservation. The default is a plain read (no global
+    /// monitor: exclusivity is decided by the CPU's local monitor alone).
+    fn read_exclusive(
+        &mut self,
+        ctx: &Ctx,
+        address: u32,
+        width: AccessWidth,
+    ) -> Result<u32, BusError> {
+        Ok(match width {
+            AccessWidth::Byte => self.read8(ctx, address)? as u32,
+            AccessWidth::HalfWord => self.read16(ctx, address)? as u32,
+            AccessWidth::Word => self.read32(ctx, address)?,
+        })
+    }
+
+    /// Exclusive write (AHB5 `HEXCL` write: STREX / STLEX family), issued
+    /// only after the CPU's local monitor passed. Returns `Ok(true)` when
+    /// the fabric reports exclusive success (`HEXOKAY`), `Ok(false)` when
+    /// it reports failure — whether or not the data was committed is up to
+    /// the fabric. The default always writes and succeeds.
+    fn write_exclusive(
+        &mut self,
+        ctx: &Ctx,
+        address: u32,
+        width: AccessWidth,
+        value: u32,
+    ) -> Result<bool, BusError> {
+        match width {
+            AccessWidth::Byte => self.write8(ctx, address, value as u8)?,
+            AccessWidth::HalfWord => self.write16(ctx, address, value as u16)?,
+            AccessWidth::Word => self.write32(ctx, address, value)?,
+        }
+        Ok(true)
+    }
 }
 
 /// Byte size of an access width.

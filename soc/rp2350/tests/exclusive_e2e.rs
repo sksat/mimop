@@ -1,0 +1,309 @@
+//! RP2350 Global Exclusive Monitor (datasheet §2.1.6) and SIO hardware
+//! spinlocks (§3.1.4, RP2350-E2) on the full `Rp2350System`, driven by
+//! hand-assembled Thumb code on both cores in lockstep (`step_one` runs
+//! core 0 then core 1 each tick), so every interleaving below is exact.
+//!
+//! The monitor and spinlock rules themselves are unit-tested in
+//! `src/exclusive.rs` / `src/sio.rs`; these tests pin the wiring: which
+//! writes the fabric snoops, what an out-of-SRAM exclusive does, and how
+//! the SIO spinlock window decodes for CPU loads and stores.
+
+use essiun_core::rtt_poller::RttMemory;
+use essiun_rp2350::exclusive::Reservation;
+use essiun_rp2350::system::{CpuCore, Rp2350System};
+
+const CODE0: u32 = 0x2000_0000;
+const CODE1: u32 = 0x2000_0100;
+/// Reserved word; its granule is `X..X + 16`.
+const X: u32 = 0x2000_2000;
+const SIO: u32 = 0xD000_0000;
+const SPINLOCK0: u32 = SIO + 0x100;
+
+const LDREX_R1_R0: [u16; 2] = [0xE850, 0x1F00];
+const STREX_R2_R1_R0: [u16; 2] = [0xE840, 0x1200];
+const CLREX: [u16; 2] = [0xF3BF, 0x8F2F];
+const NOP: u16 = 0xBF00;
+const B_DOT: u16 = 0xE7FE;
+const STR_R3_R4: u16 = 0x6023;
+const LDR_R1_R0: u16 = 0x6801;
+const STR_R3_R0: u16 = 0x6003;
+
+fn cat(parts: &[&[u16]]) -> Vec<u16> {
+    parts.iter().flat_map(|p| p.iter().copied()).collect()
+}
+
+fn load(sys: &mut Rp2350System, addr: u32, hws: &[u16]) {
+    let bytes: Vec<u8> = hws.iter().flat_map(|h| h.to_le_bytes()).collect();
+    sys.bus.sram_mut().load(addr, &bytes);
+}
+
+fn arm(sys: &mut Rp2350System, core: u32) -> &mut essiun_rp2350::cpu::CpuState {
+    let slot = if core == 0 {
+        &mut sys.core0
+    } else {
+        &mut sys.core1
+    };
+    let CpuCore::Arm(s) = slot else {
+        unreachable!()
+    };
+    s
+}
+
+/// Core 0 runs `c0` from CODE0; core 1 (when `c1` is given) runs it from
+/// CODE1 starting on the same tick. `regs` seeds r0..r7 on both cores.
+fn two_cores(c0: &[u16], c1: Option<&[u16]>, regs: [u32; 8]) -> Rp2350System {
+    let mut sys = Rp2350System::new();
+    load(&mut sys, CODE0, c0);
+    if let Some(c1) = c1 {
+        load(&mut sys, CODE1, c1);
+        sys.launch_core1(CODE1 | 1, 0x2007_0000, CODE0);
+    }
+    for core in 0..2 {
+        let s = arm(&mut sys, core);
+        s.reg.r[..8].copy_from_slice(&regs);
+        s.reg.sp_main = 0x2007_8000 - core * 0x1000;
+    }
+    arm(&mut sys, 0).reg.pc = CODE0;
+    sys
+}
+
+fn run(sys: &mut Rp2350System, ticks: usize) {
+    for _ in 0..ticks {
+        assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+    }
+}
+
+fn mem(sys: &mut Rp2350System, addr: u32) -> u32 {
+    sys.bus.sram_mut().read32(addr).unwrap()
+}
+
+/// core0: LDREX ; NOP ; NOP ; STREX ; B .   core1: NOP ; <store> ; B .
+/// The core1 store lands strictly between core0's LDREX and STREX.
+fn race_plain_store(core1_store: u16, r4: u32) -> Rp2350System {
+    let c0 = cat(&[&LDREX_R1_R0, &[NOP, NOP], &STREX_R2_R1_R0, &[B_DOT]]);
+    let c1 = [NOP, core1_store, B_DOT];
+    // r0 = X, r3 = value core1 stores, r4 = core1 store address.
+    let mut sys = two_cores(&c0, Some(&c1), [X, 0, 0xFF, 0xAA, r4, 0, 0, 0]);
+    sys.bus.sram_mut().load(X, &0x11u32.to_le_bytes());
+    run(&mut sys, 6);
+    sys
+}
+
+#[test]
+fn other_core_plain_store_to_the_reserved_word_fails_the_strex() {
+    let mut sys = race_plain_store(STR_R3_R4, X);
+    assert_eq!(arm(&mut sys, 0).reg.r[2], 1, "STREX must fail");
+    assert_eq!(mem(&mut sys, X), 0xAA, "core1's store is not overwritten");
+}
+
+#[test]
+fn other_core_plain_store_elsewhere_in_the_granule_fails_the_strex() {
+    let mut sys = race_plain_store(STR_R3_R4, X + 8);
+    assert_eq!(arm(&mut sys, 0).reg.r[2], 1);
+    assert_eq!(mem(&mut sys, X), 0x11, "shot-down STREX writes nothing");
+    assert_eq!(mem(&mut sys, X + 8), 0xAA);
+    // A byte store to the granule's last byte (STRB R3, [R4, #15]).
+    let mut sys = race_plain_store(0x73E3, X);
+    assert_eq!(arm(&mut sys, 0).reg.r[2], 1);
+}
+
+#[test]
+fn other_core_store_to_the_next_granule_does_not_disturb_the_strex() {
+    let mut sys = race_plain_store(STR_R3_R4, X + 16);
+    assert_eq!(arm(&mut sys, 0).reg.r[2], 0, "STREX succeeds");
+    assert_eq!(mem(&mut sys, X), 0x11);
+    assert_eq!(mem(&mut sys, X + 16), 0xAA);
+}
+
+#[test]
+fn own_plain_store_to_the_granule_keeps_the_reservation() {
+    // LDREX r1,[r0] ; STR r3,[r4] ; STREX r2,r1,[r0]
+    let c0 = cat(&[&LDREX_R1_R0, &[STR_R3_R4], &STREX_R2_R1_R0, &[B_DOT]]);
+    let mut sys = two_cores(&c0, None, [X, 0, 0xFF, 0xAA, X + 4, 0, 0, 0]);
+    run(&mut sys, 3);
+    assert_eq!(arm(&mut sys, 0).reg.r[2], 0);
+}
+
+#[test]
+fn clrex_clears_the_local_monitor_but_not_the_global_reservation() {
+    let c0 = cat(&[&LDREX_R1_R0, &CLREX, &STREX_R2_R1_R0, &[B_DOT]]);
+    let mut sys = two_cores(&c0, None, [X + 4, 0, 0xFF, 0, 0, 0, 0, 0]);
+    run(&mut sys, 2);
+    assert_eq!(arm(&mut sys, 0).local_monitor, None);
+    assert_eq!(
+        sys.global_monitor.reservation(0),
+        Some(Reservation {
+            granule: X,
+            size: 4
+        })
+    );
+    run(&mut sys, 1);
+    assert_eq!(arm(&mut sys, 0).reg.r[2], 1, "local monitor fails it");
+    assert_eq!(
+        sys.global_monitor.reservation(0),
+        Some(Reservation {
+            granule: X,
+            size: 4
+        }),
+        "a locally failing STREX never reaches the bus"
+    );
+}
+
+#[test]
+fn strex_after_ldrex_on_the_other_core_is_not_a_reservation() {
+    // Only the PE that made the reservation can use it.
+    let c0 = cat(&[&LDREX_R1_R0, &[B_DOT]]);
+    let c1 = cat(&[&[NOP], &LDREX_R1_R0, &STREX_R2_R1_R0, &[B_DOT]]);
+    let mut sys = two_cores(&c0, Some(&c1), [X, 0, 0xFF, 0, 0, 0, 0, 0]);
+    run(&mut sys, 4);
+    assert_eq!(arm(&mut sys, 1).reg.r[2], 0, "core1's own pair succeeds");
+    assert_eq!(
+        sys.global_monitor.reservation(0),
+        None,
+        "core1's successful exclusive write cleared core0's reservation"
+    );
+}
+
+/// §2.1.6.2: outside main SRAM every exclusive reports failure and the
+/// exclusive write is *not* suppressed.
+#[test]
+fn exclusives_outside_main_sram_fail_but_still_write() {
+    // LDREX r6,[r7] (SRAM) ; LDREX r5,[r0] (SIO GPIO_OUT) ; STREX r2,r1,[r0]
+    let c0 = cat(&[
+        &[0xE857, 0x6F00],
+        &[0xE850, 0x5F00],
+        &STREX_R2_R1_R0,
+        &[B_DOT],
+    ]);
+    let mut sys = two_cores(&c0, None, [SIO + 0x010, 0x55, 0xFF, 0, 0, 0, 0, X]);
+    run(&mut sys, 1);
+    assert!(sys.global_monitor.reservation(0).is_some());
+    run(&mut sys, 1);
+    assert_eq!(
+        sys.global_monitor.reservation(0),
+        None,
+        "exclusive read off SRAM opens the reservation"
+    );
+    run(&mut sys, 1);
+    assert_eq!(arm(&mut sys, 0).reg.r[2], 1, "STREX reports failure");
+    assert_eq!(sys.sio.gpio.out(), 0x55, "but the write went through");
+}
+
+#[test]
+fn debugger_write_to_the_granule_clears_the_reservation() {
+    let c0 = cat(&[&LDREX_R1_R0, &STREX_R2_R1_R0, &[B_DOT]]);
+    let mut sys = two_cores(&c0, None, [X, 0, 0xFF, 0, 0, 0, 0, 0]);
+    run(&mut sys, 1);
+    assert_eq!(sys.write_memory(X + 12, &[0x5A]), 1);
+    assert_eq!(sys.global_monitor.reservation(0), None);
+    run(&mut sys, 1);
+    assert_eq!(arm(&mut sys, 0).reg.r[2], 1);
+}
+
+// --- SIO hardware spinlocks through the CPU bus ---------------------------
+
+#[test]
+fn simultaneous_spinlock_claim_is_won_by_core0() {
+    // Both: LDR r1,[r0] (claim SPINLOCK31) on the same tick.
+    // core0 then releases (STR r3,[r0]); core1 retries one tick later.
+    let c0 = [LDR_R1_R0, STR_R3_R0, B_DOT];
+    let c1 = [LDR_R1_R0, NOP, LDR_R1_R0, B_DOT];
+    let lock31 = SPINLOCK0 + 4 * 31;
+    let mut sys = two_cores(&c0, Some(&c1), [lock31, 0xFF, 0, 0, 0, 0, 0, 0]);
+    run(&mut sys, 1);
+    assert_eq!(arm(&mut sys, 0).reg.r[1], 1 << 31, "core0 wins the tie");
+    assert_eq!(arm(&mut sys, 1).reg.r[1], 0, "core1 sees it locked");
+    assert_eq!(sys.sio.spinlock_state(), 1 << 31);
+    run(&mut sys, 1);
+    assert_eq!(sys.sio.spinlock_state(), 0, "core0 released it");
+    run(&mut sys, 1);
+    assert_eq!(arm(&mut sys, 1).reg.r[1], 1 << 31, "core1 claims it now");
+    assert_eq!(sys.sio.spinlock_state(), 1 << 31);
+}
+
+#[test]
+fn e2_store_to_high_sio_register_releases_an_aliased_spinlock() {
+    // LDR r1,[r0] (claim SPINLOCK0) ; STR r3,[r5] (DOORBELL_OUT_SET)
+    let c0 = [LDR_R1_R0, 0x602B, B_DOT];
+    let mut sys = two_cores(&c0, None, [SPINLOCK0, 0, 0, 0, 0, SIO + 0x180, 0, 0]);
+    run(&mut sys, 1);
+    assert_eq!(sys.sio.spinlock_state(), 1);
+    run(&mut sys, 1);
+    assert_eq!(sys.sio.spinlock_state(), 0, "RP2350-E2 spurious release");
+}
+
+// --- Dual-core firmware: pico-sdk spin locks + atomics --------------------
+
+fn symbols(elf: &[u8]) -> std::collections::HashMap<String, u32> {
+    use object::{Object, ObjectSymbol};
+    let file = object::File::parse(elf).expect("parse ELF");
+    file.symbols()
+        .filter_map(|s| Some((s.name().ok()?.to_string(), s.address() as u32)))
+        .collect()
+}
+
+/// `tests/firmware/spinlock_mc.s`: both cores run 200 iterations of each
+/// phase (see the firmware header). Mutual exclusion must hold exactly for
+/// the pico-sdk software lock (ldaexb/strexb + stlb release, the RP2350
+/// default), the SIO hardware lock (PICO_USE_SW_SPIN_LOCKS=0) and a
+/// ldrex/strex fetch-add, while the unlocked control loses updates.
+#[test]
+fn pico_sdk_spin_locks_are_mutually_exclusive_across_cores() {
+    const ITERS: u32 = 200;
+    let Some(elf) =
+        essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "spinlock_mc")
+    else {
+        eprintln!("skipping: arm-none-eabi toolchain not available");
+        return;
+    };
+    let sym = symbols(&elf);
+    let addr = |name: &str| *sym.get(name).unwrap_or_else(|| panic!("symbol {name}"));
+    let mut sys = Rp2350System::new();
+    sys.load_elf(&elf).expect("ELF load");
+    let done = addr("spin_done") & !1;
+    let mut steps = 0u32;
+    while arm(&mut sys, 0).reg.pc != done {
+        assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        steps += 1;
+        if steps >= 2_000_000 {
+            let (pc0, pc1) = (arm(&mut sys, 0).reg.pc, arm(&mut sys, 1).reg.pc);
+            panic!(
+                "firmware did not finish: pc0={pc0:#x} pc1={pc1:#x} core1 running={}",
+                sys.core1_is_running()
+            );
+        }
+    }
+    assert!(sys.core1_is_running());
+    let pair = |sys: &mut Rp2350System, name: &str| {
+        let a = addr(name);
+        [mem(sys, a), mem(sys, a + 4)]
+    };
+
+    assert_eq!(mem(&mut sys, addr("sw_counter")), 2 * ITERS, "SW spin lock");
+    assert_eq!(mem(&mut sys, addr("hw_counter")), 2 * ITERS, "HW spin lock");
+    assert_eq!(mem(&mut sys, addr("atomic_counter")), 2 * ITERS, "atomics");
+    assert_eq!(
+        sys.bus.sram_mut().read8(addr("sw_lock")).unwrap(),
+        0,
+        "SW lock released"
+    );
+    assert_eq!(sys.sio.spinlock_state(), 0, "HW lock released");
+
+    // The phases really raced: the locks were seen held by the other core,
+    // STREXes failed, and without a lock updates are lost.
+    let contended_sw = pair(&mut sys, "contended_sw");
+    let contended_hw = pair(&mut sys, "contended_hw");
+    let strex_fail = pair(&mut sys, "strex_fail");
+    eprintln!(
+        "contended_sw={contended_sw:?} contended_hw={contended_hw:?} \
+         strex_fail={strex_fail:?} steps={steps}"
+    );
+    assert!(contended_sw.iter().sum::<u32>() > 0, "SW lock contention");
+    assert!(contended_hw.iter().sum::<u32>() > 0, "HW lock contention");
+    assert!(strex_fail.iter().sum::<u32>() > 0, "STREX failures");
+    let plain = mem(&mut sys, addr("plain_counter"));
+    assert!(
+        plain < 2 * ITERS,
+        "unlocked control must lose updates (got {plain})"
+    );
+}

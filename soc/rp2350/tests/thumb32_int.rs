@@ -71,13 +71,6 @@ fn ldrex_then_strex_succeeds_once() {
     assert_eq!(s.r[2], 0, "STREX reports success");
     assert_eq!(word(&mut bus, DATA), 42);
     assert_eq!(s.local_monitor, None, "STREX returns the monitor to Open");
-    assert_eq!(
-        s.exclusive_committed,
-        Some(ExclusiveTag {
-            addr: DATA,
-            size: 4
-        })
-    );
 
     s.r[1] = 99;
     step(&mut s, &mut bus); // second STREX: fail
@@ -455,8 +448,8 @@ fn legal_boundary_encodings_decode() {
 
 /// Both cores run the same LDREX/ADDS/STREX retry loop in lockstep on one
 /// counter, so every iteration is a genuine race (both LDREX the same
-/// value). The system's minimal global monitor — a successful STREX clears
-/// the other core's overlapping reservation — must make exactly one of
+/// value). The global exclusive monitor — the winning STREX's write clears
+/// the other core's reservation on that granule — must make exactly one of
 /// them retry: no increment may be lost.
 #[test]
 fn dual_core_ldrex_strex_increment_loses_no_updates() {

@@ -29,10 +29,33 @@
 //! | 0x058  | FIFO_RD    | read: pop from *own* RX FIFO. Returns 0 and     |
 //! |        |            | sets ROE on empty.                               |
 //!
-//! Spinlocks (SPINLOCK0-31), doorbells, TMDS, integer divider, and the
-//! interpolators (interp0/1) are not yet implemented — see knownLimitations
-//! in the multicore MVP work. The Cortex-M33 has hardware divide, so
-//! RP2040's SIO divider has no RP2350 counterpart at all.
+//! Hardware spinlocks (datasheet §3.1.4, registers §3.1.11):
+//!
+//! | offset        | register    | semantics                                  |
+//! |---------------|-------------|--------------------------------------------|
+//! | 0x05C         | SPINLOCK_ST | RO bitmap of all 32 locks (1 = locked)     |
+//! | 0x100..=0x17C | SPINLOCKn   | read: claim — returns `1 << n` if this read|
+//! |               |             | claimed the lock, 0 if already locked.     |
+//! |               |             | write (any value): release.                |
+//!
+//! Both cores share one lock set; the same-cycle tie ("core 0 wins") falls
+//! out of the fixed core 0 → core 1 step order. RP2350 banks the locks per
+//! security domain (Secure / Non-secure SIO); the emulator has no
+//! TrustZone model and runs everything Secure, so only the Secure bank at
+//! `SIO_BASE` exists (the Non-secure SIO alias is not decoded).
+//! [`Sio::debug_read`] reports what a claim *would* return without
+//! claiming.
+//!
+//! RP2350-E2 (all silicon revisions) is modelled: the SIO decoder detects
+//! spinlock writes on address bit 8, so a write to any offset in
+//! 0x180..=0x1FC (doorbells, PERI_NONSEC, RISC-V soft IRQ / MTIME, TMDS)
+//! also releases SPINLOCK[(offset - 0x180) / 4]. Reads there are decoded
+//! correctly and never claim. The registers themselves are not
+//! implemented (reads 0, writes only perform the aliased release).
+//!
+//! Doorbells, TMDS, and the interpolators (interp0/1) are not yet
+//! implemented. The Cortex-M33 has hardware divide, so RP2040's SIO
+//! divider has no RP2350 counterpart at all.
 
 use essiun_rp_common::gpio::GpioState;
 
@@ -203,6 +226,30 @@ pub struct Sio {
     pub gpio_hi: GpioState,
     /// Inter-core 4-deep FIFOs (both directions) — see [`InterCoreFifo`].
     pub fifo: InterCoreFifo,
+    /// Hardware spinlock state, bit n = SPINLOCKn claimed (SPINLOCK_ST).
+    spinlocks: u32,
+}
+
+/// SPINLOCK_ST offset.
+pub const SPINLOCK_ST: u32 = 0x05C;
+/// SPINLOCK0 offset; SPINLOCKn is at `SPINLOCK0 + 4 * n`.
+pub const SPINLOCK0: u32 = 0x100;
+/// First offset whose writes alias a spinlock release (RP2350-E2).
+const E2_ALIAS_BASE: u32 = 0x180;
+
+/// Spinlock index addressed by a *read* at `offset` (SPINLOCK0..31 only).
+fn spinlock_read_index(offset: u32) -> Option<u32> {
+    (SPINLOCK0..E2_ALIAS_BASE)
+        .contains(&offset)
+        .then(|| (offset - SPINLOCK0) / 4)
+}
+
+/// Spinlock index released by a *write* at `offset`: SPINLOCK0..31, plus
+/// the RP2350-E2 alias 0x180..=0x1FF (decoded on address bit 8 only).
+fn spinlock_write_index(offset: u32) -> Option<u32> {
+    (SPINLOCK0..0x200)
+        .contains(&offset)
+        .then(|| ((offset - SPINLOCK0) / 4) & 31)
 }
 
 impl Sio {
@@ -210,8 +257,24 @@ impl Sio {
         Self::default()
     }
 
-    /// Read an SIO register. FIFO_RD pops the local RX FIFO (side-effecting);
-    /// every other read in the R-2 subset is pure.
+    /// SPINLOCK_ST: bitmap of claimed spinlocks.
+    pub fn spinlock_state(&self) -> u32 {
+        self.spinlocks
+    }
+
+    /// Claim attempt on SPINLOCKn (the side effect of a read).
+    fn claim_spinlock(&mut self, n: u32) -> u32 {
+        let bit = 1u32 << n;
+        if self.spinlocks & bit != 0 {
+            0
+        } else {
+            self.spinlocks |= bit;
+            bit
+        }
+    }
+
+    /// Read an SIO register. FIFO_RD pops the local RX FIFO and SPINLOCKn
+    /// claims the lock (side-effecting); every other read is pure.
     pub fn read(&mut self, core_id: u32, offset: u32) -> u32 {
         match offset {
             0x000 => core_id,           // CPUID
@@ -223,12 +286,16 @@ impl Sio {
             0x034 => self.gpio_hi.oe(),
             0x050 => self.fifo.read_st(core_id),
             0x058 => self.fifo.read_rd(core_id),
-            _ => 0,
+            SPINLOCK_ST => self.spinlocks,
+            _ => match spinlock_read_index(offset) {
+                Some(n) => self.claim_spinlock(n),
+                None => 0,
+            },
         }
     }
 
-    /// Non-destructive debug read — never pops the FIFO or latches sticky
-    /// flags. Mirrors `peek_rd` for FIFO_RD.
+    /// Non-destructive debug read — never pops the FIFO, latches sticky
+    /// flags or claims a spinlock. Mirrors `peek_rd` for FIFO_RD.
     pub fn debug_read(&self, core_id: u32, offset: u32) -> u32 {
         match offset {
             0x000 => core_id,
@@ -240,7 +307,12 @@ impl Sio {
             0x034 => self.gpio_hi.oe(),
             0x050 => self.fifo.read_st(core_id),
             0x058 => self.fifo.peek_rd(core_id).unwrap_or(0),
-            _ => 0,
+            SPINLOCK_ST => self.spinlocks,
+            // What a claim would return, without claiming.
+            _ => match spinlock_read_index(offset) {
+                Some(n) if self.spinlocks & (1 << n) == 0 => 1 << n,
+                _ => 0,
+            },
         }
     }
 
@@ -278,7 +350,12 @@ impl Sio {
                     SioWriteEffect::None
                 };
             }
-            _ => return SioWriteEffect::None,
+            _ => {
+                if let Some(n) = spinlock_write_index(offset) {
+                    self.spinlocks &= !(1u32 << n);
+                }
+                return SioWriteEffect::None;
+            }
         }
         SioWriteEffect::GpioDirty
     }
@@ -417,5 +494,82 @@ mod tests {
         assert!(!sio.fifo.has_rx(1));
         sio.fifo.push_rx(0, 0xCAFE);
         assert_eq!(sio.read(0, 0x058), 0xCAFE);
+    }
+
+    // ---- Hardware spinlocks ---------------------------------------------
+
+    #[test]
+    fn spinlock_read_claims_and_returns_the_lock_bit() {
+        let mut sio = Sio::new();
+        for n in [0u32, 5, 31] {
+            let off = SPINLOCK0 + 4 * n;
+            assert_eq!(sio.read(0, off), 1 << n, "SPINLOCK{n} first claim");
+            assert_eq!(sio.read(0, off), 0, "SPINLOCK{n} already locked");
+            assert_eq!(sio.read(1, off), 0, "other core also sees it locked");
+        }
+        assert_eq!(sio.read(0, SPINLOCK_ST), (1 << 0) | (1 << 5) | (1 << 31));
+        assert_eq!(sio.spinlock_state(), (1 << 0) | (1 << 5) | (1 << 31));
+    }
+
+    #[test]
+    fn spinlock_write_of_any_value_releases() {
+        let mut sio = Sio::new();
+        sio.read(1, SPINLOCK0 + 4 * 7);
+        assert_eq!(
+            sio.write(0, SPINLOCK0 + 4 * 7, 0xFFFF_FFFF),
+            SioWriteEffect::None
+        );
+        assert_eq!(sio.read(0, SPINLOCK_ST), 0);
+        // Releasing an unlocked lock is harmless; the next claim succeeds.
+        sio.write(1, SPINLOCK0 + 4 * 7, 0);
+        assert_eq!(sio.read(1, SPINLOCK0 + 4 * 7), 1 << 7);
+    }
+
+    #[test]
+    fn spinlock_st_is_read_only_and_reading_it_does_not_claim() {
+        let mut sio = Sio::new();
+        assert_eq!(sio.read(0, SPINLOCK_ST), 0);
+        sio.write(0, SPINLOCK_ST, 0xFFFF_FFFF);
+        assert_eq!(sio.read(0, SPINLOCK_ST), 0);
+        sio.read(0, SPINLOCK0 + 4 * 3);
+        sio.write(0, SPINLOCK_ST, 0);
+        assert_eq!(sio.read(1, SPINLOCK_ST), 1 << 3, "write to ST ignored");
+    }
+
+    #[test]
+    fn spinlock_debug_read_never_claims() {
+        let mut sio = Sio::new();
+        let off = SPINLOCK0 + 4 * 9;
+        assert_eq!(sio.debug_read(0, off), 1 << 9, "would claim");
+        assert_eq!(sio.debug_read(0, off), 1 << 9, "still free");
+        assert_eq!(sio.spinlock_state(), 0);
+        sio.read(0, off);
+        assert_eq!(sio.debug_read(1, off), 0, "locked");
+        assert_eq!(sio.debug_read(1, SPINLOCK_ST), 1 << 9);
+        assert_eq!(sio.spinlock_state(), 1 << 9);
+    }
+
+    /// RP2350-E2: writes at 0x180..=0x1FC release the lock 0x80 below;
+    /// reads there are decoded correctly and never claim.
+    #[test]
+    fn e2_high_register_writes_alias_spinlock_release() {
+        let mut sio = Sio::new();
+        for n in 0..32u32 {
+            sio.read(0, SPINLOCK0 + 4 * n);
+        }
+        assert_eq!(sio.spinlock_state(), u32::MAX);
+        let released = !(1u32 | (1 << 31) | (1 << 17));
+        sio.write(0, 0x180, 1); // DOORBELL_OUT_SET -> SPINLOCK0
+        sio.write(1, 0x1FC, 0); // -> SPINLOCK31
+        sio.write(0, 0x180 + 4 * 17, 0); // -> SPINLOCK17
+        assert_eq!(sio.spinlock_state(), released);
+        // Reads above 0x17C neither claim nor alias.
+        assert_eq!(sio.read(0, 0x180), 0);
+        assert_eq!(sio.read(0, 0x1FC), 0);
+        assert_eq!(sio.spinlock_state(), released);
+        // Offsets past the alias window leave the locks alone.
+        sio.write(0, 0x200, 0);
+        sio.write(0, 0x0FC, 0);
+        assert_eq!(sio.spinlock_state(), released);
     }
 }

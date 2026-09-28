@@ -391,12 +391,6 @@ pub struct CpuState {
     /// and always return the monitor to Open Access; CLREX, exception
     /// entry and exception return clear it too.
     pub local_monitor: Option<ExclusiveTag>,
-    /// Set by a *successful* store-exclusive; consumed by the system layer
-    /// (`Rp2350System`) to clear the other core's local monitor when it
-    /// tags an overlapping address. This is the emulator's minimal
-    /// global-monitor model: plain stores from the other core do **not**
-    /// clear this core's monitor (see DESIGN.md §14.3 R-4).
-    pub exclusive_committed: Option<ExclusiveTag>,
 }
 
 /// Address + size tagged by a load-exclusive.
@@ -404,15 +398,6 @@ pub struct CpuState {
 pub struct ExclusiveTag {
     pub addr: u32,
     pub size: u8,
-}
-
-impl ExclusiveTag {
-    /// True when the two tagged byte ranges intersect.
-    pub fn overlaps(&self, other: &ExclusiveTag) -> bool {
-        let a_end = self.addr as u64 + self.size as u64;
-        let b_end = other.addr as u64 + other.size as u64;
-        (self.addr as u64) < b_end && (other.addr as u64) < a_end
-    }
 }
 
 impl std::ops::Deref for CpuState {

@@ -7,12 +7,13 @@
 //! load-exclusive. A store-exclusive succeeds only on an exact tag match
 //! (the ARM ARM leaves a mismatching address IMPLEMENTATION DEFINED; the
 //! exact match is the strict choice), and always leaves the monitor Open.
-//! CLREX and exception entry/return clear it. A successful store-exclusive
-//! records [`CpuState::exclusive_committed`] so the system layer can clear
-//! the *other* core's monitor for an overlapping tag — enough for
-//! LDREX/STREX (and LDAEX/STREX) lock and atomic sequences to be mutually
-//! exclusive across cores. Plain stores do not clear another core's
-//! monitor (no full global monitor).
+//! CLREX and exception entry/return clear it. The load-exclusive goes to the
+//! bus as an exclusive read ([`BusAccessor::read_exclusive`]); a
+//! store-exclusive whose local check passes goes out as an exclusive write
+//! ([`BusAccessor::write_exclusive`]) and succeeds only if the bus fabric
+//! reports success too. On `Rp2350System` that is the RP2350 Global
+//! Exclusive Monitor (`crate::exclusive`), which snoops every other
+//! master's writes; a local-check failure never reaches the bus.
 
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 
@@ -273,7 +274,8 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
             size, rt, rn, imm, ..
         } => {
             let addr = state.read_reg(rn).wrapping_add(imm as u32);
-            let value = load_sized(bus, ctx, size, addr)?;
+            check_mema_alignment(size, addr)?;
+            let value = bus.read_exclusive(ctx, addr, access_width(size))?;
             state.local_monitor = Some(ExclusiveTag {
                 addr,
                 size: size.bytes() as u8,
@@ -298,15 +300,13 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
             // Alignment is checked before the monitor (an unaligned
             // store-exclusive faults whatever the monitor state).
             check_mema_alignment(size, addr)?;
-            let pass = state.local_monitor == Some(tag);
+            let local_pass = state.local_monitor == Some(tag);
             state.local_monitor = None;
-            if pass {
-                store_sized(bus, ctx, size, addr, state.read_reg(rt))?;
-                state.exclusive_committed = Some(tag);
-                state.write_reg(rd, 0);
-            } else {
-                state.write_reg(rd, 1);
-            }
+            // Only a locally-passing store-exclusive is issued on the bus;
+            // the global monitor then decides (and may shoot it down).
+            let pass = local_pass
+                && bus.write_exclusive(ctx, addr, access_width(size), state.read_reg(rt))?;
+            state.write_reg(rd, if pass { 0 } else { 1 });
             Ok(true)
         }
 
@@ -445,15 +445,18 @@ fn check_mema_alignment(size: AccessSize, addr: u32) -> Result<(), CpuError> {
     if addr.is_multiple_of(size.bytes()) {
         return Ok(());
     }
-    let width = match size {
+    Err(CpuError::BusError(BusError::Alignment {
+        address: addr,
+        width: access_width(size),
+    }))
+}
+
+fn access_width(size: AccessSize) -> AccessWidth {
+    match size {
         AccessSize::Byte => AccessWidth::Byte,
         AccessSize::Half => AccessWidth::HalfWord,
         AccessSize::Word => AccessWidth::Word,
-    };
-    Err(CpuError::BusError(BusError::Alignment {
-        address: addr,
-        width,
-    }))
+    }
 }
 
 /// MemA load (LDREX* / LDA*): alignment-checked before any bus access.

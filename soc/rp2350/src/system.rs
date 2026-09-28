@@ -27,6 +27,7 @@ use essiun_rp_common::write_kind::WriteKind;
 use crate::cpu::coproc::CoprocPorts;
 use crate::cpu::execute::execute_one_with_coproc;
 use crate::cpu::rcp::{Rcp, RcpPort};
+use crate::exclusive::{ExclusiveWrite, GlobalMonitor, Master};
 use crate::hstx::{
     DREQ_HSTX, FUNCSEL_HSTX, HSTX_CTRL_BASE, HSTX_FIFO_BASE, HSTX_FIRST_GPIO, HSTX_PIN_COUNT, Hstx,
 };
@@ -241,6 +242,10 @@ pub struct Rp2350System {
     /// an `RcpPort` through `CoprocPorts` (see `cpu::rcp`). System reset
     /// (= reconstruction) leaves both salts invalid.
     pub rcp: Rcp,
+    /// Global Exclusive Monitor (datasheet §2.1.6): one reservation per
+    /// core, snooping every core / DMA / debugger write to main SRAM. See
+    /// [`crate::exclusive`].
+    pub global_monitor: GlobalMonitor,
     /// GPIO0-31 state after FUNCSEL resolution (what the pads drive).
     pub resolved_gpio: GpioState,
     /// GPIO32-47 state after FUNCSEL resolution (hi bank pads).
@@ -314,6 +319,7 @@ impl Rp2350System {
             wfe_sleeping: [false; 2],
             boot_protocol: Core1BootProtocol::new(),
             rcp: Rcp::default(),
+            global_monitor: GlobalMonitor::new(),
             resolved_gpio: GpioState::new(),
             resolved_gpio_hi: GpioState::new(),
             gpio_dirty: false,
@@ -501,11 +507,9 @@ impl Rp2350System {
         if !self.step_core(0) {
             return false;
         }
-        self.propagate_exclusive_commit(0);
         if self.core1_running && !self.step_core(1) {
             return false;
         }
-        self.propagate_exclusive_commit(1);
 
         self.current_tick = Tick(self.current_tick.0 + 1);
 
@@ -658,30 +662,6 @@ impl Rp2350System {
         true
     }
 
-    /// Minimal global exclusive monitor (R-4 integer ISA): a successful
-    /// store-exclusive on `core_id` clears the *other* core's local
-    /// monitor when it tags an overlapping address, so two cores racing an
-    /// LDREX/STREX (or LDAEX/STLEX) sequence on the same location cannot
-    /// both succeed. Plain stores are not snooped (documented limitation).
-    fn propagate_exclusive_commit(&mut self, core_id: u32) {
-        let (this, other) = if core_id == 0 {
-            (&mut self.core0, &mut self.core1)
-        } else {
-            (&mut self.core1, &mut self.core0)
-        };
-        let CpuCore::Arm(this) = this else {
-            return;
-        };
-        let Some(tag) = this.exclusive_committed.take() else {
-            return;
-        };
-        if let CpuCore::Arm(other) = other
-            && other.local_monitor.is_some_and(|t| t.overlaps(&tag))
-        {
-            other.local_monitor = None;
-        }
-    }
-
     /// Execute one instruction on `core_id`, including the WFE sleep /
     /// event-register consume dance and EXC_RETURN unstacking. Returns
     /// `false` if a CPU error halted the system.
@@ -710,6 +690,7 @@ impl Rp2350System {
             pio2,
             hstx,
             rcp,
+            monitor,
         ) = {
             // Borrow split by core_id so we hand a single mutable slot per
             // peripheral to the SystemBus without aliasing.
@@ -747,6 +728,7 @@ impl Rp2350System {
                 &mut self.pio2,
                 &mut self.hstx,
                 &mut self.rcp,
+                &mut self.global_monitor,
             )
         };
 
@@ -773,6 +755,7 @@ impl Rp2350System {
                 hstx,
                 nvic,
                 scs,
+                monitor,
                 tick: self.current_tick,
                 core_id,
                 gpio_dirty: &mut gpio_dirty,
@@ -864,7 +847,11 @@ impl Rp2350System {
             let exc_return = state.pc;
             // Bus is shared between cores — `core_id` only selects which
             // NVIC / active-exception stack to update on the return.
-            let mut bus_for_return = SimpleBusOnly { bus: &mut self.bus };
+            let mut bus_for_return = SimpleBusOnly {
+                bus: &mut self.bus,
+                monitor: &mut self.global_monitor,
+                core_id,
+            };
             let (nvic, scs) = if core_id == 0 {
                 (&mut self.nvic0, &mut self.scs0)
             } else {
@@ -921,7 +908,11 @@ impl Rp2350System {
                         return false;
                     }
                     // UNSTKERR: tail-chain into BusFault / HardFault.
-                    let mut bus = SimpleBusOnly { bus: &mut self.bus };
+                    let mut bus = SimpleBusOnly {
+                        bus: &mut self.bus,
+                        monitor: &mut self.global_monitor,
+                        core_id,
+                    };
                     if let Err(lockup) = crate::sysexc::deliver_unstacking_fault(
                         core_id,
                         state,
@@ -1182,19 +1173,25 @@ impl Rp2350System {
             hstx: &mut self.hstx,
             tick: self.current_tick,
         };
-        match transfer.data_size {
+        let written = match transfer.data_size {
             1 => {
                 let data = dma_bus.read8(transfer.read_addr).unwrap_or(0);
-                let _ = dma_bus.write8(transfer.write_addr, data);
+                dma_bus.write8(transfer.write_addr, data)
             }
             2 => {
                 let data = dma_bus.read16(transfer.read_addr).unwrap_or(0);
-                let _ = dma_bus.write16(transfer.write_addr, data);
+                dma_bus.write16(transfer.write_addr, data)
             }
             _ => {
                 let data = dma_bus.read32(transfer.read_addr).unwrap_or(0);
-                let _ = dma_bus.write32(transfer.write_addr, data);
+                dma_bus.write32(transfer.write_addr, data)
             }
+        };
+        // DMA is not a reserving PE, but its writes are monitored against
+        // both cores' exclusive sequences (datasheet §2.1.6).
+        if written {
+            self.global_monitor
+                .observe_write(Master::Dma, transfer.write_addr, transfer.data_size);
         }
     }
 
@@ -1330,7 +1327,11 @@ impl Rp2350System {
         let Some(exc) = crate::sysexc::highest_pending(state, scs, nvic) else {
             return;
         };
-        let mut bus_for_entry = SimpleBusOnly { bus: &mut self.bus };
+        let mut bus_for_entry = SimpleBusOnly {
+            bus: &mut self.bus,
+            monitor: &mut self.global_monitor,
+            core_id,
+        };
         let take = match self.fault_policy {
             FaultPolicy::Deliver => crate::sysexc::take_exception,
             FaultPolicy::HaltBeforeDelivery => {
@@ -1397,7 +1398,11 @@ impl Rp2350System {
         let CpuCore::Arm(state) = core else {
             unreachable!("faults are only raised by an ARM core");
         };
-        let mut bus = SimpleBusOnly { bus: &mut self.bus };
+        let mut bus = SimpleBusOnly {
+            bus: &mut self.bus,
+            monitor: &mut self.global_monitor,
+            core_id,
+        };
         match crate::sysexc::deliver_sync_fault(core_id, state, &mut bus, &(), nvic, scs, cause) {
             Ok(_) => true,
             Err(lockup) => {
@@ -1652,6 +1657,12 @@ impl RttMemory for Rp2350System {
                 break;
             }
         }
+        // A host debug write has no owning core here: it clears every
+        // reservation on the granules it touched (`crate::exclusive`).
+        if count > 0 {
+            self.global_monitor
+                .observe_write(Master::Debugger, addr, count as u32);
+        }
         count
     }
 }
@@ -1893,8 +1904,13 @@ fn bfar_suffix(scs: &Scs) -> String {
 /// to `SimpleBus` memory regions. Sufficient because the basic 8-word
 /// frame push and the vector-table fetch never touch peripheral MMIO
 /// (the vector table lives in flash / SRAM, and the stack in SRAM).
+///
+/// Stacking pushes are still core writes, so they are reported to the
+/// global exclusive monitor like any other store by `core_id`.
 struct SimpleBusOnly<'a> {
     bus: &'a mut SimpleBus,
+    monitor: &'a mut GlobalMonitor,
+    core_id: u32,
 }
 
 impl<'a> BusAccessor<()> for SimpleBusOnly<'a> {
@@ -1908,13 +1924,22 @@ impl<'a> BusAccessor<()> for SimpleBusOnly<'a> {
         self.bus.read32(ctx, address)
     }
     fn write8(&mut self, ctx: &(), address: u32, value: u8) -> Result<(), BusError> {
-        self.bus.write8(ctx, address, value)
+        self.bus.write8(ctx, address, value)?;
+        self.monitor
+            .observe_write(Master::Core(self.core_id), address, 1);
+        Ok(())
     }
     fn write16(&mut self, ctx: &(), address: u32, value: u16) -> Result<(), BusError> {
-        self.bus.write16(ctx, address, value)
+        self.bus.write16(ctx, address, value)?;
+        self.monitor
+            .observe_write(Master::Core(self.core_id), address, 2);
+        Ok(())
     }
     fn write32(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
-        self.bus.write32(ctx, address, value)
+        self.bus.write32(ctx, address, value)?;
+        self.monitor
+            .observe_write(Master::Core(self.core_id), address, 4);
+        Ok(())
     }
     fn probe(
         &self,
@@ -2230,6 +2255,10 @@ struct SystemBus<'a> {
     hstx: &'a mut Hstx,
     nvic: &'a mut Nvic,
     scs: &'a mut Scs,
+    /// Global exclusive monitor: every SRAM write by this core is reported
+    /// to it, and LDREX/STREX go through `read_exclusive` /
+    /// `write_exclusive`.
+    monitor: &'a mut GlobalMonitor,
     tick: Tick,
     core_id: u32,
     gpio_dirty: &'a mut bool,
@@ -2551,6 +2580,8 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
 
     fn write8(&mut self, ctx: &(), address: u32, value: u8) -> Result<(), BusError> {
         if self.bus.write8(ctx, address, value).is_ok() {
+            self.monitor
+                .observe_write(Master::Core(self.core_id), address, 1);
             return Ok(());
         }
         if self.route_write_native(address, value as u32) {
@@ -2570,7 +2601,11 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
 
     fn write16(&mut self, ctx: &(), address: u32, value: u16) -> Result<(), BusError> {
         match self.bus.write16(ctx, address, value) {
-            Ok(()) => return Ok(()),
+            Ok(()) => {
+                self.monitor
+                    .observe_write(Master::Core(self.core_id), address, 2);
+                return Ok(());
+            }
             Err(e @ BusError::Alignment { .. }) => return Err(e),
             Err(_) => {}
         }
@@ -2591,7 +2626,11 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
 
     fn write32(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
         match self.bus.write32(ctx, address, value) {
-            Ok(()) => return Ok(()),
+            Ok(()) => {
+                self.monitor
+                    .observe_write(Master::Core(self.core_id), address, 4);
+                return Ok(());
+            }
             Err(e @ BusError::Alignment { .. }) => return Err(e),
             Err(_) => {}
         }
@@ -2599,6 +2638,55 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
             return Ok(());
         }
         Err(BusError::Unmapped { address })
+    }
+
+    /// LDREX family: a plain read, then the global monitor records (on
+    /// SRAM) or drops (elsewhere) this core's reservation. A faulting read
+    /// leaves the monitor untouched.
+    fn read_exclusive(
+        &mut self,
+        ctx: &(),
+        address: u32,
+        width: AccessWidth,
+    ) -> Result<u32, BusError> {
+        let value = match width {
+            AccessWidth::Byte => self.read8(ctx, address)? as u32,
+            AccessWidth::HalfWord => self.read16(ctx, address)? as u32,
+            AccessWidth::Word => self.read32(ctx, address)?,
+        };
+        self.monitor.exclusive_read(
+            self.core_id,
+            address,
+            essiun_core::bus::width_bytes(width) as u8,
+        );
+        Ok(value)
+    }
+
+    /// STREX family (local monitor already passed): the global monitor
+    /// decides. A passing write commits through the ordinary write path
+    /// (which snoops it against the other core); a failing SRAM write is
+    /// shot down; outside SRAM the data is written but failure is
+    /// reported (datasheet §2.1.6.2). An access that would fault is
+    /// rejected before the monitor changes state.
+    fn write_exclusive(
+        &mut self,
+        ctx: &(),
+        address: u32,
+        width: AccessWidth,
+        value: u32,
+    ) -> Result<bool, BusError> {
+        BusAccessor::<()>::probe(self, ctx, address, width, BusAccessKind::Write)?;
+        let size = essiun_core::bus::width_bytes(width) as u8;
+        let verdict = self.monitor.exclusive_write(self.core_id, address, size);
+        if verdict == ExclusiveWrite::ShotDown {
+            return Ok(false);
+        }
+        match width {
+            AccessWidth::Byte => self.write8(ctx, address, value as u8)?,
+            AccessWidth::HalfWord => self.write16(ctx, address, value as u16)?,
+            AccessWidth::Word => self.write32(ctx, address, value)?,
+        }
+        Ok(verdict == ExclusiveWrite::Pass)
     }
 }
 
@@ -2701,6 +2789,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
             core_id: 0,
             gpio_dirty: &mut gpio_dirty,
@@ -2873,6 +2962,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
             gpio_dirty: &mut dirty,
@@ -2915,6 +3005,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
             gpio_dirty: &mut dirty,
@@ -2959,6 +3050,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
             gpio_dirty: &mut dirty,
@@ -3019,6 +3111,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
             gpio_dirty: &mut dirty,
@@ -3234,6 +3327,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
             core_id: 0,
             gpio_dirty: &mut gpio_dirty,
@@ -3422,6 +3516,50 @@ mod tests {
     /// each unit advances the pointers by exactly `data_size` and copies the
     /// right width. Verified by copying a byte pattern and comparing the dst
     /// region byte-for-byte.
+    /// Global exclusive monitor: a DMA write into a granule core0 has
+    /// reserved (between its LDREX and STREX) makes the STREX fail; a DMA
+    /// write to the next granule does not (datasheet §2.1.6: DMA writes
+    /// are monitored although the DMA itself never reserves).
+    #[test]
+    fn dma_write_into_a_reserved_granule_fails_the_strex() {
+        const X: u32 = 0x2000_5000;
+        for (dst, expect_rd) in [(X + 4, 1u32), (X + 16, 0)] {
+            let mut sys = Rp2350System::new();
+            // LDREX r1,[r0] ; NOP x4 ; STREX r2,r1,[r0] ; B .
+            let code: [u16; 9] = [
+                0xE850, 0x1F00, 0xBF00, 0xBF00, 0xBF00, 0xBF00, 0xE840, 0x1200, 0xE7FE,
+            ];
+            let bytes: Vec<u8> = code.iter().flat_map(|h| h.to_le_bytes()).collect();
+            sys.bus.sram_mut().load(0x2000_0000, &bytes);
+            sys.bus
+                .sram_mut()
+                .load(0x2000_3000, &0xD0D0_D0D0u32.to_le_bytes());
+            let CpuCore::Arm(state) = &mut sys.core0 else {
+                unreachable!();
+            };
+            state.reg.pc = 0x2000_0000;
+            state.reg.sp_main = 0x2008_0000;
+            state.reg.r[0] = X;
+            state.reg.r[2] = 0xFF;
+            // One unpaced word: runs in tick 1, after core0's LDREX.
+            program_ch0_m2m(
+                &mut sys,
+                0x2000_3000,
+                dst,
+                1,
+                CTRL_EN | CTRL_DATA_SIZE_WORD | CTRL_TREQ_UNPACED,
+            );
+            for _ in 0..8 {
+                assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+            }
+            assert_eq!(sys.bus.read32(&(), dst).unwrap(), 0xD0D0_D0D0);
+            let CpuCore::Arm(state) = &sys.core0 else {
+                unreachable!();
+            };
+            assert_eq!(state.reg.r[2], expect_rd, "DMA write to {dst:#x}");
+        }
+    }
+
     #[test]
     fn dma_increment_covers_all_data_sizes() {
         for &(size_bits, data_size, count) in &[
@@ -4464,6 +4602,7 @@ mod tests {
                             hstx: &mut sys.hstx,
                             nvic: &mut sys.nvic0,
                             scs: &mut sys.scs0,
+                            monitor: &mut sys.global_monitor,
                             tick: Tick::ZERO,
                             core_id: 0,
                             gpio_dirty: &mut gpio_dirty,
@@ -4911,6 +5050,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
             gpio_dirty: &mut dirty,
@@ -4958,6 +5098,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
             gpio_dirty: &mut dirty,
@@ -5008,6 +5149,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
             gpio_dirty: &mut dirty,
@@ -5056,6 +5198,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
             gpio_dirty: &mut dirty,
@@ -5102,6 +5245,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
             gpio_dirty: &mut dirty,
@@ -6312,6 +6456,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
             core_id: 0,
             gpio_dirty: &mut gpio_dirty,
@@ -6637,6 +6782,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
             core_id: 0,
             gpio_dirty: &mut gpio_dirty,

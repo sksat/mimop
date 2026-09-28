@@ -716,7 +716,7 @@ pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>>(
         // at all. The DCP state (`CpuState::dcp`) is not rolled back — its
         // only failure is the `Unimplemented` emulator stop.
         let saved_reg = state.reg.clone();
-        let saved_monitor = (state.local_monitor, state.exclusive_committed);
+        let saved_monitor = state.local_monitor;
         let result = execute_insn(state, bus, ctx, ports, &insn).and_then(|advanced| {
             // SP writes by ordinary instructions (ADD / SUB / MOV SP, LDR
             // / LDM writeback, POP, ...) are limit-checked after the fact
@@ -745,7 +745,7 @@ pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>>(
             }
             Err(e) => {
                 state.reg = saved_reg;
-                (state.local_monitor, state.exclusive_committed) = saved_monitor;
+                state.local_monitor = saved_monitor;
                 return Err(e);
             }
         };

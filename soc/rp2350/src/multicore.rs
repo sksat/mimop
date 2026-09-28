@@ -15,8 +15,8 @@
 //! [`BootAction::Launch`] that wakes core1 with the captured
 //! VTOR/SP/ENTRY.
 //!
-//! Spinlocks, doorbells, TMDS, integer divider and interp0/1 are out of
-//! scope for this MVP. See knownLimitations in the task description.
+//! Doorbells, TMDS and interp0/1 are out of scope here (SIO spinlocks: see
+//! `crate::sio`).
 
 /// FIFO handshake state machine driving Core 1 launch.
 #[derive(Debug, Clone, Default)]
