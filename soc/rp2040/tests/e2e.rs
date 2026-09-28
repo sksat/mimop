@@ -2458,8 +2458,8 @@ fn fifo_overflow_does_not_trigger_event() {
         .load(core1_base, &0xE7FEu16.to_le_bytes());
     sys.launch_core1(core1_base, 0x20041000, 0x10000000);
 
-    // Fill FIFO (4 entries)
-    for i in 0..4 {
+    // Fill FIFO (8 entries on RP2040)
+    for i in 0..8 {
         let _ = sys.periph.sio.write(0, 0x054, i);
     }
 
@@ -2478,7 +2478,7 @@ fn fifo_overflow_does_not_trigger_event() {
         "Core 1 should be WFE sleeping after WFE instruction"
     );
 
-    // 5th push: overflow, should NOT trigger event
+    // 9th push: overflow, should NOT trigger event
     let effect = sys.periph.sio.write(0, 0x054, 999);
     assert_eq!(
         effect,
@@ -2592,18 +2592,18 @@ fn decode_cache_stale_after_cross_core_write() {
 fn fifo_overflow_then_recovery() {
     let mut sys = Rp2040System::new();
 
-    // Fill Core 1's RX FIFO (4 entries) via Core 0 writes
-    for i in 0u32..4 {
+    // Fill Core 1's RX FIFO (8 entries on RP2040) via Core 0 writes
+    for i in 0u32..8 {
         let _ = sys.periph.sio.write(0, 0x054, 100 + i);
     }
 
-    // 5th push: overflow
+    // 9th push: overflow
     let _ = sys.periph.sio.write(0, 0x054, 999);
     let st = sys.periph.sio.read(0, 0x050);
     assert_eq!(st & 4, 4, "WOF should be set after overflow");
 
-    // Core 1 drains all 4 values
-    for i in 0u32..4 {
+    // Core 1 drains all 8 values
+    for i in 0u32..8 {
         let val = sys.periph.sio.read(1, 0x058);
         assert_eq!(val, 100 + i, "FIFO should preserve order");
     }

@@ -58,7 +58,9 @@ pub struct InterCoreFifo {
     roe: [bool; 2],
 }
 
-const FIFO_CAPACITY: usize = 4;
+/// RP2040 datasheet §2.3.1.4: each inter-processor FIFO is 32 bits wide and
+/// eight entries deep (RP2350 halves this to four).
+const FIFO_CAPACITY: usize = 8;
 
 impl InterCoreFifo {
     /// Read FIFO_ST register for the given core.
@@ -712,11 +714,12 @@ mod tests {
 
     #[test]
     fn fifo_st_rdy_reflects_not_full() {
+        assert_eq!(FIFO_CAPACITY, 8, "RP2040 FIFOs are eight entries deep");
         let mut sio = Sio::new();
         // Core 0 can push (core 1 RX not full)
         assert_eq!(sio.read(0, 0x050) & 2, 2, "RDY=1 when not full");
-        // Fill core 1 RX FIFO (4 entries)
-        for i in 0..4 {
+        // Fill core 1 RX FIFO (8 entries on RP2040)
+        for i in 0..FIFO_CAPACITY as u32 {
             sio.write(0, 0x054, i);
         }
         // Now full
@@ -726,16 +729,16 @@ mod tests {
     #[test]
     fn fifo_overflow_sets_wof() {
         let mut sio = Sio::new();
-        // Fill FIFO (4 entries)
-        for i in 0..4 {
+        // Fill FIFO (8 entries on RP2040)
+        for i in 0..FIFO_CAPACITY as u32 {
             sio.write(0, 0x054, i);
         }
         assert_eq!(sio.read(0, 0x050) & 4, 0, "WOF=0 before overflow");
-        // 5th push overflows
+        // 9th push overflows
         sio.write(0, 0x054, 999);
         assert_eq!(sio.read(0, 0x050) & 4, 4, "WOF=1 after overflow");
-        // Data in FIFO is still the first 4
-        for i in 0..4 {
+        // Data in FIFO is still the first 8
+        for i in 0..FIFO_CAPACITY as u32 {
             assert_eq!(sio.read(1, 0x058), i);
         }
     }
