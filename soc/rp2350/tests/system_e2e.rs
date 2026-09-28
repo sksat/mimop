@@ -220,8 +220,8 @@ fn drive_boot_protocol(sys: &mut Rp2350System, vtor: u32, sp: u32, entry: u32) {
         // complexity, call the bus path directly via a public helper.
         sys.dispatch_sio_fifo_write_for_test(0, w);
         // Pop the ROM echo as the real SDK boot driver would. Without
-        // this, echoes accumulate beyond the 4-deep FIFO_CAPACITY and the
-        // boot protocol's `push_rx` debug-asserts.
+        // this, echoes beyond the 4-deep FIFO_CAPACITY would be dropped
+        // (the real ROM would block) and the ENTRY echo would be lost.
         assert!(sys.sio.fifo.has_rx(0), "ROM reply for {w:#x}");
         assert_eq!(sys.sio.read(0, 0x058), w, "ROM echo");
     }
