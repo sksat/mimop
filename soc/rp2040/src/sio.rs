@@ -139,10 +139,18 @@ impl InterCoreFifo {
 
     /// Push a value directly into the given core's RX FIFO.
     /// Used by boot protocol to inject echo responses.
+    ///
+    /// Never grows the FIFO past [`FIFO_CAPACITY`]: a push into a full FIFO
+    /// is dropped. The real core1 ROM would block on its FIFO write until
+    /// core 0 pops; firmware that floods FIFO_WR while core 1 is dormant can
+    /// reach this state, so it must not overflow the modelled FIFO.
     pub fn push_rx(&mut self, core_id: u32, value: u32) {
-        match core_id {
-            0 => self.fifo_1to0.push_back(value),
-            _ => self.fifo_0to1.push_back(value),
+        let rx = match core_id {
+            0 => &mut self.fifo_1to0,
+            _ => &mut self.fifo_0to1,
+        };
+        if rx.len() < FIFO_CAPACITY {
+            rx.push_back(value);
         }
     }
 
@@ -649,6 +657,26 @@ mod tests {
     }
 
     // === Inter-core FIFO tests ===
+
+    /// A boot-ROM reply into an already full core-0 RX FIFO is dropped
+    /// (the real ROM would block), never grows the FIFO or panics: firmware
+    /// can flood FIFO_WR while core 1 is dormant without popping.
+    #[test]
+    fn push_rx_into_full_fifo_is_dropped_not_panicking() {
+        let mut sio = Sio::new();
+        for v in 0..10u32 {
+            sio.fifo.push_rx(0, 100 + v);
+        }
+        // Only the first FIFO_CAPACITY replies survive, in order.
+        for v in 0..FIFO_CAPACITY as u32 {
+            assert_eq!(sio.read(0, 0x058), 100 + v);
+        }
+        assert_eq!(
+            sio.read(0, 0x050) & 1,
+            0,
+            "VLD clear: nothing beyond capacity"
+        );
+    }
 
     #[test]
     fn fifo_push_pop_core0_to_core1() {

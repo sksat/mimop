@@ -165,22 +165,17 @@ impl InterCoreFifo {
     /// Push a value directly into `core_id`'s RX FIFO. Used by the boot
     /// protocol to inject ROM echo responses.
     ///
-    /// Debug-only: refuse to grow the FIFO past [`FIFO_CAPACITY`]. In real
-    /// firmware the SDK boot handshake drains each echo before pushing the
-    /// next, so this should never fire — if it does we have either a test
-    /// that floods echoes without draining or a logic bug in the boot
-    /// protocol driver. In release builds the value is dropped silently
-    /// rather than corrupting the FIFO ordering.
+    /// Never grows the FIFO past [`FIFO_CAPACITY`]: a push into a full FIFO
+    /// is dropped. The real core1 ROM would instead block on its FIFO write
+    /// until core 0 pops, but firmware can reach this state (stray words
+    /// written to FIFO_WR while core 1 is dormant, never popped), so it must
+    /// not panic. pico-sdk's launch handshake pops every reply, so it never
+    /// hits the drop.
     pub fn push_rx(&mut self, core_id: u32, value: u32) {
         let rx = match core_id {
             0 => &mut self.fifo_1to0,
             _ => &mut self.fifo_0to1,
         };
-        debug_assert!(
-            rx.len() < FIFO_CAPACITY,
-            "push_rx overflow on core{core_id}: {} >= {FIFO_CAPACITY}",
-            rx.len()
-        );
         if rx.len() < FIFO_CAPACITY {
             rx.push_back(value);
         }
@@ -494,6 +489,26 @@ mod tests {
         assert!(!sio.fifo.has_rx(1));
         sio.fifo.push_rx(0, 0xCAFE);
         assert_eq!(sio.read(0, 0x058), 0xCAFE);
+    }
+
+    /// A boot-ROM reply into an already full core-0 RX FIFO is dropped
+    /// (the real ROM would block), never grows the FIFO or panics: firmware
+    /// can flood FIFO_WR while core 1 is dormant without popping.
+    #[test]
+    fn push_rx_into_full_fifo_is_dropped_not_panicking() {
+        let mut sio = Sio::new();
+        for v in 0..10u32 {
+            sio.fifo.push_rx(0, 100 + v);
+        }
+        // Only the first FIFO_CAPACITY replies survive, in order.
+        for v in 0..FIFO_CAPACITY as u32 {
+            assert_eq!(sio.read(0, 0x058), 100 + v);
+        }
+        assert_eq!(
+            sio.read(0, 0x050) & 1,
+            0,
+            "VLD clear: nothing beyond capacity"
+        );
     }
 
     // ---- Hardware spinlocks ---------------------------------------------
