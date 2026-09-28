@@ -30,14 +30,21 @@
 //! Not modelled:
 //!
 //! * The "same security and privilege state" condition. The emulator runs
-//!   everything Secure, and a privilege change between LDREX and STREX
-//!   needs an exception entry or return, which clears the local monitor, so
-//!   the store-exclusive already fails locally.
+//!   everything Secure. A privilege change through an exception entry or
+//!   return clears the local monitor, so that store-exclusive already fails
+//!   locally; but privileged Thread code can drop to unprivileged with
+//!   `MSR CONTROL` (nPRIV=1) between LDREX and STREX without an exception,
+//!   and there silicon fails the store-exclusive while the emulator lets
+//!   it pass. This case is not modelled.
 //! * The same-cycle tie-break (normal writes, then exclusive writes in PE
 //!   order DMA < core 0 < core 1, then loads). The emulator executes one
 //!   instruction per core per tick in the fixed order core 0 → core 1 →
-//!   DMA, so two accesses never share a cycle; the result is always one of
-//!   the orderings the hardware could produce, and atomicity is preserved.
+//!   DMA and applies each access immediately. When a core 1 plain store
+//!   and a core 0 STREX hit the same granule in one tick, silicon fails the
+//!   STREX (normal writes first), whereas the emulator commits the STREX
+//!   and then applies the store. The outcome equals the interleaving in
+//!   which the store happens one cycle later, so atomicity is preserved,
+//!   but it is not the same-cycle result the datasheet specifies.
 //! * Host debugger writes ([`Master::Debugger`]) have no owning PE in the
 //!   emulator. On silicon a debugger access goes through one core's port
 //!   and is attributed to that core; here it conservatively clears every
@@ -156,16 +163,20 @@ impl GlobalMonitor {
         self.observe_write_slow(master, addr, len);
     }
 
-    #[cold]
+    #[inline(never)]
     fn observe_write_slow(&mut self, master: Master, addr: u32, len: u32) {
         let first = granule_of(addr);
         let last = granule_of(addr.wrapping_add(len.max(1) - 1));
+        // Wrap-safe `first <= granule <= last`: measure distances from
+        // `first` so a write that wraps past 0xFFFF_FFFF still covers the
+        // granules on both sides.
+        let span = last.wrapping_sub(first);
         for (core, slot) in self.reservations.iter_mut().enumerate() {
             if master == Master::Core(core as u32) {
                 continue;
             }
             if let Some(r) = slot
-                && (r.granule == first || r.granule == last)
+                && r.granule.wrapping_sub(first) <= span
             {
                 *slot = None;
             }
@@ -261,6 +272,50 @@ mod tests {
         m.observe_write(Master::Dma, A + 14, 4);
         assert_eq!(m.reservation(0), None);
         assert_eq!(m.reservation(1), None);
+    }
+
+    #[test]
+    fn a_long_write_clears_reservations_on_every_granule_it_covers() {
+        // Debugger / RTT writes can be longer than 32 bytes: a reservation
+        // in the middle granule must be cleared too.
+        let mut m = GlobalMonitor::new();
+        m.exclusive_read(0, A + 0x10, 4);
+        m.exclusive_read(1, A + 0x30, 4);
+        m.observe_write(Master::Debugger, A, 48); // A .. A+0x2F
+        assert_eq!(m.reservation(0), None, "middle granule");
+        assert!(m.reservation(1).is_some(), "granule after the write");
+        // 64 bytes starting mid-granule: touches 5 granules.
+        let mut m = GlobalMonitor::new();
+        m.exclusive_read(0, A + 0x20, 4);
+        m.exclusive_read(1, A + 0x30, 4);
+        m.observe_write(Master::Dma, A + 8, 64); // A+8 .. A+0x47
+        assert_eq!(m.reservation(0), None);
+        assert_eq!(m.reservation(1), None);
+        // A write just before the reservation leaves it alone.
+        let mut m = GlobalMonitor::new();
+        m.exclusive_read(0, A + 0x40, 4);
+        m.observe_write(Master::Debugger, A, 0x40);
+        assert!(m.reservation(0).is_some());
+    }
+
+    #[test]
+    fn a_write_wrapping_the_address_space_is_range_checked_safely() {
+        let mut m = GlobalMonitor::new();
+        m.exclusive_read(0, A, 4);
+        m.observe_write(Master::Debugger, 0xFFFF_FFF8, 16); // wraps to 0x7
+        assert!(m.reservation(0).is_some());
+    }
+
+    #[test]
+    fn scratch_x_and_y_are_exclusive_capable_and_the_end_is_0x2008_2000() {
+        // Datasheet §2.1.6.2: SRAM0-9 plus SCRATCH_X/Y (0x2008_0000..0x2008_2000).
+        let mut m = GlobalMonitor::new();
+        assert!(m.exclusive_read(0, 0x2008_0000, 4)); // SCRATCH_X
+        assert_eq!(m.exclusive_write(0, 0x2008_0000, 4), ExclusiveWrite::Pass);
+        assert!(m.exclusive_read(0, 0x2008_1FFC, 4)); // last word of SCRATCH_Y
+        assert_eq!(m.exclusive_write(0, 0x2008_1FFC, 4), ExclusiveWrite::Pass);
+        assert!(!m.exclusive_read(0, 0x2008_2000, 4));
+        assert!(!m.exclusive_read(0, 0x1FFF_FFFC, 4));
     }
 
     #[test]

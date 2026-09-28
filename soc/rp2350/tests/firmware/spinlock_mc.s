@@ -18,7 +18,8 @@
 @
 @ A two-core barrier precedes every phase (ldrex/strex arrival counter), so
 @ the cores enter each phase together. Each core counts its SW-lock retries
-@ and, before each HW-lock attempt, samples SPINLOCK_ST (is_spin_locked), so
+@ (lock seen taken / strexb shot down, separately), and before each HW-lock
+@ attempt, samples SPINLOCK_ST (is_spin_locked), so
 @ the test can check that the locks were actually fought over.
 
 .syntax unified
@@ -135,7 +136,7 @@ p0_iter:
     bne     p0_retry                @ lock seen taken
     strexb  r1, r0, [r5]
     cmp     r1, #0
-    bne     p0_retry                @ claim failed (intervening write)
+    bne     p0_strex_failed         @ claim failed (intervening write)
     dmb                             @ __mem_fence_acquire()
     @ critical section: ++sw_counter, widened
     ldr     r2, [r6]
@@ -147,9 +148,24 @@ p0_iter:
     @ SW_SPIN_LOCK_UNLOCK(lock)
     movs    r0, #0
     stlb    r0, [r5]
+    @ Desynchronise the cores: a per-core, per-iteration delay of
+    @ ((iteration * (core + 1)) & 7) loop turns, so the two claim sequences
+    @ drift against each other and both retry paths (lock seen taken and
+    @ strexb shot down) fire on both cores.
+    adds    r0, r7, #1
+    muls    r0, r4, r0
+    ands    r0, r0, #7
+2:  subs    r0, #1
+    bpl     2b
     subs    r4, #1
     bne     p0_iter
     b       p0_end
+p0_strex_failed:
+    ldr     r3, =strexb_fail_sw
+    ldr     r0, [r3, r7, lsl #2]
+    adds    r0, #1
+    str     r0, [r3, r7, lsl #2]
+    b       1b
 p0_retry:
     ldr     r3, =contended_sw
     ldr     r0, [r3, r7, lsl #2]
@@ -269,6 +285,9 @@ plain_counter:  .word 0
 .align 4
 .global contended_sw
 contended_sw:   .word 0, 0
+.align 4
+.global strexb_fail_sw
+strexb_fail_sw: .word 0, 0
 .align 4
 .global contended_hw
 contended_hw:   .word 0, 0

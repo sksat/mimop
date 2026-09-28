@@ -1620,6 +1620,9 @@ impl Default for Rp2350System {
 /// `&mut Rp2350System` (UI-4.5 (c)); the SoC itself only provides the
 /// [`RttMemory`] read/write byte access.
 impl RttMemory for Rp2350System {
+    // Host reads decode only ROM/XIP/SRAM. Should MMIO peeks be added here,
+    // SIO must go through the side-effect-free `Sio::debug_read` (a
+    // `Sio::read` of SPINLOCKn would claim the lock).
     fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize {
         let mut count = 0;
         for (i, byte) in buf.iter_mut().enumerate() {
@@ -2513,6 +2516,18 @@ impl<'a> SystemBus<'a> {
             } => {
                 self.hstx
                     .write_fifo(0, value << ((address & 3) * 8), write_kind);
+                true
+            }
+            // SPINLOCKn sub-word store (`strb`/`strh`): any write releases.
+            // The generic RMW fallback would first *read* the register,
+            // i.e. claim the lock as a side effect, before releasing it.
+            MmioRegion::Sio {
+                offset: offset @ 0x100..=0x17F,
+            } => {
+                // Spinlock writes never signal GPIO or FIFO events.
+                let _ = self
+                    .sio
+                    .write(self.core_id, offset & !3, value << ((address & 3) * 8));
                 true
             }
             _ => false,
@@ -3512,10 +3527,6 @@ mod tests {
         );
     }
 
-    /// (c2) Incrementing transfers cover all three data sizes (1/2/4 bytes):
-    /// each unit advances the pointers by exactly `data_size` and copies the
-    /// right width. Verified by copying a byte pattern and comparing the dst
-    /// region byte-for-byte.
     /// Global exclusive monitor: a DMA write into a granule core0 has
     /// reserved (between its LDREX and STREX) makes the STREX fail; a DMA
     /// write to the next granule does not (datasheet §2.1.6: DMA writes
@@ -3560,6 +3571,10 @@ mod tests {
         }
     }
 
+    /// (c2) Incrementing transfers cover all three data sizes (1/2/4 bytes):
+    /// each unit advances the pointers by exactly `data_size` and copies the
+    /// right width. Verified by copying a byte pattern and comparing the dst
+    /// region byte-for-byte.
     #[test]
     fn dma_increment_covers_all_data_sizes() {
         for &(size_bits, data_size, count) in &[
@@ -6137,6 +6152,35 @@ mod tests {
         let m = sys.read_memory(addr, &mut readback);
         assert_eq!(m, payload.len(), "all bytes read back from SRAM");
         assert_eq!(readback, payload);
+    }
+
+    #[test]
+    fn rtt_write_longer_than_two_granules_clears_a_middle_reservation() {
+        // A 48-byte host write covers three 16-byte granules; core0's
+        // reservation on the middle one must be cleared (not just the
+        // first/last granule of the write).
+        use essiun_core::rtt_poller::RttMemory;
+        let mut sys = Rp2350System::new();
+        assert!(sys.global_monitor.exclusive_read(0, 0x2000_2010, 4));
+        assert_eq!(sys.write_memory(0x2000_2000, &[0u8; 48]), 48);
+        assert_eq!(sys.global_monitor.reservation(0), None);
+    }
+
+    #[test]
+    fn host_debug_reads_never_claim_sio_spinlocks() {
+        // "Debugger/peek reads must not claim": the host read paths do not
+        // decode MMIO at all, so a peek of SPINLOCK0..31 returns nothing and
+        // leaves SPINLOCK_ST untouched. If MMIO peeks are added later they
+        // must go through `Sio::debug_read`, not `Sio::read`.
+        use essiun_core::rtt_poller::RttMemory;
+        let sys = Rp2350System::new();
+        let mut buf = [0u8; 0x80];
+        assert_eq!(sys.read_memory(0xD000_0100, &mut buf), 0);
+        assert_eq!(
+            sys.read_memory_u64(0xD000_0100, essiun_core::assert_dsl::MemWidth::U32),
+            None
+        );
+        assert_eq!(sys.sio.spinlock_state(), 0);
     }
 
     #[test]

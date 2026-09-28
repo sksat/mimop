@@ -189,6 +189,36 @@ fn exclusives_outside_main_sram_fail_but_still_write() {
     assert_eq!(sys.sio.gpio.out(), 0x55, "but the write went through");
 }
 
+/// Exception stacking by the other core is a write like any other: core1
+/// takes an SVC whose 8-word frame lands on core0's reserved granule.
+#[test]
+fn other_core_exception_stacking_onto_the_granule_fails_the_strex() {
+    const SVC_HANDLER: u32 = CODE1 + 0x40;
+    // core1 SP just above the frame: frame = sp-32 .. sp.
+    for (core1_sp, expect_rd) in [(X + 32, 1u32), (X + 48, 0)] {
+        let c0 = cat(&[&LDREX_R1_R0, &[NOP; 6], &STREX_R2_R1_R0, &[B_DOT]]);
+        let c1 = [NOP, 0xDF00 /* SVC #0 */, B_DOT];
+        let mut sys = two_cores(&c0, Some(&c1), [X, 0, 0xFF, 0, 0, 0, 0, 0]);
+        // core1's VTOR is CODE0 (see `two_cores`): SVCall is vector 11.
+        sys.bus
+            .sram_mut()
+            .load(CODE0 + 11 * 4, &(SVC_HANDLER | 1).to_le_bytes());
+        load(&mut sys, SVC_HANDLER, &[B_DOT]);
+        arm(&mut sys, 1).reg.sp_main = core1_sp;
+        run(&mut sys, 10);
+        assert_eq!(
+            arm(&mut sys, 1).reg.pc,
+            SVC_HANDLER,
+            "core1 is in the SVC handler"
+        );
+        assert_eq!(
+            arm(&mut sys, 0).reg.r[2],
+            expect_rd,
+            "core1 SP {core1_sp:#x}"
+        );
+    }
+}
+
 #[test]
 fn debugger_write_to_the_granule_clears_the_reservation() {
     let c0 = cat(&[&LDREX_R1_R0, &STREX_R2_R1_R0, &[B_DOT]]);
@@ -219,6 +249,20 @@ fn simultaneous_spinlock_claim_is_won_by_core0() {
     run(&mut sys, 1);
     assert_eq!(arm(&mut sys, 1).reg.r[1], 1 << 31, "core1 claims it now");
     assert_eq!(sys.sio.spinlock_state(), 1 << 31);
+}
+
+#[test]
+fn sub_word_store_to_a_spinlock_releases_it() {
+    // LDR r1,[r0] (claim) ; STRB r3,[r0,#1]  and  LDR ; STRH r3,[r0,#2]
+    for store in [0x7043u16, 0x8043] {
+        let c0 = [LDR_R1_R0, store, B_DOT];
+        let lock5 = SPINLOCK0 + 4 * 5;
+        let mut sys = two_cores(&c0, None, [lock5, 0, 0, 0, 0, 0, 0, 0]);
+        run(&mut sys, 1);
+        assert_eq!(sys.sio.spinlock_state(), 1 << 5);
+        run(&mut sys, 1);
+        assert_eq!(sys.sio.spinlock_state(), 0, "store {store:#06x}");
+    }
 }
 
 #[test]
@@ -292,18 +336,23 @@ fn pico_sdk_spin_locks_are_mutually_exclusive_across_cores() {
     // The phases really raced: the locks were seen held by the other core,
     // STREXes failed, and without a lock updates are lost.
     let contended_sw = pair(&mut sys, "contended_sw");
+    let strexb_fail_sw = pair(&mut sys, "strexb_fail_sw");
     let contended_hw = pair(&mut sys, "contended_hw");
     let strex_fail = pair(&mut sys, "strex_fail");
     eprintln!(
-        "contended_sw={contended_sw:?} contended_hw={contended_hw:?} \
-         strex_fail={strex_fail:?} steps={steps}"
+        "contended_sw={contended_sw:?} strexb_fail_sw={strexb_fail_sw:?} contended_hw={contended_hw:?} \
+         strex_fail={strex_fail:?} steps={steps} plain={}",
+        mem(&mut sys, addr("plain_counter"))
     );
-    assert!(contended_sw.iter().sum::<u32>() > 0, "SW lock contention");
-    assert!(contended_hw.iter().sum::<u32>() > 0, "HW lock contention");
-    assert!(strex_fail.iter().sum::<u32>() > 0, "STREX failures");
-    let plain = mem(&mut sys, addr("plain_counter"));
-    assert!(
-        plain < 2 * ITERS,
-        "unlocked control must lose updates (got {plain})"
-    );
+    // Lockstep execution is deterministic, so the race outcome is pinned
+    // exactly: a change in step ordering or snoop timing shows up here.
+    // Phase 0's per-core delay makes both SW-lock retry paths fire on both
+    // cores (lock seen taken, and a strexb shot down by the other core's
+    // successful claim).
+    assert_eq!(contended_sw, [135, 167], "SW lock seen taken");
+    assert_eq!(strexb_fail_sw, [42, 31], "SW lock strexb shot down");
+    assert_eq!(contended_hw, [199, 199], "HW lock seen taken");
+    assert_eq!(strex_fail, [1, 0], "fetch-add STREX failures");
+    // The unlocked control loses exactly half the updates in lockstep.
+    assert_eq!(mem(&mut sys, addr("plain_counter")), ITERS, "control");
 }
