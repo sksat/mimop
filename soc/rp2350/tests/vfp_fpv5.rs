@@ -871,7 +871,7 @@ fn exec_vcvt_float_to_fixed_rtz_saturating() {
 
 #[test]
 fn exec_vcvtr_uses_round_to_nearest_even() {
-    // vcvtr.s32.f32 s0, s1 (FPSCR.RMode = RN in this model)
+    // vcvtr.s32.f32 s0, s1 (FPSCR.RMode = RN at reset; other modes: vfp_fpscr.rs)
     check_unary(
         (0xEEBD, 0x0A60),
         0,

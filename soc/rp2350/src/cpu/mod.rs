@@ -9,6 +9,7 @@ mod execute_int;
 pub mod fp;
 pub mod gpioc;
 pub mod rcp;
+pub mod softfp;
 pub mod state;
 pub mod unmodelled;
 

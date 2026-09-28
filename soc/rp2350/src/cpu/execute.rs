@@ -4,6 +4,7 @@ use super::coproc::{self, CoprocPorts};
 use super::decode::{
     self, DataProcOp, DecodedInsn, HintOp, LoadStoreOp, ShiftType, thumb_expand_imm_c,
 };
+use super::softfp;
 use super::state::{Apsr, CpuState, ExecMode};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1813,37 +1814,34 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             Ok(true)
         }
 
+        // ===== FPSCR-controlled single-precision arithmetic =============
+        //
+        // Every arithmetic arm goes through `softfp`, a bit-exact model of
+        // the Armv8-M FP pseudocode: FPSCR.RMode rounding, FZ, DN, ARM NaN
+        // propagation (signalling NaNs first, then operand order) and the
+        // cumulative exception flags ORed into FPSCR. The RN / FZ = 0 /
+        // DN = 0 common case uses host f32 arithmetic inside `softfp`.
         DecodedInsn::VaddF32 { sd, sn, sm } => {
-            // PoC fidelity: round-to-nearest only; FZ/DN/exception flags and
-            // NaN-payload quieting are NOT modelled (Rust f32 semantics).
-            let a = f32::from_bits(state.s[sn as usize]);
-            let b = f32::from_bits(state.s[sm as usize]);
-            state.s[sd as usize] = (a + b).to_bits();
+            let (a, b) = (state.s[sn as usize], state.s[sm as usize]);
+            state.s[sd as usize] = softfp::add(&mut state.fpscr, a, b);
             Ok(true)
         }
 
         DecodedInsn::VsubF32 { sd, sn, sm } => {
-            // Same PoC fidelity caveats as VADD (Rust f32 round-to-nearest).
-            let a = f32::from_bits(state.s[sn as usize]);
-            let b = f32::from_bits(state.s[sm as usize]);
-            state.s[sd as usize] = (a - b).to_bits();
+            let (a, b) = (state.s[sn as usize], state.s[sm as usize]);
+            state.s[sd as usize] = softfp::sub(&mut state.fpscr, a, b);
             Ok(true)
         }
 
         DecodedInsn::VmulF32 { sd, sn, sm } => {
-            let a = f32::from_bits(state.s[sn as usize]);
-            let b = f32::from_bits(state.s[sm as usize]);
-            state.s[sd as usize] = (a * b).to_bits();
+            let (a, b) = (state.s[sn as usize], state.s[sm as usize]);
+            state.s[sd as usize] = softfp::mul(&mut state.fpscr, a, b);
             Ok(true)
         }
 
         DecodedInsn::VdivF32 { sd, sn, sm } => {
-            // Divide-by-zero / invalid raise FPSCR exception flags on real
-            // hardware; those flags are NOT modelled (KNOWN LIMITATION). The
-            // numeric result still follows IEEE-754 (inf / NaN as Rust f32).
-            let a = f32::from_bits(state.s[sn as usize]);
-            let b = f32::from_bits(state.s[sm as usize]);
-            state.s[sd as usize] = (a / b).to_bits();
+            let (a, b) = (state.s[sn as usize], state.s[sm as usize]);
+            state.s[sd as usize] = softfp::div(&mut state.fpscr, a, b);
             Ok(true)
         }
 
@@ -1872,7 +1870,8 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         }
 
         DecodedInsn::Vmsr { rt } => {
-            state.fpscr = state.read_reg(rt);
+            // Reserved FPSCR bits are RES0 on the M33 (RAZ/WI).
+            state.fpscr = state.read_reg(rt) & softfp::FPSCR_MASK;
             Ok(true)
         }
 
@@ -1880,71 +1879,32 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             sd,
             sm,
             with_zero,
-            // VCMPE only differs from VCMP by raising the Invalid Operation
-            // exception on quiet NaNs. FPSCR exception flags are unmodelled
-            // (KNOWN LIMITATION), so the resulting NZCV is identical.
-            signaling: _,
+            signaling,
         } => {
-            // PoC fidelity: exact f32 IEEE compare (a comparison applies no
-            // rounding mode). FPSCR exception flags (IOC) are not set, so a
-            // signalling NaN is treated like a quiet NaN. NaN on either
-            // operand → unordered.
-            let a = f32::from_bits(state.s[sd as usize]);
-            let b = if with_zero {
-                0.0f32
-            } else {
-                f32::from_bits(state.s[sm as usize])
-            };
-            // ARM ARM FPCompare → FPSCR.NZCV:
-            //   LT: 1000  EQ: 0110  GT: 0010  unordered(NaN): 0011
-            // (-0.0 == +0.0 by IEEE, so partial_cmp gives Equal there.)
-            let (n, z, c, v) = match a.partial_cmp(&b) {
-                Some(core::cmp::Ordering::Less) => (true, false, false, false),
-                Some(core::cmp::Ordering::Equal) => (false, true, true, false),
-                Some(core::cmp::Ordering::Greater) => (false, false, true, false),
-                None => (false, false, true, true),
-            };
-            let mut fpscr = state.fpscr & !0xF000_0000;
-            fpscr |= (n as u32) << 31;
-            fpscr |= (z as u32) << 30;
-            fpscr |= (c as u32) << 29;
-            fpscr |= (v as u32) << 28;
-            state.fpscr = fpscr;
+            // FPCompare → FPSCR.NZCV (LT 1000, EQ 0110, GT 0010, unordered
+            // 0011). IOC on a signalling NaN, and on any NaN for VCMPE.
+            let a = state.s[sd as usize];
+            let b = if with_zero { 0 } else { state.s[sm as usize] };
+            let nzcv = softfp::compare(&mut state.fpscr, a, b, signaling);
+            state.fpscr = (state.fpscr & 0x0FFF_FFFF) | (nzcv << 28);
             Ok(true)
         }
 
         DecodedInsn::VcvtF32ToInt { sd, sm, signed } => {
-            // float → integer, round-toward-zero (VCVT, not VCVTR). Rust's
-            // `as` cast on f32→i32/u32 matches ARM VCVT(RTZ) exactly: it
-            // saturates (i32::MAX/MIN, u32::MAX, negative→0), maps NaN→0, and
-            // truncates toward zero. The saturation/NaN/RTZ behaviour is
-            // therefore delegated to Rust rather than reimplemented here.
-            // FPSCR exception flags (IXC/IOC) are not set (KNOWN LIMITATION).
-            let f = f32::from_bits(state.s[sm as usize]);
-            state.s[sd as usize] = if signed { (f as i32) as u32 } else { f as u32 };
+            // float → integer, round towards zero regardless of FPSCR.RMode
+            // (VCVTR is the FPSCR-rounded form): saturating, NaN → 0 (IOC).
+            let a = state.s[sm as usize];
+            state.s[sd as usize] =
+                softfp::to_fixed(&mut state.fpscr, a, 0, 32, !signed, softfp::Rounding::Zero);
             Ok(true)
         }
 
         DecodedInsn::VcvtIntToF32 { sd, sm, signed } => {
-            // integer → float. Rust's `i32 as f32` / `u32 as f32` round to
-            // nearest (ties to even). The source S register holds the integer
-            // as a raw bit pattern.
-            //
-            // KNOWN LIMITATION (fidelity, deferred): this is hard-wired to
-            // round-to-nearest and does NOT honor a non-default FPSCR.RMode
-            // set via VMSR. That only changes a result when the integer has
-            // >24 significant bits (smaller ints convert exactly under any
-            // mode), and it is consistent with the arithmetic ops (VADD/VSUB/
-            // VMUL/VDIV) which are also fixed at round-to-nearest. Modelling
-            // the FPSCR rounding mode across all VFP ops is future work (an
-            // "F5: FPSCR fidelity" step), not part of the F4 VCVT subset.
-            let bits = state.s[sm as usize];
-            let f = if signed {
-                (bits as i32) as f32
-            } else {
-                bits as f32
-            };
-            state.s[sd as usize] = f.to_bits();
+            // integer → float, rounded per FPSCR.RMode (IXC when > 24
+            // significant bits are lost).
+            let a = state.s[sm as usize];
+            let rnd = softfp::Rounding::from_fpscr(state.fpscr);
+            state.s[sd as usize] = softfp::fixed_to_fp(&mut state.fpscr, a, 0, 32, !signed, rnd);
             Ok(true)
         }
 
@@ -1956,147 +1916,115 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         }
 
         DecodedInsn::VabsF32 { sd, sm } => {
-            // VABS = clear the sign bit. Implemented as a pure bit op (NOT
-            // f32::abs, which could canonicalise a NaN payload), so a
-            // signalling/payload-bearing NaN and the magnitude bits survive
-            // exactly. FPSCR is untouched (no exception flags modelled).
+            // FPAbs = clear the sign bit: a pure bit operation (no FZ, no
+            // NaN processing, no flags), so NaN payloads survive exactly.
             state.s[sd as usize] = state.s[sm as usize] & 0x7FFF_FFFF;
             Ok(true)
         }
 
         DecodedInsn::VnegF32 { sd, sm } => {
-            // VNEG = flip the sign bit. Pure bit op (NOT f32::neg), so
-            // +0.0↔-0.0 and NaN payloads are preserved bit-exactly.
+            // FPNeg = flip the sign bit (pure bit operation, like VABS).
             state.s[sd as usize] = state.s[sm as usize] ^ 0x8000_0000;
             Ok(true)
         }
 
         DecodedInsn::VsqrtF32 { sd, sm } => {
-            // VSQRT via f32::sqrt (round-to-nearest, matching ARM's default
-            // FPSCR.RMode). A negative operand yields NaN (value matches ARM;
-            // the FPSCR Invalid Operation flag is unmodelled — KNOWN
-            // LIMITATION, consistent with VDIV/VCVT). FPSCR.RMode is not
-            // honoured (fixed round-to-nearest), as with the arithmetic ops.
-            let v = f32::from_bits(state.s[sm as usize]);
-            state.s[sd as usize] = v.sqrt().to_bits();
+            let a = state.s[sm as usize];
+            state.s[sd as usize] = softfp::sqrt(&mut state.fpscr, a);
             Ok(true)
         }
 
-        // ===== F5: three-register multiply-accumulate family ============
+        // ===== three-register multiply-accumulate family ================
         //
-        // The non-fused arms (VMLA/VMLS/VNMUL/VNMLA/VNMLS) deliberately
-        // compute `sn*sm` as an f32 expression and then combine with `sd`
-        // — this is the architecturally-mandated *two-rounding* behaviour
-        // and produces a result that can differ in the last bits from the
-        // fused arms (see `fused_vs_nonfused_results_differ` in vfp_e2e).
-        //
-        // The fused arms (VFMA/VFMS/VFNMA/VFNMS) call `f32::mul_add`
-        // *explicitly*. Writing them as `(sn*sm)+sd` would collapse to the
-        // non-fused result on every Rust target (the optimiser is not
-        // allowed to contract f32 multiplies into FMAs), which would
-        // silently violate the ARM ARM contract and make
-        // FPMulAdd-dependent firmware (DSP / matrix kernels) wrong by
-        // single-ulp amounts. Keep the `mul_add` call site obvious.
+        // Transcribed from the Armv8-M pseudocode. Non-fused forms round the
+        // product first (`FPMul`), then `FPAdd` with FPNeg applied to the
+        // *operands* (never to the sum):
+        //   VMLA  = FPAdd(D, P)          VMLS  = FPAdd(D, FPNeg(P))
+        //   VNMLA = FPAdd(FPNeg(D), FPNeg(P))
+        //   VNMLS = FPAdd(FPNeg(D), P)   VNMUL = FPNeg(P)
+        // so an exactly cancelling VNMLA/VNMLS gives the rounding-mode zero
+        // (+0.0 in RN), and FPNeg flips the sign of a NaN product.
+        // Fused forms are one FPMulAdd(addend, op1, op2) (single rounding):
+        //   VFMA  = FPMulAdd(D, N, M)          VFMS  = FPMulAdd(D, FPNeg(N), M)
+        //   VFNMA = FPMulAdd(FPNeg(D), FPNeg(N), M)
+        //   VFNMS = FPMulAdd(FPNeg(D), N, M)
         DecodedInsn::VmlaF32 { sd, sn, sm } => {
-            // Non-fused: Sd = Sd + (Sn * Sm), with the product rounded first.
-            let a = f32::from_bits(state.s[sn as usize]);
-            let b = f32::from_bits(state.s[sm as usize]);
-            let d = f32::from_bits(state.s[sd as usize]);
-            state.s[sd as usize] = (d + a * b).to_bits();
+            let (n, m) = (state.s[sn as usize], state.s[sm as usize]);
+            let p = softfp::mul(&mut state.fpscr, n, m);
+            let d = state.s[sd as usize];
+            state.s[sd as usize] = softfp::add(&mut state.fpscr, d, p);
             Ok(true)
         }
 
         DecodedInsn::VmlsF32 { sd, sn, sm } => {
-            // Non-fused: Sd = Sd - (Sn * Sm).
-            let a = f32::from_bits(state.s[sn as usize]);
-            let b = f32::from_bits(state.s[sm as usize]);
-            let d = f32::from_bits(state.s[sd as usize]);
-            state.s[sd as usize] = (d - a * b).to_bits();
+            let (n, m) = (state.s[sn as usize], state.s[sm as usize]);
+            let p = softfp::mul(&mut state.fpscr, n, m);
+            let d = state.s[sd as usize];
+            state.s[sd as usize] = softfp::add(&mut state.fpscr, d, p ^ 0x8000_0000);
             Ok(true)
         }
 
         DecodedInsn::VnmulF32 { sd, sn, sm } => {
-            // Non-fused: Sd = -(Sn * Sm). The negation acts on the *rounded*
-            // product, which is bit-equivalent to flipping the sign bit on
-            // the f32 result for every finite value, and to a NaN whose
-            // sign matches what real ARM produces for -(NaN). FPSCR
-            // Invalid is not raised (KNOWN LIMITATION).
-            let a = f32::from_bits(state.s[sn as usize]);
-            let b = f32::from_bits(state.s[sm as usize]);
-            state.s[sd as usize] = (-(a * b)).to_bits();
+            let (n, m) = (state.s[sn as usize], state.s[sm as usize]);
+            let p = softfp::mul(&mut state.fpscr, n, m);
+            state.s[sd as usize] = p ^ 0x8000_0000;
             Ok(true)
         }
 
         DecodedInsn::VnmlaF32 { sd, sn, sm } => {
-            // Non-fused: ARM ARM pseudocode is
-            //   result = FPNeg(FPAdd(D, FPMul(N, M)))  i.e. -(D + N*M).
-            // The negation MUST wrap the full sum, not be distributed as
-            // `-D - N*M`: when D and N*M exactly cancel, the inner sum is
-            // +0.0 and FPNeg(+0.0) = -0.0, whereas `-D - N*M` would yield
-            // +0.0 in the cancelling case. IEEE distinguishes the two.
-            let a = f32::from_bits(state.s[sn as usize]);
-            let b = f32::from_bits(state.s[sm as usize]);
-            let d = f32::from_bits(state.s[sd as usize]);
-            state.s[sd as usize] = (-(d + a * b)).to_bits();
+            let (n, m) = (state.s[sn as usize], state.s[sm as usize]);
+            let p = softfp::mul(&mut state.fpscr, n, m);
+            let d = state.s[sd as usize];
+            state.s[sd as usize] = softfp::add(&mut state.fpscr, d ^ 0x8000_0000, p ^ 0x8000_0000);
             Ok(true)
         }
 
         DecodedInsn::VnmlsF32 { sd, sn, sm } => {
-            // Non-fused: ARM ARM pseudocode is
-            //   result = FPNeg(FPSub(D, FPMul(N, M)))  i.e. -(D - N*M),
-            //   which is algebraically -D + N*M but the cancellation-sign
-            //   behaviour comes from negating the full sub. `-d + a*b` would
-            //   diverge on the +0/-0 boundary just like VNMLA above.
-            let a = f32::from_bits(state.s[sn as usize]);
-            let b = f32::from_bits(state.s[sm as usize]);
-            let d = f32::from_bits(state.s[sd as usize]);
-            state.s[sd as usize] = (-(d - a * b)).to_bits();
+            let (n, m) = (state.s[sn as usize], state.s[sm as usize]);
+            let p = softfp::mul(&mut state.fpscr, n, m);
+            let d = state.s[sd as usize];
+            state.s[sd as usize] = softfp::add(&mut state.fpscr, d ^ 0x8000_0000, p);
             Ok(true)
         }
 
         DecodedInsn::VfmaF32 { sd, sn, sm } => {
-            // Fused: Sd = FPMulAdd(Sd, Sn, Sm) = Sd + Sn*Sm with a SINGLE
-            // IEEE-754 rounding. Must be written as `f32::mul_add`; the
-            // compiler will not infer FMA contraction from `*+` for f32.
-            let a = f32::from_bits(state.s[sn as usize]);
-            let b = f32::from_bits(state.s[sm as usize]);
-            let d = f32::from_bits(state.s[sd as usize]);
-            state.s[sd as usize] = a.mul_add(b, d).to_bits();
+            let (d, n, m) = (
+                state.s[sd as usize],
+                state.s[sn as usize],
+                state.s[sm as usize],
+            );
+            state.s[sd as usize] = softfp::mul_add(&mut state.fpscr, d, n, m);
             Ok(true)
         }
 
         DecodedInsn::VfmsF32 { sd, sn, sm } => {
-            // Fused: Sd = FPMulAdd(Sd, -Sn, Sm) = Sd - Sn*Sm with a SINGLE
-            // rounding. The ARM ARM applies FPNeg to the *first* operand
-            // (Sn) before the fused multiply-add, NOT to the product —
-            // semantically equivalent for finite values but matters for
-            // NaN sign propagation. Mirror that here.
-            let a = f32::from_bits(state.s[sn as usize]);
-            let b = f32::from_bits(state.s[sm as usize]);
-            let d = f32::from_bits(state.s[sd as usize]);
-            state.s[sd as usize] = (-a).mul_add(b, d).to_bits();
+            let (d, n, m) = (
+                state.s[sd as usize],
+                state.s[sn as usize],
+                state.s[sm as usize],
+            );
+            state.s[sd as usize] = softfp::mul_add(&mut state.fpscr, d, n ^ 0x8000_0000, m);
             Ok(true)
         }
 
         DecodedInsn::VfnmaF32 { sd, sn, sm } => {
-            // Fused: Sd = FPMulAdd(-Sd, -Sn, Sm) = -Sd - Sn*Sm with a SINGLE
-            // rounding. Both Sd and Sn are negated before entering the
-            // mul_add per ARM ARM (FPNeg on the addend and the first product
-            // operand).
-            let a = f32::from_bits(state.s[sn as usize]);
-            let b = f32::from_bits(state.s[sm as usize]);
-            let d = f32::from_bits(state.s[sd as usize]);
-            state.s[sd as usize] = (-a).mul_add(b, -d).to_bits();
+            let (d, n, m) = (
+                state.s[sd as usize],
+                state.s[sn as usize],
+                state.s[sm as usize],
+            );
+            state.s[sd as usize] =
+                softfp::mul_add(&mut state.fpscr, d ^ 0x8000_0000, n ^ 0x8000_0000, m);
             Ok(true)
         }
 
         DecodedInsn::VfnmsF32 { sd, sn, sm } => {
-            // Fused: Sd = FPMulAdd(-Sd, Sn, Sm) = -Sd + Sn*Sm with a SINGLE
-            // rounding.
-            let a = f32::from_bits(state.s[sn as usize]);
-            let b = f32::from_bits(state.s[sm as usize]);
-            let d = f32::from_bits(state.s[sd as usize]);
-            state.s[sd as usize] = a.mul_add(b, -d).to_bits();
+            let (d, n, m) = (
+                state.s[sd as usize],
+                state.s[sn as usize],
+                state.s[sm as usize],
+            );
+            state.s[sd as usize] = softfp::mul_add(&mut state.fpscr, d ^ 0x8000_0000, n, m);
             Ok(true)
         }
 

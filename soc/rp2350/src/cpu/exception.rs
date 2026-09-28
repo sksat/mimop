@@ -433,7 +433,8 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>>(
         // are callee-saved and were never stacked, so they are intentionally
         // left untouched (the handler "owns" them across the return).
         state.s[..16].copy_from_slice(&words[8..24]);
-        state.fpscr = words[24];
+        // FPSCR reserved bits are RES0 (RAZ/WI), as for VMSR.
+        state.fpscr = words[24] & super::softfp::FPSCR_MASK;
     }
 
     // Reverse the CCR.STKALIGN fixup: if the entry inserted a pad word the
@@ -859,7 +860,9 @@ mod tests {
         for i in 0..16 {
             assert_eq!(state.s[i], 0x1000_0000 + i as u32, "S{i} restored");
         }
-        assert_eq!(state.fpscr, 0x0000_BEEF, "FPSCR restored");
+        // The stacked word's reserved bits are RAZ/WI on the restore (as for
+        // VMSR): 0xBEEF keeps only IDC and IXC/UFC/OFC/DZC/IOC.
+        assert_eq!(state.fpscr, 0x0000_008F, "FPSCR restored (masked)");
         // S16-S31 keep the handler's clobbered values.
         for i in 16..32 {
             assert_eq!(state.s[i], 0xDEAD_0000 + i as u32, "S{i} NOT restored");
@@ -922,7 +925,7 @@ mod tests {
         for i in 0..16 {
             state.s[i] = 0x7000_0000 + i as u32;
         }
-        let thread_fpscr = 0x0042_0000;
+        let thread_fpscr = 0x0140_0000; // FZ + RMode = RP
         state.fpscr = thread_fpscr;
 
         // Outer exception (IRQ0): extended frame, FType=0.

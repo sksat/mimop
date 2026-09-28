@@ -1,0 +1,13 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 5f09a9bb6fdc7a5d0a57c44983297cf3df87b8642b608a28cdfd0078031578dc # shrinks to a = 4178867756, fp = 0, r = TiesEven, size = 32, unsigned = false, fb = 0
+cc a532b569ac1c336a64abd325350a13389fdb9c01e87c1881b52ea8242664a617 # shrinks to (a, b) = (1033787908, 1054867456), fp = 16777216
+cc cada40f085def1bba8cf204f92a25fa8858883ef92eecf7dc09cbdfb5ccfca24 # shrinks to a = 1056964608, b = 1, fp = 0
+cc dc62fb55095c956b9a3379d06f8c79ec82d3c2fe7aac8ac01436f95cb8d95d04 # shrinks to c = 1258656116, (a, b) = (220878611, 1034561678), fp = 0, cancel = true
+cc 4215a831d8664d2c5f60e7e2b8f860ff95d5b7a03dab99e33d860f2e205c937a # shrinks to (a, b) = (105044658, 2239758358), fp = 3506438297
+cc c8d8c8bfe75060b0430d3a92f638e7051f2bfda15cc768d7868cf0b4612f9fc0 # shrinks to a = 956239872, fp = 0
+cc e6c10fdd48d22f31fda6dd187d972f2a9144889b7190fb13b31141580582891e # shrinks to d = 0, (n, m) = (5, 2139095103), fp = 1702887440

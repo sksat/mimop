@@ -107,9 +107,12 @@ pub struct Registers {
     pub s: [u32; 32],
     /// FPSCR — floating-point status and control register.
     ///
-    /// Reset value 0 is assumed for the PoC (NZCV cleared, RMode = RN,
-    /// flush-to-zero off, default-NaN off). Exact ARMv8-M FPDSCR-driven
-    /// reset semantics are deferred; see KNOWN LIMITATIONS.
+    /// Reset value 0 (NZCV cleared, RMode = RN, flush-to-zero off,
+    /// default-NaN off). Only the implemented bits (`softfp::FPSCR_MASK`)
+    /// are ever set: VMSR and the exception-return restore mask the rest.
+    /// FPDSCR is not modelled: a new FP context (first FP instruction of a
+    /// handler) keeps the current FPSCR instead of loading FPDSCR's
+    /// AHP/DN/FZ/RMode defaults (KNOWN LIMITATION).
     pub fpscr: u32,
     /// MSPLIM / PSPLIM stack-limit registers (ARMv8-M Mainline, fault step
     /// F2). Bits [2:0] are RES0. An SP write (instruction or exception

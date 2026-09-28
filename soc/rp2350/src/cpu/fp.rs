@@ -38,12 +38,14 @@
 //! FPv5-SP. D registers only exist as S-register pairs (`D<n> = S<2n+1>:
 //! S<2n>`), so 64-bit loads, stores and moves are plain two-word copies.
 //!
-//! Numeric model: FPSCR.RMode is not modelled (FPSCR-controlled rounding is
-//! always round-to-nearest-even, like the arithmetic ops), FPSCR.DN / FZ /
-//! AHP and the cumulative exception flags are ignored. Instructions with an
-//! explicit rounding mode (VRINT{A,N,P,M,Z}, VCVT{A,N,P,M}, the RTZ
-//! float→fixed VCVT) use it regardless of FPSCR. NaN operands are
-//! propagated with the quiet bit set (FPProcessNaN without DN).
+//! Numeric model: every conversion / rounding goes through
+//! [`super::softfp`] (Armv8-M pseudocode, bit-exact): FPSCR.RMode for the
+//! FPSCR-rounded forms (VCVTR, VRINTR, VRINTX, VCVTB/VCVTT to half), FZ on
+//! single-precision inputs, DN, AHP for the half-precision conversions and
+//! the cumulative exception flags. Instructions with an explicit rounding
+//! use it regardless of FPSCR: VRINT{A,N,P,M,Z}, VCVT{A,N,P,M}, the RZ
+//! float→fixed VCVT and the round-to-nearest fixed→float VCVT (ARM ARM
+//! "VCVT (between floating-point and fixed-point)").
 //!
 //! Memory accesses are MemA like VLDR.32: word alignment is required
 //! (UsageFault UNALIGNED otherwise) and every word is preflighted before
@@ -53,6 +55,7 @@ use essiun_core::bus::{BusAccessKind, BusAccessor};
 
 use super::decode::DecodedInsn;
 use super::execute::{CpuError, check_sp_limit, eval_condition, preflight_words};
+use super::softfp::{self, Rounding};
 use super::state::CpuState;
 
 /// Rounding selection for the round-to-integral / to-integer / to-half
@@ -69,16 +72,20 @@ pub enum FpRounding {
     MinusInf,
     /// Round towards zero (RZ).
     Zero,
-    /// Use FPSCR.RMode. The emulator fixes FPSCR rounding at round to
-    /// nearest (see [`fpscr_rounding`]).
+    /// Use FPSCR.RMode at execution time.
     Fpscr,
 }
 
-/// FPSCR-controlled rounding mode. FPSCR.RMode is stored (VMSR writes it
-/// verbatim) but not honoured anywhere in the FPU model: every
-/// FPSCR-rounded operation, including VADD & co., rounds to nearest even.
-fn fpscr_rounding(_state: &CpuState) -> FpRounding {
-    FpRounding::TiesEven
+/// The concrete rounding for `rmode`, reading FPSCR.RMode for `Fpscr`.
+fn resolve(rmode: FpRounding, state: &CpuState) -> Rounding {
+    match rmode {
+        FpRounding::TiesEven => Rounding::TiesEven,
+        FpRounding::TiesAway => Rounding::TiesAway,
+        FpRounding::PlusInf => Rounding::PlusInf,
+        FpRounding::MinusInf => Rounding::MinusInf,
+        FpRounding::Zero => Rounding::Zero,
+        FpRounding::Fpscr => Rounding::from_fpscr(state.fpscr),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -398,197 +405,6 @@ pub(super) fn decode_t1(hw1: u16, hw2: u16) -> DecodedInsn {
 }
 
 // ---------------------------------------------------------------------------
-// Numeric helpers (pure, bit-exact)
-// ---------------------------------------------------------------------------
-
-const QUIET_BIT: u32 = 0x0040_0000;
-
-fn is_nan(bits: u32) -> bool {
-    bits & 0x7FFF_FFFF > 0x7F80_0000
-}
-
-fn is_snan(bits: u32) -> bool {
-    is_nan(bits) && bits & QUIET_BIT == 0
-}
-
-fn is_qnan(bits: u32) -> bool {
-    is_nan(bits) && bits & QUIET_BIT != 0
-}
-
-/// FPProcessNaN (FPSCR.DN = 0): return the NaN with its quiet bit set.
-fn quiet(bits: u32) -> u32 {
-    bits | QUIET_BIT
-}
-
-fn resolve(rmode: FpRounding, state: &CpuState) -> FpRounding {
-    match rmode {
-        FpRounding::Fpscr => fpscr_rounding(state),
-        other => other,
-    }
-}
-
-/// Round an exactly-represented f64 to an integral f64 in `rmode`
-/// (`Fpscr` must already be resolved).
-fn round_f64(x: f64, rmode: FpRounding) -> f64 {
-    match rmode {
-        FpRounding::TiesEven | FpRounding::Fpscr => x.round_ties_even(),
-        FpRounding::TiesAway => x.round(),
-        FpRounding::PlusInf => x.ceil(),
-        FpRounding::MinusInf => x.floor(),
-        FpRounding::Zero => x.trunc(),
-    }
-}
-
-/// FPToFixed for single precision: `op · 2^fbits` rounded in `rmode`,
-/// saturated to a `size`-bit signed/unsigned integer and extended to 32
-/// bits (sign-extended when signed). NaN → 0.
-pub fn fp_to_fixed(bits: u32, fbits: u8, size: u8, unsigned: bool, rmode: FpRounding) -> u32 {
-    if is_nan(bits) {
-        return 0;
-    }
-    // f32 → f64 and the power-of-two scaling are exact (|x| < 2^160).
-    let x = f32::from_bits(bits) as f64 * 2f64.powi(fbits as i32);
-    let r = round_f64(x, rmode);
-    let (lo, hi) = if unsigned {
-        (0.0, ((1u64 << size) - 1) as f64)
-    } else {
-        (
-            -((1u64 << (size - 1)) as f64),
-            ((1u64 << (size - 1)) - 1) as f64,
-        )
-    };
-    let v = r.clamp(lo, hi) as i64;
-    v as i32 as u32
-}
-
-/// FixedToFP for single precision, round to nearest even: interpret the low
-/// `size` bits of `bits` as a signed/unsigned fixed-point number with
-/// `fbits` fraction bits.
-pub fn fixed_to_fp(bits: u32, fbits: u8, size: u8, unsigned: bool) -> u32 {
-    let v: i64 = match (size, unsigned) {
-        (16, true) => bits as u16 as i64,
-        (16, false) => bits as u16 as i16 as i64,
-        (_, true) => bits as i64,
-        (_, false) => bits as i32 as i64,
-    };
-    // v and v · 2^-fbits are exact in f64; the single f64 → f32 rounding
-    // is IEEE round-to-nearest-even.
-    ((v as f64 * 2f64.powi(-(fbits as i32))) as f32).to_bits()
-}
-
-/// FPRoundInt for single precision. Zero, infinity and integral inputs
-/// are returned unchanged; a zero result keeps the operand's sign.
-pub fn round_to_integral(bits: u32, rmode: FpRounding) -> u32 {
-    if is_nan(bits) {
-        return quiet(bits);
-    }
-    let x = f32::from_bits(bits);
-    let r = round_f64(x as f64, rmode) as f32;
-    if r == 0.0 {
-        // f64 rounding already preserves the sign of zero for every mode
-        // (e.g. ceil(-0.5) = -0.0); pin it explicitly to the operand sign.
-        return bits & 0x8000_0000;
-    }
-    r.to_bits()
-}
-
-/// FPMaxNum / FPMinNum (IEEE 754-2008 maxNum / minNum): a single quiet NaN
-/// operand is ignored, a signalling NaN is quieted and returned, two quiet
-/// NaNs return the first; max(+0, -0) = +0 and min(+0, -0) = -0.
-pub fn max_min_num(a: u32, b: u32, min: bool) -> u32 {
-    // Replace a lone quiet NaN by the infinity that loses the comparison.
-    let loser = if min { 0x7F80_0000 } else { 0xFF80_0000 };
-    let (a, b) = match (is_qnan(a), is_qnan(b)) {
-        (true, false) => (loser, b),
-        (false, true) => (a, loser),
-        _ => (a, b),
-    };
-    // FPMax / FPMin: FPProcessNaNs priority is sNaN(op1), sNaN(op2),
-    // qNaN(op1), qNaN(op2).
-    if is_snan(a) {
-        return quiet(a);
-    }
-    if is_snan(b) {
-        return quiet(b);
-    }
-    if is_nan(a) {
-        return a;
-    }
-    if is_nan(b) {
-        return b;
-    }
-    let (fa, fb) = (f32::from_bits(a), f32::from_bits(b));
-    if fa == 0.0 && fb == 0.0 {
-        // Signed zeros: max → sign1 AND sign2, min → sign1 OR sign2.
-        return if min {
-            (a | b) & 0x8000_0000
-        } else {
-            a & b & 0x8000_0000
-        };
-    }
-    let pick_a = if min { fa < fb } else { fa > fb };
-    if pick_a { a } else { b }
-}
-
-/// IEEE half → single (exact). NaNs are quieted with their payload kept.
-pub fn f16_to_f32(h: u16) -> u32 {
-    let sign = ((h as u32) & 0x8000) << 16;
-    let exp = ((h >> 10) & 0x1F) as u32;
-    let man = (h & 0x3FF) as u32;
-    match exp {
-        0x1F if man == 0 => sign | 0x7F80_0000,
-        0x1F => sign | 0x7F80_0000 | QUIET_BIT | (man << 13),
-        0 if man == 0 => sign,
-        // Subnormal: man · 2^-24, exact in f32.
-        0 => sign | (man as f32 * 2f32.powi(-24)).to_bits(),
-        _ => sign | ((exp + 127 - 15) << 23) | (man << 13),
-    }
-}
-
-/// IEEE single → half, round to nearest even. NaNs are quieted and keep
-/// the top payload bits; overflow rounds to infinity.
-pub fn f32_to_f16(bits: u32) -> u16 {
-    let sign = ((bits >> 16) & 0x8000) as u16;
-    let exp = ((bits >> 23) & 0xFF) as i32;
-    let man = bits & 0x007F_FFFF;
-    if exp == 0xFF {
-        return if man == 0 {
-            sign | 0x7C00
-        } else {
-            sign | 0x7E00 | ((man >> 13) & 0x1FF) as u16
-        };
-    }
-    if exp == 0 {
-        // f32 zero / subnormal (< 2^-126): far below half's 2^-25 tie.
-        return sign;
-    }
-    let e = exp - 127 + 15; // biased half exponent
-    let m = man | 0x0080_0000; // 24-bit significand
-    // Number of significand bits to drop: 13 for a normal half, more for a
-    // half subnormal (e <= 0).
-    let shift = if e >= 1 { 13 } else { 14 - e };
-    if shift > 25 {
-        return sign; // below half of the smallest subnormal
-    }
-    let mut q = m >> shift;
-    let rem = m & ((1u32 << shift) - 1);
-    let half = 1u32 << (shift - 1);
-    if rem > half || (rem == half && q & 1 == 1) {
-        q += 1;
-    }
-    // For a normal half, q still carries the implicit bit (bit 10); adding
-    // the biased exponent above it lets a mantissa carry ripple into the
-    // exponent (and up to infinity) naturally.
-    let h = if e >= 1 {
-        let v = (((e - 1) as u32) << 10) + q;
-        if v >= 0x7C00 { 0x7C00 } else { v }
-    } else {
-        q
-    };
-    sign | h as u16
-}
-
-// ---------------------------------------------------------------------------
 // Execute
 // ---------------------------------------------------------------------------
 
@@ -695,11 +511,14 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
             size,
             fbits,
         } => {
+            // float → fixed rounds towards zero, fixed → float to nearest,
+            // whatever FPSCR.RMode says.
             let v = state.s[sd as usize];
+            let fpscr = &mut state.fpscr;
             state.s[sd as usize] = if to_fixed {
-                fp_to_fixed(v, fbits, size, unsigned, FpRounding::Zero)
+                softfp::to_fixed(fpscr, v, fbits, size, unsigned, Rounding::Zero)
             } else {
-                fixed_to_fp(v, fbits, size, unsigned)
+                softfp::fixed_to_fp(fpscr, v, fbits, size, unsigned, Rounding::TiesEven)
             };
         }
         DecodedInsn::VcvtF32ToIntRm {
@@ -708,18 +527,20 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
             signed,
             rmode,
         } => {
-            let rmode = resolve(rmode, state);
-            state.s[sd as usize] = fp_to_fixed(state.s[sm as usize], 0, 32, !signed, rmode);
+            let rnd = resolve(rmode, state);
+            let v = state.s[sm as usize];
+            state.s[sd as usize] = softfp::to_fixed(&mut state.fpscr, v, 0, 32, !signed, rnd);
         }
         DecodedInsn::VrintF32 {
             sd,
             sm,
             rmode,
-            // VRINTX only differs by signalling Inexact (flags unmodelled).
-            exact: _,
+            exact,
         } => {
-            let rmode = resolve(rmode, state);
-            state.s[sd as usize] = round_to_integral(state.s[sm as usize], rmode);
+            // VRINTX (`exact`) is the only form that signals Inexact.
+            let rnd = resolve(rmode, state);
+            let v = state.s[sm as usize];
+            state.s[sd as usize] = softfp::round_int(&mut state.fpscr, v, rnd, exact);
         }
         DecodedInsn::VcvtHalf {
             sd,
@@ -729,12 +550,13 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
         } => {
             let shift = if top { 16 } else { 0 };
             if to_half {
-                let h = f32_to_f16(state.s[sm as usize]) as u32;
+                let v = state.s[sm as usize];
+                let h = softfp::f32_to_f16(&mut state.fpscr, v) as u32;
                 let keep = state.s[sd as usize] & !(0xFFFF << shift);
                 state.s[sd as usize] = keep | (h << shift);
             } else {
                 let h = (state.s[sm as usize] >> shift) as u16;
-                state.s[sd as usize] = f16_to_f32(h);
+                state.s[sd as usize] = softfp::f16_to_f32(&mut state.fpscr, h);
             }
         }
         DecodedInsn::VselF32 { sd, sn, sm, cond } => {
@@ -746,10 +568,12 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
             state.s[sd as usize] = state.s[src as usize];
         }
         DecodedInsn::VmaxnmF32 { sd, sn, sm } => {
-            state.s[sd as usize] = max_min_num(state.s[sn as usize], state.s[sm as usize], false);
+            let (a, b) = (state.s[sn as usize], state.s[sm as usize]);
+            state.s[sd as usize] = softfp::max_min_num(&mut state.fpscr, a, b, false);
         }
         DecodedInsn::VminnmF32 { sd, sn, sm } => {
-            state.s[sd as usize] = max_min_num(state.s[sn as usize], state.s[sm as usize], true);
+            let (a, b) = (state.s[sn as usize], state.s[sm as usize]);
+            state.s[sd as usize] = softfp::max_min_num(&mut state.fpscr, a, b, true);
         }
         _ => unreachable!("fp::execute called with {insn:?}"),
     }
@@ -761,91 +585,5 @@ fn base(state: &CpuState, rn: u8) -> u32 {
         state.literal_base_pc()
     } else {
         state.read_reg(rn)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn f(v: f32) -> u32 {
-        v.to_bits()
-    }
-
-    #[test]
-    fn f16_roundtrip_is_exact_for_every_non_nan_half() {
-        for h in 0u16..=0xFFFF {
-            let w = f16_to_f32(h);
-            if is_nan(w) {
-                // NaNs come back quiet with the payload top bits kept.
-                assert_eq!(f32_to_f16(w), h | 0x0200, "{h:#06X}");
-            } else {
-                assert_eq!(f32_to_f16(w), h, "{h:#06X}");
-            }
-        }
-    }
-
-    #[test]
-    fn f32_to_f16_matches_exhaustive_reference_on_ties() {
-        // Every f32 that is exactly halfway between two adjacent halves
-        // rounds to the even one.
-        for h in 0u16..0x7BFF {
-            let lo = f32::from_bits(f16_to_f32(h));
-            let hi = f32::from_bits(f16_to_f32(h + 1));
-            let mid = (lo as f64 + hi as f64) / 2.0;
-            let mid32 = mid as f32;
-            assert_eq!(mid32 as f64, mid, "midpoint must be exact in f32");
-            let want = if h & 1 == 0 { h } else { h + 1 };
-            assert_eq!(f32_to_f16(mid32.to_bits()), want, "tie above {h:#06X}");
-        }
-    }
-
-    proptest::proptest! {
-        /// Independent reference: round |x| to the half grid in f64
-        /// (unit 2^-24 below 2^-14, else 2^(e-10)), ties to even, overflow
-        /// at the 65520 midpoint → infinity.
-        #[test]
-        fn f32_to_f16_is_correctly_rounded(bits in proptest::prelude::any::<u32>()) {
-            let x = f32::from_bits(bits);
-            proptest::prop_assume!(x.is_finite());
-            let h = f32_to_f16(bits);
-            proptest::prop_assert_eq!(h & 0x8000, ((bits >> 16) & 0x8000) as u16);
-            let ax = (x as f64).abs();
-            let want = if ax >= 65520.0 {
-                f64::INFINITY
-            } else {
-                let unit = if ax < 2f64.powi(-14) {
-                    2f64.powi(-24)
-                } else {
-                    let e = ((ax.to_bits() >> 52) as i32) - 1023;
-                    2f64.powi(e - 10)
-                };
-                (ax / unit).round_ties_even() * unit
-            };
-            let got = f32::from_bits(f16_to_f32(h & 0x7FFF)) as f64;
-            proptest::prop_assert_eq!(got, want, "x = {:e} → {:#06X}", x, h);
-        }
-    }
-
-    #[test]
-    fn fp_to_fixed_bounds() {
-        use FpRounding::*;
-        assert_eq!(fp_to_fixed(f(2147483520.0), 0, 32, false, Zero), 2147483520);
-        assert_eq!(
-            fp_to_fixed(f(2147483648.0), 0, 32, false, Zero),
-            0x7FFF_FFFF
-        );
-        assert_eq!(
-            fp_to_fixed(f(-2147483648.0), 0, 32, false, Zero),
-            0x8000_0000
-        );
-        assert_eq!(fp_to_fixed(f(4294967296.0), 0, 32, true, Zero), 0xFFFF_FFFF);
-        assert_eq!(fp_to_fixed(f(-0.9), 0, 32, true, Zero), 0);
-        assert_eq!(fp_to_fixed(f(-32768.5), 0, 16, false, Zero), 0xFFFF_8000);
-        assert_eq!(
-            fp_to_fixed(f(-32768.5), 0, 16, false, MinusInf),
-            0xFFFF_8000
-        );
-        assert_eq!(fp_to_fixed(f(65535.5), 0, 16, true, TiesEven), 0xFFFF);
     }
 }

@@ -196,6 +196,17 @@ pub fn build_m33_c(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
 /// CPACR.CP10/CP11. Returns `None` if the toolchain or its hard-float
 /// multilib is not available; panics if they are and the build fails.
 pub fn build_m33_c_hardfp(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
+    build_m33_c_hardfp_with_libs(manifest_dir, name, &[])
+}
+
+/// [`build_m33_c_hardfp`] plus extra link libraries (e.g. `["-lm"]` for
+/// newlib's `<fenv.h>` functions, which on this multilib are FPSCR
+/// VMRS/VMSR sequences), linked before `libgcc`.
+pub fn build_m33_c_hardfp_with_libs(
+    manifest_dir: &str,
+    name: &str,
+    libs: &[&str],
+) -> Option<Vec<u8>> {
     if !has_hardfp_multilib() {
         return None;
     }
@@ -230,6 +241,7 @@ pub fn build_m33_c_hardfp(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
             .arg(dir.join("minimal.ld"))
             .arg(&s_obj)
             .arg(&c_obj)
+            .args(libs)
             .arg("-lgcc")
             .arg("-o")
             .arg(&elf),

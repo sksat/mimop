@@ -11,11 +11,11 @@
 //! reading stored words back out of SRAM — no toolchain dependency, so the
 //! suite is robust in CI (mirrors the hand-encoded system_e2e pattern).
 //!
-//! KNOWN LIMITATIONS (F1/F2): round-to-nearest only; FZ/DN/exception flags and
-//! NaN-payload quieting are not modelled, so VADD/VSUB/VMUL/VDIV are only
-//! checked on exactly-representable operands/results (divide-by-zero and NaN
-//! never set FPSCR exception flags). Bit-exact guarantees apply to
-//! VMOV/VLDR/VSTR and the VMOV modified immediate. Double precision
+//! The tests here pin the round-to-nearest datapath on hand-picked
+//! operands. FPSCR fidelity (RMode, FZ, DN, AHP, the cumulative exception
+//! flags, ARM NaN propagation) is covered by `tests/vfp_fpscr.rs`.
+//! Bit-exact guarantees apply to VMOV/VLDR/VSTR and the VMOV modified
+//! immediate as well as the arithmetic. Double precision
 //! (CP11) is unsupported. *True-lazy* FP stacking (FPCCR.LSPACT / FPCAR) is
 //! not implemented, but *eager* FP context stacking IS: executing any VFP
 //! instruction sets CONTROL.FPCA, so an exception taken mid-FP pushes the
@@ -570,22 +570,29 @@ fn vldr_negative_offset() {
 
 #[test]
 fn vmrs_vmsr_fpscr_raw_roundtrip() {
-    // FPSCR is raw storage in F1: VMSR writes it, VMRS reads it back exactly.
-    let raw = 0x0030_0000u32; // RMode field bits — round-trips verbatim.
+    // VMSR/VMRS round-trip every implemented FPSCR bit (N Z C V, AHP, DN,
+    // FZ, RMode, IDC, IXC/UFC/OFC/DZC/IOC = 0xF7C0_009F); the reserved
+    // bits (QC, FZ16, LTPSIZE, Len/Stride, trap enables) are RAZ/WI.
+    for (raw, want) in [
+        (0xF7C0_009Fu32, 0xF7C0_009Fu32),
+        (0xFFFF_FFFF, 0xF7C0_009F),
+        (0x0830_9F60, 0x0000_0000),
+        (0x00C0_0000, 0x00C0_0000), // RMode = RZ
+    ] {
+        let mut p = Vec::new();
+        load_imm32(&mut p, 0, raw);
+        vmsr(&mut p, 0); // FPSCR = raw
+        vmrs(&mut p, 1); // R1 = FPSCR
+        b_dot(&mut p);
 
-    let mut p = Vec::new();
-    load_imm32(&mut p, 0, raw);
-    vmsr(&mut p, 0); // FPSCR = raw
-    vmrs(&mut p, 1); // R1 = FPSCR
-    b_dot(&mut p);
+        let mut sys = boot_program(&p);
+        enable_cpacr_direct(&mut sys);
+        run_until_parked(&mut sys, 100);
 
-    let mut sys = boot_program(&p);
-    enable_cpacr_direct(&mut sys);
-    run_until_parked(&mut sys, 100);
-
-    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
-    assert_eq!(fpscr(&sys), raw, "FPSCR holds the raw VMSR value");
-    assert_eq!(gpr(&sys, 1), raw, "VMRS read FPSCR back exactly");
+        assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+        assert_eq!(fpscr(&sys), want, "FPSCR after VMSR {raw:#010X}");
+        assert_eq!(gpr(&sys, 1), want, "VMRS after VMSR {raw:#010X}");
+    }
 }
 
 #[test]
@@ -617,8 +624,7 @@ fn vmov_split_bit_boundary_registers_execute() {
 // --- F2: VSUB / VMUL / VDIV / VMOV-imm end-to-end -------------------------
 //
 // All operands are exactly representable f32 values whose result is also
-// exact, so the assertions are bit-exact despite the round-to-nearest-only
-// fidelity. FZ/DN/exception flags remain unmodelled (KNOWN LIMITATION).
+// exact (FPSCR flags / rounding modes: see tests/vfp_fpscr.rs).
 
 #[test]
 fn vsub_f32_end_to_end_bit_exact() {
@@ -779,9 +785,9 @@ fn vmov_to_pc_halts_instead_of_corrupting_pc() {
 
 // --- F3: VCMP / VCMPE.F32 → FPSCR.NZCV, VMRS APSR_nzcv, float branch ------
 //
-// KNOWN LIMITATIONS (F3): FPSCR exception flags (IOC/Invalid) are unmodelled,
-// so VCMPE and VCMP set identical NZCV (the signaling-NaN distinction is not
-// observable). Lazy FP stacking is still unsupported. (VCVT lands in F4;
+// VCMPE and VCMP set identical NZCV; they differ only in raising IOC on a
+// quiet NaN (pinned in tests/vfp_fpscr.rs). Lazy FP stacking is still
+// unsupported. (VCVT lands in F4;
 // VSQRT/VABS/VNEG/VMOV-reg in the two-register copy/unary group below.)
 
 /// Run `VCMP S0, S1` over the real system with S0=a, S1=b and return the
@@ -851,9 +857,8 @@ fn vcmp_with_zero_form_sets_nzcv() {
 
 #[test]
 fn vcmpe_matches_vcmp_nzcv() {
-    // VCMPE differs from VCMP only by raising the Invalid exception on quiet
-    // NaNs; FPSCR exception flags are unmodelled, so NZCV is identical —
-    // including the unordered case (KNOWN LIMITATION).
+    // VCMPE differs from VCMP only by raising the Invalid exception (IOC)
+    // on quiet NaNs; NZCV is identical, including the unordered case.
     let run_vcmpe = |a: u32, b: u32| -> u32 {
         let mut p = Vec::new();
         load_imm32(&mut p, 0, a);
@@ -1006,10 +1011,8 @@ fn vcmp_faults_when_cpacr_disabled() {
 // --- F4: VCVT integer ↔ float conversion (final FPU PoC step) -------------
 //
 // All conversions execute on the real system. The to-integer forms use
-// round-toward-zero with saturation and NaN→0 (delegated to Rust's `as` cast,
-// which is bit-identical to ARM VCVT(RTZ)); the to-float forms round to
-// nearest. KNOWN LIMITATIONS (F4): VCVTR (FPSCR-rounded to-integer) is not
-// implemented and FPSCR exception flags (IXC/IOC) are unmodelled.
+// round-toward-zero with saturation and NaN→0; the to-float forms round per
+// FPSCR.RMode (RN here). Flags and the other modes: tests/vfp_fpscr.rs.
 // (VABS/VNEG/VSQRT/VMOV-reg are implemented in the section that follows.)
 
 /// Load `src_bits` into S0, run one VCVT (encoded by `emit`) writing S1, and
@@ -1167,10 +1170,8 @@ fn vcvt_faults_when_cpacr_disabled() {
 // VMOV-reg/VABS/VNEG are BIT-EXACT: the emulator implements VABS as a sign
 // clear (& 0x7FFFFFFF) and VNEG as a sign flip (^ 0x80000000) — pure bit ops,
 // NOT f32::abs/neg — so NaN payloads and -0.0 survive verbatim (proven below).
-// VSQRT is f32::sqrt (round-to-nearest, ARM's default RMode); a negative
-// operand yields NaN. KNOWN LIMITATIONS: FPSCR exception flags (IOC on
-// VSQRT(-x), VCMPE NaN) and FPSCR.RMode are unmodelled; VCVTR, half-precision
-// / fixed-point / F64↔F32 VCVT remain unimplemented; lazy FP stacking absent.
+// VSQRT rounds per FPSCR.RMode (RN here); a negative operand yields the
+// default NaN with IOC (tests/vfp_fpscr.rs). Lazy FP stacking is absent.
 
 /// Load `src_bits` into S0, run one unary op (encoded by `emit`) writing S1,
 /// and return the raw bits of S1.
@@ -1278,7 +1279,7 @@ fn vsqrt_computes_square_root() {
         2.0f32.sqrt().to_bits(),
         "VSQRT(2.0) = 1.41421... (matches f32::sqrt round-to-nearest)"
     );
-    // A negative operand yields NaN (the FPSCR Invalid flag is unmodelled).
+    // A negative operand yields the default NaN (IOC: tests/vfp_fpscr.rs).
     let r = run_unary((-4.0f32).to_bits(), vsqrt_f32);
     assert!(
         f32::from_bits(r).is_nan(),
@@ -1741,7 +1742,7 @@ fn vfma_vs_vmla_results_differ_proof_of_fused() {
 /// a=b=1+2^-23 (so a*b = 1+2^-22 non-fused):
 ///   - VMLA  / VFMA : Sd + Sn*Sm cancels when c = -(1+2^-22)
 ///   - VMLS  / VFMS : Sd - Sn*Sm cancels when c = +(1+2^-22)
-///   - VNMLA / VFNMA: -(Sd + Sn*Sm) cancels when c = -(1+2^-22)
+///   - VNMLA / VFNMA: -Sd - Sn*Sm cancels when c = -(1+2^-22)
 ///   - VNMLS / VFNMS: -Sd + Sn*Sm cancels when c = +(1+2^-22)
 #[test]
 fn fused_variants_each_differ_from_their_non_fused_sibling() {
@@ -1778,14 +1779,18 @@ fn fused_variants_each_differ_from_their_non_fused_sibling() {
     );
     assert_ne!(vmls, vfms, "VFMS must NOT silently match VMLS");
 
-    // --- VNMLA (c=-, cancels) / VFNMA: Sd = -(Sd + Sn*Sm) vs fma(-Sn, Sm, -Sd).
+    // --- VNMLA (c=-, cancels) / VFNMA. ARM ARM VNMLA is
+    // FPAdd(FPNeg(D), FPNeg(N*M)): the negations apply to the operands, so a
+    // cancelling sum is an exact zero whose sign follows the rounding mode
+    // (+0.0 in RN), not -(+0.0).
     let vnmla = run(c_neg_bits, &|p| vnmla_f32(p, 0, 1, 2));
     let vfnma = run(c_neg_bits, &|p| vfnma_f32(p, 0, 1, 2));
     assert_eq!(
         vnmla,
-        (-(c_neg + a * b)).to_bits(),
-        "VNMLA = -(c + a*b) non-fused"
+        ((-c_neg) + (-(a * b))).to_bits(),
+        "VNMLA = (-c) + (-(a*b)) non-fused"
     );
+    assert_eq!(vnmla, 0, "cancelling VNMLA is +0.0 in RN");
     assert_eq!(
         vfnma,
         (-a).mul_add(b, -c_neg).to_bits(),
@@ -1793,16 +1798,16 @@ fn fused_variants_each_differ_from_their_non_fused_sibling() {
     );
     assert_ne!(vnmla, vfnma, "VFNMA must NOT silently match VNMLA");
 
-    // --- VNMLS (c=+, cancels) / VFNMS: ARM ARM VNMLS = FPNeg(D - N*M).
-    // Algebraically -D + N*M, but the negation wraps the sub so a cancelling
-    // inner sum (+0.0) becomes -0.0, not +0.0.
+    // --- VNMLS (c=+, cancels) / VFNMS: ARM ARM VNMLS is
+    // FPAdd(FPNeg(D), N*M), so the cancelling sum is +0.0 in RN.
     let vnmls = run(c_pos_bits, &|p| vnmls_f32(p, 0, 1, 2));
     let vfnms = run(c_pos_bits, &|p| vfnms_f32(p, 0, 1, 2));
     assert_eq!(
         vnmls,
-        (-(c_pos - a * b)).to_bits(),
-        "VNMLS = -(c - a*b) non-fused"
+        ((-c_pos) + a * b).to_bits(),
+        "VNMLS = (-c) + a*b non-fused"
     );
+    assert_eq!(vnmls, 0, "cancelling VNMLS is +0.0 in RN");
     assert_eq!(
         vfnms,
         a.mul_add(b, -c_pos).to_bits(),

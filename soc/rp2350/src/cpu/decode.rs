@@ -941,10 +941,8 @@ pub enum DecodedInsn {
         rt: u8,
     },
     /// VCMP{E}.F32 — compare Sd against Sm (or +0.0 when `with_zero`),
-    /// updating FPSCR.NZCV. `signaling` distinguishes VCMPE (E=1), which on
-    /// real hardware raises the Invalid Operation exception for quiet NaNs;
-    /// FPSCR exception flags are unmodelled (PoC), so VCMP and VCMPE produce
-    /// identical NZCV (KNOWN LIMITATION).
+    /// updating FPSCR.NZCV. `signaling` distinguishes VCMPE (E=1), which also
+    /// raises the Invalid Operation exception (FPSCR.IOC) for quiet NaNs.
     VcmpF32 {
         sd: u8,
         sm: u8,
@@ -955,15 +953,15 @@ pub enum DecodedInsn {
     /// integer stored (as a bit pattern) in `sd`, round-toward-zero,
     /// saturating, NaN→0. `signed` selects i32 (true) vs u32 (false). Only the
     /// RTZ form (VCVT, op=1) is decoded here; the FPSCR-rounded form (VCVTR,
-    /// op=0) is the distinct [`DecodedInsn::VcvtF32ToIntRm`].
-    /// FPSCR exception flags (IXC/IOC) are unmodelled (KNOWN LIMITATION).
+    /// op=0) is the distinct [`DecodedInsn::VcvtF32ToIntRm`]. Sets IOC on
+    /// NaN / saturation, else IXC when inexact.
     VcvtF32ToInt {
         sd: u8,
         sm: u8,
         signed: bool,
     },
     /// VCVT.F32.S32 / VCVT.F32.U32 Sd, Sm — convert the integer bit pattern in
-    /// `sm` to an f32 in `sd`, round-to-nearest. `signed` selects i32 (true)
+    /// `sm` to an f32 in `sd`, rounded per FPSCR.RMode. `signed` selects i32 (true)
     /// vs u32 (false) interpretation of the source.
     VcvtIntToF32 {
         sd: u8,
@@ -993,9 +991,8 @@ pub enum DecodedInsn {
         sm: u8,
     },
     /// VSQRT.F32 Sd, Sm — two-register "other" group, opc2=0001, op=1. Computes
-    /// `sqrt(Sm)` via `f32::sqrt` (round-to-nearest, matching ARM's default
-    /// RMode). A negative operand yields NaN (value matches; FPSCR Invalid flag
-    /// is unmodelled — KNOWN LIMITATION).
+    /// `sqrt(Sm)` rounded per FPSCR.RMode. A negative operand yields the
+    /// default NaN and sets FPSCR.IOC.
     VsqrtF32 {
         sd: u8,
         sm: u8,
@@ -1141,7 +1138,7 @@ pub enum DecodedInsn {
         rmode: FpRounding,
     },
     /// VRINT{R,Z,X,A,N,P,M}.F32 — round to integral in floating point.
-    /// `exact` marks VRINTX (differs only by the unmodelled Inexact flag).
+    /// `exact` marks VRINTX (differs only by signalling Inexact, FPSCR.IXC).
     VrintF32 {
         sd: u8,
         sm: u8,
