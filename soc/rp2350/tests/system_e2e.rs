@@ -192,7 +192,7 @@ fn cpacr_write_via_str_does_not_halt() {
 //   * Test driver invokes the SDK boot protocol bytes directly via SIO_WR
 //     (so we don't need a hand-coded handshake routine).
 //   * The system layer's `handle_fifo_event` drives `Core1BootProtocol`
-//     through Echo×5 → Launch.
+//     through Reply×5 → Launch (the ROM echoes all six words, ENTRY too).
 //   * After Launch, core1 begins executing its own raw Thumb stream
 //     (a `B .` loop), and both PCs advance independently.
 //   * A FIFO round-trip core1→core0 verifies inter-core IRQ wiring and
@@ -219,12 +219,11 @@ fn drive_boot_protocol(sys: &mut Rp2350System, vtor: u32, sp: u32, entry: u32) {
         // dummy program: 1 instruction per push. To avoid extra fixture
         // complexity, call the bus path directly via a public helper.
         sys.dispatch_sio_fifo_write_for_test(0, w);
-        // Drain the ROM echo as the real SDK boot driver would. Without
+        // Pop the ROM echo as the real SDK boot driver would. Without
         // this, echoes accumulate beyond the 4-deep FIFO_CAPACITY and the
         // boot protocol's `push_rx` debug-asserts.
-        if sys.sio.fifo.has_rx(0) {
-            let _ = sys.sio.read(0, 0x058);
-        }
+        assert!(sys.sio.fifo.has_rx(0), "ROM reply for {w:#x}");
+        assert_eq!(sys.sio.read(0, 0x058), w, "ROM echo");
     }
 }
 
@@ -274,21 +273,51 @@ fn boot_protocol_launches_core1_via_fifo_writes() {
 
 #[test]
 fn boot_protocol_echoes_match_sdk_handshake() {
-    // The SDK's multicore_launch_core1 spins on FIFO_ST.VLD between each
-    // push, expecting an echo of the just-pushed value. The system must
-    // place the echo on core0's RX FIFO for each of the first 5 messages.
+    // pico-sdk's multicore_launch_core1_raw pops a reply after every push
+    // and advances only when it equals the pushed word — ENTRY included
+    // (the boot ROM echoes ENTRY before jumping to it). So each of the six
+    // words must be echoed onto core0's RX FIFO, one reply per word.
     let mut sys = Rp2350System::new();
-    let echoes_expected = [0u32, 0, 1, 0x2000_2000, 0x2007_8000];
     let words = [0u32, 0, 1, 0x2000_2000, 0x2007_8000, 0x2000_3001];
     for (i, &w) in words.iter().enumerate() {
         sys.dispatch_sio_fifo_write_for_test(0, w);
-        if i < echoes_expected.len() {
-            // Echo arrives on core0's RX FIFO immediately.
-            let echo = sys.sio.read(0, 0x058);
-            assert_eq!(echo, echoes_expected[i], "echo mismatch at step {i}");
-        }
+        // Echo arrives on core0's RX FIFO immediately.
+        let echo = sys.sio.read(0, 0x058);
+        assert_eq!(echo, w, "echo mismatch at step {i}");
+        assert!(!sys.sio.fifo.has_rx(0), "exactly one reply at step {i}");
     }
     assert!(sys.core1_is_running());
+}
+
+#[test]
+fn boot_protocol_bad_word_gets_a_zero_reply_and_the_sdk_retry_launches() {
+    // Boot ROM (`core_0_handshake_loop`): a word other than 1 where the 1
+    // is expected, or a 0 anywhere, restarts the loop, which answers 0.
+    // The SDK sees reply != cmd and restarts its sequence from the first 0.
+    let mut sys = Rp2350System::new();
+    let push = |sys: &mut Rp2350System, w: u32| {
+        sys.dispatch_sio_fifo_write_for_test(0, w);
+        let reply = sys.sio.read(0, 0x058);
+        assert!(!sys.sio.fifo.has_rx(0));
+        reply
+    };
+    assert_eq!(push(&mut sys, 0), 0);
+    assert_eq!(push(&mut sys, 0x1234), 0, "not the 1: restart");
+    assert_eq!(push(&mut sys, 0), 0);
+    assert_eq!(push(&mut sys, 1), 1);
+    assert_eq!(push(&mut sys, 0x2000_2000), 0x2000_2000);
+    assert_eq!(push(&mut sys, 0), 0, "0 instead of SP: restart");
+    assert!(!sys.core1_is_running());
+    for w in [0u32, 0, 1, 0x2000_2000, 0x2007_8000, 0x2000_3001] {
+        assert_eq!(push(&mut sys, w), w);
+    }
+    assert!(sys.core1_is_running());
+    let essiun_rp2350::system::CpuCore::Arm(s1) = &sys.core1 else {
+        unreachable!()
+    };
+    assert_eq!(s1.reg.pc, 0x2000_3000);
+    assert_eq!(s1.reg.sp_main, 0x2007_8000);
+    assert_eq!(sys.scs1.vtor(), 0x2000_2000);
 }
 
 #[test]
@@ -407,7 +436,7 @@ fn boot_protocol_via_real_str_instructions() {
         0x6005, // STR R5, [R0]  ; push word4 (SP)
         0x683D, // LDR R5, [R7]
         0x6006, // STR R6, [R0]  ; push word5 (ENTRY) — Launch
-        0x683E, // LDR R6, [R7]  ; (no echo for Launch, returns 0 + ROE)
+        0x683E, // LDR R6, [R7]  ; ROM echoes ENTRY too
         0xE7FE, // B .           ; park
         0xBF00, // NOP pad
     ];
@@ -442,6 +471,25 @@ fn boot_protocol_via_real_str_instructions() {
     assert!(
         sys.core1_is_running(),
         "boot protocol via real STR sequence must launch core1"
+    );
+    // Core0 continues: the LDR after the ENTRY push pops the ENTRY echo.
+    for _ in 0..8 {
+        assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+    }
+    let essiun_rp2350::system::CpuCore::Arm(s0) = &sys.core0 else {
+        unreachable!()
+    };
+    assert_eq!(s0.reg.pc, 0x2000_0018, "core0 parked on B .");
+    assert_eq!(
+        &s0.reg.r[1..7],
+        &[0, 0, 1, 0x2000_2000, 0x2007_8000, 0x2000_3001],
+        "every word echoed"
+    );
+    assert!(!sys.sio.fifo.has_rx(0));
+    assert_eq!(
+        sys.sio.read(0, 0x050) & 0x8,
+        0,
+        "no ROE (no empty-FIFO read)"
     );
 }
 

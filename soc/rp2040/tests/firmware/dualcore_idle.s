@@ -58,6 +58,7 @@ core0_main:
 
     ldr  r0, =core1_main
     str  r0, [r6, #0]
+    ldr  r1, [r6, #4]            @ ROM echoes ENTRY too
 
     @ Spin — no SRAM writes
     b    .

@@ -295,13 +295,19 @@ fn add_with_carry(x: u32, y: u32, carry_in: bool) -> (u32, bool, bool) {
     (result, carry_out, overflow)
 }
 
-/// Perform ADD/SUB with NZCV flag update, writing result to `rd`.
+/// 16-bit ADD/SUB/ADC/SBC/RSB: write `rd` and update NZCV — only outside an
+/// IT block. These encodings decode with `setflags = !InITBlock()` (ARMv8-M
+/// ARM C2.4), so e.g. `0x3001` is `ADDS r0, #1` outside an IT block and the
+/// non-flag-setting `ADD<c> r0, #1` inside one. Only the 16-bit executors
+/// use this helper; 32-bit forms carry an explicit S bit.
 fn add_flags_writeback(state: &mut CpuState, rd: u8, x: u32, y: u32, carry_in: bool) {
     let (result, carry, overflow) = add_with_carry(x, y, carry_in);
     state.write_reg(rd, result);
-    state.apsr.update_nz(result);
-    state.apsr.c = carry;
-    state.apsr.v = overflow;
+    if !in_it_block(state) {
+        state.apsr.update_nz(result);
+        state.apsr.c = carry;
+        state.apsr.v = overflow;
+    }
 }
 
 /// Update NZCV flags from a compare operation (no writeback).
@@ -455,11 +461,25 @@ fn write_special_reg(state: &mut CpuState, sysm: u8, mask: u8, value: u32) {
     }
 }
 
-/// Update NZ flags and write result to `rd`. Used by logic/shift instructions
-/// that do not touch C or V.
+/// 16-bit logical ops (AND/EOR/ORR/BIC/MVN/MUL/MOV imm): write `rd` and
+/// update NZ (C and V untouched) — only outside an IT block
+/// (`setflags = !InITBlock()`, see [`add_flags_writeback`]).
 fn logic_writeback(state: &mut CpuState, rd: u8, result: u32) {
     state.write_reg(rd, result);
-    state.apsr.update_nz(result);
+    if !in_it_block(state) {
+        state.apsr.update_nz(result);
+    }
+}
+
+/// 16-bit shifts (LSL/LSR/ASR imm, LSL/LSR/ASR/ROR reg): write `rd` and
+/// update NZ plus C = the shifter carry-out — only outside an IT block
+/// (`setflags = !InITBlock()`).
+fn shift_writeback(state: &mut CpuState, rd: u8, result: u32, carry: bool) {
+    state.write_reg(rd, result);
+    if !in_it_block(state) {
+        state.apsr.update_nz(result);
+        state.apsr.c = carry;
+    }
 }
 
 /// LSL with carry-out. For shift==0, C is unchanged (caller passes current C).
@@ -803,9 +823,8 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
     match *insn {
         // --- Move ---
         DecodedInsn::MovsImm8 { rd, imm8 } => {
-            let value = imm8 as u32;
-            state.write_reg(rd, value);
-            state.apsr.update_nz(value);
+            // MOV (immediate) T1: setflags = !InITBlock().
+            logic_writeback(state, rd, imm8 as u32);
             Ok(true)
         }
 
@@ -894,10 +913,11 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         // --- Shift (immediate) ---
         DecodedInsn::LslImm { rd, rm, imm5 } => {
             let value = state.read_reg(rm);
-            // LSL #0 = MOV Rd, Rm (carry unchanged).
+            // LSL #0 = MOV Rd, Rm (carry unchanged). That encoding (MOV
+            // (register) T2, `MOVS Rd, Rm`) is UNPREDICTABLE inside an IT
+            // block; we treat it like the other shifts (no flag update).
             let (result, carry) = lsl_c(value, imm5 as u32, state.apsr.c);
-            state.apsr.c = carry;
-            logic_writeback(state, rd, result);
+            shift_writeback(state, rd, result, carry);
             Ok(true)
         }
 
@@ -906,8 +926,7 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             // LSR #0 encodes LSR #32.
             let shift = if imm5 == 0 { 32 } else { imm5 as u32 };
             let (result, carry) = lsr_c(value, shift, state.apsr.c);
-            state.apsr.c = carry;
-            logic_writeback(state, rd, result);
+            shift_writeback(state, rd, result, carry);
             Ok(true)
         }
 
@@ -916,8 +935,7 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             // ASR #0 encodes ASR #32.
             let shift = if imm5 == 0 { 32 } else { imm5 as u32 };
             let (result, carry) = asr_c(value, shift, state.apsr.c);
-            state.apsr.c = carry;
-            logic_writeback(state, rd, result);
+            shift_writeback(state, rd, result, carry);
             Ok(true)
         }
 
@@ -970,8 +988,7 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             let value = state.read_reg(rdn);
             let shift = state.read_reg(rs) & 0xFF;
             let (result, carry) = lsl_c(value, shift, state.apsr.c);
-            state.apsr.c = carry;
-            logic_writeback(state, rdn, result);
+            shift_writeback(state, rdn, result, carry);
             Ok(true)
         }
 
@@ -979,8 +996,7 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             let value = state.read_reg(rdn);
             let shift = state.read_reg(rs) & 0xFF;
             let (result, carry) = lsr_c(value, shift, state.apsr.c);
-            state.apsr.c = carry;
-            logic_writeback(state, rdn, result);
+            shift_writeback(state, rdn, result, carry);
             Ok(true)
         }
 
@@ -988,8 +1004,7 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             let value = state.read_reg(rdn);
             let shift = state.read_reg(rs) & 0xFF;
             let (result, carry) = asr_c(value, shift, state.apsr.c);
-            state.apsr.c = carry;
-            logic_writeback(state, rdn, result);
+            shift_writeback(state, rdn, result, carry);
             Ok(true)
         }
 
@@ -997,8 +1012,7 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             let value = state.read_reg(rdn);
             let shift = state.read_reg(rs) & 0xFF;
             let (result, carry) = ror_c(value, shift, state.apsr.c);
-            state.apsr.c = carry;
-            logic_writeback(state, rdn, result);
+            shift_writeback(state, rdn, result, carry);
             Ok(true)
         }
 
@@ -2570,11 +2584,10 @@ mod tests {
     }
 
     // For in-IT-block tests we use MOV Rd, Rm (high register form, encoding
-    // 0x46xx) which does NOT update flags, so the condition check for
-    // subsequent instructions in the block sees a stable APSR. ARM
-    // specifies that flag-setting instructions before the last insn of an
-    // IT block produce UNPREDICTABLE results, so using non-flag-setting
-    // ops is also more realistic than MOVS.
+    // 0x46xx) which never updates flags, so the condition check for
+    // subsequent instructions in the block sees a stable APSR. (16-bit
+    // ADDS/MOVS/... encodings do not set flags inside an IT block either —
+    // `setflags = !InITBlock()`; see tests/it_block_flags.rs.)
 
     #[test]
     fn it_eq_taken() {

@@ -65,6 +65,7 @@ core0_main:
 
     ldr  r0, =core1_main
     str  r0, [r6, #0]
+    ldr  r1, [r6, #4]            @ ROM echoes ENTRY too
 
     @ Tight loop: write to SRAM bank 0 every iteration
     ldr  r2, =SRAM_TARGET

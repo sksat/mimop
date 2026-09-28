@@ -1400,19 +1400,18 @@ impl Rp2040System {
         if target_core == 1 && !self.core1.is_running() {
             // Pop the value Core 0 just pushed (it's in Core 1's RX FIFO)
             if let Some(value) = self.periph.sio.fifo.pop_back_rx(1) {
+                // The ROM reply (echo, or 0 on a restart) goes to Core 0's
+                // RX FIFO with a SEV so WFE-based SDK code wakes up. ENTRY
+                // is echoed too, then Core 1 runs.
                 match self.boot_protocol.process(value) {
-                    BootAction::Echo(echo) => {
-                        // Push echo to Core 0's RX FIFO
-                        self.periph.sio.fifo.push_rx(0, echo);
-                        // Signal Core 0 so WFE-based SDK code wakes up
+                    BootAction::Reply(reply) => {
+                        self.periph.sio.fifo.push_rx(0, reply);
                         self.core0.signal_event();
                     }
                     BootAction::Launch { entry, sp, vtor } => {
+                        self.periph.sio.fifo.push_rx(0, entry);
                         self.launch_core1(entry, sp, vtor);
-                    }
-                    BootAction::Reset => {
-                        // Protocol reset — drain Core 1's RX FIFO
-                        self.periph.sio.fifo.drain_rx(1);
+                        self.core0.signal_event();
                     }
                 }
             }

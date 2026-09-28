@@ -12,6 +12,7 @@ use essiun_rp2350::cpu::execute::execute_one;
 use essiun_rp2350::cpu::state::{CpuState, Registers};
 use object::LittleEndian;
 use object::read::elf::{ElfFile32, FileHeader};
+use object::{Object, ObjectSection};
 
 const SRAM_BASE: u32 = 0x2000_0000;
 const SRAM_SIZE: usize = 0x0004_0100; // >= marker address + 8 bytes
@@ -185,4 +186,49 @@ fn sum_array_from_c_at_o2() {
         return;
     };
     assert_eq!(result, 150);
+}
+
+/// True for a 16-bit Thumb data-processing halfword whose flag setting is
+/// `!InITBlock()` (shift/add/sub/mov immediate groups and the register
+/// data-processing group minus TST/CMP/CMN).
+fn is_it_sensitive_dp16(hw: u16) -> bool {
+    match hw >> 10 {
+        // 00xxxx: shift (imm), add/sub, MOV/CMP/ADD/SUB (imm8) — minus CMP imm8.
+        0b000000..=0b001111 => hw >> 11 != 0b00101,
+        // 010000: data processing (register) — minus TST(8)/CMP(10)/CMN(11).
+        0b010000 => !matches!((hw >> 6) & 0xF, 8 | 10 | 11),
+        _ => false,
+    }
+}
+
+#[test]
+fn it_block_16bit_ops_do_not_set_flags_from_c_at_o2() {
+    // GCC -O2 puts 16-bit "flag-setting" encodings (addeq / neglt / subcc)
+    // in the then-arm of an ITE whose else-arm is still conditional on the
+    // original compare; they must not update NZCV inside the IT block.
+    let Some(elf) = essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "it_cond_c")
+    else {
+        eprintln!("arm-none-eabi toolchain unavailable; skipping");
+        return;
+    };
+    // Guard: the compiler really emitted IT + an IT-sensitive 16-bit DP op
+    // (otherwise this test would not exercise the rule).
+    let elf_file = ElfFile32::<LittleEndian>::parse(elf.as_slice()).expect("ELF parse");
+    let text = elf_file.section_by_name(".text").expect(".text");
+    let code = text.data().expect(".text data");
+    let hws: Vec<u16> = code
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    let it_then_dp = hws
+        .windows(2)
+        .filter(|w| w[0] & 0xFF00 == 0xBF00 && w[0] & 0xF != 0 && is_it_sensitive_dp16(w[1]))
+        .count();
+    assert!(
+        it_then_dp >= 3,
+        "expected GCC to emit IT + 16-bit data-processing ops, found {it_then_dp}"
+    );
+
+    let result = run_elf(&elf).expect("C firmware did not produce a result");
+    assert_eq!(result, 0x7F, "pass mask (bit n = check n in it_cond_c.c)");
 }

@@ -1249,22 +1249,19 @@ impl Rp2350System {
         // straight through to firmware.
         if source_core == 0 && target_core == 1 && !self.core1_running {
             if let Some(value) = self.sio.fifo.pop_back_rx(1) {
+                // The ROM reply (echo, or 0 on a restart) lands on core0's
+                // RX FIFO with a SEV, so SDK-style
+                // `multicore_fifo_pop_blocking` (which spins on WFE) makes
+                // forward progress. ENTRY is echoed too, then core1 runs.
                 match self.boot_protocol.process(value) {
-                    BootAction::Echo(echo) => {
-                        // ROM echo lands on core0's RX FIFO and signals
-                        // an event so SDK-style `multicore_fifo_pop_blocking`
-                        // (which spins on WFE) makes forward progress.
-                        self.sio.fifo.push_rx(0, echo);
+                    BootAction::Reply(reply) => {
+                        self.sio.fifo.push_rx(0, reply);
                         self.signal_event(0);
                     }
                     BootAction::Launch { entry, sp, vtor } => {
+                        self.sio.fifo.push_rx(0, entry);
                         self.launch_core1(entry, sp, vtor);
                         self.signal_event(0);
-                    }
-                    BootAction::Reset => {
-                        // Protocol abort — drain core1's RX so a fresh
-                        // sequence can begin without garbage.
-                        self.sio.fifo.drain_rx(1);
                     }
                 }
             }

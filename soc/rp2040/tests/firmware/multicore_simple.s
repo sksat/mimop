@@ -5,8 +5,9 @@
 @
 @ Boot protocol sequence (Core 0 → FIFO_WR):
 @   0, 0, 1, VTOR, SP, ENTRY
-@ The emulator's boot protocol handler echoes each value
+@ The emulated boot ROM echoes each value (ENTRY included)
 @ back via FIFO_RD and launches Core 1 on the 6th value.
+@ The ENTRY echo is stored at 0x20010008 for the test.
 
 .syntax unified
 .cpu cortex-m0plus
@@ -21,6 +22,7 @@
 @ ─── Shared memory markers ───
 .equ MARKER_CORE0, 0x20010000
 .equ MARKER_CORE1, 0x20010004
+.equ ENTRY_ECHO,   0x20010008
 
 @ ─── Core 1 parameters ───
 .equ CORE1_VTOR,   0x20000000   @ same VTOR (vector table in SRAM)
@@ -74,7 +76,11 @@ core0_main:
     @ Value 6: ENTRY (Core 1 entry point, Thumb bit set by .thumb_func)
     ldr  r0, =core1_main
     str  r0, [r6, #0]
-    @ No echo for the last value — Core 1 jumps to entry
+    @ The boot ROM echoes ENTRY too before Core 1 jumps to it; keep the
+    @ echo for the test to check.
+    ldr  r1, [r6, #4]
+    ldr  r2, =ENTRY_ECHO
+    str  r1, [r2, #0]
 
     @ Write Core 0 marker
     ldr  r2, =MARKER_CORE0

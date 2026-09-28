@@ -74,8 +74,8 @@ core1_entry:
 
 @ multicore_launch_core1_raw: push each word, wait for the ROM echo, and
 @ restart the sequence on a mismatch. A zero word drains core0's RX FIFO
-@ and SEVs first. (The emulated boot ROM launches on ENTRY without echoing
-@ it, so the last word is pushed without waiting for an echo.)
+@ and SEVs first. The boot ROM echoes ENTRY too before launching core1,
+@ so every word, the last one included, waits for its echo.
 .thumb_func
 launch_core1:
     push    {r4-r6, lr}
@@ -99,8 +99,6 @@ push_cmd:
     beq     push_cmd
     str     r0, [r4, #FIFO_WR]
     sev
-    cmp     r6, #5
-    beq     launched                @ ENTRY: core1 is running
 wait_echo:
     ldr     r1, [r4, #FIFO_ST]
     tst     r1, #1
@@ -108,10 +106,10 @@ wait_echo:
     ldr     r1, [r4, #FIFO_RD]
     adds    r6, #1
     cmp     r1, r0
-    beq     next_cmd
-    movs    r6, #0                  @ mismatch: restart the sequence
-    b       next_cmd
-launched:
+    it      ne
+    movne   r6, #0                  @ mismatch: restart the sequence
+    cmp     r6, #6
+    bne     next_cmd                @ seq < 6: next word (ENTRY echo ends it)
     pop     {r4-r6, pc}
 
 @ run_all(r0 = core id)
@@ -224,6 +222,13 @@ p2_iter:
     str     r0, [r3, r7, lsl #2]
     b       1b
 p2_done:
+    @ Same per-core drift as phase 0 so the LDREX/STREX windows keep
+    @ overlapping in different alignments (not just on the first pass).
+    adds    r0, r7, #1
+    muls    r0, r4, r0
+    ands    r0, r0, #7
+2:  subs    r0, #1
+    bpl     2b
     subs    r4, #1
     bne     p2_iter
     movs    r0, #3

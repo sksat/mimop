@@ -348,11 +348,13 @@ fn pico_sdk_spin_locks_are_mutually_exclusive_across_cores() {
     // exactly: a change in step ordering or snoop timing shows up here.
     // Phase 0's per-core delay makes both SW-lock retry paths fire on both
     // cores (lock seen taken, and a strexb shot down by the other core's
-    // successful claim).
-    assert_eq!(contended_sw, [135, 167], "SW lock seen taken");
-    assert_eq!(strexb_fail_sw, [42, 31], "SW lock strexb shot down");
+    // successful claim); phase 2's does the same for the fetch-add STREX.
+    // (Launch timing is part of this: core0 waits for the boot ROM's ENTRY
+    // echo, as pico-sdk does, before it enters run_all.)
+    assert_eq!(contended_sw, [135, 168], "SW lock seen taken");
+    assert_eq!(strexb_fail_sw, [43, 31], "SW lock strexb shot down");
     assert_eq!(contended_hw, [199, 199], "HW lock seen taken");
-    assert_eq!(strex_fail, [1, 0], "fetch-add STREX failures");
+    assert_eq!(strex_fail, [22, 37], "fetch-add STREX failures");
     // The unlocked control loses exactly half the updates in lockstep.
     assert_eq!(mem(&mut sys, addr("plain_counter")), ITERS, "control");
 }

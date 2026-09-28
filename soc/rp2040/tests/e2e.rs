@@ -1887,12 +1887,18 @@ fn boot_protocol_launches_core1() {
         "Core 1 VTOR should be set"
     );
 
-    // Verify echo values were pushed to Core 0's RX FIFO
-    // (5 echoes: 0, 0, 1, VTOR, SP — entry does not echo, it launches)
-    for &expected in &[0u32, 0, 1, vtor, sp] {
+    // Verify echo values were pushed to Core 0's RX FIFO: the boot ROM
+    // echoes all six words, ENTRY included (pico-sdk's
+    // multicore_launch_core1_raw waits for that last echo too).
+    for &expected in boot_seq {
         let val = sys.periph.sio.read(0, 0x058); // Core 0 reads FIFO_RD
         assert_eq!(val, expected, "Echo mismatch");
     }
+    assert_eq!(
+        sys.periph.sio.read(0, 0x050) & 1,
+        0,
+        "exactly one reply per word"
+    );
 
     // Core 1 should have executed MOVS R5, #42 (launched during last step_one)
     assert_eq!(
@@ -1937,6 +1943,19 @@ fn firmware_multicore_simple() {
         Some(0xC1C1),
         "Core 1 should write 0xC1C1 marker\n  {}",
         sys.debug_summary()
+    );
+
+    // Core 0 popped the ROM's echo of ENTRY (core1_main | Thumb bit).
+    let echo = sys.bus.sram().read32(0x20010008).unwrap();
+    assert_eq!(echo & 1, 1, "ENTRY echo {echo:#x} keeps the Thumb bit");
+    assert!(
+        (0x2000_0000..0x2004_2000).contains(&echo),
+        "ENTRY echo {echo:#x} is the SRAM entry point"
+    );
+    assert_eq!(
+        sys.periph.sio.read(0, 0x050) & 0b1001,
+        0,
+        "core0 RX FIFO empty and no ROE"
     );
 }
 
@@ -2667,22 +2686,22 @@ fn boot_protocol_incomplete_then_retry() {
         .sram_mut()
         .load(core1_base + 2, &0xE7FEu16.to_le_bytes()); // B .
 
-    // Send broken boot sequence: 0, then 99 (not 0 → protocol resets)
+    // Send broken boot sequence: 0, then 99 where the ROM waits for the 1.
+    // The ROM restarts its handshake loop, which answers 0 (so the SDK sees
+    // reply != cmd and restarts from its first 0).
     sys.write_sio_core(0, 0x054, 0);
-    sys.step_one(); // process: Idle → GotZero1, Echo(0)
-
-    sys.write_sio_core(0, 0x054, 99); // expected 0, got 99 → Reset
     sys.step_one();
+    assert_eq!(sys.periph.sio.read(0, 0x058), 0, "echo of 0");
+
+    sys.write_sio_core(0, 0x054, 99);
+    sys.step_one();
+    assert_eq!(sys.periph.sio.read(0, 0x058), 0, "restart reply to 99");
 
     assert!(
         !sys.core1.is_running(),
         "Core 1 should NOT be running after failed sequence"
     );
-
-    // Drain echoes from Core 0's RX FIFO
-    while sys.periph.sio.read(0, 0x050) & 1 != 0 {
-        sys.periph.sio.read(0, 0x058);
-    }
+    assert_eq!(sys.periph.sio.read(0, 0x050) & 1, 0, "one reply per word");
 
     // Now send complete valid sequence
     let entry = core1_base | 1; // Thumb bit
