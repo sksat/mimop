@@ -17,6 +17,7 @@ pub mod elf;
 pub mod gpio;
 pub mod io_bank;
 pub mod memory;
+pub mod multicore;
 pub mod pio;
 pub mod uart;
 pub mod write_kind;
