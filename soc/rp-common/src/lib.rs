@@ -8,8 +8,9 @@
 //! the SoC crates (2026-06 refactor, X-B1).
 //!
 //! Deliberately minimal: extracted along the "RP2350 LED blink" vertical
-//! slice. `BankTracker`/`ArbitratedBus` (SRAM contention modelling) stay
-//! in `soc/rp2040` until RP2350 multicore needs them.
+//! slice, plus the core1 boot ROM launch protocol ([`multicore`]) that both
+//! SoCs' ROMs implement identically. `BankTracker`/`ArbitratedBus` (SRAM
+//! contention modelling) stay in `soc/rp2040` until RP2350 needs them.
 
 pub mod bus;
 pub mod dma;

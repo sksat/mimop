@@ -1,5 +1,6 @@
 //! Core 1 launch through pico-sdk's `multicore_launch_core1_raw` (copied
-//! verbatim into `tests/firmware/sdk_mc_launch.c`) on the full
+//! verbatim into `soc/rp-common/tests/firmware/sdk_mc_launch.c`, which
+//! `tests/firmware/sdk_mc_launch.c` `#include`s) on the full
 //! `Rp2040System`.
 //!
 //! The SDK pops a reply after every word of `0, 0, 1, VTOR, SP, ENTRY` and
