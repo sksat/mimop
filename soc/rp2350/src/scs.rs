@@ -140,8 +140,11 @@ pub const OFFSET_FPDSCR: u32 = 0xF3C;
 ///   read 0 too (silicon latches them at an exception entry that defers
 ///   the save).
 /// - S, SFRDY, TS, CLRONRETS, CLRONRET, LSPENS: Security Extension state
-///   (Non-secure FP context ownership / clearing). No Non-secure state is
-///   modelled, matching the SHCSR SecureFault bits.
+///   (FP context security ownership / Non-secure clearing). The emulator
+///   has no security state, so these are RAZ/WI, matching the SHCSR
+///   SecureFault bits. Known difference: on RP2350 silicon (TrustZone,
+///   running Secure) FPCCR.S tracks the FP context's security state and
+///   reads 1 once a Secure FP context exists; here it always reads 0.
 pub mod fpccr {
     pub const LSPACT: u32 = 1 << 0;
     pub const USER: u32 = 1 << 1;

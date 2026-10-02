@@ -215,8 +215,9 @@ pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>>(
     let on_main = state.sp_is_main();
 
     // Eager FP context stacking: if the interrupted context had an active FP
-    // context (CONTROL.FPCA == 1, set by [`crate::cpu::execute`] on any VFP
-    // instruction) we push the *extended* frame (FType=0) which also carries
+    // context (CONTROL.FPCA == 1, set by [`crate::cpu::execute`] when an FP
+    // instruction opens a new context with FPCCR.ASPEN = 1, or by MSR CONTROL)
+    // we push the *extended* frame (FType=0) which also carries
     // S0-S15 + FPSCR, so the handler may freely clobber them. Otherwise the
     // classic basic frame (FType=1) is pushed unchanged.
     let fp_active = state.control & CONTROL_FPCA_BIT != 0;
