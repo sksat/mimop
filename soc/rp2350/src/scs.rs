@@ -31,6 +31,14 @@
 //! ENDIANNESS = 0 on read were already modelled). ICSR.VECTPENDING /
 //! ISRPENDING / RETTOBASE / ISRPREEMPT still read 0.
 //!
+//! The FP context registers FPCCR / FPCAR / FPDSCR (0xF34-0xF3C) give the
+//! executor its ARMv8-M `ExecuteFPCheck` inputs: FPCCR.ASPEN decides
+//! whether the first FP instruction of a new context sets CONTROL.FPCA,
+//! and FPDSCR supplies that context's initial FPSCR. Only the Secure view
+//! of a core without the Security Extension is modelled, and FP context
+//! stacking stays eager, so the lazy-stacking state (LSPACT and friends)
+//! is RAZ/WI; see [`fpccr`].
+//!
 //! Anything else inside the 0xE000E000-0xE000EFFF window reads as 0 and
 //! accepts writes silently — the upstream silent-stub policy R-2 used
 //! is preserved for unimplemented registers.
@@ -71,6 +79,15 @@ pub struct Scs {
     /// is 0 → every coprocessor disabled. Enforcement (NOCP) lives in the
     /// executor (`cpu::coproc::cp_enabled`, VFP gate in `cpu::execute`).
     cpacr: u32,
+    /// FPCCR: only [`fpccr::WRITABLE`] (ASPEN / LSPEN) is stored; every
+    /// other field is RAZ/WI (see [`fpccr`]).
+    fpccr: u32,
+    /// FPCAR (bits [31:3]): software R/W storage. Eager stacking never
+    /// writes it (it only matters to a deferred lazy save).
+    fpcar: u32,
+    /// FPDSCR: AHP / DN / FZ / RMode ([`FPDSCR_MASK`]); loaded into FPSCR
+    /// when an FP instruction creates a new FP context.
+    fpdscr: u32,
     /// PENDSV set-bit (programmable by ICSR.PENDSVSET / cleared by ICSR.PENDSVCLR).
     pendsv_set: bool,
     /// SysTick pending set-bit (ICSR.PENDSTSET / .PENDSTCLR, and the
@@ -103,6 +120,61 @@ const OFFSET_CFSR: u32 = 0xD28;
 const OFFSET_HFSR: u32 = 0xD2C;
 const OFFSET_MMFAR: u32 = 0xD34;
 const OFFSET_BFAR: u32 = 0xD38;
+/// FP context registers (ARMv8-M ARM D1.2 FPCCR / FPCAR / FPDSCR).
+pub const OFFSET_FPCCR: u32 = 0xF34;
+pub const OFFSET_FPCAR: u32 = 0xF38;
+pub const OFFSET_FPDSCR: u32 = 0xF3C;
+
+/// FPCCR bit definitions (ARMv8-M ARM FPCCR, Secure view of a Cortex-M33).
+///
+/// Modelled: ASPEN (bit 31, reset 1) gates the automatic CONTROL.FPCA
+/// set + FPDSCR → FPSCR load in `ExecuteFPCheck`; LSPEN (bit 30, reset 1)
+/// is stored and read back but has no effect, because FP context stacking
+/// is always eager (the S0-S15 / FPSCR area of the extended frame is
+/// written at exception entry whatever LSPEN says).
+///
+/// RAZ/WI as a consequence of that model:
+/// - LSPACT (bit 0) reads 0: with eager stacking no lazy save is ever
+///   outstanding. USER / THREAD / HFRDY / MMRDY / BFRDY / MONRDY /
+///   SPLIMVIOL / UFRDY only describe such an outstanding save, so they
+///   read 0 too (silicon latches them at an exception entry that defers
+///   the save).
+/// - S, SFRDY, TS, CLRONRETS, CLRONRET, LSPENS: Security Extension state
+///   (Non-secure FP context ownership / clearing). No Non-secure state is
+///   modelled, matching the SHCSR SecureFault bits.
+pub mod fpccr {
+    pub const LSPACT: u32 = 1 << 0;
+    pub const USER: u32 = 1 << 1;
+    pub const S: u32 = 1 << 2;
+    pub const THREAD: u32 = 1 << 3;
+    pub const HFRDY: u32 = 1 << 4;
+    pub const MMRDY: u32 = 1 << 5;
+    pub const BFRDY: u32 = 1 << 6;
+    pub const SFRDY: u32 = 1 << 7;
+    pub const MONRDY: u32 = 1 << 8;
+    pub const SPLIMVIOL: u32 = 1 << 9;
+    pub const UFRDY: u32 = 1 << 10;
+    pub const TS: u32 = 1 << 26;
+    pub const CLRONRETS: u32 = 1 << 27;
+    pub const CLRONRET: u32 = 1 << 28;
+    pub const LSPENS: u32 = 1 << 29;
+    /// Lazy state preservation enable (stored only; stacking is eager).
+    pub const LSPEN: u32 = 1 << 30;
+    /// Automatic state preservation enable: FP instructions set
+    /// CONTROL.FPCA and load FPSCR from FPDSCR for a new FP context.
+    pub const ASPEN: u32 = 1 << 31;
+    /// Architectural reset value (ASPEN = LSPEN = 1).
+    pub const RESET: u32 = ASPEN | LSPEN;
+    /// Bits software can write and read back in this model.
+    pub const WRITABLE: u32 = ASPEN | LSPEN;
+}
+
+/// FPDSCR implemented bits: AHP [26], DN [25], FZ [24], RMode [23:22]
+/// (the FPSCR fields a new FP context starts from). Everything else is
+/// RES0 on the Cortex-M33 (no FZ16 / LTPSIZE: those are Armv8.1-M).
+pub const FPDSCR_MASK: u32 = 0x07C0_0000;
+/// FPCAR.ADDRESS [31:3]; bits [2:0] are RES0.
+pub const FPCAR_MASK: u32 = 0xFFFF_FFF8;
 
 /// CFSR bit definitions (ARMv8-M ARM D1.2.7 CFSR: MMFSR [7:0], BFSR [15:8],
 /// UFSR [31:16]). F1 latches UNDEFINSTR / INVSTATE / NOCP; F2 adds
@@ -271,6 +343,9 @@ impl Default for Scs {
             bfar: 0,
             active: Vec::new(),
             cpacr: 0,
+            fpccr: fpccr::RESET,
+            fpcar: 0,
+            fpdscr: 0,
             pendsv_set: false,
             pendst_set: false,
             nmi_pending: false,
@@ -415,6 +490,21 @@ impl Scs {
     /// CPACR (retained CP0/4/5/7/10/11 access-control fields; others read 0).
     pub fn cpacr(&self) -> u32 {
         self.cpacr
+    }
+
+    /// FPCCR read value (ASPEN / LSPEN; every other field reads 0).
+    pub fn fpccr(&self) -> u32 {
+        self.fpccr
+    }
+
+    /// FPCAR (software-written address; never updated by stacking).
+    pub fn fpcar(&self) -> u32 {
+        self.fpcar
+    }
+
+    /// FPDSCR (AHP / DN / FZ / RMode).
+    pub fn fpdscr(&self) -> u32 {
+        self.fpdscr
     }
 
     pub fn aircr_prigroup(&self) -> u8 {
@@ -568,6 +658,9 @@ impl Scs {
             // CPACR: implemented access-control fields are retained and read
             // back; all other bits read as 0 (FPU PoC step F0).
             OFFSET_CPACR => self.cpacr,
+            OFFSET_FPCCR => self.fpccr,
+            OFFSET_FPCAR => self.fpcar,
+            OFFSET_FPDSCR => self.fpdscr,
             _ => 0,
         }
     }
@@ -632,6 +725,9 @@ impl Scs {
             // implements (CP0/4/5/7/10/11) so firmware can enable them and
             // read the bits back. Unassigned fields are RAZ/WI.
             OFFSET_CPACR => self.cpacr = value & CPACR_IMPLEMENTED_MASK,
+            OFFSET_FPCCR => self.fpccr = value & fpccr::WRITABLE,
+            OFFSET_FPCAR => self.fpcar = value & FPCAR_MASK,
+            OFFSET_FPDSCR => self.fpdscr = value & FPDSCR_MASK,
             // Anything else inside the 4KB SCS window is silently absorbed.
             _ => {}
         }
@@ -917,6 +1013,73 @@ mod tests {
             assert!(scs.write(OFFSET_CPACR, 0b11 << (2 * cp)));
             assert_eq!(scs.cpacr(), 0, "CP{cp} must be RAZ/WI");
         }
+    }
+
+    #[test]
+    fn fp_context_registers_reset_values() {
+        let scs = Scs::new();
+        // ASPEN = LSPEN = 1 (ARMv8-M FPCCR reset); LSPACT etc. 0.
+        assert_eq!(scs.read(OFFSET_FPCCR), 0xC000_0000);
+        assert_eq!(scs.fpccr(), fpccr::ASPEN | fpccr::LSPEN);
+        assert_eq!(scs.read(OFFSET_FPDSCR), 0);
+        assert_eq!(scs.read(OFFSET_FPCAR), 0);
+    }
+
+    #[test]
+    fn fpccr_keeps_aspen_lspen_and_the_rest_is_raz_wi() {
+        let mut scs = Scs::new();
+        scs.write(OFFSET_FPCCR, 0);
+        assert_eq!(scs.read(OFFSET_FPCCR), 0, "ASPEN / LSPEN clearable");
+        scs.write(OFFSET_FPCCR, fpccr::ASPEN);
+        assert_eq!(scs.read(OFFSET_FPCCR), fpccr::ASPEN);
+        scs.write(OFFSET_FPCCR, fpccr::LSPEN);
+        assert_eq!(scs.read(OFFSET_FPCCR), fpccr::LSPEN);
+        // LSPACT (eager stacking: never outstanding), the lazy-save *RDY /
+        // USER / THREAD / SPLIMVIOL bits and the Security Extension bits
+        // (S, SFRDY, TS, CLRONRETS, CLRONRET, LSPENS) are RAZ/WI.
+        scs.write(OFFSET_FPCCR, 0xFFFF_FFFF);
+        assert_eq!(scs.read(OFFSET_FPCCR), 0xC000_0000);
+        for bit in [
+            fpccr::LSPACT,
+            fpccr::USER,
+            fpccr::S,
+            fpccr::THREAD,
+            fpccr::HFRDY,
+            fpccr::MMRDY,
+            fpccr::BFRDY,
+            fpccr::SFRDY,
+            fpccr::MONRDY,
+            fpccr::SPLIMVIOL,
+            fpccr::UFRDY,
+            fpccr::TS,
+            fpccr::CLRONRETS,
+            fpccr::CLRONRET,
+            fpccr::LSPENS,
+        ] {
+            scs.write(OFFSET_FPCCR, bit);
+            assert_eq!(scs.read(OFFSET_FPCCR), 0, "{bit:#x} must be RAZ/WI");
+        }
+    }
+
+    #[test]
+    fn fpdscr_keeps_ahp_dn_fz_rmode_only() {
+        let mut scs = Scs::new();
+        scs.write(OFFSET_FPDSCR, 0xFFFF_FFFF);
+        assert_eq!(scs.read(OFFSET_FPDSCR), 0x07C0_0000);
+        // RMode = RZ (0b11) alone.
+        scs.write(OFFSET_FPDSCR, 0b11 << 22);
+        assert_eq!(scs.fpdscr(), 0x00C0_0000);
+        // NZCV / QC / cumulative flags / Armv8.1-M FZ16 never stick.
+        scs.write(OFFSET_FPDSCR, 0xF800_009F | (1 << 19));
+        assert_eq!(scs.fpdscr(), 0);
+    }
+
+    #[test]
+    fn fpcar_is_doubleword_aligned_storage() {
+        let mut scs = Scs::new();
+        scs.write(OFFSET_FPCAR, 0x2003_FF8F);
+        assert_eq!(scs.read(OFFSET_FPCAR), 0x2003_FF88);
+        assert_eq!(scs.fpcar(), 0x2003_FF88);
     }
 
     #[test]

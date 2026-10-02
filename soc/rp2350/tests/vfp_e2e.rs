@@ -1376,9 +1376,13 @@ fn fp_context_preserved_across_timer_irq() {
 
     // Thread program: enable CPACR, touch the FP unit (sets CONTROL.FPCA so
     // the next exception entry stacks the extended frame), then park in `B .`.
+    // The first FP instruction opens a new FP context (FPSCR = FPDSCR), so
+    // the sentinel FPSCR is written by the thread after it.
     let mut thread = Vec::new();
     enable_cpacr_via_firmware(&mut thread);
     vmov_reg_f32(&mut thread, 0, 0); // VMOV S0, S0 — no-op value-wise, sets FPCA
+    load_imm32(&mut thread, 1, ORIG_FPSCR);
+    vmsr(&mut thread, 1); // FPSCR = sentinel
     b_dot(&mut thread);
 
     // Handler: clobber a representative span of the FP register file plus
@@ -1418,7 +1422,6 @@ fn fp_context_preserved_across_timer_irq() {
         for i in 0..32 {
             state.reg.s[i] = 0xA000_0000 + i as u32;
         }
-        state.reg.fpscr = ORIG_FPSCR;
     }
 
     // Arm TIMER0 alarm0 for 1 us so the IRQ fires while the thread is parked.

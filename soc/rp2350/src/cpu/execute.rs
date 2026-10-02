@@ -232,6 +232,48 @@ fn fpu_enabled<Ctx, B: BusAccessor<Ctx>>(state: &CpuState, bus: &mut B, ctx: &Ct
     coproc::cp_enabled(cpacr, 10, coproc::is_privileged(state))
 }
 
+/// CONTROL.FPCA (bit 2): an FP context is active.
+const CONTROL_FPCA: u8 = 0x04;
+/// FPCCR / FPDSCR (SCB), read over the bus like CPACR and CCR.
+const FPCCR_ADDR: u32 = 0xE000_EF34;
+const FPDSCR_ADDR: u32 = 0xE000_EF3C;
+const FPCCR_ASPEN: u32 = 1 << 31;
+/// FPDSCR AHP / DN / FZ / RMode.
+const FPDSCR_MASK: u32 = 0x07C0_0000;
+
+/// The new-FP-context part of ARMv8-M `ExecuteFPCheck`, for an FP
+/// instruction that passed the CPACR gate while CONTROL.FPCA = 0: with
+/// FPCCR.ASPEN = 1 it sets CONTROL.FPCA and replaces FPSCR with FPDSCR
+/// (`FPSCR = FPDSCR` — AHP / DN / FZ / RMode come from FPDSCR, and NZCV,
+/// IDC and the cumulative exception flags start at 0 since FPDSCR has no
+/// such bits). With ASPEN = 0 nothing changes: FPCA stays 0 (so the next
+/// exception stacks a basic frame) and FPSCR is inherited.
+///
+/// FPCA = 1 is the common case and skips this entirely, so the bus reads
+/// only happen once per FP context. Without the Security Extension there
+/// is no SFPA / FPDSCR_NS selection, and since stacking is eager no lazy
+/// save is ever pending (FPCCR.LSPACT = 0), so the `PreserveFPState` step
+/// never applies. A bus without the SCS (bare `MockBus`) reads as the
+/// reset values: ASPEN = 1, FPDSCR = 0.
+///
+/// Known deviation: an FP instruction that then faults (VLDR BusFault,
+/// VPUSH STKOF, ...) is rolled back as a whole by the non-retire rule in
+/// `step`, so the context it opened is undone too; on silicon
+/// `ExecuteFPCheck` precedes the memory access and FPCA stays set.
+fn execute_fp_check_new_context<Ctx, B: BusAccessor<Ctx>>(
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+) {
+    let fpccr = bus.read32(ctx, FPCCR_ADDR).unwrap_or(FPCCR_ASPEN);
+    if fpccr & FPCCR_ASPEN == 0 {
+        return;
+    }
+    let fpdscr = bus.read32(ctx, FPDSCR_ADDR).unwrap_or(0);
+    state.fpscr = fpdscr & FPDSCR_MASK;
+    state.control |= CONTROL_FPCA;
+}
+
 /// Whether an instruction belongs to the FPv5-SP VFP subset that is gated by
 /// CPACR. Kept narrow so the enforcement branch never runs for ordinary
 /// (non-coprocessor) instructions.
@@ -809,15 +851,9 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         if !fpu_enabled(state, bus, ctx) {
             return Err(CpuError::NoCoprocessor);
         }
-        // Eager FP context stacking (FPU exception-safety): executing any
-        // VFP instruction marks the FP context active by setting
-        // CONTROL.FPCA (bit 2). A subsequent exception entry consults FPCA
-        // to decide whether to push the extended (FType=0) frame so that
-        // S0-S15/FPSCR survive the handler. Set conservatively for every
-        // is_vfp_insn (including read-only VMRS) — ARMv8-M ARM B3.3.2.
-        // SFPA (bit 3, Secure) is irrelevant without TrustZone. MSR CONTROL
-        // never writes FPCA, so this is the only producer of the bit.
-        state.control |= 0x04;
+        if state.control & CONTROL_FPCA == 0 {
+            execute_fp_check_new_context(state, bus, ctx);
+        }
     }
 
     match *insn {

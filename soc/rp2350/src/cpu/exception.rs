@@ -15,7 +15,8 @@
 //! xPSR[9] is set so the matching return pops it back (ARMv8-M ARM B3.3.1).
 //!
 //! FPU eager FP context stacking IS supported: if CONTROL.FPCA is set at
-//! entry (any VFP instruction was executed in the interrupted context — see
+//! entry (a VFP instruction was executed in the interrupted context with
+//! FPCCR.ASPEN = 1, or software set FPCA with MSR CONTROL — see
 //! [`crate::cpu::execute`]) the *extended* FType=0 frame is pushed, which adds
 //! S0-S15 (SP+0x20..+0x5C), FPSCR (SP+0x60) and a reserved word (SP+0x64)
 //! *above* the basic integer frame for a 104-byte total (ARMv8-M ARM B3.19).
@@ -36,8 +37,14 @@
 //! ([`enter_tail_chained`]).
 //!
 //! Scope-out (see DESIGN.md §10.9 KNOWN LIMITATIONS):
-//! - True-lazy FP stacking (FPCCR.LSPEN/LSPACT, FPCAR, deferred push) — this
-//!   is *eager* stacking only; FPCCR.ASPEN detail is likewise deferred
+//! - True-lazy FP stacking (deferred push, FPCCR.LSPACT / FPCAR, the
+//!   `PreserveFPState` on the handler's first FP instruction) — this is
+//!   *eager* stacking only: the FP area is written at entry whatever
+//!   FPCCR.LSPEN says, FPCCR.LSPACT always reads 0 and FPCAR is never
+//!   written. FPCCR.ASPEN (whether FP instructions set CONTROL.FPCA) and
+//!   FPDSCR (the new context's FPSCR) are honoured by the executor
+//!   (`execute_fp_check_new_context` in [`crate::cpu::execute`]); entry
+//!   decides the frame from CONTROL.FPCA alone, as the architecture does.
 //! - PSP-driven Thread mode swap on entry
 //! - (NMI / PendSV / SysTick entry is arbitrated in `crate::sysexc`
 //!   since fault step F3 and uses this module's entry path like any

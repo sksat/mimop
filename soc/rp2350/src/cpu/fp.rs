@@ -409,7 +409,8 @@ pub(super) fn decode_t1(hw1: u16, hw2: u16) -> DecodedInsn {
 // ---------------------------------------------------------------------------
 
 /// Execute one of the instructions this module decodes. The caller has
-/// already applied the CPACR.CP10 gate and set CONTROL.FPCA.
+/// already applied the CPACR.CP10 gate and the new-FP-context step of
+/// `ExecuteFPCheck` (CONTROL.FPCA / FPDSCR when FPCCR.ASPEN = 1).
 pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
     state: &mut CpuState,
     bus: &mut B,
