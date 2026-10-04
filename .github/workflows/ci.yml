@@ -39,7 +39,7 @@ jobs:
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2.9.1
+      - uses: Swatinem/rust-cache@v2.9.2
       - name: Install ARM toolchain + AVR binutils
         run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi gdb-multiarch binutils-avr
       - name: Install thumbv6m-none-eabi target (for RTT/defmt test firmware)
@@ -65,7 +65,7 @@ jobs:
       - name: Sync PlatformIO env (warm uv cache before tests)
         run: uv sync --project soc/atmega328p/tests/firmware-pio
       - name: Install probe-rs (for BMP E2E tests)
-        uses: taiki-e/install-action@v2.52.5
+        uses: taiki-e/install-action@v2.87.22
         with:
           # Pin: 0.32.0+ broke chip auto-detect in `probe-rs info`, causing
           # soc/rp2040/tests/bmp_e2e.rs::probe_rs_info_discovers_dp_and_ap
@@ -80,12 +80,12 @@ jobs:
         run: make -j -C soc/rp2040/tests/firmware
       - name: Build AVR test firmware ELFs
         run: make -j -C soc/atmega328p/tests/firmware
-      - uses: actions/upload-artifact@v7.0.0
+      - uses: actions/upload-artifact@v7.0.1
         with:
           name: test-firmware
           path: soc/rp2040/tests/firmware/*.elf
           retention-days: 1
-      - uses: actions/upload-artifact@v7.0.0
+      - uses: actions/upload-artifact@v7.0.1
         with:
           name: test-firmware-avr
           path: soc/atmega328p/tests/firmware/*.elf
@@ -105,8 +105,8 @@ jobs:
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
           targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2.9.1
-      - uses: taiki-e/install-action@v2.52.5
+      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: taiki-e/install-action@v2.87.22
         with:
           tool: wasm-pack@0.14.0
       - name: Install binaryen (wasm-opt)
@@ -129,7 +129,7 @@ jobs:
           sudo tar xzf "$tarball" -C /usr/local --strip-components=1
           rm -f "$tarball"
       - run: ./web/bindings/build-wasm.sh
-      - uses: actions/upload-artifact@v7.0.0
+      - uses: actions/upload-artifact@v7.0.1
         with:
           name: wasm-pkg
           path: web/bindings/pkg/
@@ -202,7 +202,7 @@ jobs:
       - name: Install Playwright browsers
         run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:e2e
-      - uses: actions/upload-artifact@v7.0.0
+      - uses: actions/upload-artifact@v7.0.1
         if: failure()
         with:
           name: playwright-report
@@ -222,7 +222,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-      - uses: Swatinem/rust-cache@v2.9.1
+      - uses: Swatinem/rust-cache@v2.9.2
       # Packages every publishable crate and verifies it builds from the
       # packaged tarball, resolving inter-crate deps in dependency order.
       # essiun-wasm is skipped automatically (publish = false).
@@ -233,6 +233,6 @@ jobs:
     runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
     steps:
       - uses: actions/checkout@v6.0.2
-      - uses: EmbarkStudios/cargo-deny-action@v2.0.20
+      - uses: EmbarkStudios/cargo-deny-action@v2.1.1
         with:
           command: check all
