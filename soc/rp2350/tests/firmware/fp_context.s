@@ -1,5 +1,8 @@
 @ FP context E2E firmware: FPCCR.ASPEN / FPDSCR / CONTROL.FPCA on the
-@ RP2350 Cortex-M33 (ARMv8-M ExecuteFPCheck, eager context stacking).
+@ RP2350 Cortex-M33 (ARMv8-M ExecuteFPCheck). Stacking runs with the reset
+@ FPCCR.LSPEN = 1, so the S1 handler's first FP instruction is what writes
+@ the thread FPSCR into the extended frame it reads back (lazy save; see
+@ fp_lazy.s for the lazy mechanics themselves).
 @
 @ Thread mode runs with FPSCR = N | RN; FPDSCR = AHP | DN | FZ | RP. The
 @ probe operation is 1.0 + 2^-30, which is 1.0 under RN and 0x3F800001
@@ -8,7 +11,8 @@
 @
 @   R  register reset values / masks through the CPU bus
 @      +0x00 FPCCR at reset            +0x04 FPDSCR at reset
-@      +0x08 FPCCR after writing ~0    +0x0C FPDSCR after writing ~0
+@      +0x08 FPCCR after writing ~0 (lazy state R/W, Security fields RAZ)
+@      +0x0C FPDSCR after writing ~0
 @      +0x10 FPCAR after writing ~0
 @   S1 ASPEN = 1: an SVC handler's first FP instruction opens a new FP
 @      context

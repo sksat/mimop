@@ -16,11 +16,12 @@
 //! flags, ARM NaN propagation) is covered by `tests/vfp_fpscr.rs`.
 //! Bit-exact guarantees apply to VMOV/VLDR/VSTR and the VMOV modified
 //! immediate as well as the arithmetic. Double precision
-//! (CP11) is unsupported. *True-lazy* FP stacking (FPCCR.LSPACT / FPCAR) is
-//! not implemented, but *eager* FP context stacking IS: executing any VFP
-//! instruction sets CONTROL.FPCA, so an exception taken mid-FP pushes the
-//! extended (FType=0) frame and S0-S15/FPSCR survive the handler. See
-//! `fp_context_preserved_across_timer_irq` below.
+//! (CP11) is unsupported. FP context stacking is supported: executing any
+//! VFP instruction sets CONTROL.FPCA, so an exception taken mid-FP
+//! allocates the extended (FType=0) frame and S0-S15/FPSCR survive the
+//! handler — saved lazily by the handler's first FP instruction with the
+//! reset FPCCR.LSPEN = 1 (`tests/fp_lazy.rs`), eagerly at entry with
+//! LSPEN = 0. See `fp_context_preserved_across_timer_irq` below.
 
 use essiun_core::time::Tick;
 use essiun_rp2350::system::{CpuCore, Rp2350System};
@@ -786,8 +787,7 @@ fn vmov_to_pc_halts_instead_of_corrupting_pc() {
 // --- F3: VCMP / VCMPE.F32 → FPSCR.NZCV, VMRS APSR_nzcv, float branch ------
 //
 // VCMPE and VCMP set identical NZCV; they differ only in raising IOC on a
-// quiet NaN (pinned in tests/vfp_fpscr.rs). Lazy FP stacking is still
-// unsupported. (VCVT lands in F4;
+// quiet NaN (pinned in tests/vfp_fpscr.rs). (VCVT lands in F4;
 // VSQRT/VABS/VNEG/VMOV-reg in the two-register copy/unary group below.)
 
 /// Run `VCMP S0, S1` over the real system with S0=a, S1=b and return the
@@ -1171,7 +1171,7 @@ fn vcvt_faults_when_cpacr_disabled() {
 // clear (& 0x7FFFFFFF) and VNEG as a sign flip (^ 0x80000000) — pure bit ops,
 // NOT f32::abs/neg — so NaN payloads and -0.0 survive verbatim (proven below).
 // VSQRT rounds per FPSCR.RMode (RN here); a negative operand yields the
-// default NaN with IOC (tests/vfp_fpscr.rs). Lazy FP stacking is absent.
+// default NaN with IOC (tests/vfp_fpscr.rs).
 
 /// Load `src_bits` into S0, run one unary op (encoded by `emit`) writing S1,
 /// and return the raw bits of S1.
@@ -1357,15 +1357,16 @@ fn vsqrt_faults_when_cpacr_disabled() {
     assert_nocp_delivered(&mut sys, "VSQRT");
 }
 
-// --- FPU eager FP context stacking across an exception (R-4) --------------
+// --- FPU FP context stacking across an exception (R-4) --------------------
 
 /// End-to-end proof of FPU exception safety: a Thread that is using the FP
 /// unit (CONTROL.FPCA set by a VFP instruction) takes a TIMER0 IRQ; the
 /// handler clobbers S0-S15/FPSCR *and* S16-S31 with its own VFP work, then
 /// `BX LR`. After the return the caller-visible FP context (S0-S15 + FPSCR)
 /// must be exactly what it was before the interrupt — the extended (FType=0)
-/// exception frame stacked and unstacked them. S16-S31 are callee-saved and
-/// are NOT stacked, so they keep the handler's clobbered values.
+/// exception frame preserved (lazily, at the handler's first FP
+/// instruction) and unstacked them. S16-S31 are callee-saved and are NOT
+/// stacked, so they keep the handler's clobbered values.
 #[test]
 fn fp_context_preserved_across_timer_irq() {
     const HANDLER_BASE: u32 = 0x2000_1000;

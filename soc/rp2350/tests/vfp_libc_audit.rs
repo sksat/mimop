@@ -2,10 +2,11 @@
 //! 32-bit FP instruction (objdump mnemonic `v*` / `fldm*` / `fstm*`) in the
 //! hard-float Cortex-M33 multilib `libc.a`, `libm.a` and `libgcc.a` must
 //! decode to an implemented VFP variant — never `Undefined` or the silent
-//! `CoprocStub` (the only CP10/CP11 words allowed on the stub are VLSTM /
-//! VLLDM, which the hard-float multilib does not contain; the soft-float
-//! libgcc's `__gnu_cmse_nonsecure_call` does, and `libc_decode_audit.rs`
-//! allows exactly those there).
+//! `CoprocStub` (no CP10/CP11 word decodes to the stub any more; VLSTM /
+//! VLLDM are UNDEFINED without the Security Extension. The hard-float
+//! multilib does not contain them; the soft-float libgcc's
+//! `__gnu_cmse_nonsecure_call` does, and `libc_decode_audit.rs` allows
+//! exactly those there).
 //!
 //! `libc_decode_audit.rs` guards the same libraries word-by-word regardless
 //! of mnemonic (every `Undefined` / `CoprocStub` outside a documented

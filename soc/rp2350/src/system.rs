@@ -835,6 +835,15 @@ impl Rp2350System {
                     self.halt_reason = Some(format!("core{core_id} cpu error: {e:?}{context}"));
                     return false;
                 };
+                // A failed lazy FP save escalates against the FPCCR
+                // capture and may let the FP instruction continue.
+                if matches!(
+                    cause,
+                    crate::sysexc::FaultCause::LazyFpNoCp
+                        | crate::sysexc::FaultCause::LazyFpBus { .. }
+                ) {
+                    return self.deliver_lazy_fp_fault(core_id, cause);
+                }
                 // Architectural fault: the faulting instruction did not
                 // retire (SVC did — PC already points past it). Deliver
                 // through the common system-exception entry path.
@@ -914,7 +923,7 @@ impl Rp2350System {
                 state,
                 &mut bus_for_return,
                 &(),
-                nvic,
+                scs,
                 exc_return,
             ) {
                 Ok(true) => {
@@ -1467,6 +1476,37 @@ impl Rp2350System {
             core_id,
         };
         match crate::sysexc::deliver_sync_fault(core_id, state, &mut bus, &(), nvic, scs, cause) {
+            Ok(_) => true,
+            Err(lockup) => {
+                self.enter_lockup(lockup);
+                false
+            }
+        }
+    }
+
+    /// Deliver a fault raised by `core_id`'s lazy FP state save
+    /// (`PreserveFPState`). The FP instruction that triggered it did not
+    /// retire: either the fault preempts (pended, taken by this tick's
+    /// arbitration; HardFault entered at once) and the instruction retries
+    /// the save after the handler, or the fault waits pended with
+    /// FPCCR.LSPACT cleared and the instruction runs on the next step
+    /// without the save. Returns `false` (system halted) on lockup.
+    fn deliver_lazy_fp_fault(&mut self, core_id: u32, cause: crate::sysexc::FaultCause) -> bool {
+        let (core, nvic, scs) = if core_id == 0 {
+            (&mut self.core0, &mut self.nvic0, &mut self.scs0)
+        } else {
+            (&mut self.core1, &mut self.nvic1, &mut self.scs1)
+        };
+        let CpuCore::Arm(state) = core else {
+            unreachable!("faults are only raised by an ARM core");
+        };
+        let mut bus = SimpleBusOnly {
+            bus: &mut self.bus,
+            monitor: &mut self.global_monitor,
+            core_id,
+        };
+        match crate::sysexc::deliver_lazy_fp_fault(core_id, state, &mut bus, &(), nvic, scs, cause)
+        {
             Ok(_) => true,
             Err(lockup) => {
                 self.enter_lockup(lockup);

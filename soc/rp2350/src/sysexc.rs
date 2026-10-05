@@ -63,19 +63,30 @@
 //! the core locks up. A failed exception return ([`deliver_unstacking_fault`])
 //! deactivates the returning exception, latches UNSTKERR and tail-chains
 //! into BusFault / HardFault with the unread frame left in place.
+//!
+//! Lazy FP context preservation: an entry that allocates an extended frame
+//! with FPCCR.LSPEN = 1 records the deferred save ([`take_exception`] →
+//! ARMv8-M `UpdateFPCCR`: FPCAR, LSPACT and the USER / THREAD / HFRDY /
+//! BFRDY / MMRDY / UFRDY / SPLIMVIOL capture of the *interrupted* context).
+//! A fault during the save itself (`PreserveFPState`, run by the executor
+//! for the first FP instruction while LSPACT = 1) goes through
+//! [`deliver_lazy_fp_fault`], which escalates against those captured *RDY
+//! bits instead of the current priority (`TakePreserveFPException`).
 
 use std::fmt;
 
 use essiun_core::bus::{BusAccessor, BusError};
 
 use crate::cpu::CpuState;
+use crate::cpu::coproc::is_privileged;
 use crate::cpu::exception::{
     StackingFailure, StackingFault, enter_after_failed_stacking, enter_tail_chained,
     push_exception_frame, vector_address,
 };
-use crate::cpu::execute::CpuError;
+use crate::cpu::execute::{CpuError, LazyFpFault};
+use crate::cpu::state::ExecMode;
 use crate::nvic::{IrqMask, Nvic, THREAD_EXECUTION_PRIORITY};
-use crate::scs::{Scs, cfsr, hfsr, icsr, shcsr};
+use crate::scs::{Scs, cfsr, fpccr, hfsr, icsr, shcsr};
 
 /// An ARMv8-M exception (system exception or external IRQ).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -248,6 +259,13 @@ pub enum FaultCause {
     /// Exception return (`exc_return`) could not read the frame (BusFault
     /// UNSTKERR).
     Unstacking { exc_return: u32, error: BusError },
+    /// Lazy FP state preservation found that the context owning the FP
+    /// state (FPCCR.USER) had no CP10 access (UsageFault NOCP, delivered
+    /// through FPCCR.UFRDY — [`deliver_lazy_fp_fault`]).
+    LazyFpNoCp,
+    /// Lazy FP state preservation could not write the reserved FP area at
+    /// FPCAR (BusFault LSPERR, no BFAR; delivered through FPCCR.BFRDY).
+    LazyFpBus { error: BusError },
 }
 
 impl FaultCause {
@@ -265,6 +283,8 @@ impl FaultCause {
             FaultCause::StackOverflow { .. } | FaultCause::StackingLimit { .. } => cfsr::STKOF,
             FaultCause::StackingBus { .. } => cfsr::STKERR,
             FaultCause::Unstacking { .. } => cfsr::UNSTKERR,
+            FaultCause::LazyFpNoCp => cfsr::NOCP,
+            FaultCause::LazyFpBus { .. } => cfsr::LSPERR,
             FaultCause::Svc | FaultCause::VectorRead { .. } => 0,
         }
     }
@@ -278,11 +298,13 @@ impl FaultCause {
             | FaultCause::Unaligned { .. }
             | FaultCause::DivByZero
             | FaultCause::StackOverflow { .. }
-            | FaultCause::StackingLimit { .. } => Exception::UsageFault,
+            | FaultCause::StackingLimit { .. }
+            | FaultCause::LazyFpNoCp => Exception::UsageFault,
             FaultCause::PreciseBus { .. }
             | FaultCause::InstrBus { .. }
             | FaultCause::StackingBus { .. }
-            | FaultCause::Unstacking { .. } => Exception::BusFault,
+            | FaultCause::Unstacking { .. }
+            | FaultCause::LazyFpBus { .. } => Exception::BusFault,
             FaultCause::Svc => Exception::SvCall,
             FaultCause::IAccViol { .. } => Exception::MemManage,
             FaultCause::VectorRead { .. } => Exception::HardFault,
@@ -335,6 +357,13 @@ impl fmt::Display for FaultCause {
                 f,
                 "BusFault(UNSTKERR: return {exc_return:#010x} could not unstack, {error:?})"
             ),
+            FaultCause::LazyFpNoCp => write!(
+                f,
+                "UsageFault(NOCP: lazy FP save for a context without FPU access)"
+            ),
+            FaultCause::LazyFpBus { error } => {
+                write!(f, "BusFault(LSPERR: lazy FP save failed, {error:?})")
+            }
         }
     }
 }
@@ -394,12 +423,19 @@ pub fn classify(err: &CpuError) -> Option<FaultCause> {
             Some(FaultCause::PreciseBus { address })
         }
         CpuError::ExecuteNever { address } => Some(FaultCause::IAccViol { address }),
+        CpuError::LazyFpSave(LazyFpFault::NoCp) => Some(FaultCause::LazyFpNoCp),
+        CpuError::LazyFpSave(LazyFpFault::Bus(ref error)) if bus_error_is_architectural(error) => {
+            Some(FaultCause::LazyFpBus {
+                error: error.clone(),
+            })
+        }
         CpuError::FetchError(ref e @ BusError::Unmapped { address })
             if bus_error_is_architectural(e) =>
         {
             Some(FaultCause::InstrBus { address })
         }
         CpuError::BusError(_)
+        | CpuError::LazyFpSave(LazyFpFault::Bus(_))
         | CpuError::FetchError(_)
         | CpuError::DecodeError(_)
         | CpuError::Unimplemented(_)
@@ -625,18 +661,146 @@ fn take_exception_inner<Ctx, B: BusAccessor<Ctx>>(
 ) -> Result<Exception, Lockup> {
     let exec = execution_priority(state, scs, nvic);
     let (target, vector) = fetch_vector(core, state, bus, ctx, scs, exc, exec)?;
-    match push_exception_frame(state, bus, ctx, target.number(), vector) {
-        Ok(()) => {
+    let lspen = scs.fpccr() & fpccr::LSPEN != 0;
+    // UpdateFPCCR describes the context being interrupted: capture it
+    // before the push commits the handler state.
+    let capture =
+        (lspen && state.control & FPCA_BIT != 0).then(|| lazy_fp_capture(state, scs, nvic, exec));
+    match push_exception_frame(state, bus, ctx, target.number(), vector, lspen) {
+        Ok(lazy) => {
+            if let (Some(fpcar), Some(capture)) = (lazy, capture) {
+                record_lazy_fp(scs, fpcar, capture);
+            }
             activate(scs, nvic, target);
             Ok(target)
         }
         Err(failure) if derive && stacking_failure_is_architectural(&failure) => {
+            // ARMv8-M PushStack updates FPCCR whatever the integer
+            // stacking did.
+            if let (Some(fpcar), Some(capture)) = (failure.lazy_fp, capture) {
+                record_lazy_fp(scs, fpcar, capture);
+            }
             derived_stacking_fault(
                 core, state, bus, ctx, nvic, scs, exec, target, vector, failure,
             )
         }
         Err(failure) => Err(lockup(core, state, scs, stacking_cause(target, &failure))),
     }
+}
+
+/// CONTROL.FPCA (bit 2).
+const FPCA_BIT: u8 = 0x04;
+
+/// What a lazy entry records about the interrupted context (ARMv8-M
+/// `UpdateFPCCR`, minus FPCAR / LSPACT / SPLIMVIOL which depend on the
+/// frame): FPCCR.USER / THREAD from its privilege and mode, HFRDY when its
+/// execution priority `exec` admits HardFault, and BFRDY / MMRDY / UFRDY
+/// when the fault is enabled and could preempt it. MONRDY stays 0 (no
+/// DebugMonitor model). The stack limit of the stack the frame goes on is
+/// returned for the SPLIMVIOL check.
+fn lazy_fp_capture(state: &CpuState, scs: &Scs, nvic: &Nvic, exec: i16) -> (u32, u32) {
+    let ready = |exc: Exception, enable: u32| {
+        scs.shcsr_bit(enable) && exec > exception_priority(exc, scs, nvic)
+    };
+    let mut bits = 0;
+    if !is_privileged(state) {
+        bits |= fpccr::USER;
+    }
+    if state.mode == ExecMode::Thread {
+        bits |= fpccr::THREAD;
+    }
+    if exec > -1 {
+        bits |= fpccr::HFRDY;
+    }
+    if ready(Exception::BusFault, shcsr::BUSFAULTENA) {
+        bits |= fpccr::BFRDY;
+    }
+    if ready(Exception::MemManage, shcsr::MEMFAULTENA) {
+        bits |= fpccr::MMRDY;
+    }
+    if ready(Exception::UsageFault, shcsr::USGFAULTENA) {
+        bits |= fpccr::UFRDY;
+    }
+    (bits, state.sp_limit(state.sp_is_main()))
+}
+
+/// Record the lazy save of the FP area at `fpcar` (ARMv8-M `UpdateFPCCR`
+/// with `applySpLim`): SPLIMVIOL when the area starts below the limit of
+/// its stack, so `PreserveFPState` will not write it.
+fn record_lazy_fp(scs: &mut Scs, fpcar: u32, (bits, limit): (u32, u32)) {
+    let splimviol = if fpcar < limit { fpccr::SPLIMVIOL } else { 0 };
+    scs.activate_lazy_fp(fpcar, bits | splimviol);
+}
+
+/// What a lazy-FP-save fault ([`deliver_lazy_fp_fault`]) left the FP
+/// instruction that triggered the save to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LazyFpOutcome {
+    /// The fault (or the HardFault it escalated to) preempts: it was pended
+    /// (HardFault, which has no modelled pending state, was entered at
+    /// once) and the instruction is abandoned with FPCCR.LSPACT still set,
+    /// so it retries the save when it runs again.
+    Terminated,
+    /// The fault cannot preempt yet and stays pended; LSPACT was cleared
+    /// and the instruction runs (on its next execution) without the save.
+    Continue,
+}
+
+/// Deliver a fault raised by lazy FP state preservation (ARMv8-M
+/// `TakePreserveFPException`). The CFSR cause is latched; the fault
+/// escalates to HardFault (HFSR.FORCED) when its FPCCR.*RDY capture bit
+/// (BFRDY / UFRDY) is clear — the decision belongs to the context that
+/// owns the FP state, not the current priority. If the resulting exception
+/// is enabled and can preempt the current execution priority it is pended
+/// and the instruction terminated ([`LazyFpOutcome::Terminated`]);
+/// otherwise a clear FPCCR.HFRDY means lockup, and else it stays pended
+/// for later and LSPACT is cleared ([`LazyFpOutcome::Continue`]). A
+/// HardFault that cannot be taken now also locks up: HardFault has no
+/// modelled pending state.
+pub fn deliver_lazy_fp_fault<Ctx, B: BusAccessor<Ctx>>(
+    core: u32,
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    nvic: &mut Nvic,
+    scs: &mut Scs,
+    cause: FaultCause,
+) -> Result<LazyFpOutcome, Lockup> {
+    scs.latch_cfsr(cause.cfsr_bits());
+    let captured = scs.fpccr();
+    let primary = cause.primary_exception();
+    let rdy = match primary {
+        Exception::BusFault => fpccr::BFRDY,
+        Exception::MemManage => fpccr::MMRDY,
+        _ => fpccr::UFRDY,
+    };
+    let escalated = captured & rdy == 0;
+    let target = if escalated {
+        Exception::HardFault
+    } else {
+        primary
+    };
+    let exec = execution_priority(state, scs, nvic);
+    let take_now = handler_enabled(scs, target) && exception_priority(target, scs, nvic) < exec;
+    if !take_now && captured & fpccr::HFRDY == 0 {
+        return Err(lockup(core, state, scs, cause));
+    }
+    if escalated {
+        scs.latch_hfsr(hfsr::FORCED);
+    }
+    if take_now {
+        if target == Exception::HardFault {
+            take_exception(core, state, bus, ctx, nvic, scs, target)?;
+        } else {
+            set_pending(scs, nvic, target);
+        }
+        return Ok(LazyFpOutcome::Terminated);
+    }
+    if !set_pending(scs, nvic, target) {
+        return Err(lockup(core, state, scs, cause));
+    }
+    scs.set_lspact(false);
+    Ok(LazyFpOutcome::Continue)
 }
 
 /// True when the emulator attributes bus error `error` to the firmware:
@@ -1567,6 +1731,7 @@ mod tests {
         nvic.write_reg(0x100, 1);
         nvic.write_reg(0x400, 0x80); // IRQ0 = 8, BusFault = 0
         nvic.set_pending(0);
+        scs.write(crate::scs::OFFSET_FPCCR, fpccr::ASPEN); // eager (LSPEN = 0)
         state.control |= 0x04; // FPCA: 104-byte extended frame
         state.sp_main = MEM_END + 0x40; // only the FP words cross MEM_END
         let taken = take_exception(
@@ -1730,7 +1895,7 @@ mod tests {
             &mut state,
             &mut bus,
             &(),
-            &mut nvic,
+            &mut scs,
             exc_return,
         )
         .unwrap_err();
@@ -2392,5 +2557,245 @@ mod tests {
             assert!(has_wfi_wake_event(&state, &scs, &nvic));
         }
         let _ = state;
+    }
+
+    // ----- Lazy FP context preservation (FPCCR.LSPEN = 1) ------------------
+
+    use crate::scs::fpccr;
+
+    const FPCA: u8 = 0x04;
+
+    /// Thread mode with an active FP context; BusFault / UsageFault
+    /// enabled (MemManage not).
+    fn setup_fp() -> (CpuState, MockBus, Nvic, Scs) {
+        let (mut state, bus, nvic, mut scs) = setup();
+        state.control |= FPCA;
+        state.s[0] = 0x3F80_0000;
+        scs.write(0xD24, shcsr::BUSFAULTENA | shcsr::USGFAULTENA);
+        (state, bus, nvic, scs)
+    }
+
+    /// ARMv8-M UpdateFPCCR at a lazy entry from privileged Thread mode:
+    /// FPCAR = S0 slot of the reserved area, LSPACT, THREAD, HFRDY and the
+    /// *RDY bits of the enabled faults that could preempt Thread mode.
+    #[test]
+    fn lazy_entry_records_fpcar_and_the_capture_bits() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup_fp();
+        let taken = take(&mut state, &mut bus, &mut nvic, &mut scs, Exception::SvCall);
+        assert_eq!(taken, Exception::SvCall);
+        let frame = SP - 104;
+        assert_eq!(state.sp_main, frame);
+        assert_eq!(scs.fpcar(), frame + 0x20);
+        assert_eq!(
+            scs.fpccr(),
+            fpccr::RESET
+                | fpccr::LSPACT
+                | fpccr::THREAD
+                | fpccr::HFRDY
+                | fpccr::BFRDY
+                | fpccr::UFRDY,
+            "USER = 0 (privileged), MMRDY = 0 (MemManage disabled)"
+        );
+        assert_eq!(stacked(&mut bus, frame, 8), 0, "S0 slot not written yet");
+    }
+
+    /// The capture describes the *interrupted* context: unprivileged
+    /// Thread → USER; a handler at the BusFault priority → BFRDY = 0;
+    /// FAULTMASK → HFRDY = 0 (and no fault ready).
+    #[test]
+    fn lazy_entry_capture_follows_the_interrupted_context() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup_fp();
+        state.control |= 0x01; // nPRIV
+        take(&mut state, &mut bus, &mut nvic, &mut scs, Exception::SvCall);
+        assert_ne!(scs.fpccr() & fpccr::USER, 0, "unprivileged Thread");
+
+        // Handler (IRQ0, priority 2) with BusFault at 2 and UsageFault at 1.
+        let (mut state, mut bus, mut nvic, mut scs) = setup_fp();
+        scs.write(0xD18, 0x0010_2000); // BusFault = 2, UsageFault = 1
+        nvic.write_reg(0x400, 0x20);
+        scs.push_active(16);
+        nvic.set_active(0);
+        state.mode = ExecMode::Handler;
+        take(&mut state, &mut bus, &mut nvic, &mut scs, Exception::Nmi);
+        let f = scs.fpccr();
+        assert_eq!(f & (fpccr::THREAD | fpccr::USER), 0, "privileged Handler");
+        assert_ne!(f & fpccr::HFRDY, 0);
+        assert_eq!(f & fpccr::BFRDY, 0, "BusFault cannot preempt priority 2");
+        assert_ne!(f & fpccr::UFRDY, 0, "UsageFault (1) can");
+
+        let (mut state, mut bus, mut nvic, mut scs) = setup_fp();
+        state.faultmask = true;
+        take(&mut state, &mut bus, &mut nvic, &mut scs, Exception::Nmi);
+        assert_eq!(
+            scs.fpccr() & (fpccr::HFRDY | fpccr::BFRDY | fpccr::UFRDY),
+            0,
+            "FAULTMASK: execution priority -1"
+        );
+        assert_ne!(scs.fpccr() & fpccr::LSPACT, 0);
+    }
+
+    /// LSPEN = 0: eager stacking, FPCCR / FPCAR untouched.
+    #[test]
+    fn lspen_clear_stacks_eagerly_and_records_nothing() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup_fp();
+        scs.write(crate::scs::OFFSET_FPCCR, fpccr::ASPEN);
+        take(&mut state, &mut bus, &mut nvic, &mut scs, Exception::SvCall);
+        assert_eq!(scs.fpccr(), fpccr::ASPEN);
+        assert_eq!(scs.fpcar(), 0);
+        assert_eq!(stacked(&mut bus, SP - 104, 8), 0x3F80_0000, "S0 stacked");
+    }
+
+    /// A basic frame (FPCA = 0) never activates a lazy save.
+    #[test]
+    fn basic_frame_entry_leaves_fpccr_alone() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup_fp();
+        state.control &= !FPCA;
+        take(&mut state, &mut bus, &mut nvic, &mut scs, Exception::SvCall);
+        assert_eq!(scs.fpccr(), fpccr::RESET);
+    }
+
+    /// A lazy entry whose frame violates MSPLIM still records the save,
+    /// with SPLIMVIOL so `PreserveFPState` will not write below the limit.
+    #[test]
+    fn lazy_entry_over_the_stack_limit_records_splimviol() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup_fp();
+        state.msplim = SP - 64;
+        let taken = take(&mut state, &mut bus, &mut nvic, &mut scs, Exception::SvCall);
+        assert_eq!(taken, Exception::UsageFault, "derived STKOF");
+        assert_eq!(scs.fpcar(), SP - 104 + 0x20);
+        assert_ne!(scs.fpccr() & fpccr::LSPACT, 0);
+        assert_ne!(scs.fpccr() & fpccr::SPLIMVIOL, 0);
+    }
+
+    fn lazy_bus_cause() -> FaultCause {
+        FaultCause::LazyFpBus {
+            error: BusError::Unmapped {
+                address: 0x3000_0000,
+            },
+        }
+    }
+
+    fn deliver_lazy(
+        state: &mut CpuState,
+        bus: &mut MockBus,
+        nvic: &mut Nvic,
+        scs: &mut Scs,
+        cause: FaultCause,
+    ) -> Result<LazyFpOutcome, Lockup> {
+        deliver_lazy_fp_fault(0, state, bus, &(), nvic, scs, cause)
+    }
+
+    /// The fault is ready (BFRDY) and can preempt now: it is pended and
+    /// the FP instruction is abandoned with LSPACT still set, so it
+    /// retries the save after the handler (ARMv8-M
+    /// TakePreserveFPException → SetPending + EndOfInstruction).
+    #[test]
+    fn lazy_bus_fault_that_can_preempt_is_pended_and_terminates() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup_fp();
+        scs.activate_lazy_fp(0x3000_0000, fpccr::HFRDY | fpccr::BFRDY);
+        state.control &= !FPCA;
+        let out = deliver_lazy(&mut state, &mut bus, &mut nvic, &mut scs, lazy_bus_cause());
+        assert_eq!(out, Ok(LazyFpOutcome::Terminated));
+        assert_eq!(scs.cfsr(), cfsr::LSPERR, "no BFARVALID");
+        assert_eq!(scs.hfsr(), 0);
+        assert!(scs.shcsr_bit(shcsr::BUSFAULTPENDED));
+        assert_ne!(scs.fpccr() & fpccr::LSPACT, 0, "LSPACT kept");
+        assert_eq!(state.pc, PC, "nothing entered yet");
+        assert_eq!(
+            highest_pending(&state, &scs, &nvic),
+            Some(Exception::BusFault)
+        );
+    }
+
+    /// BFRDY = 0 escalates to HardFault (HFSR.FORCED); HardFault can
+    /// preempt now, so it is entered at once.
+    #[test]
+    fn lazy_fault_without_its_rdy_bit_escalates_to_hardfault() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup_fp();
+        scs.activate_lazy_fp(0x3000_0000, fpccr::HFRDY);
+        state.control &= !FPCA;
+        let out = deliver_lazy(&mut state, &mut bus, &mut nvic, &mut scs, lazy_bus_cause());
+        assert_eq!(out, Ok(LazyFpOutcome::Terminated));
+        assert_eq!(state.exception_number, 3, "HardFault entered");
+        assert_eq!(scs.hfsr(), hfsr::FORCED);
+        assert_eq!(scs.cfsr(), cfsr::LSPERR);
+        assert!(!scs.shcsr_bit(shcsr::BUSFAULTPENDED));
+        assert_ne!(scs.fpccr() & fpccr::LSPACT, 0);
+    }
+
+    /// Ready (BFRDY) but blocked by the current priority: pended for after
+    /// the current handler, LSPACT cleared and the FP instruction
+    /// continues (without the save).
+    #[test]
+    fn lazy_fault_blocked_by_the_current_priority_is_pended_and_continues() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup_fp();
+        scs.activate_lazy_fp(0x3000_0000, fpccr::HFRDY | fpccr::BFRDY);
+        // Now in IRQ0 at priority 0 = the BusFault priority.
+        scs.push_active(16);
+        nvic.set_active(0);
+        state.mode = ExecMode::Handler;
+        state.control &= !FPCA;
+        let out = deliver_lazy(&mut state, &mut bus, &mut nvic, &mut scs, lazy_bus_cause());
+        assert_eq!(out, Ok(LazyFpOutcome::Continue));
+        assert!(scs.shcsr_bit(shcsr::BUSFAULTPENDED));
+        assert_eq!(scs.fpccr() & fpccr::LSPACT, 0, "LSPACT cleared");
+        assert_eq!(highest_pending(&state, &scs, &nvic), None);
+    }
+
+    /// Not takeable now and HFRDY = 0: lockup (ARMv8-M
+    /// TakePreserveFPException → Lockup).
+    #[test]
+    fn lazy_fault_with_hfrdy_clear_that_cannot_preempt_locks_up() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup_fp();
+        scs.activate_lazy_fp(0x3000_0000, 0);
+        state.faultmask = true;
+        let err =
+            deliver_lazy(&mut state, &mut bus, &mut nvic, &mut scs, lazy_bus_cause()).unwrap_err();
+        assert_eq!(err.cause, lazy_bus_cause());
+        assert_ne!(scs.fpccr() & fpccr::LSPACT, 0);
+    }
+
+    /// The background context had no FPU access (CPACR checked with
+    /// FPCCR.USER): NOCP UsageFault through UFRDY.
+    #[test]
+    fn lazy_nocp_is_a_usage_fault_through_ufrdy() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup_fp();
+        scs.activate_lazy_fp(0x2000_0000, fpccr::HFRDY | fpccr::UFRDY);
+        let out = deliver_lazy(
+            &mut state,
+            &mut bus,
+            &mut nvic,
+            &mut scs,
+            FaultCause::LazyFpNoCp,
+        );
+        assert_eq!(out, Ok(LazyFpOutcome::Terminated));
+        assert_eq!(scs.cfsr(), cfsr::NOCP);
+        assert!(scs.shcsr_bit(shcsr::USGFAULTPENDED));
+    }
+
+    #[test]
+    fn classify_maps_lazy_fp_save_failures() {
+        use crate::cpu::execute::LazyFpFault;
+        assert_eq!(
+            classify(&CpuError::LazyFpSave(LazyFpFault::NoCp)),
+            Some(FaultCause::LazyFpNoCp)
+        );
+        assert_eq!(
+            classify(&CpuError::LazyFpSave(LazyFpFault::Bus(
+                BusError::Unmapped {
+                    address: 0x3000_0000
+                }
+            ))),
+            Some(lazy_bus_cause())
+        );
+        // An address silicon answers is an emulator gap, not LSPERR.
+        assert_eq!(
+            classify(&CpuError::LazyFpSave(LazyFpFault::Bus(
+                BusError::Unmapped {
+                    address: 0x4000_0000
+                }
+            ))),
+            None
+        );
     }
 }

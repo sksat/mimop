@@ -290,6 +290,13 @@ remaining work safely across parallel agents.
     `Vfp*` 1,618,397 → **1,615,718** (−2,679 = (29 write + 28 read
     Rt/Rt2 pairs involving SP) × 47 Dm / Sm:Sm1 operands), `Undefined`
     15,027,747 → 15,030,426. Other slices unchanged, sum 134,217,728.
+  - **VLSTM / VLLDM UNDEFINED (R-4 lazy FP, 2026-10)**: ARMv8-M decodes
+    them `if !IsSecure() then UNDEFINED`, and with no Security Extension
+    modelled the core is never Secure, so the 131,072 VLSTM/VLLDM words
+    left the residual stub: `CoprocStub` 84,541,440 → **84,410,368**
+    (now non-FP LDC/STC + reserved rows only; slice label drops
+    "VLSTM/VLLDM"), `Undefined` 15,030,426 → 15,161,498. No CP10/CP11
+    word is on the stub any more. Sum 134,217,728.
   - **Integer ISA completion (Phase R-4, 2026-09)**: the decoder gained
     the ARMv8-M Mainline integer groups gcc emits (`cpu/decode_int.rs`):
     register shifts, (accumulating) extends, REV.W family, MUL/MLA/MLS,

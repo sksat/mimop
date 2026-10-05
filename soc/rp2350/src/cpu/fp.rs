@@ -10,8 +10,10 @@
 //!   (odd `imm8` D-register lists, which transfer `imm8 DIV 2` D registers
 //!   but move the base by `imm8` words; the extra "format" word is neither
 //!   read nor written). VLSTM/VLLDM (Secure lazy FP state save/restore)
-//!   stay on the residual [`DecodedInsn::CoprocStub`] — the emulator has no
-//!   Security Extension model. Every other row is UNDEFINED.
+//!   are UNDEFINED: ARMv8-M decodes them `if !IsSecure() then UNDEFINED`,
+//!   and without a Security Extension model the core is never Secure
+//!   (RP2350 silicon runs Secure and would execute them). Every other row
+//!   is UNDEFINED too.
 //! * 64-bit transfers `VMOV Rt, Rt2, Dm` / `VMOV Rt, Rt2, Sm, Sm1` and the
 //!   reverse ([`DecodedInsn::Vmov2`]).
 //! * `VMOV.32 Dd[x], Rt` / `VMOV.32 Rt, Dd[x]`, which on a D16 bank is
@@ -126,17 +128,10 @@ pub(super) fn decode_ldst(hw1: u16, hw2: u16) -> DecodedInsn {
     }
     if !p && !u && w {
         // VLSTM (L = 0) / VLLDM (L = 1): `1110 1100 001L Rn | 0000 1010
-        // 0000 0000`. Secure lazy FP state handling is not modelled; keep
-        // the exact CP10 shape on the residual stub (SBZ bits ignored) and
-        // reject everything else in this row.
-        return if dbit == 0 && !double {
-            DecodedInsn::CoprocStub {
-                rt: None,
-                rt2: None,
-            }
-        } else {
-            undef(hw1)
-        };
+        // 0000 0000`. Secure-only (`if !IsSecure() then UNDEFINED`), and
+        // IsSecure() is FALSE without the Security Extension; the rest of
+        // the row is unallocated.
+        return undef(hw1);
     }
     if p && !w {
         // VLDR / VSTR (offset form; Rn = PC is the literal form).

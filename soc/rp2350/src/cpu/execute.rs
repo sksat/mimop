@@ -6,6 +6,7 @@ use super::decode::{
 };
 use super::softfp;
 use super::state::{Apsr, CpuState, ExecMode};
+use crate::scs::{FPCAR_MASK, FPDSCR_MASK, fpccr};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CpuError {
@@ -96,6 +97,23 @@ pub enum CpuError {
         sp: u32,
         limit: u32,
     },
+    /// Lazy FP state preservation (ARMv8-M `PreserveFPState`, run by an FP
+    /// instruction while FPCCR.LSPACT = 1) failed. The FP instruction does
+    /// not retire and nothing was written. The system layer delivers it
+    /// with the FPCCR-captured escalation rules
+    /// (`crate::sysexc::deliver_lazy_fp_fault`).
+    LazyFpSave(LazyFpFault),
+}
+
+/// Why a lazy FP state save failed ([`CpuError::LazyFpSave`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LazyFpFault {
+    /// CPACR.CP10 denies the context that owns the FP state (privilege
+    /// from FPCCR.USER): UsageFault NOCP.
+    NoCp,
+    /// A word of the reserved FP area at FPCAR cannot be written: BusFault
+    /// LSPERR when the address has no bus slave.
+    Bus(BusError),
 }
 
 impl From<BusError> for CpuError {
@@ -234,44 +252,89 @@ fn fpu_enabled<Ctx, B: BusAccessor<Ctx>>(state: &CpuState, bus: &mut B, ctx: &Ct
 
 /// CONTROL.FPCA (bit 2): an FP context is active.
 const CONTROL_FPCA: u8 = 0x04;
-/// FPCCR / FPDSCR (SCB), read over the bus like CPACR and CCR.
+/// FPCCR / FPCAR / FPDSCR (SCB), read over the bus like CPACR and CCR.
 const FPCCR_ADDR: u32 = 0xE000_EF34;
+const FPCAR_ADDR: u32 = 0xE000_EF38;
 const FPDSCR_ADDR: u32 = 0xE000_EF3C;
-const FPCCR_ASPEN: u32 = 1 << 31;
-/// FPDSCR AHP / DN / FZ / RMode.
-const FPDSCR_MASK: u32 = 0x07C0_0000;
 
-/// The new-FP-context part of ARMv8-M `ExecuteFPCheck`, for an FP
-/// instruction that passed the CPACR gate while CONTROL.FPCA = 0: with
-/// FPCCR.ASPEN = 1 it sets CONTROL.FPCA and replaces FPSCR with FPDSCR
-/// (`FPSCR = FPDSCR` — AHP / DN / FZ / RMode come from FPDSCR, and NZCV,
-/// IDC and the cumulative exception flags start at 0 since FPDSCR has no
-/// such bits). With ASPEN = 0 nothing changes: FPCA stays 0 (so the next
-/// exception stacks a basic frame) and FPSCR is inherited.
+/// ARMv8-M `ExecuteFPCheck` for an FP instruction that passed the CPACR
+/// gate (no Security Extension, so no SFPA / FPDSCR_NS / FPCCR.S):
 ///
-/// FPCA = 1 is the common case and skips this entirely, so the bus reads
-/// only happen once per FP context. Without the Security Extension there
-/// is no SFPA / FPDSCR_NS selection, and since stacking is eager no lazy
-/// save is ever pending (FPCCR.LSPACT = 0), so the `PreserveFPState` step
-/// never applies. A bus without the SCS (bare `MockBus`) reads as the
-/// reset values: ASPEN = 1, FPDSCR = 0.
+/// 1. FPCCR.LSPACT = 1: an exception entry deferred saving the
+///    interrupted context's FP registers — store them now
+///    ([`preserve_fp_state`]) before this instruction changes anything.
+/// 2. CONTROL.FPCA = 0 and FPCCR.ASPEN = 1: open a new FP context —
+///    CONTROL.FPCA = 1 and `FPSCR = FPDSCR` (AHP / DN / FZ / RMode from
+///    FPDSCR; NZCV, IDC and the cumulative flags start at 0 since FPDSCR
+///    has no such bits). With ASPEN = 0 nothing changes: FPCA stays 0 (so
+///    the next exception stacks a basic frame) and FPSCR is inherited.
+///
+/// FPCCR is read over the bus for every FP instruction (one more read than
+/// the CPACR gate's); FPDSCR only when a context is opened. A bus without
+/// the SCS (bare `MockBus`) reads as ASPEN = 1, LSPACT = 0, FPDSCR = 0.
 ///
 /// Known deviation: an FP instruction that then faults (VLDR BusFault,
 /// VPUSH STKOF, ...) is rolled back as a whole by the non-retire rule in
 /// `step`, so the context it opened is undone too; on silicon
-/// `ExecuteFPCheck` precedes the memory access and FPCA stays set.
-fn execute_fp_check_new_context<Ctx, B: BusAccessor<Ctx>>(
+/// `ExecuteFPCheck` precedes the memory access and FPCA stays set. A
+/// completed lazy save is *not* undone (memory and FPCCR.LSPACT live
+/// outside the register file), which matches silicon.
+fn execute_fp_check<Ctx, B: BusAccessor<Ctx>>(
     state: &mut CpuState,
     bus: &mut B,
     ctx: &Ctx,
-) {
-    let fpccr = bus.read32(ctx, FPCCR_ADDR).unwrap_or(FPCCR_ASPEN);
-    if fpccr & FPCCR_ASPEN == 0 {
-        return;
+) -> Result<(), CpuError> {
+    let fpccr = bus.read32(ctx, FPCCR_ADDR).unwrap_or(fpccr::ASPEN);
+    if fpccr & fpccr::LSPACT != 0 {
+        preserve_fp_state(state, bus, ctx, fpccr)?;
     }
-    let fpdscr = bus.read32(ctx, FPDSCR_ADDR).unwrap_or(0);
-    state.fpscr = fpdscr & FPDSCR_MASK;
-    state.control |= CONTROL_FPCA;
+    if state.control & CONTROL_FPCA == 0 && fpccr & fpccr::ASPEN != 0 {
+        let fpdscr = bus.read32(ctx, FPDSCR_ADDR).unwrap_or(0);
+        state.fpscr = fpdscr & FPDSCR_MASK;
+        state.control |= CONTROL_FPCA;
+    }
+    Ok(())
+}
+
+/// ARMv8-M `PreserveFPState` (no Security Extension): store S0-S15 at
+/// FPCAR..+0x3C and FPSCR at FPCAR+0x40 — the FP area of the extended
+/// frame a lazy exception entry reserved — then clear FPCCR.LSPACT.
+///
+/// The permission check uses the context that owns the FP state:
+/// CPACR.CP10 at the privilege FPCCR.USER recorded (denied →
+/// [`LazyFpFault::NoCp`], nothing stored). With FPCCR.SPLIMVIOL (the area
+/// lies below the stack limit; the entry already raised STKOF) nothing is
+/// stored but LSPACT still clears. The area is preflighted so a bus error
+/// stores nothing ([`LazyFpFault::Bus`]); LSPACT then stays set and the
+/// system layer decides between retrying and abandoning the save
+/// (`crate::sysexc::deliver_lazy_fp_fault`). The registers keep their
+/// values afterwards (architecturally UNKNOWN). No MPU is modelled, so the
+/// recorded privilege only matters for CPACR.
+fn preserve_fp_state<Ctx, B: BusAccessor<Ctx>>(
+    state: &CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    fpccr_value: u32,
+) -> Result<(), CpuError> {
+    let privileged = fpccr_value & fpccr::USER == 0;
+    if !coproc::cp_enabled(coproc::read_cpacr(bus, ctx), 10, privileged) {
+        return Err(CpuError::LazyFpSave(LazyFpFault::NoCp));
+    }
+    if fpccr_value & fpccr::SPLIMVIOL == 0 {
+        let fpcar = bus.read32(ctx, FPCAR_ADDR).unwrap_or(0) & FPCAR_MASK;
+        let fail = |e| CpuError::LazyFpSave(LazyFpFault::Bus(e));
+        preflight_words(bus, ctx, fpcar, 17, BusAccessKind::Write).map_err(fail)?;
+        for (i, &value) in state.s[..16].iter().enumerate() {
+            bus.write32(ctx, fpcar.wrapping_add(4 * i as u32), value)
+                .map_err(fail)?;
+        }
+        bus.write32(ctx, fpcar.wrapping_add(0x40), state.fpscr)
+            .map_err(fail)?;
+    }
+    // A failed write leaves FPCCR unchanged; a bus without the SCS (bare
+    // `MockBus`) never gets here (it reads LSPACT = 0).
+    let _ = bus.write32(ctx, FPCCR_ADDR, fpccr_value & !fpccr::LSPACT);
+    Ok(())
 }
 
 /// Whether an instruction belongs to the FPv5-SP VFP subset that is gated by
@@ -852,9 +915,7 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
         if !fpu_enabled(state, bus, ctx) {
             return Err(CpuError::NoCoprocessor);
         }
-        if state.control & CONTROL_FPCA == 0 {
-            execute_fp_check_new_context(state, bus, ctx);
-        }
+        execute_fp_check(state, bus, ctx)?;
     }
 
     match *insn {

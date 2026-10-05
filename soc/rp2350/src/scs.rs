@@ -36,9 +36,11 @@
 //! executor its ARMv8-M `ExecuteFPCheck` inputs: FPCCR.ASPEN decides
 //! whether the first FP instruction of a new context sets CONTROL.FPCA,
 //! and FPDSCR supplies that context's initial FPSCR. Only the Secure view
-//! of a core without the Security Extension is modelled, and FP context
-//! stacking stays eager, so the lazy-stacking state (LSPACT and friends)
-//! is RAZ/WI; see [`fpccr`].
+//! of a core without the Security Extension is modelled. FPCCR.LSPEN
+//! selects lazy FP context preservation: an exception entry that reserves
+//! an extended frame records the deferred save here (FPCAR, LSPACT and the
+//! USER / THREAD / *RDY / SPLIMVIOL capture bits, [`Scs::activate_lazy_fp`])
+//! and the executor's `PreserveFPState` consumes it; see [`fpccr`].
 //!
 //! Anything else inside the 0xE000E000-0xE000EFFF window reads as 0 and
 //! accepts writes silently — the upstream silent-stub policy R-2 used
@@ -80,11 +82,13 @@ pub struct Scs {
     /// is 0 → every coprocessor disabled. Enforcement (NOCP) lives in the
     /// executor (`cpu::coproc::cp_enabled`, VFP gate in `cpu::execute`).
     cpacr: u32,
-    /// FPCCR: only [`fpccr::WRITABLE`] (ASPEN / LSPEN) is stored; every
-    /// other field is RAZ/WI (see [`fpccr`]).
+    /// FPCCR: only [`fpccr::WRITABLE`] (ASPEN / LSPEN and the lazy-save
+    /// state) is stored; the Security Extension fields are RAZ/WI (see
+    /// [`fpccr`]).
     fpccr: u32,
-    /// FPCAR (bits [31:3]): software R/W storage. Eager stacking never
-    /// writes it (it only matters to a deferred lazy save).
+    /// FPCAR (bits [31:3]): address of the S0 slot of the extended frame
+    /// whose FP area a lazy entry reserved (`PreserveFPState` target).
+    /// Software R/W as well.
     fpcar: u32,
     /// FPDSCR: AHP / DN / FZ / RMode ([`FPDSCR_MASK`]); loaded into FPSCR
     /// when an FP instruction creates a new FP context.
@@ -130,16 +134,15 @@ pub const OFFSET_FPDSCR: u32 = 0xF3C;
 ///
 /// Modelled: ASPEN (bit 31, reset 1) gates the automatic CONTROL.FPCA
 /// set + FPDSCR → FPSCR load in `ExecuteFPCheck`; LSPEN (bit 30, reset 1)
-/// is stored and read back but has no effect, because FP context stacking
-/// is always eager (the S0-S15 / FPSCR area of the extended frame is
-/// written at exception entry whatever LSPEN says).
+/// selects lazy FP context preservation (1) or eager stacking (0) at
+/// exception entry. The lazy-save state is software R/W like on silicon:
+/// LSPACT (a save is outstanding, at FPCAR) and the USER / THREAD /
+/// HFRDY / MMRDY / BFRDY / MONRDY / SPLIMVIOL / UFRDY bits a lazy entry
+/// captures from the interrupted context (ARMv8-M `UpdateFPCCR`) for the
+/// permission and fault-escalation decisions of `PreserveFPState`.
+/// MONRDY is always captured as 0 (no DebugMonitor model).
 ///
-/// RAZ/WI as a consequence of that model:
-/// - LSPACT (bit 0) reads 0: with eager stacking no lazy save is ever
-///   outstanding. USER / THREAD / HFRDY / MMRDY / BFRDY / MONRDY /
-///   SPLIMVIOL / UFRDY only describe such an outstanding save, so they
-///   read 0 too (silicon latches them at an exception entry that defers
-///   the save).
+/// RAZ/WI:
 /// - S, SFRDY, TS, CLRONRETS, CLRONRET, LSPENS: Security Extension state
 ///   (FP context security ownership / Non-secure clearing). The emulator
 ///   has no security state, so these are RAZ/WI, matching the SHCSR
@@ -162,15 +165,20 @@ pub mod fpccr {
     pub const CLRONRETS: u32 = 1 << 27;
     pub const CLRONRET: u32 = 1 << 28;
     pub const LSPENS: u32 = 1 << 29;
-    /// Lazy state preservation enable (stored only; stacking is eager).
+    /// Lazy state preservation enable: 1 = an exception entry only
+    /// reserves the FP area of the extended frame (LSPACT), 0 = eager.
     pub const LSPEN: u32 = 1 << 30;
     /// Automatic state preservation enable: FP instructions set
     /// CONTROL.FPCA and load FPSCR from FPDSCR for a new FP context.
     pub const ASPEN: u32 = 1 << 31;
     /// Architectural reset value (ASPEN = LSPEN = 1).
     pub const RESET: u32 = ASPEN | LSPEN;
+    /// The lazy-save state a lazy exception entry replaces
+    /// ([`super::Scs::activate_lazy_fp`]).
+    pub const LAZY_STATE: u32 =
+        LSPACT | USER | THREAD | HFRDY | MMRDY | BFRDY | MONRDY | SPLIMVIOL | UFRDY;
     /// Bits software can write and read back in this model.
-    pub const WRITABLE: u32 = ASPEN | LSPEN;
+    pub const WRITABLE: u32 = ASPEN | LSPEN | LAZY_STATE;
 }
 
 /// FPDSCR implemented bits: AHP [26], DN [25], FZ [24], RMode [23:22]
@@ -517,14 +525,35 @@ impl Scs {
         self.cpacr
     }
 
-    /// FPCCR read value (ASPEN / LSPEN; every other field reads 0).
+    /// FPCCR read value ([`fpccr::WRITABLE`] fields; the Security
+    /// Extension fields read 0).
     pub fn fpccr(&self) -> u32 {
         self.fpccr
     }
 
-    /// FPCAR (software-written address; never updated by stacking).
+    /// FPCAR (the reserved S0 slot of the pending lazy save, or whatever
+    /// software wrote).
     pub fn fpcar(&self) -> u32 {
         self.fpcar
+    }
+
+    /// ARMv8-M `UpdateFPCCR` for a lazy exception entry: FPCAR =
+    /// `fpcar` (bits [2:0] dropped), LSPACT = 1 and the other lazy-state
+    /// fields replaced by `capture` (USER / THREAD / *RDY / SPLIMVIOL, see
+    /// `crate::sysexc`). ASPEN / LSPEN are kept.
+    pub fn activate_lazy_fp(&mut self, fpcar: u32, capture: u32) {
+        self.fpcar = fpcar & FPCAR_MASK;
+        self.fpccr =
+            (self.fpccr & !fpccr::LAZY_STATE) | fpccr::LSPACT | (capture & fpccr::LAZY_STATE);
+    }
+
+    /// Set / clear FPCCR.LSPACT alone (lazy save done or abandoned).
+    pub fn set_lspact(&mut self, active: bool) {
+        if active {
+            self.fpccr |= fpccr::LSPACT;
+        } else {
+            self.fpccr &= !fpccr::LSPACT;
+        }
     }
 
     /// FPDSCR (AHP / DN / FZ / RMode).
@@ -1060,7 +1089,7 @@ mod tests {
     }
 
     #[test]
-    fn fpccr_keeps_aspen_lspen_and_the_rest_is_raz_wi() {
+    fn fpccr_keeps_the_enables_and_the_lazy_state_and_the_rest_is_raz_wi() {
         let mut scs = Scs::new();
         scs.write(OFFSET_FPCCR, 0);
         assert_eq!(scs.read(OFFSET_FPCCR), 0, "ASPEN / LSPEN clearable");
@@ -1068,23 +1097,29 @@ mod tests {
         assert_eq!(scs.read(OFFSET_FPCCR), fpccr::ASPEN);
         scs.write(OFFSET_FPCCR, fpccr::LSPEN);
         assert_eq!(scs.read(OFFSET_FPCCR), fpccr::LSPEN);
-        // LSPACT (eager stacking: never outstanding), the lazy-save *RDY /
-        // USER / THREAD / SPLIMVIOL bits and the Security Extension bits
-        // (S, SFRDY, TS, CLRONRETS, CLRONRET, LSPENS) are RAZ/WI.
+        // The lazy-save state (LSPACT and the USER / THREAD / *RDY /
+        // SPLIMVIOL capture bits) is software R/W, as on silicon (an RTOS
+        // may save / restore it); SFRDY and the other Security Extension
+        // bits (S, TS, CLRONRETS, CLRONRET, LSPENS) are RAZ/WI.
         scs.write(OFFSET_FPCCR, 0xFFFF_FFFF);
-        assert_eq!(scs.read(OFFSET_FPCCR), 0xC000_0000);
+        assert_eq!(scs.read(OFFSET_FPCCR), 0xC000_077B);
         for bit in [
             fpccr::LSPACT,
             fpccr::USER,
-            fpccr::S,
             fpccr::THREAD,
             fpccr::HFRDY,
             fpccr::MMRDY,
             fpccr::BFRDY,
-            fpccr::SFRDY,
             fpccr::MONRDY,
             fpccr::SPLIMVIOL,
             fpccr::UFRDY,
+        ] {
+            scs.write(OFFSET_FPCCR, bit);
+            assert_eq!(scs.read(OFFSET_FPCCR), bit, "{bit:#x} must be R/W");
+        }
+        for bit in [
+            fpccr::S,
+            fpccr::SFRDY,
             fpccr::TS,
             fpccr::CLRONRETS,
             fpccr::CLRONRET,
@@ -1093,6 +1128,28 @@ mod tests {
             scs.write(OFFSET_FPCCR, bit);
             assert_eq!(scs.read(OFFSET_FPCCR), 0, "{bit:#x} must be RAZ/WI");
         }
+    }
+
+    #[test]
+    fn lazy_fp_activation_records_fpcar_and_the_capture_bits() {
+        let mut scs = Scs::new();
+        scs.write(
+            OFFSET_FPCCR,
+            fpccr::RESET | fpccr::MONRDY | fpccr::SPLIMVIOL,
+        );
+        scs.activate_lazy_fp(0x2003_FF8C, fpccr::THREAD | fpccr::HFRDY | fpccr::BFRDY);
+        assert_eq!(scs.fpcar(), 0x2003_FF88, "FPCAR.ADDRESS = frameptr[31:3]");
+        // ASPEN / LSPEN kept; every lazy-state field replaced.
+        assert_eq!(
+            scs.fpccr(),
+            fpccr::RESET | fpccr::LSPACT | fpccr::THREAD | fpccr::HFRDY | fpccr::BFRDY
+        );
+        scs.set_lspact(false);
+        assert_eq!(
+            scs.fpccr(),
+            fpccr::RESET | fpccr::THREAD | fpccr::HFRDY | fpccr::BFRDY,
+            "only LSPACT clears"
+        );
     }
 
     #[test]

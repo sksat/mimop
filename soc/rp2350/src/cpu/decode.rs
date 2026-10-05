@@ -787,11 +787,10 @@ pub enum DecodedInsn {
     Dsp(super::dsp::DspInsn),
 
     /// Residual coprocessor-space stub: LDC/STC on the non-FP
-    /// coprocessors, the `op1 = 00000x` / `11xxxx` rows of the non-FP
-    /// coprocessor space, and — the only CP10/CP11 words left — VLSTM /
-    /// VLLDM (Secure lazy FP state save/restore; no Security Extension
-    /// model). Every other CP10/CP11 word decodes to a VFP variant or
-    /// `Undefined` (see `cpu::fp`).
+    /// coprocessors and the `op1 = 00000x` / `11xxxx` rows of the non-FP
+    /// coprocessor space. Every CP10/CP11 word decodes to a VFP variant or
+    /// `Undefined` (see `cpu::fp`; VLSTM / VLLDM are UNDEFINED without the
+    /// Security Extension).
     ///
     /// Register transfers / data processing on the *non-FP* coprocessors
     /// (MCR/MRC/MCRR/MRRC/CDP and their `2` forms) are decoded losslessly
@@ -877,9 +876,9 @@ pub enum DecodedInsn {
     //
     // The F1-F5 single-precision core. CP11 (double-precision) variants of
     // the same shapes decode as `Undefined` (FPv5-SP is single-only); the
-    // FPv5-SP-D16 completeness variants follow further down, and the only
-    // CP10/CP11 words left on `CoprocStub` are VLSTM/VLLDM (see
-    // `decode_vfp` / `cpu::fp`). Every VFP instruction is gated on
+    // FPv5-SP-D16 completeness variants follow further down, and no
+    // CP10/CP11 word is left on `CoprocStub` (see `decode_vfp` /
+    // `cpu::fp`). Every VFP instruction is gated on
     // `CPACR.CP10` at execution time.
     /// VMOV between an ARM core register and a single-precision register.
     /// `to_arm == true`: `Rt <- Sn`; `false`: `Sn <- Rt`. Bit-exact copy.
@@ -2008,8 +2007,8 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
                 return super::fp::decode_t1(hw1, hw2);
             }
             // CP10/CP11 (single/double FPU) with T = 0: the VFP decoder is
-            // total over this space (every word is a VFP variant,
-            // `Undefined`, or — VLSTM/VLLDM only — the residual stub).
+            // total over this space (every word is a VFP variant or
+            // `Undefined`).
             return decode_vfp(hw1, hw2);
         }
         // Non-FP coprocessors (RP2350: CP0 GPIOC, CP4/5 DCP, CP7 RCP):
@@ -2059,7 +2058,7 @@ fn decode_vfp(hw1: u16, hw2: u16) -> DecodedInsn {
 /// FPv5-SP-D16 completeness shapes (extension register load/store, 64-bit
 /// and scalar VMOV, VCVTR / VCVTB / VCVTT / VRINT* / fixed-point VCVT) to
 /// `cpu::fp`. It is total: every T = 0 CP10/CP11 word becomes a VFP
-/// variant or `Undefined`, except VLSTM/VLLDM which stay on `CoprocStub`.
+/// variant or `Undefined` (VLSTM/VLLDM included: Secure-only).
 fn decode_vfp_core(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
     // T = 0 (0xEx prefix) only: the field checks below ignore hw1[12], so
     // the caller routes T = 1 CP10/CP11 words to `decode_fp_t1` instead.

@@ -1,0 +1,308 @@
+//! Lazy FP context preservation on the RP2350 Cortex-M33 (ARMv8-M
+//! FPCCR.LSPEN / LSPACT, FPCAR, `PreserveFPState`) and VLSTM / VLLDM.
+//!
+//! With FPCCR.LSPEN = 1 (the reset value) an exception taken from a
+//! context with CONTROL.FPCA = 1 only *reserves* the FP area of the
+//! extended frame and records it (FPCAR, LSPACT, USER / THREAD / *RDY /
+//! SPLIMVIOL). The first FP instruction executed while LSPACT = 1 stores
+//! S0-S15 / FPSCR there before it does anything else; a return with
+//! LSPACT still set skips the reload. Faults during that save escalate
+//! through the captured *RDY bits.
+//!
+//! Layer 1 drives single instructions on the full system with the lazy
+//! state set up directly; layer 2 runs the `fp_lazy.s` firmware.
+
+use essiun_rp2350::cpu::CpuState;
+use essiun_rp2350::scs::{OFFSET_FPCCR, OFFSET_FPDSCR, fpccr};
+use essiun_rp2350::system::{CpuCore, Rp2350System};
+use object::{Object, ObjectSymbol};
+use std::collections::HashMap;
+
+const CODE_BASE: u32 = 0x2000_0000;
+const VTOR: u32 = 0x2000_8000;
+const HANDLERS: u32 = 0x2000_9000;
+const STACK_TOP: u32 = 0x2008_0000;
+const AREA: u32 = 0x2003_0000;
+const CPACR_FULL: u32 = 0x00F0_0000;
+const CPACR_PRIV_ONLY: u32 = 0x0050_0000;
+const FPCA: u8 = 1 << 2;
+const SHCSR: u32 = 0xD24;
+const BUSFAULTENA: u32 = 1 << 17;
+const USGFAULTENA: u32 = 1 << 18;
+const CFSR_NOCP: u32 = 1 << 19;
+const CFSR_UNDEFINSTR: u32 = 1 << 16;
+const CFSR_LSPERR: u32 = 1 << 13;
+
+const VMOV_S0_S1: (u16, u16) = (0xEEB0, 0x0A60);
+const VLSTM_R0: (u16, u16) = (0xEC20, 0x0A00);
+const VLLDM_R0: (u16, u16) = (0xEC30, 0x0A00);
+
+fn state(sys: &Rp2350System) -> &CpuState {
+    let CpuCore::Arm(state) = &sys.core0 else {
+        unreachable!("core0 is ARM")
+    };
+    state
+}
+
+fn state_mut(sys: &mut Rp2350System) -> &mut CpuState {
+    let CpuCore::Arm(state) = &mut sys.core0 else {
+        unreachable!("core0 is ARM")
+    };
+    state
+}
+
+fn handler(exc: u32) -> u32 {
+    HANDLERS + 0x10 * exc
+}
+
+fn mem(sys: &Rp2350System, addr: u32) -> u32 {
+    sys.bus.sram().read32(addr).expect("SRAM address")
+}
+
+/// `code` at CODE_BASE (followed by `B .`), a vector table whose handlers
+/// are all `B .`, the FPU enabled, privileged Thread mode with S0-S15 =
+/// 0x4000_0000 + n, FPSCR = 0x0040_0000 (RP) and CONTROL = `control`.
+fn setup(code: &[u16], control: u8) -> Rp2350System {
+    let mut bytes = Vec::new();
+    for hw in code.iter().chain(&[0xE7FE]) {
+        bytes.extend_from_slice(&hw.to_le_bytes());
+    }
+    let mut sys = Rp2350System::new();
+    sys.bus.sram_mut().load(CODE_BASE, &bytes);
+    for n in 1..48 {
+        sys.bus
+            .sram_mut()
+            .load(VTOR + 4 * n, &(handler(n) | 1).to_le_bytes());
+        sys.bus
+            .sram_mut()
+            .load(handler(n), &0xE7FEu16.to_le_bytes());
+    }
+    sys.scs0.write(0xD08, VTOR);
+    sys.scs0.write(0xD88, CPACR_FULL);
+    let st = state_mut(&mut sys);
+    st.reg.pc = CODE_BASE;
+    st.reg.sp_main = STACK_TOP;
+    st.reg.lr = 0xFFFF_FFFF;
+    for i in 0..32 {
+        st.reg.s[i] = 0x4000_0000 + i as u32;
+    }
+    st.reg.fpscr = 0x0040_0000;
+    st.reg.control = control;
+    sys
+}
+
+fn step(sys: &mut Rp2350System) {
+    assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+}
+
+fn lspact(sys: &Rp2350System) -> bool {
+    sys.scs0.fpccr() & fpccr::LSPACT != 0
+}
+
+#[test]
+fn first_fp_instruction_saves_the_deferred_context_then_opens_its_own() {
+    // A handler (FPCA = 0) with a lazy save outstanding at AREA.
+    let mut sys = setup(&[VMOV_S0_S1.0, VMOV_S0_S1.1], 0);
+    sys.scs0.write(OFFSET_FPDSCR, 0x0300_0000); // DN | FZ
+    sys.scs0
+        .activate_lazy_fp(AREA, fpccr::THREAD | fpccr::HFRDY);
+    sys.bus
+        .sram_mut()
+        .load(AREA + 0x44, &0x5EED_5EEDu32.to_le_bytes());
+    step(&mut sys);
+    for i in 0..16 {
+        assert_eq!(mem(&sys, AREA + 4 * i), 0x4000_0000 + i, "S{i} saved");
+    }
+    assert_eq!(mem(&sys, AREA + 0x40), 0x0040_0000, "the *old* FPSCR saved");
+    assert_eq!(
+        mem(&sys, AREA + 0x44),
+        0x5EED_5EED,
+        "reserved word untouched"
+    );
+    assert!(!lspact(&sys), "LSPACT cleared");
+    let st = state(&sys);
+    assert_eq!(st.reg.pc, CODE_BASE + 4, "the instruction then executes");
+    assert_eq!(st.reg.s[0], 0x4000_0001, "VMOV s0, s1");
+    assert_eq!(st.reg.control & FPCA, FPCA, "new FP context opened");
+    assert_eq!(st.reg.fpscr, 0x0300_0000, "FPSCR = FPDSCR after the save");
+}
+
+#[test]
+fn lspact_is_honoured_even_with_fpca_set() {
+    // ExecuteFPCheck tests LSPACT before (and independently of) FPCA.
+    let mut sys = setup(&[VMOV_S0_S1.0, VMOV_S0_S1.1], FPCA);
+    sys.scs0.activate_lazy_fp(AREA, fpccr::HFRDY);
+    step(&mut sys);
+    assert_eq!(mem(&sys, AREA), 0x4000_0000);
+    assert!(!lspact(&sys));
+    assert_eq!(
+        state(&sys).reg.fpscr,
+        0x0040_0000,
+        "FPCA = 1: no new context"
+    );
+}
+
+#[test]
+fn lspact_clear_saves_nothing() {
+    let mut sys = setup(&[VMOV_S0_S1.0, VMOV_S0_S1.1], 0);
+    sys.scs0.write(0xF38, AREA); // FPCAR, but no LSPACT
+    step(&mut sys);
+    assert_eq!(mem(&sys, AREA), 0);
+}
+
+#[test]
+fn splimviol_skips_the_stores_but_clears_lspact() {
+    let mut sys = setup(&[VMOV_S0_S1.0, VMOV_S0_S1.1], 0);
+    sys.scs0
+        .activate_lazy_fp(AREA, fpccr::HFRDY | fpccr::SPLIMVIOL);
+    step(&mut sys);
+    assert_eq!(mem(&sys, AREA), 0, "nothing stored below the limit");
+    assert!(!lspact(&sys));
+    assert_eq!(state(&sys).reg.pc, CODE_BASE + 4);
+}
+
+#[test]
+fn background_context_without_fpu_access_takes_nocp() {
+    // CP10 privileged-only; the FP state belongs to an unprivileged
+    // context (USER = 1) while the current, privileged one may use the FPU.
+    let mut sys = setup(&[VMOV_S0_S1.0, VMOV_S0_S1.1], 0);
+    sys.scs0.write(0xD88, CPACR_PRIV_ONLY);
+    sys.scs0.write(SHCSR, USGFAULTENA);
+    sys.scs0
+        .activate_lazy_fp(AREA, fpccr::USER | fpccr::HFRDY | fpccr::UFRDY);
+    step(&mut sys);
+    assert_eq!(state(&sys).reg.exception_number, 6, "UsageFault taken");
+    assert_eq!(sys.scs0.cfsr(), CFSR_NOCP);
+    assert_eq!(mem(&sys, AREA), 0, "nothing stored");
+    assert!(lspact(&sys), "abandoned instruction keeps LSPACT");
+    // Stacked PC = the FP instruction (it did not retire).
+    let sp = state(&sys).reg.sp_main;
+    assert_eq!(mem(&sys, sp + 24), CODE_BASE);
+}
+
+#[test]
+fn lazy_save_bus_error_escalates_without_bfrdy() {
+    let mut sys = setup(&[VMOV_S0_S1.0, VMOV_S0_S1.1], 0);
+    sys.scs0.write(SHCSR, BUSFAULTENA);
+    sys.scs0.activate_lazy_fp(0x3000_0000, fpccr::HFRDY);
+    step(&mut sys);
+    assert_eq!(state(&sys).reg.exception_number, 3, "HardFault");
+    assert_eq!(sys.scs0.cfsr(), CFSR_LSPERR);
+    assert_eq!(sys.scs0.hfsr(), 1 << 30, "FORCED");
+}
+
+#[test]
+fn lazy_save_bus_error_with_hfrdy_clear_locks_up() {
+    // The owning context ran at priority -1 (HFRDY = 0) and so does the
+    // current one (FAULTMASK): the fault cannot be taken anywhere.
+    let mut sys = setup(&[VMOV_S0_S1.0, VMOV_S0_S1.1], 0);
+    sys.scs0.activate_lazy_fp(0x3000_0000, 0);
+    state_mut(&mut sys).reg.faultmask = true;
+    assert!(!sys.step_one());
+    let reason = sys.halt_reason().unwrap_or_default().to_string();
+    assert!(reason.contains("lockup"), "{reason}");
+    assert!(reason.contains("LSPERR"), "{reason}");
+}
+
+#[test]
+fn fpccr_lspen_round_trips_through_the_reset_value() {
+    let sys = Rp2350System::new();
+    assert_eq!(sys.scs0.read(OFFSET_FPCCR), fpccr::ASPEN | fpccr::LSPEN);
+}
+
+#[test]
+fn vlstm_and_vlldm_are_undefined_without_the_security_extension() {
+    for insn in [VLSTM_R0, VLLDM_R0] {
+        let mut sys = setup(&[insn.0, insn.1], FPCA);
+        sys.scs0.write(SHCSR, USGFAULTENA);
+        state_mut(&mut sys).reg.r[0] = 0x2002_0000;
+        sys.scs0.activate_lazy_fp(AREA, fpccr::HFRDY);
+        step(&mut sys);
+        assert_eq!(state(&sys).reg.exception_number, 6, "{insn:x?}");
+        assert_eq!(sys.scs0.cfsr(), CFSR_UNDEFINSTR, "{insn:x?}");
+        assert_eq!(mem(&sys, 0x2002_0000), 0, "nothing stored");
+        assert_eq!(mem(&sys, AREA), 0, "no PreserveFPState either");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Layer 2: firmware
+// ---------------------------------------------------------------------------
+
+const REC: u32 = 0x2003_E000;
+const SENTINEL: u32 = 0x5EED_5EED;
+const FPSCR_THR: u32 = 0x8040_0000;
+
+fn symbols(elf: &[u8]) -> HashMap<String, u32> {
+    let file = object::File::parse(elf).expect("ELF parse");
+    file.symbols()
+        .filter_map(|s| Some((s.name().ok()?.to_string(), s.address() as u32 & !1)))
+        .collect()
+}
+
+#[test]
+fn asm_firmware_lazy_fp_context_preservation() {
+    let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "fp_lazy")
+    else {
+        eprintln!("skipping: arm-none-eabi toolchain not available");
+        return;
+    };
+    let done = symbols(&elf)["all_done"];
+    let mut sys = Rp2350System::new();
+    sys.load_elf(&elf).expect("ELF load");
+    let mut steps = 0;
+    while state(&sys).reg.pc != done {
+        step(&mut sys);
+        steps += 1;
+        assert!(steps < 20_000, "firmware did not finish");
+    }
+    let rec = |off: u32| mem(&sys, REC + off);
+    let thread_s = |off: u32| (0..16).map(|i| rec(off + 4 * i)).collect::<Vec<_>>();
+    let fp_init: Vec<u32> = (0..16).map(|i| 0x4000_0000 + i).collect();
+    assert_eq!(rec(0x7C), 0x600D_600D, "all scenarios ran");
+    let lazy = fpccr::ASPEN | fpccr::LSPEN | fpccr::LSPACT;
+    let thread_capture = fpccr::THREAD | fpccr::HFRDY | fpccr::BFRDY | fpccr::UFRDY;
+
+    // S1: entry only reserved the area and recorded it.
+    assert_eq!(rec(0x00), lazy | thread_capture, "FPCCR in the handler");
+    assert_eq!(rec(0x04), rec(0x08) + 0x20, "FPCAR = frame + 0x20");
+    assert_eq!(rec(0x08), 0x2004_0000 - 104, "extended frame reserved");
+    assert_eq!(rec(0x0C), SENTINEL, "FP area not written at entry");
+    assert_eq!(rec(0x10), 0xFFFF_FFE9, "FType = 0");
+    assert_eq!(rec(0x14) & fpccr::LSPACT, 0, "the return cleared LSPACT");
+    assert_eq!(rec(0x18), FPSCR_THR, "FPSCR kept, not reloaded");
+    assert_eq!(thread_s(0x100), fp_init, "S0-S15 kept, not reloaded");
+
+    // S2: the first FP instruction saved the context.
+    assert_eq!(rec(0x20), lazy | thread_capture);
+    assert_eq!(rec(0x24), 0x4000_0000, "handler sees the thread S0");
+    assert_eq!(rec(0x28) & fpccr::LSPACT, 0, "the save cleared LSPACT");
+    assert_eq!(thread_s(0x140), fp_init, "S0-S15 saved to the frame");
+    assert_eq!(rec(0x180), FPSCR_THR, "FPSCR saved to the frame");
+    assert_eq!(rec(0x2C), FPSCR_THR, "thread FPSCR restored");
+    assert_eq!(rec(0x30) & 4, 4, "thread FPCA restored");
+    assert_eq!(thread_s(0x184), fp_init, "thread S0-S15 restored");
+
+    // S3: LSPEN = 0 stacks eagerly.
+    assert_eq!(rec(0x34), 0x4000_0000, "S0 stacked at entry");
+    assert_eq!(rec(0x38), fpccr::ASPEN, "nothing recorded");
+
+    // S4: the failed save pends BusFault (it cannot preempt SVCall) and
+    // the FP instruction runs on without it.
+    assert_eq!(rec(0x40) & fpccr::LSPACT, 0, "LSPACT cleared");
+    assert_eq!(rec(0x44), CFSR_LSPERR);
+    assert_eq!(rec(0x48), CFSR_LSPERR, "BusFault taken after the SVC");
+    assert_eq!(rec(0x4C), 1);
+
+    // S5: the BusFault preempts; the save is retried and succeeds.
+    assert_eq!(rec(0x50), 0x4000_0000, "the retried VMOV read S0");
+    assert_eq!(rec(0x54) & fpccr::LSPACT, 0);
+    assert_eq!(rec(0x58), 2, "one more BusFault");
+    assert_eq!(rec(0x5C), CFSR_LSPERR);
+    assert_eq!(thread_s(0x1C4), fp_init, "context restored from the save");
+
+    // S6: VLSTM / VLLDM are UNDEFINED.
+    assert_eq!(rec(0x60), CFSR_UNDEFINSTR);
+    assert_eq!(rec(0x64), CFSR_UNDEFINSTR);
+    assert_eq!(rec(0x68), 2);
+}

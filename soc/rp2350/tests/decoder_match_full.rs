@@ -430,8 +430,8 @@ const STRUCTURAL_ALLOWLIST: &[(&str, usize)] = &[
         33_030_144,
     ),
     (
-        "coproc: residual stub — LDC/STC, reserved op1 rows, VLSTM/VLLDM (Phase R-4)",
-        84_541_440,
+        "coproc: residual stub — LDC/STC, reserved op1 rows (Phase R-4)",
+        84_410_368,
     ),
     (
         "dsp: PKHBT/PKHTB + SXT(A)B16/UXT(A)B16, decode-only, spec pending (R-4)",
@@ -530,10 +530,10 @@ fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
         // 134,217,728 words) has no isa_spec coverage yet. The words the
         // decoder accepts are split into three pinned slices so any
         // decoder refinement moves an exact count; the remaining
-        // 15,030,426 words decode as `Undefined` and are not gap words:
+        // 15,161,498 words decode as `Undefined` and are not gap words:
         //
-        //   33,030,144 lossless + 84,541,440 stub + 1,615,718 vfp
-        //     + 15,030,426 Undefined = 134,217,728
+        //   33,030,144 lossless + 84,410,368 stub + 1,615,718 vfp
+        //     + 15,161,498 Undefined = 134,217,728
         //
         // * Non-FP (coproc ∉ {10, 11}) MCR/MRC/MCRR/MRRC/CDP and their `2`
         //   forms decode losslessly since Phase R-4 coproc Step 0 and run
@@ -544,11 +544,12 @@ fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
         //   LDC/STC (op1 = 0xxxxx minus MCRR/MRRC, incl. the reserved
         //   00000x row: 30 op1 values) and the reserved op1 = 11xxxx row
         //   (16 values): (30 + 16) × 16 × 2 (T) = 1,472 hw1 prefixes × 14
-        //   coprocessors × 4,096 = 84,410,368, plus VLSTM/VLLDM (hw1 =
-        //   EC2x/EC3x, CP10: 32 × 4,096 = 131,072) — Secure lazy FP state
-        //   handling is not modelled. Since the FPv5-SP-D16 completeness
-        //   work every other CP10/CP11 word is a VFP variant or `Undefined`
-        //   (the T = 1 FpStub is gone).
+        //   coprocessors × 4,096 = 84,410,368. VLSTM/VLLDM (hw1 =
+        //   EC2x/EC3x, CP10: 32 × 4,096 = 131,072) left the stub: they are
+        //   UNDEFINED outside Secure state and no Security Extension is
+        //   modelled. Since the FPv5-SP-D16 completeness work every
+        //   CP10/CP11 word is a VFP variant or `Undefined` (the T = 1
+        //   FpStub is gone).
         // * The FPv5-SP-D16 instructions (F1-F5, the 2/3-register groups
         //   and `cpu::fp`: VLDR/VSTR.64, VLDM/VSTM/VPUSH/VPOP/FLDMX/FSTMX,
         //   64-bit and scalar VMOV, fixed-point VCVT, VCVTR, VCVTB/VCVTT,
@@ -568,7 +569,7 @@ fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
             Some("coproc: MCR/MRC/MCRR/MRRC/CDP{2} lossless decode, spec pending (Phase R-4)")
         }
         DecodedInsn::CoprocStub { .. } => {
-            Some("coproc: residual stub — LDC/STC, reserved op1 rows, VLSTM/VLLDM (Phase R-4)")
+            Some("coproc: residual stub — LDC/STC, reserved op1 rows (Phase R-4)")
         }
         // Thumb-32 integer ISA completion (Phase R-4): families the decoder
         // now implements (and executes; tests/fixtures/cpu_spec_pending +

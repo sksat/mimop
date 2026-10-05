@@ -7,9 +7,10 @@
 //!   `(hw1 & 0xEC00) == 0xEC00`) that decodes as `Undefined` (UDF aside) —
 //!   typical gcc-compiled C must not hit an unimplemented integer encoding;
 //! * any **coprocessor/FP** word that decodes as `Undefined`, except the
-//!   documented [`is_d16_to_d31`] unwinder words;
+//!   documented [`is_d16_to_d31`] unwinder words and the Secure-only
+//!   [`is_vlstm_vlldm`] words;
 //! * any word that decodes as the silent no-op `CoprocStub`, except the
-//!   documented [`is_vlstm_vlldm`] and [`is_iwmmxt_unwinder`] words;
+//!   documented [`is_iwmmxt_unwinder`] words;
 //! * any disagreement between objdump's DSP-extension mnemonics
 //!   ([`DSP_MNEMONICS`]) and the decoder's `Dsp` variant (both
 //!   directions). The DSP words found are printed per mnemonic.
@@ -56,9 +57,10 @@ fn is_d16_to_d31(hw1: u16, hw2: u16) -> bool {
 }
 
 /// VLSTM / VLLDM (`1110 1100 001L Rn | 0000 1010 0000 0000`, exact
-/// hw2; the decoder itself ignores the SBZ bits): Secure lazy FP state save/restore in the soft-float libgcc's
-/// `__gnu_cmse_nonsecure_call`. No Security Extension model, so they stay
-/// on the residual stub (see `DecodedInsn::CoprocStub`).
+/// hw2): Secure lazy FP state save/restore in the soft-float libgcc's
+/// `__gnu_cmse_nonsecure_call`. ARMv8-M makes them UNDEFINED outside
+/// Secure state, and without a Security Extension model the core is never
+/// Secure, so they decode as `Undefined` (UsageFault UNDEFINSTR).
 fn is_vlstm_vlldm(hw1: u16, hw2: u16) -> bool {
     hw1 & 0xFFE0 == 0xEC20 && hw2 == 0x0A00
 }
@@ -179,7 +181,7 @@ fn allowlist_predicates_match_only_the_documented_words() {
         assert!(is_vlstm_vlldm(hw1, hw2), "{hw1:04x} {hw2:04x}");
         assert!(matches!(
             decode(hw1, Some(hw2)).unwrap(),
-            DecodedInsn::CoprocStub { .. }
+            DecodedInsn::Undefined { .. }
         ));
     }
     // iWMMXt unwinder words: ldcl/stcl p1 (objdump-undefined) and ldc2/stc2 p1.
@@ -338,12 +340,12 @@ fn libc_and_libgcc_words_all_decode() {
                         .entry(format!("UNDEF {mnemonic} (D16-D31 unwinder)"))
                         .or_default() += 1;
                 }
-                DecodedInsn::Undefined { .. } => fail("UNDEF"),
-                DecodedInsn::CoprocStub { .. } if is_vlstm_vlldm(hw1, lo) => {
+                DecodedInsn::Undefined { .. } if coproc_space && is_vlstm_vlldm(hw1, lo) => {
                     *allowed
-                        .entry(format!("STUB  {mnemonic} (Secure lazy FP)"))
+                        .entry(format!("UNDEF {mnemonic} (Secure-only lazy FP)"))
                         .or_default() += 1;
                 }
+                DecodedInsn::Undefined { .. } => fail("UNDEF"),
                 DecodedInsn::CoprocStub { .. } if is_iwmmxt_unwinder(hw1, lo) => {
                     *allowed
                         .entry(format!("STUB  {mnemonic} (iWMMXt unwinder)"))
