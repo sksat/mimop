@@ -493,6 +493,13 @@ impl Rp2350System {
         self.wfi_sleeping[core_id]
     }
 
+    /// The latched RCP fault, if any. It is held as an NMI on both cores
+    /// until reset, so firmware that faults loops in its NMI handler rather
+    /// than halting; this is how a host (snapshot dump) can still see it.
+    pub fn rcp_fault(&self) -> Option<crate::cpu::rcp::RcpFaultKind> {
+        self.rcp.fault
+    }
+
     /// Set the SEV-style event register on `core_id`. If the core is
     /// currently WFE-sleeping, it wakes and consumes the event on its
     /// next step.
@@ -776,6 +783,7 @@ impl Rp2350System {
                 hstx,
                 nvic,
                 scs,
+                irq_mask: crate::sysexc::mask_of(state),
                 monitor,
                 tick: self.current_tick,
                 core_id,
@@ -1348,7 +1356,11 @@ impl Rp2350System {
         // NMI_MASK-selected raw IRQ lines (§3.2.1). While asserted it
         // re-pends NMI whenever NMI is not active, so ICSR.PENDNMICLR or
         // an NMI return cannot get rid of it. The routed IRQ is not
-        // gated away from the NVIC: it pends there as well.
+        // gated away from the NVIC: it pends there as well (inferred from
+        // §3.2.1 not saying otherwise; HIL-pending). Approximation: while
+        // NMI is active the asserted line does not set PENDNMISET (as a
+        // level NVIC IRQ re-pends only on return), so an ICSR read in the
+        // NMI handler shows PENDNMISET = 0.
         let nmi_line =
             self.rcp.fault.is_some() || scs.nmi_mask_bits() & self.irq_lines[core_id as usize] != 0;
         if nmi_line && !scs.nmi_pending() && !scs.nmi_active() {
@@ -2272,6 +2284,11 @@ struct SystemBus<'a> {
     hstx: &'a mut Hstx,
     nvic: &'a mut Nvic,
     scs: &'a mut Scs,
+    /// This core's PRIMASK / BASEPRI / FAULTMASK at the start of the
+    /// instruction (ICSR.VECTPENDING reflects BASEPRI / FAULTMASK). One
+    /// `SystemBus` serves a single instruction, and no instruction both
+    /// writes a mask register and loads ICSR.
+    irq_mask: crate::nvic::IrqMask,
     /// Global exclusive monitor: every SRAM write by this core is reported
     /// to it, and LDREX/STREX go through `read_exclusive` /
     /// `write_exclusive`.
@@ -2322,7 +2339,10 @@ impl<'a> SystemBus<'a> {
             // ICSR: VECTPENDING / ISRPENDING need this core's NVIC.
             MmioRegion::Scs {
                 offset: 0xD04..=0xD07,
-            } => Some(self.scs.read(0xD04) | crate::sysexc::icsr_status(self.scs, self.nvic)),
+            } => Some(
+                self.scs.read(0xD04)
+                    | crate::sysexc::icsr_status(self.scs, self.nvic, self.irq_mask),
+            ),
             MmioRegion::Scs { offset } => Some(
                 // NVIC registers take precedence; anything they don't
                 // recognise falls through to the SCB / debug stub set
@@ -2822,6 +2842,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
             core_id: 0,
@@ -2995,6 +3016,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
@@ -3038,6 +3060,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
@@ -3083,6 +3106,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
@@ -3144,6 +3168,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
@@ -3360,6 +3385,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
             core_id: 0,
@@ -4635,6 +4661,7 @@ mod tests {
                             hstx: &mut sys.hstx,
                             nvic: &mut sys.nvic0,
                             scs: &mut sys.scs0,
+                            irq_mask: crate::nvic::IrqMask::default(),
                             monitor: &mut sys.global_monitor,
                             tick: Tick::ZERO,
                             core_id: 0,
@@ -5083,6 +5110,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
@@ -5131,6 +5159,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
@@ -5182,6 +5211,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
@@ -5231,6 +5261,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
@@ -5278,6 +5309,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
@@ -6518,6 +6550,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
             core_id: 0,
@@ -6844,6 +6877,7 @@ mod tests {
             hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
+            irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
             core_id: 0,
@@ -7460,6 +7494,178 @@ mod tests {
         }
         assert_eq!(order, vec![2, 16], "NMI first, then the same IRQ via NVIC");
         assert_eq!(sys.scs0.vectactive(), 0);
+    }
+
+    /// Each raw IRQ line the settle phase records (TIMER1 alarms, DMA
+    /// INTS, the core's SIO FIFO VLD) reaches the NMI_MASK routing, not
+    /// only TIMER0. None of the IRQs is enabled in the NVIC: the NMI comes
+    /// from the line alone, while the NVIC bit still pends.
+    #[test]
+    fn nmi_mask_routes_timer1_dma_and_sio_fifo_lines() {
+        type Source = fn(&mut Rp2350System);
+        let cases: [(u8, &str, Source); 3] = [
+            (4, "TIMER1 alarm 0", |sys| {
+                sys.timer1.write(Tick(0), 0x040, 0x01);
+                sys.timer1.write(Tick(0), 0x010, 1);
+            }),
+            (10, "DMA_IRQ_0", |sys| {
+                sys.dma.write_reg(0x404, 1, WriteKind::Normal); // INTE0
+                sys.dma.write_reg(0x408, 1, WriteKind::Normal); // INTF0
+            }),
+            (SIO_IRQ_FIFO, "SIO FIFO (core 0 RX)", |sys| {
+                sys.dispatch_sio_fifo_write_for_test(1, 0x55);
+            }),
+        ];
+        for (irq, name, source) in cases {
+            let mut sys = f3_boot();
+            sysbus_write32(&mut sys, 0xE008_0000, 1 << irq); // NMI_MASK0
+            source(&mut sys);
+            let mut taken = false;
+            for _ in 0..400 {
+                assert!(sys.step_one(), "{name}: {:?}", sys.halt_reason());
+                taken |= sys.scs0.vectactive() == 2;
+            }
+            assert!(taken, "{name}: routed IRQ {irq} must be taken as NMI");
+            assert!(sys.nvic0.is_pending(irq), "{name}: NVIC bit also pends");
+            assert_eq!(sys.nvic0.active_word(0), 0, "{name}: not dispatched");
+            // Without the NMI_MASK bit the same line is never an NMI.
+            let mut sys = f3_boot();
+            source(&mut sys);
+            for _ in 0..400 {
+                assert!(sys.step_one());
+                assert_ne!(sys.scs0.vectactive(), 2, "{name}: unrouted");
+            }
+        }
+    }
+
+    /// A routed level line behaves like the RCP NMI: while the source stays
+    /// asserted NMI is re-entered after every return, even though the
+    /// handler writes ICSR.PENDNMICLR before returning; once the source is
+    /// acknowledged the entries stop.
+    #[test]
+    fn nmi_mask_routed_level_re_enters_until_the_source_is_cleared() {
+        let mut sys = f3_boot();
+        // NMI handler: ldr r0, =ICSR ; ldr r1, =PENDNMICLR ; str r1, [r0] ;
+        // bx lr ; .word ICSR ; .word PENDNMICLR
+        const NMI_H: u32 = 0x2000_0400;
+        let words: [u16; 8] = [
+            0x4801, 0x4902, 0x6001, 0x4770, 0xED04, 0xE000, 0x0000, 0x4000,
+        ];
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        sys.bus.sram_mut().load(NMI_H, &bytes);
+        sys.bus
+            .sram_mut()
+            .load(F3_VTOR + 4 * 2, &(NMI_H | 1).to_le_bytes());
+        sysbus_write32(&mut sys, 0xE008_0000, 1); // NMI_MASK0: IRQ0
+        sys.timer0.write(Tick(0), 0x040, 0x01);
+        sys.timer0.write(Tick(0), 0x010, 1);
+        let mut entries = 0;
+        for _ in 0..300 {
+            let before = f3_state(&sys).reg.pc;
+            assert!(sys.step_one(), "{:?}", sys.halt_reason());
+            if before != NMI_H && f3_state(&sys).reg.pc == NMI_H {
+                entries += 1;
+            }
+        }
+        assert!(
+            entries >= 5,
+            "level re-enters despite PENDNMICLR: {entries}"
+        );
+        // Acknowledge the alarm (INTR W1C): the current NMI returns and no
+        // further entry follows.
+        let t = sys.current_tick;
+        sys.timer0.write(t, 0x03C, 1);
+        for _ in 0..6 {
+            assert!(sys.step_one());
+        }
+        assert_eq!(sys.scs0.vectactive(), 0);
+        for _ in 0..50 {
+            assert!(sys.step_one());
+            assert_eq!(sys.scs0.vectactive(), 0, "source cleared: no NMI");
+            assert!(!sys.scs0.nmi_pending());
+        }
+    }
+
+    /// Both cores in WFI: virtual time keeps advancing, and a TIMER0 alarm
+    /// enabled in both NVICs wakes both on the alarm tick and both take it.
+    #[test]
+    fn wfi_on_both_cores_wakes_both_on_the_shared_timer_irq() {
+        let mut sys = f3_boot();
+        sys.bus.sram_mut().load(0x2000_0000, &WFI_LOOP);
+        const C1: u32 = 0x2000_0100;
+        sys.bus.sram_mut().load(C1, &WFI_LOOP[..4]);
+        sys.bus.sram_mut().load(C1 + 4, &[0xFC, 0xE7]); // b C1
+        sys.launch_core1(C1 | 1, 0x2007_0000, F3_VTOR);
+        sys.nvic0.write_reg(0x100, 1);
+        sys.nvic1.write_reg(0x100, 1);
+        sys.timer0.write(Tick(0), 0x040, 0x01);
+        sys.timer0.write(Tick(0), 0x010, 2); // 2 us = tick 300
+        assert!(sys.step_one());
+        assert!(sys.is_wfi_sleeping(0) && sys.is_wfi_sleeping(1));
+        while sys.current_tick.0 < 299 {
+            assert!(sys.step_one());
+            assert!(sys.is_wfi_sleeping(0) && sys.is_wfi_sleeping(1));
+        }
+        assert_eq!(sys.current_tick.0, 299, "time advances while both sleep");
+        assert!(sys.step_one());
+        assert_eq!(sys.current_tick.0, 300);
+        assert!(!sys.is_wfi_sleeping(0) && !sys.is_wfi_sleeping(1));
+        assert_eq!(sys.scs0.vectactive(), 16, "core 0 took IRQ0 at 300");
+        assert_eq!(sys.scs1.vectactive(), 16, "core 1 took IRQ0 at 300");
+    }
+
+    /// A DMA IRQ wakes a WFI-sleeping core and is taken on the same tick.
+    #[test]
+    fn dma_irq_wakes_wfi() {
+        let mut sys = f3_boot();
+        sys.bus.sram_mut().load(0x2000_0000, &WFI_LOOP);
+        sys.bus
+            .sram_mut()
+            .load(F3_VTOR + 4 * (16 + 10), &(F3_HANDLER | 1).to_le_bytes());
+        sys.nvic0.write_reg(0x100, 1 << 10);
+        for _ in 0..20 {
+            assert!(sys.step_one());
+            assert!(sys.is_wfi_sleeping(0));
+        }
+        sys.dma.write_reg(0x404, 1, WriteKind::Normal); // INTE0
+        sys.dma.write_reg(0x408, 1, WriteKind::Normal); // INTF0
+        assert!(sys.step_one());
+        assert!(!sys.is_wfi_sleeping(0));
+        assert_eq!(sys.scs0.vectactive(), 26, "DMA_IRQ_0 taken from WFI");
+    }
+
+    /// WFI with PRIMASK = 1: a TIMER0 alarm wakes the core on its tick
+    /// without taking the IRQ; CPSIE then lets it in right away.
+    #[test]
+    fn wfi_under_primask_takes_the_irq_right_after_cpsie() {
+        let mut sys = f3_boot();
+        // wfi ; nop ; nop ; cpsie i ; b .
+        sys.bus.sram_mut().load(
+            0x2000_0000,
+            &[0x30, 0xBF, 0x00, 0xBF, 0x00, 0xBF, 0x62, 0xB6, 0xFE, 0xE7],
+        );
+        f3_state_mut(&mut sys, 0).primask = true;
+        sys.nvic0.write_reg(0x100, 1);
+        sys.timer0.write(Tick(0), 0x040, 0x01);
+        sys.timer0.write(Tick(0), 0x010, 3); // tick 450
+        let mut wake = None;
+        let mut entry = None;
+        while entry.is_none() {
+            let sleeping = sys.is_wfi_sleeping(0);
+            assert!(sys.step_one());
+            if sleeping && !sys.is_wfi_sleeping(0) {
+                wake = Some(sys.current_tick.0);
+                assert_eq!(sys.scs0.vectactive(), 0, "PRIMASK: not taken");
+            }
+            if sys.scs0.vectactive() == 16 {
+                entry = Some(sys.current_tick.0);
+            }
+            assert!(sys.current_tick.0 < 1000);
+        }
+        assert_eq!(wake, Some(450));
+        assert_eq!(entry, Some(453), "nop, nop, cpsie i, then IRQ0");
+        let sp = f3_state(&sys).reg.sp_main;
+        assert_eq!(sys.bus.sram().read32(sp + 24), Some(0x2000_0008));
     }
 
     #[test]

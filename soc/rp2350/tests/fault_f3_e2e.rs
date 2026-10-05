@@ -8,6 +8,10 @@
 //!   (FAULTMASK survives the NMI return), PRIGROUP 0 vs 5 deciding whether
 //!   a pended higher-priority IRQ nests, IACCVIOL through MemManage and its
 //!   HardFault escalation.
+//! * `wfi_f3.s`: a WFI loop woken by a TIMER0 alarm IRQ on the same tick
+//!   as a busy loop, WFI with PRIMASK = 1 waking and taking the IRQ right
+//!   after CPSIE, and ICSR VECTACTIVE / RETTOBASE / VECTPENDING /
+//!   ISRPENDING read from nested handlers under BASEPRI / PRIMASK.
 //! * `ctxsw_f3.s`: a two-task preemptive kernel — SVC starts the first
 //!   task on PSP, SysTick pends PendSV, a task yields with SVC, and PendSV
 //!   switches r4-r11 / PSP.
@@ -125,6 +129,90 @@ fn asm_firmware_f3_scenarios() {
     assert_eq!(mem(&sys, REC + 0x54), hfsr::FORCED);
     assert_eq!(mem(&sys, REC + 0x58), 0xE000_0000);
     assert_eq!(sys.scs0.cfsr(), 0, "handlers W1C'd CFSR");
+    assert_eq!(sys.scs0.vectactive(), 0);
+}
+
+#[test]
+fn asm_firmware_wfi_timer_wake_and_icsr() {
+    let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "wfi_f3")
+    else {
+        eprintln!("skipping: arm-none-eabi toolchain not available");
+        return;
+    };
+    const TICKS_PER_US: u64 = 150;
+    let sym = symbols(&elf);
+    let at = |name: &str| *sym.get(name).unwrap_or_else(|| panic!("symbol {name}"));
+    let irq0 = at("irq0_handler");
+    let done = at("all_done");
+
+    let mut sys = Rp2350System::new();
+    sys.load_elf(&elf).expect("ELF load");
+    let mut irq0_entries = Vec::new();
+    let mut wakes = Vec::new();
+    let mut sleep_ticks = 0u64;
+    let mut steps = 0;
+    while arm(&sys).reg.pc != done {
+        let was_sleeping = sys.is_wfi_sleeping(0);
+        if was_sleeping {
+            sleep_ticks += 1;
+        }
+        let before = arm(&sys).reg.pc;
+        assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        if was_sleeping && !sys.is_wfi_sleeping(0) {
+            wakes.push(sys.current_tick().0);
+        }
+        if before != irq0 && arm(&sys).reg.pc == irq0 {
+            irq0_entries.push(sys.current_tick().0);
+        }
+        steps += 1;
+        assert!(steps < 50_000, "firmware did not finish");
+    }
+    assert_eq!(mem(&sys, REC + 0x60), 0x600D_600D, "all scenarios ran");
+    assert_eq!(mem(&sys, REC + 0x04), 3);
+    let alarm_tick = |off: u32| mem(&sys, REC + off) as u64 * TICKS_PER_US;
+
+    // --- W1 / W2: the alarm IRQ is taken on the tick TIMELR reaches the
+    // alarm, whether the core sleeps in WFI or busy-waits.
+    assert_eq!(irq0_entries[0], alarm_tick(0x00), "W1 (WFI) entry tick");
+    assert_eq!(irq0_entries[1], alarm_tick(0x08), "W2 (busy) entry tick");
+    assert_eq!(wakes[0], alarm_tick(0x00), "W1 woke on the alarm tick");
+    assert_eq!(mem(&sys, REC + 0x20), at("w1_wait") + 2, "W1 stacked PC");
+    // W1 and W3 each sleep ~20 us = 3000 ticks.
+    assert!(
+        (5800..6000).contains(&sleep_ticks),
+        "WFI sleep ticks = {sleep_ticks}"
+    );
+
+    // --- W3: PRIMASK = 1. The alarm wakes the WFI on its tick, the two
+    // NOPs and CPSIE run, and the IRQ is taken right after CPSIE.
+    assert_eq!(wakes.len(), 2);
+    assert_eq!(wakes[1], alarm_tick(0x0C), "W3 woke on the alarm tick");
+    assert_eq!(irq0_entries[2], wakes[1] + 3, "nop, nop, cpsie i, IRQ");
+    assert_eq!(mem(&sys, REC + 0x28), at("w3_after"), "stacked PC");
+
+    // --- W4: ICSR from nested handlers.
+    const RETTOBASE: u32 = 1 << 11;
+    const ISRPENDING: u32 = 1 << 22;
+    let icsr = |off: u32| mem(&sys, REC + off) & !(0x1FF << 12 | 0x1FF);
+    let vecta = |off: u32| mem(&sys, REC + off) & 0x1FF;
+    let vectp = |off: u32| (mem(&sys, REC + off) >> 12) & 0x1FF;
+    // IRQ1 alone: VECTACTIVE 17, RETTOBASE, nothing pending.
+    assert_eq!(vecta(0x30), 17);
+    assert_eq!(icsr(0x30), RETTOBASE);
+    assert_eq!(vectp(0x30), 0);
+    // IRQ2 nested in IRQ1 with IRQ3 (0xC0) pended: not RETTOBASE, and
+    // VECTPENDING shows IRQ3 although it cannot preempt.
+    assert_eq!(vecta(0x34), 18);
+    assert_eq!(icsr(0x34), ISRPENDING);
+    assert_eq!(vectp(0x34), 19);
+    // Back in IRQ1: BASEPRI = 0x80 hides IRQ3 from VECTPENDING ...
+    assert_eq!(vecta(0x38), 17);
+    assert_eq!(icsr(0x38), RETTOBASE | ISRPENDING);
+    assert_eq!(vectp(0x38), 0, "BASEPRI masks IRQ3");
+    // ... BASEPRI = 0 shows it, and PRIMASK does not hide it.
+    assert_eq!(vectp(0x3C), 19);
+    assert_eq!(vectp(0x40), 19, "PRIMASK has no effect on VECTPENDING");
+    assert_eq!(mem(&sys, REC + 0x44), 1, "IRQ3 ran after IRQ1 returned");
     assert_eq!(sys.scs0.vectactive(), 0);
 }
 

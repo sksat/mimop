@@ -168,7 +168,7 @@ pub fn base_priority(scs: &Scs, nvic: &Nvic) -> i16 {
         .unwrap_or(THREAD_EXECUTION_PRIORITY as i16)
 }
 
-fn mask_of(state: &CpuState) -> IrqMask {
+pub(crate) fn mask_of(state: &CpuState) -> IrqMask {
     IrqMask {
         primask: state.primask,
         basepri: state.basepri,
@@ -867,21 +867,33 @@ pub fn has_wfi_wake_event(state: &CpuState, scs: &Scs, nvic: &Nvic) -> bool {
 /// ICSR fields that need the NVIC (ARMv8-M D1.2 ICSR): VECTPENDING = the
 /// highest-priority pending and enabled exception (NMI, SHCSR-pended
 /// faults / SVCall, PendSV, SysTick, enabled IRQs — ranked by priority,
-/// then exception number; no mask or active-priority filter) and
-/// ISRPENDING = any external interrupt pending in the NVIC (enabled or
-/// not). ISRPREEMPT stays 0 (Debug state only). OR-ed onto [`Scs::read`]
-/// by the CPU bus.
-pub fn icsr_status(scs: &Scs, nvic: &Nvic) -> u32 {
+/// then exception number) and ISRPENDING = any external interrupt pending
+/// in the NVIC (enabled or not). ISRPREEMPT stays 0 (Debug state only).
+/// OR-ed onto [`Scs::read`] by the CPU bus.
+///
+/// VECTPENDING "includes the effect of the BASEPRI and FAULTMASK
+/// registers, but not any effect of the PRIMASK register" (Arm Cortex-M
+/// Devices Generic User Guides, ICSR; ARMv7-M ARM B3.2.4): a candidate
+/// whose group priority is not below the BASEPRI / FAULTMASK boost level
+/// is filtered out. The active-exception priority is *not* applied — a
+/// pending exception that cannot preempt the running handler still shows.
+pub fn icsr_status(scs: &Scs, nvic: &Nvic, mut mask: IrqMask) -> u32 {
+    mask.primask = false;
+    let level = boost_mask(mask, scs, THREAD_EXECUTION_PRIORITY as i16);
+    let visible = |prio: i16| scs.group_priority(prio) < level;
     let mut best: Option<(i16, u16)> = None;
     for exc in pending_system_exceptions(scs) {
-        let key = (exception_priority(exc, scs, nvic), exc.number());
-        if best.is_none_or(|b| key < b) {
+        let prio = exception_priority(exc, scs, nvic);
+        let key = (prio, exc.number());
+        if visible(prio) && best.is_none_or(|b| key < b) {
             best = Some(key);
         }
     }
+    // The NVIC winner has the lowest priority value of all pending enabled
+    // IRQs, so if it is masked every other IRQ is too.
     if let Some((irq, prio)) = nvic.highest_pending_enabled_irq() {
         let key = (prio as i16, Exception::Irq(irq).number());
-        if best.is_none_or(|b| key < b) {
+        if visible(prio as i16) && best.is_none_or(|b| key < b) {
             best = Some(key);
         }
     }
@@ -2207,7 +2219,7 @@ mod tests {
     #[test]
     fn icsr_status_is_zero_with_nothing_pending() {
         let (_, _, nvic, scs) = setup();
-        assert_eq!(icsr_status(&scs, &nvic), 0);
+        assert_eq!(icsr_status(&scs, &nvic, IrqMask::default()), 0);
     }
 
     #[test]
@@ -2215,11 +2227,11 @@ mod tests {
         let (_, _, mut nvic, scs) = setup();
         nvic.set_pending(3); // not enabled
         assert_eq!(
-            icsr_status(&scs, &nvic) & icsr::ISRPENDING,
+            icsr_status(&scs, &nvic, IrqMask::default()) & icsr::ISRPENDING,
             icsr::ISRPENDING
         );
         assert_eq!(
-            icsr_status(&scs, &nvic) & icsr::VECTPENDING_MASK,
+            icsr_status(&scs, &nvic, IrqMask::default()) & icsr::VECTPENDING_MASK,
             0,
             "VECTPENDING needs the IRQ enabled"
         );
@@ -2227,11 +2239,15 @@ mod tests {
         let (_, _, nvic, mut scs) = setup();
         scs.set_pendsv(true);
         scs.set_nmi_pending(true);
-        assert_eq!(icsr_status(&scs, &nvic) & icsr::ISRPENDING, 0);
+        assert_eq!(
+            icsr_status(&scs, &nvic, IrqMask::default()) & icsr::ISRPENDING,
+            0
+        );
     }
 
     fn vectpending(scs: &Scs, nvic: &Nvic) -> u32 {
-        (icsr_status(scs, nvic) & icsr::VECTPENDING_MASK) >> icsr::VECTPENDING_SHIFT
+        (icsr_status(scs, nvic, IrqMask::default()) & icsr::VECTPENDING_MASK)
+            >> icsr::VECTPENDING_SHIFT
     }
 
     #[test]
@@ -2257,10 +2273,9 @@ mod tests {
     }
 
     #[test]
-    fn icsr_vectpending_ignores_masks_and_active_priority() {
-        // ARMv8-M ICSR.VECTPENDING: "highest priority pending and enabled
-        // interrupt" — no reference to the execution priority, so a
-        // pending IRQ that cannot preempt the active handler still shows.
+    fn icsr_vectpending_ignores_active_priority() {
+        // A pending IRQ that cannot preempt the active handler still shows:
+        // only BASEPRI / FAULTMASK filter VECTPENDING, not the active stack.
         let (_, _, mut nvic, mut scs) = setup();
         nvic.write_reg(0x100, 0b11);
         nvic.write_reg(0x400, 0x0000_F000); // IRQ1 = 15
@@ -2268,6 +2283,47 @@ mod tests {
         nvic.set_active(0);
         nvic.set_pending(1);
         assert_eq!(vectpending(&scs, &nvic), 17);
+    }
+
+    fn vectpending_masked(scs: &Scs, nvic: &Nvic, mask: IrqMask) -> u32 {
+        (icsr_status(scs, nvic, mask) & icsr::VECTPENDING_MASK) >> icsr::VECTPENDING_SHIFT
+    }
+
+    #[test]
+    fn icsr_vectpending_includes_basepri_and_faultmask_but_not_primask() {
+        // "The value indicated by this field includes the effect of the
+        // BASEPRI and FAULTMASK registers, but not any effect of the
+        // PRIMASK register."
+        let (_, _, mut nvic, mut scs) = setup();
+        nvic.write_reg(0x100, 1 << 3);
+        nvic.write_reg(0x400, 0x8000_0000); // IRQ3 = 8
+        nvic.set_pending(3);
+        let m = |primask, basepri, faultmask| IrqMask {
+            primask,
+            basepri,
+            faultmask,
+        };
+        assert_eq!(vectpending_masked(&scs, &nvic, m(true, 0, false)), 19);
+        assert_eq!(vectpending_masked(&scs, &nvic, m(false, 0x40, false)), 0);
+        assert_eq!(vectpending_masked(&scs, &nvic, m(false, 0x80, false)), 0);
+        assert_eq!(vectpending_masked(&scs, &nvic, m(false, 0x90, false)), 19);
+        // A masked winner falls through to the next unmasked candidate.
+        scs.write(0xD20, 0x0020_0000); // PendSV = 2, SysTick = 0
+        scs.set_pendsv(true);
+        assert_eq!(vectpending_masked(&scs, &nvic, m(false, 0, false)), 14);
+        assert_eq!(vectpending_masked(&scs, &nvic, m(false, 0x20, false)), 0);
+        assert_eq!(vectpending_masked(&scs, &nvic, m(false, 0x30, false)), 14);
+        // BASEPRI compares group priorities (PRIGROUP = 5: 2 group bits,
+        // so 0x90 has group 8 and IRQ3 (8) is masked).
+        scs.write(0xD0C, 0x05FA_0000 | (5 << 8));
+        scs.set_pendsv(false);
+        assert_eq!(vectpending_masked(&scs, &nvic, m(false, 0x90, false)), 0);
+        scs.write(0xD0C, 0x05FA_0000);
+        // FAULTMASK hides every configurable exception; NMI still shows.
+        scs.set_pendsv(true);
+        assert_eq!(vectpending_masked(&scs, &nvic, m(false, 0, true)), 0);
+        scs.set_nmi_pending(true);
+        assert_eq!(vectpending_masked(&scs, &nvic, m(false, 0, true)), 2);
     }
 
     #[test]
@@ -2281,7 +2337,10 @@ mod tests {
         scs.pop_active();
         assert_ne!(scs.read(0xD04) & icsr::RETTOBASE, 0);
         // ISRPREEMPT (Debug-state only) reads 0.
-        assert_eq!(icsr_status(&scs, &nvic) & icsr::ISRPREEMPT, 0);
+        assert_eq!(
+            icsr_status(&scs, &nvic, IrqMask::default()) & icsr::ISRPREEMPT,
+            0
+        );
     }
 
     #[test]

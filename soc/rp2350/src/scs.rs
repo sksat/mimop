@@ -180,15 +180,10 @@ pub const FPDSCR_MASK: u32 = 0x07C0_0000;
 /// FPCAR.ADDRESS [31:3]; bits [2:0] are RES0.
 pub const FPCAR_MASK: u32 = 0xFFFF_FFF8;
 
-/// CFSR bit definitions (ARMv8-M ARM D1.2.7 CFSR: MMFSR [7:0], BFSR [15:8],
-/// UFSR [31:16]). F1 latches UNDEFINSTR / INVSTATE / NOCP; F2 adds
-/// PRECISERR / BFARVALID / IBUSERR / STKERR / UNSTKERR / UNALIGNED /
-/// DIVBYZERO / STKOF. The MemManage bits, IMPRECISERR, LSPERR / MLSPERR
-/// and INVPC are defined (W1C) but never latched yet.
 /// ICSR (0xE000_ED04) status fields. VECTACTIVE and RETTOBASE come from
 /// the per-core active stack ([`Scs::read`]); VECTPENDING / ISRPENDING
-/// also need the NVIC and are filled in by the CPU bus read
-/// (`crate::sysexc::icsr_status`). ISRPREEMPT is only defined in Debug
+/// also need the NVIC and the core's BASEPRI / FAULTMASK and are filled
+/// in by the CPU bus read (`crate::sysexc::icsr_status`). ISRPREEMPT is only defined in Debug
 /// state (ARMv8-M D1.2: UNKNOWN otherwise), which is not modelled: RAZ.
 pub mod icsr {
     pub const VECTACTIVE_MASK: u32 = 0x1FF;
@@ -201,6 +196,11 @@ pub mod icsr {
     pub const ISRPREEMPT: u32 = 1 << 23;
 }
 
+/// CFSR bit definitions (ARMv8-M ARM D1.2.7 CFSR: MMFSR [7:0], BFSR [15:8],
+/// UFSR [31:16]). F1 latches UNDEFINSTR / INVSTATE / NOCP; F2 adds
+/// PRECISERR / BFARVALID / IBUSERR / STKERR / UNSTKERR / UNALIGNED /
+/// DIVBYZERO / STKOF. The MemManage bits, IMPRECISERR, LSPERR / MLSPERR
+/// and INVPC are defined (W1C) but never latched yet.
 pub mod cfsr {
     pub const IACCVIOL: u32 = 1 << 0;
     pub const DACCVIOL: u32 = 1 << 1;

@@ -402,6 +402,13 @@ pub struct Snapshot {
     pub spinlocks: u32,
     /// Per-core SysTick (core 0, core 1). See [`SysTickSnapshot`].
     pub systick: [SysTickSnapshot; 2],
+    /// Per-core WFE sleep (waiting for the event register).
+    pub wfe_sleeping: [bool; 2],
+    /// Per-core WFI sleep (waiting for a WFI wakeup event). Tells a
+    /// sleeping core apart from one spinning at the same PC.
+    pub wfi_sleeping: [bool; 2],
+    /// Latched RCP fault (held as an NMI on both cores until reset).
+    pub rcp_fault: Option<crate::cpu::rcp::RcpFaultKind>,
 }
 
 impl Snapshot {
@@ -559,6 +566,9 @@ impl SnapshotRecorder {
                 SysTickSnapshot::capture(&sys.scs0, sys.current_tick()),
                 SysTickSnapshot::capture(&sys.scs1, sys.current_tick()),
             ],
+            wfe_sleeping: [sys.is_wfe_sleeping(0), sys.is_wfe_sleeping(1)],
+            wfi_sleeping: [sys.is_wfi_sleeping(0), sys.is_wfi_sleeping(1)],
+            rcp_fault: sys.rcp_fault(),
         });
     }
 
@@ -636,6 +646,17 @@ impl SnapshotRecorder {
                 snap.gpio.oe(),
                 snap.gpio.input()
             ));
+            for i in 0..2 {
+                if snap.wfe_sleeping[i] || snap.wfi_sleeping[i] {
+                    out.push_str(&format!(
+                        "  core{} sleeping: wfe={} wfi={}\n",
+                        i, snap.wfe_sleeping[i], snap.wfi_sleeping[i]
+                    ));
+                }
+            }
+            if let Some(kind) = snap.rcp_fault {
+                out.push_str(&format!("  rcp_fault: {:?} (NMI held until reset)\n", kind));
+            }
             for (i, st) in snap.systick.iter().enumerate() {
                 if *st != SysTickSnapshot::default() {
                     out.push_str(&format!(
@@ -1017,6 +1038,78 @@ mod tests {
             rec.dump()
                 .contains("SysTick0: CSR=0x00010005 RVR=99 CVR=50")
         );
+    }
+
+    #[test]
+    fn capture_reports_a_tickint_pend_the_live_state_has_not_latched_yet() {
+        use crate::systick::{SYST_CSR, SYST_RVR, csr};
+        let mut sys = Rp2350System::new();
+        sys.scs0.systick_write(SYST_RVR, 99, 0);
+        sys.scs0
+            .systick_write(SYST_CSR, csr::ENABLE | csr::TICKINT | csr::CLKSOURCE, 0);
+        sys.current_tick = Tick(150);
+        assert!(!sys.scs0.pendst_set(), "no lazy advance yet");
+        let mut rec = SnapshotRecorder::new();
+        rec.capture(&sys, "t150");
+        assert!(rec[0].systick[0].pendst, "1 -> 0 at edge 100 with TICKINT");
+        assert!(!sys.scs0.pendst_set(), "capture did not latch it");
+        // Before the first 1 -> 0 there is nothing to report.
+        sys.current_tick = Tick(50);
+        rec.capture(&sys, "t50");
+        assert!(!rec[1].systick[0].pendst);
+    }
+
+    /// Both cores run a `wfi` loop with their own SysTick: snapshots taken
+    /// along the way (some while a core is WFI-asleep between SysTick
+    /// wakes) are identical across two runs of the same system.
+    #[test]
+    fn systick_and_wfi_sleep_captures_are_deterministic_across_runs() {
+        use crate::systick::{SYST_CSR, SYST_RVR, csr};
+        const VTOR: u32 = 0x2000_2000;
+        const HANDLER: u32 = 0x2000_3000;
+        const C1: u32 = 0x2000_0100;
+        fn run() -> Vec<String> {
+            let mut sys = Rp2350System::new();
+            // wfi ; adds r0, #1 ; b <wfi>
+            sys.bus
+                .sram_mut()
+                .load(0x2000_0000, &[0x30, 0xBF, 0x01, 0x30, 0xFC, 0xE7]);
+            sys.bus
+                .sram_mut()
+                .load(C1, &[0x30, 0xBF, 0x01, 0x30, 0xFC, 0xE7]);
+            sys.bus.sram_mut().load(HANDLER, &[0x70, 0x47]); // bx lr
+            sys.bus
+                .sram_mut()
+                .load(VTOR + 4 * 15, &(HANDLER | 1).to_le_bytes());
+            sys.scs0.write(0xD08, VTOR);
+            let cpu = arm_cpu(&mut sys);
+            cpu.reg.pc = 0x2000_0000;
+            cpu.reg.sp_main = 0x2004_0000;
+            sys.launch_core1(C1 | 1, 0x2007_0000, VTOR);
+            let on = csr::ENABLE | csr::TICKINT | csr::CLKSOURCE;
+            sys.scs0.systick_write(SYST_RVR, 49, 0);
+            sys.scs0.systick_write(SYST_CSR, on, 0);
+            sys.scs1.systick_write(SYST_RVR, 70, 0);
+            sys.scs1.systick_write(SYST_CSR, on, 0);
+            let mut rec = SnapshotRecorder::new();
+            for i in 0..400 {
+                assert!(sys.step_one(), "{:?}", sys.halt_reason());
+                if i % 37 == 0 {
+                    rec.capture(&sys, &format!("s{i}"));
+                }
+            }
+            assert!(rec.snapshots.iter().any(|s| s.wfi_sleeping == [true, true]));
+            assert!(
+                rec.snapshots
+                    .iter()
+                    .any(|s| s.systick[0].cvr != s.systick[1].cvr)
+            );
+            assert!(rec.dump().contains("core0 sleeping: wfe=false wfi=true"));
+            rec.snapshots.iter().map(|s| format!("{s:?}")).collect()
+        }
+        let a = run();
+        assert_eq!(a, run());
+        assert_ne!(a[1], a[2], "SysTick state moves between captures");
     }
 
     #[test]
