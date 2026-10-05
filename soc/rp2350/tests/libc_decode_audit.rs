@@ -60,7 +60,8 @@ fn is_d16_to_d31(hw1: u16, hw2: u16) -> bool {
 /// hw2): Secure lazy FP state save/restore in the soft-float libgcc's
 /// `__gnu_cmse_nonsecure_call`. ARMv8-M makes them UNDEFINED outside
 /// Secure state, and without a Security Extension model the core is never
-/// Secure, so they decode as `Undefined` (UsageFault UNDEFINSTR).
+/// Secure, so they decode as `Undefined`; the executor then halts on them
+/// as an unmodelled instruction (`cpu::unmodelled`).
 fn is_vlstm_vlldm(hw1: u16, hw2: u16) -> bool {
     hw1 & 0xFFE0 == 0xEC20 && hw2 == 0x0A00
 }

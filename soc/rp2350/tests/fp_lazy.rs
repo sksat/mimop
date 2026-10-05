@@ -30,7 +30,6 @@ const SHCSR: u32 = 0xD24;
 const BUSFAULTENA: u32 = 1 << 17;
 const USGFAULTENA: u32 = 1 << 18;
 const CFSR_NOCP: u32 = 1 << 19;
-const CFSR_UNDEFINSTR: u32 = 1 << 16;
 const CFSR_LSPERR: u32 = 1 << 13;
 
 const VMOV_S0_S1: (u16, u16) = (0xEEB0, 0x0A60);
@@ -211,15 +210,24 @@ fn fpccr_lspen_round_trips_through_the_reset_value() {
 }
 
 #[test]
-fn vlstm_and_vlldm_are_undefined_without_the_security_extension() {
+fn vlstm_and_vlldm_stop_the_emulator_as_unmodelled() {
+    // The decoder refuses them (`if !IsSecure() then UNDEFINED`, and this
+    // model has no Security Extension), but RP2350 silicon runs Secure and
+    // executes them, so they halt as an unmodelled instruction instead of
+    // being delivered as a UsageFault the firmware never sees on silicon.
     for insn in [VLSTM_R0, VLLDM_R0] {
         let mut sys = setup(&[insn.0, insn.1], FPCA);
         sys.scs0.write(SHCSR, USGFAULTENA);
         state_mut(&mut sys).reg.r[0] = 0x2002_0000;
         sys.scs0.activate_lazy_fp(AREA, fpccr::HFRDY);
-        step(&mut sys);
-        assert_eq!(state(&sys).reg.exception_number, 6, "{insn:x?}");
-        assert_eq!(sys.scs0.cfsr(), CFSR_UNDEFINSTR, "{insn:x?}");
+        assert!(!sys.step_one(), "{insn:x?}: must halt");
+        let reason = sys.halt_reason().unwrap();
+        assert!(
+            reason.contains("UnmodelledInstruction"),
+            "{insn:x?}: {reason}"
+        );
+        assert_eq!(sys.scs0.cfsr(), 0, "{insn:x?}: no UNDEFINSTR");
+        assert_eq!(state(&sys).reg.exception_number, 0, "{insn:x?}");
         assert_eq!(mem(&sys, 0x2002_0000), 0, "nothing stored");
         assert_eq!(mem(&sys, AREA), 0, "no PreserveFPState either");
     }
@@ -303,11 +311,6 @@ fn asm_firmware_lazy_fp_context_preservation() {
     assert_eq!(rec(0x58), 2, "one more BusFault");
     assert_eq!(rec(0x5C), CFSR_LSPERR);
     assert_eq!(thread_s(0x1C4), fp_init, "context restored from the save");
-
-    // S6: VLSTM / VLLDM are UNDEFINED.
-    assert_eq!(rec(0x60), CFSR_UNDEFINSTR);
-    assert_eq!(rec(0x64), CFSR_UNDEFINSTR);
-    assert_eq!(rec(0x68), 2);
 
     let r2 = |off: u32| mem(&sys, REC2 + off);
     let s16 = |off: u32| (0..16).map(|i| r2(off + 4 * i)).collect::<Vec<_>>();

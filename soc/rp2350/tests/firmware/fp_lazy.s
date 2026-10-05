@@ -31,9 +31,8 @@
 @      +0x50 S0 the SVC handler read  +0x54 FPCCR after the FP insn
 @      +0x58 BusFault count           +0x5C CFSR seen by the BusFault handler
 @      +0x1C4..+0x200 thread S0-S15 after the return
-@   S6 VLSTM / VLLDM (no Security Extension: UNDEFINED)
-@      +0x60 CFSR for VLSTM           +0x64 CFSR for VLLDM
-@      +0x68 UsageFault count
+@   (S6, VLSTM / VLLDM, was removed: they now stop the emulator as an
+@    unmodelled instruction, see cpu::unmodelled and tests/fp_lazy.rs)
 @   +0x7C 0x600D600D when every scenario ran
 @
 @ Nested / tail-chained NVIC IRQs (IRQ0 = 0x80, IRQ1 = 0x40, IRQ2 = 0xC0),
@@ -190,20 +189,6 @@ reset_handler:
     svc     #5
     add     r0, r4, #0x1C4
     vstm    r0, {s0-s15}
-
-    @ --- S6: VLSTM / VLLDM are UNDEFINED without the Security Extension.
-    .inst.w 0xec2d0a00              @ vlstm sp
-    ldr     r0, =SCB_CFSR
-    ldr     r1, [r0]
-    str     r1, [r4, #0x60]
-    str     r1, [r0]                @ W1C
-    .inst.w 0xec3d0a00              @ vlldm sp
-    ldr     r1, [r0]
-    str     r1, [r4, #0x64]
-    str     r1, [r0]
-    ldr     r0, =UF_COUNT
-    ldr     r1, [r0]
-    str     r1, [r4, #0x68]
 
     @ --- S7-S9: NVIC IRQs. IRQ0 = 0x80, IRQ1 = 0x40, IRQ2 = 0xC0.
     ldr     r0, =NVIC_IPR0
