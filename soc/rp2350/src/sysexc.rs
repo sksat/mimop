@@ -753,10 +753,11 @@ pub enum LazyFpOutcome {
 /// owns the FP state, not the current priority. If the resulting exception
 /// is enabled and can preempt the current execution priority it is pended
 /// and the instruction terminated ([`LazyFpOutcome::Terminated`]);
-/// otherwise a clear FPCCR.HFRDY means lockup, and else it stays pended
-/// for later and LSPACT is cleared ([`LazyFpOutcome::Continue`]). A
-/// HardFault that cannot be taken now also locks up: HardFault has no
-/// modelled pending state.
+/// otherwise a HardFault with FPCCR.HFRDY clear means lockup, and any
+/// other fault stays pended for later with LSPACT cleared
+/// ([`LazyFpOutcome::Continue`]). A HardFault that cannot be taken now
+/// also locks up when HFRDY is set: HardFault has no modelled pending
+/// state.
 pub fn deliver_lazy_fp_fault<Ctx, B: BusAccessor<Ctx>>(
     core: u32,
     state: &mut CpuState,
@@ -782,7 +783,9 @@ pub fn deliver_lazy_fp_fault<Ctx, B: BusAccessor<Ctx>>(
     };
     let exec = execution_priority(state, scs, nvic);
     let take_now = handler_enabled(scs, target) && exception_priority(target, scs, nvic) < exec;
-    if !take_now && captured & fpccr::HFRDY == 0 {
+    // Only a HardFault that cannot be taken locks up; a ready, enabled
+    // fault blocked by the current priority is pended whatever HFRDY says.
+    if !take_now && target == Exception::HardFault && captured & fpccr::HFRDY == 0 {
         return Err(lockup(core, state, scs, cause));
     }
     if escalated {
@@ -2740,6 +2743,25 @@ mod tests {
         assert!(scs.shcsr_bit(shcsr::BUSFAULTPENDED));
         assert_eq!(scs.fpccr() & fpccr::LSPACT, 0, "LSPACT cleared");
         assert_eq!(highest_pending(&state, &scs, &nvic), None);
+    }
+
+    /// HFRDY = 0 only matters when the fault ends up as HardFault: a
+    /// ready (BFRDY) BusFault blocked by the current priority is pended
+    /// and the instruction continues, whatever HFRDY says (FPCCR is
+    /// software-writable, so this combination is reachable).
+    #[test]
+    fn lazy_fault_ready_but_blocked_pends_even_with_hfrdy_clear() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup_fp();
+        scs.activate_lazy_fp(0x3000_0000, fpccr::BFRDY);
+        scs.push_active(16);
+        nvic.set_active(0);
+        state.mode = ExecMode::Handler;
+        state.control &= !FPCA;
+        let out = deliver_lazy(&mut state, &mut bus, &mut nvic, &mut scs, lazy_bus_cause());
+        assert_eq!(out, Ok(LazyFpOutcome::Continue));
+        assert!(scs.shcsr_bit(shcsr::BUSFAULTPENDED));
+        assert_eq!(scs.hfsr(), 0);
+        assert_eq!(scs.fpccr() & fpccr::LSPACT, 0);
     }
 
     /// Not takeable now and HFRDY = 0: lockup (ARMv8-M

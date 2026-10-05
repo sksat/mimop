@@ -230,6 +230,8 @@ fn vlstm_and_vlldm_are_undefined_without_the_security_extension() {
 // ---------------------------------------------------------------------------
 
 const REC: u32 = 0x2003_E000;
+const REC2: u32 = 0x2003_E800;
+const FPSCR_H: u32 = 0x00C0_0000;
 const SENTINEL: u32 = 0x5EED_5EED;
 const FPSCR_THR: u32 = 0x8040_0000;
 
@@ -254,7 +256,7 @@ fn asm_firmware_lazy_fp_context_preservation() {
     while state(&sys).reg.pc != done {
         step(&mut sys);
         steps += 1;
-        assert!(steps < 20_000, "firmware did not finish");
+        assert!(steps < 50_000, "firmware did not finish");
     }
     let rec = |off: u32| mem(&sys, REC + off);
     let thread_s = |off: u32| (0..16).map(|i| rec(off + 4 * i)).collect::<Vec<_>>();
@@ -268,6 +270,7 @@ fn asm_firmware_lazy_fp_context_preservation() {
     assert_eq!(rec(0x04), rec(0x08) + 0x20, "FPCAR = frame + 0x20");
     assert_eq!(rec(0x08), 0x2004_0000 - 104, "extended frame reserved");
     assert_eq!(rec(0x0C), SENTINEL, "FP area not written at entry");
+    assert_eq!(rec(0x1C), 0, "none of the 18 FP-area words written");
     assert_eq!(rec(0x10), 0xFFFF_FFE9, "FType = 0");
     assert_eq!(rec(0x14) & fpccr::LSPACT, 0, "the return cleared LSPACT");
     assert_eq!(rec(0x18), FPSCR_THR, "FPSCR kept, not reloaded");
@@ -305,4 +308,56 @@ fn asm_firmware_lazy_fp_context_preservation() {
     assert_eq!(rec(0x60), CFSR_UNDEFINSTR);
     assert_eq!(rec(0x64), CFSR_UNDEFINSTR);
     assert_eq!(rec(0x68), 2);
+
+    let r2 = |off: u32| mem(&sys, REC2 + off);
+    let s16 = |off: u32| (0..16).map(|i| r2(off + 4 * i)).collect::<Vec<_>>();
+    let fp_h: Vec<u32> = (0..16).map(|i| 0x5000_0000 + i).collect();
+    let handler_capture = fpccr::HFRDY | fpccr::BFRDY | fpccr::UFRDY;
+
+    // S7: IRQ1 preempts IRQ0 while the thread's save is outstanding. IRQ0
+    // has no FP context, so IRQ1 gets a basic frame and FPCCR / FPCAR are
+    // left alone; IRQ1's first FP insn stores the thread state into
+    // IRQ0's (outer) frame.
+    assert_eq!(r2(0x00), lazy | thread_capture, "FPCCR in IRQ0");
+    assert_eq!(r2(0x04), r2(0x08) + 0x20, "FPCAR = IRQ0 frame + 0x20");
+    assert_eq!(r2(0x0C), r2(0x00), "basic-frame entry keeps the capture");
+    assert_eq!(r2(0x10), r2(0x04), "FPCAR still the outer frame");
+    assert_eq!(r2(0x14), 0xFFFF_FFF1, "IRQ1: handler, basic frame");
+    assert!(r2(0x18) + 32 <= r2(0x08) - 20, "IRQ1 frame below IRQ0's");
+    assert_eq!(r2(0x1C), 0x4000_0000, "IRQ1 sees the thread S0");
+    assert_eq!(r2(0x20) & fpccr::LSPACT, 0, "IRQ1's save cleared LSPACT");
+    assert_eq!(s16(0x100), fp_init, "thread S0-S15 in the outer frame");
+    assert_eq!(r2(0x140), FPSCR_THR, "thread FPSCR in the outer frame");
+    assert_eq!(r2(0x24) & fpccr::LSPACT, 0, "still clear in IRQ0");
+    assert_eq!(r2(0x28), FPSCR_THR, "thread FPSCR restored");
+    assert_eq!(s16(0x144), fp_init, "thread S0-S15 restored");
+
+    // S8 (b): IRQ0 owns an FP context; the nested lazy entry records a
+    // fresh FPCAR (IRQ1's frame) with THREAD = 0, and the return clears
+    // LSPACT without reloading.
+    assert_eq!(r2(0x30), lazy | handler_capture, "FPCCR at IRQ1 entry");
+    assert_eq!(r2(0x34), r2(0x3C) + 0x20, "FPCAR = IRQ1 frame + 0x20");
+    assert_eq!(r2(0x38), 0xFFFF_FFE1, "IRQ1: handler, extended frame");
+    assert_eq!(r2(0x40) & fpccr::LSPACT, 0, "the return cleared LSPACT");
+    assert_eq!(r2(0x44), FPSCR_H, "IRQ0 FPSCR kept");
+    assert_eq!(s16(0x184), fp_h, "IRQ0 S0-S15 kept");
+    // S8 (c): IRQ1 uses FP: IRQ0's state goes to IRQ1's frame and comes
+    // back from it.
+    assert_eq!(r2(0x48), 0x5000_0000, "IRQ1 sees IRQ0's S0");
+    assert_eq!(r2(0x4C), 0xFFFF_FFE1);
+    assert_eq!(r2(0x50), r2(0x54) + 0x20);
+    assert_eq!(s16(0x1C4), fp_h, "IRQ0 S0-S15 in IRQ1's frame");
+    assert_eq!(r2(0x204), FPSCR_H, "IRQ0 FPSCR in IRQ1's frame");
+    assert_eq!(s16(0x208), fp_h, "IRQ0 S0-S15 restored");
+    assert_eq!(r2(0x58), FPSCR_H, "IRQ0 FPSCR restored");
+    assert_eq!(s16(0x248), fp_init, "thread S0-S15 after S8");
+    assert_eq!(r2(0x5C), FPSCR_THR, "thread FPSCR after S8");
+
+    // S9: IRQ2 tail-chains after IRQ0 with the save still outstanding.
+    assert_ne!(r2(0x64) & fpccr::LSPACT, 0, "still pending in IRQ2");
+    assert_eq!(r2(0x68), r2(0x60), "FPCAR = IRQ0's (the thread's) frame");
+    assert_eq!(r2(0x6C), 0xFFFF_FFE9, "returns to the thread, FType = 0");
+    assert_eq!(r2(0x70) & fpccr::LSPACT, 0, "IRQ2's save cleared LSPACT");
+    assert_eq!(r2(0x74), FPSCR_THR, "thread FPSCR restored");
+    assert_eq!(s16(0x288), fp_init, "thread S0-S15 restored");
 }

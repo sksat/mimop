@@ -31,6 +31,11 @@ use crate::system::{CpuCore, Rp2350System};
 /// Captures every architectural register a debugger / replay layer
 /// needs to reconstruct the visible processor state, while staying
 /// `Clone + PartialEq` so tests can compare snapshots directly.
+///
+/// SCS registers are not part of it (CPACR, CFSR, ...), and that includes
+/// the lazy FP state (FPCCR.LSPACT and its capture bits, FPCAR): while
+/// LSPACT = 1 the captured S0-S15 / FPSCR still belong to the background
+/// context whose save is deferred, which the snapshot does not show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CpuSnapshot {
     /// R0-R12 general-purpose registers.
