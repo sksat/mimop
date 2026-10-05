@@ -215,6 +215,16 @@ impl SysTick {
         }
     }
 
+    /// Side-effect-free view of the timer as of tick `now`: a copy advanced
+    /// to `now` (counter value and COUNTFLAG exact, unlike [`Self::peek`]
+    /// on the live state, which shows the last lazy advance). Returns the
+    /// copy and whether a 1 -> 0 transition happened since that advance.
+    pub fn view_at(&self, now: u64) -> (SysTick, bool) {
+        let mut copy = self.clone();
+        let events = copy.advance(now);
+        (copy, events > 0)
+    }
+
     /// Software read at tick `now` (the caller has already called
     /// [`Self::advance`]). Reading SYST_CSR clears COUNTFLAG.
     pub fn read(&mut self, offset: u32) -> u32 {

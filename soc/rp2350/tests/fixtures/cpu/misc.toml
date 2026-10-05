@@ -32,7 +32,7 @@ pc = 0x20000000
 pc = 0x20000002
 
 [[test]]
-name = "WFI (treated as NOP here)"
+name = "WFI (sleep is system-level; the CPU step only retires it)"
 instruction = [0xBF30]
 [test.initial]
 pc = 0x20000000

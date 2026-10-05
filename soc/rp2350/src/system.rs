@@ -234,6 +234,18 @@ pub struct Rp2350System {
     /// until the event register is asserted (then it executes and clears
     /// the event register, mirroring the M33's wake-and-consume).
     wfe_sleeping: [bool; 2],
+    /// Per-core WFI sleep flag (ARMv8-M B2.1.3). While true, step_one
+    /// skips that core exactly like a WFE sleep; only a WFI wakeup event
+    /// (an asynchronous exception that would preempt with PRIMASK treated
+    /// as 0, [`crate::sysexc::has_wfi_wake_event`]) clears it — SEV and
+    /// the inter-core FIFO events do not.
+    wfi_sleeping: [bool; 2],
+    /// Raw system IRQ lines seen by each core this tick (bit n = IRQ n),
+    /// rebuilt by the settle phase from the level-sensitive sources
+    /// (TIMER0/1 INTS, DMA INTS0-3, the core's SIO FIFO VLD). The EPPB
+    /// NMI_MASK routing samples these lines rather than the NVIC pending
+    /// bits, so an NVIC_ISPR software pend never becomes an NMI.
+    irq_lines: [u64; 2],
     /// Multicore boot protocol state machine (drives Core 1 launch).
     boot_protocol: Core1BootProtocol,
     /// Redundancy coprocessor (CP7) instances of both cores (R-4 coproc
@@ -317,6 +329,8 @@ impl Rp2350System {
             core1_running: false,
             event_register: [false; 2],
             wfe_sleeping: [false; 2],
+            wfi_sleeping: [false; 2],
+            irq_lines: [0; 2],
             boot_protocol: Core1BootProtocol::new(),
             rcp: Rcp::default(),
             global_monitor: GlobalMonitor::new(),
@@ -459,6 +473,7 @@ impl Rp2350System {
         self.scs1.write(0xD08, vtor); // VTOR ← supplied vector table
         self.event_register[1] = false;
         self.wfe_sleeping[1] = false;
+        self.wfi_sleeping[1] = false;
         self.core1_running = true;
     }
 
@@ -471,6 +486,11 @@ impl Rp2350System {
     /// tests / debugging.
     pub fn is_wfe_sleeping(&self, core_id: usize) -> bool {
         self.wfe_sleeping[core_id]
+    }
+
+    /// Whether core `core_id` is currently sleeping on WFI.
+    pub fn is_wfi_sleeping(&self, core_id: usize) -> bool {
+        self.wfi_sleeping[core_id]
     }
 
     /// Set the SEV-style event register on `core_id`. If the core is
@@ -644,6 +664,7 @@ impl Rp2350System {
             self.scs1.systick_advance(now);
         }
 
+        self.irq_lines = [0; 2];
         self.settle_timer_irqs();
         self.settle_sio_fifo_irqs();
         // DMA IRQ settle runs alongside the other peripheral IRQ samplers
@@ -662,14 +683,14 @@ impl Rp2350System {
         true
     }
 
-    /// Execute one instruction on `core_id`, including the WFE sleep /
-    /// event-register consume dance and EXC_RETURN unstacking. Returns
-    /// `false` if a CPU error halted the system.
+    /// Execute one instruction on `core_id`, including the WFE / WFI sleep
+    /// handling (event-register consume dance) and EXC_RETURN unstacking.
+    /// Returns `false` if a CPU error halted the system.
     fn step_core(&mut self, core_id: u32) -> bool {
-        // WFE sleep: skip execution until the event register is set.
-        // The cycle is still consumed by the system tick — sleeping cores
-        // are dormant w.r.t. their own bus traffic but the tick advances.
-        if self.wfe_sleeping[core_id as usize] {
+        // WFE / WFI sleep: skip execution until a wakeup event. The cycle
+        // is still consumed by the system tick — sleeping cores are dormant
+        // w.r.t. their own bus traffic but the tick advances.
+        if self.wfe_sleeping[core_id as usize] || self.wfi_sleeping[core_id as usize] {
             return true;
         }
 
@@ -834,6 +855,15 @@ impl Rp2350System {
             }
         }
 
+        // WFI: sleep until a WFI wakeup event. Whether one is already
+        // present is decided by the arbitration at the end of this tick
+        // (`check_pending_irqs`), which wakes the core again before its
+        // next step — the same timing as a WFI that completes at once.
+        if state.wfi_requested {
+            state.wfi_requested = false;
+            self.wfi_sleeping[core_id as usize] = true;
+        }
+
         // EXC_RETURN sentinel handling: BX / POP {PC} that landed on an
         // EXC_RETURN value writes the sentinel into PC; system layer
         // recognises and performs the unstacking. Exception return only
@@ -996,6 +1026,8 @@ impl Rp2350System {
         let core1_running = self.core1_running;
         if self.timer0.has_irq_enabled() {
             let ints = self.timer0.read(self.current_tick, 0x48);
+            self.irq_lines[0] |= (ints & 0xF) as u64;
+            self.irq_lines[1] |= (ints & 0xF) as u64;
             for i in 0..4u8 {
                 if ints & (1 << i) != 0 {
                     if !self.nvic0.is_active(i) {
@@ -1009,6 +1041,8 @@ impl Rp2350System {
         }
         if self.timer1.has_irq_enabled() {
             let ints = self.timer1.read(self.current_tick, 0x48);
+            self.irq_lines[0] |= ((ints & 0xF) as u64) << 4;
+            self.irq_lines[1] |= ((ints & 0xF) as u64) << 4;
             for i in 0..4u8 {
                 let irq = 4 + i;
                 if ints & (1 << i) != 0 {
@@ -1032,8 +1066,11 @@ impl Rp2350System {
     /// Cortex-M33 architecture: pending may re-assert while active, but
     /// we must not touch the active bit ourselves.
     fn settle_sio_fifo_irqs(&mut self) {
+        let rx = [self.sio.fifo.has_rx(0), self.sio.fifo.has_rx(1)];
+        self.irq_lines[0] |= (rx[0] as u64) << SIO_IRQ_FIFO;
+        self.irq_lines[1] |= (rx[1] as u64) << SIO_IRQ_FIFO;
         if !self.nvic0.is_active(SIO_IRQ_FIFO) {
-            if self.sio.fifo.has_rx(0) {
+            if rx[0] {
                 self.nvic0.set_pending(SIO_IRQ_FIFO);
             } else {
                 // Level-sensitive: drop pending when source drops.
@@ -1041,7 +1078,7 @@ impl Rp2350System {
             }
         }
         if self.core1_running && !self.nvic1.is_active(SIO_IRQ_FIFO) {
-            if self.sio.fifo.has_rx(1) {
+            if rx[1] {
                 self.nvic1.set_pending(SIO_IRQ_FIFO);
             } else {
                 self.nvic1.clear_pending(SIO_IRQ_FIFO);
@@ -1231,6 +1268,8 @@ impl Rp2350System {
             if ints == 0 {
                 continue;
             }
+            self.irq_lines[0] |= 1u64 << irq;
+            self.irq_lines[1] |= 1u64 << irq;
             if !self.nvic0.is_active(irq) {
                 self.nvic0.set_pending(irq);
             }
@@ -1304,20 +1343,34 @@ impl Rp2350System {
         } else {
             (&mut self.nvic1, &mut self.scs1)
         };
+        // NMI input (level): the RCP fault output (datasheet §3.6.3,
+        // asserted on both cores until warm reset) OR this core's EPPB
+        // NMI_MASK-selected raw IRQ lines (§3.2.1). While asserted it
+        // re-pends NMI whenever NMI is not active, so ICSR.PENDNMICLR or
+        // an NMI return cannot get rid of it. The routed IRQ is not
+        // gated away from the NVIC: it pends there as well.
+        let nmi_line =
+            self.rcp.fault.is_some() || scs.nmi_mask_bits() & self.irq_lines[core_id as usize] != 0;
+        if nmi_line && !scs.nmi_pending() && !scs.nmi_active() {
+            scs.set_nmi_pending(true);
+        }
         // Fast path: nothing pending anywhere (the common case on every
-        // tick) means no NMI routing, no wake and no dispatch.
+        // tick) means no wake and no dispatch.
         if !nvic.any_pending() && !scs.any_system_exception_pending() {
             return;
         }
-        // EPPB NMI_MASK: a pending IRQ routed to NMI becomes an NMI pend
-        // instead of an NVIC dispatch (the NVIC pending bit is consumed;
-        // level sources re-pend it every tick while asserted).
-        route_nmi_mask(scs, nvic);
         // WFE wake (mask-independent): any pending+enabled IRQ above the
         // active-exception priority is a wake event, regardless of
         // PRIMASK/BASEPRI/FAULTMASK.
         if self.wfe_sleeping[core_id as usize] && crate::sysexc::has_wake_event(scs, nvic) {
             self.wfe_sleeping[core_id as usize] = false;
+        }
+        // WFI wake (ARMv8-M B2.1.3): an asynchronous exception that would
+        // preempt with PRIMASK treated as 0 (BASEPRI / FAULTMASK apply).
+        if self.wfi_sleeping[core_id as usize]
+            && crate::sysexc::has_wfi_wake_event(state, scs, nvic)
+        {
+            self.wfi_sleeping[core_id as usize] = false;
         }
         // Dispatch arbitration (mask-respecting) over IRQs and the
         // SHCSR-pended system exceptions (`crate::sysexc`).
@@ -1342,6 +1395,7 @@ impl Rp2350System {
                 // (architectural behaviour: pending IRQs above current
                 // priority are wake events independent of PRIMASK).
                 self.wfe_sleeping[core_id as usize] = false;
+                self.wfi_sleeping[core_id as usize] = false;
                 // Profile: one full exception-entry stack frame committed.
                 self.profile.inc_irq_entries();
             }
@@ -1854,43 +1908,6 @@ fn decode_mmio(address: u32) -> MmioRegion {
     MmioRegion::Other { addr, write_kind }
 }
 
-/// EPPB NMI_MASK routing (RP2350 §3.2.1): IRQs whose bit is set in this
-/// core's NMI_MASK0/1 and that are pending in its NVIC pend NMI; their
-/// NVIC pending bit is cleared so they are not also dispatched as IRQs
-/// (simplification: on silicon the IRQ line also still reaches the NVIC).
-///
-/// Known limitation: the routing samples the NVIC pending bit, not the raw
-/// peripheral IRQ line, so a *software* pend of a masked IRQ through
-/// NVIC_ISPR is also turned into an NMI; on silicon NMI_MASK gates only the
-/// IRQ input lines and an ISPR pend stays an ordinary IRQ.
-fn route_nmi_mask(scs: &mut Scs, nvic: &mut Nvic) {
-    let nmi_active = scs.active_stack().contains(&2);
-    for word in 0..2 {
-        let mask = scs.nmi_mask(word);
-        if mask == 0 {
-            continue;
-        }
-        let mut routed = nvic.pending_word(word) & mask;
-        if routed == 0 {
-            continue;
-        }
-        // While NMI is already active a routed line does not re-pend it
-        // (mirrors the NVIC IRQ settle path, which re-pends a level IRQ
-        // only when it is not active): the bits are consumed, and a source
-        // still asserted after the handler returns re-pends the NVIC bit on
-        // the next settle and is routed again then. A source the handler
-        // cleared therefore causes no second entry.
-        if !nmi_active {
-            scs.set_nmi_pending(true);
-        }
-        while routed != 0 {
-            let bit = routed.trailing_zeros();
-            nvic.clear_pending((word as u32 * 32 + bit) as u8);
-            routed &= routed - 1;
-        }
-    }
-}
-
 /// ` BFAR=...` when CFSR.BFARVALID is set (halt-reason decoration).
 fn bfar_suffix(scs: &Scs) -> String {
     if scs.cfsr() & crate::scs::cfsr::BFARVALID != 0 {
@@ -2302,6 +2319,10 @@ impl<'a> SystemBus<'a> {
             MmioRegion::Scs {
                 offset: offset @ crate::systick::SYST_CSR..=crate::systick::SYST_CALIB,
             } => Some(self.scs.systick_read(offset & !3, self.tick.0)),
+            // ICSR: VECTPENDING / ISRPENDING need this core's NVIC.
+            MmioRegion::Scs {
+                offset: 0xD04..=0xD07,
+            } => Some(self.scs.read(0xD04) | crate::sysexc::icsr_status(self.scs, self.nvic)),
             MmioRegion::Scs { offset } => Some(
                 // NVIC registers take precedence; anything they don't
                 // recognise falls through to the SCB / debug stub set
@@ -7059,7 +7080,7 @@ mod tests {
             }
         }
         assert!(taken.is_some(), "routed IRQ must be taken as NMI");
-        assert!(!sys.nvic0.is_pending(0), "consumed by the NMI routing");
+        assert!(sys.nvic0.is_pending(0), "the IRQ also pends in the NVIC");
         assert_eq!(sys.nvic0.active_word(0), 0);
     }
 
@@ -7235,5 +7256,221 @@ mod tests {
         assert_eq!(r.cfsr, crate::scs::cfsr::IACCVIOL);
         assert_eq!(r.hfsr, crate::scs::hfsr::FORCED);
         assert_eq!((r.bfar, r.mmfar), (None, None));
+    }
+
+    // ----- F3 residual: WFI sleep / ICSR / NMI_MASK line / RCP NMI level ---
+
+    /// `wfi; adds r0, #1; b <wfi>` at 0x2000_0000 (core 0's `f3_boot` PC).
+    const WFI_LOOP: [u8; 6] = [0x30, 0xBF, 0x01, 0x30, 0xFC, 0xE7];
+
+    fn f3_state_mut(sys: &mut Rp2350System, core: usize) -> &mut crate::cpu::CpuState {
+        let slot = if core == 0 {
+            &mut sys.core0
+        } else {
+            &mut sys.core1
+        };
+        let CpuCore::Arm(state) = slot else {
+            unreachable!()
+        };
+        state
+    }
+
+    fn enable_systick(sys: &mut Rp2350System, rvr: u32) {
+        sysbus_write32(sys, 0xE000_E000 + SYST_RVR, rvr);
+        sysbus_write32(sys, 0xE000_E000 + SYST_CVR, 0);
+        sysbus_write32(
+            sys,
+            0xE000_E000 + SYST_CSR,
+            systick_csr::ENABLE | systick_csr::TICKINT | systick_csr::CLKSOURCE,
+        );
+    }
+
+    #[test]
+    fn wfi_sleeps_until_systick_and_the_handler_runs() {
+        let mut sys = f3_boot();
+        sys.bus.sram_mut().load(0x2000_0000, &WFI_LOOP);
+        enable_systick(&mut sys, 9);
+        assert!(sys.step_one());
+        assert!(sys.is_wfi_sleeping(0), "WFI with nothing pending sleeps");
+        assert!(!sys.is_wfe_sleeping(0));
+        assert_eq!(f3_state(&sys).reg.pc, 0x2000_0002, "WFI retired");
+        let mut entries = Vec::new();
+        let mut awake_ticks = 0;
+        for _ in 1..35 {
+            let before = sys.scs0.vectactive();
+            if !sys.is_wfi_sleeping(0) {
+                awake_ticks += 1;
+            }
+            assert!(sys.step_one(), "{:?}", sys.halt_reason());
+            if before != 15 && sys.scs0.vectactive() == 15 {
+                entries.push(sys.current_tick.0);
+            }
+        }
+        assert_eq!(entries, vec![10, 20, 30], "SysTick timing unchanged");
+        // Each wake: bx lr, adds, b, wfi = 4 executed ticks.
+        assert_eq!(awake_ticks, 3 * 4);
+        assert_eq!(f3_state(&sys).reg.r[0], 3, "one loop pass per wake");
+        assert!(sys.is_wfi_sleeping(0));
+        assert_eq!(f3_state(&sys).reg.pc, 0x2000_0002);
+    }
+
+    #[test]
+    fn wfi_wakes_under_primask_without_taking_the_exception() {
+        let mut sys = f3_boot();
+        sys.bus.sram_mut().load(0x2000_0000, &WFI_LOOP);
+        f3_state_mut(&mut sys, 0).primask = true;
+        enable_systick(&mut sys, 9);
+        for _ in 0..10 {
+            assert!(sys.step_one());
+        }
+        assert!(sys.scs0.pendst_set());
+        assert!(!sys.is_wfi_sleeping(0), "pend at tick 10 is a WFI wakeup");
+        assert_eq!(f3_state(&sys).reg.r[0], 0);
+        // The pending SysTick stays a wakeup: later WFIs complete at once,
+        // one loop pass per 3 ticks, and it is never taken.
+        for _ in 0..9 {
+            assert!(sys.step_one());
+        }
+        assert_eq!(f3_state(&sys).reg.r[0], 3);
+        assert_eq!(sys.scs0.vectactive(), 0);
+    }
+
+    #[test]
+    fn wfi_ignores_events_that_wake_wfe() {
+        let mut sys = f3_boot();
+        sys.bus.sram_mut().load(0x2000_0000, &WFI_LOOP);
+        assert!(sys.step_one());
+        assert!(sys.is_wfi_sleeping(0));
+        sys.signal_event(0); // SEV from the other core / FIFO push
+        for _ in 0..20 {
+            assert!(sys.step_one());
+            assert!(sys.is_wfi_sleeping(0), "events are not WFI wakeups");
+        }
+        assert_eq!(f3_state(&sys).reg.pc, 0x2000_0002);
+    }
+
+    #[test]
+    fn wfi_stays_asleep_for_an_irq_masked_by_basepri_but_wakes_for_nmi() {
+        let mut sys = f3_boot();
+        sys.bus.sram_mut().load(0x2000_0000, &WFI_LOOP);
+        sys.nvic0.write_reg(0x100, 1);
+        sys.nvic0.write_reg(0x400, 0x80); // IRQ0 = 8
+        f3_state_mut(&mut sys, 0).basepri = 0x40;
+        assert!(sys.step_one());
+        sys.nvic0.set_pending(0);
+        for _ in 0..10 {
+            assert!(sys.step_one());
+            assert!(sys.is_wfi_sleeping(0), "BASEPRI 4 masks IRQ0 (8)");
+        }
+        sys.scs0.set_nmi_pending(true);
+        assert!(sys.step_one());
+        assert!(!sys.is_wfi_sleeping(0));
+        assert_eq!(sys.scs0.vectactive(), 2, "NMI taken from WFI sleep");
+    }
+
+    #[test]
+    fn wfi_sleep_is_per_core() {
+        let mut sys = f3_boot();
+        const C1: u32 = 0x2000_0100;
+        sys.bus.sram_mut().load(C1, &WFI_LOOP[..4]);
+        sys.bus.sram_mut().load(C1 + 4, &[0xFC, 0xE7]); // b C1
+        sys.launch_core1(C1 | 1, 0x2007_0000, F3_VTOR);
+        sys.nvic1.write_reg(0x100, 1 << 5); // IRQ5 on core 1 only
+        sys.bus
+            .sram_mut()
+            .load(F3_VTOR + 4 * (16 + 5), &(F3_HANDLER | 1).to_le_bytes());
+        assert!(sys.step_one());
+        assert!(sys.is_wfi_sleeping(1));
+        assert!(!sys.is_wfi_sleeping(0), "core 0 keeps running B .");
+        // A FIFO push (event) does not wake core 1's WFI.
+        sys.dispatch_sio_fifo_write_for_test(0, 0x1234);
+        for _ in 0..5 {
+            assert!(sys.step_one());
+            assert!(sys.is_wfi_sleeping(1));
+        }
+        sys.nvic1.set_pending(5);
+        assert!(sys.step_one());
+        assert_eq!(sys.scs1.vectactive(), 21, "core 1 woke and took IRQ5");
+        assert_eq!(sys.scs0.vectactive(), 0);
+        for _ in 0..4 {
+            assert!(sys.step_one());
+        }
+        assert_eq!(f3_state_mut(&mut sys, 1).reg.r[0], 1);
+        assert!(sys.is_wfi_sleeping(1), "back to sleep after one pass");
+    }
+
+    #[test]
+    fn launch_core1_clears_a_wfi_sleep() {
+        let mut sys = f3_boot();
+        sys.wfi_sleeping[1] = true;
+        sys.launch_core1(0x2000_0001, 0x2007_0000, F3_VTOR);
+        assert!(!sys.is_wfi_sleeping(1));
+    }
+
+    #[test]
+    fn icsr_bus_read_reports_pending_status() {
+        let mut sys = f3_boot();
+        f3_state_mut(&mut sys, 0).primask = true;
+        assert_eq!(sysbus_read32(&mut sys, 0xE000_ED04), 0);
+        sysbus_write32(&mut sys, 0xE000_E200, 1 << 3); // ISPR: IRQ3
+        let icsr = sysbus_read32(&mut sys, 0xE000_ED04);
+        assert_eq!(
+            icsr,
+            crate::scs::icsr::ISRPENDING,
+            "disabled: no VECTPENDING"
+        );
+        sysbus_write32(&mut sys, 0xE000_E100, 1 << 3); // ISER: IRQ3
+        let icsr = sysbus_read32(&mut sys, 0xE000_ED04);
+        assert_eq!(icsr, crate::scs::icsr::ISRPENDING | (19 << 12));
+    }
+
+    #[test]
+    fn nmi_mask_ignores_a_software_ispr_pend() {
+        let mut sys = f3_boot();
+        sysbus_write32(&mut sys, 0xE008_0000, 1); // NMI_MASK0: IRQ0
+        sysbus_write32(&mut sys, 0xE000_E200, 1); // ISPR: IRQ0
+        for _ in 0..5 {
+            assert!(sys.step_one());
+        }
+        assert!(!sys.scs0.nmi_pending());
+        assert_eq!(sys.scs0.vectactive(), 0, "only the IRQ line routes to NMI");
+        assert!(sys.nvic0.is_pending(0));
+    }
+
+    #[test]
+    fn nmi_mask_routed_irq_still_reaches_the_nvic() {
+        let mut sys = f3_boot();
+        sysbus_write32(&mut sys, 0xE008_0000, 1); // NMI_MASK0: IRQ0
+        sys.nvic0.write_reg(0x100, 1); // IRQ0 also enabled in the NVIC
+        sys.timer0.write(Tick(0), 0x040, 0x01);
+        sys.timer0.write(Tick(0), 0x010, 1);
+        let mut order = Vec::new();
+        for _ in 0..400 {
+            let before = sys.scs0.vectactive();
+            assert!(sys.step_one(), "{:?}", sys.halt_reason());
+            let now = sys.scs0.vectactive();
+            if now != before && now != 0 && order.last() != Some(&now) {
+                order.push(now);
+            }
+            if now == 2 && sys.timer0.read(sys.current_tick, 0x03C) != 0 {
+                // NMI handler acknowledges the alarm (INTR W1C).
+                let t = sys.current_tick;
+                sys.timer0.write(t, 0x03C, 1);
+            }
+        }
+        assert_eq!(order, vec![2, 16], "NMI first, then the same IRQ via NVIC");
+        assert_eq!(sys.scs0.vectactive(), 0);
+    }
+
+    #[test]
+    fn wide_wfi_also_sleeps() {
+        let mut sys = f3_boot();
+        // wfi.w ; b .
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0000, &[0xAF, 0xF3, 0x03, 0x80, 0xFE, 0xE7]);
+        assert!(sys.step_one());
+        assert!(sys.is_wfi_sleeping(0));
+        assert_eq!(f3_state(&sys).reg.pc, 0x2000_0004);
     }
 }

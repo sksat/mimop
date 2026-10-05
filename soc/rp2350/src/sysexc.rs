@@ -75,7 +75,7 @@ use crate::cpu::exception::{
 };
 use crate::cpu::execute::CpuError;
 use crate::nvic::{IrqMask, Nvic, THREAD_EXECUTION_PRIORITY};
-use crate::scs::{Scs, cfsr, hfsr, shcsr};
+use crate::scs::{Scs, cfsr, hfsr, icsr, shcsr};
 
 /// An ARMv8-M exception (system exception or external IRQ).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,7 +180,10 @@ fn mask_of(state: &CpuState) -> IrqMask {
 /// reduced to its group priority (ARMv8-M ExecutionPriority: `boostedpri =
 /// BASEPRI - (BASEPRI MOD groupvalue)`).
 fn boost(state: &CpuState, scs: &Scs, base: i16) -> i16 {
-    let mut mask = mask_of(state);
+    boost_mask(mask_of(state), scs, base)
+}
+
+fn boost_mask(mut mask: IrqMask, scs: &Scs, base: i16) -> i16 {
     // `IrqMask::boost` applies BASEPRI only for a non-zero level; fold the
     // group reduction in first (a non-zero BASEPRI whose group priority is
     // 0 still boosts to 0).
@@ -843,6 +846,51 @@ pub fn has_wake_event(scs: &Scs, nvic: &Nvic) -> bool {
     let base = base_priority(scs, nvic);
     pending_system_exceptions(scs).any(|exc| exception_priority(exc, scs, nvic) < base)
         || (base > 0 && nvic.highest_pending_irq_below(base).is_some())
+}
+
+/// WFI wakeup test (ARMv8-M B2.1.3 RHRMJ): an *asynchronous* exception
+/// (NMI, PendSV, SysTick, IRQ — not a pended SVCall or fault) at a
+/// priority that, ignoring PRIMASK, would preempt — i.e. against the
+/// execution priority built from the active exceptions, BASEPRI and
+/// FAULTMASK with PRIMASK treated as 0. Unlike [`has_wake_event`] (WFE,
+/// which ignores all three masks), BASEPRI / FAULTMASK keep a WFI asleep.
+pub fn has_wfi_wake_event(state: &CpuState, scs: &Scs, nvic: &Nvic) -> bool {
+    let mut mask = mask_of(state);
+    mask.primask = false;
+    let exec = boost_mask(mask, scs, base_priority(scs, nvic));
+    let async_sys = (scs.nmi_pending() && -2 < exec)
+        || (scs.pendsv_set() && exception_priority(Exception::PendSv, scs, nvic) < exec)
+        || (scs.pendst_set() && exception_priority(Exception::SysTick, scs, nvic) < exec);
+    async_sys || (exec > 0 && nvic.highest_pending_irq_below(exec).is_some())
+}
+
+/// ICSR fields that need the NVIC (ARMv8-M D1.2 ICSR): VECTPENDING = the
+/// highest-priority pending and enabled exception (NMI, SHCSR-pended
+/// faults / SVCall, PendSV, SysTick, enabled IRQs — ranked by priority,
+/// then exception number; no mask or active-priority filter) and
+/// ISRPENDING = any external interrupt pending in the NVIC (enabled or
+/// not). ISRPREEMPT stays 0 (Debug state only). OR-ed onto [`Scs::read`]
+/// by the CPU bus.
+pub fn icsr_status(scs: &Scs, nvic: &Nvic) -> u32 {
+    let mut best: Option<(i16, u16)> = None;
+    for exc in pending_system_exceptions(scs) {
+        let key = (exception_priority(exc, scs, nvic), exc.number());
+        if best.is_none_or(|b| key < b) {
+            best = Some(key);
+        }
+    }
+    if let Some((irq, prio)) = nvic.highest_pending_enabled_irq() {
+        let key = (prio as i16, Exception::Irq(irq).number());
+        if best.is_none_or(|b| key < b) {
+            best = Some(key);
+        }
+    }
+    let mut v =
+        best.map_or(0, |(_, n)| (n as u32) << icsr::VECTPENDING_SHIFT) & icsr::VECTPENDING_MASK;
+    if nvic.any_pending() {
+        v |= icsr::ISRPENDING;
+    }
+    v
 }
 
 #[cfg(test)]
@@ -2152,5 +2200,138 @@ mod tests {
         assert_eq!(taken, Exception::BusFault);
         assert!(scs.pendsv_set(), "PendSV left pending");
         assert_eq!(scs.cfsr(), cfsr::STKERR);
+    }
+
+    // ----- F3 residual: ICSR pending fields / WFI wake ---------------------
+
+    #[test]
+    fn icsr_status_is_zero_with_nothing_pending() {
+        let (_, _, nvic, scs) = setup();
+        assert_eq!(icsr_status(&scs, &nvic), 0);
+    }
+
+    #[test]
+    fn icsr_isrpending_counts_any_nvic_pending_irq() {
+        let (_, _, mut nvic, scs) = setup();
+        nvic.set_pending(3); // not enabled
+        assert_eq!(
+            icsr_status(&scs, &nvic) & icsr::ISRPENDING,
+            icsr::ISRPENDING
+        );
+        assert_eq!(
+            icsr_status(&scs, &nvic) & icsr::VECTPENDING_MASK,
+            0,
+            "VECTPENDING needs the IRQ enabled"
+        );
+        // System exceptions are not external interrupts.
+        let (_, _, nvic, mut scs) = setup();
+        scs.set_pendsv(true);
+        scs.set_nmi_pending(true);
+        assert_eq!(icsr_status(&scs, &nvic) & icsr::ISRPENDING, 0);
+    }
+
+    fn vectpending(scs: &Scs, nvic: &Nvic) -> u32 {
+        (icsr_status(scs, nvic) & icsr::VECTPENDING_MASK) >> icsr::VECTPENDING_SHIFT
+    }
+
+    #[test]
+    fn icsr_vectpending_is_the_highest_priority_pending_enabled_exception() {
+        let (_, _, mut nvic, mut scs) = setup();
+        nvic.write_reg(0x100, 1 << 3); // enable IRQ3
+        nvic.write_reg(0x400, 0x2000_0000); // IRQ3 = 2
+        nvic.set_pending(3);
+        assert_eq!(vectpending(&scs, &nvic), 19);
+        // PendSV at priority 0 outranks IRQ3 ...
+        scs.set_pendsv(true);
+        assert_eq!(vectpending(&scs, &nvic), 14);
+        // ... and at priority 15 it does not.
+        scs.write(0xD20, 0x00F0_0000);
+        assert_eq!(vectpending(&scs, &nvic), 19);
+        // Equal priority: lower exception number (SysTick 15 < IRQ3 19).
+        scs.write(0xD20, 0x20F0_0000); // SysTick = 2, PendSV = 15
+        scs.set_pendst(true);
+        assert_eq!(vectpending(&scs, &nvic), 15);
+        // NMI is always the highest.
+        scs.set_nmi_pending(true);
+        assert_eq!(vectpending(&scs, &nvic), 2);
+    }
+
+    #[test]
+    fn icsr_vectpending_ignores_masks_and_active_priority() {
+        // ARMv8-M ICSR.VECTPENDING: "highest priority pending and enabled
+        // interrupt" — no reference to the execution priority, so a
+        // pending IRQ that cannot preempt the active handler still shows.
+        let (_, _, mut nvic, mut scs) = setup();
+        nvic.write_reg(0x100, 0b11);
+        nvic.write_reg(0x400, 0x0000_F000); // IRQ1 = 15
+        scs.push_active(16);
+        nvic.set_active(0);
+        nvic.set_pending(1);
+        assert_eq!(vectpending(&scs, &nvic), 17);
+    }
+
+    #[test]
+    fn icsr_rettobase_reports_a_single_active_exception() {
+        let (_, _, nvic, mut scs) = setup();
+        assert_eq!(scs.read(0xD04) & icsr::RETTOBASE, 0, "Thread mode: 0");
+        scs.push_active(16);
+        assert_ne!(scs.read(0xD04) & icsr::RETTOBASE, 0, "only one active");
+        scs.push_active(15);
+        assert_eq!(scs.read(0xD04) & icsr::RETTOBASE, 0, "nested");
+        scs.pop_active();
+        assert_ne!(scs.read(0xD04) & icsr::RETTOBASE, 0);
+        // ISRPREEMPT (Debug-state only) reads 0.
+        assert_eq!(icsr_status(&scs, &nvic) & icsr::ISRPREEMPT, 0);
+    }
+
+    #[test]
+    fn wfi_wake_ignores_primask_only() {
+        let (mut state, _, mut nvic, scs) = setup();
+        nvic.write_reg(0x100, 1);
+        nvic.write_reg(0x400, 0x80); // IRQ0 = 8
+        assert!(!has_wfi_wake_event(&state, &scs, &nvic), "nothing pending");
+        nvic.set_pending(0);
+        state.primask = true;
+        assert!(has_wfi_wake_event(&state, &scs, &nvic), "PRIMASK ignored");
+        // BASEPRI and FAULTMASK still decide whether it would preempt.
+        state.basepri = 0x80;
+        assert!(!has_wfi_wake_event(&state, &scs, &nvic), "BASEPRI = 8");
+        state.basepri = 0x90;
+        assert!(has_wfi_wake_event(&state, &scs, &nvic), "BASEPRI = 9");
+        state.faultmask = true;
+        assert!(!has_wfi_wake_event(&state, &scs, &nvic), "FAULTMASK");
+        // (The WFE rule, `has_wake_event`, ignores all three masks.)
+        assert!(has_wake_event(&scs, &nvic));
+    }
+
+    #[test]
+    fn wfi_wake_needs_a_priority_above_the_active_exceptions() {
+        let (state, _, mut nvic, mut scs) = setup();
+        nvic.write_reg(0x100, 0b11);
+        nvic.write_reg(0x400, 0x0000_8040); // IRQ0 = 4, IRQ1 = 8
+        scs.push_active(16);
+        nvic.set_active(0);
+        nvic.set_pending(1);
+        assert!(!has_wfi_wake_event(&state, &scs, &nvic));
+        // NMI / SysTick (priority 0) beat the active IRQ0.
+        scs.set_pendst(true);
+        assert!(has_wfi_wake_event(&state, &scs, &nvic));
+    }
+
+    #[test]
+    fn wfi_wake_counts_only_asynchronous_exceptions() {
+        let (state, _, nvic, mut scs) = setup();
+        // A pended SVCall / UsageFault is synchronous: not a WFI wakeup.
+        scs.write(
+            0xD24,
+            shcsr::SVCALLPENDED | shcsr::USGFAULTENA | shcsr::USGFAULTPENDED,
+        );
+        assert!(!has_wfi_wake_event(&state, &scs, &nvic));
+        for pend in [Scs::set_nmi_pending, Scs::set_pendsv, Scs::set_pendst] {
+            let (state, _, nvic, mut scs) = setup();
+            pend(&mut scs, true);
+            assert!(has_wfi_wake_event(&state, &scs, &nvic));
+        }
+        let _ = state;
     }
 }

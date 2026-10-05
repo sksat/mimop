@@ -379,7 +379,7 @@ fn boot_nmi(tail: &[u16], nmi0: &[u16]) -> (Rp2350System, u32) {
 }
 
 #[test]
-fn rcp_fault_pends_nmi_on_both_cores_and_a_retry_stalls() {
+fn rcp_fault_pends_nmi_on_both_cores_and_the_level_re_enters_after_return() {
     let (mut sys, fault_pc) = boot_nmi(&MCR_COUNT_CHECK_0X42, &BX_LR);
     let before = core0(&mut sys).clone();
     let rcp_cores = sys.rcp.cores;
@@ -401,17 +401,43 @@ fn rcp_fault_pends_nmi_on_both_cores_and_a_retry_stalls() {
     );
     // No fault status: NMI is not a fault exception.
     assert_eq!((sys.scs0.cfsr(), sys.scs0.hfsr()), (0, 0));
-    // NMI returns to the faulting instruction, which now stalls the port.
-    assert!(sys.step_one(), "{:?}", sys.halt_reason());
-    assert_eq!(core0(&mut sys).reg.pc, fault_pc);
-    assert_eq!(sys.scs0.vectactive(), 0);
-    assert!(!sys.step_one());
-    let reason = sys.halt_reason().unwrap();
-    assert!(reason.starts_with("core0 RCP port stalled"), "{reason}");
-    assert!(reason.contains("CountMismatch"), "{reason}");
-    assert!(reason.contains(&format!("{fault_pc:#010x}")), "{reason}");
-    assert_eq!(core0(&mut sys).reg.pc, fault_pc, "stalled insn not retired");
-    assert!(sys.lockup().is_none(), "a stall is not a lockup");
+    // The RCP NMI output stays asserted until warm reset (datasheet
+    // §3.6.3): the NMI return to the faulting instruction is followed by
+    // a fresh NMI entry in the same tick, again with the faulting
+    // instruction as the stacked PC — it never gets to retry it.
+    for _ in 0..5 {
+        assert!(sys.step_one(), "{:?}", sys.halt_reason());
+        assert_eq!(sys.scs0.vectactive(), 2, "NMI re-entered");
+        assert_eq!(sys.scs0.active_stack(), &[2], "not nested");
+        assert_eq!(core0(&mut sys).reg.pc, NMI0);
+        let sp = core0(&mut sys).reg.sp_main;
+        assert_eq!(sys.bus.sram().read32(sp + 24), Some(fault_pc));
+    }
+    assert_eq!(sys.scs1.vectactive(), 2, "core 1 stays in its NMI (b .)");
+    assert!(sys.lockup().is_none());
+}
+
+/// ICSR.PENDNMICLR from the NMI handler cannot get rid of the RCP NMI:
+/// the level re-pends it after every return.
+#[test]
+fn rcp_nmi_pendnmiclr_does_not_clear_the_level() {
+    // ldr r0, =ICSR ; ldr r1, =PENDNMICLR ; str r1, [r0] ; bx lr
+    let handler: [u16; 8] = [
+        0x4801, 0x4902, 0x6001, 0x4770, 0xED04, 0xE000, 0x0000, 0x4000,
+    ];
+    let (mut sys, fault_pc) = boot_nmi(&MCR_COUNT_CHECK_0X42, &handler);
+    let mut entries = 0;
+    for _ in 0..40 {
+        let pc_before = core0(&mut sys).reg.pc;
+        assert!(sys.step_one(), "{:?}", sys.halt_reason());
+        if core0(&mut sys).reg.pc == NMI0 && pc_before != NMI0 {
+            entries += 1;
+        }
+    }
+    assert!(entries >= 5, "entries = {entries}");
+    assert_eq!(sys.scs0.vectactive(), 2);
+    let sp = core0(&mut sys).reg.sp_main;
+    assert_eq!(sys.bus.sram().read32(sp + 24), Some(fault_pc));
 }
 
 /// An RCP fault while core 1 is still parked pends its NMI; the NMI is
@@ -435,6 +461,10 @@ fn rcp_fault_nmi_survives_a_later_core1_launch() {
     assert_eq!(sys.scs0.vectactive(), 2);
     assert!(!sys.core1_is_running());
     assert!(sys.scs1.nmi_pending(), "pended on the parked core");
+    // PENDNMICLR on the parked core clears only the pending bit; the RCP
+    // NMI line is still asserted.
+    sys.scs1.write(0xD04, 1 << 30);
+    assert!(!sys.scs1.nmi_pending());
     load(&mut sys, CORE1_BASE, &B_DOT);
     sys.launch_core1(CORE1_BASE | 1, STACK_TOP - 0x1000, VTOR1);
     assert!(sys.scs1.nmi_pending(), "launch is not a warm reset");
@@ -466,9 +496,10 @@ fn rcp_nmi_ignores_primask_and_faultmask() {
     core0(&mut sys).faultmask = true;
     assert!(sys.step_one(), "{:?}", sys.halt_reason());
     assert_eq!(sys.scs0.vectactive(), 2, "NMI taken despite FAULTMASK");
-    // NMI return keeps FAULTMASK (cleared on every other return).
+    // NMI return keeps FAULTMASK (cleared on every other return); the
+    // still-asserted RCP NMI is taken again right after the return.
     assert!(sys.step_one(), "{:?}", sys.halt_reason());
-    assert_eq!(sys.scs0.vectactive(), 0);
+    assert_eq!(sys.scs0.vectactive(), 2, "level NMI re-entered");
     assert!(
         core0(&mut sys).faultmask,
         "FAULTMASK survives the NMI return"

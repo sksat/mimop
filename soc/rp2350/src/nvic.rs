@@ -309,6 +309,26 @@ impl Nvic {
         best
     }
 
+    /// Highest-priority pending & enabled IRQ regardless of execution
+    /// priority, masks and active state (ICSR.VECTPENDING source). Ties go
+    /// to the lower IRQ number. Returns `Some((irq, prio_level))`.
+    pub fn highest_pending_enabled_irq(&self) -> Option<(u8, u8)> {
+        let mut best: Option<(u8, u8)> = None;
+        for word_idx in 0..2 {
+            let mut bits = self.pending[word_idx] & self.enabled[word_idx] & word_mask(word_idx);
+            while bits != 0 {
+                let lane = bits.trailing_zeros() as u8;
+                let irq = (word_idx as u8) * 32 + lane;
+                let prio = self.irq_priority(irq);
+                if best.is_none_or(|(_, p)| prio < p) {
+                    best = Some((irq, prio));
+                }
+                bits &= bits - 1;
+            }
+        }
+        best
+    }
+
     // --- Address-decoded register access (PPB) ---
 
     /// Read an NVIC register at offset within the SCS window

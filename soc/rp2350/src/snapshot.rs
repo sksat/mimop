@@ -340,6 +340,34 @@ impl RcpSnapshot {
     }
 }
 
+/// One core's SysTick (SYST_CSR / RVR / CVR) as of the capture tick.
+///
+/// Taken from a copy advanced to the capture tick
+/// ([`crate::systick::SysTick::view_at`]), so CVR and COUNTFLAG are exact
+/// rather than "as of the last lazy advance", and capturing neither
+/// advances the live counter nor clears COUNTFLAG. `pendst` is
+/// ICSR.PENDSTSET, including a TICKINT pend the copy's advance would raise.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SysTickSnapshot {
+    pub csr: u32,
+    pub rvr: u32,
+    pub cvr: u32,
+    pub pendst: bool,
+}
+
+impl SysTickSnapshot {
+    fn capture(scs: &crate::scs::Scs, now: Tick) -> Self {
+        use crate::systick::{SYST_CSR, SYST_CVR, SYST_RVR};
+        let (view, fired) = scs.systick.view_at(now.0);
+        Self {
+            csr: view.peek(SYST_CSR),
+            rvr: view.peek(SYST_RVR),
+            cvr: view.peek(SYST_CVR),
+            pendst: scs.pendst_set() || (fired && view.tickint()),
+        }
+    }
+}
+
 /// System-level snapshot for the RP2350.
 ///
 /// Captures both core slots, resolved GPIO, halt status, optional
@@ -372,6 +400,8 @@ pub struct Snapshot {
     pub global_monitor: crate::exclusive::GlobalMonitor,
     /// SIO SPINLOCK_ST (bit n = spinlock n claimed).
     pub spinlocks: u32,
+    /// Per-core SysTick (core 0, core 1). See [`SysTickSnapshot`].
+    pub systick: [SysTickSnapshot; 2],
 }
 
 impl Snapshot {
@@ -525,6 +555,10 @@ impl SnapshotRecorder {
             hstx: HstxSnapshot::capture(&sys.hstx),
             global_monitor: sys.global_monitor.clone(),
             spinlocks: sys.sio.spinlock_state(),
+            systick: [
+                SysTickSnapshot::capture(&sys.scs0, sys.current_tick()),
+                SysTickSnapshot::capture(&sys.scs1, sys.current_tick()),
+            ],
         });
     }
 
@@ -602,6 +636,14 @@ impl SnapshotRecorder {
                 snap.gpio.oe(),
                 snap.gpio.input()
             ));
+            for (i, st) in snap.systick.iter().enumerate() {
+                if *st != SysTickSnapshot::default() {
+                    out.push_str(&format!(
+                        "  SysTick{}: CSR={:#010x} RVR={} CVR={} PENDST={}\n",
+                        i, st.csr, st.rvr, st.cvr, st.pendst
+                    ));
+                }
+            }
             for (addr, val) in &snap.probes {
                 match val {
                     Some(v) => out.push_str(&format!("  probe[{:#010x}] = {:#010x}\n", addr, v)),
@@ -935,6 +977,46 @@ mod tests {
         assert_eq!(rec[1].rcp[0], RcpSnapshot::default());
         let salt_dec = 0x1234_5678_9abc_def0u64.to_string();
         assert!(!format!("{:?}", rec[1]).contains(&salt_dec));
+    }
+
+    #[test]
+    fn capture_records_each_cores_systick_at_the_capture_tick() {
+        use crate::systick::{SYST_CSR, SYST_RVR, csr};
+        let mut sys = Rp2350System::new();
+        sys.scs0.systick_write(SYST_RVR, 99, 0);
+        sys.scs0
+            .systick_write(SYST_CSR, csr::ENABLE | csr::CLKSOURCE, 0);
+        sys.scs1.systick_write(SYST_RVR, 5, 0);
+        // 250 processor clocks later, without any lazy advance in between:
+        // reload at edge 1, 1 -> 0 at edges 100 and 200, value 50 now.
+        sys.current_tick = Tick(250);
+        let mut rec = SnapshotRecorder::new();
+        rec.capture(&sys, "t250");
+        assert_eq!(
+            rec[0].systick[0],
+            SysTickSnapshot {
+                csr: csr::ENABLE | csr::CLKSOURCE | csr::COUNTFLAG,
+                rvr: 99,
+                cvr: 50,
+                pendst: false,
+            }
+        );
+        assert_eq!(
+            rec[0].systick[1],
+            SysTickSnapshot {
+                rvr: 5,
+                ..SysTickSnapshot::default()
+            }
+        );
+        // Capturing is side-effect free: the live counter was not advanced
+        // and COUNTFLAG was not consumed.
+        assert_eq!(sys.scs0.systick.peek(SYST_CSR) & csr::COUNTFLAG, 0);
+        rec.capture(&sys, "again");
+        assert_eq!(rec[1].systick, rec[0].systick);
+        assert!(
+            rec.dump()
+                .contains("SysTick0: CSR=0x00010005 RVR=99 CVR=50")
+        );
     }
 
     #[test]

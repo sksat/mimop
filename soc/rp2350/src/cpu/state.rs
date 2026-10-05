@@ -380,6 +380,9 @@ pub struct CpuState {
     pub reg: Registers,
     /// Set by WFE instruction, consumed by system-level handler.
     pub wfe_requested: bool,
+    /// Set by WFI instruction, consumed by the system layer, which puts the
+    /// core to sleep until a WFI wakeup event (ARMv8-M B2.1.3).
+    pub wfi_requested: bool,
     /// Set by SEV instruction, consumed by system-level handler.
     pub sev_requested: bool,
     /// Double-precision coprocessor instances of this core (DCP is per

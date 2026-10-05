@@ -28,8 +28,9 @@
 //! the access tick), the RP2350 EPPB NMI_MASK0/1 registers (0xE008_0000,
 //! core-local IRQ → NMI routing) and [`Scs::group_priority`] for
 //! AIRCR.PRIGROUP (VECTKEY 0x05FA write protection, VECTKEYSTAT 0xFA05 and
-//! ENDIANNESS = 0 on read were already modelled). ICSR.VECTPENDING /
-//! ISRPENDING / RETTOBASE / ISRPREEMPT still read 0.
+//! ENDIANNESS = 0 on read were already modelled). The F3 follow-up adds the
+//! ICSR status fields ([`icsr`]): RETTOBASE here, VECTPENDING / ISRPENDING
+//! on the CPU bus read (they need the NVIC), ISRPREEMPT RAZ.
 //!
 //! The FP context registers FPCCR / FPCAR / FPDSCR (0xF34-0xF3C) give the
 //! executor its ARMv8-M `ExecuteFPCheck` inputs: FPCCR.ASPEN decides
@@ -184,6 +185,22 @@ pub const FPCAR_MASK: u32 = 0xFFFF_FFF8;
 /// PRECISERR / BFARVALID / IBUSERR / STKERR / UNSTKERR / UNALIGNED /
 /// DIVBYZERO / STKOF. The MemManage bits, IMPRECISERR, LSPERR / MLSPERR
 /// and INVPC are defined (W1C) but never latched yet.
+/// ICSR (0xE000_ED04) status fields. VECTACTIVE and RETTOBASE come from
+/// the per-core active stack ([`Scs::read`]); VECTPENDING / ISRPENDING
+/// also need the NVIC and are filled in by the CPU bus read
+/// (`crate::sysexc::icsr_status`). ISRPREEMPT is only defined in Debug
+/// state (ARMv8-M D1.2: UNKNOWN otherwise), which is not modelled: RAZ.
+pub mod icsr {
+    pub const VECTACTIVE_MASK: u32 = 0x1FF;
+    /// Handler mode with exactly one active exception. RAZ in Thread mode
+    /// (architecturally UNKNOWN there; 0 is the reset value).
+    pub const RETTOBASE: u32 = 1 << 11;
+    pub const VECTPENDING_SHIFT: u32 = 12;
+    pub const VECTPENDING_MASK: u32 = 0x1FF << VECTPENDING_SHIFT;
+    pub const ISRPENDING: u32 = 1 << 22;
+    pub const ISRPREEMPT: u32 = 1 << 23;
+}
+
 pub mod cfsr {
     pub const IACCVIOL: u32 = 1 << 0;
     pub const DACCVIOL: u32 = 1 << 1;
@@ -313,10 +330,10 @@ const CPACR_IMPLEMENTED_MASK: u32 = 0x00F0_CF03;
 const ICSR_PENDNMI_SET: u32 = 1 << 31;
 // PENDNMICLR is architectural in ARMv8-M (unlike ARMv7-M, where bit 30 is
 // reserved) and is listed in the RP2350 datasheet (M33: ICSR, Table 201,
-// bit 30 "Allows the NMI exception pend state to be cleared"). Clearing an
-// RCP-fault NMI pend this way is a documented approximation (DESIGN.md
-// §14.3 R-4, F3): the RCP NMI is modelled as a one-shot pend per core, not
-// as a level held until warm reset.
+// bit 30 "Allows the NMI exception pend state to be cleared"). A level NMI
+// source (RCP fault, NMI_MASK-routed IRQ line) re-pends it on the next
+// arbitration while asserted and NMI is not active (`Rp2350System`), so
+// PENDNMICLR cannot permanently clear an RCP-fault NMI.
 const ICSR_PENDNMI_CLR: u32 = 1 << 30;
 const ICSR_PENDSV_SET: u32 = 1 << 28;
 const ICSR_PENDSV_CLR: u32 = 1 << 27;
@@ -482,6 +499,11 @@ impl Scs {
         self.active.last().copied().unwrap_or(0)
     }
 
+    /// True while NMI (exception 2) is active on this core.
+    pub fn nmi_active(&self) -> bool {
+        self.active.contains(&2)
+    }
+
     pub fn push_active(&mut self, exception_number: u16) {
         self.active.push(exception_number);
     }
@@ -607,6 +629,12 @@ impl Scs {
         self.nmi_mask.get(word).copied().unwrap_or(0)
     }
 
+    /// NMI_MASK1:NMI_MASK0 as one IRQ bitmap (bit n = IRQ n).
+    #[inline]
+    pub fn nmi_mask_bits(&self) -> u64 {
+        (self.nmi_mask[1] as u64) << 32 | self.nmi_mask[0] as u64
+    }
+
     /// Read an EPPB register at `offset` (relative to 0xE008_0000).
     /// NMI_MASK0/1 are implemented; SLEEPCTRL and the rest read 0.
     pub fn eppb_read(&self, offset: u32) -> u32 {
@@ -630,7 +658,10 @@ impl Scs {
     pub fn read(&self, offset: u32) -> u32 {
         match offset {
             OFFSET_ICSR => {
-                let mut v = (self.vectactive() as u32) & 0x1FF;
+                let mut v = (self.vectactive() as u32) & icsr::VECTACTIVE_MASK;
+                if self.active.len() == 1 {
+                    v |= icsr::RETTOBASE;
+                }
                 if self.nmi_pending {
                     v |= ICSR_PENDNMI_SET;
                 }

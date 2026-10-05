@@ -58,7 +58,12 @@ fn asm_firmware_f3_scenarios() {
     let mut systick_entries = Vec::new();
     let mut enable_tick = None;
     let mut steps = 0;
+    let mut wfi_sleep_ticks = 0;
     while arm(&sys).reg.pc != done {
+        if sys.is_wfi_sleeping(0) {
+            wfi_sleep_ticks += 1;
+            assert_eq!(arm(&sys).reg.pc, at("s1_wait") + 2, "asleep after WFI");
+        }
         if arm(&sys).reg.pc == at("s1_enable") {
             enable_tick = Some(sys.current_tick().0);
         }
@@ -79,6 +84,12 @@ fn asm_firmware_f3_scenarios() {
         systick_entries,
         (1..=5).map(|k| t0 + 1000 * k).collect::<Vec<_>>(),
         "entry k at the enabling store's tick + 1000 k"
+    );
+    // S1's `wfi` loop sleeps between SysTick entries: of the ~5000 ticks
+    // only a handful per entry (handler + loop) execute instructions.
+    assert!(
+        (4800..5000).contains(&wfi_sleep_ticks),
+        "WFI sleep ticks = {wfi_sleep_ticks}"
     );
     assert_eq!(mem(&sys, REC + 0x04), 15, "IPSR = SysTick");
     assert_ne!(mem(&sys, REC + 0x08) & shcsr::SYSTICKACT, 0);

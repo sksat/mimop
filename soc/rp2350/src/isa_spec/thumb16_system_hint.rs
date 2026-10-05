@@ -15,12 +15,14 @@ use super::*;
 //   NOP    0xBF00   no-op
 //   YIELD  0xBF10   yield hint (treated as NOP by current executor)
 //   WFE    0xBF20   wait for event — sets state.wfe_requested
+//   WFI    0xBF30   wait for interrupt — sets state.wfi_requested
 //   SEV    0xBF40   send event       — sets state.sev_requested
 //   CPSIE i  0xB662 enable interrupts (PRIMASK ← 0)
 //   CPSID i  0xB672 disable interrupts (PRIMASK ← 1)
 //
-// All six preserve r0..r12, sp_main, sp_process, and APSR. WFE/SEV
-// only flip the `wfe_requested` / `sev_requested` flags; CPSIE/CPSID
+// All of them preserve r0..r12, sp_main, sp_process, and APSR. WFE/WFI/SEV
+// only flip the `wfe_requested` / `wfi_requested` / `sev_requested` flags
+// (sleep and wake are system-level); CPSIE/CPSID
 // only flip PRIMASK. PC advances by 2.
 
 const SYS_HINT_OPERANDS: &[OperandDef] = &[
@@ -111,6 +113,18 @@ fn prop_nop_wfe_requested_unchanged(
     }
 }
 
+fn prop_nop_wfi_requested_unchanged(
+    pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if pre.wfi_requested == post.wfi_requested {
+        Ok(())
+    } else {
+        Err(PropFailure::new("instruction must not set wfi_requested"))
+    }
+}
+
 fn prop_nop_sev_requested_unchanged(
     pre: &CpuState,
     post: &CpuState,
@@ -151,6 +165,10 @@ const NOP_LIKE_PROPERTIES: &[Property<CpuState>] = &[
     Property {
         name: "wfe_requested unchanged",
         check: PropertyCheck::Custom(prop_nop_wfe_requested_unchanged),
+    },
+    Property {
+        name: "wfi_requested unchanged",
+        check: PropertyCheck::Custom(prop_nop_wfi_requested_unchanged),
     },
     Property {
         name: "sev_requested unchanged",
@@ -247,8 +265,61 @@ pub const YIELD: InstructionSpec<CpuState> = InstructionSpec {
     properties: NOP_LIKE_PROPERTIES,
 };
 
-/// WFI (Wait For Interrupt) — Thumb-16 hint, 0xBF30. NOP for the
-/// current single-core simulation: no architectural state changes.
+// =============================== WFI ===============================
+//
+// `wfi_requested ← true` (the system layer puts the core to sleep until a
+// WFI wakeup event, ARMv8-M B2.1.3); every other observable state —
+// including the WFE event flag — unchanged.
+
+fn prop_wfi_requested_set(
+    _pre: &CpuState,
+    post: &CpuState,
+    _ops: &[u64],
+) -> Result<(), PropFailure> {
+    if post.wfi_requested {
+        Ok(())
+    } else {
+        Err(PropFailure::new("WFI must set wfi_requested = true"))
+    }
+}
+
+const WFI_PROPERTIES: &[Property<CpuState>] = &[
+    Property {
+        name: "all GPRs unchanged",
+        check: PropertyCheck::Custom(prop_sys_hint_all_gprs_unchanged),
+    },
+    Property {
+        name: "APSR unchanged",
+        check: PropertyCheck::Custom(prop_sys_hint_apsr_unchanged),
+    },
+    Property {
+        name: "SP unchanged",
+        check: PropertyCheck::Custom(prop_sys_hint_sp_unchanged),
+    },
+    Property {
+        name: "wfi_requested ← true",
+        check: PropertyCheck::Custom(prop_wfi_requested_set),
+    },
+    Property {
+        name: "wfe_requested unchanged",
+        check: PropertyCheck::Custom(prop_nop_wfe_requested_unchanged),
+    },
+    Property {
+        name: "sev_requested unchanged",
+        check: PropertyCheck::Custom(prop_nop_sev_requested_unchanged),
+    },
+    Property {
+        name: "PRIMASK unchanged",
+        check: PropertyCheck::Custom(prop_primask_unchanged),
+    },
+    Property {
+        name: "PC advances by 2",
+        check: PropertyCheck::PcAdvanceBytes(2),
+    },
+];
+
+/// WFI (Wait For Interrupt) — Thumb-16 hint, 0xBF30. Requests WFI sleep
+/// from the system layer (`wfi_requested`).
 pub const WFI: InstructionSpec<CpuState> = InstructionSpec {
     name: "WFI (Thumb-16)",
     encoding: Encoding {
@@ -259,7 +330,7 @@ pub const WFI: InstructionSpec<CpuState> = InstructionSpec {
     operands: SYS_HINT_OPERANDS,
     setup: setup_sys_hint,
     execute: execute_thumb16,
-    properties: NOP_LIKE_PROPERTIES,
+    properties: WFI_PROPERTIES,
 };
 
 // =============================== WFE ===============================

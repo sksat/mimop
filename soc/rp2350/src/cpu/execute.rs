@@ -643,8 +643,9 @@ fn faultmask_settable(state: &CpuState) -> bool {
 /// Shared semantics of the 16- and 32-bit hint instructions.
 pub(super) fn eval_hint(state: &mut CpuState, op: HintOp) {
     match op {
-        // No-ops. WFI wake semantics are handled at system level.
-        HintOp::Nop | HintOp::Yield | HintOp::Wfi => {}
+        HintOp::Nop | HintOp::Yield => {}
+        // Sleep / wake are handled at system level.
+        HintOp::Wfi => state.wfi_requested = true,
         HintOp::Wfe => state.wfe_requested = true,
         HintOp::Sev => state.sev_requested = true,
     }
