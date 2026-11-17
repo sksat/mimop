@@ -12,8 +12,14 @@ below with its license. None of it is compiled into the essiun crates or the
 - The board artwork is bundled into the web version (`web/`), which is not
   published to crates.io.
 
-Rust and npm dependencies are not vendored. Their licenses are checked by
-`cargo deny check` against the allow-list in [`deny.toml`](deny.toml).
+Rust and npm dependencies are not vendored in this repository. Their
+licenses are checked by `cargo deny check` against the allow-list in
+[`deny.toml`](deny.toml). The artifacts that bundle them carry their notices:
+each prebuilt `essiun` archive on GitHub Releases contains
+`THIRD-PARTY-LICENSES.txt` (every Rust crate linked into the binary, with
+full license texts), and the web version serves the same file for the crates
+in its wasm module and its npm packages (linked as "Licenses" in its header).
+`scripts/third_party_licenses.py` generates both with cargo-about.
 
 ## Raspberry Pi pico-sdk (BSD-3-Clause)
 
@@ -25,14 +31,20 @@ Upstream: <https://github.com/raspberrypi/pico-sdk> (version 2.3.0).
 | `soc/rp2350/tests/firmware/pico_sdk_dcp/dcp_instr.inc.S`, `soc/rp2350/tests/firmware/pico_sdk_dcp/dcp_canned.inc.S` | `hardware_dcp` instruction and canned-sequence macros, vendored verbatim. The license text is in `pico_sdk_dcp/LICENSE.TXT` next to them. |
 | `soc/rp2350/tests/firmware/dcp_ops.s` | Excerpt of `src/rp2_common/pico_double/double_aeabi_dcp.S` (state save/restore and the `__aeabi_d*` wrappers). Only the section and label helper macros are replaced. |
 | `soc/rp2350/tests/firmware/spinlock_mc.s` | The `SW_SPIN_LOCK_LOCK` / `SW_SPIN_LOCK_UNLOCK` instruction sequence from the pico-sdk header `hardware/sync/spin_lock.h`, reproduced to exercise the exclusive monitor. |
+| `soc/rp2350/tests/firmware/rcp_ops.s` | The crt0 RCP bring-up sequence and the inline-asm templates of `hardware/rcp.h` (one or two instructions each), reproduced to exercise the redundancy coprocessor. |
+| `soc/rp2350/tests/firmware/gpioc_ops.s` | The inline-asm templates of `hardware/gpio_coproc.h` (one instruction each), reproduced to exercise the GPIO coprocessor. |
 
 The first three entries carry the upstream copyright notice and SPDX
-identifier in their headers. `spinlock_mc.s` reproduces only a few
-instructions and names its source in a comment. The pico-sdk license
-covering all four is:
+identifier in their headers. The last three reproduce short instruction
+sequences from pico-sdk headers and name their source in comments; they are
+listed so the inventory is complete. Test firmware that only performs the
+same register writes as a pico-sdk function (for example `bare_blink.c`,
+`blink_simple.s`, `gpioc_ops_sio.s`) is written independently and is not
+listed. The pico-sdk license covering every listed file is reproduced below
+verbatim from the upstream `LICENSE.TXT`:
 
 ```
-Copyright (c) 2020-2024 Raspberry Pi (Trading) Ltd.
+Copyright 2020 (c) 2020 Raspberry Pi (Trading) Ltd.
 
 Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
 following conditions are met:

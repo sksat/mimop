@@ -14,7 +14,9 @@ inputs produce the same trace every time. That makes it usable as a CI test
 harness for firmware as well as an interactive tool.
 
 **Try it in the browser: <https://sksat.github.io/essiun/>** (load an ELF,
-watch the UART output and the board's LEDs/GPIO).
+watch the UART / RTT output and the board's LEDs/GPIO). The web version does
+not bundle sample firmware yet; the [Quick start](#quick-start) below builds
+one you can load there.
 
 > **Status: early development (0.x).** The emulated hardware is incomplete
 > (see the support matrix below) and the Rust APIs of the library crates will
@@ -40,19 +42,23 @@ silicon yet (hardware-in-the-loop testing is planned).
 
 **RP2040** (most complete target)
 
-- CPU: full ARMv6-M Thumb instruction set, dual core with the SIO inter-core
-  FIFO, hardware spinlocks and the core1 boot-ROM launch handshake (pico-sdk
-  `multicore_launch_core1` works unmodified).
+- CPU: the ARMv6-M Thumb instruction set except `SVC`, dual core with the
+  SIO inter-core FIFO, hardware spinlocks and the core1 boot-ROM launch
+  handshake (pico-sdk `multicore_launch_core1` works unmodified).
 - Peripherals: NVIC, SIO/GPIO, UART (PL011), SPI (PL022), I2C (DW_apb_i2c),
   TIMER, PWM, ADC, RTC, DMA (with DREQ pacing), PIO (both blocks, all state
   machines).
 - Debugging: GDB remote protocol server, SEGGER RTT and defmt log decoding,
   a Black Magic Probe–compatible remote server so `probe-rs run` / `attach`
   work against the emulator.
-- Limitations: no USB device emulation; boot starts at the ELF entry point
-  with XIP already configured (no boot ROM / boot2 execution); clocks are
-  stubs; SysTick/PendSV/SVCall registers are stubs; no tail-chaining
-  (interrupts return and re-enter instead).
+- Limitations: `SVC` is not executed (the emulator halts with
+  "unimplemented"), so an RTOS that starts its first task with `SVC`
+  (FreeRTOS, for example) stops there; faults are not delivered to a
+  HardFault handler, the emulator halts and reports the fault instead;
+  SysTick/PendSV/SVCall registers are stubs; no tail-chaining (interrupts
+  return and re-enter instead); no USB device emulation; boot starts at the
+  ELF entry point with XIP already configured (no boot ROM / boot2
+  execution); clocks are stubs.
 
 **RP2350** (ARM configuration, in progress)
 
@@ -61,12 +67,19 @@ silicon yet (hardware-in-the-loop testing is planned).
   (HardFault/UsageFault/BusFault/MemManage, NMI, SysTick, PendSV, BASEPRI /
   FAULTMASK, WFI/WFE), dual core, global exclusive monitor.
 - Peripherals: SIO (48 GPIOs, FIFO, spinlocks), IO_BANK0, UART0/1, TIMER0/1,
-  DMA (16 channels), HSTX raw path, and the GPIO / redundancy (RCP) / double
-  precision (DCP, a subset of operations) coprocessors.
+  DMA (16 channels), PIO (three blocks; partial, see below), HSTX raw path,
+  and the GPIO / redundancy (RCP) / double precision (DCP, a subset of
+  operations) coprocessors.
+- PIO: the state machines run the RP2040 instruction set with FIFOs,
+  side-set, pin output through the GPIO function select, and DMA DREQ
+  pacing. The RP2350 additions (the new instructions and their encodings,
+  `GPIOBASE` for GPIO 16–47, RX FIFO random access) are not implemented, and
+  pin input (`IN PINS`, `MOV PINS`, `WAIT PIN`) has no RP2350 end-to-end
+  tests yet.
 - Not yet implemented: Hazard3 RISC-V cores and mixed-architecture
-  configurations; PIO state-machine execution (the three PIO blocks are
-  register-level only); SPI, I2C, ADC, PWM; TrustZone / Secure state, MPU,
-  OTP and the boot ROM; HSTX TMDS encoding.
+  configurations; SPI, I2C, ADC, PWM; TrustZone / Secure state, MPU, OTP and
+  the boot ROM; HSTX TMDS encoding; the CLI's `--gdb`, `--rtt` and `--bmp`
+  debug options (RP2040 only).
 - Not HIL-verified: several fault-status corner cases, DCP inferred status /
   register layouts, RCP delay cycles, HSTX timing details. DESIGN.md §14.3
   (row R-4) lists each one.
@@ -81,8 +94,10 @@ silicon yet (hardware-in-the-loop testing is planned).
   `Wire`, `EEPROM`, `<avr/wdt.h>`) run in CI.
 - Limitations: no bootloader (optiboot) emulation, firmware is loaded
   directly into flash; the ATmega16U2 USB-serial bridge is not emulated
-  (USART0 is observed directly); ADC auto-trigger (free-running) mode is not
-  supported.
+  (USART0 is observed directly); the ADC auto-trigger supports Free Running
+  mode only (the timer, comparator and INT0 trigger sources are not
+  modelled); the CLI's `--gdb`, `--rtt` and `--bmp` debug options are RP2040
+  only.
 
 ## Install
 
@@ -109,6 +124,34 @@ cd essiun
 cargo install --path cli --locked
 ```
 
+## Quick start
+
+Build the RTT "hello" example and run it in the emulator. It needs a Rust
+toolchain with the `thumbv6m-none-eabi` target and the `essiun` binary
+(see [Install](#install)):
+
+```sh
+git clone https://github.com/sksat/essiun
+cd essiun/examples/rp2040-rtt-hello
+rustup target add thumbv6m-none-eabi
+cargo build --release
+essiun run target/thumbv6m-none-eabi/release/rp2040-rtt-hello --rtt --timeout 20000000
+```
+
+Expected output:
+
+```
+Hello from essiun!
+```
+
+The same ELF also runs in the [web version](https://sksat.github.io/essiun/):
+choose "Raspberry Pi Pico", load the file, press Run, and the text appears in
+the "RTT Output" pane.
+
+More firmware, used by the test suites, lives under `soc/*/tests/firmware/`.
+For example, `make -C soc/rp2040/tests/firmware` (needs `arm-none-eabi-gcc`)
+builds GPIO blink, UART, PIO and DMA programs for the Pico.
+
 ## CLI usage
 
 ```sh
@@ -121,7 +164,7 @@ essiun run firmware.elf --trace --steps 100
 # Select a target board (default: pico)
 essiun run firmware.elf --board arduino-uno
 
-# Debug with GDB / LLDB, or read RTT / defmt logs
+# Debug with GDB / LLDB, or read RTT / defmt logs (RP2040 boards only)
 essiun run firmware.elf --gdb 1234
 essiun run firmware.elf --rtt
 
@@ -133,9 +176,8 @@ essiun check firmware.elf --timeout 200000000 \
 essiun check firmware.elf --fixture path/to/fixture.toml
 ```
 
-ELF, raw binary (`--load-addr`), and UF2 input formats are supported; the
-Arduino UNO profile also accepts Intel HEX. Run `essiun run --help` for every
-option.
+ELF, raw binary (`--load-addr`), UF2 and Intel HEX input formats are
+supported. Run `essiun run --help` for every option.
 
 ## Web version
 
@@ -183,4 +225,8 @@ Licensed under the
 The repository's test firmware includes BSD-3-Clause excerpts of the
 Raspberry Pi pico-sdk, and the web UI uses CC0 board artwork; see
 [THIRD_PARTY_NOTICES.md](https://github.com/sksat/essiun/blob/main/THIRD_PARTY_NOTICES.md).
-None of that material is part of the published crates.
+None of that material is part of the published crates. The prebuilt binaries
+and the web version bundle third-party Rust crates (and npm packages, for the
+web version); their license texts ship as `THIRD-PARTY-LICENSES.txt` in each
+release archive and at
+<https://sksat.github.io/essiun/THIRD-PARTY-LICENSES.txt>.
