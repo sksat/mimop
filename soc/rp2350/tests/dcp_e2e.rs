@@ -1,5 +1,5 @@
-//! Phase R-4 coproc Step 3 (DCP step A) — double-precision coprocessor end
-//! to end on the full `Rp2350System`.
+//! Phase R-4 coproc Step 3 (DCP steps A and B) — double-precision coprocessor
+//! end to end on the full `Rp2350System`.
 //!
 //! * the SDK encoding table in `cpu::dcp` against `arm-none-eabi-as` on the
 //!   vendored pico-sdk `dcp_instr.inc.S` (skipped without the toolchain);
@@ -10,6 +10,11 @@
 //!   compared with the independent oracle; the firmware also pre-empts
 //!   in-flight dsub / dcmp sequences with a saving-wrapper call after every
 //!   instruction (built at test time, skipped without the toolchain);
+//! * `dcp_ops_b.s` (DCP step B): `__aeabi_dmul` and the conversion /
+//!   single-precision wrappers of `double_aeabi_dcp.S` / `float_aeabi_dcp.S`
+//!   plus inline `dcp_dmul_m` / `dcp_fxprod_m`, with dmul pre-empted after
+//!   each of its DCP instructions and d2iz / fmul / i2d pre-empted mid-way,
+//!   against the oracle (built at test time, skipped without the toolchain);
 //! * per-core DCP instances (always run).
 
 mod dcp_oracle;
@@ -342,4 +347,174 @@ fn run_chunk(elf: &[u8], pairs: &[(u64, u64)], out: &mut Vec<u8>) -> u64 {
     }
     assert!(!core(&mut sys, 0).dcp[0].engaged());
     steps
+}
+
+// ----- step B firmware ----------------------------------------------------
+
+/// `dcp_ops_b` input record: a, b (doubles), fa, fb (floats), ia (int).
+#[derive(Clone, Copy, Debug)]
+struct RecB {
+    a: u64,
+    b: u64,
+    fa: u32,
+    fb: u32,
+    ia: u32,
+}
+
+const IN_B: usize = 32;
+const OUT_B_WORDS: usize = 64;
+const CHUNK_B: usize = 1024;
+
+/// Special-table records (every double special against eight partners,
+/// float / int specials cycled alongside) plus xorshift-driven extras.
+fn records_b() -> Vec<RecB> {
+    let d = dcp_oracle::specials_b();
+    let f = dcp_oracle::specials_f32();
+    let n = dcp_oracle::specials_int();
+    let mut recs = Vec::new();
+    let mut k = 0usize;
+    for (i, &a) in d.iter().enumerate() {
+        for j in 0..8 {
+            let b = d[(i * 7 + j * 13) % d.len()];
+            recs.push(RecB {
+                a,
+                b,
+                fa: f[k % f.len()],
+                fb: f[(k * 5 + 3) % f.len()],
+                ia: n[k % n.len()],
+            });
+            k += 1;
+        }
+    }
+    for (i, (a, b)) in extra_pairs(600).into_iter().enumerate() {
+        recs.push(RecB {
+            a,
+            b,
+            fa: (a >> 32) as u32,
+            fb: if i % 2 == 0 {
+                (b >> 32) as u32
+            } else {
+                b as u32
+            },
+            ia: a as u32 ^ (b >> 17) as u32,
+        });
+    }
+    recs
+}
+
+fn run_chunk_b(elf: &[u8], recs: &[RecB], out: &mut Vec<u32>) -> u64 {
+    assert!(IN_BASE as usize + 16 + IN_B * recs.len() <= OUT_BASE as usize);
+    assert!(OUT_BASE as usize + 4 * OUT_B_WORDS * recs.len() <= 0x2007_0000);
+    let mut sys = Rp2350System::new();
+    sys.load_elf(elf).expect("ELF load");
+    let mut input = Vec::with_capacity(16 + IN_B * recs.len());
+    input.extend_from_slice(&(recs.len() as u32).to_le_bytes());
+    input.resize(16, 0);
+    for r in recs {
+        input.extend_from_slice(&r.a.to_le_bytes());
+        input.extend_from_slice(&r.b.to_le_bytes());
+        input.extend_from_slice(&r.fa.to_le_bytes());
+        input.extend_from_slice(&r.fb.to_le_bytes());
+        input.extend_from_slice(&r.ia.to_le_bytes());
+        input.extend_from_slice(&0u32.to_le_bytes());
+    }
+    sys.bus.sram_mut().load(IN_BASE, &input);
+    let mut steps = 0u64;
+    while core(&mut sys, 0).reg.r[11] != DONE {
+        assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        steps += 1;
+        assert!(steps < 40_000_000, "firmware did not finish");
+    }
+    for i in 0..(4 * OUT_B_WORDS * recs.len()) as u32 {
+        let byte = sys.bus.sram_mut().read8(OUT_BASE + i).unwrap() as u32;
+        if i % 4 == 0 {
+            out.push(byte);
+        } else {
+            *out.last_mut().unwrap() |= byte << (8 * (i % 4));
+        }
+    }
+    assert!(!core(&mut sys, 0).dcp[0].engaged());
+    steps
+}
+
+/// Step B on the full system: `__aeabi_dmul` + inline `dcp_dmul_m`, dmul
+/// pre-empted after each of its seven DCP instructions, the int / uint /
+/// float / double conversion wrappers (truncating, `double2int` towards
+/// -Inf, `_r` rounding), `__aeabi_f{add,sub,rsub,mul}`, `float2int`,
+/// `__aeabi_cfcmple` / `fcmplt`, `fclassify`, inline `dcp_fxprod_m`, and
+/// d2iz / fmul / i2d sequences pre-empted mid-way — all against the oracle.
+#[test]
+fn dcp_step_b_firmware_matches_the_oracle() {
+    use dcp_oracle as o;
+    let Some(elf) =
+        essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "dcp_ops_b")
+    else {
+        eprintln!("skipping: arm-none-eabi toolchain not available");
+        return;
+    };
+    let recs = records_b();
+    let mut out = Vec::with_capacity(OUT_B_WORDS * recs.len());
+    let mut steps = 0;
+    for chunk in recs.chunks(CHUNK_B) {
+        steps += run_chunk_b(&elf, chunk, &mut out);
+    }
+    for (i, r) in recs.iter().enumerate() {
+        let w = |k: usize| out[OUT_B_WORDS * i + k];
+        let dw = |k: usize| (w(k + 1) as u64) << 32 | w(k) as u64;
+        let ctx = format!("record {i}: {r:x?}");
+        let prod = o::mul(r.a, r.b);
+        assert_eq!(dw(0), prod, "__aeabi_dmul {ctx}");
+        assert_eq!(dw(2), prod, "dcp_dmul_m {ctx}");
+        for k in 0..7 {
+            assert_eq!(dw(4 + 2 * k), prod, "dmul pre-empted after {} {ctx}", k + 1);
+        }
+        assert_eq!(dw(18), o::mul(r.b, r.a), "inner dmul {ctx}");
+        assert_eq!(dw(20), o::i2d(r.ia as i32), "__aeabi_i2d {ctx}");
+        assert_eq!(dw(22), o::u2d(r.ia), "__aeabi_ui2d {ctx}");
+        let (t, tu) = o::d2int(r.a, false);
+        assert_eq!(w(24) as i32, t, "__aeabi_d2iz {ctx}");
+        assert_eq!(w(25), tu, "__aeabi_d2uiz {ctx}");
+        assert_eq!(w(26) as i32, o::d2int_floor(r.a), "double2int {ctx}");
+        let (n, nu) = o::d2int(r.a, true);
+        assert_eq!(w(27) as i32, n, "double2int_r {ctx}");
+        assert_eq!(w(28), nu, "double2uint_r {ctx}");
+        assert_eq!(w(29), o::d2f(r.a), "__aeabi_d2f {ctx}");
+        assert_eq!(dw(30), o::f2d(r.fa), "__aeabi_f2d {ctx}");
+        assert_eq!(w(32), o::fadd(r.fa, r.fb, false), "__aeabi_fadd {ctx}");
+        assert_eq!(w(33), o::fadd(r.fa, r.fb, true), "__aeabi_fsub {ctx}");
+        assert_eq!(w(34), o::fadd(r.fb, r.fa, true), "__aeabi_frsub {ctx}");
+        let fprod = o::fmul(r.fa, r.fb);
+        assert_eq!(w(35), fprod, "__aeabi_fmul {ctx}");
+        assert_eq!(w(36), o::i2f(r.ia as i32), "__aeabi_i2f {ctx}");
+        assert_eq!(w(37), o::u2f(r.ia), "__aeabi_ui2f {ctx}");
+        let (ft, ftu) = o::f2int(r.fa, false);
+        assert_eq!(w(38) as i32, ft, "__aeabi_f2iz {ctx}");
+        assert_eq!(w(39), ftu, "__aeabi_f2uiz {ctx}");
+        assert_eq!(w(40) as i32, o::f2int_floor(r.fa), "float2int {ctx}");
+        let ord = o::fcmp(r.fa, r.fb);
+        let zc = |apsr: u32| (apsr & 1 << 30 != 0, apsr & 1 << 29 != 0);
+        let flags = match ord {
+            None => (false, true),
+            Some(x) => (x == Ordering::Equal, x != Ordering::Less),
+        };
+        assert_eq!(zc(w(41)), flags, "__aeabi_cfcmple {ctx}");
+        assert_eq!(
+            w(42),
+            (ord == Some(Ordering::Less)) as u32,
+            "__aeabi_fcmplt {ctx}"
+        );
+        assert_eq!(nzcv(w(43)), o::fclassify(r.fa), "fclassify {ctx}");
+        assert_eq!(w(44) as i32, t, "d2iz pre-empted {ctx}");
+        assert_eq!(w(45), fprod, "fmul pre-empted after RXYH {ctx}");
+        assert_eq!(w(46), fprod, "fmul pre-empted after WXFM {ctx}");
+        assert_eq!(dw(47), o::i2d(r.ia as i32), "i2d pre-empted {ctx}");
+        assert_eq!(
+            dw(49),
+            o::mul(o::f2d(r.fa), o::f2d(r.fb)),
+            "dcp_fxprod_m {ctx}"
+        );
+        assert_eq!(w(51), o::fadd(r.fb, r.fa, false), "inner fadd {ctx}");
+        assert_eq!(nzcv(w(52)) & 0b1000, 0, "engaged after the run {ctx}");
+    }
+    eprintln!("{} records, {steps} steps", recs.len());
 }

@@ -40,7 +40,7 @@
 //! [`CpuError::RcpFault`] (NMI on both cores under `FaultPolicy::Deliver`,
 //! see `cpu::rcp`; halt otherwise). A listed instruction the
 //! emulator does not model yet ([`CoprocFault::Unimplemented`], e.g. DCP
-//! dmul) surfaces [`CpuError::Unimplemented`] (halt). CP7 when no RCP is
+//! ddiv) surfaces [`CpuError::Unimplemented`] (halt). CP7 when no RCP is
 //! attached (bare CPU harness) is still served by the silent stub (writes
 //! ignored, reads return 0 into general registers, `MRC APSR_nzcv` leaves
 //! APSR unchanged), i.e. the pre-Step-0 behaviour, behind the CPACR gate.

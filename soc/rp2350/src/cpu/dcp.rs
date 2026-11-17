@@ -1,15 +1,17 @@
 //! RP2350 double-precision coprocessor (DCP, CP4 / CP5) — Phase R-4 coproc
-//! Step 3 (DCP step A: dadd / dsub / dcmp / dclassify + state save/restore).
+//! Step 3 (DCP step A: dadd / dsub / dcmp / dclassify + state save/restore;
+//! DCP step B: dmul, int / float / double conversions and single-precision
+//! fadd / fsub / fmul / fcmp / fclassify).
 //!
 //! Sources: RP2350 datasheet §3.6.2 (outline only: register widths, the
 //! instruction list, the 'engaged' flag and the save/restore protocol) and
 //! the pico-sdk (2.x) `hardware_dcp/dcp_instr.inc.S` (mnemonic → encoding),
 //! `dcp_canned.inc.S` (canned sequences) and `pico_double/double_aeabi_dcp.S`
-//! / `double_fma_dcp.S` / `runtime_init.c`, which show how the SDK consumes
-//! the results. No public document or open-source model of the DCP
-//! internals exists (the `rp2350-emu` crate models an unrelated, SDK
-//! incompatible encoding), so everything below the SDK-observable surface
-//! is **Inferred** and **HIL-unverified**.
+//! / `double_fma_dcp.S` / `pico_float/float_aeabi_dcp.S` / `runtime_init.c`,
+//! which show how the SDK consumes the results. No public document or
+//! open-source model of the DCP internals exists (the `rp2350-emu` crate
+//! models an unrelated, SDK incompatible encoding), so everything below the
+//! SDK-observable surface is **Inferred** and **HIL-unverified**.
 //!
 //! # Fidelity model
 //!
@@ -19,7 +21,9 @@
 //!
 //! * `WXUP` / `WYUP` unpack a binary64 into `m = 01.f << 10` (Q62), the raw
 //!   biased exponent and the sign / zero / inf / NaN flags. Subnormal inputs
-//!   are classified zero ([`FTZ_POLICY`]).
+//!   are classified zero ([`FTZ_POLICY`]). `WXYU` unpacks two binary32 the
+//!   same way (`01.f << 39`) with the exponent re-biased to the binary64
+//!   bias ([`F32_REBIAS`]), so every later step works on one exponent scale.
 //! * `ADD0` compares |X| with |Y| (zero-flagged operands compare as the
 //!   smallest magnitude) and records the alignment shift `min(|xe-ye|, 63)`
 //!   and the magnitude comparison in the status register.
@@ -27,33 +31,56 @@
 //!   operand is shifted right with a sticky bit jammed into bit 0) into
 //!   `xm`, and move the larger exponent into `xe`. The *effective*
 //!   operation is decided by the flag signs and ADD vs SUB.
-//! * `NRDD` normalises `xm` to bit 62 and rounds to 53 bits,
-//!   round-to-nearest-even on the ten guard bits.
-//! * `RDDA` / `RDDS` pack `X`, deriving the result sign and every special
-//!   case (NaN, Inf, ±0, exact cancellation, overflow, FTZ underflow) from
-//!   the flags and the ADD0 comparison that are still in the registers —
-//!   which is why the terminal read exists in an ADD and a SUB flavour.
+//! * `NRDD` / `NRDF` normalise `xm` to bit 62 and round to 53 / 24 bits,
+//!   round-to-nearest-even on the guard bits below. `NTDC` / `NRDC`
+//!   normalise and truncate / round (nearest-even) at the 53-bit position,
+//!   which after a conversion `ADD1` against [`CONV_BIAS`] is the integer
+//!   position.
+//! * dmul: `RXMS s=0` / `RYMS s=0` return the raw Q62 mantissas; the CPU
+//!   forms the 128-bit product; `WXMS` keeps only "low 64 bits non-zero" in
+//!   `xm` bit 0 (sticky), `WXMO` writes the high 64 bits (Q60) ORed with that
+//!   sticky bit, adds the exponents ([`MUL_EXP_BIAS`]) and XORs the sign into
+//!   `xf` (the class flags of both operands stay in `xf` / `yf`). `WXFM` is
+//!   the same without the OR (fmul: `RXYH` returns the Q30 high words, the
+//!   CPU's 32×32 product is Q60).
+//! * Conversions: `WXIC` / `WXUC` write `X = 2^52 + 2^32 + int` and
+//!   `Y = 2^52 + 2^32` (datasheet), so `ADD0; SUB1` leaves exactly `int`;
+//!   `WXDC` / `WXFC` write the unpacked operand into X and `Y = ±(2^52 +
+//!   2^32)` with X's sign, so `ADD0; ADD1` places |X| + 2^52 + 2^32 with the
+//!   integer part at the 53-bit rounding position and `RDIC` / `RDUC` read
+//!   the integer back with saturation ([`CONVERSION_NAN_POLICY`]).
+//! * The packing reads (`RDDA` / `RDDS` / `RDDM` / `RDDG`, `RDFA` / `RDFS` /
+//!   `RDFM` / `RDFG`) pack `X`, deriving the result sign and every special
+//!   case (NaN, Inf, ±0, exact cancellation, Inf × 0, overflow, FTZ
+//!   underflow) from the flags and the ADD0 comparison that are still in the
+//!   registers — which is why each terminal read exists per operation.
 //!
 //! There is **no emulator-only shadow state**: the final IEEE result is a
 //! pure function of the architected words, so the SDK save/restore
 //! protocol (`PXMD`/`PYMD`/`REFD` → `WXMD`/`WYMD`/`WEFD`) between any two
-//! instructions of a canned sequence cannot change a result.
+//! instructions of a canned sequence cannot change a result (the dmul
+//! sticky bit lives in `xm` bit 0 between `WXMS` and `WXMO`).
 //!
-//! Guaranteed: pico-sdk canned sequences `dcp_dadd_m`, `dcp_dsub_m`,
-//! `dcp_dcmp_m`, `dcp_dclassify_m` return IEEE binary64 results (RNE,
-//! denormals flushed to zero on input and output, default NaN), the SDK
-//! observable bit layouts (`PEFD` flags, processed status, `RXVD`), the
-//! engaged-flag protocol and CP4 / CP5 independence. Not guaranteed:
-//! intermediate register bit patterns, `VERSION`, non-canned instruction
+//! Guaranteed: the pico-sdk canned sequences `dcp_dadd_m`, `dcp_dsub_m`,
+//! `dcp_dmul_m`, `dcp_dcmp_m`, `dcp_dclassify_m`, `dcp_fadd_m`,
+//! `dcp_fsub_m`, `dcp_fmul_m`, `dcp_fxprod_m`, `dcp_fcmp_m`,
+//! `dcp_fclassify_m`, `dcp_float2double_m`, `dcp_double2float_m`,
+//! `dcp_{int,uint}2{double,float}_m`, `dcp_{double,float}2{int,uint}_m` and
+//! their `_r_m` (rounding) forms return IEEE results (RNE, denormals flushed
+//! to zero on input and output, default NaN; integer results truncate /
+//! round-to-nearest-even and saturate), the SDK observable bit layouts
+//! (`PEFD` flags, processed status, `RXVD`), the engaged-flag protocol and
+//! CP4 / CP5 independence. Not guaranteed: intermediate register bit
+//! patterns (in particular the `RXMS` / `RYMS` / `RXYH` read layouts beyond
+//! what the SDK multiply needs), `VERSION`, non-canned instruction
 //! sequences, NaN payloads, timing.
 //!
 //! Out of scope (listed instructions answer [`DcpFault::Unimplemented`],
-//! which halts the core with `CpuError::Unimplemented`): dmul, ddiv, dsqrt
-//! (and the `_fast` variants), conversions, single-precision operations and
-//! everything they use (`WXYU`, `WXMS`, `WXMO`, `WXDD`, `WXDQ`, `WXUC`,
-//! `WXIC`, `WXDC`, `WXFC`, `WXFM`, `WXFD`, `WXFQ`, `SQR0`, `NORM`, `NRDF`,
-//! `NTDC`, `NRDC`, `RDF*`, `RDIC`, `RDUC`, `RXMS`, `RYMS`, `RXYH`, `RYMR`,
-//! `RXMQ`, `RDDM`, `RDDD`, `RDDQ`, `RDDG` and their `P` forms).
+//! which halts the core with `CpuError::Unimplemented`): ddiv, dsqrt, fdiv,
+//! fsqrt (and the `_fast` variants) and FMA — their initial approximation
+//! tables need HIL data — and everything only they use (`WXDD`, `WXDQ`,
+//! `WXFD`, `WXFQ`, `SQR0`, `NORM`, `RDFD`, `RDFQ`, `RYMR`, `RXMQ`, `RDDD`,
+//! `RDDQ`, `RXMS` / `RYMS` with `s != 0`, and their `P` forms).
 //! Encodings the SDK does not list (any `MCR`, `CDP2`, `MCRR2`, other
 //! opc1/CRn/CRm/opc2 values) are UNDEFINED ([`DcpFault::Undefined`] →
 //! UNDEFINSTR, not modelled → halt); silicon decode of unlisted encodings is
@@ -123,6 +150,45 @@ pub const DEFAULT_NAN: u64 = 0x7FF8_0000_0000_0000;
 /// add/sub a subnormal result is always exact, so before/after does not
 /// matter). HIL-unverified.
 pub const FTZ_POLICY: &str = "flush-to-signed-zero on input and output";
+
+/// NaN produced by the single-precision packing reads (`RDFA` / `RDFS` /
+/// `RDFM` / `RDFG`): the binary32 default NaN, by analogy with
+/// [`DEFAULT_NAN`] (Inferred / HIL-unverified).
+pub const DEFAULT_NAN_F32: u32 = 0x7FC0_0000;
+
+/// `WXYU` / `WXFC` re-bias a binary32 exponent field to the binary64 bias
+/// (`1023 - 127`). Inferred: the datasheet's `WXFC` aligns a binary32
+/// operand against `Y = 2^52 + 2^32` with the shared ADD0 / ADD1 datapath
+/// and `dcp_fxprod_m` packs a binary32 × binary32 product with the
+/// double-precision `WXMO` / `RDDM`, both of which need a common exponent
+/// scale.
+pub const F32_REBIAS: u16 = 1023 - 127;
+
+/// Exponent arithmetic of `WXMO` / `WXFM`: `xe := xe + ye - MUL_EXP_BIAS`.
+/// The product of two Q62 mantissas has its high 64 bits in Q60, i.e. the
+/// written mantissa reads as a quarter of the product when taken as Q62,
+/// hence `1023 - 2` (Inferred; only the packed result is observable).
+pub const MUL_EXP_BIAS: i32 = 1023 - 2;
+
+/// `Y` operand of the conversion writes (datasheet table 114: "Y=2^52+2^32")
+/// as binary64 bits. `WXIC` / `WXUC` write `X = CONV_BIAS + int` so that
+/// `SUB1` leaves the integer; `WXDC` / `WXFC` give `Y` the sign of `X`
+/// (Inferred: the SDK's `__aeabi_d2iz` truncates towards zero and
+/// `double2int` (towards -Inf) subtracts one afterwards for negative
+/// non-integers, so the hardware conversion must truncate the magnitude).
+pub const CONV_BIAS: u64 = 0x433 << 52 | 1 << 32;
+/// Biased exponent of [`CONV_BIAS`] (2^52): after a conversion ADD1 whose
+/// result still fits below 2^53, `xe` holds this value and bit 10 of `xm`
+/// is the integer's unit bit.
+pub const CONV_EXP: u16 = 0x433;
+
+/// Integer conversion policy of `RDIC` / `RDUC` (Inferred, HIL-unverified):
+/// out-of-range values and ±Inf saturate (signed: `i32::MIN` / `i32::MAX`;
+/// unsigned: 0 for any negative value, `u32::MAX` above), NaN reads 0. The
+/// SDK's `double2fix_z` routes ±Inf around the DCP "since the mantissa bits
+/// may have been non zero which is a NaN", which implies a DCP NaN result
+/// that differs from saturation; 0 also matches Arm `VCVT` and Rust `as`.
+pub const CONVERSION_NAN_POLICY: &str = "NaN -> 0, out of range -> saturate";
 
 /// Per-instance DCP register state. Six 32-bit words of architected state:
 /// `xm`, `ym` (64 bits each), and `REFD` (exponents, flags, status).
@@ -278,18 +344,40 @@ impl DcpOp {
                 | Wefd
                 | Wxup
                 | Wyup
+                | Wxyu
+                | Wxms
+                | Wxmo
+                | Wxuc
+                | Wxic
+                | Wxdc
+                | Wxfc
+                | Wxfm
                 | Init
                 | Add0
                 | Add1
                 | Sub1
+                | Nrdf
                 | Nrdd
+                | Ntdc
+                | Nrdc
                 | Rxvd
                 | Rcmp
+                | Rdfa
+                | Rdfs
+                | Rdfm
+                | Rdfg
+                | Rdic
+                | Rduc
                 | Rxmd
                 | Rymd
                 | Refd
+                | Rxms(0)
+                | Ryms(0)
+                | Rxyh
                 | Rdda
                 | Rdds
+                | Rddm
+                | Rddg
         )
     }
 
@@ -650,6 +738,42 @@ pub fn execute(dcp: &mut DcpState, request: &CoprocRequest) -> Result<CoprocResp
             (dcp.ym, dcp.ye, dcp.yf) = unpack(join(lo, hi));
             CoprocResponse::Done
         }
+        DcpOp::Wxyu => {
+            (dcp.xm, dcp.xe, dcp.xf) = unpack_f32(lo);
+            (dcp.ym, dcp.ye, dcp.yf) = unpack_f32(hi);
+            CoprocResponse::Done
+        }
+        DcpOp::Wxms => {
+            dcp.xm = (lo | hi != 0) as u64;
+            CoprocResponse::Done
+        }
+        DcpOp::Wxmo => {
+            let sticky = dcp.xm & 1;
+            write_product(dcp, join(lo, hi) | sticky);
+            CoprocResponse::Done
+        }
+        DcpOp::Wxfm => {
+            write_product(dcp, join(lo, hi));
+            CoprocResponse::Done
+        }
+        DcpOp::Wxuc => {
+            write_int_conversion(dcp, lo as u64);
+            CoprocResponse::Done
+        }
+        DcpOp::Wxic => {
+            write_int_conversion(dcp, lo as i32 as i64 as u64);
+            CoprocResponse::Done
+        }
+        DcpOp::Wxdc => {
+            (dcp.xm, dcp.xe, dcp.xf) = unpack(join(lo, hi));
+            write_conversion_y(dcp);
+            CoprocResponse::Done
+        }
+        DcpOp::Wxfc => {
+            (dcp.xm, dcp.xe, dcp.xf) = unpack_f32(lo);
+            write_conversion_y(dcp);
+            CoprocResponse::Done
+        }
         DcpOp::Init => {
             *dcp = DcpState::default();
             CoprocResponse::Done
@@ -667,7 +791,19 @@ pub fn execute(dcp: &mut DcpState, request: &CoprocRequest) -> Result<CoprocResp
             CoprocResponse::Done
         }
         DcpOp::Nrdd => {
-            nrdd(dcp);
+            normalise_round(dcp, F64.guard, Rounding::NearestEven);
+            CoprocResponse::Done
+        }
+        DcpOp::Nrdf => {
+            normalise_round(dcp, F32.guard, Rounding::NearestEven);
+            CoprocResponse::Done
+        }
+        DcpOp::Ntdc => {
+            normalise_round(dcp, F64.guard, Rounding::Truncate);
+            CoprocResponse::Done
+        }
+        DcpOp::Nrdc => {
+            normalise_round(dcp, F64.guard, Rounding::NearestEven);
             CoprocResponse::Done
         }
         DcpOp::Rxvd => {
@@ -680,8 +816,22 @@ pub fn execute(dcp: &mut DcpState, request: &CoprocRequest) -> Result<CoprocResp
             let (lo, hi) = dcp.refd();
             CoprocResponse::Pair { lo, hi }
         }
-        DcpOp::Rdda => split(pack_add(dcp, false)),
-        DcpOp::Rdds => split(pack_add(dcp, true)),
+        DcpOp::Rxms(0) => split(dcp.xm),
+        DcpOp::Ryms(0) => split(dcp.ym),
+        DcpOp::Rxyh => CoprocResponse::Pair {
+            lo: (dcp.xm >> 32) as u32,
+            hi: (dcp.ym >> 32) as u32,
+        },
+        DcpOp::Rdda => split(pack_add(dcp, false, &F64)),
+        DcpOp::Rdds => split(pack_add(dcp, true, &F64)),
+        DcpOp::Rddm => split(pack_mul(dcp, &F64)),
+        DcpOp::Rddg => split(pack_general(dcp, &F64)),
+        DcpOp::Rdfa => CoprocResponse::Word(pack_add(dcp, false, &F32) as u32),
+        DcpOp::Rdfs => CoprocResponse::Word(pack_add(dcp, true, &F32) as u32),
+        DcpOp::Rdfm => CoprocResponse::Word(pack_mul(dcp, &F32) as u32),
+        DcpOp::Rdfg => CoprocResponse::Word(pack_general(dcp, &F32) as u32),
+        DcpOp::Rdic => CoprocResponse::Word(read_int(dcp) as u32),
+        DcpOp::Rduc => CoprocResponse::Word(read_uint(dcp)),
         op => unreachable!("{op:?} is not implemented"),
     };
     match insn.op.engaged_effect() {
@@ -714,24 +864,121 @@ fn exp_reg(e: i32) -> u16 {
 }
 
 const FRAC_MASK: u64 = (1 << 52) - 1;
+const F32_FRAC_MASK: u32 = (1 << 23) - 1;
 /// Mantissa bit of the implicit one after an unpack (Q62).
 const M_ONE: u64 = 1 << 62;
-/// Guard bits below the 53-bit significand in `xm` (bits 9..0).
-const GUARD_BITS: u32 = 10;
+
+/// A packed result format: binary64 or binary32. The internal exponent is
+/// always on the binary64 scale ([`F32_REBIAS`]).
+#[derive(Debug)]
+struct Format {
+    /// Guard bits below the significand in a normalised `xm` (bit 62 = the
+    /// implicit one): 10 for binary64, 39 for binary32.
+    guard: u32,
+    /// Fraction field width.
+    frac_bits: u32,
+    /// All-ones exponent field (Inf / NaN).
+    exp_max: i32,
+    /// Sign bit of the packed format.
+    sign: u64,
+    /// Internal (binary64-biased) exponent minus the packed exponent field.
+    rebias: i32,
+    /// Default NaN.
+    nan: u64,
+}
+
+const F64: Format = Format {
+    guard: 10,
+    frac_bits: 52,
+    exp_max: 0x7FF,
+    sign: 1 << 63,
+    rebias: 0,
+    nan: DEFAULT_NAN,
+};
+
+const F32: Format = Format {
+    guard: 39,
+    frac_bits: 23,
+    exp_max: 0xFF,
+    sign: 1 << 31,
+    rebias: F32_REBIAS as i32,
+    nan: DEFAULT_NAN_F32 as u64,
+};
+
+impl Format {
+    fn signed(&self, neg: bool, mag: u64) -> u64 {
+        if neg { self.sign | mag } else { mag }
+    }
+
+    fn inf(&self) -> u64 {
+        (self.exp_max as u64) << self.frac_bits
+    }
+
+    /// Pack a finite non-zero `X` after normalisation and rounding:
+    /// overflow → Inf, rounded biased exponent < 1 → signed zero (FTZ).
+    fn finite(&self, neg: bool, xe: u16, xm: u64) -> u64 {
+        let e = exp_value(xe) - self.rebias;
+        if e >= self.exp_max {
+            self.signed(neg, self.inf())
+        } else if e <= 0 {
+            self.signed(neg, 0)
+        } else {
+            let frac = (xm >> self.guard) & ((1 << self.frac_bits) - 1);
+            self.signed(neg, (e as u64) << self.frac_bits | frac)
+        }
+    }
+}
 
 /// 'Write unpacked': mantissa `01.f` followed by zeros, raw exponent field,
 /// flags. A zero exponent (zero or subnormal) is classified zero (FTZ).
 fn unpack(bits: u64) -> (u64, u16, u8) {
     let exp = (bits >> 52) as u16 & 0x7FF;
     let frac = bits & FRAC_MASK;
-    let mut flags = if bits >> 63 != 0 { FLAG_SIGN } else { 0 };
-    flags |= match (exp, frac) {
-        (0, _) => FLAG_ZERO,
-        (0x7FF, 0) => FLAG_INF,
-        (0x7FF, _) => FLAG_NAN,
+    let flags = class_flags(bits >> 63 != 0, exp == 0, exp == 0x7FF, frac != 0);
+    (M_ONE | frac << F64.guard, exp, flags)
+}
+
+/// Single-precision unpack (`WXYU` / `WXFC`): as [`unpack`], with the
+/// exponent field re-biased by [`F32_REBIAS`].
+fn unpack_f32(bits: u32) -> (u64, u16, u8) {
+    let exp = (bits >> 23) as u16 & 0xFF;
+    let frac = bits & F32_FRAC_MASK;
+    let flags = class_flags(bits >> 31 != 0, exp == 0, exp == 0xFF, frac != 0);
+    (M_ONE | (frac as u64) << F32.guard, exp + F32_REBIAS, flags)
+}
+
+fn class_flags(neg: bool, exp_zero: bool, exp_max: bool, frac: bool) -> u8 {
+    let sign = if neg { FLAG_SIGN } else { 0 };
+    sign | match (exp_zero, exp_max, frac) {
+        (true, _, _) => FLAG_ZERO,
+        (_, true, false) => FLAG_INF,
+        (_, true, true) => FLAG_NAN,
         _ => 0,
-    };
-    (M_ONE | frac << GUARD_BITS, exp, flags)
+    }
+}
+
+/// `WXMO` / `WXFM`: `xm := product` (Q60), exponents added, signs XORed into
+/// `xf`. The class flags of both operands stay where `WXUP` / `WYUP` /
+/// `WXYU` left them for the packing read.
+fn write_product(d: &mut DcpState, product: u64) {
+    d.xm = product;
+    d.xe = exp_reg(exp_value(d.xe) + exp_value(d.ye) - MUL_EXP_BIAS);
+    d.xf ^= d.yf & FLAG_SIGN;
+}
+
+/// `WXUC` / `WXIC`: `X = 2^52 + 2^32 + int`, `Y = 2^52 + 2^32` (exact:
+/// |int| < 2^32 keeps X inside [2^52, 2^53)). `int` is the zero- or
+/// sign-extended operand.
+fn write_int_conversion(d: &mut DcpState, int: u64) {
+    (d.xm, d.xe, d.xf) = unpack(CONV_BIAS.wrapping_add(int));
+    (d.ym, d.ye, d.yf) = unpack(CONV_BIAS);
+}
+
+/// `WXDC` / `WXFC`: `Y = ±(2^52 + 2^32)` with the sign of the X operand
+/// just written.
+fn write_conversion_y(d: &mut DcpState) {
+    (d.ym, d.ye, d.yf) = unpack(CONV_BIAS);
+    d.yf |= d.xf & FLAG_SIGN;
 }
 
 /// Magnitude key for the ADD0 comparison: zero-flagged operands are the
@@ -793,10 +1040,16 @@ fn add1(d: &mut DcpState, sub: bool) {
     d.xe = large.1;
 }
 
-/// NRDD: normalise `xm` so the leading one is bit 62 (adjusting `xe`), then
-/// round to 53 significant bits, nearest-even on the guard bits. A zero
-/// mantissa is left alone.
-fn nrdd(d: &mut DcpState) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rounding {
+    NearestEven,
+    Truncate,
+}
+
+/// NRDD / NRDF / NTDC / NRDC: normalise `xm` so the leading one is bit 62
+/// (adjusting `xe`), then clear the `guard` low bits — rounding to nearest
+/// even on them, or truncating. A zero mantissa is left alone.
+fn normalise_round(d: &mut DcpState, guard: u32, rounding: Rounding) {
     if d.xm == 0 {
         return;
     }
@@ -810,11 +1063,15 @@ fn nrdd(d: &mut DcpState) {
         m <<= up;
         e -= up as i32;
     }
-    let half = 1u64 << (GUARD_BITS - 1);
-    let rem = m & ((1 << GUARD_BITS) - 1);
-    m &= !((1 << GUARD_BITS) - 1);
-    if rem > half || (rem == half && m & (1 << GUARD_BITS) != 0) {
-        m += 1 << GUARD_BITS;
+    let half = 1u64 << (guard - 1);
+    let rem = m & ((1 << guard) - 1);
+    m &= !((1 << guard) - 1);
+    let round_up = match rounding {
+        Rounding::NearestEven => rem > half || (rem == half && m & (1 << guard) != 0),
+        Rounding::Truncate => false,
+    };
+    if round_up {
+        m += 1 << guard;
         if m >> 63 != 0 {
             m >>= 1;
             e += 1;
@@ -866,28 +1123,25 @@ fn processed_status(d: &DcpState, engaged: bool) -> u32 {
     }
 }
 
-/// RDDA / RDDS: pack X after ADD0, ADD1/SUB1 and NRDD, with the special-
-/// value processing for addition / subtraction.
-fn pack_add(d: &DcpState, sub: bool) -> u64 {
-    const SIGN: u64 = 1 << 63;
-    const INF: u64 = 0x7FF << 52;
+/// RDDA / RDDS / RDFA / RDFS: pack X after ADD0, ADD1/SUB1 and NRDD/NRDF,
+/// with the special-value processing for addition / subtraction.
+fn pack_add(d: &DcpState, sub: bool, fmt: &Format) -> u64 {
     let x_neg = d.xf & FLAG_SIGN != 0;
     // Sign of the second operand as it enters the sum.
     let y_neg = (d.yf & FLAG_SIGN != 0) != sub;
-    let signed = |neg: bool, mag: u64| if neg { SIGN | mag } else { mag };
 
     if (d.xf | d.yf) & FLAG_NAN != 0 {
-        return DEFAULT_NAN;
+        return fmt.nan;
     }
     match (d.xf & FLAG_INF != 0, d.yf & FLAG_INF != 0) {
-        (true, true) if x_neg != y_neg => return DEFAULT_NAN,
-        (true, _) => return signed(x_neg, INF),
-        (false, true) => return signed(y_neg, INF),
+        (true, true) if x_neg != y_neg => return fmt.nan,
+        (true, _) => return fmt.signed(x_neg, fmt.inf()),
+        (false, true) => return fmt.signed(y_neg, fmt.inf()),
         _ => {}
     }
     if d.xf & d.yf & FLAG_ZERO != 0 {
         // ±0 ± ±0: -0 only when both summands are -0 (RNE).
-        return signed(x_neg && y_neg, 0);
+        return fmt.signed(x_neg && y_neg, 0);
     }
     if d.xm == 0 {
         // Exact cancellation: +0 under round-to-nearest.
@@ -901,14 +1155,92 @@ fn pack_add(d: &DcpState, sub: bool) -> u64 {
         // Equal magnitudes that did not cancel: an effective addition.
         x_neg
     };
-    let e = exp_value(d.xe);
-    if e >= 0x7FF {
-        signed(neg, INF)
-    } else if e <= 0 {
-        // Flush-to-zero on output ([`FTZ_POLICY`]).
-        signed(neg, 0)
+    fmt.finite(neg, d.xe, d.xm)
+}
+
+/// RDDM / RDFM: pack X after WXMO / WXFM and NRDD / NRDF. The sign is
+/// already the XOR in `xf`; the operand classes are `xf` / `yf`.
+fn pack_mul(d: &DcpState, fmt: &Format) -> u64 {
+    let neg = d.xf & FLAG_SIGN != 0;
+    let any = d.xf | d.yf;
+    if any & FLAG_NAN != 0 || (any & FLAG_INF != 0 && any & FLAG_ZERO != 0) {
+        fmt.nan
+    } else if any & FLAG_INF != 0 {
+        fmt.signed(neg, fmt.inf())
+    } else if any & FLAG_ZERO != 0 || d.xm == 0 {
+        fmt.signed(neg, 0)
     } else {
-        signed(neg, (e as u64) << 52 | (d.xm >> GUARD_BITS) & FRAC_MASK)
+        fmt.finite(neg, d.xe, d.xm)
+    }
+}
+
+/// RDDG / RDFG: pack X (format conversions) — specials from `xf` only.
+fn pack_general(d: &DcpState, fmt: &Format) -> u64 {
+    let neg = d.xf & FLAG_SIGN != 0;
+    if d.xf & FLAG_NAN != 0 {
+        fmt.nan
+    } else if d.xf & FLAG_INF != 0 {
+        fmt.signed(neg, fmt.inf())
+    } else if d.xf & FLAG_ZERO != 0 || d.xm == 0 {
+        fmt.signed(neg, 0)
+    } else {
+        fmt.finite(neg, d.xe, d.xm)
+    }
+}
+
+/// The integer a conversion sequence left in X after NTDC / NRDC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConvResult {
+    Nan,
+    /// |value| ≥ 2^52 - 2^32 or ±Inf: saturates either way.
+    Overflow {
+        neg: bool,
+    },
+    Int {
+        neg: bool,
+        mag: u64,
+    },
+}
+
+/// Decode X after `WX{D,F}C; ADD0; ADD1; NTDC/NRDC`: in range, `xe` is
+/// [`CONV_EXP`] and `xm >> 10` is `2^52 + 2^32 + |int|`.
+fn conversion_result(d: &DcpState) -> ConvResult {
+    let neg = d.xf & FLAG_SIGN != 0;
+    if d.xf & FLAG_NAN != 0 {
+        return ConvResult::Nan;
+    }
+    if d.xf & FLAG_INF != 0 || d.xe != CONV_EXP || d.xm >> 62 != 1 {
+        return ConvResult::Overflow { neg };
+    }
+    // Inside a canned sequence xm >> 10 >= CONV_BIAS's significand; any
+    // other state saturates the subtraction instead of wrapping.
+    let base = 1 << 52 | (CONV_BIAS & FRAC_MASK);
+    ConvResult::Int {
+        neg,
+        mag: (d.xm >> F64.guard).saturating_sub(base),
+    }
+}
+
+/// RDIC: signed 32-bit result ([`CONVERSION_NAN_POLICY`]).
+fn read_int(d: &DcpState) -> i32 {
+    match conversion_result(d) {
+        ConvResult::Nan => 0,
+        ConvResult::Overflow { neg: true } => i32::MIN,
+        ConvResult::Overflow { neg: false } => i32::MAX,
+        ConvResult::Int { neg: true, mag } => (mag.min(1 << 31) as i64).wrapping_neg() as i32,
+        ConvResult::Int { neg: false, mag } => mag.min(i32::MAX as u64) as i32,
+    }
+}
+
+/// RDUC: unsigned 32-bit result ([`CONVERSION_NAN_POLICY`]). Negative
+/// values (even those truncating to 0) read 0.
+fn read_uint(d: &DcpState) -> u32 {
+    match conversion_result(d) {
+        ConvResult::Nan
+        | ConvResult::Overflow { neg: true }
+        | ConvResult::Int { neg: true, .. } => 0,
+        ConvResult::Overflow { neg: false } => u32::MAX,
+        ConvResult::Int { neg: false, mag } => mag.min(u32::MAX as u64) as u32,
     }
 }
 
@@ -1123,6 +1455,39 @@ mod tests {
             (DcpInsn::r(Add1), true, true),
             (DcpInsn::r(Sub1), true, true),
             (DcpInsn::r(Nrdd), true, true),
+            (DcpInsn::r(Wxyu), true, true),
+            (DcpInsn::r(Wxms), true, true),
+            (DcpInsn::r(Wxmo), true, true),
+            (DcpInsn::r(Wxfm), true, true),
+            (DcpInsn::r(Wxuc), true, true),
+            (DcpInsn::r(Wxic), true, true),
+            (DcpInsn::r(Wxdc), true, true),
+            (DcpInsn::r(Wxfc), true, true),
+            (DcpInsn::r(Nrdf), true, true),
+            (DcpInsn::r(Ntdc), true, true),
+            (DcpInsn::r(Nrdc), true, true),
+            (DcpInsn::r(Rxms(0)), true, true),
+            (DcpInsn::p(Rxms(0)), false, true),
+            (DcpInsn::r(Ryms(0)), true, true),
+            (DcpInsn::p(Ryms(0)), false, true),
+            (DcpInsn::r(Rxyh), true, true),
+            (DcpInsn::p(Rxyh), false, true),
+            (DcpInsn::r(Rddm), false, false),
+            (DcpInsn::p(Rddm), false, true),
+            (DcpInsn::r(Rddg), false, false),
+            (DcpInsn::p(Rddg), false, true),
+            (DcpInsn::r(Rdfa), false, false),
+            (DcpInsn::p(Rdfa), false, true),
+            (DcpInsn::r(Rdfs), false, false),
+            (DcpInsn::p(Rdfs), false, true),
+            (DcpInsn::r(Rdfm), false, false),
+            (DcpInsn::p(Rdfm), false, true),
+            (DcpInsn::r(Rdfg), false, false),
+            (DcpInsn::p(Rdfg), false, true),
+            (DcpInsn::r(Rdic), false, false),
+            (DcpInsn::p(Rdic), false, true),
+            (DcpInsn::r(Rduc), false, false),
+            (DcpInsn::p(Rduc), false, true),
             (DcpInsn::r(Init), false, false),
             (DcpInsn::r(Rdda), false, false),
             (DcpInsn::p(Rdda), false, true),
@@ -1161,7 +1526,7 @@ mod tests {
                 assert_eq!(d.engaged(), expect);
             }
         }
-        // Mid-sequence reads (out of scope today) are classified as setters.
+        // Mid-sequence reads outside the step-B scope are classified as setters.
         assert_eq!(Rxms(0).engaged_effect(), EngagedEffect::Set);
         assert_eq!(Rymr.engaged_effect(), EngagedEffect::Set);
         assert_eq!(Rddm.engaged_effect(), EngagedEffect::ClearUnlessPeek);
@@ -1509,5 +1874,512 @@ mod tests {
         };
         assert_eq!(execute(&mut d, &mcr), Err(DcpFault::Undefined));
         assert_eq!(d, DcpState::default());
+    }
+
+    // ----- step B: dmul ---------------------------------------------------
+
+    /// The SDK `dcp_dmul_m` sequence on the model, the CPU part (RXMS /
+    /// RYMS → 128-bit product split over WXMS / WXMO) done in Rust exactly
+    /// as the macro's umull / umlal chain does.
+    fn dmul(x: f64, y: f64) -> u64 {
+        let mut d = DcpState::default();
+        write_x(&mut d, x);
+        write_y(&mut d, y);
+        let a = pair(run(&mut d, DcpInsn::r(Rxms(0)), 0, 0));
+        let c = pair(run(&mut d, DcpInsn::r(Ryms(0)), 0, 0));
+        let p = a as u128 * c as u128;
+        run(&mut d, DcpInsn::r(Wxms), p as u32, (p >> 32) as u32);
+        run(&mut d, DcpInsn::r(Wxmo), (p >> 64) as u32, (p >> 96) as u32);
+        run(&mut d, DcpInsn::r(Nrdd), 0, 0);
+        let r = pair(run(&mut d, DcpInsn::r(Rddm), 0, 0));
+        assert!(!d.engaged());
+        r
+    }
+
+    #[test]
+    fn rxms_ryms_s0_return_the_q62_mantissas() {
+        let mut d = DcpState::default();
+        write_x(&mut d, 1.5);
+        write_y(&mut d, -1.25);
+        assert_eq!(pair(run(&mut d, DcpInsn::r(Rxms(0)), 0, 0)), 3 << 61);
+        assert_eq!(pair(run(&mut d, DcpInsn::p(Ryms(0)), 0, 0)), 5 << 60);
+        assert!(d.engaged(), "mid-sequence reads keep the sequence engaged");
+    }
+
+    #[test]
+    fn wxms_keeps_only_a_sticky_bit_and_wxmo_ors_it_in() {
+        let mut d = DcpState {
+            xm: u64::MAX,
+            ..Default::default()
+        };
+        run(&mut d, DcpInsn::r(Wxms), 0, 0);
+        assert_eq!(d.xm, 0);
+        run(&mut d, DcpInsn::r(Wxms), 0, 0x8000_0000);
+        assert_eq!(d.xm, 1);
+        run(&mut d, DcpInsn::r(Wxms), 1, 0);
+        assert_eq!(d.xm, 1);
+        // X = 1.0, Y = -2.0 unpacked: WXMO adds exponents and XORs signs.
+        let mut d = DcpState::default();
+        write_x(&mut d, 1.0);
+        write_y(&mut d, -2.0);
+        run(&mut d, DcpInsn::r(Wxms), 7, 0);
+        run(&mut d, DcpInsn::r(Wxmo), 0x10, 0x2000_0000);
+        assert_eq!(d.xm, 0x2000_0000_0000_0011);
+        assert_eq!(exp_value(d.xe), 0x3FF + 0x400 - MUL_EXP_BIAS);
+        assert_eq!(d.xf, FLAG_SIGN);
+        assert_eq!((d.yf, d.ye), (FLAG_SIGN, 0x400), "Y untouched");
+        // WXFM writes without the sticky OR.
+        run(&mut d, DcpInsn::r(Wxms), 1, 0);
+        run(&mut d, DcpInsn::r(Wxfm), 0x10, 0);
+        assert_eq!(d.xm, 0x10);
+    }
+
+    #[test]
+    fn dmul_targeted_vectors() {
+        let inf = f64::INFINITY;
+        let min = f64::MIN_POSITIVE;
+        let cases: &[(f64, f64, u64)] = &[
+            (1.0, 1.0, 1.0f64.to_bits()),
+            (3.0, -7.0, (-21.0f64).to_bits()),
+            (0.1, 0.2, (0.1f64 * 0.2).to_bits()),
+            (1.5, 1.5, 2.25f64.to_bits()),
+            // Product mantissa in [2, 4): normalised down one more step.
+            (
+                1.9999999999999998,
+                1.9999999999999998,
+                (1.9999999999999998f64 * 1.9999999999999998).to_bits(),
+            ),
+            // Ties: (1 + 2^-52)(1 + 2^-52) = 1 + 2^-51 + 2^-104 (sticky decides).
+            (
+                1.0 + f64::EPSILON,
+                1.0 + f64::EPSILON,
+                ((1.0 + f64::EPSILON) * (1.0 + f64::EPSILON)).to_bits(),
+            ),
+            // Exactly halfway: (1 + 2^-52) × (1 + 2^-1) has 54 significant bits.
+            (
+                1.0 + f64::EPSILON,
+                1.5,
+                ((1.0 + f64::EPSILON) * 1.5).to_bits(),
+            ),
+            (
+                1.0 + 3.0 * f64::EPSILON,
+                1.5,
+                ((1.0 + 3.0 * f64::EPSILON) * 1.5).to_bits(),
+            ),
+            (-0.0, 5.0, 1 << 63),
+            (-0.0, -5.0, 0),
+            (0.0, inf, DEFAULT_NAN),
+            (-inf, 0.0, DEFAULT_NAN),
+            (-inf, -2.0, inf.to_bits()),
+            (inf, -1e-300, (-inf).to_bits()),
+            (f64::NAN, 1.0, DEFAULT_NAN),
+            (1.0, -f64::NAN, DEFAULT_NAN),
+            (f64::NAN, 0.0, DEFAULT_NAN),
+            (f64::MAX, 2.0, inf.to_bits()),
+            (-f64::MAX, f64::MAX, (-inf).to_bits()),
+            // Underflow: subnormal results flush to a signed zero.
+            (min, 0.5, 0),
+            (-min, 0.75, 1 << 63),
+            (min, 1.0, min.to_bits()),
+            (2.0 * min, 0.5, min.to_bits()),
+            // (2 - 2^-51)·2^-1022 × (1 + 2^-52)/2 = (1 - 2^-104)·2^-1022
+            // rounds up to the smallest normal (tininess after rounding) ...
+            (
+                f64::from_bits(0x001F_FFFF_FFFF_FFFE),
+                0.5 + f64::EPSILON / 2.0,
+                min.to_bits(),
+            ),
+            // ... while the exact (1 - 2^-53)·2^-1022 flushes.
+            (f64::from_bits(0x001F_FFFF_FFFF_FFFF), 0.5, 0),
+            // Subnormal operand: treated as zero.
+            (5e-324, 1e300, 0),
+            (-5e-324, 1e300, 1 << 63),
+        ];
+        for &(x, y, expect) in cases {
+            assert_eq!(dmul(x, y), expect, "{x:e} * {y:e}");
+            assert_eq!(dmul(y, x), expect, "{y:e} * {x:e}");
+        }
+    }
+
+    // ----- step B: conversions ------------------------------------------
+
+    fn to_double(insn: DcpOp, v: u32) -> u64 {
+        let mut d = DcpState::default();
+        run(&mut d, DcpInsn::r(insn), v, v);
+        run(&mut d, DcpInsn::r(Add0), 0, 0);
+        run(&mut d, DcpInsn::r(Sub1), 0, 0);
+        run(&mut d, DcpInsn::r(Nrdd), 0, 0);
+        pair(run(&mut d, DcpInsn::r(Rdds), 0, 0))
+    }
+
+    fn to_float(insn: DcpOp, v: u32) -> u32 {
+        let mut d = DcpState::default();
+        run(&mut d, DcpInsn::r(insn), v, v);
+        run(&mut d, DcpInsn::r(Add0), 0, 0);
+        run(&mut d, DcpInsn::r(Sub1), 0, 0);
+        run(&mut d, DcpInsn::r(Nrdf), 0, 0);
+        word(run(&mut d, DcpInsn::r(Rdfs), 0, 0))
+    }
+
+    #[test]
+    fn int_to_double_and_float() {
+        for i in [
+            0i32,
+            1,
+            -1,
+            2,
+            -3,
+            12345,
+            0x7FFF_FFFF,
+            i32::MIN,
+            i32::MIN + 1,
+            0x0100_0001,
+            -0x0100_0001,
+            0x0100_0003,
+            0x7FFF_FFC0,
+            0x7FFF_FF80,
+        ] {
+            assert_eq!(to_double(Wxic, i as u32), (i as f64).to_bits(), "i2d {i}");
+            assert_eq!(to_float(Wxic, i as u32), (i as f32).to_bits(), "i2f {i}");
+        }
+        for u in [
+            0u32,
+            1,
+            0x8000_0000,
+            u32::MAX,
+            0x0100_0001,
+            0xFFFF_FF80,
+            0xFFFF_FF7F,
+        ] {
+            assert_eq!(to_double(Wxuc, u), (u as f64).to_bits(), "u2d {u}");
+            assert_eq!(to_float(Wxuc, u), (u as f32).to_bits(), "u2f {u}");
+        }
+    }
+
+    /// `WXDC` / `WXFC; ADD0; ADD1; NTDC|NRDC; RDIC|RDUC`.
+    fn to_int(write: DcpOp, lo: u32, hi: u32, round: bool) -> (u32, u32) {
+        let mut out = [0; 2];
+        for (k, read) in [Rdic, Rduc].into_iter().enumerate() {
+            let mut d = DcpState::default();
+            run(&mut d, DcpInsn::r(write), lo, hi);
+            run(&mut d, DcpInsn::r(Add0), 0, 0);
+            run(&mut d, DcpInsn::r(Add1), 0, 0);
+            run(&mut d, DcpInsn::r(if round { Nrdc } else { Ntdc }), 0, 0);
+            out[k] = word(run(&mut d, DcpInsn::r(read), 0, 0));
+            assert!(!d.engaged());
+        }
+        (out[0], out[1])
+    }
+
+    #[test]
+    fn double_and_float_to_int() {
+        let cases: &[f64] = &[
+            0.0,
+            -0.0,
+            0.3,
+            -0.3,
+            0.5,
+            -0.5,
+            1.5,
+            -1.5,
+            2.5,
+            -2.5,
+            3.7,
+            -3.7,
+            1e-300,
+            5e-324,
+            -5e-324,
+            12345.5,
+            2147483647.0,
+            2147483647.4,
+            2147483647.5,
+            2147483648.0,
+            -2147483648.0,
+            -2147483648.5,
+            -2147483649.0,
+            4294967295.0,
+            4294967295.5,
+            4294967296.0,
+            4503599627370495.5,
+            4503599627370496.0,
+            9007199254740991.0,
+            1e300,
+            -1e300,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+            -f64::NAN,
+        ];
+        let flush = |v: f64| if v.is_subnormal() { 0.0 } else { v };
+        for &v in cases {
+            let b = v.to_bits();
+            let x = flush(v);
+            assert_eq!(
+                to_int(Wxdc, b as u32, (b >> 32) as u32, false),
+                (x as i32 as u32, x as u32),
+                "d2i trunc {v:e}"
+            );
+            let r = x.round_ties_even();
+            assert_eq!(
+                to_int(Wxdc, b as u32, (b >> 32) as u32, true),
+                (r as i32 as u32, r as u32),
+                "d2i round {v:e}"
+            );
+            let f = v as f32;
+            let xf = if f.is_subnormal() { 0.0 } else { f };
+            let fb = f.to_bits();
+            assert_eq!(
+                to_int(Wxfc, fb, fb, false),
+                (xf as i32 as u32, xf as u32),
+                "f2i trunc {f:e}"
+            );
+            let r = xf.round_ties_even();
+            assert_eq!(
+                to_int(Wxfc, fb, fb, true),
+                (r as i32 as u32, r as u32),
+                "f2i round {f:e}"
+            );
+        }
+    }
+
+    #[test]
+    fn float_double_conversions() {
+        let f2d = |f: f32| {
+            let mut d = DcpState::default();
+            run(&mut d, DcpInsn::r(Wxyu), f.to_bits(), f.to_bits());
+            run(&mut d, DcpInsn::r(Nrdd), 0, 0);
+            pair(run(&mut d, DcpInsn::r(Rddg), 0, 0))
+        };
+        let d2f = |v: f64| {
+            let mut d = DcpState::default();
+            write_x(&mut d, v);
+            run(&mut d, DcpInsn::r(Nrdf), 0, 0);
+            word(run(&mut d, DcpInsn::r(Rdfg), 0, 0))
+        };
+        for f in [
+            1.0f32,
+            -1.5,
+            0.1,
+            f32::MAX,
+            f32::MIN_POSITIVE,
+            -f32::MIN_POSITIVE,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            0.0,
+            -0.0,
+        ] {
+            assert_eq!(f2d(f), (f as f64).to_bits(), "f2d {f:e}");
+        }
+        assert_eq!(f2d(1e-45), 0, "subnormal input flushed");
+        assert_eq!(f2d(-1e-45), 1 << 63);
+        assert_eq!(f2d(f32::NAN), DEFAULT_NAN);
+        assert_eq!(f2d(f32::from_bits(0xFF80_0001)), DEFAULT_NAN);
+        for v in [
+            1.0f64,
+            -1.5,
+            0.1,
+            1e30,
+            -1e-30,
+            3.4028234663852886e38,
+            f64::INFINITY,
+            -0.0,
+        ] {
+            assert_eq!(d2f(v), (v as f32).to_bits(), "d2f {v:e}");
+        }
+        // Ties to even at 24 bits; overflow; FTZ (also after rounding).
+        assert_eq!(d2f(1.0 + f32::EPSILON as f64 / 2.0), 1.0f32.to_bits());
+        assert_eq!(
+            d2f(1.0 + 1.5 * f32::EPSILON as f64),
+            (1.0 + 2.0 * f32::EPSILON).to_bits()
+        );
+        assert_eq!(d2f(3.4028235677973366e38), f32::INFINITY.to_bits());
+        assert_eq!(d2f(1e300), f32::INFINITY.to_bits());
+        assert_eq!(d2f(-1e-300), 1 << 31);
+        assert_eq!(d2f(f32::MIN_POSITIVE as f64 * 0.75), 0);
+        assert_eq!(
+            d2f(f32::MIN_POSITIVE as f64 * (1.0 - f32::EPSILON as f64 / 4.0)),
+            f32::MIN_POSITIVE.to_bits(),
+            "rounds up to the smallest normal"
+        );
+        assert_eq!(d2f(f64::NAN), DEFAULT_NAN_F32);
+    }
+
+    // ----- step B: single precision ---------------------------------------
+
+    #[test]
+    fn wxyu_unpacks_two_floats_onto_the_double_exponent_scale() {
+        let mut d = DcpState::default();
+        run(
+            &mut d,
+            DcpInsn::r(Wxyu),
+            (-1.5f32).to_bits(),
+            f32::INFINITY.to_bits(),
+        );
+        assert_eq!((d.xm, d.xe, d.xf), (3 << 61, 0x3FF, FLAG_SIGN));
+        assert_eq!((d.ym, d.ye, d.yf), (1 << 62, 0xFF + F32_REBIAS, FLAG_INF));
+        run(&mut d, DcpInsn::r(Wxyu), 1, 0x7F80_0001);
+        assert_eq!((d.xm, d.xf), (1 << 62 | 1 << 39, FLAG_ZERO));
+        assert_eq!(d.yf, FLAG_NAN);
+        // RXYH: lo = xm[63:32], hi = ym[63:32] (fmul / fdiv operand order).
+        run(
+            &mut d,
+            DcpInsn::r(Wxyu),
+            1.5f32.to_bits(),
+            1.25f32.to_bits(),
+        );
+        assert_eq!(
+            run(&mut d, DcpInsn::r(Rxyh), 0, 0),
+            CoprocResponse::Pair {
+                lo: 0x6000_0000,
+                hi: 0x5000_0000
+            }
+        );
+    }
+
+    fn fbin(op: &str, x: f32, y: f32) -> u32 {
+        let mut d = DcpState::default();
+        run(&mut d, DcpInsn::r(Wxyu), x.to_bits(), y.to_bits());
+        let r = match op {
+            "+" | "-" => {
+                run(&mut d, DcpInsn::r(Add0), 0, 0);
+                run(
+                    &mut d,
+                    DcpInsn::r(if op == "+" { Add1 } else { Sub1 }),
+                    0,
+                    0,
+                );
+                run(&mut d, DcpInsn::r(Nrdf), 0, 0);
+                run(
+                    &mut d,
+                    DcpInsn::r(if op == "+" { Rdfa } else { Rdfs }),
+                    0,
+                    0,
+                )
+            }
+            _ => {
+                let p = pair(run(&mut d, DcpInsn::r(Rxyh), 0, 0));
+                let prod = (p as u32 as u64) * (p >> 32);
+                run(&mut d, DcpInsn::r(Wxfm), prod as u32, (prod >> 32) as u32);
+                run(&mut d, DcpInsn::r(Nrdf), 0, 0);
+                run(&mut d, DcpInsn::r(Rdfm), 0, 0)
+            }
+        };
+        assert!(!d.engaged());
+        word(r)
+    }
+
+    #[test]
+    fn single_precision_targeted_vectors() {
+        let inf = f32::INFINITY;
+        let nan = DEFAULT_NAN_F32;
+        let cases: &[(&str, f32, f32, u32)] = &[
+            ("+", 1.0, 2.0, 3.0f32.to_bits()),
+            ("-", 1.0, 2.0, (-1.0f32).to_bits()),
+            ("+", 0.1, 0.2, (0.1f32 + 0.2).to_bits()),
+            ("-", 1.0, 1.0, 0),
+            ("+", -0.0, -0.0, 1 << 31),
+            ("-", -0.0, 0.0, 1 << 31),
+            ("+", inf, -inf, nan),
+            ("-", 1.0, inf, (-inf).to_bits()),
+            ("+", f32::MAX, f32::MAX, inf.to_bits()),
+            ("+", 1.0, f32::EPSILON / 2.0, 1.0f32.to_bits()),
+            (
+                "+",
+                1.0 + f32::EPSILON,
+                f32::EPSILON / 2.0,
+                (1.0 + 2.0 * f32::EPSILON).to_bits(),
+            ),
+            ("-", 1.0, 1e-30, 1.0f32.to_bits()),
+            ("-", 1.5 * f32::MIN_POSITIVE, f32::MIN_POSITIVE, 0),
+            ("+", 1e-45, 0.0, 0),
+            ("*", 3.0, -7.0, (-21.0f32).to_bits()),
+            ("*", 0.1, 0.2, (0.1f32 * 0.2).to_bits()),
+            (
+                "*",
+                1.0 + f32::EPSILON,
+                1.5,
+                ((1.0 + f32::EPSILON) * 1.5).to_bits(),
+            ),
+            ("*", f32::MAX, 2.0, inf.to_bits()),
+            ("*", f32::MIN_POSITIVE, 0.5, 0),
+            ("*", -f32::MIN_POSITIVE, 0.5, 1 << 31),
+            ("*", 0.0, inf, nan),
+            ("*", -inf, 2.0, (-inf).to_bits()),
+            ("*", f32::NAN, 1.0, nan),
+            ("*", -0.0, 3.0, 1 << 31),
+        ];
+        for &(op, x, y, expect) in cases {
+            assert_eq!(fbin(op, x, y), expect, "{x:e} {op} {y:e}");
+        }
+    }
+
+    #[test]
+    fn fxprod_gives_the_exact_double_product_of_two_floats() {
+        // dcp_fxprod_m: WXYU; RXYH; umull; WXMO; NRDD; RDDM.
+        for (x, y) in [
+            (1.0f32, 1.0f32),
+            (0.1, -0.3),
+            (f32::MAX, f32::MAX),
+            (1e-30, 1e-30),
+        ] {
+            let mut d = DcpState::default();
+            run(&mut d, DcpInsn::r(Wxyu), x.to_bits(), y.to_bits());
+            let p = pair(run(&mut d, DcpInsn::r(Rxyh), 0, 0));
+            let prod = (p as u32 as u64) * (p >> 32);
+            run(&mut d, DcpInsn::r(Wxmo), prod as u32, (prod >> 32) as u32);
+            run(&mut d, DcpInsn::r(Nrdd), 0, 0);
+            let r = pair(run(&mut d, DcpInsn::r(Rddm), 0, 0));
+            assert_eq!(r, (x as f64 * y as f64).to_bits(), "{x:e} * {y:e}");
+        }
+    }
+
+    #[test]
+    fn fcmp_and_fclassify_use_the_double_datapath() {
+        let cases: &[(f32, f32, u32)] = &[
+            (1.0, 2.0, 0b1000),
+            (2.0, 1.0, 0b1010),
+            (-0.0, 0.0, 0b1110),
+            (f32::INFINITY, f32::MAX, 0b1010),
+            (1e-45, 0.0, 0b1110),
+            (f32::NAN, 1.0, 0b1001),
+        ];
+        for &(x, y, nzcv) in cases {
+            let mut d = DcpState::default();
+            run(&mut d, DcpInsn::r(Wxyu), x.to_bits(), y.to_bits());
+            run(&mut d, DcpInsn::r(Add0), 0, 0);
+            assert_eq!(
+                word(run(&mut d, DcpInsn::r(Rcmp), 0, 0)),
+                nzcv << 28,
+                "{x} vs {y}"
+            );
+        }
+        let mut d = DcpState::default();
+        run(
+            &mut d,
+            DcpInsn::r(Wxyu),
+            (-f32::INFINITY).to_bits(),
+            (-f32::INFINITY).to_bits(),
+        );
+        assert_eq!(word(run(&mut d, DcpInsn::r(Rxvd), 0, 0)) >> 28, 0xA);
+    }
+
+    // ----- robustness -----------------------------------------------------
+
+    proptest! {
+        /// Every implemented instruction is total on arbitrary architected
+        /// state (WEFD / WXMD can load anything): no panic, no overflow.
+        #[test]
+        fn implemented_instructions_never_panic(s in any_state(), lo in any::<u32>(), hi in any::<u32>()) {
+            for op in DcpOp::all().into_iter().filter(|op| op.is_implemented()) {
+                for peek in [false, true] {
+                    if peek && !op.is_read() {
+                        continue;
+                    }
+                    let mut d = s;
+                    let insn = DcpInsn { op, peek };
+                    prop_assert!(execute(&mut d, &insn.request(lo, hi)).is_ok());
+                }
+            }
+        }
     }
 }
