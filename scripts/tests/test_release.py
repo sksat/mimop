@@ -92,6 +92,22 @@ class PublishOrderTest(unittest.TestCase):
         ws = [pkg("a", dev_deps=["b"]), pkg("b", deps=["a"])]
         self.assertEqual(release.publish_order(ws), ["a", "b"])
 
+    def test_versioned_dev_dependency_is_published_first(self):
+        # crates.io requires every dependency listed in the uploaded manifest
+        # to exist, dev-dependencies included. cargo keeps a dev-dependency
+        # that carries a `version`, so its target must be published first,
+        # even when it would otherwise sort later.
+        ws = [pkg("a", dev_deps=["b"]), pkg("b")]
+        self.assertEqual(release.publish_order(ws), ["a", "b"])  # path-only: free
+        ws[0]["dependencies"][0]["req"] = "^0.1.0"
+        self.assertEqual(release.publish_order(ws), ["b", "a"])
+
+    def test_versioned_dev_dependency_cycle_is_an_error(self):
+        ws = [pkg("a", dev_deps=["b"]), pkg("b", deps=["a"])]
+        ws[0]["dependencies"][0]["req"] = "^0.1.0"
+        with self.assertRaises(release.ReleaseError):
+            release.publish_order(ws)
+
     def test_normal_dependency_cycle_is_an_error(self):
         ws = [pkg("a", deps=["b"]), pkg("b", deps=["a"])]
         with self.assertRaises(release.ReleaseError):

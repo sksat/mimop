@@ -81,10 +81,11 @@ def publish_order(packages: list[dict]) -> list[str]:
 
     Crates are grouped by dependency depth (leaves first) and sorted by name
     inside a group, so the order is deterministic and independent of the
-    input order. Dev-dependencies do not constrain the order (cargo strips
-    path-only dev-dependencies when packaging), but a publishable crate may
-    not depend on an unpublishable one, and a dev-dependency that carries a
-    version requirement must also be publishable.
+    input order. Path-only dev-dependencies do not constrain the order (cargo
+    strips them when packaging). A dev-dependency that carries a version
+    requirement stays in the uploaded manifest, and crates.io requires it to
+    exist, so it is ordered like a normal dependency and must be publishable.
+    A publishable crate may not depend on an unpublishable one.
     """
     by_name = {p["name"]: p for p in packages}
     publishable = {p["name"] for p in packages if is_publishable(p)}
@@ -104,8 +105,8 @@ def publish_order(packages: list[dict]) -> list[str]:
                     "which has publish = false; drop the `version` from a dev-dependency "
                     "or make the dependency publishable"
                 )
-            if d.get("kind") == "dev":
-                continue
+            if d.get("kind") == "dev" and d.get("req") in (None, "*"):
+                continue  # path-only dev-dependency: cargo strips it
             edges.add(d["name"])
         deps[name] = edges
 
