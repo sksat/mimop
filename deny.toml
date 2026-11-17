@@ -39,6 +39,18 @@ ignore = [
     # vulnerability; drop this entry once defmt-decoder no longer depends on
     # chrono.
     "RUSTSEC-2026-0543",
+    # ruzstd < 0.9.1 decompression bomb (DoS only). Pulled in ONLY via the
+    # optional `probe-rs` HIL feature (probe-rs -> espflash -> object 0.38 ->
+    # ruzstd 0.8), never in a default build or the published crates' default
+    # features; the fix (0.9.1) is semver-incompatible with object 0.38, so
+    # it needs a probe-rs update. There the decoder only reads debug sections
+    # of firmware the developer supplies locally. Drop once probe-rs moves on.
+    "RUSTSEC-2026-0344",
+    # unsafe-libyaml is unmaintained. Pulled in ONLY via the optional
+    # `probe-rs` HIL feature (probe-rs -> serde_yaml (deprecated) ->
+    # unsafe-libyaml), never in a default build. Not a security
+    # vulnerability.
+    "RUSTSEC-2024-0449",
 ]
 
 [sources]
