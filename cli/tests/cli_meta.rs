@@ -36,3 +36,38 @@ fn help_names_every_supported_soc() {
         );
     }
 }
+
+#[test]
+fn run_help_lists_every_input_format() {
+    // Intel HEX is accepted on every board (cli/src/run.rs `is_ihex`).
+    let (ok, stdout) = essiun(&["run", "--help"]);
+    assert!(ok, "essiun run --help failed");
+    for format in ["ELF", "raw binary", "UF2", "Intel HEX"] {
+        assert!(
+            stdout.contains(format),
+            "run --help does not mention {format}:\n{stdout}"
+        );
+    }
+}
+
+#[test]
+fn run_help_marks_debug_options_as_rp2040_only() {
+    // --gdb / --rtt / --bmp are rejected on RP2350 and AVR boards; the help
+    // text must say so instead of letting the user hit the error.
+    let (ok, stdout) = essiun(&["run", "--help"]);
+    assert!(ok, "essiun run --help failed");
+    for flag in ["--gdb", "--rtt", "--bmp"] {
+        // The option's entry: its `--flag` line up to the next blank line.
+        let section: String = stdout
+            .lines()
+            .skip_while(|l| !l.trim_start().starts_with(flag))
+            .take_while(|l| !l.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(!section.is_empty(), "run --help has no {flag}:\n{stdout}");
+        assert!(
+            section.contains("RP2040 boards only"),
+            "{flag} help does not say RP2040 only:\n{section}"
+        );
+    }
+}

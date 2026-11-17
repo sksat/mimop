@@ -8,7 +8,9 @@ authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme.workspace = true
-documentation = "https://docs.rs/essiun-cli"
+# Binary-only crate: docs.rs has nothing to document, so point at the CLI
+# section of the README instead.
+documentation = "https://github.com/sksat/essiun#cli-usage"
 description = "Command-line runner, debugger, and test harness for the essiun microcontroller emulator"
 keywords = ["emulator", "microcontroller", "rp2040", "avr", "cli"]
 categories = ["command-line-utilities", "emulators", "development-tools"]

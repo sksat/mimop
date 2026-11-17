@@ -62,7 +62,7 @@ impl From<FaultPolicyArg> for FaultPolicy {
 
 #[derive(Args, Clone)]
 pub struct RunArgs {
-    /// Firmware file (ELF, raw binary, or UF2)
+    /// Firmware file (ELF, raw binary, UF2, or Intel HEX)
     pub firmware: PathBuf,
 
     /// Board to emulate
@@ -119,6 +119,7 @@ pub struct RunArgs {
 
     /// Start GDB RSP server on the given port (e.g. --gdb 1234).
     /// The emulator will wait for a GDB connection before executing.
+    /// RP2040 boards only.
     #[arg(long)]
     pub gdb: Option<u16>,
 
@@ -126,11 +127,13 @@ pub struct RunArgs {
     /// and prints data from up channel 0 to stderr.
     /// The control block address is read from the _SEGGER_RTT ELF symbol,
     /// or found by scanning SRAM if the symbol is not present.
+    /// RP2040 boards only.
     #[arg(long)]
     pub rtt: bool,
 
     /// Start BMP remote server on the given port. probe-rs connects via:
     ///   probe-rs run --probe 1d50:6018:127.0.0.1:<PORT> firmware.elf
+    /// RP2040 boards only.
     #[arg(long)]
     pub bmp: Option<u16>,
 
