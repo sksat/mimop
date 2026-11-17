@@ -7,7 +7,7 @@ essiun の公開とリリースの手順をまとめる。前半は公開前に 
 | 仕組み | 契機 | 実行内容 |
 |---|---|---|
 | `.github/workflows/release.yml` | `v*` tag の push | tag と version の検査、CLI バイナリ 4 種のビルド、GitHub Release の作成、crates.io への publish |
-| `.github/workflows/pages.yml` | `main` への push で CI が成功した後 (`workflow_run`) | WASM と Web UI をビルドし GitHub Pages (<https://sksat.github.io/essiun/>) へ deploy |
+| `.github/workflows/pages.yml` | repository variable `PAGES_DEPLOY_ENABLED=true` のときだけ、`main` への push で CI が成功した後 (`workflow_run`) または手動実行 | WASM と Web UI をビルドし GitHub Pages (<https://sksat.github.io/essiun/>) へ deploy |
 | `scripts/release.py` | 上記 workflow と手元 | publish 順序の計算、tag 検査、metadata lint、package 内容の検査、CHANGELOG 抽出、再開可能な publish |
 | `scripts/third_party_licenses.py` | 上記 workflow と CI | バイナリと Web 版に同梱する第三者 license 文書 `THIRD-PARTY-LICENSES.txt` の生成 (cargo-about) |
 
@@ -53,7 +53,7 @@ CLI バイナリと Web 版 (wasm + npm package) は第三者の Rust crate を�
 ### 2. GitHub repository の設定
 
 - [ ] Settings → General → Danger Zone → Change visibility → **Public**
-- [ ] Settings → Pages → Build and deployment → Source = **GitHub Actions**。その後 `Pages` workflow を手動実行するか `main` へ push し、<https://sksat.github.io/essiun/> が表示されることを確認する。custom domain を使う場合は `web/package.json` の `build:pages` の `--base=/essiun/` を `/` に変える。
+- [ ] Settings → Pages → Build and deployment → Source = **GitHub Actions**。続けて Settings → Secrets and variables → Actions → Variables で `PAGES_DEPLOY_ENABLED` を `true` にする (これが無い間は `pages.yml` は何も build / deploy しない)。その後 `Pages` workflow を手動実行するか `main` へ push し、<https://sksat.github.io/essiun/> が表示されることを確認する。custom domain を使う場合は `web/package.json` の `build:pages` の `--base=/essiun/` を `/` に変える。
 - [ ] Settings → Advanced Security (または Code security) → **Private vulnerability reporting** を Enable。`SECURITY.md` はこの経路を案内している。併せて Dependabot alerts も有効にする。
 - [ ] Settings → Rules → Rulesets で `main` 用の branch ruleset を作る。
   - Restrict deletions、Block force pushes

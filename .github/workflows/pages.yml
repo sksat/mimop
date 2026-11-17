@@ -11,7 +11,9 @@ name: Pages
 # node setup mirrors its `frontend` job: keep the pins in sync. Every `uses:`
 # is pinned to a full version or SHA (memory: feedback_github_actions_pinning).
 
-# Deploys only after CI has passed on the pushed main commit (workflow_run),
+# Disabled until the repository variable PAGES_DEPLOY_ENABLED is 'true' (see
+# the job condition). Once enabled, it deploys only after CI has passed on the
+# pushed main commit (workflow_run),
 # so a commit that fails vitest / Playwright never goes live. workflow_run
 # always runs this file as it is on the default branch.
 on:
@@ -36,8 +38,13 @@ env:
 jobs:
   build:
     name: Build site
+    # Publishing gate: nothing is built or deployed until the owner sets the
+    # repository variable PAGES_DEPLOY_ENABLED to 'true' (Settings ->
+    # Secrets and variables -> Actions -> Variables). Applies to manual runs
+    # too, so landing this workflow never publishes the site by itself.
     if: >-
       github.repository == 'sksat/essiun' &&
+      vars.PAGES_DEPLOY_ENABLED == 'true' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.event == 'push'))
