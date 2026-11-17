@@ -210,6 +210,15 @@ function Workbench({ board }: { board: Board }) {
   );
 }
 
+/** essiun is MPL-2.0; the source of this build is the public repository. */
+const SOURCE_URL = "https://github.com/sksat/essiun";
+/**
+ * Notices of the third-party code in this bundle (Rust crates in the wasm,
+ * npm packages). The Pages workflow writes the file into `dist/` with
+ * `scripts/third_party_licenses.py web`, so it sits next to index.html.
+ */
+const LICENSES_URL = `${import.meta.env.BASE_URL}THIRD-PARTY-LICENSES.txt`;
+
 export default function App() {
   const [board, setBoard] = useState<Board>(loadSavedBoard);
 
@@ -224,11 +233,21 @@ export default function App() {
         <h1 className="workbench-title">
           <span aria-hidden="true">&gt;</span> essiun
         </h1>
-        <BoardSelector
-          board={board}
-          onChange={handleBoardChange}
-          disabled={false}
-        />
+        <div className="workbench-header-right">
+          <nav className="workbench-links" aria-label="Project links">
+            <a href={SOURCE_URL} target="_blank" rel="noreferrer">
+              Source
+            </a>
+            <a href={LICENSES_URL} target="_blank" rel="noreferrer">
+              Licenses
+            </a>
+          </nav>
+          <BoardSelector
+            board={board}
+            onChange={handleBoardChange}
+            disabled={false}
+          />
+        </div>
       </div>
 
       <Workbench key={board} board={board} />

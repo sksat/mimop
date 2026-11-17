@@ -70,9 +70,14 @@ with `cargo build --release` in `soc/rp2040/tests/firmware-rtt` and
 ```sh
 pnpm build          # production build into dist/, served from /
 pnpm build:pages    # same, with base path /essiun/ for GitHub Pages
-pnpm preview        # serve dist/ locally
+pnpm preview        # serve a `pnpm build` dist/ at http://localhost:4173/
+pnpm preview:pages  # serve a `pnpm build:pages` dist/ at http://localhost:4173/essiun/
 ```
 
-`.github/workflows/pages.yml` runs `build-wasm.sh` and `pnpm build:pages` on
-every push to `main` and deploys `dist/` to GitHub Pages. The app is fully
+`.github/workflows/pages.yml` runs after CI passes on a push to `main`: it
+runs `build-wasm.sh` and `pnpm build:pages`, writes the third-party license
+notices of the bundled Rust crates and npm packages to
+`dist/THIRD-PARTY-LICENSES.txt` (`python3 ../scripts/third_party_licenses.py
+web dist/THIRD-PARTY-LICENSES.txt`, needs `cargo-about`), and deploys `dist/`
+to GitHub Pages. The "Licenses" link in the header points at that file. The app is fully
 static; it needs no special response headers (no `SharedArrayBuffer`).

@@ -347,3 +347,22 @@ describe("WF-D: stacked UART panes", () => {
     expect(screen.getAllByRole("button", { name: "Send" })).toHaveLength(2);
   });
 });
+
+describe("App source and license links", () => {
+  // The deployed bundle ships third-party code (React, the Rust crates in
+  // the wasm); their licenses require the notices to reach the user, and
+  // MPL-2.0 requires telling them where the source is.
+  it("links to the source repository", () => {
+    render(<App />);
+    expect(
+      screen.getByRole("link", { name: "Source" }).getAttribute("href"),
+    ).toBe("https://github.com/sksat/essiun");
+  });
+
+  it("links to the third-party license notices next to the bundle", () => {
+    render(<App />);
+    expect(
+      screen.getByRole("link", { name: "Licenses" }).getAttribute("href"),
+    ).toBe(`${import.meta.env.BASE_URL}THIRD-PARTY-LICENSES.txt`);
+  });
+});

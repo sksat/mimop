@@ -81,6 +81,32 @@ body {
   color: var(--text-primary);
 }
 
+.workbench-header-right {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.workbench-links {
+  display: flex;
+  gap: 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.workbench-links a {
+  color: var(--text-secondary);
+  text-decoration: none;
+}
+
+.workbench-links a:hover,
+.workbench-links a:focus-visible {
+  color: var(--accent-green);
+  text-decoration: underline;
+}
+
 .workbench-title span {
   color: var(--accent-green);
 }
