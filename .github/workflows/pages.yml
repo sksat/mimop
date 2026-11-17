@@ -1,7 +1,7 @@
 name: Pages
 
 # Builds the web version (web/ + web/bindings) and deploys it to GitHub Pages
-# at https://sksat.github.io/essiun/ on every push to main.
+# at https://sksat.github.io/essiun/ after CI passes on a push to main.
 #
 # One-time setup: Settings -> Pages -> Build and deployment -> Source =
 # "GitHub Actions" (docs/RELEASING.md). The vite base path (/essiun/) is set
@@ -11,8 +11,13 @@ name: Pages
 # node setup mirrors its `frontend` job: keep the pins in sync. Every `uses:`
 # is pinned to a full version or SHA (memory: feedback_github_actions_pinning).
 
+# Deploys only after CI has passed on the pushed main commit (workflow_run),
+# so a commit that fails vitest / Playwright never goes live. workflow_run
+# always runs this file as it is on the default branch.
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 
@@ -31,10 +36,17 @@ env:
 jobs:
   build:
     name: Build site
-    if: github.repository == 'sksat/essiun'
+    if: >-
+      github.repository == 'sksat/essiun' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push'))
     runs-on: ubuntu-24.04 # pinned image — see the note at the top of ci.yml
     steps:
       - uses: actions/checkout@v6.0.2
+        with:
+          # The commit CI just checked, not whatever main points at now.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - name: Read rust-toolchain.toml
         id: rust-toolchain
         run: |
@@ -75,6 +87,13 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm build:pages
+      - uses: taiki-e/install-action@v2.52.5
+        with:
+          tool: cargo-about@0.9.0
+      # License notices of the bundled Rust crates and npm packages; the
+      # "Licenses" link in the UI points here.
+      - name: Third-party license notices
+        run: python3 scripts/third_party_licenses.py web web/dist/THIRD-PARTY-LICENSES.txt
       - uses: actions/upload-pages-artifact@v5.0.0
         with:
           path: web/dist
