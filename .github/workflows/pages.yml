@@ -1,0 +1,95 @@
+name: Pages
+
+# Builds the web version (web/ + web/bindings) and deploys it to GitHub Pages
+# at https://sksat.github.io/essiun/ on every push to main.
+#
+# One-time setup: Settings -> Pages -> Build and deployment -> Source =
+# "GitHub Actions" (docs/RELEASING.md). The vite base path (/essiun/) is set
+# by `pnpm build:pages`; change it there if the site moves to a custom domain.
+#
+# The wasm build steps mirror the `wasm-build` job of ci.yml, and the pnpm /
+# node setup mirrors its `frontend` job: keep the pins in sync. Every `uses:`
+# is pinned to a full version or SHA (memory: feedback_github_actions_pinning).
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deployment at a time; never cancel one that is already running, so a
+# deployment is never left half-finished.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build site
+    if: github.repository == 'sksat/essiun'
+    runs-on: ubuntu-24.04 # pinned image — see the note at the top of ci.yml
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - name: Read rust-toolchain.toml
+        id: rust-toolchain
+        run: |
+          channel=$(grep '^channel' rust-toolchain.toml | sed 's/.*= *"\(.*\)"/\1/')
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2.9.1
+      - uses: taiki-e/install-action@v2.52.5
+        with:
+          tool: wasm-pack@0.14.0
+      - name: Install binaryen (wasm-opt)
+        # Same pinned, checksum-verified tarball as ci.yml `wasm-build`.
+        env:
+          BINARYEN_VERSION: version_126
+          BINARYEN_SHA256: e487e0eac1f02a6739816c617270b033e5d3f8ca90439301fd0286460322fd76
+        run: |
+          set -euo pipefail
+          tarball="$RUNNER_TEMP/binaryen.tar.gz"
+          curl -fsSL -o "$tarball" \
+            "https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VERSION}/binaryen-${BINARYEN_VERSION}-x86_64-linux.tar.gz"
+          echo "${BINARYEN_SHA256}  ${tarball}" | sha256sum -c -
+          sudo tar xzf "$tarball" -C /usr/local --strip-components=1
+          rm -f "$tarball"
+      - run: ./web/bindings/build-wasm.sh
+      - uses: pnpm/action-setup@v4.4.0
+        with:
+          version: 10.34.5
+      - uses: actions/setup-node@v6.3.0
+        with:
+          node-version-file: web/package.json
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Build
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:pages
+      - uses: actions/upload-pages-artifact@v5.0.0
+        with:
+          path: web/dist
+
+  deploy:
+    name: Deploy
+    needs: build
+    if: github.repository == 'sksat/essiun'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5.0.1

@@ -139,7 +139,7 @@ jobs:
   # run `pnpm install --frozen-lockfile` against the same web/pnpm-lock.yaml, so
   # they must stay on the same version — update them together.
   frontend:
-    name: Frontend (lint, vitest)
+    name: Frontend (lint, vitest, build)
     runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
     needs: [wasm-build]
     defaults:
@@ -167,6 +167,9 @@ jobs:
           path: web/bindings/pkg
       - run: pnpm lint
       - run: pnpm test
+      # Same build as .github/workflows/pages.yml, so a change that breaks the
+      # GitHub Pages deployment fails here first.
+      - run: pnpm build:pages
 
   playwright:
     name: Playwright E2E
@@ -223,10 +226,23 @@ jobs:
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
       - uses: Swatinem/rust-cache@v2.9.1
+      - name: Release tooling unit tests
+        run: python3 -m unittest discover -s scripts/tests
+      - name: crates.io metadata lint
+        run: python3 scripts/release.py lint
+      # Fails if a crate package would ship anything outside src/, README.md,
+      # LICENSE and the manifests (tests, fixtures, third-party firmware).
+      - name: Packaged file allow-list
+        run: python3 scripts/release.py check-package
       # Packages every publishable crate and verifies it builds from the
       # packaged tarball, resolving inter-crate deps in dependency order.
-      # essiun-wasm is skipped automatically (publish = false).
-      - run: cargo publish --workspace --dry-run
+      # essiun-wasm and essiun-testkit are skipped (publish = false).
+      # target/package is removed first: a tarball left there by an earlier
+      # run (e.g. restored from cache) makes cargo 1.90's local overlay
+      # registry fail with "no hash listed for <crate>".
+      - run: |
+          rm -rf target/package
+          cargo publish --workspace --dry-run --locked
 
   cargo-deny:
     name: cargo-deny (licenses, advisories, bans, sources)

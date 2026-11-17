@@ -1,0 +1,233 @@
+name: Release
+
+# Runs when a version tag (v0.1.0, v0.2.0-rc.1, ...) is pushed. The full
+# checklist, including the one-time repository and crates.io setup this
+# workflow relies on, is docs/RELEASING.md.
+#
+# A manual run (workflow_dispatch) is a rehearsal: it runs `verify` (minus
+# the tag checks) and `build` for every platform, uploads the archives as
+# workflow artifacts, and stops. Only a tag push creates a GitHub Release
+# or publishes to crates.io.
+#
+# Safety rails:
+# - Only a tag push or a manual run triggers it: pull requests (including
+#   from forks) never run it, and a fork that copies the workflow is stopped
+#   by the `github.repository` guard on every job.
+# - `verify` refuses a tag that does not equal the workspace version or that
+#   points at a commit not on `main`.
+# - crates.io publishing runs in the `crates-io` environment, so required
+#   reviewers / tag rules configured on that environment gate it.
+#
+# Every `uses:` is pinned to a full version or SHA, never a major-only tag
+# (memory: feedback_github_actions_pinning). Runner images are pinned for the
+# reasons given at the top of ci.yml.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify:
+    name: Verify tag and packages
+    if: github.repository == 'sksat/essiun'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          fetch-depth: 0
+      - name: Tagged commit must be on main
+        if: github.ref_type == 'tag'
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: Read rust-toolchain.toml
+        id: rust-toolchain
+        run: |
+          channel=$(grep '^channel' rust-toolchain.toml | sed 's/.*= *"\(.*\)"/\1/')
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+      - name: Workspace version
+        id: version
+        run: |
+          version=$(python3 scripts/release.py version)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Tag matches workspace version
+        if: github.ref_type == 'tag'
+        run: python3 scripts/release.py check-tag "$GITHUB_REF_NAME"
+      - name: CHANGELOG has a section for this version
+        run: python3 scripts/release.py changelog "${{ steps.version.outputs.version }}" > /dev/null
+      - name: CHANGELOG section is dated
+        if: github.ref_type == 'tag'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if ! grep -qE "^## \[${VERSION//./\\.}\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md: replace 'Unreleased' in the ## [$VERSION] heading with the release date"
+            exit 1
+          fi
+      - name: Release tooling unit tests
+        run: python3 -m unittest discover -s scripts/tests
+      - name: crates.io metadata
+        run: python3 scripts/release.py lint
+      - name: Packaged files
+        run: python3 scripts/release.py check-package
+      - name: Package and verify-build every crate
+        run: |
+          rm -rf target/package
+          cargo publish --workspace --dry-run --locked
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: verify
+    if: github.repository == 'sksat/essiun'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+          - target: aarch64-apple-darwin
+            os: macos-15
+          - target: x86_64-pc-windows-msvc
+            os: windows-2025
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - name: Read rust-toolchain.toml
+        id: rust-toolchain
+        shell: bash
+        run: |
+          channel=$(grep '^channel' rust-toolchain.toml | sed 's/.*= *"\(.*\)"/\1/')
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          targets: ${{ matrix.target }}
+      - name: Build essiun
+        shell: bash
+        run: cargo build --release --locked -p essiun-cli --target "${{ matrix.target }}"
+      - name: Smoke test
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          out=$("target/${{ matrix.target }}/release/essiun" --version)
+          echo "$out"
+          test "$out" = "essiun $VERSION"
+      - name: Archive
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          name="essiun-v${VERSION}-${{ matrix.target }}"
+          mkdir -p "dist/$name"
+          cp README.md LICENSE CHANGELOG.md "dist/$name/"
+          if [[ "${{ matrix.target }}" == *windows* ]]; then
+            cp "target/${{ matrix.target }}/release/essiun.exe" "dist/$name/"
+            (cd dist && 7z a -tzip "$name.zip" "$name" > /dev/null)
+          else
+            cp "target/${{ matrix.target }}/release/essiun" "dist/$name/"
+            tar -C dist -czf "dist/$name.tar.gz" "$name"
+          fi
+          rm -rf "dist/$name"
+          ls -l dist
+      - uses: actions/upload-artifact@v7.0.0
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  github-release:
+    name: GitHub Release
+    needs: build
+    if: github.repository == 'sksat/essiun' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+      - name: Release notes from CHANGELOG.md
+        run: python3 scripts/release.py changelog "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/notes.md"
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --verify-tag \
+            --title "essiun ${GITHUB_REF_NAME}" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            "${prerelease[@]}"
+
+  publish-crates:
+    name: Publish to crates.io
+    needs: github-release
+    if: github.repository == 'sksat/essiun' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write # crates.io Trusted Publishing (OIDC)
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - name: Read rust-toolchain.toml
+        id: rust-toolchain
+        run: |
+          channel=$(grep '^channel' rust-toolchain.toml | sed 's/.*= *"\(.*\)"/\1/')
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+      # Trusted Publishing needs each crate to exist on crates.io with this
+      # workflow registered as its trusted publisher, which is impossible for
+      # the very first release. Until the repository variable
+      # CRATES_IO_TRUSTED_PUBLISHING is set to "true", the job falls back to
+      # the CARGO_REGISTRY_TOKEN environment secret (docs/RELEASING.md).
+      - name: Authenticate to crates.io (Trusted Publishing)
+        id: crates-io-auth
+        if: vars.CRATES_IO_TRUSTED_PUBLISHING == 'true'
+        uses: rust-lang/crates-io-auth-action@v1.0.6
+      - name: Publish crates in dependency order
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io-auth.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if [[ -z "$CARGO_REGISTRY_TOKEN" ]]; then
+            echo "::error::no crates.io credentials: set CRATES_IO_TRUSTED_PUBLISHING=true or the CARGO_REGISTRY_TOKEN secret"
+            exit 1
+          fi
+          # --no-verify: `verify` already built every packaged crate from its
+          # tarball with `cargo publish --workspace --dry-run`. Retries cover
+          # the crates.io rate limit on brand-new crate names (first release).
+          python3 scripts/release.py publish --execute --no-verify \
+            --retries 9 --retry-wait 660
