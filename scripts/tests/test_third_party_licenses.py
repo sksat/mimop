@@ -1,0 +1,88 @@
+"""Unit tests for scripts/third_party_licenses.py (stdlib only).
+
+Run: python3 -m unittest discover -s scripts/tests -v
+"""
+
+import pathlib
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+
+import third_party_licenses as tpl  # noqa: E402
+
+
+def npm_pkg(root: pathlib.Path, name: str, files: dict[str, str]) -> str:
+    d = root / name
+    d.mkdir(parents=True)
+    for fname, text in files.items():
+        (d / fname).write_text(text, encoding="utf-8")
+    return str(d)
+
+
+class FindLicenseFilesTest(unittest.TestCase):
+    def test_picks_license_like_files_only(self):
+        names = ["package.json", "LICENSE", "README.md", "index.js", "NOTICE"]
+        self.assertEqual(tpl.license_file_names(names), ["LICENSE", "NOTICE"])
+
+    def test_accepts_common_spellings(self):
+        names = ["LICENSE.md", "licence.txt", "COPYING", "LICENSE-MIT", "LICENSE-APACHE"]
+        self.assertEqual(
+            tpl.license_file_names(names),
+            ["COPYING", "LICENSE-APACHE", "LICENSE-MIT", "LICENSE.md", "licence.txt"],
+        )
+
+
+class RenderNpmTest(unittest.TestCase):
+    def test_renders_every_package_with_its_license_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            react = npm_pkg(root, "react", {"LICENSE": "MIT License\nCopyright (c) Meta"})
+            sched = npm_pkg(root, "scheduler", {"LICENSE": "MIT License\nCopyright (c) Meta 2"})
+            listing = {
+                "MIT": [
+                    {"name": "scheduler", "versions": ["0.27.0"], "paths": [sched],
+                     "license": "MIT", "homepage": "https://react.dev/"},
+                    {"name": "react", "versions": ["19.2.4"], "paths": [react],
+                     "license": "MIT", "homepage": "https://react.dev/"},
+                ]
+            }
+            text = tpl.render_npm(listing)
+        # sorted by package name, each with version, license and full text
+        self.assertLess(text.index("react 19.2.4"), text.index("scheduler 0.27.0"))
+        self.assertIn("Copyright (c) Meta\n", text)
+        self.assertIn("Copyright (c) Meta 2", text)
+        self.assertIn("License: MIT", text)
+
+    def test_package_without_a_license_file_is_an_error(self):
+        # Shipping a bundle without the notice its license requires is the
+        # failure this script exists to prevent: refuse instead of skipping.
+        with tempfile.TemporaryDirectory() as tmp:
+            bare = npm_pkg(pathlib.Path(tmp), "bare", {"package.json": "{}"})
+            listing = {"MIT": [{"name": "bare", "versions": ["1.0.0"], "paths": [bare],
+                                "license": "MIT"}]}
+            with self.assertRaises(tpl.LicenseError):
+                tpl.render_npm(listing)
+
+    def test_license_outside_the_allow_list_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gpl = npm_pkg(pathlib.Path(tmp), "gpl", {"LICENSE": "GPL"})
+            listing = {"GPL-3.0": [{"name": "gpl", "versions": ["1.0.0"], "paths": [gpl],
+                                    "license": "GPL-3.0"}]}
+            with self.assertRaises(tpl.LicenseError):
+                tpl.render_npm(listing)
+
+
+class AllowListTest(unittest.TestCase):
+    def test_matches_deny_toml_and_about_toml(self):
+        # The npm check, cargo-deny and cargo-about must accept the same set.
+        repo = pathlib.Path(__file__).resolve().parents[2]
+        self.assertEqual(tpl.read_allow_list(repo / "deny.toml", "allow"),
+                         tpl.ALLOWED_LICENSES)
+        self.assertEqual(tpl.read_allow_list(repo / "about.toml", "accepted"),
+                         tpl.ALLOWED_LICENSES)
+
+
+if __name__ == "__main__":
+    unittest.main()
