@@ -1,0 +1,67 @@
+# Third-party notices
+
+essiun itself is licensed under the [Mozilla Public License 2.0](LICENSE).
+The repository also contains a small amount of third-party material, listed
+below with its license. None of it is compiled into the essiun crates or the
+`essiun` CLI binary.
+
+- The test firmware in this table is built only by the repository's test
+  suites. The crates.io packages ship only `src/`, `README.md` and `LICENSE`,
+  so they contain none of these files; `scripts/release.py check-package`
+  enforces that in CI.
+- The board artwork is bundled into the web version (`web/`), which is not
+  published to crates.io.
+
+Rust and npm dependencies are not vendored. Their licenses are checked by
+`cargo deny check` against the allow-list in [`deny.toml`](deny.toml).
+
+## Raspberry Pi pico-sdk (BSD-3-Clause)
+
+Upstream: <https://github.com/raspberrypi/pico-sdk> (version 2.3.0).
+
+| File | Contents |
+|---|---|
+| `soc/rp-common/tests/firmware/sdk_mc_launch.c` | `multicore_launch_core1_raw` and the SIO FIFO helpers it uses, copied verbatim from `src/rp2_common/pico_multicore/multicore.c` and `include/pico/multicore.h`. `soc/rp2040/tests/firmware/sdk_mc_launch.c` and `soc/rp2350/tests/firmware/sdk_mc_launch.c` `#include` this file. |
+| `soc/rp2350/tests/firmware/pico_sdk_dcp/dcp_instr.inc.S`, `soc/rp2350/tests/firmware/pico_sdk_dcp/dcp_canned.inc.S` | `hardware_dcp` instruction and canned-sequence macros, vendored verbatim. The license text is in `pico_sdk_dcp/LICENSE.TXT` next to them. |
+| `soc/rp2350/tests/firmware/dcp_ops.s` | Excerpt of `src/rp2_common/pico_double/double_aeabi_dcp.S` (state save/restore and the `__aeabi_d*` wrappers). Only the section and label helper macros are replaced. |
+| `soc/rp2350/tests/firmware/spinlock_mc.s` | The `SW_SPIN_LOCK_LOCK` / `SW_SPIN_LOCK_UNLOCK` instruction sequence from the pico-sdk header `hardware/sync/spin_lock.h`, reproduced to exercise the exclusive monitor. |
+
+The first three entries carry the upstream copyright notice and SPDX
+identifier in their headers. `spinlock_mc.s` reproduces only a few
+instructions and names its source in a comment. The pico-sdk license
+covering all four is:
+
+```
+Copyright (c) 2020-2024 Raspberry Pi (Trading) Ltd.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following
+   disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following
+   disclaimer in the documentation and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products
+   derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## Pico pinout artwork (CC0 1.0)
+
+Upstream: <https://github.com/twisst/Pico-pinout-posters>, dedicated to the
+public domain under CC0 1.0. Attribution is not required; it is given here as a
+courtesy.
+
+| File | Contents |
+|---|---|
+| `web/src/assets/board-rp-pico.svg` | Extracted from the poster artwork. |
+| `web/src/assets/board-rp-pico-w.svg`, `web/src/assets/board-rp-pico2.svg` | Derived from `board-rp-pico.svg`. |

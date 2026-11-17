@@ -7,8 +7,15 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
+readme.workspace = true
+documentation = "https://docs.rs/essiun-peripheral-ip"
 description = "Industry-standard peripheral IP block models (PL011 UART, PL022 SSP, DW_apb_i2c) for the essiun emulator"
 keywords = ["uart", "i2c", "spi", "peripheral", "emulator"]
 categories = ["emulators", "embedded"]
+# Ship the library sources only. Tests, benches and fixtures stay in the
+# repository: they build firmware from sibling crates' directories and
+# contain third-party pico-sdk excerpts (see THIRD_PARTY_NOTICES.md).
+# `scripts/release.py check-package` enforces this allow-list in CI.
+include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]

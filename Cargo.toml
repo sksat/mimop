@@ -26,6 +26,7 @@ license = "MPL-2.0"
 authors = ["sksat <sksat@sksat.net>"]
 repository = "https://github.com/sksat/essiun"
 homepage = "https://github.com/sksat/essiun"
+readme = "README.md"
 
 [workspace.dependencies]
 serde = { version = "1.0.228", features = ["derive"] }

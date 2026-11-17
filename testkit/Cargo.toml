@@ -7,9 +7,14 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
+readme.workspace = true
 description = "Shared test helpers and fixtures for the essiun microcontroller emulator"
 keywords = ["emulator", "testing", "fixtures", "microcontroller", "embedded"]
 categories = ["emulators", "development-tools"]
+
+# Test-only helpers used as a path dev-dependency inside this workspace;
+# not part of the public API.
+publish = false
 
 [dependencies]
 essiun-core = { path = "../core", version = "0.1.0" }
