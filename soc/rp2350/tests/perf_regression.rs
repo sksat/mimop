@@ -17,6 +17,7 @@
 //! conservative.
 
 use essiun_core::time::Tick;
+use essiun_rp2350::mpu::{ctrl, reg};
 use essiun_rp2350::system::{CpuCore, Rp2350System};
 use essiun_testkit::firmware;
 use std::sync::{LazyLock, Mutex, MutexGuard};
@@ -117,4 +118,79 @@ fn throughput_blink_sio_2m() {
         "rp2350 blink_sio {actual:.3e} steps/sec below absolute floor. \
          R-2 baseline was ~4.7e7 (2026-06)."
     );
+}
+
+/// MPU configurations measured against the MPU-off blink_sio.
+#[derive(Clone, Copy, Debug)]
+enum MpuSetup {
+    /// ENABLE | PRIVDEFENA, no regions: every (privileged) access walks the
+    /// empty region list and falls back to the default map.
+    NoHitPrivdefena,
+    /// All 8 regions enabled; region 7 covers everything blink_sio
+    /// touches (flash, SRAM, SIO), regions 0-6 miss.
+    EightRegionsLastHits,
+}
+
+fn blink_sio_with_mpu(elf: &[u8], setup: MpuSetup) -> Rp2350System {
+    let mut sys = Rp2350System::new();
+    sys.load_elf(elf).expect("ELF load");
+    let mpu = &mut sys.mpu0;
+    mpu.write(reg::MAIR0, 0x44);
+    match setup {
+        MpuSetup::NoHitPrivdefena => {
+            mpu.write(reg::CTRL, ctrl::ENABLE | ctrl::PRIVDEFENA);
+        }
+        MpuSetup::EightRegionsLastHits => {
+            for n in 0..7u32 {
+                let base = 0xF000_0000 + n * 0x100;
+                mpu.write(reg::RNR, n);
+                mpu.write(reg::RBAR, base | 0b011); // RW any
+                mpu.write(reg::RLAR, base | 1);
+            }
+            mpu.write(reg::RNR, 7);
+            mpu.write(reg::RBAR, 0b010); // 0x0000_0000.., RW any, executable
+            mpu.write(reg::RLAR, 0xDFFF_FFE0 | 1);
+            mpu.write(reg::CTRL, ctrl::ENABLE);
+        }
+    }
+    sys
+}
+
+/// blink_sio with the MPU enabled: the region walk must stay a modest
+/// overhead over the MPU-off pass-through (measured 2026-11 on a quiet
+/// host: off 2.68e7, no-hit + PRIVDEFENA 2.52e7, 8 regions 2.34e7).
+#[test]
+fn throughput_blink_sio_mpu_enabled_2m() {
+    let _serial = serialize_perf_test();
+    let Some(elf) = BLINK_SIO_ELF.as_ref() else {
+        eprintln!("skipping: arm-none-eabi toolchain not available");
+        return;
+    };
+    let off = measure_sps(
+        || {
+            let mut sys = Rp2350System::new();
+            sys.load_elf(elf).expect("ELF load");
+            sys
+        },
+        2_000_000,
+    );
+    for setup in [MpuSetup::NoHitPrivdefena, MpuSetup::EightRegionsLastHits] {
+        let on = measure_sps(|| blink_sio_with_mpu(elf, setup), 2_000_000);
+        let ratio = on / off;
+        println!(
+            "rp2350 blink_sio MPU {setup:?}: {on:.3e} steps/sec, {:.1}% of MPU off ({off:.3e}), \
+             floor {:.2e}",
+            ratio * 100.0,
+            floor_sps(18_000_000.0)
+        );
+        assert!(
+            ratio >= 0.70,
+            "rp2350 blink_sio with MPU {setup:?} at {:.1}% of MPU off (>= 70% expected)",
+            ratio * 100.0
+        );
+        assert!(
+            on >= floor_sps(18_000_000.0),
+            "rp2350 blink_sio with MPU {setup:?} {on:.3e} steps/sec below absolute floor"
+        );
+    }
 }

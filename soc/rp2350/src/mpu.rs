@@ -313,7 +313,9 @@ impl Mpu {
 
     /// [`Self::permits`] for an access of `bytes` bytes: its first and last
     /// byte (regions are 32-byte granular, so an access of at most 4 bytes
-    /// spans at most two). The denied byte is reported.
+    /// spans at most two). The first denied byte is reported (for a denied
+    /// second granule, its first byte — the address the ARMv8-M byte-wise
+    /// MemU split faults on).
     pub fn check(
         &self,
         address: u32,
@@ -322,11 +324,16 @@ impl Mpu {
         privileged: bool,
         negative_priority: bool,
     ) -> Result<(), BusError> {
+        if !self.permits(address, access, privileged, negative_priority) {
+            return Err(BusError::AccessViolation { address });
+        }
         let last = address.wrapping_add(bytes - 1);
-        for a in [address, last] {
-            if !self.permits(a, access, privileged, negative_priority) {
-                return Err(BusError::AccessViolation { address: a });
-            }
+        if !self.permits(last, access, privileged, negative_priority) {
+            // `address` was allowed, so the first denied byte is the start
+            // of `last`'s 32-byte granule (or `last` on a wrap-around).
+            let granule = last & !0x1F;
+            let first = if granule > address { granule } else { last };
+            return Err(BusError::AccessViolation { address: first });
         }
         Ok(())
     }
@@ -372,7 +379,20 @@ impl<'m, B> MpuCheckedBus<'m, B> {
         match self.mode {
             CpuAccessMode::Current => self.privileged,
             CpuAccessMode::Unprivileged => false,
-            CpuAccessMode::Privileged | CpuAccessMode::VectorTable => true,
+            CpuAccessMode::LazyFp { privileged, .. } => privileged,
+            CpuAccessMode::VectorTable => true,
+        }
+    }
+
+    /// Whether the next data access is made at a negative execution
+    /// priority (a lazy FP save uses the one recorded in FPCCR.HFRDY).
+    #[inline]
+    fn access_negative_priority(&self) -> bool {
+        match self.mode {
+            CpuAccessMode::LazyFp {
+                negative_priority, ..
+            } => negative_priority,
+            _ => self.negative_priority,
         }
     }
 
@@ -388,7 +408,7 @@ impl<'m, B> MpuCheckedBus<'m, B> {
             bytes,
             access,
             self.access_privileged(),
-            self.negative_priority,
+            self.access_negative_priority(),
         )
     }
 
@@ -1001,7 +1021,7 @@ mod tests {
         assert_eq!(
             mpu.check(0x2000_001E, 4, Access::Read, true, false),
             Err(BusError::AccessViolation {
-                address: 0x2000_0021
+                address: 0x2000_0020
             })
         );
         assert_eq!(

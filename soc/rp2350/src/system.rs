@@ -473,6 +473,8 @@ impl Rp2350System {
         state.reg.pc = entry & !1; // strip Thumb bit, PC stores instr addr
         state.reg.sp_main = sp;
         self.nvic1 = Nvic::new();
+        // The MPU is per-core PPB state: MPU_CTRL / regions reset with it.
+        self.mpu1 = Mpu::new();
         // An RCP-fault NMI pended on a not-yet-launched core1 stays latched
         // (datasheet §3.6.3: asserted until warm reset; launch is not one).
         let nmi_latched = self.scs1.nmi_pending() || self.rcp.fault.is_some();
@@ -982,12 +984,19 @@ impl Rp2350System {
                             Some(format!("core{core_id} exception_return bus error: {e:?}"));
                         return false;
                     }
-                    // UNSTKERR: tail-chain into BusFault / HardFault.
-                    let mut bus = SimpleBusOnly {
-                        bus: &mut self.bus,
-                        monitor: &mut self.global_monitor,
-                        core_id,
-                    };
+                    // UNSTKERR: tail-chain into BusFault / HardFault /
+                    // MemManage. Only vector reads happen here (they
+                    // bypass the MPU), but stay behind the policy layer.
+                    let mut bus = MpuCheckedBus::new(
+                        SimpleBusOnly {
+                            bus: &mut self.bus,
+                            monitor: &mut self.global_monitor,
+                            core_id,
+                        },
+                        mpu,
+                        return_privileged,
+                        return_negative,
+                    );
                     if let Err(lockup) = crate::sysexc::deliver_unstacking_fault(
                         core_id,
                         state,

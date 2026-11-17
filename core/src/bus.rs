@@ -43,12 +43,15 @@ pub enum CpuAccessMode {
     /// The privilege of the executing context (the decorator's default).
     #[default]
     Current,
-    /// Checked as an unprivileged access (LDRT / STRT family, a lazy FP
-    /// save owned by an unprivileged context).
+    /// Checked as an unprivileged access (LDRT / STRT family).
     Unprivileged,
-    /// Checked as a privileged access (a lazy FP save owned by a
-    /// privileged context).
-    Privileged,
+    /// A lazy FP state save: checked with the privilege and the
+    /// negative-priority state recorded when the FP frame was reserved
+    /// (Arm FPCCR.USER and FPCCR.HFRDY == 0), not the executing context's.
+    LazyFp {
+        privileged: bool,
+        negative_priority: bool,
+    },
     /// Vector-table read during exception entry: always uses the default
     /// memory map (never checked against MPU regions).
     VectorTable,

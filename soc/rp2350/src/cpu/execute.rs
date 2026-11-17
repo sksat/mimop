@@ -319,8 +319,8 @@ fn execute_fp_check<Ctx, B: BusAccessor<Ctx>>(
 /// stores nothing ([`LazyFpFault::Bus`]); LSPACT then stays set and the
 /// system layer decides between retrying and abandoning the save
 /// (`crate::sysexc::deliver_lazy_fp_fault`). The registers keep their
-/// values afterwards (architecturally UNKNOWN). The recorded privilege
-/// also selects the MPU check of the stores
+/// values afterwards (architecturally UNKNOWN). The recorded privilege and
+/// priority (FPCCR.USER / HFRDY) also select the MPU check of the stores
 /// ([`BusAccessor::set_access_mode`]; a denial is MemManage MLSPERR).
 fn preserve_fp_state<Ctx, B: BusAccessor<Ctx>>(
     state: &CpuState,
@@ -334,11 +334,12 @@ fn preserve_fp_state<Ctx, B: BusAccessor<Ctx>>(
     }
     if fpccr_value & fpccr::SPLIMVIOL == 0 {
         let fpcar = bus.read32(ctx, FPCAR_ADDR).unwrap_or(0) & FPCAR_MASK;
-        // The FP area is written with the owner's privilege (MPU checks).
-        let prev = bus.set_access_mode(if privileged {
-            CpuAccessMode::Privileged
-        } else {
-            CpuAccessMode::Unprivileged
+        // The FP area is written with the owner's privilege and recorded
+        // priority (HFRDY = 0: the frame was reserved at a negative
+        // priority), as ARMv8-M MPUCheck does for AccType_LAZYFP.
+        let prev = bus.set_access_mode(CpuAccessMode::LazyFp {
+            privileged,
+            negative_priority: fpccr_value & fpccr::HFRDY == 0,
         });
         let stored = store_fp_area(state, bus, ctx, fpcar);
         bus.set_access_mode(prev);

@@ -18,7 +18,7 @@
 
 use essiun_rp2350::cpu::CpuState;
 use essiun_rp2350::cpu::state::ExecMode;
-use essiun_rp2350::mpu::{ctrl, reg};
+use essiun_rp2350::mpu::{Mpu, ctrl, reg};
 use essiun_rp2350::scs::{cfsr, fpccr, hfsr, shcsr};
 use essiun_rp2350::sysexc::FaultCause;
 use essiun_rp2350::system::{CpuCore, Rp2350System};
@@ -252,6 +252,51 @@ fn second_halfword_of_a_thumb32_fetch_is_checked() {
 }
 
 #[test]
+fn second_halfword_in_a_readable_xn_region_is_iaccviol() {
+    // As above, but the second halfword is readable (RO any) and only
+    // execute-never: the fetch must apply the execute check, not a read.
+    let mut sys = boot(&[]);
+    region(&mut sys, 3, CODE + 0x1000, CODE + 0x10FF, 0b11, true, true);
+    let at = CODE + 0xFFE;
+    load_halfwords(&mut sys, at, &[0xF3AF, 0x8000]);
+    unprivileged(&mut sys);
+    arm_mut(&mut sys).reg.pc = at;
+    step(&mut sys);
+    assert_memmanage(&sys, cfsr::IACCVIOL);
+    assert_eq!(mem(&sys, TASK_END - 32 + 24), at, "stacked PC = the insn");
+}
+
+#[test]
+fn unaligned_load_straddling_into_a_denied_granule_reports_its_first_byte() {
+    // ldr r0, [r1] at the last two bytes of the task RAM: the second half
+    // lies in no region. MMFAR is the first denied byte (the region end).
+    let mut sys = boot(&[0x6808]);
+    unprivileged(&mut sys);
+    let state = arm_mut(&mut sys);
+    state.reg.r[1] = TASK_END - 2;
+    state.reg.sp_process = TASK_END - 0x100;
+    step(&mut sys);
+    assert_memmanage(&sys, cfsr::DACCVIOL | cfsr::MMARVALID);
+    assert_eq!(sys.scs0.mmfar(), TASK_END);
+}
+
+#[test]
+fn unaligned_store_straddling_into_a_denied_granule_writes_nothing() {
+    // str r0, [r1]
+    let mut sys = boot(&[0x6008]);
+    unprivileged(&mut sys);
+    let state = arm_mut(&mut sys);
+    state.reg.r[0] = 0xA1B2_C3D4;
+    state.reg.r[1] = TASK_END - 2;
+    state.reg.sp_process = TASK_END - 0x100;
+    step(&mut sys);
+    assert_memmanage(&sys, cfsr::DACCVIOL | cfsr::MMARVALID);
+    assert_eq!(sys.scs0.mmfar(), TASK_END);
+    assert_eq!(mem(&sys, TASK_END - 4), 0, "allowed half not stored");
+    assert_eq!(mem(&sys, TASK_END), 0, "denied half not stored");
+}
+
+#[test]
 fn disabling_the_mpu_makes_sram_executable_again() {
     let mut sys = boot(&[]);
     load_halfwords(&mut sys, TASK, &[0xBF00]);
@@ -355,6 +400,62 @@ fn denied_exception_stacking_is_mstkerr_and_writes_nothing() {
     }
 }
 
+/// A guard region (privileged-only) just below an unprivileged task's
+/// stack (the task RAM). A Thread PUSH running into it is a data access
+/// violation with MMFAR; an exception whose frame would run into it is
+/// MSTKERR without MMFAR.
+#[test]
+fn stack_guard_push_is_daccviol_and_stacking_is_mstkerr() {
+    const GUARD: u32 = TASK - 0x20;
+    // push.w {r0-r12, lr}: 56 bytes from PSP = TASK + 0x20.
+    let mut sys = boot(&[0xE92D, 0x5FFF]);
+    region(&mut sys, 3, GUARD, TASK - 1, 0b00, true, true);
+    unprivileged(&mut sys);
+    arm_mut(&mut sys).reg.sp_process = TASK + 0x20;
+    step(&mut sys);
+    assert_memmanage(&sys, cfsr::DACCVIOL | cfsr::MMARVALID);
+    assert_eq!(sys.scs0.mmfar(), TASK + 0x20 - 56, "lowest pushed word");
+    // The fault's own 32-byte frame fits above the guard.
+    assert_eq!(arm(&sys).reg.sp_process, TASK);
+    assert_eq!(mem(&sys, TASK + 24), CODE, "stacked PC = the PUSH");
+    for a in (GUARD..TASK).step_by(4) {
+        assert_eq!(mem(&sys, a), 0, "guard word {a:#x}");
+    }
+
+    // An interrupt taken at a PSP whose frame reaches into the guard.
+    let mut sys = boot(&[0xBF00, 0xBF00]);
+    region(&mut sys, 3, GUARD, TASK - 1, 0b00, true, true);
+    unprivileged(&mut sys);
+    arm_mut(&mut sys).reg.sp_process = TASK + 0x10;
+    sys.scs0.set_pendst(true);
+    step(&mut sys);
+    assert_memmanage(&sys, cfsr::MSTKERR);
+    assert_eq!(sys.scs0.mmfar(), 0, "no MMFAR for stacking");
+    assert!(sys.scs0.pendst_set(), "SysTick left pending");
+    for a in (GUARD..TASK + 0x10).step_by(4) {
+        assert_eq!(mem(&sys, a), 0, "no frame word at {a:#x}");
+    }
+}
+
+/// HFNMIENA = 0: a HardFault handler returning to an unprivileged Thread
+/// unstacks at the Thread's (positive) priority, so the MPU applies.
+#[test]
+fn unstacking_from_hardfault_is_checked_at_the_returned_to_priority() {
+    // ldr r0, [r1] (denied, MemManage disabled → HardFault)
+    let mut sys = boot(&[0x6808]);
+    sys.scs0.write(0xD24, 0);
+    unprivileged(&mut sys);
+    arm_mut(&mut sys).reg.r[1] = NO_REGION;
+    step(&mut sys);
+    assert_eq!(sys.scs0.vectactive(), 3, "HardFault");
+    // The PSP frame becomes privileged-only before the handler returns.
+    region(&mut sys, 1, TASK, TASK_END - 1, 0b00, true, true);
+    step(&mut sys); // bx lr
+    assert_ne!(sys.scs0.cfsr() & cfsr::MUNSTKERR, 0, "MUNSTKERR");
+    assert_eq!(sys.scs0.vectactive(), 3, "tail-chained into HardFault");
+    assert_eq!(arm(&sys).reg.mode, ExecMode::Handler);
+}
+
 #[test]
 fn denied_exception_return_is_munstkerr() {
     let mut sys = boot(&[0xBF00, 0xBF00, 0xBF00]);
@@ -436,6 +537,63 @@ fn denied_lazy_fp_save_is_mlsperr() {
     assert_eq!(sys.scs0.mmfar(), 0);
     assert_eq!(sys.scs0.vectactive(), 4, "MemManage preempts SysTick");
     assert_eq!(arm(&sys).reg.s[1], 0, "FP instruction did not retire");
+}
+
+/// Unprivileged Thread opens an FP context (FPCA) and SysTick reserves
+/// its lazy FP area on the PSP with `shcsr` enabled; the area is then made
+/// privileged-only. SysTick's handler runs `handler`.
+fn lazy_fp_owned_by_unprivileged_thread(shcsr: u32, handler: &[u16]) -> Rp2350System {
+    // Thread: vmov.f32 s0, #1.0 (opens the FP context); nop
+    let mut sys = boot(&[0xEEB7, 0x0A00, 0xBF00, 0xBF00]);
+    load_halfwords(&mut sys, HANDLER2, handler);
+    sys.bus
+        .sram_mut()
+        .load(VTOR + 4 * 15, &(HANDLER2 | 1).to_le_bytes());
+    sys.scs0.write(0xD24, shcsr);
+    sys.scs0.write(0xD88, 0xF << 20); // CPACR CP10/CP11 full access
+    sys.scs0.write(0xD20, 0xF000_0000); // SysTick priority 0xF0
+    unprivileged(&mut sys);
+    step(&mut sys);
+    sys.scs0.set_pendst(true);
+    step(&mut sys);
+    assert_eq!(sys.scs0.vectactive(), 15);
+    assert_ne!(sys.scs0.fpccr() & fpccr::LSPACT, 0);
+    assert_ne!(sys.scs0.fpccr() & fpccr::HFRDY, 0, "owner at priority >= 0");
+    region(&mut sys, 1, TASK, TASK_END - 1, 0b00, true, true);
+    sys
+}
+
+#[test]
+fn mlsperr_with_memmanage_not_ready_escalates_to_hardfault() {
+    // SysTick handler: vmov.f32 s1, #1.0; bx lr
+    let mut sys = lazy_fp_owned_by_unprivileged_thread(
+        shcsr::BUSFAULTENA | shcsr::USGFAULTENA,
+        &[0xEEF7, 0x0A00, 0x4770],
+    );
+    let f = sys.scs0.fpccr();
+    assert_eq!(f & fpccr::MMRDY, 0, "MemManage was disabled at entry");
+    assert_ne!(f & (fpccr::BFRDY | fpccr::UFRDY), 0);
+    step(&mut sys);
+    assert_eq!(sys.scs0.cfsr(), cfsr::MLSPERR);
+    assert_eq!(sys.scs0.hfsr(), hfsr::FORCED);
+    assert_eq!(sys.scs0.vectactive(), 3, "HardFault preempts SysTick");
+}
+
+/// The lazy save is checked at the owner's recorded priority
+/// (FPCCR.HFRDY), not the executing handler's: a SysTick handler that
+/// raised its priority with `cpsid f` still gets MLSPERR with
+/// HFNMIENA = 0 (MemManage then stays pending behind FAULTMASK).
+#[test]
+fn lazy_fp_save_uses_the_recorded_priority_not_faultmask() {
+    // SysTick handler: cpsid f; vmov.f32 s1, #1.0; bx lr
+    let mut sys =
+        lazy_fp_owned_by_unprivileged_thread(FAULTS_ENA, &[0xB671, 0xEEF7, 0x0A00, 0x4770]);
+    step(&mut sys); // cpsid f
+    assert!(arm(&sys).reg.faultmask);
+    step(&mut sys); // vmov: lazy save denied
+    assert_eq!(sys.scs0.cfsr(), cfsr::MLSPERR);
+    assert_eq!(sys.scs0.vectactive(), 15, "MemManage blocked by FAULTMASK");
+    assert_ne!(sys.scs0.shcsr() & shcsr::MEMFAULTPENDED, 0, "pended");
 }
 
 // ----- exclusives ----------------------------------------------------
@@ -525,6 +683,20 @@ fn faultmask_turns_the_mpu_off_without_hfnmiena() {
     step(&mut sys);
     assert_eq!(sys.scs0.vectactive(), 0);
     assert_eq!(arm(&sys).reg.pc, CODE + 2);
+}
+
+// ----- core 1 --------------------------------------------------------
+
+#[test]
+fn launch_core1_resets_its_mpu() {
+    let mut sys = Rp2350System::new();
+    sys.mpu1.write(reg::RNR, 2);
+    sys.mpu1.write(reg::RBAR, TASK | 0b011);
+    sys.mpu1.write(reg::RLAR, (TASK_END - 0x20) | 1);
+    sys.mpu1.write(reg::CTRL, ctrl::ENABLE | ctrl::PRIVDEFENA);
+    sys.launch_core1(CODE | 1, KSTACK, VTOR);
+    assert_eq!(sys.mpu1, Mpu::new());
+    assert_eq!(sys.mpu1.read(reg::CTRL), 0);
 }
 
 // ----- firmware ------------------------------------------------------
