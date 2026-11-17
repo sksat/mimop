@@ -64,6 +64,9 @@ use super::state::{CpuState, ExecMode};
 /// error, which is treated as "every coprocessor disabled".
 pub const CPACR_ADDR: u32 = 0xE000_ED88;
 
+/// CONTROL.nPRIV (bit 0): Thread mode is unprivileged.
+pub const CONTROL_NPRIV: u8 = 0x01;
+
 /// Current CPACR value, or 0 (all access denied) when the bus has no SCS.
 pub fn read_cpacr<Ctx, B: BusAccessor<Ctx>>(bus: &mut B, ctx: &Ctx) -> u32 {
     bus.read32(ctx, CPACR_ADDR).unwrap_or(0)
@@ -72,7 +75,7 @@ pub fn read_cpacr<Ctx, B: BusAccessor<Ctx>>(bus: &mut B, ctx: &Ctx) -> u32 {
 /// ARMv8-M privilege: Handler mode is always privileged; Thread mode is
 /// privileged unless `CONTROL.nPRIV` (bit 0) is set.
 pub fn is_privileged(state: &CpuState) -> bool {
-    state.mode == ExecMode::Handler || state.control & 0x01 == 0
+    state.mode == ExecMode::Handler || state.control & CONTROL_NPRIV == 0
 }
 
 /// Whether CPACR grants access to coprocessor `coproc` (0..=15) at the

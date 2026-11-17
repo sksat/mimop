@@ -606,6 +606,10 @@ pub enum DecodedInsn {
     ///   - index=true, wback=false: offset `[Rn, #imm]`
     ///   - index=true, wback=true:  pre-index `[Rn, #imm]!`
     ///   - index=false, wback=true: post-index `[Rn], #imm`
+    ///
+    /// `unpriv`: the LDRT / STRT family (T4 with P:U:W = 110 — offset
+    /// addressing, positive imm8): the access is made as unprivileged
+    /// whatever the executing context (`BusAccessor::set_access_mode`).
     LoadStoreImm {
         op: LoadStoreOp,
         rt: u8,
@@ -613,6 +617,7 @@ pub enum DecodedInsn {
         imm: i32,
         index: bool,
         wback: bool,
+        unpriv: bool,
     },
     /// Load or store with register offset and optional LSL shift (T2).
     /// Effective address = `Rn + (Rm << shift)`. No writeback.
@@ -2628,6 +2633,7 @@ fn decode_load_store_single(hw1: u16, hw2: u16) -> DecodedInsn {
             imm: imm12,
             index: true,
             wback: false,
+            unpriv: false,
         }
     } else if (hw2 & 0x0800) != 0 {
         // T4: imm8 with P/U/W
@@ -2658,6 +2664,8 @@ fn decode_load_store_single(hw1: u16, hw2: u16) -> DecodedInsn {
             imm: signed_imm,
             index: p == 1,
             wback: w == 1,
+            // P:U:W = 110 is the LDRT / STRT family.
+            unpriv: p == 1 && u == 1 && w == 0,
         }
     } else if (hw2 & 0x0FC0) == 0 {
         // T2: register offset with optional LSL imm2
@@ -3652,11 +3660,45 @@ mod tests {
                 imm: 0,
                 index: true,
                 wback: false,
+                unpriv: false,
             }
         );
         // STR.W with Rt=15 stays reserved.
         let insn = decode(0xF8C1, Some(0xF000)).unwrap();
         assert!(matches!(insn, DecodedInsn::Undefined { .. }));
+    }
+
+    #[test]
+    fn decode_t4_p1u1w0_is_the_unprivileged_family() {
+        // LDRT r0, [r1, #4] / STRBT r0, [r2] / LDRSHT r3, [r1, #4]
+        for (hw1, hw2, op, rt, rn, imm) in [
+            (0xF851, 0x0E04, LoadStoreOp::Ldr, 0, 1, 4),
+            (0xF802, 0x0E00, LoadStoreOp::Strb, 0, 2, 0),
+            (0xF931, 0x3E04, LoadStoreOp::Ldrsh, 3, 1, 4),
+        ] {
+            assert_eq!(
+                decode(hw1, Some(hw2)).unwrap(),
+                DecodedInsn::LoadStoreImm {
+                    op,
+                    rt,
+                    rn,
+                    imm,
+                    index: true,
+                    wback: false,
+                    unpriv: true,
+                },
+                "{hw1:#06x} {hw2:#06x}"
+            );
+        }
+        // The other T4 forms (P:U:W = 100 negative offset, 111 pre-index)
+        // stay privileged.
+        for hw2 in [0x0C04u16, 0x0F04] {
+            let insn = decode(0xF851, Some(hw2)).unwrap();
+            assert!(
+                matches!(insn, DecodedInsn::LoadStoreImm { unpriv: false, .. }),
+                "{insn:?}"
+            );
+        }
     }
 
     #[test]

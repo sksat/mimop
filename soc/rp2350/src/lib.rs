@@ -11,6 +11,7 @@ pub mod cpu;
 pub mod exclusive;
 pub mod hstx;
 pub mod isa_spec;
+pub mod mpu;
 pub mod multicore;
 pub mod nvic;
 pub mod scs;

@@ -9,9 +9,49 @@ pub enum AccessWidth {
 /// Error from a bus access.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BusError {
-    Unmapped { address: u32 },
-    Alignment { address: u32, width: AccessWidth },
-    ReadOnly { address: u32 },
+    Unmapped {
+        address: u32,
+    },
+    Alignment {
+        address: u32,
+        width: AccessWidth,
+    },
+    ReadOnly {
+        address: u32,
+    },
+    /// Refused by a CPU-side memory-protection policy before reaching the
+    /// bus (an MPU region's permissions, the default memory map's
+    /// execute-never regions). Never produced by a bus slave; an Arm core
+    /// reports it as a MemManage fault.
+    AccessViolation {
+        address: u32,
+    },
+    /// Refused because an unprivileged access targeted a privileged-only
+    /// register (e.g. the RP2350 MPU registers). Never produced by a bus
+    /// slave; an Arm core reports it as a precise BusFault.
+    PrivilegeViolation {
+        address: u32,
+    },
+}
+
+/// Privilege override for the data accesses that follow
+/// ([`BusAccessor::set_access_mode`]), honoured by CPU-side
+/// access-policy decorators (the RP2350 MPU). Buses without an access
+/// policy ignore it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CpuAccessMode {
+    /// The privilege of the executing context (the decorator's default).
+    #[default]
+    Current,
+    /// Checked as an unprivileged access (LDRT / STRT family, a lazy FP
+    /// save owned by an unprivileged context).
+    Unprivileged,
+    /// Checked as a privileged access (a lazy FP save owned by a
+    /// privileged context).
+    Privileged,
+    /// Vector-table read during exception entry: always uses the default
+    /// memory map (never checked against MPU regions).
+    VectorTable,
 }
 
 /// Core bus access abstraction, generic over access context.
@@ -44,6 +84,31 @@ pub trait BusAccessor<Ctx> {
         _kind: BusAccessKind,
     ) -> Result<(), BusError> {
         Ok(())
+    }
+
+    /// Instruction fetch of the halfword at `address`. An access-policy
+    /// decorator checks execute permission here (an `AccessViolation`
+    /// is an instruction access violation); the default is a plain
+    /// [`Self::read16`].
+    fn fetch16(&mut self, ctx: &Ctx, address: u32) -> Result<u16, BusError> {
+        self.read16(ctx, address)
+    }
+
+    /// True for a CPU-side access-policy decorator that checks
+    /// [`Self::fetch16`] itself (execute permission). Executors apply
+    /// their architecture's default execute-never map only when this is
+    /// false, so a bare bus keeps the default-map behaviour.
+    fn has_access_policy(&self) -> bool {
+        false
+    }
+
+    /// Select the privilege the following data accesses are checked
+    /// with, returning the previous mode so the caller can restore it.
+    /// Buses without an access policy ignore it (the default returns
+    /// [`CpuAccessMode::Current`]).
+    fn set_access_mode(&mut self, mode: CpuAccessMode) -> CpuAccessMode {
+        let _ = mode;
+        CpuAccessMode::Current
     }
 
     /// Exclusive read (AHB5 `HEXCL` read: LDREX / LDAEX family). Returns

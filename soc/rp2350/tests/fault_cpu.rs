@@ -224,3 +224,27 @@ fn xpsr_t_bit_follows_epsr_t() {
         "an unstacked T = 0 is kept (next insn: INVSTATE)"
     );
 }
+
+/// A bare bus (no access policy) still gets the default memory map's
+/// execute-never check from the executor: IACCVIOL as
+/// `FetchError(AccessViolation)`, before any bus access.
+#[test]
+fn bare_bus_fetch_from_default_xn_region_is_an_access_violation() {
+    for pc in [0x4000_0000u32, 0xE000_0000] {
+        let mut state = CpuState {
+            reg: Registers {
+                pc,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bus = MockBus::new(pc, 0x100);
+        assert_eq!(
+            execute_one(&mut state, &mut bus, &()),
+            Err(CpuError::FetchError(
+                essiun_core::bus::BusError::AccessViolation { address: pc }
+            ))
+        );
+        assert!(bus.access_log().is_empty(), "{pc:#x}: no bus access");
+    }
+}

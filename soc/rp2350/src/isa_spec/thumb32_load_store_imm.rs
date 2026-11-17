@@ -2721,12 +2721,11 @@ pub const STRH_NEG_W: InstructionSpec<CpuState> = InstructionSpec {
 // P=1,U=1,W=0 is "SEE LDRT": the *unprivileged* load/store family
 // (LDRT/STRT/LDRBT/STRBT/LDRHT/STRHT/LDRSBT/LDRSHT), positive imm8
 // offset, no writeback. These are real instructions — real M33 silicon
-// executes them. Under the current privileged-only, MPU-less machine
-// model their semantics are identical to the plain offset form, and the
-// decoder maps them to `LoadStoreImm { index: true, wback: false }`,
-// which is faithful (see THUMB32_COVERAGE.md, policy kind 1). When
-// privilege/MPU modelling lands (Phase R-5), revisit with a distinct
-// decode variant.
+// executes them. The decoder maps them to `LoadStoreImm { index: true,
+// wback: false, unpriv: true }`: the executor performs the access as
+// unprivileged (`BusAccessor::set_access_mode`), which only the RP2350
+// MPU decorator observes (`crate::mpu`). On the specs' plain `MockBus`
+// the data semantics are those of the offset form.
 //
 // Encoding (T4, P=1, U=1, W=0):
 //   hw1 = 1111 100 S 0 size L Rn    (U_hw1=0 selects the T4/T2 group)

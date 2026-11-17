@@ -31,6 +31,7 @@ use crate::exclusive::{ExclusiveWrite, GlobalMonitor, Master};
 use crate::hstx::{
     DREQ_HSTX, FUNCSEL_HSTX, HSTX_CTRL_BASE, HSTX_FIFO_BASE, HSTX_FIRST_GPIO, HSTX_PIN_COUNT, Hstx,
 };
+use crate::mpu::{Mpu, MpuCheckedBus};
 use crate::multicore::{BootAction, Core1BootProtocol};
 use crate::nvic::Nvic;
 use crate::scs::Scs;
@@ -217,6 +218,11 @@ pub struct Rp2350System {
     /// Per-core SCS (SCB / SysTick / debug stubs).
     pub scs0: Scs,
     pub scs1: Scs,
+    /// Per-core MPU (single bank, `crate::mpu`). Applied to every core
+    /// access by the [`MpuCheckedBus`] decorator, which also hosts its
+    /// registers.
+    pub mpu0: Mpu,
+    pub mpu1: Mpu,
     /// What to do with an architectural fault (UsageFault / SVCall / ...)
     /// raised by the executor. Default [`FaultPolicy::Deliver`].
     fault_policy: FaultPolicy,
@@ -324,6 +330,8 @@ impl Rp2350System {
             nvic1: Nvic::new(),
             scs0: Scs::new(),
             scs1: Scs::new(),
+            mpu0: Mpu::new(),
+            mpu1: Mpu::new(),
             fault_policy: FaultPolicy::default(),
             lockup: None,
             core1_running: false,
@@ -705,6 +713,7 @@ impl Rp2350System {
             state,
             nvic,
             scs,
+            mpu,
             sio,
             bus,
             io_bank0,
@@ -734,15 +743,16 @@ impl Rp2350System {
                 ));
                 return false;
             };
-            let (nvic, scs) = if core_id == 0 {
-                (&mut self.nvic0, &mut self.scs0)
+            let (nvic, scs, mpu) = if core_id == 0 {
+                (&mut self.nvic0, &mut self.scs0, &mut self.mpu0)
             } else {
-                (&mut self.nvic1, &mut self.scs1)
+                (&mut self.nvic1, &mut self.scs1, &mut self.mpu1)
             };
             (
                 state,
                 nvic,
                 scs,
+                mpu,
                 &mut self.sio,
                 &mut self.bus,
                 &mut self.io_bank0,
@@ -767,8 +777,12 @@ impl Rp2350System {
         // rewinds an SVC (which retires before `SvcCall` is returned) so
         // the halt leaves PC on the SVC, as before fault delivery existed.
         let (pc_before, it_before) = (state.pc, state.it_state);
+        // MPU policy inputs, fixed for the instruction: the context's
+        // privilege and whether its execution priority is negative.
+        let privileged = crate::cpu::coproc::is_privileged(state);
+        let negative = mpu_negative_priority(mpu, state, scs, nvic);
         let result = {
-            let mut sys_bus = SystemBus {
+            let sys_bus = SystemBus {
                 bus,
                 sio,
                 io_bank0,
@@ -797,7 +811,8 @@ impl Rp2350System {
                     core_id: core_id as usize,
                 }),
             };
-            execute_one_with_coproc(state, &mut sys_bus, &(), &mut ports)
+            let mut cpu_bus = MpuCheckedBus::new(sys_bus, mpu, privileged, negative);
+            execute_one_with_coproc(state, &mut cpu_bus, &(), &mut ports)
         };
         self.gpio_dirty = gpio_dirty;
 
@@ -841,6 +856,7 @@ impl Rp2350System {
                     cause,
                     crate::sysexc::FaultCause::LazyFpNoCp
                         | crate::sysexc::FaultCause::LazyFpBus { .. }
+                        | crate::sysexc::FaultCause::LazyFpMem { .. }
                 ) {
                     return self.deliver_lazy_fp_fault(core_id, cause);
                 }
@@ -892,17 +908,10 @@ impl Rp2350System {
             && crate::cpu::exception::is_exc_return(state.pc)
         {
             let exc_return = state.pc;
-            // Bus is shared between cores — `core_id` only selects which
-            // NVIC / active-exception stack to update on the return.
-            let mut bus_for_return = SimpleBusOnly {
-                bus: &mut self.bus,
-                monitor: &mut self.global_monitor,
-                core_id,
-            };
-            let (nvic, scs) = if core_id == 0 {
-                (&mut self.nvic0, &mut self.scs0)
+            let (nvic, scs, mpu) = if core_id == 0 {
+                (&mut self.nvic0, &mut self.scs0, &mut self.mpu0)
             } else {
-                (&mut self.nvic1, &mut self.scs1)
+                (&mut self.nvic1, &mut self.scs1, &mut self.mpu1)
             };
             // Re-borrow `state` against the new core handle (the previous
             // borrow scope ended when we exited the per-core borrow block).
@@ -919,6 +928,25 @@ impl Rp2350System {
             // unconditionally, so restore it for an NMI return.
             let faultmask_before = state.faultmask;
             let returning_from_nmi = scs.vectactive() == crate::sysexc::Exception::Nmi.number();
+            // Unstacking is checked with the privilege of the context
+            // returned to, at the priority after deactivation (ARMv8-M
+            // ExceptionReturn deactivates before PopStack).
+            let return_privileged =
+                exc_return & 0x08 == 0 || state.control & crate::cpu::coproc::CONTROL_NPRIV == 0;
+            let return_negative =
+                mpu.enabled() && crate::sysexc::priority_after_return_is_negative(state, scs, nvic);
+            // Bus is shared between cores — `core_id` only selects which
+            // NVIC / active-exception stack to update on the return.
+            let mut bus_for_return = MpuCheckedBus::new(
+                SimpleBusOnly {
+                    bus: &mut self.bus,
+                    monitor: &mut self.global_monitor,
+                    core_id,
+                },
+                mpu,
+                return_privileged,
+                return_negative,
+            );
             match crate::cpu::exception::exception_return(
                 state,
                 &mut bus_for_return,
@@ -1398,11 +1426,20 @@ impl Rp2350System {
         let Some(exc) = crate::sysexc::highest_pending(state, scs, nvic) else {
             return;
         };
-        let mut bus_for_entry = SimpleBusOnly {
-            bus: &mut self.bus,
-            monitor: &mut self.global_monitor,
-            core_id,
+        let mpu = if core_id == 0 {
+            &mut self.mpu0
+        } else {
+            &mut self.mpu1
         };
+        let mut bus_for_entry = entry_bus(
+            &mut self.bus,
+            &mut self.global_monitor,
+            core_id,
+            mpu,
+            state,
+            scs,
+            nvic,
+        );
         let take = match self.fault_policy {
             FaultPolicy::Deliver => crate::sysexc::take_exception,
             FaultPolicy::HaltBeforeDelivery => {
@@ -1462,19 +1499,33 @@ impl Rp2350System {
     /// Deliver a synchronous fault raised by `core_id`'s last instruction.
     /// Returns `false` (system halted) on lockup.
     fn deliver_sync_fault(&mut self, core_id: u32, cause: crate::sysexc::FaultCause) -> bool {
-        let (core, nvic, scs) = if core_id == 0 {
-            (&mut self.core0, &mut self.nvic0, &mut self.scs0)
+        let (core, nvic, scs, mpu) = if core_id == 0 {
+            (
+                &mut self.core0,
+                &mut self.nvic0,
+                &mut self.scs0,
+                &mut self.mpu0,
+            )
         } else {
-            (&mut self.core1, &mut self.nvic1, &mut self.scs1)
+            (
+                &mut self.core1,
+                &mut self.nvic1,
+                &mut self.scs1,
+                &mut self.mpu1,
+            )
         };
         let CpuCore::Arm(state) = core else {
             unreachable!("faults are only raised by an ARM core");
         };
-        let mut bus = SimpleBusOnly {
-            bus: &mut self.bus,
-            monitor: &mut self.global_monitor,
+        let mut bus = entry_bus(
+            &mut self.bus,
+            &mut self.global_monitor,
             core_id,
-        };
+            mpu,
+            state,
+            scs,
+            nvic,
+        );
         match crate::sysexc::deliver_sync_fault(core_id, state, &mut bus, &(), nvic, scs, cause) {
             Ok(_) => true,
             Err(lockup) => {
@@ -1492,19 +1543,33 @@ impl Rp2350System {
     /// FPCCR.LSPACT cleared and the instruction runs on the next step
     /// without the save. Returns `false` (system halted) on lockup.
     fn deliver_lazy_fp_fault(&mut self, core_id: u32, cause: crate::sysexc::FaultCause) -> bool {
-        let (core, nvic, scs) = if core_id == 0 {
-            (&mut self.core0, &mut self.nvic0, &mut self.scs0)
+        let (core, nvic, scs, mpu) = if core_id == 0 {
+            (
+                &mut self.core0,
+                &mut self.nvic0,
+                &mut self.scs0,
+                &mut self.mpu0,
+            )
         } else {
-            (&mut self.core1, &mut self.nvic1, &mut self.scs1)
+            (
+                &mut self.core1,
+                &mut self.nvic1,
+                &mut self.scs1,
+                &mut self.mpu1,
+            )
         };
         let CpuCore::Arm(state) = core else {
             unreachable!("faults are only raised by an ARM core");
         };
-        let mut bus = SimpleBusOnly {
-            bus: &mut self.bus,
-            monitor: &mut self.global_monitor,
+        let mut bus = entry_bus(
+            &mut self.bus,
+            &mut self.global_monitor,
             core_id,
-        };
+            mpu,
+            state,
+            scs,
+            nvic,
+        );
         match crate::sysexc::deliver_lazy_fp_fault(core_id, state, &mut bus, &(), nvic, scs, cause)
         {
             Ok(_) => true,
@@ -1967,6 +2032,39 @@ fn bfar_suffix(scs: &Scs) -> String {
     } else {
         String::new()
     }
+}
+
+/// True when the MPU is enabled and `state`'s execution priority is
+/// negative (NMI, HardFault, FAULTMASK): the MPU then only applies with
+/// `MPU_CTRL.HFNMIENA`. Not computed while the MPU is disabled.
+fn mpu_negative_priority(mpu: &Mpu, state: &crate::cpu::CpuState, scs: &Scs, nvic: &Nvic) -> bool {
+    mpu.enabled() && crate::sysexc::execution_priority(state, scs, nvic) < 0
+}
+
+/// The MPU-checked bus an exception entry runs against: stacking is
+/// checked with the interrupted context's privilege and execution
+/// priority (vector reads bypass the MPU, see `crate::sysexc`).
+fn entry_bus<'a>(
+    bus: &'a mut SimpleBus,
+    monitor: &'a mut GlobalMonitor,
+    core_id: u32,
+    mpu: &'a mut Mpu,
+    state: &crate::cpu::CpuState,
+    scs: &Scs,
+    nvic: &Nvic,
+) -> MpuCheckedBus<'a, SimpleBusOnly<'a>> {
+    let privileged = crate::cpu::coproc::is_privileged(state);
+    let negative = mpu_negative_priority(mpu, state, scs, nvic);
+    MpuCheckedBus::new(
+        SimpleBusOnly {
+            bus,
+            monitor,
+            core_id,
+        },
+        mpu,
+        privileged,
+        negative,
+    )
 }
 
 /// Minimal CPU bus view used by exception entry / return — only routes
@@ -7303,7 +7401,9 @@ mod tests {
         }
         assert!(!sys.step_one());
         assert!(
-            sys.halt_reason().unwrap().contains("ExecuteNever"),
+            sys.halt_reason()
+                .unwrap()
+                .contains("FetchError(AccessViolation"),
             "{:?}",
             sys.halt_reason()
         );

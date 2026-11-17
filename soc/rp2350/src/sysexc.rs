@@ -75,7 +75,7 @@
 
 use std::fmt;
 
-use essiun_core::bus::{BusAccessor, BusError};
+use essiun_core::bus::{BusAccessor, BusError, CpuAccessMode};
 
 use crate::cpu::CpuState;
 use crate::cpu::coproc::is_privileged;
@@ -232,10 +232,14 @@ pub enum FaultCause {
     PreciseBus { address: u32 },
     /// Instruction-fetch BusFault (IBUSERR, no BFAR).
     InstrBus { address: u32 },
-    /// MemManage IACCVIOL: instruction fetch from an Execute-Never region
-    /// of the ARMv8-M default memory map (no MPU is modelled). MMFAR is not
-    /// written (MMARVALID stays clear).
+    /// MemManage IACCVIOL: an instruction fetch the MPU (or, with the MPU
+    /// off, the default memory map's execute-never regions) does not
+    /// allow ([`crate::mpu`]). MMFAR is not written (MMARVALID stays
+    /// clear).
     IAccViol { address: u32 },
+    /// MemManage DACCVIOL: a load / store the MPU does not allow
+    /// (DACCVIOL + MMARVALID, MMFAR = `address`).
+    DAccViol { address: u32 },
     /// UsageFault UNALIGNED: an always-aligned access (LDM / LDRD /
     /// exclusive / VLDR ...) or any unaligned access with CCR.UNALIGN_TRP.
     Unaligned { address: u32 },
@@ -253,12 +257,18 @@ pub enum FaultCause {
     /// Pushing the exception frame for `exception` failed on the bus
     /// (derived BusFault STKERR, no BFAR).
     StackingBus { exception: u16, error: BusError },
+    /// The MPU did not allow pushing the exception frame for `exception`
+    /// (derived MemManage MSTKERR, no MMFAR).
+    StackingMem { exception: u16, address: u32 },
     /// The exception frame for `exception` would go below the stack limit
     /// (derived UsageFault STKOF).
     StackingLimit { exception: u16, limit: u32 },
     /// Exception return (`exc_return`) could not read the frame (BusFault
     /// UNSTKERR).
     Unstacking { exc_return: u32, error: BusError },
+    /// The MPU did not allow exception return `exc_return` to read the
+    /// frame (MemManage MUNSTKERR, no MMFAR).
+    UnstackingMem { exc_return: u32, address: u32 },
     /// Lazy FP state preservation found that the context owning the FP
     /// state (FPCCR.USER) had no CP10 access (UsageFault NOCP, delivered
     /// through FPCCR.UFRDY — [`deliver_lazy_fp_fault`]).
@@ -266,6 +276,10 @@ pub enum FaultCause {
     /// Lazy FP state preservation could not write the reserved FP area at
     /// FPCAR (BusFault LSPERR, no BFAR; delivered through FPCCR.BFRDY).
     LazyFpBus { error: BusError },
+    /// The MPU did not allow lazy FP state preservation to write the
+    /// reserved FP area (MemManage MLSPERR, no MMFAR; delivered through
+    /// FPCCR.MMRDY).
+    LazyFpMem { address: u32 },
 }
 
 impl FaultCause {
@@ -278,6 +292,10 @@ impl FaultCause {
             FaultCause::PreciseBus { .. } => cfsr::PRECISERR | cfsr::BFARVALID,
             FaultCause::InstrBus { .. } => cfsr::IBUSERR,
             FaultCause::IAccViol { .. } => cfsr::IACCVIOL,
+            FaultCause::DAccViol { .. } => cfsr::DACCVIOL | cfsr::MMARVALID,
+            FaultCause::StackingMem { .. } => cfsr::MSTKERR,
+            FaultCause::UnstackingMem { .. } => cfsr::MUNSTKERR,
+            FaultCause::LazyFpMem { .. } => cfsr::MLSPERR,
             FaultCause::Unaligned { .. } => cfsr::UNALIGNED,
             FaultCause::DivByZero => cfsr::DIVBYZERO,
             FaultCause::StackOverflow { .. } | FaultCause::StackingLimit { .. } => cfsr::STKOF,
@@ -306,7 +324,11 @@ impl FaultCause {
             | FaultCause::Unstacking { .. }
             | FaultCause::LazyFpBus { .. } => Exception::BusFault,
             FaultCause::Svc => Exception::SvCall,
-            FaultCause::IAccViol { .. } => Exception::MemManage,
+            FaultCause::IAccViol { .. }
+            | FaultCause::DAccViol { .. }
+            | FaultCause::StackingMem { .. }
+            | FaultCause::UnstackingMem { .. }
+            | FaultCause::LazyFpMem { .. } => Exception::MemManage,
             FaultCause::VectorRead { .. } => Exception::HardFault,
         }
     }
@@ -326,9 +348,27 @@ impl fmt::Display for FaultCause {
             FaultCause::IAccViol { address } => {
                 write!(
                     f,
-                    "MemManage(IACCVIOL: execute-never fetch at {address:#010x})"
+                    "MemManage(IACCVIOL: instruction access violation at {address:#010x})"
                 )
             }
+            FaultCause::DAccViol { address } => {
+                write!(f, "MemManage(DACCVIOL, MMFAR={address:#010x})")
+            }
+            FaultCause::StackingMem { exception, address } => write!(
+                f,
+                "MemManage(MSTKERR: stacking for exception {exception} denied at {address:#010x})"
+            ),
+            FaultCause::UnstackingMem {
+                exc_return,
+                address,
+            } => write!(
+                f,
+                "MemManage(MUNSTKERR: return {exc_return:#010x} denied at {address:#010x})"
+            ),
+            FaultCause::LazyFpMem { address } => write!(
+                f,
+                "MemManage(MLSPERR: lazy FP save denied at {address:#010x})"
+            ),
             FaultCause::Unaligned { address } => {
                 write!(f, "UsageFault(UNALIGNED at {address:#010x})")
             }
@@ -422,8 +462,19 @@ pub fn classify(err: &CpuError) -> Option<FaultCause> {
         {
             Some(FaultCause::PreciseBus { address })
         }
-        CpuError::ExecuteNever { address } => Some(FaultCause::IAccViol { address }),
+        CpuError::BusError(BusError::AccessViolation { address }) => {
+            Some(FaultCause::DAccViol { address })
+        }
+        CpuError::BusError(BusError::PrivilegeViolation { address }) => {
+            Some(FaultCause::PreciseBus { address })
+        }
+        CpuError::FetchError(BusError::AccessViolation { address }) => {
+            Some(FaultCause::IAccViol { address })
+        }
         CpuError::LazyFpSave(LazyFpFault::NoCp) => Some(FaultCause::LazyFpNoCp),
+        CpuError::LazyFpSave(LazyFpFault::Bus(BusError::AccessViolation { address })) => {
+            Some(FaultCause::LazyFpMem { address })
+        }
         CpuError::LazyFpSave(LazyFpFault::Bus(ref error)) if bus_error_is_architectural(error) => {
             Some(FaultCause::LazyFpBus {
                 error: error.clone(),
@@ -572,6 +623,19 @@ fn set_pending(scs: &mut Scs, nvic: &mut Nvic, exc: Exception) -> bool {
     }
 }
 
+/// Vector-table read: always through the default memory map, never
+/// checked against MPU regions ([`CpuAccessMode::VectorTable`]).
+fn read_vector<Ctx, B: BusAccessor<Ctx>>(
+    bus: &mut B,
+    ctx: &Ctx,
+    addr: u32,
+) -> Result<u32, BusError> {
+    let prev = bus.set_access_mode(CpuAccessMode::VectorTable);
+    let result = bus.read32(ctx, addr);
+    bus.set_access_mode(prev);
+    result
+}
+
 /// Fetch the vector of `exc`; on failure latch HFSR.VECTTBL and fall back
 /// to HardFault (if HardFault can still be taken at `exec`), else lock up.
 fn fetch_vector<Ctx, B: BusAccessor<Ctx>>(
@@ -584,7 +648,7 @@ fn fetch_vector<Ctx, B: BusAccessor<Ctx>>(
     exec: i16,
 ) -> Result<(Exception, u32), Lockup> {
     let addr = vector_address(scs, exc.number());
-    let error = match bus.read32(ctx, addr) {
+    let error = match read_vector(bus, ctx, addr) {
         Ok(v) => return Ok((exc, v)),
         Err(error) => error,
     };
@@ -598,7 +662,7 @@ fn fetch_vector<Ctx, B: BusAccessor<Ctx>>(
         return Err(lockup(core, state, scs, cause));
     }
     let hf_addr = vector_address(scs, Exception::HardFault.number());
-    match bus.read32(ctx, hf_addr) {
+    match read_vector(bus, ctx, hf_addr) {
         Ok(v) => Ok((Exception::HardFault, v)),
         Err(error) => Err(lockup(
             core,
@@ -814,7 +878,13 @@ pub fn deliver_lazy_fp_fault<Ctx, B: BusAccessor<Ctx>>(
 /// BusFault. Applied alike to data accesses ([`classify`]), exception
 /// stacking and exception unstacking.
 pub fn bus_error_is_architectural(error: &BusError) -> bool {
-    matches!(*error, BusError::Unmapped { address } if address_has_no_slave(address))
+    match *error {
+        BusError::Unmapped { address } => address_has_no_slave(address),
+        // Access-policy denials (MPU, privileged-only registers) are
+        // always the firmware's.
+        BusError::AccessViolation { .. } | BusError::PrivilegeViolation { .. } => true,
+        BusError::Alignment { .. } | BusError::ReadOnly { .. } => false,
+    }
 }
 
 /// A failed frame push that is delivered as a derived exception: every
@@ -832,6 +902,10 @@ fn stacking_cause(original: Exception, failure: &StackingFailure) -> FaultCause 
         StackingFault::Limit { limit } => FaultCause::StackingLimit {
             exception: original.number(),
             limit,
+        },
+        StackingFault::Bus(BusError::AccessViolation { address }) => FaultCause::StackingMem {
+            exception: original.number(),
+            address,
         },
         StackingFault::Bus(ref error) => FaultCause::StackingBus {
             exception: original.number(),
@@ -902,8 +976,10 @@ pub fn deliver_sync_fault<Ctx, B: BusAccessor<Ctx>>(
 ) -> Result<Exception, Lockup> {
     let exec = execution_priority(state, scs, nvic);
     scs.latch_cfsr(cause.cfsr_bits());
-    if let FaultCause::PreciseBus { address } = cause {
-        scs.latch_bfar(address);
+    match cause {
+        FaultCause::PreciseBus { address } => scs.latch_bfar(address),
+        FaultCause::DAccViol { address } => scs.latch_mmfar(address),
+        _ => {}
     }
     let Some(target) = escalate(scs, nvic, cause.primary_exception(), exec) else {
         return Err(lockup(core, state, scs, cause));
@@ -941,7 +1017,13 @@ pub fn deliver_unstacking_fault<Ctx, B: BusAccessor<Ctx>>(
     if returning != Some(Exception::Nmi.number()) {
         state.faultmask = false;
     }
-    let cause = FaultCause::Unstacking { exc_return, error };
+    let cause = match error {
+        BusError::AccessViolation { address } => FaultCause::UnstackingMem {
+            exc_return,
+            address,
+        },
+        error => FaultCause::Unstacking { exc_return, error },
+    };
     scs.latch_cfsr(cause.cfsr_bits());
     let exec = execution_priority(state, scs, nvic);
     let Some(target) = escalate(scs, nvic, cause.primary_exception(), exec) else {
@@ -951,6 +1033,29 @@ pub fn deliver_unstacking_fault<Ctx, B: BusAccessor<Ctx>>(
     enter_tail_chained(state, target.number(), vector, exc_return);
     activate(scs, nvic, target);
     Ok(target)
+}
+
+/// Whether the execution priority after the active exception returns
+/// (deactivated, FAULTMASK cleared unless it is NMI) is negative — the
+/// priority an exception return's unstacking is checked at
+/// (`MPU_CTRL.HFNMIENA`, [`crate::mpu`]).
+pub fn priority_after_return_is_negative(state: &CpuState, scs: &Scs, nvic: &Nvic) -> bool {
+    let stack = scs.active_stack();
+    let (returning, rest) = match stack.split_last() {
+        Some((&n, rest)) => (Some(n), rest),
+        None => (None, stack),
+    };
+    let base = rest
+        .iter()
+        .filter_map(|&n| Exception::from_number(n))
+        .map(|e| scs.group_priority(exception_priority(e, scs, nvic)))
+        .min()
+        .unwrap_or(THREAD_EXECUTION_PRIORITY as i16);
+    let mut mask = mask_of(state);
+    if returning != Some(Exception::Nmi.number()) {
+        mask.faultmask = false;
+    }
+    boost_mask(mask, scs, base) < 0
 }
 
 /// System exceptions that have a modelled pending state, with that
@@ -2323,11 +2428,95 @@ mod tests {
     }
 
     #[test]
+    fn mpu_denials_classify_by_access_class() {
+        let a = 0x2003_0000;
+        let denied = BusError::AccessViolation { address: a };
+        assert_eq!(
+            classify(&CpuError::BusError(denied.clone())),
+            Some(FaultCause::DAccViol { address: a })
+        );
+        assert_eq!(
+            classify(&CpuError::LazyFpSave(LazyFpFault::Bus(denied.clone()))),
+            Some(FaultCause::LazyFpMem { address: a })
+        );
+        assert_eq!(
+            classify(&CpuError::BusError(BusError::PrivilegeViolation {
+                address: 0xE000_ED94
+            })),
+            Some(FaultCause::PreciseBus {
+                address: 0xE000_ED94
+            })
+        );
+        for (cause, bits) in [
+            (
+                FaultCause::DAccViol { address: a },
+                cfsr::DACCVIOL | cfsr::MMARVALID,
+            ),
+            (
+                FaultCause::StackingMem {
+                    exception: 15,
+                    address: a,
+                },
+                cfsr::MSTKERR,
+            ),
+            (
+                FaultCause::UnstackingMem {
+                    exc_return: 0xFFFF_FFFD,
+                    address: a,
+                },
+                cfsr::MUNSTKERR,
+            ),
+            (FaultCause::LazyFpMem { address: a }, cfsr::MLSPERR),
+        ] {
+            assert_eq!(cause.cfsr_bits(), bits, "{cause}");
+            assert_eq!(cause.primary_exception(), Exception::MemManage);
+        }
+        assert!(bus_error_is_architectural(&denied));
+    }
+
+    #[test]
+    fn daccviol_latches_mmfar() {
+        let (mut state, mut bus, mut nvic, mut scs) = setup();
+        scs.write(0xD24, shcsr::MEMFAULTENA);
+        let taken = deliver_sync_fault(
+            0,
+            &mut state,
+            &mut bus,
+            &(),
+            &mut nvic,
+            &mut scs,
+            FaultCause::DAccViol {
+                address: 0x2003_0004,
+            },
+        )
+        .unwrap();
+        assert_eq!(taken, Exception::MemManage);
+        assert_eq!(scs.cfsr(), cfsr::DACCVIOL | cfsr::MMARVALID);
+        assert_eq!(scs.mmfar(), 0x2003_0004);
+    }
+
+    #[test]
+    fn priority_after_return_drops_the_returning_exception() {
+        let (mut state, _bus, nvic, mut scs) = setup();
+        scs.push_active(Exception::HardFault.number());
+        assert!(!priority_after_return_is_negative(&state, &scs, &nvic));
+        scs.push_active(Exception::Nmi.number());
+        assert!(priority_after_return_is_negative(&state, &scs, &nvic));
+        // FAULTMASK survives only an NMI return.
+        let mut scs2 = Scs::new();
+        scs2.push_active(Exception::SvCall.number());
+        state.faultmask = true;
+        assert!(!priority_after_return_is_negative(&state, &scs2, &nvic));
+        scs2.push_active(Exception::Nmi.number());
+        assert!(priority_after_return_is_negative(&state, &scs2, &nvic));
+    }
+
+    #[test]
     fn iaccviol_is_memmanage_or_escalates() {
         assert_eq!(
-            classify(&CpuError::ExecuteNever {
+            classify(&CpuError::FetchError(BusError::AccessViolation {
                 address: 0xE000_0000
-            }),
+            })),
             Some(FaultCause::IAccViol {
                 address: 0xE000_0000
             })

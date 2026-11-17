@@ -1,4 +1,4 @@
-use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
+use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode};
 
 use super::coproc::{self, CoprocPorts};
 use super::decode::{
@@ -72,19 +72,16 @@ pub enum CpuError {
         target: u32,
     },
     /// The instruction fetch at `PC` (or the second halfword of a 32-bit
-    /// instruction) failed on the bus. Delivered as BusFault IBUSERR (no
-    /// BFAR) when the address is architecturally unmapped; data-access
-    /// failures are [`CpuError::BusError`] (precise BusFault PRECISERR
-    /// with BFAR, or UsageFault UNALIGNED for `BusError::Alignment`).
+    /// instruction, fetched with [`BusAccessor::fetch16`]) failed.
+    /// Delivered as BusFault IBUSERR (no BFAR) when the address is
+    /// architecturally unmapped, and as MemManage IACCVIOL (no MMFAR) for
+    /// `BusError::AccessViolation` — the MPU, or with the MPU off the
+    /// default memory map's execute-never regions ([`is_execute_never`]),
+    /// refused it before any bus access (`crate::mpu::MpuCheckedBus`).
+    /// Data-access failures are [`CpuError::BusError`] (precise BusFault
+    /// PRECISERR with BFAR, UsageFault UNALIGNED for `BusError::Alignment`,
+    /// MemManage DACCVIOL with MMFAR for `BusError::AccessViolation`).
     FetchError(BusError),
-    /// Instruction fetch from an Execute-Never region of the ARMv8-M
-    /// default memory map ([`is_execute_never`]: Device / PPB / vendor
-    /// system space). Checked before the fetch, so no bus access happens.
-    /// Delivered as MemManage IACCVIOL (no MMFAR) by the system layer; no
-    /// MPU is modelled, so this is the only IACCVIOL source.
-    ExecuteNever {
-        address: u32,
-    },
     /// SDIV / UDIV by zero with CCR.DIV_0_TRP = 1 (UsageFault DIVBYZERO).
     /// Rd is not written.
     DivideByZero,
@@ -123,7 +120,8 @@ impl From<BusError> for CpuError {
 }
 
 /// True when `address` lies in an Execute-Never region of the ARMv8-M
-/// default memory map (ARMv8-M ARM B8.1, no MPU): Peripheral
+/// default memory map (ARMv8-M ARM B8.1; applied with the MPU off or as
+/// the PRIVDEFENA background map, `crate::mpu`): Peripheral
 /// `0x4000_0000..=0x5FFF_FFFF`, the Device regions
 /// `0xA000_0000..=0xDFFF_FFFF`, and the PPB / vendor System space
 /// `0xE000_0000..=0xFFFF_FFFF`. Code, SRAM and the RAM regions
@@ -131,6 +129,19 @@ impl From<BusError> for CpuError {
 #[inline]
 pub fn is_execute_never(address: u32) -> bool {
     address >= 0x4000_0000 && !(0x6000_0000..0xA000_0000).contains(&address)
+}
+
+/// Instruction fetch of the halfword at `address`. A bus without an
+/// access policy (bare `MockBus`, test harnesses) gets the default memory
+/// map's execute-never check here; an access-policy decorator (the RP2350
+/// MPU, `crate::mpu`) makes that decision itself in `fetch16`, since an
+/// MPU region may differ from the default map.
+#[inline]
+fn fetch<Ctx, B: BusAccessor<Ctx>>(bus: &mut B, ctx: &Ctx, address: u32) -> Result<u16, CpuError> {
+    if !bus.has_access_policy() && is_execute_never(address) {
+        return Err(CpuError::FetchError(BusError::AccessViolation { address }));
+    }
+    bus.fetch16(ctx, address).map_err(CpuError::FetchError)
 }
 
 /// CCR (SCB) address: the executor reads UNALIGN_TRP / DIV_0_TRP /
@@ -308,8 +319,9 @@ fn execute_fp_check<Ctx, B: BusAccessor<Ctx>>(
 /// stores nothing ([`LazyFpFault::Bus`]); LSPACT then stays set and the
 /// system layer decides between retrying and abandoning the save
 /// (`crate::sysexc::deliver_lazy_fp_fault`). The registers keep their
-/// values afterwards (architecturally UNKNOWN). No MPU is modelled, so the
-/// recorded privilege only matters for CPACR.
+/// values afterwards (architecturally UNKNOWN). The recorded privilege
+/// also selects the MPU check of the stores
+/// ([`BusAccessor::set_access_mode`]; a denial is MemManage MLSPERR).
 fn preserve_fp_state<Ctx, B: BusAccessor<Ctx>>(
     state: &CpuState,
     bus: &mut B,
@@ -322,19 +334,35 @@ fn preserve_fp_state<Ctx, B: BusAccessor<Ctx>>(
     }
     if fpccr_value & fpccr::SPLIMVIOL == 0 {
         let fpcar = bus.read32(ctx, FPCAR_ADDR).unwrap_or(0) & FPCAR_MASK;
-        let fail = |e| CpuError::LazyFpSave(LazyFpFault::Bus(e));
-        preflight_words(bus, ctx, fpcar, 17, BusAccessKind::Write).map_err(fail)?;
-        for (i, &value) in state.s[..16].iter().enumerate() {
-            bus.write32(ctx, fpcar.wrapping_add(4 * i as u32), value)
-                .map_err(fail)?;
-        }
-        bus.write32(ctx, fpcar.wrapping_add(0x40), state.fpscr)
-            .map_err(fail)?;
+        // The FP area is written with the owner's privilege (MPU checks).
+        let prev = bus.set_access_mode(if privileged {
+            CpuAccessMode::Privileged
+        } else {
+            CpuAccessMode::Unprivileged
+        });
+        let stored = store_fp_area(state, bus, ctx, fpcar);
+        bus.set_access_mode(prev);
+        stored.map_err(|e| CpuError::LazyFpSave(LazyFpFault::Bus(e)))?;
     }
     // A failed write leaves FPCCR unchanged; a bus without the SCS (bare
     // `MockBus`) never gets here (it reads LSPACT = 0).
     let _ = bus.write32(ctx, FPCCR_ADDR, fpccr_value & !fpccr::LSPACT);
     Ok(())
+}
+
+/// The stores of [`preserve_fp_state`]: S0-S15 and FPSCR at `fpcar`,
+/// preflighted so a failure stores nothing.
+fn store_fp_area<Ctx, B: BusAccessor<Ctx>>(
+    state: &CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    fpcar: u32,
+) -> Result<(), BusError> {
+    preflight_words(bus, ctx, fpcar, 17, BusAccessKind::Write)?;
+    for (i, &value) in state.s[..16].iter().enumerate() {
+        bus.write32(ctx, fpcar.wrapping_add(4 * i as u32), value)?;
+    }
+    bus.write32(ctx, fpcar.wrapping_add(0x40), state.fpscr)
 }
 
 /// Whether an instruction belongs to the FPv5-SP VFP subset that is gated by
@@ -789,22 +817,15 @@ pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>>(
         return Err(CpuError::InvalidState { target: state.pc });
     }
 
-    // Execute-Never regions of the default memory map (MemManage
-    // IACCVIOL) are rejected before any bus access.
-    if is_execute_never(state.pc) {
-        return Err(CpuError::ExecuteNever { address: state.pc });
-    }
+    // Fetch first halfword. An access-policy bus (the RP2350 MPU
+    // decorator) rejects a non-executable address (MemManage IACCVIOL)
+    // before any bus access.
+    let hw1 = fetch(bus, ctx, state.pc)?;
 
-    // Fetch first halfword
-    let hw1 = bus.read16(ctx, state.pc).map_err(CpuError::FetchError)?;
-
-    // Fetch second halfword if 32-bit prefix
+    // Fetch second halfword if 32-bit prefix (checked on its own).
     let hw2 = if decode::is_32bit_prefix(hw1) {
         let addr = state.pc.wrapping_add(2);
-        if is_execute_never(addr) {
-            return Err(CpuError::ExecuteNever { address: addr });
-        }
-        Some(bus.read16(ctx, addr).map_err(CpuError::FetchError)?)
+        Some(fetch(bus, ctx, addr)?)
     } else {
         None
     };
@@ -1786,6 +1807,7 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             imm,
             index,
             wback,
+            ..
         } => {
             let base = state.read_reg(rn);
             let offset_addr = base.wrapping_add(imm as u32);
@@ -1810,8 +1832,15 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             imm,
             index,
             wback,
+            unpriv,
         } => {
-            execute_load_store_imm(state, bus, ctx, op, rt, rn, imm, index, wback)?;
+            // LDRT / STRT family: checked as an unprivileged access.
+            let prev = unpriv.then(|| bus.set_access_mode(CpuAccessMode::Unprivileged));
+            let result = execute_load_store_imm(state, bus, ctx, op, rt, rn, imm, index, wback);
+            if let Some(prev) = prev {
+                bus.set_access_mode(prev);
+            }
+            result?;
             Ok(true)
         }
 

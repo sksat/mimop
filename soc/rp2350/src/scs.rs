@@ -474,6 +474,13 @@ impl Scs {
         self.cfsr |= cfsr::BFARVALID;
     }
 
+    /// Latch a MemManage data access violation address: MMFAR = `address`
+    /// and CFSR.MMARVALID.
+    pub fn latch_mmfar(&mut self, address: u32) {
+        self.mmfar = address;
+        self.cfsr |= cfsr::MMARVALID;
+    }
+
     /// Latch HFSR bits (sticky until software W1Cs them).
     pub fn latch_hfsr(&mut self, bits: u32) {
         self.hfsr |= bits & hfsr::DEFINED;
