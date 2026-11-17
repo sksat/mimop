@@ -1,0 +1,240 @@
+"""Unit tests for scripts/release.py (stdlib only).
+
+Run: python3 -m unittest discover -s scripts/tests -v
+"""
+
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+
+import release  # noqa: E402
+
+
+def pkg(name, deps=(), dev_deps=(), publish=None, **meta):
+    """Build a minimal `cargo metadata` package entry."""
+    dependencies = [
+        {"name": d, "kind": None, "path": f"/ws/{d}", "req": "^0.1.0"} for d in deps
+    ] + [
+        # path-only dev-dependency (no `version`): cargo reports req "*"
+        {"name": d, "kind": "dev", "path": f"/ws/{d}", "req": "*"}
+        for d in dev_deps
+    ]
+    base = {
+        "name": name,
+        "version": "0.1.0",
+        "publish": publish,
+        "dependencies": dependencies,
+        "manifest_path": f"/ws/{name}/Cargo.toml",
+        "description": f"{name} crate",
+        "license": "MPL-2.0",
+        "repository": "https://github.com/sksat/essiun",
+        "homepage": "https://github.com/sksat/essiun",
+        "documentation": f"https://docs.rs/{name}",
+        "readme": "../README.md",
+        "keywords": ["emulator"],
+        "categories": ["emulators"],
+    }
+    base.update(meta)
+    return base
+
+
+WORKSPACE = [
+    pkg("essiun-cli", deps=["essiun-core", "essiun-rp-pico", "essiun-arduino-uno"]),
+    pkg("essiun-rp-pico", deps=["essiun-rp2040", "essiun-core", "essiun-circuit"],
+        dev_deps=["essiun-testkit"]),
+    pkg("essiun-rp2040", deps=["essiun-core", "essiun-rp-common", "essiun-peripheral-ip"],
+        dev_deps=["essiun-testkit"]),
+    pkg("essiun-rp-common", deps=["essiun-core", "essiun-peripheral-ip"]),
+    pkg("essiun-arduino-uno", deps=["essiun-core", "essiun-atmega328p"]),
+    pkg("essiun-atmega328p", deps=["essiun-core"]),
+    pkg("essiun-peripheral-ip"),
+    pkg("essiun-circuit"),
+    pkg("essiun-core"),
+    pkg("essiun-testkit", deps=["essiun-core"], publish=[]),
+    pkg("essiun-wasm", deps=["essiun-core", "essiun-rp-pico"], publish=[]),
+]
+
+
+class PublishOrderTest(unittest.TestCase):
+    def test_excludes_publish_false_crates(self):
+        order = release.publish_order(WORKSPACE)
+        self.assertNotIn("essiun-testkit", order)
+        self.assertNotIn("essiun-wasm", order)
+
+    def test_every_dependency_precedes_its_dependent(self):
+        order = release.publish_order(WORKSPACE)
+        pos = {name: i for i, name in enumerate(order)}
+        for p in WORKSPACE:
+            if p["name"] not in pos:
+                continue
+            for d in p["dependencies"]:
+                if d["kind"] == "dev" or d["name"] not in pos:
+                    continue
+                self.assertLess(pos[d["name"]], pos[p["name"]],
+                                f"{d['name']} must be published before {p['name']}")
+
+    def test_layered_and_deterministic(self):
+        # Leaves first (alphabetical within a layer), then SoC-common, SoCs,
+        # boards, and the CLI last; input order must not matter.
+        expected = [
+            "essiun-circuit", "essiun-core", "essiun-peripheral-ip",
+            "essiun-atmega328p", "essiun-rp-common",
+            "essiun-arduino-uno", "essiun-rp2040",
+            "essiun-rp-pico",
+            "essiun-cli",
+        ]
+        self.assertEqual(release.publish_order(WORKSPACE), expected)
+        self.assertEqual(release.publish_order(list(reversed(WORKSPACE))), expected)
+
+    def test_dev_dependency_cycles_are_ignored(self):
+        ws = [pkg("a", dev_deps=["b"]), pkg("b", deps=["a"])]
+        self.assertEqual(release.publish_order(ws), ["a", "b"])
+
+    def test_normal_dependency_cycle_is_an_error(self):
+        ws = [pkg("a", deps=["b"]), pkg("b", deps=["a"])]
+        with self.assertRaises(release.ReleaseError):
+            release.publish_order(ws)
+
+    def test_publishable_crate_depending_on_unpublishable_one_is_an_error(self):
+        ws = [pkg("a", deps=["hidden"]), pkg("hidden", publish=[])]
+        with self.assertRaises(release.ReleaseError):
+            release.publish_order(ws)
+
+    def test_versioned_dev_dependency_on_unpublishable_crate_is_an_error(self):
+        # cargo keeps a dev-dependency that carries a `version` in the packaged
+        # manifest, so it must resolve on crates.io: a publish=false target
+        # would make `cargo publish` fail.
+        ws = [pkg("a", dev_deps=["kit"]), pkg("kit", publish=[])]
+        self.assertEqual(release.publish_order(ws), ["a"])  # path-only: stripped
+        ws[0]["dependencies"][0]["req"] = "^0.1.0"
+        with self.assertRaises(release.ReleaseError):
+            release.publish_order(ws)
+
+
+class TagTest(unittest.TestCase):
+    def test_matching_tag(self):
+        release.check_tag("v0.1.0", "0.1.0")
+        release.check_tag("refs/tags/v1.2.3-rc.1", "1.2.3-rc.1")
+
+    def test_mismatched_or_malformed_tag(self):
+        for tag in ["v0.1.1", "0.1.0", "v0.1", "release-0.1.0", "v0.1.0 "]:
+            with self.subTest(tag=tag), self.assertRaises(release.ReleaseError):
+                release.check_tag(tag, "0.1.0")
+
+    def test_workspace_version_requires_single_version(self):
+        self.assertEqual(release.workspace_version(WORKSPACE), "0.1.0")
+        skewed = WORKSPACE + [pkg("essiun-extra", version="0.2.0")]
+        with self.assertRaises(release.ReleaseError):
+            release.workspace_version(skewed)
+
+    def test_workspace_version_ignores_unpublished_crates(self):
+        ws = WORKSPACE + [pkg("essiun-private", version="9.9.9", publish=[])]
+        self.assertEqual(release.workspace_version(ws), "0.1.0")
+
+
+class MetadataLintTest(unittest.TestCase):
+    def test_complete_metadata_passes(self):
+        self.assertEqual(release.lint_metadata(pkg("essiun-core")), [])
+
+    def test_missing_fields_are_reported(self):
+        for field in ["description", "license", "repository", "readme", "documentation"]:
+            with self.subTest(field=field):
+                problems = release.lint_metadata(pkg("x", **{field: None}))
+                self.assertTrue(any(field in p for p in problems), problems)
+
+    def test_keyword_rules(self):
+        too_many = pkg("x", keywords=["a", "b", "c", "d", "e", "f"])
+        self.assertTrue(release.lint_metadata(too_many))
+        bad_chars = pkg("x", keywords=["cortex m"])
+        self.assertTrue(release.lint_metadata(bad_chars))
+        too_long = pkg("x", keywords=["a" * 21])
+        self.assertTrue(release.lint_metadata(too_long))
+
+    def test_category_must_be_a_known_crates_io_slug(self):
+        self.assertTrue(release.lint_metadata(pkg("x", categories=["emulator"])))
+        self.assertEqual(
+            release.lint_metadata(pkg("x", categories=["development-tools::testing"])), [])
+
+
+class PackageContentsTest(unittest.TestCase):
+    def test_allowed_files(self):
+        files = [
+            "Cargo.toml", "Cargo.toml.orig", "Cargo.lock", ".cargo_vcs_info.json",
+            "README.md", "LICENSE", "src/lib.rs", "src/cpu/mod.rs",
+        ]
+        self.assertEqual(release.check_package_files("essiun-x", files), [])
+
+    def test_tests_and_vendored_files_are_rejected(self):
+        for bad in [
+            "tests/e2e.rs",
+            "tests/firmware/pico_sdk_dcp/dcp_canned.inc.S",
+            "benches/step.rs",
+            "THUMB32_COVERAGE.md",
+            "proptest-regressions/cpu.txt",
+        ]:
+            with self.subTest(file=bad):
+                problems = release.check_package_files(
+                    "essiun-x", ["Cargo.toml", "LICENSE", "README.md", "src/lib.rs", bad])
+                self.assertEqual(len(problems), 1, problems)
+
+    def test_package_must_ship_license_and_readme(self):
+        problems = release.check_package_files("essiun-x", ["Cargo.toml", "src/lib.rs"])
+        self.assertTrue(any("LICENSE" in p for p in problems))
+        self.assertTrue(any("README.md" in p for p in problems))
+
+
+class IndexPathTest(unittest.TestCase):
+    def test_sparse_index_paths(self):
+        self.assertEqual(release.sparse_index_path("essiun-core"), "es/si/essiun-core")
+        self.assertEqual(release.sparse_index_path("Abc"), "3/a/abc")
+        self.assertEqual(release.sparse_index_path("ab"), "2/ab")
+        self.assertEqual(release.sparse_index_path("a"), "1/a")
+
+    def test_published_versions_parsing(self):
+        body = '{"name":"x","vers":"0.1.0"}\n{"name":"x","vers":"0.2.0","yanked":true}\n'
+        self.assertEqual(release.parse_index_versions(body), {"0.1.0", "0.2.0"})
+
+
+CHANGELOG = """# Changelog
+
+Intro text.
+
+## [Unreleased]
+
+### Added
+- something new
+
+## [0.2.0] - 2027-01-01
+
+### Fixed
+- a bug
+
+## [0.1.0] - 2026-11-30
+
+### Added
+- first release
+
+[Unreleased]: https://github.com/sksat/essiun/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/sksat/essiun/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/sksat/essiun/releases/tag/v0.1.0
+"""
+
+
+class ChangelogTest(unittest.TestCase):
+    def test_extracts_the_section_body(self):
+        self.assertEqual(release.changelog_section(CHANGELOG, "0.2.0"), "### Fixed\n- a bug")
+        self.assertEqual(release.changelog_section(CHANGELOG, "0.1.0"), "### Added\n- first release")
+
+    def test_missing_version_is_an_error(self):
+        with self.assertRaises(release.ReleaseError):
+            release.changelog_section(CHANGELOG, "0.3.0")
+
+    def test_empty_section_is_an_error(self):
+        with self.assertRaises(release.ReleaseError):
+            release.changelog_section("## [0.1.0] - 2026-11-30\n\n## [0.0.1]\n", "0.1.0")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""Release helper for the essiun workspace (Python 3 stdlib only).
+
+Subcommands:
+
+  order                 Print the crates.io publish order (one crate per line).
+  check-tag TAG         Fail unless TAG == "v<workspace version>".
+  lint                  Check crates.io metadata of every publishable crate.
+  check-package         Run `cargo package --list` for every publishable crate
+                        and fail if a package would ship anything outside the
+                        allow-list (src/, README.md, LICENSE, manifests).
+  changelog VERSION     Print the CHANGELOG.md section of VERSION (release notes).
+  publish [--execute]   Publish every publishable crate in order, skipping
+                        versions already on crates.io (so a failed release can
+                        be resumed by re-running). Without --execute it only
+                        prints what it would do.
+
+See docs/RELEASING.md for how this is wired into .github/workflows/release.yml.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+# crates.io category slugs used (or reasonably usable) by this workspace.
+# The full list lives at https://crates.io/category_slugs; keep this a strict
+# subset so a typo is caught before `cargo publish` rejects it.
+KNOWN_CATEGORIES = {
+    "command-line-utilities",
+    "development-tools",
+    "development-tools::debugging",
+    "development-tools::testing",
+    "embedded",
+    "emulators",
+    "hardware-support",
+    "simulation",
+    "wasm",
+}
+
+REQUIRED_FIELDS = ("description", "license", "repository", "readme", "documentation")
+
+KEYWORD_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_+-]{0,19}$")
+
+# Files a published essiun crate may contain. Tests, benches and fixtures are
+# deliberately kept out: they reference firmware sources across crate
+# boundaries (../../rp-common/tests/firmware/...) and include third-party
+# pico-sdk excerpts (see THIRD_PARTY_NOTICES.md), neither of which belongs in
+# a crates.io package.
+ALLOWED_PACKAGE_FILE = re.compile(
+    r"^(Cargo\.toml|Cargo\.toml\.orig|Cargo\.lock|\.cargo_vcs_info\.json"
+    r"|README\.md|LICENSE|src/.+\.rs)$"
+)
+REQUIRED_PACKAGE_FILES = ("LICENSE", "README.md")
+
+TAG_RE = re.compile(r"^(?:refs/tags/)?v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$")
+
+
+class ReleaseError(Exception):
+    pass
+
+
+# --- pure logic (unit-tested in scripts/tests/test_release.py) -------------
+
+
+def is_publishable(package: dict) -> bool:
+    # cargo metadata: publish == null -> any registry; [] -> publish = false.
+    return package.get("publish") is None or "crates-io" in package["publish"]
+
+
+def publish_order(packages: list[dict]) -> list[str]:
+    """Topological publish order of the publishable workspace crates.
+
+    Crates are grouped by dependency depth (leaves first) and sorted by name
+    inside a group, so the order is deterministic and independent of the
+    input order. Dev-dependencies do not constrain the order (cargo strips
+    path-only dev-dependencies when packaging), but a publishable crate may
+    not depend on an unpublishable one, and a dev-dependency that carries a
+    version requirement must also be publishable.
+    """
+    by_name = {p["name"]: p for p in packages}
+    publishable = {p["name"] for p in packages if is_publishable(p)}
+
+    deps: dict[str, set[str]] = {}
+    for name in sorted(publishable):
+        edges = set()
+        for d in by_name[name]["dependencies"]:
+            if d["name"] not in by_name or d["name"] == name:
+                continue  # external crate
+            if d["name"] not in publishable:
+                path_only = d.get("req") in (None, "*")
+                if d.get("kind") == "dev" and path_only:
+                    continue
+                raise ReleaseError(
+                    f"{name} depends on {d['name']} (kind={d.get('kind') or 'normal'}), "
+                    "which has publish = false; drop the `version` from a dev-dependency "
+                    "or make the dependency publishable"
+                )
+            if d.get("kind") == "dev":
+                continue
+            edges.add(d["name"])
+        deps[name] = edges
+
+    depth: dict[str, int] = {}
+    visiting: set[str] = set()
+
+    def visit(name: str) -> int:
+        if name in depth:
+            return depth[name]
+        if name in visiting:
+            raise ReleaseError(f"dependency cycle through {name}")
+        visiting.add(name)
+        d = 1 + max((visit(x) for x in deps[name]), default=-1)
+        visiting.discard(name)
+        depth[name] = d
+        return d
+
+    for name in deps:
+        visit(name)
+    return sorted(deps, key=lambda n: (depth[n], n))
+
+
+def check_tag(tag: str, version: str) -> None:
+    m = TAG_RE.match(tag)
+    if not m:
+        raise ReleaseError(f"tag {tag!r} is not of the form v<MAJOR>.<MINOR>.<PATCH>")
+    if m.group(1) != version:
+        raise ReleaseError(f"tag {tag!r} does not match workspace version {version}")
+
+
+def workspace_version(packages: list[dict]) -> str:
+    versions = {p["version"] for p in packages if is_publishable(p)}
+    if len(versions) != 1:
+        raise ReleaseError(f"publishable crates disagree on version: {sorted(versions)}")
+    return versions.pop()
+
+
+def lint_metadata(package: dict) -> list[str]:
+    name = package["name"]
+    problems = []
+    for field in REQUIRED_FIELDS:
+        if not package.get(field):
+            problems.append(f"{name}: missing `{field}`")
+    keywords = package.get("keywords") or []
+    if len(keywords) > 5:
+        problems.append(f"{name}: {len(keywords)} keywords (crates.io allows at most 5)")
+    for kw in keywords:
+        if not KEYWORD_RE.match(kw):
+            problems.append(f"{name}: invalid keyword {kw!r}")
+    categories = package.get("categories") or []
+    if len(categories) > 5:
+        problems.append(f"{name}: {len(categories)} categories (crates.io allows at most 5)")
+    for cat in categories:
+        if cat not in KNOWN_CATEGORIES:
+            problems.append(f"{name}: unknown crates.io category {cat!r}")
+    return problems
+
+
+def check_package_files(name: str, files: list[str]) -> list[str]:
+    problems = [
+        f"{name}: unexpected file in package: {f}"
+        for f in files
+        if not ALLOWED_PACKAGE_FILE.match(f)
+    ]
+    for required in REQUIRED_PACKAGE_FILES:
+        if required not in files:
+            problems.append(f"{name}: package is missing {required}")
+    return problems
+
+
+def sparse_index_path(name: str) -> str:
+    n = name.lower()
+    if len(n) <= 2:
+        return f"{len(n)}/{n}"
+    if len(n) == 3:
+        return f"3/{n[0]}/{n}"
+    return f"{n[0:2]}/{n[2:4]}/{n}"
+
+
+def parse_index_versions(body: str) -> set[str]:
+    return {json.loads(line)["vers"] for line in body.splitlines() if line.strip()}
+
+
+def changelog_section(text: str, version: str) -> str:
+    """Body of the `## [VERSION] ...` section of a Keep a Changelog file."""
+    lines = text.splitlines()
+    heading = re.compile(r"^## \[" + re.escape(version) + r"\]")
+    for i, line in enumerate(lines):
+        if heading.match(line):
+            body = []
+            for rest in lines[i + 1 :]:
+                if rest.startswith("## ") or re.match(r"^\[[^\]]+\]: ", rest):
+                    break
+                body.append(rest)
+            section = "\n".join(body).strip()
+            if not section:
+                raise ReleaseError(f"CHANGELOG section for {version} is empty")
+            return section
+    raise ReleaseError(f"CHANGELOG has no section for {version}")
+
+
+# --- I/O ------------------------------------------------------------------
+
+
+def cargo_metadata() -> list[dict]:
+    out = subprocess.run(
+        ["cargo", "metadata", "--format-version", "1", "--no-deps", "--locked"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    return json.loads(out)["packages"]
+
+
+def published_versions(name: str) -> set[str]:
+    url = f"https://index.crates.io/{sparse_index_path(name)}"
+    req = urllib.request.Request(url, headers={"User-Agent": "essiun-release-script"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return parse_index_versions(resp.read().decode())
+    except urllib.error.HTTPError as e:
+        if e.code in (403, 404):  # not published yet
+            return set()
+        raise
+
+
+def cmd_order(_args) -> int:
+    print("\n".join(publish_order(cargo_metadata())))
+    return 0
+
+
+def cmd_check_tag(args) -> int:
+    check_tag(args.tag, workspace_version(cargo_metadata()))
+    print(f"tag {args.tag} matches the workspace version")
+    return 0
+
+
+def cmd_lint(_args) -> int:
+    packages = cargo_metadata()
+    problems = [p for pkg in packages if is_publishable(pkg) for p in lint_metadata(pkg)]
+    publish_order(packages)  # also validates the dependency graph
+    for p in problems:
+        print(p, file=sys.stderr)
+    return 1 if problems else 0
+
+
+def cmd_check_package(_args) -> int:
+    problems = []
+    for name in publish_order(cargo_metadata()):
+        files = subprocess.run(
+            ["cargo", "package", "--list", "--allow-dirty", "-p", name],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.split()
+        problems += check_package_files(name, files)
+        print(f"{name}: {len(files)} files")
+    for p in problems:
+        print(p, file=sys.stderr)
+    return 1 if problems else 0
+
+
+def cmd_changelog(args) -> int:
+    with open(args.file, encoding="utf-8") as f:
+        print(changelog_section(f.read(), args.version))
+    return 0
+
+
+def cmd_publish(args) -> int:
+    packages = cargo_metadata()
+    version = workspace_version(packages)
+    for name in publish_order(packages):
+        if version in published_versions(name):
+            print(f"skip {name} {version}: already on crates.io")
+            continue
+        cmd = ["cargo", "publish", "--locked", "-p", name]
+        if not args.execute:
+            print("would run:", " ".join(cmd))
+            continue
+        print("running:", " ".join(cmd), flush=True)
+        subprocess.run(cmd, check=True)
+        # cargo waits for the new version to appear in the index before
+        # returning; a short pause keeps us well inside the crates.io
+        # new-crate rate limit when publishing many new names at once.
+        time.sleep(args.delay)
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("order").set_defaults(func=cmd_order)
+    p = sub.add_parser("check-tag")
+    p.add_argument("tag")
+    p.set_defaults(func=cmd_check_tag)
+    sub.add_parser("lint").set_defaults(func=cmd_lint)
+    sub.add_parser("check-package").set_defaults(func=cmd_check_package)
+    p = sub.add_parser("changelog")
+    p.add_argument("version")
+    p.add_argument("--file", default="CHANGELOG.md")
+    p.set_defaults(func=cmd_changelog)
+    p = sub.add_parser("publish")
+    p.add_argument("--execute", action="store_true", help="actually run cargo publish")
+    p.add_argument("--delay", type=float, default=10.0, help="seconds between publishes")
+    p.set_defaults(func=cmd_publish)
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)
+    except ReleaseError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
