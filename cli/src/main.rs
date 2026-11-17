@@ -8,7 +8,11 @@ use std::process;
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(name = "essiun", about = "RP2040 emulator CLI")]
+#[command(
+    name = "essiun",
+    version,
+    about = "Deterministic microcontroller emulator CLI (RP2040, RP2350, ATmega328P)"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
