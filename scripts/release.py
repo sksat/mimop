@@ -3,6 +3,7 @@
 
 Subcommands:
 
+  version               Print the (single) version of the publishable crates.
   order                 Print the crates.io publish order (one crate per line).
   check-tag TAG         Fail unless TAG == "v<workspace version>".
   lint                  Check crates.io metadata of every publishable crate.
@@ -12,7 +13,8 @@ Subcommands:
   changelog VERSION     Print the CHANGELOG.md section of VERSION (release notes).
   publish [--execute]   Publish every publishable crate in order, skipping
                         versions already on crates.io (so a failed release can
-                        be resumed by re-running). Without --execute it only
+                        be resumed by re-running) and retrying failures
+                        (--retries / --retry-wait). Without --execute it only
                         prints what it would do.
 
 See docs/RELEASING.md for how this is wired into .github/workflows/release.yml.
@@ -205,6 +207,30 @@ def changelog_section(text: str, version: str) -> str:
     raise ReleaseError(f"CHANGELOG has no section for {version}")
 
 
+def publish_all(order, is_published, run, sleep, *, retries, retry_wait, delay):
+    """Publish `order` one crate at a time.
+
+    Crates whose version is already on the registry are skipped, so a release
+    can be resumed by re-running. A failed `cargo publish` is retried up to
+    `retries` times, `retry_wait` seconds apart: crates.io rate-limits the
+    creation of new crate names, which the first release (13 new names) hits.
+    """
+    for name in order:
+        if is_published(name):
+            print(f"skip {name}: this version is already on crates.io")
+            continue
+        for attempt in range(retries + 1):
+            if run(name):
+                break
+            if is_published(name):  # published although cargo reported failure
+                break
+            if attempt == retries:
+                raise ReleaseError(f"publishing {name} failed after {retries + 1} attempt(s)")
+            print(f"publishing {name} failed; retrying in {retry_wait:.0f}s", flush=True)
+            sleep(retry_wait)
+        sleep(delay)
+
+
 # --- I/O ------------------------------------------------------------------
 
 
@@ -228,6 +254,11 @@ def published_versions(name: str) -> set[str]:
         if e.code in (403, 404):  # not published yet
             return set()
         raise
+
+
+def cmd_version(_args) -> int:
+    print(workspace_version(cargo_metadata()))
+    return 0
 
 
 def cmd_order(_args) -> int:
@@ -275,26 +306,36 @@ def cmd_changelog(args) -> int:
 def cmd_publish(args) -> int:
     packages = cargo_metadata()
     version = workspace_version(packages)
-    for name in publish_order(packages):
-        if version in published_versions(name):
-            print(f"skip {name} {version}: already on crates.io")
-            continue
-        cmd = ["cargo", "publish", "--locked", "-p", name]
+    order = publish_order(packages)
+    extra = ["--no-verify"] if args.no_verify else []
+
+    def is_published(name: str) -> bool:
+        return version in published_versions(name)
+
+    def run(name: str) -> bool:
+        cmd = ["cargo", "publish", "--locked", *extra, "-p", name]
         if not args.execute:
             print("would run:", " ".join(cmd))
-            continue
+            return True
         print("running:", " ".join(cmd), flush=True)
-        subprocess.run(cmd, check=True)
-        # cargo waits for the new version to appear in the index before
-        # returning; a short pause keeps us well inside the crates.io
-        # new-crate rate limit when publishing many new names at once.
-        time.sleep(args.delay)
+        return subprocess.run(cmd).returncode == 0
+
+    publish_all(
+        order,
+        is_published,
+        run,
+        time.sleep,
+        retries=args.retries,
+        retry_wait=args.retry_wait,
+        delay=args.delay if args.execute else 0,
+    )
     return 0
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("version").set_defaults(func=cmd_version)
     sub.add_parser("order").set_defaults(func=cmd_order)
     p = sub.add_parser("check-tag")
     p.add_argument("tag")
@@ -307,7 +348,14 @@ def main(argv: list[str]) -> int:
     p.set_defaults(func=cmd_changelog)
     p = sub.add_parser("publish")
     p.add_argument("--execute", action="store_true", help="actually run cargo publish")
-    p.add_argument("--delay", type=float, default=10.0, help="seconds between publishes")
+    p.add_argument("--delay", type=float, default=5.0, help="seconds between publishes")
+    p.add_argument("--retries", type=int, default=0, help="retries per crate on failure")
+    p.add_argument("--retry-wait", type=float, default=660.0, help="seconds between retries")
+    p.add_argument(
+        "--no-verify",
+        action="store_true",
+        help="skip cargo's verify build (the release workflow verified every package already)",
+    )
     p.set_defaults(func=cmd_publish)
     args = parser.parse_args(argv)
     try:

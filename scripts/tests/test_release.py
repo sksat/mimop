@@ -197,6 +197,70 @@ class IndexPathTest(unittest.TestCase):
         self.assertEqual(release.parse_index_versions(body), {"0.1.0", "0.2.0"})
 
 
+class FakeRegistry:
+    """Records publish attempts; fails the first `failures[name]` of them."""
+
+    def __init__(self, published=(), failures=None):
+        self.published = set(published)
+        self.failures = dict(failures or {})
+        self.attempts = []
+        self.sleeps = []
+
+    def is_published(self, name):
+        return name in self.published
+
+    def run(self, name):
+        self.attempts.append(name)
+        if self.failures.get(name, 0) > 0:
+            self.failures[name] -= 1
+            return False
+        self.published.add(name)
+        return True
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+
+
+class PublishAllTest(unittest.TestCase):
+    def publish(self, reg, order, **kw):
+        kw.setdefault("retries", 0)
+        kw.setdefault("retry_wait", 600)
+        kw.setdefault("delay", 0)
+        return release.publish_all(order, reg.is_published, reg.run, reg.sleep, **kw)
+
+    def test_publishes_in_order_and_skips_existing_versions(self):
+        reg = FakeRegistry(published={"b"})
+        self.publish(reg, ["a", "b", "c"])
+        self.assertEqual(reg.attempts, ["a", "c"])
+
+    def test_retries_after_waiting(self):
+        # crates.io rate-limits brand-new crate names; a rejected publish is
+        # retried after `retry_wait` seconds.
+        reg = FakeRegistry(failures={"b": 2})
+        self.publish(reg, ["a", "b", "c"], retries=3, retry_wait=660)
+        self.assertEqual(reg.attempts, ["a", "b", "b", "b", "c"])
+        self.assertEqual(reg.sleeps.count(660), 2)
+
+    def test_a_failure_that_actually_published_is_not_retried(self):
+        reg = FakeRegistry(failures={"a": 1})
+        orig_run = reg.run
+
+        def run_then_appear(name):
+            ok = orig_run(name)
+            reg.published.add(name)  # e.g. cargo timed out waiting for the index
+            return ok
+
+        release.publish_all(["a", "b"], reg.is_published, run_then_appear, reg.sleep,
+                            retries=3, retry_wait=1, delay=0)
+        self.assertEqual(reg.attempts, ["a", "b"])
+
+    def test_gives_up_after_retries(self):
+        reg = FakeRegistry(failures={"a": 5})
+        with self.assertRaises(release.ReleaseError):
+            self.publish(reg, ["a", "b"], retries=2)
+        self.assertEqual(reg.attempts, ["a", "a", "a"])
+
+
 CHANGELOG = """# Changelog
 
 Intro text.
