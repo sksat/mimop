@@ -84,6 +84,9 @@ jobs:
           cache-dependency-path: web/pnpm-lock.yaml
       - name: Build
         working-directory: web
+        env:
+          # Shows the "Licenses" link; the next steps write the file it opens.
+          VITE_THIRD_PARTY_LICENSES: "1"
         run: |
           pnpm install --frozen-lockfile
           pnpm build:pages

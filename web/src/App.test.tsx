@@ -359,10 +359,28 @@ describe("App source and license links", () => {
     ).toBe("https://github.com/sksat/essiun");
   });
 
-  it("links to the third-party license notices next to the bundle", () => {
-    render(<App />);
-    expect(
-      screen.getByRole("link", { name: "Licenses" }).getAttribute("href"),
-    ).toBe(`${import.meta.env.BASE_URL}THIRD-PARTY-LICENSES.txt`);
+  // Only builds that also write THIRD-PARTY-LICENSES.txt into dist/ (the
+  // Pages workflow) set VITE_THIRD_PARTY_LICENSES; a plain `pnpm build`
+  // must not show a link to a file it never produced.
+  it("links to the third-party license notices when the build ships them", () => {
+    vi.stubEnv("VITE_THIRD_PARTY_LICENSES", "1");
+    try {
+      render(<App />);
+      expect(
+        screen.getByRole("link", { name: "Licenses" }).getAttribute("href"),
+      ).toBe(`${import.meta.env.BASE_URL}THIRD-PARTY-LICENSES.txt`);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("omits the license link when the build does not ship the notices", () => {
+    vi.stubEnv("VITE_THIRD_PARTY_LICENSES", "");
+    try {
+      render(<App />);
+      expect(screen.queryByRole("link", { name: "Licenses" })).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

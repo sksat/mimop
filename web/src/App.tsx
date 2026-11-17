@@ -214,13 +214,20 @@ function Workbench({ board }: { board: Board }) {
 const SOURCE_URL = "https://github.com/sksat/essiun";
 /**
  * Notices of the third-party code in this bundle (Rust crates in the wasm,
- * npm packages). The Pages workflow writes the file into `dist/` with
- * `scripts/third_party_licenses.py web`, so it sits next to index.html.
+ * npm packages), or `undefined` when this build does not ship them. A build
+ * that writes the file into `dist/` with `scripts/third_party_licenses.py
+ * web` (the Pages workflow) sets `VITE_THIRD_PARTY_LICENSES=1`; a plain
+ * `pnpm build` does not, so it never links to a missing file.
  */
-const LICENSES_URL = `${import.meta.env.BASE_URL}THIRD-PARTY-LICENSES.txt`;
+function licensesUrl(): string | undefined {
+  return import.meta.env.VITE_THIRD_PARTY_LICENSES
+    ? `${import.meta.env.BASE_URL}THIRD-PARTY-LICENSES.txt`
+    : undefined;
+}
 
 export default function App() {
   const [board, setBoard] = useState<Board>(loadSavedBoard);
+  const licenses = licensesUrl();
 
   const handleBoardChange = useCallback((newBoard: Board) => {
     saveBoard(newBoard);
@@ -238,9 +245,11 @@ export default function App() {
             <a href={SOURCE_URL} target="_blank" rel="noreferrer">
               Source
             </a>
-            <a href={LICENSES_URL} target="_blank" rel="noreferrer">
-              Licenses
-            </a>
+            {licenses && (
+              <a href={licenses} target="_blank" rel="noreferrer">
+                Licenses
+              </a>
+            )}
           </nav>
           <BoardSelector
             board={board}

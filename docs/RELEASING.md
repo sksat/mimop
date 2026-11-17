@@ -32,7 +32,7 @@ versioned な dev-dependency (`version` を書いた dev-dependency) は package
 CLI バイナリと Web 版 (wasm + npm package) は第三者の Rust crate を静的に含む。MIT / Apache-2.0 / BSD は著作権表示と license 文の同梱を、MPL-2.0 は source の入手先の告知を求める。`scripts/third_party_licenses.py` が `about.toml` と `about.hbs` を使って cargo-about で全文入りの `THIRD-PARTY-LICENSES.txt` を作る。
 
 - `release.yml` の `verify` job が `cli` 用を生成し、各 archive に同梱する。
-- `pages.yml` が `web` 用を `dist/` に置き、Web UI header の "Licenses" link から辿れる。
+- `pages.yml` が `web` 用を `dist/` に置き、Web UI header の "Licenses" link から辿れる。link は build 時に `VITE_THIRD_PARTY_LICENSES=1` を与えたときだけ出る (`pages.yml` が設定)。素の `pnpm build` は notice を作らないので link も出さない。
 - CI の `Third-party license notices` job が両方を生成し、許可外 license や license file の無い npm package を release 前に検出する。許可する license は `deny.toml`、`about.toml`、`scripts/third_party_licenses.py` の 3 箇所で一致させる (unit test で検査)。
 
 手元での生成には `cargo install cargo-about --locked` (CI は 0.9.0) が要る。

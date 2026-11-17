@@ -79,5 +79,8 @@ runs `build-wasm.sh` and `pnpm build:pages`, writes the third-party license
 notices of the bundled Rust crates and npm packages to
 `dist/THIRD-PARTY-LICENSES.txt` (`python3 ../scripts/third_party_licenses.py
 web dist/THIRD-PARTY-LICENSES.txt`, needs `cargo-about`), and deploys `dist/`
-to GitHub Pages. The "Licenses" link in the header points at that file. The app is fully
+to GitHub Pages. It builds with `VITE_THIRD_PARTY_LICENSES=1`, which adds the
+"Licenses" link to that file in the header; a build without the variable has
+no such link, so set it whenever you also generate the notices into `dist/`
+(and do generate them when you redistribute a build). The app is fully
 static; it needs no special response headers (no `SharedArrayBuffer`).
