@@ -1,0 +1,46 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+While the version is 0.x, a minor version bump (0.1 → 0.2) may contain
+breaking changes to the library crates' APIs and to the CLI.
+
+All crates in the workspace share one version and are released together.
+
+## [Unreleased]
+
+## [0.1.0] - Unreleased
+
+Initial public release.
+
+### Added
+
+- **RP2040 emulation** (`essiun-rp2040`): dual Cortex-M0+ (ARMv6-M), NVIC,
+  SIO with inter-core FIFO and spinlocks, core1 boot-ROM launch handshake,
+  UART, SPI, I2C, TIMER, PWM, ADC, RTC, DMA with DREQ pacing, and PIO.
+- **RP2350 emulation** (`essiun-rp2350`), ARM configuration only: dual
+  Cortex-M33 with Thumb-2, DSP extension and single-precision FPU, the
+  ARMv8-M exception model (faults, NMI, SysTick, BASEPRI/FAULTMASK, WFI/WFE),
+  global exclusive monitor, SIO, IO_BANK0, UART0/1, TIMER0/1, 16-channel DMA,
+  HSTX raw path, and the GPIO / RCP / DCP (subset) coprocessors. Hazard3
+  RISC-V cores, PIO execution, TrustZone and MPU are not implemented yet.
+- **ATmega328P emulation** (`essiun-atmega328p`): AVR CPU, GPIO, USART0,
+  Timer0/1/2, ADC, SPI, TWI, EEPROM, external and pin-change interrupts,
+  analog comparator, and watchdog.
+- **Board profiles**: Raspberry Pi Pico, Raspberry Pi Pico 2, Seeeduino XIAO
+  RP2040, Seeeduino XIAO RP2350, and Arduino UNO.
+- **External circuit model** (`essiun-circuit`): GPIO connection graph with
+  LED and push-button devices.
+- **CLI** (`essiun-cli`, binary `essiun`): `run` and `check` subcommands, ELF /
+  raw binary / UF2 / Intel HEX input, instruction traces, a register / memory
+  assertion DSL with TOML fixtures, a GDB remote protocol server, SEGGER RTT
+  and defmt log decoding, and a Black Magic Probe–compatible remote server for
+  `probe-rs`.
+- **Web version**: React + Vite UI on top of the `essiun-wasm` bindings,
+  deployed to <https://sksat.github.io/essiun/>.
+- Deterministic virtual-time scheduling throughout, so runs are reproducible.
+
+[Unreleased]: https://github.com/sksat/essiun/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/sksat/essiun/releases/tag/v0.1.0

@@ -1,73 +1,78 @@
-# React + TypeScript + Vite
+# essiun web frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+The browser version of [essiun](../README.md): pick a board, load a firmware
+ELF (or raw `.bin`), and watch the UART output, the board's LEDs/GPIO and the
+CPU state while it runs. The public deployment is
+<https://sksat.github.io/essiun/>.
 
-Currently, two official plugins are available:
+The emulator itself is the Rust workspace compiled to WebAssembly by
+[`bindings/`](bindings/) (crate `essiun-wasm`). It runs inside a Web Worker
+(`src/worker/emulator.worker.ts`) so the UI thread stays responsive; the UI
+is React + TypeScript built with Vite.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Layout
 
-## React Compiler
+| Path | Contents |
+|---|---|
+| `bindings/` | `essiun-wasm` crate (wasm-bindgen bridge) and `build-wasm.sh` |
+| `bindings/pkg/` | wasm-pack output for the browser (generated, imported as `essiun-wasm`) |
+| `bindings/pkg-node/` | wasm-pack output for Node.js (generated, used by vitest and `bench_wasm.mjs`) |
+| `src/` | React app: `components/` (board views, UART terminal, debug drawer), `hooks/`, `worker/` |
+| `e2e/` | Playwright end-to-end tests |
+| `component-test/` | standalone pages for board-artwork component checks |
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Prerequisites
 
-## Expanding the ESLint configuration
+- Rust toolchain from the repository's `rust-toolchain.toml` (includes the
+  `wasm32-unknown-unknown` target)
+- [`wasm-pack`](https://github.com/rustwasm/wasm-pack) 0.14
+- [binaryen](https://github.com/WebAssembly/binaryen) `wasm-opt` >= 118 on
+  `PATH` (the one bundled with wasm-pack is too old for the configured flags;
+  only needed for release builds)
+- Node.js >= 24 and pnpm 10
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+## Develop
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+```sh
+# from the repository root: build the WASM package (release, both targets)
+./web/bindings/build-wasm.sh          # or --debug for a fast unoptimised build
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+cd web
+pnpm install --frozen-lockfile
+pnpm dev                              # http://localhost:5173
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+Rebuild the WASM package after changing any Rust crate; Vite picks up the new
+`bindings/pkg/` automatically.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## Test
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```sh
+pnpm lint
+pnpm test          # vitest (unit and component tests)
+pnpm test:e2e      # Playwright; starts its own Vite server on port 5199
 ```
+
+The Playwright tests load firmware from the Rust test suites. Build it first
+(needs the ARM toolchain, see [CONTRIBUTING.md](../CONTRIBUTING.md)):
+
+```sh
+make -C ../soc/rp2040/tests/firmware
+pnpm exec playwright install chromium   # once
+```
+
+The RTT / defmt specs are skipped unless their Rust firmware has been built
+with `cargo build --release` in `soc/rp2040/tests/firmware-rtt` and
+`firmware-defmt`.
+
+## Build
+
+```sh
+pnpm build          # production build into dist/, served from /
+pnpm build:pages    # same, with base path /essiun/ for GitHub Pages
+pnpm preview        # serve dist/ locally
+```
+
+`.github/workflows/pages.yml` runs `build-wasm.sh` and `pnpm build:pages` on
+every push to `main` and deploys `dist/` to GitHub Pages. The app is fully
+static; it needs no special response headers (no `SharedArrayBuffer`).

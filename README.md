@@ -1,45 +1,118 @@
 # essiun
 
-A browser-based, multi-architecture microcontroller emulator written in Rust and
-compiled to WebAssembly.
+[![CI](https://github.com/sksat/essiun/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sksat/essiun/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/essiun-cli.svg)](https://crates.io/crates/essiun-cli)
+[![docs.rs](https://img.shields.io/docsrs/essiun-core)](https://docs.rs/essiun-core)
+[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/sksat/essiun/blob/main/LICENSE)
 
-essiun emulates real microcontroller boards at the instruction level, with a
-deterministic virtual-time model that makes execution reproducible and replayable.
-It runs both as a native CLI (for firmware execution, debugging, and CI test
-automation) and in the browser via WebAssembly.
+A multi-architecture microcontroller emulator written in Rust. It runs as a
+native CLI and in the browser via WebAssembly.
 
-> The design document, [DESIGN.md](DESIGN.md), is written in Japanese and is the
-> primary source of truth for architecture and specifications.
+essiun emulates real microcontroller boards at the instruction level. All
+timing is virtual, so a run is deterministic: the same firmware and the same
+inputs produce the same trace every time. That makes it usable as a CI test
+harness for firmware as well as an interactive tool.
+
+**Try it in the browser: <https://sksat.github.io/essiun/>** (load an ELF,
+watch the UART output and the board's LEDs/GPIO).
+
+> **Status: early development (0.x).** The emulated hardware is incomplete
+> (see the support matrix below) and the Rust APIs of the library crates will
+> change between minor versions. The design document,
+> [DESIGN.md](https://github.com/sksat/essiun/blob/main/DESIGN.md), is written
+> in Japanese and is the primary source of truth for architecture and
+> specifications.
 
 ## Supported targets
 
-| SoC | Architecture | Boards |
+| SoC | CPU emulated | Boards (`--board`) |
 |---|---|---|
-| RP2040 | dual Cortex-M0+ | Raspberry Pi Pico, Seeeduino XIAO RP2040 |
-| RP2350 | Cortex-M33 / Hazard3 (RISC-V) | Raspberry Pi Pico 2, Seeeduino XIAO RP2350 |
-| ATmega328P | AVR | Arduino UNO |
+| RP2040 | 2× Cortex-M0+ (ARMv6-M) | Raspberry Pi Pico (`pico`), Seeeduino XIAO RP2040 (`xiao-rp2040`) |
+| RP2350 | 2× Cortex-M33 (ARMv8-M Mainline), ARM mode only. **RISC-V (Hazard3) is not supported yet.** | Raspberry Pi Pico 2 (`pico2`), Seeeduino XIAO RP2350 (`xiao-rp2350`) |
+| ATmega328P | AVR (8-bit) | Arduino UNO (`arduino-uno`) |
 
-## Design principles
+### Support matrix
 
-- **TDD-first, specification-driven** — tests and specifications are built before
-  implementation; tests define correctness.
-- **Correctness over performance** — determinism and instruction-level correctness
-  come first; cycle-perfect optimization and JIT are deferred.
-- **Virtual time** — all timing uses virtual time, not wall-clock, enabling
-  deterministic execution and replay.
+The summary below is condensed from DESIGN.md (§6, §10.7–10.9, §14). "Not
+HIL-verified" means the behaviour follows the datasheet / architecture
+reference and is pinned by tests, but has not been compared against real
+silicon yet (hardware-in-the-loop testing is planned).
+
+**RP2040** (most complete target)
+
+- CPU: full ARMv6-M Thumb instruction set, dual core with the SIO inter-core
+  FIFO, hardware spinlocks and the core1 boot-ROM launch handshake (pico-sdk
+  `multicore_launch_core1` works unmodified).
+- Peripherals: NVIC, SIO/GPIO, UART (PL011), SPI (PL022), I2C (DW_apb_i2c),
+  TIMER, PWM, ADC, RTC, DMA (with DREQ pacing), PIO (both blocks, all state
+  machines).
+- Debugging: GDB remote protocol server, SEGGER RTT and defmt log decoding,
+  a Black Magic Probe–compatible remote server so `probe-rs run` / `attach`
+  work against the emulator.
+- Limitations: no USB device emulation; boot starts at the ELF entry point
+  with XIP already configured (no boot ROM / boot2 execution); clocks are
+  stubs; SysTick/PendSV/SVCall registers are stubs; no tail-chaining
+  (interrupts return and re-enter instead).
+
+**RP2350** (ARM configuration, in progress)
+
+- CPU: Cortex-M33 Thumb-2 including the DSP extension and the single-precision
+  FPU (FPv5-SP, with lazy FP context stacking), ARMv8-M exception model
+  (HardFault/UsageFault/BusFault/MemManage, NMI, SysTick, PendSV, BASEPRI /
+  FAULTMASK, WFI/WFE), dual core, global exclusive monitor.
+- Peripherals: SIO (48 GPIOs, FIFO, spinlocks), IO_BANK0, UART0/1, TIMER0/1,
+  DMA (16 channels), HSTX raw path, and the GPIO / redundancy (RCP) / double
+  precision (DCP, a subset of operations) coprocessors.
+- Not yet implemented: Hazard3 RISC-V cores and mixed-architecture
+  configurations; PIO state-machine execution (the three PIO blocks are
+  register-level only); SPI, I2C, ADC, PWM; TrustZone / Secure state, MPU,
+  OTP and the boot ROM; HSTX TMDS encoding.
+- Not HIL-verified: several fault-status corner cases, DCP inferred status /
+  register layouts, RCP delay cycles, HSTX timing details. DESIGN.md §14.3
+  (row R-4) lists each one.
+
+**ATmega328P**
+
+- CPU: the AVR instruction set of the ATmega328P (all decoded instruction
+  forms covered by executable specs).
+- Peripherals: GPIO (PORTB/C/D), USART0 (TX/RX), Timer0/1/2, ADC, SPI, TWI
+  (I2C), EEPROM, INT0/1 and PCINT external interrupts, analog comparator,
+  watchdog. Real Arduino sketches built with PlatformIO (Arduino core,
+  `Wire`, `EEPROM`, `<avr/wdt.h>`) run in CI.
+- Limitations: no bootloader (optiboot) emulation, firmware is loaded
+  directly into flash; the ATmega16U2 USB-serial bridge is not emulated
+  (USART0 is observed directly); ADC auto-trigger (free-running) mode is not
+  supported.
 
 ## Install
 
+### Prebuilt binaries
+
+Download an archive for your platform from
+[GitHub Releases](https://github.com/sksat/essiun/releases) (Linux
+x86_64/aarch64, macOS aarch64, Windows x86_64). Each release lists SHA-256
+checksums in `SHA256SUMS`.
+
+### From crates.io
+
 ```sh
-cargo install essiun-cli
+cargo install essiun-cli --locked
 ```
 
-This installs the `essiun` binary.
+This installs the `essiun` binary. The minimum supported Rust version is 1.90.
+
+### From source
+
+```sh
+git clone https://github.com/sksat/essiun
+cd essiun
+cargo install --path cli --locked
+```
 
 ## CLI usage
 
 ```sh
-# Run firmware and see UART output
+# Run firmware and see UART output (--timeout is in virtual ticks)
 essiun run firmware.elf --verbose --timeout 200000000
 
 # Step-by-step trace
@@ -47,6 +120,10 @@ essiun run firmware.elf --trace --steps 100
 
 # Select a target board (default: pico)
 essiun run firmware.elf --board arduino-uno
+
+# Debug with GDB / LLDB, or read RTT / defmt logs
+essiun run firmware.elf --gdb 1234
+essiun run firmware.elf --rtt
 
 # CI assertion check
 essiun check firmware.elf --timeout 200000000 \
@@ -56,37 +133,54 @@ essiun check firmware.elf --timeout 200000000 \
 essiun check firmware.elf --fixture path/to/fixture.toml
 ```
 
-ELF, raw binary (`--load-addr`), and UF2 input formats are supported.
+ELF, raw binary (`--load-addr`), and UF2 input formats are supported; the
+Arduino UNO profile also accepts Intel HEX. Run `essiun run --help` for every
+option.
 
-## Building from source
+## Web version
 
-```sh
-cargo build --release
-cargo test
-```
-
-Code-quality gates run before every commit:
-
-```sh
-cargo fmt
-cargo clippy
-cargo deny check   # license / supply-chain audit
-```
+The browser UI lives in [`web/`](https://github.com/sksat/essiun/tree/main/web)
+(React + Vite) and drives the emulator through the `essiun-wasm` bindings in
+`web/bindings/`. It is deployed to <https://sksat.github.io/essiun/> from
+`main`. See [web/README.md](https://github.com/sksat/essiun/blob/main/web/README.md)
+for local development.
 
 ## Workspace layout
 
 | Crate | Description |
 |---|---|
-| `essiun-core` | Architecture-agnostic emulation core (scheduler, bus fabric, board API) |
-| `essiun-peripheral-ip` | Reusable peripheral IP models (PL011 UART, PL022 SSP, DW_apb_i2c) |
-| `essiun-circuit` | External circuit / GPIO connection graph |
-| `essiun-rp-common` | Shared RP2040/RP2350 support |
-| `essiun-rp2040` / `essiun-rp2350` / `essiun-atmega328p` | SoC emulators |
-| `essiun-rp-pico` / `essiun-rp-pico2` / `essiun-xiao-rp2040` / `essiun-xiao-rp2350` / `essiun-arduino-uno` | Board profiles |
-| `essiun-cli` | Command-line runner, debugger, and test harness |
-| `essiun-testkit` | Shared test helpers and fixtures |
+| [`essiun-core`](https://crates.io/crates/essiun-core) | Architecture-agnostic emulation core (scheduler, bus fabric, board API) |
+| [`essiun-peripheral-ip`](https://crates.io/crates/essiun-peripheral-ip) | Reusable peripheral IP models (PL011 UART, PL022 SSP, DW_apb_i2c) |
+| [`essiun-circuit`](https://crates.io/crates/essiun-circuit) | External circuit / GPIO connection graph |
+| [`essiun-rp-common`](https://crates.io/crates/essiun-rp-common) | Shared RP2040/RP2350 support |
+| [`essiun-rp2040`](https://crates.io/crates/essiun-rp2040) / [`essiun-rp2350`](https://crates.io/crates/essiun-rp2350) / [`essiun-atmega328p`](https://crates.io/crates/essiun-atmega328p) | SoC emulators |
+| [`essiun-rp-pico`](https://crates.io/crates/essiun-rp-pico) / [`essiun-rp-pico2`](https://crates.io/crates/essiun-rp-pico2) / [`essiun-xiao-rp2040`](https://crates.io/crates/essiun-xiao-rp2040) / [`essiun-xiao-rp2350`](https://crates.io/crates/essiun-xiao-rp2350) / [`essiun-arduino-uno`](https://crates.io/crates/essiun-arduino-uno) | Board profiles |
+| [`essiun-cli`](https://crates.io/crates/essiun-cli) | Command-line runner, debugger, and test harness (`essiun` binary) |
+| `essiun-testkit` | Shared test helpers and fixtures (not published) |
 | `essiun-wasm` | WebAssembly / browser bindings (not published to crates.io) |
+
+## Design principles
+
+- **TDD-first, specification-driven**: tests and specifications are written
+  before the implementation; tests define correctness.
+- **Correctness over performance**: determinism and instruction-level
+  correctness come first; cycle-perfect optimization and JIT are deferred.
+- **Virtual time**: all timing uses virtual time, not wall-clock, enabling
+  deterministic execution and replay.
+
+## Contributing
+
+See [CONTRIBUTING.md](https://github.com/sksat/essiun/blob/main/CONTRIBUTING.md).
+Security issues: see [SECURITY.md](https://github.com/sksat/essiun/blob/main/SECURITY.md).
+Release history: [CHANGELOG.md](https://github.com/sksat/essiun/blob/main/CHANGELOG.md).
 
 ## License
 
-Licensed under the [Mozilla Public License 2.0](LICENSE) (MPL-2.0).
+Licensed under the
+[Mozilla Public License 2.0](https://github.com/sksat/essiun/blob/main/LICENSE)
+(MPL-2.0).
+
+The repository's test firmware includes BSD-3-Clause excerpts of the
+Raspberry Pi pico-sdk, and the web UI uses CC0 board artwork; see
+[THIRD_PARTY_NOTICES.md](https://github.com/sksat/essiun/blob/main/THIRD_PARTY_NOTICES.md).
+None of that material is part of the published crates.
