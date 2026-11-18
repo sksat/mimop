@@ -249,10 +249,11 @@ fn create_aliasing_blocks_system(thrash: bool) -> Rp2350System {
     sys
 }
 
-/// Minimum all-miss / all-hit throughput ratio. Release measured 2026-11
-/// at ~86% (x86 instructions per step: 572 hit, 666 miss); an unoptimized
-/// debug build decodes relatively slower, so it only guards against a
-/// gross regression (e.g. a miss path that clears or reallocates).
+/// Minimum all-miss / all-hit steps/sec ratio. Release measured 2026-11
+/// at ~80% wall-clock (~86% by x86 instructions per step: 584 hit, 677
+/// miss); debug builds measured ~90%. The debug floor is loose on purpose
+/// (unoptimized timing is noisy); both only catch a gross miss-path
+/// regression (e.g. a miss that clears or reallocates).
 fn decode_thrash_ratio_floor() -> f64 {
     if cfg!(debug_assertions) { 0.40 } else { 0.65 }
 }
@@ -261,6 +262,13 @@ fn decode_thrash_ratio_floor() -> f64 {
 /// either always miss (aliasing blocks with different encodings) or always
 /// hit. The ratio bounds the miss penalty (decode + slot refill) relative
 /// to the hit path, independent of machine speed.
+///
+/// Limits: both runs use the cache, so this neither compares the miss
+/// path with the uncached executor (manual 2026-11: all-miss +6.3% x86
+/// insn/step vs no cache; a miss path up to ~35% slower than that would
+/// still pass) nor detects the cache being bypassed (the ratio would go
+/// to ~1.0). The latter is covered by the unit test
+/// `system::tests::decode_cache_is_filled_by_the_executor`.
 #[test]
 fn perf_decode_cache_thrash() {
     let _serial = serialize_perf_test();

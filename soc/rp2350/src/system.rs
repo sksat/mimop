@@ -7782,6 +7782,71 @@ mod tests {
         assert_eq!(f3_state_mut(&mut sys, 1).reg.r[0], 2);
     }
 
+    #[test]
+    fn decode_cache_store_by_the_other_core_over_executed_code_runs_the_new_encoding() {
+        // core0 at X: movs r0, #1 ; b X (cached). core1 then stores
+        // `movs r0, #2` over X: strh r2, [r1] ; b .
+        let mut sys = dc_boot(&[0x2001, 0xE7FD]);
+        dc_step(&mut sys, 2);
+        assert_eq!(f3_state(&sys).reg.r[0], 1);
+        let y = 0x2000_0400;
+        dc_load(&mut sys, y, &[0x800A, 0xE7FE]);
+        sys.launch_core1(y | 1, 0x2007_0000, 0x2000_2000);
+        let c1 = f3_state_mut(&mut sys, 1);
+        c1.reg.r[1] = DC_CODE;
+        c1.reg.r[2] = 0x2002;
+        dc_step(&mut sys, 12);
+        assert_eq!(sys.bus.sram().read16(DC_CODE), Some(0x2002));
+        assert_eq!(
+            f3_state(&sys).reg.r[0],
+            2,
+            "core0 ran the encoding core1 stored"
+        );
+    }
+
+    #[test]
+    fn decode_cache_exception_stacking_over_executed_code_runs_the_new_encoding() {
+        // The stack frame of an SVC lands on code core0 already ran:
+        //   X:     movs r0, #1 ; b E          (X .. X+0x20 = frame area)
+        //   E:     movw r0, #0x2005 ; movt r0, #0x2005 ; svc 0 ; b X
+        // with SP = E. Stacking writes r0 = 0x2005_2005 (`movs r0, #5`
+        // twice) at X, so after the handler returns, `b X` runs it.
+        let x = 0x2000_1000u32;
+        let e = x + 0x20;
+        let mut sys = f3_boot();
+        dc_load(&mut sys, x, &[0x2001, 0xE00D]);
+        dc_load(
+            &mut sys,
+            e,
+            &[0xF242, 0x0005, 0xF2C2, 0x0005, 0xDF00, 0xE7E9],
+        );
+        let state = f3_state_mut(&mut sys, 0);
+        state.reg.pc = x;
+        state.reg.sp_main = e;
+        dc_step(&mut sys, 1);
+        assert_eq!(f3_state(&sys).reg.r[0], 1);
+        // b E, movw, movt, svc (+ entry), bx lr (+ return), b X, X.
+        for _ in 0..16 {
+            dc_step(&mut sys, 1);
+            if f3_state(&sys).reg.pc == x + 2 {
+                break;
+            }
+        }
+        assert_eq!(sys.bus.sram().read16(x), Some(0x2005), "frame over X");
+        assert_eq!(f3_state(&sys).reg.pc, x + 2);
+        assert_eq!(f3_state(&sys).reg.r[0], 5, "the stacked encoding ran");
+    }
+
+    #[test]
+    fn decode_cache_is_filled_by_the_executor() {
+        // Guards against the executor silently bypassing the cache
+        // (perf_decode_cache_thrash only compares miss vs hit).
+        let mut sys = dc_boot(&[0x2001, 0xE7FD]);
+        dc_step(&mut sys, 2);
+        assert_eq!(sys.decode_cache.tag_at(DC_CODE), 0x2001 << 16);
+        assert_eq!(sys.decode_cache.tag_at(DC_CODE + 2), 0xE7FD << 16);
+    }
+
     /// `SystemBus::fetch16` (fast path for ROM / XIP / SRAM) returns
     /// exactly what `read16` returns, at region boundaries, misaligned
     /// addresses, XIP aliases and unmapped / MMIO addresses.

@@ -146,6 +146,13 @@ impl DecodeCache {
         )
     }
 
+    /// Tag of the slot `pc` maps to (tests: proves the executor actually
+    /// fills the cache instead of bypassing it).
+    #[cfg(test)]
+    pub(crate) fn tag_at(&self, pc: u32) -> u32 {
+        self.peek(pc).tag
+    }
+
     /// Miss: decode and (on success) refill the slot. Out of line so the
     /// decoder does not bloat the executor's hit path.
     #[inline(never)]
