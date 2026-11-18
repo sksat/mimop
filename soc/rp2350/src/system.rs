@@ -775,9 +775,12 @@ impl Rp2350System {
         // the halt leaves PC on the SVC, as before fault delivery existed.
         let (pc_before, it_before) = (state.pc, state.it_state);
         // MPU policy inputs, fixed for the instruction: the context's
-        // privilege and whether its execution priority is negative.
+        // privilege (also needed with the MPU off, for the privileged-only
+        // MPU registers) and whether its execution priority is negative
+        // (only computed with the MPU on, and call-free so the MPU-off path
+        // carries no spills).
         let privileged = crate::cpu::coproc::is_privileged(state);
-        let negative = mpu_negative_priority(mpu, state, scs, nvic);
+        let negative = mpu_negative_priority(mpu, state, scs);
         let result = {
             let sys_bus = SystemBus {
                 bus,
@@ -785,7 +788,7 @@ impl Rp2350System {
                 dma,
                 nvic,
                 scs,
-                irq_mask: crate::sysexc::mask_of(state),
+                irq_mask: crate::sysexc::icsr_mask_of(state),
                 monitor,
                 tick: self.current_tick,
                 core_id,
@@ -1430,7 +1433,6 @@ impl Rp2350System {
             mpu,
             state,
             scs,
-            nvic,
         );
         let take = match self.fault_policy {
             FaultPolicy::Deliver => crate::sysexc::take_exception,
@@ -1516,7 +1518,6 @@ impl Rp2350System {
             mpu,
             state,
             scs,
-            nvic,
         );
         match crate::sysexc::deliver_sync_fault(core_id, state, &mut bus, &(), nvic, scs, cause) {
             Ok(_) => true,
@@ -1560,7 +1561,6 @@ impl Rp2350System {
             mpu,
             state,
             scs,
-            nvic,
         );
         match crate::sysexc::deliver_lazy_fp_fault(core_id, state, &mut bus, &(), nvic, scs, cause)
         {
@@ -2029,8 +2029,8 @@ fn bfar_suffix(scs: &Scs) -> String {
 /// True when the MPU is enabled and `state`'s execution priority is
 /// negative (NMI, HardFault, FAULTMASK): the MPU then only applies with
 /// `MPU_CTRL.HFNMIENA`. Not computed while the MPU is disabled.
-fn mpu_negative_priority(mpu: &Mpu, state: &crate::cpu::CpuState, scs: &Scs, nvic: &Nvic) -> bool {
-    mpu.enabled() && crate::sysexc::execution_priority(state, scs, nvic) < 0
+fn mpu_negative_priority(mpu: &Mpu, state: &crate::cpu::CpuState, scs: &Scs) -> bool {
+    mpu.enabled() && crate::sysexc::execution_priority_is_negative(state, scs)
 }
 
 /// The MPU-checked bus an exception entry runs against: stacking is
@@ -2043,10 +2043,9 @@ fn entry_bus<'a>(
     mpu: &'a mut Mpu,
     state: &crate::cpu::CpuState,
     scs: &Scs,
-    nvic: &Nvic,
 ) -> MpuCheckedBus<'a, SimpleBusOnly<'a>> {
     let privileged = crate::cpu::coproc::is_privileged(state);
-    let negative = mpu_negative_priority(mpu, state, scs, nvic);
+    let negative = mpu_negative_priority(mpu, state, scs);
     MpuCheckedBus::new(
         SimpleBusOnly {
             bus,
@@ -2395,10 +2394,11 @@ struct SystemBus<'a> {
     dma: &'a mut DmaControllerN<16>,
     nvic: &'a mut Nvic,
     scs: &'a mut Scs,
-    /// This core's PRIMASK / BASEPRI / FAULTMASK at the start of the
-    /// instruction (ICSR.VECTPENDING reflects BASEPRI / FAULTMASK). One
-    /// `SystemBus` serves a single instruction, and no instruction both
-    /// writes a mask register and loads ICSR.
+    /// This core's BASEPRI / FAULTMASK at the start of the instruction,
+    /// for ICSR.VECTPENDING (`crate::sysexc::icsr_mask_of`; PRIMASK is
+    /// left clear, VECTPENDING ignores it). One `SystemBus` serves a
+    /// single instruction, and no instruction both writes a mask register
+    /// and loads ICSR.
     irq_mask: crate::nvic::IrqMask,
     /// Global exclusive monitor: every SRAM write by this core is reported
     /// to it, and LDREX/STREX go through `read_exclusive` /

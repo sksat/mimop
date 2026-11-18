@@ -187,6 +187,18 @@ pub(crate) fn mask_of(state: &CpuState) -> IrqMask {
     }
 }
 
+/// The part of the mask [`icsr_status`] depends on: BASEPRI and FAULTMASK,
+/// with PRIMASK left clear (VECTPENDING ignores it). Taken by the CPU bus
+/// once per instruction, so it copies only what an ICSR read needs.
+#[inline(always)]
+pub(crate) fn icsr_mask_of(state: &CpuState) -> IrqMask {
+    IrqMask {
+        primask: false,
+        basepri: state.basepri,
+        faultmask: state.faultmask,
+    }
+}
+
 /// Apply the PRIMASK / BASEPRI / FAULTMASK boosts to `base`, with BASEPRI
 /// reduced to its group priority (ARMv8-M ExecutionPriority: `boostedpri =
 /// BASEPRI - (BASEPRI MOD groupvalue)`).
@@ -214,6 +226,24 @@ fn boost_mask(mut mask: IrqMask, scs: &Scs, base: i16) -> i16 {
 /// as its *group* priority being lower (subpriority never preempts).
 pub fn execution_priority(state: &CpuState, scs: &Scs, nvic: &Nvic) -> i16 {
     boost(state, scs, base_priority(scs, nvic))
+}
+
+/// `execution_priority(state, scs, nvic) < 0`, without walking the active
+/// stack's priorities. In [`exception_priority`] only NMI (-2) and
+/// HardFault (-1) are negative (group reduction keeps them unchanged, and
+/// keeps every configurable priority >= 0), and of the boosts only
+/// FAULTMASK goes below 0 (PRIMASK boosts to 0, BASEPRI to a group
+/// priority >= 0). `step_core` uses it for the MPU's HFNMIENA input on
+/// every instruction with the MPU on, where it must stay call-free.
+#[inline(always)]
+pub(crate) fn execution_priority_is_negative(state: &CpuState, scs: &Scs) -> bool {
+    const NMI: u16 = Exception::Nmi.number();
+    const HARD_FAULT: u16 = Exception::HardFault.number();
+    state.faultmask
+        || scs
+            .active_stack()
+            .iter()
+            .any(|&n| n == NMI || n == HARD_FAULT)
 }
 
 /// Why a synchronous exception (or a lockup) happened.
@@ -3008,5 +3038,51 @@ mod tests {
             ))),
             None
         );
+    }
+
+    mod negative_priority {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            /// The shortcut `step_core` uses for the MPU's HFNMIENA input
+            /// agrees with the full execution-priority computation for any
+            /// active stack, priority configuration, PRIGROUP and masks.
+            #[test]
+            fn shortcut_matches_execution_priority(
+                active in proptest::collection::vec(
+                    prop_oneof![
+                        Just(2u16), Just(3), Just(4), Just(5), Just(6), Just(11),
+                        Just(12), Just(14), Just(15), 16u16..24,
+                    ],
+                    0..4,
+                ),
+                shpr in any::<[u32; 3]>(),
+                ipr in any::<[u32; 2]>(),
+                prigroup in 0u32..8,
+                primask in any::<bool>(),
+                basepri in any::<u8>(),
+                faultmask in any::<bool>(),
+            ) {
+                let (mut state, _, mut nvic, mut scs) = setup();
+                for (i, v) in shpr.iter().enumerate() {
+                    scs.write(0xD18 + 4 * i as u32, *v);
+                }
+                for (i, v) in ipr.iter().enumerate() {
+                    nvic.write_reg(0x400 + 4 * i as u32, *v);
+                }
+                scs.write(0xD0C, 0x05FA_0000 | (prigroup << 8));
+                for n in active {
+                    scs.push_active(n);
+                }
+                state.primask = primask;
+                state.basepri = basepri;
+                state.faultmask = faultmask;
+                prop_assert_eq!(
+                    execution_priority_is_negative(&state, &scs),
+                    execution_priority(&state, &scs, &nvic) < 0
+                );
+            }
+        }
     }
 }
