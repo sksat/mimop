@@ -46,8 +46,8 @@ const IN_HI: u32 = 0x0000_BEEF;
 fn run_firmware(elf: &[u8]) -> Rp2350System {
     let mut sys = Rp2350System::new();
     sys.load_elf(elf).expect("ELF load");
-    sys.sio.gpio.set_input(IN_LO);
-    sys.sio.gpio_hi.set_input(IN_HI);
+    sys.periph.sio.gpio.set_input(IN_LO);
+    sys.periph.sio.gpio_hi.set_input(IN_HI);
     for _ in 0..400 {
         if arm(&sys).reg.r[0] == DONE {
             break;
@@ -69,10 +69,10 @@ fn readbacks(sys: &Rp2350System) -> [u32; 10] {
 /// (SIO out lo/hi, oe lo/hi, resolved out lo/hi, resolved oe lo/hi).
 fn gpio_view(sys: &Rp2350System) -> [u32; 8] {
     [
-        sys.sio.gpio.out(),
-        sys.sio.gpio_hi.out(),
-        sys.sio.gpio.oe(),
-        sys.sio.gpio_hi.oe(),
+        sys.periph.sio.gpio.out(),
+        sys.periph.sio.gpio_hi.out(),
+        sys.periph.sio.gpio.oe(),
+        sys.periph.sio.gpio_hi.oe(),
         sys.resolved_gpio.out(),
         sys.resolved_gpio_hi.out(),
         sys.resolved_gpio.oe(),
@@ -130,7 +130,9 @@ fn boot_stream(halfwords: &[u16], sio_pins: &[u32]) -> Rp2350System {
     sys.bus.sram_mut().load(CODE_BASE, &bytes);
     sys.scs0.write(CPACR_OFFSET, 0b11);
     for &pin in sio_pins {
-        sys.io_bank0.write(IO_BANK0_BASE + 4 + pin * 8, FUNCSEL_SIO);
+        sys.periph
+            .io_bank0
+            .write(IO_BANK0_BASE + 4 + pin * 8, FUNCSEL_SIO);
     }
     let state = arm_mut(&mut sys);
     state.reg.pc = CODE_BASE;
@@ -201,9 +203,9 @@ fn in_reads_sample_the_pad_input() {
         ],
         &[],
     );
-    sys.sio.gpio.set_out(0x1111_1111);
-    sys.sio.gpio.set_input(0xA5A5_5A5A);
-    sys.sio.gpio_hi.set_input(0x0000_C3C3);
+    sys.periph.sio.gpio.set_out(0x1111_1111);
+    sys.periph.sio.gpio.set_input(0xA5A5_5A5A);
+    sys.periph.sio.gpio_hi.set_input(0x0000_C3C3);
     for _ in 0..3 {
         assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
     }
@@ -227,7 +229,7 @@ fn single_bit_writes_drive_the_led_pin() {
     for _ in 0..2 {
         assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
     }
-    assert_eq!(sys.sio.gpio.out(), 1 << 25);
+    assert_eq!(sys.periph.sio.gpio.out(), 1 << 25);
     assert!(sys.resolved_gpio.pin_oe(25));
     assert!(sys.resolved_gpio.is_output_high(25));
 }
@@ -254,7 +256,7 @@ fn reserved_gpioc_opcode_faults_as_undefined() {
     );
     let reason = sys.halt_reason().unwrap_or("");
     assert!(reason.contains("lockup"), "got: {reason}");
-    assert_eq!(sys.sio.gpio.out(), 0, "no SIO side effect");
+    assert_eq!(sys.periph.sio.gpio.out(), 0, "no SIO side effect");
     // The stacked PC of the original fault is the MCR itself.
     let sp = arm(&sys).reg.sp_main;
     assert_eq!(sys.bus.sram().read32(sp + 24), Some(CODE_BASE));

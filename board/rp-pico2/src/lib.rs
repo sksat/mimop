@@ -114,8 +114,8 @@ impl BoardSystem for Pico2System {
 
     fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
         match index {
-            0 => self.system.uart0.drain_tx(),
-            1 => self.system.uart1.drain_tx(),
+            0 => self.system.periph.uart0.drain_tx(),
+            1 => self.system.periph.uart1.drain_tx(),
             _ => Vec::new(),
         }
     }
@@ -205,8 +205,8 @@ impl BoardSystem for Pico2System {
 impl BoardControl for Pico2System {
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
         match index {
-            0 => self.system.uart0.inject_rx(byte),
-            1 => self.system.uart1.inject_rx(byte),
+            0 => self.system.periph.uart0.inject_rx(byte),
+            1 => self.system.periph.uart1.inject_rx(byte),
             _ => {}
         }
     }
@@ -259,7 +259,7 @@ mod tests {
     #[test]
     fn pico2_uart_drain() {
         let mut sys = Pico2System::new();
-        sys.system.uart0.inject_rx(b'A');
+        sys.system.periph.uart0.inject_rx(b'A');
         sys.push_uart_rx(1, b'B');
         // RX injection doesn't affect TX drain
         assert!(sys.drain_uart_tx(0).is_empty());
@@ -417,9 +417,9 @@ mod tests {
     fn pio_snapshot_json_reflects_sm_enable_and_pc() {
         use essiun_core::time::Tick;
         let mut sys = Pico2System::new();
-        sys.system.pio0.sm[2].pc = 19;
-        sys.system.pio0.set_ctrl(0b0100, Tick(0)); // enable SM2
-        sys.system.pio1.set_ctrl(0b1000, Tick(0)); // enable SM3
+        sys.system.periph.pio0.sm[2].pc = 19;
+        sys.system.periph.pio0.set_ctrl(0b0100, Tick(0)); // enable SM2
+        sys.system.periph.pio1.set_ctrl(0b1000, Tick(0)); // enable SM3
 
         let json = sys.pio_snapshot_json();
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();

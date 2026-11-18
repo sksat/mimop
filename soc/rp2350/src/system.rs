@@ -171,29 +171,26 @@ pub enum CpuCore {
     RiscV,
 }
 
-/// RP2350 SoC system.
+/// Peripheral instances reached through the per-instruction bus view.
 ///
-/// Phase R-2: core0 (ARM) executes over the real bus fabric. core1 is
-/// constructed but dormant until the multicore step.
-pub struct Rp2350System {
-    pub core0: CpuCore,
-    pub core1: CpuCore,
-    pub bus: SimpleBus,
+/// Grouped behind a single `&mut` in `SystemBus` / `Rp2350DmaBus`
+/// because `step_core` rebuilds the bus view for every instruction and
+/// each separate `&mut` field costs a store on that hot path (same
+/// reasoning as `essiun_rp2040::system::Peripherals`).
+///
+/// `dma` deliberately stays OUT of this struct: DMA is both a peripheral
+/// and a bus master, so `step_dma` borrows `&mut dma` disjointly from the
+/// `Rp2350DmaBus` view that borrows `&mut Peripherals`. Per-core state
+/// (NVIC / SCS / MPU), the exclusive monitor and the RCP also stay in
+/// [`Rp2350System`]: they are selected by core id or borrowed by other
+/// views (MPU decorator, coprocessor ports).
+pub struct Peripherals {
     pub sio: Sio,
     pub io_bank0: IoBank0,
     pub uart0: Uart,
     pub uart1: Uart,
     pub timer0: Timer,
     pub timer1: Timer,
-    /// DMA controller (16 channels on RP2350 — vs 12 on RP2040).
-    ///
-    /// Phase R-4 PoC step 3: MMIO at 0x5000_0000..0x5000_1000 is wired
-    /// through `decode_mmio` / `mmio_read` / `mmio_write` so the CPU
-    /// can read `N_CHANNELS` (= 16) and stage transfers via CTRL_TRIG.
-    /// Bus-mastering / DREQ pacing / IRQ_2 + IRQ_3 routing are still
-    /// future-work; the current wiring is sufficient for register-
-    /// level visibility tests.
-    pub dma: DmaControllerN<16>,
     /// PIO blocks 0/1/2 (RP2350 has three; RP2040 has two).
     ///
     /// Phase R-4 PIO P0 step 2: register-level R/W only — MMIO at
@@ -211,6 +208,29 @@ pub struct Rp2350System {
     /// output on GPIO12..19 via FUNCSEL 0. Stepped once per tick
     /// (clk_hstx == clk_sys) — see `crate::hstx`.
     pub hstx: Hstx,
+}
+
+/// RP2350 SoC system.
+///
+/// Phase R-2: core0 (ARM) executes over the real bus fabric. core1 is
+/// constructed but dormant until the multicore step.
+pub struct Rp2350System {
+    pub core0: CpuCore,
+    pub core1: CpuCore,
+    pub bus: SimpleBus,
+    /// Peripherals the per-instruction `SystemBus` (and the DMA bus
+    /// view) reach, grouped so a bus view holds one `&mut` instead of
+    /// one per peripheral — see [`Peripherals`].
+    pub periph: Peripherals,
+    /// DMA controller (16 channels on RP2350 — vs 12 on RP2040).
+    ///
+    /// Phase R-4 PoC step 3: MMIO at 0x5000_0000..0x5000_1000 is wired
+    /// through `decode_mmio` / `mmio_read` / `mmio_write` so the CPU
+    /// can read `N_CHANNELS` (= 16) and stage transfers via CTRL_TRIG.
+    /// Bus-mastering / DREQ pacing / IRQ_2 + IRQ_3 routing are still
+    /// future-work; the current wiring is sufficient for register-
+    /// level visibility tests.
+    pub dma: DmaControllerN<16>,
     /// Per-core NVIC (Cortex-M33 has one NVIC each). R-2 only steps core0;
     /// `nvic1` is constructed but unused until the multicore step.
     pub nvic0: Nvic,
@@ -315,17 +335,19 @@ impl Rp2350System {
             core0,
             core1,
             bus: SimpleBus::with_map(&RP2350_MEMORY_MAP),
-            sio: Sio::new(),
-            io_bank0: IoBank0::new(IO_BANK0_BASE, GPIO_COUNT),
-            uart0: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ),
-            uart1: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ),
-            timer0: Timer::new(),
-            timer1: Timer::new(),
+            periph: Peripherals {
+                sio: Sio::new(),
+                io_bank0: IoBank0::new(IO_BANK0_BASE, GPIO_COUNT),
+                uart0: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ),
+                uart1: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ),
+                timer0: Timer::new(),
+                timer1: Timer::new(),
+                pio0: PioBlock::with_regmap(&RP2350_PIO_MAP),
+                pio1: PioBlock::with_regmap(&RP2350_PIO_MAP),
+                pio2: PioBlock::with_regmap(&RP2350_PIO_MAP),
+                hstx: Hstx::new(),
+            },
             dma: DmaControllerN::new(),
-            pio0: PioBlock::with_regmap(&RP2350_PIO_MAP),
-            pio1: PioBlock::with_regmap(&RP2350_PIO_MAP),
-            pio2: PioBlock::with_regmap(&RP2350_PIO_MAP),
-            hstx: Hstx::new(),
             nvic0: Nvic::new(),
             nvic1: Nvic::new(),
             scs0: Scs::new(),
@@ -375,8 +397,8 @@ impl Rp2350System {
     pub fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
         let now = self.current_tick.0;
         let uart = match index {
-            0 => &mut self.uart0,
-            1 => &mut self.uart1,
+            0 => &mut self.periph.uart0,
+            1 => &mut self.periph.uart1,
             _ => return UartRxAccept::UnknownPort,
         };
         uart_enqueue_to_accept(uart.enqueue_rx_paced(byte, now))
@@ -387,8 +409,8 @@ impl Rp2350System {
     /// pacing). Intended for fixtures and replay.
     pub fn set_uart_rx_baud_override(&mut self, index: u8, baud: Option<u32>) {
         match index {
-            0 => self.uart0.set_rx_baud_override(baud),
-            1 => self.uart1.set_rx_baud_override(baud),
+            0 => self.periph.uart0.set_rx_baud_override(baud),
+            1 => self.periph.uart1.set_rx_baud_override(baud),
             _ => {}
         }
     }
@@ -523,7 +545,7 @@ impl Rp2350System {
     /// the multicore E2E tests to drive the boot protocol and FIFO
     /// round-trips without hand-assembling six handshake instructions.
     pub fn dispatch_sio_fifo_write_for_test(&mut self, core_id: u32, value: u32) {
-        let effect = self.sio.write(core_id, 0x054, value);
+        let effect = self.periph.sio.write(core_id, 0x054, value);
         if let SioWriteEffect::FifoEvent { target_core } = effect {
             self.handle_fifo_event(core_id, target_core);
         }
@@ -573,10 +595,10 @@ impl Rp2350System {
         // not observable (no trace sample, pads hold), so skipping them is
         // exact. Pads only change on a shifted cycle → mark GPIO dirty only
         // when the end-of-cycle level actually moved.
-        if self.hstx.is_active() {
-            let before = self.hstx.pad_n();
-            self.hstx.step_cycle(self.current_tick);
-            if self.hstx.pad_n() != before {
+        if self.periph.hstx.is_active() {
+            let before = self.periph.hstx.pad_n();
+            self.periph.hstx.step_cycle(self.current_tick);
+            if self.periph.hstx.pad_n() != before {
                 self.gpio_dirty = true;
             }
         }
@@ -595,9 +617,9 @@ impl Rp2350System {
         // shot snapshot also avoids three `gpio_pin_level()` calls on the
         // hot path.
         let tick = self.current_tick;
-        let pio0_due = self.pio0.next_due() == Some(tick);
-        let pio1_due = self.pio1.next_due() == Some(tick);
-        let pio2_due = self.pio2.next_due() == Some(tick);
+        let pio0_due = self.periph.pio0.next_due() == Some(tick);
+        let pio1_due = self.periph.pio1.next_due() == Some(tick);
+        let pio2_due = self.periph.pio2.next_due() == Some(tick);
         if pio0_due || pio1_due || pio2_due {
             // 入力 snapshot は実際に step する PIO が一つでも在るときだけ作る。
             // idle 時 (どの SM も未起動) は Option 比較三つで抜けてゼロコスト。
@@ -619,15 +641,15 @@ impl Rp2350System {
             }
             let pio_gpio_in = self.gpio_pin_level_lo();
             if pio0_due {
-                self.pio0.step(tick, pio_gpio_in);
+                self.periph.pio0.step(tick, pio_gpio_in);
                 self.gpio_dirty = true;
             }
             if pio1_due {
-                self.pio1.step(tick, pio_gpio_in);
+                self.periph.pio1.step(tick, pio_gpio_in);
                 self.gpio_dirty = true;
             }
             if pio2_due {
-                self.pio2.step(tick, pio_gpio_in);
+                self.periph.pio2.step(tick, pio_gpio_in);
                 self.gpio_dirty = true;
             }
         }
@@ -652,11 +674,11 @@ impl Rp2350System {
         //     non-zero INTS that must reach the NVIC. Routing only the
         //     fire-mask returned by `step` (the previous behaviour) silently
         //     dropped those cases. This mirrors RP2040's `settle_timer_irqs`.
-        if self.timer0.has_armed_alarms() {
-            self.timer0.step(self.current_tick);
+        if self.periph.timer0.has_armed_alarms() {
+            self.periph.timer0.step(self.current_tick);
         }
-        if self.timer1.has_armed_alarms() {
-            self.timer1.step(self.current_tick);
+        if self.periph.timer1.has_armed_alarms() {
+            self.periph.timer1.step(self.current_tick);
         }
 
         // UART RX wire (WF-E): host-injected bytes become visible in the RX
@@ -664,11 +686,11 @@ impl Rp2350System {
         // elapsed. `has_pending_rx()` is a single emptiness check, so an
         // idle UART stays free on the hot path. Placed right after the
         // timers, matching the RP2040 sibling's ordering.
-        if self.uart0.has_pending_rx() {
-            self.uart0.commit_due_rx(self.current_tick.0);
+        if self.periph.uart0.has_pending_rx() {
+            self.periph.uart0.commit_due_rx(self.current_tick.0);
         }
-        if self.uart1.has_pending_rx() {
-            self.uart1.commit_due_rx(self.current_tick.0);
+        if self.periph.uart1.has_pending_rx() {
+            self.periph.uart1.commit_due_rx(self.current_tick.0);
         }
 
         // SysTick (fault step F3): one compare per core per tick; the
@@ -711,26 +733,7 @@ impl Rp2350System {
             return true;
         }
 
-        let (
-            state,
-            nvic,
-            scs,
-            mpu,
-            sio,
-            bus,
-            io_bank0,
-            uart0,
-            uart1,
-            timer0,
-            timer1,
-            dma,
-            pio0,
-            pio1,
-            pio2,
-            hstx,
-            rcp,
-            monitor,
-        ) = {
+        let (state, nvic, scs, mpu, bus, periph, dma, rcp, monitor) = {
             // Borrow split by core_id so we hand a single mutable slot per
             // peripheral to the SystemBus without aliasing.
             let core = if core_id == 0 {
@@ -755,26 +758,18 @@ impl Rp2350System {
                 nvic,
                 scs,
                 mpu,
-                &mut self.sio,
                 &mut self.bus,
-                &mut self.io_bank0,
-                &mut self.uart0,
-                &mut self.uart1,
-                &mut self.timer0,
-                &mut self.timer1,
+                &mut self.periph,
                 &mut self.dma,
-                &mut self.pio0,
-                &mut self.pio1,
-                &mut self.pio2,
-                &mut self.hstx,
                 &mut self.rcp,
                 &mut self.global_monitor,
             )
         };
 
-        let mut gpio_dirty = self.gpio_dirty;
-        let mut fifo_event: Option<u32> = None;
-        let mut fifo_drained: bool = false;
+        let mut effects = BusEffects {
+            gpio_dirty: self.gpio_dirty,
+            ..BusEffects::default()
+        };
         // Pre-execution PC / ITSTATE: `FaultPolicy::HaltBeforeDelivery`
         // rewinds an SVC (which retires before `SvcCall` is returned) so
         // the halt leaves PC on the SVC, as before fault delivery existed.
@@ -786,26 +781,15 @@ impl Rp2350System {
         let result = {
             let sys_bus = SystemBus {
                 bus,
-                sio,
-                io_bank0,
-                uart0,
-                uart1,
-                timer0,
-                timer1,
+                periph,
                 dma,
-                pio0,
-                pio1,
-                pio2,
-                hstx,
                 nvic,
                 scs,
                 irq_mask: crate::sysexc::mask_of(state),
                 monitor,
                 tick: self.current_tick,
                 core_id,
-                gpio_dirty: &mut gpio_dirty,
-                fifo_event: &mut fifo_event,
-                fifo_drained: &mut fifo_drained,
+                effects: &mut effects,
             };
             let mut ports = CoprocPorts {
                 rcp: Some(RcpPort {
@@ -816,7 +800,8 @@ impl Rp2350System {
             let mut cpu_bus = MpuCheckedBus::new(sys_bus, mpu, privileged, negative);
             execute_one_with_coproc(state, &mut cpu_bus, &(), &mut ports)
         };
-        self.gpio_dirty = gpio_dirty;
+        self.gpio_dirty = effects.gpio_dirty;
+        let (fifo_event, fifo_drained) = (effects.fifo_event, effects.fifo_drained);
 
         match result {
             Ok(()) => {
@@ -1078,8 +1063,8 @@ impl Rp2350System {
         // baseline (one settle bump per step_one).
         self.profile.inc_timer_settles();
         let core1_running = self.core1_running;
-        if self.timer0.has_irq_enabled() {
-            let ints = self.timer0.read(self.current_tick, 0x48);
+        if self.periph.timer0.has_irq_enabled() {
+            let ints = self.periph.timer0.read(self.current_tick, 0x48);
             self.irq_lines[0] |= (ints & 0xF) as u64;
             self.irq_lines[1] |= (ints & 0xF) as u64;
             for i in 0..4u8 {
@@ -1093,8 +1078,8 @@ impl Rp2350System {
                 }
             }
         }
-        if self.timer1.has_irq_enabled() {
-            let ints = self.timer1.read(self.current_tick, 0x48);
+        if self.periph.timer1.has_irq_enabled() {
+            let ints = self.periph.timer1.read(self.current_tick, 0x48);
             self.irq_lines[0] |= ((ints & 0xF) as u64) << 4;
             self.irq_lines[1] |= ((ints & 0xF) as u64) << 4;
             for i in 0..4u8 {
@@ -1120,7 +1105,10 @@ impl Rp2350System {
     /// Cortex-M33 architecture: pending may re-assert while active, but
     /// we must not touch the active bit ourselves.
     fn settle_sio_fifo_irqs(&mut self) {
-        let rx = [self.sio.fifo.has_rx(0), self.sio.fifo.has_rx(1)];
+        let rx = [
+            self.periph.sio.fifo.has_rx(0),
+            self.periph.sio.fifo.has_rx(1),
+        ];
         self.irq_lines[0] |= (rx[0] as u64) << SIO_IRQ_FIFO;
         self.irq_lines[1] |= (rx[1] as u64) << SIO_IRQ_FIFO;
         if !self.nvic0.is_active(SIO_IRQ_FIFO) {
@@ -1161,8 +1149,8 @@ impl Rp2350System {
     ///
     /// Borrow ordering keeps everything sequential (no aliasing): `peek`
     /// borrows `self.dma`, `assemble_dreq` takes `&self` (reads the UARTs),
-    /// `execute_dma_transfer` builds an [`Rp2350DmaBus`] over `bus`+`uart0`+
-    /// `uart1`, then `commit_transfer` re-borrows `self.dma`.
+    /// `execute_dma_transfer` builds an [`Rp2350DmaBus`] over `bus`+`periph`,
+    /// then `commit_transfer` re-borrows `self.dma`.
     ///
     /// Two RP2040 mechanisms are deliberately absent on RP2350: there is no
     /// ArbitratedBus bank-contention pre-check (SimpleBus has no per-bank
@@ -1205,40 +1193,40 @@ impl Rp2350System {
         let mut dreq: u64 = 0;
         // PIO0/1/2 TX (not full) and RX (not empty) — 24 bits at indices 0..23.
         for sm in 0..4u8 {
-            if !self.pio0.fifo[sm as usize].tx_full() {
+            if !self.periph.pio0.fifo[sm as usize].tx_full() {
                 dreq |= 1u64 << (DREQ_PIO0_TX_SM0 + sm);
             }
-            if !self.pio0.fifo[sm as usize].rx_empty() {
+            if !self.periph.pio0.fifo[sm as usize].rx_empty() {
                 dreq |= 1u64 << (DREQ_PIO0_RX_SM0 + sm);
             }
-            if !self.pio1.fifo[sm as usize].tx_full() {
+            if !self.periph.pio1.fifo[sm as usize].tx_full() {
                 dreq |= 1u64 << (DREQ_PIO1_TX_SM0 + sm);
             }
-            if !self.pio1.fifo[sm as usize].rx_empty() {
+            if !self.periph.pio1.fifo[sm as usize].rx_empty() {
                 dreq |= 1u64 << (DREQ_PIO1_RX_SM0 + sm);
             }
-            if !self.pio2.fifo[sm as usize].tx_full() {
+            if !self.periph.pio2.fifo[sm as usize].tx_full() {
                 dreq |= 1u64 << (DREQ_PIO2_TX_SM0 + sm);
             }
-            if !self.pio2.fifo[sm as usize].rx_empty() {
+            if !self.periph.pio2.fifo[sm as usize].rx_empty() {
                 dreq |= 1u64 << (DREQ_PIO2_RX_SM0 + sm);
             }
         }
-        if self.uart0.tx_space_available() {
+        if self.periph.uart0.tx_space_available() {
             dreq |= 1u64 << DREQ_UART0_TX;
         }
-        if self.uart0.rx_available() {
+        if self.periph.uart0.rx_available() {
             dreq |= 1u64 << DREQ_UART0_RX;
         }
-        if self.uart1.tx_space_available() {
+        if self.periph.uart1.tx_space_available() {
             dreq |= 1u64 << DREQ_UART1_TX;
         }
-        if self.uart1.rx_available() {
+        if self.periph.uart1.rx_available() {
             dreq |= 1u64 << DREQ_UART1_RX;
         }
         // HSTX: FIFO not full, regardless of CSR.EN / expander (DMA may
         // prefill before enabling).
-        if self.hstx.dreq() {
+        if self.periph.hstx.dreq() {
             dreq |= 1u64 << DREQ_HSTX;
         }
         dreq
@@ -1256,12 +1244,7 @@ impl Rp2350System {
     fn execute_dma_transfer(&mut self, transfer: &DmaTransfer) {
         let mut dma_bus = Rp2350DmaBus {
             bus: &mut self.bus,
-            uart0: &mut self.uart0,
-            uart1: &mut self.uart1,
-            pio0: &mut self.pio0,
-            pio1: &mut self.pio1,
-            pio2: &mut self.pio2,
-            hstx: &mut self.hstx,
+            periph: &mut self.periph,
             tick: self.current_tick,
         };
         let written = match transfer.data_size {
@@ -1341,18 +1324,18 @@ impl Rp2350System {
         // is still dormant. Once core1 is running, the message goes
         // straight through to firmware.
         if source_core == 0 && target_core == 1 && !self.core1_running {
-            if let Some(value) = self.sio.fifo.pop_back_rx(1) {
+            if let Some(value) = self.periph.sio.fifo.pop_back_rx(1) {
                 // The ROM reply (echo, or 0 on a restart) lands on core0's
                 // RX FIFO with a SEV, so SDK-style
                 // `multicore_fifo_pop_blocking` (which spins on WFE) makes
                 // forward progress. ENTRY is echoed too, then core1 runs.
                 match self.boot_protocol.process(value) {
                     BootAction::Reply(reply) => {
-                        self.sio.fifo.push_rx(0, reply);
+                        self.periph.sio.fifo.push_rx(0, reply);
                         self.signal_event(0);
                     }
                     BootAction::Launch { entry, sp, vtor } => {
-                        self.sio.fifo.push_rx(0, entry);
+                        self.periph.sio.fifo.push_rx(0, entry);
                         self.launch_core1(entry, sp, vtor);
                         self.signal_event(0);
                     }
@@ -1646,23 +1629,23 @@ impl Rp2350System {
         // Profile: every full FUNCSEL→pad resolve pass (48 pins). Mirrors
         // RP2040's `resolve_gpio` placement.
         self.profile.inc_gpio_resolves();
-        let sio_out = self.sio.gpio.out();
-        let sio_oe = self.sio.gpio.oe();
-        let pio0_out = self.pio0.gpio_out();
-        let pio0_oe = self.pio0.gpio_oe();
-        let pio1_out = self.pio1.gpio_out();
-        let pio1_oe = self.pio1.gpio_oe();
-        let pio2_out = self.pio2.gpio_out();
-        let pio2_oe = self.pio2.gpio_oe();
+        let sio_out = self.periph.sio.gpio.out();
+        let sio_oe = self.periph.sio.gpio.oe();
+        let pio0_out = self.periph.pio0.gpio_out();
+        let pio0_oe = self.periph.pio0.gpio_oe();
+        let pio1_out = self.periph.pio1.gpio_out();
+        let pio1_oe = self.periph.pio1.gpio_oe();
+        let pio2_out = self.periph.pio2.gpio_out();
+        let pio2_oe = self.periph.pio2.gpio_oe();
         // HSTX drives the end-of-cycle (N) level; OE forced on.
-        let hstx_out = (self.hstx.pad_n() as u32) << HSTX_FIRST_GPIO;
+        let hstx_out = (self.periph.hstx.pad_n() as u32) << HSTX_FIRST_GPIO;
         let hstx_pins = ((1u32 << HSTX_PIN_COUNT) - 1) << HSTX_FIRST_GPIO;
 
         let mut lo_out = 0u32;
         let mut lo_oe = 0u32;
         for pin in 0..32usize {
             let bit = 1u32 << pin;
-            let (out_bit, oe_bit) = match self.io_bank0.funcsel(pin) {
+            let (out_bit, oe_bit) = match self.periph.io_bank0.funcsel(pin) {
                 FUNCSEL_SIO => (sio_out & bit, sio_oe & bit),
                 FUNCSEL_PIO0 => (pio0_out & bit, pio0_oe & bit),
                 FUNCSEL_PIO1 => (pio1_out & bit, pio1_oe & bit),
@@ -1684,10 +1667,10 @@ impl Rp2350System {
         let mut hi_oe = 0u32;
         for i in 0..16usize {
             let pin = 32 + i;
-            if self.io_bank0.funcsel(pin) == FUNCSEL_SIO {
+            if self.periph.io_bank0.funcsel(pin) == FUNCSEL_SIO {
                 let bit = 1u32 << i;
-                hi_out |= self.sio.gpio_hi.out() & bit;
-                hi_oe |= self.sio.gpio_hi.oe() & bit;
+                hi_out |= self.periph.sio.gpio_hi.out() & bit;
+                hi_oe |= self.periph.sio.gpio_hi.oe() & bit;
             }
         }
         self.resolved_gpio_hi.set_out(hi_out);
@@ -2135,32 +2118,26 @@ impl<'a> BusAccessor<()> for SimpleBusOnly<'a> {
 /// The DMA controller's view of the bus fabric when it acts as a bus master.
 ///
 /// Modelled on the RP2040 `DmaBus`, but factoring is deliberately deferred:
-/// this is a small standalone struct borrowing only what peripheral DMA can
-/// touch in this PoC — `SimpleBus` memory plus the two PL011 UARTs. It does
-/// **not** borrow the DMA controller itself (a master cannot access its own
-/// MMIO), nor the CPU-only blocks (SIO / SCS / PPB / NVIC) or the timers; all
-/// of those are invisible to DMA here (`route_read32` → `None`, `route_write32`
-/// → `false`).
+/// this is a small standalone struct over `SimpleBus` memory plus the shared
+/// [`Peripherals`] group. It does **not** borrow the DMA controller itself (a
+/// master cannot access its own MMIO) nor the per-core SCS / PPB / NVIC.
+/// `Peripherals` also holds SIO, IO_BANK0 and the timers, which DMA must not
+/// reach; since the type no longer excludes them, `route_read32` /
+/// `route_write32` are the only gate (anything outside UART0/1, the PIO FIFOs
+/// and the HSTX FIFO → `None` / `false`), as with the RP2040 `DmaBus`.
 ///
 /// Each access tries `SimpleBus` memory first and falls back to the restricted
 /// peripheral route, so memory-to-memory transfers still resolve entirely on
 /// the memory fabric.
 struct Rp2350DmaBus<'a> {
     bus: &'a mut SimpleBus,
-    uart0: &'a mut Uart,
-    uart1: &'a mut Uart,
-    /// PIO blocks: DMA may push to `TXFx` (offsets 0x010..0x01C) and pop
-    /// `RXFx` (0x020..0x02C). Everything else inside the PIO MMIO window
-    /// (CTRL / INSTR_MEM / SMx_* / IRQ family) is invisible to DMA — the
-    /// route methods explicitly only allow the FIFO offsets and reject
-    /// the rest with `None` / `false`, matching the RP2040 DMA bus policy
-    /// for PIO.
-    pio0: &'a mut PioBlock,
-    pio1: &'a mut PioBlock,
-    pio2: &'a mut PioBlock,
-    /// HSTX: DMA may only push the FIFO register (HSTX_FIFO + 4). STAT and
-    /// the control registers are invisible to DMA.
-    hstx: &'a mut Hstx,
+    /// UART0/1, PIO0-2 and HSTX are reachable. PIO: DMA may push to
+    /// `TXFx` (offsets 0x010..0x01C) and pop `RXFx` (0x020..0x02C);
+    /// everything else inside the PIO MMIO window is invisible to DMA —
+    /// the route methods only allow the FIFO offsets, matching the RP2040
+    /// DMA bus policy for PIO. HSTX: DMA may only push the FIFO register
+    /// (HSTX_FIFO + 4).
+    periph: &'a mut Peripherals,
     /// Current tick — PIO `write_reg` needs it for the CTRL path; for the
     /// TXF window it is unused but the API requires a value.
     tick: Tick,
@@ -2252,9 +2229,9 @@ impl<'a> Rp2350DmaBus<'a> {
         match decode_mmio(address) {
             MmioRegion::Uart { index, offset, .. } => {
                 let uart = if index == 0 {
-                    &mut self.uart0
+                    &mut self.periph.uart0
                 } else {
-                    &mut self.uart1
+                    &mut self.periph.uart1
                 };
                 if offset == 0x000 {
                     Some(uart.read_dr())
@@ -2273,9 +2250,9 @@ impl<'a> Rp2350DmaBus<'a> {
                     return None;
                 }
                 let pio = match index {
-                    0 => &mut *self.pio0,
-                    1 => &mut *self.pio1,
-                    _ => &mut *self.pio2,
+                    0 => &mut self.periph.pio0,
+                    1 => &mut self.periph.pio1,
+                    _ => &mut self.periph.pio2,
                 };
                 Some(pio.read_reg_mut(offset))
             }
@@ -2306,9 +2283,9 @@ impl<'a> Rp2350DmaBus<'a> {
                 write_kind,
             } => {
                 let uart = if index == 0 {
-                    &mut self.uart0
+                    &mut self.periph.uart0
                 } else {
-                    &mut self.uart1
+                    &mut self.periph.uart1
                 };
                 if offset < 4 {
                     uart.write(0x000, value);
@@ -2339,16 +2316,16 @@ impl<'a> Rp2350DmaBus<'a> {
                 }
                 let _ = write_kind; // explicitly ignored for FIFO data
                 let pio = match index {
-                    0 => &mut *self.pio0,
-                    1 => &mut *self.pio1,
-                    _ => &mut *self.pio2,
+                    0 => &mut self.periph.pio0,
+                    1 => &mut self.periph.pio1,
+                    _ => &mut self.periph.pio2,
                 };
                 pio.write_reg(offset, value, WriteKind::Normal, self.tick);
                 true
             }
             // HSTX FIFO data register: FIFO data, alias kind ignored.
             MmioRegion::HstxFifo { offset: 4, .. } => {
-                self.hstx.push_fifo(value);
+                self.periph.hstx.push_fifo(value);
                 true
             }
             _ => false,
@@ -2370,9 +2347,9 @@ impl<'a> Rp2350DmaBus<'a> {
         match decode_mmio(address) {
             MmioRegion::Uart { index, offset, .. } if offset < 4 => {
                 let uart = if index == 0 {
-                    &mut self.uart0
+                    &mut self.periph.uart0
                 } else {
-                    &mut self.uart1
+                    &mut self.periph.uart1
                 };
                 uart.write(0x000, value);
                 true
@@ -2384,9 +2361,9 @@ impl<'a> Rp2350DmaBus<'a> {
             // (which would route through a non-existent peripheral read).
             MmioRegion::Pio { index, offset, .. } if (PIO_TXF0..PIO_TXF3 + 4).contains(&offset) => {
                 let pio = match index {
-                    0 => &mut *self.pio0,
-                    1 => &mut *self.pio1,
-                    _ => &mut *self.pio2,
+                    0 => &mut self.periph.pio0,
+                    1 => &mut self.periph.pio1,
+                    _ => &mut self.periph.pio2,
                 };
                 // Round down to the word base so byte/halfword writes still
                 // target the correct TXF slot.
@@ -2399,7 +2376,7 @@ impl<'a> Rp2350DmaBus<'a> {
             // TXF. (Silicon replicates narrow data across AHB byte lanes;
             // not modelled — document in DESIGN.md.)
             MmioRegion::HstxFifo { offset: 4..=7, .. } => {
-                self.hstx.push_fifo(value);
+                self.periph.hstx.push_fifo(value);
                 true
             }
             _ => false,
@@ -2411,24 +2388,11 @@ impl<'a> Rp2350DmaBus<'a> {
 /// peripherals via [`decode_mmio`] routing.
 struct SystemBus<'a> {
     bus: &'a mut SimpleBus,
-    sio: &'a mut Sio,
-    io_bank0: &'a mut IoBank0,
-    uart0: &'a mut Uart,
-    uart1: &'a mut Uart,
-    timer0: &'a mut Timer,
-    timer1: &'a mut Timer,
-    /// DMA controller (16 channels, RP2350). Phase R-4 PoC step 3:
-    /// register-level R/W only; bus-mastering / DREQ pacing / IRQ
-    /// routing are future-work.
+    /// SIO / IO_BANK0 / UART / TIMER / PIO / HSTX, behind one `&mut`
+    /// (the view is rebuilt per instruction; see [`Peripherals`]).
+    periph: &'a mut Peripherals,
+    /// DMA controller (16 channels, RP2350): register-level R/W.
     dma: &'a mut DmaControllerN<16>,
-    /// PIO blocks (RP2350 has three). Phase R-4 PIO P0 step 2:
-    /// register-level R/W only; SM execution is not driven from
-    /// `step_one`.
-    pio0: &'a mut PioBlock,
-    pio1: &'a mut PioBlock,
-    pio2: &'a mut PioBlock,
-    /// HSTX control registers + FIFO.
-    hstx: &'a mut Hstx,
     nvic: &'a mut Nvic,
     scs: &'a mut Scs,
     /// This core's PRIMASK / BASEPRI / FAULTMASK at the start of the
@@ -2442,16 +2406,28 @@ struct SystemBus<'a> {
     monitor: &'a mut GlobalMonitor,
     tick: Tick,
     core_id: u32,
-    gpio_dirty: &'a mut bool,
+    /// Side effects of this instruction's bus accesses, behind one `&mut`.
+    effects: &'a mut BusEffects,
+}
+
+/// Side effects of one instruction's bus accesses, propagated from the
+/// `SystemBus` view back to `step_core`. Grouped behind a single `&mut`
+/// for the same per-instruction construction-cost reason as
+/// [`Peripherals`].
+#[derive(Default)]
+struct BusEffects {
+    /// GPIO output / FUNCSEL may have changed (seeded from, and written
+    /// back to, `Rp2350System::gpio_dirty`).
+    gpio_dirty: bool,
     /// Optional inter-core FIFO push event: `Some(target_core)` when this
     /// step pushed to SIO_WR successfully. Consumed by step_core to fan
     /// out the side effect (boot protocol drive or receiver wake-up).
-    fifo_event: &'a mut Option<u32>,
+    fifo_event: Option<u32>,
     /// True when this step drained a value from `core_id`'s own RX FIFO
     /// via FIFO_RD. The *other* core (the FIFO sender) sees its `RDY` rise
     /// and must be woken from any WFE waiting on a `multicore_fifo_push_blocking`-
     /// style spin. Consumed by step_core.
-    fifo_drained: &'a mut bool,
+    fifo_drained: bool,
 }
 
 impl<'a> SystemBus<'a> {
@@ -2461,7 +2437,7 @@ impl<'a> SystemBus<'a> {
     /// decoded region answers except an `Other` address outside IO_BANK0.
     fn mmio_routable(&self, word_addr: u32) -> bool {
         match decode_mmio(word_addr) {
-            MmioRegion::Other { addr, .. } => self.io_bank0.contains(addr),
+            MmioRegion::Other { addr, .. } => self.periph.io_bank0.contains(addr),
             _ => true,
         }
     }
@@ -2473,10 +2449,10 @@ impl<'a> SystemBus<'a> {
                 // value (not the empty-read ROE path), the *sender* core's
                 // RDY (TX-not-full) rises and must wake from any blocking
                 // push spin. Detect by sampling has_rx before the pop.
-                if offset == 0x058 && self.sio.fifo.has_rx(self.core_id) {
-                    *self.fifo_drained = true;
+                if offset == 0x058 && self.periph.sio.fifo.has_rx(self.core_id) {
+                    self.effects.fifo_drained = true;
                 }
-                Some(self.sio.read(self.core_id, offset))
+                Some(self.periph.sio.read(self.core_id, offset))
             }
             // SysTick: reads advance the counter to the current tick and
             // SYST_CSR clears COUNTFLAG.
@@ -2502,9 +2478,9 @@ impl<'a> SystemBus<'a> {
             MmioRegion::Ppb => Some(0), // Other PPB regions silent-stubbed
             MmioRegion::Uart { index, offset, .. } => {
                 let uart = if index == 0 {
-                    &mut self.uart0
+                    &mut self.periph.uart0
                 } else {
-                    &mut self.uart1
+                    &mut self.periph.uart1
                 };
                 if offset == 0x000 {
                     Some(uart.read_dr())
@@ -2514,9 +2490,9 @@ impl<'a> SystemBus<'a> {
             }
             MmioRegion::Timer { index, offset, .. } => {
                 let timer = if index == 0 {
-                    &mut self.timer0
+                    &mut self.periph.timer0
                 } else {
-                    &mut self.timer1
+                    &mut self.periph.timer1
                 };
                 Some(timer.read(self.tick, offset))
             }
@@ -2525,17 +2501,17 @@ impl<'a> SystemBus<'a> {
                 // CPU-side reads use `read_reg_mut` so RXFx pops drain
                 // the corresponding RX FIFO (matches RP2040 SystemBus).
                 let pio = match index {
-                    0 => &mut *self.pio0,
-                    1 => &mut *self.pio1,
-                    _ => &mut *self.pio2,
+                    0 => &mut self.periph.pio0,
+                    1 => &mut self.periph.pio1,
+                    _ => &mut self.periph.pio2,
                 };
                 Some(pio.read_reg_mut(offset))
             }
-            MmioRegion::HstxCtrl { offset, .. } => Some(self.hstx.read_ctrl(offset)),
-            MmioRegion::HstxFifo { offset, .. } => Some(self.hstx.read_fifo(offset)),
+            MmioRegion::HstxCtrl { offset, .. } => Some(self.periph.hstx.read_ctrl(offset)),
+            MmioRegion::HstxFifo { offset, .. } => Some(self.periph.hstx.read_fifo(offset)),
             MmioRegion::Other { addr, .. } => {
-                if self.io_bank0.contains(addr) {
-                    return Some(self.io_bank0.read(addr));
+                if self.periph.io_bank0.contains(addr) {
+                    return Some(self.periph.io_bank0.read(addr));
                 }
                 None
             }
@@ -2545,10 +2521,10 @@ impl<'a> SystemBus<'a> {
     fn route_write32(&mut self, address: u32, value: u32) -> bool {
         match decode_mmio(address) {
             MmioRegion::Sio { offset } => {
-                match self.sio.write(self.core_id, offset, value) {
-                    SioWriteEffect::GpioDirty => *self.gpio_dirty = true,
+                match self.periph.sio.write(self.core_id, offset, value) {
+                    SioWriteEffect::GpioDirty => self.effects.gpio_dirty = true,
                     SioWriteEffect::FifoEvent { target_core } => {
-                        *self.fifo_event = Some(target_core);
+                        self.effects.fifo_event = Some(target_core);
                     }
                     SioWriteEffect::None => {}
                 }
@@ -2577,9 +2553,9 @@ impl<'a> SystemBus<'a> {
                 write_kind,
             } => {
                 let uart = if index == 0 {
-                    &mut self.uart0
+                    &mut self.periph.uart0
                 } else {
-                    &mut self.uart1
+                    &mut self.periph.uart1
                 };
                 let effective = if write_kind == WriteKind::Normal {
                     value
@@ -2595,9 +2571,9 @@ impl<'a> SystemBus<'a> {
                 write_kind,
             } => {
                 let timer = if index == 0 {
-                    &mut self.timer0
+                    &mut self.periph.timer0
                 } else {
-                    &mut self.timer1
+                    &mut self.periph.timer1
                 };
                 if write_kind == WriteKind::Normal {
                     timer.write(self.tick, offset, value);
@@ -2618,9 +2594,9 @@ impl<'a> SystemBus<'a> {
                 write_kind,
             } => {
                 let pio = match index {
-                    0 => &mut *self.pio0,
-                    1 => &mut *self.pio1,
-                    _ => &mut *self.pio2,
+                    0 => &mut self.periph.pio0,
+                    1 => &mut self.periph.pio1,
+                    _ => &mut self.periph.pio2,
                 };
                 pio.write_reg(offset, value, write_kind, self.tick);
                 // PIO writes can change gpio_out / gpio_oe immediately
@@ -2628,28 +2604,30 @@ impl<'a> SystemBus<'a> {
                 // dropping outputs). Be conservative and mark dirty until
                 // PioBlock returns a fine-grained effect; a false positive
                 // costs at most one extra resolve_gpio on the next step.
-                *self.gpio_dirty = true;
+                self.effects.gpio_dirty = true;
                 true
             }
             MmioRegion::HstxCtrl { offset, write_kind } => {
-                self.hstx.write_ctrl(offset, value, write_kind);
+                self.periph.hstx.write_ctrl(offset, value, write_kind);
                 // EN low / BITx changes can move the idle clock outputs.
-                *self.gpio_dirty = true;
+                self.effects.gpio_dirty = true;
                 true
             }
             MmioRegion::HstxFifo { offset, write_kind } => {
-                self.hstx.write_fifo(offset, value, write_kind);
+                self.periph.hstx.write_fifo(offset, value, write_kind);
                 true
             }
             MmioRegion::Other { addr, write_kind } => {
-                if self.io_bank0.contains(addr) {
+                if self.periph.io_bank0.contains(addr) {
                     if write_kind == WriteKind::Normal {
-                        self.io_bank0.write(addr, value);
+                        self.periph.io_bank0.write(addr, value);
                     } else {
-                        self.io_bank0
-                            .write(addr, write_kind.apply(self.io_bank0.read(addr), value));
+                        self.periph.io_bank0.write(
+                            addr,
+                            write_kind.apply(self.periph.io_bank0.read(addr), value),
+                        );
                     }
-                    *self.gpio_dirty = true;
+                    self.effects.gpio_dirty = true;
                     return true;
                 }
                 false
@@ -2665,9 +2643,9 @@ impl<'a> SystemBus<'a> {
                 index, offset: 0, ..
             } => {
                 let uart = if index == 0 {
-                    &mut self.uart0
+                    &mut self.periph.uart0
                 } else {
-                    &mut self.uart1
+                    &mut self.periph.uart1
                 };
                 uart.write(0x000, value);
                 true
@@ -2678,7 +2656,7 @@ impl<'a> SystemBus<'a> {
                 offset: 4..=7,
                 write_kind,
             } => {
-                self.hstx.write_fifo(4, value, write_kind);
+                self.periph.hstx.write_fifo(4, value, write_kind);
                 true
             }
             // CFSR / HFSR sub-word store (e.g. `strh` to UFSR at 0xED2A):
@@ -2699,7 +2677,8 @@ impl<'a> SystemBus<'a> {
                 offset: 0..=3,
                 write_kind,
             } => {
-                self.hstx
+                self.periph
+                    .hstx
                     .write_fifo(0, value << ((address & 3) * 8), write_kind);
                 true
             }
@@ -2710,9 +2689,10 @@ impl<'a> SystemBus<'a> {
                 offset: offset @ 0x100..=0x17F,
             } => {
                 // Spinlock writes never signal GPIO or FIFO events.
-                let _ = self
-                    .sio
-                    .write(self.core_id, offset & !3, value << ((address & 3) * 8));
+                let _ =
+                    self.periph
+                        .sio
+                        .write(self.core_id, offset & !3, value << ((address & 3) * 8));
                 true
             }
             _ => false,
@@ -2944,12 +2924,12 @@ mod tests {
     fn funcsel_gates_resolved_gpio() {
         let mut sys = Rp2350System::new();
         // Drive GPIO25 from SIO without selecting FUNCSEL=SIO.
-        sys.sio.write(0, 0x038, 1 << 25); // OE_SET
-        sys.sio.write(0, 0x018, 1 << 25); // OUT_SET
+        sys.periph.sio.write(0, 0x038, 1 << 25); // OE_SET
+        sys.periph.sio.write(0, 0x018, 1 << 25); // OUT_SET
         sys.resolve_gpio();
         assert!(!sys.resolved_gpio.is_output_high(25), "gated by FUNCSEL");
         // Select SIO for GPIO25 and re-resolve.
-        sys.io_bank0.write(IO_BANK0_BASE + 0x004 + 25 * 8, 5);
+        sys.periph.io_bank0.write(IO_BANK0_BASE + 0x004 + 25 * 8, 5);
         sys.resolve_gpio();
         assert!(sys.resolved_gpio.is_output_high(25));
     }
@@ -2971,31 +2951,18 @@ mod tests {
     #[test]
     fn cpacr_read_write_round_trip_via_system_bus() {
         let mut sys = Rp2350System::new();
-        let mut gpio_dirty = false;
-        let mut fifo_event = None;
-        let mut fifo_drained = false;
+        let mut effects = BusEffects::default();
         let mut sys_bus = SystemBus {
             bus: &mut sys.bus,
-            sio: &mut sys.sio,
-            io_bank0: &mut sys.io_bank0,
-            uart0: &mut sys.uart0,
-            uart1: &mut sys.uart1,
-            timer0: &mut sys.timer0,
-            timer1: &mut sys.timer1,
+            periph: &mut sys.periph,
             dma: &mut sys.dma,
-            pio0: &mut sys.pio0,
-            pio1: &mut sys.pio1,
-            pio2: &mut sys.pio2,
-            hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
             core_id: 0,
-            gpio_dirty: &mut gpio_dirty,
-            fifo_event: &mut fifo_event,
-            fifo_drained: &mut fifo_drained,
+            effects: &mut effects,
         };
         // Reads must return 0 at reset (FPU disabled) and never raise
         // BusError::Unmapped.
@@ -3013,8 +2980,8 @@ mod tests {
     fn hi_bank_funcsel_gates_resolved_gpio() {
         // Drive GPIO40 (hi-bank bit 8) from SIO without FUNCSEL=SIO.
         let mut sys = Rp2350System::new();
-        sys.sio.write(0, 0x03C, 1 << 8); // GPIO_HI_OE_SET, hi bit8 == GPIO40
-        sys.sio.write(0, 0x01C, 1 << 8); // GPIO_HI_OUT_SET, hi bit8 == GPIO40
+        sys.periph.sio.write(0, 0x03C, 1 << 8); // GPIO_HI_OE_SET, hi bit8 == GPIO40
+        sys.periph.sio.write(0, 0x01C, 1 << 8); // GPIO_HI_OUT_SET, hi bit8 == GPIO40
         sys.resolve_gpio();
         assert!(
             !sys.resolved_gpio_hi.is_output_high(8),
@@ -3022,7 +2989,8 @@ mod tests {
         );
 
         // Select FUNCSEL=SIO for GPIO40 via IO_BANK0 (pin 40, CTRL @ +0x004 + 40*8).
-        sys.io_bank0
+        sys.periph
+            .io_bank0
             .write(IO_BANK0_BASE + 0x004 + 40 * 8, FUNCSEL_SIO as u32);
         sys.resolve_gpio();
         assert!(
@@ -3038,14 +3006,16 @@ mod tests {
     fn lo_and_hi_banks_are_independent() {
         let mut sys = Rp2350System::new();
         // Configure GPIO25 (lo bank) and GPIO32 (hi bank, hi bit0).
-        sys.io_bank0
+        sys.periph
+            .io_bank0
             .write(IO_BANK0_BASE + 0x004 + 25 * 8, FUNCSEL_SIO as u32);
-        sys.io_bank0
+        sys.periph
+            .io_bank0
             .write(IO_BANK0_BASE + 0x004 + 32 * 8, FUNCSEL_SIO as u32);
-        sys.sio.write(0, 0x038, 1 << 25); // lo OE_SET
-        sys.sio.write(0, 0x018, 1 << 25); // lo OUT_SET
-        sys.sio.write(0, 0x03C, 1 << 0); // hi OE_SET, bit 0 == GPIO32
-        sys.sio.write(0, 0x01C, 1 << 0); // hi OUT_SET, bit 0 == GPIO32
+        sys.periph.sio.write(0, 0x038, 1 << 25); // lo OE_SET
+        sys.periph.sio.write(0, 0x018, 1 << 25); // lo OUT_SET
+        sys.periph.sio.write(0, 0x03C, 1 << 0); // hi OE_SET, bit 0 == GPIO32
+        sys.periph.sio.write(0, 0x01C, 1 << 0); // hi OUT_SET, bit 0 == GPIO32
         sys.resolve_gpio();
         assert!(sys.resolved_gpio.is_output_high(25));
         assert!(sys.resolved_gpio_hi.is_output_high(0));
@@ -3054,7 +3024,7 @@ mod tests {
         assert_eq!(sys.resolved_gpio_hi.out() & !1, 0);
 
         // Clearing the lo bank only must not disturb hi.
-        sys.sio.write(0, 0x020, 1 << 25); // lo OUT_CLR
+        sys.periph.sio.write(0, 0x020, 1 << 25); // lo OUT_CLR
         sys.resolve_gpio();
         assert!(!sys.resolved_gpio.is_output_high(25));
         assert!(
@@ -3066,11 +3036,12 @@ mod tests {
     #[test]
     fn hi_bank_oe_reflected_in_resolved_state() {
         let mut sys = Rp2350System::new();
-        sys.io_bank0
+        sys.periph
+            .io_bank0
             .write(IO_BANK0_BASE + 0x004 + 47 * 8, FUNCSEL_SIO as u32);
         // GPIO47 == hi bit 15.
-        sys.sio.write(0, 0x034, 1 << 15); // GPIO_HI_OE
-        sys.sio.write(0, 0x014, 1 << 15); // GPIO_HI_OUT
+        sys.periph.sio.write(0, 0x034, 1 << 15); // GPIO_HI_OE
+        sys.periph.sio.write(0, 0x014, 1 << 15); // GPIO_HI_OUT
         sys.resolve_gpio();
         assert!(sys.resolved_gpio_hi.pin_oe(15));
         assert!(sys.resolved_gpio_hi.pin_out(15));
@@ -3145,31 +3116,18 @@ mod tests {
     #[test]
     fn system_bus_routes_timer0_reads_and_writes() {
         let mut sys = Rp2350System::new();
-        let mut dirty = false;
-        let mut fifo_event = None;
-        let mut fifo_drained = false;
+        let mut effects = BusEffects::default();
         let mut sb = SystemBus {
             bus: &mut sys.bus,
-            sio: &mut sys.sio,
-            io_bank0: &mut sys.io_bank0,
-            uart0: &mut sys.uart0,
-            uart1: &mut sys.uart1,
-            timer0: &mut sys.timer0,
-            timer1: &mut sys.timer1,
+            periph: &mut sys.periph,
             dma: &mut sys.dma,
-            pio0: &mut sys.pio0,
-            pio1: &mut sys.pio1,
-            pio2: &mut sys.pio2,
-            hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
-            gpio_dirty: &mut dirty,
-            fifo_event: &mut fifo_event,
-            fifo_drained: &mut fifo_drained,
+            effects: &mut effects,
         };
         // Write ALARM0 at TIMER0 base + 0x10, then read it back through INTE/ARMED.
         sb.write32(&(), 0x400b_0010, 1234).unwrap();
@@ -3189,31 +3147,18 @@ mod tests {
     #[test]
     fn dma_n_channels_reports_16_via_system_bus() {
         let mut sys = Rp2350System::new();
-        let mut dirty = false;
-        let mut fifo_event = None;
-        let mut fifo_drained = false;
+        let mut effects = BusEffects::default();
         let mut sb = SystemBus {
             bus: &mut sys.bus,
-            sio: &mut sys.sio,
-            io_bank0: &mut sys.io_bank0,
-            uart0: &mut sys.uart0,
-            uart1: &mut sys.uart1,
-            timer0: &mut sys.timer0,
-            timer1: &mut sys.timer1,
+            periph: &mut sys.periph,
             dma: &mut sys.dma,
-            pio0: &mut sys.pio0,
-            pio1: &mut sys.pio1,
-            pio2: &mut sys.pio2,
-            hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
-            gpio_dirty: &mut dirty,
-            fifo_event: &mut fifo_event,
-            fifo_drained: &mut fifo_drained,
+            effects: &mut effects,
         };
         // DMA base = 0x5000_0000, RP2350 N_CHANNELS offset = 0x468.
         let n = sb.read32(&(), 0x5000_0468).unwrap();
@@ -3235,31 +3180,18 @@ mod tests {
     #[test]
     fn dma_rp2350_only_channels_12_to_15_round_trip_via_system_bus() {
         let mut sys = Rp2350System::new();
-        let mut dirty = false;
-        let mut fifo_event = None;
-        let mut fifo_drained = false;
+        let mut effects = BusEffects::default();
         let mut sb = SystemBus {
             bus: &mut sys.bus,
-            sio: &mut sys.sio,
-            io_bank0: &mut sys.io_bank0,
-            uart0: &mut sys.uart0,
-            uart1: &mut sys.uart1,
-            timer0: &mut sys.timer0,
-            timer1: &mut sys.timer1,
+            periph: &mut sys.periph,
             dma: &mut sys.dma,
-            pio0: &mut sys.pio0,
-            pio1: &mut sys.pio1,
-            pio2: &mut sys.pio2,
-            hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
-            gpio_dirty: &mut dirty,
-            fifo_event: &mut fifo_event,
-            fifo_drained: &mut fifo_drained,
+            effects: &mut effects,
         };
 
         // DMA base = 0x5000_0000, channel stride = 0x40, READ_ADDR offset = 0x00.
@@ -3297,31 +3229,18 @@ mod tests {
     #[test]
     fn dma_rp2350_irq2_and_irq3_register_round_trip() {
         let mut sys = Rp2350System::new();
-        let mut dirty = false;
-        let mut fifo_event = None;
-        let mut fifo_drained = false;
+        let mut effects = BusEffects::default();
         let mut sb = SystemBus {
             bus: &mut sys.bus,
-            sio: &mut sys.sio,
-            io_bank0: &mut sys.io_bank0,
-            uart0: &mut sys.uart0,
-            uart1: &mut sys.uart1,
-            timer0: &mut sys.timer0,
-            timer1: &mut sys.timer1,
+            periph: &mut sys.periph,
             dma: &mut sys.dma,
-            pio0: &mut sys.pio0,
-            pio1: &mut sys.pio1,
-            pio2: &mut sys.pio2,
-            hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
-            gpio_dirty: &mut dirty,
-            fifo_event: &mut fifo_event,
-            fifo_drained: &mut fifo_drained,
+            effects: &mut effects,
         };
 
         // Enable ch12/ch13 on IRQ_2; ch14/ch15 on IRQ_3.
@@ -3514,31 +3433,18 @@ mod tests {
     /// tests exercise step-5's MMIO wiring end-to-end rather than poking the
     /// controller directly.
     fn sysbus_write32(sys: &mut Rp2350System, addr: u32, value: u32) {
-        let mut gpio_dirty = false;
-        let mut fifo_event = None;
-        let mut fifo_drained = false;
+        let mut effects = BusEffects::default();
         let mut sb = SystemBus {
             bus: &mut sys.bus,
-            sio: &mut sys.sio,
-            io_bank0: &mut sys.io_bank0,
-            uart0: &mut sys.uart0,
-            uart1: &mut sys.uart1,
-            timer0: &mut sys.timer0,
-            timer1: &mut sys.timer1,
+            periph: &mut sys.periph,
             dma: &mut sys.dma,
-            pio0: &mut sys.pio0,
-            pio1: &mut sys.pio1,
-            pio2: &mut sys.pio2,
-            hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
             core_id: 0,
-            gpio_dirty: &mut gpio_dirty,
-            fifo_event: &mut fifo_event,
-            fifo_drained: &mut fifo_drained,
+            effects: &mut effects,
         };
         sb.write32(&(), addr, value).expect("DMA MMIO write32");
     }
@@ -3915,7 +3821,7 @@ mod tests {
             "DREQ-paced mem→UART_TX completion must dispatch the IRQ10 handler"
         );
         // The bytes really reached the TX FIFO, in order.
-        assert_eq!(sys.uart0.drain_tx(), payload.to_vec());
+        assert_eq!(sys.periph.uart0.drain_tx(), payload.to_vec());
         // Read pointer walked the whole payload; channel went idle.
         assert_eq!(
             sys.dma.read_reg(CH_READ_ADDR),
@@ -3971,7 +3877,7 @@ mod tests {
         );
         // The FIFO holds exactly the first 32 bytes.
         assert_eq!(
-            sys.uart0.drain_tx(),
+            sys.periph.uart0.drain_tx(),
             pattern[..TX_FIFO_SIZE as usize].to_vec()
         );
     }
@@ -3987,7 +3893,7 @@ mod tests {
 
         let rx_bytes = [b'R', b'X', b'!'];
         for &b in &rx_bytes {
-            sys.uart0.inject_rx(b);
+            sys.periph.uart0.inject_rx(b);
         }
 
         let dst_addr = 0x2000_4000u32;
@@ -4028,7 +3934,10 @@ mod tests {
             0x99,
             "byte past the drained data must stay untouched"
         );
-        assert!(!sys.uart0.rx_available(), "RX FIFO must be fully popped");
+        assert!(
+            !sys.periph.uart0.rx_available(),
+            "RX FIFO must be fully popped"
+        );
         assert!(
             sys.dma.has_active_channels(),
             "channel must park, not complete"
@@ -4085,7 +3994,10 @@ mod tests {
                 "read pointer frozen"
             );
             assert_eq!(sys.dma.read_reg(0x400) & 1, 0, "no INTR");
-            assert!(sys.uart0.drain_tx().is_empty(), "nothing pushed to TX FIFO");
+            assert!(
+                sys.periph.uart0.drain_tx().is_empty(),
+                "nothing pushed to TX FIFO"
+            );
         }
     }
 
@@ -4128,23 +4040,18 @@ mod tests {
     fn dma_bus_honors_apb_alias_write_kind_on_uart_register() {
         let mut sys = Rp2350System::new();
         // Seed UART0 IMSC = 0x01.
-        sys.uart0.write(0x038, 0x01);
+        sys.periph.uart0.write(0x038, 0x01);
         {
             let mut dbus = Rp2350DmaBus {
                 bus: &mut sys.bus,
-                uart0: &mut sys.uart0,
-                uart1: &mut sys.uart1,
-                pio0: &mut sys.pio0,
-                pio1: &mut sys.pio1,
-                pio2: &mut sys.pio2,
-                hstx: &mut sys.hstx,
+                periph: &mut sys.periph,
                 tick: sys.current_tick,
             };
             let set_alias = UART0_BASE + 0x2000 + 0x038;
             assert!(dbus.write32(set_alias, 0x04), "UART register write routed");
         }
         assert_eq!(
-            sys.uart0.read(0x038),
+            sys.periph.uart0.read(0x038),
             0x05,
             "DMA SET-alias write must OR (0x01 | 0x04), not replace with 0x04"
         );
@@ -4283,15 +4190,15 @@ mod tests {
     #[test]
     fn timer0_and_timer1_are_independent() {
         let mut sys = Rp2350System::new();
-        sys.timer0.write(Tick(0), 0x10, 100); // arm TIMER0 alarm0
-        assert!(sys.timer0.has_armed_alarms());
-        assert!(!sys.timer1.has_armed_alarms());
-        sys.timer1.write(Tick(0), 0x14, 200); // arm TIMER1 alarm1
-        assert!(sys.timer1.has_armed_alarms());
+        sys.periph.timer0.write(Tick(0), 0x10, 100); // arm TIMER0 alarm0
+        assert!(sys.periph.timer0.has_armed_alarms());
+        assert!(!sys.periph.timer1.has_armed_alarms());
+        sys.periph.timer1.write(Tick(0), 0x14, 200); // arm TIMER1 alarm1
+        assert!(sys.periph.timer1.has_armed_alarms());
         // Disarming TIMER0 must not affect TIMER1.
-        sys.timer0.write(Tick(0), 0x20, 0x01);
-        assert!(!sys.timer0.has_armed_alarms());
-        assert!(sys.timer1.has_armed_alarms());
+        sys.periph.timer0.write(Tick(0), 0x20, 0x01);
+        assert!(!sys.periph.timer0.has_armed_alarms());
+        assert!(sys.periph.timer1.has_armed_alarms());
     }
 
     // ------------------------------------------------------------------------
@@ -4314,8 +4221,8 @@ mod tests {
         // to IRQ0 once the alarm fires. Target = 1 us (150 ticks at
         // 150 MHz) so the test stays small but still requires the timer
         // counter to advance past the arm point.
-        sys.timer0.write(Tick(0), 0x040, 0x01); // INTE.alarm0
-        sys.timer0.write(Tick(0), 0x010, 1); // ALARM0 target (1 us)
+        sys.periph.timer0.write(Tick(0), 0x040, 0x01); // INTE.alarm0
+        sys.periph.timer0.write(Tick(0), 0x010, 1); // ALARM0 target (1 us)
 
         // Step until the IRQ takes us out of the "B ." loop. The "B ."
         // self-branch costs 1 step per us at the 1 MHz timer rate.
@@ -4365,8 +4272,8 @@ mod tests {
     fn timer_irq_dispatches_only_once_per_alarm() {
         let mut sys = Rp2350System::new();
         install_b_dot_loop_and_handler(&mut sys);
-        sys.timer0.write(Tick(0), 0x040, 0x01);
-        sys.timer0.write(Tick(0), 0x010, 1);
+        sys.periph.timer0.write(Tick(0), 0x040, 0x01);
+        sys.periph.timer0.write(Tick(0), 0x010, 1);
 
         let mut entries = 0u32;
         let mut last_mode = ExecMode::Thread;
@@ -4393,8 +4300,8 @@ mod tests {
             unreachable!();
         };
         state.reg.primask = true; // mask interrupts
-        sys.timer0.write(Tick(0), 0x040, 0x01);
-        sys.timer0.write(Tick(0), 0x010, 1);
+        sys.periph.timer0.write(Tick(0), 0x040, 0x01);
+        sys.periph.timer0.write(Tick(0), 0x010, 1);
 
         for _ in 0..400 {
             sys.step_one();
@@ -4440,8 +4347,8 @@ mod tests {
         sys.nvic0.write_reg(0x400, 0x40);
 
         // Arm + fire IRQ0 via INTF (deterministic).
-        sys.timer0.write(Tick(0), 0x040, 0x01);
-        sys.timer0.write(Tick(0), 0x044, 0x01);
+        sys.periph.timer0.write(Tick(0), 0x040, 0x01);
+        sys.periph.timer0.write(Tick(0), 0x044, 0x01);
 
         for _ in 0..400 {
             sys.step_one();
@@ -4482,8 +4389,8 @@ mod tests {
         };
         state.reg.faultmask = true;
 
-        sys.timer0.write(Tick(0), 0x040, 0x01);
-        sys.timer0.write(Tick(0), 0x044, 0x01);
+        sys.periph.timer0.write(Tick(0), 0x040, 0x01);
+        sys.periph.timer0.write(Tick(0), 0x044, 0x01);
 
         for _ in 0..400 {
             sys.step_one();
@@ -4587,8 +4494,8 @@ mod tests {
         assert!(!state.reg.faultmask, "precondition: FAULTMASK starts clear");
 
         // Fire TIMER0 alarm0 → IRQ0.
-        sys.timer0.write(Tick(0), 0x040, 0x01); // INTE.alarm0
-        sys.timer0.write(Tick(0), 0x010, 1); // ALARM0 target (1 us)
+        sys.periph.timer0.write(Tick(0), 0x040, 0x01); // INTE.alarm0
+        sys.periph.timer0.write(Tick(0), 0x010, 1); // ALARM0 target (1 us)
 
         // Step until the handler executes CPSID f and we can observe
         // FAULTMASK == true during Handler mode. Without this checkpoint
@@ -4646,8 +4553,8 @@ mod tests {
         // To pin down "blocked", raise IRQ0 priority to 1.
         sys.nvic0.write_reg(0x400, 0x10);
 
-        sys.timer0.write(Tick(0), 0x040, 0x01);
-        sys.timer0.write(Tick(0), 0x044, 0x01);
+        sys.periph.timer0.write(Tick(0), 0x040, 0x01);
+        sys.periph.timer0.write(Tick(0), 0x044, 0x01);
 
         assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
         assert!(
@@ -4790,31 +4697,18 @@ mod tests {
                 for width in [AccessWidth::Byte, AccessWidth::HalfWord, AccessWidth::Word] {
                     for kind in [BusAccessKind::Read, BusAccessKind::Write] {
                         let mut sys = Rp2350System::new();
-                        let mut gpio_dirty = false;
-                        let mut fifo_event = None;
-                        let mut fifo_drained = false;
+                        let mut effects = BusEffects::default();
                         let mut sb = SystemBus {
                             bus: &mut sys.bus,
-                            sio: &mut sys.sio,
-                            io_bank0: &mut sys.io_bank0,
-                            uart0: &mut sys.uart0,
-                            uart1: &mut sys.uart1,
-                            timer0: &mut sys.timer0,
-                            timer1: &mut sys.timer1,
+                            periph: &mut sys.periph,
                             dma: &mut sys.dma,
-                            pio0: &mut sys.pio0,
-                            pio1: &mut sys.pio1,
-                            pio2: &mut sys.pio2,
-                            hstx: &mut sys.hstx,
                             nvic: &mut sys.nvic0,
                             scs: &mut sys.scs0,
                             irq_mask: crate::nvic::IrqMask::default(),
                             monitor: &mut sys.global_monitor,
                             tick: Tick::ZERO,
                             core_id: 0,
-                            gpio_dirty: &mut gpio_dirty,
-                            fifo_event: &mut fifo_event,
-                            fifo_drained: &mut fifo_drained,
+                            effects: &mut effects,
                         };
                         let probed = sb.probe(&(), addr, width, kind);
                         let real = match (width, kind) {
@@ -4913,8 +4807,8 @@ mod tests {
 
         // Arm alarm0 with INTE *cleared*. The alarm will fire on its own
         // and latch raw INTR bit 0, but INTS stays 0 → no NVIC pending.
-        sys.timer0.write(Tick(0), 0x040, 0x00); // INTE = 0
-        sys.timer0.write(Tick(0), 0x010, 1); // ALARM0 target (1 us)
+        sys.periph.timer0.write(Tick(0), 0x040, 0x00); // INTE = 0
+        sys.periph.timer0.write(Tick(0), 0x010, 1); // ALARM0 target (1 us)
 
         // Step long enough for the alarm to elapse; PC must stay in the loop.
         for _ in 0..400 {
@@ -4926,7 +4820,7 @@ mod tests {
         }
         // Raw INTR bit must be latched even though no NVIC pending was set.
         assert_eq!(
-            sys.timer0.read(sys.current_tick, 0x3C) & 0x0F,
+            sys.periph.timer0.read(sys.current_tick, 0x3C) & 0x0F,
             0x01,
             "raw INTR alarm0 should be latched while INTE was 0"
         );
@@ -4938,7 +4832,7 @@ mod tests {
         // Now enable INTE for alarm0 — INTS becomes 1 immediately, and the
         // very next system step must observe the level-sensitive line and
         // set NVIC pending → take exception entry.
-        sys.timer0.write(sys.current_tick, 0x040, 0x01); // INTE = 1
+        sys.periph.timer0.write(sys.current_tick, 0x040, 0x01); // INTE = 1
         let mut entered = false;
         for _ in 0..8 {
             assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
@@ -4966,10 +4860,10 @@ mod tests {
         install_b_dot_loop_and_handler(&mut sys);
 
         // INTE=1 + INTF=1 on alarm0 → INTS bit0 = 1 with no real alarm.
-        sys.timer0.write(Tick(0), 0x040, 0x01); // INTE
-        sys.timer0.write(Tick(0), 0x044, 0x01); // INTF (force)
+        sys.periph.timer0.write(Tick(0), 0x040, 0x01); // INTE
+        sys.periph.timer0.write(Tick(0), 0x044, 0x01); // INTF (force)
         assert_eq!(
-            sys.timer0.read(Tick(0), 0x048) & 0x0F,
+            sys.periph.timer0.read(Tick(0), 0x048) & 0x0F,
             0x01,
             "INTS must reflect (INTR&INTE)|INTF"
         );
@@ -4999,12 +4893,12 @@ mod tests {
         install_b_dot_loop_and_handler(&mut sys);
 
         // Sanity: no alarms armed.
-        assert!(!sys.timer0.has_armed_alarms());
-        assert_eq!(sys.timer0.read(Tick(0), 0x20) & 0x0F, 0); // ARMED == 0
+        assert!(!sys.periph.timer0.has_armed_alarms());
+        assert_eq!(sys.periph.timer0.read(Tick(0), 0x20) & 0x0F, 0); // ARMED == 0
 
         // INTE + INTF on alarm0 only.
-        sys.timer0.write(Tick(0), 0x040, 0x01);
-        sys.timer0.write(Tick(0), 0x044, 0x01);
+        sys.periph.timer0.write(Tick(0), 0x040, 0x01);
+        sys.periph.timer0.write(Tick(0), 0x044, 0x01);
 
         let mut entered = false;
         for _ in 0..8 {
@@ -5056,8 +4950,8 @@ mod tests {
 
         // Arm + force TIMER0 alarm0 IRQ — INTE+INTF makes INTS=1 deterministically
         // without having to wait the alarm out.
-        sys.timer0.write(Tick(0), 0x040, 0x01);
-        sys.timer0.write(Tick(0), 0x044, 0x01);
+        sys.periph.timer0.write(Tick(0), 0x040, 0x01);
+        sys.periph.timer0.write(Tick(0), 0x044, 0x01);
 
         // Single settle step: timer settle pends NVIC IRQ0, check_pending_irqs
         // must observe the actionable IRQ and wake the core. Dispatch is
@@ -5140,8 +5034,8 @@ mod tests {
         s0.reg.sp_main = 0x2008_0000;
         for &w in &[0u32, 0, 1, 0x2000_2000, 0x2007_8000, 0x2000_3001] {
             sys.dispatch_sio_fifo_write_for_test(0, w);
-            if sys.sio.fifo.has_rx(0) {
-                let _ = sys.sio.read(0, 0x058);
+            if sys.periph.sio.fifo.has_rx(0) {
+                let _ = sys.periph.sio.read(0, 0x058);
             }
         }
         assert!(sys.core1_is_running());
@@ -5155,7 +5049,11 @@ mod tests {
         // observing the 5th push failing and entering WFE on RDY=0.
         sys.wfe_sleeping[0] = true;
         // Sanity: core0→core1 FIFO is full from core0's side.
-        assert_eq!(sys.sio.fifo.read_st(0) & 0b10, 0, "core0 RDY must be 0");
+        assert_eq!(
+            sys.periph.sio.fifo.read_st(0) & 0b10,
+            0,
+            "core0 RDY must be 0"
+        );
 
         // Point core1's R1 at FIFO_RD (its own RX). Stepping core1 issues
         // LDR via SystemBus, which pops one word and must signal core0's
@@ -5239,31 +5137,18 @@ mod tests {
     #[test]
     fn pio0_ctrl_instr_mem_and_txf_round_trip_via_system_bus() {
         let mut sys = Rp2350System::new();
-        let mut dirty = false;
-        let mut fifo_event = None;
-        let mut fifo_drained = false;
+        let mut effects = BusEffects::default();
         let mut sb = SystemBus {
             bus: &mut sys.bus,
-            sio: &mut sys.sio,
-            io_bank0: &mut sys.io_bank0,
-            uart0: &mut sys.uart0,
-            uart1: &mut sys.uart1,
-            timer0: &mut sys.timer0,
-            timer1: &mut sys.timer1,
+            periph: &mut sys.periph,
             dma: &mut sys.dma,
-            pio0: &mut sys.pio0,
-            pio1: &mut sys.pio1,
-            pio2: &mut sys.pio2,
-            hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
-            gpio_dirty: &mut dirty,
-            fifo_event: &mut fifo_event,
-            fifo_drained: &mut fifo_drained,
+            effects: &mut effects,
         };
 
         // CTRL @ PIO0+0x000: enable SM0+SM2.
@@ -5288,31 +5173,18 @@ mod tests {
     #[test]
     fn pio0_pio1_pio2_are_independent_via_system_bus() {
         let mut sys = Rp2350System::new();
-        let mut dirty = false;
-        let mut fifo_event = None;
-        let mut fifo_drained = false;
+        let mut effects = BusEffects::default();
         let mut sb = SystemBus {
             bus: &mut sys.bus,
-            sio: &mut sys.sio,
-            io_bank0: &mut sys.io_bank0,
-            uart0: &mut sys.uart0,
-            uart1: &mut sys.uart1,
-            timer0: &mut sys.timer0,
-            timer1: &mut sys.timer1,
+            periph: &mut sys.periph,
             dma: &mut sys.dma,
-            pio0: &mut sys.pio0,
-            pio1: &mut sys.pio1,
-            pio2: &mut sys.pio2,
-            hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
-            gpio_dirty: &mut dirty,
-            fifo_event: &mut fifo_event,
-            fifo_drained: &mut fifo_drained,
+            effects: &mut effects,
         };
 
         // Write a distinct INSTR_MEM[0] to each block.
@@ -5340,31 +5212,18 @@ mod tests {
     #[test]
     fn pio_intr_family_uses_rp2350_offsets_via_system_bus() {
         let mut sys = Rp2350System::new();
-        let mut dirty = false;
-        let mut fifo_event = None;
-        let mut fifo_drained = false;
+        let mut effects = BusEffects::default();
         let mut sb = SystemBus {
             bus: &mut sys.bus,
-            sio: &mut sys.sio,
-            io_bank0: &mut sys.io_bank0,
-            uart0: &mut sys.uart0,
-            uart1: &mut sys.uart1,
-            timer0: &mut sys.timer0,
-            timer1: &mut sys.timer1,
+            periph: &mut sys.periph,
             dma: &mut sys.dma,
-            pio0: &mut sys.pio0,
-            pio1: &mut sys.pio1,
-            pio2: &mut sys.pio2,
-            hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
-            gpio_dirty: &mut dirty,
-            fifo_event: &mut fifo_event,
-            fifo_drained: &mut fifo_drained,
+            effects: &mut effects,
         };
 
         // IRQ0_INTE @ RP2350 offset 0x170.
@@ -5390,31 +5249,18 @@ mod tests {
     #[test]
     fn rp2350_putget_and_gpiobase_absorb_writes_and_read_zero() {
         let mut sys = Rp2350System::new();
-        let mut dirty = false;
-        let mut fifo_event = None;
-        let mut fifo_drained = false;
+        let mut effects = BusEffects::default();
         let mut sb = SystemBus {
             bus: &mut sys.bus,
-            sio: &mut sys.sio,
-            io_bank0: &mut sys.io_bank0,
-            uart0: &mut sys.uart0,
-            uart1: &mut sys.uart1,
-            timer0: &mut sys.timer0,
-            timer1: &mut sys.timer1,
+            periph: &mut sys.periph,
             dma: &mut sys.dma,
-            pio0: &mut sys.pio0,
-            pio1: &mut sys.pio1,
-            pio2: &mut sys.pio2,
-            hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
-            gpio_dirty: &mut dirty,
-            fifo_event: &mut fifo_event,
-            fifo_drained: &mut fifo_drained,
+            effects: &mut effects,
         };
 
         // RXFx_PUTGETy window: pick four offsets across the 0x128..0x164
@@ -5438,31 +5284,18 @@ mod tests {
     #[test]
     fn pio_ctrl_set_alias_via_system_bus() {
         let mut sys = Rp2350System::new();
-        let mut dirty = false;
-        let mut fifo_event = None;
-        let mut fifo_drained = false;
+        let mut effects = BusEffects::default();
         let mut sb = SystemBus {
             bus: &mut sys.bus,
-            sio: &mut sys.sio,
-            io_bank0: &mut sys.io_bank0,
-            uart0: &mut sys.uart0,
-            uart1: &mut sys.uart1,
-            timer0: &mut sys.timer0,
-            timer1: &mut sys.timer1,
+            periph: &mut sys.periph,
             dma: &mut sys.dma,
-            pio0: &mut sys.pio0,
-            pio1: &mut sys.pio1,
-            pio2: &mut sys.pio2,
-            hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             core_id: 0,
-            gpio_dirty: &mut dirty,
-            fifo_event: &mut fifo_event,
-            fifo_drained: &mut fifo_drained,
+            effects: &mut effects,
         };
 
         // Normal CTRL write enables SM0 only.
@@ -5528,7 +5361,8 @@ mod tests {
 
     /// Set IO_BANK0 GPIOx_CTRL.FUNCSEL for `pin` (lo bank, GPIO0-31).
     fn set_funcsel(sys: &mut Rp2350System, pin: u32, funcsel: u8) {
-        sys.io_bank0
+        sys.periph
+            .io_bank0
             .write(IO_BANK0_BASE + 0x004 + pin * 8, funcsel as u32);
     }
 
@@ -5564,12 +5398,12 @@ mod tests {
         // First arm PINDIRS, then SET PINS. Two-instruction prologue at
         // addresses 0 (SET PINDIRS,1) and 1 (SET PINS,1), then loop.
         // SET PINDIRS, 1: opcode=111, dst=100 (pindirs), data=00001 → 0xE081.
-        sys.pio0.instr_mem[0] = 0xE081;
-        sys.pio0.instr_mem[1] = 0xE001;
-        sys.pio0.instr_mem[2] = 0x0001; // JMP 1 (loops on SET PINS,1)
-        sys.pio0.sm_config[0].set_base = 0;
-        sys.pio0.sm_config[0].set_count = 1;
-        sys.pio0.set_ctrl(0x1, Tick(0)); // SM0 enable; next_due → Tick(1)
+        sys.periph.pio0.instr_mem[0] = 0xE081;
+        sys.periph.pio0.instr_mem[1] = 0xE001;
+        sys.periph.pio0.instr_mem[2] = 0x0001; // JMP 1 (loops on SET PINS,1)
+        sys.periph.pio0.sm_config[0].set_base = 0;
+        sys.periph.pio0.sm_config[0].set_count = 1;
+        sys.periph.pio0.set_ctrl(0x1, Tick(0)); // SM0 enable; next_due → Tick(1)
 
         // GPIO0 → FUNCSEL=PIO0.
         set_funcsel(&mut sys, 0, FUNCSEL_PIO0);
@@ -5600,12 +5434,12 @@ mod tests {
         let mut sys = Rp2350System::new();
         park_core0_b_dot(&mut sys);
 
-        sys.pio0.instr_mem[0] = 0xE081; // SET PINDIRS,1
-        sys.pio0.instr_mem[1] = 0xE001; // SET PINS,1
-        sys.pio0.instr_mem[2] = 0x0001; // JMP 1
-        sys.pio0.sm_config[0].set_base = 0;
-        sys.pio0.sm_config[0].set_count = 1;
-        sys.pio0.set_ctrl(0x1, Tick(0));
+        sys.periph.pio0.instr_mem[0] = 0xE081; // SET PINDIRS,1
+        sys.periph.pio0.instr_mem[1] = 0xE001; // SET PINS,1
+        sys.periph.pio0.instr_mem[2] = 0x0001; // JMP 1
+        sys.periph.pio0.sm_config[0].set_base = 0;
+        sys.periph.pio0.sm_config[0].set_count = 1;
+        sys.periph.pio0.set_ctrl(0x1, Tick(0));
 
         // Leave GPIO0 at FUNCSEL=SIO (the reset value here, after the
         // explicit write — *not* the default 0x1F NULL which would also
@@ -5619,7 +5453,7 @@ mod tests {
         // PIO0 itself must have driven its internal gpio_out bit (proves
         // the SM did execute), but FUNCSEL gating must keep the pad low.
         assert_ne!(
-            sys.pio0.gpio_out() & 1,
+            sys.periph.pio0.gpio_out() & 1,
             0,
             "PIO0 SM must have driven its internal gpio_out (sanity)"
         );
@@ -5641,41 +5475,41 @@ mod tests {
 
         // PIO0 → GPIO0
         arm_pio_set_pins_loop(
-            &mut sys.pio0,
+            &mut sys.periph.pio0,
             /*set_base=*/ 0,
             /*count=*/ 1,
             /*data=*/ 1,
             Tick(0),
         );
-        sys.pio0.instr_mem[0] = 0xE081; // SET PINDIRS,1 → enable pin 0 OE
-        sys.pio0.instr_mem[1] = 0xE001; // SET PINS,1
-        sys.pio0.instr_mem[2] = 0x0001; // loop on idx 1
+        sys.periph.pio0.instr_mem[0] = 0xE081; // SET PINDIRS,1 → enable pin 0 OE
+        sys.periph.pio0.instr_mem[1] = 0xE001; // SET PINS,1
+        sys.periph.pio0.instr_mem[2] = 0x0001; // loop on idx 1
         set_funcsel(&mut sys, 0, FUNCSEL_PIO0);
 
         // PIO1 → GPIO10
         arm_pio_set_pins_loop(
-            &mut sys.pio1,
+            &mut sys.periph.pio1,
             /*set_base=*/ 10,
             /*count=*/ 1,
             1,
             Tick(0),
         );
-        sys.pio1.instr_mem[0] = 0xE081;
-        sys.pio1.instr_mem[1] = 0xE001;
-        sys.pio1.instr_mem[2] = 0x0001;
+        sys.periph.pio1.instr_mem[0] = 0xE081;
+        sys.periph.pio1.instr_mem[1] = 0xE001;
+        sys.periph.pio1.instr_mem[2] = 0x0001;
         set_funcsel(&mut sys, 10, FUNCSEL_PIO1);
 
         // PIO2 → GPIO20
         arm_pio_set_pins_loop(
-            &mut sys.pio2,
+            &mut sys.periph.pio2,
             /*set_base=*/ 20,
             /*count=*/ 1,
             1,
             Tick(0),
         );
-        sys.pio2.instr_mem[0] = 0xE081;
-        sys.pio2.instr_mem[1] = 0xE001;
-        sys.pio2.instr_mem[2] = 0x0001;
+        sys.periph.pio2.instr_mem[0] = 0xE081;
+        sys.periph.pio2.instr_mem[1] = 0xE001;
+        sys.periph.pio2.instr_mem[2] = 0x0001;
         set_funcsel(&mut sys, 20, FUNCSEL_PIO2);
 
         for _ in 0..4 {
@@ -5706,17 +5540,17 @@ mod tests {
         park_core0_b_dot(&mut sys);
 
         // Configure side-set: 1 bit non-optional on pin 5.
-        sys.pio0.sm_config[0].side_set = SideSetConfig {
+        sys.periph.pio0.sm_config[0].side_set = SideSetConfig {
             count: 1,
             optional: false,
         };
-        sys.pio0.sm_config[0].sideset_base = 5;
+        sys.periph.pio0.sm_config[0].sideset_base = 5;
         // Mirror to the *_hw fields (PINCTRL.SIDESET_COUNT readback path).
-        sys.pio0.sideset_count_hw[0] = 1;
-        sys.pio0.side_en_hw[0] = false;
+        sys.periph.pio0.sideset_count_hw[0] = 1;
+        sys.periph.pio0.side_en_hw[0] = false;
 
-        sys.pio0.sm_config[0].set_base = 0;
-        sys.pio0.sm_config[0].set_count = 1;
+        sys.periph.pio0.sm_config[0].set_base = 0;
+        sys.periph.pio0.sm_config[0].set_count = 1;
 
         // Program (no side-set on the prologue PINDIRS — we just need OE
         // up. Side-set encoding only affects SET PINS,1 at idx 2).
@@ -5756,27 +5590,29 @@ mod tests {
         // Use the manual gpio_oe pre-poke via a public helper: there is
         // none. Fall back to two pre-loop SM_INSTR pokes (forced exec).
         // SET PINDIRS,1 with set_base=0 then set_base=5.
-        sys.pio0.instr_mem[0] = 0xF001; // SET PINS,1 side 1 (drives pin 0 + pin 5)
-        sys.pio0.instr_mem[1] = 0x0000; // JMP 0 (loop)
+        sys.periph.pio0.instr_mem[0] = 0xF001; // SET PINS,1 side 1 (drives pin 0 + pin 5)
+        sys.periph.pio0.instr_mem[1] = 0x0000; // JMP 0 (loop)
 
         // Pre-loop: force-exec SET PINDIRS,1 for pin 0 then pin 5 by
         // flipping set_base across two forced executions. The forced
         // instruction is written through `pio0.write_reg` to the
         // SM0_INSTR register so it takes the same OE accounting path.
         // SM0_INSTR offset = SM_BASE (0xC8) + SM_INSTR (0x10) = 0xD8.
-        sys.pio0.sm_config[0].set_base = 0;
-        sys.pio0.write_reg(
+        sys.periph.pio0.sm_config[0].set_base = 0;
+        sys.periph.pio0.write_reg(
             0xD8,
             0xE081, // SET PINDIRS,1
             WriteKind::Normal,
             Tick(0),
         );
-        sys.pio0.sm_config[0].set_base = 5;
-        sys.pio0.write_reg(0xD8, 0xE081, WriteKind::Normal, Tick(0));
+        sys.periph.pio0.sm_config[0].set_base = 5;
+        sys.periph
+            .pio0
+            .write_reg(0xD8, 0xE081, WriteKind::Normal, Tick(0));
         // Restore set_base for the SM loop (drives pin 0).
-        sys.pio0.sm_config[0].set_base = 0;
+        sys.periph.pio0.sm_config[0].set_base = 0;
 
-        sys.pio0.set_ctrl(0x1, Tick(0));
+        sys.periph.pio0.set_ctrl(0x1, Tick(0));
 
         set_funcsel(&mut sys, 0, FUNCSEL_PIO0);
         set_funcsel(&mut sys, 5, FUNCSEL_PIO0);
@@ -5808,9 +5644,9 @@ mod tests {
         let mut sys = Rp2350System::new();
         park_core0_b_dot(&mut sys);
 
-        assert_eq!(sys.pio0.next_due(), None);
-        assert_eq!(sys.pio1.next_due(), None);
-        assert_eq!(sys.pio2.next_due(), None);
+        assert_eq!(sys.periph.pio0.next_due(), None);
+        assert_eq!(sys.periph.pio1.next_due(), None);
+        assert_eq!(sys.periph.pio2.next_due(), None);
 
         for _ in 0..16 {
             assert!(sys.step_one());
@@ -5821,9 +5657,9 @@ mod tests {
         assert_eq!(sys.resolved_gpio.out(), 0);
         assert_eq!(sys.resolved_gpio.oe(), 0);
         // PIO blocks remained idle.
-        assert_eq!(sys.pio0.next_due(), None);
-        assert_eq!(sys.pio1.next_due(), None);
-        assert_eq!(sys.pio2.next_due(), None);
+        assert_eq!(sys.periph.pio0.next_due(), None);
+        assert_eq!(sys.periph.pio1.next_due(), None);
+        assert_eq!(sys.periph.pio2.next_due(), None);
     }
 
     // -----------------------------------------------------------------------
@@ -5894,7 +5730,7 @@ mod tests {
         let mut sys = Rp2350System::new();
         park_core0_b_dot(&mut sys);
 
-        arm_pio_pull_out_loop_sm0(&mut sys.pio0, /*pin=*/ 0);
+        arm_pio_pull_out_loop_sm0(&mut sys.periph.pio0, /*pin=*/ 0);
         set_funcsel(&mut sys, 0, FUNCSEL_PIO0);
 
         // Step a few ticks. With TXF empty the SM stalls on PULL after the
@@ -5999,9 +5835,9 @@ mod tests {
         let mut sys = Rp2350System::new();
         // Default TX FIFO depth is 4 — push 4 words via the SM-level FIFO.
         for _ in 0..4 {
-            assert!(sys.pio0.fifo[0].tx_push(0xDEAD_BEEF));
+            assert!(sys.periph.pio0.fifo[0].tx_push(0xDEAD_BEEF));
         }
-        assert!(sys.pio0.fifo[0].tx_full());
+        assert!(sys.periph.pio0.fifo[0].tx_full());
 
         let dreq = sys.assemble_dreq();
         assert_eq!(
@@ -6019,7 +5855,7 @@ mod tests {
     #[test]
     fn assemble_dreq_pio0_rx_asserts_when_fifo_has_data() {
         let mut sys = Rp2350System::new();
-        assert!(sys.pio0.fifo[0].rx_push(0x1234_5678));
+        assert!(sys.periph.pio0.fifo[0].rx_push(0x1234_5678));
         let dreq = sys.assemble_dreq();
         assert_ne!(
             dreq & (1u64 << DREQ_PIO0_RX_SM0),
@@ -6087,10 +5923,13 @@ mod tests {
             src_addr + FIFO_DEPTH * 4,
             "read pointer advances by FIFO_DEPTH * 4 bytes"
         );
-        assert!(sys.pio0.fifo[0].tx_full(), "PIO0 SM0 TX FIFO must be full");
+        assert!(
+            sys.periph.pio0.fifo[0].tx_full(),
+            "PIO0 SM0 TX FIFO must be full"
+        );
         // The first 4 words landed in the TXF in order.
         for (i, want) in pattern[..FIFO_DEPTH as usize].iter().enumerate() {
-            let got = sys.pio0.fifo[0]
+            let got = sys.periph.pio0.fifo[0]
                 .tx_pop()
                 .unwrap_or_else(|| panic!("TXF entry {i} missing"));
             assert_eq!(got, *want, "TXF entry {i}");
@@ -6107,7 +5946,7 @@ mod tests {
         install_idle_b_dot_loop(&mut sys);
 
         // 1) Configure PIO0 SM0 with PULL+OUT loop on GPIO0.
-        arm_pio_pull_out_loop_sm0(&mut sys.pio0, /*pin=*/ 0);
+        arm_pio_pull_out_loop_sm0(&mut sys.periph.pio0, /*pin=*/ 0);
         set_funcsel(&mut sys, 0, FUNCSEL_PIO0);
 
         // 2) Source pattern in SRAM. Word-sized so OUT PINS,1 uses bit 0.
@@ -6145,7 +5984,7 @@ mod tests {
             // history (one per source word).
             let transitions_so_far = history.windows(2).filter(|w| w[0] != w[1]).count();
             if !sys.dma.has_active_channels()
-                && sys.pio0.fifo[0].tx_empty()
+                && sys.periph.pio0.fifo[0].tx_empty()
                 && transitions_so_far >= 4
             {
                 break;
@@ -6244,12 +6083,7 @@ mod tests {
         {
             let mut dbus = Rp2350DmaBus {
                 bus: &mut sys.bus,
-                uart0: &mut sys.uart0,
-                uart1: &mut sys.uart1,
-                pio0: &mut sys.pio0,
-                pio1: &mut sys.pio1,
-                pio2: &mut sys.pio2,
-                hstx: &mut sys.hstx,
+                periph: &mut sys.periph,
                 tick,
             };
             // TXF push allowed.
@@ -6274,7 +6108,7 @@ mod tests {
             );
         }
         // Confirm the TXF push really landed in PIO0 SM0 FIFO.
-        assert_eq!(sys.pio0.fifo[0].tx_pop(), Some(0xDEAD_BEEF));
+        assert_eq!(sys.periph.pio0.fifo[0].tx_pop(), Some(0xDEAD_BEEF));
     }
 
     /// `Rp2350DmaBus` allows RXF pop but rejects everything else for reads
@@ -6283,24 +6117,19 @@ mod tests {
     #[test]
     fn dma_bus_from_pio_only_allows_rxf_pop() {
         let mut sys = Rp2350System::new();
-        sys.pio0.fifo[1].rx_push(0xC0FFEE00);
+        sys.periph.pio0.fifo[1].rx_push(0xC0FFEE00);
         let tick = sys.current_tick;
         {
             let mut dbus = Rp2350DmaBus {
                 bus: &mut sys.bus,
-                uart0: &mut sys.uart0,
-                uart1: &mut sys.uart1,
-                pio0: &mut sys.pio0,
-                pio1: &mut sys.pio1,
-                pio2: &mut sys.pio2,
-                hstx: &mut sys.hstx,
+                periph: &mut sys.periph,
                 tick,
             };
             let got = dbus.read32(PIO0_BASE + PIO_RXF0 + 4).expect("RXF1 read OK");
             assert_eq!(got, 0xC0FFEE00, "DMA RXF pop must return pushed value");
         }
         // The FIFO entry was destructively popped.
-        assert!(sys.pio0.fifo[1].rx_empty(), "DMA RXF read must pop");
+        assert!(sys.periph.pio0.fifo[1].rx_empty(), "DMA RXF read must pop");
     }
 
     /// Subsystem order reversal (DMA → PIO) must preserve P1 behavior: an
@@ -6312,12 +6141,12 @@ mod tests {
         let mut sys = Rp2350System::new();
         park_core0_b_dot(&mut sys);
 
-        sys.pio0.instr_mem[0] = 0xE081; // SET PINDIRS,1
-        sys.pio0.instr_mem[1] = 0xE001; // SET PINS,1
-        sys.pio0.instr_mem[2] = 0x0001; // JMP 1
-        sys.pio0.sm_config[0].set_base = 0;
-        sys.pio0.sm_config[0].set_count = 1;
-        sys.pio0.set_ctrl(0x1, Tick(0));
+        sys.periph.pio0.instr_mem[0] = 0xE081; // SET PINDIRS,1
+        sys.periph.pio0.instr_mem[1] = 0xE001; // SET PINS,1
+        sys.periph.pio0.instr_mem[2] = 0x0001; // JMP 1
+        sys.periph.pio0.sm_config[0].set_base = 0;
+        sys.periph.pio0.sm_config[0].set_count = 1;
+        sys.periph.pio0.set_ctrl(0x1, Tick(0));
         set_funcsel(&mut sys, 0, FUNCSEL_PIO0);
 
         for _ in 0..4 {
@@ -6377,7 +6206,7 @@ mod tests {
             sys.read_memory_u64(0xD000_0100, essiun_core::assert_dsl::MemWidth::U32),
             None
         );
-        assert_eq!(sys.sio.spinlock_state(), 0);
+        assert_eq!(sys.periph.sio.spinlock_state(), 0);
     }
 
     #[test]
@@ -6597,10 +6426,10 @@ mod tests {
     /// The divisors are identical to RP2040's — only the tick clock differs
     /// (150 MHz here), which is exactly what the pacing maths must absorb.
     fn init_uart0_115200(sys: &mut Rp2350System) {
-        sys.uart0.write(0x024, 26); // UARTIBRD
-        sys.uart0.write(0x028, 3); // UARTFBRD
-        sys.uart0.write(0x02C, 0b11 << 5); // UARTLCR_H: 8 data bits
-        sys.uart0.write(0x030, 1 | (1 << 8) | (1 << 9)); // UARTEN|TXE|RXE
+        sys.periph.uart0.write(0x024, 26); // UARTIBRD
+        sys.periph.uart0.write(0x028, 3); // UARTFBRD
+        sys.periph.uart0.write(0x02C, 0b11 << 5); // UARTLCR_H: 8 data bits
+        sys.periph.uart0.write(0x030, 1 | (1 << 8) | (1 << 9)); // UARTEN|TXE|RXE
     }
 
     #[test]
@@ -6623,12 +6452,12 @@ mod tests {
             let tick = sys.current_tick.0;
             assert!(tick <= due, "byte never arrived by its due tick");
             assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
-            if sys.uart0.rx_available() {
+            if sys.periph.uart0.rx_available() {
                 arrived_at = Some(sys.current_tick.0);
             }
         }
         assert_eq!(arrived_at, Some(due));
-        assert_eq!(sys.uart0.read_dr() & 0xFF, b'Z' as u32);
+        assert_eq!(sys.periph.uart0.read_dr() & 0xFF, b'Z' as u32);
     }
 
     #[test]
@@ -6638,27 +6467,30 @@ mod tests {
             sys.push_uart_rx_paced(0, b'A'),
             UartRxAccept::ReceiverDisabled
         );
-        sys.uart0.write(0x030, 1 | (1 << 9));
+        sys.periph.uart0.write(0x030, 1 | (1 << 9));
         assert_eq!(
             sys.push_uart_rx_paced(0, b'A'),
             UartRxAccept::BaudUnconfigured
         );
         assert_eq!(sys.push_uart_rx_paced(9, b'A'), UartRxAccept::UnknownPort);
-        assert!(!sys.uart0.rx_available());
+        assert!(!sys.periph.uart0.rx_available());
     }
 
     #[test]
     fn uart1_paced_rx_is_independent_of_uart0() {
         let mut sys = Rp2350System::new();
         init_uart0_115200(&mut sys);
-        sys.uart1.write(0x024, 26);
-        sys.uart1.write(0x028, 3);
-        sys.uart1.write(0x02C, 0b11 << 5);
-        sys.uart1.write(0x030, 1 | (1 << 9));
+        sys.periph.uart1.write(0x024, 26);
+        sys.periph.uart1.write(0x028, 3);
+        sys.periph.uart1.write(0x02C, 0b11 << 5);
+        sys.periph.uart1.write(0x030, 1 | (1 << 9));
 
         assert!(sys.push_uart_rx_paced(1, b'B').is_accepted());
-        assert!(!sys.uart0.has_pending_rx(), "UART0 wire must stay idle");
-        assert!(sys.uart1.has_pending_rx());
+        assert!(
+            !sys.periph.uart0.has_pending_rx(),
+            "UART0 wire must stay idle"
+        );
+        assert!(sys.periph.uart1.has_pending_rx());
     }
 
     // -- Phase R-4 HSTX step A: raw path ------------------------------------
@@ -6679,31 +6511,18 @@ mod tests {
     }
 
     fn sysbus_read32(sys: &mut Rp2350System, addr: u32) -> u32 {
-        let mut gpio_dirty = false;
-        let mut fifo_event = None;
-        let mut fifo_drained = false;
+        let mut effects = BusEffects::default();
         let mut sb = SystemBus {
             bus: &mut sys.bus,
-            sio: &mut sys.sio,
-            io_bank0: &mut sys.io_bank0,
-            uart0: &mut sys.uart0,
-            uart1: &mut sys.uart1,
-            timer0: &mut sys.timer0,
-            timer1: &mut sys.timer1,
+            periph: &mut sys.periph,
             dma: &mut sys.dma,
-            pio0: &mut sys.pio0,
-            pio1: &mut sys.pio1,
-            pio2: &mut sys.pio2,
-            hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
             core_id: 0,
-            gpio_dirty: &mut gpio_dirty,
-            fifo_event: &mut fifo_event,
-            fifo_drained: &mut fifo_drained,
+            effects: &mut effects,
         };
         sb.read32(&(), addr).expect("MMIO read32")
     }
@@ -6772,7 +6591,7 @@ mod tests {
         );
         sysbus_write32(&mut sys, HSTX_FIFO_STAT, 1 << 10);
         assert_eq!(sysbus_read32(&mut sys, HSTX_FIFO_STAT), 8 | (1 << 8));
-        assert_eq!(sys.hstx.fifo_level(), 8);
+        assert_eq!(sys.periph.hstx.fifo_level(), 8);
     }
 
     #[test]
@@ -6781,10 +6600,10 @@ mod tests {
         let mut sys = Rp2350System::new();
         assert_ne!(sys.assemble_dreq() & (1u64 << 52), 0, "empty → asserted");
         for i in 0..7 {
-            sys.hstx.push_fifo(i);
+            sys.periph.hstx.push_fifo(i);
         }
         assert_ne!(sys.assemble_dreq() & (1u64 << 52), 0, "7/8 → asserted");
-        sys.hstx.push_fifo(7);
+        sys.periph.hstx.push_fifo(7);
         assert_eq!(sys.assemble_dreq() & (1u64 << 52), 0, "full → deasserted");
     }
 
@@ -6795,12 +6614,7 @@ mod tests {
         {
             let mut dbus = Rp2350DmaBus {
                 bus: &mut sys.bus,
-                uart0: &mut sys.uart0,
-                uart1: &mut sys.uart1,
-                pio0: &mut sys.pio0,
-                pio1: &mut sys.pio1,
-                pio2: &mut sys.pio2,
-                hstx: &mut sys.hstx,
+                periph: &mut sys.periph,
                 tick,
             };
             assert!(dbus.write32(HSTX_FIFO_WR, 0xDEAD_BEEF));
@@ -6815,21 +6629,23 @@ mod tests {
             );
             assert!(dbus.read32(HSTX_FIFO_STAT).is_none(), "no DMA reads");
         }
-        assert_eq!(sys.hstx.fifo_level(), 3);
-        assert_eq!(sys.hstx.read_ctrl(0), 0x1005_0600, "CSR untouched");
+        assert_eq!(sys.periph.hstx.fifo_level(), 3);
+        assert_eq!(sys.periph.hstx.read_ctrl(0), 0x1005_0600, "CSR untouched");
         // Drain through the shifter: 8 pins = byte lanes, N_SHIFTS=2,
         // SHIFT=16 → (P,N) = (b0,b1) then (b2,b3).
-        sys.hstx.enable_trace(64);
+        sys.periph.hstx.enable_trace(64);
         for i in 0..8 {
-            sys.hstx
+            sys.periph
+                .hstx
                 .write_ctrl(0x04 + 4 * i, i | ((i + 8) << 8), WriteKind::Normal);
         }
-        sys.hstx
+        sys.periph
+            .hstx
             .write_ctrl(0, hstx_csr(true, 16, 2), WriteKind::Normal);
         for t in 0..8 {
-            sys.hstx.step_cycle(Tick(t));
+            sys.periph.hstx.step_cycle(Tick(t));
         }
-        let got = words_from_samples(&sys.hstx.take_trace());
+        let got = words_from_samples(&sys.periph.hstx.take_trace());
         assert_eq!(got, [0xDEAD_BEEF, 0xA5, 0x1234]);
     }
 
@@ -6855,7 +6671,7 @@ mod tests {
     fn dma_paced_by_dreq_hstx_streams_buffer_to_output_samples() {
         let mut sys = Rp2350System::new();
         install_idle_b_dot_loop(&mut sys);
-        sys.hstx.enable_trace(1024);
+        sys.periph.hstx.enable_trace(1024);
 
         const N: u32 = 24;
         let src = 0x2000_3000u32;
@@ -6881,17 +6697,23 @@ mod tests {
         for _ in 0..40 {
             assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
         }
-        assert!(sys.hstx.fifo_full(), "prefill fills the FIFO with EN=0");
+        assert!(
+            sys.periph.hstx.fifo_full(),
+            "prefill fills the FIFO with EN=0"
+        );
         assert_eq!(sys.assemble_dreq() & (1u64 << DREQ_HSTX), 0, "DREQ low");
         assert_eq!(sys.dma.read_reg(CH_TRANS_COUNT), N - 8, "channel parked");
-        assert!(sys.hstx.take_trace().is_empty(), "nothing shifted yet");
+        assert!(
+            sys.periph.hstx.take_trace().is_empty(),
+            "nothing shifted yet"
+        );
 
         sysbus_write32(&mut sys, HSTX_CSR, hstx_csr(true, 16, 2));
         for _ in 0..(2 * N + 20) {
             assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
         }
         assert!(!sys.dma.has_active_channels(), "channel completed");
-        let trace = sys.hstx.take_trace();
+        let trace = sys.periph.hstx.take_trace();
         assert!(trace.iter().all(|s| s.shifted));
         let ticks: Vec<u64> = trace.iter().map(|s| s.tick.0).collect();
         assert!(
@@ -6899,7 +6721,7 @@ mod tests {
             "continuous output: DMA keeps up with one word per 2 cycles"
         );
         assert_eq!(words_from_samples(&trace), buf);
-        assert!(!sys.hstx.is_active(), "idle after the buffer drains");
+        assert!(!sys.periph.hstx.is_active(), "idle after the buffer drains");
     }
 
     /// Subsystem order CPU -> DMA -> HSTX: with HSTX enabled and starved, a
@@ -6908,7 +6730,7 @@ mod tests {
     fn dma_push_reaches_hstx_shifter_in_the_same_tick() {
         let mut sys = Rp2350System::new();
         install_idle_b_dot_loop(&mut sys);
-        sys.hstx.enable_trace(64);
+        sys.periph.hstx.enable_trace(64);
         let src = 0x2000_3000u32;
         sys.bus.sram_mut().load(src, &0x0403_0201u32.to_le_bytes());
         for i in 0..8 {
@@ -6923,7 +6745,11 @@ mod tests {
             CTRL_EN | CTRL_DATA_SIZE_WORD | CTRL_INCR_READ | ctrl_treq(DREQ_HSTX),
         );
         assert!(sys.dma.has_active_channels());
-        assert_eq!(sys.hstx.fifo_level(), 0, "HSTX starved before the DMA");
+        assert_eq!(
+            sys.periph.hstx.fifo_level(),
+            0,
+            "HSTX starved before the DMA"
+        );
         let mut write_tick = None;
         for _ in 0..20 {
             assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
@@ -6933,12 +6759,12 @@ mod tests {
             }
         }
         let write_tick = write_tick.expect("DMA transferred the word");
-        let trace = sys.hstx.take_trace();
+        let trace = sys.periph.hstx.take_trace();
         assert_eq!(trace.len(), 1, "shifted in the DMA write tick");
         assert!(trace[0].shifted);
         assert_eq!(trace[0].tick.0, write_tick);
         assert_eq!((trace[0].p, trace[0].n), (0x01, 0x02));
-        assert_eq!(sys.hstx.fifo_level(), 0);
+        assert_eq!(sys.periph.hstx.fifo_level(), 0);
     }
 
     /// HSTX output on GPIO12..19 via FUNCSEL 0: the pad shows the
@@ -6983,54 +6809,44 @@ mod tests {
     fn hstx_idle_fast_path_rearms_on_fifo_write_and_en_rise() {
         let mut sys = Rp2350System::new();
         park_core0_b_dot(&mut sys);
-        sys.hstx.enable_trace(64);
+        sys.periph.hstx.enable_trace(64);
         sysbus_write32(&mut sys, HSTX_FIFO_WR, 0x1);
         for _ in 0..5 {
             assert!(sys.step_one());
         }
-        assert!(sys.hstx.take_trace().is_empty(), "EN=0: FIFO not popped");
-        assert_eq!(sys.hstx.fifo_level(), 1);
+        assert!(
+            sys.periph.hstx.take_trace().is_empty(),
+            "EN=0: FIFO not popped"
+        );
+        assert_eq!(sys.periph.hstx.fifo_level(), 1);
         sysbus_write32(&mut sys, HSTX_CSR, hstx_csr(true, 0, 1));
         let t0 = sys.current_tick.0;
         assert!(sys.step_one());
-        let s = sys.hstx.take_trace();
+        let s = sys.periph.hstx.take_trace();
         assert_eq!(s.len(), 1);
         assert_eq!(s[0].tick.0, t0 + 1, "stepped in the tick after EN rise");
         for _ in 0..5 {
             assert!(sys.step_one());
         }
-        assert!(sys.hstx.take_trace().is_empty(), "idle while empty");
+        assert!(sys.periph.hstx.take_trace().is_empty(), "idle while empty");
         sysbus_write32(&mut sys, HSTX_FIFO_WR, 0x2);
         assert!(sys.step_one());
-        assert_eq!(sys.hstx.take_trace().len(), 1, "FIFO write re-arms");
+        assert_eq!(sys.periph.hstx.take_trace().len(), 1, "FIFO write re-arms");
     }
 
     fn sysbus_write8(sys: &mut Rp2350System, addr: u32, value: u8) {
-        let mut gpio_dirty = false;
-        let mut fifo_event = None;
-        let mut fifo_drained = false;
+        let mut effects = BusEffects::default();
         let mut sb = SystemBus {
             bus: &mut sys.bus,
-            sio: &mut sys.sio,
-            io_bank0: &mut sys.io_bank0,
-            uart0: &mut sys.uart0,
-            uart1: &mut sys.uart1,
-            timer0: &mut sys.timer0,
-            timer1: &mut sys.timer1,
+            periph: &mut sys.periph,
             dma: &mut sys.dma,
-            pio0: &mut sys.pio0,
-            pio1: &mut sys.pio1,
-            pio2: &mut sys.pio2,
-            hstx: &mut sys.hstx,
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             irq_mask: crate::nvic::IrqMask::default(),
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
             core_id: 0,
-            gpio_dirty: &mut gpio_dirty,
-            fifo_event: &mut fifo_event,
-            fifo_drained: &mut fifo_drained,
+            effects: &mut effects,
         };
         sb.write8(&(), addr, value).expect("MMIO write8");
     }
@@ -7041,7 +6857,7 @@ mod tests {
     fn hstx_cpu_byte_stores_to_fifo_block() {
         let mut sys = Rp2350System::new();
         sysbus_write8(&mut sys, HSTX_FIFO_WR + 1, 0x5A);
-        assert_eq!(sys.hstx.fifo_level(), 1, "byte store = one push");
+        assert_eq!(sys.periph.hstx.fifo_level(), 1, "byte store = one push");
         for i in 0..8 {
             sysbus_write32(&mut sys, HSTX_FIFO_WR, i); // 7 fit, 1 overflows
         }
@@ -7061,7 +6877,7 @@ mod tests {
     #[test]
     fn snapshot_captures_hstx_state() {
         let mut sys = Rp2350System::new();
-        sys.hstx.push_fifo(7);
+        sys.periph.hstx.push_fifo(7);
         sysbus_write32(&mut sys, HSTX_CSR, hstx_csr(false, 1, 4));
         let mut rec = crate::snapshot::SnapshotRecorder::new();
         rec.capture(&sys, "hstx");
@@ -7250,8 +7066,8 @@ mod tests {
             state.primask = true;
         }
         // TIMER0 alarm 0 at 1 us, INTE0; IRQ0 not even enabled in the NVIC.
-        sys.timer0.write(Tick(0), 0x040, 0x01);
-        sys.timer0.write(Tick(0), 0x010, 1);
+        sys.periph.timer0.write(Tick(0), 0x040, 0x01);
+        sys.periph.timer0.write(Tick(0), 0x010, 1);
         let mut taken = None;
         for _ in 0..200 {
             assert!(sys.step_one(), "{:?}", sys.halt_reason());
@@ -7274,8 +7090,8 @@ mod tests {
             .sram_mut()
             .load(F3_VTOR + 8, &(NMI_H | 1).to_le_bytes());
         sysbus_write32(&mut sys, 0xE008_0000, 1); // NMI_MASK0: IRQ0
-        sys.timer0.write(Tick(0), 0x040, 0x01);
-        sys.timer0.write(Tick(0), 0x010, 1);
+        sys.periph.timer0.write(Tick(0), 0x040, 0x01);
+        sys.periph.timer0.write(Tick(0), 0x010, 1);
         let mut entries = 0;
         let mut ticks_in_nmi = 0;
         for _ in 0..400 {
@@ -7289,7 +7105,7 @@ mod tests {
                     // The handler clears the alarm (INTR W1C) mid-way; the
                     // source was re-sampled while NMI was active.
                     let t = sys.current_tick;
-                    sys.timer0.write(t, 0x03C, 1);
+                    sys.periph.timer0.write(t, 0x03C, 1);
                 }
             }
         }
@@ -7302,8 +7118,8 @@ mod tests {
     fn nmi_mask_source_still_asserted_after_return_re_enters() {
         let mut sys = f3_boot();
         sysbus_write32(&mut sys, 0xE008_0000, 1); // NMI_MASK0: IRQ0
-        sys.timer0.write(Tick(0), 0x040, 0x01);
-        sys.timer0.write(Tick(0), 0x010, 1);
+        sys.periph.timer0.write(Tick(0), 0x040, 0x01);
+        sys.periph.timer0.write(Tick(0), 0x010, 1);
         let mut entries = 0;
         for _ in 0..400 {
             assert!(sys.step_one(), "{:?}", sys.halt_reason());
@@ -7625,8 +7441,8 @@ mod tests {
         let mut sys = f3_boot();
         sysbus_write32(&mut sys, 0xE008_0000, 1); // NMI_MASK0: IRQ0
         sys.nvic0.write_reg(0x100, 1); // IRQ0 also enabled in the NVIC
-        sys.timer0.write(Tick(0), 0x040, 0x01);
-        sys.timer0.write(Tick(0), 0x010, 1);
+        sys.periph.timer0.write(Tick(0), 0x040, 0x01);
+        sys.periph.timer0.write(Tick(0), 0x010, 1);
         let mut order = Vec::new();
         for _ in 0..400 {
             let before = sys.scs0.vectactive();
@@ -7635,10 +7451,10 @@ mod tests {
             if now != before && now != 0 && order.last() != Some(&now) {
                 order.push(now);
             }
-            if now == 2 && sys.timer0.read(sys.current_tick, 0x03C) != 0 {
+            if now == 2 && sys.periph.timer0.read(sys.current_tick, 0x03C) != 0 {
                 // NMI handler acknowledges the alarm (INTR W1C).
                 let t = sys.current_tick;
-                sys.timer0.write(t, 0x03C, 1);
+                sys.periph.timer0.write(t, 0x03C, 1);
             }
         }
         assert_eq!(order, vec![2, 16], "NMI first, then the same IRQ via NVIC");
@@ -7654,8 +7470,8 @@ mod tests {
         type Source = fn(&mut Rp2350System);
         let cases: [(u8, &str, Source); 3] = [
             (4, "TIMER1 alarm 0", |sys| {
-                sys.timer1.write(Tick(0), 0x040, 0x01);
-                sys.timer1.write(Tick(0), 0x010, 1);
+                sys.periph.timer1.write(Tick(0), 0x040, 0x01);
+                sys.periph.timer1.write(Tick(0), 0x010, 1);
             }),
             (10, "DMA_IRQ_0", |sys| {
                 sys.dma.write_reg(0x404, 1, WriteKind::Normal); // INTE0
@@ -7706,8 +7522,8 @@ mod tests {
             .sram_mut()
             .load(F3_VTOR + 4 * 2, &(NMI_H | 1).to_le_bytes());
         sysbus_write32(&mut sys, 0xE008_0000, 1); // NMI_MASK0: IRQ0
-        sys.timer0.write(Tick(0), 0x040, 0x01);
-        sys.timer0.write(Tick(0), 0x010, 1);
+        sys.periph.timer0.write(Tick(0), 0x040, 0x01);
+        sys.periph.timer0.write(Tick(0), 0x010, 1);
         let mut entries = 0;
         for _ in 0..300 {
             let before = f3_state(&sys).reg.pc;
@@ -7723,7 +7539,7 @@ mod tests {
         // Acknowledge the alarm (INTR W1C): the current NMI returns and no
         // further entry follows.
         let t = sys.current_tick;
-        sys.timer0.write(t, 0x03C, 1);
+        sys.periph.timer0.write(t, 0x03C, 1);
         for _ in 0..6 {
             assert!(sys.step_one());
         }
@@ -7747,8 +7563,8 @@ mod tests {
         sys.launch_core1(C1 | 1, 0x2007_0000, F3_VTOR);
         sys.nvic0.write_reg(0x100, 1);
         sys.nvic1.write_reg(0x100, 1);
-        sys.timer0.write(Tick(0), 0x040, 0x01);
-        sys.timer0.write(Tick(0), 0x010, 2); // 2 us = tick 300
+        sys.periph.timer0.write(Tick(0), 0x040, 0x01);
+        sys.periph.timer0.write(Tick(0), 0x010, 2); // 2 us = tick 300
         assert!(sys.step_one());
         assert!(sys.is_wfi_sleeping(0) && sys.is_wfi_sleeping(1));
         while sys.current_tick.0 < 299 {
@@ -7795,8 +7611,8 @@ mod tests {
         );
         f3_state_mut(&mut sys, 0).primask = true;
         sys.nvic0.write_reg(0x100, 1);
-        sys.timer0.write(Tick(0), 0x040, 0x01);
-        sys.timer0.write(Tick(0), 0x010, 3); // tick 450
+        sys.periph.timer0.write(Tick(0), 0x040, 0x01);
+        sys.periph.timer0.write(Tick(0), 0x010, 3); // tick 450
         let mut wake = None;
         let mut entry = None;
         while entry.is_none() {

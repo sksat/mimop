@@ -85,7 +85,7 @@ fn funcsel_gates_sio_output() {
     sys.load_elf(&elf).expect("ELF load");
     // Before any step: FUNCSEL is 0x1F (null) and SIO out is 0.
     assert!(!sys.resolved_gpio.is_output_high(25));
-    assert_eq!(sys.io_bank0.funcsel(25), 0x1F);
+    assert_eq!(sys.periph.io_bank0.funcsel(25), 0x1F);
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn uart0_tx_hello() {
     for _ in 0..50 {
         assert!(sys.step_one(), "halted early: {:?}", sys.halt_reason());
     }
-    assert_eq!(sys.uart0.drain_tx(), b"hi");
+    assert_eq!(sys.periph.uart0.drain_tx(), b"hi");
 }
 
 /// Build a tiny Thumb-2 stream in SRAM and point core0 at it.
@@ -205,7 +205,7 @@ fn drive_boot_protocol(sys: &mut Rp2350System, vtor: u32, sp: u32, entry: u32) {
     // Each write goes through `Sio::write(core_id=0, 0x054, value)` —
     // the system layer's `handle_fifo_event` then intercepts because
     // `core1_running == false`. We call `step_core0_dummy_write` via the
-    // raw bus path: use the public `sys.sio.write` API and manually
+    // raw bus path: use the public `sys.periph.sio.write` API and manually
     // signal the boot-protocol handler by going through a tiny program
     // stream that issues 6 STRs to SIO_WR.
     //
@@ -222,8 +222,8 @@ fn drive_boot_protocol(sys: &mut Rp2350System, vtor: u32, sp: u32, entry: u32) {
         // Pop the ROM echo as the real SDK boot driver would. Without
         // this, echoes beyond the 4-deep FIFO_CAPACITY would be dropped
         // (the real ROM would block) and the ENTRY echo would be lost.
-        assert!(sys.sio.fifo.has_rx(0), "ROM reply for {w:#x}");
-        assert_eq!(sys.sio.read(0, 0x058), w, "ROM echo");
+        assert!(sys.periph.sio.fifo.has_rx(0), "ROM reply for {w:#x}");
+        assert_eq!(sys.periph.sio.read(0, 0x058), w, "ROM echo");
     }
 }
 
@@ -282,9 +282,12 @@ fn boot_protocol_echoes_match_sdk_handshake() {
     for (i, &w) in words.iter().enumerate() {
         sys.dispatch_sio_fifo_write_for_test(0, w);
         // Echo arrives on core0's RX FIFO immediately.
-        let echo = sys.sio.read(0, 0x058);
+        let echo = sys.periph.sio.read(0, 0x058);
         assert_eq!(echo, w, "echo mismatch at step {i}");
-        assert!(!sys.sio.fifo.has_rx(0), "exactly one reply at step {i}");
+        assert!(
+            !sys.periph.sio.fifo.has_rx(0),
+            "exactly one reply at step {i}"
+        );
     }
     assert!(sys.core1_is_running());
 }
@@ -297,8 +300,8 @@ fn boot_protocol_bad_word_gets_a_zero_reply_and_the_sdk_retry_launches() {
     let mut sys = Rp2350System::new();
     let push = |sys: &mut Rp2350System, w: u32| {
         sys.dispatch_sio_fifo_write_for_test(0, w);
-        let reply = sys.sio.read(0, 0x058);
-        assert!(!sys.sio.fifo.has_rx(0));
+        let reply = sys.periph.sio.read(0, 0x058);
+        assert!(!sys.periph.sio.fifo.has_rx(0));
         reply
     };
     assert_eq!(push(&mut sys, 0), 0);
@@ -339,8 +342,8 @@ fn fifo_roundtrip_after_launch_pends_sio_irq() {
     s0.reg.sp_main = 0x2008_0000;
     drive_boot_protocol(&mut sys, 0x2000_2000, 0x2007_8000, 0x2000_3001);
     // Drain echoes lingering on core0 RX from the handshake.
-    while sys.sio.fifo.has_rx(0) {
-        let _ = sys.sio.read(0, 0x058);
+    while sys.periph.sio.fifo.has_rx(0) {
+        let _ = sys.periph.sio.read(0, 0x058);
     }
 
     // core1 pushes a message to core0 via SIO_WR (write from core1's view).
@@ -353,7 +356,7 @@ fn fifo_roundtrip_after_launch_pends_sio_irq() {
     );
 
     // core0 drains: pending must clear next settle (no active handler).
-    assert_eq!(sys.sio.read(0, 0x058), 0xCAFE_BABE);
+    assert_eq!(sys.periph.sio.read(0, 0x058), 0xCAFE_BABE);
     assert!(sys.step_one());
     assert!(
         !sys.nvic0.is_pending(essiun_rp2350::sio::SIO_IRQ_FIFO),
@@ -485,9 +488,9 @@ fn boot_protocol_via_real_str_instructions() {
         &[0, 0, 1, 0x2000_2000, 0x2007_8000, 0x2000_3001],
         "every word echoed"
     );
-    assert!(!sys.sio.fifo.has_rx(0));
+    assert!(!sys.periph.sio.fifo.has_rx(0));
     assert_eq!(
-        sys.sio.read(0, 0x050) & 0x8,
+        sys.periph.sio.read(0, 0x050) & 0x8,
         0,
         "no ROE (no empty-FIFO read)"
     );

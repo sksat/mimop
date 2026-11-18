@@ -1426,8 +1426,8 @@ fn fp_context_preserved_across_timer_irq() {
     }
 
     // Arm TIMER0 alarm0 for 1 us so the IRQ fires while the thread is parked.
-    sys.timer0.write(Tick(0), 0x040, 0x01); // INTE.alarm0
-    sys.timer0.write(Tick(0), 0x010, 1); // ALARM0 target
+    sys.periph.timer0.write(Tick(0), 0x040, 0x01); // INTE.alarm0
+    sys.periph.timer0.write(Tick(0), 0x010, 1); // ALARM0 target
 
     // Step until we observe a full Thread → Handler → Thread round trip.
     let mut entered_handler = false;

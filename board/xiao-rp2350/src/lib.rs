@@ -217,8 +217,8 @@ impl BoardSystem for XiaoRp2350System {
 
     fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
         match index {
-            0 => self.system.uart0.drain_tx(),
-            1 => self.system.uart1.drain_tx(),
+            0 => self.system.periph.uart0.drain_tx(),
+            1 => self.system.periph.uart1.drain_tx(),
             _ => Vec::new(),
         }
     }
@@ -314,8 +314,8 @@ impl BoardSystem for XiaoRp2350System {
 impl BoardControl for XiaoRp2350System {
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
         match index {
-            0 => self.system.uart0.inject_rx(byte),
-            1 => self.system.uart1.inject_rx(byte),
+            0 => self.system.periph.uart0.inject_rx(byte),
+            1 => self.system.periph.uart1.inject_rx(byte),
             _ => {}
         }
     }
@@ -626,11 +626,11 @@ mod tests {
         // unreachable. Pin the index routing now that firmware can run.
         let mut sys = XiaoRp2350System::new();
         sys.push_uart_rx(0, b'A');
-        assert!(sys.system.uart0.rx_available());
-        assert!(!sys.system.uart1.rx_available());
+        assert!(sys.system.periph.uart0.rx_available());
+        assert!(!sys.system.periph.uart1.rx_available());
 
         sys.push_uart_rx(1, b'B');
-        assert!(sys.system.uart1.rx_available());
+        assert!(sys.system.periph.uart1.rx_available());
 
         // Out-of-range index is a no-op on both directions.
         sys.push_uart_rx(7, b'C');

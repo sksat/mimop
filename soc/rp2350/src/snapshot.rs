@@ -277,9 +277,9 @@ impl PioSnapshot {
     fn capture(sys: &Rp2350System) -> Self {
         Self {
             blocks: [
-                PioBlockSnapshot::capture(&sys.pio0),
-                PioBlockSnapshot::capture(&sys.pio1),
-                PioBlockSnapshot::capture(&sys.pio2),
+                PioBlockSnapshot::capture(&sys.periph.pio0),
+                PioBlockSnapshot::capture(&sys.periph.pio1),
+                PioBlockSnapshot::capture(&sys.periph.pio2),
             ],
         }
     }
@@ -564,9 +564,9 @@ impl SnapshotRecorder {
             dma: capture_dma(sys),
             pio: PioSnapshot::capture(sys),
             rcp: sys.rcp.cores.each_ref().map(RcpSnapshot::capture),
-            hstx: HstxSnapshot::capture(&sys.hstx),
+            hstx: HstxSnapshot::capture(&sys.periph.hstx),
             global_monitor: sys.global_monitor.clone(),
-            spinlocks: sys.sio.spinlock_state(),
+            spinlocks: sys.periph.sio.spinlock_state(),
             systick: [
                 SysTickSnapshot::capture(&sys.scs0, sys.current_tick()),
                 SysTickSnapshot::capture(&sys.scs1, sys.current_tick()),
@@ -944,7 +944,7 @@ mod tests {
         let mut snaps = SnapshotRecorder::new();
         snaps.capture(&sys, "idle");
         sys.global_monitor.exclusive_read(1, 0x2000_0104, 2);
-        sys.sio.read(0, crate::sio::SPINLOCK0 + 4 * 30);
+        sys.periph.sio.read(0, crate::sio::SPINLOCK0 + 4 * 30);
         snaps.capture(&sys, "held");
         let (idle, held) = (&snaps.all()[0], &snaps.all()[1]);
         assert_eq!(idle.global_monitor.reservation(1), None);
@@ -1403,16 +1403,17 @@ mod tests {
         // Move SM0's PC to a known value via wrap_bottom (forces PC=4 on
         // restart). Simpler: write directly into the SmState via the pub
         // field, which is the public surface we already rely on elsewhere.
-        sys.pio0.sm[0].pc = 7;
-        sys.pio0.sm[2].pc = 19;
+        sys.periph.pio0.sm[0].pc = 7;
+        sys.periph.pio0.sm[2].pc = 19;
         // Enable PIO0 SM0 + SM2 via CTRL.
-        sys.pio0.set_ctrl(0b0101, Tick(0));
+        sys.periph.pio0.set_ctrl(0b0101, Tick(0));
         // Push a couple of TX entries on SM1 so tx_level shows non-zero.
-        sys.pio0.fifo[1].tx_push(0xAA);
-        sys.pio0.fifo[1].tx_push(0xBB);
+        sys.periph.pio0.fifo[1].tx_push(0xAA);
+        sys.periph.pio0.fifo[1].tx_push(0xBB);
         // Touch PIO1 / PIO2 too so all three blocks are exercised.
-        sys.pio1.set_ctrl(0b0010, Tick(0));
-        sys.pio2
+        sys.periph.pio1.set_ctrl(0b0010, Tick(0));
+        sys.periph
+            .pio2
             .write_reg(0x000, 0b1000, WriteKind::Normal, Tick(0));
 
         let mut snaps = SnapshotRecorder::new();
@@ -1441,7 +1442,8 @@ mod tests {
         let mut sys = Rp2350System::new();
         // SM0_CLKDIV at offset 0xC8: int=125, frac=0x40.
         let clkdiv = (125u32 << 16) | (0x40 << 8);
-        sys.pio0
+        sys.periph
+            .pio0
             .write_reg(0x0C8, clkdiv, WriteKind::Normal, Tick(0));
 
         let mut snaps = SnapshotRecorder::new();
@@ -1508,8 +1510,8 @@ mod tests {
     fn pio_snapshot_json_reflects_pc_and_enable() {
         use essiun_core::time::Tick;
         let mut sys = Rp2350System::new();
-        sys.pio0.sm[1].pc = 7;
-        sys.pio0.set_ctrl(0b0010, Tick(0));
+        sys.periph.pio0.sm[1].pc = 7;
+        sys.periph.pio0.set_ctrl(0b0010, Tick(0));
 
         let json = pio_snapshot_json(&sys);
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();

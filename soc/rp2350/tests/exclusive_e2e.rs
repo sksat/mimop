@@ -186,7 +186,11 @@ fn exclusives_outside_main_sram_fail_but_still_write() {
     );
     run(&mut sys, 1);
     assert_eq!(arm(&mut sys, 0).reg.r[2], 1, "STREX reports failure");
-    assert_eq!(sys.sio.gpio.out(), 0x55, "but the write went through");
+    assert_eq!(
+        sys.periph.sio.gpio.out(),
+        0x55,
+        "but the write went through"
+    );
 }
 
 /// Exception stacking by the other core is a write like any other: core1
@@ -243,12 +247,12 @@ fn simultaneous_spinlock_claim_is_won_by_core0() {
     run(&mut sys, 1);
     assert_eq!(arm(&mut sys, 0).reg.r[1], 1 << 31, "core0 wins the tie");
     assert_eq!(arm(&mut sys, 1).reg.r[1], 0, "core1 sees it locked");
-    assert_eq!(sys.sio.spinlock_state(), 1 << 31);
+    assert_eq!(sys.periph.sio.spinlock_state(), 1 << 31);
     run(&mut sys, 1);
-    assert_eq!(sys.sio.spinlock_state(), 0, "core0 released it");
+    assert_eq!(sys.periph.sio.spinlock_state(), 0, "core0 released it");
     run(&mut sys, 1);
     assert_eq!(arm(&mut sys, 1).reg.r[1], 1 << 31, "core1 claims it now");
-    assert_eq!(sys.sio.spinlock_state(), 1 << 31);
+    assert_eq!(sys.periph.sio.spinlock_state(), 1 << 31);
 }
 
 #[test]
@@ -259,9 +263,9 @@ fn sub_word_store_to_a_spinlock_releases_it() {
         let lock5 = SPINLOCK0 + 4 * 5;
         let mut sys = two_cores(&c0, None, [lock5, 0, 0, 0, 0, 0, 0, 0]);
         run(&mut sys, 1);
-        assert_eq!(sys.sio.spinlock_state(), 1 << 5);
+        assert_eq!(sys.periph.sio.spinlock_state(), 1 << 5);
         run(&mut sys, 1);
-        assert_eq!(sys.sio.spinlock_state(), 0, "store {store:#06x}");
+        assert_eq!(sys.periph.sio.spinlock_state(), 0, "store {store:#06x}");
     }
 }
 
@@ -271,9 +275,13 @@ fn e2_store_to_high_sio_register_releases_an_aliased_spinlock() {
     let c0 = [LDR_R1_R0, 0x602B, B_DOT];
     let mut sys = two_cores(&c0, None, [SPINLOCK0, 0, 0, 0, 0, SIO + 0x180, 0, 0]);
     run(&mut sys, 1);
-    assert_eq!(sys.sio.spinlock_state(), 1);
+    assert_eq!(sys.periph.sio.spinlock_state(), 1);
     run(&mut sys, 1);
-    assert_eq!(sys.sio.spinlock_state(), 0, "RP2350-E2 spurious release");
+    assert_eq!(
+        sys.periph.sio.spinlock_state(),
+        0,
+        "RP2350-E2 spurious release"
+    );
 }
 
 // --- Dual-core firmware: pico-sdk spin locks + atomics --------------------
@@ -331,7 +339,7 @@ fn pico_sdk_spin_locks_are_mutually_exclusive_across_cores() {
         0,
         "SW lock released"
     );
-    assert_eq!(sys.sio.spinlock_state(), 0, "HW lock released");
+    assert_eq!(sys.periph.sio.spinlock_state(), 0, "HW lock released");
 
     // The phases really raced: the locks were seen held by the other core,
     // STREXes failed, and without a lock updates are lost.
