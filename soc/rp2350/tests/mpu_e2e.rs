@@ -266,6 +266,45 @@ fn second_halfword_in_a_readable_xn_region_is_iaccviol() {
     assert_eq!(mem(&sys, TASK_END - 32 + 24), at, "stacked PC = the insn");
 }
 
+/// Privileged code outside every region (PRIVDEFENA default map: SRAM is
+/// executable) that a later region turns execute-never.
+const LOOP: u32 = 0x2001_0000;
+
+#[test]
+fn already_executed_code_made_xn_is_iaccviol() {
+    // nop ; b LOOP — run (and decode-cache) both, then region 3 makes the
+    // loop XN: the next fetch must fault, a cached decode notwithstanding.
+    let mut sys = boot(&[]);
+    load_halfwords(&mut sys, LOOP, &[0xBF00, 0xE7FD]);
+    arm_mut(&mut sys).reg.pc = LOOP;
+    for _ in 0..4 {
+        step(&mut sys);
+    }
+    assert_eq!(arm(&sys).reg.pc, LOOP);
+    region(&mut sys, 3, LOOP, LOOP + 0xFF, 0b01, true, true);
+    step(&mut sys);
+    assert_memmanage(&sys, cfsr::IACCVIOL);
+    assert_eq!(mem(&sys, KSTACK - 32 + 24), LOOP, "stacked PC");
+}
+
+#[test]
+fn already_executed_thumb32_whose_second_halfword_becomes_xn_is_iaccviol() {
+    // nop.w straddling LOOP + 0x1000 ; b back. After it has run, region 3
+    // makes only the second halfword execute-never.
+    let mut sys = boot(&[]);
+    let at = LOOP + 0xFFE;
+    load_halfwords(&mut sys, at, &[0xF3AF, 0x8000, 0xE7FC]);
+    arm_mut(&mut sys).reg.pc = at;
+    for _ in 0..4 {
+        step(&mut sys);
+    }
+    assert_eq!(arm(&sys).reg.pc, at);
+    region(&mut sys, 3, LOOP + 0x1000, LOOP + 0x10FF, 0b01, true, true);
+    step(&mut sys);
+    assert_memmanage(&sys, cfsr::IACCVIOL);
+    assert_eq!(mem(&sys, KSTACK - 32 + 24), at, "stacked PC = the insn");
+}
+
 #[test]
 fn unaligned_load_straddling_into_a_denied_granule_reports_its_first_byte() {
     // ldr r0, [r1] at the last two bytes of the task RAM: the second half

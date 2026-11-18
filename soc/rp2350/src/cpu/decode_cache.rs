@@ -1,0 +1,366 @@
+//! Decode memo for the Cortex-M33 executor.
+//!
+//! [`decode::decode`] is a pure function of the fetched halfwords, so the
+//! cache memoises *that function* instead of mapping an address to an
+//! instruction: an entry is tagged with the raw encoding it decoded
+//! (`hw1`, and `hw2` for a 32-bit instruction) and is used only when the
+//! halfwords just fetched are identical. The fetch itself is never
+//! skipped — every instruction is still fetched through
+//! [`BusAccessor::fetch16`](essiun_core::bus::BusAccessor::fetch16), so the
+//! MPU / default-map execute-never checks, `FetchError` classification
+//! (IACCVIOL / IBUSERR) and the bus read happen exactly as without the
+//! cache.
+//!
+//! Consequences of this keying:
+//!
+//! - **No invalidation.** A write to code memory by any path (CPU store,
+//!   DMA, exception stacking, lazy FP save, debugger / RTT host writes,
+//!   ELF reload, snapshot restore) changes the fetched halfwords, which
+//!   then miss the stale tag. There is no hook to forget.
+//! - **Shareable.** The cached value does not depend on the core, its
+//!   state or the address, so both cores can use one cache.
+//! - **Exactness by construction.** Every entry satisfies
+//!   `entry.insn == decode(hw1, hw2)` for the halfwords its tag holds (the
+//!   initial entries included), so a hit returns what `decode` would
+//!   return, for any input. Encodings that fail to decode are never
+//!   inserted. The only bus-visible change is the fetch fast path of
+//!   `SystemBus::fetch16`, which returns what `read16` would.
+//!
+//! The index is the instruction address (`(pc >> 1) & MASK`), which
+//! keeps a loop's instructions in distinct slots; the address only picks
+//! the slot and is not part of the tag.
+
+use super::decode::{self, DecodeError, DecodedInsn};
+
+/// Number of entries (power of two). 4096 × 16 B = 64 KiB per cache,
+/// covering 8 KiB of contiguous Thumb code without conflicts.
+pub const ENTRIES: usize = 4096;
+const MASK: usize = ENTRIES - 1;
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Entry {
+    /// `hw1 << 16 | hw2` (`hw2` = 0 when absent, which only a 16-bit
+    /// `hw1` reaches: `decode` ignores `hw2` there, so `insn` is right for
+    /// every `hw2` the tag can hold).
+    tag: u32,
+    insn: DecodedInsn,
+}
+
+/// Direct-mapped decode memo (see the module docs).
+#[derive(Clone)]
+pub struct DecodeCache {
+    entries: Box<[Entry; ENTRIES]>,
+}
+
+impl Default for DecodeCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for DecodeCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DecodeCache")
+            .field("entries", &self.entries.len())
+            .finish()
+    }
+}
+
+#[inline(always)]
+fn tag_of(hw1: u16, hw2: Option<u16>) -> u32 {
+    ((hw1 as u32) << 16) | hw2.unwrap_or(0) as u32
+}
+
+impl DecodeCache {
+    /// An empty cache: every slot holds the decode of the all-zero
+    /// 16-bit encoding (so the invariant holds without a valid bit).
+    pub fn new() -> Self {
+        let zero = decode::decode(0, None).expect("0x0000 is a 16-bit encoding");
+        Self {
+            entries: vec![Entry { tag: 0, insn: zero }; ENTRIES]
+                .into_boxed_slice()
+                .try_into()
+                .expect("ENTRIES slots"),
+        }
+    }
+
+    /// `decode::decode(hw1, hw2)`, served from the slot of `pc` when that
+    /// slot last decoded the same encoding. Equal to `decode::decode` for
+    /// every input.
+    #[inline]
+    pub fn decode(
+        &mut self,
+        pc: u32,
+        hw1: u16,
+        hw2: Option<u16>,
+    ) -> Result<DecodedInsn, DecodeError> {
+        // A 32-bit prefix without its second halfword cannot decode; it
+        // would share the tag of `Some(0)`, so it bypasses the cache.
+        if hw2.is_none() && decode::is_32bit_prefix(hw1) {
+            return decode::decode(hw1, None);
+        }
+        self.decode_fetched(pc, hw1, hw2)
+    }
+
+    /// [`Self::decode`] for halfwords as the executor fetches them: `hw2`
+    /// is `Some` whenever `hw1` is a 32-bit prefix (the case
+    /// [`Self::decode`] guards is unreachable, so the hit path skips it).
+    #[inline(always)]
+    fn decode_fetched(
+        &mut self,
+        pc: u32,
+        hw1: u16,
+        hw2: Option<u16>,
+    ) -> Result<DecodedInsn, DecodeError> {
+        let slot = self.peek(pc);
+        self.resolve(slot, pc, hw1, hw2)
+    }
+
+    /// Copy of the slot of `pc`, read *before* the fetch (see
+    /// [`Decoder::peek`]).
+    #[inline(always)]
+    fn peek(&self, pc: u32) -> Entry {
+        // `idx <= MASK < ENTRIES`: no bound check on the fixed-size array.
+        self.entries[((pc >> 1) as usize) & MASK]
+    }
+
+    /// Finish a lookup started by [`Self::peek`] at the same `pc`.
+    #[inline(always)]
+    fn resolve(
+        &mut self,
+        slot: Entry,
+        pc: u32,
+        hw1: u16,
+        hw2: Option<u16>,
+    ) -> Result<DecodedInsn, DecodeError> {
+        debug_assert!(hw2.is_some() || !decode::is_32bit_prefix(hw1));
+        let tag = tag_of(hw1, hw2);
+        if slot.tag == tag {
+            return Ok(slot.insn);
+        }
+        Self::fill(
+            &mut self.entries[((pc >> 1) as usize) & MASK],
+            tag,
+            hw1,
+            hw2,
+        )
+    }
+
+    /// Miss: decode and (on success) refill the slot. Out of line so the
+    /// decoder does not bloat the executor's hit path.
+    #[inline(never)]
+    fn fill(
+        entry: &mut Entry,
+        tag: u32,
+        hw1: u16,
+        hw2: Option<u16>,
+    ) -> Result<DecodedInsn, DecodeError> {
+        let insn = decode::decode(hw1, hw2)?;
+        entry.tag = tag;
+        entry.insn = insn;
+        Ok(insn)
+    }
+}
+
+/// How the executor turns fetched halfwords into an instruction: directly
+/// ([`NoCache`]) or through a [`DecodeCache`]. A trait (not an `Option`)
+/// so the uncached executor carries no lookup code. Crate-private: its
+/// callers guarantee the executor's fetch shape (`hw2` exactly for a
+/// 32-bit prefix).
+pub(crate) trait Decoder {
+    /// What [`Self::peek`] read ahead of the fetch.
+    type Slot: Copy;
+
+    /// Read whatever the lookup at `pc` needs *before* the instruction is
+    /// fetched: the fetch path (MPU walk, bus calls) stores to the stack,
+    /// and a cache load issued after those stores can be falsely
+    /// predicted dependent on them (address bits [11:0] match), stalling
+    /// every instruction for an unlucky stack / heap placement.
+    fn peek(&self, pc: u32) -> Self::Slot;
+
+    /// The decode of the fetched halfwords, using `slot` from
+    /// [`Self::peek`] at the same `pc`.
+    fn decode_fetched(
+        &mut self,
+        slot: Self::Slot,
+        pc: u32,
+        hw1: u16,
+        hw2: Option<u16>,
+    ) -> Result<DecodedInsn, DecodeError>;
+}
+
+/// Decode every instruction from scratch.
+pub(crate) struct NoCache;
+
+impl Decoder for NoCache {
+    type Slot = ();
+
+    #[inline(always)]
+    fn peek(&self, _pc: u32) {}
+
+    #[inline(always)]
+    fn decode_fetched(
+        &mut self,
+        _slot: (),
+        _pc: u32,
+        hw1: u16,
+        hw2: Option<u16>,
+    ) -> Result<DecodedInsn, DecodeError> {
+        decode::decode(hw1, hw2)
+    }
+}
+
+impl Decoder for DecodeCache {
+    type Slot = Entry;
+
+    #[inline(always)]
+    fn peek(&self, pc: u32) -> Entry {
+        DecodeCache::peek(self, pc)
+    }
+
+    #[inline(always)]
+    fn decode_fetched(
+        &mut self,
+        slot: Entry,
+        pc: u32,
+        hw1: u16,
+        hw2: Option<u16>,
+    ) -> Result<DecodedInsn, DecodeError> {
+        self.resolve(slot, pc, hw1, hw2)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// `movs r0, #1` / `movs r0, #2` (16-bit).
+    const MOVS_R0_1: u16 = 0x2001;
+    const MOVS_R0_2: u16 = 0x2002;
+    /// `mov.w r0, #1` (Thumb-32 MOV immediate T2): F04F 0001.
+    const MOVW_HW1: u16 = 0xF04F;
+    const MOVW_HW2_R0_1: u16 = 0x0001;
+    const MOVW_HW2_R1_1: u16 = 0x0101;
+
+    fn hw2_for(hw1: u16, hw2: u16) -> Option<u16> {
+        decode::is_32bit_prefix(hw1).then_some(hw2)
+    }
+
+    #[test]
+    fn hit_returns_the_decode_of_the_fetched_encoding() {
+        let mut cache = DecodeCache::new();
+        let pc = 0x2000_0000;
+        let first = cache.decode(pc, MOVS_R0_1, None).unwrap();
+        assert_eq!(first, decode::decode(MOVS_R0_1, None).unwrap());
+        assert_eq!(cache.decode(pc, MOVS_R0_1, None).unwrap(), first);
+    }
+
+    #[test]
+    fn same_address_new_encoding_is_redecoded() {
+        // Self-modifying code: the slot of `pc` holds the old encoding, the
+        // fetch returns the new one — the tag mismatch forces a decode.
+        let mut cache = DecodeCache::new();
+        let pc = 0x2000_0100;
+        cache.decode(pc, MOVS_R0_1, None).unwrap();
+        assert_eq!(
+            cache.decode(pc, MOVS_R0_2, None).unwrap(),
+            decode::decode(MOVS_R0_2, None).unwrap()
+        );
+    }
+
+    #[test]
+    fn thumb32_second_halfword_is_part_of_the_tag() {
+        let mut cache = DecodeCache::new();
+        let pc = 0x1000_0040;
+        let a = cache.decode(pc, MOVW_HW1, Some(MOVW_HW2_R0_1)).unwrap();
+        let b = cache.decode(pc, MOVW_HW1, Some(MOVW_HW2_R1_1)).unwrap();
+        assert_eq!(a, decode::decode(MOVW_HW1, Some(MOVW_HW2_R0_1)).unwrap());
+        assert_eq!(b, decode::decode(MOVW_HW1, Some(MOVW_HW2_R1_1)).unwrap());
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn aliasing_addresses_share_a_slot_without_mixing_encodings() {
+        let mut cache = DecodeCache::new();
+        let pc_a = 0x2000_0000;
+        let pc_b = pc_a + 2 * ENTRIES as u32; // same slot
+        cache.decode(pc_a, MOVS_R0_1, None).unwrap();
+        assert_eq!(
+            cache.decode(pc_b, MOVS_R0_2, None).unwrap(),
+            decode::decode(MOVS_R0_2, None).unwrap()
+        );
+        assert_eq!(
+            cache.decode(pc_a, MOVS_R0_1, None).unwrap(),
+            decode::decode(MOVS_R0_1, None).unwrap()
+        );
+    }
+
+    #[test]
+    fn initial_slots_hold_the_decode_of_0000() {
+        // Tag 0 is valid from the start: it must decode exactly as 0x0000.
+        let mut cache = DecodeCache::new();
+        assert_eq!(
+            cache.decode(0x2000_0000, 0x0000, None).unwrap(),
+            decode::decode(0x0000, None).unwrap()
+        );
+    }
+
+    #[test]
+    fn decode_error_is_returned_and_not_cached() {
+        let mut cache = DecodeCache::new();
+        let pc = 0x2000_0000;
+        // `mov.w r0, #0` (F04F 0000) shares the tag of a bare F04F prefix
+        // with no second halfword; the latter must still fail to decode.
+        assert!(cache.decode(pc, MOVW_HW1, Some(0)).is_ok());
+        assert_eq!(
+            cache.decode(pc, MOVW_HW1, None),
+            Err(DecodeError::Need32BitHalfword)
+        );
+        // The failed decode did not replace the slot's entry.
+        assert_eq!(
+            cache.decode(pc, MOVW_HW1, Some(0)),
+            decode::decode(MOVW_HW1, Some(0))
+        );
+    }
+
+    proptest! {
+        /// The cache is observationally `decode::decode`: any sequence of
+        /// (address, encoding) lookups — few addresses and encodings so
+        /// hits, misses and slot aliasing all occur — returns exactly
+        /// what the decoder returns.
+        #[test]
+        fn cache_is_equivalent_to_decode(
+            ops in prop::collection::vec(
+                (
+                    prop::sample::select(vec![
+                        0x0000_0000u32, 0x1000_0000, 0x2000_0000,
+                        0x2000_0000 + 2 * ENTRIES as u32, 0x2000_0002,
+                    ]),
+                    prop_oneof![
+                        any::<u16>(),
+                        prop::sample::select(vec![
+                            0x0000u16, MOVS_R0_1, MOVS_R0_2, MOVW_HW1, 0xE7FE, 0xBF00,
+                        ]),
+                    ],
+                    prop_oneof![any::<u16>(), Just(0u16), Just(MOVW_HW2_R0_1)],
+                    // Mostly the executor's shape (hw2 exactly for a
+                    // prefix), sometimes any `Option`.
+                    prop::bool::weighted(0.8),
+                    any::<bool>(),
+                ),
+                1..64,
+            )
+        ) {
+            let mut cache = DecodeCache::new();
+            for (pc, hw1, hw2, executor_shape, some) in ops {
+                let hw2 = if executor_shape {
+                    hw2_for(hw1, hw2)
+                } else {
+                    some.then_some(hw2)
+                };
+                prop_assert_eq!(cache.decode(pc, hw1, hw2), decode::decode(hw1, hw2));
+            }
+        }
+    }
+}

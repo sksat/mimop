@@ -63,6 +63,26 @@ impl SimpleBus {
         &mut self.sram
     }
 
+    /// Halfword read from ROM / XIP / SRAM without building a
+    /// `BusError`: `Some` exactly when [`BusAccessor::read16`] would return
+    /// `Ok` (aligned and inside a memory region), with the same value.
+    /// Reads of these regions have no side effects, so a caller may use it
+    /// as the fast path of a halfword read and fall back to the full
+    /// access on `None` (the RP2350 instruction fetch does).
+    #[inline(always)]
+    pub fn read16_memory(&self, address: u32) -> Option<u16> {
+        if address & 1 != 0 {
+            return None;
+        }
+        let mem = match address >> 28 {
+            0x0 => &self.rom,
+            0x1 => &self.xip,
+            0x2 => &self.sram,
+            _ => return None,
+        };
+        mem.read16(address)
+    }
+
     fn find_memory(&self, address: u32) -> Option<&FlatMemory> {
         match address >> 28 {
             0x0 => self.rom.contains(address).then_some(&self.rom),

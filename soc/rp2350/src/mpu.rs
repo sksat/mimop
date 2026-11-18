@@ -661,7 +661,9 @@ impl<'m, Ctx, B: BusAccessor<Ctx>> BusAccessor<Ctx> for MpuCheckedBus<'m, B> {
         if !allowed {
             return Err(BusError::AccessViolation { address });
         }
-        self.inner.read16(ctx, address)
+        // The inner bus's fetch: the same value and errors as `read16`
+        // (`SystemBus` inlines its side-effect-free memory case there).
+        self.inner.fetch16(ctx, address)
     }
 
     #[inline]

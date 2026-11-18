@@ -250,7 +250,7 @@ pub fn execute<Ctx, B: BusAccessor<Ctx>>(
         }
         Err(CoprocFault::Bus(e)) => return Err(CpuError::BusError(e)),
         Err(CoprocFault::Rcp(kind)) => return Err(CpuError::RcpFault { kind }),
-        Err(CoprocFault::Unimplemented) => return Err(CpuError::Unimplemented(insn.clone())),
+        Err(CoprocFault::Unimplemented) => return Err(CpuError::Unimplemented(*insn)),
     };
     write_back(state, insn, response);
     Ok(true)

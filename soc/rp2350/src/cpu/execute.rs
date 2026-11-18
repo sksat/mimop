@@ -4,6 +4,7 @@ use super::coproc::{self, CoprocPorts};
 use super::decode::{
     self, DataProcOp, DecodedInsn, HintOp, LoadStoreOp, ShiftType, thumb_expand_imm_c,
 };
+use super::decode_cache::{DecodeCache, Decoder, NoCache};
 use super::softfp;
 use super::state::{Apsr, CpuState, ExecMode};
 use crate::scs::{FPCAR_MASK, FPDSCR_MASK, fpccr};
@@ -811,6 +812,32 @@ pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>>(
     ctx: &Ctx,
     ports: &mut CoprocPorts<'_>,
 ) -> Result<(), CpuError> {
+    execute_one_decoded_by(state, bus, ctx, ports, &mut NoCache)
+}
+
+/// [`execute_one_with_coproc`] with the fetched halfwords decoded through
+/// `cache` ([`DecodeCache`]: a memo of `decode::decode` tagged by the raw
+/// encoding). The fetch, and with it every fetch-permission check and
+/// fetch fault, is performed exactly as in the uncached executor; only
+/// the pure decode step is memoised, so the two are equivalent.
+pub fn execute_one_cached<Ctx, B: BusAccessor<Ctx>>(
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    ports: &mut CoprocPorts<'_>,
+    cache: &mut DecodeCache,
+) -> Result<(), CpuError> {
+    execute_one_decoded_by(state, bus, ctx, ports, cache)
+}
+
+#[inline(always)]
+fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    ports: &mut CoprocPorts<'_>,
+    decoder: &mut D,
+) -> Result<(), CpuError> {
     // EPSR.T = 0 (exception entry to an even vector, or an exception return
     // that unstacked T = 0): every instruction faults with INVSTATE before
     // it is even fetched (ARMv8-M ARM ExecuteInstruction / B3.3).
@@ -821,6 +848,7 @@ pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>>(
     // Fetch first halfword. An access-policy bus (the RP2350 MPU
     // decorator) rejects a non-executable address (MemManage IACCVIOL)
     // before any bus access.
+    let slot = decoder.peek(state.pc);
     let hw1 = fetch(bus, ctx, state.pc)?;
 
     // Fetch second halfword if 32-bit prefix (checked on its own).
@@ -832,7 +860,9 @@ pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>>(
     };
 
     // Decode
-    let insn = decode::decode(hw1, hw2).map_err(CpuError::DecodeError)?;
+    let insn = decoder
+        .decode_fetched(slot, state.pc, hw1, hw2)
+        .map_err(CpuError::DecodeError)?;
     // IT block: determine whether this instruction should be executed.
     // The IT instruction itself is never conditionally skipped (nested IT is
     // UNPREDICTABLE per ARMv8-M — we treat it as "starts a new block"). For
@@ -1914,7 +1944,7 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
             // that safety here rather than corrupting PC, matching the VMRS
             // Rt==15 guard below.
             if rt == 15 {
-                return Err(CpuError::Unimplemented(insn.clone()));
+                return Err(CpuError::Unimplemented(*insn));
             }
             if to_arm {
                 let v = state.s[sn as usize];

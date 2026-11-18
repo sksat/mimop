@@ -25,7 +25,8 @@ use essiun_rp_common::uart::rx_enqueue_to_accept as uart_enqueue_to_accept;
 use essiun_rp_common::write_kind::WriteKind;
 
 use crate::cpu::coproc::CoprocPorts;
-use crate::cpu::execute::execute_one_with_coproc;
+use crate::cpu::decode_cache::DecodeCache;
+use crate::cpu::execute::execute_one_cached;
 use crate::cpu::rcp::{Rcp, RcpPort};
 use crate::exclusive::{ExclusiveWrite, GlobalMonitor, Master};
 use crate::hstx::{
@@ -284,6 +285,10 @@ pub struct Rp2350System {
     /// core, snooping every core / DMA / debugger write to main SRAM. See
     /// [`crate::exclusive`].
     pub global_monitor: GlobalMonitor,
+    /// Decode memo shared by both cores (`crate::cpu::decode_cache`):
+    /// tagged by the raw encoding, so it needs no invalidation and is not
+    /// architectural state (snapshots / reset need not touch it).
+    decode_cache: DecodeCache,
     /// GPIO0-31 state after FUNCSEL resolution (what the pads drive).
     pub resolved_gpio: GpioState,
     /// GPIO32-47 state after FUNCSEL resolution (hi bank pads).
@@ -364,6 +369,7 @@ impl Rp2350System {
             boot_protocol: Core1BootProtocol::new(),
             rcp: Rcp::default(),
             global_monitor: GlobalMonitor::new(),
+            decode_cache: DecodeCache::new(),
             resolved_gpio: GpioState::new(),
             resolved_gpio_hi: GpioState::new(),
             gpio_dirty: false,
@@ -765,6 +771,7 @@ impl Rp2350System {
                 &mut self.global_monitor,
             )
         };
+        let decode_cache = &mut self.decode_cache;
 
         let mut effects = BusEffects {
             gpio_dirty: self.gpio_dirty,
@@ -801,7 +808,7 @@ impl Rp2350System {
                 }),
             };
             let mut cpu_bus = MpuCheckedBus::new(sys_bus, mpu, privileged, negative);
-            execute_one_with_coproc(state, &mut cpu_bus, &(), &mut ports)
+            execute_one_cached(state, &mut cpu_bus, &(), &mut ports, decode_cache)
         };
         self.gpio_dirty = effects.gpio_dirty;
         let (fifo_event, fifo_drained) = (effects.fifo_event, effects.fifo_drained);
@@ -2746,6 +2753,19 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
             return Ok((word >> (hw_idx * 16)) as u16);
         }
         Err(BusError::Unmapped { address })
+    }
+
+    /// Instruction fetch: the same access as [`Self::read16`] (the MPU
+    /// decorator has already checked execute permission), with the
+    /// side-effect-free ROM / XIP / SRAM case inlined so the per-
+    /// instruction fetch skips the `Result` plumbing of the generic path.
+    /// Anything else (misaligned, MMIO, unmapped) takes `read16` itself.
+    #[inline(always)]
+    fn fetch16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
+        if let Some(v) = self.bus.read16_memory(address) {
+            return Ok(v);
+        }
+        self.read16(ctx, address)
     }
 
     fn read32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
@@ -7643,5 +7663,175 @@ mod tests {
         assert!(sys.step_one());
         assert!(sys.is_wfi_sleeping(0));
         assert_eq!(f3_state(&sys).reg.pc, 0x2000_0004);
+    }
+
+    // ---- Decode cache (`crate::cpu::decode_cache`) ----
+    //
+    // The cache is tagged by the fetched encoding, so no write path has an
+    // invalidation hook: every test below rewrites code the core has
+    // already executed (and cached) and checks the new encoding runs.
+
+    /// Code at `DC_CODE`, core0 parked on it with a valid stack.
+    const DC_CODE: u32 = 0x2000_0000;
+
+    fn dc_boot(code: &[u16]) -> Rp2350System {
+        let mut sys = Rp2350System::new();
+        dc_load(&mut sys, DC_CODE, code);
+        let state = f3_state_mut(&mut sys, 0);
+        state.reg.pc = DC_CODE;
+        state.reg.sp_main = 0x2008_0000;
+        sys
+    }
+
+    fn dc_load(sys: &mut Rp2350System, addr: u32, code: &[u16]) {
+        let bytes: Vec<u8> = code.iter().flat_map(|h| h.to_le_bytes()).collect();
+        sys.bus.sram_mut().load(addr, &bytes);
+    }
+
+    fn dc_step(sys: &mut Rp2350System, n: usize) {
+        for _ in 0..n {
+            assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
+        }
+    }
+
+    #[test]
+    fn decode_cache_cpu_store_over_executed_code_runs_the_new_encoding() {
+        // X: movs r0, #1 ; strh r2, [r1] ; b X   (r1 = X, r2 = movs r0, #2)
+        let mut sys = dc_boot(&[0x2001, 0x800A, 0xE7FC]);
+        let state = f3_state_mut(&mut sys, 0);
+        state.reg.r[1] = DC_CODE;
+        state.reg.r[2] = 0x2002;
+        dc_step(&mut sys, 1);
+        assert_eq!(f3_state(&sys).reg.r[0], 1);
+        dc_step(&mut sys, 3); // strh, b, then X again
+        assert_eq!(f3_state(&sys).reg.r[0], 2, "the stored encoding ran");
+    }
+
+    #[test]
+    fn decode_cache_host_writes_over_executed_code_run_the_new_encoding() {
+        // X: movs r0, #1 ; b X
+        let mut sys = dc_boot(&[0x2001, 0xE7FD]);
+        dc_step(&mut sys, 2);
+        assert_eq!(f3_state(&sys).reg.r[0], 1);
+        // Direct write to the public bus (no system hook at all).
+        dc_load(&mut sys, DC_CODE, &[0x2003]);
+        dc_step(&mut sys, 2);
+        assert_eq!(f3_state(&sys).reg.r[0], 3);
+        // Debugger / RTT host write.
+        assert_eq!(sys.write_memory(DC_CODE, &0x2004u16.to_le_bytes()), 2);
+        dc_step(&mut sys, 2);
+        assert_eq!(f3_state(&sys).reg.r[0], 4);
+    }
+
+    #[test]
+    fn decode_cache_dma_write_over_executed_code_runs_the_new_encoding() {
+        // X: movs r0, #1 ; b X
+        let mut sys = dc_boot(&[0x2001, 0xE7FD]);
+        dc_step(&mut sys, 2);
+        assert_eq!(f3_state(&sys).reg.r[0], 1);
+        let src = 0x2000_3000;
+        dc_load(&mut sys, src, &[0x2009]); // movs r0, #9
+        program_ch0_m2m(
+            &mut sys,
+            src,
+            DC_CODE,
+            1,
+            CTRL_EN | CTRL_DATA_SIZE_HALF | CTRL_TREQ_UNPACED | CTRL_IRQ_QUIET,
+        );
+        dc_step(&mut sys, 4);
+        assert!(!sys.dma.has_active_channels(), "DMA done");
+        assert_eq!(sys.bus.sram().read16(DC_CODE), Some(0x2009));
+        assert_eq!(f3_state(&sys).reg.r[0], 9, "the DMA-written encoding ran");
+    }
+
+    #[test]
+    fn decode_cache_thumb32_second_halfword_and_width_changes() {
+        // X: mov.w r0, #1 (F04F 0001) ; b X
+        let mut sys = dc_boot(&[0xF04F, 0x0001, 0xE7FC]);
+        dc_step(&mut sys, 2);
+        assert_eq!(f3_state(&sys).reg.r[0], 1);
+        // Only hw2 changes: mov.w r0, #5.
+        dc_load(&mut sys, DC_CODE + 2, &[0x0005]);
+        dc_step(&mut sys, 2);
+        assert_eq!(f3_state(&sys).reg.r[0], 5);
+        // 32-bit -> two 16-bit instructions: movs r0, #7 ; movs r1, #8.
+        dc_load(&mut sys, DC_CODE, &[0x2007, 0x2108]);
+        dc_step(&mut sys, 2);
+        assert_eq!(f3_state(&sys).reg.r[0], 7);
+        assert_eq!(f3_state(&sys).reg.r[1], 8);
+        assert_eq!(f3_state(&sys).reg.pc, DC_CODE + 4);
+        // 16-bit -> 32-bit again: mov.w r0, #6.
+        dc_step(&mut sys, 1); // b X
+        dc_load(&mut sys, DC_CODE, &[0xF04F, 0x0006]);
+        dc_step(&mut sys, 1);
+        assert_eq!(f3_state(&sys).reg.r[0], 6);
+        assert_eq!(f3_state(&sys).reg.pc, DC_CODE + 4);
+    }
+
+    #[test]
+    fn decode_cache_is_shared_by_both_cores_without_mixing_their_code() {
+        // core0 at X: movs r0, #1 ; b X. core1 at Y, which maps to the same
+        // cache slots (8 KiB apart): movs r0, #2 ; b Y. Each core must keep
+        // running its own code while they evict each other's entries.
+        let y = DC_CODE + 2 * crate::cpu::decode_cache::ENTRIES as u32;
+        let mut sys = dc_boot(&[0x2001, 0xE7FD]);
+        dc_load(&mut sys, y, &[0x2002, 0xE7FD]);
+        sys.launch_core1(y | 1, 0x2007_0000, 0x2000_2000);
+        dc_step(&mut sys, 7);
+        assert_eq!(f3_state_mut(&mut sys, 0).reg.r[0], 1);
+        assert_eq!(f3_state_mut(&mut sys, 1).reg.r[0], 2);
+    }
+
+    /// `SystemBus::fetch16` (fast path for ROM / XIP / SRAM) returns
+    /// exactly what `read16` returns, at region boundaries, misaligned
+    /// addresses, XIP aliases and unmapped / MMIO addresses.
+    #[test]
+    fn system_bus_fetch16_matches_read16() {
+        let mut sys = Rp2350System::new();
+        sys.bus.rom_mut().load(0x7FFE, &[0x34, 0x12]);
+        sys.bus.xip_mut().load(0x1000_0000, &[0x78, 0x56]);
+        sys.bus.xip_mut().load(0x103F_FFFE, &[0xBC, 0x9A]);
+        dc_load(&mut sys, 0x2000_0000, &[0xBF00]);
+        dc_load(&mut sys, 0x2008_1FFE, &[0xE7FE]);
+        let addrs = [
+            0x0000_0000u32,
+            0x0000_0001,
+            0x0000_7FFE,
+            0x0000_8000,
+            0x1000_0000,
+            0x1000_0001,
+            0x103F_FFFE,
+            0x1040_0000,
+            0x1100_0000,
+            0x1200_0000,
+            0x1300_0000,
+            0x1400_0000,
+            0x2000_0000,
+            0x2000_0003,
+            0x2008_1FFE,
+            0x2008_2000,
+            0x3000_0000,
+            0xD000_0000,
+            0xE000_ED00,
+            0xFFFF_FFFE,
+        ];
+        for addr in addrs {
+            let mut effects = BusEffects::default();
+            let mut sb = SystemBus {
+                bus: &mut sys.bus,
+                periph: &mut sys.periph,
+                dma: &mut sys.dma,
+                nvic: &mut sys.nvic0,
+                scs: &mut sys.scs0,
+                irq_mask: crate::nvic::IrqMask::default(),
+                monitor: &mut sys.global_monitor,
+                tick: sys.current_tick,
+                core_id: 0,
+                effects: &mut effects,
+            };
+            let read = sb.read16(&(), addr);
+            let fetched = sb.fetch16(&(), addr);
+            assert_eq!(fetched, read, "fetch16 vs read16 at {addr:#010x}");
+        }
     }
 }

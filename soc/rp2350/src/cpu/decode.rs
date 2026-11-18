@@ -12,7 +12,7 @@ pub enum DecodeError {
 ///
 /// This is a new implementation — NOT an extension of the M0+ decoder.
 /// The Thumb-2 32-bit encoding space is fundamentally different.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecodedInsn {
     // --- Thumb-16: Shift (imm5) ---
     /// LSLS Rd, Rm, #imm5 (imm5==0 encodes MOVS Rd, Rm with flag update)

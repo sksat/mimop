@@ -204,3 +204,83 @@ fn throughput_blink_sio_mpu_enabled_2m() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Decode cache scenarios
+// ---------------------------------------------------------------------------
+
+/// `b.w to` (T4) placed at `from`.
+fn encode_b_w(from: u32, to: u32) -> [u16; 2] {
+    let imm = to.wrapping_sub(from.wrapping_add(4));
+    let s = (imm >> 24) & 1;
+    let j1 = !(((imm >> 23) & 1) ^ s) & 1;
+    let j2 = !(((imm >> 22) & 1) ^ s) & 1;
+    let hw1 = 0xF000 | (s << 10) | ((imm >> 12) & 0x3FF);
+    let hw2 = 0x9000 | (j1 << 13) | (j2 << 11) | ((imm >> 1) & 0x7FF);
+    [hw1 as u16, hw2 as u16]
+}
+
+/// Two 1023-instruction blocks in SRAM 8 KiB apart — exactly the decode
+/// cache's span (`decode_cache::ENTRIES` halfwords), so every instruction
+/// of one block shares its slot with the instruction at the same offset of
+/// the other — each ending in a `b.w` to the other block. Block A is
+/// `adds r0, #1`; block B is `adds r1, #1` when `thrash` (each slot
+/// alternates between two encodings: every lookup misses) and `adds r0, #1`
+/// otherwise (same encodings: every lookup after the first pass hits).
+fn create_aliasing_blocks_system(thrash: bool) -> Rp2350System {
+    const N: u32 = 1023;
+    let a = 0x2000_0000u32;
+    let b = a + 2 * essiun_rp2350::cpu::decode_cache::ENTRIES as u32;
+    let mut sys = Rp2350System::new();
+    for (base, op, next) in [
+        (a, 0x3001u16, b),
+        (b, if thrash { 0x3101 } else { 0x3001 }, a),
+    ] {
+        let mut code = vec![op; N as usize];
+        code.extend_from_slice(&encode_b_w(base + 2 * N, next));
+        let bytes: Vec<u8> = code.iter().flat_map(|h| h.to_le_bytes()).collect();
+        sys.bus.sram_mut().load(base, &bytes);
+    }
+    let CpuCore::Arm(state) = &mut sys.core0 else {
+        unreachable!("default arch is ARM/ARM");
+    };
+    state.reg.pc = a;
+    state.reg.sp_main = 0x2008_0000;
+    sys
+}
+
+/// Minimum all-miss / all-hit throughput ratio. Release measured 2026-11
+/// at ~86% (x86 instructions per step: 572 hit, 666 miss); an unoptimized
+/// debug build decodes relatively slower, so it only guards against a
+/// gross regression (e.g. a miss path that clears or reallocates).
+fn decode_thrash_ratio_floor() -> f64 {
+    if cfg!(debug_assertions) { 0.40 } else { 0.65 }
+}
+
+/// Decode cache thrash: identical instruction streams whose cache slots
+/// either always miss (aliasing blocks with different encodings) or always
+/// hit. The ratio bounds the miss penalty (decode + slot refill) relative
+/// to the hit path, independent of machine speed.
+#[test]
+fn perf_decode_cache_thrash() {
+    let _serial = serialize_perf_test();
+    let hit = measure_sps(|| create_aliasing_blocks_system(false), 2_000_000);
+    let miss = measure_sps(|| create_aliasing_blocks_system(true), 2_000_000);
+    let ratio = miss / hit;
+    println!(
+        "rp2350 decode_cache_thrash: all-miss {miss:.3e} steps/sec, {:.1}% of all-hit ({hit:.3e})",
+        ratio * 100.0
+    );
+    let min_ratio = decode_thrash_ratio_floor();
+    assert!(
+        ratio >= min_ratio,
+        "rp2350 decode cache all-miss at {:.1}% of all-hit (>= {:.0}% expected). \
+         Check the miss path of cpu::decode_cache.",
+        ratio * 100.0,
+        min_ratio * 100.0
+    );
+    assert!(
+        miss >= floor_sps(15_000_000.0),
+        "rp2350 decode_cache_thrash {miss:.3e} steps/sec below absolute floor"
+    );
+}

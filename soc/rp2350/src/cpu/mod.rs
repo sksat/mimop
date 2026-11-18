@@ -1,6 +1,7 @@
 pub mod coproc;
 pub mod dcp;
 pub mod decode;
+pub mod decode_cache;
 mod decode_int;
 pub mod dsp;
 pub mod exception;
