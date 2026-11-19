@@ -296,6 +296,8 @@ pub struct Rp2350System {
     /// Only the low 16 bits are meaningful (bit `i` = pin `32 + i`).
     pub resolved_gpio_hi: GpioState,
     gpio_dirty: bool,
+    /// The most recent CPU instruction touched MMIO or entered a fault path.
+    batch_break: bool,
     pub current_tick: Tick,
     halted: bool,
     halt_reason: Option<String>,
@@ -373,6 +375,7 @@ impl Rp2350System {
             resolved_gpio: GpioState::new(),
             resolved_gpio_hi: GpioState::new(),
             gpio_dirty: false,
+            batch_break: false,
             current_tick: Tick::ZERO,
             halted: false,
             halt_reason: None,
@@ -577,7 +580,13 @@ impl Rp2350System {
         }
 
         self.current_tick = Tick(self.current_tick.0 + 1);
+        self.settle_tick();
+        true
+    }
 
+    /// Post-CPU work for one virtual tick. The batch path calls this at the
+    /// first event boundary or immediately after an MMIO/fault instruction.
+    fn settle_tick(&mut self) {
         // Subsystem order (Phase R-4 PIO P2): DMA → PIO. Reversed from P1
         // because PIO P2 wires DMA bus-master traffic to PIO TXF/RXF — a
         // mem→TXF push must happen *before* the consumer SM steps in the
@@ -725,13 +734,13 @@ impl Rp2350System {
         if self.core1_running {
             self.check_pending_irqs(1);
         }
-        true
     }
 
     /// Execute one instruction on `core_id`, including the WFE / WFI sleep
     /// handling (event-register consume dance) and EXC_RETURN unstacking.
     /// Returns `false` if a CPU error halted the system.
     fn step_core(&mut self, core_id: u32) -> bool {
+        self.batch_break = false;
         // WFE / WFI sleep: skip execution until a wakeup event. The cycle
         // is still consumed by the system tick — sleeping cores are dormant
         // w.r.t. their own bus traffic but the tick advances.
@@ -811,6 +820,7 @@ impl Rp2350System {
             execute_one_cached(state, &mut cpu_bus, &(), &mut ports, decode_cache)
         };
         self.gpio_dirty = effects.gpio_dirty;
+        self.batch_break = effects.mmio_accessed || result.is_err();
         let (fifo_event, fifo_drained) = (effects.fifo_event, effects.fifo_drained);
 
         match result {
@@ -904,6 +914,7 @@ impl Rp2350System {
         if state.mode == crate::cpu::ExecMode::Handler
             && crate::cpu::exception::is_exc_return(state.pc)
         {
+            self.batch_break = true;
             let exc_return = state.pc;
             let (nvic, scs, mpu) = if core_id == 0 {
                 (&mut self.nvic0, &mut self.scs0, &mut self.mpu0)
@@ -1600,7 +1611,96 @@ impl Rp2350System {
 
     /// Run until the tick limit or halt.
     pub fn run_until(&mut self, limit: Tick) {
-        while self.current_tick < limit && self.step_one() {}
+        while self.current_tick < limit && !self.halted {
+            let Some(end) = self.cpu_only_window(limit) else {
+                if !self.step_one() {
+                    break;
+                }
+                continue;
+            };
+            while self.current_tick < end {
+                self.profile.inc_total_steps();
+                if !self.step_core(0) {
+                    return;
+                }
+                // A core0 SIO FIFO write can launch core1 in this very
+                // instruction. step_one then executes core1 before settling
+                // the tick, so do the same even though the window began
+                // single-core.
+                if self.core1_running {
+                    if !self.step_core(1) {
+                        return;
+                    }
+                    self.current_tick = Tick(self.current_tick.0 + 1);
+                    self.settle_tick();
+                    break;
+                }
+                self.current_tick = Tick(self.current_tick.0 + 1);
+                if self.batch_break {
+                    self.settle_tick();
+                    break;
+                }
+                // These probes would run on every quiet tick in step_one.
+                // Keep the optional profile counters observationally equal.
+                self.profile.inc_timer_settles();
+                self.profile.inc_irq_checks();
+            }
+        }
+    }
+
+    /// Exclusive upper bound for CPU-only ticks. A 64-tick cap keeps
+    /// scheduling responsive to externally injected events between calls.
+    /// Timer::next_due reports whole microseconds, so subtract one
+    /// microsecond before treating its result as a safe boundary.
+    fn cpu_only_window(&mut self, limit: Tick) -> Option<Tick> {
+        if self.core1_running
+            || self.gpio_dirty
+            || self.irq_lines[0] != 0
+            || self.rcp.fault.is_some()
+            || self.nvic0.any_pending()
+            || self.scs0.any_system_exception_pending()
+            || self.periph.sio.fifo.has_rx(0)
+            || self.dma.next_due(self.current_tick).is_some()
+            || self.periph.hstx.is_active()
+        {
+            return None;
+        }
+        let now = self.current_tick.0;
+        let mut due = limit.0.min(now.saturating_add(64));
+        for timer in [&mut self.periph.timer0, &mut self.periph.timer1] {
+            if timer.has_irq_enabled() && timer.read(self.current_tick, 0x48) != 0 {
+                return None;
+            }
+            if let Some(t) = timer.next_due(self.current_tick) {
+                due = due.min(t.0.saturating_sub(crate::timer::SYS_CLK_HZ / 1_000_000 - 1));
+            }
+        }
+        if self.dma.ints0() | self.dma.ints1() | self.dma.ints2() | self.dma.ints3() != 0 {
+            return None;
+        }
+        for pio_due in [
+            self.periph.pio0.next_due(),
+            self.periph.pio1.next_due(),
+            self.periph.pio2.next_due(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            due = due.min(pio_due.0);
+        }
+        for rx_due in [
+            self.periph.uart0.next_rx_due(now),
+            self.periph.uart1.next_rx_due(now),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            due = due.min(rx_due);
+        }
+        due = due.min(self.scs0.systick.next_fire());
+        // A tick at `due` must execute the normal settle phase. The
+        // CPU-only path may advance only to the tick immediately before it.
+        (now.saturating_add(1) < due).then_some(Tick(due - 1))
     }
 
     /// Re-derive pad output state from SIO GPIO + PIO0/1/2 + IO_BANK0 FUNCSEL.
@@ -2435,6 +2535,8 @@ struct BusEffects {
     /// and must be woken from any WFE waiting on a `multicore_fifo_push_blocking`-
     /// style spin. Consumed by step_core.
     fifo_drained: bool,
+    /// Any access to a peripheral or control register ends a CPU-only run.
+    mmio_accessed: bool,
 }
 
 impl<'a> SystemBus<'a> {
@@ -2450,6 +2552,7 @@ impl<'a> SystemBus<'a> {
     }
 
     fn route_read32(&mut self, address: u32) -> Option<u32> {
+        self.effects.mmio_accessed = true;
         match decode_mmio(address) {
             MmioRegion::Sio { offset } => {
                 // FIFO_RD pops from the local RX FIFO. If we drained a real
@@ -2526,6 +2629,7 @@ impl<'a> SystemBus<'a> {
     }
 
     fn route_write32(&mut self, address: u32, value: u32) -> bool {
+        self.effects.mmio_accessed = true;
         match decode_mmio(address) {
             MmioRegion::Sio { offset } => {
                 match self.periph.sio.write(self.core_id, offset, value) {
@@ -2645,6 +2749,7 @@ impl<'a> SystemBus<'a> {
     /// Native sub-word write for side-effect registers (UART DR): must not
     /// go through read-modify-write because read_dr pops the RX FIFO.
     fn route_write_native(&mut self, address: u32, value: u32) -> bool {
+        self.effects.mmio_accessed = true;
         match decode_mmio(address) {
             MmioRegion::Uart {
                 index, offset: 0, ..
