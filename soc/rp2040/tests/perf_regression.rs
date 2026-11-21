@@ -113,17 +113,27 @@ const BASELINE_STEPS: u64 = 1_000_000;
 /// Called inline by each test to minimize timing drift between baseline
 /// and workload measurement. Uses NOP loop (B .) — the simplest possible
 /// workload with no memory access patterns or peripheral interaction.
+///
+/// The baseline drives the per-tick reference path (`step_one`), not
+/// `run_until`: `run_until` batches CPU-only ticks (DESIGN.md §12), which
+/// would make `B .` ~2x faster than any per-tick workload and turn the
+/// ratio into a measure of batchability instead of machine speed.
 fn measure_baseline_sps() -> f64 {
+    fn run_per_tick(sys: &mut Rp2040System, ticks: u64) {
+        for _ in 0..ticks {
+            sys.step_one();
+        }
+    }
     // Warmup
     let mut warmup = create_nop_loop_system();
-    warmup.run_until(Tick::ZERO + TickDelta(200_000));
+    run_per_tick(&mut warmup, 200_000);
 
     // Best of PERF_REPS measurements (matches `measure_steps_per_sec`).
     let mut best = 0.0_f64;
     for _ in 0..PERF_REPS {
         let mut sys = create_nop_loop_system();
         let start = Instant::now();
-        sys.run_until(Tick::ZERO + TickDelta(BASELINE_STEPS));
+        run_per_tick(&mut sys, BASELINE_STEPS);
         let elapsed = start.elapsed();
         best = best.max(BASELINE_STEPS as f64 / elapsed.as_secs_f64());
     }

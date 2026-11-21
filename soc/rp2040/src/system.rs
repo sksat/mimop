@@ -81,6 +81,19 @@ struct StepEffects {
     /// the `step_cpu` tail (one load + branch on the hot path); never
     /// reset at step start, so the invariant is "0 between steps".
     cpu_flags: u32,
+    /// Set when a CPU instruction touched MMIO (anything `ArbitratedBus`
+    /// memory does not claim: SIO, PPB, APB/AHB peripherals), faulted, or
+    /// performed an exception return. Ends a CPU-only batch in
+    /// `run_until` so that tick settles through the full `step_one` tail.
+    /// Only the batch loop clears it; `step_one` ignores it.
+    ///
+    /// MMIO writes and faults are load-bearing. MMIO reads and exception
+    /// returns cannot currently invalidate a window (enabled PIO SMs are
+    /// always due, and an asserted IRQ line refuses the window, so an
+    /// exception return cannot uncover a line masked by the active bit);
+    /// they break defensively so a future read side effect or a relaxed
+    /// window cannot silently diverge.
+    batch_break: bool,
 }
 
 /// Top-level RP2040 system emulator.
@@ -263,7 +276,21 @@ impl Rp2040System {
         }
         self.profile.inc_total_steps();
         self.bus.reset_banks();
+        self.tick_body(true);
+        Some(self.current_tick)
+    }
 
+    /// One tick after the `step_one` prologue: CPU0 (when `run_core0`),
+    /// CPU1, DMA, PIO, timer, UART RX, ADC, RTC, PWM, then the post-step
+    /// settle and `tick + 1`.
+    ///
+    /// `step_one` runs it with `run_core0 = true`. The batch path in
+    /// `run_until` runs it with `run_core0 = false` for the tick whose CPU0
+    /// instruction (already executed) ended a CPU-only batch, so both paths
+    /// share the exact same tail. Kept out of line so the per-tick
+    /// peripheral/settle helpers keep a single call site.
+    #[inline(never)]
+    fn tick_body(&mut self, run_core0: bool) {
         // CPU is always due at current_tick — no need to search for earliest.
         // Step subsystems due at current_tick directly in SubsystemId order
         // (CPU0 → DMA → PIO0 → PIO1 → Timer).
@@ -271,7 +298,8 @@ impl Rp2040System {
 
         // CPU0: always due (unless WFE sleeping, debug-halted, or stalled
         // mid-exception-entry from a previous tick).
-        if !self.core0.is_wfe_sleeping()
+        if run_core0
+            && !self.core0.is_wfe_sleeping()
             && !self.debug_halted[0]
             && !self.pending_exception_entry[0]
         {
@@ -401,17 +429,178 @@ impl Rp2040System {
 
         // Advance time by 1 tick (simplified cycle count)
         self.current_tick.advance_one();
-
-        Some(self.current_tick)
     }
 
     /// Run until `limit` tick or halt.
+    ///
+    /// Equivalent to calling [`Self::step_one`] until `limit`, but executes
+    /// runs of *CPU-only* ticks (see [`Self::cpu_only_window`]) without the
+    /// per-tick peripheral / settle tail. `step_one` stays the reference
+    /// path; `tests/batch_equivalence.rs` checks the two agree tick by tick.
     pub fn run_until(&mut self, limit: Tick) {
+        // After a refused window, take `step_one` for a growing number of
+        // ticks before asking again, so firmware that keeps a peripheral
+        // busy every tick (e.g. a running PIO SM) doesn't pay for the
+        // window checks on every tick. Purely a performance knob: step_one
+        // is always a correct substitute for a batched tick.
+        let mut backoff = 0u64;
+        let mut retry_at = 0u64;
         while self.current_tick < limit && !self.halted {
+            if self.current_tick.0 >= retry_at {
+                if let Some(end) = self.cpu_only_window(limit) {
+                    self.run_cpu_only(end);
+                    backoff = 0;
+                    continue;
+                }
+                backoff = (backoff * 2).clamp(1, Self::MAX_WINDOW_BACKOFF);
+                retry_at = self.current_tick.0 + backoff;
+            }
             if self.step_one().is_none() {
                 break;
             }
         }
+    }
+
+    /// Upper bound (ticks) of the window-retry backoff in `run_until`.
+    const MAX_WINDOW_BACKOFF: u64 = 64;
+
+    /// Execute ticks `current_tick..end` with core 0 only. The window
+    /// guarantees the `step_one` tail is a no-op on each of these ticks
+    /// unless core 0's own instruction changes something: an instruction
+    /// that touched MMIO, faulted or returned from an exception
+    /// (`batch_break`) settles its tick through the full tail and ends the
+    /// batch. Every other instruction only touches CPU state and plain
+    /// memory (ROM/XIP/SRAM), which no peripheral observes per tick.
+    fn run_cpu_only(&mut self, end: Tick) {
+        // step_one resets bank ownership at the start of every tick and again
+        // in its settle phase; on quiet ticks only core 0 writes, and a
+        // master never contends with itself, so resetting at the window
+        // start and after each quiet tick leaves the same tracker state.
+        self.bus.reset_banks();
+        while self.current_tick < end {
+            self.profile.inc_total_steps();
+            if self.core0.is_wfe_sleeping() {
+                // Nothing inside the window can wake core 0: an NVIC pending
+                // bit is excluded by the window and SEV / FIFO events need
+                // core 1 or MMIO. Skip straight to the window end.
+                // (total_steps for this first tick is already counted.)
+                self.count_quiet_tick_probes();
+                for _ in 1..end.0 - self.current_tick.0 {
+                    self.profile.inc_total_steps();
+                    self.count_quiet_tick_probes();
+                }
+                self.current_tick = end;
+                return;
+            }
+            self.effects.batch_break = false;
+            self.step_cpu(0);
+            if self.effects.batch_break {
+                self.tick_body(false);
+                return;
+            }
+            self.count_quiet_tick_probes();
+            self.bus.reset_banks();
+            self.current_tick.advance_one();
+        }
+    }
+
+    /// Optional profile counters that `step_one` bumps on every quiet tick
+    /// (no-ops unless the `profile` feature is on).
+    #[inline(always)]
+    fn count_quiet_tick_probes(&mut self) {
+        if self.periph.timer.has_armed_alarms() {
+            self.profile.inc_timer_settles();
+        }
+        self.profile.inc_irq_checks();
+    }
+
+    /// Maximum ticks per CPU-only batch. Correctness does not depend on it
+    /// (the window already stops before every deadline); it only bounds
+    /// how long the window's preconditions go unrechecked.
+    const BATCH_CAP: u64 = 256;
+
+    /// Exclusive end of the next CPU-only batch starting at `current_tick`,
+    /// or `None` when this tick must take the full `step_one` path.
+    ///
+    /// A tick `t` is CPU-only when every part of the `step_one` tail after
+    /// CPU0 would be a no-op at `t`. That holds while:
+    /// - core 1 is stopped (dual core stays on the per-tick path: bank
+    ///   contention and the CPU0→CPU1 order are evaluated per tick),
+    ///   core 0 is not debug-halted or stalled mid-exception-entry;
+    /// - DMA has no active channel, PWM has no enabled slice;
+    /// - no GPIO re-resolve is pending (`gpio_dirty`);
+    /// - no peripheral IRQ line is asserted (the settle functions would
+    ///   re-pend it) and core 0's NVIC has nothing pending (so
+    ///   `check_pending_irqs` does nothing: PRIMASK / priority changes can
+    ///   only matter with a pending IRQ);
+    /// - `t` is before the next PIO, timer alarm, UART RX arrival, ADC
+    ///   conversion and RTC second deadline.
+    ///
+    /// Inside the window those conditions can only change through core 0
+    /// MMIO / fault / exception return, which ends the batch on that tick.
+    fn cpu_only_window(&self, limit: Tick) -> Option<Tick> {
+        if self.core1.is_running()
+            || self.debug_halted[0]
+            || self.pending_exception_entry[0]
+            || self.effects.gpio_dirty
+            || self.core0.nvic.pending() != 0
+            || self.dma.has_active_channels()
+            || self.periph.pwm.has_any_enabled()
+        {
+            return None;
+        }
+        let now = self.current_tick.0;
+        let mut end = limit.0.min(now.saturating_add(Self::BATCH_CAP));
+        // Cheapest deadline first: a running PIO SM is due every few ticks,
+        // and refusing early keeps PIO-heavy firmware off the slow checks.
+        for due in [
+            self.periph.pio0.next_due().map(|t| t.0),
+            self.periph.pio1.next_due().map(|t| t.0),
+            self.periph.uart0.next_rx_due(now),
+            self.periph.uart1.next_rx_due(now),
+            self.periph.adc.next_due().map(|t| t.0),
+            self.periph.rtc.next_due().map(|t| t.0),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            end = end.min(due);
+        }
+        if end <= now.saturating_add(1) {
+            return None;
+        }
+        if let Some(due) = self.periph.timer.next_due(self.current_tick) {
+            // next_due measures from the current microsecond's start tick
+            // rounded *down*, so it can overshoot the real alarm tick by up
+            // to one microsecond minus one tick: back off by that much.
+            end = end.min(
+                due.0
+                    .saturating_sub(crate::timer::SYS_CLK_HZ / 1_000_000 - 1),
+            );
+        }
+        // Batching a single tick saves nothing; leave it to step_one.
+        if end <= now.saturating_add(1) || self.any_irq_line_asserted() {
+            return None;
+        }
+        Some(Tick(end))
+    }
+
+    /// Whether any peripheral IRQ line that the post-step settle forwards to
+    /// the NVICs is currently asserted. Must mirror the `settle_*_irqs`
+    /// functions (conservatively: it ignores the NVIC active state).
+    fn any_irq_line_asserted(&self) -> bool {
+        let p = &self.periph;
+        (p.timer.has_irq_enabled() && p.timer.debug_read(self.current_tick, 0x40) != 0)
+            || (self.dma.has_irq_enabled() && (self.dma.ints0() | self.dma.ints1()) != 0)
+            || (p.pio0.has_irq_enabled() && (p.pio0.read_reg(0x134) | p.pio0.read_reg(0x140)) != 0)
+            || (p.pio1.has_irq_enabled() && (p.pio1.read_reg(0x134) | p.pio1.read_reg(0x140)) != 0)
+            || p.spi0.has_pending_interrupt()
+            || p.spi1.has_pending_interrupt()
+            || p.i2c0.has_pending_interrupt()
+            || p.i2c1.has_pending_interrupt()
+            || (p.adc.has_irq_enabled() && p.adc.debug_read(0x20) != 0)
+            || (p.pwm.has_irq_enabled() && p.pwm.read(0xB0) != 0)
+            || (p.rtc.has_irq_enabled() && p.rtc.debug_read(0x2C) != 0)
     }
 
     /// Run until `limit` tick or halt, calling `observer` after each step.
@@ -539,11 +728,15 @@ impl Rp2040System {
                     e, core_id, cpu.pc, self.current_tick.0
                 ));
                 self.halted = true;
+                self.effects.batch_break = true;
             }
         }
 
         // Check for EXC_RETURN: BX wrote an EXC_RETURN pattern into PC
         let did_exception_return = if crate::cpu::exception::is_exc_return(cpu.pc) {
+            // Exception return changes the execution priority (and may
+            // fault): settle this tick through the full step_one tail.
+            self.effects.batch_break = true;
             let exc_return = cpu.pc;
             match crate::cpu::exception::exception_return(
                 cpu,
@@ -2314,6 +2507,7 @@ impl<'a> SystemBus<'a> {
     /// because their read path has side effects (e.g., read_dr pops the RX FIFO).
     /// Returns `true` if the address was handled natively.
     fn route_write_native(&mut self, address: u32, value: u32) -> bool {
+        self.effects.batch_break = true;
         match decode_mmio(address) {
             // UART DR: write the raw value (alias write_kind is ignored,
             // matching the pre-decode behaviour of stripping the alias).
@@ -2377,6 +2571,7 @@ impl<'a> SystemBus<'a> {
     /// CPU read policy over [`decode_mmio`]: full visibility, destructive
     /// reads (SIO FIFO pop, UART DR pop, timer latch).
     fn route_read32(&mut self, address: u32) -> Option<u32> {
+        self.effects.batch_break = true;
         match decode_mmio(address) {
             MmioRegion::Sio { offset } => Some(self.periph.sio.read(self.core_id, offset)),
             MmioRegion::Ppb => self.nvic.read_reg(address),
@@ -2453,6 +2648,7 @@ impl<'a> SystemBus<'a> {
     /// CPU write policy over [`decode_mmio`]: full visibility; SIO write
     /// effects (GPIO dirty, FIFO events) propagate to the step loop.
     fn route_write32(&mut self, address: u32, value: u32) -> bool {
+        self.effects.batch_break = true;
         match decode_mmio(address) {
             MmioRegion::Sio { offset } => {
                 match self.periph.sio.write(self.core_id, offset, value) {
