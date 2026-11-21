@@ -12,6 +12,10 @@
 //! parallel under `cargo test --workspace`, so ratio thresholds stay
 //! conservative and `PERF_REPS` takes the best of N runs.
 //!
+//! Scenario gates drive the per-tick reference path (`step_one`), like the
+//! baseline; `batch_gain_blink_simple` gates the `run_until` batch path
+//! separately against `step_one`.
+//!
 //! Run with: `cargo test --release -p essiun-rp2040 --test perf_regression`
 //!       or: `cargo test -p essiun-rp2040 --test perf_regression` (debug, relaxed floors)
 
@@ -81,21 +85,47 @@ fn create_nop_loop_system() -> Rp2040System {
 /// so a perf test crosses ~5-10s total (warmup + 3 reps + 3 baseline reps).
 const PERF_REPS: usize = 3;
 
+/// How a workload is driven: the per-tick reference path (`step_one`) or
+/// `run_until`, which batches CPU-only ticks (DESIGN.md §12 "バッチ実行").
+#[derive(Clone, Copy)]
+enum Drive {
+    PerTick,
+    RunUntil,
+}
+
+fn drive(sys: &mut Rp2040System, ticks: u64, how: Drive) {
+    match how {
+        Drive::PerTick => {
+            for _ in 0..ticks {
+                sys.step_one();
+            }
+        }
+        Drive::RunUntil => sys.run_until(Tick::ZERO + TickDelta(ticks)),
+    }
+}
+
+/// Per-tick (`step_one`) steps/sec. The scenario gates below measure this
+/// path so batching cannot hide a per-tick regression; the batch path has
+/// its own gate (`batch_gain_blink_simple`).
 fn measure_steps_per_sec(elf: &Option<Vec<u8>>, steps: u64) -> Option<f64> {
+    measure_steps_per_sec_with(elf, steps, Drive::PerTick)
+}
+
+fn measure_steps_per_sec_with(elf: &Option<Vec<u8>>, steps: u64, how: Drive) -> Option<f64> {
     let elf = elf.as_ref()?;
     // Warmup: run the same firmware to warm instruction/data caches.
     // One warmup is sufficient — subsequent measurements re-use the same
     // caches.
     let warmup_steps = steps.max(100_000) / 5;
     let mut warmup = create_system(elf);
-    warmup.run_until(Tick::ZERO + TickDelta(warmup_steps));
+    drive(&mut warmup, warmup_steps, how);
 
     // Best of PERF_REPS measurements.
     let mut best = 0.0_f64;
     for _ in 0..PERF_REPS {
         let mut sys = create_system(elf);
         let start = Instant::now();
-        sys.run_until(Tick::ZERO + TickDelta(steps));
+        drive(&mut sys, steps, how);
         let elapsed = start.elapsed();
         best = best.max(steps as f64 / elapsed.as_secs_f64());
     }
@@ -119,21 +149,16 @@ const BASELINE_STEPS: u64 = 1_000_000;
 /// would make `B .` ~2x faster than any per-tick workload and turn the
 /// ratio into a measure of batchability instead of machine speed.
 fn measure_baseline_sps() -> f64 {
-    fn run_per_tick(sys: &mut Rp2040System, ticks: u64) {
-        for _ in 0..ticks {
-            sys.step_one();
-        }
-    }
     // Warmup
     let mut warmup = create_nop_loop_system();
-    run_per_tick(&mut warmup, 200_000);
+    drive(&mut warmup, 200_000, Drive::PerTick);
 
     // Best of PERF_REPS measurements (matches `measure_steps_per_sec`).
     let mut best = 0.0_f64;
     for _ in 0..PERF_REPS {
         let mut sys = create_nop_loop_system();
         let start = Instant::now();
-        run_per_tick(&mut sys, BASELINE_STEPS);
+        drive(&mut sys, BASELINE_STEPS, Drive::PerTick);
         let elapsed = start.elapsed();
         best = best.max(BASELINE_STEPS as f64 / elapsed.as_secs_f64());
     }
@@ -213,6 +238,34 @@ fn throughput_blink_simple_2m() {
         0.45, // Relaxed from 0.50: CI shared runners have ~5% noise margin
         30_000_000.0,
         "Check: sustained throughput, possible cache effects.",
+    );
+}
+
+/// Batch path: `run_until` on blink_simple (`b .` after GPIO setup, so
+/// almost every tick is batchable) against `step_one` on the same
+/// firmware. Host instruction counts give ~2.2x (DESIGN.md §12); the gate
+/// leaves room for timing noise but trips if batching stops paying off
+/// (windows refused, or the batch loop growing per-tick work).
+#[test]
+fn batch_gain_blink_simple() {
+    let _serial = serialize_perf_test();
+    let steps = 2_000_000;
+    let Some(per_tick) = measure_steps_per_sec_with(&BLINK_SIMPLE_ELF, steps, Drive::PerTick)
+    else {
+        eprintln!("skipping: arm-none-eabi toolchain not available");
+        return;
+    };
+    let batched = measure_steps_per_sec_with(&BLINK_SIMPLE_ELF, steps, Drive::RunUntil).unwrap();
+    let gain = batched / per_tick;
+    let min_gain = 1.5;
+    eprintln!(
+        "  batch_gain_blink_simple: run_until {batched:.2e} / step_one {per_tick:.2e} \
+         = {gain:.2}x, threshold >= {min_gain:.2}x"
+    );
+    assert!(
+        gain >= min_gain,
+        "run_until is only {gain:.2}x step_one on blink_simple, expected >= {min_gain}x. \
+         Check: cpu_only_window refusals, run_cpu_only per-tick work."
     );
 }
 

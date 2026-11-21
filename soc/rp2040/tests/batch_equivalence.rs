@@ -3,10 +3,13 @@
 //! §12 "バッチ実行"); these cases cover CPU-only stretches and every path
 //! that must stop or refuse a batch: MMIO, SIO FIFO / core1 launch, DMA,
 //! PIO, timer alarms + IRQ entry / exception return, WFE sleep, paced UART
-//! RX, ADC / RTC deadlines, PWM, IRQ lines raised by an external poke, and
-//! dual core.
+//! RX, ADC / RTC deadlines, PWM, a clock-divided PIO SM, IRQ lines raised by
+//! an external poke (one per settle source), host GPIO / debug-halt pokes,
+//! sub-word MMIO writes, and dual core.
 
+use essiun_core::debug::DebugTarget;
 use essiun_core::time::Tick;
+use essiun_rp2040::bus::WriteKind;
 use essiun_rp2040::snapshot::SnapshotRecorder;
 use essiun_rp2040::system::Rp2040System;
 
@@ -426,4 +429,196 @@ fn fault_inside_batch() {
         sys
     };
     check(make, 64);
+}
+
+/// The batch path must actually run on CPU-only firmware: an equivalence
+/// suite alone would also pass if every window were refused.
+#[test]
+fn batch_path_is_taken() {
+    let mut sys = parked_loop();
+    sys.run_until(Tick(100_000));
+    assert!(
+        sys.batched_ticks() >= 99_000,
+        "parked loop batched only {} of 100000 ticks",
+        sys.batched_ticks()
+    );
+    if let Some(elf) =
+        essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "blink_simple")
+    {
+        let mut sys = elf_system(&elf);
+        sys.run_until(Tick(100_000));
+        assert!(
+            sys.batched_ticks() >= 90_000,
+            "blink_simple batched only {} of 100000 ticks",
+            sys.batched_ticks()
+        );
+    }
+    // step_one never counts.
+    let mut sys = parked_loop();
+    for _ in 0..1000 {
+        sys.step_one();
+    }
+    assert_eq!(sys.batched_ticks(), 0);
+}
+
+/// A PIO SM with CLKDIV > 1 is due only every `period` ticks, so windows
+/// open between its steps and must end exactly at each due tick.
+#[test]
+fn clock_divided_pio_sm() {
+    let make = || {
+        let mut sys = settled(parked_loop());
+        let now = sys.current_tick;
+        let pio = &mut sys.periph.pio0;
+        let w = |pio: &mut essiun_rp2040::pio::block::PioBlock, off: u32, v: u32| {
+            pio.write_reg(off, v, WriteKind::Normal, now)
+        };
+        w(pio, 0x048, 0xE001); // set pins, 1
+        w(pio, 0x04C, 0xE000); // set pins, 0
+        w(pio, 0x0C8, 37 << 16); // SM0_CLKDIV: INT = 37
+        w(pio, 0x0CC, 1 << 12); // SM0_EXECCTRL: WRAP_TOP = 1, WRAP_BOTTOM = 0
+        w(pio, 0x0DC, 1 << 26); // SM0_PINCTRL: SET_COUNT = 1, SET_BASE = 0
+        w(pio, 0x000, 0x1); // CTRL: SM0_EN
+        sys
+    };
+    let mut probe = make();
+    probe.run_until(Tick(2_000));
+    assert!(probe.batched_ticks() > 0, "windows open between PIO steps");
+    assert!(
+        probe.periph.pio0.sm_snapshot(0).pc <= 1
+            && probe.periph.pio0.next_due().unwrap().0 >= 2_000,
+        "SM keeps running"
+    );
+    check(make, 400);
+}
+
+/// Sub-word MMIO writes (the native path: UART DR, SSPDR, IC_DATA_CMD,
+/// PIO TXF) must end a batch like 32-bit ones. Loopback SPI0 with RXIM:
+/// the 4th `strb` to SSPDR raises the RX interrupt on that very tick.
+#[test]
+fn subword_mmio_write_ends_batch() {
+    let make = || {
+        let mut sys = Rp2040System::new();
+        // 4 x (strb r1,[r0]; 6 x nop); b .
+        let mut code = Vec::new();
+        for _ in 0..4 {
+            code.push(0x7001);
+            code.extend([0xBF00u16; 6]);
+        }
+        code.push(0xE7FE);
+        load(&code, 0x2000_0000, &mut sys);
+        sys.core0.cpu.pc = 0x2000_0000;
+        sys.core0.cpu.sp_main = 0x2004_0000;
+        sys.core0.cpu.r[0] = 0x4003_C008; // SPI0 SSPDR
+        sys.core0.cpu.r[1] = 0x55;
+        sys.periph.spi0.write(0x00, 7); // CR0: 8-bit
+        sys.periph.spi0.write(0x14, 0x4); // IMSC: RXIM
+        sys.periph.spi0.write(0x04, 0x3); // CR1: LBM | SSE
+        settled(sys)
+    };
+    let mut probe = make();
+    probe.run_until(Tick(100));
+    assert!(probe.periph.spi0.has_pending_interrupt(), "RXIM raised");
+    check(make, 64);
+}
+
+/// A host debug halt of core 0 between `run_until` calls: the batch must
+/// not step a debug-halted core.
+#[test]
+fn debug_halted_core0() {
+    let make = || {
+        let mut sys = Rp2040System::new();
+        load(&[0x3001, 0xE7FD], 0x2000_0000, &mut sys); // adds r0,#1; b .-2
+        sys.core0.cpu.pc = 0x2000_0000;
+        sys.core0.cpu.sp_main = 0x2004_0000;
+        let mut sys = settled(sys);
+        sys.halt(0);
+        sys
+    };
+    check(make, 100);
+}
+
+/// GPIO state poked from the host between `run_until` calls marks a
+/// re-resolve, which the next tick must settle as `step_one` does.
+#[test]
+fn host_gpio_poke() {
+    let make = || {
+        let mut sys = settled(parked_loop());
+        sys.write_io_bank0(0x4001_4004, 5); // GPIO0_CTRL: FUNCSEL = SIO
+        sys.write_sio(0x020, 1); // GPIO_OE
+        sys.write_sio(0x010, 1); // GPIO_OUT
+        sys
+    };
+    let mut probe = make();
+    probe.run_until(Tick(10));
+    assert_eq!(probe.pin_levels() & 1, 1, "GPIO0 driven high");
+    check(make, 100);
+}
+
+/// One host-forced IRQ line per settle source the window checks (timer is
+/// covered by `externally_raised_irq_state`): with nothing pending yet,
+/// the settle pends the line every tick, so no window may open.
+#[test]
+fn forced_irq_line_per_settle_source() {
+    type Force = fn(&mut Rp2040System);
+    let cases: [(&str, Force); 9] = [
+        ("dma", |s| {
+            s.dma.write_reg(0x404, 1, WriteKind::Normal); // INTE0
+            s.dma.write_reg(0x408, 1, WriteKind::Normal); // INTF0
+        }),
+        ("pio0", |s| {
+            let now = s.current_tick;
+            s.periph
+                .pio0
+                .write_reg(0x12C, 0x100, WriteKind::Normal, now);
+            s.periph
+                .pio0
+                .write_reg(0x130, 0x100, WriteKind::Normal, now);
+        }),
+        ("pio1", |s| {
+            let now = s.current_tick;
+            s.periph
+                .pio1
+                .write_reg(0x12C, 0x100, WriteKind::Normal, now);
+            s.periph
+                .pio1
+                .write_reg(0x130, 0x100, WriteKind::Normal, now);
+        }),
+        ("spi0", |s| {
+            s.periph.spi0.write(0x14, 0x8); // IMSC: TXIM (TX FIFO empty)
+        }),
+        ("spi1", |s| {
+            s.periph.spi1.write(0x14, 0x8);
+        }),
+        ("i2c0", |s| {
+            s.periph.i2c0.write(0x30, 0x10); // IC_INTR_MASK: TX_EMPTY
+            s.periph.i2c0.write(0x6C, 0x1); // IC_ENABLE
+        }),
+        ("adc", |s| {
+            let now = s.current_tick;
+            s.periph.adc.write(now, 0x18, 1); // INTE
+            s.periph.adc.write(now, 0x1C, 1); // INTF
+        }),
+        ("pwm", |s| {
+            s.periph.pwm.write(0xA8, 1); // INTE
+            s.periph.pwm.write(0xAC, 1); // INTF
+        }),
+        ("rtc", |s| {
+            let now = s.current_tick;
+            s.periph.rtc.write(now, 0x24, 1); // INTE
+            s.periph.rtc.write(now, 0x28, 1); // INTF
+        }),
+    ];
+    for (name, force) in cases {
+        eprintln!("{name}");
+        let make = || {
+            let mut sys = settled(parked_loop());
+            force(&mut sys);
+            sys
+        };
+        let mut probe = make();
+        probe.run_until(Tick(300));
+        assert_ne!(probe.core0.nvic.pending(), 0, "{name}: line pended");
+        assert_eq!(probe.batched_ticks(), 0, "{name}: no window opens");
+        check(make, 100);
+    }
 }

@@ -85,7 +85,10 @@ struct StepEffects {
     /// memory does not claim: SIO, PPB, APB/AHB peripherals), faulted, or
     /// performed an exception return. Ends a CPU-only batch in
     /// `run_until` so that tick settles through the full `step_one` tail.
-    /// Only the batch loop clears it; `step_one` ignores it.
+    /// Only meaningful inside `run_cpu_only`, which clears it before each
+    /// batched instruction and reads it right after; every MMIO access
+    /// sets it (also on `step_one` ticks and from core 1), and nothing else
+    /// reads or resets it.
     ///
     /// MMIO writes and faults are load-bearing. MMIO reads and exception
     /// returns cannot currently invalidate a window (enabled PIO SMs are
@@ -157,6 +160,9 @@ pub struct Rp2040System {
     /// Used by `DebugTarget::reset()` to restore the reset vector without
     /// requiring the caller to re-load the ELF.
     boot_params: Option<BootParams>,
+    /// Ticks executed through the CPU-only batch path of `run_until`
+    /// (diagnostic; lets tests check the batch path actually runs).
+    batched_ticks: u64,
 }
 
 impl Default for Rp2040System {
@@ -214,6 +220,7 @@ impl Rp2040System {
             ],
             fpb: crate::core_debug::Rp2040FpbUnit::new(),
             boot_params: None,
+            batched_ticks: 0,
         }
     }
 
@@ -472,6 +479,20 @@ impl Rp2040System {
     /// batch. Every other instruction only touches CPU state and plain
     /// memory (ROM/XIP/SRAM), which no peripheral observes per tick.
     fn run_cpu_only(&mut self, end: Tick) {
+        let start = self.current_tick.0;
+        self.run_cpu_only_ticks(end);
+        self.batched_ticks += self.current_tick.0 - start;
+    }
+
+    /// Ticks run through the CPU-only batch path of `run_until` so far
+    /// (including the tick whose instruction ended a batch). Diagnostic
+    /// only: `step_one` never counts.
+    pub fn batched_ticks(&self) -> u64 {
+        self.batched_ticks
+    }
+
+    #[inline(always)]
+    fn run_cpu_only_ticks(&mut self, end: Tick) {
         // step_one resets bank ownership at the start of every tick and again
         // in its settle phase; on quiet ticks only core 0 writes, and a
         // master never contends with itself, so resetting at the window
