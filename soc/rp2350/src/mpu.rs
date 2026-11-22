@@ -666,6 +666,24 @@ impl<'m, Ctx, B: BusAccessor<Ctx>> BusAccessor<Ctx> for MpuCheckedBus<'m, B> {
         self.inner.fetch16(ctx, address)
     }
 
+    #[inline(always)]
+    fn fetch16_fast(&self, ctx: &Ctx, address: u32) -> Option<u16> {
+        // The inner shortcut has no side effects, so checking permission
+        // after its read does not expose a denied access to the bus.
+        let value = self.inner.fetch16_fast(ctx, address)?;
+        if self.enabled
+            && !self.mpu.permits(
+                address,
+                Access::Execute,
+                self.privileged,
+                self.negative_priority,
+            )
+        {
+            return None;
+        }
+        Some(value)
+    }
+
     #[inline]
     fn has_access_policy(&self) -> bool {
         true

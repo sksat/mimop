@@ -998,12 +998,18 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
     // decorator) rejects a non-executable address (MemManage IACCVIOL)
     // before any bus access.
     let slot = decoder.peek(state.pc);
-    let hw1 = fetch(bus, ctx, state.pc)?;
+    let hw1 = match bus.fetch16_fast(ctx, state.pc) {
+        Some(value) => value,
+        None => fetch(bus, ctx, state.pc)?,
+    };
 
     // Fetch second halfword if 32-bit prefix (checked on its own).
     let hw2 = if decode::is_32bit_prefix(hw1) {
         let addr = state.pc.wrapping_add(2);
-        Some(fetch(bus, ctx, addr)?)
+        Some(match bus.fetch16_fast(ctx, addr) {
+            Some(value) => value,
+            None => fetch(bus, ctx, addr)?,
+        })
     } else {
         None
     };

@@ -97,6 +97,16 @@ pub trait BusAccessor<Ctx> {
         self.read16(ctx, address)
     }
 
+    /// Return a side-effect-free instruction halfword only when the bus can
+    /// prove that the ordinary fetch succeeds and the architecture's default
+    /// execute-never map permits the address. Policy decorators may impose
+    /// further restrictions. `None` uses the full fetch path, including its
+    /// exact fault and address.
+    #[inline]
+    fn fetch16_fast(&self, _ctx: &Ctx, _address: u32) -> Option<u16> {
+        None
+    }
+
     /// True for a CPU-side access-policy decorator that checks
     /// [`Self::fetch16`] itself (execute permission). Executors apply
     /// their architecture's default execute-never map only when this is

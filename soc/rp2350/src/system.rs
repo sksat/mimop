@@ -588,10 +588,10 @@ impl Rp2350System {
         // mid-step `step_core` halt still ticks this counter once — the
         // bump happens before either core executes.
         self.profile.inc_total_steps();
-        if !self.step_core(0) {
+        if !self.step_core::<0>() {
             return false;
         }
-        if self.core1_running && !self.step_core(1) {
+        if self.core1_running && !self.step_core::<1>() {
             return false;
         }
 
@@ -755,7 +755,8 @@ impl Rp2350System {
     /// Execute one instruction on `core_id`, including the WFE / WFI sleep
     /// handling (event-register consume dance) and EXC_RETURN unstacking.
     /// Returns `false` if a CPU error halted the system.
-    fn step_core(&mut self, core_id: u32) -> bool {
+    fn step_core<const CORE: u32>(&mut self) -> bool {
+        let core_id = CORE;
         self.batch_break = false;
         // WFE / WFI sleep: skip execution until a wakeup event. The cycle
         // is still consumed by the system tick — sleeping cores are dormant
@@ -1004,7 +1005,9 @@ impl Rp2350System {
             }
         }
 
-        self.handle_fifo_side_effects(core_id, fifo_event, fifo_drained);
+        if fifo_event.is_some() || fifo_drained {
+            self.handle_fifo_side_effects(core_id, fifo_event, fifo_drained);
+        }
 
         true
     }
@@ -1767,7 +1770,7 @@ impl Rp2350System {
                 "core 1 run state changed inside a CPU-only batch"
             );
             self.profile.inc_total_steps();
-            if !self.step_core(0) {
+            if !self.step_core::<0>() {
                 return false;
             }
             let mut brk = self.batch_break;
@@ -1776,7 +1779,7 @@ impl Rp2350System {
             // write is MMIO, so `brk` is already set), and step_one then
             // executes core 1 before settling the tick.
             if self.core1_running {
-                if !self.step_core(1) {
+                if !self.step_core::<1>() {
                     return false;
                 }
                 brk |= self.batch_break;
@@ -3074,6 +3077,11 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
             return Ok(v);
         }
         self.read16(ctx, address)
+    }
+
+    #[inline(always)]
+    fn fetch16_fast(&self, _ctx: &(), address: u32) -> Option<u16> {
+        self.bus.read16_memory(address)
     }
 
     fn read32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
@@ -8205,6 +8213,77 @@ mod tests {
             let read = sb.read16(&(), addr);
             let fetched = sb.fetch16(&(), addr);
             assert_eq!(fetched, read, "fetch16 vs read16 at {addr:#010x}");
+        }
+    }
+
+    /// The executor's optional halfword path must agree with the checked
+    /// fetch at each halfword, including an MPU boundary and SRAM's end.
+    #[test]
+    fn fast_fetch_matches_checked_fetch_at_boundaries() {
+        let mut sys = Rp2350System::new();
+        sys.bus
+            .sram_mut()
+            .load(0x2000_001E, &[0x00, 0xF0, 0x00, 0x80]);
+        sys.bus.sram_mut().load(0x2008_1FFE, &[0x00, 0xF0]);
+        let cases = [
+            (false, 0x2000_001E, true),
+            (false, 0x2000_0020, true),
+            (false, 0x2008_1FFE, true),
+            (false, 0x2008_2000, false),
+            (false, 0x4000_0000, false),
+            (true, 0x2000_001E, true),
+            (true, 0x2000_0020, false),
+            (true, 0x2008_1FFE, true),
+            (true, 0x2008_2000, false),
+            (true, 0x4000_0000, false),
+        ];
+        for (mpu_on, address, fast_expected) in cases {
+            let mut mpu = Mpu::new();
+            if mpu_on {
+                // Region 0 permits the first halfword; region 1 is XN.
+                // The 32-bit prefix at +0x1e crosses their 32-byte boundary.
+                mpu.write(crate::mpu::reg::MAIR0, 0x44);
+                mpu.write(crate::mpu::reg::RNR, 0);
+                mpu.write(crate::mpu::reg::RBAR, 0x2000_0002);
+                mpu.write(crate::mpu::reg::RLAR, 0x2000_0001);
+                mpu.write(crate::mpu::reg::RNR, 1);
+                mpu.write(crate::mpu::reg::RBAR, 0x2000_0023);
+                mpu.write(crate::mpu::reg::RLAR, 0x2000_0021);
+                mpu.write(
+                    crate::mpu::reg::CTRL,
+                    crate::mpu::ctrl::ENABLE | crate::mpu::ctrl::PRIVDEFENA,
+                );
+            }
+            let mut effects = BusEffects::default();
+            let inner = SystemBus {
+                bus: &mut sys.bus,
+                periph: &mut sys.periph,
+                dma: &mut sys.dma,
+                nvic: &mut sys.nvic0,
+                scs: &mut sys.scs0,
+                irq_mask: crate::nvic::IrqMask::default(),
+                monitor: &mut sys.global_monitor,
+                tick: sys.current_tick,
+                core_id: 0,
+                effects: &mut effects,
+            };
+            let mut bus = MpuCheckedBus::new(inner, &mut mpu, true, false);
+            let fast = bus.fetch16_fast(&(), address);
+            let checked = bus.fetch16(&(), address);
+            assert_eq!(fast.is_some(), fast_expected, "MPU {mpu_on}, {address:#x}");
+            if let Some(value) = fast {
+                assert_eq!(checked, Ok(value), "MPU {mpu_on}, {address:#x}");
+            }
+            if (mpu_on && address == 0x2000_0020) || address == 0x4000_0000 {
+                assert_eq!(
+                    checked,
+                    Err(BusError::AccessViolation { address }),
+                    "MPU {mpu_on}, {address:#x}"
+                );
+            }
+            if address == 0x2008_2000 {
+                assert_eq!(checked, Err(BusError::Unmapped { address }));
+            }
         }
     }
 }
