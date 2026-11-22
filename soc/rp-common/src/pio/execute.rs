@@ -355,12 +355,19 @@ pub struct GpioPending {
 }
 
 impl GpioPending {
+    #[inline]
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            pin_values: 0,
+            pin_mask: 0,
+            pindir_values: 0,
+            pindir_mask: 0,
+        }
     }
 
     /// Set a range of pins starting at `base` with `count` bits from `value`.
     /// Pins wrap at 32 (GPIO0-31 address space; only 0-29 exist on RP2040).
+    #[inline]
     pub fn set_pins(&mut self, base: u8, count: u8, value: u32) {
         let mask = pin_mask(base, count);
         let shifted = scatter_bits(value, base, count);
@@ -381,6 +388,7 @@ impl GpioPending {
 ///
 /// RP2040 PIO uses 32-bit pin space (0-31). Only GPIO 0-29 physically exist,
 /// but the PIO hardware wraps at 32 regardless.
+#[inline]
 fn pin_mask(base: u8, count: u8) -> u32 {
     if count == 0 {
         return 0;
@@ -395,6 +403,7 @@ fn pin_mask(base: u8, count: u8) -> u32 {
 
 /// Scatter the low `count` bits of `value` into positions starting at `base`,
 /// wrapping at bit 31. Handles the case where base + count > 32.
+#[inline]
 fn scatter_bits(value: u32, base: u8, count: u8) -> u32 {
     if count == 0 {
         return 0;
@@ -461,6 +470,7 @@ pub enum ExecResult {
 /// (including wrap handling). On `ExecResult::Stall`, PC is unchanged and the caller
 /// should retry the same instruction on the next eligible tick.
 /// The caller should apply `delay` cycles from the instruction after successful execution.
+#[inline]
 pub fn execute_instruction(
     sm: &mut SmState,
     config: &SmConfig,
@@ -610,6 +620,7 @@ pub fn exec_forced(
 // Individual instruction implementations
 // ---------------------------------------------------------------------------
 
+#[inline]
 fn exec_jmp(
     sm: &mut SmState,
     config: &SmConfig,
@@ -1020,6 +1031,7 @@ fn exec_irq(
     ExecResult::Ok
 }
 
+#[inline]
 fn exec_set(
     sm: &mut SmState,
     gpio_pending: &mut GpioPending,
@@ -1044,6 +1056,7 @@ fn exec_set(
 }
 
 /// Advance PC with wrap support.
+#[inline]
 pub fn advance_pc(sm: &mut SmState, config: &SmConfig) {
     if sm.pc == config.wrap_top {
         sm.pc = config.wrap_bottom;

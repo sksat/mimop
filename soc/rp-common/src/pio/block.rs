@@ -104,9 +104,10 @@ pub struct PioBlock {
     /// Per-SM clock divider.
     pub clkdiv: [ClkDiv; 4],
 
-    /// Per-SM next-due tick (None if disabled).
-    sm_next_due: [Option<Tick>; 4],
-    next_due_cached: Option<Tick>,
+    /// Per-SM next-due tick. Disabled entries use u64::MAX; the enable
+    /// bits distinguish them from an enabled SM genuinely due at that tick.
+    sm_next_due: [u64; 4],
+    next_due_cached: u64,
     decoded_cache: [Option<DecodedCacheEntry>; 32],
     /// Number of enabled state machines (0-4).
     active_sm_count: u8,
@@ -180,8 +181,8 @@ impl PioBlock {
             sm_config: Default::default(),
             fifo: Default::default(),
             clkdiv: Default::default(),
-            sm_next_due: [None; 4],
-            next_due_cached: None,
+            sm_next_due: [u64::MAX; 4],
+            next_due_cached: u64::MAX,
             decoded_cache: [None; 32],
             active_sm_count: 0,
             irq_flags: 0,
@@ -260,9 +261,9 @@ impl PioBlock {
         for i in 0..4 {
             if clkdiv_restart_bits & (1 << i) != 0 {
                 self.clkdiv[i].accum = 0;
-                if self.sm_next_due[i].is_some() {
+                if old_enable & (1 << i) != 0 {
                     let period = self.clkdiv[i].period_ticks();
-                    self.sm_next_due[i] = Some(current_tick + essiun_core::time::TickDelta(period));
+                    self.sm_next_due[i] = (current_tick + essiun_core::time::TickDelta(period)).0;
                 }
             }
         }
@@ -278,12 +279,12 @@ impl PioBlock {
                 // SM just enabled: schedule first execution
                 self.sm[i].enabled = true;
                 let period = self.clkdiv[i].period_ticks();
-                self.sm_next_due[i] = Some(current_tick + essiun_core::time::TickDelta(period));
+                self.sm_next_due[i] = (current_tick + essiun_core::time::TickDelta(period)).0;
                 self.active_sm_count += 1;
             } else if !is_enabled && was_enabled {
                 // SM just disabled: stop scheduling but preserve state
                 self.sm[i].enabled = false;
-                self.sm_next_due[i] = None;
+                self.sm_next_due[i] = u64::MAX;
                 self.active_sm_count -= 1;
             }
         }
@@ -343,18 +344,14 @@ impl PioBlock {
 
     /// Next due tick for this PIO block (earliest across all enabled SMs).
     pub fn next_due(&self) -> Option<Tick> {
-        self.next_due_cached
+        (self.active_sm_count != 0).then_some(Tick(self.next_due_cached))
     }
 
     fn refresh_next_due(&mut self) {
-        let mut earliest: Option<Tick> = None;
-        for due in self.sm_next_due.into_iter().flatten() {
-            earliest = Some(match earliest {
-                Some(e) if e <= due => e,
-                _ => due,
-            });
-        }
-        self.next_due_cached = earliest;
+        self.next_due_cached = self.sm_next_due[0]
+            .min(self.sm_next_due[1])
+            .min(self.sm_next_due[2])
+            .min(self.sm_next_due[3]);
     }
 
     #[inline]
@@ -391,12 +388,15 @@ impl PioBlock {
     pub fn step(&mut self, tick: Tick, gpio_in: u32) {
         self.last_gpio_in = gpio_in;
         let mut pending = GpioPending::new();
-
-        for i in 0..4 {
-            if self.sm_next_due[i] != Some(tick) {
-                continue;
-            }
-
+        let due = tick.0;
+        let mut due_mask = ((self.sm_next_due[0] == due) as u32)
+            | (((self.sm_next_due[1] == due) as u32) << 1)
+            | (((self.sm_next_due[2] == due) as u32) << 2)
+            | (((self.sm_next_due[3] == due) as u32) << 3);
+        due_mask &= self.ctrl & 0xf;
+        while due_mask != 0 {
+            let i = due_mask.trailing_zeros() as usize;
+            due_mask &= due_mask - 1;
             self.step_sm(i, &mut pending, gpio_in);
         }
 
@@ -592,15 +592,13 @@ impl PioBlock {
     /// not system clock rate. This matches RP2040 hardware where the SM clock
     /// gates all SM operations including delay and condition sampling.
     fn schedule_next(&mut self, sm_idx: usize) {
-        let Some(current_due) = self.sm_next_due[sm_idx] else {
-            unreachable!("enabled SM must have a due tick");
-        };
+        let current_due = self.sm_next_due[sm_idx];
         let period = self.clkdiv[sm_idx].period_ticks();
-        let next = current_due + essiun_core::time::TickDelta(period);
-        self.sm_next_due[sm_idx] = Some(next);
+        let next = (Tick(current_due) + essiun_core::time::TickDelta(period)).0;
+        self.sm_next_due[sm_idx] = next;
         if self.active_sm_count == 1 {
-            self.next_due_cached = Some(next);
-        } else if self.next_due_cached == Some(current_due) {
+            self.next_due_cached = next;
+        } else if self.next_due_cached == current_due {
             self.refresh_next_due();
         }
     }
@@ -608,7 +606,7 @@ impl PioBlock {
     /// Reschedule a SM with a new period from current_tick.
     /// Called when CLKDIV is changed while the SM is running.
     pub(crate) fn reschedule_sm(&mut self, sm_idx: usize, current_tick: Tick, period: u64) {
-        self.sm_next_due[sm_idx] = Some(current_tick + essiun_core::time::TickDelta(period));
+        self.sm_next_due[sm_idx] = (current_tick + essiun_core::time::TickDelta(period)).0;
         self.refresh_next_due();
     }
 
@@ -852,10 +850,11 @@ mod tests {
     #[test]
     fn next_due_tracks_all_schedule_changes() {
         fn check(block: &PioBlock) {
-            assert_eq!(
-                block.next_due(),
-                block.sm_next_due.iter().flatten().min().copied()
-            );
+            let expected = (0..4)
+                .filter(|&i| block.sm_enabled(i))
+                .map(|i| Tick(block.sm_next_due[i]))
+                .min();
+            assert_eq!(block.next_due(), expected);
         }
         let mut block = PioBlock::new();
         for (i, div) in [2, 5, 3, 7].into_iter().enumerate() {
@@ -882,6 +881,57 @@ mod tests {
         assert_eq!(block.next_due(), Some(Tick(4)));
         block.set_ctrl(0, Tick(4));
         check(&block);
+    }
+
+    #[test]
+    fn due_scheduler_handles_disabled_skipped_shared_and_large_ticks() {
+        let start = Tick((1u64 << 32) + 17);
+        let mut block = PioBlock::new();
+        block.instr_mem[0] = encode_set_pins(1, 0);
+        block.instr_mem[1] = encode_set_pins(0, 0);
+        block.sm_config[0].set_base = 0;
+        block.sm_config[0].set_count = 1;
+        block.sm_config[1].set_base = 0;
+        block.sm_config[1].set_count = 1;
+        block.sm_config[2].set_base = 2;
+        block.sm_config[2].set_count = 1;
+        block.sm[1].pc = 1;
+        block.sm[2].pc = 0;
+        block.clkdiv[2].int = 3;
+
+        assert_eq!(block.next_due(), None);
+        block.step(start, 0x1234);
+        assert_eq!(block.last_gpio_in(), 0x1234);
+        assert_eq!(block.gpio_out(), 0);
+
+        block.set_ctrl(0b0111, start);
+        assert_eq!(block.next_due(), Some(Tick(start.0 + 1)));
+        block.step(start, 0);
+        assert_eq!(block.sm[0].pc, 0);
+        assert_eq!(block.sm[1].pc, 1);
+        assert_eq!(block.sm[2].pc, 0);
+
+        // SM1's clear wins over SM0's set on the same pin.
+        block.step(Tick(start.0 + 1), 0);
+        assert_eq!(block.gpio_out() & 1, 0);
+        assert_eq!(block.sm[0].pc, 1);
+        assert_eq!(block.sm[1].pc, 2);
+        assert_eq!(block.sm[2].pc, 0);
+        assert_eq!(block.next_due(), Some(Tick(start.0 + 2)));
+
+        // A call at SM2's due tick runs it even though the cached minimum is earlier.
+        block.step(Tick(start.0 + 3), 0);
+        assert_eq!(block.gpio_out() & 0b101, 0b100);
+        assert_eq!(block.sm[0].pc, 1);
+        assert_eq!(block.sm[1].pc, 2);
+        assert_eq!(block.sm[2].pc, 1);
+
+        block.set_ctrl(0, Tick(start.0 + 3));
+        assert_eq!(block.next_due(), None);
+        block.step(Tick(start.0 + 4), 0);
+        assert_eq!(block.sm[0].pc, 1);
+        assert_eq!(block.sm[1].pc, 2);
+        assert_eq!(block.sm[2].pc, 1);
     }
 
     /// Step the block and return new gpio_out.
