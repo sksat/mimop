@@ -46,6 +46,7 @@ struct ScbBus {
     cpacr: u32,
     fpdscr: u32,
     read_fault: Option<u32>,
+    write_fault: Option<u32>,
     /// Accesses that reached the MMIO window (`MMIO..MMIO + 0x100`).
     mmio_log: Vec<(BusAccessKind, u32)>,
 }
@@ -97,6 +98,9 @@ impl BusAccessor<()> for ScbBus {
         self.mem.write16(ctx, address, value)
     }
     fn write32(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
+        if self.write_fault == Some(address) {
+            return Err(BusError::Unmapped { address });
+        }
         if in_mmio(address) {
             self.mmio_log.push((BusAccessKind::Write, address));
             return Ok(());
@@ -137,6 +141,7 @@ fn setup(halfwords: &[u16]) -> (CpuState, ScbBus) {
         cpacr: 0x00F0_0000,
         fpdscr: 0,
         read_fault: None,
+        write_fault: None,
         mmio_log: Vec::new(),
     };
     (state, bus)
@@ -233,6 +238,28 @@ fn strd_whose_second_word_is_unmapped_writes_nothing() {
     s.r[1] = 0x1234;
     expect_fault_no_side_effects(&mut s, &mut bus, unmapped(END));
     assert_eq!(bus.mem.peek_u32(END - 4), 0);
+}
+
+#[test]
+fn faulting_strex_restores_the_local_monitor() {
+    // ldrex r0, [r1]; strex r2, r0, [r1]. The failed exclusive write
+    // happens after STREX clears the local monitor.
+    let (mut s, mut bus) = setup(&[0xE851, 0x0F00, 0xE841, 0x0200]);
+    s.r[1] = DATA;
+    bus.mem.load(DATA, &41u32.to_le_bytes());
+    execute_one(&mut s, &mut bus, &()).unwrap();
+    let reserved = s.local_monitor;
+    assert!(reserved.is_some());
+
+    bus.write_fault = Some(DATA);
+    expect_fault_no_side_effects(&mut s, &mut bus, unmapped(DATA));
+    assert_eq!(s.local_monitor, reserved);
+
+    bus.write_fault = None;
+    s.r[0] = 42;
+    execute_one(&mut s, &mut bus, &()).unwrap();
+    assert_eq!(s.r[2], 0, "the original reservation still permits STREX");
+    assert_eq!(bus.mem.peek_u32(DATA), 42);
 }
 
 #[test]

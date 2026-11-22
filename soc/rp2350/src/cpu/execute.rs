@@ -994,9 +994,9 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
         return Err(CpuError::InvalidState { target: state.pc });
     }
 
-    // Fetch first halfword. An access-policy bus (the RP2350 MPU
-    // decorator) rejects a non-executable address (MemManage IACCVIOL)
-    // before any bus access.
+    // Fetch first halfword. The fast path reads only side-effect-free memory
+    // before checking execute permission. If it cannot serve the address,
+    // the checked fetch rejects denied execution before accessing the bus.
     let slot = decoder.peek(state.pc);
     let hw1 = match bus.fetch16_fast(ctx, state.pc) {
         Some(value) => value,
@@ -1052,6 +1052,9 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
         // before storing, so a faulting instruction performs no bus access
         // at all. The DCP state (`CpuState::dcp`) is not rolled back — its
         // only failure is the `Unimplemented` emulator stop.
+        // FP state (S0-S31 and FPSCR) is snapshotted only for `is_vfp_insn`,
+        // so every instruction that writes it must have that classification;
+        // the error-path debug assertion catches violations in debug builds.
         let saved_reg = IntRegisters::save(&state.reg);
         let saved_fp = is_vfp.then(|| (state.s, state.fpscr));
         let saved_monitor = state.local_monitor;
@@ -1075,22 +1078,20 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
                 // SP writes by ordinary instructions (ADD / SUB / MOV SP, LDR
                 // / LDM writeback, POP, ...) are limit-checked after the fact
                 // and rolled back; MSR MSP / PSP is exempt (ARMv8-M).
-                if !matches!(insn, DecodedInsn::Msr { .. }) {
-                    if state.sp_main != saved_reg.sp_main {
-                        if let Err(e) = check_sp_limit(state, bus, ctx, true, state.sp_main) {
-                            Err(e)
-                        } else if state.sp_process != saved_reg.sp_process {
-                            check_sp_limit(state, bus, ctx, false, state.sp_process)
-                                .map(|()| advanced)
-                        } else {
-                            Ok(advanced)
-                        }
-                    } else if state.sp_process != saved_reg.sp_process {
-                        check_sp_limit(state, bus, ctx, false, state.sp_process).map(|()| advanced)
-                    } else {
-                        Ok(advanced)
+                'sp_limits: {
+                    if matches!(insn, DecodedInsn::Msr { .. }) {
+                        break 'sp_limits Ok(advanced);
                     }
-                } else {
+                    if state.sp_main != saved_reg.sp_main
+                        && let Err(e) = check_sp_limit(state, bus, ctx, true, state.sp_main)
+                    {
+                        break 'sp_limits Err(e);
+                    }
+                    if state.sp_process != saved_reg.sp_process
+                        && let Err(e) = check_sp_limit(state, bus, ctx, false, state.sp_process)
+                    {
+                        break 'sp_limits Err(e);
+                    }
                     Ok(advanced)
                 }
             }

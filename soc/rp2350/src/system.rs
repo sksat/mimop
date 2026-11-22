@@ -8286,4 +8286,44 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn fast_fetch_matches_checked_fetch_for_privilege_and_priority() {
+        let mut sys = Rp2350System::new();
+        sys.bus.sram_mut().load(0x2000_0040, &[0x34, 0x12]);
+        sys.bus.sram_mut().load(0x2000_0080, &[0x78, 0x56]);
+        // AP=0b10 is privileged-only read-only, with execution permitted.
+        // The second address has no matching region.
+        for (address, negative_priority, expected) in [
+            (0x2000_0040, false, None),
+            (0x2000_0040, true, Some(0x1234)),
+            (0x2000_0080, false, None),
+        ] {
+            let mut mpu = Mpu::new();
+            mpu.write(crate::mpu::reg::MAIR0, 0x44);
+            mpu.write(crate::mpu::reg::RNR, 0);
+            mpu.write(crate::mpu::reg::RBAR, 0x2000_0044);
+            mpu.write(crate::mpu::reg::RLAR, 0x2000_0041);
+            mpu.write(crate::mpu::reg::CTRL, crate::mpu::ctrl::ENABLE);
+            let mut effects = BusEffects::default();
+            let inner = SystemBus {
+                bus: &mut sys.bus,
+                periph: &mut sys.periph,
+                dma: &mut sys.dma,
+                nvic: &mut sys.nvic0,
+                scs: &mut sys.scs0,
+                irq_mask: crate::nvic::IrqMask::default(),
+                monitor: &mut sys.global_monitor,
+                tick: sys.current_tick,
+                core_id: 0,
+                effects: &mut effects,
+            };
+            let mut bus = MpuCheckedBus::new(inner, &mut mpu, false, negative_priority);
+            assert_eq!(bus.fetch16_fast(&(), address), expected);
+            assert_eq!(
+                bus.fetch16(&(), address),
+                expected.ok_or(BusError::AccessViolation { address })
+            );
+        }
+    }
 }
