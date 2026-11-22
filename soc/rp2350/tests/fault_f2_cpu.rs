@@ -34,6 +34,7 @@ const DATA: u32 = 0x2000_1000;
 
 const CCR: u32 = 0xE000_ED14;
 const CPACR: u32 = 0xE000_ED88;
+const FPDSCR: u32 = 0xE000_EF3C;
 const UNALIGN_TRP: u32 = 1 << 3;
 const DIV_0_TRP: u32 = 1 << 4;
 const STKOFHFNMIGN: u32 = 1 << 10;
@@ -43,6 +44,8 @@ struct ScbBus {
     mem: MockBus,
     ccr: u32,
     cpacr: u32,
+    fpdscr: u32,
+    read_fault: Option<u32>,
     /// Accesses that reached the MMIO window (`MMIO..MMIO + 0x100`).
     mmio_log: Vec<(BusAccessKind, u32)>,
 }
@@ -61,6 +64,7 @@ impl ScbBus {
         match address {
             CCR => Some(self.ccr),
             CPACR => Some(self.cpacr),
+            FPDSCR => Some(self.fpdscr),
             _ => None,
         }
     }
@@ -74,6 +78,9 @@ impl BusAccessor<()> for ScbBus {
         self.mem.read16(ctx, address)
     }
     fn read32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
+        if self.read_fault == Some(address) {
+            return Err(BusError::Unmapped { address });
+        }
         if in_mmio(address) {
             self.mmio_log.push((BusAccessKind::Read, address));
             return Ok(0x1234_5678);
@@ -128,6 +135,8 @@ fn setup(halfwords: &[u16]) -> (CpuState, ScbBus) {
         mem,
         ccr: 0x0000_0201,
         cpacr: 0x00F0_0000,
+        fpdscr: 0,
+        read_fault: None,
         mmio_log: Vec::new(),
     };
     (state, bus)
@@ -249,6 +258,51 @@ fn vldm_whose_last_word_is_unmapped_keeps_s_registers_and_base() {
     s.r[0] = END - 12;
     bus.mem.load(END - 12, &0x4000_0000u32.to_le_bytes());
     expect_fault_no_side_effects(&mut s, &mut bus, unmapped(END));
+}
+
+#[test]
+fn vldm_read_failure_after_first_word_restores_fp_registers() {
+    // The probe succeeds, but the second read fails after S0 was loaded.
+    let (mut s, mut bus) = setup(&[0xECB0, 0x0A02]); // vldmia r0!, {s0-s1}
+    s.r[0] = DATA;
+    s.s[0] = 0x1111_1111;
+    s.s[1] = 0x2222_2222;
+    s.fpscr = 0x0800_0000;
+    s.control = 0x04;
+    bus.mem.load(DATA, &0x3F80_0000u32.to_le_bytes());
+    bus.read_fault = Some(DATA + 4);
+    let before = s.reg.clone();
+    assert_eq!(execute_one(&mut s, &mut bus, &()), Err(unmapped(DATA + 4)));
+    assert_eq!(data_accesses(&bus), vec![(BusAccessKind::Read, DATA)]);
+    assert_eq!(s.reg, before);
+}
+
+#[test]
+fn fp_context_initialization_then_vldr_fault_restores_fpscr_and_control() {
+    let (mut s, mut bus) = setup(&[0xED91, 0x0A00]); // vldr s0, [r1]
+    s.r[1] = END;
+    s.s[0] = 0x1234_5678;
+    s.fpscr = 0x0800_0000;
+    bus.fpdscr = 0x0100_0000;
+    let before = s.reg.clone();
+    assert_eq!(execute_one(&mut s, &mut bus, &()), Err(unmapped(END)));
+    assert_eq!(s.reg, before);
+}
+
+#[test]
+fn faulting_non_vfp_pop_restores_integer_registers_sp_and_apsr() {
+    let (mut s, mut bus) = setup(&[0xBC0F]); // pop {r0-r3}
+    s.sp_main = DATA;
+    s.r[0] = 0x1111_1111;
+    s.r[1] = 0x2222_2222;
+    s.reg.apsr.n = true;
+    s.reg.apsr.c = true;
+    bus.mem.load(DATA, &0x3333_3333u32.to_le_bytes());
+    bus.read_fault = Some(DATA + 4);
+    let before = s.reg.clone();
+    assert_eq!(execute_one(&mut s, &mut bus, &()), Err(unmapped(DATA + 4)));
+    assert_eq!(data_accesses(&bus), vec![(BusAccessKind::Read, DATA)]);
+    assert_eq!(s.reg, before);
 }
 
 #[test]

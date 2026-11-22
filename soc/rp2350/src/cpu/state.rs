@@ -72,6 +72,7 @@ impl Apsr {
 /// - Apsr includes Q flag and GE[3:0]
 /// - ITSTATE tracks If-Then block progress
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[repr(C)]
 pub struct Registers {
     pub r: [u32; 13], // R0-R12
     pub sp_main: u32,
@@ -95,6 +96,14 @@ pub struct Registers {
     /// return unstacks an xPSR with T=0. Executing any instruction with
     /// T=0 raises an INVSTATE UsageFault (see `cpu::execute`).
     pub epsr_t: bool,
+    /// MSPLIM / PSPLIM stack-limit registers (ARMv8-M Mainline, fault step
+    /// F2). Bits [2:0] are RES0. An SP write (instruction or exception
+    /// stacking) that would take the MSP / PSP below its limit raises a
+    /// UsageFault STKOF. With the Security Extension these are banked
+    /// Secure / Non-secure; the emulator runs everything Secure and models
+    /// one (the Secure) pair. Reset value 0 = no effective limit.
+    pub msplim: u32,
+    pub psplim: u32,
     /// FPv5-SP single-precision register file S0-S31.
     ///
     /// Stored as raw `u32` bit-patterns (not `f32`) so bit-exact
@@ -114,14 +123,6 @@ pub struct Registers {
     /// handler) keeps the current FPSCR instead of loading FPDSCR's
     /// AHP/DN/FZ/RMode defaults (KNOWN LIMITATION).
     pub fpscr: u32,
-    /// MSPLIM / PSPLIM stack-limit registers (ARMv8-M Mainline, fault step
-    /// F2). Bits [2:0] are RES0. An SP write (instruction or exception
-    /// stacking) that would take the MSP / PSP below its limit raises a
-    /// UsageFault STKOF. With the Security Extension these are banked
-    /// Secure / Non-secure; the emulator runs everything Secure and models
-    /// one (the Secure) pair. Reset value 0 = no effective limit.
-    pub msplim: u32,
-    pub psplim: u32,
 }
 
 impl Default for Registers {

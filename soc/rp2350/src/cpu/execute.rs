@@ -6,7 +6,7 @@ use super::decode::{
 };
 use super::decode_cache::{DecodeCache, Decoder, NoCache};
 use super::softfp;
-use super::state::{Apsr, CpuState, ExecMode};
+use super::state::{Apsr, CpuState, ExecMode, Registers};
 use crate::scs::{FPCAR_MASK, FPDSCR_MASK, fpccr};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -830,6 +830,123 @@ pub fn execute_one_cached<Ctx, B: BusAccessor<Ctx>>(
     execute_one_decoded_by(state, bus, ctx, ports, cache)
 }
 
+/// The integer and execution state that an instruction restores on a fault.
+/// Mirrors the `repr(C)` prefix of `Registers` that precedes the FP state
+/// (`s`, `fpscr`); see the compile-time guards below.
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct IntRegisters {
+    r: [u32; 13],
+    sp_main: u32,
+    sp_process: u32,
+    lr: u32,
+    pc: u32,
+    apsr: Apsr,
+    primask: bool,
+    basepri: u8,
+    faultmask: bool,
+    control: u8,
+    mode: ExecMode,
+    it_state: u8,
+    exception_number: u16,
+    epsr_t: bool,
+    msplim: u32,
+    psplim: u32,
+}
+
+// The prefix cast in `IntRegisters::save` / `restore` relies on every
+// field sitting at the same offset in both types and on the prefix ending
+// where the FP state begins.
+macro_rules! assert_same_offsets {
+    ($($f:ident),* $(,)?) => {
+        $(const _: () = assert!(
+            std::mem::offset_of!(Registers, $f) == std::mem::offset_of!(IntRegisters, $f)
+        );)*
+    };
+}
+assert_same_offsets!(
+    r,
+    sp_main,
+    sp_process,
+    lr,
+    pc,
+    apsr,
+    primask,
+    basepri,
+    faultmask,
+    control,
+    mode,
+    it_state,
+    exception_number,
+    epsr_t,
+    msplim,
+    psplim,
+);
+const _: () = assert!(std::mem::offset_of!(Registers, s) == std::mem::size_of::<IntRegisters>());
+
+/// Compile-time guard: a field added to `Registers` fails to compile here
+/// until it is classified (snapshot prefix or FP state), and a prefix
+/// field whose type differs from its `IntRegisters` twin fails too.
+#[allow(dead_code)]
+fn registers_fields_are_classified(reg: Registers) {
+    let Registers {
+        r,
+        sp_main,
+        sp_process,
+        lr,
+        pc,
+        apsr,
+        primask,
+        basepri,
+        faultmask,
+        control,
+        mode,
+        it_state,
+        exception_number,
+        epsr_t,
+        msplim,
+        psplim,
+        s: _,
+        fpscr: _,
+    } = reg;
+    // Building the snapshot from the fields also pins each field's type.
+    let _ = IntRegisters {
+        r,
+        sp_main,
+        sp_process,
+        lr,
+        pc,
+        apsr,
+        primask,
+        basepri,
+        faultmask,
+        control,
+        mode,
+        it_state,
+        exception_number,
+        epsr_t,
+        msplim,
+        psplim,
+    };
+}
+
+impl IntRegisters {
+    #[inline(always)]
+    fn save(reg: &Registers) -> Self {
+        // SAFETY: Both types use repr(C) with identical prefix fields in
+        // identical order. The assertion above proves the prefix ends at s.
+        // All fields are Copy, and the source is a live Registers value.
+        unsafe { (reg as *const Registers).cast::<Self>().read() }
+    }
+
+    #[inline(always)]
+    fn restore(self, reg: &mut Registers) {
+        // SAFETY: The same asserted repr(C) prefix is valid for both types.
+        // Writing it restores only the integer fields and their padding.
+        unsafe { (reg as *mut Registers).cast::<Self>().write(self) }
+    }
+}
+
 #[inline(always)]
 fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
     state: &mut CpuState,
@@ -876,6 +993,9 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
     } else {
         true
     };
+    let is_vfp = should_execute && is_vfp_insn(&insn);
+    #[cfg(debug_assertions)]
+    let debug_fp = (state.s, state.fpscr);
 
     if should_execute {
         // A defined encoding the emulator does not model: stop instead of
@@ -894,25 +1014,41 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
         // before storing, so a faulting instruction performs no bus access
         // at all. The DCP state (`CpuState::dcp`) is not rolled back — its
         // only failure is the `Unimplemented` emulator stop.
-        let saved_reg = state.reg.clone();
+        let saved_reg = IntRegisters::save(&state.reg);
+        let saved_fp = is_vfp.then(|| (state.s, state.fpscr));
         let saved_monitor = state.local_monitor;
-        let result = execute_insn(state, bus, ctx, ports, &insn).and_then(|advanced| {
-            // SP writes by ordinary instructions (ADD / SUB / MOV SP, LDR
-            // / LDM writeback, POP, ...) are limit-checked after the fact
-            // and rolled back; MSR MSP / PSP is exempt (ARMv8-M).
-            if !matches!(insn, DecodedInsn::Msr { .. }) {
-                if state.sp_main != saved_reg.sp_main {
-                    check_sp_limit(state, bus, ctx, true, state.sp_main)?;
-                }
-                if state.sp_process != saved_reg.sp_process {
-                    check_sp_limit(state, bus, ctx, false, state.sp_process)?;
-                }
+        // Keep this gate inside the commit-on-success region, after the
+        // IT condition has been evaluated.
+        let fp_gate = if is_vfp {
+            if fpu_enabled(state, bus, ctx) {
+                execute_fp_check(state, bus, ctx)
+            } else {
+                Err(CpuError::NoCoprocessor)
             }
-            Ok(advanced)
-        });
+        } else {
+            Ok(())
+        };
+        let result = fp_gate
+            .and_then(|()| execute_insn(state, bus, ctx, ports, &insn))
+            .and_then(|advanced| {
+                // SP writes by ordinary instructions (ADD / SUB / MOV SP, LDR
+                // / LDM writeback, POP, ...) are limit-checked after the fact
+                // and rolled back; MSR MSP / PSP is exempt (ARMv8-M).
+                if !matches!(insn, DecodedInsn::Msr { .. }) {
+                    if state.sp_main != saved_reg.sp_main {
+                        check_sp_limit(state, bus, ctx, true, state.sp_main)?;
+                    }
+                    if state.sp_process != saved_reg.sp_process {
+                        check_sp_limit(state, bus, ctx, false, state.sp_process)?;
+                    }
+                }
+                Ok(advanced)
+            });
         let pc_advanced = match result {
             Ok(advanced) => advanced,
             Err(CpuError::SvcCall { imm8 }) => {
+                #[cfg(debug_assertions)]
+                debug_assert!(is_vfp || (state.s, state.fpscr) == debug_fp);
                 // SVC retires before the SVCall exception is taken: the
                 // stacked return address is the next instruction and an SVC
                 // inside an IT block advances ITSTATE.
@@ -923,7 +1059,13 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
                 return Err(CpuError::SvcCall { imm8 });
             }
             Err(e) => {
-                state.reg = saved_reg;
+                #[cfg(debug_assertions)]
+                debug_assert!(is_vfp || (state.s, state.fpscr) == debug_fp);
+                saved_reg.restore(&mut state.reg);
+                if let Some((s, fpscr)) = saved_fp {
+                    state.s = s;
+                    state.fpscr = fpscr;
+                }
                 state.local_monitor = saved_monitor;
                 return Err(e);
             }
@@ -943,6 +1085,8 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
         it_advance(state);
     }
 
+    #[cfg(debug_assertions)]
+    debug_assert!(is_vfp || (state.s, state.fpscr) == debug_fp);
     Ok(())
 }
 
@@ -956,20 +1100,6 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
     ports: &mut CoprocPorts<'_>,
     insn: &DecodedInsn,
 ) -> Result<bool, CpuError> {
-    // CPACR enforcement (FPU PoC step F1): a VFP instruction may only run
-    // when CPACR.CP10 grants access at the current privilege level (0b11,
-    // or 0b01 while privileged; CP11 is not consulted). A disabled
-    // coprocessor raises a NOCP UsageFault: we surface `NoCoprocessor`
-    // before touching any state and the system layer delivers it. The
-    // check is gated on `is_vfp_insn` so it never touches
-    // the hot path of ordinary (non-coproc) instruction decode/execute.
-    if is_vfp_insn(insn) {
-        if !fpu_enabled(state, bus, ctx) {
-            return Err(CpuError::NoCoprocessor);
-        }
-        execute_fp_check(state, bus, ctx)?;
-    }
-
     match *insn {
         // --- Move ---
         DecodedInsn::MovsImm8 { rd, imm8 } => {
