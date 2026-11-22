@@ -6,7 +6,7 @@ use super::decode::{
 };
 use super::decode_cache::{DecodeCache, Decoder, NoCache};
 use super::softfp;
-use super::state::{Apsr, CpuState, ExecMode, Registers};
+use super::state::{Apsr, CpuState, ExclusiveTag, ExecMode, Registers};
 use crate::scs::{FPCAR_MASK, FPDSCR_MASK, fpccr};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -947,6 +947,38 @@ impl IntRegisters {
     }
 }
 
+/// Faults are uncommon on the instruction path. Keep rollback and SVC
+/// retirement out of the successful instruction's code footprint.
+#[cold]
+#[inline(never)]
+fn finish_failed_instruction(
+    state: &mut CpuState,
+    insn: &DecodedInsn,
+    was_in_it: bool,
+    saved_reg: IntRegisters,
+    saved_fp: Option<([u32; 32], u32)>,
+    saved_monitor: Option<ExclusiveTag>,
+    error: CpuError,
+) -> Result<(), CpuError> {
+    if let CpuError::SvcCall { imm8 } = error {
+        // SVC retires before the SVCall exception is taken: the stacked
+        // return address is the next instruction and an SVC inside an IT
+        // block advances ITSTATE.
+        state.pc = state.pc.wrapping_add(insn.width());
+        if was_in_it {
+            it_advance(state);
+        }
+        return Err(CpuError::SvcCall { imm8 });
+    }
+    saved_reg.restore(&mut state.reg);
+    if let Some((s, fpscr)) = saved_fp {
+        state.s = s;
+        state.fpscr = fpscr;
+    }
+    state.local_monitor = saved_monitor;
+    Err(error)
+}
+
 #[inline(always)]
 fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
     state: &mut CpuState,
@@ -1028,46 +1060,50 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
         } else {
             Ok(())
         };
-        let result = fp_gate
-            .and_then(|()| execute_insn(state, bus, ctx, ports, &insn))
-            .and_then(|advanced| {
+        let result = match fp_gate {
+            Ok(()) => execute_insn(state, bus, ctx, ports, &insn),
+            Err(e) => Err(e),
+        };
+        let result = match result {
+            Ok(advanced) => {
                 // SP writes by ordinary instructions (ADD / SUB / MOV SP, LDR
                 // / LDM writeback, POP, ...) are limit-checked after the fact
                 // and rolled back; MSR MSP / PSP is exempt (ARMv8-M).
                 if !matches!(insn, DecodedInsn::Msr { .. }) {
                     if state.sp_main != saved_reg.sp_main {
-                        check_sp_limit(state, bus, ctx, true, state.sp_main)?;
+                        if let Err(e) = check_sp_limit(state, bus, ctx, true, state.sp_main) {
+                            Err(e)
+                        } else if state.sp_process != saved_reg.sp_process {
+                            check_sp_limit(state, bus, ctx, false, state.sp_process)
+                                .map(|()| advanced)
+                        } else {
+                            Ok(advanced)
+                        }
+                    } else if state.sp_process != saved_reg.sp_process {
+                        check_sp_limit(state, bus, ctx, false, state.sp_process).map(|()| advanced)
+                    } else {
+                        Ok(advanced)
                     }
-                    if state.sp_process != saved_reg.sp_process {
-                        check_sp_limit(state, bus, ctx, false, state.sp_process)?;
-                    }
+                } else {
+                    Ok(advanced)
                 }
-                Ok(advanced)
-            });
+            }
+            Err(e) => Err(e),
+        };
         let pc_advanced = match result {
             Ok(advanced) => advanced,
-            Err(CpuError::SvcCall { imm8 }) => {
-                #[cfg(debug_assertions)]
-                debug_assert!(is_vfp || (state.s, state.fpscr) == debug_fp);
-                // SVC retires before the SVCall exception is taken: the
-                // stacked return address is the next instruction and an SVC
-                // inside an IT block advances ITSTATE.
-                state.pc = state.pc.wrapping_add(insn.width());
-                if was_in_it {
-                    it_advance(state);
-                }
-                return Err(CpuError::SvcCall { imm8 });
-            }
             Err(e) => {
                 #[cfg(debug_assertions)]
                 debug_assert!(is_vfp || (state.s, state.fpscr) == debug_fp);
-                saved_reg.restore(&mut state.reg);
-                if let Some((s, fpscr)) = saved_fp {
-                    state.s = s;
-                    state.fpscr = fpscr;
-                }
-                state.local_monitor = saved_monitor;
-                return Err(e);
+                return finish_failed_instruction(
+                    state,
+                    &insn,
+                    was_in_it,
+                    saved_reg,
+                    saved_fp,
+                    saved_monitor,
+                    e,
+                );
             }
         };
         if pc_advanced {

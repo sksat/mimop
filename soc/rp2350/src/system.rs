@@ -847,46 +847,14 @@ impl Rp2350System {
                 self.profile.inc_cpu_steps();
             }
             Err(e) => {
-                let cause = match self.fault_policy {
-                    FaultPolicy::Deliver => crate::sysexc::classify(&e),
-                    FaultPolicy::HaltBeforeDelivery => {
-                        if matches!(e, crate::cpu::execute::CpuError::SvcCall { .. }) {
-                            state.pc = pc_before;
-                            state.it_state = it_before;
-                        }
-                        None
-                    }
-                };
-                // A faulting instruction does not retire, but its bus reads
-                // may already have had side effects (e.g. an LDM / POP that
-                // popped the SIO RX FIFO before its INVSTATE check): signal
-                // the inter-core FIFO events either way.
-                self.handle_fifo_side_effects(core_id, fifo_event, fifo_drained);
-                if self.fault_policy == FaultPolicy::Deliver
-                    && let crate::cpu::execute::CpuError::RcpFault { kind } = e
-                {
-                    return self.deliver_rcp_fault(core_id, pc_before, kind);
-                }
-                let Some(cause) = cause else {
-                    let context = self.fault_context_suffix(core_id);
-                    self.halted = true;
-                    self.halt_reason = Some(format!("core{core_id} cpu error: {e:?}{context}"));
-                    return false;
-                };
-                // A failed lazy FP save escalates against the FPCCR
-                // capture and may let the FP instruction continue.
-                if matches!(
-                    cause,
-                    crate::sysexc::FaultCause::LazyFpNoCp
-                        | crate::sysexc::FaultCause::LazyFpBus { .. }
-                        | crate::sysexc::FaultCause::LazyFpMem { .. }
-                ) {
-                    return self.deliver_lazy_fp_fault(core_id, cause);
-                }
-                // Architectural fault: the faulting instruction did not
-                // retire (SVC did — PC already points past it). Deliver
-                // through the common system-exception entry path.
-                return self.deliver_sync_fault(core_id, cause);
+                return self.handle_core_error(
+                    core_id,
+                    e,
+                    pc_before,
+                    it_before,
+                    fifo_event,
+                    fifo_drained,
+                );
             }
         }
 
@@ -1039,6 +1007,70 @@ impl Rp2350System {
         self.handle_fifo_side_effects(core_id, fifo_event, fifo_drained);
 
         true
+    }
+
+    /// The `Err` arm of [`Self::step_core`]: classify the CPU error and
+    /// deliver the fault, or halt. Out of line and cold so the per-
+    /// instruction path carries none of it.
+    #[cold]
+    #[inline(never)]
+    fn handle_core_error(
+        &mut self,
+        core_id: u32,
+        e: crate::cpu::execute::CpuError,
+        pc_before: u32,
+        it_before: u8,
+        fifo_event: Option<u32>,
+        fifo_drained: bool,
+    ) -> bool {
+        let cause = match self.fault_policy {
+            FaultPolicy::Deliver => crate::sysexc::classify(&e),
+            FaultPolicy::HaltBeforeDelivery => {
+                if matches!(e, crate::cpu::execute::CpuError::SvcCall { .. }) {
+                    let core = if core_id == 0 {
+                        &mut self.core0
+                    } else {
+                        &mut self.core1
+                    };
+                    let CpuCore::Arm(state) = core else {
+                        unreachable!("checked above")
+                    };
+                    state.pc = pc_before;
+                    state.it_state = it_before;
+                }
+                None
+            }
+        };
+        // A faulting instruction does not retire, but its bus reads may
+        // already have had side effects (e.g. an LDM / POP that popped the
+        // SIO RX FIFO before its INVSTATE check): signal the inter-core FIFO
+        // events either way.
+        self.handle_fifo_side_effects(core_id, fifo_event, fifo_drained);
+        if self.fault_policy == FaultPolicy::Deliver
+            && let crate::cpu::execute::CpuError::RcpFault { kind } = e
+        {
+            return self.deliver_rcp_fault(core_id, pc_before, kind);
+        }
+        let Some(cause) = cause else {
+            let context = self.fault_context_suffix(core_id);
+            self.halted = true;
+            self.halt_reason = Some(format!("core{core_id} cpu error: {e:?}{context}"));
+            return false;
+        };
+        // A failed lazy FP save escalates against the FPCCR capture and may
+        // let the FP instruction continue.
+        if matches!(
+            cause,
+            crate::sysexc::FaultCause::LazyFpNoCp
+                | crate::sysexc::FaultCause::LazyFpBus { .. }
+                | crate::sysexc::FaultCause::LazyFpMem { .. }
+        ) {
+            return self.deliver_lazy_fp_fault(core_id, cause);
+        }
+        // Architectural fault: the faulting instruction did not retire (SVC
+        // did — PC already points past it). Deliver through the common
+        // system-exception entry path.
+        self.deliver_sync_fault(core_id, cause)
     }
 
     /// Inter-core FIFO side effects of one instruction's bus accesses.
