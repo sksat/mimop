@@ -147,6 +147,11 @@ pub fn execute_decoded<Ctx, B: BusAccessor<Ctx>>(
 /// Execute the instruction. Returns `Ok(true)` when the caller should
 /// advance PC (fallthrough), `Ok(false)` when the instruction already
 /// set PC (branches, BX, POP with PC, high-register ops targeting R15).
+// Inlined into each execute loop (step_cpu, the fused core-0 loop): the
+// out-of-line call (prologue/epilogue of this large match, Result return
+// through memory) cost ~40 host insn per emulated instruction (2026-11).
+// Keep the number of call sites small; see `system::cached_decode`.
+#[inline(always)]
 fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
     state: &mut CpuState,
     bus: &mut B,

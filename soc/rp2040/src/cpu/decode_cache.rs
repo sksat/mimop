@@ -61,6 +61,36 @@ impl DecodeCache {
         }
     }
 
+    /// Look up `pc`, filling a miss with `fill` (fetch + decode) first.
+    /// On a fill error the entry is left untouched.
+    #[inline(always)]
+    pub fn lookup_or_insert_with<E>(
+        &mut self,
+        pc: u32,
+        fill: impl FnOnce() -> Result<(DecodedInsn, u32), E>,
+    ) -> Result<(&DecodedInsn, u32), E> {
+        let idx = Self::index(pc);
+        let entry = unsafe { self.entries.get_unchecked_mut(idx) };
+        if entry.tag != pc {
+            Self::fill_entry(entry, pc, fill)?;
+        }
+        Ok((&entry.insn, entry.width))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn fill_entry<E>(
+        entry: &mut DecodeCacheEntry,
+        pc: u32,
+        fill: impl FnOnce() -> Result<(DecodedInsn, u32), E>,
+    ) -> Result<(), E> {
+        let (insn, width) = fill()?;
+        entry.tag = pc;
+        entry.insn = insn;
+        entry.width = width;
+        Ok(())
+    }
+
     /// Insert a decoded instruction into the cache.
     #[inline]
     pub fn insert(&mut self, pc: u32, insn: DecodedInsn, width: u32) {

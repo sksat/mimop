@@ -10,7 +10,10 @@ use essiun_rp_common::uart::rx_enqueue_to_accept as uart_enqueue_to_accept;
 use crate::adc::{ADC_BASE, ADC_SIZE, Adc};
 use crate::bus::{ArbitratedBus, MasterId, WriteKind};
 use crate::core::Core;
+use crate::cpu::decode::DecodedInsn;
+use crate::cpu::decode_cache::DecodeCache;
 use crate::cpu::execute;
+use crate::cpu::state::CpuState;
 use crate::dma::{DmaController, DmaTransfer};
 use crate::i2c::{I2C_SIZE, I2C0_BASE, I2C1_BASE, I2c, IC_DATA_CMD};
 use crate::multicore::{BootAction, Core1BootProtocol};
@@ -647,25 +650,11 @@ impl Rp2040System {
                 sys_bus.profile.inc_cpu_steps();
                 sys_bus.effects.batch_break = false;
                 sys_bus.current_tick = tick;
-                let pc = cpu.pc;
-                let result = if let Some((insn, width)) = decode_cache.lookup(pc) {
-                    execute::execute_decoded(cpu, &mut sys_bus, &MasterId::Cpu0, insn, width)
-                } else {
-                    match execute::fetch_decode(cpu, &mut sys_bus, &MasterId::Cpu0) {
-                        Ok((insn, width)) => {
-                            sys_bus.bus.mark_code(pc, width);
-                            let result = execute::execute_decoded(
-                                cpu,
-                                &mut sys_bus,
-                                &MasterId::Cpu0,
-                                &insn,
-                                width,
-                            );
-                            decode_cache.insert(pc, insn, width);
-                            result
-                        }
-                        Err(e) => Err(e),
+                let result = match cached_decode(decode_cache, cpu, &mut sys_bus, &MasterId::Cpu0) {
+                    Ok((insn, width)) => {
+                        execute::execute_decoded(cpu, &mut sys_bus, &MasterId::Cpu0, insn, width)
                     }
+                    Err(e) => Err(e),
                 };
                 self.fused_ticks += 1;
                 if result.is_err()
@@ -882,22 +871,11 @@ impl Rp2040System {
                 profile: &mut self.profile,
                 effects: &mut self.effects,
             };
-            let pc = cpu.pc;
-            if let Some((insn, width)) = decode_cache.lookup(pc) {
-                execute::execute_decoded(cpu, &mut sys_bus, &master_id, insn, width)
-            } else {
-                match execute::fetch_decode(cpu, &mut sys_bus, &master_id) {
-                    Ok((insn, width)) => {
-                        // Mark before execution: a store can rewrite this very
-                        // instruction on its first execution.
-                        sys_bus.bus.mark_code(pc, width);
-                        let result =
-                            execute::execute_decoded(cpu, &mut sys_bus, &master_id, &insn, width);
-                        decode_cache.insert(pc, insn, width);
-                        result
-                    }
-                    Err(e) => Err(e),
+            match cached_decode(decode_cache, cpu, &mut sys_bus, &master_id) {
+                Ok((insn, width)) => {
+                    execute::execute_decoded(cpu, &mut sys_bus, &master_id, insn, width)
                 }
+                Err(e) => Err(e),
             }
         };
 
@@ -2711,6 +2689,29 @@ impl<'a> DmaBus<'a> {
 // ---------------------------------------------------------------------------
 // SystemBus — CPU's view of the bus fabric
 // ---------------------------------------------------------------------------
+
+/// Decode-cache lookup that fills a miss from the bus first, so each
+/// execute loop has a single `execute_decoded` call site (`execute_insn` is
+/// `#[inline(always)]`, so every call site is a full interpreter copy).
+///
+/// A miss marks the instruction's SRAM line(s) before it executes: a store
+/// can rewrite this very instruction on its first execution, and the
+/// resulting `code_dirty` flushes the entry inserted here before the next
+/// fetch.
+#[inline(always)]
+fn cached_decode<'c>(
+    cache: &'c mut DecodeCache,
+    cpu: &CpuState,
+    bus: &mut SystemBus<'_>,
+    master: &MasterId,
+) -> Result<(&'c DecodedInsn, u32), execute::CpuError> {
+    let pc = cpu.pc;
+    cache.lookup_or_insert_with(pc, || {
+        let (insn, width) = execute::fetch_decode(cpu, bus, master)?;
+        bus.bus.mark_code(pc, width);
+        Ok((insn, width))
+    })
+}
 
 /// System bus wrapper that routes accesses to the correct peripheral.
 /// This implements `BusAccessor<MasterId>` to give the CPU access to
