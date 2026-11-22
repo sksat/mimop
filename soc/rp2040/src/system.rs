@@ -603,7 +603,10 @@ impl Rp2040System {
     ///   entry, no WFE wake; PRIMASK / priority changes can only matter
     ///   with an enabled pending IRQ). A pending-but-disabled bit is inert,
     ///   which matters for dual core: a shared line pends on both NVICs
-    ///   and stays latched on a core that never enables it;
+    ///   and stays latched on a core that never enables it (this relies on
+    ///   SCR.SEVONPEND being unmodelled: SCR is a RAZ/WI stub, so a
+    ///   disabled pending IRQ never becomes a WFE wake event. Modelling
+    ///   SEVONPEND requires refusing the window on any new pending bit);
     /// - `t` is before the next PIO, timer alarm, UART RX arrival, ADC
     ///   conversion and RTC second deadline.
     ///
