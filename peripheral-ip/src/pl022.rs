@@ -237,7 +237,7 @@ impl Spi {
 
     /// Whether any masked interrupt is pending.
     pub fn has_pending_interrupt(&self) -> bool {
-        self.mis() != 0
+        self.imsc != 0 && self.mis() != 0
     }
 
     // --- Register access ---
@@ -556,6 +556,28 @@ mod tests {
         // Clear via SSPICR.
         spi.write(0x20, INT_ROR);
         assert_eq!(spi.ris() & INT_ROR, 0, "ROR cleared via ICR");
+    }
+
+    #[test]
+    fn pending_interrupt_matches_mis_across_masks_and_fifo_levels() {
+        let mut spi = Spi::new();
+        for rx_count in [0, 3, 4, FIFO_DEPTH, FIFO_DEPTH + 1] {
+            for tx_count in [0, 3, 4, FIFO_DEPTH] {
+                spi.rx_fifo.clear();
+                spi.tx_fifo.clear();
+                spi.ris_latched = 0;
+                for _ in 0..rx_count {
+                    spi.inject_rx(0x42);
+                }
+                for _ in 0..tx_count {
+                    spi.tx_fifo.push_back(0x42);
+                }
+                for mask in 0..=INT_MASK {
+                    spi.write(0x14, mask);
+                    assert_eq!(spi.has_pending_interrupt(), spi.mis() != 0);
+                }
+            }
+        }
     }
 
     #[test]

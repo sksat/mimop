@@ -46,6 +46,10 @@ use essiun_core::time::Tick;
 #[derive(Debug, Clone)]
 pub struct Pwm {
     slices: [Slice; NUM_SLICES],
+    /// Enabled slices, mirrored from CSR.EN.
+    enabled_mask: u8,
+    /// Enabled slices whose divided clock advances during `step`.
+    stepping_mask: u8,
     /// Raw wrap interrupt status, one bit per slice (write-1-to-clear).
     intr: u8,
     /// Interrupt enable, one bit per slice.
@@ -268,6 +272,8 @@ impl Pwm {
     pub fn new() -> Self {
         Self {
             slices: std::array::from_fn(|_| Slice::new()),
+            enabled_mask: 0,
+            stepping_mask: 0,
             intr: 0,
             inte: 0,
             intf: 0,
@@ -319,13 +325,24 @@ impl Pwm {
 
     /// Compute the global EN register from each slice's CSR.EN bit.
     fn en_register(&self) -> u32 {
-        let mut en = 0u32;
+        self.enabled_mask as u32
+    }
+
+    /// CSR is private to this module; refresh after either CSR write path.
+    fn refresh_masks(&mut self) {
+        let mut enabled = 0u8;
+        let mut stepping = 0u8;
         for (i, s) in self.slices.iter().enumerate() {
             if s.enabled() {
-                en |= 1 << i;
+                let bit = 1 << i;
+                enabled |= bit;
+                if matches!(s.div_mode(), DivMode::FreeRunning | DivMode::BHigh) {
+                    stepping |= bit;
+                }
             }
         }
-        en
+        self.enabled_mask = enabled;
+        self.stepping_mask = stepping;
     }
 
     /// Masked interrupt status: (INTR | INTF) & INTE.
@@ -374,6 +391,9 @@ impl Pwm {
                 0x10 => s.top = value as u16,
                 _ => {}
             }
+            if reg == 0x00 {
+                self.refresh_masks();
+            }
             return;
         }
         match offset {
@@ -392,6 +412,7 @@ impl Pwm {
                         s.csr &= !CSR_EN;
                     }
                 }
+                self.refresh_masks();
             }
             0xA4 => self.intr &= !(value as u8), // write-1-to-clear
             0xA8 => self.inte = value as u8,
@@ -508,16 +529,14 @@ impl Pwm {
     /// [`Pwm::step`].
     #[inline]
     pub fn needs_stepping(&self) -> bool {
-        self.slices
-            .iter()
-            .any(|s| s.enabled() && matches!(s.div_mode(), DivMode::FreeRunning | DivMode::BHigh))
+        self.stepping_mask != 0
     }
 
     /// Whether any slice is enabled (in any DIVMODE). Used by the SoC to
     /// know whether to observe B-pin levels at all.
     #[inline]
     pub fn has_any_enabled(&self) -> bool {
-        self.slices.iter().any(|s| s.enabled())
+        self.enabled_mask != 0
     }
 
     /// Returns the DIVMODE of a slice as a raw 2-bit value (0..=3). Used by
@@ -534,7 +553,7 @@ impl Pwm {
     /// Returns whether a slice is enabled (CSR.EN).
     #[inline]
     pub fn slice_enabled(&self, slice: usize) -> bool {
-        self.slices.get(slice).map(|s| s.enabled()).unwrap_or(false)
+        slice < NUM_SLICES && self.enabled_mask & (1 << slice) != 0
     }
 
     /// Returns true if any interrupt enable or force bit is set. When false,
@@ -616,7 +635,7 @@ impl Pwm {
         for pin in 0..30u32 {
             let slice = ((pin >> 1) & 0x7) as usize;
             let s = &self.slices[slice];
-            if !s.enabled() {
+            if self.enabled_mask & (1 << slice) == 0 {
                 continue;
             }
             let level = if pin & 1 == 0 {
@@ -912,6 +931,68 @@ mod tests {
         );
         pwm.write(EN, 0); // disable all
         assert_eq!(pwm.read(slice_off(2, CSR)) & CSR_EN, 0, "EN clears CSR.EN");
+    }
+
+    #[test]
+    fn enabled_and_stepping_flags_follow_csr_and_en_writes() {
+        fn check(pwm: &Pwm) {
+            let enabled = pwm.slices.iter().any(Slice::enabled);
+            let enabled_mask = pwm.slices.iter().enumerate().fold(0u8, |mask, (i, s)| {
+                mask | if s.enabled() { 1 << i } else { 0 }
+            });
+            let stepping = pwm.slices.iter().any(|s| {
+                s.enabled() && matches!(s.div_mode(), DivMode::FreeRunning | DivMode::BHigh)
+            });
+            let stepping_mask = pwm.slices.iter().enumerate().fold(0u8, |mask, (i, s)| {
+                mask | if s.enabled()
+                    && matches!(s.div_mode(), DivMode::FreeRunning | DivMode::BHigh)
+                {
+                    1 << i
+                } else {
+                    0
+                }
+            });
+            assert_eq!(pwm.has_any_enabled(), enabled);
+            assert_eq!(pwm.needs_stepping(), stepping);
+            assert_eq!(pwm.read(EN), enabled_mask as u32);
+            assert_eq!(pwm.enabled_mask, enabled_mask);
+            assert_eq!(pwm.stepping_mask, stepping_mask);
+        }
+
+        let mut pwm = Pwm::new();
+        check(&pwm);
+        for slice in 0..NUM_SLICES as u32 {
+            for mode in 0..4 {
+                pwm.write(slice_off(slice, CSR), CSR_EN | (mode << CSR_DIVMODE_SHIFT));
+                check(&pwm);
+                pwm.write(
+                    slice_off(slice, CSR),
+                    CSR_EN | (mode << CSR_DIVMODE_SHIFT) | CSR_PH_ADV | CSR_PH_RET,
+                );
+                check(&pwm);
+                pwm.write(slice_off(slice, CSR), mode << CSR_DIVMODE_SHIFT);
+                check(&pwm);
+            }
+        }
+        for slice in 0..NUM_SLICES as u32 {
+            pwm.write(slice_off(slice, CSR), (slice % 4) << CSR_DIVMODE_SHIFT);
+        }
+        for mask in [0x55, 0xaa, 0xff, 0x81, 0] {
+            pwm.write(EN, mask);
+            check(&pwm);
+            assert_eq!(pwm.read(EN), mask);
+        }
+        // The SoC's atomic set/clear aliases read EN, modify bits, then write EN.
+        pwm.write(EN, pwm.read(EN) | (1 << 1));
+        check(&pwm);
+        pwm.write(EN, pwm.read(EN) | (1 << 4));
+        check(&pwm);
+        pwm.write(EN, pwm.read(EN) & !(1 << 1));
+        check(&pwm);
+        pwm.write(slice_off(3, CSR), CSR_EN);
+        check(&pwm);
+        pwm.write(slice_off(3, CSR), 0);
+        check(&pwm);
     }
 
     /// Phase-correct mode: counter is symmetric (up then down), so the wrap

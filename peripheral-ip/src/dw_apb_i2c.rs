@@ -382,7 +382,7 @@ impl I2c {
 
     /// Whether any masked interrupt is pending.
     pub fn has_pending_interrupt(&self) -> bool {
-        self.intr_stat() != 0
+        self.intr_mask != 0 && self.intr_stat() != 0
     }
 
     // --- Register access ---
@@ -934,6 +934,30 @@ mod tests {
             0,
             "disabled -> RX_FULL suppressed"
         );
+    }
+
+    #[test]
+    fn pending_interrupt_matches_intr_stat_across_masks_and_fifo_levels() {
+        for enabled in [false, true] {
+            for tx_count in [0, 1, FIFO_DEPTH] {
+                for rx_count in [0, 1, FIFO_DEPTH] {
+                    let mut i2c = I2c::new();
+                    if enabled {
+                        enable(&mut i2c);
+                    }
+                    for _ in 0..tx_count {
+                        i2c.write(IC_DATA_CMD, 0x42);
+                    }
+                    for _ in 0..rx_count {
+                        i2c.inject_rx(0x42);
+                    }
+                    for mask in [0, INT_TX_EMPTY, INT_RX_FULL, INT_ALL_MASK] {
+                        i2c.write(IC_INTR_MASK, mask);
+                        assert_eq!(i2c.has_pending_interrupt(), i2c.intr_stat() != 0);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
