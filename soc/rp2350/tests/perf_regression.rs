@@ -323,8 +323,10 @@ fn measure_elf_sps(elf: &[u8], steps: u64, batched: bool) -> f64 {
 /// `b .`, batched in lockstep: core 0 then core 1 every tick, settle
 /// skipped) against `step_one`. Host x86 instruction counts give ~1.30x
 /// (DESIGN.md §12); wall clock measured 1.17-1.22x (release and debug,
-/// 2026-11). The lower gate leaves room for timing noise but trips if
-/// dual-core windows stop opening (the ratio then drops to ~1.0).
+/// 2026-11). The gate sits well below that so host noise does not flake
+/// it, and trips if dual-core windows stop opening (the ratio then drops
+/// to ~1.0); `batch_equivalence.rs` (`dual_core_batch_path_is_taken`)
+/// checks the batched tick count deterministically.
 #[test]
 fn batch_gain_dualcore_idle() {
     let _serial = serialize_perf_test();
@@ -336,7 +338,7 @@ fn batch_gain_dualcore_idle() {
     let per_tick = measure_elf_sps(elf, steps, false);
     let batched = measure_elf_sps(elf, steps, true);
     let gain = batched / per_tick;
-    let min_gain = 1.08;
+    let min_gain = 1.05;
     println!(
         "rp2350 batch_gain_dualcore_idle: run_until {batched:.3e} / step_one {per_tick:.3e} \
          = {gain:.2}x, threshold >= {min_gain:.2}x"

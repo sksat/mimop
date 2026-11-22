@@ -1632,23 +1632,65 @@ impl Rp2350System {
     /// per-tick settle phase. `step_one` stays the reference path;
     /// `tests/batch_equivalence.rs` checks the two agree tick by tick.
     pub fn run_until(&mut self, limit: Tick) {
+        // Window-retry backoff, purely a performance knob (step_one is
+        // always a correct substitute for a batched tick). After a refused
+        // window, or after `SHORT_BATCH_STREAK` consecutive batches that
+        // broke within `SHORT_BATCH_TICKS` ticks, take `step_one` for a
+        // growing number of ticks before asking again. A short batch skips
+        // at most one settle, which does not pay for the window
+        // computation, so firmware touching MMIO every couple of ticks
+        // (e.g. both cores polling a timer register) would otherwise run
+        // slower than plain step_one. The streak tolerates the one
+        // misaligned batch that follows a backoff (its first window starts
+        // at an arbitrary point of the firmware's loop; the next one starts
+        // right after the break and gets the loop's full quiet run).
+        let mut backoff = 0u64;
+        let mut retry_at = 0u64;
+        let mut short_streak = 0u32;
         while self.current_tick < limit && !self.halted {
-            let Some(end) = self.cpu_only_window(limit) else {
-                if !self.step_one() {
-                    break;
+            if self.current_tick.0 >= retry_at {
+                if let Some(end) = self.cpu_only_window(limit) {
+                    let start = self.current_tick.0;
+                    let alive = self.run_cpu_only_ticks(end);
+                    let ran = self.current_tick.0 - start;
+                    self.batched_ticks += ran;
+                    if !alive {
+                        // A CPU error halted the system mid-tick (the tick
+                        // stays unadvanced, as in step_one).
+                        break;
+                    }
+                    if ran > Self::SHORT_BATCH_TICKS || self.current_tick >= end {
+                        // Long enough, or ended by the window bound rather
+                        // than by a break.
+                        short_streak = 0;
+                        backoff = 0;
+                        continue;
+                    }
+                    short_streak += 1;
+                    if short_streak < Self::SHORT_BATCH_STREAK {
+                        continue;
+                    }
                 }
+                short_streak = 0;
+                backoff = (backoff * 2).clamp(1, Self::MAX_WINDOW_BACKOFF);
+                retry_at = self.current_tick.0 + backoff;
                 continue;
-            };
-            let start = self.current_tick.0;
-            let alive = self.run_cpu_only_ticks(end);
-            self.batched_ticks += self.current_tick.0 - start;
-            if !alive {
-                // A CPU error halted the system mid-tick (the tick stays
-                // unadvanced, as in step_one).
+            }
+            if !self.step_one() {
                 break;
             }
         }
     }
+
+    /// Upper bound (ticks) of the window-retry backoff in `run_until`.
+    const MAX_WINDOW_BACKOFF: u64 = 64;
+
+    /// A batch that broke within this many ticks (the breaking tick
+    /// included) counts as short for the `run_until` backoff.
+    const SHORT_BATCH_TICKS: u64 = 2;
+
+    /// Consecutive short batches that arm the `run_until` backoff.
+    const SHORT_BATCH_STREAK: u32 = 2;
 
     /// Execute ticks `current_tick..end` running only the CPUs. The window
     /// guarantees `settle_tick` is a no-op on each of these ticks unless a
