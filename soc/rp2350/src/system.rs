@@ -647,48 +647,7 @@ impl Rp2350System {
         // pad re-resolution happens *after* all three step). The single-
         // shot snapshot also avoids three `gpio_pin_level()` calls on the
         // hot path.
-        let tick = self.current_tick;
-        let pio0_due = self.periph.pio0.next_due() == Some(tick);
-        let pio1_due = self.periph.pio1.next_due() == Some(tick);
-        let pio2_due = self.periph.pio2.next_due() == Some(tick);
-        if pio0_due || pio1_due || pio2_due {
-            // 入力 snapshot は実際に step する PIO が一つでも在るときだけ作る。
-            // idle 時 (どの SM も未起動) は Option 比較三つで抜けてゼロコスト。
-            //
-            // 同 step_one 内で CPU か DMA が SIO GPIO_OUT/OE や IO_BANK0
-            // FUNCSEL を書いていると gpio_dirty が立ったまま resolved_gpio
-            // が古いので、ここで先に解決してから snapshot を取る。P3 で IN/
-            // MOV PINS/WAIT PIN を実装した瞬間に「CPU/DMA の書き込みが PIO で
-            // 1 tick 遅れる」バグが顕在化するのを future-proof で防ぐ。
-            //
-            // この pre-resolve は PIO が due のときだけ走る。PIO が due でない
-            // 同 tick の DMA→GPIO 経路は (P2 時点では存在しないが) 末尾の
-            // unconditional resolve_gpio に拾われるので、observer 側からは
-            // 1 tick 遅れない (PIO snapshot 用 fast path だけここで早出し)。
-            // 現状 P2 では DMA が GPIO に触る経路はない。
-            if self.gpio_dirty {
-                self.resolve_gpio();
-                self.gpio_dirty = false;
-            }
-            let pio_gpio_in = self.gpio_pin_level_lo();
-            if pio0_due {
-                self.periph.pio0.step(tick, pio_gpio_in);
-                self.gpio_dirty = true;
-            }
-            if pio1_due {
-                self.periph.pio1.step(tick, pio_gpio_in);
-                self.gpio_dirty = true;
-            }
-            if pio2_due {
-                self.periph.pio2.step(tick, pio_gpio_in);
-                self.gpio_dirty = true;
-            }
-        }
-
-        if self.gpio_dirty {
-            self.resolve_gpio();
-            self.gpio_dirty = false;
-        }
+        self.step_due_pio_and_settle_gpio();
 
         // Timer step: advance the alarm match machinery (latches raw INTR
         // bits) when alarms are armed, then sample each TIMER's INTS to
@@ -749,6 +708,54 @@ impl Rp2350System {
         self.check_pending_irqs(0);
         if self.core1_running {
             self.check_pending_irqs(1);
+        }
+    }
+
+    /// Step due PIO blocks using one pre-step pad snapshot, then resolve GPIO.
+    /// Called after HSTX in the full settle path and after tick advance in batches.
+    #[inline(always)]
+    fn step_due_pio_and_settle_gpio(&mut self) {
+        let tick = self.current_tick;
+        let pio0_due = self.periph.pio0.next_due() == Some(tick);
+        let pio1_due = self.periph.pio1.next_due() == Some(tick);
+        let pio2_due = self.periph.pio2.next_due() == Some(tick);
+        if pio0_due || pio1_due || pio2_due {
+            // 入力 snapshot は実際に step する PIO が一つでも在るときだけ作る。
+            // idle 時 (どの SM も未起動) は Option 比較三つで抜けてゼロコスト。
+            //
+            // 同 step_one 内で CPU か DMA が SIO GPIO_OUT/OE や IO_BANK0
+            // FUNCSEL を書いていると gpio_dirty が立ったまま resolved_gpio
+            // が古いので、ここで先に解決してから snapshot を取る。P3 で IN/
+            // MOV PINS/WAIT PIN を実装した瞬間に「CPU/DMA の書き込みが PIO で
+            // 1 tick 遅れる」バグが顕在化するのを future-proof で防ぐ。
+            //
+            // この pre-resolve は PIO が due のときだけ走る。PIO が due でない
+            // 同 tick の DMA→GPIO 経路は (P2 時点では存在しないが) 末尾の
+            // unconditional resolve_gpio に拾われるので、observer 側からは
+            // 1 tick 遅れない (PIO snapshot 用 fast path だけここで早出し)。
+            // 現状 P2 では DMA が GPIO に触る経路はない。
+            if self.gpio_dirty {
+                self.resolve_gpio();
+                self.gpio_dirty = false;
+            }
+            let pio_gpio_in = self.gpio_pin_level_lo();
+            if pio0_due {
+                self.periph.pio0.step(tick, pio_gpio_in);
+                self.gpio_dirty = true;
+            }
+            if pio1_due {
+                self.periph.pio1.step(tick, pio_gpio_in);
+                self.gpio_dirty = true;
+            }
+            if pio2_due {
+                self.periph.pio2.step(tick, pio_gpio_in);
+                self.gpio_dirty = true;
+            }
+        }
+
+        if self.gpio_dirty {
+            self.resolve_gpio();
+            self.gpio_dirty = false;
         }
     }
 
@@ -1663,8 +1670,9 @@ impl Rp2350System {
     /// Run until the tick limit or halt.
     ///
     /// Equivalent to calling [`Self::step_one`] until `limit`, but executes
-    /// runs of *CPU-only* ticks (see [`Self::cpu_only_window`]) without the
-    /// per-tick settle phase. `step_one` stays the reference path;
+    /// runs of quiet ticks (see [`Self::cpu_only_window`]) without the full
+    /// settle phase. Due PIO steps and GPIO resolution still run per tick.
+    /// `step_one` stays the reference path;
     /// `tests/batch_equivalence.rs` checks the two agree tick by tick.
     pub fn run_until(&mut self, limit: Tick) {
         // Window-retry backoff, purely a performance knob (step_one is
@@ -1684,9 +1692,13 @@ impl Rp2350System {
         let mut short_streak = 0u32;
         while self.current_tick < limit && !self.halted {
             if self.current_tick.0 >= retry_at {
-                if let Some(end) = self.cpu_only_window(limit) {
+                if let Some((end, inline_pio)) = self.cpu_only_window(limit) {
                     let start = self.current_tick.0;
-                    let alive = self.run_cpu_only_ticks(end);
+                    let alive = if inline_pio {
+                        self.run_cpu_only_ticks::<true>(end)
+                    } else {
+                        self.run_cpu_only_ticks::<false>(end)
+                    };
                     let ran = self.current_tick.0 - start;
                     self.batched_ticks += ran;
                     if !alive {
@@ -1727,13 +1739,13 @@ impl Rp2350System {
     /// Consecutive short batches that arm the `run_until` backoff.
     const SHORT_BATCH_STREAK: u32 = 2;
 
-    /// Execute ticks `current_tick..end` running only the CPUs. The window
-    /// guarantees `settle_tick` is a no-op on each of these ticks unless a
+    /// Execute ticks `current_tick..end` running CPUs and optional inline PIO.
+    /// The window guarantees the rest of `settle_tick` is inert unless a
     /// core's own instruction changes something: an instruction that
     /// touched MMIO, faulted or performed an exception return
-    /// (`batch_break`) settles its tick and ends the batch. Every other
-    /// instruction only touches CPU state and plain memory, which no
-    /// peripheral observes per tick.
+    /// (`batch_break`) settles its tick and ends the batch. Quiet CPU
+    /// instructions only touch CPU state and plain memory; when PIO is
+    /// enabled, its due steps and GPIO resolution still run each tick.
     ///
     /// With core 1 running the cores stay in lockstep: every tick runs
     /// core 0's instruction, then core 1's, exactly as `step_one` does
@@ -1742,13 +1754,23 @@ impl Rp2350System {
     /// 0 on the next). `batch_break` is per instruction (`step_core`
     /// clears it on entry), so it is OR-ed over the tick: a break by
     /// either core still runs core 1's instruction before settling, as in
-    /// `step_one`. Returns `false` if a CPU error halted the system.
+    /// `step_one`. Sleeping cores loop per tick when PIO runs. Returns
+    /// `false` if a CPU error halted the system.
     #[inline(always)]
-    fn run_cpu_only_ticks(&mut self, end: Tick) -> bool {
+    fn run_cpu_only_ticks<const INLINE_PIO: bool>(&mut self, end: Tick) -> bool {
         // Core 1 can only be launched (or reset) by MMIO, which ends the
         // batch, so its run state is fixed across the quiet ticks.
         let core1_running = self.core1_running;
         if self.is_asleep(0) && (!core1_running || self.is_asleep(1)) {
+            if INLINE_PIO {
+                while self.current_tick < end {
+                    self.profile.inc_total_steps();
+                    self.current_tick = Tick(self.current_tick.0 + 1);
+                    self.step_due_pio_and_settle_gpio();
+                    self.count_quiet_tick_probes(core1_running);
+                }
+                return true;
+            }
             // Every running core sleeps and nothing inside the window can
             // wake one: an actionable NVIC pending bit / system exception /
             // IRQ line is excluded by the window (and so is every deadline
@@ -1789,6 +1811,9 @@ impl Rp2350System {
                 self.settle_tick();
                 return true;
             }
+            if INLINE_PIO {
+                self.step_due_pio_and_settle_gpio();
+            }
             self.count_quiet_tick_probes(core1_running);
         }
         true
@@ -1815,7 +1840,7 @@ impl Rp2350System {
     /// Exclusive end of the next CPU-only batch starting at `current_tick`,
     /// or `None` when this tick must take the full `step_one` path.
     ///
-    /// A tick is CPU-only when `settle_tick` would be a no-op on it. That
+    /// A tick is quiet when only PIO and GPIO work may remain in `settle_tick`. That
     /// holds while, for core 0 and (when running) core 1:
     /// - no IRQ line is asserted (`irq_lines`; the settle functions would
     ///   re-pend it, and NMI_MASK routing samples it), no RCP fault NMI is
@@ -1835,7 +1860,8 @@ impl Rp2350System {
     ///
     /// and globally: DMA and HSTX idle with no DMA / TIMER interrupt
     /// asserted, no GPIO re-resolve pending, and the tick is before the
-    /// next timer alarm, PIO and UART RX deadline.
+    /// next timer alarm and UART RX deadline. If PIO IRQ routing is added,
+    /// enabled PIO IRQs restore PIO deadlines as batch barriers.
     ///
     /// Inside the window those conditions can only change through a core's
     /// MMIO / fault / exception return, which ends the batch on that tick.
@@ -1843,7 +1869,7 @@ impl Rp2350System {
     /// events between calls. Timer::next_due reports whole microseconds,
     /// so subtract one microsecond before treating its result as a safe
     /// boundary.
-    fn cpu_only_window(&mut self, limit: Tick) -> Option<Tick> {
+    fn cpu_only_window(&mut self, limit: Tick) -> Option<(Tick, bool)> {
         const FIFO_IRQ: u32 = 1 << SIO_IRQ_FIFO;
         let nvic_busy = |nvic: &Nvic| {
             nvic.any_pending()
@@ -1881,15 +1907,20 @@ impl Rp2350System {
         if self.dma.ints0() | self.dma.ints1() | self.dma.ints2() | self.dma.ints3() != 0 {
             return None;
         }
-        for pio_due in [
+        let pio_due = [
             self.periph.pio0.next_due(),
             self.periph.pio1.next_due(),
             self.periph.pio2.next_due(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            due = due.min(pio_due.0);
+        ];
+        let inline_pio = pio_due.iter().any(Option::is_some);
+        let pio_irq_routed = self.pio_irq_routing_possible()
+            && (self.periph.pio0.has_irq_enabled()
+                || self.periph.pio1.has_irq_enabled()
+                || self.periph.pio2.has_irq_enabled());
+        if pio_irq_routed {
+            for pio_tick in pio_due.into_iter().flatten() {
+                due = due.min(pio_tick.0);
+            }
         }
         for rx_due in [
             self.periph.uart0.next_rx_due(now),
@@ -1906,7 +1937,15 @@ impl Rp2350System {
         }
         // A tick at `due` must execute the normal settle phase. The
         // CPU-only path may advance only to the tick immediately before it.
-        (now.saturating_add(1) < due).then_some(Tick(due - 1))
+        (now.saturating_add(1) < due).then_some((Tick(due - 1), inline_pio))
+    }
+
+    /// PIO IRQ outputs are not yet connected to the RP2350 settle/NVIC path.
+    /// Set this true when that routing is implemented so enabled IRQs make
+    /// PIO deadlines batch barriers again.
+    #[inline(always)]
+    fn pio_irq_routing_possible(&self) -> bool {
+        false
     }
 
     /// Re-derive pad output state from SIO GPIO + PIO0/1/2 + IO_BANK0 FUNCSEL.

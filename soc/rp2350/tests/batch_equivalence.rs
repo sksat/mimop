@@ -2,6 +2,7 @@
 //! These cases cover CPU-only stretches and the paths that must interrupt them.
 
 use essiun_core::time::Tick;
+use essiun_rp_common::pio::block::PioBlock;
 use essiun_rp_common::write_kind::WriteKind;
 use essiun_rp2350::snapshot::SnapshotRecorder;
 use essiun_rp2350::system::{CpuCore, Rp2350System};
@@ -36,6 +37,32 @@ fn compare(mut reference: Rp2350System, mut candidate: Rp2350System) {
             format!("{:?}", b.all()),
             "tick {target}"
         );
+        assert_eq!(
+            format!("{:?}", reference.resolved_gpio_hi),
+            format!("{:?}", candidate.resolved_gpio_hi)
+        );
+        for (left, right) in [
+            (&reference.periph.pio0, &candidate.periph.pio0),
+            (&reference.periph.pio1, &candidate.periph.pio1),
+            (&reference.periph.pio2, &candidate.periph.pio2),
+        ] {
+            assert_eq!(
+                (left.next_due(), left.fdebug, left.irq_flags),
+                (right.next_due(), right.fdebug, right.irq_flags),
+                "tick {target}"
+            );
+            assert_eq!(
+                format!("{:?}", left.sm),
+                format!("{:?}", right.sm),
+                "tick {target}"
+            );
+            assert_eq!(
+                format!("{:?}", left.fifo),
+                format!("{:?}", right.fifo),
+                "tick {target}"
+            );
+            assert_eq!(left.last_gpio_in(), right.last_gpio_in(), "tick {target}");
+        }
         for i in 0..2 {
             assert_eq!(
                 reference.nvic0.pending_word(i),
@@ -117,6 +144,32 @@ fn compare_every_tick(make: impl Fn() -> Rp2350System) {
             "tick {tick}"
         );
         assert_eq!(
+            format!("{:?}", reference.resolved_gpio_hi),
+            format!("{:?}", candidate.resolved_gpio_hi)
+        );
+        for (left, right) in [
+            (&reference.periph.pio0, &candidate.periph.pio0),
+            (&reference.periph.pio1, &candidate.periph.pio1),
+            (&reference.periph.pio2, &candidate.periph.pio2),
+        ] {
+            assert_eq!(
+                (left.next_due(), left.fdebug, left.irq_flags),
+                (right.next_due(), right.fdebug, right.irq_flags),
+                "tick {tick}"
+            );
+            assert_eq!(
+                format!("{:?}", left.sm),
+                format!("{:?}", right.sm),
+                "tick {tick}"
+            );
+            assert_eq!(
+                format!("{:?}", left.fifo),
+                format!("{:?}", right.fifo),
+                "tick {tick}"
+            );
+            assert_eq!(left.last_gpio_in(), right.last_gpio_in(), "tick {tick}");
+        }
+        assert_eq!(
             format!("{:?}", reference.scs0),
             format!("{:?}", candidate.scs0)
         );
@@ -178,6 +231,150 @@ fn active_dma_pio() -> Rp2350System {
     sys.periph.pio0.instr_mem[0] = 0;
     sys.periph.pio0.set_ctrl(1, Tick(0));
     sys
+}
+
+fn arm_pio(block: &mut PioBlock, program: &[u16], divider: u16, pin: u8, tick: Tick) {
+    block.instr_mem[..program.len()].copy_from_slice(program);
+    block.sm_config[0].set_base = pin;
+    block.sm_config[0].set_count = 1;
+    block.sm_config[0].in_base = pin;
+    block.sm_config[0].out_base = pin;
+    block.sm_config[0].wrap_top = (program.len() - 1) as u8;
+    block.clkdiv[0].int = divider;
+    block.set_ctrl(1, tick);
+}
+
+fn pio_loop() -> Rp2350System {
+    let mut sys = parked_loop();
+    sys.periph.io_bank0.write(0x4002_8004 + 25 * 8, 6);
+    arm_pio(
+        &mut sys.periph.pio0,
+        &[0xE081, 0xE001, 0xE000],
+        1,
+        25,
+        Tick(0),
+    );
+    sys
+}
+
+fn check_pio(make: impl Fn() -> Rp2350System) {
+    let mut probe = make();
+    probe.run_until(Tick(512));
+    assert!(probe.batched_ticks() > 0, "running PIO must enter a batch");
+    compare(make(), make());
+    compare_every_tick(make);
+}
+
+#[test]
+fn pio_toggle_feedback_and_cross_block() {
+    let mut toggles = pio_loop();
+    let mut levels = Vec::new();
+    for _ in 0..8 {
+        toggles.step_one();
+        levels.push(toggles.resolved_gpio.out() & (1 << 25) != 0);
+    }
+    assert!(levels.contains(&true) && levels.contains(&false));
+    check_pio(pio_loop);
+    check_pio(|| {
+        let mut sys = pio_loop();
+        arm_pio(
+            &mut sys.periph.pio0,
+            &[0xE081, 0xE001, 0x20B9, 0x4019, 0xE000, 0x2039],
+            1,
+            25,
+            Tick(0),
+        );
+        sys
+    });
+    check_pio(|| {
+        let mut sys = pio_loop();
+        arm_pio(
+            &mut sys.periph.pio1,
+            &[0x20B9, 0x4019, 0x2039, 0x4019],
+            3,
+            25,
+            Tick(0),
+        );
+        arm_pio(&mut sys.periph.pio2, &[0x4019, 0x20B9], 5, 25, Tick(0));
+        sys
+    });
+}
+
+#[test]
+fn pio_stalls_cpu_mmio_sleep_and_multicore() {
+    for instruction in [0x80A0, 0xC020] {
+        check_pio(|| {
+            let mut sys = pio_loop();
+            arm_pio(&mut sys.periph.pio0, &[instruction], 1, 25, Tick(0));
+            sys
+        });
+    }
+    let mut stalled = pio_loop();
+    arm_pio(&mut stalled.periph.pio0, &[0x80A0], 1, 25, Tick(0));
+    stalled.run_until(Tick(10));
+    assert_ne!(stalled.periph.pio0.fdebug & (1 << 24), 0);
+    for (code, addr) in [
+        (&[0x6808u16, 0xE7FD][..], 0xD000_0004),
+        (&[0x6008u16, 0xE7FD][..], 0x5020_0010),
+        (&[0x6808u16, 0xE7FD][..], 0x5020_0020),
+        (&[0x6808u16, 0xE7FD][..], 0x5020_0004),
+    ] {
+        let make = || {
+            let mut sys = pio_loop();
+            let bytes: Vec<u8> = code.iter().flat_map(|hw| hw.to_le_bytes()).collect();
+            sys.bus.sram_mut().load(0x2000_0000, &bytes);
+            let CpuCore::Arm(state) = &mut sys.core0 else {
+                unreachable!()
+            };
+            state.reg.r[0] = 1;
+            state.reg.r[1] = addr;
+            sys
+        };
+        compare_every_tick(make);
+    }
+    for sleep in [0xBF20u16, 0xBF30] {
+        check_pio(|| {
+            let mut sys = pio_loop();
+            sys.bus.sram_mut().load(0x2000_0000, &sleep.to_le_bytes());
+            sys
+        });
+    }
+    check_pio(|| {
+        let mut sys = pio_loop();
+        sys.launch_core1(0x2000_0000, 0x2007_0000, 0x2000_2000);
+        sys
+    });
+}
+
+#[test]
+fn pio_fifo_mmio_consumes_and_produces() {
+    for tx in [true, false] {
+        let make = || {
+            let mut sys = pio_loop();
+            let program: &[u16] = if tx {
+                &[0x80A0, 0x6001]
+            } else {
+                &[0x4019, 0x8020]
+            };
+            arm_pio(&mut sys.periph.pio0, program, 1, 25, Tick(0));
+            let code: &[u16] = if tx {
+                &[0x6008, 0x681A, 0xE7FC]
+            } else {
+                &[0x6808, 0x681A, 0xE7FC]
+            };
+            let bytes: Vec<u8> = code.iter().flat_map(|hw| hw.to_le_bytes()).collect();
+            sys.bus.sram_mut().load(0x2000_0000, &bytes);
+            let CpuCore::Arm(state) = &mut sys.core0 else {
+                unreachable!()
+            };
+            state.reg.r[0] = 1;
+            state.reg.r[1] = if tx { 0x5020_0010 } else { 0x5020_0020 };
+            state.reg.r[3] = 0x5020_0004;
+            sys
+        };
+        compare_every_tick(make);
+        compare(make(), make());
+    }
 }
 
 #[test]
