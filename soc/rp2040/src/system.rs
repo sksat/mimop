@@ -283,30 +283,27 @@ impl Rp2040System {
         }
         self.profile.inc_total_steps();
         self.bus.reset_banks();
-        self.tick_body(true, true);
+        self.tick_body::<true, true>();
         Some(self.current_tick)
     }
 
-    /// One tick after the `step_one` prologue: CPU0 (when `run_core0`),
-    /// CPU1 (when `run_core1`), DMA, PIO, timer, UART RX, ADC, RTC, PWM,
+    /// One tick after the `step_one` prologue: CPU0 (when `RUN_CORE0`),
+    /// CPU1 (when `RUN_CORE1`), DMA, PIO, timer, UART RX, ADC, RTC, PWM,
     /// then the post-step settle and `tick + 1`.
     ///
     /// `step_one` runs it with both flags set. The batch path in
     /// `run_until` clears the flag of each core whose instruction it has
     /// already executed on the tick that ended a CPU-only batch (core 0
-    /// broke: `run_core1 = true`; core 1 broke: both false), so both paths
-    /// share the exact same tail. Kept out of line so the per-tick
+    /// broke: `RUN_CORE1 = true`; core 1 broke: both false), so both paths
+    /// share the exact same tail. The flags are const generics and the CPU
+    /// part is inlined into each caller, so `step_one` tests no extra flags;
+    /// the tail stays a single out-of-line function so the per-tick
     /// peripheral/settle helpers keep a single call site.
-    #[inline(never)]
-    fn tick_body(&mut self, run_core0: bool, run_core1: bool) {
-        // CPU is always due at current_tick — no need to search for earliest.
-        // Step subsystems due at current_tick directly in SubsystemId order
-        // (CPU0 → DMA → PIO0 → PIO1 → Timer).
-        let current_tick = self.current_tick;
-
+    #[inline(always)]
+    fn tick_body<const RUN_CORE0: bool, const RUN_CORE1: bool>(&mut self) {
         // CPU0: always due (unless WFE sleeping, debug-halted, or stalled
         // mid-exception-entry from a previous tick).
-        if run_core0
+        if RUN_CORE0
             && !self.core0.is_wfe_sleeping()
             && !self.debug_halted[0]
             && !self.pending_exception_entry[0]
@@ -319,7 +316,7 @@ impl Rp2040System {
         // gate models the Cortex-M0+ behavior where a core that has begun the
         // exception-entry sequence cannot run thread code until stacking
         // completes; see `enter_pending_exception` for the defer policy.
-        if run_core1
+        if RUN_CORE1
             && self.core1.is_running()
             && !self.core1.is_wfe_sleeping()
             && !self.debug_halted[1]
@@ -327,6 +324,17 @@ impl Rp2040System {
         {
             self.step_cpu(1);
         }
+        self.tick_tail();
+    }
+
+    /// The part of a tick after the CPUs: DMA, PIO, timer, UART RX, ADC,
+    /// RTC, PWM, then the post-step settle and `tick + 1`.
+    #[inline(never)]
+    fn tick_tail(&mut self) {
+        // CPU is always due at current_tick — no need to search for earliest.
+        // Step subsystems due at current_tick directly in SubsystemId order
+        // (CPU0 → DMA → PIO0 → PIO1 → Timer).
+        let current_tick = self.current_tick;
 
         // DMA: due when active channels exist
         if self.dma.next_due(current_tick).is_some() {
@@ -500,6 +508,13 @@ impl Rp2040System {
         self.batched_ticks
     }
 
+    /// Whether `core` (0 or 1) has begun exception entry on a contended
+    /// tick and is stalled until stacking completes (see
+    /// `enter_pending_exception`). Diagnostic only.
+    pub fn is_exception_entry_pending(&self, core: usize) -> bool {
+        self.pending_exception_entry[core]
+    }
+
     #[inline(always)]
     fn run_cpu_only_ticks(&mut self, end: Tick) {
         // step_one resets bank ownership at the start of every tick and again
@@ -512,6 +527,11 @@ impl Rp2040System {
         // ends the batch, so its run state is fixed for the window.
         let core1_running = self.core1.is_running();
         while self.current_tick < end {
+            debug_assert_eq!(
+                core1_running,
+                self.core1.is_running(),
+                "core 1 run state changed inside a CPU-only batch"
+            );
             self.profile.inc_total_steps();
             if self.core0.is_wfe_sleeping() && (!core1_running || self.core1.is_wfe_sleeping()) {
                 // Every running core sleeps and nothing inside the window
@@ -534,7 +554,7 @@ impl Rp2040System {
             if !self.core0.is_wfe_sleeping() {
                 self.step_cpu(0);
                 if self.effects.batch_break {
-                    self.tick_body(false, true);
+                    self.tick_body::<false, true>();
                     return;
                 }
             }
@@ -542,7 +562,7 @@ impl Rp2040System {
             if core1_running && !self.core1.is_wfe_sleeping() {
                 self.step_cpu(1);
                 if self.effects.batch_break {
-                    self.tick_body(false, false);
+                    self.tick_body::<false, false>();
                     return;
                 }
             }

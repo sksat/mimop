@@ -32,12 +32,13 @@ fn state(sys: &Rp2040System) -> String {
     );
     for (i, core) in [&sys.core0, &sys.core1].into_iter().enumerate() {
         s += &format!(
-            "core{i} running {} wfe {} event {} exc_depth {} debug_halted {}\n",
+            "core{i} running {} wfe {} event {} exc_depth {} debug_halted {} entry_pending {}\n",
             core.is_running(),
             core.is_wfe_sleeping(),
             core.event_register(),
             core.active_exception_depth(),
             DebugTarget::is_halted(sys, i as u8),
+            sys.is_exception_entry_pending(i),
         );
     }
     s += &format!(
@@ -682,10 +683,13 @@ fn dual_core_batch_path_is_taken() {
     }
 }
 
-/// Both cores store every third tick: to the same SRAM word (core 1 loses
-/// the bank and is rolled back, then retries) and to adjacent words in
-/// different banks (no contention). Bank ownership must be reset per tick
-/// and core 1's rollback kept inside the batch.
+/// Both cores run the same 3-instruction store loop: to the same SRAM word
+/// and to adjacent words in different banks (no contention). In the
+/// same-bank case core 1 loses only on tick 0 (taken by `step_one`, since a
+/// fresh system is `gpio_dirty`); that stall offsets the two loops so they
+/// never store on the same tick again. Contention inside a batch is covered
+/// by `core1_rolled_back_inside_batch`. Bank ownership must be reset per
+/// tick, or core 1 would stall on core 0's stale ownership.
 #[test]
 fn dual_core_sram_writes_same_and_different_bank() {
     for (name, core1_addr) in [("same bank", 0x2001_0000u32), ("other bank", 0x2001_0004)] {
@@ -706,6 +710,90 @@ fn dual_core_sram_writes_same_and_different_bank() {
             assert!(probe.bus.sram().read32(0x2001_0004).unwrap() > 900);
         }
         check(make, 300);
+    }
+}
+
+/// Core 0 stores to one word on every tick for 200 ticks, then parks;
+/// core 1 runs [`STORE_LOOP`] on the same word. Each time core 1 reaches
+/// its `str` while core 0 is still storing it loses the bank, is rolled
+/// back and retries the next tick, so the contention happens on batched
+/// ticks (not only on the `step_one` tick 0).
+#[test]
+fn core1_rolled_back_inside_batch() {
+    let core0: Vec<u16> = [0x6013u16; 200].into_iter().chain([0xE7FE]).collect();
+    let make = || {
+        dual(&core0, &STORE_LOOP, |s| {
+            s.core0.cpu.r[2] = 0x2001_0000;
+            s.core1.cpu.r[2] = 0x2001_0000;
+        })
+    };
+    let mut probe = make();
+    probe.run_until(Tick(3_000));
+    assert!(probe.batched_ticks() >= 2_500, "batched");
+    assert!(
+        probe.bus.contention_count() > 100,
+        "core 1 contended on batched ticks: {}",
+        probe.bus.contention_count()
+    );
+    // After core 0 parks, core 1's loop runs uncontended.
+    assert!(probe.bus.sram().read32(0x2001_0000).unwrap() > 500);
+    check(make, 50);
+}
+
+/// SIO FIFO between two running cores: the pusher writes FIFO_WR and SEVs
+/// every 13 ticks; the popper sleeps in WFE, wakes on the FIFO event / SEV,
+/// drains FIFO_RD while FIFO_ST.VLD is set (storing the last word at
+/// 0x2001_0000 and counting pops in r6), then sleeps again. Each push and
+/// pop is MMIO, so the batch ends there and resumes in between. Both
+/// directions.
+#[test]
+fn fifo_push_wakes_wfe_and_drains() {
+    // adds r1,#1; str r1,[r0,#0x54] (FIFO_WR); sev; nop x10; b <adds>
+    let pusher: Vec<u16> = [0x3101u16, 0x6541, 0xBF40]
+        .into_iter()
+        .chain([0xBF00; 10])
+        .chain([0xE7F1])
+        .collect();
+    // 0: wfe
+    // 1: ldr r2,[r0,#0x50] (FIFO_ST); lsrs r2,r2,#1; bcc <wfe> (VLD clear)
+    // 4: ldr r3,[r0,#0x58] (FIFO_RD); str r3,[r5]; adds r6,#1; b <ldr FIFO_ST>
+    let popper = [
+        0xBF20u16, 0x6D02, 0x0852, 0xD3FB, 0x6D83, 0x602B, 0x3601, 0xE7F8,
+    ];
+    for core0_pushes in [true, false] {
+        eprintln!("core0 pushes: {core0_pushes}");
+        let make = || {
+            let (c0, c1) = if core0_pushes {
+                (&pusher[..], &popper[..])
+            } else {
+                (&popper[..], &pusher[..])
+            };
+            dual(c0, c1, |s| {
+                for cpu in [&mut s.core0.cpu, &mut s.core1.cpu] {
+                    cpu.r[0] = 0xD000_0000;
+                    cpu.r[5] = 0x2001_0000;
+                }
+            })
+        };
+        let mut probe = make();
+        probe.run_until(Tick(3_000));
+        let popper_core = if core0_pushes {
+            &probe.core1
+        } else {
+            &probe.core0
+        };
+        let pops = popper_core.cpu.r[6];
+        assert!(pops > 200, "popper drained {pops} words");
+        assert_eq!(
+            probe.bus.sram().read32(0x2001_0000),
+            Some(pops),
+            "every pushed word popped in order"
+        );
+        assert!(
+            probe.batched_ticks() >= 1_500,
+            "batched between FIFO accesses"
+        );
+        check(make, 100);
     }
 }
 
