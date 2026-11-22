@@ -268,3 +268,568 @@ fn paced_uart_arrival_interrupts_cpu_only_window() {
     }
     compare(a, b);
 }
+
+// ---------------------------------------------------------------------------
+// Lockstep dual core (DESIGN.md §12 "バッチ実行"): with core 1 running, a
+// batched tick still runs core 0's instruction, then core 1's, and handles
+// SEV / WFE / FIFO events right after each one; only the settle phase is
+// skipped. These cases compare *both* cores' architectural state, NVIC /
+// SCS / MPU, sleep + event state and the global monitor against
+// `step_one`, and check that the batch path actually ran.
+// ---------------------------------------------------------------------------
+
+const PROBES: [u32; 4] = [0x2001_0000, 0x2001_0004, 0x2001_0008, 0x2000_0100];
+const CORE1_CODE: u32 = 0x2000_0400;
+
+/// Debug-format every piece of state the dual-core batch path could
+/// plausibly diverge on. SRAM is compared separately.
+fn state(sys: &Rp2350System) -> String {
+    let mut rec = SnapshotRecorder::new();
+    rec.capture_with_probes(sys, "state", &PROBES);
+    let p = &sys.periph;
+    let mut s = format!(
+        "{:?}\ncpu0 {:?}\ncpu1 {:?}\nhalt {:?}\ncore1 {}\n",
+        rec.all(),
+        sys.core0,
+        sys.core1,
+        sys.halt_reason(),
+        sys.core1_is_running(),
+    );
+    for core in 0..2 {
+        s += &format!(
+            "core{core} wfe {} wfi {} event {}\n",
+            sys.is_wfe_sleeping(core),
+            sys.is_wfi_sleeping(core),
+            sys.event_register(core),
+        );
+    }
+    s += &format!(
+        "nvic0 {:?}\nnvic1 {:?}\nscs0 {:?}\nscs1 {:?}\nmpu0 {:?}\nmpu1 {:?}\n",
+        sys.nvic0, sys.nvic1, sys.scs0, sys.scs1, sys.mpu0, sys.mpu1
+    );
+    s += &format!(
+        "sio {:?}\ntimer0 {:?}\ntimer1 {:?}\nuart0 {:?}\nuart1 {:?}\nmonitor {:?}\n",
+        p.sio, p.timer0, p.timer1, p.uart0, p.uart1, sys.global_monitor
+    );
+    // Profile counters are all zero unless built with `--features profile`.
+    s += &format!(
+        "resolved {:?} {:?}\nrcp {:?}\nprofile {:?}\n",
+        sys.resolved_gpio,
+        sys.resolved_gpio_hi,
+        sys.rcp_fault(),
+        sys.profile
+    );
+    s
+}
+
+fn assert_same(reference: &Rp2350System, candidate: &Rp2350System, what: &str) {
+    assert_eq!(reference.current_tick(), candidate.current_tick(), "{what}");
+    assert_eq!(state(reference), state(candidate), "{what}");
+    let a = reference.bus.sram();
+    let b = candidate.bus.sram();
+    for offset in (0..a.size()).step_by(4) {
+        let addr = a.base() + offset as u32;
+        assert_eq!(a.read32(addr), b.read32(addr), "{what}, addr {addr:#x}");
+    }
+}
+
+const LADDER: [u64; 18] = [
+    1, 2, 3, 7, 31, 63, 64, 65, 127, 128, 255, 256, 512, 1024, 3000, 6000, 10_000, 20_000,
+];
+
+/// Compare a `run_until` candidate against a continuously stepped
+/// reference on [`LADDER`], then against a fresh candidate run to every
+/// tick of the first `every` ticks (so a window ends at each tick).
+fn check(make: impl Fn() -> Rp2350System, every: u64) {
+    let (mut reference, mut candidate) = (make(), make());
+    let start = reference.current_tick().0;
+    for target in LADDER.map(|t| start + t) {
+        while reference.current_tick().0 < target && !reference.is_halted() {
+            reference.step_one();
+        }
+        candidate.run_until(Tick(target));
+        assert_same(&reference, &candidate, &format!("tick {target}"));
+    }
+    let mut reference = make();
+    for tick in start + 1..=start + every {
+        reference.step_one();
+        let mut candidate = make();
+        candidate.run_until(Tick(tick));
+        assert_same(&reference, &candidate, &format!("every-tick {tick}"));
+    }
+}
+
+fn load(code: &[u16], at: u32, sys: &mut Rp2350System) {
+    let bytes: Vec<u8> = code.iter().flat_map(|hw| hw.to_le_bytes()).collect();
+    sys.bus.sram_mut().load(at, &bytes);
+}
+
+fn cpu(sys: &mut Rp2350System, core: usize) -> &mut essiun_rp2350::cpu::CpuState {
+    let c = if core == 0 {
+        &mut sys.core0
+    } else {
+        &mut sys.core1
+    };
+    let CpuCore::Arm(state) = c else {
+        unreachable!()
+    };
+    state
+}
+
+fn nvic(sys: &mut Rp2350System, core: usize) -> &mut essiun_rp2350::nvic::Nvic {
+    if core == 0 {
+        &mut sys.nvic0
+    } else {
+        &mut sys.nvic1
+    }
+}
+
+fn reg(sys: &mut Rp2350System, core: usize, r: usize) -> u32 {
+    cpu(sys, core).reg.r[r]
+}
+
+/// Point exception `number`'s vector (shared table at 0x2000_1000) at
+/// `handler`.
+fn vector(sys: &mut Rp2350System, number: u32, handler: u32) {
+    sys.bus
+        .sram_mut()
+        .load(0x2000_1000 + number * 4, &(handler | 1).to_le_bytes());
+}
+
+/// Core 0 runs `core0` at 0x2000_0000, core 1 runs `core1` at
+/// [`CORE1_CODE`] (launched directly; both cores share the vector table at
+/// 0x2000_1000); `setup` then adjusts registers or peripherals.
+fn dual(core0: &[u16], core1: &[u16], setup: impl Fn(&mut Rp2350System)) -> Rp2350System {
+    let mut sys = Rp2350System::new();
+    load(core0, 0x2000_0000, &mut sys);
+    load(core1, CORE1_CODE, &mut sys);
+    let c0 = cpu(&mut sys, 0);
+    c0.reg.pc = 0x2000_0000;
+    c0.reg.sp_main = 0x2004_0000;
+    sys.scs0.write(0xD08, 0x2000_1000);
+    sys.launch_core1(CORE1_CODE | 1, 0x2003_0000, 0x2000_1000);
+    setup(&mut sys);
+    sys
+}
+
+/// Run one `step_one` first so the host pokes a test makes afterwards are
+/// what the very next `run_until` tick sees.
+fn settled(mut sys: Rp2350System) -> Rp2350System {
+    sys.step_one();
+    sys
+}
+
+/// `adds r4,#1; b <adds>`
+const COUNTER: [u16; 2] = [0x3401, 0xE7FD];
+/// `str r3,[r2]; adds r3,#1; b <str>`
+const STORE_LOOP: [u16; 3] = [0x6013, 0x3301, 0xE7FC];
+
+#[test]
+fn dual_core_batch_path_is_taken() {
+    let mut sys = dual(&[0xE7FE], &[0xE7FE], |_| {});
+    sys.run_until(Tick(100_000));
+    assert!(
+        sys.batched_ticks() >= 99_000,
+        "dual parked loop batched only {} of 100000 ticks",
+        sys.batched_ticks()
+    );
+    let mut sys = dual(&COUNTER, &COUNTER, |_| {});
+    sys.run_until(Tick(10_000));
+    assert_eq!(reg(&mut sys, 0, 4), 5_000, "core0 ran every tick");
+    assert_eq!(reg(&mut sys, 1, 4), 5_000, "core1 ran every tick");
+    check(|| dual(&COUNTER, &COUNTER, |_| {}), 300);
+    if let Some(elf) =
+        essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "dualcore_idle")
+    {
+        let make = || {
+            let mut sys = Rp2350System::new();
+            sys.load_elf(&elf).unwrap();
+            sys
+        };
+        let mut sys = make();
+        sys.run_until(Tick(100_000));
+        assert!(sys.core1_is_running());
+        assert!(
+            sys.batched_ticks() >= 90_000,
+            "dualcore_idle batched only {} of 100000 ticks",
+            sys.batched_ticks()
+        );
+        check(make, 200);
+    }
+}
+
+/// Both cores run [`STORE_LOOP`], to the same SRAM word and to different
+/// words.
+#[test]
+fn dual_core_sram_stores() {
+    for core1_addr in [0x2001_0000u32, 0x2001_0004] {
+        let make = || {
+            dual(&STORE_LOOP, &STORE_LOOP, |s| {
+                cpu(s, 0).reg.r[2] = 0x2001_0000;
+                cpu(s, 1).reg.r[2] = core1_addr;
+            })
+        };
+        let mut probe = make();
+        probe.run_until(Tick(3_000));
+        assert!(probe.batched_ticks() >= 2_900, "{core1_addr:#x}: batched");
+        check(make, 300);
+    }
+}
+
+/// Core 0 increments a word with an LDREX / STREX loop (counting failed
+/// STREXes in r4) while core 1 stores to the same word every third tick:
+/// core 1's plain store clears core 0's reservation through the global
+/// monitor on batched ticks.
+#[test]
+fn exclusive_reservation_lost_to_other_core_inside_batch() {
+    // ldrex r1,[r2]; adds r1,#1; strex r3,r1,[r2]; adds r4,r4,r3; b <ldrex>
+    let core0 = [0xE852, 0x1F00, 0x3101, 0xE842, 0x1300, 0x18E4, 0xE7F8];
+    let make = || {
+        dual(&core0, &STORE_LOOP, |s| {
+            cpu(s, 0).reg.r[2] = 0x2001_0000;
+            cpu(s, 1).reg.r[2] = 0x2001_0000;
+        })
+    };
+    let mut probe = make();
+    probe.run_until(Tick(3_000));
+    assert!(probe.batched_ticks() >= 2_900, "batched");
+    let failures = reg(&mut probe, 0, 4);
+    assert!(failures > 100, "STREX failed only {failures} times");
+    check(make, 300);
+}
+
+/// SEV from one core wakes the other's WFE: core 0's SEV lets core 1 run on
+/// the same tick, core 1's SEV lets core 0 run on the next tick.
+#[test]
+fn sev_wakes_the_other_core_inside_a_batch() {
+    // nop x5; sev; b <first nop>
+    let sender: Vec<u16> = [0xBF00u16; 5].into_iter().chain([0xBF40, 0xE7F8]).collect();
+    // wfe; adds r4,#1; b <wfe>
+    let waiter = [0xBF20u16, 0x3401, 0xE7FC];
+    for core0_sends in [true, false] {
+        eprintln!("core0 sends: {core0_sends}");
+        let make = || {
+            if core0_sends {
+                dual(&sender, &waiter, |_| {})
+            } else {
+                dual(&waiter, &sender, |_| {})
+            }
+        };
+        let mut probe = make();
+        probe.run_until(Tick(3_000));
+        let woken = reg(&mut probe, core0_sends as usize, 4);
+        assert!(woken > 300, "waiter woken {woken} times");
+        assert!(probe.batched_ticks() >= 2_900, "batched");
+        check(make, 300);
+    }
+}
+
+/// SIO FIFO between two running cores: the pusher writes FIFO_WR and SEVs
+/// every 13 ticks; the popper sleeps in WFE, wakes on the FIFO event / SEV,
+/// drains FIFO_RD while FIFO_ST.VLD is set (storing the last word at
+/// 0x2001_0000 and counting pops in r6), then sleeps again. Each push and
+/// pop is MMIO, so the batch ends there; the popper's VLD also pends
+/// SIO_IRQ_FIFO (disabled) on its NVIC until the drain. Both directions.
+#[test]
+fn fifo_push_wakes_wfe_and_drains() {
+    // adds r1,#1; str r1,[r0,#0x54] (FIFO_WR); sev; nop x10; b <adds>
+    let pusher: Vec<u16> = [0x3101u16, 0x6541, 0xBF40]
+        .into_iter()
+        .chain([0xBF00; 10])
+        .chain([0xE7F1])
+        .collect();
+    // 0: wfe
+    // 1: ldr r2,[r0,#0x50] (FIFO_ST); lsrs r2,r2,#1; bcc <wfe> (VLD clear)
+    // 4: ldr r3,[r0,#0x58] (FIFO_RD); str r3,[r5]; adds r6,#1; b <ldr FIFO_ST>
+    let popper = [
+        0xBF20u16, 0x6D02, 0x0852, 0xD3FB, 0x6D83, 0x602B, 0x3601, 0xE7F8,
+    ];
+    for core0_pushes in [true, false] {
+        eprintln!("core0 pushes: {core0_pushes}");
+        let make = || {
+            let (c0, c1) = if core0_pushes {
+                (&pusher[..], &popper[..])
+            } else {
+                (&popper[..], &pusher[..])
+            };
+            dual(c0, c1, |s| {
+                for core in 0..2 {
+                    cpu(s, core).reg.r[0] = 0xD000_0000;
+                    cpu(s, core).reg.r[5] = 0x2001_0000;
+                }
+            })
+        };
+        let mut probe = make();
+        probe.run_until(Tick(3_000));
+        let pops = reg(&mut probe, core0_pushes as usize, 6);
+        assert!(pops > 200, "popper drained {pops} words");
+        assert_eq!(
+            probe.bus.sram().read32(0x2001_0000),
+            Some(pops),
+            "every pushed word popped in order"
+        );
+        assert!(
+            probe.batched_ticks() >= 1_500,
+            "batched between FIFO accesses: {}",
+            probe.batched_ticks()
+        );
+        check(make, 100);
+    }
+}
+
+/// Core 0 sleeps in WFI, core 1 in WFE. TIMER0 alarms 0 / 1 wake core 0
+/// through its IRQ (core 1 has the lines pending but disabled, which must
+/// not refuse windows); the handler acknowledges INTR, counts at
+/// 0x2001_0000 and SEVs core 1, which counts at 0x2001_0004 and sleeps
+/// again. With `both_irq`, core 1 also enables the IRQs and takes them,
+/// counting at 0x2001_0008.
+fn dual_sleep(both_irq: bool) -> Rp2350System {
+    // core1: wfe; ldr r0,[r5]; adds r0,#1; str r0,[r5]; b <wfe>
+    let core1 = [0xBF20u16, 0x6828, 0x3001, 0x6028, 0xE7FA];
+    // core0: wfi; b <wfi>
+    let mut sys = dual(&[0xBF30, 0xE7FD], &core1, |s| {
+        cpu(s, 1).reg.r[5] = 0x2001_0004;
+        for core in 0..2 {
+            let c = cpu(s, core);
+            c.reg.r[1] = 0x3;
+            c.reg.r[2] = 0x400B_003C; // TIMER0 INTR (W1C)
+            c.reg.r[3] = 0x2001_0000 + 8 * core as u32;
+        }
+        s.nvic0.write_reg(0x100, 0x3);
+        if both_irq {
+            s.nvic1.write_reg(0x100, 0x3);
+        }
+    });
+    // Handler: str r1,[r2]; ldr r0,[r3]; adds r0,#1; str r0,[r3]; sev; bx lr
+    load(
+        &[0x6011, 0x6818, 0x3001, 0x6018, 0xBF40, 0x4770],
+        0x2000_0200,
+        &mut sys,
+    );
+    vector(&mut sys, 16, 0x2000_0200);
+    vector(&mut sys, 17, 0x2000_0200);
+    sys.periph.timer0.write(Tick(0), 0x40, 0x3); // INTE
+    sys.periph.timer0.write(Tick(0), 0x10, 3); // ALARM0 @ 3 us
+    sys.periph.timer0.write(Tick(0), 0x14, 70); // ALARM1 @ 70 us
+    sys
+}
+
+#[test]
+fn both_cores_sleep_woken_by_irq_and_sev() {
+    for both_irq in [false, true] {
+        eprintln!("both_irq: {both_irq}");
+        let mut probe = dual_sleep(both_irq);
+        probe.run_until(Tick(20_000));
+        let sram = probe.bus.sram();
+        assert_eq!(sram.read32(0x2001_0000), Some(2), "core0 took both alarms");
+        assert!(sram.read32(0x2001_0004).unwrap() >= 2, "core1 woken by SEV");
+        if both_irq {
+            assert_eq!(sram.read32(0x2001_0008), Some(2), "core1 took both");
+        } else {
+            assert_ne!(probe.nvic1.pending_word(0) & 0x3, 0, "core1 line latched");
+        }
+        assert!(
+            probe.batched_ticks() >= 19_000,
+            "both-asleep ticks batched: {}",
+            probe.batched_ticks()
+        );
+        check(|| dual_sleep(both_irq), 600);
+    }
+}
+
+/// Core 1's SysTick (RVR = 999, processor clock) pends SysTick every 1000
+/// ticks while both cores count; core 1's handler counts in r5. The window
+/// must stop before core 1's next SysTick fire, not only core 0's.
+#[test]
+fn core1_systick_bounds_the_window() {
+    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    let make = || {
+        let mut sys = dual(&COUNTER, &COUNTER, |s| {
+            s.scs1.systick_write(SYST_RVR, 999, 0);
+            s.scs1
+                .systick_write(SYST_CSR, csr::ENABLE | csr::TICKINT | csr::CLKSOURCE, 0);
+        });
+        // SysTick handler: adds r5,#1; bx lr
+        load(&[0x3501, 0x4770], 0x2000_0300, &mut sys);
+        vector(&mut sys, 15, 0x2000_0300);
+        sys
+    };
+    let mut probe = make();
+    probe.run_until(Tick(10_000));
+    let fired = reg(&mut probe, 1, 5);
+    assert!(
+        (9..=10).contains(&fired),
+        "core1 SysTick fired {fired} times"
+    );
+    assert_eq!(reg(&mut probe, 0, 5), 0, "core0 has no SysTick");
+    assert!(probe.batched_ticks() >= 9_000, "batched");
+    check(make, 1_100);
+}
+
+/// Window preconditions that involve core 1, poked from the host between
+/// `run_until` calls.
+#[test]
+fn core1_window_preconditions() {
+    let base = || {
+        let mut sys = dual(&COUNTER, &COUNTER, |_| {});
+        // IRQ 5 / PendSV handler: adds r5,#1; bx lr
+        load(&[0x3501, 0x4770], 0x2000_0200, &mut sys);
+        vector(&mut sys, 16 + 5, 0x2000_0200);
+        vector(&mut sys, 14, 0x2000_0200);
+        settled(sys)
+    };
+
+    // Enabled pending IRQ on core 1: taken on the next settle.
+    let enabled_pending = move || {
+        let mut sys = base();
+        sys.nvic1.write_reg(0x100, 1 << 5);
+        sys.nvic1.set_pending(5);
+        sys
+    };
+    let mut probe = enabled_pending();
+    probe.run_until(Tick(50));
+    assert_eq!(reg(&mut probe, 1, 5), 1, "core1 took IRQ 5");
+    check(enabled_pending, 100);
+
+    // Pended PendSV on core 1.
+    let pendsv = move || {
+        let mut sys = base();
+        sys.scs1.set_pendsv(true);
+        sys
+    };
+    let mut probe = pendsv();
+    probe.run_until(Tick(50));
+    assert_eq!(reg(&mut probe, 1, 5), 1, "core1 took PendSV");
+    check(pendsv, 100);
+
+    // A disabled pending IRQ on either core is inert for
+    // check_pending_irqs (SCR.SEVONPEND is not modelled), so windows open.
+    let disabled_pending = move || {
+        let mut sys = base();
+        sys.nvic0.set_pending(5);
+        sys.nvic1.set_pending(6);
+        sys
+    };
+    let mut probe = disabled_pending();
+    probe.run_until(Tick(3_000));
+    assert!(probe.batched_ticks() >= 2_900, "disabled pending batched");
+    assert!(probe.nvic0.is_pending(5) && probe.nvic1.is_pending(6));
+    check(disabled_pending, 100);
+
+    // SIO_IRQ_FIFO cases. The pending level converges again on the settle
+    // of the last tick of each `run_until`, so the affected core observes
+    // it mid-batch: every 13 ticks it reads its own NVIC_ISPR0 and stores
+    // it at 0x2001_0000 + 4 * core.
+    // nop x10; ldr r1,[r2]; str r1,[r3]; b <first nop>
+    let observer: Vec<u16> = [0xBF00u16; 10]
+        .into_iter()
+        .chain([0x6811, 0x6019, 0xE7F2])
+        .collect();
+    let fifo_irq = essiun_rp2350::sio::SIO_IRQ_FIFO;
+    for core in 0..2 {
+        let observed = |poke: &dyn Fn(&mut Rp2350System)| {
+            let (c0, c1) = if core == 0 {
+                (&observer[..], &COUNTER[..])
+            } else {
+                (&COUNTER[..], &observer[..])
+            };
+            let mut sys = settled(dual(c0, c1, |s| {
+                cpu(s, core).reg.r[2] = 0xE000_E200; // NVIC_ISPR0
+                cpu(s, core).reg.r[3] = 0x2001_0000 + 4 * core as u32;
+            }));
+            poke(&mut sys);
+            sys
+        };
+        // A disabled SIO_IRQ_FIFO pending bit with an empty RX FIFO is
+        // *not* inert: the settle phase clears it (level-sensitive VLD).
+        let stale_fifo_pend = || observed(&|s| nvic(s, core).set_pending(fifo_irq));
+        check(stale_fifo_pend, 100);
+        // Data in the core's RX FIFO (host push, no MMIO): the settle
+        // phase pends SIO_IRQ_FIFO on that core every tick.
+        let rx = || observed(&|s| s.periph.sio.fifo.push_rx(core as u32, 0x1234));
+        let mut probe = rx();
+        probe.run_until(Tick(40));
+        assert!(nvic(&mut probe, core).is_pending(fifo_irq));
+        assert_eq!(
+            probe.bus.sram().read32(0x2001_0000 + 4 * core as u32),
+            Some(1 << fifo_irq),
+            "core{core} saw its SIO_IRQ_FIFO pending"
+        );
+        check(rx, 100);
+    }
+}
+
+/// An MMIO write by either core ends the batch on that tick, which still
+/// runs core 1 (after a core 0 break) and the full settle phase.
+///
+/// - GPIO: the writer toggles GPIO0 through SIO GPIO_OUT_XOR (FUNCSEL =
+///   SIO, OE set), so the resolved pad state changes on that very tick.
+/// - NVIC: the writer pends its own enabled IRQ 5 through NVIC_ISPR0, so
+///   the settle of that tick takes it. The handler logs the writer's loop
+///   counter r4 at each entry (array at r7), which would differ if the
+///   entry slipped to the end of the batch.
+#[test]
+fn mmio_write_by_either_core_ends_batch() {
+    // str r1,[r0]; adds r4,#1 x6; b <str>
+    let writer: Vec<u16> = [0x6001u16]
+        .into_iter()
+        .chain([0x3401; 6])
+        .chain([0xE7F7])
+        .collect();
+    for (what, target, value) in [
+        ("gpio", 0xD000_0028u32, 1u32), // SIO GPIO_OUT_XOR
+        ("nvic", 0xE000_E200, 1 << 5),  // NVIC_ISPR0
+    ] {
+        for core0_writes in [true, false] {
+            eprintln!("{what}: core0 writes: {core0_writes}");
+            let writer_core = (!core0_writes) as usize;
+            let make = || {
+                let (c0, c1) = if core0_writes {
+                    (&writer[..], &COUNTER[..])
+                } else {
+                    (&COUNTER[..], &writer[..])
+                };
+                let mut sys = dual(c0, c1, |s| {
+                    let w = cpu(s, writer_core);
+                    w.reg.r[0] = target;
+                    w.reg.r[1] = value;
+                    w.reg.r[7] = 0x2001_0000;
+                    s.periph.io_bank0.write(0x4002_8004, 5); // GPIO0 FUNCSEL = SIO
+                    s.periph.sio.write(0, 0x038, 1); // GPIO_OE_SET
+                    nvic(s, writer_core).write_reg(0x100, 1 << 5);
+                });
+                // IRQ 5 handler: str r4,[r7]; adds r7,#4; bx lr
+                load(&[0x603C, 0x3704, 0x4770], 0x2000_0200, &mut sys);
+                vector(&mut sys, 16 + 5, 0x2000_0200);
+                settled(sys)
+            };
+            let mut probe = make();
+            probe.run_until(Tick(3_000));
+            assert!(probe.batched_ticks() >= 2_000, "batched between writes");
+            if what == "nvic" {
+                let entries = (reg(&mut probe, writer_core, 7) - 0x2001_0000) / 4;
+                assert!(entries > 100, "IRQ 5 taken {entries} times");
+            }
+            check(make, 100);
+        }
+    }
+}
+
+/// A fault on core 1 (UDF -> HardFault) inside a batch settles its tick;
+/// the HardFault handler parks.
+#[test]
+fn core1_fault_inside_batch() {
+    // nop x20; udf #0
+    let core1: Vec<u16> = [0xBF00u16; 20].into_iter().chain([0xDE00]).collect();
+    let make = || {
+        let mut sys = dual(&COUNTER, &core1, |_| {});
+        load(&[0xE7FE], 0x2000_0300, &mut sys);
+        vector(&mut sys, 3, 0x2000_0300);
+        sys
+    };
+    let mut probe = make();
+    probe.run_until(Tick(200));
+    assert!(!probe.is_halted());
+    assert_eq!(cpu(&mut probe, 1).reg.pc, 0x2000_0300, "in HardFault");
+    check(make, 100);
+}

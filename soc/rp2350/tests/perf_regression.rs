@@ -292,3 +292,58 @@ fn perf_decode_cache_thrash() {
         "rp2350 decode_cache_thrash {miss:.3e} steps/sec below absolute floor"
     );
 }
+
+static DUALCORE_IDLE_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| firmware::build_m33_asm(MANIFEST_DIR, "dualcore_idle"));
+
+/// Best-of-[`PERF_REPS`] ticks/sec of `elf` after a 100k-tick boot (core 1
+/// launched), driven by `step_one` (`batched == false`) or one `run_until`.
+fn measure_elf_sps(elf: &[u8], steps: u64, batched: bool) -> f64 {
+    let mut best = 0.0f64;
+    for _ in 0..PERF_REPS {
+        let mut sys = Rp2350System::new();
+        sys.load_elf(elf).expect("ELF load");
+        sys.run_until(Tick(100_000));
+        let t0 = Instant::now();
+        if batched {
+            sys.run_until(Tick(100_000 + steps));
+        } else {
+            for _ in 0..steps {
+                sys.step_one();
+            }
+        }
+        let dt = t0.elapsed();
+        assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+        best = best.max(steps as f64 / dt.as_secs_f64());
+    }
+    best
+}
+
+/// Dual-core batch path: `run_until` on dualcore_idle (both cores on
+/// `b .`, batched in lockstep: core 0 then core 1 every tick, settle
+/// skipped) against `step_one`. Host x86 instruction counts give ~1.30x
+/// (DESIGN.md §12); wall clock measured 1.17-1.22x (release and debug,
+/// 2026-11). The lower gate leaves room for timing noise but trips if
+/// dual-core windows stop opening (the ratio then drops to ~1.0).
+#[test]
+fn batch_gain_dualcore_idle() {
+    let _serial = serialize_perf_test();
+    let Some(elf) = DUALCORE_IDLE_ELF.as_ref() else {
+        eprintln!("skipping: arm-none-eabi toolchain not available");
+        return;
+    };
+    let steps = 1_000_000;
+    let per_tick = measure_elf_sps(elf, steps, false);
+    let batched = measure_elf_sps(elf, steps, true);
+    let gain = batched / per_tick;
+    let min_gain = 1.08;
+    println!(
+        "rp2350 batch_gain_dualcore_idle: run_until {batched:.3e} / step_one {per_tick:.3e} \
+         = {gain:.2}x, threshold >= {min_gain:.2}x"
+    );
+    assert!(
+        gain >= min_gain,
+        "run_until is only {gain:.2}x step_one on dualcore_idle, expected >= {min_gain}x. \
+         Check: cpu_only_window refusals with core 1 running, batch per-tick work."
+    );
+}

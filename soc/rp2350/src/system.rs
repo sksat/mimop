@@ -298,6 +298,9 @@ pub struct Rp2350System {
     gpio_dirty: bool,
     /// The most recent CPU instruction touched MMIO or entered a fault path.
     batch_break: bool,
+    /// Ticks executed through the CPU-only batch path of `run_until`
+    /// (diagnostic; lets tests check the batch path actually runs).
+    batched_ticks: u64,
     pub current_tick: Tick,
     halted: bool,
     halt_reason: Option<String>,
@@ -376,6 +379,7 @@ impl Rp2350System {
             resolved_gpio_hi: GpioState::new(),
             gpio_dirty: false,
             batch_break: false,
+            batched_ticks: 0,
             current_tick: Tick::ZERO,
             halted: false,
             halt_reason: None,
@@ -532,6 +536,18 @@ impl Rp2350System {
     /// Whether core `core_id` is currently sleeping on WFI.
     pub fn is_wfi_sleeping(&self, core_id: usize) -> bool {
         self.wfi_sleeping[core_id]
+    }
+
+    /// Core `core_id`'s SEV / WFE event register. Diagnostic only.
+    pub fn event_register(&self, core_id: usize) -> bool {
+        self.event_register[core_id]
+    }
+
+    /// Ticks run through the CPU-only batch path of `run_until` so far
+    /// (including the tick whose instruction ended a batch). Diagnostic
+    /// only: `step_one` never counts.
+    pub fn batched_ticks(&self) -> u64 {
+        self.batched_ticks
     }
 
     /// The latched RCP fault, if any. It is held as an NMI on both cores
@@ -1610,6 +1626,11 @@ impl Rp2350System {
     }
 
     /// Run until the tick limit or halt.
+    ///
+    /// Equivalent to calling [`Self::step_one`] until `limit`, but executes
+    /// runs of *CPU-only* ticks (see [`Self::cpu_only_window`]) without the
+    /// per-tick settle phase. `step_one` stays the reference path;
+    /// `tests/batch_equivalence.rs` checks the two agree tick by tick.
     pub fn run_until(&mut self, limit: Tick) {
         while self.current_tick < limit && !self.halted {
             let Some(end) = self.cpu_only_window(limit) else {
@@ -1618,48 +1639,153 @@ impl Rp2350System {
                 }
                 continue;
             };
-            while self.current_tick < end {
-                self.profile.inc_total_steps();
-                if !self.step_core(0) {
-                    return;
-                }
-                // A core0 SIO FIFO write can launch core1 in this very
-                // instruction. step_one then executes core1 before settling
-                // the tick, so do the same even though the window began
-                // single-core.
-                if self.core1_running {
-                    if !self.step_core(1) {
-                        return;
-                    }
-                    self.current_tick = Tick(self.current_tick.0 + 1);
-                    self.settle_tick();
-                    break;
-                }
-                self.current_tick = Tick(self.current_tick.0 + 1);
-                if self.batch_break {
-                    self.settle_tick();
-                    break;
-                }
-                // These probes would run on every quiet tick in step_one.
-                // Keep the optional profile counters observationally equal.
-                self.profile.inc_timer_settles();
-                self.profile.inc_irq_checks();
+            let start = self.current_tick.0;
+            let alive = self.run_cpu_only_ticks(end);
+            self.batched_ticks += self.current_tick.0 - start;
+            if !alive {
+                // A CPU error halted the system mid-tick (the tick stays
+                // unadvanced, as in step_one).
+                break;
             }
         }
     }
 
-    /// Exclusive upper bound for CPU-only ticks. A 64-tick cap keeps
-    /// scheduling responsive to externally injected events between calls.
-    /// Timer::next_due reports whole microseconds, so subtract one
-    /// microsecond before treating its result as a safe boundary.
+    /// Execute ticks `current_tick..end` running only the CPUs. The window
+    /// guarantees `settle_tick` is a no-op on each of these ticks unless a
+    /// core's own instruction changes something: an instruction that
+    /// touched MMIO, faulted or performed an exception return
+    /// (`batch_break`) settles its tick and ends the batch. Every other
+    /// instruction only touches CPU state and plain memory, which no
+    /// peripheral observes per tick.
+    ///
+    /// With core 1 running the cores stay in lockstep: every tick runs
+    /// core 0's instruction, then core 1's, exactly as `step_one` does
+    /// (SEV / WFE / FIFO events handled right after each instruction, so
+    /// core 0's SEV wakes core 1 on the same tick and core 1's wakes core
+    /// 0 on the next). `batch_break` is per instruction (`step_core`
+    /// clears it on entry), so it is OR-ed over the tick: a break by
+    /// either core still runs core 1's instruction before settling, as in
+    /// `step_one`. Returns `false` if a CPU error halted the system.
+    #[inline(always)]
+    fn run_cpu_only_ticks(&mut self, end: Tick) -> bool {
+        // Core 1 can only be launched (or reset) by MMIO, which ends the
+        // batch, so its run state is fixed across the quiet ticks.
+        let core1_running = self.core1_running;
+        if self.is_asleep(0) && (!core1_running || self.is_asleep(1)) {
+            // Every running core sleeps and nothing inside the window can
+            // wake one: an actionable NVIC pending bit / system exception /
+            // IRQ line is excluded by the window (and so is every deadline
+            // that could raise one), SEV needs an awake core, and FIFO
+            // events need MMIO. A sleeping core's `step_core` does nothing,
+            // so skip to the window end. Checked once per window rather
+            // than per tick: a core that falls asleep mid-window just runs
+            // no-op `step_core`s until the next window jumps.
+            for _ in self.current_tick.0..end.0 {
+                self.profile.inc_total_steps();
+                self.count_quiet_tick_probes(core1_running);
+            }
+            self.current_tick = end;
+            return true;
+        }
+        while self.current_tick < end {
+            debug_assert_eq!(
+                core1_running, self.core1_running,
+                "core 1 run state changed inside a CPU-only batch"
+            );
+            self.profile.inc_total_steps();
+            if !self.step_core(0) {
+                return false;
+            }
+            let mut brk = self.batch_break;
+            // Read the run state after core 0's instruction: a core 0 SIO
+            // FIFO write can launch core 1 in this very instruction (that
+            // write is MMIO, so `brk` is already set), and step_one then
+            // executes core 1 before settling the tick.
+            if self.core1_running {
+                if !self.step_core(1) {
+                    return false;
+                }
+                brk |= self.batch_break;
+            }
+            self.current_tick = Tick(self.current_tick.0 + 1);
+            if brk {
+                self.settle_tick();
+                return true;
+            }
+            self.count_quiet_tick_probes(core1_running);
+        }
+        true
+    }
+
+    /// Whether `core_id` sleeps in WFE or WFI (its `step_core` is a no-op).
+    #[inline(always)]
+    fn is_asleep(&self, core_id: usize) -> bool {
+        self.wfe_sleeping[core_id] || self.wfi_sleeping[core_id]
+    }
+
+    /// Optional profile counters that `settle_tick` bumps on every quiet
+    /// tick (no-ops unless the `profile` feature is on): one timer settle
+    /// pass and one IRQ check per running core.
+    #[inline(always)]
+    fn count_quiet_tick_probes(&mut self, core1_running: bool) {
+        self.profile.inc_timer_settles();
+        self.profile.inc_irq_checks();
+        if core1_running {
+            self.profile.inc_irq_checks();
+        }
+    }
+
+    /// Exclusive end of the next CPU-only batch starting at `current_tick`,
+    /// or `None` when this tick must take the full `step_one` path.
+    ///
+    /// A tick is CPU-only when `settle_tick` would be a no-op on it. That
+    /// holds while, for core 0 and (when running) core 1:
+    /// - no IRQ line is asserted (`irq_lines`; the settle functions would
+    ///   re-pend it, and NMI_MASK routing samples it), no RCP fault NMI is
+    ///   latched, the core's SIO RX FIFO is empty (VLD would pend
+    ///   SIO_IRQ_FIFO);
+    /// - no system exception is pending and no NVIC IRQ is both pending
+    ///   and enabled, so `check_pending_irqs` does nothing (no entry, no
+    ///   WFE / WFI wake). A pending-but-disabled bit is inert there, which
+    ///   matters for dual core: a shared line (TIMER, DMA) pends on both
+    ///   NVICs and stays latched on a core that never enables it. This
+    ///   relies on SCR.SEVONPEND being unmodelled (SCR is RAZ/WI here), so
+    ///   a disabled pending IRQ never becomes a WFE wake event; modelling
+    ///   SEVONPEND requires refusing the window on any new pending bit.
+    ///   The one exception is SIO_IRQ_FIFO: its settle *clears* a stale
+    ///   pending bit once VLD drops, so it refuses even when disabled;
+    /// - the tick is before the core's next SysTick fire;
+    ///
+    /// and globally: DMA and HSTX idle with no DMA / TIMER interrupt
+    /// asserted, no GPIO re-resolve pending, and the tick is before the
+    /// next timer alarm, PIO and UART RX deadline.
+    ///
+    /// Inside the window those conditions can only change through a core's
+    /// MMIO / fault / exception return, which ends the batch on that tick.
+    /// A 64-tick cap keeps scheduling responsive to externally injected
+    /// events between calls. Timer::next_due reports whole microseconds,
+    /// so subtract one microsecond before treating its result as a safe
+    /// boundary.
     fn cpu_only_window(&mut self, limit: Tick) -> Option<Tick> {
-        if self.core1_running
-            || self.gpio_dirty
+        const FIFO_IRQ: u32 = 1 << SIO_IRQ_FIFO;
+        let nvic_busy = |nvic: &Nvic| {
+            nvic.any_pending()
+                && (nvic.pending_word(0) & (nvic.enabled_word(0) | FIFO_IRQ)
+                    | nvic.pending_word(1) & nvic.enabled_word(1))
+                    != 0
+        };
+        let core1 = self.core1_running;
+        if self.gpio_dirty
             || self.irq_lines[0] != 0
             || self.rcp.fault.is_some()
-            || self.nvic0.any_pending()
+            || nvic_busy(&self.nvic0)
             || self.scs0.any_system_exception_pending()
             || self.periph.sio.fifo.has_rx(0)
+            || (core1
+                && (self.irq_lines[1] != 0
+                    || nvic_busy(&self.nvic1)
+                    || self.scs1.any_system_exception_pending()
+                    || self.periph.sio.fifo.has_rx(1)))
             || self.dma.next_due(self.current_tick).is_some()
             || self.periph.hstx.is_active()
         {
@@ -1698,6 +1824,9 @@ impl Rp2350System {
             due = due.min(rx_due);
         }
         due = due.min(self.scs0.systick.next_fire());
+        if core1 {
+            due = due.min(self.scs1.systick.next_fire());
+        }
         // A tick at `due` must execute the normal settle phase. The
         // CPU-only path may advance only to the tick immediately before it.
         (now.saturating_add(1) < due).then_some(Tick(due - 1))
