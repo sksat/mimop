@@ -13,7 +13,8 @@
 //! conservative and `PERF_REPS` takes the best of N runs.
 //!
 //! Scenario gates drive the per-tick reference path (`step_one`), like the
-//! baseline; `batch_gain_blink_simple` (single core) and
+//! baseline; `batch_gain_blink_simple` (single core), `batch_gain_pio_blink`
+//! (active PIO), and
 //! `batch_gain_dualcore_idle` (dual core) gate the `run_until` batch path
 //! separately against `step_one`.
 //!
@@ -267,6 +268,29 @@ fn batch_gain_blink_simple() {
         gain >= min_gain,
         "run_until is only {gain:.2}x step_one on blink_simple, expected >= {min_gain}x. \
          Check: cpu_only_window refusals, run_cpu_only per-tick work."
+    );
+}
+
+/// Active PIO batch path on pio_blink. Host instruction counts put
+/// `run_until` at about 1.28x `step_one`; 1.12x leaves timing noise room
+/// while catching the pre-inline-PIO behavior of roughly 1.0x.
+#[test]
+fn batch_gain_pio_blink() {
+    let _serial = serialize_perf_test();
+    let steps = 1_000_000;
+    let Some(per_tick) = measure_steps_per_sec_with(&PIO_BLINK_ELF, steps, Drive::PerTick) else {
+        eprintln!("skipping: arm-none-eabi toolchain not available");
+        return;
+    };
+    let batched = measure_steps_per_sec_with(&PIO_BLINK_ELF, steps, Drive::RunUntil).unwrap();
+    let gain = batched / per_tick;
+    let min_gain = 1.12;
+    eprintln!(
+        "  batch_gain_pio_blink: run_until {batched:.2e} / step_one {per_tick:.2e} = {gain:.2}x, threshold >= {min_gain:.2}x"
+    );
+    assert!(
+        gain >= min_gain,
+        "PIO blink batch gain {gain:.2}x below {min_gain:.2}x"
     );
 }
 

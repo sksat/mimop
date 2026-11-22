@@ -71,6 +71,14 @@ fn state(sys: &Rp2040System) -> String {
         for sm in 0..4 {
             s += &format!("  sm{sm} {:?}\n", pio.sm_snapshot(sm));
         }
+        s += &format!(
+            "  fdebug {:#x} irq_flags {:#x} sm {:?} fifo {:?} gpio_in {:#x}\n",
+            pio.fdebug,
+            pio.irq_flags,
+            pio.sm,
+            pio.fifo,
+            pio.last_gpio_in(),
+        );
     }
     s
 }
@@ -294,6 +302,24 @@ fn pio_every_tick_batches_and_matches() {
     probe.run_until(Tick(2_000));
     assert!(probe.batched_ticks() > 0, "clkdiv=1 PIO must batch");
     check(toggling_pio, 400);
+}
+
+#[test]
+fn pio1_only_inline_window() {
+    let make = || {
+        let mut sys = settled(parked_loop());
+        sys.write_io_bank0(0x4001_4004, 7); // GPIO0 FUNCSEL = PIO1
+        pio_program(&mut sys, 1, &[0xE001, 0xE000], 1);
+        sys.step_one();
+        sys
+    };
+    let mut probe = make();
+    probe.run_until(Tick(300));
+    assert!(probe.batched_ticks() > 0);
+    let pc = probe.periph.pio1.sm[0].pc;
+    probe.step_one();
+    assert_ne!(probe.periph.pio1.sm[0].pc, pc); // SM still executes each tick
+    check(make, 300);
 }
 
 #[test]
@@ -1209,5 +1235,163 @@ fn core1_window_preconditions() {
             "core{core}: disabled pending IRQ refused windows"
         );
         check(disabled_pending, 100);
+    }
+}
+
+#[test]
+fn pio_fractional_delay_and_sideset() {
+    let make = || {
+        let mut sys = settled(parked_loop());
+        sys.write_io_bank0(0x4001_4004, 6);
+        // Side-set bit 12 drives GPIO0; bit 9 inserts two delay cycles.
+        pio_program(&mut sys, 0, &[0xF201, 0xE200], 1);
+        let now = sys.current_tick;
+        let pio = &mut sys.periph.pio0;
+        pio.write_reg(0x0C8, (1 << 16) | 0x40 << 8, WriteKind::Normal, now);
+        pio.write_reg(0x0DC, (1 << 29) | (1 << 26), WriteKind::Normal, now);
+        sys.step_one();
+        sys
+    };
+    let mut probe = make();
+    let mut levels = Vec::new();
+    for _ in 0..40 {
+        probe.step_one();
+        levels.push(probe.periph.pio0.gpio_out() & 1);
+    }
+    assert!(levels.contains(&0) && levels.contains(&1));
+    assert_eq!(probe.periph.pio0.clkdiv[0].frac, 0x40);
+    assert_eq!(probe.periph.pio0.sideset_count_hw[0], 1);
+    check(make, 250);
+}
+
+#[test]
+fn pio_two_sms_irq_wait_and_autopull() {
+    let irq_pair = || {
+        let mut sys = settled(parked_loop());
+        let pio = &mut sys.periph.pio0;
+        pio.instr_mem[..4].copy_from_slice(&[0xC004, 0x0000, 0x20C4, 0x0002]);
+        pio.sm_config[0].wrap_top = 1;
+        pio.sm_config[1].wrap_bottom = 2;
+        pio.sm_config[1].wrap_top = 3;
+        pio.sm[1].pc = 2;
+        pio.clkdiv[0].int = 1;
+        pio.clkdiv[1].int = 3;
+        pio.clkdiv[1].frac = 0xC0;
+        pio.set_ctrl(3, sys.current_tick);
+        sys
+    };
+    let mut probe = irq_pair();
+    probe.run_until(Tick(300));
+    assert!(probe.batched_ticks() > 0);
+    assert_ne!(probe.periph.pio0.sm[1].pc, 2);
+    check(irq_pair, 250);
+
+    let autopull = || {
+        let mut sys = parked_loop();
+        load(&[0x6008, 0x681A, 0xE7FC], 0x2000_0000, &mut sys);
+        pio_program(&mut sys, 0, &[0x6020, 0x0000], 2); // OUT X,32; JMP 0
+        let now = sys.current_tick;
+        sys.periph
+            .pio0
+            .write_reg(0x0D0, (1 << 17) | (1 << 19), WriteKind::Normal, now);
+        sys.periph
+            .pio0
+            .write_reg(0x010, 0x1234_5678, WriteKind::Normal, now);
+        sys.core0.cpu.pc = 0x2000_0000;
+        sys.core0.cpu.r[0] = 0x1234_5678;
+        sys.core0.cpu.r[1] = 0x5020_0010;
+        sys.core0.cpu.r[3] = 0x5020_0004;
+        sys
+    };
+    let mut probe = autopull();
+    probe.run_until(Tick(300));
+    assert_eq!(probe.periph.pio0.sm[0].x, 0x1234_5678);
+    check(autopull, 250);
+}
+
+#[test]
+fn pio_host_wait_gpio_and_forced_exec_segments() {
+    let make = || {
+        let mut sys = settled(parked_loop());
+        pio_program(&mut sys, 0, &[0x2082, 0xE021, 0x2002, 0xE020], 1);
+        sys
+    };
+    let mut proof = make();
+    proof.run_until(Tick(50));
+    assert_eq!(proof.periph.pio0.sm[0].pc, 0, "WAIT GPIO2 is stalled low");
+    proof.set_gpio_input(1 << 2);
+    proof.run_until(Tick(60));
+    assert_eq!(proof.periph.pio0.sm[0].x, 1, "high input released WAIT");
+    let mut reference = make();
+    let mut candidate = make();
+    for target in (37..=777).step_by(37) {
+        let input = if (target / 37) % 2 == 0 { 1 << 2 } else { 0 };
+        reference.set_gpio_input(input);
+        candidate.set_gpio_input(input);
+        if target % 111 == 0 {
+            for sys in [&mut reference, &mut candidate] {
+                sys.periph
+                    .pio0
+                    .write_reg(0x0D8, 0xE021, WriteKind::Normal, sys.current_tick);
+                assert_eq!(sys.periph.pio0.sm[0].x, 1, "forced SET X,1 executed");
+            }
+        }
+        while reference.current_tick.0 < target {
+            reference.step_one();
+        }
+        candidate.run_until(Tick(target));
+        assert_same(&reference, &candidate, &format!("host PIO tick {target}"));
+    }
+    assert!(candidate.batched_ticks() > 0);
+}
+
+#[test]
+fn pio_cpu_midrun_control_writes() {
+    for (address, value, initially_enabled) in [
+        (0x5020_012C, 1 << 8, true),                  // IRQ0_INTE
+        (0x5020_0000, 1, false),                      // CTRL SM0_ENABLE
+        (0x5020_0000, 1 | (1 << 4) | (1 << 8), true), // CLKDIV_RESTART + SM_RESTART
+    ] {
+        let make = || {
+            let mut sys = parked_loop();
+            // movs r2,#30; subs r2,#1; bne back; str r0,[r1]; b .
+            load(
+                &[0x221E, 0x3A01, 0xD1FD, 0x6008, 0xE7FE],
+                0x2000_0000,
+                &mut sys,
+            );
+            sys = settled(sys);
+            if initially_enabled {
+                pio_program(&mut sys, 0, &[0xE001, 0xE000], 1);
+            } else {
+                pio_program(&mut sys, 0, &[0xE001, 0xE000], 1);
+                sys.periph
+                    .pio0
+                    .write_reg(0, 0, WriteKind::Normal, sys.current_tick);
+            }
+            sys.core0.cpu.pc = 0x2000_0000;
+            sys.core0.cpu.r[0] = value;
+            sys.core0.cpu.r[1] = address;
+            sys
+        };
+        let mut probe = make();
+        probe.run_until(Tick(60));
+        assert!(probe.batched_ticks() > 0);
+        probe.run_until(Tick(150));
+        assert_eq!(probe.core0.cpu.r[2], 0, "countdown completed");
+        assert_eq!(probe.core0.cpu.pc, 0x2000_0008, "store was executed");
+        let after_write_batches = probe.batched_ticks();
+        probe.run_until(Tick(300));
+        if address == 0x5020_012C {
+            assert_ne!(probe.periph.pio0.read_reg(0x12C), 0);
+            assert_eq!(
+                probe.batched_ticks(),
+                after_write_batches,
+                "routed IRQ closed the inline window"
+            );
+        } else {
+            assert!(probe.periph.pio0.next_due().is_some());
+        }
+        check(make, 250);
     }
 }

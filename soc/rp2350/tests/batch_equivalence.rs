@@ -266,6 +266,38 @@ fn check_pio(make: impl Fn() -> Rp2350System) {
 }
 
 #[test]
+fn pio1_only_inline_window() {
+    check_pio(|| {
+        let mut sys = parked_loop();
+        sys.periph.io_bank0.write(0x4002_8004, 7); // GPIO0 = PIO1
+        arm_pio(
+            &mut sys.periph.pio1,
+            &[0xE081, 0xE001, 0xE000],
+            1,
+            0,
+            Tick(0),
+        );
+        sys
+    });
+}
+
+#[test]
+fn pio2_only_inline_window() {
+    check_pio(|| {
+        let mut sys = parked_loop();
+        sys.periph.io_bank0.write(0x4002_8004, 8); // GPIO0 = PIO2
+        arm_pio(
+            &mut sys.periph.pio2,
+            &[0xE081, 0xE001, 0xE000],
+            1,
+            0,
+            Tick(0),
+        );
+        sys
+    });
+}
+
+#[test]
 fn pio_toggle_feedback_and_cross_block() {
     let mut toggles = pio_loop();
     let mut levels = Vec::new();
@@ -1219,4 +1251,110 @@ fn short_batches_back_off() {
         }
         check(make, 300);
     }
+}
+
+#[test]
+fn pio_fractional_delay_and_sideset() {
+    let make = || {
+        let mut sys = parked_loop();
+        sys.periph.io_bank0.write(0x4002_8004 + 25 * 8, 6);
+        let pio = &mut sys.periph.pio0;
+        arm_pio(pio, &[0xF201, 0xE200], 1, 25, Tick(0));
+        pio.clkdiv[0].frac = 0x55;
+        pio.sm_config[0].sideset_base = 25;
+        pio.sm_config[0].side_set.count = 1;
+        pio.sideset_count_hw[0] = 1;
+        sys
+    };
+    let mut probe = make();
+    let mut levels = Vec::new();
+    for _ in 0..50 {
+        probe.step_one();
+        levels.push(probe.periph.pio0.gpio_out() & (1 << 25));
+    }
+    assert!(levels.contains(&0) && levels.contains(&(1 << 25)));
+    assert_eq!(probe.periph.pio0.clkdiv[0].frac, 0x55);
+    check_pio(make);
+}
+
+#[test]
+fn pio_two_sms_irq_wait_and_autopull() {
+    let pair = || {
+        let mut sys = parked_loop();
+        let pio = &mut sys.periph.pio0;
+        pio.instr_mem[..4].copy_from_slice(&[0xC004, 0x0000, 0x20C4, 0x0002]);
+        pio.sm_config[0].wrap_top = 1;
+        pio.sm_config[1].wrap_bottom = 2;
+        pio.sm_config[1].wrap_top = 3;
+        pio.sm[1].pc = 2;
+        pio.clkdiv[0].int = 1;
+        pio.clkdiv[1].int = 3;
+        pio.clkdiv[1].frac = 0xC0;
+        pio.set_ctrl(3, Tick(0));
+        sys
+    };
+    let mut probe = pair();
+    let mut wait_advanced = false;
+    for _ in 0..100 {
+        probe.step_one();
+        wait_advanced |= probe.periph.pio0.sm[1].pc != 2;
+    }
+    assert!(wait_advanced, "WAIT 1 IRQ 4 completed");
+    check_pio(pair);
+
+    let autopull = || {
+        let mut sys = parked_loop();
+        let code: [u16; 3] = [0x6008, 0x681A, 0xE7FC];
+        let bytes: Vec<u8> = code.iter().flat_map(|hw| hw.to_le_bytes()).collect();
+        sys.bus.sram_mut().load(0x2000_0000, &bytes);
+        let pio = &mut sys.periph.pio0;
+        arm_pio(pio, &[0x6020, 0x0000], 2, 25, Tick(0));
+        pio.sm_config[0].autopull = true;
+        pio.sm_config[0].out_shift_right = true;
+        pio.write_reg(0x010, 0x1234_5678, WriteKind::Normal, Tick(0));
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!()
+        };
+        state.reg.r[0] = 0x1234_5678;
+        state.reg.r[1] = 0x5020_0010;
+        state.reg.r[3] = 0x5020_0004;
+        sys
+    };
+    let mut probe = autopull();
+    probe.run_until(Tick(300));
+    assert!(probe.batched_ticks() > 0);
+    assert_eq!(probe.periph.pio0.sm[0].x, 0x1234_5678);
+    check_pio(autopull);
+}
+
+#[test]
+fn pio_host_forced_exec_segments() {
+    let mut reference = pio_loop();
+    let mut candidate = pio_loop();
+    for target in (101..=808).step_by(101) {
+        for sys in [&mut reference, &mut candidate] {
+            sys.periph
+                .pio0
+                .write_reg(0x0D8, 0xE021, WriteKind::Normal, sys.current_tick());
+            assert_eq!(sys.periph.pio0.sm[0].x, 1);
+        }
+        while reference.current_tick().0 < target {
+            reference.step_one();
+        }
+        candidate.run_until(Tick(target));
+        assert_same(
+            &reference,
+            &candidate,
+            &format!("forced EXEC tick {target}"),
+        );
+        assert_eq!(
+            format!("{:?}", reference.periph.pio0.sm),
+            format!("{:?}", candidate.periph.pio0.sm)
+        );
+        assert_eq!(
+            reference.periph.pio0.next_due(),
+            candidate.periph.pio0.next_due()
+        );
+    }
+    assert!(candidate.batched_ticks() > 0);
 }

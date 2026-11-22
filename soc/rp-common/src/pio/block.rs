@@ -592,6 +592,8 @@ impl PioBlock {
     /// not system clock rate. This matches RP2040 hardware where the SM clock
     /// gates all SM operations including delay and condition sampling.
     fn schedule_next(&mut self, sm_idx: usize) {
+        // The single-SM cache path requires step() to schedule enabled SMs only.
+        debug_assert!(self.ctrl & (1 << sm_idx) != 0);
         let current_due = self.sm_next_due[sm_idx];
         let period = self.clkdiv[sm_idx].period_ticks();
         let next = (Tick(current_due) + essiun_core::time::TickDelta(period)).0;
@@ -1152,6 +1154,75 @@ mod tests {
         assert_eq!(p3, 1);
         // Fourth: accum=128+128=256, period=2
         assert_eq!(p4, 2);
+    }
+
+    #[test]
+    fn clkdiv_fractional_carry_sequences() {
+        for (integer, fraction) in [(1u16, 0x40u8), (3, 0xC0), (2, 0x55)] {
+            let mut div = ClkDiv {
+                int: integer,
+                frac: fraction,
+                accum: 0,
+            };
+            let mut total = 0u64;
+            for k in 0..(3 * 256u64) {
+                let expected =
+                    integer as u64 + ((k + 1) * fraction as u64 / 256 - k * fraction as u64 / 256);
+                let actual = div.period_ticks();
+                assert_eq!(
+                    actual, expected,
+                    "int={integer} frac={fraction:#x} call={k}"
+                );
+                if k < 256 {
+                    total += actual;
+                }
+            }
+            assert_eq!(total, 256 * integer as u64 + fraction as u64);
+        }
+    }
+
+    #[test]
+    fn next_due_and_pc_with_multiple_clocked_sms() {
+        for dividers in [
+            vec![(1u16, 0u8), (3, 0)],
+            vec![(2, 0), (5, 0x55), (7, 0xC0)],
+        ] {
+            let mut block = PioBlock::new();
+            block.instr_mem[0] = 0xE021; // SET X, 1
+            block.instr_mem[1] = encode_jmp(0);
+            let mut enabled = 0u32;
+            for (i, &(integer, fraction)) in dividers.iter().enumerate() {
+                block.clkdiv[i].int = integer;
+                block.clkdiv[i].frac = fraction;
+                block.sm_config[i].wrap_top = 1;
+                enabled |= 1 << i;
+            }
+            block.set_ctrl(enabled, Tick(0));
+            let mut counts = vec![0u64; dividers.len()];
+            for tick in 0..2000u64 {
+                block.step(Tick(tick), 0);
+                for (i, &(integer, fraction)) in dividers.iter().enumerate() {
+                    let due = |n: u64| n * integer as u64 + n * fraction as u64 / 256;
+                    if due(counts[i] + 1) <= tick {
+                        counts[i] += 1;
+                    }
+                    assert_eq!(block.sm[i].pc, (counts[i] % 2) as u8, "SM{i} tick={tick}");
+                }
+                let expected = dividers
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &(integer, fraction))| {
+                        let n = counts[i] + 1;
+                        Tick(n * integer as u64 + n * fraction as u64 / 256)
+                    })
+                    .min();
+                assert_eq!(
+                    block.next_due(),
+                    expected,
+                    "tick={tick} dividers={dividers:?}"
+                );
+            }
+        }
     }
 
     // -----------------------------------------------------------------------
