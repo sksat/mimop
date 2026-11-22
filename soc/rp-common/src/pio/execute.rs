@@ -342,7 +342,7 @@ impl PioFifo {
 ///
 /// Accumulated during execution, committed atomically by the PIO block
 /// after all SMs at the same tick have been stepped.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct GpioPending {
     /// Pins to set (value).
     pub pin_values: u32,

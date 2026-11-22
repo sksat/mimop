@@ -8,7 +8,7 @@
 //! Reference: RP2040 Datasheet §3.4, pico-sdk pio_instructions.h
 
 /// Decoded PIO instruction.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PioInstruction {
     pub opcode: Opcode,
     pub delay: u8,
@@ -39,7 +39,7 @@ impl SideSetConfig {
 }
 
 /// PIO opcode variants with their operands.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Opcode {
     Jmp {
         condition: JmpCondition,

@@ -19,7 +19,7 @@
 use essiun_core::time::Tick;
 
 use super::execute::{ExecResult, GpioPending, PioFifo, SmConfig, SmState, StallReason};
-use super::instruction::decode;
+use super::instruction::{PioInstruction, SideSetConfig, decode};
 use super::{PioRegMap, RP2040_PIO_MAP};
 
 // ---------------------------------------------------------------------------
@@ -80,6 +80,13 @@ impl ClkDiv {
 // PIO Block
 // ---------------------------------------------------------------------------
 
+#[derive(Clone, Copy)]
+struct DecodedCacheEntry {
+    raw: u16,
+    side_set: SideSetConfig,
+    decoded: Option<PioInstruction>,
+}
+
 /// A single PIO block (PIO0 or PIO1).
 pub struct PioBlock {
     /// Shared instruction memory (32 x 16-bit words).
@@ -99,6 +106,8 @@ pub struct PioBlock {
 
     /// Per-SM next-due tick (None if disabled).
     sm_next_due: [Option<Tick>; 4],
+    next_due_cached: Option<Tick>,
+    decoded_cache: [Option<DecodedCacheEntry>; 32],
     /// Number of enabled state machines (0-4).
     active_sm_count: u8,
 
@@ -172,6 +181,8 @@ impl PioBlock {
             fifo: Default::default(),
             clkdiv: Default::default(),
             sm_next_due: [None; 4],
+            next_due_cached: None,
+            decoded_cache: [None; 32],
             active_sm_count: 0,
             irq_flags: 0,
             ctrl: 0,
@@ -276,6 +287,7 @@ impl PioBlock {
                 self.active_sm_count -= 1;
             }
         }
+        self.refresh_next_due();
     }
 
     /// Restart a state machine (CTRL SM_RESTART).
@@ -331,19 +343,41 @@ impl PioBlock {
 
     /// Next due tick for this PIO block (earliest across all enabled SMs).
     pub fn next_due(&self) -> Option<Tick> {
-        if self.active_sm_count == 0 {
-            return None;
-        }
+        self.next_due_cached
+    }
+
+    fn refresh_next_due(&mut self) {
         let mut earliest: Option<Tick> = None;
-        for i in 0..4 {
-            if let Some(due) = self.sm_next_due[i] {
-                earliest = Some(match earliest {
-                    Some(e) if e <= due => e,
-                    _ => due,
-                });
-            }
+        for due in self.sm_next_due.into_iter().flatten() {
+            earliest = Some(match earliest {
+                Some(e) if e <= due => e,
+                _ => due,
+            });
         }
-        earliest
+        self.next_due_cached = earliest;
+    }
+
+    #[inline]
+    fn decode_at(
+        &mut self,
+        pc: usize,
+        raw: u16,
+        side_set: SideSetConfig,
+    ) -> Option<PioInstruction> {
+        let slot = &mut self.decoded_cache[pc];
+        if let Some(entry) = slot
+            && entry.raw == raw
+            && entry.side_set == side_set
+        {
+            return entry.decoded;
+        }
+        let decoded = decode(raw, side_set);
+        *slot = Some(DecodedCacheEntry {
+            raw,
+            side_set,
+            decoded,
+        });
+        decoded
     }
 
     /// Step all SMs that are due at `tick`.
@@ -450,7 +484,9 @@ impl PioBlock {
                         self.sm[sm_idx].stall = None;
                         let pc = self.sm[sm_idx].pc as usize;
                         let raw = self.instr_mem[pc & 0x1F];
-                        if let Some(decoded) = decode(raw, self.sm_config[sm_idx].side_set) {
+                        if let Some(decoded) =
+                            self.decode_at(pc & 0x1f, raw, self.sm_config[sm_idx].side_set)
+                        {
                             self.sm[sm_idx].delay_remaining = decoded.delay;
                         }
                         super::execute::advance_pc(&mut self.sm[sm_idx], &self.sm_config[sm_idx]);
@@ -487,17 +523,16 @@ impl PioBlock {
         // --- Phase 3: Fetch and execute instruction ---
         let pc = self.sm[sm_idx].pc as usize;
         let raw_instr = self.instr_mem[pc & 0x1F];
-        let config = &self.sm_config[sm_idx];
-
-        let decoded = match decode(raw_instr, config.side_set) {
+        let decoded = match self.decode_at(pc & 0x1f, raw_instr, self.sm_config[sm_idx].side_set) {
             Some(d) => d,
             None => {
                 // Invalid instruction: treat as NOP, advance PC
-                super::execute::advance_pc(&mut self.sm[sm_idx], config);
+                super::execute::advance_pc(&mut self.sm[sm_idx], &self.sm_config[sm_idx]);
                 self.schedule_next(sm_idx);
                 return;
             }
         };
+        let config = &self.sm_config[sm_idx];
 
         // Apply side-set BEFORE instruction execution (RP2040 hardware behavior)
         if let Some(ss_value) = decoded.side_set {
@@ -557,23 +592,36 @@ impl PioBlock {
     /// not system clock rate. This matches RP2040 hardware where the SM clock
     /// gates all SM operations including delay and condition sampling.
     fn schedule_next(&mut self, sm_idx: usize) {
-        let current_due = self.sm_next_due[sm_idx].unwrap();
+        let Some(current_due) = self.sm_next_due[sm_idx] else {
+            unreachable!("enabled SM must have a due tick");
+        };
         let period = self.clkdiv[sm_idx].period_ticks();
-        self.sm_next_due[sm_idx] = Some(current_due + essiun_core::time::TickDelta(period));
+        let next = current_due + essiun_core::time::TickDelta(period);
+        self.sm_next_due[sm_idx] = Some(next);
+        if self.active_sm_count == 1 {
+            self.next_due_cached = Some(next);
+        } else if self.next_due_cached == Some(current_due) {
+            self.refresh_next_due();
+        }
     }
 
     /// Reschedule a SM with a new period from current_tick.
     /// Called when CLKDIV is changed while the SM is running.
     pub(crate) fn reschedule_sm(&mut self, sm_idx: usize, current_tick: Tick, period: u64) {
         self.sm_next_due[sm_idx] = Some(current_tick + essiun_core::time::TickDelta(period));
+        self.refresh_next_due();
     }
 
     /// Commit accumulated GPIO changes to the block's output state.
     pub(crate) fn commit_gpio(&mut self, pending: &GpioPending) {
-        self.gpio_out =
-            (self.gpio_out & !pending.pin_mask) | (pending.pin_values & pending.pin_mask);
-        self.gpio_oe =
-            (self.gpio_oe & !pending.pindir_mask) | (pending.pindir_values & pending.pindir_mask);
+        if pending.pin_mask != 0 {
+            self.gpio_out =
+                (self.gpio_out & !pending.pin_mask) | (pending.pin_values & pending.pin_mask);
+        }
+        if pending.pindir_mask != 0 {
+            self.gpio_oe = (self.gpio_oe & !pending.pindir_mask)
+                | (pending.pindir_values & pending.pindir_mask);
+        }
     }
 }
 
@@ -736,6 +784,104 @@ mod tests {
     /// Create a PIO block with SM0 enabled at a given tick.
     fn setup_sm0(block: &mut PioBlock, tick: Tick) {
         block.set_ctrl(1, tick); // Enable SM0
+    }
+
+    #[test]
+    fn direct_instruction_write_is_used_on_next_fetch() {
+        let mut block = PioBlock::new();
+        block.sm_config[0].set_count = 1;
+        block.instr_mem[0] = encode_set_pins(1, 0);
+        block.instr_mem[1] = encode_jmp(0);
+        setup_sm0(&mut block, Tick(0));
+        block.step(Tick(1), 0);
+        assert_eq!(block.gpio_out() & 1, 1);
+        block.step(Tick(2), 0);
+        block.instr_mem[0] = encode_set_pins(0, 0);
+        block.step(Tick(3), 0);
+        assert_eq!(block.gpio_out() & 1, 0);
+    }
+
+    #[test]
+    fn direct_sideset_config_write_changes_same_instruction() {
+        let mut block = PioBlock::new();
+        block.instr_mem[0] = encode_set_pins(0, 0) | (0b1_0001 << 8);
+        block.sm_config[0].sideset_base = 2;
+        setup_sm0(&mut block, Tick(0));
+
+        block.sm_config[0].side_set = SideSetConfig {
+            count: 1,
+            optional: false,
+        };
+        block.step(Tick(1), 0);
+        assert_eq!(block.gpio_out() & (1 << 2), 1 << 2);
+        assert_eq!(block.sm[0].delay_remaining, 1);
+
+        block.sm[0].pc = 0;
+        block.sm[0].delay_remaining = 0;
+        block.sm_config[0].side_set = SideSetConfig {
+            count: 1,
+            optional: true,
+        };
+        block.step(Tick(2), 0);
+        assert_eq!(block.gpio_out() & (1 << 2), 0);
+        assert_eq!(block.sm[0].delay_remaining, 1);
+
+        block.sm[0].pc = 0;
+        block.sm[0].delay_remaining = 0;
+        block.sm_config[0].side_set = SideSetConfig {
+            count: 0,
+            optional: false,
+        };
+        block.step(Tick(3), 0);
+        assert_eq!(block.sm[0].delay_remaining, 17);
+    }
+
+    #[test]
+    fn irq_wait_resume_decodes_current_instruction() {
+        let mut block = PioBlock::new();
+        block.instr_mem[0] = encode_irq_set_wait_delay(0, 1);
+        setup_sm0(&mut block, Tick(0));
+        block.step(Tick(1), 0);
+        assert!(matches!(block.sm[0].stall, Some(StallReason::IrqWait(0))));
+        block.instr_mem[0] = encode_irq_set_wait_delay(0, 3);
+        block.irq_flags &= !1;
+        block.step(Tick(2), 0);
+        assert_eq!(block.sm[0].delay_remaining, 3);
+    }
+
+    #[test]
+    fn next_due_tracks_all_schedule_changes() {
+        fn check(block: &PioBlock) {
+            assert_eq!(
+                block.next_due(),
+                block.sm_next_due.iter().flatten().min().copied()
+            );
+        }
+        let mut block = PioBlock::new();
+        for (i, div) in [2, 5, 3, 7].into_iter().enumerate() {
+            block.clkdiv[i].int = div;
+        }
+        check(&block);
+        block.set_ctrl(0b1111, Tick(0));
+        check(&block);
+        block.step(Tick(2), 0);
+        check(&block);
+        block.set_ctrl(0b1110, Tick(2));
+        check(&block);
+        block.set_ctrl(0b1110 | (1 << 9), Tick(3));
+        check(&block);
+        block.step(Tick(3), 0);
+        check(&block);
+        block.write_reg(
+            super::super::registers::SM0_BASE + super::super::registers::SM_STRIDE,
+            1 << 16,
+            crate::write_kind::WriteKind::Normal,
+            Tick(3),
+        );
+        check(&block);
+        assert_eq!(block.next_due(), Some(Tick(4)));
+        block.set_ctrl(0, Tick(4));
+        check(&block);
     }
 
     /// Step the block and return new gpio_out.
