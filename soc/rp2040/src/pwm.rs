@@ -608,6 +608,9 @@ impl Pwm {
     ///
     /// Returns `(out, oe)` where a set `oe` bit means PWM is actively driving.
     pub fn gpio_outputs(&self) -> (u32, u32) {
+        if !self.has_any_enabled() {
+            return (0, 0);
+        }
         let mut out = 0u32;
         let mut oe = 0u32;
         for pin in 0..30u32 {

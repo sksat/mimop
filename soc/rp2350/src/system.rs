@@ -1954,38 +1954,30 @@ impl Rp2350System {
         let hstx_out = (self.periph.hstx.pad_n() as u32) << HSTX_FIRST_GPIO;
         let hstx_pins = ((1u32 << HSTX_PIN_COUNT) - 1) << HSTX_FIRST_GPIO;
 
-        let mut lo_out = 0u32;
-        let mut lo_oe = 0u32;
-        for pin in 0..32usize {
-            let bit = 1u32 << pin;
-            let (out_bit, oe_bit) = match self.periph.io_bank0.funcsel(pin) {
-                FUNCSEL_SIO => (sio_out & bit, sio_oe & bit),
-                FUNCSEL_PIO0 => (pio0_out & bit, pio0_oe & bit),
-                FUNCSEL_PIO1 => (pio1_out & bit, pio1_oe & bit),
-                FUNCSEL_PIO2 => (pio2_out & bit, pio2_oe & bit),
-                // FUNCSEL 0 is HSTX only on GPIO12..19; elsewhere it is
-                // another (unmodelled) function and leaves the pad undriven.
-                FUNCSEL_HSTX if hstx_pins & bit != 0 => (hstx_out & bit, bit),
-                _ => (0, 0),
-            };
-            lo_out |= out_bit;
-            lo_oe |= oe_bit;
-        }
+        let sio_mask = self.periph.io_bank0.func_mask(FUNCSEL_SIO) as u32;
+        let pio0_mask = self.periph.io_bank0.func_mask(FUNCSEL_PIO0) as u32;
+        let pio1_mask = self.periph.io_bank0.func_mask(FUNCSEL_PIO1) as u32;
+        let pio2_mask = self.periph.io_bank0.func_mask(FUNCSEL_PIO2) as u32;
+        // FUNCSEL 0 drives HSTX only on its eight GPIO pins.
+        let hstx_mask = (self.periph.io_bank0.func_mask(FUNCSEL_HSTX) as u32) & hstx_pins;
+        let lo_out = (sio_out & sio_mask)
+            | (pio0_out & pio0_mask)
+            | (pio1_out & pio1_mask)
+            | (pio2_out & pio2_mask)
+            | (hstx_out & hstx_mask);
+        let lo_oe = (sio_oe & sio_mask)
+            | (pio0_oe & pio0_mask)
+            | (pio1_oe & pio1_mask)
+            | (pio2_oe & pio2_mask)
+            | hstx_mask;
         self.resolved_gpio.set_out(lo_out);
         self.resolved_gpio.set_oe(lo_oe);
 
         // Hi bank: SIO-only for now. FUNCSEL=PIO0/1/2 on hi-bank pins is
         // a no-op until PIO P4 wires GPIOBASE.
-        let mut hi_out = 0u32;
-        let mut hi_oe = 0u32;
-        for i in 0..16usize {
-            let pin = 32 + i;
-            if self.periph.io_bank0.funcsel(pin) == FUNCSEL_SIO {
-                let bit = 1u32 << i;
-                hi_out |= self.periph.sio.gpio_hi.out() & bit;
-                hi_oe |= self.periph.sio.gpio_hi.oe() & bit;
-            }
-        }
+        let hi_sio_mask = (self.periph.io_bank0.func_mask(FUNCSEL_SIO) >> 32) as u32 & 0xFFFF;
+        let hi_out = self.periph.sio.gpio_hi.out() & hi_sio_mask;
+        let hi_oe = self.periph.sio.gpio_hi.oe() & hi_sio_mask;
         self.resolved_gpio_hi.set_out(hi_out);
         self.resolved_gpio_hi.set_oe(hi_oe);
     }

@@ -1383,26 +1383,25 @@ impl Rp2040System {
         let pio0_oe = self.periph.pio0.gpio_oe();
         let pio1_out = self.periph.pio1.gpio_out();
         let pio1_oe = self.periph.pio1.gpio_oe();
-        // PWM-driven output levels (func 4). Output generation is observed here,
-        // not produced as edge events (DESIGN.md §6.2).
-        let (pwm_out, pwm_oe) = self.periph.pwm.gpio_outputs();
-
-        let mut resolved_out: u32 = 0;
-        let mut resolved_oe: u32 = 0;
-
-        for pin in 0..30u32 {
-            let mask = 1u32 << pin;
-            let funcsel = self.periph.io_bank0.funcsel(pin as usize);
-            let (out_bit, oe_bit) = match funcsel {
-                4 => (pwm_out & mask, pwm_oe & mask),
-                6 => (pio0_out & mask, pio0_oe & mask),
-                7 => (pio1_out & mask, pio1_oe & mask),
-                // func 5 (SIO) or default (0x1F null, or any other value)
-                _ => (sio_out & mask, sio_oe & mask),
-            };
-            resolved_out |= out_bit;
-            resolved_oe |= oe_bit;
-        }
+        let pwm_mask = self.periph.io_bank0.func_mask(4) as u32;
+        let pio0_mask = self.periph.io_bank0.func_mask(6) as u32;
+        let pio1_mask = self.periph.io_bank0.func_mask(7) as u32;
+        // All remaining functions, including reset FUNCSEL, use SIO.
+        let sio_mask = ((1u32 << 30) - 1) & !(pwm_mask | pio0_mask | pio1_mask);
+        // PWM-driven levels are observed here, not produced as edge events.
+        let (pwm_out, pwm_oe) = if pwm_mask != 0 {
+            self.periph.pwm.gpio_outputs()
+        } else {
+            (0, 0)
+        };
+        let resolved_out = (sio_out & sio_mask)
+            | (pwm_out & pwm_mask)
+            | (pio0_out & pio0_mask)
+            | (pio1_out & pio1_mask);
+        let resolved_oe = (sio_oe & sio_mask)
+            | (pwm_oe & pwm_mask)
+            | (pio0_oe & pio0_mask)
+            | (pio1_oe & pio1_mask);
 
         self.resolved_gpio.set_out(resolved_out);
         self.resolved_gpio.set_oe(resolved_oe);

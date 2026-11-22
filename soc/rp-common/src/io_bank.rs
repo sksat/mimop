@@ -26,6 +26,8 @@ pub struct IoBank0 {
     base: u32,
     /// FUNCSEL per pin. Default is 0x1F (NULL function at reset).
     funcsel: Vec<u8>,
+    /// Pin bits grouped by FUNCSEL value.
+    func_mask: [u64; 32],
     /// Generic readback for non-FUNCSEL registers.
     registers: HashMap<u32, u32>,
 }
@@ -43,6 +45,15 @@ impl IoBank0 {
         Self {
             base,
             funcsel: vec![0x1F; pin_count],
+            func_mask: {
+                let mut masks = [0; 32];
+                masks[0x1F] = if pin_count >= 64 {
+                    u64::MAX
+                } else {
+                    (1u64 << pin_count) - 1
+                };
+                masks
+            },
             registers,
         }
     }
@@ -69,7 +80,16 @@ impl IoBank0 {
         let ctrl_end = 0x004 + (self.funcsel.len() as u32) * 8;
         if (0x004..ctrl_end).contains(&offset) && (offset - 0x004).is_multiple_of(8) {
             let pin = ((offset - 0x004) / 8) as usize;
-            self.funcsel[pin] = (value & 0x1F) as u8;
+            let new_funcsel = (value & 0x1F) as u8;
+            let old_funcsel = self.funcsel[pin];
+            if old_funcsel != new_funcsel {
+                if pin < 64 {
+                    let bit = 1u64 << pin;
+                    self.func_mask[old_funcsel as usize] &= !bit;
+                    self.func_mask[new_funcsel as usize] |= bit;
+                }
+                self.funcsel[pin] = new_funcsel;
+            }
         }
         self.registers.insert(offset, value);
     }
@@ -81,6 +101,44 @@ impl IoBank0 {
             self.funcsel[pin]
         } else {
             0x1F
+        }
+    }
+
+    #[inline]
+    pub fn func_mask(&self, funcsel: u8) -> u64 {
+        self.func_mask[(funcsel & 0x1F) as usize]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::IoBank0;
+
+    #[test]
+    fn func_masks_track_register_writes() {
+        for pin_count in [30usize, 48] {
+            let base = 0x4001_4000;
+            let mut bank = IoBank0::new(base, pin_count);
+            let check = |bank: &IoBank0| {
+                for funcsel in 0..32u8 {
+                    let expected = (0..pin_count).fold(0u64, |mask, pin| {
+                        mask | (u64::from(bank.funcsel(pin) == funcsel) << pin)
+                    });
+                    assert_eq!(bank.func_mask(funcsel), expected);
+                    assert_eq!(bank.func_mask(funcsel | 0xE0), expected);
+                }
+            };
+            check(&bank);
+            for step in 0..256u32 {
+                let pin = (step as usize * 17) % pin_count;
+                let ctrl = base + 4 + pin as u32 * 8;
+                let value = (step.wrapping_mul(13) ^ (step >> 2)) & 0x1F;
+                bank.write(ctrl, 0xAB00 | value);
+                bank.write(ctrl, 0xCD00 | value); // same FUNCSEL, different upper bits
+                bank.write(ctrl - 4, step); // STATUS
+                bank.write(base + 0x300 + step * 4, step); // other register
+                check(&bank);
+            }
         }
     }
 }
