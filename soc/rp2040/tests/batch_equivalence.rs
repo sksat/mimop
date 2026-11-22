@@ -770,6 +770,112 @@ fn fused_firmware_path_is_taken() {
     }
 }
 
+/// The initial NOPs get past the first GPIO settle before the interesting
+/// sequence. Each case must execute through the fused loop.
+#[test]
+fn fused_middle_transitions_match_step_one() {
+    let program = |body: &[u16], r0: u32, r1: u32| {
+        let mut sys = Rp2040System::new();
+        let mut code = vec![0xBF00; 8];
+        code.extend_from_slice(body);
+        load(&code, 0x2000_0000, &mut sys);
+        sys.core0.cpu.pc = 0x2000_0000;
+        sys.core0.cpu.sp_main = 0x2004_0000;
+        sys.core0.cpu.r[0] = r0;
+        sys.core0.cpu.r[1] = r1;
+        sys
+    };
+    let cases: &[(&[u16], u32, u32, u64)] = &[
+        // Store changes a later instruction to ADDS r2,#1.
+        (&[0x6008, 0xBF00, 0xBF00, 0xE7FE], 0x3201, 0x2000_0014, 24),
+        // Store changes an already cached decode on a later trip around the loop.
+        (&[0xBF00, 0x6008, 0xE7FC], 0x3201, 0x2000_0010, 24),
+        // SIO MMIO store and load in the middle of straight-line code.
+        (&[0xBF00, 0x6008, 0xBF00, 0xE7FE], 1, 0xD000_0014, 24),
+        (&[0xBF00, 0x6808, 0xBF00, 0xE7FE], 0, 0xD000_0000, 24),
+        // Unmapped load faults after the fused loop has started.
+        (&[0xBF00, 0x6808, 0xBF00], 0, 0x7000_0000, 16),
+        // Excluded first instruction and an instruction immediately before one.
+        (&[0xBF40, 0xBF00, 0xE7FE], 0, 0, 20),
+        (&[0xBF00, 0xBF40, 0xE7FE], 0, 0, 20),
+        (&[0xBF00, 0xB672, 0xE7FE], 0, 0, 20),
+        // An undefined first instruction faults through the per-tick path.
+        (&[0xDE00, 0xE7FE], 0, 0, 20),
+        // BL is 32-bit; return through BX LR.
+        (&[0xBF00, 0xF000, 0xF800, 0xE7FE], 0, 0, 20),
+        // A quiet ADDS immediately precedes a full SIO store that breaks.
+        (&[0x3001, 0x6008, 0xE7FE], 0, 0xD000_0014, 20),
+    ];
+    for &(body, r0, r1, ticks) in cases {
+        let make = || program(body, r0, r1);
+        compare_every_tick(make, ticks);
+        let mut probe = make();
+        probe.run_until(Tick(ticks));
+        assert!(probe.fused_ticks() >= 8, "body {body:?}");
+    }
+}
+
+#[test]
+fn fused_window_ends_mid_sequence_at_alarm() {
+    let make = || {
+        let mut sys = parked_loop();
+        let mut code = vec![0xBF00; 300];
+        code.push(0xE7FE);
+        load(&code, 0x2000_0000, &mut sys);
+        sys.periph.timer.write(Tick(0), 0x10, 3); // 375 ticks; conservative batch barrier at 251
+        sys
+    };
+    compare_every_tick(make, 265);
+    let mut probe = make();
+    probe.run_until(Tick(265));
+    assert!(probe.fused_ticks() > 200);
+}
+
+#[test]
+fn fused_exception_returns_match_step_one() {
+    let bx = || wfe_timer_irq();
+    compare_every_tick(bx, 400);
+    let pop = || {
+        let mut sys = wfe_timer_irq();
+        // Save EXC_RETURN on entry, then restore it through POP {pc}.
+        load(
+            &[0xB500, 0x6011, 0x6818, 0x3001, 0x6018, 0xBD00],
+            0x2000_0200,
+            &mut sys,
+        );
+        sys
+    };
+    compare_every_tick(pop, 400);
+    for make in [bx as fn() -> Rp2040System, pop as fn() -> Rp2040System] {
+        let mut probe = make();
+        probe.run_until(Tick(375));
+        let before_irq = probe.fused_ticks();
+        probe.run_until(Tick(400));
+        assert!(probe.fused_ticks() > before_irq, "handler used fused loop");
+        assert_eq!(probe.bus.sram().read32(0x2001_0000), Some(1));
+    }
+}
+
+#[test]
+fn fused_decode_cache_eviction_matches_step_one() {
+    let make = || {
+        let mut sys = parked_loop();
+        // B +0 advances four bytes. More than 4096 distinct branches
+        // overwrite direct-mapped decode-cache entries before looping.
+        let mut code = Vec::with_capacity(4_200 * 2 + 1);
+        for _ in 0..4_200 {
+            code.extend([0xE000, 0xBF00]);
+        }
+        code.push(0xE7FE);
+        load(&code, 0x2000_0000, &mut sys);
+        sys
+    };
+    compare(make(), make(), &[1, 256, 1_024, 4_096, 4_300]);
+    let mut probe = make();
+    probe.run_until(Tick(4_300));
+    assert!(probe.fused_ticks() > 4_096);
+}
+
 /// A PIO SM with CLKDIV > 1 is due only every `period` ticks, so windows
 /// open between its steps and must end exactly at each due tick.
 #[test]

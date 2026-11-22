@@ -7,13 +7,14 @@
 //! (e.g., SRAM writes, DMA transfers to code regions).
 
 use super::decode::DecodedInsn;
+use super::exception::is_exc_return;
 
 /// Number of cache entries (must be power of 2).
 const CACHE_SIZE: usize = 4096;
 
 /// A direct-mapped instruction decode cache.
 pub struct DecodeCache {
-    /// Each entry: (tag_pc, decoded_insn, width_bytes).
+    /// Each entry: (tag_pc, decoded_insn, width_bytes, needs_full_check).
     /// tag == u32::MAX means invalid (no valid Thumb PC is 0xFFFFFFFF).
     entries: Vec<DecodeCacheEntry>,
 }
@@ -22,7 +23,105 @@ pub struct DecodeCache {
 struct DecodeCacheEntry {
     tag: u32,
     insn: DecodedInsn,
-    width: u32,
+    width: u8,
+    needs_full_check: bool,
+}
+
+/// Quiet instructions only change CPU registers/flags or branch by a PC-relative
+/// offset. They cannot set bus/effect flags, request an event, or load an
+/// EXC_RETURN value into PC. All memory, system, and indirect-PC operations
+/// stay on the full path. Keep this match exhaustive when adding instructions.
+///
+/// `pc` is the instruction's address (the cache tag): `step_cpu` treats any
+/// PC in the EXC_RETURN range as an exception return, so a PC-relative branch
+/// whose target lands there (only reachable from the first bytes of the
+/// address space) stays on the full path too.
+fn needs_full_check(pc: u32, insn: &DecodedInsn) -> bool {
+    let target_is_exc_return =
+        |offset: i32| is_exc_return(pc.wrapping_add(4).wrapping_add(offset as u32));
+    match insn {
+        DecodedInsn::BranchCond { imm8: offset, .. }
+        | DecodedInsn::BranchUncond { imm11: offset }
+        | DecodedInsn::Bl { offset } => target_is_exc_return(*offset),
+        DecodedInsn::LslImm { .. }
+        | DecodedInsn::LsrImm { .. }
+        | DecodedInsn::AsrImm { .. }
+        | DecodedInsn::AddReg3 { .. }
+        | DecodedInsn::SubReg3 { .. }
+        | DecodedInsn::AddImm3 { .. }
+        | DecodedInsn::SubImm3 { .. }
+        | DecodedInsn::MovImm { .. }
+        | DecodedInsn::CmpImm { .. }
+        | DecodedInsn::AddImm8 { .. }
+        | DecodedInsn::SubImm8 { .. }
+        | DecodedInsn::AndReg { .. }
+        | DecodedInsn::EorReg { .. }
+        | DecodedInsn::LslReg { .. }
+        | DecodedInsn::LsrReg { .. }
+        | DecodedInsn::AsrReg { .. }
+        | DecodedInsn::AdcReg { .. }
+        | DecodedInsn::SbcReg { .. }
+        | DecodedInsn::RorReg { .. }
+        | DecodedInsn::TstReg { .. }
+        | DecodedInsn::RsbImm { .. }
+        | DecodedInsn::CmpReg { .. }
+        | DecodedInsn::CmnReg { .. }
+        | DecodedInsn::OrrReg { .. }
+        | DecodedInsn::MulReg { .. }
+        | DecodedInsn::BicReg { .. }
+        | DecodedInsn::MvnReg { .. }
+        | DecodedInsn::CmpRegHigh { .. }
+        | DecodedInsn::Adr { .. }
+        | DecodedInsn::AddSpImm { .. }
+        | DecodedInsn::AdjustSpAdd { .. }
+        | DecodedInsn::AdjustSpSub { .. }
+        | DecodedInsn::Sxth { .. }
+        | DecodedInsn::Sxtb { .. }
+        | DecodedInsn::Uxth { .. }
+        | DecodedInsn::Uxtb { .. }
+        | DecodedInsn::Rev { .. }
+        | DecodedInsn::Rev16 { .. }
+        | DecodedInsn::Revsh { .. }
+        | DecodedInsn::Nop
+        | DecodedInsn::Dmb
+        | DecodedInsn::Dsb
+        | DecodedInsn::Isb => false,
+        DecodedInsn::AddRegHigh { rd, .. } | DecodedInsn::MovRegHigh { rd, .. } => *rd == 15,
+        DecodedInsn::Bx { .. }
+        | DecodedInsn::Blx { .. }
+        | DecodedInsn::LdrLiteral { .. }
+        | DecodedInsn::LdrReg { .. }
+        | DecodedInsn::LdrhReg { .. }
+        | DecodedInsn::LdrbReg { .. }
+        | DecodedInsn::LdrshReg { .. }
+        | DecodedInsn::LdrsbReg { .. }
+        | DecodedInsn::StrReg { .. }
+        | DecodedInsn::StrhReg { .. }
+        | DecodedInsn::StrbReg { .. }
+        | DecodedInsn::LdrImm { .. }
+        | DecodedInsn::StrImm { .. }
+        | DecodedInsn::LdrbImm { .. }
+        | DecodedInsn::StrbImm { .. }
+        | DecodedInsn::LdrhImm { .. }
+        | DecodedInsn::StrhImm { .. }
+        | DecodedInsn::LdrSpImm { .. }
+        | DecodedInsn::StrSpImm { .. }
+        | DecodedInsn::Ldm { .. }
+        | DecodedInsn::Stm { .. }
+        | DecodedInsn::Push { .. }
+        | DecodedInsn::Pop { .. }
+        | DecodedInsn::Svc { .. }
+        | DecodedInsn::Breakpoint { .. }
+        | DecodedInsn::Sev
+        | DecodedInsn::Wfe
+        | DecodedInsn::Wfi
+        | DecodedInsn::Yield
+        | DecodedInsn::Cpsie
+        | DecodedInsn::Cpsid
+        | DecodedInsn::Mrs { .. }
+        | DecodedInsn::Msr { .. }
+        | DecodedInsn::Undefined { .. } => true,
+    }
 }
 
 impl Default for DecodeCacheEntry {
@@ -31,6 +130,7 @@ impl Default for DecodeCacheEntry {
             tag: u32::MAX,
             insn: DecodedInsn::Nop,
             width: 2,
+            needs_full_check: false,
         }
     }
 }
@@ -55,7 +155,7 @@ impl DecodeCache {
         let idx = Self::index(pc);
         let entry = unsafe { self.entries.get_unchecked(idx) };
         if entry.tag == pc {
-            Some((&entry.insn, entry.width))
+            Some((&entry.insn, entry.width.into()))
         } else {
             None
         }
@@ -68,13 +168,13 @@ impl DecodeCache {
         &mut self,
         pc: u32,
         fill: impl FnOnce() -> Result<(DecodedInsn, u32), E>,
-    ) -> Result<(&DecodedInsn, u32), E> {
+    ) -> Result<(&DecodedInsn, u32, bool), E> {
         let idx = Self::index(pc);
         let entry = unsafe { self.entries.get_unchecked_mut(idx) };
         if entry.tag != pc {
             Self::fill_entry(entry, pc, fill)?;
         }
-        Ok((&entry.insn, entry.width))
+        Ok((&entry.insn, entry.width.into(), entry.needs_full_check))
     }
 
     #[cold]
@@ -87,7 +187,8 @@ impl DecodeCache {
         let (insn, width) = fill()?;
         entry.tag = pc;
         entry.insn = insn;
-        entry.width = width;
+        entry.width = width as u8;
+        entry.needs_full_check = needs_full_check(pc, &entry.insn);
         Ok(())
     }
 
@@ -98,7 +199,8 @@ impl DecodeCache {
         let entry = unsafe { self.entries.get_unchecked_mut(idx) };
         entry.tag = pc;
         entry.insn = insn;
-        entry.width = width;
+        entry.width = width as u8;
+        entry.needs_full_check = needs_full_check(pc, &entry.insn);
     }
 
     /// Invalidate all cache entries.
@@ -117,6 +219,50 @@ impl DecodeCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slow_path_class_and_entry_size() {
+        // The old tag + instruction + u32 width entry occupied 16 bytes.
+        assert!(std::mem::size_of::<DecodeCacheEntry>() <= 16);
+        for insn in [
+            DecodedInsn::AddImm8 { rdn: 0, imm8: 1 },
+            DecodedInsn::AddRegHigh { rd: 8, rm: 0 },
+            DecodedInsn::BranchCond { cond: 0, imm8: -4 },
+            DecodedInsn::BranchUncond { imm11: -4 },
+            DecodedInsn::Bl { offset: 4 },
+            DecodedInsn::Dmb,
+        ] {
+            assert!(!needs_full_check(0x2000_0000, &insn), "{insn:?}");
+        }
+        for insn in [
+            DecodedInsn::StrImm {
+                rt: 0,
+                rn: 1,
+                imm5: 0,
+            },
+            DecodedInsn::LdrLiteral { rt: 0, imm8: 0 },
+            DecodedInsn::AddRegHigh { rd: 15, rm: 0 },
+            DecodedInsn::MovRegHigh { rd: 15, rm: 14 },
+            DecodedInsn::Bx { rm: 14 },
+            DecodedInsn::Pop {
+                register_list: 0,
+                pc: true,
+            },
+            DecodedInsn::Sev,
+            DecodedInsn::Wfe,
+            DecodedInsn::Cpsie,
+            DecodedInsn::Undefined { halfword: 0xde00 },
+        ] {
+            assert!(needs_full_check(0x2000_0000, &insn), "{insn:?}");
+        }
+        // A PC-relative branch whose target is in the EXC_RETURN range.
+        assert!(needs_full_check(
+            0x10,
+            &DecodedInsn::BranchUncond { imm11: -0x20 }
+        ));
+        assert!(needs_full_check(0x10, &DecodedInsn::Bl { offset: -0x20 }));
+        assert!(!needs_full_check(0x10, &DecodedInsn::Bl { offset: -0x14 }));
+    }
 
     #[test]
     fn lookup_miss_on_empty_cache() {

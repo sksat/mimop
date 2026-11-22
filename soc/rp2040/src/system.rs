@@ -650,20 +650,29 @@ impl Rp2040System {
                 sys_bus.profile.inc_cpu_steps();
                 sys_bus.effects.batch_break = false;
                 sys_bus.current_tick = tick;
-                let result = match cached_decode(decode_cache, cpu, &mut sys_bus, &MasterId::Cpu0) {
-                    Ok((insn, width)) => {
-                        execute::execute_decoded(cpu, &mut sys_bus, &MasterId::Cpu0, insn, width)
-                    }
-                    Err(e) => Err(e),
-                };
+                let (result, full) =
+                    match cached_decode(decode_cache, cpu, &mut sys_bus, &MasterId::Cpu0) {
+                        Ok((insn, width, full)) => (
+                            execute::execute_decoded(
+                                cpu,
+                                &mut sys_bus,
+                                &MasterId::Cpu0,
+                                insn,
+                                width,
+                            ),
+                            full,
+                        ),
+                        Err(e) => (Err(e), false),
+                    };
                 self.fused_ticks += 1;
                 if result.is_err()
-                    || sys_bus.effects.batch_break
-                    || sys_bus.effects.cpu_flags != 0
-                    || sys_bus.bus.is_code_dirty()
-                    || cpu.sev_requested
-                    || cpu.wfe_requested
-                    || crate::cpu::exception::is_exc_return(cpu.pc)
+                    || (full
+                        && (sys_bus.effects.batch_break
+                            || sys_bus.effects.cpu_flags != 0
+                            || sys_bus.bus.is_code_dirty()
+                            || cpu.sev_requested
+                            || cpu.wfe_requested
+                            || crate::cpu::exception::is_exc_return(cpu.pc)))
                 {
                     slow_result = Some(result);
                     break;
@@ -872,7 +881,7 @@ impl Rp2040System {
                 effects: &mut self.effects,
             };
             match cached_decode(decode_cache, cpu, &mut sys_bus, &master_id) {
-                Ok((insn, width)) => {
+                Ok((insn, width, _full)) => {
                     execute::execute_decoded(cpu, &mut sys_bus, &master_id, insn, width)
                 }
                 Err(e) => Err(e),
@@ -2704,7 +2713,7 @@ fn cached_decode<'c>(
     cpu: &CpuState,
     bus: &mut SystemBus<'_>,
     master: &MasterId,
-) -> Result<(&'c DecodedInsn, u32), execute::CpuError> {
+) -> Result<(&'c DecodedInsn, u32, bool), execute::CpuError> {
     let pc = cpu.pc;
     cache.lookup_or_insert_with(pc, || {
         let (insn, width) = execute::fetch_decode(cpu, bus, master)?;
