@@ -30,6 +30,16 @@ fn state(sys: &Rp2040System) -> String {
         sys.core1.nvic,
         sys.halt_reason(),
     );
+    for (i, core) in [&sys.core0, &sys.core1].into_iter().enumerate() {
+        s += &format!(
+            "core{i} running {} wfe {} event {} exc_depth {} debug_halted {}\n",
+            core.is_running(),
+            core.is_wfe_sleeping(),
+            core.event_register(),
+            core.active_exception_depth(),
+            DebugTarget::is_halted(sys, i as u8),
+        );
+    }
     s += &format!(
         "sio {:?}\ntimer {:?}\nadc {:?}\nuart0 {:?}\nuart1 {:?}\nspi {:?} {:?}\ni2c {:?} {:?}\n",
         p.sio, p.timer, p.adc, p.uart0, p.uart1, p.spi0, p.spi1, p.i2c0, p.i2c1
@@ -620,5 +630,306 @@ fn forced_irq_line_per_settle_source() {
         assert_ne!(probe.core0.nvic.pending(), 0, "{name}: line pended");
         assert_eq!(probe.batched_ticks(), 0, "{name}: no window opens");
         check(make, 100);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Dual core (lockstep batching: CPU0 then CPU1 every tick, tail skipped)
+// ---------------------------------------------------------------------------
+
+const CORE1_CODE: u32 = 0x2000_0400;
+
+/// Core 0 runs `core0` at 0x2000_0000, core 1 runs `core1` at
+/// [`CORE1_CODE`] (launched directly, sharing the vector table at
+/// 0x2000_1000); `setup` then adjusts registers or peripherals.
+fn dual(core0: &[u16], core1: &[u16], setup: impl Fn(&mut Rp2040System)) -> Rp2040System {
+    let mut sys = Rp2040System::new();
+    load(core0, 0x2000_0000, &mut sys);
+    load(core1, CORE1_CODE, &mut sys);
+    sys.core0.cpu.pc = 0x2000_0000;
+    sys.core0.cpu.sp_main = 0x2004_0000;
+    sys.core0.nvic.write_reg(0xE000_ED08, 0x2000_1000);
+    sys.launch_core1(CORE1_CODE | 1, 0x2003_0000, 0x2000_1000);
+    setup(&mut sys);
+    sys
+}
+
+/// `str r3,[r2]; adds r3,#1; b <str>`
+const STORE_LOOP: [u16; 3] = [0x6013, 0x3301, 0xE7FC];
+
+/// Both cores parked on `b .` and dualcore_idle (FIFO boot, then both
+/// spin) must actually take the batch path.
+#[test]
+fn dual_core_batch_path_is_taken() {
+    let mut sys = dual(&[0xE7FE], &[0xE7FE], |_| {});
+    sys.run_until(Tick(100_000));
+    assert!(
+        sys.batched_ticks() >= 99_000,
+        "dual parked loop batched only {} of 100000 ticks",
+        sys.batched_ticks()
+    );
+    if let Some(elf) =
+        essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "dualcore_idle")
+    {
+        let mut sys = elf_system(&elf);
+        sys.run_until(Tick(100_000));
+        assert!(sys.core1.is_running());
+        assert!(
+            sys.batched_ticks() >= 90_000,
+            "dualcore_idle batched only {} of 100000 ticks",
+            sys.batched_ticks()
+        );
+    }
+}
+
+/// Both cores store every third tick: to the same SRAM word (core 1 loses
+/// the bank and is rolled back, then retries) and to adjacent words in
+/// different banks (no contention). Bank ownership must be reset per tick
+/// and core 1's rollback kept inside the batch.
+#[test]
+fn dual_core_sram_writes_same_and_different_bank() {
+    for (name, core1_addr) in [("same bank", 0x2001_0000u32), ("other bank", 0x2001_0004)] {
+        eprintln!("{name}");
+        let make = || {
+            dual(&STORE_LOOP, &STORE_LOOP, |s| {
+                s.core0.cpu.r[2] = 0x2001_0000;
+                s.core1.cpu.r[2] = core1_addr;
+            })
+        };
+        let mut probe = make();
+        probe.run_until(Tick(3_000));
+        assert!(probe.batched_ticks() >= 2_500, "{name}: batched");
+        if core1_addr == 0x2001_0000 {
+            assert!(probe.bus.contention_count() > 0, "{name}: contended");
+        } else {
+            assert_eq!(probe.bus.contention_count(), 0, "{name}: no contention");
+            assert!(probe.bus.sram().read32(0x2001_0004).unwrap() > 900);
+        }
+        check(make, 300);
+    }
+}
+
+/// SEV from one core wakes the other's WFE: core 0's SEV lets core 1 run on
+/// the same tick, core 1's SEV lets core 0 run on the next tick.
+#[test]
+fn sev_wakes_the_other_core_inside_a_batch() {
+    // nop x5; sev; b <first nop>
+    let sender: Vec<u16> = [0xBF00u16; 5].into_iter().chain([0xBF40, 0xE7F8]).collect();
+    // wfe; adds r4,#1; b <wfe>
+    let waiter = [0xBF20u16, 0x3401, 0xE7FC];
+    for core0_sends in [true, false] {
+        eprintln!("core0 sends: {core0_sends}");
+        let make = || {
+            if core0_sends {
+                dual(&sender, &waiter, |_| {})
+            } else {
+                dual(&waiter, &sender, |_| {})
+            }
+        };
+        let mut probe = make();
+        probe.run_until(Tick(3_000));
+        let woken = if core0_sends {
+            &probe.core1
+        } else {
+            &probe.core0
+        };
+        assert!(woken.cpu.r[4] > 300, "waiter woken repeatedly");
+        assert!(probe.batched_ticks() >= 2_500, "batched");
+        check(make, 300);
+    }
+}
+
+/// Both cores sleep in WFE. Timer alarms wake core 0 through its IRQ (core
+/// 1 has the line pending but disabled, which must not refuse windows);
+/// the handler acknowledges, counts at 0x2001_0000 and SEVs core 1, which
+/// counts at 0x2001_0004 and sleeps again. With `both_irq`, core 1 also
+/// enables the IRQs and takes them (its stacking contends with core 0's
+/// on the same tick, so its exception entry is deferred), counting at
+/// 0x2001_0008.
+fn dual_sleep(both_irq: bool) -> Rp2040System {
+    // core1: wfe; ldr r0,[r5]; adds r0,#1; str r0,[r5]; b <wfe>
+    let core1 = [0xBF20u16, 0x6828, 0x3001, 0x6028, 0xE7FA];
+    let mut sys = dual(&[0xBF20, 0xE7FD], &core1, |s| {
+        s.core1.cpu.r[5] = 0x2001_0004;
+        if both_irq {
+            s.core1.cpu.r[1] = 0x3;
+            s.core1.cpu.r[2] = 0x4005_4034;
+            s.core1.cpu.r[3] = 0x2001_0008;
+            s.core1.nvic.write_reg(0xE000_E100, 0x3);
+        }
+    });
+    // Handler: str r1,[r2] (INTR W1C); ldr r0,[r3]; adds r0,#1; str r0,[r3]; sev; bx lr
+    load(
+        &[0x6011, 0x6818, 0x3001, 0x6018, 0xBF40, 0x4770],
+        0x2000_0200,
+        &mut sys,
+    );
+    for irq in 0..2u32 {
+        sys.bus
+            .sram_mut()
+            .load(0x2000_1040 + irq * 4, &0x2000_0201u32.to_le_bytes());
+    }
+    sys.core0.cpu.r[1] = 0x3;
+    sys.core0.cpu.r[2] = 0x4005_4034;
+    sys.core0.cpu.r[3] = 0x2001_0000;
+    sys.core0.nvic.write_reg(0xE000_E100, 0x3);
+    sys.periph.timer.write(Tick(0), 0x38, 0x3); // INTE
+    sys.periph.timer.write(Tick(0), 0x10, 3); // ALARM0 @ 3 us
+    sys.periph.timer.write(Tick(0), 0x14, 70); // ALARM1 @ 70 us
+    sys
+}
+
+#[test]
+fn both_cores_sleep_woken_by_irq_and_sev() {
+    for both_irq in [false, true] {
+        eprintln!("both_irq: {both_irq}");
+        let mut probe = dual_sleep(both_irq);
+        probe.run_until(Tick(10_000));
+        let sram = probe.bus.sram();
+        assert_eq!(sram.read32(0x2001_0000), Some(2), "core0 took both alarms");
+        assert!(sram.read32(0x2001_0004).unwrap() >= 2, "core1 woken by SEV");
+        if both_irq {
+            assert_eq!(sram.read32(0x2001_0008), Some(2), "core1 took both");
+        } else {
+            assert_ne!(probe.core1.nvic.pending(), 0, "core1 line latched");
+        }
+        assert!(probe.batched_ticks() >= 9_000, "both-asleep ticks batched");
+        check(|| dual_sleep(both_irq), 600);
+    }
+}
+
+/// An MMIO write by either core ends the batch on that tick, which still
+/// runs core 1 (after a core 0 break) and the full settle tail. Loopback
+/// SPI0 with RXIM: the 4th `strb` to SSPDR raises the RX interrupt.
+#[test]
+fn mmio_write_by_either_core_ends_batch() {
+    // 4 x (strb r1,[r0]; 6 x nop); b .
+    let mut writer = Vec::new();
+    for _ in 0..4 {
+        writer.push(0x7001);
+        writer.extend([0xBF00u16; 6]);
+    }
+    writer.push(0xE7FE);
+    // adds r4,#1; b <adds>
+    let counter = [0x3401u16, 0xE7FD];
+    for core0_writes in [true, false] {
+        eprintln!("core0 writes: {core0_writes}");
+        let make = || {
+            let (c0, c1) = if core0_writes {
+                (&writer[..], &counter[..])
+            } else {
+                (&counter[..], &writer[..])
+            };
+            let sys = dual(c0, c1, |s| {
+                let w = if core0_writes {
+                    &mut s.core0.cpu
+                } else {
+                    &mut s.core1.cpu
+                };
+                w.r[0] = 0x4003_C008; // SPI0 SSPDR
+                w.r[1] = 0x55;
+                s.periph.spi0.write(0x00, 7); // CR0: 8-bit
+                s.periph.spi0.write(0x14, 0x4); // IMSC: RXIM
+                s.periph.spi0.write(0x04, 0x3); // CR1: LBM | SSE
+            });
+            settled(sys)
+        };
+        let mut probe = make();
+        probe.run_until(Tick(100));
+        assert!(probe.periph.spi0.has_pending_interrupt(), "RXIM raised");
+        check(make, 64);
+    }
+}
+
+/// Window preconditions that involve core 1, poked from the host between
+/// `run_until` calls: an enabled pending IRQ (must be taken on the next
+/// settle), a debug halt (core 1 must not step), and a disabled pending
+/// IRQ on either core (inert for `check_pending_irqs`, so windows open).
+#[test]
+fn core1_window_preconditions() {
+    // adds r4,#1; b <adds>
+    let counter = [0x3401u16, 0xE7FD];
+    let base = || {
+        let mut sys = dual(&counter, &counter, |_| {});
+        // IRQ 5 -> handler: adds r5,#1; bx lr
+        load(&[0x3501, 0x4770], 0x2000_0200, &mut sys);
+        sys.bus
+            .sram_mut()
+            .load(0x2000_1054, &0x2000_0201u32.to_le_bytes());
+        settled(sys)
+    };
+    let enabled_pending = move || {
+        let mut sys = base();
+        sys.core1.nvic.write_reg(0xE000_E100, 1 << 5);
+        sys.core1.nvic.set_pending(5);
+        sys
+    };
+    let mut probe = enabled_pending();
+    probe.run_until(Tick(50));
+    assert_eq!(probe.core1.cpu.r[5], 1, "core1 took IRQ 5");
+    check(enabled_pending, 100);
+
+    let halted = move || {
+        let mut sys = base();
+        sys.halt(1);
+        sys
+    };
+    let mut probe = halted();
+    let r4 = probe.core1.cpu.r[4];
+    probe.run_until(Tick(500));
+    assert_eq!(probe.core1.cpu.r[4], r4, "halted core1 did not step");
+    check(halted, 100);
+
+    // Core 1 stalled mid-exception-entry: both cores take timer IRQ 0 on
+    // the same tick, core 0's stacking owns every bank, so core 1's entry
+    // is deferred. The host then clears core 1's pending bit, which leaves
+    // it stalled (`step_one` never steps it again) with no IRQ pending, so
+    // only the stalled-entry condition keeps windows from stepping it.
+    let stalled_entry = move || {
+        let mut sys = base();
+        // Handler: str r1,[r2] (INTR W1C); bx lr
+        load(&[0x6011, 0x4770], 0x2000_0300, &mut sys);
+        sys.bus
+            .sram_mut()
+            .load(0x2000_1040, &0x2000_0301u32.to_le_bytes());
+        for cpu in [&mut sys.core0.cpu, &mut sys.core1.cpu] {
+            cpu.r[1] = 0x1;
+            cpu.r[2] = 0x4005_4034;
+        }
+        sys.core0.nvic.write_reg(0xE000_E100, 0x1);
+        sys.core1.nvic.write_reg(0xE000_E100, 0x1);
+        let now = sys.current_tick;
+        sys.periph.timer.write(now, 0x38, 0x1); // INTE alarm0
+        sys.periph.timer.write(now, 0x10, 3); // ALARM0 @ 3 us
+        while sys.core0.active_exception_depth() == 0 {
+            sys.step_one();
+        }
+        assert_eq!(sys.core1.active_exception_depth(), 0, "core1 deferred");
+        sys.core1.nvic.clear_pending(0);
+        sys
+    };
+    let mut probe = stalled_entry();
+    let r4 = probe.core1.cpu.r[4];
+    probe.run_until(Tick(probe.current_tick.0 + 1_000));
+    assert_eq!(probe.core1.cpu.r[4], r4, "stalled core1 did not step");
+    check(stalled_entry, 100);
+
+    for core in [0, 1] {
+        let disabled_pending = move || {
+            let mut sys = base();
+            if core == 0 {
+                sys.core0.nvic.set_pending(5);
+            } else {
+                sys.core1.nvic.set_pending(5);
+            }
+            sys
+        };
+        let mut probe = disabled_pending();
+        probe.run_until(Tick(1_000));
+        assert!(
+            probe.batched_ticks() >= 900,
+            "core{core}: disabled pending IRQ refused windows"
+        );
+        check(disabled_pending, 100);
     }
 }

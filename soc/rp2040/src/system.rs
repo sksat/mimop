@@ -283,21 +283,22 @@ impl Rp2040System {
         }
         self.profile.inc_total_steps();
         self.bus.reset_banks();
-        self.tick_body(true);
+        self.tick_body(true, true);
         Some(self.current_tick)
     }
 
     /// One tick after the `step_one` prologue: CPU0 (when `run_core0`),
-    /// CPU1, DMA, PIO, timer, UART RX, ADC, RTC, PWM, then the post-step
-    /// settle and `tick + 1`.
+    /// CPU1 (when `run_core1`), DMA, PIO, timer, UART RX, ADC, RTC, PWM,
+    /// then the post-step settle and `tick + 1`.
     ///
-    /// `step_one` runs it with `run_core0 = true`. The batch path in
-    /// `run_until` runs it with `run_core0 = false` for the tick whose CPU0
-    /// instruction (already executed) ended a CPU-only batch, so both paths
+    /// `step_one` runs it with both flags set. The batch path in
+    /// `run_until` clears the flag of each core whose instruction it has
+    /// already executed on the tick that ended a CPU-only batch (core 0
+    /// broke: `run_core1 = true`; core 1 broke: both false), so both paths
     /// share the exact same tail. Kept out of line so the per-tick
     /// peripheral/settle helpers keep a single call site.
     #[inline(never)]
-    fn tick_body(&mut self, run_core0: bool) {
+    fn tick_body(&mut self, run_core0: bool, run_core1: bool) {
         // CPU is always due at current_tick — no need to search for earliest.
         // Step subsystems due at current_tick directly in SubsystemId order
         // (CPU0 → DMA → PIO0 → PIO1 → Timer).
@@ -318,7 +319,8 @@ impl Rp2040System {
         // gate models the Cortex-M0+ behavior where a core that has begun the
         // exception-entry sequence cannot run thread code until stacking
         // completes; see `enter_pending_exception` for the defer policy.
-        if self.core1.is_running()
+        if run_core1
+            && self.core1.is_running()
             && !self.core1.is_wfe_sleeping()
             && !self.debug_halted[1]
             && !self.pending_exception_entry[1]
@@ -471,13 +473,20 @@ impl Rp2040System {
     /// Upper bound (ticks) of the window-retry backoff in `run_until`.
     const MAX_WINDOW_BACKOFF: u64 = 64;
 
-    /// Execute ticks `current_tick..end` with core 0 only. The window
+    /// Execute ticks `current_tick..end` running only the CPUs. The window
     /// guarantees the `step_one` tail is a no-op on each of these ticks
-    /// unless core 0's own instruction changes something: an instruction
+    /// unless a core's own instruction changes something: an instruction
     /// that touched MMIO, faulted or returned from an exception
     /// (`batch_break`) settles its tick through the full tail and ends the
     /// batch. Every other instruction only touches CPU state and plain
     /// memory (ROM/XIP/SRAM), which no peripheral observes per tick.
+    ///
+    /// With core 1 running the cores stay in lockstep: every tick runs
+    /// CPU0's instruction, then CPU1's, exactly as `step_one` does (same
+    /// bank-tracker reset per tick, so CPU1 still loses a contended bank
+    /// and is rolled back; SEV / WFE handled right after each instruction,
+    /// so CPU0's SEV wakes CPU1 on the same tick and CPU1's wakes CPU0 on
+    /// the next). Only the tail is skipped.
     fn run_cpu_only(&mut self, end: Tick) {
         let start = self.current_tick.0;
         self.run_cpu_only_ticks(end);
@@ -494,16 +503,21 @@ impl Rp2040System {
     #[inline(always)]
     fn run_cpu_only_ticks(&mut self, end: Tick) {
         // step_one resets bank ownership at the start of every tick and again
-        // in its settle phase; on quiet ticks only core 0 writes, and a
-        // master never contends with itself, so resetting at the window
-        // start and after each quiet tick leaves the same tracker state.
+        // in its settle phase (nothing writes SRAM in between on a quiet
+        // tick), so resetting at the window start and after each quiet tick
+        // leaves the same tracker state, and each tick's CPU0 → CPU1
+        // contention is evaluated against a fresh tracker.
         self.bus.reset_banks();
+        // Core 1 can only be launched by a SIO FIFO write (MMIO), which
+        // ends the batch, so its run state is fixed for the window.
+        let core1_running = self.core1.is_running();
         while self.current_tick < end {
             self.profile.inc_total_steps();
-            if self.core0.is_wfe_sleeping() {
-                // Nothing inside the window can wake core 0: an NVIC pending
-                // bit is excluded by the window and SEV / FIFO events need
-                // core 1 or MMIO. Skip straight to the window end.
+            if self.core0.is_wfe_sleeping() && (!core1_running || self.core1.is_wfe_sleeping()) {
+                // Every running core sleeps and nothing inside the window
+                // can wake one: an actionable NVIC pending bit is excluded
+                // by the window, SEV needs an awake core, and FIFO events
+                // need MMIO. Skip straight to the window end.
                 // (total_steps for this first tick is already counted.)
                 self.count_quiet_tick_probes();
                 for _ in 1..end.0 - self.current_tick.0 {
@@ -513,11 +527,24 @@ impl Rp2040System {
                 self.current_tick = end;
                 return;
             }
+            // `batch_break` covers the whole tick: CPU0's break ends the
+            // tick through the tail *including* CPU1's instruction (as in
+            // step_one), and CPU1 only runs on a tick CPU0 did not break.
             self.effects.batch_break = false;
-            self.step_cpu(0);
-            if self.effects.batch_break {
-                self.tick_body(false);
-                return;
+            if !self.core0.is_wfe_sleeping() {
+                self.step_cpu(0);
+                if self.effects.batch_break {
+                    self.tick_body(false, true);
+                    return;
+                }
+            }
+            // Re-read the sleep state: CPU0's SEV this tick wakes CPU1.
+            if core1_running && !self.core1.is_wfe_sleeping() {
+                self.step_cpu(1);
+                if self.effects.batch_break {
+                    self.tick_body(false, false);
+                    return;
+                }
             }
             self.count_quiet_tick_probes();
             self.bus.reset_banks();
@@ -544,27 +571,37 @@ impl Rp2040System {
     /// or `None` when this tick must take the full `step_one` path.
     ///
     /// A tick `t` is CPU-only when every part of the `step_one` tail after
-    /// CPU0 would be a no-op at `t`. That holds while:
-    /// - core 1 is stopped (dual core stays on the per-tick path: bank
-    ///   contention and the CPU0→CPU1 order are evaluated per tick),
-    ///   core 0 is not debug-halted or stalled mid-exception-entry;
-    /// - DMA has no active channel, PWM has no enabled slice;
+    /// the CPUs would be a no-op at `t`. That holds while:
+    /// - neither core 0 nor (when running) core 1 is debug-halted or
+    ///   stalled mid-exception-entry;
+    /// - DMA has no active channel (this also keeps DMA bank ownership out
+    ///   of the CPU0/CPU1 contention), PWM has no enabled slice;
     /// - no GPIO re-resolve is pending (`gpio_dirty`);
     /// - no peripheral IRQ line is asserted (the settle functions would
-    ///   re-pend it) and core 0's NVIC has nothing pending (so
-    ///   `check_pending_irqs` does nothing: PRIMASK / priority changes can
-    ///   only matter with a pending IRQ);
+    ///   re-pend it) and no NVIC that `check_pending_irqs` looks at has an
+    ///   IRQ both pending and enabled (so it does nothing: no exception
+    ///   entry, no WFE wake; PRIMASK / priority changes can only matter
+    ///   with an enabled pending IRQ). A pending-but-disabled bit is inert,
+    ///   which matters for dual core: a shared line pends on both NVICs
+    ///   and stays latched on a core that never enables it;
     /// - `t` is before the next PIO, timer alarm, UART RX arrival, ADC
     ///   conversion and RTC second deadline.
     ///
-    /// Inside the window those conditions can only change through core 0
+    /// The SIO FIFOs need no condition: RP2040 does not route the SIO
+    /// FIFO IRQ to the NVICs here, and FIFO pushes / pops are MMIO.
+    ///
+    /// Inside the window those conditions can only change through a core's
     /// MMIO / fault / exception return, which ends the batch on that tick.
     fn cpu_only_window(&self, limit: Tick) -> Option<Tick> {
-        if self.core1.is_running()
-            || self.debug_halted[0]
+        let nvic_busy = |nvic: &crate::nvic::Nvic| nvic.pending() & nvic.enabled() != 0;
+        if self.debug_halted[0]
             || self.pending_exception_entry[0]
+            || nvic_busy(&self.core0.nvic)
+            || (self.core1.is_running()
+                && (self.debug_halted[1]
+                    || self.pending_exception_entry[1]
+                    || nvic_busy(&self.core1.nvic)))
             || self.effects.gpio_dirty
-            || self.core0.nvic.pending() != 0
             || self.dma.has_active_channels()
             || self.periph.pwm.has_any_enabled()
         {
