@@ -341,19 +341,7 @@ impl Rp2040System {
             self.step_dma();
         }
 
-        // PIO0
-        if self.periph.pio0.next_due() == Some(current_tick) {
-            let gpio_in = self.gpio_pin_level();
-            self.periph.pio0.step(current_tick, gpio_in);
-            self.effects.gpio_dirty = true;
-        }
-
-        // PIO1
-        if self.periph.pio1.next_due() == Some(current_tick) {
-            let gpio_in = self.gpio_pin_level();
-            self.periph.pio1.step(current_tick, gpio_in);
-            self.effects.gpio_dirty = true;
-        }
+        self.step_due_pio();
 
         // Timer
         if self.periph.timer.next_due(current_tick) == Some(current_tick) {
@@ -418,12 +406,7 @@ impl Rp2040System {
         //    pin levels back to SIO GPIO_IN so firmware reads see the
         //    same resolved state that PIO sees.
         //    Skipped when no SIO/PIO/IO_BANK0 write occurred this step.
-        if self.effects.gpio_dirty {
-            self.resolve_gpio();
-            let pin_levels = self.gpio_pin_level();
-            self.periph.sio.gpio.set_input(pin_levels);
-            self.effects.gpio_dirty = false;
-        }
+        self.settle_gpio();
         // 3. Reset bank ownership for the settle phase. Exception entry
         //    stacking writes participate in contention against the *other*
         //    core's stacking (both cores can take IRQs the same tick).
@@ -448,24 +431,51 @@ impl Rp2040System {
         self.current_tick.advance_one();
     }
 
+    /// Step PIO0 then PIO1, sampling the current resolved pins separately
+    /// for each block. GPIO resolution happens after both have stepped.
+    #[inline(always)]
+    fn step_due_pio(&mut self) {
+        let current_tick = self.current_tick;
+        if self.periph.pio0.next_due() == Some(current_tick) {
+            let gpio_in = self.gpio_pin_level();
+            self.periph.pio0.step(current_tick, gpio_in);
+            self.effects.gpio_dirty = true;
+        }
+        if self.periph.pio1.next_due() == Some(current_tick) {
+            let gpio_in = self.gpio_pin_level();
+            self.periph.pio1.step(current_tick, gpio_in);
+            self.effects.gpio_dirty = true;
+        }
+    }
+
+    #[inline(always)]
+    fn settle_gpio(&mut self) {
+        if self.effects.gpio_dirty {
+            self.resolve_gpio();
+            self.periph.sio.gpio.set_input(self.gpio_pin_level());
+            self.effects.gpio_dirty = false;
+        }
+    }
+
     /// Run until `limit` tick or halt.
     ///
     /// Equivalent to calling [`Self::step_one`] until `limit`, but executes
-    /// runs of *CPU-only* ticks (see [`Self::cpu_only_window`]) without the
-    /// per-tick peripheral / settle tail. `step_one` stays the reference
-    /// path; `tests/batch_equivalence.rs` checks the two agree tick by tick.
+    /// runs of quiet CPU ticks (see [`Self::cpu_only_window`]) without the
+    /// full per-tick tail. When PIO IRQ routing is disabled, due PIO steps
+    /// and GPIO resolution still run on each batched tick. `step_one` stays
+    /// the reference path; `tests/batch_equivalence.rs` checks both paths.
     pub fn run_until(&mut self, limit: Tick) {
         // After a refused window, take `step_one` for a growing number of
         // ticks before asking again, so firmware that keeps a peripheral
-        // busy every tick (e.g. a running PIO SM) doesn't pay for the
-        // window checks on every tick. Purely a performance knob: step_one
+        // deadline every tick (e.g. a PIO SM with IRQ routing) doesn't pay
+        // for the window checks on every tick. Purely a performance knob: step_one
         // is always a correct substitute for a batched tick.
         let mut backoff = 0u64;
         let mut retry_at = 0u64;
         while self.current_tick < limit && !self.halted {
             if self.current_tick.0 >= retry_at {
-                if let Some(end) = self.cpu_only_window(limit) {
-                    self.run_cpu_only(end);
+                if let Some((end, inline_pio)) = self.cpu_only_window(limit) {
+                    self.run_cpu_only(end, inline_pio);
                     backoff = 0;
                     continue;
                 }
@@ -481,8 +491,9 @@ impl Rp2040System {
     /// Upper bound (ticks) of the window-retry backoff in `run_until`.
     const MAX_WINDOW_BACKOFF: u64 = 64;
 
-    /// Execute ticks `current_tick..end` running only the CPUs. The window
-    /// guarantees the `step_one` tail is a no-op on each of these ticks
+    /// Execute ticks `current_tick..end` running the CPUs and, when PIO IRQ
+    /// routing is disabled, due PIO steps and GPIO resolution. The window
+    /// guarantees the remaining `step_one` tail is a no-op on these ticks
     /// unless a core's own instruction changes something: an instruction
     /// that touched MMIO, faulted or returned from an exception
     /// (`batch_break`) settles its tick through the full tail and ends the
@@ -494,10 +505,15 @@ impl Rp2040System {
     /// bank-tracker reset per tick, so CPU1 still loses a contended bank
     /// and is rolled back; SEV / WFE handled right after each instruction,
     /// so CPU0's SEV wakes CPU1 on the same tick and CPU1's wakes CPU0 on
-    /// the next). Only the tail is skipped.
-    fn run_cpu_only(&mut self, end: Tick) {
+    /// the next). Quiet ticks skip only the tail work proved inert above.
+    fn run_cpu_only(&mut self, end: Tick, inline_pio: bool) {
         let start = self.current_tick.0;
-        self.run_cpu_only_ticks(end);
+        // Monomorphised so the CPU-only loop carries no inline-PIO checks.
+        if inline_pio {
+            self.run_cpu_only_ticks::<true>(end);
+        } else {
+            self.run_cpu_only_ticks::<false>(end);
+        }
         self.batched_ticks += self.current_tick.0 - start;
     }
 
@@ -515,8 +531,12 @@ impl Rp2040System {
         self.pending_exception_entry[core]
     }
 
+    /// Run each quiet tick in CPU0 → CPU1 → PIO0 → PIO1 → GPIO order when
+    /// inline PIO is required. A breaking CPU instruction uses the full
+    /// `tick_body` tail for that tick; sleeping cores still loop per tick
+    /// while PIO is scheduled.
     #[inline(always)]
-    fn run_cpu_only_ticks(&mut self, end: Tick) {
+    fn run_cpu_only_ticks<const INLINE_PIO: bool>(&mut self, end: Tick) {
         // step_one resets bank ownership at the start of every tick and again
         // in its settle phase (nothing writes SRAM in between on a quiet
         // tick), so resetting at the window start and after each quiet tick
@@ -533,7 +553,10 @@ impl Rp2040System {
                 "core 1 run state changed inside a CPU-only batch"
             );
             self.profile.inc_total_steps();
-            if self.core0.is_wfe_sleeping() && (!core1_running || self.core1.is_wfe_sleeping()) {
+            if !INLINE_PIO
+                && self.core0.is_wfe_sleeping()
+                && (!core1_running || self.core1.is_wfe_sleeping())
+            {
                 // Every running core sleeps and nothing inside the window
                 // can wake one: an actionable NVIC pending bit is excluded
                 // by the window, SEV needs an awake core, and FIFO events
@@ -566,6 +589,15 @@ impl Rp2040System {
                     return;
                 }
             }
+            // An instruction that breaks the batch took tick_body above,
+            // including this tick's PIO step. Only quiet ticks get inline PIO.
+            if INLINE_PIO {
+                self.step_due_pio();
+                // Timer, UART, ADC and RTC cannot be due in this window;
+                // PWM and DMA are disabled. Their positions between PIO and
+                // GPIO settle in tick_tail therefore have no effect here.
+                self.settle_gpio();
+            }
             self.count_quiet_tick_probes();
             self.bus.reset_banks();
             self.current_tick.advance_one();
@@ -587,11 +619,11 @@ impl Rp2040System {
     /// how long the window's preconditions go unrechecked.
     const BATCH_CAP: u64 = 256;
 
-    /// Exclusive end of the next CPU-only batch starting at `current_tick`,
+    /// Exclusive end of the next quiet batch starting at `current_tick`,
     /// or `None` when this tick must take the full `step_one` path.
     ///
-    /// A tick `t` is CPU-only when every part of the `step_one` tail after
-    /// the CPUs would be a no-op at `t`. That holds while:
+    /// The batch runs PIO and resolves GPIO inline only when neither PIO
+    /// block has IRQ routing enabled. All other tail work is inert while:
     /// - neither core 0 nor (when running) core 1 is debug-halted or
     ///   stalled mid-exception-entry;
     /// - DMA has no active channel (this also keeps DMA bank ownership out
@@ -607,15 +639,19 @@ impl Rp2040System {
     ///   SCR.SEVONPEND being unmodelled: SCR is a RAZ/WI stub, so a
     ///   disabled pending IRQ never becomes a WFE wake event. Modelling
     ///   SEVONPEND requires refusing the window on any new pending bit);
-    /// - `t` is before the next PIO, timer alarm, UART RX arrival, ADC
-    ///   conversion and RTC second deadline.
+    /// - `t` is before the next timer alarm, UART RX arrival, ADC conversion
+    ///   and RTC second deadline; with PIO IRQ routing, also before either
+    ///   block's next PIO step.
     ///
     /// The SIO FIFOs need no condition: RP2040 does not route the SIO
     /// FIFO IRQ to the NVICs here, and FIFO pushes / pops are MMIO.
     ///
-    /// Inside the window those conditions can only change through a core's
-    /// MMIO / fault / exception return, which ends the batch on that tick.
-    fn cpu_only_window(&self, limit: Tick) -> Option<Tick> {
+    /// With PIO IRQ routing disabled, PIO IRQ/FIFO changes cannot reach NVIC;
+    /// DMA DREQ and PWM pin observations are excluded above. CPU observation
+    /// or a routing-register change uses MMIO, ending the batch on that tick.
+    /// Other conditions can likewise change only through MMIO / fault /
+    /// exception return, which takes the full tail for that tick.
+    fn cpu_only_window(&self, limit: Tick) -> Option<(Tick, bool)> {
         let nvic_busy = |nvic: &crate::nvic::Nvic| nvic.pending() & nvic.enabled() != 0;
         if self.debug_halted[0]
             || self.pending_exception_entry[0]
@@ -632,11 +668,17 @@ impl Rp2040System {
         }
         let now = self.current_tick.0;
         let mut end = limit.0.min(now.saturating_add(Self::BATCH_CAP));
-        // Cheapest deadline first: a running PIO SM is due every few ticks,
-        // and refusing early keeps PIO-heavy firmware off the slow checks.
+        let pio_irq_routed =
+            self.periph.pio0.has_irq_enabled() || self.periph.pio1.has_irq_enabled();
+        let pio_due = [self.periph.pio0.next_due(), self.periph.pio1.next_due()];
+        let inline_pio = !pio_irq_routed && pio_due.iter().any(Option::is_some);
+        // With PIO IRQ routing, retain both PIO deadlines as batch barriers.
+        if pio_irq_routed {
+            for due in pio_due.into_iter().flatten() {
+                end = end.min(due.0);
+            }
+        }
         for due in [
-            self.periph.pio0.next_due().map(|t| t.0),
-            self.periph.pio1.next_due().map(|t| t.0),
             self.periph.uart0.next_rx_due(now),
             self.periph.uart1.next_rx_due(now),
             self.periph.adc.next_due().map(|t| t.0),
@@ -663,7 +705,7 @@ impl Rp2040System {
         if end <= now.saturating_add(1) || self.any_irq_line_asserted() {
             return None;
         }
-        Some(Tick(end))
+        Some((Tick(end), inline_pio))
     }
 
     /// Whether any peripheral IRQ line that the post-step settle forwards to

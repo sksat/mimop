@@ -234,7 +234,197 @@ fn c_firmware() {
         };
         eprintln!("{name}");
         check(|| elf_system(&elf), 400);
+        if name == "pio_blink" {
+            let mut probe = elf_system(&elf);
+            probe.run_until(Tick(40_000));
+            assert!(
+                probe.batched_ticks() > 0,
+                "pio_blink batches while SM0 runs"
+            );
+        }
     }
+}
+
+fn pio_program(sys: &mut Rp2040System, block: usize, program: &[u16], divider: u32) {
+    let now = sys.current_tick;
+    let pio = if block == 0 {
+        &mut sys.periph.pio0
+    } else {
+        &mut sys.periph.pio1
+    };
+    for (i, &instruction) in program.iter().enumerate() {
+        pio.write_reg(
+            0x048 + 4 * i as u32,
+            instruction as u32,
+            WriteKind::Normal,
+            now,
+        );
+    }
+    pio.write_reg(0x0C8, divider << 16, WriteKind::Normal, now);
+    pio.write_reg(
+        0x0CC,
+        (program.len() as u32 - 1) << 12,
+        WriteKind::Normal,
+        now,
+    );
+    pio.write_reg(0x0DC, 1 << 26, WriteKind::Normal, now); // SET_BASE=0, SET_COUNT=1
+    pio.write_reg(0x0D8, 0xE081, WriteKind::Normal, now); // SET PINDIRS, 1
+    pio.write_reg(0x000, 1, WriteKind::Normal, now);
+}
+
+fn toggling_pio() -> Rp2040System {
+    pio_with_code(&[0xE7FE])
+}
+
+fn pio_with_code(code: &[u16]) -> Rp2040System {
+    let mut sys = Rp2040System::new();
+    load(code, 0x2000_0000, &mut sys);
+    sys.core0.cpu.pc = 0x2000_0000;
+    sys.core0.cpu.sp_main = 0x2004_0000;
+    sys = settled(sys);
+    sys.write_io_bank0(0x4001_4004, 6); // GPIO0 FUNCSEL = PIO0
+    pio_program(&mut sys, 0, &[0xE001, 0xE000], 1);
+    sys.step_one(); // settle the host IO_BANK0 write
+    sys
+}
+
+#[test]
+fn pio_every_tick_batches_and_matches() {
+    let mut probe = toggling_pio();
+    probe.run_until(Tick(2_000));
+    assert!(probe.batched_ticks() > 0, "clkdiv=1 PIO must batch");
+    check(toggling_pio, 400);
+}
+
+#[test]
+fn pio_gpio_feedback_and_cross_block() {
+    let feedback = || {
+        let mut sys = settled(parked_loop());
+        sys.write_io_bank0(0x4001_4004, 6);
+        // SET high, WAIT high on own pin, IN pin, SET low, WAIT low.
+        pio_program(&mut sys, 0, &[0xE001, 0x20A0, 0x4001, 0xE000, 0x2020], 1);
+        sys.step_one();
+        sys
+    };
+    let mut probe = feedback();
+    probe.run_until(Tick(2_000));
+    assert!(probe.batched_ticks() > 0);
+    check(feedback, 400);
+
+    let cross = || {
+        let mut sys = settled(parked_loop());
+        sys.write_io_bank0(0x4001_4004, 6); // PIO0 drives shared GPIO0
+        pio_program(&mut sys, 0, &[0xE001, 0xE000], 1);
+        pio_program(&mut sys, 1, &[0x20A0, 0x4001, 0x2020, 0x4001], 3);
+        sys.step_one();
+        sys
+    };
+    let mut probe = cross();
+    probe.run_until(Tick(2_000));
+    assert!(probe.batched_ticks() > 0);
+    check(cross, 400);
+}
+
+#[test]
+fn pio_stalls_and_routed_irq() {
+    for program in [[0x80A0u16], [0xC020u16]] {
+        // PULL block; IRQ WAIT 0
+        let make = || {
+            let mut sys = settled(parked_loop());
+            pio_program(&mut sys, 0, &program, 1);
+            sys
+        };
+        let mut probe = make();
+        probe.run_until(Tick(2_000));
+        assert!(probe.batched_ticks() > 0);
+        if program[0] == 0x80A0 {
+            assert_ne!(probe.periph.pio0.read_reg(0x008) & (1 << 24), 0); // FDEBUG TXSTALL
+        }
+        check(make, 400);
+    }
+    let routed = || {
+        let mut sys = settled(parked_loop());
+        pio_program(&mut sys, 0, &[0xC000], 1); // IRQ SET 0
+        sys.periph
+            .pio0
+            .write_reg(0x12C, 1 << 8, WriteKind::Normal, sys.current_tick); // IRQ0_INTE: SM0 IRQ flag
+        sys
+    };
+    let mut probe = routed();
+    probe.run_until(Tick(2_000));
+    assert_eq!(
+        probe.batched_ticks(),
+        0,
+        "routed IRQ keeps PIO deadline barrier"
+    );
+    check(routed, 400);
+}
+
+#[test]
+fn pio_cpu_mmio_and_sleep() {
+    for (code, addr) in [
+        (&[0x6808u16, 0xE7FD][..], 0xD000_0004), // SIO GPIO_IN
+        (&[0x6008u16, 0xE7FD][..], 0x5020_0010), // PIO TXF0
+        (&[0x6808u16, 0xE7FD][..], 0x5020_0020), // PIO RXF0
+        (&[0x6808u16, 0xE7FD][..], 0x5020_0004), // PIO FSTAT
+    ] {
+        let make = || {
+            let mut sys = pio_with_code(code);
+            sys.core0.cpu.r[1] = addr;
+            sys.core0.cpu.pc = 0x2000_0000;
+            sys
+        };
+        check(make, 200);
+    }
+    let sleeping = || {
+        let mut sys = pio_with_code(&[0xBF20, 0xE7FD]); // WFE; B <WFE>
+        sys.core0.cpu.pc = 0x2000_0000;
+        sys
+    };
+    let mut probe = sleeping();
+    probe.run_until(Tick(2_000));
+    assert!(probe.core0.is_wfe_sleeping());
+    assert!(probe.batched_ticks() > 0);
+    check(sleeping, 400);
+}
+
+#[test]
+fn pio_fifo_mmio_while_sm_consumes_and_produces() {
+    for tx in [true, false] {
+        let make = || {
+            let mut sys = settled(parked_loop());
+            if tx {
+                pio_program(&mut sys, 0, &[0x80A0, 0x6001], 1); // PULL block; OUT pins,1
+                load(&[0x6008, 0x681A, 0xE7FC], 0x2000_0000, &mut sys);
+                sys.core0.cpu.r[1] = 0x5020_0010; // TXF0
+                sys.core0.cpu.r[0] = 1;
+            } else {
+                pio_program(&mut sys, 0, &[0x4001, 0x8020], 1); // IN pins,1; PUSH block
+                load(&[0x6808, 0x681A, 0xE7FC], 0x2000_0000, &mut sys);
+                sys.core0.cpu.r[1] = 0x5020_0020; // RXF0
+            }
+            sys.core0.cpu.r[3] = 0x5020_0004; // FSTAT
+            sys.core0.cpu.pc = 0x2000_0000;
+            sys
+        };
+        check(make, 300);
+    }
+}
+
+#[test]
+fn pio_with_two_cores() {
+    let make = || {
+        let mut sys = dual(&[0xE7FE], &[0xE7FE], |_| {});
+        sys = settled(sys);
+        sys.write_io_bank0(0x4001_4004, 6);
+        pio_program(&mut sys, 0, &[0xE001, 0xE000], 1);
+        sys.step_one();
+        sys
+    };
+    let mut probe = make();
+    probe.run_until(Tick(2_000));
+    assert!(probe.batched_ticks() > 0);
+    check(make, 400);
 }
 
 /// Core 0 sleeps in a WFE loop; timer alarms 0 and 1 (IRQ 0/1) wake it via
