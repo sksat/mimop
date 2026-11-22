@@ -689,6 +689,87 @@ fn batch_path_is_taken() {
     assert_eq!(sys.batched_ticks(), 0);
 }
 
+/// Exercise transitions out of the fused loop after it has executed several
+/// instructions, then compare every observable tick with `step_one`.
+#[test]
+fn fused_core0_transitions_match_step_one() {
+    let program = |body: &[u16], r0: u32, r1: u32| {
+        let mut sys = Rp2040System::new();
+        let mut code = vec![0xBF00; 8]; // first tick settles initial GPIO state
+        code.extend_from_slice(body);
+        load(&code, 0x2000_0000, &mut sys);
+        sys.core0.cpu.pc = 0x2000_0000;
+        sys.core0.cpu.sp_main = 0x2004_0000;
+        sys.core0.cpu.r[0] = r0;
+        sys.core0.cpu.r[1] = r1;
+        sys
+    };
+
+    // Sequential fetches miss the decode cache while the loop is active.
+    let miss = || program(&[0xBF00, 0xBF00, 0xE7FE], 0, 0);
+    compare_every_tick(miss, 20);
+    let mut probe = miss();
+    probe.run_until(Tick(30));
+    assert!(probe.fused_ticks() > 0);
+
+    // Execute the target once, overwrite it with `adds r2,#1`, then branch
+    // back. The next fetch must see the new instruction, not its cached NOP.
+    let smc = || program(&[0xBF00, 0x6008, 0xE7FC], 0x3201, 0x2000_0010);
+    compare_every_tick(smc, 24);
+    let mut probe = smc();
+    probe.run_until(Tick(24));
+    assert!(probe.fused_ticks() > 0);
+    assert!(probe.code_cache_flushes() >= 2);
+    assert!(probe.core0.cpu.r[2] > 0, "rewritten instruction executed");
+
+    let mmio = || program(&[0x6008, 0xE7FE], 1, 0xD000_0014); // SIO GPIO_OUT_SET
+    compare_every_tick(mmio, 20);
+    let mut probe = mmio();
+    probe.run_until(Tick(20));
+    assert!(probe.fused_ticks() > 0);
+    let fault = || program(&[0x6808, 0xE7FE], 0, 0x7000_0000);
+    compare_every_tick(fault, 12);
+    let mut probe = fault();
+    probe.run_until(Tick(12));
+    assert!(probe.fused_ticks() > 0);
+    assert!(probe.is_halted());
+
+    let sleep = || program(&[0xBF20, 0xE7FE], 0, 0); // WFE, no event
+    compare_every_tick(sleep, 20);
+    let event = || program(&[0xBF40, 0xBF20, 0xE7FE], 0, 0); // SEV, WFE consumes event
+    compare_every_tick(event, 20);
+
+    compare_every_tick(armed_alarm_no_irq, 40);
+    // ALARM0 fires at 3 us (375 ticks); the handler's BX LR is EXC_RETURN.
+    compare_every_tick(wfe_timer_irq, 400);
+    let mut probe = wfe_timer_irq();
+    probe.run_until(Tick(400));
+    assert_eq!(
+        probe.bus.sram().read32(0x2001_0000),
+        Some(1),
+        "handler returned"
+    );
+}
+
+#[test]
+fn fused_firmware_path_is_taken() {
+    for name in ["blink_toggle", "arith_loop"] {
+        let elf = if name == "arith_loop" {
+            essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name)
+        } else {
+            essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), name)
+        };
+        let Some(elf) = elf else {
+            eprintln!("skipping {name}: toolchain unavailable");
+            continue;
+        };
+        let mut sys = elf_system(&elf);
+        sys.run_until(Tick(10_000));
+        assert!(sys.fused_ticks() > 0, "{name} did not use fused loop");
+        compare_every_tick(|| elf_system(&elf), 100);
+    }
+}
+
 /// A PIO SM with CLKDIV > 1 is due only every `period` ticks, so windows
 /// open between its steps and must end exactly at each due tick.
 #[test]

@@ -160,6 +160,7 @@ pub struct Rp2040System {
     /// Ticks executed through the CPU-only batch path of `run_until`
     /// (diagnostic; lets tests check the batch path actually runs).
     batched_ticks: u64,
+    fused_ticks: u64,
     code_cache_flushes: u64,
 }
 
@@ -219,6 +220,7 @@ impl Rp2040System {
             fpb: crate::core_debug::Rp2040FpbUnit::new(),
             boot_params: None,
             batched_ticks: 0,
+            fused_ticks: 0,
             code_cache_flushes: 0,
         }
     }
@@ -523,6 +525,11 @@ impl Rp2040System {
         self.batched_ticks
     }
 
+    /// Ticks whose CPU0 instruction ran in the fused quiet-tick loop.
+    pub fn fused_ticks(&self) -> u64 {
+        self.fused_ticks
+    }
+
     /// Number of dirty-code flushes before instruction fetches.
     pub fn code_cache_flushes(&self) -> u64 {
         self.code_cache_flushes
@@ -556,6 +563,12 @@ impl Rp2040System {
                 self.core1.is_running(),
                 "core 1 run state changed inside a CPU-only batch"
             );
+            if !INLINE_PIO && !core1_running && !self.core0.is_wfe_sleeping() {
+                if self.run_core0_quiet(end) {
+                    return;
+                }
+                continue;
+            }
             self.profile.inc_total_steps();
             if !INLINE_PIO
                 && self.core0.is_wfe_sleeping()
@@ -606,6 +619,87 @@ impl Rp2040System {
             self.bus.reset_banks();
             self.current_tick.advance_one();
         }
+    }
+
+    /// Run awake CPU0 alone with one bus view. A tick requiring post-step
+    /// processing leaves the view before using the shared `step_cpu` tail.
+    #[inline(never)]
+    fn run_core0_quiet(&mut self, end: Tick) -> bool {
+        if self.bus.take_code_dirty() {
+            self.flush_code_caches();
+        }
+        let (tick, slow_result) = {
+            let (cpu, nvic, decode_cache) = self.core0.as_parts_mut();
+            let mut sys_bus = SystemBus {
+                bus: &mut self.bus,
+                nvic,
+                core_id: 0,
+                periph: &mut self.periph,
+                dma: &mut self.dma,
+                current_tick: self.current_tick,
+                profile: &mut self.profile,
+                effects: &mut self.effects,
+            };
+            let mut tick = self.current_tick;
+            let mut slow_result = None;
+            while tick < end {
+                sys_bus.profile.inc_total_steps();
+                sys_bus.profile.inc_cpu_steps();
+                sys_bus.effects.batch_break = false;
+                sys_bus.current_tick = tick;
+                let pc = cpu.pc;
+                let result = if let Some((insn, width)) = decode_cache.lookup(pc) {
+                    execute::execute_decoded(cpu, &mut sys_bus, &MasterId::Cpu0, insn, width)
+                } else {
+                    match execute::fetch_decode(cpu, &mut sys_bus, &MasterId::Cpu0) {
+                        Ok((insn, width)) => {
+                            sys_bus.bus.mark_code(pc, width);
+                            let result = execute::execute_decoded(
+                                cpu,
+                                &mut sys_bus,
+                                &MasterId::Cpu0,
+                                &insn,
+                                width,
+                            );
+                            decode_cache.insert(pc, insn, width);
+                            result
+                        }
+                        Err(e) => Err(e),
+                    }
+                };
+                self.fused_ticks += 1;
+                if result.is_err()
+                    || sys_bus.effects.batch_break
+                    || sys_bus.effects.cpu_flags != 0
+                    || sys_bus.bus.is_code_dirty()
+                    || cpu.sev_requested
+                    || cpu.wfe_requested
+                    || crate::cpu::exception::is_exc_return(cpu.pc)
+                {
+                    slow_result = Some(result);
+                    break;
+                }
+                if sys_bus.periph.timer.has_armed_alarms() {
+                    sys_bus.profile.inc_timer_settles();
+                }
+                sys_bus.profile.inc_irq_checks();
+                sys_bus.bus.reset_banks();
+                tick.advance_one();
+            }
+            (tick, slow_result)
+        };
+        self.current_tick = tick;
+        if let Some(result) = slow_result {
+            self.finish_cpu_step(0, result);
+            if self.effects.batch_break {
+                self.tick_body::<false, true>();
+                return true;
+            }
+            self.count_quiet_tick_probes();
+            self.bus.reset_banks();
+            self.current_tick.advance_one();
+        }
+        false
     }
 
     /// Optional profile counters that `step_one` bumps on every quiet tick
@@ -841,6 +935,16 @@ impl Rp2040System {
             return; // Skip all post-execution processing
         }
 
+        self.finish_cpu_step(core_id, result);
+    }
+
+    #[inline(always)]
+    fn finish_cpu_step(&mut self, core_id: usize, result: Result<(), execute::CpuError>) {
+        let master_id = if core_id == 0 {
+            MasterId::Cpu0
+        } else {
+            MasterId::Cpu1
+        };
         // Re-borrow the correct per-core state
         let (cpu, nvic) = if core_id == 0 {
             (&mut self.core0.cpu, &mut self.core0.nvic)
