@@ -59,9 +59,6 @@ pub struct Peripherals {
     pub clocks: ClocksStub,
 }
 
-/// Set when a write to code memory (SRAM) succeeded, signaling decode
-/// cache invalidation.
-const CPU_EFFECT_CODE_WRITTEN: u32 = 1 << 0;
 /// SIO FIFO write event targeting core 0 (boot protocol / inter-core
 /// signaling).
 const CPU_EFFECT_FIFO_CORE0: u32 = 1 << 1;
@@ -126,7 +123,7 @@ pub struct Rp2040System {
     /// Separate from external_gpio_input (test/CLI) and board_gpio_input (fixed wiring).
     /// All three layers are OR-merged in resolve_gpio().
     circuit_gpio_input: u32,
-    /// Per-step bus side effects (GPIO dirty, code written, FIFO events).
+    /// Per-step bus side effects (GPIO dirty, FIFO events).
     effects: StepEffects,
     halted: bool,
     /// Reason for halt, if any. Useful for debugging E2E test failures.
@@ -163,6 +160,7 @@ pub struct Rp2040System {
     /// Ticks executed through the CPU-only batch path of `run_until`
     /// (diagnostic; lets tests check the batch path actually runs).
     batched_ticks: u64,
+    code_cache_flushes: u64,
 }
 
 impl Default for Rp2040System {
@@ -221,6 +219,7 @@ impl Rp2040System {
             fpb: crate::core_debug::Rp2040FpbUnit::new(),
             boot_params: None,
             batched_ticks: 0,
+            code_cache_flushes: 0,
         }
     }
 
@@ -524,6 +523,11 @@ impl Rp2040System {
         self.batched_ticks
     }
 
+    /// Number of dirty-code flushes before instruction fetches.
+    pub fn code_cache_flushes(&self) -> u64 {
+        self.code_cache_flushes
+    }
+
     /// Whether `core` (0 or 1) has begun exception entry on a contended
     /// tick and is stalled until stacking completes (see
     /// `enter_pending_exception`). Diagnostic only.
@@ -743,6 +747,9 @@ impl Rp2040System {
     }
 
     fn step_cpu(&mut self, core_id: usize) {
+        if self.bus.take_code_dirty() {
+            self.flush_code_caches();
+        }
         self.profile.inc_cpu_steps();
         let master_id = if core_id == 0 {
             MasterId::Cpu0
@@ -787,6 +794,9 @@ impl Rp2040System {
             } else {
                 match execute::fetch_decode(cpu, &mut sys_bus, &master_id) {
                     Ok((insn, width)) => {
+                        // Mark before execution: a store can rewrite this very
+                        // instruction on its first execution.
+                        sys_bus.bus.mark_code(pc, width);
                         let result =
                             execute::execute_decoded(cpu, &mut sys_bus, &master_id, &insn, width);
                         decode_cache.insert(pc, insn, width);
@@ -798,7 +808,7 @@ impl Rp2040System {
         };
 
         // --- Contention check (CPU1 only, right after instruction execution) ---
-        // Check BEFORE processing code_written, EXC_RETURN, WFE/SEV, or FIFO
+        // Check BEFORE processing EXC_RETURN, WFE/SEV, or FIFO
         // events so that none of those side effects take place on a stalled tick.
         //
         // Known limitation: write-only bank tracking means reads (including
@@ -822,13 +832,8 @@ impl Rp2040System {
             self.core1.cpu = cpu_snap;
             self.core1.truncate_exception_stack(exc_depth);
             self.profile.inc_cpu_stalls();
-            // CODE_WRITTEN tracks writes to SRAM code regions. If the stalled
-            // instruction wrote to code memory on a non-contended bank, those
-            // writes persist, so caches must still be invalidated.
-            if self.effects.cpu_flags & CPU_EFFECT_CODE_WRITTEN != 0 {
-                self.core0.invalidate_decode_cache();
-                self.core1.invalidate_decode_cache();
-            }
+            // Successful writes on other banks persist. ArbitratedBus keeps
+            // their dirty signal for the next fetch.
             // Clear ALL effect bits: a pending FIFO event is dropped on a
             // stalled tick (the retried instruction re-fires it), matching
             // the pre-flag behavior of resetting events at step start.
@@ -936,10 +941,7 @@ impl Rp2040System {
         }
 
         // Consume per-step effect bits — one load + branch on the hot path.
-        // Decode-cache invalidation is deferred to here (it only needs to
-        // land before the next instruction fetch, i.e. the next step_cpu;
-        // exception_return above does bus reads but never fetches — keep
-        // that assumption if exception_return ever grows fetch-like work).
+        // Code writes are tracked by ArbitratedBus until the next fetch.
         let flags = self.effects.cpu_flags;
         if flags != 0 {
             self.effects.cpu_flags = 0;
@@ -951,17 +953,11 @@ impl Rp2040System {
         // pending bits are visible before the single arbitration point.
     }
 
-    /// Cold path for rare per-step effects: decode cache invalidation after
-    /// code writes, SIO FIFO events (boot protocol / inter-core signaling).
+    /// Cold path for rare per-step SIO FIFO events.
     /// Kept out of line so the hot step_cpu tail stays compact.
     #[cold]
     #[inline(never)]
     fn handle_cpu_step_effects(&mut self, flags: u32) {
-        // Invalidate BOTH decode caches if code memory was written
-        if flags & CPU_EFFECT_CODE_WRITTEN != 0 {
-            self.core0.invalidate_decode_cache();
-            self.core1.invalidate_decode_cache();
-        }
         // FIFO WR triggers SEV-like event on the receiving core
         if flags & CPU_EFFECT_FIFO_CORE0 != 0 {
             self.handle_fifo_event(0);
@@ -969,6 +965,18 @@ impl Rp2040System {
         if flags & CPU_EFFECT_FIFO_CORE1 != 0 {
             self.handle_fifo_event(1);
         }
+    }
+
+    /// A successful write to cached SRAM code, or a raw memory mutation,
+    /// invalidates both cores before their next fetch. This also catches
+    /// exception stacking over cached SRAM code.
+    #[cold]
+    #[inline(never)]
+    fn flush_code_caches(&mut self) {
+        self.core0.invalidate_decode_cache();
+        self.core1.invalidate_decode_cache();
+        self.bus.clear_code_lines();
+        self.code_cache_flushes += 1;
     }
 
     /// Step DMA: assemble DREQ state, pre-check bank availability, execute transfer.
@@ -1007,12 +1015,6 @@ impl Rp2040System {
         // Write bank available: execute transfer, then commit channel state
         self.execute_dma_transfer(&transfer);
         self.dma.commit_transfer(ch_idx);
-
-        // Invalidate BOTH decode caches if DMA writes to SRAM (code region)
-        if transfer.write_addr >> 28 == 0x2 {
-            self.core0.invalidate_decode_cache();
-            self.core1.invalidate_decode_cache();
-        }
     }
 
     /// Execute a single DMA transfer via DmaBus.
@@ -2983,9 +2985,6 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     ) -> Result<(), essiun_core::bus::BusError> {
         self.profile.inc_bus_writes();
         if self.bus.write8(ctx, address, value).is_ok() {
-            if address >> 28 == 0x2 {
-                self.effects.cpu_flags |= CPU_EFFECT_CODE_WRITTEN;
-            }
             return Ok(());
         }
         // Try native sub-word write for FIFO/side-effect registers first.
@@ -3013,9 +3012,6 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     ) -> Result<(), essiun_core::bus::BusError> {
         self.profile.inc_bus_writes();
         if self.bus.write16(ctx, address, value).is_ok() {
-            if address >> 28 == 0x2 {
-                self.effects.cpu_flags |= CPU_EFFECT_CODE_WRITTEN;
-            }
             return Ok(());
         }
         // Try native sub-word write for FIFO/side-effect registers first.
@@ -3043,9 +3039,6 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     ) -> Result<(), essiun_core::bus::BusError> {
         self.profile.inc_bus_writes();
         if self.bus.write32(ctx, address, value).is_ok() {
-            if address >> 28 == 0x2 {
-                self.effects.cpu_flags |= CPU_EFFECT_CODE_WRITTEN;
-            }
             return Ok(());
         }
         if self.route_write32(address, value) {
@@ -4122,7 +4115,7 @@ mod tests {
     }
 
     #[test]
-    fn cpu_flags_cleared_after_code_write_step() {
+    fn cpu_flags_stay_clear_after_sram_write_step() {
         let mut sys = Rp2040System::new();
         // STR R1, [R0] writing into SRAM code region, then loop.
         // R0 = 0x20000100 (code region), R1 = arbitrary value.
@@ -4130,10 +4123,10 @@ mod tests {
         sys.core0.cpu.reg.r[0] = 0x20000100;
         sys.core0.cpu.reg.r[1] = 0xBF00;
 
-        sys.step_one(); // executes the STR — sets CODE_WRITTEN, tail must consume it
+        sys.step_one(); // executes the STR; SRAM writes do not set CPU effect bits
         assert_eq!(
             sys.effects.cpu_flags, 0,
-            "CODE_WRITTEN must be consumed by the step that produced it"
+            "SRAM writes must not set CPU effect bits"
         );
 
         sys.step_one();

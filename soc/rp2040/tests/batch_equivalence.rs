@@ -231,6 +231,7 @@ fn c_firmware() {
         "pio_blink",
         "pio_loopback",
         "dma_memcpy",
+        "arith_loop",
         "dma_uart_tx",
         "dma_pio_tx",
         "uart_dual_echo",

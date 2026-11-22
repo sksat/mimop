@@ -24,6 +24,66 @@ pub const RP2040_MEMORY_MAP: MemoryMap = MemoryMap {
     sram_size: 264 * 1024, // 264KB
 };
 
+const CODE_LINE_BYTES: u32 = 32;
+const CODE_LINE_COUNT: usize = (264 * 1024) / CODE_LINE_BYTES as usize;
+
+/// Lines of SRAM from which an instruction has entered a decode cache.
+#[derive(Clone)]
+struct CodeLineMap {
+    bits: [u64; CODE_LINE_COUNT.div_ceil(64)],
+}
+
+impl Default for CodeLineMap {
+    fn default() -> Self {
+        Self {
+            bits: [0; CODE_LINE_COUNT.div_ceil(64)],
+        }
+    }
+}
+
+impl CodeLineMap {
+    #[inline]
+    fn line(address: u32) -> Option<usize> {
+        let offset = address.wrapping_sub(RP2040_MEMORY_MAP.sram_base);
+        (offset < RP2040_MEMORY_MAP.sram_size as u32).then_some((offset / CODE_LINE_BYTES) as usize)
+    }
+
+    fn mark_code(&mut self, address: u32, width: u32) {
+        if width == 0 {
+            return;
+        }
+        let Some(first) = Self::line(address) else {
+            return;
+        };
+        let last = Self::line(address.saturating_add(width - 1)).unwrap_or(CODE_LINE_COUNT - 1);
+        for line in first..=last {
+            self.bits[line / 64] |= 1u64 << (line % 64);
+        }
+    }
+
+    #[inline]
+    fn hits(&self, address: u32, len: u32) -> bool {
+        if len == 0 {
+            return false;
+        }
+        let Some(first) = Self::line(address) else {
+            return false;
+        };
+        if self.bits[first / 64] & (1u64 << (first % 64)) != 0 {
+            return true;
+        }
+        if (address & (CODE_LINE_BYTES - 1)) + len <= CODE_LINE_BYTES {
+            return false;
+        }
+        let last = Self::line(address.saturating_add(len - 1)).unwrap_or(CODE_LINE_COUNT - 1);
+        (first + 1..=last).any(|line| self.bits[line / 64] & (1u64 << (line % 64)) != 0)
+    }
+
+    fn clear(&mut self) {
+        self.bits.fill(0);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // ArbitratedBus — SimpleBus wrapper with SRAM bank contention tracking
 // ---------------------------------------------------------------------------
@@ -184,6 +244,8 @@ impl BankTracker {
 pub struct ArbitratedBus {
     inner: SimpleBus,
     tracker: BankTracker,
+    code_lines: CodeLineMap,
+    code_dirty: bool,
     /// When false, SRAM write suppression is bypassed (all writes proceed).
     /// Reserved for tooling that needs to force writes through (e.g. firmware
     /// loaders that share the bus accessor). Phase F-3 stopped using this for
@@ -199,10 +261,34 @@ impl Default for ArbitratedBus {
 }
 
 impl ArbitratedBus {
+    pub fn mark_code(&mut self, pc: u32, width: u32) {
+        self.code_lines.mark_code(pc, width);
+    }
+
+    pub fn clear_code_lines(&mut self) {
+        self.code_lines.clear();
+    }
+
+    #[inline]
+    pub fn take_code_dirty(&mut self) -> bool {
+        if self.code_dirty {
+            self.code_dirty = false;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn is_code_dirty(&self) -> bool {
+        self.code_dirty
+    }
+
     pub fn new() -> Self {
         Self {
             inner: SimpleBus::with_map(&RP2040_MEMORY_MAP),
             tracker: BankTracker::default(),
+            code_lines: CodeLineMap::default(),
+            code_dirty: false,
             contention_enabled: true,
         }
     }
@@ -298,6 +384,7 @@ impl ArbitratedBus {
     /// The underlying memory-region bus (rp-common). Used by the shared
     /// ELF loader; peripheral routing stays in SystemBus.
     pub fn memory_mut(&mut self) -> &mut SimpleBus {
+        self.code_dirty = true;
         &mut self.inner
     }
 
@@ -306,6 +393,7 @@ impl ArbitratedBus {
     }
 
     pub fn rom_mut(&mut self) -> &mut FlatMemory {
+        self.code_dirty = true;
         self.inner.rom_mut()
     }
 
@@ -314,6 +402,7 @@ impl ArbitratedBus {
     }
 
     pub fn xip_mut(&mut self) -> &mut FlatMemory {
+        self.code_dirty = true;
         self.inner.xip_mut()
     }
 
@@ -322,6 +411,7 @@ impl ArbitratedBus {
     }
 
     pub fn sram_mut(&mut self) -> &mut FlatMemory {
+        self.code_dirty = true;
         self.inner.sram_mut()
     }
 
@@ -364,27 +454,80 @@ impl BusAccessor<MasterId> for ArbitratedBus {
         if !self.check_sram_write(address, ctx) {
             return Ok(()); // Contention — write suppressed
         }
-        self.inner.write8(ctx, address, value)
+        self.inner.write8(ctx, address, value)?;
+        self.code_dirty |= self.code_lines.hits(address, 1);
+        Ok(())
     }
 
     fn write16(&mut self, ctx: &MasterId, address: u32, value: u16) -> Result<(), BusError> {
         if !self.check_sram_write(address, ctx) {
             return Ok(()); // Contention — write suppressed
         }
-        self.inner.write16(ctx, address, value)
+        self.inner.write16(ctx, address, value)?;
+        self.code_dirty |= self.code_lines.hits(address, 2);
+        Ok(())
     }
 
     fn write32(&mut self, ctx: &MasterId, address: u32, value: u32) -> Result<(), BusError> {
         if !self.check_sram_write(address, ctx) {
             return Ok(()); // Contention — write suppressed
         }
-        self.inner.write32(ctx, address, value)
+        self.inner.write32(ctx, address, value)?;
+        self.code_dirty |= self.code_lines.hits(address, 4);
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_line_map_marks_all_touched_lines() {
+        let mut map = CodeLineMap::default();
+        map.mark_code(0x2000_001e, 4);
+        assert!(map.hits(0x2000_0000, 1));
+        assert!(map.hits(0x2000_0020, 1));
+        assert!(!map.hits(0x2000_0040, 4));
+        map.clear();
+        assert!(!map.hits(0x2000_001e, 4));
+        map.mark_code(0x1000_0000, 4);
+        assert!(!map.hits(0x2000_0000, 4));
+    }
+
+    #[test]
+    fn code_dirty_only_on_successful_writes_to_marked_lines() {
+        let mut bus = ArbitratedBus::new();
+        bus.mark_code(0x2000_0000, 2);
+        bus.write32(&MasterId::Cpu0, 0x2000_0020, 1).unwrap();
+        assert!(!bus.is_code_dirty());
+        bus.write16(&MasterId::Cpu0, 0x2000_0002, 1).unwrap();
+        assert!(bus.take_code_dirty());
+        assert!(!bus.take_code_dirty());
+        bus.reset_banks();
+        bus.write8(&MasterId::Cpu0, 0x2000_0000, 1).unwrap();
+        assert!(bus.take_code_dirty());
+        bus.reset_banks();
+        bus.write32(&MasterId::Cpu0, 0x2000_0000, 1).unwrap();
+        assert!(bus.take_code_dirty());
+        bus.reset_banks();
+        bus.write32(&MasterId::Cpu0, 0x2000_0020, 1).unwrap(); // same bank, unmarked line
+        bus.write32(&MasterId::Cpu1, 0x2000_0000, 1).unwrap(); // suppressed
+        assert!(!bus.is_code_dirty());
+    }
+
+    #[test]
+    fn raw_mutable_accessors_dirty_code() {
+        let mut bus = ArbitratedBus::new();
+        let _ = bus.sram_mut();
+        assert!(bus.take_code_dirty());
+        let _ = bus.xip_mut();
+        assert!(bus.take_code_dirty());
+        let _ = bus.rom_mut();
+        assert!(bus.take_code_dirty());
+        let _ = bus.memory_mut();
+        assert!(bus.take_code_dirty());
+    }
 
     // === BankTracker tests ===
 
