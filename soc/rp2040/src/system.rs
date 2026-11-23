@@ -2718,6 +2718,10 @@ fn cached_decode<'c>(
     let entry = cache.entry_mut(pc);
     if !entry.matches(pc) {
         fill_decode_entry(entry, pc, cpu, bus, master)?;
+        let (insn, width, full) = entry.decoded();
+        // A fetch from MMIO breaks this tick's batch even for a quiet instruction.
+        // Keep the cached flag unchanged: a hit does not fetch from the bus.
+        return Ok((insn, width, full || bus.effects.batch_break));
     }
     Ok(entry.decoded())
 }
@@ -3385,6 +3389,23 @@ fn pio_decode_alias(address: u32, base: u32) -> (u32, WriteKind) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mmio_fetch_miss_ends_fused_batch() {
+        let mut sys = Rp2040System::new();
+        load_instructions(&mut sys, 0x2000_0000, &[0xE7FE]);
+        sys.step_one(); // Settle the initial GPIO state before the batch.
+        sys.periph.sio.write(1, 0x054, 0xBF00_BF00); // CPU0 FIFO_RD fetches NOP.
+        sys.core0.cpu.pc = 0xD000_0058;
+
+        let end = Tick(sys.current_tick.0 + 2);
+        assert!(
+            sys.run_core0_quiet(end),
+            "MMIO fetch must take the full tick tail"
+        );
+        assert_eq!(sys.current_tick.0, end.0 - 1);
+        assert_eq!(sys.periph.sio.read(0, 0x050) & 1, 0); // FIFO word was popped.
+    }
 
     fn load_instructions(sys: &mut Rp2040System, pc: u32, instructions: &[u16]) {
         for (i, &hw) in instructions.iter().enumerate() {

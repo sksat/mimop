@@ -202,6 +202,21 @@ fn cpu_only_loop() {
 }
 
 #[test]
+fn sio_fifo_instruction_fetch_matches_step_one() {
+    let make = || {
+        let mut sys = settled(parked_loop());
+        sys.periph.sio.write(1, 0x054, 0xBF00_BF00); // CPU0 FIFO_RD returns NOPs.
+        sys.core0.cpu.pc = 0xD000_0058;
+        sys
+    };
+    compare_every_tick(make, 3);
+    let mut probe = make();
+    probe.run_until(Tick(probe.current_tick.0 + 2));
+    assert_eq!(probe.periph.sio.read(0, 0x050) & 1, 0); // Fetch popped the word.
+    assert!(probe.fused_ticks() > 0);
+}
+
+#[test]
 fn asm_firmware() {
     for name in [
         "blink_simple",
