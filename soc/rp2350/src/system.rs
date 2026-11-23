@@ -328,6 +328,132 @@ pub struct Rp2350System {
 /// (`--fault-policy`) select it through `BoardSystem::set_fault_policy`.
 pub use essiun_core::board::FaultPolicy;
 
+/// Sample the lo-bank pads from the resolved GPIO state.
+#[inline(always)]
+fn gpio_pin_level_lo_of(resolved_gpio: &GpioState) -> u32 {
+    let oe = resolved_gpio.oe();
+    (resolved_gpio.out() & oe) | (resolved_gpio.input() & !oe)
+}
+
+/// Re-derive pad output state from SIO GPIO + PIO0/1/2 + IO_BANK0 FUNCSEL.
+///
+/// Per-pin: the IO_BANK0 FUNCSEL field selects exactly one peripheral
+/// to drive the pad (FUNCSEL is 1-pin-1-source on real silicon — no
+/// OR-merge between SIO and PIO on the same pin).
+/// - FUNCSEL=SIO (5)  → `sio.gpio` / `sio.gpio_hi`.
+/// - FUNCSEL=PIO0 (6) → `pio0.gpio_out()`/`gpio_oe()`.
+/// - FUNCSEL=PIO1 (7) → `pio1.gpio_out()`/`gpio_oe()`.
+/// - FUNCSEL=PIO2 (8) → `pio2.gpio_out()`/`gpio_oe()`.
+/// - FUNCSEL=HSTX (0) on GPIO12..19 → HSTX output `pin - 12`, end-of-
+///   cycle (N) level, OE forced on. FUNCSEL 0 on other pins: undriven.
+/// - anything else (NULL=0x1F, UART, SPI, PWM, …) → undriven (P2+).
+///
+/// Both banks are resolved:
+/// - lo bank (GPIO0-31) → `resolved_gpio`. The Pico 2 LED is GPIO25.
+/// - hi bank (GPIO32-47) → `resolved_gpio_hi`. Hi-bank pin `32 + i`
+///   is encoded at bit `i` of the hi `GpioState` (matches the SIO
+///   `GPIO_HI_*` register layout — bit 0 == GPIO32).
+///
+/// PIO P1 limitation: PIO views only the lo bank (GPIO0-31). With
+/// the default `GPIOBASE=0`, the 32 PIO pin slots map 1:1 to
+/// GPIO0-31. FUNCSEL=PIO* on a hi-bank pin is currently ignored
+/// (left undriven) — wiring PIO through `GPIOBASE` lands in P4.
+///
+/// Note: a single `step_one` tick may invoke this up to twice when a
+/// PIO block is due AND CPU/DMA has dirtied the SIO bank in the same
+/// tick (pre-resolve for the PIO input snapshot, plus the
+/// unconditional post-PIO re-resolve). The `gpio_resolves` profile
+/// counter therefore can exceed `total_steps`.
+#[inline(always)]
+fn resolve_gpio_with(
+    periph: &Peripherals,
+    resolved_gpio: &mut GpioState,
+    resolved_gpio_hi: &mut GpioState,
+    profile: &mut ProfileCounters,
+) {
+    profile.inc_gpio_resolves();
+    let sio_out = periph.sio.gpio.out();
+    let sio_oe = periph.sio.gpio.oe();
+    let pio0_out = periph.pio0.gpio_out();
+    let pio0_oe = periph.pio0.gpio_oe();
+    let pio1_out = periph.pio1.gpio_out();
+    let pio1_oe = periph.pio1.gpio_oe();
+    let pio2_out = periph.pio2.gpio_out();
+    let pio2_oe = periph.pio2.gpio_oe();
+    let hstx_out = (periph.hstx.pad_n() as u32) << HSTX_FIRST_GPIO;
+    let hstx_pins = ((1u32 << HSTX_PIN_COUNT) - 1) << HSTX_FIRST_GPIO;
+
+    let sio_mask = periph.io_bank0.func_mask(FUNCSEL_SIO) as u32;
+    let pio0_mask = periph.io_bank0.func_mask(FUNCSEL_PIO0) as u32;
+    let pio1_mask = periph.io_bank0.func_mask(FUNCSEL_PIO1) as u32;
+    let pio2_mask = periph.io_bank0.func_mask(FUNCSEL_PIO2) as u32;
+    // FUNCSEL 0 drives HSTX only on its eight GPIO pins.
+    let hstx_mask = (periph.io_bank0.func_mask(FUNCSEL_HSTX) as u32) & hstx_pins;
+    let lo_out = (sio_out & sio_mask)
+        | (pio0_out & pio0_mask)
+        | (pio1_out & pio1_mask)
+        | (pio2_out & pio2_mask)
+        | (hstx_out & hstx_mask);
+    let lo_oe = (sio_oe & sio_mask)
+        | (pio0_oe & pio0_mask)
+        | (pio1_oe & pio1_mask)
+        | (pio2_oe & pio2_mask)
+        | hstx_mask;
+    resolved_gpio.set_out(lo_out);
+    resolved_gpio.set_oe(lo_oe);
+
+    // Hi bank remains SIO-only until PIO GPIOBASE is wired.
+    let hi_sio_mask = (periph.io_bank0.func_mask(FUNCSEL_SIO) >> 32) as u32 & 0xFFFF;
+    resolved_gpio_hi.set_out(periph.sio.gpio_hi.out() & hi_sio_mask);
+    resolved_gpio_hi.set_oe(periph.sio.gpio_hi.oe() & hi_sio_mask);
+}
+
+/// Use one pad snapshot for all due PIO blocks, then settle GPIO.
+#[inline(always)]
+fn step_due_pio_and_settle_gpio_with(
+    periph: &mut Peripherals,
+    resolved_gpio: &mut GpioState,
+    resolved_gpio_hi: &mut GpioState,
+    profile: &mut ProfileCounters,
+    gpio_dirty: &mut bool,
+    tick: Tick,
+) {
+    let pio0_due = periph.pio0.next_due() == Some(tick);
+    let pio1_due = periph.pio1.next_due() == Some(tick);
+    let pio2_due = periph.pio2.next_due() == Some(tick);
+    if pio0_due || pio1_due || pio2_due {
+        // 入力 snapshot は実際に step する PIO が一つでも在るときだけ作る。
+        // idle 時 (どの SM も未起動) は Option 比較三つで抜けてゼロコスト。
+        //
+        // 同 step_one 内で CPU か DMA が SIO GPIO_OUT/OE や IO_BANK0
+        // FUNCSEL を書いていると gpio_dirty が立ったまま resolved_gpio
+        // が古いので、ここで先に解決してから snapshot を取る (CPU/DMA の
+        // 書き込みが PIO で 1 tick 遅れないようにする)。PIO が due でない
+        // tick の変更は末尾の resolve に拾われる。
+        if *gpio_dirty {
+            resolve_gpio_with(periph, resolved_gpio, resolved_gpio_hi, profile);
+            *gpio_dirty = false;
+        }
+        let pio_gpio_in = gpio_pin_level_lo_of(resolved_gpio);
+        if pio0_due {
+            periph.pio0.step(tick, pio_gpio_in);
+            *gpio_dirty = true;
+        }
+        if pio1_due {
+            periph.pio1.step(tick, pio_gpio_in);
+            *gpio_dirty = true;
+        }
+        if pio2_due {
+            periph.pio2.step(tick, pio_gpio_in);
+            *gpio_dirty = true;
+        }
+    }
+    if *gpio_dirty {
+        resolve_gpio_with(periph, resolved_gpio, resolved_gpio_hi, profile);
+        *gpio_dirty = false;
+    }
+}
+
 impl Rp2350System {
     pub fn new() -> Self {
         Self::with_arch(ArchSel::default())
@@ -724,48 +850,14 @@ impl Rp2350System {
     /// Called after HSTX in the full settle path and after tick advance in batches.
     #[inline(always)]
     fn step_due_pio_and_settle_gpio(&mut self) {
-        let tick = self.current_tick;
-        let pio0_due = self.periph.pio0.next_due() == Some(tick);
-        let pio1_due = self.periph.pio1.next_due() == Some(tick);
-        let pio2_due = self.periph.pio2.next_due() == Some(tick);
-        if pio0_due || pio1_due || pio2_due {
-            // 入力 snapshot は実際に step する PIO が一つでも在るときだけ作る。
-            // idle 時 (どの SM も未起動) は Option 比較三つで抜けてゼロコスト。
-            //
-            // 同 step_one 内で CPU か DMA が SIO GPIO_OUT/OE や IO_BANK0
-            // FUNCSEL を書いていると gpio_dirty が立ったまま resolved_gpio
-            // が古いので、ここで先に解決してから snapshot を取る。P3 で IN/
-            // MOV PINS/WAIT PIN を実装した瞬間に「CPU/DMA の書き込みが PIO で
-            // 1 tick 遅れる」バグが顕在化するのを future-proof で防ぐ。
-            //
-            // この pre-resolve は PIO が due のときだけ走る。PIO が due でない
-            // 同 tick の DMA→GPIO 経路は (P2 時点では存在しないが) 末尾の
-            // unconditional resolve_gpio に拾われるので、observer 側からは
-            // 1 tick 遅れない (PIO snapshot 用 fast path だけここで早出し)。
-            // 現状 P2 では DMA が GPIO に触る経路はない。
-            if self.gpio_dirty {
-                self.resolve_gpio();
-                self.gpio_dirty = false;
-            }
-            let pio_gpio_in = self.gpio_pin_level_lo();
-            if pio0_due {
-                self.periph.pio0.step(tick, pio_gpio_in);
-                self.gpio_dirty = true;
-            }
-            if pio1_due {
-                self.periph.pio1.step(tick, pio_gpio_in);
-                self.gpio_dirty = true;
-            }
-            if pio2_due {
-                self.periph.pio2.step(tick, pio_gpio_in);
-                self.gpio_dirty = true;
-            }
-        }
-
-        if self.gpio_dirty {
-            self.resolve_gpio();
-            self.gpio_dirty = false;
-        }
+        step_due_pio_and_settle_gpio_with(
+            &mut self.periph,
+            &mut self.resolved_gpio,
+            &mut self.resolved_gpio_hi,
+            &mut self.profile,
+            &mut self.gpio_dirty,
+            self.current_tick,
+        );
     }
 
     /// Execute one instruction on `core_id`, including the WFE / WFI sleep
@@ -1820,12 +1912,8 @@ impl Rp2350System {
                 core1_running, self.core1_running,
                 "core 1 run state changed inside a CPU-only batch"
             );
-            if !INLINE_PIO
-                && !core1_running
-                && !self.is_asleep(0)
-                && matches!(self.core0, CpuCore::Arm(_))
-            {
-                if !self.run_core0_quiet(end) {
+            if !core1_running && !self.is_asleep(0) && matches!(self.core0, CpuCore::Arm(_)) {
+                if !self.run_core0_quiet::<INLINE_PIO>(end) {
                     return false;
                 }
                 if self.batch_break {
@@ -1863,7 +1951,7 @@ impl Rp2350System {
 
     /// Run awake core 0 with one checked bus until an instruction needs the shared tail.
     #[inline(never)]
-    fn run_core0_quiet(&mut self, end: Tick) -> bool {
+    fn run_core0_quiet<const INLINE_PIO: bool>(&mut self, end: Tick) -> bool {
         use crate::cpu::decode_cache::InstructionClass;
         self.batch_break = false;
         let (tick, slow, effects) = {
@@ -1943,11 +2031,25 @@ impl Rp2350System {
                 self.profile.inc_timer_settles();
                 self.profile.inc_irq_checks();
                 tick = Tick(tick.0 + 1);
+                if INLINE_PIO {
+                    let inner = cpu_bus.inner_mut();
+                    step_due_pio_and_settle_gpio_with(
+                        inner.periph,
+                        &mut self.resolved_gpio,
+                        &mut self.resolved_gpio_hi,
+                        &mut self.profile,
+                        &mut inner.effects.gpio_dirty,
+                        tick,
+                    );
+                }
             }
             let _ = cpu_bus.into_inner();
             (tick, slow, effects)
         };
         self.current_tick = tick;
+        if INLINE_PIO {
+            self.gpio_dirty = effects.gpio_dirty;
+        }
         if let Some((result, pc_before, it_before)) = slow {
             // The checked bus is gone; transfer its instruction effects to the tail.
             if !self.finish_core_step(0, result, effects, pc_before, it_before) {
@@ -1967,6 +2069,9 @@ impl Rp2350System {
                 self.batch_break = true;
                 self.settle_tick();
                 return true;
+            }
+            if INLINE_PIO {
+                self.step_due_pio_and_settle_gpio();
             }
             self.count_quiet_tick_probes(false);
         }
@@ -2102,90 +2207,15 @@ impl Rp2350System {
         false
     }
 
-    /// Re-derive pad output state from SIO GPIO + PIO0/1/2 + IO_BANK0 FUNCSEL.
-    ///
-    /// Per-pin: the IO_BANK0 FUNCSEL field selects exactly one peripheral
-    /// to drive the pad (FUNCSEL is 1-pin-1-source on real silicon — no
-    /// OR-merge between SIO and PIO on the same pin).
-    /// - FUNCSEL=SIO (5)  → `sio.gpio` / `sio.gpio_hi`.
-    /// - FUNCSEL=PIO0 (6) → `pio0.gpio_out()`/`gpio_oe()`.
-    /// - FUNCSEL=PIO1 (7) → `pio1.gpio_out()`/`gpio_oe()`.
-    /// - FUNCSEL=PIO2 (8) → `pio2.gpio_out()`/`gpio_oe()`.
-    /// - FUNCSEL=HSTX (0) on GPIO12..19 → HSTX output `pin - 12`, end-of-
-    ///   cycle (N) level, OE forced on. FUNCSEL 0 on other pins: undriven.
-    /// - anything else (NULL=0x1F, UART, SPI, PWM, …) → undriven (P2+).
-    ///
-    /// Both banks are resolved:
-    /// - lo bank (GPIO0-31) → `resolved_gpio`. The Pico 2 LED is GPIO25.
-    /// - hi bank (GPIO32-47) → `resolved_gpio_hi`. Hi-bank pin `32 + i`
-    ///   is encoded at bit `i` of the hi `GpioState` (matches the SIO
-    ///   `GPIO_HI_*` register layout — bit 0 == GPIO32).
-    ///
-    /// PIO P1 limitation: PIO views only the lo bank (GPIO0-31). With
-    /// the default `GPIOBASE=0`, the 32 PIO pin slots map 1:1 to
-    /// GPIO0-31. FUNCSEL=PIO* on a hi-bank pin is currently ignored
-    /// (left undriven) — wiring PIO through `GPIOBASE` lands in P4.
-    ///
-    /// Note: a single `step_one` tick may invoke this up to twice when a
-    /// PIO block is due AND CPU/DMA has dirtied the SIO bank in the same
-    /// tick (pre-resolve for the PIO input snapshot, plus the
-    /// unconditional post-PIO re-resolve). The `gpio_resolves` profile
-    /// counter therefore can exceed `total_steps`.
+    /// Test-only method form of [`resolve_gpio_with`].
+    #[cfg(test)]
     fn resolve_gpio(&mut self) {
-        // Profile: every full FUNCSEL→pad resolve pass (48 pins). Mirrors
-        // RP2040's `resolve_gpio` placement.
-        self.profile.inc_gpio_resolves();
-        let sio_out = self.periph.sio.gpio.out();
-        let sio_oe = self.periph.sio.gpio.oe();
-        let pio0_out = self.periph.pio0.gpio_out();
-        let pio0_oe = self.periph.pio0.gpio_oe();
-        let pio1_out = self.periph.pio1.gpio_out();
-        let pio1_oe = self.periph.pio1.gpio_oe();
-        let pio2_out = self.periph.pio2.gpio_out();
-        let pio2_oe = self.periph.pio2.gpio_oe();
-        // HSTX drives the end-of-cycle (N) level; OE forced on.
-        let hstx_out = (self.periph.hstx.pad_n() as u32) << HSTX_FIRST_GPIO;
-        let hstx_pins = ((1u32 << HSTX_PIN_COUNT) - 1) << HSTX_FIRST_GPIO;
-
-        let sio_mask = self.periph.io_bank0.func_mask(FUNCSEL_SIO) as u32;
-        let pio0_mask = self.periph.io_bank0.func_mask(FUNCSEL_PIO0) as u32;
-        let pio1_mask = self.periph.io_bank0.func_mask(FUNCSEL_PIO1) as u32;
-        let pio2_mask = self.periph.io_bank0.func_mask(FUNCSEL_PIO2) as u32;
-        // FUNCSEL 0 drives HSTX only on its eight GPIO pins.
-        let hstx_mask = (self.periph.io_bank0.func_mask(FUNCSEL_HSTX) as u32) & hstx_pins;
-        let lo_out = (sio_out & sio_mask)
-            | (pio0_out & pio0_mask)
-            | (pio1_out & pio1_mask)
-            | (pio2_out & pio2_mask)
-            | (hstx_out & hstx_mask);
-        let lo_oe = (sio_oe & sio_mask)
-            | (pio0_oe & pio0_mask)
-            | (pio1_oe & pio1_mask)
-            | (pio2_oe & pio2_mask)
-            | hstx_mask;
-        self.resolved_gpio.set_out(lo_out);
-        self.resolved_gpio.set_oe(lo_oe);
-
-        // Hi bank: SIO-only for now. FUNCSEL=PIO0/1/2 on hi-bank pins is
-        // a no-op until PIO P4 wires GPIOBASE.
-        let hi_sio_mask = (self.periph.io_bank0.func_mask(FUNCSEL_SIO) >> 32) as u32 & 0xFFFF;
-        let hi_out = self.periph.sio.gpio_hi.out() & hi_sio_mask;
-        let hi_oe = self.periph.sio.gpio_hi.oe() & hi_sio_mask;
-        self.resolved_gpio_hi.set_out(hi_out);
-        self.resolved_gpio_hi.set_oe(hi_oe);
-    }
-
-    /// Sample the lo-bank pad level for PIO step input.
-    ///
-    /// Output-enabled pins see their own output bit; non-OE pins see the
-    /// external input layer. Matches the RP2040 `gpio_pin_level()` recipe
-    /// (which has only one bank) restricted to GPIO0-31, the PIO view
-    /// under the default `GPIOBASE=0`.
-    fn gpio_pin_level_lo(&self) -> u32 {
-        let oe = self.resolved_gpio.oe();
-        let out = self.resolved_gpio.out();
-        let input = self.resolved_gpio.input();
-        (out & oe) | (input & !oe)
+        resolve_gpio_with(
+            &self.periph,
+            &mut self.resolved_gpio,
+            &mut self.resolved_gpio_hi,
+            &mut self.profile,
+        );
     }
 
     /// Read up to 8 bytes (little-endian) from the memory regions.

@@ -364,6 +364,9 @@ fn pio_toggle_feedback_and_cross_block() {
         levels.push(toggles.resolved_gpio.out() & (1 << 25) != 0);
     }
     assert!(levels.contains(&true) && levels.contains(&false));
+    let mut fused = pio_loop();
+    fused.run_until(Tick(512));
+    assert!(fused.fused_ticks() > 460, "quiet PIO ticks must fuse");
     check_pio(pio_loop);
     check_pio(|| {
         let mut sys = pio_loop();
@@ -403,6 +406,8 @@ fn pio_stalls_cpu_mmio_sleep_and_multicore() {
     arm_pio(&mut stalled.periph.pio0, &[0x80A0], 1, 25, Tick(0));
     stalled.run_until(Tick(10));
     assert_ne!(stalled.periph.pio0.fdebug & (1 << 24), 0);
+    stalled.run_until(Tick(512));
+    assert!(stalled.fused_ticks() > 460, "stalled PIO must fuse");
     for (code, addr) in [
         (&[0x6808u16, 0xE7FD][..], 0xD000_0004),
         (&[0x6008u16, 0xE7FD][..], 0x5020_0010),
@@ -423,17 +428,103 @@ fn pio_stalls_cpu_mmio_sleep_and_multicore() {
         compare_every_tick(make);
     }
     for sleep in [0xBF20u16, 0xBF30] {
-        check_pio(|| {
+        let make = || {
             let mut sys = pio_loop();
             sys.bus.sram_mut().load(0x2000_0000, &sleep.to_le_bytes());
             sys
-        });
+        };
+        let mut probe = make();
+        probe.run_until(Tick(512));
+        assert!(probe.fused_ticks() > 0, "sleep entry must fuse");
+        assert!(probe.batched_ticks() > 460, "sleeping PIO must batch");
+        check_pio(make);
     }
     check_pio(|| {
         let mut sys = pio_loop();
         sys.launch_core1(0x2000_0000, 0x2007_0000, 0x2000_2000);
         sys
     });
+}
+
+#[test]
+fn pio_fused_slow_exit_and_gpio_mmio() {
+    let sev = || {
+        let mut sys = pio_loop();
+        // SEV; B <SEV>.
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0000, &[0x40, 0xBF, 0xFD, 0xE7]);
+        sys
+    };
+    let mut probe = sev();
+    probe.run_until(Tick(512));
+    assert!(probe.fused_ticks() > 460, "SEV loop must fuse");
+    compare_every_tick(sev);
+
+    let gpio = || {
+        let mut sys = pio_loop();
+        // STR r0,[r1]; LDR r2,[r3]; B <self>.
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0000, &[0x08, 0x60, 0x1A, 0x68, 0xFE, 0xE7]);
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!()
+        };
+        state.reg.r[0] = 1 << 25;
+        state.reg.r[1] = 0xD000_0010; // SIO GPIO_OUT
+        state.reg.r[3] = 0xD000_0004; // SIO GPIO_IN
+        sys
+    };
+    let mut probe = gpio();
+    probe.run_until(Tick(512));
+    assert!(probe.fused_ticks() > 100, "branch ticks must fuse");
+    compare_every_tick(gpio);
+
+    let pre_resolve = || {
+        let mut sys = parked_loop();
+        sys.periph.io_bank0.write(0x4002_8004, 5); // GPIO0 = SIO
+        sys.periph.sio.write(0, 0x030, 1); // GPIO0 output enable
+        arm_pio(&mut sys.periph.pio0, &[0x4001], 1, 0, Tick(0)); // IN PINS, 1
+        // STR r0,[r1]; LDR r2,[r3]; B <self>.
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0000, &[0x08, 0x60, 0x1A, 0x68, 0xFE, 0xE7]);
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!()
+        };
+        state.reg.r[0] = 1;
+        state.reg.r[1] = 0xD000_0010;
+        state.reg.r[3] = 0xD000_0004;
+        sys
+    };
+    let mut probe = pre_resolve();
+    probe.step_one();
+    assert_ne!(probe.periph.pio0.last_gpio_in() & 1, 0);
+    probe.run_until(Tick(512));
+    assert!(probe.fused_ticks() > 100, "PIO input loop must fuse");
+    compare_every_tick(pre_resolve);
+
+    let pio_write = || {
+        let mut sys = pio_loop();
+        arm_pio(&mut sys.periph.pio0, &[0x80A0], 1, 25, Tick(0)); // PULL BLOCK
+        // STR r0,[r1]; B <self>.
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0000, &[0x08, 0x60, 0xFE, 0xE7]);
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!()
+        };
+        state.reg.r[0] = 1;
+        state.reg.r[1] = 0x5020_0010; // PIO0 TXF0
+        sys
+    };
+    let mut probe = pio_write();
+    probe.run_until(Tick(512));
+    assert!(
+        probe.fused_ticks() > 100,
+        "PIO register write must resume fusion"
+    );
+    compare_every_tick(pio_write);
 }
 
 #[test]
