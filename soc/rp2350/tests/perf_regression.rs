@@ -24,6 +24,32 @@ use essiun_testkit::firmware;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::Instant;
 
+/// Wall-clock perf gate: enforced in release builds only. Debug builds
+/// (what CI's `cargo test --workspace` runs) are unoptimised and run on
+/// shared runners, so their timing ratios flake without saying anything
+/// about the shipped build; there a miss is only reported on stderr
+/// (visible in CI logs even for passing tests). Structural checks
+/// (fused/batched tick counts, halts) stay plain `assert!`s.
+macro_rules! perf_gate {
+    ($cond:expr, $($arg:tt)+) => {
+        let ok: bool = $cond;
+        if !ok {
+            if cfg!(debug_assertions) {
+                // Write to the process stderr directly: libtest captures
+                // `eprintln!` of passing tests, which would hide this in CI.
+                use std::io::Write as _;
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "perf gate (not enforced in debug): {}",
+                    format!($($arg)+)
+                );
+            } else {
+                panic!($($arg)+);
+            }
+        }
+    };
+}
+
 const MANIFEST_DIR: &str = env!("CARGO_MANIFEST_DIR");
 
 static BLINK_SIO_ELF: LazyLock<Option<Vec<u8>>> =
@@ -108,13 +134,13 @@ fn throughput_blink_sio_2m() {
     );
     // The blink loop is SIO writes + delay spin — should stay close to the
     // pure-loop baseline while the slice has no peripheral stepping.
-    assert!(
+    perf_gate!(
         ratio >= 0.45,
         "rp2350 blink_sio at {:.1}% of baseline (>= 45% expected). \
          Did a peripheral land without an idle fast path?",
         ratio * 100.0
     );
-    assert!(
+    perf_gate!(
         actual >= floor_sps(25_000_000.0),
         "rp2350 blink_sio {actual:.3e} steps/sec below absolute floor. \
          R-2 baseline was ~4.7e7 (2026-06)."
@@ -199,13 +225,13 @@ fn throughput_blink_sio_mpu_enabled_2m() {
             floor_sps(18_000_000.0)
         );
         let min_ratio = mpu_ratio_floor();
-        assert!(
+        perf_gate!(
             ratio >= min_ratio,
             "rp2350 blink_sio with MPU {setup:?} at {:.1}% of MPU off (>= {:.0}% expected)",
             ratio * 100.0,
             min_ratio * 100.0
         );
-        assert!(
+        perf_gate!(
             on >= floor_sps(18_000_000.0),
             "rp2350 blink_sio with MPU {setup:?} {on:.3e} steps/sec below absolute floor"
         );
@@ -289,14 +315,14 @@ fn perf_decode_cache_thrash() {
         ratio * 100.0
     );
     let min_ratio = decode_thrash_ratio_floor();
-    assert!(
+    perf_gate!(
         ratio >= min_ratio,
         "rp2350 decode cache all-miss at {:.1}% of all-hit (>= {:.0}% expected). \
          Check the miss path of cpu::decode_cache.",
         ratio * 100.0,
         min_ratio * 100.0
     );
-    assert!(
+    perf_gate!(
         miss >= floor_sps(15_000_000.0),
         "rp2350 decode_cache_thrash {miss:.3e} steps/sec below absolute floor"
     );
@@ -358,8 +384,8 @@ fn batch_gain_dualcore_idle() {
     // measured 1.18-1.23x locally but 0.86x once on CI (2fecd29). The
     // batched path itself is pinned deterministically by
     // `batch_equivalence.rs::dual_core_batch_path_is_taken`.
-    assert!(
-        cfg!(debug_assertions) || gain >= min_gain,
+    perf_gate!(
+        gain >= min_gain,
         "run_until is only {gain:.2}x step_one on dualcore_idle, expected >= {min_gain}x. \
          Check: cpu_only_window refusals with core 1 running, batch per-tick work."
     );
@@ -406,7 +432,7 @@ fn batch_gain_arith_loop() {
     println!(
         "rp2350 batch_gain_arith_loop: run_until {batched:.3e} / step_one {per_tick:.3e} = {gain:.2}x, threshold >= {min_gain:.2}x"
     );
-    assert!(
+    perf_gate!(
         gain >= min_gain,
         "arith_loop fused gain {gain:.2}x below {min_gain:.2}x"
     );
@@ -458,7 +484,7 @@ fn batch_gain_inline_pio() {
     println!(
         "rp2350 batch_gain_inline_pio: run_until {batched:.3e} / step_one {per_tick:.3e} = {gain:.2}x, threshold >= {min_gain:.2}x"
     );
-    assert!(
+    perf_gate!(
         gain >= min_gain,
         "inline PIO fused gain {gain:.2}x below {min_gain:.2}x"
     );
