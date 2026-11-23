@@ -129,8 +129,12 @@ fn compare(mut reference: Rp2350System, mut candidate: Rp2350System) {
 /// Recreate the optimized system at every tick so each `run_until` call can
 /// actually batch. Compare its state with a continuously stepped reference.
 fn compare_every_tick(make: impl Fn() -> Rp2350System) {
+    compare_every_tick_n(make, 256);
+}
+
+fn compare_every_tick_n(make: impl Fn() -> Rp2350System, ticks: u64) {
     let mut reference = make();
-    for tick in 1..=256 {
+    for tick in 1..=ticks {
         reference.step_one();
         let mut candidate = make();
         candidate.run_until(Tick(tick));
@@ -321,6 +325,184 @@ fn check_pio(make: impl Fn() -> Rp2350System) {
     assert!(probe.batched_ticks() > 0, "running PIO must enter a batch");
     compare(make(), make());
     compare_every_tick(make);
+}
+
+#[test]
+fn pio_poll_firmware_stays_in_batch() {
+    for name in ["pio_ws2812", "pio_uart_tx", "pio_blink"] {
+        let Some(elf) = essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), name)
+        else {
+            eprintln!("skipping {name}: toolchain unavailable");
+            continue;
+        };
+        let make = || {
+            let mut sys = Rp2350System::new();
+            sys.load_elf(&elf).unwrap();
+            sys
+        };
+        compare_every_tick_n(make, 2_000);
+        compare(make(), make());
+        let (mut reference, mut candidate) = (make(), make());
+        for target in [40_000, 100_000] {
+            while reference.current_tick().0 < target && !reference.is_halted() {
+                reference.step_one();
+            }
+            candidate.run_until(Tick(target));
+            assert_same(&reference, &candidate, &format!("{name} tick {target}"));
+        }
+        let mut probe = make();
+        probe.run_until(Tick(200_000));
+        assert!(probe.fused_ticks() > 100_000, "{name}: fused loop ran");
+        assert!(
+            probe.batch_exits() < 2_000,
+            "{name}: too many slow exits: {}",
+            probe.batch_exits()
+        );
+    }
+}
+
+fn pio_cpu_access(code: &[u16], address: u32, routed: bool, sm_enabled: bool) -> Rp2350System {
+    let mut sys = if sm_enabled {
+        pio_loop()
+    } else {
+        parked_loop()
+    };
+    load(code, 0x2000_0000, &mut sys);
+    let state = cpu(&mut sys, 0);
+    state.reg.pc = 0x2000_0000;
+    state.reg.r[0] = 0x55;
+    state.reg.r[1] = address;
+    if routed {
+        sys.periph
+            .pio0
+            .write_reg(0x170, 1 << 8, WriteKind::Normal, Tick(0));
+    }
+    sys
+}
+
+#[test]
+fn pio_local_accesses_and_barriers() {
+    for (code, address, routed, enabled, should_break) in [
+        (&[0x6808u16, 0xE7FD][..], 0x5020_0004, false, true, false),
+        (&[0x6808, 0xE7FD], 0x5020_000c, false, true, false),
+        (&[0x6808, 0xE7FD], 0x5020_0008, false, true, false),
+        (&[0x6808, 0xE7FD], 0x5020_0020, false, true, false),
+        (&[0x6008, 0xE7FD], 0x5020_0010, false, true, false),
+        (&[0x7008, 0xE7FD], 0x5020_0010, false, true, false),
+        (&[0x8008, 0xE7FD], 0x5020_0010, false, true, false),
+        (&[0x6008, 0xE7FD], 0x5020_1010, false, true, false),
+        (&[0x6808, 0xE7FD], 0x5020_0004, false, false, false),
+        (&[0x6008, 0xE7FD], 0x5020_0010, false, false, false),
+        (&[0x6808, 0xE7FD], 0x5020_0020, true, false, true),
+        (&[0x6008, 0xE7FD], 0x5020_0010, true, false, true),
+        (&[0x6008, 0xE7FD], 0x5020_0000, false, false, true),
+        (&[0x7008, 0xE7FD], 0x5020_0000, false, false, true),
+        (&[0x8008, 0xE7FD], 0x5020_0000, false, false, true),
+        (&[0x6008, 0xE7FD], 0x5020_00d8, false, false, true),
+        (&[0x7008, 0xE7FD], 0x5020_00d8, false, false, true),
+        (&[0x6008, 0xE7FD], 0x5020_00c8, false, false, true),
+        (&[0x6008, 0xE7FD], 0x5020_0030, false, false, true),
+    ] {
+        let make = || pio_cpu_access(code, address, routed, enabled);
+        compare_every_tick(make);
+        let mut probe = make();
+        probe.run_until(Tick(180));
+        if should_break {
+            assert!(probe.batch_exits() > 0, "{address:#x} must break");
+        } else {
+            assert!(
+                probe.batch_exits() < 4,
+                "{address:#x} must stay local: {}",
+                probe.batch_exits()
+            );
+        }
+    }
+}
+
+#[test]
+fn pio_fifo_side_effects_and_host_gpio_pokes() {
+    let rx_release = || {
+        let mut sys = pio_cpu_access(&[0x6808, 0xE7FD], 0x5020_0020, false, true);
+        arm_pio(&mut sys.periph.pio0, &[0x4001, 0x8020], 1, 25, Tick(0));
+        for value in 0..4 {
+            assert!(sys.periph.pio0.fifo[0].rx_push(value));
+        }
+        sys
+    };
+    compare_every_tick(rx_release);
+    let mut probe = pio_cpu_access(&[0x6808, 0xE7FD], 0x5020_0020, false, false);
+    probe.run_until(Tick(120));
+    assert_ne!(
+        probe.periph.pio0.fdebug & (1 << 8),
+        0,
+        "empty RXF reads set RXUNDER"
+    );
+
+    let tx_full = || {
+        let mut sys = pio_cpu_access(&[0x6008, 0xE7FD], 0x5020_0010, false, false);
+        for value in 0..4 {
+            assert!(sys.periph.pio0.fifo[0].tx_push(value));
+        }
+        sys
+    };
+    compare_every_tick(tx_full);
+    let mut probe = tx_full();
+    probe.run_until(Tick(120));
+    assert_ne!(
+        probe.periph.pio0.fdebug & (1 << 16),
+        0,
+        "full TXF sets TXOVER"
+    );
+
+    let host_poke = || {
+        let mut sys = pio_loop();
+        sys.periph.io_bank0.write(0x4002_8004, 5); // GPIO0 switches to SIO
+        sys.periph.sio.gpio.set_out(1);
+        sys.periph.sio.gpio.set_oe(1);
+        sys
+    };
+    compare_every_tick(host_poke);
+    compare(host_poke(), host_poke());
+}
+
+#[test]
+fn dual_core_cpu_only_txf_keeps_gpio_settled() {
+    let make = || {
+        dual(&[0x6008, 0xE7FD], &[0xE7FE], |sys| {
+            cpu(sys, 0).reg.r[0] = 0x55;
+            cpu(sys, 0).reg.r[1] = 0x5020_0010;
+            sys.periph.io_bank0.write(0x4002_8004, 5);
+            sys.periph.sio.gpio.set_out(1);
+            sys.periph.sio.gpio.set_oe(1);
+        })
+    };
+    compare_every_tick(make);
+    compare(make(), make());
+}
+
+#[test]
+fn pio_oe_only_changes_are_resolved() {
+    let make = || {
+        let mut sys = parked_loop();
+        sys.periph.io_bank0.write(0x4002_8004, 6);
+        arm_pio(
+            &mut sys.periph.pio0,
+            &[0xE001, 0xE081, 0xE080],
+            1,
+            0,
+            Tick(0),
+        );
+        arm_pio(&mut sys.periph.pio1, &[0x4001, 0x8020], 1, 0, Tick(0));
+        sys
+    };
+    let mut probe = make();
+    let mut seen = [false; 2];
+    for _ in 0..12 {
+        probe.step_one();
+        seen[(probe.resolved_gpio.oe() & 1) as usize] = true;
+    }
+    assert!(seen.into_iter().all(|v| v));
+    check_pio(make);
 }
 
 #[test]

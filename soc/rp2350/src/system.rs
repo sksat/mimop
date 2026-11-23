@@ -302,6 +302,7 @@ pub struct Rp2350System {
     /// (diagnostic; lets tests check the batch path actually runs).
     batched_ticks: u64,
     fused_ticks: u64,
+    batch_exits: u64,
     pub current_tick: Tick,
     halted: bool,
     halt_reason: Option<String>,
@@ -408,6 +409,77 @@ fn resolve_gpio_with(
     resolved_gpio_hi.set_oe(periph.sio.gpio_hi.oe() & hi_sio_mask);
 }
 
+/// Non-PIO GPIO inputs are fixed for one quiet window. CPU writes to SIO,
+/// IO_BANK0 and HSTX exit; active HSTX and DMA refuse the window.
+struct QuietGpioResolve {
+    base_out: u32,
+    base_oe: u32,
+    pio_masks: [u32; 3],
+    hi_out: u32,
+    hi_oe: u32,
+    primed: bool,
+}
+
+impl QuietGpioResolve {
+    fn new(periph: &Peripherals) -> Self {
+        let hstx_pins = ((1u32 << HSTX_PIN_COUNT) - 1) << HSTX_FIRST_GPIO;
+        let sio_mask = periph.io_bank0.func_mask(FUNCSEL_SIO) as u32;
+        let hstx_mask = (periph.io_bank0.func_mask(FUNCSEL_HSTX) as u32) & hstx_pins;
+        let hi_sio_mask = (periph.io_bank0.func_mask(FUNCSEL_SIO) >> 32) as u32 & 0xFFFF;
+        Self {
+            base_out: (periph.sio.gpio.out() & sio_mask)
+                | (((periph.hstx.pad_n() as u32) << HSTX_FIRST_GPIO) & hstx_mask),
+            base_oe: (periph.sio.gpio.oe() & sio_mask) | hstx_mask,
+            pio_masks: [
+                periph.io_bank0.func_mask(FUNCSEL_PIO0) as u32,
+                periph.io_bank0.func_mask(FUNCSEL_PIO1) as u32,
+                periph.io_bank0.func_mask(FUNCSEL_PIO2) as u32,
+            ],
+            hi_out: periph.sio.gpio_hi.out() & hi_sio_mask,
+            hi_oe: periph.sio.gpio_hi.oe() & hi_sio_mask,
+            primed: false,
+        }
+    }
+
+    #[inline(always)]
+    fn settle(
+        &mut self,
+        periph: &Peripherals,
+        gpio: &mut GpioState,
+        gpio_hi: &mut GpioState,
+        profile: &mut ProfileCounters,
+    ) {
+        // Count the same post-PIO resolve as step_one, even when its output
+        // writes can be skipped. The first call also picks up host pokes.
+        profile.inc_gpio_resolves();
+        let out = self.base_out
+            | (periph.pio0.gpio_out() & self.pio_masks[0])
+            | (periph.pio1.gpio_out() & self.pio_masks[1])
+            | (periph.pio2.gpio_out() & self.pio_masks[2]);
+        let oe = self.base_oe
+            | (periph.pio0.gpio_oe() & self.pio_masks[0])
+            | (periph.pio1.gpio_oe() & self.pio_masks[1])
+            | (periph.pio2.gpio_oe() & self.pio_masks[2]);
+        if self.primed && out == gpio.out() && oe == gpio.oe() {
+            return;
+        }
+        self.primed = true;
+        gpio.set_out(out);
+        gpio.set_oe(oe);
+        gpio_hi.set_out(self.hi_out);
+        gpio_hi.set_oe(self.hi_oe);
+    }
+}
+
+#[inline(always)]
+fn pio_next_due(periph: &Peripherals) -> u64 {
+    periph
+        .pio0
+        .next_due_or_max()
+        .min(periph.pio1.next_due_or_max())
+        .min(periph.pio2.next_due_or_max())
+}
+
 /// Use one pad snapshot for all due PIO blocks, then settle GPIO.
 #[inline(always)]
 fn step_due_pio_and_settle_gpio_with(
@@ -508,6 +580,7 @@ impl Rp2350System {
             batch_break: false,
             batched_ticks: 0,
             fused_ticks: 0,
+            batch_exits: 0,
             current_tick: Tick::ZERO,
             halted: false,
             halt_reason: None,
@@ -683,6 +756,11 @@ impl Rp2350System {
     /// Diagnostic only.
     pub fn fused_ticks(&self) -> u64 {
         self.fused_ticks
+    }
+
+    /// Ticks that left a CPU-only or fused batch through the slow path.
+    pub fn batch_exits(&self) -> u64 {
+        self.batch_exits
     }
 
     /// The latched RCP fault, if any. It is held as an NMI on both cores
@@ -1938,11 +2016,22 @@ impl Rp2350System {
             }
             self.current_tick = Tick(self.current_tick.0 + 1);
             if brk {
+                self.batch_exits += 1;
                 self.settle_tick();
                 return true;
             }
             if INLINE_PIO {
                 self.step_due_pio_and_settle_gpio();
+            } else if self.gpio_dirty {
+                // A FIFO-local full-word TXF write can occur in a dual-core
+                // CPU-only window too. Keep its ordinary tick-end resolve.
+                resolve_gpio_with(
+                    &self.periph,
+                    &mut self.resolved_gpio,
+                    &mut self.resolved_gpio_hi,
+                    &mut self.profile,
+                );
+                self.gpio_dirty = false;
             }
             self.count_quiet_tick_probes(core1_running);
         }
@@ -1986,7 +2075,16 @@ impl Rp2350System {
             let mut cpu_bus = MpuCheckedBus::new(sys_bus, &mut self.mpu0, privileged, negative);
             let mut tick = self.current_tick;
             let mut slow = None;
+            let mut next_pio = if INLINE_PIO {
+                pio_next_due(cpu_bus.inner().periph)
+            } else {
+                u64::MAX
+            };
+            let mut quiet_gpio = INLINE_PIO.then(|| QuietGpioResolve::new(cpu_bus.inner().periph));
             while tick < end {
+                if INLINE_PIO {
+                    debug_assert_eq!(next_pio, pio_next_due(cpu_bus.inner().periph));
+                }
                 self.profile.inc_total_steps();
                 cpu_bus.inner_mut().tick = tick;
                 let (pc_before, it_before) = (state.pc, state.it_state);
@@ -2033,14 +2131,54 @@ impl Rp2350System {
                 tick = Tick(tick.0 + 1);
                 if INLINE_PIO {
                     let inner = cpu_bus.inner_mut();
-                    step_due_pio_and_settle_gpio_with(
+                    if next_pio == tick.0 {
+                        if inner.effects.gpio_dirty {
+                            resolve_gpio_with(
+                                inner.periph,
+                                &mut self.resolved_gpio,
+                                &mut self.resolved_gpio_hi,
+                                &mut self.profile,
+                            );
+                            inner.effects.gpio_dirty = false;
+                        }
+                        let pins = gpio_pin_level_lo_of(&self.resolved_gpio);
+                        if inner.periph.pio0.next_due_or_max() == tick.0 {
+                            inner.periph.pio0.step(tick, pins);
+                        }
+                        if inner.periph.pio1.next_due_or_max() == tick.0 {
+                            inner.periph.pio1.step(tick, pins);
+                        }
+                        if inner.periph.pio2.next_due_or_max() == tick.0 {
+                            inner.periph.pio2.step(tick, pins);
+                        }
+                        next_pio = pio_next_due(inner.periph);
+                        quiet_gpio.as_mut().unwrap().settle(
+                            inner.periph,
+                            &mut self.resolved_gpio,
+                            &mut self.resolved_gpio_hi,
+                            &mut self.profile,
+                        );
+                    } else if inner.effects.gpio_dirty {
+                        resolve_gpio_with(
+                            inner.periph,
+                            &mut self.resolved_gpio,
+                            &mut self.resolved_gpio_hi,
+                            &mut self.profile,
+                        );
+                        inner.effects.gpio_dirty = false;
+                    }
+                } else if cpu_bus.inner().effects.gpio_dirty {
+                    // A full-word TXF push stays local but the existing bus
+                    // policy marks every PIO write dirty. Preserve step_one's
+                    // resolve (including host pub-field pokes) on that tick.
+                    let inner = cpu_bus.inner_mut();
+                    resolve_gpio_with(
                         inner.periph,
                         &mut self.resolved_gpio,
                         &mut self.resolved_gpio_hi,
                         &mut self.profile,
-                        &mut inner.effects.gpio_dirty,
-                        tick,
                     );
+                    inner.effects.gpio_dirty = false;
                 }
             }
             let _ = cpu_bus.into_inner();
@@ -2051,6 +2189,7 @@ impl Rp2350System {
             self.gpio_dirty = effects.gpio_dirty;
         }
         if let Some((result, pc_before, it_before)) = slow {
+            self.batch_exits += 1;
             // The checked bus is gone; transfer its instruction effects to the tail.
             if !self.finish_core_step(0, result, effects, pc_before, it_before) {
                 return false;
@@ -2961,6 +3100,20 @@ struct BusEffects {
 }
 
 impl<'a> SystemBus<'a> {
+    #[inline(always)]
+    fn pio_access_stays_local(&self, region: &MmioRegion, is_write: bool) -> bool {
+        if let MmioRegion::Pio { index, offset, .. } = region {
+            let pio = match index {
+                0 => &self.periph.pio0,
+                1 => &self.periph.pio1,
+                _ => &self.periph.pio2,
+            };
+            pio.cpu_access_stays_local(*offset & !3, is_write)
+        } else {
+            false
+        }
+    }
+
     /// Side-effect-free twin of the MMIO routing: `true` when
     /// `route_read32` / `route_write32` (and the sub-word native / RMW
     /// paths built on them) would accept the word at `word_addr`. Every
@@ -2973,8 +3126,9 @@ impl<'a> SystemBus<'a> {
     }
 
     fn route_read32(&mut self, address: u32) -> Option<u32> {
-        self.effects.mmio_accessed = true;
-        match decode_mmio(address) {
+        let region = decode_mmio(address);
+        self.effects.mmio_accessed |= !self.pio_access_stays_local(&region, false);
+        match region {
             MmioRegion::Sio { offset } => {
                 // FIFO_RD pops from the local RX FIFO. If we drained a real
                 // value (not the empty-read ROE path), the *sender* core's
@@ -3050,8 +3204,9 @@ impl<'a> SystemBus<'a> {
     }
 
     fn route_write32(&mut self, address: u32, value: u32) -> bool {
-        self.effects.mmio_accessed = true;
-        match decode_mmio(address) {
+        let region = decode_mmio(address);
+        self.effects.mmio_accessed |= !self.pio_access_stays_local(&region, true);
+        match region {
             MmioRegion::Sio { offset } => {
                 match self.periph.sio.write(self.core_id, offset, value) {
                     SioWriteEffect::GpioDirty => self.effects.gpio_dirty = true,
@@ -3170,8 +3325,9 @@ impl<'a> SystemBus<'a> {
     /// Native sub-word write for side-effect registers (UART DR): must not
     /// go through read-modify-write because read_dr pops the RX FIFO.
     fn route_write_native(&mut self, address: u32, value: u32) -> bool {
-        self.effects.mmio_accessed = true;
-        match decode_mmio(address) {
+        let region = decode_mmio(address);
+        self.effects.mmio_accessed |= !self.pio_access_stays_local(&region, true);
+        match region {
             MmioRegion::Uart {
                 index, offset: 0, ..
             } => {
