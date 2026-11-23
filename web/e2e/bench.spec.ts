@@ -31,9 +31,13 @@ test.describe("Browser benchmark", () => {
 
     // Read the realtime% value
     const speedText = await page.getByText(/realtime/).textContent();
-    const match = speedText?.match(/([\d.]+)%\s*realtime/);
+    // formatSpeed shows "NN.N% realtime" below 1x and "N.Nx realtime"
+    // at or above 1x (the emulator now runs blink_simple faster than a
+    // real Pico).
+    const match = speedText?.match(/([\d.]+)(%|x)\s*realtime/);
     expect(match).toBeTruthy();
-    const pctRealtime = parseFloat(match![1]);
+    const pctRealtime =
+      match![2] === "x" ? parseFloat(match![1]) * 100 : parseFloat(match![1]);
 
     // Pause to get stable tick count
     await page.getByRole("button", { name: "Pause" }).click();
