@@ -325,7 +325,7 @@ fn check_pio(make: impl Fn() -> Rp2350System) {
 
 #[test]
 fn pio1_only_inline_window() {
-    check_pio(|| {
+    let make = || {
         let mut sys = parked_loop();
         sys.periph.io_bank0.write(0x4002_8004, 7); // GPIO0 = PIO1
         arm_pio(
@@ -336,12 +336,16 @@ fn pio1_only_inline_window() {
             Tick(0),
         );
         sys
-    });
+    };
+    let mut probe = make();
+    probe.run_until(Tick(512));
+    assert!(probe.fused_ticks() > 460, "PIO1 ticks must fuse");
+    check_pio(make);
 }
 
 #[test]
 fn pio2_only_inline_window() {
-    check_pio(|| {
+    let make = || {
         let mut sys = parked_loop();
         sys.periph.io_bank0.write(0x4002_8004, 8); // GPIO0 = PIO2
         arm_pio(
@@ -352,7 +356,11 @@ fn pio2_only_inline_window() {
             Tick(0),
         );
         sys
-    });
+    };
+    let mut probe = make();
+    probe.run_until(Tick(512));
+    assert!(probe.fused_ticks() > 460, "PIO2 ticks must fuse");
+    check_pio(make);
 }
 
 #[test]
@@ -1575,6 +1583,34 @@ fn fused_systick_deadline_is_exact() {
     sys.run_until(Tick(256));
     assert!(reg(&mut sys, 0, 5) >= 3);
     assert!(sys.fused_ticks() > 100);
+}
+
+#[test]
+fn fused_pio_window_ends_at_systick_deadline() {
+    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    let make = || {
+        let mut sys = single(&COUNTER, |s| {
+            s.scs0.systick_write(SYST_RVR, 63, 0);
+            s.scs0
+                .systick_write(SYST_CSR, csr::ENABLE | csr::TICKINT | csr::CLKSOURCE, 0);
+        });
+        load(&[0x3501, 0x4770], 0x2000_0200, &mut sys);
+        vector(&mut sys, 15, 0x2000_0200);
+        sys.periph.io_bank0.write(0x4002_8004 + 25 * 8, 6);
+        arm_pio(
+            &mut sys.periph.pio0,
+            &[0xE081, 0xE001, 0xE000],
+            1,
+            25,
+            Tick(0),
+        );
+        sys
+    };
+    check(make, 140);
+    let mut sys = make();
+    sys.run_until(Tick(256));
+    assert!(sys.fused_ticks() > 100);
+    assert!(reg(&mut sys, 0, 5) >= 3, "SysTick handler must run");
 }
 
 /// The single-core batch path is taken: a parked loop, a counter, and a

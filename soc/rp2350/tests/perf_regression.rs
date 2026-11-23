@@ -17,6 +17,7 @@
 //! conservative.
 
 use essiun_core::time::Tick;
+use essiun_rp_common::pio::block::PioBlock;
 use essiun_rp2350::mpu::{ctrl, reg};
 use essiun_rp2350::system::{CpuCore, Rp2350System};
 use essiun_testkit::firmware;
@@ -404,5 +405,57 @@ fn batch_gain_arith_loop() {
     assert!(
         gain >= min_gain,
         "arith_loop fused gain {gain:.2}x below {min_gain:.2}x"
+    );
+}
+
+fn inline_pio_loop_system() -> Rp2350System {
+    let mut sys = create_nop_loop_system();
+    sys.periph.io_bank0.write(0x4002_8004 + 25 * 8, 6);
+    let pio: &mut PioBlock = &mut sys.periph.pio0;
+    pio.instr_mem[..3].copy_from_slice(&[0xE081, 0xE001, 0xE000]);
+    pio.sm_config[0].set_base = 25;
+    pio.sm_config[0].set_count = 1;
+    pio.sm_config[0].in_base = 25;
+    pio.sm_config[0].out_base = 25;
+    pio.sm_config[0].wrap_top = 2;
+    pio.clkdiv[0].int = 1;
+    pio.set_ctrl(1, Tick(0));
+    sys
+}
+
+/// Active PIO0 must retain the fused core-0 window. Host instructions per tick
+/// were 621.7 for `step_one` and 340.4 for `run_until` (1.83x); before the
+/// fused-PIO change, `run_until` used 599.3 (~1.2x vs `step_one`). Release
+/// wall clock measured 1.81-1.83x here; debug measured 1.23-1.25x.
+#[test]
+fn batch_gain_inline_pio() {
+    let _serial = serialize_perf_test();
+    let steps = 1_000_000;
+    let mut per_tick = 0.0_f64;
+    let mut batched = 0.0_f64;
+    for _ in 0..PERF_REPS {
+        let mut sys = inline_pio_loop_system();
+        let start = Instant::now();
+        for _ in 0..steps {
+            sys.step_one();
+        }
+        assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+        per_tick = per_tick.max(steps as f64 / start.elapsed().as_secs_f64());
+
+        let mut sys = inline_pio_loop_system();
+        let start = Instant::now();
+        sys.run_until(Tick(steps));
+        assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+        assert!(sys.fused_ticks() > steps / 2, "inline PIO did not fuse");
+        batched = batched.max(steps as f64 / start.elapsed().as_secs_f64());
+    }
+    let gain = batched / per_tick;
+    let min_gain = if cfg!(debug_assertions) { 1.10 } else { 1.45 };
+    println!(
+        "rp2350 batch_gain_inline_pio: run_until {batched:.3e} / step_one {per_tick:.3e} = {gain:.2}x, threshold >= {min_gain:.2}x"
+    );
+    assert!(
+        gain >= min_gain,
+        "inline PIO fused gain {gain:.2}x below {min_gain:.2}x"
     );
 }

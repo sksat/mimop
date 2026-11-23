@@ -265,6 +265,10 @@ fn c_firmware() {
                 probe.batched_ticks() > 0,
                 "pio_blink batches while SM0 runs"
             );
+            assert!(
+                probe.fused_ticks() > 20_000,
+                "pio_blink must fuse PIO ticks"
+            );
         }
     }
 }

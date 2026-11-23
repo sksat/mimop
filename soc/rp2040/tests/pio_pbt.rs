@@ -11,7 +11,7 @@ mod block_oracle {
     fn word() -> impl Strategy<Value = u16> {
         prop_oneof![
             // SET to every destination (PINS, X, Y, PINDIRS and the reserved ones).
-            5 => (0u16..=0xff).prop_map(|v| 0xe000 | v),
+            5 => (0u16..=0x1fff).prop_map(|v| 0xe000 | v),
             2 => Just(0x80a0), // PULL block
             1 => any::<u16>(),
             1 => 0u16..=0x1fff, // JMP
@@ -76,7 +76,12 @@ mod block_oracle {
                 if c[2] & 1 != 0 { fast.fifo[i].tx_push(fifo_data[i]); }
             }
             // Single-SM blocks (the fast path) in about half of the cases.
-            let enabled = if config[0] & 0x80 != 0 { 1 } else { 1 | ((config[0] as u32) & 0xe) };
+            let enabled = if config[0] & 0x80 != 0 {
+                1 << (config[0] & 3)
+            } else {
+                1 | ((config[0] as u32) & 0xe)
+            };
+            let t = enabled.trailing_zeros() as usize;
             let mut reference = PioBlock::new();
             reference.instr_mem = fast.instr_mem;
             reference.sm = fast.sm.clone();
@@ -87,20 +92,20 @@ mod block_oracle {
             reference.set_ctrl(enabled, Tick(0));
             for n in 0..256 {
                 if n == 64 {
-                    fast.instr_mem[fast.sm[0].pc as usize] = 0xe001;
-                    reference.instr_mem[reference.sm[0].pc as usize] = 0xe001;
+                    fast.instr_mem[fast.sm[t].pc as usize] = 0xe001;
+                    reference.instr_mem[reference.sm[t].pc as usize] = 0xe001;
                 }
                 if n == 128 {
-                    fast.sm_config[0].side_set = SideSetConfig::none();
-                    reference.sm_config[0].side_set = SideSetConfig::none();
+                    fast.sm_config[t].side_set = SideSetConfig::none();
+                    reference.sm_config[t].side_set = SideSetConfig::none();
                 }
                 if n == 32 || n == 224 {
                     // Flip only SIDE_EN: same count, same instruction words.
-                    let side_set = &mut fast.sm_config[0].side_set;
+                    let side_set = &mut fast.sm_config[t].side_set;
                     if side_set.count < 5 {
                         side_set.optional = !side_set.optional;
                     }
-                    reference.sm_config[0].side_set = *side_set;
+                    reference.sm_config[t].side_set = *side_set;
                 }
                 if n % 50 == 49 {
                     // Host clears the sticky FDEBUG bits (W1C register write).
@@ -108,14 +113,14 @@ mod block_oracle {
                     reference.fdebug = 0;
                 }
                 if n == 192 {
-                    fast.fifo[0].tx_push(fifo_data[0]);
-                    reference.fifo[0].tx_push(fifo_data[0]);
+                    fast.fifo[t].tx_push(fifo_data[t]);
+                    reference.fifo[t].tx_push(fifo_data[t]);
                 }
                 if n == 96 || n == 160 {
-                    fast.clkdiv[0].int = 1 + (n / 96) as u16;
-                    reference.clkdiv[0].int = fast.clkdiv[0].int;
-                    fast.clkdiv[0].frac = config[1].wrapping_add(n as u8);
-                    reference.clkdiv[0].frac = fast.clkdiv[0].frac;
+                    fast.clkdiv[t].int = 1 + (n / 96) as u16;
+                    reference.clkdiv[t].int = fast.clkdiv[t].int;
+                    fast.clkdiv[t].frac = config[t * 7 + 1].wrapping_add(n as u8);
+                    reference.clkdiv[t].frac = fast.clkdiv[t].frac;
                 }
                 let due = fast.next_due().unwrap();
                 prop_assert!(fast.is_due(due));
@@ -130,20 +135,47 @@ mod block_oracle {
 
     #[test]
     fn set_and_empty_pull_retry_match_generic() {
-        for word in [0xe001, 0xe025, 0xe047, 0xe080, 0xe09f, 0x80a0] {
-            let mut fast = PioBlock::new();
-            fast.instr_mem[0] = word;
-            fast.sm_config[0].wrap_top = 0;
-            fast.set_ctrl(1, Tick(0));
-            let mut reference = PioBlock::new();
-            reference.instr_mem[0] = word;
-            reference.sm_config[0].wrap_top = 0;
-            reference.set_ctrl(1, Tick(0));
-            for _ in 0..128 {
-                let due = fast.next_due().unwrap();
-                fast.step(due, 0x1234_5678);
-                reference.step_reference(due, 0x1234_5678);
-                assert_eq!(state(&fast), state(&reference));
+        for (word, side_set) in [
+            (0xe001, SideSetConfig::none()),
+            (0xe025, SideSetConfig::none()),
+            (0xe047, SideSetConfig::none()),
+            (0xe080, SideSetConfig::none()),
+            (0xe09f, SideSetConfig::none()),
+            (0x80a0, SideSetConfig::none()),
+            (0xe301, SideSetConfig::none()),
+            (0xe201, SideSetConfig::none()),
+            (
+                0xf001,
+                SideSetConfig {
+                    count: 1,
+                    optional: false,
+                },
+            ),
+            (
+                0xf001,
+                SideSetConfig {
+                    count: 1,
+                    optional: true,
+                },
+            ),
+        ] {
+            for i in 0..4 {
+                let mut fast = PioBlock::new();
+                fast.instr_mem[0] = word;
+                fast.sm_config[i].wrap_top = 0;
+                fast.sm_config[i].side_set = side_set;
+                fast.set_ctrl(1 << i, Tick(0));
+                let mut reference = PioBlock::new();
+                reference.instr_mem[0] = word;
+                reference.sm_config[i].wrap_top = 0;
+                reference.sm_config[i].side_set = side_set;
+                reference.set_ctrl(1 << i, Tick(0));
+                for _ in 0..128 {
+                    let due = fast.next_due().unwrap();
+                    fast.step(due, 0x1234_5678);
+                    reference.step_reference(due, 0x1234_5678);
+                    assert_eq!(state(&fast), state(&reference), "word {word:#06x}, SM{i}");
+                }
             }
         }
     }

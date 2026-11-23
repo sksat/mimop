@@ -273,9 +273,10 @@ fn batch_gain_blink_simple() {
     );
 }
 
-/// Active PIO batch path on pio_blink. Host instruction counts put
-/// `run_until` at about 1.28x `step_one`; 1.12x leaves timing noise room
-/// while catching the pre-inline-PIO behavior of roughly 1.0x.
+/// Active PIO batch path on pio_blink. Host instructions per tick are
+/// 386 for `step_one` and 196 for `run_until` (1.97x). The previous main
+/// measured 496 / 375.7 (1.32x). Release wall clock measured 1.75-1.84x
+/// here and ~1.62x on a reviewer's host; debug measured 1.53-1.54x.
 #[test]
 fn batch_gain_pio_blink() {
     let _serial = serialize_perf_test();
@@ -286,7 +287,7 @@ fn batch_gain_pio_blink() {
     };
     let batched = measure_steps_per_sec_with(&PIO_BLINK_ELF, steps, Drive::RunUntil).unwrap();
     let gain = batched / per_tick;
-    let min_gain = 1.12;
+    let min_gain = if cfg!(debug_assertions) { 1.30 } else { 1.45 };
     eprintln!(
         "  batch_gain_pio_blink: run_until {batched:.2e} / step_one {per_tick:.2e} = {gain:.2}x, threshold >= {min_gain:.2}x"
     );
