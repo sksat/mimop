@@ -1174,6 +1174,9 @@ fn fused_exit_instructions_and_mmio() {
         ("wfe", vec![0xbf20, 0xe7fe], 0),
         ("wfi", vec![0xbf30, 0xe7fe], 0),
         ("sev", vec![0xbf40, 0xe7fe], 0),
+        ("wfe.w", vec![0xf3af, 0x8002, 0xe7fe], 0),
+        ("wfi.w", vec![0xf3af, 0x8003, 0xe7fe], 0),
+        ("sev.w", vec![0xf3af, 0x8004, 0xe7fe], 0),
         ("svc", vec![0xdf00, 0xe7fe], 0),
         ("mmio", vec![0x6809, 0xe7fe], 0xe000_ed04), // ldr r1,[r1] (ICSR)
         ("basepri", vec![0xf381, 0x8811, 0x6812, 0xe7fe], 0xe000_ed04),
@@ -1285,7 +1288,29 @@ fn fused_sp_limit_and_vfp_gate() {
             sys
         };
         check(make, 32);
+        let mut probe = make();
+        probe.run_until(Tick(32));
+        assert!(probe.fused_ticks() >= 12);
     }
+}
+
+#[test]
+fn fused_stack_limit_ignored_under_faultmask_reads_ccr() {
+    let make = || {
+        let mut code = fused_prefix(vec![0xb671]); // cpsid f exits the first fused window
+        code.extend([0x3401; 12]); // re-enter, then run adds r4, #1
+        code.extend([0xb081, 0xe7fe]); // sub sp, #4 across MSPLIM; b .
+        single(&code, |s| {
+            cpu(s, 0).msplim = 0x2004_0000;
+            s.scs0.write(0xd14, 1 << 10); // CCR.STKOFHFNMIGN
+        })
+    };
+    check(make, 35);
+    let mut probe = make();
+    probe.run_until(Tick(35));
+    assert!(probe.fused_ticks() >= 12);
+    assert!(cpu(&mut probe, 0).faultmask);
+    assert_eq!(cpu(&mut probe, 0).reg.sp_main, 0x2003_fffc);
 }
 
 #[test]
@@ -1404,14 +1429,14 @@ fn fused_self_modifying_code_sees_new_encoding() {
 
 #[test]
 fn fused_handler_returns_via_bx_and_pop() {
-    for pop in [false, true] {
+    for handler in [
+        &[0x3401, 0x3401, 0x4770][..],
+        &[0x3401, 0x3401, 0xb500, 0xbd00][..],
+        &[0x3401, 0x3401, 0xb500, 0xf85d, 0xfb04][..],
+    ] {
         let make = || {
             let mut sys = single(&[0xe7fe], |_| {});
-            if pop {
-                load(&[0x3401, 0x3401, 0xb500, 0xbd00], 0x2000_0200, &mut sys);
-            } else {
-                load(&[0x3401, 0x3401, 0x4770], 0x2000_0200, &mut sys);
-            }
+            load(handler, 0x2000_0200, &mut sys);
             vector(&mut sys, 15, 0x2000_0200);
             sys.scs0.write(0xD24, 1 << 18); // enable UsageFault, harmless here
             sys.scs0.write(0xD04, 1 << 26); // pend SysTick

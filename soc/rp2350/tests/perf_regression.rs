@@ -163,7 +163,9 @@ fn blink_sio_with_mpu(elf: &[u8], setup: MpuSetup) -> Rp2350System {
 /// The fused core-0 loop (2026-11) removed fixed per-instruction cost from
 /// both sides, so the region walk is a larger share: host insn/tick via
 /// run_until went off 330 -> 198, no-hit 363 -> 224, 8 regions 407 -> 270
-/// (ratio by instruction count 81% -> 73%), hence 60% instead of 70%.
+/// (ratio by instruction count 81% -> 73.5%). Wall-clock for 8 regions
+/// ranged 66-101% across runs on a loaded host, so the release floor is
+/// 60% instead of 70%.
 fn mpu_ratio_floor() -> f64 {
     if cfg!(debug_assertions) { 0.50 } else { 0.60 }
 }
