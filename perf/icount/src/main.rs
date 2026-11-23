@@ -202,17 +202,19 @@ fn gate_command(args: &[String]) -> Result<i32, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.to_string()),
     };
-    if update
-        && only.is_some()
-        && let Some(base) = &old
-    {
-        base.check_partial_update(&version, BUILD_RUSTC)?;
-    }
     let firmware_toolchains = match std::fs::read_to_string(fw.join("toolchains.txt")) {
         Ok(text) => text.lines().map(str::to_owned).collect(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(e) => return Err(format!("toolchains.txt: {e}")),
     };
+    let glibc = host_glibc();
+    let cpu = host_cpu();
+    if update
+        && only.is_some()
+        && let Some(base) = &old
+    {
+        base.check_partial_update(&version, BUILD_RUSTC, &glibc, &cpu, &firmware_toolchains)?;
+    }
     let ids: Vec<_> = workloads::ids()
         .into_iter()
         .filter(|id| only.as_ref().is_none_or(|s| id.contains(s)))
@@ -275,8 +277,8 @@ fn gate_command(args: &[String]) -> Result<i32, String> {
         &version,
         BUILD_RUSTC,
         firmware_toolchains.clone(),
-        host_glibc(),
-        host_cpu(),
+        glibc,
+        cpu,
         old.as_ref(),
         only.is_some(),
     );

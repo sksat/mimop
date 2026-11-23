@@ -166,8 +166,10 @@ intended instruction-count increases in the commit message. Update baselines
 for improvements too, so later regressions cannot consume the gain.
 Use `--only SUBSTR` to measure and compare matching workloads. With
 `--update --only SUBSTR`, measured entries merge into the existing baseline;
-other entries and tolerance overrides stay intact. If Valgrind or Rust differs
-from the existing baseline, use a full `--update` without `--only`.
+other entries and tolerance overrides stay intact only when Valgrind, Rust,
+glibc, CPU model, and firmware toolchains match the existing baseline. An
+existing baseline without recorded glibc or CPU cannot be partially updated.
+If any field differs or is unknown, use a full `--update` without `--only`.
 
 ### Toolchain or runner-image bumps
 

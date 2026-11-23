@@ -78,12 +78,43 @@ impl Baseline {
         }
     }
 
-    /// Partial updates may retain entries only when their recorded host tools match.
-    pub fn check_partial_update(&self, valgrind: &str, rustc: &str) -> Result<(), String> {
-        if self.meta.valgrind != valgrind || self.meta.rustc != rustc {
-            return Err("partial --update --only cannot mix tool environments; a full --update (no --only) is required".into());
+    /// Partial updates may retain entries only when all recorded host fields match.
+    /// An unknown recorded glibc or CPU cannot establish that the host is unchanged.
+    pub fn check_partial_update(
+        &self,
+        valgrind: &str,
+        rustc: &str,
+        glibc: &str,
+        cpu: &str,
+        firmware_toolchains: &[String],
+    ) -> Result<(), String> {
+        let mut differences = Vec::new();
+        if self.meta.valgrind != valgrind {
+            differences.push(format!("valgrind: {} -> {valgrind}", self.meta.valgrind));
         }
-        Ok(())
+        if self.meta.rustc != rustc {
+            differences.push(format!("rustc: {} -> {rustc}", self.meta.rustc));
+        }
+        if self.meta.glibc.is_empty() || self.meta.glibc != glibc {
+            differences.push(format!("glibc: {} -> {glibc}", self.meta.glibc));
+        }
+        if self.meta.cpu.is_empty() || self.meta.cpu != cpu {
+            differences.push(format!("cpu: {} -> {cpu}", self.meta.cpu));
+        }
+        if self.meta.firmware_toolchains != firmware_toolchains {
+            differences.push(format!(
+                "firmware_toolchains: {:?} -> {firmware_toolchains:?}",
+                self.meta.firmware_toolchains
+            ));
+        }
+        if differences.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "partial --update --only cannot mix environments ({}); a full --update (no --only) is required",
+                differences.join(", ")
+            ))
+        }
     }
 
     /// Serialize a stable, human-readable TOML baseline.
@@ -145,6 +176,14 @@ mod tests {
         }
     }
 
+    fn known_host() -> Baseline {
+        let mut base = sample();
+        base.meta.glibc = "glibc-2.39".into();
+        base.meta.cpu = "CPU A".into();
+        base.meta.firmware_toolchains = vec!["arm-gcc 1".into(), "avr-gcc 2".into()];
+        base
+    }
+
     #[test]
     fn selected_comparison_excludes_unselected_baseline_entries() {
         let base = sample();
@@ -168,17 +207,38 @@ mod tests {
 
     #[test]
     fn partial_update_merges_and_full_update_replaces() {
-        let base = sample();
-        assert!(base.check_partial_update("old-v", "old-r").is_ok());
+        let base = known_host();
         assert!(
-            base.check_partial_update("new-v", "old-r")
-                .unwrap_err()
-                .contains("full --update")
+            base.check_partial_update(
+                "old-v",
+                "old-r",
+                "glibc-2.39",
+                "CPU A",
+                &base.meta.firmware_toolchains,
+            )
+            .is_ok()
         );
         assert!(
-            base.check_partial_update("old-v", "new-r")
-                .unwrap_err()
-                .contains("full --update")
+            base.check_partial_update(
+                "new-v",
+                "old-r",
+                "glibc-2.39",
+                "CPU A",
+                &base.meta.firmware_toolchains
+            )
+            .unwrap_err()
+            .contains("valgrind: old-v -> new-v")
+        );
+        assert!(
+            base.check_partial_update(
+                "old-v",
+                "new-r",
+                "glibc-2.39",
+                "CPU A",
+                &base.meta.firmware_toolchains
+            )
+            .unwrap_err()
+            .contains("rustc: old-r -> new-r")
         );
         let measured = BTreeMap::from([(
             "rp2040/a/run_until".into(),
@@ -226,6 +286,87 @@ mod tests {
             Some(7.0)
         );
         assert_eq!(full.meta.tolerance_pct, 4.0);
+    }
+
+    #[test]
+    fn partial_update_rejects_different_glibc() {
+        let base = known_host();
+        let error = base
+            .check_partial_update(
+                "old-v",
+                "old-r",
+                "glibc-2.40",
+                "CPU A",
+                &base.meta.firmware_toolchains,
+            )
+            .unwrap_err();
+        assert!(error.contains("glibc: glibc-2.39 -> glibc-2.40"));
+        assert!(error.contains("full --update (no --only)"));
+    }
+
+    #[test]
+    fn partial_update_rejects_different_cpu() {
+        let base = known_host();
+        let error = base
+            .check_partial_update(
+                "old-v",
+                "old-r",
+                "glibc-2.39",
+                "CPU B",
+                &base.meta.firmware_toolchains,
+            )
+            .unwrap_err();
+        assert!(error.contains("cpu: CPU A -> CPU B"));
+        assert!(error.contains("full --update (no --only)"));
+    }
+
+    #[test]
+    fn partial_update_rejects_different_firmware_toolchains() {
+        let base = known_host();
+        let error = base
+            .check_partial_update(
+                "old-v",
+                "old-r",
+                "glibc-2.39",
+                "CPU A",
+                &["arm-gcc 3".into()],
+            )
+            .unwrap_err();
+        assert!(error.contains("firmware_toolchains:"));
+        assert!(error.contains("arm-gcc 1"));
+        assert!(error.contains("arm-gcc 3"));
+        assert!(error.contains("full --update (no --only)"));
+    }
+
+    #[test]
+    fn partial_update_rejects_unknown_recorded_glibc_or_cpu() {
+        let mut base = known_host();
+        base.meta.glibc.clear();
+        let error = base
+            .check_partial_update(
+                "old-v",
+                "old-r",
+                "glibc-2.39",
+                "CPU A",
+                &base.meta.firmware_toolchains,
+            )
+            .unwrap_err();
+        assert!(error.contains("glibc:"));
+        assert!(error.contains("full --update (no --only)"));
+
+        let mut base = known_host();
+        base.meta.cpu.clear();
+        let error = base
+            .check_partial_update(
+                "old-v",
+                "old-r",
+                "glibc-2.39",
+                "CPU A",
+                &base.meta.firmware_toolchains,
+            )
+            .unwrap_err();
+        assert!(error.contains("cpu:"));
+        assert!(error.contains("full --update (no --only)"));
     }
     #[test]
     fn stable_round_trip() {
