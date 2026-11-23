@@ -10,7 +10,8 @@ mod block_oracle {
 
     fn word() -> impl Strategy<Value = u16> {
         prop_oneof![
-            5 => (0u16..=0x1f).prop_map(|data| 0xe000 | data),
+            // SET to every destination (PINS, X, Y, PINDIRS and the reserved ones).
+            5 => (0u16..=0xff).prop_map(|v| 0xe000 | v),
             2 => Just(0x80a0), // PULL block
             1 => any::<u16>(),
             1 => 0u16..=0x1fff, // JMP
@@ -93,6 +94,14 @@ mod block_oracle {
                     fast.sm_config[0].side_set = SideSetConfig::none();
                     reference.sm_config[0].side_set = SideSetConfig::none();
                 }
+                if n == 32 || n == 224 {
+                    // Flip only SIDE_EN: same count, same instruction words.
+                    let side_set = &mut fast.sm_config[0].side_set;
+                    if side_set.count < 5 {
+                        side_set.optional = !side_set.optional;
+                    }
+                    reference.sm_config[0].side_set = *side_set;
+                }
                 if n % 50 == 49 {
                     // Host clears the sticky FDEBUG bits (W1C register write).
                     fast.fdebug = 0;
@@ -102,7 +111,15 @@ mod block_oracle {
                     fast.fifo[0].tx_push(fifo_data[0]);
                     reference.fifo[0].tx_push(fifo_data[0]);
                 }
+                if n == 96 || n == 160 {
+                    fast.clkdiv[0].int = 1 + (n / 96) as u16;
+                    reference.clkdiv[0].int = fast.clkdiv[0].int;
+                    fast.clkdiv[0].frac = config[1].wrapping_add(n as u8);
+                    reference.clkdiv[0].frac = fast.clkdiv[0].frac;
+                }
                 let due = fast.next_due().unwrap();
+                prop_assert!(fast.is_due(due));
+                prop_assert!(!fast.is_due(Tick(due.0.wrapping_add(1))));
                 let gpio_in = inputs[n % inputs.len()];
                 fast.step(due, gpio_in);
                 reference.step_reference(due, gpio_in);
@@ -113,7 +130,7 @@ mod block_oracle {
 
     #[test]
     fn set_and_empty_pull_retry_match_generic() {
-        for word in [0xe001, 0xe020, 0xe040, 0xe080, 0x80a0] {
+        for word in [0xe001, 0xe025, 0xe047, 0xe080, 0xe09f, 0x80a0] {
             let mut fast = PioBlock::new();
             fast.instr_mem[0] = word;
             fast.sm_config[0].wrap_top = 0;

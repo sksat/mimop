@@ -121,13 +121,13 @@ fn step_due_pio_at(
     effects: &mut StepEffects,
     current_tick: Tick,
 ) {
-    if periph.pio0.next_due() == Some(current_tick) {
+    if periph.pio0.is_due(current_tick) {
         periph
             .pio0
             .step(current_tick, gpio_pin_level_of(resolved_gpio));
         effects.gpio_dirty = true;
     }
-    if periph.pio1.next_due() == Some(current_tick) {
+    if periph.pio1.is_due(current_tick) {
         periph
             .pio1
             .step(current_tick, gpio_pin_level_of(resolved_gpio));

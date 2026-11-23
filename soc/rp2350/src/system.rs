@@ -418,12 +418,12 @@ fn step_due_pio_and_settle_gpio_with(
     gpio_dirty: &mut bool,
     tick: Tick,
 ) {
-    let pio0_due = periph.pio0.next_due() == Some(tick);
-    let pio1_due = periph.pio1.next_due() == Some(tick);
-    let pio2_due = periph.pio2.next_due() == Some(tick);
+    let pio0_due = periph.pio0.is_due(tick);
+    let pio1_due = periph.pio1.is_due(tick);
+    let pio2_due = periph.pio2.is_due(tick);
     if pio0_due || pio1_due || pio2_due {
         // 入力 snapshot は実際に step する PIO が一つでも在るときだけ作る。
-        // idle 時 (どの SM も未起動) は Option 比較三つで抜けてゼロコスト。
+        // idle 時 (どの SM も未起動) は is_due 三つで抜ける。
         //
         // 同 step_one 内で CPU か DMA が SIO GPIO_OUT/OE や IO_BANK0
         // FUNCSEL を書いていると gpio_dirty が立ったまま resolved_gpio

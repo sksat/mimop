@@ -82,9 +82,54 @@ impl ClkDiv {
 
 #[derive(Clone, Copy)]
 struct DecodedCacheEntry {
-    raw: u16,
-    side_set: SideSetConfig,
+    key: u32,
     decoded: Option<PioInstruction>,
+    fast: FastOp,
+}
+
+impl DecodedCacheEntry {
+    const EMPTY: Self = Self {
+        key: u32::MAX,
+        decoded: None,
+        fast: FastOp::None,
+    };
+}
+
+#[derive(Clone, Copy)]
+enum FastOp {
+    None,
+    SetPins(u8),
+    SetPindirs(u8),
+    SetX(u8),
+    SetY(u8),
+    PullBlockRetry,
+}
+
+#[inline]
+fn decode_key(raw: u16, side_set: SideSetConfig) -> u32 {
+    u32::from(raw) | (u32::from(side_set.count) << 16) | (u32::from(side_set.optional) << 24)
+}
+
+fn fast_op(decoded: Option<PioInstruction>) -> FastOp {
+    let Some(decoded) = decoded else {
+        return FastOp::None;
+    };
+    if decoded.side_set.is_some() {
+        return FastOp::None;
+    }
+    match decoded.opcode {
+        Opcode::Set { destination, data } if decoded.delay == 0 => match destination {
+            SetDestination::Pins => FastOp::SetPins(data),
+            SetDestination::Pindirs => FastOp::SetPindirs(data),
+            SetDestination::X => FastOp::SetX(data),
+            SetDestination::Y => FastOp::SetY(data),
+        },
+        Opcode::Pull {
+            if_empty: false,
+            block: true,
+        } => FastOp::PullBlockRetry,
+        _ => FastOp::None,
+    }
 }
 
 /// A single PIO block (PIO0 or PIO1).
@@ -108,7 +153,7 @@ pub struct PioBlock {
     /// bits distinguish them from an enabled SM genuinely due at that tick.
     sm_next_due: [u64; 4],
     next_due_cached: u64,
-    decoded_cache: [Option<DecodedCacheEntry>; 32],
+    decoded_cache: [DecodedCacheEntry; 32],
     /// Number of enabled state machines (0-4).
     active_sm_count: u8,
 
@@ -183,7 +228,7 @@ impl PioBlock {
             clkdiv: Default::default(),
             sm_next_due: [u64::MAX; 4],
             next_due_cached: u64::MAX,
-            decoded_cache: [None; 32],
+            decoded_cache: [DecodedCacheEntry::EMPTY; 32],
             active_sm_count: 0,
             irq_flags: 0,
             ctrl: 0,
@@ -347,6 +392,11 @@ impl PioBlock {
         (self.active_sm_count != 0).then_some(Tick(self.next_due_cached))
     }
 
+    #[inline]
+    pub fn is_due(&self, tick: Tick) -> bool {
+        self.active_sm_count != 0 && self.next_due_cached == tick.0
+    }
+
     fn refresh_next_due(&mut self) {
         self.next_due_cached = self.sm_next_due[0]
             .min(self.sm_next_due[1])
@@ -362,18 +412,16 @@ impl PioBlock {
         side_set: SideSetConfig,
     ) -> Option<PioInstruction> {
         let slot = &mut self.decoded_cache[pc];
-        if let Some(entry) = slot
-            && entry.raw == raw
-            && entry.side_set == side_set
-        {
-            return entry.decoded;
+        let key = decode_key(raw, side_set);
+        if slot.key == key {
+            return slot.decoded;
         }
         let decoded = decode(raw, side_set);
-        *slot = Some(DecodedCacheEntry {
-            raw,
-            side_set,
+        *slot = DecodedCacheEntry {
+            key,
             decoded,
-        });
+            fast: fast_op(decoded),
+        };
         decoded
     }
 
@@ -404,46 +452,35 @@ impl PioBlock {
         }
         let pc = (sm.pc as usize) & 0x1f;
         let raw = self.instr_mem[pc];
-        let Some(entry) = self.decoded_cache[pc] else {
-            return false;
-        };
-        if entry.raw != raw || entry.side_set != self.sm_config[i].side_set {
+        let entry = self.decoded_cache[pc];
+        if entry.key != decode_key(raw, self.sm_config[i].side_set) {
             return false;
         }
-        let Some(decoded) = entry.decoded else {
-            return false;
-        };
-        if decoded.side_set.is_some() {
-            return false;
-        }
-        match decoded.opcode {
-            Opcode::Set { destination, data } if sm.stall.is_none() && decoded.delay == 0 => {
+        match entry.fast {
+            FastOp::SetPins(data) | FastOp::SetPindirs(data) if sm.stall.is_none() => {
                 let config = &self.sm_config[i];
-                match destination {
-                    SetDestination::Pins | SetDestination::Pindirs => {
-                        let mask = super::execute::pin_mask(config.set_base, config.set_count);
-                        let value = super::execute::scatter_bits(
-                            data as u32,
-                            config.set_base,
-                            config.set_count,
-                        );
-                        if destination == SetDestination::Pins {
-                            self.gpio_out = (self.gpio_out & !mask) | (value & mask);
-                        } else {
-                            self.gpio_oe = (self.gpio_oe & !mask) | (value & mask);
-                        }
-                    }
-                    SetDestination::X => self.sm[i].x = data as u32,
-                    SetDestination::Y => self.sm[i].y = data as u32,
+                let mask = super::execute::pin_mask(config.set_base, config.set_count);
+                let value =
+                    super::execute::scatter_bits(data as u32, config.set_base, config.set_count);
+                if matches!(entry.fast, FastOp::SetPins(_)) {
+                    self.gpio_out = (self.gpio_out & !mask) | (value & mask);
+                } else {
+                    self.gpio_oe = (self.gpio_oe & !mask) | (value & mask);
                 }
                 super::execute::advance_pc(&mut self.sm[i], config);
             }
-            Opcode::Pull {
-                if_empty: false,
-                block: true,
-            } if sm.stall == Some(StallReason::PullEmpty)
-                && !self.sm_config[i].autopull
-                && self.fifo[i].tx_empty() =>
+            FastOp::SetX(data) if sm.stall.is_none() => {
+                self.sm[i].x = data as u32;
+                super::execute::advance_pc(&mut self.sm[i], &self.sm_config[i]);
+            }
+            FastOp::SetY(data) if sm.stall.is_none() => {
+                self.sm[i].y = data as u32;
+                super::execute::advance_pc(&mut self.sm[i], &self.sm_config[i]);
+            }
+            FastOp::PullBlockRetry
+                if sm.stall == Some(StallReason::PullEmpty)
+                    && !self.sm_config[i].autopull
+                    && self.fifo[i].tx_empty() =>
             {
                 self.fdebug |= 1 << (24 + i);
             }
@@ -754,6 +791,26 @@ mod tests {
             side_set: None,
         };
         super::super::instruction::encode(&instr, SideSetConfig::none())
+    }
+
+    /// The decode cache must be re-keyed when only SIDE_EN (the optional
+    /// flag) changes: 0xF801 is `set pins,1 side 1` with an optional 1-bit
+    /// side-set, but `set pins,1 side 1 [8]` without the enable bit.
+    #[test]
+    fn decode_cache_keys_on_side_set_optional() {
+        let mut block = PioBlock::new();
+        block.instr_mem[0] = 0xF801;
+        block.sm_config[0].wrap_top = 0;
+        block.sm_config[0].side_set = SideSetConfig {
+            count: 1,
+            optional: true,
+        };
+        block.set_ctrl(1, Tick(0));
+        block.step(Tick(1), 0);
+        assert_eq!(block.sm[0].delay_remaining, 0);
+        block.sm_config[0].side_set.optional = false;
+        block.step(Tick(2), 0);
+        assert_eq!(block.sm[0].delay_remaining, 8);
     }
 
     #[test]
