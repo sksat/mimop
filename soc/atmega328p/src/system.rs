@@ -28,6 +28,7 @@ pub const FLASH_SIZE: usize = 32768;
 const MAX_INSN_CYCLES: u64 = 4;
 
 // Peripheral-owned addresses, in the same ascending order as the old 0x20..=0xff scan.
+#[cfg(test)]
 const PERIPHERAL_IO_ADDRS: &[u32] = &[
     0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x35, 0x36, 0x37, 0x3b, 0x3c, 0x3d, 0x3f,
     0x40, 0x41, 0x42, 0x44, 0x45, 0x46, 0x47, 0x48, 0x4c, 0x4d, 0x4e, 0x50, 0x54, 0x5d, 0x5e, 0x5f,
@@ -155,7 +156,7 @@ impl Atmega328pSystem {
         // Decode
         let entry = self.decode_cache.get(pc, word1, word2);
         let Decoded { insn, words } = entry.decoded;
-        let fast = decode_cache::eligible(entry.class, insn, &self.cpu);
+        let fast = entry.always_eligible || decode_cache::eligible(entry.class, insn, &self.cpu);
 
         // Advance PC by instruction size BEFORE execute (contract: execute sees next-PC)
         self.cpu.pc += words as u32;
@@ -469,7 +470,7 @@ impl Atmega328pSystem {
                     skip_next: false,
                 })
             }
-            _ => execute::execute(cpu, bus, &AvrBusCtx, flash, insn),
+            _ => execute::execute_inline(cpu, bus, &AvrBusCtx, flash, insn),
         }
     }
 
@@ -547,26 +548,23 @@ impl Atmega328pSystem {
             let current_tick = &mut self.current_tick;
             let periph_lag = &mut self.periph_lag;
             let irq_inhibit = &mut self.irq_inhibit;
-            while current_tick.0.saturating_add(MAX_INSN_CYCLES) < due {
+            let stop = due - MAX_INSN_CYCLES;
+            let flash_len = flash.len();
+            while current_tick.0 < stop {
                 let pc = cpu.pc as usize;
-                let Some(byte_addr) = pc.checked_mul(2) else {
-                    break;
-                };
-                let Some(end) = byte_addr.checked_add(1) else {
-                    break;
-                };
-                if end >= flash.len() {
+                if pc >= flash_len / 2 {
                     break;
                 }
+                let byte_addr = pc * 2;
                 let word1 = u16::from_le_bytes([flash[byte_addr], flash[byte_addr + 1]]);
-                let word2 = if byte_addr.saturating_add(3) < flash.len() {
+                let word2 = if byte_addr + 3 < flash_len {
                     u16::from_le_bytes([flash[byte_addr + 2], flash[byte_addr + 3]])
                 } else {
                     0
                 };
                 let entry = cache.get(pc, word1, word2);
                 let Decoded { insn, words } = entry.decoded;
-                if !decode_cache::eligible(entry.class, insn, cpu) {
+                if !entry.always_eligible && !decode_cache::eligible(entry.class, insn, cpu) {
                     break;
                 }
                 cpu.pc += words as u32;
@@ -581,8 +579,9 @@ impl Atmega328pSystem {
                 };
                 let mut step_cycles = u64::from(cycles);
                 if skip_next {
-                    let skip_byte = (cpu.pc as usize).saturating_mul(2);
-                    if skip_byte.saturating_add(1) < flash.len() {
+                    let skip_pc = cpu.pc as usize;
+                    if skip_pc < flash_len / 2 {
+                        let skip_byte = skip_pc * 2;
                         let skip_word =
                             u16::from_le_bytes([flash[skip_byte], flash[skip_byte + 1]]);
                         let extra = decode_cache::skip_words(skip_word);
@@ -908,11 +907,62 @@ impl Atmega328pSystem {
         self.timer1_icr_h_snap = (self.timer1.icr >> 8) as u8;
         self.spi_spsr_snap = self.spi.observable_status();
         self.adc_result_snap = self.adc.observable_result();
-        for &addr in PERIPHERAL_IO_ADDRS {
-            if let Some(value) = self.peripheral_io_view(addr) {
-                self.bus.io_write(addr, value);
-            }
+        for (addr, value) in [
+            (0x23, self.gpio.portb.read_pin()),
+            (0x24, self.gpio.portb.ddr),
+            (0x25, self.gpio.portb.port),
+            (0x26, self.gpio.portc.read_pin()),
+            (0x27, self.gpio.portc.ddr),
+            (0x28, self.gpio.portc.port),
+            (0x29, self.gpio.portd.read_pin()),
+            (0x2a, self.gpio.portd.ddr),
+            (0x2b, self.gpio.portd.port),
+            (0x5d, self.cpu.sp as u8),
+            (0x5e, (self.cpu.sp >> 8) as u8),
+            (0x5f, self.cpu.sreg),
+        ] {
+            self.bus.io_write(addr, value);
         }
+        macro_rules! mirror {
+            ($peripheral:expr, $method:ident, [$($addr:expr),* $(,)?]) => {
+                $(self.bus.io_write($addr, $peripheral.$method($addr).expect("owned I/O address"));)*
+            };
+        }
+        for addr in [0x35, 0x44, 0x45, 0x46, 0x47, 0x48, 0x6e] {
+            self.bus
+                .io_write(addr, self.timer0.io_read(TimerBase::Timer0, addr).unwrap());
+        }
+        mirror!(
+            self.timer1,
+            io_read_raw,
+            [
+                0x36, 0x6f, 0x80, 0x81, 0x82, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x8b
+            ]
+        );
+        for addr in [0x37, 0x70, 0xb0, 0xb1, 0xb2, 0xb3, 0xb4] {
+            self.bus
+                .io_write(addr, self.timer2.io_read(TimerBase::Timer2, addr).unwrap());
+        }
+        mirror!(self.usart0, io_read, [0xc0, 0xc1, 0xc2, 0xc4, 0xc5, 0xc6]);
+        mirror!(self.twi, io_read_raw, [0xb8, 0xb9, 0xba, 0xbb, 0xbc, 0xbd]);
+        mirror!(self.adc, io_read_raw, [0x78, 0x79, 0x7a, 0x7b, 0x7c, 0x7e]);
+        let acme = self.adc.acme();
+        let aden = self.adc.aden();
+        let channel_mv = self.adc.selected_channel_mv();
+        for addr in [0x50, 0x7f] {
+            self.bus.io_write(
+                addr,
+                self.ac.io_read_raw(addr, acme, aden, channel_mv).unwrap(),
+            );
+        }
+        mirror!(self.eeprom, io_read_raw, [0x3f, 0x40, 0x41, 0x42]);
+        mirror!(
+            self.extint,
+            io_read_raw,
+            [0x3b, 0x3c, 0x3d, 0x68, 0x69, 0x6b, 0x6c, 0x6d]
+        );
+        mirror!(self.wdt, io_read_raw, [0x54, 0x60]);
+        mirror!(self.spi, io_read_raw, [0x4c, 0x4d, 0x4e]);
     }
 
     /// Side-effect-free live I/O byte, including bus-backed unowned registers.
@@ -1289,6 +1339,154 @@ impl Default for Atmega328pSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(32))]
+        #[test]
+        fn mirror_matches_live_peripheral_view(seed in proptest::prelude::any::<u64>()) {
+            let mut sys = Atmega328pSystem::new();
+            let mut x = seed;
+            let mut next = || { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x as u8 };
+            sys.cpu.sp = u16::from_le_bytes([next(), next()]);
+            sys.cpu.sreg = next();
+            for port in [&mut sys.gpio.portb, &mut sys.gpio.portc, &mut sys.gpio.portd] {
+                port.ddr = next(); port.port = next(); port.pin_input = next();
+            }
+            for &addr in PERIPHERAL_IO_ADDRS {
+                let value = next();
+                sys.timer0.io_write(TimerBase::Timer0, addr, value);
+                sys.timer1.io_write(addr, value);
+                sys.timer2.io_write(TimerBase::Timer2, addr, value);
+                sys.usart0.io_write(addr, value);
+                sys.twi.io_write(addr, value);
+                sys.adc.io_write(addr, value);
+                sys.ac.io_write(addr, value);
+                sys.eeprom.io_write(addr, value);
+                sys.extint.io_write(addr, value);
+                sys.wdt.io_write(addr, value);
+                sys.spi.io_write(addr, value);
+            }
+            sys.sync_io_to_bus();
+            for &addr in PERIPHERAL_IO_ADDRS {
+                proptest::prop_assert_eq!(sys.bus.io_read(addr), sys.peripheral_io_view(addr).unwrap(), "address {:#x}", addr);
+            }
+        }
+
+        #[test]
+        fn peripheral_next_event_lower_bounds(seed in proptest::prelude::any::<u64>()) {
+            let mut usart = AvrUsart::new();
+            usart.io_write(0xc1, 1 << 4 | 1 << 7);
+            usart.io_write(0xc4, (seed as u8) & 7);
+            usart.inject_rx_after_frame(seed as u8);
+            let status = usart.io_read(0xc0).unwrap() & 0x9c;
+            for _ in 0..usart.next_event_in().saturating_sub(1).min(128) {
+                usart.tick();
+                proptest::prop_assert_eq!(usart.io_read(0xc0).unwrap() & 0x9c, status);
+                proptest::prop_assert!(!usart.rx_irq_pending());
+            }
+
+            let mut adc = AvrAdc::new();
+            adc.io_write(0x7a, 0xc7 | (((seed as u8) & 1) << 5));
+            let flags = adc.io_read_raw(0x7a).unwrap() & 0x10;
+            for _ in 0..adc.next_event_in().saturating_sub(1).min(128) {
+                adc.tick();
+                proptest::prop_assert_eq!(adc.io_read_raw(0x7a).unwrap() & 0x10, flags);
+                proptest::prop_assert!(!adc.pending_irq());
+            }
+
+            let mut spi = AvrSpi::new();
+            spi.io_write(0x4c, 0xd0 | (seed as u8 & 3));
+            spi.io_write(0x4e, seed as u8);
+            let flags = spi.io_read_raw(0x4d).unwrap() & 0xc0;
+            for _ in 0..spi.next_event_in().saturating_sub(1).min(128) {
+                spi.tick();
+                proptest::prop_assert_eq!(spi.io_read_raw(0x4d).unwrap() & 0xc0, flags);
+                proptest::prop_assert!(!spi.pending_irq());
+            }
+
+            let mut twi = AvrTwi::new();
+            twi.io_write(0xb8, seed as u8 & 7);
+            twi.io_write(0xbc, 0xa5);
+            let flags = twi.io_read_raw(0xbc).unwrap() & 0x80;
+            let mut empty = EmptyBus;
+            for _ in 0..twi.next_event_in().saturating_sub(1).min(128) {
+                twi.tick(&mut empty);
+                proptest::prop_assert_eq!(twi.io_read_raw(0xbc).unwrap() & 0x80, flags);
+                proptest::prop_assert!(!twi.pending_irq());
+            }
+
+            let mut eeprom = AvrEeprom::new();
+            eeprom.set_write_cycles(8 + (seed as u32 & 31));
+            eeprom.io_write(0x3f, 0x04);
+            eeprom.io_write(0x3f, 0x02 | 0x08);
+            let flags = eeprom.io_read_raw(0x3f).unwrap() & 0x0a;
+            for _ in 0..eeprom.next_event_in().saturating_sub(1).min(128) {
+                eeprom.tick();
+                proptest::prop_assert_eq!(eeprom.io_read_raw(0x3f).unwrap() & 0x0a, flags);
+                proptest::prop_assert!(!eeprom.pending_irq());
+            }
+
+            let mut wdt = AvrWatchdog::new();
+            wdt.set_timeout_cycles(0, 8 + (seed as u32 & 31));
+            if seed & 1 == 0 {
+                wdt.io_write(0x60, 0x40);
+            } else {
+                wdt.io_write(0x60, 0x18);
+                wdt.io_write(0x60, 0x08);
+            }
+            let flags = wdt.io_read_raw(0x60).unwrap() & 0x80;
+            for _ in 0..wdt.next_event_in().saturating_sub(1).min(128) {
+                wdt.tick();
+                proptest::prop_assert_eq!(wdt.io_read_raw(0x60).unwrap() & 0x80, flags);
+                proptest::prop_assert!(!wdt.pending_irq());
+                proptest::prop_assert!(!wdt.reset_pending());
+            }
+        }
+
+        #[test]
+        fn window_budget_precedes_reference_irq(seed in proptest::prelude::any::<u64>()) {
+            let mut sys = Atmega328pSystem::new();
+            sys.cpu.sreg = 0x80;
+            sys.gpio.portd.pin_input = 0xff;
+            sys.extint.prime_pins(sys.gpio.portb.read_pin(), sys.gpio.portc.read_pin(), sys.gpio.portd.read_pin());
+            sys.timer0.io_write(TimerBase::Timer0, 0x46, seed as u8);
+            sys.timer0.io_write(TimerBase::Timer0, 0x6e, 1);
+            sys.timer0.io_write(TimerBase::Timer0, 0x45, 1);
+            if seed & 1 != 0 {
+                sys.usart0.io_write(0xc1, 0x90);
+                sys.usart0.inject_rx_after_frame(seed as u8);
+            }
+            if seed & 2 != 0 {
+                sys.adc.io_write(0x7a, 0xcf | (((seed as u8 >> 2) & 1) << 5));
+            }
+            if seed & 4 != 0 {
+                sys.spi.io_write(0x4c, 0xd0);
+                sys.spi.io_write(0x4e, seed as u8);
+            }
+            if seed & 8 != 0 {
+                sys.twi.io_write(0xbc, 0xa5);
+            }
+            if seed & 16 != 0 {
+                sys.eeprom.set_write_cycles(32);
+                sys.eeprom.io_write(0x3f, 0x04);
+                sys.eeprom.io_write(0x3f, 0x0a);
+            }
+            if seed & 32 != 0 {
+                sys.wdt.set_timeout_cycles(0, 32);
+                sys.wdt.io_write(0x60, 0x40);
+            }
+            let budget = sys.window_budget().min(128);
+            let sp = sys.cpu.sp;
+            while sys.current_tick.0 + MAX_INSN_CYCLES < budget {
+                proptest::prop_assert!(!sys.any_pending_irq());
+                sys.step_one_reference();
+                proptest::prop_assert!(!sys.wdt.reset_pending());
+                proptest::prop_assert_eq!(sys.cpu.sp, sp);
+                proptest::prop_assert_eq!(u64::from(sys.cpu.pc), sys.current_tick.0);
+                proptest::prop_assert!(!sys.any_pending_irq());
+            }
+        }
+    }
 
     #[test]
     fn fast_eligible_instruction_fits_window_guard() {

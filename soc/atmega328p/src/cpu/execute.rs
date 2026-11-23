@@ -38,6 +38,17 @@ pub fn execute<Ctx, B: BusAccessor<Ctx> + ?Sized>(
     flash: &[u8],
     insn: DecodedInsn,
 ) -> Result<ExecResult, BusError> {
+    execute_inline(cpu, bus, ctx, flash, insn)
+}
+
+#[inline(always)]
+pub(crate) fn execute_inline<Ctx, B: BusAccessor<Ctx> + ?Sized>(
+    cpu: &mut AvrCpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    flash: &[u8],
+    insn: DecodedInsn,
+) -> Result<ExecResult, BusError> {
     let ok = |cycles: u8| {
         Ok(ExecResult {
             cycles,

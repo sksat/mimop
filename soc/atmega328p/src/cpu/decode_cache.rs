@@ -14,13 +14,15 @@ pub enum Class {
 
 #[derive(Clone, Copy)]
 pub struct Entry {
-    tag: u32,
+    tag: u64,
     pub decoded: Decoded,
     pub class: Class,
+    pub always_eligible: bool,
 }
 
 pub struct DecodeCache {
-    entries: Option<Box<[Option<Entry>]>>,
+    entries: Box<[Entry]>,
+    overflow: Entry,
 }
 
 impl Default for DecodeCache {
@@ -30,38 +32,47 @@ impl Default for DecodeCache {
 }
 
 impl DecodeCache {
-    pub const fn new() -> Self {
-        Self { entries: None }
+    pub fn new() -> Self {
+        let empty = Entry {
+            tag: 1 << 32,
+            decoded: decode::decode(0, 0),
+            class: Class::Pure,
+            always_eligible: true,
+        };
+        Self {
+            entries: vec![empty; 16 * 1024].into_boxed_slice(),
+            overflow: empty,
+        }
     }
 
-    pub fn get(&mut self, pc: usize, word1: u16, word2: u16) -> Entry {
+    pub fn get(&mut self, pc: usize, word1: u16, word2: u16) -> &Entry {
         // A caller can replace the public flash vector with a larger one.
         // Addresses beyond the device's 16K-word flash remain executable, but
         // do not occupy a cache slot belonging to a real flash address.
         if pc >= 16 * 1024 {
             let decoded = decode::decode(word1, word2);
-            return Entry {
+            let class = classify(decoded.insn);
+            self.overflow = Entry {
                 tag: 0,
-                class: classify(decoded.insn),
                 decoded,
+                class,
+                always_eligible: matches!(class, Class::Pure | Class::CpuIo),
             };
+            return &self.overflow;
         }
-        let entries = self
-            .entries
-            .get_or_insert_with(|| vec![None; 16 * 1024].into_boxed_slice());
-        let tag = u32::from(word1) | (u32::from(word2) << 16);
-        if let Some(entry) = entries[pc]
-            && entry.tag == tag
-        {
+        let tag = u64::from(word1) | (u64::from(word2) << 16);
+        let entry = &mut self.entries[pc];
+        if entry.tag == tag {
             return entry;
         }
         let decoded = decode::decode(word1, word2);
-        let entry = Entry {
+        let class = classify(decoded.insn);
+        *entry = Entry {
             tag,
-            class: classify(decoded.insn),
             decoded,
+            class,
+            always_eligible: matches!(class, Class::Pure | Class::CpuIo),
         };
-        entries[pc] = Some(entry);
         entry
     }
 }
@@ -168,7 +179,7 @@ mod tests {
 
     #[test]
     fn cache_slot_size_is_bounded() {
-        let bytes = std::mem::size_of::<Option<Entry>>();
+        let bytes = std::mem::size_of::<Entry>();
         assert!(bytes <= 24);
     }
 }

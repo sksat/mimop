@@ -112,9 +112,17 @@ impl AvrExtInt {
     /// Side-effect-free check of everything observe_ports can change,
     /// including the previous-pin snapshot and low-level INT flags.
     pub fn observation_would_change(&self, pinb: u8, pinc: u8, pind: u8) -> bool {
-        let mut after = self.clone();
-        after.observe_ports(pinb, pinc, pind);
-        after.prev_pins != self.prev_pins || after.eifr != self.eifr || after.pcifr != self.pcifr
+        if self.prev_pins != Some([pinb, pinc, pind]) {
+            return true;
+        }
+        for (idx, bit) in [(0u8, 2u8), (1, 3)] {
+            if matches!(self.isc_mode(idx), IscMode::LowLevel)
+                && (self.eifr & (1 << idx) != 0) != (pind & (1 << bit) == 0)
+            {
+                return true;
+            }
+        }
+        false
     }
     pub const fn new() -> Self {
         Self {
@@ -600,6 +608,30 @@ mod proptests {
             e.observe_ports(curr, 0xFF, 0xFF);
             let changed_masked = (prev ^ curr) & mask != 0;
             prop_assert_eq!(e.pcint_pending(0), changed_masked);
+        }
+    }
+}
+
+#[cfg(test)]
+mod observation_tests {
+    use super::*;
+    use proptest::prelude::*;
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(256))]
+        #[test]
+        fn observation_predicate_matches_clone_oracle(seed in any::<u64>()) {
+            let mut ext = AvrExtInt::new();
+            let mut x = seed;
+            let mut next = || { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x as u8 };
+            for addr in [0x3b, 0x3c, 0x3d, 0x68, 0x69, 0x6b, 0x6c, 0x6d] {
+                ext.io_write(addr, next());
+            }
+            if next() & 1 != 0 { ext.observe_ports(next(), next(), next()); }
+            let pins = [next(), next(), next()];
+            let predicted = ext.observation_would_change(pins[0], pins[1], pins[2]);
+            let mut after = ext.clone();
+            after.observe_ports(pins[0], pins[1], pins[2]);
+            prop_assert_eq!(predicted, after.prev_pins != ext.prev_pins || after.eifr != ext.eifr || after.pcifr != ext.pcifr);
         }
     }
 }
