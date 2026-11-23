@@ -15,6 +15,7 @@ members = [
     "board/arduino-uno",
     "cli",
     "testkit",
+    "perf/icount",
     "web/bindings",
 ]
 

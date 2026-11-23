@@ -106,3 +106,53 @@ By contributing, you agree that your contributions are licensed under the
 [Mozilla Public License 2.0](LICENSE), the license of this project. Do not
 add third-party code unless its license is compatible; if you do, record it in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Performance gate (instruction counts)
+
+The `icount-gate` CI job measures Callgrind `Ir` in one warmed-up firmware
+run per workload, divided by the actual emulated ticks or AVR cycles elapsed.
+It compares against `perf/icount-baseline.toml` with a 2% tolerance
+(`meta.tolerance_pct`, overridable per workload). Repeated runs give
+byte-identical counts, so the tolerance only absorbs code-generation shifts
+from unrelated changes, not measurement noise.
+Regressions fail; improvements are reported so the lower baseline can be
+locked in. The previous `perf_event` counts in DESIGN.md are a different metric.
+
+On Linux with Valgrind, ARM embedded GCC/binutils, and AVR-capable clang and
+binutils, run:
+
+```sh
+cargo build --locked --profile profiling -p essiun-icount
+target/profiling/essiun-icount build-firmware --out target/icount-fw
+target/profiling/essiun-icount gate --fw-dir target/icount-fw --baseline perf/icount-baseline.toml --out-dir target/icount-out
+```
+
+Exact baseline parity requires the CI Valgrind, glibc, Rust compiler, and
+firmware toolchains. Each workload records a fingerprint of loaded firmware
+bytes; a mismatch means the firmware must be built with the CI toolchains too.
+Use ubuntu:24.04 with the worktree mounted:
+
+```sh
+cargo build --locked --profile profiling -p essiun-icount
+podman run --rm -v "$PWD:$PWD" -w "$PWD" ubuntu:24.04 bash -c '
+  apt-get update -qq &&
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq valgrind binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr clang >/dev/null &&
+  target/profiling/essiun-icount build-firmware --out target/icount-fw &&
+  target/profiling/essiun-icount gate --fw-dir target/icount-fw --baseline perf/icount-baseline.toml --out-dir target/icount-out'
+```
+
+The host-built binary works in this container when it needs glibc <= 2.39.
+When the gate fails, download the
+`icount-report` artifact, inspect each `.log` and `.callgrind` file with
+`callgrind_annotate --inclusive=yes <file>`, and compare the same workload on
+the base branch using the same environment.
+
+To update, prefer the `icount-baseline.toml` in the CI run's `icount-report`
+artifact, review the changes, and copy it to `perf/icount-baseline.toml`.
+Alternatively run the gate with `--update` in the pinned environment. Explain
+intended instruction-count increases in the commit message. Update baselines
+for improvements too, so later regressions cannot consume the gain.
+Use `--only SUBSTR` to measure and compare matching workloads. With
+`--update --only SUBSTR`, measured entries merge into the existing baseline;
+other entries and tolerance overrides stay intact. If Valgrind or Rust differs
+from the existing baseline, use a full `--update` without `--only`.

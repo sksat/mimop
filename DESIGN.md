@@ -931,6 +931,16 @@ WASM をプライマリターゲットとするため、ネイティブエミュ
 - **バッチ実行**: Stage 2 (デュアルコア) では「他コアからの SRAM 書き込み」や「SIO スピンロック」がバッチ中断条件に追加される。基盤は Stage 1 と共通。
 - **デコードキャッシュ無効化**: Stage 2 では一方のコアが SRAM に書き込んだとき、もう一方のコアのキャッシュも無効化する必要がある。Stage 3 (WebWorker) では Worker 間の通知プロトコルが必要になる。(RP2040 の PC タグ方式の場合。RP2350 のエンコーディングタグ方式 (§12.1) は無効化を必要としない。)
 
+### 12.4 決定的な性能 gate (CI)
+
+§12.1 の値は perf_event のハードウェアカウンタ (ホストの user-space 命令数) で数えたが、GitHub-hosted runner (Azure VM) では `perf_event_open` が使えない (actions/runner-images#4974: `perf_event_paranoid` = 4、sysctl を下げてもカウンタは not supported)。そこで CI の `icount-gate` job は Valgrind Callgrind の命令数 `Ir` を数える。Callgrind は CPU を仮想化して命令を数えるので、ホストの負荷にも CPU の機種にも左右されない。値は perf_event の値と同じ尺度ではなく、cache や命令レイテンシだけで遅くなる回帰は検出できない。
+
+harness は `perf/icount` (`essiun-icount`、publish しない) にある。既存のテストファームを読み込んで 200k tick の warmup を行い、その後の区間だけを `#[inline(never)]` かつ `no_mangle` の `essiun_icount_measured` で囲む。Callgrind は `--collect-atstart=no --toggle-collect=essiun_icount_measured` で起動するので、ELF の読み込みと warmup は数えない。`run_until` は 1 ms 単位で 2M tick 進め、`step_one` は 50 万回呼ぶ。分母は区間内で実際に進んだ模擬 tick (AVR は cycle) である。AVR の命令は複数 cycle かかり、`run_until` も期限を越えることがあるためである。build profile は既存の `profiling` (release + thin LTO、symbol と debug info を残す) で、CI は失敗時に `callgrind_annotate` で調べられる出力を artifact に残す。
+
+workload は 24 個で、RP2040 の `run_until` が blink_simple・blink_toggle・arith_loop・decode_thrash・timer_irq・pio_blink・pio_ws2812・pio_uart_tx・dualcore_idle・dualcore_contention、`step_one` が blink_toggle・arith_loop、RP2350 の `run_until` が blink_sio・arith_loop・pio_blink・pio_ws2812・pio_uart_tx・dualcore_idle、`step_one` が blink_sio・arith_loop、ATmega328P の `run_until` が blink・timer0_irq・timer1_irq、`step_one` が blink である。DMA を動かし続けるテストファームは無い (dma_memcpy などは warmup 中に転送を終えて `while (1);` に入る) ので、DMA の経路は対象に含めていない。
+
+基準値は `perf/icount-baseline.toml` に、valgrind と rustc の版とともに記録する。どちらかの版が違えば比較の意味が無いので、gate は失敗する。各 workload には、読み込まれるファームウェアのバイト列 (PT_LOAD segment と entry point) の fingerprint も記録する。ソースが同じでも ARM / AVR の toolchain が違えば ELF が変わる (Arch の toolchain と ubuntu:24.04 の toolchain では 19 個中 9 個の ELF が違い、そのうち C の 5 個は読み込まれるバイト列も違った。AVR の 3 個はメタデータだけが違った) ので、fingerprint が一致しない workload は数値を比べずに失敗させる。Ir / tick が基準値より 2% を超えて増えた workload があれば失敗し、2% を超えて減った workload は通知して基準値の更新を促す。2026-11 に ubuntu:24.04 の container (valgrind-3.22.0、glibc 2.39、rustc 1.90.0) で測った Ir / 模擬 tick は次のとおりである。RP2040 の `run_until` は blink_simple 46.97、blink_toggle 67.47、arith_loop 80.84、decode_thrash 234.98、timer_irq 46.99、pio_blink 187.11、pio_ws2812 96.70、pio_uart_tx 89.94、dualcore_idle 212.71、dualcore_contention 334.38、`step_one` は blink_toggle 254.50、arith_loop 270.79 である。RP2350 の `run_until` は blink_sio 199.28、arith_loop 263.96、pio_blink 312.61、pio_ws2812 259.19、pio_uart_tx 247.96、dualcore_idle 597.43、`step_one` は blink_sio 471.50、arith_loop 535.77 である。ATmega328P の `run_until` は blink 101.44、timer0_irq 243.02、timer1_irq 244.80、`step_one` は blink 307.53 である。24 workload の計測は 4 並列で 17 秒だった。環境変数の大きさ・作業 directory・並列数を変えて 3 回測ると、候補基準値のファイルは byte 単位で一致した。RP2040 の `run_core0_quiet` のループに 1 tick あたり約 1〜3 命令を足すと、2% を超えた 6 workload (pio_uart_tx +3.34%、pio_ws2812 +3.10%、arith_loop +2.65% など) で gate が失敗した。更新手順は CONTRIBUTING.md の「Performance gate (instruction counts)」にあり、CI の `icount-report` artifact に出る候補基準値を使うのが基本である。
+
 ## 13. 正しさの検証と TDD 戦略
 
 ### 13.1 実装より先にテスト基盤を作る

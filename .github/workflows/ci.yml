@@ -91,6 +91,40 @@ jobs:
           path: soc/atmega328p/tests/firmware/*.elf
           retention-days: 1
 
+  # Measures host Callgrind Ir per actual emulated tick across warmed-up firmware.
+  # Hosted runners expose no PMU (actions/runner-images#4974), so Callgrind
+  # provides repeatable counts. Failures print an actionable report and upload
+  # .log/.callgrind files; the candidate baseline is in icount-report.
+  icount-gate:
+    name: Perf gate (Callgrind instruction counts)
+    runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - name: Read rust-toolchain.toml
+        id: rust-toolchain
+        run: |
+          channel=$(grep '^channel' rust-toolchain.toml | sed 's/.*= *"\(.*\)"/\1/')
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@v2.9.1
+        with:
+          key: icount
+      - name: Install firmware toolchains and Valgrind
+        run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr valgrind
+      - run: valgrind --version
+      - run: cargo build --locked --profile profiling -p essiun-icount
+      - run: target/profiling/essiun-icount build-firmware --out "$RUNNER_TEMP/icount-fw"
+      - run: target/profiling/essiun-icount gate --fw-dir "$RUNNER_TEMP/icount-fw" --baseline perf/icount-baseline.toml --out-dir "$RUNNER_TEMP/icount-out"
+      - uses: actions/upload-artifact@v7.0.0
+        if: always()
+        with:
+          name: icount-report
+          path: ${{ runner.temp }}/icount-out
+          retention-days: 14
+
   wasm-build:
     name: WASM build
     runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`

@@ -915,6 +915,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "essiun-icount"
+version = "0.1.0"
+dependencies = [
+ "essiun-atmega328p",
+ "essiun-core",
+ "essiun-rp2040",
+ "essiun-rp2350",
+ "essiun-testkit",
+ "serde",
+ "serde_json",
+ "toml 1.0.6+spec-1.1.0",
+]
+
+[[package]]
 name = "essiun-peripheral-ip"
 version = "0.1.0"
 

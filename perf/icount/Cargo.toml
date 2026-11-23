@@ -1,0 +1,21 @@
+[package]
+name = "essiun-icount"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+publish = false
+
+[dependencies]
+essiun-core = { path = "../../core" }
+essiun-rp2040 = { path = "../../soc/rp2040" }
+essiun-rp2350 = { path = "../../soc/rp2350" }
+essiun-atmega328p = { path = "../../soc/atmega328p" }
+essiun-testkit = { path = "../../testkit" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
