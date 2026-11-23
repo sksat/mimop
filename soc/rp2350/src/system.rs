@@ -3607,6 +3607,166 @@ mod tests {
     use crate::cpu::state::ExecMode;
 
     #[test]
+    fn first_quiet_pio_resolve_primes_high_gpio_bank() {
+        let mut sys = Rp2350System::new();
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0000, &0xe7feu16.to_le_bytes());
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!()
+        };
+        state.reg.pc = 0x2000_0000;
+        state.reg.sp_main = 0x2008_0000;
+        sys.periph.io_bank0.write(0x4002_8004 + 25 * 8, 6);
+        sys.periph.pio0.instr_mem[0] = 0xe001; // SET PINS, 1 every cycle.
+        sys.periph.pio0.sm_config[0].set_base = 25;
+        sys.periph.pio0.sm_config[0].set_count = 1;
+        sys.periph.pio0.sm_config[0].wrap_top = 0;
+        sys.periph.pio0.set_ctrl(1, Tick(0));
+        sys.step_one();
+        assert_ne!(sys.resolved_gpio.out() & (1 << 25), 0);
+
+        // The low bank is already settled, but the high bank has changed via
+        // public host fields since the previous tick.
+        sys.periph.io_bank0.write(0x4002_8004 + 32 * 8, 5);
+        sys.periph.sio.gpio_hi.set_out_bits(1);
+        sys.periph.sio.gpio_hi.set_oe_bits(1);
+        sys.resolved_gpio_hi.set_out(0);
+        sys.resolved_gpio_hi.set_oe(0);
+        // run_until takes a slow final tick at every requested boundary;
+        // inspect the quiet loop directly before that tick masks stale hi GPIO.
+        assert!(sys.run_core0_quiet::<true>(Tick(100)));
+        assert!(sys.fused_ticks() > 50);
+        assert_eq!(sys.resolved_gpio_hi.out() & 1, 1);
+        assert_eq!(sys.resolved_gpio_hi.oe() & 1, 1);
+    }
+
+    #[test]
+    fn direct_pio_writes_match_legacy_decode_for_every_alias_offset() {
+        fn seeded() -> PioBlock {
+            let mut pio = PioBlock::with_regmap(&RP2350_PIO_MAP);
+            for (i, word) in pio.instr_mem.iter_mut().enumerate() {
+                *word = (0xa55a_u16).rotate_left(i as u32);
+            }
+            pio.fdebug = 0x0102_0408;
+            pio.irq_flags = 0x5a;
+            pio.input_sync_bypass = 0x1357_9bdf;
+            pio.irq_inte = [0x155, 0x2aa];
+            pio.irq_intf = [0x366, 0x099];
+            pio
+        }
+        fn state(pio: &PioBlock) -> String {
+            format!(
+                "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {}",
+                pio.instr_mem,
+                pio.sm,
+                pio.sm_config,
+                pio.fifo,
+                pio.clkdiv,
+                pio.ctrl(),
+                pio.fdebug,
+                pio.irq_flags,
+                pio.input_sync_bypass,
+                pio.irq_inte,
+                pio.irq_intf,
+                pio.gpio_out(),
+                pio.gpio_oe(),
+                pio.last_gpio_in(),
+                pio.sideset_count_hw,
+                pio.side_en_hw,
+                pio.next_due(),
+                pio.has_irq_enabled()
+            )
+        }
+        for (index, base) in [(0, PIO0_BASE), (1, PIO1_BASE), (2, PIO2_BASE)] {
+            let mut sys = Rp2350System::new();
+            *match index {
+                0 => &mut sys.periph.pio0,
+                1 => &mut sys.periph.pio1,
+                _ => &mut sys.periph.pio2,
+            } = seeded();
+            let mut old = seeded();
+            let mut effects = BusEffects::default();
+            let mut bus = SystemBus {
+                bus: &mut sys.bus,
+                periph: &mut sys.periph,
+                dma: &mut sys.dma,
+                nvic: &mut sys.nvic0,
+                scs: &mut sys.scs0,
+                irq_mask: crate::nvic::IrqMask::default(),
+                monitor: &mut sys.global_monitor,
+                tick: Tick(0),
+                core_id: 0,
+                effects: &mut effects,
+            };
+            for alias in 0..4u32 {
+                for offset in (0..0x1000u32).step_by(4) {
+                    let address = base + alias * 0x1000 + offset;
+                    let kind = match alias {
+                        0 => WriteKind::Normal,
+                        1 => WriteKind::Xor,
+                        2 => WriteKind::Set,
+                        _ => WriteKind::Clr,
+                    };
+                    let value = 0x9248_3615u32.rotate_left((offset / 4) & 31);
+                    assert!(bus.route_write32(address, value), "{address:#010x}");
+                    old.write_reg(offset, value, kind, Tick(0));
+                    let actual = match index {
+                        0 => &mut bus.periph.pio0,
+                        1 => &mut bus.periph.pio1,
+                        _ => &mut bus.periph.pio2,
+                    };
+                    assert_eq!(state(actual), state(&old), "{address:#010x}");
+                }
+            }
+            // Sub-word CPU writes use a read-modify-write fallback on ordinary registers.
+            for alias in 0..4u32 {
+                let address = base + alias * 0x1000 + 0x038;
+                let offset = 0x038;
+                let kind = match alias {
+                    0 => WriteKind::Normal,
+                    1 => WriteKind::Xor,
+                    2 => WriteKind::Set,
+                    _ => WriteKind::Clr,
+                };
+                for lane in 0..4u32 {
+                    let current = old.read_reg_mut(offset);
+                    let mask = 0xffu32 << (lane * 8);
+                    let value = 0x5au8;
+                    let next = (current & !mask) | ((value as u32) << (lane * 8));
+                    bus.write8(&(), address + lane, value).unwrap();
+                    old.write_reg(offset, next, kind, Tick(0));
+                    let actual = match index {
+                        0 => &mut bus.periph.pio0,
+                        1 => &mut bus.periph.pio1,
+                        _ => &mut bus.periph.pio2,
+                    };
+                    assert_eq!(state(actual), state(&old), "byte {:#010x}", address + lane);
+                }
+                for lane in [0u32, 2] {
+                    let current = old.read_reg_mut(offset);
+                    let mask = 0xffffu32 << (lane * 8);
+                    let value = 0xa53cu16;
+                    let next = (current & !mask) | ((value as u32) << (lane * 8));
+                    bus.write16(&(), address + lane, value).unwrap();
+                    old.write_reg(offset, next, kind, Tick(0));
+                    let actual = match index {
+                        0 => &mut bus.periph.pio0,
+                        1 => &mut bus.periph.pio1,
+                        _ => &mut bus.periph.pio2,
+                    };
+                    assert_eq!(
+                        state(actual),
+                        state(&old),
+                        "halfword {:#010x}",
+                        address + lane
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn direct_pio_reads_match_legacy_decode_for_every_alias_offset() {
         let mut sys = Rp2350System::new();
         for pio in [

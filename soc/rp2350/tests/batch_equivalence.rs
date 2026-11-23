@@ -151,6 +151,21 @@ fn compare_every_tick_n(make: impl Fn() -> Rp2350System, ticks: u64) {
             format!("{:?}", reference.resolved_gpio_hi),
             format!("{:?}", candidate.resolved_gpio_hi)
         );
+        #[cfg(feature = "profile")]
+        {
+            assert_eq!(
+                reference.profile.bus_reads, candidate.profile.bus_reads,
+                "tick {tick}"
+            );
+            assert_eq!(
+                reference.profile.bus_writes, candidate.profile.bus_writes,
+                "tick {tick}"
+            );
+            assert_eq!(
+                reference.profile.gpio_resolves, candidate.profile.gpio_resolves,
+                "tick {tick}"
+            );
+        }
         for (left, right) in [
             (&reference.periph.pio0, &candidate.periph.pio0),
             (&reference.periph.pio1, &candidate.periph.pio1),
@@ -390,7 +405,9 @@ fn pio_local_accesses_and_barriers() {
         (&[0x6008, 0xE7FD], 0x5020_0010, false, true, false),
         (&[0x7008, 0xE7FD], 0x5020_0010, false, true, false),
         (&[0x8008, 0xE7FD], 0x5020_0010, false, true, false),
-        (&[0x6008, 0xE7FD], 0x5020_1010, false, true, false),
+        (&[0x6008, 0xE7FD], 0x5020_1010, false, true, false), // XOR alias TXF
+        (&[0x6008, 0xE7FD], 0x5020_2010, false, true, false), // SET alias TXF
+        (&[0x6008, 0xE7FD], 0x5020_3010, false, true, false), // CLR alias TXF
         (&[0x6808, 0xE7FD], 0x5020_0004, false, false, false),
         (&[0x6008, 0xE7FD], 0x5020_0010, false, false, false),
         (&[0x6808, 0xE7FD], 0x5020_0020, true, false, true),
@@ -406,9 +423,13 @@ fn pio_local_accesses_and_barriers() {
         let make = || pio_cpu_access(code, address, routed, enabled);
         compare_every_tick(make);
         let mut probe = make();
-        probe.run_until(Tick(180));
+        probe.run_until(Tick(500));
         if should_break {
-            assert!(probe.batch_exits() > 0, "{address:#x} must break");
+            assert!(
+                probe.batch_exits() > 20,
+                "{address:#x} must break: {}",
+                probe.batch_exits()
+            );
         } else {
             assert!(
                 probe.batch_exits() < 4,
@@ -417,6 +438,20 @@ fn pio_local_accesses_and_barriers() {
             );
         }
     }
+}
+
+#[test]
+fn pio_multistore_break_then_local_txf_still_exits_batch() {
+    let make = || {
+        // STMIA writes FLEVEL (a barrier) before the adjacent local TXF0.
+        let mut sys = pio_cpu_access(&[0xC105, 0x3908, 0xE7FC], 0x5020_000c, false, true);
+        cpu(&mut sys, 0).reg.r[2] = 0x37;
+        sys
+    };
+    compare_every_tick(make);
+    let mut probe = make();
+    probe.run_until(Tick(180));
+    assert!(probe.batch_exits() > 20, "first STMIA access must break");
 }
 
 #[test]

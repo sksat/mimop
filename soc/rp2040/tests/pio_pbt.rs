@@ -43,7 +43,7 @@ mod block_oracle {
         #[test]
         fn step_matches_generic(
             program in prop::collection::vec(word(), 32),
-            config in prop::collection::vec(any::<u8>(), 28),
+            config in prop::collection::vec(prop_oneof![3 => any::<u8>(), 1 => 28u8..32], 28),
             fifo_data in prop::collection::vec(any::<u32>(), 4),
             inputs in prop::collection::vec(any::<u32>(), 64),
         ) {
@@ -144,6 +144,7 @@ mod block_oracle {
             (0x80a0, SideSetConfig::none()),
             (0xe301, SideSetConfig::none()),
             (0xe201, SideSetConfig::none()),
+            (0xe007, SideSetConfig::none()),
             (
                 0xf001,
                 SideSetConfig {
@@ -164,11 +165,19 @@ mod block_oracle {
                 fast.instr_mem[0] = word;
                 fast.sm_config[i].wrap_top = 0;
                 fast.sm_config[i].side_set = side_set;
+                if word == 0xe007 {
+                    fast.sm_config[i].set_base = 30;
+                    fast.sm_config[i].set_count = 3;
+                }
                 fast.set_ctrl(1 << i, Tick(0));
                 let mut reference = PioBlock::new();
                 reference.instr_mem[0] = word;
                 reference.sm_config[i].wrap_top = 0;
                 reference.sm_config[i].side_set = side_set;
+                if word == 0xe007 {
+                    reference.sm_config[i].set_base = 30;
+                    reference.sm_config[i].set_count = 3;
+                }
                 reference.set_ctrl(1 << i, Tick(0));
                 for _ in 0..128 {
                     let due = fast.next_due().unwrap();

@@ -71,6 +71,10 @@ static TIMER_IRQ_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| firmware::build_asm(MANIFEST_DIR, "timer_irq"));
 static PIO_BLINK_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| firmware::build_c(MANIFEST_DIR, "pio_blink"));
+static PIO_WS2812_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| firmware::build_c(MANIFEST_DIR, "pio_ws2812"));
+static PIO_UART_TX_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| firmware::build_c(MANIFEST_DIR, "pio_uart_tx"));
 static DMA_MEMCPY_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| firmware::build_c(MANIFEST_DIR, "dma_memcpy"));
 static DUALCORE_IDLE_ELF: LazyLock<Option<Vec<u8>>> =
@@ -321,6 +325,35 @@ fn batch_gain_pio_blink() {
         gain >= min_gain,
         "PIO blink batch gain {gain:.2}x below {min_gain:.2}x"
     );
+}
+
+fn check_pio_firmware_gain(name: &str, elf: &LazyLock<Option<Vec<u8>>>) {
+    let _serial = serialize_perf_test();
+    let steps = 1_000_000;
+    let Some(per_tick) = measure_steps_per_sec_with(elf, steps, Drive::PerTick) else {
+        eprintln!("skipping {name}: arm-none-eabi toolchain not available");
+        return;
+    };
+    let batched = measure_steps_per_sec_with(elf, steps, Drive::RunUntil).unwrap();
+    let gain = batched / per_tick;
+    let min_gain = if cfg!(debug_assertions) { 1.5 } else { 2.0 };
+    eprintln!(
+        "  batch_gain_{name}: run_until {batched:.2e} / step_one {per_tick:.2e} = {gain:.2}x, threshold >= {min_gain:.2}x"
+    );
+    assert!(
+        gain >= min_gain,
+        "{name} batch gain {gain:.2}x below {min_gain:.2}x"
+    );
+}
+
+#[test]
+fn batch_gain_pio_ws2812() {
+    check_pio_firmware_gain("pio_ws2812", &PIO_WS2812_ELF);
+}
+
+#[test]
+fn batch_gain_pio_uart_tx() {
+    check_pio_firmware_gain("pio_uart_tx", &PIO_UART_TX_ELF);
 }
 
 /// Dual-core batch path: `run_until` on dualcore_idle (both cores on

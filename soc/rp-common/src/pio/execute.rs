@@ -1224,6 +1224,23 @@ mod tests {
     }
 
     #[test]
+    fn fifo_joined_flevel_reports_eight() {
+        let mut tx = PioFifo::new();
+        tx.set_join(true, false);
+        for i in 0..8 {
+            assert!(tx.tx_push(i));
+        }
+        assert_eq!(tx.level_bits(), 0x08);
+
+        let mut rx = PioFifo::new();
+        rx.set_join(false, true);
+        for i in 0..8 {
+            assert!(rx.rx_push(i));
+        }
+        assert_eq!(rx.level_bits(), 0x80);
+    }
+
+    #[test]
     fn fifo_cached_status_tracks_random_operations() {
         let mut fifo = PioFifo::new();
         let mut seed = 0x1234_5678u32;

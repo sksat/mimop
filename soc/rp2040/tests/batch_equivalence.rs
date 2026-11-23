@@ -1920,7 +1920,9 @@ fn pio_local_accesses_and_barriers() {
         (&[0x6008, 0xE7FD], 0x5020_0010, false, true, false),        // TXF
         (&[0x7008, 0xE7FD], 0x5020_0010, false, true, false),        // STRB TXF
         (&[0x8008, 0xE7FD], 0x5020_0010, false, true, false),        // STRH TXF
-        (&[0x6008, 0xE7FD], 0x5020_1010, false, true, false),        // SET alias TXF
+        (&[0x6008, 0xE7FD], 0x5020_1010, false, true, false),        // XOR alias TXF
+        (&[0x6008, 0xE7FD], 0x5020_2010, false, true, false),        // SET alias TXF
+        (&[0x6008, 0xE7FD], 0x5020_3010, false, true, false),        // CLR alias TXF
         (&[0x6808, 0xE7FD], 0x5020_0004, false, false, false),       // CPU-only FSTAT
         (&[0x6008, 0xE7FD], 0x5020_0010, false, false, false),       // CPU-only TXF
         (&[0x6808, 0xE7FD], 0x5020_0020, true, false, true),         // routed RXF
