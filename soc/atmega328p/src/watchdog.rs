@@ -126,6 +126,23 @@ impl Default for AvrWatchdog {
 }
 
 impl AvrWatchdog {
+    /// True when clocking cannot change this peripheral.
+    pub fn tick_idle(&self) -> bool {
+        self.wdce_remaining == 0 && (!self.is_armed() || self.countdown == 0)
+    }
+
+    /// Advance exactly `n` clocks, OR-ing completion events.
+    pub fn advance(&mut self, n: u64) -> bool {
+        if self.tick_idle() {
+            return false;
+        }
+        let mut event = false;
+        for _ in 0..n {
+            event |= self.tick();
+        }
+        event
+    }
+
     pub fn new() -> Self {
         Self {
             wdtcsr: 0,

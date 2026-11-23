@@ -88,18 +88,43 @@ impl Timer8 {
     /// Advance the timer by one system clock cycle.
     /// Returns true if the timer ticked (counter incremented).
     pub fn tick(&mut self) -> bool {
-        let cs = (self.tccrb & 0x07) as usize;
-        let divisor = self.prescaler_table[cs];
+        let divisor = self.prescaler_table[(self.tccrb & 0x07) as usize];
         if divisor == 0 {
-            return false; // timer stopped
+            return false;
         }
-
         self.prescaler_count += 1;
         if self.prescaler_count < divisor {
             return false;
         }
         self.prescaler_count = 0;
+        self.tick_edge()
+    }
 
+    /// Exact advance over system clock cycles, skipping prescaler-only cycles.
+    pub fn advance(&mut self, mut n: u64) -> bool {
+        let divisor = self.prescaler_table[(self.tccrb & 0x07) as usize];
+        if divisor == 0 {
+            return false;
+        }
+        let mut edge = false;
+        while n > 0 {
+            let to_edge = if self.prescaler_count >= divisor {
+                1
+            } else {
+                (divisor - self.prescaler_count) as u64
+            };
+            if n < to_edge {
+                self.prescaler_count += n as u32;
+                break;
+            }
+            n -= to_edge;
+            self.prescaler_count = 0;
+            edge |= self.tick_edge();
+        }
+        edge
+    }
+
+    fn tick_edge(&mut self) -> bool {
         let wgm = (self.tccra & 0x03) | ((self.tccrb >> 1) & 0x04);
 
         match wgm {
@@ -323,18 +348,43 @@ impl Timer16 {
 
     /// Advance by one system clock cycle.
     pub fn tick(&mut self) -> bool {
-        let cs = (self.tccrb & 0x07) as usize;
-        let divisor = PRESCALER_01[cs];
+        let divisor = PRESCALER_01[(self.tccrb & 0x07) as usize];
         if divisor == 0 {
             return false;
         }
-
         self.prescaler_count += 1;
         if self.prescaler_count < divisor {
             return false;
         }
         self.prescaler_count = 0;
+        self.tick_edge()
+    }
 
+    /// Exact advance over system clock cycles, skipping prescaler-only cycles.
+    pub fn advance(&mut self, mut n: u64) -> bool {
+        let divisor = PRESCALER_01[(self.tccrb & 0x07) as usize];
+        if divisor == 0 {
+            return false;
+        }
+        let mut edge = false;
+        while n > 0 {
+            let to_edge = if self.prescaler_count >= divisor {
+                1
+            } else {
+                (divisor - self.prescaler_count) as u64
+            };
+            if n < to_edge {
+                self.prescaler_count += n as u32;
+                break;
+            }
+            n -= to_edge;
+            self.prescaler_count = 0;
+            edge |= self.tick_edge();
+        }
+        edge
+    }
+
+    fn tick_edge(&mut self) -> bool {
         let wgm = (self.tccra & 0x03) | ((self.tccrb & 0x18) >> 1);
 
         match wgm {

@@ -188,22 +188,10 @@ impl Atmega328pSystem {
                 // is deferred until after `sync_bus_to_peripherals()` below — that
                 // way an OUT PORTx / DDRx in this same instruction is visible to
                 // the pin-change / external-interrupt sampler in the same step.
-                for _ in 0..step_cycles {
-                    self.timer0.tick();
-                    self.timer1.tick();
-                    self.timer2.tick();
-                    self.adc.tick();
-                    let adc_mv = self.adc.selected_channel_mv();
-                    self.ac.tick(self.adc.acme(), self.adc.aden(), adc_mv);
-                    self.spi.tick();
-                    self.twi.tick(self.twi_bus.as_mut());
-                    self.eeprom.tick();
-                    self.usart0.tick();
-                    self.wdt.tick();
-                }
+                self.advance_peripherals(step_cycles);
 
                 // Now sync peripheral registers (including Timer0)
-                self.sync_bus_to_peripherals();
+                self.sync_bus_to_peripherals(true);
 
                 // Sample GPIO pins AFTER bus → GPIO sync so a same-instruction
                 // write to PORTx / DDRx that drives a PCINT- or INT-enabled pin
@@ -240,19 +228,7 @@ impl Atmega328pSystem {
 
                     // Tick timers during interrupt entry latency (if IRQ was taken)
                     irq_cycles = (self.current_tick.0 - tick_before_irq) as u32;
-                    for _ in 0..irq_cycles {
-                        self.timer0.tick();
-                        self.timer1.tick();
-                        self.timer2.tick();
-                        self.adc.tick();
-                        let adc_mv = self.adc.selected_channel_mv();
-                        self.ac.tick(self.adc.acme(), self.adc.aden(), adc_mv);
-                        self.spi.tick();
-                        self.twi.tick(self.twi_bus.as_mut());
-                        self.eeprom.tick();
-                        self.usart0.tick();
-                        self.wdt.tick();
-                    }
+                    self.advance_peripherals(irq_cycles as u64);
 
                     // The IRQ-entry ticks above can themselves latch a fresh
                     // watchdog reset (e.g. WDT timed out during the 4-cycle
@@ -278,6 +254,211 @@ impl Atmega328pSystem {
                 None
             }
         }
+    }
+
+    /// The unoptimised per-step reference used by differential tests; observably identical to step_one.
+    pub fn step_one_reference(&mut self) -> Option<Tick> {
+        if self.halted {
+            return None;
+        }
+
+        let pc = self.cpu.pc as usize;
+        let byte_addr = pc * 2; // PC is word-addressed, flash is byte-addressed
+
+        // Fetch instruction word(s) from flash
+        let word1 = if byte_addr + 1 < self.flash.len() {
+            u16::from_le_bytes([self.flash[byte_addr], self.flash[byte_addr + 1]])
+        } else {
+            self.halted = true;
+            self.halt_reason = Some(format!("PC 0x{:04X} out of flash range", pc));
+            return None;
+        };
+
+        let word2 = if byte_addr + 3 < self.flash.len() {
+            u16::from_le_bytes([self.flash[byte_addr + 2], self.flash[byte_addr + 3]])
+        } else {
+            0
+        };
+
+        // Decode
+        let Decoded { insn, words } = decode::decode(word1, word2);
+
+        // Advance PC by instruction size BEFORE execute (contract: execute sees next-PC)
+        self.cpu.pc += words as u32;
+
+        // Track SREG.I state before execute for IRQ inhibit detection
+        let i_flag_before = self.cpu.flag(crate::cpu::state::SREG_I);
+
+        // Sync CPU registers → bus register shadow, and peripheral state → I/O regs
+        self.bus.reg_shadow = self.cpu.r;
+        self.sync_io_to_bus();
+        self.bus.clear_dirty(); // After sync so pre_snapshot reflects current state
+
+        let result = execute::execute(&mut self.cpu, &mut self.bus, &AvrBusCtx, &self.flash, insn);
+
+        match result {
+            Ok(ExecResult { cycles, skip_next }) => {
+                // Merge: apply only bus-written registers back to cpu.r
+                for i in 0..32 {
+                    if self.bus.reg_dirty[i] {
+                        self.cpu.r[i] = self.bus.reg_shadow[i];
+                    }
+                }
+                // Advance tick BEFORE syncing timer registers, so writes from
+                // this instruction don't retroactively affect elapsed cycles.
+                let mut step_cycles = cycles as u64;
+
+                // Handle skip
+                if skip_next {
+                    let skip_pc = self.cpu.pc as usize;
+                    let skip_byte = skip_pc * 2;
+                    if skip_byte + 1 < self.flash.len() {
+                        let skip_word =
+                            u16::from_le_bytes([self.flash[skip_byte], self.flash[skip_byte + 1]]);
+                        let skip_decoded = decode::decode(skip_word, 0);
+                        self.cpu.pc += skip_decoded.words as u32;
+                        // Add extra cycles: +1 for 1-word, +2 for 2-word
+                        let extra = skip_decoded.words;
+                        step_cycles += extra as u64;
+                        self.current_tick = Tick(self.current_tick.0 + step_cycles);
+                    } else {
+                        self.current_tick = Tick(self.current_tick.0 + step_cycles);
+                    }
+                } else {
+                    self.current_tick = Tick(self.current_tick.0 + step_cycles);
+                }
+
+                // Tick timers BEFORE syncing register writes, so that writes from
+                // this instruction (e.g. OUT TCCR0B) don't affect elapsed cycles.
+                // Peripheral ticks don't touch GPIO pins, so pin-change observation
+                // is deferred until after `sync_bus_to_peripherals()` below — that
+                // way an OUT PORTx / DDRx in this same instruction is visible to
+                // the pin-change / external-interrupt sampler in the same step.
+                self.tick_peripherals_per_cycle(step_cycles);
+
+                // Now sync peripheral registers (including Timer0)
+                self.sync_bus_to_peripherals(false);
+
+                // Sample GPIO pins AFTER bus → GPIO sync so a same-instruction
+                // write to PORTx / DDRx that drives a PCINT- or INT-enabled pin
+                // is detected by `check_interrupts()` below, instead of being
+                // delayed by one instruction.
+                self.observe_extint_pins();
+
+                // AVR spec: if I flag was just set (SEI/RETI/OUT SREG),
+                // interrupts are inhibited for one more instruction.
+                let i_flag_after = self.cpu.flag(crate::cpu::state::SREG_I);
+                if !i_flag_before && i_flag_after {
+                    self.irq_inhibit = true;
+                }
+
+                // A pending watchdog system reset preempts any other IRQ that
+                // might also be pending this step. Real hardware drops the
+                // CPU into the reset vector immediately; firmware never sees
+                // an ISR entry on a cycle where the WDT also fires reset, so
+                // we must NOT push a return PC onto the stack nor clear any
+                // peripheral's interrupt flag in this step.
+                let irq_cycles: u32;
+                if self.wdt.reset_pending() {
+                    self.wdt.take_pending_reset();
+                    self.wdt_system_reset();
+                    irq_cycles = 0;
+                } else {
+                    // Check for pending interrupts (timer → CPU)
+                    let tick_before_irq = self.current_tick.0;
+                    if self.irq_inhibit {
+                        self.irq_inhibit = false;
+                    } else {
+                        self.check_interrupts();
+                    }
+
+                    // Tick timers during interrupt entry latency (if IRQ was taken)
+                    irq_cycles = (self.current_tick.0 - tick_before_irq) as u32;
+                    self.tick_peripherals_per_cycle(irq_cycles as u64);
+
+                    // The IRQ-entry ticks above can themselves latch a fresh
+                    // watchdog reset (e.g. WDT timed out during the 4-cycle
+                    // entry latency). Honor it now so we still reach the
+                    // reset vector this step.
+                    if self.wdt.take_pending_reset() {
+                        self.wdt_system_reset();
+                    }
+                }
+                if irq_cycles > 0 {
+                    self.observe_extint_pins();
+                }
+
+                if self.halted {
+                    None
+                } else {
+                    Some(self.current_tick)
+                }
+            }
+            Err(e) => {
+                self.halted = true;
+                self.halt_reason = Some(format!("Bus error: {:?}", e));
+                None
+            }
+        }
+    }
+
+    fn tick_peripherals_per_cycle(&mut self, n: u64) {
+        for _ in 0..n {
+            self.timer0.tick();
+            self.timer1.tick();
+            self.timer2.tick();
+            self.adc.tick();
+            let adc_mv = self.adc.selected_channel_mv();
+            self.ac.tick(self.adc.acme(), self.adc.aden(), adc_mv);
+            self.spi.tick();
+            self.twi.tick(self.twi_bus.as_mut());
+            self.eeprom.tick();
+            self.usart0.tick();
+            self.wdt.tick();
+        }
+    }
+
+    fn advance_peripherals(&mut self, n: u64) {
+        if !self.adc.tick_idle() {
+            self.tick_peripherals_per_cycle(n);
+            return;
+        }
+        self.timer0.advance(n);
+        self.timer1.advance(n);
+        self.timer2.advance(n);
+        self.adc.advance(n);
+        let adc_mv = self.adc.selected_channel_mv();
+        self.ac.advance(n, self.adc.acme(), self.adc.aden(), adc_mv);
+        self.spi.advance(n);
+        self.twi.advance(n, self.twi_bus.as_mut());
+        self.eeprom.advance(n);
+        self.usart0.advance(n);
+        self.wdt.advance(n);
+    }
+
+    /// Full state for differential tests, excluding bus I/O scratch and TWI bus model.
+    #[doc(hidden)]
+    pub fn debug_state_fingerprint(&self) -> String {
+        format!(
+            "{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}",
+            self.cpu,
+            self.bus.debug_sram(),
+            self.gpio,
+            self.usart0,
+            self.timer0,
+            self.timer1,
+            self.timer2,
+            self.adc,
+            self.ac,
+            self.spi,
+            self.twi,
+            self.eeprom,
+            self.extint,
+            self.wdt,
+            self.current_tick,
+            self.halted,
+            (&self.halt_reason, self.irq_inhibit)
+        )
     }
 
     /// Check for pending interrupts and enter the handler if SREG.I is set.
@@ -603,7 +784,7 @@ impl Atmega328pSystem {
     }
 
     /// Sync bus I/O register writes back to GPIO/USART after execution.
-    fn sync_bus_to_peripherals(&mut self) {
+    fn sync_bus_to_peripherals(&mut self, bulk: bool) {
         // Copy I/O register snapshot to avoid borrow conflicts
         let io = *self.bus.io_regs();
 
@@ -775,18 +956,10 @@ impl Atmega328pSystem {
         let ee_stall = self.eeprom.take_pending_cpu_stall_cycles() as u64;
         if ee_stall > 0 {
             self.current_tick = Tick(self.current_tick.0 + ee_stall);
-            for _ in 0..ee_stall {
-                self.timer0.tick();
-                self.timer1.tick();
-                self.timer2.tick();
-                self.adc.tick();
-                let adc_mv = self.adc.selected_channel_mv();
-                self.ac.tick(self.adc.acme(), self.adc.aden(), adc_mv);
-                self.spi.tick();
-                self.twi.tick(self.twi_bus.as_mut());
-                self.eeprom.tick();
-                self.usart0.tick();
-                self.wdt.tick();
+            if bulk {
+                self.advance_peripherals(ee_stall);
+            } else {
+                self.tick_peripherals_per_cycle(ee_stall);
             }
             // Pins don't change during EEPROM stall (no peripheral drives GPIO);
             // a single observation at the end keeps the snapshot in sync.

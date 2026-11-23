@@ -183,6 +183,23 @@ impl Default for AvrUsart {
 }
 
 impl AvrUsart {
+    /// True when clocking cannot change this peripheral.
+    pub fn tick_idle(&self) -> bool {
+        self.rx_pending.is_empty()
+    }
+
+    /// Advance exactly `n` clocks, OR-ing completion events.
+    pub fn advance(&mut self, n: u64) -> bool {
+        if self.tick_idle() {
+            return false;
+        }
+        let mut event = false;
+        for _ in 0..n {
+            event |= self.tick();
+        }
+        event
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

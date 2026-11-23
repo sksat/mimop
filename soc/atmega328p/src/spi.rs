@@ -99,6 +99,23 @@ impl Default for AvrSpi {
 }
 
 impl AvrSpi {
+    /// True when clocking cannot change this peripheral.
+    pub fn tick_idle(&self) -> bool {
+        self.transfer_countdown == 0
+    }
+
+    /// Advance exactly `n` clocks, OR-ing completion events.
+    pub fn advance(&mut self, n: u64) -> bool {
+        if self.tick_idle() {
+            return false;
+        }
+        let mut event = false;
+        for _ in 0..n {
+            event |= self.tick();
+        }
+        event
+    }
+
     pub fn new() -> Self {
         Self {
             spcr: 0,

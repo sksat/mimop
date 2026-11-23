@@ -87,6 +87,11 @@ impl Default for AvrAnalogComparator {
 }
 
 impl AvrAnalogComparator {
+    /// Advance with fixed ADC mux inputs. Subsequent ticks are idempotent.
+    pub fn advance(&mut self, n: u64, acme: bool, aden: bool, adc_mv: Option<u32>) -> bool {
+        n > 0 && self.tick(acme, aden, adc_mv)
+    }
+
     pub fn new() -> Self {
         Self {
             acsr: 0,

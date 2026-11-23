@@ -60,6 +60,10 @@ pub struct Atmega328pBus {
 }
 
 impl Atmega328pBus {
+    /// Architectural SRAM, excluding the per-instruction I/O mirror.
+    pub(crate) fn debug_sram(&self) -> &[u8; SRAM_SIZE] {
+        &self.sram
+    }
     pub fn new() -> Self {
         Self {
             reg_shadow: [0; 32],

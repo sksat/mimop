@@ -90,6 +90,72 @@ static EEPROM_INT_HEX: LazyLock<Option<Vec<u8>>> =
 static WDT_SAFETY_HEX: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR, "wdt_safety"));
 
+static COMPUTE_BENCH_HEX: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR, "compute_bench"));
+
+fn compute_bench_checksum(seed: u16) -> u16 {
+    let mut values = [0u16; 64];
+    let mut x = seed;
+    for value in &mut values {
+        x = x.wrapping_mul(25173).wrapping_add(13849);
+        *value = x;
+    }
+    for i in 1..values.len() {
+        let value = values[i];
+        let mut j = i;
+        while j > 0 && values[j - 1] > value {
+            values[j] = values[j - 1];
+            j -= 1;
+        }
+        values[j] = value;
+    }
+    let mut crc = 0xffffu16;
+    for byte in values.iter().flat_map(|value| value.to_le_bytes()) {
+        crc ^= u16::from(byte) << 8;
+        for _ in 0..8 {
+            crc = if crc & 0x8000 != 0 {
+                crc.wrapping_shl(1) ^ 0x1021
+            } else {
+                crc.wrapping_shl(1)
+            };
+        }
+    }
+    crc ^ 610 // fib(15)
+}
+
+#[test]
+fn arduino_compute_bench_checksums() {
+    let Some(hex) = COMPUTE_BENCH_HEX.as_ref() else {
+        eprintln!("skipping: PlatformIO not available");
+        return;
+    };
+    let mut sys = Atmega328pSystem::new();
+    load_hex(&mut sys, hex);
+    let mut output = Vec::new();
+    for step in 0..3_000_000 {
+        if sys.step_one().is_none() {
+            break;
+        }
+        if step % 1000 == 0 {
+            output.extend(sys.usart0.drain_tx());
+            if output.iter().filter(|&&byte| byte == b'\n').count() >= 3 {
+                break;
+            }
+        }
+    }
+    output.extend(sys.usart0.drain_tx());
+    let text = String::from_utf8(output).unwrap();
+    let lines: Vec<_> = text.split("\r\n").collect();
+    assert!(
+        lines.len() >= 4,
+        "expected three checksum lines, got {text:?} at tick {}",
+        sys.current_tick.0
+    );
+    for (line, seed) in lines.iter().zip(1..=3u16) {
+        assert_eq!(*line, format!("{:X}", compute_bench_checksum(seed)));
+    }
+}
+
 macro_rules! require_hex {
     ($hex:expr) => {
         match $hex.as_ref() {

@@ -278,6 +278,23 @@ impl Default for AvrTwi {
 }
 
 impl AvrTwi {
+    /// True when clocking cannot change this peripheral.
+    pub fn tick_idle(&self) -> bool {
+        self.action == PendingAction::None
+    }
+
+    /// Advance exactly `n` clocks, OR-ing completion events.
+    pub fn advance(&mut self, n: u64, model: &mut dyn TwiBusModel) -> bool {
+        if self.tick_idle() {
+            return false;
+        }
+        let mut event = false;
+        for _ in 0..n {
+            event |= self.tick(model);
+        }
+        event
+    }
+
     pub fn new() -> Self {
         Self {
             twbr: 0,
