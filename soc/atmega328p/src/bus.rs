@@ -23,7 +23,7 @@ const SRAM_END: u32 = SRAM_BASE + SRAM_SIZE as u32; // 0x0900
 /// on read and silently ignore writes.
 pub struct Atmega328pBus {
     /// Register file shadow (0x00-0x1F).
-    /// Synced from/to AvrCpuState::r before/after each instruction execution.
+    /// Refreshed around slow instructions; fast instructions leave it stale.
     pub reg_shadow: [u8; 32],
     /// SRAM (2KB).
     sram: [u8; SRAM_SIZE],
@@ -170,7 +170,8 @@ impl Atmega328pBus {
         &self.io_regs
     }
 
-    /// Side-effect-free byte read for the assertion DSL.
+    /// Side-effect-free byte read of the raw per-instruction bus mirror.
+    /// Use `Atmega328pSystem::read_memory_u64` for a live architectural view.
     ///
     /// Unlike [`BusAccessor::read8`], this does not update read-sensitive
     /// flags (`timer1_low_read`, `udr0_was_read`). Returns `None` for

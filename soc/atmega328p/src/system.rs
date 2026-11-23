@@ -8,7 +8,8 @@ use essiun_core::time::Tick;
 use crate::adc::AvrAdc;
 use crate::analog_comparator::AvrAnalogComparator;
 use crate::bus::{Atmega328pBus, AvrBusCtx};
-use crate::cpu::decode::{self, Decoded};
+use crate::cpu::decode::{self, Decoded, DecodedInsn};
+use crate::cpu::decode_cache::{self, DecodeCache};
 use crate::cpu::execute::{self, ExecResult};
 use crate::cpu::state::AvrCpuState;
 use crate::eeprom::AvrEeprom;
@@ -29,6 +30,7 @@ pub struct Atmega328pSystem {
     pub cpu: AvrCpuState,
     pub flash: Vec<u8>,
     pub bus: Atmega328pBus,
+    decode_cache: DecodeCache,
     pub gpio: AvrGpio,
     pub usart0: AvrUsart,
     pub timer0: Timer8,
@@ -70,6 +72,7 @@ impl Atmega328pSystem {
             cpu: AvrCpuState::new(),
             flash: vec![0; FLASH_SIZE],
             bus: Atmega328pBus::new(),
+            decode_cache: DecodeCache::new(),
             gpio: AvrGpio::default(),
             usart0: AvrUsart::new(),
             timer0: Timer8::new(),
@@ -135,7 +138,9 @@ impl Atmega328pSystem {
         };
 
         // Decode
-        let Decoded { insn, words } = decode::decode(word1, word2);
+        let entry = self.decode_cache.get(pc, word1, word2);
+        let Decoded { insn, words } = entry.decoded;
+        let fast = decode_cache::eligible(entry.class, insn, &self.cpu);
 
         // Advance PC by instruction size BEFORE execute (contract: execute sees next-PC)
         self.cpu.pc += words as u32;
@@ -144,18 +149,57 @@ impl Atmega328pSystem {
         let i_flag_before = self.cpu.flag(crate::cpu::state::SREG_I);
 
         // Sync CPU registers → bus register shadow, and peripheral state → I/O regs
-        self.bus.reg_shadow = self.cpu.r;
-        self.sync_io_to_bus();
-        self.bus.clear_dirty(); // After sync so pre_snapshot reflects current state
+        if !fast {
+            self.bus.reg_shadow = self.cpu.r;
+            self.sync_io_to_bus();
+            self.bus.clear_dirty(); // After sync so pre_snapshot reflects current state
+        }
 
-        let result = execute::execute(&mut self.cpu, &mut self.bus, &AvrBusCtx, &self.flash, insn);
+        let result = if fast {
+            match insn {
+                DecodedInsn::In {
+                    d,
+                    a: a @ 0x3d..=0x3f,
+                } => {
+                    self.cpu.r[d as usize] = match a {
+                        0x3d => self.cpu.sp as u8,
+                        0x3e => (self.cpu.sp >> 8) as u8,
+                        _ => self.cpu.sreg,
+                    };
+                    Ok(ExecResult {
+                        cycles: 1,
+                        skip_next: false,
+                    })
+                }
+                DecodedInsn::Out {
+                    a: a @ 0x3d..=0x3f,
+                    r,
+                } => {
+                    let value = self.cpu.r[r as usize];
+                    match a {
+                        0x3d => self.cpu.sp = (self.cpu.sp & 0xff00) | u16::from(value),
+                        0x3e => self.cpu.sp = (self.cpu.sp & 0x00ff) | (u16::from(value) << 8),
+                        _ => self.cpu.sreg = value,
+                    }
+                    Ok(ExecResult {
+                        cycles: 1,
+                        skip_next: false,
+                    })
+                }
+                _ => execute::execute(&mut self.cpu, &mut self.bus, &AvrBusCtx, &self.flash, insn),
+            }
+        } else {
+            execute::execute(&mut self.cpu, &mut self.bus, &AvrBusCtx, &self.flash, insn)
+        };
 
         match result {
             Ok(ExecResult { cycles, skip_next }) => {
                 // Merge: apply only bus-written registers back to cpu.r
-                for i in 0..32 {
-                    if self.bus.reg_dirty[i] {
-                        self.cpu.r[i] = self.bus.reg_shadow[i];
+                if !fast {
+                    for i in 0..32 {
+                        if self.bus.reg_dirty[i] {
+                            self.cpu.r[i] = self.bus.reg_shadow[i];
+                        }
                     }
                 }
                 // Advance tick BEFORE syncing timer registers, so writes from
@@ -169,10 +213,9 @@ impl Atmega328pSystem {
                     if skip_byte + 1 < self.flash.len() {
                         let skip_word =
                             u16::from_le_bytes([self.flash[skip_byte], self.flash[skip_byte + 1]]);
-                        let skip_decoded = decode::decode(skip_word, 0);
-                        self.cpu.pc += skip_decoded.words as u32;
+                        let extra = decode_cache::skip_words(skip_word);
+                        self.cpu.pc += extra as u32;
                         // Add extra cycles: +1 for 1-word, +2 for 2-word
-                        let extra = skip_decoded.words;
                         step_cycles += extra as u64;
                         self.current_tick = Tick(self.current_tick.0 + step_cycles);
                     } else {
@@ -191,7 +234,9 @@ impl Atmega328pSystem {
                 self.advance_peripherals(step_cycles);
 
                 // Now sync peripheral registers (including Timer0)
-                self.sync_bus_to_peripherals(true);
+                if !fast {
+                    self.sync_bus_to_peripherals(true);
+                }
 
                 // Sample GPIO pins AFTER bus → GPIO sync so a same-instruction
                 // write to PORTx / DDRx that drives a PCINT- or INT-enabled pin
@@ -654,133 +699,59 @@ impl Atmega328pSystem {
         self.usart0.set_rx_baud_override(baud);
     }
 
-    /// Sync GPIO/USART state into the bus I/O register space before execution.
-    fn sync_io_to_bus(&mut self) {
-        // GPIO registers: written by firmware, we need to make sure gpio state
-        // is reflected in bus for reads. We sync bus → gpio after writes.
-        // For reads, we set bus I/O regs from gpio state.
-        let io = self.bus.io_regs_mut();
-        let gpio = &self.gpio;
-        // PINB/DDRB/PORTB (offsets from 0x20: 0x03-0x0B)
-        io[0x03] = gpio.portb.read_pin();
-        io[0x04] = gpio.portb.ddr;
-        io[0x05] = gpio.portb.port;
-        io[0x06] = gpio.portc.read_pin();
-        io[0x07] = gpio.portc.ddr;
-        io[0x08] = gpio.portc.port;
-        io[0x09] = gpio.portd.read_pin();
-        io[0x0A] = gpio.portd.ddr;
-        io[0x0B] = gpio.portd.port;
-
-        // CPU core I/O registers: SPL(0x5D), SPH(0x5E), SREG(0x5F)
-        io[0x3D] = self.cpu.sp as u8; // SPL
-        io[0x3E] = (self.cpu.sp >> 8) as u8; // SPH
-        io[0x3F] = self.cpu.sreg; // SREG
-
-        // Timer0 registers
-        for addr in [0x44u32, 0x45, 0x46, 0x47, 0x48, 0x35, 0x6E] {
-            if let Some(v) = self.timer0.io_read(TimerBase::Timer0, addr) {
-                io[(addr - 0x20) as usize] = v;
-            }
+    /// Peripheral-owned I/O as it would appear in a fresh bus mirror.
+    /// Unowned registers remain in the bus backing store.
+    fn peripheral_io_view(&self, addr: u32) -> Option<u8> {
+        match addr {
+            0x23 => Some(self.gpio.portb.read_pin()),
+            0x24 => Some(self.gpio.portb.ddr),
+            0x25 => Some(self.gpio.portb.port),
+            0x26 => Some(self.gpio.portc.read_pin()),
+            0x27 => Some(self.gpio.portc.ddr),
+            0x28 => Some(self.gpio.portc.port),
+            0x29 => Some(self.gpio.portd.read_pin()),
+            0x2a => Some(self.gpio.portd.ddr),
+            0x2b => Some(self.gpio.portd.port),
+            0x5d => Some(self.cpu.sp as u8),
+            0x5e => Some((self.cpu.sp >> 8) as u8),
+            0x5f => Some(self.cpu.sreg),
+            0x44..=0x48 | 0x35 | 0x6e => self.timer0.io_read(TimerBase::Timer0, addr),
+            0x80..=0x82 | 0x84..=0x8b | 0x36 | 0x6f => self.timer1.io_read_raw(addr),
+            0xb0..=0xb4 | 0x37 | 0x70 => self.timer2.io_read(TimerBase::Timer2, addr),
+            0xc0..=0xc2 | 0xc4..=0xc6 => self.usart0.io_read(addr),
+            0xb8..=0xbd => self.twi.io_read_raw(addr),
+            0x78..=0x7c | 0x7e => self.adc.io_read_raw(addr),
+            0x50 | 0x7f => self.ac.io_read_raw(
+                addr,
+                self.adc.acme(),
+                self.adc.aden(),
+                self.adc.selected_channel_mv(),
+            ),
+            0x3f..=0x42 => self.eeprom.io_read_raw(addr),
+            0x3b..=0x3d | 0x68..=0x69 | 0x6b..=0x6d => self.extint.io_read_raw(addr),
+            0x54 | 0x60 => self.wdt.io_read_raw(addr),
+            0x4c..=0x4e => self.spi.io_read_raw(addr),
+            _ => None,
         }
+    }
 
-        // Timer1 registers: use io_read_raw() which returns TEMP for TCNT1H/ICR1H
-        // without triggering a latch. TEMP is updated by read tracking in
-        // sync_bus_to_peripherals() when firmware reads a low byte (TCNT1L/ICR1L).
+    /// Snapshot live peripheral I/O before a slow instruction.
+    fn sync_io_to_bus(&mut self) {
         self.timer1_tcnt_h_snap = (self.timer1.tcnt >> 8) as u8;
         self.timer1_icr_h_snap = (self.timer1.icr >> 8) as u8;
-        for addr in [
-            0x80u32, 0x81, 0x82, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8A, 0x8B, 0x36, 0x6F,
-        ] {
-            if let Some(v) = self.timer1.io_read_raw(addr) {
-                io[(addr - 0x20) as usize] = v;
-            }
-        }
-
-        // Timer2 registers
-        for addr in [0xB0u32, 0xB1, 0xB2, 0xB3, 0xB4, 0x37, 0x70] {
-            if let Some(v) = self.timer2.io_read(TimerBase::Timer2, addr) {
-                io[(addr - 0x20) as usize] = v;
-            }
-        }
-
-        // USART0 registers (offsets from 0x20: 0xA0-0xA6)
-        for addr in [0xC0, 0xC1, 0xC2, 0xC4, 0xC5, 0xC6] {
-            if let Some(v) = self.usart0.io_read(addr) {
-                io[(addr - 0x20) as usize] = v;
-            }
-        }
-
-        // TWI registers (0xB8-0xBD).
-        for addr in [0xB8u32, 0xB9, 0xBA, 0xBB, 0xBC, 0xBD] {
-            if let Some(v) = self.twi.io_read_raw(addr) {
-                io[(addr - 0x20) as usize] = v;
-            }
-        }
-
-        // ADC registers: use io_read_raw() which honors the atomic-read latch
-        // without arming it. The latch is driven by ADCL/ADCH read tracking in
-        // sync_bus_to_peripherals().
-        for addr in [0x78u32, 0x79, 0x7A, 0x7B, 0x7C, 0x7E] {
-            if let Some(v) = self.adc.io_read_raw(addr) {
-                io[(addr - 0x20) as usize] = v;
-            }
-        }
-
-        // Analog Comparator registers: ACSR(0x50) reflects the live ACO bit
-        // computed from current AIN0/AIN1 (or bandgap) vs the negative input
-        // (AIN1 / ADC mux when ACME=1 && ADEN=0). DIDR1(0x7F) is the plain
-        // digital-input-disable register.
-        let acme = self.adc.acme();
-        let aden = self.adc.aden();
-        let adc_mv = self.adc.selected_channel_mv();
-        for addr in [0x50u32, 0x7F] {
-            if let Some(v) = self.ac.io_read_raw(addr, acme, aden, adc_mv) {
-                io[(addr - 0x20) as usize] = v;
-            }
-        }
-
-        // EEPROM registers: EECR(0x3F), EEDR(0x40), EEARL(0x41), EEARH(0x42).
-        for addr in [0x3Fu32, 0x40, 0x41, 0x42] {
-            if let Some(v) = self.eeprom.io_read_raw(addr) {
-                io[(addr - 0x20) as usize] = v;
-            }
-        }
-
-        // External / pin-change interrupt registers:
-        //   PCIFR(0x3B), EIFR(0x3C), EIMSK(0x3D),
-        //   PCICR(0x68), EICRA(0x69), PCMSK0/1/2(0x6B/0x6C/0x6D).
-        for addr in [0x3Bu32, 0x3C, 0x3D, 0x68, 0x69, 0x6B, 0x6C, 0x6D] {
-            if let Some(v) = self.extint.io_read_raw(addr) {
-                io[(addr - 0x20) as usize] = v;
-            }
-        }
-
-        // Watchdog registers: MCUSR(0x54), WDTCSR(0x60).
-        for addr in [0x54u32, 0x60] {
-            if let Some(v) = self.wdt.io_read_raw(addr) {
-                io[(addr - 0x20) as usize] = v;
-            }
-        }
-
-        // SPI registers: SPCR(0x4C), SPSR(0x4D), SPDR(0x4E). Use io_read_raw()
-        // so the SPIF/WCOL clear sequence is driven by read tracking in
-        // sync_bus_to_peripherals(), not by this snapshot read.
-        for addr in [0x4Cu32, 0x4D, 0x4E] {
-            if let Some(v) = self.spi.io_read_raw(addr) {
-                io[(addr - 0x20) as usize] = v;
-            }
-        }
-        // Snapshot SPSR observed *now* (pre-execution). If this instruction reads
-        // SPSR, the SPIF/WCOL clear latch is armed in sync_bus_to_peripherals()
-        // from this snapshot, so a transfer completing during the post-execute
-        // ticks cannot make a following SPDR access clear a freshly-set SPIF.
         self.spi_spsr_snap = self.spi.observable_status();
-        // Snapshot the result observed *now* (pre-execution). If this instruction
-        // reads ADCL, the latch is armed in sync_bus_to_peripherals() from this
-        // snapshot, so a conversion completing during the post-execute ticks does
-        // not mix bytes across two different conversions.
         self.adc_result_snap = self.adc.observable_result();
+        for addr in 0x20..=0xff {
+            if let Some(value) = self.peripheral_io_view(addr) {
+                self.bus.io_write(addr, value);
+            }
+        }
+    }
+
+    /// Side-effect-free live I/O byte, including bus-backed unowned registers.
+    fn io_view(&self, addr: u32) -> u8 {
+        self.peripheral_io_view(addr)
+            .unwrap_or_else(|| self.bus.io_read(addr))
     }
 
     /// Sync bus I/O register writes back to GPIO/USART after execution.
@@ -1105,9 +1076,11 @@ impl Atmega328pSystem {
         )
     }
 
-    /// Read `width` bytes from the ATmega328P data bus (little-endian)
-    /// for the Phase S-3 assertion DSL. Covers register file, I/O, and
-    /// SRAM. Program flash is not accessible via this API (Harvard
+    /// Read `width` bytes from the live ATmega328P data-memory view
+    /// (little-endian) for assertions. Register-file and CPU I/O values come
+    /// from the CPU; peripheral I/O comes from a side-effect-free view;
+    /// unowned I/O and SRAM come from the bus. Program flash is not
+    /// accessible via this API (Harvard
     /// architecture — the flash lives in a separate address space).
     /// Returns `None` if any byte is unmapped, if `addr` exceeds the
     /// 32-bit address space, or if `addr + width` wraps around it.
@@ -1130,7 +1103,11 @@ impl Atmega328pSystem {
         let mut buf = [0u8; 8];
         for i in 0..n {
             let byte_addr = start.checked_add(i)?;
-            buf[i as usize] = self.bus.peek_u8(byte_addr)?;
+            buf[i as usize] = match byte_addr {
+                0x00..=0x1f => self.cpu.r[byte_addr as usize],
+                0x20..=0xff => self.io_view(byte_addr),
+                _ => self.bus.peek_u8(byte_addr)?,
+            };
         }
         Some(u64::from_le_bytes(buf))
     }
@@ -1957,7 +1934,9 @@ mod tests {
         assert_eq!(sys.eeprom.cell(0x005), 0xC3, "cell programmed via firmware");
         assert!(!sys.eeprom.is_busy(), "EEPE cleared after completion");
         assert_eq!(
-            sys.bus.peek_u8(0x3F).unwrap() & (1 << 1),
+            sys.read_memory_u64(0x3F, essiun_core::assert_dsl::MemWidth::U8)
+                .unwrap()
+                & (1 << 1),
             0,
             "EECR.EEPE reads back as 0 once write completes"
         );

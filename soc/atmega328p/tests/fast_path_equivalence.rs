@@ -9,9 +9,129 @@ use essiun_atmega328p::{
     usart::AvrUsart,
     watchdog::AvrWatchdog,
 };
+use essiun_core::assert_dsl::MemWidth;
 use proptest::prelude::*;
 
 const DIR: &str = env!("CARGO_MANIFEST_DIR");
+
+fn word(sys: &mut Atmega328pSystem, pc: usize, opcode: u16) {
+    sys.flash[pc * 2..pc * 2 + 2].copy_from_slice(&opcode.to_le_bytes());
+}
+
+fn live_byte(sys: &Atmega328pSystem, addr: u64) -> u8 {
+    sys.read_memory_u64(addr, MemWidth::U8).unwrap() as u8
+}
+
+#[test]
+fn live_memory_reflects_cpu_timer_unowned_io_and_sram() {
+    let mut sys = Atmega328pSystem::new();
+    // LDI r16,0x87; OUT SREG,r16; OUT SPL,r16; OUT GPIOR0,r16.
+    for (pc, opcode) in [0xe807, 0xbf0f, 0xbf0d, 0xbb0e, 0x0000]
+        .into_iter()
+        .enumerate()
+    {
+        word(&mut sys, pc, opcode);
+    }
+    sys.timer0.io_write(TimerBase::Timer0, 0x45, 1);
+    sys.step_one();
+    assert_eq!(live_byte(&sys, 16), 0x87);
+    sys.step_one();
+    assert_eq!(live_byte(&sys, 0x5f), 0x87);
+    sys.step_one();
+    assert_eq!(live_byte(&sys, 0x5d), 0x87);
+    sys.step_one();
+    assert_eq!(live_byte(&sys, 0x3e), 0x87);
+    assert_eq!(
+        live_byte(&sys, 0x46),
+        sys.timer0.io_read(TimerBase::Timer0, 0x46).unwrap()
+    );
+    assert!(live_byte(&sys, 0x46) > 0);
+    assert_eq!(live_byte(&sys, 0x100), 0);
+}
+
+#[test]
+fn cached_flash_mutation_and_two_word_skip_match_reference() {
+    let mut a = Atmega328pSystem::new();
+    let mut b = Atmega328pSystem::new();
+    for sys in [&mut a, &mut b] {
+        word(sys, 0, 0xcfff); // RJMP -1, populate cache at PC 0.
+    }
+    compare_one(&mut a, &mut b);
+    compare_one(&mut a, &mut b);
+    for sys in [&mut a, &mut b] {
+        word(sys, 0, 0xe001); // LDI r16,1, with identical second word.
+        word(sys, 1, 0x1000); // CPSE r0,r0
+        word(sys, 2, 0x9000); // LDS r0,0x0100 (two words)
+        word(sys, 3, 0x0100);
+        word(sys, 4, 0xe002); // LDI r16,2
+    }
+    compare_one(&mut a, &mut b);
+    compare_one(&mut a, &mut b);
+    assert_eq!(a.cpu.pc, 4);
+    compare_one(&mut a, &mut b);
+    assert_eq!(a.cpu.r[16], 2);
+}
+
+#[test]
+fn pending_timer_interrupt_after_sei_and_reti_matches_reference() {
+    let mut a = Atmega328pSystem::new();
+    let mut b = Atmega328pSystem::new();
+    for sys in [&mut a, &mut b] {
+        word(sys, 0, 0x9478); // SEI
+        word(sys, 1, 0x0000); // instruction during inhibit
+        word(sys, 2, 0x0000); // IRQ entry after this instruction
+        word(sys, 32, 0x9518); // Timer0 overflow vector: RETI
+        sys.timer0.io_write(TimerBase::Timer0, 0x46, 0xfe);
+        sys.timer0.io_write(TimerBase::Timer0, 0x6e, 1);
+        sys.timer0.io_write(TimerBase::Timer0, 0x45, 1);
+    }
+    for _ in 0..6 {
+        compare_one(&mut a, &mut b);
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+    #[test]
+    fn memory_and_stack_boundary_reference_equivalence(
+        opcode in prop::sample::select(vec![
+            0x900c,0x900d,0x900e,0x9009,0x900a,0x8008,0x9001,0x9002,0x8000,
+            0x920c,0x920d,0x920e,0x9209,0x920a,0x8208,0x9201,0x9202,0x8200,
+            0x9000,0x9200,0x920f,0x900f,0xd000,0x9509,0x9508,0x9518,0x940e,
+        ]),
+        ptr in prop_oneof![0u16..0x21, 0xe0u16..0x111, 0x8f0u16..0x911, any::<u16>()],
+        sp in prop_oneof![0u16..0x106, 0x8f8u16..0x906, any::<u16>()],
+        address in prop_oneof![0u16..0x110, 0x8f0u16..0x910, any::<u16>()],
+    ) {
+        let mut a = Atmega328pSystem::new();
+        let mut b = Atmega328pSystem::new();
+        for sys in [&mut a, &mut b] {
+            word(sys, 0, opcode);
+            word(sys, 1, address);
+            sys.cpu.sp = sp;
+            sys.cpu.set_x_reg(ptr);
+            sys.cpu.set_y_reg(ptr);
+            sys.cpu.set_z_reg(ptr);
+        }
+        prop_assert_eq!(a.step_one_reference(), b.step_one());
+        prop_assert_eq!(a.debug_state_fingerprint(), b.debug_state_fingerprint());
+        for addr in 0..0x100 {
+            prop_assert_eq!(a.read_memory_u64(addr, MemWidth::U8), b.read_memory_u64(addr, MemWidth::U8));
+        }
+    }
+}
+
+fn compare_one(a: &mut Atmega328pSystem, b: &mut Atmega328pSystem) {
+    assert_eq!(a.step_one_reference(), b.step_one());
+    assert_eq!(a.debug_state_fingerprint(), b.debug_state_fingerprint());
+    for addr in 0..0x100 {
+        assert_eq!(
+            a.read_memory_u64(addr, MemWidth::U8),
+            b.read_memory_u64(addr, MemWidth::U8),
+            "{addr:#x}"
+        );
+    }
+}
 
 fn compare(mut reference: Atmega328pSystem, mut fast: Atmega328pSystem, steps: usize) {
     for i in 0..steps {
@@ -28,6 +148,15 @@ fn compare(mut reference: Atmega328pSystem, mut fast: Atmega328pSystem, steps: u
             fast.usart0.drain_tx(),
             "UART step {i}"
         );
+        if i < 64 {
+            for addr in 0..0x100 {
+                assert_eq!(
+                    reference.read_memory_u64(addr, MemWidth::U8),
+                    fast.read_memory_u64(addr, MemWidth::U8),
+                    "memory {addr:#x} step {i}"
+                );
+            }
+        }
         if reference.is_halted() {
             break;
         }
@@ -72,7 +201,7 @@ fn assembled_firmware_reference_equivalence() {
                 b.push_uart_rx(*byte);
             }
         }
-        compare(a, b, 10_000);
+        compare(a, b, 12_000);
     }
 }
 
@@ -100,7 +229,7 @@ fn platformio_reference_equivalence() {
             a.adc.set_channel_voltage_mv(0, 2500, 5000);
             b.adc.set_channel_voltage_mv(0, 2500, 5000);
         }
-        compare(a, b, 10_000);
+        compare(a, b, 12_000);
     }
 }
 
@@ -164,7 +293,7 @@ fn interrupt_eeprom_and_watchdog_traces() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
     #[test]
-    fn random_flash_reference_equivalence(words in prop::collection::vec(any::<u16>(), 1..128), regs in prop::collection::vec(any::<u8>(), 32..33), sp in prop_oneof![0u16..0x110, 0x8f0u16..0x910, any::<u16>()]) {
+    fn random_flash_reference_equivalence(words in prop::collection::vec(prop_oneof![4 => any::<u16>(), 2 => prop::sample::select(vec![0x900c,0x900d,0x900e,0x9009,0x900a,0x9001,0x9002,0x8208,0x920c,0x920d,0x920e,0x920f,0x900f,0x9508,0x9518,0x9509,0x940e,0x9000,0x9200,0xb80f,0xb90d,0x9a25,0x9478,0x94f8,0x1000])], 1..128), regs in prop::collection::vec(any::<u8>(), 32..33), sp in prop_oneof![0u16..0x110, 0x8f0u16..0x910, any::<u16>()], ptr in prop_oneof![0u16..0x120, 0x8e0u16..0x920, any::<u16>()]) {
         let mut a = Atmega328pSystem::new();
         let mut b = Atmega328pSystem::new();
         for (i, word) in words.iter().enumerate() {
@@ -175,9 +304,17 @@ proptest! {
         b.cpu.r.copy_from_slice(&regs);
         a.cpu.sp = sp;
         b.cpu.sp = sp;
+        for sys in [&mut a, &mut b] {
+            sys.cpu.set_x_reg(ptr);
+            sys.cpu.set_y_reg(ptr);
+            sys.cpu.set_z_reg(ptr);
+        }
         for _ in 0..32 {
             prop_assert_eq!(a.step_one_reference(), b.step_one());
             prop_assert_eq!(a.debug_state_fingerprint(), b.debug_state_fingerprint());
+            for addr in 0..0x100 {
+                prop_assert_eq!(a.read_memory_u64(addr, MemWidth::U8), b.read_memory_u64(addr, MemWidth::U8));
+            }
             if a.is_halted() { break; }
         }
     }

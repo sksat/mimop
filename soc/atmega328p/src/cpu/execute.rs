@@ -31,9 +31,9 @@ pub struct ExecResult {
 /// `flash` is needed for LPM instructions (read program memory as data).
 /// `bus` is the data bus (registers 0x00-0x1F are NOT routed through bus;
 /// they are accessed directly via `cpu.r[]`).
-pub fn execute<Ctx>(
+pub fn execute<Ctx, B: BusAccessor<Ctx> + ?Sized>(
     cpu: &mut AvrCpuState,
-    bus: &mut dyn BusAccessor<Ctx>,
+    bus: &mut B,
     ctx: &Ctx,
     flash: &[u8],
     insn: DecodedInsn,
