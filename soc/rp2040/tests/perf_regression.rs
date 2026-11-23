@@ -340,7 +340,7 @@ fn check_pio_firmware_gain(name: &str, elf: &LazyLock<Option<Vec<u8>>>) {
     eprintln!(
         "  batch_gain_{name}: run_until {batched:.2e} / step_one {per_tick:.2e} = {gain:.2}x, threshold >= {min_gain:.2}x"
     );
-    assert!(
+    perf_gate!(
         gain >= min_gain,
         "{name} batch gain {gain:.2}x below {min_gain:.2}x"
     );
