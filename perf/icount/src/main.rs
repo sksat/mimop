@@ -82,7 +82,7 @@ fn measure_one(
     out: &Path,
     valgrind: &str,
     exe: &Path,
-) -> Result<Entry, String> {
+) -> Result<(Entry, workloads::PathStats), String> {
     let file = callgrind_path(out, id);
     let log = out.join(format!("{}.log", id.replace('/', "__")));
     let output = Command::new(valgrind)
@@ -118,18 +118,45 @@ fn measure_one(
         id: String,
         ticks: u64,
         firmware: String,
+        path: workloads::PathStats,
     }
     let parsed: ResultLine = serde_json::from_str(result).map_err(|e| e.to_string())?;
     if parsed.id != id || parsed.ticks == 0 {
         return Err(format!("{id}: invalid result"));
     }
     let ir = callgrind::parse_ir(&std::fs::read_to_string(file).map_err(|e| e.to_string())?)?;
-    Ok(Entry {
-        ticks: parsed.ticks,
-        ir,
-        firmware: Some(parsed.firmware),
-        tolerance_pct: None,
-    })
+    Ok((
+        Entry {
+            ticks: parsed.ticks,
+            ir,
+            firmware: Some(parsed.firmware),
+            tolerance_pct: None,
+        },
+        parsed.path,
+    ))
+}
+fn host_glibc() -> String {
+    Command::new("getconf")
+        .arg("GNU_LIBC_VERSION")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+fn host_cpu() -> String {
+    std::fs::read_to_string("/proc/cpuinfo")
+        .ok()
+        .and_then(|s| {
+            s.lines().find_map(|l| {
+                l.strip_prefix("model name")
+                    .and_then(|v| v.split_once(':'))
+                    .map(|(_, v)| v.trim().to_owned())
+            })
+        })
+        .unwrap_or_default()
 }
 fn gate_command(args: &[String]) -> Result<i32, String> {
     reject_unknown(
@@ -216,9 +243,11 @@ fn gate_command(args: &[String]) -> Result<i32, String> {
     });
     let mut current = BTreeMap::new();
     let mut failures = Vec::new();
+    let mut paths = BTreeMap::new();
     for (id, result) in results.lock().unwrap().drain(..) {
         match result {
-            Ok(entry) => {
+            Ok((entry, path)) => {
+                paths.insert(id.clone(), path);
                 current.insert(id, entry);
             }
             Err(reason) => failures.push((id, reason)),
@@ -234,11 +263,20 @@ fn gate_command(args: &[String]) -> Result<i32, String> {
         }
         return Ok(2);
     }
+    if update {
+        for (id, path) in &paths {
+            if let Some(reason) = path.violation() {
+                return Err(format!("{id} path guard: {reason}"));
+            }
+        }
+    }
     let candidate = Baseline::candidate(
         &current,
         &version,
         BUILD_RUSTC,
         firmware_toolchains.clone(),
+        host_glibc(),
+        host_cpu(),
         old.as_ref(),
         only.is_some(),
     );
@@ -256,7 +294,22 @@ fn gate_command(args: &[String]) -> Result<i32, String> {
             workloads: BTreeMap::new(),
         })
         .selected(only.as_deref());
-    let report = gate::compare(&old, &current, &version, BUILD_RUSTC);
+    let mut report = gate::compare(&old, &current, &paths, &version, BUILD_RUSTC);
+    if !old.meta.glibc.is_empty()
+        && (old.meta.glibc != candidate.meta.glibc || old.meta.cpu != candidate.meta.cpu)
+    {
+        report.environment_warning = Some(format!(
+            "host differs: {} -> {}, CPU {} -> {}",
+            old.meta.glibc, candidate.meta.glibc, old.meta.cpu, candidate.meta.cpu
+        ));
+    }
+    println!(
+        "Host: {}; CPU: {}",
+        candidate.meta.glibc, candidate.meta.cpu
+    );
+    if let Some(w) = &report.environment_warning {
+        println!("::warning::{w}");
+    }
     if baseline_missing {
         println!(
             "::error::baseline missing: run gate --update in the pinned CI environment, or take icount-baseline.toml from the icount-report artifact"
@@ -270,14 +323,28 @@ fn gate_command(args: &[String]) -> Result<i32, String> {
             .append(true)
             .open(summary)
             .map_err(|e| e.to_string())?;
-        writeln!(f, "\n## Instruction count gate\n\n{}", report.markdown())
-            .map_err(|e| e.to_string())?;
+        writeln!(
+            f,
+            "\n## Instruction count gate\n\nHost: {}; CPU: {}\n\n{}",
+            candidate.meta.glibc,
+            candidate.meta.cpu,
+            report.markdown()
+        )
+        .map_err(|e| e.to_string())?;
     }
     if let Some(e) = &report.environment_error {
         println!("::error::{e}");
     }
     for row in &report.rows {
         match row.status {
+            gate::Status::PathGuard => println!(
+                "::error::{} path guard: {}",
+                row.id,
+                row.path
+                    .as_ref()
+                    .and_then(|p| p.violation())
+                    .unwrap_or_default()
+            ),
             gate::Status::Regressed => println!(
                 "::error::{} regressed; inspect {}",
                 row.id,
@@ -288,7 +355,11 @@ fn gate_command(args: &[String]) -> Result<i32, String> {
                 row.id
             ),
             gate::Status::Improved => println!(
-                "::notice::{} improved; update the baseline to lock in the gain",
+                "::notice::{} improved; run essiun-icount gate --fw-dir {} --baseline {} --out-dir {} --update --only {} (in the pinned container), or copy icount-baseline.toml from icount-report",
+                row.id,
+                fw.display(),
+                baseline.display(),
+                out.display(),
                 row.id
             ),
             gate::Status::MissingBaseline => println!(
@@ -352,7 +423,7 @@ fn main_result() -> Result<i32, String> {
             } else {
                 workloads::MEASURED_TICKS
             };
-            let (ticks, firmware) = workloads::run(
+            let result = workloads::run(
                 &id,
                 &path(rest, "--fw-dir")?,
                 number(rest, "--amount", default)?,
@@ -360,7 +431,7 @@ fn main_result() -> Result<i32, String> {
             )?;
             println!(
                 "ICOUNT_RESULT {}",
-                serde_json::json!({"id":id,"ticks":ticks,"firmware":firmware})
+                serde_json::json!({"id":id,"ticks":result.ticks,"firmware":result.firmware,"path":result.path})
             );
             Ok(0)
         }

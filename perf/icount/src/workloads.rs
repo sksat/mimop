@@ -7,7 +7,8 @@ use essiun_core::time::Tick;
 use essiun_rp2040::system::Rp2040System;
 use essiun_rp2350::system::Rp2350System;
 use essiun_testkit::firmware;
-use std::path::Path;
+use serde::{Deserialize, Serialize};
+use std::path::Path as FilePath;
 use std::process::Command;
 
 /// Warmup duration in emulated ticks for either driver.
@@ -17,67 +18,206 @@ pub const MEASURED_TICKS: u64 = 2_000_000;
 /// Default `step_one` duration in calls.
 pub const STEP_CALLS: u64 = 500_000;
 // DMA fixtures finish their transfer during warmup, then idle; none measures active DMA.
-const SPECS: &[(&str, &str, &str, &str)] = &[
-    // Fixed branch loop and batch dispatch.
-    ("rp2040", "blink_simple", "run_until", "asm"),
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "min_pct")]
+pub enum Path {
+    AvrWindow(f64),
+    Batched(f64),
+    Fused(f64),
+    StepOne,
+    Any,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PathStats {
+    pub path: Path,
+    pub counter: String,
+    pub count: u64,
+    pub ticks: u64,
+}
+impl PathStats {
+    pub fn ratio_pct(&self) -> f64 {
+        100.0 * self.count as f64 / self.ticks as f64
+    }
+    pub fn violation(&self) -> Option<String> {
+        let min = match self.path {
+            Path::AvrWindow(v) | Path::Batched(v) | Path::Fused(v) => v,
+            Path::StepOne if self.count != 0 => {
+                return Some(format!(
+                    "{} moved {} ticks during step_one",
+                    self.counter, self.count
+                ));
+            }
+            _ => return None,
+        };
+        (self.ratio_pct() < min).then(|| {
+            format!(
+                "{} {:.2}% is below {:.1}%",
+                self.counter,
+                self.ratio_pct(),
+                min
+            )
+        })
+    }
+}
+#[derive(Clone, Debug)]
+pub struct RunResult {
+    pub ticks: u64,
+    pub firmware: String,
+    pub path: PathStats,
+}
+const SPECS: &[(&str, &str, &str, &str, Path)] = &[
+    // Fixed branch loop through the single-core fused quiet-tick loop.
+    (
+        "rp2040",
+        "blink_simple",
+        "run_until",
+        "asm",
+        Path::Fused(90.0),
+    ),
     // GPIO toggle and peripheral access.
-    ("rp2040", "blink_toggle", "run_until", "asm"),
+    (
+        "rp2040",
+        "blink_toggle",
+        "run_until",
+        "asm",
+        Path::Fused(90.0),
+    ),
     // Arithmetic decode and execution.
-    ("rp2040", "arith_loop", "run_until", "c"),
+    ("rp2040", "arith_loop", "run_until", "c", Path::Fused(90.0)),
     // Instruction cache misses and decode.
-    ("rp2040", "decode_thrash", "run_until", "asm"),
+    (
+        "rp2040",
+        "decode_thrash",
+        "run_until",
+        "asm",
+        Path::Fused(90.0),
+    ),
     // Timer interrupt delivery.
-    ("rp2040", "timer_irq", "run_until", "asm"),
+    ("rp2040", "timer_irq", "run_until", "asm", Path::Fused(90.0)),
     // Active PIO state machine and CPU polling.
-    ("rp2040", "pio_blink", "run_until", "c"),
+    ("rp2040", "pio_blink", "run_until", "c", Path::Fused(90.0)),
     // PIO waveform generation and FIFO feed.
-    ("rp2040", "pio_ws2812", "run_until", "c"),
+    ("rp2040", "pio_ws2812", "run_until", "c", Path::Fused(90.0)),
     // PIO UART transmit and FIFO polling.
-    ("rp2040", "pio_uart_tx", "run_until", "c"),
+    ("rp2040", "pio_uart_tx", "run_until", "c", Path::Fused(90.0)),
     // Dual-core idle batch scheduling.
-    ("rp2040", "dualcore_idle", "run_until", "asm"),
+    (
+        "rp2040",
+        "dualcore_idle",
+        "run_until",
+        "asm",
+        Path::Batched(90.0),
+    ),
     // Dual-core shared-memory contention.
-    ("rp2040", "dualcore_contention", "run_until", "asm"),
+    (
+        "rp2040",
+        "dualcore_contention",
+        "run_until",
+        "asm",
+        Path::Batched(90.0),
+    ),
     // GPIO toggle through one-step dispatch.
-    ("rp2040", "blink_toggle", "step_one", "asm"),
+    ("rp2040", "blink_toggle", "step_one", "asm", Path::StepOne),
     // Arithmetic loop through one-step dispatch.
-    ("rp2040", "arith_loop", "step_one", "c"),
-    // RP2350 SIO GPIO and batch dispatch.
-    ("rp2350", "blink_sio", "run_until", "m33_asm"),
+    ("rp2040", "arith_loop", "step_one", "c", Path::StepOne),
+    // RP2350 SIO GPIO through the single-core fused quiet-tick loop.
+    (
+        "rp2350",
+        "blink_sio",
+        "run_until",
+        "m33_asm",
+        Path::Fused(90.0),
+    ),
     // RP2350 arithmetic decode and execution.
-    ("rp2350", "arith_loop", "run_until", "m33_c"),
+    (
+        "rp2350",
+        "arith_loop",
+        "run_until",
+        "m33_c",
+        Path::Fused(90.0),
+    ),
     // RP2350 active PIO state machine.
-    ("rp2350", "pio_blink", "run_until", "m33_c"),
+    (
+        "rp2350",
+        "pio_blink",
+        "run_until",
+        "m33_c",
+        Path::Fused(90.0),
+    ),
     // RP2350 PIO waveform and FIFO feed.
-    ("rp2350", "pio_ws2812", "run_until", "m33_c"),
+    (
+        "rp2350",
+        "pio_ws2812",
+        "run_until",
+        "m33_c",
+        Path::Fused(90.0),
+    ),
     // RP2350 PIO UART and FIFO polling.
-    ("rp2350", "pio_uart_tx", "run_until", "m33_c"),
+    (
+        "rp2350",
+        "pio_uart_tx",
+        "run_until",
+        "m33_c",
+        Path::Fused(90.0),
+    ),
     // RP2350 dual-core idle batch scheduling.
-    ("rp2350", "dualcore_idle", "run_until", "m33_asm"),
+    (
+        "rp2350",
+        "dualcore_idle",
+        "run_until",
+        "m33_asm",
+        Path::Batched(90.0),
+    ),
     // RP2350 SIO GPIO through one-step dispatch.
-    ("rp2350", "blink_sio", "step_one", "m33_asm"),
+    ("rp2350", "blink_sio", "step_one", "m33_asm", Path::StepOne),
     // RP2350 arithmetic through one-step dispatch.
-    ("rp2350", "arith_loop", "step_one", "m33_c"),
+    ("rp2350", "arith_loop", "step_one", "m33_c", Path::StepOne),
     // AVR GPIO loop and batched execution.
-    ("atmega328p", "blink", "run_until", "avr_asm"),
-    // AVR Timer0 compare interrupt delivery.
-    ("atmega328p", "timer0_irq", "run_until", "avr_asm"),
-    // AVR Timer1 compare interrupt delivery.
-    ("atmega328p", "timer1_irq", "run_until", "avr_asm"),
+    (
+        "atmega328p",
+        "blink",
+        "run_until",
+        "avr_asm",
+        Path::AvrWindow(50.0),
+    ),
+    // Dense Timer0 IRQ every 11 cycles: run_until falls back to step_one.
+    (
+        "atmega328p",
+        "timer0_irq",
+        "run_until",
+        "avr_asm",
+        Path::Any,
+    ),
+    // Dense Timer1 IRQ every 11 cycles: run_until falls back to step_one.
+    (
+        "atmega328p",
+        "timer1_irq",
+        "run_until",
+        "avr_asm",
+        Path::Any,
+    ),
+    // Sparse Arduino-style Timer0 overflow and Timer1 compare interrupts exercise CPU windows.
+    (
+        "atmega328p",
+        "millis_compute",
+        "run_until",
+        "avr_asm",
+        Path::AvrWindow(65.0),
+    ),
     // AVR GPIO through one-step dispatch.
-    ("atmega328p", "blink", "step_one", "avr_asm"),
+    ("atmega328p", "blink", "step_one", "avr_asm", Path::StepOne),
 ];
 /// All workload IDs in gate order.
 pub fn ids() -> Vec<String> {
     SPECS
         .iter()
-        .map(|(soc, name, driver, _)| format!("{soc}/{name}/{driver}"))
+        .map(|(soc, name, driver, _, _)| format!("{soc}/{name}/{driver}"))
         .collect()
 }
 /// Build every distinct firmware fixture.
-pub fn build_all(out: &Path) -> Result<(), String> {
+pub fn build_all(out: &FilePath) -> Result<(), String> {
     let mut built = std::collections::BTreeSet::new();
-    for &(soc, name, _, kind) in SPECS {
+    for &(soc, name, _, kind, _) in SPECS {
         if !built.insert((soc, name)) {
             continue;
         }
@@ -143,6 +283,23 @@ pub struct WorkloadState {
     amount: u64,
 }
 impl WorkloadState {
+    fn path_count(&self, path: Path) -> (&'static str, u64) {
+        match (&self.system, path) {
+            (System::Avr(s), _) => ("window_insns/cycles", s.window_insns()),
+            (System::Rp2040(s), Path::Fused(_)) => ("fused_ticks/ticks", s.fused_ticks()),
+            (System::Rp2350(s), Path::Fused(_)) => ("fused_ticks/ticks", s.fused_ticks()),
+            (System::Rp2040(s), Path::StepOne) => (
+                "batched+fused_ticks/ticks",
+                s.batched_ticks() + s.fused_ticks(),
+            ),
+            (System::Rp2040(s), _) => ("batched_ticks/ticks", s.batched_ticks()),
+            (System::Rp2350(s), Path::StepOne) => (
+                "batched+fused_ticks/ticks",
+                s.batched_ticks() + s.fused_ticks(),
+            ),
+            (System::Rp2350(s), _) => ("batched_ticks/ticks", s.batched_ticks()),
+        }
+    }
     fn tick(&self) -> u64 {
         match &self.system {
             System::Rp2040(s) => s.current_tick.0,
@@ -210,10 +367,10 @@ pub extern "Rust" fn essiun_icount_measured(state: &mut WorkloadState) {
     std::hint::black_box(state.tick());
 }
 /// Warm up and run one workload; `amount` means ticks for `run_until`, calls for `step_one`.
-pub fn run(id: &str, fw_dir: &Path, amount: u64, warmup: u64) -> Result<(u64, String), String> {
-    let &(soc, name, driver, _) = SPECS
+pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunResult, String> {
+    let &(soc, name, driver, _, path) = SPECS
         .iter()
-        .find(|&&(soc, name, driver, _)| format!("{soc}/{name}/{driver}") == id)
+        .find(|&&(soc, name, driver, _, _)| format!("{soc}/{name}/{driver}") == id)
         .ok_or_else(|| format!("unknown workload: {id}"))?;
     let elf = std::fs::read(fw_dir.join(soc).join(format!("{name}.elf")))
         .map_err(|e| format!("{id}: {e}"))?;
@@ -253,6 +410,7 @@ pub fn run(id: &str, fw_dir: &Path, amount: u64, warmup: u64) -> Result<(u64, St
         return Err(format!("{id}: halted during warmup"));
     }
     let start = state.tick();
+    let before = state.path_count(path);
     essiun_icount_measured(&mut state);
     let elapsed = state.tick() - start;
     if state.halted() {
@@ -261,5 +419,15 @@ pub fn run(id: &str, fw_dir: &Path, amount: u64, warmup: u64) -> Result<(u64, St
     if elapsed == 0 {
         return Err(format!("{id}: no elapsed ticks"));
     }
-    Ok((elapsed, fingerprint))
+    let (counter, count) = state.path_count(path);
+    Ok(RunResult {
+        ticks: elapsed,
+        firmware: fingerprint,
+        path: PathStats {
+            path,
+            counter: counter.to_owned(),
+            count: count - before.1,
+            ticks: elapsed,
+        },
+    })
 }

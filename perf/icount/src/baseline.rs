@@ -8,6 +8,10 @@ use std::collections::BTreeMap;
 pub struct Meta {
     pub valgrind: String,
     pub rustc: String,
+    #[serde(default)]
+    pub glibc: String,
+    #[serde(default)]
+    pub cpu: String,
     pub tolerance_pct: f64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub firmware_toolchains: Vec<String>,
@@ -44,6 +48,8 @@ impl Baseline {
         version: &str,
         rustc: &str,
         firmware_toolchains: Vec<String>,
+        glibc: String,
+        cpu: String,
         base: Option<&Self>,
         partial: bool,
     ) -> Self {
@@ -63,7 +69,9 @@ impl Baseline {
             meta: Meta {
                 valgrind: version.into(),
                 rustc: rustc.into(),
-                tolerance_pct: base.map_or(2.0, |b| b.meta.tolerance_pct),
+                glibc,
+                cpu,
+                tolerance_pct: base.map_or(0.5, |b| b.meta.tolerance_pct),
                 firmware_toolchains,
             },
             workloads,
@@ -81,7 +89,7 @@ impl Baseline {
     /// Serialize a stable, human-readable TOML baseline.
     pub fn to_toml(&self) -> Result<String, String> {
         Ok(format!(
-            "# Callgrind Ir per emulated tick. See CONTRIBUTING.md, Performance gate.\n{}",
+            "# Callgrind Ir per emulated tick. Default tolerance: 0.5%; dense AVR IRQs: 2% for host glibc memcpy IFUNC variation. See CONTRIBUTING.md.\n{}",
             toml::to_string_pretty(self).map_err(|e| e.to_string())?
         ))
     }
@@ -102,6 +110,8 @@ mod tests {
                 rustc: "old-r".into(),
                 tolerance_pct: 4.0,
                 firmware_toolchains: Vec::new(),
+                glibc: String::new(),
+                cpu: String::new(),
             },
             workloads: BTreeMap::from([
                 (
@@ -151,7 +161,7 @@ mod tests {
                 firmware: None,
             },
         )]);
-        let report = crate::gate::compare(&selected, &current, "old-v", "old-r");
+        let report = crate::gate::compare(&selected, &current, &BTreeMap::new(), "old-v", "old-r");
         assert_eq!(report.rows.len(), 1);
         assert!(!report.failed());
     }
@@ -179,8 +189,16 @@ mod tests {
                 firmware: None,
             },
         )]);
-        let partial =
-            Baseline::candidate(&measured, "new-v", "new-r", Vec::new(), Some(&base), true);
+        let partial = Baseline::candidate(
+            &measured,
+            "new-v",
+            "new-r",
+            Vec::new(),
+            String::new(),
+            String::new(),
+            Some(&base),
+            true,
+        );
         assert_eq!(partial.workloads.len(), 3);
         assert_eq!(
             partial.workloads["rp2350/b/step_one"],
@@ -192,7 +210,16 @@ mod tests {
         );
         assert_eq!(partial.meta.tolerance_pct, 4.0);
         assert_eq!(partial.meta.valgrind, "new-v");
-        let full = Baseline::candidate(&measured, "new-v", "new-r", Vec::new(), Some(&base), false);
+        let full = Baseline::candidate(
+            &measured,
+            "new-v",
+            "new-r",
+            Vec::new(),
+            String::new(),
+            String::new(),
+            Some(&base),
+            false,
+        );
         assert_eq!(full.workloads.len(), 1);
         assert_eq!(
             full.workloads["rp2040/a/run_until"].tolerance_pct,
@@ -208,6 +235,8 @@ mod tests {
                 rustc: "r".into(),
                 tolerance_pct: 3.0,
                 firmware_toolchains: Vec::new(),
+                glibc: String::new(),
+                cpu: String::new(),
             },
             workloads: BTreeMap::from([
                 (

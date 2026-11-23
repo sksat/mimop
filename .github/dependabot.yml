@@ -16,7 +16,9 @@ version: 2
 # and re-check it when Ubuntu 24.04 nears EOL (~2029-04) or when GitHub announces
 # a deprecation for that label — whichever comes first. A bump means changing
 # every `runs-on:` in ci.yml together and re-verifying the apt package names and
-# the setup-uv `python-version` pin against the new image.
+# the setup-uv `python-version` pin against the new image. `valgrind` is an
+# untracked apt dependency of icount-gate; regenerate perf/icount-baseline.toml
+# in the same PR because it pins the toolchain environment.
 updates:
   - package-ecosystem: github-actions
     directory: /

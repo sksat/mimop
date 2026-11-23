@@ -111,12 +111,24 @@ add third-party code unless its license is compatible; if you do, record it in
 
 The `icount-gate` CI job measures Callgrind `Ir` in one warmed-up firmware
 run per workload, divided by the actual emulated ticks or AVR cycles elapsed.
-It compares against `perf/icount-baseline.toml` with a 2% tolerance
-(`meta.tolerance_pct`, overridable per workload). Repeated runs give
-byte-identical counts, so the tolerance only absorbs code-generation shifts
-from unrelated changes, not measurement noise.
+It compares against `perf/icount-baseline.toml` with a 0.5% default tolerance
+(`meta.tolerance_pct`). Dense AVR timer IRQ workloads override this to 2%:
+roughly 1.65% of their Ir is in glibc `memcpy`, whose IFUNC selection depends
+on the host CPU. Repeated runs on one host give byte-identical counts.
 Regressions fail; improvements are reported so the lower baseline can be
 locked in. The previous `perf_event` counts in DESIGN.md are a different metric.
+
+Path guards also require the expected emulator fast path: single-core RP
+`run_until` workloads use fused quiet ticks, dual-core workloads use batched
+ticks, AVR blink and `millis_compute` use the CPU window,
+and `step_one` must leave batch counters at zero. AVR uses elapsed cycles as
+the denominator because its instructions take different numbers of cycles;
+the window counter itself counts instructions. The dense AVR Timer0/Timer1
+fixtures intentionally measure interrupt delivery through the one-step fallback.
+`millis_compute` uses sparse Arduino-style timer interrupts alongside SRAM
+compute. PlatformIO sketches are omitted so the gate needs only apt toolchains.
+The native debug test `perf/icount/tests/workloads.rs` runs with
+`cargo test --workspace` and takes about a second on a fast machine.
 
 On Linux with Valgrind, ARM embedded GCC/binutils, and AVR-capable clang and
 binutils, run:
@@ -156,3 +168,12 @@ Use `--only SUBSTR` to measure and compare matching workloads. With
 `--update --only SUBSTR`, measured entries merge into the existing baseline;
 other entries and tolerance overrides stay intact. If Valgrind or Rust differs
 from the existing baseline, use a full `--update` without `--only`.
+
+### Toolchain or runner-image bumps
+
+Bumping `rust-toolchain.toml` changes the full `rustc -V` embedded by `build.rs`;
+the gate treats this as an environment error. Bumping the `ubuntu-24.04` image
+can change Valgrind, glibc, and ARM/AVR toolchains and firmware fingerprints.
+Both changes make the gate fail by design. In the same PR, take
+`perf/icount-baseline.toml` from that PR's `icount-report` artifact (or run a
+full `--update` in the pinned container), review it, and commit it.

@@ -1696,3 +1696,37 @@ fn arduino_wdt_safety_reset_loop() {
          recovery via avr-libc macros), got {reboots} in: {output:?}"
     );
 }
+
+#[test]
+fn millis_compute_keeps_both_timers_running_with_cpu_windows() {
+    use essiun_core::{assert_dsl::MemWidth, time::Tick};
+    let Some(elf) = essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "millis_compute") else {
+        return;
+    };
+    let mut sys = Atmega328pSystem::new();
+    sys.load_elf(&elf).unwrap();
+    sys.run_until(Tick(2_000_000));
+    assert!(!sys.is_halted());
+    let timer1 = sys.read_memory_u64(0x0205, MemWidth::U8).unwrap();
+    // Timer16 CTC currently raises OCF1A on both match and clear edges.
+    assert!(timer1 >= 124, "Timer1 count: {timer1}");
+    let millis = sys.read_memory_u64(0x0200, MemWidth::U16).unwrap();
+    assert!((123..=126).contains(&millis), "Timer0 millis: {millis}");
+    assert!(sys.window_insns() > 1_000_000);
+}
+
+#[test]
+#[ignore = "Timer16 CTC sets OCF1A twice per period (match + clear edge); see timer.rs tick_edge WGM=4"]
+fn millis_compute_timer1_has_hardware_correct_ctc_count() {
+    use essiun_core::{assert_dsl::MemWidth, time::Tick};
+    let Some(elf) = essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "millis_compute") else {
+        return;
+    };
+    let mut sys = Atmega328pSystem::new();
+    sys.load_elf(&elf).unwrap();
+    sys.run_until(Tick(2_000_000));
+    assert!(!sys.is_halted());
+    // The counter is u8; one interrupt per 16,000 cycles gives about 125.
+    let timer1 = sys.read_memory_u64(0x0205, MemWidth::U8).unwrap();
+    assert!((124..=126).contains(&timer1), "Timer1 count: {timer1}");
+}

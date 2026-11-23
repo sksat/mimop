@@ -1,6 +1,7 @@
 //! Compare Callgrind Ir per actual elapsed emulated tick against a baseline.
 
 use crate::baseline::{Baseline, Entry};
+use crate::workloads::PathStats;
 use std::collections::BTreeMap;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// Outcome of comparing one workload with its baseline.
@@ -8,6 +9,7 @@ pub enum Status {
     Ok,
     Improved,
     Regressed,
+    PathGuard,
     FirmwareChanged,
     MissingBaseline,
     NotMeasured,
@@ -19,11 +21,13 @@ pub struct Row {
     pub new: Option<Entry>,
     pub tolerance: f64,
     pub status: Status,
+    pub path: Option<PathStats>,
 }
 /// Complete comparison and any environment mismatch.
 pub struct Report {
     pub rows: Vec<Row>,
     pub environment_error: Option<String>,
+    pub environment_warning: Option<String>,
 }
 impl Report {
     /// Whether the comparison should fail the gate.
@@ -33,6 +37,7 @@ impl Report {
                 matches!(
                     r.status,
                     Status::Regressed
+                        | Status::PathGuard
                         | Status::FirmwareChanged
                         | Status::MissingBaseline
                         | Status::NotMeasured
@@ -42,15 +47,15 @@ impl Report {
     /// Render a terminal report.
     pub fn plain(&self) -> String {
         let mut s = format!(
-            "{:<42} {:>15} {:>15} {:>9} {:>9}  status\n",
-            "workload", "baseline Ir/tick", "current Ir/tick", "delta %", "tol %"
+            "{:<42} {:>15} {:>15} {:>9} {:>9} {:>18}  status\n",
+            "workload", "baseline Ir/tick", "current Ir/tick", "delta %", "tol %", "path"
         );
         for r in &self.rows {
             let old = r.old.as_ref().map(|x| x.ir as f64 / x.ticks as f64);
             let new = r.new.as_ref().map(|x| x.ir as f64 / x.ticks as f64);
             let delta = old.zip(new).map(|(a, b)| (b / a - 1.0) * 100.0);
             s.push_str(&format!(
-                "{:<42} {:>15} {:>15} {:>9} {:>9.1}  {:?} (ticks: {} -> {})\n",
+                "{:<42} {:>15} {:>15} {:>9} {:>9.1} {:>18}  {:?} (ticks: {} -> {})\n",
                 r.id,
                 old.map_or("—".into(), |v| format!("{v:.2}")),
                 new.map_or("—".into(), |v| format!("{v:.2}")),
@@ -60,21 +65,31 @@ impl Report {
                     delta.map_or("—".into(), |v| format!("{v:+.2}"))
                 },
                 r.tolerance,
+                r.path.as_ref().map_or("—".into(), |p| format!(
+                    "{} {:.2}%",
+                    p.counter,
+                    p.ratio_pct()
+                )),
                 r.status,
                 r.old.as_ref().map_or(0, |x| x.ticks),
                 r.new.as_ref().map_or(0, |x| x.ticks)
             ));
+            if let Some(reason) = r.path.as_ref().and_then(PathStats::violation) {
+                s.push_str(&format!(
+                    "  path guard: {reason}; restore the expected emulator path\n"
+                ));
+            }
         }
         s
     }
     /// Render a GitHub step summary table.
     pub fn markdown(&self) -> String {
-        let mut s = "| Workload | Baseline Ir/tick | Current Ir/tick | Delta % | Tolerance | Status | Baseline ticks | Current ticks |\n|---|---:|---:|---:|---:|---|---:|---:|\n".to_string();
+        let mut s = "| Workload | Baseline Ir/tick | Current Ir/tick | Delta % | Tolerance | Path | Status | Baseline ticks | Current ticks |\n|---|---:|---:|---:|---:|---|---|---:|---:|\n".to_string();
         for r in &self.rows {
             let a = r.old.as_ref().map(|x| x.ir as f64 / x.ticks as f64);
             let b = r.new.as_ref().map(|x| x.ir as f64 / x.ticks as f64);
             s.push_str(&format!(
-                "| {} | {} | {} | {} | {:.1}% | {:?} | {} | {} |\n",
+                "| {} | {} | {} | {} | {:.1}% | {} | {:?} | {} | {} |\n",
                 r.id,
                 a.map_or("—".into(), |v| format!("{v:.2}")),
                 b.map_or("—".into(), |v| format!("{v:.2}")),
@@ -86,6 +101,11 @@ impl Report {
                     })
                 },
                 r.tolerance,
+                r.path.as_ref().map_or("—".into(), |p| format!(
+                    "{} {:.2}%",
+                    p.counter,
+                    p.ratio_pct()
+                )),
                 r.status,
                 r.old.as_ref().map_or(0, |x| x.ticks),
                 r.new.as_ref().map_or(0, |x| x.ticks)
@@ -98,6 +118,7 @@ impl Report {
 pub fn compare(
     base: &Baseline,
     current: &BTreeMap<String, Entry>,
+    paths: &BTreeMap<String, PathStats>,
     valgrind: &str,
     rustc: &str,
 ) -> Report {
@@ -106,6 +127,7 @@ pub fn compare(
     } else {
         None
     };
+    let environment_warning = None;
     let mut rows = Vec::new();
     for id in base.workloads.keys().chain(current.keys()) {
         if rows.iter().any(|r: &Row| &r.id == id) {
@@ -117,6 +139,7 @@ pub fn compare(
             .as_ref()
             .and_then(|x| x.tolerance_pct)
             .unwrap_or(base.meta.tolerance_pct);
+        let path = paths.get(id).cloned();
         let status = match (&old, &new) {
             (None, _) => Status::MissingBaseline,
             (_, None) => Status::NotMeasured,
@@ -137,18 +160,25 @@ pub fn compare(
                 }
             }
         };
+        let status = if path.as_ref().and_then(PathStats::violation).is_some() {
+            Status::PathGuard
+        } else {
+            status
+        };
         rows.push(Row {
             id: id.clone(),
             old,
             new,
             tolerance,
             status,
+            path,
         });
     }
     rows.sort_by(|a, b| a.id.cmp(&b.id));
     Report {
         rows,
         environment_error,
+        environment_warning,
     }
 }
 #[cfg(test)]
@@ -163,6 +193,8 @@ mod tests {
                 rustc: "rustc 1.90.0".into(),
                 tolerance_pct: 3.0,
                 firmware_toolchains: Vec::new(),
+                glibc: String::new(),
+                cpu: String::new(),
             },
             workloads: BTreeMap::from([(
                 "rp2040/blink/run_until".into(),
@@ -183,17 +215,60 @@ mod tests {
                 firmware: None,
             },
         )]);
-        let report = compare(&baseline, &current, "valgrind-3.22.0", "rustc 1.90.0");
+        let report = compare(
+            &baseline,
+            &current,
+            &BTreeMap::new(),
+            "valgrind-3.22.0",
+            "rustc 1.90.0",
+        );
         assert_eq!(report.rows[0].status, Status::Improved);
         assert!(!report.failed());
         assert!(report.plain().contains("100 -> 200"));
         assert!(report.markdown().contains("Improved"));
         for (valgrind, rustc) in [("changed", "rustc 1.90.0"), ("valgrind-3.22.0", "changed")] {
-            let mismatch = compare(&baseline, &current, valgrind, rustc);
+            let mismatch = compare(&baseline, &current, &BTreeMap::new(), valgrind, rustc);
             assert!(mismatch.failed());
             assert!(mismatch.environment_error.unwrap().contains("regenerate"));
             assert_eq!(mismatch.rows[0].status, Status::Improved);
         }
+    }
+    #[test]
+    fn path_guard_fails_even_when_ir_improves() {
+        use crate::workloads::{Path, PathStats};
+        let id = "rp2040/loop/run_until".to_string();
+        let entry = Entry {
+            ticks: 100,
+            ir: 1000,
+            firmware: Some("same".into()),
+            tolerance_pct: None,
+        };
+        let base = Baseline {
+            meta: Meta {
+                valgrind: "v".into(),
+                rustc: "r".into(),
+                glibc: String::new(),
+                cpu: String::new(),
+                tolerance_pct: 0.5,
+                firmware_toolchains: Vec::new(),
+            },
+            workloads: BTreeMap::from([(id.clone(), entry.clone())]),
+        };
+        let mut newer = entry;
+        newer.ir = 500;
+        let paths = BTreeMap::from([(
+            id.clone(),
+            PathStats {
+                path: Path::Batched(90.0),
+                counter: "batched_ticks/ticks".into(),
+                count: 50,
+                ticks: 100,
+            },
+        )]);
+        let report = compare(&base, &BTreeMap::from([(id, newer)]), &paths, "v", "r");
+        assert_eq!(report.rows[0].status, Status::PathGuard);
+        assert!(report.failed());
+        assert!(report.plain().contains("50.00%"));
     }
     #[test]
     fn rules() {
@@ -203,6 +278,8 @@ mod tests {
                 rustc: "r".into(),
                 tolerance_pct: 3.0,
                 firmware_toolchains: Vec::new(),
+                glibc: String::new(),
+                cpu: String::new(),
             },
             workloads: BTreeMap::from([(
                 "x".into(),
@@ -229,7 +306,10 @@ mod tests {
                     firmware: None,
                 },
             )]);
-            assert_eq!(compare(&b, &c, "v", "r").rows[0].status, status);
+            assert_eq!(
+                compare(&b, &c, &BTreeMap::new(), "v", "r").rows[0].status,
+                status
+            );
         }
         b.workloads.get_mut("x").unwrap().tolerance_pct = Some(5.0);
         let c = BTreeMap::from([
@@ -252,13 +332,13 @@ mod tests {
                 },
             ),
         ]);
-        let r = compare(&b, &c, "v", "r");
+        let r = compare(&b, &c, &BTreeMap::new(), "v", "r");
         assert_eq!(r.rows[0].status, Status::MissingBaseline);
         assert_eq!(r.rows[1].status, Status::Ok);
         assert!(r.failed());
-        assert!(compare(&b, &BTreeMap::new(), "other", "r").failed());
+        assert!(compare(&b, &BTreeMap::new(), &BTreeMap::new(), "other", "r").failed());
         assert_eq!(
-            compare(&b, &BTreeMap::new(), "v", "r").rows[0].status,
+            compare(&b, &BTreeMap::new(), &BTreeMap::new(), "v", "r").rows[0].status,
             Status::NotMeasured
         );
         b.workloads.get_mut("x").unwrap().firmware = Some("0000000000000001".into());
@@ -271,14 +351,14 @@ mod tests {
                 tolerance_pct: None,
             },
         )]);
-        let report = compare(&b, &changed, "v", "r");
+        let report = compare(&b, &changed, &BTreeMap::new(), "v", "r");
         assert_eq!(report.rows[0].status, Status::FirmwareChanged);
         assert!(report.failed());
         assert!(report.plain().contains("FirmwareChanged"));
         // A baseline entry without a fingerprint never passes.
         b.workloads.get_mut("x").unwrap().firmware = None;
         assert_eq!(
-            compare(&b, &changed, "v", "r").rows[0].status,
+            compare(&b, &changed, &BTreeMap::new(), "v", "r").rows[0].status,
             Status::FirmwareChanged
         );
     }

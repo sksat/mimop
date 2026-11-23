@@ -1,8 +1,10 @@
-# Callgrind Ir per emulated tick. See CONTRIBUTING.md, Performance gate.
+# Callgrind Ir per emulated tick. Default tolerance: 0.5%; dense AVR IRQs: 2% for host glibc memcpy IFUNC variation. See CONTRIBUTING.md.
 [meta]
 valgrind = "valgrind-3.22.0"
 rustc = "rustc 1.90.0 (1159e78c4 2025-09-14)"
-tolerance_pct = 2.0
+glibc = "glibc 2.39"
+cpu = "AMD Ryzen 7 7840U w/ Radeon 780M Graphics"
+tolerance_pct = 0.5
 firmware_toolchains = [
     "arm-none-eabi-gcc (15:13.2.rel1-2) 13.2.1 20231009",
     "GNU assembler (2.42-1ubuntu1+23) 2.42",
@@ -20,15 +22,22 @@ ticks = 748359
 ir = 230141866
 firmware = "5263f05e45c0f8b2"
 
+[workloads."atmega328p/millis_compute/run_until"]
+ticks = 2000000
+ir = 261354411
+firmware = "7e4f5f79d0762890"
+
 [workloads."atmega328p/timer0_irq/run_until"]
 ticks = 2000000
 ir = 486043259
 firmware = "a11bce114cd79f8f"
+tolerance_pct = 2.0
 
 [workloads."atmega328p/timer1_irq/run_until"]
 ticks = 2000000
 ir = 489594766
 firmware = "946e3c9bc511d537"
+tolerance_pct = 2.0
 
 [workloads."rp2040/arith_loop/run_until"]
 ticks = 2000000
