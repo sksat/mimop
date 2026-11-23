@@ -1199,6 +1199,29 @@ fn fused_exit_instructions_and_mmio() {
     }
 }
 
+/// A register-only instruction can still read a system register through the
+/// bus: UDIV / SDIV by zero read CCR.DIV_0_TRP (clear: result 0, no fault).
+/// That read is MMIO, so it must end the batch exactly as step_one settles.
+#[test]
+fn fused_divide_by_zero_reads_ccr() {
+    for tail in [
+        vec![0xfbb1, 0xf2f0, 0xe7fe], // udiv r2, r1, r0
+        vec![0xfb91, 0xf2f0, 0xe7fe], // sdiv r2, r1, r0
+    ] {
+        let make = || {
+            single(&fused_prefix(tail.clone()), |s| {
+                cpu(s, 0).reg.r[0] = 0;
+                cpu(s, 0).reg.r[1] = 7;
+            })
+        };
+        check(make, 32);
+        let mut probe = make();
+        probe.run_until(Tick(32));
+        assert!(probe.fused_ticks() >= 12);
+        assert_eq!(reg(&mut probe, 0, 2), 0);
+    }
+}
+
 #[test]
 fn fused_memory_and_exclusive_instructions() {
     for tail in [

@@ -1912,15 +1912,17 @@ impl Rp2350System {
                 self.fused_ticks += 1;
                 let exc_return = state.mode == crate::cpu::ExecMode::Handler
                     && crate::cpu::exception::is_exc_return(state.pc);
+                // Quiet instructions can still read a system register through
+                // the bus (UDIV / SDIV by zero and a suppressed stack-limit
+                // check read CCR), so every class checks for MMIO.
                 let must_exit = match &result {
                     Err(_) => true,
                     Ok(InstructionClass::Exit) => true,
-                    Ok(InstructionClass::Mem) => {
+                    Ok(class) => {
                         exc_return
                             || cpu_bus.inner_mut().effects.mmio_accessed
-                            || cpu_bus.regs_written()
+                            || (*class == InstructionClass::Mem && cpu_bus.regs_written())
                     }
-                    Ok(InstructionClass::Quiet) => exc_return,
                 };
                 if must_exit {
                     slow = Some((result.map(|_| ()), pc_before, it_before));

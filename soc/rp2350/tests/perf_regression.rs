@@ -162,7 +162,7 @@ fn blink_sio_with_mpu(elf: &[u8], setup: MpuSetup) -> Rp2350System {
 /// guards against a gross regression; the meaningful bound is release.
 /// The fused core-0 loop (2026-11) removed fixed per-instruction cost from
 /// both sides, so the region walk is a larger share: host insn/tick via
-/// run_until went off 330 -> 190, no-hit 363 -> 216, 8 regions 407 -> 262
+/// run_until went off 330 -> 198, no-hit 363 -> 224, 8 regions 407 -> 270
 /// (ratio by instruction count 81% -> 73%), hence 60% instead of 70%.
 fn mpu_ratio_floor() -> f64 {
     if cfg!(debug_assertions) { 0.50 } else { 0.60 }
@@ -257,7 +257,7 @@ fn create_aliasing_blocks_system(thrash: bool) -> Rp2350System {
 /// at ~80% wall-clock (~86% by x86 instructions per step: 584 hit, 677
 /// miss); debug builds measured ~90%. The fused core-0 loop (2026-11) cut
 /// the fixed cost shared by both: host insn/tick via run_until hit 345 ->
-/// 207, miss 445 -> 300 (ratio by instruction count 78% -> 69%; wall clock
+/// 215, miss 445 -> 308 (ratio by instruction count 78% -> 70%; wall clock
 /// 54-62% on a loaded host), hence a 50% release floor. Both floors only catch a gross miss-path regression
 /// (e.g. a miss that clears or reallocates).
 fn decode_thrash_ratio_floor() -> f64 {
