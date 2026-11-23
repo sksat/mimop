@@ -32,6 +32,28 @@ const TOIE: u8 = 0; // Timer Overflow Interrupt Enable
 const OCIEA: u8 = 1; // Output Compare A Match Interrupt Enable
 const OCIEB: u8 = 2; // Output Compare B Match Interrupt Enable
 
+/// Number of CTC timer edges until a clear, enabled compare flag is set.
+fn ctc_event_edges(count: u64, top: u64, compare_b: u64, needed: u8) -> u64 {
+    let mut edges = u64::MAX;
+    if needed & (1 << OCIEA) != 0 {
+        edges = if count >= top { 1 } else { top - count };
+    }
+    if needed & (1 << OCIEB) != 0 {
+        let b_edges = if compare_b > top {
+            u64::MAX
+        } else if count >= top {
+            1 + compare_b
+        } else if compare_b > count {
+            compare_b - count
+        } else {
+            top - count + 1 + compare_b
+        };
+        edges = edges.min(b_edges);
+    }
+    // CTC never sets TOV in this model.
+    edges
+}
+
 /// 8-bit Timer/Counter (Timer0 or Timer2).
 #[derive(Debug, Clone)]
 pub struct Timer8 {
@@ -77,8 +99,18 @@ impl Timer8 {
         } as u64;
         let wgm = (self.tccra & 3) | ((self.tccrb >> 1) & 4);
         if wgm == 2 {
-            return first;
-        } // CTC can set a compare flag at the next edge.
+            let edges = ctc_event_edges(
+                u64::from(self.tcnt),
+                u64::from(self.ocra),
+                u64::from(self.ocrb),
+                needed,
+            );
+            return if edges == u64::MAX {
+                u64::MAX
+            } else {
+                first + (edges - 1) * u64::from(divisor)
+            };
+        }
         let mut edges = u64::MAX;
         if needed & 1 != 0 {
             edges = edges.min(u64::from(0u8.wrapping_sub(self.tcnt).wrapping_sub(1)) + 1);
@@ -371,7 +403,7 @@ pub struct Timer16 {
 }
 
 impl Timer16 {
-    /// First enabled flag edge; CTC uses the conservative next-edge bound.
+    /// First cycle that sets an enabled, currently clear flag.
     pub fn next_irq_event_in(&self) -> u64 {
         let divisor = PRESCALER_01[(self.tccrb & 7) as usize];
         let needed = self.timsk & !self.tifr & 7;
@@ -385,7 +417,17 @@ impl Timer16 {
         } as u64;
         let wgm = (self.tccra & 3) | ((self.tccrb & 0x18) >> 1);
         if wgm == 4 {
-            return first;
+            let edges = ctc_event_edges(
+                u64::from(self.tcnt),
+                u64::from(self.ocra),
+                u64::from(self.ocrb),
+                needed,
+            );
+            return if edges == u64::MAX {
+                u64::MAX
+            } else {
+                first + (edges - 1) * u64::from(divisor)
+            };
         }
         let mut edges = u64::MAX;
         if needed & 1 != 0 {
@@ -635,6 +677,55 @@ impl Timer16 {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+        #[test]
+        fn event_budget_precedes_first_flag_edge_and_ctc_is_exact(
+            config in any::<u8>(), ctc in any::<bool>(), cs in 0u8..8, count in any::<u16>(),
+            top in 0u8..32, compare_b in 0u8..40,
+            mask in 0u8..8, flags in 0u8..8, phase in 0u16..1024,
+        ) {
+            let mut t8 = super::Timer8::new();
+            t8.tccra = if ctc { config & !3 | 2 } else { config };
+            t8.tccrb = if ctc { config & !0x0f | cs } else { config & !7 | cs };
+            t8.tcnt = count as u8;
+            t8.ocra = top;
+            t8.ocrb = compare_b;
+            t8.timsk = mask;
+            t8.tifr = flags;
+            for _ in 0..phase { t8.tick(); }
+            let needed = t8.timsk & !t8.tifr & 7;
+            let predicted = t8.next_irq_event_in();
+            let mut actual = u64::MAX;
+            for cycle in 1..=40_000u64 {
+                t8.tick();
+                if t8.tifr & needed != 0 { actual = cycle; break; }
+            }
+            prop_assert!(predicted <= actual);
+            if ctc { prop_assert_eq!(predicted, actual); }
+
+            let mut t16 = super::Timer16::new();
+            t16.tccra = if ctc { config & !3 } else { config };
+            t16.tccrb = if ctc { (config & !0x1f) | 0x08 | cs } else { config & !7 | cs };
+            t16.tcnt = count;
+            t16.ocra = u16::from(top);
+            t16.ocrb = u16::from(compare_b);
+            t16.timsk = mask;
+            t16.tifr = flags;
+            for _ in 0..phase { t16.tick(); }
+            let needed = t16.timsk & !t16.tifr & 7;
+            let predicted = t16.next_irq_event_in();
+            let mut actual = u64::MAX;
+            for cycle in 1..=40_000u64 {
+                t16.tick();
+                if t16.tifr & needed != 0 { actual = cycle; break; }
+            }
+            prop_assert!(predicted <= actual);
+            if ctc { prop_assert_eq!(predicted, actual); }
+        }
+    }
     use super::*;
 
     #[test]

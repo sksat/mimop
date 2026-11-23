@@ -10,12 +10,219 @@ use essiun_atmega328p::{
     watchdog::AvrWatchdog,
 };
 use essiun_core::assert_dsl::MemWidth;
+use essiun_core::bus::BusAccessor;
 use proptest::prelude::*;
 
 const DIR: &str = env!("CARGO_MANIFEST_DIR");
 
 fn word(sys: &mut Atmega328pSystem, pc: usize, opcode: u16) {
     sys.flash[pc * 2..pc * 2 + 2].copy_from_slice(&opcode.to_le_bytes());
+}
+
+fn irq_loop(vector: u32) -> Atmega328pSystem {
+    let mut sys = Atmega328pSystem::new();
+    sys.cpu.sp = 0x08ff;
+    word(&mut sys, 0, 0x9478); // SEI
+    word(&mut sys, 1, 0xcfff); // RJMP -1
+    word(&mut sys, vector as usize * 2, 0x9543); // INC r20
+    word(&mut sys, vector as usize * 2 + 1, 0x9518); // RETI
+    sys
+}
+
+fn compare_varied_slices(
+    mut reference: Atmega328pSystem,
+    mut batched: Atmega328pSystem,
+    slices: &[u64],
+    mut before_slice: impl FnMut(usize, &mut Atmega328pSystem, &mut Atmega328pSystem),
+) -> (Atmega328pSystem, usize) {
+    let mut limit = 0;
+    let mut steps = 0;
+    for (i, &size) in slices.iter().enumerate() {
+        before_slice(i, &mut reference, &mut batched);
+        limit += size;
+        while reference.current_tick.0 < limit && !reference.is_halted() {
+            if reference.step_one_reference().is_none() {
+                break;
+            }
+            steps += 1;
+        }
+        batched.run_until(essiun_core::time::Tick(limit));
+        assert_eq!(
+            reference.debug_state_fingerprint(),
+            batched.debug_state_fingerprint(),
+            "slice {i}"
+        );
+        assert_eq!(reference.halt_reason(), batched.halt_reason(), "slice {i}");
+    }
+    (batched, steps)
+}
+
+#[test]
+fn cpu_windows_cover_timer_busy_loops() {
+    let mut timer0 = irq_loop(essiun_atmega328p::timer::TIMER0_OVF_VECT);
+    timer0.timer0.tccrb = 3; // prescaler 64
+    timer0.timer0.timsk = 1;
+    let mut timer0_ref = irq_loop(essiun_atmega328p::timer::TIMER0_OVF_VECT);
+    timer0_ref.timer0.tccrb = 3;
+    timer0_ref.timer0.timsk = 1;
+    let slices = [7, 300, 16_000, 3, 1000, 16_000, 16_000, 16_000];
+    let (result, steps) = compare_varied_slices(timer0_ref, timer0, &slices, |_, _, _| {});
+    assert!(result.cpu.r[20] > 0);
+    assert!(
+        result.window_insns() * 10 >= steps as u64 * 9,
+        "{} / {steps}",
+        result.window_insns()
+    );
+
+    let mut timer1 = irq_loop(essiun_atmega328p::timer::TIMER1_COMPA_VECT);
+    timer1.timer1.tccrb = 0x09; // CTC, prescaler 1
+    timer1.timer1.ocra = 1999;
+    timer1.timer1.timsk = 2;
+    let mut timer1_ref = irq_loop(essiun_atmega328p::timer::TIMER1_COMPA_VECT);
+    timer1_ref.timer1.tccrb = 0x09;
+    timer1_ref.timer1.ocra = 1999;
+    timer1_ref.timer1.timsk = 2;
+    let (result, steps) = compare_varied_slices(timer1_ref, timer1, &slices, |_, _, _| {});
+    assert!(result.cpu.r[20] > 0);
+    assert!(
+        result.window_insns() * 10 >= steps as u64 * 9,
+        "{} / {steps}",
+        result.window_insns()
+    );
+}
+
+#[test]
+fn platformio_cpu_windows_cover_busy_firmware() {
+    for name in ["timer1_ctc", "compute_bench"] {
+        let Some(hex) = essiun_testkit::firmware::build_pio_hex(DIR, name) else {
+            continue;
+        };
+        let image = essiun_core::hex::parse(std::str::from_utf8(&hex).unwrap()).unwrap();
+        let mut a = Atmega328pSystem::new();
+        let mut b = Atmega328pSystem::new();
+        for block in &image.blocks {
+            a.load_flash(block.address as usize, &block.bytes);
+            b.load_flash(block.address as usize, &block.bytes);
+        }
+        let slices = [
+            7, 300, 16_000, 3, 1000, 16_000, 16_000, 16_000, 16_000, 16_000, 16_000, 16_000, 16_000,
+        ];
+        let (result, steps) = compare_varied_slices(a, b, &slices, |_, _, _| {});
+        assert!(
+            result.window_insns() * 10 >= steps as u64 * 9,
+            "{name}: {} / {steps}",
+            result.window_insns()
+        );
+    }
+}
+
+#[test]
+fn adc_deadline_matches_reference_without_toolchain() {
+    let mut a = irq_loop(essiun_atmega328p::adc::ADC_VECT);
+    a.adc.io_write(0x7a, 0xcf); // ADEN, ADSC, ADIE, prescaler 128
+    let mut b = irq_loop(essiun_atmega328p::adc::ADC_VECT);
+    b.adc.io_write(0x7a, 0xcf);
+    let (result, _) = compare_varied_slices(a, b, &[7, 300, 16000, 3, 1000], |_, _, _| {});
+    assert!(result.cpu.r[20] > 0);
+}
+
+#[test]
+fn analog_comparator_observation_matches_reference_without_toolchain() {
+    let mut a = irq_loop(essiun_atmega328p::analog_comparator::ANALOG_COMP_VECT);
+    let mut b = irq_loop(essiun_atmega328p::analog_comparator::ANALOG_COMP_VECT);
+    for sys in [&mut a, &mut b] {
+        sys.ac.set_ain0_mv(1000);
+        sys.ac.set_ain1_mv(2000);
+        sys.ac.io_write(0x50, 0x08); // toggle interrupt
+    }
+    let (result, _) = compare_varied_slices(a, b, &[7, 300, 16000, 3, 1000, 300], |i, a, b| {
+        if i > 0 {
+            let mv = if i & 1 == 0 { 1000 } else { 3000 };
+            a.ac.set_ain0_mv(mv);
+            b.ac.set_ain0_mv(mv);
+        }
+    });
+    assert!(result.cpu.r[20] > 0);
+}
+
+#[test]
+fn timer_event_at_window_edge_matches_reference_without_toolchain() {
+    let mut a = Atmega328pSystem::new();
+    a.cpu.sp = 0x08ff;
+    word(&mut a, 0, 0x9478); // SEI
+    for pc in 1..4 {
+        word(&mut a, pc, 0);
+    }
+    word(&mut a, 4, 0x940e); // CALL word 10, four cycles
+    word(&mut a, 5, 10);
+    word(&mut a, 10, 0xcfff);
+    word(&mut a, 32, 0x9543); // Timer0 overflow vector
+    word(&mut a, 33, 0x9518);
+    a.timer0.tccrb = 1;
+    a.timer0.tcnt = 0xf8; // overflow on cycle 8
+    a.timer0.timsk = 1;
+    let mut b = Atmega328pSystem::new();
+    b.cpu.sp = a.cpu.sp;
+    b.flash.clone_from(&a.flash);
+    b.timer0.tccrb = 1;
+    b.timer0.tcnt = 0xf8;
+    b.timer0.timsk = 1;
+    let (result, _) = compare_varied_slices(a, b, &[8, 7, 300, 16000, 3, 1000], |_, _, _| {});
+    assert!(result.cpu.r[20] > 0);
+}
+
+#[test]
+fn timed_usart_rx_deadline_matches_reference_without_toolchain() {
+    let mut a = irq_loop(essiun_atmega328p::usart::USART_RX_VECT);
+    let mut b = irq_loop(essiun_atmega328p::usart::USART_RX_VECT);
+    for sys in [&mut a, &mut b] {
+        sys.usart0.io_write(0xc1, 0x90); // RXEN and RXCIE
+        sys.set_uart_rx_baud_override(Some(1_000_000));
+    }
+    let (result, _) = compare_varied_slices(a, b, &[7, 300, 16000, 3, 1000], |i, a, b| {
+        if i == 1 {
+            assert_eq!(a.push_uart_rx_timed(0x55), b.push_uart_rx_timed(0x55));
+        }
+    });
+    assert!(result.cpu.r[20] > 0);
+}
+
+#[test]
+fn eeprom_ready_deadline_matches_reference_without_toolchain() {
+    let mut a = irq_loop(essiun_atmega328p::eeprom::EE_READY_VECT);
+    let mut b = irq_loop(essiun_atmega328p::eeprom::EE_READY_VECT);
+    for sys in [&mut a, &mut b] {
+        sys.eeprom.set_write_cycles(200);
+        sys.eeprom.io_write(0x40, 0x55);
+        sys.eeprom.io_write(0x3f, 0x0c); // EERIE, EEMPE
+        sys.eeprom.io_write(0x3f, 0x0a); // EERIE, EEPE
+    }
+    let (result, _) = compare_varied_slices(a, b, &[7, 300, 16000, 3, 1000], |_, _, _| {});
+    assert!(result.cpu.r[20] > 0);
+}
+
+#[test]
+fn cached_two_word_second_word_patch_matches_reference() {
+    let mut a = Atmega328pSystem::new();
+    let mut b = Atmega328pSystem::new();
+    for sys in [&mut a, &mut b] {
+        word(sys, 0, 0x9000); // LDS r0, 0x0100
+        word(sys, 1, 0x0100);
+        word(sys, 2, 0xcffd); // RJMP -3
+        sys.bus
+            .write8(&essiun_atmega328p::bus::AvrBusCtx, 0x0100, 0x11)
+            .unwrap();
+        sys.bus
+            .write8(&essiun_atmega328p::bus::AvrBusCtx, 0x0101, 0x22)
+            .unwrap();
+    }
+    let (b, _) = compare_varied_slices(a, b, &[7, 300, 16_000, 3, 1000], |i, a, b| {
+        if i == 1 {
+            word(a, 1, 0x0101);
+            word(b, 1, 0x0101);
+        }
+    });
+    assert_eq!(b.cpu.r[0], 0x22);
 }
 
 fn live_byte(sys: &Atmega328pSystem, addr: u64) -> u8 {
@@ -274,6 +481,8 @@ fn run_until_platformio_slice_equivalence() {
         "eeprom_int",
         "wdt_safety",
         "compute_bench",
+        "timer1_ctc",
+        "usart_spam",
     ] {
         let Some(hex) = essiun_testkit::firmware::build_pio_hex(DIR, name) else {
             continue;
@@ -441,6 +650,8 @@ fn platformio_reference_equivalence() {
         "eeprom_int",
         "wdt_safety",
         "compute_bench",
+        "timer1_ctc",
+        "usart_spam",
     ] {
         let Some(hex) = essiun_testkit::firmware::build_pio_hex(DIR, name) else {
             continue;

@@ -24,6 +24,8 @@ const SRAM_END: u32 = SRAM_BASE + SRAM_SIZE as u32; // 0x0900
 pub struct Atmega328pBus {
     /// Register file shadow (0x00-0x1F).
     /// Refreshed around slow instructions; fast instructions leave it stale.
+    /// For live register values use `Atmega328pSystem::read_memory_u64` or
+    /// `BoardSystem::read_memory` rather than this mirror.
     pub reg_shadow: [u8; 32],
     /// SRAM (2KB).
     sram: [u8; SRAM_SIZE],

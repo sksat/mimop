@@ -41,6 +41,9 @@ const PERIPHERAL_IO_ADDRS: &[u32] = &[
 pub struct Atmega328pSystem {
     pub cpu: AvrCpuState,
     pub flash: Vec<u8>,
+    /// Data bus and register mirror. The register shadow is synced on slow
+    /// steps only and can lag fast CPU steps. Observe live data with
+    /// [`Self::read_memory_u64`] or `BoardSystem::read_memory`.
     pub bus: Atmega328pBus,
     decode_cache: DecodeCache,
     pub gpio: AvrGpio,
@@ -66,6 +69,8 @@ pub struct Atmega328pSystem {
     irq_inhibit: bool,
     /// CPU cycles not yet applied to peripherals. Zero at every public boundary.
     periph_lag: u64,
+    /// Instructions executed inside CPU-only windows (diagnostic only).
+    window_insns: u64,
     /// Snapshot of TCNT1H/ICR1H before instruction execution.
     /// Used for TEMP latch when firmware reads the low byte.
     timer1_tcnt_h_snap: u8,
@@ -105,6 +110,7 @@ impl Atmega328pSystem {
             halt_reason: None,
             irq_inhibit: false,
             periph_lag: 0,
+            window_insns: 0,
             timer1_tcnt_h_snap: 0,
             timer1_icr_h_snap: 0,
             adc_result_snap: 0,
@@ -114,6 +120,12 @@ impl Atmega328pSystem {
 
     pub fn is_halted(&self) -> bool {
         self.halted
+    }
+
+    /// Number of instructions executed inside CPU-only windows.
+    #[doc(hidden)]
+    pub fn window_insns(&self) -> u64 {
+        self.window_insns
     }
 
     /// Inject the device model present on the TWI/I2C bus (replaces the default
@@ -549,6 +561,7 @@ impl Atmega328pSystem {
             let periph_lag = &mut self.periph_lag;
             let irq_inhibit = &mut self.irq_inhibit;
             let stop = due - MAX_INSN_CYCLES;
+            let mut window_insns = 0u64;
             let flash_len = flash.len();
             while current_tick.0 < stop {
                 let pc = cpu.pc as usize;
@@ -569,14 +582,16 @@ impl Atmega328pSystem {
                 }
                 cpu.pc += words as u32;
                 let i_before = cpu.flag(crate::cpu::state::SREG_I);
-                let Ok(ExecResult { cycles, skip_next }) =
-                    Self::fast_execute(cpu, bus, flash, insn)
-                else {
-                    // Eligibility excludes bus errors; retain a defensive stop.
-                    self.halted = true;
-                    self.halt_reason = Some("fast execution bus error".into());
-                    break;
-                };
+                let ExecResult { cycles, skip_next } =
+                    match Self::fast_execute(cpu, bus, flash, insn) {
+                        Ok(result) => result,
+                        Err(e) => {
+                            // Eligibility excludes bus errors; retain a defensive stop.
+                            self.halted = true;
+                            self.halt_reason = Some(format!("Bus error: {:?}", e));
+                            break;
+                        }
+                    };
                 let mut step_cycles = u64::from(cycles);
                 if skip_next {
                     let skip_pc = cpu.pc as usize;
@@ -591,6 +606,7 @@ impl Atmega328pSystem {
                 }
                 debug_assert!(step_cycles <= MAX_INSN_CYCLES);
                 *current_tick = Tick(current_tick.0 + step_cycles);
+                window_insns += 1;
                 *periph_lag += step_cycles;
                 if !i_before && cpu.flag(crate::cpu::state::SREG_I) {
                     *irq_inhibit = true;
@@ -601,6 +617,7 @@ impl Atmega328pSystem {
                     *irq_inhibit = false;
                 }
             }
+            self.window_insns += window_insns;
             self.advance_peripherals(self.periph_lag);
             self.periph_lag = 0;
             if !self.halted && self.current_tick.0 < due {
@@ -629,11 +646,11 @@ impl Atmega328pSystem {
         }
     }
 
+    /// Bulk-advance every peripheral by `n` cycles. The peripherals are
+    /// independent over a window: the analog comparator only reads ADMUX /
+    /// ADCSRA.ADEN / ADCSRB.ACME and the input voltages, none of which an ADC
+    /// conversion changes, and comparator-triggered ADC starts are not modeled.
     fn advance_peripherals(&mut self, n: u64) {
-        if !self.adc.tick_idle() {
-            self.tick_peripherals_per_cycle(n);
-            return;
-        }
         self.timer0.advance(n);
         self.timer1.advance(n);
         self.timer2.advance(n);
