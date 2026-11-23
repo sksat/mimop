@@ -56,6 +56,7 @@ impl ClkDiv {
     ///
     /// Returns the period in ticks for this cycle. The fractional accumulator
     /// causes occasional +1 tick periods to maintain average frequency.
+    #[inline(always)]
     pub fn period_ticks(&mut self) -> u64 {
         let int_part = if self.int == 0 {
             65536u64
@@ -65,14 +66,9 @@ impl ClkDiv {
         if self.frac == 0 {
             return int_part;
         }
-        // Add fractional part to accumulator
-        self.accum += self.frac as u16;
-        if self.accum >= 256 {
-            self.accum -= 256;
-            int_part + 1
-        } else {
-            int_part
-        }
+        let sum = self.accum + self.frac as u16;
+        self.accum = sum & 0xff;
+        int_part + (sum >> 8) as u64
     }
 }
 
@@ -392,6 +388,13 @@ impl PioBlock {
         (self.active_sm_count != 0).then_some(Tick(self.next_due_cached))
     }
 
+    /// Scheduler deadline, with MAX for an idle block. Disabled SM entries
+    /// are MAX, so the cached minimum already has this representation.
+    #[inline]
+    pub fn next_due_or_max(&self) -> u64 {
+        self.next_due_cached
+    }
+
     #[inline]
     pub fn is_due(&self, tick: Tick) -> bool {
         self.active_sm_count != 0 && self.next_due_cached == tick.0
@@ -444,7 +447,7 @@ impl PioBlock {
         self.step_reference(tick, gpio_in);
     }
 
-    #[inline]
+    #[inline(always)]
     fn step_single_fast(&mut self, i: usize, gpio_in: u32) -> bool {
         let sm = &self.sm[i];
         if sm.delay_remaining != 0 {
@@ -460,8 +463,9 @@ impl PioBlock {
             FastOp::SetPins(data) | FastOp::SetPindirs(data) if sm.stall.is_none() => {
                 let config = &self.sm_config[i];
                 let mask = super::execute::pin_mask(config.set_base, config.set_count);
-                let value =
-                    super::execute::scatter_bits(data as u32, config.set_base, config.set_count);
+                // The SET immediate has at most five bits. Reuse the pin
+                // mask instead of building its low-bit form a second time.
+                let value = (data as u32).rotate_left(config.set_base as u32) & mask;
                 if matches!(entry.fast, FastOp::SetPins(_)) {
                     self.gpio_out = (self.gpio_out & !mask) | (value & mask);
                 } else {
@@ -487,7 +491,17 @@ impl PioBlock {
             _ => return false,
         }
         self.last_gpio_in = gpio_in;
-        self.schedule_next(i);
+        // A single enabled SM is the cached minimum. An integer divider
+        // leaves its fractional accumulator untouched.
+        let div = &mut self.clkdiv[i];
+        let period = if div.frac == 0 {
+            if div.int == 0 { 65536 } else { div.int as u64 }
+        } else {
+            div.period_ticks()
+        };
+        let next = (Tick(self.sm_next_due[i]) + essiun_core::time::TickDelta(period)).0;
+        self.sm_next_due[i] = next;
+        self.next_due_cached = next;
         true
     }
 
@@ -825,6 +839,37 @@ mod tests {
             assert!(block.step_single_fast(0, 0x1234_5678));
             assert_eq!(block.last_gpio_in(), 0x1234_5678);
             assert_eq!(block.next_due(), Some(Tick(3)));
+        }
+    }
+
+    #[test]
+    fn single_sm_integer_divider_matches_reference_and_preserves_fraction() {
+        for int in [0, 3] {
+            let make_block = || {
+                let mut block = PioBlock::new();
+                block.instr_mem[0] = encode_set_pins(1, 0);
+                block.sm_config[0].wrap_top = 0;
+                block.clkdiv[0].int = int;
+                block.clkdiv[0].frac = 128;
+                block.set_ctrl(1, Tick(0));
+                block
+            };
+            let mut fast = make_block();
+            let mut reference = make_block();
+            // Build a nonzero accumulator, then hold it across integer
+            // cycles before restoring the fractional divider.
+            for frac in [128, 0, 0, 128, 128] {
+                fast.clkdiv[0].frac = frac;
+                reference.clkdiv[0].frac = frac;
+                let due = fast.next_due().unwrap();
+                assert_eq!(reference.next_due(), Some(due));
+                fast.step(due, 0x1234);
+                reference.step_reference(due, 0x1234);
+                assert_eq!(fast.next_due(), reference.next_due());
+                assert_eq!(fast.clkdiv[0].accum, reference.clkdiv[0].accum);
+                assert_eq!(fast.gpio_out(), reference.gpio_out());
+                assert_eq!(fast.sm[0].pc, reference.sm[0].pc);
+            }
         }
     }
 

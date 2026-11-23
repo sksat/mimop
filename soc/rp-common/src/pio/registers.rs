@@ -268,22 +268,10 @@ impl PioBlock {
         // bits[11:8]  = RXEMPTY (per-SM RX FIFO empty, reset = 0xF)
         // bits[19:16] = TXFULL  (per-SM TX FIFO full)
         // bits[27:24] = TXEMPTY (per-SM TX FIFO empty, reset = 0xF)
-        let mut val = 0u32;
-        for i in 0..4 {
-            if self.fifo[i].rx_full() {
-                val |= 1 << i; // RXFULL [3:0]
-            }
-            if self.fifo[i].rx_empty() {
-                val |= 1 << (8 + i); // RXEMPTY [11:8]
-            }
-            if self.fifo[i].tx_full() {
-                val |= 1 << (16 + i); // TXFULL [19:16]
-            }
-            if self.fifo[i].tx_empty() {
-                val |= 1 << (24 + i); // TXEMPTY [27:24]
-            }
-        }
-        val
+        self.fifo[0].status_bits()
+            | (self.fifo[1].status_bits() << 1)
+            | (self.fifo[2].status_bits() << 2)
+            | (self.fifo[3].status_bits() << 3)
     }
 
     // -----------------------------------------------------------------------
@@ -291,14 +279,10 @@ impl PioBlock {
     // -----------------------------------------------------------------------
 
     fn read_flevel(&self) -> u32 {
-        let mut val = 0u32;
-        for i in 0..4 {
-            let tx_level = self.fifo[i].tx_level() as u32 & 0xF;
-            let rx_level = self.fifo[i].rx_level() as u32 & 0xF;
-            val |= tx_level << (i * 8);
-            val |= rx_level << (i * 8 + 4);
-        }
-        val
+        self.fifo[0].level_bits()
+            | (self.fifo[1].level_bits() << 8)
+            | (self.fifo[2].level_bits() << 16)
+            | (self.fifo[3].level_bits() << 24)
     }
 
     // -----------------------------------------------------------------------

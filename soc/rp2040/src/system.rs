@@ -179,6 +179,77 @@ fn resolve_gpio_with(
     resolved_gpio.set_input(gpio_input);
 }
 
+/// Inputs to GPIO resolution that cannot change during a quiet core-0 window.
+struct QuietGpioResolve {
+    base_out: u32,
+    base_oe: u32,
+    pio0_mask: u32,
+    pio1_mask: u32,
+    input: u32,
+    /// Whether a resolve already ran in this loop invocation; until then
+    /// `resolved_gpio` may be stale against host pokes and must be rebuilt.
+    primed: bool,
+}
+
+impl QuietGpioResolve {
+    fn new(periph: &Peripherals, input: u32) -> Self {
+        let pwm_mask = periph.io_bank0.func_mask(4) as u32;
+        let pio0_mask = periph.io_bank0.func_mask(6) as u32;
+        let pio1_mask = periph.io_bank0.func_mask(7) as u32;
+        let (pwm_out, pwm_oe) = if pwm_mask != 0 {
+            periph.pwm.gpio_outputs()
+        } else {
+            (0, 0)
+        };
+        let sio_mask = ((1u32 << 30) - 1) & !(pwm_mask | pio0_mask | pio1_mask);
+        Self {
+            base_out: (periph.sio.gpio.out() & sio_mask) | (pwm_out & pwm_mask),
+            base_oe: (periph.sio.gpio.oe() & sio_mask) | (pwm_oe & pwm_mask),
+            pio0_mask,
+            pio1_mask,
+            input,
+            primed: false,
+        }
+    }
+
+    #[inline(always)]
+    fn settle(
+        &mut self,
+        periph: &mut Peripherals,
+        gpio: &mut GpioState,
+        profile: &mut ProfileCounters,
+    ) {
+        // No host code runs in this window. SIO, IO_BANK0 and PWM writes exit
+        // it, and the input layers are not modified here. Only PIO outputs
+        // can vary between successive resolutions.
+        profile.inc_gpio_resolves();
+        let out = self.base_out
+            | (periph.pio0.gpio_out() & self.pio0_mask)
+            | (periph.pio1.gpio_out() & self.pio1_mask);
+        let oe = self.base_oe
+            | (periph.pio0.gpio_oe() & self.pio0_mask)
+            | (periph.pio1.gpio_oe() & self.pio1_mask);
+        // After the first resolve here, `gpio` holds exactly this function of
+        // the fixed inputs, so equal out/oe means an identical resolve.
+        if self.primed && out == gpio.out() && oe == gpio.oe() {
+            return;
+        }
+        self.primed = true;
+        gpio.set_out(out);
+        gpio.set_oe(oe);
+        gpio.set_input(self.input);
+        periph.sio.gpio.set_input((out & oe) | (self.input & !oe));
+    }
+}
+
+#[inline(always)]
+fn pio_next_due(periph: &Peripherals) -> u64 {
+    periph
+        .pio0
+        .next_due_or_max()
+        .min(periph.pio1.next_due_or_max())
+}
+
 /// Top-level RP2040 system emulator.
 ///
 /// Owns all subsystems and coordinates scheduling using `find_earliest_due`
@@ -731,7 +802,21 @@ impl Rp2040System {
             };
             let mut tick = self.current_tick;
             let mut slow_result = None;
+            let mut next_pio = if INLINE_PIO {
+                pio_next_due(sys_bus.periph)
+            } else {
+                u64::MAX
+            };
+            let mut quiet_gpio = INLINE_PIO.then(|| {
+                QuietGpioResolve::new(
+                    sys_bus.periph,
+                    self.board_gpio_input | self.circuit_gpio_input | self.external_gpio_input,
+                )
+            });
             while tick < end {
+                if INLINE_PIO {
+                    debug_assert_eq!(next_pio, pio_next_due(sys_bus.periph));
+                }
                 sys_bus.profile.inc_total_steps();
                 sys_bus.profile.inc_cpu_steps();
                 sys_bus.effects.batch_break = false;
@@ -763,15 +848,27 @@ impl Rp2040System {
                     slow_result = Some(result);
                     break;
                 }
-                if INLINE_PIO {
-                    step_due_pio_at(sys_bus.periph, &self.resolved_gpio, sys_bus.effects, tick);
-                    settle_gpio_with(
+                if INLINE_PIO && next_pio == tick.0 {
+                    if sys_bus.periph.pio0.next_due_or_max() == tick.0 {
+                        sys_bus
+                            .periph
+                            .pio0
+                            .step(tick, gpio_pin_level_of(&self.resolved_gpio));
+                    }
+                    if sys_bus.periph.pio1.next_due_or_max() == tick.0 {
+                        sys_bus
+                            .periph
+                            .pio1
+                            .step(tick, gpio_pin_level_of(&self.resolved_gpio));
+                    }
+                    next_pio = pio_next_due(sys_bus.periph);
+                    quiet_gpio.as_mut().unwrap().settle(
                         sys_bus.periph,
                         &mut self.resolved_gpio,
-                        sys_bus.effects,
                         sys_bus.profile,
-                        self.board_gpio_input | self.circuit_gpio_input | self.external_gpio_input,
                     );
+                    // No GPIO-changing CPU access can stay in this quiet window.
+                    debug_assert!(!sys_bus.effects.gpio_dirty);
                 }
                 if sys_bus.periph.timer.has_armed_alarms() {
                     sys_bus.profile.inc_timer_settles();
@@ -2832,6 +2929,13 @@ struct SystemBus<'a> {
 
 impl<'a> SystemBus<'a> {
     #[inline(always)]
+    fn is_memory_candidate(address: u32) -> bool {
+        // RP2040_MEMORY_MAP and ArbitratedBus's SimpleBus contain only ROM,
+        // XIP and SRAM, all below the peripheral address space.
+        address < 0x4000_0000
+    }
+
+    #[inline(always)]
     fn pio_access_stays_local(&self, region: &MmioRegion, is_write: bool) -> bool {
         if let MmioRegion::Pio { index, offset, .. } = region {
             let pio = if *index == 0 {
@@ -3165,8 +3269,10 @@ impl<'a> SystemBus<'a> {
 impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     fn read8(&mut self, ctx: &MasterId, address: u32) -> Result<u8, essiun_core::bus::BusError> {
         self.profile.inc_bus_reads();
-        // Try memory first
-        if let Ok(v) = self.bus.read8(ctx, address) {
+        // Memory is the common case; peripherals bypass its region scan.
+        if Self::is_memory_candidate(address)
+            && let Ok(v) = self.bus.read8(ctx, address)
+        {
             return Ok(v);
         }
         // Try peripherals (read32 and extract byte)
@@ -3179,7 +3285,9 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
 
     fn read16(&mut self, ctx: &MasterId, address: u32) -> Result<u16, essiun_core::bus::BusError> {
         self.profile.inc_bus_reads();
-        if let Ok(v) = self.bus.read16(ctx, address) {
+        if Self::is_memory_candidate(address)
+            && let Ok(v) = self.bus.read16(ctx, address)
+        {
             return Ok(v);
         }
         if let Some(word) = self.route_read32(address & !3) {
@@ -3191,7 +3299,9 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
 
     fn read32(&mut self, ctx: &MasterId, address: u32) -> Result<u32, essiun_core::bus::BusError> {
         self.profile.inc_bus_reads();
-        if let Ok(v) = self.bus.read32(ctx, address) {
+        if Self::is_memory_candidate(address)
+            && let Ok(v) = self.bus.read32(ctx, address)
+        {
             return Ok(v);
         }
         if let Some(v) = self.route_read32(address) {
@@ -3207,7 +3317,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         value: u8,
     ) -> Result<(), essiun_core::bus::BusError> {
         self.profile.inc_bus_writes();
-        if self.bus.write8(ctx, address, value).is_ok() {
+        if Self::is_memory_candidate(address) && self.bus.write8(ctx, address, value).is_ok() {
             return Ok(());
         }
         // Try native sub-word write for FIFO/side-effect registers first.
@@ -3234,7 +3344,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         value: u16,
     ) -> Result<(), essiun_core::bus::BusError> {
         self.profile.inc_bus_writes();
-        if self.bus.write16(ctx, address, value).is_ok() {
+        if Self::is_memory_candidate(address) && self.bus.write16(ctx, address, value).is_ok() {
             return Ok(());
         }
         // Try native sub-word write for FIFO/side-effect registers first.
@@ -3261,7 +3371,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         value: u32,
     ) -> Result<(), essiun_core::bus::BusError> {
         self.profile.inc_bus_writes();
-        if self.bus.write32(ctx, address, value).is_ok() {
+        if Self::is_memory_candidate(address) && self.bus.write32(ctx, address, value).is_ok() {
             return Ok(());
         }
         if self.route_write32(address, value) {
@@ -4816,6 +4926,37 @@ mod tests {
         // TX got the byte; RX was not popped by an RMW read.
         assert_eq!(sys.periph.uart0.drain_tx(), vec![0x41]);
         assert_eq!(sys.periph.uart0.read_dr() & 0xFF, 0xCD);
+    }
+
+    #[test]
+    fn unmapped_peripheral_space_keeps_system_bus_errors() {
+        let mut sys = Rp2040System::new();
+        let (_cpu, nvic, _cache) = sys.core0.as_parts_mut();
+        let mut bus = SystemBus {
+            bus: &mut sys.bus,
+            nvic,
+            core_id: 0,
+            periph: &mut sys.periph,
+            dma: &mut sys.dma,
+            current_tick: sys.current_tick,
+            profile: &mut sys.profile,
+            effects: &mut sys.effects,
+        };
+        for address in [0x6000_0000, 0x6000_0001] {
+            let expected = essiun_core::bus::BusError::Unmapped { address };
+            assert_eq!(bus.read8(&MasterId::Cpu0, address), Err(expected.clone()));
+            assert_eq!(bus.read16(&MasterId::Cpu0, address), Err(expected.clone()));
+            assert_eq!(bus.read32(&MasterId::Cpu0, address), Err(expected.clone()));
+            assert_eq!(
+                bus.write8(&MasterId::Cpu0, address, 1),
+                Err(expected.clone())
+            );
+            assert_eq!(
+                bus.write16(&MasterId::Cpu0, address, 1),
+                Err(expected.clone())
+            );
+            assert_eq!(bus.write32(&MasterId::Cpu0, address, 1), Err(expected));
+        }
     }
 
     /// APB SET alias (offset +0x2000) must still apply atomic set semantics

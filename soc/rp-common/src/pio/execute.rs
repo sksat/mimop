@@ -308,6 +308,19 @@ impl PioFifo {
         self.rx_count
     }
 
+    #[inline]
+    pub(crate) fn status_bits(&self) -> u32 {
+        (u32::from(self.rx_count >= self.rx_depth))
+            | (u32::from(self.rx_count == 0) << 8)
+            | (u32::from(self.tx_count >= self.tx_depth) << 16)
+            | (u32::from(self.tx_count == 0) << 24)
+    }
+
+    #[inline]
+    pub(crate) fn level_bits(&self) -> u32 {
+        (self.tx_count as u32 & 0xf) | ((self.rx_count as u32 & 0xf) << 4)
+    }
+
     /// Peek at the front of the RX FIFO without popping.
     pub fn rx_peek(&self) -> Option<u32> {
         if self.rx_count == 0 {
@@ -388,7 +401,7 @@ impl GpioPending {
 ///
 /// RP2040 PIO uses 32-bit pin space (0-31). Only GPIO 0-29 physically exist,
 /// but the PIO hardware wraps at 32 regardless.
-#[inline]
+#[inline(always)]
 pub(super) fn pin_mask(base: u8, count: u8) -> u32 {
     if count == 0 {
         return 0;
@@ -1056,7 +1069,7 @@ fn exec_set(
 }
 
 /// Advance PC with wrap support.
-#[inline]
+#[inline(always)]
 pub fn advance_pc(sm: &mut SmState, config: &SmConfig) {
     if sm.pc == config.wrap_top {
         sm.pc = config.wrap_bottom;

@@ -124,6 +124,21 @@ fn sort_map_entries(s: &str) -> String {
 fn assert_same(reference: &Rp2040System, candidate: &Rp2040System, what: &str) {
     assert_eq!(reference.current_tick, candidate.current_tick, "{what}");
     assert_eq!(state(reference), state(candidate), "{what}");
+    #[cfg(feature = "profile")]
+    {
+        assert_eq!(
+            reference.profile.bus_reads, candidate.profile.bus_reads,
+            "{what}"
+        );
+        assert_eq!(
+            reference.profile.bus_writes, candidate.profile.bus_writes,
+            "{what}"
+        );
+        assert_eq!(
+            reference.profile.gpio_resolves, candidate.profile.gpio_resolves,
+            "{what}"
+        );
+    }
     let a = reference.bus.sram();
     let b = candidate.bus.sram();
     for offset in (0..a.size()).step_by(4) {
@@ -370,6 +385,110 @@ fn pio_gpio_feedback_and_cross_block() {
     probe.run_until(Tick(2_000));
     assert!(probe.batched_ticks() > 0);
     check(cross, 400);
+}
+
+#[test]
+fn pio_fractional_blocks_drive_separate_pins() {
+    let make = || {
+        let mut sys = settled(parked_loop());
+        sys.write_io_bank0(0x4001_4004, 6);
+        sys.write_io_bank0(0x4001_400c, 7); // GPIO1 belongs to PIO1
+        pio_program(&mut sys, 0, &[0xE001, 0xE000], 1);
+        pio_program(&mut sys, 1, &[0xE001, 0xE000], 2);
+        let now = sys.current_tick;
+        sys.periph
+            .pio0
+            .write_reg(0x0C8, 0x0001_8000, WriteKind::Normal, now);
+        sys.periph
+            .pio1
+            .write_reg(0x0C8, 0x0002_4000, WriteKind::Normal, now);
+        sys.periph
+            .pio1
+            .write_reg(0x0DC, (1 << 26) | (1 << 5), WriteKind::Normal, now);
+        sys.step_one();
+        sys
+    };
+    let mut probe = make();
+    probe.run_until(Tick(300));
+    assert!(probe.fused_ticks() > 200);
+    check(make, 300);
+}
+
+#[test]
+fn pio_oe_only_changes_are_resolved() {
+    let make = || {
+        let mut sys = settled(parked_loop());
+        sys.write_io_bank0(0x4001_4004, 6);
+        pio_program(&mut sys, 0, &[0xE081, 0xE080], 1); // SET PINDIRS 1, 0
+        sys.step_one();
+        sys
+    };
+    let mut probe = make();
+    probe.run_until(Tick(300));
+    assert!(probe.fused_ticks() > 200);
+    check(make, 100);
+}
+
+#[test]
+fn pio_first_fused_resolve_sees_host_gpio_pokes() {
+    let make = || {
+        let mut sys = pio_with_code(&[0xE7FE]);
+        // These public-field writes do not set gpio_dirty. The first PIO
+        // step in a new window must still observe them.
+        sys.periph.sio.gpio.set_out_bits(1 << 1);
+        sys.periph.sio.gpio.set_oe_bits(1 << 1);
+        sys.periph.io_bank0.write(0x4001_4004, 5); // GPIO0 now SIO
+        sys
+    };
+    let mut probe = make();
+    probe.run_until(Tick(100));
+    assert!(probe.fused_ticks() > 50);
+    check(make, 100);
+}
+
+#[test]
+fn pio_first_fused_resolve_refreshes_stale_input_with_unchanged_outputs() {
+    // The SM rewrites the same level every cycle, so PIO out/oe never change.
+    // Stale host pokes of the resolved input and SIO GPIO_IN must still be
+    // overwritten by the first in-loop resolve, as step_one does.
+    let make = || {
+        let mut sys = Rp2040System::new();
+        load(&[0xE7FE], 0x2000_0000, &mut sys);
+        sys.core0.cpu.pc = 0x2000_0000;
+        sys.core0.cpu.sp_main = 0x2004_0000;
+        sys = settled(sys);
+        sys.write_io_bank0(0x4001_4004, 6);
+        pio_program(&mut sys, 0, &[0xE001], 1);
+        sys.step_one();
+        sys.step_one();
+        sys.resolved_gpio.set_input(0x0dea_d000);
+        sys.periph.sio.gpio.set_input(0x0bad_0000);
+        sys
+    };
+    let mut probe = make();
+    probe.run_until(Tick(100));
+    assert!(probe.fused_ticks() > 50);
+    check(make, 100);
+}
+
+#[test]
+fn pio_cross_block_input_samples_resolved_output() {
+    let make = || {
+        let mut sys = settled(parked_loop());
+        sys.write_io_bank0(0x4001_4004, 6);
+        pio_program(&mut sys, 0, &[0xE001, 0xE000], 1);
+        pio_program(&mut sys, 1, &[0x20A0, 0x4001, 0x2020, 0x4001], 2);
+        let now = sys.current_tick;
+        sys.periph
+            .pio1
+            .write_reg(0x0C8, 0x0002_8000, WriteKind::Normal, now);
+        sys.step_one();
+        sys
+    };
+    let mut probe = make();
+    probe.run_until(Tick(300));
+    assert!(probe.fused_ticks() > 200);
+    check(make, 300);
 }
 
 #[test]
