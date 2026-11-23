@@ -328,16 +328,17 @@ fn batch_gain_dualcore_idle() {
 
     let batched = measure_steps_per_sec_with(&DUALCORE_IDLE_ELF, steps, Drive::RunUntil).unwrap();
     let gain = batched / per_tick;
-    // Wall clock: release ~1.6-1.7x. Debug measured 1.35-1.38x locally
-    // but 1.04x once on a loaded CI runner (step_one alone sped up), so
-    // the debug floor only guards against run_until being slower.
-    let min_gain = if cfg!(debug_assertions) { 1.0 } else { 1.25 };
+    // Wall clock: release ~1.6-1.7x, asserted in release only. Debug
+    // measured 1.35-1.38x locally but 1.04x once on a loaded CI runner
+    // (step_one alone sped up), so debug only reports it; the batched
+    // share above is the deterministic check.
+    let min_gain = 1.25;
     eprintln!(
         "  batch_gain_dualcore_idle: run_until {batched:.2e} / step_one {per_tick:.2e} \
          = {gain:.2}x, threshold >= {min_gain:.2}x"
     );
     assert!(
-        gain >= min_gain,
+        cfg!(debug_assertions) || gain >= min_gain,
         "run_until is only {gain:.2}x step_one on dualcore_idle, expected >= {min_gain}x. \
          Check: cpu_only_window refusals with core 1 running, run_cpu_only per-tick work."
     );

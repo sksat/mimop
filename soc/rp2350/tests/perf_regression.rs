@@ -352,10 +352,14 @@ fn batch_gain_dualcore_idle() {
     let min_gain = 1.05;
     println!(
         "rp2350 batch_gain_dualcore_idle: run_until {batched:.3e} / step_one {per_tick:.3e} \
-         = {gain:.2}x, threshold >= {min_gain:.2}x"
+         = {gain:.2}x, threshold >= {min_gain:.2}x (asserted in release only)"
     );
+    // Debug wall clock is not a usable signal on shared CI runners: it
+    // measured 1.18-1.23x locally but 0.86x once on CI (2fecd29). The
+    // batched path itself is pinned deterministically by
+    // `batch_equivalence.rs::dual_core_batch_path_is_taken`.
     assert!(
-        gain >= min_gain,
+        cfg!(debug_assertions) || gain >= min_gain,
         "run_until is only {gain:.2}x step_one on dualcore_idle, expected >= {min_gain}x. \
          Check: cpu_only_window refusals with core 1 running, batch per-tick work."
     );
