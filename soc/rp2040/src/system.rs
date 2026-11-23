@@ -2715,11 +2715,28 @@ fn cached_decode<'c>(
     master: &MasterId,
 ) -> Result<(&'c DecodedInsn, u32, bool), execute::CpuError> {
     let pc = cpu.pc;
-    cache.lookup_or_insert_with(pc, || {
-        let (insn, width) = execute::fetch_decode(cpu, bus, master)?;
-        bus.bus.mark_code(pc, width);
-        Ok((insn, width))
-    })
+    let entry = cache.entry_mut(pc);
+    if !entry.matches(pc) {
+        fill_decode_entry(entry, pc, cpu, bus, master)?;
+    }
+    Ok(entry.decoded())
+}
+
+/// A miss fetches, marks, and writes the selected slot in one cold call.
+/// Fetch errors leave the old slot untouched.
+#[cold]
+#[inline(never)]
+fn fill_decode_entry(
+    entry: &mut crate::cpu::decode_cache::DecodeCacheEntry,
+    pc: u32,
+    cpu: &CpuState,
+    bus: &mut SystemBus<'_>,
+    master: &MasterId,
+) -> Result<(), execute::CpuError> {
+    let (insn, width) = execute::fetch_decode(cpu, bus, master)?;
+    bus.bus.mark_code(pc, width);
+    entry.fill(pc, insn, width);
+    Ok(())
 }
 
 /// System bus wrapper that routes accesses to the correct peripheral.

@@ -48,15 +48,25 @@ impl CodeLineMap {
         (offset < RP2040_MEMORY_MAP.sram_size as u32).then_some((offset / CODE_LINE_BYTES) as usize)
     }
 
+    #[inline]
     fn mark_code(&mut self, address: u32, width: u32) {
-        if width == 0 {
+        let offset = address.wrapping_sub(RP2040_MEMORY_MAP.sram_base);
+        if offset >= RP2040_MEMORY_MAP.sram_size as u32 || width == 0 {
             return;
         }
-        let Some(first) = Self::line(address) else {
+        let first = (offset / CODE_LINE_BYTES) as usize;
+        self.bits[first / 64] |= 1u64 << (first % 64);
+        if width <= CODE_LINE_BYTES - (address & (CODE_LINE_BYTES - 1)) {
             return;
-        };
+        }
+        self.mark_more_lines(address, width, first);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn mark_more_lines(&mut self, address: u32, width: u32, first: usize) {
         let last = Self::line(address.saturating_add(width - 1)).unwrap_or(CODE_LINE_COUNT - 1);
-        for line in first..=last {
+        for line in first + 1..=last {
             self.bits[line / 64] |= 1u64 << (line % 64);
         }
     }
@@ -261,6 +271,7 @@ impl Default for ArbitratedBus {
 }
 
 impl ArbitratedBus {
+    #[inline]
     pub fn mark_code(&mut self, pc: u32, width: u32) {
         self.code_lines.mark_code(pc, width);
     }

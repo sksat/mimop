@@ -51,6 +51,8 @@ static DUALCORE_IDLE_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| firmware::build_asm(MANIFEST_DIR, "dualcore_idle"));
 static DUALCORE_CONTENTION_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| firmware::build_asm(MANIFEST_DIR, "dualcore_contention"));
+static ARITH_LOOP_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| firmware::build_c(MANIFEST_DIR, "arith_loop"));
 static DECODE_THRASH_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| firmware::build_asm(MANIFEST_DIR, "decode_thrash"));
 
@@ -319,6 +321,35 @@ fn batch_gain_dualcore_idle() {
         gain >= min_gain,
         "run_until is only {gain:.2}x step_one on dualcore_idle, expected >= {min_gain}x. \
          Check: cpu_only_window refusals with core 1 running, run_cpu_only per-tick work."
+    );
+}
+
+/// Fused core-0 loop on arith_loop (SRAM memcpy, stack traffic, calls).
+/// Host instruction counts put `run_until` at about 4.2x `step_one`
+/// (DESIGN.md §12.1). Before code-line invalidation every SRAM store
+/// flushed both decode caches and the ratio was about 1.14x, so the gate
+/// trips if per-store invalidation comes back or the fused loop stops
+/// being taken.
+#[test]
+fn batch_gain_arith_loop() {
+    let _serial = serialize_perf_test();
+    let steps = 1_000_000;
+    let Some(per_tick) = measure_steps_per_sec_with(&ARITH_LOOP_ELF, steps, Drive::PerTick) else {
+        eprintln!("skipping: arm-none-eabi toolchain not available");
+        return;
+    };
+    let batched = measure_steps_per_sec_with(&ARITH_LOOP_ELF, steps, Drive::RunUntil).unwrap();
+    let gain = batched / per_tick;
+    // The default test profile measures about 1.9x; release about 4x or more.
+    let min_gain = if cfg!(debug_assertions) { 1.4 } else { 2.0 };
+    eprintln!(
+        "  batch_gain_arith_loop: run_until {batched:.2e} / step_one {per_tick:.2e} \
+         = {gain:.2}x, threshold >= {min_gain:.2}x"
+    );
+    assert!(
+        gain >= min_gain,
+        "run_until is only {gain:.2}x step_one on arith_loop, expected >= {min_gain}x. \
+         Check: run_core0_quiet slow-path breaks, decode cache flushes on SRAM stores."
     );
 }
 
