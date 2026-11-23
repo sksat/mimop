@@ -101,6 +101,13 @@ jobs:
     name: Perf gate (Callgrind instruction counts)
     runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
     timeout-minutes: 30
+    # Non-blocking while the baseline is being calibrated on hosted runners.
+    # perf/icount-baseline.toml was first generated in a local ubuntu:24.04
+    # container on an AMD Ryzen host; runner CPUs vary (glibc memcpy IFUNC
+    # choice can shift Callgrind Ir). Replace the baseline with the
+    # `icount-report` artifact once several runs on different runner CPUs
+    # agree, then remove this line to make the gate blocking.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v6.0.2
       - name: Read rust-toolchain.toml
