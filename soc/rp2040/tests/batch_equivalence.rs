@@ -1750,3 +1750,111 @@ fn alarm_arrival_in_instruction_heavy_loop_matches_each_tick() {
         );
     }
 }
+
+#[test]
+fn pio_poll_firmware_stays_in_batch() {
+    for name in ["pio_ws2812", "pio_uart_tx"] {
+        let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name) else {
+            eprintln!("skipping {name}: toolchain unavailable");
+            continue;
+        };
+        compare_every_tick(|| elf_system(&elf), 1_000);
+        compare(elf_system(&elf), elf_system(&elf), &[3_000, 10_000, 40_000]);
+        let mut probe = elf_system(&elf);
+        probe.run_until(Tick(200_000));
+        assert!(probe.fused_ticks() > 100_000, "{name}: fused loop ran");
+        assert!(
+            probe.batch_exits() < 2_000,
+            "{name}: too many slow exits: {}",
+            probe.batch_exits()
+        );
+    }
+}
+
+fn pio_cpu_access(code: &[u16], address: u32, routed: bool, sm_enabled: bool) -> Rp2040System {
+    let mut sys = if sm_enabled {
+        pio_with_code(code)
+    } else {
+        settled(parked_loop())
+    };
+    load(code, 0x2000_0000, &mut sys);
+    sys.core0.cpu.pc = 0x2000_0000;
+    sys.core0.cpu.r[0] = 0x55;
+    sys.core0.cpu.r[1] = address;
+    if routed {
+        // SM IRQ routing is enabled but no SM IRQ flag is asserted.
+        sys.periph
+            .pio0
+            .write_reg(0x12c, 1 << 8, WriteKind::Normal, sys.current_tick);
+    }
+    sys
+}
+
+#[test]
+fn pio_local_accesses_and_barriers() {
+    // Repeated LDR/STR, then branch back. Test both inline PIO and CPU-only windows.
+    for (code, address, routed, sm_enabled, should_break) in [
+        (&[0x6808u16, 0xE7FD][..], 0x5020_0004, false, true, false), // FSTAT
+        (&[0x6808, 0xE7FD], 0x5020_000c, false, true, false),        // FLEVEL
+        (&[0x6808, 0xE7FD], 0x5020_0008, false, true, false),        // FDEBUG
+        (&[0x6808, 0xE7FD], 0x5020_0020, false, true, false),        // RXUNDER
+        (&[0x6008, 0xE7FD], 0x5020_0010, false, true, false),        // TXF
+        (&[0x7008, 0xE7FD], 0x5020_0010, false, true, false),        // STRB TXF
+        (&[0x8008, 0xE7FD], 0x5020_0010, false, true, false),        // STRH TXF
+        (&[0x6008, 0xE7FD], 0x5020_1010, false, true, false),        // SET alias TXF
+        (&[0x6808, 0xE7FD], 0x5020_0004, false, false, false),       // CPU-only FSTAT
+        (&[0x6008, 0xE7FD], 0x5020_0010, false, false, false),       // CPU-only TXF
+        (&[0x6808, 0xE7FD], 0x5020_0020, true, false, true),         // routed RXF
+        (&[0x6008, 0xE7FD], 0x5020_0010, true, false, true),         // routed TXF
+        (&[0x6008, 0xE7FD], 0x5020_0000, false, false, true),        // CTRL
+        (&[0x6008, 0xE7FD], 0x5020_00d8, false, false, true),        // SM_INSTR
+        (&[0x6008, 0xE7FD], 0x5020_00c8, false, false, true),        // CLKDIV
+        (&[0x6008, 0xE7FD], 0x5020_0030, false, false, true),        // IRQ
+    ] {
+        let make = || pio_cpu_access(code, address, routed, sm_enabled);
+        compare_every_tick(make, 80);
+        let mut probe = make();
+        probe.run_until(Tick(180));
+        if should_break {
+            assert!(probe.batch_exits() > 20, "{address:#x} must break");
+        } else {
+            assert!(
+                probe.batch_exits() < 4,
+                "{address:#x} must stay local: {}",
+                probe.batch_exits()
+            );
+        }
+    }
+}
+
+#[test]
+fn pio_fifo_side_effects_match_each_tick() {
+    // A blocked PUSH retries until the CPU's RXF pop frees a slot.
+    let rx_release = || {
+        let mut sys = pio_cpu_access(&[0x6808, 0xE7FD], 0x5020_0020, false, false);
+        pio_program(&mut sys, 0, &[0x4001, 0x8020], 1); // IN pins,1; PUSH block
+        for value in 0..4 {
+            assert!(sys.periph.pio0.fifo[0].rx_push(value));
+        }
+        sys
+    };
+    compare_every_tick(rx_release, 120);
+
+    // The fifth TXF push fails and sets FDEBUG.TXOVER; byte and halfword
+    // stores are covered by pio_local_accesses_and_barriers.
+    let tx_full = || {
+        let mut sys = pio_cpu_access(&[0x6008, 0xE7FD], 0x5020_0010, false, false);
+        for value in 0..4 {
+            assert!(sys.periph.pio0.fifo[0].tx_push(value));
+        }
+        sys
+    };
+    compare_every_tick(tx_full, 120);
+    let mut probe = tx_full();
+    probe.run_until(Tick(120));
+    assert_ne!(probe.periph.pio0.fdebug & (1 << 16), 0);
+
+    // With routing enabled, compare the NVIC on the store's tick as well.
+    let routed = || pio_cpu_access(&[0x6008, 0xE7FD], 0x5020_0010, true, false);
+    compare_every_tick(routed, 120);
+}

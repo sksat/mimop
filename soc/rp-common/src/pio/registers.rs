@@ -53,6 +53,19 @@ pub(crate) const SM_PINCTRL: u32 = 0x14;
 // and resolved through `PioBlock::regmap` rather than as `const`s.
 
 impl PioBlock {
+    /// Whether a CPU MMIO access can remain inside a quiet batch window.
+    /// FIFO pops/pushes stay local only without PIO IRQ routing; they do not
+    /// reschedule SMs. All other reads use the immutable register path.
+    pub fn cpu_access_stays_local(&self, offset: u32, is_write: bool) -> bool {
+        if is_write {
+            (TXF0..=TXF3).contains(&offset)
+                && (offset - TXF0).is_multiple_of(4)
+                && !self.has_irq_enabled()
+        } else {
+            !(RXF0..=RXF3).contains(&offset) || !self.has_irq_enabled()
+        }
+    }
+
     /// Read a PIO register. `offset` is relative to PIO base (0x000..0x144).
     pub fn read_reg(&self, offset: u32) -> u32 {
         match offset {

@@ -81,21 +81,13 @@ struct StepEffects {
     /// the `step_cpu` tail (one load + branch on the hot path); never
     /// reset at step start, so the invariant is "0 between steps".
     cpu_flags: u32,
-    /// Set when a CPU instruction touched MMIO (anything `ArbitratedBus`
-    /// memory does not claim: SIO, PPB, APB/AHB peripherals), faulted, or
-    /// performed an exception return. Ends a CPU-only batch in
-    /// `run_until` so that tick settles through the full `step_one` tail.
-    /// Only meaningful inside `run_cpu_only`, which clears it before each
-    /// batched instruction and reads it right after; every MMIO access
-    /// sets it (also on `step_one` ticks and from core 1), and nothing else
-    /// reads or resets it.
-    ///
-    /// MMIO writes and faults are load-bearing. MMIO reads and exception
-    /// returns cannot currently invalidate a window (enabled PIO SMs are
-    /// always due, and an asserted IRQ line refuses the window, so an
-    /// exception return cannot uncover a line masked by the active bit);
-    /// they break defensively so a future read side effect or a relaxed
-    /// window cannot silently diverge.
+    /// Ends a quiet batch tick through the full tail when an access can
+    /// affect another block, a fault occurs, or CPU control flow needs it.
+    /// A window has no active DMA channel, asserted IRQ line, or dirty GPIO.
+    /// Inline PIO steps after CPU0 and CPU1 in PIO0 then PIO1 order and is
+    /// allowed only with both PIO IRQ routes disabled. Local FIFO accesses do
+    /// not change SM deadlines; IRQ settling is gated on routing. All PIO
+    /// reads except RXF use the immutable register path.
     batch_break: bool,
 }
 
@@ -252,6 +244,7 @@ pub struct Rp2040System {
     /// (diagnostic; lets tests check the batch path actually runs).
     batched_ticks: u64,
     fused_ticks: u64,
+    batch_exits: u64,
     code_cache_flushes: u64,
 }
 
@@ -312,6 +305,7 @@ impl Rp2040System {
             boot_params: None,
             batched_ticks: 0,
             fused_ticks: 0,
+            batch_exits: 0,
             code_cache_flushes: 0,
         }
     }
@@ -618,6 +612,11 @@ impl Rp2040System {
         self.fused_ticks
     }
 
+    /// Ticks that left a CPU-only or fused batch through the slow path.
+    pub fn batch_exits(&self) -> u64 {
+        self.batch_exits
+    }
+
     /// Number of dirty-code flushes before instruction fetches.
     pub fn code_cache_flushes(&self) -> u64 {
         self.code_cache_flushes
@@ -682,6 +681,7 @@ impl Rp2040System {
             if !self.core0.is_wfe_sleeping() {
                 self.step_cpu(0);
                 if self.effects.batch_break {
+                    self.batch_exits += 1;
                     self.tick_body::<false, true>();
                     return;
                 }
@@ -690,6 +690,7 @@ impl Rp2040System {
             if core1_running && !self.core1.is_wfe_sleeping() {
                 self.step_cpu(1);
                 if self.effects.batch_break {
+                    self.batch_exits += 1;
                     self.tick_body::<false, false>();
                     return;
                 }
@@ -783,6 +784,7 @@ impl Rp2040System {
         };
         self.current_tick = tick;
         if let Some(result) = slow_result {
+            self.batch_exits += 1;
             self.finish_cpu_step(0, result);
             if self.effects.batch_break {
                 self.tick_body::<false, true>();
@@ -2829,14 +2831,29 @@ struct SystemBus<'a> {
 }
 
 impl<'a> SystemBus<'a> {
+    #[inline(always)]
+    fn pio_access_stays_local(&self, region: &MmioRegion, is_write: bool) -> bool {
+        if let MmioRegion::Pio { index, offset, .. } = region {
+            let pio = if *index == 0 {
+                &self.periph.pio0
+            } else {
+                &self.periph.pio1
+            };
+            pio.cpu_access_stays_local(*offset, is_write)
+        } else {
+            false
+        }
+    }
+
     /// Native sub-word write for FIFO and side-effect registers.
     ///
     /// Certain registers (UART DR, PIO TXF) must NOT use read-modify-write
     /// because their read path has side effects (e.g., read_dr pops the RX FIFO).
     /// Returns `true` if the address was handled natively.
     fn route_write_native(&mut self, address: u32, value: u32) -> bool {
-        self.effects.batch_break = true;
-        match decode_mmio(address) {
+        let region = decode_mmio(address);
+        self.effects.batch_break |= !self.pio_access_stays_local(&region, true);
+        match region {
             // UART DR: write the raw value (alias write_kind is ignored,
             // matching the pre-decode behaviour of stripping the alias).
             MmioRegion::Uart {
@@ -2899,8 +2916,9 @@ impl<'a> SystemBus<'a> {
     /// CPU read policy over [`decode_mmio`]: full visibility, destructive
     /// reads (SIO FIFO pop, UART DR pop, timer latch).
     fn route_read32(&mut self, address: u32) -> Option<u32> {
-        self.effects.batch_break = true;
-        match decode_mmio(address) {
+        let region = decode_mmio(address);
+        self.effects.batch_break |= !self.pio_access_stays_local(&region, false);
+        match region {
             MmioRegion::Sio { offset } => Some(self.periph.sio.read(self.core_id, offset)),
             MmioRegion::Ppb => self.nvic.read_reg(address),
             MmioRegion::Pio { index, offset, .. } => {
@@ -2976,8 +2994,9 @@ impl<'a> SystemBus<'a> {
     /// CPU write policy over [`decode_mmio`]: full visibility; SIO write
     /// effects (GPIO dirty, FIFO events) propagate to the step loop.
     fn route_write32(&mut self, address: u32, value: u32) -> bool {
-        self.effects.batch_break = true;
-        match decode_mmio(address) {
+        let region = decode_mmio(address);
+        self.effects.batch_break |= !self.pio_access_stays_local(&region, true);
+        match region {
             MmioRegion::Sio { offset } => {
                 match self.periph.sio.write(self.core_id, offset, value) {
                     crate::sio::SioWriteEffect::GpioDirty => self.effects.gpio_dirty = true,
