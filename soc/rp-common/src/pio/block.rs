@@ -19,7 +19,7 @@
 use essiun_core::time::Tick;
 
 use super::execute::{ExecResult, GpioPending, PioFifo, SmConfig, SmState, StallReason};
-use super::instruction::{PioInstruction, SideSetConfig, decode};
+use super::instruction::{Opcode, PioInstruction, SetDestination, SideSetConfig, decode};
 use super::{PioRegMap, RP2040_PIO_MAP};
 
 // ---------------------------------------------------------------------------
@@ -385,7 +385,79 @@ impl PioBlock {
     /// become visible simultaneously.
     ///
     /// `gpio_in`: current resolved GPIO input state for this tick.
+    #[inline]
     pub fn step(&mut self, tick: Tick, gpio_in: u32) {
+        if self.active_sm_count == 1 {
+            let i = (self.ctrl & 0xf).trailing_zeros() as usize;
+            if self.sm_next_due[i] == tick.0 && self.step_single_fast(i, gpio_in) {
+                return;
+            }
+        }
+        self.step_reference(tick, gpio_in);
+    }
+
+    #[inline]
+    fn step_single_fast(&mut self, i: usize, gpio_in: u32) -> bool {
+        let sm = &self.sm[i];
+        if sm.delay_remaining != 0 {
+            return false;
+        }
+        let pc = (sm.pc as usize) & 0x1f;
+        let raw = self.instr_mem[pc];
+        let Some(entry) = self.decoded_cache[pc] else {
+            return false;
+        };
+        if entry.raw != raw || entry.side_set != self.sm_config[i].side_set {
+            return false;
+        }
+        let Some(decoded) = entry.decoded else {
+            return false;
+        };
+        if decoded.side_set.is_some() {
+            return false;
+        }
+        match decoded.opcode {
+            Opcode::Set { destination, data } if sm.stall.is_none() && decoded.delay == 0 => {
+                let config = &self.sm_config[i];
+                match destination {
+                    SetDestination::Pins | SetDestination::Pindirs => {
+                        let mask = super::execute::pin_mask(config.set_base, config.set_count);
+                        let value = super::execute::scatter_bits(
+                            data as u32,
+                            config.set_base,
+                            config.set_count,
+                        );
+                        if destination == SetDestination::Pins {
+                            self.gpio_out = (self.gpio_out & !mask) | (value & mask);
+                        } else {
+                            self.gpio_oe = (self.gpio_oe & !mask) | (value & mask);
+                        }
+                    }
+                    SetDestination::X => self.sm[i].x = data as u32,
+                    SetDestination::Y => self.sm[i].y = data as u32,
+                }
+                super::execute::advance_pc(&mut self.sm[i], config);
+            }
+            Opcode::Pull {
+                if_empty: false,
+                block: true,
+            } if sm.stall == Some(StallReason::PullEmpty)
+                && !self.sm_config[i].autopull
+                && self.fifo[i].tx_empty() =>
+            {
+                self.fdebug |= 1 << (24 + i);
+            }
+            _ => return false,
+        }
+        self.last_gpio_in = gpio_in;
+        self.schedule_next(i);
+        true
+    }
+
+    /// Generic per-cycle scheduler used as a differential test oracle.
+    #[doc(hidden)]
+    #[inline(never)]
+    pub fn step_reference(&mut self, tick: Tick, gpio_in: u32) {
         self.last_gpio_in = gpio_in;
         let mut pending = GpioPending::new();
         let due = tick.0;
@@ -412,6 +484,7 @@ impl PioBlock {
     /// - Fetches and executes the next instruction
     ///
     /// After the cycle completes, schedule_next() determines the next due tick.
+    #[inline(never)]
     fn step_sm(&mut self, sm_idx: usize, pending: &mut GpioPending, gpio_in: u32) {
         // --- Phase 1: Consume delay cycle ---
         if self.sm[sm_idx].delay_remaining > 0 {
@@ -681,6 +754,21 @@ mod tests {
             side_set: None,
         };
         super::super::instruction::encode(&instr, SideSetConfig::none())
+    }
+
+    #[test]
+    fn single_sm_set_and_pull_retry_take_fast_path() {
+        for raw in [encode_set_pins(1, 0), 0x80a0] {
+            let mut block = PioBlock::new();
+            block.instr_mem[0] = raw;
+            block.sm_config[0].wrap_top = 0;
+            block.set_ctrl(1, Tick(0));
+            block.step_reference(Tick(1), 0);
+            assert_eq!(block.next_due(), Some(Tick(2)));
+            assert!(block.step_single_fast(0, 0x1234_5678));
+            assert_eq!(block.last_gpio_in(), 0x1234_5678);
+            assert_eq!(block.next_due(), Some(Tick(3)));
+        }
     }
 
     /// Encode a JMP Always instruction.

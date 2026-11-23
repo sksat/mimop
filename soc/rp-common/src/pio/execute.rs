@@ -389,7 +389,7 @@ impl GpioPending {
 /// RP2040 PIO uses 32-bit pin space (0-31). Only GPIO 0-29 physically exist,
 /// but the PIO hardware wraps at 32 regardless.
 #[inline]
-fn pin_mask(base: u8, count: u8) -> u32 {
+pub(super) fn pin_mask(base: u8, count: u8) -> u32 {
     if count == 0 {
         return 0;
     }
@@ -404,7 +404,7 @@ fn pin_mask(base: u8, count: u8) -> u32 {
 /// Scatter the low `count` bits of `value` into positions starting at `base`,
 /// wrapping at bit 31. Handles the case where base + count > 32.
 #[inline]
-fn scatter_bits(value: u32, base: u8, count: u8) -> u32 {
+pub(super) fn scatter_bits(value: u32, base: u8, count: u8) -> u32 {
     if count == 0 {
         return 0;
     }

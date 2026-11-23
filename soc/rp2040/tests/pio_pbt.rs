@@ -2,6 +2,136 @@
 
 use proptest::prelude::*;
 
+mod block_oracle {
+    use super::*;
+    use essiun_core::time::Tick;
+    use essiun_rp2040::pio::block::PioBlock;
+    use essiun_rp2040::pio::instruction::SideSetConfig;
+
+    fn word() -> impl Strategy<Value = u16> {
+        prop_oneof![
+            5 => (0u16..=0x1f).prop_map(|data| 0xe000 | data),
+            2 => Just(0x80a0), // PULL block
+            1 => any::<u16>(),
+            1 => 0u16..=0x1fff, // JMP
+            1 => (0u16..=0x1fff).prop_map(|v| 0x2000 | v), // WAIT
+            1 => (0u16..=0x1fff).prop_map(|v| 0x4000 | v), // IN
+            1 => (0u16..=0x1fff).prop_map(|v| 0x6000 | v), // OUT
+            1 => (0u16..=0x1fff).prop_map(|v| 0xa000 | v), // MOV
+            1 => (0u16..=0x1fff).prop_map(|v| 0xc000 | v), // IRQ
+        ]
+    }
+
+    fn state(block: &PioBlock) -> String {
+        format!(
+            "{:?} {:?} {:?} {} {} {} {} {} {:?}",
+            block.sm,
+            block.fifo,
+            block.clkdiv,
+            block.fdebug,
+            block.irq_flags,
+            block.gpio_out(),
+            block.gpio_oe(),
+            block.last_gpio_in(),
+            block.next_due()
+        )
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+        #[test]
+        fn step_matches_generic(
+            program in prop::collection::vec(word(), 32),
+            config in prop::collection::vec(any::<u8>(), 28),
+            fifo_data in prop::collection::vec(any::<u32>(), 4),
+            inputs in prop::collection::vec(any::<u32>(), 64),
+        ) {
+            let mut fast = PioBlock::new();
+            fast.instr_mem.copy_from_slice(&program);
+            for i in 0..4 {
+                let c = &config[i * 7..i * 7 + 7];
+                let sm = &mut fast.sm_config[i];
+                let ss_count = c[0] % 6;
+                let optional = c[1] & 1 != 0 && ss_count < 5;
+                sm.side_set = SideSetConfig { count: ss_count, optional };
+                sm.side_set_pindirs = c[1] & 2 != 0;
+                sm.wrap_bottom = c[2] & 31;
+                sm.wrap_top = c[3] & 31;
+                sm.set_base = c[4] & 31;
+                sm.set_count = c[5] % 6;
+                sm.out_base = c[6] & 31;
+                sm.out_count = c[4] % 33;
+                sm.in_base = c[5] & 31;
+                sm.sideset_base = c[6] & 31;
+                sm.jmp_pin = c[4] & 31;
+                sm.in_shift_right = c[1] & 4 != 0;
+                sm.out_shift_right = c[1] & 8 != 0;
+                sm.autopush = c[1] & 16 != 0;
+                sm.autopull = c[1] & 32 != 0;
+                sm.push_threshold = c[2] % 33;
+                sm.pull_threshold = c[3] % 33;
+                fast.clkdiv[i].int = 1 + (c[0] % 3) as u16;
+                fast.clkdiv[i].frac = c[1];
+                if c[2] & 1 != 0 { fast.fifo[i].tx_push(fifo_data[i]); }
+            }
+            // Single-SM blocks (the fast path) in about half of the cases.
+            let enabled = if config[0] & 0x80 != 0 { 1 } else { 1 | ((config[0] as u32) & 0xe) };
+            let mut reference = PioBlock::new();
+            reference.instr_mem = fast.instr_mem;
+            reference.sm = fast.sm.clone();
+            reference.sm_config = fast.sm_config.clone();
+            reference.fifo = fast.fifo.clone();
+            reference.clkdiv = fast.clkdiv.clone();
+            fast.set_ctrl(enabled, Tick(0));
+            reference.set_ctrl(enabled, Tick(0));
+            for n in 0..256 {
+                if n == 64 {
+                    fast.instr_mem[fast.sm[0].pc as usize] = 0xe001;
+                    reference.instr_mem[reference.sm[0].pc as usize] = 0xe001;
+                }
+                if n == 128 {
+                    fast.sm_config[0].side_set = SideSetConfig::none();
+                    reference.sm_config[0].side_set = SideSetConfig::none();
+                }
+                if n % 50 == 49 {
+                    // Host clears the sticky FDEBUG bits (W1C register write).
+                    fast.fdebug = 0;
+                    reference.fdebug = 0;
+                }
+                if n == 192 {
+                    fast.fifo[0].tx_push(fifo_data[0]);
+                    reference.fifo[0].tx_push(fifo_data[0]);
+                }
+                let due = fast.next_due().unwrap();
+                let gpio_in = inputs[n % inputs.len()];
+                fast.step(due, gpio_in);
+                reference.step_reference(due, gpio_in);
+                prop_assert_eq!(state(&fast), state(&reference), "tick {}", n);
+            }
+        }
+    }
+
+    #[test]
+    fn set_and_empty_pull_retry_match_generic() {
+        for word in [0xe001, 0xe020, 0xe040, 0xe080, 0x80a0] {
+            let mut fast = PioBlock::new();
+            fast.instr_mem[0] = word;
+            fast.sm_config[0].wrap_top = 0;
+            fast.set_ctrl(1, Tick(0));
+            let mut reference = PioBlock::new();
+            reference.instr_mem[0] = word;
+            reference.sm_config[0].wrap_top = 0;
+            reference.set_ctrl(1, Tick(0));
+            for _ in 0..128 {
+                let due = fast.next_due().unwrap();
+                fast.step(due, 0x1234_5678);
+                reference.step_reference(due, 0x1234_5678);
+                assert_eq!(state(&fast), state(&reference));
+            }
+        }
+    }
+}
+
 // === PIO instruction decoder: roundtrip and no-panic ===
 
 mod pio_decoder {
