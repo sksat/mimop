@@ -92,6 +92,18 @@ impl Default for AvrAdc {
 }
 
 impl AvrAdc {
+    /// Conversion completion is the only timed scheduler event.
+    pub fn next_event_in(&self) -> u64 {
+        if self.convert_countdown == 0 {
+            u64::MAX
+        } else if self.adcsra & (1 << ADEN) == 0 {
+            1
+        }
+        // aborts on the next tick
+        else {
+            u64::from(self.convert_countdown)
+        }
+    }
     /// True when clocking cannot change this peripheral.
     pub fn tick_idle(&self) -> bool {
         self.convert_countdown == 0

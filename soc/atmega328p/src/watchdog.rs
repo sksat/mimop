@@ -126,6 +126,15 @@ impl Default for AvrWatchdog {
 }
 
 impl AvrWatchdog {
+    /// Timeout can set WDIF or request reset. WDCE aging needs no scheduler
+    /// action until firmware touches WDTCSR, which ends the CPU window.
+    pub fn next_event_in(&self) -> u64 {
+        if self.is_armed() && self.countdown > 0 {
+            u64::from(self.countdown)
+        } else {
+            u64::MAX
+        }
+    }
     /// True when clocking cannot change this peripheral.
     pub fn tick_idle(&self) -> bool {
         self.wdce_remaining == 0 && (!self.is_armed() || self.countdown == 0)

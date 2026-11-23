@@ -24,6 +24,17 @@ use crate::watchdog::AvrWatchdog;
 
 /// Flash size for ATmega328P (32KB = 16K words).
 pub const FLASH_SIZE: usize = 32768;
+/// CALL, RET and RETI take four cycles; a taken skip takes at most 1 + 2.
+const MAX_INSN_CYCLES: u64 = 4;
+
+// Peripheral-owned addresses, in the same ascending order as the old 0x20..=0xff scan.
+const PERIPHERAL_IO_ADDRS: &[u32] = &[
+    0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x35, 0x36, 0x37, 0x3b, 0x3c, 0x3d, 0x3f,
+    0x40, 0x41, 0x42, 0x44, 0x45, 0x46, 0x47, 0x48, 0x4c, 0x4d, 0x4e, 0x50, 0x54, 0x5d, 0x5e, 0x5f,
+    0x60, 0x68, 0x69, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f, 0x70, 0x78, 0x79, 0x7a, 0x7b, 0x7c, 0x7e, 0x7f,
+    0x80, 0x81, 0x82, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x8b, 0xb0, 0xb1, 0xb2, 0xb3, 0xb4,
+    0xb8, 0xb9, 0xba, 0xbb, 0xbc, 0xbd, 0xc0, 0xc1, 0xc2, 0xc4, 0xc5, 0xc6,
+];
 
 /// ATmega328P system.
 pub struct Atmega328pSystem {
@@ -52,6 +63,8 @@ pub struct Atmega328pSystem {
     /// AVR spec: interrupts are not taken until after the instruction following
     /// SEI/RETI. This flag suppresses IRQ check for one step after I flag is set.
     irq_inhibit: bool,
+    /// CPU cycles not yet applied to peripherals. Zero at every public boundary.
+    periph_lag: u64,
     /// Snapshot of TCNT1H/ICR1H before instruction execution.
     /// Used for TEMP latch when firmware reads the low byte.
     timer1_tcnt_h_snap: u8,
@@ -90,6 +103,7 @@ impl Atmega328pSystem {
             halted: false,
             halt_reason: None,
             irq_inhibit: false,
+            periph_lag: 0,
             timer1_tcnt_h_snap: 0,
             timer1_icr_h_snap: 0,
             adc_result_snap: 0,
@@ -115,6 +129,7 @@ impl Atmega328pSystem {
     ///
     /// Fetch → decode → advance PC → execute → sync peripherals → advance tick.
     pub fn step_one(&mut self) -> Option<Tick> {
+        debug_assert_eq!(self.periph_lag, 0);
         if self.halted {
             return None;
         }
@@ -156,38 +171,7 @@ impl Atmega328pSystem {
         }
 
         let result = if fast {
-            match insn {
-                DecodedInsn::In {
-                    d,
-                    a: a @ 0x3d..=0x3f,
-                } => {
-                    self.cpu.r[d as usize] = match a {
-                        0x3d => self.cpu.sp as u8,
-                        0x3e => (self.cpu.sp >> 8) as u8,
-                        _ => self.cpu.sreg,
-                    };
-                    Ok(ExecResult {
-                        cycles: 1,
-                        skip_next: false,
-                    })
-                }
-                DecodedInsn::Out {
-                    a: a @ 0x3d..=0x3f,
-                    r,
-                } => {
-                    let value = self.cpu.r[r as usize];
-                    match a {
-                        0x3d => self.cpu.sp = (self.cpu.sp & 0xff00) | u16::from(value),
-                        0x3e => self.cpu.sp = (self.cpu.sp & 0x00ff) | (u16::from(value) << 8),
-                        _ => self.cpu.sreg = value,
-                    }
-                    Ok(ExecResult {
-                        cycles: 1,
-                        skip_next: false,
-                    })
-                }
-                _ => execute::execute(&mut self.cpu, &mut self.bus, &AvrBusCtx, &self.flash, insn),
-            }
+            Self::fast_execute(&mut self.cpu, &mut self.bus, &self.flash, insn)
         } else {
             execute::execute(&mut self.cpu, &mut self.bus, &AvrBusCtx, &self.flash, insn)
         };
@@ -303,6 +287,7 @@ impl Atmega328pSystem {
 
     /// The unoptimised per-step reference used by differential tests; observably identical to step_one.
     pub fn step_one_reference(&mut self) -> Option<Tick> {
+        debug_assert_eq!(self.periph_lag, 0);
         if self.halted {
             return None;
         }
@@ -445,6 +430,188 @@ impl Atmega328pSystem {
                 None
             }
         }
+    }
+
+    #[inline]
+    fn fast_execute(
+        cpu: &mut AvrCpuState,
+        bus: &mut Atmega328pBus,
+        flash: &[u8],
+        insn: DecodedInsn,
+    ) -> Result<ExecResult, essiun_core::bus::BusError> {
+        match insn {
+            DecodedInsn::In {
+                d,
+                a: a @ 0x3d..=0x3f,
+            } => {
+                cpu.r[d as usize] = match a {
+                    0x3d => cpu.sp as u8,
+                    0x3e => (cpu.sp >> 8) as u8,
+                    _ => cpu.sreg,
+                };
+                Ok(ExecResult {
+                    cycles: 1,
+                    skip_next: false,
+                })
+            }
+            DecodedInsn::Out {
+                a: a @ 0x3d..=0x3f,
+                r,
+            } => {
+                let value = cpu.r[r as usize];
+                match a {
+                    0x3d => cpu.sp = (cpu.sp & 0xff00) | u16::from(value),
+                    0x3e => cpu.sp = (cpu.sp & 0x00ff) | (u16::from(value) << 8),
+                    _ => cpu.sreg = value,
+                }
+                Ok(ExecResult {
+                    cycles: 1,
+                    skip_next: false,
+                })
+            }
+            _ => execute::execute(cpu, bus, &AvrBusCtx, flash, insn),
+        }
+    }
+
+    fn any_pending_irq(&self) -> bool {
+        self.extint.int0_pending()
+            || self.extint.int1_pending()
+            || (0..3).any(|i| self.extint.pcint_pending(i))
+            || self.timer0.pending_irq().is_some()
+            || self.timer1.pending_irq().is_some()
+            || self.timer2.pending_irq().is_some()
+            || self.usart0.rx_irq_pending()
+            || self.adc.pending_irq()
+            || self.spi.pending_irq()
+            || self.twi.pending_irq()
+            || self.eeprom.pending_irq()
+            || self.ac.pending_irq()
+            || self.wdt.pending_irq()
+    }
+
+    /// First cycle on which the ordinary step tail could have work to do.
+    /// Predictions are recomputed because callers can mutate public peripheral state.
+    fn window_budget(&self) -> u64 {
+        if self.any_pending_irq() || self.wdt.reset_pending() || self.cpu.wdr_pending {
+            return 0;
+        }
+        if self.extint.observation_would_change(
+            self.gpio.portb.read_pin(),
+            self.gpio.portc.read_pin(),
+            self.gpio.portd.read_pin(),
+        ) {
+            return 0;
+        }
+        let acme = self.adc.acme();
+        let aden = self.adc.aden();
+        if self
+            .ac
+            .observation_would_change(acme, aden, self.adc.selected_channel_mv())
+        {
+            return 0;
+        }
+        [
+            self.timer0.next_irq_event_in(),
+            self.timer1.next_irq_event_in(),
+            self.timer2.next_irq_event_in(),
+            self.usart0.next_event_in(),
+            self.adc.next_event_in(),
+            self.spi.next_event_in(),
+            self.twi.next_event_in(),
+            self.eeprom.next_event_in(),
+            self.wdt.next_event_in(),
+        ]
+        .into_iter()
+        .min()
+        .unwrap_or(u64::MAX)
+    }
+
+    /// Execute through a deadline with the same final instruction and overshoot
+    /// as repeated calls to step_one. The CPU window never reaches an event cycle.
+    pub fn run_until(&mut self, limit: Tick) {
+        while self.current_tick < limit && !self.halted {
+            debug_assert_eq!(self.periph_lag, 0);
+            let due = limit
+                .0
+                .min(self.current_tick.0.saturating_add(self.window_budget()));
+            if due.saturating_sub(self.current_tick.0) <= MAX_INSN_CYCLES {
+                if self.step_one().is_none() {
+                    break;
+                }
+                continue;
+            }
+            let cpu = &mut self.cpu;
+            let bus = &mut self.bus;
+            let flash = &self.flash;
+            let cache = &mut self.decode_cache;
+            let current_tick = &mut self.current_tick;
+            let periph_lag = &mut self.periph_lag;
+            let irq_inhibit = &mut self.irq_inhibit;
+            while current_tick.0.saturating_add(MAX_INSN_CYCLES) < due {
+                let pc = cpu.pc as usize;
+                let Some(byte_addr) = pc.checked_mul(2) else {
+                    break;
+                };
+                let Some(end) = byte_addr.checked_add(1) else {
+                    break;
+                };
+                if end >= flash.len() {
+                    break;
+                }
+                let word1 = u16::from_le_bytes([flash[byte_addr], flash[byte_addr + 1]]);
+                let word2 = if byte_addr.saturating_add(3) < flash.len() {
+                    u16::from_le_bytes([flash[byte_addr + 2], flash[byte_addr + 3]])
+                } else {
+                    0
+                };
+                let entry = cache.get(pc, word1, word2);
+                let Decoded { insn, words } = entry.decoded;
+                if !decode_cache::eligible(entry.class, insn, cpu) {
+                    break;
+                }
+                cpu.pc += words as u32;
+                let i_before = cpu.flag(crate::cpu::state::SREG_I);
+                let Ok(ExecResult { cycles, skip_next }) =
+                    Self::fast_execute(cpu, bus, flash, insn)
+                else {
+                    // Eligibility excludes bus errors; retain a defensive stop.
+                    self.halted = true;
+                    self.halt_reason = Some("fast execution bus error".into());
+                    break;
+                };
+                let mut step_cycles = u64::from(cycles);
+                if skip_next {
+                    let skip_byte = (cpu.pc as usize).saturating_mul(2);
+                    if skip_byte.saturating_add(1) < flash.len() {
+                        let skip_word =
+                            u16::from_le_bytes([flash[skip_byte], flash[skip_byte + 1]]);
+                        let extra = decode_cache::skip_words(skip_word);
+                        cpu.pc += u32::from(extra);
+                        step_cycles += u64::from(extra);
+                    }
+                }
+                debug_assert!(step_cycles <= MAX_INSN_CYCLES);
+                *current_tick = Tick(current_tick.0 + step_cycles);
+                *periph_lag += step_cycles;
+                if !i_before && cpu.flag(crate::cpu::state::SREG_I) {
+                    *irq_inhibit = true;
+                }
+                // With no pending source, check_interrupts is a no-op. The
+                // per-step inhibit branch still consumes the flag here.
+                if *irq_inhibit {
+                    *irq_inhibit = false;
+                }
+            }
+            self.advance_peripherals(self.periph_lag);
+            self.periph_lag = 0;
+            if !self.halted && self.current_tick.0 < due {
+                // A slow instruction or out-of-range PC ended the window.
+                if self.step_one().is_none() {
+                    break;
+                }
+            }
+        }
+        debug_assert_eq!(self.periph_lag, 0);
     }
 
     fn tick_peripherals_per_cycle(&mut self, n: u64) {
@@ -741,7 +908,7 @@ impl Atmega328pSystem {
         self.timer1_icr_h_snap = (self.timer1.icr >> 8) as u8;
         self.spi_spsr_snap = self.spi.observable_status();
         self.adc_result_snap = self.adc.observable_result();
-        for addr in 0x20..=0xff {
+        for &addr in PERIPHERAL_IO_ADDRS {
             if let Some(value) = self.peripheral_io_view(addr) {
                 self.bus.io_write(addr, value);
             }
@@ -1122,6 +1289,60 @@ impl Default for Atmega328pSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fast_eligible_instruction_fits_window_guard() {
+        let mut sys = Atmega328pSystem::new();
+        for word in u16::MIN..=u16::MAX {
+            sys.cpu = AvrCpuState::new();
+            sys.cpu.sp = 0x8ff;
+            sys.cpu.set_x_reg(0x120);
+            sys.cpu.set_y_reg(0x120);
+            sys.cpu.set_z_reg(0x120);
+            sys.cpu.pc = 2;
+            let entry = sys.decode_cache.get(0, word, 0x0120);
+            if !decode_cache::eligible(entry.class, entry.decoded.insn, &sys.cpu) {
+                continue;
+            }
+            let result = Atmega328pSystem::fast_execute(
+                &mut sys.cpu,
+                &mut sys.bus,
+                &sys.flash,
+                entry.decoded.insn,
+            )
+            .unwrap();
+            let total = u64::from(result.cycles) + if result.skip_next { 2 } else { 0 };
+            assert!(
+                total <= MAX_INSN_CYCLES,
+                "opcode {word:#06x}: {total} cycles"
+            );
+        }
+    }
+
+    #[test]
+    fn window_budget_excludes_all_earlier_timer_events() {
+        for counter in [0u8, 1, 127, 250, 254, 255] {
+            for prescale in [1u8, 2, 3] {
+                let mut sys = Atmega328pSystem::new();
+                sys.timer0.tccrb = prescale;
+                sys.timer0.tcnt = counter;
+                sys.timer0.timsk = 1;
+                sys.extint.prime_pins(
+                    sys.gpio.portb.read_pin(),
+                    sys.gpio.portc.read_pin(),
+                    sys.gpio.portd.read_pin(),
+                );
+                let budget = sys.window_budget();
+                assert!(budget > 0);
+                while sys.current_tick.0.saturating_add(MAX_INSN_CYCLES) < budget {
+                    sys.step_one_reference(); // NOP flash
+                    assert!(sys.timer0.pending_irq().is_none());
+                    assert!(!sys.wdt.reset_pending());
+                    assert!(!sys.any_pending_irq());
+                }
+            }
+        }
+    }
 
     #[test]
     fn empty_flash_halts() {

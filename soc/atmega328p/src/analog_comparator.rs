@@ -87,6 +87,10 @@ impl Default for AvrAnalogComparator {
 }
 
 impl AvrAnalogComparator {
+    /// A changed output updates last_aco and may set ACI on the next tick.
+    pub fn observation_would_change(&self, acme: bool, aden: bool, adc_mv: Option<u32>) -> bool {
+        self.compute_aco(acme, aden, adc_mv) != self.last_aco
+    }
     /// Advance with fixed ADC mux inputs. Subsequent ticks are idempotent.
     pub fn advance(&mut self, n: u64, acme: bool, aden: bool, adc_mv: Option<u32>) -> bool {
         n > 0 && self.tick(acme, aden, adc_mv)

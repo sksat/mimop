@@ -146,6 +146,12 @@ impl Default for AvrEeprom {
 }
 
 impl AvrEeprom {
+    /// Write completion can make EE_READY pending. EEMPE aging is visible
+    /// only to a subsequent I/O instruction, which ends the CPU window.
+    pub fn next_event_in(&self) -> u64 {
+        self.pending
+            .map_or(u64::MAX, |write| u64::from(write.cycles_remaining.max(1)))
+    }
     /// True when clocking cannot change this peripheral.
     pub fn tick_idle(&self) -> bool {
         self.pending.is_none() && self.eempe_countdown == 0

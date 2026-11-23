@@ -163,6 +163,233 @@ fn compare(mut reference: Atmega328pSystem, mut fast: Atmega328pSystem, steps: u
     }
 }
 
+fn compare_slices(mut reference: Atmega328pSystem, mut batched: Atmega328pSystem, slices: usize) {
+    let sizes = [1, 2, 5, 17, 1000, 16_000, 31, 4096];
+    let mut limit = 0u64;
+    for i in 0..slices {
+        limit += sizes[i % sizes.len()];
+        if i % 13 == 0 {
+            let value = if i & 1 == 0 { 1 << 2 } else { 0 };
+            reference.gpio.portd.pin_input = value;
+            batched.gpio.portd.pin_input = value;
+            reference
+                .adc
+                .set_channel_voltage_mv(0, (i as u32 * 37) % 5000, 5000);
+            batched
+                .adc
+                .set_channel_voltage_mv(0, (i as u32 * 37) % 5000, 5000);
+        }
+        if i % 19 == 0 {
+            let byte = i as u8;
+            reference.push_uart_rx(byte);
+            batched.push_uart_rx(byte);
+            assert_eq!(
+                reference.push_uart_rx_timed(byte),
+                batched.push_uart_rx_timed(byte)
+            );
+        }
+        while reference.current_tick.0 < limit && !reference.is_halted() {
+            if reference.step_one_reference().is_none() {
+                break;
+            }
+        }
+        batched.run_until(essiun_core::time::Tick(limit));
+        assert_eq!(
+            reference.debug_state_fingerprint(),
+            batched.debug_state_fingerprint(),
+            "slice {i}"
+        );
+        assert_eq!(reference.halt_reason(), batched.halt_reason());
+        assert_eq!(reference.usart0.drain_tx(), batched.usart0.drain_tx());
+        for addr in 0..0x100 {
+            assert_eq!(
+                reference.read_memory_u64(addr, MemWidth::U8),
+                batched.read_memory_u64(addr, MemWidth::U8),
+                "slice {i} addr {addr:#x}"
+            );
+        }
+        if reference.is_halted() {
+            break;
+        }
+    }
+}
+
+#[test]
+fn run_until_assembled_slice_equivalence() {
+    for name in [
+        "blink",
+        "uart_hello",
+        "timer0_irq",
+        "timer1_irq",
+        "timer2_irq",
+        "uart_echo",
+        "pointer_chain",
+        "call_chain",
+        "multibyte_arith",
+        "lpm_table",
+        "push_pop",
+        "lds_sts",
+        "bit_ops",
+        "pair_arith",
+        "reti_restore",
+        "mul_chain",
+        "muls_chain",
+        "mulsu_chain",
+        "adc_uart",
+        "int0_eeprom_counter",
+        "wdt_recovery",
+        "twi_sensor",
+    ] {
+        let Some(elf) = essiun_testkit::firmware::build_avr_asm(DIR, name) else {
+            continue;
+        };
+        let mut a = Atmega328pSystem::new();
+        let mut b = Atmega328pSystem::new();
+        a.load_elf(&elf).unwrap();
+        b.load_elf(&elf).unwrap();
+        if name == "int0_eeprom_counter" {
+            for sys in [&mut a, &mut b] {
+                sys.eeprom.set_write_cycles(20);
+                sys.eeprom.set_cell(0, 5);
+                sys.gpio.portd.pin_input = 1 << 2;
+            }
+        }
+        if name == "wdt_recovery" {
+            for sys in [&mut a, &mut b] {
+                for i in 0..16 {
+                    sys.wdt.set_timeout_cycles(i, 200);
+                }
+            }
+        }
+        compare_slices(a, b, 80);
+    }
+}
+
+#[test]
+fn run_until_platformio_slice_equivalence() {
+    for name in [
+        "blink",
+        "analog_serial",
+        "wire_sensor",
+        "eeprom_int",
+        "wdt_safety",
+        "compute_bench",
+    ] {
+        let Some(hex) = essiun_testkit::firmware::build_pio_hex(DIR, name) else {
+            continue;
+        };
+        let image = essiun_core::hex::parse(std::str::from_utf8(&hex).unwrap()).unwrap();
+        let mut a = Atmega328pSystem::new();
+        let mut b = Atmega328pSystem::new();
+        for block in &image.blocks {
+            a.load_flash(block.address as usize, &block.bytes);
+            b.load_flash(block.address as usize, &block.bytes);
+        }
+        compare_slices(a, b, if name == "blink" { 800 } else { 80 });
+    }
+}
+
+#[test]
+fn timer_event_bound_is_sound() {
+    for config in [0u8, 1, 2, 3, 7, 0xff] {
+        for counter in [0u8, 1, 127, 254, 255] {
+            for mask in [1u8, 2, 4, 7] {
+                let mut timer = Timer8::new();
+                timer.tccra = config;
+                timer.tccrb = config;
+                timer.tcnt = counter;
+                timer.ocra = 73;
+                timer.ocrb = 200;
+                timer.timsk = mask;
+                let bound = timer.next_irq_event_in();
+                for _ in 0..bound.saturating_sub(1).min(300) {
+                    timer.tick();
+                    assert!(
+                        timer.pending_irq().is_none(),
+                        "config={config} counter={counter} mask={mask} bound={bound}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+    #[test]
+    fn random_timer_event_bounds_are_sound(
+        tccra in any::<u8>(), tccrb in any::<u8>(), mask in 0u8..8,
+        count in any::<u16>(), ocra in any::<u16>(), ocrb in any::<u16>(),
+        advance in 0u16..1024,
+    ) {
+        let mut t8 = Timer8::new();
+        t8.tccra = tccra; t8.tccrb = tccrb; t8.timsk = mask;
+        t8.tcnt = count as u8; t8.ocra = ocra as u8; t8.ocrb = ocrb as u8;
+        for _ in 0..advance { t8.tick(); }
+        t8.tifr = 0;
+        let k = t8.next_irq_event_in();
+        for _ in 0..k.saturating_sub(1).min(2000) {
+            t8.tick();
+            prop_assert!(t8.pending_irq().is_none());
+        }
+        let mut t16 = Timer16::new();
+        t16.tccra = tccra; t16.tccrb = tccrb; t16.timsk = mask;
+        t16.tcnt = count; t16.ocra = ocra; t16.ocrb = ocrb;
+        for _ in 0..advance { t16.tick(); }
+        t16.tifr = 0;
+        let k = t16.next_irq_event_in();
+        for _ in 0..k.saturating_sub(1).min(2000) {
+            t16.tick();
+            prop_assert!(t16.pending_irq().is_none());
+        }
+    }
+}
+
+#[test]
+fn run_until_timer_event_on_either_side_of_slice_boundary() {
+    for limit in [2u64, 3, 4, 5, 6, 7, 8] {
+        let mut a = Atmega328pSystem::new();
+        let mut b = Atmega328pSystem::new();
+        for sys in [&mut a, &mut b] {
+            word(sys, 2, 0xb100); // IN r16,TCNT0: slow instruction near overflow
+            sys.timer0.tccrb = 1;
+            sys.timer0.tcnt = 0xfc;
+            sys.timer0.timsk = 1;
+        }
+        while a.current_tick.0 < limit && !a.is_halted() {
+            if a.step_one_reference().is_none() {
+                break;
+            }
+        }
+        b.run_until(essiun_core::time::Tick(limit));
+        assert_eq!(
+            a.debug_state_fingerprint(),
+            b.debug_state_fingerprint(),
+            "limit={limit}"
+        );
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+    #[test]
+    fn random_flash_run_until_reference_equivalence(
+        words in prop::collection::vec(prop_oneof![4 => any::<u16>(), 2 => prop::sample::select(vec![0xe001,0x0000,0xcfff,0x1000,0x9000,0x9200,0x9478,0x94f8,0x9508,0x9518])], 1..64),
+        sp in 0u16..0x900,
+        limit in 1u64..250,
+    ) {
+        let mut a = Atmega328pSystem::new();
+        let mut b = Atmega328pSystem::new();
+        for (i, opcode) in words.iter().enumerate() { word(&mut a, i, *opcode); word(&mut b, i, *opcode); }
+        a.cpu.sp = sp; b.cpu.sp = sp;
+        while a.current_tick.0 < limit && !a.is_halted() {
+            if a.step_one_reference().is_none() { break; }
+        }
+        b.run_until(essiun_core::time::Tick(limit));
+        prop_assert_eq!(a.debug_state_fingerprint(), b.debug_state_fingerprint());
+    }
+}
+
 #[test]
 fn assembled_firmware_reference_equivalence() {
     for name in [

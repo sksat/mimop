@@ -99,6 +99,14 @@ impl Default for AvrSpi {
 }
 
 impl AvrSpi {
+    /// The transfer completion sets SPIF.
+    pub fn next_event_in(&self) -> u64 {
+        if self.transfer_countdown == 0 {
+            u64::MAX
+        } else {
+            u64::from(self.transfer_countdown)
+        }
+    }
     /// True when clocking cannot change this peripheral.
     pub fn tick_idle(&self) -> bool {
         self.transfer_countdown == 0

@@ -62,6 +62,35 @@ impl Default for Timer8 {
 }
 
 impl Timer8 {
+    /// First cycle that can set an enabled, currently clear flag. In the
+    /// simplified normal/PWM model every edge increments modulo 256.
+    pub fn next_irq_event_in(&self) -> u64 {
+        let divisor = self.prescaler_table[(self.tccrb & 7) as usize];
+        let needed = self.timsk & !self.tifr & 7;
+        if divisor == 0 || needed == 0 {
+            return u64::MAX;
+        }
+        let first = if self.prescaler_count >= divisor {
+            1
+        } else {
+            divisor - self.prescaler_count
+        } as u64;
+        let wgm = (self.tccra & 3) | ((self.tccrb >> 1) & 4);
+        if wgm == 2 {
+            return first;
+        } // CTC can set a compare flag at the next edge.
+        let mut edges = u64::MAX;
+        if needed & 1 != 0 {
+            edges = edges.min(u64::from(0u8.wrapping_sub(self.tcnt).wrapping_sub(1)) + 1);
+        }
+        if needed & 2 != 0 {
+            edges = edges.min(u64::from(self.ocra.wrapping_sub(self.tcnt).wrapping_sub(1)) + 1);
+        }
+        if needed & 4 != 0 {
+            edges = edges.min(u64::from(self.ocrb.wrapping_sub(self.tcnt).wrapping_sub(1)) + 1);
+        }
+        first.saturating_add(edges.saturating_sub(1).saturating_mul(u64::from(divisor)))
+    }
     /// Create a new Timer8 with Timer0/1 prescaler table.
     pub fn new() -> Self {
         Self {
@@ -342,6 +371,34 @@ pub struct Timer16 {
 }
 
 impl Timer16 {
+    /// First enabled flag edge; CTC uses the conservative next-edge bound.
+    pub fn next_irq_event_in(&self) -> u64 {
+        let divisor = PRESCALER_01[(self.tccrb & 7) as usize];
+        let needed = self.timsk & !self.tifr & 7;
+        if divisor == 0 || needed == 0 {
+            return u64::MAX;
+        }
+        let first = if self.prescaler_count >= divisor {
+            1
+        } else {
+            divisor - self.prescaler_count
+        } as u64;
+        let wgm = (self.tccra & 3) | ((self.tccrb & 0x18) >> 1);
+        if wgm == 4 {
+            return first;
+        }
+        let mut edges = u64::MAX;
+        if needed & 1 != 0 {
+            edges = edges.min(u64::from(0u16.wrapping_sub(self.tcnt).wrapping_sub(1)) + 1);
+        }
+        if needed & 2 != 0 {
+            edges = edges.min(u64::from(self.ocra.wrapping_sub(self.tcnt).wrapping_sub(1)) + 1);
+        }
+        if needed & 4 != 0 {
+            edges = edges.min(u64::from(self.ocrb.wrapping_sub(self.tcnt).wrapping_sub(1)) + 1);
+        }
+        first.saturating_add(edges.saturating_sub(1).saturating_mul(u64::from(divisor)))
+    }
     pub fn new() -> Self {
         Self::default()
     }

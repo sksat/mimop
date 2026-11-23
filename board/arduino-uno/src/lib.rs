@@ -64,11 +64,7 @@ impl BoardSystem for ArduinoUnoSystem {
     }
 
     fn run_until(&mut self, limit: Tick) {
-        while self.system.current_tick < limit && !self.system.is_halted() {
-            if self.system.step_one().is_none() {
-                break;
-            }
-        }
+        self.system.run_until(limit);
     }
 
     fn is_halted(&self) -> bool {

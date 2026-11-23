@@ -109,6 +109,13 @@ impl Default for AvrExtInt {
 }
 
 impl AvrExtInt {
+    /// Side-effect-free check of everything observe_ports can change,
+    /// including the previous-pin snapshot and low-level INT flags.
+    pub fn observation_would_change(&self, pinb: u8, pinc: u8, pind: u8) -> bool {
+        let mut after = self.clone();
+        after.observe_ports(pinb, pinc, pind);
+        after.prev_pins != self.prev_pins || after.eifr != self.eifr || after.pcifr != self.pcifr
+    }
     pub const fn new() -> Self {
         Self {
             eicra: 0,

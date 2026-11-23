@@ -183,6 +183,13 @@ impl Default for AvrUsart {
 }
 
 impl AvrUsart {
+    /// A queued receive frame commits when its front countdown reaches zero.
+    /// TX is immediate in this model and has no timed state.
+    pub fn next_event_in(&self) -> u64 {
+        self.rx_pending
+            .front()
+            .map_or(u64::MAX, |frame| frame.cycles_left.max(1))
+    }
     /// True when clocking cannot change this peripheral.
     pub fn tick_idle(&self) -> bool {
         self.rx_pending.is_empty()

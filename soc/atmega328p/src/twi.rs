@@ -278,6 +278,14 @@ impl Default for AvrTwi {
 }
 
 impl AvrTwi {
+    /// An active action sets TWINT on its completion cycle.
+    pub fn next_event_in(&self) -> u64 {
+        if self.tick_idle() {
+            u64::MAX
+        } else {
+            u64::from(self.countdown.max(1))
+        }
+    }
     /// True when clocking cannot change this peripheral.
     pub fn tick_idle(&self) -> bool {
         self.action == PendingAction::None
