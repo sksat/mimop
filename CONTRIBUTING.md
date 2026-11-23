@@ -51,7 +51,7 @@ python3 scripts/release.py check-package         # packaged file allow-list
 For the web UI (Node.js >= 24 and pnpm 10):
 
 ```sh
-./web/bindings/build-wasm.sh    # needs wasm-pack and binaryen (wasm-opt >= 118)
+./web/bindings/build-wasm.sh    # needs wasm-pack
 cd web
 pnpm install --frozen-lockfile
 pnpm lint

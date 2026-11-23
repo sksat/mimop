@@ -7,8 +7,8 @@ version: 2
 #
 # Caveat: Dependabot only understands `uses:` references. The tool versions
 # carried in `with:` blocks — taiki-e/install-action `tool:`, astral-sh/setup-uv
-# `version:`, pnpm/action-setup `version:` — and the binaryen tarball URL +
-# SHA-256 are not tracked here and must be bumped by hand.
+# `version:`, pnpm/action-setup `version:` — are not tracked here and must be
+# bumped by hand.
 #
 # The same gap covers `runs-on:`. Dependabot has no native support for runner
 # images, so the `ubuntu-24.04` pin in .github/workflows/ci.yml will never show

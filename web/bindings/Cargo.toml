@@ -38,7 +38,9 @@ wasm-bindgen-test = "0.3"
 serde_json = "1"
 
 [package.metadata.wasm-pack.profile.release]
-# --enable-bulk-memory-opt and --enable-nontrapping-float-to-int require
-# binaryen >= 118. wasm-pack's bundled wasm-opt is v117 and doesn't
-# support them; a system-installed wasm-opt (binaryen >= 118) must be on PATH.
-wasm-opt = ["-O3", "--enable-bulk-memory-opt", "--enable-nontrapping-float-to-int"]
+# wasm-opt is disabled. Measured 2026-11-23 (Node/V8, binaryen 126, release
+# + thin LTO): any wasm-opt level (-O1 .. -O4) made Pico 2 ~20% slower
+# (x0.247 -> x0.20 real time on blink_sio) and PIO-heavy Pico ~7% slower,
+# with no measurable gain elsewhere; it only shrank the .wasm ~9%
+# (1.10 MB -> 1.01 MB). rustc's own release output is used as is.
+wasm-opt = false

@@ -26,9 +26,6 @@ is React + TypeScript built with Vite.
 - Rust toolchain from the repository's `rust-toolchain.toml` (includes the
   `wasm32-unknown-unknown` target)
 - [`wasm-pack`](https://github.com/rustwasm/wasm-pack) 0.14
-- [binaryen](https://github.com/WebAssembly/binaryen) `wasm-opt` >= 118 on
-  `PATH` (the one bundled with wasm-pack is too old for the configured flags;
-  only needed for release builds)
 - Node.js >= 24 and pnpm 10
 
 ## Develop

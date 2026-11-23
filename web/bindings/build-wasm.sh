@@ -3,15 +3,13 @@
 #
 # Prerequisites:
 #   cargo install wasm-pack
-#   pacman -S binaryen  (or equivalent for your OS)
 #
-# wasm-opt flags are configured in Cargo.toml:
-#   [package.metadata.wasm-pack.profile.release]
-#   wasm-opt = ["-O3", "--enable-bulk-memory-opt"]
+# wasm-opt is disabled in Cargo.toml ([package.metadata.wasm-pack.profile.release]);
+# see the measurement note there.
 #
 # Usage:
 #   ./build-wasm.sh           # release build (web + nodejs targets)
-#   ./build-wasm.sh --debug   # dev build (no wasm-opt)
+#   ./build-wasm.sh --debug   # dev build
 
 set -euo pipefail
 
