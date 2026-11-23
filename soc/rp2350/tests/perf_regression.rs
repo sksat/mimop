@@ -159,9 +159,13 @@ fn blink_sio_with_mpu(elf: &[u8], setup: MpuSetup) -> Rp2350System {
 /// Minimum MPU-on / MPU-off throughput ratio. In unoptimized debug builds
 /// (what CI's `cargo test` runs) the region walk is relatively costlier and
 /// the ratio is noisy (74-77% locally, 67% on a CI runner), so debug only
-/// guards against a gross regression; the meaningful 70% bound is release.
+/// guards against a gross regression; the meaningful bound is release.
+/// The fused core-0 loop (2026-11) removed fixed per-instruction cost from
+/// both sides, so the region walk is a larger share: host insn/tick via
+/// run_until went off 330 -> 190, no-hit 363 -> 216, 8 regions 407 -> 262
+/// (ratio by instruction count 81% -> 73%), hence 60% instead of 70%.
 fn mpu_ratio_floor() -> f64 {
-    if cfg!(debug_assertions) { 0.50 } else { 0.70 }
+    if cfg!(debug_assertions) { 0.50 } else { 0.60 }
 }
 
 /// blink_sio with the MPU enabled: the region walk must stay a modest
@@ -251,11 +255,13 @@ fn create_aliasing_blocks_system(thrash: bool) -> Rp2350System {
 
 /// Minimum all-miss / all-hit steps/sec ratio. Release measured 2026-11
 /// at ~80% wall-clock (~86% by x86 instructions per step: 584 hit, 677
-/// miss); debug builds measured ~90%. The debug floor is loose on purpose
-/// (unoptimized timing is noisy); both only catch a gross miss-path
-/// regression (e.g. a miss that clears or reallocates).
+/// miss); debug builds measured ~90%. The fused core-0 loop (2026-11) cut
+/// the fixed cost shared by both: host insn/tick via run_until hit 345 ->
+/// 207, miss 445 -> 300 (ratio by instruction count 78% -> 69%; wall clock
+/// 54-62% on a loaded host), hence a 50% release floor. Both floors only catch a gross miss-path regression
+/// (e.g. a miss that clears or reallocates).
 fn decode_thrash_ratio_floor() -> f64 {
-    if cfg!(debug_assertions) { 0.40 } else { 0.65 }
+    if cfg!(debug_assertions) { 0.40 } else { 0.50 }
 }
 
 /// Decode cache thrash: identical instruction streams whose cache slots
@@ -295,6 +301,8 @@ fn perf_decode_cache_thrash() {
 
 static DUALCORE_IDLE_ELF: LazyLock<Option<Vec<u8>>> =
     LazyLock::new(|| firmware::build_m33_asm(MANIFEST_DIR, "dualcore_idle"));
+static ARITH_LOOP_ELF: LazyLock<Option<Vec<u8>>> =
+    LazyLock::new(|| firmware::build_m33_c(MANIFEST_DIR, "arith_loop"));
 
 /// Best-of-[`PERF_REPS`] ticks/sec of `elf` after a 100k-tick boot (core 1
 /// launched), driven by `step_one` (`batched == false`) or one `run_until`.
@@ -347,5 +355,48 @@ fn batch_gain_dualcore_idle() {
         gain >= min_gain,
         "run_until is only {gain:.2}x step_one on dualcore_idle, expected >= {min_gain}x. \
          Check: cpu_only_window refusals with core 1 running, batch per-tick work."
+    );
+}
+
+/// The core-0 fused loop must retain a substantial gain on SRAM and stack traffic.
+#[test]
+fn batch_gain_arith_loop() {
+    let _serial = serialize_perf_test();
+    let Some(elf) = ARITH_LOOP_ELF.as_ref() else {
+        eprintln!("skipping: arm-none-eabi toolchain not available");
+        return;
+    };
+    let steps = 1_000_000;
+    let mut per_tick = 0.0_f64;
+    let mut batched = 0.0_f64;
+    for _ in 0..PERF_REPS {
+        let mut sys = Rp2350System::new();
+        sys.load_elf(elf).expect("ELF load");
+        sys.run_until(Tick(100_000));
+        let start = Instant::now();
+        for _ in 0..steps {
+            sys.step_one();
+        }
+        assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+        per_tick = per_tick.max(steps as f64 / start.elapsed().as_secs_f64());
+
+        let mut sys = Rp2350System::new();
+        sys.load_elf(elf).expect("ELF load");
+        sys.run_until(Tick(100_000));
+        let fused_before = sys.fused_ticks();
+        let start = Instant::now();
+        sys.run_until(Tick(100_000 + steps));
+        assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+        assert!(sys.fused_ticks() > fused_before, "fused loop did not run");
+        batched = batched.max(steps as f64 / start.elapsed().as_secs_f64());
+    }
+    let gain = batched / per_tick;
+    let min_gain = if cfg!(debug_assertions) { 1.15 } else { 1.50 };
+    println!(
+        "rp2350 batch_gain_arith_loop: run_until {batched:.3e} / step_one {per_tick:.3e} = {gain:.2}x, threshold >= {min_gain:.2}x"
+    );
+    assert!(
+        gain >= min_gain,
+        "arith_loop fused gain {gain:.2}x below {min_gain:.2}x"
     );
 }

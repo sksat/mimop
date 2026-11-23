@@ -812,7 +812,7 @@ pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>>(
     ctx: &Ctx,
     ports: &mut CoprocPorts<'_>,
 ) -> Result<(), CpuError> {
-    execute_one_decoded_by(state, bus, ctx, ports, &mut NoCache).map(|_| ())
+    execute_one_decoded_by::<_, _, _, false>(state, bus, ctx, ports, &mut NoCache).map(|_| ())
 }
 
 /// [`execute_one_with_coproc`] with the fetched halfwords decoded through
@@ -827,7 +827,7 @@ pub fn execute_one_cached<Ctx, B: BusAccessor<Ctx>>(
     ports: &mut CoprocPorts<'_>,
     cache: &mut DecodeCache,
 ) -> Result<(), CpuError> {
-    execute_one_decoded_by(state, bus, ctx, ports, cache).map(|_| ())
+    execute_one_decoded_by::<_, _, _, false>(state, bus, ctx, ports, cache).map(|_| ())
 }
 
 /// Execute one fetched instruction and return its resolved instruction class.
@@ -839,7 +839,7 @@ pub(crate) fn execute_one_cached_classified<Ctx, B: BusAccessor<Ctx>>(
     ports: &mut CoprocPorts<'_>,
     cache: &mut DecodeCache,
 ) -> Result<super::decode_cache::InstructionClass, CpuError> {
-    execute_one_decoded_by(state, bus, ctx, ports, cache)
+    execute_one_decoded_by::<_, _, _, true>(state, bus, ctx, ports, cache)
 }
 
 /// The integer and execution state that an instruction restores on a fault.
@@ -971,7 +971,7 @@ fn finish_failed_instruction(
     saved_fp: Option<([u32; 32], u32)>,
     saved_monitor: Option<ExclusiveTag>,
     error: CpuError,
-) -> Result<(), CpuError> {
+) -> CpuError {
     if let CpuError::SvcCall { imm8 } = error {
         // SVC retires before the SVCall exception is taken: the stacked
         // return address is the next instruction and an SVC inside an IT
@@ -980,7 +980,7 @@ fn finish_failed_instruction(
         if was_in_it {
             it_advance(state);
         }
-        return Err(CpuError::SvcCall { imm8 });
+        return CpuError::SvcCall { imm8 };
     }
     saved_reg.restore(&mut state.reg);
     if let Some((s, fpscr)) = saved_fp {
@@ -988,11 +988,11 @@ fn finish_failed_instruction(
         state.fpscr = fpscr;
     }
     state.local_monitor = saved_monitor;
-    Err(error)
+    error
 }
 
 #[inline(always)]
-fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
+fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXEC: bool>(
     state: &mut CpuState,
     bus: &mut B,
     ctx: &Ctx,
@@ -1082,7 +1082,13 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
             Ok(())
         };
         let result = match fp_gate {
-            Ok(()) => execute_insn(state, bus, ctx, ports, &insn),
+            Ok(()) => {
+                if INLINE_EXEC {
+                    execute_insn_body(state, bus, ctx, ports, &insn)
+                } else {
+                    execute_insn(state, bus, ctx, ports, &insn)
+                }
+            }
             Err(e) => Err(e),
         };
         let result = match result {
@@ -1091,18 +1097,17 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
                 // / LDM writeback, POP, ...) are limit-checked after the fact
                 // and rolled back; MSR MSP / PSP is exempt (ARMv8-M).
                 'sp_limits: {
-                    if matches!(insn, DecodedInsn::Msr { .. }) {
-                        break 'sp_limits Ok(advanced);
-                    }
-                    if state.sp_main != saved_reg.sp_main
-                        && let Err(e) = check_sp_limit(state, bus, ctx, true, state.sp_main)
-                    {
-                        break 'sp_limits Err(e);
-                    }
-                    if state.sp_process != saved_reg.sp_process
-                        && let Err(e) = check_sp_limit(state, bus, ctx, false, state.sp_process)
-                    {
-                        break 'sp_limits Err(e);
+                    if !matches!(insn, DecodedInsn::Msr { .. }) {
+                        if state.sp_main != saved_reg.sp_main
+                            && let Err(e) = check_sp_limit(state, bus, ctx, true, state.sp_main)
+                        {
+                            break 'sp_limits Err(e);
+                        }
+                        if state.sp_process != saved_reg.sp_process
+                            && let Err(e) = check_sp_limit(state, bus, ctx, false, state.sp_process)
+                        {
+                            break 'sp_limits Err(e);
+                        }
                     }
                     Ok(advanced)
                 }
@@ -1114,7 +1119,7 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
             Err(e) => {
                 #[cfg(debug_assertions)]
                 debug_assert!(is_vfp || (state.s, state.fpscr) == debug_fp);
-                return finish_failed_instruction(
+                return Err(finish_failed_instruction(
                     state,
                     &insn,
                     was_in_it,
@@ -1122,8 +1127,7 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
                     saved_fp,
                     saved_monitor,
                     e,
-                )
-                .map(|()| super::decode_cache::instruction_class(&insn));
+                ));
             }
         };
         if pc_advanced {
@@ -1143,13 +1147,31 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
 
     #[cfg(debug_assertions)]
     debug_assert!(is_vfp || (state.s, state.fpscr) == debug_fp);
-    Ok(super::decode_cache::instruction_class(&insn))
+    Ok(if INLINE_EXEC {
+        super::decode_cache::instruction_class(&insn)
+    } else {
+        super::decode_cache::InstructionClass::Quiet
+    })
 }
 
 /// Execute a decoded instruction.
 /// Returns `true` if PC should advance by instruction width (fallthrough),
 /// `false` if the instruction set PC directly (branch).
+#[inline(never)]
 fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    ports: &mut CoprocPorts<'_>,
+    insn: &DecodedInsn,
+) -> Result<bool, CpuError> {
+    execute_insn_body(state, bus, ctx, ports, insn)
+}
+
+// Inlined only at the fused loop's call site. Other callers use the
+// out-of-line wrapper to avoid duplicating this large match.
+#[inline(always)]
+fn execute_insn_body<Ctx, B: BusAccessor<Ctx>>(
     state: &mut CpuState,
     bus: &mut B,
     ctx: &Ctx,
