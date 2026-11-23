@@ -812,7 +812,7 @@ pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>>(
     ctx: &Ctx,
     ports: &mut CoprocPorts<'_>,
 ) -> Result<(), CpuError> {
-    execute_one_decoded_by(state, bus, ctx, ports, &mut NoCache)
+    execute_one_decoded_by(state, bus, ctx, ports, &mut NoCache).map(|_| ())
 }
 
 /// [`execute_one_with_coproc`] with the fetched halfwords decoded through
@@ -827,6 +827,18 @@ pub fn execute_one_cached<Ctx, B: BusAccessor<Ctx>>(
     ports: &mut CoprocPorts<'_>,
     cache: &mut DecodeCache,
 ) -> Result<(), CpuError> {
+    execute_one_decoded_by(state, bus, ctx, ports, cache).map(|_| ())
+}
+
+/// Execute one fetched instruction and return its resolved instruction class.
+#[inline(always)]
+pub(crate) fn execute_one_cached_classified<Ctx, B: BusAccessor<Ctx>>(
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    ports: &mut CoprocPorts<'_>,
+    cache: &mut DecodeCache,
+) -> Result<super::decode_cache::InstructionClass, CpuError> {
     execute_one_decoded_by(state, bus, ctx, ports, cache)
 }
 
@@ -986,7 +998,7 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
     ctx: &Ctx,
     ports: &mut CoprocPorts<'_>,
     decoder: &mut D,
-) -> Result<(), CpuError> {
+) -> Result<super::decode_cache::InstructionClass, CpuError> {
     // EPSR.T = 0 (exception entry to an even vector, or an exception return
     // that unstacked T = 0): every instruction faults with INVSTATE before
     // it is even fetched (ARMv8-M ARM ExecuteInstruction / B3.3).
@@ -1110,7 +1122,8 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
                     saved_fp,
                     saved_monitor,
                     e,
-                );
+                )
+                .map(|()| super::decode_cache::instruction_class(&insn));
             }
         };
         if pc_advanced {
@@ -1130,7 +1143,7 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
 
     #[cfg(debug_assertions)]
     debug_assert!(is_vfp || (state.s, state.fpscr) == debug_fp);
-    Ok(())
+    Ok(super::decode_cache::instruction_class(&insn))
 }
 
 /// Execute a decoded instruction.

@@ -32,6 +32,194 @@
 
 use super::decode::{self, DecodeError, DecodedInsn};
 
+/// Work the fused loop must perform after an instruction.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InstructionClass {
+    Quiet,
+    Mem,
+    Exit,
+}
+
+/// Classify the resolved encoding; the cache slot address is not part of this decision.
+#[inline(always)]
+pub(crate) fn instruction_class(insn: &DecodedInsn) -> InstructionClass {
+    match insn {
+        DecodedInsn::Dsp(_)
+        | DecodedInsn::LslImm { .. }
+        | DecodedInsn::LsrImm { .. }
+        | DecodedInsn::AsrImm { .. }
+        | DecodedInsn::AddReg3 { .. }
+        | DecodedInsn::SubReg3 { .. }
+        | DecodedInsn::AddImm3 { .. }
+        | DecodedInsn::SubImm3 { .. }
+        | DecodedInsn::MovsImm8 { .. }
+        | DecodedInsn::CmpImm8 { .. }
+        | DecodedInsn::AddImm8 { .. }
+        | DecodedInsn::SubImm8 { .. }
+        | DecodedInsn::AndReg { .. }
+        | DecodedInsn::EorReg { .. }
+        | DecodedInsn::LslReg { .. }
+        | DecodedInsn::LsrReg { .. }
+        | DecodedInsn::AsrReg { .. }
+        | DecodedInsn::AdcReg { .. }
+        | DecodedInsn::SbcReg { .. }
+        | DecodedInsn::RorReg { .. }
+        | DecodedInsn::TstReg { .. }
+        | DecodedInsn::RsbImm { .. }
+        | DecodedInsn::CmpReg { .. }
+        | DecodedInsn::CmnReg { .. }
+        | DecodedInsn::OrrReg { .. }
+        | DecodedInsn::MulReg { .. }
+        | DecodedInsn::BicReg { .. }
+        | DecodedInsn::MvnReg { .. }
+        | DecodedInsn::AddRegHigh { .. }
+        | DecodedInsn::CmpRegHigh { .. }
+        | DecodedInsn::MovRegHigh { .. }
+        | DecodedInsn::Sxth { .. }
+        | DecodedInsn::Sxtb { .. }
+        | DecodedInsn::Uxth { .. }
+        | DecodedInsn::Uxtb { .. }
+        | DecodedInsn::Rev { .. }
+        | DecodedInsn::Rev16 { .. }
+        | DecodedInsn::Revsh { .. }
+        | DecodedInsn::Adr { .. }
+        | DecodedInsn::AddSpImm { .. }
+        | DecodedInsn::AddSpSp { .. }
+        | DecodedInsn::SubSpSp { .. }
+        | DecodedInsn::BranchCond { .. }
+        | DecodedInsn::BranchUncond { .. }
+        | DecodedInsn::Bx { .. }
+        | DecodedInsn::Blx { .. }
+        | DecodedInsn::Bl { .. }
+        | DecodedInsn::BranchCondWide { .. }
+        | DecodedInsn::BranchUncondWide { .. }
+        | DecodedInsn::Cbz { .. }
+        | DecodedInsn::Cbnz { .. }
+        | DecodedInsn::Nop
+        | DecodedInsn::Yield
+        | DecodedInsn::It { .. }
+        | DecodedInsn::Mrs { .. }
+        | DecodedInsn::Dmb
+        | DecodedInsn::Dsb
+        | DecodedInsn::Isb
+        | DecodedInsn::MovwImm16 { .. }
+        | DecodedInsn::MovtImm16 { .. }
+        | DecodedInsn::AddwImm { .. }
+        | DecodedInsn::SubwImm { .. }
+        | DecodedInsn::DataProcImm { .. }
+        | DecodedInsn::DataProcReg { .. }
+        | DecodedInsn::Clz { .. }
+        | DecodedInsn::Rbit { .. }
+        | DecodedInsn::Sdiv { .. }
+        | DecodedInsn::Udiv { .. }
+        | DecodedInsn::Bfi { .. }
+        | DecodedInsn::Bfc { .. }
+        | DecodedInsn::Ubfx { .. }
+        | DecodedInsn::Sbfx { .. }
+        | DecodedInsn::ShiftRegW { .. }
+        | DecodedInsn::ExtendW { .. }
+        | DecodedInsn::ReverseW { .. }
+        | DecodedInsn::MulW { .. }
+        | DecodedInsn::LongMul { .. }
+        | DecodedInsn::Clrex
+        | DecodedInsn::Tt { .. }
+        | DecodedInsn::Ssat { .. }
+        | DecodedInsn::Usat { .. } => InstructionClass::Quiet,
+        DecodedInsn::StrReg { .. }
+        | DecodedInsn::StrhReg { .. }
+        | DecodedInsn::StrbReg { .. }
+        | DecodedInsn::LdrsbReg { .. }
+        | DecodedInsn::LdrReg { .. }
+        | DecodedInsn::LdrhReg { .. }
+        | DecodedInsn::LdrbReg { .. }
+        | DecodedInsn::LdrshReg { .. }
+        | DecodedInsn::StrImm { .. }
+        | DecodedInsn::LdrImm { .. }
+        | DecodedInsn::StrbImm { .. }
+        | DecodedInsn::LdrbImm { .. }
+        | DecodedInsn::StrhImm { .. }
+        | DecodedInsn::LdrhImm { .. }
+        | DecodedInsn::StrSpImm { .. }
+        | DecodedInsn::LdrSpImm { .. }
+        | DecodedInsn::LdrLiteral { .. }
+        | DecodedInsn::Ldm { .. }
+        | DecodedInsn::Stm { .. }
+        | DecodedInsn::Push { .. }
+        | DecodedInsn::Pop { .. }
+        | DecodedInsn::LoadStoreImm { .. }
+        | DecodedInsn::LoadStoreReg { .. }
+        | DecodedInsn::LoadStoreLiteral { .. }
+        | DecodedInsn::PreloadHint
+        | DecodedInsn::LdmW { .. }
+        | DecodedInsn::StmW { .. }
+        | DecodedInsn::LoadStoreDual { .. }
+        | DecodedInsn::LdrdLiteral { .. }
+        | DecodedInsn::LoadExclusive { .. }
+        | DecodedInsn::StoreExclusive { .. }
+        | DecodedInsn::LoadAcquire { .. }
+        | DecodedInsn::StoreRelease { .. }
+        | DecodedInsn::TableBranch { .. }
+        | DecodedInsn::VmovSingleReg { .. }
+        | DecodedInsn::Vldr { .. }
+        | DecodedInsn::Vstr { .. }
+        | DecodedInsn::VaddF32 { .. }
+        | DecodedInsn::VsubF32 { .. }
+        | DecodedInsn::VmulF32 { .. }
+        | DecodedInsn::VdivF32 { .. }
+        | DecodedInsn::VmovImmF32 { .. }
+        | DecodedInsn::Vmrs { .. }
+        | DecodedInsn::Vmsr { .. }
+        | DecodedInsn::VcmpF32 { .. }
+        | DecodedInsn::VcvtF32ToInt { .. }
+        | DecodedInsn::VcvtIntToF32 { .. }
+        | DecodedInsn::VmovRegF32 { .. }
+        | DecodedInsn::VabsF32 { .. }
+        | DecodedInsn::VnegF32 { .. }
+        | DecodedInsn::VsqrtF32 { .. }
+        | DecodedInsn::VmlaF32 { .. }
+        | DecodedInsn::VmlsF32 { .. }
+        | DecodedInsn::VnmulF32 { .. }
+        | DecodedInsn::VnmlaF32 { .. }
+        | DecodedInsn::VnmlsF32 { .. }
+        | DecodedInsn::VfmaF32 { .. }
+        | DecodedInsn::VfmsF32 { .. }
+        | DecodedInsn::VfnmaF32 { .. }
+        | DecodedInsn::VfnmsF32 { .. }
+        | DecodedInsn::Vldr64 { .. }
+        | DecodedInsn::Vstr64 { .. }
+        | DecodedInsn::Vldm { .. }
+        | DecodedInsn::Vstm { .. }
+        | DecodedInsn::Vmov2 { .. }
+        | DecodedInsn::VcvtFixed { .. }
+        | DecodedInsn::VcvtF32ToIntRm { .. }
+        | DecodedInsn::VrintF32 { .. }
+        | DecodedInsn::VcvtHalf { .. }
+        | DecodedInsn::VselF32 { .. }
+        | DecodedInsn::VmaxnmF32 { .. }
+        | DecodedInsn::VminnmF32 { .. } => InstructionClass::Mem,
+        DecodedInsn::Svc { .. }
+        | DecodedInsn::Bkpt { .. }
+        | DecodedInsn::Wfe
+        | DecodedInsn::Wfi
+        | DecodedInsn::Sev
+        | DecodedInsn::Cpsie
+        | DecodedInsn::Cpsid
+        | DecodedInsn::CpsieF
+        | DecodedInsn::CpsidF
+        | DecodedInsn::CpsieIf
+        | DecodedInsn::CpsidIf
+        | DecodedInsn::Msr { .. }
+        | DecodedInsn::HintW { .. }
+        | DecodedInsn::CoprocStub { .. }
+        | DecodedInsn::Mcr { .. }
+        | DecodedInsn::Mrc { .. }
+        | DecodedInsn::Mcrr { .. }
+        | DecodedInsn::Mrrc { .. }
+        | DecodedInsn::Cdp { .. }
+        | DecodedInsn::Undefined { .. } => InstructionClass::Exit,
+    }
+}
+
 /// Number of entries (power of two). 4096 × 16 B = 64 KiB per cache,
 /// covering 8 KiB of contiguous Thumb code without conflicts.
 pub const ENTRIES: usize = 4096;

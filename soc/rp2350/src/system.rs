@@ -301,6 +301,7 @@ pub struct Rp2350System {
     /// Ticks executed through the CPU-only batch path of `run_until`
     /// (diagnostic; lets tests check the batch path actually runs).
     batched_ticks: u64,
+    fused_ticks: u64,
     pub current_tick: Tick,
     halted: bool,
     halt_reason: Option<String>,
@@ -380,6 +381,7 @@ impl Rp2350System {
             gpio_dirty: false,
             batch_break: false,
             batched_ticks: 0,
+            fused_ticks: 0,
             current_tick: Tick::ZERO,
             halted: false,
             halt_reason: None,
@@ -548,6 +550,13 @@ impl Rp2350System {
     /// only: `step_one` never counts.
     pub fn batched_ticks(&self) -> u64 {
         self.batched_ticks
+    }
+
+    /// Ticks whose core-0 instruction ran in the single-core fused loop
+    /// (`run_core0_quiet`), including an instruction that left it.
+    /// Diagnostic only.
+    pub fn fused_ticks(&self) -> u64 {
+        self.fused_ticks
     }
 
     /// The latched RCP fault, if any. It is held as an NMI on both cores
@@ -842,6 +851,26 @@ impl Rp2350System {
             };
             let mut cpu_bus = MpuCheckedBus::new(sys_bus, mpu, privileged, negative);
             execute_one_cached(state, &mut cpu_bus, &(), &mut ports, decode_cache)
+        };
+        self.finish_core_step(core_id, result, effects, pc_before, it_before)
+    }
+
+    #[inline(always)]
+    fn finish_core_step(
+        &mut self,
+        core_id: u32,
+        result: Result<(), crate::cpu::execute::CpuError>,
+        effects: BusEffects,
+        pc_before: u32,
+        it_before: u8,
+    ) -> bool {
+        let state = if core_id == 0 {
+            &mut self.core0
+        } else {
+            &mut self.core1
+        };
+        let CpuCore::Arm(state) = state else {
+            unreachable!("checked above")
         };
         self.gpio_dirty = effects.gpio_dirty;
         self.batch_break = effects.mmio_accessed || result.is_err();
@@ -1791,6 +1820,19 @@ impl Rp2350System {
                 core1_running, self.core1_running,
                 "core 1 run state changed inside a CPU-only batch"
             );
+            if !INLINE_PIO
+                && !core1_running
+                && !self.is_asleep(0)
+                && matches!(self.core0, CpuCore::Arm(_))
+            {
+                if !self.run_core0_quiet(end) {
+                    return false;
+                }
+                if self.batch_break {
+                    return true;
+                }
+                continue;
+            }
             self.profile.inc_total_steps();
             if !self.step_core::<0>() {
                 return false;
@@ -1815,6 +1857,116 @@ impl Rp2350System {
                 self.step_due_pio_and_settle_gpio();
             }
             self.count_quiet_tick_probes(core1_running);
+        }
+        true
+    }
+
+    /// Run awake core 0 with one checked bus until an instruction needs the shared tail.
+    #[inline(never)]
+    fn run_core0_quiet(&mut self, end: Tick) -> bool {
+        use crate::cpu::decode_cache::InstructionClass;
+        self.batch_break = false;
+        let (tick, slow, effects) = {
+            let CpuCore::Arm(state) = &mut self.core0 else {
+                unreachable!("checked above")
+            };
+            let mut effects = BusEffects {
+                gpio_dirty: self.gpio_dirty,
+                ..BusEffects::default()
+            };
+            let privileged = crate::cpu::coproc::is_privileged(state);
+            let negative = mpu_negative_priority(&self.mpu0, state, &self.scs0);
+            let irq_mask = crate::sysexc::icsr_mask_of(state);
+            let sys_bus = SystemBus {
+                bus: &mut self.bus,
+                periph: &mut self.periph,
+                dma: &mut self.dma,
+                nvic: &mut self.nvic0,
+                scs: &mut self.scs0,
+                irq_mask,
+                monitor: &mut self.global_monitor,
+                tick: self.current_tick,
+                core_id: 0,
+                effects: &mut effects,
+            };
+            let mut ports = CoprocPorts {
+                rcp: Some(RcpPort {
+                    rcp: &mut self.rcp,
+                    core_id: 0,
+                }),
+            };
+            let mut cpu_bus = MpuCheckedBus::new(sys_bus, &mut self.mpu0, privileged, negative);
+            let mut tick = self.current_tick;
+            let mut slow = None;
+            while tick < end {
+                self.profile.inc_total_steps();
+                cpu_bus.inner_mut().tick = tick;
+                let (pc_before, it_before) = (state.pc, state.it_state);
+                let result = crate::cpu::execute::execute_one_cached_classified(
+                    state,
+                    &mut cpu_bus,
+                    &(),
+                    &mut ports,
+                    &mut self.decode_cache,
+                );
+                self.fused_ticks += 1;
+                let exc_return = state.mode == crate::cpu::ExecMode::Handler
+                    && crate::cpu::exception::is_exc_return(state.pc);
+                let must_exit = match &result {
+                    Err(_) => true,
+                    Ok(InstructionClass::Exit) => true,
+                    Ok(InstructionClass::Mem) => {
+                        exc_return
+                            || cpu_bus.inner_mut().effects.mmio_accessed
+                            || cpu_bus.regs_written()
+                    }
+                    Ok(InstructionClass::Quiet) => exc_return,
+                };
+                if must_exit {
+                    slow = Some((result.map(|_| ()), pc_before, it_before));
+                    break;
+                }
+                debug_assert!(!cpu_bus.inner_mut().effects.mmio_accessed);
+                debug_assert!(cpu_bus.inner_mut().effects.fifo_event.is_none());
+                debug_assert!(!cpu_bus.inner_mut().effects.fifo_drained);
+                debug_assert!(!cpu_bus.regs_written());
+                debug_assert!(!state.sev_requested && !state.wfe_requested && !state.wfi_requested);
+                debug_assert_eq!(crate::cpu::coproc::is_privileged(state), privileged);
+                debug_assert_eq!(
+                    mpu_negative_priority(cpu_bus.mpu(), state, cpu_bus.inner().scs),
+                    negative
+                );
+                debug_assert_eq!(crate::sysexc::icsr_mask_of(state), irq_mask);
+                self.profile.inc_cpu_steps();
+                self.profile.inc_timer_settles();
+                self.profile.inc_irq_checks();
+                tick = Tick(tick.0 + 1);
+            }
+            let _ = cpu_bus.into_inner();
+            (tick, slow, effects)
+        };
+        self.current_tick = tick;
+        if let Some((result, pc_before, it_before)) = slow {
+            // The checked bus is gone; transfer its instruction effects to the tail.
+            if !self.finish_core_step(0, result, effects, pc_before, it_before) {
+                return false;
+            }
+            let mut brk = self.batch_break;
+            // A FIFO write can launch core 1 in this instruction. It runs
+            // later in the same tick, before the settle phase.
+            if self.core1_running {
+                if !self.step_core::<1>() {
+                    return false;
+                }
+                brk |= self.batch_break;
+            }
+            self.current_tick = Tick(tick.0 + 1);
+            if brk {
+                self.batch_break = true;
+                self.settle_tick();
+                return true;
+            }
+            self.count_quiet_tick_probes(false);
         }
         true
     }

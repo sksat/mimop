@@ -354,6 +354,7 @@ pub struct MpuCheckedBus<'m, B> {
     /// Copy of `MPU_CTRL.ENABLE` (refreshed on MPU register writes) for
     /// the MPU-off fast path.
     enabled: bool,
+    regs_written: bool,
 }
 
 impl<'m, B> MpuCheckedBus<'m, B> {
@@ -366,7 +367,24 @@ impl<'m, B> MpuCheckedBus<'m, B> {
             negative_priority,
             mode: CpuAccessMode::Current,
             enabled,
+            regs_written: false,
         }
+    }
+
+    pub fn inner_mut(&mut self) -> &mut B {
+        &mut self.inner
+    }
+
+    pub fn inner(&self) -> &B {
+        &self.inner
+    }
+
+    pub fn mpu(&self) -> &Mpu {
+        self.mpu
+    }
+
+    pub fn regs_written(&self) -> bool {
+        self.regs_written
     }
 
     pub fn into_inner(self) -> B {
@@ -450,6 +468,7 @@ impl<'m, B> MpuCheckedBus<'m, B> {
             (self.mpu.read(offset) & !mask) | ((value << shift) & mask)
         };
         self.mpu.write(offset & !3, word);
+        self.regs_written = true;
         self.enabled = self.mpu.enabled();
         Ok(())
     }

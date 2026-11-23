@@ -181,6 +181,64 @@ fn compare_every_tick(make: impl Fn() -> Rp2350System) {
 }
 
 #[test]
+fn fused_alu_it_and_branch_loop() {
+    fn make() -> Rp2350System {
+        let mut sys = parked_loop();
+        // movs r0,#0; adds r0,#1; cmp r0,#1; it ne; movne r1,#7;
+        // bl subroutine; b loop; subroutine: bx lr.
+        let code = [
+            0x2000u16, 0x3001, 0x2801, 0xbf18, 0x2107, 0xf000, 0xf801, 0xe7f9, 0x4770,
+        ];
+        let bytes: Vec<_> = code.into_iter().flat_map(u16::to_le_bytes).collect();
+        sys.bus.sram_mut().load(0x2000_0000, &bytes);
+        sys
+    }
+    compare_every_tick(make);
+    let mut sys = make();
+    sys.run_until(Tick(256));
+    assert!(sys.fused_ticks() > 100);
+}
+
+#[test]
+fn fused_cache_aliases_and_same_encoding() {
+    fn make() -> Rp2350System {
+        let mut sys = parked_loop();
+        // Two branch sites share one cache slot at an 8 KiB separation.
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0000, &0xf001u16.to_le_bytes());
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0002, &0xbffeu16.to_le_bytes());
+        sys.bus
+            .sram_mut()
+            .load(0x2000_2000, &0xf7fdu16.to_le_bytes());
+        sys.bus
+            .sram_mut()
+            .load(0x2000_2002, &0xbffeu16.to_le_bytes());
+        sys
+    }
+    compare_every_tick(make);
+    let mut sys = make();
+    sys.run_until(Tick(256));
+    assert!(sys.fused_ticks() > 100);
+    let mut stepped = make();
+    stepped.step_one();
+    assert_eq!(cpu(&mut stepped, 0).pc, 0x2000_2000);
+    stepped.step_one();
+    assert_eq!(cpu(&mut stepped, 0).pc, 0x2000_0000);
+}
+
+#[test]
+fn fused_same_encoding_at_two_pcs() {
+    let make = || single(&[0xbf00, 0xe001, 0xbf00, 0xbf00, 0xbf00, 0xe7f9], |_| {});
+    check(make, 32);
+    let mut sys = make();
+    sys.run_until(Tick(256));
+    assert!(sys.fused_ticks() > 200);
+}
+
+#[test]
 fn cpu_only_and_mmio_firmware() {
     compare(parked_loop(), parked_loop());
     compare_every_tick(parked_loop);
@@ -1098,6 +1156,288 @@ fn single(core0: &[u16], setup: impl Fn(&mut Rp2350System)) -> Rp2350System {
     sys
 }
 
+// A long ALU prefix ensures each boundary below is reached from a fused window.
+fn fused_prefix(mut tail: Vec<u16>) -> Vec<u16> {
+    let mut code = vec![0x3401; 12]; // adds r4, #1
+    code.append(&mut tail);
+    code
+}
+
+fn fault_handler(sys: &mut Rp2350System, number: u32) {
+    load(&[0xe7fe], 0x2000_0200, sys);
+    vector(sys, number, 0x2000_0200);
+}
+
+#[test]
+fn fused_exit_instructions_and_mmio() {
+    for (name, tail, address) in [
+        ("wfe", vec![0xbf20, 0xe7fe], 0),
+        ("wfi", vec![0xbf30, 0xe7fe], 0),
+        ("sev", vec![0xbf40, 0xe7fe], 0),
+        ("svc", vec![0xdf00, 0xe7fe], 0),
+        ("mmio", vec![0x6809, 0xe7fe], 0xe000_ed04), // ldr r1,[r1] (ICSR)
+        ("basepri", vec![0xf381, 0x8811, 0x6812, 0xe7fe], 0xe000_ed04),
+        ("faultmask", vec![0xb671, 0x680a, 0xe7fe], 0xe000_ed04),
+    ] {
+        let make = || {
+            let mut sys = single(&fused_prefix(tail.clone()), |s| {
+                cpu(s, 0).reg.r[1] = address;
+                if name == "basepri" {
+                    cpu(s, 0).reg.r[1] = 0x40;
+                    cpu(s, 0).reg.r[2] = address;
+                }
+            });
+            if name == "svc" {
+                fault_handler(&mut sys, 11);
+            }
+            sys
+        };
+        check(make, 35);
+        let mut probe = make();
+        probe.run_until(Tick(35));
+        assert!(probe.fused_ticks() >= 12, "{name}");
+    }
+}
+
+#[test]
+fn fused_memory_and_exclusive_instructions() {
+    for tail in [
+        vec![0x6008, 0x680a, 0xe7fe],                 // str; ldr
+        vec![0xe8d1, 0x0f4f, 0xe8c1, 0x020f, 0xe7fe], // ldrexb; strexb
+        vec![0xe8d1, 0xf002, 0xe7fe],                 // tbb [r1,r2]
+        vec![0xed91, 0x0a00, 0xe7fe],                 // vldr s0,[r1]
+    ] {
+        let make = || {
+            let mut sys = single(&fused_prefix(tail.clone()), |s| {
+                cpu(s, 0).reg.r[1] = 0x2000_0100;
+                cpu(s, 0).reg.r[2] = 0;
+            });
+            sys.bus
+                .sram_mut()
+                .load(0x2000_0100, &0x1234_5678u32.to_le_bytes());
+            fault_handler(&mut sys, 6); // NOCP UsageFault
+            sys
+        };
+        check(make, 32);
+        let mut probe = make();
+        probe.run_until(Tick(32));
+        assert!(probe.fused_ticks() >= 12);
+    }
+}
+
+#[test]
+fn fused_mpu_control_write_changes_next_fetch() {
+    use essiun_rp2350::mpu::ctrl;
+    let make = || {
+        let mut sys = single(&fused_prefix(vec![0x6008, 0xe7fe]), |s| {
+            cpu(s, 0).reg.r[0] = ctrl::ENABLE;
+            cpu(s, 0).reg.r[1] = 0xe000_ed94;
+        });
+        fault_handler(&mut sys, 4);
+        sys
+    };
+    check(make, 30);
+    let mut sys = make();
+    sys.run_until(Tick(30));
+    assert!(sys.fused_ticks() >= 12);
+}
+
+#[test]
+fn fused_sp_limit_and_vfp_gate() {
+    for (tail, setup) in [
+        (vec![0xb081, 0xe7fe], 0u8),         // sub sp,#4 across MSPLIM
+        (vec![0xee00, 0x0a10, 0xe7fe], 1u8), // vmov s0,r0 with NOCP
+        (vec![0xee00, 0x0a10, 0xe7fe], 2u8), // enabled CPACR
+    ] {
+        let make = || {
+            let mut sys = single(&fused_prefix(tail.clone()), |s| {
+                if setup == 0 {
+                    cpu(s, 0).msplim = 0x2004_0000;
+                }
+                if setup == 2 {
+                    s.scs0.write(0xd88, 0x00f0_0000);
+                }
+            });
+            fault_handler(&mut sys, 6);
+            sys
+        };
+        check(make, 32);
+    }
+}
+
+#[test]
+fn fused_faultmask_suppresses_new_mpu_without_hfnmiena() {
+    use essiun_rp2350::mpu::ctrl;
+    let make = || {
+        let mut code = fused_prefix(vec![0xb671]); // cpsid f
+        code.extend([0x3401; 12]);
+        code.extend([0x6008, 0xe7fe]); // str MPU_CTRL; b .
+        single(&code, |s| {
+            cpu(s, 0).reg.r[0] = ctrl::ENABLE;
+            cpu(s, 0).reg.r[1] = 0xe000_ed94;
+        })
+    };
+    check(make, 45);
+    let mut sys = make();
+    sys.run_until(Tick(45));
+    assert!(!sys.is_halted());
+    assert!(sys.mpu0.enabled());
+    assert!(sys.fused_ticks() >= 30);
+}
+
+#[test]
+fn fused_mpu_region_write_changes_next_fetch() {
+    use essiun_rp2350::mpu::{ctrl, reg};
+    let make = || {
+        let mut sys = single(&fused_prefix(vec![0x6008, 0xe7fe]), |s| {
+            cpu(s, 0).reg.r[0] = 0x2000_0001; // XN for region 0
+            cpu(s, 0).reg.r[1] = 0xe000_ed9c; // MPU_RBAR
+        });
+        fault_handler(&mut sys, 4);
+        sys.mpu0.write(reg::MAIR0, 0x44);
+        sys.mpu0.write(reg::RNR, 0);
+        sys.mpu0.write(reg::RBAR, 0x2000_0006); // RO, executable
+        sys.mpu0.write(reg::RLAR, 0x2000_03e1);
+        sys.mpu0.write(reg::CTRL, ctrl::ENABLE | ctrl::PRIVDEFENA);
+        sys
+    };
+    check(make, 30);
+    let mut sys = make();
+    sys.run_until(Tick(30));
+    assert!(
+        sys.fused_ticks() >= 12,
+        "fused={} cfsr={:#x} halt={:?}",
+        sys.fused_ticks(),
+        sys.scs0.cfsr(),
+        sys.halt_reason()
+    );
+    assert_ne!(sys.scs0.cfsr(), 0);
+}
+
+#[test]
+fn fused_msr_control_drops_privilege_before_load() {
+    use essiun_rp2350::mpu::{ctrl, reg};
+    let make = || {
+        let mut sys = single(&fused_prefix(vec![0xf382, 0x8814, 0x6808, 0xe7fe]), |s| {
+            cpu(s, 0).reg.r[1] = 0x2002_0000;
+            cpu(s, 0).reg.r[2] = 1; // CONTROL.nPRIV
+        });
+        fault_handler(&mut sys, 4);
+        // Executable code; privileged-only data; stack remains accessible.
+        sys.mpu0.write(reg::MAIR0, 0x44);
+        sys.mpu0.write(reg::RNR, 0);
+        sys.mpu0.write(reg::RBAR, 0x2000_0006);
+        sys.mpu0.write(reg::RLAR, 0x2000_03e1);
+        sys.mpu0.write(reg::RNR, 1);
+        sys.mpu0.write(reg::RBAR, 0x2002_0000);
+        sys.mpu0.write(reg::RLAR, 0x2002_03e1);
+        sys.mpu0.write(reg::CTRL, ctrl::ENABLE | ctrl::PRIVDEFENA);
+        sys
+    };
+    check(make, 32);
+    let mut sys = make();
+    sys.run_until(Tick(32));
+    assert_ne!(sys.scs0.cfsr(), 0);
+    assert!(sys.fused_ticks() >= 12);
+}
+
+#[test]
+fn fused_faultmask_with_mpu_already_enabled() {
+    use essiun_rp2350::mpu::{ctrl, reg};
+    let make = || {
+        let mut sys = single(&fused_prefix(vec![0xb671, 0x6812, 0xe7fe]), |s| {
+            cpu(s, 0).reg.r[2] = 0xe000_ed04; // ICSR
+        });
+        sys.mpu0.write(reg::MAIR0, 0x44);
+        sys.mpu0.write(reg::RNR, 0);
+        sys.mpu0.write(reg::RBAR, 0x2000_0006);
+        sys.mpu0.write(reg::RLAR, 0x2000_03e1);
+        sys.mpu0.write(reg::CTRL, ctrl::ENABLE | ctrl::PRIVDEFENA);
+        sys
+    };
+    check(make, 35);
+    let mut sys = make();
+    sys.run_until(Tick(35));
+    assert!(cpu(&mut sys, 0).faultmask);
+    assert!(sys.fused_ticks() >= 12);
+}
+
+#[test]
+fn fused_self_modifying_code_sees_new_encoding() {
+    let make = || {
+        let mut code = vec![0x3401; 12]; // adds r4,#1
+        code.extend([0x8008, 0xe001, 0xbf00, 0xbf00, 0x2201, 0xe7fe]);
+        single(&code, |s| {
+            cpu(s, 0).reg.r[0] = 0x2207; // movs r2,#7
+            cpu(s, 0).reg.r[1] = 0x2000_0020;
+        })
+    };
+    check(make, 40);
+    let mut sys = make();
+    sys.run_until(Tick(40));
+    assert_eq!(reg(&mut sys, 0, 2), 7);
+    assert!(sys.fused_ticks() >= 12);
+}
+
+#[test]
+fn fused_handler_returns_via_bx_and_pop() {
+    for pop in [false, true] {
+        let make = || {
+            let mut sys = single(&[0xe7fe], |_| {});
+            if pop {
+                load(&[0x3401, 0x3401, 0xb500, 0xbd00], 0x2000_0200, &mut sys);
+            } else {
+                load(&[0x3401, 0x3401, 0x4770], 0x2000_0200, &mut sys);
+            }
+            vector(&mut sys, 15, 0x2000_0200);
+            sys.scs0.write(0xD24, 1 << 18); // enable UsageFault, harmless here
+            sys.scs0.write(0xD04, 1 << 26); // pend SysTick
+            sys
+        };
+        check(make, 50);
+        let mut sys = make();
+        sys.run_until(Tick(50));
+        assert!(sys.fused_ticks() > 20);
+        assert_eq!(sys.scs0.vectactive(), 0);
+    }
+}
+
+#[test]
+fn fused_table_branch_mmio_read_exits() {
+    let make = || {
+        let mut sys = single(&fused_prefix(vec![0xe8d1, 0xf002, 0xe7fe]), |s| {
+            cpu(s, 0).reg.r[1] = 0xe000_ed04; // ICSR
+            cpu(s, 0).reg.r[2] = 0;
+        });
+        fault_handler(&mut sys, 6);
+        sys
+    };
+    check(make, 30);
+    let mut sys = make();
+    sys.run_until(Tick(30));
+    assert!(sys.fused_ticks() >= 12);
+}
+
+#[test]
+fn fused_systick_deadline_is_exact() {
+    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    let make = || {
+        let mut sys = single(&COUNTER, |s| {
+            s.scs0.systick_write(SYST_RVR, 63, 0);
+            s.scs0
+                .systick_write(SYST_CSR, csr::ENABLE | csr::TICKINT | csr::CLKSOURCE, 0);
+        });
+        load(&[0x3501, 0x4770], 0x2000_0200, &mut sys);
+        vector(&mut sys, 15, 0x2000_0200);
+        sys
+    };
+    check(make, 140);
+    let mut sys = make();
+    sys.run_until(Tick(256));
+    assert!(reg(&mut sys, 0, 5) >= 3);
+    assert!(sys.fused_ticks() > 100);
+}
+
 /// The single-core batch path is taken: a parked loop, a counter, and a
 /// disabled pending NVIC bit (inert for `check_pending_irqs`, so it must
 /// not refuse windows) in either NVIC word.
@@ -1114,6 +1454,7 @@ fn single_core_batch_path_is_taken() {
     sys.run_until(Tick(10_000));
     assert_eq!(reg(&mut sys, 0, 4), 5_000, "core0 ran every tick");
     assert!(sys.batched_ticks() >= 9_900, "counter batched");
+    assert!(sys.fused_ticks() >= 9_900, "counter fused");
     for irq in [5u8, 40] {
         let make = move || {
             settled(single(&COUNTER, |s| {
