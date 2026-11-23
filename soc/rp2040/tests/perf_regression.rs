@@ -311,9 +311,27 @@ fn batch_gain_dualcore_idle() {
         eprintln!("skipping: arm-none-eabi toolchain not available");
         return;
     };
+    // Deterministic part: dual-core lockstep windows must actually open.
+    // This is what the gate exists to catch, and unlike the wall-clock
+    // ratio below it cannot flake on a loaded runner.
+    let mut sys = create_system(DUALCORE_IDLE_ELF.as_ref().unwrap());
+    // `drive` runs to an absolute tick: warm up to 200k, measure to 1.2M.
+    drive(&mut sys, 200_000, Drive::RunUntil);
+    let before = sys.batched_ticks();
+    drive(&mut sys, 200_000 + steps, Drive::RunUntil);
+    let batched_share = (sys.batched_ticks() - before) as f64 / steps as f64;
+    assert!(
+        batched_share >= 0.9,
+        "only {:.1}% of dualcore_idle ticks ran in a batch window",
+        batched_share * 100.0
+    );
+
     let batched = measure_steps_per_sec_with(&DUALCORE_IDLE_ELF, steps, Drive::RunUntil).unwrap();
     let gain = batched / per_tick;
-    let min_gain = 1.25;
+    // Wall clock: release ~1.6-1.7x. Debug measured 1.35-1.38x locally
+    // but 1.04x once on a loaded CI runner (step_one alone sped up), so
+    // the debug floor only guards against run_until being slower.
+    let min_gain = if cfg!(debug_assertions) { 1.0 } else { 1.25 };
     eprintln!(
         "  batch_gain_dualcore_idle: run_until {batched:.2e} / step_one {per_tick:.2e} \
          = {gain:.2}x, threshold >= {min_gain:.2}x"
