@@ -93,3 +93,167 @@ fn dma_rewrites_cached_code() {
     sys.step_one(); // fetch replacement
     assert_eq!(sys.core0.cpu.r[0], 2);
 }
+
+fn load(sys: &mut Rp2040System, address: u32, code: &[u16]) {
+    for (i, hw) in code.iter().enumerate() {
+        sys.bus
+            .sram_mut()
+            .load(address + 2 * i as u32, &hw.to_le_bytes());
+    }
+}
+
+fn both_paths(make: impl Fn() -> Rp2040System, ticks: u64, check: impl Fn(&Rp2040System)) {
+    for batched in [false, true] {
+        let mut sys = make();
+        if batched {
+            sys.run_until(Tick(ticks));
+        } else {
+            for _ in 0..ticks {
+                sys.step_one();
+            }
+        }
+        check(&sys);
+    }
+}
+
+#[test]
+fn exception_stack_rewrites_cached_code() {
+    for evict in [false, true] {
+        both_paths(
+            || {
+                let mut sys = system(&[
+                    0x47a8,
+                    if evict { 0x47b0 } else { 0xbf00 },
+                    0xbf20,
+                    0x47a8,
+                    0xe7fe,
+                ]);
+                load(&mut sys, 0x2000_0100, &[0x2401, 0x4770]); // MOVS r4,#1; BX LR
+                load(&mut sys, 0x2000_2100, &[0xbf00, 0x4770]); // same cache index
+                load(&mut sys, 0x2000_0300, &[0x6011, 0x4770]); // acknowledge; BX LR
+                sys.bus
+                    .sram_mut()
+                    .load(0x2000_1040, &0x2000_0301u32.to_le_bytes());
+                sys.core0.cpu.sp_main = 0x2000_0120;
+                sys.core0.cpu.r[0] = 0x4770_2402;
+                sys.core0.cpu.r[1] = 1;
+                sys.core0.cpu.r[2] = 0x4005_4034;
+                sys.core0.cpu.r[5] = 0x2000_0101;
+                sys.core0.cpu.r[6] = 0x2000_2101;
+                sys.core0.nvic.write_reg(0xE000_ED08, 0x2000_1000);
+                sys.core0.nvic.write_reg(0xE000_E100, 1);
+                sys.periph.timer.write(Tick(0), 0x38, 1);
+                sys.periph.timer.write(Tick(0), 0x10, 1);
+                sys
+            },
+            500,
+            |sys| assert_eq!(sys.core0.cpu.r[4], 2, "evict={evict}"),
+        );
+    }
+}
+
+#[test]
+fn cross_core_rewrites_cached_code_both_directions() {
+    for writer_core1 in [false, true] {
+        both_paths(
+            || {
+                let mut sys = system(&[]);
+                let target = if writer_core1 { CODE } else { 0x2000_0400 };
+                let writer = if writer_core1 { 0x2000_0400 } else { CODE };
+                load(&mut sys, target, &[0x2001, 0xe7fd]); // MOVS r0,#1; B back
+                load(
+                    &mut sys,
+                    writer,
+                    &[0xbf00, 0xbf00, 0xbf00, 0xbf00, 0x8011, 0xe7fe],
+                );
+                sys.core0.cpu.pc = CODE;
+                sys.launch_core1(0x2000_0400, 0x2004_1000, 0x1000_0000);
+                let writer_cpu = if writer_core1 {
+                    &mut sys.core1.cpu
+                } else {
+                    &mut sys.core0.cpu
+                };
+                writer_cpu.r[1] = 0x2002;
+                writer_cpu.r[2] = target;
+                sys
+            },
+            30,
+            |sys| {
+                let observed = if writer_core1 {
+                    sys.core0.cpu.r[0]
+                } else {
+                    sys.core1.cpu.r[0]
+                };
+                assert_eq!(observed, 2, "writer_core1={writer_core1}");
+            },
+        );
+    }
+}
+
+#[test]
+fn bl_second_halfword_on_next_code_line_is_tracked() {
+    both_paths(
+        || {
+            let mut sys = system(&[0xe00d]); // B 0x2000_001e
+            load(&mut sys, CODE + 0x1e, &[0xf000, 0xf80f]); // BL 0x2000_0040
+            load(&mut sys, CODE + 0x40, &[0x8011, 0xe7ec]); // STRH r1,[r2]; B 0x1e
+            load(&mut sys, CODE + 0x50, &[0x2401, 0xe7fe]);
+            sys.core0.cpu.r[1] = 0xf817;
+            sys.core0.cpu.r[2] = CODE + 0x20;
+            sys
+        },
+        30,
+        |sys| assert_eq!(sys.core0.cpu.r[4], 1),
+    );
+}
+
+#[test]
+fn push_and_stm_rewrite_cached_code_in_fused_loop() {
+    for push in [true, false] {
+        both_paths(
+            || {
+                let mut sys = system(&[]);
+                load(
+                    &mut sys,
+                    CODE + 0xfe,
+                    &[
+                        if push { 0xb401 } else { 0xc201 },
+                        0x2401,
+                        0xbf00,
+                        if push { 0xb001 } else { 0x3a04 },
+                        0x3001,
+                        0xe7f9,
+                    ],
+                );
+                sys.core0.cpu.pc = CODE + 0xfe;
+                sys.core0.cpu.r[0] = 0xbf00_2401;
+                sys.core0.cpu.r[2] = CODE + 0x100;
+                sys.core0.cpu.sp_main = CODE + 0x104;
+                sys
+            },
+            8,
+            |sys| assert_eq!(sys.core0.cpu.r[4], 2, "push={push}"),
+        );
+    }
+}
+
+#[test]
+fn cpu1_partial_stm_rollback_still_invalidates_core0() {
+    both_paths(
+        || {
+            let mut sys = system(&[0x3301, 0x6032, 0xe7fc]); // ADDS r3,#1; STR r2,[r6]; B back
+            load(&mut sys, CODE + 0x400, &[0xbf00, 0xc022, 0xe7fe]); // NOP; STMIA r0!,{r1,r5}; B .
+            sys.launch_core1(CODE + 0x400, 0x2004_1000, 0x1000_0000);
+            sys.core0.cpu.r[6] = CODE + 0x2004; // bank 1, matching STM word 1
+            sys.core1.cpu.r[0] = CODE;
+            sys.core1.cpu.r[1] = 0x6032_3401; // ADDS r4,#1, preserving following STR
+            sys.core1.cpu.r[5] = 0xe7fc;
+            sys
+        },
+        20,
+        |sys| {
+            assert!(sys.bus.contention_count() > 0);
+            assert!(sys.core0.cpu.r[4] > 0);
+        },
+    );
+}

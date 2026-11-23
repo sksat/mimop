@@ -767,6 +767,13 @@ fn fused_firmware_path_is_taken() {
         sys.run_until(Tick(10_000));
         assert!(sys.fused_ticks() > 0, "{name} did not use fused loop");
         compare_every_tick(|| elf_system(&elf), 100);
+        if name == "arith_loop" {
+            compare(
+                elf_system(&elf),
+                elf_system(&elf),
+                &(5_000..=5_300).collect::<Vec<_>>(),
+            );
+        }
     }
 }
 
@@ -1581,5 +1588,105 @@ fn pio_cpu_midrun_control_writes() {
             assert!(probe.periph.pio0.next_due().is_some());
         }
         check(make, 250);
+    }
+}
+
+fn smc_push_or_stm(push: bool) -> Rp2040System {
+    let mut sys = Rp2040System::new();
+    load(
+        &[
+            if push { 0xb401 } else { 0xc201 },
+            0x2401,
+            0xbf00,
+            if push { 0xb001 } else { 0x3a04 },
+            0x3001,
+            0xe7f9,
+        ],
+        0x2000_00fe,
+        &mut sys,
+    );
+    sys.core0.cpu.pc = 0x2000_00fe;
+    sys.core0.cpu.sp_main = 0x2000_0104;
+    sys.core0.cpu.r[0] = 0xbf00_2401;
+    sys.core0.cpu.r[2] = 0x2000_0100;
+    sys
+}
+
+#[test]
+fn fused_push_and_stm_smc_match_every_tick() {
+    for push in [true, false] {
+        compare_every_tick(|| smc_push_or_stm(push), 8);
+        let mut sys = smc_push_or_stm(push);
+        sys.run_until(Tick(8));
+        assert_eq!(sys.core0.cpu.r[4], 2, "push={push}");
+        assert!(sys.fused_ticks() > 0, "push={push}");
+    }
+}
+
+fn partial_stm_smc() -> Rp2040System {
+    let mut sys = Rp2040System::new();
+    load(&[0x3301, 0x6032, 0xe7fc], 0x2000_0000, &mut sys);
+    load(&[0xbf00, 0xc022, 0xe7fe], 0x2000_0400, &mut sys);
+    sys.core0.cpu.pc = 0x2000_0000;
+    sys.core0.cpu.sp_main = 0x2004_0000;
+    sys.launch_core1(0x2000_0400, 0x2004_1000, 0x1000_0000);
+    sys.core0.cpu.r[6] = 0x2000_2004;
+    sys.core1.cpu.r[0] = 0x2000_0000;
+    sys.core1.cpu.r[1] = 0x6032_3401;
+    sys.core1.cpu.r[5] = 0xe7fc;
+    sys
+}
+
+#[test]
+fn partial_stm_rollback_smc_matches_every_tick() {
+    compare_every_tick(partial_stm_smc, 14);
+    let mut sys = partial_stm_smc();
+    sys.run_until(Tick(14));
+    assert!(sys.bus.contention_count() > 0);
+    assert!(sys.core0.cpu.r[4] > 0);
+}
+
+#[test]
+fn alarm_arrival_in_instruction_heavy_loop_matches_each_tick() {
+    // 125 ticks per us against a 6-instruction loop: each us lands on a
+    // different loop phase.
+    for us in 1..=3 {
+        let make = || {
+            let mut sys = Rp2040System::new();
+            // ADDS; EORS; STR; MULS; SUBS; BNE, repeated until r0 is zero.
+            load(
+                &[0x3401, 0x406c, 0x6031, 0x436c, 0x3801, 0xd1f9],
+                0x2000_0000,
+                &mut sys,
+            );
+            load(
+                &[0x6011, 0x681c, 0x3401, 0x601c, 0x4770],
+                0x2000_0200,
+                &mut sys,
+            );
+            sys.bus
+                .sram_mut()
+                .load(0x2000_1040, &0x2000_0201u32.to_le_bytes());
+            sys.core0.cpu.pc = 0x2000_0000;
+            sys.core0.cpu.sp_main = 0x2004_0000;
+            sys.core0.cpu.r[0] = 255;
+            sys.core0.cpu.r[1] = 1;
+            sys.core0.cpu.r[2] = 0x4005_4034;
+            sys.core0.cpu.r[3] = 0x2001_0000;
+            sys.core0.cpu.r[5] = 3;
+            sys.core0.cpu.r[6] = 0x2001_0004;
+            sys.core0.nvic.write_reg(0xE000_ED08, 0x2000_1000);
+            sys.core0.nvic.write_reg(0xE000_E100, 1);
+            sys.periph.timer.write(Tick(0), 0x38, 1);
+            sys.periph.timer.write(Tick(0), 0x10, us);
+            sys
+        };
+        compare_every_tick(make, 400);
+        let mut sys = make();
+        sys.run_until(Tick(400));
+        assert!(
+            sys.bus.sram().read32(0x2001_0000).unwrap() > 0,
+            "alarm {us}us did not fire"
+        );
     }
 }
