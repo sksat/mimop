@@ -317,6 +317,7 @@ fn pio_every_tick_batches_and_matches() {
     let mut probe = toggling_pio();
     probe.run_until(Tick(2_000));
     assert!(probe.batched_ticks() > 0, "clkdiv=1 PIO must batch");
+    assert!(probe.fused_ticks() > 1_800, "quiet PIO ticks must fuse");
     check(toggling_pio, 400);
 }
 
@@ -379,6 +380,7 @@ fn pio_stalls_and_routed_irq() {
         let mut probe = make();
         probe.run_until(Tick(2_000));
         assert!(probe.batched_ticks() > 0);
+        assert!(probe.fused_ticks() > 1_800, "stalled PIO must fuse");
         if program[0] == 0x80A0 {
             assert_ne!(probe.periph.pio0.read_reg(0x008) & (1 << 24), 0); // FDEBUG TXSTALL
         }
@@ -419,7 +421,8 @@ fn pio_cpu_mmio_and_sleep() {
         check(make, 200);
     }
     let sleeping = || {
-        let mut sys = pio_with_code(&[0xBF20, 0xE7FD]); // WFE; B <WFE>
+        let mut sys = pio_with_code(&[0xE7FE]);
+        load(&[0xBF20, 0xE7FD], 0x2000_0000, &mut sys); // WFE; B <WFE>
         sys.core0.cpu.pc = 0x2000_0000;
         sys
     };
@@ -427,7 +430,45 @@ fn pio_cpu_mmio_and_sleep() {
     probe.run_until(Tick(2_000));
     assert!(probe.core0.is_wfe_sleeping());
     assert!(probe.batched_ticks() > 0);
+    assert!(probe.fused_ticks() > 0, "WFE must exit the fused loop");
     check(sleeping, 400);
+    // Core 0 already asleep (WFE ran during setup) when the window opens.
+    let asleep = || {
+        let mut sys = pio_with_code(&[0xBF20, 0xE7FD]); // WFE; B <WFE>
+        sys.core0.cpu.pc = 0x2000_0000;
+        sys
+    };
+    check(asleep, 400);
+}
+
+#[test]
+fn pio_fused_slow_exit_and_gpio_mmio() {
+    let sev = || {
+        let mut sys = pio_with_code(&[0xBF40, 0xE7FD]); // SEV; B <SEV>
+        sys.core0.cpu.pc = 0x2000_0000;
+        sys
+    };
+    let mut probe = sev();
+    probe.run_until(Tick(300));
+    assert!(
+        probe.fused_ticks() > 100,
+        "SEV must use the fused slow exit"
+    );
+    check(sev, 200);
+
+    let gpio = || {
+        let mut sys = pio_with_code(&[0xE7FE]);
+        load(&[0x6008, 0x681A, 0xE7FC], 0x2000_0000, &mut sys); // STR r0,[r1]; LDR r2,[r3]; repeat
+        sys.core0.cpu.r[0] = 2; // SIO drives GPIO1 while PIO toggles GPIO0.
+        sys.core0.cpu.r[1] = 0xD000_0010; // SIO GPIO_OUT
+        sys.core0.cpu.r[3] = 0xD000_0004; // SIO GPIO_IN
+        sys.core0.cpu.pc = 0x2000_0000;
+        sys
+    };
+    let mut probe = gpio();
+    probe.run_until(Tick(300));
+    assert!(probe.fused_ticks() > 50, "branch ticks must fuse");
+    check(gpio, 200);
 }
 
 #[test]

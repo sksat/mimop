@@ -99,6 +99,94 @@ struct StepEffects {
     batch_break: bool,
 }
 
+/// Output-enabled pins see their own output; input pins see external input.
+#[inline(always)]
+fn gpio_pin_level_of(resolved_gpio: &GpioState) -> u32 {
+    let oe = resolved_gpio.oe();
+    let out = resolved_gpio.out();
+    let input = resolved_gpio.input();
+    (out & oe) | (input & !oe)
+}
+
+// PIO / GPIO settle helpers over explicit borrows, shared by `tick_tail`,
+// the per-tick inline-PIO path and the fused core-0 loop (which holds a
+// `SystemBus` over `periph` / `effects` / `profile`).
+
+/// Step PIO0 then PIO1 if due at `current_tick`, each sampling the current
+/// resolved pin level.
+#[inline(always)]
+fn step_due_pio_at(
+    periph: &mut Peripherals,
+    resolved_gpio: &GpioState,
+    effects: &mut StepEffects,
+    current_tick: Tick,
+) {
+    if periph.pio0.next_due() == Some(current_tick) {
+        periph
+            .pio0
+            .step(current_tick, gpio_pin_level_of(resolved_gpio));
+        effects.gpio_dirty = true;
+    }
+    if periph.pio1.next_due() == Some(current_tick) {
+        periph
+            .pio1
+            .step(current_tick, gpio_pin_level_of(resolved_gpio));
+        effects.gpio_dirty = true;
+    }
+}
+
+#[inline(always)]
+fn settle_gpio_with(
+    periph: &mut Peripherals,
+    resolved_gpio: &mut GpioState,
+    effects: &mut StepEffects,
+    profile: &mut ProfileCounters,
+    gpio_input: u32,
+) {
+    if effects.gpio_dirty {
+        resolve_gpio_with(periph, resolved_gpio, profile, gpio_input);
+        periph.sio.gpio.set_input(gpio_pin_level_of(resolved_gpio));
+        effects.gpio_dirty = false;
+    }
+}
+
+#[inline(always)]
+fn resolve_gpio_with(
+    periph: &Peripherals,
+    resolved_gpio: &mut GpioState,
+    profile: &mut ProfileCounters,
+    gpio_input: u32,
+) {
+    profile.inc_gpio_resolves();
+    let sio_out = periph.sio.gpio.out();
+    let sio_oe = periph.sio.gpio.oe();
+    let pio0_out = periph.pio0.gpio_out();
+    let pio0_oe = periph.pio0.gpio_oe();
+    let pio1_out = periph.pio1.gpio_out();
+    let pio1_oe = periph.pio1.gpio_oe();
+    let pwm_mask = periph.io_bank0.func_mask(4) as u32;
+    let pio0_mask = periph.io_bank0.func_mask(6) as u32;
+    let pio1_mask = periph.io_bank0.func_mask(7) as u32;
+    // All remaining functions, including reset FUNCSEL, use SIO.
+    let sio_mask = ((1u32 << 30) - 1) & !(pwm_mask | pio0_mask | pio1_mask);
+    // PWM-driven levels are observed here, not produced as edge events.
+    let (pwm_out, pwm_oe) = if pwm_mask != 0 {
+        periph.pwm.gpio_outputs()
+    } else {
+        (0, 0)
+    };
+    let resolved_out = (sio_out & sio_mask)
+        | (pwm_out & pwm_mask)
+        | (pio0_out & pio0_mask)
+        | (pio1_out & pio1_mask);
+    let resolved_oe =
+        (sio_oe & sio_mask) | (pwm_oe & pwm_mask) | (pio0_oe & pio0_mask) | (pio1_oe & pio1_mask);
+    resolved_gpio.set_out(resolved_out);
+    resolved_gpio.set_oe(resolved_oe);
+    // `gpio_input` is the OR of all three GPIO input layers.
+    resolved_gpio.set_input(gpio_input);
+}
+
 /// Top-level RP2040 system emulator.
 ///
 /// Owns all subsystems and coordinates scheduling using `find_earliest_due`
@@ -439,26 +527,23 @@ impl Rp2040System {
     /// for each block. GPIO resolution happens after both have stepped.
     #[inline(always)]
     fn step_due_pio(&mut self) {
-        let current_tick = self.current_tick;
-        if self.periph.pio0.next_due() == Some(current_tick) {
-            let gpio_in = self.gpio_pin_level();
-            self.periph.pio0.step(current_tick, gpio_in);
-            self.effects.gpio_dirty = true;
-        }
-        if self.periph.pio1.next_due() == Some(current_tick) {
-            let gpio_in = self.gpio_pin_level();
-            self.periph.pio1.step(current_tick, gpio_in);
-            self.effects.gpio_dirty = true;
-        }
+        step_due_pio_at(
+            &mut self.periph,
+            &self.resolved_gpio,
+            &mut self.effects,
+            self.current_tick,
+        );
     }
 
     #[inline(always)]
     fn settle_gpio(&mut self) {
-        if self.effects.gpio_dirty {
-            self.resolve_gpio();
-            self.periph.sio.gpio.set_input(self.gpio_pin_level());
-            self.effects.gpio_dirty = false;
-        }
+        settle_gpio_with(
+            &mut self.periph,
+            &mut self.resolved_gpio,
+            &mut self.effects,
+            &mut self.profile,
+            self.board_gpio_input | self.circuit_gpio_input | self.external_gpio_input,
+        );
     }
 
     /// Run until `limit` tick or halt.
@@ -566,8 +651,8 @@ impl Rp2040System {
                 self.core1.is_running(),
                 "core 1 run state changed inside a CPU-only batch"
             );
-            if !INLINE_PIO && !core1_running && !self.core0.is_wfe_sleeping() {
-                if self.run_core0_quiet(end) {
+            if !core1_running && !self.core0.is_wfe_sleeping() {
+                if self.run_core0_quiet::<INLINE_PIO>(end) {
                     return;
                 }
                 continue;
@@ -627,7 +712,7 @@ impl Rp2040System {
     /// Run awake CPU0 alone with one bus view. A tick requiring post-step
     /// processing leaves the view before using the shared `step_cpu` tail.
     #[inline(never)]
-    fn run_core0_quiet(&mut self, end: Tick) -> bool {
+    fn run_core0_quiet<const INLINE_PIO: bool>(&mut self, end: Tick) -> bool {
         if self.bus.take_code_dirty() {
             self.flush_code_caches();
         }
@@ -677,6 +762,16 @@ impl Rp2040System {
                     slow_result = Some(result);
                     break;
                 }
+                if INLINE_PIO {
+                    step_due_pio_at(sys_bus.periph, &self.resolved_gpio, sys_bus.effects, tick);
+                    settle_gpio_with(
+                        sys_bus.periph,
+                        &mut self.resolved_gpio,
+                        sys_bus.effects,
+                        sys_bus.profile,
+                        self.board_gpio_input | self.circuit_gpio_input | self.external_gpio_input,
+                    );
+                }
                 if sys_bus.periph.timer.has_armed_alarms() {
                     sys_bus.profile.inc_timer_settles();
                 }
@@ -692,6 +787,10 @@ impl Rp2040System {
             if self.effects.batch_break {
                 self.tick_body::<false, true>();
                 return true;
+            }
+            if INLINE_PIO {
+                self.step_due_pio();
+                self.settle_gpio();
             }
             self.count_quiet_tick_probes();
             self.bus.reset_banks();
@@ -1462,11 +1561,7 @@ impl Rp2040System {
     /// For input-only pins, the pin level is the external input value.
     /// This is resolved from the current resolved_gpio state.
     fn gpio_pin_level(&self) -> u32 {
-        let oe = self.resolved_gpio.oe();
-        let out = self.resolved_gpio.out();
-        let input = self.resolved_gpio.input();
-        // Output-enabled pins see their own output; input pins see external input
-        (out & oe) | (input & !oe)
+        gpio_pin_level_of(&self.resolved_gpio)
     }
 
     /// Forward the current B-channel input pin level to each enabled,
@@ -1511,38 +1606,12 @@ impl Rp2040System {
     /// func 5 = SIO (default after gpio_init), func 6 = PIO0, func 7 = PIO1.
     /// Reset default FUNCSEL is 0x1F (null) — treated as SIO for compatibility.
     fn resolve_gpio(&mut self) {
-        self.profile.inc_gpio_resolves();
-        let sio_out = self.periph.sio.gpio.out();
-        let sio_oe = self.periph.sio.gpio.oe();
-        let pio0_out = self.periph.pio0.gpio_out();
-        let pio0_oe = self.periph.pio0.gpio_oe();
-        let pio1_out = self.periph.pio1.gpio_out();
-        let pio1_oe = self.periph.pio1.gpio_oe();
-        let pwm_mask = self.periph.io_bank0.func_mask(4) as u32;
-        let pio0_mask = self.periph.io_bank0.func_mask(6) as u32;
-        let pio1_mask = self.periph.io_bank0.func_mask(7) as u32;
-        // All remaining functions, including reset FUNCSEL, use SIO.
-        let sio_mask = ((1u32 << 30) - 1) & !(pwm_mask | pio0_mask | pio1_mask);
-        // PWM-driven levels are observed here, not produced as edge events.
-        let (pwm_out, pwm_oe) = if pwm_mask != 0 {
-            self.periph.pwm.gpio_outputs()
-        } else {
-            (0, 0)
-        };
-        let resolved_out = (sio_out & sio_mask)
-            | (pwm_out & pwm_mask)
-            | (pio0_out & pio0_mask)
-            | (pio1_out & pio1_mask);
-        let resolved_oe = (sio_oe & sio_mask)
-            | (pwm_oe & pwm_mask)
-            | (pio0_oe & pio0_mask)
-            | (pio1_oe & pio1_mask);
-
-        self.resolved_gpio.set_out(resolved_out);
-        self.resolved_gpio.set_oe(resolved_oe);
-        // Merge all three GPIO input layers (OR — all layers contribute).
-        self.resolved_gpio
-            .set_input(self.board_gpio_input | self.circuit_gpio_input | self.external_gpio_input);
+        resolve_gpio_with(
+            &self.periph,
+            &mut self.resolved_gpio,
+            &mut self.profile,
+            self.board_gpio_input | self.circuit_gpio_input | self.external_gpio_input,
+        );
     }
 
     /// Post-step settle: sync timer IRQ lines to NVIC.
@@ -3400,7 +3469,7 @@ mod tests {
 
         let end = Tick(sys.current_tick.0 + 2);
         assert!(
-            sys.run_core0_quiet(end),
+            sys.run_core0_quiet::<false>(end),
             "MMIO fetch must take the full tick tail"
         );
         assert_eq!(sys.current_tick.0, end.0 - 1);
