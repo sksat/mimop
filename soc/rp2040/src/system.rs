@@ -2929,6 +2929,15 @@ struct SystemBus<'a> {
 
 impl<'a> SystemBus<'a> {
     #[inline(always)]
+    fn direct_pio_index(address: u32) -> Option<usize> {
+        if (address & 0xFFEF_C000) == 0x5020_0000 {
+            Some(((address >> 20) & 1) as usize)
+        } else {
+            None
+        }
+    }
+
+    #[inline(always)]
     fn is_memory_candidate(address: u32) -> bool {
         // RP2040_MEMORY_MAP and ArbitratedBus's SimpleBus contain only ROM,
         // XIP and SRAM, all below the peripheral address space.
@@ -3020,6 +3029,16 @@ impl<'a> SystemBus<'a> {
     /// CPU read policy over [`decode_mmio`]: full visibility, destructive
     /// reads (SIO FIFO pop, UART DR pop, timer latch).
     fn route_read32(&mut self, address: u32) -> Option<u32> {
+        if let Some(index) = Self::direct_pio_index(address) {
+            let offset = address & 0xFFF;
+            let pio = if index == 0 {
+                &mut self.periph.pio0
+            } else {
+                &mut self.periph.pio1
+            };
+            self.effects.batch_break |= !pio.cpu_access_stays_local(offset, false);
+            return Some(pio.cpu_read(offset));
+        }
         let region = decode_mmio(address);
         self.effects.batch_break |= !self.pio_access_stays_local(&region, false);
         match region {
@@ -3098,6 +3117,23 @@ impl<'a> SystemBus<'a> {
     /// CPU write policy over [`decode_mmio`]: full visibility; SIO write
     /// effects (GPIO dirty, FIFO events) propagate to the step loop.
     fn route_write32(&mut self, address: u32, value: u32) -> bool {
+        if let Some(index) = Self::direct_pio_index(address) {
+            let offset = address & 0xFFF;
+            let write_kind = match (address >> 12) & 3 {
+                1 => WriteKind::Xor,
+                2 => WriteKind::Set,
+                3 => WriteKind::Clr,
+                _ => WriteKind::Normal,
+            };
+            let pio = if index == 0 {
+                &mut self.periph.pio0
+            } else {
+                &mut self.periph.pio1
+            };
+            self.effects.batch_break |= !pio.cpu_access_stays_local(offset, true);
+            pio.write_reg(offset, value, write_kind, self.current_tick);
+            return true;
+        }
         let region = decode_mmio(address);
         self.effects.batch_break |= !self.pio_access_stays_local(&region, true);
         match region {
@@ -3587,6 +3623,65 @@ fn pio_decode_alias(address: u32, base: u32) -> (u32, WriteKind) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_pio_reads_match_legacy_decode_for_every_alias_offset() {
+        let mut sys = Rp2040System::new();
+        for pio in [&mut sys.periph.pio0, &mut sys.periph.pio1] {
+            pio.fifo[0].tx_push(0x1234_5678);
+            pio.fifo[1].rx_push(0x8765_4321);
+            pio.fdebug = 0x0102_0408;
+            pio.sm[0].delay_remaining = 3;
+            pio.sm[0].stall = Some(essiun_rp_common::pio::execute::StallReason::PullEmpty);
+        }
+        let (_cpu, nvic, _cache) = sys.core0.as_parts_mut();
+        let mut bus = SystemBus {
+            bus: &mut sys.bus,
+            nvic,
+            core_id: 0,
+            periph: &mut sys.periph,
+            dma: &mut sys.dma,
+            current_tick: sys.current_tick,
+            profile: &mut sys.profile,
+            effects: &mut sys.effects,
+        };
+        for (index, base) in [(0, 0x5020_0000u32), (1, 0x5030_0000)] {
+            let mut old = PioBlock::new();
+            old.fifo[0].tx_push(0x1234_5678);
+            old.fifo[1].rx_push(0x8765_4321);
+            old.fdebug = 0x0102_0408;
+            old.sm[0].delay_remaining = 3;
+            old.sm[0].stall = Some(essiun_rp_common::pio::execute::StallReason::PullEmpty);
+            for raw in (0..0x4000u32).step_by(4) {
+                let address = base + raw;
+                let MmioRegion::Pio {
+                    index: decoded,
+                    offset,
+                    ..
+                } = decode_mmio(address)
+                else {
+                    panic!("PIO decode");
+                };
+                assert_eq!(decoded, index);
+                let expected = old.read_reg_mut(offset);
+                assert_eq!(bus.route_read32(address), Some(expected), "{address:#010x}");
+                for lane in 0..4u32 {
+                    let address = address + lane;
+                    let expected = (old.read_reg_mut(offset) >> (lane * 8)) as u8;
+                    assert_eq!(
+                        bus.read8(&MasterId::Cpu0, address),
+                        Ok(expected),
+                        "{address:#010x}"
+                    );
+                }
+                for lane in [0, 2] {
+                    let address = address + lane;
+                    let expected = (old.read_reg_mut(offset) >> (lane * 8)) as u16;
+                    assert_eq!(bus.read16(&MasterId::Cpu0, address), Ok(expected));
+                }
+            }
+        }
+    }
 
     #[test]
     fn mmio_fetch_miss_ends_fused_batch() {

@@ -194,6 +194,8 @@ pub struct PioFifo {
     tx_depth: usize,
     /// RX depth (4 normally, 8 if joined RX).
     rx_depth: usize,
+    /// FSTAT bits for this SM at bit positions 0, 8, 16, and 24.
+    status: u32,
 }
 
 impl Default for PioFifo {
@@ -209,11 +211,25 @@ impl Default for PioFifo {
             rx_count: 0,
             tx_depth: 4,
             rx_depth: 4,
+            status: (1 << 8) | (1 << 24),
         }
     }
 }
 
 impl PioFifo {
+    #[inline]
+    fn recompute_status(&self) -> u32 {
+        u32::from(self.rx_count >= self.rx_depth)
+            | (u32::from(self.rx_count == 0) << 8)
+            | (u32::from(self.tx_count >= self.tx_depth) << 16)
+            | (u32::from(self.tx_count == 0) << 24)
+    }
+
+    #[inline]
+    fn refresh_status(&mut self) {
+        self.status = self.recompute_status();
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -241,6 +257,7 @@ impl PioFifo {
             self.rx_read = 0;
             self.rx_write = 0;
             self.rx_count = 0;
+            self.refresh_status();
         }
     }
 
@@ -251,6 +268,7 @@ impl PioFifo {
         self.tx[self.tx_write] = value;
         self.tx_write = (self.tx_write + 1) % self.tx_depth.max(1);
         self.tx_count += 1;
+        self.refresh_status();
         true
     }
 
@@ -261,6 +279,7 @@ impl PioFifo {
         let val = self.tx[self.tx_read];
         self.tx_read = (self.tx_read + 1) % self.tx_depth.max(1);
         self.tx_count -= 1;
+        self.refresh_status();
         Some(val)
     }
 
@@ -271,6 +290,7 @@ impl PioFifo {
         self.rx[self.rx_write] = value;
         self.rx_write = (self.rx_write + 1) % self.rx_depth.max(1);
         self.rx_count += 1;
+        self.refresh_status();
         true
     }
 
@@ -281,6 +301,7 @@ impl PioFifo {
         let val = self.rx[self.rx_read];
         self.rx_read = (self.rx_read + 1) % self.rx_depth.max(1);
         self.rx_count -= 1;
+        self.refresh_status();
         Some(val)
     }
 
@@ -310,10 +331,8 @@ impl PioFifo {
 
     #[inline]
     pub(crate) fn status_bits(&self) -> u32 {
-        (u32::from(self.rx_count >= self.rx_depth))
-            | (u32::from(self.rx_count == 0) << 8)
-            | (u32::from(self.tx_count >= self.tx_depth) << 16)
-            | (u32::from(self.tx_count == 0) << 24)
+        debug_assert_eq!(self.status, self.recompute_status());
+        self.status
     }
 
     #[inline]
@@ -348,6 +367,7 @@ impl PioFifo {
         self.rx_read = 0;
         self.rx_write = 0;
         self.rx_count = 0;
+        self.refresh_status();
     }
 }
 
@@ -1200,6 +1220,41 @@ mod tests {
 
         for i in 0..8 {
             assert_eq!(fifo.rx_pop(), Some(i));
+        }
+    }
+
+    #[test]
+    fn fifo_cached_status_tracks_random_operations() {
+        let mut fifo = PioFifo::new();
+        let mut seed = 0x1234_5678u32;
+        for _ in 0..20_000 {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            match seed % 10 {
+                0 => {
+                    fifo.tx_push(seed);
+                }
+                1 => {
+                    fifo.tx_pop();
+                }
+                2 => {
+                    fifo.rx_push(seed);
+                }
+                3 => {
+                    fifo.rx_pop();
+                }
+                4 => fifo.clear(),
+                5 => fifo.set_join(true, false),
+                6 => fifo.set_join(false, true),
+                7 => fifo.set_join(false, false),
+                8 => fifo.set_join(true, true),
+                _ => {
+                    fifo.tx_push(seed);
+                    fifo.rx_pop();
+                }
+            }
+            assert_eq!(fifo.status_bits(), fifo.recompute_status());
         }
     }
 

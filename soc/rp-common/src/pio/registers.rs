@@ -53,6 +53,24 @@ pub(crate) const SM_PINCTRL: u32 = 0x14;
 // and resolved through `PioBlock::regmap` rather than as `const`s.
 
 impl PioBlock {
+    /// Common CPU polling registers, shared with the general read decoder.
+    #[inline]
+    fn read_poll_reg(&self, offset: u32) -> Option<u32> {
+        match offset {
+            CTRL => Some(self.ctrl()),
+            FSTAT => Some(self.read_fstat()),
+            FDEBUG => Some(self.fdebug),
+            FLEVEL => Some(self.read_flevel()),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn cpu_read(&mut self, offset: u32) -> u32 {
+        self.read_poll_reg(offset)
+            .unwrap_or_else(|| self.read_reg_mut(offset))
+    }
+
     /// Whether a CPU MMIO access can remain inside a quiet batch window.
     /// FIFO pops/pushes stay local only without PIO IRQ routing; they do not
     /// reschedule SMs. All other reads use the immutable register path.
@@ -68,11 +86,10 @@ impl PioBlock {
 
     /// Read a PIO register. `offset` is relative to PIO base (0x000..0x144).
     pub fn read_reg(&self, offset: u32) -> u32 {
+        if let Some(value) = self.read_poll_reg(offset) {
+            return value;
+        }
         match offset {
-            CTRL => self.ctrl(),
-            FSTAT => self.read_fstat(),
-            FDEBUG => self.fdebug,
-            FLEVEL => self.read_flevel(),
             o @ TXF0..=TXF3 => {
                 // TXF reads return 0 (write-only on RP2040, reads don't pop).
                 // Real hardware: reading TXF is undefined. We return 0.
