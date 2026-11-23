@@ -3,10 +3,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const FIRMWARE_DIR = path.resolve(
-  __dirname,
-  "../../soc/rp2040/tests/firmware",
-);
+const FIRMWARE_DIR = path.resolve(__dirname, "../../soc/rp2040/tests/firmware");
 
 test.describe("Browser benchmark", () => {
   test("measure emulation speed with blink_simple", async ({ page }) => {
