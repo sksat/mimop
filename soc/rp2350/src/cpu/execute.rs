@@ -1089,23 +1089,65 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
         // so every instruction that writes it must have that classification;
         // the error-path debug assertion catches violations in debug builds.
         let rollback_free = flags.has(super::decode_cache::InsnFlags::ROLLBACK_FREE);
-        if rollback_free && !cfg!(debug_assertions) {
+        if rollback_free {
+            #[cfg(debug_assertions)]
+            let saved_reg = IntRegisters::save(&state.reg);
+            // A failed rollback-free instruction returns at once; debug
+            // builds first check that it left no architectural trace.
+            // Release builds expand to plain `?` / `return Err`, so the
+            // fast path keeps the shape it had when it was measured.
+            #[cfg(debug_assertions)]
+            macro_rules! fail {
+                ($e:expr) => {{
+                    debug_assert!(IntRegisters::save(&state.reg) == saved_reg);
+                    debug_assert_eq!((state.s, state.fpscr), debug_fp);
+                    debug_assert_eq!(state.local_monitor, debug_monitor);
+                    return Err($e);
+                }};
+            }
+            #[cfg(not(debug_assertions))]
+            macro_rules! fail {
+                ($e:expr) => {
+                    return Err($e)
+                };
+            }
+            #[cfg(debug_assertions)]
+            macro_rules! run {
+                ($call:expr) => {
+                    match $call {
+                        Ok(advanced) => advanced,
+                        Err(e) => fail!(e),
+                    }
+                };
+            }
+            #[cfg(not(debug_assertions))]
+            macro_rules! run {
+                ($call:expr) => {
+                    $call?
+                };
+            }
             let advanced = if is_vfp {
                 if fpu_enabled(state, bus, ctx) {
-                    execute_fp_check(state, bus, ctx)?;
+                    run!(execute_fp_check(state, bus, ctx));
                 } else {
-                    return Err(CpuError::NoCoprocessor);
+                    fail!(CpuError::NoCoprocessor);
                 }
                 if INLINE_EXEC {
-                    execute_insn_body(state, bus, ctx, ports, insn)?
+                    run!(execute_insn_body(state, bus, ctx, ports, insn))
                 } else {
-                    execute_insn(state, bus, ctx, ports, insn)?
+                    run!(execute_insn(state, bus, ctx, ports, insn))
                 }
             } else if INLINE_EXEC {
-                execute_insn_body(state, bus, ctx, ports, insn)?
+                run!(execute_insn_body(state, bus, ctx, ports, insn))
             } else {
-                execute_insn(state, bus, ctx, ports, insn)?
+                run!(execute_insn(state, bus, ctx, ports, insn))
             };
+            #[cfg(debug_assertions)]
+            {
+                debug_assert_eq!(state.sp_main, saved_reg.sp_main);
+                debug_assert_eq!(state.sp_process, saved_reg.sp_process);
+                debug_assert!(is_vfp || (state.s, state.fpscr) == debug_fp);
+            }
             if advanced {
                 state.pc = state.pc.wrapping_add(insn.width());
             }
@@ -1118,6 +1160,10 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
                 super::decode_cache::InsnFlags::quiet()
             });
         }
+        // Only fallible instructions reach this point (`rollback_free`
+        // returned above). The `Option` shape is kept on purpose: a version
+        // with a plain snapshot (and the SP-limit check without the
+        // `let Some`) measured +12 Callgrind Ir per `step_one` tick.
         let saved_reg =
             (cfg!(debug_assertions) || !rollback_free).then(|| IntRegisters::save(&state.reg));
         let saved_fp = (is_vfp && saved_reg.is_some()).then(|| (state.s, state.fpscr));
@@ -1174,15 +1220,6 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
             Err(e) => {
                 #[cfg(debug_assertions)]
                 debug_assert!(is_vfp || (state.s, state.fpscr) == debug_fp);
-                if rollback_free {
-                    #[cfg(debug_assertions)]
-                    {
-                        debug_assert!(saved_reg == Some(IntRegisters::save(&state.reg)));
-                        debug_assert_eq!((state.s, state.fpscr), debug_fp);
-                        debug_assert_eq!(state.local_monitor, debug_monitor);
-                    }
-                    return Err(e);
-                }
                 return Err(finish_failed_instruction(
                     state,
                     insn,
@@ -1194,12 +1231,6 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
                 ));
             }
         };
-        #[cfg(debug_assertions)]
-        if rollback_free {
-            let saved_reg = saved_reg.expect("debug snapshot");
-            debug_assert_eq!(state.sp_main, saved_reg.sp_main);
-            debug_assert_eq!(state.sp_process, saved_reg.sp_process);
-        }
         if pc_advanced {
             state.pc = state.pc.wrapping_add(insn.width());
         }
@@ -2835,27 +2866,68 @@ fn execute_data_proc_imm(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use essiun_core::bus::MockBus;
+    use essiun_core::bus::{AccessWidth, BusAccessKind, BusError, MockBus};
 
     const BUS_BASE: u32 = 0x2000_0000;
     const BUS_SIZE: usize = 0x1000;
+
+    struct FpSweepBus(MockBus);
+
+    impl BusAccessor<()> for FpSweepBus {
+        fn probe(
+            &self,
+            ctx: &(),
+            address: u32,
+            width: AccessWidth,
+            kind: BusAccessKind,
+        ) -> Result<(), BusError> {
+            self.0.probe(ctx, address, width, kind)
+        }
+        fn read8(&mut self, ctx: &(), address: u32) -> Result<u8, BusError> {
+            self.0.read8(ctx, address)
+        }
+        fn read16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
+            self.0.read16(ctx, address)
+        }
+        fn read32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
+            self.0.read32(ctx, address)
+        }
+        fn read_sysreg32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
+            match address {
+                0xE000_ED88 => Ok(0x00F0_0000), // CP10/CP11 full access
+                0xE000_EF34 => Ok(0x8000_0000), // ASPEN, no lazy state
+                0xE000_EF3C => Ok(0),           // default FPSCR
+                _ => self.0.read32(ctx, address),
+            }
+        }
+        fn write8(&mut self, ctx: &(), address: u32, value: u8) -> Result<(), BusError> {
+            self.0.write8(ctx, address, value)
+        }
+        fn write16(&mut self, ctx: &(), address: u32, value: u16) -> Result<(), BusError> {
+            self.0.write16(ctx, address, value)
+        }
+        fn write32(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
+            self.0.write32(ctx, address, value)
+        }
+    }
 
     #[test]
     fn rollback_free_decoded_encodings_preserve_stack_banks() {
         // All Thumb-16 encodings and a deterministic spread of Thumb-32
         // encodings, with changing register contents and both SP banks.
-        let mut bus = MockBus::new(BUS_BASE, BUS_SIZE);
+        let mut bus = FpSweepBus(MockBus::new(BUS_BASE, BUS_SIZE));
         let mut cache = DecodeCache::new();
         let mut seed = 0x6a09_e667u32;
         let mut checked = 0;
-        for sample in 0..75_536u32 {
+        let mut vfp_ok = 0;
+        for sample in 0..185_536u32 {
             seed ^= seed << 13;
             seed ^= seed >> 17;
             seed ^= seed << 5;
             let (hw1, hw2) = if sample < 65_536 {
                 (sample as u16, None)
             } else {
-                (0xe800 | ((seed >> 16) as u16 & 0x17ff), Some(seed as u16))
+                (0xe800 + ((seed >> 16) % 0x1800) as u16, Some(seed as u16))
             };
             let hw2 = if decode::is_32bit_prefix(hw1) {
                 hw2
@@ -2885,10 +2957,18 @@ mod tests {
                 seed ^= seed << 5;
                 *r = seed;
             }
+            for s in &mut state.s {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                *s = seed;
+            }
             let before = state.reg.clone();
-            bus.load(BUS_BASE, &hw1.to_le_bytes());
+            let before_fp = (state.s, state.fpscr);
+            let before_monitor = state.local_monitor;
+            bus.0.load(BUS_BASE, &hw1.to_le_bytes());
             if let Some(hw2) = hw2 {
-                bus.load(BUS_BASE + 2, &hw2.to_le_bytes());
+                bus.0.load(BUS_BASE + 2, &hw2.to_le_bytes());
             }
             let result = execute_one_cached_classified(
                 &mut state,
@@ -2901,8 +2981,17 @@ mod tests {
                 Ok(_) => {
                     assert_eq!(state.sp_main, before.sp_main, "{insn:?}");
                     assert_eq!(state.sp_process, before.sp_process, "{insn:?}");
+                    if super::super::decode_cache::InsnFlags::of(&insn)
+                        .has(super::super::decode_cache::InsnFlags::VFP)
+                    {
+                        vfp_ok += 1;
+                    }
                 }
-                Err(_) => assert_eq!(state.reg, before, "{insn:?}"),
+                Err(_) => {
+                    assert_eq!(state.reg, before, "{insn:?}");
+                    assert_eq!((state.s, state.fpscr), before_fp, "{insn:?}");
+                    assert_eq!(state.local_monitor, before_monitor, "{insn:?}");
+                }
             }
             checked += 1;
         }
@@ -2910,6 +2999,57 @@ mod tests {
             checked > 1_000,
             "only {checked} rollback-free encodings sampled"
         );
+        assert!(vfp_ok > 100, "only {vfp_ok} VFP samples executed");
+    }
+
+    #[test]
+    fn rollback_free_fast_path_vfp_gate_and_it_advance() {
+        // VMOV.F32 S0,S1 is a rollback-free VFP instruction. Run the classified
+        // executor directly so both the CP10 gate and ITAdvance are checked.
+        let insn = decode::decode(0xeeb0, Some(0x0a60)).unwrap();
+        assert!(
+            super::super::decode_cache::InsnFlags::of(&insn)
+                .has(super::super::decode_cache::InsnFlags::ROLLBACK_FREE)
+        );
+
+        let mut denied = MockBus::new(BUS_BASE, BUS_SIZE);
+        denied.load(BUS_BASE, &[0xb0, 0xee, 0x60, 0x0a]);
+        let mut state = CpuState {
+            reg: Registers {
+                pc: BUS_BASE,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(matches!(
+            execute_one_cached_classified(
+                &mut state,
+                &mut denied,
+                &(),
+                &mut CoprocPorts::default(),
+                &mut DecodeCache::new()
+            ),
+            Err(CpuError::NoCoprocessor)
+        ));
+        assert_eq!(state.pc, BUS_BASE);
+
+        let mut allowed = FpSweepBus(MockBus::new(BUS_BASE, BUS_SIZE));
+        allowed.0.load(BUS_BASE, &[0xb0, 0xee, 0x60, 0x0a]);
+        state.it_state = 0x08; // final instruction of IT EQ
+        state.apsr.z = true;
+        state.s[1] = 0x3f80_0000;
+        execute_one_cached_classified(
+            &mut state,
+            &mut allowed,
+            &(),
+            &mut CoprocPorts::default(),
+            &mut DecodeCache::new(),
+        )
+        .unwrap();
+        assert_eq!(state.s[0], 0x3f80_0000);
+        assert_eq!(state.control & CONTROL_FPCA, CONTROL_FPCA);
+        assert_eq!(state.pc, BUS_BASE + 4);
+        assert_eq!(state.it_state, 0);
     }
 
     fn setup(instruction: u16) -> (CpuState, MockBus) {

@@ -1645,6 +1645,123 @@ fn fused_lazy_fp_save_and_fault() {
 }
 
 #[test]
+fn dual_core_vfp_and_divide_sysregs() {
+    // VMOV S0,R0; UDIV R2,R1,R0; ADDS R4,#1; B back to VMOV.
+    // E7F9 branches from halfword 5 to halfword 0 (PC-relative -14 bytes).
+    let code = [0xee00, 0x0a10, 0xfbb1, 0xf2f0, 0x3401, 0xe7f9];
+    for cpacr_cores in [1u8, 2, 3] {
+        for trap_cores in [0u8, 1, 2, 3] {
+            let make = || {
+                let mut sys = dual(&code, &code, |s| {
+                    for core in 0..2 {
+                        cpu(s, core).reg.r[0] = 0;
+                        cpu(s, core).reg.r[1] = 7;
+                        let scs = if core == 0 { &mut s.scs0 } else { &mut s.scs1 };
+                        if cpacr_cores & (1 << core) != 0 {
+                            scs.write(0xd88, 0x00f0_0000);
+                            scs.write(0xf3c, 0x0240_0000);
+                        }
+                        if trap_cores & (1 << core) != 0 {
+                            scs.write(0xd14, 1 << 4);
+                        }
+                        scs.write(0xd24, 1 << 18);
+                    }
+                });
+                fault_handler(&mut sys, 6);
+                sys
+            };
+            check(make, 200);
+            let mut probe = make();
+            probe.run_until(Tick(200));
+            assert!(
+                probe.batched_ticks() > 0,
+                "cpacr={cpacr_cores} trap={trap_cores}"
+            );
+            for core in 0..2 {
+                let enabled = cpacr_cores & (1 << core) != 0;
+                let trapped = trap_cores & (1 << core) != 0;
+                if !enabled || trapped {
+                    assert_eq!(cpu(&mut probe, core).reg.exception_number, 6);
+                } else {
+                    assert_eq!(cpu(&mut probe, core).reg.r[2], 0);
+                    assert!(cpu(&mut probe, core).reg.r[4] > 0);
+                    assert_eq!(cpu(&mut probe, core).reg.fpscr, 0x0240_0000);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn fused_systick_lazy_fp_exception() {
+    use essiun_rp2350::scs::fpccr;
+    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    // VMOV S0,R0; ADDS R4,#1; B back to VMOV (E7FB = -10 bytes).
+    for lazy in [false, true] {
+        let make = || {
+            let mut sys = single(&[0xee00, 0x0a10, 0x3401, 0xe7fb], |s| {
+                s.scs0.write(0xd88, 0x00f0_0000);
+                s.scs0
+                    .write(0xf34, fpccr::ASPEN | if lazy { fpccr::LSPEN } else { 0 });
+                s.scs0.systick_write(SYST_RVR, 37, 0);
+                s.scs0
+                    .systick_write(SYST_CSR, csr::ENABLE | csr::TICKINT | csr::CLKSOURCE, 0);
+                cpu(s, 0).reg.r[0] = 0x3f80_0000;
+                cpu(s, 0).reg.s[1] = 0x4000_0000;
+            });
+            // VMOV.F32 S0,S1; BX LR.
+            load(&[0xeeb0, 0x0a60, 0x4770], 0x2000_0200, &mut sys);
+            vector(&mut sys, 15, 0x2000_0200);
+            sys
+        };
+        check(make, 300);
+        let mut probe = make();
+        probe.run_until(Tick(300));
+        assert!(probe.fused_ticks() > 100, "lazy={lazy}");
+        assert_eq!(probe.scs0.fpccr() & fpccr::LSPACT, 0);
+    }
+}
+
+#[test]
+fn fused_scs_store_changes_next_instruction() {
+    // STR R3,[R1] (600B), followed by a dependent VMOV or UDIV.
+    for case in 0..3 {
+        let make = || {
+            let tail = if case == 1 {
+                vec![0x600b, 0xfbb1, 0xf2f0, 0xe7fe] // UDIV R2,R1,R0
+            } else {
+                vec![0x600b, 0xee00, 0x0a10, 0xe7fe] // VMOV S0,R0
+            };
+            let mut sys = single(&fused_prefix(tail), |s| {
+                let c = cpu(s, 0);
+                c.reg.r[0] = 0;
+                c.reg.r[1] = if case == 1 { 0xe000_ed14 } else { 0xe000_ed88 };
+                c.reg.r[3] = match case {
+                    0 => 0x00f0_0000,
+                    1 => 1 << 4,
+                    _ => 0,
+                };
+                if case == 2 {
+                    s.scs0.write(0xd88, 0x00f0_0000);
+                }
+                s.scs0.write(0xd24, 1 << 18);
+            });
+            fault_handler(&mut sys, 6);
+            sys
+        };
+        check(make, 40);
+        let mut probe = make();
+        probe.run_until(Tick(40));
+        assert!(probe.fused_ticks() >= 12, "case={case}");
+        if case == 0 {
+            assert_eq!(cpu(&mut probe, 0).reg.exception_number, 0);
+        } else {
+            assert_eq!(cpu(&mut probe, 0).reg.exception_number, 6);
+        }
+    }
+}
+
+#[test]
 fn fused_mpu_unprivileged_sysreg_reads() {
     for vfp in [false, true] {
         let make = || {

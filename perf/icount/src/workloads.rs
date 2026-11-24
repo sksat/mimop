@@ -179,6 +179,13 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
     ("rp2350", "blink_sio", "step_one", "m33_asm", Path::StepOne),
     // RP2350 arithmetic through one-step dispatch.
     ("rp2350", "arith_loop", "step_one", "m33_c", Path::StepOne),
+    (
+        "rp2350",
+        "fp_loop",
+        "step_one",
+        "m33_c_hardfp",
+        Path::StepOne,
+    ),
     // AVR GPIO loop and batched execution.
     (
         "atmega328p",

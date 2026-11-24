@@ -193,9 +193,10 @@ fn blink_sio_with_mpu(elf: &[u8], setup: MpuSetup) -> Rp2350System {
 /// (ratio by instruction count 81% -> 73.5%). Wall-clock for 8 regions
 /// ranged 66-101% across runs on a loaded host, so the release floor is
 /// 60% instead of 70%. The per-instruction cost cuts (2026-11, round 2)
-/// sped up the MPU-off path more than the region walk (pinned wall clock
-/// on one host: off 6.9e7 -> 8.3-9.3e7 steps/sec, 8 regions 4.7e7 ->
-/// 5.5-5.6e7; ratio 65-71% -> 60-67%), so the release floor is now 50%,
+/// sped up the MPU-off path more than the region walk (pinned wall clock,
+/// range over several runs on one loaded host: off 6.9e7 -> 8.3-9.3e7
+/// steps/sec, 8 regions 4.7e7 -> 4.9-5.8e7; ratio 65-71% -> 60-67%, the
+/// same numbers as DESIGN.md section 12), so the release floor is now 50%,
 /// the same as the debug floor.
 fn mpu_ratio_floor() -> f64 {
     0.50
