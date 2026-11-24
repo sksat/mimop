@@ -12,30 +12,35 @@ firmware_toolchains = [
     "GNU ld (GNU Binutils) 2.26.20160125",
 ]
 
+[workloads."atmega328p/adc_compute/run_until"]
+ticks = 2000000
+ir = 342037716
+firmware = "27e30562ebd8f58b"
+
 [workloads."atmega328p/blink/run_until"]
 ticks = 2000001
-ir = 202871974
+ir = 202585506
 firmware = "5263f05e45c0f8b2"
 
 [workloads."atmega328p/blink/step_one"]
 ticks = 748359
-ir = 230141866
+ir = 232636763
 firmware = "5263f05e45c0f8b2"
 
 [workloads."atmega328p/millis_compute/run_until"]
 ticks = 2000000
-ir = 261354411
+ir = 261440870
 firmware = "7e4f5f79d0762890"
 
 [workloads."atmega328p/timer0_irq/run_until"]
 ticks = 2000000
-ir = 486043259
+ir = 486454632
 firmware = "a11bce114cd79f8f"
 tolerance_pct = 2.0
 
 [workloads."atmega328p/timer1_irq/run_until"]
 ticks = 2000000
-ir = 489594766
+ir = 490006139
 firmware = "946e3c9bc511d537"
 tolerance_pct = 2.0
 
