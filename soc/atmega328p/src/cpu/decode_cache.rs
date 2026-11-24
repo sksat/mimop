@@ -120,26 +120,28 @@ fn sram(addr: u16) -> bool {
     (0x0100..0x0900).contains(&addr)
 }
 
+pub(crate) fn mem_address(insn: DecodedInsn, cpu: &AvrCpuState) -> u16 {
+    use DecodedInsn::*;
+    match insn {
+        LdX { .. } | LdXInc { .. } | StX { .. } | StXInc { .. } => cpu.x_reg(),
+        LdXDec { .. } | StXDec { .. } => cpu.x_reg().wrapping_sub(1),
+        LdYInc { .. } | StYInc { .. } => cpu.y_reg(),
+        LdYDec { .. } | StYDec { .. } => cpu.y_reg().wrapping_sub(1),
+        LddY { q, .. } | StdY { q, .. } => cpu.y_reg().wrapping_add(q as u16),
+        LdZInc { .. } | StZInc { .. } => cpu.z_reg(),
+        LdZDec { .. } | StZDec { .. } => cpu.z_reg().wrapping_sub(1),
+        LddZ { q, .. } | StdZ { q, .. } => cpu.z_reg().wrapping_add(q as u16),
+        Lds { k, .. } | Sts { k, .. } => k,
+        _ => unreachable!(),
+    }
+}
+
 pub fn eligible(class: Class, insn: DecodedInsn, cpu: &AvrCpuState) -> bool {
     use DecodedInsn::*;
     match class {
         Class::Pure | Class::CpuIo => true,
         Class::Slow => false,
-        Class::Mem => {
-            let addr = match insn {
-                LdX { .. } | LdXInc { .. } | StX { .. } | StXInc { .. } => cpu.x_reg(),
-                LdXDec { .. } | StXDec { .. } => cpu.x_reg().wrapping_sub(1),
-                LdYInc { .. } | StYInc { .. } => cpu.y_reg(),
-                LdYDec { .. } | StYDec { .. } => cpu.y_reg().wrapping_sub(1),
-                LddY { q, .. } | StdY { q, .. } => cpu.y_reg().wrapping_add(q as u16),
-                LdZInc { .. } | StZInc { .. } => cpu.z_reg(),
-                LdZDec { .. } | StZDec { .. } => cpu.z_reg().wrapping_sub(1),
-                LddZ { q, .. } | StdZ { q, .. } => cpu.z_reg().wrapping_add(q as u16),
-                Lds { k, .. } | Sts { k, .. } => k,
-                _ => unreachable!(),
-            };
-            sram(addr)
-        }
+        Class::Mem => sram(mem_address(insn, cpu)),
         Class::Stack => match insn {
             Push { .. } => sram(cpu.sp),
             Pop { .. } => sram(cpu.sp.wrapping_add(1)),

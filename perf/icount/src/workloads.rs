@@ -22,6 +22,7 @@ pub const STEP_CALLS: u64 = 500_000;
 #[serde(tag = "kind", content = "min_pct")]
 pub enum Path {
     AvrWindow(f64),
+    AvrWindowIo(f64),
     Batched(f64),
     Fused(f64),
     FusedDual(f64),
@@ -41,7 +42,11 @@ impl PathStats {
     }
     pub fn violation(&self) -> Option<String> {
         let min = match self.path {
-            Path::AvrWindow(v) | Path::Batched(v) | Path::Fused(v) | Path::FusedDual(v) => v,
+            Path::AvrWindow(v)
+            | Path::AvrWindowIo(v)
+            | Path::Batched(v)
+            | Path::Fused(v)
+            | Path::FusedDual(v) => v,
             Path::StepOne if self.count != 0 => {
                 return Some(format!(
                     "{} moved {} ticks during step_one",
@@ -239,7 +244,7 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "adc_compute",
         "run_until",
         "avr_asm",
-        Path::Any,
+        Path::AvrWindowIo(4.0),
     ),
     // AVR GPIO through one-step dispatch.
     ("atmega328p", "blink", "step_one", "avr_asm", Path::StepOne),
@@ -323,6 +328,9 @@ pub struct WorkloadState {
 impl WorkloadState {
     fn path_count(&self, path: Path) -> (&'static str, u64) {
         match (&self.system, path) {
+            (System::Avr(s), Path::AvrWindowIo(_)) => {
+                ("window_io_accesses/cycles", s.window_io_accesses())
+            }
             (System::Avr(s), _) => ("window_insns/cycles", s.window_insns()),
             (System::Rp2040(s), Path::FusedDual(_)) => {
                 ("fused_dual_ticks/ticks", s.fused_dual_ticks())

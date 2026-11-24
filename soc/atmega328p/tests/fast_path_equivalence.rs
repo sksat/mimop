@@ -254,6 +254,7 @@ fn adc_and_rx_mmio_flush_and_interrupt_enable() {
     );
     assert!(result.cpu.r[20] > 0);
     assert!(result.window_insns() > 100);
+    assert!(result.window_io_accesses() > 0);
 }
 
 #[test]
@@ -1006,5 +1007,209 @@ proptest! {
         let mut slow = ac.clone(); let got = ac.advance(n, false, false, None);
         let mut expected = false; for _ in 0..n { expected |= slow.tick(false, false, None); }
         prop_assert_eq!(got, expected); prop_assert_eq!(format!("{ac:?}"), format!("{slow:?}"));
+    }
+}
+
+fn compare_io_program(code: &[u16], setup: impl Fn(&mut Atmega328pSystem), slices: &[u64]) {
+    let make = || {
+        let mut sys = Atmega328pSystem::new();
+        sys.cpu.sp = 0x8ff;
+        for vector in 1..26 {
+            word(&mut sys, vector * 2, 0x9543); // INC r20
+            word(&mut sys, vector * 2 + 1, 0x9518); // RETI
+        }
+        sys.cpu.pc = 64;
+        for (i, &op) in code.iter().enumerate() {
+            word(&mut sys, 64 + i, op);
+        }
+        word(&mut sys, 64 + code.len(), 0xcfff);
+        setup(&mut sys);
+        sys
+    };
+    let (result, _) = compare_varied_slices(make(), make(), slices, |_, _, _| {});
+    assert!(result.window_io_accesses() > 0);
+}
+
+#[test]
+fn window_io_edges() {
+    for first in [12, 17, 31, 63] {
+        let slices = [first, 1, 2, 7, 21, 64, 180];
+        // Initial NOP samples pins. Complete a conversion during LDS ADCL.
+        compare_io_program(
+            &[0, 0x9100, 0x78, 0x9110, 0x79, 0x9120, 0x7a],
+            |s| {
+                s.adc.set_channel_raw(0, 911);
+                s.adc.io_write(0x7a, 0xc0);
+                s.adc.advance(48);
+            },
+            &slices,
+        );
+        // Complete the conversion during ADCH with the earlier ADCL latch armed.
+        compare_io_program(
+            &[0, 0x9100, 0x78, 0x9110, 0x79, 0x9120, 0x79],
+            |s| {
+                s.adc.set_channel_raw(0, 911);
+                s.adc.io_write(0x7a, 0xc0);
+                s.adc.advance(46);
+            },
+            &slices,
+        );
+        // Finish RX during LDS UDR0, then poll UCSR0A and transmit.
+        compare_io_program(
+            &[0, 0x9100, 0xc6, 0x9110, 0xc0, 0x9300, 0xc6],
+            |s| {
+                s.usart0.io_write(0xc1, 0x18);
+                s.usart0.io_write(0xc4, 0);
+                s.usart0.inject_rx_after_frame(0xab);
+                s.usart0.advance(158);
+            },
+            &slices,
+        );
+        // Poll RXC0 (SBRS r16,7) until a frame arrives, then transmit.
+        compare_io_program(
+            &[0, 0x9100, 0xc0, 0xff07, 0xcffc, 0x9310, 0xc6],
+            |s| {
+                s.cpu.r[17] = 0x5a;
+                s.usart0.io_write(0xc1, 0x18);
+                s.usart0.io_write(0xc4, 0);
+                s.usart0.inject_rx_after_frame(0xab);
+            },
+            &slices,
+        );
+        // Poll TCNT0 and TIFR0 on both sides of overflow.
+        for prescale in [1, 2] {
+            compare_io_program(
+                &[0, 0x9100, 0x46, 0x9110, 0x35, 0xcffb],
+                |s| {
+                    s.timer0.tcnt = 254;
+                    s.timer0.tccrb = prescale;
+                },
+                &slices,
+            );
+        }
+        // Unmask a latched overflow with I already set or immediately after SEI.
+        for sei in [0, 0x9478] {
+            compare_io_program(
+                &[0, sei, 0x9300, 0x6e],
+                |s| {
+                    s.cpu.sreg = if sei == 0 { 128 } else { 0 };
+                    s.timer0.tifr = 1;
+                    s.cpu.r[16] = 1;
+                },
+                &slices,
+            );
+        }
+        // Move the armed compare interrupt from count 200 to count 10.
+        compare_io_program(
+            &[0, 0x9300, 0x47],
+            |s| {
+                // Record TCNT0 on ISR entry so late delivery stays observable.
+                let vector = essiun_atmega328p::timer::TIMER0_COMPA_VECT as usize * 2;
+                word(s, vector, 0x9120);
+                word(s, vector + 1, 0x46);
+                word(s, vector + 2, 0x9518);
+                s.timer0.ocra = 200;
+                s.timer0.timsk = 2;
+                s.timer0.tccrb = 1;
+                s.cpu.r[16] = 10;
+                s.cpu.sreg = 128;
+            },
+            &slices,
+        );
+        // Drive PD2 high with both INT0 and PCINT2 armed.
+        compare_io_program(
+            &[0, 0x9300, 0x2a, 0x9300, 0x2b, 0x9110, 0x29],
+            |s| {
+                s.extint.io_write(0x69, 1);
+                s.extint.io_write(0x3d, 1);
+                s.extint.io_write(0x68, 4);
+                s.extint.io_write(0x6d, 4);
+                s.cpu.r[16] = 4;
+                s.cpu.sreg = 128;
+            },
+            &slices,
+        );
+        // Enable ADIE after conversion completion has set ADIF.
+        compare_io_program(
+            &[0, 0x9300, 0x7a],
+            |s| {
+                s.adc.io_write(0x7a, 0xc0);
+                s.adc.advance(50);
+                s.cpu.r[16] = 0x88;
+                s.cpu.sreg = 128;
+            },
+            &slices,
+        );
+        // Route AC through ADC0 by clearing ADEN, then select ADC1.
+        compare_io_program(
+            &[0, 0x9300, 0x7a, 0x9310, 0x7c],
+            |s| {
+                s.ac.set_ain0_mv(1200);
+                s.ac.set_ain1_mv(2500);
+                s.adc.set_channel_voltage_mv(1, 3000, 5000);
+                s.adc.io_write(0x7a, 128);
+                s.adc.io_write(0x7b, 64);
+                s.cpu.r[17] = 1;
+            },
+            &slices,
+        );
+        // Leave an SPSR read flag, access GPIOR through X/Y/Z, then
+        // skip two-word stores with SBIC PINB and SBIS TIFR0.
+        compare_io_program(
+            &[
+                0, 0x9150, 0x4d, 0x930c, 0x8118, 0x8320, 0x913c, 0x9918, 0x9300, 0x4a, 0x9ba8,
+                0x9300, 0x4b,
+            ],
+            |s| {
+                s.cpu.r[16] = 0xa5;
+                s.cpu.r[18] = 0x5a;
+                s.cpu.r[26] = 0x3e;
+                s.cpu.r[28] = 0x3e;
+                s.cpu.r[30] = 0x4a;
+                s.timer0.tifr = 1;
+            },
+            &slices,
+        );
+        // Poll ADSC until a masked conversion completes.
+        compare_io_program(
+            &[0, 0x9100, 0x7a, 0xfd06, 0xcffc],
+            |s| {
+                s.adc.io_write(0x7a, 0xc0);
+            },
+            &slices,
+        );
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+    #[test]
+    fn mixed_window_io(
+        ops in prop::collection::vec((any::<u8>(), any::<u8>(), any::<bool>()), 8..80),
+        config in any::<u8>(),
+        slices in prop::collection::vec(1u64..80, 4..16),
+    ) {
+        let addresses = [
+            0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x35, 0x36, 0x37,
+            0x3e, 0x44, 0x45, 0x46, 0x47, 0x48, 0x4a, 0x4b, 0x6e, 0x6f, 0x70, 0x78,
+            0x79, 0x7a, 0x7b, 0x7c, 0x7e, 0x80, 0x81, 0x82, 0xb0, 0xb1, 0xb2, 0xb3,
+            0xb4, 0xc0, 0xc1, 0xc2, 0xc4, 0xc5, 0xc6, 0x84, 0x4d,
+        ];
+        let mut code = vec![0, 0x9100, 0x3e, if config & 128 != 0 { 0x9478 } else { 0 }];
+        for (index, value, write) in ops {
+            let k = u16::from(value);
+            code.extend([0xe000 | ((k & 0xf0) << 4) | (k & 15), 0x9513]); // LDI r16,k; INC r17
+            let addr = addresses[index as usize % addresses.len()];
+            code.extend([if write { 0x9300 } else { 0x9110 }, addr]);
+        }
+        let mut limits = vec![12];
+        limits.extend(slices);
+        limits.push(400);
+        compare_io_program(&code, |s| {
+            s.timer0.tccrb = config & 3;
+            s.timer0.timsk = config & 7;
+            s.adc.io_write(0x7a, config);
+            s.usart0.io_write(0xc1, config);
+        }, &limits);
     }
 }

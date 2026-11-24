@@ -37,6 +37,122 @@ const PERIPHERAL_IO_ADDRS: &[u32] = &[
     0xb8, 0xb9, 0xba, 0xbb, 0xbc, 0xbd, 0xc0, 0xc1, 0xc2, 0xc4, 0xc5, 0xc6,
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IoRegister {
+    Slow,
+    ReadOnly,
+    Gpior,
+    Gpio,
+    Timer0,
+    Timer1,
+    Timer2,
+    Adc,
+    Adcl,
+    Adch,
+    Usart,
+    Udr,
+}
+
+const IO_REGISTERS: [IoRegister; 224] = {
+    use IoRegister::*;
+    let mut table = [Slow; 224];
+    let mut addr = 0x20;
+    while addr <= 0xff {
+        table[addr - 0x20] = match addr {
+            0x23 | 0x26 | 0x29 | 0xc0 | 0xc4 | 0xc5 => ReadOnly,
+            0x24 | 0x25 | 0x27 | 0x28 | 0x2a | 0x2b => Gpio,
+            0x3e | 0x4a | 0x4b => Gpior,
+            0x35 | 0x44..=0x48 | 0x6e => Timer0,
+            0x36 | 0x6f | 0x80..=0x82 => Timer1,
+            0x37 | 0x70 | 0xb0..=0xb4 => Timer2,
+            0x78 => Adcl,
+            0x79 => Adch,
+            0x7a..=0x7c | 0x7e => Adc,
+            0xc1 | 0xc2 => Usart,
+            0xc6 => Udr,
+            _ => Slow,
+        };
+        addr += 1;
+    }
+    table
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AccessKind {
+    Read,
+    Write,
+    Rmw,
+}
+
+enum WindowExit {
+    Deadline,
+    NotEligible(Decoded),
+    OutOfFlash,
+    Halted,
+}
+
+struct WindowIo {
+    addr: u32,
+    register: IoRegister,
+    kind: AccessKind,
+}
+
+impl WindowIo {
+    fn classify(insn: DecodedInsn, cpu: &AvrCpuState) -> Option<Self> {
+        use AccessKind::*;
+        use DecodedInsn::*;
+        let (addr, kind) = match insn {
+            In { a, .. } | Sbic { a, .. } | Sbis { a, .. } => (u16::from(a) + 0x20, Read),
+            Out { a, .. } => (u16::from(a) + 0x20, Write),
+            Sbi { a, .. } | Cbi { a, .. } => (u16::from(a) + 0x20, Rmw),
+            Lds { .. }
+            | LdX { .. }
+            | LdXInc { .. }
+            | LdXDec { .. }
+            | LdYInc { .. }
+            | LdYDec { .. }
+            | LddY { .. }
+            | LdZInc { .. }
+            | LdZDec { .. }
+            | LddZ { .. } => (decode_cache::mem_address(insn, cpu), Read),
+            Sts { .. }
+            | StX { .. }
+            | StXInc { .. }
+            | StXDec { .. }
+            | StYInc { .. }
+            | StYDec { .. }
+            | StdY { .. }
+            | StZInc { .. }
+            | StZDec { .. }
+            | StdZ { .. } => (decode_cache::mem_address(insn, cpu), Write),
+            _ => return None,
+        };
+        Self::at(addr, kind)
+    }
+
+    fn at(addr: u16, kind: AccessKind) -> Option<Self> {
+        use IoRegister::*;
+        let register = *IO_REGISTERS.get(usize::from(addr.checked_sub(0x20)?))?;
+        match register {
+            Slow => None,
+            ReadOnly | Adcl | Adch if kind != AccessKind::Read => None,
+            _ => Some(Self {
+                addr: u32::from(addr),
+                register,
+                kind,
+            }),
+        }
+    }
+
+    fn has_effect(&self) -> bool {
+        self.kind != AccessKind::Read
+            || matches!(
+                self.register,
+                IoRegister::Adcl | IoRegister::Adch | IoRegister::Udr
+            )
+    }
+}
+
 /// ATmega328P system.
 pub struct Atmega328pSystem {
     pub cpu: AvrCpuState,
@@ -69,8 +185,9 @@ pub struct Atmega328pSystem {
     irq_inhibit: bool,
     /// CPU cycles not yet applied to peripherals. Zero at every public boundary.
     periph_lag: u64,
-    /// Instructions executed inside CPU-only windows (diagnostic only).
+    /// Instructions executed inside run_until windows (diagnostic only).
     window_insns: u64,
+    window_io_accesses: u64,
     /// Snapshot of TCNT1H/ICR1H before instruction execution.
     /// Used for TEMP latch when firmware reads the low byte.
     timer1_tcnt_h_snap: u8,
@@ -111,6 +228,7 @@ impl Atmega328pSystem {
             irq_inhibit: false,
             periph_lag: 0,
             window_insns: 0,
+            window_io_accesses: 0,
             timer1_tcnt_h_snap: 0,
             timer1_icr_h_snap: 0,
             adc_result_snap: 0,
@@ -122,10 +240,16 @@ impl Atmega328pSystem {
         self.halted
     }
 
-    /// Number of instructions executed inside CPU-only windows.
+    /// Number of instructions executed inside run_until windows.
     #[doc(hidden)]
     pub fn window_insns(&self) -> u64 {
         self.window_insns
+    }
+
+    /// Number of classified data I/O accesses executed inside run_until windows.
+    #[doc(hidden)]
+    pub fn window_io_accesses(&self) -> u64 {
+        self.window_io_accesses
     }
 
     /// Inject the device model present on the TWI/I2C bus (replaces the default
@@ -235,54 +359,7 @@ impl Atmega328pSystem {
                     self.sync_bus_to_peripherals(true);
                 }
 
-                // Sample GPIO pins AFTER bus → GPIO sync so a same-instruction
-                // write to PORTx / DDRx that drives a PCINT- or INT-enabled pin
-                // is detected by `check_interrupts()` below, instead of being
-                // delayed by one instruction.
-                self.observe_extint_pins();
-
-                // AVR spec: if I flag was just set (SEI/RETI/OUT SREG),
-                // interrupts are inhibited for one more instruction.
-                let i_flag_after = self.cpu.flag(crate::cpu::state::SREG_I);
-                if !i_flag_before && i_flag_after {
-                    self.irq_inhibit = true;
-                }
-
-                // A pending watchdog system reset preempts any other IRQ that
-                // might also be pending this step. Real hardware drops the
-                // CPU into the reset vector immediately; firmware never sees
-                // an ISR entry on a cycle where the WDT also fires reset, so
-                // we must NOT push a return PC onto the stack nor clear any
-                // peripheral's interrupt flag in this step.
-                let irq_cycles: u32;
-                if self.wdt.reset_pending() {
-                    self.wdt.take_pending_reset();
-                    self.wdt_system_reset();
-                    irq_cycles = 0;
-                } else {
-                    // Check for pending interrupts (timer → CPU)
-                    let tick_before_irq = self.current_tick.0;
-                    if self.irq_inhibit {
-                        self.irq_inhibit = false;
-                    } else {
-                        self.check_interrupts();
-                    }
-
-                    // Tick timers during interrupt entry latency (if IRQ was taken)
-                    irq_cycles = (self.current_tick.0 - tick_before_irq) as u32;
-                    self.advance_peripherals(irq_cycles as u64);
-
-                    // The IRQ-entry ticks above can themselves latch a fresh
-                    // watchdog reset (e.g. WDT timed out during the 4-cycle
-                    // entry latency). Honor it now so we still reach the
-                    // reset vector this step.
-                    if self.wdt.take_pending_reset() {
-                        self.wdt_system_reset();
-                    }
-                }
-                if irq_cycles > 0 {
-                    self.observe_extint_pins();
-                }
+                self.finish_step(i_flag_before);
 
                 if self.halted {
                     None
@@ -295,6 +372,59 @@ impl Atmega328pSystem {
                 self.halt_reason = Some(format!("Bus error: {:?}", e));
                 None
             }
+        }
+    }
+
+    // Inlining the step tail keeps step_one's codegen unchanged.
+    #[inline(always)]
+    fn finish_step(&mut self, i_flag_before: bool) {
+        // Sample GPIO pins AFTER bus → GPIO sync so a same-instruction
+        // write to PORTx / DDRx that drives a PCINT- or INT-enabled pin
+        // is detected by `check_interrupts()` below, instead of being
+        // delayed by one instruction.
+        self.observe_extint_pins();
+
+        // AVR spec: if I flag was just set (SEI/RETI/OUT SREG),
+        // interrupts are inhibited for one more instruction.
+        let i_flag_after = self.cpu.flag(crate::cpu::state::SREG_I);
+        if !i_flag_before && i_flag_after {
+            self.irq_inhibit = true;
+        }
+
+        // A pending watchdog system reset preempts any other IRQ that
+        // might also be pending this step. Real hardware drops the
+        // CPU into the reset vector immediately; firmware never sees
+        // an ISR entry on a cycle where the WDT also fires reset, so
+        // we must NOT push a return PC onto the stack nor clear any
+        // peripheral's interrupt flag in this step.
+        let irq_cycles: u32;
+        if self.wdt.reset_pending() {
+            self.wdt.take_pending_reset();
+            self.wdt_system_reset();
+            irq_cycles = 0;
+        } else {
+            // Check for pending interrupts (timer → CPU)
+            let tick_before_irq = self.current_tick.0;
+            if self.irq_inhibit {
+                self.irq_inhibit = false;
+            } else {
+                self.check_interrupts();
+            }
+
+            // Tick timers during interrupt entry latency (if IRQ was taken)
+            irq_cycles = (self.current_tick.0 - tick_before_irq) as u32;
+            self.advance_peripherals(irq_cycles as u64);
+
+            // The IRQ-entry ticks above can themselves latch a fresh
+            // watchdog reset (e.g. WDT timed out during the 4-cycle
+            // entry latency). Honor it now so we still reach the
+            // reset vector this step.
+            if self.wdt.take_pending_reset() {
+                self.wdt_system_reset();
+            }
+        }
+        if irq_cycles > 0 {
+            self.observe_extint_pins();
         }
     }
 
@@ -545,7 +675,7 @@ impl Atmega328pSystem {
     pub fn run_until(&mut self, limit: Tick) {
         while self.current_tick < limit && !self.halted {
             debug_assert_eq!(self.periph_lag, 0);
-            let due = limit
+            let mut due = limit
                 .0
                 .min(self.current_tick.0.saturating_add(self.window_budget()));
             if due.saturating_sub(self.current_tick.0) <= MAX_INSN_CYCLES {
@@ -554,20 +684,39 @@ impl Atmega328pSystem {
                 }
                 continue;
             }
-            let cpu = &mut self.cpu;
-            let bus = &mut self.bus;
-            let flash = &self.flash;
-            let cache = &mut self.decode_cache;
-            let current_tick = &mut self.current_tick;
-            let periph_lag = &mut self.periph_lag;
-            let irq_inhibit = &mut self.irq_inhibit;
-            let stop = due - MAX_INSN_CYCLES;
-            let mut window_insns = 0u64;
-            let flash_len = flash.len();
+            while let WindowExit::NotEligible(decoded) =
+                self.run_pure_window(due.saturating_sub(MAX_INSN_CYCLES))
+            {
+                let Some(io) = WindowIo::classify(decoded.insn, &self.cpu) else {
+                    break;
+                };
+                if !self.window_io_step(decoded, io, limit, &mut due) {
+                    break;
+                }
+            }
+            self.flush_window_lag();
+            if !self.halted && self.current_tick.0 < due && self.step_one().is_none() {
+                break;
+            }
+        }
+        debug_assert_eq!(self.periph_lag, 0);
+    }
+
+    fn run_pure_window(&mut self, stop: u64) -> WindowExit {
+        let cpu = &mut self.cpu;
+        let bus = &mut self.bus;
+        let flash = &self.flash;
+        let cache = &mut self.decode_cache;
+        let current_tick = &mut self.current_tick;
+        let periph_lag = &mut self.periph_lag;
+        let irq_inhibit = &mut self.irq_inhibit;
+        let mut window_insns = 0u64;
+        let flash_len = flash.len();
+        let exit = 'window: {
             while current_tick.0 < stop {
                 let pc = cpu.pc as usize;
                 if pc >= flash_len / 2 {
-                    break;
+                    break 'window WindowExit::OutOfFlash;
                 }
                 let byte_addr = pc * 2;
                 let word1 = u16::from_le_bytes([flash[byte_addr], flash[byte_addr + 1]]);
@@ -579,7 +728,7 @@ impl Atmega328pSystem {
                 let entry = cache.get(pc, word1, word2);
                 let Decoded { insn, words } = entry.decoded;
                 if !entry.always_eligible && !decode_cache::eligible(entry.class, insn, cpu) {
-                    break;
+                    break 'window WindowExit::NotEligible(entry.decoded);
                 }
                 cpu.pc += words as u32;
                 let i_before = cpu.flag(crate::cpu::state::SREG_I);
@@ -590,7 +739,7 @@ impl Atmega328pSystem {
                             // Eligibility excludes bus errors; retain a defensive stop.
                             self.halted = true;
                             self.halt_reason = Some(format!("Bus error: {:?}", e));
-                            break;
+                            break 'window WindowExit::Halted;
                         }
                     };
                 let mut step_cycles = u64::from(cycles);
@@ -618,17 +767,120 @@ impl Atmega328pSystem {
                     *irq_inhibit = false;
                 }
             }
-            self.window_insns += window_insns;
-            self.advance_peripherals(self.periph_lag);
-            self.periph_lag = 0;
-            if !self.halted && self.current_tick.0 < due {
-                // A slow instruction or out-of-range PC ended the window.
-                if self.step_one().is_none() {
-                    break;
+            WindowExit::Deadline
+        };
+        self.window_insns += window_insns;
+        exit
+    }
+
+    #[inline(never)]
+    fn window_io_step(
+        &mut self,
+        decoded: Decoded,
+        io: WindowIo,
+        limit: Tick,
+        due: &mut u64,
+    ) -> bool {
+        let Decoded { insn, words } = decoded;
+        let flash_len = self.flash.len();
+        self.flush_window_lag();
+        if io.kind != AccessKind::Write && io.register != IoRegister::Gpior {
+            let byte = self.peripheral_io_view(io.addr).unwrap();
+            self.bus.io_write(io.addr, byte);
+        }
+        let snapshot = if io.register == IoRegister::Adcl {
+            self.adc.observable_result()
+        } else {
+            0
+        };
+        self.window_io_accesses += 1;
+        self.cpu.pc += words as u32;
+        let i_before = self.cpu.flag(crate::cpu::state::SREG_I);
+        let ExecResult { cycles, skip_next } =
+            match Self::fast_execute(&mut self.cpu, &mut self.bus, &self.flash, insn) {
+                Ok(result) => result,
+                Err(e) => {
+                    // Eligibility excludes bus errors; retain a defensive stop.
+                    self.halted = true;
+                    self.halt_reason = Some(format!("Bus error: {:?}", e));
+                    return false;
                 }
+            };
+        let mut step_cycles = u64::from(cycles);
+        if skip_next {
+            let skip_pc = self.cpu.pc as usize;
+            if skip_pc < flash_len / 2 {
+                let skip_byte = skip_pc * 2;
+                let skip_word =
+                    u16::from_le_bytes([self.flash[skip_byte], self.flash[skip_byte + 1]]);
+                let extra = decode_cache::skip_words(skip_word);
+                self.cpu.pc += u32::from(extra);
+                step_cycles += u64::from(extra);
             }
         }
-        debug_assert_eq!(self.periph_lag, 0);
+        debug_assert!(step_cycles <= MAX_INSN_CYCLES);
+        self.current_tick.0 += step_cycles;
+        self.window_insns += 1;
+        self.periph_lag += step_cycles;
+        if io.has_effect() {
+            let budget = self.apply_window_effect(io, snapshot);
+            *due = limit.0.min(self.current_tick.0.saturating_add(budget));
+            if budget == 0 {
+                self.finish_step(i_before);
+                return false;
+            }
+        }
+        self.irq_inhibit = false;
+        true
+    }
+
+    fn flush_window_lag(&mut self) {
+        let cycles = std::mem::take(&mut self.periph_lag);
+        if cycles != 0 {
+            self.advance_peripherals(cycles);
+        }
+    }
+
+    /// Check the tail/deadline only after all instruction cycles have elapsed
+    /// with the old configuration and the access effect has been applied.
+    /// With peripherals synchronized, a positive budget guarantees an idle tail.
+    fn apply_window_effect(&mut self, io: WindowIo, snapshot: u16) -> u64 {
+        use IoRegister::*;
+        self.flush_window_lag();
+        let addr = io.addr;
+        let byte = self.bus.io_read(addr);
+        match io.register {
+            Gpio => match addr {
+                0x24 => self.gpio.portb.ddr = byte,
+                0x25 => self.gpio.portb.port = byte,
+                0x27 => self.gpio.portc.ddr = byte,
+                0x28 => self.gpio.portc.port = byte,
+                0x2a => self.gpio.portd.ddr = byte,
+                0x2b => self.gpio.portd.port = byte,
+                _ => unreachable!(),
+            },
+            Gpior => {}
+            Timer0 => {
+                self.timer0.io_write(TimerBase::Timer0, addr, byte);
+            }
+            Timer1 => {
+                self.timer1.io_write(addr, byte);
+            }
+            Timer2 => {
+                self.timer2.io_write(TimerBase::Timer2, addr, byte);
+            }
+            Adc => {
+                self.adc.io_write(addr, byte);
+            }
+            Adcl => self.adc.arm_read_latch(snapshot),
+            Adch => self.adc.release_read_latch(),
+            Udr if io.kind == AccessKind::Read => self.usart0.consume_rx(),
+            Udr | Usart => {
+                self.usart0.io_write(addr, byte);
+            }
+            ReadOnly | Slow => unreachable!(),
+        }
+        self.window_budget()
     }
 
     fn tick_peripherals_per_cycle(&mut self, n: u64) {
@@ -1357,6 +1609,40 @@ impl Default for Atmega328pSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_io_table_matches_access_contract() {
+        use essiun_core::bus::BusAccessor;
+        let mut sys = Atmega328pSystem::new();
+        for addr in 0x20..=0xff {
+            let readable = matches!(addr, 0x23..=0x2b | 0x35..=0x37 | 0x3e |
+                0x44..=0x48 | 0x4a..=0x4b | 0x6e..=0x70 | 0x78..=0x7c | 0x7e |
+                0x80..=0x82 | 0xb0..=0xb4 | 0xc0..=0xc2 | 0xc4..=0xc6);
+            let writable =
+                readable && !matches!(addr, 0x23 | 0x26 | 0x29 | 0x78 | 0x79 | 0xc0 | 0xc4 | 0xc5);
+            for kind in [AccessKind::Write, AccessKind::Rmw] {
+                assert_eq!(WindowIo::at(addr, kind).is_some(), writable);
+            }
+            let read = WindowIo::at(addr, AccessKind::Read);
+            assert_eq!(read.is_some(), readable);
+            if let Some(io) = read {
+                let bus = &mut sys.bus;
+                bus.clear_dirty();
+                bus.read8(&AvrBusCtx, io.addr).unwrap();
+                let tracked = bus.udr0_was_read()
+                    || (0..2).any(|i| {
+                        bus.spi_reg_was_read(i)
+                            || bus.adc_result_was_read(i)
+                            || bus.timer1_low_was_read(i)
+                    });
+                assert_eq!(io.has_effect(), tracked, "{addr:#x}");
+                assert_eq!(
+                    sys.peripheral_io_view(io.addr).is_none(),
+                    matches!(addr, 0x3e | 0x4a | 0x4b)
+                );
+            }
+        }
+    }
 
     proptest::proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(32))]
