@@ -53,6 +53,14 @@ fn compare_varied_slices(
             "slice {i}"
         );
         assert_eq!(reference.halt_reason(), batched.halt_reason(), "slice {i}");
+        assert_eq!(reference.usart0.drain_tx(), batched.usart0.drain_tx());
+        for addr in 0..0x100 {
+            assert_eq!(
+                reference.read_memory_u64(addr, MemWidth::U8),
+                batched.read_memory_u64(addr, MemWidth::U8),
+                "slice {i} addr {addr:#x}"
+            );
+        }
     }
     (batched, steps)
 }
@@ -114,6 +122,160 @@ fn platformio_cpu_windows_cover_busy_firmware() {
             result.window_insns()
         );
     }
+}
+
+#[test]
+fn adc_conversion_windows_and_completion_boundaries() {
+    for free_running in [false, true] {
+        for irq in [false, true] {
+            for limit in [49, 50, 51, 75, 76, 77, 200, 1000] {
+                let mut a = irq_loop(essiun_atmega328p::adc::ADC_VECT);
+                let mut b = irq_loop(essiun_atmega328p::adc::ADC_VECT);
+                for sys in [&mut a, &mut b] {
+                    sys.adc.set_channel_raw(0, 0x2ab);
+                    sys.adc.io_write(
+                        0x7a,
+                        0xc0 | if free_running { 0x20 } else { 0 } | if irq { 8 } else { 0 },
+                    );
+                }
+                let (result, _) = compare_varied_slices(a, b, &[7, limit - 7], |_, _, _| {});
+                assert!(result.window_insns() > 0);
+                if limit >= 51 {
+                    assert_eq!(result.adc.io_read_raw(0x78), Some(0xab));
+                    assert_eq!(result.adc.io_read_raw(0x79), Some(2));
+                    assert_eq!(result.adc.is_converting(), free_running);
+                    if !irq {
+                        assert_ne!(result.adc.io_read_raw(0x7a).unwrap() & 0x10, 0);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn noninterrupting_completions_do_not_end_windows() {
+    // With NOPs and no MMIO, a masked completion must cost no window instructions.
+    for adc in [false, true] {
+        let mut idle = Atmega328pSystem::new();
+        let mut active = Atmega328pSystem::new();
+        let mut reference = Atmega328pSystem::new();
+        for sys in [&mut idle, &mut active, &mut reference] {
+            sys.load_flash(0, &[0; 2048]);
+        }
+        for sys in [&mut active, &mut reference] {
+            if adc {
+                sys.adc.io_write(0x7a, 0xe0); // free running, no ADIE
+            } else {
+                sys.usart0.io_write(0xc1, 0x10);
+                sys.usart0.io_write(0xc4, 0);
+                for byte in 0..4 {
+                    assert_eq!(
+                        sys.usart0.inject_rx_after_frame(byte),
+                        essiun_atmega328p::usart::RxEnqueue::Accepted
+                    );
+                }
+            }
+        }
+        idle.run_until(essiun_core::time::Tick(1000));
+        let (active, _) = compare_varied_slices(reference, active, &[1000], |_, _, _| {});
+        assert_eq!(active.window_insns(), idle.window_insns());
+    }
+}
+
+#[test]
+fn queued_rx_interrupt_and_mmio_boundaries() {
+    for irq in [false, true] {
+        for limit in [159, 160, 161, 318, 319, 320, 600] {
+            let mut a = irq_loop(18);
+            let mut b = irq_loop(18);
+            for sys in [&mut a, &mut b] {
+                // Read UDR0 in the ISR so subsequent queued frames can interrupt.
+                word(sys, 37, 0x9100); // LDS r16, UDR0
+                word(sys, 38, 0x00c6);
+                word(sys, 39, 0x9518); // RETI
+                sys.usart0.io_write(0xc1, 0x10 | if irq { 0x80 } else { 0 });
+                sys.usart0.io_write(0xc4, 0);
+                for byte in 0..4 {
+                    assert_eq!(
+                        sys.usart0.inject_rx_after_frame(byte),
+                        essiun_atmega328p::usart::RxEnqueue::Accepted
+                    );
+                }
+            }
+            let (result, _) = compare_varied_slices(a, b, &[7, limit - 7, 1000], |_, _, _| {});
+            assert_eq!(result.cpu.r[20] > 0, irq);
+        }
+    }
+}
+
+#[test]
+fn adc_and_rx_mmio_flush_and_interrupt_enable() {
+    let mut a = irq_loop(essiun_atmega328p::adc::ADC_VECT);
+    let mut b = irq_loop(essiun_atmega328p::adc::ADC_VECT);
+    for sys in [&mut a, &mut b] {
+        sys.cpu.pc = 64;
+        sys.cpu.sreg = 0x80;
+        word(sys, 36, 0x9100); // RX ISR: LDS r16, UDR0; RETI
+        word(sys, 37, 0x00c6);
+        word(sys, 38, 0x9518);
+        let mut pc = 64;
+        for _ in 0..16 {
+            word(sys, pc, 0);
+            pc += 1;
+        }
+        for addr in [0x7a, 0x78, 0x79, 0xc0, 0xc1, 0xc6] {
+            word(sys, pc, 0x9100); // LDS r16, addr
+            word(sys, pc + 1, addr);
+            pc += 2;
+            word(sys, pc, 0x9300); // STS SRAM, r16
+            word(sys, pc + 1, 0x100 + addr);
+            pc += 2;
+        }
+        word(sys, pc, 0xc000 | (((64i32 - pc as i32 - 1) as u16) & 0xfff));
+        sys.adc.io_write(0x7a, 0xe0);
+        sys.usart0.io_write(0xc1, 0x10);
+        sys.usart0.io_write(0xc4, 0);
+    }
+    let (result, _) = compare_varied_slices(
+        a,
+        b,
+        &[49, 1, 1, 25, 1, 83, 1, 200, 1000, 7, 2000],
+        |i, a, b| {
+            for sys in [a, b] {
+                sys.adc.set_channel_raw(0, (i * 91) as u16);
+                sys.usart0.inject_rx_after_frame(i as u8);
+                if i == 8 {
+                    sys.adc.io_write(0x7a, 0xe8); // enable ADIE with ADIF already set
+                    sys.usart0.io_write(0xc1, 0x90); // enable RXCIE after masked arrivals
+                }
+            }
+        },
+    );
+    assert!(result.cpu.r[20] > 0);
+    assert!(result.window_insns() > 100);
+}
+
+#[test]
+fn adc_compute_runs_mostly_in_windows() {
+    let Some(elf) = essiun_testkit::firmware::build_avr_asm(DIR, "adc_compute") else {
+        return;
+    };
+    let mut a = Atmega328pSystem::new();
+    let mut b = Atmega328pSystem::new();
+    a.load_elf(&elf).unwrap();
+    b.load_elf(&elf).unwrap();
+    let (result, steps) =
+        compare_varied_slices(a, b, &[7, 300, 3000, 1, 2, 16000, 31000], |i, a, b| {
+            for sys in [a, b] {
+                sys.adc.set_channel_raw(0, (i * 137) as u16);
+            }
+        });
+    assert!(
+        result.window_insns() * 10 > steps as u64 * 8,
+        "{} / {steps}",
+        result.window_insns()
+    );
 }
 
 #[test]

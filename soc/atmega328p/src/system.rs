@@ -527,8 +527,8 @@ impl Atmega328pSystem {
             self.timer0.next_irq_event_in(),
             self.timer1.next_irq_event_in(),
             self.timer2.next_irq_event_in(),
-            self.usart0.next_event_in(),
-            self.adc.next_event_in(),
+            self.usart0.next_irq_event_in(),
+            self.adc.next_irq_event_in(),
             self.spi.next_event_in(),
             self.twi.next_event_in(),
             self.eeprom.next_event_in(),
@@ -540,7 +540,8 @@ impl Atmega328pSystem {
     }
 
     /// Execute through a deadline with the same final instruction and overshoot
-    /// as repeated calls to step_one. The CPU window never reaches an event cycle.
+    /// as repeated calls to step_one. The CPU window never reaches a cycle that
+    /// could raise an interrupt; masked ADC/RX completions are advanced lazily.
     pub fn run_until(&mut self, limit: Tick) {
         while self.current_tick < limit && !self.halted {
             debug_assert_eq!(self.periph_lag, 0);

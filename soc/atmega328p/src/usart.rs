@@ -195,14 +195,29 @@ impl AvrUsart {
         self.rx_pending.is_empty()
     }
 
-    /// Advance exactly `n` clocks, OR-ing completion events.
-    pub fn advance(&mut self, n: u64) -> bool {
-        if self.tick_idle() {
-            return false;
+    /// Only RXCIE makes a timed receive event visible to interrupt dispatch.
+    /// MMIO always ends a CPU-only window before observing the receive FIFO.
+    pub fn next_irq_event_in(&self) -> u64 {
+        if self.ucsr0b & (1 << RXCIE0) != 0 {
+            self.next_event_in()
+        } else {
+            u64::MAX
         }
+    }
+
+    /// Advance exactly `n` clocks, OR-ing completion events.
+    pub fn advance(&mut self, mut n: u64) -> bool {
         let mut event = false;
-        for _ in 0..n {
-            event |= self.tick();
+        while n > 0 && !self.tick_idle() {
+            let quiet = n.min(self.next_event_in() - 1);
+            self.rx_pending.front_mut().unwrap().cycles_left -= quiet;
+            n -= quiet;
+            if n > 0 {
+                // tick also clocks the next queued frame on the delivery cycle;
+                // keep that ordering (and filtering/overrun) exactly as modeled.
+                event |= self.tick();
+                n -= 1;
+            }
         }
         event
     }
@@ -581,6 +596,44 @@ impl AvrUsart {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bulk_queued_frames_match_ticks() {
+        for control in [0x10, 0x90, 0x94] {
+            for filter in [0, 1] {
+                let mut bulk = AvrUsart::new();
+                bulk.io_write(0xc1, control);
+                bulk.io_write(0xc0, filter);
+                bulk.io_write(0xc4, 0);
+                for byte in 0..6 {
+                    assert_eq!(
+                        bulk.inject_rx_frame_after(RxFrame {
+                            byte,
+                            bit9: byte % 2 == 0,
+                            frame_error: byte == 0,
+                            parity_error: byte == 1,
+                        }),
+                        RxEnqueue::Accepted
+                    );
+                }
+                let mut slow = bulk.clone();
+                for n in [0, 1, 158, 1, 1, 159, 320, 1000] {
+                    let got = bulk.advance(n);
+                    let mut expected = false;
+                    for _ in 0..n {
+                        expected |= slow.tick();
+                    }
+                    assert_eq!(got, expected);
+                    assert_eq!(format!("{bulk:?}"), format!("{slow:?}"));
+                }
+                for _ in 0..3 {
+                    bulk.consume_rx();
+                    slow.consume_rx();
+                    assert_eq!(format!("{bulk:?}"), format!("{slow:?}"));
+                }
+            }
+        }
+    }
+
     use super::*;
 
     #[test]

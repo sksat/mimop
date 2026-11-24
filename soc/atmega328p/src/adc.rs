@@ -109,14 +109,30 @@ impl AvrAdc {
         self.convert_countdown == 0
     }
 
-    /// Advance exactly `n` clocks, OR-ing completion events.
-    pub fn advance(&mut self, n: u64) -> bool {
-        if self.tick_idle() {
-            return false;
+    /// First completion that could raise an interrupt. Register accesses end
+    /// CPU-only windows, so masked completions can be materialized at their end.
+    pub fn next_irq_event_in(&self) -> u64 {
+        if self.adcsra & (1 << ADIE) != 0 {
+            self.next_event_in()
+        } else {
+            u64::MAX
         }
+    }
+
+    /// Advance exactly `n` clocks, OR-ing completion events.
+    pub fn advance(&mut self, mut n: u64) -> bool {
         let mut event = false;
-        for _ in 0..n {
-            event |= self.tick();
+        while n > 0 && !self.tick_idle() {
+            // Skip only clocks that decrement the countdown. Use the reference
+            // tick for completion/abort, including free-running restart and
+            // sampling, without duplicating its register or latch semantics.
+            let quiet = n.min(self.next_event_in() - 1);
+            self.convert_countdown -= quiet as u32;
+            n -= quiet;
+            if n > 0 {
+                event |= self.tick();
+                n -= 1;
+            }
         }
         event
     }
@@ -434,6 +450,68 @@ impl AvrAdc {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    proptest::proptest! {
+        #![proptest_config(proptest::test_runner::Config::with_cases(64))]
+        #[test]
+        fn bulk_interleaved_register_accesses(
+            ops in proptest::collection::vec((0u8..8, proptest::prelude::any::<u8>(), 0u64..4000), 1..40)
+        ) {
+            let mut bulk = AvrAdc::new();
+            let mut slow = bulk.clone();
+            for (op, value, n) in ops {
+                for adc in [&mut bulk, &mut slow] {
+                    match op {
+                        0 => { adc.io_write(0x7a, value); }
+                        1 => { adc.io_write(0x7a, 0xc0 | value); }
+                        2 => { adc.io_write(0x7b, value); }
+                        3 => { adc.io_write(0x7c, value); }
+                        4 => { adc.io_read(0x78); }
+                        5 => { adc.io_read(0x79); }
+                        6 => adc.set_channel_raw(0, u16::from(value) * 4),
+                        _ => adc.clear_irq(),
+                    }
+                }
+                let got = bulk.advance(n);
+                let mut expected = false;
+                for _ in 0..n { expected |= slow.tick(); }
+                proptest::prop_assert_eq!(got, expected);
+                proptest::prop_assert_eq!(format!("{bulk:?}"), format!("{slow:?}"));
+            }
+        }
+    }
+
+    #[test]
+    fn bulk_conversion_boundaries_match_ticks() {
+        for adps in 0..8 {
+            for mode in [0, 0x08, 0x20, 0x28] {
+                let mut bulk = AvrAdc::new();
+                bulk.io_write(0x7a, 0xc0 | mode | adps);
+                let mut slow = bulk.clone();
+                for n in [0, 1, 48, 1, 1, 25, 26, 3200, 10000] {
+                    bulk.set_channel_raw(0, n as u16);
+                    slow.set_channel_raw(0, n as u16);
+                    bulk.io_read(0x78);
+                    slow.io_read(0x78);
+                    let bound = bulk.next_event_in();
+                    let got = bulk.advance(n);
+                    let mut expected = false;
+                    for _ in 0..n {
+                        expected |= slow.tick();
+                    }
+                    assert_eq!(got, expected);
+                    if n < bound {
+                        assert!(!got);
+                    }
+                    assert_eq!(format!("{bulk:?}"), format!("{slow:?}"));
+                    bulk.io_read(0x79);
+                    slow.io_read(0x79);
+                    bulk.clear_irq();
+                    slow.clear_irq();
+                }
+            }
+        }
+    }
 
     /// Helper: enable ADC with the given prescaler ADPS value.
     fn enabled_adc(adps: u8) -> AvrAdc {
