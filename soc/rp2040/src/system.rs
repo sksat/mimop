@@ -994,6 +994,10 @@ impl Rp2040System {
                                 $cpu, &mut sys_bus, &master, insn, width,
                             );
                             $(
+                                debug_assert!(
+                                    full || !sys_bus.bus.was_stalled(&master),
+                                    "quiet CPU1 instruction stalled without rollback snapshot"
+                                );
                                 if let Some((saved, depth)) = snapshot
                                     && sys_bus.bus.was_stalled(&master)
                                 {

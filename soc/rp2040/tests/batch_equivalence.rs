@@ -2084,6 +2084,88 @@ fn fused_dual_compute_sleep_fault_and_return() {
     }
 }
 
+/// PPB accesses must use the issuing core's NVIC on every fused tick.
+#[test]
+fn fused_dual_ppb_access_binds_own_nvic() {
+    for accessor in [Some(0), Some(1), None] {
+        for nops in 0..4 {
+            for write in [false, true] {
+                let make = || {
+                    // The first NOP settles the system before the timing sweep.
+                    let mut code = vec![0xbf00; nops + 1];
+                    code.extend([if write { 0x6008 } else { 0x680a }, 0xe7fe]);
+                    let mut s = dual(
+                        if accessor == Some(1) {
+                            &[0xe7fe]
+                        } else {
+                            &code
+                        },
+                        if accessor == Some(0) {
+                            &[0xe7fe]
+                        } else {
+                            &code
+                        },
+                        |s| {
+                            s.core1.nvic.write_reg(0xE000_ED08, 0x2000_1800);
+                            for (i, core) in [&mut s.core0, &mut s.core1].into_iter().enumerate() {
+                                core.cpu.r[0] = 1 << (i + 4);
+                                core.cpu.r[1] = if write { 0xE000_E100 } else { 0xE000_ED08 };
+                            }
+                        },
+                    );
+                    s.step_one();
+                    s
+                };
+                compare_every_tick(make, 10);
+                let mut s = make();
+                s.run_until(Tick(11));
+                assert!(s.fused_dual_ticks() > 0);
+            }
+        }
+    }
+}
+
+/// Like partial_stm_smc, but CPU0's store precedes its cached instruction.
+/// CPU1's first STM word changes that instruction; the second word stalls.
+#[test]
+fn fused_dual_rollback_flushes_dirty_code() {
+    for nops in 0..6 {
+        let make = || {
+            let mut code = vec![0xbf00; nops];
+            code.extend([0xc022, 0xe7fe]);
+            dual(&[0x6032, 0x3301, 0xe7fc], &code, |s| {
+                s.core0.cpu.r[6] = 0x2000_2004;
+                s.core1.cpu.r[0] = 0x2000_0000;
+                s.core1.cpu.r[1] = 0x3401_6032;
+                s.core1.cpu.r[5] = 0xe7fc;
+            })
+        };
+        compare_every_tick(make, 20);
+        let mut s = make();
+        s.run_until(Tick(20));
+        assert!(s.fused_dual_ticks() > 0);
+        assert!(s.core0.cpu.r[4] > 0);
+        if nops == 3 {
+            assert!(s.bus.contention_count() > 0);
+        }
+    }
+}
+
+#[test]
+fn fused_dual_core0_fault_halts() {
+    let make = || dual(&[0xbf00, 0xbf00, 0xde00], &[0x3301, 0xe7fd], |_| {});
+    compare_every_tick(make, 8);
+    let mut reference = make();
+    while reference.current_tick.0 < 8 && !reference.is_halted() {
+        reference.step_one();
+    }
+    let mut s = make();
+    s.run_until(Tick(8));
+    assert!(s.fused_dual_ticks() > 0);
+    assert!(s.is_halted());
+    assert_same(&reference, &s, "CPU0 fault halting tick");
+}
+
 #[test]
 fn fused_dual_cross_core_smc() {
     for writer in [0, 1] {

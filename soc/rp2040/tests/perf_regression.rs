@@ -358,9 +358,8 @@ fn batch_gain_pio_uart_tx() {
 
 /// Dual-core batch path: `run_until` on dualcore_idle (both cores on
 /// `b .`, batched in lockstep: CPU0 then CPU1 every tick, tail skipped)
-/// against `step_one`. Host instruction counts give ~1.65x (DESIGN.md
-/// §12); the lower gate leaves room for timing noise but trips if dual-core
-/// windows stop opening.
+/// against `step_one`. The gain floor is a loose wall-clock bound;
+/// the fused-loop share is the deterministic check.
 #[test]
 fn batch_gain_dualcore_idle() {
     let _serial = serialize_perf_test();
@@ -376,21 +375,19 @@ fn batch_gain_dualcore_idle() {
     let mut sys = create_system(DUALCORE_IDLE_ELF.as_ref().unwrap());
     // `drive` runs to an absolute tick: warm up to 200k, measure to 1.2M.
     drive(&mut sys, 200_000, Drive::RunUntil);
-    let before = sys.batched_ticks();
+    let before = sys.fused_dual_ticks();
     drive(&mut sys, 200_000 + steps, Drive::RunUntil);
-    let batched_share = (sys.batched_ticks() - before) as f64 / steps as f64;
+    let fused_share = (sys.fused_dual_ticks() - before) as f64 / steps as f64;
     assert!(
-        batched_share >= 0.9,
-        "only {:.1}% of dualcore_idle ticks ran in a batch window",
-        batched_share * 100.0
+        fused_share >= 0.9,
+        "only {:.1}% of dualcore_idle ticks ran in the fused dual loop",
+        fused_share * 100.0
     );
 
     let batched = measure_steps_per_sec_with(&DUALCORE_IDLE_ELF, steps, Drive::RunUntil).unwrap();
     let gain = batched / per_tick;
-    // Wall clock: release ~1.6-1.7x, asserted in release only. Debug
-    // measured 1.35-1.38x locally but 1.04x once on a loaded CI runner
-    // (step_one alone sped up), so debug only reports it; the batched
-    // share above is the deterministic check.
+    // Assert the loose wall-clock floor in release only; debug reports it.
+    // The fused share above is deterministic even on a loaded runner.
     let min_gain = 1.25;
     eprintln!(
         "  batch_gain_dualcore_idle: run_until {batched:.2e} / step_one {per_tick:.2e} \
