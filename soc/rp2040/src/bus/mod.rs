@@ -294,6 +294,14 @@ impl ArbitratedBus {
         self.code_dirty
     }
 
+    pub fn dma_write_hits_code(&self, address: u32, width: u32) -> bool {
+        self.code_lines.hits(address, width)
+    }
+
+    pub fn is_memory_access(&self, address: u32, width: u32, is_write: bool) -> bool {
+        self.inner.is_memory_access(address, width, is_write)
+    }
+
     pub fn new() -> Self {
         Self {
             inner: SimpleBus::with_map(&RP2040_MEMORY_MAP),

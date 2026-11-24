@@ -92,6 +92,17 @@ impl SimpleBus {
         }
     }
 
+    /// Whether a bus access is served entirely by ordinary memory.
+    pub fn is_memory_access(&self, address: u32, width: u32, is_write: bool) -> bool {
+        if !address.is_multiple_of(width) {
+            return false;
+        }
+        self.find_memory(address).is_some_and(|mem| {
+            (!is_write || !mem.is_read_only())
+                && address.wrapping_sub(mem.base()) as usize + width as usize <= mem.size()
+        })
+    }
+
     fn find_memory_mut(&mut self, address: u32) -> Option<&mut FlatMemory> {
         match address >> 28 {
             0x0 => self.rom.contains(address).then_some(&mut self.rom),

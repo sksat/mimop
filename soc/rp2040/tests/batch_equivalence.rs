@@ -385,6 +385,40 @@ fn dma_subword_reads_and_pio_control_escape() {
 }
 
 #[test]
+fn dma_escape_on_first_window_slot() {
+    let make = || {
+        let mut sys = settled(parked_loop());
+        sys.bus.sram_mut().write32(0x2001_0000, 0x55);
+        dma_channel(&mut sys, 0, 0x2001_0000, 0x4003_4000, 1, 2, 0x3f, 0);
+        sys
+    };
+    compare_every_tick(make, 4);
+    let mut probe = make();
+    let start = probe.current_tick.0;
+    probe.run_until(Tick(start + 2));
+    assert!(probe.batch_exits() > 0);
+}
+
+#[test]
+fn dma_irq_completion_with_both_cores_asleep() {
+    let make = || {
+        let mut sys = dual(&[0xbf20, 0xe7fe], &[0xbf20, 0xe7fe], |_| {});
+        sys.step_one();
+        assert!(sys.core0.is_wfe_sleeping() && sys.core1.is_wfe_sleeping());
+        sys.bus.sram_mut().write32(0x2001_0000, 0x1234_5678);
+        dma_channel(&mut sys, 0, 0x2001_0000, 0x2002_0000, 1, 2, 0x3f, 0);
+        sys.dma.write_reg(0x404, 1, WriteKind::Normal);
+        sys
+    };
+    compare_every_tick(make, 4);
+    let mut probe = make();
+    let start = probe.current_tick.0;
+    probe.run_until(Tick(start + 2));
+    assert!(probe.batch_exits() > 0);
+    assert_ne!(probe.dma.ints0(), 0);
+}
+
+#[test]
 fn dma_firmware_fuses() {
     for name in ["dma_ws2812", "dma_memcpy_loop"] {
         let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name) else {

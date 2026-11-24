@@ -441,6 +441,48 @@ fn dma_completion_irq_lines_equivalence() {
 }
 
 #[test]
+fn dma_escape_on_first_window_slot() {
+    let make = || {
+        let mut sys = parked_loop();
+        sys.step_one();
+        sys.bus.sram_mut().load(0x2000_0100, &0x55u32.to_le_bytes());
+        sys.dma.write_reg(0, 0x2000_0100, WriteKind::Normal);
+        sys.dma.write_reg(4, 0x4007_0000, WriteKind::Normal);
+        sys.dma.write_reg(8, 1, WriteKind::Normal);
+        sys.dma
+            .write_reg(12, 1 | (2 << 2) | (0x3f << 15), WriteKind::Normal);
+        sys
+    };
+    check(make, 4);
+    let mut probe = make();
+    let start = probe.current_tick().0;
+    probe.run_until(Tick(start + 2));
+    assert!(probe.batch_exits() > 0);
+}
+
+#[test]
+fn dma_irq_completion_with_both_cores_asleep() {
+    let make = || {
+        let mut sys = dual(&[0xbf20, 0xe7fe], &[0xbf20, 0xe7fe], |_| {});
+        sys.step_one();
+        sys.bus.sram_mut().load(0x2000_0100, &0x55u32.to_le_bytes());
+        sys.dma.write_reg(0, 0x2000_0100, WriteKind::Normal);
+        sys.dma.write_reg(4, 0x2000_0200, WriteKind::Normal);
+        sys.dma.write_reg(8, 1, WriteKind::Normal);
+        sys.dma
+            .write_reg(12, 1 | (2 << 2) | (0x3f << 15), WriteKind::Normal);
+        sys.dma.write_reg(0x404, 1, WriteKind::Normal);
+        sys
+    };
+    check(make, 4);
+    let mut probe = make();
+    let start = probe.current_tick().0;
+    probe.run_until(Tick(start + 2));
+    assert!(probe.batch_exits() > 0);
+    assert_ne!(probe.dma.ints0(), 0);
+}
+
+#[test]
 fn dma_overwrites_fused_code_and_cpu_memory_accesses() {
     let make_code = || {
         let mut sys = dma_case(0x2000_0100, 0x2000_0000, 1, 1, 0x3f);

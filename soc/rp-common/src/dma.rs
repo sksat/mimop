@@ -409,6 +409,23 @@ impl<const N: usize> DmaControllerN<N> {
         self.irq_any_enabled
     }
 
+    /// Predict whether committing the selected transfer asserts a DMA IRQ.
+    /// Quiet completions do not latch INTR; forced bits already contribute to INTS.
+    pub fn completion_would_raise_irq(&self, ch_idx: usize) -> bool {
+        let bit = 1u32 << ch_idx;
+        let pending = self.intr
+            | if self.channels[ch_idx].remaining == 1 && !self.channels[ch_idx].irq_quiet() {
+                bit
+            } else {
+                0
+            };
+        ((pending | self.intf0) & self.inte0)
+            | ((pending | self.intf1) & self.inte1)
+            | ((pending | self.intf2) & self.inte2)
+            | ((pending | self.intf3) & self.inte3)
+            != 0
+    }
+
     /// Recompute the irq_any_enabled cache. Call after inte/intf writes.
     #[inline]
     fn refresh_irq_cache(&mut self) {
@@ -767,6 +784,38 @@ mod tests {
 
     fn make_dma() -> DmaController {
         DmaController::new()
+    }
+
+    #[test]
+    fn completion_irq_prediction_matches_commit() {
+        for count in [1, 2] {
+            for quiet in [false, true] {
+                for line in 0..4u32 {
+                    for forced in [false, true] {
+                        let mut dma = DmaControllerN::<16>::new();
+                        dma.write_reg(CH_TRANS_COUNT, count, WriteKind::Normal);
+                        dma.write_reg(INTE0 + line * 0x10, 1, WriteKind::Normal);
+                        if forced {
+                            dma.write_reg(INTF0 + line * 0x10, 1, WriteKind::Normal);
+                        }
+                        dma.write_reg(
+                            CH_CTRL_TRIG,
+                            CTRL_EN
+                                | ((TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT)
+                                | if quiet { CTRL_IRQ_QUIET } else { 0 },
+                            WriteKind::Normal,
+                        );
+                        let predicted = dma.completion_would_raise_irq(0);
+                        dma.commit_transfer(0);
+                        let asserted = (dma.ints0() | dma.ints1() | dma.ints2() | dma.ints3()) != 0;
+                        assert_eq!(
+                            predicted, asserted,
+                            "count={count} quiet={quiet} line={line} forced={forced}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     // --- Register round-trip tests ---

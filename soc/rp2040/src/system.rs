@@ -111,8 +111,75 @@ enum QuietExit {
     Dma,
 }
 
+fn dma_access_stays_local(periph: &Peripherals, address: u32, is_write: bool) -> bool {
+    match decode_mmio(address) {
+        MmioRegion::Pio { index, offset, .. } => {
+            let pio = if index == 0 {
+                &periph.pio0
+            } else {
+                &periph.pio1
+            };
+            (0x010..=0x02c).contains(&offset)
+                && offset.is_multiple_of(4)
+                && pio.cpu_access_stays_local(offset, is_write)
+        }
+        MmioRegion::Sio { .. } | MmioRegion::Ppb | MmioRegion::Dma { .. } => false,
+        _ => false,
+    }
+}
+
+fn dma_transfer_stays_local(
+    bus: &ArbitratedBus,
+    periph: &Peripherals,
+    dma: &DmaController,
+    channel: usize,
+    transfer: &essiun_rp_common::dma::DmaTransfer,
+) -> bool {
+    let access = |address, width, is_write| {
+        bus.is_memory_access(address, width, is_write)
+            || dma_access_stays_local(periph, address, is_write)
+    };
+    let read = transfer.read_addr;
+    let write = transfer.write_addr;
+    let size = transfer.data_size;
+    let read_local = bus.is_memory_access(read, size, false)
+        || dma_access_stays_local(periph, if size < 4 { read & !3 } else { read }, false);
+    let write_memory = bus.is_memory_access(write, size, true);
+    let native = size < 4
+        && (matches!(decode_mmio(write),
+            MmioRegion::Pio { offset: 0x010..=0x01c, .. } if write.is_multiple_of(4))
+            || matches!(
+                decode_mmio(write),
+                MmioRegion::Uart { offset: 0, .. }
+                    | MmioRegion::Spi {
+                        offset: SPI_DR_OFFSET,
+                        ..
+                    }
+                    | MmioRegion::I2c {
+                        offset: IC_DATA_CMD,
+                        ..
+                    }
+            ));
+    let write_local = if write_memory {
+        true
+    } else if size == 4 || native {
+        dma_access_stays_local(periph, write, true)
+    } else {
+        access(write & !3, 4, false) && access(write & !3, 4, true)
+    };
+    let (code_addr, code_width) = if size < 4 && !write_memory && !native {
+        (write & !3, 4)
+    } else {
+        (write, size)
+    };
+    read_local
+        && write_local
+        && !bus.dma_write_hits_code(code_addr, code_width)
+        && !dma.completion_would_raise_irq(channel)
+}
+
 /// Execute the reference DMA step with borrows also available inside the fused loops.
-fn step_dma_with(
+fn step_dma_with<const INLINE: bool>(
     bus: &mut ArbitratedBus,
     periph: &mut Peripherals,
     dma: &mut DmaController,
@@ -133,8 +200,14 @@ fn step_dma_with(
             ..DmaStepOutcome::default()
         };
     }
+    if INLINE && !dma_transfer_stays_local(bus, periph, dma, channel, &transfer) {
+        return DmaStepOutcome {
+            escape: true,
+            ..DmaStepOutcome::default()
+        };
+    }
     effects.dma_escape = false;
-    let mut dma_bus = DmaBus {
+    let mut dma_bus = DmaBus::<INLINE> {
         bus,
         periph,
         current_tick,
@@ -156,11 +229,19 @@ fn step_dma_with(
             let _ = dma_bus.write32(transfer.write_addr, data);
         }
     }
+    debug_assert!(!INLINE || !effects.dma_escape);
     dma.commit_transfer(channel);
-    DmaStepOutcome {
-        escape: effects.dma_escape
+    let escape = if INLINE {
+        debug_assert!(!bus.is_code_dirty());
+        debug_assert_eq!(dma.ints0() | dma.ints1(), 0);
+        false
+    } else {
+        effects.dma_escape
             || bus.is_code_dirty()
-            || (dma.has_irq_enabled() && (dma.ints0() | dma.ints1()) != 0),
+            || (dma.has_irq_enabled() && (dma.ints0() | dma.ints1()) != 0)
+    };
+    DmaStepOutcome {
+        escape,
         transferred: true,
         stalled: false,
     }
@@ -177,7 +258,7 @@ fn step_dual_dma_slot(
     profile: &mut ProfileCounters,
     tick: Tick,
 ) -> bool {
-    let outcome = step_dma_with(bus, periph, dma, effects, profile, tick);
+    let outcome = step_dma_with::<true>(bus, periph, dma, effects, profile, tick);
     if outcome.escape {
         return true;
     }
@@ -713,20 +794,20 @@ impl Rp2040System {
         {
             self.step_cpu(1);
         }
-        self.tick_tail(true);
+        self.tick_tail();
     }
 
     /// The part of a tick after the CPUs: DMA, PIO, timer, UART RX, ADC,
     /// RTC, PWM, then the post-step settle and `tick + 1`.
     #[inline(never)]
-    fn tick_tail(&mut self, dma_slot_pending: bool) {
+    fn tick_tail(&mut self) {
         // CPU is always due at current_tick — no need to search for earliest.
         // Step subsystems due at current_tick directly in SubsystemId order
         // (CPU0 → DMA → PIO0 → PIO1 → Timer).
         let current_tick = self.current_tick;
 
         // DMA: due when active channels exist
-        if self.dma.has_active_channels() && dma_slot_pending {
+        if self.dma.has_active_channels() {
             self.step_dma();
         }
         self.step_due_pio();
@@ -985,7 +1066,7 @@ impl Rp2040System {
                 continue;
             }
             if core1_running && (!self.core0.is_wfe_sleeping() || !self.core1.is_wfe_sleeping()) {
-                if self.run_dual_quiet::<INLINE_PIO>(end, INLINE_DMA) {
+                if self.run_dual_quiet::<INLINE_PIO, INLINE_DMA>(end) {
                     return;
                 }
                 continue;
@@ -1033,10 +1114,10 @@ impl Rp2040System {
             // including this tick's DMA and PIO steps. Only quiet ticks run
             // those steps inline.
             if INLINE_PIO {
-                if INLINE_DMA && self.dma.has_active_channels() && self.step_dma().escape {
+                if INLINE_DMA && self.dma.has_active_channels() && self.step_inline_dma().escape {
                     self.batch_dma_escaped = true;
                     self.batch_exits += 1;
-                    self.tick_tail(false);
+                    self.tick_tail();
                     return;
                 }
                 self.step_due_pio();
@@ -1143,7 +1224,7 @@ impl Rp2040System {
                 }
                 if INLINE_PIO && next == tick.0 {
                     if INLINE_DMA && sys_bus.effects.batch_dma_next == tick.0 {
-                        let outcome = step_dma_with(
+                        let outcome = step_dma_with::<true>(
                             sys_bus.bus,
                             sys_bus.periph,
                             sys_bus.dma,
@@ -1209,7 +1290,7 @@ impl Rp2040System {
         if matches!(&slow_result, Some(QuietExit::Dma)) {
             self.batch_dma_escaped = true;
             self.batch_exits += 1;
-            self.tick_tail(false);
+            self.tick_tail();
             return true;
         }
         if let Some(QuietExit::Cpu(_, Some(result))) = slow_result {
@@ -1220,9 +1301,9 @@ impl Rp2040System {
                 return true;
             }
             if INLINE_PIO {
-                if INLINE_DMA && self.dma.has_active_channels() && self.step_dma().escape {
+                if INLINE_DMA && self.dma.has_active_channels() && self.step_inline_dma().escape {
                     self.batch_dma_escaped = true;
-                    self.tick_tail(false);
+                    self.tick_tail();
                     return true;
                 }
                 self.step_due_pio();
@@ -1239,13 +1320,15 @@ impl Rp2040System {
     /// DMA and due PIO run after both cores. Sleep state stays fixed until an
     /// instruction needs post-processing.
     ///
-    /// Two instantiations: `INLINE_PIO = false` is the plain CPU loop with no
-    /// peripheral code in it; `true` steps due PIO and, when `inline_dma`,
-    /// the DMA slot (a runtime flag: each instantiation already holds two
-    /// interpreter copies, so DMA does not get its own).
+    /// Three instantiations: (PIO, DMA) = (false, false), (true, false),
+    /// and (true, true). The DMA slot stays out of the interpreter body.
     #[inline(never)]
-    fn run_dual_quiet<const INLINE_PIO: bool>(&mut self, end: Tick, inline_dma: bool) -> bool {
+    fn run_dual_quiet<const INLINE_PIO: bool, const INLINE_DMA: bool>(
+        &mut self,
+        end: Tick,
+    ) -> bool {
         let inline_pio = INLINE_PIO;
+        let inline_dma = INLINE_DMA;
         if self.bus.take_code_dirty() {
             self.flush_code_caches();
         }
@@ -1451,7 +1534,7 @@ impl Rp2040System {
         if matches!(&slow, Some(QuietExit::Dma)) {
             self.batch_dma_escaped = true;
             self.batch_exits += 1;
-            self.tick_tail(false);
+            self.tick_tail();
             return true;
         }
         if let Some(QuietExit::Cpu(core, result)) = slow {
@@ -1475,9 +1558,9 @@ impl Rp2040System {
                 return true;
             }
             if inline_pio {
-                if inline_dma && self.dma.has_active_channels() && self.step_dma().escape {
+                if inline_dma && self.dma.has_active_channels() && self.step_inline_dma().escape {
                     self.batch_dma_escaped = true;
-                    self.tick_tail(false);
+                    self.tick_tail();
                     return true;
                 }
                 self.step_due_pio();
@@ -1874,7 +1957,7 @@ impl Rp2040System {
     /// - FIFO sources are not consumed when the write would be suppressed
     /// - DMA cannot read partial data from rolled-back CPU1 multi-write instructions
     fn step_dma(&mut self) -> DmaStepOutcome {
-        let outcome = step_dma_with(
+        let outcome = step_dma_with::<false>(
             &mut self.bus,
             &mut self.periph,
             &mut self.dma,
@@ -1885,6 +1968,17 @@ impl Rp2040System {
         debug_assert!(!outcome.escape || outcome.transferred);
         debug_assert!(!outcome.stalled || !outcome.transferred);
         outcome
+    }
+
+    fn step_inline_dma(&mut self) -> DmaStepOutcome {
+        step_dma_with::<true>(
+            &mut self.bus,
+            &mut self.periph,
+            &mut self.dma,
+            &mut self.effects,
+            &mut self.profile,
+            self.current_tick,
+        )
     }
 
     /// Assemble DREQ bitmask from PIO and UART FIFO states.
@@ -2945,7 +3039,7 @@ impl DebugTarget for Rp2040System {
 ///
 /// DMA is both a peripheral (CPU accesses its MMIO via SystemBus) and a bus master.
 /// DmaBus excludes DMA's own MMIO and CPU-only regions (SIO, PPB/NVIC).
-pub struct DmaBus<'a> {
+pub struct DmaBus<'a, const INLINE: bool = false> {
     bus: &'a mut ArbitratedBus,
     periph: &'a mut Peripherals,
     current_tick: Tick,
@@ -2954,7 +3048,7 @@ pub struct DmaBus<'a> {
     // regions (`Peripherals` deliberately excludes the DMA controller).
 }
 
-impl<'a> DmaBus<'a> {
+impl<'a, const INLINE: bool> DmaBus<'a, INLINE> {
     fn read32(&mut self, address: u32) -> Option<u32> {
         // Memory (ROM, SRAM)
         if let Ok(v) = self.bus.read32(&MasterId::Dma, address) {
@@ -3032,19 +3126,8 @@ impl<'a> DmaBus<'a> {
     /// DMA read policy over [`decode_mmio`]: SIO, PPB and the DMA
     /// controller's own MMIO are CPU-only — invisible to DMA.
     fn mark_escape(&mut self, address: u32, is_write: bool) {
-        let region = decode_mmio(address);
-        match region {
-            MmioRegion::Pio { index, offset, .. } => {
-                let pio = if index == 0 {
-                    &self.periph.pio0
-                } else {
-                    &self.periph.pio1
-                };
-                let fifo = (0x010..=0x02c).contains(&offset) && offset % 4 == 0;
-                self.effects.dma_escape |= !(fifo && pio.cpu_access_stays_local(offset, is_write));
-            }
-            MmioRegion::Sio { .. } | MmioRegion::Ppb | MmioRegion::Dma { .. } => {}
-            _ => self.effects.dma_escape = true,
+        if !INLINE || cfg!(debug_assertions) {
+            self.effects.dma_escape |= !dma_access_stays_local(self.periph, address, is_write);
         }
     }
 
@@ -4109,6 +4192,41 @@ fn pio_decode_alias(address: u32, base: u32) -> (u32, WriteKind) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dma_classifier_matches_bus_escape() {
+        for (read, write, size) in [
+            (0x2001_0000, 0x2002_0000, 4),
+            (0x5020_0020, 0x2002_0000, 1),
+            (0x5020_0021, 0x2002_0000, 1),
+            (0x2001_0000, 0x5020_0010, 1),
+            (0x2001_0000, 0x5020_0011, 1),
+            (0x2001_0000, 0x5020_0020, 4),
+            (0x2001_0000, 0x5020_000c, 4),
+            (0x2001_0000, 0x4003_4000, 1),
+            (0x2001_0000, 0x4001_4004, 2),
+        ] {
+            let mut sys = Rp2040System::new();
+            sys.dma.write_reg(0, read, WriteKind::Normal);
+            sys.dma.write_reg(4, write, WriteKind::Normal);
+            sys.dma.write_reg(8, 2, WriteKind::Normal);
+            let size_bits = match size {
+                1 => 0,
+                2 => 1,
+                _ => 2,
+            };
+            sys.dma
+                .write_reg(12, 1 | (size_bits << 2) | (0x3f << 15), WriteKind::Normal);
+            let (ch, transfer) = sys.dma.peek_transfer_with(|_| false).unwrap();
+            let local = dma_transfer_stays_local(&sys.bus, &sys.periph, &sys.dma, ch, &transfer);
+            let outcome = sys.step_dma();
+            assert!(outcome.transferred, "{read:#x} -> {write:#x}");
+            assert_eq!(
+                local, !outcome.escape,
+                "{read:#x} -> {write:#x}, size={size}"
+            );
+        }
+    }
+
     #[test]
     fn selected_dreq_matches_reference_word() {
         let mut sys = Rp2040System::new();
