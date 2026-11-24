@@ -17,7 +17,7 @@ pub const WARMUP: u64 = 200_000;
 pub const MEASURED_TICKS: u64 = 2_000_000;
 /// Default `step_one` duration in calls.
 pub const STEP_CALLS: u64 = 500_000;
-// DMA fixtures finish their transfer during warmup, then idle; none measures active DMA.
+// dma_ws2812 and dma_memcpy_loop keep a DMA channel active in steady state.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "min_pct")]
 pub enum Path {
@@ -106,6 +106,10 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
     ("rp2040", "pio_ws2812", "run_until", "c", Path::Fused(90.0)),
     // PIO UART transmit and FIFO polling.
     ("rp2040", "pio_uart_tx", "run_until", "c", Path::Fused(90.0)),
+    // DMA-paced PIO feed (DREQ_PIO0_TX0) with CPU work between BUSY polls.
+    ("rp2040", "dma_ws2812", "run_until", "c", Path::Any),
+    // Unpaced SRAM-to-SRAM DMA copy restarted forever with CPU work.
+    ("rp2040", "dma_memcpy_loop", "run_until", "c", Path::Any),
     (
         "rp2040",
         "dualcore_compute",
@@ -195,6 +199,8 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m33_c",
         Path::Fused(90.0),
     ),
+    // RP2350 DMA-paced PIO feed with CPU work between BUSY polls.
+    ("rp2350", "dma_ws2812", "run_until", "m33_c", Path::Any),
     (
         "rp2350",
         "dualcore_compute",
