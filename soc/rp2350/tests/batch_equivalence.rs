@@ -317,6 +317,277 @@ fn active_dma_pio() -> Rp2350System {
     sys
 }
 
+#[test]
+fn dma_unpaced_memory_transfer_fuses() {
+    let make = || {
+        let mut sys = parked_loop();
+        for i in 0..512u32 {
+            sys.bus
+                .sram_mut()
+                .load(0x2000_1000 + i * 4, &i.to_le_bytes());
+        }
+        sys.dma.write_reg(0, 0x2000_1000, WriteKind::Normal);
+        sys.dma.write_reg(4, 0x2000_2000, WriteKind::Normal);
+        sys.dma.write_reg(8, 512, WriteKind::Normal);
+        sys.dma.write_reg(
+            12,
+            1 | (0x3f << 15) | (1 << 4) | (1 << 5),
+            WriteKind::Normal,
+        );
+        sys
+    };
+    compare_every_tick_n(make, 96);
+    compare(make(), make());
+    let mut probe = make();
+    probe.run_until(Tick(512));
+    assert!(probe.fused_ticks() > 100);
+}
+
+#[test]
+fn dma_ws2812_firmware_fuses() {
+    let Some(elf) = essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "dma_ws2812")
+    else {
+        eprintln!("skipping dma_ws2812: toolchain unavailable");
+        return;
+    };
+    let make = || {
+        let mut sys = Rp2350System::new();
+        sys.load_elf(&elf).unwrap();
+        sys
+    };
+    let (mut reference, mut candidate) = (make(), make());
+    for target in [40_000, 100_000] {
+        while reference.current_tick().0 < target && !reference.is_halted() {
+            reference.step_one();
+        }
+        candidate.run_until(Tick(target));
+        assert_same(&reference, &candidate, &format!("dma_ws2812 tick {target}"));
+    }
+    assert!(candidate.fused_ticks() > 10_000);
+}
+
+fn dma_case(src: u32, dst: u32, count: u32, size: u32, treq: u32) -> Rp2350System {
+    let mut sys = parked_loop();
+    sys.bus
+        .sram_mut()
+        .load(0x2000_0100, &0x1234_5678u32.to_le_bytes());
+    sys.dma.write_reg(0, src, WriteKind::Normal);
+    sys.dma.write_reg(4, dst, WriteKind::Normal);
+    sys.dma.write_reg(8, count, WriteKind::Normal);
+    sys.dma
+        .write_reg(12, 1 | (size << 2) | (treq << 15), WriteKind::Normal);
+    sys
+}
+
+#[test]
+fn dma_fifo_and_escape_equivalence() {
+    for (source, dest, size, escapes) in [
+        (0x2000_0100, 0x5020_0010, 2, false), // PIO0 TXF
+        (0x2000_0100, 0x5020_0010, 0, false), // native byte TXF
+        (0x5020_0020, 0x2000_0200, 0, false), // RXF byte pop
+        (0x2000_0100, 0x4003_4000, 2, true),  // UART DR
+        (0x2000_0100, 0x4003_4000, 0, true),  // native byte UART DR
+        (0x2000_0100, 0x5060_0004, 2, true),  // HSTX FIFO
+        (0x2000_0100, 0x5020_0000, 0, true),  // dropped PIO control
+        (0x5020_0004, 0x2000_0200, 0, true),  // dropped PIO status read
+    ] {
+        let make = || {
+            let mut sys = dma_case(source, dest, 4, size, 0x3f);
+            if source == 0x5020_0020 {
+                sys.periph.pio0.fifo[0].rx_push(0x1234_5678);
+            }
+            sys
+        };
+        compare_every_tick_n(make, 8);
+        let mut probe = make();
+        probe.run_until(Tick(8));
+        if escapes {
+            assert!(probe.batch_exits() > 0);
+        }
+    }
+}
+
+#[test]
+fn dma_completion_irq_lines_equivalence() {
+    for line in 0..4u32 {
+        for (enabled, nvic_enabled) in [(false, false), (true, false), (true, true)] {
+            let make = || {
+                let mut sys = dma_case(0x2000_0100, 0x2000_0200, 16, 2, 0x3f);
+                if enabled {
+                    sys.dma.write_reg(0x404 + line * 0x10, 1, WriteKind::Normal);
+                    if nvic_enabled {
+                        sys.nvic0.write_reg(0xE000_E100, 1 << (10 + line));
+                    }
+                }
+                sys
+            };
+            compare_every_tick_n(make, 20);
+            let mut probe = make();
+            probe.run_until(Tick(20));
+            if enabled {
+                assert!(
+                    probe.batch_exits() > 0,
+                    "line={line} nvic={nvic_enabled} fused={} ints={:x}",
+                    probe.fused_ticks(),
+                    probe.dma.ints0() | probe.dma.ints1() | probe.dma.ints2() | probe.dma.ints3()
+                );
+            } else {
+                assert!(probe.fused_ticks() > 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn dma_overwrites_fused_code_and_cpu_memory_accesses() {
+    let make_code = || {
+        let mut sys = dma_case(0x2000_0100, 0x2000_0000, 1, 1, 0x3f);
+        load(&[0x3001, 0xe7fd], 0x2000_0000, &mut sys);
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0100, &0xe7fd_3002u32.to_le_bytes());
+        sys
+    };
+    compare_every_tick_n(make_code, 20);
+    let mut probe = make_code();
+    probe.run_until(Tick(20));
+    assert!(reg(&mut probe, 0, 0) >= 10);
+    for (code, address) in [
+        ([0x6808, 0xe7fd], 0x2000_0200), // read destination
+        ([0x6008, 0xe7fd], 0x2000_0100), // overwrite source
+        ([0x6008, 0xe7fd], 0x2000_0200), // overwrite destination
+    ] {
+        let make = || {
+            let mut sys = dma_case(0x2000_0100, 0x2000_0200, 32, 2, 0x3f);
+            load(&code, 0x2000_0000, &mut sys);
+            cpu(&mut sys, 0).reg.r[1] = address;
+            sys
+        };
+        compare_every_tick_n(make, 32);
+    }
+}
+
+#[test]
+fn dma_pio_paced_and_rearmed_after_step() {
+    let make_tx = || {
+        let mut sys = dma_case(0x2000_0100, 0x5020_0010, 80, 2, 0);
+        // PULL blocks until DMA fills TXF0; the next PIO step consumes it.
+        sys.periph.pio0.instr_mem[0] = 0x80a0;
+        sys.periph.pio0.instr_mem[1] = 0x0000;
+        sys.periph.pio0.sm_config[0].wrap_top = 1;
+        sys.periph.pio0.set_ctrl(1, Tick(0));
+        sys
+    };
+    compare_every_tick_n(make_tx, 80);
+    let mut probe = make_tx();
+    probe.run_until(Tick(120));
+    assert!(probe.fused_ticks() > 80);
+
+    let make_rx = || {
+        let mut sys = parked_loop();
+        // IN PINS,1; PUSH block makes RX DREQ ready after its PIO step.
+        sys.periph.pio0.instr_mem[0] = 0x4001;
+        sys.periph.pio0.instr_mem[1] = 0x8020;
+        sys.periph.pio0.sm_config[0].wrap_top = 1;
+        sys.periph.pio0.set_ctrl(1, Tick(0));
+        sys.dma.write_reg(0, 0x5020_0020, WriteKind::Normal);
+        sys.dma.write_reg(4, 0x2000_0200, WriteKind::Normal);
+        sys.dma.write_reg(8, 32, WriteKind::Normal);
+        sys.dma
+            .write_reg(12, 1 | (2 << 2) | (1 << 5) | (4 << 15), WriteKind::Normal);
+        // A second channel waits on a different, permanently empty RX FIFO.
+        sys.dma.write_reg(0x40, 0x5020_0024, WriteKind::Normal);
+        sys.dma.write_reg(0x44, 0x2000_0300, WriteKind::Normal);
+        sys.dma.write_reg(0x48, 32, WriteKind::Normal);
+        sys.dma
+            .write_reg(0x4c, 1 | (2 << 2) | (1 << 5) | (5 << 15), WriteKind::Normal);
+        sys
+    };
+    compare_every_tick_n(make_rx, 80);
+}
+
+#[test]
+fn dma_dual_core_and_sleeping_cores() {
+    for (core0, core1) in [
+        (&[0xe7feu16][..], &[0xe7feu16][..]),
+        (&[0xbf20, 0xe7fe][..], &[0xe7fe][..]),
+        (&[0xbf30, 0xe7fe][..], &[0xe7fe][..]),
+        (&[0xbf20, 0xe7fe][..], &[0xbf20, 0xe7fe][..]),
+        (&[0xe7fe][..], &[0x6008, 0xe7fe][..]),
+    ] {
+        let make = || {
+            let mut sys = dual(core0, core1, |_| {});
+            sys.bus
+                .sram_mut()
+                .load(0x2000_0100, &0x1234_5678u32.to_le_bytes());
+            sys.dma.write_reg(0, 0x2000_0100, WriteKind::Normal);
+            sys.dma.write_reg(4, 0x2000_0200, WriteKind::Normal);
+            sys.dma.write_reg(8, 100, WriteKind::Normal);
+            sys.dma
+                .write_reg(12, 1 | (2 << 2) | (0x3f << 15), WriteKind::Normal);
+            cpu(&mut sys, 1).reg.r[1] = 0x2000_0300;
+            sys
+        };
+        compare_every_tick_n(make, 40);
+        let mut probe = make();
+        probe.run_until(Tick(120));
+        assert!(probe.fused_dual_ticks() > 0);
+    }
+}
+
+#[test]
+fn dma_breaking_instructions_on_transfer_ticks() {
+    let slow = fused_prefix(vec![0xbf40, 0xe7fe]); // SEV exits the quiet interpreter.
+    for exiting_core in 0..2 {
+        let make = || {
+            let parked = [0xe7fe];
+            let (c0, c1) = if exiting_core == 0 {
+                (&slow[..], &parked[..])
+            } else {
+                (&parked[..], &slow[..])
+            };
+            let mut sys = dual(c0, c1, |_| {});
+            sys.bus
+                .sram_mut()
+                .load(0x2000_0100, &0x1234_5678u32.to_le_bytes());
+            sys.dma.write_reg(0, 0x2000_0100, WriteKind::Normal);
+            sys.dma.write_reg(4, 0x2000_0200, WriteKind::Normal);
+            sys.dma.write_reg(8, 100, WriteKind::Normal);
+            sys.dma
+                .write_reg(12, 1 | (2 << 2) | (0x3f << 15), WriteKind::Normal);
+            sys
+        };
+        compare_every_tick_n(make, 40);
+        let mut probe = make();
+        probe.run_until(Tick(40));
+        assert!(probe.fused_dual_ticks() > 10);
+    }
+}
+
+#[test]
+fn dma_write_invalidates_exclusive_reservation() {
+    let exclusive = [0xE852, 0x1F00, 0x3101, 0xE842, 0x1300, 0x18E4, 0xE7F8];
+    let make = || {
+        let mut sys = single(&exclusive, |s| {
+            cpu(s, 0).reg.r[2] = 0x2000_0200;
+        });
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0100, &0x1234_5678u32.to_le_bytes());
+        sys.dma.write_reg(0, 0x2000_0100, WriteKind::Normal);
+        sys.dma.write_reg(4, 0x2000_0200, WriteKind::Normal);
+        sys.dma.write_reg(8, 100, WriteKind::Normal);
+        sys.dma
+            .write_reg(12, 1 | (2 << 2) | (0x3f << 15), WriteKind::Normal);
+        sys
+    };
+    compare_every_tick_n(make, 50);
+    let mut probe = make();
+    probe.run_until(Tick(100));
+    assert!(probe.fused_ticks() > 50);
+    assert!(reg(&mut probe, 0, 4) > 0);
+}
+
 fn arm_pio(block: &mut PioBlock, program: &[u16], divider: u16, pin: u8, tick: Tick) {
     block.instr_mem[..program.len()].copy_from_slice(program);
     block.sm_config[0].set_base = pin;

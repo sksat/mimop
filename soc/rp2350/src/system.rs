@@ -16,7 +16,7 @@ use essiun_core::profile::ProfileCounters;
 use essiun_core::rtt_poller::RttMemory;
 use essiun_core::time::Tick;
 use essiun_rp_common::bus::{MemoryMap, SimpleBus};
-use essiun_rp_common::dma::{DmaControllerN, DmaTransfer};
+use essiun_rp_common::dma::DmaControllerN;
 use essiun_rp_common::elf::{ElfError, ElfLoadResult};
 use essiun_rp_common::gpio::GpioState;
 use essiun_rp_common::io_bank::{FUNCSEL_PIO0, FUNCSEL_PIO1, FUNCSEL_PIO2, FUNCSEL_SIO, IoBank0};
@@ -119,41 +119,187 @@ fn quiet_step<const CORE: usize>(
     None
 }
 
+#[derive(Default)]
+struct DmaStepOutcome {
+    transferred: bool,
+    escape: bool,
+}
+
+fn dreq_asserted(periph: &Peripherals, treq: u8) -> bool {
+    let fifo = |pio: &PioBlock, base: u8| {
+        let offset = treq - base;
+        if offset < 4 {
+            !pio.fifo[offset as usize].tx_full()
+        } else {
+            !pio.fifo[(offset - 4) as usize].rx_empty()
+        }
+    };
+    match treq {
+        0..=7 => fifo(&periph.pio0, 0),
+        8..=15 => fifo(&periph.pio1, 8),
+        16..=23 => fifo(&periph.pio2, 16),
+        DREQ_UART0_TX => periph.uart0.tx_space_available(),
+        DREQ_UART0_RX => periph.uart0.rx_available(),
+        DREQ_UART1_TX => periph.uart1.tx_space_available(),
+        DREQ_UART1_RX => periph.uart1.rx_available(),
+        DREQ_HSTX => periph.hstx.dreq(),
+        _ => false,
+    }
+}
+
+/// Advance the DMA engine by one transfer unit at `tick` (the incremented
+/// reference tick), over explicit borrows so the fused loops can call it.
+///
+/// Two-phase like RP2040's `step_dma_with`: `peek_transfer_with` picks the
+/// lowest-numbered busy, enabled channel whose DREQ is asserted (TREQ
+/// unpaced is always ready) without mutating it, the unit moves over
+/// [`Rp2350DmaBus`] (memory first, then the restricted UART / PIO FIFO /
+/// HSTX FIFO route), and `commit_transfer` advances the channel and
+/// latches INTR on completion. A paced channel whose DREQ is deasserted
+/// stays busy and is re-checked on a later slot.
+///
+/// RP2040's bank-contention pre-check is absent: `SimpleBus` has no
+/// per-bank ownership, so a peeked transfer always commits. DMA is not a
+/// reserving PE, but its writes are monitored against both cores'
+/// exclusive sequences (datasheet §2.1.6).
+///
+/// `escape` reports a routed MMIO access the quiet tail does not model
+/// (anything but a PIO FIFO access that `cpu_access_stays_local` accepts)
+/// or a completion that leaves a DMA IRQ line asserted.
+fn step_dma_with(
+    bus: &mut SimpleBus,
+    periph: &mut Peripherals,
+    dma: &mut DmaControllerN<16>,
+    monitor: &mut GlobalMonitor,
+    effects: &mut BusEffects,
+    tick: Tick,
+) -> DmaStepOutcome {
+    let Some((channel, transfer)) = dma.peek_transfer_with(|treq| dreq_asserted(periph, treq))
+    else {
+        return DmaStepOutcome::default();
+    };
+    effects.dma_escape = false;
+    let mut dma_bus = Rp2350DmaBus {
+        bus,
+        periph,
+        tick,
+        effects,
+    };
+    let written = match transfer.data_size {
+        1 => {
+            let data = dma_bus.read8(transfer.read_addr).unwrap_or(0);
+            dma_bus.write8(transfer.write_addr, data)
+        }
+        2 => {
+            let data = dma_bus.read16(transfer.read_addr).unwrap_or(0);
+            dma_bus.write16(transfer.write_addr, data)
+        }
+        _ => {
+            let data = dma_bus.read32(transfer.read_addr).unwrap_or(0);
+            dma_bus.write32(transfer.write_addr, data)
+        }
+    };
+    if written {
+        monitor.observe_write(Master::Dma, transfer.write_addr, transfer.data_size);
+    }
+    dma.commit_transfer(channel);
+    DmaStepOutcome {
+        transferred: true,
+        escape: effects.dma_escape
+            || (dma.has_irq_enabled()
+                && (dma.ints0() | dma.ints1() | dma.ints2() | dma.ints3()) != 0),
+    }
+}
+
+#[inline(never)]
+fn step_quiet_dma_slot(inner: &mut SystemBus<'_>, tick: Tick) -> bool {
+    let outcome = step_dma_with(
+        inner.bus,
+        inner.periph,
+        inner.dma,
+        inner.monitor,
+        inner.effects,
+        tick,
+    );
+    inner.effects.batch_dma_next = if outcome.transferred {
+        tick.0 + 1
+    } else {
+        u64::MAX
+    };
+    inner.effects.dma_escape = outcome.escape;
+    outcome.escape
+}
+
 /// Settle the quiet peripherals after advancing a complete tick.
 #[inline(always)]
 fn quiet_tick_tail(
     inner: &mut SystemBus<'_>,
     tick: Tick,
     inline_pio: bool,
+    inline_dma: bool,
     resolved_gpio: &mut GpioState,
     resolved_gpio_hi: &mut GpioState,
     profile: &mut ProfileCounters,
     next_pio: &mut u64,
     quiet_gpio: &mut Option<QuietGpioResolve>,
-) {
+) -> bool {
+    // DMA rides on the inline-PIO instantiation: `cpu_only_window` sets the
+    // inline flag whenever a channel is active, so a loop without it
+    // carries no DMA code. `next_pio` is then the earliest of the PIO
+    // deadlines and the next DMA slot (`BusEffects::batch_dma_next`).
+    let inline_dma = inline_pio && inline_dma;
     if inline_pio {
+        if inline_dma && inner.effects.batch_dma_next == u64::MAX {
+            // Skipped slot: nothing has asserted a DREQ since the last
+            // readiness check (see `cpu_only_window`).
+            debug_assert!(
+                inner
+                    .dma
+                    .peek_transfer_with(|treq| dreq_asserted(inner.periph, treq))
+                    .is_none()
+            );
+        }
         if *next_pio == tick.0 {
-            if inner.effects.gpio_dirty {
+            if inline_dma
+                && inner.effects.batch_dma_next == tick.0
+                && step_quiet_dma_slot(inner, tick)
+            {
+                return true;
+            }
+            if !inline_dma || pio_next_due(inner.periph) == tick.0 {
+                if inner.effects.gpio_dirty {
+                    resolve_gpio_with(inner.periph, resolved_gpio, resolved_gpio_hi, profile);
+                    inner.effects.gpio_dirty = false;
+                }
+                let pins = gpio_pin_level_lo_of(resolved_gpio);
+                if inner.periph.pio0.next_due_or_max() == tick.0 {
+                    inner.periph.pio0.step(tick, pins);
+                }
+                if inner.periph.pio1.next_due_or_max() == tick.0 {
+                    inner.periph.pio1.step(tick, pins);
+                }
+                if inner.periph.pio2.next_due_or_max() == tick.0 {
+                    inner.periph.pio2.step(tick, pins);
+                }
+                // A PIO step is the only in-window event that can assert a
+                // DREQ; DMA precedes PIO, so re-check on the next tick.
+                if inline_dma && inner.effects.batch_dma_next == u64::MAX {
+                    inner.effects.batch_dma_next = tick.0 + 1;
+                }
+                *next_pio = pio_next_due(inner.periph);
+                quiet_gpio.as_mut().unwrap().settle(
+                    inner.periph,
+                    resolved_gpio,
+                    resolved_gpio_hi,
+                    profile,
+                );
+            } else if inner.effects.gpio_dirty {
                 resolve_gpio_with(inner.periph, resolved_gpio, resolved_gpio_hi, profile);
                 inner.effects.gpio_dirty = false;
             }
-            let pins = gpio_pin_level_lo_of(resolved_gpio);
-            if inner.periph.pio0.next_due_or_max() == tick.0 {
-                inner.periph.pio0.step(tick, pins);
+            if inline_dma {
+                *next_pio = pio_next_due(inner.periph).min(inner.effects.batch_dma_next);
             }
-            if inner.periph.pio1.next_due_or_max() == tick.0 {
-                inner.periph.pio1.step(tick, pins);
-            }
-            if inner.periph.pio2.next_due_or_max() == tick.0 {
-                inner.periph.pio2.step(tick, pins);
-            }
-            *next_pio = pio_next_due(inner.periph);
-            quiet_gpio.as_mut().unwrap().settle(
-                inner.periph,
-                resolved_gpio,
-                resolved_gpio_hi,
-                profile,
-            );
         } else if inner.effects.gpio_dirty {
             resolve_gpio_with(inner.periph, resolved_gpio, resolved_gpio_hi, profile);
             inner.effects.gpio_dirty = false;
@@ -165,6 +311,7 @@ fn quiet_tick_tail(
         resolve_gpio_with(inner.periph, resolved_gpio, resolved_gpio_hi, profile);
         inner.effects.gpio_dirty = false;
     }
+    false
 }
 
 /// RP2350 memory-region geometry (datasheet §2.2).
@@ -236,16 +383,22 @@ const DREQ_UART1_RX: u8 = 31;
 // enable. The DREQ tracks pure FIFO state (TX not full / RX not empty)
 // exactly as the silicon does (Datasheet §3.5.4.1).
 /// PIO0 TX SM0 (FIFO not full).
+#[cfg(test)]
 const DREQ_PIO0_TX_SM0: u8 = 0;
 /// PIO0 RX SM0 (FIFO not empty).
+#[cfg(test)]
 const DREQ_PIO0_RX_SM0: u8 = 4;
 /// PIO1 TX SM0.
+#[cfg(test)]
 const DREQ_PIO1_TX_SM0: u8 = 8;
 /// PIO1 RX SM0.
+#[cfg(test)]
 const DREQ_PIO1_RX_SM0: u8 = 12;
 /// PIO2 TX SM0.
+#[cfg(test)]
 const DREQ_PIO2_TX_SM0: u8 = 16;
 /// PIO2 RX SM0.
+#[cfg(test)]
 const DREQ_PIO2_RX_SM0: u8 = 20;
 
 // PIO TXFx / RXFx offsets inside the 4 KB PIO MMIO window. Kept private to
@@ -942,13 +1095,13 @@ impl Rp2350System {
         }
 
         self.current_tick = Tick(self.current_tick.0 + 1);
-        self.settle_tick();
+        self.settle_tick(true);
         true
     }
 
     /// Post-CPU work for one virtual tick. The batch path calls this at the
     /// first event boundary or immediately after an MMIO/fault instruction.
-    fn settle_tick(&mut self) {
+    fn settle_tick(&mut self, dma_slot_pending: bool) {
         // Subsystem order (Phase R-4 PIO P2): DMA → PIO. Reversed from P1
         // because PIO P2 wires DMA bus-master traffic to PIO TXF/RXF — a
         // mem→TXF push must happen *before* the consumer SM steps in the
@@ -959,7 +1112,7 @@ impl Rp2350System {
         // The `next_due` guard keeps the DMA hot path free when no channel
         // is active (idle DMA == zero cost); `assemble_dreq` is reached
         // only via `step_dma`.
-        if self.dma.next_due(self.current_tick).is_some() {
+        if self.dma.next_due(self.current_tick).is_some() && dma_slot_pending {
             self.step_dma();
         }
 
@@ -1539,42 +1692,17 @@ impl Rp2350System {
         }
     }
 
-    /// Advance the autonomous DMA engine by one transfer unit.
-    ///
-    /// Two-phase commit mirroring RP2040's `step_dma`: `peek_transfer` selects
-    /// the lowest-numbered ready channel and returns its descriptor without
-    /// mutating channel state, `execute_dma_transfer` moves the data over the
-    /// [`Rp2350DmaBus`], then `commit_transfer` advances the addresses,
-    /// decrements the count, and latches `INTR` on completion (consumed by the
-    /// immediately-following `settle_dma_irqs` in the same tick).
-    ///
-    /// Phase R-4 PoC step 8: the DREQ state is now *assembled* from the UART
-    /// FIFO levels by [`assemble_dreq`] rather than hardcoded to `0`, so a
-    /// *paced* channel (`TREQ_SEL` = one of the `DREQ_UART*` indices) makes
-    /// progress exactly while its peripheral asserts the request. An
-    /// `TREQ_UNPACED` (0x3F) channel is still always ready. A paced channel
-    /// whose DREQ is deasserted (e.g. a mem→UART_TX channel after the TX FIFO
-    /// fills) **parks**: it stays `active` so this method keeps being driven
-    /// by the `next_due` guard, doing a no-op peek scan until the DREQ
-    /// re-asserts (TX drains) or firmware aborts the channel.
-    ///
-    /// Borrow ordering keeps everything sequential (no aliasing): `peek`
-    /// borrows `self.dma`, `assemble_dreq` takes `&self` (reads the UARTs),
-    /// `execute_dma_transfer` builds an [`Rp2350DmaBus`] over `bus`+`periph`,
-    /// then `commit_transfer` re-borrows `self.dma`.
-    ///
-    /// Two RP2040 mechanisms are deliberately absent on RP2350: there is no
-    /// ArbitratedBus bank-contention pre-check (SimpleBus has no per-bank
-    /// ownership, so a peeked transfer always commits, never stalls), and no
-    /// decode-cache invalidation on SRAM writes (RP2350 cores carry no
-    /// per-core decode cache).
-    fn step_dma(&mut self) {
-        let dreq = self.assemble_dreq();
-        let Some((ch_idx, transfer)) = self.dma.peek_transfer(dreq) else {
-            return;
-        };
-        self.execute_dma_transfer(&transfer);
-        self.dma.commit_transfer(ch_idx);
+    /// Advance one DMA slot at the incremented reference tick.
+    fn step_dma(&mut self) -> DmaStepOutcome {
+        let mut effects = BusEffects::default();
+        step_dma_with(
+            &mut self.bus,
+            &mut self.periph,
+            &mut self.dma,
+            &mut self.global_monitor,
+            &mut effects,
+            self.current_tick,
+        )
     }
 
     /// Assemble the DREQ bitmask from the peripheral FIFO states.
@@ -1600,6 +1728,7 @@ impl Rp2350System {
     ///
     /// Called only under `step_one`'s `next_due` guard (i.e. only when a
     /// channel is active), so an idle DMA pays nothing for this.
+    #[cfg(test)]
     fn assemble_dreq(&self) -> u64 {
         let mut dreq: u64 = 0;
         // PIO0/1/2 TX (not full) and RX (not empty) — 24 bits at indices 0..23.
@@ -1641,43 +1770,6 @@ impl Rp2350System {
             dreq |= 1u64 << DREQ_HSTX;
         }
         dreq
-    }
-
-    /// Perform a single DMA transfer unit over the [`Rp2350DmaBus`].
-    ///
-    /// Reads `data_size` (1/2/4) bytes from `read_addr` and writes them to
-    /// `write_addr`. The `Rp2350DmaBus` tries `SimpleBus` memory first, then
-    /// the restricted peripheral route (UART0/1 DR + registers), so a
-    /// memory-to-memory transfer still completes entirely on the memory
-    /// fabric (the `bus` try succeeds first), while a mem→UART_DR or
-    /// UART_DR→mem transfer routes through the PL011. Unmapped reads yield 0
-    /// and unmapped writes are dropped — mirroring the RP2040 `DmaBus`.
-    fn execute_dma_transfer(&mut self, transfer: &DmaTransfer) {
-        let mut dma_bus = Rp2350DmaBus {
-            bus: &mut self.bus,
-            periph: &mut self.periph,
-            tick: self.current_tick,
-        };
-        let written = match transfer.data_size {
-            1 => {
-                let data = dma_bus.read8(transfer.read_addr).unwrap_or(0);
-                dma_bus.write8(transfer.write_addr, data)
-            }
-            2 => {
-                let data = dma_bus.read16(transfer.read_addr).unwrap_or(0);
-                dma_bus.write16(transfer.write_addr, data)
-            }
-            _ => {
-                let data = dma_bus.read32(transfer.read_addr).unwrap_or(0);
-                dma_bus.write32(transfer.write_addr, data)
-            }
-        };
-        // DMA is not a reserving PE, but its writes are monitored against
-        // both cores' exclusive sequences (datasheet §2.1.6).
-        if written {
-            self.global_monitor
-                .observe_write(Master::Dma, transfer.write_addr, transfer.data_size);
-        }
     }
 
     /// Sync the four DMA IRQ lines to the per-core NVIC.
@@ -2024,12 +2116,12 @@ impl Rp2350System {
         let mut short_streak = 0u32;
         while self.current_tick < limit && !self.halted {
             if self.current_tick.0 >= retry_at {
-                if let Some((end, inline_pio)) = self.cpu_only_window(limit) {
+                if let Some((end, inline_pio, inline_dma)) = self.cpu_only_window(limit) {
                     let start = self.current_tick.0;
                     let alive = if inline_pio {
-                        self.run_cpu_only_ticks::<true>(end)
+                        self.run_cpu_only_ticks::<true>(end, inline_dma)
                     } else {
-                        self.run_cpu_only_ticks::<false>(end)
+                        self.run_cpu_only_ticks::<false>(end, inline_dma)
                     };
                     let ran = self.current_tick.0 - start;
                     self.batched_ticks += ran;
@@ -2071,13 +2163,11 @@ impl Rp2350System {
     /// Consecutive short batches that arm the `run_until` backoff.
     const SHORT_BATCH_STREAK: u32 = 2;
 
-    /// Execute ticks `current_tick..end` running CPUs and optional inline PIO.
-    /// The window guarantees the rest of `settle_tick` is inert unless a
-    /// core's own instruction changes something: an instruction that
-    /// touched MMIO, faulted or performed an exception return
-    /// (`batch_break`) settles its tick and ends the batch. Quiet CPU
-    /// instructions only touch CPU state and plain memory; when PIO is
-    /// enabled, its due steps and GPIO resolution still run each tick.
+    /// Execute ticks `current_tick..end` with CPUs, DMA and optional PIO.
+    /// DMA runs after both cores at the incremented tick. A routed MMIO
+    /// access or enabled completion IRQ finishes the rest of that tick's
+    /// settle and ends the window. Due PIO steps and GPIO resolution run
+    /// inline when enabled.
     ///
     /// ARM cores use a fused loop with one shared bus view per window.
     /// With core 1 running the cores stay in lockstep: every tick runs
@@ -2087,19 +2177,27 @@ impl Rp2350System {
     /// 0 on the next). `batch_break` is per instruction (`step_core`
     /// clears it on entry), so it is OR-ed over the tick: a break by
     /// either core still runs core 1's instruction before settling, as in
-    /// `step_one`. Sleeping cores loop per tick when PIO runs. Returns
+    /// `step_one`. Sleeping cores loop per tick when PIO or DMA runs. Returns
     /// `false` if a CPU error halted the system.
     #[inline(always)]
-    fn run_cpu_only_ticks<const INLINE_PIO: bool>(&mut self, end: Tick) -> bool {
+    fn run_cpu_only_ticks<const INLINE_PIO: bool>(&mut self, end: Tick, inline_dma: bool) -> bool {
         // Core 1 can only be launched (or reset) by MMIO, which ends the
         // batch, so its run state is fixed across the quiet ticks.
         let core1_running = self.core1_running;
         if self.is_asleep(0) && (!core1_running || self.is_asleep(1)) {
-            if INLINE_PIO {
+            if INLINE_PIO || inline_dma {
                 while self.current_tick < end {
                     self.profile.inc_total_steps();
                     self.current_tick = Tick(self.current_tick.0 + 1);
-                    self.step_due_pio_and_settle_gpio();
+                    if inline_dma && self.dma.has_active_channels() && self.step_dma().escape {
+                        self.batch_break = true;
+                        self.batch_exits += 1;
+                        self.settle_tick(false);
+                        return true;
+                    }
+                    if INLINE_PIO {
+                        self.step_due_pio_and_settle_gpio();
+                    }
                     self.count_quiet_tick_probes(core1_running);
                 }
                 return true;
@@ -2125,7 +2223,12 @@ impl Rp2350System {
                 "core 1 run state changed inside a CPU-only batch"
             );
             if !core1_running && !self.is_asleep(0) && matches!(self.core0, CpuCore::Arm(_)) {
-                if !self.run_core0_quiet::<INLINE_PIO>(end) {
+                let alive = if INLINE_PIO && inline_dma {
+                    self.run_core0_quiet::<true, true>(end)
+                } else {
+                    self.run_core0_quiet::<INLINE_PIO, false>(end)
+                };
+                if !alive {
                     return false;
                 }
                 if self.batch_break {
@@ -2138,7 +2241,7 @@ impl Rp2350System {
                 && matches!(self.core1, CpuCore::Arm(_))
                 && (!self.is_asleep(0) || !self.is_asleep(1))
             {
-                if !self.run_dual_quiet(end, INLINE_PIO) {
+                if !self.run_dual_quiet(end, INLINE_PIO, inline_dma) {
                     return false;
                 }
                 if self.batch_break {
@@ -2164,7 +2267,13 @@ impl Rp2350System {
             self.current_tick = Tick(self.current_tick.0 + 1);
             if brk {
                 self.batch_exits += 1;
-                self.settle_tick();
+                self.settle_tick(true);
+                return true;
+            }
+            if inline_dma && self.dma.has_active_channels() && self.step_dma().escape {
+                self.batch_break = true;
+                self.batch_exits += 1;
+                self.settle_tick(false);
                 return true;
             }
             if INLINE_PIO {
@@ -2186,8 +2295,17 @@ impl Rp2350System {
     }
 
     /// Run awake core 0 with one checked bus until an instruction needs the shared tail.
+    ///
+    /// `INLINE_DMA` (only with `INLINE_PIO`) adds the DMA slot to the inline
+    /// tail. It is a separate instantiation so the PIO-only loop carries no
+    /// DMA tests; `run_dual_quiet`, which holds two interpreter copies,
+    /// takes it as a runtime flag instead.
     #[inline(never)]
-    fn run_core0_quiet<const INLINE_PIO: bool>(&mut self, end: Tick) -> bool {
+    fn run_core0_quiet<const INLINE_PIO: bool, const INLINE_DMA: bool>(
+        &mut self,
+        end: Tick,
+    ) -> bool {
+        let inline_dma = INLINE_DMA;
         self.batch_break = false;
         let (tick, slow, effects, fused_ticks) = {
             let CpuCore::Arm(state) = &mut self.core0 else {
@@ -2233,11 +2351,22 @@ impl Rp2350System {
             } else {
                 u64::MAX
             };
+            // DMA runs at the incremented tick, so its first slot is tick + 1.
+            let inline_dma = INLINE_PIO && inline_dma;
+            cpu_bus.inner_mut().effects.batch_dma_next =
+                if inline_dma { tick.0 + 1 } else { u64::MAX };
+            if inline_dma {
+                next_pio = next_pio.min(tick.0 + 1);
+            }
             let mut quiet_gpio = INLINE_PIO.then(|| QuietGpioResolve::new(cpu_bus.inner().periph));
             let mut window = crate::cpu::fetch_window::CachedFetchWindow::EMPTY;
             while tick < end {
                 if INLINE_PIO {
-                    debug_assert_eq!(next_pio, pio_next_due(cpu_bus.inner().periph));
+                    debug_assert_eq!(
+                        next_pio,
+                        pio_next_due(cpu_bus.inner().periph)
+                            .min(cpu_bus.inner().effects.batch_dma_next)
+                    );
                 }
                 self.profile.inc_total_steps();
                 cpu_bus.inner_mut().tick = tick;
@@ -2255,19 +2384,23 @@ impl Rp2350System {
                     slow = Some(exit);
                     break;
                 }
-                self.profile.inc_timer_settles();
-                self.profile.inc_irq_checks();
                 tick = Tick(tick.0 + 1);
-                quiet_tick_tail(
+                if quiet_tick_tail(
                     cpu_bus.inner_mut(),
                     tick,
                     INLINE_PIO,
+                    inline_dma,
                     &mut self.resolved_gpio,
                     &mut self.resolved_gpio_hi,
                     &mut self.profile,
                     &mut next_pio,
                     &mut quiet_gpio,
-                );
+                ) {
+                    break;
+                }
+                // settle_tick's probes; a DMA escape above counts them there.
+                self.profile.inc_timer_settles();
+                self.profile.inc_irq_checks();
             }
             let _ = cpu_bus.into_inner();
             (tick, slow, effects, fused_ticks)
@@ -2277,8 +2410,14 @@ impl Rp2350System {
         if INLINE_PIO {
             self.gpio_dirty = effects.gpio_dirty;
         }
+        if effects.dma_escape {
+            self.batch_break = true;
+            self.batch_exits += 1;
+            self.settle_tick(false);
+            return true;
+        }
         if let Some(exit) = slow {
-            return self.finish_quiet_exit::<false>(0, exit, effects, INLINE_PIO);
+            return self.finish_quiet_exit::<false>(0, exit, effects, INLINE_PIO, inline_dma);
         }
         true
     }
@@ -2287,7 +2426,7 @@ impl Rp2350System {
     /// Sleeping cores are skipped; complete ticks restore the CPU0 binding.
     /// Exit instructions finish outside the bus borrow, preserving same-tick order.
     #[inline(never)]
-    fn run_dual_quiet(&mut self, end: Tick, inline_pio: bool) -> bool {
+    fn run_dual_quiet(&mut self, end: Tick, inline_pio: bool, inline_dma: bool) -> bool {
         let awake0 = !self.is_asleep(0);
         let awake1 = !self.is_asleep(1);
         self.batch_break = false;
@@ -2363,11 +2502,22 @@ impl Rp2350System {
             } else {
                 u64::MAX
             };
+            // DMA runs at the incremented tick, so its first slot is tick + 1.
+            let inline_dma = inline_pio && inline_dma;
+            cpu_bus.inner_mut().effects.batch_dma_next =
+                if inline_dma { tick.0 + 1 } else { u64::MAX };
+            if inline_dma {
+                next_pio = next_pio.min(tick.0 + 1);
+            }
             let mut quiet_gpio = inline_pio.then(|| QuietGpioResolve::new(cpu_bus.inner().periph));
             let mut windows = [crate::cpu::fetch_window::CachedFetchWindow::EMPTY; 2];
             while tick < end {
                 if inline_pio {
-                    debug_assert_eq!(next_pio, pio_next_due(cpu_bus.inner().periph));
+                    debug_assert_eq!(
+                        next_pio,
+                        pio_next_due(cpu_bus.inner().periph)
+                            .min(cpu_bus.inner().effects.batch_dma_next)
+                    );
                 }
                 self.profile.inc_total_steps();
                 cpu_bus.inner_mut().tick = tick;
@@ -2406,20 +2556,24 @@ impl Rp2350System {
                 cpu_bus.inner_mut().swap_binding(&mut other);
                 cpu_bus.swap_policy(&mut policy);
                 ports.rcp.as_mut().unwrap().core_id = cpu_bus.inner().core_id as usize;
-                self.profile.inc_irq_checks();
-                self.profile.inc_timer_settles();
-                self.profile.inc_irq_checks();
                 tick = Tick(tick.0 + 1);
-                quiet_tick_tail(
+                if quiet_tick_tail(
                     cpu_bus.inner_mut(),
                     tick,
                     inline_pio,
+                    inline_dma,
                     &mut self.resolved_gpio,
                     &mut self.resolved_gpio_hi,
                     &mut self.profile,
                     &mut next_pio,
                     &mut quiet_gpio,
-                );
+                ) {
+                    break;
+                }
+                // settle_tick's probes; a DMA escape above counts them there.
+                self.profile.inc_irq_checks();
+                self.profile.inc_timer_settles();
+                self.profile.inc_irq_checks();
             }
             let _ = cpu_bus.into_inner();
             (tick, slow, effects, fused_ticks)
@@ -2429,12 +2583,19 @@ impl Rp2350System {
         if inline_pio {
             self.gpio_dirty = effects.gpio_dirty;
         }
+        if effects.dma_escape {
+            self.batch_break = true;
+            self.batch_exits += 1;
+            self.settle_tick(false);
+            return true;
+        }
         if let Some((core, result, pc_before, it_before)) = slow {
             return self.finish_quiet_exit::<true>(
                 core,
                 (result, pc_before, it_before),
                 effects,
                 inline_pio,
+                inline_dma,
             );
         }
         true
@@ -2448,6 +2609,7 @@ impl Rp2350System {
         exit: QuietExit,
         effects: BusEffects,
         inline_pio: bool,
+        inline_dma: bool,
     ) -> bool {
         let (result, pc_before, it_before) = exit;
         self.batch_exits += 1;
@@ -2467,7 +2629,12 @@ impl Rp2350System {
         self.current_tick = Tick(self.current_tick.0 + 1);
         if brk {
             self.batch_break = true;
-            self.settle_tick();
+            self.settle_tick(true);
+            return true;
+        }
+        if inline_dma && self.dma.has_active_channels() && self.step_dma().escape {
+            self.batch_break = true;
+            self.settle_tick(false);
             return true;
         }
         if inline_pio {
@@ -2510,7 +2677,7 @@ impl Rp2350System {
     /// Exclusive end of the next CPU-only batch starting at `current_tick`,
     /// or `None` when this tick must take the full `step_one` path.
     ///
-    /// A tick is quiet when only PIO and GPIO work may remain in `settle_tick`. That
+    /// A tick is quiet when DMA, PIO and GPIO can run locally. That
     /// holds while, for core 0 and (when running) core 1:
     /// - no IRQ line is asserted (`irq_lines`; the settle functions would
     ///   re-pend it, and NMI_MASK routing samples it), no RCP fault NMI is
@@ -2528,18 +2695,20 @@ impl Rp2350System {
     ///   pending bit once VLD drops, so it refuses even when disabled;
     /// - the tick is before the core's next SysTick fire;
     ///
-    /// and globally: DMA and HSTX idle with no DMA / TIMER interrupt
+    /// and globally: HSTX idle with no DMA / TIMER interrupt
     /// asserted, no GPIO re-resolve pending, and the tick is before the
     /// next timer alarm and UART RX deadline. If PIO IRQ routing is added,
     /// enabled PIO IRQs restore PIO deadlines as batch barriers.
     ///
-    /// Inside the window those conditions can only change through a core's
-    /// MMIO / fault / exception return, which ends the batch on that tick.
+    /// After a transfer, DMA checks readiness on the next tick. When no
+    /// channel is ready, only a due PIO step can assert DREQ in the window;
+    /// DMA rechecks on the following tick. Quiet CPU FIFO accesses can only
+    /// deassert DREQ. CPU MMIO, faults and exception returns end the window.
     /// A 64-tick cap keeps scheduling responsive to externally injected
     /// events between calls. Timer::next_due reports whole microseconds,
     /// so subtract one microsecond before treating its result as a safe
     /// boundary.
-    fn cpu_only_window(&mut self, limit: Tick) -> Option<(Tick, bool)> {
+    fn cpu_only_window(&mut self, limit: Tick) -> Option<(Tick, bool, bool)> {
         const FIFO_IRQ: u32 = 1 << SIO_IRQ_FIFO;
         let nvic_busy = |nvic: &Nvic| {
             nvic.any_pending()
@@ -2559,7 +2728,6 @@ impl Rp2350System {
                     || nvic_busy(&self.nvic1)
                     || self.scs1.any_system_exception_pending()
                     || self.periph.sio.fifo.has_rx(1)))
-            || self.dma.next_due(self.current_tick).is_some()
             || self.periph.hstx.is_active()
         {
             return None;
@@ -2582,7 +2750,9 @@ impl Rp2350System {
             self.periph.pio1.next_due(),
             self.periph.pio2.next_due(),
         ];
-        let inline_pio = pio_due.iter().any(Option::is_some);
+        // Active DMA runs in the inline-PIO loops (see `quiet_tick_tail`).
+        let inline_dma = self.dma.has_active_channels();
+        let inline_pio = inline_dma || pio_due.iter().any(Option::is_some);
         let pio_irq_routed = self.pio_irq_routing_possible()
             && (self.periph.pio0.has_irq_enabled()
                 || self.periph.pio1.has_irq_enabled()
@@ -2607,7 +2777,7 @@ impl Rp2350System {
         }
         // A tick at `due` must execute the normal settle phase. The
         // CPU-only path may advance only to the tick immediately before it.
-        (now.saturating_add(1) < due).then_some((Tick(due - 1), inline_pio))
+        (now.saturating_add(1) < due).then_some((Tick(due - 1), inline_pio, inline_dma))
     }
 
     /// PIO IRQ outputs are not yet connected to the RP2350 settle/NVIC path.
@@ -3079,9 +3249,27 @@ struct Rp2350DmaBus<'a> {
     /// Current tick — PIO `write_reg` needs it for the CTRL path; for the
     /// TXF window it is unused but the API requires a value.
     tick: Tick,
+    effects: &'a mut BusEffects,
 }
 
 impl<'a> Rp2350DmaBus<'a> {
+    fn mark_escape(&mut self, address: u32, is_write: bool) {
+        match decode_mmio(address) {
+            MmioRegion::Pio { index, offset, .. } => {
+                let pio = match index {
+                    0 => &self.periph.pio0,
+                    1 => &self.periph.pio1,
+                    _ => &self.periph.pio2,
+                };
+                let fifo = (PIO_TXF0..=PIO_TXF3).contains(&offset)
+                    || (PIO_RXF0..=PIO_RXF3).contains(&offset);
+                self.effects.dma_escape |=
+                    !(fifo && pio.cpu_access_stays_local(offset & !3, is_write));
+            }
+            _ => self.effects.dma_escape = true,
+        }
+    }
+
     fn read32(&mut self, address: u32) -> Option<u32> {
         if let Ok(v) = self.bus.read32(&(), address) {
             return Some(v);
@@ -3164,6 +3352,7 @@ impl<'a> Rp2350DmaBus<'a> {
     /// - Everything else (SIO / SCS / PPB / DMA / TIMER / unmapped) is
     ///   invisible → `None`.
     fn route_read32(&mut self, address: u32) -> Option<u32> {
+        self.mark_escape(address, false);
         match decode_mmio(address) {
             MmioRegion::Uart { index, offset, .. } => {
                 let uart = if index == 0 {
@@ -3214,6 +3403,7 @@ impl<'a> Rp2350DmaBus<'a> {
     ///   into the current value, not replace it (`uart.read` is the
     ///   non-destructive peek, so reading the base value is side-effect-free).
     fn route_write32(&mut self, address: u32, value: u32) -> bool {
+        self.mark_escape(address, true);
         match decode_mmio(address) {
             MmioRegion::Uart {
                 index,
@@ -3282,6 +3472,7 @@ impl<'a> Rp2350DmaBus<'a> {
     /// decode to `offset != 0`, miss this native path, and fall back to the
     /// RMW read of the DR — the exact destructive-pop the design forbids.
     fn route_write_native(&mut self, address: u32, value: u32) -> bool {
+        self.mark_escape(address, true);
         match decode_mmio(address) {
             MmioRegion::Uart { index, offset, .. } if offset < 4 => {
                 let uart = if index == 0 {
@@ -3388,6 +3579,8 @@ struct BusEffects {
     fifo_drained: bool,
     /// Any access to a peripheral or control register ends a CPU-only run.
     mmio_accessed: bool,
+    dma_escape: bool,
+    batch_dma_next: u64,
 }
 
 impl<'a> SystemBus<'a> {
@@ -3980,6 +4173,30 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn selected_dreq_matches_reference_word() {
+        let mut sys = Rp2350System::new();
+        for variant in 0..8u32 {
+            if variant & 1 != 0 {
+                sys.periph.pio0.fifo[0].tx_push(variant);
+            }
+            if variant & 2 != 0 {
+                sys.periph.pio1.fifo[1].rx_push(variant);
+            }
+            if variant & 4 != 0 {
+                sys.periph.pio2.fifo[2].tx_push(variant);
+            }
+            let word = sys.assemble_dreq();
+            for treq in 0..64u8 {
+                assert_eq!(
+                    dreq_asserted(&sys.periph, treq),
+                    word & (1u64 << treq) != 0,
+                    "variant={variant}, treq={treq}"
+                );
+            }
+        }
+    }
+
     use super::*;
     use crate::cpu::state::ExecMode;
 
@@ -4125,7 +4342,7 @@ mod tests {
         sys.resolved_gpio_hi.set_oe(0);
         // run_until takes a slow final tick at every requested boundary;
         // inspect the quiet loop directly before that tick masks stale hi GPIO.
-        assert!(sys.run_core0_quiet::<true>(Tick(100)));
+        assert!(sys.run_core0_quiet::<true, false>(Tick(100)));
         assert!(sys.fused_ticks() > 50);
         assert_eq!(sys.resolved_gpio_hi.out() & 1, 1);
         assert_eq!(sys.resolved_gpio_hi.oe() & 1, 1);
@@ -5484,10 +5701,12 @@ mod tests {
         // Seed UART0 IMSC = 0x01.
         sys.periph.uart0.write(0x038, 0x01);
         {
+            let mut effects = BusEffects::default();
             let mut dbus = Rp2350DmaBus {
                 bus: &mut sys.bus,
                 periph: &mut sys.periph,
                 tick: sys.current_tick,
+                effects: &mut effects,
             };
             let set_alias = UART0_BASE + 0x2000 + 0x038;
             assert!(dbus.write32(set_alias, 0x04), "UART register write routed");
@@ -7523,10 +7742,12 @@ mod tests {
         let mut sys = Rp2350System::new();
         let tick = sys.current_tick;
         {
+            let mut effects = BusEffects::default();
             let mut dbus = Rp2350DmaBus {
                 bus: &mut sys.bus,
                 periph: &mut sys.periph,
                 tick,
+                effects: &mut effects,
             };
             // TXF push allowed.
             assert!(
@@ -7562,10 +7783,12 @@ mod tests {
         sys.periph.pio0.fifo[1].rx_push(0xC0FFEE00);
         let tick = sys.current_tick;
         {
+            let mut effects = BusEffects::default();
             let mut dbus = Rp2350DmaBus {
                 bus: &mut sys.bus,
                 periph: &mut sys.periph,
                 tick,
+                effects: &mut effects,
             };
             let got = dbus.read32(PIO0_BASE + PIO_RXF0 + 4).expect("RXF1 read OK");
             assert_eq!(got, 0xC0FFEE00, "DMA RXF pop must return pushed value");
@@ -8054,10 +8277,12 @@ mod tests {
         let mut sys = Rp2350System::new();
         let tick = sys.current_tick;
         {
+            let mut effects = BusEffects::default();
             let mut dbus = Rp2350DmaBus {
                 bus: &mut sys.bus,
                 periph: &mut sys.periph,
                 tick,
+                effects: &mut effects,
             };
             assert!(dbus.write32(HSTX_FIFO_WR, 0xDEAD_BEEF));
             assert!(dbus.write8(HSTX_FIFO_WR, 0xA5), "byte → one push");
