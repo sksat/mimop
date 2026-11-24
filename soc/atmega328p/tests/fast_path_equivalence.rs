@@ -1181,6 +1181,30 @@ fn window_io_edges() {
     }
 }
 
+#[test]
+fn alternating_window_reads() {
+    let mut code = vec![0]; // Initial pin sampling.
+    for _ in 0..3 {
+        code.extend([0x9100, 0x7a, 0x9110, 0x46, 0x9120, 0xc0]); // ADCSRA, TCNT0, UCSR0A
+    }
+    code.extend([0x9300, 0x3e]); // Store the sampled ADCSRA in GPIOR0, forcing a flush.
+    for first in [8, 15, 64] {
+        compare_io_program(
+            &code,
+            |s| {
+                s.timer0.tccrb = 2; // divide by 8
+                s.adc.io_write(0x7a, 0xc0);
+                s.adc.advance(40); // completion between ADCSRA reads
+                s.usart0.io_write(0xc1, 0x10);
+                s.usart0.io_write(0xc4, 0);
+                s.usart0.inject_rx_after_frame(0xab);
+                s.usart0.advance(150);
+            },
+            &[first, 32, 64],
+        );
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
     #[test]
@@ -1206,10 +1230,12 @@ proptest! {
         limits.extend(slices);
         limits.push(400);
         compare_io_program(&code, |s| {
-            s.timer0.tccrb = config & 3;
+            s.timer0.tccrb = 1 + (config & 3);
             s.timer0.timsk = config & 7;
-            s.adc.io_write(0x7a, config);
-            s.usart0.io_write(0xc1, config);
+            s.adc.io_write(0x7a, config | 0xc0);
+            s.usart0.io_write(0xc1, config | 0x10);
+            s.usart0.io_write(0xc4, 0);
+            s.usart0.inject_rx_after_frame(config);
         }, &limits);
     }
 }
