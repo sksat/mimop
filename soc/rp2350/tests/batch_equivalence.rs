@@ -2842,3 +2842,54 @@ fn fetch_window_crosses_per_core_region_boundaries() {
         }
     }
 }
+
+#[test]
+fn wide_fetch_crosses_mpu_region_boundary() {
+    use essiun_rp2350::{
+        mpu::{ctrl, reg as mr},
+        scs::cfsr,
+    };
+
+    const BASE: u32 = 0x2000_0000;
+    for xn in [false, true] {
+        let make = || {
+            let mut code = vec![0x3401; 15]; // adds r4, #1
+            code.extend([0xf241, 0x2534, 0xe7fe]); // movw r5, #0x1234 crossing BASE+32
+            single(&code, |s| {
+                s.mpu0.write(mr::MAIR0, 0x44);
+                for (index, start, attrs) in [(0, BASE, 2), (1, BASE + 32, 2 | u32::from(xn))] {
+                    s.mpu0.write(mr::RNR, index);
+                    s.mpu0.write(mr::RBAR, start | attrs);
+                    s.mpu0.write(mr::RLAR, start | 1);
+                }
+                s.mpu0.write(mr::CTRL, ctrl::ENABLE | ctrl::PRIVDEFENA);
+                s.scs0.write(0xd24, 1 << 16); // MEMFAULTENA
+                fault_handler(s, 4);
+            })
+        };
+        let (mut reference, mut fused) = (settled(make()), settled(make()));
+        // run_until reserves its final tick for normal settling. Leave that
+        // tick for the branch-to-self after MOVW (or in the fault handler).
+        for _ in 1..17 {
+            reference.step_one();
+        }
+        fused.run_until(Tick(17));
+        assert_same(&reference, &fused, "wide fetch at region cut");
+        assert_eq!(fused.fused_ticks(), 15);
+        for s in [&mut reference, &mut fused] {
+            assert_eq!(reg(s, 0, 4), 15);
+            if xn {
+                assert_eq!(cpu(s, 0).exception_number, 4);
+                assert_eq!(s.scs0.cfsr(), cfsr::IACCVIOL);
+                assert_eq!(s.scs0.mmfar(), 0);
+                let sp = cpu(s, 0).reg.sp_main;
+                assert_eq!(s.bus.sram().read32(sp + 24).unwrap(), BASE + 30);
+                assert_eq!(reg(s, 0, 5), 0);
+            } else {
+                assert_eq!(s.scs0.cfsr(), 0);
+                assert_eq!(cpu(s, 0).pc, BASE + 34);
+                assert_eq!(reg(s, 0, 5), 0x1234);
+            }
+        }
+    }
+}

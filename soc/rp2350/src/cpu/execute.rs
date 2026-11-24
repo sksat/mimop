@@ -2669,6 +2669,9 @@ fn execute_cold_body<Ctx, B: BusAccessor<Ctx>>(
         }
 
         DecodedInsn::Undefined { halfword } => Err(CpuError::UndefinedInstruction { halfword }),
+        // execute_fast_vfp calls this body directly. Moving a VFP arm into
+        // execute_hot_body requires routing execute_fast_vfp through it too.
+        // The encoding sweep exercises every FAST_VFP kind through this path.
         _ => unreachable!("handled by execute_hot_body"),
     }
 }
@@ -3052,24 +3055,252 @@ mod tests {
         *seed
     }
 
+    // Each word stores hw1 above hw2. Keep a small, reproducible corpus so the
+    // three executor tests do not each need to search for rare wide encodings.
+    // Most rows sample distinct decoder inputs. Sparse rows such as VCMP,
+    // VCVT half and acquire/release enumerate the operand forms explicitly.
+    macro_rules! sweep_seeds {
+        ($($kind:ident => [$($word:expr),+]),+ $(,)?) => {
+            const SWEEP_KINDS: &[decode::InsnKind] = &[$(decode::InsnKind::$kind),+];
+            fn seeds_for(kind: decode::InsnKind) -> &'static [u32] {
+                // Exhaustive by design. Every current kind is reachable.
+                match kind { $(decode::InsnKind::$kind => &[$($word),+]),+ }
+            }
+        };
+    }
+
+    sweep_seeds! {
+        LslImm => [0x0000_0000, 0x008b_0000, 0x0116_0000, 0x01a1_0000],
+        LsrImm => [0x0825_0000, 0x08b0_0000, 0x093b_0000, 0x09c6_0000],
+        AsrImm => [0x11ee_0000, 0x1279_0000, 0x1304_0000, 0x138f_0000],
+        AddReg3 => [0x1872_0000, 0x18fd_0000, 0x1988_0000, 0x186f_0000],
+        SubReg3 => [0x1a13_0000, 0x1a9e_0000, 0x1b29_0000, 0x1bb4_0000],
+        AddImm3 => [0x1c3f_0000, 0x1cca_0000, 0x1d55_0000, 0x1de0_0000],
+        SubImm3 => [0x1e6b_0000, 0x1ef6_0000, 0x1f81_0000, 0x1e68_0000],
+        MovsImm8 => [0x23dc_0000, 0x2467_0000, 0x24f2_0000, 0x257d_0000],
+        CmpImm8 => [0x2834_0000, 0x28bf_0000, 0x294a_0000, 0x29d5_0000],
+        AddImm8 => [0x35ca_0000, 0x3655_0000, 0x36e0_0000, 0x376b_0000],
+        SubImm8 => [0x3881_0000, 0x390c_0000, 0x3997_0000, 0x3a22_0000],
+        AndReg => [0x401b_0000, 0x4018_0000, 0x4015_0000, 0x4012_0000],
+        EorReg => [0x407f_0000, 0x407c_0000, 0x4079_0000, 0x4076_0000],
+        LslReg => [0x40a6_0000, 0x40a3_0000, 0x40a0_0000, 0x409d_0000],
+        LsrReg => [0x40fe_0000, 0x40fb_0000, 0x40f8_0000, 0x40f5_0000],
+        AsrReg => [0x4131_0000, 0x412e_0000, 0x412b_0000, 0x4128_0000],
+        AdcReg => [0x417d_0000, 0x417a_0000, 0x4177_0000, 0x4174_0000],
+        SbcReg => [0x41bc_0000, 0x41b9_0000, 0x41b6_0000, 0x41b3_0000],
+        RorReg => [0x41ff_0000, 0x41fc_0000, 0x41f9_0000, 0x41f6_0000],
+        TstReg => [0x423e_0000, 0x423b_0000, 0x4238_0000, 0x4235_0000],
+        RsbImm => [0x4247_0000, 0x4244_0000, 0x4241_0000, 0x427e_0000],
+        CmpReg => [0x42bd_0000, 0x42ba_0000, 0x42b7_0000, 0x42b4_0000],
+        CmnReg => [0x42d2_0000, 0x42cf_0000, 0x42cc_0000, 0x42c9_0000],
+        OrrReg => [0x433f_0000, 0x433c_0000, 0x4339_0000, 0x4336_0000],
+        MulReg => [0x435d_0000, 0x435a_0000, 0x4357_0000, 0x4354_0000],
+        BicReg => [0x43be_0000, 0x43bb_0000, 0x43b8_0000, 0x43b5_0000],
+        MvnReg => [0x43e8_0000, 0x43e5_0000, 0x43e2_0000, 0x43df_0000],
+        AddRegHigh => [0x4473_0000, 0x44fe_0000, 0x4470_0000, 0x44fb_0000],
+        CmpRegHigh => [0x4589_0000, 0x4586_0000, 0x4583_0000, 0x4580_0000],
+        MovRegHigh => [0x4614_0000, 0x469f_0000, 0x4611_0000, 0x469c_0000],
+        Sxth => [0xb233_0000, 0xb230_0000, 0xb22d_0000, 0xb22a_0000],
+        Sxtb => [0xb27f_0000, 0xb27c_0000, 0xb279_0000, 0xb276_0000],
+        Uxth => [0xb2be_0000, 0xb2bb_0000, 0xb2b8_0000, 0xb2b5_0000],
+        Uxtb => [0xb2c1_0000, 0xb2fe_0000, 0xb2fb_0000, 0xb2f8_0000],
+        Rev => [0xba3d_0000, 0xba3a_0000, 0xba37_0000, 0xba34_0000],
+        Rev16 => [0xba5b_0000, 0xba58_0000, 0xba55_0000, 0xba52_0000],
+        Revsh => [0xbae6_0000, 0xbae3_0000, 0xbae0_0000, 0xbadd_0000],
+        StrReg => [0x5068_0000, 0x50f3_0000, 0x517e_0000, 0x5065_0000],
+        StrhReg => [0x5209_0000, 0x5294_0000, 0x531f_0000, 0x53aa_0000],
+        StrbReg => [0x5435_0000, 0x54c0_0000, 0x554b_0000, 0x55d6_0000],
+        LdrsbReg => [0x5661_0000, 0x56ec_0000, 0x5777_0000, 0x565e_0000],
+        LdrReg => [0x59a6_0000, 0x5802_0000, 0x588d_0000, 0x5918_0000],
+        LdrhReg => [0x5a31_0000, 0x5abc_0000, 0x5b47_0000, 0x5bd2_0000],
+        LdrbReg => [0x5c5d_0000, 0x5ce8_0000, 0x5d73_0000, 0x5dfe_0000],
+        LdrshReg => [0x5e89_0000, 0x5f14_0000, 0x5f9f_0000, 0x5e86_0000],
+        StrImm => [0x602a_0000, 0x60b5_0000, 0x6140_0000, 0x61cb_0000],
+        LdrImm => [0x6b94_0000, 0x6c1f_0000, 0x6caa_0000, 0x6d35_0000],
+        StrbImm => [0x7077_0000, 0x7102_0000, 0x718d_0000, 0x7218_0000],
+        LdrbImm => [0x7cf7_0000, 0x7d82_0000, 0x7e0d_0000, 0x7e98_0000],
+        StrhImm => [0x8039_0000, 0x80c4_0000, 0x814f_0000, 0x81da_0000],
+        LdrhImm => [0x8ee5_0000, 0x8f70_0000, 0x8ffb_0000, 0x885e_0000],
+        StrSpImm => [0x9086_0000, 0x9111_0000, 0x919c_0000, 0x9227_0000],
+        LdrSpImm => [0x9820_0000, 0x98ab_0000, 0x9936_0000, 0x99c1_0000],
+        LdrLiteral => [0x4843_0000, 0x48ce_0000, 0x4959_0000, 0x49e4_0000],
+        Adr => [0xa0d3_0000, 0xa15e_0000, 0xa1e9_0000, 0xa274_0000],
+        AddSpImm => [0xa86d_0000, 0xa8f8_0000, 0xa983_0000, 0xaa0e_0000],
+        AddSpSp => [0xb007_0000, 0xb004_0000, 0xb001_0000, 0xb07d_0000],
+        SubSpSp => [0xb092_0000, 0xb08f_0000, 0xb08c_0000, 0xb089_0000],
+        Ldm => [0xc87c_0000, 0xc907_0000, 0xc992_0000, 0xca1d_0000],
+        Stm => [0xc4af_0000, 0xc53a_0000, 0xc5c5_0000, 0xc650_0000],
+        Push => [0xb462_0000, 0xb4ed_0000, 0xb578_0000, 0xb45f_0000],
+        Pop => [0xbc87_0000, 0xbd12_0000, 0xbd9d_0000, 0xbc84_0000],
+        BranchCond => [0xd69d_0000, 0xd728_0000, 0xd7b3_0000, 0xd83e_0000],
+        BranchUncond => [0xe063_0000, 0xe0ee_0000, 0xe179_0000, 0xe204_0000],
+        Bx => [0x472a_0000, 0x4727_0000, 0x4724_0000, 0x4721_0000],
+        Blx => [0x47b8_0000, 0x47b5_0000, 0x47b2_0000, 0x47af_0000],
+        Bl => [0xf6c5_df43, 0xf166_d3c5, 0xf70b_f1f0, 0xf059_d3ae],
+        BranchCondWide => [0xf5b4_8a05, 0xf06b_86b0, 0xf35a_ac89, 0xf739_a454],
+        BranchUncondWide => [0xf6b6_bfa5, 0xf388_9cb2, 0xf6d7_b6b7, 0xf733_93a9],
+        Cbz => [0xb34c_0000, 0xb3d7_0000, 0xb11d_0000, 0xb1a8_0000],
+        Cbnz => [0xb945_0000, 0xb9d0_0000, 0xbb71_0000, 0xbbfc_0000],
+        Svc => [0xdf4d_0000, 0xdfd8_0000, 0xdf4a_0000, 0xdfd5_0000],
+        Bkpt => [0xbe28_0000, 0xbeb3_0000, 0xbe25_0000, 0xbeb0_0000],
+        Nop => [0xbfc0_0000, 0xbf90_0000, 0xbf60_0000, 0xbfd0_0000],
+        Yield => [0xbf10_0000],
+        Wfe => [0xbf20_0000],
+        Wfi => [0xbf30_0000],
+        Sev => [0xbf40_0000],
+        It => [0xbf3e_0000, 0xbfc9_0000, 0xbf3b_0000, 0xbfc6_0000],
+        Cpsie => [0xb66a_0000, 0xb661_0000, 0xb66b_0000, 0xb662_0000],
+        Cpsid => [0xb679_0000, 0xb673_0000, 0xb67a_0000, 0xb671_0000],
+        Mrs => [0xf3ee_8db7, 0xf3e0_8416, 0xf3e4_8e0d, 0xf3e5_84ba],
+        Msr => [0xf380_8856, 0xf380_886f, 0xf38e_88bc, 0xf389_88d6],
+        Dmb => [0xf3bf_8f5f, 0xf3bf_8f5e, 0xf3bf_8f5b, 0xf3bf_8f5a],
+        Dsb => [0xf3bf_8f41, 0xf3bf_8f42, 0xf3bf_8f43, 0xf3bf_8f44],
+        Isb => [0xf3bf_8f6f, 0xf3bf_8f6e, 0xf3bf_8f6b, 0xf3bf_8f6a],
+        MovwImm16 => [0xf241_2121, 0xf649_59ce, 0xf24a_4c84, 0xf24a_2ca4],
+        MovtImm16 => [0xf2c8_4fae, 0xf6c0_1862, 0xf6c5_3074, 0xf6c5_0a79],
+        AddwImm => [0xf208_6a1d, 0xf202_68ad, 0xf204_5563, 0xf60d_7eed],
+        SubwImm => [0xf2a6_08ca, 0xf2a4_4899, 0xf6ab_4ef7, 0xf2ae_41bc],
+        DataProcImm => [0xf54d_4a86, 0xf5c9_0aa5, 0xf55e_5c7f, 0xf028_7021],
+        DataProcReg => [0xebcc_031d, 0xebad_5fd0, 0xea5d_696e, 0xea90_17d6],
+        Clz => [0xfab0_f38b, 0xfabf_fd81, 0xfaba_f78e, 0xfab3_f889],
+        Rbit => [0xfa91_f0a1, 0xfa92_f1a2, 0xfa93_f2a3, 0xfa94_f3a4],
+        Sdiv => [0xfb91_f0f0, 0xfb92_f1f1, 0xfb93_f2f2, 0xfb94_f3f3],
+        Udiv => [0xfbb2_f7f1, 0xfbbf_f1f4, 0xfbb2_f4fe, 0xfbb8_fff3],
+        Bfi => [0xf369_1e7b, 0xf760_0445, 0xf367_1092, 0xf766_4358],
+        Bfc => [0xf36f_21f3, 0xf76f_1209, 0xf36f_4c7b, 0xf36f_6d5b],
+        Ubfx => [0xf3cd_430a, 0xf3c8_06a5, 0xf3c2_181d, 0xf3cf_3804],
+        Sbfx => [0xf344_191c, 0xf34e_4c46, 0xf749_2b85, 0xf741_488c],
+        LoadStoreImm => [0xf81a_8b2e, 0xf897_6f75, 0xf8d1_330a, 0xf9be_0f39],
+        LoadStoreReg => [0xf853_c03b, 0xf936_2013, 0xf82a_c01d, 0xf849_c01a],
+        LoadStoreLiteral => [0xf99f_a0d0, 0xf8bf_ee56, 0xf91f_962c, 0xf83f_ea83],
+        PreloadHint => [0xf991_fd2e, 0xf81b_fb2a, 0xf81a_fdc7, 0xf816_fdbb],
+        ShiftRegW => [0xfa7c_f605, 0xfa48_f805, 0xfa3c_f602, 0xfa35_f604],
+        ExtendW => [0xfa06_f8b9, 0xfa0a_fc84, 0xfa42_fba6, 0xfa10_f985],
+        ReverseW => [0xfa91_f081, 0xfa92_f192, 0xfa93_f2b3, 0xfa94_f384],
+        MulW => [0xfb0c_e015, 0xfb09_8a0a, 0xfb06_6801, 0xfb0b_5507],
+        LongMul => [0xfbe5_746e, 0xfb85_2c02, 0xfb8b_8006, 0xfbce_8c08],
+        LdmW => [0xe8bd_1713, 0xe8bc_8a64, 0xe899_9559, 0xe919_1a0d],
+        StmW => [0xe90a_5aa5, 0xe926_0dac, 0xe90d_1b66, 0xe885_5550],
+        LoadStoreDual => [0xe9e3_cc73, 0xe9db_3e33, 0xe947_1be5, 0xe97e_39ac],
+        LdrdLiteral => [0xe95f_27f9, 0xe9df_0a0d, 0xe95f_6c87, 0xe95f_2475],
+        LoadExclusive => [0xe8d1_0fcf, 0xe8d2_1fdf, 0xe8d3_2fef, 0xe8d4_3fcf],
+        StoreExclusive => [0xe8c1_0fc6, 0xe8c2_1fd6, 0xe8c3_2fe6, 0xe8c4_3fc6],
+        LoadAcquire => [0xe8d1_0f8f, 0xe8d2_1f9f, 0xe8d3_2faf, 0xe8d4_3f8f],
+        StoreRelease => [0xe8c1_0f8f, 0xe8c2_1f9f, 0xe8c3_2faf, 0xe8c4_3f8f],
+        Clrex => [0xf3bf_8f2f],
+        TableBranch => [0xe8d1_f000, 0xe8d2_f011, 0xe8d3_f002, 0xe8d4_f013],
+        Tt => [0xe841_f100, 0xe842_f240, 0xe843_f380, 0xe844_f4c0],
+        HintW => [0xf3af_8001, 0xf3af_8002, 0xf3af_8003, 0xf3af_8004],
+        Ssat => [0xf303_55ca, 0xf30a_474b, 0xf30b_4541, 0xf305_7e56],
+        Usat => [0xf383_3340, 0xf382_3e98, 0xf381_2344, 0xf3a2_5591],
+        Dsp => [0xfb52_5a11, 0xfbca_3ec2, 0xeac7_31c6, 0xfb79_950c],
+        CoprocStub => [0xfc61_6ea3, 0xef14_c159, 0xec3a_0cc2, 0xfddc_80e5],
+        Mcr => [0xee2e_6d1c, 0xfe25_4cbe, 0xfe66_dc94, 0xfec7_61bd],
+        Mrc => [0xeefc_38b1, 0xee39_85f3, 0xfe7d_acbf, 0xfedc_4951],
+        Mcrr => [0xfc4e_04f9, 0xec40_3035, 0xfc48_a008, 0xfc43_fcf8],
+        Mrrc => [0xec5f_5ccc, 0xfc57_8f23, 0xfc5d_9643, 0xfc54_97f9],
+        Cdp => [0xee5a_f38a, 0xeee2_a7cc, 0xeea1_a9a1, 0xee74_a5a6],
+        VmovSingleReg => [0xee19_aa57, 0xee0c_da1e, 0xee06_8ada, 0xee15_5a9c],
+        Vldr => [0xed14_5ab7, 0xed18_6a04, 0xed53_6a09, 0xed11_7a57],
+        Vstr => [0xed44_4a1b, 0xed8c_0a7b, 0xed87_7a44, 0xed04_6a90],
+        VaddF32 => [0xee3a_aaa0, 0xee71_3a84, 0xee36_9a24, 0xee33_8a25],
+        VsubF32 => [0xee7b_7ae6, 0xee74_fae2, 0xee71_2ac5, 0xee74_aae3],
+        VmulF32 => [0xee61_6a0d, 0xee63_8aa6, 0xee2a_8a08, 0xee69_2aab],
+        VdivF32 => [0xee88_ba82, 0xeecb_3a86, 0xeecc_8a2d, 0xee82_da29],
+        VmovImmF32 => [0xeebb_6a05, 0xeebb_8a09, 0xeef0_0a06, 0xeef9_6a01],
+        Vmrs => [0xeef1_0a10, 0xeef1_1a10, 0xeef1_2a10, 0xeef1_3a10],
+        Vmsr => [0xeee1_1a10, 0xeee1_2a10, 0xeee1_3a10, 0xeee1_4a10],
+        VcmpF32 => [0xeeb4_0a61, 0xeeb4_1ae1, 0xeeb5_2a40, 0xeeb5_3ac0],
+        VcvtF32ToInt => [0xeebd_1ae9, 0xeebd_3ac7, 0xeefc_4ac1, 0xeefc_0ae0],
+        VcvtIntToF32 => [0xeeb8_bacd, 0xeeb8_0a65, 0xeef8_3a40, 0xeeb8_7a6f],
+        VmovRegF32 => [0xeeb0_0a40, 0xeeb0_1a41, 0xeeb0_2a42, 0xeeb0_3a43],
+        VabsF32 => [0xeeb0_1ae0, 0xeeb0_2ae1, 0xeeb0_3ae2, 0xeeb0_4ae3],
+        VnegF32 => [0xeeb1_1a60, 0xeeb1_2a61, 0xeeb1_3a62, 0xeeb1_4a63],
+        VsqrtF32 => [0xeeb1_0ac0, 0xeeb1_1ac1, 0xeeb1_2ac2, 0xeeb1_3ac3],
+        VmlaF32 => [0xee06_3a26, 0xee02_4a23, 0xee4f_7a83, 0xee01_ea2b],
+        VmlsF32 => [0xee44_aae0, 0xee03_5ae1, 0xee02_2ae9, 0xee08_eae4],
+        VnmulF32 => [0xee64_5aca, 0xee23_2ac3, 0xee6d_aaef, 0xee6a_9ae9],
+        VnmlaF32 => [0xee50_7aec, 0xee14_fa66, 0xee14_7a42, 0xee5a_7ac8],
+        VnmlsF32 => [0xee14_ba8c, 0xee14_2a25, 0xee10_0a01, 0xee5a_2a2f],
+        VfmaF32 => [0xeee3_6a24, 0xeea0_ea2c, 0xeeac_0a08, 0xeeec_5a07],
+        VfmsF32 => [0xeea0_7a6a, 0xeeef_1acb, 0xeee0_cae1, 0xeee8_eae0],
+        VfnmaF32 => [0xee95_4a64, 0xee96_4ae2, 0xeed8_6ac6, 0xee99_5aed],
+        VfnmsF32 => [0xeed3_5a85, 0xee91_fa05, 0xeede_ea04, 0xee96_ea8f],
+        Vldr64 => [0xed1b_ab65, 0xed9a_fbba, 0xed15_9be7, 0xed18_4b47],
+        Vstr64 => [0xed82_fb45, 0xed0d_9b20, 0xed8e_1b36, 0xed8a_dbfa],
+        Vldm => [0xed76_4a0b, 0xecfe_7a0f, 0xed7d_4a17, 0xecb2_5b0f],
+        Vstm => [0xecab_5b08, 0xec86_2a06, 0xec8b_5b13, 0xed26_0b05],
+        Vmov2 => [0xec52_6a14, 0xec5b_ca13, 0xec46_ca30, 0xec51_cb1c],
+        VcvtFixed => [0xeebf_1ac4, 0xeefa_3aca, 0xeebe_3a61, 0xeefa_da67],
+        VcvtF32ToIntRm => [0xeefd_6a46, 0xeebc_2a42, 0xfebc_1acc, 0xfefc_ca63],
+        VrintF32 => [0xeef6_7a4a, 0xfefa_9a6e, 0xfefa_8a6b, 0xfebb_9a42],
+        VcvtHalf => [0xeeb2_1a41, 0xeeb2_2ac2, 0xeeb3_3a43, 0xeeb3_4ac4],
+        VselF32 => [0xfe3d_7a81, 0xfe1c_aa0f, 0xfe32_da22, 0xfe20_ea0a],
+        VmaxnmF32 => [0xfec8_9a24, 0xfecd_6a02, 0xfe8c_4a0a, 0xfe8c_5aa8],
+        VminnmF32 => [0xfec3_2ae3, 0xfe84_aa49, 0xfec4_fa6f, 0xfecd_5ae0],
+        Undefined => [0xb603_0000, 0xb68e_0000, 0xb719_0000, 0xb7a4_0000],
+    }
+
     fn encoding_sweep() -> impl Iterator<Item = (u16, u16)> {
         let mut seed = 0x6a09_e667;
-        (0..185_536).map(move |sample| {
-            let word = random_word(&mut seed);
-            let hw1 = if sample < 65_536 {
-                sample as u16
-            } else {
-                0xe800 + ((word >> 16) % 0x1800) as u16
-            };
-            (
-                hw1,
-                if decode::is_32bit_prefix(hw1) {
-                    word as u16
+        (0..185_536)
+            .map(move |sample| {
+                let word = random_word(&mut seed);
+                let hw1 = if sample < 65_536 {
+                    sample as u16
                 } else {
-                    0
-                },
-            )
-        })
+                    0xe800 + ((word >> 16) % 0x1800) as u16
+                };
+                (
+                    hw1,
+                    if decode::is_32bit_prefix(hw1) {
+                        word as u16
+                    } else {
+                        0
+                    },
+                )
+            })
+            .chain(SWEEP_KINDS.iter().flat_map(|&kind| {
+                seeds_for(kind)
+                    .iter()
+                    .map(|&word| ((word >> 16) as u16, word as u16))
+            }))
+    }
+
+    #[test]
+    fn encoding_sweep_covers_every_decoded_kind() {
+        use std::collections::BTreeSet;
+        let kind = |hw1, hw2| {
+            decode::decode(hw1, decode::is_32bit_prefix(hw1).then_some(hw2))
+                .ok()
+                .map(|insn| insn.kind())
+        };
+        let covered: BTreeSet<_> = encoding_sweep().filter_map(|(a, b)| kind(a, b)).collect();
+        let mut sampled = BTreeSet::new();
+        for hw1 in 0..=u16::MAX {
+            if decode::is_32bit_prefix(hw1) {
+                for hw2 in (0..=u16::MAX).step_by(509) {
+                    sampled.extend(kind(hw1, hw2));
+                }
+            } else {
+                sampled.extend(kind(hw1, 0));
+            }
+        }
+        assert!(
+            sampled.is_subset(&covered),
+            "missing {:?}",
+            sampled.difference(&covered)
+        );
+        for &expected in SWEEP_KINDS {
+            assert!(covered.contains(&expected), "{expected:?}");
+            for &word in seeds_for(expected) {
+                assert_eq!(
+                    kind((word >> 16) as u16, word as u16),
+                    Some(expected),
+                    "{word:08x}"
+                );
+            }
+        }
     }
 
     #[test]

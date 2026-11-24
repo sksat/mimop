@@ -115,6 +115,9 @@ impl InsnFlags {
         Self(self.0 | Self::MEM)
     }
 
+    /// Release-mode quiet_step / must_exit consult mmio_accessed only for MEM
+    /// and check EXC_RETURN only for MAY_WRITE_PC. A missing bit can keep an
+    /// invalid fetch window live. Debug assertions and encoding sweeps guard this.
     pub(crate) fn of(insn: &DecodedInsn) -> Self {
         let mut bits = match instruction_class(insn) {
             InstructionClass::Quiet => 0,
@@ -314,7 +317,10 @@ pub(crate) enum InstructionClass {
     Exit,
 }
 
-/// Classify the resolved encoding; the cache slot address is not part of this decision.
+/// Classify the resolved encoding independently of the cache slot address.
+/// In release builds Quiet must never touch the bus or change privilege.
+/// FetchWindow assumes priority, privilege and MPU changes exit the loop.
+/// Only debug assertions and the encoding sweeps check these invariants.
 #[inline(always)]
 pub(crate) fn instruction_class(insn: &DecodedInsn) -> InstructionClass {
     match insn {
