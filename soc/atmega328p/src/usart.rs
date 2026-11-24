@@ -196,7 +196,8 @@ impl AvrUsart {
     }
 
     /// Only RXCIE makes a timed receive event visible to interrupt dispatch.
-    /// MMIO always ends a CPU-only window before observing the receive FIFO.
+    /// Window and slow-path accesses catch the USART up to the access cycle,
+    /// so masked frame completions are visible before the FIFO is observed.
     pub fn next_irq_event_in(&self) -> u64 {
         if self.ucsr0b & (1 << RXCIE0) != 0 {
             self.next_event_in()

@@ -109,8 +109,8 @@ impl AvrAdc {
         self.convert_countdown == 0
     }
 
-    /// First completion that could raise an interrupt. Register accesses end
-    /// CPU-only windows, so masked completions can be materialized at their end.
+    /// First completion that could raise an interrupt. Both window and slow-path accesses
+    /// bring the ADC up to the access cycle before observing masked completions.
     pub fn next_irq_event_in(&self) -> u64 {
         if self.adcsra & (1 << ADIE) != 0 {
             self.next_event_in()

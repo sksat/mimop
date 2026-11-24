@@ -277,6 +277,12 @@ fn adc_compute_runs_mostly_in_windows() {
         "{} / {steps}",
         result.window_insns()
     );
+    let cycles = result.current_tick.0;
+    assert!(
+        result.window_io_accesses() * 100 > cycles * 3,
+        "{} in-window accesses over {cycles} cycles",
+        result.window_io_accesses()
+    );
 }
 
 #[test]
@@ -605,6 +611,8 @@ fn run_until_assembled_slice_equivalence() {
         "mul_chain",
         "muls_chain",
         "mulsu_chain",
+        "adc_compute",
+        "millis_compute",
         "adc_uart",
         "int0_eeprom_counter",
         "wdt_recovery",
@@ -783,6 +791,8 @@ fn assembled_firmware_reference_equivalence() {
         "mul_chain",
         "muls_chain",
         "mulsu_chain",
+        "adc_compute",
+        "millis_compute",
         "adc_uart",
         "int0_eeprom_counter",
         "wdt_recovery",
@@ -1011,6 +1021,32 @@ proptest! {
 }
 
 fn compare_io_program(code: &[u16], setup: impl Fn(&mut Atmega328pSystem), slices: &[u64]) {
+    compare_io_program_with_inputs(code, setup, slices, |_, _, _| {});
+}
+
+fn inject_inputs(i: usize, a: &mut Atmega328pSystem, b: &mut Atmega328pSystem) {
+    assert_eq!(a.push_uart_rx_timed(i as u8), b.push_uart_rx_timed(i as u8));
+    for sys in [a, b] {
+        sys.gpio.portd.pin_input = ((i & 1) << 2) as u8;
+        sys.adc.set_channel_raw(0, ((i * 137) & 1023) as u16);
+    }
+}
+
+fn compare_io_program_with_inputs(
+    code: &[u16],
+    setup: impl Fn(&mut Atmega328pSystem),
+    slices: &[u64],
+    before_slice: impl FnMut(usize, &mut Atmega328pSystem, &mut Atmega328pSystem),
+) {
+    assert!(compare_program_with_inputs(code, setup, slices, before_slice) > 0);
+}
+
+fn compare_program_with_inputs(
+    code: &[u16],
+    setup: impl Fn(&mut Atmega328pSystem),
+    slices: &[u64],
+    before_slice: impl FnMut(usize, &mut Atmega328pSystem, &mut Atmega328pSystem),
+) -> u64 {
     let make = || {
         let mut sys = Atmega328pSystem::new();
         sys.cpu.sp = 0x8ff;
@@ -1026,8 +1062,8 @@ fn compare_io_program(code: &[u16], setup: impl Fn(&mut Atmega328pSystem), slice
         setup(&mut sys);
         sys
     };
-    let (result, _) = compare_varied_slices(make(), make(), slices, |_, _, _| {});
-    assert!(result.window_io_accesses() > 0);
+    let (result, _) = compare_varied_slices(make(), make(), slices, before_slice);
+    result.window_io_accesses()
 }
 
 #[test]
@@ -1229,13 +1265,164 @@ proptest! {
         let mut limits = vec![12];
         limits.extend(slices);
         limits.push(400);
-        compare_io_program(&code, |s| {
+        compare_program_with_inputs(&code, |s| {
             s.timer0.tccrb = 1 + (config & 3);
             s.timer0.timsk = config & 7;
             s.adc.io_write(0x7a, config | 0xc0);
             s.usart0.io_write(0xc1, config | 0x10);
             s.usart0.io_write(0xc4, 0);
             s.usart0.inject_rx_after_frame(config);
-        }, &limits);
+        }, &limits, |_, _, _| {});
+    }
+}
+
+#[test]
+fn port_bit_modify_after_pin_toggle() {
+    compare_io_program_with_inputs(
+        &[0, 0xb903, 0x9a29, 0x9a28, 0x9a20, 0, 0],
+        |s| s.cpu.r[16] = 1,
+        &[16, 30],
+        inject_inputs,
+    );
+}
+
+#[test]
+fn timer_flags_bit_modify_after_overflow() {
+    for modify in [0x9aa9, 0x98a9] {
+        // SBI or CBI TIFR0,1
+        let mut code = vec![0; 10];
+        code.extend([modify, 0xb315]); // IN r17,TIFR0
+        compare_io_program_with_inputs(
+            &code,
+            |s| {
+                s.timer0.tcnt = 250;
+                s.timer0.tccrb = 1;
+                s.timer0.ocra = 1;
+                s.timer0.ocrb = 2;
+            },
+            &[20, 30],
+            inject_inputs,
+        );
+    }
+}
+
+#[test]
+fn port_bit_edges_with_external_interrupts() {
+    // Drive PD2 as an output, then raise and lower it.
+    compare_io_program_with_inputs(
+        &[0, 0x9a52, 0x9a5a, 0, 0x985a, 0],
+        |s| {
+            s.extint.io_write(0x69, 1); // INT0 on either edge
+            s.extint.io_write(0x3d, 1);
+            s.extint.io_write(0x68, 4);
+            s.extint.io_write(0x6d, 4);
+            s.cpu.sreg = 128;
+        },
+        &[15, 12, 80],
+        inject_inputs,
+    );
+}
+
+fn reg_io(op: u16, reg: u16, addr: u16) -> u16 {
+    op | (reg << 4) | ((addr & 0x30) << 5) | (addr & 15)
+}
+
+#[test]
+fn pin_reads_after_window_port_writes() {
+    for pin in [3, 6, 9] {
+        let code = [
+            0,
+            0,
+            0,
+            0,
+            reg_io(0xb800, 16, pin + 1),
+            reg_io(0xb800, 16, pin + 2),
+            reg_io(0xb000, 17, pin),
+            0,
+            0,
+        ];
+        compare_io_program(&code, |s| s.cpu.r[16] = 1, &[14, 30]);
+    }
+}
+
+#[test]
+fn short_io_register_addressing() {
+    for addr in [0x26, 0x15, 3, 4, 5, 0x1e] {
+        // TCNT0, TIFR0, PINB, DDRB, PORTB, GPIOR0
+        let mut code = vec![0, reg_io(0xb800, 16, addr), reg_io(0xb000, 17, addr)];
+        if addr < 32 {
+            // bit instructions encode a five-bit address
+            for op in [0x9a00, 0x9900, 0x9800, 0x9b00] {
+                code.extend([op | (addr << 3), 0x9523]); // INC r18 makes skips observable
+            }
+        }
+        compare_io_program(
+            &code,
+            |s| {
+                s.cpu.r[16] = 0xa5;
+                s.timer0.tccrb = 1;
+            },
+            &[32, 22],
+        );
+    }
+}
+
+#[test]
+fn compute_firmware_with_slice_inputs() {
+    for name in ["adc_compute", "millis_compute"] {
+        let Some(elf) = essiun_testkit::firmware::build_avr_asm(DIR, name) else {
+            continue;
+        };
+        let make = || {
+            let mut s = Atmega328pSystem::new();
+            s.load_elf(&elf).unwrap();
+            s.usart0.io_write(0xc1, 0x10);
+            s
+        };
+        compare_varied_slices(
+            make(),
+            make(),
+            &[17, 300, 3100, 16000, 31000],
+            inject_inputs,
+        );
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+    #[test]
+    fn mixed_window_io_addressing_modes(
+        ops in prop::collection::vec((0..10u8, 0x20..=0xffu16, any::<u8>()), 8..64),
+        interrupts in any::<[u8;6]>(),
+    ) {
+        let mut code = vec![0, 0x9100, 0x3e, 0x9478]; // guaranteed classified access before SEI
+        for (form, data, value) in ops {
+            let addr = (data - 0x20) & 63;
+            let k = u16::from(value);
+            code.push(0xe000 | ((k & 0xf0) << 4) | (k & 15)); // LDI r16,value
+            match form {
+                0 => code.push(reg_io(0xb000,17,addr)),
+                1 => code.push(reg_io(0xb800,16,addr)),
+                2..=5 => {
+                    let op = [0x9a00,0x9800,0x9900,0x9b00][usize::from(form-2)];
+                    code.extend([op | ((addr & 31) << 3) | (k & 7), 0x9523]);
+                }
+                6 | 7 => {
+                    let x = addr + 0x20;
+                    code.extend([0xe0a0 | ((x & 0xf0)<<4) | (x & 15), // LDI XL,x (XH starts zero)
+                        if form == 6 {0x911c} else {0x930c}]);
+                }
+                _ => code.extend([if form == 8 {0x9110} else {0x9300},data]),
+            }
+        }
+        compare_program_with_inputs(&code, |s| {
+            for (addr,value) in [0x69,0x68,0x6b,0x6c,0x6d,0x3d].into_iter().zip(interrupts) {
+                s.extint.io_write(addr,value);
+            }
+            s.timer0.tccrb=1;
+            s.timer2.tccrb=1;
+            s.adc.io_write(0x7a,0xe0);
+            s.usart0.io_write(0xc1,0x18);
+        }, &[12,19,50,80,160,400], inject_inputs);
     }
 }

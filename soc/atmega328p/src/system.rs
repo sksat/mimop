@@ -375,7 +375,9 @@ impl Atmega328pSystem {
         }
     }
 
-    // Inlining the step tail keeps step_one's codegen unchanged.
+    // Measured: without inline(always), blink/step_one costs +2.8% Ir and
+    // timer IRQ run_until +1.7% (DESIGN.md §12.1 ATmega328P 5.). This
+    // depends on LLVM inlining decisions; re-measure if the shape changes.
     #[inline(always)]
     fn finish_step(&mut self, i_flag_before: bool) {
         // Sample GPIO pins AFTER bus → GPIO sync so a same-instruction
@@ -830,7 +832,7 @@ impl Atmega328pSystem {
                 return false;
             }
         }
-        self.irq_inhibit = false;
+        debug_assert!(!self.irq_inhibit);
         true
     }
 
