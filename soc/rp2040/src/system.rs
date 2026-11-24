@@ -1075,14 +1075,6 @@ impl Rp2040System {
                             pio_next_due(sys_bus.periph)
                         }
                     );
-                    if INLINE_DMA && sys_bus.effects.batch_dma_next == u64::MAX {
-                        debug_assert!(
-                            sys_bus
-                                .dma
-                                .peek_transfer_with(|treq| dreq_asserted(sys_bus.periph, treq))
-                                .is_none()
-                        );
-                    }
                 }
                 sys_bus.profile.inc_total_steps();
                 sys_bus.profile.inc_cpu_steps();
@@ -1114,6 +1106,14 @@ impl Rp2040System {
                 {
                     slow_result = Some(QuietExit::Cpu(0, Some(result)));
                     break;
+                }
+                if INLINE_DMA && sys_bus.effects.batch_dma_next == u64::MAX {
+                    debug_assert!(
+                        sys_bus
+                            .dma
+                            .peek_transfer_with(|treq| dreq_asserted(sys_bus.periph, treq))
+                            .is_none()
+                    );
                 }
                 if INLINE_PIO && next == tick.0 {
                     if INLINE_DMA && sys_bus.effects.batch_dma_next == tick.0 {
@@ -1270,14 +1270,6 @@ impl Rp2040System {
                         next,
                         pio_next_due(sys_bus.periph).min(sys_bus.effects.batch_dma_next)
                     );
-                    if inline_dma && sys_bus.effects.batch_dma_next == u64::MAX {
-                        debug_assert!(
-                            sys_bus
-                                .dma
-                                .peek_transfer_with(|treq| dreq_asserted(sys_bus.periph, treq))
-                                .is_none()
-                        );
-                    }
                 }
                 sys_bus.profile.inc_total_steps();
                 self.fused_dual_ticks += 1;
@@ -1359,6 +1351,14 @@ impl Rp2040System {
                 std::mem::swap(&mut sys_bus.nvic, &mut next_nvic);
                 if awake1 {
                     step_core!(1, MasterId::Cpu1, cpu1, cache1, stack1);
+                }
+                if inline_dma && sys_bus.effects.batch_dma_next == u64::MAX {
+                    debug_assert!(
+                        sys_bus
+                            .dma
+                            .peek_transfer_with(|treq| dreq_asserted(sys_bus.periph, treq))
+                            .is_none()
+                    );
                 }
                 if inline_pio && next == tick.0 {
                     if inline_dma

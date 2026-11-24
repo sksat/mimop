@@ -302,6 +302,14 @@ fn dma_fifo_and_mmio_escape_equivalence() {
             sys
         };
         compare_every_tick(make, 6);
+        if matches!(dst, 0x4003_4000 | 0x4003_c008 | 0x4001_4004) {
+            let mut probe = make();
+            probe.run_until(Tick(6));
+            assert!(
+                probe.batch_exits() > 0,
+                "DMA destination {dst:#x} must escape"
+            );
+        }
     }
 }
 
@@ -518,6 +526,85 @@ fn dma_cpu_bank_contention_and_reads() {
         #[cfg(feature = "profile")]
         if code[0] == 0x6008 {
             assert!(probe.profile.dma_stalls > 0);
+        }
+    }
+}
+
+#[test]
+fn dma_single_core_slow_exit() {
+    for code in [[0xbf40u16, 0xe7fd], [0xbf20, 0xe7fd]] {
+        let make = || {
+            let mut sys = settled(parked_loop());
+            load(&code, 0x2000_0000, &mut sys);
+            sys.core0.cpu.pc = 0x2000_0000;
+            dma_channel(&mut sys, 0, 0x2001_0000, 0x4003_4000, 50, 2, 0x3f, 0);
+            sys
+        };
+        compare_every_tick(make, 30);
+        let mut probe = make();
+        probe.run_until(Tick(30));
+        assert!(probe.batch_exits() > 0);
+    }
+}
+
+#[test]
+fn dma_dual_core_bank_contention() {
+    for dma_writes_shared_bank in [false, true] {
+        let make = |contended: bool| {
+            let mut sys = dual(&[0x6008, 0xe7fd], &[0x6008, 0xe7fd], |s| {
+                s.core0.cpu.r[0] = 0xaaaa;
+                s.core1.cpu.r[0] = 0xbbbb;
+                s.core0.cpu.r[1] = if contended {
+                    if dma_writes_shared_bank {
+                        0x2002_0004
+                    } else {
+                        0x2001_0004
+                    }
+                } else {
+                    0x2004_0004
+                };
+                s.core1.cpu.r[1] = if contended {
+                    if dma_writes_shared_bank {
+                        0x2002_0014
+                    } else {
+                        0x2002_0008
+                    }
+                } else {
+                    0x2004_1008
+                };
+            });
+            for i in 0..64u32 {
+                sys.bus.sram_mut().write32(0x2001_0004 + i * 4, i + 1);
+            }
+            dma_channel(
+                &mut sys,
+                0,
+                0x2001_0004,
+                0x2002_0000,
+                64,
+                2,
+                0x3f,
+                (1 << 4) | (1 << 5),
+            );
+            sys
+        };
+        check(|| make(true), 60);
+        let mut contended = make(true);
+        let mut clear = make(false);
+        contended.run_until(Tick(60));
+        clear.run_until(Tick(60));
+        assert!(
+            contended.dma.read_reg(0) < clear.dma.read_reg(0),
+            "DMA must stall on a CPU-owned bank: writes_shared_bank={dma_writes_shared_bank}, read pointers {:#x} vs {:#x}",
+            contended.dma.read_reg(0),
+            clear.dma.read_reg(0)
+        );
+        #[cfg(feature = "profile")]
+        {
+            assert!(contended.profile.dma_stalls > 0);
+            if dma_writes_shared_bank {
+                assert!(contended.profile.cpu_stalls > 0);
+            }
         }
     }
 }

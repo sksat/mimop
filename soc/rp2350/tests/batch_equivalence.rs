@@ -336,8 +336,7 @@ fn dma_unpaced_memory_transfer_fuses() {
         );
         sys
     };
-    compare_every_tick_n(make, 96);
-    compare(make(), make());
+    check(make, 96);
     let mut probe = make();
     probe.run_until(Tick(512));
     assert!(probe.fused_ticks() > 100);
@@ -386,8 +385,8 @@ fn dma_fifo_and_escape_equivalence() {
         (0x2000_0100, 0x5020_0010, 0, false), // native byte TXF
         (0x2000_0100, 0x5020_001d, 0, false), // byte inside TXF3
         (0x5020_0020, 0x2000_0200, 0, false), // RXF byte pop
-        (0x2000_0100, 0x4003_4000, 2, true),  // UART DR
-        (0x2000_0100, 0x4003_4000, 0, true),  // native byte UART DR
+        (0x2000_0100, 0x4007_0000, 2, true),  // UART0 DR
+        (0x2000_0100, 0x4007_0000, 0, true),  // native byte UART0 DR
         (0x2000_0100, 0x5060_0004, 2, true),  // HSTX FIFO
         (0x2000_0100, 0x5020_0000, 0, true),  // dropped PIO control
         (0x5020_0004, 0x2000_0200, 0, true),  // dropped PIO status read
@@ -399,7 +398,7 @@ fn dma_fifo_and_escape_equivalence() {
             }
             sys
         };
-        compare_every_tick_n(make, 8);
+        check(make, 8);
         let mut probe = make();
         probe.run_until(Tick(8));
         if escapes {
@@ -424,7 +423,7 @@ fn dma_completion_irq_lines_equivalence() {
                 }
                 sys
             };
-            compare_every_tick_n(make, 20);
+            check(make, 20);
             let mut probe = make();
             probe.run_until(Tick(20));
             if enabled {
@@ -451,7 +450,7 @@ fn dma_overwrites_fused_code_and_cpu_memory_accesses() {
             .load(0x2000_0100, &0xe7fd_3002u32.to_le_bytes());
         sys
     };
-    compare_every_tick_n(make_code, 20);
+    check(make_code, 20);
     let mut probe = make_code();
     probe.run_until(Tick(20));
     assert!(reg(&mut probe, 0, 0) >= 10);
@@ -466,7 +465,7 @@ fn dma_overwrites_fused_code_and_cpu_memory_accesses() {
             cpu(&mut sys, 0).reg.r[1] = address;
             sys
         };
-        compare_every_tick_n(make, 32);
+        check(make, 32);
     }
 }
 
@@ -481,7 +480,7 @@ fn dma_pio_paced_and_rearmed_after_step() {
         sys.periph.pio0.set_ctrl(1, Tick(0));
         sys
     };
-    compare_every_tick_n(make_tx, 80);
+    check(make_tx, 80);
     let mut probe = make_tx();
     probe.run_until(Tick(120));
     assert!(probe.fused_ticks() > 80);
@@ -506,7 +505,7 @@ fn dma_pio_paced_and_rearmed_after_step() {
             .write_reg(0x4c, 1 | (2 << 2) | (1 << 5) | (5 << 15), WriteKind::Normal);
         sys
     };
-    compare_every_tick_n(make_rx, 80);
+    check(make_rx, 80);
 }
 
 #[test]
@@ -531,10 +530,44 @@ fn dma_dual_core_and_sleeping_cores() {
             cpu(&mut sys, 1).reg.r[1] = 0x2000_0300;
             sys
         };
-        compare_every_tick_n(make, 40);
+        check(make, 40);
         let mut probe = make();
         probe.run_until(Tick(120));
         assert!(probe.fused_dual_ticks() > 0);
+    }
+}
+
+#[test]
+fn dma_runs_while_all_cores_sleep() {
+    for (dual_core, wfi) in [(false, false), (true, false), (false, true)] {
+        let sleep = [if wfi { 0xbf30 } else { 0xbf20 }, 0xe7fd];
+        let make = || {
+            let mut sys = if dual_core {
+                dual(&sleep, &sleep, |_| {})
+            } else {
+                let mut sys = parked_loop();
+                load(&sleep, 0x2000_0000, &mut sys);
+                sys
+            };
+            for i in 0..100u32 {
+                sys.bus.sram_mut().write32(0x2000_0100 + i * 4, i + 1);
+            }
+            sys.dma.write_reg(0, 0x2000_0100, WriteKind::Normal);
+            sys.dma.write_reg(4, 0x2000_0200, WriteKind::Normal);
+            sys.dma.write_reg(8, 100, WriteKind::Normal);
+            sys.dma.write_reg(
+                12,
+                1 | (2 << 2) | (1 << 4) | (1 << 5) | (0x3f << 15),
+                WriteKind::Normal,
+            );
+            // Completion must escape the sleeping window even without NVIC enable.
+            sys.dma.write_reg(0x404, 1, WriteKind::Normal);
+            sys
+        };
+        check(make, 60);
+        let mut probe = make();
+        probe.run_until(Tick(120));
+        assert!(probe.batch_exits() > 0, "dual={dual_core} wfi={wfi}");
     }
 }
 
@@ -560,7 +593,7 @@ fn dma_breaking_instructions_on_transfer_ticks() {
                 .write_reg(12, 1 | (2 << 2) | (0x3f << 15), WriteKind::Normal);
             sys
         };
-        compare_every_tick_n(make, 40);
+        check(make, 40);
         let mut probe = make();
         probe.run_until(Tick(40));
         assert!(probe.fused_dual_ticks() > 10);
@@ -584,7 +617,7 @@ fn dma_write_invalidates_exclusive_reservation() {
             .write_reg(12, 1 | (2 << 2) | (0x3f << 15), WriteKind::Normal);
         sys
     };
-    compare_every_tick_n(make, 50);
+    check(make, 50);
     let mut probe = make();
     probe.run_until(Tick(100));
     assert!(probe.fused_ticks() > 50);

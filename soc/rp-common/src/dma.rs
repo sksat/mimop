@@ -1523,6 +1523,9 @@ mod tests {
 
     // --- has_active_channels ---
 
+    // CHAIN_TO and ring wrap are not modelled; these lifecycle tests cover
+    // explicit triggers and linear address advancement only.
+
     #[test]
     fn has_active_channels_tracks_busy() {
         let mut dma = make_dma();
@@ -1535,6 +1538,22 @@ mod tests {
         dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
         assert!(dma.has_active_channels());
 
+        dma.step(0);
+        assert!(!dma.has_active_channels());
+    }
+
+    #[test]
+    fn retrigger_busy_channel_does_not_leave_phantom_active_channel() {
+        let mut dma = make_dma();
+        let ctrl = CTRL_EN | (TREQ_UNPACED as u32) << CTRL_TREQ_SEL_SHIFT;
+        dma.write_reg(CH_TRANS_COUNT, 2, WriteKind::Normal);
+        dma.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+        assert!(dma.has_active_channels());
+        // AL1 reloads the live count while BUSY. The active bit is already set.
+        dma.write_reg(CH_AL1_TRANS_COUNT_TRIG, 2, WriteKind::Normal);
+        assert!(dma.has_active_channels());
+        dma.step(0);
+        assert!(dma.has_active_channels());
         dma.step(0);
         assert!(!dma.has_active_channels());
     }
