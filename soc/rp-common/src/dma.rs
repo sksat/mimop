@@ -409,16 +409,15 @@ impl<const N: usize> DmaControllerN<N> {
         self.irq_any_enabled
     }
 
-    /// Predict whether committing the selected transfer asserts a DMA IRQ.
-    /// Quiet completions do not latch INTR; forced bits already contribute to INTS.
+    /// Predict whether this transfer's completion asserts a DMA IRQ.
+    /// Forced bits already contribute to INTS, but do not make a non-completing
+    /// or quiet transfer a completion that raises an IRQ.
     pub fn completion_would_raise_irq(&self, ch_idx: usize) -> bool {
+        if self.channels[ch_idx].remaining != 1 || self.channels[ch_idx].irq_quiet() {
+            return false;
+        }
         let bit = 1u32 << ch_idx;
-        let pending = self.intr
-            | if self.channels[ch_idx].remaining == 1 && !self.channels[ch_idx].irq_quiet() {
-                bit
-            } else {
-                0
-            };
+        let pending = self.intr | bit;
         ((pending | self.intf0) & self.inte0)
             | ((pending | self.intf1) & self.inte1)
             | ((pending | self.intf2) & self.inte2)
@@ -809,7 +808,8 @@ mod tests {
                         dma.commit_transfer(0);
                         let asserted = (dma.ints0() | dma.ints1() | dma.ints2() | dma.ints3()) != 0;
                         assert_eq!(
-                            predicted, asserted,
+                            predicted,
+                            count == 1 && !quiet && asserted,
                             "count={count} quiet={quiet} line={line} forced={forced}"
                         );
                     }

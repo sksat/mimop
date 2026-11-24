@@ -681,7 +681,31 @@ fn dma_code_write_flushes_fused_decode() {
     let mut probe = make();
     probe.run_until(Tick(12));
     assert!(probe.core0.cpu.r[0] >= 8);
-    assert!(probe.batch_exits() > 0, "code write must escape");
+    assert_eq!(probe.bus.sram().read16(0x2000_0000), Some(0x3002));
+}
+
+#[test]
+fn dma_overwrites_next_fetched_instruction() {
+    for dual_core in [false, true] {
+        let make = || {
+            let mut sys = if dual_core {
+                dual(&[0x3001, 0x3001, 0xe7fe], &[0xe7fe], |_| {})
+            } else {
+                let mut sys = settled(parked_loop());
+                load(&[0x3001, 0x3001, 0xe7fe], 0x2000_0000, &mut sys);
+                sys.core0.cpu.pc = 0x2000_0000;
+                sys
+            };
+            sys.bus.sram_mut().write16(0x2001_0000, 0x3002);
+            dma_channel(&mut sys, 0, 0x2001_0000, 0x2000_0002, 1, 1, 0x3f, 0);
+            sys
+        };
+        compare_every_tick(make, 8);
+        let mut probe = make();
+        probe.run_until(Tick(8));
+        assert_eq!(probe.bus.sram().read16(0x2000_0002), Some(0x3002));
+        assert_eq!(probe.core0.cpu.r[0], 3, "dual_core={dual_core}");
+    }
 }
 
 #[test]

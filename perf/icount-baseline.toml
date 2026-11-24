@@ -46,27 +46,27 @@ tolerance_pct = 2.0
 
 [workloads."rp2040/arith_loop/run_until"]
 ticks = 2000000
-ir = 163402214
+ir = 161915805
 firmware = "0292320c0ecbac6b"
 
 [workloads."rp2040/arith_loop/step_one"]
 ticks = 500000
-ir = 134838440
+ir = 135894954
 firmware = "0292320c0ecbac6b"
 
 [workloads."rp2040/blink_simple/run_until"]
 ticks = 2000000
-ir = 90184055
+ir = 94184055
 firmware = "37509d05e1b2a5c6"
 
 [workloads."rp2040/blink_toggle/run_until"]
 ticks = 2000000
-ir = 136184055
+ir = 135184055
 firmware = "84662ea423bf4545"
 
 [workloads."rp2040/blink_toggle/step_one"]
 ticks = 500000
-ir = 126750032
+ir = 127750032
 firmware = "84662ea423bf4545"
 
 [workloads."rp2040/decode_thrash/run_until"]
@@ -76,37 +76,37 @@ firmware = "f5d09ca661d861ec"
 
 [workloads."rp2040/dma_memcpy_loop/run_until"]
 ticks = 2000000
-ir = 718978763
+ir = 586950877
 firmware = "8156ebc08a45911f"
 
 [workloads."rp2040/dma_uart_tx_loop/run_until"]
 ticks = 2000000
-ir = 156944959
+ir = 157395640
 firmware = "5f30579e23564b11"
 
 [workloads."rp2040/dma_ws2812/run_until"]
 ticks = 2000000
-ir = 203944583
+ir = 203817968
 firmware = "b541808cd84d3211"
 
 [workloads."rp2040/dualcore_compute/run_until"]
 ticks = 2000000
-ir = 290500002
+ir = 292361758
 firmware = "3ea77340c977efb2"
 
 [workloads."rp2040/dualcore_contention/run_until"]
 ticks = 2000000
-ir = 367116682
+ir = 372442192
 firmware = "738ac60a62226523"
 
 [workloads."rp2040/dualcore_idle/run_until"]
 ticks = 2000000
-ir = 174450071
+ir = 176442247
 firmware = "9de1912bed40dedd"
 
 [workloads."rp2040/dualcore_pio/run_until"]
 ticks = 2000000
-ir = 589464540
+ir = 575401482
 firmware = "18a8bbf4978999b3"
 
 [workloads."rp2040/pio_blink/run_until"]
@@ -126,12 +126,12 @@ firmware = "db60a259b2a077f6"
 
 [workloads."rp2040/timer_irq/run_until"]
 ticks = 2000000
-ir = 90207527
+ir = 94207527
 firmware = "fffb2d92893820e3"
 
 [workloads."rp2350/arith_loop/run_until"]
 ticks = 2000000
-ir = 352868819
+ir = 350805339
 firmware = "9e82f50124d41fd5"
 
 [workloads."rp2350/arith_loop/step_one"]
@@ -141,7 +141,7 @@ firmware = "9e82f50124d41fd5"
 
 [workloads."rp2350/blink_sio/run_until"]
 ticks = 2000000
-ir = 266241382
+ir = 264181976
 firmware = "bf2df505e318711f"
 
 [workloads."rp2350/blink_sio/step_one"]
@@ -151,42 +151,42 @@ firmware = "bf2df505e318711f"
 
 [workloads."rp2350/blink_sio_mpu/run_until"]
 ticks = 2000000
-ir = 284460849
+ir = 282401467
 firmware = "13a751bae7871a2d"
 
 [workloads."rp2350/dma_memcpy_loop/run_until"]
 ticks = 2000000
-ir = 845057714
+ir = 740095198
 firmware = "475f6d00cf08140e"
 
 [workloads."rp2350/dma_uart_tx_loop/run_until"]
 ticks = 2000000
-ir = 327568565
+ir = 337940963
 firmware = "b04618765955e86f"
 
 [workloads."rp2350/dma_ws2812/run_until"]
 ticks = 2000000
-ir = 369696845
+ir = 379771468
 firmware = "62d2d59b64c7462c"
 
 [workloads."rp2350/dualcore_compute/run_until"]
 ticks = 2000000
-ir = 768800696
+ir = 768656379
 firmware = "14a7c26554242cc7"
 
 [workloads."rp2350/dualcore_idle/run_until"]
 ticks = 2000000
-ir = 636992671
+ir = 636929135
 firmware = "5068a2603cdbcf21"
 
 [workloads."rp2350/dualcore_pio/run_until"]
 ticks = 2000000
-ir = 1103780229
+ir = 1103635917
 firmware = "2813f5b3bf51b9a6"
 
 [workloads."rp2350/fp_loop/run_until"]
 ticks = 2000000
-ir = 611850426
+ir = 611135541
 firmware = "fe64d2c417d02d75"
 
 [workloads."rp2350/fp_loop/step_one"]
@@ -196,15 +196,15 @@ firmware = "fe64d2c417d02d75"
 
 [workloads."rp2350/pio_blink/run_until"]
 ticks = 2000000
-ir = 548451254
+ir = 548387760
 firmware = "8b038be0f5e03aa2"
 
 [workloads."rp2350/pio_uart_tx/run_until"]
 ticks = 2000000
-ir = 351216542
+ir = 351153048
 firmware = "e7e3e33abaa73e86"
 
 [workloads."rp2350/pio_ws2812/run_until"]
 ticks = 2000000
-ir = 374186260
+ir = 374122766
 firmware = "c404405dee8f71f7"

@@ -170,15 +170,19 @@ fn dma_transfer_stays_local(
     channel: usize,
     transfer: &essiun_rp_common::dma::DmaTransfer,
 ) -> bool {
+    let memory = |address: u32, width: u32, is_write| {
+        (address.is_multiple_of(width) && address.wrapping_sub(0x2000_0000) <= 520 * 1024 - width)
+            || bus.is_memory_access(address, width, is_write)
+    };
     let access = |address, width, is_write| {
-        bus.is_memory_access(address, width, is_write)
-            || dma_access_stays_local(periph, address, is_write)
+        memory(address, width, is_write) || dma_access_stays_local(periph, address, is_write)
     };
     let read = transfer.read_addr;
     let write = transfer.write_addr;
     let size = transfer.data_size;
-    let write_memory = bus.is_memory_access(write, size, true);
+    let write_memory = memory(write, size, true);
     let native = size < 4
+        && !write_memory
         && matches!(
             decode_mmio(write),
             MmioRegion::Pio {
@@ -187,7 +191,7 @@ fn dma_transfer_stays_local(
             } | MmioRegion::Uart { offset: 0..=3, .. }
         );
     access(read, size, false)
-        && access(write, size, true)
+        && (write_memory || dma_access_stays_local(periph, write, true))
         && (size == 4
             || write_memory
             || native
@@ -219,7 +223,6 @@ fn step_dma_with<const INLINE: bool>(
     periph: &mut Peripherals,
     dma: &mut DmaControllerN<16>,
     monitor: &mut GlobalMonitor,
-    effects: &mut BusEffects,
     tick: Tick,
 ) -> DmaStepOutcome {
     let Some((channel, transfer)) = dma.peek_transfer_with(|treq| dreq_asserted(periph, treq))
@@ -232,12 +235,11 @@ fn step_dma_with<const INLINE: bool>(
             ..DmaStepOutcome::default()
         };
     }
-    effects.dma_escape = false;
     let mut dma_bus = Rp2350DmaBus::<INLINE> {
         bus,
         periph,
         tick,
-        effects,
+        dma_escape: false,
     };
     let written = match transfer.data_size {
         1 => {
@@ -256,15 +258,15 @@ fn step_dma_with<const INLINE: bool>(
     if written {
         monitor.observe_write(Master::Dma, transfer.write_addr, transfer.data_size);
     }
-    debug_assert!(!INLINE || !effects.dma_escape);
+    let dma_escape = dma_bus.dma_escape;
+    debug_assert!(!INLINE || !dma_escape);
     dma.commit_transfer(channel);
     let escape = if INLINE {
         debug_assert_eq!(dma.ints0() | dma.ints1() | dma.ints2() | dma.ints3(), 0);
         false
     } else {
-        effects.dma_escape
-            || (dma.has_irq_enabled()
-                && (dma.ints0() | dma.ints1() | dma.ints2() | dma.ints3()) != 0)
+        dma_escape
+            || dma.has_irq_enabled() && (dma.ints0() | dma.ints1() | dma.ints2() | dma.ints3()) != 0
     };
     DmaStepOutcome {
         transferred: true,
@@ -273,21 +275,13 @@ fn step_dma_with<const INLINE: bool>(
 }
 
 #[inline(never)]
-fn step_quiet_dma_slot(inner: &mut SystemBus<'_>, tick: Tick) -> bool {
-    let outcome = step_dma_with::<true>(
-        inner.bus,
-        inner.periph,
-        inner.dma,
-        inner.monitor,
-        inner.effects,
-        tick,
-    );
-    inner.effects.batch_dma_next = if outcome.transferred {
+fn step_quiet_dma_slot(inner: &mut SystemBus<'_>, tick: Tick, batch_dma_next: &mut u64) -> bool {
+    let outcome = step_dma_with::<true>(inner.bus, inner.periph, inner.dma, inner.monitor, tick);
+    *batch_dma_next = if outcome.transferred {
         tick.0 + 1
     } else {
         u64::MAX
     };
-    inner.effects.dma_escape = outcome.escape;
     outcome.escape
 }
 
@@ -302,14 +296,15 @@ fn quiet_tick_tail<const INLINE_DMA: bool>(
     profile: &mut ProfileCounters,
     next_pio: &mut u64,
     quiet_gpio: &mut Option<QuietGpioResolve>,
+    batch_dma_next: &mut u64,
 ) -> bool {
     // DMA rides on the inline-PIO instantiation: `cpu_only_window` sets the
     // inline flag whenever a channel is active, so a loop without it
     // carries no DMA code. `next_pio` is then the earliest of the PIO
-    // deadlines and the next DMA slot (`BusEffects::batch_dma_next`).
+    // deadlines and the next DMA slot (`batch_dma_next`).
     let inline_dma = inline_pio && INLINE_DMA;
     if inline_pio {
-        if inline_dma && inner.effects.batch_dma_next == u64::MAX {
+        if inline_dma && *batch_dma_next == u64::MAX {
             // Skipped slot: nothing has asserted a DREQ since the last
             // readiness check (see `cpu_only_window`).
             debug_assert!(
@@ -321,8 +316,8 @@ fn quiet_tick_tail<const INLINE_DMA: bool>(
         }
         if *next_pio == tick.0 {
             if inline_dma
-                && inner.effects.batch_dma_next == tick.0
-                && step_quiet_dma_slot(inner, tick)
+                && *batch_dma_next == tick.0
+                && step_quiet_dma_slot(inner, tick, batch_dma_next)
             {
                 return true;
             }
@@ -343,8 +338,8 @@ fn quiet_tick_tail<const INLINE_DMA: bool>(
                 }
                 // A PIO step is the only in-window event that can assert a
                 // DREQ; DMA precedes PIO, so re-check on the next tick.
-                if inline_dma && inner.effects.batch_dma_next == u64::MAX {
-                    inner.effects.batch_dma_next = tick.0 + 1;
+                if inline_dma && *batch_dma_next == u64::MAX {
+                    *batch_dma_next = tick.0 + 1;
                 }
                 *next_pio = pio_next_due(inner.periph);
                 quiet_gpio.as_mut().unwrap().settle(
@@ -358,7 +353,7 @@ fn quiet_tick_tail<const INLINE_DMA: bool>(
                 inner.effects.gpio_dirty = false;
             }
             if inline_dma {
-                *next_pio = pio_next_due(inner.periph).min(inner.effects.batch_dma_next);
+                *next_pio = pio_next_due(inner.periph).min(*batch_dma_next);
             }
         } else if inner.effects.gpio_dirty {
             resolve_gpio_with(inner.periph, resolved_gpio, resolved_gpio_hi, profile);
@@ -1754,25 +1749,21 @@ impl Rp2350System {
 
     /// Advance one DMA slot at the incremented reference tick.
     fn step_dma(&mut self) -> DmaStepOutcome {
-        let mut effects = BusEffects::default();
         step_dma_with::<false>(
             &mut self.bus,
             &mut self.periph,
             &mut self.dma,
             &mut self.global_monitor,
-            &mut effects,
             self.current_tick,
         )
     }
 
     fn step_inline_dma(&mut self) -> DmaStepOutcome {
-        let mut effects = BusEffects::default();
         step_dma_with::<true>(
             &mut self.bus,
             &mut self.periph,
             &mut self.dma,
             &mut self.global_monitor,
-            &mut effects,
             self.current_tick,
         )
     }
@@ -2382,7 +2373,7 @@ impl Rp2350System {
         end: Tick,
     ) -> bool {
         self.batch_break = false;
-        let (tick, slow, effects, fused_ticks) = {
+        let (tick, slow, effects, fused_ticks, dma_escaped) = {
             let CpuCore::Arm(state) = &mut self.core0 else {
                 unreachable!("checked above")
             };
@@ -2421,6 +2412,7 @@ impl Rp2350System {
             let mut tick = self.current_tick;
             let mut fused_ticks = 0u64;
             let mut slow = None;
+            let mut dma_escaped = false;
             let mut next_pio = if INLINE_PIO {
                 pio_next_due(cpu_bus.inner().periph)
             } else {
@@ -2428,8 +2420,9 @@ impl Rp2350System {
             };
             // DMA runs at the incremented tick, so its first slot is tick + 1.
             let inline_dma = INLINE_PIO && INLINE_DMA;
+            let mut batch_dma_next = u64::MAX;
             if inline_dma {
-                cpu_bus.inner_mut().effects.batch_dma_next = tick.0 + 1;
+                batch_dma_next = tick.0 + 1;
                 next_pio = next_pio.min(tick.0 + 1);
             }
             let mut quiet_gpio = INLINE_PIO.then(|| QuietGpioResolve::new(cpu_bus.inner().periph));
@@ -2439,8 +2432,7 @@ impl Rp2350System {
                     debug_assert_eq!(
                         next_pio,
                         if INLINE_DMA {
-                            pio_next_due(cpu_bus.inner().periph)
-                                .min(cpu_bus.inner().effects.batch_dma_next)
+                            pio_next_due(cpu_bus.inner().periph).min(batch_dma_next)
                         } else {
                             pio_next_due(cpu_bus.inner().periph)
                         }
@@ -2472,7 +2464,9 @@ impl Rp2350System {
                     &mut self.profile,
                     &mut next_pio,
                     &mut quiet_gpio,
+                    &mut batch_dma_next,
                 ) {
+                    dma_escaped = true;
                     break;
                 }
                 // settle_tick's probes; a DMA escape above counts them there.
@@ -2480,14 +2474,14 @@ impl Rp2350System {
                 self.profile.inc_irq_checks();
             }
             let _ = cpu_bus.into_inner();
-            (tick, slow, effects, fused_ticks)
+            (tick, slow, effects, fused_ticks, dma_escaped)
         };
         self.fused_ticks += fused_ticks;
         self.current_tick = tick;
         if INLINE_PIO {
             self.gpio_dirty = effects.gpio_dirty;
         }
-        if INLINE_DMA && effects.dma_escape {
+        if INLINE_DMA && dma_escaped {
             self.batch_break = true;
             self.batch_exits += 1;
             self.settle_tick();
@@ -2507,7 +2501,7 @@ impl Rp2350System {
         let awake0 = !self.is_asleep(0);
         let awake1 = !self.is_asleep(1);
         self.batch_break = false;
-        let (tick, slow, effects, fused_ticks) = {
+        let (tick, slow, effects, fused_ticks, dma_escaped) = {
             let (CpuCore::Arm(state0), CpuCore::Arm(state1)) = (&mut self.core0, &mut self.core1)
             else {
                 unreachable!("checked above")
@@ -2574,6 +2568,7 @@ impl Rp2350System {
             let mut tick = self.current_tick;
             let mut fused_ticks = 0u64;
             let mut slow = None;
+            let mut dma_escaped = false;
             let mut next_pio = if inline_pio {
                 pio_next_due(cpu_bus.inner().periph)
             } else {
@@ -2581,8 +2576,9 @@ impl Rp2350System {
             };
             // DMA runs at the incremented tick, so its first slot is tick + 1.
             let inline_dma = inline_pio && INLINE_DMA;
+            let mut batch_dma_next = u64::MAX;
             if inline_dma {
-                cpu_bus.inner_mut().effects.batch_dma_next = tick.0 + 1;
+                batch_dma_next = tick.0 + 1;
                 next_pio = next_pio.min(tick.0 + 1);
             }
             let mut quiet_gpio = inline_pio.then(|| QuietGpioResolve::new(cpu_bus.inner().periph));
@@ -2592,8 +2588,7 @@ impl Rp2350System {
                     debug_assert_eq!(
                         next_pio,
                         if INLINE_DMA {
-                            pio_next_due(cpu_bus.inner().periph)
-                                .min(cpu_bus.inner().effects.batch_dma_next)
+                            pio_next_due(cpu_bus.inner().periph).min(batch_dma_next)
                         } else {
                             pio_next_due(cpu_bus.inner().periph)
                         }
@@ -2646,7 +2641,9 @@ impl Rp2350System {
                     &mut self.profile,
                     &mut next_pio,
                     &mut quiet_gpio,
+                    &mut batch_dma_next,
                 ) {
+                    dma_escaped = true;
                     break;
                 }
                 // settle_tick's probes; a DMA escape above counts them there.
@@ -2655,14 +2652,14 @@ impl Rp2350System {
                 self.profile.inc_irq_checks();
             }
             let _ = cpu_bus.into_inner();
-            (tick, slow, effects, fused_ticks)
+            (tick, slow, effects, fused_ticks, dma_escaped)
         };
         self.fused_dual_ticks += fused_ticks;
         self.current_tick = tick;
         if inline_pio {
             self.gpio_dirty = effects.gpio_dirty;
         }
-        if INLINE_DMA && effects.dma_escape {
+        if INLINE_DMA && dma_escaped {
             self.batch_break = true;
             self.batch_exits += 1;
             self.settle_tick();
@@ -3326,13 +3323,13 @@ struct Rp2350DmaBus<'a, const INLINE: bool = false> {
     /// Current tick — PIO `write_reg` needs it for the CTRL path; for the
     /// TXF window it is unused but the API requires a value.
     tick: Tick,
-    effects: &'a mut BusEffects,
+    dma_escape: bool,
 }
 
 impl<'a, const INLINE: bool> Rp2350DmaBus<'a, INLINE> {
     fn mark_escape(&mut self, address: u32, is_write: bool) {
         if !INLINE || cfg!(debug_assertions) {
-            self.effects.dma_escape |= !dma_access_stays_local(self.periph, address, is_write);
+            self.dma_escape |= !dma_access_stays_local(self.periph, address, is_write);
         }
     }
 
@@ -3645,8 +3642,6 @@ struct BusEffects {
     fifo_drained: bool,
     /// Any access to a peripheral or control register ends a CPU-only run.
     mmio_accessed: bool,
-    dma_escape: bool,
-    batch_dma_next: u64,
 }
 
 impl<'a> SystemBus<'a> {
@@ -5802,12 +5797,11 @@ mod tests {
         // Seed UART0 IMSC = 0x01.
         sys.periph.uart0.write(0x038, 0x01);
         {
-            let mut effects = BusEffects::default();
             let mut dbus = Rp2350DmaBus::<false> {
                 bus: &mut sys.bus,
                 periph: &mut sys.periph,
                 tick: sys.current_tick,
-                effects: &mut effects,
+                dma_escape: false,
             };
             let set_alias = UART0_BASE + 0x2000 + 0x038;
             assert!(dbus.write32(set_alias, 0x04), "UART register write routed");
@@ -7843,12 +7837,11 @@ mod tests {
         let mut sys = Rp2350System::new();
         let tick = sys.current_tick;
         {
-            let mut effects = BusEffects::default();
             let mut dbus = Rp2350DmaBus::<false> {
                 bus: &mut sys.bus,
                 periph: &mut sys.periph,
                 tick,
-                effects: &mut effects,
+                dma_escape: false,
             };
             // TXF push allowed.
             assert!(
@@ -7884,12 +7877,11 @@ mod tests {
         sys.periph.pio0.fifo[1].rx_push(0xC0FFEE00);
         let tick = sys.current_tick;
         {
-            let mut effects = BusEffects::default();
             let mut dbus = Rp2350DmaBus::<false> {
                 bus: &mut sys.bus,
                 periph: &mut sys.periph,
                 tick,
-                effects: &mut effects,
+                dma_escape: false,
             };
             let got = dbus.read32(PIO0_BASE + PIO_RXF0 + 4).expect("RXF1 read OK");
             assert_eq!(got, 0xC0FFEE00, "DMA RXF pop must return pushed value");
@@ -8378,12 +8370,11 @@ mod tests {
         let mut sys = Rp2350System::new();
         let tick = sys.current_tick;
         {
-            let mut effects = BusEffects::default();
             let mut dbus = Rp2350DmaBus::<false> {
                 bus: &mut sys.bus,
                 periph: &mut sys.periph,
                 tick,
-                effects: &mut effects,
+                dma_escape: false,
             };
             assert!(dbus.write32(HSTX_FIFO_WR, 0xDEAD_BEEF));
             assert!(dbus.write8(HSTX_FIFO_WR, 0xA5), "byte → one push");
