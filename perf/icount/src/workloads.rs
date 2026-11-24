@@ -24,6 +24,7 @@ pub enum Path {
     AvrWindow(f64),
     Batched(f64),
     Fused(f64),
+    FusedDual(f64),
     StepOne,
     Any,
 }
@@ -40,7 +41,7 @@ impl PathStats {
     }
     pub fn violation(&self) -> Option<String> {
         let min = match self.path {
-            Path::AvrWindow(v) | Path::Batched(v) | Path::Fused(v) => v,
+            Path::AvrWindow(v) | Path::Batched(v) | Path::Fused(v) | Path::FusedDual(v) => v,
             Path::StepOne if self.count != 0 => {
                 return Some(format!(
                     "{} moved {} ticks during step_one",
@@ -100,13 +101,20 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
     ("rp2040", "pio_ws2812", "run_until", "c", Path::Fused(90.0)),
     // PIO UART transmit and FIFO polling.
     ("rp2040", "pio_uart_tx", "run_until", "c", Path::Fused(90.0)),
+    (
+        "rp2040",
+        "dualcore_compute",
+        "run_until",
+        "c",
+        Path::FusedDual(90.0),
+    ),
     // Dual-core idle batch scheduling.
     (
         "rp2040",
         "dualcore_idle",
         "run_until",
         "asm",
-        Path::Batched(90.0),
+        Path::FusedDual(90.0),
     ),
     // Dual-core shared-memory contention.
     (
@@ -114,7 +122,7 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "dualcore_contention",
         "run_until",
         "asm",
-        Path::Batched(90.0),
+        Path::FusedDual(90.0),
     ),
     // GPIO toggle through one-step dispatch.
     ("rp2040", "blink_toggle", "step_one", "asm", Path::StepOne),
@@ -301,11 +309,14 @@ impl WorkloadState {
     fn path_count(&self, path: Path) -> (&'static str, u64) {
         match (&self.system, path) {
             (System::Avr(s), _) => ("window_insns/cycles", s.window_insns()),
+            (System::Rp2040(s), Path::FusedDual(_)) => {
+                ("fused_dual_ticks/ticks", s.fused_dual_ticks())
+            }
             (System::Rp2040(s), Path::Fused(_)) => ("fused_ticks/ticks", s.fused_ticks()),
             (System::Rp2350(s), Path::Fused(_)) => ("fused_ticks/ticks", s.fused_ticks()),
             (System::Rp2040(s), Path::StepOne) => (
                 "batched+fused_ticks/ticks",
-                s.batched_ticks() + s.fused_ticks(),
+                s.batched_ticks() + s.fused_ticks() + s.fused_dual_ticks(),
             ),
             (System::Rp2040(s), _) => ("batched_ticks/ticks", s.batched_ticks()),
             (System::Rp2350(s), Path::StepOne) => (

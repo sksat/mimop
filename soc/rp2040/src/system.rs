@@ -315,6 +315,7 @@ pub struct Rp2040System {
     /// (diagnostic; lets tests check the batch path actually runs).
     batched_ticks: u64,
     fused_ticks: u64,
+    fused_dual_ticks: u64,
     batch_exits: u64,
     code_cache_flushes: u64,
 }
@@ -376,6 +377,7 @@ impl Rp2040System {
             boot_params: None,
             batched_ticks: 0,
             fused_ticks: 0,
+            fused_dual_ticks: 0,
             batch_exits: 0,
             code_cache_flushes: 0,
         }
@@ -683,6 +685,12 @@ impl Rp2040System {
         self.fused_ticks
     }
 
+    /// Ticks run in the fused dual-core quiet loop, including the exiting tick.
+    /// Diagnostic only: `step_one` never counts.
+    pub fn fused_dual_ticks(&self) -> u64 {
+        self.fused_dual_ticks
+    }
+
     /// Ticks that left a CPU-only or fused batch through the slow path.
     pub fn batch_exits(&self) -> u64 {
         self.batch_exits
@@ -723,6 +731,15 @@ impl Rp2040System {
             );
             if !core1_running && !self.core0.is_wfe_sleeping() {
                 if self.run_core0_quiet::<INLINE_PIO>(end) {
+                    return;
+                }
+                continue;
+            }
+            if !INLINE_PIO
+                && core1_running
+                && (!self.core0.is_wfe_sleeping() || !self.core1.is_wfe_sleeping())
+            {
+                if self.run_dual_quiet(end) {
                     return;
                 }
                 continue;
@@ -890,6 +907,130 @@ impl Rp2040System {
             if INLINE_PIO {
                 self.step_due_pio();
                 self.settle_gpio();
+            }
+            self.count_quiet_tick_probes();
+            self.bus.reset_banks();
+            self.current_tick.advance_one();
+        }
+        false
+    }
+
+    /// CPU0 then CPU1 with one bus view and one inlined interpreter site.
+    /// Sleep state stays fixed until an instruction needs post-processing.
+    #[inline(never)]
+    fn run_dual_quiet(&mut self, end: Tick) -> bool {
+        if self.bus.take_code_dirty() {
+            self.flush_code_caches();
+        }
+        let awake = [!self.core0.is_wfe_sleeping(), !self.core1.is_wfe_sleeping()];
+        let (tick, slow) = {
+            let (cpu0, nvic0, cache0, stack0) = self.core0.as_dual_parts_mut();
+            let (cpu1, nvic1, cache1, stack1) = self.core1.as_dual_parts_mut();
+            let mut cores = [(cpu0, cache0, stack0), (cpu1, cache1, stack1)];
+            // Swap references at each core boundary, including sleeping cores.
+            // Every complete tick leaves the bus bound to CPU1 again.
+            let mut next_nvic = nvic0;
+            let mut sys_bus = SystemBus {
+                bus: &mut self.bus,
+                nvic: nvic1,
+                core_id: 1,
+                periph: &mut self.periph,
+                dma: &mut self.dma,
+                current_tick: self.current_tick,
+                profile: &mut self.profile,
+                effects: &mut self.effects,
+            };
+            let mut tick = self.current_tick;
+            let mut slow = None;
+            'ticks: while tick < end {
+                sys_bus.profile.inc_total_steps();
+                self.fused_dual_ticks += 1;
+                sys_bus.effects.batch_break = false;
+                for (c, (cpu, cache, stack)) in cores.iter_mut().enumerate() {
+                    std::mem::swap(&mut sys_bus.nvic, &mut next_nvic);
+                    if !awake[c] {
+                        continue;
+                    }
+                    sys_bus.core_id = c as u32;
+                    sys_bus.current_tick = tick;
+                    sys_bus.profile.inc_cpu_steps();
+                    let master = if c == 0 {
+                        MasterId::Cpu0
+                    } else {
+                        MasterId::Cpu1
+                    };
+                    let mut snapshot = None;
+                    let (result, full) = match cached_decode(cache, cpu, &mut sys_bus, &master) {
+                        Ok((insn, width, full)) => {
+                            // Only full instructions can write SRAM. With DMA idle,
+                            // CPU0 is the only possible prior owner this tick.
+                            if c == 1 && full && sys_bus.bus.has_prior_sram_owner() {
+                                snapshot = Some(((**cpu).clone(), stack.len()));
+                            }
+                            (
+                                execute::execute_decoded(cpu, &mut sys_bus, &master, insn, width),
+                                full,
+                            )
+                        }
+                        Err(e) => (Err(e), false),
+                    };
+                    if let Some((saved, depth)) = snapshot
+                        && sys_bus.bus.was_stalled(&master)
+                    {
+                        **cpu = saved;
+                        stack.truncate(depth);
+                        sys_bus.profile.inc_cpu_stalls();
+                        sys_bus.effects.cpu_flags = 0;
+                        // Partial writes, ownership and code dirtiness persist.
+                        // None means rollback: skip finish_cpu_step entirely.
+                        if sys_bus.effects.batch_break || sys_bus.bus.is_code_dirty() {
+                            slow = Some((c, None));
+                            break 'ticks;
+                        }
+                        continue;
+                    }
+                    if result.is_err()
+                        || (full
+                            && (sys_bus.effects.batch_break
+                                || sys_bus.effects.cpu_flags != 0
+                                || sys_bus.bus.is_code_dirty()
+                                || cpu.sev_requested
+                                || cpu.wfe_requested
+                                || crate::cpu::exception::is_exc_return(cpu.pc)))
+                    {
+                        slow = Some((c, Some(result)));
+                        break 'ticks;
+                    }
+                }
+                if sys_bus.periph.timer.has_armed_alarms() {
+                    sys_bus.profile.inc_timer_settles();
+                }
+                sys_bus.profile.inc_irq_checks();
+                sys_bus.bus.reset_banks();
+                tick.advance_one();
+            }
+            (tick, slow)
+        };
+        self.current_tick = tick;
+        if let Some((core, result)) = slow {
+            self.batch_exits += 1;
+            if let Some(result) = result {
+                self.finish_cpu_step(core, result);
+            }
+            if core == 0 {
+                if self.effects.batch_break {
+                    self.tick_body::<false, true>();
+                    return true;
+                }
+                // SEV may have woken CPU1. step_cpu also flushes code changed
+                // by CPU0 before CPU1 fetches on this same tick.
+                if !self.core1.is_wfe_sleeping() {
+                    self.step_cpu(1);
+                }
+            }
+            if self.effects.batch_break {
+                self.tick_body::<false, false>();
+                return true;
             }
             self.count_quiet_tick_probes();
             self.bus.reset_banks();

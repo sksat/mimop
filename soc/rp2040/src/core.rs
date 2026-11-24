@@ -89,6 +89,18 @@ impl Core {
         (&mut self.cpu, &mut self.nvic, &mut self.decode_cache)
     }
 
+    /// Disjoint execution state plus the exception stack for contention rollback.
+    pub(crate) fn as_dual_parts_mut(
+        &mut self,
+    ) -> (&mut CpuState, &mut Nvic, &mut DecodeCache, &mut Vec<u8>) {
+        (
+            &mut self.cpu,
+            &mut self.nvic,
+            &mut self.decode_cache,
+            &mut self.active_exception_stack,
+        )
+    }
+
     /// Push an exception number onto the active exception stack.
     /// Called during exception entry. Panics if nesting exceeds MAX_EXCEPTION_DEPTH.
     pub fn push_active_exception(&mut self, exception_number: u8) {

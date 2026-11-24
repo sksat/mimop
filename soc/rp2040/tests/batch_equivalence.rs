@@ -127,6 +127,26 @@ fn assert_same(reference: &Rp2040System, candidate: &Rp2040System, what: &str) {
     #[cfg(feature = "profile")]
     {
         assert_eq!(
+            reference.profile.total_steps, candidate.profile.total_steps,
+            "{what}: total_steps"
+        );
+        assert_eq!(
+            reference.profile.cpu_steps, candidate.profile.cpu_steps,
+            "{what}: cpu_steps"
+        );
+        assert_eq!(
+            reference.profile.cpu_stalls, candidate.profile.cpu_stalls,
+            "{what}: cpu_stalls"
+        );
+        assert_eq!(
+            reference.profile.irq_checks, candidate.profile.irq_checks,
+            "{what}: irq_checks"
+        );
+        assert_eq!(
+            reference.profile.timer_settles, candidate.profile.timer_settles,
+            "{what}: timer_settles"
+        );
+        assert_eq!(
             reference.profile.bus_reads, candidate.profile.bus_reads,
             "{what}"
         );
@@ -262,6 +282,7 @@ fn c_firmware() {
         "pio_loopback",
         "dma_memcpy",
         "arith_loop",
+        "dualcore_compute",
         "dma_uart_tx",
         "dma_pio_tx",
         "uart_dual_echo",
@@ -1255,9 +1276,9 @@ fn dual_core_batch_path_is_taken() {
     let mut sys = dual(&[0xE7FE], &[0xE7FE], |_| {});
     sys.run_until(Tick(100_000));
     assert!(
-        sys.batched_ticks() >= 99_000,
+        sys.fused_dual_ticks() >= 99_000,
         "dual parked loop batched only {} of 100000 ticks",
-        sys.batched_ticks()
+        sys.fused_dual_ticks()
     );
     if let Some(elf) =
         essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "dualcore_idle")
@@ -1266,9 +1287,9 @@ fn dual_core_batch_path_is_taken() {
         sys.run_until(Tick(100_000));
         assert!(sys.core1.is_running());
         assert!(
-            sys.batched_ticks() >= 90_000,
+            sys.fused_dual_ticks() >= 90_000,
             "dualcore_idle batched only {} of 100000 ticks",
-            sys.batched_ticks()
+            sys.fused_dual_ticks()
         );
     }
 }
@@ -1292,7 +1313,7 @@ fn dual_core_sram_writes_same_and_different_bank() {
         };
         let mut probe = make();
         probe.run_until(Tick(3_000));
-        assert!(probe.batched_ticks() >= 2_500, "{name}: batched");
+        assert!(probe.fused_dual_ticks() >= 2_500, "{name}: batched");
         if core1_addr == 0x2001_0000 {
             assert!(probe.bus.contention_count() > 0, "{name}: contended");
         } else {
@@ -1319,7 +1340,7 @@ fn core1_rolled_back_inside_batch() {
     };
     let mut probe = make();
     probe.run_until(Tick(3_000));
-    assert!(probe.batched_ticks() >= 2_500, "batched");
+    assert!(probe.fused_dual_ticks() >= 2_500, "batched");
     assert!(
         probe.bus.contention_count() > 100,
         "core 1 contended on batched ticks: {}",
@@ -1380,7 +1401,7 @@ fn fifo_push_wakes_wfe_and_drains() {
             "every pushed word popped in order"
         );
         assert!(
-            probe.batched_ticks() >= 1_500,
+            probe.fused_dual_ticks() >= 1_500,
             "batched between FIFO accesses"
         );
         check(make, 100);
@@ -1412,7 +1433,7 @@ fn sev_wakes_the_other_core_inside_a_batch() {
             &probe.core0
         };
         assert!(woken.cpu.r[4] > 300, "waiter woken repeatedly");
-        assert!(probe.batched_ticks() >= 2_500, "batched");
+        assert!(probe.fused_dual_ticks() >= 2_500, "batched");
         check(make, 300);
     }
 }
@@ -1472,6 +1493,7 @@ fn both_cores_sleep_woken_by_irq_and_sev() {
             assert_ne!(probe.core1.nvic.pending(), 0, "core1 line latched");
         }
         assert!(probe.batched_ticks() >= 9_000, "both-asleep ticks batched");
+        assert!(probe.fused_dual_ticks() > 0);
         check(|| dual_sleep(both_irq), 600);
     }
 }
@@ -1978,4 +2000,233 @@ fn pio_fifo_side_effects_match_each_tick() {
     // With routing enabled, compare the NVIC on the store's tick as well.
     let routed = || pio_cpu_access(&[0x6008, 0xE7FD], 0x5020_0010, true, false);
     compare_every_tick(routed, 120);
+}
+
+/// A new full decode on CPU1 must snapshot and execute exactly once.
+#[test]
+fn fused_dual_decode_miss_and_partial_writes() {
+    for push in [false, true] {
+        let make = || {
+            let stores: Vec<u16> = [0x6013; 12].into_iter().chain([0xe7fe]).collect();
+            dual(
+                &stores,
+                &[
+                    0xbf00,
+                    0xe000,
+                    0xbf00,
+                    if push { 0xb403 } else { 0xc403 },
+                    0xe7fe,
+                ],
+                |s| {
+                    s.core0.cpu.r[2] = 0x2001_0004;
+                    s.core0.cpu.r[3] = 0xabcdef;
+                    s.core1.cpu.r[4] = 0x2001_0000;
+                    s.core1.cpu.sp_main = 0x2001_0008;
+                    s.core1.cpu.r[0] = 0x1234;
+                    s.core1.cpu.r[1] = 0x5678;
+                },
+            )
+        };
+        compare_every_tick(make, 30);
+        let mut s = make();
+        s.run_until(Tick(8));
+        assert!(s.fused_dual_ticks() > 0);
+        assert_eq!(s.bus.sram().read32(0x2001_0000), Some(0x1234));
+        assert_eq!(s.core1.cpu.pc, CORE1_CODE + 6);
+        assert_eq!(s.core1.cpu.sp_main, 0x2001_0008);
+        assert_eq!(s.core1.cpu.r[4], 0x2001_0000);
+    }
+}
+
+#[test]
+fn fused_dual_compute_sleep_fault_and_return() {
+    for sleeper in [None, Some(0), Some(1)] {
+        let make = || {
+            dual(
+                &[0x3301, 0x6013, 0x6810, 0x4043, 0xe7fa],
+                &[0x3301, 0x6013, 0x6810, 0x4043, 0xe7fa],
+                |s| {
+                    s.core0.cpu.r[2] = 0x2001_0000;
+                    s.core1.cpu.r[2] = 0x2001_0004;
+                    if sleeper == Some(0) {
+                        s.core0.set_wfe_sleeping(true);
+                    }
+                    if sleeper == Some(1) {
+                        s.core1.set_wfe_sleeping(true);
+                    }
+                },
+            )
+        };
+        check(make, 30);
+        let mut s = make();
+        s.run_until(Tick(100));
+        assert!(s.fused_dual_ticks() > 90);
+    }
+    for insn in [0xde00, 0x4770] {
+        // undefined; bx lr (EXC_RETURN)
+        let make = || {
+            dual(&[0xe7fe], &[0xbf00, 0xbf00, insn, 0xe7fe], |s| {
+                s.core1.cpu.lr = 0xffff_fff9;
+                s.core1.cpu.sp_main = 0x2002_0000;
+                s.core1.cpu.mode = essiun_rp2040::cpu::state::ExecMode::Handler;
+                s.core1.push_active_exception(16);
+                let frame: [u32; 8] = [1, 2, 3, 4, 5, 6, CORE1_CODE + 6, 0x0100_0000];
+                let bytes: Vec<u8> = frame.into_iter().flat_map(u32::to_le_bytes).collect();
+                s.bus.sram_mut().load(0x2002_0000, &bytes);
+            })
+        };
+        compare_every_tick(make, 8);
+        let mut s = make();
+        s.run_until(Tick(8));
+        assert!(s.fused_dual_ticks() > 0);
+        assert_eq!(s.is_halted(), insn == 0xde00);
+    }
+}
+
+#[test]
+fn fused_dual_cross_core_smc() {
+    for writer in [0, 1] {
+        let make = || {
+            // Prime the victim's decode cache before the writer modifies it.
+            let mut s = dual(&[0x2401, 0xe7fd], &[0x2401, 0xe7fd], |_| {});
+            let (writer_pc, victim_pc) = if writer == 0 {
+                (0x2000_0200, CORE1_CODE)
+            } else {
+                (0x2000_0200, 0x2000_0000)
+            };
+            load(&[0xbf00, 0x6013, 0xe7fe], writer_pc, &mut s);
+            // Load all code before priming: host SRAM writes dirty both caches.
+            s.step_one();
+            let core = if writer == 0 {
+                &mut s.core0
+            } else {
+                &mut s.core1
+            };
+            core.cpu.pc = writer_pc;
+            core.cpu.r[2] = victim_pc;
+            core.cpu.r[3] = 0xe7fd_2402;
+            s
+        };
+        compare_every_tick(make, 12);
+        if writer == 0 {
+            let mut same_tick = make();
+            same_tick.run_until(Tick(3));
+            assert_eq!(
+                same_tick.core1.cpu.r[4], 2,
+                "CPU1 must see CPU0's write this tick"
+            );
+        }
+        let mut s = make();
+        s.run_until(Tick(12));
+        assert!(s.fused_dual_ticks() > 0);
+        assert_eq!(
+            if writer == 0 {
+                s.core1.cpu.r[4]
+            } else {
+                s.core0.cpu.r[4]
+            },
+            2
+        );
+    }
+}
+
+#[test]
+fn fused_dual_firmware_path() {
+    for name in ["dualcore_idle", "dualcore_contention", "dualcore_compute"] {
+        let elf = if name == "dualcore_compute" {
+            essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name)
+        } else {
+            essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), name)
+        };
+        let Some(elf) = elf else { continue };
+        if name == "dualcore_compute" {
+            use object::{Object, ObjectSymbol};
+            let file = object::File::parse(&*elf).unwrap();
+            let result = file
+                .symbols()
+                .find(|sym| sym.name() == Ok("result"))
+                .unwrap()
+                .address() as u32;
+            let mut probe = elf_system(&elf);
+            let mut slept = false;
+            for _ in 0..20_000 {
+                probe.step_one();
+                slept |= probe.core1.is_running() && probe.core0.is_wfe_sleeping();
+            }
+            assert!(slept, "core0 must wait for the producer");
+            assert_ne!(probe.bus.sram().read32(result), Some(0));
+            let first = probe.bus.sram().read32(result);
+            probe.run_until(Tick(40_000));
+            assert_ne!(
+                probe.bus.sram().read32(result),
+                first,
+                "hash handshake must progress"
+            );
+        }
+        let make = || {
+            let mut s = elf_system(&elf);
+            for _ in 0..2000 {
+                s.step_one();
+            }
+            s
+        };
+        compare_every_tick(make, 30);
+        let mut s = make();
+        s.run_until(Tick(200_000));
+        let before = s.fused_dual_ticks();
+        s.run_until(Tick(300_000));
+        let fused = s.fused_dual_ticks() - before;
+        eprintln!("{name}: {fused}/100000 fused dual ticks");
+        assert!(fused >= 90_000, "{name}: {fused}");
+    }
+}
+
+#[test]
+fn fused_dual_armed_timer_probes() {
+    let make = || {
+        dual(&[0xbf00, 0xbf40, 0xe7fc], &[0xe7fe], |s| {
+            s.periph.timer.write(Tick(0), 0x10, 100);
+        })
+    };
+    compare_every_tick(make, 20);
+    let mut s = make();
+    s.run_until(Tick(30));
+    assert!(s.fused_dual_ticks() > 20);
+}
+
+#[test]
+fn fused_dual_counts_exiting_tick_once() {
+    let make = || dual(&[0xbf00, 0xbf40, 0xe7fe], &[0xe7fe], |_| {});
+    let mut s = make();
+    s.run_until(Tick(10));
+    assert_eq!(s.fused_dual_ticks(), 9);
+    assert_eq!(s.batched_ticks(), 9);
+    assert_eq!(s.batch_exits(), 1);
+    compare_every_tick(make, 10);
+}
+
+#[test]
+fn fused_dual_wfe_and_same_tick_sev() {
+    for sender in [0, 1] {
+        let make = || {
+            let signal = [0xbf00, 0xbf00, 0xbf40, 0xe7fb];
+            let wait = [0xbf20, 0x3401, 0xe7fc];
+            if sender == 0 {
+                dual(&signal, &wait, |_| {})
+            } else {
+                dual(&wait, &signal, |_| {})
+            }
+        };
+        compare_every_tick(make, 20);
+        let mut s = make();
+        s.run_until(Tick(20));
+        assert!(s.fused_dual_ticks() > 10);
+        assert!(
+            if sender == 0 {
+                s.core1.cpu.r[4]
+            } else {
+                s.core0.cpu.r[4]
+            } > 0
+        );
+    }
 }
