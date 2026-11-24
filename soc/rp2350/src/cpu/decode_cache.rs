@@ -46,19 +46,13 @@ impl InsnFlags {
     pub(crate) const UNDEFINED: u8 = 32;
     pub(crate) const ROLLBACK_FREE: u8 = 64;
 
+    pub(crate) const fn quiet() -> Self {
+        Self(0)
+    }
+
     #[inline]
     pub(crate) fn has(self, bit: u8) -> bool {
         self.0 & bit != 0
-    }
-
-    pub(crate) fn class(self) -> InstructionClass {
-        if self.has(Self::EXIT) {
-            InstructionClass::Exit
-        } else if self.has(Self::MEM) {
-            InstructionClass::Mem
-        } else {
-            InstructionClass::Quiet
-        }
     }
 
     pub(crate) fn of(insn: &DecodedInsn) -> Self {

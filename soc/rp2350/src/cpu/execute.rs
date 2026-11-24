@@ -839,7 +839,7 @@ pub fn execute_one_cached<Ctx, B: BusAccessor<Ctx>>(
     execute_one_decoded_by::<_, _, _, false>(state, bus, ctx, ports, cache).map(|_| ())
 }
 
-/// Execute one fetched instruction and return its resolved instruction class.
+/// Execute one fetched instruction and return its resolved instruction flags.
 #[inline(always)]
 pub(crate) fn execute_one_cached_classified<Ctx, B: BusAccessor<Ctx>>(
     state: &mut CpuState,
@@ -847,7 +847,7 @@ pub(crate) fn execute_one_cached_classified<Ctx, B: BusAccessor<Ctx>>(
     ctx: &Ctx,
     ports: &mut CoprocPorts<'_>,
     cache: &mut DecodeCache,
-) -> Result<super::decode_cache::InstructionClass, CpuError> {
+) -> Result<super::decode_cache::InsnFlags, CpuError> {
     execute_one_decoded_by::<_, _, _, true>(state, bus, ctx, ports, cache)
 }
 
@@ -1007,7 +1007,7 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
     ctx: &Ctx,
     ports: &mut CoprocPorts<'_>,
     decoder: &mut D,
-) -> Result<super::decode_cache::InstructionClass, CpuError> {
+) -> Result<super::decode_cache::InsnFlags, CpuError> {
     // EPSR.T = 0 (exception entry to an even vector, or an exception return
     // that unstacked T = 0): every instruction faults with INVSTATE before
     // it is even fetched (ARMv8-M ARM ExecuteInstruction / B3.3).
@@ -1113,9 +1113,9 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
                 it_advance(state);
             }
             return Ok(if INLINE_EXEC {
-                flags.class()
+                flags
             } else {
-                super::decode_cache::InstructionClass::Quiet
+                super::decode_cache::InsnFlags::quiet()
             });
         }
         let saved_reg =
@@ -1218,9 +1218,9 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
     #[cfg(debug_assertions)]
     debug_assert!(is_vfp || (state.s, state.fpscr) == debug_fp);
     Ok(if INLINE_EXEC {
-        flags.class()
+        flags
     } else {
-        super::decode_cache::InstructionClass::Quiet
+        super::decode_cache::InsnFlags::quiet()
     })
 }
 

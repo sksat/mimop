@@ -2041,7 +2041,7 @@ impl Rp2350System {
     /// Run awake core 0 with one checked bus until an instruction needs the shared tail.
     #[inline(never)]
     fn run_core0_quiet<const INLINE_PIO: bool>(&mut self, end: Tick) -> bool {
-        use crate::cpu::decode_cache::InstructionClass;
+        use crate::cpu::decode_cache::InsnFlags;
         self.batch_break = false;
         let (tick, slow, effects, fused_ticks) = {
             let CpuCore::Arm(state) = &mut self.core0 else {
@@ -2104,11 +2104,11 @@ impl Rp2350System {
                 // reads leave the quiet window intact.
                 let must_exit = match &result {
                     Err(_) => true,
-                    Ok(InstructionClass::Exit) => true,
-                    Ok(class) => {
+                    Ok(flags) => {
                         exc_return
                             || cpu_bus.inner_mut().effects.mmio_accessed
-                            || (*class == InstructionClass::Mem && cpu_bus.regs_written())
+                            || flags.has(InsnFlags::EXIT)
+                            || (flags.has(InsnFlags::MEM) && cpu_bus.regs_written())
                     }
                 };
                 if must_exit {
