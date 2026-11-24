@@ -2708,3 +2708,45 @@ fn fused_dual_inline_pio_toggle() {
     s.run_until(Tick(100));
     assert!(s.fused_dual_ticks() > 90);
 }
+
+#[test]
+fn fused_dual_core0_halt_skips_core1() {
+    let make = || {
+        let halt = fused_prefix(vec![0xbe00]); // BKPT halts even under Deliver.
+        let store = fused_prefix(vec![0x6008, 0xe7fe]);
+        dual(&halt, &store, |s| {
+            s.set_fault_policy(essiun_rp2350::system::FaultPolicy::Deliver);
+            cpu(s, 1).reg.r[0] = 42;
+            cpu(s, 1).reg.r[1] = 0x2001_0000;
+        })
+    };
+    check(make, 20);
+    let mut s = make();
+    s.run_until(Tick(40));
+    assert!(s.is_halted());
+    assert!(s.fused_dual_ticks() > 0);
+    assert_eq!(s.current_tick(), Tick(12));
+    assert_eq!(s.bus.sram().read32(0x2001_0000).unwrap(), 0);
+    assert_eq!(cpu(&mut s, 1).pc, CORE1_CODE + 24);
+}
+
+#[test]
+fn fused_dual_core1_halt_keeps_core0_store() {
+    let make = || {
+        let halt = fused_prefix(vec![0xbe00]);
+        let store = fused_prefix(vec![0x6008, 0xe7fe]);
+        dual(&store, &halt, |s| {
+            s.set_fault_policy(essiun_rp2350::system::FaultPolicy::Deliver);
+            cpu(s, 0).reg.r[0] = 42;
+            cpu(s, 0).reg.r[1] = 0x2001_0000;
+        })
+    };
+    check(make, 20);
+    let mut s = make();
+    s.run_until(Tick(40));
+    assert!(s.is_halted());
+    assert!(s.fused_dual_ticks() > 0);
+    assert_eq!(s.current_tick(), Tick(12));
+    assert_eq!(s.bus.sram().read32(0x2001_0000).unwrap(), 42);
+    assert_eq!(cpu(&mut s, 0).pc, 0x2000_001a);
+}

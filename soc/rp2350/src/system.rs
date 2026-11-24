@@ -41,6 +41,127 @@ use crate::sysexc::Lockup;
 use crate::timer::{TIMER_SIZE, TIMER0_BASE, TIMER1_BASE, Timer};
 use crate::uart::{UART0_BASE, UART1_BASE, Uart};
 
+type QuietExit = (Result<(), crate::cpu::execute::CpuError>, u32, u8);
+
+struct QuietExpected {
+    privileged: bool,
+    negative: bool,
+    irq_mask: crate::nvic::IrqMask,
+    identity: Option<(*const Nvic, *const Scs, *const Mpu)>,
+}
+
+/// Execute against the already bound core view; leave exits to the shared tail.
+#[inline(always)]
+fn quiet_step<const CORE: usize>(
+    state: &mut crate::cpu::CpuState,
+    cpu_bus: &mut MpuCheckedBus<'_, SystemBus<'_>>,
+    ports: &mut CoprocPorts<'_>,
+    decode_cache: &mut DecodeCache,
+    profile: &mut ProfileCounters,
+    expected: &QuietExpected,
+) -> Option<QuietExit> {
+    use crate::cpu::decode_cache::InsnFlags;
+    let (pc_before, it_before) = (state.pc, state.it_state);
+    let result = crate::cpu::execute::execute_one_cached_classified(
+        state,
+        cpu_bus,
+        &(),
+        ports,
+        decode_cache,
+    );
+    let exc_return = state.mode == crate::cpu::ExecMode::Handler
+        && crate::cpu::exception::is_exc_return(state.pc);
+    // Firmware memory accesses and lazy FP stores can still
+    // touch MMIO, so every class checks for it. Internal SCB
+    // reads leave the quiet window intact.
+    let must_exit = match &result {
+        Err(_) => true,
+        Ok(flags) => {
+            exc_return
+                || cpu_bus.inner_mut().effects.mmio_accessed
+                || flags.has(InsnFlags::EXIT)
+                || (flags.has(InsnFlags::MEM) && cpu_bus.regs_written())
+        }
+    };
+    if must_exit {
+        return Some((result.map(|_| ()), pc_before, it_before));
+    }
+    debug_assert!(!cpu_bus.inner_mut().effects.mmio_accessed);
+    debug_assert!(cpu_bus.inner_mut().effects.fifo_event.is_none());
+    debug_assert!(!cpu_bus.inner_mut().effects.fifo_drained);
+    debug_assert!(!cpu_bus.regs_written());
+    debug_assert!(!state.sev_requested && !state.wfe_requested && !state.wfi_requested);
+    debug_assert_eq!(
+        crate::cpu::coproc::is_privileged(state),
+        expected.privileged
+    );
+    debug_assert_eq!(
+        mpu_negative_priority(cpu_bus.mpu(), state, cpu_bus.inner().scs),
+        expected.negative
+    );
+    debug_assert_eq!(crate::sysexc::icsr_mask_of(state), expected.irq_mask);
+    profile.inc_cpu_steps();
+
+    if let Some(identity) = expected.identity {
+        debug_assert_eq!(cpu_bus.inner().irq_mask, expected.irq_mask);
+        debug_assert_eq!(ports.rcp.as_ref().unwrap().core_id, CORE);
+        cpu_bus.debug_assert_policy(expected.privileged, expected.negative);
+        debug_assert_eq!(cpu_bus.inner().core_id, CORE as u32);
+        debug_assert_eq!(cpu_bus.inner().nvic as *const Nvic, identity.0);
+        debug_assert_eq!(cpu_bus.inner().scs as *const Scs, identity.1);
+        debug_assert_eq!(cpu_bus.mpu() as *const Mpu, identity.2);
+    }
+    None
+}
+
+/// Settle the quiet peripherals after advancing a complete tick.
+#[inline(always)]
+fn quiet_tick_tail(
+    inner: &mut SystemBus<'_>,
+    tick: Tick,
+    inline_pio: bool,
+    resolved_gpio: &mut GpioState,
+    resolved_gpio_hi: &mut GpioState,
+    profile: &mut ProfileCounters,
+    next_pio: &mut u64,
+    quiet_gpio: &mut Option<QuietGpioResolve>,
+) {
+    if inline_pio {
+        if *next_pio == tick.0 {
+            if inner.effects.gpio_dirty {
+                resolve_gpio_with(inner.periph, resolved_gpio, resolved_gpio_hi, profile);
+                inner.effects.gpio_dirty = false;
+            }
+            let pins = gpio_pin_level_lo_of(resolved_gpio);
+            if inner.periph.pio0.next_due_or_max() == tick.0 {
+                inner.periph.pio0.step(tick, pins);
+            }
+            if inner.periph.pio1.next_due_or_max() == tick.0 {
+                inner.periph.pio1.step(tick, pins);
+            }
+            if inner.periph.pio2.next_due_or_max() == tick.0 {
+                inner.periph.pio2.step(tick, pins);
+            }
+            *next_pio = pio_next_due(inner.periph);
+            quiet_gpio.as_mut().unwrap().settle(
+                inner.periph,
+                resolved_gpio,
+                resolved_gpio_hi,
+                profile,
+            );
+        } else if inner.effects.gpio_dirty {
+            resolve_gpio_with(inner.periph, resolved_gpio, resolved_gpio_hi, profile);
+            inner.effects.gpio_dirty = false;
+        }
+    } else if inner.effects.gpio_dirty {
+        // A full-word TXF push stays local but the existing bus
+        // policy marks every PIO write dirty. Preserve step_one's
+        // resolve (including host pub-field pokes) on that tick.
+        resolve_gpio_with(inner.periph, resolved_gpio, resolved_gpio_hi, profile);
+        inner.effects.gpio_dirty = false;
+    }
+}
+
 /// RP2350 memory-region geometry (datasheet §2.2).
 pub const RP2350_MEMORY_MAP: MemoryMap = MemoryMap {
     rom_base: 0x0000_0000,
@@ -2012,7 +2133,7 @@ impl Rp2350System {
                 && matches!(self.core1, CpuCore::Arm(_))
                 && (!self.is_asleep(0) || !self.is_asleep(1))
             {
-                if !self.run_dual_quiet::<INLINE_PIO>(end) {
+                if !self.run_dual_quiet(end, INLINE_PIO) {
                     return false;
                 }
                 if self.batch_break {
@@ -2062,7 +2183,6 @@ impl Rp2350System {
     /// Run awake core 0 with one checked bus until an instruction needs the shared tail.
     #[inline(never)]
     fn run_core0_quiet<const INLINE_PIO: bool>(&mut self, end: Tick) -> bool {
-        use crate::cpu::decode_cache::InsnFlags;
         self.batch_break = false;
         let (tick, slow, effects, fused_ticks) = {
             let CpuCore::Arm(state) = &mut self.core0 else {
@@ -2075,6 +2195,12 @@ impl Rp2350System {
             let privileged = crate::cpu::coproc::is_privileged(state);
             let negative = mpu_negative_priority(&self.mpu0, state, &self.scs0);
             let irq_mask = crate::sysexc::icsr_mask_of(state);
+            let expected = QuietExpected {
+                privileged,
+                negative,
+                irq_mask,
+                identity: None,
+            };
             let sys_bus = SystemBus {
                 bus: &mut self.bus,
                 periph: &mut self.periph,
@@ -2109,99 +2235,32 @@ impl Rp2350System {
                 }
                 self.profile.inc_total_steps();
                 cpu_bus.inner_mut().tick = tick;
-                let (pc_before, it_before) = (state.pc, state.it_state);
-                let result = crate::cpu::execute::execute_one_cached_classified(
+                let result = quiet_step::<0>(
                     state,
                     &mut cpu_bus,
-                    &(),
                     &mut ports,
                     &mut self.decode_cache,
+                    &mut self.profile,
+                    &expected,
                 );
                 fused_ticks += 1;
-                let exc_return = state.mode == crate::cpu::ExecMode::Handler
-                    && crate::cpu::exception::is_exc_return(state.pc);
-                // Firmware memory accesses and lazy FP stores can still
-                // touch MMIO, so every class checks for it. Internal SCB
-                // reads leave the quiet window intact.
-                let must_exit = match &result {
-                    Err(_) => true,
-                    Ok(flags) => {
-                        exc_return
-                            || cpu_bus.inner_mut().effects.mmio_accessed
-                            || flags.has(InsnFlags::EXIT)
-                            || (flags.has(InsnFlags::MEM) && cpu_bus.regs_written())
-                    }
-                };
-                if must_exit {
-                    slow = Some((result.map(|_| ()), pc_before, it_before));
+                if let Some(exit) = result {
+                    slow = Some(exit);
                     break;
                 }
-                debug_assert!(!cpu_bus.inner_mut().effects.mmio_accessed);
-                debug_assert!(cpu_bus.inner_mut().effects.fifo_event.is_none());
-                debug_assert!(!cpu_bus.inner_mut().effects.fifo_drained);
-                debug_assert!(!cpu_bus.regs_written());
-                debug_assert!(!state.sev_requested && !state.wfe_requested && !state.wfi_requested);
-                debug_assert_eq!(crate::cpu::coproc::is_privileged(state), privileged);
-                debug_assert_eq!(
-                    mpu_negative_priority(cpu_bus.mpu(), state, cpu_bus.inner().scs),
-                    negative
-                );
-                debug_assert_eq!(crate::sysexc::icsr_mask_of(state), irq_mask);
-                self.profile.inc_cpu_steps();
                 self.profile.inc_timer_settles();
                 self.profile.inc_irq_checks();
                 tick = Tick(tick.0 + 1);
-                if INLINE_PIO {
-                    let inner = cpu_bus.inner_mut();
-                    if next_pio == tick.0 {
-                        if inner.effects.gpio_dirty {
-                            resolve_gpio_with(
-                                inner.periph,
-                                &mut self.resolved_gpio,
-                                &mut self.resolved_gpio_hi,
-                                &mut self.profile,
-                            );
-                            inner.effects.gpio_dirty = false;
-                        }
-                        let pins = gpio_pin_level_lo_of(&self.resolved_gpio);
-                        if inner.periph.pio0.next_due_or_max() == tick.0 {
-                            inner.periph.pio0.step(tick, pins);
-                        }
-                        if inner.periph.pio1.next_due_or_max() == tick.0 {
-                            inner.periph.pio1.step(tick, pins);
-                        }
-                        if inner.periph.pio2.next_due_or_max() == tick.0 {
-                            inner.periph.pio2.step(tick, pins);
-                        }
-                        next_pio = pio_next_due(inner.periph);
-                        quiet_gpio.as_mut().unwrap().settle(
-                            inner.periph,
-                            &mut self.resolved_gpio,
-                            &mut self.resolved_gpio_hi,
-                            &mut self.profile,
-                        );
-                    } else if inner.effects.gpio_dirty {
-                        resolve_gpio_with(
-                            inner.periph,
-                            &mut self.resolved_gpio,
-                            &mut self.resolved_gpio_hi,
-                            &mut self.profile,
-                        );
-                        inner.effects.gpio_dirty = false;
-                    }
-                } else if cpu_bus.inner().effects.gpio_dirty {
-                    // A full-word TXF push stays local but the existing bus
-                    // policy marks every PIO write dirty. Preserve step_one's
-                    // resolve (including host pub-field pokes) on that tick.
-                    let inner = cpu_bus.inner_mut();
-                    resolve_gpio_with(
-                        inner.periph,
-                        &mut self.resolved_gpio,
-                        &mut self.resolved_gpio_hi,
-                        &mut self.profile,
-                    );
-                    inner.effects.gpio_dirty = false;
-                }
+                quiet_tick_tail(
+                    cpu_bus.inner_mut(),
+                    tick,
+                    INLINE_PIO,
+                    &mut self.resolved_gpio,
+                    &mut self.resolved_gpio_hi,
+                    &mut self.profile,
+                    &mut next_pio,
+                    &mut quiet_gpio,
+                );
             }
             let _ = cpu_bus.into_inner();
             (tick, slow, effects, fused_ticks)
@@ -2211,43 +2270,19 @@ impl Rp2350System {
         if INLINE_PIO {
             self.gpio_dirty = effects.gpio_dirty;
         }
-        if let Some((result, pc_before, it_before)) = slow {
-            self.batch_exits += 1;
-            // The checked bus is gone; transfer its instruction effects to the tail.
-            if !self.finish_core_step(0, result, effects, pc_before, it_before) {
-                return false;
-            }
-            let mut brk = self.batch_break;
-            // A FIFO write can launch core 1 in this instruction. It runs
-            // later in the same tick, before the settle phase.
-            if self.core1_running {
-                if !self.step_core::<1>() {
-                    return false;
-                }
-                brk |= self.batch_break;
-            }
-            self.current_tick = Tick(tick.0 + 1);
-            if brk {
-                self.batch_break = true;
-                self.settle_tick();
-                return true;
-            }
-            if INLINE_PIO {
-                self.step_due_pio_and_settle_gpio();
-            }
-            self.count_quiet_tick_probes(false);
+        if let Some(exit) = slow {
+            return self.finish_quiet_exit::<false>(0, exit, effects, INLINE_PIO);
         }
         true
     }
 
-    /// Run CPU0 then CPU1 with one bus and one interpreter site per tick.
+    /// Run CPU0 then CPU1 with one bus and a monomorphic site for each core.
     /// Sleeping cores are skipped; complete ticks restore the CPU0 binding.
     /// Exit instructions finish outside the bus borrow, preserving same-tick order.
-    /// Keep the tick tail separate from run_core0_quiet to preserve its tuned code.
     #[inline(never)]
-    fn run_dual_quiet<const INLINE_PIO: bool>(&mut self, end: Tick) -> bool {
-        use crate::cpu::decode_cache::InsnFlags;
-        let awake = [!self.is_asleep(0), !self.is_asleep(1)];
+    fn run_dual_quiet(&mut self, end: Tick, inline_pio: bool) -> bool {
+        let awake0 = !self.is_asleep(0);
+        let awake1 = !self.is_asleep(1);
         self.batch_break = false;
         let (tick, slow, effects, fused_ticks) = {
             let (CpuCore::Arm(state0), CpuCore::Arm(state1)) = (&mut self.core0, &mut self.core1)
@@ -2258,7 +2293,7 @@ impl Rp2350System {
                 gpio_dirty: self.gpio_dirty,
                 ..BusEffects::default()
             };
-            let mut states = [state0, state1];
+            let states = [state0, state1];
             let privileged = states
                 .each_ref()
                 .map(|s| crate::cpu::coproc::is_privileged(s));
@@ -2279,6 +2314,13 @@ impl Rp2350System {
                     &self.mpu1 as *const Mpu,
                 ),
             ];
+            let expected = std::array::from_fn::<_, 2, _>(|core| QuietExpected {
+                privileged: privileged[core],
+                negative: negative[core],
+                irq_mask: irq_masks[core],
+                identity: Some(identities[core]),
+            });
+            let [state0, state1] = states;
             let mut other = CoreBusBinding {
                 nvic: &mut self.nvic1,
                 scs: &mut self.scs1,
@@ -2309,174 +2351,131 @@ impl Rp2350System {
             let mut tick = self.current_tick;
             let mut fused_ticks = 0u64;
             let mut slow = None;
-            let mut next_pio = if INLINE_PIO {
+            let mut next_pio = if inline_pio {
                 pio_next_due(cpu_bus.inner().periph)
             } else {
                 u64::MAX
             };
-            let mut quiet_gpio = INLINE_PIO.then(|| QuietGpioResolve::new(cpu_bus.inner().periph));
-            'ticks: while tick < end {
-                if INLINE_PIO {
+            let mut quiet_gpio = inline_pio.then(|| QuietGpioResolve::new(cpu_bus.inner().periph));
+            while tick < end {
+                if inline_pio {
                     debug_assert_eq!(next_pio, pio_next_due(cpu_bus.inner().periph));
                 }
                 self.profile.inc_total_steps();
                 cpu_bus.inner_mut().tick = tick;
                 fused_ticks += 1;
-                for (core, state) in states.iter_mut().enumerate() {
-                    if awake[core] {
-                        let (pc_before, it_before) = (state.pc, state.it_state);
-                        let result = crate::cpu::execute::execute_one_cached_classified(
-                            state,
-                            &mut cpu_bus,
-                            &(),
-                            &mut ports,
-                            &mut self.decode_cache,
-                        );
-                        let exc_return = state.mode == crate::cpu::ExecMode::Handler
-                            && crate::cpu::exception::is_exc_return(state.pc);
-                        // Firmware memory accesses and lazy FP stores can still
-                        // touch MMIO, so every class checks for it. Internal SCB
-                        // reads leave the quiet window intact.
-                        let must_exit = match &result {
-                            Err(_) => true,
-                            Ok(flags) => {
-                                exc_return
-                                    || cpu_bus.inner_mut().effects.mmio_accessed
-                                    || flags.has(InsnFlags::EXIT)
-                                    || (flags.has(InsnFlags::MEM) && cpu_bus.regs_written())
-                            }
-                        };
-                        if must_exit {
-                            slow = Some((core, result.map(|_| ()), pc_before, it_before));
-                            break 'ticks;
-                        }
-                        debug_assert!(!cpu_bus.inner_mut().effects.mmio_accessed);
-                        debug_assert!(cpu_bus.inner_mut().effects.fifo_event.is_none());
-                        debug_assert!(!cpu_bus.inner_mut().effects.fifo_drained);
-                        debug_assert!(!cpu_bus.regs_written());
-                        debug_assert!(
-                            !state.sev_requested && !state.wfe_requested && !state.wfi_requested
-                        );
-                        debug_assert_eq!(
-                            crate::cpu::coproc::is_privileged(state),
-                            privileged[core]
-                        );
-                        debug_assert_eq!(
-                            mpu_negative_priority(cpu_bus.mpu(), state, cpu_bus.inner().scs),
-                            negative[core]
-                        );
-                        debug_assert_eq!(crate::sysexc::icsr_mask_of(state), irq_masks[core]);
-                        debug_assert_eq!(cpu_bus.inner().irq_mask, irq_masks[core]);
-                        debug_assert_eq!(ports.rcp.as_ref().unwrap().core_id, core);
-                        cpu_bus.debug_assert_policy(privileged[core], negative[core]);
-                        self.profile.inc_cpu_steps();
-                        debug_assert_eq!(cpu_bus.inner().core_id, core as u32);
-                        debug_assert_eq!(cpu_bus.inner().nvic as *const Nvic, identities[core].0);
-                        debug_assert_eq!(cpu_bus.inner().scs as *const Scs, identities[core].1);
-                        debug_assert_eq!(cpu_bus.mpu() as *const Mpu, identities[core].2);
-                    }
-                    cpu_bus.inner_mut().swap_binding(&mut other);
-                    cpu_bus.swap_policy(&mut policy);
-                    ports.rcp.as_mut().unwrap().core_id = cpu_bus.inner().core_id as usize;
+                if awake0
+                    && let Some((result, pc_before, it_before)) = quiet_step::<0>(
+                        state0,
+                        &mut cpu_bus,
+                        &mut ports,
+                        &mut self.decode_cache,
+                        &mut self.profile,
+                        &expected[0],
+                    )
+                {
+                    slow = Some((0, result, pc_before, it_before));
+                    break;
                 }
+                cpu_bus.inner_mut().swap_binding(&mut other);
+                cpu_bus.swap_policy(&mut policy);
+                ports.rcp.as_mut().unwrap().core_id = cpu_bus.inner().core_id as usize;
+                if awake1
+                    && let Some((result, pc_before, it_before)) = quiet_step::<1>(
+                        state1,
+                        &mut cpu_bus,
+                        &mut ports,
+                        &mut self.decode_cache,
+                        &mut self.profile,
+                        &expected[1],
+                    )
+                {
+                    slow = Some((1, result, pc_before, it_before));
+                    break;
+                }
+                cpu_bus.inner_mut().swap_binding(&mut other);
+                cpu_bus.swap_policy(&mut policy);
+                ports.rcp.as_mut().unwrap().core_id = cpu_bus.inner().core_id as usize;
                 self.profile.inc_irq_checks();
                 self.profile.inc_timer_settles();
                 self.profile.inc_irq_checks();
                 tick = Tick(tick.0 + 1);
-                if INLINE_PIO {
-                    let inner = cpu_bus.inner_mut();
-                    if next_pio == tick.0 {
-                        if inner.effects.gpio_dirty {
-                            resolve_gpio_with(
-                                inner.periph,
-                                &mut self.resolved_gpio,
-                                &mut self.resolved_gpio_hi,
-                                &mut self.profile,
-                            );
-                            inner.effects.gpio_dirty = false;
-                        }
-                        let pins = gpio_pin_level_lo_of(&self.resolved_gpio);
-                        if inner.periph.pio0.next_due_or_max() == tick.0 {
-                            inner.periph.pio0.step(tick, pins);
-                        }
-                        if inner.periph.pio1.next_due_or_max() == tick.0 {
-                            inner.periph.pio1.step(tick, pins);
-                        }
-                        if inner.periph.pio2.next_due_or_max() == tick.0 {
-                            inner.periph.pio2.step(tick, pins);
-                        }
-                        next_pio = pio_next_due(inner.periph);
-                        quiet_gpio.as_mut().unwrap().settle(
-                            inner.periph,
-                            &mut self.resolved_gpio,
-                            &mut self.resolved_gpio_hi,
-                            &mut self.profile,
-                        );
-                    } else if inner.effects.gpio_dirty {
-                        resolve_gpio_with(
-                            inner.periph,
-                            &mut self.resolved_gpio,
-                            &mut self.resolved_gpio_hi,
-                            &mut self.profile,
-                        );
-                        inner.effects.gpio_dirty = false;
-                    }
-                } else if cpu_bus.inner().effects.gpio_dirty {
-                    // A full-word TXF push stays local but the existing bus
-                    // policy marks every PIO write dirty. Preserve step_one's
-                    // resolve (including host pub-field pokes) on that tick.
-                    let inner = cpu_bus.inner_mut();
-                    resolve_gpio_with(
-                        inner.periph,
-                        &mut self.resolved_gpio,
-                        &mut self.resolved_gpio_hi,
-                        &mut self.profile,
-                    );
-                    inner.effects.gpio_dirty = false;
-                }
+                quiet_tick_tail(
+                    cpu_bus.inner_mut(),
+                    tick,
+                    inline_pio,
+                    &mut self.resolved_gpio,
+                    &mut self.resolved_gpio_hi,
+                    &mut self.profile,
+                    &mut next_pio,
+                    &mut quiet_gpio,
+                );
             }
             let _ = cpu_bus.into_inner();
             (tick, slow, effects, fused_ticks)
         };
         self.fused_dual_ticks += fused_ticks;
         self.current_tick = tick;
-        if INLINE_PIO {
+        if inline_pio {
             self.gpio_dirty = effects.gpio_dirty;
         }
         if let Some((core, result, pc_before, it_before)) = slow {
-            self.batch_exits += 1;
-            // The checked bus is gone; transfer its instruction effects to the tail.
-            if !self.finish_core_step(core as u32, result, effects, pc_before, it_before) {
+            return self.finish_quiet_exit::<true>(
+                core,
+                (result, pc_before, it_before),
+                effects,
+                inline_pio,
+            );
+        }
+        true
+    }
+
+    /// Finish an exit exactly once, preserving CPU0 then CPU1 and halt ordering.
+    #[inline(always)]
+    fn finish_quiet_exit<const DUAL: bool>(
+        &mut self,
+        core: usize,
+        exit: QuietExit,
+        effects: BusEffects,
+        inline_pio: bool,
+    ) -> bool {
+        let (result, pc_before, it_before) = exit;
+        self.batch_exits += 1;
+        // The checked bus is gone; transfer its instruction effects to the tail.
+        if !self.finish_core_step(core as u32, result, effects, pc_before, it_before) {
+            return false;
+        }
+        let mut brk = self.batch_break;
+        // CPU0 can wake CPU1 through SEV or FIFO on this very tick.
+        // CPU1 exits must never execute CPU0 a second time.
+        if core == 0 && self.core1_running {
+            if !self.step_core::<1>() {
                 return false;
             }
-            let mut brk = self.batch_break;
-            // CPU0 can wake CPU1 through SEV or FIFO on this very tick.
-            // CPU1 exits must never execute CPU0 a second time.
-            if core == 0 && self.core1_running {
-                if !self.step_core::<1>() {
-                    return false;
-                }
-                brk |= self.batch_break;
-            }
-            self.current_tick = Tick(tick.0 + 1);
-            if brk {
-                self.batch_break = true;
-                self.settle_tick();
-                return true;
-            }
-            if INLINE_PIO {
-                self.step_due_pio_and_settle_gpio();
-            } else if self.gpio_dirty {
-                resolve_gpio_with(
-                    &self.periph,
-                    &mut self.resolved_gpio,
-                    &mut self.resolved_gpio_hi,
-                    &mut self.profile,
-                );
-                self.gpio_dirty = false;
-            }
-            self.count_quiet_tick_probes(true);
+            brk |= self.batch_break;
         }
+        self.current_tick = Tick(self.current_tick.0 + 1);
+        if brk {
+            self.batch_break = true;
+            self.settle_tick();
+            return true;
+        }
+        if inline_pio {
+            self.step_due_pio_and_settle_gpio();
+        } else if DUAL && self.gpio_dirty {
+            // CPU0 may have made a quiet TXF store before CPU1 exits (or
+            // CPU1 may store after CPU0 exits). Retain the single-core tail's
+            // original operations: its local stores settle in quiet_tick_tail;
+            // MMIO, faults and exception returns take settle_tick above.
+            resolve_gpio_with(
+                &self.periph,
+                &mut self.resolved_gpio,
+                &mut self.resolved_gpio_hi,
+                &mut self.profile,
+            );
+            self.gpio_dirty = false;
+        }
+        self.count_quiet_tick_probes(DUAL);
         true
     }
 
