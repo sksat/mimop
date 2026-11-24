@@ -192,14 +192,14 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "dualcore_compute",
         "run_until",
         "m33_c",
-        Path::Batched(90.0),
+        Path::FusedDual(90.0),
     ),
     (
         "rp2350",
         "dualcore_pio",
         "run_until",
         "m33_c",
-        Path::Batched(90.0),
+        Path::FusedDual(90.0),
     ),
     // RP2350 dual-core idle batch scheduling.
     (
@@ -207,7 +207,7 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "dualcore_idle",
         "run_until",
         "m33_asm",
-        Path::Batched(90.0),
+        Path::FusedDual(90.0),
     ),
     // RP2350 SIO GPIO through one-step dispatch.
     ("rp2350", "blink_sio", "step_one", "m33_asm", Path::StepOne),
@@ -350,6 +350,9 @@ impl WorkloadState {
                 ("fused_dual_ticks/ticks", s.fused_dual_ticks())
             }
             (System::Rp2040(s), Path::Fused(_)) => ("fused_ticks/ticks", s.fused_ticks()),
+            (System::Rp2350(s), Path::FusedDual(_)) => {
+                ("fused_dual_ticks/ticks", s.fused_dual_ticks())
+            }
             (System::Rp2350(s), Path::Fused(_)) => ("fused_ticks/ticks", s.fused_ticks()),
             (System::Rp2040(s), Path::StepOne) => (
                 "batched+fused_ticks/ticks",
@@ -358,7 +361,7 @@ impl WorkloadState {
             (System::Rp2040(s), _) => ("batched_ticks/ticks", s.batched_ticks()),
             (System::Rp2350(s), Path::StepOne) => (
                 "batched+fused_ticks/ticks",
-                s.batched_ticks() + s.fused_ticks(),
+                s.batched_ticks() + s.fused_ticks() + s.fused_dual_ticks(),
             ),
             (System::Rp2350(s), _) => ("batched_ticks/ticks", s.batched_ticks()),
         }

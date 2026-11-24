@@ -355,6 +355,29 @@ pub struct MpuCheckedBus<'m, B> {
     regs_written: bool,
 }
 
+/// Saved per-core policy for switching a checked bus between quiet instructions.
+/// Includes the temporary access mode so lazy FP and unprivileged accesses stay local.
+pub struct MpuPolicy<'m> {
+    mpu: &'m mut Mpu,
+    privileged: bool,
+    negative_priority: bool,
+    enabled: bool,
+    mode: CpuAccessMode,
+}
+
+impl<'m> MpuPolicy<'m> {
+    pub fn new(mpu: &'m mut Mpu, privileged: bool, negative_priority: bool) -> Self {
+        let enabled = mpu.enabled();
+        Self {
+            mpu,
+            privileged,
+            negative_priority,
+            enabled,
+            mode: CpuAccessMode::Current,
+        }
+    }
+}
+
 impl<'m, B> MpuCheckedBus<'m, B> {
     pub fn new(inner: B, mpu: &'m mut Mpu, privileged: bool, negative_priority: bool) -> Self {
         let enabled = mpu.enabled();
@@ -367,6 +390,26 @@ impl<'m, B> MpuCheckedBus<'m, B> {
             enabled,
             regs_written: false,
         }
+    }
+
+    /// Exchange all per-core access policy at an instruction boundary.
+    /// Register writes require leaving the quiet loop before another swap.
+    #[inline(always)]
+    pub fn swap_policy(&mut self, other: &mut MpuPolicy<'m>) {
+        std::mem::swap(&mut self.mpu, &mut other.mpu);
+        std::mem::swap(&mut self.privileged, &mut other.privileged);
+        std::mem::swap(&mut self.negative_priority, &mut other.negative_priority);
+        std::mem::swap(&mut self.enabled, &mut other.enabled);
+        std::mem::swap(&mut self.mode, &mut other.mode);
+    }
+
+    /// Check the cached policy against the bound core at a quiet boundary.
+    #[inline(always)]
+    pub fn debug_assert_policy(&self, privileged: bool, negative_priority: bool) {
+        debug_assert_eq!(self.privileged, privileged);
+        debug_assert_eq!(self.negative_priority, negative_priority);
+        debug_assert_eq!(self.enabled, self.mpu.enabled());
+        debug_assert_eq!(self.mode, CpuAccessMode::Current);
     }
 
     pub fn inner_mut(&mut self) -> &mut B {

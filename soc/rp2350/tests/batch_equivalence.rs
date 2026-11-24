@@ -502,17 +502,27 @@ fn pio_fifo_side_effects_and_host_gpio_pokes() {
 
 #[test]
 fn dual_core_cpu_only_txf_keeps_gpio_settled() {
-    let make = || {
-        dual(&[0x6008, 0xE7FD], &[0xE7FE], |sys| {
-            cpu(sys, 0).reg.r[0] = 0x55;
-            cpu(sys, 0).reg.r[1] = 0x5020_0010;
-            sys.periph.io_bank0.write(0x4002_8004, 5);
-            sys.periph.sio.gpio.set_out(1);
-            sys.periph.sio.gpio.set_oe(1);
-        })
-    };
-    compare_every_tick(make);
-    compare(make(), make());
+    for writer in 0..2 {
+        let make = || {
+            let (a, b): (&[u16], &[u16]) = if writer == 0 {
+                (&[0x6008, 0xE7FD], &[0xE7FE])
+            } else {
+                (&[0xE7FE], &[0x6008, 0xE7FD])
+            };
+            dual(a, b, |sys| {
+                cpu(sys, writer).reg.r[0] = 0x55;
+                cpu(sys, writer).reg.r[1] = 0x5020_0010;
+                sys.periph.io_bank0.write(0x4002_8004, 5);
+                sys.periph.sio.gpio.set_out(1);
+                sys.periph.sio.gpio.set_oe(1);
+            })
+        };
+        compare_every_tick(make);
+        compare(make(), make());
+        let mut probe = make();
+        probe.run_until(Tick(100));
+        assert!(probe.fused_dual_ticks() > 0);
+    }
 }
 
 #[test]
@@ -1031,6 +1041,7 @@ const STORE_LOOP: [u16; 3] = [0x6013, 0x3301, 0xE7FC];
 fn dual_core_batch_path_is_taken() {
     let mut sys = dual(&[0xE7FE], &[0xE7FE], |_| {});
     sys.run_until(Tick(100_000));
+    assert!(sys.fused_dual_ticks() > 90_000);
     assert!(
         sys.batched_ticks() >= 99_000,
         "dual parked loop batched only {} of 100000 ticks",
@@ -1038,6 +1049,7 @@ fn dual_core_batch_path_is_taken() {
     );
     let mut sys = dual(&COUNTER, &COUNTER, |_| {});
     sys.run_until(Tick(10_000));
+    assert!(sys.fused_dual_ticks() > 9_000);
     assert_eq!(reg(&mut sys, 0, 4), 5_000, "core0 ran every tick");
     assert_eq!(reg(&mut sys, 1, 4), 5_000, "core1 ran every tick");
     check(|| dual(&COUNTER, &COUNTER, |_| {}), 300);
@@ -1051,6 +1063,7 @@ fn dual_core_batch_path_is_taken() {
         };
         let mut sys = make();
         sys.run_until(Tick(100_000));
+        assert!(sys.fused_dual_ticks() > 90_000);
         assert!(sys.core1_is_running());
         assert!(
             sys.batched_ticks() >= 90_000,
@@ -1122,6 +1135,7 @@ fn dual_core_compute_firmware(name: &str, pio: bool) {
     assert!(candidate.core1_is_running());
     assert!(!candidate.is_halted());
     let before = candidate.batched_ticks();
+    let fused_before = candidate.fused_dual_ticks();
     let hash = candidate.bus.sram().read32(result);
     candidate.run_until(Tick(2_200_000));
     assert!(!candidate.is_halted());
@@ -1131,6 +1145,7 @@ fn dual_core_compute_firmware(name: &str, pio: bool) {
         "steady-state progress"
     );
     let batched = candidate.batched_ticks() - before;
+    assert!(candidate.fused_dual_ticks() - fused_before >= 1_800_000);
     eprintln!(
         "{name}: batched {:.4}% after 200k warmup",
         100.0 * batched as f64 / 2_000_000.0
@@ -1164,6 +1179,7 @@ fn dual_core_sram_stores() {
         };
         let mut probe = make();
         probe.run_until(Tick(3_000));
+        assert!(probe.fused_dual_ticks() > 0);
         assert!(probe.batched_ticks() >= 2_900, "{core1_addr:#x}: batched");
         check(make, 300);
     }
@@ -1192,6 +1208,7 @@ fn exclusive_reservation_lost_to_other_core_inside_batch() {
         };
         let mut probe = make();
         probe.run_until(Tick(3_000));
+        assert!(probe.fused_dual_ticks() > 0);
         assert!(probe.batched_ticks() >= 2_900, "batched");
         let failures = reg(&mut probe, core, 4);
         assert!(failures > 100, "STREX failed only {failures} times");
@@ -1218,6 +1235,7 @@ fn sev_wakes_the_other_core_inside_a_batch() {
         };
         let mut probe = make();
         probe.run_until(Tick(3_000));
+        assert!(probe.fused_dual_ticks() > 0);
         let woken = reg(&mut probe, core0_sends as usize, 4);
         assert!(woken > 300, "waiter woken {woken} times");
         assert!(probe.batched_ticks() >= 2_900, "batched");
@@ -1262,6 +1280,7 @@ fn fifo_push_wakes_wfe_and_drains() {
         };
         let mut probe = make();
         probe.run_until(Tick(3_000));
+        assert!(probe.fused_dual_ticks() > 0);
         let pops = reg(&mut probe, core0_pushes as usize, 6);
         assert!(pops > 200, "popper drained {pops} words");
         assert_eq!(
@@ -1364,6 +1383,7 @@ fn core1_systick_bounds_the_window() {
         };
         let mut probe = make();
         probe.run_until(Tick(10_000));
+        assert!(probe.fused_dual_ticks() > 0);
         let fired = reg(&mut probe, 1, 5);
         assert!(
             (9..=10).contains(&fired),
@@ -1421,6 +1441,7 @@ fn core1_window_preconditions() {
     };
     let mut probe = disabled_pending();
     probe.run_until(Tick(3_000));
+    assert!(probe.fused_dual_ticks() > 0);
     assert!(probe.batched_ticks() >= 2_900, "disabled pending batched");
     assert!(probe.nvic0.is_pending(5) && probe.nvic1.is_pending(6));
     check(disabled_pending, 100);
@@ -1514,6 +1535,7 @@ fn mmio_write_by_either_core_ends_batch() {
             };
             let mut probe = make();
             probe.run_until(Tick(3_000));
+            assert!(probe.fused_dual_ticks() > 0);
             assert!(probe.batched_ticks() >= 2_000, "batched between writes");
             if what == "nvic" {
                 let entries = (reg(&mut probe, writer_core, 7) - 0x2001_0000) / 4;
@@ -1764,7 +1786,7 @@ fn dual_core_vfp_and_divide_sysregs() {
             let mut probe = make();
             probe.run_until(Tick(200));
             assert!(
-                probe.batched_ticks() > 0,
+                probe.fused_dual_ticks() > 0,
                 "cpacr={cpacr_cores} trap={trap_cores}"
             );
             for core in 0..2 {
@@ -2310,6 +2332,9 @@ fn halting_cpu_error_inside_batch() {
         let mut probe = make();
         probe.run_until(Tick(200));
         assert!(probe.is_halted());
+        if core1_runs {
+            assert!(probe.fused_dual_ticks() > 0);
+        }
         assert_eq!(probe.current_tick(), Tick(20), "halted on the UDF tick");
         assert!(probe.batched_ticks() >= 19, "UDF ran inside a batch");
         let reason = probe.halt_reason().unwrap_or_default().to_string();
@@ -2455,4 +2480,231 @@ fn pio_host_forced_exec_segments() {
         );
     }
     assert!(candidate.batched_ticks() > 0);
+}
+
+#[test]
+fn fused_dual_cross_core_code_write() {
+    for writer in 0..2 {
+        let make = || {
+            let store = [0xBF00, 0x6013, 0xE7FE];
+            let target = [0xBF00, 0xBF00, 0xE7FD];
+            let (a, b) = if writer == 0 {
+                (&store, &target)
+            } else {
+                (&target, &store)
+            };
+            dual(a, b, |s| {
+                cpu(s, writer).reg.r[2] = if writer == 0 {
+                    CORE1_CODE + 2
+                } else {
+                    0x2000_0002
+                };
+                cpu(s, writer).reg.r[3] = 0xE7FD_3401;
+            })
+        };
+        check(make, 20);
+        let mut s = make();
+        s.run_until(Tick(20));
+        assert!(s.fused_dual_ticks() > 0);
+        assert!(reg(&mut s, 1 - writer, 4) > 0);
+    }
+}
+
+#[test]
+fn fused_dual_counts_exiting_tick_once() {
+    for exiting in 0..2 {
+        let make = || {
+            let code = [0xBF00, 0xBF00, 0xBF40, 0xE7FE];
+            if exiting == 0 {
+                dual(&code, &COUNTER, |_| {})
+            } else {
+                dual(&COUNTER, &code, |_| {})
+            }
+        };
+        let mut reference = make();
+        let mut candidate = make();
+        // Settle initial host state before measuring the next window.
+        reference.step_one();
+        candidate.step_one();
+        let before = candidate.fused_dual_ticks();
+        for _ in 0..9 {
+            reference.step_one();
+        }
+        candidate.run_until(Tick(10));
+        assert_same(&reference, &candidate, "exiting tick");
+        // The final tick uses step_one because the window ends at limit - 1.
+        assert_eq!(candidate.fused_dual_ticks() - before, 8);
+        assert_eq!(candidate.batch_exits(), 1);
+    }
+}
+
+#[test]
+fn fused_dual_mpu_policy() {
+    use essiun_rp2350::mpu::{ctrl, reg as mr};
+    for protected in 0..2 {
+        for negative in [false, true] {
+            let make = || {
+                let code = fused_prefix(vec![0x6013, 0xe7fe]);
+                let mut s = dual(&code, &code, |s| {
+                    for core in 0..2 {
+                        cpu(s, core).reg.r[2] = 0x2001_0000;
+                        cpu(s, core).reg.r[3] = 42 + core as u32;
+                    }
+                    cpu(s, protected).control = 1;
+                    cpu(s, protected).basepri = 0x80;
+                    cpu(s, protected).faultmask = negative;
+                    let mpu = if protected == 0 {
+                        &mut s.mpu0
+                    } else {
+                        &mut s.mpu1
+                    };
+                    mpu.write(mr::MAIR0, 0x44);
+                    // Code and vectors permit both privilege levels.
+                    mpu.write(mr::RBAR, 0x2000_0002);
+                    mpu.write(mr::RLAR, 0x2000_ffe1);
+                    mpu.write(mr::RNR, 1);
+                    // The data region permits only privileged writes.
+                    mpu.write(mr::RBAR, 0x2001_0000);
+                    mpu.write(mr::RLAR, 0x2001_0021);
+                    mpu.write(mr::RNR, 2);
+                    mpu.write(mr::RBAR, 0x2002_0002);
+                    mpu.write(mr::RLAR, 0x2007_ffe1);
+                    mpu.write(mr::CTRL, ctrl::ENABLE | ctrl::PRIVDEFENA);
+                    let scs = if protected == 0 {
+                        &mut s.scs0
+                    } else {
+                        &mut s.scs1
+                    };
+                    scs.write(0xd24, 1 << 16);
+                });
+                fault_handler(&mut s, 4);
+                s
+            };
+            check(make, 30);
+            let mut s = make();
+            s.run_until(Tick(40));
+            assert!(s.fused_dual_ticks() > 10);
+            assert_eq!(cpu(&mut s, 1 - protected).reg.exception_number, 0);
+            assert_eq!(
+                cpu(&mut s, protected).reg.exception_number,
+                if negative { 0 } else { 4 }
+            );
+        }
+    }
+}
+
+#[test]
+fn fused_dual_svc_and_sleep_exits() {
+    for exiting in 0..2 {
+        for insn in [0xdf00, 0xbf20, 0xbf30, 0xbf40] {
+            let make = || {
+                let code = fused_prefix(vec![insn, 0xe7fe]);
+                let mut s = if exiting == 0 {
+                    dual(&code, &COUNTER, |_| {})
+                } else {
+                    dual(&COUNTER, &code, |_| {})
+                };
+                load(&[0x3501, 0x4770], 0x2000_0300, &mut s);
+                vector(&mut s, 11, 0x2000_0300);
+                s
+            };
+            check(make, 35);
+            let mut s = make();
+            s.run_until(Tick(40));
+            assert!(s.fused_dual_ticks() > 10);
+        }
+    }
+}
+
+#[test]
+fn fused_dual_lazy_fp() {
+    for fp_core in 0..2 {
+        let make = || {
+            let code = fused_prefix(vec![0xeeb0, 0x0a60, 0xe7fe]);
+            dual(
+                if fp_core == 0 { &code } else { &COUNTER },
+                if fp_core == 1 { &code } else { &COUNTER },
+                |s| {
+                    let scs = if fp_core == 0 {
+                        &mut s.scs0
+                    } else {
+                        &mut s.scs1
+                    };
+                    scs.write(0xd88, 0x00f0_0000);
+                    scs.activate_lazy_fp(0x2003_0000, essiun_rp2350::scs::fpccr::HFRDY);
+                    cpu(s, fp_core).reg.s[1] = 0x3f80_0000;
+                },
+            )
+        };
+        check(make, 30);
+        let mut s = make();
+        s.run_until(Tick(40));
+        assert!(s.fused_dual_ticks() > 10);
+        let scs = if fp_core == 0 { &s.scs0 } else { &s.scs1 };
+        assert_eq!(scs.fpccr() & essiun_rp2350::scs::fpccr::LSPACT, 0);
+    }
+}
+
+#[test]
+fn fused_dual_txf_and_slow_exit_share_gpio_tail() {
+    for writer in 0..2 {
+        let make = || {
+            let write = fused_prefix(vec![0x6008, 0xe7fe]);
+            let signal = fused_prefix(vec![0xbf40, 0xe7fe]);
+            let (a, b) = if writer == 0 {
+                (&write, &signal)
+            } else {
+                (&signal, &write)
+            };
+            dual(a, b, |s| {
+                cpu(s, writer).reg.r[0] = 0x55;
+                cpu(s, writer).reg.r[1] = 0x5020_0010;
+            })
+        };
+        check(make, 25);
+        let mut s = make();
+        s.run_until(Tick(40));
+        assert!(s.fused_dual_ticks() > 10);
+    }
+}
+
+#[test]
+fn fused_dual_core1_vfp_gate() {
+    for enabled in [false, true] {
+        let make = || {
+            let code = fused_prefix(vec![0xee00, 0x0a10, 0xe7fe]);
+            let mut s = dual(&[0xe7fe], &code, |s| {
+                s.scs0.write(0xd88, if enabled { 0 } else { 0x00f0_0000 });
+                s.scs1.write(0xd88, if enabled { 0x00f0_0000 } else { 0 });
+                s.scs1.write(0xd24, 1 << 18);
+                cpu(s, 1).reg.r[0] = 0x3f80_0000;
+            });
+            fault_handler(&mut s, 6);
+            s
+        };
+        check(make, 25);
+        let mut s = make();
+        s.run_until(Tick(40));
+        assert!(s.fused_dual_ticks() > 10);
+        assert_eq!(
+            cpu(&mut s, 1).reg.exception_number,
+            if enabled { 0 } else { 6 }
+        );
+        assert_eq!(cpu(&mut s, 0).reg.exception_number, 0);
+    }
+}
+
+#[test]
+fn fused_dual_inline_pio_toggle() {
+    let make = || {
+        dual(&COUNTER, &COUNTER, |s| {
+            s.periph.io_bank0.write(0x4002_8004, 6);
+            arm_pio(&mut s.periph.pio0, &[0xe081, 0xe001, 0xe000], 1, 0, Tick(0));
+        })
+    };
+    compare_every_tick(make);
+    check(make, 30);
+    let mut s = make();
+    s.run_until(Tick(100));
+    assert!(s.fused_dual_ticks() > 90);
 }
