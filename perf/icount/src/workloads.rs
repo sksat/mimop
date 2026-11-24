@@ -107,9 +107,15 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
     // PIO UART transmit and FIFO polling.
     ("rp2040", "pio_uart_tx", "run_until", "c", Path::Fused(90.0)),
     // DMA-paced PIO feed (DREQ_PIO0_TX0) with CPU work between BUSY polls.
-    ("rp2040", "dma_ws2812", "run_until", "c", Path::Any),
+    ("rp2040", "dma_ws2812", "run_until", "c", Path::Fused(90.0)),
     // Unpaced SRAM-to-SRAM DMA copy restarted forever with CPU work.
-    ("rp2040", "dma_memcpy_loop", "run_until", "c", Path::Any),
+    (
+        "rp2040",
+        "dma_memcpy_loop",
+        "run_until",
+        "c",
+        Path::Fused(90.0),
+    ),
     (
         "rp2040",
         "dualcore_compute",
@@ -200,7 +206,13 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         Path::Fused(90.0),
     ),
     // RP2350 DMA-paced PIO feed with CPU work between BUSY polls.
-    ("rp2350", "dma_ws2812", "run_until", "m33_c", Path::Any),
+    (
+        "rp2350",
+        "dma_ws2812",
+        "run_until",
+        "m33_c",
+        Path::Fused(90.0),
+    ),
     (
         "rp2350",
         "dualcore_compute",
