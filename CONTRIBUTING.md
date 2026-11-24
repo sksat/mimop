@@ -119,16 +119,17 @@ Regressions fail; improvements are reported so the lower baseline can be
 locked in. The previous `perf_event` counts in DESIGN.md are a different metric.
 
 Path guards also require the expected emulator fast path: single-core RP
-`run_until` workloads use fused quiet ticks, dual-core workloads use batched
-ticks, AVR blink and `millis_compute` use the CPU window,
-and `step_one` must leave batch counters at zero. AVR uses elapsed cycles as
-the denominator because its instructions take different numbers of cycles;
-the window counter itself counts instructions. The dense AVR Timer0/Timer1
-fixtures intentionally measure interrupt delivery through the one-step fallback.
-`millis_compute` uses sparse Arduino-style timer interrupts alongside SRAM
-compute. PlatformIO sketches are omitted so the gate needs only apt toolchains.
-The native debug test `perf/icount/tests/workloads.rs` runs with
-`cargo test --workspace` and takes about a second on a fast machine.
+`run_until` workloads use fused quiet ticks, RP2040 dual-core workloads use
+the fused dual-core loop, RP2350 dual-core workloads use batched ticks, AVR
+blink and `millis_compute` use the CPU window, and `step_one` must leave batch
+counters at zero. AVR uses elapsed cycles as the denominator because its
+instructions take different numbers of cycles; the window counter itself
+counts instructions. The dense AVR Timer0/Timer1 fixtures intentionally
+measure interrupt delivery through the one-step fallback. `millis_compute`
+uses sparse Arduino-style timer interrupts alongside SRAM compute. PlatformIO
+sketches are omitted so the gate needs only apt toolchains. The native debug
+test `perf/icount/tests/workloads.rs` runs with `cargo test --workspace` and
+takes about a second on a fast machine.
 
 On Linux with Valgrind, ARM embedded GCC/binutils, and AVR-capable clang and
 binutils, run:

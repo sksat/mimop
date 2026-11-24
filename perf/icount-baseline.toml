@@ -41,7 +41,7 @@ tolerance_pct = 2.0
 
 [workloads."rp2040/arith_loop/run_until"]
 ticks = 2000000
-ir = 161680650
+ir = 161657178
 firmware = "0292320c0ecbac6b"
 
 [workloads."rp2040/arith_loop/step_one"]
@@ -51,12 +51,12 @@ firmware = "0292320c0ecbac6b"
 
 [workloads."rp2040/blink_simple/run_until"]
 ticks = 2000000
-ir = 93948900
+ir = 93925428
 firmware = "37509d05e1b2a5c6"
 
 [workloads."rp2040/blink_toggle/run_until"]
 ticks = 2000000
-ir = 134948900
+ir = 134925428
 firmware = "84662ea423bf4545"
 
 [workloads."rp2040/blink_toggle/step_one"]
@@ -66,37 +66,47 @@ firmware = "84662ea423bf4545"
 
 [workloads."rp2040/decode_thrash/run_until"]
 ticks = 2000000
-ir = 469966882
+ir = 469943410
 firmware = "f5d09ca661d861ec"
+
+[workloads."rp2040/dualcore_compute/run_until"]
+ticks = 2000000
+ir = 290294372
+firmware = "3ea77340c977efb2"
 
 [workloads."rp2040/dualcore_contention/run_until"]
 ticks = 2000000
-ir = 668750145
+ir = 369602963
 firmware = "738ac60a62226523"
 
 [workloads."rp2040/dualcore_idle/run_until"]
 ticks = 2000000
-ir = 425416868
+ir = 176269684
 firmware = "9de1912bed40dedd"
+
+[workloads."rp2040/dualcore_pio/run_until"]
+ticks = 2000000
+ir = 577081870
+firmware = "18a8bbf4978999b3"
 
 [workloads."rp2040/pio_blink/run_until"]
 ticks = 2000000
-ir = 374222740
+ir = 374230564
 firmware = "123488421465e187"
 
 [workloads."rp2040/pio_uart_tx/run_until"]
 ticks = 2000000
-ir = 179883731
+ir = 179891555
 firmware = "dffd43055ef7e839"
 
 [workloads."rp2040/pio_ws2812/run_until"]
 ticks = 2000000
-ir = 193406871
+ir = 193414695
 firmware = "db60a259b2a077f6"
 
 [workloads."rp2040/timer_irq/run_until"]
 ticks = 2000000
-ir = 93972372
+ir = 93948900
 firmware = "fffb2d92893820e3"
 
 [workloads."rp2350/arith_loop/run_until"]
