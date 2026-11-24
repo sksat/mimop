@@ -17,7 +17,7 @@ pub const WARMUP: u64 = 200_000;
 pub const MEASURED_TICKS: u64 = 2_000_000;
 /// Default `step_one` duration in calls.
 pub const STEP_CALLS: u64 = 500_000;
-// dma_ws2812 and dma_memcpy_loop keep a DMA channel active in steady state.
+// DMA loop fixtures keep a channel active across the measured interval.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "min_pct")]
 pub enum Path {
@@ -116,6 +116,17 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "c",
         Path::Fused(90.0),
     ),
+    // DREQ-paced DMA to UART0 DR; each DR write escapes the window. The
+    // harness drains the TX FIFO after every 1 ms slice, so DMA sends one
+    // FIFO's worth per slice and waits on DREQ in the window otherwise.
+    // Debug workload test (200k warmup, 2k measured): 98.45% batched.
+    (
+        "rp2040",
+        "dma_uart_tx_loop",
+        "run_until",
+        "c",
+        Path::Batched(90.0),
+    ),
     (
         "rp2040",
         "dualcore_compute",
@@ -212,6 +223,23 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "run_until",
         "m33_c",
         Path::Fused(90.0),
+    ),
+    // Debug workload test (200k warmup, 2k measured): 99.90% fused.
+    (
+        "rp2350",
+        "dma_memcpy_loop",
+        "run_until",
+        "m33_c",
+        Path::Fused(90.0),
+    ),
+    // RP2350 port of rp2040 dma_uart_tx_loop (same 1 ms TX drain).
+    // Debug workload test (200k warmup, 2k measured): 98.40% batched.
+    (
+        "rp2350",
+        "dma_uart_tx_loop",
+        "run_until",
+        "m33_c",
+        Path::Batched(90.0),
     ),
     (
         "rp2350",
@@ -364,6 +392,7 @@ pub struct WorkloadState {
     system: System,
     step_one: bool,
     amount: u64,
+    uart_tx_drain: bool,
 }
 impl WorkloadState {
     fn path_count(&self, path: Path) -> (&'static str, u64) {
@@ -409,18 +438,30 @@ impl WorkloadState {
     fn run_slices(&mut self, amount: u64) {
         let end = self.tick().saturating_add(amount);
         while self.tick() < end && !self.halted() {
-            let next = self
-                .tick()
-                .saturating_add(match &self.system {
-                    System::Rp2040(_) => 125_000,
-                    System::Rp2350(_) => 150_000,
-                    System::Avr(_) => 16_000,
-                })
-                .min(end);
+            // PL011 keeps TX bytes until the host consumes them. A UART DMA
+            // fixture drains the TX FIFO after every 1 ms slice, as the web
+            // frontend does, so its DREQ reasserts each slice.
+            let slice = match &self.system {
+                System::Rp2040(_) => 125_000,
+                System::Rp2350(_) => 150_000,
+                System::Avr(_) => 16_000,
+            };
+            let next = self.tick().saturating_add(slice).min(end);
             match &mut self.system {
                 System::Rp2040(s) => s.run_until(Tick(next)),
                 System::Rp2350(s) => s.run_until(Tick(next)),
                 System::Avr(s) => s.run_until(Tick(next)),
+            }
+            if self.uart_tx_drain {
+                match &mut self.system {
+                    System::Rp2040(s) => {
+                        s.periph.uart0.drain_tx();
+                    }
+                    System::Rp2350(s) => {
+                        s.periph.uart0.drain_tx();
+                    }
+                    System::Avr(_) => unreachable!(),
+                }
             }
         }
     }
@@ -488,6 +529,7 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
         system,
         step_one: driver == "step_one",
         amount,
+        uart_tx_drain: name == "dma_uart_tx_loop",
     };
     // Warmup is specified in elapsed ticks even for the step_one driver.
     if state.step_one {

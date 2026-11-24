@@ -232,11 +232,10 @@ fn step_quiet_dma_slot(inner: &mut SystemBus<'_>, tick: Tick) -> bool {
 
 /// Settle the quiet peripherals after advancing a complete tick.
 #[inline(always)]
-fn quiet_tick_tail(
+fn quiet_tick_tail<const INLINE_DMA: bool>(
     inner: &mut SystemBus<'_>,
     tick: Tick,
     inline_pio: bool,
-    inline_dma: bool,
     resolved_gpio: &mut GpioState,
     resolved_gpio_hi: &mut GpioState,
     profile: &mut ProfileCounters,
@@ -247,7 +246,7 @@ fn quiet_tick_tail(
     // inline flag whenever a channel is active, so a loop without it
     // carries no DMA code. `next_pio` is then the earliest of the PIO
     // deadlines and the next DMA slot (`BusEffects::batch_dma_next`).
-    let inline_dma = inline_pio && inline_dma;
+    let inline_dma = inline_pio && INLINE_DMA;
     if inline_pio {
         if inline_dma && inner.effects.batch_dma_next == u64::MAX {
             // Skipped slot: nothing has asserted a DREQ since the last
@@ -2118,10 +2117,12 @@ impl Rp2350System {
             if self.current_tick.0 >= retry_at {
                 if let Some((end, inline_pio, inline_dma)) = self.cpu_only_window(limit) {
                     let start = self.current_tick.0;
-                    let alive = if inline_pio {
-                        self.run_cpu_only_ticks::<true>(end, inline_dma)
+                    let alive = if inline_dma {
+                        self.run_cpu_only_ticks::<true, true>(end)
+                    } else if inline_pio {
+                        self.run_cpu_only_ticks::<true, false>(end)
                     } else {
-                        self.run_cpu_only_ticks::<false>(end, inline_dma)
+                        self.run_cpu_only_ticks::<false, false>(end)
                     };
                     let ran = self.current_tick.0 - start;
                     self.batched_ticks += ran;
@@ -2180,16 +2181,19 @@ impl Rp2350System {
     /// `step_one`. Sleeping cores loop per tick when PIO or DMA runs. Returns
     /// `false` if a CPU error halted the system.
     #[inline(always)]
-    fn run_cpu_only_ticks<const INLINE_PIO: bool>(&mut self, end: Tick, inline_dma: bool) -> bool {
+    fn run_cpu_only_ticks<const INLINE_PIO: bool, const INLINE_DMA: bool>(
+        &mut self,
+        end: Tick,
+    ) -> bool {
         // Core 1 can only be launched (or reset) by MMIO, which ends the
         // batch, so its run state is fixed across the quiet ticks.
         let core1_running = self.core1_running;
         if self.is_asleep(0) && (!core1_running || self.is_asleep(1)) {
-            if INLINE_PIO || inline_dma {
+            if INLINE_PIO || INLINE_DMA {
                 while self.current_tick < end {
                     self.profile.inc_total_steps();
                     self.current_tick = Tick(self.current_tick.0 + 1);
-                    if inline_dma && self.dma.has_active_channels() && self.step_dma().escape {
+                    if INLINE_DMA && self.dma.has_active_channels() && self.step_dma().escape {
                         self.batch_break = true;
                         self.batch_exits += 1;
                         self.settle_tick(false);
@@ -2223,11 +2227,7 @@ impl Rp2350System {
                 "core 1 run state changed inside a CPU-only batch"
             );
             if !core1_running && !self.is_asleep(0) && matches!(self.core0, CpuCore::Arm(_)) {
-                let alive = if INLINE_PIO && inline_dma {
-                    self.run_core0_quiet::<true, true>(end)
-                } else {
-                    self.run_core0_quiet::<INLINE_PIO, false>(end)
-                };
+                let alive = self.run_core0_quiet::<INLINE_PIO, INLINE_DMA>(end);
                 if !alive {
                     return false;
                 }
@@ -2241,7 +2241,11 @@ impl Rp2350System {
                 && matches!(self.core1, CpuCore::Arm(_))
                 && (!self.is_asleep(0) || !self.is_asleep(1))
             {
-                if !self.run_dual_quiet(end, INLINE_PIO, inline_dma) {
+                if !(if INLINE_DMA {
+                    self.run_dual_quiet::<true>(end, INLINE_PIO)
+                } else {
+                    self.run_dual_quiet::<false>(end, INLINE_PIO)
+                }) {
                     return false;
                 }
                 if self.batch_break {
@@ -2270,7 +2274,7 @@ impl Rp2350System {
                 self.settle_tick(true);
                 return true;
             }
-            if inline_dma && self.dma.has_active_channels() && self.step_dma().escape {
+            if INLINE_DMA && self.dma.has_active_channels() && self.step_dma().escape {
                 self.batch_break = true;
                 self.batch_exits += 1;
                 self.settle_tick(false);
@@ -2297,15 +2301,12 @@ impl Rp2350System {
     /// Run awake core 0 with one checked bus until an instruction needs the shared tail.
     ///
     /// `INLINE_DMA` (only with `INLINE_PIO`) adds the DMA slot to the inline
-    /// tail. It is a separate instantiation so the PIO-only loop carries no
-    /// DMA tests; `run_dual_quiet`, which holds two interpreter copies,
-    /// takes it as a runtime flag instead.
+    /// tail. Separate instantiations keep DMA tests out of PIO-only loops.
     #[inline(never)]
     fn run_core0_quiet<const INLINE_PIO: bool, const INLINE_DMA: bool>(
         &mut self,
         end: Tick,
     ) -> bool {
-        let inline_dma = INLINE_DMA;
         self.batch_break = false;
         let (tick, slow, effects, fused_ticks) = {
             let CpuCore::Arm(state) = &mut self.core0 else {
@@ -2352,10 +2353,9 @@ impl Rp2350System {
                 u64::MAX
             };
             // DMA runs at the incremented tick, so its first slot is tick + 1.
-            let inline_dma = INLINE_PIO && inline_dma;
-            cpu_bus.inner_mut().effects.batch_dma_next =
-                if inline_dma { tick.0 + 1 } else { u64::MAX };
+            let inline_dma = INLINE_PIO && INLINE_DMA;
             if inline_dma {
+                cpu_bus.inner_mut().effects.batch_dma_next = tick.0 + 1;
                 next_pio = next_pio.min(tick.0 + 1);
             }
             let mut quiet_gpio = INLINE_PIO.then(|| QuietGpioResolve::new(cpu_bus.inner().periph));
@@ -2364,8 +2364,12 @@ impl Rp2350System {
                 if INLINE_PIO {
                     debug_assert_eq!(
                         next_pio,
-                        pio_next_due(cpu_bus.inner().periph)
-                            .min(cpu_bus.inner().effects.batch_dma_next)
+                        if INLINE_DMA {
+                            pio_next_due(cpu_bus.inner().periph)
+                                .min(cpu_bus.inner().effects.batch_dma_next)
+                        } else {
+                            pio_next_due(cpu_bus.inner().periph)
+                        }
                     );
                 }
                 self.profile.inc_total_steps();
@@ -2385,11 +2389,10 @@ impl Rp2350System {
                     break;
                 }
                 tick = Tick(tick.0 + 1);
-                if quiet_tick_tail(
+                if quiet_tick_tail::<INLINE_DMA>(
                     cpu_bus.inner_mut(),
                     tick,
                     INLINE_PIO,
-                    inline_dma,
                     &mut self.resolved_gpio,
                     &mut self.resolved_gpio_hi,
                     &mut self.profile,
@@ -2410,14 +2413,14 @@ impl Rp2350System {
         if INLINE_PIO {
             self.gpio_dirty = effects.gpio_dirty;
         }
-        if effects.dma_escape {
+        if INLINE_DMA && effects.dma_escape {
             self.batch_break = true;
             self.batch_exits += 1;
             self.settle_tick(false);
             return true;
         }
         if let Some(exit) = slow {
-            return self.finish_quiet_exit::<false>(0, exit, effects, INLINE_PIO, inline_dma);
+            return self.finish_quiet_exit::<false, INLINE_DMA>(0, exit, effects, INLINE_PIO);
         }
         true
     }
@@ -2426,7 +2429,7 @@ impl Rp2350System {
     /// Sleeping cores are skipped; complete ticks restore the CPU0 binding.
     /// Exit instructions finish outside the bus borrow, preserving same-tick order.
     #[inline(never)]
-    fn run_dual_quiet(&mut self, end: Tick, inline_pio: bool, inline_dma: bool) -> bool {
+    fn run_dual_quiet<const INLINE_DMA: bool>(&mut self, end: Tick, inline_pio: bool) -> bool {
         let awake0 = !self.is_asleep(0);
         let awake1 = !self.is_asleep(1);
         self.batch_break = false;
@@ -2503,10 +2506,9 @@ impl Rp2350System {
                 u64::MAX
             };
             // DMA runs at the incremented tick, so its first slot is tick + 1.
-            let inline_dma = inline_pio && inline_dma;
-            cpu_bus.inner_mut().effects.batch_dma_next =
-                if inline_dma { tick.0 + 1 } else { u64::MAX };
+            let inline_dma = inline_pio && INLINE_DMA;
             if inline_dma {
+                cpu_bus.inner_mut().effects.batch_dma_next = tick.0 + 1;
                 next_pio = next_pio.min(tick.0 + 1);
             }
             let mut quiet_gpio = inline_pio.then(|| QuietGpioResolve::new(cpu_bus.inner().periph));
@@ -2515,8 +2517,12 @@ impl Rp2350System {
                 if inline_pio {
                     debug_assert_eq!(
                         next_pio,
-                        pio_next_due(cpu_bus.inner().periph)
-                            .min(cpu_bus.inner().effects.batch_dma_next)
+                        if INLINE_DMA {
+                            pio_next_due(cpu_bus.inner().periph)
+                                .min(cpu_bus.inner().effects.batch_dma_next)
+                        } else {
+                            pio_next_due(cpu_bus.inner().periph)
+                        }
                     );
                 }
                 self.profile.inc_total_steps();
@@ -2557,11 +2563,10 @@ impl Rp2350System {
                 cpu_bus.swap_policy(&mut policy);
                 ports.rcp.as_mut().unwrap().core_id = cpu_bus.inner().core_id as usize;
                 tick = Tick(tick.0 + 1);
-                if quiet_tick_tail(
+                if quiet_tick_tail::<INLINE_DMA>(
                     cpu_bus.inner_mut(),
                     tick,
                     inline_pio,
-                    inline_dma,
                     &mut self.resolved_gpio,
                     &mut self.resolved_gpio_hi,
                     &mut self.profile,
@@ -2583,19 +2588,18 @@ impl Rp2350System {
         if inline_pio {
             self.gpio_dirty = effects.gpio_dirty;
         }
-        if effects.dma_escape {
+        if INLINE_DMA && effects.dma_escape {
             self.batch_break = true;
             self.batch_exits += 1;
             self.settle_tick(false);
             return true;
         }
         if let Some((core, result, pc_before, it_before)) = slow {
-            return self.finish_quiet_exit::<true>(
+            return self.finish_quiet_exit::<true, INLINE_DMA>(
                 core,
                 (result, pc_before, it_before),
                 effects,
                 inline_pio,
-                inline_dma,
             );
         }
         true
@@ -2603,13 +2607,12 @@ impl Rp2350System {
 
     /// Finish an exit exactly once, preserving CPU0 then CPU1 and halt ordering.
     #[inline(always)]
-    fn finish_quiet_exit<const DUAL: bool>(
+    fn finish_quiet_exit<const DUAL: bool, const INLINE_DMA: bool>(
         &mut self,
         core: usize,
         exit: QuietExit,
         effects: BusEffects,
         inline_pio: bool,
-        inline_dma: bool,
     ) -> bool {
         let (result, pc_before, it_before) = exit;
         self.batch_exits += 1;
@@ -2632,7 +2635,7 @@ impl Rp2350System {
             self.settle_tick(true);
             return true;
         }
-        if inline_dma && self.dma.has_active_channels() && self.step_dma().escape {
+        if INLINE_DMA && self.dma.has_active_channels() && self.step_dma().escape {
             self.batch_break = true;
             self.settle_tick(false);
             return true;

@@ -23,13 +23,24 @@ fn tiny_native_runs() {
         };
         let warmup = if matches!(
             id.as_str(),
-            "rp2350/dualcore_compute/run_until" | "rp2350/dualcore_pio/run_until"
+            "rp2350/dualcore_compute/run_until"
+                | "rp2350/dualcore_pio/run_until"
+                | "rp2040/dma_uart_tx_loop/run_until"
+                | "rp2350/dma_uart_tx_loop/run_until"
+                | "rp2350/dma_memcpy_loop/run_until"
         ) {
             essiun_icount::workloads::WARMUP
         } else {
             1000
         };
         let result = essiun_icount::workloads::run(&id, &out, amount, warmup).unwrap();
+        if id.contains("dma_uart_tx_loop") || id == "rp2350/dma_memcpy_loop/run_until" {
+            eprintln!(
+                "{id}: {:.2}% {}",
+                result.path.ratio_pct(),
+                result.path.counter
+            );
+        }
         assert!(result.ticks > 0, "{id}");
         assert!(result.path.violation().is_none(), "{id}: {:?}", result.path);
     }

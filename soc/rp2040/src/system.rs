@@ -506,6 +506,8 @@ pub struct Rp2040System {
     circuit_gpio_input: u32,
     /// Per-step bus side effects (GPIO dirty, FIFO events).
     effects: StepEffects,
+    /// Set only when the current CPU-only window exits through a DMA slot.
+    batch_dma_escaped: bool,
     halted: bool,
     /// Reason for halt, if any. Useful for debugging E2E test failures.
     halt_reason: Option<String>,
@@ -588,6 +590,7 @@ impl Rp2040System {
                 gpio_dirty: true,
                 ..StepEffects::default()
             },
+            batch_dma_escaped: false,
             halted: false,
             halt_reason: None,
             boot_protocol: Core1BootProtocol::new(),
@@ -848,19 +851,35 @@ impl Rp2040System {
     /// the reference path; `tests/batch_equivalence.rs` checks both paths.
     pub fn run_until(&mut self, limit: Tick) {
         // After a refused window, take `step_one` for a growing number of
-        // ticks before asking again, so firmware that keeps a peripheral
-        // deadline every tick (e.g. a PIO SM with IRQ routing) doesn't pay
-        // for the window checks on every tick. Purely a performance knob: step_one
-        // is always a correct substitute for a batched tick.
+        // ticks before asking again. Repeated short DMA escapes use the same
+        // backoff; a UART/SPI DR transfer can otherwise reopen a window on
+        // every tick. DMA-free windows retain their previous schedule.
+        // Purely a performance knob: step_one is always a correct substitute.
         let mut backoff = 0u64;
         let mut retry_at = 0u64;
+        let mut short_streak = 0u32;
         while self.current_tick < limit && !self.halted {
             if self.current_tick.0 >= retry_at {
                 if let Some((end, inline_pio, inline_dma)) = self.cpu_only_window(limit) {
-                    self.run_cpu_only(end, inline_pio, inline_dma);
-                    backoff = 0;
+                    let start = self.current_tick.0;
+                    let dma_escape = self.run_cpu_only(end, inline_pio, inline_dma);
+                    if dma_escape
+                        && self.current_tick.0 - start <= Self::SHORT_BATCH_TICKS
+                        && self.current_tick < end
+                    {
+                        short_streak += 1;
+                        if short_streak >= Self::SHORT_BATCH_STREAK {
+                            short_streak = 0;
+                            backoff = (backoff * 2).clamp(1, Self::MAX_WINDOW_BACKOFF);
+                            retry_at = self.current_tick.0 + backoff;
+                        }
+                    } else {
+                        short_streak = 0;
+                        backoff = 0;
+                    }
                     continue;
                 }
+                short_streak = 0;
                 backoff = (backoff * 2).clamp(1, Self::MAX_WINDOW_BACKOFF);
                 retry_at = self.current_tick.0 + backoff;
             }
@@ -872,6 +891,10 @@ impl Rp2040System {
 
     /// Upper bound (ticks) of the window-retry backoff in `run_until`.
     const MAX_WINDOW_BACKOFF: u64 = 64;
+    /// DMA escape batches this short cannot amortize the window setup.
+    const SHORT_BATCH_TICKS: u64 = 2;
+    /// Ignore a single misaligned short batch after a retry.
+    const SHORT_BATCH_STREAK: u32 = 2;
 
     /// Execute ticks `current_tick..end` with the CPUs followed by active
     /// DMA, due PIO steps, and GPIO resolution. CPU instructions that need
@@ -885,8 +908,9 @@ impl Rp2040System {
     /// and is rolled back; SEV / WFE handled right after each instruction,
     /// so CPU0's SEV wakes CPU1 on the same tick and CPU1's wakes CPU0 on
     /// the next). Quiet ticks skip only the tail work proved inert above.
-    fn run_cpu_only(&mut self, end: Tick, inline_pio: bool, inline_dma: bool) {
+    fn run_cpu_only(&mut self, end: Tick, inline_pio: bool, inline_dma: bool) -> bool {
         let start = self.current_tick.0;
+        self.batch_dma_escaped = false;
         // Monomorphised so the CPU-only loop carries no inline-peripheral checks.
         if inline_dma {
             self.run_cpu_only_ticks::<true, true>(end);
@@ -896,6 +920,7 @@ impl Rp2040System {
             self.run_cpu_only_ticks::<false, false>(end);
         }
         self.batched_ticks += self.current_tick.0 - start;
+        self.batch_dma_escaped
     }
 
     /// Ticks run through the CPU-only batch path of `run_until` so far
@@ -1009,6 +1034,7 @@ impl Rp2040System {
             // those steps inline.
             if INLINE_PIO {
                 if INLINE_DMA && self.dma.has_active_channels() && self.step_dma().escape {
+                    self.batch_dma_escaped = true;
                     self.batch_exits += 1;
                     self.tick_tail(false);
                     return;
@@ -1181,6 +1207,7 @@ impl Rp2040System {
         };
         self.current_tick = tick;
         if matches!(&slow_result, Some(QuietExit::Dma)) {
+            self.batch_dma_escaped = true;
             self.batch_exits += 1;
             self.tick_tail(false);
             return true;
@@ -1194,6 +1221,7 @@ impl Rp2040System {
             }
             if INLINE_PIO {
                 if INLINE_DMA && self.dma.has_active_channels() && self.step_dma().escape {
+                    self.batch_dma_escaped = true;
                     self.tick_tail(false);
                     return true;
                 }
@@ -1421,6 +1449,7 @@ impl Rp2040System {
         };
         self.current_tick = tick;
         if matches!(&slow, Some(QuietExit::Dma)) {
+            self.batch_dma_escaped = true;
             self.batch_exits += 1;
             self.tick_tail(false);
             return true;
@@ -1447,6 +1476,7 @@ impl Rp2040System {
             }
             if inline_pio {
                 if inline_dma && self.dma.has_active_channels() && self.step_dma().escape {
+                    self.batch_dma_escaped = true;
                     self.tick_tail(false);
                     return true;
                 }

@@ -404,6 +404,30 @@ fn dma_firmware_fuses() {
 }
 
 #[test]
+fn dma_uart_escape_short_batch_backoff() {
+    let make = || {
+        let mut sys = settled(parked_loop());
+        sys.periph.uart0.write(0x030, 1 | (1 << 8));
+        for i in 0..32 {
+            sys.bus.sram_mut().write8(0x2001_0000 + i, i as u8);
+        }
+        dma_channel(&mut sys, 0, 0x2001_0000, 0x4003_4000, 32, 0, 20, 1 << 4);
+        sys
+    };
+    let start = make().current_tick.0;
+    compare(
+        make(),
+        make(),
+        &[start + 2, start + 8, start + 16, start + 32],
+    );
+    let mut probe = make();
+    probe.run_until(Tick(start + 32));
+    // Every write escapes; backoff must avoid opening a window for each one.
+    assert!(probe.batch_exits() > 0);
+    assert!(probe.batch_exits() < 16, "{} exits", probe.batch_exits());
+}
+
+#[test]
 fn dma_pio_paced_and_routed_fifo() {
     for routed in [false, true] {
         let make = || {
