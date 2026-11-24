@@ -116,7 +116,7 @@ firmware = "fffb2d92893820e3"
 
 [workloads."rp2350/arith_loop/run_until"]
 ticks = 2000000
-ir = 439422713
+ir = 442851279
 firmware = "9e82f50124d41fd5"
 
 [workloads."rp2350/arith_loop/step_one"]
@@ -126,7 +126,7 @@ firmware = "9e82f50124d41fd5"
 
 [workloads."rp2350/blink_sio/run_until"]
 ticks = 2000000
-ir = 322086828
+ir = 323309604
 firmware = "bf2df505e318711f"
 
 [workloads."rp2350/blink_sio/step_one"]
@@ -134,14 +134,24 @@ ticks = 500000
 ir = 203966507
 firmware = "bf2df505e318711f"
 
+[workloads."rp2350/dualcore_compute/run_until"]
+ticks = 2000000
+ir = 852179721
+firmware = "14a7c26554242cc7"
+
 [workloads."rp2350/dualcore_idle/run_until"]
 ticks = 2000000
-ir = 1002862595
+ir = 742229775
 firmware = "5068a2603cdbcf21"
+
+[workloads."rp2350/dualcore_pio/run_until"]
+ticks = 2000000
+ir = 1181203419
+firmware = "2813f5b3bf51b9a6"
 
 [workloads."rp2350/fp_loop/run_until"]
 ticks = 2000000
-ir = 592412719
+ir = 593254861
 firmware = "fe64d2c417d02d75"
 
 [workloads."rp2350/fp_loop/step_one"]
@@ -151,15 +161,15 @@ firmware = "fe64d2c417d02d75"
 
 [workloads."rp2350/pio_blink/run_until"]
 ticks = 2000000
-ir = 599910942
+ir = 597942703
 firmware = "8b038be0f5e03aa2"
 
 [workloads."rp2350/pio_uart_tx/run_until"]
 ticks = 2000000
-ir = 413365711
+ir = 406090378
 firmware = "e7e3e33abaa73e86"
 
 [workloads."rp2350/pio_ws2812/run_until"]
 ticks = 2000000
-ir = 436524566
+ir = 429442270
 firmware = "c404405dee8f71f7"
