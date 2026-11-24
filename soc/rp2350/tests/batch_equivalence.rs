@@ -261,7 +261,7 @@ fn fused_same_encoding_at_two_pcs() {
 fn cpu_only_and_mmio_firmware() {
     compare(parked_loop(), parked_loop());
     compare_every_tick(parked_loop);
-    for name in ["blink_sio", "gpioc_ops", "fault_f3"] {
+    for name in ["blink_sio", "blink_sio_mpu", "gpioc_ops", "fault_f3"] {
         let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), name)
         else {
             continue;
@@ -270,6 +270,13 @@ fn cpu_only_and_mmio_firmware() {
         let mut b = Rp2350System::new();
         a.load_elf(&elf).unwrap();
         b.load_elf(&elf).unwrap();
+        if name == "blink_sio_mpu" {
+            let mut probe = Rp2350System::new();
+            probe.load_elf(&elf).unwrap();
+            probe.run_until(Tick(2000));
+            assert!(probe.mpu0.enabled());
+            assert!(probe.fused_ticks() > 1800);
+        }
         compare(a, b);
         compare_every_tick(|| {
             let mut sys = Rp2350System::new();
@@ -1874,6 +1881,26 @@ fn fused_scs_store_changes_next_instruction() {
 }
 
 #[test]
+fn quiet_instruction_fetched_from_mmio() {
+    use essiun_rp2350::mpu::{ctrl, reg};
+    let make = || {
+        single(&fused_prefix(vec![0x4700]), |sys| {
+            // BX to SIO CPUID. Its low halfword on core 0 decodes as LSLS r0,r0,#0.
+            cpu(sys, 0).r[0] = 0xd000_0001;
+            sys.mpu0.write(reg::MAIR0, 0x44);
+            sys.mpu0.write(reg::RBAR, 2);
+            sys.mpu0.write(reg::RLAR, 0xdfff_ffe1);
+            sys.mpu0.write(reg::CTRL, ctrl::ENABLE);
+        })
+    };
+    compare_every_tick_n(make, 16);
+    let mut probe = make();
+    probe.run_until(Tick(14));
+    assert_eq!(cpu(&mut probe, 0).pc, 0xd000_0002);
+    assert!(probe.fused_ticks() > 0);
+}
+
+#[test]
 fn fused_mpu_unprivileged_sysreg_reads() {
     for vfp in [false, true] {
         let make = || {
@@ -2749,4 +2776,69 @@ fn fused_dual_core1_halt_keeps_core0_store() {
     assert_eq!(s.current_tick(), Tick(12));
     assert_eq!(s.bus.sram().read32(0x2001_0000).unwrap(), 42);
     assert_eq!(cpu(&mut s, 0).pc, 0x2000_001a);
+}
+
+#[test]
+fn fetch_window_sees_repeated_instruction_rewrites() {
+    let make = || {
+        single(&[0x8008, 0x2200, 0x3001, 0xe7fb], |s| {
+            cpu(s, 0).reg.r[0] = 0x2201;
+            cpu(s, 0).reg.r[1] = 0x2000_0002;
+        })
+    };
+    check(make, 32);
+    let mut sys = make();
+    sys.run_until(Tick(32));
+    assert_eq!(reg(&mut sys, 0, 2), 8);
+    assert!(sys.fused_ticks() > 0);
+}
+
+#[test]
+fn fetch_window_crosses_per_core_region_boundaries() {
+    use essiun_rp2350::mpu::{ctrl, reg as mr};
+    for dual_core in [false, true] {
+        for xn in [false, true] {
+            let make = || {
+                let mut code = vec![0x3401; 16];
+                code.extend([0x3501, 0xe7ed]); // branch to start
+                let mut s = if dual_core {
+                    dual(&code, &[], |s| cpu(s, 1).pc = 0x2000_0000)
+                } else {
+                    single(&code, |_| {})
+                };
+                let (mpu, scs) = if dual_core {
+                    (&mut s.mpu1, &mut s.scs1)
+                } else {
+                    (&mut s.mpu0, &mut s.scs0)
+                };
+                mpu.write(mr::MAIR0, 0x44);
+                mpu.write(mr::RBAR, 0x2000_0002);
+                mpu.write(mr::RLAR, 0x2000_0001);
+                mpu.write(mr::RNR, 1);
+                mpu.write(mr::RBAR, 0x2000_0022 | u32::from(xn));
+                mpu.write(mr::RLAR, 0x2000_0021);
+                mpu.write(mr::CTRL, ctrl::ENABLE | ctrl::PRIVDEFENA);
+                scs.write(0xd24, 1 << 16);
+                fault_handler(&mut s, 4);
+                s
+            };
+            check(make, 40);
+            let mut s = make();
+            s.run_until(Tick(40));
+            assert_eq!(
+                cpu(&mut s, usize::from(dual_core)).exception_number,
+                if xn { 4 } else { 0 }
+            );
+            assert!(
+                if dual_core {
+                    s.fused_dual_ticks()
+                } else {
+                    s.fused_ticks()
+                } > 0
+            );
+            if dual_core {
+                assert_eq!(reg(&mut s, 0, 5), 2);
+            }
+        }
+    }
 }

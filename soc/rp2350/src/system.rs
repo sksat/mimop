@@ -27,6 +27,7 @@ use essiun_rp_common::write_kind::WriteKind;
 use crate::cpu::coproc::CoprocPorts;
 use crate::cpu::decode_cache::DecodeCache;
 use crate::cpu::execute::execute_one_cached;
+use crate::cpu::fetch_window::{FetchWindow, Memory, WindowFetch};
 use crate::cpu::rcp::{Rcp, RcpPort};
 use crate::exclusive::{ExclusiveWrite, GlobalMonitor, Master};
 use crate::hstx::{
@@ -57,6 +58,7 @@ fn quiet_step<const CORE: usize>(
     cpu_bus: &mut MpuCheckedBus<'_, SystemBus<'_>>,
     ports: &mut CoprocPorts<'_>,
     decode_cache: &mut DecodeCache,
+    window: &mut crate::cpu::fetch_window::CachedFetchWindow,
     profile: &mut ProfileCounters,
     expected: &QuietExpected,
 ) -> Option<QuietExit> {
@@ -68,19 +70,22 @@ fn quiet_step<const CORE: usize>(
         &(),
         ports,
         decode_cache,
+        window,
     );
-    let exc_return = state.mode == crate::cpu::ExecMode::Handler
-        && crate::cpu::exception::is_exc_return(state.pc);
-    // Firmware memory accesses and lazy FP stores can still
-    // touch MMIO, so every class checks for it. Internal SCB
-    // reads leave the quiet window intact.
+    // Decode-time flags select the checks. Only MAY_WRITE_PC instructions can
+    // leave an EXC_RETURN PC. Quiet-class bodies make no bus access besides
+    // `read_sysreg32` (pinned by the encoding-sweep unit test), and a checked
+    // fetch outside the window (e.g. executable MMIO) returns MEM, so the
+    // MMIO / MPU-register test is needed only for MEM instructions.
     let must_exit = match &result {
         Err(_) => true,
         Ok(flags) => {
-            exc_return
-                || cpu_bus.inner_mut().effects.mmio_accessed
-                || flags.has(InsnFlags::EXIT)
-                || (flags.has(InsnFlags::MEM) && cpu_bus.regs_written())
+            flags.has(InsnFlags::EXIT)
+                || (flags.has(InsnFlags::MAY_WRITE_PC)
+                    && state.mode == crate::cpu::ExecMode::Handler
+                    && crate::cpu::exception::is_exc_return(state.pc))
+                || (flags.has(InsnFlags::MEM)
+                    && (cpu_bus.inner_mut().effects.mmio_accessed || cpu_bus.regs_written()))
         }
     };
     if must_exit {
@@ -2229,6 +2234,7 @@ impl Rp2350System {
                 u64::MAX
             };
             let mut quiet_gpio = INLINE_PIO.then(|| QuietGpioResolve::new(cpu_bus.inner().periph));
+            let mut window = crate::cpu::fetch_window::CachedFetchWindow::EMPTY;
             while tick < end {
                 if INLINE_PIO {
                     debug_assert_eq!(next_pio, pio_next_due(cpu_bus.inner().periph));
@@ -2240,6 +2246,7 @@ impl Rp2350System {
                     &mut cpu_bus,
                     &mut ports,
                     &mut self.decode_cache,
+                    &mut window,
                     &mut self.profile,
                     &expected,
                 );
@@ -2357,6 +2364,7 @@ impl Rp2350System {
                 u64::MAX
             };
             let mut quiet_gpio = inline_pio.then(|| QuietGpioResolve::new(cpu_bus.inner().periph));
+            let mut windows = [crate::cpu::fetch_window::CachedFetchWindow::EMPTY; 2];
             while tick < end {
                 if inline_pio {
                     debug_assert_eq!(next_pio, pio_next_due(cpu_bus.inner().periph));
@@ -2370,6 +2378,7 @@ impl Rp2350System {
                         &mut cpu_bus,
                         &mut ports,
                         &mut self.decode_cache,
+                        &mut windows[0],
                         &mut self.profile,
                         &expected[0],
                     )
@@ -2386,6 +2395,7 @@ impl Rp2350System {
                         &mut cpu_bus,
                         &mut ports,
                         &mut self.decode_cache,
+                        &mut windows[1],
                         &mut self.profile,
                         &expected[1],
                     )
@@ -3694,7 +3704,79 @@ impl<'a> SystemBus<'a> {
     }
 }
 
+impl WindowFetch for SystemBus<'_> {
+    #[inline(always)]
+    fn fetch_memory(&self, memory: Memory) -> &essiun_rp_common::memory::FlatMemory {
+        match memory {
+            Memory::Rom => self.bus.rom(),
+            Memory::Xip => self.bus.xip(),
+            Memory::Sram => self.bus.sram(),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn fetch_window(&self, pc: u32) -> FetchWindow {
+        let memory = match pc >> 28 {
+            0 => Memory::Rom,
+            1 => Memory::Xip,
+            2 => Memory::Sram,
+            _ => return FetchWindow::EMPTY,
+        };
+        let mem = self.fetch_memory(memory);
+        let w = FetchWindow {
+            lo: mem.base(),
+            len: mem.size() as u32,
+            memory,
+        };
+        if !w.contains(pc) {
+            return FetchWindow::EMPTY;
+        }
+        #[cfg(debug_assertions)]
+        for addr in [w.lo, w.lo + w.len - 1] {
+            debug_assert!(!crate::cpu::execute::is_execute_never(addr));
+        }
+        w
+    }
+
+    #[cfg(test)]
+    fn window_read16(&self, w: &FetchWindow, addr: u32) -> u16 {
+        let mem = self.fetch_memory(w.memory);
+        let off = (addr - mem.base()) as usize;
+        u16::from_le_bytes(mem.as_slice()[off..off + 2].try_into().unwrap())
+    }
+}
+
 impl<'a> BusAccessor<()> for SystemBus<'a> {
+    fn probe_words(
+        &self,
+        ctx: &(),
+        addr: u32,
+        count: u32,
+        kind: BusAccessKind,
+    ) -> Result<(), BusError> {
+        if addr.is_multiple_of(4) {
+            let end = u64::from(addr) + 4 * u64::from(count);
+            for memory in [self.bus.sram(), self.bus.rom(), self.bus.xip()] {
+                if addr >= memory.base()
+                    && end <= u64::from(memory.base()) + memory.size() as u64
+                    && (kind == BusAccessKind::Read || !memory.is_read_only())
+                {
+                    return Ok(());
+                }
+            }
+        }
+        for i in 0..count {
+            self.probe(
+                ctx,
+                addr.wrapping_add(i.wrapping_mul(4)),
+                AccessWidth::Word,
+                kind,
+            )?;
+        }
+        Ok(())
+    }
+
     /// Mirrors the access paths below: memory first (an alignment error
     /// there is final), then MMIO routing of the containing word.
     fn probe(
@@ -3900,6 +3982,47 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
 mod tests {
     use super::*;
     use crate::cpu::state::ExecMode;
+
+    #[test]
+    fn probe_words_matches_individual_probes() {
+        let mut sys = Rp2350System::new();
+        let mut effects = BusEffects::default();
+        let bus = SystemBus {
+            bus: &mut sys.bus,
+            periph: &mut sys.periph,
+            dma: &mut sys.dma,
+            nvic: &mut sys.nvic0,
+            scs: &mut sys.scs0,
+            irq_mask: crate::nvic::IrqMask::default(),
+            monitor: &mut sys.global_monitor,
+            tick: sys.current_tick,
+            core_id: 0,
+            effects: &mut effects,
+        };
+        let mut edges = vec![0xd000_0000, 0xe000_ed90, 0x8000_0000, u32::MAX];
+        for memory in [bus.bus.rom(), bus.bus.xip(), bus.bus.sram()] {
+            edges.extend([memory.base(), memory.base() + memory.size() as u32]);
+        }
+        let mut seed = 0x31415926u32;
+        for edge in edges {
+            for count in 1..=17 {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let near = edge.wrapping_add(seed % 96).wrapping_sub(68);
+                for addr in [edge, edge.wrapping_sub(4), near, near & !3] {
+                    for kind in [BusAccessKind::Read, BusAccessKind::Write] {
+                        let expected = (0..count).try_for_each(|i| {
+                            bus.probe(&(), addr.wrapping_add(4 * i), AccessWidth::Word, kind)
+                        });
+                        assert_eq!(
+                            bus.probe_words(&(), addr, count, kind),
+                            expected,
+                            "{addr:#x} {count} {kind:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn internal_scb_reads_match_bus_on_both_cores_and_mpu_modes() {
@@ -9208,7 +9331,15 @@ mod tests {
             .sram_mut()
             .load(0x2000_001E, &[0x00, 0xF0, 0x00, 0x80]);
         sys.bus.sram_mut().load(0x2008_1FFE, &[0x00, 0xF0]);
+        let rom_end = sys.bus.rom().base() + sys.bus.rom().size() as u32;
+        let xip_end = sys.bus.xip().base() + sys.bus.xip().size() as u32;
         let cases = [
+            (false, 0, true),
+            (true, rom_end - 2, true),
+            (false, rom_end, false),
+            (false, 0x1000_0000, true),
+            (true, xip_end - 2, true),
+            (false, xip_end, false),
             (false, 0x2000_001E, true),
             (false, 0x2000_0020, true),
             (false, 0x2008_1FFE, true),
@@ -9252,6 +9383,16 @@ mod tests {
             };
             let mut bus = MpuCheckedBus::new(inner, &mut mpu, true, false);
             let fast = bus.fetch16_fast(&(), address);
+            let window = bus.fetch_window(address);
+            assert_eq!(window.contains(address), fast_expected);
+            if window.contains(address) {
+                assert_eq!(Some(bus.window_read16(&window, address)), fast);
+                if address == 0x2008_1ffe {
+                    bus.write16(&(), address, 0x1234).unwrap();
+                    assert_eq!(bus.window_read16(&window, address), 0x1234);
+                    bus.write16(&(), address, fast.unwrap()).unwrap();
+                }
+            }
             let checked = bus.fetch16(&(), address);
             assert_eq!(fast.is_some(), fast_expected, "MPU {mpu_on}, {address:#x}");
             if let Some(value) = fast {
@@ -9302,6 +9443,11 @@ mod tests {
                 effects: &mut effects,
             };
             let mut bus = MpuCheckedBus::new(inner, &mut mpu, false, negative_priority);
+            let window = bus.fetch_window(address);
+            assert_eq!(window.contains(address), expected.is_some());
+            if let Some(value) = expected {
+                assert_eq!(bus.window_read16(&window, address), value);
+            }
             assert_eq!(bus.fetch16_fast(&(), address), expected);
             assert_eq!(
                 bus.fetch16(&(), address),

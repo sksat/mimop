@@ -148,6 +148,14 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m33_asm",
         Path::Fused(90.0),
     ),
+    // blink_sio with 8 MPU regions (region 7 hits): MPU-on fetch and data checks.
+    (
+        "rp2350",
+        "blink_sio_mpu",
+        "run_until",
+        "m33_asm",
+        Path::Fused(90.0),
+    ),
     // RP2350 arithmetic decode and execution.
     (
         "rp2350",

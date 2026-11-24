@@ -4,12 +4,9 @@
 //! cache memoises *that function* instead of mapping an address to an
 //! instruction: an entry is tagged with the raw encoding it decoded
 //! (`hw1`, and `hw2` for a 32-bit instruction) and is used only when the
-//! halfwords just fetched are identical. The fetch itself is never
-//! skipped — every instruction is still fetched through
-//! [`BusAccessor::fetch16`](essiun_core::bus::BusAccessor::fetch16), so the
-//! MPU / default-map execute-never checks, `FetchError` classification
-//! (IACCVIOL / IBUSERR) and the bus read happen exactly as without the
-//! cache.
+//! halfwords just fetched are identical. Every instruction still fetches live bytes.
+//! The fused loop can read within a per-core executable memory window,
+//! with the checked bus handling misses and fetch faults.
 //!
 //! Consequences of this keying:
 //!
@@ -33,72 +30,9 @@
 
 use super::decode::{self, DecodeError, DecodedInsn};
 
-/// Facts fixed by the decoded encoding, shared by cached and uncached execution.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct InsnFlags(u8);
-
-impl InsnFlags {
-    pub(crate) const MEM: u8 = 1;
-    pub(crate) const EXIT: u8 = 2;
-    pub(crate) const VFP: u8 = 4;
-    pub(crate) const IT: u8 = 8;
-    pub(crate) const MSR: u8 = 16;
-    pub(crate) const UNDEFINED: u8 = 32;
-    pub(crate) const ROLLBACK_FREE: u8 = 64;
-
-    pub(crate) const fn quiet() -> Self {
-        Self(0)
-    }
-
-    #[inline]
-    pub(crate) fn has(self, bit: u8) -> bool {
-        self.0 & bit != 0
-    }
-
-    pub(crate) fn of(insn: &DecodedInsn) -> Self {
-        let mut bits = match instruction_class(insn) {
-            InstructionClass::Quiet => 0,
-            InstructionClass::Mem => Self::MEM,
-            InstructionClass::Exit => Self::EXIT,
-        };
-        if super::execute::is_vfp_insn(insn) {
-            bits |= Self::VFP;
-        }
-        if matches!(insn, DecodedInsn::It { .. }) {
-            bits |= Self::IT;
-        }
-        if matches!(insn, DecodedInsn::Msr { .. }) {
-            bits |= Self::MSR;
-        }
-        if matches!(insn, DecodedInsn::Undefined { .. }) {
-            bits |= Self::UNDEFINED;
-        }
-        if rollback_free(insn) {
-            bits |= Self::ROLLBACK_FREE;
-        }
-        Self(bits)
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct ResolvedInsn {
-    pub(crate) insn: DecodedInsn,
-    pub(crate) flags: InsnFlags,
-}
-
-impl ResolvedInsn {
-    fn new(insn: DecodedInsn) -> Self {
-        Self {
-            flags: InsnFlags::of(&insn),
-            insn,
-        }
-    }
-}
-
-/// Only instructions whose body cannot fault after an architectural write and
-/// whose destination cannot be SP. Keep this list conservative.
-fn rollback_free(insn: &DecodedInsn) -> bool {
-    match insn {
+// These narrow encodings can only write low registers or condition flags.
+macro_rules! low_register_alu_or_transfer {
+    () => {
         DecodedInsn::LslImm { .. }
         | DecodedInsn::LsrImm { .. }
         | DecodedInsn::AsrImm { .. }
@@ -153,7 +87,79 @@ fn rollback_free(insn: &DecodedInsn) -> bool {
         | DecodedInsn::LdrSpImm { .. }
         | DecodedInsn::StrSpImm { .. }
         | DecodedInsn::LdrLiteral { .. }
-        | DecodedInsn::BranchCond { .. }
+    };
+}
+
+/// Facts fixed by the decoded encoding, shared by cached and uncached execution.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct InsnFlags(u8);
+
+impl InsnFlags {
+    pub(crate) const MEM: u8 = 1;
+    pub(crate) const EXIT: u8 = 2;
+    pub(crate) const VFP: u8 = 4;
+    pub(crate) const IT: u8 = 8;
+    pub(crate) const FAST_VFP: u8 = 16;
+    pub(crate) const MAY_WRITE_PC: u8 = 32;
+    pub(crate) const ROLLBACK_FREE: u8 = 64;
+
+    pub(crate) const FAST: u8 = 128;
+
+    #[inline]
+    pub(crate) fn has(self, bit: u8) -> bool {
+        self.0 & bit != 0
+    }
+
+    /// A checked instruction fetch may itself have accessed MMIO.
+    pub(crate) fn with_bus_access(self) -> Self {
+        Self(self.0 | Self::MEM)
+    }
+
+    pub(crate) fn of(insn: &DecodedInsn) -> Self {
+        let mut bits = match instruction_class(insn) {
+            InstructionClass::Quiet => 0,
+            InstructionClass::Mem => Self::MEM,
+            InstructionClass::Exit => Self::EXIT,
+        };
+        if super::execute::is_vfp_insn(insn) {
+            bits |= Self::VFP;
+        }
+        if matches!(insn, DecodedInsn::It { .. }) {
+            bits |= Self::IT;
+        }
+        // Low-register ALU and single-transfer encodings always fall through.
+        // Treat every unproven destination (including future encodings) conservatively.
+        if !matches!(insn, low_register_alu_or_transfer!())
+            && !matches!(
+                insn,
+                DecodedInsn::Nop
+                    | DecodedInsn::It { .. }
+                    | DecodedInsn::MovwImm16 { rd: 0..=14, .. }
+                    | DecodedInsn::MovtImm16 { rd: 0..=14, .. }
+            )
+        {
+            bits |= Self::MAY_WRITE_PC;
+        }
+        if rollback_free(insn) {
+            bits |= Self::ROLLBACK_FREE;
+            if bits & Self::EXIT == 0 {
+                bits |= if bits & Self::VFP == 0 {
+                    Self::FAST
+                } else {
+                    Self::FAST_VFP
+                };
+            }
+        }
+        Self(bits)
+    }
+}
+
+/// Only instructions whose body cannot fault after an architectural write and
+/// whose destination cannot be SP. Keep this list conservative.
+fn rollback_free(insn: &DecodedInsn) -> bool {
+    match insn {
+        low_register_alu_or_transfer!() => true,
+        DecodedInsn::BranchCond { .. }
         | DecodedInsn::BranchUncond { .. }
         | DecodedInsn::Bl { .. }
         | DecodedInsn::BranchCondWide { .. }
@@ -298,9 +304,7 @@ fn rollback_free(insn: &DecodedInsn) -> bool {
 /// Work the fused loop must perform after an instruction.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InstructionClass {
-    /// Register-only work and branches: the loop checks for an error, a
-    /// Handler-mode EXC_RETURN PC and firmware MMIO accesses. Internal
-    /// CCR reads do not count as MMIO.
+    /// Only fetches and internal system-register reads can touch the bus.
     Quiet,
     /// Memory accesses (and VFP): also checks MPU register writes, which
     /// bypass `SystemBus`.
@@ -490,8 +494,8 @@ pub(crate) fn instruction_class(insn: &DecodedInsn) -> InstructionClass {
     }
 }
 
-/// Number of entries (power of two). 4096 × 20 B = 80 KiB per cache,
-/// covering 8 KiB of contiguous Thumb code without conflicts.
+/// Each slot holds a tag, instruction, flags and byte width (20 B total),
+/// so the 80 KiB cache covers 8 KiB of contiguous Thumb code without conflicts.
 pub const ENTRIES: usize = 4096;
 const MASK: usize = ENTRIES - 1;
 
@@ -503,6 +507,7 @@ pub(crate) struct Entry {
     tag: u32,
     pub(crate) insn: DecodedInsn,
     pub(crate) flags: InsnFlags,
+    pub(crate) width: u8,
 }
 
 /// Direct-mapped decode memo (see the module docs).
@@ -535,6 +540,7 @@ impl DecodeCache {
                 Entry {
                     tag: 0,
                     insn: zero,
+                    width: zero.width() as u8,
                     flags: InsnFlags::of(&zero)
                 };
                 ENTRIES
@@ -574,50 +580,41 @@ impl DecodeCache {
         hw1: u16,
         hw2: u16,
         wide: bool,
-    ) -> Result<ResolvedInsn, DecodeError> {
+    ) -> Result<&Entry, DecodeError> {
         let slot = self.peek(pc);
-        self.resolve(slot, pc, hw1, hw2, wide)
-            .map(|entry| ResolvedInsn {
-                insn: entry.insn,
-                flags: entry.flags,
-            })
+        self.resolve(slot, hw1, hw2, wide)
     }
 
     /// Tag of the slot of `pc`, read *before* the fetch (see
     /// [`Decoder::peek`]).
     #[inline(always)]
-    fn peek(&self, pc: u32) -> u32 {
+    fn peek(&self, pc: u32) -> (usize, u32) {
         // `idx <= MASK < ENTRIES`: no bound check on the fixed-size array.
-        self.entries[((pc >> 1) as usize) & MASK].tag
+        let index = ((pc >> 1) as usize) & MASK;
+        (index, self.entries[index].tag)
     }
 
     /// Finish a lookup started by [`Self::peek`] at the same `pc`.
     #[inline(always)]
     fn resolve(
         &mut self,
-        slot: u32,
-        pc: u32,
+        (index, slot): (usize, u32),
         hw1: u16,
         hw2: u16,
         wide: bool,
     ) -> Result<&Entry, DecodeError> {
         let tag = ((hw1 as u32) << 16) | hw2 as u32;
         if slot == tag {
-            return Ok(&self.entries[((pc >> 1) as usize) & MASK]);
+            return Ok(&self.entries[index]);
         }
-        Self::fill(
-            &mut self.entries[((pc >> 1) as usize) & MASK],
-            tag,
-            hw1,
-            wide.then_some(hw2),
-        )
+        Self::fill(&mut self.entries[index], tag, hw1, wide.then_some(hw2))
     }
 
     /// Tag of the slot `pc` maps to (tests: proves the executor actually
     /// fills the cache instead of bypassing it).
     #[cfg(test)]
     pub(crate) fn tag_at(&self, pc: u32) -> u32 {
-        self.peek(pc)
+        self.peek(pc).1
     }
 
     /// Miss: decode and (on success) refill the slot. Out of line so the
@@ -630,10 +627,10 @@ impl DecodeCache {
         hw2: Option<u16>,
     ) -> Result<&Entry, DecodeError> {
         let insn = decode::decode(hw1, hw2)?;
-        let resolved = ResolvedInsn::new(insn);
+        entry.width = insn.width() as u8;
         entry.tag = tag;
         entry.insn = insn;
-        entry.flags = resolved.flags;
+        entry.flags = InsnFlags::of(&insn);
         Ok(entry)
     }
 }
@@ -660,7 +657,6 @@ pub(crate) trait Decoder {
     fn decode_fetched(
         &mut self,
         slot: Self::Slot,
-        pc: u32,
         hw1: u16,
         hw2: u16,
         wide: bool,
@@ -688,7 +684,6 @@ impl Decoder for NoCache {
     fn decode_fetched(
         &mut self,
         _slot: (),
-        _pc: u32,
         hw1: u16,
         hw2: u16,
         wide: bool,
@@ -696,6 +691,7 @@ impl Decoder for NoCache {
         let insn = decode::decode(hw1, wide.then_some(hw2))?;
         self.entry = Some(Entry {
             tag: 0,
+            width: insn.width() as u8,
             insn,
             flags: InsnFlags::of(&insn),
         });
@@ -704,23 +700,22 @@ impl Decoder for NoCache {
 }
 
 impl Decoder for DecodeCache {
-    type Slot = u32;
+    type Slot = (usize, u32);
 
     #[inline(always)]
-    fn peek(&self, pc: u32) -> u32 {
+    fn peek(&self, pc: u32) -> (usize, u32) {
         DecodeCache::peek(self, pc)
     }
 
     #[inline(always)]
     fn decode_fetched(
         &mut self,
-        slot: u32,
-        pc: u32,
+        slot: Self::Slot,
         hw1: u16,
         hw2: u16,
         wide: bool,
     ) -> Result<&Entry, DecodeError> {
-        self.resolve(slot, pc, hw1, hw2, wide)
+        self.resolve(slot, hw1, hw2, wide)
     }
 }
 

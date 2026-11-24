@@ -7,6 +7,7 @@ pub mod dsp;
 pub mod exception;
 pub mod execute;
 mod execute_int;
+pub(crate) mod fetch_window;
 pub mod fp;
 pub mod gpioc;
 pub mod rcp;

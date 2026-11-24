@@ -60,6 +60,7 @@ use essiun_core::bus::{
 };
 
 use crate::cpu::execute::is_execute_never;
+use crate::cpu::fetch_window::{FetchWindow, WindowFetch};
 
 /// Number of regions per bank (`MPU_TYPE.DREGION`).
 pub const REGIONS: usize = 8;
@@ -262,6 +263,32 @@ impl Mpu {
         }
     }
 
+    fn execute_window(
+        &self,
+        mut window: FetchWindow,
+        pc: u32,
+        privileged: bool,
+        negative: bool,
+    ) -> FetchWindow {
+        if !self.permits(pc, Access::Execute, privileged, negative) {
+            return FetchWindow::EMPTY;
+        }
+        if self.effective(negative) {
+            let mut end = window.lo + window.len;
+            for r in &self.compiled {
+                for cut in [Some(r.base), r.limit.checked_add(1)].into_iter().flatten() {
+                    if cut <= pc {
+                        window.lo = window.lo.max(cut);
+                    } else {
+                        end = end.min(cut);
+                    }
+                }
+            }
+            window.len = end - window.lo;
+        }
+        window
+    }
+
     /// Whether a byte access of kind `access` at `address`, made with
     /// `privileged` at an execution priority that is negative or not, is
     /// allowed (see the module docs for the rules).
@@ -353,6 +380,44 @@ pub struct MpuCheckedBus<'m, B> {
     /// the MPU-off fast path.
     enabled: bool,
     regs_written: bool,
+}
+
+impl<B: WindowFetch> WindowFetch for MpuCheckedBus<'_, B> {
+    #[cold]
+    #[inline(never)]
+    fn fetch_window(&self, pc: u32) -> FetchWindow {
+        let mut w = self.inner.fetch_window(pc);
+        if w.contains(pc) && self.enabled {
+            w = self
+                .mpu
+                .execute_window(w, pc, self.privileged, self.negative_priority);
+        }
+        #[cfg(debug_assertions)]
+        if w.len != 0 {
+            for addr in [w.lo, w.lo + w.len - 1] {
+                debug_assert!(self.mpu.permits(
+                    addr,
+                    Access::Execute,
+                    self.privileged,
+                    self.negative_priority
+                ));
+            }
+        }
+        w
+    }
+
+    #[inline(always)]
+    fn fetch_memory(
+        &self,
+        memory: crate::cpu::fetch_window::Memory,
+    ) -> &essiun_rp_common::memory::FlatMemory {
+        self.inner.fetch_memory(memory)
+    }
+
+    #[cfg(test)]
+    fn window_read16(&self, w: &FetchWindow, addr: u32) -> u16 {
+        self.inner.window_read16(w, addr)
+    }
 }
 
 /// Saved per-core policy for switching a checked bus between quiet instructions.
@@ -720,6 +785,30 @@ impl<'m, Ctx, B: BusAccessor<Ctx>> BusAccessor<Ctx> for MpuCheckedBus<'m, B> {
         inner
     }
 
+    fn probe_words(
+        &self,
+        ctx: &Ctx,
+        addr: u32,
+        count: u32,
+        kind: BusAccessKind,
+    ) -> Result<(), BusError> {
+        if !self.enabled || self.mode == CpuAccessMode::VectorTable {
+            let end = u64::from(addr) + 4 * u64::from(count);
+            if end <= u64::from(MPU_BASE) || (addr >= MPU_END && end <= 1u64 << 32) {
+                return self.inner.probe_words(ctx, addr, count, kind);
+            }
+        }
+        for i in 0..count {
+            self.probe(
+                ctx,
+                addr.wrapping_add(i.wrapping_mul(4)),
+                AccessWidth::Word,
+                kind,
+            )?;
+        }
+        Ok(())
+    }
+
     /// Instruction fetch: always checked (the default memory map's
     /// execute-never regions apply with the MPU off), with the executing
     /// context's privilege.
@@ -835,6 +924,111 @@ mod tests {
         mpu.write(reg::MAIR0, MAIR0_NORMAL_DEVICE);
         mpu.write(reg::CTRL, ctrl::ENABLE | ctrl_bits);
         mpu
+    }
+
+    #[test]
+    fn probe_words_matches_individual_probes() {
+        for enabled in [false, true] {
+            for mode in [CpuAccessMode::Current, CpuAccessMode::VectorTable] {
+                let mut mpu = if enabled { guarded_mpu() } else { Mpu::new() };
+                let mut bus = MpuCheckedBus::new(MockBus::new(RAM, 0x1000), &mut mpu, true, false);
+                BusAccessor::<()>::set_access_mode(&mut bus, mode);
+                let edges = [
+                    RAM,
+                    RAM + 0x100,
+                    RAM + 0x200,
+                    RAM + 0x1000,
+                    MPU_BASE,
+                    MPU_END,
+                    0,
+                    u32::MAX,
+                ];
+                let mut seed = 0x31415926u32;
+                for edge in edges {
+                    for count in 1..=17 {
+                        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                        let near = edge.wrapping_add(seed % 96).wrapping_sub(68);
+                        for addr in [edge, edge.wrapping_sub(4), near, near & !3] {
+                            for kind in [BusAccessKind::Read, BusAccessKind::Write] {
+                                let expected = (0..count).try_for_each(|i| {
+                                    bus.probe(
+                                        &(),
+                                        addr.wrapping_add(4 * i),
+                                        AccessWidth::Word,
+                                        kind,
+                                    )
+                                });
+                                assert_eq!(
+                                    bus.probe_words(&(), addr, count, kind),
+                                    expected,
+                                    "{addr:#x} {count} {kind:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn execute_window_tracks_compiled_boundaries() {
+        let mut seed = 0x5639a2u32;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        let base = 0x2000_0000;
+        let memory = FetchWindow {
+            lo: base,
+            len: 512,
+            memory: crate::cpu::fetch_window::Memory::Sram,
+        };
+        for count in 0..=8 {
+            for control in 0..8 {
+                let mut mpu = Mpu::new();
+                mpu.write(reg::MAIR0, 0x44);
+                for i in 0..count {
+                    let start = next() % 16;
+                    let end = start + next() % (16 - start);
+                    mpu.write(reg::RNR, i);
+                    mpu.write(reg::RBAR, (base + 32 * start) | (next() & 7));
+                    let limit = if next() % 8 == 0 {
+                        0xffff_ffe0
+                    } else {
+                        base + 32 * end
+                    };
+                    mpu.write(reg::RLAR, limit | (next() & 2) | 1);
+                }
+                mpu.write(reg::CTRL, control);
+                for privileged in [false, true] {
+                    for negative in [false, true] {
+                        for _ in 0..16 {
+                            let pc = base + (next() & 510);
+                            let window = mpu.execute_window(memory, pc, privileged, negative);
+                            let permits = |a| mpu.permits(a, Access::Execute, privileged, negative);
+                            assert_eq!(window.contains(pc), permits(pc));
+                            for a in (base - 2..=base + 512).step_by(2) {
+                                let same_matches = !mpu.effective(negative)
+                                    || mpu.compiled.iter().all(|r| {
+                                        (a < r.base) == (pc < r.base)
+                                            && (a <= r.limit) == (pc <= r.limit)
+                                    });
+                                assert_eq!(
+                                    window.contains(a),
+                                    memory.contains(a) && same_matches && permits(pc)
+                                );
+                                if window.contains(a) {
+                                    assert!(permits(a) && permits(a + 1));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

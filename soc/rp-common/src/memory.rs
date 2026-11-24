@@ -21,6 +21,11 @@ impl FlatMemory {
     }
 
     #[inline]
+    pub fn as_slice(&self) -> &[u8] {
+        &self.data
+    }
+
+    #[inline]
     pub fn size(&self) -> usize {
         self.data.len()
     }

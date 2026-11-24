@@ -24,6 +24,68 @@ use super::execute::{
 };
 use super::state::{CpuState, ExclusiveTag};
 
+#[inline(always)]
+pub(super) fn execute_hot<Ctx, B: BusAccessor<Ctx>>(
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    insn: &DecodedInsn,
+) -> Result<bool, CpuError> {
+    match *insn {
+        DecodedInsn::MulW { op, rd, rn, rm, ra } => {
+            let product = state.read_reg(rn).wrapping_mul(state.read_reg(rm));
+            let result = match op {
+                MulOp::Mul => product,
+                MulOp::Mla => state.read_reg(ra).wrapping_add(product),
+                MulOp::Mls => state.read_reg(ra).wrapping_sub(product),
+            };
+            state.write_reg(rd, result);
+            Ok(true)
+        }
+
+        DecodedInsn::LoadStoreDual {
+            load,
+            rt,
+            rt2,
+            rn,
+            imm,
+            index,
+            wback,
+        } => {
+            let base = state.read_reg(rn);
+            let offset_addr = base.wrapping_add(imm as u32);
+            let addr = if index { offset_addr } else { base };
+            // LDRD/STRD need word alignment even with CCR.UNALIGN_TRP = 0
+            // (UNALIGNED otherwise); both words are preflighted so a fault
+            // on the second leaves no partial store.
+            if wback && rn == 13 {
+                check_sp_limit(state, bus, ctx, state.sp_is_main(), offset_addr)?;
+            }
+            let kind = if load {
+                BusAccessKind::Read
+            } else {
+                BusAccessKind::Write
+            };
+            preflight_words(bus, ctx, addr, 2, kind)?;
+            if load {
+                let v1 = bus.read32(ctx, addr)?;
+                let v2 = bus.read32(ctx, addr.wrapping_add(4))?;
+                state.write_reg(rt, v1);
+                state.write_reg(rt2, v2);
+            } else {
+                bus.write32(ctx, addr, state.read_reg(rt))?;
+                bus.write32(ctx, addr.wrapping_add(4), state.read_reg(rt2))?;
+            }
+            if wback {
+                state.write_reg(rn, offset_addr);
+            }
+            Ok(true)
+        }
+
+        _ => unreachable!("expected MulW or LoadStoreDual"),
+    }
+}
+
 /// Execute one of the R-4 integer instructions. Returns `true` when the PC
 /// should advance by the instruction width (same contract as
 /// `execute_insn`).
@@ -85,15 +147,8 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
             Ok(true)
         }
 
-        DecodedInsn::MulW { op, rd, rn, rm, ra } => {
-            let product = state.read_reg(rn).wrapping_mul(state.read_reg(rm));
-            let result = match op {
-                MulOp::Mul => product,
-                MulOp::Mla => state.read_reg(ra).wrapping_add(product),
-                MulOp::Mls => state.read_reg(ra).wrapping_sub(product),
-            };
-            state.write_reg(rd, result);
-            Ok(true)
+        DecodedInsn::MulW { .. } | DecodedInsn::LoadStoreDual { .. } => {
+            execute_hot(state, bus, ctx, insn)
         }
 
         DecodedInsn::LongMul {
@@ -217,45 +272,6 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
             }
             if wback {
                 state.write_reg(rn, new_base);
-            }
-            Ok(true)
-        }
-
-        DecodedInsn::LoadStoreDual {
-            load,
-            rt,
-            rt2,
-            rn,
-            imm,
-            index,
-            wback,
-        } => {
-            let base = state.read_reg(rn);
-            let offset_addr = base.wrapping_add(imm as u32);
-            let addr = if index { offset_addr } else { base };
-            // LDRD/STRD need word alignment even with CCR.UNALIGN_TRP = 0
-            // (UNALIGNED otherwise); both words are preflighted so a fault
-            // on the second leaves no partial store.
-            if wback && rn == 13 {
-                check_sp_limit(state, bus, ctx, state.sp_is_main(), offset_addr)?;
-            }
-            let kind = if load {
-                BusAccessKind::Read
-            } else {
-                BusAccessKind::Write
-            };
-            preflight_words(bus, ctx, addr, 2, kind)?;
-            if load {
-                let v1 = bus.read32(ctx, addr)?;
-                let v2 = bus.read32(ctx, addr.wrapping_add(4))?;
-                state.write_reg(rt, v1);
-                state.write_reg(rt2, v2);
-            } else {
-                bus.write32(ctx, addr, state.read_reg(rt))?;
-                bus.write32(ctx, addr.wrapping_add(4), state.read_reg(rt2))?;
-            }
-            if wback {
-                state.write_reg(rn, offset_addr);
             }
             Ok(true)
         }

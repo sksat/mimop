@@ -96,6 +96,24 @@ pub trait BusAccessor<Ctx> {
         Ok(())
     }
 
+    fn probe_words(
+        &self,
+        ctx: &Ctx,
+        addr: u32,
+        count: u32,
+        kind: BusAccessKind,
+    ) -> Result<(), BusError> {
+        for i in 0..count {
+            self.probe(
+                ctx,
+                addr.wrapping_add(i.wrapping_mul(4)),
+                AccessWidth::Word,
+                kind,
+            )?;
+        }
+        Ok(())
+    }
+
     /// Instruction fetch of the halfword at `address`. An access-policy
     /// decorator checks execute permission here (an `AccessViolation`
     /// is an instruction access violation); the default is a plain

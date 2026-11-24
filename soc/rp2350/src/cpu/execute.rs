@@ -4,7 +4,8 @@ use super::coproc::{self, CoprocPorts};
 use super::decode::{
     self, DataProcOp, DecodedInsn, HintOp, LoadStoreOp, ShiftType, thumb_expand_imm_c,
 };
-use super::decode_cache::{DecodeCache, Decoder, NoCache};
+use super::decode_cache::{DecodeCache, Decoder, Entry, InsnFlags, NoCache};
+use super::fetch_window::{DirectFetch, FetchPolicy};
 use super::softfp;
 use super::state::{Apsr, CpuState, ExclusiveTag, ExecMode, Registers};
 use crate::scs::{FPCAR_MASK, FPDSCR_MASK, fpccr};
@@ -178,10 +179,7 @@ pub(crate) fn preflight_words<Ctx, B: BusAccessor<Ctx>>(
             width: AccessWidth::Word,
         });
     }
-    for i in 0..count {
-        bus.probe(ctx, addr.wrapping_add(4 * i), AccessWidth::Word, kind)?;
-    }
-    Ok(())
+    bus.probe_words(ctx, addr, count, kind)
 }
 
 /// Unaligned MemU access of `bytes` bytes at `addr` (LDR / STR / LDRH /
@@ -820,8 +818,15 @@ pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>>(
     ctx: &Ctx,
     ports: &mut CoprocPorts<'_>,
 ) -> Result<(), CpuError> {
-    execute_one_decoded_by::<_, _, _, false>(state, bus, ctx, ports, &mut NoCache::new())
-        .map(|_| ())
+    execute_one_decoded_by::<_, _, _, false>(
+        state,
+        bus,
+        ctx,
+        ports,
+        &mut NoCache::new(),
+        &mut DirectFetch,
+    )
+    .map(|_| ())
 }
 
 /// [`execute_one_with_coproc`] with the fetched halfwords decoded through
@@ -836,7 +841,8 @@ pub fn execute_one_cached<Ctx, B: BusAccessor<Ctx>>(
     ports: &mut CoprocPorts<'_>,
     cache: &mut DecodeCache,
 ) -> Result<(), CpuError> {
-    execute_one_decoded_by::<_, _, _, false>(state, bus, ctx, ports, cache).map(|_| ())
+    execute_one_decoded_by::<_, _, _, false>(state, bus, ctx, ports, cache, &mut DirectFetch)
+        .map(|_| ())
 }
 
 /// Execute one fetched instruction and return its resolved instruction flags.
@@ -847,8 +853,9 @@ pub(crate) fn execute_one_cached_classified<Ctx, B: BusAccessor<Ctx>>(
     ctx: &Ctx,
     ports: &mut CoprocPorts<'_>,
     cache: &mut DecodeCache,
-) -> Result<super::decode_cache::InsnFlags, CpuError> {
-    execute_one_decoded_by::<_, _, _, true>(state, bus, ctx, ports, cache)
+    fast_fetch: &mut impl FetchPolicy<Ctx, B>,
+) -> Result<InsnFlags, CpuError> {
+    execute_one_decoded_by::<_, _, _, true>(state, bus, ctx, ports, cache, fast_fetch)
 }
 
 /// The integer and execution state that an instruction restores on a fault.
@@ -974,7 +981,7 @@ impl IntRegisters {
 #[inline(never)]
 fn finish_failed_instruction(
     state: &mut CpuState,
-    insn: &DecodedInsn,
+    width: u8,
     was_in_it: bool,
     saved_reg: IntRegisters,
     saved_fp: Option<([u32; 32], u32)>,
@@ -985,7 +992,7 @@ fn finish_failed_instruction(
         // SVC retires before the SVCall exception is taken: the stacked
         // return address is the next instruction and an SVC inside an IT
         // block advances ITSTATE.
-        state.pc = state.pc.wrapping_add(insn.width());
+        state.pc = state.pc.wrapping_add(u32::from(width));
         if was_in_it {
             it_advance(state);
         }
@@ -1000,6 +1007,46 @@ fn finish_failed_instruction(
     error
 }
 
+/// A fetch outside side-effect-free memory may itself read a peripheral. Keep
+/// this case out of the fused hot path, and include its effects at retirement.
+#[inline(never)]
+fn execute_checked_fetch<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    ports: &mut CoprocPorts<'_>,
+    decoder: &mut D,
+    slot: D::Slot,
+    first: Option<u16>,
+) -> Result<InsnFlags, CpuError> {
+    let hw1 = match first {
+        Some(hw) => hw,
+        None => fetch(bus, ctx, state.pc)?,
+    };
+    let wide = decode::is_32bit_prefix(hw1);
+    let hw2 = if wide {
+        let addr = state.pc.wrapping_add(2);
+        // When only hw2 missed, its fast fetch has already been tried.
+        let fast = if first.is_none() {
+            bus.fetch16_fast(ctx, addr)
+        } else {
+            None
+        };
+        match fast {
+            Some(hw) => hw,
+            None => fetch(bus, ctx, addr)?,
+        }
+    } else {
+        0
+    };
+    let entry = decoder
+        .decode_fetched(slot, hw1, hw2, wide)
+        .map_err(CpuError::DecodeError)?;
+    execute_resolved::<true, _, _>(state, bus, ctx, ports, hw1, hw2, wide, entry)
+        .map(InsnFlags::with_bus_access)
+}
+
+/// Both executors fetch live halfwords. The fused loop inlines FAST instructions outside IT.
 #[inline(always)]
 fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXEC: bool>(
     state: &mut CpuState,
@@ -1007,7 +1054,8 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
     ctx: &Ctx,
     ports: &mut CoprocPorts<'_>,
     decoder: &mut D,
-) -> Result<super::decode_cache::InsnFlags, CpuError> {
+    fast_fetch: &mut impl FetchPolicy<Ctx, B>,
+) -> Result<InsnFlags, CpuError> {
     // EPSR.T = 0 (exception entry to an even vector, or an exception return
     // that unstacked T = 0): every instruction faults with INVSTATE before
     // it is even fetched (ARMv8-M ARM ExecuteInstruction / B3.3).
@@ -1019,17 +1067,23 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
     // before checking execute permission. If it cannot serve the address,
     // the checked fetch rejects denied execution before accessing the bus.
     let slot = decoder.peek(state.pc);
-    let hw1 = match bus.fetch16_fast(ctx, state.pc) {
+    let hw1 = match fast_fetch.halfword(bus, ctx, state.pc) {
         Some(value) => value,
+        None if INLINE_EXEC => {
+            return execute_checked_fetch(state, bus, ctx, ports, decoder, slot, None);
+        }
         None => fetch(bus, ctx, state.pc)?,
     };
 
-    // Fetch second halfword if 32-bit prefix (checked on its own).
+    // For a wide prefix, check the second halfword independently.
     let wide = decode::is_32bit_prefix(hw1);
     let hw2 = if wide {
         let addr = state.pc.wrapping_add(2);
-        match bus.fetch16_fast(ctx, addr) {
+        match fast_fetch.halfword(bus, ctx, addr) {
             Some(value) => value,
+            None if INLINE_EXEC => {
+                return execute_checked_fetch(state, bus, ctx, ports, decoder, slot, Some(hw1));
+            }
             None => fetch(bus, ctx, addr)?,
         }
     } else {
@@ -1037,10 +1091,86 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
     };
 
     // Decode
-    let resolved = match decoder.decode_fetched(slot, state.pc, hw1, hw2, wide) {
+    let resolved = match decoder.decode_fetched(slot, hw1, hw2, wide) {
         Ok(resolved) => resolved,
         Err(error) => return Err(CpuError::DecodeError(error)),
     };
+    if !INLINE_EXEC {
+        return execute_resolved::<false, _, _>(state, bus, ctx, ports, hw1, hw2, wide, resolved);
+    }
+    if resolved.flags.has(InsnFlags::FAST) && !in_it_block(state) {
+        #[cfg(debug_assertions)]
+        let saved = IntRegisters::save(&state.reg);
+        #[cfg(debug_assertions)]
+        let fp = (state.s, state.fpscr);
+        #[cfg(debug_assertions)]
+        let monitor = state.local_monitor;
+        let result = execute_hot_body(state, bus, ctx, ports, &resolved.insn);
+        #[cfg(debug_assertions)]
+        {
+            debug_assert_eq!((state.s, state.fpscr), fp);
+            if result.is_err() {
+                debug_assert!(IntRegisters::save(&state.reg) == saved);
+                debug_assert_eq!(state.local_monitor, monitor);
+            } else {
+                debug_assert_eq!(state.sp_main, saved.sp_main);
+                debug_assert_eq!(state.sp_process, saved.sp_process);
+            }
+        }
+        if result? {
+            state.pc = state.pc.wrapping_add(u32::from(resolved.width));
+        }
+        return Ok(resolved.flags);
+    }
+    execute_resolved_slow(state, bus, ctx, ports, hw1, hw2, wide, resolved)
+}
+
+#[inline(always)]
+fn execute_fast_vfp<Ctx, B: BusAccessor<Ctx>>(
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    ports: &mut CoprocPorts<'_>,
+    insn: &DecodedInsn,
+) -> Result<bool, CpuError> {
+    if !fpu_enabled(state, bus, ctx) {
+        return Err(CpuError::NoCoprocessor);
+    }
+    execute_fp_check(state, bus, ctx)?;
+    execute_cold_body(state, bus, ctx, ports, insn)
+}
+
+#[inline(never)]
+fn execute_resolved_slow<Ctx, B: BusAccessor<Ctx>>(
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    ports: &mut CoprocPorts<'_>,
+    hw1: u16,
+    hw2: u16,
+    wide: bool,
+    resolved: &Entry,
+) -> Result<InsnFlags, CpuError> {
+    if resolved.flags.has(InsnFlags::FAST_VFP) && !in_it_block(state) {
+        if execute_fast_vfp(state, bus, ctx, ports, &resolved.insn)? {
+            state.pc = state.pc.wrapping_add(u32::from(resolved.width));
+        }
+        return Ok(resolved.flags);
+    }
+    execute_resolved::<true, _, _>(state, bus, ctx, ports, hw1, hw2, wide, resolved)
+}
+
+#[inline(always)]
+fn execute_resolved<const INLINE_EXEC: bool, Ctx, B: BusAccessor<Ctx>>(
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    ports: &mut CoprocPorts<'_>,
+    hw1: u16,
+    hw2: u16,
+    wide: bool,
+    resolved: &Entry,
+) -> Result<InsnFlags, CpuError> {
     let insn = &resolved.insn;
     let flags = resolved.flags;
     // IT block: determine whether this instruction should be executed.
@@ -1048,7 +1178,7 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
     // UNPREDICTABLE per ARMv8-M — we treat it as "starts a new block"). For
     // all other instructions, if ITSTATE[3:0] != 0 we are in an IT block and
     // must evaluate ITSTATE[7:4] as the current condition.
-    let is_it_insn = flags.has(super::decode_cache::InsnFlags::IT);
+    let is_it_insn = flags.has(InsnFlags::IT);
     let was_in_it = in_it_block(state);
     let should_execute = if was_in_it && !is_it_insn {
         let cond = (state.it_state >> 4) & 0x0F;
@@ -1056,7 +1186,7 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
     } else {
         true
     };
-    let is_vfp = should_execute && flags.has(super::decode_cache::InsnFlags::VFP);
+    let is_vfp = should_execute && flags.has(InsnFlags::VFP);
     #[cfg(debug_assertions)]
     let debug_fp = (state.s, state.fpscr);
     #[cfg(debug_assertions)]
@@ -1065,7 +1195,7 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
     if should_execute {
         // A defined encoding the emulator does not model: stop instead of
         // delivering UNDEFINSTR (`crate::cpu::unmodelled`).
-        if flags.has(super::decode_cache::InsnFlags::UNDEFINED)
+        if matches!(insn, DecodedInsn::Undefined { .. })
             && wide
             && crate::cpu::unmodelled::is_unmodelled_defined(hw1, hw2)
         {
@@ -1088,14 +1218,12 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
         // FP state (S0-S31 and FPSCR) is snapshotted only for `is_vfp_insn`,
         // so every instruction that writes it must have that classification;
         // the error-path debug assertion catches violations in debug builds.
-        let rollback_free = flags.has(super::decode_cache::InsnFlags::ROLLBACK_FREE);
+        let rollback_free = flags.has(InsnFlags::ROLLBACK_FREE);
         if rollback_free {
             #[cfg(debug_assertions)]
             let saved_reg = IntRegisters::save(&state.reg);
             // A failed rollback-free instruction returns at once; debug
             // builds first check that it left no architectural trace.
-            // Release builds expand to plain `?` / `return Err`, so the
-            // fast path keeps the shape it had when it was measured.
             #[cfg(debug_assertions)]
             macro_rules! fail {
                 ($e:expr) => {{
@@ -1126,22 +1254,18 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
                     $call?
                 };
             }
-            let advanced = if is_vfp {
+            if is_vfp {
                 if fpu_enabled(state, bus, ctx) {
                     run!(execute_fp_check(state, bus, ctx));
                 } else {
                     fail!(CpuError::NoCoprocessor);
                 }
-                if INLINE_EXEC {
-                    run!(execute_insn_body(state, bus, ctx, ports, insn))
-                } else {
-                    run!(execute_insn(state, bus, ctx, ports, insn))
-                }
-            } else if INLINE_EXEC {
-                run!(execute_insn_body(state, bus, ctx, ports, insn))
+            }
+            let advanced = run!(if INLINE_EXEC {
+                execute_hot_body(state, bus, ctx, ports, insn)
             } else {
-                run!(execute_insn(state, bus, ctx, ports, insn))
-            };
+                execute_insn(state, bus, ctx, ports, insn)
+            });
             #[cfg(debug_assertions)]
             {
                 debug_assert_eq!(state.sp_main, saved_reg.sp_main);
@@ -1149,16 +1273,12 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
                 debug_assert!(is_vfp || (state.s, state.fpscr) == debug_fp);
             }
             if advanced {
-                state.pc = state.pc.wrapping_add(insn.width());
+                state.pc = state.pc.wrapping_add(u32::from(resolved.width));
             }
             if was_in_it && !is_it_insn {
                 it_advance(state);
             }
-            return Ok(if INLINE_EXEC {
-                flags
-            } else {
-                super::decode_cache::InsnFlags::quiet()
-            });
+            return Ok(flags);
         }
         // Only fallible instructions reach this point (`rollback_free`
         // returned above). The `Option` shape is kept on purpose: a version
@@ -1180,13 +1300,8 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
             Ok(())
         };
         let result = match fp_gate {
-            Ok(()) => {
-                if INLINE_EXEC {
-                    execute_insn_body(state, bus, ctx, ports, insn)
-                } else {
-                    execute_insn(state, bus, ctx, ports, insn)
-                }
-            }
+            Ok(()) if INLINE_EXEC => execute_hot_body(state, bus, ctx, ports, insn),
+            Ok(()) => execute_insn(state, bus, ctx, ports, insn),
             Err(e) => Err(e),
         };
         let result = match result {
@@ -1196,7 +1311,7 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
                 // and rolled back; MSR MSP / PSP is exempt (ARMv8-M).
                 'sp_limits: {
                     if !rollback_free
-                        && !flags.has(super::decode_cache::InsnFlags::MSR)
+                        && !matches!(insn, DecodedInsn::Msr { .. })
                         && let Some(saved_reg) = saved_reg
                     {
                         if state.sp_main != saved_reg.sp_main
@@ -1222,7 +1337,7 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
                 debug_assert!(is_vfp || (state.s, state.fpscr) == debug_fp);
                 return Err(finish_failed_instruction(
                     state,
-                    insn,
+                    resolved.width,
                     was_in_it,
                     saved_reg.expect("fallible instruction snapshot"),
                     saved_fp,
@@ -1232,11 +1347,11 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
             }
         };
         if pc_advanced {
-            state.pc = state.pc.wrapping_add(insn.width());
+            state.pc = state.pc.wrapping_add(u32::from(resolved.width));
         }
     } else {
         // Conditionally skipped inside an IT block: just advance past it.
-        state.pc = state.pc.wrapping_add(insn.width());
+        state.pc = state.pc.wrapping_add(u32::from(resolved.width));
     }
 
     // ITAdvance: only for instructions inside an existing IT block. The IT
@@ -1248,11 +1363,7 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
 
     #[cfg(debug_assertions)]
     debug_assert!(is_vfp || (state.s, state.fpscr) == debug_fp);
-    Ok(if INLINE_EXEC {
-        flags
-    } else {
-        super::decode_cache::InsnFlags::quiet()
-    })
+    Ok(flags)
 }
 
 /// Execute a decoded instruction.
@@ -1266,13 +1377,12 @@ fn execute_insn<Ctx, B: BusAccessor<Ctx>>(
     ports: &mut CoprocPorts<'_>,
     insn: &DecodedInsn,
 ) -> Result<bool, CpuError> {
-    execute_insn_body(state, bus, ctx, ports, insn)
+    execute_hot_body(state, bus, ctx, ports, insn)
 }
 
-// Inlined only at the fused loop's call site. Other callers use the
-// out-of-line wrapper to avoid duplicating this large match.
+// Only the common instruction bodies are inlined into the fused loop.
 #[inline(always)]
-fn execute_insn_body<Ctx, B: BusAccessor<Ctx>>(
+fn execute_hot_body<Ctx, B: BusAccessor<Ctx>>(
     state: &mut CpuState,
     bus: &mut B,
     ctx: &Ctx,
@@ -1280,6 +1390,15 @@ fn execute_insn_body<Ctx, B: BusAccessor<Ctx>>(
     insn: &DecodedInsn,
 ) -> Result<bool, CpuError> {
     match *insn {
+        DecodedInsn::It { firstcond, mask } => {
+            // Set ITSTATE: top nibble = firstcond, low nibble = mask.
+            // The block length and per-instruction T/E pattern are fully
+            // encoded in these 8 bits; execute_one handles the conditional
+            // skip and ITAdvance on subsequent instructions.
+            state.it_state = (firstcond << 4) | mask;
+            Ok(true)
+        }
+
         // --- Move ---
         DecodedInsn::MovsImm8 { rd, imm8 } => {
             // MOV (immediate) T1: setflags = !InITBlock().
@@ -1505,55 +1624,6 @@ fn execute_insn_body<Ctx, B: BusAccessor<Ctx>>(
             Ok(true)
         }
 
-        // --- Sign/zero extend ---
-        DecodedInsn::Sxth { rd, rm } => {
-            let value = state.read_reg(rm) as u16 as i16 as i32 as u32;
-            state.write_reg(rd, value);
-            Ok(true)
-        }
-
-        DecodedInsn::Sxtb { rd, rm } => {
-            let value = state.read_reg(rm) as u8 as i8 as i32 as u32;
-            state.write_reg(rd, value);
-            Ok(true)
-        }
-
-        DecodedInsn::Uxth { rd, rm } => {
-            let value = state.read_reg(rm) & 0xFFFF;
-            state.write_reg(rd, value);
-            Ok(true)
-        }
-
-        DecodedInsn::Uxtb { rd, rm } => {
-            let value = state.read_reg(rm) & 0xFF;
-            state.write_reg(rd, value);
-            Ok(true)
-        }
-
-        // --- Reverse bytes ---
-        DecodedInsn::Rev { rd, rm } => {
-            let value = state.read_reg(rm).swap_bytes();
-            state.write_reg(rd, value);
-            Ok(true)
-        }
-
-        DecodedInsn::Rev16 { rd, rm } => {
-            // Swap bytes within each halfword.
-            let v = state.read_reg(rm);
-            let lo = ((v & 0xFF) << 8) | ((v >> 8) & 0xFF);
-            let hi = (((v >> 16) & 0xFF) << 8) | ((v >> 24) & 0xFF);
-            state.write_reg(rd, (hi << 16) | lo);
-            Ok(true)
-        }
-
-        DecodedInsn::Revsh { rd, rm } => {
-            // Reverse bytes of low halfword, sign-extend to 32 bits.
-            let v = state.read_reg(rm) as u16;
-            let swapped = v.rotate_left(8);
-            state.write_reg(rd, swapped as i16 as i32 as u32);
-            Ok(true)
-        }
-
         // --- Load/Store (immediate offset) ---
         DecodedInsn::LdrImm { rt, rn, imm5 } => {
             let addr = state.read_reg(rn).wrapping_add((imm5 as u32) * 4);
@@ -1634,20 +1704,6 @@ fn execute_insn_body<Ctx, B: BusAccessor<Ctx>>(
             Ok(true)
         }
 
-        DecodedInsn::LdrsbReg { rt, rn, rm } => {
-            let addr = state.read_reg(rn).wrapping_add(state.read_reg(rm));
-            let value = bus.read8(ctx, addr)? as i8 as i32 as u32;
-            state.write_reg(rt, value);
-            Ok(true)
-        }
-
-        DecodedInsn::LdrshReg { rt, rn, rm } => {
-            let addr = state.read_reg(rn).wrapping_add(state.read_reg(rm));
-            let value = read16_any(bus, ctx, addr)? as i16 as i32 as u32;
-            state.write_reg(rt, value);
-            Ok(true)
-        }
-
         // --- Load/Store (SP-relative) ---
         DecodedInsn::LdrSpImm { rt, imm8 } => {
             let addr = state.sp().wrapping_add((imm8 as u32) * 4);
@@ -1674,6 +1730,318 @@ fn execute_insn_body<Ctx, B: BusAccessor<Ctx>>(
         DecodedInsn::Adr { rd, imm8 } => {
             let result = state.literal_base_pc().wrapping_add((imm8 as u32) * 4);
             state.write_reg(rd, result);
+            Ok(true)
+        }
+
+        // --- Branch ---
+        DecodedInsn::BranchUncond { imm11 } => {
+            // Target = architectural_pc + offset = (pc + 4) + offset
+            state.pc = state.architectural_pc().wrapping_add(imm11 as u32);
+            Ok(false)
+        }
+
+        DecodedInsn::BranchCond { cond, imm8 } => {
+            if eval_condition(cond, &state.apsr) {
+                state.pc = state.architectural_pc().wrapping_add(imm8 as u32);
+            } else {
+                // Not taken: advance past this 16-bit instruction.
+                state.pc = state.pc.wrapping_add(2);
+            }
+            Ok(false)
+        }
+
+        DecodedInsn::Bl { offset } => {
+            // LR = address of next instruction | 1 (Thumb bit)
+            state.lr = state.pc.wrapping_add(4) | 1;
+            state.pc = state.architectural_pc().wrapping_add(offset as u32);
+            Ok(false)
+        }
+
+        DecodedInsn::BranchCondWide { cond, offset } => {
+            // 32-bit conditional branch. Unlike the 16-bit form, the
+            // not-taken path must advance PC by 4.
+            if eval_condition(cond, &state.apsr) {
+                state.pc = state.architectural_pc().wrapping_add(offset as u32);
+            } else {
+                state.pc = state.pc.wrapping_add(4);
+            }
+            Ok(false)
+        }
+
+        DecodedInsn::BranchUncondWide { offset } => {
+            state.pc = state.architectural_pc().wrapping_add(offset as u32);
+            Ok(false)
+        }
+
+        DecodedInsn::Cbz { rn, offset } => {
+            // Compare and branch forward if Rn == 0. CBZ/CBNZ never modify flags.
+            if state.read_reg(rn) == 0 {
+                state.pc = state.architectural_pc().wrapping_add(offset as u32);
+            } else {
+                state.pc = state.pc.wrapping_add(2);
+            }
+            Ok(false)
+        }
+
+        DecodedInsn::Cbnz { rn, offset } => {
+            if state.read_reg(rn) != 0 {
+                state.pc = state.architectural_pc().wrapping_add(offset as u32);
+            } else {
+                state.pc = state.pc.wrapping_add(2);
+            }
+            Ok(false)
+        }
+
+        DecodedInsn::Bx { rm } => {
+            // BXWritePC: an EXC_RETURN value is kept intact so the system
+            // loop (`Rp2350System::step_one`) performs exception return;
+            // otherwise bit 0 = 0 is INVSTATE (no silent Thumb-bit clear).
+            let addr = state.read_reg(rm);
+            bx_write_pc(state, addr)?;
+            Ok(false)
+        }
+
+        DecodedInsn::Blx { rm } => {
+            // BLXWritePC: validate the target before LR is written, so an
+            // INVSTATE fault does not retire the BLX (LR unchanged).
+            let addr = state.read_reg(rm);
+            if addr & 1 == 0 {
+                return Err(CpuError::InvalidState { target: addr });
+            }
+            // LR = address of next instruction (+2 for this 16-bit insn) | 1
+            state.lr = state.pc.wrapping_add(2) | 1;
+            state.pc = addr & !1;
+            Ok(false)
+        }
+
+        // --- Thumb-32 data processing: plain binary immediate ---
+        DecodedInsn::MovwImm16 { rd, imm16 } => {
+            state.write_reg(rd, imm16 as u32);
+            Ok(true)
+        }
+
+        DecodedInsn::MovtImm16 { rd, imm16 } => {
+            // MOVT: Rd[31:16] := imm16, Rd[15:0] unchanged.
+            let old = state.read_reg(rd) & 0x0000_FFFF;
+            state.write_reg(rd, old | ((imm16 as u32) << 16));
+            Ok(true)
+        }
+
+        DecodedInsn::AddwImm { rd, rn, imm12 } => {
+            // ADDW: Rd = Rn + zero_ext(imm12). No flags.
+            // Rn=15 is encoded ADR T3 and must use Align(PC, 4) = literal_base_pc.
+            let base = if rn == 15 {
+                state.literal_base_pc()
+            } else {
+                state.read_reg(rn)
+            };
+            state.write_reg(rd, base.wrapping_add(imm12 as u32));
+            Ok(true)
+        }
+
+        DecodedInsn::SubwImm { rd, rn, imm12 } => {
+            // SUBW: Rd = Rn - zero_ext(imm12). No flags.
+            // Rn=15 is encoded ADR T4 and must use Align(PC, 4).
+            let base = if rn == 15 {
+                state.literal_base_pc()
+            } else {
+                state.read_reg(rn)
+            };
+            state.write_reg(rd, base.wrapping_sub(imm12 as u32));
+            Ok(true)
+        }
+
+        // --- Thumb-32 data processing: modified immediate ---
+        DecodedInsn::DataProcImm {
+            op,
+            rd,
+            rn,
+            imm12,
+            setflags,
+        } => {
+            // Expand with the *current* APSR.C so the special-case branch
+            // (imm12[11:10] == 00) correctly preserves C on flag-setting
+            // logical ops.
+            let (imm32, carry_out) = thumb_expand_imm_c(imm12 as u32, state.apsr.c);
+            execute_data_proc_imm(state, op, rd, rn, imm32, carry_out, setflags);
+            Ok(true)
+        }
+
+        // --- Thumb-32 data processing: shifted register ---
+        DecodedInsn::DataProcReg {
+            op,
+            rd,
+            rn,
+            rm,
+            shift_type,
+            shift_amount,
+            setflags,
+        } => {
+            // Apply the shift to Rm using the current APSR.C as carry_in,
+            // then feed (operand, carry_out) into the same logic as the
+            // immediate form.
+            let rm_val = state.read_reg(rm);
+            let (shifted, carry_out) =
+                apply_shift_c(shift_type, rm_val, shift_amount as u32, state.apsr.c);
+            execute_data_proc_imm(state, op, rd, rn, shifted, carry_out, setflags);
+            Ok(true)
+        }
+
+        // --- Thumb-32 load/store single ---
+        // LDR.W with Rt = PC (the decoder only lets Rt = 15 through for
+        // word loads) is LoadWritePC: base writeback first, then an
+        // interworking branch.
+        DecodedInsn::LoadStoreImm {
+            op: LoadStoreOp::Ldr,
+            rt: 15,
+            rn,
+            imm,
+            index,
+            wback,
+            ..
+        } => {
+            let base = state.read_reg(rn);
+            let offset_addr = base.wrapping_add(imm as u32);
+            let addr = if index { offset_addr } else { base };
+            // LoadWritePC: an unaligned address is UNPREDICTABLE (ARM
+            // ARM LDR pseudocode); fault like LDM/POP {PC}.
+            let value = bus.read32(ctx, addr)?;
+            // Validate before the base writeback commits (no partial
+            // retire on INVSTATE).
+            check_interworking_target(state, value)?;
+            if wback {
+                state.write_reg(rn, offset_addr);
+            }
+            bx_write_pc(state, value)?;
+            Ok(false)
+        }
+
+        DecodedInsn::LoadStoreImm {
+            op,
+            rt,
+            rn,
+            imm,
+            index,
+            wback,
+            unpriv,
+        } => {
+            // LDRT / STRT family: checked as an unprivileged access.
+            let prev = unpriv.then(|| bus.set_access_mode(CpuAccessMode::Unprivileged));
+            let result = execute_load_store_imm(state, bus, ctx, op, rt, rn, imm, index, wback);
+            if let Some(prev) = prev {
+                bus.set_access_mode(prev);
+            }
+            result?;
+            Ok(true)
+        }
+
+        DecodedInsn::LoadStoreReg {
+            op,
+            rt,
+            rn,
+            rm,
+            shift,
+        } => {
+            let base = state.read_reg(rn);
+            let offset = state.read_reg(rm) << shift;
+            let addr = base.wrapping_add(offset);
+            if op == LoadStoreOp::Ldr && rt == 15 {
+                let value = bus.read32(ctx, addr)?; // aligned: LoadWritePC
+                bx_write_pc(state, value)?;
+                return Ok(false);
+            }
+            execute_load_store_at(state, bus, ctx, op, rt, addr)?;
+            Ok(true)
+        }
+
+        DecodedInsn::LoadStoreLiteral { op, rt, imm } => {
+            // Base is Align(PC, 4) per ARMv8-M; reuse literal_base_pc helper.
+            let addr = state.literal_base_pc().wrapping_add(imm as u32);
+            if op == LoadStoreOp::Ldr && rt == 15 {
+                let value = bus.read32(ctx, addr)?; // aligned: LoadWritePC
+                bx_write_pc(state, value)?;
+                return Ok(false);
+            }
+            execute_load_store_at(state, bus, ctx, op, rt, addr)?;
+            Ok(true)
+        }
+
+        DecodedInsn::MulW { .. } | DecodedInsn::LoadStoreDual { .. } => {
+            super::execute_int::execute_hot(state, bus, ctx, insn)
+        }
+        _ => execute_cold_body(state, bus, ctx, ports, insn),
+    }
+}
+
+#[inline(never)]
+fn execute_cold_body<Ctx, B: BusAccessor<Ctx>>(
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    ports: &mut CoprocPorts<'_>,
+    insn: &DecodedInsn,
+) -> Result<bool, CpuError> {
+    match *insn {
+        // --- Sign/zero extend ---
+        DecodedInsn::Sxth { rd, rm } => {
+            let value = state.read_reg(rm) as u16 as i16 as i32 as u32;
+            state.write_reg(rd, value);
+            Ok(true)
+        }
+
+        DecodedInsn::Sxtb { rd, rm } => {
+            let value = state.read_reg(rm) as u8 as i8 as i32 as u32;
+            state.write_reg(rd, value);
+            Ok(true)
+        }
+
+        DecodedInsn::Uxth { rd, rm } => {
+            let value = state.read_reg(rm) & 0xFFFF;
+            state.write_reg(rd, value);
+            Ok(true)
+        }
+
+        DecodedInsn::Uxtb { rd, rm } => {
+            let value = state.read_reg(rm) & 0xFF;
+            state.write_reg(rd, value);
+            Ok(true)
+        }
+
+        // --- Reverse bytes ---
+        DecodedInsn::Rev { rd, rm } => {
+            let value = state.read_reg(rm).swap_bytes();
+            state.write_reg(rd, value);
+            Ok(true)
+        }
+
+        DecodedInsn::Rev16 { rd, rm } => {
+            // Swap bytes within each halfword.
+            let v = state.read_reg(rm);
+            let lo = ((v & 0xFF) << 8) | ((v >> 8) & 0xFF);
+            let hi = (((v >> 16) & 0xFF) << 8) | ((v >> 24) & 0xFF);
+            state.write_reg(rd, (hi << 16) | lo);
+            Ok(true)
+        }
+
+        DecodedInsn::Revsh { rd, rm } => {
+            // Reverse bytes of low halfword, sign-extend to 32 bits.
+            let v = state.read_reg(rm) as u16;
+            let swapped = v.rotate_left(8);
+            state.write_reg(rd, swapped as i16 as i32 as u32);
+            Ok(true)
+        }
+
+        DecodedInsn::LdrsbReg { rt, rn, rm } => {
+            let addr = state.read_reg(rn).wrapping_add(state.read_reg(rm));
+            let value = bus.read8(ctx, addr)? as i8 as i32 as u32;
+            state.write_reg(rt, value);
+            Ok(true)
+        }
+
+        DecodedInsn::LdrshReg { rt, rn, rm } => {
+            let addr = state.read_reg(rn).wrapping_add(state.read_reg(rm));
+            let value = read16_any(bus, ctx, addr)? as i16 as i32 as u32;
+            state.write_reg(rt, value);
             Ok(true)
         }
 
@@ -1799,87 +2167,6 @@ fn execute_insn_body<Ctx, B: BusAccessor<Ctx>>(
             }
         }
 
-        // --- Branch ---
-        DecodedInsn::BranchUncond { imm11 } => {
-            // Target = architectural_pc + offset = (pc + 4) + offset
-            state.pc = state.architectural_pc().wrapping_add(imm11 as u32);
-            Ok(false)
-        }
-
-        DecodedInsn::BranchCond { cond, imm8 } => {
-            if eval_condition(cond, &state.apsr) {
-                state.pc = state.architectural_pc().wrapping_add(imm8 as u32);
-            } else {
-                // Not taken: advance past this 16-bit instruction.
-                state.pc = state.pc.wrapping_add(2);
-            }
-            Ok(false)
-        }
-
-        DecodedInsn::Bl { offset } => {
-            // LR = address of next instruction | 1 (Thumb bit)
-            state.lr = state.pc.wrapping_add(4) | 1;
-            state.pc = state.architectural_pc().wrapping_add(offset as u32);
-            Ok(false)
-        }
-
-        DecodedInsn::BranchCondWide { cond, offset } => {
-            // 32-bit conditional branch. Unlike the 16-bit form, the
-            // not-taken path must advance PC by 4.
-            if eval_condition(cond, &state.apsr) {
-                state.pc = state.architectural_pc().wrapping_add(offset as u32);
-            } else {
-                state.pc = state.pc.wrapping_add(4);
-            }
-            Ok(false)
-        }
-
-        DecodedInsn::BranchUncondWide { offset } => {
-            state.pc = state.architectural_pc().wrapping_add(offset as u32);
-            Ok(false)
-        }
-
-        DecodedInsn::Cbz { rn, offset } => {
-            // Compare and branch forward if Rn == 0. CBZ/CBNZ never modify flags.
-            if state.read_reg(rn) == 0 {
-                state.pc = state.architectural_pc().wrapping_add(offset as u32);
-            } else {
-                state.pc = state.pc.wrapping_add(2);
-            }
-            Ok(false)
-        }
-
-        DecodedInsn::Cbnz { rn, offset } => {
-            if state.read_reg(rn) != 0 {
-                state.pc = state.architectural_pc().wrapping_add(offset as u32);
-            } else {
-                state.pc = state.pc.wrapping_add(2);
-            }
-            Ok(false)
-        }
-
-        DecodedInsn::Bx { rm } => {
-            // BXWritePC: an EXC_RETURN value is kept intact so the system
-            // loop (`Rp2350System::step_one`) performs exception return;
-            // otherwise bit 0 = 0 is INVSTATE (no silent Thumb-bit clear).
-            let addr = state.read_reg(rm);
-            bx_write_pc(state, addr)?;
-            Ok(false)
-        }
-
-        DecodedInsn::Blx { rm } => {
-            // BLXWritePC: validate the target before LR is written, so an
-            // INVSTATE fault does not retire the BLX (LR unchanged).
-            let addr = state.read_reg(rm);
-            if addr & 1 == 0 {
-                return Err(CpuError::InvalidState { target: addr });
-            }
-            // LR = address of next instruction (+2 for this 16-bit insn) | 1
-            state.lr = state.pc.wrapping_add(2) | 1;
-            state.pc = addr & !1;
-            Ok(false)
-        }
-
         // --- Supervisor / breakpoint ---
         DecodedInsn::Svc { imm8 } => {
             // SVC triggers an exception; full handling lands in Step 12.
@@ -1911,15 +2198,6 @@ fn execute_insn_body<Ctx, B: BusAccessor<Ctx>>(
         }
         DecodedInsn::Sev => {
             eval_hint(state, HintOp::Sev);
-            Ok(true)
-        }
-
-        DecodedInsn::It { firstcond, mask } => {
-            // Set ITSTATE: top nibble = firstcond, low nibble = mask.
-            // The block length and per-instruction T/E pattern are fully
-            // encoded in these 8 bits; execute_one handles the conditional
-            // skip and ITAdvance on subsequent instructions.
-            state.it_state = (firstcond << 4) | mask;
             Ok(true)
         }
 
@@ -1980,79 +2258,6 @@ fn execute_insn_body<Ctx, B: BusAccessor<Ctx>>(
 
         // --- Memory barriers (no-op on single-core emulator) ---
         DecodedInsn::Dmb | DecodedInsn::Dsb | DecodedInsn::Isb => Ok(true),
-
-        // --- Thumb-32 data processing: plain binary immediate ---
-        DecodedInsn::MovwImm16 { rd, imm16 } => {
-            state.write_reg(rd, imm16 as u32);
-            Ok(true)
-        }
-
-        DecodedInsn::MovtImm16 { rd, imm16 } => {
-            // MOVT: Rd[31:16] := imm16, Rd[15:0] unchanged.
-            let old = state.read_reg(rd) & 0x0000_FFFF;
-            state.write_reg(rd, old | ((imm16 as u32) << 16));
-            Ok(true)
-        }
-
-        DecodedInsn::AddwImm { rd, rn, imm12 } => {
-            // ADDW: Rd = Rn + zero_ext(imm12). No flags.
-            // Rn=15 is encoded ADR T3 and must use Align(PC, 4) = literal_base_pc.
-            let base = if rn == 15 {
-                state.literal_base_pc()
-            } else {
-                state.read_reg(rn)
-            };
-            state.write_reg(rd, base.wrapping_add(imm12 as u32));
-            Ok(true)
-        }
-
-        DecodedInsn::SubwImm { rd, rn, imm12 } => {
-            // SUBW: Rd = Rn - zero_ext(imm12). No flags.
-            // Rn=15 is encoded ADR T4 and must use Align(PC, 4).
-            let base = if rn == 15 {
-                state.literal_base_pc()
-            } else {
-                state.read_reg(rn)
-            };
-            state.write_reg(rd, base.wrapping_sub(imm12 as u32));
-            Ok(true)
-        }
-
-        // --- Thumb-32 data processing: modified immediate ---
-        DecodedInsn::DataProcImm {
-            op,
-            rd,
-            rn,
-            imm12,
-            setflags,
-        } => {
-            // Expand with the *current* APSR.C so the special-case branch
-            // (imm12[11:10] == 00) correctly preserves C on flag-setting
-            // logical ops.
-            let (imm32, carry_out) = thumb_expand_imm_c(imm12 as u32, state.apsr.c);
-            execute_data_proc_imm(state, op, rd, rn, imm32, carry_out, setflags);
-            Ok(true)
-        }
-
-        // --- Thumb-32 data processing: shifted register ---
-        DecodedInsn::DataProcReg {
-            op,
-            rd,
-            rn,
-            rm,
-            shift_type,
-            shift_amount,
-            setflags,
-        } => {
-            // Apply the shift to Rm using the current APSR.C as carry_in,
-            // then feed (operand, carry_out) into the same logic as the
-            // immediate form.
-            let rm_val = state.read_reg(rm);
-            let (shifted, carry_out) =
-                apply_shift_c(shift_type, rm_val, shift_amount as u32, state.apsr.c);
-            execute_data_proc_imm(state, op, rd, rn, shifted, carry_out, setflags);
-            Ok(true)
-        }
 
         // --- Thumb-32 CLZ / RBIT ---
         DecodedInsn::Clz { rd, rm } => {
@@ -2136,108 +2341,18 @@ fn execute_insn_body<Ctx, B: BusAccessor<Ctx>>(
             Ok(true)
         }
 
-        // --- Thumb-32 load/store single ---
-        // LDR.W with Rt = PC (the decoder only lets Rt = 15 through for
-        // word loads) is LoadWritePC: base writeback first, then an
-        // interworking branch.
-        DecodedInsn::LoadStoreImm {
-            op: LoadStoreOp::Ldr,
-            rt: 15,
-            rn,
-            imm,
-            index,
-            wback,
-            ..
-        } => {
-            let base = state.read_reg(rn);
-            let offset_addr = base.wrapping_add(imm as u32);
-            let addr = if index { offset_addr } else { base };
-            // LoadWritePC: an unaligned address is UNPREDICTABLE (ARM
-            // ARM LDR pseudocode); fault like LDM/POP {PC}.
-            let value = bus.read32(ctx, addr)?;
-            // Validate before the base writeback commits (no partial
-            // retire on INVSTATE).
-            check_interworking_target(state, value)?;
-            if wback {
-                state.write_reg(rn, offset_addr);
-            }
-            bx_write_pc(state, value)?;
-            Ok(false)
-        }
-
-        DecodedInsn::LoadStoreImm {
-            op,
-            rt,
-            rn,
-            imm,
-            index,
-            wback,
-            unpriv,
-        } => {
-            // LDRT / STRT family: checked as an unprivileged access.
-            let prev = unpriv.then(|| bus.set_access_mode(CpuAccessMode::Unprivileged));
-            let result = execute_load_store_imm(state, bus, ctx, op, rt, rn, imm, index, wback);
-            if let Some(prev) = prev {
-                bus.set_access_mode(prev);
-            }
-            result?;
-            Ok(true)
-        }
-
-        DecodedInsn::LoadStoreReg {
-            op,
-            rt,
-            rn,
-            rm,
-            shift,
-        } => {
-            let base = state.read_reg(rn);
-            let offset = state.read_reg(rm) << shift;
-            let addr = base.wrapping_add(offset);
-            if op == LoadStoreOp::Ldr && rt == 15 {
-                let value = bus.read32(ctx, addr)?; // aligned: LoadWritePC
-                bx_write_pc(state, value)?;
-                return Ok(false);
-            }
-            execute_load_store_at(state, bus, ctx, op, rt, addr)?;
-            Ok(true)
-        }
-
-        DecodedInsn::LoadStoreLiteral { op, rt, imm } => {
-            // Base is Align(PC, 4) per ARMv8-M; reuse literal_base_pc helper.
-            let addr = state.literal_base_pc().wrapping_add(imm as u32);
-            if op == LoadStoreOp::Ldr && rt == 15 {
-                let value = bus.read32(ctx, addr)?; // aligned: LoadWritePC
-                bx_write_pc(state, value)?;
-                return Ok(false);
-            }
-            execute_load_store_at(state, bus, ctx, op, rt, addr)?;
-            Ok(true)
-        }
-
         DecodedInsn::PreloadHint => {
             // PLD/PLI are hints; no architectural effect on the emulator.
             Ok(true)
         }
 
         // --- Thumb-32 integer ISA completion (Phase R-4) ---
-        DecodedInsn::MulW { op, rd, rn, rm, ra } => {
-            let product = state.read_reg(rn).wrapping_mul(state.read_reg(rm));
-            let result = match op {
-                decode::MulOp::Mul => product,
-                decode::MulOp::Mla => state.read_reg(ra).wrapping_add(product),
-                decode::MulOp::Mls => state.read_reg(ra).wrapping_sub(product),
-            };
-            state.write_reg(rd, result);
-            Ok(true)
-        }
         DecodedInsn::ShiftRegW { .. }
         | DecodedInsn::ExtendW { .. }
         | DecodedInsn::ReverseW { .. }
         | DecodedInsn::LongMul { .. }
         | DecodedInsn::LdmW { .. }
         | DecodedInsn::StmW { .. }
-        | DecodedInsn::LoadStoreDual { .. }
         | DecodedInsn::LdrdLiteral { .. }
         | DecodedInsn::LoadExclusive { .. }
         | DecodedInsn::StoreExclusive { .. }
@@ -2554,6 +2669,7 @@ fn execute_insn_body<Ctx, B: BusAccessor<Ctx>>(
         }
 
         DecodedInsn::Undefined { halfword } => Err(CpuError::UndefinedInstruction { halfword }),
+        _ => unreachable!("handled by execute_hot_body"),
     }
 }
 
@@ -2871,9 +2987,20 @@ mod tests {
     const BUS_BASE: u32 = 0x2000_0000;
     const BUS_SIZE: usize = 0x1000;
 
-    struct FpSweepBus(MockBus);
+    struct FpSweepBus(MockBus, std::cell::Cell<bool>);
 
     impl BusAccessor<()> for FpSweepBus {
+        fn fetch16_fast(&self, _: &(), address: u32) -> Option<u16> {
+            if address & 1 == 0 && (BUS_BASE..BUS_BASE + BUS_SIZE as u32).contains(&address) {
+                Some(self.0.peek_u16(address))
+            } else {
+                None
+            }
+        }
+        fn fetch16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
+            self.0.fetch16(ctx, address)
+        }
+        // Default exclusive accesses go through the recorded reads and writes.
         fn probe(
             &self,
             ctx: &(),
@@ -2881,15 +3008,19 @@ mod tests {
             width: AccessWidth,
             kind: BusAccessKind,
         ) -> Result<(), BusError> {
+            self.1.set(true);
             self.0.probe(ctx, address, width, kind)
         }
         fn read8(&mut self, ctx: &(), address: u32) -> Result<u8, BusError> {
+            self.1.set(true);
             self.0.read8(ctx, address)
         }
         fn read16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
+            self.1.set(true);
             self.0.read16(ctx, address)
         }
         fn read32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
+            self.1.set(true);
             self.0.read32(ctx, address)
         }
         fn read_sysreg32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
@@ -2901,13 +3032,221 @@ mod tests {
             }
         }
         fn write8(&mut self, ctx: &(), address: u32, value: u8) -> Result<(), BusError> {
+            self.1.set(true);
             self.0.write8(ctx, address, value)
         }
         fn write16(&mut self, ctx: &(), address: u32, value: u16) -> Result<(), BusError> {
+            self.1.set(true);
             self.0.write16(ctx, address, value)
         }
         fn write32(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
+            self.1.set(true);
             self.0.write32(ctx, address, value)
+        }
+    }
+
+    fn random_word(seed: &mut u32) -> u32 {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 17;
+        *seed ^= *seed << 5;
+        *seed
+    }
+
+    fn encoding_sweep() -> impl Iterator<Item = (u16, u16)> {
+        let mut seed = 0x6a09_e667;
+        (0..185_536).map(move |sample| {
+            let word = random_word(&mut seed);
+            let hw1 = if sample < 65_536 {
+                sample as u16
+            } else {
+                0xe800 + ((word >> 16) % 0x1800) as u16
+            };
+            (
+                hw1,
+                if decode::is_32bit_prefix(hw1) {
+                    word as u16
+                } else {
+                    0
+                },
+            )
+        })
+    }
+
+    #[test]
+    fn fused_executor_matches_reference_on_encoding_sweep() {
+        let mut reference_cache = DecodeCache::new();
+        let mut fused_cache = DecodeCache::new();
+        let mut seed = 0xbb67_ae85;
+        let mut it_covered = [false; 2];
+        for (sample, (hw1, hw2)) in encoding_sweep().enumerate() {
+            let mut state = CpuState {
+                reg: Registers {
+                    pc: BUS_BASE,
+                    sp_main: BUS_BASE + 0x400 + (random_word(&mut seed) & 0x3fc),
+                    sp_process: BUS_BASE + 0x800 + (random_word(&mut seed) & 0x3fc),
+                    lr: random_word(&mut seed),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            for r in &mut state.r {
+                let word = random_word(&mut seed);
+                *r = if word & 1 == 0 {
+                    BUS_BASE + (word & 0xffc)
+                } else {
+                    word
+                };
+            }
+            for s in &mut state.s {
+                *s = random_word(&mut seed);
+            }
+            let flags = random_word(&mut seed);
+            state.apsr.n = flags & 1 != 0;
+            state.apsr.z = flags & 2 != 0;
+            state.apsr.c = flags & 4 != 0;
+            state.apsr.v = flags & 8 != 0;
+            if sample % 4 == 0 {
+                state.it_state = [0x08, 0x18, 0x04][sample / 4 % 3];
+            }
+            if matches!(decode::decode(hw1, None), Ok(DecodedInsn::It { .. })) {
+                it_covered[usize::from(in_it_block(&state))] = true;
+            }
+            let mut fused = state.clone();
+            let mut bus = FpSweepBus(MockBus::new(BUS_BASE, BUS_SIZE), Default::default());
+            bus.0.load(BUS_BASE, &hw1.to_le_bytes());
+            bus.0.load(BUS_BASE + 2, &hw2.to_le_bytes());
+            let mut fused_bus = FpSweepBus(MockBus::new(BUS_BASE, BUS_SIZE), Default::default());
+            fused_bus.0.load(BUS_BASE, bus.0.peek(BUS_BASE, BUS_SIZE));
+            let reference = execute_one_cached(
+                &mut state,
+                &mut bus,
+                &(),
+                &mut CoprocPorts::default(),
+                &mut reference_cache,
+            );
+            let result = execute_one_cached_classified(
+                &mut fused,
+                &mut fused_bus,
+                &(),
+                &mut CoprocPorts::default(),
+                &mut fused_cache,
+                &mut DirectFetch,
+            );
+            assert_eq!(result.map(|_| ()), reference, "{hw1:04x} {hw2:04x}");
+            assert_eq!(
+                format!("{fused:?}"),
+                format!("{state:?}"),
+                "{hw1:04x} {hw2:04x}"
+            );
+            assert_eq!(
+                fused_bus.0.peek(BUS_BASE, BUS_SIZE),
+                bus.0.peek(BUS_BASE, BUS_SIZE),
+                "{hw1:04x} {hw2:04x}"
+            );
+        }
+        assert_eq!(it_covered, [true, true]);
+    }
+
+    #[test]
+    fn quiet_bus_access_and_pc_fallthrough_on_encoding_sweep() {
+        use super::super::decode_cache::{InstructionClass, instruction_class};
+        let mut seed = 0x1319_8a2e;
+        let mut cache = DecodeCache::new();
+        let mut bus = FpSweepBus(MockBus::new(BUS_BASE, BUS_SIZE), Default::default());
+        for (hw1, hw2) in encoding_sweep() {
+            let Ok(insn) = decode::decode(hw1, decode::is_32bit_prefix(hw1).then_some(hw2)) else {
+                continue;
+            };
+            let quiet = instruction_class(&insn) == InstructionClass::Quiet;
+            let may_write_pc = InsnFlags::of(&insn).has(InsnFlags::MAY_WRITE_PC);
+            if !quiet && may_write_pc {
+                continue;
+            }
+            for trial in 0..4 {
+                bus.0.load(BUS_BASE, &hw1.to_le_bytes());
+                bus.0.load(BUS_BASE + 2, &hw2.to_le_bytes());
+                bus.1.set(false);
+                let mut state = CpuState {
+                    reg: Registers {
+                        pc: BUS_BASE,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                for reg in &mut state.r {
+                    let word = random_word(&mut seed);
+                    *reg = if trial % 2 == 0 {
+                        BUS_BASE + (word & 0xffc)
+                    } else {
+                        word
+                    };
+                }
+                state.lr = random_word(&mut seed);
+                state.sp_main = BUS_BASE + (random_word(&mut seed) & 0xffc);
+                state.sp_process = BUS_BASE + (random_word(&mut seed) & 0xffc);
+                state.apsr.update_nz(random_word(&mut seed));
+                state.apsr.c = random_word(&mut seed) & 1 != 0;
+                state.apsr.v = random_word(&mut seed) & 1 != 0;
+                if trial == 3 {
+                    state.it_state = 0x08;
+                }
+                let result = execute_one_cached_classified(
+                    &mut state,
+                    &mut bus,
+                    &(),
+                    &mut CoprocPorts::default(),
+                    &mut cache,
+                    &mut DirectFetch,
+                );
+                if quiet {
+                    assert!(!bus.1.get(), "{hw1:04x} {hw2:04x} {insn:?}");
+                }
+                if !may_write_pc {
+                    let expected = if result.is_ok() {
+                        BUS_BASE + insn.width()
+                    } else {
+                        BUS_BASE
+                    };
+                    assert_eq!(state.pc, expected, "{hw1:04x} {hw2:04x} {insn:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn decode_cache_entry_width_and_fast_flag() {
+        use super::super::decode_cache::{InsnFlags, InstructionClass, instruction_class};
+        assert_eq!(std::mem::size_of::<InsnFlags>(), 1);
+        assert_eq!(std::mem::size_of::<Entry>(), 20);
+        let mut cache = DecodeCache::new();
+        for (hw1, hw2) in encoding_sweep() {
+            let slot = Decoder::peek(&cache, BUS_BASE);
+            if let Ok(entry) =
+                Decoder::decode_fetched(&mut cache, slot, hw1, hw2, decode::is_32bit_prefix(hw1))
+            {
+                let flags = entry.flags;
+                if matches!(entry.insn, DecodedInsn::It { .. }) {
+                    assert!(flags.has(InsnFlags::IT) && flags.has(InsnFlags::FAST));
+                }
+                assert_eq!(u32::from(entry.width), entry.insn.width());
+                assert_eq!(
+                    flags.has(InsnFlags::FAST),
+                    flags.has(InsnFlags::ROLLBACK_FREE)
+                        && !flags.has(InsnFlags::VFP)
+                        && !matches!(entry.insn, DecodedInsn::Undefined { .. })
+                        && instruction_class(&entry.insn) != InstructionClass::Exit,
+                    "{hw1:04x} {hw2:04x}"
+                );
+                assert_eq!(
+                    flags.has(InsnFlags::FAST_VFP),
+                    flags.has(InsnFlags::ROLLBACK_FREE)
+                        && flags.has(InsnFlags::VFP)
+                        && !flags.has(InsnFlags::IT)
+                        && !matches!(entry.insn, DecodedInsn::Undefined { .. })
+                        && instruction_class(&entry.insn) != InstructionClass::Exit,
+                    "{hw1:04x} {hw2:04x}"
+                );
+            }
         }
     }
 
@@ -2915,7 +3254,7 @@ mod tests {
     fn rollback_free_decoded_encodings_preserve_stack_banks() {
         // All Thumb-16 encodings and a deterministic spread of Thumb-32
         // encodings, with changing register contents and both SP banks.
-        let mut bus = FpSweepBus(MockBus::new(BUS_BASE, BUS_SIZE));
+        let mut bus = FpSweepBus(MockBus::new(BUS_BASE, BUS_SIZE), Default::default());
         let mut cache = DecodeCache::new();
         let mut seed = 0x6a09_e667u32;
         let mut checked = 0;
@@ -2976,6 +3315,7 @@ mod tests {
                 &(),
                 &mut CoprocPorts::default(),
                 &mut cache,
+                &mut DirectFetch,
             );
             match result {
                 Ok(_) => {
@@ -3021,20 +3361,47 @@ mod tests {
             },
             ..Default::default()
         };
-        assert!(matches!(
-            execute_one_cached_classified(
-                &mut state,
-                &mut denied,
+        fn compare<B: BusAccessor<()>>(
+            state: &mut CpuState,
+            bus: &mut B,
+        ) -> Result<InsnFlags, CpuError> {
+            let mut reference = state.clone();
+            let expected = execute_one_cached(
+                &mut reference,
+                bus,
                 &(),
                 &mut CoprocPorts::default(),
-                &mut DecodeCache::new()
-            ),
-            Err(CpuError::NoCoprocessor)
-        ));
+                &mut DecodeCache::new(),
+            );
+            let result = execute_one_cached_classified(
+                state,
+                bus,
+                &(),
+                &mut CoprocPorts::default(),
+                &mut DecodeCache::new(),
+                &mut DirectFetch,
+            );
+            assert_eq!(result.as_ref().map(|_| ()), expected.as_ref().map(|_| ()));
+            assert_eq!(format!("{state:?}"), format!("{reference:?}"));
+            result
+        }
+        assert_eq!(
+            compare(&mut state, &mut denied).unwrap_err(),
+            CpuError::NoCoprocessor
+        );
         assert_eq!(state.pc, BUS_BASE);
 
-        let mut allowed = FpSweepBus(MockBus::new(BUS_BASE, BUS_SIZE));
+        let mut allowed = FpSweepBus(MockBus::new(BUS_BASE, BUS_SIZE), Default::default());
         allowed.0.load(BUS_BASE, &[0xb0, 0xee, 0x60, 0x0a]);
+        let mut outside_it = state.clone();
+        outside_it.s[1] = 0x3f80_0000;
+        assert!(
+            compare(&mut outside_it, &mut allowed)
+                .unwrap()
+                .has(InsnFlags::FAST_VFP)
+        );
+        assert_eq!(outside_it.s[0], outside_it.s[1]);
+        assert_eq!(outside_it.pc, BUS_BASE + 4);
         state.it_state = 0x08; // final instruction of IT EQ
         state.apsr.z = true;
         state.s[1] = 0x3f80_0000;
@@ -3044,6 +3411,7 @@ mod tests {
             &(),
             &mut CoprocPorts::default(),
             &mut DecodeCache::new(),
+            &mut DirectFetch,
         )
         .unwrap();
         assert_eq!(state.s[0], 0x3f80_0000);
