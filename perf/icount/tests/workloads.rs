@@ -21,7 +21,15 @@ fn tiny_native_runs() {
         } else {
             2_000
         };
-        let result = essiun_icount::workloads::run(&id, &out, amount, 1000).unwrap();
+        let warmup = if matches!(
+            id.as_str(),
+            "rp2350/dualcore_compute/run_until" | "rp2350/dualcore_pio/run_until"
+        ) {
+            essiun_icount::workloads::WARMUP
+        } else {
+            1000
+        };
+        let result = essiun_icount::workloads::run(&id, &out, amount, warmup).unwrap();
         assert!(result.ticks > 0, "{id}");
         assert!(result.path.violation().is_none(), "{id}: {:?}", result.path);
     }

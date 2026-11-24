@@ -187,6 +187,20 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m33_c",
         Path::Fused(90.0),
     ),
+    (
+        "rp2350",
+        "dualcore_compute",
+        "run_until",
+        "m33_c",
+        Path::Batched(90.0),
+    ),
+    (
+        "rp2350",
+        "dualcore_pio",
+        "run_until",
+        "m33_c",
+        Path::Batched(90.0),
+    ),
     // RP2350 dual-core idle batch scheduling.
     (
         "rp2350",

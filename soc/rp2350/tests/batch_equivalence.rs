@@ -1061,6 +1061,96 @@ fn dual_core_batch_path_is_taken() {
     }
 }
 
+// Check launch boundaries, several hash/FIFO rounds, and the driver's warmup.
+fn dual_core_compute_firmware(name: &str, pio: bool) {
+    use object::{Object, ObjectSymbol};
+
+    let Some(elf) = essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), name) else {
+        return;
+    };
+    let file = object::File::parse(elf.as_slice()).unwrap();
+    let result = file
+        .symbols()
+        .find(|s| s.name() == Ok("result"))
+        .unwrap()
+        .address() as u32;
+    let make = || {
+        let mut sys = Rp2350System::new();
+        sys.load_elf(&elf).unwrap();
+        sys
+    };
+    check(make, 300);
+
+    let (mut reference, mut candidate) = (make(), make());
+    let mut changes = 0;
+    let mut previous = 0;
+    let mut levels = [false; 2];
+    for target in LADDER {
+        while reference.current_tick().0 < target {
+            reference.step_one();
+            assert!(
+                !reference.is_halted(),
+                "{name}: {:?}",
+                reference.halt_reason()
+            );
+            let hash = reference.bus.sram().read32(result).unwrap();
+            changes += usize::from(hash != previous);
+            previous = hash;
+            if reference.core1_is_running() {
+                levels[usize::from(reference.resolved_gpio.out() & (1 << 25) != 0)] = true;
+            }
+        }
+        candidate.run_until(Tick(target));
+        assert_same(&reference, &candidate, &format!("{name} tick {target}"));
+        let (a, b) = (&reference.periph.pio0, &candidate.periph.pio0);
+        assert_eq!(format!("{:?}", a.sm), format!("{:?}", b.sm));
+        assert_eq!(format!("{:?}", a.fifo), format!("{:?}", b.fifo));
+        assert_eq!(
+            (a.next_due(), a.fdebug, a.irq_flags, a.last_gpio_in()),
+            (b.next_due(), b.fdebug, b.irq_flags, b.last_gpio_in())
+        );
+    }
+    assert!(changes >= 3, "{name}: only {changes} completed hash rounds");
+    assert!(candidate.core1_is_running());
+    if pio {
+        assert!(
+            levels.into_iter().all(|v| v),
+            "GPIO25 must toggle with core1 running"
+        );
+    }
+    candidate.run_until(Tick(200_000));
+    assert!(candidate.core1_is_running());
+    assert!(!candidate.is_halted());
+    let before = candidate.batched_ticks();
+    let hash = candidate.bus.sram().read32(result);
+    candidate.run_until(Tick(2_200_000));
+    assert!(!candidate.is_halted());
+    assert_ne!(
+        hash,
+        candidate.bus.sram().read32(result),
+        "steady-state progress"
+    );
+    let batched = candidate.batched_ticks() - before;
+    eprintln!(
+        "{name}: batched {:.4}% after 200k warmup",
+        100.0 * batched as f64 / 2_000_000.0
+    );
+    assert!(
+        batched >= 1_800_000,
+        "{name}: batched {batched} of 2000000 ticks"
+    );
+}
+
+#[test]
+fn dual_core_compute_firmware_equivalence() {
+    dual_core_compute_firmware("dualcore_compute", false);
+}
+
+#[test]
+fn dual_core_pio_firmware_equivalence() {
+    dual_core_compute_firmware("dualcore_pio", true);
+}
+
 /// Both cores run [`STORE_LOOP`], to the same SRAM word and to different
 /// words.
 #[test]
