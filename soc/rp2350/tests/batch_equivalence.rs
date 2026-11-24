@@ -1518,27 +1518,185 @@ fn fused_exit_instructions_and_mmio() {
     }
 }
 
-/// A register-only instruction can still read a system register through the
-/// bus: UDIV / SDIV by zero read CCR.DIV_0_TRP (clear: result 0, no fault).
-/// That read is MMIO, so it must end the batch exactly as step_one settles.
+/// UDIV / SDIV by zero read CCR.DIV_0_TRP without ending a quiet batch.
 #[test]
 fn fused_divide_by_zero_reads_ccr() {
     for tail in [
         vec![0xfbb1, 0xf2f0, 0xe7fe], // udiv r2, r1, r0
         vec![0xfb91, 0xf2f0, 0xe7fe], // sdiv r2, r1, r0
     ] {
+        for trap in [false, true] {
+            let make = || {
+                let mut sys = single(&fused_prefix(tail.clone()), |s| {
+                    cpu(s, 0).reg.r[0] = 0;
+                    cpu(s, 0).reg.r[1] = 7;
+                    if trap {
+                        s.scs0.write(0xd14, 1 << 4);
+                    }
+                });
+                fault_handler(&mut sys, 6);
+                sys
+            };
+            check(make, 32);
+            let mut probe = make();
+            probe.run_until(Tick(32));
+            assert!(
+                probe.fused_ticks() >= if trap { 12 } else { 30 },
+                "trap={trap}"
+            );
+            assert!(probe.batch_exits() <= 2, "trap={trap}");
+            if !trap {
+                assert_eq!(reg(&mut probe, 0, 2), 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn fused_vfp_sysreg_reads_and_it_skip() {
+    for cpacr in [0, 0x0050_0000, 0x00f0_0000] {
+        for unprivileged in [false, true] {
+            for skipped in [false, true] {
+                let make = || {
+                    let tail = if skipped {
+                        vec![0x2801, 0xbf08, 0xee00, 0x0a10, 0xe7fe]
+                    } else {
+                        vec![0xee00, 0x0a10, 0xe7fe]
+                    };
+                    let mut sys = single(&fused_prefix(tail), |s| {
+                        s.scs0.write(0xd88, cpacr);
+                        s.scs0.write(0xd24, 1 << 18); // enable UsageFault delivery
+                        s.scs0.write(0xf3c, 0x0240_0000);
+                        cpu(s, 0).reg.r[0] = 0x3f80_0000;
+                        if unprivileged {
+                            cpu(s, 0).control |= 1;
+                        }
+                    });
+                    fault_handler(&mut sys, 6);
+                    sys
+                };
+                check(make, 35);
+                let mut probe = make();
+                probe.run_until(Tick(35));
+                assert!(
+                    probe.fused_ticks() >= 12,
+                    "cpacr={cpacr:#x} unprivileged={unprivileged} skipped={skipped}"
+                );
+                if cpacr == 0x00f0_0000 || (cpacr == 0x0050_0000 && !unprivileged) || skipped {
+                    assert!(probe.fused_ticks() >= 30);
+                }
+                if cpacr == 0x00f0_0000 && !skipped {
+                    assert_eq!(cpu(&mut probe, 0).control & 4, 4);
+                    assert_eq!(cpu(&mut probe, 0).reg.fpscr, 0x0240_0000);
+                } else if !skipped && (cpacr == 0 || (cpacr == 0x0050_0000 && unprivileged)) {
+                    assert_eq!(cpu(&mut probe, 0).reg.exception_number, 6);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn fused_unaligned_ldr_reads_ccr() {
+    for trap in [false, true] {
         let make = || {
-            single(&fused_prefix(tail.clone()), |s| {
-                cpu(s, 0).reg.r[0] = 0;
-                cpu(s, 0).reg.r[1] = 7;
-            })
+            let mut sys = single(&fused_prefix(vec![0x6808, 0xe7fe]), |s| {
+                cpu(s, 0).reg.r[1] = 0x2000_0101;
+                if trap {
+                    s.scs0.write(0xd14, 1 << 3);
+                }
+            });
+            sys.bus
+                .sram_mut()
+                .load(0x2000_0100, &0x1234_5678u32.to_le_bytes());
+            fault_handler(&mut sys, 6);
+            sys
+        };
+        check(make, 32);
+        let mut probe = make();
+        probe.run_until(Tick(32));
+        assert!(probe.fused_ticks() >= if trap { 12 } else { 30 });
+    }
+}
+
+#[test]
+fn fused_lazy_fp_save_and_fault() {
+    for valid_area in [true, false] {
+        let make = || {
+            let mut sys = single(&fused_prefix(vec![0xeeb0, 0x0a60, 0xe7fe]), |s| {
+                s.scs0.write(0xd88, 0x00f0_0000);
+                s.scs0.activate_lazy_fp(
+                    if valid_area { 0x2003_0000 } else { 0x3000_0000 },
+                    essiun_rp2350::scs::fpccr::HFRDY,
+                );
+                cpu(s, 0).reg.s[1] = 0x3f80_0000;
+            });
+            fault_handler(&mut sys, 3);
+            sys
         };
         check(make, 32);
         let mut probe = make();
         probe.run_until(Tick(32));
         assert!(probe.fused_ticks() >= 12);
-        assert_eq!(reg(&mut probe, 0, 2), 0);
+        if valid_area {
+            assert_eq!(probe.scs0.fpccr() & essiun_rp2350::scs::fpccr::LSPACT, 0);
+        }
     }
+}
+
+#[test]
+fn fused_mpu_unprivileged_sysreg_reads() {
+    for vfp in [false, true] {
+        let make = || {
+            let tail = if vfp {
+                vec![0xee00, 0x0a10, 0xe7fe]
+            } else {
+                vec![0xfbb1, 0xf2f0, 0xe7fe]
+            };
+            let mut sys = single(&fused_prefix(tail), |s| {
+                use essiun_rp2350::mpu::reg;
+                s.mpu0.write(reg::MAIR0, 0x44);
+                s.mpu0.write(reg::RBAR, 0x2000_0006);
+                s.mpu0.write(reg::RLAR, 0x2000_03e1);
+                s.mpu0.write(reg::CTRL, essiun_rp2350::mpu::ctrl::ENABLE);
+                s.scs0.write(0xd88, 0x00f0_0000);
+                cpu(s, 0).control |= 1;
+                cpu(s, 0).reg.r[0] = 0;
+                cpu(s, 0).reg.r[1] = 7;
+            });
+            fault_handler(&mut sys, 4);
+            fault_handler(&mut sys, 6);
+            sys
+        };
+        check(make, 32);
+        let mut probe = make();
+        probe.run_until(Tick(32));
+        assert!(probe.fused_ticks() >= 30);
+        if vfp {
+            assert_eq!(cpu(&mut probe, 0).control & 5, 5);
+        } else {
+            assert_eq!(reg(&mut probe, 0, 2), 0);
+        }
+    }
+}
+
+#[test]
+fn fp_loop_elf_stays_fused() {
+    let Some(elf) =
+        essiun_testkit::firmware::build_m33_c_hardfp(env!("CARGO_MANIFEST_DIR"), "fp_loop")
+    else {
+        eprintln!("skipping fp_loop: hard-float toolchain unavailable");
+        return;
+    };
+    let make = || {
+        let mut sys = Rp2350System::new();
+        sys.load_elf(&elf).unwrap();
+        sys
+    };
+    check(make, 2_000);
+    let mut probe = make();
+    probe.run_until(Tick(20_000));
+    assert!(probe.fused_ticks() > 18_000);
 }
 
 #[test]

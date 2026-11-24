@@ -136,6 +136,13 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m33_c",
         Path::Fused(90.0),
     ),
+    (
+        "rp2350",
+        "fp_loop",
+        "run_until",
+        "m33_c_hardfp",
+        Path::Fused(90.0),
+    ),
     // RP2350 active PIO state machine.
     (
         "rp2350",
@@ -228,6 +235,7 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
             "c" => firmware::build_c(manifest, name),
             "m33_asm" => firmware::build_m33_asm(manifest, name),
             "m33_c" => firmware::build_m33_c(manifest, name),
+            "m33_c_hardfp" => firmware::build_m33_c_hardfp(manifest, name),
             "avr_asm" => firmware::build_avr_asm(manifest, name),
             _ => unreachable!(),
         })

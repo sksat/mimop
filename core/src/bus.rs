@@ -64,6 +64,13 @@ pub trait BusAccessor<Ctx> {
     fn read16(&mut self, ctx: &Ctx, address: u32) -> Result<u16, BusError>;
     fn read32(&mut self, ctx: &Ctx, address: u32) -> Result<u32, BusError>;
 
+    /// Executor-internal read of a side-effect-free System Control Block
+    /// register (CCR, CPACR, FPCCR, FPCAR, or FPDSCR). The value and error
+    /// must match `read32`; implementations may skip MMIO bookkeeping.
+    fn read_sysreg32(&mut self, ctx: &Ctx, address: u32) -> Result<u32, BusError> {
+        self.read32(ctx, address)
+    }
+
     fn write8(&mut self, ctx: &Ctx, address: u32, value: u8) -> Result<(), BusError>;
     fn write16(&mut self, ctx: &Ctx, address: u32, value: u16) -> Result<(), BusError>;
     fn write32(&mut self, ctx: &Ctx, address: u32, value: u32) -> Result<(), BusError>;

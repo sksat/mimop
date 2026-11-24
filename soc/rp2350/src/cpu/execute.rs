@@ -154,7 +154,7 @@ const CCR_DIV_0_TRP: u32 = 1 << 4;
 const CCR_STKOFHFNMIGN: u32 = 1 << 10;
 
 fn read_ccr<Ctx, B: BusAccessor<Ctx>>(bus: &mut B, ctx: &Ctx) -> u32 {
-    bus.read32(ctx, CCR_ADDR).unwrap_or(0)
+    bus.read_sysreg32(ctx, CCR_ADDR).unwrap_or(0)
 }
 
 /// Preflight `count` consecutive word accesses starting at `addr` for an
@@ -296,12 +296,12 @@ fn execute_fp_check<Ctx, B: BusAccessor<Ctx>>(
     bus: &mut B,
     ctx: &Ctx,
 ) -> Result<(), CpuError> {
-    let fpccr = bus.read32(ctx, FPCCR_ADDR).unwrap_or(fpccr::ASPEN);
+    let fpccr = bus.read_sysreg32(ctx, FPCCR_ADDR).unwrap_or(fpccr::ASPEN);
     if fpccr & fpccr::LSPACT != 0 {
         preserve_fp_state(state, bus, ctx, fpccr)?;
     }
     if state.control & CONTROL_FPCA == 0 && fpccr & fpccr::ASPEN != 0 {
-        let fpdscr = bus.read32(ctx, FPDSCR_ADDR).unwrap_or(0);
+        let fpdscr = bus.read_sysreg32(ctx, FPDSCR_ADDR).unwrap_or(0);
         state.fpscr = fpdscr & FPDSCR_MASK;
         state.control |= CONTROL_FPCA;
     }
@@ -334,7 +334,7 @@ fn preserve_fp_state<Ctx, B: BusAccessor<Ctx>>(
         return Err(CpuError::LazyFpSave(LazyFpFault::NoCp));
     }
     if fpccr_value & fpccr::SPLIMVIOL == 0 {
-        let fpcar = bus.read32(ctx, FPCAR_ADDR).unwrap_or(0) & FPCAR_MASK;
+        let fpcar = bus.read_sysreg32(ctx, FPCAR_ADDR).unwrap_or(0) & FPCAR_MASK;
         // The FP area is written with the owner's privilege and recorded
         // priority (HFRDY = 0: the frame was reserved at a negative
         // priority), as ARMv8-M MPUCheck does for AccType_LAZYFP.

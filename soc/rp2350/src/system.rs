@@ -2098,9 +2098,9 @@ impl Rp2350System {
                 self.fused_ticks += 1;
                 let exc_return = state.mode == crate::cpu::ExecMode::Handler
                     && crate::cpu::exception::is_exc_return(state.pc);
-                // Quiet instructions can still read a system register through
-                // the bus (UDIV / SDIV by zero and a suppressed stack-limit
-                // check read CCR), so every class checks for MMIO.
+                // Firmware memory accesses and lazy FP stores can still
+                // touch MMIO, so every class checks for it. Internal SCB
+                // reads leave the quiet window intact.
                 let must_exit = match &result {
                     Err(_) => true,
                     Ok(InstructionClass::Exit) => true,
@@ -3489,6 +3489,20 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
             .ok_or(BusError::Unmapped { address })
     }
 
+    #[inline(always)]
+    fn read_sysreg32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
+        match address {
+            0xE000_ED14 | 0xE000_ED88 | 0xE000_EF34 | 0xE000_EF38 | 0xE000_EF3C => {
+                let offset = address - 0xE000_E000;
+                Ok(self
+                    .nvic
+                    .read_reg(offset)
+                    .unwrap_or_else(|| self.scs.read(offset)))
+            }
+            _ => self.read32(ctx, address),
+        }
+    }
+
     fn write8(&mut self, ctx: &(), address: u32, value: u8) -> Result<(), BusError> {
         if self.bus.write8(ctx, address, value).is_ok() {
             self.monitor
@@ -3605,6 +3619,78 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
 mod tests {
     use super::*;
     use crate::cpu::state::ExecMode;
+
+    #[test]
+    fn internal_scb_reads_match_bus_on_both_cores_and_mpu_modes() {
+        let mut sys = Rp2350System::new();
+        for core in 0..2 {
+            let scs = if core == 0 {
+                &mut sys.scs0
+            } else {
+                &mut sys.scs1
+            };
+            scs.write(0xd14, 1 << (core + 3));
+            scs.write(0xd88, 0x00f0_0000);
+            scs.write(0xf34, crate::scs::fpccr::ASPEN);
+            scs.write(0xf38, 0x2000_0200 + core * 0x100);
+            scs.write(0xf3c, 0x0240_0000);
+        }
+        for core in 0..2 {
+            for enabled in [false, true] {
+                for privileged in [false, true] {
+                    for negative in [false, true] {
+                        for mode in [
+                            essiun_core::bus::CpuAccessMode::Current,
+                            essiun_core::bus::CpuAccessMode::Unprivileged,
+                            essiun_core::bus::CpuAccessMode::LazyFp {
+                                privileged: false,
+                                negative_priority: true,
+                            },
+                        ] {
+                            let mut effects = BusEffects::default();
+                            let (nvic, scs, mpu) = if core == 0 {
+                                (&mut sys.nvic0, &mut sys.scs0, &mut sys.mpu0)
+                            } else {
+                                (&mut sys.nvic1, &mut sys.scs1, &mut sys.mpu1)
+                            };
+                            mpu.write(0xd94 - 0xd90, u32::from(enabled));
+                            let sys_bus = SystemBus {
+                                bus: &mut sys.bus,
+                                periph: &mut sys.periph,
+                                dma: &mut sys.dma,
+                                nvic,
+                                scs,
+                                irq_mask: Default::default(),
+                                monitor: &mut sys.global_monitor,
+                                tick: sys.current_tick,
+                                core_id: core,
+                                effects: &mut effects,
+                            };
+                            let mut checked =
+                                MpuCheckedBus::new(sys_bus, mpu, privileged, negative);
+                            checked.set_access_mode(mode);
+                            for address in [
+                                0xE000_ED14,
+                                0xE000_ED88,
+                                0xE000_EF34,
+                                0xE000_EF38,
+                                0xE000_EF3C,
+                            ] {
+                                assert_eq!(
+                                    checked.read_sysreg32(&(), address),
+                                    checked.read32(&(), address)
+                                );
+                                assert!(checked.inner().effects.mmio_accessed);
+                                checked.inner_mut().effects.mmio_accessed = false;
+                                assert!(checked.read_sysreg32(&(), address).is_ok());
+                                assert!(!checked.inner().effects.mmio_accessed);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn first_quiet_pio_resolve_primes_high_gpio_bank() {

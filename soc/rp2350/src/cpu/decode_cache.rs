@@ -36,8 +36,8 @@ use super::decode::{self, DecodeError, DecodedInsn};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InstructionClass {
     /// Register-only work and branches: the loop checks for an error, a
-    /// Handler-mode EXC_RETURN PC and MMIO (UDIV / SDIV by zero and a
-    /// suppressed stack-limit check read CCR through the bus).
+    /// Handler-mode EXC_RETURN PC and firmware MMIO accesses. Internal
+    /// CCR reads do not count as MMIO.
     Quiet,
     /// Memory accesses (and VFP): also checks MPU register writes, which
     /// bypass `SystemBus`.

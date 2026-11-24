@@ -69,7 +69,7 @@ pub const CONTROL_NPRIV: u8 = 0x01;
 
 /// Current CPACR value, or 0 (all access denied) when the bus has no SCS.
 pub fn read_cpacr<Ctx, B: BusAccessor<Ctx>>(bus: &mut B, ctx: &Ctx) -> u32 {
-    bus.read32(ctx, CPACR_ADDR).unwrap_or(0)
+    bus.read_sysreg32(ctx, CPACR_ADDR).unwrap_or(0)
 }
 
 /// ARMv8-M privilege: Handler mode is always privileged; Thread mode is

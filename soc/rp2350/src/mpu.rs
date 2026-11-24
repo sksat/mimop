@@ -621,6 +621,23 @@ impl<'m, Ctx, B: BusAccessor<Ctx>> BusAccessor<Ctx> for MpuCheckedBus<'m, B> {
     }
 
     #[inline(always)]
+    fn read_sysreg32(&mut self, ctx: &Ctx, address: u32) -> Result<u32, BusError> {
+        // PPB data reads bypass MPU regions even with the MPU enabled and
+        // under an overridden (lazy FP) access mode. Preserve the ordinary
+        // path for all other addresses and for future MPU register changes.
+        if matches!(
+            address,
+            0xE000_ED14 | 0xE000_ED88 | 0xE000_EF34 | 0xE000_EF38 | 0xE000_EF3C
+        ) {
+            debug_assert!(!is_mpu_register(address));
+            debug_assert!(self.check_data(address, 4, Access::Read).is_ok());
+            self.inner.read_sysreg32(ctx, address)
+        } else {
+            self.read32(ctx, address)
+        }
+    }
+
+    #[inline(always)]
     fn write8(&mut self, ctx: &Ctx, address: u32, value: u8) -> Result<(), BusError> {
         if self.slow_path(address) {
             return self.write8_slow(ctx, address, value);
