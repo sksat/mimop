@@ -233,6 +233,14 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "avr_asm",
         Path::AvrWindow(65.0),
     ),
+    // analogRead() polling with CPU work during each ADC conversion.
+    (
+        "atmega328p",
+        "adc_compute",
+        "run_until",
+        "avr_asm",
+        Path::Any,
+    ),
     // AVR GPIO through one-step dispatch.
     ("atmega328p", "blink", "step_one", "avr_asm", Path::StepOne),
 ];
