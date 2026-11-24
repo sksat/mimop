@@ -194,6 +194,11 @@ ticks = 500000
 ir = 260019693
 firmware = "fe64d2c417d02d75"
 
+[workloads."rp2350/multiword_loop/run_until"]
+ticks = 2000000
+ir = 499399102
+firmware = "b49d68ae44502277"
+
 [workloads."rp2350/pio_blink/run_until"]
 ticks = 2000000
 ir = 548387760

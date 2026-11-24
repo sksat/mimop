@@ -192,6 +192,14 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m33_c_hardfp",
         Path::Fused(90.0),
     ),
+    // RP2350 LDM / STM block copy and PUSH / POP (16-bit and .W) call frames.
+    (
+        "rp2350",
+        "multiword_loop",
+        "run_until",
+        "m33_c",
+        Path::Fused(90.0),
+    ),
     // RP2350 active PIO state machine.
     (
         "rp2350",
