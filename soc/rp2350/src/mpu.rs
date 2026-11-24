@@ -285,29 +285,27 @@ impl Mpu {
         if !self.effective(negative_priority) {
             return default_map_permits(address, access);
         }
-        let mut hit: Option<&Region> = None;
-        for region in &self.compiled {
+        let mut hits = 0u8;
+        let mut allowed = false;
+        for region in self.compiled.iter().rev() {
             if region.base <= address && address <= region.limit {
-                if hit.is_some() {
-                    return false; // overlapping regions: always a fault
-                }
-                hit = Some(region);
+                hits += 1;
+                let readable = privileged || region.unprivileged;
+                allowed = match access {
+                    Access::Read => readable,
+                    Access::Write => readable && !region.read_only,
+                    Access::Execute => readable && !region.execute_never,
+                };
             }
         }
-        match hit {
-            Some(r) => {
-                let readable = privileged || r.unprivileged;
-                match access {
-                    Access::Read => readable,
-                    Access::Write => readable && !r.read_only,
-                    Access::Execute => readable && !r.execute_never,
-                }
-            }
-            None => {
+        match hits {
+            1 => allowed,
+            0 => {
                 privileged
                     && self.ctrl & ctrl::PRIVDEFENA != 0
                     && default_map_permits(address, access)
             }
+            _ => false, // overlapping regions: always a fault
         }
     }
 

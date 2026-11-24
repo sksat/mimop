@@ -192,9 +192,13 @@ fn blink_sio_with_mpu(elf: &[u8], setup: MpuSetup) -> Rp2350System {
 /// run_until went off 330 -> 198, no-hit 363 -> 224, 8 regions 407 -> 270
 /// (ratio by instruction count 81% -> 73.5%). Wall-clock for 8 regions
 /// ranged 66-101% across runs on a loaded host, so the release floor is
-/// 60% instead of 70%.
+/// 60% instead of 70%. The per-instruction cost cuts (2026-11, round 2)
+/// sped up the MPU-off path more than the region walk (pinned wall clock
+/// on one host: off 6.9e7 -> 8.3-9.3e7 steps/sec, 8 regions 4.7e7 ->
+/// 5.5-5.6e7; ratio 65-71% -> 60-67%), so the release floor is now 50%,
+/// the same as the debug floor.
 fn mpu_ratio_floor() -> f64 {
-    if cfg!(debug_assertions) { 0.50 } else { 0.60 }
+    0.50
 }
 
 /// blink_sio with the MPU enabled: the region walk must stay a modest
@@ -287,10 +291,14 @@ fn create_aliasing_blocks_system(thrash: bool) -> Rp2350System {
 /// miss); debug builds measured ~90%. The fused core-0 loop (2026-11) cut
 /// the fixed cost shared by both: host insn/tick via run_until hit 345 ->
 /// 215, miss 445 -> 308 (ratio by instruction count 78% -> 70%; wall clock
-/// 54-62% on a loaded host), hence a 50% release floor. Both floors only catch a gross miss-path regression
-/// (e.g. a miss that clears or reallocates).
+/// 54-62% on a loaded host), hence a 50% release floor. The per-instruction
+/// cost cuts (2026-11, round 2) sped up the hit path more than the miss
+/// path (wall clock on one host: hit 6.0e7 -> 8.3-9.3e7 steps/sec, miss
+/// 3.5e7 -> 4.0e7; ratio 59% -> 43-49%), so the release floor is now 35%.
+/// Both floors only catch a gross miss-path regression (e.g. a miss that
+/// clears or reallocates).
 fn decode_thrash_ratio_floor() -> f64 {
-    if cfg!(debug_assertions) { 0.40 } else { 0.50 }
+    if cfg!(debug_assertions) { 0.40 } else { 0.35 }
 }
 
 /// Decode cache thrash: identical instruction streams whose cache slots

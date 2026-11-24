@@ -2043,7 +2043,7 @@ impl Rp2350System {
     fn run_core0_quiet<const INLINE_PIO: bool>(&mut self, end: Tick) -> bool {
         use crate::cpu::decode_cache::InstructionClass;
         self.batch_break = false;
-        let (tick, slow, effects) = {
+        let (tick, slow, effects, fused_ticks) = {
             let CpuCore::Arm(state) = &mut self.core0 else {
                 unreachable!("checked above")
             };
@@ -2074,6 +2074,7 @@ impl Rp2350System {
             };
             let mut cpu_bus = MpuCheckedBus::new(sys_bus, &mut self.mpu0, privileged, negative);
             let mut tick = self.current_tick;
+            let mut fused_ticks = 0u64;
             let mut slow = None;
             let mut next_pio = if INLINE_PIO {
                 pio_next_due(cpu_bus.inner().periph)
@@ -2095,7 +2096,7 @@ impl Rp2350System {
                     &mut ports,
                     &mut self.decode_cache,
                 );
-                self.fused_ticks += 1;
+                fused_ticks += 1;
                 let exc_return = state.mode == crate::cpu::ExecMode::Handler
                     && crate::cpu::exception::is_exc_return(state.pc);
                 // Firmware memory accesses and lazy FP stores can still
@@ -2182,8 +2183,9 @@ impl Rp2350System {
                 }
             }
             let _ = cpu_bus.into_inner();
-            (tick, slow, effects)
+            (tick, slow, effects, fused_ticks)
         };
+        self.fused_ticks += fused_ticks;
         self.current_tick = tick;
         if INLINE_PIO {
             self.gpio_dirty = effects.gpio_dirty;

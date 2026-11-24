@@ -370,7 +370,7 @@ fn store_fp_area<Ctx, B: BusAccessor<Ctx>>(
 /// Whether an instruction belongs to the FPv5-SP VFP subset that is gated by
 /// CPACR. Kept narrow so the enforcement branch never runs for ordinary
 /// (non-coprocessor) instructions.
-fn is_vfp_insn(insn: &DecodedInsn) -> bool {
+pub(crate) fn is_vfp_insn(insn: &DecodedInsn) -> bool {
     matches!(
         insn,
         DecodedInsn::VmovSingleReg { .. }
@@ -422,6 +422,7 @@ fn is_fp_ext_insn(insn: &DecodedInsn) -> bool {
 }
 
 /// ARM AddWithCarry: returns (result, carry_out, overflow).
+#[inline(always)]
 fn add_with_carry(x: u32, y: u32, carry_in: bool) -> (u32, bool, bool) {
     let sum = (x as u64) + (y as u64) + (carry_in as u64);
     let result = sum as u32;
@@ -435,6 +436,7 @@ fn add_with_carry(x: u32, y: u32, carry_in: bool) -> (u32, bool, bool) {
 /// ARM C2.4), so e.g. `0x3001` is `ADDS r0, #1` outside an IT block and the
 /// non-flag-setting `ADD<c> r0, #1` inside one. Only the 16-bit executors
 /// use this helper; 32-bit forms carry an explicit S bit.
+#[inline(always)]
 fn add_flags_writeback(state: &mut CpuState, rd: u8, x: u32, y: u32, carry_in: bool) {
     let (result, carry, overflow) = add_with_carry(x, y, carry_in);
     state.write_reg(rd, result);
@@ -454,6 +456,7 @@ fn compare_flags(state: &mut CpuState, x: u32, y: u32, carry_in: bool) {
 }
 
 /// Read a register; for R15 returns the architectural PC value (pc + 4).
+#[inline(always)]
 fn read_reg_or_pc(state: &CpuState, reg: u8) -> u32 {
     if reg == 15 {
         state.architectural_pc()
@@ -463,6 +466,7 @@ fn read_reg_or_pc(state: &CpuState, reg: u8) -> u32 {
 }
 
 /// Evaluate an ARM condition code (4 bits) against the APSR flags.
+#[inline(always)]
 pub(super) fn eval_condition(cond: u8, apsr: &Apsr) -> bool {
     match cond {
         0b0000 => apsr.z,                        // EQ
@@ -599,6 +603,7 @@ fn write_special_reg(state: &mut CpuState, sysm: u8, mask: u8, value: u32) {
 /// 16-bit logical ops (AND/EOR/ORR/BIC/MVN/MUL/MOV imm): write `rd` and
 /// update NZ (C and V untouched) — only outside an IT block
 /// (`setflags = !InITBlock()`, see [`add_flags_writeback`]).
+#[inline(always)]
 fn logic_writeback(state: &mut CpuState, rd: u8, result: u32) {
     state.write_reg(rd, result);
     if !in_it_block(state) {
@@ -609,6 +614,7 @@ fn logic_writeback(state: &mut CpuState, rd: u8, result: u32) {
 /// 16-bit shifts (LSL/LSR/ASR imm, LSL/LSR/ASR/ROR reg): write `rd` and
 /// update NZ plus C = the shifter carry-out — only outside an IT block
 /// (`setflags = !InITBlock()`).
+#[inline(always)]
 fn shift_writeback(state: &mut CpuState, rd: u8, result: u32, carry: bool) {
     state.write_reg(rd, result);
     if !in_it_block(state) {
@@ -779,6 +785,7 @@ pub(super) fn ror_c(value: u32, shift: u32, carry_in: bool) -> (u32, bool) {
 ///
 /// If the low 3 bits of ITSTATE are all zero, the block is finished — clear
 /// ITSTATE to 0. Otherwise shift ITSTATE[4:0] left by 1 (bit 0 becomes 0).
+#[inline(always)]
 fn it_advance(state: &mut CpuState) {
     if state.it_state & 0b111 == 0 {
         state.it_state = 0;
@@ -789,6 +796,7 @@ fn it_advance(state: &mut CpuState) {
 }
 
 /// True if ITSTATE indicates the current instruction is inside an IT block.
+#[inline(always)]
 fn in_it_block(state: &CpuState) -> bool {
     state.it_state & 0x0F != 0
 }
@@ -812,7 +820,8 @@ pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>>(
     ctx: &Ctx,
     ports: &mut CoprocPorts<'_>,
 ) -> Result<(), CpuError> {
-    execute_one_decoded_by::<_, _, _, false>(state, bus, ctx, ports, &mut NoCache).map(|_| ())
+    execute_one_decoded_by::<_, _, _, false>(state, bus, ctx, ports, &mut NoCache::new())
+        .map(|_| ())
 }
 
 /// [`execute_one_with_coproc`] with the fetched halfwords decoded through
@@ -845,7 +854,7 @@ pub(crate) fn execute_one_cached_classified<Ctx, B: BusAccessor<Ctx>>(
 /// The integer and execution state that an instruction restores on a fault.
 /// Mirrors the `repr(C)` prefix of `Registers` that precedes the FP state
 /// (`s`, `fpscr`); see the compile-time guards below.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 struct IntRegisters {
     r: [u32; 13],
@@ -1016,26 +1025,30 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
     };
 
     // Fetch second halfword if 32-bit prefix (checked on its own).
-    let hw2 = if decode::is_32bit_prefix(hw1) {
+    let wide = decode::is_32bit_prefix(hw1);
+    let hw2 = if wide {
         let addr = state.pc.wrapping_add(2);
-        Some(match bus.fetch16_fast(ctx, addr) {
+        match bus.fetch16_fast(ctx, addr) {
             Some(value) => value,
             None => fetch(bus, ctx, addr)?,
-        })
+        }
     } else {
-        None
+        0
     };
 
     // Decode
-    let insn = decoder
-        .decode_fetched(slot, state.pc, hw1, hw2)
-        .map_err(CpuError::DecodeError)?;
+    let resolved = match decoder.decode_fetched(slot, state.pc, hw1, hw2, wide) {
+        Ok(resolved) => resolved,
+        Err(error) => return Err(CpuError::DecodeError(error)),
+    };
+    let insn = &resolved.insn;
+    let flags = resolved.flags;
     // IT block: determine whether this instruction should be executed.
     // The IT instruction itself is never conditionally skipped (nested IT is
     // UNPREDICTABLE per ARMv8-M — we treat it as "starts a new block"). For
     // all other instructions, if ITSTATE[3:0] != 0 we are in an IT block and
     // must evaluate ITSTATE[7:4] as the current condition.
-    let is_it_insn = matches!(insn, DecodedInsn::It { .. });
+    let is_it_insn = flags.has(super::decode_cache::InsnFlags::IT);
     let was_in_it = in_it_block(state);
     let should_execute = if was_in_it && !is_it_insn {
         let cond = (state.it_state >> 4) & 0x0F;
@@ -1043,19 +1056,27 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
     } else {
         true
     };
-    let is_vfp = should_execute && is_vfp_insn(&insn);
+    let is_vfp = should_execute && flags.has(super::decode_cache::InsnFlags::VFP);
     #[cfg(debug_assertions)]
     let debug_fp = (state.s, state.fpscr);
+    #[cfg(debug_assertions)]
+    let debug_monitor = state.local_monitor;
 
     if should_execute {
         // A defined encoding the emulator does not model: stop instead of
         // delivering UNDEFINSTR (`crate::cpu::unmodelled`).
-        if let (DecodedInsn::Undefined { .. }, Some(hw2)) = (&insn, hw2)
+        if flags.has(super::decode_cache::InsnFlags::UNDEFINED)
+            && wide
             && crate::cpu::unmodelled::is_unmodelled_defined(hw1, hw2)
         {
             return Err(CpuError::UnmodelledInstruction { hw1, hw2 });
         }
-        // Commit-on-success (fault step F2): every architectural fault
+        // Commit-on-success (fault step F2): instructions that can fail after
+        // a write or can write SP retain the snapshot and SP-limit checks.
+        // Rollback-free encodings cannot fail after a write and cannot write
+        // SP; debug builds snapshot and verify this classification on every
+        // instruction. The skipped IT path below is unchanged.
+        // Every other architectural fault
         // leaves the register file exactly as it was, whatever the
         // executor had already written (LDM register loads, writeback,
         // FPCA, ...). Memory is protected separately: multi-access
@@ -1067,9 +1088,40 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
         // FP state (S0-S31 and FPSCR) is snapshotted only for `is_vfp_insn`,
         // so every instruction that writes it must have that classification;
         // the error-path debug assertion catches violations in debug builds.
-        let saved_reg = IntRegisters::save(&state.reg);
-        let saved_fp = is_vfp.then(|| (state.s, state.fpscr));
-        let saved_monitor = state.local_monitor;
+        let rollback_free = flags.has(super::decode_cache::InsnFlags::ROLLBACK_FREE);
+        if rollback_free && !cfg!(debug_assertions) {
+            let advanced = if is_vfp {
+                if fpu_enabled(state, bus, ctx) {
+                    execute_fp_check(state, bus, ctx)?;
+                } else {
+                    return Err(CpuError::NoCoprocessor);
+                }
+                if INLINE_EXEC {
+                    execute_insn_body(state, bus, ctx, ports, insn)?
+                } else {
+                    execute_insn(state, bus, ctx, ports, insn)?
+                }
+            } else if INLINE_EXEC {
+                execute_insn_body(state, bus, ctx, ports, insn)?
+            } else {
+                execute_insn(state, bus, ctx, ports, insn)?
+            };
+            if advanced {
+                state.pc = state.pc.wrapping_add(insn.width());
+            }
+            if was_in_it && !is_it_insn {
+                it_advance(state);
+            }
+            return Ok(if INLINE_EXEC {
+                flags.class()
+            } else {
+                super::decode_cache::InstructionClass::Quiet
+            });
+        }
+        let saved_reg =
+            (cfg!(debug_assertions) || !rollback_free).then(|| IntRegisters::save(&state.reg));
+        let saved_fp = (is_vfp && saved_reg.is_some()).then(|| (state.s, state.fpscr));
+        let saved_monitor = saved_reg.map(|_| state.local_monitor);
         // Keep this gate inside the commit-on-success region, after the
         // IT condition has been evaluated.
         let fp_gate = if is_vfp {
@@ -1084,9 +1136,9 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
         let result = match fp_gate {
             Ok(()) => {
                 if INLINE_EXEC {
-                    execute_insn_body(state, bus, ctx, ports, &insn)
+                    execute_insn_body(state, bus, ctx, ports, insn)
                 } else {
-                    execute_insn(state, bus, ctx, ports, &insn)
+                    execute_insn(state, bus, ctx, ports, insn)
                 }
             }
             Err(e) => Err(e),
@@ -1097,7 +1149,10 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
                 // / LDM writeback, POP, ...) are limit-checked after the fact
                 // and rolled back; MSR MSP / PSP is exempt (ARMv8-M).
                 'sp_limits: {
-                    if !matches!(insn, DecodedInsn::Msr { .. }) {
+                    if !rollback_free
+                        && !flags.has(super::decode_cache::InsnFlags::MSR)
+                        && let Some(saved_reg) = saved_reg
+                    {
                         if state.sp_main != saved_reg.sp_main
                             && let Err(e) = check_sp_limit(state, bus, ctx, true, state.sp_main)
                         {
@@ -1119,17 +1174,32 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
             Err(e) => {
                 #[cfg(debug_assertions)]
                 debug_assert!(is_vfp || (state.s, state.fpscr) == debug_fp);
+                if rollback_free {
+                    #[cfg(debug_assertions)]
+                    {
+                        debug_assert!(saved_reg == Some(IntRegisters::save(&state.reg)));
+                        debug_assert_eq!((state.s, state.fpscr), debug_fp);
+                        debug_assert_eq!(state.local_monitor, debug_monitor);
+                    }
+                    return Err(e);
+                }
                 return Err(finish_failed_instruction(
                     state,
-                    &insn,
+                    insn,
                     was_in_it,
-                    saved_reg,
+                    saved_reg.expect("fallible instruction snapshot"),
                     saved_fp,
-                    saved_monitor,
+                    saved_monitor.expect("fallible instruction monitor"),
                     e,
                 ));
             }
         };
+        #[cfg(debug_assertions)]
+        if rollback_free {
+            let saved_reg = saved_reg.expect("debug snapshot");
+            debug_assert_eq!(state.sp_main, saved_reg.sp_main);
+            debug_assert_eq!(state.sp_process, saved_reg.sp_process);
+        }
         if pc_advanced {
             state.pc = state.pc.wrapping_add(insn.width());
         }
@@ -1148,7 +1218,7 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
     #[cfg(debug_assertions)]
     debug_assert!(is_vfp || (state.s, state.fpscr) == debug_fp);
     Ok(if INLINE_EXEC {
-        super::decode_cache::instruction_class(&insn)
+        flags.class()
     } else {
         super::decode_cache::InstructionClass::Quiet
     })
@@ -2120,10 +2190,19 @@ fn execute_insn_body<Ctx, B: BusAccessor<Ctx>>(
         }
 
         // --- Thumb-32 integer ISA completion (Phase R-4) ---
+        DecodedInsn::MulW { op, rd, rn, rm, ra } => {
+            let product = state.read_reg(rn).wrapping_mul(state.read_reg(rm));
+            let result = match op {
+                decode::MulOp::Mul => product,
+                decode::MulOp::Mla => state.read_reg(ra).wrapping_add(product),
+                decode::MulOp::Mls => state.read_reg(ra).wrapping_sub(product),
+            };
+            state.write_reg(rd, result);
+            Ok(true)
+        }
         DecodedInsn::ShiftRegW { .. }
         | DecodedInsn::ExtendW { .. }
         | DecodedInsn::ReverseW { .. }
-        | DecodedInsn::MulW { .. }
         | DecodedInsn::LongMul { .. }
         | DecodedInsn::LdmW { .. }
         | DecodedInsn::StmW { .. }
@@ -2450,6 +2529,7 @@ fn execute_insn_body<Ctx, B: BusAccessor<Ctx>>(
 /// Execute a Thumb-2 32-bit load/store with immediate offset and optional
 /// pre/post-index writeback.
 #[allow(clippy::too_many_arguments)]
+#[inline(always)]
 fn execute_load_store_imm<Ctx, B: BusAccessor<Ctx>>(
     state: &mut CpuState,
     bus: &mut B,
@@ -2522,6 +2602,7 @@ pub(super) fn read16_any<Ctx, B: BusAccessor<Ctx>>(
     }
 }
 
+#[inline(always)]
 pub(super) fn read32_any<Ctx, B: BusAccessor<Ctx>>(
     bus: &mut B,
     ctx: &Ctx,
@@ -2554,6 +2635,7 @@ fn write16_any<Ctx, B: BusAccessor<Ctx>>(
     }
 }
 
+#[inline(always)]
 pub(super) fn write32_any<Ctx, B: BusAccessor<Ctx>>(
     bus: &mut B,
     ctx: &Ctx,
@@ -2572,6 +2654,7 @@ pub(super) fn write32_any<Ctx, B: BusAccessor<Ctx>>(
 }
 
 /// Perform the actual memory access for a Thumb-2 32-bit load/store single.
+#[inline(always)]
 fn execute_load_store_at<Ctx, B: BusAccessor<Ctx>>(
     state: &mut CpuState,
     bus: &mut B,
@@ -2756,6 +2839,78 @@ mod tests {
 
     const BUS_BASE: u32 = 0x2000_0000;
     const BUS_SIZE: usize = 0x1000;
+
+    #[test]
+    fn rollback_free_decoded_encodings_preserve_stack_banks() {
+        // All Thumb-16 encodings and a deterministic spread of Thumb-32
+        // encodings, with changing register contents and both SP banks.
+        let mut bus = MockBus::new(BUS_BASE, BUS_SIZE);
+        let mut cache = DecodeCache::new();
+        let mut seed = 0x6a09_e667u32;
+        let mut checked = 0;
+        for sample in 0..75_536u32 {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let (hw1, hw2) = if sample < 65_536 {
+                (sample as u16, None)
+            } else {
+                (0xe800 | ((seed >> 16) as u16 & 0x17ff), Some(seed as u16))
+            };
+            let hw2 = if decode::is_32bit_prefix(hw1) {
+                hw2
+            } else {
+                None
+            };
+            let Some(insn) = decode::decode(hw1, hw2).ok() else {
+                continue;
+            };
+            if !super::super::decode_cache::InsnFlags::of(&insn)
+                .has(super::super::decode_cache::InsnFlags::ROLLBACK_FREE)
+            {
+                continue;
+            }
+            let mut state = CpuState {
+                reg: Registers {
+                    pc: BUS_BASE,
+                    sp_main: 0x2000_0800,
+                    sp_process: 0x2000_0900,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            for r in &mut state.r {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                *r = seed;
+            }
+            let before = state.reg.clone();
+            bus.load(BUS_BASE, &hw1.to_le_bytes());
+            if let Some(hw2) = hw2 {
+                bus.load(BUS_BASE + 2, &hw2.to_le_bytes());
+            }
+            let result = execute_one_cached_classified(
+                &mut state,
+                &mut bus,
+                &(),
+                &mut CoprocPorts::default(),
+                &mut cache,
+            );
+            match result {
+                Ok(_) => {
+                    assert_eq!(state.sp_main, before.sp_main, "{insn:?}");
+                    assert_eq!(state.sp_process, before.sp_process, "{insn:?}");
+                }
+                Err(_) => assert_eq!(state.reg, before, "{insn:?}"),
+            }
+            checked += 1;
+        }
+        assert!(
+            checked > 1_000,
+            "only {checked} rollback-free encodings sampled"
+        );
+    }
 
     fn setup(instruction: u16) -> (CpuState, MockBus) {
         let state = CpuState {

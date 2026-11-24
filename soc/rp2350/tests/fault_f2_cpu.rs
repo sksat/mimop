@@ -23,7 +23,9 @@
 //! Encodings from `arm-none-eabi-as -mcpu=cortex-m33 -mthumb`.
 
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, MockBus};
-use essiun_rp2350::cpu::execute::{CpuError, execute_one};
+use essiun_rp2350::cpu::coproc::CoprocPorts;
+use essiun_rp2350::cpu::decode_cache::DecodeCache;
+use essiun_rp2350::cpu::execute::{CpuError, execute_one, execute_one_cached};
 use essiun_rp2350::cpu::state::{CpuState, ExecMode, Registers};
 
 const BASE: u32 = 0x2000_0000;
@@ -569,6 +571,40 @@ fn divide_by_zero_returns_zero_unless_div_0_trp() {
         s.r[1] = 7;
         execute_one(&mut s, &mut bus, &()).unwrap();
         assert_eq!(s.r[2], 14, "{name}");
+    }
+}
+
+#[test]
+fn cached_divide_trap_keeps_all_registers() {
+    for code in [[0xFB90u16, 0xF2F1], [0xFBB0, 0xF2F1]] {
+        let (mut state, mut bus) = setup(&code);
+        bus.ccr |= DIV_0_TRP;
+        state.r[0] = 100;
+        state.r[1] = 0;
+        state.r[2] = 0xDEAD;
+        state.sp_process = DATA;
+        let before = state.reg.clone();
+        let mut cache = DecodeCache::new();
+        let result = execute_one_cached(
+            &mut state,
+            &mut bus,
+            &(),
+            &mut CoprocPorts::default(),
+            &mut cache,
+        );
+        assert_eq!(result, Err(CpuError::DivideByZero));
+        assert_eq!(state.reg, before);
+        // Re-run through a populated cache slot: the hit has the same
+        // rollback-free metadata and fault behavior as the fill.
+        let result = execute_one_cached(
+            &mut state,
+            &mut bus,
+            &(),
+            &mut CoprocPorts::default(),
+            &mut cache,
+        );
+        assert_eq!(result, Err(CpuError::DivideByZero));
+        assert_eq!(state.reg, before);
     }
 }
 

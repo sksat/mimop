@@ -182,24 +182,26 @@ impl Registers {
 
     /// Read a register by number (0-15).
     /// R13 = SP (active), R14 = LR, R15 = PC.
+    #[inline(always)]
     pub fn read_reg(&self, reg: u8) -> u32 {
         match reg {
             0..=12 => self.r[reg as usize],
             13 => self.sp(),
             14 => self.lr,
             15 => self.pc,
-            _ => panic!("invalid register number: {}", reg),
+            _ => invalid_register(reg),
         }
     }
 
     /// Write a register by number (0-15).
+    #[inline(always)]
     pub fn write_reg(&mut self, reg: u8, value: u32) {
         match reg {
             0..=12 => self.r[reg as usize] = value,
             13 => self.set_sp(value),
             14 => self.lr = value,
             15 => self.pc = value,
-            _ => panic!("invalid register number: {}", reg),
+            _ => invalid_register(reg),
         }
     }
 
@@ -265,6 +267,12 @@ const FPU_REG_NAMES: [&str; 32] = [
     "s15", "s16", "s17", "s18", "s19", "s20", "s21", "s22", "s23", "s24", "s25", "s26", "s27",
     "s28", "s29", "s30", "s31",
 ];
+
+#[cold]
+#[inline(never)]
+fn invalid_register(reg: u8) -> ! {
+    panic!("invalid register number: {}", reg)
+}
 
 impl essiun_core::board::Registers for Registers {
     fn get(&self, name: &str) -> Option<essiun_core::board::RegValue> {
