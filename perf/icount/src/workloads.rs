@@ -108,6 +108,13 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "c",
         Path::FusedDual(90.0),
     ),
+    (
+        "rp2040",
+        "dualcore_pio",
+        "run_until",
+        "c",
+        Path::FusedDual(90.0),
+    ),
     // Dual-core idle batch scheduling.
     (
         "rp2040",

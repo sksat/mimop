@@ -735,11 +735,8 @@ impl Rp2040System {
                 }
                 continue;
             }
-            if !INLINE_PIO
-                && core1_running
-                && (!self.core0.is_wfe_sleeping() || !self.core1.is_wfe_sleeping())
-            {
-                if self.run_dual_quiet(end) {
+            if core1_running && (!self.core0.is_wfe_sleeping() || !self.core1.is_wfe_sleeping()) {
+                if self.run_dual_quiet(end, INLINE_PIO) {
                     return;
                 }
                 continue;
@@ -918,7 +915,7 @@ impl Rp2040System {
     /// CPU0 then CPU1 with one bus view and a dedicated interpreter site per core.
     /// Sleep state stays fixed until an instruction needs post-processing.
     #[inline(never)]
-    fn run_dual_quiet(&mut self, end: Tick) -> bool {
+    fn run_dual_quiet(&mut self, end: Tick, inline_pio: bool) -> bool {
         if self.bus.take_code_dirty() {
             self.flush_code_caches();
         }
@@ -942,10 +939,25 @@ impl Rp2040System {
             };
             let mut tick = self.current_tick;
             let mut slow = None;
+            let mut next_pio = if inline_pio {
+                pio_next_due(sys_bus.periph)
+            } else {
+                u64::MAX
+            };
+            let mut quiet_gpio = inline_pio.then(|| {
+                QuietGpioResolve::new(
+                    sys_bus.periph,
+                    self.board_gpio_input | self.circuit_gpio_input | self.external_gpio_input,
+                )
+            });
+
             // Quiet instructions cannot set batch_break; a full instruction or
             // fetch that sets it exits below, including on CPU1 rollback.
             sys_bus.effects.batch_break = false;
             'ticks: while tick < end {
+                if inline_pio {
+                    debug_assert_eq!(next_pio, pio_next_due(sys_bus.periph));
+                }
                 sys_bus.profile.inc_total_steps();
                 self.fused_dual_ticks += 1;
                 sys_bus.current_tick = tick;
@@ -1023,6 +1035,28 @@ impl Rp2040System {
                 if awake1 {
                     step_core!(1, MasterId::Cpu1, cpu1, cache1, stack1);
                 }
+                if inline_pio && next_pio == tick.0 {
+                    if sys_bus.periph.pio0.next_due_or_max() == tick.0 {
+                        sys_bus
+                            .periph
+                            .pio0
+                            .step(tick, gpio_pin_level_of(&self.resolved_gpio));
+                    }
+                    if sys_bus.periph.pio1.next_due_or_max() == tick.0 {
+                        sys_bus
+                            .periph
+                            .pio1
+                            .step(tick, gpio_pin_level_of(&self.resolved_gpio));
+                    }
+                    next_pio = pio_next_due(sys_bus.periph);
+                    quiet_gpio.as_mut().unwrap().settle(
+                        sys_bus.periph,
+                        &mut self.resolved_gpio,
+                        sys_bus.profile,
+                    );
+                    // No GPIO-changing CPU access can stay in this quiet window.
+                    debug_assert!(!sys_bus.effects.gpio_dirty);
+                }
                 if sys_bus.periph.timer.has_armed_alarms() {
                     sys_bus.profile.inc_timer_settles();
                 }
@@ -1052,6 +1086,10 @@ impl Rp2040System {
             if self.effects.batch_break {
                 self.tick_body::<false, false>();
                 return true;
+            }
+            if inline_pio {
+                self.step_due_pio();
+                self.settle_gpio();
             }
             self.count_quiet_tick_probes();
             self.bus.reset_banks();

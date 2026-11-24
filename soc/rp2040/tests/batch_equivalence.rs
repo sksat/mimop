@@ -283,6 +283,7 @@ fn c_firmware() {
         "dma_memcpy",
         "arith_loop",
         "dualcore_compute",
+        "dualcore_pio",
         "dma_uart_tx",
         "dma_pio_tx",
         "uart_dual_echo",
@@ -2132,14 +2133,19 @@ fn fused_dual_cross_core_smc() {
 
 #[test]
 fn fused_dual_firmware_path() {
-    for name in ["dualcore_idle", "dualcore_contention", "dualcore_compute"] {
-        let elf = if name == "dualcore_compute" {
+    for name in [
+        "dualcore_idle",
+        "dualcore_contention",
+        "dualcore_compute",
+        "dualcore_pio",
+    ] {
+        let elf = if matches!(name, "dualcore_compute" | "dualcore_pio") {
             essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name)
         } else {
             essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), name)
         };
         let Some(elf) = elf else { continue };
-        if name == "dualcore_compute" {
+        if matches!(name, "dualcore_compute" | "dualcore_pio") {
             use object::{Object, ObjectSymbol};
             let file = object::File::parse(&*elf).unwrap();
             let result = file
@@ -2228,5 +2234,95 @@ fn fused_dual_wfe_and_same_tick_sev() {
                 s.core0.cpu.r[4]
             } > 0
         );
+    }
+}
+
+fn dual_pio(core0: &[u16], core1: &[u16]) -> Rp2040System {
+    let mut s = dual(core0, core1, |_| {});
+    s.write_io_bank0(0x4001_4004, 6);
+    pio_program(&mut s, 0, &[0xe001, 0xe000], 1);
+    s
+}
+
+fn check_dual_pio(make: impl Fn() -> Rp2040System) {
+    check(&make, 40);
+    let mut s = make();
+    let before = s.fused_dual_ticks();
+    s.run_until(Tick(100));
+    assert!(
+        s.fused_dual_ticks() > before,
+        "inline PIO must use dual fusion"
+    );
+}
+
+#[test]
+fn fused_dual_pio_toggle_and_sleep() {
+    for fractional in [false, true] {
+        for sleeper in [None, Some(0), Some(1)] {
+            check_dual_pio(|| {
+                let mut s = dual_pio(&[0xe7fe], &[0xe7fe]);
+                if fractional {
+                    s.periph.pio0.write_reg(
+                        0x0c8,
+                        (2 << 16) | (128 << 8),
+                        WriteKind::Normal,
+                        Tick(0),
+                    );
+                }
+                if sleeper == Some(0) {
+                    s.core0.set_wfe_sleeping(true);
+                }
+                if sleeper == Some(1) {
+                    s.core1.set_wfe_sleeping(true);
+                }
+                s
+            });
+        }
+    }
+}
+
+#[test]
+fn fused_dual_pio_fifo_and_reads() {
+    for core in [0, 1] {
+        for (instruction, address) in [
+            (0x6008, 0x5020_0010),
+            (0x6808, 0x5020_0004),
+            (0x6808, 0xd000_0004),
+        ] {
+            check_dual_pio(|| {
+                let code = [0xbf00, instruction, 0xe7fc]; // NOP; access; B
+                let mut s = if core == 0 {
+                    dual_pio(&code, &[0xe7fe])
+                } else {
+                    dual_pio(&[0xe7fe], &code)
+                };
+                if instruction == 0x6008 {
+                    pio_program(&mut s, 0, &[0x80a0, 0x6001], 1); // PULL block; OUT pins,1
+                }
+                let cpu = if core == 0 {
+                    &mut s.core0.cpu
+                } else {
+                    &mut s.core1.cpu
+                };
+                cpu.r[0] = 1;
+                cpu.r[1] = address;
+                s
+            });
+        }
+    }
+}
+
+#[test]
+fn fused_dual_pio_sev_wfe() {
+    for sender in [0, 1] {
+        check_dual_pio(|| {
+            let send = [0xbf00, 0xbf40, 0xe7fc]; // NOP; SEV; B
+            let wait = [0xbf00, 0xbf20, 0xe7fc]; // NOP; WFE; B
+            if sender == 0 {
+                dual_pio(&send, &wait)
+            } else {
+                dual_pio(&wait, &send)
+            }
+        });
     }
 }
