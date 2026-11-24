@@ -218,19 +218,6 @@ impl DmaChannel {
         false
     }
 
-    /// Check if channel is ready to transfer this tick.
-    fn is_ready(&self, dreq_state: u64) -> bool {
-        if !self.busy || !self.enabled() {
-            return false;
-        }
-        let treq = self.treq_sel();
-        if treq == TREQ_UNPACED {
-            return true;
-        }
-        // Check DREQ bit
-        (dreq_state >> treq as u64) & 1 != 0
-    }
-
     /// Read the CTRL register value (with BUSY reflected).
     fn read_ctrl(&self) -> u32 {
         let mut val = self.ctrl & CTRL_WRITABLE;
@@ -270,9 +257,8 @@ impl DmaChannel {
 #[derive(Debug, Clone)]
 pub struct DmaControllerN<const N: usize> {
     channels: [DmaChannel; N],
-    /// Number of channels with busy == true.
-    /// Maintained as a cache to avoid iterating all channels in next_due().
-    active_count: u8,
+    /// Busy channels; channel number is the bit index.
+    busy_mask: u32,
     /// Raw interrupt status (W1C). Bit n = channel n completed.
     intr: u32,
     /// IRQ0 enable mask.
@@ -311,7 +297,7 @@ impl<const N: usize> DmaControllerN<N> {
     pub fn new() -> Self {
         Self {
             channels: std::array::from_fn(|_| DmaChannel::new()),
-            active_count: 0,
+            busy_mask: 0,
             intr: 0,
             inte0: 0,
             intf0: 0,
@@ -328,7 +314,7 @@ impl<const N: usize> DmaControllerN<N> {
     /// Returns `Some(current_tick)` if any channel is busy, `None` otherwise.
     /// The caller provides `current_tick` because DMA doesn't track its own tick.
     pub fn next_due(&self, current_tick: Tick) -> Option<Tick> {
-        if self.active_count != 0 {
+        if self.busy_mask != 0 {
             Some(current_tick)
         } else {
             None
@@ -339,27 +325,43 @@ impl<const N: usize> DmaControllerN<N> {
     /// Returns true if any channel is busy.
     #[inline]
     pub fn has_active_channels(&self) -> bool {
-        self.active_count != 0
+        self.busy_mask != 0
     }
 
     /// Returns the next ready transfer WITHOUT modifying channel state.
     /// Returns (channel_index, DmaTransfer).
     pub fn peek_transfer(&self, dreq_state: u64) -> Option<(usize, DmaTransfer)> {
-        for ch_idx in 0..N {
+        self.peek_transfer_with(|treq| dreq_state & (1u64 << treq) != 0)
+    }
+
+    /// Query busy, enabled channels in priority order, asking about only their TREQ.
+    /// The unpaced TREQ is ready without calling the predicate.
+    pub fn peek_transfer_with(
+        &self,
+        mut dreq_asserted: impl FnMut(u8) -> bool,
+    ) -> Option<(usize, DmaTransfer)> {
+        let mut candidates = self.busy_mask;
+        while candidates != 0 {
+            let ch_idx = candidates.trailing_zeros() as usize;
+            candidates &= candidates - 1;
             let ch = &self.channels[ch_idx];
-            if !ch.is_ready(dreq_state) {
+            if !ch.enabled() {
                 continue;
             }
-
-            let transfer = DmaTransfer {
-                read_addr: ch.read_addr,
-                write_addr: ch.write_addr,
-                data_size: ch.data_size(),
-                incr_read: ch.incr_read(),
-                incr_write: ch.incr_write(),
-            };
-
-            return Some((ch_idx, transfer));
+            let treq = ch.treq_sel();
+            if treq != TREQ_UNPACED && !dreq_asserted(treq) {
+                continue;
+            }
+            return Some((
+                ch_idx,
+                DmaTransfer {
+                    read_addr: ch.read_addr,
+                    write_addr: ch.write_addr,
+                    data_size: ch.data_size(),
+                    incr_read: ch.incr_read(),
+                    incr_write: ch.incr_write(),
+                },
+            ));
         }
         None
     }
@@ -379,7 +381,7 @@ impl<const N: usize> DmaControllerN<N> {
 
         if ch.remaining == 0 {
             ch.busy = false;
-            self.active_count -= 1;
+            self.busy_mask &= !(1 << ch_idx);
             if !ch.irq_quiet() {
                 self.intr |= 1 << ch_idx;
             }
@@ -648,7 +650,7 @@ impl<const N: usize> DmaControllerN<N> {
                         // Null trigger always raises IRQ (even with IRQ_QUIET).
                         self.intr |= 1 << ch_idx;
                     } else {
-                        self.active_count += 1;
+                        self.busy_mask |= 1 << ch_idx;
                     }
                 }
             }
@@ -661,7 +663,7 @@ impl<const N: usize> DmaControllerN<N> {
                 if effective != 0 && ch.enabled() {
                     let null_trigger = ch.trigger();
                     if !null_trigger {
-                        self.active_count += 1;
+                        self.busy_mask |= 1 << ch_idx;
                     }
                 }
             }
@@ -677,7 +679,7 @@ impl<const N: usize> DmaControllerN<N> {
                     if null_trigger {
                         self.intr |= 1 << ch_idx;
                     } else {
-                        self.active_count += 1;
+                        self.busy_mask |= 1 << ch_idx;
                     }
                 }
             }
@@ -693,7 +695,7 @@ impl<const N: usize> DmaControllerN<N> {
                     if null_trigger {
                         self.intr |= 1 << ch_idx;
                     } else {
-                        self.active_count += 1;
+                        self.busy_mask |= 1 << ch_idx;
                     }
                 }
             }
@@ -1600,11 +1602,11 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Optimization invariant: active_count tracks multi-channel lifecycle
+    // Optimization invariant: busy_mask tracks multi-channel lifecycle
     // -----------------------------------------------------------------------
 
     #[test]
-    fn active_count_multi_channel_lifecycle() {
+    fn busy_mask_multi_channel_lifecycle() {
         use essiun_core::time::Tick;
         let mut dma = make_dma();
         assert_eq!(dma.next_due(Tick(0)), None, "no channels active initially");
@@ -1643,7 +1645,7 @@ mod tests {
         dma.step(0);
         assert!(
             !dma.has_active_channels(),
-            "all channels done, active_count must be 0"
+            "all channels done, busy_mask must be 0"
         );
         assert_eq!(
             dma.next_due(Tick(0)),
@@ -1743,5 +1745,36 @@ mod tests {
         // With DREQ 0 asserted, channel 0 wins (lower index)
         let (ch_idx, _) = dma.peek_transfer(1).unwrap();
         assert_eq!(ch_idx, 0);
+    }
+
+    #[test]
+    fn predicate_peek_matches_word_peek() {
+        for seed in 0u64..256 {
+            let mut dma = make_dma();
+            for ch in 0..NUM_CHANNELS {
+                let treq = ((seed.wrapping_mul(17) + ch as u64 * 11) & 63) as u32;
+                let ctrl = (treq << CTRL_TREQ_SEL_SHIFT)
+                    | if (seed + ch as u64).is_multiple_of(5) {
+                        0
+                    } else {
+                        CTRL_EN
+                    };
+                let base = ch as u32 * CH_STRIDE;
+                dma.write_reg(
+                    base + CH_READ_ADDR,
+                    seed as u32 + ch as u32,
+                    WriteKind::Normal,
+                );
+                dma.write_reg(base + CH_TRANS_COUNT, 1, WriteKind::Normal);
+                dma.write_reg(base + CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+            }
+            for word in [0, u64::MAX, seed.wrapping_mul(0x9e37_79b9_7f4a_7c15)] {
+                assert_eq!(
+                    dma.peek_transfer(word),
+                    dma.peek_transfer_with(|treq| word & (1u64 << treq) != 0),
+                    "seed={seed}, word={word:#x}"
+                );
+            }
+        }
     }
 }

@@ -111,7 +111,8 @@ fn step_dma_with(
     profile: &mut ProfileCounters,
     current_tick: Tick,
 ) -> DmaStepOutcome {
-    let Some((channel, transfer)) = dma.peek_transfer(assemble_dreq_from(periph)) else {
+    let Some((channel, transfer)) = dma.peek_transfer_with(|treq| dreq_asserted(periph, treq))
+    else {
         return DmaStepOutcome::default();
     };
     let read_ok = bus.is_bank_available(transfer.read_addr, &MasterId::Dma);
@@ -156,6 +157,7 @@ fn step_dma_with(
     }
 }
 
+#[cfg(test)]
 fn assemble_dreq_from(periph: &Peripherals) -> u64 {
     let mut dreq: u64 = 0;
 
@@ -247,8 +249,41 @@ fn assemble_dreq_from(periph: &Peripherals) -> u64 {
     dreq
 }
 
-fn inline_dma_due(active: bool, tick: Tick) -> u64 {
-    if active { tick.0 } else { u64::MAX }
+/// Evaluate just the selected RP2040 DREQ source. Keep in sync with
+/// `assemble_dreq_from`, which is the reference for the full DREQ word.
+fn dreq_asserted(periph: &Peripherals, treq: u8) -> bool {
+    match treq {
+        0..=3 => !periph.pio0.fifo[treq as usize].tx_full(),
+        4..=7 => !periph.pio0.fifo[(treq - 4) as usize].rx_empty(),
+        8..=11 => !periph.pio1.fifo[(treq - 8) as usize].tx_full(),
+        12..=15 => !periph.pio1.fifo[(treq - 12) as usize].rx_empty(),
+        16 => periph.spi0.tx_dma_enabled() && periph.spi0.tx_space_available(),
+        17 => periph.spi0.rx_dma_enabled() && periph.spi0.rx_available(),
+        18 => periph.spi1.tx_dma_enabled() && periph.spi1.tx_space_available(),
+        19 => periph.spi1.rx_dma_enabled() && periph.spi1.rx_available(),
+        20 => periph.uart0.tx_space_available(),
+        21 => periph.uart0.rx_available(),
+        22 => periph.uart1.tx_space_available(),
+        23 => periph.uart1.rx_available(),
+        32 => {
+            periph.i2c0.is_enabled()
+                && periph.i2c0.tx_dma_enabled()
+                && periph.i2c0.tx_space_available()
+        }
+        33 => {
+            periph.i2c0.is_enabled() && periph.i2c0.rx_dma_enabled() && periph.i2c0.rx_available()
+        }
+        34 => {
+            periph.i2c1.is_enabled()
+                && periph.i2c1.tx_dma_enabled()
+                && periph.i2c1.tx_space_available()
+        }
+        35 => {
+            periph.i2c1.is_enabled() && periph.i2c1.rx_dma_enabled() && periph.i2c1.rx_available()
+        }
+        36 => periph.adc.dreq_asserted(),
+        _ => false,
+    }
 }
 
 /// Output-enabled pins see their own output; input pins see external input.
@@ -659,11 +694,18 @@ impl Rp2040System {
         if self.dma.next_due(current_tick).is_some() {
             self.step_dma();
         }
-        self.tick_tail_after_dma();
+        self.tick_tail_body();
     }
 
     /// Complete a tick whose DMA slot has already run.
+    #[cold]
+    #[inline(never)]
     fn tick_tail_after_dma(&mut self) {
+        self.tick_tail_body();
+    }
+
+    #[inline(always)]
+    fn tick_tail_body(&mut self) {
         let current_tick = self.current_tick;
         self.step_due_pio();
 
@@ -795,8 +837,8 @@ impl Rp2040System {
         let mut retry_at = 0u64;
         while self.current_tick < limit && !self.halted {
             if self.current_tick.0 >= retry_at {
-                if let Some((end, inline_peripherals)) = self.cpu_only_window(limit) {
-                    self.run_cpu_only(end, inline_peripherals);
+                if let Some((end, inline_pio, inline_dma)) = self.cpu_only_window(limit) {
+                    self.run_cpu_only(end, inline_pio, inline_dma);
                     backoff = 0;
                     continue;
                 }
@@ -824,13 +866,15 @@ impl Rp2040System {
     /// and is rolled back; SEV / WFE handled right after each instruction,
     /// so CPU0's SEV wakes CPU1 on the same tick and CPU1's wakes CPU0 on
     /// the next). Quiet ticks skip only the tail work proved inert above.
-    fn run_cpu_only(&mut self, end: Tick, inline_peripherals: bool) {
+    fn run_cpu_only(&mut self, end: Tick, inline_pio: bool, inline_dma: bool) {
         let start = self.current_tick.0;
         // Monomorphised so the CPU-only loop carries no inline-peripheral checks.
-        if inline_peripherals {
-            self.run_cpu_only_ticks::<true>(end);
+        if inline_dma {
+            self.run_cpu_only_ticks::<true, true>(end);
+        } else if inline_pio {
+            self.run_cpu_only_ticks::<true, false>(end);
         } else {
-            self.run_cpu_only_ticks::<false>(end);
+            self.run_cpu_only_ticks::<false, false>(end);
         }
         self.batched_ticks += self.current_tick.0 - start;
     }
@@ -874,7 +918,7 @@ impl Rp2040System {
     /// when inline peripherals are required. A breaking CPU instruction
     /// uses the full `tick_body` tail. DMA keeps sleeping cores ticking.
     #[inline(always)]
-    fn run_cpu_only_ticks<const INLINE_PERIPHERALS: bool>(&mut self, end: Tick) {
+    fn run_cpu_only_ticks<const INLINE_PIO: bool, const INLINE_DMA: bool>(&mut self, end: Tick) {
         // step_one resets bank ownership at the start of every tick and again
         // in its settle phase (nothing writes SRAM in between on a quiet
         // tick), so resetting at the window start and after each quiet tick
@@ -891,19 +935,19 @@ impl Rp2040System {
                 "core 1 run state changed inside a CPU-only batch"
             );
             if !core1_running && !self.core0.is_wfe_sleeping() {
-                if self.run_core0_quiet::<INLINE_PERIPHERALS>(end) {
+                if self.run_core0_quiet::<INLINE_PIO, INLINE_DMA>(end) {
                     return;
                 }
                 continue;
             }
             if core1_running && (!self.core0.is_wfe_sleeping() || !self.core1.is_wfe_sleeping()) {
-                if self.run_dual_quiet(end, INLINE_PERIPHERALS) {
+                if self.run_dual_quiet(end, INLINE_PIO, INLINE_DMA) {
                     return;
                 }
                 continue;
             }
             self.profile.inc_total_steps();
-            if !INLINE_PERIPHERALS
+            if !INLINE_PIO
                 && self.core0.is_wfe_sleeping()
                 && (!core1_running || self.core1.is_wfe_sleeping())
             {
@@ -944,8 +988,8 @@ impl Rp2040System {
             // An instruction that breaks the batch took tick_body above,
             // including this tick's DMA and PIO steps. Only quiet ticks run
             // those steps inline.
-            if INLINE_PERIPHERALS {
-                if self.dma.has_active_channels() && self.step_dma().escape {
+            if INLINE_PIO {
+                if INLINE_DMA && self.dma.has_active_channels() && self.step_dma().escape {
                     self.batch_exits += 1;
                     self.tick_tail_after_dma();
                     return;
@@ -962,7 +1006,10 @@ impl Rp2040System {
     /// Run awake CPU0 alone with one bus view. A tick requiring post-step
     /// processing leaves the view before using the shared `step_cpu` tail.
     #[inline(never)]
-    fn run_core0_quiet<const INLINE_PERIPHERALS: bool>(&mut self, end: Tick) -> bool {
+    fn run_core0_quiet<const INLINE_PIO: bool, const INLINE_DMA: bool>(
+        &mut self,
+        end: Tick,
+    ) -> bool {
         if self.bus.take_code_dirty() {
             self.flush_code_caches();
         }
@@ -981,23 +1028,46 @@ impl Rp2040System {
             let mut tick = self.current_tick;
             let mut slow_result = None;
             let mut dma_escaped = false;
-            let mut next_pio = if INLINE_PERIPHERALS {
+            let mut next_pio = if INLINE_PIO {
                 pio_next_due(sys_bus.periph)
             } else {
                 u64::MAX
             };
-            let mut dma_active = INLINE_PERIPHERALS && sys_bus.dma.has_active_channels();
-            let mut next = next_pio.min(inline_dma_due(dma_active, tick));
-            let mut quiet_gpio = INLINE_PERIPHERALS.then(|| {
+            let mut next_dma = if INLINE_DMA && sys_bus.dma.has_active_channels() {
+                tick.0
+            } else {
+                u64::MAX
+            };
+            let mut next = if INLINE_DMA {
+                next_pio.min(next_dma)
+            } else {
+                next_pio
+            };
+            let mut quiet_gpio = INLINE_PIO.then(|| {
                 QuietGpioResolve::new(
                     sys_bus.periph,
                     self.board_gpio_input | self.circuit_gpio_input | self.external_gpio_input,
                 )
             });
             while tick < end {
-                if INLINE_PERIPHERALS {
+                if INLINE_PIO {
                     debug_assert_eq!(next_pio, pio_next_due(sys_bus.periph));
-                    debug_assert_eq!(next, next_pio.min(inline_dma_due(dma_active, tick)));
+                    debug_assert_eq!(
+                        next,
+                        if INLINE_DMA {
+                            next_pio.min(next_dma)
+                        } else {
+                            next_pio
+                        }
+                    );
+                    if INLINE_DMA && next_dma == u64::MAX {
+                        debug_assert!(
+                            sys_bus
+                                .dma
+                                .peek_transfer_with(|treq| dreq_asserted(sys_bus.periph, treq))
+                                .is_none()
+                        );
+                    }
                 }
                 sys_bus.profile.inc_total_steps();
                 sys_bus.profile.inc_cpu_steps();
@@ -1030,8 +1100,8 @@ impl Rp2040System {
                     slow_result = Some(result);
                     break;
                 }
-                if INLINE_PERIPHERALS && next == tick.0 {
-                    if dma_active {
+                if INLINE_PIO && next == tick.0 {
+                    if INLINE_DMA && next_dma == tick.0 {
                         let outcome = step_dma_with(
                             sys_bus.bus,
                             sys_bus.periph,
@@ -1044,7 +1114,11 @@ impl Rp2040System {
                             dma_escaped = true;
                             break;
                         }
-                        dma_active = sys_bus.dma.has_active_channels();
+                        next_dma = if outcome.transferred || outcome.stalled {
+                            tick.0 + 1
+                        } else {
+                            u64::MAX
+                        };
                     }
                     if next_pio == tick.0 {
                         if sys_bus.periph.pio0.next_due_or_max() == tick.0 {
@@ -1066,8 +1140,19 @@ impl Rp2040System {
                         );
                         debug_assert!(!sys_bus.effects.gpio_dirty);
                     }
+                    if INLINE_DMA
+                        && next_pio == tick.0
+                        && next_dma == u64::MAX
+                        && sys_bus.dma.has_active_channels()
+                    {
+                        next_dma = tick.0 + 1;
+                    }
                     next_pio = pio_next_due(sys_bus.periph);
-                    next = next_pio.min(inline_dma_due(dma_active, Tick(tick.0 + 1)));
+                    next = if INLINE_DMA {
+                        next_pio.min(next_dma)
+                    } else {
+                        next_pio
+                    };
                 }
                 if sys_bus.periph.timer.has_armed_alarms() {
                     sys_bus.profile.inc_timer_settles();
@@ -1091,8 +1176,8 @@ impl Rp2040System {
                 self.tick_body::<false, true>();
                 return true;
             }
-            if INLINE_PERIPHERALS {
-                if self.dma.has_active_channels() && self.step_dma().escape {
+            if INLINE_PIO {
+                if INLINE_DMA && self.dma.has_active_channels() && self.step_dma().escape {
                     self.tick_tail_after_dma();
                     return true;
                 }
@@ -1110,7 +1195,7 @@ impl Rp2040System {
     /// DMA and due PIO run after both cores. Sleep state stays fixed until an
     /// instruction needs post-processing.
     #[inline(never)]
-    fn run_dual_quiet(&mut self, end: Tick, inline_peripherals: bool) -> bool {
+    fn run_dual_quiet(&mut self, end: Tick, inline_pio: bool, inline_dma: bool) -> bool {
         if self.bus.take_code_dirty() {
             self.flush_code_caches();
         }
@@ -1135,14 +1220,18 @@ impl Rp2040System {
             let mut tick = self.current_tick;
             let mut slow = None;
             let mut dma_escaped = false;
-            let mut next_pio = if inline_peripherals {
+            let mut next_pio = if inline_pio {
                 pio_next_due(sys_bus.periph)
             } else {
                 u64::MAX
             };
-            let mut dma_active = inline_peripherals && sys_bus.dma.has_active_channels();
-            let mut next = next_pio.min(inline_dma_due(dma_active, tick));
-            let mut quiet_gpio = inline_peripherals.then(|| {
+            let mut next_dma = if inline_dma && sys_bus.dma.has_active_channels() {
+                tick.0
+            } else {
+                u64::MAX
+            };
+            let mut next = next_pio.min(next_dma);
+            let mut quiet_gpio = inline_pio.then(|| {
                 QuietGpioResolve::new(
                     sys_bus.periph,
                     self.board_gpio_input | self.circuit_gpio_input | self.external_gpio_input,
@@ -1153,9 +1242,17 @@ impl Rp2040System {
             // fetch that sets it exits below, including on CPU1 rollback.
             sys_bus.effects.batch_break = false;
             'ticks: while tick < end {
-                if inline_peripherals {
+                if inline_pio {
                     debug_assert_eq!(next_pio, pio_next_due(sys_bus.periph));
-                    debug_assert_eq!(next, next_pio.min(inline_dma_due(dma_active, tick)));
+                    debug_assert_eq!(next, next_pio.min(next_dma));
+                    if inline_dma && next_dma == u64::MAX {
+                        debug_assert!(
+                            sys_bus
+                                .dma
+                                .peek_transfer_with(|treq| dreq_asserted(sys_bus.periph, treq))
+                                .is_none()
+                        );
+                    }
                 }
                 sys_bus.profile.inc_total_steps();
                 self.fused_dual_ticks += 1;
@@ -1238,8 +1335,8 @@ impl Rp2040System {
                 if awake1 {
                     step_core!(1, MasterId::Cpu1, cpu1, cache1, stack1);
                 }
-                if inline_peripherals && next == tick.0 {
-                    if dma_active {
+                if inline_pio && next == tick.0 {
+                    if next_dma == tick.0 {
                         let outcome = step_dma_with(
                             sys_bus.bus,
                             sys_bus.periph,
@@ -1252,7 +1349,11 @@ impl Rp2040System {
                             dma_escaped = true;
                             break;
                         }
-                        dma_active = sys_bus.dma.has_active_channels();
+                        next_dma = if outcome.transferred || outcome.stalled {
+                            tick.0 + 1
+                        } else {
+                            u64::MAX
+                        };
                     }
                     if next_pio == tick.0 {
                         if sys_bus.periph.pio0.next_due_or_max() == tick.0 {
@@ -1274,8 +1375,14 @@ impl Rp2040System {
                         );
                         debug_assert!(!sys_bus.effects.gpio_dirty);
                     }
+                    if next_pio == tick.0
+                        && next_dma == u64::MAX
+                        && sys_bus.dma.has_active_channels()
+                    {
+                        next_dma = tick.0 + 1;
+                    }
                     next_pio = pio_next_due(sys_bus.periph);
-                    next = next_pio.min(inline_dma_due(dma_active, Tick(tick.0 + 1)));
+                    next = next_pio.min(next_dma);
                 }
                 if sys_bus.periph.timer.has_armed_alarms() {
                     sys_bus.profile.inc_timer_settles();
@@ -1312,8 +1419,8 @@ impl Rp2040System {
                 self.tick_body::<false, false>();
                 return true;
             }
-            if inline_peripherals {
-                if self.dma.has_active_channels() && self.step_dma().escape {
+            if inline_pio {
+                if inline_dma && self.dma.has_active_channels() && self.step_dma().escape {
                     self.tick_tail_after_dma();
                     return true;
                 }
@@ -1369,12 +1476,17 @@ impl Rp2040System {
     /// The SIO FIFOs need no condition: RP2040 does not route the SIO
     /// FIFO IRQ to the NVICs here, and FIFO pushes / pops are MMIO.
     ///
-    /// With PIO IRQ routing disabled, PIO IRQ/FIFO changes cannot reach NVIC;
-    /// DMA DREQ is evaluated on each active tick. CPU observation
+    /// With PIO IRQ routing disabled, PIO IRQ/FIFO changes cannot reach NVIC.
+    /// DMA readiness is checked at the start of a window and on every tick
+    /// after a transfer or bank stall. When no channel is ready, only a PIO
+    /// step can assert a DREQ inside the window; it rearms DMA for the next
+    /// tick, since DMA precedes PIO. Quiet CPU TXF pushes and RXF pops can
+    /// only deassert DREQ. Other DREQ changes occur at MMIO batch exits or
+    /// UART/ADC deadline barriers. CPU observation
     /// or a routing-register change uses MMIO, ending the batch on that tick.
     /// Other conditions can likewise change only through MMIO / fault /
     /// exception return, which takes the full tail for that tick.
-    fn cpu_only_window(&self, limit: Tick) -> Option<(Tick, bool)> {
+    fn cpu_only_window(&self, limit: Tick) -> Option<(Tick, bool, bool)> {
         let nvic_busy = |nvic: &crate::nvic::Nvic| nvic.pending() & nvic.enabled() != 0;
         if self.debug_halted[0]
             || self.pending_exception_entry[0]
@@ -1393,8 +1505,8 @@ impl Rp2040System {
         let pio_irq_routed =
             self.periph.pio0.has_irq_enabled() || self.periph.pio1.has_irq_enabled();
         let pio_due = [self.periph.pio0.next_due(), self.periph.pio1.next_due()];
-        let inline_peripherals = self.dma.has_active_channels()
-            || (!pio_irq_routed && pio_due.iter().any(Option::is_some));
+        let inline_dma = self.dma.has_active_channels();
+        let inline_pio = inline_dma || (!pio_irq_routed && pio_due.iter().any(Option::is_some));
         // With PIO IRQ routing, retain both PIO deadlines as batch barriers.
         if pio_irq_routed {
             for due in pio_due.into_iter().flatten() {
@@ -1428,7 +1540,7 @@ impl Rp2040System {
         if end <= now.saturating_add(1) || self.any_irq_line_asserted() {
             return None;
         }
-        Some((Tick(end), inline_peripherals))
+        Some((Tick(end), inline_pio, inline_dma))
     }
 
     /// Whether any peripheral IRQ line that the post-step settle forwards to
@@ -1697,7 +1809,7 @@ impl Rp2040System {
         self.code_cache_flushes += 1;
     }
 
-    /// Step DMA: assemble DREQ state, pre-check bank availability, execute transfer.
+    /// Step DMA: query the selected DREQ, pre-check bank availability, execute transfer.
     ///
     /// Uses two-phase commit: peek_transfer() to get the transfer descriptor
     /// without modifying channel state, then check both source and destination
@@ -3941,6 +4053,27 @@ fn pio_decode_alias(address: u32, base: u32) -> (u32, WriteKind) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn selected_dreq_matches_reference_word() {
+        let mut sys = Rp2040System::new();
+        for variant in 0..8 {
+            if variant & 1 != 0 {
+                sys.periph.pio0.fifo[0].tx_push(variant);
+            }
+            if variant & 2 != 0 {
+                sys.periph.pio1.fifo[1].rx_push(variant);
+            }
+            let word = assemble_dreq_from(&sys.periph);
+            for treq in 0..64 {
+                assert_eq!(
+                    dreq_asserted(&sys.periph, treq),
+                    word & (1u64 << treq) != 0,
+                    "variant={variant}, treq={treq}"
+                );
+            }
+        }
+    }
+
     use super::*;
 
     #[test]
@@ -4124,7 +4257,7 @@ mod tests {
 
         let end = Tick(sys.current_tick.0 + 2);
         assert!(
-            sys.run_core0_quiet::<false>(end),
+            sys.run_core0_quiet::<false, false>(end),
             "MMIO fetch must take the full tick tail"
         );
         assert_eq!(sys.current_tick.0, end.0 - 1);

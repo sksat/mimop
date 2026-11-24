@@ -444,6 +444,58 @@ fn dma_pio_rx_and_two_dreq_channels() {
 }
 
 #[test]
+fn dma_waiting_channels_rearm_after_pio_step() {
+    let make = || {
+        let mut sys = settled(parked_loop());
+        // RX DREQ starts low. IN/PUSH makes it high after the DMA slot.
+        pio_program(&mut sys, 0, &[0x4001, 0x8020], 1);
+        dma_channel(&mut sys, 0, 0x5020_0020, 0x2002_0000, 8, 2, 4, 1 << 5);
+        // A second waiting channel has a different PIO DREQ.
+        dma_channel(&mut sys, 1, 0x5020_0024, 0x2002_0100, 8, 2, 5, 1 << 5);
+        sys
+    };
+    compare_every_tick(make, 40);
+}
+
+#[test]
+fn dma_waiting_on_spi_dreq_while_pio_steps() {
+    let make = || {
+        let mut sys = settled(parked_loop());
+        pio_program(&mut sys, 0, &[0xe001], 1);
+        // SPI0 TX DREQ remains low without TXDMAE, regardless of FIFO space.
+        dma_channel(&mut sys, 0, 0x2001_0000, 0x4003_c008, 8, 2, 16, 0);
+        sys
+    };
+    compare_every_tick(make, 40);
+}
+
+#[test]
+fn dma_waiting_during_quiet_cpu_pio_fifo_accesses() {
+    for (code, address, dreq) in [
+        (&[0x6008u16, 0xe7fd][..], 0x5020_0010, 0), // TXF push deasserts TX DREQ
+        (&[0x6808u16, 0xe7fd][..], 0x5020_0020, 4), // RXF pop deasserts RX DREQ
+    ] {
+        let make = || {
+            let mut sys = settled(parked_loop());
+            load(code, 0x2000_0000, &mut sys);
+            sys.core0.cpu.pc = 0x2000_0000;
+            sys.core0.cpu.r[0] = 0x1234;
+            sys.core0.cpu.r[1] = address;
+            if dreq == 0 {
+                for word in 0..3 {
+                    sys.periph.pio0.fifo[0].tx_push(word);
+                }
+            } else {
+                sys.periph.pio0.fifo[0].rx_push(0x99);
+            }
+            dma_channel(&mut sys, 0, 0x2001_0000, 0x2002_0000, 8, 2, dreq, 0);
+            sys
+        };
+        compare_every_tick(make, 30);
+    }
+}
+
+#[test]
 fn dma_cpu_bank_contention_and_reads() {
     for (code, cpu_address) in [
         (&[0x6008u16, 0xe7fd][..], 0x2001_0000), // overwrite source; DMA stalls
