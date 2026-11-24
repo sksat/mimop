@@ -1,9 +1,11 @@
 // Multi-word transfer workload (Cortex-M33) in a steady loop:
 // - a word-block copy built from LDMIA / STMIA (inline asm, so the
 //   instruction mix does not depend on GCC's memcpy idiom recognition),
-// - a recursive non-leaf call tree (16-bit PUSH {..., lr} / POP {..., pc}),
-// - a non-leaf function that keeps r4-r11 live across calls
-//   (PUSH.W / POP.W, i.e. STMDB / LDMIA SP! with a high-register list).
+// - tree(): GCC 13.2.1 uses push {r4-r6, lr} / pop {r4-r6, pc},
+// - copy16(): push {r4,r5,r6} / pop {r4,r5,r6}, plus LDM/STM copies,
+// - wide(): stmdb sp!, {r4-r10, lr} / ldmia.w sp!, {r4-r10, pc}.
+// GCC 16 can use push {r4, lr} and sub sp in tree(). The exact mix depends
+// on the toolchain; the icount fingerprint pins the loaded instruction mix.
 #include <stdint.h>
 
 #define WORDS 64
@@ -36,7 +38,7 @@ __attribute__((noinline)) static uint32_t tree(uint32_t depth, uint32_t x) {
     return a ^ (b << 1);
 }
 
-// Eight values live across the calls force r4-r11 into the frame.
+// Eight values live across calls; GCC 13.2.1 saves r4-r10, not r11.
 __attribute__((noinline)) static uint32_t wide(const uint32_t *p) {
     uint32_t a = p[0], b = p[1], c = p[2], d = p[3];
     uint32_t e = p[4], f = p[5], g = p[6], h = p[7];

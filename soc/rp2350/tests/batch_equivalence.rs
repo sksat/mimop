@@ -2305,6 +2305,432 @@ fn fp_loop_elf_stays_fused() {
 }
 
 #[test]
+fn multiword_loop_elf_stays_fused() {
+    let Some(elf) =
+        essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "multiword_loop")
+    else {
+        eprintln!("skipping multiword_loop: M33 toolchain unavailable");
+        return;
+    };
+    let make = || {
+        let mut sys = Rp2350System::new();
+        sys.load_elf(&elf).unwrap();
+        sys
+    };
+    check(make, 2_000);
+    let mut probe = make();
+    probe.run_until(Tick(20_000));
+    assert!(probe.fused_ticks() > 18_000);
+}
+
+#[test]
+fn fused_multiword_faults_match_step_one() {
+    for case in [
+        "push_stkof",
+        "push_stkof_ignored",
+        "pop_invstate",
+        "ldm_mid_unmapped",
+    ] {
+        let make = || {
+            let tail = match case {
+                "push_stkof" | "push_stkof_ignored" => vec![0xb510, 0xe7fe],
+                "pop_invstate" => vec![0xbd10, 0xe7fe],
+                _ => vec![0xc938, 0xe7fe], // LDMIA R1!, {R3-R5}
+            };
+            let mut sys = single(&fused_prefix(tail), |s| {
+                let state = cpu(s, 0);
+                match case {
+                    "push_stkof" | "push_stkof_ignored" => {
+                        state.reg.sp_main = 0x2004_0000;
+                        state.msplim = 0x2004_0000;
+                        if case == "push_stkof_ignored" {
+                            state.faultmask = true;
+                        }
+                    }
+                    "pop_invstate" => {
+                        state.reg.sp_main = 0x2000_0400;
+                    }
+                    _ => {
+                        state.reg.r[1] = 0x2008_1ff8;
+                    }
+                }
+            });
+            if case == "push_stkof_ignored" {
+                sys.scs0.write(0xd14, 1 << 10); // CCR.STKOFHFNMIGN
+            }
+            if case == "pop_invstate" {
+                sys.bus.sram_mut().load(0x2000_0400, &[0; 8]);
+            }
+            if case == "ldm_mid_unmapped" {
+                sys.bus.sram_mut().load(0x2008_1ff8, &[0x5a; 8]);
+            }
+            sys.scs0.write(0xd24, (1 << 17) | (1 << 18));
+            fault_handler(&mut sys, if case == "ldm_mid_unmapped" { 5 } else { 6 });
+            sys
+        };
+        check(make, 35);
+        let mut probe = make();
+        probe.run_until(Tick(35));
+        assert!(probe.fused_ticks() >= 12, "{case}");
+    }
+}
+
+#[test]
+fn fused_multiword_mpu_boundary() {
+    use essiun_rp2350::mpu::{ctrl, reg as mr};
+    use essiun_rp2350::scs::cfsr;
+    // The first word is in region 1; the second is in region 2.
+    for (name, code, base, denied) in [
+        ("ldm", vec![0xc930], 0x2001_001c, true),
+        ("stm", vec![0xc130], 0x2001_001c, true),
+        ("push", vec![0xb430], 0x2001_0024, true),
+        ("pop", vec![0xbc30], 0x2001_001c, true),
+        ("ldm_permitted", vec![0xc930], 0x2001_001c, false),
+        ("stm_permitted", vec![0xc130], 0x2001_001c, false),
+        ("ldm_w", vec![0xe8b1, 0x0030], 0x2001_001c, true),
+        ("stm_w", vec![0xe8a1, 0x0030], 0x2001_001c, true),
+        ("ldmdb", vec![0xe931, 0x0030], 0x2001_0024, true),
+        ("stmdb", vec![0xe921, 0x0030], 0x2001_0024, true),
+    ] {
+        let make = || {
+            let mut tail = code.clone();
+            tail.push(0xe7fe);
+            let mut s = single(&fused_prefix(tail), |s| {
+                let c = cpu(s, 0);
+                c.control |= 1;
+                c.reg.r[1] = base;
+                c.reg.r[4] = 0x1111_1111;
+                c.reg.r[5] = 0x2222_2222;
+                if matches!(name, "push" | "pop") {
+                    c.reg.sp_main = base;
+                }
+                s.scs0.write(0xd24, 1 << 16);
+                s.mpu0.write(mr::MAIR0, 0x44);
+                s.mpu0.write(mr::RNR, 0);
+                s.mpu0.write(mr::RBAR, 0x2000_0006);
+                s.mpu0.write(mr::RLAR, 0x2000_03e1);
+                s.mpu0.write(mr::RNR, 1);
+                s.mpu0.write(mr::RBAR, 0x2001_0002);
+                s.mpu0.write(mr::RLAR, 0x2001_0001);
+                s.mpu0.write(mr::RNR, 2);
+                s.mpu0
+                    .write(mr::RBAR, if denied { 0x2001_0020 } else { 0x2001_0022 });
+                s.mpu0.write(mr::RLAR, 0x2001_0021);
+                s.mpu0.write(mr::CTRL, ctrl::ENABLE | ctrl::PRIVDEFENA);
+            });
+            s.bus
+                .sram_mut()
+                .load(0x2001_001c, &0xaaaa_aaaa_u32.to_le_bytes());
+            s.bus
+                .sram_mut()
+                .load(0x2001_0020, &0xbbbb_bbbb_u32.to_le_bytes());
+            fault_handler(&mut s, 4);
+            s
+        };
+        check(make, 30);
+        let mut s = make();
+        s.run_until(Tick(30));
+        assert!(s.fused_ticks() >= 12, "{name}");
+        if denied {
+            assert_eq!(cpu(&mut s, 0).reg.exception_number, 4, "{name}");
+            assert_eq!(
+                s.scs0.mmfar(),
+                0x2001_0020,
+                "{name} cfsr={:#x} hfsr={:#x}",
+                s.scs0.cfsr(),
+                s.scs0.hfsr()
+            );
+            assert_ne!(s.scs0.cfsr() & cfsr::MMARVALID, 0, "{name}");
+            assert_ne!(s.scs0.cfsr() & cfsr::DACCVIOL, 0, "{name}");
+            assert_eq!(reg(&mut s, 0, 4), 0x1111_111d, "{name}");
+            assert_eq!(reg(&mut s, 0, 5), 0x2222_2222, "{name}");
+            if !matches!(name, "push" | "pop") {
+                assert_eq!(reg(&mut s, 0, 1), base, "{name}");
+            }
+            if matches!(name, "push" | "pop") {
+                // Exception entry stacks eight words on the original MSP.
+                assert_eq!(cpu(&mut s, 0).reg.sp_main, (base & !7) - 32, "{name}");
+            }
+            if matches!(name, "stm" | "stm_w" | "stmdb") {
+                assert_eq!(
+                    s.bus.sram().read32(0x2001_001c).unwrap(),
+                    0xaaaa_aaaa,
+                    "{name}"
+                );
+            }
+        } else {
+            assert_eq!(cpu(&mut s, 0).reg.exception_number, 0, "{name}");
+            assert_eq!(reg(&mut s, 0, 1), base + 8, "{name}");
+            if name == "ldm_permitted" {
+                assert_eq!(reg(&mut s, 0, 4), 0xaaaa_aaaa);
+                assert_eq!(reg(&mut s, 0, 5), 0xbbbb_bbbb);
+            } else {
+                assert_eq!(s.bus.sram().read32(base).unwrap(), 0x1111_111d);
+                assert_eq!(s.bus.sram().read32(base + 4).unwrap(), 0x2222_2222);
+            }
+        }
+    }
+}
+
+#[test]
+fn fused_multiword_unaligned_sp_matches_step_one() {
+    use essiun_rp2350::scs::cfsr;
+    for code in [vec![0xb430, 0xe7fe], vec![0xbc30, 0xe7fe]] {
+        let make = || {
+            let mut s = single(&fused_prefix(code.clone()), |s| {
+                cpu(s, 0).reg.sp_main = 0x2000_0802;
+                s.scs0.write(0xd24, 1 << 18);
+            });
+            fault_handler(&mut s, 6);
+            s
+        };
+        check(make, 30);
+        let mut s = make();
+        s.run_until(Tick(30));
+        assert!(s.fused_ticks() >= 12);
+        assert_ne!(s.scs0.cfsr() & cfsr::UNALIGNED, 0);
+    }
+}
+
+#[test]
+fn fused_stm_mpu_registers_change_next_fetch() {
+    use essiun_rp2350::mpu::{ctrl, reg as mr};
+    use essiun_rp2350::scs::cfsr;
+    let make = || {
+        let mut s = single(&fused_prefix(vec![0xc130, 0x3401, 0xe7fe]), |s| {
+            let c = cpu(s, 0);
+            c.reg.r[1] = 0xe000_ed98; // RNR, then RBAR
+            c.reg.r[4] = 0xffff_fff4; // prefix increments this to region 0
+            c.reg.r[5] = 0x2000_0007; // mark it XN
+            s.mpu0.write(mr::MAIR0, 0x44);
+            s.mpu0.write(mr::RNR, 0);
+            s.mpu0.write(mr::RBAR, 0x2000_0006);
+            s.mpu0.write(mr::RLAR, 0x2000_0001);
+            s.mpu0.write(mr::CTRL, ctrl::ENABLE | ctrl::PRIVDEFENA);
+            s.scs0.write(0xd24, 1 << 16);
+        });
+        fault_handler(&mut s, 4);
+        s
+    };
+    check(make, 30);
+    let mut s = make();
+    s.run_until(Tick(30));
+    assert!(s.fused_ticks() >= 12);
+    assert_eq!(cpu(&mut s, 0).reg.exception_number, 4);
+    assert_ne!(s.scs0.cfsr() & cfsr::IACCVIOL, 0);
+    assert_eq!(s.mpu0.read(mr::RBAR), 0x2000_0007);
+}
+
+#[test]
+fn fused_stm_sio_side_effect_and_sram_words() {
+    let make = || {
+        single(&fused_prefix(vec![0xc130, 0xc230, 0xe7fe]), |s| {
+            let c = cpu(s, 0);
+            c.reg.r[1] = 0x2000_0800;
+            c.reg.r[2] = 0xd000_0014; // GPIO_HI_OUT, GPIO_OUT_SET
+            c.reg.r[4] = 1;
+            c.reg.r[5] = 2;
+        })
+    };
+    check(make, 30);
+    let mut s = make();
+    s.run_until(Tick(30));
+    assert!(s.fused_ticks() >= 12);
+    assert_eq!(s.bus.sram().read32(0x2000_0800).unwrap(), 13); // prefix increments R4
+    assert_eq!(s.bus.sram().read32(0x2000_0804).unwrap(), 2);
+    assert_eq!(s.periph.sio.debug_read(0, 0x010), 2);
+    assert_eq!(s.periph.sio.debug_read(0, 0x014), 13);
+}
+
+#[test]
+fn fused_multiword_pc_exception_return() {
+    // POP {r4,pc}; STMDB/LDMIA.W SP! {r4-r10,lr/pc}; and LDMIA.W with a
+    // base other than SP (PUSH {r4,lr}; MOV r0,sp; ADD sp,#8;
+    // LDMIA.W r0,{r4,pc}) all load EXC_RETURN in Handler mode.
+    for (variant, handler) in [
+        ("t16", vec![0xb510, 0xbd10]),
+        ("wide", vec![0xe92d, 0x47f0, 0xe8bd, 0x87f0]),
+        ("ldm_w_r0", vec![0xb510, 0x4668, 0xb002, 0xe890, 0x8010]),
+    ] {
+        let make = || {
+            let mut s = single(&fused_prefix(vec![0xdf00, 0xe7fe]), |_| {});
+            load(&handler, 0x2000_0200, &mut s);
+            vector(&mut s, 11, 0x2000_0200);
+            s
+        };
+        check(make, 30);
+        let mut s = make();
+        s.run_until(Tick(30));
+        assert!(s.fused_ticks() >= 12);
+        assert_eq!(cpu(&mut s, 0).reg.exception_number, 0, "{variant}");
+    }
+}
+
+#[test]
+fn fused_fp_ready_opens_and_reuses_context() {
+    // Two VMOVs per trip. The first instruction opens FPCA with ASPEN set.
+    let code = [0xee00, 0x0a10, 0xee00, 0x0a10, 0xe7fa];
+    let make = || {
+        single(&code, |s| {
+            s.scs0.write(0xd88, 0x00f0_0000);
+            cpu(s, 0).reg.r[0] = 0x3f80_0000;
+        })
+    };
+    check(make, 40);
+    let mut probe = make();
+    probe.run_until(Tick(100));
+    assert!(probe.fused_ticks() > 80);
+    assert_ne!(cpu(&mut probe, 0).control & 4, 0);
+}
+
+#[test]
+fn fused_fp_ready_after_lazy_save() {
+    let code = fused_prefix(vec![0xeeb0, 0x0a60, 0xeeb0, 0x0a60, 0xe7fa]);
+    let make = || {
+        single(&code, |s| {
+            s.scs0.write(0xd88, 0x00f0_0000);
+            s.scs0
+                .activate_lazy_fp(0x2003_0000, essiun_rp2350::scs::fpccr::HFRDY);
+            cpu(s, 0).reg.s[1] = 0x3f80_0000;
+        })
+    };
+    check(make, 40);
+    let mut probe = make();
+    probe.run_until(Tick(100));
+    assert!(probe.fused_ticks() > 80);
+    assert_eq!(probe.scs0.fpccr() & essiun_rp2350::scs::fpccr::LSPACT, 0);
+}
+
+#[test]
+fn fused_it_fast_integer_branch_and_vfp() {
+    // ITE EQ executes the first VMOV and skips the second, or vice versa.
+    let vfp = [0xbf0c, 0xee00, 0x0a10, 0xee00, 0x0a10, 0xe7fe];
+    // The same IT block holds an integer FAST instruction and a branch.
+    let integer = [0xbf0c, 0x3401, 0xd1fe, 0xe7fe];
+    for z in [false, true] {
+        for code in [&vfp[..], &integer[..]] {
+            let make = || {
+                single(code, |s| {
+                    s.scs0.write(0xd88, 0x00f0_0000);
+                    cpu(s, 0).reg.apsr.z = z;
+                    cpu(s, 0).reg.r[0] = 0x3f80_0000;
+                })
+            };
+            check(make, 16);
+            let mut probe = make();
+            probe.run_until(Tick(40));
+            assert!(probe.fused_ticks() > 0);
+        }
+    }
+}
+
+#[test]
+fn fused_cpacr_write_closes_fp_ready_loop() {
+    // VMOV opens the fact; STR disables CP10 through SCS MMIO; VMOV faults.
+    let code = [0xee00, 0x0a10, 0x6008, 0xee00, 0x0a10, 0xe7fe];
+    let make = || {
+        let mut sys = single(&code, |s| {
+            s.scs0.write(0xd88, 0x00f0_0000);
+            s.scs0.write(0xd24, 1 << 18);
+            cpu(s, 0).reg.r[0] = 0;
+            cpu(s, 0).reg.r[1] = 0xe000_ed88;
+        });
+        fault_handler(&mut sys, 6);
+        sys
+    };
+    check(make, 16);
+    let mut probe = make();
+    probe.run_until(Tick(30));
+    assert_eq!(cpu(&mut probe, 0).reg.exception_number, 6);
+}
+
+#[test]
+fn fused_it_integer_before_vfp_preserves_fp_gate() {
+    for cpacr in [0, 0x00f0_0000] {
+        for execute_vfp in [false, true] {
+            // ITE EQ: ADDS makes zero in the then arm; VMOV is the else arm.
+            let code = fused_prefix(vec![
+                0x2a00, 0xbf0c, 0x3401, 0xee00, 0x0a10, 0xee00, 0x0a10, 0xe7fe,
+            ]);
+            let make = || {
+                let mut s = single(&code, |s| {
+                    s.scs0.write(0xd88, cpacr);
+                    s.scs0.write(0xd24, 1 << 18);
+                    cpu(s, 0).reg.r[0] = 0x3f80_0000;
+                    cpu(s, 0).reg.r[2] = u32::from(execute_vfp);
+                    cpu(s, 0).reg.r[4] = 0xffff_fff3;
+                });
+                fault_handler(&mut s, 6);
+                s
+            };
+            check(make, 30);
+            let mut s = make();
+            s.run_until(Tick(30));
+            assert!(s.fused_ticks() >= 12);
+            assert_eq!(cpu(&mut s, 0).reg.exception_number == 6, cpacr == 0);
+        }
+    }
+}
+
+#[test]
+fn fused_multiword_cpacr_store_closes_fp_ready_loop() {
+    for push in [false, true] {
+        // VMOV establishes fp_ready; STM or PUSH writes zero to CPACR.
+        let tail = if push {
+            vec![0xee00, 0x0a10, 0xb401, 0x4695, 0xee00, 0x0a10, 0xe7fe]
+        } else {
+            vec![0xee00, 0x0a10, 0xc101, 0xee00, 0x0a10, 0xe7fe]
+        };
+        let make = || {
+            let mut s = single(&fused_prefix(tail.clone()), |s| {
+                s.scs0.write(0xd88, 0x00f0_0000);
+                s.scs0.write(0xd24, 1 << 18);
+                let c = cpu(s, 0);
+                c.reg.r[0] = 0;
+                c.reg.r[1] = 0xe000_ed88;
+                c.reg.r[2] = 0x2004_0000;
+                if push {
+                    c.control |= 2; // use PSP for PUSH; restore it to SRAM before the fault
+                    c.reg.sp_process = 0xe000_ed8c;
+                }
+            });
+            fault_handler(&mut s, 6);
+            s
+        };
+        check(make, 30);
+        let mut s = make();
+        s.run_until(Tick(30));
+        assert!(s.fused_ticks() >= 12);
+        let cfsr = s.scs0.cfsr();
+        let cpacr = s.scs0.read(0xd88);
+        assert_eq!(
+            cpu(&mut s, 0).reg.exception_number,
+            6,
+            "push={push} cfsr={cfsr:#x} cpacr={cpacr:#x}"
+        );
+    }
+}
+
+#[test]
+fn fused_dual_both_cores_reuse_fp_ready() {
+    let code = [0xee00, 0x0a10, 0xee00, 0x0a10, 0xe7fa];
+    let make = || {
+        dual(&code, &code, |s| {
+            s.scs0.write(0xd88, 0x00f0_0000);
+            s.scs1.write(0xd88, 0x00f0_0000);
+            cpu(s, 0).reg.r[0] = 0x3f80_0000;
+            cpu(s, 1).reg.r[0] = 0x4000_0000;
+        })
+    };
+    check(make, 40);
+    let mut probe = make();
+    probe.run_until(Tick(100));
+    assert!(probe.fused_dual_ticks() > 80);
+    assert_ne!(cpu(&mut probe, 0).control & 4, 0);
+    assert_ne!(cpu(&mut probe, 1).control & 4, 0);
+}
+
+#[test]
 fn fused_memory_and_exclusive_instructions() {
     for tail in [
         vec![0x6008, 0x680a, 0xe7fe],                 // str; ldr
@@ -3240,5 +3666,41 @@ fn wide_fetch_crosses_mpu_region_boundary() {
                 assert_eq!(reg(s, 0, 5), 0x1234);
             }
         }
+    }
+}
+
+#[test]
+fn fused_fp_ready_memory_fault_and_initial_gate_rollback() {
+    // The final VLDR faults after earlier transfers have established fp_ready.
+    let loop_code = fused_prefix(vec![
+        0xecb1, 0x0a02, // VLDMIA R1!, {S0,S1}
+        0xeca2, 0x0a02, // VSTMIA R2!, {S0,S1}
+        0xed91, 0x0a00, // VLDR S0, [R1]
+        0xed82, 0x0a00, // VSTR S0, [R2]
+        0xeef1, 0x0a10, // VMRS R0, FPSCR
+        0xed93, 0x0a00, // VLDR S0, [R3] -- unmapped
+        0xe7fe,
+    ]);
+    let first_fault = fused_prefix(vec![0xed93, 0x0a00, 0xe7fe]);
+    for code in [&loop_code[..], &first_fault[..]] {
+        let make = || {
+            let mut sys = single(code, |s| {
+                s.scs0.write(0xd88, 0x00f0_0000);
+                s.scs0.write(0xd24, (1 << 17) | (1 << 18));
+                let c = cpu(s, 0);
+                c.reg.r[1] = 0x2000_0100;
+                c.reg.r[2] = 0x2000_0180;
+                c.reg.r[3] = 0x6000_0000;
+                c.reg.control &= !4; // ASPEN=1, FPCA=0 at slice entry
+                s.bus.sram_mut().load(0x2000_0100, &[1; 16]);
+            });
+            fault_handler(&mut sys, 5);
+            fault_handler(&mut sys, 6);
+            sys
+        };
+        check(make, 80);
+        let mut probe = make();
+        probe.run_until(Tick(80));
+        assert!(matches!(cpu(&mut probe, 0).reg.exception_number, 5 | 6));
     }
 }

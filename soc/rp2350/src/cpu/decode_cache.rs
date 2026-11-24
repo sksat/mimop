@@ -95,19 +95,38 @@ macro_rules! low_register_alu_or_transfer {
 pub(crate) struct InsnFlags(u8);
 
 impl InsnFlags {
+    #[inline(always)]
+    pub(crate) fn bits(self) -> u8 {
+        self.0
+    }
+
+    #[inline(always)]
+    pub(crate) fn from_bits(bits: u8) -> Self {
+        Self(bits)
+    }
     pub(crate) const MEM: u8 = 1;
     pub(crate) const EXIT: u8 = 2;
     pub(crate) const VFP: u8 = 4;
     pub(crate) const IT: u8 = 8;
+    /// VFP body eligible for fast execution: rollback-free, or safe to commit
+    /// without a snapshot only when the loop's `fp_ready` fact is set.
     pub(crate) const FAST_VFP: u8 = 16;
     pub(crate) const MAY_WRITE_PC: u8 = 32;
     pub(crate) const ROLLBACK_FREE: u8 = 64;
 
+    /// Rollback-free non-VFP instruction eligible for fast execution.
     pub(crate) const FAST: u8 = 128;
 
     #[inline]
     pub(crate) fn has(self, bit: u8) -> bool {
         self.0 & bit != 0
+    }
+
+    /// The body needs no snapshot once the FP gate is known to be a no-op,
+    /// but may not skip it otherwise (FAST_VFP without ROLLBACK_FREE).
+    #[inline]
+    pub(crate) fn fp_ready_commit(self) -> bool {
+        self.0 & (Self::FAST_VFP | Self::ROLLBACK_FREE) == Self::FAST_VFP
     }
 
     /// A checked instruction fetch may itself have accessed MMIO.
@@ -143,6 +162,10 @@ impl InsnFlags {
         {
             bits |= Self::MAY_WRITE_PC;
         }
+        if bits & Self::EXIT == 0 && fp_ready_commit(insn) {
+            debug_assert!(bits & Self::VFP != 0 && !rollback_free(insn));
+            bits |= Self::FAST_VFP;
+        }
         if rollback_free(insn) {
             bits |= Self::ROLLBACK_FREE;
             if bits & Self::EXIT == 0 {
@@ -157,8 +180,46 @@ impl InsnFlags {
     }
 }
 
-/// Only instructions whose body cannot fault after an architectural write and
-/// whose destination cannot be SP. Keep this list conservative.
+/// FP bodies that leave no architectural trace on error once ExecuteFPCheck
+/// is known to be a no-op. Keep them on the reference snapshot path: the
+/// initial gate may set FPCA/FPSCR and must be rolled back if the body fails.
+pub(crate) fn fp_ready_commit(insn: &DecodedInsn) -> bool {
+    match insn {
+        DecodedInsn::Vldr { .. }
+        | DecodedInsn::Vstr { .. }
+        | DecodedInsn::Vldr64 { .. }
+        | DecodedInsn::Vstr64 { .. }
+        | DecodedInsn::Vmov2 { .. }
+        | DecodedInsn::Vmsr { .. }
+        | DecodedInsn::VcvtF32ToIntRm { .. }
+        | DecodedInsn::VcvtFixed { .. }
+        | DecodedInsn::VcvtHalf { .. }
+        | DecodedInsn::VmaxnmF32 { .. }
+        | DecodedInsn::VminnmF32 { .. }
+        | DecodedInsn::VrintF32 { .. }
+        | DecodedInsn::VselF32 { .. } => true,
+        // SP writeback keeps the generic post-body stack-limit check in the
+        // reference path, so leave these forms on that path.
+        DecodedInsn::Vldm {
+            rn: 13,
+            wback: true,
+            ..
+        }
+        | DecodedInsn::Vstm {
+            rn: 13,
+            wback: true,
+            ..
+        } => false,
+        DecodedInsn::Vldm { .. } | DecodedInsn::Vstm { .. } => true,
+        DecodedInsn::Vmrs { rt } => *rt != 13,
+        DecodedInsn::VmovSingleReg { to_arm, rt, .. } => *rt != 15 && (!*to_arm || *rt != 13),
+        _ => false,
+    }
+}
+
+/// Bodies that cannot fail after their first architectural write. Multiword
+/// forms may write SP: they check the same new value with `check_sp_limit`
+/// before preflight, so the generic post-body check cannot add a fault.
 fn rollback_free(insn: &DecodedInsn) -> bool {
     match insn {
         low_register_alu_or_transfer!() => true,
@@ -171,6 +232,12 @@ fn rollback_free(insn: &DecodedInsn) -> bool {
         | DecodedInsn::Blx { .. }
         | DecodedInsn::Adr { .. }
         | DecodedInsn::PreloadHint
+        | DecodedInsn::Ldm { .. }
+        | DecodedInsn::Stm { .. }
+        | DecodedInsn::Push { .. }
+        | DecodedInsn::Pop { .. }
+        | DecodedInsn::LdmW { .. }
+        | DecodedInsn::StmW { .. }
         // These FP bodies cannot fault after ExecuteFPCheck succeeds.
         | DecodedInsn::VaddF32 { .. }
         | DecodedInsn::VsubF32 { .. }
@@ -260,8 +327,6 @@ fn rollback_free(insn: &DecodedInsn) -> bool {
         | DecodedInsn::CpsieIf
         | DecodedInsn::Dsp(_)
         | DecodedInsn::HintW { .. }
-        | DecodedInsn::Ldm { .. }
-        | DecodedInsn::LdmW { .. }
         | DecodedInsn::LoadAcquire { .. }
         | DecodedInsn::LoadExclusive { .. }
         | DecodedInsn::Mcr { .. }
@@ -270,11 +335,7 @@ fn rollback_free(insn: &DecodedInsn) -> bool {
         | DecodedInsn::Mrrc { .. }
         | DecodedInsn::Mrs { .. }
         | DecodedInsn::Msr { .. }
-        | DecodedInsn::Pop { .. }
-        | DecodedInsn::Push { .. }
         | DecodedInsn::Sev
-        | DecodedInsn::Stm { .. }
-        | DecodedInsn::StmW { .. }
         | DecodedInsn::StoreExclusive { .. }
         | DecodedInsn::StoreRelease { .. }
         | DecodedInsn::SubSpSp { .. }
@@ -302,6 +363,27 @@ fn rollback_free(insn: &DecodedInsn) -> bool {
         | DecodedInsn::Wfe
         | DecodedInsn::Wfi => false,
     }
+}
+
+/// SP writes whose in-body precheck covers the generic post-body limit check.
+/// T16 LDM/STM use a low base register, so only PUSH/POP can write SP.
+#[cfg(any(debug_assertions, test))]
+pub(crate) fn sp_checked_in_body(insn: &DecodedInsn) -> bool {
+    matches!(
+        insn,
+        DecodedInsn::Push { .. }
+            | DecodedInsn::Pop { .. }
+            | DecodedInsn::LdmW {
+                rn: 13,
+                wback: true,
+                ..
+            }
+            | DecodedInsn::StmW {
+                rn: 13,
+                wback: true,
+                ..
+            }
+    )
 }
 
 /// Work the fused loop must perform after an instruction.
@@ -516,6 +598,15 @@ pub(crate) struct Entry {
     pub(crate) width: u8,
 }
 
+impl Entry {
+    /// The fetched encoding this entry decodes: `(hw1, hw2)`, with `hw2`
+    /// zero for a 16-bit instruction (both decoders store the tag).
+    #[inline(always)]
+    pub(crate) fn halfwords(&self) -> (u16, u16) {
+        ((self.tag >> 16) as u16, self.tag as u16)
+    }
+}
+
 /// Direct-mapped decode memo (see the module docs).
 #[derive(Clone)]
 pub struct DecodeCache {
@@ -696,7 +787,7 @@ impl Decoder for NoCache {
     ) -> Result<&Entry, DecodeError> {
         let insn = decode::decode(hw1, wide.then_some(hw2))?;
         self.entry = Some(Entry {
-            tag: 0,
+            tag: ((hw1 as u32) << 16) | hw2 as u32,
             width: insn.width() as u8,
             insn,
             flags: InsnFlags::of(&insn),

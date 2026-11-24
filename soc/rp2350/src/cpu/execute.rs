@@ -15,8 +15,9 @@ pub enum CpuError {
     /// A data access failed. `Alignment` is a UsageFault UNALIGNED;
     /// `Unmapped` at an address with no bus slave is a precise BusFault
     /// (`crate::sysexc::classify`), anything else an emulator stop. The
-    /// instruction does not retire and — thanks to the preflight
-    /// (`preflight_words`, split-access probing) — performed no bus access.
+    /// instruction does not retire. A failed preflight performs no real data
+    /// access; a later real access may still fail after an earlier one
+    /// succeeded, since the default probe makes no guarantee.
     BusError(essiun_core::bus::BusError),
     DecodeError(decode::DecodeError),
     /// Instruction not yet implemented.
@@ -163,9 +164,11 @@ fn read_ccr<Ctx, B: BusAccessor<Ctx>>(bus: &mut B, ctx: &Ctx) -> u32 {
 /// STM / PUSH / POP / LDRD / STRD / VLDM / VSTM / VLDR / VSTR / exception
 /// stacking). Alignment is checked first (UsageFault UNALIGNED regardless
 /// of CCR.UNALIGN_TRP), then every word is probed in access order, so the
-/// first failing address is the one silicon would report in BFAR. Nothing
-/// touches the bus: a fault found here leaves memory and peripheral read
-/// side effects (FIFO pops) untouched.
+/// first failing address is the one silicon would report in BFAR. A fault
+/// found here leaves memory and peripheral read side effects (FIFO pops)
+/// untouched. A successful probe does not guarantee that real accesses
+/// succeed, so callers must still commit registers only after all reads or
+/// writes have completed.
 pub(crate) fn preflight_words<Ctx, B: BusAccessor<Ctx>>(
     bus: &B,
     ctx: &Ctx,
@@ -818,7 +821,7 @@ pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>>(
     ctx: &Ctx,
     ports: &mut CoprocPorts<'_>,
 ) -> Result<(), CpuError> {
-    execute_one_decoded_by::<_, _, _, false>(
+    execute_one_decoded_by(
         state,
         bus,
         ctx,
@@ -841,11 +844,74 @@ pub fn execute_one_cached<Ctx, B: BusAccessor<Ctx>>(
     ports: &mut CoprocPorts<'_>,
     cache: &mut DecodeCache,
 ) -> Result<(), CpuError> {
-    execute_one_decoded_by::<_, _, _, false>(state, bus, ctx, ports, cache, &mut DirectFetch)
-        .map(|_| ())
+    execute_one_decoded_by(state, bus, ctx, ports, cache, &mut DirectFetch).map(|_| ())
 }
 
-/// Execute one fetched instruction and return its resolved instruction flags.
+/// Per-core facts and the fault slot for the fused executor. The fetch window
+/// stays separate so this small state does not extend its live range.
+pub(crate) struct FusedState {
+    pub(crate) fp_ready: bool,
+    error: Option<CpuError>,
+}
+
+impl FusedState {
+    pub(crate) fn new() -> Self {
+        Self {
+            fp_ready: false,
+            error: None,
+        }
+    }
+
+    #[inline(always)]
+    fn fault(&mut self, error: CpuError) -> FusedOutcome {
+        self.error = Some(error);
+        FusedOutcome::FAULT
+    }
+
+    #[inline]
+    fn record_result(&mut self, result: Result<InsnFlags, CpuError>) -> FusedOutcome {
+        match result {
+            Ok(flags) => FusedOutcome::success(flags),
+            Err(error) => self.fault(error),
+        }
+    }
+
+    /// Called only after the fused loop has chosen its exit path.
+    pub(crate) fn finish(&mut self, outcome: FusedOutcome) -> Result<(), CpuError> {
+        if outcome.is_fault() {
+            Err(self.error.take().expect("fault outcome without error"))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// Low byte holds InsnFlags; bit 8 marks a fault. Returned in one register.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+pub(crate) struct FusedOutcome(u16);
+
+impl FusedOutcome {
+    const FAULT: Self = Self(0x100);
+
+    #[inline(always)]
+    fn success(flags: InsnFlags) -> Self {
+        Self(u16::from(flags.bits()))
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_fault(self) -> bool {
+        self.0 & Self::FAULT.0 != 0
+    }
+
+    #[inline(always)]
+    pub(crate) fn flags(self) -> InsnFlags {
+        debug_assert!(!self.is_fault());
+        InsnFlags::from_bits(self.0 as u8)
+    }
+}
+
+/// Execute one fetched instruction and return compact flags or a fault marker.
 #[inline(always)]
 pub(crate) fn execute_one_cached_classified<Ctx, B: BusAccessor<Ctx>>(
     state: &mut CpuState,
@@ -854,8 +920,9 @@ pub(crate) fn execute_one_cached_classified<Ctx, B: BusAccessor<Ctx>>(
     ports: &mut CoprocPorts<'_>,
     cache: &mut DecodeCache,
     fast_fetch: &mut impl FetchPolicy<Ctx, B>,
-) -> Result<InsnFlags, CpuError> {
-    execute_one_decoded_by::<_, _, _, true>(state, bus, ctx, ports, cache, fast_fetch)
+    fused: &mut FusedState,
+) -> FusedOutcome {
+    execute_one_fused(state, bus, ctx, ports, cache, fast_fetch, fused)
 }
 
 /// The integer and execution state that an instruction restores on a fault.
@@ -1018,10 +1085,14 @@ fn execute_checked_fetch<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
     decoder: &mut D,
     slot: D::Slot,
     first: Option<u16>,
-) -> Result<InsnFlags, CpuError> {
+    fused: &mut FusedState,
+) -> FusedOutcome {
     let hw1 = match first {
         Some(hw) => hw,
-        None => fetch(bus, ctx, state.pc)?,
+        None => match fetch(bus, ctx, state.pc) {
+            Ok(hw) => hw,
+            Err(e) => return fused.fault(e),
+        },
     };
     let wide = decode::is_32bit_prefix(hw1);
     let hw2 = if wide {
@@ -1034,21 +1105,29 @@ fn execute_checked_fetch<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
         };
         match fast {
             Some(hw) => hw,
-            None => fetch(bus, ctx, addr)?,
+            None => match fetch(bus, ctx, addr) {
+                Ok(hw) => hw,
+                Err(e) => return fused.fault(e),
+            },
         }
     } else {
         0
     };
-    let entry = decoder
-        .decode_fetched(slot, hw1, hw2, wide)
-        .map_err(CpuError::DecodeError)?;
-    execute_resolved::<true, _, _>(state, bus, ctx, ports, hw1, hw2, wide, entry)
-        .map(InsnFlags::with_bus_access)
+    let entry = match decoder.decode_fetched(slot, hw1, hw2, wide) {
+        Ok(entry) => entry,
+        Err(e) => return fused.fault(CpuError::DecodeError(e)),
+    };
+    let outcome = execute_resolved_slow(state, bus, ctx, ports, entry, fused);
+    if outcome.is_fault() {
+        outcome
+    } else {
+        FusedOutcome::success(outcome.flags().with_bus_access())
+    }
 }
 
-/// Both executors fetch live halfwords. The fused loop inlines FAST instructions outside IT.
+/// Reference executor: fetch live halfwords and preserve its Result path.
 #[inline(always)]
-fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXEC: bool>(
+fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
     state: &mut CpuState,
     bus: &mut B,
     ctx: &Ctx,
@@ -1069,9 +1148,6 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
     let slot = decoder.peek(state.pc);
     let hw1 = match fast_fetch.halfword(bus, ctx, state.pc) {
         Some(value) => value,
-        None if INLINE_EXEC => {
-            return execute_checked_fetch(state, bus, ctx, ports, decoder, slot, None);
-        }
         None => fetch(bus, ctx, state.pc)?,
     };
 
@@ -1081,9 +1157,6 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
         let addr = state.pc.wrapping_add(2);
         match fast_fetch.halfword(bus, ctx, addr) {
             Some(value) => value,
-            None if INLINE_EXEC => {
-                return execute_checked_fetch(state, bus, ctx, ports, decoder, slot, Some(hw1));
-            }
             None => fetch(bus, ctx, addr)?,
         }
     } else {
@@ -1095,9 +1168,54 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
         Ok(resolved) => resolved,
         Err(error) => return Err(CpuError::DecodeError(error)),
     };
-    if !INLINE_EXEC {
-        return execute_resolved::<false, _, _>(state, bus, ctx, ports, hw1, hw2, wide, resolved);
+    execute_resolved::<false, _, _>(state, bus, ctx, ports, resolved)
+}
+
+/// Fused fetch/decode path. Errors stay in the caller-owned slot; only the
+/// small outcome joins the hot and cold execution paths.
+#[inline(always)]
+fn execute_one_fused<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    ports: &mut CoprocPorts<'_>,
+    decoder: &mut D,
+    fast_fetch: &mut impl FetchPolicy<Ctx, B>,
+    fused: &mut FusedState,
+) -> FusedOutcome {
+    if !state.epsr_t {
+        return fused.fault(CpuError::InvalidState { target: state.pc });
     }
+    let slot = decoder.peek(state.pc);
+    let hw1 = match fast_fetch.halfword(bus, ctx, state.pc) {
+        Some(value) => value,
+        None => return execute_checked_fetch(state, bus, ctx, ports, decoder, slot, None, fused),
+    };
+    let wide = decode::is_32bit_prefix(hw1);
+    let hw2 = if wide {
+        let addr = state.pc.wrapping_add(2);
+        match fast_fetch.halfword(bus, ctx, addr) {
+            Some(value) => value,
+            None => {
+                return execute_checked_fetch(
+                    state,
+                    bus,
+                    ctx,
+                    ports,
+                    decoder,
+                    slot,
+                    Some(hw1),
+                    fused,
+                );
+            }
+        }
+    } else {
+        0
+    };
+    let resolved = match decoder.decode_fetched(slot, hw1, hw2, wide) {
+        Ok(resolved) => resolved,
+        Err(error) => return fused.fault(CpuError::DecodeError(error)),
+    };
     if resolved.flags.has(InsnFlags::FAST) && !in_it_block(state) {
         #[cfg(debug_assertions)]
         let saved = IntRegisters::save(&state.reg);
@@ -1112,17 +1230,21 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, const INLINE_EXE
             if result.is_err() {
                 debug_assert!(IntRegisters::save(&state.reg) == saved);
                 debug_assert_eq!(state.local_monitor, monitor);
-            } else {
+            } else if !super::decode_cache::sp_checked_in_body(&resolved.insn) {
                 debug_assert_eq!(state.sp_main, saved.sp_main);
                 debug_assert_eq!(state.sp_process, saved.sp_process);
             }
         }
-        if result? {
+        let advanced = match result {
+            Ok(advanced) => advanced,
+            Err(error) => return fused.fault(error),
+        };
+        if advanced {
             state.pc = state.pc.wrapping_add(u32::from(resolved.width));
         }
-        return Ok(resolved.flags);
+        return FusedOutcome::success(resolved.flags);
     }
-    execute_resolved_slow(state, bus, ctx, ports, hw1, hw2, wide, resolved)
+    execute_resolved_slow(state, bus, ctx, ports, resolved, fused)
 }
 
 #[inline(always)]
@@ -1132,11 +1254,22 @@ fn execute_fast_vfp<Ctx, B: BusAccessor<Ctx>>(
     ctx: &Ctx,
     ports: &mut CoprocPorts<'_>,
     insn: &DecodedInsn,
+    fp_ready: bool,
 ) -> Result<bool, CpuError> {
-    if !fpu_enabled(state, bus, ctx) {
-        return Err(CpuError::NoCoprocessor);
+    if fp_ready {
+        #[cfg(debug_assertions)]
+        {
+            debug_assert!(fpu_enabled(state, bus, ctx));
+            let fpccr = bus.read_sysreg32(ctx, FPCCR_ADDR).unwrap_or(fpccr::ASPEN);
+            debug_assert_eq!(fpccr & fpccr::LSPACT, 0);
+            debug_assert!(state.control & CONTROL_FPCA != 0 || fpccr & fpccr::ASPEN == 0);
+        }
+    } else {
+        if !fpu_enabled(state, bus, ctx) {
+            return Err(CpuError::NoCoprocessor);
+        }
+        execute_fp_check(state, bus, ctx)?;
     }
-    execute_fp_check(state, bus, ctx)?;
     execute_cold_body(state, bus, ctx, ports, insn)
 }
 
@@ -1146,18 +1279,91 @@ fn execute_resolved_slow<Ctx, B: BusAccessor<Ctx>>(
     bus: &mut B,
     ctx: &Ctx,
     ports: &mut CoprocPorts<'_>,
-    hw1: u16,
-    hw2: u16,
-    wide: bool,
     resolved: &Entry,
-) -> Result<InsnFlags, CpuError> {
-    if resolved.flags.has(InsnFlags::FAST_VFP) && !in_it_block(state) {
-        if execute_fast_vfp(state, bus, ctx, ports, &resolved.insn)? {
+    fused: &mut FusedState,
+) -> FusedOutcome {
+    let was_in_it = in_it_block(state);
+    let fast_vfp = resolved.flags.has(InsnFlags::FAST_VFP)
+        && (fused.fp_ready || !resolved.flags.fp_ready_commit());
+    if fast_vfp && !was_in_it {
+        let advanced =
+            match execute_fast_vfp(state, bus, ctx, ports, &resolved.insn, fused.fp_ready) {
+                Ok(advanced) => advanced,
+                Err(error) => return fused.fault(error),
+            };
+        if advanced {
             state.pc = state.pc.wrapping_add(u32::from(resolved.width));
         }
-        return Ok(resolved.flags);
+        fused.fp_ready = true;
+        return FusedOutcome::success(resolved.flags);
     }
-    execute_resolved::<true, _, _>(state, bus, ctx, ports, hw1, hw2, wide, resolved)
+    if was_in_it && (resolved.flags.has(InsnFlags::FAST) || fast_vfp) {
+        return execute_fast_in_it(state, bus, ctx, ports, resolved, fused);
+    }
+    let executes = !was_in_it
+        || resolved.flags.has(InsnFlags::IT)
+        || eval_condition((state.it_state >> 4) & 0xf, &state.apsr);
+    let result = execute_resolved::<true, _, _>(state, bus, ctx, ports, resolved);
+    if executes && result.as_ref().is_ok_and(|f| f.has(InsnFlags::VFP)) {
+        fused.fp_ready = true;
+    }
+    fused.record_result(result)
+}
+
+#[inline(never)]
+fn execute_fast_in_it<Ctx, B: BusAccessor<Ctx>>(
+    state: &mut CpuState,
+    bus: &mut B,
+    ctx: &Ctx,
+    ports: &mut CoprocPorts<'_>,
+    resolved: &Entry,
+    fused: &mut FusedState,
+) -> FusedOutcome {
+    let is_it = resolved.flags.has(InsnFlags::IT);
+    if !is_it && !eval_condition((state.it_state >> 4) & 0xf, &state.apsr) {
+        state.pc = state.pc.wrapping_add(u32::from(resolved.width));
+        it_advance(state);
+        return FusedOutcome::success(resolved.flags);
+    }
+    #[cfg(debug_assertions)]
+    let saved = IntRegisters::save(&state.reg);
+    #[cfg(debug_assertions)]
+    let saved_fp = (state.s, state.fpscr);
+    #[cfg(debug_assertions)]
+    let saved_monitor = state.local_monitor;
+    let result = if resolved.flags.has(InsnFlags::FAST_VFP) {
+        execute_fast_vfp(state, bus, ctx, ports, &resolved.insn, fused.fp_ready)
+    } else {
+        execute_hot_body(state, bus, ctx, ports, &resolved.insn)
+    };
+    #[cfg(debug_assertions)]
+    {
+        if result.is_err() {
+            debug_assert!(IntRegisters::save(&state.reg) == saved);
+            debug_assert_eq!((state.s, state.fpscr), saved_fp);
+            debug_assert_eq!(state.local_monitor, saved_monitor);
+        } else {
+            if !super::decode_cache::sp_checked_in_body(&resolved.insn) {
+                debug_assert_eq!(state.sp_main, saved.sp_main);
+                debug_assert_eq!(state.sp_process, saved.sp_process);
+            }
+            debug_assert!(resolved.flags.has(InsnFlags::VFP) || (state.s, state.fpscr) == saved_fp);
+        }
+    }
+    let advanced = match result {
+        Ok(advanced) => advanced,
+        Err(error) => return fused.fault(error),
+    };
+    if advanced {
+        state.pc = state.pc.wrapping_add(u32::from(resolved.width));
+    }
+    if !is_it {
+        it_advance(state);
+    }
+    if resolved.flags.has(InsnFlags::VFP) {
+        fused.fp_ready = true;
+    }
+    FusedOutcome::success(resolved.flags)
 }
 
 #[inline(always)]
@@ -1166,9 +1372,6 @@ fn execute_resolved<const INLINE_EXEC: bool, Ctx, B: BusAccessor<Ctx>>(
     bus: &mut B,
     ctx: &Ctx,
     ports: &mut CoprocPorts<'_>,
-    hw1: u16,
-    hw2: u16,
-    wide: bool,
     resolved: &Entry,
 ) -> Result<InsnFlags, CpuError> {
     let insn = &resolved.insn;
@@ -1195,16 +1398,22 @@ fn execute_resolved<const INLINE_EXEC: bool, Ctx, B: BusAccessor<Ctx>>(
     if should_execute {
         // A defined encoding the emulator does not model: stop instead of
         // delivering UNDEFINSTR (`crate::cpu::unmodelled`).
-        if matches!(insn, DecodedInsn::Undefined { .. })
-            && wide
-            && crate::cpu::unmodelled::is_unmodelled_defined(hw1, hw2)
-        {
-            return Err(CpuError::UnmodelledInstruction { hw1, hw2 });
+        if let DecodedInsn::Undefined { .. } = insn {
+            let (hw1, hw2) = resolved.halfwords();
+            // Undefined encodings report a narrow decoded width even when
+            // their fetched encoding was Thumb-32.
+            if decode::is_32bit_prefix(hw1)
+                && crate::cpu::unmodelled::is_unmodelled_defined(hw1, hw2)
+            {
+                return Err(CpuError::UnmodelledInstruction { hw1, hw2 });
+            }
         }
         // Commit-on-success (fault step F2): instructions that can fail after
-        // a write or can write SP retain the snapshot and SP-limit checks.
-        // Rollback-free encodings cannot fail after a write and cannot write
-        // SP; debug builds snapshot and verify this classification on every
+        // a write retain the snapshot and SP-limit checks. Multiword integer
+        // transfers may write SP, but check_sp_writeback/check_sp_limit in
+        // their bodies tests the same new SP before any access or commit, so
+        // the generic post-body check cannot fail for these decoded forms.
+        // Debug builds snapshot and verify this classification on every
         // instruction. The skipped IT path below is unchanged.
         // Every other architectural fault
         // leaves the register file exactly as it was, whatever the
@@ -1212,8 +1421,9 @@ fn execute_resolved<const INLINE_EXEC: bool, Ctx, B: BusAccessor<Ctx>>(
         // FPCA, ...). Memory is protected separately: multi-access
         // instructions preflight every access (`preflight_words`,
         // `check_unaligned`) and SP-writeback stores check the stack limit
-        // before storing, so a faulting instruction performs no bus access
-        // at all. The DCP state (`CpuState::dcp`) is not rolled back — its
+        // before storing. A real access can still fail after a successful
+        // probe and earlier stores then remain visible. The DCP state
+        // (`CpuState::dcp`) is not rolled back — its
         // only failure is the `Unimplemented` emulator stop.
         // FP state (S0-S31 and FPSCR) is snapshotted only for `is_vfp_insn`,
         // so every instruction that writes it must have that classification;
@@ -1268,8 +1478,10 @@ fn execute_resolved<const INLINE_EXEC: bool, Ctx, B: BusAccessor<Ctx>>(
             });
             #[cfg(debug_assertions)]
             {
-                debug_assert_eq!(state.sp_main, saved_reg.sp_main);
-                debug_assert_eq!(state.sp_process, saved_reg.sp_process);
+                if !super::decode_cache::sp_checked_in_body(insn) {
+                    debug_assert_eq!(state.sp_main, saved_reg.sp_main);
+                    debug_assert_eq!(state.sp_process, saved_reg.sp_process);
+                }
                 debug_assert!(is_vfp || (state.s, state.fpscr) == debug_fp);
             }
             if advanced {
@@ -2073,11 +2285,16 @@ fn execute_cold_body<Ctx, B: BusAccessor<Ctx>>(
                 register_list.count_ones(),
                 BusAccessKind::Read,
             )?;
-            for i in 0..8u8 {
+            let mut values = [0u32; 8];
+            for (i, slot) in values.iter_mut().enumerate() {
                 if register_list & (1 << i) != 0 {
-                    let value = bus.read32(ctx, addr)?;
-                    state.write_reg(i, value);
+                    *slot = bus.read32(ctx, addr)?;
                     addr = addr.wrapping_add(4);
+                }
+            }
+            for (i, &value) in values.iter().enumerate() {
+                if register_list & (1 << i) != 0 {
+                    state.write_reg(i as u8, value);
                 }
             }
             // Writeback: update Rn unless it was in the loaded register list
@@ -2113,7 +2330,7 @@ fn execute_cold_body<Ctx, B: BusAccessor<Ctx>>(
             let mut addr = state.sp().wrapping_sub(count * 4);
             check_sp_writeback(state, bus, ctx, 13, addr)?;
             preflight_words(bus, ctx, addr, count, BusAccessKind::Write)?;
-            state.set_sp(addr);
+            let new_sp = addr;
             for i in 0..8u8 {
                 if register_list & (1 << i) != 0 {
                     bus.write32(ctx, addr, state.read_reg(i))?;
@@ -2123,6 +2340,7 @@ fn execute_cold_body<Ctx, B: BusAccessor<Ctx>>(
             if lr {
                 bus.write32(ctx, addr, state.lr)?;
             }
+            state.set_sp(new_sp);
             Ok(true)
         }
 
@@ -2984,13 +3202,39 @@ fn execute_data_proc_imm(
 
 #[cfg(test)]
 mod tests {
+    fn execute_one_cached_classified_result<Ctx, B: BusAccessor<Ctx>>(
+        state: &mut CpuState,
+        bus: &mut B,
+        ctx: &Ctx,
+        ports: &mut CoprocPorts<'_>,
+        cache: &mut DecodeCache,
+        fast_fetch: &mut impl FetchPolicy<Ctx, B>,
+        fp_ready: &mut bool,
+    ) -> Result<InsnFlags, CpuError> {
+        let mut fused = FusedState::new();
+        fused.fp_ready = *fp_ready;
+        let outcome = super::execute_one_cached_classified(
+            state, bus, ctx, ports, cache, fast_fetch, &mut fused,
+        );
+        *fp_ready = fused.fp_ready;
+        fused.finish(outcome).map(|()| outcome.flags())
+    }
     use super::*;
     use essiun_core::bus::{AccessWidth, BusAccessKind, BusError, MockBus};
 
     const BUS_BASE: u32 = 0x2000_0000;
     const BUS_SIZE: usize = 0x1000;
 
-    struct FpSweepBus(MockBus, std::cell::Cell<bool>);
+    struct FpSweepBus(MockBus, std::cell::Cell<bool>, std::cell::Cell<u32>);
+
+    #[derive(Default)]
+    struct TestFetch;
+
+    impl FetchPolicy<(), FpSweepBus> for TestFetch {
+        fn halfword(&mut self, bus: &FpSweepBus, ctx: &(), addr: u32) -> Option<u16> {
+            bus.fetch16_fast(ctx, addr)
+        }
+    }
 
     impl BusAccessor<()> for FpSweepBus {
         fn fetch16_fast(&self, _: &(), address: u32) -> Option<u16> {
@@ -3029,8 +3273,8 @@ mod tests {
         fn read_sysreg32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
             match address {
                 0xE000_ED88 => Ok(0x00F0_0000), // CP10/CP11 full access
-                0xE000_EF34 => Ok(0x8000_0000), // ASPEN, no lazy state
-                0xE000_EF3C => Ok(0),           // default FPSCR
+                0xE000_EF34 => Ok(self.2.get()),
+                0xE000_EF3C => Ok(0), // default FPSCR
                 _ => self.0.read32(ctx, address),
             }
         }
@@ -3045,6 +3289,313 @@ mod tests {
         fn write32(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
             self.1.set(true);
             self.0.write32(ctx, address, value)
+        }
+    }
+
+    // Probe always succeeds. The chosen real word transfer then fails.
+    struct FpNthAccessBus {
+        inner: FpSweepBus,
+        nth: usize,
+        accesses: usize,
+        probe_nth: usize,
+        probes: std::cell::Cell<usize>,
+    }
+
+    impl FpNthAccessBus {
+        fn new(nth: usize, code: [u16; 2]) -> Self {
+            let mut inner = FpSweepBus(
+                MockBus::new(BUS_BASE, BUS_SIZE),
+                Default::default(),
+                std::cell::Cell::new(fpccr::ASPEN),
+            );
+            inner.0.load(BUS_BASE, &code[0].to_le_bytes());
+            inner.0.load(BUS_BASE + 2, &code[1].to_le_bytes());
+            Self {
+                inner,
+                nth,
+                accesses: 0,
+                probe_nth: 0,
+                probes: std::cell::Cell::new(0),
+            }
+        }
+        fn access(&mut self, address: u32) -> Result<(), BusError> {
+            self.accesses += 1;
+            if self.accesses == self.nth {
+                Err(BusError::AccessViolation { address })
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    impl BusAccessor<()> for FpNthAccessBus {
+        fn fetch16_fast(&self, ctx: &(), address: u32) -> Option<u16> {
+            self.inner.fetch16_fast(ctx, address)
+        }
+        fn fetch16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
+            self.inner.fetch16(ctx, address)
+        }
+        fn probe(
+            &self,
+            ctx: &(),
+            address: u32,
+            width: AccessWidth,
+            kind: BusAccessKind,
+        ) -> Result<(), BusError> {
+            self.probes.set(self.probes.get() + 1);
+            if self.probes.get() == self.probe_nth {
+                return Err(BusError::AccessViolation { address });
+            }
+            self.inner.probe(ctx, address, width, kind)
+        }
+        fn read8(&mut self, ctx: &(), address: u32) -> Result<u8, BusError> {
+            self.inner.read8(ctx, address)
+        }
+        fn read16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
+            self.inner.read16(ctx, address)
+        }
+        fn read32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
+            self.access(address)?;
+            self.inner.read32(ctx, address)
+        }
+        fn read_sysreg32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
+            self.inner.read_sysreg32(ctx, address)
+        }
+        fn write8(&mut self, ctx: &(), address: u32, value: u8) -> Result<(), BusError> {
+            self.inner.write8(ctx, address, value)
+        }
+        fn write16(&mut self, ctx: &(), address: u32, value: u16) -> Result<(), BusError> {
+            self.inner.write16(ctx, address, value)
+        }
+        fn write32(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
+            self.access(address)?;
+            self.inner.write32(ctx, address, value)
+        }
+    }
+
+    #[test]
+    fn fp_ready_multiword_access_fault_matches_reference() {
+        for (name, code) in [
+            ("vldm", [0xecb1, 0x0a03]), // VLDMIA R1!, {S0-S2}
+            ("vstm", [0xeca1, 0x0a03]), // VSTMIA R1!, {S0-S2}
+        ] {
+            let insn = decode::decode(code[0], Some(code[1])).unwrap();
+            assert!(InsnFlags::of(&insn).fp_ready_commit(), "{name}");
+            for nth in 1..=3 {
+                let mut state = CpuState {
+                    reg: Registers {
+                        pc: BUS_BASE,
+                        sp_main: BUS_BASE + 0x800,
+                        sp_process: BUS_BASE + 0x900,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                state.r[1] = BUS_BASE + 0x100;
+                state.control |= CONTROL_FPCA;
+                state.s[0..3].copy_from_slice(&[11, 22, 33]);
+                let mut fused = state.clone();
+                let mut reference_bus = FpNthAccessBus::new(nth, code);
+                let mut fused_bus = FpNthAccessBus::new(nth, code);
+                for bus in [&mut reference_bus, &mut fused_bus] {
+                    bus.inner.0.load(BUS_BASE + 0x100, &[0x5a; 12]);
+                }
+                let expected = execute_one_cached(
+                    &mut state,
+                    &mut reference_bus,
+                    &(),
+                    &mut CoprocPorts::default(),
+                    &mut DecodeCache::new(),
+                );
+                let actual = execute_one_cached_classified_result(
+                    &mut fused,
+                    &mut fused_bus,
+                    &(),
+                    &mut CoprocPorts::default(),
+                    &mut DecodeCache::new(),
+                    &mut DirectFetch,
+                    &mut true,
+                );
+                assert_eq!(actual.map(|_| ()), expected, "{name} N={nth}");
+                assert_eq!(format!("{fused:?}"), format!("{state:?}"), "{name} N={nth}");
+                assert_eq!(
+                    fused_bus.inner.0.peek(BUS_BASE, BUS_SIZE),
+                    reference_bus.inner.0.peek(BUS_BASE, BUS_SIZE),
+                    "{name} N={nth}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn integer_multiword_faults_leave_no_register_trace() {
+        // A successful probe gives no guarantee about a later real access.
+        // Exercise every word, then every probe, against the snapshot path.
+        let cases = [
+            ("ldm", [0xc9fc, 0], 6),
+            ("stm_rn_in_list", [0xc906, 0], 2),
+            ("push", [0xb5f0, 0], 5),
+            ("pop_pc", [0xbdf0, 0], 5),
+            ("ldm_w_pc", [0xe8bd, 0x81f0], 6),
+            ("stm_w_sp", [0xe92d, 0x41f0], 6),
+        ];
+        for (name, code, words) in cases {
+            let insn = decode::decode(code[0], decode::is_32bit_prefix(code[0]).then_some(code[1]))
+                .unwrap();
+            let flags = InsnFlags::of(&insn);
+            assert!(flags.has(InsnFlags::ROLLBACK_FREE), "{name}");
+            assert!(flags.has(InsnFlags::FAST), "{name}");
+            assert!(flags.has(InsnFlags::MEM), "{name}");
+            assert!(!flags.has(InsnFlags::EXIT), "{name}");
+            for probe_fault in [false, true] {
+                for nth in 1..=words {
+                    let mut original = CpuState {
+                        reg: Registers {
+                            pc: BUS_BASE,
+                            sp_main: BUS_BASE + 0x300,
+                            sp_process: BUS_BASE + 0x500,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    };
+                    original.r[1] = BUS_BASE + 0x100;
+                    original.r[2] = 0x1234_5678;
+                    original.s[0] = 0xfeed_beef;
+                    original.apsr.z = true;
+                    let mut reference = original.clone();
+                    let mut fused = original.clone();
+                    let mut reference_bus =
+                        FpNthAccessBus::new(if probe_fault { 0 } else { nth }, code);
+                    let mut fused_bus =
+                        FpNthAccessBus::new(if probe_fault { 0 } else { nth }, code);
+                    for bus in [&mut reference_bus, &mut fused_bus] {
+                        bus.inner.0.load(BUS_BASE + 0x100, &[0x5a; 0x400]);
+                        if probe_fault {
+                            bus.probe_nth = nth;
+                        }
+                    }
+                    let expected = execute_one_cached(
+                        &mut reference,
+                        &mut reference_bus,
+                        &(),
+                        &mut CoprocPorts::default(),
+                        &mut DecodeCache::new(),
+                    );
+                    let actual = execute_one_cached_classified_result(
+                        &mut fused,
+                        &mut fused_bus,
+                        &(),
+                        &mut CoprocPorts::default(),
+                        &mut DecodeCache::new(),
+                        &mut DirectFetch,
+                        &mut false,
+                    );
+                    assert_eq!(
+                        actual.map(|_| ()),
+                        expected,
+                        "{name} probe={probe_fault} N={nth}"
+                    );
+                    assert_eq!(
+                        format!("{fused:?}"),
+                        format!("{original:?}"),
+                        "{name} N={nth}"
+                    );
+                    assert_eq!(
+                        format!("{fused:?}"),
+                        format!("{reference:?}"),
+                        "{name} N={nth}"
+                    );
+                    assert_eq!(
+                        fused_bus.inner.0.peek(BUS_BASE, BUS_SIZE),
+                        reference_bus.inner.0.peek(BUS_BASE, BUS_SIZE),
+                        "{name} probe={probe_fault} N={nth}",
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn integer_multiword_limit_and_list_edges() {
+        for (name, code) in [
+            ("empty_ldm", [0xc900, 0]),
+            ("ldm_base_in_list", [0xc906, 0]),
+            ("stm_base_in_list", [0xc106, 0]),
+            ("push_stkof", [0xb510, 0]),
+            ("pop_stkof", [0xbc10, 0]),
+            ("ldm_w_stkof", [0xe8bd, 0x81f0]),
+            ("stm_w_stkof", [0xe92d, 0x41f0]),
+            ("pop_even_pc", [0xbd00, 0]),
+        ] {
+            let insn = decode::decode(code[0], decode::is_32bit_prefix(code[0]).then_some(code[1]))
+                .unwrap();
+            if matches!(name, "pop_even_pc" | "ldm_w_stkof") {
+                assert!(InsnFlags::of(&insn).has(InsnFlags::MAY_WRITE_PC));
+            }
+            let mut state = CpuState {
+                reg: Registers {
+                    pc: BUS_BASE,
+                    sp_main: BUS_BASE + 0x300,
+                    sp_process: BUS_BASE + 0x500,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            state.r[1] = BUS_BASE + 0x100;
+            state.r[2] = 0x1234_5678;
+            if name.ends_with("stkof") {
+                state.msplim = state.sp_main
+                    + if name == "ldm_w_stkof" || name == "pop_stkof" {
+                        0x20
+                    } else {
+                        0
+                    };
+            }
+            let mut reference = state.clone();
+            let mut fused = state.clone();
+            let mut reference_bus = FpNthAccessBus::new(0, code);
+            let mut fused_bus = FpNthAccessBus::new(0, code);
+            for bus in [&mut reference_bus, &mut fused_bus] {
+                bus.inner.0.load(BUS_BASE + 0x100, &[0x5a; 0x400]);
+                bus.inner.0.load(BUS_BASE + 0x300, &[0; 4]);
+            }
+            let expected = execute_one_cached(
+                &mut reference,
+                &mut reference_bus,
+                &(),
+                &mut CoprocPorts::default(),
+                &mut DecodeCache::new(),
+            );
+            let actual = execute_one_cached_classified_result(
+                &mut fused,
+                &mut fused_bus,
+                &(),
+                &mut CoprocPorts::default(),
+                &mut DecodeCache::new(),
+                &mut DirectFetch,
+                &mut false,
+            );
+            assert_eq!(actual.map(|_| ()), expected, "{name}");
+            assert_eq!(format!("{fused:?}"), format!("{reference:?}"), "{name}");
+            assert_eq!(
+                fused_bus.inner.0.peek(BUS_BASE, BUS_SIZE),
+                reference_bus.inner.0.peek(BUS_BASE, BUS_SIZE),
+                "{name}"
+            );
+            match name {
+                "empty_ldm" => assert_eq!(reference.r[1], BUS_BASE + 0x100),
+                "ldm_base_in_list" => assert_eq!(reference.r[1], 0x5a5a_5a5a),
+                "stm_base_in_list" => assert_eq!(
+                    reference_bus.inner.0.peek_u32(BUS_BASE + 0x100),
+                    BUS_BASE + 0x100
+                ),
+                "push_stkof" | "pop_stkof" | "ldm_w_stkof" | "stm_w_stkof" => assert!(
+                    matches!(expected, Err(CpuError::StackLimit { .. })),
+                    "{name}: {expected:?}"
+                ),
+                "pop_even_pc" => assert_eq!(expected, Err(CpuError::InvalidState { target: 0 })),
+                _ => unreachable!(),
+            }
         }
     }
 
@@ -3243,6 +3794,7 @@ mod tests {
 
     fn encoding_sweep() -> impl Iterator<Item = (u16, u16)> {
         let mut seed = 0x6a09_e667;
+        let mut multiword_seed = 0xa54f_f53a;
         (0..185_536)
             .map(move |sample| {
                 let word = random_word(&mut seed);
@@ -3264,6 +3816,26 @@ mod tests {
                 seeds_for(kind)
                     .iter()
                     .map(|&word| ((word >> 16) as u16, word as u16))
+            }))
+            .chain((0..2048).map(move |sample| {
+                let word = random_word(&mut multiword_seed);
+                let list = word as u8;
+                let rn = ((word >> 8) & 7) as u16;
+                match sample % 13 {
+                    0 => (0xc800 | (rn << 8) | u16::from(list), 0),
+                    1 => (0xc000 | (rn << 8) | u16::from(list), 0),
+                    2 => (0xb400 | ((word >> 9) as u16 & 0x100) | u16::from(list), 0),
+                    3 => (0xbc00 | ((word >> 9) as u16 & 0x100) | u16::from(list), 0),
+                    4 => (0xe8bd, ((word as u16) & 0x0fff) | 0x8003),
+                    5 => (0xe92d, ((word as u16) & 0x0fff) | 0x4003),
+                    6 => (0xe8bd, ((word as u16) & 0x0fff) | 0x0003),
+                    7 => (0xe890 | rn, ((word as u16) & 0x0fff) | 0x0003),
+                    8 => (0xe8b0 | rn, ((word as u16) & 0x0fff) | 0x0003),
+                    9 => (0xe910 | rn, ((word as u16) & 0x0fff) | 0x0003),
+                    10 => (0xe930 | rn, ((word as u16) & 0x0fff) | 0x0003),
+                    11 => (0xe880 | rn, ((word as u16) & 0x0fff) | 0x0003),
+                    _ => (0xe8a0 | rn, ((word as u16) & 0x0fff) | 0x0003),
+                }
             }))
     }
 
@@ -3309,6 +3881,9 @@ mod tests {
         let mut fused_cache = DecodeCache::new();
         let mut seed = 0xbb67_ae85;
         let mut it_covered = [false; 2];
+        let mut ready_vfp_it_covered = [false; 2];
+        let mut ready_vfp_it_last_covered = false;
+        let mut ready_commit_covered = [0usize; 2];
         for (sample, (hw1, hw2)) in encoding_sweep().enumerate() {
             let mut state = CpuState {
                 reg: Registers {
@@ -3342,40 +3917,179 @@ mod tests {
             if matches!(decode::decode(hw1, None), Ok(DecodedInsn::It { .. })) {
                 it_covered[usize::from(in_it_block(&state))] = true;
             }
-            let mut fused = state.clone();
-            let mut bus = FpSweepBus(MockBus::new(BUS_BASE, BUS_SIZE), Default::default());
-            bus.0.load(BUS_BASE, &hw1.to_le_bytes());
-            bus.0.load(BUS_BASE + 2, &hw2.to_le_bytes());
-            let mut fused_bus = FpSweepBus(MockBus::new(BUS_BASE, BUS_SIZE), Default::default());
-            fused_bus.0.load(BUS_BASE, bus.0.peek(BUS_BASE, BUS_SIZE));
-            let reference = execute_one_cached(
+            let decoded_flags = decode::decode(hw1, decode::is_32bit_prefix(hw1).then_some(hw2))
+                .ok()
+                .map(|insn| InsnFlags::of(&insn));
+            let is_vfp = decoded_flags.is_some_and(|flags| flags.has(InsnFlags::VFP));
+            let multiword = decode::decode(hw1, decode::is_32bit_prefix(hw1).then_some(hw2))
+                .ok()
+                .is_some_and(|insn| {
+                    matches!(
+                        insn,
+                        DecodedInsn::Ldm { .. }
+                            | DecodedInsn::Stm { .. }
+                            | DecodedInsn::Push { .. }
+                            | DecodedInsn::Pop { .. }
+                            | DecodedInsn::LdmW { .. }
+                            | DecodedInsn::StmW { .. }
+                    )
+                });
+            if multiword {
+                let base = match sample % 5 {
+                    0 => BUS_BASE + 0x100,
+                    1 => BUS_BASE + 0xffc, // crosses the mock SRAM end
+                    2 => BUS_BASE + 0x101, // UNALIGNED before any probe
+                    3 => 0x3000_0000,      // unmapped
+                    _ => BUS_BASE + 0x200,
+                };
+                for reg in &mut state.r[..8] {
+                    *reg = base;
+                }
+                state.sp_main = BUS_BASE + 0x800 + if sample % 7 == 0 { 2 } else { 0 };
+                state.sp_process = BUS_BASE + 0x900;
+                state.msplim = if sample % 7 == 0 {
+                    state.sp_main - 4
+                } else {
+                    state.sp_main - 0x100
+                };
+                state.psplim = if sample % 11 == 0 {
+                    state.sp_process - 4
+                } else {
+                    state.sp_process - 0x100
+                };
+                if sample % 2 == 0 {
+                    state.control |= 2; // use PSP in Thread mode
+                }
+                if sample % 13 == 0 {
+                    state.faultmask = true; // negative execution priority
+                }
+            }
+            for ready_case in 0..3 {
+                let mut state = state.clone();
+                let mut fused = state.clone();
+                let fpccr = if ready_case == 2 { 0 } else { fpccr::ASPEN };
+                if ready_case == 1 {
+                    state.control |= CONTROL_FPCA;
+                    fused.control |= CONTROL_FPCA;
+                }
+                let mut bus = FpSweepBus(
+                    MockBus::new(BUS_BASE, BUS_SIZE),
+                    Default::default(),
+                    std::cell::Cell::new(fpccr),
+                );
+                bus.0.load(BUS_BASE, &hw1.to_le_bytes());
+                bus.0.load(BUS_BASE + 2, &hw2.to_le_bytes());
+                let mut fused_bus = FpSweepBus(
+                    MockBus::new(BUS_BASE, BUS_SIZE),
+                    Default::default(),
+                    std::cell::Cell::new(fpccr),
+                );
+                fused_bus.0.load(BUS_BASE, bus.0.peek(BUS_BASE, BUS_SIZE));
+                let mut fetch = TestFetch;
+                if ready_case != 0 && decoded_flags.is_some_and(|flags| flags.fp_ready_commit()) {
+                    ready_commit_covered[usize::from(in_it_block(&state))] += 1;
+                }
+                if ready_case != 0 && is_vfp && in_it_block(&state) {
+                    let cond = (state.it_state >> 4) & 0xf;
+                    ready_vfp_it_covered[usize::from(eval_condition(cond, &state.apsr))] = true;
+                    ready_vfp_it_last_covered |= state.it_state & 0xf == 0x8;
+                }
+                let reference = execute_one_cached(
+                    &mut state,
+                    &mut bus,
+                    &(),
+                    &mut CoprocPorts::default(),
+                    &mut reference_cache,
+                );
+                let result = execute_one_cached_classified_result(
+                    &mut fused,
+                    &mut fused_bus,
+                    &(),
+                    &mut CoprocPorts::default(),
+                    &mut fused_cache,
+                    &mut fetch,
+                    &mut (ready_case != 0),
+                );
+                assert_eq!(
+                    result.map(|_| ()),
+                    reference,
+                    "{hw1:04x} {hw2:04x} ready={ready_case}"
+                );
+                assert_eq!(
+                    format!("{fused:?}"),
+                    format!("{state:?}"),
+                    "{hw1:04x} {hw2:04x} ready={ready_case}"
+                );
+                assert_eq!(
+                    fused_bus.0.peek(BUS_BASE, BUS_SIZE),
+                    bus.0.peek(BUS_BASE, BUS_SIZE),
+                    "{hw1:04x} {hw2:04x} ready={ready_case}"
+                );
+            }
+        }
+        assert_eq!(it_covered, [true, true]);
+        assert_eq!(ready_vfp_it_covered, [true, true]);
+        assert!(ready_vfp_it_last_covered);
+        assert!(ready_commit_covered.into_iter().all(|count| count > 0));
+    }
+
+    #[test]
+    fn fused_fp_ready_only_after_retired_vfp() {
+        for (encoding, it_state, expect_ready) in [
+            ([0xee00u16, 0x0a10], 0, true),  // VMOV S0,R0
+            ([0xee00, 0x0a10], 0x08, false), // skipped EQ
+            ([0xee00, 0x0a10], 0x18, true),  // executed NE (Z clear)
+            // VADD.F32 S0,S0,S1 is rollback-free, so inside IT it takes
+            // execute_fast_in_it even before fp_ready: that path must run the
+            // full gate (ExecuteFPCheck opens the context) and record fp_ready.
+            ([0xee30, 0x0a20], 0, true),
+            ([0xee30, 0x0a20], 0x18, true),  // executed NE
+            ([0xee30, 0x0a20], 0x08, false), // skipped EQ
+            ([0xed91, 0x0a00], 0, false),    // VLDR S0,[R1], invalid address
+            ([0x3401, 0], 0, false),         // ADDS R4,#1
+        ] {
+            let mut state = CpuState {
+                reg: Registers {
+                    pc: BUS_BASE,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            state.it_state = it_state;
+            state.r[1] = 0x3000_0000;
+            let mut bus = FpSweepBus(
+                MockBus::new(BUS_BASE, BUS_SIZE),
+                Default::default(),
+                std::cell::Cell::new(fpccr::ASPEN),
+            );
+            bus.0.load(BUS_BASE, &encoding[0].to_le_bytes());
+            bus.0.load(BUS_BASE + 2, &encoding[1].to_le_bytes());
+            let mut fetch = TestFetch;
+            let mut fp_ready = false;
+            let _ = execute_one_cached_classified_result(
                 &mut state,
                 &mut bus,
                 &(),
                 &mut CoprocPorts::default(),
-                &mut reference_cache,
+                &mut DecodeCache::new(),
+                &mut fetch,
+                &mut fp_ready,
             );
-            let result = execute_one_cached_classified(
-                &mut fused,
-                &mut fused_bus,
-                &(),
-                &mut CoprocPorts::default(),
-                &mut fused_cache,
-                &mut DirectFetch,
-            );
-            assert_eq!(result.map(|_| ()), reference, "{hw1:04x} {hw2:04x}");
-            assert_eq!(
-                format!("{fused:?}"),
-                format!("{state:?}"),
-                "{hw1:04x} {hw2:04x}"
-            );
-            assert_eq!(
-                fused_bus.0.peek(BUS_BASE, BUS_SIZE),
-                bus.0.peek(BUS_BASE, BUS_SIZE),
-                "{hw1:04x} {hw2:04x}"
-            );
+            assert_eq!(fp_ready, expect_ready, "{encoding:04x?} it={it_state:#x}");
+            // FPCCR.ASPEN is set and CONTROL.FPCA starts clear, so a VMOV /
+            // VADD that ran the ExecuteFPCheck gate opens the context;
+            // skipping the gate (fp_ready assumed) would leave FPCA clear.
+            if encoding[0] & 0xff00 == 0xee00 {
+                assert_eq!(
+                    state.control & CONTROL_FPCA != 0,
+                    expect_ready,
+                    "{encoding:04x?} it={it_state:#x}"
+                );
+            }
+            if it_state != 0 {
+                assert_eq!(state.it_state, 0, "IT block not advanced");
+            }
         }
-        assert_eq!(it_covered, [true, true]);
     }
 
     #[test]
@@ -3383,7 +4097,11 @@ mod tests {
         use super::super::decode_cache::{InstructionClass, instruction_class};
         let mut seed = 0x1319_8a2e;
         let mut cache = DecodeCache::new();
-        let mut bus = FpSweepBus(MockBus::new(BUS_BASE, BUS_SIZE), Default::default());
+        let mut bus = FpSweepBus(
+            MockBus::new(BUS_BASE, BUS_SIZE),
+            Default::default(),
+            std::cell::Cell::new(fpccr::ASPEN),
+        );
         for (hw1, hw2) in encoding_sweep() {
             let Ok(insn) = decode::decode(hw1, decode::is_32bit_prefix(hw1).then_some(hw2)) else {
                 continue;
@@ -3421,13 +4139,14 @@ mod tests {
                 if trial == 3 {
                     state.it_state = 0x08;
                 }
-                let result = execute_one_cached_classified(
+                let result = execute_one_cached_classified_result(
                     &mut state,
                     &mut bus,
                     &(),
                     &mut CoprocPorts::default(),
                     &mut cache,
                     &mut DirectFetch,
+                    &mut false,
                 );
                 if quiet {
                     assert!(!bus.1.get(), "{hw1:04x} {hw2:04x} {insn:?}");
@@ -3449,6 +4168,7 @@ mod tests {
         use super::super::decode_cache::{InsnFlags, InstructionClass, instruction_class};
         assert_eq!(std::mem::size_of::<InsnFlags>(), 1);
         assert_eq!(std::mem::size_of::<Entry>(), 20);
+        assert_eq!(std::mem::align_of::<Entry>(), 4);
         let mut cache = DecodeCache::new();
         for (hw1, hw2) in encoding_sweep() {
             let slot = Decoder::peek(&cache, BUS_BASE);
@@ -3460,6 +4180,10 @@ mod tests {
                     assert!(flags.has(InsnFlags::IT) && flags.has(InsnFlags::FAST));
                 }
                 assert_eq!(u32::from(entry.width), entry.insn.width());
+                if flags.fp_ready_commit() {
+                    assert!(flags.has(InsnFlags::VFP));
+                    assert!(!flags.has(InsnFlags::EXIT));
+                }
                 assert_eq!(
                     flags.has(InsnFlags::FAST),
                     flags.has(InsnFlags::ROLLBACK_FREE)
@@ -3470,7 +4194,8 @@ mod tests {
                 );
                 assert_eq!(
                     flags.has(InsnFlags::FAST_VFP),
-                    flags.has(InsnFlags::ROLLBACK_FREE)
+                    (flags.has(InsnFlags::ROLLBACK_FREE)
+                        || super::super::decode_cache::fp_ready_commit(&entry.insn))
                         && flags.has(InsnFlags::VFP)
                         && !flags.has(InsnFlags::IT)
                         && !matches!(entry.insn, DecodedInsn::Undefined { .. })
@@ -3482,10 +4207,32 @@ mod tests {
     }
 
     #[test]
+    fn every_vfp_encoding_has_mem_class() {
+        use super::super::decode_cache::{InstructionClass, instruction_class};
+        let mut checked = 0;
+        for (hw1, hw2) in encoding_sweep() {
+            if let Ok(insn) = decode::decode(hw1, decode::is_32bit_prefix(hw1).then_some(hw2))
+                && is_vfp_insn(&insn)
+            {
+                assert!(
+                    instruction_class(&insn) == InstructionClass::Mem,
+                    "{hw1:04x} {hw2:04x}"
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked > 0);
+    }
+
+    #[test]
     fn rollback_free_decoded_encodings_preserve_stack_banks() {
         // All Thumb-16 encodings and a deterministic spread of Thumb-32
         // encodings, with changing register contents and both SP banks.
-        let mut bus = FpSweepBus(MockBus::new(BUS_BASE, BUS_SIZE), Default::default());
+        let mut bus = FpSweepBus(
+            MockBus::new(BUS_BASE, BUS_SIZE),
+            Default::default(),
+            std::cell::Cell::new(fpccr::ASPEN),
+        );
         let mut cache = DecodeCache::new();
         let mut seed = 0x6a09_e667u32;
         let mut checked = 0;
@@ -3507,9 +4254,8 @@ mod tests {
             let Some(insn) = decode::decode(hw1, hw2).ok() else {
                 continue;
             };
-            if !super::super::decode_cache::InsnFlags::of(&insn)
-                .has(super::super::decode_cache::InsnFlags::ROLLBACK_FREE)
-            {
+            let class_flags = super::super::decode_cache::InsnFlags::of(&insn);
+            if !class_flags.has(InsnFlags::ROLLBACK_FREE) && !class_flags.fp_ready_commit() {
                 continue;
             }
             let mut state = CpuState {
@@ -3533,6 +4279,10 @@ mod tests {
                 seed ^= seed << 5;
                 *s = seed;
             }
+            if class_flags.fp_ready_commit() {
+                state.control |= CONTROL_FPCA;
+            }
+            let before_state = state.clone();
             let before = state.reg.clone();
             let before_fp = (state.s, state.fpscr);
             let before_monitor = state.local_monitor;
@@ -3540,18 +4290,21 @@ mod tests {
             if let Some(hw2) = hw2 {
                 bus.0.load(BUS_BASE + 2, &hw2.to_le_bytes());
             }
-            let result = execute_one_cached_classified(
+            let result = execute_one_cached_classified_result(
                 &mut state,
                 &mut bus,
                 &(),
                 &mut CoprocPorts::default(),
                 &mut cache,
                 &mut DirectFetch,
+                &mut class_flags.fp_ready_commit(),
             );
             match result {
                 Ok(_) => {
-                    assert_eq!(state.sp_main, before.sp_main, "{insn:?}");
-                    assert_eq!(state.sp_process, before.sp_process, "{insn:?}");
+                    if !super::super::decode_cache::sp_checked_in_body(&insn) {
+                        assert_eq!(state.sp_main, before.sp_main, "{insn:?}");
+                        assert_eq!(state.sp_process, before.sp_process, "{insn:?}");
+                    }
                     if super::super::decode_cache::InsnFlags::of(&insn)
                         .has(super::super::decode_cache::InsnFlags::VFP)
                     {
@@ -3562,6 +4315,11 @@ mod tests {
                     assert_eq!(state.reg, before, "{insn:?}");
                     assert_eq!((state.s, state.fpscr), before_fp, "{insn:?}");
                     assert_eq!(state.local_monitor, before_monitor, "{insn:?}");
+                    assert_eq!(
+                        format!("{state:?}"),
+                        format!("{before_state:?}"),
+                        "{insn:?}"
+                    );
                 }
             }
             checked += 1;
@@ -3604,13 +4362,14 @@ mod tests {
                 &mut CoprocPorts::default(),
                 &mut DecodeCache::new(),
             );
-            let result = execute_one_cached_classified(
+            let result = execute_one_cached_classified_result(
                 state,
                 bus,
                 &(),
                 &mut CoprocPorts::default(),
                 &mut DecodeCache::new(),
                 &mut DirectFetch,
+                &mut false,
             );
             assert_eq!(result.as_ref().map(|_| ()), expected.as_ref().map(|_| ()));
             assert_eq!(format!("{state:?}"), format!("{reference:?}"));
@@ -3622,7 +4381,11 @@ mod tests {
         );
         assert_eq!(state.pc, BUS_BASE);
 
-        let mut allowed = FpSweepBus(MockBus::new(BUS_BASE, BUS_SIZE), Default::default());
+        let mut allowed = FpSweepBus(
+            MockBus::new(BUS_BASE, BUS_SIZE),
+            Default::default(),
+            std::cell::Cell::new(fpccr::ASPEN),
+        );
         allowed.0.load(BUS_BASE, &[0xb0, 0xee, 0x60, 0x0a]);
         let mut outside_it = state.clone();
         outside_it.s[1] = 0x3f80_0000;
@@ -3636,13 +4399,14 @@ mod tests {
         state.it_state = 0x08; // final instruction of IT EQ
         state.apsr.z = true;
         state.s[1] = 0x3f80_0000;
-        execute_one_cached_classified(
+        execute_one_cached_classified_result(
             &mut state,
             &mut allowed,
             &(),
             &mut CoprocPorts::default(),
             &mut DecodeCache::new(),
             &mut DirectFetch,
+            &mut false,
         )
         .unwrap();
         assert_eq!(state.s[0], 0x3f80_0000);

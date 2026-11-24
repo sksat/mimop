@@ -886,35 +886,36 @@ fn vcmpe_matches_vcmp_nzcv() {
 fn vmrs_apsr_nzcv_transfers_fpscr_flags() {
     // VMRS APSR_nzcv, FPSCR copies FPSCR[31:28] into APSR N/Z/C/V and leaves
     // the other APSR bits (Q, GE) untouched.
-    let raw_fpscr = 0xA000_0000u32; // N=1, Z=0, C=1, V=0
-    let mut p = Vec::new();
-    load_imm32(&mut p, 0, raw_fpscr);
-    vmsr(&mut p, 0); // FPSCR = 0xA0000000
-    vmrs(&mut p, 15); // VMRS APSR_nzcv, FPSCR (rt==15)
-    b_dot(&mut p);
+    for bit in 28..=31 {
+        let raw_fpscr = 1u32 << bit;
+        let mut p = Vec::new();
+        load_imm32(&mut p, 0, raw_fpscr);
+        vmsr(&mut p, 0);
+        vmrs(&mut p, 15); // VMRS APSR_nzcv, FPSCR (rt==15)
+        b_dot(&mut p);
 
-    let mut sys = boot_program(&p);
-    enable_cpacr_direct(&mut sys);
-    // Preset unrelated APSR bits to prove they survive the transfer.
-    {
-        let CpuCore::Arm(state) = &mut sys.core0 else {
+        let mut sys = boot_program(&p);
+        enable_cpacr_direct(&mut sys);
+        {
+            let CpuCore::Arm(state) = &mut sys.core0 else {
+                unreachable!()
+            };
+            state.reg.apsr.q = true;
+            state.reg.apsr.ge = 0x5;
+        }
+        run_until_parked(&mut sys, 100);
+
+        assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
+        let CpuCore::Arm(state) = &sys.core0 else {
             unreachable!()
         };
-        state.reg.apsr.q = true;
-        state.reg.apsr.ge = 0x5;
+        assert_eq!(state.reg.apsr.n, bit == 31, "FPSCR bit {bit}: N");
+        assert_eq!(state.reg.apsr.z, bit == 30, "FPSCR bit {bit}: Z");
+        assert_eq!(state.reg.apsr.c, bit == 29, "FPSCR bit {bit}: C");
+        assert_eq!(state.reg.apsr.v, bit == 28, "FPSCR bit {bit}: V");
+        assert!(state.reg.apsr.q, "Q flag untouched by VMRS APSR_nzcv");
+        assert_eq!(state.reg.apsr.ge, 0x5, "GE field untouched");
     }
-    run_until_parked(&mut sys, 100);
-
-    assert!(!sys.is_halted(), "halted: {:?}", sys.halt_reason());
-    let CpuCore::Arm(state) = &sys.core0 else {
-        unreachable!()
-    };
-    assert!(state.reg.apsr.n, "N copied from FPSCR[31]");
-    assert!(!state.reg.apsr.z, "Z copied from FPSCR[30]");
-    assert!(state.reg.apsr.c, "C copied from FPSCR[29]");
-    assert!(!state.reg.apsr.v, "V copied from FPSCR[28]");
-    assert!(state.reg.apsr.q, "Q flag untouched by VMRS APSR_nzcv");
-    assert_eq!(state.reg.apsr.ge, 0x5, "GE field untouched");
 }
 
 /// Build a `VCMP S0,S1 → VMRS APSR_nzcv → BGT` program that writes

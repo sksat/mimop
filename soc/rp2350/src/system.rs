@@ -59,6 +59,7 @@ fn quiet_step<const CORE: usize>(
     ports: &mut CoprocPorts<'_>,
     decode_cache: &mut DecodeCache,
     window: &mut crate::cpu::fetch_window::CachedFetchWindow,
+    fused: &mut crate::cpu::execute::FusedState,
     profile: &mut ProfileCounters,
     expected: &QuietExpected,
 ) -> Option<QuietExit> {
@@ -71,25 +72,26 @@ fn quiet_step<const CORE: usize>(
         ports,
         decode_cache,
         window,
+        fused,
     );
     // Decode-time flags select the checks. Only MAY_WRITE_PC instructions can
     // leave an EXC_RETURN PC. Quiet-class bodies make no bus access besides
     // `read_sysreg32` (pinned by the encoding-sweep unit test), and a checked
     // fetch outside the window (e.g. executable MMIO) returns MEM, so the
     // MMIO / MPU-register test is needed only for MEM instructions.
-    let must_exit = match &result {
-        Err(_) => true,
-        Ok(flags) => {
-            flags.has(InsnFlags::EXIT)
-                || (flags.has(InsnFlags::MAY_WRITE_PC)
-                    && state.mode == crate::cpu::ExecMode::Handler
-                    && crate::cpu::exception::is_exc_return(state.pc))
-                || (flags.has(InsnFlags::MEM)
-                    && (cpu_bus.inner_mut().effects.mmio_accessed || cpu_bus.regs_written()))
-        }
+    let must_exit = if result.is_fault() {
+        true
+    } else {
+        let flags = result.flags();
+        flags.has(InsnFlags::EXIT)
+            || (flags.has(InsnFlags::MAY_WRITE_PC)
+                && state.mode == crate::cpu::ExecMode::Handler
+                && crate::cpu::exception::is_exc_return(state.pc))
+            || (flags.has(InsnFlags::MEM)
+                && (cpu_bus.inner_mut().effects.mmio_accessed || cpu_bus.regs_written()))
     };
     if must_exit {
-        return Some((result.map(|_| ()), pc_before, it_before));
+        return Some((fused.finish(result), pc_before, it_before));
     }
     debug_assert!(!cpu_bus.inner_mut().effects.mmio_accessed);
     debug_assert!(cpu_bus.inner_mut().effects.fifo_event.is_none());
@@ -2427,6 +2429,11 @@ impl Rp2350System {
             }
             let mut quiet_gpio = INLINE_PIO.then(|| QuietGpioResolve::new(cpu_bus.inner().periph));
             let mut window = crate::cpu::fetch_window::CachedFetchWindow::EMPTY;
+            // Once a VFP instruction retires, CP10 permits this core, LSPACT
+            // is clear, and FPCA is set or ASPEN is clear. SCS writes,
+            // exceptions, privilege changes and lazy saves exit this loop;
+            // the fact is discarded at each new loop entry.
+            let mut fused = crate::cpu::execute::FusedState::new();
             while tick < end {
                 if INLINE_PIO {
                     debug_assert_eq!(
@@ -2446,6 +2453,7 @@ impl Rp2350System {
                     &mut ports,
                     &mut self.decode_cache,
                     &mut window,
+                    &mut fused,
                     &mut self.profile,
                     &expected,
                 );
@@ -2583,6 +2591,11 @@ impl Rp2350System {
             }
             let mut quiet_gpio = inline_pio.then(|| QuietGpioResolve::new(cpu_bus.inner().periph));
             let mut windows = [crate::cpu::fetch_window::CachedFetchWindow::EMPTY; 2];
+            // Each core has an independent fact, discarded at loop exit.
+            let mut fused = [
+                crate::cpu::execute::FusedState::new(),
+                crate::cpu::execute::FusedState::new(),
+            ];
             while tick < end {
                 if inline_pio {
                     debug_assert_eq!(
@@ -2604,6 +2617,7 @@ impl Rp2350System {
                         &mut ports,
                         &mut self.decode_cache,
                         &mut windows[0],
+                        &mut fused[0],
                         &mut self.profile,
                         &expected[0],
                     )
@@ -2621,6 +2635,7 @@ impl Rp2350System {
                         &mut ports,
                         &mut self.decode_cache,
                         &mut windows[1],
+                        &mut fused[1],
                         &mut self.profile,
                         &expected[1],
                     )

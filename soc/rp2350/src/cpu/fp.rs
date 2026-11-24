@@ -474,13 +474,24 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>>(
                 BusAccessKind::Write
             };
             preflight_words(bus, ctx, start, count as u32, kind)?;
-            for i in 0..count as usize {
-                let addr = start.wrapping_add(4 * i as u32);
-                let reg = sd as usize + i;
-                if load {
-                    state.s[reg] = bus.read32(ctx, addr)?;
-                } else {
-                    bus.write32(ctx, addr, state.s[reg])?;
+            if load && count == 1 {
+                // A single word: the register write follows the only
+                // fallible access, so no buffer is needed (the common
+                // post-indexed single-register VLDM).
+                state.s[sd as usize] = bus.read32(ctx, start)?;
+            } else if load {
+                // The probe can succeed while a later real read fails. Keep
+                // all S registers untouched until every word has arrived.
+                let mut words = [0u32; 32];
+                for (i, word) in words[..count as usize].iter_mut().enumerate() {
+                    *word = bus.read32(ctx, start.wrapping_add(4 * i as u32))?;
+                }
+                state.s[sd as usize..sd as usize + count as usize]
+                    .copy_from_slice(&words[..count as usize]);
+            } else {
+                for i in 0..count as usize {
+                    let addr = start.wrapping_add(4 * i as u32);
+                    bus.write32(ctx, addr, state.s[sd as usize + i])?;
                 }
             }
             if wback {
