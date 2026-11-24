@@ -93,6 +93,9 @@ struct StepEffects {
     batch_break: bool,
     /// A DMA MMIO access needs the full remainder of the tick.
     dma_escape: bool,
+    /// Next DMA slot in a quiet batch. Kept with bus effects so the CPU
+    /// interpreter carries only the combined peripheral deadline.
+    batch_dma_next: u64,
 }
 
 #[derive(Default)]
@@ -100,6 +103,12 @@ struct DmaStepOutcome {
     escape: bool,
     transferred: bool,
     stalled: bool,
+}
+
+/// Reason a fused CPU loop must finish the current tick outside its bus view.
+enum QuietExit {
+    Cpu(usize, Option<Result<(), execute::CpuError>>),
+    Dma,
 }
 
 /// Execute the reference DMA step with borrows also available inside the fused loops.
@@ -678,35 +687,22 @@ impl Rp2040System {
         {
             self.step_cpu(1);
         }
-        self.tick_tail();
+        self.tick_tail(true);
     }
 
     /// The part of a tick after the CPUs: DMA, PIO, timer, UART RX, ADC,
     /// RTC, PWM, then the post-step settle and `tick + 1`.
     #[inline(never)]
-    fn tick_tail(&mut self) {
+    fn tick_tail(&mut self, dma_slot_pending: bool) {
         // CPU is always due at current_tick — no need to search for earliest.
         // Step subsystems due at current_tick directly in SubsystemId order
         // (CPU0 → DMA → PIO0 → PIO1 → Timer).
         let current_tick = self.current_tick;
 
         // DMA: due when active channels exist
-        if self.dma.next_due(current_tick).is_some() {
+        if self.dma.has_active_channels() && dma_slot_pending {
             self.step_dma();
         }
-        self.tick_tail_body();
-    }
-
-    /// Complete a tick whose DMA slot has already run.
-    #[cold]
-    #[inline(never)]
-    fn tick_tail_after_dma(&mut self) {
-        self.tick_tail_body();
-    }
-
-    #[inline(always)]
-    fn tick_tail_body(&mut self) {
-        let current_tick = self.current_tick;
         self.step_due_pio();
 
         // Timer
@@ -941,7 +937,7 @@ impl Rp2040System {
                 continue;
             }
             if core1_running && (!self.core0.is_wfe_sleeping() || !self.core1.is_wfe_sleeping()) {
-                if self.run_dual_quiet(end, INLINE_PIO, INLINE_DMA) {
+                if self.run_dual_quiet::<INLINE_PIO, INLINE_DMA>(end) {
                     return;
                 }
                 continue;
@@ -991,7 +987,7 @@ impl Rp2040System {
             if INLINE_PIO {
                 if INLINE_DMA && self.dma.has_active_channels() && self.step_dma().escape {
                     self.batch_exits += 1;
-                    self.tick_tail_after_dma();
+                    self.tick_tail(false);
                     return;
                 }
                 self.step_due_pio();
@@ -1013,7 +1009,7 @@ impl Rp2040System {
         if self.bus.take_code_dirty() {
             self.flush_code_caches();
         }
-        let (tick, slow_result, dma_escaped) = {
+        let (tick, slow_result) = {
             let (cpu, nvic, decode_cache) = self.core0.as_parts_mut();
             let mut sys_bus = SystemBus {
                 bus: &mut self.bus,
@@ -1027,22 +1023,19 @@ impl Rp2040System {
             };
             let mut tick = self.current_tick;
             let mut slow_result = None;
-            let mut dma_escaped = false;
-            let mut next_pio = if INLINE_PIO {
+            let mut next = if INLINE_PIO {
                 pio_next_due(sys_bus.periph)
             } else {
                 u64::MAX
             };
-            let mut next_dma = if INLINE_DMA && sys_bus.dma.has_active_channels() {
+            sys_bus.effects.batch_dma_next = if INLINE_DMA && sys_bus.dma.has_active_channels() {
                 tick.0
             } else {
                 u64::MAX
             };
-            let mut next = if INLINE_DMA {
-                next_pio.min(next_dma)
-            } else {
-                next_pio
-            };
+            if INLINE_DMA {
+                next = next.min(sys_bus.effects.batch_dma_next);
+            }
             let mut quiet_gpio = INLINE_PIO.then(|| {
                 QuietGpioResolve::new(
                     sys_bus.periph,
@@ -1051,16 +1044,15 @@ impl Rp2040System {
             });
             while tick < end {
                 if INLINE_PIO {
-                    debug_assert_eq!(next_pio, pio_next_due(sys_bus.periph));
                     debug_assert_eq!(
                         next,
                         if INLINE_DMA {
-                            next_pio.min(next_dma)
+                            pio_next_due(sys_bus.periph).min(sys_bus.effects.batch_dma_next)
                         } else {
-                            next_pio
+                            pio_next_due(sys_bus.periph)
                         }
                     );
-                    if INLINE_DMA && next_dma == u64::MAX {
+                    if INLINE_DMA && sys_bus.effects.batch_dma_next == u64::MAX {
                         debug_assert!(
                             sys_bus
                                 .dma
@@ -1097,11 +1089,11 @@ impl Rp2040System {
                             || cpu.wfe_requested
                             || crate::cpu::exception::is_exc_return(cpu.pc)))
                 {
-                    slow_result = Some(result);
+                    slow_result = Some(QuietExit::Cpu(0, Some(result)));
                     break;
                 }
                 if INLINE_PIO && next == tick.0 {
-                    if INLINE_DMA && next_dma == tick.0 {
+                    if INLINE_DMA && sys_bus.effects.batch_dma_next == tick.0 {
                         let outcome = step_dma_with(
                             sys_bus.bus,
                             sys_bus.periph,
@@ -1111,16 +1103,17 @@ impl Rp2040System {
                             tick,
                         );
                         if outcome.escape {
-                            dma_escaped = true;
+                            slow_result = Some(QuietExit::Dma);
                             break;
                         }
-                        next_dma = if outcome.transferred || outcome.stalled {
+                        sys_bus.effects.batch_dma_next = if outcome.transferred || outcome.stalled {
                             tick.0 + 1
                         } else {
                             u64::MAX
                         };
                     }
-                    if next_pio == tick.0 {
+                    let pio_due = !INLINE_DMA || pio_next_due(sys_bus.periph) == tick.0;
+                    if pio_due {
                         if sys_bus.periph.pio0.next_due_or_max() == tick.0 {
                             sys_bus
                                 .periph
@@ -1133,6 +1126,9 @@ impl Rp2040System {
                                 .pio1
                                 .step(tick, gpio_pin_level_of(&self.resolved_gpio));
                         }
+                        if !INLINE_DMA {
+                            next = pio_next_due(sys_bus.periph);
+                        }
                         quiet_gpio.as_mut().unwrap().settle(
                             sys_bus.periph,
                             &mut self.resolved_gpio,
@@ -1141,18 +1137,15 @@ impl Rp2040System {
                         debug_assert!(!sys_bus.effects.gpio_dirty);
                     }
                     if INLINE_DMA
-                        && next_pio == tick.0
-                        && next_dma == u64::MAX
+                        && pio_due
+                        && sys_bus.effects.batch_dma_next == u64::MAX
                         && sys_bus.dma.has_active_channels()
                     {
-                        next_dma = tick.0 + 1;
+                        sys_bus.effects.batch_dma_next = tick.0 + 1;
                     }
-                    next_pio = pio_next_due(sys_bus.periph);
-                    next = if INLINE_DMA {
-                        next_pio.min(next_dma)
-                    } else {
-                        next_pio
-                    };
+                    if INLINE_DMA {
+                        next = pio_next_due(sys_bus.periph).min(sys_bus.effects.batch_dma_next);
+                    }
                 }
                 if sys_bus.periph.timer.has_armed_alarms() {
                     sys_bus.profile.inc_timer_settles();
@@ -1161,15 +1154,15 @@ impl Rp2040System {
                 sys_bus.bus.reset_banks();
                 tick.advance_one();
             }
-            (tick, slow_result, dma_escaped)
+            (tick, slow_result)
         };
         self.current_tick = tick;
-        if dma_escaped {
+        if matches!(&slow_result, Some(QuietExit::Dma)) {
             self.batch_exits += 1;
-            self.tick_tail_after_dma();
+            self.tick_tail(false);
             return true;
         }
-        if let Some(result) = slow_result {
+        if let Some(QuietExit::Cpu(_, Some(result))) = slow_result {
             self.batch_exits += 1;
             self.finish_cpu_step(0, result);
             if self.effects.batch_break {
@@ -1178,7 +1171,7 @@ impl Rp2040System {
             }
             if INLINE_PIO {
                 if INLINE_DMA && self.dma.has_active_channels() && self.step_dma().escape {
-                    self.tick_tail_after_dma();
+                    self.tick_tail(false);
                     return true;
                 }
                 self.step_due_pio();
@@ -1195,13 +1188,16 @@ impl Rp2040System {
     /// DMA and due PIO run after both cores. Sleep state stays fixed until an
     /// instruction needs post-processing.
     #[inline(never)]
-    fn run_dual_quiet(&mut self, end: Tick, inline_pio: bool, inline_dma: bool) -> bool {
+    fn run_dual_quiet<const INLINE_PIO: bool, const INLINE_DMA: bool>(
+        &mut self,
+        end: Tick,
+    ) -> bool {
         if self.bus.take_code_dirty() {
             self.flush_code_caches();
         }
         let awake0 = !self.core0.is_wfe_sleeping();
         let awake1 = !self.core1.is_wfe_sleeping();
-        let (tick, slow, dma_escaped) = {
+        let (tick, slow) = {
             let (cpu0, nvic0, cache0) = self.core0.as_parts_mut();
             let (cpu1, nvic1, cache1, stack1) = self.core1.as_dual_parts_mut();
             // Swap references at each core boundary, including sleeping cores.
@@ -1219,19 +1215,20 @@ impl Rp2040System {
             };
             let mut tick = self.current_tick;
             let mut slow = None;
-            let mut dma_escaped = false;
-            let mut next_pio = if inline_pio {
+            let mut next = if INLINE_PIO {
                 pio_next_due(sys_bus.periph)
             } else {
                 u64::MAX
             };
-            let mut next_dma = if inline_dma && sys_bus.dma.has_active_channels() {
+            sys_bus.effects.batch_dma_next = if INLINE_DMA && sys_bus.dma.has_active_channels() {
                 tick.0
             } else {
                 u64::MAX
             };
-            let mut next = next_pio.min(next_dma);
-            let mut quiet_gpio = inline_pio.then(|| {
+            if INLINE_DMA {
+                next = next.min(sys_bus.effects.batch_dma_next);
+            }
+            let mut quiet_gpio = INLINE_PIO.then(|| {
                 QuietGpioResolve::new(
                     sys_bus.periph,
                     self.board_gpio_input | self.circuit_gpio_input | self.external_gpio_input,
@@ -1242,10 +1239,12 @@ impl Rp2040System {
             // fetch that sets it exits below, including on CPU1 rollback.
             sys_bus.effects.batch_break = false;
             'ticks: while tick < end {
-                if inline_pio {
-                    debug_assert_eq!(next_pio, pio_next_due(sys_bus.periph));
-                    debug_assert_eq!(next, next_pio.min(next_dma));
-                    if inline_dma && next_dma == u64::MAX {
+                if INLINE_PIO {
+                    debug_assert_eq!(
+                        next,
+                        pio_next_due(sys_bus.periph).min(sys_bus.effects.batch_dma_next)
+                    );
+                    if INLINE_DMA && sys_bus.effects.batch_dma_next == u64::MAX {
                         debug_assert!(
                             sys_bus
                                 .dma
@@ -1269,7 +1268,7 @@ impl Rp2040System {
                                 match cached_decode($cache, $cpu, &mut sys_bus, &master) {
                                     Ok(decoded) => decoded,
                                     Err(e) => {
-                                        slow = Some(($core, Some(Err(e))));
+                                        slow = Some(QuietExit::Cpu($core, Some(Err(e))));
                                         break 'ticks;
                                     }
                                 };
@@ -1304,7 +1303,7 @@ impl Rp2040System {
                                     // Partial writes, ownership and code dirtiness persist.
                                     // None means rollback: skip finish_cpu_step entirely.
                                     if sys_bus.effects.batch_break || sys_bus.bus.is_code_dirty() {
-                                        slow = Some(($core, None));
+                                        slow = Some(QuietExit::Cpu($core, None));
                                         break 'ticks;
                                     }
                                     break 'core;
@@ -1319,7 +1318,7 @@ impl Rp2040System {
                                         || $cpu.wfe_requested
                                         || crate::cpu::exception::is_exc_return($cpu.pc)))
                             {
-                                slow = Some(($core, Some(result)));
+                                slow = Some(QuietExit::Cpu($core, Some(result)));
                                 break 'ticks;
                             }
                             // Also uses this label in the CPU0 expansion.
@@ -1335,8 +1334,8 @@ impl Rp2040System {
                 if awake1 {
                     step_core!(1, MasterId::Cpu1, cpu1, cache1, stack1);
                 }
-                if inline_pio && next == tick.0 {
-                    if next_dma == tick.0 {
+                if INLINE_PIO && next == tick.0 {
+                    if INLINE_DMA && sys_bus.effects.batch_dma_next == tick.0 {
                         let outcome = step_dma_with(
                             sys_bus.bus,
                             sys_bus.periph,
@@ -1346,16 +1345,17 @@ impl Rp2040System {
                             tick,
                         );
                         if outcome.escape {
-                            dma_escaped = true;
+                            slow = Some(QuietExit::Dma);
                             break;
                         }
-                        next_dma = if outcome.transferred || outcome.stalled {
+                        sys_bus.effects.batch_dma_next = if outcome.transferred || outcome.stalled {
                             tick.0 + 1
                         } else {
                             u64::MAX
                         };
                     }
-                    if next_pio == tick.0 {
+                    let pio_due = !INLINE_DMA || pio_next_due(sys_bus.periph) == tick.0;
+                    if pio_due {
                         if sys_bus.periph.pio0.next_due_or_max() == tick.0 {
                             sys_bus
                                 .periph
@@ -1368,6 +1368,9 @@ impl Rp2040System {
                                 .pio1
                                 .step(tick, gpio_pin_level_of(&self.resolved_gpio));
                         }
+                        if !INLINE_DMA {
+                            next = pio_next_due(sys_bus.periph);
+                        }
                         quiet_gpio.as_mut().unwrap().settle(
                             sys_bus.periph,
                             &mut self.resolved_gpio,
@@ -1375,14 +1378,16 @@ impl Rp2040System {
                         );
                         debug_assert!(!sys_bus.effects.gpio_dirty);
                     }
-                    if next_pio == tick.0
-                        && next_dma == u64::MAX
+                    if INLINE_DMA
+                        && pio_due
+                        && sys_bus.effects.batch_dma_next == u64::MAX
                         && sys_bus.dma.has_active_channels()
                     {
-                        next_dma = tick.0 + 1;
+                        sys_bus.effects.batch_dma_next = tick.0 + 1;
                     }
-                    next_pio = pio_next_due(sys_bus.periph);
-                    next = next_pio.min(next_dma);
+                    if INLINE_DMA {
+                        next = pio_next_due(sys_bus.periph).min(sys_bus.effects.batch_dma_next);
+                    }
                 }
                 if sys_bus.periph.timer.has_armed_alarms() {
                     sys_bus.profile.inc_timer_settles();
@@ -1391,15 +1396,15 @@ impl Rp2040System {
                 sys_bus.bus.reset_banks();
                 tick.advance_one();
             }
-            (tick, slow, dma_escaped)
+            (tick, slow)
         };
         self.current_tick = tick;
-        if dma_escaped {
+        if matches!(&slow, Some(QuietExit::Dma)) {
             self.batch_exits += 1;
-            self.tick_tail_after_dma();
+            self.tick_tail(false);
             return true;
         }
-        if let Some((core, result)) = slow {
+        if let Some(QuietExit::Cpu(core, result)) = slow {
             self.batch_exits += 1;
             if let Some(result) = result {
                 self.finish_cpu_step(core, result);
@@ -1419,9 +1424,9 @@ impl Rp2040System {
                 self.tick_body::<false, false>();
                 return true;
             }
-            if inline_pio {
-                if inline_dma && self.dma.has_active_channels() && self.step_dma().escape {
-                    self.tick_tail_after_dma();
+            if INLINE_PIO {
+                if INLINE_DMA && self.dma.has_active_channels() && self.step_dma().escape {
+                    self.tick_tail(false);
                     return true;
                 }
                 self.step_due_pio();
