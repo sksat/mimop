@@ -915,18 +915,18 @@ impl Rp2040System {
         false
     }
 
-    /// CPU0 then CPU1 with one bus view and one inlined interpreter site.
+    /// CPU0 then CPU1 with one bus view and a dedicated interpreter site per core.
     /// Sleep state stays fixed until an instruction needs post-processing.
     #[inline(never)]
     fn run_dual_quiet(&mut self, end: Tick) -> bool {
         if self.bus.take_code_dirty() {
             self.flush_code_caches();
         }
-        let awake = [!self.core0.is_wfe_sleeping(), !self.core1.is_wfe_sleeping()];
+        let awake0 = !self.core0.is_wfe_sleeping();
+        let awake1 = !self.core1.is_wfe_sleeping();
         let (tick, slow) = {
-            let (cpu0, nvic0, cache0, stack0) = self.core0.as_dual_parts_mut();
+            let (cpu0, nvic0, cache0) = self.core0.as_parts_mut();
             let (cpu1, nvic1, cache1, stack1) = self.core1.as_dual_parts_mut();
-            let mut cores = [(cpu0, cache0, stack0), (cpu1, cache1, stack1)];
             // Swap references at each core boundary, including sleeping cores.
             // Every complete tick leaves the bus bound to CPU1 again.
             let mut next_nvic = nvic0;
@@ -942,65 +942,86 @@ impl Rp2040System {
             };
             let mut tick = self.current_tick;
             let mut slow = None;
+            // Quiet instructions cannot set batch_break; a full instruction or
+            // fetch that sets it exits below, including on CPU1 rollback.
+            sys_bus.effects.batch_break = false;
             'ticks: while tick < end {
                 sys_bus.profile.inc_total_steps();
                 self.fused_dual_ticks += 1;
-                sys_bus.effects.batch_break = false;
-                for (c, (cpu, cache, stack)) in cores.iter_mut().enumerate() {
-                    std::mem::swap(&mut sys_bus.nvic, &mut next_nvic);
-                    if !awake[c] {
-                        continue;
-                    }
-                    sys_bus.core_id = c as u32;
-                    sys_bus.current_tick = tick;
-                    sys_bus.profile.inc_cpu_steps();
-                    let master = if c == 0 {
-                        MasterId::Cpu0
-                    } else {
-                        MasterId::Cpu1
-                    };
-                    let mut snapshot = None;
-                    let (result, full) = match cached_decode(cache, cpu, &mut sys_bus, &master) {
-                        Ok((insn, width, full)) => {
-                            // Only full instructions can write SRAM. With DMA idle,
-                            // CPU0 is the only possible prior owner this tick.
-                            if c == 1 && full && sys_bus.bus.has_prior_sram_owner() {
-                                snapshot = Some(((**cpu).clone(), stack.len()));
+                sys_bus.current_tick = tick;
+                // Expand two monomorphic execute sites without per-core indexing
+                // or tuples of references. Only CPU1 expands the snapshot code.
+                macro_rules! step_core {
+                    ($core:literal, $master:expr, $cpu:ident, $cache:ident $(, $stack:ident)?) => {
+                        'core: {
+                            sys_bus.core_id = $core;
+                            sys_bus.profile.inc_cpu_steps();
+                            let master = $master;
+                            let (insn, width, full) =
+                                match cached_decode($cache, $cpu, &mut sys_bus, &master) {
+                                    Ok(decoded) => decoded,
+                                    Err(e) => {
+                                        slow = Some(($core, Some(Err(e))));
+                                        break 'ticks;
+                                    }
+                                };
+                            $(
+                                // Only full instructions can write SRAM. With DMA idle,
+                                // CPU0 is the only possible prior owner this tick.
+                                // Keep the clone in a local: the optional value carries
+                                // only a reference and depth, never a CpuState payload.
+                                let mut saved;
+                                let snapshot = if full && sys_bus.bus.has_prior_sram_owner() {
+                                    saved = $cpu.clone();
+                                    Some((&mut saved, $stack.len()))
+                                } else {
+                                    None
+                                };
+                            )?
+                            let result = execute::execute_decoded(
+                                $cpu, &mut sys_bus, &master, insn, width,
+                            );
+                            $(
+                                if let Some((saved, depth)) = snapshot
+                                    && sys_bus.bus.was_stalled(&master)
+                                {
+                                    std::mem::swap($cpu, saved);
+                                    $stack.truncate(depth);
+                                    sys_bus.profile.inc_cpu_stalls();
+                                    sys_bus.effects.cpu_flags = 0;
+                                    // Partial writes, ownership and code dirtiness persist.
+                                    // None means rollback: skip finish_cpu_step entirely.
+                                    if sys_bus.effects.batch_break || sys_bus.bus.is_code_dirty() {
+                                        slow = Some(($core, None));
+                                        break 'ticks;
+                                    }
+                                    break 'core;
+                                }
+                            )?
+                            if result.is_err()
+                                || (full
+                                    && (sys_bus.effects.batch_break
+                                        || sys_bus.effects.cpu_flags != 0
+                                        || sys_bus.bus.is_code_dirty()
+                                        || $cpu.sev_requested
+                                        || $cpu.wfe_requested
+                                        || crate::cpu::exception::is_exc_return($cpu.pc)))
+                            {
+                                slow = Some(($core, Some(result)));
+                                break 'ticks;
                             }
-                            (
-                                execute::execute_decoded(cpu, &mut sys_bus, &master, insn, width),
-                                full,
-                            )
+                            // Also uses this label in the CPU0 expansion.
+                            break 'core;
                         }
-                        Err(e) => (Err(e), false),
                     };
-                    if let Some((saved, depth)) = snapshot
-                        && sys_bus.bus.was_stalled(&master)
-                    {
-                        **cpu = saved;
-                        stack.truncate(depth);
-                        sys_bus.profile.inc_cpu_stalls();
-                        sys_bus.effects.cpu_flags = 0;
-                        // Partial writes, ownership and code dirtiness persist.
-                        // None means rollback: skip finish_cpu_step entirely.
-                        if sys_bus.effects.batch_break || sys_bus.bus.is_code_dirty() {
-                            slow = Some((c, None));
-                            break 'ticks;
-                        }
-                        continue;
-                    }
-                    if result.is_err()
-                        || (full
-                            && (sys_bus.effects.batch_break
-                                || sys_bus.effects.cpu_flags != 0
-                                || sys_bus.bus.is_code_dirty()
-                                || cpu.sev_requested
-                                || cpu.wfe_requested
-                                || crate::cpu::exception::is_exc_return(cpu.pc)))
-                    {
-                        slow = Some((c, Some(result)));
-                        break 'ticks;
-                    }
+                }
+                std::mem::swap(&mut sys_bus.nvic, &mut next_nvic);
+                if awake0 {
+                    step_core!(0, MasterId::Cpu0, cpu0, cache0);
+                }
+                std::mem::swap(&mut sys_bus.nvic, &mut next_nvic);
+                if awake1 {
+                    step_core!(1, MasterId::Cpu1, cpu1, cache1, stack1);
                 }
                 if sys_bus.periph.timer.has_armed_alarms() {
                     sys_bus.profile.inc_timer_settles();
