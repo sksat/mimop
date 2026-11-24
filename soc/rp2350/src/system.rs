@@ -3261,10 +3261,11 @@ impl<'a> Rp2350DmaBus<'a> {
                     1 => &self.periph.pio1,
                     _ => &self.periph.pio2,
                 };
-                let fifo = (PIO_TXF0..=PIO_TXF3).contains(&offset)
-                    || (PIO_RXF0..=PIO_RXF3).contains(&offset);
-                self.effects.dma_escape |=
-                    !(fifo && pio.cpu_access_stays_local(offset & !3, is_write));
+                // Sub-word FIFO accesses push / pop the containing word.
+                let word = offset & !3;
+                let fifo =
+                    (PIO_TXF0..=PIO_TXF3).contains(&word) || (PIO_RXF0..=PIO_RXF3).contains(&word);
+                self.effects.dma_escape |= !(fifo && pio.cpu_access_stays_local(word, is_write));
             }
             _ => self.effects.dma_escape = true,
         }

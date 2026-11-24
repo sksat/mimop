@@ -384,6 +384,7 @@ fn dma_fifo_and_escape_equivalence() {
     for (source, dest, size, escapes) in [
         (0x2000_0100, 0x5020_0010, 2, false), // PIO0 TXF
         (0x2000_0100, 0x5020_0010, 0, false), // native byte TXF
+        (0x2000_0100, 0x5020_001d, 0, false), // byte inside TXF3
         (0x5020_0020, 0x2000_0200, 0, false), // RXF byte pop
         (0x2000_0100, 0x4003_4000, 2, true),  // UART DR
         (0x2000_0100, 0x4003_4000, 0, true),  // native byte UART DR
@@ -403,6 +404,8 @@ fn dma_fifo_and_escape_equivalence() {
         probe.run_until(Tick(8));
         if escapes {
             assert!(probe.batch_exits() > 0);
+        } else {
+            assert_eq!(probe.batch_exits(), 0, "{dest:#x} must stay in the window");
         }
     }
 }
