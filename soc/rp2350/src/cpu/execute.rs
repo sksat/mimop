@@ -894,6 +894,19 @@ pub(crate) struct FusedOutcome(u16);
 impl FusedOutcome {
     const FAULT: Self = Self(0x100);
 
+    pub(crate) fn exit_mask(mode: ExecMode) -> u16 {
+        let mut flags = InsnFlags::EXIT | InsnFlags::MEM;
+        if mode == ExecMode::Handler {
+            flags |= InsnFlags::MAY_WRITE_PC;
+        }
+        Self::FAULT.0 | u16::from(flags)
+    }
+
+    #[inline(always)]
+    pub(crate) fn intersects(self, mask: u16) -> bool {
+        self.0 & mask != 0
+    }
+
     #[inline(always)]
     fn success(flags: InsnFlags) -> Self {
         Self(u16::from(flags.bits()))
@@ -1183,9 +1196,7 @@ fn execute_one_fused<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
     fast_fetch: &mut impl FetchPolicy<Ctx, B>,
     fused: &mut FusedState,
 ) -> FusedOutcome {
-    if !state.epsr_t {
-        return fused.fault(CpuError::InvalidState { target: state.pc });
-    }
+    debug_assert!(state.epsr_t);
     let slot = decoder.peek(state.pc);
     let hw1 = match fast_fetch.halfword(bus, ctx, state.pc) {
         Some(value) => value,
@@ -3211,6 +3222,9 @@ mod tests {
         fast_fetch: &mut impl FetchPolicy<Ctx, B>,
         fp_ready: &mut bool,
     ) -> Result<InsnFlags, CpuError> {
+        if !state.epsr_t {
+            return Err(CpuError::InvalidState { target: state.pc });
+        }
         let mut fused = FusedState::new();
         fused.fp_ready = *fp_ready;
         let outcome = super::execute_one_cached_classified(

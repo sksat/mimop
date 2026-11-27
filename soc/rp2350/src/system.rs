@@ -26,7 +26,7 @@ use essiun_rp_common::write_kind::WriteKind;
 
 use crate::cpu::coproc::CoprocPorts;
 use crate::cpu::decode_cache::DecodeCache;
-use crate::cpu::execute::execute_one_cached;
+use crate::cpu::execute::{FusedOutcome, execute_one_cached};
 use crate::cpu::fetch_window::{FetchWindow, Memory, WindowFetch};
 use crate::cpu::rcp::{Rcp, RcpPort};
 use crate::exclusive::{ExclusiveWrite, GlobalMonitor, Master};
@@ -44,7 +44,17 @@ use crate::uart::{UART0_BASE, UART1_BASE, Uart};
 
 type QuietExit = (Result<(), crate::cpu::execute::CpuError>, u32, u8);
 
+fn invalid_thumb_exit(state: &crate::cpu::CpuState) -> QuietExit {
+    (
+        Err(crate::cpu::execute::CpuError::InvalidState { target: state.pc }),
+        state.pc,
+        state.it_state,
+    )
+}
+
 struct QuietExpected {
+    mode: crate::cpu::ExecMode,
+    exit_mask: u16,
     privileged: bool,
     negative: bool,
     irq_mask: crate::nvic::IrqMask,
@@ -64,6 +74,7 @@ fn quiet_step<const CORE: usize>(
     expected: &QuietExpected,
 ) -> Option<QuietExit> {
     use crate::cpu::decode_cache::InsnFlags;
+    debug_assert_eq!(state.mode, expected.mode);
     let (pc_before, it_before) = (state.pc, state.it_state);
     let result = crate::cpu::execute::execute_one_cached_classified(
         state,
@@ -79,19 +90,21 @@ fn quiet_step<const CORE: usize>(
     // `read_sysreg32` (pinned by the encoding-sweep unit test), and a checked
     // fetch outside the window (e.g. executable MMIO) returns MEM, so the
     // MMIO / MPU-register test is needed only for MEM instructions.
-    let must_exit = if result.is_fault() {
-        true
-    } else {
-        let flags = result.flags();
-        flags.has(InsnFlags::EXIT)
-            || (flags.has(InsnFlags::MAY_WRITE_PC)
-                && state.mode == crate::cpu::ExecMode::Handler
-                && crate::cpu::exception::is_exc_return(state.pc))
-            || (flags.has(InsnFlags::MEM)
-                && (cpu_bus.inner_mut().effects.mmio_accessed || cpu_bus.regs_written()))
-    };
-    if must_exit {
-        return Some((fused.finish(result), pc_before, it_before));
+    if result.intersects(expected.exit_mask) {
+        let must_exit = if result.is_fault() {
+            true
+        } else {
+            let flags = result.flags();
+            flags.has(InsnFlags::EXIT)
+                || (flags.has(InsnFlags::MAY_WRITE_PC)
+                    && state.mode == crate::cpu::ExecMode::Handler
+                    && crate::cpu::exception::is_exc_return(state.pc))
+                || (flags.has(InsnFlags::MEM)
+                    && (cpu_bus.inner_mut().effects.mmio_accessed || cpu_bus.regs_written()))
+        };
+        if must_exit {
+            return Some((fused.finish(result), pc_before, it_before));
+        }
     }
     debug_assert!(!cpu_bus.inner_mut().effects.mmio_accessed);
     debug_assert!(cpu_bus.inner_mut().effects.fifo_event.is_none());
@@ -2383,10 +2396,18 @@ impl Rp2350System {
                 gpio_dirty: self.gpio_dirty,
                 ..BusEffects::default()
             };
+            if !state.epsr_t && self.current_tick < end {
+                let exit = invalid_thumb_exit(state);
+                self.profile.inc_total_steps();
+                self.fused_ticks += 1;
+                return self.finish_quiet_exit::<false, INLINE_DMA>(0, exit, effects, INLINE_PIO);
+            }
             let privileged = crate::cpu::coproc::is_privileged(state);
             let negative = mpu_negative_priority(&self.mpu0, state, &self.scs0);
             let irq_mask = crate::sysexc::icsr_mask_of(state);
             let expected = QuietExpected {
+                mode: state.mode,
+                exit_mask: FusedOutcome::exit_mask(state.mode),
                 privileged,
                 negative,
                 irq_mask,
@@ -2540,6 +2561,8 @@ impl Rp2350System {
                 ),
             ];
             let expected = std::array::from_fn::<_, 2, _>(|core| QuietExpected {
+                mode: states[core].mode,
+                exit_mask: FusedOutcome::exit_mask(states[core].mode),
                 privileged: privileged[core],
                 negative: negative[core],
                 irq_mask: irq_masks[core],
@@ -2596,6 +2619,36 @@ impl Rp2350System {
                 crate::cpu::execute::FusedState::new(),
                 crate::cpu::execute::FusedState::new(),
             ];
+            // An invalid second core still takes its fault after the first core's
+            // instruction. An earlier core 0 exit owns the rest of that tick.
+            let end = if tick < end && ((awake0 && !state0.epsr_t) || (awake1 && !state1.epsr_t)) {
+                self.profile.inc_total_steps();
+                fused_ticks += 1;
+                let core0_exit = if !awake0 {
+                    None
+                } else if !state0.epsr_t {
+                    Some(invalid_thumb_exit(state0))
+                } else {
+                    quiet_step::<0>(
+                        state0,
+                        &mut cpu_bus,
+                        &mut ports,
+                        &mut self.decode_cache,
+                        &mut windows[0],
+                        &mut fused[0],
+                        &mut self.profile,
+                        &expected[0],
+                    )
+                };
+                let (core, (result, pc, it)) = match core0_exit {
+                    Some(exit) => (0, exit),
+                    None => (1, invalid_thumb_exit(state1)),
+                };
+                slow = Some((core, result, pc, it));
+                tick
+            } else {
+                end
+            };
             while tick < end {
                 if inline_pio {
                     debug_assert_eq!(

@@ -2933,6 +2933,50 @@ fn fused_self_modifying_code_sees_new_encoding() {
 }
 
 #[test]
+fn fused_entry_invalid_thumb_state() {
+    for core in 0..2 {
+        let make = || {
+            let mut sys = settled(if core == 0 {
+                single(&COUNTER, |_| {})
+            } else {
+                dual(&COUNTER, &COUNTER, |_| {})
+            });
+            fault_handler(&mut sys, 6);
+            let scs = if core == 0 {
+                &mut sys.scs0
+            } else {
+                &mut sys.scs1
+            };
+            scs.write(0xD24, 1 << 18);
+            cpu(&mut sys, core).reg.epsr_t = false;
+            sys
+        };
+        check(make, 12);
+        let mut sys = make();
+        sys.run_until(Tick(sys.current_tick().0 + 1));
+        let scs = if core == 0 { &sys.scs0 } else { &sys.scs1 };
+        assert_eq!(scs.vectactive(), 6);
+        assert_ne!(scs.cfsr() & (1 << 17), 0); // INVSTATE
+    }
+}
+
+#[test]
+fn fused_thread_bx_exc_return_value() {
+    let code = fused_prefix(vec![0x4770]); // bx lr
+    let make = || {
+        single(&code, |sys| {
+            cpu(sys, 0).reg.lr = 0xffff_fff9;
+            fault_handler(sys, 3);
+        })
+    };
+    check(make, 20);
+    let mut sys = make();
+    sys.run_until(Tick(code.len() as u64));
+    assert_eq!(cpu(&mut sys, 0).reg.pc, 0xffff_fff8);
+    assert_eq!(sys.scs0.vectactive(), 0);
+}
+
+#[test]
 fn fused_handler_returns_via_bx_and_pop() {
     for handler in [
         &[0x3401, 0x3401, 0x4770][..],
