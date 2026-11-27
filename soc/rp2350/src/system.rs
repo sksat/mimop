@@ -44,14 +44,6 @@ use crate::uart::{UART0_BASE, UART1_BASE, Uart};
 
 type QuietExit = (Result<(), crate::cpu::execute::CpuError>, u32, u8);
 
-fn invalid_thumb_exit(state: &crate::cpu::CpuState) -> QuietExit {
-    (
-        Err(crate::cpu::execute::CpuError::InvalidState { target: state.pc }),
-        state.pc,
-        state.it_state,
-    )
-}
-
 struct QuietExpected {
     mode: crate::cpu::ExecMode,
     exit_mask: u16,
@@ -2306,7 +2298,7 @@ impl Rp2350System {
                 core1_running, self.core1_running,
                 "core 1 run state changed inside a CPU-only batch"
             );
-            if !core1_running && !self.is_asleep(0) && matches!(self.core0, CpuCore::Arm(_)) {
+            if !core1_running && !self.is_asleep(0) && self.arm_thumb_state(0) {
                 let alive = self.run_core0_quiet::<INLINE_PIO, INLINE_DMA>(end);
                 if !alive {
                     return false;
@@ -2320,6 +2312,8 @@ impl Rp2350System {
                 && matches!(self.core0, CpuCore::Arm(_))
                 && matches!(self.core1, CpuCore::Arm(_))
                 && (!self.is_asleep(0) || !self.is_asleep(1))
+                && (self.is_asleep(0) || self.arm_thumb_state(0))
+                && (self.is_asleep(1) || self.arm_thumb_state(1))
             {
                 if !(if INLINE_DMA {
                     self.run_dual_quiet::<true>(end, INLINE_PIO)
@@ -2396,12 +2390,10 @@ impl Rp2350System {
                 gpio_dirty: self.gpio_dirty,
                 ..BusEffects::default()
             };
-            if !state.epsr_t && self.current_tick < end {
-                let exit = invalid_thumb_exit(state);
-                self.profile.inc_total_steps();
-                self.fused_ticks += 1;
-                return self.finish_quiet_exit::<false, INLINE_DMA>(0, exit, effects, INLINE_PIO);
-            }
+            // `run_cpu_only_ticks` enters with EPSR.T = 1, and no
+            // retiring instruction clears it (interworking targets with
+            // bit 0 clear fault first), so the fused path does not test it.
+            debug_assert!(state.epsr_t);
             let privileged = crate::cpu::coproc::is_privileged(state);
             let negative = mpu_negative_priority(&self.mpu0, state, &self.scs0);
             let irq_mask = crate::sysexc::icsr_mask_of(state);
@@ -2619,36 +2611,8 @@ impl Rp2350System {
                 crate::cpu::execute::FusedState::new(),
                 crate::cpu::execute::FusedState::new(),
             ];
-            // An invalid second core still takes its fault after the first core's
-            // instruction. An earlier core 0 exit owns the rest of that tick.
-            let end = if tick < end && ((awake0 && !state0.epsr_t) || (awake1 && !state1.epsr_t)) {
-                self.profile.inc_total_steps();
-                fused_ticks += 1;
-                let core0_exit = if !awake0 {
-                    None
-                } else if !state0.epsr_t {
-                    Some(invalid_thumb_exit(state0))
-                } else {
-                    quiet_step::<0>(
-                        state0,
-                        &mut cpu_bus,
-                        &mut ports,
-                        &mut self.decode_cache,
-                        &mut windows[0],
-                        &mut fused[0],
-                        &mut self.profile,
-                        &expected[0],
-                    )
-                };
-                let (core, (result, pc, it)) = match core0_exit {
-                    Some(exit) => (0, exit),
-                    None => (1, invalid_thumb_exit(state1)),
-                };
-                slow = Some((core, result, pc, it));
-                tick
-            } else {
-                end
-            };
+            debug_assert!(!awake0 || state0.epsr_t);
+            debug_assert!(!awake1 || state1.epsr_t);
             while tick < end {
                 if inline_pio {
                     debug_assert_eq!(
@@ -2796,6 +2760,19 @@ impl Rp2350System {
         }
         self.count_quiet_tick_probes(DUAL);
         true
+    }
+
+    /// Whether core `core_id` is an ARM core with EPSR.T = 1. The fused
+    /// loops do not test EPSR.T per instruction; a core with T = 0 (its next
+    /// instruction faults INVSTATE) takes the per-tick `step_core` path.
+    #[inline(always)]
+    fn arm_thumb_state(&self, core_id: usize) -> bool {
+        let core = if core_id == 0 {
+            &self.core0
+        } else {
+            &self.core1
+        };
+        matches!(core, CpuCore::Arm(state) if state.epsr_t)
     }
 
     /// Whether `core_id` sleeps in WFE or WFI (its `step_core` is a no-op).
