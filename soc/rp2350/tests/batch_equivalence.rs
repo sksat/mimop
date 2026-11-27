@@ -3806,3 +3806,45 @@ fn store_replaces_cached_instruction_with_other_width() {
         assert!(s.fused_ticks() > 0);
     }
 }
+
+#[test]
+fn data_access_memory_edges() {
+    // r1 points to the last doubleword, r2 to the last word, r3 is unaligned.
+    let edge_loop = [
+        0x6010, 0x6815, // str r0,[r2]; ldr r5,[r2]
+        0x70d0, 0x78d5, // strb/ldrb at the last byte
+        0x8050, 0x8855, // strh/ldrh at the last halfword
+        0xe9c1, 0x0500, 0xe9d1, 0x6700, // strd r0,r5; ldrd r6,r7
+        0x681d, 0xe7f3, // unaligned ldr r5,[r3]; branch to start
+    ];
+    let run = |tail: &[u16]| {
+        let make = || {
+            single(&fused_prefix(tail.to_vec()), |s| {
+                let regs = &mut cpu(s, 0).reg.r;
+                regs[0] = 0x7654_3210;
+                regs[1] = 0x2008_1ff8;
+                regs[2] = 0x2008_1ffc;
+                regs[3] = regs[1] + 1;
+                regs[4] = 0; // prefix increments r4; the resulting address is still ROM
+                fault_handler(s, 3);
+            })
+        };
+        check(make, 40);
+        let mut s = make();
+        s.run_until(Tick(40));
+        assert!(s.fused_ticks() >= 12);
+        s
+    };
+    let mut s = run(&edge_loop);
+    assert_eq!(s.scs0.cfsr(), 0);
+    assert_eq!(reg(&mut s, 0, 6), 0x7654_3210);
+    assert_eq!(reg(&mut s, 0, 7), 0x3210);
+
+    let s = run(&[0xe9d3, 0x6700, 0xe7fe]); // misaligned ldrd
+    assert_ne!(s.scs0.cfsr() & essiun_rp2350::scs::cfsr::UNALIGNED, 0);
+
+    // The bus reports a failed ROM store as Unmapped. ROM has a mapped
+    // slave, so the executor halts on the bus error before exception delivery.
+    let s = run(&[0x6020, 0xe7fe]);
+    assert!(s.halt_reason().unwrap().contains("Unmapped"));
+}

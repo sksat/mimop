@@ -2997,13 +2997,22 @@ pub(super) fn read32_any<Ctx, B: BusAccessor<Ctx>>(
     if addr.is_multiple_of(4) {
         bus.read32(ctx, addr)
     } else {
-        check_unaligned(bus, ctx, addr, AccessWidth::Word, BusAccessKind::Read)?;
-        let mut value = 0u32;
-        for i in 0..4 {
-            value |= (bus.read8(ctx, addr.wrapping_add(i))? as u32) << (8 * i);
-        }
-        Ok(value)
+        read32_unaligned(bus, ctx, addr)
     }
+}
+
+#[inline(never)]
+fn read32_unaligned<Ctx, B: BusAccessor<Ctx>>(
+    bus: &mut B,
+    ctx: &Ctx,
+    addr: u32,
+) -> Result<u32, BusError> {
+    check_unaligned(bus, ctx, addr, AccessWidth::Word, BusAccessKind::Read)?;
+    let mut value = 0u32;
+    for i in 0..4 {
+        value |= (bus.read8(ctx, addr.wrapping_add(i))? as u32) << (8 * i);
+    }
+    Ok(value)
 }
 
 fn write16_any<Ctx, B: BusAccessor<Ctx>>(
@@ -3031,12 +3040,22 @@ pub(super) fn write32_any<Ctx, B: BusAccessor<Ctx>>(
     if addr.is_multiple_of(4) {
         bus.write32(ctx, addr, value)
     } else {
-        check_unaligned(bus, ctx, addr, AccessWidth::Word, BusAccessKind::Write)?;
-        for i in 0..4 {
-            bus.write8(ctx, addr.wrapping_add(i), (value >> (8 * i)) as u8)?;
-        }
-        Ok(())
+        write32_unaligned(bus, ctx, addr, value)
     }
+}
+
+#[inline(never)]
+fn write32_unaligned<Ctx, B: BusAccessor<Ctx>>(
+    bus: &mut B,
+    ctx: &Ctx,
+    addr: u32,
+    value: u32,
+) -> Result<(), BusError> {
+    check_unaligned(bus, ctx, addr, AccessWidth::Word, BusAccessKind::Write)?;
+    for i in 0..4 {
+        bus.write8(ctx, addr.wrapping_add(i), (value >> (8 * i)) as u8)?;
+    }
+    Ok(())
 }
 
 /// Perform the actual memory access for a Thumb-2 32-bit load/store single.

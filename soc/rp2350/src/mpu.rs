@@ -617,6 +617,28 @@ impl<'m, B> MpuCheckedBus<'m, B> {
 /// kept out of line so the MPU-off fast path stays a pass-through.
 impl<'m, B> MpuCheckedBus<'m, B> {
     #[inline(never)]
+    fn probe_words_slow<Ctx>(
+        &self,
+        ctx: &Ctx,
+        addr: u32,
+        count: u32,
+        kind: BusAccessKind,
+    ) -> Result<(), BusError>
+    where
+        B: BusAccessor<Ctx>,
+    {
+        for i in 0..count {
+            self.probe(
+                ctx,
+                addr.wrapping_add(i.wrapping_mul(4)),
+                AccessWidth::Word,
+                kind,
+            )?;
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
     fn read8_slow<Ctx>(&mut self, ctx: &Ctx, address: u32) -> Result<u8, BusError>
     where
         B: BusAccessor<Ctx>,
@@ -785,6 +807,7 @@ impl<'m, Ctx, B: BusAccessor<Ctx>> BusAccessor<Ctx> for MpuCheckedBus<'m, B> {
         inner
     }
 
+    #[inline(always)]
     fn probe_words(
         &self,
         ctx: &Ctx,
@@ -798,15 +821,7 @@ impl<'m, Ctx, B: BusAccessor<Ctx>> BusAccessor<Ctx> for MpuCheckedBus<'m, B> {
                 return self.inner.probe_words(ctx, addr, count, kind);
             }
         }
-        for i in 0..count {
-            self.probe(
-                ctx,
-                addr.wrapping_add(i.wrapping_mul(4)),
-                AccessWidth::Word,
-                kind,
-            )?;
-        }
-        Ok(())
+        self.probe_words_slow(ctx, addr, count, kind)
     }
 
     /// Instruction fetch: always checked (the default memory map's

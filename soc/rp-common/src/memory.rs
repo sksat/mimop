@@ -48,6 +48,37 @@ impl FlatMemory {
         self.data[offset..offset + data.len()].copy_from_slice(data);
     }
 
+    // Take the last N bytes of the prefix ending at the access. Saturation
+    // on wasm32 gives usize::MAX, outside any Vec<u8>, so the same slice
+    // bounds check rejects both overflow and accesses beyond the memory.
+    #[inline(always)]
+    fn access_end<const N: usize>(&self, address: u32) -> usize {
+        (address.wrapping_sub(self.base) as usize).saturating_add(N)
+    }
+
+    #[inline(always)]
+    pub(crate) fn read_bytes<const N: usize>(&self, address: u32) -> Option<[u8; N]> {
+        let end = self.access_end::<N>(address);
+        self.data.get(..end)?.last_chunk().copied()
+    }
+
+    #[inline(always)]
+    pub(crate) fn write_bytes<const N: usize>(&mut self, address: u32, value: [u8; N]) -> bool {
+        if self.read_only {
+            return false;
+        }
+        let end = self.access_end::<N>(address);
+        let Some(bytes) = self
+            .data
+            .get_mut(..end)
+            .and_then(|prefix| prefix.last_chunk_mut())
+        else {
+            return false;
+        };
+        *bytes = value;
+        true
+    }
+
     fn offset(&self, address: u32) -> Option<usize> {
         let offset = address.wrapping_sub(self.base) as usize;
         if offset < self.data.len() {

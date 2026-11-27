@@ -3694,6 +3694,7 @@ impl<'a> SystemBus<'a> {
 /// `SystemBus` view back to `step_core`. Grouped behind a single `&mut`
 /// for the same per-instruction construction-cost reason as
 /// [`Peripherals`].
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 #[derive(Default)]
 struct BusEffects {
     /// GPIO output / FUNCSEL may have changed (seeded from, and written
@@ -4065,58 +4066,9 @@ impl WindowFetch for SystemBus<'_> {
     }
 }
 
-impl<'a> BusAccessor<()> for SystemBus<'a> {
-    fn probe_words(
-        &self,
-        ctx: &(),
-        addr: u32,
-        count: u32,
-        kind: BusAccessKind,
-    ) -> Result<(), BusError> {
-        if addr.is_multiple_of(4) {
-            let end = u64::from(addr) + 4 * u64::from(count);
-            for memory in [self.bus.sram(), self.bus.rom(), self.bus.xip()] {
-                if addr >= memory.base()
-                    && end <= u64::from(memory.base()) + memory.size() as u64
-                    && (kind == BusAccessKind::Read || !memory.is_read_only())
-                {
-                    return Ok(());
-                }
-            }
-        }
-        for i in 0..count {
-            self.probe(
-                ctx,
-                addr.wrapping_add(i.wrapping_mul(4)),
-                AccessWidth::Word,
-                kind,
-            )?;
-        }
-        Ok(())
-    }
-
-    /// Mirrors the access paths below: memory first (an alignment error
-    /// there is final), then MMIO routing of the containing word.
-    fn probe(
-        &self,
-        ctx: &(),
-        address: u32,
-        width: AccessWidth,
-        kind: BusAccessKind,
-    ) -> Result<(), BusError> {
-        match BusAccessor::<()>::probe(&*self.bus, ctx, address, width, kind) {
-            Ok(()) => return Ok(()),
-            Err(e @ BusError::Alignment { .. }) => return Err(e),
-            Err(_) => {}
-        }
-        if self.mmio_routable(address & !3) {
-            Ok(())
-        } else {
-            Err(BusError::Unmapped { address })
-        }
-    }
-
-    fn read8(&mut self, ctx: &(), address: u32) -> Result<u8, BusError> {
+impl SystemBus<'_> {
+    #[inline(never)]
+    fn read8_slow(&mut self, ctx: &(), address: u32) -> Result<u8, BusError> {
         if let Ok(v) = self.bus.read8(ctx, address) {
             return Ok(v);
         }
@@ -4127,64 +4079,8 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
         Err(BusError::Unmapped { address })
     }
 
-    fn read16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
-        match self.bus.read16(ctx, address) {
-            Ok(v) => return Ok(v),
-            // A strict access to a misaligned address faults; MMIO routing
-            // must not paper over it (`read16_any` splits MemU accesses).
-            Err(e @ BusError::Alignment { .. }) => return Err(e),
-            Err(_) => {}
-        }
-        if let Some(word) = self.route_read32(address & !3) {
-            let hw_idx = (address >> 1) & 1;
-            return Ok((word >> (hw_idx * 16)) as u16);
-        }
-        Err(BusError::Unmapped { address })
-    }
-
-    /// Instruction fetch: the same access as [`Self::read16`] (the MPU
-    /// decorator has already checked execute permission), with the
-    /// side-effect-free ROM / XIP / SRAM case inlined so the per-
-    /// instruction fetch skips the `Result` plumbing of the generic path.
-    /// Anything else (misaligned, MMIO, unmapped) takes `read16` itself.
-    #[inline(always)]
-    fn fetch16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
-        if let Some(v) = self.bus.read16_memory(address) {
-            return Ok(v);
-        }
-        self.read16(ctx, address)
-    }
-
-    #[inline(always)]
-    fn fetch16_fast(&self, _ctx: &(), address: u32) -> Option<u16> {
-        self.bus.read16_memory(address)
-    }
-
-    fn read32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
-        match self.bus.read32(ctx, address) {
-            Ok(v) => return Ok(v),
-            Err(e @ BusError::Alignment { .. }) => return Err(e),
-            Err(_) => {}
-        }
-        self.route_read32(address)
-            .ok_or(BusError::Unmapped { address })
-    }
-
-    #[inline(always)]
-    fn read_sysreg32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
-        match address {
-            0xE000_ED14 | 0xE000_ED88 | 0xE000_EF34 | 0xE000_EF38 | 0xE000_EF3C => {
-                let offset = address - 0xE000_E000;
-                Ok(self
-                    .nvic
-                    .read_reg(offset)
-                    .unwrap_or_else(|| self.scs.read(offset)))
-            }
-            _ => self.read32(ctx, address),
-        }
-    }
-
-    fn write8(&mut self, ctx: &(), address: u32, value: u8) -> Result<(), BusError> {
+    #[inline(never)]
+    fn write8_slow(&mut self, ctx: &(), address: u32, value: u8) -> Result<(), BusError> {
         if self.bus.write8(ctx, address, value).is_ok() {
             self.monitor
                 .observe_write(Master::Core(self.core_id), address, 1);
@@ -4205,7 +4101,24 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
         Err(BusError::Unmapped { address })
     }
 
-    fn write16(&mut self, ctx: &(), address: u32, value: u16) -> Result<(), BusError> {
+    #[inline(never)]
+    fn read16_slow(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
+        match self.bus.read16(ctx, address) {
+            Ok(v) => return Ok(v),
+            // A strict access to a misaligned address faults; MMIO routing
+            // must not paper over it (`read16_any` splits MemU accesses).
+            Err(e @ BusError::Alignment { .. }) => return Err(e),
+            Err(_) => {}
+        }
+        if let Some(word) = self.route_read32(address & !3) {
+            let hw_idx = (address >> 1) & 1;
+            return Ok((word >> (hw_idx * 16)) as u16);
+        }
+        Err(BusError::Unmapped { address })
+    }
+
+    #[inline(never)]
+    fn write16_slow(&mut self, ctx: &(), address: u32, value: u16) -> Result<(), BusError> {
         match self.bus.write16(ctx, address, value) {
             Ok(()) => {
                 self.monitor
@@ -4230,7 +4143,19 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
         Err(BusError::Unmapped { address })
     }
 
-    fn write32(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
+    #[inline(never)]
+    fn read32_slow(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
+        match self.bus.read32(ctx, address) {
+            Ok(v) => return Ok(v),
+            Err(e @ BusError::Alignment { .. }) => return Err(e),
+            Err(_) => {}
+        }
+        self.route_read32(address)
+            .ok_or(BusError::Unmapped { address })
+    }
+
+    #[inline(never)]
+    fn write32_slow(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
         match self.bus.write32(ctx, address, value) {
             Ok(()) => {
                 self.monitor
@@ -4244,6 +4169,152 @@ impl<'a> BusAccessor<()> for SystemBus<'a> {
             return Ok(());
         }
         Err(BusError::Unmapped { address })
+    }
+
+    #[inline(never)]
+    fn probe_words_slow(
+        &self,
+        ctx: &(),
+        addr: u32,
+        count: u32,
+        kind: BusAccessKind,
+    ) -> Result<(), BusError> {
+        for i in 0..count {
+            self.probe(
+                ctx,
+                addr.wrapping_add(i.wrapping_mul(4)),
+                AccessWidth::Word,
+                kind,
+            )?;
+        }
+        Ok(())
+    }
+}
+
+impl<'a> BusAccessor<()> for SystemBus<'a> {
+    #[inline(always)]
+    fn probe_words(
+        &self,
+        ctx: &(),
+        addr: u32,
+        count: u32,
+        kind: BusAccessKind,
+    ) -> Result<(), BusError> {
+        if addr.is_multiple_of(4)
+            && let Some(memory) = self.bus.memory_for_address(addr)
+            && u64::from(addr.wrapping_sub(memory.base())) + 4 * u64::from(count)
+                <= memory.size() as u64
+            && (kind == BusAccessKind::Read || !memory.is_read_only())
+        {
+            return Ok(());
+        }
+        self.probe_words_slow(ctx, addr, count, kind)
+    }
+
+    /// Mirrors the access paths below: memory first (an alignment error
+    /// there is final), then MMIO routing of the containing word.
+    fn probe(
+        &self,
+        ctx: &(),
+        address: u32,
+        width: AccessWidth,
+        kind: BusAccessKind,
+    ) -> Result<(), BusError> {
+        match BusAccessor::<()>::probe(&*self.bus, ctx, address, width, kind) {
+            Ok(()) => return Ok(()),
+            Err(e @ BusError::Alignment { .. }) => return Err(e),
+            Err(_) => {}
+        }
+        if self.mmio_routable(address & !3) {
+            Ok(())
+        } else {
+            Err(BusError::Unmapped { address })
+        }
+    }
+
+    #[inline(always)]
+    fn read8(&mut self, ctx: &(), address: u32) -> Result<u8, BusError> {
+        if let Some(value) = self.bus.read8_memory(address) {
+            Ok(value)
+        } else {
+            self.read8_slow(ctx, address)
+        }
+    }
+
+    #[inline(always)]
+    fn read16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
+        if let Some(value) = self.bus.read16_memory(address) {
+            Ok(value)
+        } else {
+            self.read16_slow(ctx, address)
+        }
+    }
+
+    /// The MPU decorator has already checked execute permission.
+    #[inline(always)]
+    fn fetch16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
+        self.read16(ctx, address)
+    }
+
+    #[inline(always)]
+    fn fetch16_fast(&self, _ctx: &(), address: u32) -> Option<u16> {
+        self.bus.read16_memory(address)
+    }
+
+    #[inline(always)]
+    fn read32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
+        if let Some(value) = self.bus.read32_memory(address) {
+            Ok(value)
+        } else {
+            self.read32_slow(ctx, address)
+        }
+    }
+
+    #[inline(always)]
+    fn read_sysreg32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
+        match address {
+            0xE000_ED14 | 0xE000_ED88 | 0xE000_EF34 | 0xE000_EF38 | 0xE000_EF3C => {
+                let offset = address - 0xE000_E000;
+                Ok(self
+                    .nvic
+                    .read_reg(offset)
+                    .unwrap_or_else(|| self.scs.read(offset)))
+            }
+            _ => self.read32(ctx, address),
+        }
+    }
+
+    #[inline(always)]
+    fn write8(&mut self, ctx: &(), address: u32, value: u8) -> Result<(), BusError> {
+        if self.bus.write8_memory(address, value) {
+            self.monitor
+                .observe_write(Master::Core(self.core_id), address, 1);
+            Ok(())
+        } else {
+            self.write8_slow(ctx, address, value)
+        }
+    }
+
+    #[inline(always)]
+    fn write16(&mut self, ctx: &(), address: u32, value: u16) -> Result<(), BusError> {
+        if self.bus.write16_memory(address, value) {
+            self.monitor
+                .observe_write(Master::Core(self.core_id), address, 2);
+            Ok(())
+        } else {
+            self.write16_slow(ctx, address, value)
+        }
+    }
+
+    #[inline(always)]
+    fn write32(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
+        if self.bus.write32_memory(address, value) {
+            self.monitor
+                .observe_write(Master::Core(self.core_id), address, 4);
+            Ok(())
+        } else {
+            self.write32_slow(ctx, address, value)
+        }
     }
 
     /// LDREX family: a plain read, then the global monitor records (on
@@ -4360,11 +4431,8 @@ mod tests {
     use super::*;
     use crate::cpu::state::ExecMode;
 
-    #[test]
-    fn probe_words_matches_individual_probes() {
-        let mut sys = Rp2350System::new();
-        let mut effects = BusEffects::default();
-        let bus = SystemBus {
+    fn test_bus<'a>(sys: &'a mut Rp2350System, effects: &'a mut BusEffects) -> SystemBus<'a> {
+        SystemBus {
             bus: &mut sys.bus,
             periph: &mut sys.periph,
             dma: &mut sys.dma,
@@ -4374,8 +4442,85 @@ mod tests {
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
             core_id: 0,
-            effects: &mut effects,
-        };
+            effects,
+        }
+    }
+
+    #[test]
+    fn data_access_memory_edges() {
+        let (mut actual, mut reference) = (Rp2350System::new(), Rp2350System::new());
+        for sys in [&mut actual, &mut reference] {
+            for index in 0..3 {
+                let memory = match index {
+                    0 => sys.bus.rom_mut(),
+                    1 => sys.bus.xip_mut(),
+                    _ => sys.bus.sram_mut(),
+                };
+                let bytes = [index as u8, 0x12, 0x34, 0x56];
+                memory.load(memory.base(), &bytes);
+                memory.load(memory.base() + memory.size() as u32 - 4, &bytes);
+            }
+        }
+        let (mut ae, mut re) = (BusEffects::default(), BusEffects::default());
+        let mut a = test_bus(&mut actual, &mut ae);
+        let mut r = test_bus(&mut reference, &mut re);
+        let mut addresses = vec![
+            0xd000_0000,
+            0xd000_0014,
+            0xd000_0054,
+            0xd000_0058,
+            0xe000_ed14,
+            0x3000_0000,
+            0xffff_fffc,
+        ];
+        for memory in [a.bus.rom(), a.bus.xip(), a.bus.sram()] {
+            let base = memory.base();
+            let end = base + memory.size() as u32;
+            addresses.extend(base..base + 4);
+            addresses.extend(end - 4..=end);
+        }
+        for addr in addresses {
+            macro_rules! compare_access {
+                ($read:ident, $ref_read:ident, $write:ident, $ref_write:ident, $value:expr) => {{
+                    *a.effects = BusEffects::default();
+                    *r.effects = BusEffects::default();
+                    assert_eq!(a.$read(&(), addr), r.$ref_read(&(), addr), "read {addr:#x}");
+                    assert_eq!(a.effects, r.effects);
+                    let reserved = if a.bus.sram().contains(addr) {
+                        addr & !3
+                    } else {
+                        0x2000_0000
+                    };
+                    for bus in [&mut a, &mut r] {
+                        *bus.effects = BusEffects::default();
+                        assert!(bus.monitor.exclusive_read(1, reserved, 4));
+                    }
+                    assert_eq!(
+                        a.$write(&(), addr, $value),
+                        r.$ref_write(&(), addr, $value),
+                        "write {addr:#x}"
+                    );
+                    assert_eq!(a.effects, r.effects);
+                    assert_eq!(a.monitor, r.monitor);
+                    for index in 0..3 {
+                        assert!(
+                            a.bus.memory(index).as_slice() == r.bus.memory(index).as_slice(),
+                            "write {addr:#x}"
+                        );
+                    }
+                }};
+            }
+            compare_access!(read8, read8_slow, write8, write8_slow, 0xab);
+            compare_access!(read16, read16_slow, write16, write16_slow, 0xcdef);
+            compare_access!(read32, read32_slow, write32, write32_slow, 0x87654321);
+        }
+    }
+
+    #[test]
+    fn probe_words_matches_individual_probes() {
+        let mut sys = Rp2350System::new();
+        let mut effects = BusEffects::default();
+        let bus = test_bus(&mut sys, &mut effects);
         let mut edges = vec![0xd000_0000, 0xe000_ed90, 0x8000_0000, u32::MAX];
         for memory in [bus.bus.rom(), bus.bus.xip(), bus.bus.sram()] {
             edges.extend([memory.base(), memory.base() + memory.size() as u32]);

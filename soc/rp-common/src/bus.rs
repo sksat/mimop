@@ -101,6 +101,54 @@ impl SimpleBus {
         mem.read16(address)
     }
 
+    #[inline(always)]
+    pub fn read8_memory(&self, address: u32) -> Option<u8> {
+        self.memory_for_address(address)?.read8(address)
+    }
+
+    #[inline(always)]
+    pub fn write8_memory(&mut self, address: u32, value: u8) -> bool {
+        self.mem
+            .get_mut((address >> 28) as usize)
+            .is_some_and(|m| m.write8(address, value))
+    }
+
+    #[inline(always)]
+    pub fn write16_memory(&mut self, address: u32, value: u16) -> bool {
+        if !address.is_multiple_of(2) {
+            return false;
+        }
+        self.mem
+            .get_mut((address >> 28) as usize)
+            .is_some_and(|m| m.write_bytes(address, value.to_le_bytes()))
+    }
+
+    #[inline(always)]
+    pub fn read32_memory(&self, address: u32) -> Option<u32> {
+        if !address.is_multiple_of(4) {
+            return None;
+        }
+        self.memory_for_address(address)?
+            .read_bytes(address)
+            .map(u32::from_le_bytes)
+    }
+
+    #[inline(always)]
+    pub fn write32_memory(&mut self, address: u32, value: u32) -> bool {
+        if !address.is_multiple_of(4) {
+            return false;
+        }
+        self.mem
+            .get_mut((address >> 28) as usize)
+            .is_some_and(|m| m.write_bytes(address, value.to_le_bytes()))
+    }
+
+    /// Select the memory by address nibble. The caller checks its bounds.
+    #[inline(always)]
+    pub fn memory_for_address(&self, address: u32) -> Option<&FlatMemory> {
+        self.mem.get((address >> 28) as usize)
+    }
+
     fn find_memory(&self, address: u32) -> Option<&FlatMemory> {
         match address >> 28 {
             0x0 => self.mem[ROM].contains(address).then_some(&self.mem[ROM]),
