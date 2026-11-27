@@ -704,6 +704,7 @@ pub(super) fn apply_shift_c(
 /// (ARMv8-M B3.3): it is an ordinary branch to `0xFxxxxxxx`, which then
 /// fails on instruction fetch.
 pub(super) fn bx_write_pc(state: &mut CpuState, value: u32) -> Result<(), CpuError> {
+    // BX and LoadWritePC preserve the fused loop's Thumb invariant here.
     check_interworking_target(state, value)?;
     state.pc = if is_exc_return_branch(state, value) {
         value
@@ -725,6 +726,12 @@ fn is_exc_return_branch(state: &CpuState, value: u32) -> bool {
 /// layer unstacks), otherwise bit 0 must be 1 (Thumb). Instructions that
 /// write registers, base writeback or LR alongside the branch call this
 /// first so an INVSTATE fault leaves no partial architectural state.
+///
+/// Even targets fault before PC or EPSR.T is written. The fused loops only
+/// debug-assert that T stays set after the run_cpu_only_ticks entry check.
+/// Architectural BXWritePC clears T and faults on the next instruction.
+/// Adopting that timing requires restoring the per-instruction T check in
+/// the fused loops as well as retaining the entry check.
 pub(super) fn check_interworking_target(state: &CpuState, value: u32) -> Result<(), CpuError> {
     if !is_exc_return_branch(state, value) && value & 1 == 0 {
         return Err(CpuError::InvalidState { target: value });
@@ -2033,7 +2040,8 @@ fn execute_hot_body<Ctx, B: BusAccessor<Ctx>>(
 
         DecodedInsn::Blx { rm } => {
             // BLXWritePC: validate the target before LR is written, so an
-            // INVSTATE fault does not retire the BLX (LR unchanged).
+            // INVSTATE fault does not retire the BLX (LR unchanged). As in
+            // check_interworking_target, fault before PC or T can change.
             let addr = state.read_reg(rm);
             if addr & 1 == 0 {
                 return Err(CpuError::InvalidState { target: addr });

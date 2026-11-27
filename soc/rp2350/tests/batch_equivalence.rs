@@ -2934,12 +2934,12 @@ fn fused_self_modifying_code_sees_new_encoding() {
 
 #[test]
 fn fused_entry_invalid_thumb_state() {
-    for core in 0..2 {
+    for (core, dual_core) in [(0, false), (0, true), (1, true)] {
         let make = || {
-            let mut sys = settled(if core == 0 {
-                single(&COUNTER, |_| {})
-            } else {
+            let mut sys = settled(if dual_core {
                 dual(&COUNTER, &COUNTER, |_| {})
+            } else {
+                single(&COUNTER, |_| {})
             });
             fault_handler(&mut sys, 6);
             let scs = if core == 0 {
@@ -3808,6 +3808,27 @@ fn store_replaces_cached_instruction_with_other_width() {
 }
 
 #[test]
+fn store_replaces_second_halfword_of_cached_instruction() {
+    let make = || {
+        let mut code = vec![0x3401; 12];
+        code.extend([
+            0xf04f, 0x0000, // mov.w r0,#0 (zero upper halfword in the cached word)
+            0x804b, // strh r3,[r1,#2] changes the instruction to mov.w r2,#7
+            0xe7fb, // branch back to mov.w
+        ]);
+        single(&code, |s| {
+            cpu(s, 0).r[3] = 0x0207;
+            cpu(s, 0).r[1] = 0x2000_0018;
+        })
+    };
+    check(make, 24);
+    let mut s = make();
+    s.run_until(Tick(24));
+    assert_eq!(reg(&mut s, 0, 2), 7);
+    assert!(s.fused_ticks() > 0);
+}
+
+#[test]
 fn data_access_memory_edges() {
     // r1 points to the last doubleword, r2 to the last word, r3 is unaligned.
     let edge_loop = [
@@ -3843,8 +3864,9 @@ fn data_access_memory_edges() {
     let s = run(&[0xe9d3, 0x6700, 0xe7fe]); // misaligned ldrd
     assert_ne!(s.scs0.cfsr() & essiun_rp2350::scs::cfsr::UNALIGNED, 0);
 
-    // The bus reports a failed ROM store as Unmapped. ROM has a mapped
-    // slave, so the executor halts on the bus error before exception delivery.
+    // This pins the current halt on a ROM store, a known gap. Real hardware
+    // would raise a precise BusFault or ignore the write. Update the
+    // assertion when the emulator models that behavior.
     let s = run(&[0x6020, 0xe7fe]);
     assert!(s.halt_reason().unwrap().contains("Unmapped"));
 }
