@@ -3686,6 +3686,7 @@ fn wide_fetch_crosses_mpu_region_boundary() {
                 fault_handler(s, 4);
             })
         };
+        check(make, 18);
         let (mut reference, mut fused) = (settled(make()), settled(make()));
         // run_until reserves its final tick for normal settling. Leave that
         // tick for the branch-to-self after MOVW (or in the fault handler).
@@ -3746,5 +3747,62 @@ fn fused_fp_ready_memory_fault_and_initial_gate_rollback() {
         let mut probe = make();
         probe.run_until(Tick(80));
         assert!(matches!(cpu(&mut probe, 0).reg.exception_number, 5 | 6));
+    }
+}
+
+#[test]
+fn narrow_branch_at_last_executable_halfword() {
+    use essiun_rp2350::mpu::{ctrl, reg};
+    for mpu_cut in [false, true] {
+        let make = || {
+            single(&[], |s| {
+                let mem = s.bus.sram();
+                let start = if mpu_cut {
+                    mem.base()
+                } else {
+                    mem.base() + mem.size() as u32 - 32
+                };
+                let mut code = [0x3401; 16];
+                code[15] = 0xe7ef; // branch back to start
+                load(&code, start, s);
+                cpu(s, 0).pc = start;
+                if mpu_cut {
+                    s.mpu0.write(reg::MAIR0, 0x44);
+                    s.mpu0.write(reg::RBAR, start | 2);
+                    s.mpu0.write(reg::RLAR, start | 1);
+                    s.mpu0.write(reg::RNR, 1);
+                    s.mpu0.write(reg::RBAR, (start + 32) | 3);
+                    s.mpu0.write(reg::RLAR, (start + 32) | 1);
+                    s.mpu0.write(reg::CTRL, ctrl::ENABLE | ctrl::PRIVDEFENA);
+                }
+            })
+        };
+        check(make, 32);
+        let mut s = make();
+        s.run_until(Tick(32));
+        assert_eq!(reg(&mut s, 0, 4), 30);
+        assert!(s.fused_ticks() > 0);
+    }
+}
+
+#[test]
+fn store_replaces_cached_instruction_with_other_width() {
+    let narrow = [0x2207, 0xbf00]; // movs r2,#7; nop
+    let wide = [0xf04f, 0x0201]; // mov.w r2,#1
+    for (old, new, result) in [(wide, narrow, 7), (narrow, wide, 1)] {
+        let make = || {
+            let mut code = vec![0x3401; 12];
+            code.extend(old);
+            code.extend([0x6008, 0xe7fb]); // str r0,[r1]; branch back to rewritten code
+            single(&code, |s| {
+                cpu(s, 0).r[0] = u32::from(new[0]) | (u32::from(new[1]) << 16);
+                cpu(s, 0).r[1] = 0x2000_0018;
+            })
+        };
+        check(make, 24);
+        let mut s = make();
+        s.run_until(Tick(24));
+        assert_eq!(reg(&mut s, 0, 2), result);
+        assert!(s.fused_ticks() > 0);
     }
 }

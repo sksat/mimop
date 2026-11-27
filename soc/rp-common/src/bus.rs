@@ -24,43 +24,61 @@ pub struct MemoryMap {
 /// Does NOT own peripherals — just memory and address decode.
 /// Peripherals are dispatched by the SoC's system bus.
 pub struct SimpleBus {
-    rom: FlatMemory,
-    xip: FlatMemory,
-    sram: FlatMemory,
+    /// ROM, XIP and SRAM, indexed by [`SimpleBus::ROM`] / [`SimpleBus::XIP`] /
+    /// [`SimpleBus::SRAM`] (also the address nibble `address >> 28`).
+    mem: [FlatMemory; 3],
 }
 
+const ROM: usize = SimpleBus::ROM;
+const XIP: usize = SimpleBus::XIP;
+const SRAM: usize = SimpleBus::SRAM;
+
 impl SimpleBus {
+    pub const ROM: usize = 0;
+    pub const XIP: usize = 1;
+    pub const SRAM: usize = 2;
+
     /// Build the bus for the given SoC memory geometry.
     pub fn with_map(map: &MemoryMap) -> Self {
         Self {
-            rom: FlatMemory::new(map.rom_base, map.rom_size, true),
-            xip: FlatMemory::new(map.xip_base, map.xip_size, true),
-            sram: FlatMemory::new(map.sram_base, map.sram_size, false),
+            mem: [
+                FlatMemory::new(map.rom_base, map.rom_size, true),
+                FlatMemory::new(map.xip_base, map.xip_size, true),
+                FlatMemory::new(map.sram_base, map.sram_size, false),
+            ],
         }
     }
 
+    /// The memory at `index` ([`Self::ROM`], [`Self::XIP`] or [`Self::SRAM`]).
+    /// One indexed load, so a caller that keeps the index (RP2350's fetch
+    /// window) selects its memory without a branch.
+    #[inline(always)]
+    pub fn memory(&self, index: usize) -> &FlatMemory {
+        &self.mem[index]
+    }
+
     pub fn rom(&self) -> &FlatMemory {
-        &self.rom
+        &self.mem[ROM]
     }
 
     pub fn rom_mut(&mut self) -> &mut FlatMemory {
-        &mut self.rom
+        &mut self.mem[ROM]
     }
 
     pub fn xip(&self) -> &FlatMemory {
-        &self.xip
+        &self.mem[XIP]
     }
 
     pub fn xip_mut(&mut self) -> &mut FlatMemory {
-        &mut self.xip
+        &mut self.mem[XIP]
     }
 
     pub fn sram(&self) -> &FlatMemory {
-        &self.sram
+        &self.mem[SRAM]
     }
 
     pub fn sram_mut(&mut self) -> &mut FlatMemory {
-        &mut self.sram
+        &mut self.mem[SRAM]
     }
 
     /// Halfword read from ROM / XIP / SRAM without building a
@@ -75,9 +93,9 @@ impl SimpleBus {
             return None;
         }
         let mem = match address >> 28 {
-            0x0 => &self.rom,
-            0x1 => &self.xip,
-            0x2 => &self.sram,
+            0x0 => &self.mem[ROM],
+            0x1 => &self.mem[XIP],
+            0x2 => &self.mem[SRAM],
             _ => return None,
         };
         mem.read16(address)
@@ -85,9 +103,9 @@ impl SimpleBus {
 
     fn find_memory(&self, address: u32) -> Option<&FlatMemory> {
         match address >> 28 {
-            0x0 => self.rom.contains(address).then_some(&self.rom),
-            0x1 => self.xip.contains(address).then_some(&self.xip),
-            0x2 => self.sram.contains(address).then_some(&self.sram),
+            0x0 => self.mem[ROM].contains(address).then_some(&self.mem[ROM]),
+            0x1 => self.mem[XIP].contains(address).then_some(&self.mem[XIP]),
+            0x2 => self.mem[SRAM].contains(address).then_some(&self.mem[SRAM]),
             _ => None,
         }
     }
@@ -105,9 +123,15 @@ impl SimpleBus {
 
     fn find_memory_mut(&mut self, address: u32) -> Option<&mut FlatMemory> {
         match address >> 28 {
-            0x0 => self.rom.contains(address).then_some(&mut self.rom),
-            0x1 => self.xip.contains(address).then_some(&mut self.xip),
-            0x2 => self.sram.contains(address).then_some(&mut self.sram),
+            0x0 => self.mem[ROM]
+                .contains(address)
+                .then_some(&mut self.mem[ROM]),
+            0x1 => self.mem[XIP]
+                .contains(address)
+                .then_some(&mut self.mem[XIP]),
+            0x2 => self.mem[SRAM]
+                .contains(address)
+                .then_some(&mut self.mem[SRAM]),
             _ => None,
         }
     }

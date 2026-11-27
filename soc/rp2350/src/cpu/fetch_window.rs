@@ -7,15 +7,25 @@
 //! to the current bytes, so stores to code are seen; a miss refills the
 //! window once and otherwise falls back to the ordinary checked fetch, which
 //! keeps every fault and its address unchanged.
+//!
+//! When all four bytes at the PC lie in the window, the fused loop reads
+//! them as one little-endian word and compares it with the decode-cache
+//! entry under the entry's mask (the low halfword for a 16-bit encoding),
+//! so a hit needs neither the 32-bit-prefix test nor a second halfword
+//! fetch. The two bytes after a 16-bit instruction are plain,
+//! execute-permitted memory and are masked away. Otherwise the two-halfword
+//! path runs, keeping the second halfword's fault and address.
 
 use essiun_core::bus::BusAccessor;
+use essiun_rp_common::bus::SimpleBus;
 use essiun_rp_common::memory::FlatMemory;
 
 #[derive(Clone, Copy)]
+#[repr(usize)]
 pub(crate) enum Memory {
-    Rom,
-    Xip,
-    Sram,
+    Rom = SimpleBus::ROM,
+    Xip = SimpleBus::XIP,
+    Sram = SimpleBus::SRAM,
 }
 
 /// Executable bytes in one fixed memory for one core's quiet-loop policy.
@@ -54,16 +64,23 @@ pub(crate) trait WindowFetch {
 pub(crate) struct CachedFetchWindow {
     window: FetchWindow,
     memory_base: u32,
+    // Exclusive bound on word start offsets relative to window.lo.
+    word_starts: u32,
 }
 
 impl CachedFetchWindow {
     pub(crate) const EMPTY: Self = Self {
         window: FetchWindow::EMPTY,
         memory_base: 0,
+        word_starts: 0,
     };
 }
 
 pub(crate) trait FetchPolicy<Ctx, B> {
+    fn word(&mut self, _bus: &B, _ctx: &Ctx, _addr: u32) -> Option<u32> {
+        None
+    }
+
     fn halfword(&mut self, bus: &B, ctx: &Ctx, addr: u32) -> Option<u16>;
 }
 
@@ -78,9 +95,20 @@ impl<Ctx, B: BusAccessor<Ctx>> FetchPolicy<Ctx, B> for DirectFetch {
 
 impl<Ctx, B: WindowFetch + BusAccessor<Ctx>> FetchPolicy<Ctx, B> for CachedFetchWindow {
     #[inline(always)]
+    fn word(&mut self, bus: &B, _: &Ctx, addr: u32) -> Option<u32> {
+        if addr & 1 != 0 || addr.wrapping_sub(self.window.lo) >= self.word_starts {
+            return None;
+        }
+        let off = (addr - self.memory_base) as usize;
+        let bytes = bus.fetch_memory(self.window.memory).as_slice();
+        Some(u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap()))
+    }
+
+    #[inline(always)]
     fn halfword(&mut self, bus: &B, ctx: &Ctx, addr: u32) -> Option<u16> {
         if !self.window.contains(addr) {
             self.window = bus.fetch_window(addr);
+            self.word_starts = self.window.len.saturating_sub(3);
             if self.window.len == 0 {
                 return bus.fetch16_fast(ctx, addr);
             }

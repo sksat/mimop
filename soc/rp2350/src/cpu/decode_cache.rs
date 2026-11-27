@@ -582,28 +582,29 @@ pub(crate) fn instruction_class(insn: &DecodedInsn) -> InstructionClass {
     }
 }
 
-/// Each slot holds a tag, instruction, flags and byte width (20 B total),
-/// so the 80 KiB cache covers 8 KiB of contiguous Thumb code without conflicts.
+/// Each slot holds a tag, instruction, flags, byte width and encoding mask (24 B total),
+/// so the 96 KiB cache covers 8 KiB of contiguous Thumb code without conflicts.
 pub const ENTRIES: usize = 4096;
 const MASK: usize = ENTRIES - 1;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Entry {
-    /// `hw1 << 16 | hw2` (`hw2` = 0 when absent, which only a 16-bit
-    /// `hw1` reaches: `decode` ignores `hw2` there, so `insn` is right for
-    /// every `hw2` the tag can hold).
+    /// Little-endian instruction bytes, zero-extended for a narrow encoding.
     tag: u32,
+    mask: u32,
     pub(crate) insn: DecodedInsn,
     pub(crate) flags: InsnFlags,
     pub(crate) width: u8,
 }
+
+const _: () = assert!(size_of::<Entry>() <= 24);
 
 impl Entry {
     /// The fetched encoding this entry decodes: `(hw1, hw2)`, with `hw2`
     /// zero for a 16-bit instruction (both decoders store the tag).
     #[inline(always)]
     pub(crate) fn halfwords(&self) -> (u16, u16) {
-        ((self.tag >> 16) as u16, self.tag as u16)
+        (self.tag as u16, (self.tag >> 16) as u16)
     }
 }
 
@@ -636,6 +637,7 @@ impl DecodeCache {
             entries: vec![
                 Entry {
                     tag: 0,
+                    mask: 0xffff,
                     insn: zero,
                     width: zero.width() as u8,
                     flags: InsnFlags::of(&zero)
@@ -660,10 +662,11 @@ impl DecodeCache {
     ) -> Result<DecodedInsn, DecodeError> {
         // A 32-bit prefix without its second halfword cannot decode; it
         // would share the tag of `Some(0)`, so it bypasses the cache.
-        if hw2.is_none() && decode::is_32bit_prefix(hw1) {
+        let wide = decode::is_32bit_prefix(hw1);
+        if wide && hw2.is_none() {
             return decode::decode(hw1, None);
         }
-        self.decode_fetched(pc, hw1, hw2.unwrap_or(0), hw2.is_some())
+        self.decode_fetched(pc, hw1, if wide { hw2.unwrap_or(0) } else { 0 }, wide)
             .map(|resolved| resolved.insn)
     }
 
@@ -700,11 +703,28 @@ impl DecodeCache {
         hw2: u16,
         wide: bool,
     ) -> Result<&Entry, DecodeError> {
-        let tag = ((hw1 as u32) << 16) | hw2 as u32;
+        let tag = u32::from(hw1) | (u32::from(hw2) << 16);
         if slot == tag {
             return Ok(&self.entries[index]);
         }
-        Self::fill(&mut self.entries[index], tag, hw1, wide.then_some(hw2))
+        Self::fill(&mut self.entries[index], hw1, wide.then_some(hw2))
+    }
+
+    #[inline(always)]
+    pub(crate) fn resolve_word(&mut self, pc: u32, word: u32) -> Result<&Entry, DecodeError> {
+        let entry = &mut self.entries[((pc >> 1) as usize) & MASK];
+        if word & entry.mask == entry.tag {
+            return Ok(entry);
+        }
+        Self::fill_word(entry, word)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn fill_word(entry: &mut Entry, word: u32) -> Result<&Entry, DecodeError> {
+        let hw1 = word as u16;
+        let hw2 = decode::is_32bit_prefix(hw1).then_some((word >> 16) as u16);
+        Self::fill(entry, hw1, hw2)
     }
 
     /// Tag of the slot `pc` maps to (tests: proves the executor actually
@@ -717,15 +737,11 @@ impl DecodeCache {
     /// Miss: decode and (on success) refill the slot. Out of line so the
     /// decoder does not bloat the executor's hit path.
     #[inline(never)]
-    fn fill(
-        entry: &mut Entry,
-        tag: u32,
-        hw1: u16,
-        hw2: Option<u16>,
-    ) -> Result<&Entry, DecodeError> {
+    fn fill(entry: &mut Entry, hw1: u16, hw2: Option<u16>) -> Result<&Entry, DecodeError> {
         let insn = decode::decode(hw1, hw2)?;
         entry.width = insn.width() as u8;
-        entry.tag = tag;
+        entry.tag = u32::from(hw1) | (u32::from(hw2.unwrap_or(0)) << 16);
+        entry.mask = if hw2.is_some() { u32::MAX } else { 0xffff };
         entry.insn = insn;
         entry.flags = InsnFlags::of(&insn);
         Ok(entry)
@@ -787,7 +803,8 @@ impl Decoder for NoCache {
     ) -> Result<&Entry, DecodeError> {
         let insn = decode::decode(hw1, wide.then_some(hw2))?;
         self.entry = Some(Entry {
-            tag: ((hw1 as u32) << 16) | hw2 as u32,
+            tag: u32::from(hw1) | (u32::from(hw2) << 16),
+            mask: if wide { u32::MAX } else { 0xffff },
             width: insn.width() as u8,
             insn,
             flags: InsnFlags::of(&insn),
@@ -911,6 +928,22 @@ mod tests {
     }
 
     proptest! {
+        #[test]
+        fn fetched_word_matches_decode(hw1: u16, hw2: u16, following: u16) {
+            let mut cache = DecodeCache::new();
+            for high in [hw2, hw2, following] {
+                let word = u32::from(hw1) | (u32::from(high) << 16);
+                let expected = decode::decode(hw1, hw2_for(hw1, high));
+                let actual = cache.resolve_word(0, word).map(|entry| entry.insn);
+                prop_assert_eq!(actual, expected);
+                let entry = &cache.entries[0];
+                prop_assert_eq!(word & entry.mask, entry.tag);
+                if !decode::is_32bit_prefix(hw1) {
+                    prop_assert_eq!((word ^ 0xffff_0000) & entry.mask, entry.tag);
+                }
+            }
+        }
+
         /// The cache is observationally `decode::decode`: any sequence of
         /// (address, encoding) lookups — few addresses and encodings so
         /// hits, misses and slot aliasing all occur — returns exactly

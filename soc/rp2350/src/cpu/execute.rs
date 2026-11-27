@@ -1187,43 +1187,50 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
 /// Fused fetch/decode path. Errors stay in the caller-owned slot; only the
 /// small outcome joins the hot and cold execution paths.
 #[inline(always)]
-fn execute_one_fused<Ctx, B: BusAccessor<Ctx>, D: Decoder>(
+fn execute_one_fused<Ctx, B: BusAccessor<Ctx>>(
     state: &mut CpuState,
     bus: &mut B,
     ctx: &Ctx,
     ports: &mut CoprocPorts<'_>,
-    decoder: &mut D,
+    decoder: &mut DecodeCache,
     fast_fetch: &mut impl FetchPolicy<Ctx, B>,
     fused: &mut FusedState,
 ) -> FusedOutcome {
     debug_assert!(state.epsr_t);
-    let slot = decoder.peek(state.pc);
-    let hw1 = match fast_fetch.halfword(bus, ctx, state.pc) {
-        Some(value) => value,
-        None => return execute_checked_fetch(state, bus, ctx, ports, decoder, slot, None, fused),
-    };
-    let wide = decode::is_32bit_prefix(hw1);
-    let hw2 = if wide {
-        let addr = state.pc.wrapping_add(2);
-        match fast_fetch.halfword(bus, ctx, addr) {
+    let decoded = if let Some(word) = fast_fetch.word(bus, ctx, state.pc) {
+        decoder.resolve_word(state.pc, word)
+    } else {
+        let slot = decoder.peek(state.pc);
+        let hw1 = match fast_fetch.halfword(bus, ctx, state.pc) {
             Some(value) => value,
             None => {
-                return execute_checked_fetch(
-                    state,
-                    bus,
-                    ctx,
-                    ports,
-                    decoder,
-                    slot,
-                    Some(hw1),
-                    fused,
-                );
+                return execute_checked_fetch(state, bus, ctx, ports, decoder, slot, None, fused);
             }
-        }
-    } else {
-        0
+        };
+        let wide = decode::is_32bit_prefix(hw1);
+        let hw2 = if wide {
+            let addr = state.pc.wrapping_add(2);
+            match fast_fetch.halfword(bus, ctx, addr) {
+                Some(value) => value,
+                None => {
+                    return execute_checked_fetch(
+                        state,
+                        bus,
+                        ctx,
+                        ports,
+                        decoder,
+                        slot,
+                        Some(hw1),
+                        fused,
+                    );
+                }
+            }
+        } else {
+            0
+        };
+        Decoder::decode_fetched(decoder, slot, hw1, hw2, wide)
     };
-    let resolved = match decoder.decode_fetched(slot, hw1, hw2, wide) {
+    let resolved = match decoded {
         Ok(resolved) => resolved,
         Err(error) => return fused.fault(CpuError::DecodeError(error)),
     };
@@ -3245,6 +3252,11 @@ mod tests {
     struct TestFetch;
 
     impl FetchPolicy<(), FpSweepBus> for TestFetch {
+        fn word(&mut self, bus: &FpSweepBus, _: &(), addr: u32) -> Option<u32> {
+            (addr & 1 == 0 && addr.wrapping_sub(BUS_BASE) <= BUS_SIZE as u32 - 4)
+                .then(|| bus.0.peek_u32(addr))
+        }
+
         fn halfword(&mut self, bus: &FpSweepBus, ctx: &(), addr: u32) -> Option<u16> {
             bus.fetch16_fast(ctx, addr)
         }
@@ -4159,7 +4171,7 @@ mod tests {
                     &(),
                     &mut CoprocPorts::default(),
                     &mut cache,
-                    &mut DirectFetch,
+                    &mut TestFetch,
                     &mut false,
                 );
                 if quiet {
@@ -4181,14 +4193,12 @@ mod tests {
     fn decode_cache_entry_width_and_fast_flag() {
         use super::super::decode_cache::{InsnFlags, InstructionClass, instruction_class};
         assert_eq!(std::mem::size_of::<InsnFlags>(), 1);
-        assert_eq!(std::mem::size_of::<Entry>(), 20);
+        assert_eq!(std::mem::size_of::<Entry>(), 24);
         assert_eq!(std::mem::align_of::<Entry>(), 4);
         let mut cache = DecodeCache::new();
         for (hw1, hw2) in encoding_sweep() {
-            let slot = Decoder::peek(&cache, BUS_BASE);
-            if let Ok(entry) =
-                Decoder::decode_fetched(&mut cache, slot, hw1, hw2, decode::is_32bit_prefix(hw1))
-            {
+            let word = u32::from(hw1) | (u32::from(hw2) << 16);
+            if let Ok(entry) = cache.resolve_word(BUS_BASE, word) {
                 let flags = entry.flags;
                 if matches!(entry.insn, DecodedInsn::It { .. }) {
                     assert!(flags.has(InsnFlags::IT) && flags.has(InsnFlags::FAST));

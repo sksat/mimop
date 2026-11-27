@@ -4029,11 +4029,7 @@ impl<'a> SystemBus<'a> {
 impl WindowFetch for SystemBus<'_> {
     #[inline(always)]
     fn fetch_memory(&self, memory: Memory) -> &essiun_rp_common::memory::FlatMemory {
-        match memory {
-            Memory::Rom => self.bus.rom(),
-            Memory::Xip => self.bus.xip(),
-            Memory::Sram => self.bus.sram(),
-        }
+        self.bus.memory(memory as usize)
     }
 
     #[cold]
@@ -9650,8 +9646,8 @@ mod tests {
         // (perf_decode_cache_thrash only compares miss vs hit).
         let mut sys = dc_boot(&[0x2001, 0xE7FD]);
         dc_step(&mut sys, 2);
-        assert_eq!(sys.decode_cache.tag_at(DC_CODE), 0x2001 << 16);
-        assert_eq!(sys.decode_cache.tag_at(DC_CODE + 2), 0xE7FD << 16);
+        assert_eq!(sys.decode_cache.tag_at(DC_CODE), 0x2001);
+        assert_eq!(sys.decode_cache.tag_at(DC_CODE + 2), 0xE7FD);
     }
 
     /// `SystemBus::fetch16` (fast path for ROM / XIP / SRAM) returns
