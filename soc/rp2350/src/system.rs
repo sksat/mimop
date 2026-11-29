@@ -2713,6 +2713,8 @@ impl Rp2350System {
 
 /// Minimum window ticks left for a fast-forward attempt.
 const POLL_FF_MIN_TICKS: u64 = 16;
+// A lap read offset is below `POLL_LAP_MAX`, so the first read is inside the window.
+const _: () = assert!(POLL_LAP_MAX <= POLL_FF_MIN_TICKS);
 
 /// Fast-forward core 0 over a proven polling lap. Called at a tick boundary
 /// of the fused loop (all tails up to `h` have run). On success the CPU is
@@ -2797,8 +2799,10 @@ fn poll_fast_forward(
     debug_assert!(!cpu_bus.inner().effects.gpio_dirty);
     debug_assert_eq!(*next_pio, pio_next_due(cpu_bus.inner().periph));
 
+    // `end - h >= POLL_FF_MIN_TICKS > read_offset`, so `t < end`; compare
+    // through `end - t` so a tick near `u64::MAX` cannot overflow.
     let mut t = h.0 + lap.read_offset;
-    if t + lap.period > end.0 {
+    if lap.period > end.0 - t {
         return None;
     }
     let mut cur;
@@ -2825,7 +2829,7 @@ fn poll_fast_forward(
         if pio_poll_value(cpu_bus.inner().periph, lap.addr, lap.width) != Some(lap.value) {
             break;
         }
-        if t + lap.period > end.0 {
+        if lap.period > end.0 - t {
             break;
         }
         // Every read at a tick below `next_pio` sees the same PIO state,
