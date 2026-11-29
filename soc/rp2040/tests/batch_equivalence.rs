@@ -1953,7 +1953,10 @@ fn sev_wakes_the_other_core_inside_a_batch() {
             &probe.core0
         };
         assert!(woken.cpu.r[4] > 300, "waiter woken repeatedly");
-        assert!(probe.fused_dual_ticks() >= 2_500, "batched");
+        assert!(
+            probe.fused_ticks() + probe.fused_dual_ticks() >= 2_500,
+            "batched"
+        );
         check(make, 300);
     }
 }
@@ -2775,6 +2778,106 @@ fn poll_ff_dual_core_never_skips() {
     );
 }
 
+/// A launched core 1 parked in WFE must not disable the single-core poll
+/// fast-forward: while it sleeps, each window tick is a single-core tick.
+#[test]
+fn poll_ff_sleeping_core1_matches_step_one_and_skips() {
+    let make = || {
+        let mut sys = dual(&FSTAT_WORD, &[0xBF20, 0xE7FE], |s| {
+            for &(reg, value) in &FSTAT_WORD_REGS {
+                s.core0.cpu.r[reg] = value;
+            }
+        });
+        pio_program(&mut sys, 0, &SLOW_PULL, 1);
+        sys
+    };
+    check(make, 300);
+    let mut probe = make();
+    let start = probe.current_tick.0;
+    probe.run_until(Tick(start + 20_000));
+    assert!(probe.core1.is_wfe_sleeping(), "core 1 must stay asleep");
+    assert!(
+        probe.poll_ff_ticks() > 10_000,
+        "sleeping core 1 must not block fast-forward: {}",
+        probe.poll_ff_ticks()
+    );
+    assert!(probe.core0.cpu.r[3] > 0, "core 0 never pushed a word");
+}
+
+/// Core 0's SEV wakes core 1 on the same tick even when the instruction
+/// executed in a single-core window.
+#[test]
+fn sev_wakes_sleeping_core1_from_single_core_window() {
+    let sender: Vec<u16> = [0xBF00u16; 5].into_iter().chain([0xBF40, 0xE7F8]).collect();
+    let waiter = [0xBF20u16, 0x3401, 0xE7FC]; // wfe; adds r4,#1; b <wfe>
+    let make = || dual(&sender, &waiter, |_| {});
+    check(make, 300);
+    let mut probe = make();
+    probe.run_until(Tick(3_000));
+    assert!(probe.core1.cpu.r[4] > 100, "core 1 ran after SEV");
+}
+
+/// A FIFO push from core 0 wakes core 1's blocking pop loop inside a
+/// single-core window.
+#[test]
+fn fifo_push_wakes_sleeping_core1_from_single_core_window() {
+    // adds r1,#1; str r1,[r0,#0x54] (FIFO_WR); nop x8; b <adds>
+    let pusher: Vec<u16> = [0x3101u16, 0x6541]
+        .into_iter()
+        .chain([0xBF00; 8])
+        .chain([0xE7F4])
+        .collect();
+    // wfe; ldr r2,[r0,#0x50] (FIFO_ST); lsrs r2,r2,#1; bcc <wfe>;
+    // ldr r3,[r0,#0x58] (FIFO_RD); str r3,[r5]; adds r6,#1; b <ldr FIFO_ST>
+    let popper = [
+        0xBF20u16, 0x6D02, 0x0852, 0xD3FB, 0x6D83, 0x602B, 0x3601, 0xE7F8,
+    ];
+    let make = || {
+        dual(&pusher, &popper, |s| {
+            for cpu in [&mut s.core0.cpu, &mut s.core1.cpu] {
+                cpu.r[0] = 0xD000_0000;
+                cpu.r[5] = 0x2001_0000;
+            }
+        })
+    };
+    check(make, 200);
+    let mut probe = make();
+    probe.run_until(Tick(3_000));
+    assert!(probe.core1.cpu.r[6] > 100, "core 1 drained FIFO words");
+    assert_eq!(
+        probe.bus.sram().read32(0x2001_0000),
+        Some(probe.core1.cpu.r[6]),
+        "words drained in order"
+    );
+}
+
+/// DMA completion with an IRQ enabled on core 1 escapes the inline-DMA
+/// window and wakes core 1, which is otherwise asleep in WFE.
+#[test]
+fn dma_irq_wakes_sleeping_core1_from_single_core_window() {
+    // ldr r0,[pc,#4] -> DMA INTR; movs r1,#1; str r1,[r0] (W1C); bx lr
+    const HANDLER: [u16; 6] = [0x4801, 0x2101, 0x6001, 0x4770, 0x0400, 0x5000];
+    let waiter = [0xBF20u16, 0x3401, 0xE7FC]; // wfe; adds r4,#1; b <wfe>
+    let make = || {
+        let mut sys = dual(&[0xE7FE], &waiter, |s| {
+            s.core1.nvic.write_reg(0xE000_E100, 1 << 11); // DMA_IRQ_0
+        });
+        load(&HANDLER, 0x2000_0200, &mut sys);
+        sys.bus
+            .sram_mut()
+            .load(0x2000_106C, &0x2000_0201u32.to_le_bytes());
+        sys.bus.sram_mut().write32(0x2001_0000, 0x1234_5678);
+        dma_channel(&mut sys, 0, 0x2001_0000, 0x2002_0000, 1, 2, 0x3f, 0);
+        sys.dma.write_reg(0x404, 1, WriteKind::Normal);
+        sys
+    };
+    check(make, 40);
+    let mut probe = make();
+    probe.run_until(Tick(60));
+    assert!(probe.core1.cpu.r[4] > 0, "core 1 never took the DMA IRQ");
+    assert_eq!(probe.bus.sram().read32(0x2002_0000), Some(0x1234_5678));
+}
+
 #[test]
 fn poll_ff_rejects_non_fixed_points() {
     let cases: &[PollCase<'_>] = &[
@@ -3011,7 +3114,7 @@ fn fused_dual_compute_sleep_fault_and_return() {
         check(make, 30);
         let mut s = make();
         s.run_until(Tick(100));
-        assert!(s.fused_dual_ticks() > 90);
+        assert!(s.fused_ticks() + s.fused_dual_ticks() > 90);
     }
     for insn in [0xde00, 0x4770] {
         // undefined; bx lr (EXC_RETURN)
@@ -3279,11 +3382,11 @@ fn dual_pio(core0: &[u16], core1: &[u16]) -> Rp2040System {
 fn check_dual_pio(make: impl Fn() -> Rp2040System) {
     check(&make, 40);
     let mut s = make();
-    let before = s.fused_dual_ticks();
+    let before = s.fused_ticks() + s.fused_dual_ticks();
     s.run_until(Tick(100));
     assert!(
-        s.fused_dual_ticks() > before,
-        "inline PIO must use dual fusion"
+        s.fused_ticks() + s.fused_dual_ticks() > before,
+        "inline PIO must use a fused loop"
     );
 }
 

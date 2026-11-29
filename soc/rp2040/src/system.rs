@@ -1308,12 +1308,16 @@ impl Rp2040System {
     /// the window after its own slot when it touches nonlocal MMIO, modifies
     /// decoded code, or asserts an enabled completion IRQ.
     ///
-    /// With core 1 running the cores stay in lockstep: every tick runs
-    /// CPU0's instruction, then CPU1's, exactly as `step_one` does (same
-    /// bank-tracker reset per tick, so CPU1 still loses a contended bank
-    /// and is rolled back; SEV / WFE handled right after each instruction,
-    /// so CPU0's SEV wakes CPU1 on the same tick and CPU1's wakes CPU0 on
-    /// the next). Quiet ticks skip only the tail work proved inert above.
+    /// A core 1 that is running but WFE-sleeping cannot be woken inside the
+    /// window except by CPU0's SEV or a SIO FIFO push (both leave the single-
+    /// core loop through its slow path), so those ticks use the single-core
+    /// fused loop, including the poll fast-forward. With core 1 awake the
+    /// cores stay in lockstep: every tick runs CPU0's instruction, then
+    /// CPU1's, exactly as `step_one` does (same bank-tracker reset per tick,
+    /// so CPU1 still loses a contended bank and is rolled back; SEV / WFE
+    /// handled right after each instruction, so CPU0's SEV wakes CPU1 on the
+    /// same tick and CPU1's wakes CPU0 on the next). Quiet ticks skip only
+    /// the tail work proved inert above.
     fn run_cpu_only(&mut self, end: Tick, inline_pio: bool, inline_dma: bool) -> bool {
         let start = self.current_tick.0;
         self.batch_dma_escaped = false;
@@ -1372,8 +1376,10 @@ impl Rp2040System {
     }
 
     /// Run each quiet tick in CPU0 → CPU1 → DMA → PIO0 → PIO1 → GPIO order
-    /// when inline peripherals are required. A breaking CPU instruction
-    /// uses the full `tick_body` tail. DMA keeps sleeping cores ticking.
+    /// when inline peripherals are required. While core 1 is not running or
+    /// WFE-sleeping, core 0 runs alone in `run_core0_quiet`. A breaking CPU
+    /// instruction uses the full `tick_body` tail. DMA keeps sleeping cores
+    /// ticking.
     #[inline(always)]
     fn run_cpu_only_ticks<const INLINE_PIO: bool, const INLINE_DMA: bool>(&mut self, end: Tick) {
         // step_one resets bank ownership at the start of every tick and again
@@ -1391,7 +1397,7 @@ impl Rp2040System {
                 self.core1.is_running(),
                 "core 1 run state changed inside a CPU-only batch"
             );
-            if !core1_running && !self.core0.is_wfe_sleeping() {
+            if !self.core0.is_wfe_sleeping() && (!core1_running || self.core1.is_wfe_sleeping()) {
                 if INLINE_PIO && !INLINE_DMA && self.poll_ff_armed {
                     if self.run_core0_quiet::<true, false, true>(end) {
                         return;
@@ -2275,6 +2281,12 @@ impl Rp2040System {
         core.cpu.wfe_requested = false;
 
         if sev_requested {
+            // A sleeping core 1 woken here must still execute on this tick.
+            // `batch_break` sends a batch exit through `tick_body`, which runs
+            // it (core 0 woken by core 1 runs on the next tick anyway). This
+            // lets `run_core0_quiet` run windows in which core 1 sleeps.
+            self.effects.batch_break |=
+                core_id == 0 && self.core1.is_running() && self.core1.is_wfe_sleeping();
             // SEV sets event register for ALL cores and wakes sleeping cores
             self.core0.signal_event();
             self.core1.signal_event();

@@ -175,8 +175,15 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "asm",
         Path::FusedDual(90.0),
     ),
-    // PIO UART FSTAT polling on core 0 while core 1 sleeps in WFE.
-    ("rp2040", "dualcore_pio_uart", "run_until", "c", Path::Any),
+    // PIO UART FSTAT polling on core 0 while core 1 sleeps in WFE: the
+    // single-core loop and its poll fast-forward run while core 1 sleeps.
+    (
+        "rp2040",
+        "dualcore_pio_uart",
+        "run_until",
+        "c",
+        Path::PollFastForward(90.0),
+    ),
     // Core 0 spins on SIO FIFO_ST (FIFO full) while core 1 sleeps between
     // timer-alarm wake-ups.
     ("rp2040", "dualcore_fifo_wait", "run_until", "c", Path::Any),
