@@ -2966,6 +2966,176 @@ fn poll_ff_unarmed_without_pollable_read() {
     assert_eq!(probe.poll_ff_ticks(), 0);
 }
 
+const FIFO_ST: u32 = 0xD000_0050;
+const FIFO_RD: u32 = 0xD000_0058;
+
+/// `ldr r2,[r1]; tst r2,r0; beq <ldr>; b <ldr>`: spin while the masked
+/// FIFO_ST bits are clear, then keep spinning. Both laps are fixed points.
+const FIFO_ST_POLL: [u16; 4] = [0x680A, 0x4202, 0xD0FC, 0xE7FB];
+const FIFO_ST_POLL_BYTE: [u16; 4] = [0x780A, 0x4202, 0xD0FC, 0xE7FB];
+const FIFO_ST_POLL_HALF: [u16; 4] = [0x880A, 0x4202, 0xD0FC, 0xE7FB];
+
+/// `str r3,[r2]` (clear WOF/ROE), then poll: all branch offsets target
+/// the `ldr r5,[r2]` at index 1.
+const CLEAR_WOF_THEN_POLL: [u16; 5] = [0x6013, 0x6815, 0x4225, 0xD0FC, 0xE7FB];
+
+fn fifo_st_single(code: &[u16], regs: &[(usize, u32)]) -> Rp2040System {
+    let mut sys = settled(parked_loop());
+    load(code, 0x2000_0000, &mut sys);
+    sys.core0.cpu.pc = 0x2000_0000;
+    for &(reg, value) in regs {
+        sys.core0.cpu.r[reg] = value;
+    }
+    sys
+}
+
+fn assert_fifo_st_fast_forwarded(probe: &Rp2040System, start: u64, name: &str) {
+    let skipped = probe.poll_ff_ticks() - start;
+    assert!(
+        skipped > 10_000,
+        "{name}: FIFO_ST poll must fast-forward: {skipped}"
+    );
+}
+
+/// Core 1 launched and asleep in WFE, core 0's TX FIFO full: core 0 spins on
+/// FIFO_ST.RDY with word, halfword and byte reads.
+#[test]
+fn poll_ff_fifo_st_rdy_full_matches_step_one_and_skips() {
+    for (name, code, addr) in [
+        ("word", &FIFO_ST_POLL[..], FIFO_ST),
+        ("half", &FIFO_ST_POLL_HALF[..], FIFO_ST),
+        ("byte", &FIFO_ST_POLL_BYTE[..], FIFO_ST),
+        ("byte_lane_1", &FIFO_ST_POLL_BYTE[..], FIFO_ST + 1),
+        ("half_lane_1", &FIFO_ST_POLL_HALF[..], FIFO_ST + 2),
+    ] {
+        let make = || {
+            let mut sys = dual(code, &[0xBF20, 0xE7FE], |_| {});
+            sys.core0.cpu.r[0] = 2;
+            sys.core0.cpu.r[1] = addr;
+            for value in 0..8 {
+                sys.periph.sio.fifo.push_rx(1, value);
+            }
+            sys
+        };
+        check(make, 300);
+        let mut probe = make();
+        let start = probe.current_tick.0;
+        probe.run_until(Tick(start + 20_000));
+        assert!(
+            probe.core1.is_wfe_sleeping(),
+            "{name}: core 1 must stay asleep"
+        );
+        assert_eq!(probe.periph.sio.debug_read(0, 0x050) & 2, 0, "{name}");
+        assert_fifo_st_fast_forwarded(&probe, 0, name);
+    }
+}
+
+/// Core 1 asleep, core 0's RX FIFO non-empty: poll FIFO_ST.VLD instead.
+#[test]
+fn poll_ff_fifo_st_vld_matches_step_one_and_skips() {
+    let make = || {
+        let mut sys = dual(&FIFO_ST_POLL, &[0xBF20, 0xE7FE], |_| {});
+        sys.core0.cpu.r[0] = 1;
+        sys.core0.cpu.r[1] = FIFO_ST;
+        for value in 0..8 {
+            sys.periph.sio.fifo.push_rx(0, value);
+        }
+        sys
+    };
+    check(make, 300);
+    let mut probe = make();
+    let start = probe.current_tick.0;
+    probe.run_until(Tick(start + 20_000));
+    assert!(probe.core1.is_wfe_sleeping());
+    assert_eq!(probe.periph.sio.debug_read(0, 0x050) & 1, 1);
+    assert_fifo_st_fast_forwarded(&probe, 0, "vld");
+}
+
+/// With core 1 awake and alternately popping and pushing the FIFO, core 0's
+/// FIFO_ST reads stay in the dual-core lockstep loop: no fast-forward, but
+/// still exact.
+#[test]
+fn poll_ff_fifo_st_awake_core1_matches_step_one() {
+    // ldr r3,[r0,#0x58] (pop); str r1,[r0,#0x54] (push); adds r1,#1;
+    // nop x10; b <pop>
+    let pop_push: Vec<u16> = [0x6D83u16, 0x6541, 0x3101]
+        .into_iter()
+        .chain([0xBF00; 10])
+        .chain([0xE7F1])
+        .collect();
+    let make = || {
+        let mut sys = dual(&FIFO_ST_POLL, &pop_push, |s| {
+            s.core0.cpu.r[0] = 1;
+            s.core0.cpu.r[1] = FIFO_ST;
+            s.core1.cpu.r[0] = 0xD000_0000;
+            s.core1.cpu.r[1] = 0x1234_5678;
+        });
+        for value in 0..8 {
+            sys.periph.sio.fifo.push_rx(1, value);
+        }
+        sys
+    };
+    check(make, 300);
+    let mut probe = make();
+    let start = probe.current_tick.0;
+    probe.run_until(Tick(start + 20_000));
+    assert!(probe.core1.cpu.r[1] > 0x1234_5678, "core 1 kept pushing");
+    assert_eq!(
+        probe.poll_ff_ticks(),
+        0,
+        "dual core must never fast-forward"
+    );
+}
+
+/// Core 0 overflows its TX FIFO and underflows its RX FIFO, clears both
+/// sticky flags with a FIFO_ST write, then polls the stable status word.
+#[test]
+fn poll_ff_fifo_st_wof_roe_clear_matches_step_one_and_skips() {
+    let make = || {
+        let mut sys = fifo_st_single(&CLEAR_WOF_THEN_POLL, &[(2, FIFO_ST), (3, 0xC), (4, 2)]);
+        for _ in 0..9 {
+            sys.periph.sio.write(0, 0x054, 0); // 9th push sets WOF
+        }
+        sys.periph.sio.read(0, FIFO_RD - 0xD000_0000); // empty pop sets ROE
+        sys.periph.sio.fifo.drain_rx(1); // RDY is set again
+        sys
+    };
+    check(make, 300);
+    let mut probe = make();
+    assert_eq!(probe.periph.sio.debug_read(0, 0x050) & 0xC, 0xC);
+    let start = probe.current_tick.0;
+    probe.run_until(Tick(start + 20_000));
+    assert_eq!(probe.periph.sio.debug_read(0, 0x050) & 0xC, 0);
+    assert_fifo_st_fast_forwarded(&probe, 0, "wof_roe");
+}
+
+/// The real dual-core firmware: core 0's `multicore_fifo_push_blocking`
+/// spins on FIFO_ST.RDY while core 1 sleeps in WFE until a timer IRQ.
+#[test]
+fn poll_ff_fifo_wait_firmware_matches_step_one_and_skips() {
+    let Some(elf) =
+        essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "dualcore_fifo_wait")
+    else {
+        eprintln!("skipping dualcore_fifo_wait: toolchain unavailable");
+        return;
+    };
+    check(|| elf_system(&elf), 400);
+    compare(
+        elf_system(&elf),
+        elf_system(&elf),
+        &[1_000, 10_000, 50_000, 100_000, 200_000],
+    );
+    let mut probe = elf_system(&elf);
+    probe.run_until(Tick(10_000)); // warmup: let core 1 launch and sleep
+    let warm = probe.poll_ff_ticks();
+    probe.run_until(Tick(210_000));
+    let skipped = probe.poll_ff_ticks() - warm;
+    assert!(
+        skipped > 100_000,
+        "firmware FIFO_ST poll must fast-forward: {skipped} of 200_000"
+    );
+}
+
 fn pio_cpu_access(code: &[u16], address: u32, routed: bool, sm_enabled: bool) -> Rp2040System {
     let mut sys = if sm_enabled {
         pio_with_code(code)

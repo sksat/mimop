@@ -185,8 +185,15 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         Path::PollFastForward(90.0),
     ),
     // Core 0 spins on SIO FIFO_ST (FIFO full) while core 1 sleeps between
-    // timer-alarm wake-ups.
-    ("rp2040", "dualcore_fifo_wait", "run_until", "c", Path::Any),
+    // timer-alarm wake-ups. Full 2M-tick run: 90.46% fast-forwarded (the
+    // windows end at each alarm and every BATCH_CAP ticks).
+    (
+        "rp2040",
+        "dualcore_fifo_wait",
+        "run_until",
+        "c",
+        Path::PollFastForward(80.0),
+    ),
     // PIO UART FSTAT polling while DMA feeds a WS2812 SM.
     ("rp2040", "dma_pio_uart", "run_until", "c", Path::Any),
     // GPIO toggle through one-step dispatch.
