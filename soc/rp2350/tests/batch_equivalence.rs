@@ -1045,6 +1045,128 @@ fn poll_ff_mpu_denied_access_still_matches() {
     check_poll(make, false);
 }
 
+#[test]
+fn poll_ff_self_modifying_lap_between_windows_matches_step_one() {
+    // The sixth not-full exit rewrites `bmi` at 0x2000_0004 to `bpl` and
+    // re-enters the loop with the same CPU state. A stale memo would skip
+    // the old lap over code that now takes a different branch.
+    const SELF_MOD: [u16; 17] = [
+        0x6853, 0x03DB, 0xD4FC, 0x6111, 0x682E, 0x3601, 0x602E, 0x2E06, 0xD101, 0x6826, 0x803E,
+        0xF8D8, 0x3000, 0x03DB, 0xF8D9, 0x6000, 0xE7EE,
+    ];
+    let make = || {
+        poll_case(&SELF_MOD, |sys| {
+            slow_pio(sys, 0, 20);
+            poll_regs(sys, PIO0_BASE, TXF_FULL, 0x55);
+            let state = cpu(sys, 0);
+            state.reg.r[4] = 0x2000_0104;
+            state.reg.r[5] = 0x2000_0100;
+            state.reg.r[6] = 0;
+            state.reg.r[7] = 0x2000_0004;
+            state.reg.r[8] = 0x2000_0108;
+            state.reg.r[9] = 0x2000_010C;
+            sys.bus.sram_mut().write32(0x2000_0100, 0);
+            sys.bus.sram_mut().write32(0x2000_0104, 0xD0FC); // bpl instead of bmi
+            sys.bus.sram_mut().write32(0x2000_0108, 1 << 16);
+            sys.bus.sram_mut().write32(0x2000_010C, 0);
+        })
+    };
+    compare(make(), make());
+    compare_every_tick_n(make, 300);
+    let mut probe = make();
+    let start = probe.current_tick().0;
+    probe.run_until(Tick(start + 20_000));
+    assert!(probe.poll_ff_ticks() > 100);
+}
+
+#[test]
+fn poll_ff_different_entry_register_after_exit_matches_step_one() {
+    // On the first not-full exit the loop switches its poll base from PIO0
+    // to PIO1, so the second loop is entered with a different `r2` and the
+    // proof must be rebuilt (with a different address and read value).
+    const SWITCH_BASE: [u16; 6] = [0x6853, 0x03DB, 0xD4FC, 0x6111, 0x6822, 0xE7F9];
+    let make = || {
+        poll_case(&SWITCH_BASE, |sys| {
+            slow_pio(sys, 0, 1);
+            slow_pio(sys, 1, 3);
+            for value in 0..4 {
+                sys.periph.pio0.fifo[0].tx_push(value);
+                sys.periph.pio1.fifo[0].tx_push(value);
+            }
+            poll_regs(sys, PIO0_BASE, TXF_FULL, 0x55);
+            let state = cpu(sys, 0);
+            state.reg.r[4] = 0x2000_0104;
+            sys.bus.sram_mut().write32(0x2000_0104, PIO1_BASE);
+        })
+    };
+    check_poll(make, true);
+}
+
+#[test]
+fn poll_ff_mpu_reprogrammed_between_windows_matches_step_one() {
+    // The 32-bit MOV at 0x2000_001E has its second halfword at 0x2000_0020.
+    // After the MPU is reprogrammed to mark that halfword execute-never,
+    // the lap can no longer be proven; a memo from the old MPU must not be
+    // reused even though the CPU state and the PIO read are unchanged.
+    const MPU_LOOP: [u16; 8] = [
+        0x6853, 0x03DB, 0xE7FF, 0xEA4F, 0x0303, 0xD4F9, 0x6111, 0xE7F7,
+    ];
+    let make = || {
+        let mut sys = parked_loop();
+        load(&MPU_LOOP, 0x2000_0018, &mut sys);
+        let state = cpu(&mut sys, 0);
+        state.reg.pc = 0x2000_0018;
+        state.reg.sp_main = 0x2008_0000;
+        slow_pio(&mut sys, 0, 20);
+        poll_regs(&mut sys, PIO0_BASE, TXF_FULL, 0x55);
+        sys
+    };
+    let mut probe = make();
+    probe.run_until(Tick(200));
+    assert!(probe.poll_ff_ticks() > 10);
+
+    let (mut reference, mut candidate) = (make(), make());
+    for target in [200u64, 201, 207, 256, 512, 1024, 3000] {
+        while reference.current_tick().0 < target && !reference.is_halted() {
+            reference.step_one();
+        }
+        candidate.run_until(Tick(target));
+        assert_same(&reference, &candidate, &format!("tick {target}"));
+        if target == 200 {
+            for sys in [&mut reference, &mut candidate] {
+                mpu_region(sys, 0, 0x2000_0000, 0x2000_001F, 0b01, false);
+                mpu_region(sys, 1, 0x2000_0020, 0x2000_003F, 0b01, true);
+                mpu_region(sys, 2, PIO0_BASE, PIO0_BASE + 0xFFF, 0b01, true);
+            }
+        }
+    }
+}
+
+#[test]
+fn poll_ff_mpu_privilege_drop_between_windows_matches_step_one() {
+    // When the FIFO drains, the loop programs a region that denies PIO to
+    // unprivileged code, drops privilege with MSR CONTROL + ISB and re-enters
+    // the poll. The read now faults, so no lap may be skipped past it.
+    const MPU_DROP: [u16; 25] = [
+        0x6853, 0x03DB, 0xD4FC, 0x6111, 0xF8D9, 0x6000, 0xF8C8, 0x6004, 0xF8D9, 0x6004, 0xF8C8,
+        0x6008, 0xF8D9, 0x6008, 0xF8C8, 0x600C, 0x2603, 0xF8C8, 0x6000, 0x2601, 0xF386, 0x8814,
+        0xF3BF, 0x8F6F, 0xE7E6,
+    ];
+    let make = || {
+        poll_case(&MPU_DROP, |sys| {
+            slow_pio(sys, 0, 1);
+            poll_regs(sys, PIO0_BASE, TXF_FULL, 0x55);
+            let state = cpu(sys, 0);
+            state.reg.r[8] = 0xE000_ED94;
+            state.reg.r[9] = 0x2000_0200;
+            sys.bus.sram_mut().write32(0x2000_0200, 0);
+            sys.bus.sram_mut().write32(0x2000_0204, PIO0_BASE | 0x03);
+            sys.bus.sram_mut().write32(0x2000_0208, PIO0_BASE + 0x0FE1);
+        })
+    };
+    check_poll(make, false);
+}
+
 fn pio_cpu_access(code: &[u16], address: u32, routed: bool, sm_enabled: bool) -> Rp2350System {
     let mut sys = if sm_enabled {
         pio_loop()

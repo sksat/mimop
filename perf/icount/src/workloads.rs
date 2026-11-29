@@ -226,21 +226,21 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m33_c",
         Path::Fused(90.0),
     ),
-    // RP2350 PIO waveform and FIFO feed.
+    // RP2350 PIO waveform and FIFO feed; the FSTAT poll is fast-forwarded (93% of ticks).
     (
         "rp2350",
         "pio_ws2812",
         "run_until",
         "m33_c",
-        Path::Fused(90.0),
+        Path::PollFastForward(85.0),
     ),
-    // RP2350 PIO UART and FIFO polling.
+    // RP2350 PIO UART; the FSTAT poll is fast-forwarded (95% of ticks).
     (
         "rp2350",
         "pio_uart_tx",
         "run_until",
         "m33_c",
-        Path::Fused(90.0),
+        Path::PollFastForward(85.0),
     ),
     // RP2350 DMA-paced PIO feed with CPU work between BUSY polls.
     (

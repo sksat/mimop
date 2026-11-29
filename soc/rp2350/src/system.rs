@@ -659,6 +659,8 @@ pub struct Rp2350System {
     /// Sticky hint that a previous quiet window saw a pollable PIO read.
     poll_ff_armed: bool,
     poll_ff_backoff: PollFfBackoff,
+    /// Most recent successful poll proof, reused across short windows.
+    poll_lap_cache: Option<Box<PollLapMemo>>,
     fused_dual_ticks: u64,
     batch_exits: u64,
     pub current_tick: Tick,
@@ -978,6 +980,7 @@ impl BusAccessor<()> for PollProbeBus<'_> {
 const POLL_LAP_MAX: u64 = 16;
 
 /// A proven polling lap entered at CPU state `state` (see `prove_poll_lap`).
+#[derive(Clone)]
 struct PollLap {
     /// Instructions (= ticks) per lap.
     period: u64,
@@ -991,10 +994,79 @@ struct PollLap {
     pre_read: CpuState,
 }
 
+/// Code fetched by a proven lap, recorded so a later window can detect
+/// self-modifying code before reusing the proof.
+#[derive(Clone)]
+struct PollCodeLog {
+    /// (pc, halfword at pc, halfword at pc + 2) per executed instruction.
+    entries: [(u32, Option<u16>, Option<u16>); POLL_LAP_MAX as usize],
+    len: usize,
+}
+
+impl PollCodeLog {
+    fn new() -> Self {
+        Self {
+            entries: [(0, None, None); POLL_LAP_MAX as usize],
+            len: 0,
+        }
+    }
+
+    fn push(&mut self, pc: u32, bus: &SimpleBus) {
+        self.entries[self.len] = (
+            pc,
+            bus.read16_memory(pc),
+            bus.read16_memory(pc.wrapping_add(2)),
+        );
+        self.len += 1;
+    }
+
+    /// True when every recorded halfword still has the same value.
+    fn still_matches(&self, bus: &SimpleBus) -> bool {
+        self.entries[..self.len].iter().all(|&(pc, hw1, hw2)| {
+            bus.read16_memory(pc) == hw1 && bus.read16_memory(pc.wrapping_add(2)) == hw2
+        })
+    }
+}
+
+/// One-entry memo of the most recent successful proof (performance only).
+struct PollLapMemo {
+    entry: CpuState,
+    privileged: bool,
+    negative: bool,
+    /// `None` means the MPU was disabled; otherwise a clone of its state.
+    mpu: Option<Mpu>,
+    code: PollCodeLog,
+    lap: PollLap,
+}
+
+impl PollLapMemo {
+    /// Every input that could change the proof. The PIO read value is not
+    /// keyed: the caller rechecks it at the first read before skipping.
+    fn matches(
+        &self,
+        state: &CpuState,
+        privileged: bool,
+        negative: bool,
+        mpu: &Mpu,
+        bus: &SimpleBus,
+    ) -> bool {
+        if *state != self.entry || privileged != self.privileged || negative != self.negative {
+            return false;
+        }
+        let mpu_ok = if mpu.enabled() {
+            self.mpu.as_ref() == Some(mpu)
+        } else {
+            self.mpu.is_none()
+        };
+        mpu_ok && self.code.still_matches(bus)
+    }
+}
+
 /// Prove that starting from `state` the instructions return to `state.pc`
 /// with an identical `CpuState` after at most `POLL_LAP_MAX` instructions,
 /// touching nothing but one pollable PIO read returning its current value.
-/// Runs on a clone; a miss in the decode cache fails.
+/// Runs on a clone; a miss in the decode cache fails. Also returns the code
+/// the lap fetched, for memo validation in later windows.
 fn prove_poll_lap(
     state: &CpuState,
     cache: &mut DecodeCache,
@@ -1003,7 +1075,8 @@ fn prove_poll_lap(
     mpu: &Mpu,
     privileged: bool,
     negative: bool,
-) -> Option<PollLap> {
+) -> Option<(PollLap, PollCodeLog)> {
+    let mut code = PollCodeLog::new();
     let mut sim = state.clone();
     // A disabled MPU consults no region but still applies the default
     // execute-never map; an enabled one is cloned so the proof cannot
@@ -1028,6 +1101,7 @@ fn prove_poll_lap(
     let mut read_offset = 0;
     for i in 0..POLL_LAP_MAX {
         let before = sim.clone();
+        code.push(sim.pc, bus);
         let had_read = probe.inner().read.is_some();
         let outcome = execute_one_cached_classified(
             &mut sim,
@@ -1056,14 +1130,17 @@ fn prove_poll_lap(
         }
         if sim.pc == state.pc {
             let (addr, width, value) = probe.inner().read?;
-            return (sim == *state).then_some(PollLap {
-                period: i + 1,
-                read_offset,
-                addr,
-                width,
-                value,
-                pre_read: pre_read?,
-            });
+            return (sim == *state).then_some((
+                PollLap {
+                    period: i + 1,
+                    read_offset,
+                    addr,
+                    width,
+                    value,
+                    pre_read: pre_read?,
+                },
+                code,
+            ));
         }
     }
     None
@@ -1172,6 +1249,7 @@ impl Rp2350System {
             poll_ff_ticks: 0,
             poll_ff_armed: false,
             poll_ff_backoff: PollFfBackoff::default(),
+            poll_lap_cache: None,
             fused_dual_ticks: 0,
             batch_exits: 0,
             current_tick: Tick::ZERO,
@@ -2656,6 +2734,7 @@ fn poll_fast_forward(
     privileged: bool,
     negative: bool,
     backoff: &mut PollFfBackoff,
+    memo: &mut Option<Box<PollLapMemo>>,
 ) -> Option<Tick> {
     // The active-DMA check is defence in depth: the inline-DMA instantiation
     // never calls this helper, and a DMA write could change the polled FIFO.
@@ -2666,24 +2745,54 @@ fn poll_fast_forward(
         backoff.skip -= 1;
         return None;
     }
-    let Some(lap) = prove_poll_lap(
-        state,
-        cache,
-        &*cpu_bus.inner().bus,
-        cpu_bus.inner().periph,
-        cpu_bus.mpu(),
-        privileged,
-        negative,
-    ) else {
-        if backoff.pc == state.pc {
-            backoff.backoff = (backoff.backoff * 2).clamp(1, 64);
-        } else {
-            backoff.pc = state.pc;
-            backoff.backoff = 1;
-        }
-        backoff.skip = backoff.backoff;
-        return None;
+    // A memo hit is exact: each lap instruction is a function of the CPU
+    // state, the fetched code, the MPU policy and the one PIO read value.
+    // CpuState equality covers privilege/mode/IT/FP regs, and the probe
+    // rejects memory and system-register accesses in the lap. The read value
+    // is not keyed: instructions before the read do not depend on it, and
+    // `pio_poll_value` below rechecks it at the first read before skipping.
+    let hit = memo.as_ref().is_some_and(|m| {
+        m.matches(
+            state,
+            privileged,
+            negative,
+            cpu_bus.mpu(),
+            cpu_bus.inner().bus,
+        )
+    });
+    let (lap, fresh) = if hit {
+        (memo.as_ref().unwrap().lap.clone(), None)
+    } else {
+        let Some((lap, code)) = prove_poll_lap(
+            state,
+            cache,
+            &*cpu_bus.inner().bus,
+            cpu_bus.inner().periph,
+            cpu_bus.mpu(),
+            privileged,
+            negative,
+        ) else {
+            if backoff.pc == state.pc {
+                backoff.backoff = (backoff.backoff * 2).clamp(1, 64);
+            } else {
+                backoff.pc = state.pc;
+                backoff.backoff = 1;
+            }
+            backoff.skip = backoff.backoff;
+            return None;
+        };
+        (lap, Some(code))
     };
+    if let Some(code) = fresh {
+        *memo = Some(Box::new(PollLapMemo {
+            entry: state.clone(),
+            privileged,
+            negative,
+            mpu: cpu_bus.mpu().enabled().then(|| cpu_bus.mpu().clone()),
+            code,
+            lap: lap.clone(),
+        }));
+    }
     backoff.pc = u32::MAX;
     debug_assert!(!cpu_bus.inner().effects.gpio_dirty);
     debug_assert_eq!(*next_pio, pio_next_due(cpu_bus.inner().periph));
@@ -2882,6 +2991,7 @@ impl Rp2350System {
                         privileged,
                         negative,
                         &mut self.poll_ff_backoff,
+                        &mut self.poll_lap_cache,
                     ) {
                         let skipped = new_tick.0 - tick.0;
                         fused_ticks += skipped;
@@ -5271,7 +5381,7 @@ mod tests {
         const POLL: [u16; 5] = [0x6853, 0x03DB, 0xD4FC, 0x6111, 0xE7FA];
         const COUNTER: [u16; 5] = [0x6853, 0x03DB, 0xD4FC, 0x3901, 0xE7FA];
 
-        fn proof(code: &[u16], full: bool) -> Option<PollLap> {
+        fn proof(code: &[u16], full: bool) -> Option<(PollLap, PollCodeLog)> {
             let mut sys = Rp2350System::new();
             let bytes: Vec<u8> = code.iter().flat_map(|hw| hw.to_le_bytes()).collect();
             sys.bus.sram_mut().load(0x2000_0000, &bytes);
@@ -5326,7 +5436,7 @@ mod tests {
             )
         }
 
-        let lap = proof(&POLL, true).expect("fixed-point lap");
+        let (lap, _) = proof(&POLL, true).expect("fixed-point lap");
         assert_eq!(lap.period, 3);
         assert_eq!(lap.read_offset, 2);
         assert_eq!(lap.addr, PIO0_BASE + 4);
@@ -5336,6 +5446,99 @@ mod tests {
             proof(&COUNTER, false).is_none(),
             "counter is not a fixed point"
         );
+    }
+
+    #[test]
+    fn poll_lap_memo_hit_equals_fresh_proof_and_code_change_misses() {
+        const POLL: [u16; 5] = [0x6853, 0x03DB, 0xD4FC, 0x6111, 0xE7FA];
+        let mut sys = Rp2350System::new();
+        let bytes: Vec<u8> = POLL.iter().flat_map(|hw| hw.to_le_bytes()).collect();
+        sys.bus.sram_mut().load(0x2000_0000, &bytes);
+        {
+            let CpuCore::Arm(state) = &mut sys.core0 else {
+                unreachable!()
+            };
+            state.reg.pc = 0x2000_0000;
+            state.reg.r[1] = 0x55;
+            state.reg.r[2] = PIO0_BASE;
+        }
+        for value in 1..=4 {
+            sys.periph.pio0.fifo[0].tx_push(value);
+        }
+        let fstat = sys.periph.pio0.poll_peek(4).unwrap();
+        assert!(sys.step_one());
+        assert!(sys.step_one());
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!()
+        };
+        state.reg.pc = 0x2000_0002;
+        state.reg.r[3] = fstat;
+
+        let (memo, fresh) = {
+            let CpuCore::Arm(state) = &sys.core0 else {
+                unreachable!()
+            };
+            let mut effects = BusEffects::default();
+            let bus = SystemBus {
+                bus: &mut sys.bus,
+                periph: &mut sys.periph,
+                dma: &mut sys.dma,
+                nvic: &mut sys.nvic0,
+                scs: &mut sys.scs0,
+                irq_mask: crate::nvic::IrqMask::default(),
+                monitor: &mut sys.global_monitor,
+                tick: Tick(0),
+                core_id: 0,
+                effects: &mut effects,
+            };
+            let (lap, code) = prove_poll_lap(
+                state,
+                &mut sys.decode_cache,
+                &*bus.bus,
+                bus.periph,
+                &sys.mpu0,
+                true,
+                false,
+            )
+            .expect("fixed-point lap");
+            (
+                PollLapMemo {
+                    entry: state.clone(),
+                    privileged: true,
+                    negative: false,
+                    mpu: None,
+                    code,
+                    lap: lap.clone(),
+                },
+                lap,
+            )
+        };
+        let CpuCore::Arm(state) = &sys.core0 else {
+            unreachable!()
+        };
+        assert!(memo.matches(state, true, false, &sys.mpu0, &sys.bus));
+        let hit = memo.lap.clone();
+        assert_eq!(hit.period, fresh.period);
+        assert_eq!(hit.read_offset, fresh.read_offset);
+        assert_eq!(
+            (hit.addr, hit.width, hit.value),
+            (fresh.addr, fresh.width, fresh.value)
+        );
+        assert_eq!(hit.pre_read, fresh.pre_read);
+
+        sys.bus.sram_mut().write16(0x2000_0002, 0x039B);
+        let CpuCore::Arm(state) = &sys.core0 else {
+            unreachable!()
+        };
+        assert!(!memo.matches(state, true, false, &sys.mpu0, &sys.bus));
+        sys.bus.sram_mut().write16(0x2000_0002, 0x03DB);
+        let mut changed_mpu = sys.mpu0.clone();
+        changed_mpu.write(
+            crate::mpu::reg::CTRL,
+            crate::mpu::ctrl::ENABLE | crate::mpu::ctrl::PRIVDEFENA,
+        );
+        assert!(changed_mpu.enabled());
+        assert!(!memo.matches(state, true, false, &changed_mpu, &sys.bus));
     }
 
     #[test]
