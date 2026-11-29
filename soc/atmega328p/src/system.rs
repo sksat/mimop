@@ -262,6 +262,35 @@ impl Atmega328pSystem {
         self.halt_reason.as_deref()
     }
 
+    /// Fetch the (up to) two instruction words at word address `pc`, packed
+    /// as word1 in the low half and word2 in the high half. `None` means the
+    /// first word is incomplete. Comparing `pc` with `flash.len() / 2` first
+    /// keeps `pc * 2` from overflowing on 32-bit hosts for arbitrary u32 PCs.
+    #[inline]
+    fn fetch(flash: &[u8], pc: usize) -> Option<u32> {
+        if pc >= flash.len() / 2 {
+            return None;
+        }
+        let byte_addr = pc * 2; // PC is word-addressed, flash is byte-addressed
+        if let Some(b) = flash.get(byte_addr..byte_addr + 4) {
+            Some(u32::from_le_bytes(b.try_into().unwrap()))
+        } else {
+            Self::fetch_tail(flash, byte_addr)
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn fetch_tail(flash: &[u8], byte_addr: usize) -> Option<u32> {
+        let word1 = u16::from_le_bytes([flash[byte_addr], flash[byte_addr + 1]]);
+        let word2 = if byte_addr + 3 < flash.len() {
+            u16::from_le_bytes([flash[byte_addr + 2], flash[byte_addr + 3]])
+        } else {
+            0
+        };
+        Some(u32::from(word1) | (u32::from(word2) << 16))
+    }
+
     /// Execute one instruction.
     ///
     /// Fetch → decode → advance PC → execute → sync peripherals → advance tick.
@@ -272,25 +301,17 @@ impl Atmega328pSystem {
         }
 
         let pc = self.cpu.pc as usize;
-        let byte_addr = pc * 2; // PC is word-addressed, flash is byte-addressed
-
-        // Fetch instruction word(s) from flash
-        let word1 = if byte_addr + 1 < self.flash.len() {
-            u16::from_le_bytes([self.flash[byte_addr], self.flash[byte_addr + 1]])
-        } else {
-            self.halted = true;
-            self.halt_reason = Some(format!("PC 0x{:04X} out of flash range", pc));
-            return None;
-        };
-
-        let word2 = if byte_addr + 3 < self.flash.len() {
-            u16::from_le_bytes([self.flash[byte_addr + 2], self.flash[byte_addr + 3]])
-        } else {
-            0
+        let packed = match Self::fetch(&self.flash, pc) {
+            Some(packed) => packed,
+            None => {
+                self.halted = true;
+                self.halt_reason = Some(format!("PC 0x{:04X} out of flash range", pc));
+                return None;
+            }
         };
 
         // Decode
-        let entry = self.decode_cache.get(pc, word1, word2);
+        let entry = self.decode_cache.get(pc, packed);
         let Decoded { insn, words } = entry.decoded;
         let fast = entry.always_eligible || decode_cache::eligible(entry.class, insn, &self.cpu);
 
@@ -705,35 +726,31 @@ impl Atmega328pSystem {
     }
 
     fn run_pure_window(&mut self, stop: u64) -> WindowExit {
+        // irq_inhibit is false on entry: finish_step consumes the flag in the
+        // same step that sets it, so the old per-instruction set/clear pair was
+        // a no-op.
+        debug_assert!(!self.irq_inhibit);
         let cpu = &mut self.cpu;
         let bus = &mut self.bus;
         let flash = &self.flash;
         let cache = &mut self.decode_cache;
-        let current_tick = &mut self.current_tick;
-        let periph_lag = &mut self.periph_lag;
-        let irq_inhibit = &mut self.irq_inhibit;
+        let start_tick = self.current_tick.0;
+        let mut tick = start_tick;
         let mut window_insns = 0u64;
         let flash_len = flash.len();
         let exit = 'window: {
-            while current_tick.0 < stop {
+            while tick < stop {
                 let pc = cpu.pc as usize;
-                if pc >= flash_len / 2 {
-                    break 'window WindowExit::OutOfFlash;
-                }
-                let byte_addr = pc * 2;
-                let word1 = u16::from_le_bytes([flash[byte_addr], flash[byte_addr + 1]]);
-                let word2 = if byte_addr + 3 < flash_len {
-                    u16::from_le_bytes([flash[byte_addr + 2], flash[byte_addr + 3]])
-                } else {
-                    0
+                let packed = match Self::fetch(flash, pc) {
+                    Some(packed) => packed,
+                    None => break 'window WindowExit::OutOfFlash,
                 };
-                let entry = cache.get(pc, word1, word2);
+                let entry = cache.get(pc, packed);
                 let Decoded { insn, words } = entry.decoded;
                 if !entry.always_eligible && !decode_cache::eligible(entry.class, insn, cpu) {
                     break 'window WindowExit::NotEligible(entry.decoded);
                 }
                 cpu.pc += words as u32;
-                let i_before = cpu.flag(crate::cpu::state::SREG_I);
                 let ExecResult { cycles, skip_next } =
                     match Self::fast_execute(cpu, bus, flash, insn) {
                         Ok(result) => result,
@@ -757,20 +774,13 @@ impl Atmega328pSystem {
                     }
                 }
                 debug_assert!(step_cycles <= MAX_INSN_CYCLES);
-                *current_tick = Tick(current_tick.0 + step_cycles);
+                tick += step_cycles;
                 window_insns += 1;
-                *periph_lag += step_cycles;
-                if !i_before && cpu.flag(crate::cpu::state::SREG_I) {
-                    *irq_inhibit = true;
-                }
-                // With no pending source, check_interrupts is a no-op. The
-                // per-step inhibit branch still consumes the flag here.
-                if *irq_inhibit {
-                    *irq_inhibit = false;
-                }
             }
             WindowExit::Deadline
         };
+        self.current_tick = Tick(tick);
+        self.periph_lag += tick - start_tick;
         self.window_insns += window_insns;
         exit
     }
@@ -1613,6 +1623,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fetch_handles_flash_tail_lengths() {
+        let w1 = 0xEF0Fu16;
+        let w2 = 0x1234u16;
+        let bytes = [w1 as u8, (w1 >> 8) as u8, w2 as u8, (w2 >> 8) as u8, 0xAA];
+        for n in 0..=bytes.len() {
+            let flash = bytes[..n].to_vec();
+            let expected = match n {
+                0 | 1 => None,
+                2 | 3 => Some(u32::from(w1)),
+                _ => Some(u32::from(w1) | (u32::from(w2) << 16)),
+            };
+            assert_eq!(Atmega328pSystem::fetch(&flash, 0), expected, "len {n}");
+        }
+    }
+
+    #[test]
+    fn fetch_reads_both_words_at_nonzero_pc() {
+        let flash = [0xAAu8, 0xBB, 0x0F, 0xEF, 0x34, 0x12].to_vec();
+        assert_eq!(
+            Atmega328pSystem::fetch(&flash, 1),
+            Some(u32::from(0xEF0Fu16) | (u32::from(0x1234u16) << 16))
+        );
+    }
+
+    #[test]
+    fn fetch_huge_pc_returns_none_without_panic() {
+        let flash = vec![0u8; FLASH_SIZE];
+        assert_eq!(Atmega328pSystem::fetch(&flash, u32::MAX as usize), None);
+    }
+
+    #[test]
     fn window_io_table_matches_access_contract() {
         use essiun_core::bus::BusAccessor;
         let mut sys = Atmega328pSystem::new();
@@ -1804,7 +1845,8 @@ mod tests {
             sys.cpu.set_y_reg(0x120);
             sys.cpu.set_z_reg(0x120);
             sys.cpu.pc = 2;
-            let entry = sys.decode_cache.get(0, word, 0x0120);
+            let packed = u32::from(word) | (u32::from(0x0120u16) << 16);
+            let entry = sys.decode_cache.get(0, packed);
             if !decode_cache::eligible(entry.class, entry.decoded.insn, &sys.cpu) {
                 continue;
             }
