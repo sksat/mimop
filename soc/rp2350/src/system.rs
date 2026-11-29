@@ -653,10 +653,14 @@ pub struct Rp2350System {
     /// Ticks executed through the CPU-only batch path of `run_until`
     /// (diagnostic; lets tests check the batch path actually runs).
     batched_ticks: u64,
+    /// Number of CPU-only windows opened by `run_until` so far (diagnostic).
+    batch_windows: u64,
     fused_ticks: u64,
     /// Ticks skipped by fast-forwarding a proven PIO status polling loop.
     poll_ff_ticks: u64,
-    /// Sticky hint that a previous quiet window saw a pollable PIO read.
+    /// Sticky hint that a quiet window saw a pollable PIO read. `run_cpu_only_ticks`
+    /// re-reads it before every fused entry, so arming at a tick boundary
+    /// continues the SAME window with the fast-forwarding instantiation.
     poll_ff_armed: bool,
     poll_ff_backoff: PollFfBackoff,
     /// Most recent successful poll proof, reused across short windows.
@@ -1257,6 +1261,7 @@ impl Rp2350System {
             gpio_dirty: false,
             batch_break: false,
             batched_ticks: 0,
+            batch_windows: 0,
             fused_ticks: 0,
             poll_ff_ticks: 0,
             poll_ff_armed: false,
@@ -1432,6 +1437,12 @@ impl Rp2350System {
     /// only: `step_one` never counts.
     pub fn batched_ticks(&self) -> u64 {
         self.batched_ticks
+    }
+
+    /// CPU-only windows opened by `run_until` so far. Diagnostic only:
+    /// `step_one` never opens a window.
+    pub fn batch_windows(&self) -> u64 {
+        self.batch_windows
     }
 
     /// Ticks whose core-0 instruction ran in the single-core fused loop
@@ -2533,6 +2544,7 @@ impl Rp2350System {
         while self.current_tick < limit && !self.halted {
             if self.current_tick.0 >= retry_at {
                 if let Some((end, inline_pio, inline_dma)) = self.cpu_only_window(limit) {
+                    self.batch_windows += 1;
                     let start = self.current_tick.0;
                     let alive = if inline_dma {
                         self.run_cpu_only_ticks::<true, true>(end)
@@ -2562,7 +2574,7 @@ impl Rp2350System {
                 }
                 short_streak = 0;
                 backoff = (backoff * 2).clamp(1, Self::MAX_WINDOW_BACKOFF);
-                retry_at = self.current_tick.0 + backoff;
+                retry_at = self.current_tick.0.saturating_add(backoff);
                 continue;
             }
             if !self.step_one() {
@@ -2631,10 +2643,17 @@ impl Rp2350System {
             // events need MMIO. A sleeping core's `step_core` does nothing,
             // so skip to the window end. Checked once per window rather
             // than per tick: a core that falls asleep mid-window just runs
-            // no-op `step_core`s until the next window jumps.
-            for _ in self.current_tick.0..end.0 {
-                self.profile.inc_total_steps();
-                self.count_quiet_tick_probes(core1_running);
+            // no-op `step_core`s until the next window jumps. A window can
+            // now span the whole remaining virtual time, so account for the
+            // skipped ticks in O(1) instead of looping over them. Each
+            // skipped tick adds one total step, one timer settle and one IRQ
+            // check per running core (`count_quiet_tick_probes`).
+            let skipped = end.0 - self.current_tick.0;
+            self.profile.add_total_steps(skipped);
+            self.profile.add_timer_settles(skipped);
+            self.profile.add_irq_checks(skipped);
+            if core1_running {
+                self.profile.add_irq_checks(skipped);
             }
             self.current_tick = end;
             return true;
@@ -2874,7 +2893,8 @@ impl Rp2350System {
     /// `INLINE_DMA` (only with `INLINE_PIO`) adds the DMA slot to the inline
     /// tail. Separate instantiations keep DMA tests out of PIO-only loops.
     /// `POLL_FF` adds the polling fast-forward call site only to windows
-    /// opened after a pollable PIO read has been seen.
+    /// re-entered after an unarmed window saw a pollable PIO read; the
+    /// arming exit leaves that same window at a tick boundary.
     #[inline(never)]
     fn run_core0_quiet<const INLINE_PIO: bool, const INLINE_DMA: bool, const POLL_FF: bool>(
         &mut self,
@@ -2992,10 +3012,21 @@ impl Rp2350System {
                 // settle_tick's probes; a DMA escape above counts them there.
                 self.profile.inc_timer_settles();
                 self.profile.inc_irq_checks();
-                // Polling fast-forward (DESIGN.md §12.1). Only in armed
-                // windows opened without inline DMA: a call site costs the
-                // loop even when no firmware polls, and DMA could change
-                // the polled FIFO.
+                // Polling fast-forward (DESIGN.md §12.1) lives only in
+                // PIO-only instantiations: a call site costs the loop even
+                // when no firmware polls, and DMA could change the polled
+                // FIFO. The unarmed window leaves at the first complete
+                // tick that saw a pollable PIO read. No slow exit and no
+                // settle: the post-loop write-back (gpio_dirty/effects) is
+                // the same as at `tick == end`, and `run_cpu_only_ticks`
+                // re-reads `poll_ff_armed` and re-enters with POLL_FF=true in
+                // this SAME window. Everything bound at loop entry (fetch
+                // window, FusedState, QuietGpioResolve, next_pio) is
+                // recomputed on re-entry. Both guards are compile-time
+                // false where they do not apply.
+                if !POLL_FF && INLINE_PIO && !INLINE_DMA && cpu_bus.inner().effects.poll_hint {
+                    break;
+                }
                 if POLL_FF && INLINE_PIO && !INLINE_DMA && cpu_bus.inner().effects.poll_hint {
                     cpu_bus.inner_mut().effects.poll_hint = false;
                     if let Some(new_tick) = poll_fast_forward(
@@ -3024,8 +3055,10 @@ impl Rp2350System {
             let _ = cpu_bus.into_inner();
             (tick, slow, effects, fused_ticks, dma_escaped)
         };
-        // Arm once per unarmed fused window, never per tick. Both
-        // instantiations produce the same CPU and peripheral state.
+        // Arm on the early exit above (or at the end of an unarmed window).
+        // `run_cpu_only_ticks` re-reads the flag on its next iteration, so
+        // this continues the same window with the POLL_FF instantiation.
+        // Both instantiations produce the same CPU and peripheral state.
         if !POLL_FF && INLINE_PIO && !INLINE_DMA && effects.poll_hint {
             self.poll_ff_armed = true;
         }
@@ -3351,14 +3384,27 @@ impl Rp2350System {
     /// next timer alarm and UART RX deadline. If PIO IRQ routing is added,
     /// enabled PIO IRQs restore PIO deadlines as batch barriers.
     ///
-    /// After a transfer, DMA checks readiness on the next tick. When no
-    /// channel is ready, only a due PIO step can assert DREQ in the window;
-    /// DMA rechecks on the following tick. Quiet CPU FIFO accesses can only
-    /// deassert DREQ. CPU MMIO, faults and exception returns end the window.
-    /// A 64-tick cap keeps scheduling responsive to externally injected
-    /// events between calls. Timer::next_due reports whole microseconds,
-    /// so subtract one microsecond before treating its result as a safe
-    /// boundary.
+    /// The window's exclusive end is the earliest of:
+    /// - `limit`;
+    /// - each timer's alarm `next_due`, rounded down by one microsecond
+    ///   (`next_due` reports whole microseconds);
+    /// - each UART's next paced RX deadline;
+    /// - each running core's SysTick `next_fire`;
+    /// - each routed PIO IRQ deadline, when routing exists.
+    ///
+    /// There is deliberately no length cap: every other state that could
+    /// change what a settle does either is one of those deadlines or ends
+    /// the window by a `batch_break` (CPU MMIO, faults, exception returns,
+    /// WFE/WFI/SEV exits, DMA escape). Host input arrives only between
+    /// `run_until` calls, so a long window cannot miss it.
+    ///
+    /// Refusal conditions: a GPIO re-resolve is pending, an IRQ line is
+    /// asserted, an RCP fault NMI is latched, a system exception or an
+    /// enabled (or SIO FIFO) NVIC IRQ is pending, a core's SIO RX FIFO is
+    /// non-empty, HSTX is active, or a timer/DMA interrupt is asserted.
+    /// After a DMA transfer, readiness is checked on the next tick: with no
+    /// channel ready, only a due PIO step can assert DREQ in the window and
+    /// DMA rechecks on the following tick.
     fn cpu_only_window(&mut self, limit: Tick) -> Option<(Tick, bool, bool)> {
         const FIFO_IRQ: u32 = 1 << SIO_IRQ_FIFO;
         let nvic_busy = |nvic: &Nvic| {
@@ -3384,7 +3430,7 @@ impl Rp2350System {
             return None;
         }
         let now = self.current_tick.0;
-        let mut due = limit.0.min(now.saturating_add(64));
+        let mut due = limit.0;
         for timer in [&mut self.periph.timer0, &mut self.periph.timer1] {
             if timer.has_irq_enabled() && timer.read(self.current_tick, 0x48) != 0 {
                 return None;

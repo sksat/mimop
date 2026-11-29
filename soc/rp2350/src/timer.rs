@@ -346,7 +346,9 @@ impl Timer {
         }
         earliest_delta.map(|delta_us| {
             let delta_ticks = (delta_us as u64) * TICKS_PER_US;
-            Tick(tick.0 + delta_ticks)
+            // A deadline past the end of virtual time saturates to
+            // u64::MAX; it cannot be reached because `limit <= u64::MAX`.
+            Tick(tick.0.saturating_add(delta_ticks))
         })
     }
 }

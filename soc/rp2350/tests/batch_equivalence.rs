@@ -4681,3 +4681,275 @@ fn data_access_memory_edges() {
     let s = run(&[0x6020, 0xe7fe]);
     assert!(s.halt_reason().unwrap().contains("Unmapped"));
 }
+
+// --- Long windows (no CPU-only length cap) ---------------------------------
+//
+// Every case recreates the system at each target so one `run_until` call
+// spans the whole distance. A stepped reference defines correctness; the
+// explicit deadlines must stop the window at exactly the same tick.
+
+/// Compare a single long window to `step_one` at targets around a deadline
+/// `d`: before it, on it, and well past it.
+fn compare_far_targets(make: impl Fn() -> Rp2350System, d: u64) {
+    for target in [1_000, d - 2, d - 1, d, d + 1, d + 2, d + 5_000] {
+        let mut reference = make();
+        while reference.current_tick().0 < target && !reference.is_halted() {
+            reference.step_one();
+        }
+        let mut candidate = make();
+        candidate.run_until(Tick(target));
+        assert_same(&reference, &candidate, &format!("far tick {target}"));
+    }
+}
+
+/// WFI with TIMER0 alarm 0's IRQ enabled; the handler clears INTR and counts
+/// at 0x2001_0000. `wrap` moves the counter low half to 0xFFFF_FF00 first so
+/// the alarm target crosses the 32-bit microsecond wrap.
+fn wfi_timer_alarm(us: u32, wrap: bool) -> Rp2350System {
+    let mut sys = single(&[0xBF30, 0xE7FD], |sys| {
+        {
+            let c = cpu(sys, 0);
+            c.reg.r[1] = 1; // alarm 0 bit in TIMER0 INTR (W1C)
+            c.reg.r[2] = 0x400B_003C; // TIMER0 INTR
+            c.reg.r[3] = 0x2001_0000; // SRAM counter
+        }
+        if wrap {
+            sys.periph.timer0.write(Tick(0), 0x00, 0); // TIMEHW
+            sys.periph.timer0.write(Tick(0), 0x04, 0xFFFF_FF00); // TIMELW
+        }
+        sys.nvic0.write_reg(0x100, 1); // TIMER_IRQ_0
+        sys.periph.timer0.write(Tick(0), 0x40, 1); // INTE
+        sys.periph.timer0.write(Tick(0), 0x10, us); // ALARM0
+    });
+    load(&TIMER_IRQ_HANDLER, 0x2000_0200, &mut sys);
+    vector(&mut sys, 16, 0x2000_0200);
+    sys
+}
+
+#[test]
+fn long_window_wfi_timer_irq_matches_step_one() {
+    const D: u64 = 200 * 150; // 200 us at 150 ticks/us
+    let make = || wfi_timer_alarm(200, false);
+    let mut probe = make();
+    probe.run_until(Tick(D + 5_000));
+    assert_eq!(
+        probe.bus.sram().read32(0x2001_0000),
+        Some(1),
+        "handler must run exactly once"
+    );
+    compare_far_targets(make, D);
+}
+
+#[test]
+fn long_window_dual_wfi_timer_irq_matches_step_one() {
+    const D: u64 = 200 * 150;
+    // Core 0 sleeps in WFI, core 1 in WFE with the same IRQ line pending but
+    // disabled (so it stays asleep); only core 0 takes the handler.
+    let make = || {
+        let mut sys = dual(&[0xBF30, 0xE7FD], &[0xBF20, 0xE7FD], |sys| {
+            for core in 0..2 {
+                let c = cpu(sys, core);
+                c.reg.r[1] = 1;
+                c.reg.r[2] = 0x400B_003C;
+                c.reg.r[3] = 0x2001_0000 + 8 * core as u32;
+            }
+            sys.nvic0.write_reg(0x100, 1);
+            sys.periph.timer0.write(Tick(0), 0x40, 1);
+            sys.periph.timer0.write(Tick(0), 0x10, 200);
+        });
+        load(&TIMER_IRQ_HANDLER, 0x2000_0200, &mut sys);
+        vector(&mut sys, 16, 0x2000_0200);
+        sys
+    };
+    let mut probe = make();
+    probe.run_until(Tick(D + 5_000));
+    assert_eq!(probe.bus.sram().read32(0x2001_0000), Some(1));
+    assert_eq!(probe.bus.sram().read32(0x2001_0008), Some(0));
+    compare_far_targets(make, D);
+}
+
+/// Busy `adds r4,#1` loop with SysTick's handler counting in r5 (not
+/// exception-stacked). The ref-clock variant uses a shorter reload to keep
+/// the stepped reference quick in debug builds.
+fn systick_busy_loop(clksource: bool) -> (Rp2350System, u64) {
+    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    let rvr = if clksource { 9_999 } else { 199 };
+    let mut sys = single(&COUNTER, |sys| {
+        cpu(sys, 0).reg.r[5] = 0;
+        sys.scs0.systick_write(SYST_RVR, rvr, 0);
+        let mut value = csr::ENABLE | csr::TICKINT;
+        if clksource {
+            value |= csr::CLKSOURCE;
+        }
+        sys.scs0.systick_write(SYST_CSR, value, 0);
+    });
+    load(&[0x3501, 0x4770], 0x2000_0200, &mut sys);
+    vector(&mut sys, 15, 0x2000_0200);
+    let clocks_per_tick = if clksource { 1 } else { 150 };
+    (sys, (u64::from(rvr) + 1) * clocks_per_tick)
+}
+
+#[test]
+fn long_window_systick_busy_loop_matches_step_one() {
+    for clksource in [true, false] {
+        let (mut probe, d) = systick_busy_loop(clksource);
+        probe.run_until(Tick(d + 5_000));
+        assert_eq!(reg(&mut probe, 0, 5), 1, "SysTick handler must run once");
+        let make = || systick_busy_loop(clksource).0;
+        compare_far_targets(make, d);
+    }
+}
+
+#[test]
+fn long_window_paced_uart_arrival_matches_step_one() {
+    use essiun_core::board::UartRxAccept;
+    let mut sys = single(&COUNTER, |_| {});
+    sys.periph.uart0.write(0x030, 0x201); // UARTEN | RXE
+    sys.set_uart_rx_baud_override(0, Some(115_200));
+    let UartRxAccept::Accepted {
+        due_tick: Some(d), ..
+    } = sys.push_uart_rx_paced(0, b'X')
+    else {
+        panic!("paced RX byte must be accepted");
+    };
+    assert!(
+        d > 5_000,
+        "RX deadline must be thousands of ticks away: {d}"
+    );
+    let make = || {
+        let mut sys = single(&COUNTER, |_| {});
+        sys.periph.uart0.write(0x030, 0x201);
+        sys.set_uart_rx_baud_override(0, Some(115_200));
+        assert!(sys.push_uart_rx_paced(0, b'X').is_accepted());
+        sys
+    };
+    compare_far_targets(make, d);
+}
+
+#[test]
+fn long_window_timer_alarm_across_32bit_wrap_matches_step_one() {
+    // From 0xFFFF_FF00 the counter wraps after 0x100 us, then needs another
+    // 0x20 us to reach the alarm target.
+    const D: u64 = 0x120 * 150;
+    let make = || wfi_timer_alarm(0x20, true);
+    let mut probe = make();
+    probe.run_until(Tick(D + 5_000));
+    assert_eq!(probe.bus.sram().read32(0x2001_0000), Some(1));
+    compare_far_targets(make, D);
+}
+
+#[test]
+fn long_window_near_u64_max_matches_step_one() {
+    let start = u64::MAX - 50_000;
+    let targets = |d: u64| {
+        vec![
+            start + 1,
+            start + 64,
+            start + 1_000,
+            d.saturating_sub(2),
+            d.saturating_sub(1),
+            d,
+            d.saturating_add(1),
+            u64::MAX,
+        ]
+    };
+    let compare = |make: &dyn Fn() -> Rp2350System, ds: &[u64]| {
+        for d in ds {
+            for target in targets(*d) {
+                let mut reference = make();
+                while reference.current_tick().0 < target && !reference.is_halted() {
+                    reference.step_one();
+                }
+                let mut candidate = make();
+                candidate.run_until(Tick(target));
+                assert_same(&reference, &candidate, &format!("near-max tick {target}"));
+            }
+        }
+    };
+
+    // (i) All cores asleep, no deadline at all: the whole window is skipped
+    // in O(1), including the final window that ends at u64::MAX - 1.
+    let asleep = || {
+        let mut sys = single(&[0xBF30, 0xE7FD], |_| {});
+        sys.current_tick = Tick(start);
+        sys
+    };
+    compare(&asleep, &[u64::MAX]);
+
+    // (ii) Busy loop with an alarm past u64::MAX: Timer::next_due must
+    // saturate rather than overflow in debug, and the alarm is unreachable.
+    let alarm = || {
+        let mut sys = single(&COUNTER, |_| {});
+        sys.current_tick = Tick(start);
+        sys.nvic0.write_reg(0x100, 1);
+        sys.periph.timer0.write(sys.current_tick, 0x40, 1);
+        sys.periph.timer0.write(sys.current_tick, 0x10, 500);
+        sys
+    };
+    compare(&alarm, &[u64::MAX]);
+
+    // (iii) Firmware touching MMIO every instruction: windows break at once
+    // and run_until's backoff computes retry_at near u64::MAX.
+    let mmio = || {
+        let mut sys = single(&[0x6809, 0xE7FD], |sys| {
+            cpu(sys, 0).reg.r[1] = 0xE000_ED04; // ICSR
+        });
+        sys.current_tick = Tick(start);
+        sys
+    };
+    compare(&mmio, &[u64::MAX]);
+
+    // step_one itself advances by +1, so it can enter tick u64::MAX from
+    // u64::MAX - 1 but can never step past it. The comparisons above stop at
+    // u64::MAX for exactly that reason.
+}
+
+#[test]
+fn long_window_batch_counter_guards_against_a_length_cap() {
+    const ALARM_US: u32 = 667; // 100_050 ticks away
+    const D: u64 = ALARM_US as u64 * 150;
+    const END: Tick = Tick(200_000);
+    let mut sys = wfi_timer_alarm(ALARM_US, false);
+    sys.run_until(END);
+    assert_eq!(sys.current_tick(), END);
+    assert_eq!(sys.bus.sram().read32(0x2001_0000), Some(1));
+    assert!(
+        sys.batch_windows() <= 4,
+        "alarm at {D} must not chop 200k ticks into 64-tick windows: {}",
+        sys.batch_windows()
+    );
+    assert!(
+        sys.batched_ticks() >= 195_000,
+        "almost all ticks should be batched: {}",
+        sys.batched_ticks()
+    );
+}
+
+/// One `run_until` over an endless PIO status poll loop (no deadline, no
+/// break) must arm and apply fast-forward in that same window. Without the
+/// arming early exit the only hint came at the window's end, so a single long
+/// call never fast-forwarded at all.
+#[test]
+fn long_window_single_call_arms_poll_fast_forward() {
+    const END: u64 = 60_000;
+    let make = || {
+        poll_case(&POLL_WORD, |sys| {
+            slow_pio(sys, 0, 20);
+            poll_regs(sys, PIO0_BASE, TXF_FULL, 0x55);
+        })
+    };
+    let mut probe = make();
+    probe.run_until(Tick(END));
+    assert_eq!(probe.current_tick().0, END);
+    assert!(
+        probe.poll_ff_ticks() * 10 > END * 9,
+        "one call must fast-forward >90% of {END} ticks: {}",
+        probe.poll_ff_ticks()
+    );
+    assert!(
+        probe.batch_windows() <= 2,
+        "arming must continue the same window: {} windows",
+        probe.batch_windows()
+    );
+    compare_poll_ladder(make, &[1_000, 30_000, END]);
+}
