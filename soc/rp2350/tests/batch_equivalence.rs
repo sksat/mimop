@@ -829,6 +829,26 @@ fn check_poll(make: impl Fn() -> Rp2350System, expect_ff: bool) {
     }
 }
 
+fn poll_ff_ticks_in(make: impl Fn() -> Rp2350System, ticks: u64) -> u64 {
+    let mut probe = make();
+    let start = probe.current_tick().0;
+    probe.run_until(Tick(start + ticks));
+    probe.poll_ff_ticks()
+}
+
+/// Compare a `run_until` candidate with a stepped reference at each of
+/// `targets` (absolute ticks), without rebuilding either system.
+fn compare_poll_ladder(make: impl Fn() -> Rp2350System, targets: &[u64]) {
+    let (mut reference, mut candidate) = (make(), make());
+    for &target in targets {
+        while reference.current_tick().0 < target && !reference.is_halted() {
+            reference.step_one();
+        }
+        candidate.run_until(Tick(target));
+        assert_same(&reference, &candidate, &format!("tick {target}"));
+    }
+}
+
 #[test]
 fn poll_ff_word_byte_half_and_aliases_match_step_one() {
     for divider in [1, 3] {
@@ -1125,20 +1145,376 @@ fn poll_ff_mpu_reprogrammed_between_windows_matches_step_one() {
     probe.run_until(Tick(200));
     assert!(probe.poll_ff_ticks() > 10);
 
-    let (mut reference, mut candidate) = (make(), make());
-    for target in [200u64, 201, 207, 256, 512, 1024, 3000] {
-        while reference.current_tick().0 < target && !reference.is_halted() {
-            reference.step_one();
-        }
-        candidate.run_until(Tick(target));
-        assert_same(&reference, &candidate, &format!("tick {target}"));
-        if target == 200 {
-            for sys in [&mut reference, &mut candidate] {
-                mpu_region(sys, 0, 0x2000_0000, 0x2000_001F, 0b01, false);
-                mpu_region(sys, 1, 0x2000_0020, 0x2000_003F, 0b01, true);
-                mpu_region(sys, 2, PIO0_BASE, PIO0_BASE + 0xFFF, 0b01, true);
+    let run_ladder = |targets: &[u64]| {
+        let (mut reference, mut candidate) = (make(), make());
+        for &target in targets {
+            while reference.current_tick().0 < target && !reference.is_halted() {
+                reference.step_one();
+            }
+            candidate.run_until(Tick(target));
+            assert_same(&reference, &candidate, &format!("tick {target}"));
+            if target == 200 {
+                for sys in [&mut reference, &mut candidate] {
+                    mpu_region(sys, 0, 0x2000_0000, 0x2000_001F, 0b01, false);
+                    mpu_region(sys, 1, 0x2000_0020, 0x2000_003F, 0b01, true);
+                    mpu_region(sys, 2, PIO0_BASE, PIO0_BASE + 0xFFF, 0b01, true);
+                }
             }
         }
+    };
+    run_ladder(&[200, 201, 207, 256, 512, 1024, 3000]);
+    // The short ladder never asks for a fast-forward under the new MPU
+    // (windows after 200 are shorter than POLL_FF_MIN_TICKS and the core
+    // faults around 203). Jump straight past that boundary so a new window
+    // really tries to prove/reuse a lap with the reprogrammed policy.
+    run_ladder(&[200, 3000]);
+}
+
+#[test]
+fn poll_ff_with_timer_alarms_armed() {
+    // TIMER0 counts microseconds; one microsecond is SYS_CLK_HZ / 1_000_000
+    // = 150 virtual ticks (soc/rp2350/src/timer.rs).
+    let make = || {
+        poll_case(&POLL_WORD, |sys| {
+            slow_pio(sys, 0, 1);
+            poll_regs(sys, PIO0_BASE, TXF_FULL, 0x55);
+            sys.periph.timer0.write(Tick(0), 0x40, 0); // INTE: alarms armed but masked
+            for (offset, us) in [(0x10, 20), (0x14, 60), (0x18, 120)] {
+                sys.periph.timer0.write(Tick(0), offset, us);
+            }
+        })
+    };
+    let ff = poll_ff_ticks_in(make, 20_000);
+    assert!(ff > 5_000, "alarms armed: poll fast-forward was {ff}");
+    check_poll(make, true);
+}
+
+// Verified with `arm-none-eabi-as -mcpu=cortex-m33 -mthumb` +
+// `arm-none-eabi-objdump -d`:
+//   ldr r0,=0x400B003C; movs r1,#1; str r1,[r0];
+//   ldr r2,=0x20010000; ldr r3,[r2]; adds r3,#1; str r3,[r2]; bx lr; .ltorg
+// r0-r3 are exception-stacked, so the handler cannot disturb the poll loop's
+// registers. Literal pool: TIMER0 INTR (W1C) and the SRAM counter address.
+const TIMER_IRQ_HANDLER: [u16; 12] = [
+    0x4803, 0x2101, 0x6001, 0x4A03, 0x6813, 0x3301, 0x6013, 0x4770, 0x003C, 0x400B, 0x0000, 0x2001,
+];
+
+// Verified with the same assembler/objdump:
+//   ldr r0,=0x400B003C; movs r1,#1; str r1,[r0];
+//   ldr r2,=0x400B0028 (TIMERAWL on RP2350); ldr r3,[r2]; adds r3,#<period>;
+//   ldr r1,=0x400B0010 (ALARM0); str r3,[r1];
+//   ldr r2,=0x20010000; ldr r3,[r2]; adds r3,#1; str r3,[r2]; bx lr; .ltorg
+// `adds r3,#period` encodings: 3=3303, 7=3307, 41=3329, 100=3364.
+const TIMER_REARM_HANDLER: [u16; 22] = [
+    0x4806, 0x2101, 0x6001, 0x4A06, 0x6813, 0x3303, 0x4905, 0x600B, 0x4A05, 0x6813, 0x3301, 0x6013,
+    0x4770, 0x0000, 0x003C, 0x400B, 0x0028, 0x400B, 0x0010, 0x400B, 0x0000, 0x2001,
+];
+
+#[test]
+fn poll_ff_timer_irq_mid_skip() {
+    for &us in &[3u32, 7, 13, 41, 100] {
+        let make = || {
+            let mut sys = single(&POLL_WORD, |sys| {
+                slow_pio(sys, 0, 1);
+                poll_regs(sys, PIO0_BASE, TXF_FULL, 0x55);
+                sys.nvic0.write_reg(0x100, 1); // enable TIMER_IRQ_0
+                sys.periph.timer0.write(Tick(0), 0x40, 1); // INTE: alarm 0
+                sys.periph.timer0.write(Tick(0), 0x10, us); // ALARM0 at now+us
+            });
+            load(&TIMER_IRQ_HANDLER, 0x2000_0200, &mut sys);
+            vector(&mut sys, 16, 0x2000_0200);
+            sys
+        };
+        let mut probe = make();
+        probe.run_until(Tick(20_000));
+        let count = probe.bus.sram().read32(0x2001_0000).unwrap();
+        assert!(count > 0, "{us} us: TIMER_IRQ_0 handler never ran");
+        let ff = probe.poll_ff_ticks();
+        assert!(ff > 5_000, "{us} us: poll fast-forward was {ff}");
+        compare(make(), make());
+        compare_every_tick_n(make, 300);
+    }
+
+    let mut rearm = TIMER_REARM_HANDLER;
+    for divider in [1u16, 3, 20] {
+        for period in [3u8, 7, 41, 100] {
+            rearm[5] = 0x3300 | u16::from(period);
+            let handler = rearm;
+            let make = move || {
+                let mut sys = single(&POLL_WORD, |sys| {
+                    slow_pio(sys, 0, divider);
+                    poll_regs(sys, PIO0_BASE, TXF_FULL, 0x55);
+                    sys.nvic0.write_reg(0x100, 1);
+                    sys.periph.timer0.write(Tick(0), 0x40, 1);
+                    sys.periph.timer0.write(Tick(0), 0x10, u32::from(period));
+                });
+                load(&handler, 0x2000_0200, &mut sys);
+                vector(&mut sys, 16, 0x2000_0200);
+                sys
+            };
+            compare_poll_ladder(make, &[997, 4001, 9999, 20_000]);
+            let mut probe = make();
+            // 60k ticks = 400 us, so even the 100 us period fires 3 times.
+            probe.run_until(Tick(60_000));
+            let count = probe.bus.sram().read32(0x2001_0000).unwrap();
+            assert!(
+                count >= 3,
+                "div {divider}, period {period}: handler ran {count} times"
+            );
+            let ff = poll_ff_ticks_in(make, 20_000);
+            assert!(
+                ff > 5_000,
+                "div {divider}, period {period}: poll fast-forward was {ff}"
+            );
+            compare(make(), make());
+            compare_every_tick_n(make, 300);
+        }
+    }
+}
+
+#[test]
+fn poll_ff_systick_irq_mid_skip() {
+    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    for rvr in [63u32, 200, 999, 1500] {
+        let make = move || {
+            let mut sys = single(&POLL_WORD, |sys| {
+                slow_pio(sys, 0, 1);
+                poll_regs(sys, PIO0_BASE, TXF_FULL, 0x55);
+                cpu(sys, 0).reg.r[5] = 0;
+                sys.scs0.systick_write(SYST_RVR, rvr, 0);
+                sys.scs0
+                    .systick_write(SYST_CSR, csr::ENABLE | csr::TICKINT | csr::CLKSOURCE, 0);
+            });
+            // adds r5,#1; bx lr -- r5 is not exception-stacked, so the
+            // handler's increments survive into the poll loop.
+            load(&[0x3501, 0x4770], 0x2000_0200, &mut sys);
+            vector(&mut sys, 15, 0x2000_0200);
+            sys
+        };
+        let mut probe = make();
+        probe.run_until(Tick(20_000));
+        let fired = reg(&mut probe, 0, 5);
+        let ff = probe.poll_ff_ticks();
+        assert!(fired > 0, "RVR {rvr}: SysTick handler never ran");
+        if rvr == 63 {
+            assert!(fired > 100, "RVR {rvr}: only {fired} SysTick fires");
+        }
+        assert!(ff > 5_000, "RVR {rvr}: poll fast-forward was {ff}");
+        check_poll(make, true);
+    }
+}
+
+#[test]
+fn poll_ff_ite_in_loop_matches_step_one() {
+    // Verified: ldr r3,[r2,#4]; tst r3,r0; ite ne; movne r5,#1; moveq r5,#2;
+    // bne.n loop; str r1,[r2,#0x10]; b.n loop.
+    const ITE_LOOP: [u16; 8] = [
+        0x6853, 0x4203, 0xBF14, 0x2501, 0x2502, 0xD1F9, 0x6111, 0xE7F7,
+    ];
+    let make = || {
+        poll_case(&ITE_LOOP, |sys| {
+            slow_pio(sys, 0, 1);
+            poll_regs(sys, PIO0_BASE, TXF_FULL, 0x55);
+        })
+    };
+    let ff = poll_ff_ticks_in(make, 20_000);
+    assert!(ff > 5_000, "ITE loop: poll fast-forward was {ff}");
+    compare(make(), make());
+    compare_every_tick_n(make, 300);
+}
+
+#[test]
+fn poll_ff_read_inside_itt_matches_step_one() {
+    // Verified: cmp r6,#0; itt eq; ldreq r3,[r2,#4];
+    // movseq.w r3,r3,lsl #15; bmi.n loop; str r1,[r2,#0x10]; b.n loop.
+    // The read is inside the IT block, so a window can start/prove the lap
+    // with nonzero ITSTATE after that read retires.
+    const ITT_LOOP: [u16; 8] = [
+        0x2E00, 0xBF04, 0x6853, 0xEA5F, 0x33C3, 0xD4F9, 0x6111, 0xE7F7,
+    ];
+    let make = || {
+        poll_case(&ITT_LOOP, |sys| {
+            slow_pio(sys, 0, 1);
+            poll_regs(sys, PIO0_BASE, TXF_FULL, 0x55);
+            cpu(sys, 0).reg.r[6] = 0;
+        })
+    };
+    let ff = poll_ff_ticks_in(make, 20_000);
+    assert!(ff > 5_000, "ITT loop: poll fast-forward was {ff}");
+    check_poll(make, true);
+}
+
+#[test]
+fn poll_ff_vfp_in_loop_matches_step_one_but_never_skips() {
+    // Verified: ldr r3,[r2,#4]; vmov s0,r3; vmov r3,s0; lsls r3,r3,#15;
+    // bmi.n loop; str r1,[r2,#0x10]; b.n loop.
+    const VFP_LOOP: [u16; 9] = [
+        0x6853, 0xEE00, 0x3A10, 0xEE10, 0x3A10, 0x03DB, 0xD4F8, 0x6111, 0xE7F6,
+    ];
+    let make = || {
+        poll_case(&VFP_LOOP, |sys| {
+            slow_pio(sys, 0, 1);
+            poll_regs(sys, PIO0_BASE, TXF_FULL, 0x55);
+            sys.scs0.write(0xD88, 0x00F0_0000); // CPACR: CP10/CP11 full access
+        })
+    };
+    let ff = poll_ff_ticks_in(make, 20_000);
+    assert_eq!(
+        ff, 0,
+        "VFP reads CPACR through read_sysreg32, which PollProbeBus rejects"
+    );
+    check_poll(make, false);
+}
+
+#[test]
+fn poll_ff_mpu_address_boundaries_match_step_one() {
+    for (name, poll_base, region_base, region_limit, unprivileged, expect_ff) in [
+        (
+            "region starts above FSTAT, unprivileged",
+            PIO0_BASE,
+            PIO0_BASE + 0x20,
+            PIO0_BASE + 0xFFF,
+            true,
+            false,
+        ),
+        (
+            "region starts above FSTAT, privileged",
+            PIO0_BASE,
+            PIO0_BASE + 0x20,
+            PIO0_BASE + 0xFFF,
+            false,
+            true,
+        ),
+        (
+            "tight region covers FSTAT, unprivileged",
+            PIO0_BASE,
+            PIO0_BASE,
+            PIO0_BASE + 0x1F,
+            true,
+            true,
+        ),
+        (
+            "region misses the XOR alias, unprivileged",
+            PIO0_BASE + 0x1000,
+            PIO0_BASE,
+            PIO0_BASE + 0xFFF,
+            true,
+            false,
+        ),
+    ] {
+        let make = move || {
+            poll_case(&POLL_WORD, |sys| {
+                slow_pio(sys, 0, 1);
+                poll_regs(sys, poll_base, TXF_FULL, 0x55);
+                // Code region stays executable; PIO is AP=0b01, XN (as in
+                // poll_ff_mpu_permitted_accesses_match_step_one).
+                mpu_region(sys, 0, 0x2000_0000, 0x2000_0FFF, 0b01, false);
+                mpu_region(sys, 1, region_base, region_limit, 0b01, true);
+                if unprivileged {
+                    cpu(sys, 0).reg.control = 1;
+                }
+            })
+        };
+        let ff = poll_ff_ticks_in(make, 20_000);
+        if expect_ff {
+            assert!(ff > 5_000, "{name}: poll fast-forward was {ff}");
+        } else {
+            assert_eq!(ff, 0, "{name}: unexpected fast-forward");
+        }
+        check_poll(make, expect_ff);
+    }
+}
+
+#[test]
+fn poll_ff_handler_mode_poll_loop_matches_step_one() {
+    for divider in [1u16, 3] {
+        let make = move || {
+            // Thread code just spins; the IRQ0 handler is the polling loop.
+            let mut sys = single(&[0xE7FE], |sys| {
+                slow_pio(sys, 0, divider);
+                poll_regs(sys, PIO0_BASE, TXF_FULL, 0x55);
+                sys.nvic0.write_reg(0x100, 1); // ISER: enable IRQ0
+                sys.nvic0.write_reg(0x200, 1); // ISPR: pend IRQ0
+            });
+            load(&POLL_WORD, 0x2000_0200, &mut sys);
+            vector(&mut sys, 16, 0x2000_0200);
+            sys
+        };
+        let ff = poll_ff_ticks_in(make, 20_000);
+        assert!(
+            ff > 5_000,
+            "Handler-mode loop with divider {divider}: poll fast-forward was {ff}"
+        );
+        check_poll(make, true);
+    }
+}
+
+#[test]
+fn poll_ff_32bit_load_loop_matches_step_one() {
+    // Verified: ldr.w r3,[r2,#4]; nop; lsls r3,r3,#15; bmi.n loop;
+    // str r1,[r2,#0x10]; b.n loop.
+    const LDR_W_LOOP: [u16; 7] = [0xF8D2, 0x3004, 0xBF00, 0x03DB, 0xD4FA, 0x6111, 0xE7F8];
+    for divider in [1u16, 3] {
+        let make = move || {
+            poll_case(&LDR_W_LOOP, |sys| {
+                slow_pio(sys, 0, divider);
+                poll_regs(sys, PIO0_BASE, TXF_FULL, 0x55);
+            })
+        };
+        let ff = poll_ff_ticks_in(make, 20_000);
+        assert!(
+            ff > 5_000,
+            "32-bit LDR with divider {divider}: poll fast-forward was {ff}"
+        );
+        check_poll(make, true);
+    }
+}
+
+#[test]
+fn poll_ff_windows_end_between_reads() {
+    let make = || {
+        poll_case(&POLL_WORD, |sys| {
+            slow_pio(sys, 0, 1);
+            poll_regs(sys, PIO0_BASE, TXF_FULL, 0x55);
+        })
+    };
+    compare_poll_ladder(
+        make,
+        &[5_000, 5_001, 5_002, 5_003, 5_033, 5_034, 9_999, 10_000],
+    );
+    compare_every_tick_n(make, 200);
+    let ff = poll_ff_ticks_in(make, 20_000);
+    assert!(ff > 5_000, "poll fast-forward was {ff}");
+}
+
+#[test]
+fn poll_ff_unarmed_without_pollable_read() {
+    // pio_loop() keeps a PIO state machine running, but the CPU only spins
+    // in `b .`: no PIO status read ever arms the fast-forward hint.
+    let make = pio_loop;
+    compare(make(), make());
+    compare_every_tick_n(make, 200);
+    let mut probe = make();
+    probe.run_until(Tick(20_000));
+    assert_eq!(probe.poll_ff_ticks(), 0, "no pollable read happened");
+    assert!(probe.fused_ticks() > 10_000, "quiet PIO ticks must fuse");
+}
+
+#[test]
+fn poll_ff_pull_noblock_per_tick_sm() {
+    // 0x8080 = PULL noblock, wrapped to itself: the SM touches its FIFO on
+    // every PIO tick, so the polled status can change inside any lap. Only
+    // require agreement with step_one; whether a lap is provable (and thus
+    // whether fast-forward happens) is not the point of this case.
+    for divider in [1u16, 2] {
+        let make = move || {
+            poll_case(&POLL_WORD, |sys| {
+                arm_pio(&mut sys.periph.pio0, &[0x8080], divider, 25, Tick(0));
+                poll_regs(sys, PIO0_BASE, TXF_FULL, 0x55);
+            })
+        };
+        compare(make(), make());
+        compare_every_tick_n(make, 200);
     }
 }
 

@@ -1050,6 +1050,10 @@ impl PollLapMemo {
         mpu: &Mpu,
         bus: &SimpleBus,
     ) -> bool {
+        // `privileged` is already carried by CONTROL/mode in `state`, but
+        // `negative` also depends on SCS's active exception stack (NMI /
+        // HardFault), which neither `state` nor `mpu` keys; keep both
+        // explicit so a policy change cannot reuse a stale proof.
         if *state != self.entry || privileged != self.privileged || negative != self.negative {
             return false;
         }
@@ -1112,6 +1116,14 @@ fn prove_poll_lap(
             &mut DirectFetch,
             &mut FusedState::new(),
         );
+        // `violation` and the mode check are defence in depth: a rejected
+        // access faults the instruction today, and a lap that changes mode
+        // and comes back is also caught by the final `CpuState` equality.
+        // No test can tell them apart; they guard a future executor that
+        // swallows a bus error. `regs_written` is required: a privileged
+        // idempotent MPU-register write succeeds on the cloned MPU without
+        // a fault or a `CpuState` change. `EXIT` conservatively rejects the
+        // whole class (an idempotent MSR would otherwise prove).
         if outcome.is_fault()
             || probe.inner().violation
             || probe.regs_written()
@@ -2811,6 +2823,7 @@ fn poll_fast_forward(
     loop {
         while *next_pio <= t {
             // Not inside `debug_assert!`: the tail must run in release too.
+            let next_pio_before = *next_pio;
             let escaped = quiet_tick_tail::<false>(
                 cpu_bus.inner_mut(),
                 Tick(*next_pio),
@@ -2821,6 +2834,10 @@ fn poll_fast_forward(
                 next_pio,
                 quiet_gpio,
                 &mut dma_unused,
+            );
+            debug_assert!(
+                *next_pio > next_pio_before,
+                "quiet PIO tail did not advance next_pio"
             );
             debug_assert!(!escaped);
             tails += 1;
