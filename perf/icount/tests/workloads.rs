@@ -34,7 +34,13 @@ fn tiny_native_runs() {
             1000
         };
         let result = essiun_icount::workloads::run(&id, &out, amount, warmup).unwrap();
-        if id.contains("dma_uart_tx_loop") || id == "rp2350/dma_memcpy_loop/run_until" {
+        if id.contains("dma_uart_tx_loop")
+            || id == "rp2350/dma_memcpy_loop/run_until"
+            || matches!(
+                id.as_str(),
+                "rp2040/pio_uart_tx/run_until" | "rp2040/pio_ws2812/run_until"
+            )
+        {
             eprintln!(
                 "{id}: {:.2}% {}",
                 result.path.ratio_pct(),

@@ -119,10 +119,11 @@ Regressions fail; improvements are reported so the lower baseline can be
 locked in. The previous `perf_event` counts in DESIGN.md are a different metric.
 
 Path guards also require the expected emulator fast path: single-core RP
-`run_until` workloads use fused quiet ticks, RP2040 and RP2350 dual-core
-workloads use the fused dual-core loop, AVR blink and `millis_compute` use the
-CPU window, `adc_compute` executes its I/O polling inside that window, and
-`step_one` must leave batch
+`run_until` workloads use fused quiet ticks, RP2040 `pio_uart_tx` and
+`pio_ws2812` must fast-forward their PIO polling loops, RP2040 and RP2350
+dual-core workloads use the fused dual-core loop, AVR blink and
+`millis_compute` use the CPU window, `adc_compute` executes its I/O polling
+inside that window, and `step_one` must leave batch
 counters at zero. AVR uses elapsed cycles as the denominator because its
 instructions take different numbers of cycles; the window counter itself
 counts instructions. The dense AVR Timer0/Timer1 fixtures intentionally

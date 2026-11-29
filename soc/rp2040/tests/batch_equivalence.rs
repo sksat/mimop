@@ -2417,7 +2417,11 @@ fn pio_poll_firmware_stays_in_batch() {
             continue;
         };
         compare_every_tick(|| elf_system(&elf), 1_000);
-        compare(elf_system(&elf), elf_system(&elf), &[3_000, 10_000, 40_000]);
+        compare(
+            elf_system(&elf),
+            elf_system(&elf),
+            &[3_000, 10_000, 40_000, 200_000],
+        );
         let mut probe = elf_system(&elf);
         probe.run_until(Tick(200_000));
         assert!(probe.fused_ticks() > 100_000, "{name}: fused loop ran");
@@ -2526,6 +2530,249 @@ fn poll_ff_fast_pio_matches_step_one() {
 }
 
 #[test]
+fn poll_ff_with_timer_alarms_armed() {
+    let make = || {
+        let mut sys = poll_loop(&FSTAT_WORD, &FSTAT_WORD_REGS, &SLOW_PULL, 1);
+        // Alarms at 20/60/120 us (2500/7500/15000 ticks). INTE stays 0, so
+        // they set RAW_INTS but never enter an exception handler.
+        sys.periph.timer.write(Tick(0), 0x38, 0);
+        let now_us = (sys.current_tick.0 / 125) as u32;
+        for (offset, at_us) in [(0x10, 20), (0x14, 60), (0x18, 120)] {
+            sys.periph.timer.write(Tick(0), offset, now_us + at_us);
+        }
+        sys
+    };
+    check(make, 300);
+    let mut probe = make();
+    let start = probe.current_tick.0;
+    probe.run_until(Tick(start + 20_000));
+    assert!(
+        probe.poll_ff_ticks() > 5_000,
+        "armed alarms without IRQs must still fast-forward: {}",
+        probe.poll_ff_ticks()
+    );
+    assert!(probe.core0.cpu.r[3] > 0, "loop never pushed a word");
+}
+
+/// Handler for TIMER_IRQ_0, entered from the poll loop. It uses only r0-r3
+/// (stacked by exception entry), leaving r4 (the TXF0 pointer) untouched.
+/// Literal loads use Align(PC+4, 4) + imm8*4, hence `#12` for both literals
+/// (stored at 0x210 and 0x214, after the eight instructions).
+const TIMER_IRQ_HANDLER: [u16; 12] = [
+    0x4803, // ldr r0, [pc, #12] -> 0x4005_4034 (TIMER INTR)
+    0x2101, // movs r1, #1
+    0x6001, // str r1, [r0]  (clear TIMER INTR bit 0)
+    0x4803, // ldr r0, [pc, #12] -> 0x2001_0000 (IRQ counter)
+    0x6802, // ldr r2, [r0]
+    0x3201, // adds r2, #1
+    0x6002, // str r2, [r0]
+    0x4770, // bx lr
+    0x4034, 0x4005, // 0x4005_4034
+    0x0000, 0x2001, // 0x2001_0000
+];
+
+#[test]
+fn poll_ff_timer_irq_mid_skip() {
+    for us in [3, 7, 13, 41, 100] {
+        let make = || {
+            let mut sys = poll_loop(&FSTAT_WORD, &FSTAT_WORD_REGS, &SLOW_PULL, 1);
+            load(&TIMER_IRQ_HANDLER, 0x2000_0200, &mut sys);
+            sys.bus
+                .sram_mut()
+                .load(0x2000_1040, &0x2000_0201u32.to_le_bytes());
+            sys.core0.nvic.write_reg(0xE000_ED08, 0x2000_1000);
+            sys.core0.nvic.write_reg(0xE000_E100, 1);
+            sys.periph.timer.write(Tick(0), 0x38, 1);
+            let now_us = (sys.current_tick.0 / 125) as u32;
+            sys.periph.timer.write(Tick(0), 0x10, now_us + us);
+            sys
+        };
+        check(make, 300);
+        let mut probe = make();
+        let start = probe.current_tick.0;
+        probe.run_until(Tick(start + 20_000));
+        assert!(
+            probe.bus.sram().read32(0x2001_0000).unwrap() > 0,
+            "alarm {us}us did not fire"
+        );
+        assert!(
+            probe.poll_ff_ticks() > 5_000,
+            "{us}us: timer IRQ must not disable fast-forward: {}",
+            probe.poll_ff_ticks()
+        );
+    }
+}
+
+/// Core 0 spins on PIO0 FSTAT TXEMPTY (bit 24); PIO0 SM0 is disabled so the
+/// bit never clears. PIO1 SM0 runs a no-op at clkdiv 0xFFFF, so the next PIO
+/// deadline is far beyond the batch window.
+fn far_pio_poll(alarm_us: Option<u32>) -> Rp2040System {
+    let mut sys = settled(parked_loop());
+    load(&[0x680A, 0x4202, 0xD1FC], 0x2000_0000, &mut sys); // ldr; tst; bne
+    sys.core0.cpu.pc = 0x2000_0000;
+    sys.core0.cpu.r[0] = 1 << 24;
+    sys.core0.cpu.r[1] = FSTAT;
+    pio_program(&mut sys, 1, &[0xA042], 0xFFFF); // PIO1: MOV y, y
+    if let Some(us) = alarm_us {
+        let now_us = (sys.current_tick.0 / 125) as u32;
+        sys.periph.timer.write(Tick(0), 0x10, now_us + us);
+    }
+    sys
+}
+
+#[test]
+fn poll_ff_far_pio_deadline_window_end() {
+    let variants: &[(&str, Option<u32>)] = &[("no alarm", None), ("alarm", Some(40))];
+    for &(name, alarm_us) in variants {
+        let make = || far_pio_poll(alarm_us);
+        check(make, 300);
+        let mut probe = make();
+        let start = probe.current_tick.0;
+        probe.run_until(Tick(start + 20_000));
+        assert!(
+            probe.poll_ff_ticks() > 10_000,
+            "{name}: far PIO deadline must not stop fast-forward: {}",
+            probe.poll_ff_ticks()
+        );
+    }
+}
+
+#[test]
+fn poll_ff_rx_fifo_not_empty() {
+    // ldr r2,[r1] (FSTAT); tst r2,r0 (RXEMPTY); bne back;
+    // ldr r2,[r4] (pop RXF0); adds r3,#1; b back.
+    const RX_POLL: [u16; 6] = [0x680A, 0x4202, 0xD1FC, 0x6822, 0x3301, 0xE7F9];
+    const RX_POLL_REGS: [(usize, u32); 4] = [(0, 1 << 8), (1, FSTAT), (3, 0), (4, 0x5020_0020)];
+    for divider in [1, 3] {
+        let make = || poll_loop(&RX_POLL, &RX_POLL_REGS, &[0x9F20], divider); // PUSH block [31]
+        check(make, 300);
+        let mut probe = make();
+        let start = probe.current_tick.0;
+        probe.run_until(Tick(start + 20_000));
+        assert!(
+            probe.poll_ff_ticks() > 5_000,
+            "div {divider}: RX-empty wait must fast-forward: {}",
+            probe.poll_ff_ticks()
+        );
+        assert!(probe.core0.cpu.r[3] > 0, "RX FIFO never yielded a word");
+    }
+}
+
+#[test]
+fn poll_ff_fractional_clkdiv() {
+    for frac in [0x01u32, 0x80, 0xA0, 0xFF] {
+        let make = || {
+            let mut sys = poll_loop(&FSTAT_WORD, &FSTAT_WORD_REGS, &SLOW_PULL, 1);
+            sys.periph.pio0.write_reg(
+                0x0C8,
+                (2 << 16) | (frac << 8),
+                WriteKind::Normal,
+                sys.current_tick,
+            );
+            sys.step_one();
+            sys
+        };
+        check(make, 300);
+        let mut probe = make();
+        let start = probe.current_tick.0;
+        probe.run_until(Tick(start + 20_000));
+        assert!(
+            probe.poll_ff_ticks() > 5_000,
+            "frac {frac:#04x}: fractional clkdiv must still fast-forward: {}",
+            probe.poll_ff_ticks()
+        );
+    }
+}
+
+#[test]
+fn poll_ff_fdebug_and_other_block() {
+    // ldr r2,[r1] (FDEBUG); tst r2,r0 (TXSTALL); beq back;
+    // str r0,[r1] (clear FDEBUG); str r3,[r4] (push a word); adds r3,#1; b back.
+    const FDEBUG_POLL: [u16; 7] = [0x680A, 0x4202, 0xD0FC, 0x6008, 0x6023, 0x3301, 0xE7F8];
+    const FDEBUG_REGS: [(usize, u32); 4] = [(0, 1 << 24), (1, 0x5020_0008), (3, 0), (4, TXF0)];
+    let make = || {
+        let mut sys = poll_loop(&FDEBUG_POLL, &FDEBUG_REGS, &SLOW_PULL, 1);
+        pio_program(&mut sys, 1, &FAST_PULL, 5);
+        sys
+    };
+    check(make, 300);
+    let mut probe = make();
+    let start = probe.current_tick.0;
+    probe.run_until(Tick(start + 20_000));
+    assert!(
+        probe.poll_ff_ticks() > 5_000,
+        "FDEBUG TXSTALL poll must fast-forward: {}",
+        probe.poll_ff_ticks()
+    );
+    assert!(probe.core0.cpu.r[3] > 0, "TXSTALL never observed");
+
+    const PIO1_REGS: [(usize, u32); 4] = [
+        (0, FSTAT_TXFULL),
+        (1, 0x5030_0004),
+        (3, 0),
+        (4, 0x5030_0010),
+    ];
+    let make = || {
+        let mut sys = poll_loop(&FSTAT_WORD, &PIO1_REGS, &SLOW_PULL, 7);
+        pio_program(&mut sys, 1, &SLOW_PULL, 1);
+        sys
+    };
+    check(make, 300);
+    let mut probe = make();
+    let start = probe.current_tick.0;
+    probe.run_until(Tick(start + 20_000));
+    assert!(
+        probe.poll_ff_ticks() > 5_000,
+        "PIO1 FSTAT poll must fast-forward: {}",
+        probe.poll_ff_ticks()
+    );
+    assert!(probe.core0.cpu.r[3] > 0, "PIO1 TXF never filled");
+}
+
+#[test]
+fn poll_ff_side_effecting_read_never_skips() {
+    // ldr r2,[r4] pops RXF0 (a side effect, not a pollable status read);
+    // tst r2,r0; beq back; b back.
+    const RX_POP_SPIN: [u16; 4] = [0x6822, 0x4202, 0xD0FC, 0xE7FC];
+    const RX_POP_REGS: [(usize, u32); 3] = [(0, 1), (2, 0), (4, 0x5020_0020)];
+    let make = || poll_loop(&RX_POP_SPIN, &RX_POP_REGS, &SLOW_PULL, 1);
+    check(make, 300);
+    let mut probe = make();
+    let start = probe.current_tick.0;
+    probe.run_until(Tick(start + 20_000));
+    assert_eq!(
+        probe.poll_ff_ticks(),
+        0,
+        "a side-effecting RXF0 pop must never be skipped"
+    );
+}
+
+#[test]
+fn poll_ff_dual_core_never_skips() {
+    // Fast-forward is single-core only: the dual-core fused loop runs both
+    // cores lockstep and has no poll-lap shortcut.
+    let make = || {
+        let mut sys = dual(&FSTAT_WORD, &STORE_LOOP, |s| {
+            for &(reg, value) in &FSTAT_WORD_REGS {
+                s.core0.cpu.r[reg] = value;
+            }
+            s.core1.cpu.r[2] = TXF0;
+        });
+        pio_program(&mut sys, 0, &SLOW_PULL, 1);
+        sys
+    };
+    check(make, 300);
+    let mut probe = make();
+    let start = probe.current_tick.0;
+    probe.run_until(Tick(start + 20_000));
+    assert_eq!(
+        probe.poll_ff_ticks(),
+        0,
+        "dual core must never fast-forward"
+    );
+}
+
+#[test]
 fn poll_ff_rejects_non_fixed_points() {
     let cases: &[PollCase<'_>] = &[
         (
@@ -2561,8 +2808,11 @@ fn poll_ff_rejects_non_fixed_points() {
     }
 }
 
+/// The inline-DMA instantiation of `run_core0_quiet` never calls
+/// `poll_fast_forward`. The `has_active_channels()` guard in
+/// `poll_fast_forward` is defence in depth, not the reason this case skips.
 #[test]
-fn poll_ff_off_while_dma_active() {
+fn poll_ff_not_called_in_inline_dma_window() {
     let make = || {
         let mut sys = poll_loop(&FSTAT_WORD, &FSTAT_WORD_REGS, &SLOW_PULL, 1);
         sys.bus.sram_mut().write32(0x2002_0000, 0x55);
@@ -2582,7 +2832,11 @@ fn poll_ff_off_while_dma_active() {
     let mut probe = make();
     let start = probe.current_tick.0;
     probe.run_until(Tick(start + 2_000));
-    assert_eq!(probe.poll_ff_ticks(), 0, "DMA must disable fast-forward");
+    assert_eq!(
+        probe.poll_ff_ticks(),
+        0,
+        "inline-DMA window must not call poll_fast_forward"
+    );
 }
 
 #[test]

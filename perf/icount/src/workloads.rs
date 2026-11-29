@@ -26,6 +26,7 @@ pub enum Path {
     Batched(f64),
     Fused(f64),
     FusedDual(f64),
+    PollFastForward(f64),
     StepOne,
     Any,
 }
@@ -46,7 +47,8 @@ impl PathStats {
             | Path::AvrWindowIo(v)
             | Path::Batched(v)
             | Path::Fused(v)
-            | Path::FusedDual(v) => v,
+            | Path::FusedDual(v)
+            | Path::PollFastForward(v) => v,
             Path::StepOne if self.count != 0 => {
                 return Some(format!(
                     "{} moved {} ticks during step_one",
@@ -103,9 +105,25 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
     // Active PIO state machine and CPU polling.
     ("rp2040", "pio_blink", "run_until", "c", Path::Fused(90.0)),
     // PIO waveform generation and FIFO feed.
-    ("rp2040", "pio_ws2812", "run_until", "c", Path::Fused(90.0)),
+    // Debug workload test (1k warmup, 2k measured): 99.60% fast-forwarded;
+    // full 2M-tick run: 97.66%.
+    (
+        "rp2040",
+        "pio_ws2812",
+        "run_until",
+        "c",
+        Path::PollFastForward(90.0),
+    ),
     // PIO UART transmit and FIFO polling.
-    ("rp2040", "pio_uart_tx", "run_until", "c", Path::Fused(90.0)),
+    // Debug workload test (1k warmup, 2k measured): 98.90% fast-forwarded;
+    // full 2M-tick run: 98.71%.
+    (
+        "rp2040",
+        "pio_uart_tx",
+        "run_until",
+        "c",
+        Path::PollFastForward(90.0),
+    ),
     // DMA-paced PIO feed (DREQ_PIO0_TX0) with CPU work between BUSY polls.
     ("rp2040", "dma_ws2812", "run_until", "c", Path::Fused(90.0)),
     // Unpaced SRAM-to-SRAM DMA copy restarted forever with CPU work.
@@ -119,7 +137,7 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
     // DREQ-paced DMA to UART0 DR; each DR write escapes the window. The
     // harness drains the TX FIFO after every 1 ms slice, so DMA sends one
     // FIFO's worth per slice and waits on DREQ in the window otherwise.
-    // Debug workload test (200k warmup, 2k measured): 98.45% batched.
+    // Debug workload test (1k warmup, 2k measured): 98.45% batched.
     (
         "rp2040",
         "dma_uart_tx_loop",
@@ -232,7 +250,7 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m33_c",
         Path::Fused(90.0),
     ),
-    // Debug workload test (200k warmup, 2k measured): 99.90% fused.
+    // Debug workload test (1k warmup, 2k measured): 99.90% fused.
     (
         "rp2350",
         "dma_memcpy_loop",
@@ -241,7 +259,7 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         Path::Fused(90.0),
     ),
     // RP2350 port of rp2040 dma_uart_tx_loop (same 1 ms TX drain).
-    // Debug workload test (200k warmup, 2k measured): 98.40% batched.
+    // Debug workload test (1k warmup, 2k measured): 98.40% batched.
     (
         "rp2350",
         "dma_uart_tx_loop",
@@ -413,6 +431,9 @@ impl WorkloadState {
                 ("fused_dual_ticks/ticks", s.fused_dual_ticks())
             }
             (System::Rp2040(s), Path::Fused(_)) => ("fused_ticks/ticks", s.fused_ticks()),
+            (System::Rp2040(s), Path::PollFastForward(_)) => {
+                ("poll_ff_ticks/ticks", s.poll_ff_ticks())
+            }
             (System::Rp2350(s), Path::FusedDual(_)) => {
                 ("fused_dual_ticks/ticks", s.fused_dual_ticks())
             }

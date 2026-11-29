@@ -569,6 +569,8 @@ fn pio_poll_value(periph: &Peripherals, address: u32, width: u32) -> Option<u32>
         4 => Some(word),
         2 => Some((word >> (((address >> 1) & 1) * 16)) & 0xFFFF),
         1 => Some((word >> ((address & 3) * 8)) & 0xFF),
+        // Not reached (width is checked above). `None` instead of
+        // `unreachable!()`: the panic path cost pio_ws2812 +0.8% Ir/tick.
         _ => None,
     }
 }
@@ -792,6 +794,8 @@ fn poll_fast_forward(
     end: Tick,
     backoff: &mut PollFfBackoff,
 ) -> Option<(Tick, u64, QuietGpioResolve)> {
+    // The active-DMA check is defence in depth: the inline-DMA call site
+    // never calls this helper, and DMA could change the polled FIFO anyway.
     if end.0 - tick.0 < POLL_FF_MIN_TICKS || bus.dma.has_active_channels() {
         return None;
     }
