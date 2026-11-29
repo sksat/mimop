@@ -14,33 +14,33 @@ firmware_toolchains = [
 
 [workloads."atmega328p/adc_compute/run_until"]
 ticks = 2000000
-ir = 341946601
+ir = 190811907
 firmware = "27e30562ebd8f58b"
 
 [workloads."atmega328p/blink/run_until"]
 ticks = 2000001
-ir = 202589328
+ir = 83750909
 firmware = "5263f05e45c0f8b2"
 
 [workloads."atmega328p/blink/step_one"]
 ticks = 748359
-ir = 232636763
+ir = 222136763
 firmware = "5263f05e45c0f8b2"
 
 [workloads."atmega328p/millis_compute/run_until"]
 ticks = 2000000
-ir = 261443392
+ir = 122237737
 firmware = "7e4f5f79d0762890"
 
 [workloads."atmega328p/timer0_irq/run_until"]
 ticks = 2000000
-ir = 486457154
+ir = 475353225
 firmware = "a11bce114cd79f8f"
 tolerance_pct = 2.0
 
 [workloads."atmega328p/timer1_irq/run_until"]
 ticks = 2000000
-ir = 490008661
+ir = 478904732
 firmware = "946e3c9bc511d537"
 tolerance_pct = 2.0
 
