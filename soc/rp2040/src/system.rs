@@ -938,6 +938,10 @@ pub struct Rp2040System {
     batched_ticks: u64,
     fused_ticks: u64,
     poll_ff_ticks: u64,
+    /// Sticky, performance-only guard: once a fused poll loop has been seen,
+    /// later CPU-only windows use the `POLL_FF` instantiation. Never affects
+    /// results — the fast-forward is exact — only `poll_ff_ticks()`.
+    poll_ff_armed: bool,
     poll_ff_backoff: PollFfBackoff,
     fused_dual_ticks: u64,
     batch_exits: u64,
@@ -1003,6 +1007,7 @@ impl Rp2040System {
             batched_ticks: 0,
             fused_ticks: 0,
             poll_ff_ticks: 0,
+            poll_ff_armed: false,
             poll_ff_backoff: PollFfBackoff {
                 pc: u32::MAX,
                 skip: 0,
@@ -1387,7 +1392,11 @@ impl Rp2040System {
                 "core 1 run state changed inside a CPU-only batch"
             );
             if !core1_running && !self.core0.is_wfe_sleeping() {
-                if self.run_core0_quiet::<INLINE_PIO, INLINE_DMA>(end) {
+                if INLINE_PIO && !INLINE_DMA && self.poll_ff_armed {
+                    if self.run_core0_quiet::<true, false, true>(end) {
+                        return;
+                    }
+                } else if self.run_core0_quiet::<INLINE_PIO, INLINE_DMA, false>(end) {
                     return;
                 }
                 continue;
@@ -1458,8 +1467,11 @@ impl Rp2040System {
 
     /// Run awake CPU0 alone with one bus view. A tick requiring post-step
     /// processing leaves the view before using the shared `step_cpu` tail.
+    /// `POLL_FF` adds the polling fast-forward call site only once a previous
+    /// window has actually seen a pollable PIO read; the false instantiation
+    /// is the original loop with no per-tick fast-forward work.
     #[inline(never)]
-    fn run_core0_quiet<const INLINE_PIO: bool, const INLINE_DMA: bool>(
+    fn run_core0_quiet<const INLINE_PIO: bool, const INLINE_DMA: bool, const POLL_FF: bool>(
         &mut self,
         end: Tick,
     ) -> bool {
@@ -1546,7 +1558,8 @@ impl Rp2040System {
                     slow_result = Some(result);
                     break;
                 }
-                let poll_hint = INLINE_PIO && !INLINE_DMA && full && sys_bus.effects.poll_hint;
+                let poll_hint =
+                    POLL_FF && INLINE_PIO && !INLINE_DMA && full && sys_bus.effects.poll_hint;
                 if INLINE_DMA && batch_dma_next == u64::MAX {
                     debug_assert!(
                         sys_bus
@@ -1619,11 +1632,11 @@ impl Rp2040System {
                 if INLINE_DMA && sys_bus.bus.is_code_dirty() {
                     break;
                 }
-                // Polling fast-forward (DESIGN.md §12.1). Only in windows opened
-                // without active DMA: a call site in the inline-DMA instantiation
-                // costs that loop several Ir/tick, and DMA could change the
-                // polled FIFO anyway.
-                if !INLINE_DMA && poll_hint {
+                // Polling fast-forward (DESIGN.md §12.1). Only in armed windows
+                // opened without active DMA: a call site costs the loop several
+                // Ir/tick even when no firmware ever polls, and DMA could change
+                // the polled FIFO anyway.
+                if POLL_FF && !INLINE_DMA && poll_hint {
                     sys_bus.effects.poll_hint = false;
                     if let Some((new_tick, new_next_pio, new_quiet_gpio)) = poll_fast_forward(
                         cpu,
@@ -1647,6 +1660,13 @@ impl Rp2040System {
             }
             (tick, slow_result, dma_escaped)
         };
+        // Arm once per unarmed fused window, never per tick: from the next
+        // window on, the fast-forward call site is compiled in. This is a
+        // performance decision only; both instantiations produce the same CPU
+        // and peripheral state.
+        if !POLL_FF && INLINE_PIO && !INLINE_DMA && self.effects.poll_hint {
+            self.poll_ff_armed = true;
+        }
         self.current_tick = tick;
         if INLINE_DMA && dma_escaped {
             self.batch_dma_escaped = true;
@@ -4890,7 +4910,7 @@ mod tests {
 
         let end = Tick(sys.current_tick.0 + 2);
         assert!(
-            sys.run_core0_quiet::<false, false>(end),
+            sys.run_core0_quiet::<false, false, false>(end),
             "MMIO fetch must take the full tick tail"
         );
         assert_eq!(sys.current_tick.0, end.0 - 1);

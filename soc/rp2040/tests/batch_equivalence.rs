@@ -2850,6 +2850,16 @@ fn poll_ff_windows_end_between_reads() {
     );
 }
 
+/// A firmware with inline PIO but no pollable status read never arms the
+/// fast-forward; every window uses the unarmed instantiation.
+#[test]
+fn poll_ff_unarmed_without_pollable_read() {
+    let mut probe = toggling_pio();
+    let start = probe.current_tick.0;
+    probe.run_until(Tick(start + 20_000));
+    assert_eq!(probe.poll_ff_ticks(), 0);
+}
+
 fn pio_cpu_access(code: &[u16], address: u32, routed: bool, sm_enabled: bool) -> Rp2040System {
     let mut sys = if sm_enabled {
         pio_with_code(code)
