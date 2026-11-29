@@ -80,6 +80,7 @@ impl PioBlock {
 
     /// Value of a pollable register (see [`Self::is_poll_register`]), equal to
     /// what `cpu_read(offset)` returns, without side effects.
+    #[inline]
     pub fn poll_peek(&self, offset: u32) -> Option<u32> {
         if Self::is_poll_register(offset) {
             self.read_poll_reg(offset)

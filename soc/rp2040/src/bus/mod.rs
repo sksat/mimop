@@ -434,6 +434,14 @@ impl ArbitratedBus {
         self.inner.sram_mut()
     }
 
+    /// Pure `&self` view of an ordinary-memory 32-bit read. Returns exactly
+    /// what [`Self::read32`] returns for ROM / XIP / SRAM, including alignment
+    /// and bounds failures, without touching bank state.
+    #[inline]
+    pub fn peek_read32(&self, address: u32) -> Option<u32> {
+        self.inner.read32_memory(address)
+    }
+
     /// Check SRAM bank ownership before a write. Records ownership and returns
     /// true if the write should proceed. Returns false if contention was detected
     /// (the write is suppressed — the master will be stalled and rolled back).
@@ -692,6 +700,37 @@ mod tests {
         assert_eq!(bus.sram().read32(0x20000010), Some(0));
         // Winner's write should be visible
         assert_eq!(bus.sram().read32(0x20000000), Some(42));
+    }
+
+    #[test]
+    fn peek_read32_matches_read32() {
+        let mut bus = ArbitratedBus::new();
+        bus.rom_mut()
+            .load(0x0000_0100, &0x1122_3344u32.to_le_bytes());
+        bus.xip_mut()
+            .load(0x1000_0100, &0x5566_7788u32.to_le_bytes());
+        bus.write32(&MasterId::Cpu0, 0x2000_0100, 0x99AA_BBCC)
+            .unwrap();
+        for address in [
+            0x0000_0100,                   // ROM
+            0x1000_0100,                   // XIP
+            0x2000_0100,                   // SRAM
+            0x0000_0101,                   // misaligned ROM
+            0x1000_0102,                   // misaligned XIP
+            0x2000_0103,                   // misaligned SRAM
+            0x0000_4000,                   // just past ROM
+            0x1000_0000 + 2 * 1024 * 1024, // just past XIP
+            0x2004_2000,                   // just past SRAM
+            0x3000_0000,                   // unmapped nibble
+            0x4000_0000,                   // peripheral space
+            0xD000_0050,                   // SIO
+        ] {
+            assert_eq!(
+                bus.peek_read32(address),
+                bus.read32(&MasterId::Cpu0, address).ok(),
+                "{address:#010x}"
+            );
+        }
     }
 
     #[test]

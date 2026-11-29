@@ -2914,11 +2914,11 @@ fn poll_ff_rejects_non_fixed_points() {
     }
 }
 
-/// The inline-DMA instantiation of `run_core0_quiet` never calls
-/// `poll_fast_forward`. The `has_active_channels()` guard in
-/// `poll_fast_forward` is defence in depth, not the reason this case skips.
+/// An inline-DMA window with a memory-to-memory channel still runs the
+/// polling fast-forward: the DMA events are replayed in the fast-forward and
+/// the skipped CPU instructions still match `step_one` exactly.
 #[test]
-fn poll_ff_not_called_in_inline_dma_window() {
+fn poll_ff_runs_in_inline_dma_window() {
     let make = || {
         let mut sys = poll_loop(&FSTAT_WORD, &FSTAT_WORD_REGS, &SLOW_PULL, 1);
         sys.bus.sram_mut().write32(0x2002_0000, 0x55);
@@ -2938,11 +2938,501 @@ fn poll_ff_not_called_in_inline_dma_window() {
     let mut probe = make();
     let start = probe.current_tick.0;
     probe.run_until(Tick(start + 2_000));
-    assert_eq!(
-        probe.poll_ff_ticks(),
-        0,
-        "inline-DMA window must not call poll_fast_forward"
+    assert!(
+        probe.poll_ff_ticks() > 1_000,
+        "inline-DMA window must fast-forward: {}",
+        probe.poll_ff_ticks()
     );
+}
+
+const FSTAT_WORD_PADDED: [u16; 7] = [0xBF00, 0x680A, 0x4202, 0xD1FC, 0x6023, 0x3301, 0xE7F9];
+
+/// Core 0 spins on PIO0 FSTAT.TXFULL of SM1 while DMA channel 0 feeds SM0's
+/// TX FIFO paced by DREQ_PIO0_TX0 (like `dma_pio_uart`), or transfers
+/// memory-to-memory every tick when `unpaced`. `padded` lengthens the spin
+/// lap by one NOP so reads and DMA slots coincide at a different phase.
+fn dma_pio_poll(clkdiv: u32, unpaced: bool, padded: bool) -> Rp2040System {
+    let mut sys = settled(parked_loop());
+    pio_program(&mut sys, 0, &FAST_PULL, clkdiv);
+    let code = if padded {
+        &FSTAT_WORD_PADDED[..]
+    } else {
+        &FSTAT_WORD[..]
+    };
+    load(code, 0x2000_0000, &mut sys);
+    sys.core0.cpu.pc = 0x2000_0000;
+    sys.core0.cpu.r[0] = 1 << 17;
+    sys.core0.cpu.r[1] = FSTAT;
+    sys.core0.cpu.r[3] = 0;
+    sys.core0.cpu.r[4] = 0x5020_0014; // TXF1
+    for _ in 0..4 {
+        sys.periph.pio0.fifo[1].tx_push(0xDEAD_BEEF);
+    }
+    for i in 0..16u32 {
+        sys.bus
+            .sram_mut()
+            .write32(0x2001_0000 + i * 4, 0x1000_0000 + i);
+    }
+    if unpaced {
+        dma_channel(
+            &mut sys,
+            0,
+            0x2001_0000,
+            0x2002_0000,
+            100_000,
+            2,
+            0x3f,
+            (1 << 4) | (1 << 5),
+        );
+    } else {
+        dma_channel(&mut sys, 0, 0x2001_0000, TXF0, 100_000, 2, 0, 1 << 4);
+    }
+    sys
+}
+
+#[test]
+fn poll_ff_inline_dma_pio_fstat_matches_step_one_and_skips() {
+    let make = || dma_pio_poll(1, false, false);
+    check(make, 300);
+    let mut probe = make();
+    let start = probe.current_tick.0;
+    probe.run_until(Tick(start + 20_000));
+    assert!(
+        probe.poll_ff_ticks() > 10_000,
+        "inline-DMA poll must fast-forward: {}",
+        probe.poll_ff_ticks()
+    );
+}
+
+#[test]
+fn poll_ff_inline_dma_read_on_dma_slot_matches_step_one() {
+    for clkdiv in [1, 3] {
+        for padded in [false, true] {
+            let make = || dma_pio_poll(clkdiv, false, padded);
+            check(make, 200);
+        }
+    }
+}
+
+#[test]
+fn poll_ff_inline_dma_unpaced_matches_step_one_and_skips() {
+    let make = || dma_pio_poll(1, true, false);
+    check(make, 300);
+    let mut probe = make();
+    let start = probe.current_tick.0;
+    probe.run_until(Tick(start + 20_000));
+    assert!(
+        probe.poll_ff_ticks() > 10_000,
+        "unpaced DMA must still fast-forward: {}",
+        probe.poll_ff_ticks()
+    );
+}
+
+/// A poll loop that also writes SRAM contends with a bank-hungry DMA channel.
+/// The stalled slot must be processed once (it bumps `dma_stalls`), whether or
+/// not the surrounding window can fast-forward.
+#[test]
+fn poll_ff_inline_dma_bank_stall_matches_step_one() {
+    // ldr r2,[r1] (FSTAT); tst r2,r0 (mask 0, never taken); str r3,[r5];
+    // adds r3,#1; b back. The store claims the bank DMA wants to read.
+    const POLL_STORE: [u16; 6] = [0x680A, 0x4202, 0xD1FC, 0x602B, 0x3301, 0xE7F9];
+    let make = || {
+        let mut sys = poll_loop(
+            &POLL_STORE,
+            &[(0, 0), (1, FSTAT), (3, 1), (5, 0x2001_0000)],
+            &SLOW_PULL,
+            1,
+        );
+        dma_channel(&mut sys, 0, 0x2001_0000, 0x2002_0000, 80, 2, 0x3f, 0);
+        sys
+    };
+    check(make, 120);
+    let mut probe = make();
+    probe.run_until(Tick(probe.current_tick.0 + 1_000));
+    #[cfg(feature = "profile")]
+    assert!(
+        probe.profile.dma_stalls > 0,
+        "DMA must stall on the CPU bank"
+    );
+}
+
+/// A DMA write into a fetched code line marks the code dirty. The fast-forward
+/// finishes that event tick, stops at the next tick and lets the caller flush
+/// the decode cache, exactly as the ordinary inline-DMA loop does.
+#[test]
+fn poll_ff_inline_dma_code_dirty_stops_at_event() {
+    let make = || {
+        let mut sys = settled(parked_loop());
+        load(&FIFO_ST_POLL, 0x2000_0000, &mut sys);
+        sys.core0.cpu.pc = 0x2000_0000;
+        sys.core0.cpu.r[0] = 1; // FIFO_ST.VLD
+        sys.core0.cpu.r[1] = FIFO_ST;
+        pio_program(&mut sys, 0, &FAST_PULL, 1);
+        for _ in 0..4 {
+            sys.periph.pio0.fifo[0].tx_push(0);
+        }
+        // Restore the first two instructions on every transfer.
+        sys.bus.sram_mut().write32(0x2001_0000, 0x4202_680A);
+        dma_channel(&mut sys, 0, 0x2001_0000, 0x2000_0000, 100, 2, 0, 0);
+        sys
+    };
+    check(make, 120);
+    let mut probe = make();
+    probe.run_until(Tick(probe.current_tick.0 + 400));
+    assert!(probe.code_cache_flushes() > 0, "dirty code must be flushed");
+    assert!(
+        probe.poll_ff_ticks() > 0,
+        "fast-forward must run before the flush"
+    );
+}
+
+#[test]
+fn poll_ff_inline_dma_nonlocal_escape_replays_event_tick() {
+    let make = || {
+        let mut sys = dma_pio_poll(3, false, false);
+        dma_channel(
+            &mut sys,
+            0,
+            0x2001_0000,
+            0x4003_4000,
+            100_000,
+            2,
+            0x3f,
+            1 << 4,
+        );
+        sys
+    };
+    check(make, 200);
+    let mut probe = make();
+    probe.run_until(Tick(probe.current_tick.0 + 2_000));
+    assert!(
+        probe.batch_exits() > 0,
+        "nonlocal DMA must escape the batch"
+    );
+}
+
+/// DMA completion with an enabled IRQ: the fast-forward stops before the
+/// transfer, the ordinary loop replays the tick and a handler runs.
+#[test]
+fn poll_ff_inline_dma_irq_escape_and_handler() {
+    // ldr r0,[pc,#4] -> DMA INTR; movs r1,#1; str r1,[r0] (W1C); bx lr
+    const HANDLER: [u16; 6] = [0x4801, 0x2101, 0x6001, 0x4770, 0x0400, 0x5000];
+    let waiter = [0xBF20u16, 0x3401, 0xE7FC]; // wfe; adds r4,#1; b <wfe>
+    let make = || {
+        let mut sys = dual(&FSTAT_WORD, &waiter, |s| {
+            for &(reg, value) in &FSTAT_WORD_REGS {
+                s.core0.cpu.r[reg] = value;
+            }
+            s.core1.nvic.write_reg(0xE000_E100, 1 << 11); // DMA_IRQ_0
+        });
+        pio_program(&mut sys, 0, &SLOW_PULL, 1);
+        load(&HANDLER, 0x2000_0200, &mut sys);
+        sys.bus
+            .sram_mut()
+            .load(0x2000_106C, &0x2000_0201u32.to_le_bytes());
+        sys.bus.sram_mut().write32(0x2001_0000, 0x1234_5678);
+        dma_channel(&mut sys, 0, 0x2001_0000, 0x2002_0000, 1, 2, 0x3f, 0);
+        sys.dma.write_reg(0x404, 1, WriteKind::Normal);
+        sys
+    };
+    check(make, 40);
+    let mut probe = make();
+    probe.run_until(Tick(probe.current_tick.0 + 400));
+    assert!(probe.core1.cpu.r[4] > 0, "core 1 must take the DMA IRQ");
+    assert_eq!(probe.bus.sram().read32(0x2002_0000), Some(0x1234_5678));
+}
+
+#[test]
+fn poll_ff_inline_dma_stop_at_window_end() {
+    let make = || dma_pio_poll(1, false, false);
+    for end in [64, 65, 127, 128, 129, 255, 256, 257] {
+        let mut reference = make();
+        while reference.current_tick.0 < end && !reference.is_halted() {
+            reference.step_one();
+        }
+        let mut candidate = make();
+        candidate.run_until(Tick(end));
+        assert_same(&reference, &candidate, &format!("window end {end}"));
+    }
+}
+
+#[test]
+fn poll_ff_dma_pio_uart_firmware_matches_step_one_and_skips() {
+    let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "dma_pio_uart")
+    else {
+        eprintln!("skipping dma_pio_uart: toolchain unavailable");
+        return;
+    };
+    compare(
+        elf_system(&elf),
+        elf_system(&elf),
+        &[1_000, 10_000, 50_000, 200_000],
+    );
+    let mut probe = elf_system(&elf);
+    for _ in 0..1_000 {
+        probe.step_one();
+    }
+    let warm = probe.poll_ff_ticks();
+    probe.run_until(Tick(201_000));
+    let skipped = probe.poll_ff_ticks() - warm;
+    assert!(
+        skipped > 100_000,
+        "dma_pio_uart must fast-forward: {skipped} of 200_000"
+    );
+}
+
+/// The poll loop GCC emits for `dma_pio_uart`: the status address comes from
+/// a PC-relative literal load *inside* the loop (ordinary memory), followed
+/// by the pollable FSTAT read. The literal is a second, non-pollable read in
+/// the proven lap. `ldr_hw` is `0x4904` (`ldr r1, [pc, #16]`, literal at
+/// 0x2000_0014) or `0x49FF` (`ldr r1, [pc, #1020]`, literal at 0x2000_0400).
+fn literal_poll(ldr_hw: u16, literal_at: u32, clkdiv: u32) -> Rp2040System {
+    let code = [
+        ldr_hw, // ldr r1, [pc, #...]
+        0x6808, // ldr r0, [r1] (pollable FSTAT read)
+        0x2180, // movs r1, #128
+        0x0249, // lsls r1, r1, #9 (mask = TXFULL_SM0)
+        0x4208, // tst r0, r1
+        0xD1F9, // bne.n 0x00
+        0x6023, // str r3, [r4]
+        0x3301, // adds r3, #1
+        0xE7F6, // b 0x00
+    ];
+    let mut sys = poll_loop(
+        &code,
+        &[(0, 0), (1, FSTAT_TXFULL), (3, 0), (4, TXF0)],
+        &SLOW_PULL,
+        clkdiv,
+    );
+    sys.core0.cpu.r[0] = sys.periph.pio0.poll_peek(0x004).unwrap();
+    sys.bus.sram_mut().write32(literal_at, FSTAT);
+    sys
+}
+
+#[test]
+fn poll_ff_pc_relative_literal_matches_step_one_and_skips() {
+    let make = || literal_poll(0x4904, 0x2000_0014, 3);
+    check(make, 300);
+    let mut probe = make();
+    let start = probe.current_tick.0;
+    probe.run_until(Tick(start + 20_000));
+    assert!(
+        probe.poll_ff_ticks() > 10_000,
+        "literal-poll lap must fast-forward: {}",
+        probe.poll_ff_ticks()
+    );
+    assert!(probe.core0.cpu.r[3] > 0, "loop never pushed a word");
+}
+
+#[test]
+fn poll_ff_pc_relative_literal_matches_step_one_with_dma() {
+    let make = || {
+        let mut sys = literal_poll(0x4904, 0x2000_0014, 3);
+        dma_channel(&mut sys, 0, 0x2002_0000, 0x2003_0000, 100_000, 2, 0x3f, 0);
+        sys
+    };
+    check(make, 300);
+    let mut probe = make();
+    let start = probe.current_tick.0;
+    probe.run_until(Tick(start + 20_000));
+    assert!(
+        probe.poll_ff_ticks() > 10_000,
+        "literal-poll lap with inline DMA must fast-forward: {}",
+        probe.poll_ff_ticks()
+    );
+}
+
+/// A DMA transfer overwrites the literal word the lap reads (with an alias
+/// of the same FSTAT register, so the poll loop keeps its fixed point). The
+/// fast-forward must notice the changed memory word, stop at the tick after
+/// the transfer, and let the real loop execute the next literal load with the
+/// new value.
+#[test]
+fn poll_ff_dma_overwrites_literal_word_matches_step_one() {
+    const LITERAL: u32 = 0x2000_0400;
+    const FSTAT_ALIAS: u32 = 0x5020_1004;
+    let make = || {
+        // 0x49FF: `ldr r1, [pc, #1020]` reaches 0x2000_0400, outside the
+        // code line, so the DMA write does not dirty the decode cache.
+        let mut sys = literal_poll(0x49FF, LITERAL, 3);
+        sys.bus.sram_mut().write32(0x2001_0000, FSTAT_ALIAS);
+        dma_channel(&mut sys, 0, 0x2001_0000, LITERAL, 1, 2, 0x3f, 0);
+        sys
+    };
+    check(make, 300);
+    let mut probe = make();
+    let start = probe.current_tick.0;
+    probe.run_until(Tick(start + 1_000));
+    assert_eq!(
+        probe.bus.sram().read32(LITERAL),
+        Some(FSTAT_ALIAS),
+        "DMA must overwrite the literal word"
+    );
+    assert!(
+        probe.poll_ff_ticks() > 0,
+        "fast-forward must run before the literal changes"
+    );
+}
+
+/// DMA overwrites the literal word of the lap where it shares a cached code
+/// line with the loop: one transfer both changes a recorded memory read and
+/// dirties decoded code. The fast-forward must stop and leave the window so
+/// the decode cache is flushed before the next fetch.
+#[test]
+fn poll_ff_dma_overwrites_literal_in_code_line_matches_step_one() {
+    const LITERAL: u32 = 0x2000_0014;
+    const FSTAT_ALIAS: u32 = 0x5020_1004;
+    let make = || {
+        let mut sys = literal_poll(0x4904, LITERAL, 3);
+        sys.bus.sram_mut().write32(0x2001_0000, FSTAT_ALIAS);
+        // Pace the single transfer by PIO1 SM0's TX FIFO (DREQ_PIO1_TX0):
+        // the FIFO is kept full until PIO1's second pull, about 32 * 20
+        // ticks later (around tick 700), so the transfer lands while the
+        // fast-forward runs. PIO1 does not change the polled PIO0 FSTAT.
+        pio_program(&mut sys, 1, &SLOW_PULL, 20);
+        while !sys.periph.pio1.fifo[0].tx_full() {
+            sys.periph.pio1.fifo[0].tx_push(0);
+        }
+        // Let SM0 take its first word, then refill the FIFO.
+        while sys.periph.pio1.fifo[0].tx_full() {
+            sys.step_one();
+        }
+        while !sys.periph.pio1.fifo[0].tx_full() {
+            sys.periph.pio1.fifo[0].tx_push(0);
+        }
+        dma_channel(&mut sys, 0, 0x2001_0000, LITERAL, 1, 2, 8, 0);
+        sys
+    };
+    check(make, 300);
+    compare_every_tick(make, 600);
+    let mut probe = make();
+    let start = probe.current_tick.0;
+    probe.run_until(Tick(start + 1_000));
+    assert_eq!(probe.bus.sram().read32(LITERAL), Some(FSTAT_ALIAS));
+    assert!(
+        probe.code_cache_flushes() > 0,
+        "the DMA write must flush code"
+    );
+}
+
+/// One candidate advanced through many 256-tick windows reuses its proven
+/// lap. In debug builds `lap_for_attempt` re-proves on every reuse and asserts
+/// the lap is identical, so this covers the cache over 50k ticks; the dense
+/// pass covers each tick boundary of the first 600 ticks.
+#[test]
+fn poll_lap_cache_reuse_matches_step_one() {
+    let make = || literal_poll(0x49FF, 0x2000_0400, 3);
+    compare_every_tick(make, 600);
+    let mut reference = make();
+    let mut candidate = make();
+    for &target in &[10_000, 20_000, 50_000] {
+        while reference.current_tick.0 < target && !reference.is_halted() {
+            reference.step_one();
+        }
+        candidate.run_until(Tick(target));
+        assert_same(&reference, &candidate, &format!("cache reuse {target}"));
+    }
+    assert!(
+        candidate.poll_lap_cache_hits() > 0,
+        "polling lap cache must be reused across windows"
+    );
+    assert!(
+        candidate.poll_ff_ticks() > 25_000,
+        "cache reuse must keep fast-forwarding: {}",
+        candidate.poll_ff_ticks()
+    );
+}
+
+/// A debug write overwrites an instruction of the polled loop between two
+/// fast-forwards. It invalidates the decode cache and clears the lap cache,
+/// so the next attempt must prove the new lap rather than reuse the old one.
+#[test]
+fn poll_lap_cache_cleared_by_code_overwrite_matches_step_one() {
+    const CODE: u32 = 0x2000_0000;
+    let make = || literal_poll(0x49FF, 0x2000_0400, 3);
+    let mut reference = make();
+    let mut candidate = make();
+    while reference.current_tick.0 < 2_000 {
+        reference.step_one();
+    }
+    candidate.run_until(Tick(2_000));
+    assert_same(&reference, &candidate, "before code overwrite");
+    assert!(candidate.poll_lap_cache_hits() > 0);
+    // `nop; ldr r0, [r1]`: the literal load is gone, r1 keeps FSTAT, so the
+    // loop still polls but with a different lap period.
+    let words = 0x6808_BF00u32.to_le_bytes();
+    DebugTarget::write_memory(&mut reference, CODE, &words);
+    DebugTarget::write_memory(&mut candidate, CODE, &words);
+    for &target in &[4_000, 8_000, 16_000] {
+        while reference.current_tick.0 < target && !reference.is_halted() {
+            reference.step_one();
+        }
+        candidate.run_until(Tick(target));
+        assert_same(
+            &reference,
+            &candidate,
+            &format!("after code overwrite {target}"),
+        );
+    }
+}
+
+/// A proven lap reads a flag word into `r2`, tests it against the pollable
+/// FSTAT value, then clears `r2` before returning to the lap entry. The flag
+/// value is therefore absent from the lap entry CPU state (and from
+/// `pre_read`), so only the recorded-memory-value check can detect a change.
+fn flag_poll(flag: u32) -> Rp2040System {
+    const CODE: [u16; 8] = [
+        0x6808, // ldr r0, [r1]  (pollable FSTAT read; poll_hint fires here)
+        0x682A, // ldr r2, [r5]  (flag word in ordinary memory)
+        0x4210, // tst r0, r2
+        0x461A, // mov r2, r3    (r3 = 0; no flag clobber)
+        0xD1FA, // bne.n 0x00    (spin while the flag bit is set)
+        0x6023, // str r3, [r4]
+        0x3301, // adds r3, #1
+        0xE7F7, // b 0x00
+    ];
+    let mut sys = poll_loop(
+        &CODE,
+        &[(1, FSTAT), (3, 0), (4, TXF0), (5, 0x2000_0400)],
+        &SLOW_PULL,
+        3,
+    );
+    sys.bus.sram_mut().write32(0x2000_0400, flag);
+    sys
+}
+
+#[test]
+fn poll_lap_cache_rejects_changed_memory_word_matches_step_one() {
+    const FLAG: u32 = 0x2000_0400;
+    let make = || flag_poll(1 << 24);
+    let mut reference = make();
+    let mut candidate = make();
+    while reference.current_tick.0 < 2_000 {
+        reference.step_one();
+    }
+    candidate.run_until(Tick(2_000));
+    assert_same(&reference, &candidate, "before flag change");
+    assert!(candidate.poll_lap_cache_hits() > 0);
+    // Bit 0 is clear in FSTAT: the real loop now falls out of the spin and
+    // increments `r3`, but a stale lap would keep skipping spin laps.
+    for sys in [&mut reference, &mut candidate] {
+        sys.bus.sram_mut().write32(FLAG, 1);
+        // A write to a data word outside any fetched code line does not
+        // dirty code; discard the host-write marker so the next window keeps
+        // its decoded instructions and its proven lap.
+        sys.bus.take_code_dirty();
+    }
+    for &target in &[4_000, 8_000, 16_000] {
+        while reference.current_tick.0 < target && !reference.is_halted() {
+            reference.step_one();
+        }
+        candidate.run_until(Tick(target));
+        assert_same(
+            &reference,
+            &candidate,
+            &format!("after flag change {target}"),
+        );
+    }
 }
 
 #[test]

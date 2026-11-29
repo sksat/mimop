@@ -194,8 +194,16 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "c",
         Path::PollFastForward(80.0),
     ),
-    // PIO UART FSTAT polling while DMA feeds a WS2812 SM.
-    ("rp2040", "dma_pio_uart", "run_until", "c", Path::Any),
+    // PIO UART FSTAT polling while DMA feeds a WS2812 SM. The GCC spin loop
+    // reloads the FSTAT address from a literal pool on every lap. Full
+    // 2M-tick run: 97.37% fast-forwarded.
+    (
+        "rp2040",
+        "dma_pio_uart",
+        "run_until",
+        "c",
+        Path::PollFastForward(90.0),
+    ),
     // GPIO toggle through one-step dispatch.
     ("rp2040", "blink_toggle", "step_one", "asm", Path::StepOne),
     // Arithmetic loop through one-step dispatch.
