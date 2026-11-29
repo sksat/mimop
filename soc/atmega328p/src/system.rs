@@ -9,7 +9,7 @@ use crate::adc::AvrAdc;
 use crate::analog_comparator::AvrAnalogComparator;
 use crate::bus::{Atmega328pBus, AvrBusCtx};
 use crate::cpu::decode::{self, Decoded, DecodedInsn};
-use crate::cpu::decode_cache::{self, DecodeCache};
+use crate::cpu::decode_cache::{self, Class, DecodeCache};
 use crate::cpu::execute::{self, ExecResult};
 use crate::cpu::state::AvrCpuState;
 use crate::eeprom::AvrEeprom;
@@ -598,13 +598,8 @@ impl Atmega328pSystem {
         }
     }
 
-    #[inline]
-    fn fast_execute(
-        cpu: &mut AvrCpuState,
-        bus: &mut Atmega328pBus,
-        flash: &[u8],
-        insn: DecodedInsn,
-    ) -> Result<ExecResult, essiun_core::bus::BusError> {
+    #[inline(always)]
+    fn cpu_io(cpu: &mut AvrCpuState, insn: DecodedInsn) -> Option<ExecResult> {
         match insn {
             DecodedInsn::In {
                 d,
@@ -615,7 +610,7 @@ impl Atmega328pSystem {
                     0x3e => (cpu.sp >> 8) as u8,
                     _ => cpu.sreg,
                 };
-                Ok(ExecResult {
+                Some(ExecResult {
                     cycles: 1,
                     skip_next: false,
                 })
@@ -630,12 +625,27 @@ impl Atmega328pSystem {
                     0x3e => cpu.sp = (cpu.sp & 0x00ff) | (u16::from(value) << 8),
                     _ => cpu.sreg = value,
                 }
-                Ok(ExecResult {
+                Some(ExecResult {
                     cycles: 1,
                     skip_next: false,
                 })
             }
-            _ => execute::execute_inline(cpu, bus, &AvrBusCtx, flash, insn),
+            _ => None,
+        }
+    }
+
+    // Out-of-line copy shared by step_one and window_io_step; run_pure_window
+    // inlines the executor body directly.
+    #[inline(never)]
+    fn fast_execute(
+        cpu: &mut AvrCpuState,
+        bus: &mut Atmega328pBus,
+        flash: &[u8],
+        insn: DecodedInsn,
+    ) -> Result<ExecResult, essiun_core::bus::BusError> {
+        match Self::cpu_io(cpu, insn) {
+            Some(result) => Ok(result),
+            None => execute::execute_inline(cpu, bus, &AvrBusCtx, flash, insn),
         }
     }
 
@@ -751,16 +761,20 @@ impl Atmega328pSystem {
                     break 'window WindowExit::NotEligible(entry.decoded);
                 }
                 cpu.pc += words as u32;
-                let ExecResult { cycles, skip_next } =
-                    match Self::fast_execute(cpu, bus, flash, insn) {
-                        Ok(result) => result,
-                        Err(e) => {
-                            // Eligibility excludes bus errors; retain a defensive stop.
-                            self.halted = true;
-                            self.halt_reason = Some(format!("Bus error: {:?}", e));
-                            break 'window WindowExit::Halted;
-                        }
-                    };
+                let result = if entry.class == Class::CpuIo {
+                    Ok(Self::cpu_io(cpu, insn).unwrap())
+                } else {
+                    execute::execute_inline(cpu, bus, &AvrBusCtx, flash, insn)
+                };
+                let ExecResult { cycles, skip_next } = match result {
+                    Ok(result) => result,
+                    Err(e) => {
+                        // Eligibility excludes bus errors; retain a defensive stop.
+                        self.halted = true;
+                        self.halt_reason = Some(format!("Bus error: {:?}", e));
+                        break 'window WindowExit::Halted;
+                    }
+                };
                 let mut step_cycles = u64::from(cycles);
                 if skip_next {
                     let skip_pc = cpu.pc as usize;
@@ -1833,6 +1847,45 @@ mod tests {
                 proptest::prop_assert!(!sys.any_pending_irq());
             }
         }
+    }
+
+    #[test]
+    fn cpu_io_matches_sp_sreg_access_semantics() {
+        let mut base = AvrCpuState::new();
+        base.sp = 0xABCD;
+        base.sreg = 0x5A;
+        base.r[7] = 0x12;
+
+        for (a, expected) in [(0x3du8, 0xCDu8), (0x3e, 0xAB), (0x3f, 0x5A)] {
+            let mut cpu = base.clone();
+            let result = Atmega328pSystem::cpu_io(&mut cpu, DecodedInsn::In { d: 7, a }).unwrap();
+            assert_eq!(result.cycles, 1, "IN a={a:#x}");
+            assert!(!result.skip_next, "IN a={a:#x}");
+            assert_eq!(cpu.r[7], expected, "IN a={a:#x}");
+            assert_eq!(cpu.sp, base.sp, "IN a={a:#x} must not touch SP");
+            assert_eq!(cpu.sreg, base.sreg, "IN a={a:#x} must not touch SREG");
+        }
+
+        for (a, expected_sp, expected_sreg) in [
+            (0x3du8, 0xAB34u16, 0x5Au8),
+            (0x3e, 0x34CD, 0x5A),
+            (0x3f, 0xABCD, 0x34),
+        ] {
+            let mut cpu = base.clone();
+            cpu.r[7] = 0x34;
+            let result = Atmega328pSystem::cpu_io(&mut cpu, DecodedInsn::Out { a, r: 7 }).unwrap();
+            assert_eq!(result.cycles, 1, "OUT a={a:#x}");
+            assert!(!result.skip_next, "OUT a={a:#x}");
+            assert_eq!(cpu.sp, expected_sp, "OUT a={a:#x}");
+            assert_eq!(cpu.sreg, expected_sreg, "OUT a={a:#x}");
+            assert_eq!(cpu.r[7], 0x34, "OUT must not touch the source register");
+        }
+
+        let mut cpu = base.clone();
+        assert!(Atmega328pSystem::cpu_io(&mut cpu, DecodedInsn::In { d: 7, a: 0x3c }).is_none());
+        assert!(Atmega328pSystem::cpu_io(&mut cpu, DecodedInsn::Out { a: 0x3c, r: 7 }).is_none());
+        assert!(Atmega328pSystem::cpu_io(&mut cpu, DecodedInsn::Nop).is_none());
+        assert_eq!(cpu, base);
     }
 
     #[test]
