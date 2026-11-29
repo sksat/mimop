@@ -79,6 +79,11 @@ ticks = 2000000
 ir = 586961183
 firmware = "8156ebc08a45911f"
 
+[workloads."rp2040/dma_pio_uart/run_until"]
+ticks = 2000000
+ir = 243933372
+firmware = "06ecf0f84444cb24"
+
 [workloads."rp2040/dma_uart_tx_loop/run_until"]
 ticks = 2000000
 ir = 157404665
@@ -99,6 +104,11 @@ ticks = 2000000
 ir = 372442192
 firmware = "738ac60a62226523"
 
+[workloads."rp2040/dualcore_fifo_wait/run_until"]
+ticks = 2000000
+ir = 629678759
+firmware = "2a2ff0f166655a2e"
+
 [workloads."rp2040/dualcore_idle/run_until"]
 ticks = 2000000
 ir = 176442247
@@ -108,6 +118,11 @@ firmware = "9de1912bed40dedd"
 ticks = 2000000
 ir = 575401482
 firmware = "18a8bbf4978999b3"
+
+[workloads."rp2040/dualcore_pio_uart/run_until"]
+ticks = 2000000
+ir = 191812192
+firmware = "2e5340f7808a7121"
 
 [workloads."rp2040/pio_blink/run_until"]
 ticks = 2000000

@@ -804,6 +804,9 @@ fn c_firmware() {
         "dma_pio_tx",
         "uart_dual_echo",
         "sdk_mc_launch",
+        "dualcore_pio_uart",
+        "dualcore_fifo_wait",
+        "dma_pio_uart",
     ] {
         let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name) else {
             eprintln!("skipping {name}: toolchain unavailable");
