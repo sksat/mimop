@@ -2426,7 +2426,174 @@ fn pio_poll_firmware_stays_in_batch() {
             "{name}: too many slow exits: {}",
             probe.batch_exits()
         );
+        assert!(
+            probe.poll_ff_ticks() > 100_000,
+            "{name}: polling loop fast-forwarded: {}",
+            probe.poll_ff_ticks()
+        );
     }
+}
+
+/// Core 0 runs `code` at 0x2000_0000 with registers preset by `regs`
+/// (index, value). PIO0 SM0 runs `program` with `divider`.
+fn poll_loop(code: &[u16], regs: &[(usize, u32)], program: &[u16], divider: u32) -> Rp2040System {
+    let mut sys = settled(parked_loop());
+    pio_program(&mut sys, 0, program, divider);
+    load(code, 0x2000_0000, &mut sys);
+    sys.core0.cpu.pc = 0x2000_0000;
+    for &(reg, value) in regs {
+        sys.core0.cpu.r[reg] = value;
+    }
+    sys
+}
+
+const SLOW_PULL: [u16; 2] = [0x80A0, 0xBF42];
+const FAST_PULL: [u16; 1] = [0x8080];
+
+const FSTAT: u32 = 0x5020_0004;
+const FLEVEL: u32 = 0x5020_000C;
+const TXF0: u32 = 0x5020_0010;
+const FSTAT_TXFULL: u32 = 1 << 16;
+
+const FSTAT_WORD: [u16; 6] = [0x680A, 0x4202, 0xD1FC, 0x6023, 0x3301, 0xE7F9];
+const FSTAT_BYTE: [u16; 6] = [0x788A, 0x4202, 0xD1FC, 0x6023, 0x3301, 0xE7F9];
+const FSTAT_HALF: [u16; 6] = [0x884A, 0x4202, 0xD1FC, 0x6023, 0x3301, 0xE7F9];
+const FLEVEL_POLL: [u16; 7] = [0x680A, 0x4002, 0x2A04, 0xD0FB, 0x6023, 0x3301, 0xE7F8];
+const WS2812_STYLE: [u16; 7] = [0x4664, 0x6822, 0x4202, 0xD1FB, 0x602B, 0x3301, 0xE7F8];
+const TIMEOUT_POLL: [u16; 7] = [0x680A, 0x3D01, 0x4202, 0xD1FB, 0x6023, 0x3301, 0xE7F8];
+const STORE_POLL: [u16; 7] = [0x680A, 0x602A, 0x4202, 0xD1FB, 0x6023, 0x3301, 0xE7F8];
+const TWO_READS: [u16; 7] = [0x680A, 0x680E, 0x4202, 0xD1FB, 0x6023, 0x3301, 0xE7F8];
+
+const FSTAT_WORD_REGS: [(usize, u32); 4] = [(0, FSTAT_TXFULL), (1, FSTAT), (3, 0), (4, TXF0)];
+
+type PollCase<'a> = (&'a str, &'a [u16], &'a [(usize, u32)]);
+
+#[test]
+fn poll_ff_matches_step_one_and_skips() {
+    let cases: &[PollCase<'_>] = &[
+        ("fstat_word", &FSTAT_WORD, &FSTAT_WORD_REGS),
+        (
+            "fstat_byte",
+            &FSTAT_BYTE,
+            &[(0, 1), (1, FSTAT), (3, 0), (4, TXF0)],
+        ),
+        (
+            "fstat_half",
+            &FSTAT_HALF,
+            &[(0, 1), (1, FSTAT), (3, 0), (4, TXF0)],
+        ),
+        (
+            "fstat_xor",
+            &FSTAT_WORD,
+            &[(0, FSTAT_TXFULL), (1, 0x5020_1004), (3, 0), (4, TXF0)],
+        ),
+        (
+            "flevel",
+            &FLEVEL_POLL,
+            &[(0, 0xF), (1, FLEVEL), (3, 0), (4, TXF0)],
+        ),
+        (
+            "ws2812_style",
+            &WS2812_STYLE,
+            &[(0, FSTAT_TXFULL), (3, 0), (5, TXF0), (12, FSTAT)],
+        ),
+    ];
+    for &(name, code, regs) in cases {
+        for divider in [1, 3] {
+            let make = || poll_loop(code, regs, &SLOW_PULL, divider);
+            check(make, 300);
+            let mut probe = make();
+            probe.run_until(Tick(probe.current_tick.0 + 20_000));
+            assert!(
+                probe.poll_ff_ticks() > 10_000,
+                "{name} div {divider}: {}",
+                probe.poll_ff_ticks()
+            );
+            assert!(
+                probe.core0.cpu.r[3] > 0,
+                "{name} div {divider}: loop never pushed a word"
+            );
+        }
+    }
+}
+
+#[test]
+fn poll_ff_fast_pio_matches_step_one() {
+    for divider in [1, 2] {
+        let make = || poll_loop(&FSTAT_WORD, &FSTAT_WORD_REGS, &FAST_PULL, divider);
+        check(make, 300);
+    }
+}
+
+#[test]
+fn poll_ff_rejects_non_fixed_points() {
+    let cases: &[PollCase<'_>] = &[
+        (
+            "timeout_poll",
+            &TIMEOUT_POLL,
+            &[
+                (0, FSTAT_TXFULL),
+                (1, FSTAT),
+                (3, 0),
+                (4, TXF0),
+                (5, 1_000_000),
+            ],
+        ),
+        (
+            "store_poll",
+            &STORE_POLL,
+            &[
+                (0, FSTAT_TXFULL),
+                (1, FSTAT),
+                (3, 0),
+                (4, TXF0),
+                (5, 0x2001_0000),
+            ],
+        ),
+        ("two_reads", &TWO_READS, &FSTAT_WORD_REGS),
+    ];
+    for &(name, code, regs) in cases {
+        let make = || poll_loop(code, regs, &SLOW_PULL, 1);
+        check(make, 300);
+        let mut probe = make();
+        probe.run_until(Tick(probe.current_tick.0 + 20_000));
+        assert_eq!(probe.poll_ff_ticks(), 0, "{name}");
+    }
+}
+
+#[test]
+fn poll_ff_off_while_dma_active() {
+    let make = || {
+        let mut sys = poll_loop(&FSTAT_WORD, &FSTAT_WORD_REGS, &SLOW_PULL, 1);
+        sys.bus.sram_mut().write32(0x2002_0000, 0x55);
+        dma_channel(
+            &mut sys,
+            0,
+            0x2002_0000,
+            0x2003_0000,
+            50_000,
+            2,
+            0x3f,
+            0, // fixed addresses: stays busy without leaving SRAM
+        );
+        sys
+    };
+    check(make, 300);
+    let mut probe = make();
+    let start = probe.current_tick.0;
+    probe.run_until(Tick(start + 2_000));
+    assert_eq!(probe.poll_ff_ticks(), 0, "DMA must disable fast-forward");
+}
+
+#[test]
+fn poll_ff_windows_end_between_reads() {
+    let make = || poll_loop(&FSTAT_WORD, &FSTAT_WORD_REGS, &SLOW_PULL, 1);
+    compare_every_tick(make, 200);
+    compare(
+        make(),
+        make(),
+        &[5_000, 5_001, 5_002, 5_003, 5_033, 5_034, 9_999, 10_000],
+    );
 }
 
 fn pio_cpu_access(code: &[u16], address: u32, routed: bool, sm_enabled: bool) -> Rp2040System {

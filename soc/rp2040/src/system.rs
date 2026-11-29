@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use essiun_core::board::UartRxAccept;
-use essiun_core::bus::BusAccessor;
+use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 use essiun_core::debug::{BreakpointId, CoreId, DebugTarget, RegisterId, StopReason};
 use essiun_core::profile::ProfileCounters;
 use essiun_core::time::Tick;
@@ -81,6 +81,10 @@ struct StepEffects {
     /// the `step_cpu` tail (one load + branch on the hot path); never
     /// reset at step start, so the invariant is "0 between steps".
     cpu_flags: u32,
+    /// Set by a CPU read of a pollable PIO register (`PioBlock::is_poll_register`);
+    /// consumed by the fused loop, which may then try a polling fast-forward.
+    /// A stale value is harmless: the fast-forward proves everything itself.
+    poll_hint: bool,
     /// Ends a quiet batch tick through the full tail when an access can
     /// affect another block, a fault occurs, or CPU control flow needs it.
     /// A window starts with no asserted IRQ line or dirty GPIO. DMA runs
@@ -474,6 +478,7 @@ fn resolve_gpio_with(
 }
 
 /// Inputs to GPIO resolution that cannot change during a quiet core-0 window.
+#[derive(Clone, Copy)]
 struct QuietGpioResolve {
     base_out: u32,
     base_oe: u32,
@@ -544,6 +549,323 @@ fn pio_next_due(periph: &Peripherals) -> u64 {
         .min(periph.pio1.next_due_or_max())
 }
 
+/// The value a CPU read of `width` bytes (1, 2 or 4) at `address` returns
+/// when it is a naturally aligned read of a pollable PIO register (any
+/// alias window), else `None`. Mirrors `SystemBus::read8/16/32` -> `route_read32`.
+fn pio_poll_value(periph: &Peripherals, address: u32, width: u32) -> Option<u32> {
+    if !matches!(width, 1 | 2 | 4) || !address.is_multiple_of(width) {
+        return None;
+    }
+    let word_address = address & !3;
+    let index = SystemBus::direct_pio_index(word_address)?;
+    let offset = word_address & 0xFFF;
+    let block = if index == 0 {
+        &periph.pio0
+    } else {
+        &periph.pio1
+    };
+    let word = block.poll_peek(offset)?;
+    match width {
+        4 => Some(word),
+        2 => Some((word >> (((address >> 1) & 1) * 16)) & 0xFFFF),
+        1 => Some((word >> ((address & 3) * 8)) & 0xFF),
+        _ => None,
+    }
+}
+
+/// Bus for proving a polling lap on a cloned `CpuState`: allows exactly one
+/// read of a pollable PIO register (value from `pio_poll_value`) and fails
+/// every other access.
+struct PollProbeBus<'a> {
+    periph: &'a Peripherals,
+    /// (address, width, value) of the one allowed read.
+    read: Option<(u32, u32, u32)>,
+    violation: bool,
+}
+
+impl PollProbeBus<'_> {
+    fn poll_read(&mut self, address: u32, width: u32) -> Result<u32, BusError> {
+        if self.read.is_none()
+            && let Some(value) = pio_poll_value(self.periph, address, width)
+        {
+            self.read = Some((address, width, value));
+            Ok(value)
+        } else {
+            self.violation = true;
+            Err(BusError::Unmapped { address })
+        }
+    }
+}
+
+impl BusAccessor<MasterId> for PollProbeBus<'_> {
+    fn read8(&mut self, _ctx: &MasterId, address: u32) -> Result<u8, BusError> {
+        self.poll_read(address, 1).map(|value| value as u8)
+    }
+
+    fn read16(&mut self, _ctx: &MasterId, address: u32) -> Result<u16, BusError> {
+        self.poll_read(address, 2).map(|value| value as u16)
+    }
+
+    fn read32(&mut self, _ctx: &MasterId, address: u32) -> Result<u32, BusError> {
+        self.poll_read(address, 4)
+    }
+
+    fn read_sysreg32(&mut self, _ctx: &MasterId, address: u32) -> Result<u32, BusError> {
+        self.violation = true;
+        Err(BusError::Unmapped { address })
+    }
+
+    fn write8(&mut self, _ctx: &MasterId, address: u32, _value: u8) -> Result<(), BusError> {
+        self.violation = true;
+        Err(BusError::Unmapped { address })
+    }
+
+    fn write16(&mut self, _ctx: &MasterId, address: u32, _value: u16) -> Result<(), BusError> {
+        self.violation = true;
+        Err(BusError::Unmapped { address })
+    }
+
+    fn write32(&mut self, _ctx: &MasterId, address: u32, _value: u32) -> Result<(), BusError> {
+        self.violation = true;
+        Err(BusError::Unmapped { address })
+    }
+
+    fn probe(
+        &self,
+        _ctx: &MasterId,
+        address: u32,
+        _width: AccessWidth,
+        _kind: BusAccessKind,
+    ) -> Result<(), BusError> {
+        Err(BusError::Unmapped { address })
+    }
+
+    fn probe_words(
+        &self,
+        _ctx: &MasterId,
+        address: u32,
+        _count: u32,
+        _kind: BusAccessKind,
+    ) -> Result<(), BusError> {
+        Err(BusError::Unmapped { address })
+    }
+
+    fn fetch16(&mut self, _ctx: &MasterId, address: u32) -> Result<u16, BusError> {
+        self.violation = true;
+        Err(BusError::Unmapped { address })
+    }
+
+    fn read_exclusive(
+        &mut self,
+        _ctx: &MasterId,
+        address: u32,
+        _width: AccessWidth,
+    ) -> Result<u32, BusError> {
+        self.violation = true;
+        Err(BusError::Unmapped { address })
+    }
+
+    fn write_exclusive(
+        &mut self,
+        _ctx: &MasterId,
+        address: u32,
+        _width: AccessWidth,
+        _value: u32,
+    ) -> Result<bool, BusError> {
+        self.violation = true;
+        Err(BusError::Unmapped { address })
+    }
+}
+
+/// Maximum instructions in a provable polling lap.
+const POLL_LAP_MAX: u64 = 16;
+
+/// A proven polling lap entered at CPU state `entry` (see `prove_poll_lap`).
+struct PollLap {
+    /// Ticks (= instructions) per lap.
+    period: u64,
+    /// Ticks from lap entry to the tick that executes the read.
+    read_offset: u64,
+    /// The read: address, width (bytes), value it returned.
+    addr: u32,
+    width: u32,
+    value: u32,
+    /// CPU state just before the read instruction executes.
+    pre_read: CpuState,
+}
+
+/// Prove that starting from `cpu` the instructions return to `cpu.pc` with
+/// an identical `CpuState` after at most `POLL_LAP_MAX` instructions,
+/// touching nothing but one pollable PIO read that returns its current
+/// value. Runs on a clone; `cpu` is not modified. Instructions come only
+/// from `cache` (a miss fails: the real loop must hit and so does not fetch).
+fn prove_poll_lap(cpu: &CpuState, cache: &DecodeCache, periph: &Peripherals) -> Option<PollLap> {
+    let mut sim = cpu.clone();
+    let mut probe = PollProbeBus {
+        periph,
+        read: None,
+        violation: false,
+    };
+    let mut pre_read = None;
+    let mut read_offset = 0;
+    for i in 0..POLL_LAP_MAX {
+        let (insn, width) = cache.lookup(sim.pc)?;
+        let before = sim.clone();
+        let had_read = probe.read.is_some();
+        let result = execute::execute_decoded(&mut sim, &mut probe, &MasterId::Cpu0, insn, width);
+        if result.is_err()
+            || probe.violation
+            || sim.sev_requested
+            || sim.wfe_requested
+            || crate::cpu::exception::is_exc_return(sim.pc)
+        {
+            return None;
+        }
+        if !had_read && probe.read.is_some() {
+            pre_read = Some(before);
+            read_offset = i;
+        }
+        if sim.pc == cpu.pc {
+            let (addr, width, value) = probe.read?;
+            return (sim == *cpu).then_some(PollLap {
+                period: i + 1,
+                read_offset,
+                addr,
+                width,
+                value,
+                pre_read: pre_read?,
+            });
+        }
+    }
+    None
+}
+
+/// PIO0 then PIO1 if due at `tick`, then the quiet GPIO resolve: the PIO slot
+/// of a fused-loop tick, written out the same way in `run_core0_quiet` (kept
+/// inline there; sharing this helper changed that loop's codegen).
+#[inline(always)]
+fn step_quiet_pio(
+    periph: &mut Peripherals,
+    resolved_gpio: &mut GpioState,
+    quiet_gpio: &mut QuietGpioResolve,
+    profile: &mut ProfileCounters,
+    tick: Tick,
+) {
+    if periph.pio0.next_due_or_max() == tick.0 {
+        periph.pio0.step(tick, gpio_pin_level_of(resolved_gpio));
+    }
+    if periph.pio1.next_due_or_max() == tick.0 {
+        periph.pio1.step(tick, gpio_pin_level_of(resolved_gpio));
+    }
+    quiet_gpio.settle(periph, resolved_gpio, profile);
+}
+
+/// Negative cache for polling fast-forward attempts (performance only).
+#[derive(Default, Clone, Copy)]
+struct PollFfBackoff {
+    pc: u32,
+    skip: u32,
+    backoff: u32,
+}
+
+/// Minimum window ticks left for a fast-forward attempt.
+const POLL_FF_MIN_TICKS: u64 = 16;
+
+/// Try to fast-forward core 0 over a proven polling lap (DESIGN.md §12.1).
+/// Called at a tick boundary of the fused loop (`tick` not yet run, PIO
+/// stepped for every tick before it). On success the CPU is left in
+/// `lap.pre_read` at the tick of a read that has not executed yet, so the
+/// next real instruction is that read. Returns the new tick, PIO deadline
+/// and GPIO-resolve state, or `None` when nothing changed. `tick`, `next_pio`
+/// and `quiet_gpio` are passed by value so the fused loop keeps them out of
+/// memory (passing them by reference cost pio_blink about 10 Ir/tick).
+#[cold]
+#[inline(never)]
+fn poll_fast_forward(
+    cpu: &mut CpuState,
+    cache: &DecodeCache,
+    bus: &mut SystemBus<'_>,
+    resolved_gpio: &mut GpioState,
+    mut quiet_gpio: QuietGpioResolve,
+    next_pio: u64,
+    tick: Tick,
+    end: Tick,
+    backoff: &mut PollFfBackoff,
+) -> Option<(Tick, u64, QuietGpioResolve)> {
+    if end.0 - tick.0 < POLL_FF_MIN_TICKS || bus.dma.has_active_channels() {
+        return None;
+    }
+    if cpu.pc == backoff.pc && backoff.skip > 0 {
+        backoff.skip -= 1;
+        return None;
+    }
+    let Some(lap) = prove_poll_lap(cpu, cache, bus.periph) else {
+        if backoff.pc == cpu.pc {
+            backoff.backoff = (backoff.backoff * 2).clamp(1, 64);
+        } else {
+            backoff.pc = cpu.pc;
+            backoff.backoff = 1;
+        }
+        backoff.skip = backoff.backoff;
+        return None;
+    };
+    backoff.pc = u32::MAX;
+
+    let h = tick.0;
+    let mut t = h + lap.read_offset;
+    if t + lap.period > end.0 {
+        return None;
+    }
+    let mut next_pio = next_pio;
+    let mut cur = h;
+    let mut reads = 0u64;
+    loop {
+        while next_pio < t {
+            debug_assert!(next_pio >= cur);
+            step_quiet_pio(
+                bus.periph,
+                resolved_gpio,
+                &mut quiet_gpio,
+                bus.profile,
+                Tick(next_pio),
+            );
+            next_pio = pio_next_due(bus.periph);
+        }
+        cur = t;
+        if pio_poll_value(bus.periph, lap.addr, lap.width) != Some(lap.value) {
+            break;
+        }
+        if t + lap.period > end.0 {
+            break;
+        }
+        // The read at t returns lap.value, so the lap ends in the entry state
+        // and the next read is one period later. Every read at a tick up to
+        // `next_pio` runs before the next PIO step and returns the same value,
+        // so skip those laps at once; the read after them is checked above.
+        // `t + period <= end` makes `by_end` at least 1.
+        let by_pio = ((next_pio - t) / lap.period).saturating_add(1);
+        let by_end = (end.0 - t) / lap.period;
+        let laps = by_pio.min(by_end);
+        reads += laps;
+        t += laps * lap.period;
+    }
+    let skipped = cur - h;
+    if skipped == 0 {
+        debug_assert_eq!(next_pio, pio_next_due(bus.periph));
+        return None;
+    }
+    *cpu = lap.pre_read;
+    bus.profile.add_total_steps(skipped);
+    bus.profile.add_cpu_steps(skipped);
+    bus.profile.add_irq_checks(skipped);
+    if bus.periph.timer.has_armed_alarms() {
+        bus.profile.add_timer_settles(skipped);
+    }
+    bus.profile.add_bus_reads(reads);
+    bus.bus.reset_banks();
+    Some((Tick(cur), next_pio, quiet_gpio))
+}
+
 /// Top-level RP2040 system emulator.
 ///
 /// Owns all subsystems and coordinates scheduling using `find_earliest_due`
@@ -611,6 +933,8 @@ pub struct Rp2040System {
     /// (diagnostic; lets tests check the batch path actually runs).
     batched_ticks: u64,
     fused_ticks: u64,
+    poll_ff_ticks: u64,
+    poll_ff_backoff: PollFfBackoff,
     fused_dual_ticks: u64,
     batch_exits: u64,
     code_cache_flushes: u64,
@@ -674,6 +998,12 @@ impl Rp2040System {
             boot_params: None,
             batched_ticks: 0,
             fused_ticks: 0,
+            poll_ff_ticks: 0,
+            poll_ff_backoff: PollFfBackoff {
+                pc: u32::MAX,
+                skip: 0,
+                backoff: 0,
+            },
             fused_dual_ticks: 0,
             batch_exits: 0,
             code_cache_flushes: 0,
@@ -1002,6 +1332,13 @@ impl Rp2040System {
         self.fused_ticks
     }
 
+    /// Ticks that `run_until` skipped by fast-forwarding a proven polling loop
+    /// (core 0 spinning on a PIO status read). Diagnostic only: `step_one`
+    /// never counts. These ticks are also counted in `fused_ticks`.
+    pub fn poll_ff_ticks(&self) -> u64 {
+        self.poll_ff_ticks
+    }
+
     /// Ticks run in the fused dual-core quiet loop, including the exiting tick.
     /// Diagnostic only: `step_one` never counts.
     pub fn fused_dual_ticks(&self) -> u64 {
@@ -1137,6 +1474,7 @@ impl Rp2040System {
                 profile: &mut self.profile,
                 effects: &mut self.effects,
             };
+            sys_bus.effects.poll_hint = false;
             let mut tick = self.current_tick;
             let mut slow_result = None;
             let mut dma_escaped = false;
@@ -1204,6 +1542,7 @@ impl Rp2040System {
                     slow_result = Some(result);
                     break;
                 }
+                let poll_hint = INLINE_PIO && !INLINE_DMA && full && sys_bus.effects.poll_hint;
                 if INLINE_DMA && batch_dma_next == u64::MAX {
                     debug_assert!(
                         sys_bus
@@ -1275,6 +1614,31 @@ impl Rp2040System {
                 tick.advance_one();
                 if INLINE_DMA && sys_bus.bus.is_code_dirty() {
                     break;
+                }
+                // Polling fast-forward (DESIGN.md §12.1). Only in windows opened
+                // without active DMA: a call site in the inline-DMA instantiation
+                // costs that loop several Ir/tick, and DMA could change the
+                // polled FIFO anyway.
+                if !INLINE_DMA && poll_hint {
+                    sys_bus.effects.poll_hint = false;
+                    if let Some((new_tick, new_next_pio, new_quiet_gpio)) = poll_fast_forward(
+                        cpu,
+                        &*decode_cache,
+                        &mut sys_bus,
+                        &mut self.resolved_gpio,
+                        quiet_gpio.unwrap(),
+                        next_pio,
+                        tick,
+                        end,
+                        &mut self.poll_ff_backoff,
+                    ) {
+                        let skipped = new_tick.0 - tick.0;
+                        self.fused_ticks += skipped;
+                        self.poll_ff_ticks += skipped;
+                        tick = new_tick;
+                        next_pio = new_next_pio;
+                        quiet_gpio = Some(new_quiet_gpio);
+                    }
                 }
             }
             (tick, slow_result, dma_escaped)
@@ -1943,6 +2307,11 @@ impl Rp2040System {
         self.core0.invalidate_decode_cache();
         self.core1.invalidate_decode_cache();
         self.bus.clear_code_lines();
+        self.poll_ff_backoff = PollFfBackoff {
+            pc: u32::MAX,
+            skip: 0,
+            backoff: 0,
+        };
         self.code_cache_flushes += 1;
     }
 
@@ -3607,6 +3976,7 @@ impl<'a> SystemBus<'a> {
                 &mut self.periph.pio1
             };
             self.effects.batch_break |= !pio.cpu_access_stays_local(offset, false);
+            self.effects.poll_hint |= PioBlock::is_poll_register(offset);
             return Some(pio.cpu_read(offset));
         }
         let region = decode_mmio(address);
@@ -4419,6 +4789,91 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn pio_poll_value_matches_cpu_reads_for_every_alias_offset() {
+        let mut sys = Rp2040System::new();
+        for pio in [&mut sys.periph.pio0, &mut sys.periph.pio1] {
+            pio.fifo[0].tx_push(0x1234_5678);
+            pio.fifo[1].rx_push(0x8765_4321);
+            pio.fdebug = 0x0102_0408;
+        }
+        let (_cpu, nvic, _cache) = sys.core0.as_parts_mut();
+        let mut bus = SystemBus {
+            bus: &mut sys.bus,
+            nvic,
+            core_id: 0,
+            periph: &mut sys.periph,
+            dma: &mut sys.dma,
+            current_tick: sys.current_tick,
+            profile: &mut sys.profile,
+            effects: &mut sys.effects,
+        };
+        for base in [0x5020_0000u32, 0x5030_0000] {
+            for raw in (0..0x4000u32).step_by(4) {
+                for width in [1u32, 2, 4] {
+                    let lanes: &[u32] = match width {
+                        1 => &[0, 1, 2, 3],
+                        2 => &[0, 2],
+                        _ => &[0],
+                    };
+                    for &lane in lanes {
+                        let address = base + raw + lane;
+                        let offset = (address & !3) & 0xFFF;
+                        let pollable = matches!(offset, 0x004 | 0x008 | 0x00C);
+                        assert_eq!(
+                            PioBlock::is_poll_register(offset),
+                            pollable,
+                            "{address:#010x}"
+                        );
+                        match pio_poll_value(&*bus.periph, address, width) {
+                            Some(value) => {
+                                assert!(pollable, "{address:#010x} width={width}");
+                                let real = match width {
+                                    1 => bus.read8(&MasterId::Cpu0, address).unwrap() as u32,
+                                    2 => bus.read16(&MasterId::Cpu0, address).unwrap() as u32,
+                                    _ => bus.read32(&MasterId::Cpu0, address).unwrap(),
+                                };
+                                assert_eq!(real, value, "{address:#010x} width={width}");
+                            }
+                            None => assert!(!pollable, "{address:#010x} width={width}"),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn prove_poll_lap_accepts_fixed_point_and_rejects_counter() {
+        let mut sys = Rp2040System::new();
+        load_instructions(&mut sys, 0x2000_0000, &[0x680A, 0x4202, 0xD1FC]);
+        sys.core0.cpu.r[0] = 1 << 16;
+        sys.core0.cpu.r[1] = 0x5020_0004;
+        for _ in 0..4 {
+            sys.periph.pio0.fifo[0].tx_push(0xDEAD_BEEF);
+        }
+        for _ in 0..6 {
+            sys.step_one();
+        }
+        let (cpu, _nvic, cache) = sys.core0.as_parts_mut();
+        let lap = prove_poll_lap(cpu, cache, &sys.periph).expect("fixed-point lap");
+        assert_eq!(lap.period, 3);
+
+        let mut sys = Rp2040System::new();
+        load_instructions(&mut sys, 0x2000_0000, &[0x680A, 0x3D01, 0x4202, 0xD1FB]);
+        sys.core0.cpu.r[0] = 1 << 16;
+        sys.core0.cpu.r[1] = 0x5020_0004;
+        sys.core0.cpu.r[5] = 5;
+        for _ in 0..4 {
+            sys.periph.pio0.fifo[0].tx_push(0xDEAD_BEEF);
+        }
+        for _ in 0..8 {
+            sys.step_one();
+        }
+        let (cpu, _nvic, cache) = sys.core0.as_parts_mut();
+        assert!(prove_poll_lap(cpu, cache, &sys.periph).is_none());
     }
 
     #[test]

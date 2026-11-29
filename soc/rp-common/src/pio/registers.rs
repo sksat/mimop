@@ -71,6 +71,23 @@ impl PioBlock {
             .unwrap_or_else(|| self.read_reg_mut(offset))
     }
 
+    /// Registers a polling loop may read and `run_until` may fast-forward over:
+    /// side-effect free, and changed only by `step` or by bus accesses to this
+    /// block (FIFO push/pop, writes).
+    pub fn is_poll_register(offset: u32) -> bool {
+        matches!(offset, FSTAT | FDEBUG | FLEVEL)
+    }
+
+    /// Value of a pollable register (see [`Self::is_poll_register`]), equal to
+    /// what `cpu_read(offset)` returns, without side effects.
+    pub fn poll_peek(&self, offset: u32) -> Option<u32> {
+        if Self::is_poll_register(offset) {
+            self.read_poll_reg(offset)
+        } else {
+            None
+        }
+    }
+
     /// Whether a CPU MMIO access can remain inside a quiet batch window.
     /// FIFO pops/pushes stay local only without PIO IRQ routing; they do not
     /// reschedule SMs. All other reads use the immutable register path.
@@ -626,6 +643,26 @@ mod tests {
         // Enable SM0 and SM2
         normal_write(&mut pio, CTRL, 0x05);
         assert_eq!(pio.read_reg(CTRL) & 0xF, 0x05);
+    }
+
+    #[test]
+    fn poll_peek_matches_cpu_read_only_for_poll_registers() {
+        for offset in (0..0x144).step_by(4) {
+            let mut pio = PioBlock::new();
+            for sm in 0..4 {
+                pio.fifo[sm].tx_push(0x1000 + sm as u32);
+                pio.fifo[sm].rx_push(0x2000 + sm as u32);
+            }
+            pio.fdebug = 0x0102_0408;
+            let pollable = PioBlock::is_poll_register(offset);
+            assert_eq!(pollable, matches!(offset, FSTAT | FDEBUG | FLEVEL));
+            let expected = pio.cpu_read(offset);
+            assert_eq!(
+                pio.poll_peek(offset),
+                pollable.then_some(expected),
+                "offset {offset:#06x}"
+            );
+        }
     }
 
     #[test]

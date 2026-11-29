@@ -59,7 +59,7 @@ impl Apsr {
 /// - SP is stored as MSP/PSP; `sp()` returns the active one based on CONTROL.SPSEL and mode
 /// - `lr`: Link Register (R14)
 /// - `pc`: Program Counter (R15) — stores current instruction address
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Registers {
     pub r: [u32; 13], // R0-R12
     pub sp_main: u32,
@@ -217,7 +217,7 @@ impl essiun_core::board::Registers for Registers {
 /// Cortex-M0+ CPU state.
 ///
 /// Contains the register file (`reg`) plus execution control state.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CpuState {
     /// Register file.
     pub reg: Registers,

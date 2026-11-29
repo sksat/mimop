@@ -14,7 +14,7 @@ firmware_toolchains = [
 
 [workloads."atmega328p/adc_compute/run_until"]
 ticks = 2000000
-ir = 190811907
+ir = 190812086
 firmware = "27e30562ebd8f58b"
 
 [workloads."atmega328p/blink/run_until"]
@@ -46,7 +46,7 @@ tolerance_pct = 2.0
 
 [workloads."rp2040/arith_loop/run_until"]
 ticks = 2000000
-ir = 161915805
+ir = 161923629
 firmware = "0292320c0ecbac6b"
 
 [workloads."rp2040/arith_loop/step_one"]
@@ -56,12 +56,12 @@ firmware = "0292320c0ecbac6b"
 
 [workloads."rp2040/blink_simple/run_until"]
 ticks = 2000000
-ir = 94184055
+ir = 94191879
 firmware = "37509d05e1b2a5c6"
 
 [workloads."rp2040/blink_toggle/run_until"]
 ticks = 2000000
-ir = 135184055
+ir = 135191879
 firmware = "84662ea423bf4545"
 
 [workloads."rp2040/blink_toggle/step_one"]
@@ -71,22 +71,22 @@ firmware = "84662ea423bf4545"
 
 [workloads."rp2040/decode_thrash/run_until"]
 ticks = 2000000
-ir = 470202037
+ir = 470209861
 firmware = "f5d09ca661d861ec"
 
 [workloads."rp2040/dma_memcpy_loop/run_until"]
 ticks = 2000000
-ir = 586950877
+ir = 586961183
 firmware = "8156ebc08a45911f"
 
 [workloads."rp2040/dma_uart_tx_loop/run_until"]
 ticks = 2000000
-ir = 157395640
+ir = 157404665
 firmware = "5f30579e23564b11"
 
 [workloads."rp2040/dma_ws2812/run_until"]
 ticks = 2000000
-ir = 203817968
+ir = 203895901
 firmware = "b541808cd84d3211"
 
 [workloads."rp2040/dualcore_compute/run_until"]
@@ -111,22 +111,22 @@ firmware = "18a8bbf4978999b3"
 
 [workloads."rp2040/pio_blink/run_until"]
 ticks = 2000000
-ir = 374473543
+ir = 376465719
 firmware = "123488421465e187"
 
 [workloads."rp2040/pio_uart_tx/run_until"]
 ticks = 2000000
-ir = 180134534
+ir = 15692655
 firmware = "dffd43055ef7e839"
 
 [workloads."rp2040/pio_ws2812/run_until"]
 ticks = 2000000
-ir = 193657674
+ir = 51505934
 firmware = "db60a259b2a077f6"
 
 [workloads."rp2040/timer_irq/run_until"]
 ticks = 2000000
-ir = 94207527
+ir = 94215351
 firmware = "fffb2d92893820e3"
 
 [workloads."rp2350/arith_loop/run_until"]

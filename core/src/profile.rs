@@ -103,6 +103,15 @@ impl ProfileCounters {
     }
 
     #[inline(always)]
+    pub fn add_total_steps(&mut self, n: u64) {
+        let _ = n;
+        #[cfg(feature = "profile")]
+        {
+            self.total_steps += n;
+        }
+    }
+
+    #[inline(always)]
     pub fn inc_cpu_steps(&mut self) {
         #[cfg(feature = "profile")]
         {
@@ -111,10 +120,28 @@ impl ProfileCounters {
     }
 
     #[inline(always)]
+    pub fn add_cpu_steps(&mut self, n: u64) {
+        let _ = n;
+        #[cfg(feature = "profile")]
+        {
+            self.cpu_steps += n;
+        }
+    }
+
+    #[inline(always)]
     pub fn inc_bus_reads(&mut self) {
         #[cfg(feature = "profile")]
         {
             self.bus_reads += 1;
+        }
+    }
+
+    #[inline(always)]
+    pub fn add_bus_reads(&mut self, n: u64) {
+        let _ = n;
+        #[cfg(feature = "profile")]
+        {
+            self.bus_reads += n;
         }
     }
 
@@ -143,6 +170,15 @@ impl ProfileCounters {
     }
 
     #[inline(always)]
+    pub fn add_irq_checks(&mut self, n: u64) {
+        let _ = n;
+        #[cfg(feature = "profile")]
+        {
+            self.irq_checks += n;
+        }
+    }
+
+    #[inline(always)]
     pub fn inc_irq_entries(&mut self) {
         #[cfg(feature = "profile")]
         {
@@ -155,6 +191,15 @@ impl ProfileCounters {
         #[cfg(feature = "profile")]
         {
             self.timer_settles += 1;
+        }
+    }
+
+    #[inline(always)]
+    pub fn add_timer_settles(&mut self, n: u64) {
+        let _ = n;
+        #[cfg(feature = "profile")]
+        {
+            self.timer_settles += n;
         }
     }
 
