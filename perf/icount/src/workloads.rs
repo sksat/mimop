@@ -438,6 +438,9 @@ impl WorkloadState {
                 ("fused_dual_ticks/ticks", s.fused_dual_ticks())
             }
             (System::Rp2350(s), Path::Fused(_)) => ("fused_ticks/ticks", s.fused_ticks()),
+            (System::Rp2350(s), Path::PollFastForward(_)) => {
+                ("poll_ff_ticks/ticks", s.poll_ff_ticks())
+            }
             (System::Rp2040(s), Path::StepOne) => (
                 "batched+fused_ticks/ticks",
                 s.batched_ticks() + s.fused_ticks() + s.fused_dual_ticks(),

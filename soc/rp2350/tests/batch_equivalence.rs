@@ -165,6 +165,22 @@ fn compare_every_tick_n(make: impl Fn() -> Rp2350System, ticks: u64) {
                 reference.profile.gpio_resolves, candidate.profile.gpio_resolves,
                 "tick {tick}"
             );
+            assert_eq!(
+                reference.profile.total_steps, candidate.profile.total_steps,
+                "tick {tick}"
+            );
+            assert_eq!(
+                reference.profile.cpu_steps, candidate.profile.cpu_steps,
+                "tick {tick}"
+            );
+            assert_eq!(
+                reference.profile.irq_checks, candidate.profile.irq_checks,
+                "tick {tick}"
+            );
+            assert_eq!(
+                reference.profile.timer_settles, candidate.profile.timer_settles,
+                "tick {tick}"
+            );
         }
         for (left, right) in [
             (&reference.periph.pio0, &candidate.periph.pio0),
@@ -729,7 +745,304 @@ fn pio_poll_firmware_stays_in_batch() {
             "{name}: too many slow exits: {}",
             probe.batch_exits()
         );
+        if name == "pio_blink" {
+            assert_eq!(probe.poll_ff_ticks(), 0, "{name}: no poll loop");
+        } else {
+            assert!(
+                probe.poll_ff_ticks() > 100_000,
+                "{name}: polling loop fast-forwarded: {}",
+                probe.poll_ff_ticks()
+            );
+        }
     }
+}
+
+// ----- PIO status polling fast-forward -----------------------------------
+
+// All encodings below were verified with arm-none-eabi-as / objdump
+// (Cortex-M33, Thumb). LDR/BRANCH loops branch to halfword 0.
+const SLOW_PULL: [u16; 2] = [0x80A0, 0xBF42]; // PULL block; SET pins [31]
+const RX_FIFO_PUSH: [u16; 1] = [0x9F20]; // PUSH block [31]
+const FSTAT: u32 = 0x5020_0004;
+const TXF_FULL: u32 = 1 << 16;
+const TX_STALL: u32 = 1 << 24;
+const RX_EMPTY: u32 = 1 << 8;
+const PIO0_BASE: u32 = 0x5020_0000;
+const PIO1_BASE: u32 = 0x5030_0000;
+const PIO2_BASE: u32 = 0x5040_0000;
+
+const POLL_WORD: [u16; 5] = [0x6853, 0x03DB, 0xD4FC, 0x6111, 0xE7FA];
+const POLL_BYTE: [u16; 5] = [0x7993, 0x07DB, 0xD4FC, 0x6111, 0xE7FA];
+const POLL_HALF: [u16; 5] = [0x88D3, 0x07DB, 0xD4FC, 0x6111, 0xE7FA];
+const POLL_FLEVEL: [u16; 6] = [0x68D3, 0x401B, 0x2B04, 0xD0FB, 0x6111, 0xE7F9];
+const POLL_FDEBUG: [u16; 6] = [0x6893, 0x420B, 0xD0FC, 0x6091, 0x6113, 0xE7F9];
+const POLL_RX: [u16; 6] = [0x6853, 0x420B, 0xD1FC, 0x6A13, 0x6111, 0xE7F9];
+const POLL_COUNTER: [u16; 5] = [0x6853, 0x03DB, 0xD4FC, 0x3901, 0xE7FA];
+const POLL_SRAM_STORE: [u16; 5] = [0x6853, 0x03DB, 0xD4FC, 0x6021, 0xE7FA];
+const POLL_TWO_READS: [u16; 6] = [0x6853, 0x6854, 0x4223, 0xD1FB, 0x6111, 0xE7F9];
+const POLL_SRAM_LOAD: [u16; 5] = [0x6853, 0x680C, 0x03DB, 0xD4FB, 0xE7FA];
+const POLL_RX_POP: [u16; 4] = [0x6A13, 0x420B, 0xD0FC, 0xE7FB];
+const POLL_SPIN: [u16; 4] = [0x6853, 0x420B, 0xD1FC, 0xE7FB];
+
+fn poll_case(code: &[u16], setup: impl Fn(&mut Rp2350System)) -> Rp2350System {
+    let mut sys = parked_loop();
+    load(code, 0x2000_0000, &mut sys);
+    let state = cpu(&mut sys, 0);
+    state.reg.pc = 0x2000_0000;
+    state.reg.sp_main = 0x2008_0000;
+    setup(&mut sys);
+    sys
+}
+
+fn poll_regs(sys: &mut Rp2350System, base: u32, mask: u32, push: u32) {
+    let state = cpu(sys, 0);
+    state.reg.r[1] = push;
+    state.reg.r[2] = base;
+    state.reg.r[3] = 0;
+    state.reg.r[4] = 0;
+    state.reg.r[0] = mask;
+}
+
+fn slow_pio(sys: &mut Rp2350System, block: usize, divider: u16) {
+    let pio = match block {
+        0 => &mut sys.periph.pio0,
+        1 => &mut sys.periph.pio1,
+        _ => &mut sys.periph.pio2,
+    };
+    arm_pio(pio, &SLOW_PULL, divider, 25, Tick(0));
+}
+
+fn check_poll(make: impl Fn() -> Rp2350System, expect_ff: bool) {
+    compare(make(), make());
+    compare_every_tick_n(&make, 300);
+    let mut probe = make();
+    let start = probe.current_tick().0;
+    probe.run_until(Tick(start + 20_000));
+    if expect_ff {
+        assert!(
+            probe.poll_ff_ticks() > 10_000,
+            "poll loop not fast-forwarded: {}",
+            probe.poll_ff_ticks()
+        );
+    } else {
+        assert_eq!(probe.poll_ff_ticks(), 0, "unexpected fast-forward");
+    }
+}
+
+#[test]
+fn poll_ff_word_byte_half_and_aliases_match_step_one() {
+    for divider in [1, 3] {
+        for (name, code, address) in [
+            ("word", &POLL_WORD[..], FSTAT),
+            ("byte", &POLL_BYTE[..], FSTAT + 2),
+            ("half", &POLL_HALF[..], FSTAT + 2),
+            ("xor", &POLL_WORD[..], FSTAT + 0x1000),
+            ("set", &POLL_WORD[..], FSTAT + 0x2000),
+            ("clr", &POLL_WORD[..], FSTAT + 0x3000),
+        ] {
+            let make = || {
+                poll_case(code, |sys| {
+                    slow_pio(sys, 0, divider);
+                    poll_regs(sys, address & !0xFFF, 1, 0x55);
+                })
+            };
+            let mut probe = make();
+            let start = probe.current_tick().0;
+            probe.run_until(Tick(start + 20_000));
+            assert!(
+                probe.poll_ff_ticks() > 10_000,
+                "{name} div {divider}: {}",
+                probe.poll_ff_ticks()
+            );
+            check_poll(make, true);
+        }
+    }
+}
+
+#[test]
+fn poll_ff_flevel_and_fractional_clkdiv_match_step_one() {
+    for frac in [0u8, 0x80, 0xA0, 0xFF] {
+        let make = || {
+            poll_case(&POLL_FLEVEL, |sys| {
+                slow_pio(sys, 0, 2);
+                sys.periph.pio0.clkdiv[0].frac = frac;
+                poll_regs(sys, PIO0_BASE, 0xF, 0x55);
+            })
+        };
+        check_poll(make, true);
+    }
+}
+
+#[test]
+fn poll_ff_fdebug_and_other_blocks_match_step_one() {
+    let make = || {
+        poll_case(&POLL_FDEBUG, |sys| {
+            slow_pio(sys, 0, 1);
+            slow_pio(sys, 1, 7);
+            poll_regs(sys, PIO0_BASE, 0, TX_STALL);
+        })
+    };
+    check_poll(make, true);
+
+    for (name, block, base) in [("pio1", 1usize, PIO1_BASE), ("pio2", 2, PIO2_BASE)] {
+        let make = move || {
+            poll_case(&POLL_WORD, move |sys| {
+                slow_pio(sys, block, 3);
+                slow_pio(sys, 0, 5);
+                poll_regs(sys, base, TXF_FULL, 0x55);
+            })
+        };
+        let mut probe = make();
+        let start = probe.current_tick().0;
+        probe.run_until(Tick(start + 20_000));
+        assert!(
+            probe.poll_ff_ticks() > 10_000,
+            "{name}: {}",
+            probe.poll_ff_ticks()
+        );
+        check_poll(make, true);
+    }
+}
+
+#[test]
+fn poll_ff_rx_not_empty_and_far_pio_deadline_match_step_one() {
+    let make = || {
+        poll_case(&POLL_RX, |sys| {
+            arm_pio(&mut sys.periph.pio0, &RX_FIFO_PUSH, 3, 25, Tick(0));
+            poll_regs(sys, PIO0_BASE, 0, RX_EMPTY);
+        })
+    };
+    check_poll(make, true);
+
+    // SM0 disabled; SM1 at clkdiv 0xFFFF keeps the next deadline far away.
+    let make = || {
+        poll_case(&POLL_SPIN, |sys| {
+            let pio = &mut sys.periph.pio1;
+            pio.instr_mem[0] = 0xA042; // MOV y, y
+            pio.clkdiv[0].int = 0xFFFF;
+            pio.set_ctrl(1, Tick(0));
+            poll_regs(sys, PIO0_BASE, 0, TXF_FULL);
+        })
+    };
+    check_poll(make, true);
+}
+
+fn mpu_region(sys: &mut Rp2350System, n: u32, base: u32, limit: u32, ap: u32, xn: bool) {
+    use essiun_rp2350::mpu::{ctrl, reg};
+    sys.mpu0.write(reg::MAIR0, 0x44);
+    sys.mpu0.write(reg::RNR, n);
+    sys.mpu0.write(reg::RBAR, base | (ap << 1) | xn as u32);
+    sys.mpu0.write(reg::RLAR, (limit & !0x1F) | 1);
+    sys.mpu0.write(reg::CTRL, ctrl::ENABLE | ctrl::PRIVDEFENA);
+}
+
+#[test]
+fn poll_ff_mpu_permitted_accesses_match_step_one() {
+    for unprivileged in [false, true] {
+        let make = move || {
+            poll_case(&POLL_WORD, |sys| {
+                slow_pio(sys, 0, 1);
+                poll_regs(sys, PIO0_BASE, TXF_FULL, 0x55);
+                mpu_region(sys, 0, 0x2000_0000, 0x2000_0FFF, 0b01, false);
+                mpu_region(sys, 1, PIO0_BASE, PIO0_BASE + 0xFFF, 0b01, true);
+                if unprivileged {
+                    cpu(sys, 0).reg.control = 1;
+                }
+            })
+        };
+        check_poll(make, true);
+    }
+}
+
+#[test]
+fn poll_ff_rejects_non_fixed_points() {
+    type RejectCase = (&'static [u16], Box<dyn Fn(&mut Rp2350System)>);
+    let cases: Vec<RejectCase> = vec![
+        (
+            &POLL_COUNTER,
+            Box::new(|sys: &mut Rp2350System| {
+                slow_pio(sys, 0, 1);
+                poll_regs(sys, PIO0_BASE, TXF_FULL, 1_000_000);
+            }),
+        ),
+        (
+            &POLL_SRAM_STORE,
+            Box::new(|sys: &mut Rp2350System| {
+                slow_pio(sys, 0, 1);
+                poll_regs(sys, PIO0_BASE, TXF_FULL, 0x55);
+                cpu(sys, 0).reg.r[4] = 0x2000_1000;
+            }),
+        ),
+        (
+            &POLL_TWO_READS,
+            Box::new(|sys: &mut Rp2350System| {
+                slow_pio(sys, 0, 1);
+                poll_regs(sys, PIO0_BASE, TXF_FULL, 0x55);
+            }),
+        ),
+        (
+            &POLL_SRAM_LOAD,
+            Box::new(|sys: &mut Rp2350System| {
+                slow_pio(sys, 0, 1);
+                poll_regs(sys, PIO0_BASE, TXF_FULL, 0x55);
+                cpu(sys, 0).reg.r[1] = 0x2000_1000;
+            }),
+        ),
+    ];
+    for (code, setup) in &cases {
+        let make = || poll_case(code, setup);
+        check_poll(make, false);
+    }
+}
+
+#[test]
+fn poll_ff_side_effect_and_shared_bus_never_skip() {
+    let make = || {
+        poll_case(&POLL_RX_POP, |sys| {
+            slow_pio(sys, 0, 1);
+            poll_regs(sys, PIO0_BASE, 1, 0x55);
+        })
+    };
+    check_poll(make, false);
+
+    let make = || {
+        poll_case(&POLL_WORD, |sys| {
+            slow_pio(sys, 0, 1);
+            poll_regs(sys, PIO0_BASE, TXF_FULL, 0x55);
+            sys.bus
+                .sram_mut()
+                .load(0x2000_0100, &0x1234_5678u32.to_le_bytes());
+            sys.dma.write_reg(0, 0x2000_0100, WriteKind::Normal);
+            sys.dma.write_reg(4, 0x2000_0200, WriteKind::Normal);
+            sys.dma.write_reg(8, 50_000, WriteKind::Normal);
+            sys.dma
+                .write_reg(12, 1 | (2 << 2) | (0x3f << 15), WriteKind::Normal);
+        })
+    };
+    check_poll(make, false);
+
+    let make = || {
+        poll_case(&POLL_WORD, |sys| {
+            slow_pio(sys, 0, 1);
+            poll_regs(sys, PIO0_BASE, TXF_FULL, 0x55);
+            load(&[0xE7FE], 0x2000_0400, sys);
+            sys.launch_core1(0x2000_0400, 0x2007_0000, 0x2000_2000);
+        })
+    };
+    check_poll(make, false);
+}
+
+#[test]
+fn poll_ff_mpu_denied_access_still_matches() {
+    let make = || {
+        poll_case(&POLL_WORD, |sys| {
+            slow_pio(sys, 0, 1);
+            poll_regs(sys, PIO0_BASE, TXF_FULL, 0x55);
+            mpu_region(sys, 0, 0x2000_0000, 0x2000_0FFF, 0b01, false);
+            cpu(sys, 0).reg.control = 1;
+        })
+    };
+    check_poll(make, false);
 }
 
 fn pio_cpu_access(code: &[u16], address: u32, routed: bool, sm_enabled: bool) -> Rp2350System {

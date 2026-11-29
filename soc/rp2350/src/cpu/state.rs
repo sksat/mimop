@@ -383,7 +383,7 @@ impl essiun_core::board::Registers for Registers {
 /// Cortex-M33 CPU state.
 ///
 /// Contains the register file plus execution control state.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CpuState {
     /// Register file.
     pub reg: Registers,
