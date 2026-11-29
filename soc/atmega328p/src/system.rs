@@ -742,7 +742,9 @@ impl Atmega328pSystem {
         debug_assert!(!self.irq_inhibit);
         let cpu = &mut self.cpu;
         let bus = &mut self.bus;
-        let flash = &self.flash;
+        // A slice, not &Vec: the loop then keeps flash's pointer and length
+        // as loop-invariant values instead of reloading them through the Vec.
+        let flash: &[u8] = &self.flash;
         let cache = &mut self.decode_cache;
         let start_tick = self.current_tick.0;
         let mut tick = start_tick;
