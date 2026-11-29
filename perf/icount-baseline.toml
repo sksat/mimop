@@ -131,7 +131,7 @@ firmware = "fffb2d92893820e3"
 
 [workloads."rp2350/arith_loop/run_until"]
 ticks = 2000000
-ir = 227500192
+ir = 227500136
 firmware = "9e82f50124d41fd5"
 
 [workloads."rp2350/arith_loop/step_one"]
@@ -141,7 +141,7 @@ firmware = "9e82f50124d41fd5"
 
 [workloads."rp2350/blink_sio/run_until"]
 ticks = 2000000
-ir = 179536836
+ir = 179521930
 firmware = "bf2df505e318711f"
 
 [workloads."rp2350/blink_sio/step_one"]
@@ -151,42 +151,42 @@ firmware = "bf2df505e318711f"
 
 [workloads."rp2350/blink_sio_mpu/run_until"]
 ticks = 2000000
-ir = 184169603
+ir = 184154694
 firmware = "13a751bae7871a2d"
 
 [workloads."rp2350/dma_memcpy_loop/run_until"]
 ticks = 2000000
-ir = 604358063
+ir = 604351810
 firmware = "475f6d00cf08140e"
 
 [workloads."rp2350/dma_uart_tx_loop/run_until"]
 ticks = 2000000
-ir = 209235910
+ir = 209233219
 firmware = "b04618765955e86f"
 
 [workloads."rp2350/dma_ws2812/run_until"]
 ticks = 2000000
-ir = 250762113
+ir = 250759590
 firmware = "62d2d59b64c7462c"
 
 [workloads."rp2350/dualcore_compute/run_until"]
 ticks = 2000000
-ir = 538349466
+ir = 538342075
 firmware = "14a7c26554242cc7"
 
 [workloads."rp2350/dualcore_idle/run_until"]
 ticks = 2000000
-ir = 412018190
+ir = 412018134
 firmware = "5068a2603cdbcf21"
 
 [workloads."rp2350/dualcore_pio/run_until"]
 ticks = 2000000
-ir = 860631425
+ir = 860658295
 firmware = "2813f5b3bf51b9a6"
 
 [workloads."rp2350/fp_loop/run_until"]
 ticks = 2000000
-ir = 342587184
+ir = 342587128
 firmware = "fe64d2c417d02d75"
 
 [workloads."rp2350/fp_loop/step_one"]
@@ -196,20 +196,20 @@ firmware = "fe64d2c417d02d75"
 
 [workloads."rp2350/multiword_loop/run_until"]
 ticks = 2000000
-ir = 315636232
+ir = 315636176
 firmware = "b49d68ae44502277"
 
 [workloads."rp2350/pio_blink/run_until"]
 ticks = 2000000
-ir = 456012982
+ir = 456012954
 firmware = "8b038be0f5e03aa2"
 
 [workloads."rp2350/pio_uart_tx/run_until"]
 ticks = 2000000
-ir = 4365376
+ir = 4367352
 firmware = "e7e3e33abaa73e86"
 
 [workloads."rp2350/pio_ws2812/run_until"]
 ticks = 2000000
-ir = 35808588
+ir = 35803064
 firmware = "c404405dee8f71f7"

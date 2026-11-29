@@ -656,6 +656,10 @@ pub struct Rp2350System {
     /// Number of CPU-only windows opened by `run_until` so far (diagnostic).
     batch_windows: u64,
     fused_ticks: u64,
+    /// Ticks skipped in O(1) because every running core slept. Diagnostic only.
+    asleep_skipped_ticks: u64,
+    /// Entries into a fused awake-core loop (`run_core0_quiet` / `run_dual_quiet`).
+    quiet_loop_entries: u64,
     /// Ticks skipped by fast-forwarding a proven PIO status polling loop.
     poll_ff_ticks: u64,
     /// Sticky hint that a quiet window saw a pollable PIO read. `run_cpu_only_ticks`
@@ -1263,6 +1267,8 @@ impl Rp2350System {
             batched_ticks: 0,
             batch_windows: 0,
             fused_ticks: 0,
+            asleep_skipped_ticks: 0,
+            quiet_loop_entries: 0,
             poll_ff_ticks: 0,
             poll_ff_armed: false,
             poll_ff_backoff: PollFfBackoff::default(),
@@ -1450,6 +1456,16 @@ impl Rp2350System {
     /// Diagnostic only.
     pub fn fused_ticks(&self) -> u64 {
         self.fused_ticks
+    }
+
+    /// Ticks that run_until skipped in O(1) because every running core slept. Diagnostic only
+    pub fn asleep_skipped_ticks(&self) -> u64 {
+        self.asleep_skipped_ticks
+    }
+
+    /// Entries into the fused awake-core loops. Diagnostic only.
+    pub fn quiet_loop_entries(&self) -> u64 {
+        self.quiet_loop_entries
     }
 
     /// Ticks that `run_until` skipped by fast-forwarding a proven polling
@@ -2617,9 +2633,17 @@ impl Rp2350System {
         // Core 1 can only be launched (or reset) by MMIO, which ends the
         // batch, so its run state is fixed across the quiet ticks.
         let core1_running = self.core1_running;
-        if self.is_asleep(0) && (!core1_running || self.is_asleep(1)) {
-            if INLINE_PIO || INLINE_DMA {
-                while self.current_tick < end {
+        while self.current_tick < end {
+            debug_assert_eq!(
+                core1_running, self.core1_running,
+                "core 1 run state changed inside a CPU-only batch"
+            );
+            // WFI / WFE retire without setting `batch_break`, so a core can
+            // fall asleep after a fused loop returned. Re-check every tick:
+            // a window may span the whole remaining virtual time, and a
+            // sleeper would otherwise run no-op `step_core`s to its end.
+            if self.is_asleep(0) && (!core1_running || self.is_asleep(1)) {
+                if INLINE_PIO || INLINE_DMA {
                     self.profile.inc_total_steps();
                     self.current_tick = Tick(self.current_tick.0 + 1);
                     if INLINE_DMA && self.dma.has_active_channels() && self.step_inline_dma().escape
@@ -2633,36 +2657,30 @@ impl Rp2350System {
                         self.step_due_pio_and_settle_gpio();
                     }
                     self.count_quiet_tick_probes(core1_running);
+                    continue;
                 }
+                // Every running core sleeps and nothing inside the window can
+                // wake one: an actionable NVIC pending bit / system exception /
+                // IRQ line is excluded by the window (and so is every deadline
+                // that could raise one), SEV needs an awake core, and FIFO
+                // events need MMIO. A sleeping core's `step_core` does nothing,
+                // so skip to the window end in O(1). Each skipped tick adds one
+                // total step, one timer settle and one IRQ check per running
+                // core (`count_quiet_tick_probes`). The tick-end paths that can
+                // precede this check (fused tails and the generic tick end)
+                // resolve GPIO, so no re-resolve is pending here.
+                debug_assert!(!self.gpio_dirty);
+                let skipped = end.0 - self.current_tick.0;
+                self.asleep_skipped_ticks += skipped;
+                self.profile.add_total_steps(skipped);
+                self.profile.add_timer_settles(skipped);
+                self.profile.add_irq_checks(skipped);
+                if core1_running {
+                    self.profile.add_irq_checks(skipped);
+                }
+                self.current_tick = end;
                 return true;
             }
-            // Every running core sleeps and nothing inside the window can
-            // wake one: an actionable NVIC pending bit / system exception /
-            // IRQ line is excluded by the window (and so is every deadline
-            // that could raise one), SEV needs an awake core, and FIFO
-            // events need MMIO. A sleeping core's `step_core` does nothing,
-            // so skip to the window end. Checked once per window rather
-            // than per tick: a core that falls asleep mid-window just runs
-            // no-op `step_core`s until the next window jumps. A window can
-            // now span the whole remaining virtual time, so account for the
-            // skipped ticks in O(1) instead of looping over them. Each
-            // skipped tick adds one total step, one timer settle and one IRQ
-            // check per running core (`count_quiet_tick_probes`).
-            let skipped = end.0 - self.current_tick.0;
-            self.profile.add_total_steps(skipped);
-            self.profile.add_timer_settles(skipped);
-            self.profile.add_irq_checks(skipped);
-            if core1_running {
-                self.profile.add_irq_checks(skipped);
-            }
-            self.current_tick = end;
-            return true;
-        }
-        while self.current_tick < end {
-            debug_assert_eq!(
-                core1_running, self.core1_running,
-                "core 1 run state changed inside a CPU-only batch"
-            );
             if !core1_running && !self.is_asleep(0) && self.arm_thumb_state(0) {
                 let alive = if INLINE_PIO && !INLINE_DMA && self.poll_ff_armed {
                     self.run_core0_quiet::<true, false, true>(end)
@@ -2900,6 +2918,7 @@ impl Rp2350System {
         &mut self,
         end: Tick,
     ) -> bool {
+        self.quiet_loop_entries += 1;
         self.batch_break = false;
         let (tick, slow, effects, fused_ticks, dma_escaped) = {
             let CpuCore::Arm(state) = &mut self.core0 else {
@@ -3084,6 +3103,7 @@ impl Rp2350System {
     /// Exit instructions finish outside the bus borrow, preserving same-tick order.
     #[inline(never)]
     fn run_dual_quiet<const INLINE_DMA: bool>(&mut self, end: Tick, inline_pio: bool) -> bool {
+        self.quiet_loop_entries += 1;
         let awake0 = !self.is_asleep(0);
         let awake1 = !self.is_asleep(1);
         self.batch_break = false;
@@ -3394,9 +3414,20 @@ impl Rp2350System {
     ///
     /// There is deliberately no length cap: every other state that could
     /// change what a settle does either is one of those deadlines or ends
-    /// the window by a `batch_break` (CPU MMIO, faults, exception returns,
-    /// WFE/WFI/SEV exits, DMA escape). Host input arrives only between
-    /// `run_until` calls, so a long window cannot miss it.
+    /// the window by a `batch_break` (CPU MMIO, including PPB, faults and
+    /// errors, exception entry/return, and DMA escape). WFE / WFI / SEV do
+    /// not end the window: window entry excludes pending/asserted IRQs and
+    /// every deadline that could raise one, so nothing inside the window
+    /// can wake a sleeper; SEV only changes event registers and wakes a WFE
+    /// core, which is run in the same lockstep as `step_one`. A core that
+    /// falls asleep mid-window takes the O(1) all-asleep skip in
+    /// `run_cpu_only_ticks`. Host input arrives only between `run_until`
+    /// calls, so a long window cannot miss it.
+    ///
+    /// The PIO IRQ deadline bound above is currently dead:
+    /// `pio_irq_routing_possible()` is false, so no PIO deadline is applied
+    /// and there is no test for it. A test is needed when PIO IRQ routing
+    /// is implemented.
     ///
     /// Refusal conditions: a GPIO re-resolve is pending, an IRQ line is
     /// asserted, an RCP fault NMI is latched, a system exception or an

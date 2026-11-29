@@ -4740,6 +4740,60 @@ fn long_window_wfi_timer_irq_matches_step_one() {
     compare_far_targets(make, D);
 }
 
+/// A WFI retiring inside the first window must still take the O(1) all-asleep
+/// skip for the rest of that window, not run ~150k no-op `step_core`s.
+#[test]
+fn long_window_wfi_entered_mid_window_skips_in_o1() {
+    const D: u64 = 1_000 * 150;
+    let make = || wfi_timer_alarm(1_000, false);
+    let mut probe = make();
+    probe.run_until(Tick(151_000));
+    assert_eq!(probe.current_tick(), Tick(151_000));
+    assert_eq!(probe.bus.sram().read32(0x2001_0000), Some(1));
+    assert!(
+        probe.asleep_skipped_ticks() > 140_000,
+        "mid-window WFI must skip the idle ticks in O(1): {}",
+        probe.asleep_skipped_ticks()
+    );
+    compare_far_targets(make, D);
+}
+
+/// Dual-core variant: core 0 WFIs at once, core 1 runs a few nops then WFEs,
+/// so the second core falls asleep mid-window.
+#[test]
+fn long_window_dual_wfi_entered_mid_window_skips_in_o1() {
+    const D: u64 = 1_000 * 150;
+    let make = || {
+        let mut sys = dual(
+            &[0xBF30, 0xE7FD],
+            &[0xBF00, 0xBF00, 0xBF20, 0xE7FD],
+            |sys| {
+                for core in 0..2 {
+                    let c = cpu(sys, core);
+                    c.reg.r[1] = 1;
+                    c.reg.r[2] = 0x400B_003C;
+                    c.reg.r[3] = 0x2001_0000 + 8 * core as u32;
+                }
+                sys.nvic0.write_reg(0x100, 1);
+                sys.periph.timer0.write(Tick(0), 0x40, 1);
+                sys.periph.timer0.write(Tick(0), 0x10, 1_000);
+            },
+        );
+        load(&TIMER_IRQ_HANDLER, 0x2000_0200, &mut sys);
+        vector(&mut sys, 16, 0x2000_0200);
+        sys
+    };
+    let mut probe = make();
+    probe.run_until(Tick(D + 1_000));
+    assert_eq!(probe.bus.sram().read32(0x2001_0000), Some(1));
+    assert!(
+        probe.asleep_skipped_ticks() > 140_000,
+        "both cores asleep mid-window must skip in O(1): {}",
+        probe.asleep_skipped_ticks()
+    );
+    compare_far_targets(make, D);
+}
+
 #[test]
 fn long_window_dual_wfi_timer_irq_matches_step_one() {
     const D: u64 = 200 * 150;
@@ -4824,6 +4878,39 @@ fn long_window_paced_uart_arrival_matches_step_one() {
         sys
     };
     compare_far_targets(make, d);
+}
+
+/// The UART RX deadline must bound the window even when the CPU never reads
+/// the byte: an RX-DREQ DMA channel consumes it on the very next tick, so
+/// dropping `due = due.min(rx_due)` moves the transfer (and its SRAM write).
+#[test]
+fn long_window_uart_rx_dreq_dma_matches_step_one() {
+    use essiun_core::board::UartRxAccept;
+    let build = || {
+        let mut sys = single(&COUNTER, |_| {});
+        sys.periph.uart0.write(0x030, 0x201); // UARTEN | RXE
+        sys.set_uart_rx_baud_override(0, Some(115_200));
+        let UartRxAccept::Accepted {
+            due_tick: Some(d), ..
+        } = sys.push_uart_rx_paced(0, b'X')
+        else {
+            panic!("paced RX byte must be accepted")
+        };
+        sys.periph.uart0.write(0x048, 1); // UARTDMACR.RXDMAE (PL011 ignores it)
+        sys.dma.write_reg(0, 0x4007_0000, WriteKind::Normal); // UART0 DR
+        sys.dma.write_reg(4, 0x2000_3000, WriteKind::Normal); // SRAM
+        sys.dma.write_reg(8, 1, WriteKind::Normal);
+        // EN | byte | INCR_WRITE | TREQ_SEL=DREQ_UART0_RX (29).
+        sys.dma
+            .write_reg(12, 1 | (1 << 5) | (29 << 15), WriteKind::Normal);
+        (sys, d)
+    };
+    let (_, d) = build();
+    assert!(
+        d > 5_000,
+        "RX deadline must be thousands of ticks away: {d}"
+    );
+    compare_far_targets(|| build().0, d);
 }
 
 #[test]
@@ -4923,6 +5010,90 @@ fn long_window_batch_counter_guards_against_a_length_cap() {
         "almost all ticks should be batched: {}",
         sys.batched_ticks()
     );
+}
+
+/// A DMA completion thousands of ticks into a long window must escape the
+/// window on the very tick `step_one` would raise INTS0, with or without the
+/// NVIC handler enabled on core 0.
+#[test]
+fn long_window_dma_completion_irq_matches_step_one() {
+    // ldr r0,=0x5000040C (DMA INTS0, W1C); movs r1,#1; str r1,[r0];
+    // ldr r2,=0x20010000; ldr r3,[r2]; adds r3,#1; str r3,[r2]; bx lr; .ltorg
+    const DMA_IRQ_HANDLER: [u16; 12] = [
+        0x4803, 0x2101, 0x6001, 0x4A03, 0x6813, 0x3301, 0x6013, 0x4770, 0x040C, 0x5000, 0x0000,
+        0x2001,
+    ];
+    for nvic_enabled in [false, true] {
+        let make = || {
+            let mut sys = dma_case(0x2000_0100, 0x5020_0010, 12, 2, 0);
+            slow_pio(&mut sys, 0, 100);
+            sys.dma.write_reg(0x404, 1, WriteKind::Normal); // INTE0 bit 0
+            if nvic_enabled {
+                sys.scs0.write(0xD08, 0x2000_1000); // VTOR
+                sys.nvic0.write_reg(0x100, 1 << 10); // DMA_IRQ_0
+                load(&DMA_IRQ_HANDLER, 0x2000_0200, &mut sys);
+                vector(&mut sys, 16 + 10, 0x2000_0200);
+            }
+            sys
+        };
+        let mut probe = make();
+        let mut d = 0;
+        while probe.dma.ints0() == 0 && !probe.is_halted() {
+            probe.step_one();
+            d = probe.current_tick().0;
+        }
+        assert!(
+            d > 1_000,
+            "completion must happen deep inside a window: {d}"
+        );
+        assert_eq!(probe.dma.ints0() & 1, 1);
+        compare_far_targets(make, d);
+        if nvic_enabled {
+            let mut run = make();
+            run.run_until(Tick(d + 100));
+            assert_eq!(run.bus.sram().read32(0x2001_0000), Some(1));
+        }
+    }
+}
+
+/// Neither a single-core nor a dual-core awake fused loop may be chopped by
+/// a reintroduced length cap: one entry must cover the whole quiet window.
+#[test]
+fn long_window_awake_fused_loop_is_not_chopped() {
+    let mut sys = single(&COUNTER, |_| {});
+    sys.run_until(Tick(100_000));
+    assert!(
+        sys.quiet_loop_entries() <= 2,
+        "single-core awake window was chopped: {}",
+        sys.quiet_loop_entries()
+    );
+    assert!(
+        sys.fused_ticks() >= 99_000,
+        "single-core awake window fused only {} ticks",
+        sys.fused_ticks()
+    );
+
+    const ALARM_US: u32 = 200;
+    const D: u64 = ALARM_US as u64 * 150;
+    let make = || {
+        dual(&COUNTER, &COUNTER, |sys| {
+            sys.periph.timer0.write(Tick(0), 0x40, 1); // INTE alarm 0 (NVIC disabled)
+            sys.periph.timer0.write(Tick(0), 0x10, ALARM_US);
+        })
+    };
+    let mut probe = make();
+    probe.run_until(Tick(D - 1));
+    assert!(
+        probe.quiet_loop_entries() <= 2,
+        "dual-core awake window was chopped: {}",
+        probe.quiet_loop_entries()
+    );
+    assert!(
+        probe.fused_dual_ticks() >= D - 1_000,
+        "dual-core awake window fused only {} ticks",
+        probe.fused_dual_ticks()
+    );
+    compare_far_targets(make, D);
 }
 
 /// One `run_until` over an endless PIO status poll loop (no deadline, no
