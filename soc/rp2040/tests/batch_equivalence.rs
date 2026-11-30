@@ -12,6 +12,7 @@ use essiun_core::time::Tick;
 use essiun_rp2040::bus::WriteKind;
 use essiun_rp2040::snapshot::SnapshotRecorder;
 use essiun_rp2040::system::Rp2040System;
+use proptest::prelude::*;
 
 const PROBES: [u32; 4] = [0x2001_0000, 0x2001_0004, 0x2001_0008, 0x2000_0100];
 
@@ -199,6 +200,23 @@ fn compare_every_tick(make: impl Fn() -> Rp2040System, ticks: u64) {
         let mut candidate = make();
         candidate.run_until(Tick(tick));
         assert_same(&reference, &candidate, &format!("every-tick {tick}"));
+    }
+}
+
+/// Like [`compare_every_tick`], but only over the window `[from, to]`; the
+/// reference is stepped from a fresh system up to `from` first.
+fn compare_ticks(make: impl Fn() -> Rp2040System, from: u64, to: u64) {
+    let mut reference = make();
+    while reference.current_tick.0 < from && !reference.is_halted() {
+        reference.step_one();
+    }
+    for tick in from..=to {
+        if tick > from {
+            reference.step_one();
+        }
+        let mut candidate = make();
+        candidate.run_until(Tick(tick));
+        assert_same(&reference, &candidate, &format!("window tick {tick}"));
     }
 }
 
@@ -3029,8 +3047,11 @@ fn poll_ff_inline_dma_unpaced_matches_step_one_and_skips() {
 }
 
 /// A poll loop that also writes SRAM contends with a bank-hungry DMA channel.
-/// The stalled slot must be processed once (it bumps `dma_stalls`), whether or
-/// not the surrounding window can fast-forward.
+/// The lap stores to SRAM, so it is never proven and the fast-forward never
+/// runs here: the stalled slot is processed once by the ordinary inline-DMA
+/// loop instead. Inside a skip the lap never writes, and `reset_banks()` runs
+/// before the DMA slot, so the stall branch of `ff_event_tick` can only be
+/// reached by DMA contending with itself — which this test does not exercise.
 #[test]
 fn poll_ff_inline_dma_bank_stall_matches_step_one() {
     // ldr r2,[r1] (FSTAT); tst r2,r0 (mask 0, never taken); str r3,[r5];
@@ -4119,5 +4140,307 @@ fn fused_dual_pio_sev_wfe() {
                 dual_pio(&wait, &send)
             }
         });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Wake-ups and event ordering inside an armed skip
+// ---------------------------------------------------------------------------
+
+/// Core 1 sleeps in WFE when the fast-forward starts; a TIMER alarm IRQ on
+/// core 1's NVIC wakes it in the middle of a skip and it then runs visible
+/// work forever. Core 0 must stop skipping and step core 1 on every tick.
+#[test]
+fn poll_ff_core1_wakes_mid_skip_matches_step_one() {
+    // core 1: wfe; adds r3,#1; str r3,[r5]; b <adds>
+    let worker = [0xBF20u16, 0x3301, 0x602B, 0xE7FD];
+    for us in [5, 9, 17, 33] {
+        eprintln!("core 1 wakes at {us}us");
+        let make = || {
+            let mut sys = dual(&FSTAT_WORD, &worker, |s| {
+                for &(reg, value) in &FSTAT_WORD_REGS {
+                    s.core0.cpu.r[reg] = value;
+                }
+                s.core1.cpu.r[3] = 0;
+                s.core1.cpu.r[5] = 0x2001_0004;
+                s.core1.nvic.write_reg(0xE000_E100, 1); // TIMER_IRQ_0 on core 1
+            });
+            pio_program(&mut sys, 0, &SLOW_PULL, 1);
+            load(&TIMER_IRQ_HANDLER, 0x2000_0200, &mut sys);
+            sys.bus
+                .sram_mut()
+                .load(0x2000_1040, &0x2000_0201u32.to_le_bytes());
+            sys.periph.timer.write(Tick(0), 0x38, 1);
+            let now_us = (sys.current_tick.0 / 125) as u32;
+            sys.periph.timer.write(Tick(0), 0x10, now_us + us);
+            sys
+        };
+        let mut probe = make();
+        let alarm = probe.periph.timer.read(Tick(0), 0x10) as u64 * 125;
+        probe.run_until(Tick(alarm - 50));
+        assert!(probe.core1.is_wfe_sleeping(), "{us}us: core 1 still asleep");
+        assert!(
+            probe.poll_ff_ticks() > 0,
+            "{us}us: skip must run before the wake: {}",
+            probe.poll_ff_ticks()
+        );
+        compare_ticks(make, alarm - 60, alarm + 400);
+        compare(make(), make(), &LADDER);
+        let mut after = make();
+        after.run_until(Tick(alarm + 400));
+        assert!(after.core1.cpu.r[3] > 0, "{us}us: core 1 never ran");
+        assert!(
+            after.bus.sram().read32(0x2001_0000).unwrap() > 0,
+            "{us}us: core 1 never took the timer IRQ"
+        );
+    }
+}
+
+/// Core 0 polls FIFO_ST.VLD with an empty RX FIFO; core 1 wakes from WFE on
+/// a timer IRQ, executes `nops` instructions, pushes one FIFO word and then
+/// works forever without sleeping. The push changes the polled value mid-skip
+/// and core 1 stays awake afterwards.
+fn fifo_st_core1_push(alarm_us: u32, nops: usize) -> Rp2040System {
+    // wfe; nop xN; str r1,[r0,#0x54] (FIFO_WR); adds r3,#1; str r3,[r4]; b <adds>
+    let mut core1 = vec![0xBF20u16];
+    core1.extend((0..nops).map(|_| 0xBF00u16));
+    core1.extend([0x6541, 0x3301, 0x6023, 0xE7FD]);
+    let mut sys = dual(&FIFO_ST_POLL, &core1, |s| {
+        s.core0.cpu.r[0] = 1; // FIFO_ST.VLD
+        s.core0.cpu.r[1] = FIFO_ST;
+        s.core1.cpu.r[0] = 0xD000_0000; // SIO
+        s.core1.cpu.r[1] = 0x1234_5678;
+        s.core1.cpu.r[3] = 0;
+        s.core1.cpu.r[4] = 0x2001_0004;
+        s.core1.nvic.write_reg(0xE000_E100, 1); // TIMER_IRQ_0 on core 1
+    });
+    load(&TIMER_IRQ_HANDLER, 0x2000_0200, &mut sys);
+    sys.bus
+        .sram_mut()
+        .load(0x2000_1040, &0x2000_0201u32.to_le_bytes());
+    sys.periph.timer.write(Tick(0), 0x38, 1);
+    let now_us = (sys.current_tick.0 / 125) as u32;
+    sys.periph.timer.write(Tick(0), 0x10, now_us + alarm_us);
+    sys
+}
+
+#[test]
+fn poll_ff_fifo_st_core1_push_at_varied_tick_matches_step_one() {
+    for (us, nops) in [(5, 0), (9, 3), (17, 7), (33, 0)] {
+        eprintln!("FIFO push at {us}us after {nops} nops");
+        let make = || fifo_st_core1_push(us, nops);
+        let mut probe = make();
+        let alarm = probe.periph.timer.read(Tick(0), 0x10) as u64 * 125;
+        probe.run_until(Tick(alarm - 50));
+        assert!(probe.core1.is_wfe_sleeping(), "{us}us: core 1 still asleep");
+        assert!(
+            probe.poll_ff_ticks() > 0,
+            "{us}us: skip must run before the push: {}",
+            probe.poll_ff_ticks()
+        );
+        compare_ticks(make, alarm - 60, alarm + 400);
+        compare(make(), make(), &LADDER);
+        let mut after = make();
+        after.run_until(Tick(alarm + 400));
+        assert!(after.core1.cpu.r[3] > 0, "{us}us: core 1 never ran");
+        assert!(
+            after.bus.sram().read32(0x2001_0000).unwrap() > 0,
+            "{us}us: core 1 never took the timer IRQ"
+        );
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(8))]
+    #[test]
+    fn poll_ff_fifo_st_core1_push_proptest_matches_step_one(us in 5u32..40, nops in 0usize..12) {
+        let make = || fifo_st_core1_push(us, nops);
+        let mut probe = make();
+        let alarm = probe.periph.timer.read(Tick(0), 0x10) as u64 * 125;
+        probe.run_until(Tick(alarm - 50));
+        prop_assert!(probe.core1.is_wfe_sleeping(), "us {us}, nops {nops}");
+        prop_assert!(probe.poll_ff_ticks() > 0, "us {us}, nops {nops}");
+        compare_ticks(make, alarm - 30, alarm + 150);
+        let mut after = make();
+        after.run_until(Tick(alarm + 150));
+        prop_assert!(after.core1.cpu.r[3] > 0, "us {us}, nops {nops}");
+        prop_assert!(
+            after.bus.sram().read32(0x2001_0000).unwrap() > 0,
+            "us {us}, nops {nops}"
+        );
+    }
+}
+
+/// DMA completion with its IRQ enabled on `core0` or on a WFE-sleeping
+/// `core1`. The completion escapes the fast-forward so the real loop can
+/// process the last transfer and enter the handler on exactly that tick.
+const DMA_IRQ_HANDLER: [u16; 12] = [
+    0x4803, // ldr r0, [pc, #12] -> 0x5000_0400 (DMA INTR)
+    0x2101, // movs r1, #1
+    0x6001, // str r1, [r0]  (W1C)
+    0x4803, // ldr r0, [pc, #12] -> 0x2003_0000 (IRQ counter)
+    0x6802, // ldr r2, [r0]
+    0x3201, // adds r2, #1
+    0x6002, // str r2, [r0]
+    0x4770, // bx lr
+    0x0400, 0x5000, // 0x5000_0400
+    0x0000, 0x2003, // 0x2003_0000
+];
+
+fn dma_irq_completion(clkdiv: u32, count: u32, irq_core1: bool) -> Rp2040System {
+    // With a slow SM0 the whole PIO0 FSTAT word changes as TXF0 refills, so
+    // poll PIO1's constant FSTAT instead; the transfer still escapes the
+    // fast-forward when it completes.
+    let pio1 = clkdiv == 3;
+    let code: &[u16] = &FSTAT_WORD;
+    let mask = if pio1 { 1 << 24 } else { 1 << 17 };
+    let addr = if pio1 { 0x5030_0004 } else { FSTAT };
+    let mut sys = if irq_core1 {
+        // core 1: wfe; adds r4,#1; b <wfe>
+        let waiter = [0xBF20u16, 0x3401, 0xE7FC];
+        dual(code, &waiter, |s| {
+            s.core0.cpu.r[0] = mask;
+            s.core0.cpu.r[1] = addr;
+            s.core0.cpu.r[3] = 0;
+            s.core0.cpu.r[4] = if pio1 { 0x5030_0010 } else { 0x5020_0014 };
+            s.core1.nvic.write_reg(0xE000_E100, 1 << 11); // DMA_IRQ_0
+        })
+    } else {
+        let mut sys = settled(parked_loop());
+        load(code, 0x2000_0000, &mut sys);
+        sys.core0.cpu.pc = 0x2000_0000;
+        sys.core0.cpu.r[0] = mask;
+        sys.core0.cpu.r[1] = addr;
+        sys.core0.cpu.r[3] = 0;
+        sys.core0.cpu.r[4] = 0x5020_0014; // TXF1
+        sys.core0.nvic.write_reg(0xE000_ED08, 0x2000_1000);
+        sys.core0.nvic.write_reg(0xE000_E100, 1 << 11); // DMA_IRQ_0
+        sys
+    };
+    pio_program(&mut sys, 0, &FAST_PULL, clkdiv);
+    for _ in 0..4 {
+        sys.periph.pio0.fifo[1].tx_push(0xDEAD_BEEF);
+    }
+    for i in 0..16u32 {
+        sys.bus
+            .sram_mut()
+            .write32(0x2001_0000 + i * 4, 0x1000_0000 + i);
+    }
+    // At clkdiv 1 an unpaced channel keeps the FIFO serviced on every tick;
+    // at clkdiv 3 a paced channel only writes when SM0 has freed a slot.
+    let dreq = if pio1 { 0 } else { 0x3f };
+    dma_channel(&mut sys, 0, 0x2001_0000, TXF0, count, 2, dreq, 1 << 4);
+    load(&DMA_IRQ_HANDLER, 0x2000_0200, &mut sys);
+    sys.bus
+        .sram_mut()
+        .load(0x2000_106C, &0x2000_0201u32.to_le_bytes());
+    sys.dma.write_reg(0x404, 1, WriteKind::Normal); // INTE0
+    sys
+}
+
+#[test]
+fn poll_ff_inline_dma_completion_irq_mid_skip_matches_step_one() {
+    for (clkdiv, count, irq_core1) in [(1, 300, false), (3, 301, false), (1, 517, true)] {
+        eprintln!("DMA completion div {clkdiv} count {count} core1 {irq_core1}");
+        let make = || dma_irq_completion(clkdiv, count, irq_core1);
+        let mut reference = make();
+        let mut completion = 0;
+        while !reference.is_halted() && reference.current_tick.0 < 20_000 {
+            reference.step_one();
+            if reference.bus.sram().read32(0x2003_0000).unwrap_or(0) > 0 {
+                completion = reference.current_tick.0;
+                break;
+            }
+        }
+        assert!(
+            completion > 100,
+            "DMA completion IRQ never fired: tick {completion}"
+        );
+        let mut probe = make();
+        probe.run_until(Tick(completion - 20));
+        assert!(
+            probe.poll_ff_ticks() > 0,
+            "skip must run before completion: {}",
+            probe.poll_ff_ticks()
+        );
+        compare_ticks(make, completion - 40, completion + 200);
+        compare(make(), make(), &LADDER);
+        let mut after = make();
+        after.run_until(Tick(completion + 200));
+        assert_eq!(
+            after.bus.sram().read32(0x2003_0000),
+            Some(1),
+            "DMA completion must be handled exactly once"
+        );
+    }
+}
+
+/// `ldr r2,[r1] (status); tst r2,r0; beq <ldr>; b <ldr>`: both laps re-read the
+/// pollable status word, so either value of the masked bit is a fixed point.
+const STATUS_SPIN: [u16; 4] = [0x680A, 0x4202, 0xD0FC, 0xE7FB];
+
+/// A DMA slot due at a window start must run before the next PIO step even
+/// though the fast-forward's initial event cursor starts from PIO: the slot's
+/// refill changes both the polled FSTAT bit and the TX FIFO contents.
+fn tx_refill_poll(clkdiv: u32) -> Rp2040System {
+    let mut sys = settled(parked_loop());
+    pio_program(&mut sys, 0, &SLOW_PULL, clkdiv);
+    load(&STATUS_SPIN, 0x2000_0000, &mut sys);
+    sys.core0.cpu.pc = 0x2000_0000;
+    sys.core0.cpu.r[0] = 1 << 24; // FSTAT.TXEMPTY0
+    sys.core0.cpu.r[1] = FSTAT;
+    for i in 0..16u32 {
+        sys.bus
+            .sram_mut()
+            .write32(0x2001_0000 + i * 4, 0x1000_0000 + i);
+    }
+    dma_channel(&mut sys, 0, 0x2001_0000, TXF0, 100_000, 2, 0, 1 << 4);
+    sys
+}
+
+/// The same ordering with an RX FIFO DREQ: DMA drains RXF0 into SRAM while
+/// SM0 pushes words, so a drain due at a window start must precede the push.
+fn rx_drain_poll(clkdiv: u32) -> Rp2040System {
+    let mut sys = settled(parked_loop());
+    pio_program(&mut sys, 0, &[0x9F20], clkdiv); // PUSH block [31]
+    load(&STATUS_SPIN, 0x2000_0000, &mut sys);
+    sys.core0.cpu.pc = 0x2000_0000;
+    sys.core0.cpu.r[0] = 1 << 8; // FSTAT.RXEMPTY0
+    sys.core0.cpu.r[1] = FSTAT;
+    dma_channel(
+        &mut sys,
+        0,
+        0x5020_0020, // RXF0
+        0x2002_0000,
+        100_000,
+        2,
+        4, // DREQ_PIO0_RX0
+        1 << 5,
+    );
+    sys
+}
+
+#[test]
+fn poll_ff_inline_dma_slot_before_slow_pio_step_matches_step_one() {
+    for clkdiv in [4, 6, 8] {
+        for kind in ["tx_refill", "rx_drain"] {
+            eprintln!("DMA slot before PIO step: {kind} div {clkdiv}");
+            let make = || {
+                if kind == "tx_refill" {
+                    tx_refill_poll(clkdiv)
+                } else {
+                    rx_drain_poll(clkdiv)
+                }
+            };
+            check(make, 400);
+            let mut probe = make();
+            let start = probe.current_tick.0;
+            probe.run_until(Tick(start + 20_000));
+            assert!(
+                probe.poll_ff_ticks() > 5_000,
+                "{kind} div {clkdiv}: skip must run: {}",
+                probe.poll_ff_ticks()
+            );
+        }
     }
 }

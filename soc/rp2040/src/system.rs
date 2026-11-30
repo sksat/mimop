@@ -598,7 +598,9 @@ impl PollRead {
     /// The value the read returns now, without side effects. FIFO_ST
     /// cannot change inside a core-0-alone window: only MMIO writes or pops
     /// (which leave the window), the boot handshake and host APIs change it.
-    #[inline(always)]
+    // Plain `#[inline]`: `#[inline(always)]` measured within ±1% Ir/tick
+    // either way (DESIGN.md §12.1), so no codegen-forcing attribute here.
+    #[inline]
     fn value(&self, periph: &Peripherals) -> Option<u32> {
         let word = match self.pio {
             Some(0) => periph.pio0.poll_peek(self.offset)?,
@@ -1360,6 +1362,11 @@ fn poll_fast_forward_dma(
     let mut t = first_read;
     let mut e = next_pio;
     let mut stop: Option<(u64, CpuState, bool)> = None;
+    // The three polled-value checks below overlap: the pre-event check at the
+    // read offset, the recheck after each event, and the check at the read tick
+    // itself. Removing any single one still stops at the same tick because one
+    // of the others catches the change, so no single check is pinned by a test.
+    // Keep all three: each stop point stays local and obvious at its event.
     loop {
         // Events strictly before the next read tick run first: the read at
         // tick e executes before e's own DMA/PIO events.
@@ -2410,7 +2417,9 @@ impl Rp2040System {
 
     /// CPU0 then CPU1 with one bus view and a dedicated interpreter site per core.
     /// DMA and due PIO run after both cores. Sleep state stays fixed until an
-    /// instruction needs post-processing.
+    /// instruction needs post-processing. `run_cpu_only_ticks` now routes every
+    /// tick with core 0 awake and core 1 not running or WFE-sleeping through
+    /// `run_core0_quiet`, so this loop is entered only with core 1 awake.
     ///
     /// Three instantiations: (PIO, DMA) = (false, false), (true, false),
     /// and (true, true). The DMA slot stays out of the interpreter body.
@@ -2426,6 +2435,10 @@ impl Rp2040System {
         }
         let awake0 = !self.core0.is_wfe_sleeping();
         let awake1 = !self.core1.is_wfe_sleeping();
+        debug_assert!(
+            awake1,
+            "run_dual_quiet requires an awake core 1; sleeping/not-running core 1 ticks use run_core0_quiet"
+        );
         let (tick, slow, dma_escaped) = {
             let (cpu0, nvic0, cache0) = self.core0.as_parts_mut();
             let (cpu1, nvic1, cache1, stack1) = self.core1.as_dual_parts_mut();
