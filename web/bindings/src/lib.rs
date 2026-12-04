@@ -1,4 +1,6 @@
 mod bridge;
+#[cfg(feature = "scenario")]
+mod scenario;
 
 use bridge::{RttState, WebSystem};
 use wasm_bindgen::prelude::*;
@@ -14,10 +16,76 @@ use wasm_bindgen::prelude::*;
 pub struct EmulatorBridge {
     system: WebSystem,
     rtt_state: Option<RttState>,
+    #[cfg(feature = "scenario")]
+    scenario: scenario::ScenarioState,
+    #[cfg(feature = "scenario")]
+    firmware: Option<Vec<u8>>,
 }
 
 #[wasm_bindgen]
 impl EmulatorBridge {
+    /// Compile TypeScript with the same diagnostics as the CLI executor.
+    #[cfg(feature = "scenario")]
+    pub fn scenario_compile(source: &str) -> String {
+        scenario::compile(source)
+    }
+
+    /// Reset the loaded firmware and begin a scenario.
+    ///
+    /// While active, `load_elf` returns an error; `step_one`, `step_batch`, and
+    /// `run_slice` make no progress; single-byte RX calls do nothing; bulk RX
+    /// rejects its input; and the baud override returns false.
+    #[cfg(feature = "scenario")]
+    pub fn scenario_start(
+        &mut self,
+        source: &str,
+        seed: &str,
+        limit_ticks: Option<f64>,
+    ) -> Result<String, JsValue> {
+        if self.scenario.active() {
+            return Err(JsValue::from_str("scenario is running"));
+        }
+        let seed = seed
+            .parse::<u64>()
+            .map_err(|_| JsValue::from_str("invalid decimal u64 seed"))?;
+        let limit_ticks = limit_ticks
+            .map(|n| {
+                if !n.is_finite() || n < 0.0 || n.fract() != 0.0 {
+                    Err(JsValue::from_str(
+                        "limit_ticks must be a nonnegative integer",
+                    ))
+                } else {
+                    Ok(n as u64)
+                }
+            })
+            .transpose()?;
+        let firmware = self
+            .firmware
+            .as_ref()
+            .ok_or_else(|| JsValue::from_str("no firmware loaded"))?;
+        self.system
+            .load_elf(firmware)
+            .map_err(|e| JsValue::from_str(&e))?;
+        self.rtt_state = None;
+        Ok(self
+            .scenario
+            .start(&mut self.system, source, seed, limit_ticks))
+    }
+
+    #[cfg(feature = "scenario")]
+    pub fn scenario_resume(&mut self, max_ticks: f64) -> String {
+        self.scenario.resume(&mut self.system, max_ticks as u64)
+    }
+
+    #[cfg(feature = "scenario")]
+    pub fn scenario_stop(&mut self) -> String {
+        self.scenario.stop(&self.system)
+    }
+
+    #[cfg(feature = "scenario")]
+    pub fn scenario_active(&self) -> bool {
+        self.scenario.active()
+    }
     /// Create a new emulator for the given board.
     ///
     /// Accepted board names: `"pico"`, `"pico2"`, `"xiao-rp2040"`,
@@ -29,6 +97,10 @@ impl EmulatorBridge {
             .map(|system| EmulatorBridge {
                 system,
                 rtt_state: None,
+                #[cfg(feature = "scenario")]
+                scenario: scenario::ScenarioState::default(),
+                #[cfg(feature = "scenario")]
+                firmware: None,
             })
             .map_err(|e| JsValue::from_str(&e))
     }
@@ -39,12 +111,20 @@ impl EmulatorBridge {
     /// tick counter, UART buffers, halt status, and RTT state before loading.
     /// For RP2040 boards, initializes RTT poller and optional defmt decoder.
     pub fn load_elf(&mut self, data: &[u8]) -> Result<(), JsValue> {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return Err(JsValue::from_str("scenario is running"));
+        }
         // Reset RTT state before board reconstruction.
         self.rtt_state = None;
 
         self.system
             .load_elf(data)
             .map_err(|e| JsValue::from_str(&e))?;
+        #[cfg(feature = "scenario")]
+        {
+            self.firmware = Some(data.to_vec());
+        }
 
         // Initialize RTT state if the ELF has RTT/defmt markers. UI-4.5: hand
         // `from_elf` the board's SoC-specific SRAM window so the poller no
@@ -69,6 +149,10 @@ impl EmulatorBridge {
     ///
     /// Returns `true` if a step was executed, `false` if halted or no progress.
     pub fn step_one(&mut self) -> bool {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return false;
+        }
         self.system.step_one()
     }
 
@@ -76,6 +160,10 @@ impl EmulatorBridge {
     ///
     /// Returns the number of steps actually executed.
     pub fn step_batch(&mut self, n: u32) -> u32 {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return 0;
+        }
         self.system.step_batch(n)
     }
 
@@ -86,6 +174,10 @@ impl EmulatorBridge {
     /// to poll RTT data at regular virtual-time intervals (tick-based, not
     /// wall-clock). This ensures RTT ring buffers don't overflow at high speed.
     pub fn run_slice(&mut self, max_ticks: f64) -> f64 {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return self.system.current_tick() as f64;
+        }
         let max_ticks = max_ticks as u64;
         let end_tick = self.system.current_tick() + max_ticks;
 
@@ -157,6 +249,10 @@ impl EmulatorBridge {
     /// [`Self::push_uart_rx`] added in UI-7 so existing callers keep
     /// working while new consumers can address UART1 (and future ports).
     pub fn push_uart0_rx(&mut self, byte: u8) {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return;
+        }
         self.system.push_uart_rx(0, byte);
     }
 
@@ -169,6 +265,10 @@ impl EmulatorBridge {
     /// `BoardControl::push_uart_rx`) also silently drops unknown ports
     /// — matches the "no-panic, no-crash" contract for external input.
     pub fn push_uart_rx(&mut self, port: u32, byte: u8) {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return;
+        }
         if let Ok(p) = u8::try_from(port) {
             self.system.push_uart_rx(p, byte);
         }
@@ -191,6 +291,10 @@ impl EmulatorBridge {
     /// An out-of-range `port` rejects the whole chunk rather than being
     /// silently swallowed — a bulk push is worth a diagnostic.
     pub fn push_uart_rx_bytes(&mut self, port: u32, data: &[u8]) -> String {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return serde_json::json!({"accepted":0,"rejected":data.len(),"reason":"scenario is running","retryTick":null,"retryable":false}).to_string();
+        }
         let Ok(p) = u8::try_from(port) else {
             // Shared constructor, not a second copy of the literal: this
             // path is unreachable from a native test (it sits behind
@@ -212,6 +316,10 @@ impl EmulatorBridge {
     /// the cause. (A *known* port with no paced model still returns `true`
     /// and is ignored board-side — that is the trait default's business.)
     pub fn set_uart_rx_baud_override(&mut self, port: u32, baud: u32) -> bool {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return false;
+        }
         let Ok(p) = u8::try_from(port) else {
             return false;
         };
@@ -245,6 +353,9 @@ impl EmulatorBridge {
         let Ok(p) = u8::try_from(port) else {
             return String::new();
         };
+        #[cfg(feature = "scenario")]
+        return self.scenario.drain_uart(&mut self.system, p);
+        #[cfg(not(feature = "scenario"))]
         String::from_utf8_lossy(&self.system.drain_uart_tx(p)).into_owned()
     }
 
@@ -360,12 +471,54 @@ impl EmulatorBridge {
     }
 }
 
+#[cfg(feature = "scenario")]
+#[wasm_bindgen]
+pub fn scenario_types(board: &str) -> Result<String, JsValue> {
+    scenario::types(board).map_err(|e| JsValue::from_str(&e))
+}
+
 /// Host-side tests for the wasm-bindgen shim itself. `EmulatorBridge`
 /// compiles natively (only the `JsValue` error path is wasm-only), so
 /// the JS-facing signatures can be exercised without a browser.
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "scenario")]
+    #[test]
+    fn normal_mutations_are_refused_during_scenario() {
+        let Some(elf) =
+            essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "dma_uart_tx")
+        else {
+            return;
+        };
+        let mut bridge = EmulatorBridge::new("pico").unwrap();
+        bridge.load_elf(&elf).unwrap();
+        let started: serde_json::Value = serde_json::from_str(
+            &bridge
+                .scenario_start(
+                    "export default async function(s) { await s.sleep('1s'); }",
+                    "0",
+                    None,
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(started["status"], "running");
+        let tick = bridge.current_tick();
+        assert!(!bridge.step_one());
+        assert_eq!(bridge.step_batch(5), 0);
+        assert_eq!(bridge.run_slice(100.0), tick);
+        bridge.push_uart_rx(0, 65);
+        bridge.push_uart0_rx(65);
+        let summary: serde_json::Value =
+            serde_json::from_str(&bridge.push_uart_rx_bytes(0, b"hello")).unwrap();
+        assert_eq!(summary["rejected"], 5);
+        assert!(!bridge.set_uart_rx_baud_override(0, 9600));
+        assert_eq!(bridge.current_tick(), tick);
+        bridge.scenario_stop();
+        assert!(bridge.step_one());
+    }
 
     #[test]
     fn drain_uart_tx_string_accepts_both_rp_ports() {

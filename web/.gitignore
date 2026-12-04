@@ -16,6 +16,8 @@ dist-ssr
 # Committing 500KB+ .wasm blobs would bloat the repo and drift from the Rust source.
 bindings/pkg/
 bindings/pkg-node/
+bindings/pkg-scenario/
+bindings/pkg-scenario-node/
 
 # Editor directories and files
 .vscode/*

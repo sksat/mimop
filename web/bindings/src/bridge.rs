@@ -10,6 +10,8 @@
 
 use essiun_arduino_uno::ArduinoUnoSystem;
 use essiun_core::board::{BoardControl, BoardSystem, LedStates, UartRxAccept};
+#[cfg(feature = "scenario")]
+use essiun_core::board_io::{BoardInput, BoardSignals};
 use essiun_core::defmt_bridge::DefmtDecoder;
 use essiun_core::rtt_poller::{RttCapability, RttMemory, RttPoller, RttPollerConfig, RttScanRange};
 use essiun_rp_pico::PicoSystem;
@@ -19,8 +21,17 @@ use essiun_xiao_rp2350::XiaoRp2350System;
 
 /// Everything the web bridge needs from a board: observation
 /// (`BoardSystem`) plus input injection (`BoardControl`).
+#[cfg(not(feature = "scenario"))]
 pub(crate) trait WebBoard: BoardSystem + BoardControl {}
+#[cfg(not(feature = "scenario"))]
 impl<T: BoardSystem + BoardControl> WebBoard for T {}
+/// The scenario runner also needs `BoardInput` / `BoardSignals`. The bound is
+/// feature-gated because widening the trait object keeps every board's
+/// implementations of those traits alive in the default package (+18 KB).
+#[cfg(feature = "scenario")]
+pub(crate) trait WebBoard: BoardSystem + BoardControl + BoardInput + BoardSignals {}
+#[cfg(feature = "scenario")]
+impl<T: BoardSystem + BoardControl + BoardInput + BoardSignals> WebBoard for T {}
 
 /// Result of a bulk paced UART RX push ([`WebSystem::push_uart_rx_bytes`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -137,6 +148,16 @@ impl WebSystem {
     pub fn load_elf(&mut self, data: &[u8]) -> Result<(), String> {
         self.board = Self::create(&self.name)?;
         self.board.load_firmware(data).map(|_| ())
+    }
+
+    #[cfg(feature = "scenario")]
+    pub(crate) fn scenario_board(&mut self) -> &mut dyn WebBoard {
+        self.board.as_mut()
+    }
+
+    #[cfg(feature = "scenario")]
+    pub(crate) fn scenario_board_ref(&self) -> &dyn WebBoard {
+        self.board.as_ref()
     }
 
     pub fn step_one(&mut self) -> bool {

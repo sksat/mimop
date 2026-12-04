@@ -67,6 +67,7 @@ jobs:
       - uses: taiki-e/install-action@v2.52.5
         with:
           tool: wasm-pack@0.14.0
+      - run: clang --version
       - run: ./web/bindings/build-wasm.sh
       - uses: pnpm/action-setup@v4.4.0
         with:

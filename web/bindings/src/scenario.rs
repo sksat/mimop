@@ -1,0 +1,258 @@
+//! Scenario execution state kept beside the board so resume can borrow it afresh.
+use crate::bridge::WebSystem;
+use essiun_scenario::dts::{self, BoardTypeInfo};
+use essiun_scenario::runner::{Progress, RunConfig};
+use essiun_scenario::{time, ts};
+use essiun_wave::session::{Session, SessionOptions, UART_PORTS};
+use serde_json::{Value, json};
+
+pub(crate) const FILE_NAME: &str = "scenario.ts";
+
+/// rquickjs-sys's wasm32-unknown-unknown shim imports its clock (and the seed
+/// of its hash-table entropy) from `env`. Defining the symbol here resolves it
+/// at link time, so the package has no extra host import and the JS realm sees
+/// a constant clock; the scenario runtime removes `Date` and never reads time.
+#[cfg(target_arch = "wasm32")]
+#[unsafe(no_mangle)]
+pub extern "C" fn __rquickjs_host_now_us() -> f64 {
+    0.0
+}
+
+pub(crate) struct ScenarioState {
+    run: Option<ts::TsRun<'static>>,
+    cursor: [usize; UART_PORTS],
+    pending: [Vec<u8>; UART_PORTS],
+}
+
+impl Default for ScenarioState {
+    fn default() -> Self {
+        Self {
+            run: None,
+            cursor: [0; UART_PORTS],
+            pending: std::array::from_fn(|_| Vec::new()),
+        }
+    }
+}
+
+pub(crate) fn compile(source: &str) -> String {
+    match ts::compile(source, FILE_NAME) {
+        Ok(_) => json!({"ok": true}).to_string(),
+        Err(error) => json!({"ok": false, "diagnostics": error.diagnostics}).to_string(),
+    }
+}
+
+pub(crate) fn types(board: &str) -> Result<String, String> {
+    let system = WebSystem::new(board)?;
+    Ok(dts::generate(&[BoardTypeInfo::from_board(
+        board,
+        system.scenario_board_ref(),
+    )]))
+}
+
+impl ScenarioState {
+    pub(crate) fn active(&self) -> bool {
+        self.run.is_some()
+    }
+
+    pub(crate) fn start(
+        &mut self,
+        system: &mut WebSystem,
+        source: &str,
+        seed: u64,
+        limit_ticks: Option<u64>,
+    ) -> String {
+        let compiled = match ts::compile(source, FILE_NAME) {
+            Ok(compiled) => compiled,
+            Err(error) => {
+                return json!({"status": "compile_error", "diagnostics": error.diagnostics})
+                    .to_string();
+            }
+        };
+        self.cursor = [0; UART_PORTS];
+        self.run = Some(ts::TsRun::start(
+            system.scenario_board(),
+            Session::new(SessionOptions { step_mode: true }),
+            RunConfig { seed, limit_ticks },
+            compiled,
+            |_, _| Ok(()),
+        ));
+        self.resume(system, 0)
+    }
+
+    fn collect_tail(&mut self) {
+        if let Some(run) = &self.run {
+            for port in 0..UART_PORTS {
+                let bytes = run.session().uart_tx(port as u8);
+                self.pending[port].extend_from_slice(&bytes[self.cursor[port]..]);
+                self.cursor[port] = bytes.len();
+            }
+        }
+    }
+
+    pub(crate) fn resume(&mut self, system: &mut WebSystem, max_ticks: u64) -> String {
+        let Some(run) = &mut self.run else {
+            return json!({"status": "idle"}).to_string();
+        };
+        let progress = run.resume(system.scenario_board(), max_ticks);
+        match progress {
+            Progress::Running => {
+                json!({"status": "running", "tick": system.current_tick()}).to_string()
+            }
+            Progress::Done(outcome) => {
+                self.collect_tail();
+                if let Some(run) = self.run.take()
+                    && let Ok(report) = run.finish(system.scenario_board())
+                {
+                    for port in 0..UART_PORTS {
+                        self.pending[port]
+                            .extend_from_slice(&report.uart_tx[port][self.cursor[port]..]);
+                    }
+                }
+                let log: Vec<Value> = outcome.log.iter().map(|(tick, message)| {
+                    json!({"tick": tick, "at": time::format_tick(*tick, outcome.sys_clk_hz), "message": message})
+                }).collect();
+                json!({"status": "done", "tick": outcome.end_tick, "passed": outcome.passed,
+                    "outcome": serde_json::to_value(&outcome).expect("scenario outcome serializes"),
+                    "text": format!("{outcome}"), "log": log})
+                .to_string()
+            }
+        }
+    }
+
+    pub(crate) fn stop(&mut self, system: &WebSystem) -> String {
+        if self.run.is_none() {
+            return json!({"status": "idle"}).to_string();
+        }
+        self.collect_tail();
+        self.run = None;
+        json!({"status": "stopped", "tick": system.current_tick()}).to_string()
+    }
+
+    pub(crate) fn drain_uart(&mut self, system: &mut WebSystem, port: u8) -> String {
+        let idx = port as usize;
+        if idx >= UART_PORTS {
+            return String::new();
+        }
+        if let Some(run) = &self.run {
+            let bytes = run.session().uart_tx(port);
+            let new = &bytes[self.cursor[idx]..];
+            self.cursor[idx] = bytes.len();
+            let mut output = std::mem::take(&mut self.pending[idx]);
+            output.extend_from_slice(new);
+            return String::from_utf8_lossy(&output).into_owned();
+        }
+        let mut bytes = std::mem::take(&mut self.pending[idx]);
+        bytes.extend(system.drain_uart_tx(port));
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use essiun_testkit::firmware;
+
+    fn uart_firmware() -> Option<Vec<u8>> {
+        firmware::build_c(env!("CARGO_MANIFEST_DIR"), "dma_uart_tx")
+    }
+
+    #[test]
+    fn compile_matches_executor_diagnostics() {
+        assert_eq!(
+            serde_json::from_str::<Value>(&compile("export default async function() {}")).unwrap(),
+            json!({"ok": true})
+        );
+        let source = "enum X { A }";
+        let error = ts::compile(source, FILE_NAME).unwrap_err();
+        assert_eq!(
+            serde_json::from_str::<Value>(&compile(source)).unwrap(),
+            json!({"ok": false, "diagnostics": error.diagnostics})
+        );
+    }
+
+    #[test]
+    fn types_are_board_specific() {
+        let text = types("pico").unwrap();
+        assert!(text.starts_with("declare module \"essiun-scenario\""));
+        assert!(text.contains("\"pico\""));
+        assert!(!text.contains("\"arduino-uno\""));
+    }
+
+    #[test]
+    fn sliced_run_matches_one_shot_and_streams_uart() {
+        let Some(elf) = uart_firmware() else { return };
+        let source = "export default async function(s) { await s.sleep('1ms'); }";
+        let mut reference = WebSystem::new("pico").unwrap();
+        reference.load_elf(&elf).unwrap();
+        let expected = ts::run_ts(
+            reference.scenario_board(),
+            RunConfig {
+                seed: 17,
+                limit_ticks: None,
+            },
+            source,
+            FILE_NAME,
+        )
+        .unwrap();
+        let mut uart_reference = WebSystem::new("pico").unwrap();
+        uart_reference.load_elf(&elf).unwrap();
+        let mut runner = essiun_scenario::runner::Runner::new(
+            uart_reference.scenario_board(),
+            RunConfig {
+                seed: 17,
+                limit_ticks: None,
+            },
+        );
+        let compiled = ts::compile(source, FILE_NAME).unwrap();
+        let uart_outcome = ts::run_compiled_with_runner(&mut runner, compiled, |_, _| Ok(()));
+        let expected_uart = runner.session_mut().uart_tx(0).to_vec();
+        assert_eq!(
+            serde_json::to_value(&uart_outcome).unwrap(),
+            serde_json::to_value(&expected).unwrap()
+        );
+        let mut system = WebSystem::new("pico").unwrap();
+        system.load_elf(&elf).unwrap();
+        let mut state = ScenarioState::default();
+        let mut progress: Value =
+            serde_json::from_str(&state.start(&mut system, source, 17, None)).unwrap();
+        let mut streamed = String::new();
+        for budget in [1, 997, u64::MAX] {
+            streamed.push_str(&state.drain_uart(&mut system, 0));
+            if progress["status"] == "running" {
+                progress = serde_json::from_str(&state.resume(&mut system, budget)).unwrap();
+            }
+        }
+        streamed.push_str(&state.drain_uart(&mut system, 0));
+        assert_eq!(progress["status"], "done");
+        assert_eq!(progress["outcome"], serde_json::to_value(expected).unwrap());
+        assert_eq!(streamed, String::from_utf8_lossy(&expected_uart));
+        assert_eq!(state.drain_uart(&mut system, 0), "");
+    }
+
+    #[test]
+    fn stop_releases_board_and_preserves_uart_tail() {
+        let Some(elf) = uart_firmware() else { return };
+        let mut system = WebSystem::new("pico").unwrap();
+        system.load_elf(&elf).unwrap();
+        let mut state = ScenarioState::default();
+        state.start(
+            &mut system,
+            "export default async function(s) { await s.sleep('1s'); }",
+            0,
+            None,
+        );
+        assert!(state.active());
+        state.resume(&mut system, 50_000);
+        let first = state.drain_uart(&mut system, 0);
+        let stopped: Value = serde_json::from_str(&state.stop(&system)).unwrap();
+        assert_eq!(stopped["status"], "stopped");
+        let tail = state.drain_uart(&mut system, 0);
+        assert!(first.len() + tail.len() > 0);
+        assert!(!state.active());
+        assert!(system.step_one());
+        assert_eq!(
+            serde_json::from_str::<Value>(&state.stop(&system)).unwrap()["status"],
+            "idle"
+        );
+    }
+}

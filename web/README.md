@@ -135,3 +135,9 @@ repository sources and installed toolchains. They are ignored by Git to
 prevent binaries drifting from sources. CI builds them before Pages and
 Playwright; without them, local development simply hides the sample picker,
 and `e2e/samples.spec.ts` is skipped (its manifest check fails when `CI` is set).
+
+## Scenario WASM
+
+The default `bindings/pkg/` package contains the emulator. `bindings/pkg-scenario/` is the same crate built with the `scenario` feature: it adds the Rust scenario executor (oxc + QuickJS-ng, the same code as the CLI) and is loaded only when scenarios are used. `pkg-node/` and `pkg-scenario-node/` are their Node builds. Building the scenario package requires clang with the wasm32 target (QuickJS is C).
+
+`pnpm test:scenario-equivalence` runs the example scenarios and a few failing ones through the CLI and through `pkg-scenario-node` with several slice budgets and requires identical outcome JSON, then compares compile diagnostics for rejected TypeScript. It builds the fixture firmware with the ARM/AVR toolchains and the CLI with `cargo run --release` (set `ESSIUN_BIN` to reuse a built `essiun`).
