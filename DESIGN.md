@@ -513,13 +513,19 @@ pub enum LedStates {
 }
 ```
 
+#### BoardInput / BoardSignals
+
+`core/src/board_io.rs` の `BoardInput` は host の GPIO drive、button、UART、ADC、reset 入力の受け口を、`BoardSignals` は実効 pad level、host drive、UART line config、pin 名を表す。`InputCapabilities` は実装できる入力だけを申告する。paced RX のない port は uart event を拒否し、`BoardControl` の既定の immediate fallback は使わない。
+
+RP2040 の入力は 3 層の OR merge であり、host の low では他層の high を上書きできず、release は low になる。RP2350 は新しい host input layer を持ち、この layer を使った場合だけ SIO GPIO_IN が pad level になる。ATmega328P は host drive mask と内部 pull-up を合成し、入力を release すると PORTx の設定を読む。AREF は 5 V として扱う。RP2350 に ADC model はない。warm reset は board ごとの状態契約が未定のため review で defer し、全 board で未対応である。
+
 #### BoardControl: UART RX の入力経路 (即時 / ボーレート整合)
 
 `BoardControl` は観測ではなく**入力注入**の API であり、UART RX には性格の異なる 2 経路を持つ。
 
 | メソッド | 到達タイミング | 用途 |
 |---|---|---|
-| `push_uart_rx(index, byte)` | 即時 (次の read で見える) | フィクスチャ、ユニットテスト、リプレイ |
+| `push_uart_rx(index, byte)` | 即時 (次の read で見える) | フィクスチャ、ユニットテスト |
 | `push_uart_rx_paced(index, byte)` | ファームウェアが設定したボーレートで 1 フレーム時間後 | Web worker、CLI ターミナルなど対話的ホスト |
 
 対話的ホストが即時経路を使うと、貼り付けた N バイトが同一 tick で RX FIFO に殺到し、FIFO 深度 (PL011: 32、AVR: 2) を超えた分が落ちる。かといってホスト側で流量を絞ると、到達時刻がホストの実行スライス幅に依存してしまい、決定性が壊れる。そこでペーシングはエミュレータ内部に置く。
@@ -529,6 +535,7 @@ pub enum LedStates {
   - PL011: `bit_time = 16 * IBRD + FBRD/4` [clk_peri cycle]、`frame_bits = start + data(LCR_H.WLEN) + parity(PEN) + stop(STP2)`。`clk_peri` は RP2040/RP2350 とも既定 48MHz。sys_clk との非整数比 (125/48, 150/48) は per-queue の位相アキュムレータで吸収し、長時間のドリフトをゼロにする。
   - ATmega328P USART: 既存の `PendingRx { frame, cycles_left }` 方式をそのまま使う。
 - 受信器が無効 (PL011 `UARTEN`/`RXE` clear、AVR `RXEN0` clear) の場合、線上のバイトは破棄する。実機で信号線がアイドルに戻るのと同じ挙動。
+- RP2040 は UART0/1 の IRQ 20/21 を NVIC に配線していないため、UART 割り込みに依存する firmware は割り込みを受け取れない (polling する firmware だけが動く)。
 - ボーレート未設定は「まだ設定されていない」として破棄する。既定値を捏造するとファームウェアが誤読する。
   - PL011 は `IBRD=FBRD=0` で判定できる (仕様上ボーレートジェネレータが停止する値)。
   - ATmega328P には同じ意味を持つ値がない。`UBRR0=0` はリセット値であると同時に 1Mbaud (F_CPU/16) という正当な設定でもある。そこで「ファームウェアが `UBRR0H`/`UBRR0L` に一度でも書いたか」を持ち、レジスタ値そのものでは判定しない。`RXEN0` を先に立ててから `UBRR0` を書く初期化順序 (合法) の隙間で、9600baud 想定のバイトを 104 倍速で叩き込んで DOR0 で黙って落とす、という失敗を避けるためである。
@@ -542,7 +549,7 @@ pub enum LedStates {
 
 ファームウェアが `uart_init` 相当を実行するまでの間に貼り付けたバイトは、受理されずに破棄される (`ReceiverDisabled` / `BaudUnconfigured`)。UI-7 はこれをホスト側でバッファしていたが、WF-E ではそうしない。到着 tick がホストの実行タイミング (いつリトライしたか) に依存してしまい、WF-E が取り除こうとしている壁時計依存そのものになるからである。
 
-代わりに、破棄は必ず理由付きでホストに返す。理由文字列は `UartRxAccept::reject_reason()` の 1 箇所だけで定義し、ホストはそれをそのまま転送する (現状の唯一の利用者は Web worker のバナー。CLI にはまだ UART RX の入力経路自体がない)。初期化前の 2 ケースには「ファームウェアが UART を初期化するまで待ってから送信してください」という次の行動を含める。ユーザから見れば「反応のない端末に打ち込んだ」だけなので、原因だけ出しても操作の指針にならない。
+代わりに、破棄は必ず理由付きでホストに返す。理由文字列は `UartRxAccept::reject_reason()` の 1 箇所だけで定義し、ホストはそれをそのまま転送する (Web worker と CLI は警告として表示する)。初期化前の 2 ケースには「ファームウェアが UART を初期化するまで待ってから送信してください」という次の行動を含める。ユーザから見れば「反応のない端末に打ち込んだ」だけなので、原因だけ出しても操作の指針にならない。
 
 到着 tick の決定性を保ったままバッファする方法 (例: 受信器が有効化された tick を基準に再ペーシングする) は考えられるが、有効化イベントの観測とキューの寿命管理が要るため別イシューとする。
 
@@ -825,6 +832,14 @@ Phase S-3 では §13.7 Layer 2 の assertion expression DSL を導入し、CLI 
 既存の `Rp2040System` API（`load_elf`、`run_until`、`run_until_with`、`step_one`）をそのまま使用する。CLI 固有の新規抽象化は最小限に抑え、エミュレータライブラリの薄いフロントエンドとして位置づける。
 
 UART 出力は実行完了後に `drain_tx()` で一括取得する。トレース出力は `run_until_with` の observer コールバックで各ステップの PC / レジスタを記録する。
+
+### 11.6 VCD 出力と stimulus
+
+`run` / `check` の VCD 記録は opt-in で、`step_one` ループの step 境界で sample する。`gpioN` は実効 pad level で `z` にならず、`gpioN.out` / `gpioN.oe` は出力と出力許可、`gpioN.in` は host drive で release 中は `z` になる。`uartK.tx` / `uartK.rx` は byte 列と設定された line config から合成した波形であり、観測した pin edge ではない。1 step 内で往復した変化は見えない。記録しない実行は `run_until` の高速経路を使う。記録中は `step_one` 経路の費用がかかる。§12.4 の RP2040 blink_toggle の計測値は `run_until` 67.46、`step_one` 254.50 Ir/tick である。timescale は tick を正確に表す最も粗い単位を選び、該当しなければ 1ps に丸める。PulseView でも読める flat な信号名を出す。
+
+SoC の change log hook は採用しなかった。RP2040 の fused / quiet 経路には GPIO resolve の変種が複数あり、別作業とも衝突するためである。必要なら将来、境界 sample を hook に置き換えられる。
+
+VCD stimulus は board の `pin_by_name` で信号名を自動対応する。sigrok の `D<n>` は解析器の channel 番号なので、board の D ラベルとして解釈した場合は警告する。`--stimulus-map sig=PIN` と `--stimulus-map sig=uartK@baud[:8N1]` で明示対応できる。GPIO の `x` / `z` は release、vector は無視する。UART は bit 中央を sample して decode し、framing / parity error の byte は警告して捨てる。入力の着地規則は §13.5 を参照。
 
 ## 12. 性能戦略と fidelity モード
 
@@ -1256,12 +1271,11 @@ CPU 命令意味論については、Phase S で axiomatic property-based spec �
 
 ### 13.5 決定性リプレイ
 
-エミュレータの決定性を検証・活用するために、外部入力の記録と再生の仕組みを Phase A の trace recorder と一体で設計する。
+`essiun-wave` は SoC 非依存の入力・波形クレートである。入力イベントは gpio / button / uart / adc / reset を表す。TOML/JSON は `version = 1` と `[[event]]` (JSON では `event` 配列) を使い、`tick` は整数 tick、`t` は時間単位付きの値を ceil で tick に変換する。同一 tick のイベントは安定ソートし、ソース順は `--gpio-in` → `--input` → `--stimulus`、各ソース内は記述順とする。
 
-- すべての外部入力 (UART 受信データ、GPIO 入力、ボタンイベント) に仮想タイムスタンプを付けてログに記録する。
-- リプレイ時は、このログから同じ仮想タイムスタンプで入力を注入する。
-- 同じ入力ログに対して、同じ出力 trace が得られることが決定性の検証条件となる。
-- 初期はテスト用 fixture としてのリプレイに限定し、UI からのリプレイ操作は後回しにする。
+入力は指定 tick 以降の最初の step 境界で適用する。`run_until` は次の入力 tick を越える値を要求しないが、命令が要求値を越えた場合はその到達境界で適用する。記録には指定 tick ではなく適用 tick を書くので、再生時も同じ境界に乗る。UART は paced RX を使い、`QueueFull` の残りは retry tick の continuation にする。受信器の無効・未初期化で破棄した byte は警告を出し、記録には残さない。`baud` は当該 RX port に残る baud override で、後続のイベントにも効く。
+
+`InputSchedule::next_due` / `pop_due` と `apply` は pull 型の入力 API である。`Session` は境界ごとに入力適用 → sample → 実行の順を守る。後続の TypeScript scenario runtime もこの境界契約を使う想定である。`core::trace::TraceReplayer` は削除し、`TraceRecorder` は peripheral contract の出力 trace 形式として残した。VCD と stimulus の仕様は §11.6 を参照。
 
 ### 13.6 参考にすべきテスト手法
 
@@ -1458,6 +1472,8 @@ Phase S (axiomatic property-based spec、§13.7、S-0/S-1 は全系と並行可�
 - Phase S-3: Layer 2 assertion DSL 完成。`core/src/assert_dsl/{lexer, parser, evaluator}.rs` (再帰下降パーサ、レジスタ・メモリ・論理演算子) と `cli/src/{assert_cmd, check}.rs` の CLI `--assert <EXPR>` / `--fixture <PATH>` 統合 (`check.rs:33,39`)。旧 `--expect-reg` は完全に削除 (リポジトリ全体で参照ゼロ)。firmware test 書き換え PoC として `soc/rp2040/tests/firmware_signature.rs` が `testkit::firmware_fixture::BoardAssertContext` を経由して fixture 駆動 (`run_board_per_fixture`)、TOML fixture は `soc/rp2350/tests/fixtures/cpu/` 等に多数。
 - Phase S-5: AVR Layer 1/Layer 2 完備。(a) 84 specs が ATmega328P の全 83 DecodedInsn variants を網羅 (`isa_spec_runner.rs` で実走)。(b) `cpu_pbt.rs` の sequence test 群 (PUSH/POP round-trip、STS/LDS、BST↔BLD、ADIW/SBIW、ポインタ post-inc/pre-dec、RET/IJMP/ICALL、LPM、SUBI≡SUB 等価性、SWAP involution、displacement LDD/STD、INC/DEC、CP-vs-SUB 等) を S-3 Layer 2 assertion DSL 経由の firmware integration test に移行 (`tests/firmware_signature.rs` の 19 fixture tests、`tests/firmware/*.S` の deterministic AVR ELF + `tests/fixtures/firmware_signature/*.toml`)。`cpu_pbt.rs` は 459 → 80 行に縮減 (decoder robustness 3 proptest のみ残置)。proptest random axis は Layer 1 spec で carries、composition は firmware fixture で representative cases pin、cyclic dev-dep 回避のため runner 内に RawAtmega328p shim を内蔵。
 
+- Phase H の CLI 基盤: `essiun-wave` の決定的な入力・VCD 記録・stimulus 変換を `run` / `check` に統合済み (§11.6、§13.5)。波形 UI は未着手。
+
 ### 14.3 進行中フェーズ
 
 | Phase | 内容 | 依存先 | 並行可 | 状態 |
@@ -1551,7 +1567,7 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 - クロックシステムは初期段階では同一仮想クロック + PLL スタブとし、SDK の初期化コードが通ることを最低条件とする。
 - USB は初期段階ではレジスタスタブとし、本格的なデバイスエミュレーションは専用 Phase で後日追加する。
 - テスト fixture はハイブリッド方式とする。CPU 命令テストは外部データファイル、ペリフェラル以上は Rust マクロで記述する。
-- 決定性リプレイは Phase A の trace recorder と一体で設計し、外部入力に仮想タイムスタンプを記録する。
+- 決定性リプレイは `essiun-wave` が入力の適用 tick を記録し、同じ step 境界で再生する (§13.5)。
 - NVIC は Phase B でペンディング、優先度、PRIMASK、VTOR + RAM ベクタテーブルを実装する。テイルチェインは後回しにし、未実装によるスタック増加・遅延を既知の差異として扱う。
 - SysTick / PendSV / SVCall は Phase B では PPB レジスタスタブのみ。本格実装は RTOS 対応時に行う。
 - DMA は Phase C でグローバルスケジューラのサブシステムとして PIO と同時に実装する。Phase B では DMA レジスタ空間をスタブとする。同一時刻のタイブレークは CPU → DMA の固定順とし、SRAM バンクレベルの競合再現は Phase F の ArbitratedBus で扱う。DMA はペリフェラルかつバスマスターであるため、バスマスターとしてのアクセスには DMA 自身の MMIO を含まない専用バスアクセサ (`DmaBus`) を使用する。Phase C の DREQ 対象は PIO と UART のみとし、SPI DREQ は SPI モジュール実装時まで延期する。

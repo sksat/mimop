@@ -179,6 +179,30 @@ essiun check firmware.elf --fixture path/to/fixture.toml
 ELF, raw binary (`--load-addr`), UF2 and Intel HEX input formats are
 supported. Run `essiun run --help` for every option.
 
+### Waveforms and timed input
+
+```sh
+essiun run fw.elf --vcd out.vcd --vcd-signals 'gpio25,uart0.*' --timeout 12500000
+essiun run fw.elf --input events.toml
+essiun run fw.elf --stimulus capture.vcd --stimulus-map D0=GP2 --stimulus-map D1=uart0@115200
+essiun run fw.elf --input events.toml --record-input rec.toml
+essiun check fw.elf --input events.toml --vcd out.vcd --vcd-signals 'gpio25,uart0.*'
+```
+
+```toml
+# events.toml
+version = 1
+[[event]]
+t = "1ms"
+gpio = "GP2"
+level = "high"
+```
+
+UART lines in VCD are synthesized from bytes and line settings. GPIO is sampled
+at step boundaries, so transitions within one step are not visible. Recording
+runs through `step_one`; reset input is not supported yet. See [DESIGN.md §11.6](DESIGN.md#116-vcd-出力と-stimulus)
+and [§13.5](DESIGN.md#135-決定性リプレイ).
+
 ## Web version
 
 The browser UI lives in [`web/`](https://github.com/sksat/essiun/tree/main/web)

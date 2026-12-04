@@ -47,7 +47,9 @@ impl Recorder {
             last_tick: 0,
         }
     }
-    pub fn initial_values(&self, s: &PinSample) -> Vec<Value> {
+    /// Values for the VCD `$dumpvars` block; they also become the baseline
+    /// that later samples are compared against.
+    pub fn initial_values(&mut self, s: &PinSample) -> Vec<Value> {
         let mut values = self
             .selection
             .iter()
@@ -56,6 +58,7 @@ impl Recorder {
         for (_, &(index, value)) in self.pending.range(..=(0, u64::MAX)) {
             values[index] = value;
         }
+        self.last = values.iter().copied().map(Some).collect();
         values
     }
     fn pin_value(kind: SignalKind, s: &PinSample) -> Option<Value> {
@@ -281,5 +284,27 @@ mod rx_timing_tests {
             }),
             vec![Value::V0]
         );
+    }
+}
+
+#[cfg(test)]
+mod initial_sample_tests {
+    use super::*;
+
+    // A pin that changes during the very first step after the VCD header
+    // must still produce a change: the initial values are the baseline.
+    #[test]
+    fn first_sample_after_initial_values_emits_changes() {
+        let sample = |pad| PinSample {
+            out: 0,
+            oe: 0,
+            pad,
+            drive: GpioDrive::default(),
+        };
+        let mut recorder = Recorder::new(vec![SignalKind::Pad(0)]);
+        assert_eq!(recorder.initial_values(&sample(0)), vec![Value::V0]);
+        let mut changes = Vec::new();
+        recorder.sample(5, &sample(1), &mut changes).unwrap();
+        assert_eq!(changes, vec![(5, 0, Value::V1)]);
     }
 }

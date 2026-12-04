@@ -44,6 +44,7 @@ pub struct Session<'a> {
     recorder: Option<Recorder>,
     writer: Option<VcdWriter<Box<dyn Write + 'a>>>,
     initial_sample_pending: bool,
+    boundary_input_pending: bool,
     uart_tx: [Vec<u8>; UART_PORTS],
     warnings: Vec<String>,
 }
@@ -58,6 +59,7 @@ impl<'a> Session<'a> {
             recorder: None,
             writer: None,
             initial_sample_pending: false,
+            boundary_input_pending: false,
             uart_tx: std::array::from_fn(|_| Vec::new()),
             warnings: Vec::new(),
         }
@@ -117,7 +119,7 @@ impl<'a> Session<'a> {
         sink.begin(
             &self
                 .recorder
-                .as_ref()
+                .as_mut()
                 .unwrap()
                 .initial_values(&Self::sample(board)),
         )
@@ -140,12 +142,14 @@ impl<'a> Session<'a> {
     fn apply_due<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let now = board.current_tick().0;
         let Some(schedule) = self.schedule.as_mut() else {
-            return Ok(());
+            return Ok(false);
         };
-        for event in schedule.pop_due(now) {
+        let due = schedule.pop_due(now);
+        let applied = !due.is_empty();
+        for event in due {
             let result = apply(board, &event, now).map_err(|e| {
                 format!(
                     "source {} event {} at tick {}: {e}",
@@ -171,7 +175,7 @@ impl<'a> Session<'a> {
                 schedule.push_continuation(next);
             }
         }
-        Ok(())
+        Ok(applied)
     }
     fn drain_uart<B: BoardSystem + BoardSignals + ?Sized>(
         &mut self,
@@ -202,14 +206,17 @@ impl<'a> Session<'a> {
         &mut self,
         board: &mut B,
     ) -> Result<bool, String> {
-        if !board.is_halted() {
-            self.apply_due(board)?;
-        }
+        let applied = if !board.is_halted() {
+            self.apply_due(board)?
+        } else {
+            false
+        };
         if self.initial_sample_pending {
             self.initial_sample_pending = false;
-        } else {
+        } else if applied || self.boundary_input_pending {
             self.record_sample(board)?;
         }
+        self.boundary_input_pending = false;
         if board.is_halted() {
             return Ok(false);
         }
@@ -219,7 +226,7 @@ impl<'a> Session<'a> {
         self.drain_uart(board)?;
         self.record_sample(board)?;
         if !board.is_halted() {
-            self.apply_due(board)?;
+            self.boundary_input_pending = self.apply_due(board)?;
         }
         Ok(true)
     }
@@ -509,5 +516,18 @@ mod tests {
         assert_eq!(b.samples.get(), 1);
         session.step(&mut b).unwrap();
         assert_eq!(b.samples.get(), 2);
+    }
+    #[test]
+    fn recording_samples_once_per_step_without_input() {
+        let mut vcd = Vec::new();
+        let mut b = board(100);
+        let mut session = Session::new(SessionOptions::default());
+        session
+            .start_recording(&mut b, &mut vcd, vec![SignalKind::In(0)])
+            .unwrap();
+        for steps in 1..=3 {
+            assert!(session.step(&mut b).unwrap());
+            assert_eq!(b.samples.get(), 1 + steps);
+        }
     }
 }
