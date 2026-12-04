@@ -735,12 +735,20 @@ fn gpio_pin_level_lo_of(resolved_gpio: &GpioState) -> u32 {
 /// counter therefore can exceed `total_steps`.
 #[inline(always)]
 fn resolve_gpio_with(
-    periph: &mut Peripherals,
+    periph: &Peripherals,
     resolved_gpio: &mut GpioState,
     resolved_gpio_hi: &mut GpioState,
     profile: &mut ProfileCounters,
 ) {
     profile.inc_gpio_resolves();
+    let ((lo_out, lo_oe), (hi_out, hi_oe)) = gpio_output_levels(periph);
+    resolved_gpio.set_out(lo_out);
+    resolved_gpio.set_oe(lo_oe);
+    resolved_gpio_hi.set_out(hi_out);
+    resolved_gpio_hi.set_oe(hi_oe);
+}
+
+fn gpio_output_levels(periph: &Peripherals) -> ((u32, u32), (u32, u32)) {
     let sio_out = periph.sio.gpio.out();
     let sio_oe = periph.sio.gpio.oe();
     let pio0_out = periph.pio0.gpio_out();
@@ -768,17 +776,36 @@ fn resolve_gpio_with(
         | (pio1_oe & pio1_mask)
         | (pio2_oe & pio2_mask)
         | hstx_mask;
-    resolved_gpio.set_out(lo_out);
-    resolved_gpio.set_oe(lo_oe);
-
     // Hi bank remains SIO-only until PIO GPIOBASE is wired.
     let hi_sio_mask = (periph.io_bank0.func_mask(FUNCSEL_SIO) >> 32) as u32 & 0xFFFF;
-    resolved_gpio_hi.set_out(periph.sio.gpio_hi.out() & hi_sio_mask);
-    resolved_gpio_hi.set_oe(periph.sio.gpio_hi.oe() & hi_sio_mask);
-    periph.sio.refresh_pad_levels(
-        gpio_pin_level_lo_of(resolved_gpio),
-        gpio_pin_level_lo_of(resolved_gpio_hi),
-    );
+    (
+        (lo_out, lo_oe),
+        (
+            periph.sio.gpio_hi.out() & hi_sio_mask,
+            periph.sio.gpio_hi.oe() & hi_sio_mask,
+        ),
+    )
+}
+
+fn sio_pad_input(periph: &Peripherals, offset: u32) -> Option<u32> {
+    if !matches!(offset, 0x004 | 0x008) || !periph.sio.host_input_active() {
+        return None;
+    }
+    // Readback observes the current pad drive; silicon's two-cycle input
+    // synchronizer is outside this model's instruction-level timing.
+    let ((lo_out, lo_oe), (hi_out, hi_oe)) = gpio_output_levels(periph);
+    match offset {
+        0x004 => Some((lo_out & lo_oe) | (periph.sio.gpio.input() & !lo_oe)),
+        0x008 => Some(((hi_out & hi_oe) | (periph.sio.gpio_hi.input() & !hi_oe)) & 0xffff),
+        _ => None,
+    }
+}
+
+impl Peripherals {
+    /// Side-effect-free SIO read with the same pad view as CPU reads.
+    pub fn sio_debug_read(&self, core_id: u32, offset: u32) -> u32 {
+        sio_pad_input(self, offset).unwrap_or_else(|| self.sio.debug_read(core_id, offset))
+    }
 }
 
 /// Non-PIO GPIO inputs are fixed for one quiet window. CPU writes to SIO,
@@ -816,7 +843,7 @@ impl QuietGpioResolve {
     #[inline(always)]
     fn settle(
         &mut self,
-        periph: &mut Peripherals,
+        periph: &Peripherals,
         gpio: &mut GpioState,
         gpio_hi: &mut GpioState,
         profile: &mut ProfileCounters,
@@ -840,9 +867,6 @@ impl QuietGpioResolve {
         gpio.set_oe(oe);
         gpio_hi.set_out(self.hi_out);
         gpio_hi.set_oe(self.hi_oe);
-        periph
-            .sio
-            .refresh_pad_levels(gpio_pin_level_lo_of(gpio), gpio_pin_level_lo_of(gpio_hi));
     }
 }
 
@@ -1226,10 +1250,6 @@ impl Rp2350System {
         self.resolved_gpio_hi
             .set_input((levels >> 32) as u32 & 0xffff);
         self.periph.sio.set_host_input(levels);
-        self.periph.sio.refresh_pad_levels(
-            gpio_pin_level_lo_of(&self.resolved_gpio),
-            gpio_pin_level_lo_of(&self.resolved_gpio_hi),
-        );
     }
     pub fn new() -> Self {
         Self::with_arch(ArchSel::default())
@@ -2765,7 +2785,7 @@ impl Rp2350System {
                 // A FIFO-local full-word TXF write can occur in a dual-core
                 // CPU-only window too. Keep its ordinary tick-end resolve.
                 resolve_gpio_with(
-                    &mut self.periph,
+                    &self.periph,
                     &mut self.resolved_gpio,
                     &mut self.resolved_gpio_hi,
                     &mut self.profile,
@@ -3354,7 +3374,7 @@ impl Rp2350System {
             // original operations: its local stores settle in quiet_tick_tail;
             // MMIO, faults and exception returns take settle_tick above.
             resolve_gpio_with(
-                &mut self.periph,
+                &self.periph,
                 &mut self.resolved_gpio,
                 &mut self.resolved_gpio_hi,
                 &mut self.profile,
@@ -3538,7 +3558,7 @@ impl Rp2350System {
     #[cfg(test)]
     fn resolve_gpio(&mut self) {
         resolve_gpio_with(
-            &mut self.periph,
+            &self.periph,
             &mut self.resolved_gpio,
             &mut self.resolved_gpio_hi,
             &mut self.profile,
@@ -4380,7 +4400,10 @@ impl<'a> SystemBus<'a> {
                 if offset == 0x058 && self.periph.sio.fifo.has_rx(self.core_id) {
                     self.effects.fifo_drained = true;
                 }
-                Some(self.periph.sio.read(self.core_id, offset))
+                Some(
+                    sio_pad_input(self.periph, offset)
+                        .unwrap_or_else(|| self.periph.sio.read(self.core_id, offset)),
+                )
             }
             // SysTick: reads advance the counter to the current tick and
             // SYST_CSR clears COUNTFLAG.
@@ -10826,6 +10849,7 @@ mod host_input_contract_tests {
         let mut sys = Rp2350System::new();
         sys.set_external_gpio_input((1 << 3) | (1 << 35));
         assert_eq!(bus_read(&mut sys, 4) & 8, 8);
+        assert_eq!(sys.periph.sio_debug_read(0, 4) & 8, 8);
         assert_eq!(bus_read(&mut sys, 8) & 8, 8);
         sys.periph
             .io_bank0
@@ -10833,15 +10857,18 @@ mod host_input_contract_tests {
         sys.periph.sio.gpio.set_oe(1 << 3);
         sys.periph.sio.gpio.set_out(0);
         resolve_gpio_with(
-            &mut sys.periph,
+            &sys.periph,
             &mut sys.resolved_gpio,
             &mut sys.resolved_gpio_hi,
             &mut sys.profile,
         );
         assert_eq!(bus_read(&mut sys, 4) & 8, 0);
         sys.periph.sio.gpio.set_out(1 << 3);
+        // Readback follows the new output before the next settle tick.
+        assert_eq!(bus_read(&mut sys, 4) & 8, 8);
+        assert_eq!(sys.periph.sio_debug_read(0, 4) & 8, 8);
         resolve_gpio_with(
-            &mut sys.periph,
+            &sys.periph,
             &mut sys.resolved_gpio,
             &mut sys.resolved_gpio_hi,
             &mut sys.profile,

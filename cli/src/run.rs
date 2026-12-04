@@ -511,16 +511,27 @@ fn wave_schedule(args: &RunArgs, board: &dyn CliBoard) -> Result<InputSchedule, 
     let mut source_names = vec!["--gpio-in".to_string()];
     let mut startup = Vec::new();
     if let Some(bits) = args.gpio_in {
+        // The option sets the whole input word, so zero bits are driven low
+        // (not released) on every pin the board can drive.
+        let drivable = board.input_capabilities().gpio_drive_mask;
         for pin in 0..32u8 {
-            if bits & (1u32 << pin) != 0 {
-                startup.push(InputEvent {
-                    at: At::Tick(0),
-                    action: Action::Gpio {
-                        pin: PinRef::Number(pin),
-                        level: Level::High,
-                    },
-                });
+            let high = bits & (1u32 << pin) != 0;
+            if drivable & (1u64 << pin) == 0 {
+                if high {
+                    return Err(format!(
+                        "--gpio-in: GPIO {pin} cannot be driven on {}",
+                        board.board_name()
+                    ));
+                }
+                continue;
             }
+            startup.push(InputEvent {
+                at: At::Tick(0),
+                action: Action::Gpio {
+                    pin: PinRef::Number(pin),
+                    level: if high { Level::High } else { Level::Low },
+                },
+            });
         }
     }
     sources.push(startup);

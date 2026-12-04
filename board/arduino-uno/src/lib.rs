@@ -32,18 +32,22 @@ impl ArduinoUnoSystem {
 
     fn apply_host_drive(&mut self) {
         let gpio = &mut self.system.gpio;
-        gpio.portb.host_drive = self.host_drive.drive as u8;
-        gpio.portc.host_drive = (self.host_drive.drive >> 8) as u8;
-        gpio.portd.host_drive = (self.host_drive.drive >> 15) as u8;
-        gpio.portb.pin_input = self.host_drive.level as u8;
-        gpio.portc.pin_input = (self.host_drive.level >> 8) as u8;
-        gpio.portd.pin_input = (self.host_drive.level >> 15) as u8;
+        gpio.portb
+            .set_host_input(self.host_drive.drive as u8, self.host_drive.level as u8);
+        gpio.portc.set_host_input(
+            (self.host_drive.drive >> 8) as u8,
+            (self.host_drive.level >> 8) as u8,
+        );
+        gpio.portd.set_host_input(
+            (self.host_drive.drive >> 15) as u8,
+            (self.host_drive.level >> 15) as u8,
+        );
     }
 
     /// LED on D13 (PB5): true if output-enabled and high.
     pub fn led_on(&self) -> bool {
         let gpio = &self.system.gpio;
-        gpio.portb.ddr & (1 << LED_PIN) != 0 && gpio.portb.port & (1 << LED_PIN) != 0
+        gpio.portb.ddr & (1 << LED_PIN) != 0 && gpio.portb.port() & (1 << LED_PIN) != 0
     }
 
     /// Read-only access to the underlying SoC system.
@@ -544,7 +548,7 @@ mod board_io_detail_tests {
         board.drive_gpio(17, Some(true)).unwrap();
         BoardSystem::step_one(&mut board);
         BoardSystem::step_one(&mut board);
-        assert_ne!(board.soc().gpio.portb.port & 4, 0);
+        assert_ne!(board.soc().gpio.portb.port() & 4, 0);
     }
 
     #[test]
@@ -598,7 +602,7 @@ mod board_io_detail_tests {
         assert_eq!(board.pin_by_name("A5"), Some(13));
         assert_eq!(board.pin_by_name("PB5"), Some(5));
         assert_eq!(board.pin_by_name("PD2"), Some(17));
-        board.soc_mut().gpio.portb.port = 1 << 2;
+        board.soc_mut().gpio.portb.set_port(1 << 2);
         assert_ne!(board.gpio_pad_levels().unwrap() & 4, 0);
         board.drive_gpio(2, Some(false)).unwrap();
         assert_eq!(board.gpio_pad_levels().unwrap() & 4, 0);

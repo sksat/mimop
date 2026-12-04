@@ -16,11 +16,12 @@ pub struct GpioPort {
     /// Data direction (1=output, 0=input).
     pub ddr: u8,
     /// Output register / pull-up enable.
-    pub port: u8,
+    port: u8,
     /// Pin input value (external state).
-    pub pin_input: u8,
+    pin_input: u8,
     /// Host-driven inputs; released inputs sample the internal pull-up.
-    pub host_drive: u8,
+    host_drive: u8,
+    effective_input: u8,
 }
 
 impl Default for GpioPort {
@@ -30,6 +31,7 @@ impl Default for GpioPort {
             port: 0,
             pin_input: 0,
             host_drive: u8::MAX,
+            effective_input: 0,
         }
     }
 }
@@ -39,13 +41,41 @@ impl GpioPort {
     ///
     /// Released input pins sample the PORT pull-up; a driven input overrides it.
     pub fn read_pin(&self) -> u8 {
-        (self.port & self.ddr)
-            | (((self.pin_input & self.host_drive) | (self.port & !self.host_drive)) & !self.ddr)
+        (self.port & self.ddr) | (self.effective_input & !self.ddr)
+    }
+
+    fn refresh_input(&mut self) {
+        self.effective_input = (self.pin_input & self.host_drive) | (self.port & !self.host_drive);
+    }
+
+    pub fn port(&self) -> u8 {
+        self.port
+    }
+
+    pub fn pin_input(&self) -> u8 {
+        self.pin_input
+    }
+
+    pub fn set_port(&mut self, value: u8) {
+        self.port = value;
+        self.refresh_input();
+    }
+
+    pub fn set_pin_input(&mut self, value: u8) {
+        self.pin_input = value;
+        self.refresh_input();
+    }
+
+    pub fn set_host_input(&mut self, drive: u8, level: u8) {
+        self.host_drive = drive;
+        self.pin_input = level;
+        self.refresh_input();
     }
 
     /// Write to PINx: toggle corresponding PORTx bits (write-1-to-toggle).
     pub fn write_pin(&mut self, value: u8) {
         self.port ^= value;
+        self.refresh_input();
     }
 }
 
@@ -63,13 +93,13 @@ impl AvrGpio {
         match addr {
             0x23 => Some(self.portb.read_pin()),
             0x24 => Some(self.portb.ddr),
-            0x25 => Some(self.portb.port),
+            0x25 => Some(self.portb.port()),
             0x26 => Some(self.portc.read_pin()),
             0x27 => Some(self.portc.ddr),
-            0x28 => Some(self.portc.port),
+            0x28 => Some(self.portc.port()),
             0x29 => Some(self.portd.read_pin()),
             0x2A => Some(self.portd.ddr),
-            0x2B => Some(self.portd.port),
+            0x2B => Some(self.portd.port()),
             _ => None,
         }
     }
@@ -87,7 +117,7 @@ impl AvrGpio {
                 true
             }
             0x25 => {
-                self.portb.port = value;
+                self.portb.set_port(value);
                 true
             }
             0x26 => {
@@ -99,7 +129,7 @@ impl AvrGpio {
                 true
             }
             0x28 => {
-                self.portc.port = value;
+                self.portc.set_port(value);
                 true
             }
             0x29 => {
@@ -111,7 +141,7 @@ impl AvrGpio {
                 true
             }
             0x2B => {
-                self.portd.port = value;
+                self.portd.set_port(value);
                 true
             }
             _ => false,
@@ -121,10 +151,10 @@ impl AvrGpio {
     /// Compute GPIO output state as a linear bitmask (PB=0-7, PC=8-14, PD=15-22).
     /// Only output-enabled pins are reflected.
     pub fn output_bitmask(&self) -> u32 {
-        let pb = (self.portb.port & self.portb.ddr) as u32;
+        let pb = (self.portb.port() & self.portb.ddr) as u32;
         // PORTC has only 7 pins (PC0-PC6), mask off bit 7
-        let pc = ((self.portc.port & self.portc.ddr & 0x7F) as u32) << 8;
-        let pd = ((self.portd.port & self.portd.ddr) as u32) << 15;
+        let pc = ((self.portc.port() & self.portc.ddr & 0x7F) as u32) << 8;
+        let pd = ((self.portd.port() & self.portd.ddr) as u32) << 15;
         pb | pc | pd
     }
 
@@ -153,36 +183,42 @@ mod tests {
 
     #[test]
     fn input_pin_read() {
-        let port = GpioPort {
-            pin_input: 0xCD,
-            ..Default::default()
-        };
+        let mut port = GpioPort::default();
+        port.set_pin_input(0xCD);
         assert_eq!(port.read_pin(), 0xCD);
     }
 
     #[test]
     fn mixed_direction() {
-        let port = GpioPort {
+        let mut port = GpioPort {
             ddr: 0x0F,
-            port: 0xAB,
-            pin_input: 0xCD,
             ..Default::default()
         };
+        port.set_port(0xAB);
+        port.set_pin_input(0xCD);
         assert_eq!(port.read_pin(), 0xCB);
     }
 
     #[test]
     fn released_input_follows_pullup_and_driven_low_wins() {
-        let mut port = GpioPort {
-            port: 0b100,
-            host_drive: 0,
-            ..Default::default()
-        };
+        let mut port = GpioPort::default();
+        port.set_port(0b100);
+        port.set_host_input(0, 0);
         assert_eq!(port.read_pin() & 0b100, 0b100);
-        port.host_drive = 0b100;
+        port.set_host_input(0b100, 0);
         assert_eq!(port.read_pin() & 0b100, 0);
-        port.pin_input = 0b100;
+        port.set_pin_input(0b100);
         assert_eq!(port.read_pin() & 0b100, 0b100);
+    }
+
+    #[test]
+    fn port_write_and_toggle_refresh_released_input() {
+        let mut gpio = AvrGpio::default();
+        gpio.portb.set_host_input(0, 0);
+        gpio.io_write(0x25, 0b100);
+        assert_eq!(gpio.io_read(0x23), Some(0b100));
+        gpio.io_write(0x23, 0b100);
+        assert_eq!(gpio.io_read(0x23), Some(0));
     }
 
     #[test]
@@ -209,7 +245,7 @@ mod tests {
     fn output_bitmask() {
         let mut gpio = AvrGpio::default();
         gpio.portb.ddr = 0x20; // PB5 output
-        gpio.portb.port = 0x20; // PB5 high
+        gpio.portb.set_port(0x20); // PB5 high
         assert_eq!(gpio.output_bitmask(), 0x20); // bit 5
     }
 }
@@ -221,8 +257,26 @@ mod proptests {
 
     proptest! {
         #[test]
+        fn pin_read_matches_pullup_merge_after_updates(
+            ddr: u8, initial_port: u8, written_port: u8,
+            toggle: u8, drive: u8, level: u8,
+        ) {
+            let mut p = GpioPort { ddr, ..Default::default() };
+            p.set_port(initial_port);
+            p.set_host_input(drive, level);
+            p.set_port(written_port);
+            p.write_pin(toggle);
+            let port = written_port ^ toggle;
+            let expected = (port & ddr)
+                | (((level & drive) | (port & !drive)) & !ddr);
+            prop_assert_eq!(p.read_pin(), expected);
+        }
+
+        #[test]
         fn pin_read_output_reflects_port(ddr: u8, port: u8, pin_input: u8) {
-            let p = GpioPort { ddr, port, pin_input, ..Default::default() };
+            let mut p = GpioPort { ddr, ..Default::default() };
+            p.set_port(port);
+            p.set_pin_input(pin_input);
             let result = p.read_pin();
             for bit in 0..8 {
                 let mask = 1 << bit;

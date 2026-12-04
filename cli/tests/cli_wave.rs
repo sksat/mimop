@@ -414,7 +414,7 @@ fn gpio_in_is_recorded_after_firmware_load() {
         "--vcd",
         vcd.to_str().unwrap(),
         "--vcd-signals",
-        "gpio0.in",
+        "gpio0.in,gpio1.in",
         "--record-input",
         script.to_str().unwrap(),
     ]);
@@ -423,11 +423,12 @@ fn gpio_in_is_recorded_after_firmware_load() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(String::from_utf8_lossy(&std::fs::read(vcd).unwrap()).contains("$dumpvars\n1!"));
+    // --gpio-in sets the whole input word: zero bits are driven low, not released.
+    assert!(String::from_utf8_lossy(&std::fs::read(vcd).unwrap()).contains("$dumpvars\n1!\n0\""));
     let applied =
         essiun_wave::input::InputScript::from_toml(&std::fs::read_to_string(script).unwrap())
             .unwrap();
-    assert_eq!(applied.events.len(), 1);
+    assert_eq!(applied.events.len(), 30, "one event per RP2040 GPIO");
 }
 
 #[test]

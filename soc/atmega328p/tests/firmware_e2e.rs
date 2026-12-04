@@ -221,7 +221,7 @@ fn blink_toggles_led() {
         sys.step_one();
     }
 
-    let led_on = sys.gpio.portb.port & 0x20 != 0;
+    let led_on = sys.gpio.portb.port() & 0x20 != 0;
     assert!(led_on, "LED should be ON after init");
 
     // Run through ON delay into OFF phase.
@@ -233,7 +233,7 @@ fn blink_toggles_led() {
         }
     }
 
-    let led_after = sys.gpio.portb.port & 0x20 != 0;
+    let led_after = sys.gpio.portb.port() & 0x20 != 0;
     assert!(
         !led_after,
         "LED should be OFF after delay (tick={})",
@@ -290,7 +290,7 @@ fn timer0_irq_toggles_led() {
     sys.load_elf(elf).unwrap();
 
     // PB5 starts LOW
-    assert_eq!(sys.gpio.portb.port & 0x20, 0);
+    assert_eq!(sys.gpio.portb.port() & 0x20, 0);
 
     // Run and detect the first PB5 toggle (0→1).
     // Timer0 CTC with OCR0A=10, CS=1: fires every 11 timer clocks.
@@ -300,7 +300,7 @@ fn timer0_irq_toggles_led() {
         if sys.step_one().is_none() {
             break;
         }
-        let current = sys.gpio.portb.port & 0x20;
+        let current = sys.gpio.portb.port() & 0x20;
         if current != prev {
             toggle_count += 1;
             prev = current;
@@ -324,7 +324,7 @@ fn timer1_irq_toggles_led() {
     let mut sys = Atmega328pSystem::new();
     sys.load_elf(elf).unwrap();
 
-    assert_eq!(sys.gpio.portb.port & 0x20, 0, "PB5 should start LOW");
+    assert_eq!(sys.gpio.portb.port() & 0x20, 0, "PB5 should start LOW");
 
     // Run and detect toggle from Timer1 COMPA interrupt.
     let mut toggle_count = 0u32;
@@ -333,7 +333,7 @@ fn timer1_irq_toggles_led() {
         if sys.step_one().is_none() {
             break;
         }
-        let current = sys.gpio.portb.port & 0x20;
+        let current = sys.gpio.portb.port() & 0x20;
         if current != prev {
             toggle_count += 1;
             prev = current;
@@ -374,7 +374,7 @@ fn timer2_irq_toggles_led() {
     let mut sys = Atmega328pSystem::new();
     sys.load_elf(elf).unwrap();
 
-    assert_eq!(sys.gpio.portb.port & 0x20, 0, "PB5 should start LOW");
+    assert_eq!(sys.gpio.portb.port() & 0x20, 0, "PB5 should start LOW");
 
     let mut toggle_count = 0u32;
     let mut prev = 0u8;
@@ -382,7 +382,7 @@ fn timer2_irq_toggles_led() {
         if sys.step_one().is_none() {
             break;
         }
-        let current = sys.gpio.portb.port & 0x20;
+        let current = sys.gpio.portb.port() & 0x20;
         if current != prev {
             toggle_count += 1;
             prev = current;
@@ -497,7 +497,7 @@ fn arduino_blink_sets_led() {
         "DDRB bit 5 should be set (pinMode OUTPUT)"
     );
     assert_eq!(
-        sys.gpio.portb.port & 0x20,
+        sys.gpio.portb.port() & 0x20,
         0x20,
         "PORTB bit 5 should be HIGH (digitalWrite HIGH), tick={}",
         sys.current_tick.0
@@ -582,7 +582,7 @@ fn arduino_eeprom_int_persistent_counter() {
     // Arduino's bootstrap (CRT, Timer0 millis setup, Serial.begin, EEPROM
     // read, hex-print via Stream::print) is substantially larger than the
     // bare-asm equivalent. Give it a generous step budget.
-    sys.gpio.portd.pin_input = 1 << 2; // hold PD2 high (INPUT_PULLUP)
+    sys.gpio.portd.set_pin_input(1 << 2); // hold PD2 high (INPUT_PULLUP)
     for _ in 0..500_000 {
         if sys.step_one().is_none() {
             break;
@@ -602,13 +602,13 @@ fn arduino_eeprom_int_persistent_counter() {
     // (falling edge) → ISR bumps `counter` + sets `dirty` → loop() flushes
     // to EEPROM (`EEPROM.update` reads first, writes only on diff).
     for _ in 0..3 {
-        sys.gpio.portd.pin_input = 1 << 2;
+        sys.gpio.portd.set_pin_input(1 << 2);
         for _ in 0..10_000 {
             if sys.step_one().is_none() {
                 break;
             }
         }
-        sys.gpio.portd.pin_input = 0;
+        sys.gpio.portd.set_pin_input(0);
         for _ in 0..50_000 {
             if sys.step_one().is_none() {
                 break;
@@ -938,7 +938,7 @@ fn bit_ops_combined() {
 
     // PORTB.5 was set by `sbi 0x05, 5` then cleared by `cbi 0x05, 5`
     assert_eq!(
-        sys.gpio.portb.port & 0x20,
+        sys.gpio.portb.port() & 0x20,
         0,
         "PORTB bit 5 should be clear after CBI"
     );
@@ -1328,7 +1328,7 @@ fn int0_eeprom_counter_persists_across_falling_edges() {
     sys.load_elf(elf).expect("ELF load failed");
 
     // Hold PD2 high at boot so the very first falling edge is unambiguous.
-    sys.gpio.portd.pin_input = 1 << 2;
+    sys.gpio.portd.set_pin_input(1 << 2);
 
     // boot — firmware sends the initial counter as ASCII hex
     //
@@ -1359,14 +1359,14 @@ fn int0_eeprom_counter_persists_across_falling_edges() {
     for _ in 0..3 {
         // Hold high (no edge yet) — give the extint controller a chance to
         // observe the high level.
-        sys.gpio.portd.pin_input = 1 << 2;
+        sys.gpio.portd.set_pin_input(1 << 2);
         for _ in 0..100 {
             if sys.step_one().is_none() {
                 break;
             }
         }
         // Drive PD2 low — falling edge → INT0 latches → ISR fires.
-        sys.gpio.portd.pin_input = 0;
+        sys.gpio.portd.set_pin_input(0);
         for _ in 0..3000 {
             if sys.step_one().is_none() {
                 break;

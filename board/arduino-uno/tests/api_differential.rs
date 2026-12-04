@@ -12,12 +12,13 @@ enum Ext {
 fn ext(b: &mut ArduinoUnoSystem, op: &Ext, _: &mut Vec<essiun_core::debug::BreakpointId>, _: bool) {
     match *op {
         Ext::Int0(high) => {
-            let pin = &mut b.soc_mut().gpio.portd.pin_input;
-            if high {
-                *pin |= 1 << 2
+            let port = &mut b.soc_mut().gpio.portd;
+            let pin = port.pin_input();
+            port.set_pin_input(if high {
+                pin | (1 << 2)
             } else {
-                *pin &= !(1 << 2)
-            }
+                pin & !(1 << 2)
+            });
         }
         Ext::Adc(raw) => b.soc_mut().adc.set_channel_raw(0, raw),
     }

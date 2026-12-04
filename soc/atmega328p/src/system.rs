@@ -869,11 +869,11 @@ impl Atmega328pSystem {
         match io.register {
             Gpio => match addr {
                 0x24 => self.gpio.portb.ddr = byte,
-                0x25 => self.gpio.portb.port = byte,
+                0x25 => self.gpio.portb.set_port(byte),
                 0x27 => self.gpio.portc.ddr = byte,
-                0x28 => self.gpio.portc.port = byte,
+                0x28 => self.gpio.portc.set_port(byte),
                 0x2a => self.gpio.portd.ddr = byte,
-                0x2b => self.gpio.portd.port = byte,
+                0x2b => self.gpio.portd.set_port(byte),
                 _ => unreachable!(),
             },
             Gpior => {}
@@ -1158,13 +1158,13 @@ impl Atmega328pSystem {
         match addr {
             0x23 => Some(self.gpio.portb.read_pin()),
             0x24 => Some(self.gpio.portb.ddr),
-            0x25 => Some(self.gpio.portb.port),
+            0x25 => Some(self.gpio.portb.port()),
             0x26 => Some(self.gpio.portc.read_pin()),
             0x27 => Some(self.gpio.portc.ddr),
-            0x28 => Some(self.gpio.portc.port),
+            0x28 => Some(self.gpio.portc.port()),
             0x29 => Some(self.gpio.portd.read_pin()),
             0x2a => Some(self.gpio.portd.ddr),
-            0x2b => Some(self.gpio.portd.port),
+            0x2b => Some(self.gpio.portd.port()),
             0x5d => Some(self.cpu.sp as u8),
             0x5e => Some((self.cpu.sp >> 8) as u8),
             0x5f => Some(self.cpu.sreg),
@@ -1197,13 +1197,13 @@ impl Atmega328pSystem {
         for (addr, value) in [
             (0x23, self.gpio.portb.read_pin()),
             (0x24, self.gpio.portb.ddr),
-            (0x25, self.gpio.portb.port),
+            (0x25, self.gpio.portb.port()),
             (0x26, self.gpio.portc.read_pin()),
             (0x27, self.gpio.portc.ddr),
-            (0x28, self.gpio.portc.port),
+            (0x28, self.gpio.portc.port()),
             (0x29, self.gpio.portd.read_pin()),
             (0x2a, self.gpio.portd.ddr),
-            (0x2b, self.gpio.portd.port),
+            (0x2b, self.gpio.portd.port()),
             (0x5d, self.cpu.sp as u8),
             (0x5e, (self.cpu.sp >> 8) as u8),
             (0x5f, self.cpu.sreg),
@@ -1272,12 +1272,19 @@ impl Atmega328pSystem {
             self.cpu.sreg = io[0x3F];
         }
 
+        // Only PORT writes can change the released-pin pull-up cache.
         self.gpio.portb.ddr = io[0x04];
-        self.gpio.portb.port = io[0x05];
+        if self.bus.is_io_dirty(0x25) {
+            self.gpio.portb.set_port(io[0x05]);
+        }
         self.gpio.portc.ddr = io[0x07];
-        self.gpio.portc.port = io[0x08];
+        if self.bus.is_io_dirty(0x28) {
+            self.gpio.portc.set_port(io[0x08]);
+        }
         self.gpio.portd.ddr = io[0x0A];
-        self.gpio.portd.port = io[0x0B];
+        if self.bus.is_io_dirty(0x2B) {
+            self.gpio.portd.set_port(io[0x0B]);
+        }
 
         // PINx writes bypass the I/O mirror. The bus stores their write mask
         // separately so write-1-to-toggle affects exactly the written bits.
@@ -1291,7 +1298,7 @@ impl Atmega328pSystem {
         {
             let (dirty, toggle) = self.bus.pinx_toggle(i);
             if dirty {
-                port.port ^= toggle;
+                port.set_port(port.port() ^ toggle);
             }
         }
 
@@ -1686,7 +1693,7 @@ mod tests {
             sys.cpu.sp = u16::from_le_bytes([next(), next()]);
             sys.cpu.sreg = next();
             for port in [&mut sys.gpio.portb, &mut sys.gpio.portc, &mut sys.gpio.portd] {
-                port.ddr = next(); port.port = next(); port.pin_input = next();
+                port.ddr = next(); port.set_port(next()); port.set_pin_input(next());
             }
             for &addr in PERIPHERAL_IO_ADDRS {
                 let value = next();
@@ -1783,7 +1790,7 @@ mod tests {
         fn window_budget_precedes_reference_irq(seed in proptest::prelude::any::<u64>()) {
             let mut sys = Atmega328pSystem::new();
             sys.cpu.sreg = 0x80;
-            sys.gpio.portd.pin_input = 0xff;
+            sys.gpio.portd.set_pin_input(0xff);
             sys.extint.prime_pins(sys.gpio.portb.read_pin(), sys.gpio.portc.read_pin(), sys.gpio.portd.read_pin());
             sys.timer0.io_write(TimerBase::Timer0, 0x46, seed as u8);
             sys.timer0.io_write(TimerBase::Timer0, 0x6e, 1);
@@ -1998,9 +2005,10 @@ mod tests {
 
         // PORTB should be 0xFF ^ 0x20 = 0xDF (only bit 5 toggled)
         assert_eq!(
-            sys.gpio.portb.port, 0xDF,
+            sys.gpio.portb.port(),
+            0xDF,
             "SBI PINB,5 should toggle only bit 5, got PORTB=0x{:02X}",
-            sys.gpio.portb.port
+            sys.gpio.portb.port()
         );
     }
 
@@ -3072,9 +3080,13 @@ mod tests {
     fn drive_pd_bit(sys: &mut Atmega328pSystem, bit: u8, high: bool) {
         let mask = 1u8 << bit;
         if high {
-            sys.gpio.portd.pin_input |= mask;
+            sys.gpio
+                .portd
+                .set_pin_input(sys.gpio.portd.pin_input() | mask);
         } else {
-            sys.gpio.portd.pin_input &= !mask;
+            sys.gpio
+                .portd
+                .set_pin_input(sys.gpio.portd.pin_input() & !mask);
         }
     }
 
@@ -3100,7 +3112,7 @@ mod tests {
         // PD2 from low to high enters the INT0 vector (word addr 0x02).
         let mut sys = Atmega328pSystem::new();
         sys.cpu.sp = 0x08FF;
-        sys.gpio.portd.pin_input = 0b1111_1011; // PD2 low initially
+        sys.gpio.portd.set_pin_input(0b1111_1011); // PD2 low initially
         install_reset_jump(&mut sys);
 
         let mut pc = MAIN_PC_BYTE;
@@ -3171,7 +3183,7 @@ mod tests {
         // then drive a falling edge and verify the ISR runs.
         let mut sys = Atmega328pSystem::new();
         sys.cpu.sp = 0x08FF;
-        sys.gpio.portd.pin_input = 0xFF; // PD2 high
+        sys.gpio.portd.set_pin_input(0xFF); // PD2 high
         install_reset_jump(&mut sys);
 
         let mut pc = MAIN_PC_BYTE;
@@ -3280,7 +3292,7 @@ mod tests {
         // PCMSK0 enables PB3 only. Toggling PB3 must enter PCINT0_vect.
         let mut sys = Atmega328pSystem::new();
         sys.cpu.sp = 0x08FF;
-        sys.gpio.portb.pin_input = 0xFF;
+        sys.gpio.portb.set_pin_input(0xFF);
         install_reset_jump(&mut sys);
 
         let mut pc = MAIN_PC_BYTE;
@@ -3314,7 +3326,9 @@ mod tests {
         for _ in 0..(1 + 5) {
             sys.step_one();
         }
-        sys.gpio.portb.pin_input ^= 1 << 3;
+        sys.gpio
+            .portb
+            .set_pin_input(sys.gpio.portb.pin_input() ^ 1 << 3);
         let mut entered = false;
         for _ in 0..40 {
             sys.step_one();
@@ -3332,7 +3346,7 @@ mod tests {
         // PCMSK0 enables PB3 only; change PB4 — no ISR.
         let mut sys = Atmega328pSystem::new();
         sys.cpu.sp = 0x08FF;
-        sys.gpio.portb.pin_input = 0xFF;
+        sys.gpio.portb.set_pin_input(0xFF);
         install_reset_jump(&mut sys);
 
         let mut pc = MAIN_PC_BYTE;
@@ -3364,7 +3378,9 @@ mod tests {
         for _ in 0..(1 + 5) {
             sys.step_one();
         }
-        sys.gpio.portb.pin_input ^= 1 << 4;
+        sys.gpio
+            .portb
+            .set_pin_input(sys.gpio.portb.pin_input() ^ 1 << 4);
         for _ in 0..40 {
             sys.step_one();
         }
@@ -3382,7 +3398,7 @@ mod tests {
         // number. We verify by observing which ISR sentinel lands first.
         let mut sys = Atmega328pSystem::new();
         sys.cpu.sp = 0x08FF;
-        sys.gpio.portd.pin_input = 0xFF; // PD2 high
+        sys.gpio.portd.set_pin_input(0xFF); // PD2 high
         install_reset_jump(&mut sys);
 
         let mut pc = MAIN_PC_BYTE;
@@ -3476,8 +3492,8 @@ mod tests {
         // SEI — we only want to assert that PCIF0 latches in the same step
         // as the OUT, independent of ISR entry.
         sys.gpio.portb.ddr = 0xFF;
-        sys.gpio.portb.port = 0x00;
-        sys.gpio.portb.pin_input = 0x00;
+        sys.gpio.portb.set_port(0x00);
+        sys.gpio.portb.set_pin_input(0x00);
         // Prime the extint snapshot with the current pin levels so the first
         // observe call after configuration won't fabricate an edge from the
         // default "no previous sample" state.
@@ -3527,7 +3543,7 @@ mod tests {
         // Single step: the OUT must drive PB3 high *and* PCINT0 must observe
         // the change within the same step.
         sys.step_one();
-        assert_eq!(sys.gpio.portb.port, 1 << 3, "OUT PORTB must update PORTB");
+        assert_eq!(sys.gpio.portb.port(), 1 << 3, "OUT PORTB must update PORTB");
         assert!(
             sys.extint.pcint_pending(0),
             "PCIF0 must be set in the same step as the OUT that drove PB3 high"

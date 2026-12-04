@@ -546,8 +546,8 @@ fn compare_slices(mut reference: Atmega328pSystem, mut batched: Atmega328pSystem
         limit += sizes[i % sizes.len()];
         if i % 13 == 0 {
             let value = if i & 1 == 0 { 1 << 2 } else { 0 };
-            reference.gpio.portd.pin_input = value;
-            batched.gpio.portd.pin_input = value;
+            reference.gpio.portd.set_pin_input(value);
+            batched.gpio.portd.set_pin_input(value);
             reference
                 .adc
                 .set_channel_voltage_mv(0, (i as u32 * 37) % 5000, 5000);
@@ -629,7 +629,7 @@ fn run_until_assembled_slice_equivalence() {
             for sys in [&mut a, &mut b] {
                 sys.eeprom.set_write_cycles(20);
                 sys.eeprom.set_cell(0, 5);
-                sys.gpio.portd.pin_input = 1 << 2;
+                sys.gpio.portd.set_pin_input(1 << 2);
             }
         }
         if name == "wdt_recovery" {
@@ -860,8 +860,8 @@ fn interrupt_eeprom_and_watchdog_traces() {
             b.eeprom.set_write_cycles(20);
             a.eeprom.set_cell(0, 5);
             b.eeprom.set_cell(0, 5);
-            a.gpio.portd.pin_input = 1 << 2;
-            b.gpio.portd.pin_input = 1 << 2;
+            a.gpio.portd.set_pin_input(1 << 2);
+            b.gpio.portd.set_pin_input(1 << 2);
         }
         if name == "wdt_recovery" {
             for i in 0..16 {
@@ -877,8 +877,8 @@ fn interrupt_eeprom_and_watchdog_traces() {
         }
         for step in 0..10_000 {
             if name == "int0_eeprom_counter" && step == 1000 {
-                a.gpio.portd.pin_input = 0;
-                b.gpio.portd.pin_input = 0;
+                a.gpio.portd.set_pin_input(0);
+                b.gpio.portd.set_pin_input(0);
             }
             assert_eq!(a.step_one_reference(), b.step_one(), "{name} step {step}");
             if step % 100 == 0 {
@@ -1027,7 +1027,7 @@ fn compare_io_program(code: &[u16], setup: impl Fn(&mut Atmega328pSystem), slice
 fn inject_inputs(i: usize, a: &mut Atmega328pSystem, b: &mut Atmega328pSystem) {
     assert_eq!(a.push_uart_rx_timed(i as u8), b.push_uart_rx_timed(i as u8));
     for sys in [a, b] {
-        sys.gpio.portd.pin_input = ((i & 1) << 2) as u8;
+        sys.gpio.portd.set_pin_input(((i & 1) << 2) as u8);
         sys.adc.set_channel_raw(0, ((i * 137) & 1023) as u16);
     }
 }
