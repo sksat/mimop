@@ -116,7 +116,10 @@ pub struct Hart {
     inhibit: u32,
     mcycle: u64,
     minstret: u64,
-    reservation: bool,
+    /// Hazard3's local monitor is one bit; the reserved 16-byte granule
+    /// stands in for the RP2350 global exclusive monitor (datasheet 2.1.6),
+    /// which a plain bus without exclusive tracking does not provide.
+    reservation: Option<u32>,
     sleeping: bool,
 }
 impl Hart {
@@ -135,7 +138,7 @@ impl Hart {
             inhibit: 5,
             mcycle: 0,
             minstret: 0,
-            reservation: false,
+            reservation: None,
             sleeping: false,
         }
     }
@@ -225,6 +228,8 @@ impl Hart {
         } else {
             0
         };
+        // OR, not add, as in hazard3_csr.v; the RP2350 datasheet requires a
+        // 64-byte aligned vectored mtvec, so the two agree for valid bases.
         self.pc = (self.mtvec & !3) | vector;
         StepOutcome::Trap { mcause: cause }
     }
@@ -473,7 +478,7 @@ impl Hart {
                 }
                 Insn::Atomic { kind, rd, rs1, rs2 } => {
                     if kind != AtomicKind::Sc {
-                        self.reservation = false;
+                        self.reservation = None;
                     }
                     let addr = self.reg(rs1 as usize);
                     if addr & 3 != 0 {
@@ -485,11 +490,11 @@ impl Hart {
                                 .read_exclusive_status(ctx, addr, AccessWidth::Word)
                                 .map_err(|_| Fault::Trap(5))?;
                             self.set_reg(rd as usize, v);
-                            self.reservation = ok
+                            self.reservation = ok.then_some(addr & !15)
                         }
                         AtomicKind::Sc => {
-                            let reserved = self.reservation;
-                            self.reservation = false;
+                            let reserved = self.reservation == Some(addr & !15);
+                            self.reservation = None;
                             bus.probe(ctx, addr, AccessWidth::Word, BusAccessKind::Write)
                                 .map_err(|_| Fault::Trap(7))?;
                             let ok = if reserved {
@@ -537,7 +542,7 @@ impl Hart {
                                 AtomicKind::MaxUnsigned => v.max(b),
                                 AtomicKind::Lr | AtomicKind::Sc => unreachable!("handled above"),
                             };
-                            self.reservation = false;
+                            self.reservation = None;
                             if !bus
                                 .write_exclusive(ctx, addr, AccessWidth::Word, new)
                                 .map_err(|_| Fault::Trap(7))?
@@ -588,7 +593,7 @@ impl Hart {
                     next = self.mepc;
                     self.mstatus =
                         (self.mstatus & !0x88) | ((self.mstatus & 0x80) >> 4) | 0x80 | 0x1800;
-                    self.reservation = false
+                    self.reservation = None
                 }
                 Insn::Wfi => self.sleeping = true,
             }

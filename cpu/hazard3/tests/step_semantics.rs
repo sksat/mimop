@@ -185,6 +185,25 @@ fn sc_with_valid_local_monitor_uses_global_address_check() {
 }
 
 #[test]
+fn sc_outside_reserved_granule_fails() {
+    // RP2350 global exclusive monitor: a 16-byte reservation granule
+    // (datasheet 2.1.6). A plain RAM bus has no monitor of its own.
+    let mut h = Hart::new(Hazard3Config::default());
+    let mut b = Ram::new();
+    code(&mut b, 0, 0x100525af);
+    code(&mut b, 4, 0x1855a5af); // sc.w x11,x5,(x11)
+    b.load(0x200, &7u32.to_le_bytes());
+    b.load(0x210, &8u32.to_le_bytes());
+    h.set_reg(10, 0x200);
+    h.set_reg(5, 9);
+    assert_eq!(run(&mut h, &mut b), StepOutcome::Retired);
+    h.set_reg(11, 0x210);
+    assert_eq!(run(&mut h, &mut b), StepOutcome::Retired);
+    assert_eq!(h.reg(11), 1);
+    assert_eq!(b.word(0x210), 8);
+}
+
+#[test]
 fn failed_lr_and_amo_clear_local_monitor() {
     for faulting in [0x100525af, 0x005525af] {
         let mut h = Hart::new(Hazard3Config::default());
