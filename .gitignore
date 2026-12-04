@@ -2,6 +2,7 @@
 soc/rp2040/tests/firmware-rs/target
 soc/rp2040/tests/firmware-rtt/target/
 soc/rp2040/tests/firmware-defmt/target/
+soc/rp2040/tests/firmware-embassy/target/
 
 # Firmware build artifacts (rebuilt from .s sources by tests)
 soc/rp2040/tests/firmware/*.o

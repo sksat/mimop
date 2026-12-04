@@ -1,0 +1,24 @@
+[package]
+name = "essiun-test-fw-embassy"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Standalone workspace: embassy-rp selects critical-section and executor
+# features that must not unify with the emulator workspace.
+[workspace]
+
+[dependencies]
+embassy-rp = { version = "=0.10.0", features = ["rp2040", "time-driver", "critical-section-impl"] }
+embassy-executor = { version = "=0.10.0", features = ["platform-cortex-m", "executor-thread"] }
+embassy-time = "=0.5.1"
+embedded-io-async = "0.7.0"
+cortex-m-rt = "0.7.5"
+panic-halt = "1.0"
+
+[profile.release]
+opt-level = "s"
+lto = false
+codegen-units = 1
+debug = true
+strip = false

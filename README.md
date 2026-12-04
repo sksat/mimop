@@ -42,6 +42,11 @@ silicon yet (hardware-in-the-loop testing is planned).
 
 **RP2040** (most complete target)
 
+- Embassy support: `embassy-rp` 0.10.0 on Raspberry Pi Pico runs the thread
+  executor, `embassy-time` 0.5.1 alarms, GPIO output, blocking UART and
+  interrupt-driven `BufferedUart` in end-to-end fixtures. Other Embassy
+  drivers are untested; RP2350 Embassy firmware is not yet supported.
+
 - CPU: the ARMv6-M Thumb instruction set except `SVC`, dual core with the
   SIO inter-core FIFO, hardware spinlocks and the core1 boot-ROM launch
   handshake (pico-sdk `multicore_launch_core1` works unmodified).

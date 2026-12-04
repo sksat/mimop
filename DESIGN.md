@@ -572,6 +572,12 @@ RP2040 の PL011 TX は UARTEN・TXE とボーレート設定がそろうと、F
 | CLI / WASM bridge | ユーザーインターフェース | BoardSystem trait 経由でアクセス |
 | peripheral-ip/ | ベンダ非依存の IP モデル | `pl011::Uart` (RP2040/RP2350 共通)、RX ペーシングもここに 1 箇所 |
 
+#### RP2040 の embassy-rp 対応範囲
+
+embassy-rp 0.10.0 の Pico 用ファームウェアに必要な初期化経路として、boot2 の CRC による VTOR 選択、PSM (RP2040 データシート §2.13)、RESETS (§2.14)、VREG_AND_CHIP_RESET (§2.10.6、§2.11) のレジスタモデル、PL011 の TX ペーシング・IFLS・DMACR・受信タイムアウト (RT)、UART0/1 の NVIC IRQ 20/21 配線を追加した。`soc/rp2040/tests/firmware-embassy` の ELF と UART 期待値を使う E2E テストは、thread executor の WFE/SEV、TIMER alarm 0 を使う embassy-time、spawn したタスク、GPIO25 の出力トグル、blocking UART、および `BufferedUart` の IRQ 送信と短い受信行を完了させる RT 割り込みを通す。異なる `run_until` の分割でも UART 出力と最終 CPU 状態が一致することを確かめる。GPIO25 は各 UART 行の後の時点で出力レベルを検査し、遷移 tick の精度は検査しない。
+
+boot2 と boot ROM は実行しないため ROM 関数は利用できず、embassy-rp の flash / ROM 関数 API は未対応。USB と multicore spawn は未検証 (embassy の core1 起動経路は通していない)。async DMA UART も未検証。クロックは固定で、PLL / XOSC は即時 lock とし、周波数を CLOCKS の設定から導出しない。RESETS はアクセスを gate せず、PSM の PROC0 自己リセットもモデル化していない。RP2350 の embassy-rp ファームウェアはこの対応範囲に含まず、未検証。
+
 ### 10.4 ピン番号の扱い
 
 MCU 内部のピン番号とボード上のピン番号は別概念として扱う。
@@ -1506,6 +1512,7 @@ Phase S (axiomatic property-based spec、§13.7、S-0/S-1 は全系と並行可�
 - Phase S-2: 3 ISA 代表命令の Layer 1 IR 実装が目標を達成。`soc/*/src/isa_spec/` 配下に `pub const X: InstructionSpec<...>` を: **RP2040 (Thumb-16) 61 specs / RP2350 (Thumb-2) 274 specs / ATmega328P (AVR) 31 specs**。各 ISA で当初目標の「代表命令 20〜30 個」を満たしまたは超過。
 - Phase S-3: Layer 2 assertion DSL 完成。`core/src/assert_dsl/{lexer, parser, evaluator}.rs` (再帰下降パーサ、レジスタ・メモリ・論理演算子) と `cli/src/{assert_cmd, check}.rs` の CLI `--assert <EXPR>` / `--fixture <PATH>` 統合 (`check.rs:33,39`)。旧 `--expect-reg` は完全に削除 (リポジトリ全体で参照ゼロ)。firmware test 書き換え PoC として `soc/rp2040/tests/firmware_signature.rs` が `testkit::firmware_fixture::BoardAssertContext` を経由して fixture 駆動 (`run_board_per_fixture`)、TOML fixture は `soc/rp2350/tests/fixtures/cpu/` 等に多数。
 - Phase S-5: AVR Layer 1/Layer 2 完備。(a) 84 specs が ATmega328P の全 83 DecodedInsn variants を網羅 (`isa_spec_runner.rs` で実走)。(b) `cpu_pbt.rs` の sequence test 群 (PUSH/POP round-trip、STS/LDS、BST↔BLD、ADIW/SBIW、ポインタ post-inc/pre-dec、RET/IJMP/ICALL、LPM、SUBI≡SUB 等価性、SWAP involution、displacement LDD/STD、INC/DEC、CP-vs-SUB 等) を S-3 Layer 2 assertion DSL 経由の firmware integration test に移行 (`tests/firmware_signature.rs` の 19 fixture tests、`tests/firmware/*.S` の deterministic AVR ELF + `tests/fixtures/firmware_signature/*.toml`)。`cpu_pbt.rs` は 459 → 80 行に縮減 (decoder robustness 3 proptest のみ残置)。proptest random axis は Layer 1 spec で carries、composition は firmware fixture で representative cases pin、cyclic dev-dep 回避のため runner 内に RawAtmega328p shim を内蔵。
+- RP2040 の embassy-rp 0.10.0 (限定的な E2E): Pico 用の thread executor、TIMER alarm、blocking UART、`BufferedUart` IRQ と RT 受信を ELF と byte 単位の UART 期待値で確認。対応範囲と未検証項目は §10.3 を参照。
 
 - Phase H の CLI 基盤: `essiun-wave` の決定的な入力・VCD 記録・stimulus 変換を `run` / `check` に統合済み (§11.6、§13.5)。波形 UI は未着手。
 
