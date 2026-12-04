@@ -3,6 +3,7 @@
 //! These test realistic scenarios: multi-instruction programs, peripheral interaction,
 //! Timer IRQ handling, SIO HW divider, UART TX, GPIO control, and SRAM bank contention.
 
+use essiun_core::board::FaultPolicy;
 use essiun_core::time::Tick;
 use essiun_rp2040::bus::WriteKind;
 use essiun_rp2040::system::Rp2040System;
@@ -4193,6 +4194,39 @@ fn nested_irq_preemption_and_return() {
         !sys.core0.nvic.is_active(0),
         "IRQ0 should no longer be active"
     );
+}
+
+#[test]
+fn nested_exception_return_to_thread_faults_without_unstacking() {
+    let mut sys = Rp2040System::new();
+    sys.set_fault_policy(FaultPolicy::HaltBeforeDelivery);
+    let handler = 0x2000_1000;
+    let frame_sp = 0x2004_0000;
+    load_instructions(&mut sys, handler, &[0x4770]);
+    sys.core0.cpu.mode = essiun_rp2040::cpu::state::ExecMode::Handler;
+    sys.core0.cpu.ipsr = 17;
+    sys.core0.cpu.lr = essiun_rp2040::cpu::exception::EXC_RETURN_THREAD_MSP;
+    sys.core0.cpu.sp_main = frame_sp;
+    sys.core0.cpu.r[0] = 0x55;
+    sys.core0.nvic.set_active(0);
+    sys.core0.nvic.set_active(1);
+    sys.bus
+        .sram_mut()
+        .load(frame_sp + 28, &(1u32 << 24).to_le_bytes());
+
+    sys.step_one();
+
+    assert!(sys.is_halted());
+    assert!(sys.halt_reason().unwrap().contains("InvalidReturn"));
+    assert_eq!(
+        sys.core0.cpu.mode,
+        essiun_rp2040::cpu::state::ExecMode::Handler
+    );
+    assert_eq!(sys.core0.cpu.ipsr, 17);
+    assert_eq!(sys.core0.cpu.sp_main, frame_sp);
+    assert_eq!(sys.core0.cpu.r[0], 0x55);
+    assert!(sys.core0.nvic.is_active(0));
+    assert!(sys.core0.nvic.is_active(1));
 }
 
 /// Same-priority IRQ must NOT preempt an active handler.

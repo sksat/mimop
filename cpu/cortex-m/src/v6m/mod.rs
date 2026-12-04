@@ -1,6 +1,8 @@
-//! ARMv6-M (Cortex-M0 / M0+) core: register state, Thumb decoder, PC-tagged
-//! decode cache, executor, exception entry / return, and per-core SCS.
-//! Fused loops belong to the embedding SoC (DESIGN.md §10.13).
+//! ARMv6-M core state, Thumb execution, and exception behavior (ARM ARM B1.5).
+//! This module owns the SCS, pending-exception arbitration, and exception entry
+//! and return. The embedding SoC owns PPB address routing, virtual time and
+//! deadlines, debug halt, reset, and fused execution loops. It supplies the
+//! SysTick external-reference period and SYST_CALIB value when creating an SCS.
 
 pub mod decode;
 pub mod decode_cache;
@@ -12,14 +14,7 @@ pub mod scs;
 pub mod state;
 pub mod systick;
 
-/// Static ARMv6-M implementation profile. Cortex-M0 and M0+ differ in
-/// optional features (unprivileged Thread mode, VTOR, MPU); STM32 M0 parts
-/// will express those here as associated constants, without `dyn`.
-///
-/// Being generic over the profile also keeps the state and executor code
-/// monomorphized in the embedding SoC crate's codegen unit, as it was before
-/// the core left the SoC crate; non-generic code would reach the SoC's fused
-/// loops only through thin-LTO import (DESIGN.md §10.13).
+/// Static core profile for monomorphized ARMv6-M execution in an embedding SoC.
 pub trait V6mProfile: 'static + Copy + std::fmt::Debug + Eq + Default {}
 
 /// Cortex-M0+ profile.
@@ -28,4 +23,5 @@ pub struct CortexM0Plus;
 
 impl V6mProfile for CortexM0Plus {}
 
+/// Architectural register and execution state used by the embedding SoC.
 pub use state::{Apsr, CpuState, ExecMode, Registers};

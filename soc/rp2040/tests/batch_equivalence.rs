@@ -4020,6 +4020,8 @@ fn fused_dual_compute_sleep_fault_and_return() {
                 s.core1.cpu.lr = 0xffff_fff9;
                 s.core1.cpu.sp_main = 0x2002_0000;
                 s.core1.cpu.mode = essiun_rp2040::cpu::state::ExecMode::Handler;
+                s.core1.cpu.ipsr = 16;
+                s.core1.nvic.set_active(0);
                 s.core1.push_active_exception(16);
                 let frame: [u32; 8] = [1, 2, 3, 4, 5, 6, CORE1_CODE + 6, 0x0100_0000];
                 let bytes: Vec<u8> = frame.into_iter().flat_map(u32::to_le_bytes).collect();

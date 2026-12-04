@@ -1,4 +1,6 @@
-//! ARMv6-M system control space.
+//! ARMv6-M system control space (B3.3, B3.4) and exception arbitration.
+//! The SoC routes PPB accesses and supplies virtual time, the SysTick external
+//! reference period in processor ticks, and the SYST_CALIB register value.
 
 use super::nvic::Nvic;
 use super::systick::{self, SysTick};
@@ -6,11 +8,17 @@ use super::systick::{self, SysTick};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// ARMv6-M B1.5 exception identities used by arbitration and vector lookup.
 pub enum Exception {
+    /// Non-maskable interrupt.
     Nmi,
+    /// HardFault exception.
     HardFault,
+    /// Supervisor call.
     SvCall,
+    /// Deferred system-service exception.
     PendSv,
+    /// SysTick interrupt.
     SysTick,
+    /// External interrupt number, starting at zero.
     Irq(u8),
 }
 
@@ -115,7 +123,8 @@ pub struct Scs<const N: usize> {
 }
 
 impl<const N: usize> Scs<N> {
-    /// Create per-core SCS with SoC reference-clock ticks and calibration value.
+    /// Create per-core SCS with the SoC's external-reference period, in CPU ticks,
+    /// and its SYST_CALIB register value (ARMv6-M B3.3).
     pub fn new(reference_ticks: u64, calib: u32) -> Self {
         Self {
             nvic: Nvic::new(),
@@ -160,6 +169,11 @@ impl<const N: usize> Scs<N> {
         if primask { result.min(0) } else { result }
     }
 
+    /// Count active system and external exceptions for ExceptionReturn (ARMv6-M B1.5.8).
+    pub fn active_exception_count(&self) -> u32 {
+        self.scb.active.count_ones() + self.nvic.active().count_ones()
+    }
+
     fn pending_candidate(&self) -> Option<Exception> {
         let mut best = None;
         let mut pending = self.scb.pending;
@@ -184,14 +198,14 @@ impl<const N: usize> Scs<N> {
         best
     }
 
-    /// Select the highest pending exception that can preempt now.
+    /// Select a pending exception that can preempt under PRIMASK (ARMv6-M B1.5.5).
     pub fn highest_pending(&self, primask: bool) -> Option<Exception> {
         self.pending_candidate()
             .filter(|&e| self.priority(e) < self.execution_priority(primask))
     }
 
-    /// Select the highest pending exception that can preempt now.
-    pub fn highest_pending_for_wake(&self, _primask: bool) -> Option<Exception> {
+    /// Select a pending wake source using active priority while ignoring PRIMASK.
+    pub fn highest_pending_for_wake(&self) -> Option<Exception> {
         self.pending_candidate()
             .filter(|&e| self.priority(e) < self.execution_priority(false))
     }
@@ -384,7 +398,7 @@ mod tests {
         scs.scb.set_pending(Exception::PendSv);
         assert_eq!(scs.highest_pending(false), Some(Exception::PendSv));
         assert_eq!(scs.highest_pending(true), None);
-        assert_eq!(scs.highest_pending_for_wake(true), Some(Exception::PendSv));
+        assert_eq!(scs.highest_pending_for_wake(), Some(Exception::PendSv));
         scs.scb.set_pending(Exception::Nmi);
         assert_eq!(scs.highest_pending(true), Some(Exception::Nmi));
     }

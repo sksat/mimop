@@ -3995,7 +3995,7 @@ impl Rp2040System {
         let primask = cpu.primask;
 
         // ARMv6-M B1.5.2: WFE wake — check for pending IRQ ignoring PRIMASK
-        let should_wake_wfe = was_sleeping && scs.highest_pending_for_wake(primask).is_some();
+        let should_wake_wfe = was_sleeping && scs.highest_pending_for_wake().is_some();
 
         // ARMv6-M B1-226 ReturnAddress(): for IRQ, the stacked PC must be
         // "Address of Next Instruction to be executed after an interrupt".

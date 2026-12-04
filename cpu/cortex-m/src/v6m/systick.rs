@@ -1,4 +1,6 @@
-//! ARMv6-M SysTick, evaluated lazily in virtual processor-clock ticks.
+//! ARMv6-M SysTick (B3.3), evaluated lazily in virtual processor-clock ticks.
+//! The SoC supplies the external-reference period, virtual time and deadlines,
+//! debug-halt calls, and the SYST_CALIB value exposed through the SCS.
 
 /// ARMv6-M B3.3 SysTick control/status register offset.
 pub const SYST_CSR: u32 = 0x010;
@@ -30,7 +32,7 @@ pub const COUNTER_MASK: u32 = 0x00FF_FFFF;
 /// `next_fire` value when the counter cannot reach a 1 → 0 transition.
 pub const NEVER: u64 = u64::MAX;
 
-/// One core's SysTick.
+/// One core's 24-bit SysTick counter (ARMv6-M B3.3).
 #[derive(Debug, Clone)]
 pub struct SysTick {
     enable: bool,
