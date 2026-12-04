@@ -67,7 +67,8 @@ pnpm test:e2e                   # Playwright; run `pnpm exec playwright install 
 
 Many integration tests build small firmware images at test time. When a
 toolchain is missing, the tests that need it **skip** (they print a message
-and pass) rather than fail, so a plain `cargo test` works everywhere. A
+and pass) rather than fail, so a plain `cargo test` works everywhere. CI sets
+`ESSIUN_REQUIRE_FIRMWARE=1` so missing toolchains fail the suite. A
 change that touches those areas should be tested with the toolchains
 installed:
 

@@ -116,26 +116,6 @@ fn lock_across_processes() -> Option<File> {
     Some(file)
 }
 
-/// `cargo` arguments that build `essiun` into `target/<profile_dir>/`,
-/// where `profile_dir` is the directory this test binary was built into.
-///
-/// Cargo names each profile's output directory after the profile, except
-/// that `dev` (and `test`, which inherits from it) write to `debug/`. So
-/// the directory name maps back to a profile name for every profile,
-/// custom ones (`--profile ci` → `target/ci/`) included. Returns `None`
-/// for a non-UTF-8 directory name, which no cargo profile can produce.
-fn essiun_build_args(profile_dir: &std::ffi::OsStr) -> Option<Vec<String>> {
-    let profile = match profile_dir.to_str()? {
-        "debug" => "dev",
-        other => other,
-    };
-    Some(
-        ["build", "-p", "essiun", "--profile", profile]
-            .map(String::from)
-            .to_vec(),
-    )
-}
-
 /// Ask the OS for a free TCP port on loopback.
 ///
 /// The listener is dropped immediately, so there is a small race window before
@@ -188,50 +168,9 @@ fn start_bmp_server_with_firmware(
     fw_dir: &std::path::Path,
     bin_name: &str,
 ) -> Option<(std::process::Child, u16)> {
-    let elf_path = fw_dir.join(format!("target/thumbv6m-none-eabi/release/{}", bin_name));
+    let elf_path = essiun_testkit::firmware::build_thumbv6m_firmware(fw_dir, bin_name)?;
 
-    // Build firmware if needed
-    Command::new("cargo")
-        .args(["build", "--release", "--bin", bin_name])
-        .current_dir(fw_dir)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .ok()?;
-
-    if !elf_path.exists() {
-        return None;
-    }
-
-    // Find essiun binary — it's in target/<profile>/ (sibling of
-    // target/<profile>/deps/, where this test binary lives).
-    let test_exe = std::env::current_exe().ok()?;
-    let target_dir = test_exe.parent()?.parent()?; // target/debug/ or target/release/
-    let essiun = target_dir.join("essiun");
-    if !essiun.exists() {
-        // WF-G/WF-H: build into the same profile directory we are about to
-        // look in. A bare `cargo build -p essiun` always writes
-        // target/debug/essiun, so under `cargo test --release` or a custom
-        // `--profile` the fallback built a binary the check below could
-        // never find, and the tests silently skipped instead of running.
-        let args = essiun_build_args(target_dir.file_name()?)?;
-        // Pin the working directory to the workspace root rather than this
-        // crate's manifest dir: `cargo` would otherwise walk up from
-        // soc/rp2040 to find the workspace, which works today only because
-        // this crate happens to be a member. Naming the root directly removes
-        // that dependency (the test harness' own cwd is not guaranteed to be
-        // inside the workspace at all).
-        Command::new("cargo")
-            .args(&args)
-            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .ok()?;
-        if !essiun.exists() {
-            return None;
-        }
-    }
+    let essiun = essiun_testkit::cli_bin::essiun_cli();
 
     eprintln!("essiun binary: {:?}", essiun);
     eprintln!("firmware: {:?}", elf_path);
@@ -275,27 +214,6 @@ fn start_bmp_server_with_firmware(
     None
 }
 
-/// WF-H: the fallback `essiun` build targets the profile this test binary
-/// was built with, so the binary lands in the directory we look in.
-#[test]
-fn essiun_build_args_follow_the_test_profile_dir() {
-    let args = |dir: &str| essiun_build_args(std::ffi::OsStr::new(dir));
-    let expected = |profile: &str| {
-        Some(
-            ["build", "-p", "essiun", "--profile", profile]
-                .map(String::from)
-                .to_vec(),
-        )
-    };
-    // target/debug/ is the `dev` profile's output directory (and the
-    // `test` profile's, which inherits from it).
-    assert_eq!(args("debug"), expected("dev"));
-    assert_eq!(args("release"), expected("release"));
-    // A custom profile's directory is named after the profile itself;
-    // this is the case the old debug/release switch got wrong.
-    assert_eq!(args("ci"), expected("ci"));
-}
-
 /// WF-H: [`serialize`] also holds an OS file lock, so a second handle —
 /// standing in for another `cargo test` process — cannot take it.
 ///
@@ -321,7 +239,13 @@ fn serialize_holds_a_cross_process_file_lock() {
 fn probe_rs_info_discovers_dp_and_ap() {
     let _guard = serialize();
     if !probe_rs_available() {
-        eprintln!("skipping: probe-rs not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip("probe-rs not available");
+        return;
+    }
+    if !essiun_testkit::firmware::thumbv6m_rust_std_installed() {
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "missing thumbv6m-none-eabi rust-std for BMP firmware",
+        );
         return;
     }
 
@@ -331,8 +255,7 @@ fn probe_rs_info_discovers_dp_and_ap() {
             (s, port)
         }
         None => {
-            eprintln!("skipping: could not start BMP server (firmware build unavailable?)");
-            return;
+            panic!("could not start BMP server");
         }
     };
 
@@ -390,7 +313,13 @@ fn probe_rs_info_discovers_dp_and_ap() {
 fn probe_rs_run_downloads_and_executes() {
     let _guard = serialize();
     if !probe_rs_available() {
-        eprintln!("skipping: probe-rs not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip("probe-rs not available");
+        return;
+    }
+    if !essiun_testkit::firmware::thumbv6m_rust_std_installed() {
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "missing thumbv6m-none-eabi rust-std for BMP firmware",
+        );
         return;
     }
 
@@ -400,20 +329,14 @@ fn probe_rs_run_downloads_and_executes() {
             s
         }
         None => {
-            eprintln!("skipping: could not start BMP server");
-            return;
+            panic!("could not start BMP server");
         }
     };
 
     // Find chip description file
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let chip_yaml = manifest_dir.join("essiun-bmp-chip.yaml");
-    if !chip_yaml.exists() {
-        eprintln!("skipping: essiun-bmp-chip.yaml not found");
-        let _ = server.kill();
-        let _ = server.wait();
-        return;
-    }
+    assert!(chip_yaml.exists(), "essiun-bmp-chip.yaml not found");
 
     let probe_arg = format!("1d50:6018:127.0.0.1:{}", port);
     let output = Command::new("timeout")
@@ -477,7 +400,13 @@ fn probe_rs_run_downloads_and_executes() {
 fn probe_rs_run_defmt_output() {
     let _guard = serialize();
     if !probe_rs_available() {
-        eprintln!("skipping: probe-rs not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip("probe-rs not available");
+        return;
+    }
+    if !essiun_testkit::firmware::thumbv6m_rust_std_installed() {
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "missing thumbv6m-none-eabi rust-std for BMP firmware",
+        );
         return;
     }
 
@@ -487,19 +416,13 @@ fn probe_rs_run_defmt_output() {
             s
         }
         None => {
-            eprintln!("skipping: could not start BMP server (defmt firmware build unavailable?)");
-            return;
+            panic!("could not start BMP server");
         }
     };
 
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let chip_yaml = manifest_dir.join("essiun-bmp-chip.yaml");
-    if !chip_yaml.exists() {
-        eprintln!("skipping: essiun-bmp-chip.yaml not found");
-        let _ = server.kill();
-        let _ = server.wait();
-        return;
-    }
+    assert!(chip_yaml.exists(), "essiun-bmp-chip.yaml not found");
 
     let probe_arg = format!("1d50:6018:127.0.0.1:{}", port);
     let output = Command::new("timeout")
@@ -562,7 +485,13 @@ fn probe_rs_run_defmt_output() {
 fn probe_rs_attach_reads_rtt() {
     let _guard = serialize();
     if !probe_rs_available() {
-        eprintln!("skipping: probe-rs not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip("probe-rs not available");
+        return;
+    }
+    if !essiun_testkit::firmware::thumbv6m_rust_std_installed() {
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "missing thumbv6m-none-eabi rust-std for BMP firmware",
+        );
         return;
     }
 
@@ -572,19 +501,13 @@ fn probe_rs_attach_reads_rtt() {
             s
         }
         None => {
-            eprintln!("skipping: could not start BMP server");
-            return;
+            panic!("could not start BMP server");
         }
     };
 
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let chip_yaml = manifest_dir.join("essiun-bmp-chip.yaml");
-    if !chip_yaml.exists() {
-        eprintln!("skipping: essiun-bmp-chip.yaml not found");
-        let _ = server.kill();
-        let _ = server.wait();
-        return;
-    }
+    assert!(chip_yaml.exists(), "essiun-bmp-chip.yaml not found");
 
     let fw_elf =
         manifest_dir.join("tests/firmware-rtt/target/thumbv6m-none-eabi/release/rtt_hello");

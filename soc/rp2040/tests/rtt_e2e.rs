@@ -5,7 +5,7 @@
 //!
 //! The firmware is built in a separate workspace (tests/firmware-rtt/)
 //! to avoid critical-section feature flag conflicts with the main workspace.
-//! Build it with: cd tests/firmware-rtt && cargo build --release
+//! The tests build it on demand.
 
 use essiun_core::debug::DebugTarget;
 use essiun_core::rtt;
@@ -13,21 +13,10 @@ use essiun_core::time::Tick;
 use essiun_rp2040::system::Rp2040System;
 
 /// Build and load RTT test firmware ELF by binary name.
-/// Always rebuilds to avoid stale artifacts when firmware sources change.
-/// Returns None if the ARM toolchain (thumbv6m-none-eabi) is unavailable.
 fn load_rtt_firmware(name: &str) -> Option<Vec<u8>> {
-    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let fw_dir = manifest_dir.join("tests/firmware-rtt");
-    let elf_path = fw_dir.join("target/thumbv6m-none-eabi/release").join(name);
-    let status = std::process::Command::new("cargo")
-        .args(["build", "--release", "--bin", name])
-        .current_dir(&fw_dir)
-        .status()
-        .ok()?;
-    if !status.success() || !elf_path.exists() {
-        return None;
-    }
-    std::fs::read(&elf_path).ok()
+    let fw_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/firmware-rtt");
+    let elf = essiun_testkit::firmware::build_thumbv6m_firmware(&fw_dir, name)?;
+    Some(std::fs::read(&elf).unwrap_or_else(|e| panic!("failed to read {}: {e}", elf.display())))
 }
 
 /// Helper: run firmware and read RTT up channel 0 output.
@@ -64,10 +53,10 @@ macro_rules! require_rtt_fw {
         match load_rtt_firmware($name) {
             Some(data) => data,
             None => {
-                eprintln!(
-                    "skipping: {} firmware not available (build with: cd tests/firmware-rtt && cargo build --release)",
+                essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+                    "missing thumbv6m-none-eabi rust-std for {}",
                     $name
-                );
+                ));
                 return;
             }
         }
@@ -142,20 +131,11 @@ fn rtt_overflow_does_not_corrupt() {
 // defmt over RTT tests (firmware-defmt/ separate workspace)
 // ---------------------------------------------------------------------------
 
-/// Load pre-built defmt test firmware ELF by binary name.
+/// Build and load defmt test firmware ELF by binary name.
 fn load_defmt_firmware(name: &str) -> Option<Vec<u8>> {
-    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let fw_dir = manifest_dir.join("tests/firmware-defmt");
-    let elf_path = fw_dir.join("target/thumbv6m-none-eabi/release").join(name);
-    let status = std::process::Command::new("cargo")
-        .args(["build", "--release", "--bin", name])
-        .current_dir(&fw_dir)
-        .status()
-        .ok()?;
-    if !status.success() || !elf_path.exists() {
-        return None;
-    }
-    std::fs::read(&elf_path).ok()
+    let fw_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/firmware-defmt");
+    let elf = essiun_testkit::firmware::build_thumbv6m_firmware(&fw_dir, name)?;
+    Some(std::fs::read(&elf).unwrap_or_else(|e| panic!("failed to read {}: {e}", elf.display())))
 }
 
 macro_rules! require_defmt_fw {
@@ -163,7 +143,10 @@ macro_rules! require_defmt_fw {
         match load_defmt_firmware($name) {
             Some(data) => data,
             None => {
-                eprintln!("skipping {}: firmware-defmt build unavailable", $name);
+                essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+                    "missing thumbv6m-none-eabi rust-std for {}",
+                    $name
+                ));
                 return;
             }
         }

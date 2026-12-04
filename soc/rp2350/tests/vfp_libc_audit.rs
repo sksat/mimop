@@ -85,7 +85,9 @@ fn hardfp_libc_libm_libgcc_fp_words_all_decode() {
         library("-print-libgcc-file-name"),
     ];
     if libs.iter().any(Option::is_none) {
-        eprintln!("arm-none-eabi hard-float multilib unavailable; skipping");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi hard-float multilib unavailable",
+        );
         return;
     }
 
@@ -95,7 +97,9 @@ fn hardfp_libc_libm_libgcc_fp_words_all_decode() {
     for lib in libs.iter().flatten() {
         let Some(disasm) = tool_output(Command::new("arm-none-eabi-objdump").arg("-d").arg(lib))
         else {
-            eprintln!("arm-none-eabi-objdump unavailable; skipping");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "arm-none-eabi-objdump unavailable",
+            );
             return;
         };
         for (hw1, hw2, mnem) in fp_words(&disasm) {

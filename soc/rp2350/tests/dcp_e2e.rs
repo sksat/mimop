@@ -64,7 +64,9 @@ fn has_tool(name: &str) -> bool {
 #[test]
 fn sdk_macro_encodings_match_the_assembler() {
     if !has_tool("arm-none-eabi-as") || !has_tool("arm-none-eabi-objcopy") {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     }
     const CDP: &[&str] = &[
@@ -206,7 +208,9 @@ fn dcp_firmware_uses_the_sdk_verbatim_save_restore() {
     );
     let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "dcp_ops")
     else {
-        eprintln!("skipping ELF check: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "ELF check: arm-none-eabi toolchain not available",
+        );
         return;
     };
     // strd r0, r1, [sp, #8] = E9CD 0102; pop.w {r12, r14} = E8BD 5000.
@@ -225,7 +229,9 @@ fn dcp_firmware_uses_the_sdk_verbatim_save_restore() {
 fn dcp_firmware_matches_the_oracle() {
     let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "dcp_ops")
     else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     let s = dcp_oracle::specials();
@@ -449,7 +455,9 @@ fn dcp_step_b_firmware_matches_the_oracle() {
     let Some(elf) =
         essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "dcp_ops_b")
     else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     let recs = records_b();

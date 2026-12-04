@@ -83,7 +83,9 @@ fn gpio_view(sys: &Rp2350System) -> [u32; 8] {
 #[test]
 fn gpioc_firmware_matches_its_sio_mmio_twin() {
     let (Some(gpioc), Some(sio)) = (build("gpioc_ops"), build("gpioc_ops_sio")) else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     let via_gpioc = run_firmware(&gpioc);

@@ -115,7 +115,9 @@ fn run_fixture(name: &str) {
     let elf_data = match build_firmware(&fixture.firmware) {
         Some(d) => d,
         None => {
-            eprintln!("skipping {name}: arm-none-eabi toolchain not available");
+            essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+                "{name}: arm-none-eabi toolchain not available"
+            ));
             return;
         }
     };

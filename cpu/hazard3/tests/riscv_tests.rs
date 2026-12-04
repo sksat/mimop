@@ -2,6 +2,7 @@ mod support;
 use essiun_hazard3::{DecodeCache, Hart, Hazard3Config};
 use std::{path::Path, process::Command};
 const RISCV_TESTS_COMMIT: &str = "9117a35d5a906a1380d50d4d6b87be5e6d29be82";
+// Not toolchain-gated: these ISA cases need features this Hazard3 configuration lacks.
 const EXPECTED_SKIP: &[(&str, &str)] = &[
     ("rv32ui-ma_data", "Hazard3 traps misaligned data accesses"),
     (
@@ -89,6 +90,10 @@ fn riscv_tests() {
             .output()
             .is_ok_and(|o| o.status.success())
     {
+        // Same policy as essiun_testkit::toolchain::require_toolchain_or_skip.
+        if std::env::var("ESSIUN_REQUIRE_FIRMWARE").as_deref() == Ok("1") {
+            panic!("missing clang riscv32 target or ld.lld");
+        }
         println!("skipping riscv-tests: clang riscv32 target or ld.lld unavailable");
         return;
     }
@@ -148,6 +153,10 @@ fn riscv_tests() {
                     "-nostartfiles",
                     "-static",
                     "-fuse-ld=lld",
+                    // LLVM 18 (Ubuntu 24.04, the CI image) does not know the
+                    // `tcontrol` CSR name used by rv32mi-breakpoint; spell it
+                    // by number (CSR_TCONTROL in env/encoding.h).
+                    "-Dtcontrol=0x7a5",
                 ])
                 .arg(format!("-I{}", root.join("env/p").display()))
                 .arg(format!("-I{}", root.join("isa/macros/scalar").display()))

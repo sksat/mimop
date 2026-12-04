@@ -105,7 +105,12 @@ function webRun(elf, board, source, seed, limit, budgets) {
 for (const [firmwareName, scenarioName, board, seed, limit] of cases) {
   if (!built.has(firmwareName)) built.set(firmwareName, firmware(firmwareName));
   const elf = built.get(firmwareName);
-  if (!elf) { console.log(`SKIP ${typeof scenarioName === 'string' ? scenarioName : scenarioName.name}: ${firmwareName === 'uno' ? 'AVR' : 'ARM'} toolchain unavailable`); continue; }
+  if (!elf) {
+    const reason = `${typeof scenarioName === 'string' ? scenarioName : scenarioName.name}: ${firmwareName === 'uno' ? 'AVR' : 'ARM'} toolchain unavailable`;
+    if (process.env.ESSIUN_REQUIRE_FIRMWARE === '1') throw new Error(`SKIP ${reason}`);
+    console.log(`SKIP ${reason}`);
+    continue;
+  }
   const source = typeof scenarioName === 'string' ? readFileSync(join(examples, scenarioName), 'utf8') : scenarioName.source;
   const label = typeof scenarioName === 'string' ? scenarioName : scenarioName.name;
   const expected = report(elf, board, seed, limit, source);

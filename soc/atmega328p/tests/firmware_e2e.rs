@@ -126,7 +126,7 @@ fn compute_bench_checksum(seed: u16) -> u16 {
 #[test]
 fn arduino_compute_bench_checksums() {
     let Some(hex) = COMPUTE_BENCH_HEX.as_ref() else {
-        eprintln!("skipping: PlatformIO not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip("PlatformIO not available");
         return;
     };
     let mut sys = Atmega328pSystem::new();
@@ -161,7 +161,7 @@ macro_rules! require_hex {
         match $hex.as_ref() {
             Some(data) => data.as_slice(),
             None => {
-                eprintln!("skipping: PlatformIO not available");
+                essiun_testkit::toolchain::require_toolchain_or_skip("PlatformIO not available");
                 return;
             }
         }
@@ -173,7 +173,9 @@ macro_rules! require_elf {
         match $elf.as_ref() {
             Some(data) => data.as_slice(),
             None => {
-                eprintln!("skipping: clang with AVR support not available");
+                essiun_testkit::toolchain::require_toolchain_or_skip(
+                    "clang with AVR support not available",
+                );
                 return;
             }
         }

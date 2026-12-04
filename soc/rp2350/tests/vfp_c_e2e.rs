@@ -62,7 +62,9 @@ fn fpv5_c_firmware_matches_host_reference() {
     let Some(elf) =
         essiun_testkit::firmware::build_m33_c_hardfp(env!("CARGO_MANIFEST_DIR"), "fpv5_ops_c")
     else {
-        eprintln!("arm-none-eabi-gcc (hard-float multilib) unavailable; skipping");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi-gcc (hard-float multilib) unavailable",
+        );
         return;
     };
     let want = expected();
@@ -162,7 +164,9 @@ fn fpscr_c_firmware_rounding_modes_and_flags() {
         "fpscr_c",
         &["-lm"],
     ) else {
-        eprintln!("arm-none-eabi-gcc (hard-float multilib) unavailable; skipping");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi-gcc (hard-float multilib) unavailable",
+        );
         return;
     };
     let want = fpscr_expected();

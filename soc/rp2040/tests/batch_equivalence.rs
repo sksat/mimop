@@ -440,7 +440,9 @@ fn dma_irq_completion_with_both_cores_asleep() {
 fn dma_firmware_fuses() {
     for name in ["dma_ws2812", "dma_memcpy_loop"] {
         let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name) else {
-            eprintln!("skipping {name}: toolchain unavailable");
+            essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+                "{name}: toolchain unavailable"
+            ));
             continue;
         };
         compare_every_tick(|| elf_system(&elf), 300);
@@ -802,7 +804,9 @@ fn asm_firmware() {
     ] {
         let Some(elf) = essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), name)
         else {
-            eprintln!("skipping {name}: toolchain unavailable");
+            essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+                "{name}: toolchain unavailable"
+            ));
             continue;
         };
         eprintln!("{name}");
@@ -829,7 +833,9 @@ fn c_firmware() {
         "dma_pio_uart",
     ] {
         let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name) else {
-            eprintln!("skipping {name}: toolchain unavailable");
+            essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+                "{name}: toolchain unavailable"
+            ));
             continue;
         };
         eprintln!("{name}");
@@ -1608,7 +1614,9 @@ fn fused_firmware_path_is_taken() {
             essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), name)
         };
         let Some(elf) = elf else {
-            eprintln!("skipping {name}: toolchain unavailable");
+            essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+                "{name}: toolchain unavailable"
+            ));
             continue;
         };
         let mut sys = elf_system(&elf);
@@ -2547,7 +2555,9 @@ fn alarm_arrival_in_instruction_heavy_loop_matches_each_tick() {
 fn pio_poll_firmware_stays_in_batch() {
     for name in ["pio_ws2812", "pio_uart_tx"] {
         let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name) else {
-            eprintln!("skipping {name}: toolchain unavailable");
+            essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+                "{name}: toolchain unavailable"
+            ));
             continue;
         };
         compare_every_tick(|| elf_system(&elf), 1_000);
@@ -3291,7 +3301,7 @@ fn poll_ff_inline_dma_stop_at_window_end() {
 fn poll_ff_dma_pio_uart_firmware_matches_step_one_and_skips() {
     let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "dma_pio_uart")
     else {
-        eprintln!("skipping dma_pio_uart: toolchain unavailable");
+        essiun_testkit::toolchain::require_toolchain_or_skip("dma_pio_uart: toolchain unavailable");
         return;
     };
     compare(
@@ -3737,7 +3747,9 @@ fn poll_ff_fifo_wait_firmware_matches_step_one_and_skips() {
     let Some(elf) =
         essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "dualcore_fifo_wait")
     else {
-        eprintln!("skipping dualcore_fifo_wait: toolchain unavailable");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "dualcore_fifo_wait: toolchain unavailable",
+        );
         return;
     };
     check(|| elf_system(&elf), 400);
@@ -5215,7 +5227,9 @@ fn timer_busy_wait_sleeping_core1_matches_step_one_and_skips() {
 fn timer_busy_wait_firmware_matches_step_one_and_skips() {
     for name in ["timer_busy_wait", "timer_busy_wait64"] {
         let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name) else {
-            eprintln!("skipping {name}: toolchain unavailable");
+            essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+                "{name}: toolchain unavailable"
+            ));
             continue;
         };
         eprintln!("{name}");
@@ -5388,7 +5402,9 @@ fn uart_fifo_timeout_and_threshold_irqs_match_single_step() {
     let Some(elf) =
         essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "uart_fifo_irq")
     else {
-        eprintln!("skipping uart_fifo_irq: toolchain unavailable");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "uart_fifo_irq: toolchain unavailable",
+        );
         return;
     };
     for count in [6usize, 18] {

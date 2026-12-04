@@ -50,7 +50,9 @@ fn blink_firmware_lights_external_led_on_gpio25() {
     let elf_data = match BLINK_SIMPLE_ELF.as_ref() {
         Some(d) => d,
         None => {
-            eprintln!("skipping: arm-none-eabi toolchain not available");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "arm-none-eabi toolchain not available",
+            );
             return;
         }
     };
@@ -91,7 +93,9 @@ fn multi_gpio_firmware_with_multiple_leds() {
     let elf_data = match build_firmware_rs("multi_gpio") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: firmware-rs build failed");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing thumbv6m-none-eabi rust-std for firmware-rs",
+            );
             return;
         }
     };
@@ -141,7 +145,9 @@ fn button_press_visible_to_firmware_via_uart() {
     let elf_data = match build_firmware_rs("gpio_uart_status") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: firmware-rs build failed");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing thumbv6m-none-eabi rust-std for firmware-rs",
+            );
             return;
         }
     };
@@ -183,7 +189,9 @@ fn button_not_pressed_firmware_sees_zero() {
     let elf_data = match build_firmware_rs("gpio_uart_status") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: firmware-rs build failed");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing thumbv6m-none-eabi rust-std for firmware-rs",
+            );
             return;
         }
     };
@@ -223,7 +231,9 @@ fn button_and_led_circuit_with_firmware() {
     let elf_data = match build_firmware_rs("gpio_uart_status") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: firmware-rs build failed");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing thumbv6m-none-eabi rust-std for firmware-rs",
+            );
             return;
         }
     };
@@ -263,7 +273,9 @@ fn led_on_unused_gpio_stays_off() {
     let elf_data = match BLINK_SIMPLE_ELF.as_ref() {
         Some(d) => d,
         None => {
-            eprintln!("skipping: arm-none-eabi toolchain not available");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "arm-none-eabi toolchain not available",
+            );
             return;
         }
     };

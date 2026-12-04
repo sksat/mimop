@@ -512,7 +512,9 @@ fn rcp_nmi_ignores_primask_and_faultmask() {
 fn rcp_firmware_runs_clean() {
     let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "rcp_ops")
     else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     let mut sys = Rp2350System::new();

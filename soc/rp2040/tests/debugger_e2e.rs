@@ -489,34 +489,10 @@ mod real_debugger {
             .port()
     }
 
-    /// Locate the essiun CLI binary from the Cargo target directory.
-    /// Does NOT invoke cargo build (would deadlock under cargo test).
-    /// The binary must be built before running tests (cargo build -p essiun).
-    fn essiun_bin() -> Option<PathBuf> {
-        // Try CARGO_TARGET_DIR, then default workspace target/debug/
-        let target_dir = std::env::var("CARGO_TARGET_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| {
-                let mut p = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-                p.pop(); // up from rp2040/ to workspace root
-                p.join("target")
-            });
-        let bin = target_dir.join("debug/essiun");
-        if bin.exists() {
-            Some(bin)
-        } else {
-            eprintln!(
-                "essiun CLI binary not found at {:?}. Run: cargo build -p essiun",
-                bin
-            );
-            None
-        }
-    }
-
     /// Start the essiun GDB server as a subprocess.
     /// Waits until the TCP port is accepting connections.
     fn start_gdb_server(elf: &Path, port: u16) -> Option<Child> {
-        let bin = essiun_bin()?;
+        let bin = essiun_testkit::cli_bin::essiun_cli();
 
         let child = Command::new(&bin)
             .args(["run", &elf.to_string_lossy(), "--gdb", &port.to_string()])
@@ -573,15 +549,19 @@ mod real_debugger {
 
     #[test]
     fn real_gdb_connect_and_read_registers() {
-        if find_arm_gdb().is_none() || !has_tool("arm-none-eabi-as") {
-            eprintln!("skipping: arm-none-eabi toolchain not available");
+        if find_arm_gdb().is_none()
+            || !has_tool("arm-none-eabi-as")
+            || !has_tool("arm-none-eabi-ld")
+        {
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing gdb-multiarch/arm-none-eabi-gdb or arm-none-eabi-as/ld",
+            );
             return;
         }
         let elf = match build_store42_elf() {
             Some(e) => e,
             None => {
-                eprintln!("skipping: firmware build failed");
-                return;
+                panic!("firmware build failed");
             }
         };
 
@@ -589,8 +569,7 @@ mod real_debugger {
         let mut server = match start_gdb_server(&elf, port) {
             Some(s) => s,
             None => {
-                eprintln!("skipping: could not start GDB server");
-                return;
+                panic!("could not start GDB server");
             }
         };
 
@@ -627,15 +606,19 @@ mod real_debugger {
 
     #[test]
     fn real_gdb_single_step_and_breakpoint() {
-        if find_arm_gdb().is_none() || !has_tool("arm-none-eabi-as") {
-            eprintln!("skipping: arm-none-eabi toolchain not available");
+        if find_arm_gdb().is_none()
+            || !has_tool("arm-none-eabi-as")
+            || !has_tool("arm-none-eabi-ld")
+        {
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing gdb-multiarch/arm-none-eabi-gdb or arm-none-eabi-as/ld",
+            );
             return;
         }
         let elf = match build_store42_elf() {
             Some(e) => e,
             None => {
-                eprintln!("skipping: firmware build failed");
-                return;
+                panic!("firmware build failed");
             }
         };
 
@@ -643,8 +626,7 @@ mod real_debugger {
         let mut server = match start_gdb_server(&elf, port) {
             Some(s) => s,
             None => {
-                eprintln!("skipping: could not start GDB server");
-                return;
+                panic!("could not start GDB server");
             }
         };
 
@@ -680,15 +662,19 @@ mod real_debugger {
 
     #[test]
     fn real_gdb_memory_read() {
-        if find_arm_gdb().is_none() || !has_tool("arm-none-eabi-as") {
-            eprintln!("skipping: arm-none-eabi toolchain not available");
+        if find_arm_gdb().is_none()
+            || !has_tool("arm-none-eabi-as")
+            || !has_tool("arm-none-eabi-ld")
+        {
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing gdb-multiarch/arm-none-eabi-gdb or arm-none-eabi-as/ld",
+            );
             return;
         }
         let elf = match build_store42_elf() {
             Some(e) => e,
             None => {
-                eprintln!("skipping: firmware build failed");
-                return;
+                panic!("firmware build failed");
             }
         };
 
@@ -696,8 +682,7 @@ mod real_debugger {
         let mut server = match start_gdb_server(&elf, port) {
             Some(s) => s,
             None => {
-                eprintln!("skipping: could not start GDB server");
-                return;
+                panic!("could not start GDB server");
             }
         };
 
@@ -730,15 +715,19 @@ mod real_debugger {
 
     #[test]
     fn real_gdb_target_description() {
-        if find_arm_gdb().is_none() || !has_tool("arm-none-eabi-as") {
-            eprintln!("skipping: arm-none-eabi toolchain not available");
+        if find_arm_gdb().is_none()
+            || !has_tool("arm-none-eabi-as")
+            || !has_tool("arm-none-eabi-ld")
+        {
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing gdb-multiarch/arm-none-eabi-gdb or arm-none-eabi-as/ld",
+            );
             return;
         }
         let elf = match build_store42_elf() {
             Some(e) => e,
             None => {
-                eprintln!("skipping: firmware build failed");
-                return;
+                panic!("firmware build failed");
             }
         };
 
@@ -746,8 +735,7 @@ mod real_debugger {
         let mut server = match start_gdb_server(&elf, port) {
             Some(s) => s,
             None => {
-                eprintln!("skipping: could not start GDB server");
-                return;
+                panic!("could not start GDB server");
             }
         };
 
@@ -854,15 +842,16 @@ mod real_debugger {
 
     #[test]
     fn real_lldb_connect_and_read_registers() {
-        if !has_tool("lldb") || !has_tool("arm-none-eabi-as") {
-            eprintln!("skipping: lldb or arm-none-eabi toolchain not available");
+        if !has_tool("lldb") || !has_tool("arm-none-eabi-as") || !has_tool("arm-none-eabi-ld") {
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing lldb or arm-none-eabi-as/ld",
+            );
             return;
         }
         let elf = match build_store42_elf() {
             Some(e) => e,
             None => {
-                eprintln!("skipping: firmware build failed");
-                return;
+                panic!("firmware build failed");
             }
         };
 
@@ -870,8 +859,7 @@ mod real_debugger {
         let mut server = match start_gdb_server(&elf, port) {
             Some(s) => s,
             None => {
-                eprintln!("skipping: could not start GDB server");
-                return;
+                panic!("could not start GDB server");
             }
         };
 
@@ -899,15 +887,16 @@ mod real_debugger {
 
     #[test]
     fn real_lldb_single_step() {
-        if !has_tool("lldb") || !has_tool("arm-none-eabi-as") {
-            eprintln!("skipping: lldb or arm-none-eabi toolchain not available");
+        if !has_tool("lldb") || !has_tool("arm-none-eabi-as") || !has_tool("arm-none-eabi-ld") {
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing lldb or arm-none-eabi-as/ld",
+            );
             return;
         }
         let elf = match build_store42_elf() {
             Some(e) => e,
             None => {
-                eprintln!("skipping: firmware build failed");
-                return;
+                panic!("firmware build failed");
             }
         };
 
@@ -915,8 +904,7 @@ mod real_debugger {
         let mut server = match start_gdb_server(&elf, port) {
             Some(s) => s,
             None => {
-                eprintln!("skipping: could not start GDB server");
-                return;
+                panic!("could not start GDB server");
             }
         };
 
@@ -942,15 +930,16 @@ mod real_debugger {
 
     #[test]
     fn real_lldb_breakpoint_and_continue() {
-        if !has_tool("lldb") || !has_tool("arm-none-eabi-as") {
-            eprintln!("skipping: lldb or arm-none-eabi toolchain not available");
+        if !has_tool("lldb") || !has_tool("arm-none-eabi-as") || !has_tool("arm-none-eabi-ld") {
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing lldb or arm-none-eabi-as/ld",
+            );
             return;
         }
         let elf = match build_store42_elf() {
             Some(e) => e,
             None => {
-                eprintln!("skipping: firmware build failed");
-                return;
+                panic!("firmware build failed");
             }
         };
 
@@ -958,8 +947,7 @@ mod real_debugger {
         let mut server = match start_gdb_server(&elf, port) {
             Some(s) => s,
             None => {
-                eprintln!("skipping: could not start GDB server");
-                return;
+                panic!("could not start GDB server");
             }
         };
 
@@ -994,15 +982,16 @@ mod real_debugger {
 
     #[test]
     fn real_lldb_target_description_registers() {
-        if !has_tool("lldb") || !has_tool("arm-none-eabi-as") {
-            eprintln!("skipping: lldb or arm-none-eabi toolchain not available");
+        if !has_tool("lldb") || !has_tool("arm-none-eabi-as") || !has_tool("arm-none-eabi-ld") {
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing lldb or arm-none-eabi-as/ld",
+            );
             return;
         }
         let elf = match build_store42_elf() {
             Some(e) => e,
             None => {
-                eprintln!("skipping: firmware build failed");
-                return;
+                panic!("firmware build failed");
             }
         };
 
@@ -1010,8 +999,7 @@ mod real_debugger {
         let mut server = match start_gdb_server(&elf, port) {
             Some(s) => s,
             None => {
-                eprintln!("skipping: could not start GDB server");
-                return;
+                panic!("could not start GDB server");
             }
         };
 

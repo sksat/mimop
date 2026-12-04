@@ -279,7 +279,9 @@ fn libc_and_libgcc_words_all_decode() {
             gcc_print(flags, "-print-file-name=libc.a"),
             gcc_print(flags, "-print-libgcc-file-name"),
         ) else {
-            eprintln!("skipping {label}: arm-none-eabi-gcc / multilib not available");
+            essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+                "{label}: arm-none-eabi-gcc / multilib not available"
+            ));
             continue;
         };
         let Ok(out) = Command::new("arm-none-eabi-objdump")
@@ -288,7 +290,9 @@ fn libc_and_libgcc_words_all_decode() {
             .arg(&libgcc)
             .output()
         else {
-            eprintln!("skipping {label}: arm-none-eabi-objdump not available");
+            essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+                "{label}: arm-none-eabi-objdump not available"
+            ));
             continue;
         };
         assert!(out.status.success(), "{label}: objdump failed");
@@ -359,7 +363,9 @@ fn libc_and_libgcc_words_all_decode() {
     }
 
     if audited == 0 {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     }
     println!(

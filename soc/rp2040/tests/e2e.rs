@@ -708,7 +708,9 @@ fn elf_toolchain_firmware() {
     let elf_data = match build_firmware("store42") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: arm-none-eabi toolchain not available");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "arm-none-eabi toolchain not available",
+            );
             return;
         }
     };
@@ -735,7 +737,9 @@ fn elf_blink_simple() {
     let elf_data = match build_firmware("blink_simple") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: arm-none-eabi toolchain not available");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "arm-none-eabi toolchain not available",
+            );
             return;
         }
     };
@@ -767,7 +771,9 @@ fn elf_timer_irq() {
     let elf_data = match build_firmware("timer_irq") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: arm-none-eabi toolchain not available");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "arm-none-eabi toolchain not available",
+            );
             return;
         }
     };
@@ -797,7 +803,7 @@ fn elf_bare_blink_c() {
     let elf_data = match build_firmware_c("bare_blink") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: arm-none-eabi-gcc not available");
+            essiun_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi-gcc not available");
             return;
         }
     };
@@ -835,7 +841,9 @@ fn elf_rust_blink() {
     let elf_data = match build_firmware_rs("blink") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: firmware-rs build failed");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing thumbv6m-none-eabi rust-std for firmware-rs",
+            );
             return;
         }
     };
@@ -865,7 +873,9 @@ fn elf_rust_timer_irq() {
     let elf_data = match build_firmware_rs("timer_irq") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: firmware-rs build failed");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing thumbv6m-none-eabi rust-std for firmware-rs",
+            );
             return;
         }
     };
@@ -893,7 +903,9 @@ fn elf_rust_uart_hello() {
     let elf_data = match build_firmware_rs("uart_hello") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: firmware-rs build failed");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing thumbv6m-none-eabi rust-std for firmware-rs",
+            );
             return;
         }
     };
@@ -915,7 +927,9 @@ fn elf_rust_timer_periodic() {
     let elf_data = match build_firmware_rs("timer_periodic") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: firmware-rs build failed");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing thumbv6m-none-eabi rust-std for firmware-rs",
+            );
             return;
         }
     };
@@ -939,7 +953,9 @@ fn elf_rust_multi_gpio() {
     let elf_data = match build_firmware_rs("multi_gpio") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: firmware-rs build failed");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing thumbv6m-none-eabi rust-std for firmware-rs",
+            );
             return;
         }
     };
@@ -983,7 +999,9 @@ fn elf_rust_hw_divider() {
     let elf_data = match build_firmware_rs("hw_divider") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: firmware-rs build failed");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing thumbv6m-none-eabi rust-std for firmware-rs",
+            );
             return;
         }
     };
@@ -1011,7 +1029,9 @@ fn elf_rust_uart_counter() {
     let elf_data = match build_firmware_rs("uart_counter") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: firmware-rs build failed");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing thumbv6m-none-eabi rust-std for firmware-rs",
+            );
             return;
         }
     };
@@ -1059,7 +1079,9 @@ fn elf_rust_gpio_uart_status() {
     let elf_data = match build_firmware_rs("gpio_uart_status") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: firmware-rs build failed");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing thumbv6m-none-eabi rust-std for firmware-rs",
+            );
             return;
         }
     };
@@ -1115,7 +1137,9 @@ fn elf_hal_blink() {
     let elf_data = match build_firmware_rs("hal_blink") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: firmware-rs build failed");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing thumbv6m-none-eabi rust-std for firmware-rs",
+            );
             return;
         }
     };
@@ -1145,7 +1169,9 @@ fn elf_hal_uart_hello() {
     let elf_data = match build_firmware_rs("hal_uart_hello") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: firmware-rs build failed");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing thumbv6m-none-eabi rust-std for firmware-rs",
+            );
             return;
         }
     };
@@ -1167,7 +1193,9 @@ fn elf_hal_peripherals_take() {
     let elf_data = match build_firmware_rs("hal_peripherals_take") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: firmware-rs build failed");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing thumbv6m-none-eabi rust-std for firmware-rs",
+            );
             return;
         }
     };
@@ -1214,7 +1242,9 @@ fn elf_hal_gpio_input_output() {
     let elf_data = match build_firmware_rs("hal_gpio_input_output") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: firmware-rs build failed");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing thumbv6m-none-eabi rust-std for firmware-rs",
+            );
             return;
         }
     };
@@ -1298,7 +1328,9 @@ fn elf_hal_timer_read() {
     let elf_data = match build_firmware_rs("hal_timer_read") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: firmware-rs build failed");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing thumbv6m-none-eabi rust-std for firmware-rs",
+            );
             return;
         }
     };
@@ -1354,7 +1386,7 @@ fn elf_dma_memcpy() {
     let elf_data = match build_firmware_c("dma_memcpy") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: arm-none-eabi-gcc not available");
+            essiun_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi-gcc not available");
             return;
         }
     };
@@ -1385,7 +1417,7 @@ fn elf_dma_uart_tx() {
     let elf_data = match build_firmware_c("dma_uart_tx") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: arm-none-eabi-gcc not available");
+            essiun_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi-gcc not available");
             return;
         }
     };
@@ -1420,7 +1452,7 @@ fn elf_uart_dual_echo() {
     let elf_data = match build_firmware_c("uart_dual_echo") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: arm-none-eabi-gcc not available");
+            essiun_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi-gcc not available");
             return;
         }
     };
@@ -1483,7 +1515,7 @@ fn elf_pio_blink() {
     let elf_data = match build_firmware_c("pio_blink") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: arm-none-eabi-gcc not available");
+            essiun_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi-gcc not available");
             return;
         }
     };
@@ -1549,7 +1581,7 @@ fn elf_pio_loopback() {
     let elf_data = match build_firmware_c("pio_loopback") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: arm-none-eabi-gcc not available");
+            essiun_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi-gcc not available");
             return;
         }
     };
@@ -1582,7 +1614,7 @@ fn elf_dma_pio_tx() {
     let elf_data = match build_firmware_c("dma_pio_tx") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: arm-none-eabi-gcc not available");
+            essiun_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi-gcc not available");
             return;
         }
     };
@@ -1916,7 +1948,9 @@ fn firmware_multicore_simple() {
     let elf_data = match build_firmware("multicore_simple") {
         Some(d) => d,
         None => {
-            eprintln!("skipping: arm-none-eabi toolchain not available");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "arm-none-eabi toolchain not available",
+            );
             return;
         }
     };

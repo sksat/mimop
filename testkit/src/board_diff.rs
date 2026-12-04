@@ -89,10 +89,7 @@ pub struct ResultBoards<B> {
 }
 
 pub fn require_firmware_or_skip(message: &str) {
-    if std::env::var("ESSIUN_REQUIRE_FIRMWARE").as_deref() == Ok("1") {
-        panic!("{message}");
-    }
-    eprintln!("skipping: {message}");
+    crate::toolchain::require_toolchain_or_skip(message);
 }
 
 fn poll_rtt<B: BoardSystem>(

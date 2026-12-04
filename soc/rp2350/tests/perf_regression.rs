@@ -111,7 +111,9 @@ fn floor_sps(release_sps: f64) -> f64 {
 fn throughput_blink_sio_2m() {
     let _serial = serialize_perf_test();
     let Some(elf) = BLINK_SIO_ELF.as_ref() else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
 
@@ -209,7 +211,9 @@ fn mpu_ratio_floor() -> f64 {
 fn throughput_blink_sio_mpu_enabled_2m() {
     let _serial = serialize_perf_test();
     let Some(elf) = BLINK_SIO_ELF.as_ref() else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     let off = measure_sps(
@@ -377,7 +381,9 @@ fn measure_elf_sps(elf: &[u8], steps: u64, batched: bool) -> f64 {
 fn batch_gain_dualcore_idle() {
     let _serial = serialize_perf_test();
     let Some(elf) = DUALCORE_IDLE_ELF.as_ref() else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     let steps = 1_000_000;
@@ -405,7 +411,9 @@ fn batch_gain_dualcore_idle() {
 fn batch_gain_arith_loop() {
     let _serial = serialize_perf_test();
     let Some(elf) = ARITH_LOOP_ELF.as_ref() else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     let steps = 1_000_000;

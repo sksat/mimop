@@ -137,7 +137,9 @@ fn run_fixture(name: &str) {
     let elf_data = match build_firmware(&fixture.firmware) {
         Some(d) => d,
         None => {
-            eprintln!("skipping {name}: clang --target=avr / avr-ld not available");
+            essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+                "{name}: clang --target=avr / avr-ld not available"
+            ));
             return;
         }
     };

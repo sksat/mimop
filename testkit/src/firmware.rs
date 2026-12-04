@@ -5,13 +5,14 @@
 //! Contract of every assembly / C helper (ARM and AVR):
 //!
 //! * Toolchain **absent** (a required binary is not on `PATH`, or a
-//!   required multilib is not installed) → `None`, so callers can skip
-//!   gracefully ("toolchain unavailable; skipping").
+//!   required multilib is not installed) → `None` locally; with
+//!   `ESSIUN_REQUIRE_FIRMWARE=1`, the shared toolchain helper panics.
 //! * Toolchain **present but the build fails** (compile, assemble or link
 //!   error) → **panic** with the failing command and the tool's stderr. A
 //!   broken firmware source must fail the test, never silently pass as a
 //!   skip.
 
+use crate::toolchain::require_toolchain_or_skip;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -56,6 +57,16 @@ fn has_tools(names: &[&str]) -> bool {
     names.iter().all(|n| has_tool(n))
 }
 
+fn require_tools(names: &[&str]) -> bool {
+    for &name in names {
+        if !has_tool(name) {
+            require_toolchain_or_skip(&format!("missing {name}"));
+            return false;
+        }
+    }
+    true
+}
+
 /// Target flags of the hard-float FPv5-SP-D16 Cortex-M33 multilib.
 const M33_HARDFP_FLAGS: [&str; 5] = [
     "-mcpu=cortex-m33",
@@ -71,7 +82,7 @@ const M33_HARDFP_FLAGS: [&str; 5] = [
 /// Without a matching multilib gcc silently falls back to the default
 /// (soft-float) one, whose `libgcc.a` then fails to link against
 /// hard-float objects; that is a missing toolchain component, not a
-/// broken source, so it must be detected up front and reported as `None`.
+/// broken source, so it must be detected before the build.
 fn has_hardfp_multilib() -> bool {
     // The GCC driver assembles and links through binutils.
     if !has_tools(&["arm-none-eabi-gcc", "arm-none-eabi-as", "arm-none-eabi-ld"]) {
@@ -138,7 +149,7 @@ fn build_scratch_dir() -> PathBuf {
 /// exercise realistic GCC code generation. Returns `None` if the toolchain
 /// is not available; panics if it is and the build fails.
 pub fn build_m33_c(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
-    if !has_tools(&["arm-none-eabi-gcc", "arm-none-eabi-as", "arm-none-eabi-ld"]) {
+    if !require_tools(&["arm-none-eabi-gcc", "arm-none-eabi-as", "arm-none-eabi-ld"]) {
         return None;
     }
     let dir = m33_firmware_dir(manifest_dir);
@@ -204,7 +215,13 @@ pub fn build_m33_c_hardfp_with_libs(
     name: &str,
     libs: &[&str],
 ) -> Option<Vec<u8>> {
+    if !require_tools(&["arm-none-eabi-gcc", "arm-none-eabi-as", "arm-none-eabi-ld"]) {
+        return None;
+    }
     if !has_hardfp_multilib() {
+        require_toolchain_or_skip(
+            "missing ARM hard-float multilib (arm-none-eabi-gcc v8-m.main+fp/hard)",
+        );
         return None;
     }
     let dir = m33_firmware_dir(manifest_dir);
@@ -254,7 +271,7 @@ pub fn build_m33_c_hardfp_with_libs(
 /// Returns `None` if the toolchain is not available, allowing callers to
 /// skip gracefully; panics if it is and the build fails.
 pub fn build_m33_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
-    if !has_tools(&["arm-none-eabi-as", "arm-none-eabi-ld"]) {
+    if !require_tools(&["arm-none-eabi-as", "arm-none-eabi-ld"]) {
         return None;
     }
     let dir = m33_firmware_dir(manifest_dir);
@@ -287,7 +304,7 @@ pub fn build_m33_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
 /// Returns `None` if the toolchain is not available; panics if it is and
 /// the build fails.
 pub fn build_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
-    if !has_tools(&["arm-none-eabi-as", "arm-none-eabi-ld"]) {
+    if !require_tools(&["arm-none-eabi-as", "arm-none-eabi-ld"]) {
         return None;
     }
     let dir = firmware_dir(manifest_dir);
@@ -319,7 +336,7 @@ pub fn build_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
 /// Returns `None` if the toolchain is not available; panics if it is and
 /// the build fails.
 pub fn build_c(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
-    if !has_tools(&["arm-none-eabi-gcc", "arm-none-eabi-as", "arm-none-eabi-ld"]) {
+    if !require_tools(&["arm-none-eabi-gcc", "arm-none-eabi-as", "arm-none-eabi-ld"]) {
         return None;
     }
     let dir = firmware_dir(manifest_dir);
@@ -387,7 +404,7 @@ pub fn build_avr_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     let src = dir.join(format!("{name}.S"));
     let elf = out.join(format!("{name}.elf"));
 
-    if !has_tool("clang") || !has_tool("avr-ld") {
+    if !require_tools(&["clang", "avr-ld"]) {
         return None;
     }
 
@@ -408,7 +425,8 @@ pub fn build_avr_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
         .stderr(std::process::Stdio::null())
         .status();
     if !probe.is_ok_and(|s| s.success()) {
-        return None; // clang doesn't support AVR (e.g. Apple clang)
+        require_toolchain_or_skip("clang lacks --target=avr support");
+        return None;
     }
 
     // clang can assemble + link AVR in one step
@@ -435,7 +453,7 @@ pub fn build_avr_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
 }
 
 /// Build an Arduino (PlatformIO) firmware, returning the .hex file contents.
-/// Returns `None` if `uv` is not available or the build fails.
+/// Returns `None` if `uv` is not available; a failed build panics.
 ///
 /// `manifest_dir`: the calling crate's `CARGO_MANIFEST_DIR`.
 /// `env_name`: the PlatformIO env to build (matches a `[env:<env_name>]`
@@ -448,26 +466,36 @@ pub fn build_avr_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
 pub fn build_pio_hex(manifest_dir: &str, env_name: &str) -> Option<Vec<u8>> {
     let dir = Path::new(manifest_dir).join("tests/firmware-pio");
     if !dir.join("platformio.ini").exists() {
-        return None;
+        panic!("PlatformIO project missing: {}", dir.display());
     }
 
     if !has_tool("uv") {
+        require_toolchain_or_skip("missing uv for PlatformIO firmware");
         return None;
     }
 
-    let output = Command::new("uv")
-        .args(["run", "pio", "run", "-e", env_name])
-        .current_dir(&dir)
-        .output()
-        .expect("failed to run uv");
-
-    if !output.status.success() {
-        eprintln!(
-            "PlatformIO build failed for env '{env_name}' (treating as unavailable):\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        return None;
-    }
+    // Concurrent `pio run`s race: on a fresh $HOME both try to create
+    // ~/.platformio (FileExistsError), and builds of the same env share
+    // `.pio/build/<env>`. Test threads and separate test processes (nextest,
+    // two cargo invocations) both build here, so hold an exclusive file lock
+    // over the build and the read of its output.
+    let pio_dir = dir.join(".pio");
+    std::fs::create_dir_all(&pio_dir)
+        .unwrap_or_else(|e| panic!("cannot create {}: {e}", pio_dir.display()));
+    let lock_path = pio_dir.join("essiun-build.lock");
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)
+        .unwrap_or_else(|e| panic!("cannot open {}: {e}", lock_path.display()));
+    lock.lock()
+        .unwrap_or_else(|e| panic!("cannot lock {}: {e}", lock_path.display()));
+    run_step(
+        Command::new("uv")
+            .args(["run", "pio", "run", "-e", env_name])
+            .current_dir(&dir),
+    );
 
     let hex_path = dir.join(format!(".pio/build/{env_name}/firmware.hex"));
     Some(std::fs::read(&hex_path).expect("failed to read PlatformIO firmware.hex"))
@@ -479,8 +507,9 @@ pub struct EmbassyElfs {
     pub uart_irq: Vec<u8>,
 }
 
-/// Build the pinned Embassy firmware, skipping only when thumbv6m rust-std is absent.
-pub fn build_embassy(manifest_dir: &str) -> Option<EmbassyElfs> {
+/// Whether the thumbv6m-none-eabi rust-std is installed. `rustc --print
+/// target-libdir` prints a path even when it is absent, so look for libcore.
+pub fn thumbv6m_rust_std_installed() -> bool {
     let libdir = Command::new("rustc")
         .args(["--print", "target-libdir", "--target", "thumbv6m-none-eabi"])
         .output()
@@ -494,9 +523,7 @@ pub fn build_embassy(manifest_dir: &str) -> Option<EmbassyElfs> {
             .expect("non-UTF-8 libdir")
             .trim(),
     );
-    // rustc prints a target libdir even when rust-std is absent.
-    let installed = path
-        .read_dir()
+    path.read_dir()
         .ok()
         .map(|entries| {
             entries.filter_map(Result::ok).any(|entry| {
@@ -504,9 +531,13 @@ pub fn build_embassy(manifest_dir: &str) -> Option<EmbassyElfs> {
                     && entry.path().extension().is_some_and(|ext| ext == "rlib")
             })
         })
-        .unwrap_or(false);
-    if !installed {
-        eprintln!("skipping embassy E2E: thumbv6m-none-eabi rust-std is not installed");
+        .unwrap_or(false)
+}
+
+/// Build the pinned Embassy firmware, skipping only when thumbv6m rust-std is absent.
+pub fn build_embassy(manifest_dir: &str) -> Option<EmbassyElfs> {
+    if !thumbv6m_rust_std_installed() {
+        require_toolchain_or_skip("missing thumbv6m-none-eabi rust-std for Embassy firmware");
         return None;
     }
     let manifest = Path::new(manifest_dir);
@@ -560,26 +591,45 @@ fn firmware_rs_dir(manifest_dir: &str) -> PathBuf {
     candidates[0].clone()
 }
 
-/// Build an embedded Rust firmware ELF from the firmware-rs project.
-/// Returns the ELF bytes, or None if build fails.
-pub fn build_rs(manifest_dir: &str, bin_name: &str) -> Option<Vec<u8>> {
-    let dir = firmware_rs_dir(manifest_dir);
-    let output = Command::new("cargo")
-        .args(["build", "--release", "--bin", bin_name])
-        .env_remove("CARGO_TARGET_DIR")
-        .current_dir(&dir)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        eprintln!(
-            "firmware-rs build failed:\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+/// Build one binary in a standalone thumbv6m firmware workspace.
+/// A missing target skips locally; a failed build or missing ELF panics.
+pub fn build_thumbv6m_firmware(fw_dir: &Path, bin_name: &str) -> Option<PathBuf> {
+    if !thumbv6m_rust_std_installed() {
+        require_toolchain_or_skip("missing thumbv6m-none-eabi rust-std");
         return None;
     }
+    run_step(
+        Command::new("cargo")
+            .args([
+                "build",
+                "--release",
+                "--locked",
+                "-j",
+                "4",
+                "--bin",
+                bin_name,
+            ])
+            .env_remove("CARGO_TARGET_DIR")
+            .env("CARGO_BUILD_RUSTC_WRAPPER", "")
+            .env("RUSTC_WRAPPER", "")
+            .current_dir(fw_dir),
+    );
+    let elf = fw_dir
+        .join("target/thumbv6m-none-eabi/release")
+        .join(bin_name);
+    assert!(
+        elf.exists(),
+        "firmware build succeeded but ELF is missing: {}",
+        elf.display()
+    );
+    Some(elf)
+}
 
-    let elf_path = dir.join(format!("target/thumbv6m-none-eabi/release/{bin_name}"));
-    std::fs::read(&elf_path).ok()
+/// Build an embedded Rust firmware ELF from the firmware-rs project.
+pub fn build_rs(manifest_dir: &str, bin_name: &str) -> Option<Vec<u8>> {
+    let dir = firmware_rs_dir(manifest_dir);
+    let elf = build_thumbv6m_firmware(&dir, bin_name)?;
+    Some(read_elf(&elf))
 }
 
 #[cfg(test)]
@@ -638,8 +688,7 @@ mod tests {
     fn asm_assemble_failure_panics_with_stderr() {
         let m = fake_manifest(&[("bad.s", BAD_ASM)]);
         if !has_tools(&ARM_ASM) {
-            assert!(build_m33_asm(&m, "bad").is_none());
-            assert!(build_asm(&m, "bad").is_none());
+            assert!(!has_tools(&ARM_ASM));
             return;
         }
         expect_build_panic("build_m33_asm", "this_is_not_an_insn", || {
@@ -669,15 +718,14 @@ mod tests {
             });
             expect_build_panic("build_c", "this_is_not_declared", || build_c(&m, "bad"));
         } else {
-            assert!(build_m33_c(&m, "bad").is_none());
-            assert!(build_c(&m, "bad").is_none());
+            assert!(!has_tools(&ARM_C));
         }
         if has_hardfp_multilib() {
             expect_build_panic("build_m33_c_hardfp", "this_is_not_declared", || {
                 build_m33_c_hardfp(&m, "bad")
             });
         } else {
-            assert!(build_m33_c_hardfp(&m, "bad").is_none());
+            assert!(!has_hardfp_multilib());
         }
     }
 

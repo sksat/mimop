@@ -50,7 +50,9 @@ fn symbols(elf: &[u8]) -> HashMap<String, u32> {
 fn asm_firmware_f3_scenarios() {
     let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "fault_f3")
     else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     let sym = symbols(&elf);
@@ -136,7 +138,9 @@ fn asm_firmware_f3_scenarios() {
 fn asm_firmware_wfi_timer_wake_and_icsr() {
     let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "wfi_f3")
     else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     const TICKS_PER_US: u64 = 150;
@@ -220,7 +224,9 @@ fn asm_firmware_wfi_timer_wake_and_icsr() {
 fn asm_firmware_two_task_context_switch() {
     let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "ctxsw_f3")
     else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     const TCB: u32 = 0x2003_E000;

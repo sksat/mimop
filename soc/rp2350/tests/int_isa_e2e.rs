@@ -169,9 +169,16 @@ fn report_codegen_coverage(elf: &[u8]) {
         .output();
     let _ = std::fs::remove_file(&path);
     let Ok(out) = out else {
-        eprintln!("objdump unavailable: skipping codegen coverage report");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi-objdump unavailable for codegen coverage report",
+        );
         return;
     };
+    assert!(
+        out.status.success(),
+        "arm-none-eabi-objdump failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let (missing, pop_w_pc) = codegen_coverage(&String::from_utf8_lossy(&out.stdout));
     if !missing.is_empty() || !pop_w_pc {
         eprintln!(
@@ -191,7 +198,9 @@ fn report_codegen_coverage(elf: &[u8]) {
 fn gcc_o2_integer_code_runs_on_rp2350() {
     let Some(elf) = essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "int_isa_c")
     else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     report_codegen_coverage(&elf);

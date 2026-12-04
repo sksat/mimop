@@ -10,7 +10,7 @@ fn tiny_native_runs() {
     let _cleanup = Cleanup(out.clone());
     if let Err(e) = essiun_icount::workloads::build_all(&out) {
         if e.contains("missing toolchain") {
-            eprintln!("skipping: {e}");
+            essiun_testkit::toolchain::require_toolchain_or_skip(&e);
             return;
         }
         panic!("{e}");

@@ -154,7 +154,9 @@ fn symbols(elf: &[u8]) -> HashMap<String, u32> {
 fn gcc_o2_dsp_intrinsics_run_on_rp2350() {
     let Some(elf) = essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "dsp_c")
     else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     let sym = symbols(&elf);

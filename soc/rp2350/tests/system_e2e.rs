@@ -16,7 +16,9 @@ macro_rules! require_elf {
         match build($name) {
             Some(elf) => elf,
             None => {
-                eprintln!("skipping: arm-none-eabi toolchain not available");
+                essiun_testkit::toolchain::require_toolchain_or_skip(
+                    "arm-none-eabi toolchain not available",
+                );
                 return;
             }
         }

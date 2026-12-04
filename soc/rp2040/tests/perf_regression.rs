@@ -246,7 +246,9 @@ fn assert_perf(name: &str, actual_sps: f64, min_ratio: f64, abs_floor: f64, hint
 fn throughput_blink_simple_500k() {
     let _serial = serialize_perf_test();
     let Some(sps) = measure_steps_per_sec(&BLINK_SIMPLE_ELF, 500_000) else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     assert_perf(
@@ -263,7 +265,9 @@ fn throughput_blink_simple_500k() {
 fn throughput_blink_simple_2m() {
     let _serial = serialize_perf_test();
     let Some(sps) = measure_steps_per_sec(&BLINK_SIMPLE_ELF, 2_000_000) else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     assert_perf(
@@ -286,7 +290,9 @@ fn batch_gain_blink_simple() {
     let steps = 2_000_000;
     let Some(per_tick) = measure_steps_per_sec_with(&BLINK_SIMPLE_ELF, steps, Drive::PerTick)
     else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     let batched = measure_steps_per_sec_with(&BLINK_SIMPLE_ELF, steps, Drive::RunUntil).unwrap();
@@ -312,7 +318,9 @@ fn batch_gain_pio_blink() {
     let _serial = serialize_perf_test();
     let steps = 1_000_000;
     let Some(per_tick) = measure_steps_per_sec_with(&PIO_BLINK_ELF, steps, Drive::PerTick) else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     let batched = measure_steps_per_sec_with(&PIO_BLINK_ELF, steps, Drive::RunUntil).unwrap();
@@ -331,7 +339,9 @@ fn check_pio_firmware_gain(name: &str, elf: &LazyLock<Option<Vec<u8>>>) {
     let _serial = serialize_perf_test();
     let steps = 1_000_000;
     let Some(per_tick) = measure_steps_per_sec_with(elf, steps, Drive::PerTick) else {
-        eprintln!("skipping {name}: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+            "{name}: arm-none-eabi toolchain not available"
+        ));
         return;
     };
     let batched = measure_steps_per_sec_with(elf, steps, Drive::RunUntil).unwrap();
@@ -366,7 +376,9 @@ fn batch_gain_dualcore_idle() {
     let steps = 1_000_000;
     let Some(per_tick) = measure_steps_per_sec_with(&DUALCORE_IDLE_ELF, steps, Drive::PerTick)
     else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     // Deterministic part: dual-core lockstep windows must actually open.
@@ -411,7 +423,9 @@ fn batch_gain_arith_loop() {
     let _serial = serialize_perf_test();
     let steps = 1_000_000;
     let Some(per_tick) = measure_steps_per_sec_with(&ARITH_LOOP_ELF, steps, Drive::PerTick) else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     let batched = measure_steps_per_sec_with(&ARITH_LOOP_ELF, steps, Drive::RunUntil).unwrap();
@@ -439,7 +453,9 @@ fn batch_gain_arith_loop() {
 fn perf_idle_peripherals() {
     let _serial = serialize_perf_test();
     let Some(sps) = measure_steps_per_sec(&BLINK_SIMPLE_ELF, 1_000_000) else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     assert_perf(
@@ -457,7 +473,9 @@ fn perf_idle_peripherals() {
 fn perf_timer_irq_active() {
     let _serial = serialize_perf_test();
     let Some(sps) = measure_steps_per_sec(&TIMER_IRQ_ELF, 500_000) else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     assert_perf(
@@ -477,7 +495,9 @@ fn perf_timer_irq_active() {
 fn perf_pio_active() {
     let _serial = serialize_perf_test();
     let Some(sps) = measure_steps_per_sec(&PIO_BLINK_ELF, 500_000) else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     assert_perf(
@@ -495,7 +515,9 @@ fn perf_pio_active() {
 fn perf_dma_active() {
     let _serial = serialize_perf_test();
     let Some(sps) = measure_steps_per_sec(&DMA_MEMCPY_ELF, 500_000) else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     assert_perf(
@@ -518,7 +540,9 @@ fn perf_dma_active() {
 fn perf_dualcore_idle() {
     let _serial = serialize_perf_test();
     let Some(sps) = measure_steps_per_sec(&DUALCORE_IDLE_ELF, 500_000) else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     assert_perf(
@@ -537,7 +561,9 @@ fn perf_dualcore_idle() {
 fn perf_dualcore_contention() {
     let _serial = serialize_perf_test();
     let Some(sps) = measure_steps_per_sec(&DUALCORE_CONTENTION_ELF, 500_000) else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     assert_perf(
@@ -567,7 +593,9 @@ fn perf_dualcore_contention() {
 fn perf_decode_cache_thrash() {
     let _serial = serialize_perf_test();
     let Some(sps) = measure_steps_per_sec(&DECODE_THRASH_ELF, 500_000) else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     assert_perf(

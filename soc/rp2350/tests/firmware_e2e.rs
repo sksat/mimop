@@ -113,7 +113,7 @@ fn fib_10_equals_55() {
     // Iterative fibonacci: exercises MOVW/MOVT, BL/BX, conditional branch,
     // loads/stores, and general Thumb-2 compiler output. fib(10) = 55.
     let Some(result) = run_firmware("fib") else {
-        eprintln!("arm-none-eabi toolchain unavailable; skipping");
+        essiun_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi toolchain unavailable");
         return;
     };
     assert_eq!(result, 55);
@@ -124,7 +124,7 @@ fn abs_sum_with_it_block() {
     // abs(-5) + abs(3) = 8. Exercises IT block conditional execution
     // with `it mi / negmi` patterns as emitted by the assembler.
     let Some(result) = run_firmware("abs_it") else {
-        eprintln!("arm-none-eabi toolchain unavailable; skipping");
+        essiun_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi toolchain unavailable");
         return;
     };
     assert_eq!(result, 8);
@@ -135,7 +135,7 @@ fn max_with_conditional_mov() {
     // max(17, 42) = 42. Exercises `cmp / it lt / movlt` — a one-instruction
     // IT block selecting between two registers.
     let Some(result) = run_firmware("max_ite") else {
-        eprintln!("arm-none-eabi toolchain unavailable; skipping");
+        essiun_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi toolchain unavailable");
         return;
     };
     assert_eq!(result, 42);
@@ -146,7 +146,7 @@ fn count_trailing_zeros_loop() {
     // count_zeros(0x80) = 7. Exercises AND.W (Thumb-2 modified immediate),
     // tight loop with CMP/BNE/BGE, LSRS, and function call/return.
     let Some(result) = run_firmware("count_zeros") else {
-        eprintln!("arm-none-eabi toolchain unavailable; skipping");
+        essiun_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi toolchain unavailable");
         return;
     };
     assert_eq!(result, 7);
@@ -158,7 +158,7 @@ fn array_index_with_shifted_register_add() {
     // GCC idiom for array indexing), plus LSL.W immediate (MOV.W with
     // shift) and CLZ — all Step 8 instructions.
     let Some(result) = run_firmware("array_index") else {
-        eprintln!("arm-none-eabi toolchain unavailable; skipping");
+        essiun_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi toolchain unavailable");
         return;
     };
     assert_eq!(result, 40);
@@ -170,7 +170,7 @@ fn sum_array_with_pre_indexed_ldr() {
     // LDR.W Rt, [Rn, #4]! — the canonical GCC -O2 idiom for array iteration.
     // Step 9 adds this encoding (T4 with P=1, U=1, W=1).
     let Some(result) = run_firmware("sum_array") else {
-        eprintln!("arm-none-eabi toolchain unavailable; skipping");
+        essiun_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi toolchain unavailable");
         return;
     };
     assert_eq!(result, 150);
@@ -182,7 +182,7 @@ fn sum_array_from_c_at_o2() {
     // generator for Cortex-M33, including whatever loop structure GCC
     // chooses (typically pre-indexed LDR and shifted-register ADD).
     let Some(result) = run_firmware_c("sum_array_c") else {
-        eprintln!("arm-none-eabi toolchain unavailable; skipping");
+        essiun_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi toolchain unavailable");
         return;
     };
     assert_eq!(result, 150);
@@ -208,7 +208,7 @@ fn it_block_16bit_ops_do_not_set_flags_from_c_at_o2() {
     // original compare; they must not update NZCV inside the IT block.
     let Some(elf) = essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "it_cond_c")
     else {
-        eprintln!("arm-none-eabi toolchain unavailable; skipping");
+        essiun_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi toolchain unavailable");
         return;
     };
     // Guard: the compiler really emitted IT + an IT-sensitive 16-bit DP op

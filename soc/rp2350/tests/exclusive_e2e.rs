@@ -305,7 +305,9 @@ fn pico_sdk_spin_locks_are_mutually_exclusive_across_cores() {
     let Some(elf) =
         essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "spinlock_mc")
     else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     let sym = symbols(&elf);

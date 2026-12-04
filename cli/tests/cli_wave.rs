@@ -46,7 +46,7 @@ fn build_fixture(name: &str) -> Option<PathBuf> {
             .output()
             .is_err()
     {
-        eprintln!("skipping: ARM toolchain unavailable");
+        essiun_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
         return None;
     }
     let dir = scratch(&format!(
@@ -488,7 +488,7 @@ fn pico2_rejects_unsupported_adc_before_execution() {
     let Some(elf) =
         essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "blink_sio")
     else {
-        eprintln!("skipping: ARM toolchain unavailable");
+        essiun_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
         return;
     };
     let dir = scratch("pico2-adc");
@@ -520,7 +520,7 @@ fn pico2_rejects_unsupported_adc_before_execution() {
 fn pico_uart_echo_has_decodable_rx_and_tx() {
     let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "uart_dual_echo")
     else {
-        eprintln!("skipping: ARM toolchain unavailable");
+        essiun_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
         return;
     };
     let dir = scratch("uart");
@@ -600,7 +600,7 @@ fn pico_uart_echo_has_decodable_rx_and_tx() {
 fn mapped_uart_stimulus_matches_input_script() {
     let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "uart_dual_echo")
     else {
-        eprintln!("skipping: ARM toolchain unavailable");
+        essiun_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
         return;
     };
     let dir = scratch("uart_stimulus");
@@ -662,7 +662,7 @@ fn recorded_gpio_vcd_replays_on_pico_and_pico2() {
             let Some(elf) =
                 essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "blink_sio")
             else {
-                eprintln!("skipping: M33 toolchain unavailable");
+                essiun_testkit::toolchain::require_toolchain_or_skip("M33 toolchain unavailable");
                 continue;
             };
             let path = dir.join("blink.elf");
@@ -733,7 +733,7 @@ fn recorded_gpio_vcd_replays_on_pico_and_pico2() {
 fn recorded_multibyte_uart_vcd_replays_exact_edges() {
     let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "uart_dual_echo")
     else {
-        eprintln!("skipping: ARM toolchain unavailable");
+        essiun_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
         return;
     };
     let dir = scratch("uart_multibyte_roundtrip");
@@ -810,7 +810,9 @@ fn scheduled_inputs_match_fast_step_and_recording_paths_on_each_soc() {
     ];
     for (board, fw) in configs {
         let Some(fw) = fw else {
-            eprintln!("skipping {board}: toolchain unavailable");
+            essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+                "{board}: toolchain unavailable"
+            ));
             continue;
         };
         let dir = scratch(&format!("fast_schedule_{board}"));

@@ -5,47 +5,17 @@
 
 use std::process::{Command, Stdio};
 
-/// Find essiun CLI binary in the target directory.
-fn essiun_bin() -> Option<std::path::PathBuf> {
-    let test_exe = std::env::current_exe().ok()?;
-    let target_dir = test_exe.parent()?.parent()?; // target/debug/
-    let bin = target_dir.join("essiun");
-    if bin.exists() {
-        Some(bin)
-    } else {
-        eprintln!(
-            "essiun CLI binary not found at {:?}. Run: cargo build -p essiun",
-            bin
-        );
-        None
-    }
-}
-
-/// Build firmware in the given workspace directory, returning the ELF path.
+/// Build firmware in the given standalone workspace.
 fn build_firmware(fw_dir: &std::path::Path, bin_name: &str) -> Option<std::path::PathBuf> {
-    let elf_path = fw_dir
-        .join("target/thumbv6m-none-eabi/release")
-        .join(bin_name);
-    let status = Command::new("cargo")
-        .args(["build", "--release", "--bin", bin_name])
-        .current_dir(fw_dir)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .ok()?;
-    if !status.success() || !elf_path.exists() {
-        return None;
-    }
-    Some(elf_path)
+    essiun_testkit::firmware::build_thumbv6m_firmware(fw_dir, bin_name)
 }
 
 /// Run `essiun run <elf> --rtt --timeout <ticks>` and capture stderr output.
-fn run_essiun_rtt(elf: &std::path::Path, timeout_ticks: u64) -> Option<String> {
-    let bin = essiun_bin()?;
-    let output = Command::new(&bin)
+fn run_essiun_rtt(elf: &std::path::Path, timeout_ticks: u64) -> String {
+    let output = Command::new(env!("CARGO_BIN_EXE_essiun"))
         .args([
             "run",
-            elf.to_str()?,
+            elf.to_str().expect("ELF path is not UTF-8"),
             "--rtt",
             "--timeout",
             &timeout_ticks.to_string(),
@@ -53,9 +23,8 @@ fn run_essiun_rtt(elf: &std::path::Path, timeout_ticks: u64) -> Option<String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
-        .ok()?;
-    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-    Some(stderr)
+        .expect("failed to start essiun CLI");
+    String::from_utf8_lossy(&output.stderr).to_string()
 }
 
 #[test]
@@ -65,18 +34,14 @@ fn cli_rtt_outputs_hello() {
     let elf = match build_firmware(&fw_dir, "rtt_hello") {
         Some(e) => e,
         None => {
-            eprintln!("skipping: RTT firmware build failed (thumbv6m-none-eabi target required)");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing thumbv6m-none-eabi rust-std for RTT firmware",
+            );
             return;
         }
     };
 
-    let stderr = match run_essiun_rtt(&elf, 20_000_000) {
-        Some(s) => s,
-        None => {
-            eprintln!("skipping: essiun CLI not found");
-            return;
-        }
-    };
+    let stderr = run_essiun_rtt(&elf, 20_000_000);
 
     eprintln!("CLI RTT stderr:\n{}", stderr);
 
@@ -94,18 +59,14 @@ fn cli_defmt_decodes_output() {
     let elf = match build_firmware(&fw_dir, "defmt_hello") {
         Some(e) => e,
         None => {
-            eprintln!("skipping: defmt firmware build failed (thumbv6m-none-eabi target required)");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "missing thumbv6m-none-eabi rust-std for defmt firmware",
+            );
             return;
         }
     };
 
-    let stderr = match run_essiun_rtt(&elf, 20_000_000) {
-        Some(s) => s,
-        None => {
-            eprintln!("skipping: essiun CLI not found");
-            return;
-        }
-    };
+    let stderr = run_essiun_rtt(&elf, 20_000_000);
 
     eprintln!("CLI defmt stderr:\n{}", stderr);
 

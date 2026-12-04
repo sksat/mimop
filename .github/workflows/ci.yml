@@ -14,7 +14,8 @@ env:
 # (24.04 -> 26.04 -> ...) on their own schedule, and that swap changes the whole
 # toolchain underneath this workflow at once: the apt packages the `rust` job
 # installs (binutils-arm-none-eabi, gcc-arm-none-eabi, gdb-multiarch,
-# binutils-avr) feed the firmware ELF builds and the gdb-backed tests, and the
+# binutils-avr, clang, lld, lldb) feed the firmware ELF builds and the
+# gdb/lldb-backed tests, and the
 # system CPython that `uv sync` picks up moves with the image too. Pinning turns
 # "CI broke this morning and nothing in the repo changed" into an explicit,
 # reviewable bump. Same reasoning as the `uses:` pins below.
@@ -42,8 +43,8 @@ jobs:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2.9.1
-      - name: Install ARM toolchain + AVR binutils
-        run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi gdb-multiarch binutils-avr
+      - name: Install ARM, AVR, Clang, LLD and LLDB toolchains
+        run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi gdb-multiarch binutils-avr clang lld lldb
       - name: Install thumbv6m-none-eabi target (for RTT/defmt test firmware)
         run: rustup target add thumbv6m-none-eabi
       - name: Install uv (for PlatformIO-driven Arduino firmware tests)
@@ -85,6 +86,8 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
       - run: cargo test --workspace
+        env:
+          ESSIUN_REQUIRE_FIRMWARE: "1"
       - name: Build RP2040 test firmware ELFs
         run: make -j -C soc/rp2040/tests/firmware
       - name: Build AVR test firmware ELFs
@@ -255,8 +258,10 @@ jobs:
           node-version-file: web/package.json
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
-      - run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr
+      - run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr clang
       - run: pnpm test:scenario-equivalence
+        env:
+          ESSIUN_REQUIRE_FIRMWARE: "1"
         working-directory: web
       - uses: actions/upload-artifact@v7.0.0
         with:
@@ -297,6 +302,7 @@ jobs:
           name: wasm-pkg
           path: web/bindings
       - run: pnpm lint
+      - run: pnpm exec tsc -p ../examples/scenarios/tsconfig.json
       - run: pnpm test
       - run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr
       - run: pnpm build:samples

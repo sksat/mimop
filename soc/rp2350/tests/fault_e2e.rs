@@ -87,7 +87,9 @@ fn record(sys: &Rp2350System, i: u32) -> Record {
 fn asm_firmware_fault_scenarios() {
     let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "fault_f1")
     else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     let sym = symbols(&elf);
@@ -198,7 +200,9 @@ fn asm_firmware_fault_scenarios() {
 fn c_hardfault_handler_reads_and_clears_cfsr() {
     let Some(elf) = essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "fault_c")
     else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     let sym = symbols(&elf);

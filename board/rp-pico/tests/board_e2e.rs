@@ -168,7 +168,9 @@ fn run_until_no_circuit_matches_manual_stepping() {
     let elf_data = match BLINK_SIMPLE_ELF.as_ref() {
         Some(d) => d,
         None => {
-            eprintln!("skipping: arm-none-eabi toolchain not available");
+            essiun_testkit::toolchain::require_toolchain_or_skip(
+                "arm-none-eabi toolchain not available",
+            );
             return;
         }
     };

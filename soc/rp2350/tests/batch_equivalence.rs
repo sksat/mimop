@@ -406,7 +406,7 @@ fn dma_unpaced_memory_transfer_fuses() {
 fn dma_ws2812_firmware_fuses() {
     let Some(elf) = essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "dma_ws2812")
     else {
-        eprintln!("skipping dma_ws2812: toolchain unavailable");
+        essiun_testkit::toolchain::require_toolchain_or_skip("dma_ws2812: toolchain unavailable");
         return;
     };
     let make = || {
@@ -763,7 +763,9 @@ fn pio_poll_firmware_stays_in_batch() {
     for name in ["pio_ws2812", "pio_uart_tx", "pio_blink"] {
         let Some(elf) = essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), name)
         else {
-            eprintln!("skipping {name}: toolchain unavailable");
+            essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+                "{name}: toolchain unavailable"
+            ));
             continue;
         };
         let make = || {
@@ -3145,7 +3147,9 @@ fn fp_loop_elf_stays_fused() {
     let Some(elf) =
         essiun_testkit::firmware::build_m33_c_hardfp(env!("CARGO_MANIFEST_DIR"), "fp_loop")
     else {
-        eprintln!("skipping fp_loop: hard-float toolchain unavailable");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "fp_loop: hard-float toolchain unavailable",
+        );
         return;
     };
     let make = || {
@@ -3164,7 +3168,9 @@ fn multiword_loop_elf_stays_fused() {
     let Some(elf) =
         essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "multiword_loop")
     else {
-        eprintln!("skipping multiword_loop: M33 toolchain unavailable");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "multiword_loop: M33 toolchain unavailable",
+        );
         return;
     };
     let make = || {

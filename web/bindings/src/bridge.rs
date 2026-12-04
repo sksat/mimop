@@ -833,7 +833,9 @@ mod tests {
             match $elf.as_ref() {
                 Some(data) => data.as_slice(),
                 None => {
-                    eprintln!("skipping: arm-none-eabi toolchain not available");
+                    essiun_testkit::toolchain::require_toolchain_or_skip(
+                        "arm-none-eabi toolchain not available",
+                    );
                     return;
                 }
             }

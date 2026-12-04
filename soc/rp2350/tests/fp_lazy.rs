@@ -254,7 +254,9 @@ fn symbols(elf: &[u8]) -> HashMap<String, u32> {
 fn asm_firmware_lazy_fp_context_preservation() {
     let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "fp_lazy")
     else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     let done = symbols(&elf)["all_done"];

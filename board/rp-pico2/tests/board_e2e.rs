@@ -16,7 +16,9 @@ macro_rules! require_elf {
         match build($name) {
             Some(elf) => elf,
             None => {
-                eprintln!("skipping: arm-none-eabi toolchain not available");
+                essiun_testkit::toolchain::require_toolchain_or_skip(
+                    "arm-none-eabi toolchain not available",
+                );
                 return;
             }
         }
@@ -129,7 +131,9 @@ fn gpioc_firmware_output_matches_sio_twin_through_board_api() {
         run_gpioc_firmware("gpioc_ops"),
         run_gpioc_firmware("gpioc_ops_sio"),
     ) else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     assert_eq!(via_gpioc.output, via_sio.output);

@@ -24,7 +24,9 @@ fn pico_sdk_multicore_launch_core1_raw_launches_core1_and_returns() {
     let Some(elf) =
         essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "sdk_mc_launch")
     else {
-        eprintln!("skipping: arm-none-eabi toolchain not available");
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
         return;
     };
     let mut sys = Rp2350System::new();

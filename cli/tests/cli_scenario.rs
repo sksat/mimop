@@ -44,7 +44,7 @@ fn build(name: &str) -> Option<PathBuf> {
     let elf = dir.join(format!("{name}.elf"));
     if name == "uno" {
         if !tool("clang") || !tool("avr-ld") {
-            eprintln!("skipping: AVR toolchain unavailable");
+            essiun_testkit::toolchain::require_toolchain_or_skip("AVR toolchain unavailable");
             return None;
         }
         let probe = Command::new("clang")
@@ -62,7 +62,7 @@ fn build(name: &str) -> Option<PathBuf> {
             .output()
             .unwrap();
         if !probe.status.success() {
-            eprintln!("skipping: clang AVR target unavailable");
+            essiun_testkit::toolchain::require_toolchain_or_skip("clang AVR target unavailable");
             return None;
         }
         checked(
@@ -82,7 +82,7 @@ fn build(name: &str) -> Option<PathBuf> {
             .iter()
             .any(|t| !tool(t))
         {
-            eprintln!("skipping: ARM toolchain unavailable");
+            essiun_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
             return None;
         }
         let c_obj = dir.join(format!("{name}.o"));
@@ -362,7 +362,7 @@ fn check_scenario_and_assert() {
 }
 #[test]
 fn typecheck_examples_if_available() {
-    // CI skips this check when tsc is not installed.
+    // The Rust CI job has no Node; the frontend job type-checks these examples.
     let tsc = std::env::var("ESSIUN_TSC").unwrap_or_else(|_| "tsc".into());
     if !tool(&tsc) {
         eprintln!("skipping: tsc unavailable");
