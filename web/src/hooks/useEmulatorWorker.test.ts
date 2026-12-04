@@ -59,6 +59,35 @@ describe("useEmulatorWorker", () => {
     expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "load_elf", data: new Uint8Array([1]) });
   });
 
+  it("surfaces a failed recovery reload as a load error", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    act(() => result.current.loadElf(new Uint8Array([1]), "good.elf"));
+    simulateEvent({ type: "load_done", rtt: false });
+    act(() => result.current.runScenario("", { seed: "0" }));
+    simulateEvent({ type: "scenario_started", epoch: 2 });
+    act(() => result.current.stopScenario());
+    act(() => vi.advanceTimersByTime(2000));
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000 });
+    simulateEvent({ type: "error", message: "bad ELF" });
+    expect(result.current.uiState).toBe("load-failed");
+    expect(result.current.loadError).toMatch(/bad ELF/);
+  });
+
+  it("clears a finished scenario's result when firmware is loaded again", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    act(() => result.current.loadElf(new Uint8Array([1]), "a.elf"));
+    simulateEvent({ type: "load_done", rtt: false });
+    act(() => result.current.runScenario("", { seed: "0" }));
+    simulateEvent({ type: "scenario_started", epoch: 2 });
+    simulateEvent({ type: "scenario_done", epoch: 2, passed: true, tick: 5, outcome: {}, text: "ok", log: [] });
+    expect(result.current.scenario.status).toBe("done");
+    act(() => result.current.loadElf(new Uint8Array([2]), "b.elf"));
+    simulateEvent({ type: "load_done", rtt: false });
+    expect(result.current.scenario.status).toBe("idle");
+    expect(result.current.scenario.result).toBeNull();
+  });
+
   it("does not hard stop after an acknowledged scenario Stop", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     act(() => result.current.loadElf(new Uint8Array([1])));

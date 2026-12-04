@@ -262,17 +262,32 @@ export function useEmulatorWorker(board: Board) {
           }
           setSysClkHz(event.sysClkHz);
           setWasmReady(true);
-          if (recoveringRef.current && lastGoodLoadRef.current) {
+          if (recoveringRef.current) {
             recoveringRef.current = false;
-            uartEpochRef.current = 1;
-            setUartEpoch(1);
-            loadKindRef.current = "recovery";
-            send({ type: "load_elf", data: lastGoodLoadRef.current.data });
+            if (lastGoodLoadRef.current) {
+              uartEpochRef.current = 1;
+              setUartEpoch(1);
+              loadKindRef.current = "recovery";
+              // A failed reload must surface as a load error, not leave
+              // the workbench in Loading.
+              loadingRef.current = true;
+              send({ type: "load_elf", data: lastGoodLoadRef.current.data });
+            } else {
+              setLoading(false);
+            }
           }
           break;
         case "load_done":
           setLoadBusy(false);
           if (loadKindRef.current === "load" && lastLoadRef.current) lastGoodLoadRef.current = lastLoadRef.current;
+          // A result describes the board it ran on; after a load or reset
+          // it no longer does. Recovery keeps the forced-stop message.
+          if (loadKindRef.current !== "recovery") {
+            setScenario("idle");
+            setScenarioResult(null);
+            setScenarioDiagnostics([]);
+            setScenarioError(null);
+          }
           loadKindRef.current = null;
           setRttAvailable(event.rtt);
           loadingRef.current = false;
