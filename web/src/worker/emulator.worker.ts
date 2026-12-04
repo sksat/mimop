@@ -1,5 +1,6 @@
 import type { GpioSnapshot, WorkerCommand, WorkerEvent, SpeedTarget } from "./protocol";
 import { uartPortsForBoard } from "../boards";
+import { createScenarioSession } from "./scenarioSession";
 import { computeNextBatch } from "./speed-control";
 import type { Scheduler } from "./scheduler";
 import { createMessageChannelScheduler } from "./scheduler";
@@ -114,27 +115,6 @@ export function createHandler(
 ) {
   let emu: EmulatorBridgeLike | null = null;
   let board = "";
-  let scenarioBridge: ScenarioBridgeLike | null = null;
-  let scenarioModulePromise: Promise<ScenarioModule> | null = null;
-  let scenarioRunning = false;
-  let scenarioLoadingGeneration: number | null = null;
-  let scenarioGeneration = 0;
-  let scenarioBatchSize = 10_000;
-  const scenarioError = (message: string, epoch = uartEpoch) => {
-    post({ type: "scenario_error", epoch, message });
-  };
-  function moduleOnce(): Promise<ScenarioModule> {
-    if (!loadScenarioModule) {
-      return Promise.reject(new Error("scenario module unavailable"));
-    }
-    if (!scenarioModulePromise) {
-      scenarioModulePromise = loadScenarioModule().catch((error) => {
-        scenarioModulePromise = null;
-        throw error;
-      });
-    }
-    return scenarioModulePromise;
-  }
   let running = false;
   let timerId: ReturnType<typeof setTimeout> | null = null;
   let targetSpeed: SpeedTarget = "unlimited";
@@ -180,6 +160,23 @@ export function createHandler(
   let uartEpoch = 0;
   // Last successfully loaded firmware bytes for reset; init clears them.
   let lastGoodElf: Uint8Array | null = null;
+  const scenario = createScenarioSession({
+    post, loadScenarioModule, now: () => performance.now(),
+    get emu() { return emu; }, set emu(value) { emu = value; },
+    get board() { return board; },
+    get uartEpoch() { return uartEpoch; }, set uartEpoch(value) { uartEpoch = value; },
+    get lastGoodElf() { return lastGoodElf; },
+    get running() { return running; },
+    get timerId() { return timerId; }, set timerId(value) { timerId = value; },
+    get targetSpeed() { return targetSpeed; },
+    get cachedSysClkHz() { return cachedSysClkHz; },
+    get lastStateWallTime() { return lastStateWallTime; },
+    set lastStateWallTime(value) { lastStateWallTime = value; },
+    get zeroDelayScheduler() { return zeroDelayScheduler; },
+    get debugSnapshotSubscribed() { return debugSnapshotSubscribed; },
+    stopScheduling, drainUart, drainRtt, readState, emitDebugSnapshotNow,
+    maybeEmitDebugSnapshot, postPausedState, clearPendingUartRx, discardAllUartTx,
+  });
 
   // UI-5: debug snapshot subscription state. Gate everything behind
   // `subscribed` so the hot path pays zero cost when the drawer is
@@ -493,186 +490,6 @@ export function createHandler(
     }
   }
 
-  function finishScenario(result: Record<string, unknown>) {
-    scenarioRunning = false;
-    stopScheduling();
-    drainUart();
-    drainRtt();
-    post({
-      type: "scenario_done",
-      epoch: uartEpoch,
-      passed: result.passed === true,
-      tick: Number(result.tick),
-      outcome: result.outcome,
-      text: String(result.text ?? ""),
-      log: Array.isArray(result.log) ? result.log : [],
-    });
-    post({
-      type: "state",
-      ...readState(),
-      running: false,
-      speed: undefined,
-      targetSpeed,
-    });
-    if (debugSnapshotSubscribed) {
-      emitDebugSnapshotNow();
-    }
-  }
-
-  function scenarioIteration() {
-    if (!scenarioRunning || !scenarioBridge || !emu) {
-      return;
-    }
-    const before = performance.now();
-    const previousTick = emu.current_tick();
-    try {
-      const result = JSON.parse(
-        scenarioBridge.scenario_resume(scenarioBatchSize),
-      ) as Record<string, unknown>;
-      if (result.status === "done") {
-        finishScenario(result);
-        return;
-      }
-      if (result.status !== "running") {
-        throw new Error(`unexpected scenario status ${String(result.status)}`);
-      }
-      const after = performance.now();
-      const tick = Number(result.tick);
-      if (after - lastStateWallTime >= STATE_INTERVAL_MS) {
-        drainUart();
-        drainRtt();
-        post({ type: "scenario_progress", epoch: uartEpoch, tick });
-        post({
-          type: "state",
-          ...readState(),
-          running: false,
-          speed: undefined,
-          targetSpeed,
-        });
-        lastStateWallTime = after;
-      }
-      maybeEmitDebugSnapshot(after);
-      const next = computeNextBatch({
-        wallElapsedMs: after - before,
-        ticksExecuted: tick - previousTick,
-        sysClkHz: cachedSysClkHz,
-        targetSpeed,
-        currentBatchSize: scenarioBatchSize,
-      });
-      scenarioBatchSize = next.batchSize;
-      if (next.sleepMs === 0 && targetSpeed === "unlimited") {
-        zeroDelayScheduler.schedule(scenarioIteration);
-      } else {
-        timerId = setTimeout(scenarioIteration, next.sleepMs);
-      }
-    } catch (error) {
-      scenarioRunning = false;
-      stopScheduling();
-      // The bridge refuses Run/Step/load while its run is active, so release
-      // it; a trapped wasm instance may throw again, which changes nothing.
-      try {
-        scenarioBridge.scenario_stop();
-      } catch {
-        // Best effort only.
-      }
-      scenarioError(String(error));
-      postPausedState();
-    }
-  }
-
-  async function startScenario(source: string, seed: string, limitTicks?: number) {
-    if (scenarioRunning || scenarioLoadingGeneration !== null) {
-      return;
-    }
-    if (!lastGoodElf || !emu) {
-      scenarioError("No firmware loaded for scenario");
-      return;
-    }
-    const generation = ++scenarioGeneration;
-    scenarioLoadingGeneration = generation;
-    try {
-      const module = await moduleOnce();
-      if (generation !== scenarioGeneration || !emu) {
-        return;
-      }
-      // Rejected scripts must not reset the board, stop a free run or
-      // clear the terminals, so compile before the transition.
-      const compiled = JSON.parse(module.compile(source)) as {
-        ok?: boolean;
-        diagnostics?: unknown[];
-      };
-      if (compiled.ok !== true) {
-        post({
-          type: "scenario_compile_error",
-          epoch: uartEpoch,
-          diagnostics: Array.isArray(compiled.diagnostics) ? compiled.diagnostics : [],
-        });
-        return;
-      }
-      let candidate = scenarioBridge;
-      if (!candidate) {
-        candidate = module.create(board);
-        try {
-          candidate.load_elf(lastGoodElf);
-        } catch (error) {
-          candidate.free();
-          throw error;
-        }
-      }
-      stopScheduling();
-      clearPendingUartRx();
-      if (candidate !== emu) {
-        emu.free();
-        emu = candidate;
-        scenarioBridge = candidate;
-      }
-      // scenario_start reloads firmware; the transition begins a fresh UART generation.
-      uartEpoch += 1;
-      discardAllUartTx();
-      emu.drain_rtt_string();
-      const result = JSON.parse(
-        candidate.scenario_start(source, seed, limitTicks),
-      ) as Record<string, unknown>;
-      if (result.status === "compile_error") {
-        post({
-          type: "scenario_compile_error",
-          epoch: uartEpoch,
-          diagnostics: Array.isArray(result.diagnostics) ? result.diagnostics : [],
-        });
-        postPausedState();
-      } else if (result.status === "done") {
-        post({ type: "scenario_started", epoch: uartEpoch });
-        finishScenario(result);
-      } else if (result.status === "running") {
-        scenarioRunning = true;
-        scenarioBatchSize = 10_000;
-        lastStateWallTime = performance.now();
-        post({ type: "scenario_started", epoch: uartEpoch });
-        post({
-          type: "state",
-          ...readState(),
-          running: false,
-          speed: undefined,
-          targetSpeed,
-        });
-        zeroDelayScheduler.schedule(scenarioIteration);
-      } else {
-        throw new Error(`unexpected scenario status ${String(result.status)}`);
-      }
-    } catch (error) {
-      if (generation === scenarioGeneration) {
-        scenarioError(String(error));
-        if (!running) {
-          postPausedState();
-        }
-      }
-    } finally {
-      if (scenarioLoadingGeneration === generation) {
-        scenarioLoadingGeneration = null;
-      }
-    }
-  }
-
   function runIteration() {
     if (!emu || !running) return;
 
@@ -798,7 +615,7 @@ export function createHandler(
   }
 
   function loadElf(data: Uint8Array) {
-    ++scenarioGeneration;
+    scenario.invalidate();
     // WF-G: both load_elf and reset count here, before the emulator check.
     uartEpoch += 1;
     if (!emu) {
@@ -850,67 +667,14 @@ export function createHandler(
   }
 
   return function handle(cmd: WorkerCommand) {
-    if (scenarioRunning && [
-      "run", "pause", "step", "reset", "load_elf", "push_uart_rx", "scenario_run",
-    ].includes(cmd.type)) {
-      post({
-        type: "warning",
-        epoch: uartEpoch,
-        message: `${cmd.type}: scenario owns the emulator until Stop`,
-      });
-      return;
-    }
+    if (scenario.gate(cmd)) return;
     switch (cmd.type) {
-      case "scenario_run": {
-        void startScenario(cmd.source, cmd.seed, cmd.limitTicks);
+      case "scenario_run":
+      case "scenario_stop":
+      case "scenario_compile":
+      case "scenario_types":
+        scenario.handle(cmd);
         break;
-      }
-      case "scenario_stop": {
-        ++scenarioGeneration;
-        scenarioLoadingGeneration = null;
-        if (scenarioRunning && scenarioBridge) {
-          const result = JSON.parse(scenarioBridge.scenario_stop()) as { tick?: number };
-          scenarioRunning = false;
-          stopScheduling();
-          drainUart();
-          drainRtt();
-          post({
-            type: "scenario_stopped",
-            epoch: uartEpoch,
-            tick: result.tick ?? emu!.current_tick(),
-          });
-          postPausedState();
-        }
-        break;
-      }
-      case "scenario_compile": {
-        const requestEpoch = uartEpoch;
-        void moduleOnce()
-          .then((module) => {
-            const result = JSON.parse(module.compile(cmd.source)) as {
-              diagnostics?: unknown[];
-            };
-            post({
-              type: "scenario_compiled",
-              epoch: requestEpoch,
-              requestId: cmd.requestId,
-              diagnostics: result.diagnostics ?? [],
-            });
-          })
-          .catch((error) => scenarioError(String(error), requestEpoch));
-        break;
-      }
-      case "scenario_types": {
-        const requestEpoch = uartEpoch;
-        void moduleOnce()
-          .then((module) => post({
-            type: "scenario_types",
-            epoch: requestEpoch,
-            dts: module.types(board),
-          }))
-          .catch((error) => scenarioError(String(error), requestEpoch));
-        break;
-      }
       case "init": {
         try {
           board = cmd.board;

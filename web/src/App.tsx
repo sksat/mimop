@@ -11,7 +11,7 @@ import { ElfLoader } from "./components/ElfLoader";
 import { Controls } from "./components/Controls";
 import { UartTerminal } from "./components/UartTerminal";
 import { ScenarioPanel } from "./components/scenario/ScenarioPanel";
-import { readDraft, writeDraft } from "./scenario/options";
+import { useScenarioDraft } from "./hooks/useScenarioDraft";
 import { StatusBar } from "./components/StatusBar";
 import { DebugDrawer } from "./components/DebugDrawer";
 import { BoardSelector } from "./components/board/Selector";
@@ -117,10 +117,8 @@ function Workbench({
 }) {
   const emu = useEmulatorWorker(board);
   const [readingFile, setReadingFile] = useState(false);
-  const [scenarioSource, setScenarioSource] = useState(() => readDraft(board));
-  useEffect(() => { writeDraft(board, scenarioSource); }, [board, scenarioSource]);
+  const { source: scenarioSource, setSource: setScenarioSource, busy: scenarioBusy } = useScenarioDraft(board, emu.scenario?.status);
   const loadBusy = emu.loadInProgress || readingFile;
-  const scenarioBusy = emu.scenario?.status === "running" || emu.scenario?.status === "loading-module";
   const [debugDrawerOpen, setDebugDrawerOpen] = useState(false);
   const firmwareInputRef = useRef<HTMLInputElement>(null);
   const runRef = useRef<HTMLButtonElement>(null);

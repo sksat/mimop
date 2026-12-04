@@ -1,0 +1,70 @@
+import { describe, expect, it, vi } from "vitest";
+import { createScenarioSession, type ScenarioSessionContext } from "./scenarioSession";
+import type { ScenarioBridgeLike } from "./emulator.worker";
+import type { WorkerEvent } from "./protocol";
+
+function fixture(start: object, resumes: object[] = [], compiled: object = { ok: true }) {
+  const events: WorkerEvent[] = [];
+  const scheduled: Array<() => void> = [];
+  const bridge = {
+    load_elf: vi.fn(), free: vi.fn(), current_tick: vi.fn(() => 0),
+    drain_rtt_string: vi.fn(() => ""),
+    scenario_start: vi.fn(() => JSON.stringify(start)),
+    scenario_resume: vi.fn(() => JSON.stringify(resumes.shift())),
+    scenario_stop: vi.fn(() => JSON.stringify({ tick: 4 })),
+  } as unknown as ScenarioBridgeLike;
+  let emu: ScenarioBridgeLike | null = { ...bridge, free: vi.fn() };
+  let epoch = 0;
+  let timerId: ReturnType<typeof setTimeout> | null = null;
+  let lastStateWallTime = 0;
+  const ctx: ScenarioSessionContext = {
+    post: (event) => events.push(event),
+    loadScenarioModule: async () => ({ create: () => bridge, compile: () => JSON.stringify(compiled), types: () => "types" }),
+    now: () => 100,
+    get emu() { return emu; }, set emu(value) { emu = value as ScenarioBridgeLike | null; },
+    get board() { return "pico"; },
+    get uartEpoch() { return epoch; }, set uartEpoch(value) { epoch = value; },
+    get lastGoodElf() { return new Uint8Array([1]); },
+    get running() { return false; },
+    get timerId() { return timerId; }, set timerId(value) { timerId = value; },
+    get targetSpeed() { return "unlimited" as const; },
+    get cachedSysClkHz() { return 125_000_000; },
+    get lastStateWallTime() { return lastStateWallTime; }, set lastStateWallTime(value) { lastStateWallTime = value; },
+    get zeroDelayScheduler() { return { schedule: (callback: () => void) => scheduled.push(callback), cancel: () => { scheduled.length = 0; } }; },
+    get debugSnapshotSubscribed() { return false; },
+    stopScheduling: () => { scheduled.length = 0; }, drainUart: vi.fn(), drainRtt: vi.fn(),
+    readState: () => ({ tick: 0, ledOn: undefined, ledRgb: undefined, halted: false, haltReason: undefined, gpio: undefined }),
+    emitDebugSnapshotNow: vi.fn(), maybeEmitDebugSnapshot: vi.fn(), postPausedState: vi.fn(), clearPendingUartRx: vi.fn(), discardAllUartTx: vi.fn(),
+  };
+  return { session: createScenarioSession(ctx), bridge, events, scheduled };
+}
+
+const run = { type: "scenario_run" as const, source: "", seed: "0" };
+describe("scenario session", () => {
+  it("starts, resumes in slices, then reports completion", async () => {
+    const f = fixture({ status: "running", tick: 0 }, [{ status: "running", tick: 1 }, { status: "done", tick: 2, passed: true, text: "pass" }]);
+    f.session.handle(run);
+    await vi.waitFor(() => expect(f.events.some((event) => event.type === "scenario_started")).toBe(true));
+    expect(f.scheduled).toHaveLength(1);
+    f.scheduled.shift()?.();
+    expect(f.scheduled).toHaveLength(1);
+    f.scheduled.shift()?.();
+    expect(f.events).toContainEqual(expect.objectContaining({ type: "scenario_done", tick: 2, passed: true }));
+  });
+  it("stops and gates ordinary commands while running", async () => {
+    const f = fixture({ status: "running", tick: 0 });
+    f.session.handle(run);
+    await vi.waitFor(() => expect(f.scheduled).toHaveLength(1));
+    expect(f.session.gate({ type: "step" })).toBe(true);
+    expect(f.events).toContainEqual(expect.objectContaining({ type: "warning", message: "step: scenario owns the emulator until Stop" }));
+    f.session.handle({ type: "scenario_stop" });
+    expect(f.events).toContainEqual(expect.objectContaining({ type: "scenario_stopped", tick: 4 }));
+    expect(f.session.gate({ type: "step" })).toBe(false);
+  });
+  it("reports compile diagnostics without starting the bridge", async () => {
+    const f = fixture({ status: "running" }, [], { ok: false, diagnostics: [{ message: "bad" }] });
+    f.session.handle(run);
+    await vi.waitFor(() => expect(f.events.some((event) => event.type === "scenario_compile_error")).toBe(true));
+    expect(f.bridge.scenario_start).not.toHaveBeenCalled();
+  });
+});

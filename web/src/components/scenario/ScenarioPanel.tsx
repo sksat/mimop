@@ -4,7 +4,9 @@ import type { Sample } from "../../samples";
 import type { WorkerEvent } from "../../worker/protocol";
 import { examplesForBoard, type ScenarioExample } from "../../scenario/examples";
 import { parseLimit, parseSeed } from "../../scenario/options";
-import type { ScenarioEditor, EditorMarker } from "./editor";
+import type { ScenarioEditor } from "./editor";
+import { diagnosticsOf, type Site, type Failure } from "../../scenario/status";
+import { ScenarioReport } from "./ScenarioReport";
 
 interface Props {
   board: Board;
@@ -29,34 +31,6 @@ interface Props {
   stopScenario: () => void;
   compileScenario: (source: string) => void;
   requestScenarioTypes: () => void;
-}
-
-interface Site {
-  file: string;
-  line: number;
-  column: number;
-}
-
-interface Failure {
-  kind?: string;
-  message?: string;
-  site?: Site | null;
-  pending?: Array<{ description: string; deadline?: number | null; site?: Site | null }>;
-  uart_tail?: string[][];
-  recent_gpio?: Array<{ tick: number; pin: number; level: boolean }>;
-}
-
-function diagnosticsOf(values: unknown[]): EditorMarker[] {
-  return values.flatMap((value) => {
-    if (!value || typeof value !== "object") return [];
-    const diagnostic = value as Partial<EditorMarker>;
-    if (typeof diagnostic.line !== "number" || typeof diagnostic.column !== "number") return [];
-    return [{
-      line: diagnostic.line,
-      column: diagnostic.column,
-      message: String(diagnostic.message ?? "Compile error"),
-    }];
-  });
 }
 
 export function ScenarioPanel(props: Props) {
@@ -176,12 +150,6 @@ export function ScenarioPanel(props: Props) {
     textarea.setSelectionRange(offset + site.column - 1, offset + site.column - 1);
   }
 
-  function siteButton(site: Site, key: string) {
-    return <button key={key} type="button" className="scenario-site" onClick={() => jump(site)}>
-      scenario.ts:{site.line}:{site.column}
-    </button>;
-  }
-
   async function choose(id: string) {
     const example = available.find((item) => item.id === id);
     if (!example) return;
@@ -222,18 +190,7 @@ export function ScenarioPanel(props: Props) {
         {busy ? <button type="button" className="btn" onClick={props.stopScenario}>Stop scenario</button> : <button type="button" className="btn" disabled={runDisabled} onClick={() => props.runScenario(source, { seed: seedValue!, limitTicks: limitTicks ?? undefined })}>Run scenario</button>}
         <span>Runs from reset; the board stays at the end state.</span>
       </div>
-      <div className="scenario-result" aria-live="polite">
-        <strong>{props.scenario.status === "running" ? `Running at ${(props.tick / props.sysClkHz * 1000).toFixed(2)} ms` : props.scenario.status === "done" ? props.scenario.result?.passed ? "Passed" : `Failed: ${failure?.kind ?? "unknown"}` : props.scenario.status === "compile-error" ? "Compile error" : props.scenario.status === "loading-module" ? "Loading scenario module" : props.scenario.status === "stopped" ? "Stopped" : props.scenario.status === "error" ? "Error" : "Idle"}</strong>
-        {props.scenario.error && <p role="alert">{props.scenario.error}</p>}
-        {props.scenario.result && <pre className="scenario-report">{props.scenario.result.text}</pre>}
-        {outcome?.log?.length ? <div><h3>Log</h3>{outcome.log.map(([tick, message], index) => <p key={index}>{(tick / props.sysClkHz * 1000).toFixed(2)} ms: {message}</p>)}</div> : null}
-        {outcome?.warnings?.length ? <div><h3>Warnings</h3>{outcome.warnings.map((warning, index) => <p key={index}>{warning}</p>)}</div> : null}
-        {failure?.site && siteButton(failure.site, "failure")}
-        {failure?.pending?.length ? <div><h3>Pending waits</h3>{failure.pending.map((wait, index) => <p key={index}>{wait.description} (deadline: {wait.deadline ?? "none"}) {wait.site && siteButton(wait.site, `wait-${index}`)}</p>)}</div> : null}
-        {failure?.uart_tail?.length ? <div><h3>UART tail</h3><pre>{JSON.stringify(failure.uart_tail, null, 2)}</pre></div> : null}
-        {failure?.recent_gpio?.length ? <div><h3>Recent GPIO edges</h3>{failure.recent_gpio.map((edge, index) => <p key={index}>tick {edge.tick}: GPIO{edge.pin} {edge.level ? "rise" : "fall"}</p>)}</div> : null}
-        {markers.length > 0 && <div><h3>Diagnostics</h3>{diagnosticsOf(props.scenario.diagnostics).map((marker, index) => <p key={index}>{siteButton({ file: "scenario.ts", line: marker.line, column: marker.column }, `diag-${index}`)} {marker.message}</p>)}</div>}
-      </div>
+      <ScenarioReport scenario={props.scenario} tick={props.tick} sysClkHz={props.sysClkHz} outcome={outcome} markersCount={markers.length} onJump={jump} />
     </div>}
   </section>;
 }
