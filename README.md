@@ -44,8 +44,13 @@ silicon yet (hardware-in-the-loop testing is planned).
 
 - Embassy support: `embassy-rp` 0.10.0 on Raspberry Pi Pico runs the thread
   executor, `embassy-time` 0.5.1 alarms, GPIO output, blocking UART and
-  interrupt-driven `BufferedUart` in end-to-end fixtures. Other Embassy
-  drivers are untested; RP2350 Embassy firmware is not yet supported.
+  interrupt-driven `BufferedUart` in end-to-end fixtures, at the baud rate
+  the firmware programs from the modelled clock tree. Start-up honours the
+  128 ms XOSC delay embassy-rp configures. Flash/ROM-function APIs, USB,
+  multicore and async DMA UART are untested or unsupported (boot2 and the
+  boot ROM are not executed); RP2350 Embassy firmware is not yet supported.
+  `essiun run --verbose` lists where the model was more lenient than
+  silicon (for example, ungated RESETS).
 
 - CPU: the ARMv6-M Thumb instruction set except `SVC`, dual core with the
   SIO inter-core FIFO, hardware spinlocks and the core1 boot-ROM launch
